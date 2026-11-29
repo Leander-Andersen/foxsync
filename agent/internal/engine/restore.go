@@ -1,0 +1,289 @@
+package engine
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"foxsync/internal/api"
+	"foxsync/internal/discover"
+	"foxsync/internal/fsutil"
+	"foxsync/internal/policy"
+	"foxsync/internal/snapshot"
+	"foxsync/internal/state"
+)
+
+func dirExists(p string) bool { fi, err := os.Stat(p); return err == nil && fi.IsDir() }
+
+func inUse(p string) (bool, string) { return discover.InUse(p) }
+
+// ErrInUse is returned when a profile is open in a browser.
+type ErrInUse struct{ Why string }
+
+func (e *ErrInUse) Error() string {
+	return "the profile is in use (" + e.Why + "); close the browser and try again"
+}
+
+type RestoreOpts struct {
+	Snapshot string   // restore this snapshot (its layer) instead of the head
+	Layers   []string // limit to these layers; empty = both
+}
+
+type RestoreResult struct {
+	Backup  string
+	Applied map[string]string // layer -> snapshot id
+	Apply   *snapshot.ApplyResult
+}
+
+// RestoreProfile makes the local profile match the remote head (or a chosen snapshot):
+// refuse if in use, back up first, then materialise common + native.
+func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreOpts) (*RestoreResult, error) {
+	if !dirExists(m.Path) {
+		return nil, fmt.Errorf("profile directory %s does not exist", m.Path)
+	}
+	if in, why := inUse(m.Path); in {
+		return nil, &ErrInUse{Why: why}
+	}
+	want := map[string]bool{}
+	for _, l := range o.Layers {
+		want[l] = true
+	}
+	override := map[string]string{}
+	if o.Snapshot != "" {
+		if !api.ValidULID(o.Snapshot) {
+			return nil, errors.New("invalid snapshot id")
+		}
+		s, err := e.API.GetSnapshot(ctx, o.Snapshot)
+		if err != nil {
+			return nil, err
+		}
+		if s.ProfileID != m.LogicalID {
+			return nil, errors.New("that snapshot belongs to a different logical profile")
+		}
+		override[s.Layer] = s.ID
+		if len(want) == 0 {
+			want[s.Layer] = true
+		}
+	}
+	layers := map[string]*snapshot.Manifest{}
+	applied := map[string]string{}
+	for _, l := range layersOf(m) {
+		if len(want) > 0 && !want[l.Name] {
+			continue
+		}
+		sid := override[l.Name]
+		if sid == "" {
+			var err error
+			if sid, err = e.API.Head(ctx, m.LogicalID, l.Name); err != nil {
+				return nil, err
+			}
+		}
+		if sid == "" {
+			continue // empty layer: nothing to apply, local files of that layer stay
+		}
+		man, _, err := e.fetchLayer(ctx, sid)
+		if err != nil {
+			return nil, fmt.Errorf("layer %s: %w", l.Name, err)
+		}
+		layers[l.Target] = man
+		applied[l.Name] = sid
+	}
+	if len(layers) == 0 {
+		return nil, errors.New("nothing to restore: the selected layers have no snapshots")
+	}
+	// re-check right before touching anything
+	if in, why := inUse(m.Path); in {
+		return nil, &ErrInUse{Why: why}
+	}
+	pre := e.unchangedLayers(ctx, m, applied)
+	backup, err := e.backupProfile(m)
+	if err != nil {
+		return nil, fmt.Errorf("backup failed, nothing was changed: %w", err)
+	}
+	res, err := snapshot.Materialise(snapshot.ApplyInput{
+		ProfileDir: m.Path, Pol: e.Pol, Layers: layers,
+		Blob: func(id string) ([]byte, error) { return e.blob(ctx, id) },
+	})
+	if err != nil {
+		return nil, fmt.Errorf("restore failed part-way (backup: %s): %w", backup, err)
+	}
+	for layer, sid := range applied {
+		if err := e.St.SetBase(m.LogicalID, layer, sid); err != nil {
+			return nil, err
+		}
+		_ = e.St.SetPulled(m.LogicalID, layer, sid)
+	}
+	e.recordApplied(ctx, m, applied, layers, pre)
+	return &RestoreResult{Backup: backup, Applied: applied, Apply: res}, nil
+}
+
+var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+// backupProfile writes a tar.gz of everything restore may overwrite or delete (the syncable
+// files, plus SQLite side files) under the state dir. Credentials and other excluded files are
+// not included, because restore never touches them.
+func (e *Engine) backupProfile(m state.Mapping) (string, error) {
+	if err := fsutil.MkdirPrivate(e.St.BackupDir()); err != nil {
+		return "", err
+	}
+	name := fmt.Sprintf("%s-%s-%s.tar.gz", m.LogicalID, unsafeName.ReplaceAllString(filepath.Base(m.Path), "_"), time.Now().UTC().Format("20060102T150405Z"))
+	final := filepath.Join(e.St.BackupDir(), name)
+	f, err := os.OpenFile(final+".part", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			_ = os.Remove(final + ".part")
+		}
+	}()
+	gz := gzip.NewWriter(f)
+	tw := tar.NewWriter(gz)
+	add := func(rel, abs string, fi fs.FileInfo) error {
+		hdr, err := tar.FileInfoHeader(fi, "")
+		if err != nil {
+			return err
+		}
+		hdr.Name = rel
+		if err := tw.WriteHeader(hdr); err != nil {
+			return err
+		}
+		in, err := os.Open(abs)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		_, err = io.Copy(tw, in)
+		return err
+	}
+	err = snapshot.Walk(m.Path, e.Pol, func(rel, abs string, fi fs.FileInfo, r policy.Result) error {
+		if err := add(rel, abs, fi); err != nil {
+			return err
+		}
+		if policy.IsSQLiteName(rel) {
+			for _, side := range []string{"-wal", "-shm"} {
+				if sfi, err := os.Lstat(abs + side); err == nil && sfi.Mode().IsRegular() {
+					if err := add(rel+side, abs+side, sfi); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	if err := tw.Close(); err != nil {
+		return "", err
+	}
+	if err := gz.Close(); err != nil {
+		return "", err
+	}
+	if err := f.Sync(); err != nil {
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	if err := os.Rename(final+".part", final); err != nil {
+		return "", err
+	}
+	ok = true
+	e.rotateBackups(m.LogicalID, 20)
+	return final, nil
+}
+
+// rotateBackups keeps the newest n backups of this logical profile (only our own tarballs).
+func (e *Engine) rotateBackups(pid string, n int) {
+	ents, err := os.ReadDir(e.St.BackupDir())
+	if err != nil {
+		return
+	}
+	var mine []string
+	for _, de := range ents {
+		if strings.HasPrefix(de.Name(), pid+"-") && strings.HasSuffix(de.Name(), ".tar.gz") {
+			mine = append(mine, de.Name())
+		}
+	}
+	sort.Strings(mine)
+	for i := 0; i < len(mine)-n; i++ {
+		_ = os.Remove(filepath.Join(e.St.BackupDir(), mine[i]))
+	}
+}
+
+// unchangedLayers finds the layers a restore does NOT apply but whose local state currently
+// equals their base. Applying bookmarks rewrites places.sqlite, which lives in the native layer,
+// so those layers' fingerprints must be refreshed afterwards or they would look user-modified.
+func (e *Engine) unchangedLayers(ctx context.Context, m state.Mapping, applied map[string]string) map[string]string {
+	out := map[string]string{}
+	var st *snapshot.Staged
+	for _, l := range layersOf(m) {
+		if _, ok := applied[l.Name]; ok {
+			continue
+		}
+		base, _ := e.St.Base(m.LogicalID, l.Name)
+		if base == "" {
+			continue
+		}
+		if st == nil {
+			if e.St.MkdirData(e.St.TmpDir()) != nil {
+				return out
+			}
+			var err error
+			if st, err = snapshot.Stage(m.Path, e.St.TmpDir(), e.Pol); err != nil {
+				return out
+			}
+			defer st.Cleanup()
+		}
+		if changed, err := e.localChanged(ctx, m, st, l, base); err == nil && !changed {
+			out[l.Name] = base
+		}
+	}
+	return out
+}
+
+// recordApplied fingerprints the local state right after a restore (see state.Applied).
+func (e *Engine) recordApplied(ctx context.Context, m state.Mapping, applied map[string]string, layers map[string]*snapshot.Manifest, pre map[string]string) {
+	if err := e.St.MkdirData(e.St.TmpDir()); err != nil {
+		return
+	}
+	st, err := snapshot.Stage(m.Path, e.St.TmpDir(), e.Pol)
+	if err != nil {
+		e.warnf("could not fingerprint restored state: %v", err)
+		return
+	}
+	defer st.Cleanup()
+	for _, l := range layersOf(m) {
+		sid, ok := applied[l.Name]
+		var stab *snapshot.Manifest
+		if ok {
+			stab = layers[l.Target]
+		} else if sid, ok = pre[l.Name]; ok {
+			_, _, stab, _ = e.LoadManifest(ctx, sid)
+		} else {
+			continue
+		}
+		man, _, err := snapshot.BuildLayer(st, l.Name, l.Target, e.Keys)
+		if err != nil {
+			continue
+		}
+		man.Stabilise(stab)
+		raw, err := man.Marshal()
+		if err != nil {
+			continue
+		}
+		_ = e.St.SetApplied(m.LogicalID, l.Name, sid, manifestSum(raw))
+	}
+}

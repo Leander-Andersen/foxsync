@@ -1,0 +1,239 @@
+// Package engine orchestrates discovery, snapshot, encryption and the server API into the
+// push / pull / restore / status operations.
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"foxsync/internal/api"
+	"foxsync/internal/crypt"
+	"foxsync/internal/discover"
+	"foxsync/internal/fsutil"
+	"foxsync/internal/policy"
+	"foxsync/internal/snapshot"
+	"foxsync/internal/state"
+)
+
+// Conflict is handed to a Merger when a commit loses the compare-and-swap (HTTP 409).
+type Conflict struct {
+	ProfileID  string
+	Layer      string
+	Base       string // our base snapshot ("" = none)
+	RemoteHead string // the server's current head
+	Local      *snapshot.Manifest
+}
+
+// Merger is the phase-3 seam: a 3-way merge of (base, local, remote) that returns the id of the
+// merged snapshot it committed. Phase 2 plugs in NoMerge.
+type Merger interface {
+	Resolve(ctx context.Context, e *Engine, c Conflict) (snapshotID string, err error)
+}
+
+// ErrConflict is returned by NoMerge: the remote head moved and nothing is merged or changed.
+var ErrConflict = errors.New("remote head moved; merge required")
+
+type NoMerge struct{}
+
+func (NoMerge) Resolve(context.Context, *Engine, Conflict) (string, error) { return "", ErrConflict }
+
+type Engine struct {
+	St     *state.State
+	Cfg    *state.Config
+	API    *api.Client
+	Keys   *crypt.Keys
+	Pol    *policy.Policy
+	Merger Merger
+	Out    io.Writer
+	Err    io.Writer
+}
+
+func (e *Engine) printf(f string, a ...any) { fmt.Fprintf(e.Out, f, a...) }
+func (e *Engine) warnf(f string, a ...any)  { fmt.Fprintf(e.Err, "warning: "+f+"\n", a...) }
+
+// Open builds an Engine from on-disk state. The device must be enrolled and hold the master key.
+func Open(ctx context.Context, st *state.State, out, errw io.Writer) (*Engine, error) {
+	cfg, err := st.LoadConfig()
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Server == "" || cfg.DeviceID == "" {
+		return nil, errors.New("this device is not enrolled; run: foxsync enroll --server <origin>")
+	}
+	base, err := api.ParseServer(cfg.Server)
+	if err != nil {
+		return nil, err
+	}
+	mk, err := st.MasterKey()
+	if err != nil {
+		return nil, fmt.Errorf("no master key on this device (enrollment incomplete?): %w", err)
+	}
+	keys, err := crypt.DeriveKeys(mk)
+	if err != nil {
+		return nil, err
+	}
+	e := &Engine{St: st, Cfg: cfg, API: api.New(base, st.RefreshStore()), Keys: keys, Merger: NoMerge{}, Out: out, Err: errw}
+	e.Pol = e.loadPolicy(ctx)
+	return e, nil
+}
+
+// loadPolicy: server copy (cached on success) -> cached copy -> embedded default.
+func (e *Engine) loadPolicy(ctx context.Context) *policy.Policy {
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if b, err := e.API.Policy(cctx); err == nil {
+		if p, err := policy.Parse(b); err == nil {
+			_ = fsutil.MkdirPrivate(e.St.Env.DataDir)
+			_ = fsutil.WriteFileAtomic(e.St.PolicyCache(), b, 0o600)
+			return p
+		}
+	}
+	if b, err := os.ReadFile(e.St.PolicyCache()); err == nil {
+		if p, err := policy.Parse(b); err == nil {
+			return p
+		}
+	}
+	return policy.Embedded()
+}
+
+// Layers of a mapping: the shared common layer and the browser family's native layer.
+func layersOf(m state.Mapping) []layerSpec {
+	return []layerSpec{{"common", policy.Common}, {m.Family, policy.Native}}
+}
+
+type layerSpec struct{ Name, Target string }
+
+// ---- selecting profiles ----
+
+// LocalProfiles discovers profiles using the configured extra roots.
+func (e *Engine) LocalProfiles() ([]discover.Profile, error) {
+	return discover.Discover(e.St.Env.Home, e.Cfg.ExtraRoots)
+}
+
+// ResolveLocal finds one discovered profile by absolute path, "family:name", name or dir name.
+func ResolveLocal(ps []discover.Profile, sel string) (*discover.Profile, error) {
+	var hits []discover.Profile
+	for _, p := range ps {
+		if p.Path == sel || p.Family+":"+p.Name == sel || p.Name == sel || filepath.Base(p.Path) == sel {
+			hits = append(hits, p)
+		}
+	}
+	switch len(hits) {
+	case 0:
+		return nil, fmt.Errorf("no local profile matches %q (see: foxsync profiles)", sel)
+	case 1:
+		return &hits[0], nil
+	}
+	var names []string
+	for _, h := range hits {
+		names = append(names, h.Path)
+	}
+	return nil, fmt.Errorf("%q is ambiguous (%s); use the full path", sel, strings.Join(names, ", "))
+}
+
+// Mappings returns the linked profiles matching sel (all of them when sel is empty).
+func (e *Engine) Mappings(sel string) ([]state.Mapping, error) {
+	if sel == "" {
+		if len(e.Cfg.Mappings) == 0 {
+			return nil, errors.New("no profiles are linked yet; run: foxsync link <profile> --new <name>")
+		}
+		return e.Cfg.Mappings, nil
+	}
+	ps, err := e.LocalProfiles()
+	if err != nil {
+		return nil, err
+	}
+	p, err := ResolveLocal(ps, sel)
+	if err != nil {
+		return nil, err
+	}
+	m := e.Cfg.Mapping(p.Path)
+	if m == nil {
+		return nil, fmt.Errorf("profile %q is not linked; run: foxsync link %s --new <name>", sel, sel)
+	}
+	return []state.Mapping{*m}, nil
+}
+
+// ---- blobs and manifests ----
+
+func (e *Engine) cachePath(id string) string { return filepath.Join(e.St.BlobCacheDir(), id) }
+
+// blob returns verified plaintext for a blob id, using the local (encrypted) cache.
+func (e *Engine) blob(ctx context.Context, id string) ([]byte, error) {
+	if !api.ValidBlobID(id) {
+		return nil, errors.New("invalid blob id")
+	}
+	if ct, err := os.ReadFile(e.cachePath(id)); err == nil {
+		if pt, err := e.Keys.OpenBlob(id, ct); err == nil {
+			return pt, nil
+		}
+		_ = os.Remove(e.cachePath(id)) // corrupt cache entry
+	}
+	ct, err := e.API.GetBlob(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("download blob %s: %w", id[:8], err)
+	}
+	pt, err := e.Keys.OpenBlob(id, ct)
+	if err != nil {
+		return nil, fmt.Errorf("blob %s: %w", id[:8], err)
+	}
+	if err := fsutil.MkdirPrivate(e.St.BlobCacheDir()); err == nil {
+		_ = fsutil.WriteFileAtomic(e.cachePath(id), ct, 0o600)
+	}
+	return pt, nil
+}
+
+// LoadManifest fetches a snapshot's manifest. It returns the snapshot row, the raw plaintext
+// manifest bytes and the parsed manifest.
+func (e *Engine) LoadManifest(ctx context.Context, sid string) (*api.Snapshot, []byte, *snapshot.Manifest, error) {
+	s, err := e.API.GetSnapshot(ctx, sid)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	raw, err := e.blob(ctx, s.ManifestBlob)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	m, err := snapshot.ParseManifest(raw)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return s, raw, m, nil
+}
+
+// fetchLayer downloads (and verifies) the manifest and every chunk of a snapshot into the cache.
+func (e *Engine) fetchLayer(ctx context.Context, sid string) (*snapshot.Manifest, int, error) {
+	_, _, m, err := e.LoadManifest(ctx, sid)
+	if err != nil {
+		return nil, 0, err
+	}
+	fresh := 0
+	for _, id := range m.Blobs() {
+		if _, err := os.Stat(e.cachePath(id)); err == nil {
+			continue
+		}
+		if _, err := e.blob(ctx, id); err != nil {
+			return nil, 0, err
+		}
+		fresh++
+	}
+	return m, fresh, nil
+}
+
+func (e *Engine) pruneCache(maxAge time.Duration) {
+	ents, err := os.ReadDir(e.St.BlobCacheDir())
+	if err != nil {
+		return
+	}
+	for _, de := range ents {
+		if fi, err := de.Info(); err == nil && time.Since(fi.ModTime()) > maxAge && api.ValidBlobID(de.Name()) {
+			_ = os.Remove(filepath.Join(e.St.BlobCacheDir(), de.Name()))
+		}
+	}
+}

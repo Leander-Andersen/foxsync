@@ -1,0 +1,261 @@
+package snapshot
+
+import (
+	"bytes"
+	"crypto/rand"
+	"database/sql"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	_ "modernc.org/sqlite"
+
+	"foxsync/internal/crypt"
+	"foxsync/internal/places"
+	"foxsync/internal/policy"
+)
+
+func wr(t *testing.T, root, rel, content string, mode os.FileMode) {
+	t.Helper()
+	p := filepath.Join(root, rel)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func makePlaces(t *testing.T, path string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, err = db.Exec(`
+CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url LONGVARCHAR, title LONGVARCHAR, rev_host LONGVARCHAR, visit_count INTEGER DEFAULT 0, hidden INTEGER DEFAULT 0 NOT NULL, typed INTEGER DEFAULT 0 NOT NULL, frecency INTEGER DEFAULT -1 NOT NULL, last_visit_date INTEGER, guid TEXT, foreign_count INTEGER DEFAULT 0 NOT NULL, url_hash INTEGER DEFAULT 0 NOT NULL);
+CREATE TABLE moz_bookmarks (id INTEGER PRIMARY KEY, type INTEGER, fk INTEGER, parent INTEGER, position INTEGER, title LONGVARCHAR, keyword_id INTEGER, folder_type TEXT, dateAdded INTEGER, lastModified INTEGER, guid TEXT, syncStatus INTEGER DEFAULT 0 NOT NULL, syncChangeCounter INTEGER DEFAULT 1 NOT NULL);
+INSERT INTO moz_bookmarks (id,type,parent,position,guid) VALUES (1,2,0,0,'root________'),(2,2,1,0,'menu________'),(3,2,1,1,'toolbar_____'),(4,2,1,2,'unfiled_____'),(5,2,1,3,'mobile______');
+INSERT INTO moz_places (id,url,title,guid) VALUES (1,'https://example.org/','Example','AAAAAAAAAAAA'),(2,'https://waterfox.net/','Waterfox','BBBBBBBBBBBB');
+INSERT INTO moz_bookmarks (type,fk,parent,position,title,dateAdded,lastModified,guid) VALUES (1,1,3,0,'Example',1,2,'bmExample001'),(1,2,3,1,'Waterfox',1,3,'bmWaterfox01');
+PRAGMA user_version = 79;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func fakeProfile(t *testing.T) string {
+	dir := filepath.Join(t.TempDir(), "abc.default")
+	wr(t, dir, "prefs.js", `user_pref("browser.startup.homepage", "https://example.org");
+user_pref("waterfox.theme", "dark");
+user_pref("app.update.auto", false);
+user_pref("identity.fxaccounts.account.device.name", "secret-device");
+user_pref("services.sync.username", "me@example.org");
+user_pref("gfx.canvas.accelerated", true);
+user_pref("a.number", 12);
+`, 0o600)
+	wr(t, dir, "user.js", "user_pref(\"x\", 1);\n", 0o644)
+	wr(t, dir, "chrome/userChrome.css", "#nav-bar { color: red }\n", 0o644)
+	wr(t, dir, "xulstore.json", "{}", 0o600)
+	wr(t, dir, "unknown.bin", "native by default", 0o600)
+	wr(t, dir, "extensions.json", `{"addons":[{"id":"a@b","path":"`+dir+`/extensions/a@b.xpi"}]}`, 0o644)
+	wr(t, dir, "extensions/a@b.xpi", "PK-fake-xpi", 0o644)
+	// credentials and session data that must never be read into a snapshot
+	wr(t, dir, "logins.json", "SECRET-LOGINS", 0o600)
+	wr(t, dir, "key4.db", "SECRET-KEY", 0o600)
+	wr(t, dir, "cookies.sqlite", "SECRET-COOKIES", 0o600)
+	wr(t, dir, "sessionstore-backups/recovery.jsonlz4", "SECRET-SESSION", 0o600)
+	wr(t, dir, "storage/default/https+++example.com/ls/data.sqlite", "SECRET-WEBSTORAGE", 0o600)
+	wr(t, dir, "cache2/entries/x", "cache", 0o600)
+	wr(t, dir, "places.sqlite-wal", "wal", 0o600)
+	os.Symlink("127.0.0.1+1", filepath.Join(dir, "lock"))
+	makePlaces(t, filepath.Join(dir, "places.sqlite"))
+	return dir
+}
+
+func TestStageClassifyAndRoundTrip(t *testing.T) {
+	dir := fakeProfile(t)
+	pol := policy.Embedded()
+	keys, _ := crypt.DeriveKeys(crypt.MasterKey{1, 2, 3})
+	// a file larger than one chunk, to exercise chunking
+	big := make([]byte, crypt.ChunkSize+12345)
+	rand.Read(big)
+	os.WriteFile(filepath.Join(dir, "chrome", "big.bin"), big, 0o644)
+
+	st, err := Stage(dir, t.TempDir(), pol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Cleanup()
+
+	common, crefs, err := BuildLayer(st, "common", policy.Common, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	native, nrefs, err := BuildLayer(st, "waterfox", policy.Native, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// prefs split per policy
+	if common.Prefs["browser.startup.homepage"] != "https://example.org" || common.Prefs["a.number"] != int64(12) {
+		t.Errorf("common prefs: %#v", common.Prefs)
+	}
+	if native.Prefs["waterfox.theme"] != "dark" {
+		t.Errorf("native prefs: %#v", native.Prefs)
+	}
+	for _, name := range []string{"app.update.auto", "gfx.canvas.accelerated", "identity.fxaccounts.account.device.name", "services.sync.username"} {
+		if _, ok := common.Prefs[name]; ok {
+			t.Errorf("%s leaked into common", name)
+		}
+		if _, ok := native.Prefs[name]; ok {
+			t.Errorf("%s leaked into native", name)
+		}
+	}
+	// files
+	for _, want := range []string{"user.js", "chrome/userChrome.css", "chrome/big.bin", "extensions.json", "extensions/a@b.xpi"} {
+		if _, ok := common.Files[want]; !ok {
+			t.Errorf("common missing %s", want)
+		}
+	}
+	for _, want := range []string{"xulstore.json", "unknown.bin", "places.sqlite"} {
+		if _, ok := native.Files[want]; !ok {
+			t.Errorf("native missing %s", want)
+		}
+	}
+	if len(common.Files["chrome/big.bin"].Chunks) != 2 {
+		t.Errorf("big file chunks: %d", len(common.Files["chrome/big.bin"].Chunks))
+	}
+	if common.Bookmarks == nil || common.Bookmarks.Nodes["bmExample001"].URL != "https://example.org/" {
+		t.Errorf("bookmarks not extracted: %+v", common.Bookmarks)
+	}
+	// nothing sensitive in any manifest or chunk
+	all := map[string]bool{}
+	for _, m := range []*Manifest{common, native} {
+		raw, _ := m.Marshal()
+		for _, bad := range []string{"logins.json", "key4.db", "cookies.sqlite", "sessionstore", "storage/default", "cache2", "-wal", "lock", "secret-device", "me@example.org"} {
+			if bytes.Contains(raw, []byte(bad)) {
+				t.Errorf("manifest %s mentions %q", m.Layer, bad)
+			}
+		}
+		for p := range m.Files {
+			all[p] = true
+		}
+	}
+	for _, refs := range [][]ChunkRef{crefs, nrefs} {
+		for _, r := range refs {
+			pt, _ := r.Read()
+			if strings.Contains(string(pt), "SECRET-") {
+				t.Fatal("secret content staged")
+			}
+		}
+	}
+	// extensions.json is stored profile-path independent
+	for _, r := range crefs {
+		pt, _ := r.Read()
+		if bytes.Contains(pt, []byte(dir)) {
+			t.Fatal("absolute profile path leaked into a chunk")
+		}
+	}
+
+	// encrypt every chunk, then materialise into a fresh profile and compare
+	store := map[string][]byte{}
+	for _, refs := range [][]ChunkRef{crefs, nrefs} {
+		for _, r := range refs {
+			pt, _ := r.Read()
+			ct, err := keys.SealBlob(pt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			store[r.ID] = ct
+		}
+	}
+	target := filepath.Join(t.TempDir(), "other.default")
+	os.MkdirAll(target, 0o755)
+	// pre-existing local content: device-local prefs are kept, stale synced files removed
+	wr(t, target, "prefs.js", "user_pref(\"app.update.auto\", true);\nuser_pref(\"browser.startup.homepage\", \"old\");\nuser_pref(\"gone.pref\", 1);\n", 0o600)
+	wr(t, target, "chrome/stale.css", "stale", 0o644)
+	wr(t, target, "logins.json", "LOCAL-LOGINS-STAY", 0o600)
+	res, err := Materialise(ApplyInput{
+		ProfileDir: target, Pol: pol,
+		Layers: map[string]*Manifest{policy.Common: common, policy.Native: native},
+		Blob: func(id string) ([]byte, error) {
+			return keys.OpenBlob(id, store[id])
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Written == 0 || res.Deleted != 1 {
+		t.Errorf("result %+v", res)
+	}
+	if b, _ := os.ReadFile(filepath.Join(target, "logins.json")); string(b) != "LOCAL-LOGINS-STAY" {
+		t.Error("restore touched an excluded file")
+	}
+	if _, err := os.Stat(filepath.Join(target, "chrome/stale.css")); err == nil {
+		t.Error("stale synced file not removed")
+	}
+	got, _ := os.ReadFile(filepath.Join(target, "chrome/big.bin"))
+	if !bytes.Equal(got, big) {
+		t.Error("big file differs after round trip")
+	}
+	if fi, _ := os.Stat(filepath.Join(target, "user.js")); fi.Mode().Perm() != 0o644 {
+		t.Errorf("mode not kept: %v", fi.Mode())
+	}
+	ext, _ := os.ReadFile(filepath.Join(target, "extensions.json"))
+	if !bytes.Contains(ext, []byte(target+"/extensions/a@b.xpi")) {
+		t.Errorf("extensions.json path not remapped: %s", ext)
+	}
+	pj, _ := os.ReadFile(filepath.Join(target, "prefs.js"))
+	for _, want := range []string{`"app.update.auto", true`, `"browser.startup.homepage", "https://example.org"`, `"waterfox.theme", "dark"`} {
+		if !strings.Contains(string(pj), want) {
+			t.Errorf("prefs.js lacks %s:\n%s", want, pj)
+		}
+	}
+	if strings.Contains(string(pj), "gone.pref") {
+		t.Error("deleted common pref survived")
+	}
+	// bookmarks applied only if the schema is allowlisted: 79 is, so the target got them
+	tr, err := places.Extract(filepath.Join(target, "places.sqlite"))
+	if err != nil || tr.Nodes["bmWaterfox01"].URL != "https://waterfox.net/" {
+		t.Errorf("bookmarks after restore: %v %+v", err, tr)
+	}
+}
+
+func TestManifestDeterministicAndStabilise(t *testing.T) {
+	dir := fakeProfile(t)
+	pol := policy.Embedded()
+	keys, _ := crypt.DeriveKeys(crypt.MasterKey{9})
+	build := func() ([]byte, *Manifest) {
+		st, err := Stage(dir, t.TempDir(), pol)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Cleanup()
+		m, _, _ := BuildLayer(st, "common", policy.Common, keys)
+		b, _ := m.Marshal()
+		return b, m
+	}
+	a, am := build()
+	// touch a file without changing it
+	future := am.Files["user.js"].MTime + 1000
+	os.Chtimes(filepath.Join(dir, "user.js"), timeUnix(future), timeUnix(future))
+	b, bm := build()
+	if bytes.Equal(a, b) {
+		t.Fatal("expected an mtime difference before stabilising")
+	}
+	bm.Stabilise(am)
+	b2, _ := bm.Marshal()
+	if !bytes.Equal(a, b2) {
+		t.Fatal("stabilised manifest should be byte-identical to base")
+	}
+}
+
+func TestParseManifestRejectsTraversal(t *testing.T) {
+	for _, bad := range []string{`{"v":1,"files":{"../x":{"mode":420,"size":0,"chunks":[]}}}`, `{"v":1,"files":{"/etc/passwd":{"mode":420,"size":0,"chunks":[]}}}`, `{"v":2,"files":{}}`} {
+		if _, err := ParseManifest([]byte(bad)); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}

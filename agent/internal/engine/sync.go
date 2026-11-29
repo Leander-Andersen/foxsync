@@ -1,0 +1,118 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"foxsync/internal/api"
+	"foxsync/internal/state"
+)
+
+// Link maps a local profile directory to a logical profile (new, or an existing id) and
+// persists the mapping. The profile's browser family decides which native layer it uses.
+func (e *Engine) Link(ctx context.Context, sel, newName, toID string) (*state.Mapping, error) {
+	if (newName == "") == (toID == "") {
+		return nil, errors.New("give exactly one of --new <name> or --to <logical-id>")
+	}
+	ps, err := e.LocalProfiles()
+	if err != nil {
+		return nil, err
+	}
+	p, err := ResolveLocal(ps, sel)
+	if err != nil {
+		return nil, err
+	}
+	if !p.Exists {
+		return nil, fmt.Errorf("profile directory %s does not exist", p.Path)
+	}
+	if old := e.Cfg.Mapping(p.Path); old != nil {
+		return nil, fmt.Errorf("%s is already linked to %s (%s)", p.Path, old.LogicalID, old.LogicalName)
+	}
+	m := state.Mapping{Path: p.Path, Family: p.Family}
+	if newName != "" {
+		lp, err := e.API.CreateProfile(ctx, newName)
+		if err != nil {
+			return nil, err
+		}
+		m.LogicalID, m.LogicalName = lp.ID, lp.Name
+	} else {
+		if !api.ValidULID(toID) {
+			return nil, errors.New("--to needs a logical profile id (26 characters)")
+		}
+		all, err := e.API.ListProfiles(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, lp := range all {
+			if lp.ID == toID {
+				m.LogicalID, m.LogicalName = lp.ID, lp.Name
+			}
+		}
+		if m.LogicalID == "" {
+			return nil, fmt.Errorf("no logical profile %s on the server", toID)
+		}
+	}
+	e.Cfg.SetMapping(m)
+	if err := e.St.SaveConfig(e.Cfg); err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+type SyncOutcome struct {
+	Mapping  state.Mapping
+	Pushed   []LayerResult
+	Pulled   []PullResult
+	Applied  *RestoreResult
+	Note     string
+	Conflict *ConflictError
+	Err      error
+}
+
+// SyncProfile pushes, then pulls; the remote changes are applied only when the profile is not
+// in use and the layer had no local changes since its base.
+func (e *Engine) SyncProfile(ctx context.Context, m state.Mapping) SyncOutcome {
+	out := SyncOutcome{Mapping: m}
+	if !dirExists(m.Path) {
+		out.Err = fmt.Errorf("profile directory %s does not exist", m.Path)
+		return out
+	}
+	res, err := e.PushProfile(ctx, m)
+	out.Pushed = res
+	var ce *ConflictError
+	if errors.As(err, &ce) {
+		out.Conflict = ce
+		out.Note = "conflict; nothing applied locally"
+		return out
+	}
+	if err != nil {
+		out.Err = err
+		return out
+	}
+	var behind []string
+	for _, r := range res {
+		if r.Status == StBehind {
+			behind = append(behind, r.Layer)
+		}
+	}
+	if len(behind) == 0 {
+		return out
+	}
+	if out.Pulled, err = e.PullProfile(ctx, m); err != nil {
+		out.Err = err
+		return out
+	}
+	if in, why := inUse(m.Path); in {
+		out.Note = "remote changes downloaded (" + strings.Join(behind, ", ") + "); not applied while the profile is in use (" + why + ")"
+		return out
+	}
+	rr, err := e.RestoreProfile(ctx, m, RestoreOpts{Layers: behind})
+	if err != nil {
+		out.Err = err
+		return out
+	}
+	out.Applied = rr
+	return out
+}

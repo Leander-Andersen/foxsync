@@ -1,0 +1,201 @@
+// Package crypt implements foxsync's end-to-end encryption: key derivation from the account
+// master key, content-addressed blob ids, the blob container age(zstd(plaintext)), device key
+// pairs and master key wrapping.
+package crypt
+
+import (
+	"bytes"
+	"crypto/hkdf"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+
+	"filippo.io/age"
+	"filippo.io/age/armor"
+	"github.com/klauspost/compress/zstd"
+)
+
+const (
+	MasterKeySize = 32
+	// ChunkSize is the maximum plaintext size of a content blob.
+	ChunkSize = 8 << 20
+	// MaxManifestSize bounds a decrypted manifest (and any single decrypted blob we accept).
+	MaxManifestSize = 128 << 20
+
+	infoBlobKey  = "foxsync v1 blob-id hmac key"
+	infoIdentity = "foxsync v1 age x25519 identity"
+	recoveryHRP  = "fsrk"
+)
+
+type MasterKey [MasterKeySize]byte
+
+func NewMasterKey() (MasterKey, error) {
+	var k MasterKey
+	_, err := io.ReadFull(rand.Reader, k[:])
+	return k, err
+}
+
+// Keys are the secrets derived from the master key.
+type Keys struct {
+	BlobKey   []byte
+	Identity  *age.X25519Identity
+	Recipient *age.X25519Recipient
+}
+
+// DeriveKeys derives blob_key and the account age identity with HKDF-SHA256 (distinct info strings).
+func DeriveKeys(m MasterKey) (*Keys, error) {
+	blobKey, err := hkdf.Key(sha256.New, m[:], nil, infoBlobKey, 32)
+	if err != nil {
+		return nil, err
+	}
+	scalar, err := hkdf.Key(sha256.New, m[:], nil, infoIdentity, 32)
+	if err != nil {
+		return nil, err
+	}
+	enc, err := bech32Encode("age-secret-key-", scalar)
+	if err != nil {
+		return nil, err
+	}
+	id, err := age.ParseX25519Identity(strings.ToUpper(enc))
+	if err != nil {
+		return nil, fmt.Errorf("derive identity: %w", err)
+	}
+	return &Keys{BlobKey: blobKey, Identity: id, Recipient: id.Recipient()}, nil
+}
+
+// BlobID is hex(HMAC-SHA256(blob_key, plaintext)).
+func (k *Keys) BlobID(plaintext []byte) string {
+	h := hmac.New(sha256.New, k.BlobKey)
+	h.Write(plaintext)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// SealBlob returns age(zstd(plaintext)) encrypted to the account recipient.
+func (k *Keys) SealBlob(plaintext []byte) ([]byte, error) {
+	var buf bytes.Buffer
+	w, err := age.Encrypt(&buf, k.Recipient)
+	if err != nil {
+		return nil, err
+	}
+	zw, err := zstd.NewWriter(w, zstd.WithEncoderConcurrency(1))
+	if err != nil {
+		return nil, err
+	}
+	if _, err := zw.Write(plaintext); err != nil {
+		return nil, err
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	if err := w.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// OpenBlob decrypts and decompresses a blob and verifies that its HMAC equals wantID, so a
+// server cannot substitute content.
+func (k *Keys) OpenBlob(wantID string, ct []byte) ([]byte, error) {
+	r, err := age.Decrypt(bytes.NewReader(ct), k.Identity)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt blob: %w", err)
+	}
+	zr, err := zstd.NewReader(r, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(MaxManifestSize))
+	if err != nil {
+		return nil, err
+	}
+	defer zr.Close()
+	pt, err := io.ReadAll(io.LimitReader(zr, MaxManifestSize+1))
+	if err != nil {
+		return nil, fmt.Errorf("decompress blob: %w", err)
+	}
+	if len(pt) > MaxManifestSize {
+		return nil, errors.New("blob too large")
+	}
+	if !hmac.Equal([]byte(k.BlobID(pt)), []byte(wantID)) {
+		return nil, errors.New("blob content does not match its id")
+	}
+	return pt, nil
+}
+
+// ---- recovery key ----
+
+// EncodeRecovery renders the master key as a printable bech32 string with checksum.
+func EncodeRecovery(m MasterKey) string {
+	s, _ := bech32Encode(recoveryHRP, m[:])
+	// group for readability: fsrk1xxxx-xxxx-...
+	return groupString(s, 8)
+}
+
+func groupString(s string, n int) string {
+	var parts []string
+	for len(s) > n {
+		parts = append(parts, s[:n])
+		s = s[n:]
+	}
+	parts = append(parts, s)
+	return strings.Join(parts, "-")
+}
+
+func DecodeRecovery(s string) (MasterKey, error) {
+	var m MasterKey
+	hrp, data, err := bech32Decode(s)
+	if err != nil {
+		return m, fmt.Errorf("recovery key: %w", err)
+	}
+	if hrp != recoveryHRP || len(data) != MasterKeySize {
+		return m, errors.New("recovery key: not a foxsync recovery key")
+	}
+	copy(m[:], data)
+	return m, nil
+}
+
+// ---- device identity and key wrapping ----
+
+func GenerateDeviceIdentity() (*age.X25519Identity, error) { return age.GenerateX25519Identity() }
+
+// WrapMasterKey encrypts the master key to a device's age recipient; output is armored ASCII.
+func WrapMasterKey(m MasterKey, devicePubkey string) (string, error) {
+	rcpt, err := age.ParseX25519Recipient(devicePubkey)
+	if err != nil {
+		return "", fmt.Errorf("device pubkey: %w", err)
+	}
+	var buf bytes.Buffer
+	aw := armor.NewWriter(&buf)
+	w, err := age.Encrypt(aw, rcpt)
+	if err != nil {
+		return "", err
+	}
+	if _, err := w.Write(m[:]); err != nil {
+		return "", err
+	}
+	if err := w.Close(); err != nil {
+		return "", err
+	}
+	if err := aw.Close(); err != nil {
+		return "", err
+	}
+	return buf.String(), nil
+}
+
+func UnwrapMasterKey(wrapped string, id age.Identity) (MasterKey, error) {
+	var m MasterKey
+	r, err := age.Decrypt(armor.NewReader(strings.NewReader(wrapped)), id)
+	if err != nil {
+		return m, fmt.Errorf("unwrap master key: %w", err)
+	}
+	b, err := io.ReadAll(io.LimitReader(r, MasterKeySize+1))
+	if err != nil {
+		return m, err
+	}
+	if len(b) != MasterKeySize {
+		return m, errors.New("unwrapped key has wrong size")
+	}
+	copy(m[:], b)
+	return m, nil
+}

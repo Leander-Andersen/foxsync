@@ -1,0 +1,264 @@
+// Package service installs the background agent: a systemd --user unit when systemd --user is
+// usable, else a user crontab entry, else an XDG autostart .desktop file. Everything is
+// idempotent and per-user (no root).
+package service
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"foxsync/internal/fsutil"
+	"foxsync/internal/paths"
+)
+
+const (
+	Systemd   = "systemd"
+	Cron      = "cron"
+	Autostart = "autostart"
+
+	cronBegin = "# BEGIN foxsync (managed by foxsync install-service)"
+	cronEnd   = "# END foxsync"
+)
+
+type Options struct {
+	Method string // "" = auto
+	DryRun bool
+}
+
+type Result struct {
+	Method string
+	Detail []string
+}
+
+func unitPath(env paths.Env) string {
+	return filepath.Join(env.XDGConfig, "systemd", "user", "foxsync.service")
+}
+func desktopPath(env paths.Env) string {
+	return filepath.Join(env.XDGConfig, "autostart", "foxsync.desktop")
+}
+
+func realSystem() bool { return os.Getenv("FOXSYNC_HOME") == "" }
+
+func run(name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, name, args...).CombinedOutput()
+}
+
+func systemdUsable() bool {
+	if _, err := exec.LookPath("systemctl"); err != nil {
+		return false
+	}
+	_, err := run("systemctl", "--user", "show-environment")
+	return err == nil
+}
+
+func cronUsable() bool {
+	if _, err := exec.LookPath("crontab"); err != nil {
+		return false
+	}
+	_, err := run("crontab", "-l")
+	if err == nil {
+		return true
+	}
+	var ee *exec.ExitError
+	return errors.As(err, &ee) && ee.ExitCode() == 1 // "no crontab for user"
+}
+
+func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+func checkExe(exe string) error {
+	if !filepath.IsAbs(exe) || strings.ContainsAny(exe, "\n\r\x00") {
+		return fmt.Errorf("unsuitable executable path %q", exe)
+	}
+	return nil
+}
+
+func UnitText(exe string) string {
+	q := strings.ReplaceAll(exe, "%", "%%")
+	return fmt.Sprintf(`[Unit]
+Description=foxsync profile sync agent
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart="%s" daemon
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target
+`, q)
+}
+
+func DesktopText(exe string) string {
+	q := strings.NewReplacer(`\`, `\\\\`, `"`, `\"`, "`", "\\`", "$", `\$`).Replace(exe)
+	return fmt.Sprintf(`[Desktop Entry]
+Type=Application
+Name=foxsync
+Comment=Firefox/Waterfox profile sync agent
+Exec="%s" daemon
+Terminal=false
+X-GNOME-Autostart-enabled=true
+`, q)
+}
+
+func CronBlock(exe string) string {
+	return fmt.Sprintf("%s\n@reboot %s daemon >/dev/null 2>&1\n*/30 * * * * %s daemon >/dev/null 2>&1\n%s\n", cronBegin, shQuote(exe), shQuote(exe), cronEnd)
+}
+
+// stripBlock removes a previous managed block.
+func stripBlock(tab string) string {
+	var out []string
+	skip := false
+	for _, l := range strings.Split(tab, "\n") {
+		switch {
+		case l == cronBegin:
+			skip = true
+		case l == cronEnd:
+			skip = false
+		case !skip:
+			out = append(out, l)
+		}
+	}
+	return strings.TrimRight(strings.Join(out, "\n"), "\n")
+}
+
+func Install(env paths.Env, exe string, o Options) (*Result, error) {
+	if err := checkExe(exe); err != nil {
+		return nil, err
+	}
+	method := o.Method
+	if method == "" {
+		switch {
+		case realSystem() && systemdUsable():
+			method = Systemd
+		case realSystem() && cronUsable():
+			method = Cron
+		default:
+			method = Autostart
+		}
+	}
+	res := &Result{Method: method}
+	switch method {
+	case Systemd:
+		p := unitPath(env)
+		res.Detail = append(res.Detail, "unit: "+p)
+		if o.DryRun {
+			res.Detail = append(res.Detail, "(dry run) would write the unit and run: systemctl --user daemon-reload; systemctl --user enable --now foxsync.service")
+			return res, nil
+		}
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return nil, err
+		}
+		if err := fsutil.WriteFileAtomic(p, []byte(UnitText(exe)), 0o644); err != nil {
+			return nil, err
+		}
+		if !realSystem() {
+			res.Detail = append(res.Detail, "FOXSYNC_HOME is set: unit written but systemctl not invoked")
+			return res, nil
+		}
+		for _, args := range [][]string{{"--user", "daemon-reload"}, {"--user", "enable", "--now", "foxsync.service"}} {
+			if out, err := run("systemctl", args...); err != nil {
+				return nil, fmt.Errorf("systemctl %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+			}
+		}
+		res.Detail = append(res.Detail, "enabled and started foxsync.service")
+	case Cron:
+		block := CronBlock(exe)
+		if o.DryRun {
+			res.Detail = append(res.Detail, "(dry run) would add to the user crontab:\n"+block)
+			return res, nil
+		}
+		out, err := run("crontab", "-l")
+		cur := ""
+		if err == nil {
+			cur = string(out)
+		}
+		next := stripBlock(cur)
+		if next != "" {
+			next += "\n"
+		}
+		next += block
+		if next == cur {
+			res.Detail = append(res.Detail, "crontab already up to date")
+			return res, nil
+		}
+		cmd := exec.Command("crontab", "-")
+		cmd.Stdin = strings.NewReader(next)
+		if b, err := cmd.CombinedOutput(); err != nil {
+			return nil, fmt.Errorf("crontab: %v: %s", err, bytes.TrimSpace(b))
+		}
+		res.Detail = append(res.Detail, "crontab entries installed (@reboot + 30 minute watchdog)")
+	case Autostart:
+		p := desktopPath(env)
+		res.Detail = append(res.Detail, "autostart entry: "+p)
+		if o.DryRun {
+			return res, nil
+		}
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return nil, err
+		}
+		if err := fsutil.WriteFileAtomic(p, []byte(DesktopText(exe)), 0o644); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, fmt.Errorf("unknown method %q (systemd|cron|autostart)", method)
+	}
+	return res, nil
+}
+
+// Uninstall removes whatever Install may have created.
+func Uninstall(env paths.Env, o Options) ([]string, error) {
+	var done []string
+	if p := unitPath(env); fileExists(p) {
+		if realSystem() && !o.DryRun {
+			_, _ = run("systemctl", "--user", "disable", "--now", "foxsync.service")
+		}
+		if !o.DryRun {
+			if err := os.Remove(p); err != nil {
+				return done, err
+			}
+			if realSystem() {
+				_, _ = run("systemctl", "--user", "daemon-reload")
+			}
+		}
+		done = append(done, "removed "+p)
+	}
+	if p := desktopPath(env); fileExists(p) {
+		if !o.DryRun {
+			if err := os.Remove(p); err != nil {
+				return done, err
+			}
+		}
+		done = append(done, "removed "+p)
+	}
+	if realSystem() && cronUsable() {
+		if out, err := run("crontab", "-l"); err == nil && strings.Contains(string(out), cronBegin) {
+			if !o.DryRun {
+				next := stripBlock(string(out))
+				if next != "" {
+					next += "\n"
+				}
+				cmd := exec.Command("crontab", "-")
+				cmd.Stdin = strings.NewReader(next)
+				if b, err := cmd.CombinedOutput(); err != nil {
+					return done, fmt.Errorf("crontab: %v: %s", err, bytes.TrimSpace(b))
+				}
+			}
+			done = append(done, "removed crontab entries")
+		}
+	}
+	return done, nil
+}
+
+func fileExists(p string) bool { _, err := os.Lstat(p); return err == nil }

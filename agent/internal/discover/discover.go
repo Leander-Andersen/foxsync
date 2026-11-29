@@ -1,0 +1,148 @@
+// Package discover finds local Firefox / Waterfox profiles (DESIGN section 6.2).
+package discover
+
+import (
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"foxsync/internal/ini"
+)
+
+const (
+	Firefox  = "firefox"
+	Waterfox = "waterfox"
+)
+
+// Root is a directory that may contain profiles.ini / installs.ini.
+type Root struct {
+	Path   string `json:"path"`
+	Family string `json:"family"`
+}
+
+type Profile struct {
+	Family          string `json:"family"`
+	Root            string `json:"root"`
+	Path            string `json:"path"` // absolute profile directory
+	Name            string `json:"name"`
+	Default         bool   `json:"default"`
+	Exists          bool   `json:"exists"`
+	LastVersion     string `json:"last_version,omitempty"`      // compatibility.ini
+	LastPlatformDir string `json:"last_platform_dir,omitempty"` // compatibility.ini
+}
+
+// DefaultRoots lists the well-known roots relative to home, plus extras from config.
+func DefaultRoots(home string, extra []Root) []Root {
+	j := func(p ...string) string { return filepath.Join(append([]string{home}, p...)...) }
+	roots := []Root{
+		{j(".mozilla", "firefox"), Firefox},
+		{j(".config", "mozilla", "firefox"), Firefox},
+		{j(".var", "app", "org.mozilla.firefox", ".mozilla", "firefox"), Firefox},
+		{j("snap", "firefox", "common", ".mozilla", "firefox"), Firefox},
+		{j(".waterfox"), Waterfox},
+		{j(".var", "app", "net.waterfox.waterfox", ".waterfox"), Waterfox},
+	}
+	for _, e := range extra {
+		if e.Path != "" && (e.Family == Firefox || e.Family == Waterfox) {
+			roots = append(roots, Root{filepath.Clean(e.Path), e.Family})
+		}
+	}
+	return roots
+}
+
+// Discover reads every root's profiles.ini and installs.ini. Results are deduplicated by profile
+// directory and sorted by family, then name.
+func Discover(home string, extra []Root) ([]Profile, error) {
+	var out []Profile
+	seen := map[string]bool{}
+	for _, r := range DefaultRoots(home, extra) {
+		ps := readRoot(r)
+		for _, p := range ps {
+			if seen[p.Path] {
+				continue
+			}
+			seen[p.Path] = true
+			out = append(out, p)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Family != out[j].Family {
+			return out[i].Family < out[j].Family
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out, nil
+}
+
+func resolve(root, p string, isRelative bool) string {
+	p = strings.ReplaceAll(p, "\\", "/")
+	if isRelative || !filepath.IsAbs(p) {
+		return filepath.Clean(filepath.Join(root, p))
+	}
+	return filepath.Clean(p)
+}
+
+func readRoot(r Root) []Profile {
+	data, err := os.ReadFile(filepath.Join(r.Path, "profiles.ini"))
+	if err != nil {
+		return nil
+	}
+	secs := ini.Parse(data)
+
+	// install defaults: [InstallXXXX] Default=<relative path> in profiles.ini, and installs.ini [HASH].
+	installDefaults := map[string]bool{}
+	for _, s := range secs {
+		if strings.HasPrefix(s.Name, "Install") {
+			if d := s.Keys["Default"]; d != "" {
+				installDefaults[resolve(r.Path, d, true)] = true
+			}
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(r.Path, "installs.ini")); err == nil {
+		for _, s := range ini.Parse(b) {
+			if d := s.Keys["Default"]; d != "" {
+				installDefaults[resolve(r.Path, d, true)] = true
+			}
+		}
+	}
+
+	var out []Profile
+	for _, s := range secs {
+		if !strings.HasPrefix(s.Name, "Profile") {
+			continue
+		}
+		path := s.Keys["Path"]
+		if path == "" {
+			continue
+		}
+		abs := resolve(r.Path, path, s.Keys["IsRelative"] == "1")
+		p := Profile{
+			Family:  r.Family,
+			Root:    r.Path,
+			Path:    abs,
+			Name:    s.Keys["Name"],
+			Default: s.Keys["Default"] == "1" || installDefaults[abs],
+		}
+		if p.Name == "" {
+			p.Name = filepath.Base(abs)
+		}
+		if fi, err := os.Stat(abs); err == nil && fi.IsDir() {
+			p.Exists = true
+			p.LastVersion, p.LastPlatformDir = readCompat(abs)
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+func readCompat(dir string) (version, platformDir string) {
+	b, err := os.ReadFile(filepath.Join(dir, "compatibility.ini"))
+	if err != nil {
+		return "", ""
+	}
+	if s, ok := ini.Get(ini.Parse(b), "Compatibility"); ok {
+		return s.Keys["LastVersion"], s.Keys["LastPlatformDir"]
+	}
+	return "", ""
+}

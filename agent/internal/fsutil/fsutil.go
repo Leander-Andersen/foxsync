@@ -1,0 +1,140 @@
+// Package fsutil holds small filesystem helpers: atomic writes, private dirs, path safety.
+package fsutil
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+)
+
+// MkdirPrivate creates dir (and parents) with mode 0700.
+func MkdirPrivate(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return nil
+}
+
+// WriteFileAtomic writes data to a temp file in the same directory, fsyncs it and renames it over
+// name. The file ends up with the given mode.
+func WriteFileAtomic(name string, data []byte, mode fs.FileMode) error {
+	dir := filepath.Dir(name)
+	tmp, err := os.CreateTemp(dir, ".tmp-"+filepath.Base(name)+"-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := func() { _ = os.Remove(tmpName) }
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := os.Rename(tmpName, name); err != nil {
+		cleanup()
+		return err
+	}
+	syncDir(dir)
+	return nil
+}
+
+// CopyFileAtomic copies src to dst atomically with the given mode.
+func CopyFileAtomic(src, dst string, mode fs.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".tmp-"+filepath.Base(dst)+"-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if _, err := io.Copy(tmp, in); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, dst); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
+}
+
+func syncDir(dir string) {
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+}
+
+// SafeRel validates a manifest-supplied relative slash path: no absolute paths, no "..", no
+// empty or "." elements, no NUL, no backslashes. It returns the cleaned path.
+func SafeRel(p string) (string, error) {
+	if p == "" || strings.ContainsAny(p, "\x00\\") || strings.HasPrefix(p, "/") {
+		return "", fmt.Errorf("unsafe path %q", p)
+	}
+	if path.Clean(p) != p {
+		return "", fmt.Errorf("unsafe path %q", p)
+	}
+	for _, part := range strings.Split(p, "/") {
+		if part == "" || part == "." || part == ".." {
+			return "", fmt.Errorf("unsafe path %q", p)
+		}
+	}
+	return p, nil
+}
+
+// ResolveUnder joins root and rel and verifies that no existing component of the result is a
+// symlink (so a write cannot be redirected outside root).
+func ResolveUnder(root, rel string) (string, error) {
+	if _, err := SafeRel(rel); err != nil {
+		return "", err
+	}
+	cur := root
+	parts := strings.Split(rel, "/")
+	for i, part := range parts {
+		cur = filepath.Join(cur, part)
+		fi, err := os.Lstat(cur)
+		if errors.Is(err, fs.ErrNotExist) {
+			// the rest does not exist yet; nothing to follow
+			return filepath.Join(append([]string{root}, parts...)...), nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if fi.Mode()&fs.ModeSymlink != 0 {
+			return "", fmt.Errorf("refusing to follow symlink at %q", strings.Join(parts[:i+1], "/"))
+		}
+	}
+	return cur, nil
+}

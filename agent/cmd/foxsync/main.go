@@ -1,0 +1,548 @@
+// Command foxsync is the foxsync agent CLI.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"foxsync/internal/discover"
+	"foxsync/internal/engine"
+	"foxsync/internal/service"
+	"foxsync/internal/state"
+)
+
+var version = "0.2.0-dev"
+
+const usage = `foxsync - sync Firefox / Waterfox profiles (end-to-end encrypted)
+
+usage: foxsync <command> [flags]
+
+  enroll --server <origin> [--name <device>] [--recovery-key <key>|-] [--first-device]
+  unlock --recovery-key <key>|-       finish key setup on an enrolled device
+  install-service [--method systemd|cron|autostart] [--dry-run]
+  uninstall-service
+  profiles [--json]                   local profiles and their logical mapping
+  link <local-profile> (--new <name> | --to <logical-id>)
+  push [profile]                      snapshot + upload changed layers
+  pull [profile]                      download the remote head (does not apply it)
+  restore [profile] [--snapshot id]   apply remote state (profile must be closed)
+  status [profile] [--changes]
+  sync [profile]                      push, then pull/apply when safe
+  inspect <profile> [--snapshot id]   list what a snapshot contains (paths, pref names, no values)
+  daemon [--interval minutes]         run sync periodically (stub)
+  version
+
+exit status: 0 ok, 1 error, 2 usage, 3 conflict (remote head moved; nothing changed locally)
+`
+
+type exitError struct {
+	code int
+	msg  string
+}
+
+func (e *exitError) Error() string { return e.msg }
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
+	stop()
+	if err != nil {
+		var ee *exitError
+		code := 1
+		if errors.As(err, &ee) {
+			code = ee.code
+		}
+		var ce *engine.ConflictError
+		if errors.As(err, &ce) {
+			code = 3
+		}
+		if err.Error() != "" {
+			fmt.Fprintln(os.Stderr, "foxsync:", err)
+		}
+		os.Exit(code)
+	}
+}
+
+func usageErr(f string, a ...any) error { return &exitError{2, fmt.Sprintf(f, a...)} }
+
+// parse allows flags after positional arguments (go's flag package stops at the first one).
+func parse(fs *flag.FlagSet, args []string) ([]string, error) {
+	fs.SetOutput(io.Discard)
+	var pos []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil, &exitError{0, ""}
+			}
+			return nil, usageErr("%v", err)
+		}
+		if fs.NArg() == 0 {
+			return pos, nil
+		}
+		pos = append(pos, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
+}
+
+func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) error {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		fmt.Fprint(out, usage)
+		return nil
+	}
+	cmd, rest := args[0], args[1:]
+	st, err := state.Open()
+	if err != nil {
+		return err
+	}
+	switch cmd {
+	case "version":
+		fmt.Fprintln(out, "foxsync", version)
+		return nil
+	case "enroll":
+		return cmdEnroll(ctx, st, rest, in, out, errw)
+	case "unlock":
+		fs := flag.NewFlagSet("unlock", flag.ContinueOnError)
+		key := fs.String("recovery-key", "", "recovery key, or - to read it from stdin")
+		if _, err := parse(fs, rest); err != nil {
+			return err
+		}
+		k := firstNonEmpty(*key, os.Getenv("FOXSYNC_RECOVERY_KEY"))
+		if k == "-" {
+			line, _ := bufioLine(in)
+			k = line
+		}
+		if k == "" {
+			return usageErr("unlock needs --recovery-key")
+		}
+		return engine.Unlock(ctx, st, k, engine.EnrollOpts{Out: out, Err: errw})
+	case "install-service", "uninstall-service":
+		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+		method := fs.String("method", "", "systemd|cron|autostart (default: first that works)")
+		dry := fs.Bool("dry-run", false, "show what would be done")
+		if _, err := parse(fs, rest); err != nil {
+			return err
+		}
+		if cmd == "uninstall-service" {
+			done, err := service.Uninstall(st.Env, service.Options{DryRun: *dry})
+			for _, d := range done {
+				fmt.Fprintln(out, d)
+			}
+			if err == nil && len(done) == 0 {
+				fmt.Fprintln(out, "nothing to remove")
+			}
+			return err
+		}
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		r, err := service.Install(st.Env, exe, service.Options{Method: *method, DryRun: *dry})
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "service method: %s\n", r.Method)
+		for _, d := range r.Detail {
+			fmt.Fprintln(out, " ", d)
+		}
+		return nil
+	case "profiles":
+		return cmdProfiles(st, rest, out)
+	}
+
+	// everything below needs an enrolled device with a master key
+	e, err := engine.Open(ctx, st, out, errw)
+	if err != nil {
+		return err
+	}
+	switch cmd {
+	case "link":
+		fs := flag.NewFlagSet("link", flag.ContinueOnError)
+		newName := fs.String("new", "", "create a new logical profile with this name")
+		to := fs.String("to", "", "link to an existing logical profile id")
+		pos, err := parse(fs, rest)
+		if err != nil {
+			return err
+		}
+		if len(pos) != 1 {
+			return usageErr("link needs exactly one local profile")
+		}
+		m, err := e.Link(ctx, pos[0], *newName, *to)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "linked %s (%s) -> logical profile %s %q; layers: common + %s\n", m.Path, m.Family, m.LogicalID, m.LogicalName, m.Family)
+		return nil
+	case "push", "pull", "sync", "status":
+		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+		changes := fs.Bool("changes", false, "status: also check for local changes (takes a snapshot)")
+		pos, err := parse(fs, rest)
+		if err != nil {
+			return err
+		}
+		if len(pos) > 1 {
+			return usageErr("at most one profile")
+		}
+		sel := ""
+		if len(pos) == 1 {
+			sel = pos[0]
+		}
+		ms, err := e.Mappings(sel)
+		if err != nil {
+			return err
+		}
+		return runOnMappings(ctx, e, cmd, ms, *changes, out, errw)
+	case "restore":
+		fs := flag.NewFlagSet("restore", flag.ContinueOnError)
+		snap := fs.String("snapshot", "", "snapshot id to restore (its layer only)")
+		pos, err := parse(fs, rest)
+		if err != nil {
+			return err
+		}
+		if len(pos) > 1 {
+			return usageErr("at most one profile")
+		}
+		sel := ""
+		if len(pos) == 1 {
+			sel = pos[0]
+		} else if *snap != "" {
+			return usageErr("--snapshot needs a profile")
+		}
+		ms, err := e.Mappings(sel)
+		if err != nil {
+			return err
+		}
+		var firstErr error
+		for _, m := range ms {
+			r, err := e.RestoreProfile(ctx, m, engine.RestoreOpts{Snapshot: *snap})
+			if err != nil {
+				fmt.Fprintf(errw, "%s: %v\n", m.Path, err)
+				if firstErr == nil {
+					firstErr = errors.New("")
+				}
+				continue
+			}
+			printRestore(out, m, r)
+		}
+		return firstErr
+	case "inspect":
+		fs := flag.NewFlagSet("inspect", flag.ContinueOnError)
+		snap := fs.String("snapshot", "", "snapshot id (default: remote head of each layer)")
+		pos, err := parse(fs, rest)
+		if err != nil {
+			return err
+		}
+		if len(pos) != 1 {
+			return usageErr("inspect needs one profile")
+		}
+		ms, err := e.Mappings(pos[0])
+		if err != nil {
+			return err
+		}
+		return e.Inspect(ctx, ms[0], *snap)
+	case "daemon":
+		fs := flag.NewFlagSet("daemon", flag.ContinueOnError)
+		iv := fs.Int("interval", 0, "minutes between syncs (default from config, else 15)")
+		if _, err := parse(fs, rest); err != nil {
+			return err
+		}
+		return cmdDaemon(ctx, st, e, *iv, out, errw)
+	}
+	fmt.Fprint(errw, usage)
+	return usageErr("unknown command %q", cmd)
+}
+
+func firstNonEmpty(s ...string) string {
+	for _, x := range s {
+		if x != "" {
+			return x
+		}
+	}
+	return ""
+}
+
+func bufioLine(r io.Reader) (string, error) {
+	var sb strings.Builder
+	buf := make([]byte, 1)
+	for {
+		n, err := r.Read(buf)
+		if n > 0 {
+			if buf[0] == '\n' {
+				break
+			}
+			sb.WriteByte(buf[0])
+		}
+		if err != nil {
+			return strings.TrimSpace(sb.String()), err
+		}
+	}
+	return strings.TrimSpace(sb.String()), nil
+}
+
+func isTTY(f *os.File) bool {
+	_, err := unix.IoctlGetTermios(int(f.Fd()), unix.TCGETS)
+	return err == nil
+}
+
+func cmdEnroll(ctx context.Context, st *state.State, args []string, in io.Reader, out, errw io.Writer) error {
+	fs := flag.NewFlagSet("enroll", flag.ContinueOnError)
+	server := fs.String("server", "", "server origin, e.g. https://foxsync.isame12.no")
+	name := fs.String("name", "", "device name (default: hostname)")
+	rk := fs.String("recovery-key", "", "recovery key of an existing account (or - to read stdin)")
+	first := fs.Bool("first-device", false, "this is the first device: generate the master key")
+	force := fs.Bool("force", false, "enroll again although this machine is already enrolled")
+	wait := fs.Duration("wait-key", 0, "how long to wait for another device to wrap the master key (default 10m)")
+	poll := fs.Duration("poll-interval", 0, "override the poll interval (testing)")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	if *server == "" {
+		return usageErr("enroll needs --server <origin>")
+	}
+	key := firstNonEmpty(*rk, os.Getenv("FOXSYNC_RECOVERY_KEY"))
+	f, _ := in.(*os.File)
+	return engine.Enroll(ctx, st, engine.EnrollOpts{
+		Server: *server, Name: *name, RecoveryKey: key, FirstDevice: *first, Force: *force,
+		WaitKey: *wait, PollEvery: *poll, In: in, Out: out, Err: errw,
+		Interactive: f != nil && isTTY(f),
+	})
+}
+
+func cmdProfiles(st *state.State, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("profiles", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "machine readable output")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	cfg, err := st.LoadConfig()
+	if err != nil {
+		return err
+	}
+	ps, err := discover.Discover(st.Env.Home, cfg.ExtraRoots)
+	if err != nil {
+		return err
+	}
+	type row struct {
+		discover.Profile
+		InUse       bool   `json:"in_use"`
+		InUseWhy    string `json:"in_use_why,omitempty"`
+		LogicalID   string `json:"logical_id,omitempty"`
+		LogicalName string `json:"logical_name,omitempty"`
+	}
+	var rows []row
+	for _, p := range ps {
+		r := row{Profile: p}
+		if p.Exists {
+			r.InUse, r.InUseWhy = discover.InUse(p.Path)
+		}
+		if m := cfg.Mapping(p.Path); m != nil {
+			r.LogicalID, r.LogicalName = m.LogicalID, m.LogicalName
+		}
+		rows = append(rows, r)
+	}
+	if *asJSON {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(rows)
+	}
+	if len(rows) == 0 {
+		fmt.Fprintln(out, "no Firefox or Waterfox profiles found")
+		return nil
+	}
+	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "FAMILY\tNAME\tDEFAULT\tIN-USE\tLOGICAL\tPATH")
+	for _, r := range rows {
+		logical := "-"
+		if r.LogicalID != "" {
+			logical = r.LogicalName + " (" + r.LogicalID + ")"
+		}
+		path := r.Path
+		if !r.Exists {
+			path += " (missing)"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Family, r.Name, yn(r.Default), yn(r.InUse), logical, path)
+	}
+	return tw.Flush()
+}
+
+func yn(b bool) string {
+	if b {
+		return "yes"
+	}
+	return "no"
+}
+
+func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state.Mapping, changes bool, out, errw io.Writer) error {
+	var failed bool
+	var conflict *engine.ConflictError
+	for _, m := range ms {
+		fmt.Fprintf(out, "== %s (%s, %s)\n", m.LogicalName, m.Family, m.Path)
+		switch cmd {
+		case "push":
+			res, err := e.PushProfile(ctx, m)
+			printPush(out, res)
+			if err != nil {
+				var ce *engine.ConflictError
+				if errors.As(err, &ce) {
+					conflict = ce
+				} else {
+					fmt.Fprintf(errw, "error: %v\n", err)
+					failed = true
+				}
+			}
+		case "pull":
+			res, err := e.PullProfile(ctx, m)
+			for _, r := range res {
+				switch {
+				case r.Head == "":
+					fmt.Fprintf(out, "  %-9s no snapshots on the server yet\n", r.Layer)
+				default:
+					fmt.Fprintf(out, "  %-9s head %s downloaded (%d new blobs)%s\n", r.Layer, r.Head, r.Blobs, map[bool]string{true: ", differs from local base - run restore to apply", false: ""}[r.New])
+				}
+			}
+			if err != nil {
+				fmt.Fprintf(errw, "error: %v\n", err)
+				failed = true
+			}
+		case "sync":
+			o := e.SyncProfile(ctx, m)
+			printPush(out, o.Pushed)
+			for _, r := range o.Pulled {
+				fmt.Fprintf(out, "  pulled    %s head %s\n", r.Layer, r.Head)
+			}
+			if o.Applied != nil {
+				printRestore(out, m, o.Applied)
+			}
+			if o.Note != "" {
+				fmt.Fprintln(out, "  note:", o.Note)
+			}
+			if o.Conflict != nil {
+				conflict = o.Conflict
+			}
+			if o.Err != nil {
+				fmt.Fprintf(errw, "error: %v\n", o.Err)
+				failed = true
+			}
+		case "status":
+			s, err := e.StatusProfile(ctx, m, changes)
+			if err != nil {
+				fmt.Fprintf(errw, "error: %v\n", err)
+				failed = true
+				continue
+			}
+			state := "closed"
+			if s.InUse {
+				state = "IN USE (" + s.Why + ")"
+			}
+			if !s.Exists {
+				state = "directory missing"
+			}
+			fmt.Fprintf(out, "  browser: %s\n", state)
+			for _, l := range s.Layers {
+				line := fmt.Sprintf("  %-9s base=%s head=%s pulled=%s", l.Layer, dash(l.Base), dash(l.Head), dash(l.Pulled))
+				switch {
+				case l.Base == l.Head && l.Head != "":
+					line += "  [in sync]"
+				case l.Head != "" && l.Base != l.Head:
+					line += "  [remote has newer]"
+				case l.Head == "":
+					line += "  [no remote snapshot]"
+				}
+				if l.Changed != nil {
+					line += map[bool]string{true: "  [local changes]", false: "  [no local changes]"}[*l.Changed]
+				}
+				fmt.Fprintln(out, line)
+			}
+		}
+	}
+	if conflict != nil {
+		return conflict
+	}
+	if failed {
+		return &exitError{1, ""}
+	}
+	return nil
+}
+
+func dash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func printPush(out io.Writer, res []engine.LayerResult) {
+	for _, r := range res {
+		switch r.Status {
+		case engine.StPushed:
+			fmt.Fprintf(out, "  %-9s pushed snapshot %s\n", r.Layer, r.Snapshot)
+		case engine.StUnchanged:
+			fmt.Fprintf(out, "  %-9s unchanged %s\n", r.Layer, r.Detail)
+		case engine.StBehind:
+			fmt.Fprintf(out, "  %-9s no local changes; remote head %s is newer (pull/restore)\n", r.Layer, r.Head)
+		case engine.StConflict:
+			fmt.Fprintf(out, "  %-9s CONFLICT %s\n", r.Layer, r.Detail)
+		}
+	}
+}
+
+func printRestore(out io.Writer, m state.Mapping, r *engine.RestoreResult) {
+	fmt.Fprintf(out, "  restored %s: %d files written, %d removed; backup %s\n", m.Path, r.Apply.Written, r.Apply.Deleted, r.Backup)
+	for l, sid := range r.Applied {
+		fmt.Fprintf(out, "    %-9s -> %s\n", l, sid)
+	}
+	if b := r.Apply.Bookmarks; b != nil {
+		fmt.Fprintf(out, "    bookmarks: %d inserted, %d updated, %d removed\n", b.Inserted, b.Updated, b.Deleted)
+	}
+	for _, w := range r.Apply.Warnings {
+		fmt.Fprintf(out, "    warning: %s\n", w)
+	}
+}
+
+func cmdDaemon(ctx context.Context, st *state.State, e *engine.Engine, interval int, out, errw io.Writer) error {
+	unlock, err := st.TryLock("daemon.lock")
+	if err != nil {
+		if errors.Is(err, state.ErrLocked) {
+			return nil // another daemon is running (cron watchdog case)
+		}
+		return err
+	}
+	defer unlock()
+	if interval <= 0 {
+		interval = e.Cfg.SyncIntervalMinutes
+	}
+	if interval <= 0 {
+		interval = 15
+	}
+	// TODO(phase 3): file watching, push-on-browser-exit, apply-on-close, cross-browser guard.
+	for {
+		if cfg, err := st.LoadConfig(); err == nil {
+			e.Cfg = cfg
+		}
+		for _, m := range e.Cfg.Mappings {
+			o := e.SyncProfile(ctx, m)
+			if o.Err != nil {
+				fmt.Fprintf(errw, "%s: %v\n", m.Path, o.Err)
+			}
+			if o.Conflict != nil {
+				fmt.Fprintf(errw, "%s: %v\n", m.Path, o.Conflict)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(time.Duration(interval) * time.Minute):
+		}
+	}
+}

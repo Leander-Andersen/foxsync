@@ -1,0 +1,119 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"foxsync/internal/snapshot"
+	"foxsync/internal/state"
+)
+
+type PullResult struct {
+	Layer string
+	Head  string // "" when the layer has no snapshots yet
+	New   bool   // head differs from our base
+	Blobs int    // blobs downloaded
+}
+
+// PullProfile downloads the remote head snapshot of each layer into the local (encrypted)
+// cache and records it as "pulled". Nothing in the profile directory is touched.
+func (e *Engine) PullProfile(ctx context.Context, m state.Mapping) ([]PullResult, error) {
+	var out []PullResult
+	for _, l := range layersOf(m) {
+		head, err := e.API.Head(ctx, m.LogicalID, l.Name)
+		if err != nil {
+			return out, err
+		}
+		r := PullResult{Layer: l.Name, Head: head}
+		if head != "" {
+			_, n, err := e.fetchLayer(ctx, head)
+			if err != nil {
+				return out, fmt.Errorf("layer %s: %w", l.Name, err)
+			}
+			r.Blobs = n
+			if err := e.St.SetPulled(m.LogicalID, l.Name, head); err != nil {
+				return out, err
+			}
+			base, _ := e.St.Base(m.LogicalID, l.Name)
+			r.New = base != head
+		}
+		out = append(out, r)
+	}
+	e.pruneCache(30 * 24 * time.Hour)
+	return out, nil
+}
+
+// Status of one linked profile.
+type LayerStatus struct {
+	Layer   string
+	Base    string
+	Head    string
+	Pulled  string
+	Changed *bool // local changes since base (only with --changes)
+}
+
+type ProfileStatus struct {
+	Mapping state.Mapping
+	Exists  bool
+	InUse   bool
+	Why     string
+	Layers  []LayerStatus
+}
+
+func (e *Engine) StatusProfile(ctx context.Context, m state.Mapping, checkChanges bool) (*ProfileStatus, error) {
+	ps := &ProfileStatus{Mapping: m}
+	ps.Exists = dirExists(m.Path)
+	if ps.Exists {
+		ps.InUse, ps.Why = inUse(m.Path)
+	}
+	var st *snapshot.Staged
+	if checkChanges && ps.Exists {
+		if err := e.St.MkdirData(e.St.TmpDir()); err != nil {
+			return nil, err
+		}
+		var err error
+		if st, err = snapshot.Stage(m.Path, e.St.TmpDir(), e.Pol); err != nil {
+			return nil, err
+		}
+		defer st.Cleanup()
+	}
+	for _, l := range layersOf(m) {
+		ls := LayerStatus{Layer: l.Name}
+		var err error
+		if ls.Head, err = e.API.Head(ctx, m.LogicalID, l.Name); err != nil {
+			return nil, err
+		}
+		ls.Base, _ = e.St.Base(m.LogicalID, l.Name)
+		ls.Pulled, _ = e.St.Pulled(m.LogicalID, l.Name)
+		if st != nil {
+			changed, err := e.localChanged(ctx, m, st, l, ls.Base)
+			if err != nil {
+				return nil, err
+			}
+			ls.Changed = &changed
+		}
+		ps.Layers = append(ps.Layers, ls)
+	}
+	return ps, nil
+}
+
+func (e *Engine) localChanged(ctx context.Context, m state.Mapping, st *snapshot.Staged, l layerSpec, base string) (bool, error) {
+	man, _, err := snapshot.BuildLayer(st, l.Name, l.Target, e.Keys)
+	if err != nil {
+		return false, err
+	}
+	if base == "" {
+		return len(man.Files) > 0 || len(man.Prefs) > 0 || man.Bookmarks != nil, nil
+	}
+	_, raw, bm, err := e.LoadManifest(ctx, base)
+	if err != nil {
+		return false, err
+	}
+	man.Stabilise(bm)
+	now, err := man.Marshal()
+	if err != nil {
+		return false, err
+	}
+	return !e.sameAsBase(m, l.Name, base, now, raw), nil
+}

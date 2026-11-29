@@ -1,0 +1,125 @@
+package crypt
+
+import (
+	"bytes"
+	"crypto/rand"
+	"strings"
+	"testing"
+)
+
+func testMaster(b byte) MasterKey {
+	var m MasterKey
+	for i := range m {
+		m[i] = b + byte(i)
+	}
+	return m
+}
+
+func TestHKDFDeterministicAndDistinct(t *testing.T) {
+	m := testMaster(1)
+	a, err := DeriveKeys(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := DeriveKeys(m)
+	if !bytes.Equal(a.BlobKey, b.BlobKey) || a.Recipient.String() != b.Recipient.String() {
+		t.Fatal("derivation not deterministic")
+	}
+	if a.BlobID([]byte("x")) != b.BlobID([]byte("x")) {
+		t.Fatal("blob id not deterministic")
+	}
+	c, _ := DeriveKeys(testMaster(2))
+	if bytes.Equal(a.BlobKey, c.BlobKey) || a.Recipient.String() == c.Recipient.String() {
+		t.Fatal("different masters derived the same keys")
+	}
+	if a.BlobID([]byte("x")) == c.BlobID([]byte("x")) {
+		t.Fatal("blob ids must depend on the key")
+	}
+	if bytes.Equal(a.BlobKey, m[:]) {
+		t.Fatal("blob key equals master")
+	}
+	if len(a.BlobID(nil)) != 64 {
+		t.Fatal("blob id length")
+	}
+}
+
+func TestBlobRoundTrip(t *testing.T) {
+	k, _ := DeriveKeys(testMaster(7))
+	for _, size := range []int{0, 1, 1000, ChunkSize} {
+		pt := make([]byte, size)
+		if size > 0 {
+			rand.Read(pt[:size/2]) // half random, half zeros: exercises compression
+		}
+		id := k.BlobID(pt)
+		ct, err := k.SealBlob(pt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if size > 0 && bytes.Contains(ct, pt[:min(size, 64)]) {
+			t.Fatal("plaintext leaked into ciphertext")
+		}
+		if len(ct) > 10<<20 {
+			t.Fatalf("blob %d bytes exceeds server limit", len(ct))
+		}
+		got, err := k.OpenBlob(id, ct)
+		if err != nil || !bytes.Equal(got, pt) {
+			t.Fatalf("size %d: err=%v equal=%v", size, err, bytes.Equal(got, pt))
+		}
+		if _, err := k.OpenBlob(strings.Repeat("0", 64), ct); err == nil {
+			t.Fatal("wrong id accepted")
+		}
+	}
+	other, _ := DeriveKeys(testMaster(9))
+	ct, _ := k.SealBlob([]byte("secret"))
+	if _, err := other.OpenBlob(k.BlobID([]byte("secret")), ct); err == nil {
+		t.Fatal("decrypted with the wrong key")
+	}
+}
+
+func TestRecoveryKey(t *testing.T) {
+	m, _ := NewMasterKey()
+	s := EncodeRecovery(m)
+	if !strings.HasPrefix(s, "fsrk1") {
+		t.Fatal(s)
+	}
+	got, err := DecodeRecovery(s)
+	if err != nil || got != m {
+		t.Fatalf("round trip failed: %v", err)
+	}
+	// typo is detected by the checksum
+	bad := []byte(s)
+	i := len(bad) - 3
+	if bad[i] == 'q' {
+		bad[i] = 'p'
+	} else {
+		bad[i] = 'q'
+	}
+	if _, err := DecodeRecovery(string(bad)); err == nil {
+		t.Fatal("corrupted recovery key accepted")
+	}
+	if _, err := DecodeRecovery(strings.ToUpper(s)); err != nil {
+		t.Fatalf("upper case rejected: %v", err)
+	}
+}
+
+func TestWrapUnwrap(t *testing.T) {
+	dev, _ := GenerateDeviceIdentity()
+	m, _ := NewMasterKey()
+	w, err := WrapMasterKey(m, dev.Recipient().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []byte(w) {
+		if (c < 0x20 || c > 0x7e) && c != '\n' && c != '\r' {
+			t.Fatal("wrapped key must be printable ASCII for the server")
+		}
+	}
+	got, err := UnwrapMasterKey(w, dev)
+	if err != nil || got != m {
+		t.Fatalf("unwrap: %v", err)
+	}
+	other, _ := GenerateDeviceIdentity()
+	if _, err := UnwrapMasterKey(w, other); err == nil {
+		t.Fatal("unwrapped with wrong identity")
+	}
+}

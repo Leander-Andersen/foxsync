@@ -1,0 +1,407 @@
+// Package places reads bookmarks out of places.sqlite into a normalised, browser-neutral tree
+// (keyed by guid) and writes such a tree back row-level, but only for known schema versions.
+//
+// History stays native in v1: the whole places.sqlite (a VACUUM INTO copy, never a live WAL
+// file) is stored in the native layer by the snapshot code. Bookmarks are additionally
+// normalised into the common layer by this package.
+//
+// UNVERIFIED against a live Firefox: url_hash (HashURL) is a best-effort port of Firefox's
+// hash, and the KnownSchemas allowlist. Apply works on a temp copy with an integrity check and
+// the caller has made a backup tarball; see the report's open questions.
+package places
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	_ "modernc.org/sqlite"
+)
+
+// Bookmark types as stored by Places.
+const (
+	TypeBookmark  = 1
+	TypeFolder    = 2
+	TypeSeparator = 3
+)
+
+// RootGUIDs are the fixed Places roots. Their rows are never created or deleted.
+var RootGUIDs = map[string]bool{
+	"root________": true, "menu________": true, "toolbar_____": true,
+	"unfiled_____": true, "mobile______": true,
+}
+
+type Node struct {
+	Parent   string `json:"parent,omitempty"`
+	Type     int    `json:"type"`
+	Index    int    `json:"index"`
+	Title    string `json:"title,omitempty"`
+	URL      string `json:"url,omitempty"`
+	Added    int64  `json:"added,omitempty"`
+	Modified int64  `json:"modified"`
+}
+
+// Tree is the normalised bookmark set. Tombstones (guid -> deletion time) are filled by the
+// phase-3 merge engine; phase 2 only carries them through.
+type Tree struct {
+	Nodes      map[string]Node  `json:"nodes"`
+	Tombstones map[string]int64 `json:"tombstones,omitempty"`
+}
+
+// KnownSchemas is the allowlist of PRAGMA user_version values Apply will write to.
+// Tests may add to it. Extend it only after verifying a Firefox release's schema.
+var KnownSchemas = map[int]bool{
+	73: true, 74: true, 75: true, 76: true, 77: true, 78: true, 79: true, 80: true, 81: true, 82: true,
+}
+
+var ErrUnknownSchema = errors.New("places.sqlite schema version is not in the known allowlist")
+
+func dsn(path string, ro bool) string {
+	u := url.URL{Scheme: "file", Path: path}
+	q := url.Values{}
+	if ro {
+		q.Set("mode", "ro")
+	}
+	q.Add("_pragma", "busy_timeout(10000)")
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+// Backup makes a consistent copy of a (possibly live, WAL-mode) SQLite DB with VACUUM INTO.
+// dst must not exist.
+func Backup(src, dst string) error {
+	db, err := sql.Open("sqlite", dsn(src, true))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec("VACUUM INTO ?", dst); err != nil {
+		return fmt.Errorf("sqlite backup of %s: %w", filepath.Base(src), err)
+	}
+	return nil
+}
+
+// UserVersion returns PRAGMA user_version.
+func UserVersion(path string) (int, error) {
+	db, err := sql.Open("sqlite", dsn(path, true))
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	var v int
+	err = db.QueryRow("PRAGMA user_version").Scan(&v)
+	return v, err
+}
+
+// Extract reads bookmarks and folders (not place: queries) from a places.sqlite copy.
+func Extract(path string) (*Tree, error) {
+	db, err := sql.Open("sqlite", dsn(path, true))
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	rows, err := db.Query(`
+SELECT b.guid, COALESCE(p.guid, ''), b.type, b.position, COALESCE(b.title, ''),
+       COALESCE(b.dateAdded, 0), COALESCE(b.lastModified, 0), COALESCE(pl.url, '')
+  FROM moz_bookmarks b
+  LEFT JOIN moz_bookmarks p ON b.parent = p.id AND b.id != p.id
+  LEFT JOIN moz_places pl ON b.fk = pl.id
+ ORDER BY b.parent, b.position, b.id`)
+	if err != nil {
+		return nil, fmt.Errorf("read bookmarks: %w", err)
+	}
+	defer rows.Close()
+	t := &Tree{Nodes: map[string]Node{}}
+	next := map[string]int{}
+	for rows.Next() {
+		var guid string
+		var n Node
+		if err := rows.Scan(&guid, &n.Parent, &n.Type, &n.Index, &n.Title, &n.Added, &n.Modified, &n.URL); err != nil {
+			return nil, err
+		}
+		if guid == "" {
+			continue
+		}
+		if n.Type == TypeBookmark && (n.URL == "" || strings.HasPrefix(n.URL, "place:")) {
+			continue // smart bookmarks / queries are generated per browser
+		}
+		if guid == "root________" {
+			n.Parent = ""
+		} else if n.Parent == "" {
+			continue // orphan
+		}
+		n.Index = next[n.Parent] // renumber densely after filtering
+		next[n.Parent]++
+		t.Nodes[guid] = n
+	}
+	return t, rows.Err()
+}
+
+// Children returns child guids of parent ordered by index.
+func (t *Tree) Children(parent string) []string {
+	var out []string
+	for g, n := range t.Nodes {
+		if n.Parent == parent && g != parent {
+			out = append(out, g)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := t.Nodes[out[i]], t.Nodes[out[j]]
+		if a.Index != b.Index {
+			return a.Index < b.Index
+		}
+		return out[i] < out[j]
+	})
+	return out
+}
+
+// Counts returns (bookmarks, folders).
+func (t *Tree) Counts() (int, int) {
+	var b, f int
+	for g, n := range t.Nodes {
+		if RootGUIDs[g] {
+			continue
+		}
+		switch n.Type {
+		case TypeBookmark:
+			b++
+		case TypeFolder:
+			f++
+		}
+	}
+	return b, f
+}
+
+// Validate checks a tree received from a manifest before it is written anywhere.
+func (t *Tree) Validate() error {
+	for g, n := range t.Nodes {
+		if len(g) != 12 || strings.ContainsAny(g, "'\"\\ \x00") {
+			return fmt.Errorf("bad bookmark guid %q", g)
+		}
+		if n.Type < 1 || n.Type > 3 {
+			return fmt.Errorf("bad bookmark type for %s", g)
+		}
+		if g != "root________" {
+			if _, ok := t.Nodes[n.Parent]; !ok {
+				return fmt.Errorf("bookmark %s has unknown parent", g)
+			}
+		}
+		if n.Type == TypeBookmark && n.URL == "" {
+			return fmt.Errorf("bookmark %s has no url", g)
+		}
+	}
+	// cycles
+	for g := range t.Nodes {
+		seen := map[string]bool{}
+		for cur := g; cur != "" && cur != "root________"; cur = t.Nodes[cur].Parent {
+			if seen[cur] {
+				return fmt.Errorf("bookmark cycle at %s", g)
+			}
+			seen[cur] = true
+		}
+	}
+	return nil
+}
+
+// ApplyResult describes what Apply did.
+type ApplyResult struct {
+	Inserted, Updated, Deleted int
+}
+
+// Apply writes tree into the places.sqlite at path, row-level by guid, replacing the local
+// bookmark set (excluding roots and place: queries). It works on a VACUUM INTO copy that is
+// integrity-checked and then renamed over the original; the original's -wal/-shm are removed.
+// The caller must make sure the browser is not running.
+func Apply(path string, t *Tree) (ApplyResult, error) {
+	var res ApplyResult
+	if err := t.Validate(); err != nil {
+		return res, err
+	}
+	ver, err := UserVersion(path)
+	if err != nil {
+		return res, err
+	}
+	if !KnownSchemas[ver] {
+		return res, fmt.Errorf("%w (user_version=%d)", ErrUnknownSchema, ver)
+	}
+	dir := filepath.Dir(path)
+	work := filepath.Join(dir, ".foxsync-places-work.sqlite")
+	_ = os.Remove(work)
+	if err := Backup(path, work); err != nil {
+		return res, err
+	}
+	defer os.Remove(work)
+	if fi, err := os.Stat(path); err == nil {
+		_ = os.Chmod(work, fi.Mode().Perm())
+	}
+	db, err := sql.Open("sqlite", dsn(work, false))
+	if err != nil {
+		return res, err
+	}
+	registerFuncs()
+	db.SetMaxOpenConns(1)
+	res, err = applyTx(db, t)
+	if err == nil {
+		var chk string
+		if e := db.QueryRow("PRAGMA integrity_check").Scan(&chk); e != nil || chk != "ok" {
+			err = fmt.Errorf("integrity check failed after bookmark apply (%v %s)", e, chk)
+		}
+	}
+	if cerr := db.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return ApplyResult{}, err
+	}
+	_ = os.Remove(path + "-wal")
+	_ = os.Remove(path + "-shm")
+	if err := os.Rename(work, path); err != nil {
+		return ApplyResult{}, err
+	}
+	return res, nil
+}
+
+func applyTx(db *sql.DB, t *Tree) (res ApplyResult, err error) {
+	tx, err := db.Begin()
+	if err != nil {
+		return res, err
+	}
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback()
+		}
+	}()
+	type row struct {
+		id int64
+	}
+	ids := map[string]int64{}
+	rows, err := tx.Query(`SELECT b.guid, b.id FROM moz_bookmarks b`)
+	if err != nil {
+		return res, err
+	}
+	for rows.Next() {
+		var g string
+		var id int64
+		if err = rows.Scan(&g, &id); err != nil {
+			rows.Close()
+			return res, err
+		}
+		ids[g] = id
+	}
+	rows.Close()
+	for g := range RootGUIDs {
+		if _, ok := t.Nodes[g]; ok {
+			if _, ok := ids[g]; !ok {
+				return res, fmt.Errorf("local places.sqlite lacks root %s", g)
+			}
+		}
+	}
+
+	// Parents before children: breadth-first from the roots.
+	order := []string{}
+	queue := []string{"root________"}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, c := range t.Children(cur) {
+			order = append(order, c)
+			queue = append(queue, c)
+		}
+	}
+	keep := map[string]bool{}
+	for g := range RootGUIDs {
+		keep[g] = true
+	}
+	for _, g := range order {
+		n := t.Nodes[g]
+		keep[g] = true
+		if RootGUIDs[g] {
+			continue // roots exist in every Places database and are never rewritten
+		}
+		parentID, ok := ids[n.Parent]
+		if !ok {
+			return res, fmt.Errorf("parent %s of %s missing locally", n.Parent, g)
+		}
+		var fk any
+		if n.Type == TypeBookmark {
+			pid, perr := placeID(tx, n.URL)
+			if perr != nil {
+				return res, perr
+			}
+			fk = pid
+		}
+		if id, exists := ids[g]; exists {
+			_, err = tx.Exec(`UPDATE moz_bookmarks SET parent=?, position=?, title=?, dateAdded=?, lastModified=?, fk=COALESCE(?, fk) WHERE id=?`,
+				parentID, n.Index, nullStr(n.Title), n.Added, n.Modified, fk, id)
+			res.Updated++
+		} else {
+			var r sql.Result
+			r, err = tx.Exec(`INSERT INTO moz_bookmarks (type, fk, parent, position, title, dateAdded, lastModified, guid) VALUES (?,?,?,?,?,?,?,?)`,
+				n.Type, fk, parentID, n.Index, nullStr(n.Title), n.Added, n.Modified, g)
+			if err == nil {
+				ids[g], _ = r.LastInsertId()
+			}
+			res.Inserted++
+		}
+		if err != nil {
+			return res, fmt.Errorf("apply bookmark %s: %w", g, err)
+		}
+	}
+	// Remove local bookmarks the tree does not have (but never roots or place: queries).
+	del, err := tx.Query(`SELECT b.guid, b.id FROM moz_bookmarks b LEFT JOIN moz_places pl ON b.fk=pl.id
+	  WHERE COALESCE(pl.url,'') NOT LIKE 'place:%'`)
+	if err != nil {
+		return res, err
+	}
+	var gone []int64
+	for del.Next() {
+		var g string
+		var id int64
+		if err = del.Scan(&g, &id); err != nil {
+			del.Close()
+			return res, err
+		}
+		if !keep[g] {
+			gone = append(gone, id)
+		}
+	}
+	del.Close()
+	for _, id := range gone {
+		if _, err = tx.Exec(`DELETE FROM moz_bookmarks WHERE id=?`, id); err != nil {
+			return res, err
+		}
+		res.Deleted++
+	}
+	err = tx.Commit()
+	return res, err
+}
+
+func nullStr(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func placeID(tx *sql.Tx, rawURL string) (int64, error) {
+	var id int64
+	err := tx.QueryRow(`SELECT id FROM moz_places WHERE url=?`, rawURL).Scan(&id)
+	if err == nil {
+		return id, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	r, err := tx.Exec(`INSERT INTO moz_places (url, title, rev_host, visit_count, hidden, typed, frecency, guid, url_hash)
+	  VALUES (?, NULL, ?, 0, 0, 0, -1, ?, ?)`, rawURL, revHost(rawURL), newGUID(), int64(HashURL(rawURL)))
+	if err != nil {
+		return 0, fmt.Errorf("insert place: %w", err)
+	}
+	return r.LastInsertId()
+}
