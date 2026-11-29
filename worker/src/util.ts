@@ -1,0 +1,144 @@
+export const LAYERS = ["common", "firefox", "waterfox"] as const;
+export type Layer = (typeof LAYERS)[number];
+
+export const ULID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+export const HEX64_RE = /^[0-9a-f]{64}$/;
+
+export const MAX_BLOB_BYTES = 10 * 1024 * 1024;
+export const MAX_JSON_BYTES = 64 * 1024;
+export const MAX_COMMIT_BYTES = 8 * 1024 * 1024;
+export const MAX_COMMIT_BLOBS = 100_000;
+export const MAX_CHECK_IDS = 1000;
+
+export class HttpError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    public extra?: Record<string, unknown>,
+  ) {
+    super(code);
+  }
+}
+
+export function json(data: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", ...headers },
+  });
+}
+
+export function bad(code: string, status = 400, extra?: Record<string, unknown>): never {
+  throw new HttpError(status, code, extra);
+}
+
+/** Read a request body with a hard byte cap (does not trust Content-Length alone). */
+export async function readBody(req: Request, max: number): Promise<Uint8Array> {
+  const cl = req.headers.get("content-length");
+  if (cl !== null && (!/^\d+$/.test(cl) || Number(cl) > max)) bad("payload_too_large", 413);
+  if (!req.body) return new Uint8Array(0);
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => {});
+      bad("payload_too_large", 413);
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.byteLength;
+  }
+  return out;
+}
+
+export async function readJson(req: Request, max = MAX_JSON_BYTES): Promise<Record<string, unknown>> {
+  const ct = req.headers.get("content-type") ?? "";
+  if (!/^application\/json\s*(;|$)/i.test(ct)) bad("unsupported_media_type", 415);
+  const raw = await readBody(req, max);
+  let v: unknown;
+  try {
+    v = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(raw));
+  } catch {
+    bad("invalid_json");
+  }
+  if (typeof v !== "object" || v === null || Array.isArray(v)) bad("invalid_json");
+  return v as Record<string, unknown>;
+}
+
+const CTRL_RE = /[\u0000-\u001f\u007f]/;
+export function validName(v: unknown, max = 100): string {
+  if (typeof v !== "string") bad("invalid_name");
+  const s = v.trim();
+  if (s.length < 1 || s.length > max || CTRL_RE.test(s)) bad("invalid_name");
+  return s;
+}
+
+export function parseLayer(v: string): Layer {
+  if (!(LAYERS as readonly string[]).includes(v)) bad("invalid_layer");
+  return v as Layer;
+}
+
+export function parseUlid(v: string | undefined | null, code = "invalid_id"): string {
+  if (typeof v !== "string" || !ULID_RE.test(v)) bad(code);
+  return v;
+}
+
+const B32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+export function ulid(now = Date.now()): string {
+  let t = now;
+  let ts = "";
+  for (let i = 0; i < 10; i++) {
+    ts = B32[t % 32]! + ts;
+    t = Math.floor(t / 32);
+  }
+  const r = crypto.getRandomValues(new Uint8Array(16));
+  let rs = "";
+  for (const b of r) rs += B32[b % 32]!; // 32 divides 256: unbiased
+  return ts + rs;
+}
+
+export function b64url(bytes: Uint8Array): string {
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+export function b64urlDecode(s: string): Uint8Array {
+  const pad = s.length % 4 === 0 ? "" : "=".repeat(4 - (s.length % 4));
+  const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/") + pad);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+export function randomToken(prefix: string): string {
+  return prefix + b64url(crypto.getRandomValues(new Uint8Array(32)));
+}
+
+export async function sha256hex(s: string): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  let out = "";
+  for (const b of new Uint8Array(d)) out += b.toString(16).padStart(2, "0");
+  return out;
+}
+
+/** Constant-time string comparison. */
+export function ctEqual(a: string, b: string): boolean {
+  const ea = new TextEncoder().encode(a);
+  const eb = new TextEncoder().encode(b);
+  let diff = ea.length ^ eb.length;
+  const n = Math.max(ea.length, eb.length);
+  for (let i = 0; i < n; i++) diff |= (ea[i] ?? 0) ^ (eb[i] ?? 0);
+  return diff === 0;
+}
+
+export function blobKey(id: string): string {
+  return `blobs/${id.slice(0, 2)}/${id}`;
+}

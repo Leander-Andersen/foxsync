@@ -1,0 +1,252 @@
+# foxsync — design
+
+Self-hosted sync of full Firefox / Waterfox profiles to a Cloudflare Worker, with a
+profile manager GUI. Linux-first, broad distro support.
+
+Status: design v1 (2026-11-29). This file is the source of truth for implementers.
+
+## 1. Goals and non-goals
+
+Goals
+- Sync whole browser configuration between Linux machines: prefs, user.js, userChrome,
+  extensions (+ their settings/storage), bookmarks, history, containers, UI state.
+- Several machines may use the same profile at the same time. Stale/old configs may be
+  uploaded at any time (machine offline for months). Nothing is ever silently lost.
+- One *logical profile* can be used from both Waterfox and Firefox. The browser-neutral
+  part is shared; browser-specific parts stay with their browser.
+- A GUI to manage logical profiles, variants, devices, history and conflicts.
+- Central deployment: the Worker hosts the installer, the agent binaries and the policy.
+- All data at rest in the EU. End-to-end encrypted: the server never sees plaintext.
+
+Non-goals (decided)
+- **No credentials or session data.** The owner uses Bitwarden. Never sync: `logins.json`,
+  `key4.db`, `cert9.db`, `cookies.sqlite`, `sessionstore*`, `sessionstore-backups/`,
+  `formhistory.sqlite`, `autofill-profiles.json`, `signedInUser.json`, website storage
+  (`storage/default/*` except `moz-extension+++*`), caches.
+- Not a Firefox Sync (FxA / syncstorage) replacement or compatible server.
+- No Windows/macOS in v1 (keep paths abstracted so they can be added).
+
+## 2. Components
+
+```
+foxsync/
+  worker/   TypeScript Cloudflare Worker: API, Durable Object, installer, agent hosting, web GUI assets
+  agent/    Go agent, static binary (CGO_ENABLED=0), linux amd64/arm64/armv7
+  ui/       Single-page GUI, shared by the Worker (remote mode) and the agent (local mode)
+  policy/   default.json — file/pref classification + exclusions, served by the Worker
+  docs/
+```
+
+- **Worker** (`foxsync.isame12.no`): stores metadata in D1, encrypted blobs in R2, and
+  serialises commits per logical profile in a Durable Object. Serves `/install.sh`,
+  `/agent/*`, `/policy`, `/api/*`, `/app/*` (GUI).
+- **Agent**: discovers profiles, snapshots, encrypts, uploads, merges, applies remote
+  changes when the browser is closed, self-updates. Runs as a systemd user service, with
+  cron/XDG-autostart fallback. `foxsync ui` serves the GUI on `127.0.0.1` with full
+  (decrypting) access.
+- **GUI**: one SPA. Remote mode (Worker, behind Cloudflare Access) manages structure and
+  metadata only — it cannot read content. Local mode (agent) can read/decrypt content,
+  launch a profile in either browser, and create linked variants.
+
+## 3. Data model
+
+### Logical profile, variants, layers
+- **Logical profile** `P`: id (ULID), display name (plaintext metadata), created_at.
+- **Layers** of `P`: `common`, `firefox`, `waterfox`. Each layer is an independent chain
+  of snapshots with its own head.
+- **Variant** = a browser's materialised view of `P` = `common` + its native layer.
+  `P` has 1..2 variants. A variant on a device maps to one local profile directory.
+- **Linked duplicate.** When a Waterfox-only profile is opened from Firefox (via the
+  GUI "open in Firefox", or detected — see §6.4), the agent creates the `firefox`
+  variant: a new Firefox profile dir registered in Firefox's `profiles.ini` with the
+  same name, filled from `common`, with an empty `firefox` layer. From then on both
+  variants share `common`; Waterfox-only data stays in `waterfox`, Firefox-only data in
+  `firefox`. Same in reverse.
+
+### What goes in which layer
+Classification is driven by `policy/default.json` (ordered rules, first match wins),
+served by the Worker and embedded in the agent as fallback. Rule kinds:
+`pref:<glob>`, `file:<glob>`, `ext:<id-glob>`; target `common` | `native` | `exclude`.
+
+`common` holds browser-neutral, *normalised* data (never raw SQLite files):
+- `prefs` — map name → value, prefs not matched as native/excluded (e.g. `waterfox.*` is
+  native; `app.update.*`, `toolkit.telemetry.*`, printer/gfx/device-specific prefs are
+  excluded).
+- `bookmarks` — JSON tree keyed by Places `guid`, with `lastModified` and tombstones.
+- `extensions` — per extension id: version, XPI blob, enabled state, private-browsing
+  permission, storage blobs. Extension storage dirs are keyed by the per-profile UUID in
+  `extensions.webextensions.uuids`; the agent remaps UUIDs on materialise. An extension
+  goes to `common` only if its manifest is compatible with both browsers' versions,
+  otherwise to the native layer.
+- raw files: `user.js`, `chrome/**`, `containers.json`, `handlers.json`.
+
+Native layer holds everything else that is synced: native prefs, history (Places
+visits, kept native in v1), `xulstore.json`, `search.json.mozlz4`, native-only
+extensions, unclassified files that aren't excluded.
+
+Materialising a variant writes `prefs.js` from common prefs + native prefs, and writes
+bookmarks/history into `places.sqlite` row-level by `guid`, **only if the local
+`PRAGMA user_version` is a known schema**; otherwise it skips and reports to the GUI.
+
+### Snapshots and blobs
+- Snapshot (D1 row, plaintext): `id`, `profile_id`, `layer`, `parent_id`
+  (nullable), `merge_parent_id` (nullable), `device_id`, `created_at` (server time),
+  `size`, `manifest_blob`.
+- **Manifest** (encrypted blob): the layer's normalised content: prefs map, bookmarks,
+  extension list, file list `path → {mode, mtime, size, chunks:[blob ids]}`.
+- **Blob**: `age(zstd(plaintext chunk))`. Chunks are up to 8 MiB. Blob id =
+  hex(HMAC-SHA256(blob_key, plaintext)): dedupes identical content without leaking hashes
+  of known files. Stored in R2 at `blobs/<id[0:2]>/<id>`.
+- Retention: keep every snapshot for 30 days, then daily for 1 year (policy-tunable).
+  GC of unreferenced blobs is a Worker cron job.
+
+## 4. Concurrency and collision detection
+
+Server side, every commit goes through the profile's Durable Object (one DO per
+logical profile, **EU jurisdiction**), which makes it an atomic compare-and-swap:
+
+`POST /api/profiles/:pid/layers/:layer/commits {base, snapshot}` succeeds only if
+`base == current head`. Otherwise **409 Conflict** with the current head id.
+
+Agent side, each device stores per (profile, layer) its `base` = last snapshot it
+synced. On 409, or when it finds the remote head has moved, it runs a **3-way merge**
+(base, local, remote) and commits the result with `parent = remote head`,
+`merge_parent = local snapshot`:
+
+| Data | Merge rule |
+|---|---|
+| prefs | per key 3-way; both changed → later server-time wins, loser recorded as a conflict |
+| bookmarks | per guid 3-way; deletes are tombstones; both changed → later `lastModified` |
+| extensions | per id 3-way (install/remove/version/enabled/storage) |
+| keyed JSON (`containers.json`) | per entry 3-way |
+| history | union of visits (append-only) |
+| opaque files | one side changed → take it; both changed → later mtime wins, other kept as a conflict entry |
+
+Every conflict entry (both sides kept, inside the merged snapshot's metadata) shows up
+in the GUI with "keep other side". **Stale uploads cannot clobber**: a device that
+comes back after months has an old `base`, so its upload is a merge, and only fields it
+actually changed since its base win.
+
+Two instances active at the same time (decided here): each agent pushes periodically
+while its browser runs (SQLite online backup for DBs; `prefs.js` read as-is) and on
+browser exit. Remote changes are merged into the remote head immediately, but are
+**applied locally only when that browser is closed** (Firefox overwrites profile
+files while running). The user gets a desktop notification ("profile X has remote
+changes, restart to apply") if `notify-send` is available. Applying is always: wait for
+the profile lock to clear → local backup tarball → materialise → update `base`.
+
+## 5. Security
+
+- **End-to-end encryption.** A per-account master key (generated on the first device)
+  derives `blob_key` (HMAC) and an age identity. Each device has its own X25519 key
+  pair; the master key is stored on the server *wrapped per device* (age-encrypted to
+  the device's public key). Plaintext never leaves a device. A printable recovery key
+  is shown once at first setup.
+- **Device auth, managed automatically** (OAuth-device-flow-style):
+  1. `foxsync enroll` → `POST /api/enroll/start` with the device name and public key →
+     `{device_code, user_code, verify_url}`.
+  2. The owner approves `user_code` in the GUI. Approving in **local** GUI mode on an
+     already-enrolled device also wraps the master key for the new device. Approving in
+     remote mode requires entering the recovery key on the new device instead.
+  3. The device polls `POST /api/enroll/poll` and receives a refresh token.
+  4. `POST /api/token` exchanges the refresh token for a 15-min access token and
+     **rotates** the refresh token. Reuse of a rotated refresh token revokes the device.
+  5. Tokens are stored hashed (SHA-256) in D1. The GUI can revoke a device.
+- Admin/GUI routes (`/app/*`, `/api/admin/*`) sit behind **Cloudflare Access**,
+  configured by the owner. The Worker validates the `Cf-Access-Jwt-Assertion` JWT against
+  the team's certs (team domain + AUD as vars). Device routes use bearer tokens only.
+- Agent releases: a manifest signed with ed25519. The public key is embedded in the
+  agent, and the agent verifies the signature before self-updating. `install.sh`
+  verifies sha256 from the manifest (and the signature if `openssl` is available).
+- The repo is written as if public. No secrets in it, ever.
+
+## 6. Agent
+
+### 6.1 Distribution and install
+- `curl -fsSL https://foxsync.isame12.no/install.sh | sh` — POSIX sh, no root: detects
+  arch, downloads the binary to `~/.local/bin/foxsync`, verifies it, installs the
+  scheduler, runs `foxsync enroll`.
+- Self-update: checks `/agent/manifest.json` daily, downloads, verifies, replaces itself
+  atomically, restarts the service.
+- Scheduler, first that works: systemd `--user` service; user crontab `@reboot` + a
+  watchdog entry; XDG autostart `.desktop`.
+
+### 6.2 Profile discovery
+Roots (each may hold `profiles.ini` / `installs.ini`):
+- Firefox: `~/.mozilla/firefox`, `~/.config/mozilla/firefox` (XDG layout),
+  `~/.var/app/org.mozilla.firefox/.mozilla/firefox`, `~/snap/firefox/common/.mozilla/firefox`
+- Waterfox: `~/.waterfox`, `~/.var/app/net.waterfox.waterfox/.waterfox`
+- Extra roots from config. The browser family is known from the root. A profile dir's
+  `compatibility.ini` (`LastVersion`, `LastPlatformDir`) tells which app last opened it.
+
+### 6.3 Running detection
+A profile is "in use" if its `lock` symlink points at a live pid on this host, or
+`.parentlock` is held (fcntl probe). Uses inotify, falling back to 5 s polling.
+
+### 6.4 Cross-browser guard
+If a Waterfox profile dir's `compatibility.ini` shows it was last opened by Firefox (or
+the reverse), the agent flags it, restores the native files from the last snapshot of
+the right browser if they were changed, and offers to create the linked variant.
+
+## 7. EU storage
+- R2 bucket created with `--jurisdiction eu` (the binding needs `jurisdiction = "eu"`).
+- D1 database created with `--jurisdiction eu`.
+- Durable Objects through `env.PROFILE_DO.jurisdiction("eu")`.
+- **No KV** (it has no EU jurisdiction).
+- Logs: no content is ever logged, only ids and sizes.
+
+## 8. HTTP API (v1)
+
+Public
+- `GET /install.sh` · `GET /policy` · `GET /agent/manifest.json` · `GET /agent/:version/:file`
+
+Enrollment / tokens
+- `POST /api/enroll/start` `{name, pubkey}` → `{device_code, user_code, verify_url, interval, expires_in}`
+- `POST /api/enroll/poll` `{device_code}` → `428 pending` | `{device_id, refresh_token}`
+- `POST /api/token` `{refresh_token}` → `{access_token, expires_in, refresh_token}`
+
+Device (Bearer access token)
+- `GET /api/me` → device info + wrapped master key (if present)
+- `GET /api/profiles` · `POST /api/profiles {name}` · `PATCH /api/profiles/:pid`
+- `GET /api/profiles/:pid/layers/:layer/head` → `{head}` (null if empty)
+- `POST /api/blobs/check {ids:[]}` → `{missing:[]}`
+- `PUT /api/blobs/:id` (body ≤ 10 MiB, raw) · `GET /api/blobs/:id`
+- `POST /api/profiles/:pid/layers/:layer/commits {base, merge_parent?, manifest_blob, size}` → `201 {id}` | `409 {head}`
+- `GET /api/snapshots/:sid` · `GET /api/profiles/:pid/layers/:layer/snapshots?limit=`
+- `POST /api/devices/:did/wrapped-key {wrapped}` (local GUI approval path)
+
+Admin (Cloudflare Access JWT)
+- `GET /api/admin/enrollments` · `POST /api/admin/enrollments/:user_code/approve|deny`
+- `GET /api/admin/devices` · `DELETE /api/admin/devices/:did`
+- profile management: rename, delete (soft), link/unlink variant, set layer head (rollback)
+
+## 9. Phases
+1. Worker scaffold: D1 schema, R2, DO, enrollment + tokens, blob + commit API, installer
+   and agent hosting, Access JWT check. Tests run locally (vitest-pool-workers).
+2. Agent core: discovery, classification, snapshot, encrypt, push/pull/restore, enroll.
+3. Merge engine + background daemon + apply-on-close + cross-browser guard.
+4. GUI (remote + local), linked variants, conflict UI, history/rollback.
+5. Release pipeline, self-update, distro test matrix (Docker), Playwright profile checks.
+
+## 10. Decisions added during phase 1 (implemented in worker/)
+- Commit body: `{base, merge_parent?, manifest_blob, size, blobs:[ids ≤100k]}`. The server
+  can't read manifests, so `blobs` declares every referenced blob for GC (D1 `snapshot_blobs`).
+  A missing `manifest_blob` → 422. `merge_parent` is format-checked only (it may be local-only).
+- D1 `blobs` table (id, size, created_at, last_seen_at). `/api/blobs/check` bumps last_seen_at.
+  GC deletes blobs >24h old, unseen for 24h and unreferenced by any retained snapshot.
+- Retention comes from `policy.retention`: keep_all_days 30, then newest-per-UTC-day up to
+  keep_daily_days 365. Layer heads are never pruned.
+- D1 `layer_heads` mirrors the Durable Object heads for listing and retention. The DO is authoritative.
+- Agent release manifest: `agent/manifest.json` = `{"version","files":{"foxsync-linux-<arch>":{"sha256","size"}}}`;
+  binaries at `agent/<version>/foxsync-linux-<arch>` in the blobs bucket. Signature: phase 5.
+- Agent CLI contract used by install.sh: `foxsync install-service`, `foxsync enroll --server <origin>`.
+- Enrollment: the device row is created on approval. The refresh token is minted at the single poll
+  that delivers it. Refresh tokens last 180 days (rolling). `verify_url` = `<origin>/app/#/enroll`.
+  Device pubkey = age X25519 recipient. The client IP is stored only as a hash (rate limit).
+- Admin: `/app/*` also requires Access. Non-GET admin requests with a cross-site Origin are refused.
+  Extra routes: `GET /api/admin/profiles`, `PATCH /api/admin/profiles/:pid {name?,deleted?}`,
+  `POST /api/admin/profiles/:pid/layers/:layer/head {snapshot}`. Link/unlink variant: phase 4.
+- `DEV_BYPASS_ACCESS` works only on local hostnames. DO EU-jurisdiction fallback to plain
+  namespace only under that bypass (local workerd lacks jurisdictions).
+- Wrapped key: set once per device (409 after). Re-wrap on master-key rotation: open.
+- Open: purge policy for soft-deleted profiles; migrate tests to `@cloudflare/vitest-plugin`.

@@ -1,0 +1,404 @@
+import { env } from "cloudflare:workers";
+import { createScheduledController, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import worker from "../../src/index";
+import { pruneSnapshots } from "../../src/gc";
+import { ULID_RE } from "../../src/util";
+import { PUBKEY, baseEnv, call, enrollDevice, jsonOf, newProfile, putBlob, randHex } from "./helpers";
+
+const e = () => baseEnv();
+
+describe("enrollment + tokens", () => {
+  it("happy path: start, admin approve, poll, token, /api/me", async () => {
+    const start = await jsonOf(await call("/api/enroll/start", { method: "POST", json: { name: "laptop", pubkey: PUBKEY } }));
+    expect(start.user_code).toMatch(/^[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$/);
+    expect(start.expires_in).toBe(900);
+
+    const pending = await call("/api/enroll/poll", { method: "POST", json: { device_code: start.device_code } });
+    expect(pending.status).toBe(428);
+
+    const list = await jsonOf(await call("/api/admin/enrollments"));
+    expect(list.enrollments.map((x: any) => x.user_code)).toContain(start.user_code);
+
+    const ap = await call(`/api/admin/enrollments/${start.user_code.toLowerCase()}/approve`, { method: "POST" });
+    expect(ap.status).toBe(200);
+
+    const polled = await call("/api/enroll/poll", { method: "POST", json: { device_code: start.device_code } });
+    expect(polled.status).toBe(200);
+    const p = await jsonOf(polled);
+    expect(p.device_id).toMatch(ULID_RE);
+    // delivered exactly once
+    const again = await call("/api/enroll/poll", { method: "POST", json: { device_code: start.device_code } });
+    expect(again.status).toBe(410);
+
+    const tok = await jsonOf(await call("/api/token", { method: "POST", json: { refresh_token: p.refresh_token } }));
+    expect(tok.expires_in).toBe(900);
+    const me = await jsonOf(await call("/api/me", { token: tok.access_token }));
+    expect(me.device.id).toBe(p.device_id);
+    expect(me.wrapped_key).toBeNull();
+
+    // tokens are stored hashed only
+    const rows = await env.DB.prepare("SELECT token_hash FROM access_tokens").all<{ token_hash: string }>();
+    for (const r of rows.results) expect(r.token_hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(JSON.stringify(rows.results)).not.toContain(tok.access_token);
+  });
+
+  it("deny and expiry", async () => {
+    const s1 = await jsonOf(await call("/api/enroll/start", { method: "POST", json: { name: "x", pubkey: PUBKEY } }));
+    expect((await call(`/api/admin/enrollments/${s1.user_code}/deny`, { method: "POST" })).status).toBe(200);
+    expect((await call("/api/enroll/poll", { method: "POST", json: { device_code: s1.device_code } })).status).toBe(403);
+
+    const s2 = await jsonOf(await call("/api/enroll/start", { method: "POST", json: { name: "y", pubkey: PUBKEY } }));
+    await env.DB.prepare("UPDATE enrollments SET expires_at = ?1 WHERE user_code = ?2").bind(Date.now() - 1, s2.user_code).run();
+    expect((await call("/api/enroll/poll", { method: "POST", json: { device_code: s2.device_code } })).status).toBe(410);
+    expect((await call(`/api/admin/enrollments/${s2.user_code}/approve`, { method: "POST" })).status).toBe(404);
+  });
+
+  it("validates enrollment input and rate-limits per IP", async () => {
+    expect((await call("/api/enroll/start", { method: "POST", json: { name: "", pubkey: PUBKEY } })).status).toBe(400);
+    expect((await call("/api/enroll/start", { method: "POST", json: { name: "a", pubkey: "nope" } })).status).toBe(400);
+    expect((await call("/api/enroll/start", { method: "POST", body: "x", headers: { "content-type": "text/plain" } })).status).toBe(415);
+    expect((await call("/api/enroll/poll", { method: "POST", json: { device_code: "bad" } })).status).toBe(400);
+    const h = { "cf-connecting-ip": "203.0.113.77" };
+    const codes: number[] = [];
+    for (let i = 0; i < 12; i++) {
+      codes.push((await call("/api/enroll/start", { method: "POST", json: { name: "rl", pubkey: PUBKEY }, headers: h })).status);
+    }
+    expect(codes.filter((c) => c === 200)).toHaveLength(10);
+    expect(codes.filter((c) => c === 429)).toHaveLength(2);
+  });
+
+  it("rotates refresh tokens; reuse of a rotated token revokes the device", async () => {
+    const d = await enrollDevice();
+    const r1 = d.refresh;
+    const t2 = await jsonOf(await call("/api/token", { method: "POST", json: { refresh_token: r1 } }));
+    expect(t2.refresh_token).not.toBe(r1);
+    expect((await call("/api/me", { token: t2.access_token })).status).toBe(200);
+
+    const reuse = await call("/api/token", { method: "POST", json: { refresh_token: r1 } });
+    expect(reuse.status).toBe(401);
+    expect((await jsonOf(reuse)).error).toBe("token_reuse_detected");
+
+    // device is revoked: the new refresh token and the live access token are dead
+    expect((await call("/api/token", { method: "POST", json: { refresh_token: t2.refresh_token } })).status).toBe(401);
+    expect((await call("/api/me", { token: t2.access_token })).status).toBe(401);
+    const dev = await env.DB.prepare("SELECT revoked_at FROM devices WHERE id = ?1").bind(d.deviceId).first<{ revoked_at: number }>();
+    expect(dev?.revoked_at).toBeGreaterThan(0);
+  });
+
+  it("admin revoke kills tokens", async () => {
+    const d = await enrollDevice();
+    expect((await call(`/api/admin/devices/${d.deviceId}`, { method: "DELETE" })).status).toBe(200);
+    expect((await call("/api/me", { token: d.access })).status).toBe(401);
+    const list = await jsonOf(await call("/api/admin/devices"));
+    expect(list.devices.find((x: any) => x.id === d.deviceId).revoked_at).toBeGreaterThan(0);
+  });
+});
+
+describe("auth", () => {
+  it("device routes require a valid bearer token", async () => {
+    for (const [m, p] of [["GET", "/api/me"], ["GET", "/api/profiles"], ["POST", "/api/profiles"], ["POST", "/api/blobs/check"], ["PUT", `/api/blobs/${randHex()}`]]) {
+      expect((await call(p!, { method: m })).status, `${m} ${p}`).toBe(401);
+    }
+    expect((await call("/api/me", { token: "fsa_" + "A".repeat(43) })).status).toBe(401);
+    expect((await call("/api/me", { headers: { authorization: "Bearer junk" } })).status).toBe(401);
+  });
+
+  it("expired access token is rejected", async () => {
+    const d = await enrollDevice();
+    await env.DB.prepare("UPDATE access_tokens SET expires_at = ?1 WHERE device_id = ?2").bind(Date.now() - 1, d.deviceId).run();
+    expect((await call("/api/me", { token: d.access })).status).toBe(401);
+  });
+
+  it("admin routes: 503 when Access unconfigured, 401 without JWT", async () => {
+    const { withVars } = await import("./helpers");
+    const noBypass = withVars({ DEV_BYPASS_ACCESS: "false", ACCESS_TEAM_DOMAIN: "", ACCESS_AUD: "" });
+    expect((await call("/api/admin/devices", {}, noBypass)).status).toBe(503);
+    const configured = withVars({ DEV_BYPASS_ACCESS: "false", ACCESS_TEAM_DOMAIN: "team.example.org", ACCESS_AUD: "aud123" });
+    expect((await call("/api/admin/devices", {}, configured)).status).toBe(401);
+    expect((await call("/api/admin/devices", { headers: { "Cf-Access-Jwt-Assertion": "a.b.c" } }, configured)).status).toBe(401);
+    expect((await call("/app/", {}, noBypass)).status).toBe(503);
+  });
+
+  it("admin POST from another site is blocked", async () => {
+    const r = await call("/api/admin/enrollments/AAAA-AAAA/deny", { method: "POST", headers: { origin: "https://evil.example" } });
+    expect(r.status).toBe(403);
+  });
+});
+
+describe("blobs", () => {
+  it("put / check / get, idempotent, never overwrites", async () => {
+    const d = await enrollDevice();
+    const id = randHex();
+    const data = new TextEncoder().encode("ciphertext-1");
+    const r1 = await call(`/api/blobs/${id}`, { method: "PUT", token: d.access, body: data });
+    expect(r1.status).toBe(201);
+    const r2 = await call(`/api/blobs/${id}`, { method: "PUT", token: d.access, body: new TextEncoder().encode("different") });
+    expect(r2.status).toBe(200);
+    expect((await jsonOf(r2)).existed).toBe(true);
+
+    const other = randHex();
+    const chk = await jsonOf(await call("/api/blobs/check", { method: "POST", token: d.access, json: { ids: [id, other] } }));
+    expect(chk.missing).toEqual([other]);
+
+    const g = await call(`/api/blobs/${id}`, { token: d.access });
+    expect(g.status).toBe(200);
+    expect(await g.text()).toBe("ciphertext-1"); // first write kept
+    expect(g.headers.get("content-type")).toBe("application/octet-stream");
+    expect((await call(`/api/blobs/${other}`, { token: d.access })).status).toBe(404);
+    expect(await env.BLOBS.head(`blobs/${id.slice(0, 2)}/${id}`)).not.toBeNull();
+  });
+
+  it("rejects invalid ids, empty and oversize bodies", async () => {
+    const d = await enrollDevice();
+    for (const bad of ["abc", "G".repeat(64), randHex().toUpperCase(), randHex(31), randHex(33)]) {
+      expect((await call(`/api/blobs/${bad}`, { method: "PUT", token: d.access, body: "x" })).status, bad).toBe(400);
+      expect((await call(`/api/blobs/${bad}`, { token: d.access })).status, bad).toBe(400);
+    }
+    expect((await call(`/api/blobs/${randHex()}`, { method: "PUT", token: d.access, body: new Uint8Array(0) })).status).toBe(400);
+    const big = new Uint8Array(10 * 1024 * 1024 + 1);
+    expect((await call(`/api/blobs/${randHex()}`, { method: "PUT", token: d.access, body: big })).status).toBe(413);
+    const ok = new Uint8Array(10 * 1024 * 1024);
+    expect((await call(`/api/blobs/${randHex()}`, { method: "PUT", token: d.access, body: ok })).status).toBe(201);
+    expect((await call("/api/blobs/check", { method: "POST", token: d.access, json: { ids: ["zz"] } })).status).toBe(400);
+  });
+});
+
+describe("profiles, commits, rollback", () => {
+  async function commit(d: any, pid: string, layer: string, base: string | null, extra: Record<string, unknown> = {}) {
+    const manifest = await putBlob(d);
+    const res = await call(`/api/profiles/${pid}/layers/${layer}/commits`, {
+      method: "POST",
+      token: d.access,
+      json: { base, manifest_blob: manifest, size: 123, blobs: [], ...extra },
+    });
+    return { res, manifest };
+  }
+
+  it("profile CRUD and strict validation", async () => {
+    const d = await enrollDevice();
+    const pid = await newProfile(d, "Work");
+    expect(pid).toMatch(ULID_RE);
+    const list = await jsonOf(await call("/api/profiles", { token: d.access }));
+    expect(list.profiles.find((p: any) => p.id === pid).heads).toEqual({ common: null, firefox: null, waterfox: null });
+    expect((await call(`/api/profiles/${pid}`, { method: "PATCH", token: d.access, json: { name: "Home" } })).status).toBe(200);
+    expect((await call("/api/profiles", { method: "POST", token: d.access, json: { name: "bad\u0000name" } })).status).toBe(400);
+    expect((await call("/api/profiles/not-a-ulid", { method: "PATCH", token: d.access, json: { name: "x" } })).status).toBe(400);
+    expect((await call(`/api/profiles/${pid}/layers/bogus/head`, { token: d.access })).status).toBe(400);
+    expect((await call(`/api/profiles/${"0".repeat(26)}/layers/common/head`, { token: d.access })).status).toBe(404);
+    // admin soft delete hides it from devices
+    expect((await call(`/api/admin/profiles/${pid}`, { method: "PATCH", json: { deleted: true } })).status).toBe(200);
+    expect((await call(`/api/profiles/${pid}/layers/common/head`, { token: d.access })).status).toBe(404);
+    const after = await jsonOf(await call("/api/profiles", { token: d.access }));
+    expect(after.profiles.find((p: any) => p.id === pid)).toBeUndefined();
+  });
+
+  it("commit CAS: success, chain, 409 on stale base, base null only when empty", async () => {
+    const d = await enrollDevice();
+    const pid = await newProfile(d);
+    expect((await jsonOf(await call(`/api/profiles/${pid}/layers/common/head`, { token: d.access }))).head).toBeNull();
+
+    const c1 = await commit(d, pid, "common", null, { blobs: [randHex(), randHex()] });
+    expect(c1.res.status).toBe(201);
+    const s1 = (await jsonOf(c1.res)).id;
+    expect(s1).toMatch(ULID_RE);
+    expect((await jsonOf(await call(`/api/profiles/${pid}/layers/common/head`, { token: d.access }))).head).toBe(s1);
+    // other layer unaffected
+    expect((await jsonOf(await call(`/api/profiles/${pid}/layers/firefox/head`, { token: d.access }))).head).toBeNull();
+
+    const stale = await commit(d, pid, "common", null);
+    expect(stale.res.status).toBe(409);
+    expect((await jsonOf(stale.res)).head).toBe(s1);
+
+    const c2 = await commit(d, pid, "common", s1, { merge_parent: s1 });
+    expect(c2.res.status).toBe(201);
+    const s2 = (await jsonOf(c2.res)).id;
+    const snap = await jsonOf(await call(`/api/snapshots/${s2}`, { token: d.access }));
+    expect(snap).toMatchObject({ parent_id: s1, merge_parent_id: s1, layer: "common", profile_id: pid, size: 123, device_id: d.deviceId });
+
+    const wrongBase = await commit(d, pid, "common", s1);
+    expect(wrongBase.res.status).toBe(409);
+    expect((await jsonOf(wrongBase.res)).head).toBe(s2);
+
+    const snaps = await jsonOf(await call(`/api/profiles/${pid}/layers/common/snapshots?limit=1`, { token: d.access }));
+    expect(snaps.snapshots.map((s: any) => s.id)).toEqual([s2]);
+    const rows = await env.DB.prepare("SELECT COUNT(*) AS n FROM snapshot_blobs WHERE snapshot_id = ?1").bind(s1).first<{ n: number }>();
+    expect(rows?.n).toBe(2);
+  });
+
+  it("commit validation: missing manifest, bad fields", async () => {
+    const d = await enrollDevice();
+    const pid = await newProfile(d);
+    const url = `/api/profiles/${pid}/layers/waterfox/commits`;
+    const missing = await call(url, { method: "POST", token: d.access, json: { base: null, manifest_blob: randHex(), size: 1, blobs: [] } });
+    expect(missing.status).toBe(422);
+    const m = await putBlob(d);
+    for (const body of [
+      { base: "nope", manifest_blob: m, size: 1 },
+      { base: null, manifest_blob: "x", size: 1 },
+      { base: null, manifest_blob: m, size: -1 },
+      { base: null, manifest_blob: m, size: 1, blobs: ["short"] },
+      { base: null, manifest_blob: m, size: 1.5 },
+    ]) {
+      expect((await call(url, { method: "POST", token: d.access, json: body })).status, JSON.stringify(body)).toBe(400);
+    }
+  });
+
+  it("concurrent commits on the same base: exactly one wins", async () => {
+    const d = await enrollDevice();
+    const pid = await newProfile(d);
+    const m1 = await putBlob(d);
+    const m2 = await putBlob(d);
+    const mk = (m: string) =>
+      call(`/api/profiles/${pid}/layers/common/commits`, { method: "POST", token: d.access, json: { base: null, manifest_blob: m, size: 1, blobs: [] } });
+    const results = await Promise.all([mk(m1), mk(m2), mk(m1), mk(m2)]);
+    const codes = results.map((r) => r.status).sort();
+    expect(codes).toEqual([201, 409, 409, 409]);
+    const winner = await jsonOf(results.find((r) => r.status === 201)!);
+    for (const r of results.filter((r) => r.status === 409)) expect((await jsonOf(r)).head).toBe(winner.id);
+    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM snapshots WHERE profile_id = ?1").bind(pid).first<{ n: number }>();
+    expect(n?.n).toBe(1);
+  });
+
+  it("rollback via admin sets head to an existing snapshot of that layer only", async () => {
+    const d = await enrollDevice();
+    const pid = await newProfile(d);
+    const s1 = (await jsonOf((await commit(d, pid, "common", null)).res)).id;
+    const s2 = (await jsonOf((await commit(d, pid, "common", s1)).res)).id;
+    const f1 = (await jsonOf((await commit(d, pid, "firefox", null)).res)).id;
+
+    const rb = await call(`/api/admin/profiles/${pid}/layers/common/head`, { method: "POST", json: { snapshot: s1 } });
+    expect(rb.status).toBe(200);
+    expect((await jsonOf(await call(`/api/profiles/${pid}/layers/common/head`, { token: d.access }))).head).toBe(s1);
+    // the next commit must now be based on s1
+    expect((await commit(d, pid, "common", s2)).res.status).toBe(409);
+    expect((await commit(d, pid, "common", s1)).res.status).toBe(201);
+
+    // snapshot from another layer / nonexistent are refused
+    expect((await call(`/api/admin/profiles/${pid}/layers/common/head`, { method: "POST", json: { snapshot: f1 } })).status).toBe(404);
+    expect((await call(`/api/admin/profiles/${pid}/layers/common/head`, { method: "POST", json: { snapshot: "0".repeat(26) } })).status).toBe(404);
+    expect((await call(`/api/admin/profiles/${pid}/layers/common/head`, { method: "POST", json: { snapshot: "bad" } })).status).toBe(400);
+  });
+
+  it("wrapped key upload: once per device", async () => {
+    const a = await enrollDevice();
+    const b = await enrollDevice();
+    const url = `/api/devices/${b.deviceId}/wrapped-key`;
+    expect((await call(url, { method: "POST", token: a.access, json: { wrapped: "age-encryption.org/v1\n-> X25519 abc\n" } })).status).toBe(200);
+    expect((await call(url, { method: "POST", token: a.access, json: { wrapped: "again" } })).status).toBe(409);
+    expect((await jsonOf(await call("/api/me", { token: b.access }))).wrapped_key).toContain("age-encryption.org");
+    expect((await call(url, { method: "POST", token: a.access, json: { wrapped: "\u0000" } })).status).toBe(400);
+  });
+});
+
+describe("cron: blob GC and retention", () => {
+  const DAY = 86_400_000;
+
+  it("deletes old unreferenced blobs, keeps referenced, recent and touched ones", async () => {
+    const d = await enrollDevice();
+    const pid = await newProfile(d);
+    const orphan = await putBlob(d);
+    const referenced = await putBlob(d);
+    const recent = await putBlob(d);
+    const touched = await putBlob(d);
+    const manifest = await putBlob(d);
+    const c = await call(`/api/profiles/${pid}/layers/common/commits`, {
+      method: "POST", token: d.access, json: { base: null, manifest_blob: manifest, size: 1, blobs: [referenced] },
+    });
+    expect(c.status).toBe(201);
+    const old = Date.now() - 2 * DAY;
+    for (const id of [orphan, referenced, touched, manifest]) {
+      await env.DB.prepare("UPDATE blobs SET created_at = ?1, last_seen_at = ?1 WHERE id = ?2").bind(old, id).run();
+    }
+    // a client checks `touched` just now: it must survive
+    await call("/api/blobs/check", { method: "POST", token: d.access, json: { ids: [touched] } });
+
+    const ctx = createExecutionContext();
+    await worker.scheduled(createScheduledController(), e(), ctx);
+    await waitOnExecutionContext(ctx);
+
+    const exists = async (id: string) => (await env.BLOBS.head(`blobs/${id.slice(0, 2)}/${id}`)) !== null;
+    expect(await exists(orphan)).toBe(false);
+    expect(await exists(referenced)).toBe(true);
+    expect(await exists(manifest)).toBe(true);
+    expect(await exists(recent)).toBe(true);
+    expect(await exists(touched)).toBe(true);
+    const row = await env.DB.prepare("SELECT 1 AS x FROM blobs WHERE id = ?1").bind(orphan).first();
+    expect(row).toBeNull();
+  });
+
+  it("retention: keeps all for 30d, then newest per day, never the head", async () => {
+    const pid = "01RETENTIONTEST000000000000".slice(0, 26);
+    const now = Date.UTC(2026, 10, 29, 12, 0, 0);
+    const mk = (id: string, ageDays: number, hourOffset = 0) =>
+      env.DB.prepare(
+        "INSERT INTO snapshots (id, profile_id, layer, device_id, created_at, size, manifest_blob) VALUES (?1, ?2, 'common', 'dev', ?3, 1, ?4)",
+      ).bind(id, pid, now - ageDays * DAY + hourOffset * 3_600_000, "a".repeat(64));
+    // 3 snapshots on the same old day (40d ago), 1 recent (5d), 1 older than a year, the head (old day)
+    await env.DB.batch([
+      mk("S-OLD-A", 40, 0), mk("S-OLD-B", 40, 1), mk("S-OLD-C", 40, 2),
+      mk("S-RECENT", 5),
+      mk("S-ANCIENT", 400),
+      mk("S-HEAD-OLD", 100),
+      env.DB.prepare("INSERT INTO layer_heads (profile_id, layer, snapshot_id, updated_at) VALUES (?1, 'common', 'S-HEAD-OLD', ?2)").bind(pid, now),
+    ]);
+    const pruned = await pruneSnapshots(e(), now);
+    const left = (await env.DB.prepare("SELECT id FROM snapshots WHERE profile_id = ?1 ORDER BY id").bind(pid).all<{ id: string }>()).results.map((r) => r.id);
+    expect(left).toEqual(["S-HEAD-OLD", "S-OLD-C", "S-RECENT"]);
+    expect(pruned).toBe(3);
+  });
+});
+
+describe("public routes", () => {
+  it("/install.sh has the origin substituted and is valid sh", async () => {
+    const r = await call("/install.sh");
+    expect(r.status).toBe(200);
+    const t = await r.text();
+    expect(t.startsWith("#!/bin/sh")).toBe(true);
+    expect(t).toContain("ORIGIN='https://example.com'");
+    expect(t).not.toContain("@ORIGIN@");
+    expect(t).toContain("foxsync-linux-");
+  });
+
+  it("/policy serves the bundled policy", async () => {
+    const p = await jsonOf(await call("/policy"));
+    expect(p.version).toBe(1);
+    expect(Array.isArray(p.rules)).toBe(true);
+    expect(p.retention.keep_all_days).toBe(30);
+  });
+
+  it("serves agent files from R2 and rejects traversal", async () => {
+    await env.BLOBS.put("agent/manifest.json", '{"version":"1.2.3"}');
+    await env.BLOBS.put("agent/1.2.3/foxsync-linux-amd64", "BINARY");
+    await env.BLOBS.put("secret.txt", "TOP SECRET");
+    const m = await call("/agent/manifest.json");
+    expect(m.status).toBe(200);
+    expect(await m.text()).toContain("1.2.3");
+    const f = await call("/agent/1.2.3/foxsync-linux-amd64");
+    expect(f.status).toBe(200);
+    expect(await f.text()).toBe("BINARY");
+    expect((await call("/agent/1.2.3/missing")).status).toBe(404);
+    for (const p of [
+      "/agent/1.2.3/..%2f..%2fsecret.txt",
+      "/agent/1.2.3/%2e%2e/secret.txt",
+      "/agent/..%2fsecret.txt/x",
+      "/agent/1.2.3/%2e%2e%2f%2e%2e%2fsecret.txt",
+      "/agent/../secret.txt",
+      "/agent/1.2.3/a%00b",
+      "/agent/1.2.3/.hidden",
+      "/agent/1.2.3/a/b",
+      "/agent/v1/foxsync-linux-amd64",
+      "/agent/1.2.3/%5c..%5csecret.txt",
+    ]) {
+      const r = await call(p);
+      expect([400, 404], p).toContain(r.status);
+      expect(await r.text(), p).not.toContain("TOP SECRET");
+    }
+  });
+
+  it("/app/ is behind Access and serves the placeholder with bypass", async () => {
+    const r = await call("/app/");
+    expect(r.status).toBe(200);
+    expect(await r.text()).toContain("foxsync");
+  });
+});

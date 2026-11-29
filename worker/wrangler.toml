@@ -1,0 +1,46 @@
+name = "foxsync"
+main = "src/index.ts"
+compatibility_date = "2026-08-01"
+
+# Static assets: the GUI (ui/) is served under /app/ by the Worker (run_worker_first).
+[assets]
+directory = "../ui"
+binding = "ASSETS"
+run_worker_first = true
+
+# D1 must be created in the EU:
+#   npx wrangler d1 create foxsync --jurisdiction eu
+# then replace database_id below with the id it prints.
+[[d1_databases]]
+binding = "DB"
+database_name = "foxsync"
+database_id = "REPLACE_AFTER_CREATE"
+migrations_dir = "migrations"
+
+# Bucket must be created with: npx wrangler r2 bucket create foxsync-blobs --jurisdiction eu
+[[r2_buckets]]
+binding = "BLOBS"
+bucket_name = "foxsync-blobs"
+jurisdiction = "eu"
+
+# One Durable Object per logical profile. Always reach it through
+# env.PROFILE_DO.jurisdiction("eu") in code.
+[[durable_objects.bindings]]
+name = "PROFILE_DO"
+class_name = "ProfileDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ProfileDO"]
+
+# Daily: blob GC + snapshot retention pruning + expired token cleanup.
+[triggers]
+crons = ["17 3 * * *"]
+
+[vars]
+# Cloudflare Access team domain, e.g. "myteam.cloudflareaccess.com" (no scheme)
+ACCESS_TEAM_DOMAIN = ""
+# Access application AUD tag
+ACCESS_AUD = ""
+# Local dev / tests only. Never "true" in production.
+DEV_BYPASS_ACCESS = "false"

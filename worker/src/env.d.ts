@@ -1,0 +1,13 @@
+// Global binding types (also what `cloudflare:workers` / `cloudflare:test` env uses).
+declare namespace Cloudflare {
+  interface Env {
+    DB: D1Database;
+    BLOBS: R2Bucket;
+    PROFILE_DO: DurableObjectNamespace<import("./do").ProfileDO>;
+    ASSETS: Fetcher;
+    ACCESS_TEAM_DOMAIN: string;
+    ACCESS_AUD: string;
+    DEV_BYPASS_ACCESS: string;
+  }
+}
+type Env = Cloudflare.Env;
