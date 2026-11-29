@@ -74,6 +74,9 @@ type Daemon struct {
 	// engineAt is when the engine was built (policy refresh)
 	engineAt time.Time
 	notReady bool
+
+	dirty      bool      // something changed since the last variant report
+	reportedAt time.Time // last variant report
 }
 
 func New(st *state.State, o Options) *Daemon {
@@ -138,6 +141,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 				}
 				d.handle(ctx, e, m)
 			}
+			d.maybeReport(ctx, e)
 		}
 		select {
 		case <-ctx.Done():
@@ -195,6 +199,20 @@ func (d *Daemon) engine(ctx context.Context) *engine.Engine {
 	return e
 }
 
+// maybeReport sends the variant report (metadata for the GUI) after something changed (at most every
+// 30 s) and at least every 5 minutes. Failure is only logged.
+func (d *Daemon) maybeReport(ctx context.Context, e *engine.Engine) {
+	since := time.Since(d.reportedAt)
+	if !(d.dirty && since >= 30*time.Second) && since < 5*time.Minute {
+		return
+	}
+	d.reportedAt = time.Now()
+	d.dirty = false
+	if err := e.ReportVariants(ctx); err != nil {
+		d.log("warn", "variant report failed", "err", err)
+	}
+}
+
 func (d *Daemon) fail(w *watch, m state.Mapping, what string, err error) {
 	if w.backoff < 30*time.Second {
 		w.backoff = 30 * time.Second
@@ -219,7 +237,12 @@ func (d *Daemon) handle(ctx context.Context, e *engine.Engine, m state.Mapping) 
 		w = &watch{open: in}
 		d.ws[m.Path] = w
 	}
-	defer func() { w.known, w.open = true, in }()
+	defer func() {
+		if w.known && w.open != in {
+			d.dirty = true // browser started or exited
+		}
+		w.known, w.open = true, in
+	}()
 
 	if d.guard(ctx, e, m, in, w) {
 		return // contaminated by the other browser: nothing is synced until repaired
@@ -305,6 +328,7 @@ func (d *Daemon) needsAdoption(ctx context.Context, e *engine.Engine, m state.Ma
 func (d *Daemon) push(ctx context.Context, e *engine.Engine, m state.Mapping, w *watch) {
 	res, err := e.PushProfile(ctx, m)
 	w.lastPush = time.Now()
+	d.dirty = true
 	var ce *engine.ConflictError
 	switch {
 	case errors.As(err, &ce):
@@ -321,6 +345,7 @@ func (d *Daemon) push(ctx context.Context, e *engine.Engine, m state.Mapping, w 
 func (d *Daemon) sync(ctx context.Context, e *engine.Engine, m state.Mapping, w *watch) {
 	o := e.SyncProfile(ctx, m)
 	w.lastPush = time.Now()
+	d.dirty = true
 	switch {
 	case o.Err != nil:
 		var inuse *engine.ErrInUse

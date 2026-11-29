@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -20,8 +21,10 @@ import (
 	"foxsync/internal/daemon"
 	"foxsync/internal/discover"
 	"foxsync/internal/engine"
+	"foxsync/internal/localui"
 	"foxsync/internal/service"
 	"foxsync/internal/state"
+	"foxsync/internal/uiassets"
 )
 
 var version = "0.2.0-dev"
@@ -50,6 +53,9 @@ usage: foxsync <command> [flags]
   daemon [--interval minutes] [--poll minutes]
                                       background sync: push while the browser runs, final push and
                                       apply on exit, poll while closed, cross-browser guard
+  ui [--port N] [--no-open] [--idle minutes]
+                                      the profile manager GUI on 127.0.0.1 (random port, access token in the
+                                      printed address); exits after 60 idle minutes
   version
 
 exit status: 0 ok, 1 error, 2 usage, 3 conflict (remote head moved; nothing changed locally)
@@ -167,6 +173,8 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return nil
 	case "profiles":
 		return cmdProfiles(st, rest, out)
+	case "ui":
+		return cmdUI(ctx, st, rest, out, errw)
 	}
 
 	if cmd == "daemon" {
@@ -549,6 +557,9 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 			}
 		}
 	}
+	if cmd == "push" || cmd == "sync" {
+		_ = e.ReportVariants(ctx) // best effort: the GUI's device view; never fails a sync
+	}
 	if conflict != nil {
 		return conflict
 	}
@@ -609,6 +620,10 @@ func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, p
 	}
 	defer unlock()
 	o := daemon.Options{Log: errw, Tick: tick}
+	if lf, err := st.DaemonLog(); err == nil { // the GUI shows the tail of this file
+		defer lf.Close()
+		o.Log = io.MultiWriter(errw, lf)
+	}
 	if cfg, err := st.LoadConfig(); err == nil && cfg.SyncIntervalMinutes > 0 && interval == 0 {
 		interval = cfg.SyncIntervalMinutes
 	}
@@ -625,4 +640,38 @@ func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, p
 		o.PollEvery = pollEvery
 	}
 	return daemon.New(st, o).Run(ctx)
+}
+
+func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Writer) error {
+	fs := flag.NewFlagSet("ui", flag.ContinueOnError)
+	port := fs.Int("port", 0, "port on 127.0.0.1 (default: random)")
+	noOpen := fs.Bool("no-open", false, "print the address instead of opening a browser")
+	idle := fs.Int("idle", 60, "exit after this many idle minutes")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	if *port < 0 || *port > 65535 {
+		return usageErr("--port must be 0-65535")
+	}
+	srv, err := localui.New(st, localui.Options{Port: *port, Idle: time.Duration(*idle) * time.Minute, Version: version, Assets: uiassets.FS(), Log: errw})
+	if err != nil {
+		return err
+	}
+	url := srv.URL()
+	fmt.Fprintf(out, "foxsync ui: %s\n", url)
+	fmt.Fprintln(out, "This address contains a one-time access token for this run. Do not share it. Press Ctrl+C to stop.")
+	if !*noOpen {
+		if p, err := exec.LookPath("xdg-open"); err == nil {
+			c := exec.Command(p, url)
+			c.Stdin, c.Stdout, c.Stderr = nil, nil, nil
+			if c.Start() == nil {
+				go func() { _ = c.Wait() }()
+			} else {
+				fmt.Fprintln(errw, "could not start xdg-open; open the address above in your browser")
+			}
+		} else {
+			fmt.Fprintln(errw, "xdg-open not found; open the address above in your browser")
+		}
+	}
+	return srv.Run(ctx)
 }

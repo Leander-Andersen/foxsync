@@ -358,3 +358,64 @@ func (s *State) SetGuard(path string, e GuardEntry, ok bool) error {
 	b, _ := json.MarshalIndent(m, "", "  ")
 	return s.writeSecret("guard.json", append(b, '\n'))
 }
+
+// ---- activity times (for the GUI and the variant report) ----
+
+// Time returns a recorded unix-millisecond time, or 0. kind: "push" | "apply".
+func (s *State) Time(kind, mappingKey string) int64 {
+	m, err := s.loadKV("times.json")
+	if err != nil {
+		return 0
+	}
+	var n int64
+	fmt.Sscan(m[kind+"/"+mappingKey], &n)
+	return n
+}
+
+func (s *State) SetTime(kind, mappingKey string, ms int64) error {
+	m, err := s.loadKV("times.json")
+	if err != nil {
+		m = kv{}
+	}
+	m[kind+"/"+mappingKey] = fmt.Sprint(ms)
+	return s.saveKV("times.json", m)
+}
+
+// ---- daemon log (content-free key=value lines) ----
+
+func (s *State) DaemonLogPath() string { return s.dataPath("daemon.log") }
+
+// DaemonLog opens the daemon's own log file for appending; an oversized file is cut down to its
+// newest part first.
+func (s *State) DaemonLog() (*os.File, error) {
+	if err := s.ensure(); err != nil {
+		return nil, err
+	}
+	p := s.DaemonLogPath()
+	if fi, err := os.Stat(p); err == nil && fi.Size() > 1<<20 {
+		if b, err := os.ReadFile(p); err == nil {
+			b = b[len(b)-256<<10:]
+			if i := strings.IndexByte(string(b), '\n'); i >= 0 {
+				b = b[i+1:]
+			}
+			_ = fsutil.WriteFileAtomic(p, b, 0o600)
+		}
+	}
+	return os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+}
+
+// TailLog returns the last n lines of the daemon log.
+func (s *State) TailLog(n int) []string {
+	b, err := os.ReadFile(s.DaemonLogPath())
+	if err != nil {
+		return nil
+	}
+	if len(b) > 256<<10 {
+		b = b[len(b)-256<<10:]
+	}
+	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return lines
+}

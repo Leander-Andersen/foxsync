@@ -1,0 +1,22 @@
+{
+  "name": "foxsync-ui",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "e2e": "node tests/run.mjs"
+  },
+  "dependencies": {
+    "preact": "11.2.0"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "2.10.6",
+    "playwright": "1.65.1",
+    "typescript": "5.9.3",
+    "vite": "8.4.0"
+  }
+}

@@ -1,0 +1,604 @@
+package engine
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"foxsync/internal/api"
+	"foxsync/internal/crypt"
+	"foxsync/internal/discover"
+	"foxsync/internal/places"
+	"foxsync/internal/policy"
+	"foxsync/internal/prefs"
+	"foxsync/internal/snapshot"
+	"foxsync/internal/state"
+)
+
+// ---- local profile view ----
+
+type LocalProfile struct {
+	discover.Profile
+	InUse     bool              `json:"in_use"`
+	InUseWhy  string            `json:"in_use_why,omitempty"`
+	Legacy    bool              `json:"legacy,omitempty"`
+	LogicalID string            `json:"logical_id,omitempty"`
+	Logical   string            `json:"logical_name,omitempty"`
+	Guard     *state.GuardEntry `json:"guard,omitempty"`
+}
+
+// LocalProfileList is every discovered profile with its in-use, legacy and link state.
+func (e *Engine) LocalProfileList() ([]LocalProfile, error) {
+	ps, err := e.LocalProfiles()
+	if err != nil {
+		return nil, err
+	}
+	guards, _ := e.St.Guard()
+	out := []LocalProfile{}
+	for _, p := range ps {
+		lp := LocalProfile{Profile: p}
+		if p.Exists {
+			lp.InUse, lp.InUseWhy = discover.InUse(p.Path)
+		}
+		lp.Legacy = p.Family == discover.Waterfox && strings.HasSuffix(p.Path, ".68-edition-default")
+		if m := e.Cfg.Mapping(p.Path); m != nil {
+			lp.LogicalID, lp.Logical = m.LogicalID, m.LogicalName
+		}
+		if g, ok := guards[p.Path]; ok {
+			g := g
+			lp.Guard = &g
+		}
+		out = append(out, lp)
+	}
+	return out, nil
+}
+
+// Rename renames a logical profile on the server and in every local mapping.
+func (e *Engine) Rename(ctx context.Context, lid, name string) error {
+	name = strings.TrimSpace(name)
+	if !api.ValidULID(lid) || name == "" || len(name) > 100 {
+		return errors.New("invalid profile id or name")
+	}
+	if err := e.API.RenameProfile(ctx, lid, name); err != nil {
+		return err
+	}
+	for i := range e.Cfg.Mappings {
+		if e.Cfg.Mappings[i].LogicalID == lid {
+			e.Cfg.Mappings[i].LogicalName = name
+		}
+	}
+	return e.St.SaveConfig(e.Cfg)
+}
+
+// ---- wrap the master key for another device ----
+
+// WrapKeyFor wraps this device's master key for a device that is approved but has no key yet.
+// pubkey must echo the key the server lists for that device (the owner compared it on screen).
+func (e *Engine) WrapKeyFor(ctx context.Context, deviceID, pubkey string) error {
+	list, err := e.API.AwaitingKey(ctx)
+	if err != nil {
+		return err
+	}
+	for _, d := range list {
+		if d.ID != deviceID {
+			continue
+		}
+		if d.Pubkey != pubkey {
+			return errors.New("the device's public key changed; reload and compare it again")
+		}
+		mk, err := e.St.MasterKey()
+		if err != nil {
+			return err
+		}
+		w, err := crypt.WrapMasterKey(mk, d.Pubkey)
+		if err != nil {
+			return err
+		}
+		return e.API.SetWrappedKey(ctx, d.ID, w)
+	}
+	return errors.New("that device is not waiting for a key (already done, revoked, or unknown)")
+}
+
+// ---- conflicts with values ----
+
+type ValueView struct {
+	Present bool   `json:"present"`
+	Text    string `json:"text,omitempty"`
+	Title   string `json:"title,omitempty"`
+	URL     string `json:"url,omitempty"`
+	Size    int64  `json:"size,omitempty"`
+}
+
+type ConflictView struct {
+	ID       string    `json:"id"`
+	Layer    string    `json:"layer"`
+	Snapshot string    `json:"snapshot"` // head the conflict was read from (echo it to resolve)
+	Kind     string    `json:"kind"`
+	Key      string    `json:"key"`
+	Kept     string    `json:"kept"` // local | remote: which side the merge kept
+	At       int64     `json:"at"`
+	Current  ValueView `json:"current"`
+	Other    ValueView `json:"other"`
+	CanSwap  bool      `json:"can_swap"`
+	Note     string    `json:"note,omitempty"`
+}
+
+func conflictID(layer string, c snapshot.ConflictEntry) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%d\x00%s\x00%s", layer, c.Kind, c.Key, c.At, c.Kept, c.Other)
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+func prefText(v any) string {
+	b, _ := json.Marshal(v)
+	s := string(b)
+	if len(s) > 400 {
+		s = s[:400] + "…"
+	}
+	return s
+}
+
+func fileView(f snapshot.FileEntry) ValueView { return ValueView{Present: true, Size: f.Size} }
+
+func nodeView(n places.Node) ValueView {
+	t := n.Title
+	if t == "" && n.Type == places.TypeFolder {
+		t = "(untitled folder)"
+	}
+	return ValueView{Present: true, Title: t, URL: n.URL}
+}
+
+// swappable kinds: the value can be swapped by writing a manifest entry.
+func swappable(kind string) bool { return kind == "pref" || kind == "file" || kind == "bookmark" }
+
+func conflictView(layer, snap string, man *snapshot.Manifest, c snapshot.ConflictEntry) ConflictView {
+	v := ConflictView{ID: conflictID(layer, c), Layer: layer, Snapshot: snap, Kind: c.Kind, Key: c.Key, Kept: c.Kept, At: c.At, CanSwap: swappable(c.Kind)}
+	null := len(c.Other) == 0 || string(c.Other) == "null"
+	switch c.Kind {
+	case "pref":
+		if cur, ok := man.Prefs[c.Key]; ok {
+			v.Current = ValueView{Present: true, Text: prefText(cur)}
+		}
+		if !null {
+			var o any
+			if json.Unmarshal(c.Other, &o) == nil {
+				v.Other = ValueView{Present: true, Text: prefText(o)}
+			}
+		}
+	case "file":
+		if cur, ok := man.Files[c.Key]; ok {
+			v.Current = fileView(cur)
+		}
+		if f, ok := c.OtherFile(); ok {
+			v.Other = fileView(f)
+		}
+	case "bookmark":
+		if man.Bookmarks != nil {
+			if n, ok := man.Bookmarks.Nodes[c.Key]; ok {
+				v.Current = nodeView(n)
+			}
+		}
+		if !null {
+			var n places.Node
+			if json.Unmarshal(c.Other, &n) == nil {
+				v.Other = nodeView(n)
+			}
+		}
+	default:
+		if !null {
+			s := string(c.Other)
+			if len(s) > 300 {
+				s = s[:300] + "…"
+			}
+			v.Other = ValueView{Present: true, Text: s}
+			if f, ok := c.OtherFile(); ok {
+				v.Other = fileView(f)
+			}
+		}
+		v.Note = "This kind of conflict cannot be swapped from here. You can dismiss it; the version foxsync kept stays."
+	}
+	return v
+}
+
+// LogicalLayers lists the layers of a logical profile that exist on this device (common plus the
+// families of its local variants) in display order.
+func (e *Engine) logicalLayers(lid string) []string {
+	out := []string{"common"}
+	seen := map[string]bool{}
+	for _, m := range e.Cfg.Mappings {
+		if m.LogicalID == lid && !seen[m.Family] {
+			seen[m.Family] = true
+			out = append(out, m.Family)
+		}
+	}
+	return out
+}
+
+// AllLayers: every layer name, in display order.
+func (e *Engine) allLayers() []string { return []string{"common", "firefox", "waterfox"} }
+
+// Conflicts returns every recorded conflict of a logical profile, with decrypted values.
+func (e *Engine) Conflicts(ctx context.Context, lid string) ([]ConflictView, error) {
+	out := []ConflictView{}
+	for _, layer := range e.allLayers() {
+		head, err := e.API.Head(ctx, lid, layer)
+		if err != nil {
+			return nil, err
+		}
+		if head == "" {
+			continue
+		}
+		_, _, man, err := e.LoadManifest(ctx, head)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range man.Conflicts {
+			out = append(out, conflictView(layer, head, man, c))
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].At > out[j].At })
+	return out, nil
+}
+
+type ResolveResult struct {
+	Resolved  int      `json:"resolved"`
+	Snapshot  string   `json:"snapshot"`
+	AppliedTo []string `json:"applied_to"` // local profiles updated now
+	Queued    []string `json:"queued"`     // local profiles in use: they take the change when closed
+}
+
+// ResolveConflicts resolves conflicts of one layer. action "keep_other" swaps the other side's value
+// in (prefs, bookmarks, files); "keep_current" dismisses the entry. The change is committed as a new
+// snapshot on top of the head (so every device gets it), then applied to the local variants that are
+// closed. Variants that are open take it when their browser closes (the daemon's normal flow).
+// headEcho must be the snapshot the conflicts were read from.
+func (e *Engine) ResolveConflicts(ctx context.Context, lid, layer, headEcho string, ids []string, action string) (*ResolveResult, error) {
+	if !api.ValidULID(lid) || !api.ValidULID(headEcho) {
+		return nil, errors.New("invalid ids")
+	}
+	if layer != "common" && layer != discover.Firefox && layer != discover.Waterfox {
+		return nil, errors.New("invalid layer")
+	}
+	if action != "keep_other" && action != "keep_current" {
+		return nil, errors.New("action must be keep_other or keep_current")
+	}
+	if len(ids) == 0 {
+		return nil, errors.New("no conflicts selected")
+	}
+	head, err := e.API.Head(ctx, lid, layer)
+	if err != nil {
+		return nil, err
+	}
+	if head != headEcho {
+		return nil, &StaleError{Msg: "the history of this layer changed since you opened this page; reload and try again"}
+	}
+	var closed, open []state.Mapping
+	for _, m := range e.Cfg.Mappings {
+		if m.LogicalID != lid || (layer != "common" && layer != m.Family) {
+			continue
+		}
+		if in, _ := inUse(m.Path); in {
+			open = append(open, m)
+		} else {
+			closed = append(closed, m)
+		}
+	}
+	// bring local edits of the closed variants into the head first, so applying the new head cannot lose them
+	for _, m := range closed {
+		if _, err := e.PushProfile(ctx, m); err != nil {
+			return nil, fmt.Errorf("could not sync %s before resolving: %w", e.localName(m), err)
+		}
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		if head, err = e.API.Head(ctx, lid, layer); err != nil {
+			return nil, err
+		}
+		_, _, man, err := e.LoadManifest(ctx, head)
+		if err != nil {
+			return nil, err
+		}
+		want := map[string]bool{}
+		for _, id := range ids {
+			want[id] = true
+		}
+		var keep []snapshot.ConflictEntry
+		n := 0
+		for _, c := range man.Conflicts {
+			if !want[conflictID(layer, c)] {
+				keep = append(keep, c)
+				continue
+			}
+			if action == "keep_other" {
+				if !swappable(c.Kind) {
+					return nil, fmt.Errorf("%s conflicts cannot be swapped from here; dismiss them instead", c.Kind)
+				}
+				if err := swapIn(man, c); err != nil {
+					return nil, err
+				}
+			}
+			n++
+		}
+		if n == 0 {
+			return nil, &StaleError{Msg: "those conflicts are already resolved"}
+		}
+		man.Conflicts = keep
+		id, err := e.commitManifest(ctx, lid, layer, head, man)
+		if err != nil {
+			var ae *api.APIError
+			if errors.As(err, &ae) && ae.Status == 409 && attempt < 2 {
+				continue
+			}
+			return nil, err
+		}
+		res := &ResolveResult{Resolved: n, Snapshot: id, AppliedTo: []string{}, Queued: []string{}}
+		for _, m := range open {
+			res.Queued = append(res.Queued, e.localName(m))
+		}
+		for _, m := range closed {
+			if _, err := e.RestoreProfile(ctx, m, RestoreOpts{Layers: []string{layer}}); err != nil {
+				var iu *ErrInUse
+				if errors.As(err, &iu) { // opened meanwhile
+					res.Queued = append(res.Queued, e.localName(m))
+					continue
+				}
+				return res, fmt.Errorf("resolved on the server, but applying it to %s failed: %w", e.localName(m), err)
+			}
+			res.AppliedTo = append(res.AppliedTo, e.localName(m))
+		}
+		return res, nil
+	}
+	return nil, &StaleError{Msg: "the remote head kept moving; try again"}
+}
+
+// StaleError: the user's view is out of date (HTTP 409 in the GUI).
+type StaleError struct{ Msg string }
+
+func (s *StaleError) Error() string { return s.Msg }
+
+func swapIn(man *snapshot.Manifest, c snapshot.ConflictEntry) error {
+	null := len(c.Other) == 0 || string(c.Other) == "null"
+	switch c.Kind {
+	case "pref":
+		if null {
+			delete(man.Prefs, c.Key)
+			return nil
+		}
+		var v any
+		if err := json.Unmarshal(c.Other, &v); err != nil {
+			return err
+		}
+		nv, err := prefs.Normalise(v)
+		if err != nil {
+			return err
+		}
+		if man.Prefs == nil {
+			man.Prefs = map[string]any{}
+		}
+		man.Prefs[c.Key] = nv
+	case "file":
+		if null {
+			delete(man.Files, c.Key)
+			return nil
+		}
+		f, ok := c.OtherFile()
+		if !ok {
+			return errors.New("the other version of that file is no longer available")
+		}
+		man.Files[c.Key] = f
+	case "bookmark":
+		if man.Bookmarks == nil {
+			man.Bookmarks = &places.Tree{Nodes: map[string]places.Node{}}
+		}
+		t := *man.Bookmarks
+		t.Nodes = map[string]places.Node{}
+		for k, v := range man.Bookmarks.Nodes {
+			t.Nodes[k] = v
+		}
+		if null {
+			delete(t.Nodes, c.Key)
+			if !places.RootGUIDs[c.Key] {
+				tomb := map[string]int64{}
+				for k, v := range t.Tombstones {
+					tomb[k] = v
+				}
+				tomb[c.Key] = time.Now().Unix() * 1_000_000
+				t.Tombstones = tomb
+			}
+		} else {
+			var n places.Node
+			if err := json.Unmarshal(c.Other, &n); err != nil {
+				return err
+			}
+			n.Modified = time.Now().UnixMicro()
+			t.Nodes[c.Key] = n
+			if _, ok := t.Tombstones[c.Key]; ok {
+				tomb := map[string]int64{}
+				for k, v := range t.Tombstones {
+					if k != c.Key {
+						tomb[k] = v
+					}
+				}
+				t.Tombstones = tomb
+			}
+		}
+		man.Bookmarks = &t
+	}
+	return nil
+}
+
+// commitManifest uploads a manifest (every chunk it references already is on the server) and commits it on top of parent.
+func (e *Engine) commitManifest(ctx context.Context, lid, layer, parent string, man *snapshot.Manifest) (string, error) {
+	raw, err := man.Marshal()
+	if err != nil {
+		return "", err
+	}
+	manID := e.Keys.BlobID(raw)
+	missing, err := e.API.BlobsMissing(ctx, append(man.Blobs(), manID))
+	if err != nil {
+		return "", err
+	}
+	if len(missing) > 0 {
+		for id := range missing {
+			if id != manID {
+				return "", errors.New("a file the new version needs is missing on the server")
+			}
+		}
+		ct, err := e.Keys.SealBlob(raw)
+		if err != nil {
+			return "", err
+		}
+		if err := e.API.PutBlob(ctx, manID, ct); err != nil {
+			return "", err
+		}
+	}
+	return e.API.Commit(ctx, lid, layer, api.CommitReq{Base: &parent, ManifestBlob: manID, Size: man.Size(), Blobs: append(man.Blobs(), manID)})
+}
+
+// ---- content summary ----
+
+type PrefRow struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+type BookmarkNode struct {
+	GUID     string          `json:"guid"`
+	Title    string          `json:"title"`
+	URL      string          `json:"url,omitempty"`
+	Folder   bool            `json:"folder"`
+	Children []*BookmarkNode `json:"children,omitempty"`
+}
+
+type ExtRow struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	Layer   string `json:"layer"`
+	Why     string `json:"why"`
+	Active  bool   `json:"active"`
+}
+
+type FileRow struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+}
+
+type LayerContent struct {
+	Layer         string          `json:"layer"`
+	Snapshot      string          `json:"snapshot"`
+	CreatedAt     int64           `json:"created_at"`
+	Size          int64           `json:"size"`
+	PrefCount     int             `json:"pref_count"`
+	Prefs         []PrefRow       `json:"prefs"`
+	Bookmarks     []*BookmarkNode `json:"bookmarks"`
+	BookmarkCount int             `json:"bookmark_count"`
+	FolderCount   int             `json:"folder_count"`
+	Extensions    []ExtRow        `json:"extensions"`
+	Files         []FileRow       `json:"files"`
+}
+
+func rawString(m map[string]json.RawMessage, k string) string {
+	var s string
+	_ = json.Unmarshal(m[k], &s)
+	return s
+}
+
+// Content summarises what a snapshot (default: the layer's head) holds, with decrypted values.
+func (e *Engine) Content(ctx context.Context, lid, layer, snap string) (*LayerContent, error) {
+	if snap == "" {
+		var err error
+		if snap, err = e.API.Head(ctx, lid, layer); err != nil {
+			return nil, err
+		}
+		if snap == "" {
+			return &LayerContent{Layer: layer, Prefs: []PrefRow{}, Bookmarks: []*BookmarkNode{}, Extensions: []ExtRow{}, Files: []FileRow{}}, nil
+		}
+	}
+	s, _, man, err := e.LoadManifest(ctx, snap)
+	if err != nil {
+		return nil, err
+	}
+	if s.ProfileID != lid || s.Layer != layer {
+		return nil, errors.New("that snapshot does not belong to this layer")
+	}
+	c := &LayerContent{Layer: layer, Snapshot: snap, CreatedAt: s.CreatedAt, Size: man.Size(), PrefCount: len(man.Prefs),
+		Prefs: []PrefRow{}, Bookmarks: []*BookmarkNode{}, Extensions: []ExtRow{}, Files: []FileRow{}}
+	names := make([]string, 0, len(man.Prefs))
+	for n := range man.Prefs {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		c.Prefs = append(c.Prefs, PrefRow{Name: n, Value: prefText(man.Prefs[n])})
+	}
+	if t := man.Bookmarks; t != nil {
+		c.BookmarkCount, c.FolderCount = t.Counts()
+		var build func(g string, depth int) *BookmarkNode
+		build = func(g string, depth int) *BookmarkNode {
+			n := t.Nodes[g]
+			b := &BookmarkNode{GUID: g, Title: n.Title, URL: n.URL, Folder: n.Type == places.TypeFolder}
+			if b.Title == "" {
+				b.Title = n.URL
+			}
+			if b.Folder && depth < 12 {
+				for _, ch := range t.Children(g) {
+					if t.Nodes[ch].Type == places.TypeSeparator {
+						continue
+					}
+					b.Children = append(b.Children, build(ch, depth+1))
+				}
+			}
+			return b
+		}
+		for _, root := range t.Children("root________") {
+			c.Bookmarks = append(c.Bookmarks, build(root, 0))
+		}
+		if len(c.Bookmarks) == 0 { // a tree without the root row (synthetic data): list the top-level folders
+			for g, n := range t.Nodes {
+				if n.Parent == "" && !places.RootGUIDs[g] {
+					c.Bookmarks = append(c.Bookmarks, build(g, 0))
+				}
+			}
+		}
+	}
+	for id, r := range man.Extensions {
+		row := ExtRow{ID: id, Name: id, Layer: layer}
+		var ent = r.Entry
+		row.Version = rawString(ent, "version")
+		var dl struct {
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(ent["defaultLocale"], &dl) == nil && dl.Name != "" {
+			row.Name = dl.Name
+		}
+		var active bool
+		_ = json.Unmarshal(ent["active"], &active)
+		row.Active = active
+		if layer == "common" {
+			row.Why = "Works in both Firefox and Waterfox, so it follows the profile in either browser."
+		} else if e.Pol.ClassifyExt(id).Target == policy.Native {
+			row.Why = "A policy rule keeps it with " + layer + " only."
+		} else {
+			row.Why = "Its manifest does not cover every browser version foxsync knows, so it stays with " + layer + " only."
+		}
+		c.Extensions = append(c.Extensions, row)
+	}
+	sort.Slice(c.Extensions, func(i, j int) bool {
+		return strings.ToLower(c.Extensions[i].Name) < strings.ToLower(c.Extensions[j].Name)
+	})
+	paths := make([]string, 0, len(man.Files))
+	for p := range man.Files {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	for _, p := range paths {
+		c.Files = append(c.Files, FileRow{Path: p, Size: man.Files[p].Size})
+	}
+	return c, nil
+}

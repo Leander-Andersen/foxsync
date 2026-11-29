@@ -262,22 +262,4 @@ export async function getSnapshot(env: Env, sid: string): Promise<Response> {
   return json(row);
 }
 
-export async function listSnapshots(env: Env, pid: string, layerRaw: string, url: URL): Promise<Response> {
-  parseUlid(pid);
-  const layer = parseLayer(layerRaw);
-  await requireProfile(env, pid);
-  const lim = url.searchParams.get("limit");
-  let limit = 50;
-  if (lim !== null) {
-    if (!/^\d{1,3}$/.test(lim)) bad("invalid_limit");
-    limit = Math.min(Math.max(parseInt(lim, 10), 1), 200);
-  }
-  const { results } = await env.DB.prepare(
-    `SELECT ${SNAP_COLS} FROM snapshots WHERE profile_id = ?1 AND layer = ?2 ORDER BY created_at DESC, id DESC LIMIT ?3`,
-  )
-    .bind(pid, layer, limit)
-    .all();
-  return json({ snapshots: results });
-}
-
 export { LAYERS };

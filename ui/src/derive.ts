@@ -1,0 +1,137 @@
+import type { DeviceInfo, Enrollment, Overview, ProfileInfo, VariantInfo } from "./types";
+
+export const STALE_DAYS = 14;
+const DAY = 86_400_000;
+
+export type VState = "conflict" | "guard" | "pending" | "never" | "open" | "synced";
+export interface VRow {
+  device: DeviceInfo;
+  v: VariantInfo;
+  state: VState;
+}
+
+export function variantState(v: VariantInfo): VState {
+  if (v.conflicts > 0) return "conflict";
+  if (v.guard?.flagged) return "guard";
+  if (v.pending_remote) return "pending";
+  if (!v.last_push_at) return "never";
+  if (v.in_use) return "open";
+  return "synced";
+}
+
+export function liveDevices(ov: Overview): DeviceInfo[] {
+  return ov.devices.filter((d) => !d.revoked_at);
+}
+
+export function variantRows(ov: Overview, pid: string): VRow[] {
+  const rows: VRow[] = [];
+  for (const d of liveDevices(ov)) {
+    for (const v of d.variants) if (v.profile_id === pid) rows.push({ device: d, v, state: variantState(v) });
+  }
+  const rank = (f: string) => (f === "firefox" ? 0 : 1);
+  rows.sort((a, b) => rank(a.v.family) - rank(b.v.family) || a.device.name.localeCompare(b.device.name));
+  return rows;
+}
+
+export type Level = "ok" | "warn" | "bad";
+export interface Health {
+  level: Level;
+  label: string;
+}
+
+export function health(rows: VRow[], p: ProfileInfo): Health {
+  if (rows.some((r) => r.state === "conflict")) return { level: "bad", label: "Conflicts" };
+  if (rows.some((r) => r.state === "guard")) return { level: "bad", label: "Wrong browser used" };
+  if (rows.some((r) => r.state === "pending")) return { level: "warn", label: "Changes waiting" };
+  const never = Object.values(p.layers).every((l) => !l.head);
+  if (never) return { level: "warn", label: "Nothing synced yet" };
+  if (rows.length === 0) return { level: "warn", label: "No device reports it" };
+  if (rows.some((r) => r.state === "never")) return { level: "warn", label: "Not synced yet" };
+  return { level: "ok", label: "In sync" };
+}
+
+export interface Problem {
+  id: string;
+  level: "bad" | "warn" | "info";
+  title: string;
+  detail: string;
+  href?: string;
+  action?: string;
+}
+
+export function problems(ov: Overview, awaitingKeyIds?: Set<string>, now = Date.now()): Problem[] {
+  const out: Problem[] = [];
+  const name = new Map(ov.profiles.map((p) => [p.id, p.name]));
+  const conf = new Map<string, { max: number; devs: Set<string> }>();
+  for (const d of liveDevices(ov)) {
+    for (const v of d.variants) {
+      if (!name.has(v.profile_id)) continue;
+      const pn = name.get(v.profile_id)!;
+      if (v.conflicts > 0) {
+        const c = conf.get(v.profile_id) ?? { max: 0, devs: new Set<string>() };
+        c.max = Math.max(c.max, v.conflicts);
+        c.devs.add(d.name);
+        conf.set(v.profile_id, c);
+      }
+      if (v.guard?.flagged)
+        out.push({
+          id: `g:${d.id}:${v.profile_id}:${v.family}`,
+          level: "bad",
+          title: `"${pn}" was opened with the wrong browser on ${d.name}`,
+          detail: `The ${v.family} profile was last opened by ${v.guard.opened_by ?? "the other browser"}. ${v.guard.restored ? "foxsync already restored the browser-specific files." : "foxsync restores the browser-specific files when that browser closes."} Create a linked variant to use it safely in both.`,
+          href: `#/profile/${v.profile_id}`,
+          action: "Open profile",
+        });
+    }
+  }
+  for (const [pid, c] of conf)
+    out.push({
+      id: `c:${pid}`,
+      level: "bad",
+      title: `${c.max} conflict${c.max === 1 ? "" : "s"} in "${name.get(pid)}"`,
+      detail: `Both sides changed the same thing. foxsync kept one and saved the other. Reported by ${[...c.devs].join(", ")}.`,
+      href: `#/conflicts`,
+      action: "Review",
+    });
+  for (const d of liveDevices(ov)) {
+    if (!d.has_wrapped_key && (!awaitingKeyIds || awaitingKeyIds.has(d.id) || awaitingKeyIds.size === 0))
+      out.push({
+        id: `k:${d.id}`,
+        level: "warn",
+        title: `${d.name} is approved but has no encryption key yet`,
+        detail: "It cannot read or upload anything until an already unlocked device shares the key (or you enter the recovery key on it).",
+        href: "#/devices",
+        action: "Devices",
+      });
+    if (d.last_seen_at && now - d.last_seen_at > STALE_DAYS * DAY)
+      out.push({
+        id: `s:${d.id}`,
+        level: "warn",
+        title: `${d.name} has not been seen for ${Math.floor((now - d.last_seen_at) / DAY)} days`,
+        detail: "If it is gone for good, revoke it so its token stops working.",
+        href: "#/devices",
+        action: "Devices",
+      });
+  }
+  for (const e of ov.enrollments) out.push(enrollProblem(e));
+  const rank = { bad: 0, warn: 1, info: 2 } as const;
+  out.sort((a, b) => rank[a.level] - rank[b.level]);
+  return out;
+}
+
+function enrollProblem(e: Enrollment): Problem {
+  return {
+    id: `e:${e.user_code}`,
+    level: "warn",
+    title: `${e.name} wants to join (code ${e.user_code})`,
+    detail: "Compare the code with the one shown in that computer's terminal, then approve or deny.",
+    href: `#/enroll?code=${encodeURIComponent(e.user_code)}`,
+    action: "Review",
+  };
+}
+
+export function lastSync(rows: VRow[]): number | null {
+  let t: number | null = null;
+  for (const r of rows) if (r.v.last_push_at && (t === null || r.v.last_push_at > t)) t = r.v.last_push_at;
+  return t;
+}

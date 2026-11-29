@@ -88,6 +88,12 @@ func (e *Engine) PushProfile(ctx context.Context, m state.Mapping) ([]LayerResul
 		return results, &ConflictError{Layers: conflicts}
 	}
 	e.applyMerged(ctx, m, results)
+	for _, r := range results {
+		if r.Status == StPushed || r.Status == StMerged {
+			_ = e.St.SetTime("push", m.Key(), time.Now().UnixMilli())
+			break
+		}
+	}
 	return results, nil
 }
 

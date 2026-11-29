@@ -1,0 +1,769 @@
+import { useEffect, useState } from "preact/hooks";
+import { variantRows, health, type VRow } from "../derive";
+import { absTime, bytes, familyName, plural, relTime, shortId } from "../format";
+import { backend, go, isLocal, local, refresh, remote, toast, useAsync, useOverview } from "../store";
+import type { BookmarkNode, JobState, Layer, LayerContent, LocalMapping, ProfileInfo, Snapshot } from "../types";
+import { LAYERS } from "../types";
+import {
+  Banner,
+  Chip,
+  ConfirmDialog,
+  Dialog,
+  Empty,
+  ErrorBox,
+  IconMerge,
+  Loading,
+  PageHead,
+  Pill,
+  ProgressLines,
+  Spinner,
+  Time,
+  useAction,
+} from "../ui";
+import { VariantState } from "./Overview";
+
+export function Profile({ id }: { id: string }) {
+  const { data: ov } = useOverview();
+  const [dlg, setDlg] = useState<null | "rename" | "delete">(null);
+  const [inspect, setInspect] = useState<{ layer: Layer; snapshot?: string } | null>(null);
+  const p = ov?.profiles.find((x) => x.id === id && !x.deleted_at);
+  if (!ov) return null;
+  if (!p)
+    return (
+      <Empty title="Profile not found">
+        <p>
+          It may have been deleted, or this link is from another account. <a href="#/">Back to all profiles</a>.
+        </p>
+      </Empty>
+    );
+  const rows = variantRows(ov, p.id);
+  const h = health(rows, p);
+  return (
+    <>
+      <p class="small">
+        <a href="#/">&larr; All profiles</a>
+      </p>
+      <PageHead title={p.name} sub={<>Created {absTime(p.created_at).slice(0, 10)}. Id <code>{p.id}</code></>}>
+        <Pill level={h.level}>{h.label}</Pill>
+        <button class="btn" onClick={() => setDlg("rename")}>
+          Rename
+        </button>
+        {backend.canAdmin && (
+          <button class="btn danger" onClick={() => setDlg("delete")}>
+            Delete…
+          </button>
+        )}
+      </PageHead>
+      {dlg === "rename" && <RenameDialog p={p} onClose={() => setDlg(null)} />}
+      {dlg === "delete" && (
+        <ConfirmDialog
+          title={`Delete "${p.name}"?`}
+          confirmLabel="Delete profile"
+          danger
+          typeToConfirm={p.name}
+          onClose={() => setDlg(null)}
+          onConfirm={async () => {
+            await remote().deleteProfile(p.id);
+            await refresh();
+            toast(`"${p.name}" was deleted.`);
+            go("/");
+          }}
+        >
+          <p>
+            This hides the profile from every device and stops syncing it. Nothing is erased from the server right away (it is a soft delete), but devices will no longer find it. Local browser profiles on your computers are not touched.
+          </p>
+        </ConfirmDialog>
+      )}
+
+      {isLocal() && <LocalActions p={p} />}
+      <LayersPanel p={p} />
+      <VariantsPanel rows={rows} />
+      <History p={p} onInspect={(layer, snapshot) => setInspect({ layer, snapshot })} />
+      {isLocal() ? <Inspector p={p} target={inspect} onClear={() => setInspect(null)} /> : <RemoteContentNote />}
+    </>
+  );
+}
+
+function RenameDialog({ p, onClose }: { p: ProfileInfo; onClose: () => void }) {
+  const [name, setName] = useState(p.name);
+  const a = useAction();
+  const valid = name.trim().length > 0 && name.trim().length <= 100;
+  const save = async () => {
+    const ok = await a.run(async () => {
+      await backend.rename(p.id, name.trim());
+      await refresh();
+      return true;
+    });
+    if (ok) {
+      toast("Renamed to " + name.trim());
+      onClose();
+    }
+  };
+  return (
+    <Dialog
+      title="Rename profile"
+      onClose={onClose}
+      footer={
+        <>
+          <button class="btn" onClick={onClose} disabled={a.busy}>
+            Cancel
+          </button>
+          <button class="btn primary" onClick={save} disabled={!valid || a.busy || name.trim() === p.name}>
+            {a.busy && <Spinner />} Save
+          </button>
+        </>
+      }
+    >
+      <label class="field">
+        Name
+        <input class="input" value={name} maxLength={100} onInput={(e) => setName((e.target as HTMLInputElement).value)} onKeyDown={(e) => e.key === "Enter" && valid && save()} />
+        <div class="hint">This is the logical profile's name on every device. Local browser profile names do not change.</div>
+      </label>
+      {a.error && <ErrorBox error={a.error} />}
+    </Dialog>
+  );
+}
+
+// ---------- local actions ----------
+function LocalActions({ p }: { p: ProfileInfo }) {
+  const maps = useAsync(() => local().localOverviewExtras(), [p.id]);
+  const mine: LocalMapping[] = (maps.data?.local ?? []).filter((m) => m.logical_id === p.id);
+  const [open, setOpen] = useState<null | "firefox" | "waterfox">(null);
+  const sync = useAction();
+  const [result, setResult] = useState<any>(null);
+  const runSync = async () => {
+    setResult(null);
+    const r = await sync.run((onP) => local().job("profiles/" + p.id + "/sync", { action: "sync" }, (j: JobState) => onP(j.progress)));
+    if (r) {
+      setResult(r);
+      toast("Sync finished");
+      refresh();
+    }
+  };
+  return (
+    <section class="block" aria-label="This computer">
+      <header>
+        <h2>On this computer</h2>
+        <span class="sub">{mine.length ? plural(mine.length, "local profile") + " linked" : "No local profile is linked to this yet"}</span>
+      </header>
+      <div class="card pad stack">
+        <div class="row">
+          {(["firefox", "waterfox"] as const).map((f) => {
+            const has = mine.find((m) => m.family === f);
+            return (
+              <button key={f} class="btn" onClick={() => setOpen(f)} aria-label={`Open in ${familyName(f)}`}>
+                Open in {familyName(f)} {has ? "" : <span class="muted small">(creates a linked profile)</span>}
+              </button>
+            );
+          })}
+          <button class="btn primary" onClick={runSync} disabled={sync.busy || mine.length === 0}>
+            {sync.busy && <Spinner />} Sync now
+          </button>
+        </div>
+        {mine.map((m) => (
+          <div key={m.path} class="row small">
+            <Chip family={m.family} /> <span>{m.local_name}</span>
+            {m.in_use ? <Pill level="info">Open now</Pill> : <Pill level="neutral">Closed</Pill>}
+            {m.guard?.flagged && <Pill level="bad">Opened with wrong browser</Pill>}
+          </div>
+        ))}
+        {maps.error && <ErrorBox error={maps.error} retry={maps.reload} />}
+        <ProgressLines lines={sync.progress} />
+        {sync.error && <ErrorBox error={sync.error} what="Sync did not finish" />}
+        {result && <SyncResult r={result} />}
+      </div>
+      {open && <OpenDialog p={p} family={open} exists={!!mine.find((m) => m.family === open)} onClose={() => (setOpen(null), maps.reload())} />}
+    </section>
+  );
+}
+
+function SyncResult({ r }: { r: { variants: { name: string; layers: { layer: string; status: string; detail?: string }[]; applied: boolean; note?: string }[] } }) {
+  const words: Record<string, string> = { pushed: "uploaded", unchanged: "nothing changed", behind: "server has newer changes", merged: "merged with the server", conflict: "conflict" };
+  return (
+    <div class="banner ok" role="status">
+      <div>
+        <div class="t">Sync result</div>
+        {r.variants.map((v) => (
+          <div key={v.name} class="d small">
+            <strong>{v.name}</strong>: {v.layers.map((l) => `${l.layer} ${words[l.status] ?? l.status}`).join(", ")}
+            {v.applied ? "; applied the server's changes locally" : ""}
+            {v.note ? `. ${v.note}` : ""}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function OpenDialog({ p, family, exists, onClose }: { p: ProfileInfo; family: "firefox" | "waterfox"; exists: boolean; onClose: () => void }) {
+  const a = useAction();
+  const [done, setDone] = useState<any>(null);
+  const other = family === "firefox" ? "Waterfox" : "Firefox";
+  const run = async () => {
+    const r = await a.run((onP) => local().job("open", { logical_id: p.id, family }, (j: JobState) => onP(j.progress)));
+    if (r) {
+      setDone(r);
+      refresh();
+    }
+  };
+  return (
+    <Dialog
+      title={`Open "${p.name}" in ${familyName(family)}`}
+      onClose={onClose}
+      footer={
+        done ? (
+          <button class="btn primary" onClick={onClose}>
+            Done
+          </button>
+        ) : (
+          <>
+            <button class="btn" onClick={onClose} disabled={a.busy}>
+              Cancel
+            </button>
+            <button class="btn primary" onClick={run} disabled={a.busy}>
+              {a.busy && <Spinner />} {exists ? "Open" : "Create and open"}
+            </button>
+          </>
+        )
+      }
+    >
+      <div class="stack">
+        {!exists && (
+          <>
+            <p>
+              This creates a new {familyName(family)} profile named "{p.name}" next to your {other} one, fills it from the shared settings, and links both so they stay together.
+            </p>
+            <div class="grid cols-2">
+              <div class="card pad">
+                <h3>Shared by both browsers</h3>
+                <p class="small muted">Bookmarks, most preferences, user.js, userChrome.css, containers, and extensions that work in both browsers.</p>
+              </div>
+              <div class="card pad">
+                <h3>Stays with each browser</h3>
+                <p class="small muted">History, search engines, window layout, {familyName(family)}-only or {other}-only preferences and extensions.</p>
+              </div>
+            </div>
+          </>
+        )}
+        {exists && <p>foxsync first brings the profile up to date, then starts {familyName(family)}.</p>}
+        <ProgressLines lines={a.progress} />
+        {a.error && <ErrorBox error={a.error} what={a.error.message.toLowerCase().includes("not found") || a.error.message.includes("no ") ? "Could not start the browser" : "Could not open"} />}
+        {done && (
+          <Banner level={done.in_use ? "info" : "ok"} title={done.in_use ? `${familyName(family)} already has this profile open` : `${familyName(family)} was started`}>
+            {done.created ? "The linked profile was created. " : ""}
+            {done.sync_note ?? ""}
+            {(done.warnings ?? []).join(" ")}
+          </Banner>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+// ---------- layers ----------
+function LayersPanel({ p }: { p: ProfileInfo }) {
+  const what: Record<Layer, string> = {
+    common: "Shared by both browsers",
+    firefox: "Firefox only",
+    waterfox: "Waterfox only",
+  };
+  return (
+    <section class="block" aria-label="Layers">
+      <header>
+        <h2>Layers</h2>
+        <span class="sub">Each layer is its own history. A browser profile is the common layer plus its own.</span>
+      </header>
+      <div class="grid cols-3">
+        {LAYERS.map((l) => {
+          const li = p.layers[l];
+          return (
+            <div class="card layer" key={l}>
+              <div class="name">
+                <Chip family={l} />
+                <span class="muted small">{what[l]}</span>
+              </div>
+              {li.head ? (
+                <dl>
+                  <dt>Current version</dt>
+                  <dd>
+                    <code>{shortId(li.head)}</code>
+                  </dd>
+                  <dt>Last change</dt>
+                  <dd>
+                    <Time ms={li.last_commit_at} />
+                  </dd>
+                  <dt>Size</dt>
+                  <dd>{bytes(li.size)}</dd>
+                  <dt>Versions kept</dt>
+                  <dd>{li.commits}</dd>
+                </dl>
+              ) : (
+                <p class="muted small">Nothing uploaded yet. {l === "common" ? "It fills when a device syncs this profile." : `It fills when a ${familyName(l)} profile syncs.`}</p>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function VariantsPanel({ rows }: { rows: VRow[] }) {
+  return (
+    <section class="block" aria-label="Variants per device">
+      <header>
+        <h2>Devices and variants</h2>
+        <span class="sub">Which computers have this profile, in which browser.</span>
+      </header>
+      {rows.length === 0 ? (
+        <Empty title="No device reports this profile">
+          <p>Devices report their local profiles after each sync. Run <code>foxsync sync</code> on a computer that has it linked.</p>
+        </Empty>
+      ) : (
+        <div class="card scroll-x">
+          <table class="t stackable">
+            <thead>
+              <tr>
+                <th>Device</th>
+                <th>Browser</th>
+                <th>Local profile</th>
+                <th>State</th>
+                <th>Last upload</th>
+                <th>Last applied</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.device.id + r.v.family + r.v.local_name}>
+                  <td data-label="Device">
+                    <strong>{r.device.name}</strong>
+                  </td>
+                  <td data-label="Browser">
+                    <Chip family={r.v.family} />
+                  </td>
+                  <td data-label="Local profile">{r.v.local_name}</td>
+                  <td data-label="State">
+                    <div class="row" style="gap:6px">
+                      <VariantState r={r} />
+                    </div>
+                  </td>
+                  <td data-label="Last upload">
+                    <Time ms={r.v.last_push_at} />
+                  </td>
+                  <td data-label="Last applied">
+                    <Time ms={r.v.last_apply_at} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ---------- history ----------
+function History({ p, onInspect }: { p: ProfileInfo; onInspect: (layer: Layer, snapshot: string) => void }) {
+  const layers = LAYERS.filter((l) => p.layers[l].head);
+  const [layer, setLayer] = useState<Layer>(layers[0] ?? "common");
+  if (layers.length === 0)
+    return (
+      <section class="block">
+        <header>
+          <h2>History</h2>
+        </header>
+        <Empty title="No history yet">
+          <p>The first sync of this profile creates version 1.</p>
+        </Empty>
+      </section>
+    );
+  const cur = layers.includes(layer) ? layer : layers[0]!;
+  return (
+    <section class="block" aria-label="History">
+      <header>
+        <h2>History</h2>
+        <span class="sub">Newest first. A merge happens when two devices changed the same layer at the same time.</span>
+      </header>
+      <div class="tabs" role="tablist" aria-label="Layer">
+        {layers.map((l) => (
+          <button key={l} role="tab" aria-selected={l === cur} onClick={() => setLayer(l)}>
+            {familyName(l)} <span class="muted small">({p.layers[l].commits})</span>
+          </button>
+        ))}
+      </div>
+      <Timeline key={p.id + cur + p.layers[cur].head} p={p} layer={cur} onInspect={onInspect} />
+    </section>
+  );
+}
+
+function Timeline({ p, layer, onInspect }: { p: ProfileInfo; layer: Layer; onInspect: (layer: Layer, snapshot: string) => void }) {
+  const [items, setItems] = useState<Snapshot[]>([]);
+  const [next, setNext] = useState<string | null>(null);
+  const [head, setHead] = useState<string | null>(null);
+  const [target, setTarget] = useState<Snapshot | null>(null);
+  const a = useAction();
+  const loadPage = async (before?: string) => {
+    const page = await a.run(() => backend.history(p.id, layer, before));
+    if (page) {
+      setItems((cur) => (before ? [...cur, ...page.snapshots] : page.snapshots));
+      setNext(page.next_before);
+      setHead(page.head);
+    }
+  };
+  useEffect(() => {
+    void loadPage();
+  }, []);
+  const byId = new Map(items.map((s) => [s.id, s]));
+  return (
+    <div class="card">
+      {a.error && <ErrorBox error={a.error} retry={() => loadPage()} what="Could not load the history" />}
+      {!items.length && a.busy && <Loading what="Loading history…" />}
+      <ol class="timeline" aria-label={`${familyName(layer)} history`}>
+        {items.map((s, i) => {
+          const isHead = s.id === head;
+          const isMerge = !!s.merge_parent_id;
+          const mp = s.merge_parent_id ? byId.get(s.merge_parent_id) : undefined;
+          return (
+            <li key={s.id} class={"tl" + (isHead ? " head" : "") + (isMerge ? " merge" : "") + (i === items.length - 1 && !next ? " last" : "")}>
+              <span class="dot">{isMerge && <IconMerge />}</span>
+              <div class="line1">
+                {isHead && <Pill level="ok">Current</Pill>}
+                {isMerge && <Pill level="info">Merge</Pill>}
+                <strong>{s.device_name ?? "unknown device"}</strong>
+                <span class="muted">
+                  <Time ms={s.created_at} />
+                </span>
+                <span class="muted small num">{bytes(s.size)}</span>
+                <span class="acts row">
+                  {isLocal() && (
+                    <button class="btn sm ghost" onClick={() => onInspect(layer, s.id)}>
+                      Inspect
+                    </button>
+                  )}
+                  {!isHead && (
+                    <button class="btn sm" onClick={() => setTarget(s)}>
+                      {backend.canAdmin ? "Make current…" : "Restore here…"}
+                    </button>
+                  )}
+                </span>
+              </div>
+              <div class="meta">
+                <code>{shortId(s.id)}</code>
+                {isMerge &&
+                  ` merged the changes of ${mp ? mp.device_name ?? "another device" : "version " + shortId(s.merge_parent_id)} with ${s.parent_id ? "the version before it" : "the server"}`}
+                {!s.parent_id && " first version"}
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+      {next && (
+        <div style="padding:10px 14px">
+          <button class="btn" disabled={a.busy} onClick={() => loadPage(next)}>
+            {a.busy && <Spinner />} Older versions
+          </button>
+        </div>
+      )}
+      {target && backend.canAdmin && (
+        <ConfirmDialog
+          title="Make this version current"
+          confirmLabel="Make current"
+          onClose={() => setTarget(null)}
+          onConfirm={async () => {
+            await remote().setHead(p.id, layer, target.id);
+            await refresh();
+            toast(`The ${familyName(layer)} layer now points at ${shortId(target.id)}.`);
+          }}
+        >
+          <RollbackExplain layer={layer} s={target} remote />
+        </ConfirmDialog>
+      )}
+      {target && !backend.canAdmin && <RestoreDialog p={p} layer={layer} s={target} onClose={() => setTarget(null)} />}
+    </div>
+  );
+}
+
+function RollbackExplain({ layer, s, remote: isRemote }: { layer: Layer; s: Snapshot; remote?: boolean }) {
+  return (
+    <>
+      <p>
+        <strong>{familyName(layer)}</strong> version from <strong>{absTime(s.created_at)}</strong> by {s.device_name ?? "an unknown device"} ({relTime(s.created_at)}).
+      </p>
+      {isRemote ? (
+        <ul class="small">
+          <li>The server's current {familyName(layer)} version moves back to this one. Newer versions stay in the history; nothing is deleted.</li>
+          <li>Each device picks it up on its next sync, when its browser is closed. It keeps a backup of what it replaces.</li>
+          <li>A device with unsynced local changes merges them with this older version instead of losing them.</li>
+        </ul>
+      ) : (
+        <ul class="small">
+          <li>This computer's profile files for the {familyName(layer)} layer are replaced by this version. A backup of the current files is saved first.</li>
+          <li>The browser must be closed.</li>
+          <li>The next sync uploads the restored content as a new version on top of the current one, so your other devices follow. The history is not rewritten.</li>
+        </ul>
+      )}
+    </>
+  );
+}
+
+function RestoreDialog({ p, layer, s, onClose }: { p: ProfileInfo; layer: Layer; s: Snapshot; onClose: () => void }) {
+  const maps = useAsync(() => local().localOverviewExtras(), []);
+  const [path, setPath] = useState("");
+  const a = useAction();
+  const cand = (maps.data?.local ?? []).filter((m) => m.logical_id === p.id && (layer === "common" || m.family === layer));
+  const chosen = path || (cand.length === 1 ? cand[0]!.path : "");
+  const run = async () => {
+    const r = await a.run((onP) => local().job("profiles/" + p.id + "/restore", { path: chosen, snapshot: s.id, confirm: s.id }, (j: JobState) => onP(j.progress)));
+    if (r) {
+      toast(`Restored. Backup saved as ${r.backup}.`);
+      refresh();
+      onClose();
+    }
+  };
+  const target = cand.find((m) => m.path === chosen);
+  return (
+    <Dialog
+      title="Restore this version on this computer"
+      onClose={onClose}
+      footer={
+        <>
+          <button class="btn" onClick={onClose} disabled={a.busy}>
+            Cancel
+          </button>
+          <button class="btn primary" onClick={run} disabled={a.busy || !chosen || !!target?.in_use}>
+            {a.busy && <Spinner />} Restore
+          </button>
+        </>
+      }
+    >
+      <div class="stack">
+        <RollbackExplain layer={layer} s={s} />
+        {maps.loading && <Loading />}
+        {!maps.loading && cand.length === 0 && <Banner level="warn" title="Nothing to restore into">No local {layer === "common" ? "" : familyName(layer) + " "}profile of "{p.name}" is linked on this computer.</Banner>}
+        {cand.length > 1 && (
+          <label class="field">
+            Restore into
+            <select class="input" value={chosen} onChange={(e) => setPath((e.target as HTMLSelectElement).value)}>
+              <option value="">Choose a profile…</option>
+              {cand.map((m) => (
+                <option key={m.path} value={m.path}>
+                  {familyName(m.family)}: {m.local_name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {target?.in_use && <Banner level="warn" title="That browser profile is open">Close it first; foxsync never changes a profile while it is running.</Banner>}
+        <ProgressLines lines={a.progress} />
+        {a.error && <ErrorBox error={a.error} what="Could not restore" />}
+      </div>
+    </Dialog>
+  );
+}
+
+// ---------- content ----------
+function RemoteContentNote() {
+  return (
+    <section class="block">
+      <header>
+        <h2>Contents</h2>
+      </header>
+      <Banner level="info" title="The web app cannot read profile content">
+        Everything is end-to-end encrypted, so the server (and this page) only sees ids, sizes and times. To inspect preferences, bookmarks and extensions, run <code>foxsync ui</code> on one of your computers.
+      </Banner>
+    </section>
+  );
+}
+
+type CTab = "prefs" | "bookmarks" | "extensions" | "files";
+function Inspector({ p, target, onClear }: { p: ProfileInfo; target: { layer: Layer; snapshot?: string } | null; onClear: () => void }) {
+  const layers = LAYERS.filter((l) => p.layers[l].head);
+  const [layer, setLayer] = useState<Layer>(layers[0] ?? "common");
+  const [tab, setTab] = useState<CTab>("prefs");
+  const cur: Layer = target?.layer ?? (layers.includes(layer) ? layer : layers[0] ?? "common");
+  const snapshot = target?.snapshot;
+  if (layers.length === 0) return null;
+  return (
+    <section class="block" aria-label="Contents" id="contents">
+      <header>
+        <h2>Contents</h2>
+        <span class="sub">Decrypted on this computer, never uploaded.</span>
+      </header>
+      {snapshot && (
+        <div style="margin-bottom:10px">
+          <Banner level="info" title={`Inspecting an older version (${shortId(snapshot)}) of the ${familyName(cur)} layer`}>
+            <button class="btn sm" onClick={onClear}>
+              Back to the current version
+            </button>
+          </Banner>
+        </div>
+      )}
+      <div class="tabs" role="tablist" aria-label="Layer to inspect">
+        {layers.map((l) => (
+          <button key={l} role="tab" aria-selected={l === cur} onClick={() => (onClear(), setLayer(l))}>
+            {familyName(l)}
+          </button>
+        ))}
+      </div>
+      <div class="tabs" role="tablist" aria-label="What to inspect">
+        {([["prefs", "Preferences"], ["bookmarks", "Bookmarks"], ["extensions", "Extensions"], ["files", "Files"]] as [CTab, string][]).map(([k, label]) => (
+          <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === "extensions" ? <ExtensionsAll p={p} layers={layers} /> : <LayerView key={cur + (snapshot ?? "") + tab} pid={p.id} layer={cur} snapshot={snapshot} tab={tab} />}
+    </section>
+  );
+}
+
+function LayerView({ pid, layer, snapshot, tab }: { pid: string; layer: Layer; snapshot?: string; tab: CTab }) {
+  const c = useAsync(() => local().content(pid, layer, snapshot), [pid, layer, snapshot]);
+  const [q, setQ] = useState("");
+  if (c.loading && !c.data) return <Loading what="Decrypting…" />;
+  if (c.error) return <ErrorBox error={c.error} retry={c.reload} what="Could not read this version" />;
+  const d = c.data!;
+  if (tab === "prefs") {
+    const f = q ? d.prefs.filter((r) => r.name.toLowerCase().includes(q.toLowerCase()) || r.value.toLowerCase().includes(q.toLowerCase())) : d.prefs;
+    return (
+      <div class="card">
+        <div class="toolbar" style="padding:10px 12px 0">
+          <input class="input" type="search" placeholder={`Search ${d.pref_count} preferences by name or value`} aria-label="Search preferences" value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} />
+          <span class="muted small">
+            {f.length} of {d.pref_count}
+          </span>
+        </div>
+        {d.pref_count === 0 ? (
+          <p class="muted" style="padding:12px">This layer holds no preferences.</p>
+        ) : (
+          <div class="scroll-x" style="max-height:420px;overflow:auto">
+            <table class="t">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Value</th>
+                </tr>
+              </thead>
+              <tbody>
+                {f.slice(0, 600).map((r) => (
+                  <tr key={r.name}>
+                    <td class="k">{r.name}</td>
+                    <td class="k">{r.value}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {f.length > 600 && <p class="muted small" style="padding:8px 12px">Showing the first 600. Narrow the search to see more.</p>}
+          </div>
+        )}
+      </div>
+    );
+  }
+  if (tab === "bookmarks")
+    return (
+      <div class="card pad">
+        {d.bookmarks.length === 0 ? (
+          <p class="muted">No bookmarks in this layer{layer === "common" ? "" : ". Bookmarks live in the common layer."}</p>
+        ) : (
+          <>
+            <p class="muted small">
+              {plural(d.bookmark_count, "bookmark")} in {plural(d.folder_count, "folder")}
+            </p>
+            <ul class="tree">
+              {d.bookmarks.map((n) => (
+                <BmNode key={n.guid} n={n} depth={0} />
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
+    );
+  return (
+    <div class="card scroll-x" style="max-height:420px;overflow:auto">
+      {d.files.length === 0 ? (
+        <p class="muted" style="padding:12px">No plain files in this layer.</p>
+      ) : (
+        <table class="t">
+          <thead>
+            <tr>
+              <th>File</th>
+              <th>Size</th>
+            </tr>
+          </thead>
+          <tbody>
+            {d.files.map((f) => (
+              <tr key={f.path}>
+                <td class="k">{f.path}</td>
+                <td class="num">{bytes(f.size)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+function BmNode({ n, depth }: { n: BookmarkNode; depth: number }) {
+  if (!n.folder)
+    return (
+      <li>
+        {n.title || n.url}
+        {n.url && n.title !== n.url && <span class="bm-url">{n.url}</span>}
+      </li>
+    );
+  return (
+    <li>
+      <details open={depth < 1}>
+        <summary>
+          {n.title || "(untitled folder)"} <span class="muted small">({n.children?.length ?? 0})</span>
+        </summary>
+        <ul>{(n.children ?? []).map((c) => <BmNode key={c.guid} n={c} depth={depth + 1} />)}</ul>
+      </details>
+    </li>
+  );
+}
+
+function ExtensionsAll({ p, layers }: { p: ProfileInfo; layers: Layer[] }) {
+  const all = useAsync(async () => {
+    const res: LayerContent[] = await Promise.all(layers.map((l) => local().content(p.id, l)));
+    return res.flatMap((c) => c.extensions);
+  }, [p.id, layers.join()]);
+  if (all.loading && !all.data) return <Loading what="Decrypting…" />;
+  if (all.error) return <ErrorBox error={all.error} retry={all.reload} />;
+  const ext = all.data!;
+  if (!ext.length) return <Empty title="No extensions synced"><p>Add-ons installed in the profile appear here after the first sync. Built-in and temporary add-ons are never synced.</p></Empty>;
+  return (
+    <div class="card scroll-x">
+      <table class="t stackable">
+        <thead>
+          <tr>
+            <th>Extension</th>
+            <th>Version</th>
+            <th>Synced in</th>
+            <th>Why</th>
+          </tr>
+        </thead>
+        <tbody>
+          {ext.map((e) => (
+            <tr key={e.layer + e.id}>
+              <td data-label="Extension">
+                <strong>{e.name}</strong>
+                <div class="muted small k">{e.id}</div>
+              </td>
+              <td data-label="Version">{e.version || "-"}</td>
+              <td data-label="Synced in">
+                <Chip family={e.layer} />
+              </td>
+              <td data-label="Why" class="small">
+                {e.why}
+                {!e.active && " (disabled)"}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

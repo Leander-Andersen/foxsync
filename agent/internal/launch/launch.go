@@ -9,6 +9,9 @@ import (
 	"strings"
 )
 
+// ErrNoBrowser is wrapped by Find when the browser is not installed.
+var ErrNoBrowser = errors.New("browser not installed")
+
 // Browser is a resolved way to start a browser family.
 type Browser struct {
 	Argv []string // command and fixed arguments
@@ -52,7 +55,7 @@ func Find(family string, configured map[string][]string) (*Browser, error) {
 			return &Browser{Argv: []string{fp, "run", flatpakIDs[family]}, Kind: "flatpak"}, nil
 		}
 	}
-	return nil, fmt.Errorf("no %s browser found; install it, or set FOXSYNC_%s to its command", family, strings.ToUpper(family))
+	return nil, fmt.Errorf("no %s browser found; install it, or set FOXSYNC_%s to its command: %w", family, strings.ToUpper(family), ErrNoBrowser)
 }
 
 // Command builds the exec.Cmd that opens a profile. Native/custom launches use -profile <dir>

@@ -1,5 +1,7 @@
 import { HttpError, ctEqual, sha256hex } from "./util";
 
+const LAST_SEEN_THROTTLE_MS = 60_000;
+
 export interface DeviceCtx {
   id: string;
   name: string;
@@ -17,6 +19,11 @@ export async function authDevice(req: Request, env: Env): Promise<DeviceCtx> {
     .bind(hash, Date.now())
     .first<{ token_hash: string; id: string; name: string }>();
   if (!row || !ctEqual(row.token_hash, hash)) throw new HttpError(401, "unauthorized");
+  // last_seen_at, written at most once a minute per device (the WHERE clause makes it a no-op otherwise)
+  const now = Date.now();
+  await env.DB.prepare("UPDATE devices SET last_seen_at = ?1 WHERE id = ?2 AND (last_seen_at IS NULL OR last_seen_at < ?3)")
+    .bind(now, row.id, now - LAST_SEEN_THROTTLE_MS)
+    .run();
   return { id: row.id, name: row.name };
 }
 

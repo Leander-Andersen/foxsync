@@ -148,6 +148,7 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 		_ = e.St.SetPulled(m.Key(), layer, base)
 	}
 	e.recordApplied(ctx, m, fingerprint, layers, pre)
+	_ = e.St.SetTime("apply", m.Key(), time.Now().UnixMilli())
 	return &RestoreResult{Backup: backup, Applied: applied, Apply: res}, nil
 }
 

@@ -1,0 +1,90 @@
+package engine
+
+import (
+	"context"
+	"path/filepath"
+
+	"foxsync/internal/api"
+	"foxsync/internal/discover"
+	"foxsync/internal/state"
+)
+
+// localName is the name a profile has in its browser's profiles.ini (falls back to the directory name).
+func (e *Engine) localName(m state.Mapping) string {
+	if ps, err := e.LocalProfiles(); err == nil {
+		for _, p := range ps {
+			if p.Path == m.Path && p.Name != "" {
+				return p.Name
+			}
+		}
+	}
+	return filepath.Base(m.Path)
+}
+
+// ConflictCount is the number of unresolved conflict entries in the remote head manifests of the
+// layers a mapping uses (0 when they cannot be read).
+func (e *Engine) conflictCount(ctx context.Context, m state.Mapping) int {
+	n := 0
+	for _, l := range layersOf(m) {
+		head, err := e.API.Head(ctx, m.LogicalID, l.Name)
+		if err != nil || head == "" {
+			continue
+		}
+		if _, _, man, err := e.LoadManifest(ctx, head); err == nil {
+			n += len(man.Conflicts)
+		}
+	}
+	return n
+}
+
+// BuildVariantReports describes every linked local profile for the server (no content, no paths).
+func (e *Engine) BuildVariantReports(ctx context.Context) []api.VariantReport {
+	guards, _ := e.St.Guard()
+	out := []api.VariantReport{}
+	seen := map[string]bool{}
+	for _, m := range e.Cfg.Mappings {
+		if !api.ValidULID(m.LogicalID) || !dirExists(m.Path) {
+			continue
+		}
+		name := e.localName(m)
+		k := m.LogicalID + "|" + m.Family + "|" + name
+		if seen[k] { // two profiles with the same name: the server keys on the name
+			name += " (" + filepath.Base(m.Path) + ")"
+			k = m.LogicalID + "|" + m.Family + "|" + name
+			if seen[k] {
+				continue
+			}
+		}
+		seen[k] = true
+		r := api.VariantReport{ProfileID: m.LogicalID, Family: m.Family, LocalName: name}
+		r.InUse, _ = discover.InUse(m.Path)
+		if t := e.St.Time("push", m.Key()); t > 0 {
+			r.LastPushAt = &t
+		}
+		if t := e.St.Time("apply", m.Key()); t > 0 {
+			r.LastApplyAt = &t
+		}
+		for _, l := range layersOf(m) {
+			head, err := e.API.Head(ctx, m.LogicalID, l.Name)
+			if err != nil {
+				continue
+			}
+			base, _ := e.St.Base(m.Key(), l.Name)
+			if head != "" && head != base {
+				r.PendingRemote = true
+			}
+		}
+		r.Conflicts = e.conflictCount(ctx, m)
+		if g, ok := guards[m.Path]; ok {
+			r.Guard = &api.GuardState{Flagged: true, OpenedBy: g.Seen, Restored: g.Restored}
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// ReportVariants sends the variant report to the server. It is best effort: a failure is returned
+// for logging but must never break a sync.
+func (e *Engine) ReportVariants(ctx context.Context) error {
+	return e.API.PutVariants(ctx, e.BuildVariantReports(ctx))
+}

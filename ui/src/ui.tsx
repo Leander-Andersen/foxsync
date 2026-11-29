@@ -1,0 +1,248 @@
+import type { ComponentChildren } from "preact";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { absTime, familyName, relTime } from "./format";
+import { useToasts } from "./store";
+
+// ---- icons (inline, 24px grid, currentColor) ----
+const P = (d: string) => (props: { class?: string }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {...props}>
+    <path d={d} />
+  </svg>
+);
+export const IconHome = P("M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10");
+export const IconAlert = P("M12 3l10 18H2zM12 10v5M12 18h.01");
+export const IconCheck = P("M20 6L9 17l-5-5");
+export const IconDevices = P("M3 5h13v10H3zM1 19h17M19 8h3v11h-3z");
+export const IconFolder = P("M3 6h6l2 2h10v11H3z");
+export const IconGear = P("M12 15a3 3 0 100-6 3 3 0 000 6zM19 12a7 7 0 00-.1-1.3l2-1.5-2-3.4-2.3.9a7 7 0 00-2.2-1.3L14 3h-4l-.4 2.4a7 7 0 00-2.2 1.3l-2.3-.9-2 3.4 2 1.5A7 7 0 005 12c0 .4 0 .9.1 1.3l-2 1.5 2 3.4 2.3-.9c.7.6 1.4 1 2.2 1.3L10 21h4l.4-2.4c.8-.3 1.5-.7 2.2-1.3l2.3.9 2-3.4-2-1.5c.1-.4.1-.9.1-1.3z");
+export const IconMerge = P("M6 3v6a6 6 0 006 6h6M6 21V9M15 12l3 3-3 3");
+export const IconInfo = P("M12 8h.01M11 12h1v5h1M12 22a10 10 0 100-20 10 10 0 000 20z");
+export const IconWarn = IconAlert;
+export const IconFox = (p: { class?: string }) => (
+  <svg viewBox="0 0 32 32" aria-hidden="true" {...p}>
+    <rect width="32" height="32" rx="7" fill="#c2410c" />
+    <path d="M7 9l5 4h8l5-4v9c0 4-4 7-9 7s-9-3-9-7z" fill="#fff" />
+    <circle cx="12.5" cy="17" r="1.4" fill="#c2410c" />
+    <circle cx="19.5" cy="17" r="1.4" fill="#c2410c" />
+  </svg>
+);
+
+export function Spinner({ label }: { label?: string }) {
+  return (
+    <span role="status" aria-live="polite">
+      <span class="spin" aria-hidden="true" />
+      <span class="sr">{label ?? "Loading"}</span>
+    </span>
+  );
+}
+export const Loading = ({ what = "Loading…" }: { what?: string }) => (
+  <div class="loading">
+    <Spinner label={what} /> <span aria-hidden="true">{what}</span>
+  </div>
+);
+
+export function ErrorBox({ error, retry, what }: { error: Error; retry?: () => void; what?: string }) {
+  return (
+    <div class="banner bad" role="alert">
+      <IconAlert />
+      <div>
+        <div class="t">{what ?? "Something went wrong"}</div>
+        <div class="d">{error.message}</div>
+        {retry && (
+          <p style="margin-top:8px">
+            <button class="btn sm" onClick={retry}>
+              Try again
+            </button>
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function Empty({ title, children }: { title: string; children?: ComponentChildren }) {
+  return (
+    <div class="empty card">
+      <h3>{title}</h3>
+      {children}
+    </div>
+  );
+}
+
+export function Banner({ level, title, children }: { level: "ok" | "warn" | "bad" | "info"; title: string; children?: ComponentChildren }) {
+  const I = level === "ok" ? IconCheck : level === "info" ? IconInfo : IconAlert;
+  return (
+    <div class={"banner " + level} role={level === "bad" ? "alert" : "status"}>
+      <I />
+      <div>
+        <div class="t">{title}</div>
+        {children && <div class="d">{children}</div>}
+      </div>
+    </div>
+  );
+}
+
+export function Pill({ level, children, title }: { level: "ok" | "warn" | "bad" | "info" | "neutral"; children: ComponentChildren; title?: string }) {
+  return (
+    <span class={"pill " + level} title={title}>
+      {children}
+    </span>
+  );
+}
+
+export function Chip({ family, absent }: { family: string; absent?: boolean }) {
+  return <span class={`chip ${family}${absent ? " absent" : ""}`}>{familyName(family)}</span>;
+}
+
+export function Time({ ms, prefix }: { ms: number | null | undefined; prefix?: string }) {
+  return (
+    <time dateTime={ms ? new Date(ms).toISOString() : undefined} title={absTime(ms)}>
+      {prefix}
+      {relTime(ms)}
+    </time>
+  );
+}
+
+export function PageHead({ title, sub, children }: { title: string; sub?: ComponentChildren; children?: ComponentChildren }) {
+  const ref = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    ref.current?.focus({ preventScroll: true });
+  }, [title]);
+  return (
+    <div class="page-head">
+      <div>
+        <h1 ref={ref} tabIndex={-1}>
+          {title}
+        </h1>
+        {sub && <div class="sub">{sub}</div>}
+      </div>
+      {children && <div class="actions">{children}</div>}
+    </div>
+  );
+}
+
+// ---- dialogs ----
+export function Dialog({ title, children, onClose, footer, label }: { title: string; children: ComponentChildren; onClose: () => void; footer: ComponentChildren; label?: string }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current;
+    if (d && !d.open) d.showModal();
+    return () => {
+      if (d?.open) d.close();
+    };
+  }, []);
+  return (
+    <dialog ref={ref} aria-label={label ?? title} onCancel={(e) => (e.preventDefault(), onClose())} onClose={onClose}>
+      <div class="dlg-body">
+        <h2>{title}</h2>
+        {children}
+      </div>
+      <div class="dlg-foot">{footer}</div>
+    </dialog>
+  );
+}
+
+export interface ConfirmProps {
+  title: string;
+  children: ComponentChildren;
+  confirmLabel: string;
+  danger?: boolean;
+  /** the user must type this exactly to enable the button */
+  typeToConfirm?: string;
+  onConfirm: () => Promise<void>;
+  onClose: () => void;
+}
+export function ConfirmDialog(p: ConfirmProps) {
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const ok = !p.typeToConfirm || typed.trim() === p.typeToConfirm;
+  const run = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await p.onConfirm();
+      p.onClose();
+    } catch (e) {
+      setErr((e as Error).message);
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog
+      title={p.title}
+      onClose={() => !busy && p.onClose()}
+      footer={
+        <>
+          <button class="btn" onClick={p.onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button class={"btn " + (p.danger ? "danger solid" : "primary")} disabled={!ok || busy} onClick={run}>
+            {busy && <Spinner />} {p.confirmLabel}
+          </button>
+        </>
+      }
+    >
+      <div class="stack">
+        {p.children}
+        {p.typeToConfirm && (
+          <label class="field">
+            Type <code>{p.typeToConfirm}</code> to confirm
+            <input class="input" value={typed} onInput={(e) => setTyped((e.target as HTMLInputElement).value)} autocomplete="off" spellcheck={false} />
+          </label>
+        )}
+        {err && (
+          <div class="banner bad" role="alert">
+            <IconAlert />
+            <div class="d">{err}</div>
+          </div>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+export function Toasts() {
+  const ts = useToasts();
+  return (
+    <div class="toasts" aria-live="polite">
+      {ts.map((t) => (
+        <div key={t.id} class={"toast" + (t.error ? " error" : "")} role={t.error ? "alert" : "status"}>
+          {t.text}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Runs an async action, tracking busy state and surfacing the error text. */
+export function useAction() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
+  const [progress, setProgress] = useState<string[]>([]);
+  const run = async <T,>(fn: (onProgress: (l: string[]) => void) => Promise<T>): Promise<T | undefined> => {
+    setBusy(true);
+    setError(null);
+    setProgress([]);
+    try {
+      return await fn(setProgress);
+    } catch (e) {
+      setError(e as Error);
+      return undefined;
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, error, progress, run, clear: () => setError(null) };
+}
+
+export function ProgressLines({ lines }: { lines: string[] }) {
+  if (!lines.length) return null;
+  return (
+    <div class="progress" aria-live="polite">
+      {lines.map((l, i) => (
+        <div key={i}>{l}</div>
+      ))}
+    </div>
+  );
+}

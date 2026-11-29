@@ -1,0 +1,571 @@
+package localui
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"foxsync/internal/api"
+	"foxsync/internal/discover"
+	"foxsync/internal/engine"
+	"foxsync/internal/launch"
+	"foxsync/internal/policy"
+	"foxsync/internal/state"
+)
+
+var (
+	errNotEnrolled = errors.New("this device is not enrolled yet")
+	errLocked      = errors.New("this device has no master key yet")
+)
+
+type engineCache struct {
+	mu sync.Mutex
+	e  *engine.Engine
+	at time.Time
+}
+
+// engine returns an Engine with a fresh copy of the config (the daemon and the CLI change it too).
+func (s *Server) engine(ctx context.Context) (*engine.Engine, error) {
+	cfg, err := s.St.LoadConfig()
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Server == "" || cfg.DeviceID == "" {
+		return nil, errNotEnrolled
+	}
+	if !s.St.HasMasterKey() {
+		return nil, errLocked
+	}
+	s.eng.mu.Lock()
+	defer s.eng.mu.Unlock()
+	if s.eng.e == nil || time.Since(s.eng.at) > 30*time.Minute || s.eng.e.Cfg.Server != cfg.Server {
+		e, err := engine.Open(ctx, s.St, io_discard{}, io_discard{})
+		if err != nil {
+			return nil, err
+		}
+		s.eng.e, s.eng.at = e, time.Now()
+	}
+	c := *s.eng.e
+	c.Cfg = cfg
+	return &c, nil
+}
+
+type io_discard struct{}
+
+func (io_discard) Write(p []byte) (int, error) { return len(p), nil }
+
+// mapErr turns an engine / server error into an HTTP status and a message a person can act on.
+func mapErr(err error) (int, apiError) {
+	var inuse *engine.ErrInUse
+	var ce *engine.ConflictError
+	var stale *engine.StaleError
+	var ae *api.APIError
+	switch {
+	case errors.Is(err, errNotEnrolled):
+		return 412, apiError{"not_enrolled", "This device is not enrolled. Run `foxsync enroll --server <origin>` in a terminal first."}
+	case errors.Is(err, errLocked):
+		return 423, apiError{"locked", "This device has no master key yet, so it cannot read profile content. Finish the key setup (`foxsync unlock`, or approve key sharing from another device)."}
+	case errors.As(err, &inuse):
+		return 409, apiError{"in_use", "The browser has this profile open (" + inuse.Why + "). Close it and try again."}
+	case errors.As(err, &ce):
+		return 409, apiError{"conflict", "The server's copy changed in a way foxsync cannot merge safely for a profile that never synced before. Use Sync with merge from the profile page, or restore the server's version."}
+	case errors.As(err, &stale):
+		return 409, apiError{"stale", stale.Msg}
+	case errors.Is(err, launch.ErrNoBrowser):
+		return 424, apiError{"browser_missing", err.Error()}
+	case errors.As(err, &ae):
+		switch {
+		case ae.Status == 401:
+			return 502, apiError{"server_rejected", "The server no longer accepts this device (revoked or not approved). Enroll again."}
+		case ae.Status == 404:
+			return 404, apiError{"not_found", "The server does not know that item (" + ae.Code + ")."}
+		case ae.Status == 409:
+			return 409, apiError{"remote_moved", "The remote changed while this was running. Reload and try again."}
+		}
+		return 502, apiError{"server_error", "The server answered " + strconv.Itoa(ae.Status) + " " + ae.Code + "."}
+	case errors.Is(err, errBadInput):
+		return 400, apiError{"bad_request", err.Error()}
+	}
+	var ne interface{ Timeout() bool }
+	if errors.As(err, &ne) || strings.Contains(err.Error(), "connection refused") || strings.Contains(err.Error(), "no such host") {
+		return 502, apiError{"offline", "Could not reach the server: " + oneLine(err.Error())}
+	}
+	return 500, apiError{"error", oneLine(err.Error())}
+}
+
+func oneLine(s string) string {
+	s = strings.ReplaceAll(s, "\n", " ")
+	if len(s) > 400 {
+		s = s[:400] + "…"
+	}
+	return s
+}
+
+var errBadInput = errors.New("bad input")
+
+func bad(f string, a ...any) error { return fmt.Errorf("%w: "+f, append([]any{errBadInput}, a...)...) }
+
+func (s *Server) fail(w http.ResponseWriter, err error) {
+	code, e := mapErr(err)
+	writeJSON(w, code, map[string]any{"error": e})
+}
+
+// sync GET helper
+func (s *Server) get(mux *http.ServeMux, pattern string, fn func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error)) {
+	mux.HandleFunc("GET "+pattern, func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+		defer cancel()
+		e, err := s.engine(ctx)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		v, err := fn(ctx, e, r)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, 200, v)
+	})
+}
+
+// job POST helper: decodes the body into T, then runs fn in the background.
+func post[T any](s *Server, mux *http.ServeMux, pattern, kind string, fn func(ctx context.Context, e *engine.Engine, r *http.Request, in T, p progress) (any, error)) {
+	mux.HandleFunc("POST "+pattern, func(w http.ResponseWriter, r *http.Request) {
+		var in T
+		if err := readBody(r, &in); err != nil {
+			s.fail(w, bad("%v", err))
+			return
+		}
+		e0, err := s.engine(r.Context())
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		_ = e0
+		id := s.jobs.start(kind, &s.opMu, func(ctx context.Context, p progress) (any, error) {
+			e, err := s.engine(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return fn(ctx, e, r.WithContext(ctx), in, p)
+		})
+		writeJSON(w, 202, map[string]any{"job": id})
+	})
+}
+
+func (s *Server) routes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /local-api/status", s.status)
+	mux.HandleFunc("GET /local-api/jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
+		j, ok := s.jobs.get(r.PathValue("id"))
+		if !ok {
+			writeErr(w, 404, "not_found", "No such job (the page may be from an older run).")
+			return
+		}
+		writeJSON(w, 200, j)
+	})
+	mux.HandleFunc("GET /local-api/log", func(w http.ResponseWriter, r *http.Request) {
+		n := 200
+		if v, err := strconv.Atoi(r.URL.Query().Get("lines")); err == nil && v > 0 && v <= 1000 {
+			n = v
+		}
+		writeJSON(w, 200, map[string]any{"lines": s.St.TailLog(n)})
+	})
+
+	s.get(mux, "/local-api/local-profiles", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
+		ps, err := e.LocalProfileList()
+		return map[string]any{"profiles": ps}, err
+	})
+	s.get(mux, "/local-api/mappings", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
+		type row struct {
+			state.Mapping
+			Name  string `json:"local_name"`
+			InUse bool   `json:"in_use"`
+		}
+		out := []row{}
+		for _, m := range e.Cfg.Mappings {
+			in, _ := discover.InUse(m.Path)
+			out = append(out, row{m, filepath.Base(m.Path), in})
+		}
+		return map[string]any{"mappings": out}, nil
+	})
+	s.get(mux, "/local-api/overview", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
+		raw, err := e.API.Overview(ctx)
+		if err != nil {
+			return nil, err
+		}
+		ps, _ := e.LocalProfileList()
+		type lm struct {
+			LogicalID string `json:"logical_id"`
+			Family    string `json:"family"`
+			Name      string `json:"local_name"`
+			Path      string `json:"path"`
+			InUse     bool   `json:"in_use"`
+			Guard     any    `json:"guard"`
+		}
+		var local []lm
+		for _, p := range ps {
+			if p.LogicalID != "" {
+				var g any
+				if p.Guard != nil {
+					g = map[string]any{"flagged": true, "opened_by": p.Guard.Seen, "restored": p.Guard.Restored}
+				}
+				local = append(local, lm{p.LogicalID, p.Family, p.Name, p.Path, p.InUse, g})
+			}
+		}
+		return map[string]any{"remote": json.RawMessage(raw), "local": local, "device_id": e.Cfg.DeviceID}, nil
+	})
+	s.get(mux, "/local-api/devices/awaiting", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
+		d, err := e.API.AwaitingKey(ctx)
+		if d == nil {
+			d = []api.AwaitingDevice{}
+		}
+		return map[string]any{"devices": d}, err
+	})
+	s.get(mux, "/local-api/profiles/{lid}/history", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
+		lid, layer := r.PathValue("lid"), r.URL.Query().Get("layer")
+		if !api.ValidULID(lid) || !validLayer(layer) {
+			return nil, bad("invalid profile or layer")
+		}
+		limit := 40
+		if v, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && v > 0 && v <= 200 {
+			limit = v
+		}
+		return e.API.SnapshotsPage(ctx, lid, layer, r.URL.Query().Get("before"), limit)
+	})
+	s.get(mux, "/local-api/profiles/{lid}/conflicts", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
+		lid := r.PathValue("lid")
+		if !api.ValidULID(lid) {
+			return nil, bad("invalid profile")
+		}
+		c, err := e.Conflicts(ctx, lid)
+		return map[string]any{"conflicts": c}, err
+	})
+	s.get(mux, "/local-api/profiles/{lid}/content", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
+		lid, layer := r.PathValue("lid"), r.URL.Query().Get("layer")
+		snap := r.URL.Query().Get("snapshot")
+		if !api.ValidULID(lid) || !validLayer(layer) || (snap != "" && !api.ValidULID(snap)) {
+			return nil, bad("invalid profile, layer or snapshot")
+		}
+		return e.Content(ctx, lid, layer, snap)
+	})
+	// every conflict of every profile (the Conflicts page)
+	s.get(mux, "/local-api/conflicts", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
+		type group struct {
+			ProfileID string                `json:"profile_id"`
+			Name      string                `json:"name"`
+			Conflicts []engine.ConflictView `json:"conflicts"`
+		}
+		ps, err := e.API.ListProfiles(ctx)
+		if err != nil {
+			return nil, err
+		}
+		out := []group{}
+		for _, p := range ps {
+			if p.Heads["common"] == nil && p.Heads["firefox"] == nil && p.Heads["waterfox"] == nil {
+				continue
+			}
+			c, err := e.Conflicts(ctx, p.ID)
+			if err != nil {
+				return nil, err
+			}
+			if len(c) > 0 {
+				out = append(out, group{p.ID, p.Name, c})
+			}
+		}
+		return map[string]any{"groups": out}, nil
+	})
+
+	type linkIn struct {
+		Path    string `json:"path"`
+		NewName string `json:"new_name"`
+		To      string `json:"to"`
+	}
+	post(s, mux, "/local-api/link", "link", func(ctx context.Context, e *engine.Engine, r *http.Request, in linkIn, p progress) (any, error) {
+		if in.Path == "" || (in.NewName == "") == (in.To == "") {
+			return nil, bad("give a profile and either a new name or an existing profile")
+		}
+		if err := s.mustBeDiscovered(e, in.Path); err != nil {
+			return nil, err
+		}
+		p("Linking " + filepath.Base(in.Path))
+		m, err := e.Link(ctx, in.Path, in.NewName, in.To)
+		if err != nil {
+			return nil, err
+		}
+		_ = e.ReportVariants(ctx)
+		return m, nil
+	})
+	type renameIn struct {
+		LogicalID string `json:"logical_id"`
+		Name      string `json:"name"`
+	}
+	post(s, mux, "/local-api/rename", "rename", func(ctx context.Context, e *engine.Engine, r *http.Request, in renameIn, p progress) (any, error) {
+		if err := e.Rename(ctx, in.LogicalID, in.Name); err != nil {
+			return nil, err
+		}
+		_ = e.ReportVariants(ctx)
+		return map[string]any{"ok": true}, nil
+	})
+	type variantIn struct {
+		LogicalID string `json:"logical_id"`
+		Family    string `json:"family"`
+	}
+	post(s, mux, "/local-api/variant", "variant", func(ctx context.Context, e *engine.Engine, r *http.Request, in variantIn, p progress) (any, error) {
+		if !api.ValidULID(in.LogicalID) || !validFamily(in.Family) {
+			return nil, bad("invalid profile or browser")
+		}
+		p("Creating the " + in.Family + " variant")
+		res, err := e.CreateVariant(ctx, in.LogicalID, in.Family, "")
+		if err != nil {
+			return nil, err
+		}
+		_ = e.ReportVariants(ctx)
+		return map[string]any{"created": res.Created, "path": res.Mapping.Path, "warnings": res.Warnings}, nil
+	})
+	post(s, mux, "/local-api/open", "open", func(ctx context.Context, e *engine.Engine, r *http.Request, in variantIn, p progress) (any, error) {
+		if !api.ValidULID(in.LogicalID) || !validFamily(in.Family) {
+			return nil, bad("invalid profile or browser")
+		}
+		p("Opening in " + in.Family)
+		res, err := e.OpenProfile(ctx, in.LogicalID, engine.OpenOpts{Family: in.Family, Extra: strings.Fields(os.Getenv("FOXSYNC_BROWSER_ARGS"))})
+		out := map[string]any{}
+		if res != nil {
+			out["path"] = res.Mapping.Path
+			out["in_use"] = res.InUse
+			out["pid"] = res.PID
+			out["sync_note"] = res.SyncNote
+			out["created"] = res.Created != nil && res.Created.Created
+			if res.Created != nil {
+				out["warnings"] = res.Created.Warnings
+			}
+		}
+		if err != nil {
+			return out, err
+		}
+		_ = e.ReportVariants(ctx)
+		return out, nil
+	})
+	type syncIn struct {
+		Path   string `json:"path"`
+		Action string `json:"action"` // sync | push | pull
+	}
+	post(s, mux, "/local-api/profiles/{lid}/sync", "sync", func(ctx context.Context, e *engine.Engine, r *http.Request, in syncIn, p progress) (any, error) {
+		lid := r.PathValue("lid")
+		ms, err := s.mappingsFor(e, lid, in.Path)
+		if err != nil {
+			return nil, err
+		}
+		if in.Action == "" {
+			in.Action = "sync"
+		}
+		type layerOut struct {
+			Layer  string `json:"layer"`
+			Status string `json:"status"`
+			Detail string `json:"detail,omitempty"`
+		}
+		type mapOut struct {
+			Path    string     `json:"path"`
+			Name    string     `json:"name"`
+			Layers  []layerOut `json:"layers"`
+			Applied bool       `json:"applied"`
+			Note    string     `json:"note,omitempty"`
+		}
+		var out []mapOut
+		var firstErr error
+		for _, m := range ms {
+			mo := mapOut{Path: m.Path, Name: filepath.Base(m.Path)}
+			p(fmt.Sprintf("%s: %s", filepath.Base(m.Path), in.Action))
+			switch in.Action {
+			case "sync":
+				o := e.SyncProfile(ctx, m)
+				for _, r := range o.Pushed {
+					mo.Layers = append(mo.Layers, layerOut{r.Layer, r.Status, r.Detail})
+				}
+				mo.Applied = o.Applied != nil
+				mo.Note = o.Note
+				if o.Err != nil && firstErr == nil {
+					firstErr = o.Err
+				}
+				if o.Conflict != nil && firstErr == nil {
+					firstErr = o.Conflict
+				}
+			case "push":
+				res, err := e.PushProfile(ctx, m)
+				for _, r := range res {
+					mo.Layers = append(mo.Layers, layerOut{r.Layer, r.Status, r.Detail})
+				}
+				if err != nil && firstErr == nil {
+					firstErr = err
+				}
+			case "pull":
+				res, err := e.PullProfile(ctx, m)
+				for _, r := range res {
+					st := "downloaded"
+					if r.Head == "" {
+						st = "empty"
+					}
+					mo.Layers = append(mo.Layers, layerOut{r.Layer, st, ""})
+				}
+				mo.Note = "Downloaded only. Use Restore from history, or Sync now, to apply it."
+				if err != nil && firstErr == nil {
+					firstErr = err
+				}
+			default:
+				return nil, bad("unknown action")
+			}
+			out = append(out, mo)
+		}
+		_ = e.ReportVariants(ctx)
+		return map[string]any{"variants": out}, firstErr
+	})
+	type restoreIn struct {
+		Path     string `json:"path"`
+		Snapshot string `json:"snapshot"`
+		Confirm  string `json:"confirm"` // must equal snapshot
+	}
+	post(s, mux, "/local-api/profiles/{lid}/restore", "restore", func(ctx context.Context, e *engine.Engine, r *http.Request, in restoreIn, p progress) (any, error) {
+		lid := r.PathValue("lid")
+		if !api.ValidULID(in.Snapshot) || in.Confirm != in.Snapshot {
+			return nil, bad("restoring needs the snapshot id echoed in `confirm`")
+		}
+		snap, err := e.API.GetSnapshot(ctx, in.Snapshot)
+		if err != nil {
+			return nil, err
+		}
+		if snap.ProfileID != lid {
+			return nil, bad("that snapshot belongs to another profile")
+		}
+		ms, err := s.mappingsFor(e, lid, in.Path)
+		if err != nil {
+			return nil, err
+		}
+		var target []state.Mapping
+		for _, m := range ms {
+			if snap.Layer == "common" || snap.Layer == m.Family {
+				target = append(target, m)
+			}
+		}
+		if len(target) == 0 {
+			return nil, bad("no local variant on this computer uses the %s layer", snap.Layer)
+		}
+		if len(target) > 1 && in.Path == "" {
+			return nil, bad("this layer is used by several local profiles; choose one")
+		}
+		m := target[0]
+		p("Backing up and restoring " + filepath.Base(m.Path))
+		rr, err := e.RestoreProfile(ctx, m, engine.RestoreOpts{Snapshot: in.Snapshot})
+		if err != nil {
+			return nil, err
+		}
+		_ = e.ReportVariants(ctx)
+		return map[string]any{"path": m.Path, "backup": filepath.Base(rr.Backup), "layer": snap.Layer}, nil
+	})
+	type resolveIn struct {
+		Layer    string   `json:"layer"`
+		Snapshot string   `json:"snapshot"`
+		IDs      []string `json:"ids"`
+		Action   string   `json:"action"`
+	}
+	post(s, mux, "/local-api/profiles/{lid}/conflicts/resolve", "resolve", func(ctx context.Context, e *engine.Engine, r *http.Request, in resolveIn, p progress) (any, error) {
+		lid := r.PathValue("lid")
+		if len(in.IDs) == 0 || len(in.IDs) > 500 {
+			return nil, bad("choose between 1 and 500 conflicts")
+		}
+		p(fmt.Sprintf("Resolving %d conflict(s)", len(in.IDs)))
+		res, err := e.ResolveConflicts(ctx, lid, in.Layer, in.Snapshot, in.IDs, in.Action)
+		if err != nil {
+			return nil, err
+		}
+		_ = e.ReportVariants(ctx)
+		return res, nil
+	})
+	type wrapIn struct {
+		DeviceID string `json:"device_id"`
+		Pubkey   string `json:"pubkey"`
+	}
+	post(s, mux, "/local-api/devices/wrap-key", "wrap-key", func(ctx context.Context, e *engine.Engine, r *http.Request, in wrapIn, p progress) (any, error) {
+		if !api.ValidULID(in.DeviceID) || in.Pubkey == "" {
+			return nil, bad("device and public key are required")
+		}
+		p("Wrapping the master key for that device")
+		if err := e.WrapKeyFor(ctx, in.DeviceID, in.Pubkey); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+	})
+}
+
+func validLayer(l string) bool  { return l == "common" || l == "firefox" || l == "waterfox" }
+func validFamily(f string) bool { return f == "firefox" || f == "waterfox" }
+
+// mustBeDiscovered: paths from the GUI must be a profile this machine's profiles.ini files list.
+func (s *Server) mustBeDiscovered(e *engine.Engine, path string) error {
+	ps, err := e.LocalProfiles()
+	if err != nil {
+		return err
+	}
+	for _, p := range ps {
+		if p.Path == path {
+			return nil
+		}
+	}
+	return bad("that is not a profile listed by Firefox or Waterfox on this computer")
+}
+
+// mappingsFor: the local variants of a logical profile, or just the one at path.
+func (s *Server) mappingsFor(e *engine.Engine, lid, path string) ([]state.Mapping, error) {
+	if !api.ValidULID(lid) {
+		return nil, bad("invalid profile")
+	}
+	var out []state.Mapping
+	for _, m := range e.Cfg.Mappings {
+		if m.LogicalID == lid && (path == "" || m.Path == path) {
+			out = append(out, m)
+		}
+	}
+	if len(out) == 0 {
+		return nil, bad("this computer has no linked local profile for that profile; link or create one first")
+	}
+	return out, nil
+}
+
+func (s *Server) status(w http.ResponseWriter, r *http.Request) {
+	cfg, err := s.St.LoadConfig()
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	unlock, lerr := s.St.TryLock("daemon.lock")
+	daemon := errors.Is(lerr, state.ErrLocked)
+	if lerr == nil {
+		unlock()
+	}
+	pol := policy.Embedded()
+	var excluded []map[string]string
+	for _, r := range pol.Rules {
+		if r.Target == policy.Exclude && r.Comment != "" {
+			excluded = append(excluded, map[string]string{"match": r.Match, "why": r.Comment})
+		}
+	}
+	writeJSON(w, 200, map[string]any{
+		"mode":           "local",
+		"version":        s.Opt.Version,
+		"enrolled":       cfg.Server != "" && cfg.DeviceID != "",
+		"unlocked":       s.St.HasMasterKey(),
+		"server":         cfg.Server,
+		"device_id":      cfg.DeviceID,
+		"device_name":    cfg.DeviceName,
+		"daemon_running": daemon,
+		"policy":         map[string]any{"version": pol.Version, "excluded": excluded, "retention": pol.Retention},
+		"linked":         len(cfg.Mappings),
+	})
+}

@@ -2,9 +2,10 @@ name = "foxsync"
 main = "src/index.ts"
 compatibility_date = "2026-08-01"
 
-# Static assets: the GUI (ui/) is served under /app/ by the Worker (run_worker_first).
+# Static assets: the built GUI (ui/dist, `make -C agent ui` or `npm run build` in ui/) is served under
+# /app/ by the Worker (run_worker_first, so /api, /install.sh etc. always reach the Worker code).
 [assets]
-directory = "../ui"
+directory = "../ui/dist"
 binding = "ASSETS"
 run_worker_first = true
 

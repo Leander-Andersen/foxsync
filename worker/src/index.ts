@@ -12,6 +12,7 @@ import {
 } from "./enroll";
 import { runCron } from "./gc";
 import { installScript } from "./install";
+import * as O from "./overview";
 import * as P from "./profiles";
 import { HttpError, json, parseUlid } from "./util";
 
@@ -54,8 +55,11 @@ add("POST", "/api/profiles/:pid/layers/:layer/commits", "device", (c) =>
   P.commit(c.req, c.env, c.dev, c.p.pid!, c.p.layer!),
 );
 add("GET", "/api/profiles/:pid/layers/:layer/snapshots", "device", (c) =>
-  P.listSnapshots(c.env, c.p.pid!, c.p.layer!, c.url),
+  O.snapshotPage(c.env, c.p.pid!, c.p.layer!, c.url, true),
 );
+add("PUT", "/api/devices/me/variants", "device", (c) => O.putVariants(c.req, c.env, c.dev));
+add("GET", "/api/devices/awaiting-key", "device", (c) => O.awaitingKey(c.env, c.dev));
+add("GET", "/api/overview", "device", (c) => O.overview(c.env, false));
 add("GET", "/api/snapshots/:sid", "device", (c) => P.getSnapshot(c.env, c.p.sid!));
 add("POST", "/api/blobs/check", "device", (c) => P.blobsCheck(c.req, c.env));
 add("PUT", "/api/blobs/:id", "device", (c) => P.blobPut(c.req, c.env, c.p.id!));
@@ -73,6 +77,10 @@ add("DELETE", "/api/admin/devices/:did", "admin", async (c) => {
   if (!ok) throw new HttpError(404, "device_not_found");
   return json({ ok: true });
 });
+add("GET", "/api/admin/overview", "admin", (c) => O.overview(c.env, true));
+add("GET", "/api/admin/profiles/:pid/layers/:layer/snapshots", "admin", (c) =>
+  O.snapshotPage(c.env, c.p.pid!, c.p.layer!, c.url, false),
+);
 add("GET", "/api/admin/profiles", "admin", (c) => P.listProfiles(c.env, true));
 add("PATCH", "/api/admin/profiles/:pid", "admin", (c) => P.adminPatchProfile(c.req, c.env, c.p.pid!));
 add("POST", "/api/admin/profiles/:pid/layers/:layer/head", "admin", (c) =>
@@ -122,6 +130,9 @@ function csrfCheck(req: Request): void {
 async function serveApp(c: { req: Request; env: Env; url: URL }): Promise<Response> {
   const rest = c.url.pathname.slice("/app".length);
   if (rest === "") return Response.redirect(`${c.url.origin}/app/`, 308);
+  if (rest === "/ui-config.json") {
+    return json({ mode: "remote", origin: c.url.origin }, 200, { "cache-control": "no-store" });
+  }
   const u = new URL(c.url);
   u.pathname = rest;
   return c.env.ASSETS.fetch(new Request(u, { method: c.req.method, headers: c.req.headers }));

@@ -498,6 +498,7 @@ type Snapshot struct {
 	ParentID      *string `json:"parent_id"`
 	MergeParentID *string `json:"merge_parent_id"`
 	DeviceID      string  `json:"device_id"`
+	DeviceName    string  `json:"device_name,omitempty"`
 	CreatedAt     int64   `json:"created_at"`
 	Size          int64   `json:"size"`
 	ManifestBlob  string  `json:"manifest_blob"`
@@ -536,4 +537,103 @@ func (c *Client) ListSnapshots(ctx context.Context, pid, layer string, limit int
 func (c *Client) SetWrappedKey(ctx context.Context, deviceID, wrapped string) error {
 	_, err := c.jsonCall(ctx, "POST", "/api/devices/"+deviceID+"/wrapped-key", map[string]string{"wrapped": wrapped}, nil, 200)
 	return err
+}
+
+// SnapshotPage is one page of a layer's history, newest first.
+type SnapshotPage struct {
+	Snapshots  []Snapshot `json:"snapshots"`
+	Head       *string    `json:"head"`
+	NextBefore *string    `json:"next_before"`
+}
+
+// SnapshotsPage lists a layer's history with paging (before = snapshot id of the last row seen).
+func (c *Client) SnapshotsPage(ctx context.Context, pid, layer, before string, limit int) (*SnapshotPage, error) {
+	q := fmt.Sprintf("?limit=%d", limit)
+	if before != "" {
+		if !ulidRE.MatchString(before) {
+			return nil, errors.New("invalid paging cursor")
+		}
+		q += "&before=" + before
+	}
+	var out SnapshotPage
+	if _, err := c.jsonCall(ctx, "GET", "/api/profiles/"+pid+"/layers/"+layer+"/snapshots"+q, nil, &out, 200); err != nil {
+		return nil, err
+	}
+	for i := range out.Snapshots {
+		if !out.Snapshots[i].valid() {
+			return nil, errors.New("malformed snapshot from server")
+		}
+	}
+	return &out, nil
+}
+
+// RenameProfile renames a logical profile (device route).
+func (c *Client) RenameProfile(ctx context.Context, pid, name string) error {
+	_, err := c.jsonCall(ctx, "PATCH", "/api/profiles/"+pid, map[string]string{"name": name}, nil, 200)
+	return err
+}
+
+// VariantReport is one local variant as reported to the server (metadata only).
+type VariantReport struct {
+	ProfileID     string      `json:"profile_id"`
+	Family        string      `json:"family"`
+	LocalName     string      `json:"local_name"`
+	LastPushAt    *int64      `json:"last_push_at"`
+	LastApplyAt   *int64      `json:"last_apply_at"`
+	PendingRemote bool        `json:"pending_remote"`
+	InUse         bool        `json:"in_use"`
+	Guard         *GuardState `json:"guard"`
+	Conflicts     int         `json:"conflicts"`
+}
+
+type GuardState struct {
+	Flagged  bool   `json:"flagged"`
+	OpenedBy string `json:"opened_by,omitempty"`
+	Restored bool   `json:"restored"`
+}
+
+func (c *Client) PutVariants(ctx context.Context, v []VariantReport) error {
+	if v == nil {
+		v = []VariantReport{}
+	}
+	_, err := c.jsonCall(ctx, "PUT", "/api/devices/me/variants", v, nil, 200)
+	return err
+}
+
+// Overview is the metadata overview (profiles with layer heads, devices with reported variants).
+// The raw JSON is passed through to the GUI untouched.
+func (c *Client) Overview(ctx context.Context) (json.RawMessage, error) {
+	status, data, err := c.authed(ctx, "GET", "/api/overview", nil, "", 8<<20)
+	if err != nil {
+		return nil, err
+	}
+	if status != 200 {
+		return nil, parseErr(status, data)
+	}
+	if !json.Valid(data) {
+		return nil, errors.New("malformed overview from server")
+	}
+	return data, nil
+}
+
+type AwaitingDevice struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Pubkey     string `json:"pubkey"`
+	ApprovedAt int64  `json:"approved_at"`
+}
+
+func (c *Client) AwaitingKey(ctx context.Context) ([]AwaitingDevice, error) {
+	var out struct {
+		Devices []AwaitingDevice `json:"devices"`
+	}
+	if _, err := c.jsonCall(ctx, "GET", "/api/devices/awaiting-key", nil, &out, 200); err != nil {
+		return nil, err
+	}
+	for _, d := range out.Devices {
+		if !ulidRE.MatchString(d.ID) {
+			return nil, errors.New("malformed device id from server")
+		}
+	}
+	return out.Devices, nil
 }

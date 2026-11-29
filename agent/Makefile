@@ -3,13 +3,21 @@ export CGO_ENABLED = 0
 VERSION ?= 0.2.0-dev
 LDFLAGS = -s -w -X main.version=$(VERSION)
 
-.PHONY: all policy build test vet cross clean
+.PHONY: all policy ui build test vet cross clean
 
 all: policy vet test build
 
 # Single source of truth is ../policy/default.json; the embedded copy is generated, never edited.
 policy:
 	go generate ./internal/policy
+
+# Builds the GUI (needs node) and refreshes the committed copy that is embedded in the agent, plus
+# the hashes that TestEmbeddedUIIsFresh checks. `go build` itself never needs node.
+ui:
+	cd ../ui && npm ci && npm run build
+	rm -rf internal/uiassets/dist
+	cp -r ../ui/dist internal/uiassets/dist
+	go run ./cmd/uihash ../ui internal/uiassets/dist internal/uiassets
 
 build: policy
 	go build -trimpath -ldflags '$(LDFLAGS)' -o bin/foxsync ./cmd/foxsync

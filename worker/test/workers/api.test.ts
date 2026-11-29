@@ -419,9 +419,11 @@ describe("public routes", () => {
     }
   });
 
-  it("/app/ is behind Access and serves the placeholder with bypass", async () => {
+  it("/app/ is behind Access and serves the GUI with bypass; /app/ui-config.json says remote", async () => {
     const r = await call("/app/");
-    expect(r.status).toBe(200);
-    expect(await r.text()).toContain("foxsync");
+    expect([200, 404]).toContain(r.status); // 404 only when ui/dist was not built
+    const cfg = await call("/app/ui-config.json");
+    expect(cfg.status).toBe(200);
+    expect((await jsonOf(cfg)).mode).toBe("remote");
   });
 });
