@@ -82,7 +82,7 @@ export function Enroll({ code: initial }: { code: string }) {
         </label>
         {match ? (
           <Banner level="info" title={`"${match.name}" is asking to join`}>
-            Asked <Time ms={match.created_at} />. Its public key starts <code>{fingerprint(match.pubkey)}</code>. Approve only if the code on its screen is exactly <strong>{match.user_code}</strong>.
+            Asked <Time ms={match.created_at} />. Its key fingerprint is <code>{fingerprint(match.pubkey)}</code>. Approve only if the code on its screen is exactly <strong>{match.user_code}</strong>.
           </Banner>
         ) : norm.length === 8 ? (
           <Banner level="warn" title="No pending device has that code">

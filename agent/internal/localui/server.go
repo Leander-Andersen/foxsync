@@ -30,8 +30,11 @@ type Options struct {
 	Port    int           // 0 = random
 	Idle    time.Duration // exit after this long without a request (0 = 60 min)
 	Version string
-	Assets  fs.FS // the built SPA (index.html at the root)
-	Log     io.Writer
+	Commit  string
+	// Update checks the signed release on the server (nil = not available). The result is cached by the server.
+	Update func(ctx context.Context) (map[string]any, error)
+	Assets fs.FS // the built SPA (index.html at the root)
+	Log    io.Writer
 	// OpenEngine builds the engine (default engine.Open); replaced in tests.
 }
 
@@ -45,10 +48,14 @@ type Server struct {
 	mu      sync.Mutex
 	lastReq time.Time
 
-	eng   engineCache
-	jobs  *jobStore
-	opMu  sync.Mutex // one mutating operation at a time
-	stopC chan struct{}
+	eng  engineCache
+	jobs *jobStore
+	opMu sync.Mutex // one mutating operation at a time
+
+	updMu    sync.Mutex
+	updCache map[string]any
+	updAt    time.Time
+	stopC    chan struct{}
 }
 
 // New creates the server and binds 127.0.0.1.

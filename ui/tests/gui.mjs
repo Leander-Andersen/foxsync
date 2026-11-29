@@ -213,6 +213,16 @@ await step("conflicts page shows decrypted values for the pref and user.js confl
   await f.waitFor();
   return t.includes('"B-value"') && t.includes('"A-value"') && /kept/i.test(t);
 });
+await step("the user.js conflict renders a readable line diff (not just sizes), long lines wrap", async () => {
+  const f = local.locator('article[aria-label="file user.js"]');
+  const diff = f.getByRole("group", { name: /Differences between the two versions/ });
+  await diff.waitFor();
+  const del = (await diff.locator(".dl.del .tx").allInnerTexts()).join("\n");
+  const add = (await diff.locator(".dl.add .tx").allInnerTexts()).join("\n");
+  if (!del.includes("user.js from B") || !add.includes("user.js from A")) throw new Error(`diff del=${JSON.stringify(del)} add=${JSON.stringify(add)}`);
+  await shot(local, "conflict-diff");
+  return await noHScroll(local);
+});
 await step("keep other side for the pref: prefs.js on B changes to the other value, then it is gone from the list", async () => {
   const before = fs.readFileSync(path.join(PB, "prefs.js"), "utf8");
   if (!before.includes('"shared.pref", "B-value"')) return false;
@@ -254,8 +264,21 @@ await step("Devices: machine-C waits for a key; 'Share key' wraps it and C then 
   const card = local.locator(".card", { hasText: "machine-C" }).filter({ has: local.getByRole("button", { name: /Share key/ }) }).first();
   await card.getByRole("button", { name: /Share key/ }).click();
   const dlg = local.getByRole("dialog");
-  await dlg.getByText("Device key fingerprint").waitFor();
-  await dlg.getByRole("button", { name: "Share key", exact: true }).click();
+  const share = dlg.getByRole("button", { name: "Share key", exact: true });
+  const input = dlg.getByLabel(/Key fingerprint shown on machine-C/);
+  await input.waitFor();
+  // the fingerprint comes from machine-C's own enroll output, never from the dialog
+  const enrollLog = fs.readFileSync(path.join(E.GUI_HOMEC, "enroll.log"), "utf8");
+  const fp = /Key fingerprint: ([A-Z2-7]{4}-[A-Z2-7]{4}-[A-Z2-7]{4}-[A-Z2-7]{4})/.exec(enrollLog)?.[1];
+  if (!fp) throw new Error("enroll output has no fingerprint: " + enrollLog.slice(0, 300));
+  if ((await dlg.innerText()).includes(fp)) throw new Error("the dialog must not reveal the fingerprint");
+  if (!(await share.isDisabled())) throw new Error("Share key must be disabled before a fingerprint is typed");
+  await input.fill("AAAA-BBBB-CCCC-DDDD");
+  if (!(await share.isDisabled())) throw new Error("Share key must stay disabled for a wrong fingerprint");
+  await input.fill(fp.toLowerCase().replaceAll("-", " "));
+  if (await share.isDisabled()) throw new Error("Share key must enable for the right fingerprint");
+  await shot(local, "wrap-key-dialog");
+  await share.click();
   await local.getByText("can now decrypt your profiles").waitFor();
   // C's enroll process picks the key up (polls every 5 s)
   const keyFile = path.join(E.GUI_HOMEC, ".local/share/foxsync/master.key");

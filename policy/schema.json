@@ -7,6 +7,7 @@
   "additionalProperties": false,
   "properties": {
     "version": { "type": "integer", "minimum": 1 },
+    "auto_update": { "type": "boolean", "description": "false stops the agents' daily self-update centrally (default true)." },
     "retention": {
       "type": "object",
       "required": ["keep_all_days", "keep_daily_days"],

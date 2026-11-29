@@ -1,7 +1,8 @@
 # foxsync agent. Requires Go (https://go.dev/dl/); no cgo.
 export CGO_ENABLED = 0
 VERSION ?= 0.2.0-dev
-LDFLAGS = -s -w -X main.version=$(VERSION)
+COMMIT ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
+LDFLAGS = -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 
 .PHONY: all policy ui build test vet cross clean
 

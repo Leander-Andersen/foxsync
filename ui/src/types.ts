@@ -73,9 +73,22 @@ export interface HistoryPage {
 }
 
 // ---- local mode ----
+export interface UpdateInfo {
+  current: string;
+  commit?: string;
+  latest?: string;
+  newer?: boolean;
+  unsupported?: boolean;
+  min_version?: string;
+  published_at?: string;
+  dev?: boolean;
+  signing_configured?: boolean;
+  error?: string;
+}
 export interface LocalStatus {
   mode: "local";
   version: string;
+  commit?: string;
   enrolled: boolean;
   unlocked: boolean;
   server: string;
@@ -115,6 +128,10 @@ export interface ValueView {
   title?: string;
   url?: string;
   size?: number;
+  /** file conflicts: mtime (unix seconds), short content id, and the text of small text files */
+  mtime?: number;
+  content_id?: string;
+  body?: string;
 }
 export interface Conflict {
   id: string;

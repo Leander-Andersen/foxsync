@@ -9,6 +9,9 @@ export async function serveAgent(env: Env, path: string): Promise<Response> {
   if (path === "/agent/manifest.json") {
     key = "agent/manifest.json";
     cache = "no-cache";
+  } else if (path === "/agent/manifest.json.sig") {
+    key = "agent/manifest.json.sig";
+    cache = "no-cache";
   } else {
     const m = /^\/agent\/([^/]+)\/([^/]+)$/.exec(path);
     if (!m || !VERSION_RE.test(m[1]!) || !FILE_RE.test(m[2]!) || m[2]!.includes("..")) {
@@ -21,7 +24,7 @@ export async function serveAgent(env: Env, path: string): Promise<Response> {
   if (!obj) throw new HttpError(404, "not_found");
   return new Response(obj.body, {
     headers: {
-      "content-type": key.endsWith(".json") ? "application/json" : "application/octet-stream",
+      "content-type": key.endsWith(".json") ? "application/json" : key.endsWith(".sig") ? "text/plain; charset=utf-8" : "application/octet-stream",
       "content-length": String(obj.size),
       etag: obj.httpEtag,
       "cache-control": cache,

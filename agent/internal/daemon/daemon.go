@@ -22,6 +22,7 @@ import (
 	"foxsync/internal/discover"
 	"foxsync/internal/engine"
 	"foxsync/internal/extcompat"
+	"foxsync/internal/release"
 	"foxsync/internal/state"
 )
 
@@ -35,6 +36,15 @@ type Options struct {
 	Notify func(summary, body string)
 	// OpenEngine builds the engine (default engine.Open); replaced in tests.
 	OpenEngine func(ctx context.Context) (*engine.Engine, error)
+
+	// Self-update. AutoUpdate (nil = off, e.g. a dev build) checks the signed release and installs a
+	// newer one; it returns whether the binary was replaced. It runs at most once per UpdateEvery
+	// (default 24h, remembered across restarts) and only while the server policy allows it
+	// (policy.auto_update, default true). Restart then restarts the service or re-executes.
+	Version     string
+	UpdateEvery time.Duration
+	AutoUpdate  func(ctx context.Context) (updated bool, detail string, err error)
+	Restart     func(log func(msg string, kv ...any))
 }
 
 func (o *Options) defaults() {
@@ -49,6 +59,9 @@ func (o *Options) defaults() {
 	}
 	if o.Tick <= 0 {
 		o.Tick = 5 * time.Second
+	}
+	if o.UpdateEvery <= 0 {
+		o.UpdateEvery = 24 * time.Hour
 	}
 	if o.Log == nil {
 		o.Log = os.Stderr
@@ -75,8 +88,9 @@ type Daemon struct {
 	engineAt time.Time
 	notReady bool
 
-	dirty      bool      // something changed since the last variant report
-	reportedAt time.Time // last variant report
+	updateOffLogged bool
+	dirty           bool      // something changed since the last variant report
+	reportedAt      time.Time // last variant report
 }
 
 func New(st *state.State, o Options) *Daemon {
@@ -142,6 +156,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 				d.handle(ctx, e, m)
 			}
 			d.maybeReport(ctx, e)
+			d.maybeUpdate(ctx, e)
 		}
 		select {
 		case <-ctx.Done():
@@ -447,4 +462,45 @@ func compatSum(dir string) string {
 	}
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:8])
+}
+
+func (d *Daemon) updateStamp() string { return filepath.Join(d.St.Env.DataDir, "update-check") }
+
+// maybeUpdate is the daily self-update check (see Options.AutoUpdate).
+func (d *Daemon) maybeUpdate(ctx context.Context, e *engine.Engine) {
+	if d.Opt.AutoUpdate == nil || ctx.Err() != nil {
+		return
+	}
+	if b, err := os.ReadFile(d.updateStamp()); err == nil {
+		var ts int64
+		if _, err := fmt.Sscan(strings.TrimSpace(string(b)), &ts); err == nil && time.Since(time.Unix(ts, 0)) < d.Opt.UpdateEvery {
+			return
+		}
+	}
+	if !e.Pol.AutoUpdateEnabled() {
+		if !d.updateOffLogged {
+			d.updateOffLogged = true
+			d.log("info", "self-update is switched off by the server policy (auto_update=false)")
+		}
+		return
+	}
+	d.updateOffLogged = false
+	_ = os.WriteFile(d.updateStamp(), []byte(fmt.Sprint(time.Now().Unix())+"\n"), 0o600) // before the call: a failing check is not retried every tick
+	uctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	defer cancel()
+	updated, detail, err := d.Opt.AutoUpdate(uctx)
+	switch {
+	case err != nil && errors.Is(err, release.ErrPlaceholderKey):
+		d.log("info", "self-update is disabled: the release signing key is not configured in this build")
+		d.Opt.AutoUpdate = nil // nothing can change until a new binary is installed
+	case err != nil:
+		d.log("warn", "update check failed", "err", err)
+	case updated:
+		d.log("info", "agent updated; restarting", "detail", detail, "from", d.Opt.Version)
+		if d.Opt.Restart != nil {
+			d.Opt.Restart(func(msg string, kv ...any) { d.log("info", msg, kv...) })
+		}
+	default:
+		d.log("info", "update check", "result", detail)
+	}
 }

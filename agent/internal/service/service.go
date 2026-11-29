@@ -262,3 +262,23 @@ func Uninstall(env paths.Env, o Options) ([]string, error) {
 }
 
 func fileExists(p string) bool { _, err := os.Lstat(p); return err == nil }
+
+// RestartManaged restarts the systemd --user unit when that is how foxsync was installed and the
+// unit is running (used after a self-update). It does not wait: the caller may be the daemon the
+// unit runs. Returns false when it is not a systemd install (the caller re-execs instead). Never
+// touches systemd under FOXSYNC_HOME (tests, second-machine simulations).
+func RestartManaged(env paths.Env) (bool, error) {
+	if !realSystem() {
+		return false, nil
+	}
+	if _, err := os.Stat(unitPath(env)); err != nil || !systemdUsable() {
+		return false, nil
+	}
+	if _, err := run("systemctl", "--user", "is-active", "--quiet", "foxsync.service"); err != nil {
+		return false, nil
+	}
+	if out, err := run("systemctl", "--user", "restart", "--no-block", "foxsync.service"); err != nil {
+		return false, fmt.Errorf("systemctl restart: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return true, nil
+}

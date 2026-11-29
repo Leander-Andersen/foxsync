@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "auto_update": true,
   "retention": {
     "keep_all_days": 30,
     "keep_daily_days": 365

@@ -149,19 +149,21 @@ export interface ConfirmProps {
   danger?: boolean;
   /** the user must type this exactly to enable the button */
   typeToConfirm?: string;
-  onConfirm: () => Promise<void>;
+  /** a typed value checked by `match` (the dialog does not reveal the expected value); onConfirm gets what was typed */
+  entry?: { label: string; placeholder?: string; hint?: string; match: (typed: string) => boolean };
+  onConfirm: (typed: string) => Promise<void>;
   onClose: () => void;
 }
 export function ConfirmDialog(p: ConfirmProps) {
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const ok = !p.typeToConfirm || typed.trim() === p.typeToConfirm;
+  const ok = (!p.typeToConfirm || typed.trim() === p.typeToConfirm) && (!p.entry || p.entry.match(typed));
   const run = async () => {
     setBusy(true);
     setErr(null);
     try {
-      await p.onConfirm();
+      await p.onConfirm(typed);
       p.onClose();
     } catch (e) {
       setErr((e as Error).message);
@@ -189,6 +191,13 @@ export function ConfirmDialog(p: ConfirmProps) {
           <label class="field">
             Type <code>{p.typeToConfirm}</code> to confirm
             <input class="input" value={typed} onInput={(e) => setTyped((e.target as HTMLInputElement).value)} autocomplete="off" spellcheck={false} />
+          </label>
+        )}
+        {p.entry && (
+          <label class="field">
+            {p.entry.label}
+            <input class="input mono" value={typed} placeholder={p.entry.placeholder} onInput={(e) => setTyped((e.target as HTMLInputElement).value)} autocomplete="off" spellcheck={false} />
+            {typed.trim() !== "" && !ok && <span class="muted small" role="status">{p.entry.hint ?? "Does not match yet."}</span>}
           </label>
         )}
         {err && (

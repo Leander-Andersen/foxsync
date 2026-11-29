@@ -2,6 +2,15 @@ name = "foxsync"
 main = "src/index.ts"
 compatibility_date = "2026-08-01"
 
+# agent/internal/release/pubkey.pem (the release verification key) is bundled as text; see src/install.ts.
+[[rules]]
+type = "Text"
+globs = ["**/*.pem"]
+fallthrough = true
+
+# Custom domain (see docs/DEPLOY.md step 4); add this once the zone is in the account:
+# routes = [{ pattern = "foxsync.isame12.no", custom_domain = true }]
+
 # Static assets: the built GUI (ui/dist, `make -C agent ui` or `npm run build` in ui/) is served under
 # /app/ by the Worker (run_worker_first, so /api, /install.sh etc. always reach the Worker code).
 [assets]

@@ -9,6 +9,8 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base32"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -198,4 +200,24 @@ func UnwrapMasterKey(wrapped string, id age.Identity) (MasterKey, error) {
 	}
 	copy(m[:], b)
 	return m, nil
+}
+
+// Fingerprint is the short human-comparable fingerprint of a device's age public key (its
+// "age1..." recipient string): the first 80 bits of SHA-256 of the string, base32 (RFC 4648, no
+// padding), in groups of four: XXXX-XXXX-XXXX-XXXX. `foxsync enroll` and `foxsync status` print
+// it and the GUI asks the owner to type it before sharing the master key. Mirrored in
+// ui/src/fingerprint.ts; the two are tested against the same vectors (see crypt_test.go).
+func Fingerprint(recipient string) string {
+	sum := sha256.Sum256([]byte(recipient))
+	s := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(sum[:10])
+	return s[0:4] + "-" + s[4:8] + "-" + s[8:12] + "-" + s[12:16]
+}
+
+// FingerprintMatches compares a typed fingerprint with the one of recipient, ignoring case,
+// dashes and spaces.
+func FingerprintMatches(recipient, typed string) bool {
+	norm := func(s string) string {
+		return strings.ToUpper(strings.NewReplacer("-", "", " ", "", "\t", "").Replace(s))
+	}
+	return len(norm(typed)) == 16 && subtle.ConstantTimeCompare([]byte(norm(typed)), []byte(norm(Fingerprint(recipient)))) == 1
 }

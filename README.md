@@ -10,4 +10,31 @@ Cloudflare Worker, with a profile manager. Linux-first.
 
 Passwords, cookies and sessions are never synced.
 
+## Install
+
+```sh
+curl -fsSL https://foxsync.isame12.no/install.sh | sh
+```
+
+POSIX sh, no root. It downloads the static agent to `~/.local/bin/foxsync`, verifies the sha256 and
+(with `openssl` 3) the ed25519 release signature, then runs `foxsync enroll`. Enroll prints a code
+and a key fingerprint; approve the code in the web app. The agent then runs as a systemd user
+service (or cron / autostart) and keeps itself up to date from signed releases (`foxsync update`).
+
+Useful commands: `foxsync status`, `foxsync profiles`, `foxsync sync`, `foxsync update --check`,
+`foxsync version`.
+
+## GUI
+
+- Web app, `https://foxsync.isame12.no/app/` (behind Cloudflare Access): devices, history,
+  approvals. It sees metadata only and cannot read your data.
+- Local app: run `foxsync ui` on a computer. It opens a page on `127.0.0.1` that can decrypt: it
+  shows conflicts with a readable diff for text files, restores versions, opens a profile in Firefox
+  or Waterfox, and shares the encryption key with a new device (you type the fingerprint the new
+  device printed, so a swapped key is caught).
+
+## Deploying
+
+See [docs/DEPLOY.md](docs/DEPLOY.md) (EU storage, Cloudflare Access, signing key, first release).
+
 Licensed under the Apache License 2.0. See [LICENSE](LICENSE).

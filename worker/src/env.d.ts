@@ -11,3 +11,8 @@ declare namespace Cloudflare {
   }
 }
 type Env = Cloudflare.Env;
+
+declare module "*.pem" {
+  const text: string;
+  export default text;
+}

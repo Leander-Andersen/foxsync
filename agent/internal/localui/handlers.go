@@ -164,6 +164,7 @@ func post[T any](s *Server, mux *http.ServeMux, pattern, kind string, fn func(ct
 
 func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /local-api/status", s.status)
+	mux.HandleFunc("GET /local-api/update", s.updateInfo)
 	mux.HandleFunc("GET /local-api/jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		j, ok := s.jobs.get(r.PathValue("id"))
 		if !ok {
@@ -491,13 +492,15 @@ func (s *Server) routes(mux *http.ServeMux) {
 	type wrapIn struct {
 		DeviceID string `json:"device_id"`
 		Pubkey   string `json:"pubkey"`
+		// Fingerprint is typed by the owner from the new device's screen.
+		Fingerprint string `json:"fingerprint"`
 	}
 	post(s, mux, "/local-api/devices/wrap-key", "wrap-key", func(ctx context.Context, e *engine.Engine, r *http.Request, in wrapIn, p progress) (any, error) {
-		if !api.ValidULID(in.DeviceID) || in.Pubkey == "" {
-			return nil, bad("device and public key are required")
+		if !api.ValidULID(in.DeviceID) || in.Pubkey == "" || in.Fingerprint == "" {
+			return nil, bad("device, public key and the device's fingerprint are required")
 		}
 		p("Wrapping the master key for that device")
-		if err := e.WrapKeyFor(ctx, in.DeviceID, in.Pubkey); err != nil {
+		if err := e.WrapKeyFor(ctx, in.DeviceID, in.Pubkey, in.Fingerprint); err != nil {
 			return nil, err
 		}
 		return map[string]any{"ok": true}, nil
@@ -559,6 +562,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"mode":           "local",
 		"version":        s.Opt.Version,
+		"commit":         s.Opt.Commit,
 		"enrolled":       cfg.Server != "" && cfg.DeviceID != "",
 		"unlocked":       s.St.HasMasterKey(),
 		"server":         cfg.Server,
@@ -568,4 +572,35 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"policy":         map[string]any{"version": pol.Version, "excluded": excluded, "retention": pol.Retention},
 		"linked":         len(cfg.Mappings),
 	})
+}
+
+// updateInfo reports the agent's version against the latest signed release (cached for 10 minutes).
+func (s *Server) updateInfo(w http.ResponseWriter, r *http.Request) {
+	base := map[string]any{"current": s.Opt.Version, "commit": s.Opt.Commit}
+	if s.Opt.Update == nil {
+		base["error"] = "update checks are not available in this run"
+		writeJSON(w, 200, base)
+		return
+	}
+	s.updMu.Lock()
+	defer s.updMu.Unlock()
+	if s.updCache != nil && time.Since(s.updAt) < 10*time.Minute {
+		writeJSON(w, 200, s.updCache)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	info, err := s.Opt.Update(ctx)
+	if err != nil {
+		base["error"] = oneLine(err.Error())
+		writeJSON(w, 200, base) // not cached: the next visit retries
+		return
+	}
+	for k, v := range base {
+		if _, ok := info[k]; !ok {
+			info[k] = v
+		}
+	}
+	s.updCache, s.updAt = info, time.Now()
+	writeJSON(w, 200, info)
 }

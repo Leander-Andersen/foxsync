@@ -18,10 +18,12 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"foxsync/internal/crypt"
 	"foxsync/internal/daemon"
 	"foxsync/internal/discover"
 	"foxsync/internal/engine"
 	"foxsync/internal/localui"
+	"foxsync/internal/release"
 	"foxsync/internal/service"
 	"foxsync/internal/state"
 	"foxsync/internal/uiassets"
@@ -56,7 +58,10 @@ usage: foxsync <command> [flags]
   ui [--port N] [--no-open] [--idle minutes]
                                       the profile manager GUI on 127.0.0.1 (random port, access token in the
                                       printed address); exits after 60 idle minutes
-  version
+  update [--check] [--allow-downgrade] [--rollback] [--server <origin>]
+                                      check for / install a signed release (verified with the key built into
+                                      this binary); the previous binary is kept for --rollback
+  version                             version and commit
 
 exit status: 0 ok, 1 error, 2 usage, 3 conflict (remote head moved; nothing changed locally)
 `
@@ -116,14 +121,17 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return nil
 	}
 	cmd, rest := args[0], args[1:]
+	if cmd == "version" || cmd == "--version" {
+		fmt.Fprintln(out, versionLine())
+		return nil
+	}
 	st, err := state.Open()
 	if err != nil {
 		return err
 	}
 	switch cmd {
-	case "version":
-		fmt.Fprintln(out, "foxsync", version)
-		return nil
+	case "update":
+		return cmdUpdate(ctx, st, rest, out, errw)
 	case "enroll":
 		return cmdEnroll(ctx, st, rest, in, out, errw)
 	case "unlock":
@@ -227,6 +235,12 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		sel := ""
 		if len(pos) == 1 {
 			sel = pos[0]
+		}
+		if cmd == "status" {
+			if ident, err := st.DeviceIdentity(); err == nil {
+				cfg, _ := st.LoadConfig()
+				fmt.Fprintf(out, "device: %s (%s)  key fingerprint: %s\n", cfg.DeviceName, cfg.DeviceID, crypt.Fingerprint(ident.Recipient().String()))
+			}
 		}
 		if *mergeNoBase {
 			e.Merger = &engine.ThreeWay{AllowNoBase: true, Attempts: 8, Sleep: time.Sleep}
@@ -619,7 +633,11 @@ func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, p
 		return err
 	}
 	defer unlock()
-	o := daemon.Options{Log: errw, Tick: tick}
+	o := daemon.Options{Log: errw, Tick: tick, Version: version}
+	if !release.IsDev(version) {
+		o.AutoUpdate = func(ctx context.Context) (bool, string, error) { return daemonAutoUpdate(ctx, st) }
+		o.Restart = func(log func(string, ...any)) { restartSelf(st, log) }
+	}
 	if lf, err := st.DaemonLog(); err == nil { // the GUI shows the tail of this file
 		defer lf.Close()
 		o.Log = io.MultiWriter(errw, lf)
@@ -653,7 +671,7 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 	if *port < 0 || *port > 65535 {
 		return usageErr("--port must be 0-65535")
 	}
-	srv, err := localui.New(st, localui.Options{Port: *port, Idle: time.Duration(*idle) * time.Minute, Version: version, Assets: uiassets.FS(), Log: errw})
+	srv, err := localui.New(st, localui.Options{Port: *port, Idle: time.Duration(*idle) * time.Minute, Version: version, Commit: commitID(), Update: func(ctx context.Context) (map[string]any, error) { return updateInfo(ctx, st) }, Assets: uiassets.FS(), Log: errw})
 	if err != nil {
 		return err
 	}

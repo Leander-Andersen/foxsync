@@ -3,6 +3,8 @@ package crypt
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 )
@@ -121,5 +123,40 @@ func TestWrapUnwrap(t *testing.T) {
 	other, _ := GenerateDeviceIdentity()
 	if _, err := UnwrapMasterKey(w, other); err == nil {
 		t.Fatal("unwrapped with wrong identity")
+	}
+}
+
+// The same vectors are checked by ui/tests/unit.mjs against the TypeScript mirror.
+func TestFingerprintVectors(t *testing.T) {
+	raw, err := os.ReadFile("../../../ui/tests/fingerprint-vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vs []struct{ Recipient, Fingerprint string }
+	if err := json.Unmarshal(raw, &vs); err != nil || len(vs) < 3 {
+		t.Fatalf("vectors: %v (%d)", err, len(vs))
+	}
+	for _, v := range vs {
+		if got := Fingerprint(v.Recipient); got != v.Fingerprint {
+			t.Errorf("Fingerprint(%q) = %s, want %s", v.Recipient, got, v.Fingerprint)
+		}
+	}
+	id, _ := GenerateDeviceIdentity()
+	if f := Fingerprint(id.Recipient().String()); len(f) != 19 || f[4] != '-' {
+		t.Errorf("bad shape %q", f)
+	}
+}
+
+func TestFingerprintMatches(t *testing.T) {
+	r := "age1test"
+	for _, ok := range []string{"4JXA-KJCJ-CDL6-4G5R", "4jxa kjcj cdl6 4g5r", "4JXAKJCJCDL64G5R"} {
+		if !FingerprintMatches(r, ok) {
+			t.Errorf("%q should match", ok)
+		}
+	}
+	for _, bad := range []string{"", "4JXA-KJCJ-CDL6-4G5S", "4JXA-KJCJ-CDL6", "4JXA-KJCJ-CDL6-4G5R-2222"} {
+		if FingerprintMatches(r, bad) {
+			t.Errorf("%q must not match", bad)
+		}
 	}
 }

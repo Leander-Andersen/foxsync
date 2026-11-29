@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
 import { liveDevices, variantRows } from "../derive";
-import { bytes, familyName, plural } from "../format";
+import { diffLines, hunks, splitLines } from "../diff";
+import { absTime, bytes, familyName, plural } from "../format";
 import { backend, isLocal, local, refresh, toast, useAsync, useOverview } from "../store";
 import type { Conflict, ConflictGroup, JobState, ValueView } from "../types";
 import { Banner, Chip, ConfirmDialog, Empty, ErrorBox, Loading, PageHead, Pill, ProgressLines, Spinner, Time, useAction } from "../ui";
@@ -90,9 +91,44 @@ function ValueBox({ title, v, kind, kept }: { title: string; v: ValueView; kind:
           {v.url ? "\n" + v.url : ""}
         </div>
       ) : kind === "file" || kind === "extension-file" || kind === "history" ? (
-        <div class="val">{v.size !== undefined ? bytes(v.size) : "present"}</div>
+        <div class="val">
+          {v.size !== undefined ? bytes(v.size) : "present"}
+          {v.mtime ? "\nchanged " + absTime(v.mtime * 1000) : ""}
+          {v.content_id ? "\ncontent id " + v.content_id : ""}
+        </div>
       ) : (
         <div class="val">{v.text}</div>
+      )}
+    </div>
+  );
+}
+
+/** Unified line diff of two text files: "-" lines exist only in the kept version, "+" lines only in the saved other side. */
+function DiffView({ kept, other }: { kept: string; other: string }) {
+  const d = diffLines(splitLines(kept), splitLines(other));
+  const hs = hunks(d, 3);
+  const changed = d.filter((l) => l.op !== "eq").length;
+  return (
+    <div class="diff" role="group" aria-label="Differences between the two versions">
+      <div class="diff-head muted small">
+        <span class="del-tag">-</span> only in the kept version, <span class="add-tag">+</span> only in the other side · {plural(changed, "changed line")}
+      </div>
+      {changed === 0 ? (
+        <div class="diff-empty small">The lines are identical (only line endings or the final newline differ).</div>
+      ) : (
+        hs.map((h, i) => (
+          <div class="hunk" key={i}>
+            {i > 0 && <div class="gap" aria-hidden="true">⋯</div>}
+            {h.lines.map((l, j) => (
+              <div class={"dl " + l.op} key={j}>
+                <span class="ln" aria-hidden="true">{l.a || ""}</span>
+                <span class="ln" aria-hidden="true">{l.b || ""}</span>
+                <span class="sign" aria-label={l.op === "del" ? "kept version only" : l.op === "add" ? "other side only" : "unchanged"}>{l.op === "del" ? "-" : l.op === "add" ? "+" : " "}</span>
+                <span class="tx">{l.text === "" ? " " : l.text}</span>
+              </div>
+            ))}
+          </div>
+        ))
       )}
     </div>
   );
@@ -204,6 +240,7 @@ function Group({ g, onDone }: { g: ConflictGroup; onDone: () => void }) {
                     <ValueBox title="Kept (in use now)" v={c.current} kind={c.kind} kept />
                     <ValueBox title="Other side (saved)" v={c.other} kind={c.kind} />
                   </div>
+                  {c.kind === "file" && c.current.body !== undefined && c.other.body !== undefined && <DiffView kept={c.current.body} other={c.other.body} />}
                   {c.note && <p class="muted small">{c.note}</p>}
                   <div class="row">
                     <button class="btn sm" disabled={!c.can_swap || a.busy} onClick={() => setConfirm({ ids: [c.id], action: "keep_other" })}>

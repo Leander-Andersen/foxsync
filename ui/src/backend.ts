@@ -8,6 +8,7 @@ import type {
   LocalMapping,
   LocalProfile,
   LocalStatus,
+  UpdateInfo,
   Overview,
   UiConfig,
 } from "./types";
@@ -110,6 +111,7 @@ export interface RemoteBackend extends Backend {
 export interface LocalBackend extends Backend {
   mode: "local";
   status(): Promise<LocalStatus>;
+  update(): Promise<UpdateInfo>;
   localProfiles(): Promise<LocalProfile[]>;
   mappings(): Promise<LocalMapping[]>;
   localOverviewExtras(): Promise<{ local: LocalMapping[]; device_id: string }>;
@@ -182,6 +184,7 @@ export function makeLocal(): LocalBackend {
       await job("rename", { logical_id: pid, name });
     },
     status: () => g<LocalStatus>("status"),
+    update: () => g<UpdateInfo>("update"),
     async localProfiles() {
       return (await g<{ profiles: LocalProfile[] }>("local-profiles")).profiles;
     },

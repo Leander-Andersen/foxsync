@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
 import { STALE_DAYS } from "../derive";
-import { fingerprint, plural } from "../format";
+import { fingerprint, fingerprintMatches } from "../fingerprint";
+import { plural } from "../format";
 import { backend, isLocal, local, refresh, remote, toast, useAsync, useOverview } from "../store";
 import type { AwaitingDevice, DeviceInfo, Enrollment } from "../types";
 import { Banner, ConfirmDialog, Empty, ErrorBox, PageHead, Pill, Spinner, Time, useAction } from "../ui";
@@ -64,7 +65,7 @@ export function Devices() {
                 <div class="card pad row" key={d.id}>
                   <div>
                     <strong>{d.name}</strong>
-                    <div class="muted small">approved <Time ms={d.created_at} />{w ? <> · key <code>{fingerprint(w.pubkey)}</code></> : null}</div>
+                    <div class="muted small">approved <Time ms={d.created_at} /></div>
                   </div>
                   <span class="right row">
                     {isLocal() ? (
@@ -219,8 +220,14 @@ function WrapDialog({ d, onClose }: { d: AwaitingDevice; onClose: () => void }) 
       title={`Share the encryption key with "${d.name}"`}
       confirmLabel="Share key"
       onClose={onClose}
-      onConfirm={async () => {
-        await local().job("devices/wrap-key", { device_id: d.id, pubkey: d.pubkey });
+      entry={{
+        label: `Key fingerprint shown on ${d.name}`,
+        placeholder: "XXXX-XXXX-XXXX-XXXX",
+        hint: "This is not the fingerprint of the key the server lists for that device. Check it again on the device.",
+        match: (typed) => fingerprintMatches(d.pubkey, typed),
+      }}
+      onConfirm={async (typed) => {
+        await local().job("devices/wrap-key", { device_id: d.id, pubkey: d.pubkey, fingerprint: typed.trim() });
         toast(`${d.name} can now decrypt your profiles.`);
       }}
     >
@@ -228,7 +235,7 @@ function WrapDialog({ d, onClose }: { d: AwaitingDevice; onClose: () => void }) 
         This lets <strong>{d.name}</strong> read all your synced profile data. Only continue if you approved this device and it is yours.
       </p>
       <p>
-        Device key fingerprint: <code>{fingerprint(d.pubkey)}</code>
+        On <strong>{d.name}</strong>, <code>foxsync enroll</code> printed a <em>Key fingerprint</em> (<code>foxsync status</code> shows it again). Type it here. It proves the server has not swapped the device's key for another one. If it does not match, do not share the key.
       </p>
       <p class="muted small">
         The key is encrypted to that device's own public key before it is sent, so the server never sees it.

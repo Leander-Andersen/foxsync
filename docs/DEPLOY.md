@@ -1,0 +1,184 @@
+# Deploying foxsync
+
+A runbook for the owner. Nothing in it is done for you. Every step runs on your own machine or in
+your own Cloudflare dashboard, and every step is yours to run or skip.
+
+Assumptions: Cloudflare account "you@example.com", domain `foxsync.isame12.no`, a
+checkout of this repo, Node 24, Go (`~/.local/go/bin`) and `openssl` 3.x.
+
+Everything here is public-safe except two things you keep private: the **release signing key**
+(step 8) and the **recovery key** that the first device prints once (step 10). Neither goes into the
+repo, a chat, a ticket or a screenshot.
+
+## 0. Before you start
+
+1. wrangler needs to know which account to use. Set it in the shell you run the commands from (look
+   the id up in the Cloudflare dashboard; do not write it into any file in the repo):
+   `export CLOUDFLARE_ACCOUNT_ID=<your account id>`
+2. Log in once: `cd worker && npx wrangler login`.
+3. Run the checks first, all from the repo root:
+   - `cd ui && npm ci && npm run unit && npm run build`
+   - `cd worker && npm ci && npx tsc --noEmit && npx vitest run`
+   - `cd agent && go vet ./... && go test ./...`
+
+## 1. Create the EU storage
+
+All data stays in the EU (DESIGN section 7). Do not use KV.
+
+1. R2 bucket: `cd worker && npx wrangler r2 bucket create foxsync-blobs --jurisdiction eu`
+2. D1 database: `npx wrangler d1 create foxsync --jurisdiction eu`
+   It prints a `database_id`.
+
+## 2. Put the D1 id in the config
+
+1. Edit `worker/wrangler.toml` and replace `REPLACE_AFTER_CREATE` with that id. A database id is
+   not a secret; commit it.
+2. Leave the `jurisdiction = "eu"` line of the R2 binding as it is.
+
+## 3. Apply the migrations to the real database
+
+1. `cd worker && npx wrangler d1 migrations apply DB --remote`
+2. Answer `y` to the list of migrations (0001_init, 0002_variants).
+
+## 4. Custom domain `foxsync.isame12.no`
+
+The `isame12.no` zone must be in the same Cloudflare account.
+
+1. Add this to `worker/wrangler.toml`:
+   ```toml
+   routes = [{ pattern = "foxsync.isame12.no", custom_domain = true }]
+   ```
+2. Deploy once (step 6 does this). Cloudflare creates the DNS record and the certificate itself.
+   Or add the custom domain in the dashboard: Workers & Pages, foxsync, Settings, Domains & Routes.
+
+## 5. Cloudflare Access (protects the admin GUI)
+
+The Worker refuses `/app/*` and `/api/admin/*` unless a valid Access token arrives. Until you finish
+this step those routes answer `503 access_not_configured`, which is the safe state.
+
+1. Zero Trust dashboard, Access, Applications, Add an application, Self-hosted.
+2. Name `foxsync`. Add two destinations on the domain `foxsync.isame12.no`:
+   - path `/app/*`
+   - path `/api/admin/*`
+3. Policy: action **Allow**, include **Emails** and enter only your own address. Nobody else. No
+   "everyone" or "any valid email" rules. Add no Bypass policy.
+4. Do NOT put `/api/*` as a whole, `/install.sh`, `/agent/*` or `/policy` behind Access. Devices
+   and the installer use those without a browser login (devices authenticate with bearer tokens).
+5. Save. Open the application's overview and copy two values:
+   - the **team domain** (Zero Trust, Settings, Custom Pages shows `<team>.cloudflareaccess.com`)
+   - the **Application Audience (AUD) tag**
+6. Put them in `worker/wrangler.toml`, `[vars]`:
+   ```toml
+   ACCESS_TEAM_DOMAIN = "<team>.cloudflareaccess.com"
+   ACCESS_AUD = "<the aud tag>"
+   ```
+   Neither is a secret. Leave `DEV_BYPASS_ACCESS = "false"`.
+
+## 6. First Worker deploy
+
+1. Build the GUI the Worker serves: `cd ui && npm ci && npm run build`
+2. Deploy: `cd worker && npx wrangler deploy`
+3. Check: `curl -s https://foxsync.isame12.no/policy | head -c 200` shows the policy, and
+   `curl -si https://foxsync.isame12.no/api/admin/devices` shows 401/302 and not data.
+   Opening `https://foxsync.isame12.no/app/` in a browser asks you to log in with Access.
+
+## 7. Check which signing state you are in
+
+While `agent/internal/release/pubkey.pem` is the committed placeholder, `install.sh` verifies only
+sha256 and says so, and agents refuse to self-update (they log why). The next step ends that.
+
+## 8. Generate the release signing key (once)
+
+1. On a trusted machine: `bash agent/scripts/gen-signing-key.sh`
+2. It writes the PRIVATE key to `~/.config/foxsync-release/signing.pem` (mode 0600, outside the
+   repo; the script refuses a path inside the repo) and the PUBLIC key to
+   `agent/internal/release/pubkey.pem`.
+3. Back the private key up somewhere safe (a password manager attachment or an encrypted drive). If
+   you lose it, installed agents can never be updated again, because they trust only this public key.
+   If it leaks, anyone who can also write to your R2 bucket can ship code to your machines.
+4. Commit only `agent/internal/release/pubkey.pem`, then redeploy the Worker (step 6.2): the Worker
+   bundles that file and injects it into `install.sh`.
+
+## 9. First release upload
+
+1. `FOXSYNC_SIGNING_KEY` defaults to `~/.config/foxsync-release/signing.pem` (must be mode 0600).
+2. `bash agent/scripts/release.sh 0.3.0`
+   It builds the GUI and the three static binaries with that version, writes
+   `agent/dist/agent/manifest.json`, signs it, verifies the signature against `pubkey.pem`, and
+   PRINTS the upload commands. It does not upload.
+3. Keep `agent/dist/agent/` for every release you ship (it holds that version's manifest and
+   signature, which you need for a rollback, step 14).
+4. Upload. Either run the printed `npx wrangler r2 object put ... --remote` commands from
+   `worker/` yourself, or `bash agent/scripts/release.sh 0.3.0 --upload`. The order is: the three
+   binaries, then `manifest.json.sig`, then `manifest.json`.
+5. Check:
+   `curl -s https://foxsync.isame12.no/agent/manifest.json` and
+   `curl -s https://foxsync.isame12.no/agent/manifest.json.sig`.
+   For a minimum supported version set `MIN_VERSION=0.2.0` when you run `release.sh`.
+
+## 10. Install the first device
+
+1. On that machine, in a normal terminal (it asks questions):
+   `curl -fsSL https://foxsync.isame12.no/install.sh | sh`
+2. The installer fetches the manifest, verifies the signature (openssl 3 present) and the sha256,
+   installs `~/.local/bin/foxsync`, and starts `foxsync enroll`.
+3. Enroll prints a code and a **Key fingerprint**. Open the URL it prints (behind Access), find the
+   code, check it matches, and approve it.
+4. On the very first device it asks "Is this the FIRST device?" Answer `y`. It then prints the
+   **recovery key once**. Write it down and keep it offline. It is the only way to read your data
+   on a new device without another device's help.
+5. The background service starts after a successful enrollment.
+
+## 11. Every further device
+
+1. Run the same install command.
+2. Approve the code in the GUI (Devices).
+3. Give the new device the master key, either:
+   - on an already enrolled computer run `foxsync ui`, open Devices, press **Share key**, and type
+     the **Key fingerprint** that the new device printed (or shows under `foxsync status`). The
+     GUI refuses a fingerprint that does not match the key the server lists, which would mean the
+     server swapped the key; do not override that. Or
+   - on the new device: `foxsync unlock --recovery-key <key>`.
+
+## 12. Connect Workers Builds (optional, later)
+
+After this, a push to `main` deploys the Worker by itself. Only do it when you are happy that
+`main` is always deployable.
+
+1. Dashboard, Workers & Pages, foxsync, Settings, Builds, Connect, pick the GitHub repo.
+2. Root directory `worker`. The GUI is built by the build step, because `ui/dist` is not committed:
+   - Build command: `cd ../ui && npm ci && npm run build && cd ../worker && npm ci`
+   - Deploy command: `npx wrangler deploy`
+3. Production branch `main`. Every push to `main` now deploys. Releases of the **agent** are not
+   part of that: they are separate (step 9) and never happen by pushing code.
+4. Pushing a change to `agent/internal/release/pubkey.pem` redeploys the Worker with that key.
+
+## 13. Routine release
+
+1. Bump nothing in the code; the version comes from the argument: `bash agent/scripts/release.sh <x.y.z>`
+2. Upload (step 9.4). Agents check once a day, install a newer signed release, keep the old binary
+   as `foxsync.prev`, and restart the service.
+3. Watch for problems for a day before you tell anyone else.
+
+## 14. Rolling back a bad agent release
+
+Pick the fastest option that fits.
+
+1. Stop the spread right away. In `policy/default.json` set `"auto_update": false` and push (or
+   deploy the Worker). Agents re-read the policy within the hour and stop self-updating. Machines
+   that have not updated yet stay where they are. Set it back to `true` later.
+2. Stop new installs and slow updaters: republish the previous version's `manifest.json` and
+   `manifest.json.sig` (from your saved `agent/dist/agent/` of that release) with the two `r2 object
+   put` commands. Machines that already moved to the bad version will NOT go back by themselves,
+   because agents refuse downgrades.
+3. Fix machines that already updated, in this order of preference:
+   - ship a fixed newer version (`release.sh <bad+1>`), which everyone takes automatically; or
+   - on a machine: `foxsync update --rollback` puts the previous binary back; or
+   - on a machine: `foxsync update --allow-downgrade` with the old manifest published.
+4. Keep the signing key private through all of it. Never re-sign an old version under a new number.
+
+## Appendix: local check without touching Cloudflare
+
+`cd agent && FOXSYNC_E2E_DIR=<scratch> FOXSYNC_BIN=$PWD/bin/foxsync bash scripts/e2e-all.sh` runs
+a local Worker (wrangler dev, local D1/R2) against throwaway profiles. Release and installer tests
+use `release.sh <version> --upload-local <dir>` into that local state; see `agent/scripts/`.

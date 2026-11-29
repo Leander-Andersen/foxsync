@@ -1,4 +1,16 @@
+import pubkeyFile from "../../agent/internal/release/pubkey.pem";
 import { HttpError } from "./util";
+
+/**
+ * The release verification key: the PEM block of agent/internal/release/pubkey.pem, the very file the
+ * agent embeds. It is bundled into the Worker at build time and never read from R2, so whoever can
+ * write the bucket cannot swap it. "" while that file is the committed placeholder.
+ */
+const PEM_RE = /^-----BEGIN PUBLIC KEY-----\n[A-Za-z0-9+/=\n]{40,200}\n-----END PUBLIC KEY-----$/;
+export function releasePubkey(file: string = pubkeyFile): string {
+  const m = /-----BEGIN PUBLIC KEY-----[\s\S]*?-----END PUBLIC KEY-----/.exec(file.replaceAll("\r", ""));
+  return m && PEM_RE.test(m[0]) ? m[0] : "";
+}
 
 // POSIX sh. Only the single placeholder below is substituted at serve time. Written without
 // dollar-brace sequences and backticks so it can live in a raw template literal.
@@ -9,6 +21,9 @@ const TEMPLATE = String.raw`#!/bin/sh
 set -eu
 
 ORIGIN='@ORIGIN@'
+# Release signing key (ed25519, PEM), injected by the Worker from the same file the agent embeds.
+# Empty until the owner has generated the key pair (agent/scripts/gen-signing-key.sh).
+PUBKEY='@PUBKEY_PEM@'
 BIN_DIR="$HOME/.local/bin"
 TMP=""
 
@@ -40,6 +55,25 @@ sha256_of() {
   fi
 }
 
+# The detached ed25519 signature over the exact manifest bytes. Needs openssl 3 (pkeyutl -rawin);
+# without it the sha256 from the manifest is all that is checked, and that is said out loud.
+verify_signature() {
+  if [ -z "$PUBKEY" ]; then
+    say "warning: this server has no release signing key configured; verifying the sha256 checksum only"
+    return 0
+  fi
+  if ! have openssl || ! openssl pkeyutl -help 2>&1 | grep -q rawin; then
+    say "warning: openssl 3 not found; the release signature was NOT verified (sha256 checksum only)"
+    return 0
+  fi
+  download "$ORIGIN/agent/manifest.json.sig" "$TMP/manifest.json.sig" || die "the release signature is missing; refusing to install"
+  printf '%s\n' "$PUBKEY" > "$TMP/pub.pem"
+  openssl base64 -d -A -in "$TMP/manifest.json.sig" -out "$TMP/sig.bin" 2>/dev/null || die "the release signature is malformed; refusing to install"
+  openssl pkeyutl -verify -rawin -pubin -inkey "$TMP/pub.pem" -in "$TMP/manifest.json" -sigfile "$TMP/sig.bin" >/dev/null 2>&1 \
+    || die "the release signature is INVALID; refusing to install"
+  say "release signature verified"
+}
+
 main() {
   [ "$(uname -s)" = "Linux" ] || die "only Linux is supported"
   [ -n "$HOME" ] || die "HOME is not set"
@@ -50,11 +84,14 @@ main() {
     *) die "refusing to install over an insecure origin" ;;
   esac
 
-  case "$(uname -m)" in
+  # FOXSYNC_TEST_UNAME_M exists only so the tests can simulate another CPU; it never changes what runs.
+  MACHINE="$(printenv FOXSYNC_TEST_UNAME_M || true)"
+  [ -n "$MACHINE" ] || MACHINE="$(uname -m)"
+  case "$MACHINE" in
     x86_64|amd64) ARCH=amd64 ;;
     aarch64|arm64) ARCH=arm64 ;;
     armv7*|armv8l) ARCH=armv7 ;;
-    *) die "unsupported architecture: $(uname -m)" ;;
+    *) die "unsupported architecture: $MACHINE (foxsync has builds for x86_64, aarch64 and armv7)" ;;
   esac
 
   TMP="$(mktemp -d)"
@@ -62,6 +99,7 @@ main() {
 
   say "fetching release manifest"
   download "$ORIGIN/agent/manifest.json" "$TMP/manifest.json"
+  verify_signature
   MANIFEST="$(tr -d ' \n\r\t' < "$TMP/manifest.json")"
 
   VERSION="$(printf '%s' "$MANIFEST" | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')"
@@ -106,10 +144,12 @@ main "$@"
 
 const SAFE_ORIGIN = /^https?:\/\/[A-Za-z0-9.\-]+(:[0-9]{1,5})?$/;
 
-export function installScript(requestUrl: string): Response {
+export function installScript(requestUrl: string, pubkey: string = releasePubkey()): Response {
   const origin = new URL(requestUrl).origin;
   if (!SAFE_ORIGIN.test(origin)) throw new HttpError(400, "invalid_origin");
-  return new Response(TEMPLATE.replaceAll("@ORIGIN@", origin), {
+  // PEM_RE (base64 and newlines only) guarantees the key cannot break out of the single-quoted string
+  const key = releasePubkey(pubkey);
+  return new Response(TEMPLATE.replaceAll("@ORIGIN@", origin).replaceAll("@PUBKEY_PEM@", key), {
     headers: { "content-type": "text/x-shellscript; charset=utf-8", "cache-control": "no-cache" },
   });
 }

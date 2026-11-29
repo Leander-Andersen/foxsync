@@ -36,8 +36,4 @@ export const shortId = (id: string | null | undefined) => (id ? id.slice(-8) : "
 export const familyName = (f: string) => (f === "firefox" ? "Firefox" : f === "waterfox" ? "Waterfox" : f === "common" ? "Common" : f);
 export const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
-/** Short, human comparable fingerprint of an age public key. */
-export function fingerprint(pubkey: string): string {
-  const t = pubkey.replace(/^age1/, "");
-  return (t.slice(0, 6) + "…" + t.slice(-6)).toUpperCase();
-}
+export { fingerprint } from "./fingerprint";

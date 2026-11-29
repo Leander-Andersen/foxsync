@@ -2,7 +2,9 @@ import { env } from "cloudflare:workers";
 import { createScheduledController, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import worker from "../../src/index";
+import pubkeyFile from "../../../agent/internal/release/pubkey.pem";
 import { pruneSnapshots } from "../../src/gc";
+import { installScript, releasePubkey } from "../../src/install";
 import { ULID_RE } from "../../src/util";
 import { PUBKEY, baseEnv, call, enrollDevice, jsonOf, newProfile, putBlob, randHex } from "./helpers";
 
@@ -383,6 +385,39 @@ describe("public routes", () => {
     expect(t.slice(iEnroll, iSvc)).toContain("|| die");
   });
 
+  it("/install.sh embeds the release key from the agent's pubkey.pem (never from R2) and verifies the signature when it can", async () => {
+    // an object in R2 must not be able to change the key the script trusts
+    await env.BLOBS.put("agent/pubkey.pem", "-----BEGIN PUBLIC KEY-----\nEVIL\n-----END PUBLIC KEY-----");
+    const t = await (await call("/install.sh")).text();
+    expect(t).not.toContain("@PUBKEY_PEM@");
+    expect(t).not.toContain("EVIL");
+    expect(t).toContain(`PUBKEY='${releasePubkey()}'`);
+    expect(t).toContain("openssl pkeyutl -verify -rawin");
+    expect(t).toContain("/agent/manifest.json.sig");
+    expect(t).toContain("sha256 checksum only"); // the documented fallback when openssl is missing
+    expect(t.indexOf("verify_signature\n")).toBeLessThan(t.indexOf('sed -n \'s/.*"version"'));
+    expect(t).toContain("FOXSYNC_TEST_UNAME_M");
+  });
+
+  it("injects a real key verbatim and refuses to inject anything that is not a plain PEM block", async () => {
+    const pem = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAGb9ECWmEzf6FQbrBZ9w7lshQhqowtrbLDFw4rXAxZuE=\n-----END PUBLIC KEY-----\n";
+    expect(releasePubkey("# comment\n" + pem)).toBe(pem.trim());
+    expect(releasePubkey("# FOXSYNC-PLACEHOLDER-PUBKEY\n# not a key\n")).toBe("");
+    const evil = "-----BEGIN PUBLIC KEY-----\n'; rm -rf ~; echo '\n-----END PUBLIC KEY-----";
+    expect(releasePubkey(evil)).toBe("");
+    const r = installScript("http://localhost/install.sh", "x'; id; '\n" + pem);
+    expect(r.headers.get("content-type")).toContain("shellscript");
+    const t = await r.text();
+    expect(t).toContain(`PUBKEY='${pem.trim()}'`);
+    expect(t).not.toContain("id; ");
+  });
+
+  it("the committed key file is either the marked placeholder or a PEM public key", () => {
+    const k = releasePubkey();
+    if (k === "") expect(pubkeyFile).toContain("FOXSYNC-PLACEHOLDER-PUBKEY");
+    else expect(k).toMatch(/^-----BEGIN PUBLIC KEY-----\n/);
+  });
+
   it("/policy serves the bundled policy", async () => {
     const p = await jsonOf(await call("/policy"));
     expect(p.version).toBe(1);
@@ -397,6 +432,14 @@ describe("public routes", () => {
     const m = await call("/agent/manifest.json");
     expect(m.status).toBe(200);
     expect(await m.text()).toContain("1.2.3");
+    await env.BLOBS.put("agent/manifest.json.sig", "c2lnbmF0dXJl\n");
+    const sig = await call("/agent/manifest.json.sig");
+    expect(sig.status).toBe(200);
+    expect(await sig.text()).toBe("c2lnbmF0dXJl\n");
+    expect(sig.headers.get("cache-control")).toBe("no-cache");
+    expect(sig.headers.get("content-type")).toContain("text/plain");
+    await env.BLOBS.delete("agent/manifest.json.sig");
+    expect((await call("/agent/manifest.json.sig")).status).toBe(404);
     const f = await call("/agent/1.2.3/foxsync-linux-amd64");
     expect(f.status).toBe(200);
     expect(await f.text()).toBe("BINARY");

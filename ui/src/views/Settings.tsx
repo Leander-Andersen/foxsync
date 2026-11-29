@@ -1,5 +1,5 @@
 import { backend, isLocal, local, useAsync } from "../store";
-import type { LocalStatus } from "../types";
+import type { LocalStatus, UpdateInfo } from "../types";
 import { Banner, ErrorBox, Loading, PageHead, Pill } from "../ui";
 
 const NEVER = [
@@ -17,6 +17,14 @@ export function Settings({ status }: { status: LocalStatus | null }) {
     const r = await fetch("../policy", { cache: "no-store" });
     if (!r.ok) throw new Error("The server did not return its policy.");
     return (await r.json()) as { version: number; retention: { keep_all_days: number; keep_daily_days: number }; rules: { match: string; target: string; comment?: string }[] };
+  }, []);
+  // local mode: the agent verifies the signed release manifest; remote mode can only read the published version
+  const upd = useAsync<UpdateInfo | null>(async () => {
+    if (isLocal()) return local().update();
+    const r = await fetch("../agent/manifest.json", { cache: "no-store" });
+    if (!r.ok) return { current: "", error: "No agent release is published on the server yet." };
+    const m = (await r.json()) as { version?: string; min_version?: string; published_at?: string };
+    return { current: "", latest: m.version, min_version: m.min_version, published_at: m.published_at };
   }, []);
   const log = useAsync(async () => (isLocal() ? local().log() : []), []);
   const retention = status?.policy.retention ?? pol.data?.retention;
@@ -47,10 +55,41 @@ export function Settings({ status }: { status: LocalStatus | null }) {
                 </dd>
                 <dt>Linked profiles</dt>
                 <dd>{status.linked}</dd>
-                <dt>Version</dt>
-                <dd>{status.version}</dd>
               </>
             )}
+            <dt>Agent version</dt>
+            <dd>
+              {status ? (
+                <>
+                  <span class="mono">{status.version}</span>
+                  {status.commit && status.commit !== "unknown" && <span class="muted mono small"> ({status.commit})</span>}
+                </>
+              ) : (
+                <span class="muted">Shown in the local app (foxsync ui); each computer runs its own agent.</span>
+              )}
+            </dd>
+            <dt>Latest on the server</dt>
+            <dd>
+              {upd.loading && <Loading what="Checking…" />}
+              {upd.data?.latest && (
+                <>
+                  <span class="mono">{upd.data.latest}</span>
+                  {upd.data.published_at && <span class="muted small"> (published {upd.data.published_at.slice(0, 10)})</span>}{" "}
+                  {upd.data.unsupported ? (
+                    <Pill level="bad">Unsupported: update now</Pill>
+                  ) : upd.data.newer ? (
+                    <Pill level="warn">Update available</Pill>
+                  ) : status && !upd.data.error ? (
+                    <Pill level="ok">Up to date</Pill>
+                  ) : null}
+                  {upd.data.newer && <div class="small muted">Run <code>foxsync update</code>. The background service also updates itself daily unless the server policy switches that off.</div>}
+                </>
+              )}
+              {upd.data?.error && <span class="muted small">{upd.data.error}</span>}
+              {upd.error && <span class="muted small">Could not check: {upd.error.message}</span>}
+              {upd.data && upd.data.signing_configured === false && <div class="small muted">Self-update is off until the release signing key is set up (see docs/DEPLOY.md).</div>}
+              {upd.data?.dev && <div class="small muted">This is a development build; it does not self-update.</div>}
+            </dd>
           </dl>
         </div>
       </section>

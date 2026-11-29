@@ -1,0 +1,79 @@
+// Unit tests for the pure UI modules. Run: node --experimental-strip-types tests/unit.mjs (node >= 22.18 strips types by default).
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { fingerprint, fingerprintMatches, sha256 } from "../src/fingerprint.ts";
+import { diffLines, hunks, splitLines } from "../src/diff.ts";
+
+let n = 0;
+const t = (name, fn) => (fn(), n++, console.log("  ok: " + name));
+
+t("sha256 known answers", () => {
+  const hex = (u) => Buffer.from(u).toString("hex");
+  assert.equal(hex(sha256(new Uint8Array())), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+  assert.equal(hex(sha256(new TextEncoder().encode("abc"))), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  const long = new TextEncoder().encode("a".repeat(1000));
+  assert.equal(hex(sha256(long)), "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3");
+});
+
+t("fingerprint vectors identical to the Go implementation", () => {
+  const vs = JSON.parse(fs.readFileSync(new URL("./fingerprint-vectors.json", import.meta.url), "utf8"));
+  assert.ok(vs.length >= 3);
+  for (const v of vs) assert.equal(fingerprint(v.recipient), v.fingerprint, v.recipient);
+});
+
+t("fingerprintMatches is lenient about case/dashes and strict otherwise", () => {
+  assert.ok(fingerprintMatches("age1test", "4jxa kjcj cdl6 4g5r"));
+  assert.ok(fingerprintMatches("age1test", "4JXAKJCJCDL64G5R"));
+  assert.ok(!fingerprintMatches("age1test", "4JXA-KJCJ-CDL6-4G5S"));
+  assert.ok(!fingerprintMatches("age1test", ""));
+});
+
+// apply a diff back: del+eq = a, add+eq = b
+const check = (a, b) => {
+  const A = splitLines(a), B = splitLines(b);
+  const d = diffLines(A, B);
+  assert.deepEqual(d.filter((l) => l.op !== "add").map((l) => l.text), A);
+  assert.deepEqual(d.filter((l) => l.op !== "del").map((l) => l.text), B);
+  for (const l of d) {
+    if (l.op !== "add") assert.equal(A[l.a - 1], l.text);
+    if (l.op !== "del") assert.equal(B[l.b - 1], l.text);
+  }
+  return d;
+};
+t("diff basics", () => {
+  const d = check("/* user.js from A */\n", "/* user.js from B */\n");
+  assert.deepEqual(d.map((l) => l.op), ["del", "add"]);
+  check("", "x\ny\n");
+  check("x\ny\n", "");
+  check("same\n", "same\n");
+  check("a\nb\nc\nd\ne\n", "a\nc\nd\nX\ne\nf\n");
+  check("1\n2\n3\n4\n5\n6\n7\n8\n9\n", "0\n2\n3\n5\n6\n7\n8\n10\n");
+  const e = check("a\nb\nc", "a\nb\nc\n"); // missing trailing newline is not a line difference
+  assert.ok(e.every((l) => l.op === "eq"));
+});
+t("diff is minimal on a known case", () => {
+  const d = check("a\nb\nc\nd\ne\nf\ng\n", "a\nc\nd\nX\nf\ng\n");
+  assert.equal(d.filter((l) => l.op !== "eq").length, 3); // -b -e +X
+});
+t("diff fuzz: reconstructs both sides and never exceeds a+b changes", () => {
+  let seed = 12345;
+  const rnd = (m) => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff), seed % m);
+  for (let i = 0; i < 300; i++) {
+    const mk = () => Array.from({ length: rnd(12) }, () => "ln" + rnd(4)).join("\n");
+    check(mk(), mk());
+  }
+});
+t("large inputs stay fast and correct", () => {
+  const a = Array.from({ length: 1500 }, (_, i) => "line " + i).join("\n");
+  const b = a.replace("line 700", "CHANGED").replace("line 1200\n", "");
+  const d = check(a, b);
+  assert.equal(d.filter((l) => l.op !== "eq").length, 3);
+  assert.ok(hunks(d, 2).length === 2);
+});
+t("long unrelated files fall back without hanging", () => {
+  const a = Array.from({ length: 4000 }, (_, i) => "a" + i).join("\n");
+  const b = Array.from({ length: 4000 }, (_, i) => "b" + i).join("\n");
+  const d = check(a, b);
+  assert.equal(d.length, 8000);
+});
+console.log(`${n} unit tests passed`);

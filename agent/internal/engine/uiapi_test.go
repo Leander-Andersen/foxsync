@@ -47,3 +47,18 @@ func TestConflictIDStableAndDistinct(t *testing.T) {
 		t.Fatal("ids must be stable and distinct")
 	}
 }
+
+func TestIsText(t *testing.T) {
+	for in, want := range map[string]bool{"": true, "plain\nüñí text": true, "a\x00b": false, "\xff\xfe": false} {
+		if isText([]byte(in)) != want {
+			t.Errorf("isText(%q) = %v", in, !want)
+		}
+	}
+}
+
+func TestFileViewCarriesMtimeAndContentID(t *testing.T) {
+	v := fileView(snapshot.FileEntry{Size: 21, MTime: 1700000000, Chunks: []string{"0123456789abcdef0123"}})
+	if v.MTime != 1700000000 || v.ContentID != "0123456789ab" || v.Size != 21 || v.Body != nil {
+		t.Fatalf("%+v", v)
+	}
+}

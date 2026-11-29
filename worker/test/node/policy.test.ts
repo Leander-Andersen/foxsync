@@ -17,6 +17,14 @@ describe("policy/default.json", () => {
     expect(ok).toBe(true);
   });
 
+  it("auto_update is an optional boolean the owner can set to false to stop agent self-update rollouts", () => {
+    expect(policy.auto_update).toBe(true);
+    expect(validate({ ...policy, auto_update: false })).toBe(true);
+    expect(validate({ ...policy, auto_update: "no" })).toBe(false);
+    const { auto_update: _omit, ...without } = policy;
+    expect(validate(without)).toBe(true);
+  });
+
   it("rejects malformed rules", () => {
     expect(validate({ ...policy, rules: [{ match: "bogus", target: "common" }] })).toBe(false);
     expect(validate({ ...policy, rules: [{ match: "file:x", target: "nope" }] })).toBe(false);

@@ -43,7 +43,8 @@ printf '\n[Profile1]\nName=second\nIsRelative=1\nPath=sec456.second\n' >> $HOMEB
 echo "##### seed: concurrent edits -> merge commit + two conflicts (pref and file)"
 addpref() { echo "user_pref(\"$2\", $3);" >> "$1/prefs.js"; }
 export FOXSYNC_HOME=$HOMEA
-addpref $PA shared.pref '"A-value"'; echo '/* user.js from A */' > $PA/user.js; $FS push >/dev/null
+addpref $PA shared.pref '"A-value"'; echo '/* user.js from A */' > $PA/user.js; touch -d '-1 minute' $PA/user.js;   # B must be clearly newer: a same-second tie is broken by content id, which differs per run
+ $FS push >/dev/null
 export FOXSYNC_HOME=$HOMEB
 addpref $PB shared.pref '"B-value"'; echo '/* user.js from B */' > $PB/user.js; $FS push | sc
 export FOXSYNC_HOME=$HOMEA; $FS sync >/dev/null

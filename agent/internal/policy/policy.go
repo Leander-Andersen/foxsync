@@ -51,8 +51,14 @@ type Rule struct {
 type Policy struct {
 	Version   int       `json:"version"`
 	Retention Retention `json:"retention"`
-	Rules     []Rule    `json:"rules"`
+	// AutoUpdate lets the owner stop agent self-update rollouts centrally (daemon only; an explicit
+	// `foxsync update` still works). Absent = true.
+	AutoUpdate *bool  `json:"auto_update,omitempty"`
+	Rules      []Rule `json:"rules"`
 }
+
+// AutoUpdateEnabled reports whether the daemon may self-update (default true).
+func (p *Policy) AutoUpdateEnabled() bool { return p == nil || p.AutoUpdate == nil || *p.AutoUpdate }
 
 // Result of classifying a file or extension.
 type Result struct {

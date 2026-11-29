@@ -3,6 +3,7 @@ package policy
 import (
 	"bytes"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -152,5 +153,24 @@ func TestLoginsDBAlwaysExcluded(t *testing.T) {
 	}
 	if d.ClassifyFile("waterfox-blocker/list.json").Target != Native || d.ClassifyPref("browser.migration.waterfox_version") != Native {
 		t.Error("waterfox-only items must be native")
+	}
+}
+
+func TestAutoUpdateFlag(t *testing.T) {
+	if !Embedded().AutoUpdateEnabled() {
+		t.Fatal("default policy must allow auto update")
+	}
+	var nilp *Policy
+	if !nilp.AutoUpdateEnabled() {
+		t.Fatal("nil policy defaults to true")
+	}
+	raw := `{"version":1,"retention":{"keep_all_days":1,"keep_daily_days":1},"auto_update":false,"rules":[{"match":"file:x","target":"common"}]}`
+	p, err := Parse([]byte(raw))
+	if err != nil || p.AutoUpdateEnabled() {
+		t.Fatalf("auto_update false must disable: %v", err)
+	}
+	p, _ = Parse([]byte(strings.Replace(raw, `"auto_update":false,`, "", 1)))
+	if !p.AutoUpdateEnabled() {
+		t.Fatal("absent means enabled")
 	}
 }

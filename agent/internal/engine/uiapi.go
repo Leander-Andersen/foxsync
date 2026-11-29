@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"foxsync/internal/api"
 	"foxsync/internal/crypt"
@@ -79,8 +81,10 @@ func (e *Engine) Rename(ctx context.Context, lid, name string) error {
 // ---- wrap the master key for another device ----
 
 // WrapKeyFor wraps this device's master key for a device that is approved but has no key yet.
-// pubkey must echo the key the server lists for that device (the owner compared it on screen).
-func (e *Engine) WrapKeyFor(ctx context.Context, deviceID, pubkey string) error {
+// pubkey must echo the key the server lists for that device, and fingerprint is what the owner
+// typed from the new device's own screen (`foxsync enroll` / `foxsync status` print it). A server
+// that swapped the pubkey cannot produce a matching fingerprint, so the wrap is refused.
+func (e *Engine) WrapKeyFor(ctx context.Context, deviceID, pubkey, fingerprint string) error {
 	list, err := e.API.AwaitingKey(ctx)
 	if err != nil {
 		return err
@@ -91,6 +95,9 @@ func (e *Engine) WrapKeyFor(ctx context.Context, deviceID, pubkey string) error 
 		}
 		if d.Pubkey != pubkey {
 			return errors.New("the device's public key changed; reload and compare it again")
+		}
+		if !crypt.FingerprintMatches(d.Pubkey, fingerprint) {
+			return errors.New("the fingerprint you typed does not match the key the server lists for that device. Do not share the key: the server may have replaced the device's key. Compare it with the one printed on the new device")
 		}
 		mk, err := e.St.MasterKey()
 		if err != nil {
@@ -113,7 +120,15 @@ type ValueView struct {
 	Title   string `json:"title,omitempty"`
 	URL     string `json:"url,omitempty"`
 	Size    int64  `json:"size,omitempty"`
+	// File conflicts: modification time (unix seconds), a short prefix of the content's blob id
+	// (an HMAC of the content: equal ids mean equal content), and for small text files the content.
+	MTime     int64   `json:"mtime,omitempty"`
+	ContentID string  `json:"content_id,omitempty"`
+	Body      *string `json:"body,omitempty"`
 }
+
+// MaxDiffBytes: text files up to this size are sent to the GUI whole so it can show a line diff.
+const MaxDiffBytes = 64 << 10
 
 type ConflictView struct {
 	ID       string    `json:"id"`
@@ -144,7 +159,38 @@ func prefText(v any) string {
 	return s
 }
 
-func fileView(f snapshot.FileEntry) ValueView { return ValueView{Present: true, Size: f.Size} }
+func fileView(f snapshot.FileEntry) ValueView {
+	v := ValueView{Present: true, Size: f.Size, MTime: f.MTime}
+	if len(f.Chunks) > 0 && len(f.Chunks[0]) >= 12 {
+		v.ContentID = f.Chunks[0][:12]
+	}
+	return v
+}
+
+// isText: valid UTF-8 without NUL bytes.
+func isText(b []byte) bool { return utf8.Valid(b) && bytes.IndexByte(b, 0) < 0 }
+
+// withBody attaches the content of a small text file to its view. Binary, large or unreadable
+// files keep the size/mtime/id summary only.
+func (e *Engine) withBody(ctx context.Context, v ValueView, f snapshot.FileEntry) ValueView {
+	if !v.Present || f.Size > MaxDiffBytes || len(f.Chunks) > 1 {
+		return v
+	}
+	var buf []byte
+	for _, id := range f.Chunks {
+		b, err := e.blob(ctx, id)
+		if err != nil {
+			return v
+		}
+		buf = append(buf, b...)
+	}
+	if int64(len(buf)) != f.Size || !isText(buf) {
+		return v
+	}
+	s := string(buf)
+	v.Body = &s
+	return v
+}
 
 func nodeView(n places.Node) ValueView {
 	t := n.Title
@@ -239,7 +285,16 @@ func (e *Engine) Conflicts(ctx context.Context, lid string) ([]ConflictView, err
 			return nil, err
 		}
 		for _, c := range man.Conflicts {
-			out = append(out, conflictView(layer, head, man, c))
+			cv := conflictView(layer, head, man, c)
+			if c.Kind == "file" {
+				if cur, ok := man.Files[c.Key]; ok {
+					cv.Current = e.withBody(ctx, cv.Current, cur)
+				}
+				if f, ok := c.OtherFile(); ok {
+					cv.Other = e.withBody(ctx, cv.Other, f)
+				}
+			}
+			out = append(out, cv)
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].At > out[j].At })
