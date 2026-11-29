@@ -71,5 +71,7 @@ describe("Cloudflare Access JWT", () => {
     const e = withVars({ DEV_BYPASS_ACCESS: "true", ACCESS_TEAM_DOMAIN: "", ACCESS_AUD: "" });
     const r = await (await import("../../src/index")).default.fetch(new Request("https://foxsync.isame12.no/api/admin/devices"), e);
     expect(r.status).toBe(503);
+    const r2 = await (await import("../../src/index")).default.fetch(new Request("https://example.com/api/admin/devices"), e);
+    expect(r2.status).toBe(503);
   });
 });

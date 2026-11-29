@@ -18,7 +18,7 @@ const JWKS_TTL_MS = 10 * 60 * 1000;
 const REFETCH_MIN_MS = 60 * 1000;
 
 const DOMAIN_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
-const DEV_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "example.com"]);
+const DEV_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /** Test helper. */
 export function resetAccessCache(): void {

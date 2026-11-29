@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import worker from "../../src/index";
 
-export const ORIGIN = "https://example.com";
+export const ORIGIN = "http://localhost";
 export const PUBKEY = "age1" + "q".repeat(58);
 
 export type TestEnv = Cloudflare.Env;

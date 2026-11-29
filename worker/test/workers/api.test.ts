@@ -355,7 +355,7 @@ describe("public routes", () => {
     expect(r.status).toBe(200);
     const t = await r.text();
     expect(t.startsWith("#!/bin/sh")).toBe(true);
-    expect(t).toContain("ORIGIN='https://example.com'");
+    expect(t).toContain("ORIGIN='http://localhost'");
     expect(t).not.toContain("@ORIGIN@");
     expect(t).toContain("foxsync-linux-");
   });
