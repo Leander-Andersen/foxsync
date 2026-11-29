@@ -225,7 +225,9 @@ func (p *Policy) PruneDir(rel string) bool {
 }
 
 var hardBase = []*regexp.Regexp{
-	regexp.MustCompile(`^logins(-backup)?\.json$`),
+	regexp.MustCompile(`^logins(-backup)?\.json`),
+	regexp.MustCompile(`^logins\.db`),          // Firefox 153 keeps saved passwords here (+ -wal/-shm/-journal)
+	regexp.MustCompile(`^[0-9a-f]{8}\.sqlite`), // selectable-profiles store id file: device-local
 	regexp.MustCompile(`^key[34]\.db`),
 	regexp.MustCompile(`^cert[89]\.db`),
 	regexp.MustCompile(`^pkcs11\.txt$`),
@@ -274,7 +276,8 @@ func HardExcludedDirOnly(rel string) bool {
 
 // HardExcludedPref lists prefs that carry account/session state.
 func HardExcludedPref(name string) bool {
-	return strings.HasPrefix(name, "identity.fxaccounts.") || strings.HasPrefix(name, "services.sync.")
+	return strings.HasPrefix(name, "identity.fxaccounts.") || strings.HasPrefix(name, "services.sync.") ||
+		strings.HasPrefix(name, "toolkit.profiles.")
 }
 
 // IsSQLiteName says whether a path should be snapshotted through the SQLite backup path.

@@ -2,11 +2,15 @@ package snapshot
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 
 	"foxsync/internal/fsutil"
@@ -22,6 +26,9 @@ type ApplyInput struct {
 	Pol        *policy.Policy
 	Layers     map[string]*Manifest
 	Blob       func(id string) ([]byte, error) // verified plaintext chunk
+	// Platform: browser family -> Gecko platform version, for deciding which layer a local
+	// extension that the snapshot lacks belongs to.
+	Platform map[string]string
 }
 
 type ApplyResult struct {
@@ -72,10 +79,18 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 		}
 		res.Written++
 	}
+	// 1b. extensions: XPIs, storage (UUID remap), extensions.json entries
+	extUUIDs, err := materialiseExts(in, res)
+	if err != nil {
+		return nil, err
+	}
 	// 2. files that exist locally in an applied layer but not in the snapshot are removed
-	err := Walk(in.ProfileDir, in.Pol, func(rel, abs string, fi fs.FileInfo, r policy.Result) error {
+	err = Walk(in.ProfileDir, in.Pol, func(rel, abs string, fi fs.FileInfo, r policy.Result) error {
 		if _, applied := in.Layers[r.Target]; !applied {
 			return nil
+		}
+		if divertToExt(rel, r) && !legacyExtFiles(in) {
+			return nil // extension files are handled per extension id above
 		}
 		if _, inSnap := owner[rel]; inSnap || rel == "prefs.js" || rel == "places.sqlite" {
 			return nil
@@ -90,7 +105,7 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 		return nil, err
 	}
 	// 3. prefs.js
-	if err := writePrefs(in, res); err != nil {
+	if err := writePrefs(in, res, extUUIDs); err != nil {
 		return nil, err
 	}
 	// 4. bookmarks
@@ -159,7 +174,7 @@ func writeEntry(in ApplyInput, dst, rel string, e FileEntry, r policy.Result) er
 	return os.Rename(tmpName, dst)
 }
 
-func writePrefs(in ApplyInput, res *ApplyResult) error {
+func writePrefs(in ApplyInput, res *ApplyResult, uuids map[string]string) error {
 	if in.Layers[policy.Common] == nil && in.Layers[policy.Native] == nil {
 		return nil
 	}
@@ -187,5 +202,223 @@ func writePrefs(in ApplyInput, res *ApplyResult) error {
 			merged[name] = v
 		}
 	}
+	if uuids != nil {
+		if b, err := json.Marshal(uuids); err == nil {
+			merged["extensions.webextensions.uuids"] = string(b)
+		}
+	}
 	return fsutil.WriteFileAtomic(path, prefs.Serialise(merged), mode)
+}
+
+// legacyExtFiles: a layer written by the phase-2 agent carries extensions.json as a plain file.
+func legacyExtFiles(in ApplyInput) bool {
+	for _, m := range in.Layers {
+		if _, ok := m.Files["extensions.json"]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// LocalUUIDs reads the extension id -> UUID map of a profile (extensions.webextensions.uuids).
+func LocalUUIDs(profileDir string) map[string]string {
+	out := map[string]string{}
+	b, err := os.ReadFile(filepath.Join(profileDir, "prefs.js"))
+	if err != nil {
+		return out
+	}
+	m, _, _ := prefs.Parse(b)
+	if raw, ok := m["extensions.webextensions.uuids"].(string); ok {
+		_ = json.Unmarshal([]byte(raw), &out)
+	}
+	return out
+}
+
+var uuidRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+func newUUID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
+}
+
+func storageDirs(profileDir, uuid string) []string {
+	base := filepath.Join(profileDir, "storage", "default")
+	ents, err := os.ReadDir(base)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	pre := "moz-extension+++" + uuid
+	for _, de := range ents {
+		n := de.Name()
+		if de.IsDir() && (n == pre || strings.HasPrefix(n, pre+"^")) {
+			out = append(out, filepath.Join(base, n))
+		}
+	}
+	return out
+}
+
+// materialiseExts writes the extension records of the applied layers. It returns the updated
+// id -> UUID map when it changed (to be stored in prefs.js), else nil.
+func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error) {
+	if legacyExtFiles(in) {
+		return nil, nil
+	}
+	desired := map[string]*ExtRecord{}
+	anyLayer := false
+	var schema int
+	for _, m := range in.Layers {
+		anyLayer = true
+		for id, r := range m.Extensions {
+			desired[id] = r
+		}
+		if m.ExtSchema > schema {
+			schema = m.ExtSchema
+		}
+	}
+	if !anyLayer {
+		return nil, nil
+	}
+	uuids := LocalUUIDs(in.ProfileDir)
+	changed := false
+	ids := make([]string, 0, len(desired))
+	for id := range desired {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		r := desired[id]
+		if r.XPI != nil {
+			dst, err := fsutil.ResolveUnder(in.ProfileDir, "extensions/"+id+".xpi")
+			if err != nil {
+				return nil, err
+			}
+			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+				return nil, err
+			}
+			if err := writeEntry(in, dst, "extensions/"+id+".xpi", *r.XPI, policy.Result{}); err != nil {
+				return nil, fmt.Errorf("extension %s: %w", id, err)
+			}
+			res.Written++
+		}
+		if len(r.Storage) == 0 {
+			continue
+		}
+		u := uuids[id]
+		if !uuidRE.MatchString(u) {
+			u = newUUID() // the UUID is per profile: look up the local one or allocate
+			uuids[id] = u
+			changed = true
+		}
+		written := map[string]bool{}
+		keys := make([]string, 0, len(r.Storage))
+		for k := range r.Storage {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			attrs, rel, err := SplitStorageKey(k)
+			if err != nil {
+				return nil, err
+			}
+			full := "storage/default/moz-extension+++" + u + attrs + "/" + rel
+			dst, err := fsutil.ResolveUnder(in.ProfileDir, full)
+			if err != nil {
+				return nil, err
+			}
+			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+				return nil, err
+			}
+			if err := writeEntry(in, dst, rel, r.Storage[k], policy.Result{}); err != nil {
+				return nil, fmt.Errorf("extension %s storage: %w", id, err)
+			}
+			written[dst] = true
+			res.Written++
+		}
+		// files of this extension's storage that the snapshot does not have go away
+		for _, d := range storageDirs(in.ProfileDir, u) {
+			_ = filepath.WalkDir(d, func(p string, de fs.DirEntry, err error) error {
+				if err == nil && de.Type().IsRegular() && !written[p] {
+					if os.Remove(p) == nil {
+						res.Deleted++
+					}
+				}
+				return nil
+			})
+		}
+	}
+
+	// extensions.json: local entries
+	ejPath := filepath.Join(in.ProfileDir, "extensions.json")
+	doc := map[string]json.RawMessage{}
+	var addons []map[string]json.RawMessage
+	if b, err := os.ReadFile(ejPath); err == nil {
+		if json.Unmarshal(b, &doc) == nil {
+			_ = json.Unmarshal(doc["addons"], &addons)
+		} else {
+			doc = map[string]json.RawMessage{}
+		}
+	}
+	var kept []map[string]json.RawMessage
+	removed := false
+	for _, a := range addons {
+		var id, loc string
+		_ = json.Unmarshal(a["id"], &id)
+		_ = json.Unmarshal(a["location"], &loc)
+		if loc != "app-profile" || id == "" {
+			kept = append(kept, a) // built-in / system: device-local
+			continue
+		}
+		if _, ok := desired[id]; ok {
+			continue // replaced below
+		}
+		xpi := filepath.Join(in.ProfileDir, "extensions", id+".xpi")
+		if _, ok := in.Layers[ExtTarget(in.Pol, id, xpi, in.Platform)]; !ok {
+			kept = append(kept, a) // belongs to a layer that is not being applied
+			continue
+		}
+		_ = os.Remove(xpi)
+		if u := uuids[id]; u != "" {
+			for _, d := range storageDirs(in.ProfileDir, u) {
+				_ = os.RemoveAll(d)
+			}
+		}
+		removed = true
+		res.Deleted++
+	}
+	addedAny := false
+	for _, id := range ids {
+		if desired[id].Entry == nil {
+			continue
+		}
+		e := map[string]json.RawMessage{}
+		for k, v := range desired[id].Entry {
+			e[k] = json.RawMessage(bytes.ReplaceAll(v, []byte(ProfileToken), []byte(in.ProfileDir)))
+		}
+		kept = append(kept, e)
+		addedAny = true
+	}
+	if addedAny || removed {
+		if _, ok := doc["schemaVersion"]; !ok {
+			if schema == 0 {
+				schema = 37
+			}
+			doc["schemaVersion"], _ = json.Marshal(schema)
+		}
+		doc["addons"], _ = json.Marshal(kept)
+		b, err := json.Marshal(doc)
+		if err != nil {
+			return nil, err
+		}
+		if err := fsutil.WriteFileAtomic(ejPath, b, 0o644); err != nil {
+			return nil, err
+		}
+	}
+	if changed {
+		return uuids, nil
+	}
+	return nil, nil
 }

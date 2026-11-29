@@ -126,3 +126,31 @@ func TestRejectsBadPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestLoginsDBAlwaysExcluded(t *testing.T) {
+	// a hostile/permissive server policy that puts everything in common
+	p, err := Parse([]byte(`{"version":1,"rules":[{"match":"file:**","target":"common"},{"match":"pref:*","target":"common"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"logins.db", "logins.db-wal", "logins.db-shm", "logins.db-journal", "logins.json", "c4a2e807.sqlite", "c4a2e807.sqlite-wal"} {
+		if r := p.ClassifyFile(f); r.Target != Exclude {
+			t.Errorf("%s classified %q under a permissive policy", f, r.Target)
+		}
+	}
+	for _, n := range []string{"toolkit.profiles.storeID", "toolkit.profiles.x"} {
+		if p.ClassifyPref(n) != Exclude {
+			t.Errorf("%s not excluded", n)
+		}
+	}
+	// and under the real default policy the telemetry/experiment files are excluded
+	d := Embedded()
+	for _, f := range []string{"ExperimentStoreData.json", "domain_to_categories.sqlite", "events/x", "bounce-tracking-protection.sqlite", "AlternateServices.bin", "storage.sqlite", "settings/x/y", "Profile Groups/a.sqlite"} {
+		if r := d.ClassifyFile(f); r.Target != Exclude {
+			t.Errorf("default policy: %s -> %q", f, r.Target)
+		}
+	}
+	if d.ClassifyFile("waterfox-blocker/list.json").Target != Native || d.ClassifyPref("browser.migration.waterfox_version") != Native {
+		t.Error("waterfox-only items must be native")
+	}
+}

@@ -49,7 +49,9 @@ CREATE TABLE moz_bookmarks (id INTEGER PRIMARY KEY, type INTEGER, fk INTEGER, pa
 INSERT INTO moz_bookmarks (id,type,parent,position,guid) VALUES (1,2,0,0,'root________'),(2,2,1,0,'menu________'),(3,2,1,1,'toolbar_____'),(4,2,1,2,'unfiled_____'),(5,2,1,3,'mobile______');
 INSERT INTO moz_places (id,url,title,guid,visit_count) VALUES (1,'https://example.org/','Example','AAAAAAAAAAAA',3),(2,'https://waterfox.net/','Waterfox','BBBBBBBBBBBB',1);
 INSERT INTO moz_bookmarks (type,fk,parent,position,title,dateAdded,lastModified,guid) VALUES (1,1,3,0,'Example',1000,2000,'bmExample001'),(1,2,3,1,'Waterfox',1000,3000,'bmWaterfox01');
-PRAGMA user_version = 79;
+CREATE TABLE moz_historyvisits (id INTEGER PRIMARY KEY, from_visit INTEGER, place_id INTEGER, visit_date INTEGER, visit_type INTEGER, session INTEGER, source INTEGER DEFAULT 0 NOT NULL);
+INSERT INTO moz_historyvisits (place_id, visit_date, visit_type) VALUES (1, 1000, 1), (1, 2000, 1), (2, 3000, 1);
+PRAGMA user_version = 86;
 """)
 db.commit()
 PY
@@ -72,3 +74,86 @@ enroll_with_approval() {
   cat "$home/enroll.log"
   return $rc
 }
+
+# ---- assertions for the scenario scripts ----
+PASS=0; FAILN=0
+ok()   { PASS=$((PASS+1)); echo "  PASS: $*"; }
+bad()  { FAILN=$((FAILN+1)); echo "  FAIL: $*"; }
+check() { # check "description" command...   (passes when the command succeeds)
+  local d=$1; shift
+  if "$@" >/dev/null 2>&1; then ok "$d"; else bad "$d"; fi
+}
+finish() { echo "== $PASS passed, $FAILN failed"; [ "$FAILN" -eq 0 ]; }
+sc() { sed "s|$SCR|<scr>|g"; }
+
+# prefs_of <profile dir> : sorted "name=value" lines of every user_pref (values as written)
+prefs_of() { sed -n 's/^user_pref("\([^"]*\)", \(.*\));$/\1=\2/p' "$1/prefs.js" | sort; }
+
+# bm_of <places.sqlite> : guid|title|url|parent|position of every bookmark
+bm_of() {
+  python3 -I - "$1" <<'PY'
+import sqlite3,sys
+q="select b.guid,coalesce(b.title,''),coalesce((select url from moz_places p where p.id=b.fk),''),(select guid from moz_bookmarks q where q.id=b.parent),b.position from moz_bookmarks b order by b.guid"
+for r in sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True).execute(q): print('|'.join(str(x) for x in r))
+PY
+}
+
+# first_device_and_second <homeA> <homeB>: enroll A (first device) and B (recovery key), same logical profile
+two_machines() {
+  mkprofile $HOMEA .mozilla/firefox abc123.default-release
+  export FOXSYNC_HOME=$HOMEA
+  enroll_with_approval $HOMEA machine-A > $SCR/enrollA.out 2>&1 || { cat $SCR/enrollA.out; return 1; }
+  $FS link default-release --new "Main profile" >/dev/null
+  $FS push >/dev/null
+  export FOXSYNC_RECOVERY_KEY=$(grep -o 'fsrk1[a-z0-9-]*' $SCR/enrollA.out)
+  mkdir -p $HOMEB/.mozilla/firefox/xyz789.default
+  printf '[Profile0]\nName=default\nIsRelative=1\nPath=xyz789.default\nDefault=1\n' > $HOMEB/.mozilla/firefox/profiles.ini
+  echo '// Mozilla User Preferences' > $HOMEB/.mozilla/firefox/xyz789.default/prefs.js
+  enroll_with_approval $HOMEB machine-B > $SCR/enrollB.out 2>&1 || { cat $SCR/enrollB.out; return 1; }
+  unset FOXSYNC_RECOVERY_KEY
+  LID=$(python3 -I -c "import json;print(json.load(open('$HOMEA/.config/foxsync/config.json'))['mappings'][0]['logical_id'])")
+  export FOXSYNC_HOME=$HOMEB
+  $FS link xyz789.default --to $LID >/dev/null
+  $FS pull >/dev/null && $FS restore >/dev/null
+}
+PA=$HOMEA/.mozilla/firefox/abc123.default-release; PB=$HOMEB/.mozilla/firefox/xyz789.default
+
+# ---- real Firefox helpers (scratch profiles only; never ~/.mozilla) ----
+FIREFOX=${FOXSYNC_FIREFOX_BIN:-/usr/bin/firefox}
+FFHOME=$SCR/ffhome   # HOME for every browser launched here
+ff_pid() { local l; l=$(readlink "$1/lock" 2>/dev/null) && echo "${l##*+}"; }
+# ff_run <profile dir> <seconds> [url] : headless Firefox on a scratch profile, closed gracefully (SIGTERM to the pid in the lock)
+ff_run() {
+  local prof=$1 secs=$2 url=${3:-about:blank}
+  case "$prof" in "$SCR"/*) ;; *) echo "refusing to launch a browser outside $SCR" >&2; return 1;; esac
+  mkdir -p "$FFHOME"
+  ( HOME=$FFHOME MOZ_HEADLESS=1 "$FIREFOX" --headless --no-remote --profile "$prof" "$url" >"$SCR/ff.log" 2>&1 & ) 
+  local i pid=""
+  for i in $(seq 1 40); do pid=$(ff_pid "$prof"); [ -n "$pid" ] && break; sleep 0.5; done
+  [ -n "$pid" ] || { echo "firefox did not start"; return 1; }
+  sleep "$secs"
+  kill -TERM "$pid" 2>/dev/null
+  for i in $(seq 1 60); do kill -0 "$pid" 2>/dev/null || return 0; sleep 0.5; done
+  echo "firefox $pid did not exit"; kill -KILL "$pid"; return 1
+}
+sqlite_ver() { python3 -I -c "import sqlite3,sys;print(sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True).execute('pragma user_version').fetchone()[0])" "$1"; }
+places_check() { python3 -I -c "
+import sqlite3,sys
+d=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True)
+print(d.execute('pragma quick_check').fetchone()[0])" "$1"; }
+# user bookmarks of a profile: guid|type|title (roots, tags and place: queries excluded)
+bm_user() { python3 -I - "$1" <<'PY'
+import sqlite3,sys
+d=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True)
+for r in d.execute("select guid,type,coalesce(title,'') from moz_bookmarks b where guid not in ('root________','menu________','toolbar_____','tags________','unfiled_____','mobile______') and (fk is null or (select url from moz_places p where p.id=b.fk) not like 'place:%') and parent not in (select id from moz_bookmarks where guid='tags________') order by guid"): print('|'.join(map(str,r)))
+PY
+}
+visit_urls() { python3 -I - "$1" <<'PY'
+import sqlite3,sys
+d=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True)
+for r in d.execute("select p.url from moz_places p where exists (select 1 from moz_historyvisits v where v.place_id=p.id) order by p.url"): print(r[0])
+PY
+}
+
+export -f sqlite_ver places_check bm_user visit_urls
+export SCR

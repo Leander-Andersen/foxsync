@@ -1,0 +1,85 @@
+// Package launch finds a browser binary and starts it on a profile directory.
+package launch
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+)
+
+// Browser is a resolved way to start a browser family.
+type Browser struct {
+	Argv []string // command and fixed arguments
+	Kind string   // native | flatpak | snap | custom
+}
+
+var names = map[string][]string{
+	"firefox":  {"firefox", "firefox-esr"},
+	"waterfox": {"waterfox", "waterfox-g", "waterfox-classic"},
+}
+
+var flatpakIDs = map[string]string{
+	"firefox":  "org.mozilla.firefox",
+	"waterfox": "net.waterfox.waterfox",
+}
+
+// Find resolves the command for a family: $FOXSYNC_FIREFOX / $FOXSYNC_WATERFOX (a command line),
+// then the configured command, then the PATH, /snap/bin and Flatpak.
+func Find(family string, configured map[string][]string) (*Browser, error) {
+	if _, ok := names[family]; !ok {
+		return nil, fmt.Errorf("unknown browser family %q", family)
+	}
+	if v := strings.Fields(os.Getenv("FOXSYNC_" + strings.ToUpper(family))); len(v) > 0 {
+		return &Browser{Argv: v, Kind: "custom"}, nil
+	}
+	if v := configured[family]; len(v) > 0 {
+		return &Browser{Argv: v, Kind: "custom"}, nil
+	}
+	for _, n := range names[family] {
+		if p, err := exec.LookPath(n); err == nil {
+			return &Browser{Argv: []string{p}, Kind: "native"}, nil
+		}
+	}
+	if family == "firefox" {
+		if _, err := os.Stat("/snap/bin/firefox"); err == nil {
+			return &Browser{Argv: []string{"/snap/bin/firefox"}, Kind: "snap"}, nil
+		}
+	}
+	if fp, err := exec.LookPath("flatpak"); err == nil {
+		if exec.Command(fp, "info", flatpakIDs[family]).Run() == nil {
+			return &Browser{Argv: []string{fp, "run", flatpakIDs[family]}, Kind: "flatpak"}, nil
+		}
+	}
+	return nil, fmt.Errorf("no %s browser found; install it, or set FOXSYNC_%s to its command", family, strings.ToUpper(family))
+}
+
+// Command builds the exec.Cmd that opens a profile. Native/custom launches use -profile <dir>
+// (-no-remote so the browser never hands the request to an instance running another profile);
+// sandboxed ones (flatpak, snap) cannot see arbitrary host paths, so they select the profile by
+// its name in profiles.ini with -P. extra are appended (e.g. --headless in tests).
+func (b *Browser) Command(profileDir, profileName string, extra []string) *exec.Cmd {
+	args := append([]string(nil), b.Argv[1:]...)
+	switch b.Kind {
+	case "flatpak", "snap":
+		args = append(args, "-no-remote", "-P", profileName)
+	default:
+		args = append(args, "-no-remote", "-profile", profileDir)
+	}
+	args = append(args, extra...)
+	return exec.Command(b.Argv[0], args...)
+}
+
+// Start launches the browser detached from this process.
+func (b *Browser) Start(profileDir, profileName string, extra []string) (*exec.Cmd, error) {
+	c := b.Command(profileDir, profileName, extra)
+	c.Stdin, c.Stdout, c.Stderr = nil, nil, nil
+	if err := c.Start(); err != nil {
+		return nil, err
+	}
+	go func() { _ = c.Wait() }()
+	return c, nil
+}
+
+var ErrNotFound = errors.New("browser not found")

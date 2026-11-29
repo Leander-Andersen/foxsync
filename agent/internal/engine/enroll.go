@@ -196,14 +196,14 @@ func setupMasterKey(ctx context.Context, st *state.State, client *api.Client, id
 	if err != nil {
 		return err
 	}
-	first := o.FirstDevice
-	if !first && len(profiles) == 0 {
-		first = true
-		if o.Interactive {
-			fmt.Fprint(o.Out, "\nNo other device or profile was found on this server. Is this the FIRST device of your account? [y/N] ")
-			ans, _ := bufio.NewReader(o.In).ReadString('\n')
-			first = strings.HasPrefix(strings.ToLower(strings.TrimSpace(ans)), "y")
-		}
+	first, err := decideFirstDevice(me.AccountInitialised, len(profiles), o.FirstDevice)
+	if err != nil {
+		return err
+	}
+	if first && !o.FirstDevice && o.Interactive {
+		fmt.Fprint(o.Out, "\nThe server has no master key yet. Is this the FIRST device of your account? [y/N] ")
+		ans, _ := bufio.NewReader(o.In).ReadString('\n')
+		first = strings.HasPrefix(strings.ToLower(strings.TrimSpace(ans)), "y")
 	}
 	if first {
 		mk, err := crypt.NewMasterKey()
@@ -249,6 +249,25 @@ func setupMasterKey(ctx context.Context, st *state.State, client *api.Client, id
 		}
 	}
 	return errors.New("this device is enrolled but has no master key yet; run: foxsync unlock --recovery-key <key>")
+}
+
+// decideFirstDevice says whether this device may generate the account's master key. The server's
+// account_initialised flag is authoritative: once any non-revoked device holds a wrapped key the
+// answer is always no (the device needs the recovery key or a wrap from another device), even
+// with --first-device. Only on an uninitialised account is a key generated, and then not when
+// profiles already exist (their data is encrypted under a key nobody holds now) unless the user
+// explicitly says --first-device.
+func decideFirstDevice(initialised bool, profiles int, flagFirst bool) (bool, error) {
+	if initialised {
+		if flagFirst {
+			return false, errors.New("this account already has a master key; --first-device would orphan the existing data. Use --recovery-key <key>, or approve this device from an enrolled one")
+		}
+		return false, nil
+	}
+	if flagFirst {
+		return true, nil
+	}
+	return profiles == 0, nil
 }
 
 func installWrapped(st *state.State, ident *age.X25519Identity, wrapped string, o EnrollOpts) error {

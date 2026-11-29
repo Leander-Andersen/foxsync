@@ -1,0 +1,425 @@
+// Package daemon runs the background sync: it watches every linked profile's in-use state, pushes
+// while the browser runs, does a final merge+push and then applies remote changes when it exits,
+// polls the server while the browser is closed, and guards against the other browser family
+// opening a linked profile. Logs are structured key=value lines holding ids, counts and statuses,
+// never profile content, paths of files or pref values.
+package daemon
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"foxsync/internal/discover"
+	"foxsync/internal/engine"
+	"foxsync/internal/extcompat"
+	"foxsync/internal/state"
+)
+
+type Options struct {
+	PushEvery        time.Duration // while the browser runs (policy interval, default 10 min)
+	PollEvery        time.Duration // remote head poll (default 3 min)
+	ClosedCheckEvery time.Duration // local-change check of a closed profile (default 30 min)
+	Tick             time.Duration // in-use polling fallback (default 5 s)
+	Log              io.Writer
+	// Notify shows a desktop notification; nil = use notify-send when present.
+	Notify func(summary, body string)
+	// OpenEngine builds the engine (default engine.Open); replaced in tests.
+	OpenEngine func(ctx context.Context) (*engine.Engine, error)
+}
+
+func (o *Options) defaults() {
+	if o.PushEvery <= 0 {
+		o.PushEvery = 10 * time.Minute
+	}
+	if o.PollEvery <= 0 {
+		o.PollEvery = 3 * time.Minute
+	}
+	if o.ClosedCheckEvery <= 0 {
+		o.ClosedCheckEvery = 30 * time.Minute
+	}
+	if o.Tick <= 0 {
+		o.Tick = 5 * time.Second
+	}
+	if o.Log == nil {
+		o.Log = os.Stderr
+	}
+}
+
+type watch struct {
+	known, open                     bool
+	lastPush, lastPoll, lastClosed  time.Time
+	backoff                         time.Duration
+	nextTry                         time.Time
+	notified                        string // remote head combination a notification was shown for
+	warnedUnsynced, warnedGuardHold bool
+}
+
+type Daemon struct {
+	St  *state.State
+	Opt Options
+
+	mu  sync.Mutex // serialises log writes
+	ws  map[string]*watch
+	eng *engine.Engine
+	// engineAt is when the engine was built (policy refresh)
+	engineAt time.Time
+	notReady bool
+}
+
+func New(st *state.State, o Options) *Daemon {
+	o.defaults()
+	return &Daemon{St: st, Opt: o, ws: map[string]*watch{}}
+}
+
+func (d *Daemon) log(level, msg string, kv ...any) {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "ts=%s level=%s msg=%q", time.Now().UTC().Format(time.RFC3339), level, msg)
+	for i := 0; i+1 < len(kv); i += 2 {
+		v := fmt.Sprint(kv[i+1])
+		if len(v) > 200 {
+			v = v[:200]
+		}
+		fmt.Fprintf(&sb, " %v=%q", kv[i], v)
+	}
+	sb.WriteByte('\n')
+	d.mu.Lock()
+	_, _ = io.WriteString(d.Opt.Log, sb.String())
+	d.mu.Unlock()
+}
+
+func (d *Daemon) notify(summary, body string) {
+	if d.Opt.Notify != nil {
+		d.Opt.Notify(summary, body)
+		return
+	}
+	p, err := exec.LookPath("notify-send")
+	if err != nil {
+		return
+	}
+	_ = exec.Command(p, "-a", "foxsync", "--", summary, body).Start()
+}
+
+// Run loops until ctx is cancelled (SIGTERM). The caller holds the single-instance lock.
+func (d *Daemon) Run(ctx context.Context) error {
+	d.log("info", "daemon started", "push_every", d.Opt.PushEvery, "poll_every", d.Opt.PollEvery, "tick", d.Opt.Tick)
+	wake := make(chan struct{}, 1)
+	ino := newInotify(wake)
+	defer ino.Close()
+	if ino.ok() {
+		d.log("info", "watching profile locks with inotify")
+	} else {
+		d.log("info", "inotify unavailable; polling the in-use state", "tick", d.Opt.Tick)
+	}
+	tick := time.NewTicker(d.Opt.Tick)
+	defer tick.Stop()
+	for {
+		if e := d.engine(ctx); e != nil {
+			if cfg, err := d.St.LoadConfig(); err == nil {
+				e.Cfg = cfg
+			}
+			var paths []string
+			for _, m := range e.Cfg.Mappings {
+				paths = append(paths, m.Path)
+			}
+			ino.Watch(paths)
+			for _, m := range e.Cfg.Mappings {
+				if ctx.Err() != nil {
+					break
+				}
+				d.handle(ctx, e, m)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			d.log("info", "daemon stopping (signal)")
+			return nil
+		case <-tick.C:
+		case <-wake:
+		}
+	}
+}
+
+// engine returns the engine, or nil when the device is not enrolled / has no master key yet. That
+// is not an error: the daemon starts with the service, possibly before enroll finished, and then
+// just waits quietly.
+func (d *Daemon) engine(ctx context.Context) *engine.Engine {
+	if d.eng != nil && time.Since(d.engineAt) < time.Hour {
+		return d.eng
+	}
+	open := d.Opt.OpenEngine
+	if open == nil {
+		open = func(ctx context.Context) (*engine.Engine, error) {
+			return engine.Open(ctx, d.St, io.Discard, io.Discard)
+		}
+	}
+	// Not enrolled: look at the config before any network use, retry slowly.
+	if d.eng == nil {
+		cfg, err := d.St.LoadConfig()
+		if err != nil || cfg.Server == "" || cfg.DeviceID == "" || !d.St.HasMasterKey() {
+			if !d.notReady {
+				d.notReady = true
+				d.log("info", "not enrolled yet; waiting (run: foxsync enroll --server <origin>)")
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(30 * time.Second):
+			}
+			return nil
+		}
+	}
+	e, err := open(ctx)
+	if err != nil {
+		if d.eng != nil {
+			return d.eng // keep the old engine, policy refresh failed
+		}
+		d.log("warn", "cannot open engine", "err", err)
+		select {
+		case <-ctx.Done():
+		case <-time.After(30 * time.Second):
+		}
+		return nil
+	}
+	d.notReady = false
+	d.eng, d.engineAt = e, time.Now()
+	d.log("info", "engine ready", "device", e.Cfg.DeviceID)
+	return e
+}
+
+func (d *Daemon) fail(w *watch, m state.Mapping, what string, err error) {
+	if w.backoff < 30*time.Second {
+		w.backoff = 30 * time.Second
+	} else {
+		w.backoff = min(w.backoff*2, 30*time.Minute)
+	}
+	w.nextTry = time.Now().Add(w.backoff)
+	d.log("warn", what+" failed", "profile", m.LogicalID, "family", m.Family, "err", err, "retry_in", w.backoff)
+}
+
+func (d *Daemon) ok(w *watch) { w.backoff, w.nextTry = 0, time.Time{} }
+
+// handle runs one round for one linked profile.
+func (d *Daemon) handle(ctx context.Context, e *engine.Engine, m state.Mapping) {
+	fi, err := os.Stat(m.Path)
+	if err != nil || !fi.IsDir() {
+		return
+	}
+	in, _ := discover.InUse(m.Path)
+	w := d.ws[m.Path]
+	if w == nil {
+		w = &watch{open: in}
+		d.ws[m.Path] = w
+	}
+	defer func() { w.known, w.open = true, in }()
+
+	if d.guard(ctx, e, m, in, w) {
+		return // contaminated by the other browser: nothing is synced until repaired
+	}
+	if time.Now().Before(w.nextTry) {
+		return
+	}
+	// A profile that was never synced while the server already has data needs a human decision
+	// (restore to adopt, or push --merge): the daemon never guesses.
+	if d.needsAdoption(ctx, e, m, w) {
+		return
+	}
+	now := time.Now()
+	switch {
+	case w.known && w.open && !in:
+		d.log("info", "browser exited; final sync", "profile", m.LogicalID, "family", m.Family)
+		d.sync(ctx, e, m, w)
+		w.lastPoll, w.lastClosed = time.Now(), time.Now()
+		w.notified = ""
+	case in:
+		if !w.known || !w.open {
+			d.log("info", "browser running", "profile", m.LogicalID, "family", m.Family)
+		}
+		if w.lastPush.IsZero() || now.Sub(w.lastPush) >= d.Opt.PushEvery {
+			d.push(ctx, e, m, w)
+		}
+		if now.Sub(w.lastPoll) >= d.Opt.PollEvery {
+			w.lastPoll = now
+			d.checkWaiting(ctx, e, m, w)
+		}
+	default:
+		if w.lastPoll.IsZero() || now.Sub(w.lastPoll) >= d.Opt.PollEvery {
+			w.lastPoll = now
+			moved, err := d.headsMoved(ctx, e, m)
+			if err != nil {
+				d.fail(w, m, "poll", err)
+				return
+			}
+			if moved || w.lastClosed.IsZero() || now.Sub(w.lastClosed) >= d.Opt.ClosedCheckEvery {
+				w.lastClosed = now
+				d.sync(ctx, e, m, w)
+			}
+		}
+	}
+}
+
+func (d *Daemon) headsMoved(ctx context.Context, e *engine.Engine, m state.Mapping) (bool, error) {
+	moved := false
+	for _, l := range []string{"common", m.Family} {
+		head, err := e.API.Head(ctx, m.LogicalID, l)
+		if err != nil {
+			return false, err
+		}
+		base, _ := e.St.Base(m.Key(), l)
+		if head != "" && head != base {
+			moved = true
+		}
+	}
+	return moved, nil
+}
+
+func (d *Daemon) needsAdoption(ctx context.Context, e *engine.Engine, m state.Mapping, w *watch) bool {
+	for _, l := range []string{"common", m.Family} {
+		base, _ := e.St.Base(m.Key(), l)
+		if base != "" {
+			continue
+		}
+		head, err := e.API.Head(ctx, m.LogicalID, l)
+		if err != nil {
+			return false // transient: the normal path reports it
+		}
+		if head != "" {
+			if !w.warnedUnsynced {
+				w.warnedUnsynced = true
+				d.log("warn", "profile was never synced but the server has data; run `foxsync restore` to adopt it or `foxsync push --merge` to merge", "profile", m.LogicalID, "layer", l)
+			}
+			return true
+		}
+	}
+	return false
+}
+
+func (d *Daemon) push(ctx context.Context, e *engine.Engine, m state.Mapping, w *watch) {
+	res, err := e.PushProfile(ctx, m)
+	w.lastPush = time.Now()
+	var ce *engine.ConflictError
+	switch {
+	case errors.As(err, &ce):
+		d.fail(w, m, "push (conflict)", err)
+	case err != nil:
+		d.fail(w, m, "push", err)
+	default:
+		d.ok(w)
+		d.logResults("pushed while running", m, res)
+		d.checkWaiting(ctx, e, m, w)
+	}
+}
+
+func (d *Daemon) sync(ctx context.Context, e *engine.Engine, m state.Mapping, w *watch) {
+	o := e.SyncProfile(ctx, m)
+	w.lastPush = time.Now()
+	switch {
+	case o.Err != nil:
+		var inuse *engine.ErrInUse
+		if errors.As(o.Err, &inuse) {
+			d.log("info", "browser started again; apply postponed", "profile", m.LogicalID)
+			return
+		}
+		d.fail(w, m, "sync", o.Err)
+	case o.Conflict != nil:
+		d.fail(w, m, "sync (conflict)", o.Conflict)
+	default:
+		d.ok(w)
+		d.logResults("synced", m, o.Pushed)
+		if o.Applied != nil {
+			d.log("info", "applied remote changes", "profile", m.LogicalID, "layers", len(o.Applied.Applied))
+		}
+	}
+}
+
+func (d *Daemon) logResults(msg string, m state.Mapping, res []engine.LayerResult) {
+	for _, r := range res {
+		if r.Status == engine.StUnchanged {
+			continue
+		}
+		d.log("info", msg, "profile", m.LogicalID, "layer", r.Layer, "status", r.Status, "snapshot", r.Snapshot)
+	}
+}
+
+// checkWaiting tells the user (once per remote state) that remote changes wait for a restart.
+func (d *Daemon) checkWaiting(ctx context.Context, e *engine.Engine, m state.Mapping, w *watch) {
+	var key []string
+	for _, l := range []string{"common", m.Family} {
+		head, err := e.API.Head(ctx, m.LogicalID, l)
+		if err != nil {
+			return
+		}
+		base, _ := e.St.Base(m.Key(), l)
+		if head != "" && head != base {
+			key = append(key, l+":"+head)
+		}
+	}
+	if len(key) == 0 {
+		w.notified = ""
+		return
+	}
+	k := strings.Join(key, ",")
+	if k == w.notified {
+		return
+	}
+	w.notified = k
+	d.log("info", "remote changes are waiting for the browser to close", "profile", m.LogicalID)
+	d.notify("foxsync", fmt.Sprintf("Profile %q has remote changes. Close the browser and reopen it to apply them.", m.LogicalName))
+}
+
+// guard implements the cross-browser guard (DESIGN 6.4). It returns true while the profile must
+// not be synced.
+func (d *Daemon) guard(ctx context.Context, e *engine.Engine, m state.Mapping, in bool, w *watch) bool {
+	seen := extcompat.LastFamily(m.Path)
+	g, _ := d.St.Guard()
+	ent, flagged := g[m.Path]
+	if seen == "" || seen == m.Family {
+		if flagged {
+			_ = d.St.SetGuard(m.Path, ent, false) // the right browser opened it again: resolved
+			d.log("info", "cross-browser flag cleared", "profile", m.LogicalID)
+		}
+		w.warnedGuardHold = false
+		return false
+	}
+	sum := compatSum(m.Path)
+	if !flagged || ent.CompatSum != sum {
+		ent = state.GuardEntry{Path: m.Path, Expected: m.Family, Seen: seen, Since: time.Now().Unix(), CompatSum: sum}
+		_ = d.St.SetGuard(m.Path, ent, true)
+		d.log("warn", "linked profile was last opened by the other browser", "profile", m.LogicalID, "linked_as", m.Family, "opened_by", seen)
+		d.notify("foxsync", fmt.Sprintf("Profile %q (%s) was opened with %s. Its %s-only files will be restored when that browser closes. To use it from %s safely run: foxsync variant create %q --family %s", m.LogicalName, m.Family, seen, m.Family, seen, m.LogicalName, seen))
+	}
+	if in {
+		return true // wait for that browser to exit
+	}
+	if !ent.Restored {
+		rr, err := e.RestoreProfile(ctx, m, engine.RestoreOpts{Layers: []string{m.Family}}) // backs up first
+		if err != nil {
+			if !w.warnedGuardHold {
+				w.warnedGuardHold = true
+				d.log("warn", "could not restore native files after cross-browser use", "profile", m.LogicalID, "err", err)
+			}
+			return true
+		}
+		ent.Restored, ent.RestoredAt, ent.Backup = true, time.Now().Unix(), filepath.Base(rr.Backup)
+		_ = d.St.SetGuard(m.Path, ent, true)
+		d.log("info", "native files restored from the family layer; a backup was taken first", "profile", m.LogicalID, "layer", m.Family)
+	}
+	return false
+}
+
+func compatSum(dir string) string {
+	b, err := os.ReadFile(filepath.Join(dir, "compatibility.ini"))
+	if err != nil {
+		return ""
+	}
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:8])
+}

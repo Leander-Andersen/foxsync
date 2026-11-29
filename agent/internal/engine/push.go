@@ -8,7 +8,10 @@ import (
 	"errors"
 	"fmt"
 
+	"time"
+
 	"foxsync/internal/api"
+	"foxsync/internal/merge"
 	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
 )
@@ -18,7 +21,8 @@ const (
 	StPushed    = "pushed"    // committed a new snapshot
 	StUnchanged = "unchanged" // nothing changed locally and local base == remote head
 	StBehind    = "behind"    // nothing changed locally, but the remote head is newer
-	StConflict  = "conflict"  // local changes and the remote head moved (409)
+	StConflict  = "conflict"  // local changes and the remote head moved (409) and no merge was possible
+	StMerged    = "merged"    // local changes were merged into the remote head
 )
 
 type LayerResult struct {
@@ -27,6 +31,7 @@ type LayerResult struct {
 	Snapshot string // pushed: new snapshot id
 	Head     string // remote head (conflict/behind)
 	Detail   string
+	Applied  *RestoreResult // merged layers: the merged state was applied locally
 }
 
 // ConflictError is returned (after all layers were tried) when any layer conflicted.
@@ -37,7 +42,7 @@ func (c *ConflictError) Error() string {
 	for _, l := range c.Layers {
 		parts = append(parts, fmt.Sprintf("%s (remote head %s)", l.Layer, l.Head))
 	}
-	return "conflict: the remote head moved on " + joinComma(parts) + "; local state left untouched (merge arrives in a later phase; `foxsync pull` then `foxsync restore` takes the remote side)"
+	return "conflict: the remote head moved on " + joinComma(parts) + " and this device has no common base to merge from; local state left untouched (`foxsync push --merge` merges anyway; `foxsync pull` then `foxsync restore` takes the remote side)"
 }
 
 func joinComma(p []string) string {
@@ -56,11 +61,10 @@ func (e *Engine) PushProfile(ctx context.Context, m state.Mapping) ([]LayerResul
 	if !api.ValidULID(m.LogicalID) {
 		return nil, errors.New("mapping has an invalid logical profile id")
 	}
-	pol := e.Pol
 	if err := e.St.MkdirData(e.St.TmpDir()); err != nil {
 		return nil, err
 	}
-	st, err := snapshot.Stage(m.Path, e.St.TmpDir(), pol)
+	st, err := e.stage(m.Path)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot %s: %w", m.Path, err)
 	}
@@ -83,6 +87,7 @@ func (e *Engine) PushProfile(ctx context.Context, m state.Mapping) ([]LayerResul
 	if len(conflicts) > 0 {
 		return results, &ConflictError{Layers: conflicts}
 	}
+	e.applyMerged(ctx, m, results)
 	return results, nil
 }
 
@@ -93,7 +98,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 		return res, err
 	}
 	res.Head = head
-	base, err := e.St.Base(m.LogicalID, l.Name)
+	base, err := e.St.Base(m.Key(), l.Name)
 	if err != nil {
 		return res, err
 	}
@@ -108,6 +113,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	if err != nil {
 		return res, err
 	}
+	merge.Carry(man, baseM, time.Now().Unix())
 	man.Stabilise(baseM)
 	raw, err := man.Marshal()
 	if err != nil {
@@ -183,7 +189,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 				remote = *ae.Head
 			}
 			res.Head = remote
-			mid, merr := e.Merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: base, RemoteHead: remote, Local: man})
+			mid, merr := e.Merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: base, RemoteHead: remote, Local: man, Refs: refs})
 			if merr != nil {
 				if !errors.Is(merr, ErrConflict) {
 					return res, merr
@@ -192,15 +198,22 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 				res.Detail = "409: remote head is " + remote + ", our base is " + orNone(base)
 				return res, nil
 			}
-			id = mid
+			// The merged snapshot is on the server. The base only advances once the merged state
+			// is on disk (RestoreProfile in PushProfile), otherwise the unmerged local files
+			// would later look like a change on top of the merge and undo it.
+			_ = e.St.SetPulled(m.Key(), l.Name, mid)
+			res.Status = StMerged
+			res.Snapshot, res.Head = mid, mid
+			res.Detail = "merged with remote head " + remote
+			return res, nil
 		} else {
 			return res, err
 		}
 	}
-	if err := e.St.SetBase(m.LogicalID, l.Name, id); err != nil {
+	if err := e.St.SetBase(m.Key(), l.Name, id); err != nil {
 		return res, err
 	}
-	_ = e.St.SetApplied(m.LogicalID, l.Name, id, manifestSum(raw))
+	_ = e.St.SetApplied(m.Key(), l.Name, id, manifestSum(raw))
 	res.Status = StPushed
 	res.Snapshot = id
 	res.Head = id
@@ -215,7 +228,7 @@ func orNone(s string) string {
 }
 
 func manifestSum(raw []byte) string {
-	h := sha256.Sum256(raw)
+	h := sha256.Sum256(snapshot.Canonical(raw))
 	return hex.EncodeToString(h[:])
 }
 
@@ -223,9 +236,50 @@ func manifestSum(raw []byte) string {
 // layer: byte-identical to the base snapshot's manifest, or identical to the fingerprint taken
 // right after the base was restored.
 func (e *Engine) sameAsBase(m state.Mapping, layer, base string, raw, baseRaw []byte) bool {
-	if bytes.Equal(raw, baseRaw) {
+	if bytes.Equal(snapshot.Canonical(raw), snapshot.Canonical(baseRaw)) {
 		return true
 	}
-	sid, sum, err := e.St.Applied(m.LogicalID, layer)
+	sid, sum, err := e.St.Applied(m.Key(), layer)
 	return err == nil && sid == base && sum != "" && sum == manifestSum(raw)
+}
+
+// applyMerged writes the merged state of the layers that were merged into the profile (when the
+// browser is closed; a running browser keeps its files and the merge is applied on a later round).
+func (e *Engine) applyMerged(ctx context.Context, m state.Mapping, results []LayerResult) {
+	var layers []string
+	var first *LayerResult
+	for i := range results {
+		if results[i].Status == StMerged {
+			layers = append(layers, results[i].Layer)
+			if first == nil {
+				first = &results[i]
+			}
+		}
+	}
+	if len(layers) == 0 {
+		return
+	}
+	if in, why := inUse(m.Path); in {
+		for i := range results {
+			if results[i].Status == StMerged {
+				results[i].Detail += "; not applied locally while the profile is in use (" + why + ")"
+			}
+		}
+		return
+	}
+	rr, err := e.RestoreProfile(ctx, m, RestoreOpts{Layers: layers})
+	if err != nil {
+		for i := range results {
+			if results[i].Status == StMerged {
+				results[i].Detail += "; applying failed: " + err.Error()
+			}
+		}
+		return
+	}
+	first.Applied = rr
+}
+
+// stage snapshots a profile with the platform versions this device knows about.
+func (e *Engine) stage(path string) (*snapshot.Staged, error) {
+	return snapshot.StageWith(path, e.St.TmpDir(), e.Pol, snapshot.StageOpts{Platform: e.PlatformVersions()})
 }

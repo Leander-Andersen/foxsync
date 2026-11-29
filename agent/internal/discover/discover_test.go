@@ -154,3 +154,17 @@ func TestInUseParentlock(t *testing.T) {
 		t.Fatal("lock still reported after holder died")
 	}
 }
+
+func TestInUseFirefoxLockFormat(t *testing.T) {
+	// Firefox writes "<ip>:+<pid>"
+	dir := t.TempDir()
+	os.Symlink(fmt.Sprintf("127.0.0.1:+%d", os.Getpid()), filepath.Join(dir, "lock"))
+	if in, _ := InUse(dir); !in {
+		t.Fatal("live <ip>:+<pid> lock not recognised")
+	}
+	os.Remove(filepath.Join(dir, "lock"))
+	os.Symlink("127.0.0.1:+999999999", filepath.Join(dir, "lock"))
+	if in, _ := InUse(dir); in {
+		t.Fatal("stale <ip>:+<pid> lock reported in use")
+	}
+}

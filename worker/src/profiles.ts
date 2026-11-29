@@ -47,9 +47,13 @@ export async function me(env: Env, dev: DeviceCtx): Promise<Response> {
     .bind(dev.id)
     .first<{ id: string; name: string; pubkey: string; created_at: number; wrapped_key: string | null }>();
   if (!row) throw new HttpError(401, "unauthorized");
+  // True once any non-revoked device holds a wrapped master key: the account's master key exists,
+  // so a new device must never generate its own.
+  const init = await env.DB.prepare("SELECT 1 AS x FROM devices WHERE revoked_at IS NULL AND wrapped_key IS NOT NULL LIMIT 1").first();
   return json({
     device: { id: row.id, name: row.name, pubkey: row.pubkey, created_at: row.created_at },
     wrapped_key: row.wrapped_key,
+    account_initialised: init !== null,
   });
 }
 

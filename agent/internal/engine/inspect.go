@@ -8,7 +8,7 @@ import (
 )
 
 // Inspect prints the structure of the layer manifests (file paths, sizes, pref names, bookmark
-// counts). It never prints pref values or file contents.
+// counts). It never prints pref values or file contents (conflict entries show kind, key and which side was kept).
 func (e *Engine) Inspect(ctx context.Context, m state.Mapping, snapshot string) error {
 	for _, l := range layersOf(m) {
 		sid := ""
@@ -55,7 +55,19 @@ func (e *Engine) Inspect(ctx context.Context, m state.Mapping, snapshot string) 
 		}
 		if man.Bookmarks != nil {
 			b, f := man.Bookmarks.Counts()
-			e.printf("  bookmarks: %d bookmarks, %d folders\n", b, f)
+			e.printf("  bookmarks: %d bookmarks, %d folders, %d tombstones\n", b, f, len(man.Bookmarks.Tombstones))
+		}
+		var exts []string
+		for id := range man.Extensions {
+			exts = append(exts, id)
+		}
+		sort.Strings(exts)
+		for _, id := range exts {
+			r := man.Extensions[id]
+			e.printf("  ext   %-40s %d storage file(s)\n", id, len(r.Storage))
+		}
+		for _, c := range man.Conflicts {
+			e.printf("  conflict  %-12s %-40s kept=%s at=%d\n", c.Kind, c.Key, c.Kept, c.At)
 		}
 	}
 	return nil

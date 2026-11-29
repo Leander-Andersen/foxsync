@@ -89,14 +89,14 @@ $FS sync | sc
 rm $PB/lock
 echo "##### 3. B pushes its own edit (head moves on)"
 $FS push | sc
-echo "##### 4. A is stale (base = old head): edits and pushes -> 409"
+echo "##### 4. A is stale (base = old head): edits and pushes -> 409, merged (phase 3), merged state applied"
 export FOXSYNC_HOME=$HOMEA
 echo '/* from A, stale */' > $PA/chrome/userChrome.css
 BEFORE=$(md5sum < $PA/chrome/userChrome.css)
 $FS push 2>&1 | sc; echo "exit code: ${PIPESTATUS[0]}"
-echo "local file unchanged by the 409: $([ "$BEFORE" = "$(md5sum < $PA/chrome/userChrome.css)" ] && echo yes || echo NO)"
+echo "A's own edit kept by the merge (later mtime): $([ "$BEFORE" = "$(md5sum < $PA/chrome/userChrome.css)" ] && echo yes || echo NO)"
 $FS status | sc
-echo "##### 5. A sync with the conflict: reports, applies nothing"
+echo "##### 5. A sync again: nothing left to do"
 $FS sync 2>&1 | sc; echo "exit code: ${PIPESTATUS[0]}"
 echo "local file still unchanged: $([ "$BEFORE" = "$(md5sum < $PA/chrome/userChrome.css)" ] && echo yes || echo NO)"
 echo "##### 6. A takes the remote side explicitly: pull + restore"
@@ -107,7 +107,7 @@ export FOXSYNC_HOME=$HOMEB
 $FS restore xyz789.default --snapshot $OLDC | sc
 echo "B userChrome.css now: $(cat $PB/chrome/userChrome.css)"
 echo "B status:"; $FS status | sc
-echo "##### 8. B behind (remote newer, no local changes) but profile in use: sync downloads only"
+echo "##### 8. B (profile in use) syncs: the revert from step 7 is pushed as a normal commit on top of the head"
 ln -s "127.0.0.1+$$" $PB/lock
 $FS sync | sc; echo "rc=$?"; echo "B userChrome.css (unchanged): $(cat $PB/chrome/userChrome.css)"
 rm $PB/lock

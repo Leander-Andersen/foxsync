@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	_ "modernc.org/sqlite"
@@ -33,7 +34,7 @@ const (
 // RootGUIDs are the fixed Places roots. Their rows are never created or deleted.
 var RootGUIDs = map[string]bool{
 	"root________": true, "menu________": true, "toolbar_____": true,
-	"unfiled_____": true, "mobile______": true,
+	"unfiled_____": true, "mobile______": true, "tags________": true,
 }
 
 type Node struct {
@@ -53,10 +54,33 @@ type Tree struct {
 	Tombstones map[string]int64 `json:"tombstones,omitempty"`
 }
 
-// KnownSchemas is the allowlist of PRAGMA user_version values Apply will write to.
-// Tests may add to it. Extend it only after verifying a Firefox release's schema.
+// KnownSchemas is the allowlist of PRAGMA user_version values that Apply and MergeHistory will
+// write to. Only versions verified against a real browser belong here.
+//
+// Verified: 86 = places.sqlite of Firefox ESR 153.7.0 (checked on 2026-11-29 by importing
+// bookmarks into a scratch profile, restoring them into a second one and starting Firefox on it).
+// The favicons.sqlite of the same build reports user_version 0 (it is regenerated and never synced).
 var KnownSchemas = map[int]bool{
-	73: true, 74: true, 75: true, 76: true, 77: true, 78: true, 79: true, 80: true, 81: true, 82: true,
+	86: true,
+}
+
+// WaterfoxSchemasVerified: user_version values the lead verified on a real Waterfox
+// (6.7.9: 86). Informational; KnownSchemas is what gates writes.
+var WaterfoxSchemasVerified = []int{86}
+
+// WaterfoxSchemasUnverified lists places.sqlite user_version values seen (or suspected) on
+// Waterfox that have NOT been validated against a real Waterfox. Nothing reads this list for
+// decisions: once a version is verified, move it into KnownSchemas. Setting the environment
+// variable FOXSYNC_PLACES_SCHEMAS=<n>[,<n>...] extends the allowlist at run time for that
+// verification without rebuilding.
+var WaterfoxSchemasUnverified = []int{}
+
+func init() {
+	for _, f := range strings.Split(os.Getenv("FOXSYNC_PLACES_SCHEMAS"), ",") {
+		if n, err := strconv.Atoi(strings.TrimSpace(f)); err == nil && n > 0 {
+			KnownSchemas[n] = true
+		}
+	}
 }
 
 var ErrUnknownSchema = errors.New("places.sqlite schema version is not in the known allowlist")
@@ -398,10 +422,140 @@ func placeID(tx *sql.Tx, rawURL string) (int64, error) {
 	if !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
 	}
-	r, err := tx.Exec(`INSERT INTO moz_places (url, title, rev_host, visit_count, hidden, typed, frecency, guid, url_hash)
-	  VALUES (?, NULL, ?, 0, 0, 0, -1, ?, ?)`, rawURL, revHost(rawURL), newGUID(), int64(HashURL(rawURL)))
+	origin := originID(tx, rawURL)
+	cols := tableCols(tx, "moz_places")
+	q := `INSERT INTO moz_places (url, title, rev_host, visit_count, hidden, typed, frecency, guid, url_hash`
+	vals := `?, NULL, ?, 0, 0, 0, -1, ?, ?`
+	args := []any{rawURL, revHost(rawURL), newGUID(), int64(HashURL(rawURL))}
+	if cols["origin_id"] && origin != nil {
+		q += ", origin_id"
+		vals += ", ?"
+		args = append(args, origin)
+	}
+	if cols["recalc_frecency"] {
+		q += ", recalc_frecency"
+		vals += ", 1" // ask Firefox to recompute the frecency of this new row
+	}
+	r, err := tx.Exec(q+") VALUES ("+vals+")", args...)
 	if err != nil {
 		return 0, fmt.Errorf("insert place: %w", err)
 	}
 	return r.LastInsertId()
+}
+
+// tableCols returns the column names of a table (empty when it does not exist).
+func tableCols(q interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, table string) map[string]bool {
+	out := map[string]bool{}
+	schema := "main"
+	if i := strings.IndexByte(table, '.'); i > 0 {
+		schema, table = table[:i], table[i+1:]
+	}
+	rows, err := q.Query("SELECT name FROM pragma_table_info(?, ?)", table, schema)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n string
+		if rows.Scan(&n) == nil {
+			out[n] = true
+		}
+	}
+	return out
+}
+
+// originID finds or creates the moz_origins row of a URL (newer schemas keep one per scheme+host
+// and moz_places.origin_id points at it). It returns nil when the table is absent or the URL has
+// no host; the row is then left without an origin, which Firefox tolerates.
+func originID(tx *sql.Tx, rawURL string) any {
+	cols := tableCols(tx, "moz_origins")
+	if !cols["prefix"] || !cols["host"] {
+		return nil
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return nil
+	}
+	prefix := u.Scheme + "://"
+	host := strings.ToLower(u.Host)
+	var id int64
+	if err := tx.QueryRow(`SELECT id FROM moz_origins WHERE prefix=? AND host=?`, prefix, host).Scan(&id); err == nil {
+		return id
+	}
+	r, err := tx.Exec(`INSERT INTO moz_origins (prefix, host, frecency) VALUES (?,?,-1)`, prefix, host)
+	if err != nil {
+		return nil
+	}
+	id, _ = r.LastInsertId()
+	return id
+}
+
+// SeedEmpty writes to dst a places.sqlite with the schema (and Firefox's own bookkeeping tables)
+// of src but none of its user data: no history, no places, no non-root bookmarks. The result is a
+// valid, empty Places database of the same user_version that bookmarks can then be applied to.
+// src must have a known schema. dst must not exist.
+func SeedEmpty(src, dst string) error {
+	ver, err := UserVersion(src)
+	if err != nil {
+		return err
+	}
+	if !KnownSchemas[ver] {
+		return fmt.Errorf("%w (user_version=%d)", ErrUnknownSchema, ver)
+	}
+	if err := Backup(src, dst); err != nil {
+		return err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			_ = os.Remove(dst)
+		}
+	}()
+	db, err := sql.Open("sqlite", dsn(dst, false))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	roots := make([]string, 0, len(RootGUIDs))
+	for g := range RootGUIDs {
+		roots = append(roots, "'"+g+"'")
+	}
+	for _, q := range []string{
+		`DELETE FROM moz_bookmarks WHERE guid NOT IN (` + strings.Join(roots, ",") + `)`,
+		`DELETE FROM moz_historyvisits`,
+		`DELETE FROM moz_inputhistory`,
+		`DELETE FROM moz_keywords`,
+		`DELETE FROM moz_places_metadata`,
+		`DELETE FROM moz_places_metadata_search_queries`,
+		`DELETE FROM moz_places_metadata_snapshots`,
+		`DELETE FROM moz_places_metadata_snapshots_extra`,
+		`DELETE FROM moz_places_metadata_snapshots_groups`,
+		`DELETE FROM moz_places_metadata_groups_to_snapshots`,
+		`DELETE FROM moz_places`,
+		`DELETE FROM moz_origins`,
+		`DELETE FROM moz_bookmarks_deleted`,
+		`DELETE FROM moz_annos`,
+		`DELETE FROM moz_items_annos`,
+	} {
+		// tables vary between versions; a missing one is not an error
+		if _, err := db.Exec(q); err != nil && !strings.Contains(err.Error(), "no such table") {
+			return fmt.Errorf("seed: %w", err)
+		}
+	}
+	// the roots keep their guid/type but must not point at deleted places
+	if _, err := db.Exec(`UPDATE moz_bookmarks SET fk = NULL`); err != nil {
+		return err
+	}
+	var chk string
+	if err := db.QueryRow(`PRAGMA integrity_check`).Scan(&chk); err != nil || chk != "ok" {
+		return fmt.Errorf("seed: integrity check failed (%v %s)", err, chk)
+	}
+	if _, err := db.Exec(`VACUUM`); err != nil {
+		return err
+	}
+	ok = true
+	return nil
 }

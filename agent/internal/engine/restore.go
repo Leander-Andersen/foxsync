@@ -111,19 +111,43 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 		return nil, fmt.Errorf("backup failed, nothing was changed: %w", err)
 	}
 	res, err := snapshot.Materialise(snapshot.ApplyInput{
-		ProfileDir: m.Path, Pol: e.Pol, Layers: layers,
+		ProfileDir: m.Path, Pol: e.Pol, Layers: layers, Platform: e.PlatformVersions(),
 		Blob: func(id string) ([]byte, error) { return e.blob(ctx, id) },
 	})
 	if err != nil {
 		return nil, fmt.Errorf("restore failed part-way (backup: %s): %w", backup, err)
 	}
+	// Restoring an OLD snapshot is a revert: the profile now holds old content, and the base is the
+	// current remote head, so the next push commits the old content on top of the head (a normal
+	// fast-forward, never a 409). No "applied" fingerprint is recorded for those layers, so the
+	// profile reads as locally changed relative to the head.
+	fingerprint := map[string]string{}
 	for layer, sid := range applied {
-		if err := e.St.SetBase(m.LogicalID, layer, sid); err != nil {
+		base := sid
+		if override[layer] != "" {
+			head, err := e.API.Head(ctx, m.LogicalID, layer)
+			if err != nil {
+				return nil, fmt.Errorf("restored, but could not read the remote head to set the base: %w", err)
+			}
+			if head != "" {
+				base = head
+			}
+			if base != sid {
+				_ = e.St.SetApplied(m.Key(), layer, "", "")
+				_ = e.St.SetPulled(m.Key(), layer, head)
+				if err := e.St.SetBase(m.Key(), layer, base); err != nil {
+					return nil, err
+				}
+				continue
+			}
+		}
+		fingerprint[layer] = sid
+		if err := e.St.SetBase(m.Key(), layer, base); err != nil {
 			return nil, err
 		}
-		_ = e.St.SetPulled(m.LogicalID, layer, sid)
+		_ = e.St.SetPulled(m.Key(), layer, base)
 	}
-	e.recordApplied(ctx, m, applied, layers, pre)
+	e.recordApplied(ctx, m, fingerprint, layers, pre)
 	return &RestoreResult{Backup: backup, Applied: applied, Apply: res}, nil
 }
 
@@ -233,7 +257,7 @@ func (e *Engine) unchangedLayers(ctx context.Context, m state.Mapping, applied m
 		if _, ok := applied[l.Name]; ok {
 			continue
 		}
-		base, _ := e.St.Base(m.LogicalID, l.Name)
+		base, _ := e.St.Base(m.Key(), l.Name)
 		if base == "" {
 			continue
 		}
@@ -242,7 +266,7 @@ func (e *Engine) unchangedLayers(ctx context.Context, m state.Mapping, applied m
 				return out
 			}
 			var err error
-			if st, err = snapshot.Stage(m.Path, e.St.TmpDir(), e.Pol); err != nil {
+			if st, err = e.stage(m.Path); err != nil {
 				return out
 			}
 			defer st.Cleanup()
@@ -259,7 +283,7 @@ func (e *Engine) recordApplied(ctx context.Context, m state.Mapping, applied map
 	if err := e.St.MkdirData(e.St.TmpDir()); err != nil {
 		return
 	}
-	st, err := snapshot.Stage(m.Path, e.St.TmpDir(), e.Pol)
+	st, err := e.stage(m.Path)
 	if err != nil {
 		e.warnf("could not fingerprint restored state: %v", err)
 		return
@@ -284,6 +308,6 @@ func (e *Engine) recordApplied(ctx context.Context, m state.Mapping, applied map
 		if err != nil {
 			continue
 		}
-		_ = e.St.SetApplied(m.LogicalID, l.Name, sid, manifestSum(raw))
+		_ = e.St.SetApplied(m.Key(), l.Name, sid, manifestSum(raw))
 	}
 }

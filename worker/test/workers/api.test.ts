@@ -289,6 +289,22 @@ describe("profiles, commits, rollback", () => {
     expect((await jsonOf(await call("/api/me", { token: b.access }))).wrapped_key).toContain("age-encryption.org");
     expect((await call(url, { method: "POST", token: a.access, json: { wrapped: "\u0000" } })).status).toBe(400);
   });
+
+  it("/api/me account_initialised: true iff a non-revoked device has a wrapped key", async () => {
+    // other tests share this D1: retire their wrapped keys first
+    await env.DB.prepare("UPDATE devices SET revoked_at = 1 WHERE revoked_at IS NULL").run();
+    const a = await enrollDevice();
+    const b = await enrollDevice();
+    expect((await jsonOf(await call("/api/me", { token: a.access }))).account_initialised).toBe(false);
+    expect((await call(`/api/devices/${a.deviceId}/wrapped-key`, { method: "POST", token: a.access, json: { wrapped: "age-encryption.org/v1\n-> X25519 abc\n" } })).status).toBe(200);
+    // b has no key of its own but the account is initialised
+    const meB = await jsonOf(await call("/api/me", { token: b.access }));
+    expect(meB.wrapped_key).toBeNull();
+    expect(meB.account_initialised).toBe(true);
+    // revoking the only wrapped device un-initialises the account again
+    expect((await call(`/api/admin/devices/${a.deviceId}`, { method: "DELETE" })).status).toBe(200);
+    expect((await jsonOf(await call("/api/me", { token: b.access }))).account_initialised).toBe(false);
+  });
 });
 
 describe("cron: blob GC and retention", () => {
@@ -358,6 +374,13 @@ describe("public routes", () => {
     expect(t).toContain("ORIGIN='http://localhost'");
     expect(t).not.toContain("@ORIGIN@");
     expect(t).toContain("foxsync-linux-");
+    // enroll runs first and is checked; the service is installed only after it succeeded
+    const iEnroll = t.indexOf('foxsync" enroll --server');
+    const iSvc = t.indexOf('foxsync" install-service');
+    expect(iEnroll).toBeGreaterThan(0);
+    expect(iSvc).toBeGreaterThan(iEnroll);
+    expect(t).not.toMatch(/exec "\$BIN_DIR\/foxsync" enroll/);
+    expect(t.slice(iEnroll, iSvc)).toContain("|| die");
   });
 
   it("/policy serves the bundled policy", async () => {

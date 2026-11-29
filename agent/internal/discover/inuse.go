@@ -32,7 +32,8 @@ func lockTarget(target string) (bool, string) {
 	if i < 0 {
 		return false, ""
 	}
-	host := target[:i]
+	// Firefox writes "<ip>:+<pid>" (e.g. "127.0.1.1:+3465344"); older builds wrote "<host>+<pid>".
+	host := strings.TrimSuffix(target[:i], ":")
 	pid, err := strconv.Atoi(target[i+1:])
 	if err != nil || pid <= 0 {
 		return false, ""

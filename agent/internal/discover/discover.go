@@ -28,6 +28,7 @@ type Profile struct {
 	Name            string `json:"name"`
 	Default         bool   `json:"default"`
 	Exists          bool   `json:"exists"`
+	Empty           bool   `json:"empty,omitempty"`             // never used: no prefs.js / places.sqlite (e.g. Waterfox's legacy *.68-edition-default)
 	LastVersion     string `json:"last_version,omitempty"`      // compatibility.ini
 	LastPlatformDir string `json:"last_platform_dir,omitempty"` // compatibility.ini
 }
@@ -130,6 +131,9 @@ func readRoot(r Root) []Profile {
 		if fi, err := os.Stat(abs); err == nil && fi.IsDir() {
 			p.Exists = true
 			p.LastVersion, p.LastPlatformDir = readCompat(abs)
+			_, e1 := os.Stat(filepath.Join(abs, "prefs.js"))
+			_, e2 := os.Stat(filepath.Join(abs, "places.sqlite"))
+			p.Empty = e1 != nil && e2 != nil
 		}
 		out = append(out, p)
 	}

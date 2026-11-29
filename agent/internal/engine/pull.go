@@ -32,10 +32,10 @@ func (e *Engine) PullProfile(ctx context.Context, m state.Mapping) ([]PullResult
 				return out, fmt.Errorf("layer %s: %w", l.Name, err)
 			}
 			r.Blobs = n
-			if err := e.St.SetPulled(m.LogicalID, l.Name, head); err != nil {
+			if err := e.St.SetPulled(m.Key(), l.Name, head); err != nil {
 				return out, err
 			}
-			base, _ := e.St.Base(m.LogicalID, l.Name)
+			base, _ := e.St.Base(m.Key(), l.Name)
 			r.New = base != head
 		}
 		out = append(out, r)
@@ -73,7 +73,7 @@ func (e *Engine) StatusProfile(ctx context.Context, m state.Mapping, checkChange
 			return nil, err
 		}
 		var err error
-		if st, err = snapshot.Stage(m.Path, e.St.TmpDir(), e.Pol); err != nil {
+		if st, err = e.stage(m.Path); err != nil {
 			return nil, err
 		}
 		defer st.Cleanup()
@@ -84,8 +84,8 @@ func (e *Engine) StatusProfile(ctx context.Context, m state.Mapping, checkChange
 		if ls.Head, err = e.API.Head(ctx, m.LogicalID, l.Name); err != nil {
 			return nil, err
 		}
-		ls.Base, _ = e.St.Base(m.LogicalID, l.Name)
-		ls.Pulled, _ = e.St.Pulled(m.LogicalID, l.Name)
+		ls.Base, _ = e.St.Base(m.Key(), l.Name)
+		ls.Pulled, _ = e.St.Pulled(m.Key(), l.Name)
 		if st != nil {
 			changed, err := e.localChanged(ctx, m, st, l, ls.Base)
 			if err != nil {

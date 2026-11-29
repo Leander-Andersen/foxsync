@@ -87,15 +87,18 @@ main() {
     *) say "note: $BIN_DIR is not in your PATH" ;;
   esac
 
-  "$BIN_DIR/foxsync" install-service || say "could not install the background service; run 'foxsync install-service' later"
-
   trap - EXIT INT TERM
   cleanup
-  # stdin is the script when piped from curl, so give enroll the terminal if there is one
+  # Enroll first: the background service starts only after a successful enrollment, so it never
+  # runs on an unenrolled device. stdin is the script when piped from curl, so give enroll the
+  # terminal if there is one.
   if ( : < /dev/tty ) 2>/dev/null; then
-    exec "$BIN_DIR/foxsync" enroll --server "$ORIGIN" < /dev/tty
+    "$BIN_DIR/foxsync" enroll --server "$ORIGIN" < /dev/tty || die "enrollment failed; the background service was not installed. Run: foxsync enroll --server $ORIGIN, then: foxsync install-service"
+  else
+    "$BIN_DIR/foxsync" enroll --server "$ORIGIN" || die "enrollment failed; the background service was not installed. Run: foxsync enroll --server $ORIGIN, then: foxsync install-service"
   fi
-  exec "$BIN_DIR/foxsync" enroll --server "$ORIGIN"
+  "$BIN_DIR/foxsync" install-service || say "could not install the background service; run 'foxsync install-service' later"
+  say "done"
 }
 
 main "$@"

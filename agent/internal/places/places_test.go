@@ -51,7 +51,7 @@ INSERT INTO moz_bookmarks (id,type,fk,parent,position,title,dateAdded,lastModifi
 `
 
 func TestExtract(t *testing.T) {
-	p := fixture(t, 79, mark)
+	p := fixture(t, 86, mark)
 	tr, err := Extract(p)
 	if err != nil {
 		t.Fatal(err)
@@ -82,7 +82,7 @@ func TestExtract(t *testing.T) {
 }
 
 func TestApplyAndSchemaGate(t *testing.T) {
-	src := fixture(t, 79, mark)
+	src := fixture(t, 86, mark)
 	tr, _ := Extract(src)
 
 	// target: different local bookmarks, unknown schema version
@@ -133,7 +133,7 @@ UPDATE moz_bookmarks SET fk=(SELECT id FROM moz_places WHERE url='place:x') WHER
 }
 
 func TestBackupOfLiveWAL(t *testing.T) {
-	src := fixture(t, 79, mark)
+	src := fixture(t, 86, mark)
 	db, _ := sql.Open("sqlite", dsn(src, false))
 	defer db.Close()
 	if _, err := db.Exec("PRAGMA journal_mode=WAL; INSERT INTO moz_places (url,guid) VALUES ('https://walrow.example/','WWWWWWWWWWWW');"); err != nil {
@@ -158,5 +158,55 @@ func TestHashURLStable(t *testing.T) {
 	}
 	if HashURL("https://example.org/")>>32 != HashURL("https://example.com/")>>32 {
 		t.Fatal("same scheme must share the upper bits")
+	}
+}
+
+func TestMergeHistoryUnion(t *testing.T) {
+	mk := func(name string, places, visits string) string {
+		p := filepath.Join(t.TempDir(), name)
+		db, err := sql.Open("sqlite", "file:"+p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		_, err = db.Exec(`
+CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url LONGVARCHAR, title LONGVARCHAR, rev_host LONGVARCHAR, visit_count INTEGER DEFAULT 0, hidden INTEGER DEFAULT 0 NOT NULL, typed INTEGER DEFAULT 0 NOT NULL, frecency INTEGER DEFAULT -1 NOT NULL, last_visit_date INTEGER, guid TEXT, foreign_count INTEGER DEFAULT 0 NOT NULL, url_hash INTEGER DEFAULT 0 NOT NULL, origin_id INTEGER, recalc_frecency INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE moz_origins (id INTEGER PRIMARY KEY, prefix TEXT NOT NULL, host TEXT NOT NULL, frecency INTEGER NOT NULL, UNIQUE (prefix, host));
+CREATE TABLE moz_historyvisits (id INTEGER PRIMARY KEY, from_visit INTEGER, place_id INTEGER, visit_date INTEGER, visit_type INTEGER, session INTEGER, source INTEGER DEFAULT 0 NOT NULL);
+` + places + visits + `PRAGMA user_version = 86;`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	win := mk("w.sqlite",
+		`INSERT INTO moz_places (id,url,guid,url_hash,visit_count,last_visit_date) VALUES (1,'https://a.example/','AAAAAAAAAAAA',1,1,100);`,
+		`INSERT INTO moz_historyvisits (place_id,visit_date,visit_type) VALUES (1,100,1);`)
+	lose := mk("l.sqlite",
+		`INSERT INTO moz_places (id,url,guid,url_hash,visit_count,last_visit_date) VALUES (1,'https://a.example/','OTHERGUID001',1,2,300),(2,'https://b.example/x','BBBBBBBBBBBB',2,1,200);`,
+		`INSERT INTO moz_historyvisits (place_id,visit_date,visit_type) VALUES (1,100,1),(1,300,1),(2,200,1);`)
+	out := filepath.Join(t.TempDir(), "o.sqlite")
+	st, err := MergeHistory(win, lose, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Places != 1 || st.Visits != 2 {
+		t.Fatalf("stats %+v", st)
+	}
+	db, _ := sql.Open("sqlite", "file:"+out+"?mode=ro")
+	defer db.Close()
+	var np, nv, vc, last, origins int
+	db.QueryRow(`SELECT COUNT(*) FROM moz_places`).Scan(&np)
+	db.QueryRow(`SELECT COUNT(*) FROM moz_historyvisits`).Scan(&nv)
+	db.QueryRow(`SELECT visit_count, last_visit_date FROM moz_places WHERE guid='AAAAAAAAAAAA'`).Scan(&vc, &last)
+	db.QueryRow(`SELECT COUNT(*) FROM moz_origins`).Scan(&origins)
+	if np != 2 || nv != 3 || vc != 2 || last != 300 || origins != 1 {
+		t.Fatalf("places=%d visits=%d visit_count=%d last=%d origins=%d", np, nv, vc, last, origins)
+	}
+	// unknown schema is refused and leaves no output
+	KnownSchemas[86] = false
+	defer func() { KnownSchemas[86] = true }()
+	if _, err := MergeHistory(win, lose, filepath.Join(t.TempDir(), "x.sqlite")); !errors.Is(err, ErrUnknownSchema) {
+		t.Fatalf("want ErrUnknownSchema, got %v", err)
 	}
 }

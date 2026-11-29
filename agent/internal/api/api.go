@@ -359,6 +359,9 @@ type Me struct {
 		Pubkey string `json:"pubkey"`
 	} `json:"device"`
 	WrappedKey *string `json:"wrapped_key"`
+	// AccountInitialised: some non-revoked device already holds a wrapped master key, so the
+	// account's master key exists and a new device must never generate its own.
+	AccountInitialised bool `json:"account_initialised"`
 }
 
 func (c *Client) Me(ctx context.Context) (*Me, error) {

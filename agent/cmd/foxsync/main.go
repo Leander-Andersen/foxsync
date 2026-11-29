@@ -17,6 +17,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"foxsync/internal/daemon"
 	"foxsync/internal/discover"
 	"foxsync/internal/engine"
 	"foxsync/internal/service"
@@ -35,13 +36,20 @@ usage: foxsync <command> [flags]
   uninstall-service
   profiles [--json]                   local profiles and their logical mapping
   link <local-profile> (--new <name> | --to <logical-id>)
-  push [profile]                      snapshot + upload changed layers
+  push [profile] [--merge]            snapshot + upload changed layers (merges when the head moved;
+                                      --merge also merges a profile that was never synced)
   pull [profile]                      download the remote head (does not apply it)
   restore [profile] [--snapshot id]   apply remote state (profile must be closed)
   status [profile] [--changes]
   sync [profile]                      push, then pull/apply when safe
   inspect <profile> [--snapshot id]   list what a snapshot contains (paths, pref names, no values)
-  daemon [--interval minutes]         run sync periodically (stub)
+  variant create <logical-profile> --family firefox|waterfox [--root <dir>]
+                                      create the other browser's linked variant of a profile
+  open <logical-profile> --browser firefox|waterfox [--dry-run]
+                                      open a profile in a browser (creates the variant if needed)
+  daemon [--interval minutes] [--poll minutes]
+                                      background sync: push while the browser runs, final push and
+                                      apply on exit, poll while closed, cross-browser guard
   version
 
 exit status: 0 ok, 1 error, 2 usage, 3 conflict (remote head moved; nothing changed locally)
@@ -161,6 +169,19 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return cmdProfiles(st, rest, out)
 	}
 
+	if cmd == "daemon" {
+		fs := flag.NewFlagSet("daemon", flag.ContinueOnError)
+		iv := fs.Int("interval", 0, "minutes between pushes while the browser runs (default from config, else 10)")
+		poll := fs.Int("poll", 0, "minutes between remote checks (default 3)")
+		tick := fs.Duration("tick", 0, "in-use polling interval (default 5s)")
+		pushEvery := fs.Duration("push-every", 0, "push interval while the browser runs, e.g. 10m (overrides --interval)")
+		pollEvery := fs.Duration("poll-every", 0, "remote check interval, e.g. 3m (overrides --poll)")
+		if _, err := parse(fs, rest); err != nil {
+			return err
+		}
+		return cmdDaemon(ctx, st, *iv, *poll, *tick, *pushEvery, *pollEvery, errw)
+	}
+
 	// everything below needs an enrolled device with a master key
 	e, err := engine.Open(ctx, st, out, errw)
 	if err != nil {
@@ -187,6 +208,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 	case "push", "pull", "sync", "status":
 		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 		changes := fs.Bool("changes", false, "status: also check for local changes (takes a snapshot)")
+		mergeNoBase := fs.Bool("merge", false, "push/sync: also merge a profile that never synced this layer")
 		pos, err := parse(fs, rest)
 		if err != nil {
 			return err
@@ -197,6 +219,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		sel := ""
 		if len(pos) == 1 {
 			sel = pos[0]
+		}
+		if *mergeNoBase {
+			e.Merger = &engine.ThreeWay{AllowNoBase: true, Attempts: 8, Sleep: time.Sleep}
 		}
 		ms, err := e.Mappings(sel)
 		if err != nil {
@@ -247,17 +272,75 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 			return usageErr("inspect needs one profile")
 		}
 		ms, err := e.Mappings(pos[0])
+		if err != nil { // also accept a logical profile name or id
+			var lerr error
+			if ms, lerr = e.LogicalMappings(pos[0]); lerr != nil {
+				return err
+			}
+		}
+		return e.Inspect(ctx, ms[0], *snap)
+	case "variant":
+		if len(rest) == 0 || rest[0] != "create" {
+			return usageErr("usage: foxsync variant create <logical-profile> --family firefox|waterfox [--root <dir>]")
+		}
+		fs := flag.NewFlagSet("variant create", flag.ContinueOnError)
+		fam := fs.String("family", "", "firefox or waterfox")
+		root := fs.String("root", "", "profile root to create the profile in (default: the family's root with a profiles.ini)")
+		pos, err := parse(fs, rest[1:])
 		if err != nil {
 			return err
 		}
-		return e.Inspect(ctx, ms[0], *snap)
-	case "daemon":
-		fs := flag.NewFlagSet("daemon", flag.ContinueOnError)
-		iv := fs.Int("interval", 0, "minutes between syncs (default from config, else 15)")
-		if _, err := parse(fs, rest); err != nil {
+		if len(pos) != 1 || *fam == "" {
+			return usageErr("variant create needs one logical profile and --family")
+		}
+		r, err := e.CreateVariant(ctx, pos[0], *fam, *root)
+		if r != nil {
+			if r.Created {
+				fmt.Fprintf(out, "created %s variant of %q at %s (registered in %s/profiles.ini)\n", r.Mapping.Family, r.Mapping.LogicalName, r.Mapping.Path, r.Root)
+				if r.Restore != nil {
+					printRestore(out, r.Mapping, r.Restore)
+				}
+			} else {
+				fmt.Fprintf(out, "%q already has a %s variant: %s\n", r.Mapping.LogicalName, r.Mapping.Family, r.Mapping.Path)
+			}
+			for _, w := range r.Warnings {
+				fmt.Fprintf(out, "  warning: %s\n", w)
+			}
+		}
+		return err
+	case "open":
+		fs := flag.NewFlagSet("open", flag.ContinueOnError)
+		br := fs.String("browser", "", "firefox or waterfox")
+		dry := fs.Bool("dry-run", false, "print the command instead of starting the browser")
+		extra := fs.String("browser-args", os.Getenv("FOXSYNC_BROWSER_ARGS"), "extra arguments for the browser (space separated)")
+		pos, err := parse(fs, rest)
+		if err != nil {
 			return err
 		}
-		return cmdDaemon(ctx, st, e, *iv, out, errw)
+		if len(pos) != 1 || *br == "" {
+			return usageErr("open needs one logical profile and --browser")
+		}
+		r, err := e.OpenProfile(ctx, pos[0], engine.OpenOpts{Family: *br, Extra: strings.Fields(*extra), DryRun: *dry})
+		if r != nil {
+			if r.Created != nil && r.Created.Created {
+				fmt.Fprintf(out, "created %s variant at %s\n", r.Mapping.Family, r.Mapping.Path)
+				for _, w := range r.Created.Warnings {
+					fmt.Fprintf(out, "  warning: %s\n", w)
+				}
+			}
+			if r.SyncNote != "" {
+				fmt.Fprintln(out, "note:", r.SyncNote)
+			}
+			switch {
+			case r.InUse:
+				fmt.Fprintf(out, "%s is already running on %s\n", *br, r.Mapping.Path)
+			case *dry:
+				fmt.Fprintln(out, strings.Join(r.Command, " "))
+			case r.PID > 0:
+				fmt.Fprintf(out, "started %s (pid %d) on %s\n", *br, r.PID, r.Mapping.Path)
+			}
+		}
+		return err
 	}
 	fmt.Fprint(errw, usage)
 	return usageErr("unknown command %q", cmd)
@@ -493,6 +576,11 @@ func printPush(out io.Writer, res []engine.LayerResult) {
 			fmt.Fprintf(out, "  %-9s no local changes; remote head %s is newer (pull/restore)\n", r.Layer, r.Head)
 		case engine.StConflict:
 			fmt.Fprintf(out, "  %-9s CONFLICT %s\n", r.Layer, r.Detail)
+		case engine.StMerged:
+			fmt.Fprintf(out, "  %-9s merged: snapshot %s (%s)\n", r.Layer, r.Snapshot, r.Detail)
+			if r.Applied != nil {
+				fmt.Fprintf(out, "            merged state applied locally; backup %s\n", r.Applied.Backup)
+			}
 		}
 	}
 }
@@ -510,39 +598,31 @@ func printRestore(out io.Writer, m state.Mapping, r *engine.RestoreResult) {
 	}
 }
 
-func cmdDaemon(ctx context.Context, st *state.State, e *engine.Engine, interval int, out, errw io.Writer) error {
+func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, pushEvery, pollEvery time.Duration, errw io.Writer) error {
 	unlock, err := st.TryLock("daemon.lock")
 	if err != nil {
 		if errors.Is(err, state.ErrLocked) {
-			return nil // another daemon is running (cron watchdog case)
+			fmt.Fprintln(errw, `ts=`+time.Now().UTC().Format(time.RFC3339)+` level=info msg="another daemon is running; exiting"`)
+			return nil // single instance (cron watchdog case)
 		}
 		return err
 	}
 	defer unlock()
-	if interval <= 0 {
-		interval = e.Cfg.SyncIntervalMinutes
+	o := daemon.Options{Log: errw, Tick: tick}
+	if cfg, err := st.LoadConfig(); err == nil && cfg.SyncIntervalMinutes > 0 && interval == 0 {
+		interval = cfg.SyncIntervalMinutes
 	}
-	if interval <= 0 {
-		interval = 15
+	if interval > 0 {
+		o.PushEvery = time.Duration(interval) * time.Minute
 	}
-	// TODO(phase 3): file watching, push-on-browser-exit, apply-on-close, cross-browser guard.
-	for {
-		if cfg, err := st.LoadConfig(); err == nil {
-			e.Cfg = cfg
-		}
-		for _, m := range e.Cfg.Mappings {
-			o := e.SyncProfile(ctx, m)
-			if o.Err != nil {
-				fmt.Fprintf(errw, "%s: %v\n", m.Path, o.Err)
-			}
-			if o.Conflict != nil {
-				fmt.Fprintf(errw, "%s: %v\n", m.Path, o.Conflict)
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-time.After(time.Duration(interval) * time.Minute):
-		}
+	if poll > 0 {
+		o.PollEvery = time.Duration(poll) * time.Minute
 	}
+	if pushEvery > 0 {
+		o.PushEvery = pushEvery
+	}
+	if pollEvery > 0 {
+		o.PollEvery = pollEvery
+	}
+	return daemon.New(st, o).Run(ctx)
 }

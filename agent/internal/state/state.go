@@ -4,6 +4,8 @@
 package state
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,12 +31,22 @@ type Mapping struct {
 }
 
 type Config struct {
-	Server              string          `json:"server"`
-	DeviceID            string          `json:"device_id"`
-	DeviceName          string          `json:"device_name"`
-	ExtraRoots          []discover.Root `json:"extra_roots,omitempty"`
-	SyncIntervalMinutes int             `json:"sync_interval_minutes,omitempty"`
-	Mappings            []Mapping       `json:"mappings"`
+	Server              string              `json:"server"`
+	DeviceID            string              `json:"device_id"`
+	DeviceName          string              `json:"device_name"`
+	ExtraRoots          []discover.Root     `json:"extra_roots,omitempty"`
+	SyncIntervalMinutes int                 `json:"sync_interval_minutes,omitempty"`
+	Mappings            []Mapping           `json:"mappings"`
+	PlatformVersions    map[string]string   `json:"platform_versions,omitempty"`
+	Browsers            map[string][]string `json:"browsers,omitempty"` // family -> command line
+}
+
+// Key identifies the sync state (base, pulled, applied) of one LOCAL profile: two variants or two
+// profiles linked to the same logical profile each have their own base per layer, exactly like two
+// devices would. "<logical id>@<hash of the path>".
+func (m Mapping) Key() string {
+	h := sha256.Sum256([]byte(m.Path))
+	return m.LogicalID + "@" + hex.EncodeToString(h[:4])
 }
 
 func (c *Config) Mapping(path string) *Mapping {
@@ -199,6 +211,16 @@ func (s *State) TryLock(name string) (func(), error) { return s.flock(name, fals
 
 type kv map[string]string
 
+// legacyKey maps a "<id>@<hash>/<layer>" key to the phase-2 "<id>/<layer>" key.
+func legacyKey(k string) string {
+	if i := strings.IndexByte(k, '@'); i > 0 {
+		if j := strings.IndexByte(k[i:], '/'); j > 0 {
+			return k[:i] + k[i+j:]
+		}
+	}
+	return k
+}
+
 func (s *State) loadKV(name string) (kv, error) {
 	b, err := os.ReadFile(s.dataPath(name))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -224,7 +246,11 @@ func key(pid, layer string) string { return pid + "/" + layer }
 // Base returns the last snapshot this device synced for (profile, layer), or "".
 func (s *State) Base(pid, layer string) (string, error) {
 	m, err := s.loadKV("bases.json")
-	return m[key(pid, layer)], err
+	v, ok := m[key(pid, layer)]
+	if !ok {
+		v = m[legacyKey(key(pid, layer))]
+	}
+	return v, err
 }
 
 func (s *State) SetBase(pid, layer, sid string) error {
@@ -239,7 +265,11 @@ func (s *State) SetBase(pid, layer, sid string) error {
 // Pulled is the remote head snapshot that has been downloaded (not applied) for (profile, layer).
 func (s *State) Pulled(pid, layer string) (string, error) {
 	m, err := s.loadKV("pulled.json")
-	return m[key(pid, layer)], err
+	v, ok := m[key(pid, layer)]
+	if !ok {
+		v = m[legacyKey(key(pid, layer))]
+	}
+	return v, err
 }
 
 func (s *State) SetPulled(pid, layer, sid string) error {
@@ -259,7 +289,11 @@ func (s *State) Applied(pid, layer string) (sid, sum string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	sid, sum, _ = strings.Cut(m[key(pid, layer)], ":")
+	v, ok := m[key(pid, layer)]
+	if !ok {
+		v = m[legacyKey(key(pid, layer))]
+	}
+	sid, sum, _ = strings.Cut(v, ":")
 	return sid, sum, nil
 }
 
@@ -280,3 +314,47 @@ func (s *State) TmpDir() string       { return s.dataPath("tmp") }
 func (s *State) PolicyCache() string  { return s.dataPath("policy.json") }
 
 func (s *State) MkdirData(p string) error { return fsutil.MkdirPrivate(p) }
+
+// ---- cross-browser guard ----
+
+// GuardEntry flags a linked profile directory that the other browser family last opened.
+type GuardEntry struct {
+	Path       string `json:"path"`
+	Expected   string `json:"expected"`   // family the profile is linked as
+	Seen       string `json:"seen"`       // family that last opened it
+	Since      int64  `json:"since"`      // unix seconds the daemon noticed
+	CompatSum  string `json:"compat_sum"` // hash of compatibility.ini at detection (a new run changes it)
+	Restored   bool   `json:"restored"`   // native files were restored from the family layer
+	RestoredAt int64  `json:"restored_at,omitempty"`
+	Backup     string `json:"backup,omitempty"`
+}
+
+func (s *State) Guard() (map[string]GuardEntry, error) {
+	b, err := os.ReadFile(s.dataPath("guard.json"))
+	out := map[string]GuardEntry{}
+	if errors.Is(err, fs.ErrNotExist) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil, fmt.Errorf("guard.json: %w", err)
+	}
+	return out, nil
+}
+
+// SetGuard stores (or, with ok=false, removes) the guard entry of a profile path.
+func (s *State) SetGuard(path string, e GuardEntry, ok bool) error {
+	m, err := s.Guard()
+	if err != nil {
+		m = map[string]GuardEntry{}
+	}
+	if ok {
+		m[path] = e
+	} else {
+		delete(m, path)
+	}
+	b, _ := json.MarshalIndent(m, "", "  ")
+	return s.writeSecret("guard.json", append(b, '\n'))
+}

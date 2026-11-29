@@ -2,6 +2,7 @@ package snapshot
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"strings"
 
 	"foxsync/internal/crypt"
+	"foxsync/internal/extcompat"
 	"foxsync/internal/fsutil"
 	"foxsync/internal/places"
 	"foxsync/internal/policy"
@@ -32,10 +34,27 @@ type StagedFile struct {
 	Handler   string
 }
 
+// StagedExt is one extension of the profile, ready to become an ExtRecord.
+type StagedExt struct {
+	Entry   map[string]json.RawMessage
+	XPI     *StagedFile
+	Storage map[string]*StagedFile // ExtRecord.Storage keys
+	Target  string                 // policy.Common | policy.Native
+}
+
+// StageOpts tunes Stage.
+type StageOpts struct {
+	// Platform maps a browser family to its Gecko platform version (see extcompat). An extension
+	// is "common" only if its manifest admits every known platform version.
+	Platform map[string]string
+}
+
 // Staged is a consistent, private copy of everything syncable in a profile.
 type Staged struct {
 	Dir       string
 	Files     map[string]*StagedFile
+	Exts      map[string]*StagedExt
+	ExtSchema int
 	Prefs     map[string]prefs.Map // layer target ("common"|"native") -> prefs
 	Bookmarks *places.Tree
 	Warnings  []string
@@ -107,6 +126,11 @@ func isSQLiteFile(path string) bool {
 // policy; bookmarks are extracted from the staged places.sqlite. Any failure on a non-excluded
 // file aborts: a silently missing file would look like a deletion on the other machines.
 func Stage(profileDir, stageRoot string, pol *policy.Policy) (*Staged, error) {
+	return StageWith(profileDir, stageRoot, pol, StageOpts{})
+}
+
+// StageWith is Stage with options.
+func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts) (*Staged, error) {
 	if err := fsutil.MkdirPrivate(stageRoot); err != nil {
 		return nil, err
 	}
@@ -114,7 +138,7 @@ func Stage(profileDir, stageRoot string, pol *policy.Policy) (*Staged, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Staged{Dir: dir, Files: map[string]*StagedFile{}, Prefs: map[string]prefs.Map{policy.Common: {}, policy.Native: {}}}
+	s := &Staged{Dir: dir, Files: map[string]*StagedFile{}, Exts: map[string]*StagedExt{}, Prefs: map[string]prefs.Map{policy.Common: {}, policy.Native: {}}}
 	ok := false
 	defer func() {
 		if !ok {
@@ -123,6 +147,8 @@ func Stage(profileDir, stageRoot string, pol *policy.Policy) (*Staged, error) {
 	}()
 
 	n := 0
+	extFiles := map[string]*StagedFile{}
+	var uuids map[string]string // extension id -> profile-local uuid
 	err = Walk(profileDir, pol, func(rel, abs string, fi fs.FileInfo, res policy.Result) error {
 		if fi.Size() > maxFileSize {
 			s.warn("skipping %s: larger than %d MiB", rel, maxFileSize>>20)
@@ -139,6 +165,9 @@ func Stage(profileDir, stageRoot string, pol *policy.Policy) (*Staged, error) {
 			}
 			if skipped > 0 {
 				s.warn("prefs.js: %d statement(s) could not be parsed and were ignored", skipped)
+			}
+			if raw, ok := m["extensions.webextensions.uuids"].(string); ok {
+				_ = json.Unmarshal([]byte(raw), &uuids)
 			}
 			for name, v := range m {
 				switch pol.ClassifyPref(name) {
@@ -176,12 +205,18 @@ func Stage(profileDir, stageRoot string, pol *policy.Policy) (*Staged, error) {
 		if err != nil {
 			return err
 		}
-		s.Files[rel] = &StagedFile{StagePath: dst, Mode: mode, MTime: fi.ModTime().Unix(), Size: st.Size(), Target: res.Target, Handler: res.Handler}
+		sf := &StagedFile{StagePath: dst, Mode: mode, MTime: fi.ModTime().Unix(), Size: st.Size(), Target: res.Target, Handler: res.Handler}
+		if divertToExt(rel, res) {
+			extFiles[rel] = sf // becomes part of an ExtRecord below
+			return nil
+		}
+		s.Files[rel] = sf
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	s.assembleExts(extFiles, uuids, pol, opts)
 	if f, has := s.Files["places.sqlite"]; has {
 		tree, err := places.Extract(f.StagePath)
 		if err != nil {
@@ -191,6 +226,108 @@ func Stage(profileDir, stageRoot string, pol *policy.Policy) (*Staged, error) {
 	}
 	ok = true
 	return s, nil
+}
+
+// divertToExt: files that belong to an extension record rather than the plain file map.
+func divertToExt(rel string, res policy.Result) bool {
+	switch {
+	case rel == "extensions.json":
+		return true
+	case strings.HasPrefix(rel, "extensions/") && strings.HasSuffix(rel, ".xpi") && strings.Count(rel, "/") == 1:
+		return true
+	case strings.HasPrefix(rel, "storage/default/moz-extension+++"):
+		return true
+	}
+	return false
+}
+
+// ExtTarget decides the layer of an extension: the policy's ext: rule first, then the manifest's
+// Gecko range against every known platform version (an unreadable manifest keeps it common).
+func ExtTarget(pol *policy.Policy, id, xpiPath string, platform map[string]string) string {
+	r := pol.ClassifyExt(id)
+	if r.Target != policy.Common {
+		return r.Target
+	}
+	if xpiPath == "" {
+		return policy.Common
+	}
+	rng, err := extcompat.ReadRange(xpiPath)
+	if err != nil {
+		return policy.Common
+	}
+	for _, v := range platform {
+		if !rng.Compatible(v) {
+			return policy.Native
+		}
+	}
+	return policy.Common
+}
+
+func (s *Staged) assembleExts(files map[string]*StagedFile, uuids map[string]string, pol *policy.Policy, opts StageOpts) {
+	ej := files["extensions.json"]
+	if ej == nil {
+		return
+	}
+	b, err := os.ReadFile(ej.StagePath)
+	if err != nil {
+		s.warn("extensions.json: %v", err)
+		return
+	}
+	var doc struct {
+		Schema int                          `json:"schemaVersion"`
+		Addons []map[string]json.RawMessage `json:"addons"`
+	}
+	if err := json.Unmarshal(b, &doc); err != nil {
+		s.warn("extensions.json could not be parsed; extensions are not synced this round")
+		return
+	}
+	s.ExtSchema = doc.Schema
+	uuidToID := map[string]string{}
+	for id, u := range uuids {
+		uuidToID[u] = id
+	}
+	for _, a := range doc.Addons {
+		var id, loc string
+		if json.Unmarshal(a["id"], &id) != nil || json.Unmarshal(a["location"], &loc) != nil || loc != "app-profile" {
+			continue // built-in, system and temporary add-ons are not ours
+		}
+		if !ValidExtID(id) {
+			s.warn("extension with an unusable id skipped")
+			continue
+		}
+		xpi := files["extensions/"+id+".xpi"]
+		if xpi == nil {
+			s.warn("extension %s has no extensions/%s.xpi (unpacked or sideloaded); not synced", id, id)
+			continue
+		}
+		ent := map[string]json.RawMessage{}
+		for k, v := range a {
+			var c bytes.Buffer
+			if json.Compact(&c, v) == nil {
+				ent[k] = json.RawMessage(c.Bytes())
+			}
+		}
+		if pol.ClassifyExt(id).Target == policy.Exclude {
+			continue
+		}
+		s.Exts[id] = &StagedExt{Entry: ent, XPI: xpi, Storage: map[string]*StagedFile{}, Target: ExtTarget(pol, id, xpi.StagePath, opts.Platform)}
+	}
+	for rel, f := range files {
+		if !strings.HasPrefix(rel, "storage/default/moz-extension+++") {
+			continue
+		}
+		parts := strings.SplitN(strings.TrimPrefix(rel, "storage/default/"), "/", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		uuid, attrs, _ := strings.Cut(strings.TrimPrefix(parts[0], "moz-extension+++"), "^")
+		if attrs != "" {
+			attrs = "^" + attrs
+		}
+		if ext := s.Exts[uuidToID[uuid]]; ext != nil {
+			ext.Storage[attrs+"|"+parts[1]] = f
+		}
+	}
 }
 
 func copyFile(src, dst string) error {
@@ -245,14 +382,12 @@ func BuildLayer(s *Staged, layer, target string, keys *crypt.Keys) (*Manifest, [
 	}
 	var refs []ChunkRef
 	seen := map[string]bool{}
-	for rel, f := range s.Files {
-		if f.Target != target {
-			continue
-		}
+	chunk := func(rel string, f *StagedFile) (FileEntry, error) {
 		fh, err := os.Open(f.StagePath)
 		if err != nil {
-			return nil, nil, err
+			return FileEntry{}, err
 		}
+		defer fh.Close()
 		entry := FileEntry{Mode: uint32(f.Mode), MTime: f.MTime, Size: f.Size, Chunks: []string{}}
 		buf := make([]byte, crypt.ChunkSize)
 		var off int64
@@ -271,15 +406,51 @@ func BuildLayer(s *Staged, layer, target string, keys *crypt.Keys) (*Manifest, [
 				if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 					break
 				}
-				fh.Close()
-				return nil, nil, err
+				return FileEntry{}, err
 			}
 		}
-		fh.Close()
 		if off != f.Size {
-			return nil, nil, fmt.Errorf("staged size mismatch for %s", rel)
+			return FileEntry{}, fmt.Errorf("staged size mismatch for %s", rel)
 		}
-		m.Files[rel] = entry
+		return entry, nil
+	}
+	for rel, f := range s.Files {
+		if f.Target != target {
+			continue
+		}
+		e, err := chunk(rel, f)
+		if err != nil {
+			return nil, nil, err
+		}
+		m.Files[rel] = e
+	}
+	for id, x := range s.Exts {
+		if x.Target != target {
+			continue
+		}
+		rec := &ExtRecord{Entry: x.Entry}
+		if x.XPI != nil {
+			e, err := chunk(id+".xpi", x.XPI)
+			if err != nil {
+				return nil, nil, err
+			}
+			rec.XPI = &e
+		}
+		if len(x.Storage) > 0 {
+			rec.Storage = map[string]FileEntry{}
+		}
+		for k, f := range x.Storage {
+			e, err := chunk(id+"/"+k, f)
+			if err != nil {
+				return nil, nil, err
+			}
+			rec.Storage[k] = e
+		}
+		if m.Extensions == nil {
+			m.Extensions = map[string]*ExtRecord{}
+		}
+		m.Extensions[id] = rec
+		m.ExtSchema = s.ExtSchema
 	}
 	return m, refs, nil
 }

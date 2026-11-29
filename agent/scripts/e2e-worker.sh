@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Start / stop a throw-away local worker for the e2e scenarios.
+#   FOXSYNC_E2E_DIR=<scratch> bash scripts/e2e-worker.sh start   # fresh state, port 8799
+#   FOXSYNC_E2E_DIR=<scratch> bash scripts/e2e-worker.sh stop    # kills only the saved pid
+# State lives in $FOXSYNC_E2E_DIR/wstate (export FOXSYNC_E2E_WRANGLER_STATE=$FOXSYNC_E2E_DIR/wstate).
+# DEV_BYPASS_ACCESS=true must be in worker/.dev.vars (loopback only). Never touches Cloudflare.
+set -eu
+D=${FOXSYNC_E2E_DIR:?set FOXSYNC_E2E_DIR}
+W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../worker" && pwd)"
+PORT=${FOXSYNC_E2E_PORT:-8799}
+tree() { local p=$1 c; for c in $(pgrep -P "$p" 2>/dev/null); do tree "$c"; done; echo "$p"; }
+case "${1:-}" in
+start|resume)
+  bash "$0" stop >"${D}/stop.log" 2>&1 || true
+  if [ "$1" = start ]; then   # resume keeps the previous state (for looking at a finished scenario)
+    rm -rf "$D/wstate"; mkdir -p "$D/wstate/v3/do/foxsync-ProfileDO"   # workerd does not create the DO dir itself
+    (cd "$W" && npx wrangler d1 migrations apply DB --local --persist-to "$D/wstate" >/dev/null 2>&1)
+  fi
+  (cd "$W" && nohup npx wrangler dev --port "$PORT" --ip 127.0.0.1 --persist-to "$D/wstate" >"$D/wrangler.log" 2>&1 </dev/null &
+   echo $! >"$D/wrangler.pid") >/dev/null 2>&1
+  for i in $(seq 1 60); do
+    if curl -fsS "http://127.0.0.1:$PORT/policy" >/dev/null 2>&1; then
+      # remember the workerd that owns the port too (it is not always a descendant of the saved pid)
+      ss -ltnp "sport = :$PORT" 2>/dev/null | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2 >"$D/workerd.pid"
+      if [ "$1" = start ] && ! curl -fsS "http://127.0.0.1:$PORT/api/admin/devices" | grep -q '"devices":\[\]'; then
+        echo "a stale worker still answers on :$PORT (state not fresh); stop it first" >&2; exit 1
+      fi
+      echo "worker up on :$PORT"; exit 0
+    fi
+    sleep 1
+  done
+  echo "worker did not start; see $D/wrangler.log" >&2; exit 1 ;;
+stop)
+  # kill by saved pids only (never by name pattern, never ancestors): the recorded wrangler
+  # subshell's process tree plus the recorded workerd itself. TERM first, KILL what is left.
+  pids=""
+  [ -s "$D/wrangler.pid" ] && pids="$(tree "$(cat "$D/wrangler.pid")")"
+  [ -s "$D/workerd.pid" ] && pids="$pids $(cat "$D/workerd.pid")"
+  rm -f "$D/wrangler.pid" "$D/workerd.pid"
+  for p in $pids; do kill -TERM "$p" 2>/dev/null || true; done
+  alive() { for p in $pids; do kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
+  for i in $(seq 1 20); do alive || break; sleep 0.5; done   # let them flush and exit (they hold the sqlite state)
+  for p in $pids; do kill -KILL "$p" 2>/dev/null || true; done
+  sleep 1
+  # last resort: a workerd still listening on OUR port (leftover of a run whose pid files were lost).
+  # Only that one process, and only if it really is workerd.
+  for i in 1 2 3; do
+    lp=$(ss -ltnp "sport = :$PORT" 2>/dev/null | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2)
+    [ -n "$lp" ] || break
+    case "$(ps -o comm= -p "$lp" 2>/dev/null)" in
+      workerd*) kill -KILL "$lp" 2>/dev/null || true ;;
+      *) echo "port $PORT is held by a non-workerd process ($lp); not touching it" >&2; break ;;
+    esac
+    sleep 1
+  done ;;
+*) echo "usage: $0 start|resume|stop" >&2; exit 2 ;;
+esac

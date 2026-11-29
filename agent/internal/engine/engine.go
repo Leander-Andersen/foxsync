@@ -15,6 +15,7 @@ import (
 	"foxsync/internal/api"
 	"foxsync/internal/crypt"
 	"foxsync/internal/discover"
+	"foxsync/internal/extcompat"
 	"foxsync/internal/fsutil"
 	"foxsync/internal/policy"
 	"foxsync/internal/snapshot"
@@ -28,10 +29,12 @@ type Conflict struct {
 	Base       string // our base snapshot ("" = none)
 	RemoteHead string // the server's current head
 	Local      *snapshot.Manifest
+	Refs       []snapshot.ChunkRef // where the local chunks can be read from
 }
 
-// Merger is the phase-3 seam: a 3-way merge of (base, local, remote) that returns the id of the
-// merged snapshot it committed. Phase 2 plugs in NoMerge.
+// Merger is the seam for a 3-way merge of (base, local, remote) that returns the id of the
+// merged snapshot it committed (or the remote head when it already contains everything).
+// Engines use ThreeWay; NoMerge reports the conflict instead.
 type Merger interface {
 	Resolve(ctx context.Context, e *Engine, c Conflict) (snapshotID string, err error)
 }
@@ -78,7 +81,7 @@ func Open(ctx context.Context, st *state.State, out, errw io.Writer) (*Engine, e
 	if err != nil {
 		return nil, err
 	}
-	e := &Engine{St: st, Cfg: cfg, API: api.New(base, st.RefreshStore()), Keys: keys, Merger: NoMerge{}, Out: out, Err: errw}
+	e := &Engine{St: st, Cfg: cfg, API: api.New(base, st.RefreshStore()), Keys: keys, Merger: NewThreeWay(), Out: out, Err: errw}
 	e.Pol = e.loadPolicy(ctx)
 	return e, nil
 }
@@ -236,4 +239,32 @@ func (e *Engine) pruneCache(maxAge time.Duration) {
 			_ = os.Remove(filepath.Join(e.St.BlobCacheDir(), de.Name()))
 		}
 	}
+}
+
+// PlatformVersions returns the Gecko platform version known for each browser family, refreshed
+// from the compatibility.ini of the profiles on this machine and remembered in the config (a
+// family whose browser is not installed here keeps the last version seen).
+func (e *Engine) PlatformVersions() map[string]string {
+	out := map[string]string{}
+	for k, v := range e.Cfg.PlatformVersions {
+		out[k] = v
+	}
+	ps, _ := e.LocalProfiles()
+	changed := false
+	for _, p := range ps {
+		if !p.Exists {
+			continue
+		}
+		if v := extcompat.PlatformVersion(p.Path); v != "" {
+			if n := extcompat.Newer(out[p.Family], v); n != out[p.Family] {
+				out[p.Family] = n
+				changed = true
+			}
+		}
+	}
+	if changed {
+		e.Cfg.PlatformVersions = out
+		_ = e.St.SaveConfig(e.Cfg)
+	}
+	return out
 }
