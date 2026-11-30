@@ -44,9 +44,12 @@ All data stays in the EU (DESIGN section 7). Do not use KV.
 
 The `isame12.no` zone must be in the same Cloudflare account.
 
-1. Add this to `worker/wrangler.toml`:
+1. Add this to `worker/wrangler.toml`, at the TOP level (above the first `[[rules]]`/`[assets]`
+   table, otherwise TOML puts it inside that table and wrangler ignores it):
    ```toml
    routes = [{ pattern = "foxsync.isame12.no", custom_domain = true }]
+   workers_dev = false   # only the custom domain serves the Worker
+   preview_urls = false
    ```
 2. Deploy once (step 6 does this). Cloudflare creates the DNS record and the certificate itself.
    Or add the custom domain in the dashboard: Workers & Pages, foxsync, Settings, Domains & Routes.

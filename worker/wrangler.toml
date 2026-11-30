@@ -2,14 +2,17 @@ name = "foxsync"
 main = "src/index.ts"
 compatibility_date = "2026-08-01"
 
+# Custom domain (docs/DEPLOY.md step 4)
+routes = [{ pattern = "foxsync.isame12.no", custom_domain = true }]
+# Only the custom domain (behind Access) serves the Worker: no workers.dev or preview URLs.
+workers_dev = false
+preview_urls = false
+
 # agent/internal/release/pubkey.pem (the release verification key) is bundled as text; see src/install.ts.
 [[rules]]
 type = "Text"
 globs = ["**/*.pem"]
 fallthrough = true
-
-# Custom domain (see docs/DEPLOY.md step 4); add this once the zone is in the account:
-# routes = [{ pattern = "foxsync.isame12.no", custom_domain = true }]
 
 # Static assets: the built GUI (ui/dist, `make -C agent ui` or `npm run build` in ui/) is served under
 # /app/ by the Worker (run_worker_first, so /api, /install.sh etc. always reach the Worker code).
@@ -24,7 +27,7 @@ run_worker_first = true
 [[d1_databases]]
 binding = "DB"
 database_name = "foxsync"
-database_id = "REPLACE_AFTER_CREATE"
+database_id = "1118fea1-a66e-46e6-81c4-4934df9f4cc6"
 migrations_dir = "migrations"
 
 # Bucket must be created with: npx wrangler r2 bucket create foxsync-blobs --jurisdiction eu
@@ -49,7 +52,7 @@ crons = ["17 3 * * *"]
 
 [vars]
 # Cloudflare Access team domain, e.g. "myteam.cloudflareaccess.com" (no scheme)
-ACCESS_TEAM_DOMAIN = ""
+ACCESS_TEAM_DOMAIN = "isame12.cloudflareaccess.com"
 # Access application AUD tag
 ACCESS_AUD = ""
 # Local dev / tests only. Never "true" in production.
