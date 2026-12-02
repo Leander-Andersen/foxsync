@@ -1,0 +1,26 @@
+import m0001 from "../migrations/0001_init.sql";
+import m0002 from "../migrations/0002_variants.sql";
+import m0003 from "../migrations/0003_accounts.sql";
+import { splitSql } from "./sqlsplit";
+
+/**
+ * Every file in worker/migrations/, bundled into the Worker as text (wrangler.toml [[rules]] for *.sql).
+ * ADD NEW FILES HERE, in order; test/node/migrations.test.ts fails if a file is missing from this list.
+ * `name` is the file name: it is what wrangler's own `d1 migrations apply` records in d1_migrations.
+ *
+ * Rules: forward-only and additive. Never edit an applied file. The previous Worker version must keep working on
+ * the new schema (add tables/columns/indexes; split breaking changes over two releases).
+ */
+export interface Migration {
+  name: string;
+  sql: string;
+}
+export const MIGRATIONS: Migration[] = [
+  { name: "0001_init.sql", sql: m0001 },
+  { name: "0002_variants.sql", sql: m0002 },
+  { name: "0003_accounts.sql", sql: m0003 },
+];
+
+export function statementsOf(m: Migration): string[] {
+  return splitSql(m.sql);
+}

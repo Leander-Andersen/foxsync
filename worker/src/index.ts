@@ -5,6 +5,7 @@ import { serveAgent } from "./agent";
 import { authDevice, requireAccount, requireAdminUser, resolveUser, type AccountInfo, type DeviceCtx, type UserCtx } from "./auth";
 import { adminListEnrollments, enrollPoll, enrollStart, tokenExchange, userDecide } from "./enroll";
 import { runCron } from "./gc";
+import { ensureSchema } from "./schema";
 import { installScript } from "./install";
 import * as K from "./keys";
 import * as O from "./overview";
@@ -193,6 +194,8 @@ async function route(req: Request, env: Env): Promise<Response> {
     return serveAgent(env, path);
   }
   if (path === "/") return Response.redirect(`${url.origin}/app/`, 302);
+  // everything below may touch D1 (only the static install script and the policy do not)
+  if (path !== "/install.sh" && path !== "/policy") await ensureSchema(env);
 
   const { route: r, p, pathExists } = matchRoute(req.method, path);
   const browser = path.startsWith("/app/api/");
@@ -240,6 +243,6 @@ export default {
   },
 
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(runCron(env));
+    ctx.waitUntil(ensureSchema(env).then(() => runCron(env)));
   },
 } satisfies ExportedHandler<Env>;

@@ -16,12 +16,22 @@ const pemAsText = {
   },
 };
 
+const sqlAsText = {
+  name: "sql-as-text",
+  enforce: "pre" as const,
+  load(id: string) {
+    if (id.endsWith(".sql")) return `export default ${JSON.stringify(readFileSync(id, "utf8"))};`;
+    return undefined;
+  },
+};
+
 export default defineConfig({
   test: {
     projects: [
       {
         plugins: [
           pemAsText,
+          sqlAsText,
           cloudflareTest(async () => {
             const migrations = await readD1Migrations(path.join(import.meta.dirname, "migrations"));
             return {

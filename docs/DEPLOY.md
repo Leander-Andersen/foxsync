@@ -35,13 +35,24 @@ All data stays in the EU (DESIGN section 7). Do not use KV.
    not a secret; commit it.
 2. Leave the `jurisdiction = "eu"` line of the R2 binding as it is.
 
-## 3. Apply the migrations to the real database
+## 3. Database migrations (automatic)
 
-1. `cd worker && npx wrangler d1 migrations apply DB --remote`
-2. Answer `y` to the list of migrations (0001_init, 0002_variants, 0003_accounts). If the database already
-   holds devices or profiles (a single-user install from before accounts), 0003 puts all of them, their key
-   and their blobs into one account named `default`. After deploying, a bootstrap admin attaches their email to
-   it: admin view, account `default`, add identity.
+Nothing to run. The Worker applies the SQL files in `worker/migrations/` itself, once per isolate, before it
+touches D1 (first request or first cron run after a deploy). It records them in wrangler's own `d1_migrations`
+table, so a database you already migrated by hand is recognised and only new files run. If a migration fails
+the Worker answers 503 `schema_migration_failed` (details in `wrangler tail`) and retries on the next request.
+
+- If the database already holds devices or profiles (a single-user install from before accounts), 0003 puts all
+  of them, their key and their blobs into one account named `default`. After deploying, a bootstrap admin
+  attaches their email to it: admin view, account `default`, add identity.
+- Optional, the manual path (gives the same result, either order works):
+  `cd worker && npx wrangler d1 migrations apply DB --remote`
+- Rules for new migration files: forward-only and additive, never edit one that has shipped, and the PREVIOUS
+  Worker version must keep working on the new schema (add tables, columns and indexes; split a breaking change
+  over two releases: first make the code tolerate both, later drop the old thing). Add the file to
+  `worker/src/migrations.ts` (a test fails if you forget).
+- Before a risky migration, note the time: D1 Time Travel can restore the database to any minute of the last
+  30 days (`npx wrangler d1 time-travel restore DB --timestamp=<unix or ISO>`).
 
 ## 4. Custom domain `foxsync.isame12.no`
 
