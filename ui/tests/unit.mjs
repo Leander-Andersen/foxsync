@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { fingerprint, fingerprintMatches, sha256 } from "../src/fingerprint.ts";
 import { diffLines, hunks, splitLines } from "../src/diff.ts";
+import { missingKeys, problems } from "../src/derive.ts";
+import { friendlyError } from "../src/errors.ts";
 
 let n = 0;
 const t = (name, fn) => (fn(), n++, console.log("  ok: " + name));
@@ -75,5 +77,41 @@ t("long unrelated files fall back without hanging", () => {
   const b = Array.from({ length: 4000 }, (_, i) => "b" + i).join("\n");
   const d = check(a, b);
   assert.equal(d.length, 8000);
+});
+
+// ---- multi-user: keys and error wording ----
+const dev = (id, name, key_ids) => ({ id, name, created_at: 1, last_seen_at: null, revoked_at: null, key_ids, has_wrapped_key: key_ids.length > 0, variants: [] });
+const ovWith = (devices, key_ids, extra = {}) => ({ now: 1_000_000, account: { id: "A", name: "n", primary_key_id: key_ids[0] ?? null, key_ids }, profiles: [], devices, enrollments: [], ...extra });
+t("missingKeys lists the account keys a device lacks", () => {
+  const o = ovWith([dev("d1", "one", ["K1"]), dev("d2", "two", ["K1", "K2"]), dev("d3", "three", [])], ["K1", "K2"]);
+  assert.deepEqual(missingKeys(o, o.devices[0]), ["K2"]);
+  assert.deepEqual(missingKeys(o, o.devices[1]), []);
+  assert.deepEqual(missingKeys(o, o.devices[2]), ["K1", "K2"]);
+  // an account without keys (first device not unlocked yet) misses nothing
+  assert.deepEqual(missingKeys(ovWith([dev("d", "x", [])], []), dev("d", "x", [])), []);
+  // an older server without key_ids/account info: nothing is claimed
+  assert.deepEqual(missingKeys({ now: 1, profiles: [], devices: [], enrollments: [] }, { id: "d", name: "x", variants: [] }), []);
+});
+t("problems: no key at all vs. missing one key vs. all good", () => {
+  const o = ovWith([dev("d1", "one", ["K1"]), dev("d2", "two", []), dev("d3", "three", ["K1", "K2"])], ["K1", "K2"]);
+  const ps = problems(o, undefined, 1_000_000).map((p) => p.title);
+  assert.ok(ps.includes("one is missing 1 of the account's 2 encryption keys"), ps.join("|"));
+  assert.ok(ps.includes("two is approved but has no encryption key yet"));
+  assert.ok(!ps.some((x) => x.startsWith("three")));
+});
+t("problems: local profiles that need a key this computer lacks", () => {
+  const o = ovWith([], ["K1"], { keys: { held: [], account_keys: ["K1"], primary_key_id: "K1", has_key: true, added: [], needs: [{ profile_id: "P", name: "Work", key_id: "K1" }] } });
+  const p = problems(o).find((x) => x.id === "needkey");
+  assert.ok(p && p.title === "1 profile needs a key this computer does not have" && p.detail.startsWith("Work."));
+});
+t("friendlyError words the admin and sign-up errors", () => {
+  assert.match(friendlyError(409, "last_identity"), /at least one email/);
+  assert.match(friendlyError(409, "last_admin"), /last administrator/);
+  assert.match(friendlyError(409, "bootstrap_admin"), /server configuration/);
+  assert.match(friendlyError(409, "conflict_retry"), /try again/i);
+  assert.match(friendlyError(403, "forbidden"), /administrators/);
+  assert.match(friendlyError(429, "signup_cooldown", { retry_after_ms: 5 * 3_600_000 }), /in about 5 hours/);
+  assert.match(friendlyError(403, "something_new"), /not signed in/);
+  assert.match(friendlyError(418, "teapot"), /418 teapot/);
 });
 console.log(`${n} unit tests passed`);

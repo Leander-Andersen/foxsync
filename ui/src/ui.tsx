@@ -15,6 +15,7 @@ export const IconCheck = P("M20 6L9 17l-5-5");
 export const IconDevices = P("M3 5h13v10H3zM1 19h17M19 8h3v11h-3z");
 export const IconFolder = P("M3 6h6l2 2h10v11H3z");
 export const IconGear = P("M12 15a3 3 0 100-6 3 3 0 000 6zM19 12a7 7 0 00-.1-1.3l2-1.5-2-3.4-2.3.9a7 7 0 00-2.2-1.3L14 3h-4l-.4 2.4a7 7 0 00-2.2 1.3l-2.3-.9-2 3.4 2 1.5A7 7 0 005 12c0 .4 0 .9.1 1.3l-2 1.5 2 3.4 2.3-.9c.7.6 1.4 1 2.2 1.3L10 21h4l.4-2.4c.8-.3 1.5-.7 2.2-1.3l2.3.9 2-3.4-2-1.5c.1-.4.1-.9.1-1.3z");
+export const IconUser = P("M12 12a4 4 0 100-8 4 4 0 000 8zM4 21a8 8 0 0116 0");
 export const IconMerge = P("M6 3v6a6 6 0 006 6h6M6 21V9M15 12l3 3-3 3");
 export const IconInfo = P("M12 8h.01M11 12h1v5h1M12 22a10 10 0 100-20 10 10 0 000 20z");
 export const IconWarn = IconAlert;

@@ -33,6 +33,13 @@ export function variantRows(ov: Overview, pid: string): VRow[] {
   return rows;
 }
 
+/** Account keys the device does not hold. Without account info: nothing known to be missing. */
+export function missingKeys(ov: Overview, d: DeviceInfo): string[] {
+  const all = ov.account?.key_ids ?? [];
+  const have = new Set(d.key_ids ?? []);
+  return all.filter((k) => !have.has(k));
+}
+
 export type Level = "ok" | "warn" | "bad";
 export interface Health {
   level: Level;
@@ -94,15 +101,20 @@ export function problems(ov: Overview, awaitingKeyIds?: Set<string>, now = Date.
       action: "Review",
     });
   for (const d of liveDevices(ov)) {
-    if (!d.has_wrapped_key && (!awaitingKeyIds || awaitingKeyIds.has(d.id) || awaitingKeyIds.size === 0))
+    const miss = missingKeys(ov, d);
+    if (miss.length > 0 && (!awaitingKeyIds || awaitingKeyIds.has(d.id) || awaitingKeyIds.size === 0)) {
+      const none = (d.key_ids ?? []).length === 0;
       out.push({
         id: `k:${d.id}`,
         level: "warn",
-        title: `${d.name} is approved but has no encryption key yet`,
-        detail: "It cannot read or upload anything until an already unlocked device shares the key (or you enter the recovery key on it).",
+        title: none ? `${d.name} is approved but has no encryption key yet` : `${d.name} is missing ${miss.length} of the account's ${(ov.account?.key_ids.length ?? 0) === 1 ? "1 encryption key" : (ov.account?.key_ids.length ?? 0) + " encryption keys"}`,
+        detail: none
+          ? "It cannot read or upload anything until an already unlocked device shares the key (or you enter the recovery key on it)."
+          : "Profiles encrypted with the missing key are skipped on this device until an unlocked device shares it.",
         href: "#/devices",
         action: "Devices",
       });
+    }
     if (d.last_seen_at && now - d.last_seen_at > STALE_DAYS * DAY)
       out.push({
         id: `s:${d.id}`,
@@ -113,6 +125,16 @@ export function problems(ov: Overview, awaitingKeyIds?: Set<string>, now = Date.
         action: "Devices",
       });
   }
+  const needs = ov.keys?.needs ?? [];
+  if (needs.length > 0)
+    out.push({
+      id: "needkey",
+      level: "warn",
+      title: `${needs.length === 1 ? "1 profile needs" : needs.length + " profiles need"} a key this computer does not have`,
+      detail: `${needs.map((n) => n.name).join(", ")}. They are skipped here until an unlocked device shares the key (Devices, Share key) or you enter its recovery key.`,
+      href: "#/account",
+      action: "Keys",
+    });
   for (const e of ov.enrollments) out.push(enrollProblem(e));
   const rank = { bad: 0, warn: 1, info: 2 } as const;
   out.sort((a, b) => rank[a.level] - rank[b.level]);

@@ -1,9 +1,12 @@
 import { useEffect } from "preact/hooks";
 import type { LocalBackend } from "./backend";
-import { liveDevices, problems } from "./derive";
-import { Banner, IconAlert, IconDevices, IconFolder, IconFox, IconGear, IconHome, Loading, Toasts } from "./ui";
-import { backend, isLocal, local, startPolling, useAsync, useOverview, useRoute } from "./store";
-import type { LocalStatus, UiConfig } from "./types";
+import { liveDevices, missingKeys, problems } from "./derive";
+import { Banner, IconAlert, IconDevices, IconFolder, IconFox, IconGear, IconHome, IconMerge, IconUser, Loading, Toasts } from "./ui";
+import { backend, isLocal, local, remote, setSession, startPolling, useAsync, useOverview, useRoute } from "./store";
+import type { LocalStatus, Session, UiConfig } from "./types";
+import { Account } from "./views/Account";
+import { Admin } from "./views/Admin";
+import { SignupPanel, SignupScreen } from "./views/Signup";
 import { Conflicts } from "./views/Conflicts";
 import { Devices } from "./views/Devices";
 import { Enroll } from "./views/Enroll";
@@ -13,11 +16,39 @@ import { Profile } from "./views/Profile";
 import { Settings } from "./views/Settings";
 
 export function App({ config }: { config: UiConfig }) {
-  useEffect(() => {
-    if (config.mode === "remote") startPolling();
-  }, []);
   if (config.mode === "local") return <LocalGate config={config} />;
-  return <Shell config={config} status={null} />;
+  return <RemoteGate config={config} />;
+}
+
+/** Web mode: ask who is signed in first. No account -> sign-up; disabled -> notice; admins always get the admin section. */
+function RemoteGate({ config }: { config: UiConfig }) {
+  const s = useAsync(async () => {
+    const x = await remote().session();
+    setSession(x);
+    return x;
+  }, []);
+  const sess: Session | null = s.data;
+  const usable = !!sess?.account && !sess.account.disabled;
+  useEffect(() => {
+    if (usable) startPolling();
+  }, [usable]);
+  if (s.loading && !sess) return <Loading what="Checking who you are…" />;
+  if (s.error && !sess)
+    return (
+      <div class="main">
+        <Banner level="bad" title="Could not load your session">
+          {s.error.message}
+        </Banner>
+        <p style="margin-top:12px">
+          <button class="btn" onClick={s.reload}>
+            Try again
+          </button>
+        </p>
+      </div>
+    );
+  if (!sess) return null;
+  if (!usable && !sess.is_admin) return <SignupScreen session={sess} reload={s.reload} />;
+  return <Shell config={config} status={null} session={sess} noAccount={!usable} reloadSession={s.reload} />;
 }
 
 /** Local mode: the device must be enrolled and hold the master key before anything else works. */
@@ -59,12 +90,12 @@ function LocalGate({ config }: { config: UiConfig }) {
   return <Shell config={config} status={s} />;
 }
 
-function Shell({ config, status }: { config: UiConfig; status: LocalStatus | null }) {
+function Shell({ config, status, session, noAccount, reloadSession }: { config: UiConfig; status: LocalStatus | null; session?: Session; noAccount?: boolean; reloadSession?: () => void }) {
   const route = useRoute();
   const ov = useOverview();
   const probs = ov.data ? problems(ov.data) : [];
   const conflictCount = ov.data ? liveDevices(ov.data).reduce((n, d) => n + d.variants.reduce((m, v) => m + (v.conflicts > 0 ? 1 : 0), 0), 0) : 0;
-  const devBadge = ov.data ? ov.data.enrollments.length + liveDevices(ov.data).filter((d) => !d.has_wrapped_key).length : 0;
+  const devBadge = ov.data ? ov.data.enrollments.length + liveDevices(ov.data).filter((d) => missingKeys(ov.data!, d).length > 0).length : 0;
   const cur = route.parts[0] ?? "";
   const NavLink = (p: { href: string; id: string; label: string; icon: any; badge?: number }) => (
     <a href={p.href} aria-current={cur === p.id ? "page" : undefined}>
@@ -74,6 +105,9 @@ function Shell({ config, status }: { config: UiConfig; status: LocalStatus | nul
     </a>
   );
   let view;
+  if (noAccount && cur !== "admin") {
+    view = session && reloadSession ? <SignupPanel session={session} reload={reloadSession} /> : null;
+  } else
   switch (cur) {
     case "":
       view = <Overview problems={probs} />;
@@ -93,6 +127,12 @@ function Shell({ config, status }: { config: UiConfig; status: LocalStatus | nul
     case "enroll":
       view = <Enroll code={route.query.get("code") ?? ""} />;
       break;
+    case "account":
+      view = <Account />;
+      break;
+    case "admin":
+      view = session?.is_admin ? <Admin parts={route.parts} /> : <NotHere />;
+      break;
     case "settings":
       view = <Settings status={status} />;
       break;
@@ -106,14 +146,23 @@ function Shell({ config, status }: { config: UiConfig; status: LocalStatus | nul
           <IconFox /> foxsync
         </a>
         <nav class="nav" aria-label="Main">
-          <NavLink href="#/" id="" label="Overview" icon={IconHome} badge={probs.filter((p) => p.level === "bad").length} />
-          <NavLink href="#/conflicts" id="conflicts" label="Conflicts" icon={IconAlert} badge={conflictCount} />
-          {backend.mode === "local" && <NavLink href="#/local" id="local" label="This computer" icon={IconFolder} />}
-          <NavLink href="#/devices" id="devices" label="Devices" icon={IconDevices} badge={devBadge} />
-          <NavLink href="#/settings" id="settings" label="Settings" icon={IconGear} />
+          {noAccount ? (
+            <NavLink href="#/" id="" label="Account" icon={IconHome} />
+          ) : (
+            <>
+              <NavLink href="#/" id="" label="Overview" icon={IconHome} badge={probs.filter((p) => p.level === "bad").length} />
+              <NavLink href="#/conflicts" id="conflicts" label="Conflicts" icon={IconAlert} badge={conflictCount} />
+              {backend.mode === "local" && <NavLink href="#/local" id="local" label="This computer" icon={IconFolder} />}
+              <NavLink href="#/devices" id="devices" label="Devices" icon={IconDevices} badge={devBadge} />
+              <NavLink href="#/account" id="account" label="Account" icon={IconUser} />
+              <NavLink href="#/settings" id="settings" label="Settings" icon={IconGear} />
+            </>
+          )}
+          {session?.is_admin && <NavLink href="#/admin" id="admin" label="Admin" icon={IconMerge} />}
         </nav>
         <div class="foot">
           <span class="mode">{backend.mode === "local" ? "This computer" : "Web"}</span>
+          {session && <div class="small wrapany" style="margin-top:6px">{session.email}</div>}
           <div style="margin-top:6px">v{config.version ?? "dev"}</div>
         </div>
       </aside>
@@ -122,15 +171,15 @@ function Shell({ config, status }: { config: UiConfig; status: LocalStatus | nul
           <IconFox /> foxsync <span class="mode right">{backend.mode === "local" ? "This computer" : "Web"}</span>
         </div>
         <main class="main" id="main">
-          {ov.error && !ov.data && <Banner level="bad" title="Could not load the overview">{ov.error.message}</Banner>}
-          {ov.error && ov.data && (
+          {!noAccount && ov.error && !ov.data && <Banner level="bad" title="Could not load the overview">{ov.error.message}</Banner>}
+          {!noAccount && ov.error && ov.data && (
             <div style="margin-bottom:12px">
               <Banner level="warn" title="Showing the last data we had">
                 The latest refresh failed: {ov.error.message}
               </Banner>
             </div>
           )}
-          {ov.loading && !ov.data ? <Loading what="Loading profiles and devices…" /> : view}
+          {!noAccount && ov.loading && !ov.data ? <Loading what="Loading profiles and devices…" /> : view}
         </main>
       </div>
       <Toasts />

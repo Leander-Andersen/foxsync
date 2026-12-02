@@ -37,6 +37,7 @@ export function Profile({ id }: { id: string }) {
       </Empty>
     );
   const rows = variantRows(ov, p.id);
+  const need = ov.keys?.needs.find((n) => n.profile_id === p.id);
   const h = health(rows, p);
   return (
     <>
@@ -75,11 +76,16 @@ export function Profile({ id }: { id: string }) {
         </ConfirmDialog>
       )}
 
-      {isLocal() && <LocalActions p={p} />}
+      {need && (
+        <Banner level="warn" title="This computer does not have this profile's encryption key">
+          The profile is encrypted with key <code>{need.key_id.slice(-8)}</code>. Syncing, restoring and reading it are skipped here until the key is shared from a device that has it (Devices, Share key) or you run <code>foxsync unlock --recovery-key -</code>.
+        </Banner>
+      )}
+      {isLocal() && !need && <LocalActions p={p} />}
       <LayersPanel p={p} />
       <VariantsPanel rows={rows} />
       <History p={p} onInspect={(layer, snapshot) => setInspect({ layer, snapshot })} />
-      {isLocal() ? <Inspector p={p} target={inspect} onClear={() => setInspect(null)} /> : <RemoteContentNote />}
+      {isLocal() ? need ? null : <Inspector p={p} target={inspect} onClear={() => setInspect(null)} /> : <RemoteContentNote />}
     </>
   );
 }

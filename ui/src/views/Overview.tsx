@@ -131,8 +131,9 @@ function ProfileCard({ p, rows, ov }: { p: ProfileInfo; rows: VRow[]; ov: Ov }) 
   const t = lastSync(rows);
   const total = LAYERS.reduce((n, l) => n + (p.layers[l]?.commits ?? 0), 0);
   const last = Math.max(0, ...LAYERS.map((l) => p.layers[l]?.last_commit_at ?? 0));
+  const need = ov.keys?.needs.find((n) => n.profile_id === p.id);
   return (
-    <article class="card pcard" aria-label={p.name}>
+    <article class={"card pcard" + (need ? " needkey" : "")} aria-label={p.name}>
       <header>
         <h3>
           <a href={`#/profile/${p.id}`}>{p.name}</a>
@@ -146,6 +147,11 @@ function ProfileCard({ p, rows, ov }: { p: ProfileInfo; rows: VRow[]; ov: Ov }) 
           </Pill>
         </span>
       </header>
+      {need && (
+        <p class="needkey-note small" role="note">
+          <strong>Locked on this computer.</strong> This profile is encrypted with key <code>{need.key_id.slice(-8)}</code>, which this computer does not have, so it is skipped here. Share the key from a device that has it (Devices, Share key) or run <code>foxsync unlock --recovery-key -</code>.
+        </p>
+      )}
       <div class="vrows">
         {rows.length === 0 ? (
           <div class="vrow muted" style="display:block">

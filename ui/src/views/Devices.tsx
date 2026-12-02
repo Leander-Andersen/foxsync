@@ -1,22 +1,24 @@
 import { useState } from "preact/hooks";
-import { STALE_DAYS } from "../derive";
-import { fingerprint, fingerprintMatches } from "../fingerprint";
+import { STALE_DAYS, missingKeys } from "../derive";
+import { fingerprintMatches } from "../fingerprint";
 import { plural } from "../format";
-import { backend, isLocal, local, refresh, remote, toast, useAsync, useOverview } from "../store";
-import type { AwaitingDevice, DeviceInfo, Enrollment } from "../types";
-import { Banner, ConfirmDialog, Empty, ErrorBox, PageHead, Pill, Spinner, Time, useAction } from "../ui";
+import { backend, isAdmin, isLocal, local, refresh, remote, toast, useAsync, useOverview } from "../store";
+import { KeyId } from "./Account";
+import type { AwaitingDevice, DeviceInfo, ShareResult } from "../types";
+import { Banner, ConfirmDialog, Empty, ErrorBox, PageHead, Pill, Time } from "../ui";
 
 export function Devices() {
   const { data: ov } = useOverview();
   const [revoking, setRevoking] = useState<DeviceInfo | null>(null);
   const [wrapping, setWrapping] = useState<AwaitingDevice | null>(null);
+  const [shared, setShared] = useState<{ name: string; r: ShareResult } | null>(null);
   const awaiting = useAsync(async () => (isLocal() ? local().awaiting() : []), []);
   const st = useAsync(async () => (isLocal() ? local().status() : null), []);
   const server = st.data?.server ?? "";
   if (!ov) return null;
   const live = ov.devices.filter((d) => !d.revoked_at);
   const gone = ov.devices.filter((d) => d.revoked_at);
-  const needKey = live.filter((d) => !d.has_wrapped_key);
+  const needKey = live.filter((d) => missingKeys(ov, d).length > 0);
   const awaitMap = new Map((awaiting.data ?? []).map((d) => [d.id, d]));
   const now = ov.now;
   return (
@@ -24,24 +26,26 @@ export function Devices() {
       <PageHead title="Devices" sub="Computers that sync with this account." />
 
       {backend.canAdmin ? (
-        <section class="block" aria-label="Waiting to join">
+        <section class="block" aria-label="Add a device">
           <header>
-            <h2>Waiting to join</h2>
-            <span class="sub">Started with foxsync enroll in the last 15 minutes</span>
+            <h2>Add a device</h2>
+            <span class="sub">Approves the code a new computer shows</span>
           </header>
-          {ov.enrollments.length === 0 ? (
-            <Empty title="Nobody is waiting">
-              <p>
-                On the new computer run <code>foxsync enroll --server {location.origin}</code>. It prints a code; it appears here within a few seconds. You can also open <code>{location.origin}/app/#/enroll</code> and type the code.
-              </p>
-            </Empty>
-          ) : (
-            <div class="stack">
-              {ov.enrollments.map((e) => (
-                <EnrollmentCard key={e.user_code} e={e} />
-              ))}
-            </div>
-          )}
+          <div class="card pad">
+            <p>
+              On the new computer run <code>foxsync enroll --server {location.origin}</code>. It prints a code. Type that code here to add the computer to this account. Codes are valid for 15 minutes.
+            </p>
+            <p class="row">
+              <a class="btn primary" href="#/enroll">
+                Approve a device by code
+              </a>
+              {isAdmin() && (
+                <a class="btn" href="#/admin/enrollments">
+                  All pending codes (admin)
+                </a>
+              )}
+            </p>
+          </div>
         </section>
       ) : (
         <Banner level="info" title="Approving and revoking happen in the web app">
@@ -52,11 +56,11 @@ export function Devices() {
 
       <section class="block" aria-label="Encryption keys">
         <header>
-          <h2>Waiting for an encryption key</h2>
-          <span class="sub">Approved, but cannot read anything yet</span>
+          <h2>Missing encryption keys</h2>
+          <span class="sub">Devices that cannot read some or all of the account's profiles yet</span>
         </header>
         {needKey.length === 0 ? (
-          <p class="muted">Every approved device has its key.</p>
+          <p class="muted">Every device has every key of the account.</p>
         ) : (
           <div class="stack">
             {needKey.map((d) => {
@@ -66,6 +70,14 @@ export function Devices() {
                   <div>
                     <strong>{d.name}</strong>
                     <div class="muted small">approved <Time ms={d.created_at} /></div>
+                    <div class="small">
+                      Missing:{" "}
+                      {missingKeys(ov, d).map((k) => (
+                        <span key={k}>
+                          <KeyId id={k} />{" "}
+                        </span>
+                      ))}
+                    </div>
                   </div>
                   <span class="right row">
                     {isLocal() ? (
@@ -82,6 +94,28 @@ export function Devices() {
           </div>
         )}
         {awaiting.error && <ErrorBox error={awaiting.error} retry={awaiting.reload} />}
+        {shared && (
+          <div style="margin-top:12px">
+            <Banner
+              level={shared.r.skipped.length ? "warn" : "ok"}
+              title={shared.r.skipped.length ? `Shared ${plural(shared.r.shared.length, "key")} with ${shared.name}; ${shared.r.skipped.length} could not be shared` : `${shared.name} can now decrypt your profiles`}
+            >
+              {shared.r.shared.length > 0 && (
+                <div>
+                  Shared: {shared.r.shared.map((k) => <KeyId key={k} id={k} />)}
+                </div>
+              )}
+              {shared.r.skipped.length > 0 && (
+                <div>
+                  Skipped (this computer does not hold them): {shared.r.skipped.map((k) => <KeyId key={k} id={k} />)}. Run Share key from a computer that has them.
+                </div>
+              )}
+              {shared.r.notes.map((n) => (
+                <div key={n}>{n}</div>
+              ))}
+            </Banner>
+          </div>
+        )}
       </section>
 
       <section class="block" aria-label="All devices">
@@ -121,7 +155,12 @@ export function Devices() {
                       <td data-label="State">
                         <div class="row" style="gap:6px">
                           {stale ? <Pill level="warn">Not seen for {STALE_DAYS}+ days</Pill> : <Pill level="ok">Active</Pill>}
-                          {!d.has_wrapped_key && <Pill level="warn">No key yet</Pill>}
+                          {(d.key_ids ?? []).length === 0 && ov.account && ov.account.key_ids.length > 0 && <Pill level="warn">No key yet</Pill>}
+                          {(d.key_ids ?? []).length > 0 && missingKeys(ov, d).length > 0 && (
+                            <Pill level="warn" title={missingKeys(ov, d).join(", ")}>
+                              Missing {plural(missingKeys(ov, d).length, "key")}
+                            </Pill>
+                          )}
                         </div>
                       </td>
                       <td>
@@ -172,49 +211,14 @@ export function Devices() {
           </ul>
         </ConfirmDialog>
       )}
-      {wrapping && <WrapDialog d={wrapping} onClose={() => (setWrapping(null), awaiting.reload(), refresh())} />}
+      {wrapping && <WrapDialog d={wrapping} onDone={(r) => setShared({ name: wrapping.name, r })} onClose={() => (setWrapping(null), awaiting.reload(), refresh())} />}
     </>
   );
 }
 
-function EnrollmentCard({ e }: { e: Enrollment }) {
-  const a = useAction();
-  const decide = async (approve: boolean) => {
-    const ok = await a.run(async () => {
-      await (approve ? remote().approve(e.user_code) : remote().deny(e.user_code));
-      await refresh();
-      return true;
-    });
-    if (ok) toast(approve ? `${e.name} approved.` : `${e.name} denied.`);
-  };
-  return (
-    <div class="card pad">
-      <div class="row">
-        <span class="code-box" aria-label={`Code ${e.user_code.split("").join(" ")}`}>{e.user_code}</span>
-        <div>
-          <strong>{e.name}</strong>
-          <div class="muted small">
-            asked <Time ms={e.created_at} /> · key <code>{fingerprint(e.pubkey)}</code>
-          </div>
-        </div>
-        <span class="right row">
-          <button class="btn danger" disabled={a.busy} onClick={() => decide(false)}>
-            Deny
-          </button>
-          <button class="btn primary" disabled={a.busy} onClick={() => decide(true)}>
-            {a.busy && <Spinner />} Approve
-          </button>
-        </span>
-      </div>
-      <p class="muted small" style="margin-top:8px">
-        Only approve if this exact code is shown in the terminal of a computer you are setting up right now.
-      </p>
-      {a.error && <ErrorBox error={a.error} />}
-    </div>
-  );
-}
+const shortKey = (k: string) => k.slice(-8);
 
-function WrapDialog({ d, onClose }: { d: AwaitingDevice; onClose: () => void }) {
+function WrapDialog({ d, onClose, onDone }: { d: AwaitingDevice; onClose: () => void; onDone: (r: ShareResult) => void }) {
   return (
     <ConfirmDialog
       title={`Share the encryption key with "${d.name}"`}
@@ -227,12 +231,14 @@ function WrapDialog({ d, onClose }: { d: AwaitingDevice; onClose: () => void }) 
         match: (typed) => fingerprintMatches(d.pubkey, typed),
       }}
       onConfirm={async (typed) => {
-        await local().job("devices/wrap-key", { device_id: d.id, pubkey: d.pubkey, fingerprint: typed.trim() });
-        toast(`${d.name} can now decrypt your profiles.`);
+        const r = await local().job<ShareResult>("devices/wrap-key", { device_id: d.id, pubkey: d.pubkey, fingerprint: typed.trim() });
+        const res: ShareResult = { ok: !!r?.ok, shared: r?.shared ?? [], skipped: r?.skipped ?? [], notes: r?.notes ?? [] };
+        onDone(res);
+        toast(res.skipped.length ? `Shared ${res.shared.length} key(s) with ${d.name}; ${res.skipped.length} skipped.` : `${d.name} can now decrypt your profiles.`, res.skipped.length > 0);
       }}
     >
       <p>
-        This lets <strong>{d.name}</strong> read all your synced profile data. Only continue if you approved this device and it is yours.
+        This lets <strong>{d.name}</strong> read your synced profile data. Every account key this computer holds that {d.name} lacks is shared{d.missing && d.missing.length > 0 ? <> ({d.missing.length}: {d.missing.map((k) => shortKey(k)).join(", ")})</> : null}. Only continue if you approved this device and it is yours.
       </p>
       <p>
         On <strong>{d.name}</strong>, <code>foxsync enroll</code> printed a <em>Key fingerprint</em> (<code>foxsync status</code> shows it again). Type it here. It proves the server has not swapped the device's key for another one. If it does not match, do not share the key.

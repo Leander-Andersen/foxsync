@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Backend, LocalBackend, RemoteBackend } from "./backend";
-import type { Overview } from "./types";
+import type { Overview, Session } from "./types";
 
 export let backend: Backend;
 export function setBackend(b: Backend): void {
@@ -9,6 +9,14 @@ export function setBackend(b: Backend): void {
 export const local = () => backend as LocalBackend;
 export const remote = () => backend as RemoteBackend;
 export const isLocal = () => backend.mode === "local";
+
+// ---- browser session (remote mode) ----
+let sess: Session | null = null;
+export function setSession(s: Session | null): void {
+  sess = s;
+}
+export const session = () => sess;
+export const isAdmin = () => sess?.is_admin === true;
 
 // ---- overview store (shared by every page; refreshed on a timer while visible) ----
 interface OvState {

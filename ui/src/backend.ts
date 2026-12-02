@@ -1,17 +1,26 @@
 import type {
+  AdminAccount,
+  AdminAccountRow,
+  AdminEntry,
+  AuditPage,
   AwaitingDevice,
   Conflict,
   ConflictGroup,
   HistoryPage,
   JobState,
+  KeyReport,
   LayerContent,
   LocalMapping,
   LocalProfile,
   LocalStatus,
-  UpdateInfo,
+  Enrollment,
   Overview,
+  Session,
+  SignupRequest,
   UiConfig,
+  UpdateInfo,
 } from "./types";
+import { friendlyError } from "./errors";
 
 /** An error with a message a person can act on. */
 export class ApiError extends Error {
@@ -19,6 +28,7 @@ export class ApiError extends Error {
     public code: string,
     message: string,
     public status = 0,
+    public extra?: Record<string, unknown>,
   ) {
     super(message);
   }
@@ -49,7 +59,8 @@ function token(): string {
 
 async function http<T>(method: string, url: string, body?: unknown, auth = false): Promise<T> {
   const headers: Record<string, string> = {};
-  if (body !== undefined) headers["content-type"] = "application/json";
+  // the Worker wants a JSON content type on every mutation, also bodyless POST/DELETE
+  if (body !== undefined || method !== "GET") headers["content-type"] = "application/json";
   if (auth) headers.authorization = "Bearer " + token();
   let res: Response;
   try {
@@ -67,26 +78,10 @@ async function http<T>(method: string, url: string, body?: unknown, auth = false
   if (!res.ok) {
     if (data?.error?.message) throw new ApiError(data.error.code ?? "error", data.error.message, res.status);
     const code = typeof data?.error === "string" ? data.error : "error";
-    throw new ApiError(code, friendly(res.status, code), res.status);
+    throw new ApiError(code, friendlyError(res.status, code, data ?? undefined), res.status, data ?? undefined);
   }
   if (data === null && text) throw new ApiError("bad_response", "The server answered with something that is not JSON. If you are behind Cloudflare Access, reload the page to sign in again.", res.status);
   return data as T;
-}
-
-function friendly(status: number, code: string): string {
-  const known: Record<string, string> = {
-    profile_not_found: "That profile does not exist (or was deleted).",
-    device_not_found: "That device does not exist.",
-    no_pending_enrollment: "No pending enrollment has that code. It may have expired (they last 15 minutes), been approved already, or been typed wrongly.",
-    invalid_user_code: "That is not a valid code. Codes look like ABCD-2345.",
-    unknown_snapshot: "That version no longer exists.",
-    cross_site_blocked: "The request was blocked because it did not come from this page.",
-    invalid_name: "Names must be 1 to 100 characters without control characters.",
-  };
-  if (known[code]) return known[code]!;
-  if (status === 401 || status === 403) return "You are not signed in, or the session expired. Reload the page.";
-  if (status === 503) return "The server is not configured for this yet (" + code + ").";
-  return `The server refused the request (${status} ${code}).`;
 }
 
 export interface Backend {
@@ -99,8 +94,30 @@ export interface Backend {
   rename(pid: string, name: string): Promise<void>;
 }
 
+export interface AdminApi {
+  accounts(): Promise<AdminAccountRow[]>;
+  account(id: string): Promise<AdminAccount>;
+  setDisabled(id: string, disabled: boolean): Promise<void>;
+  attachEmail(id: string, email: string): Promise<void>;
+  detachEmail(id: string, email: string): Promise<void>;
+  merge(target: string, source: string): Promise<void>;
+  signups(status: "pending" | "approved" | "denied" | "all"): Promise<SignupRequest[]>;
+  approveSignup(email: string, opts: { account_id?: string; name?: string }): Promise<void>;
+  denySignup(email: string): Promise<void>;
+  admins(): Promise<AdminEntry[]>;
+  addAdmin(email: string): Promise<void>;
+  removeAdmin(email: string): Promise<void>;
+  enrollments(): Promise<Enrollment[]>;
+  revokeDevice(id: string): Promise<void>;
+  audit(before?: string): Promise<AuditPage>;
+}
+
 export interface RemoteBackend extends Backend {
   mode: "remote";
+  admin: AdminApi;
+  session(): Promise<Session>;
+  signup(): Promise<void>;
+  renameAccount(name: string): Promise<void>;
   approve(code: string): Promise<void>;
   deny(code: string): Promise<void>;
   revoke(id: string): Promise<void>;
@@ -119,6 +136,7 @@ export interface LocalBackend extends Backend {
   profileConflicts(pid: string): Promise<Conflict[]>;
   content(pid: string, layer: string, snapshot?: string): Promise<LayerContent>;
   awaiting(): Promise<AwaitingDevice[]>;
+  keys(): Promise<KeyReport>;
   log(): Promise<string[]>;
   /** start a job and follow it; resolves with the job's result */
   job<T = any>(path: string, body: unknown, onProgress?: (j: JobState) => void): Promise<T>;
@@ -126,33 +144,87 @@ export interface LocalBackend extends Backend {
 
 export function makeRemote(): RemoteBackend {
   const get = <T,>(u: string) => http<T>("GET", u);
+  const enc = encodeURIComponent;
+  // relative to <origin>/app/ : api/... is the user API, api/admin/... the admin API
+  const A = "api/admin/";
+  const admin: AdminApi = {
+    async accounts() {
+      return (await get<{ accounts: AdminAccountRow[] }>(A + "accounts")).accounts;
+    },
+    account: (id) => get<AdminAccount>(A + `accounts/${enc(id)}`),
+    async setDisabled(id, disabled) {
+      await http("POST", A + `accounts/${enc(id)}/${disabled ? "disable" : "enable"}`);
+    },
+    async attachEmail(id, email) {
+      await http("POST", A + `accounts/${enc(id)}/identities`, { email });
+    },
+    async detachEmail(id, email) {
+      await http("DELETE", A + `accounts/${enc(id)}/identities/${enc(email)}`);
+    },
+    async merge(target, source) {
+      await http("POST", A + `accounts/${enc(target)}/merge`, { source });
+    },
+    async signups(status) {
+      return (await get<{ signups: SignupRequest[] }>(A + "signups?status=" + status)).signups;
+    },
+    async approveSignup(email, opts) {
+      await http("POST", A + `signups/${enc(email)}/approve`, opts);
+    },
+    async denySignup(email) {
+      await http("POST", A + `signups/${enc(email)}/deny`);
+    },
+    async admins() {
+      return (await get<{ admins: AdminEntry[] }>(A + "admins")).admins;
+    },
+    async addAdmin(email) {
+      await http("POST", A + "admins", { email });
+    },
+    async removeAdmin(email) {
+      await http("DELETE", A + `admins/${enc(email)}`);
+    },
+    async enrollments() {
+      return (await get<{ enrollments: Enrollment[] }>(A + "enrollments")).enrollments;
+    },
+    async revokeDevice(id) {
+      await http("DELETE", A + `devices/${enc(id)}`);
+    },
+    audit: (before) => get<AuditPage>(A + "audit?limit=50" + (before ? "&before=" + enc(before) : "")),
+  };
   return {
     mode: "remote",
     canAdmin: true,
     canRead: false,
+    admin,
+    session: () => get<Session>("api/session"),
+    async signup() {
+      await http("POST", "api/signup");
+    },
+    async renameAccount(name) {
+      await http("PATCH", "api/account", { name });
+    },
     async overview() {
-      const o = await get<Overview>("../api/admin/overview");
-      return { ...o, enrollments: o.enrollments ?? [] };
+      const o = await get<Overview>("api/overview");
+      return { ...o, enrollments: [] };
     },
     history: (pid, layer, before) =>
-      get<HistoryPage>(`../api/admin/profiles/${pid}/layers/${layer}/snapshots?limit=30${before ? "&before=" + before : ""}`),
+      get<HistoryPage>(`api/profiles/${pid}/layers/${layer}/snapshots?limit=30${before ? "&before=" + before : ""}`),
     async rename(pid, name) {
-      await http("PATCH", `../api/admin/profiles/${pid}`, { name });
+      await http("PATCH", `api/profiles/${pid}`, { name });
     },
     async approve(code) {
-      await http("POST", `../api/admin/enrollments/${encodeURIComponent(code)}/approve`, {});
+      await http("POST", "api/enrollments/approve", { user_code: code });
     },
     async deny(code) {
-      await http("POST", `../api/admin/enrollments/${encodeURIComponent(code)}/deny`, {});
+      await http("POST", "api/enrollments/deny", { user_code: code });
     },
     async revoke(id) {
-      await http("DELETE", `../api/admin/devices/${id}`);
+      await http("DELETE", `api/devices/${id}`);
     },
     async deleteProfile(pid) {
-      await http("PATCH", `../api/admin/profiles/${pid}`, { deleted: true });
+      await http("PATCH", `api/profiles/${pid}`, { deleted: true });
     },
     async setHead(pid, layer, snapshot) {
-      await http("POST", `../api/admin/profiles/${pid}/layers/${layer}/head`, { snapshot });
+      await http("POST", `api/profiles/${pid}/layers/${layer}/head`, { snapshot });
     },
   };
 }
@@ -175,8 +247,9 @@ export function makeLocal(): LocalBackend {
     canAdmin: false,
     canRead: true,
     async overview() {
-      const r = await g<{ remote: Overview }>("overview");
-      return { ...r.remote, enrollments: [] };
+      // /keys refreshes the keyring from the server first, so a key shared a moment ago shows up at once
+      const [r, k] = await Promise.all([g<{ remote: Overview; keys?: KeyReport | null }>("overview"), g<KeyReport>("keys").catch(() => null)]);
+      return { ...r.remote, enrollments: [], keys: k ?? r.keys ?? null };
     },
     history: (pid: string, layer: string, before?: string) =>
       g<HistoryPage>(`profiles/${pid}/history?layer=${layer}&limit=30${before ? "&before=" + before : ""}`),
@@ -206,6 +279,7 @@ export function makeLocal(): LocalBackend {
     async awaiting() {
       return (await g<{ devices: AwaitingDevice[] }>("devices/awaiting")).devices;
     },
+    keys: () => g<KeyReport>("keys"),
     async log() {
       return (await g<{ lines: string[] }>("log")).lines;
     },

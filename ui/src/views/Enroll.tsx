@@ -1,11 +1,13 @@
 import { useEffect, useState } from "preact/hooks";
 import { fingerprint } from "../format";
-import { backend, go, refresh, remote, toast, useOverview } from "../store";
+import { backend, go, isAdmin, refresh, remote, toast, useAsync } from "../store";
 import { Banner, Empty, ErrorBox, PageHead, Spinner, Time, useAction } from "../ui";
 
 /** The page `verify_url` (<origin>/app/#/enroll) lands on: approve a device by its code. */
 export function Enroll({ code: initial }: { code: string }) {
-  const { data: ov } = useOverview();
+  // only admins can list pending codes (to show the device's name and key fingerprint before approving)
+  const pending = useAsync(async () => (isAdmin() ? remote().admin.enrollments() : []), []);
+  const list = pending.data ?? [];
   const [code, setCode] = useState(initial.toUpperCase());
   const a = useAction();
   const [result, setResult] = useState<null | { approved: boolean; name: string }>(null);
@@ -24,11 +26,13 @@ export function Enroll({ code: initial }: { code: string }) {
     );
   const norm = code.toUpperCase().replace(/[^A-Z0-9]/g, "");
   const pretty = norm.length === 8 ? norm.slice(0, 4) + "-" + norm.slice(4) : code.toUpperCase();
-  const match = (ov?.enrollments ?? []).find((e) => e.user_code === pretty);
+  const cannot = norm.length !== 8 || (isAdmin() && !pending.loading && !list.some((e) => e.user_code === pretty));
+  const match = list.find((e) => e.user_code === pretty);
   const decide = async (approve: boolean) => {
     const r = await a.run(async () => {
       await (approve ? remote().approve(pretty) : remote().deny(pretty));
       await refresh();
+      pending.reload();
       return { approved: approve, name: match?.name ?? "The device" };
     });
     if (r) {
@@ -43,7 +47,7 @@ export function Enroll({ code: initial }: { code: string }) {
         <Banner level={result.approved ? "ok" : "info"} title={result.approved ? `${result.name} can now finish enrolling` : "That enrollment was refused"}>
           {result.approved ? (
             <>
-              Its terminal continues by itself within a few seconds. If your account already has data, that device also needs the encryption key: it asks for the recovery key, or you share the key from a computer that is already unlocked (<code>foxsync ui</code> → Devices → Share key).
+              It is now part of your account. Its terminal continues by itself within a few seconds. If your account already has data, that device also needs the encryption key: it asks for the recovery key, or you share the key from a computer that is already unlocked (<code>foxsync ui</code> → Devices → Share key).
             </>
           ) : (
             "It cannot join. It can start over with foxsync enroll."
@@ -84,44 +88,51 @@ export function Enroll({ code: initial }: { code: string }) {
           <Banner level="info" title={`"${match.name}" is asking to join`}>
             Asked <Time ms={match.created_at} />. Its key fingerprint is <code>{fingerprint(match.pubkey)}</code>. Approve only if the code on its screen is exactly <strong>{match.user_code}</strong>.
           </Banner>
-        ) : norm.length === 8 ? (
+        ) : isAdmin() && norm.length === 8 && !pending.loading ? (
           <Banner level="warn" title="No pending device has that code">
             It may have expired (15 minutes), been approved already, or be mistyped. Run foxsync enroll again if needed.
           </Banner>
+        ) : norm.length === 8 ? (
+          <Banner level="info" title={`Code ${pretty}`}>
+            Approve only if exactly this code is shown in the terminal of a computer you are setting up right now. The device joins your own account and, once it has the encryption key, can read everything in it.
+          </Banner>
         ) : null}
         <div class="row">
-          <button class="btn primary" disabled={!match || a.busy} onClick={() => decide(true)}>
+          <button class="btn primary" disabled={cannot || a.busy} onClick={() => decide(true)}>
             {a.busy && <Spinner />} Approve
           </button>
-          <button class="btn danger" disabled={!match || a.busy} onClick={() => decide(false)}>
+          <button class="btn danger" disabled={cannot || a.busy} onClick={() => decide(false)}>
             Deny
           </button>
         </div>
         {a.error && <ErrorBox error={a.error} what="Could not complete that" />}
       </div>
-      <section class="block">
-        <header>
-          <h2>Waiting right now</h2>
-        </header>
-        {(ov?.enrollments ?? []).length === 0 ? (
-          <Empty title="No pending enrollments">
-            <p>
-              Run <code>foxsync enroll --server {location.origin}</code> on the new computer.
-            </p>
-          </Empty>
-        ) : (
-          <ul>
-            {ov!.enrollments.map((e) => (
-              <li key={e.user_code}>
-                <button class="btn sm" onClick={() => setCode(e.user_code)}>
-                  {e.user_code}
-                </button>{" "}
-                {e.name}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      {isAdmin() && (
+        <section class="block">
+          <header>
+            <h2>Waiting right now</h2>
+            <span class="sub">Every pending code on the server (administrators only)</span>
+          </header>
+          {list.length === 0 ? (
+            <Empty title="No pending enrollments">
+              <p>
+                Run <code>foxsync enroll --server {location.origin}</code> on the new computer.
+              </p>
+            </Empty>
+          ) : (
+            <ul>
+              {list.map((e) => (
+                <li key={e.user_code}>
+                  <button class="btn sm" onClick={() => setCode(e.user_code)}>
+                    {e.user_code}
+                  </button>{" "}
+                  {e.name}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
     </>
   );
 }

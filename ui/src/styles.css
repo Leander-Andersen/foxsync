@@ -307,3 +307,13 @@ dialog h2 { margin-bottom: 8px; }
 .diff .dl.add { background: color-mix(in srgb, var(--ok, #2e8b57) 16%, transparent); }
 .diff .dl.del .sign, .del-tag { color: var(--bad, #c0392b); font-weight: 700; }
 .diff .dl.add .sign, .add-tag { color: var(--ok, #2e8b57); font-weight: 700; }
+
+/* ---- accounts and admin ---- */
+.wrapany { overflow-wrap: anywhere; }
+ul.plain { list-style: none; padding: 0; margin: 0; }
+.keyid { background: var(--surface-2); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; }
+.row select.input { width: auto; }
+@media (max-width: 640px) { dialog { max-width: calc(100vw - 16px); } }
+.pcard.needkey { opacity: 0.72; border-style: dashed; }
+.pcard.needkey a { color: var(--muted); }
+.needkey-note { margin: 0; padding: 8px 14px; background: var(--warn-bg); color: var(--text); }

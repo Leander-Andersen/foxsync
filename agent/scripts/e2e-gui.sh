@@ -17,8 +17,8 @@ cd /
 if [ ! -f "$UI/dist/index.html" ]; then (cd "$UI" && npm run build >/dev/null) || exit 1; fi
 bash "$H/e2e-worker.sh" start || exit 1
 rm -rf $SCR $SHOTS && mkdir -p $HOMEA $HOMEB $SCR/bin $SHOTS
-export HOMEC=$SCR/machC HOMED=$SCR/machD HOMEE=$SCR/machE
-mkdir -p $HOMEC $HOMED $HOMEE
+export HOMEC=$SCR/machC HOMED=$SCR/machD HOMEE=$SCR/machE HOMEF=$SCR/machF
+mkdir -p $HOMEC $HOMED $HOMEE $HOMEF
 cleanup() {
   for f in ui.pid c.pid d.pid; do [ -s $SCR/$f ] && kill -TERM "$(cat $SCR/$f)" 2>/dev/null; done
   bash "$H/e2e-worker.sh" stop
@@ -28,6 +28,11 @@ trap cleanup EXIT
 echo "##### seed: two machines (A, B) with one linked Firefox profile, plus Waterfox profiles"
 two_machines || { echo "setup failed"; exit 1; }
 RK=$(grep -o 'fsrk1[a-z0-9-]*' $SCR/enrollA.out)
+# B was unlocked with the recovery key, which only stores the key locally; only a device with a server-side copy
+# can share a key (what the local GUI on B does below). So A shares it to B first, like an owner would.
+FP_B=$(FOXSYNC_HOME=$HOMEB $FS status | grep -io 'key fingerprint: *[A-Z2-7-]*' | head -1 | awk '{print $NF}')
+DEV_B=$(python3 -I -c "import json;print(json.load(open('$HOMEB/.config/foxsync/config.json'))['device_id'])")
+FOXSYNC_HOME=$HOMEA $FS share-key $DEV_B --fingerprint "$FP_B" >/dev/null || { echo "could not share the key A -> B"; exit 1; }
 LID=$(python3 -I -c "import json;print(json.load(open('$HOMEA/.config/foxsync/config.json'))['mappings'][0]['logical_id'])")
 # Waterfox profile on A, linked as "Waterfox work" and pushed
 mkprofile $HOMEA .waterfox wf1.default; sed -i 's/^Name=.*/Name=wf-work/' $HOMEA/.waterfox/profiles.ini
@@ -61,6 +66,11 @@ CODE_C=$(enroll_bg $HOMEC machine-C); cp $HOMEC/enroll.pid $SCR/c.pid
 app_api "${E2E_USER:-$ADMIN_EMAIL}" POST /app/api/enrollments/approve "{\"user_code\":\"$CODE_C\"}" >/dev/null
 CODE_E=$(enroll_bg $HOMEE machine-E --recovery-key "$RK"); app_api "${E2E_USER:-$ADMIN_EMAIL}" POST /app/api/enrollments/approve "{\"user_code\":\"$CODE_E\"}" >/dev/null; wait $(cat $HOMEE/enroll.pid) 2>/dev/null
 CODE_D=$(enroll_bg $HOMED machine-D); cp $HOMED/enroll.pid $SCR/d.pid
+echo "##### seed: a second account (bob@example.org, own key) with device F and one profile"
+ensure_account bob@example.org Bob >/dev/null || { echo "no account for bob"; exit 1; }
+mkprofile $HOMEF .mozilla/firefox fff111.default
+E2E_USER=bob@example.org enroll_with_approval $HOMEF machine-F > $HOMEF/enroll.out 2>&1 || { cat $HOMEF/enroll.out; exit 1; }
+FOXSYNC_HOME=$HOMEF $FS link fff111.default --new "Bob profile" >/dev/null && FOXSYNC_HOME=$HOMEF $FS push >/dev/null || { echo "bob's profile setup failed"; exit 1; }
 echo "codes: C=$CODE_C D=$CODE_D E=$CODE_E"
 export FOXSYNC_HOME=$HOMEB; $FS push >/dev/null   # refresh B's variant report
 
@@ -74,7 +84,7 @@ LOCAL_URL=$(grep -o 'http://127.0.0.1:[0-9]*/#t=[0-9a-f]*' $SCR/ui.out | head -1
 echo "ui pid $(cat $SCR/ui.pid) on ${LOCAL_URL%%#*}"
 
 export GUI_REMOTE_URL=$SERVER/app/ GUI_LOCAL_URL=$LOCAL_URL GUI_SHOTS=$SHOTS GUI_SCR=$SCR GUI_FS=$FS GUI_SERVER=$SERVER
-export GUI_HOMEA=$HOMEA GUI_HOMEB=$HOMEB GUI_HOMEC=$HOMEC GUI_HOMED=$HOMED GUI_HOMEE=$HOMEE GUI_LID=$LID
+export GUI_FPB=$FP_B GUI_HOMEF=$HOMEF GUI_HOMEA=$HOMEA GUI_HOMEB=$HOMEB GUI_HOMEC=$HOMEC GUI_HOMED=$HOMED GUI_HOMEE=$HOMEE GUI_LID=$LID
 export GUI_CODE_C=$CODE_C GUI_CODE_D=$CODE_D GUI_CODE_E=$CODE_E GUI_FFHOME=$FFHOME GUI_PB=$PB GUI_PA=$PA
 export GUI_PORT=$(echo "$LOCAL_URL" | sed 's|.*:\([0-9]*\)/#.*|\1|') GUI_TOKEN=${LOCAL_URL##*#t=}
 node "$UI/tests/gui.mjs"; rc=$?

@@ -27,7 +27,9 @@ async function step(name, fn) {
 const sh = (home, args, extraEnv = {}) =>
   execFileSync(FS, args, { env: { ...process.env, FOXSYNC_HOME: home, ...extraEnv }, encoding: "utf8", timeout: 120_000 });
 const cli = (args) => sh(E.GUI_HOMEB, args);
-const api = async (p, init) => (await fetch(SERVER + p, init)).json();
+// the Worker's dev bypass takes the identity from X-Dev-Email (default dev@localhost, a bootstrap admin)
+const api = async (p, who = "dev@localhost", init = {}) => (await fetch(SERVER + p, { ...init, headers: { "X-Dev-Email": who, "Content-Type": "application/json", Origin: SERVER, ...(init.headers ?? {}) } })).json();
+const post = async (p, who, body) => (await fetch(SERVER + p, { method: "POST", headers: { "X-Dev-Email": who, "Content-Type": "application/json", Origin: SERVER }, body: JSON.stringify(body ?? {}) })).status;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function findChromium() {
@@ -115,7 +117,7 @@ await step("overview renders the seeded multi-device state", async () => {
   await remote.getByRole("heading", { name: "Profiles", level: 1 }).waitFor();
   await remote.locator('article[aria-label="Main profile"]').waitFor();
   const t = await text(remote);
-  return t.includes("Waterfox work") && t.includes("machine-A") && t.includes("machine-B") && t.includes("machine-C is approved but has no encryption key") && t.includes("machine-D wants to join");
+  return t.includes("Waterfox work") && t.includes("machine-A") && t.includes("machine-B") && t.includes("machine-C is approved but has no encryption key");
 });
 await step("remote screenshots: overview, profile, conflicts, devices (desktop+phone, light+dark)", async () => {
   await shots("remote", REMOTE, [["overview", "#/"], ["profile", "#/profile/" + LID], ["conflicts", "#/conflicts"], ["devices", "#/devices"]]);
@@ -279,9 +281,9 @@ await step("Devices: machine-C waits for a key; 'Share key' wraps it and C then 
   if (await share.isDisabled()) throw new Error("Share key must enable for the right fingerprint");
   await shot(local, "wrap-key-dialog");
   await share.click();
-  await local.getByText("can now decrypt your profiles").waitFor();
+  await local.getByText("can now decrypt your profiles").first().waitFor();
   // C's enroll process picks the key up (polls every 5 s)
-  const keyFile = path.join(E.GUI_HOMEC, ".local/share/foxsync/master.key");
+  const keyFile = path.join(E.GUI_HOMEC, ".local/share/foxsync/keyring.json");
   for (let i = 0; i < 40 && !fs.existsSync(keyFile); i++) await sleep(500);
   if (!fs.existsSync(keyFile)) return false;
   // C links a profile of its own to the account's profile and pulls: decrypting the manifest proves the key works
@@ -365,16 +367,25 @@ await step("remote profile page cannot read content and says so", async () => {
   await remote.getByRole("heading", { name: "Main profile", level: 1 }).waitFor();
   return (await text(remote)).includes("cannot read profile content");
 });
+await step("admin: Pending codes lists machine-D with its code and a key fingerprint", async () => {
+  await remote.evaluate(() => (location.hash = "#/admin/enrollments"));
+  await remote.getByRole("heading", { name: "Pending codes", level: 1 }).waitFor();
+  const row = remote.locator("tr", { hasText: "machine-D" });
+  await row.waitFor();
+  const t = (await row.innerText()).replace(/\s+/g, " ");
+  return t.includes(E.GUI_CODE_D) && /[A-Z2-7]{4}-[A-Z2-7]{4}-[A-Z2-7]{4}-[A-Z2-7]{4}/.test(t);
+});
 await step("enrollment link <origin>/app/#/enroll?code=… lands on the approve screen with the code prefilled", async () => {
   await remote.goto(REMOTE + "#/enroll?code=" + E.GUI_CODE_D);
   await remote.getByRole("heading", { name: "Approve a new device" }).waitFor();
+  await remote.getByText('"machine-D" is asking to join').waitFor(); // admins see who is behind the code
   const v = await remote.getByLabel("Code").inputValue();
   return v === E.GUI_CODE_D && (await text(remote)).includes("machine-D");
 });
 await step("approve D: the device appears in the API and in the Devices page", async () => {
   await remote.getByRole("button", { name: "Approve", exact: true }).click();
   await remote.getByRole("heading", { name: "Device approved" }).waitFor();
-  const d = (await api("/api/admin/devices")).devices.find((x) => x.name === "machine-D");
+  const d = (await api("/app/api/devices")).devices.find((x) => x.name === "machine-D");
   return !!d;
 });
 await step("an unknown code is explained, not approved", async () => {
@@ -390,25 +401,25 @@ await step("revoke machine-E (confirm dialog) -> revoked in the API", async () =
   await remote.getByRole("dialog").getByText("Its access and refresh tokens stop working").waitFor();
   await remote.getByRole("dialog").getByRole("button", { name: "Revoke device" }).click();
   await remote.getByText("machine-E was revoked").waitFor();
-  const e = (await api("/api/admin/devices")).devices.find((x) => x.name === "machine-E");
+  const e = (await api("/app/api/devices")).devices.find((x) => x.name === "machine-E");
   return !!e.revoked_at;
 });
 await step("history timeline renders with merge commits; rollback (set head) works", async () => {
   await remote.evaluate((id) => (location.hash = "#/profile/" + id), LID);
   await remote.getByRole("heading", { name: "Main profile", level: 1 }).waitFor();
   await remote.locator("ol.timeline li.merge").first().waitFor();
-  const before = (await api(`/api/admin/profiles/${LID}/layers/common/snapshots?limit=50`));
+  const before = (await api(`/app/api/profiles/${LID}/layers/common/snapshots?limit=50`));
   const target = before.snapshots[1];
   const items = remote.locator("ol.timeline li");
   await items.nth(1).getByRole("button", { name: /Make current/ }).click();
   await remote.getByRole("dialog").getByText("Newer versions stay in the history").waitFor();
   await remote.getByRole("dialog").getByRole("button", { name: "Make current" }).click();
   await remote.getByText(/layer now points at/).waitFor();
-  const after = await api(`/api/admin/profiles/${LID}/layers/common/snapshots?limit=50`);
+  const after = await api(`/app/api/profiles/${LID}/layers/common/snapshots?limit=50`);
   return after.head === target.id && before.head !== target.id;
 });
 await step("delete requires typing the profile name", async () => {
-  const wf = (await api("/api/admin/overview")).profiles.find((p) => p.name === "Second profile");
+  const wf = (await api("/app/api/overview")).profiles.find((p) => p.name === "Second profile");
   await remote.evaluate((id) => (location.hash = "#/profile/" + id), wf.id);
   await remote.getByRole("heading", { name: "Second profile", level: 1 }).waitFor();
   await remote.getByRole("button", { name: /Delete/ }).click();
@@ -417,12 +428,12 @@ await step("delete requires typing the profile name", async () => {
   await remote.getByRole("dialog").getByLabel(/Type/).fill("Second profile");
   await btn.click();
   await remote.getByRole("heading", { name: "Profiles", level: 1 }).waitFor();
-  return !!(await api("/api/admin/overview")).profiles.find((p) => p.id === wf.id).deleted_at;
+  return !!(await api("/app/api/overview")).profiles.find((p) => p.id === wf.id).deleted_at;
 });
 await step("remote phone width 390px: no horizontal scroll on the pages", async () => {
   const p = await newPage({ viewport: { width: 390, height: 844 } });
   await p.goto(REMOTE);
-  for (const h of ["#/", "#/profile/" + LID, "#/devices", "#/conflicts", "#/settings", "#/enroll?code=ABCD-2345"]) {
+  for (const h of ["#/", "#/profile/" + LID, "#/devices", "#/conflicts", "#/settings", "#/account", "#/enroll?code=ABCD-2345", "#/admin/accounts", "#/admin/signups", "#/admin/admins", "#/admin/enrollments", "#/admin/audit"]) {
     await p.evaluate((x) => (location.hash = x), h);
     await sleep(700);
     if (!(await noHScroll(p))) return false;
@@ -432,6 +443,363 @@ await step("remote phone width 390px: no horizontal scroll on the pages", async 
   await shot(p, "remote-overview-phone-390");
   return true;
 });
+// ============================================================= MULTI-USER
+console.log("##### multi-user: sign-up, approvals, merge, admins (one browser context per identity, X-Dev-Email header)");
+const as = (who, opts = {}) => newPage({ extraHTTPHeaders: { "X-Dev-Email": who }, ...opts });
+// a full reload, so lists and the session are fetched again
+const fresh = async (page, hash) => {
+  await page.goto(REMOTE + hash);
+  await page.reload();
+};
+const PHONE = { viewport: { width: 390, height: 844 } };
+const hasLink = async (page, name) => (await page.getByRole("link", { name, exact: true }).count()) > 0;
+const fileFp = (home) => {
+  const log = fs.readFileSync(path.join(home, "enroll.log"), "utf8") || "";
+  const fp = /[Kk]ey fingerprint: ([A-Z2-7]{4}-[A-Z2-7]{4}-[A-Z2-7]{4}-[A-Z2-7]{4})/.exec(log)?.[1];
+  if (!fp) throw new Error("no fingerprint in " + home + "/enroll.log");
+  return fp;
+};
+
+const carol = await as("carol@example.org");
+await step("sign-up: an email without an account sees Request access, with no navigation", async () => {
+  const ph = await as("carol@example.org", PHONE);
+  await ph.goto(REMOTE);
+  await ph.getByRole("heading", { name: "Request access", level: 1 }).waitFor();
+  await shot(ph, "signup-phone-390");
+  if (!(await noHScroll(ph))) throw new Error("horizontal scroll on the phone sign-up screen");
+  await carol.goto(REMOTE);
+  await carol.getByRole("heading", { name: "Request access", level: 1 }).waitFor();
+  await shot(carol, "signup-desktop");
+  const t = await text(carol);
+  return t.includes("carol@example.org") && !t.includes("Devices") && !t.includes("Conflicts") && !(await hasLink(carol, "Admin"));
+});
+await step("request access -> 'Waiting for approval'; the request is listed for the admins", async () => {
+  await carol.getByRole("button", { name: "Request access" }).click();
+  await carol.getByRole("heading", { name: "Waiting for approval", level: 1 }).waitFor();
+  return (await api("/app/api/admin/signups?status=pending")).signups.some((x) => x.email === "carol@example.org" && x.status === "pending");
+});
+await step("a person who is not an admin gets 403 on the admin API", async () => {
+  const r = await fetch(SERVER + "/app/api/admin/accounts", { headers: { "X-Dev-Email": "carol@example.org" } });
+  return r.status === 403 && (await r.json()).error === "forbidden";
+});
+await step("admin approves carol as a new account (dialog, name field) and carol's empty account loads", async () => {
+  await fresh(remote, "#/admin/signups");
+  await remote.getByRole("heading", { name: "Sign-up requests", level: 1 }).waitFor();
+  const row = remote.locator("tr", { hasText: "carol@example.org" });
+  await row.getByRole("button", { name: /Approve as new account/ }).click();
+  await remote.getByRole("dialog").getByLabel(/Account name/).fill("Carol");
+  await remote.getByRole("dialog").getByRole("button", { name: "Create account" }).click();
+  await row.waitFor({ state: "detached" });
+  await carol.goto(REMOTE);
+  await carol.getByRole("heading", { name: "Profiles", level: 1 }).waitFor();
+  const t = await text(carol);
+  return t.includes("Nothing to sync yet") && !(await hasLink(carol, "Admin"));
+});
+await step("carol's Account page shows the account and the signed-in email; rename works", async () => {
+  await carol.evaluate(() => (location.hash = "#/account"));
+  await carol.getByRole("heading", { name: "Account", level: 1 }).waitFor();
+  const t = await text(carol);
+  if (!t.includes("Carol") || !t.includes("carol@example.org") || !t.includes("no key yet")) throw new Error(t.slice(0, 400));
+  await carol.evaluate(() => (location.hash = "#/admin"));
+  await carol.getByText("Nothing here").waitFor();
+  await carol.evaluate(() => (location.hash = "#/account"));
+  await carol.getByRole("button", { name: "Rename" }).click();
+  await carol.getByRole("dialog").getByLabel("Name").fill("Carol Home");
+  await carol.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+  await carol.getByText("Account renamed to Carol Home").waitFor();
+  return (await api("/app/api/session", "carol@example.org")).account.name === "Carol Home";
+});
+await step("carol's Devices page offers 'Approve a device by code' and no pending list", async () => {
+  await carol.evaluate(() => (location.hash = "#/devices"));
+  await carol.getByRole("link", { name: "Approve a device by code" }).waitFor();
+  const t = await text(carol);
+  return !t.includes("All pending codes") && !t.includes("machine-D");
+});
+
+const dave = await as("dave@example.org");
+await step("deny: the admin denies dave; dave sees it and a second request hits the cooldown with a readable message", async () => {
+  await dave.goto(REMOTE);
+  await dave.getByRole("button", { name: "Request access" }).click();
+  await dave.getByRole("heading", { name: "Waiting for approval" }).waitFor();
+  await fresh(remote, "#/admin/signups");
+  await remote.locator("tr", { hasText: "dave@example.org" }).getByRole("button", { name: "Deny" }).click();
+  await remote.getByText("dave@example.org denied.").waitFor();
+  await dave.reload();
+  await dave.getByText("Your last request was denied").waitFor();
+  await dave.getByRole("button", { name: "Request access again" }).click();
+  await dave.getByText(/You can ask again in about \d+ hours?/).waitFor();
+  return true;
+});
+await step("sign-up filter shows decided requests (denied / approved)", async () => {
+  await remote.getByLabel("Filter requests").selectOption("denied");
+  await remote.locator("tr", { hasText: "dave@example.org" }).waitFor();
+  await remote.getByLabel("Filter requests").selectOption("approved");
+  await remote.locator("tr", { hasText: "carol@example.org" }).waitFor();
+  return !(await remote.locator("tr", { hasText: "dave@example.org" }).count());
+});
+
+// erin gets her own account (via the API, the UI path was covered with carol); frank is attached to Carol's account in the UI
+await step("seed: erin has her own account named Erin; frank asks for access", async () => {
+  await post("/app/api/signup", "erin@example.org");
+  const a = await post("/app/api/admin/signups/erin@example.org/approve", "dev@localhost", { name: "Erin" });
+  const b = await post("/app/api/signup", "frank@example.org");
+  return a === 201 && b === 201;
+});
+await step("admin attaches frank to the existing account 'Carol Home' (picker)", async () => {
+  await fresh(remote, "#/admin/signups");
+  const row = remote.locator("tr", { hasText: "frank@example.org" });
+  await row.getByRole("button", { name: /Attach to existing/ }).click();
+  const dlg = remote.getByRole("dialog");
+  const attach = dlg.getByRole("button", { name: "Attach email" });
+  if (!(await attach.isDisabled())) throw new Error("Attach must be disabled until an account is chosen");
+  await dlg.getByLabel("Account").selectOption({ label: "Carol Home (carol@example.org)" });
+  await attach.click();
+  await row.waitFor({ state: "detached" });
+  const c = await api("/app/api/session", "carol@example.org"), f = await api("/app/api/session", "frank@example.org");
+  return !!c.account && c.account.id === f.account?.id;
+});
+
+await step("admin accounts list: name, emails, devices, profiles, size, last seen, state (screenshots)", async () => {
+  await fresh(remote, "#/admin/accounts");
+  await remote.getByRole("heading", { name: "Accounts", level: 1 }).waitFor();
+  const tbl = remote.getByRole("table", { name: "Accounts" });
+  await tbl.getByRole("link", { name: "Carol Home" }).waitFor();
+  const t = (await tbl.innerText()).replace(/\s+/g, " ");
+  for (const h of ["account", "emails", "devices", "profiles", "size", "last seen", "state"]) if (!t.toLowerCase().includes(h)) throw new Error("no column " + h);
+  if (!t.includes("carol@example.org") || !t.includes("frank@example.org") || !t.includes("Erin") || !t.includes("Bob") || !t.includes("Active")) throw new Error(t.slice(0, 500));
+  await shot(remote, "admin-accounts-desktop");
+  const ph = await as("dev@localhost", PHONE);
+  await ph.goto(REMOTE + "#/admin/accounts");
+  await ph.getByRole("table", { name: "Accounts" }).waitFor();
+  await shot(ph, "admin-accounts-phone-390");
+  return await noHScroll(ph);
+});
+
+await step("merge dialog: names both accounts, explains the key consequence, needs the typed source name (screenshots, then Cancel)", async () => {
+  const open = async (page) => {
+    await page.getByRole("link", { name: "Carol Home" }).click();
+    await page.getByRole("heading", { name: "Carol Home", level: 1 }).waitFor();
+    await page.getByRole("button", { name: /Merge another account into this one/ }).click();
+    const dlg = page.getByRole("dialog");
+    await dlg.getByLabel(/Account to merge from/).selectOption({ label: "Erin (erin@example.org)" });
+    return dlg;
+  };
+  const dlg = await open(remote);
+  const t = (await dlg.innerText()).replace(/\s+/g, " ");
+  if (!t.includes('"Erin" will be merged INTO "Carol Home"') || !/need keys shared|lack the keys/.test(t) || !t.includes("cannot be undone")) throw new Error(t.slice(0, 600));
+  const btn = dlg.getByRole("button", { name: "Merge accounts" });
+  if (!(await btn.isDisabled())) throw new Error("must be disabled before typing");
+  await dlg.getByLabel(/Type .*Erin.* to confirm/).fill("erin");
+  if (!(await btn.isDisabled())) throw new Error("must stay disabled for a wrong name (case matters)");
+  await dlg.getByLabel(/Type .*Erin.* to confirm/).fill("Erin");
+  if (await btn.isDisabled()) throw new Error("must enable for the exact name");
+  await shot(remote, "admin-merge-dialog-desktop");
+  await dlg.getByRole("button", { name: "Cancel" }).click();
+  const ph = await as("dev@localhost", PHONE);
+  await ph.goto(REMOTE + "#/admin/accounts");
+  await ph.getByRole("table", { name: "Accounts" }).waitFor();
+  const pd = await open(ph);
+  await pd.getByLabel(/Type .*Erin.* to confirm/).fill("Erin");
+  await shot(ph, "admin-merge-dialog-phone-390");
+  const dialogFits = await ph.evaluate(() => { const d = document.querySelector("dialog"); const r = d.getBoundingClientRect(); return r.left >= 0 && r.right <= window.innerWidth + 1; });
+  if (!dialogFits) throw new Error("dialog does not fit the 390px screen");
+  return (await api("/app/api/session", "erin@example.org")).account?.name === "Erin"; // nothing happened yet
+});
+await step("merge Erin INTO Carol Home: erin's email now belongs to Carol Home and the Erin account is gone", async () => {
+  const dlg = remote.locator("dialog[open]");
+  if (await dlg.count()) throw new Error("dialog should be closed");
+  await remote.getByRole("button", { name: /Merge another account into this one/ }).click();
+  const d = remote.getByRole("dialog");
+  await d.getByLabel(/Account to merge from/).selectOption({ label: "Erin (erin@example.org)" });
+  await d.getByLabel(/Type .*Erin.* to confirm/).fill("Erin");
+  await d.getByRole("button", { name: "Merge accounts" }).click();
+  await remote.getByText('"Erin" was merged into "Carol Home".').waitFor();
+  await remote.locator("li", { hasText: "erin@example.org" }).waitFor();
+  const c = await api("/app/api/session", "carol@example.org"), e = await api("/app/api/session", "erin@example.org");
+  const accts = (await api("/app/api/admin/accounts")).accounts;
+  return c.account.id === e.account.id && !accts.some((a) => a.name === "Erin");
+});
+await step("detach emails; the last email cannot be detached (readable error); attach works", async () => {
+  const emailRow = (e) => remote.locator("li", { hasText: e });
+  await emailRow("frank@example.org").getByRole("button", { name: /Detach/ }).click();
+  await remote.getByRole("dialog").getByRole("button", { name: "Detach email" }).click();
+  await emailRow("frank@example.org").waitFor({ state: "detached" });
+  await emailRow("erin@example.org").getByRole("button", { name: /Detach/ }).click();
+  await remote.getByRole("dialog").getByRole("button", { name: "Detach email" }).click();
+  await emailRow("erin@example.org").waitFor({ state: "detached" });
+  await emailRow("carol@example.org").getByRole("button", { name: /Detach/ }).click();
+  await remote.getByRole("dialog").getByRole("button", { name: "Detach email" }).click();
+  await remote.getByRole("dialog").getByText("must keep at least one email").waitFor();
+  await remote.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await remote.getByLabel("Email to attach").fill("erin@example.org");
+  await remote.getByRole("button", { name: "Attach email" }).click();
+  await emailRow("erin@example.org").waitFor();
+  const f = await api("/app/api/session", "frank@example.org");
+  return f.account === null && f.signup !== undefined;
+});
+await step("disable an account: carol sees the notice; enable restores it", async () => {
+  await remote.getByRole("button", { name: /Disable account/ }).click();
+  await remote.getByRole("dialog").getByRole("button", { name: "Disable account" }).click();
+  await remote.getByRole("button", { name: "Enable account" }).waitFor();
+  await carol.goto(REMOTE);
+  await carol.getByRole("heading", { name: "This account is disabled", level: 1 }).waitFor();
+  const t = await text(carol);
+  await remote.getByRole("button", { name: "Enable account" }).click();
+  await remote.getByRole("button", { name: /Disable account/ }).waitFor();
+  await carol.getByRole("button", { name: "Check again" }).click();
+  await carol.getByRole("heading", { name: "Profiles", level: 1 }).waitFor();
+  return t.includes("disabled by an administrator");
+});
+
+await step("admins: the bootstrap admin is marked and cannot be removed; add grace; she gets the Admin section without an account", async () => {
+  await fresh(remote, "#/admin/admins");
+  await remote.getByRole("heading", { name: "Admins", level: 1 }).waitFor();
+  const boot = remote.locator("tr", { hasText: "dev@localhost" });
+  const bt = (await boot.innerText()).replace(/\s+/g, " ");
+  if (!bt.includes("Bootstrap") || !bt.includes("cannot be removed") || (await boot.getByRole("button", { name: /Remove/ }).count())) throw new Error(bt);
+  const r = await fetch(SERVER + "/app/api/admin/admins/dev@localhost", { method: "DELETE", headers: { "X-Dev-Email": "dev@localhost", "Content-Type": "application/json", Origin: SERVER } });
+  if (r.status !== 409 || (await r.json()).error !== "bootstrap_admin") throw new Error("the API must refuse removing a bootstrap admin");
+  await remote.getByLabel("Admin email").fill("grace@example.org");
+  await remote.getByRole("button", { name: "Add admin" }).click();
+  await remote.locator("tr", { hasText: "grace@example.org" }).waitFor();
+  await shot(remote, "admin-admins-desktop");
+  const ph = await as("dev@localhost", PHONE);
+  await ph.goto(REMOTE + "#/admin/admins");
+  await ph.getByRole("table", { name: "Admins" }).waitFor();
+  await shot(ph, "admin-admins-phone-390");
+  if (!(await noHScroll(ph))) throw new Error("horizontal scroll on the phone admins page");
+  const grace = await as("grace@example.org");
+  await grace.goto(REMOTE);
+  await grace.getByRole("link", { name: "Admin", exact: true }).click();
+  await grace.getByRole("heading", { name: "Accounts", level: 1 }).waitFor();
+  await grace.evaluate(() => (location.hash = "#/"));
+  await grace.getByRole("heading", { name: "Request access", level: 1 }).waitFor();
+  return true;
+});
+await step("remove grace (confirm dialog): the Admin section is gone for her", async () => {
+  const row = remote.locator("tr", { hasText: "grace@example.org" });
+  await row.getByRole("button", { name: /Remove/ }).click();
+  await remote.getByRole("dialog").getByRole("button", { name: "Remove admin" }).click();
+  await row.waitFor({ state: "detached" });
+  const s = await api("/app/api/session", "grace@example.org");
+  return s.is_admin === false;
+});
+await step("audit log: newest first, shows the merge, the admin changes and the sign-up decisions", async () => {
+  await fresh(remote, "#/admin/audit");
+  await remote.getByRole("heading", { name: "Audit log", level: 1 }).waitFor();
+  const tbl = remote.getByRole("table", { name: "Audit log" });
+  await tbl.waitFor();
+  const t = (await tbl.innerText()).replace(/\s+/g, " ");
+  const first = (await tbl.locator("tbody tr").first().innerText()).replace(/\s+/g, " ");
+  return ["account.merge", "admin.add", "admin.remove", "account.disable", "account.enable"].every((a) => t.includes(a)) && first.includes("admin.remove");
+});
+
+// ---- the merge the local app has to live with: Bob's account (own key, device F) is merged into this account
+await step("admin merges Bob into the main account; Bob's profile and key move over", async () => {
+  await fresh(remote, "#/admin/accounts");
+  await remote.getByRole("table", { name: "Accounts" }).waitFor();
+  await remote.getByRole("link", { name: "dev@localhost", exact: true }).click();
+  await remote.getByRole("button", { name: /Merge another account into this one/ }).click();
+  const d = remote.getByRole("dialog");
+  await d.getByLabel(/Account to merge from/).selectOption({ label: "Bob (bob@example.org)" });
+  await d.getByLabel(/Type .*Bob.* to confirm/).fill("Bob");
+  await d.getByRole("button", { name: "Merge accounts" }).click();
+  await remote.getByText('"Bob" was merged into "dev@localhost".').waitFor();
+  const o = await api("/app/api/overview");
+  return o.account.key_ids.length === 2 && o.profiles.some((p) => p.name === "Bob profile") && o.devices.some((x) => x.name === "machine-F");
+});
+await step("web Account page: two keys, which devices hold them and which lack them", async () => {
+  await fresh(remote, "#/account");
+  await remote.getByRole("heading", { name: "Account", level: 1 }).waitFor();
+  const rows = remote.locator('section[aria-label="Encryption keys"] tbody tr');
+  await rows.first().waitFor();
+  const t = await text(remote);
+  return (await rows.count()) === 2 && t.includes("machine-F") && t.includes("Primary") && t.includes("Bob profile");
+});
+await step("web Devices page: 'Missing 1 key' badges after the merge", async () => {
+  await remote.evaluate(() => (location.hash = "#/devices"));
+  await remote.getByRole("heading", { name: "Devices", level: 1 }).waitFor();
+  const row = remote.locator("tr", { hasText: "machine-F" });
+  await row.waitFor();
+  return /Missing 1 key/.test(await row.innerText());
+});
+
+// ---- local mode (the machine-B app): locked profile, keys, Share key with missing keys
+await step("local Account page: two keys; this computer lacks Bob's key", async () => {
+  await local.goto(LOCAL.split("#")[0]);
+  await local.evaluate(() => (location.hash = "#/account"));
+  await local.getByRole("heading", { name: "Account", level: 1 }).waitFor();
+  const rows = local.locator('section[aria-label="Encryption keys"] tbody tr');
+  await rows.first().waitFor();
+  await local.getByText("This computer lacks it").first().waitFor();
+  const t = await text(local);
+  return (await rows.count()) === 2 && t.includes("This computer has it") && t.includes("This computer lacks it") && t.includes("1 profile on this account needs a key this computer does not have");
+});
+await step("local overview: Bob's profile is greyed with an explanation, and its page does not try to read it", async () => {
+  await local.evaluate(() => (location.hash = "#/"));
+  const card = local.locator('article[aria-label="Bob profile"]');
+  await card.waitFor();
+  const cls = await card.getAttribute("class");
+  const t = (await card.innerText()).replace(/\s+/g, " ");
+  await shot(local, "local-locked-profile");
+  await card.getByRole("link", { name: "Bob profile" }).click();
+  await local.getByRole("heading", { name: "Bob profile", level: 1 }).waitFor();
+  await local.getByText("does not have this profile's encryption key").waitFor();
+  return cls.includes("needkey") && t.includes("Locked on this computer") && (await local.getByRole("button", { name: "Sync now" }).count()) === 0;
+});
+const shareDlg = async (name) => {
+  await local.evaluate(() => (location.hash = "#/devices"));
+  await local.getByRole("heading", { name: "Devices", level: 1 }).waitFor();
+  const card = local.locator(".card", { hasText: name }).filter({ has: local.getByRole("button", { name: /Share key/ }) }).first();
+  await card.getByRole("button", { name: /Share key/ }).click();
+  const dlg = local.getByRole("dialog");
+  await dlg.getByLabel(/Key fingerprint shown on/).fill(fileFp(name === "machine-F" ? E.GUI_HOMEF : name === "machine-C" ? E.GUI_HOMEC : E.GUI_HOMED));
+  return dlg;
+};
+await step("Share key to machine-F (missing 1 key B holds): result shows what was shared", async () => {
+  const dlg = await shareDlg("machine-F");
+  await dlg.getByRole("button", { name: "Share key", exact: true }).click();
+  await local.getByText("machine-F can now decrypt your profiles").first().waitFor();
+  const t = await text(local);
+  return t.includes("Shared:") && !t.includes("Skipped");
+});
+await step("Share key to machine-D (missing both keys, B holds one): partial result, skipped key listed", async () => {
+  // D was approved above; its own enroll process waits for keys
+  const dlg = await shareDlg("machine-D");
+  await dlg.getByRole("button", { name: "Share key", exact: true }).click();
+  await local.getByText(/Shared 1 key with machine-D; 1 could not be shared/).first().waitFor();
+  const t = await text(local);
+  await shot(local, "local-share-partial");
+  return t.includes("Skipped (this computer does not hold them)");
+});
+await step("Share key to machine-C (missing only the key B lacks): refused with a clear message, nothing shared", async () => {
+  const dlg = await shareDlg("machine-C");
+  await dlg.getByRole("button", { name: "Share key", exact: true }).click();
+  await dlg.getByText(/no key could be shared/i).waitFor();
+  await dlg.getByRole("button", { name: "Cancel" }).click();
+  return true;
+});
+await step("machine-F (which holds Bob's key) shares it to B; the locked profile opens up without restarting the local app", async () => {
+  const fpB = E.GUI_FPB; // printed by `foxsync status` when the seed shared the key to B
+  const devB = JSON.parse(fs.readFileSync(path.join(E.GUI_HOMEB, ".config/foxsync/config.json"), "utf8")).device_id;
+  const out = sh(E.GUI_HOMEF, ["share-key", devB, "--fingerprint", fpB]);
+  if (!/shared key/.test(out)) throw new Error(out);
+  await local.evaluate(() => (location.hash = "#/"));
+  await local.reload();
+  const card = local.locator('article[aria-label="Bob profile"]');
+  await card.waitFor();
+  const t = (await card.innerText()).replace(/\s+/g, " ");
+  return !(await card.getAttribute("class")).includes("needkey") && !t.includes("Locked on this computer");
+});
+await step("local Account page afterwards: this computer has both keys, no warning", async () => {
+  await local.evaluate(() => (location.hash = "#/account"));
+  await local.getByRole("heading", { name: "Account", level: 1 }).waitFor();
+  await local.locator('section[aria-label="Encryption keys"] tbody tr').first().waitFor();
+  await local.getByText("This computer has it").nth(1).waitFor();
+  const t = await text(local);
+  return !t.includes("This computer lacks it") && !t.includes("need a key this computer does not have");
+});
+
 await step("no console errors in the main pages", async () => {
   const errs = [...local.errors, ...remote.errors].filter((e) => !/Failed to load resource.*(401|403|404|412|409)/.test(e));
   if (errs.length) console.log("    ", errs.slice(0, 3));

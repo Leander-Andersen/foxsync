@@ -12,6 +12,8 @@ export interface LayerInfo {
 export interface ProfileInfo {
   id: string;
   name: string;
+  /** the account key this profile is encrypted with */
+  key_id?: string | null;
   created_at: number;
   deleted_at: number | null;
   layers: Record<Layer, LayerInfo>;
@@ -39,6 +41,8 @@ export interface DeviceInfo {
   created_at: number;
   last_seen_at: number | null;
   revoked_at: number | null;
+  /** key ids this device holds (may be absent from an older server) */
+  key_ids?: string[];
   has_wrapped_key: boolean;
   variants: VariantInfo[];
 }
@@ -49,8 +53,31 @@ export interface Enrollment {
   created_at: number;
   expires_at: number;
 }
+export interface AccountSummary {
+  id: string;
+  name: string;
+  primary_key_id: string | null;
+  key_ids: string[];
+}
+export interface KeyNeed {
+  profile_id: string;
+  name: string;
+  key_id: string;
+}
+/** Local mode: the keyring as this device sees it. */
+export interface KeyReport {
+  held: string[];
+  account_keys: string[];
+  primary_key_id: string;
+  has_key: boolean;
+  added: string[];
+  needs: KeyNeed[];
+}
 export interface Overview {
   now: number;
+  account?: AccountSummary | null;
+  /** local mode only */
+  keys?: KeyReport | null;
   profiles: ProfileInfo[];
   devices: DeviceInfo[];
   enrollments: Enrollment[];
@@ -91,6 +118,7 @@ export interface LocalStatus {
   commit?: string;
   enrolled: boolean;
   unlocked: boolean;
+  key_ids?: string[];
   server: string;
   device_id: string;
   device_name: string;
@@ -176,6 +204,13 @@ export interface AwaitingDevice {
   name: string;
   pubkey: string;
   approved_at: number;
+  missing?: string[];
+}
+export interface ShareResult {
+  ok: boolean;
+  shared: string[];
+  skipped: string[];
+  notes: string[];
 }
 export interface JobState {
   id: string;
@@ -189,4 +224,62 @@ export interface UiConfig {
   mode: "remote" | "local";
   version?: string;
   origin?: string;
+}
+
+// ---- remote mode: session and admin ----
+export type SignupState = "none" | "pending" | "denied";
+export interface Session {
+  email: string;
+  account: { id: string; name: string; primary_key_id: string | null; has_key: boolean; disabled: boolean } | null;
+  is_admin: boolean;
+  signup: SignupState;
+}
+export interface AdminAccountRow {
+  id: string;
+  name: string;
+  primary_key_id: string | null;
+  disabled_at: number | null;
+  created_at: number;
+  identities: string[];
+  device_count: number;
+  profile_count: number;
+  bytes: number;
+  last_seen_at: number | null;
+}
+export interface AdminAccount {
+  id: string;
+  name: string;
+  primary_key_id: string | null;
+  disabled_at: number | null;
+  created_at: number;
+  identities: { email: string; created_at: number; last_login_at: number | null }[];
+  devices: { id: string; name: string; created_at: number; last_seen_at: number | null; revoked_at: number | null }[];
+  profiles: { id: string; name: string; key_id: string | null; created_at: number; deleted_at: number | null }[];
+  keys: { key_id: string; created_at: number }[];
+}
+export interface SignupRequest {
+  email: string;
+  status: "pending" | "approved" | "denied";
+  created_at: number;
+  decided_at: number | null;
+  decided_by: string | null;
+}
+export interface AdminEntry {
+  email: string;
+  added_by: string | null;
+  added_at: number | null;
+  bootstrap: boolean;
+  removable: boolean;
+}
+export interface AuditEntry {
+  id: string;
+  at: number;
+  actor_email: string | null;
+  action: string;
+  target: string | null;
+  detail: unknown;
+}
+export interface AuditPage {
+  entries: AuditEntry[];
+  next_before: string | null;
 }
