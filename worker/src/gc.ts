@@ -86,10 +86,21 @@ export async function gcBlobs(env: Env, now: number): Promise<number> {
       .all<{ id: string }>();
     if (results.length === 0) break;
     await env.BLOBS.delete(results.map((r) => blobKey(r.id)));
+    await env.DB.prepare("DELETE FROM blob_owners WHERE blob_id IN (SELECT value FROM json_each(?1))")
+      .bind(JSON.stringify(results.map((r) => r.id)))
+      .run();
     total += results.length;
     if (results.length < 500) break;
   }
   return total;
+}
+
+/** Ownership rows whose blob is gone or whose account no longer exists (merged away). Skips fresh rows' blobs via the join. */
+export async function cleanupOwners(env: Env): Promise<void> {
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM blob_owners WHERE blob_id NOT IN (SELECT id FROM blobs)"),
+    env.DB.prepare("DELETE FROM blob_owners WHERE account_id NOT IN (SELECT id FROM accounts)"),
+  ]);
 }
 
 export async function cleanupAuth(env: Env, now: number): Promise<void> {
@@ -105,6 +116,7 @@ export async function runCron(env: Env, now = Date.now()): Promise<GcStats> {
   const snapshotsPruned = await pruneSnapshots(env, now);
   const orphanRefsDeleted = await deleteOrphanRefs(env, now);
   const blobsDeleted = await gcBlobs(env, now);
+  await cleanupOwners(env);
   console.log(JSON.stringify({ event: "cron", snapshotsPruned, orphanRefsDeleted, blobsDeleted }));
   return { snapshotsPruned, blobsDeleted, orphanRefsDeleted };
 }

@@ -1,0 +1,78 @@
+import { revokeDevice, type UserCtx } from "./auth";
+import { HttpError, auditStmt, json, parseUlid, readJson, validName } from "./util";
+
+const SIGNUP_MAX_OPEN = 50;
+const SIGNUP_RETRY_MS = 24 * 3600 * 1000;
+
+/** GET /app/api/session: who am I, and what may I do. Works for people without an account. */
+export function session(u: UserCtx): Response {
+  return json({
+    email: u.email,
+    account: u.account
+      ? {
+          id: u.account.id,
+          name: u.account.name,
+          primary_key_id: u.account.primary_key_id,
+          has_key: u.account.primary_key_id !== null,
+          disabled: u.account.disabled,
+        }
+      : null,
+    is_admin: u.isAdmin,
+    signup: u.signup,
+  });
+}
+
+/** POST /app/api/signup: ask the admins for an account. Rate limited. */
+export async function signup(env: Env, u: UserCtx): Promise<Response> {
+  if (u.account) throw new HttpError(409, "already_has_account");
+  const now = Date.now();
+  const row = await env.DB.prepare("SELECT status, decided_at FROM signup_requests WHERE email = ?1")
+    .bind(u.email)
+    .first<{ status: string; decided_at: number | null }>();
+  if (row?.status === "pending") return json({ status: "pending" });
+  if (row?.status === "denied" && row.decided_at !== null && now - row.decided_at < SIGNUP_RETRY_MS) {
+    throw new HttpError(429, "signup_cooldown", { retry_after_ms: SIGNUP_RETRY_MS - (now - row.decided_at) });
+  }
+  // The open-request cap is checked inside the write, so concurrent requests cannot overshoot it.
+  await env.DB.prepare(
+    `INSERT INTO signup_requests (email, status, created_at)
+     SELECT ?1, 'pending', ?2 WHERE (SELECT COUNT(*) FROM signup_requests WHERE status = 'pending') < ?3
+     ON CONFLICT (email) DO UPDATE SET status = 'pending', created_at = excluded.created_at, decided_at = NULL, decided_by = NULL
+       WHERE signup_requests.status != 'pending'`,
+  )
+    .bind(u.email, now, SIGNUP_MAX_OPEN)
+    .run();
+  const after = await env.DB.prepare("SELECT status FROM signup_requests WHERE email = ?1").bind(u.email).first<{ status: string }>();
+  if (after?.status !== "pending") throw new HttpError(429, "too_many_signups");
+  return json({ status: "pending" }, 201);
+}
+
+/** PATCH /app/api/account {name} */
+export async function renameAccount(req: Request, env: Env, u: UserCtx, accountId: string): Promise<Response> {
+  const body = await readJson(req);
+  const name = validName(body.name, 64);
+  await env.DB.batch([
+    env.DB.prepare("UPDATE accounts SET name = ?1 WHERE id = ?2").bind(name, accountId),
+    auditStmt(env, u.email, "account.rename", accountId, { name }),
+  ]);
+  return json({ id: accountId, name });
+}
+
+/** GET /app/api/devices */
+export async function listDevices(env: Env, accountId: string): Promise<Response> {
+  const { results } = await env.DB.prepare(
+    `SELECT id, name, pubkey, created_at, last_seen_at, revoked_at FROM devices
+      WHERE account_id = ?1 ORDER BY created_at DESC LIMIT 500`,
+  )
+    .bind(accountId)
+    .all();
+  return json({ devices: results });
+}
+
+/** DELETE /app/api/devices/:did (own account only; a foreign id is a 404). */
+export async function revokeOwnDevice(env: Env, u: UserCtx, accountId: string, did: string): Promise<Response> {
+  parseUlid(did);
+  if (!(await revokeDevice(env, did, accountId))) throw new HttpError(404, "device_not_found");
+  await auditStmt(env, u.email, "device.revoke", did, { account_id: accountId }).run();
+  return json({ ok: true });
+}

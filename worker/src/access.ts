@@ -1,4 +1,4 @@
-import { HttpError, b64urlDecode } from "./util";
+import { HttpError, b64urlDecode, normalizeEmail } from "./util";
 
 interface Jwk {
   kid: string;
@@ -70,13 +70,28 @@ function parsePart(s: string): Record<string, unknown> {
   }
 }
 
+export interface AccessIdentity {
+  email: string; // lower-case, verified by Cloudflare Access
+  sub: string | null;
+}
+
 /**
- * Verifies the request is allowed to reach admin routes. Returns an identity label.
+ * Verifies the request carries a valid Cloudflare Access JWT and returns the identity.
  * Throws HttpError 503 when Access is not configured, 401 when the JWT is bad.
+ * Dev bypass (loopback hosts only): the email comes from X-Dev-Email, default dev@localhost.
  */
-export async function requireAdmin(req: Request, env: Env): Promise<string> {
+export async function verifyAccess(req: Request, env: Env): Promise<AccessIdentity> {
   const host = new URL(req.url).hostname;
-  if (env.DEV_BYPASS_ACCESS === "true" && DEV_HOSTS.has(host)) return "dev-bypass";
+  if (env.DEV_BYPASS_ACCESS === "true" && DEV_HOSTS.has(host)) {
+    const raw = req.headers.get("X-Dev-Email");
+    let email: string;
+    try {
+      email = normalizeEmail(raw ?? "dev@localhost");
+    } catch {
+      throw new HttpError(401, "unauthorized");
+    }
+    return { email, sub: "dev" };
+  }
 
   const domain = env.ACCESS_TEAM_DOMAIN;
   const aud = env.ACCESS_AUD;
@@ -113,5 +128,13 @@ export async function requireAdmin(req: Request, env: Env): Promise<string> {
   const auds = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
   if (!auds.includes(aud)) unauthorized();
   if (claims.iss !== `https://${domain}`) unauthorized();
-  return typeof claims.email === "string" ? claims.email : typeof claims.sub === "string" ? claims.sub : "access";
+  // The email is the identity key. Tokens without one (service tokens) are refused.
+  if (typeof claims.email !== "string") unauthorized("no_email");
+  let email: string;
+  try {
+    email = normalizeEmail(claims.email);
+  } catch {
+    return unauthorized("no_email");
+  }
+  return { email, sub: typeof claims.sub === "string" ? claims.sub : null };
 }

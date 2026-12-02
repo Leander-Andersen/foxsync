@@ -6,12 +6,13 @@ import pubkeyFile from "../../../agent/internal/release/pubkey.pem";
 import { pruneSnapshots } from "../../src/gc";
 import { installScript, releasePubkey } from "../../src/install";
 import { ULID_RE } from "../../src/util";
-import { PUBKEY, baseEnv, call, enrollDevice, jsonOf, newProfile, putBlob, randHex } from "./helpers";
+import { ADMIN, PUBKEY, USER, baseEnv, call, enrollDevice, ensureAccount, jsonOf, newProfile, putBlob, randHex } from "./helpers";
 
 const e = () => baseEnv();
 
 describe("enrollment + tokens", () => {
   it("happy path: start, admin approve, poll, token, /api/me", async () => {
+    await ensureAccount(USER);
     const start = await jsonOf(await call("/api/enroll/start", { method: "POST", json: { name: "laptop", pubkey: PUBKEY } }));
     expect(start.user_code).toMatch(/^[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$/);
     expect(start.expires_in).toBe(900);
@@ -19,10 +20,12 @@ describe("enrollment + tokens", () => {
     const pending = await call("/api/enroll/poll", { method: "POST", json: { device_code: start.device_code } });
     expect(pending.status).toBe(428);
 
-    const list = await jsonOf(await call("/api/admin/enrollments"));
+    // only admins can list pending codes; a normal user has to type the code
+    const list = await jsonOf(await call("/app/api/admin/enrollments", { as: ADMIN }));
     expect(list.enrollments.map((x: any) => x.user_code)).toContain(start.user_code);
+    expect((await call("/app/api/admin/enrollments", { as: USER })).status).toBe(403);
 
-    const ap = await call(`/api/admin/enrollments/${start.user_code.toLowerCase()}/approve`, { method: "POST" });
+    const ap = await call("/app/api/enrollments/approve", { method: "POST", as: USER, json: { user_code: start.user_code.toLowerCase() } });
     expect(ap.status).toBe(200);
 
     const polled = await call("/api/enroll/poll", { method: "POST", json: { device_code: start.device_code } });
@@ -37,7 +40,11 @@ describe("enrollment + tokens", () => {
     expect(tok.expires_in).toBe(900);
     const me = await jsonOf(await call("/api/me", { token: tok.access_token }));
     expect(me.device.id).toBe(p.device_id);
-    expect(me.wrapped_key).toBeNull();
+    expect(me.keys).toEqual([]);
+    expect(me.account).toMatchObject({ name: USER, has_key: false, primary_key_id: null });
+    // the approving user's account owns the device
+    const own = await jsonOf(await call("/app/api/devices", { as: USER }));
+    expect(own.devices.map((d: any) => d.id)).toContain(p.device_id);
 
     // tokens are stored hashed only
     const rows = await env.DB.prepare("SELECT token_hash FROM access_tokens").all<{ token_hash: string }>();
@@ -47,13 +54,15 @@ describe("enrollment + tokens", () => {
 
   it("deny and expiry", async () => {
     const s1 = await jsonOf(await call("/api/enroll/start", { method: "POST", json: { name: "x", pubkey: PUBKEY } }));
-    expect((await call(`/api/admin/enrollments/${s1.user_code}/deny`, { method: "POST" })).status).toBe(200);
+    await ensureAccount(USER);
+    expect((await call("/app/api/enrollments/deny", { method: "POST", as: USER, json: { user_code: s1.user_code } })).status).toBe(200);
     expect((await call("/api/enroll/poll", { method: "POST", json: { device_code: s1.device_code } })).status).toBe(403);
 
     const s2 = await jsonOf(await call("/api/enroll/start", { method: "POST", json: { name: "y", pubkey: PUBKEY } }));
     await env.DB.prepare("UPDATE enrollments SET expires_at = ?1 WHERE user_code = ?2").bind(Date.now() - 1, s2.user_code).run();
     expect((await call("/api/enroll/poll", { method: "POST", json: { device_code: s2.device_code } })).status).toBe(410);
-    expect((await call(`/api/admin/enrollments/${s2.user_code}/approve`, { method: "POST" })).status).toBe(404);
+    expect((await call("/app/api/enrollments/approve", { method: "POST", as: USER, json: { user_code: s2.user_code } })).status).toBe(404);
+    expect((await call("/app/api/enrollments/approve", { method: "POST", as: USER, json: { user_code: "nope" } })).status).toBe(400);
   });
 
   it("validates enrollment input and rate-limits per IP", async () => {
@@ -90,9 +99,9 @@ describe("enrollment + tokens", () => {
 
   it("admin revoke kills tokens", async () => {
     const d = await enrollDevice();
-    expect((await call(`/api/admin/devices/${d.deviceId}`, { method: "DELETE" })).status).toBe(200);
+    expect((await call(`/app/api/devices/${d.deviceId}`, { method: "DELETE", as: USER })).status).toBe(200);
     expect((await call("/api/me", { token: d.access })).status).toBe(401);
-    const list = await jsonOf(await call("/api/admin/devices"));
+    const list = await jsonOf(await call("/app/api/devices", { as: USER }));
     expect(list.devices.find((x: any) => x.id === d.deviceId).revoked_at).toBeGreaterThan(0);
   });
 });
@@ -115,15 +124,16 @@ describe("auth", () => {
   it("admin routes: 503 when Access unconfigured, 401 without JWT", async () => {
     const { withVars } = await import("./helpers");
     const noBypass = withVars({ DEV_BYPASS_ACCESS: "false", ACCESS_TEAM_DOMAIN: "", ACCESS_AUD: "" });
-    expect((await call("/api/admin/devices", {}, noBypass)).status).toBe(503);
+    expect((await call("/app/api/session", {}, noBypass)).status).toBe(503);
     const configured = withVars({ DEV_BYPASS_ACCESS: "false", ACCESS_TEAM_DOMAIN: "team.example.org", ACCESS_AUD: "aud123" });
-    expect((await call("/api/admin/devices", {}, configured)).status).toBe(401);
-    expect((await call("/api/admin/devices", { headers: { "Cf-Access-Jwt-Assertion": "a.b.c" } }, configured)).status).toBe(401);
+    expect((await call("/app/api/session", {}, configured)).status).toBe(401);
+    expect((await call("/app/api/session", { headers: { "Cf-Access-Jwt-Assertion": "a.b.c" } }, configured)).status).toBe(401);
     expect((await call("/app/", {}, noBypass)).status).toBe(503);
   });
 
   it("admin POST from another site is blocked", async () => {
-    const r = await call("/api/admin/enrollments/AAAA-AAAA/deny", { method: "POST", headers: { origin: "https://evil.example" } });
+    await ensureAccount(USER);
+    const r = await call("/app/api/enrollments/deny", { method: "POST", as: USER, json: { user_code: "AAAA-AAAA" }, headers: { origin: "https://evil.example" } });
     expect(r.status).toBe(403);
   });
 });
@@ -189,7 +199,7 @@ describe("profiles, commits, rollback", () => {
     expect((await call(`/api/profiles/${pid}/layers/bogus/head`, { token: d.access })).status).toBe(400);
     expect((await call(`/api/profiles/${"0".repeat(26)}/layers/common/head`, { token: d.access })).status).toBe(404);
     // admin soft delete hides it from devices
-    expect((await call(`/api/admin/profiles/${pid}`, { method: "PATCH", json: { deleted: true } })).status).toBe(200);
+    expect((await call(`/app/api/profiles/${pid}`, { method: "PATCH", as: USER, json: { deleted: true } })).status).toBe(200);
     expect((await call(`/api/profiles/${pid}/layers/common/head`, { token: d.access })).status).toBe(404);
     const after = await jsonOf(await call("/api/profiles", { token: d.access }));
     expect(after.profiles.find((p: any) => p.id === pid)).toBeUndefined();
@@ -200,7 +210,7 @@ describe("profiles, commits, rollback", () => {
     const pid = await newProfile(d);
     expect((await jsonOf(await call(`/api/profiles/${pid}/layers/common/head`, { token: d.access }))).head).toBeNull();
 
-    const c1 = await commit(d, pid, "common", null, { blobs: [randHex(), randHex()] });
+    const c1 = await commit(d, pid, "common", null, { blobs: [await putBlob(d), await putBlob(d)] });
     expect(c1.res.status).toBe(201);
     const s1 = (await jsonOf(c1.res)).id;
     expect(s1).toMatch(ULID_RE);
@@ -269,7 +279,7 @@ describe("profiles, commits, rollback", () => {
     const s2 = (await jsonOf((await commit(d, pid, "common", s1)).res)).id;
     const f1 = (await jsonOf((await commit(d, pid, "firefox", null)).res)).id;
 
-    const rb = await call(`/api/admin/profiles/${pid}/layers/common/head`, { method: "POST", json: { snapshot: s1 } });
+    const rb = await call(`/app/api/profiles/${pid}/layers/common/head`, { method: "POST", as: USER, json: { snapshot: s1 } });
     expect(rb.status).toBe(200);
     expect((await jsonOf(await call(`/api/profiles/${pid}/layers/common/head`, { token: d.access }))).head).toBe(s1);
     // the next commit must now be based on s1
@@ -277,35 +287,9 @@ describe("profiles, commits, rollback", () => {
     expect((await commit(d, pid, "common", s1)).res.status).toBe(201);
 
     // snapshot from another layer / nonexistent are refused
-    expect((await call(`/api/admin/profiles/${pid}/layers/common/head`, { method: "POST", json: { snapshot: f1 } })).status).toBe(404);
-    expect((await call(`/api/admin/profiles/${pid}/layers/common/head`, { method: "POST", json: { snapshot: "0".repeat(26) } })).status).toBe(404);
-    expect((await call(`/api/admin/profiles/${pid}/layers/common/head`, { method: "POST", json: { snapshot: "bad" } })).status).toBe(400);
-  });
-
-  it("wrapped key upload: once per device", async () => {
-    const a = await enrollDevice();
-    const b = await enrollDevice();
-    const url = `/api/devices/${b.deviceId}/wrapped-key`;
-    expect((await call(url, { method: "POST", token: a.access, json: { wrapped: "age-encryption.org/v1\n-> X25519 abc\n" } })).status).toBe(200);
-    expect((await call(url, { method: "POST", token: a.access, json: { wrapped: "again" } })).status).toBe(409);
-    expect((await jsonOf(await call("/api/me", { token: b.access }))).wrapped_key).toContain("age-encryption.org");
-    expect((await call(url, { method: "POST", token: a.access, json: { wrapped: "\u0000" } })).status).toBe(400);
-  });
-
-  it("/api/me account_initialised: true iff a non-revoked device has a wrapped key", async () => {
-    // other tests share this D1: retire their wrapped keys first
-    await env.DB.prepare("UPDATE devices SET revoked_at = 1 WHERE revoked_at IS NULL").run();
-    const a = await enrollDevice();
-    const b = await enrollDevice();
-    expect((await jsonOf(await call("/api/me", { token: a.access }))).account_initialised).toBe(false);
-    expect((await call(`/api/devices/${a.deviceId}/wrapped-key`, { method: "POST", token: a.access, json: { wrapped: "age-encryption.org/v1\n-> X25519 abc\n" } })).status).toBe(200);
-    // b has no key of its own but the account is initialised
-    const meB = await jsonOf(await call("/api/me", { token: b.access }));
-    expect(meB.wrapped_key).toBeNull();
-    expect(meB.account_initialised).toBe(true);
-    // revoking the only wrapped device un-initialises the account again
-    expect((await call(`/api/admin/devices/${a.deviceId}`, { method: "DELETE" })).status).toBe(200);
-    expect((await jsonOf(await call("/api/me", { token: b.access }))).account_initialised).toBe(false);
+    expect((await call(`/app/api/profiles/${pid}/layers/common/head`, { method: "POST", as: USER, json: { snapshot: f1 } })).status).toBe(404);
+    expect((await call(`/app/api/profiles/${pid}/layers/common/head`, { method: "POST", as: USER, json: { snapshot: "0".repeat(26) } })).status).toBe(404);
+    expect((await call(`/app/api/profiles/${pid}/layers/common/head`, { method: "POST", as: USER, json: { snapshot: "bad" } })).status).toBe(400);
   });
 });
 

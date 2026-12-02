@@ -3,7 +3,7 @@
 A runbook for the owner. Nothing in it is done for you. Every step runs on your own machine or in
 your own Cloudflare dashboard, and every step is yours to run or skip.
 
-Assumptions: Cloudflare account "you@example.com", domain `foxsync.isame12.no`, a
+Assumptions: your Cloudflare account, domain `foxsync.isame12.no`, a
 checkout of this repo, Node 24, Go (`~/.local/go/bin`) and `openssl` 3.x.
 
 Everything here is public-safe except two things you keep private: the **release signing key**
@@ -38,7 +38,10 @@ All data stays in the EU (DESIGN section 7). Do not use KV.
 ## 3. Apply the migrations to the real database
 
 1. `cd worker && npx wrangler d1 migrations apply DB --remote`
-2. Answer `y` to the list of migrations (0001_init, 0002_variants).
+2. Answer `y` to the list of migrations (0001_init, 0002_variants, 0003_accounts). If the database already
+   holds devices or profiles (a single-user install from before accounts), 0003 puts all of them, their key
+   and their blobs into one account named `default`. After deploying, a bootstrap admin attaches their email to
+   it: admin view, account `default`, add identity.
 
 ## 4. Custom domain `foxsync.isame12.no`
 
@@ -54,35 +57,44 @@ The `isame12.no` zone must be in the same Cloudflare account.
 2. Deploy once (step 6 does this). Cloudflare creates the DNS record and the certificate itself.
    Or add the custom domain in the dashboard: Workers & Pages, foxsync, Settings, Domains & Routes.
 
-## 5. Cloudflare Access (protects the admin GUI)
+## 5. Cloudflare Access and the admin secret
 
-The Worker refuses `/app/*` and `/api/admin/*` unless a valid Access token arrives. Until you finish
-this step those routes answer `503 access_not_configured`, which is the safe state.
+The Worker refuses everything under `/app/` unless a valid Access token arrives, and it only accepts a token
+whose AUD is the one configured below. Until you finish this step `/app/*` answers `503 access_not_configured`,
+which is the safe state. Several people can have accounts (DESIGN section 14); Access only proves who they are,
+the Worker decides what they may do.
 
 1. Zero Trust dashboard, Access, Applications, Add an application, Self-hosted.
-2. Name `foxsync`. Add two destinations on the domain `foxsync.isame12.no`:
-   - path `/app/*`
-   - path `/api/admin/*`
-3. Policy: action **Allow**, include **Emails** and enter only your own address. Nobody else. No
-   "everyone" or "any valid email" rules. Add no Bypass policy.
-4. Do NOT put `/api/*` as a whole, `/install.sh`, `/agent/*` or `/policy` behind Access. Devices
-   and the installer use those without a browser login (devices authenticate with bearer tokens).
-5. Save. Open the application's overview and copy two values:
+2. Application 1, name `foxsync`. One destination on the domain `foxsync.isame12.no`: path `/app/*`
+   (nothing else). Policy: action **Allow**, with the people who may even reach the sign-up page. Use the
+   login methods or email domains you trust; anyone who passes becomes a sign-up request that an admin
+   still has to approve. Do not add a Bypass policy to this application.
+3. Application 2 (so a wildcard or catch-all Access app cannot swallow the public paths), name
+   `foxsync-public`, self-hosted, destinations on `foxsync.isame12.no` with paths `/install.sh`, `/policy`,
+   `/agent/*` and `/api/*`. Policy: action **Bypass**, include **Everyone**. These are reached by the
+   installer and by devices, which authenticate with bearer tokens (devices) or are public signed content.
+4. Save. Open application 1 and copy two values:
    - the **team domain** (Zero Trust, Settings, Custom Pages shows `<team>.cloudflareaccess.com`)
-   - the **Application Audience (AUD) tag**
-6. Put them in `worker/wrangler.toml`, `[vars]`:
+   - the **Application Audience (AUD) tag** of application 1 only
+5. Put them in `worker/wrangler.toml`, `[vars]`:
    ```toml
    ACCESS_TEAM_DOMAIN = "<team>.cloudflareaccess.com"
-   ACCESS_AUD = "<the aud tag>"
+   ACCESS_AUD = "<the aud tag of application 1>"
    ```
    Neither is a secret. Leave `DEV_BYPASS_ACCESS = "false"`.
+6. Set the bootstrap admins. These are comma separated emails, are always admins, cannot be removed in the
+   GUI and are the break-glass path. They are personal data, so they are a secret and never go into the repo:
+   `cd worker && npx wrangler secret put BOOTSTRAP_ADMINS` and enter e.g. `you@example.org,spare@example.org`.
+   (For local `wrangler dev` put `BOOTSTRAP_ADMINS=...` in `worker/.dev.vars`, which is gitignored.)
+7. After the first deploy: open `/app/` and sign in with an admin email. You have no account yet, so press
+   "request account", then in the admin view approve your own request (it creates your account).
 
 ## 6. First Worker deploy
 
 1. Build the GUI the Worker serves: `cd ui && npm ci && npm run build`
 2. Deploy: `cd worker && npx wrangler deploy`
 3. Check: `curl -s https://foxsync.isame12.no/policy | head -c 200` shows the policy, and
-   `curl -si https://foxsync.isame12.no/api/admin/devices` shows 401/302 and not data.
+   `curl -si https://foxsync.isame12.no/app/api/session` shows 401/302 and not data.
    Opening `https://foxsync.isame12.no/app/` in a browser asks you to log in with Access.
 
 ## 7. Check which signing state you are in
@@ -125,8 +137,8 @@ sha256 and says so, and agents refuse to self-update (they log why). The next st
    `curl -fsSL https://foxsync.isame12.no/install.sh | sh`
 2. The installer fetches the manifest, verifies the signature (openssl 3 present) and the sha256,
    installs `~/.local/bin/foxsync`, and starts `foxsync enroll`.
-3. Enroll prints a code and a **Key fingerprint**. Open the URL it prints (behind Access), find the
-   code, check it matches, and approve it.
+3. Enroll prints a code and a **Key fingerprint**. Open the URL it prints (behind Access), type the code,
+   check the fingerprint, and approve it. The device joins the account you are signed in as.
 4. On the very first device it asks "Is this the FIRST device?" Answer `y`. It then prints the
    **recovery key once**. Write it down and keep it offline. It is the only way to read your data
    on a new device without another device's help.

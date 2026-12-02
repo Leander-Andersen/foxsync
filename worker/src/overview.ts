@@ -76,19 +76,32 @@ interface LayerInfo {
   commits: number;
 }
 
-/** Profiles with per-layer head info, devices with their reported variants. Metadata only. */
-export async function overview(env: Env, admin: boolean): Promise<Response> {
+/**
+ * Profiles with per-layer head info, devices with their reported variants, all inside one account. Metadata only.
+ * `full` (the GUI) also lists deleted profiles and revoked devices; the device view hides them.
+ */
+export async function overview(env: Env, accountId: string, full: boolean): Promise<Response> {
   const now = Date.now();
   const { results: profs } = await env.DB.prepare(
-    `SELECT id, name, created_at, deleted_at FROM profiles ${admin ? "" : "WHERE deleted_at IS NULL"} ORDER BY created_at LIMIT 1000`,
-  ).all<{ id: string; name: string; created_at: number; deleted_at: number | null }>();
+    `SELECT id, name, key_id, created_at, deleted_at FROM profiles
+      WHERE account_id = ?1 ${full ? "" : "AND deleted_at IS NULL"} ORDER BY created_at LIMIT 1000`,
+  )
+    .bind(accountId)
+    .all<{ id: string; name: string; key_id: string | null; created_at: number; deleted_at: number | null }>();
   const { results: heads } = await env.DB.prepare(
     `SELECT h.profile_id AS profile_id, h.layer AS layer, h.snapshot_id AS head, s.created_at AS created_at, s.size AS size, h.updated_at AS updated_at
-       FROM layer_heads h LEFT JOIN snapshots s ON s.id = h.snapshot_id LIMIT 5000`,
-  ).all<{ profile_id: string; layer: string; head: string; created_at: number | null; size: number | null; updated_at: number }>();
+       FROM layer_heads h JOIN profiles p ON p.id = h.profile_id AND p.account_id = ?1
+       LEFT JOIN snapshots s ON s.id = h.snapshot_id LIMIT 5000`,
+  )
+    .bind(accountId)
+    .all<{ profile_id: string; layer: string; head: string; created_at: number | null; size: number | null; updated_at: number }>();
   const { results: counts } = await env.DB.prepare(
-    "SELECT profile_id, layer, COUNT(*) AS n FROM snapshots GROUP BY profile_id, layer LIMIT 5000",
-  ).all<{ profile_id: string; layer: string; n: number }>();
+    `SELECT s.profile_id AS profile_id, s.layer AS layer, COUNT(*) AS n
+       FROM snapshots s JOIN profiles p ON p.id = s.profile_id AND p.account_id = ?1
+      GROUP BY s.profile_id, s.layer LIMIT 5000`,
+  )
+    .bind(accountId)
+    .all<{ profile_id: string; layer: string; n: number }>();
   const layers = new Map<string, Record<string, LayerInfo>>();
   const slot = (pid: string) => {
     let m = layers.get(pid);
@@ -109,13 +122,26 @@ export async function overview(env: Env, admin: boolean): Promise<Response> {
   }
 
   const { results: devs } = await env.DB.prepare(
-    `SELECT id, name, created_at, last_seen_at, revoked_at, (wrapped_key IS NOT NULL) AS has_wrapped_key
-       FROM devices ${admin ? "" : "WHERE revoked_at IS NULL"} ORDER BY created_at DESC LIMIT 500`,
-  ).all<{ id: string; name: string; created_at: number; last_seen_at: number | null; revoked_at: number | null; has_wrapped_key: number }>();
+    `SELECT id, name, created_at, last_seen_at, revoked_at FROM devices
+      WHERE account_id = ?1 ${full ? "" : "AND revoked_at IS NULL"} ORDER BY created_at DESC LIMIT 500`,
+  )
+    .bind(accountId)
+    .all<{ id: string; name: string; created_at: number; last_seen_at: number | null; revoked_at: number | null }>();
+  const { results: dkeys } = await env.DB.prepare(
+    "SELECT dk.device_id AS device_id, dk.key_id AS key_id FROM device_keys dk JOIN devices d ON d.id = dk.device_id WHERE d.account_id = ?1 LIMIT 5000",
+  )
+    .bind(accountId)
+    .all<{ device_id: string; key_id: string }>();
+  const keysByDev = new Map<string, string[]>();
+  for (const k of dkeys) keysByDev.set(k.device_id, [...(keysByDev.get(k.device_id) ?? []), k.key_id]);
   const { results: vars } = await env.DB.prepare(
-    `SELECT device_id, profile_id, family, local_name, last_push_at, last_apply_at, pending_remote, in_use, guard, conflicts, reported_at
-       FROM device_variants LIMIT 5000`,
-  ).all<Record<string, any>>();
+    `SELECT v.device_id AS device_id, v.profile_id AS profile_id, v.family AS family, v.local_name AS local_name,
+            v.last_push_at AS last_push_at, v.last_apply_at AS last_apply_at, v.pending_remote AS pending_remote,
+            v.in_use AS in_use, v.guard AS guard, v.conflicts AS conflicts, v.reported_at AS reported_at
+       FROM device_variants v JOIN devices d ON d.id = v.device_id WHERE d.account_id = ?1 LIMIT 5000`,
+  )
+    .bind(accountId)
+    .all<Record<string, any>>();
   const byDev = new Map<string, unknown[]>();
   for (const v of vars) {
     let g: unknown = null;
@@ -143,56 +169,72 @@ export async function overview(env: Env, admin: boolean): Promise<Response> {
     byDev.set(v.device_id as string, arr);
   }
 
-  const out: Record<string, unknown> = {
+  const acc = await env.DB.prepare("SELECT id, name, primary_key_id FROM accounts WHERE id = ?1").bind(accountId).first<{
+    id: string;
+    name: string;
+    primary_key_id: string | null;
+  }>();
+  const { results: akeys } = await env.DB.prepare("SELECT key_id FROM account_keys WHERE account_id = ?1 ORDER BY key_id")
+    .bind(accountId)
+    .all<{ key_id: string }>();
+
+  return json({
     now,
+    account: acc ? { ...acc, key_ids: akeys.map((k) => k.key_id) } : null,
     profiles: profs.map((p) => ({
       id: p.id,
       name: p.name,
+      key_id: p.key_id,
       created_at: p.created_at,
-      deleted_at: admin ? p.deleted_at : null,
+      deleted_at: full ? p.deleted_at : null,
       layers: slot(p.id),
     })),
-    devices: devs.map((d) => ({
-      id: d.id,
-      name: d.name,
-      created_at: d.created_at,
-      last_seen_at: d.last_seen_at,
-      revoked_at: d.revoked_at,
-      has_wrapped_key: d.has_wrapped_key === 1,
-      variants: byDev.get(d.id) ?? [],
-    })),
-  };
-  if (admin) {
-    const { results } = await env.DB.prepare(
-      `SELECT user_code, name, pubkey, created_at, expires_at FROM enrollments
-        WHERE status = 'pending' AND expires_at > ?1 ORDER BY created_at DESC LIMIT 100`,
-    )
-      .bind(now)
-      .all();
-    out.enrollments = results;
-  }
-  return json(out);
+    devices: devs.map((d) => {
+      const key_ids = keysByDev.get(d.id) ?? [];
+      return {
+        id: d.id,
+        name: d.name,
+        created_at: d.created_at,
+        last_seen_at: d.last_seen_at,
+        revoked_at: d.revoked_at,
+        key_ids,
+        has_wrapped_key: key_ids.length > 0,
+        variants: byDev.get(d.id) ?? [],
+      };
+    }),
+  });
 }
 
-/** Approved, non-revoked devices that hold no wrapped master key yet (the caller excluded). */
+/** Approved, non-revoked devices of the caller's account that lack at least one account key (the caller excluded). */
 export async function awaitingKey(env: Env, dev: DeviceCtx): Promise<Response> {
   const { results } = await env.DB.prepare(
-    `SELECT id, name, pubkey, created_at AS approved_at FROM devices
-      WHERE revoked_at IS NULL AND wrapped_key IS NULL AND id != ?1 ORDER BY created_at DESC LIMIT 100`,
+    `SELECT d.id AS id, d.name AS name, d.pubkey AS pubkey, d.created_at AS approved_at,
+            (SELECT json_group_array(k.key_id) FROM account_keys k
+              WHERE k.account_id = d.account_id
+                AND NOT EXISTS (SELECT 1 FROM device_keys dk WHERE dk.device_id = d.id AND dk.key_id = k.key_id)) AS missing
+       FROM devices d
+      WHERE d.account_id = ?1 AND d.revoked_at IS NULL AND d.id != ?2
+        AND EXISTS (SELECT 1 FROM account_keys k WHERE k.account_id = d.account_id
+                     AND NOT EXISTS (SELECT 1 FROM device_keys dk WHERE dk.device_id = d.id AND dk.key_id = k.key_id))
+      ORDER BY d.created_at DESC LIMIT 100`,
   )
-    .bind(dev.id)
-    .all();
-  return json({ devices: results });
+    .bind(dev.accountId, dev.id)
+    .all<{ id: string; name: string; pubkey: string; approved_at: number; missing: string }>();
+  return json({
+    devices: results.map((r) => ({ ...r, missing: JSON.parse(r.missing) as string[] })),
+  });
 }
 
 const SNAP_PAGE_COLS =
   "s.id AS id, s.profile_id AS profile_id, s.layer AS layer, s.parent_id AS parent_id, s.merge_parent_id AS merge_parent_id, s.device_id AS device_id, d.name AS device_name, s.created_at AS created_at, s.size AS size";
 
 /** Snapshot history of one layer, newest first, paged with ?before=<snapshot id>&limit=. */
-export async function snapshotPage(env: Env, pid: string, layerRaw: string, url: URL, withManifest: boolean): Promise<Response> {
+export async function snapshotPage(env: Env, accountId: string, pid: string, layerRaw: string, url: URL, withManifest: boolean): Promise<Response> {
   parseUlid(pid);
   const layer = parseLayer(layerRaw);
-  const exists = await env.DB.prepare("SELECT 1 AS x FROM profiles WHERE id = ?1" + (withManifest ? " AND deleted_at IS NULL" : "")).bind(pid).first();
+  const exists = await env.DB.prepare("SELECT 1 AS x FROM profiles WHERE id = ?1 AND account_id = ?2" + (withManifest ? " AND deleted_at IS NULL" : ""))
+    .bind(pid, accountId)
+    .first();
   if (!exists) throw new HttpError(404, "profile_not_found");
   const lim = url.searchParams.get("limit");
   let limit = 50;
@@ -207,7 +249,7 @@ export async function snapshotPage(env: Env, pid: string, layerRaw: string, url:
   const { results } = await env.DB.prepare(
     `SELECT ${cols} FROM snapshots s LEFT JOIN devices d ON d.id = s.device_id
       WHERE s.profile_id = ?1 AND s.layer = ?2
-        AND (?3 IS NULL OR (s.created_at, s.id) < (SELECT created_at, id FROM snapshots WHERE id = ?3))
+        AND (?3 IS NULL OR (s.created_at, s.id) < (SELECT created_at, id FROM snapshots WHERE id = ?3 AND profile_id = ?1))
       ORDER BY s.created_at DESC, s.id DESC LIMIT ?4`,
   )
     .bind(pid, layer, beforeId, limit)

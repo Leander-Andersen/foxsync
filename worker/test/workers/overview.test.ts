@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { call, enrollDevice, jsonOf, newProfile, putBlob, type Dev } from "./helpers";
+import { USER, call, enrollDevice, jsonOf, newProfile, putBlob, type Dev } from "./helpers";
 
 async function commit(d: Dev, pid: string, layer: string, base: string | null, extra: Record<string, unknown> = {}) {
   const manifest = await putBlob(d);
@@ -45,7 +45,7 @@ describe("device variants and overview", () => {
     expect(put.status).toBe(200);
     await call("/api/devices/me/variants", { method: "PUT", token: b.access, json: [variant(pid, { pending_remote: true })] });
 
-    const ov = await jsonOf(await call("/api/admin/overview"));
+    const ov = await jsonOf(await call("/app/api/overview", { as: USER }));
     const p = ov.profiles.find((x: any) => x.id === pid);
     expect(p.name).toBe("Main");
     expect(p.layers.common.head).toBe(c2.id);
@@ -55,24 +55,26 @@ describe("device variants and overview", () => {
     expect(p.layers.waterfox.head).toBeNull();
     const da = ov.devices.find((x: any) => x.id === a.deviceId);
     expect(da.name).toBe("laptop");
-    expect(da.has_wrapped_key).toBe(false);
+    expect(da.has_wrapped_key).toBe(true); // a made the account key
+    expect(da.key_ids).toHaveLength(1);
+    expect(ov.devices.find((x: any) => x.id === b.deviceId).key_ids).toEqual([]);
     expect(da.variants).toHaveLength(2);
     expect(da.variants.find((v: any) => v.family === "waterfox").guard).toEqual({ flagged: true, opened_by: "firefox", restored: false });
     expect(da.variants.find((v: any) => v.family === "firefox")).toMatchObject({ in_use: true, conflicts: 2, pending_remote: false });
     expect(ov.devices.find((x: any) => x.id === b.deviceId).variants[0].pending_remote).toBe(true);
-    expect(Array.isArray(ov.enrollments)).toBe(true);
+    expect(ov.enrollments).toBeUndefined(); // codes are typed, never listed to users
 
     // a new report replaces the previous one
     await call("/api/devices/me/variants", { method: "PUT", token: a.access, json: [] });
-    const ov2 = await jsonOf(await call("/api/admin/overview"));
+    const ov2 = await jsonOf(await call("/app/api/overview", { as: USER }));
     expect(ov2.devices.find((x: any) => x.id === a.deviceId).variants).toEqual([]);
 
     // device overview: same metadata, no deleted profiles, no enrollments
-    await call(`/api/admin/profiles/${pid}`, { method: "PATCH", json: { deleted: true } });
+    await call(`/app/api/profiles/${pid}`, { method: "PATCH", as: USER, json: { deleted: true } });
     const dov = await jsonOf(await call("/api/overview", { token: a.access }));
     expect(dov.profiles.find((x: any) => x.id === pid)).toBeUndefined();
     expect(dov.enrollments).toBeUndefined();
-    const aov = await jsonOf(await call("/api/admin/overview"));
+    const aov = await jsonOf(await call("/app/api/overview", { as: USER }));
     expect(aov.profiles.find((x: any) => x.id === pid).deleted_at).toBeGreaterThan(0);
   });
 
@@ -124,7 +126,7 @@ describe("snapshot history", () => {
     await new Promise((r) => setTimeout(r, 3));
     const s3 = await commit(a, pid, "common", s2.id);
 
-    const all = await jsonOf(await call(`/api/admin/profiles/${pid}/layers/common/snapshots`));
+    const all = await jsonOf(await call(`/app/api/profiles/${pid}/layers/common/snapshots`, { as: USER }));
     expect(all.snapshots.map((s: any) => s.id)).toEqual([s3.id, s2.id, s1.id]);
     expect(all.head).toBe(s3.id);
     const m = all.snapshots.find((s: any) => s.id === s2.id);
@@ -132,45 +134,19 @@ describe("snapshot history", () => {
     expect(all.snapshots[0].manifest_blob).toBeUndefined(); // admin view: no blob ids
     expect(all.next_before).toBeNull();
 
-    const p1 = await jsonOf(await call(`/api/admin/profiles/${pid}/layers/common/snapshots?limit=2`));
+    const p1 = await jsonOf(await call(`/app/api/profiles/${pid}/layers/common/snapshots?limit=2`, { as: USER }));
     expect(p1.snapshots).toHaveLength(2);
     expect(p1.next_before).toBe(s2.id);
-    const p2 = await jsonOf(await call(`/api/admin/profiles/${pid}/layers/common/snapshots?limit=2&before=${p1.next_before}`));
+    const p2 = await jsonOf(await call(`/app/api/profiles/${pid}/layers/common/snapshots?limit=2&before=${p1.next_before}`, { as: USER }));
     expect(p2.snapshots.map((s: any) => s.id)).toEqual([s1.id]);
 
-    expect((await call(`/api/admin/profiles/${pid}/layers/common/snapshots?before=nope`)).status).toBe(400);
-    expect((await call(`/api/admin/profiles/${pid}/layers/common/snapshots?limit=x`)).status).toBe(400);
-    expect((await call(`/api/admin/profiles/${pid}/layers/bogus/snapshots`)).status).toBe(400);
-    expect((await call(`/api/admin/profiles/${"0".repeat(26)}/layers/common/snapshots`)).status).toBe(404);
+    expect((await call(`/app/api/profiles/${pid}/layers/common/snapshots?before=nope`, { as: USER })).status).toBe(400);
+    expect((await call(`/app/api/profiles/${pid}/layers/common/snapshots?limit=x`, { as: USER })).status).toBe(400);
+    expect((await call(`/app/api/profiles/${pid}/layers/bogus/snapshots`, { as: USER })).status).toBe(400);
+    expect((await call(`/app/api/profiles/${"0".repeat(26)}/layers/common/snapshots`, { as: USER })).status).toBe(404);
 
     const dev = await jsonOf(await call(`/api/profiles/${pid}/layers/common/snapshots?limit=1`, { token: a.access }));
     expect(dev.snapshots[0].manifest_blob).toMatch(/^[0-9a-f]{64}$/); // the agent needs it
     expect(dev.snapshots[0].device_name).toBe("alpha");
-  });
-});
-
-describe("key wrapping split", () => {
-  it("awaiting-key lists approved devices without a wrapped key, excluding the caller and revoked ones", async () => {
-    await env.DB.prepare("UPDATE devices SET revoked_at = 1 WHERE revoked_at IS NULL").run();
-    const a = await enrollDevice("holder");
-    const b = await enrollDevice("newbie");
-    const c = await enrollDevice("gone");
-    await call(`/api/admin/devices/${c.deviceId}`, { method: "DELETE" });
-
-    const list = await jsonOf(await call("/api/devices/awaiting-key", { token: a.access }));
-    expect(list.devices.map((d: any) => d.id)).toEqual([b.deviceId]);
-    expect(list.devices[0]).toMatchObject({ name: "newbie", pubkey: expect.stringMatching(/^age1/) });
-    expect(list.devices[0].approved_at).toBeGreaterThan(0);
-    expect((await call("/api/devices/awaiting-key")).status).toBe(401);
-
-    // wrapping for a listed device works once; then the device leaves the list
-    const url = `/api/devices/${b.deviceId}/wrapped-key`;
-    expect((await call(url, { method: "POST", token: a.access, json: { wrapped: "age-encryption.org/v1\n-> X25519 abc\n" } })).status).toBe(200);
-    expect((await jsonOf(await call("/api/devices/awaiting-key", { token: a.access }))).devices).toEqual([]);
-    // not for a revoked device, and never over an existing key
-    expect((await call(`/api/devices/${c.deviceId}/wrapped-key`, { method: "POST", token: a.access, json: { wrapped: "x" } })).status).toBe(404);
-    expect((await call(url, { method: "POST", token: a.access, json: { wrapped: "x" } })).status).toBe(409);
-    // the admin-only approval stays admin-only: devices cannot approve enrollments
-    expect((await call("/api/admin/enrollments/AAAA-AAAA/approve", { method: "POST", token: a.access, headers: { origin: "https://evil.example" } })).status).toBe(403);
   });
 });

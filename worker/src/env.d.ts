@@ -8,6 +8,8 @@ declare namespace Cloudflare {
     ACCESS_TEAM_DOMAIN: string;
     ACCESS_AUD: string;
     DEV_BYPASS_ACCESS: string;
+    /** Secret (wrangler secret put BOOTSTRAP_ADMINS): comma separated admin emails. Never in wrangler.toml. */
+    BOOTSTRAP_ADMINS?: string;
   }
 }
 type Env = Cloudflare.Env;

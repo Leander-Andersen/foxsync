@@ -1,28 +1,31 @@
 import policy from "../../policy/default.json";
-import { requireAdmin } from "./access";
+import { verifyAccess } from "./access";
+import * as Adm from "./admin";
 import { serveAgent } from "./agent";
-import { authDevice, revokeDevice } from "./auth";
-import {
-  adminDecide,
-  adminListDevices,
-  adminListEnrollments,
-  enrollPoll,
-  enrollStart,
-  tokenExchange,
-} from "./enroll";
+import { authDevice, requireAccount, requireAdminUser, resolveUser, type AccountInfo, type DeviceCtx, type UserCtx } from "./auth";
+import { adminListEnrollments, enrollPoll, enrollStart, tokenExchange, userDecide } from "./enroll";
 import { runCron } from "./gc";
 import { installScript } from "./install";
+import * as K from "./keys";
 import * as O from "./overview";
 import * as P from "./profiles";
-import { HttpError, json, parseUlid } from "./util";
+import * as U from "./users";
+import { HttpError, json, readJson } from "./util";
 
 export { ProfileDO } from "./do";
 
 type Params = Record<string, string>;
+/**
+ * public:  no auth (rate limited or signed content)
+ * device:  bearer token -> device -> account
+ * session: Access JWT, any identity (also people without an account)
+ * user:    Access JWT + an enabled account
+ * admin:   Access JWT + global admin
+ */
 interface Route {
   method: string;
   parts: string[];
-  scope: "public" | "device" | "admin";
+  scope: "public" | "device" | "session" | "user" | "admin";
   handler: (c: Ctx) => Promise<Response>;
 }
 interface Ctx {
@@ -30,7 +33,9 @@ interface Ctx {
   env: Env;
   url: URL;
   p: Params;
-  dev: { id: string; name: string };
+  dev: DeviceCtx;
+  user: UserCtx;
+  acc: AccountInfo;
 }
 
 const routes: Route[] = [];
@@ -45,47 +50,75 @@ add("POST", "/api/enroll/start", "public", (c) => enrollStart(c.req, c.env));
 add("POST", "/api/enroll/poll", "public", (c) => enrollPoll(c.req, c.env));
 add("POST", "/api/token", "public", (c) => tokenExchange(c.req, c.env));
 
-// ---- device ----
-add("GET", "/api/me", "device", (c) => P.me(c.env, c.dev));
-add("GET", "/api/profiles", "device", (c) => P.listProfiles(c.env));
+// ---- device (bearer token; everything inside the device's account) ----
+add("GET", "/api/me", "device", (c) => K.me(c.env, c.dev));
+add("POST", "/api/keys", "device", (c) => K.createFirstKey(c.req, c.env, c.dev));
+add("POST", "/api/devices/:did/keys", "device", (c) => K.shareKey(c.req, c.env, c.dev, c.p.did!));
+add("GET", "/api/profiles", "device", (c) => P.listProfiles(c.env, c.dev.accountId));
 add("POST", "/api/profiles", "device", (c) => P.createProfile(c.req, c.env, c.dev));
-add("PATCH", "/api/profiles/:pid", "device", (c) => P.renameProfile(c.req, c.env, c.p.pid!));
-add("GET", "/api/profiles/:pid/layers/:layer/head", "device", (c) => P.getHead(c.env, c.p.pid!, c.p.layer!));
+add("PATCH", "/api/profiles/:pid", "device", (c) => P.renameProfile(c.req, c.env, c.dev.accountId, c.p.pid!));
+add("GET", "/api/profiles/:pid/layers/:layer/head", "device", (c) => P.getHead(c.env, c.dev.accountId, c.p.pid!, c.p.layer!));
 add("POST", "/api/profiles/:pid/layers/:layer/commits", "device", (c) =>
   P.commit(c.req, c.env, c.dev, c.p.pid!, c.p.layer!),
 );
 add("GET", "/api/profiles/:pid/layers/:layer/snapshots", "device", (c) =>
-  O.snapshotPage(c.env, c.p.pid!, c.p.layer!, c.url, true),
+  O.snapshotPage(c.env, c.dev.accountId, c.p.pid!, c.p.layer!, c.url, true),
 );
 add("PUT", "/api/devices/me/variants", "device", (c) => O.putVariants(c.req, c.env, c.dev));
 add("GET", "/api/devices/awaiting-key", "device", (c) => O.awaitingKey(c.env, c.dev));
-add("GET", "/api/overview", "device", (c) => O.overview(c.env, false));
-add("GET", "/api/snapshots/:sid", "device", (c) => P.getSnapshot(c.env, c.p.sid!));
-add("POST", "/api/blobs/check", "device", (c) => P.blobsCheck(c.req, c.env));
-add("PUT", "/api/blobs/:id", "device", (c) => P.blobPut(c.req, c.env, c.p.id!));
-add("GET", "/api/blobs/:id", "device", (c) => P.blobGet(c.env, c.p.id!));
-add("POST", "/api/devices/:did/wrapped-key", "device", (c) => P.setWrappedKey(c.req, c.env, c.dev, c.p.did!));
+add("GET", "/api/overview", "device", (c) => O.overview(c.env, c.dev.accountId, false));
+add("GET", "/api/snapshots/:sid", "device", (c) => P.getSnapshot(c.env, c.dev.accountId, c.p.sid!));
+add("POST", "/api/blobs/check", "device", (c) => P.blobsCheck(c.req, c.env, c.dev.accountId));
+add("PUT", "/api/blobs/:id", "device", (c) => P.blobPut(c.req, c.env, c.dev.accountId, c.p.id!));
+add("GET", "/api/blobs/:id", "device", (c) => P.blobGet(c.env, c.dev.accountId, c.p.id!));
 
-// ---- admin (Cloudflare Access) ----
-add("GET", "/api/admin/enrollments", "admin", (c) => adminListEnrollments(c.env));
-add("POST", "/api/admin/enrollments/:code/approve", "admin", (c) => adminDecide(c.env, c.p.code!, true));
-add("POST", "/api/admin/enrollments/:code/deny", "admin", (c) => adminDecide(c.env, c.p.code!, false));
-add("GET", "/api/admin/devices", "admin", (c) => adminListDevices(c.env));
-add("DELETE", "/api/admin/devices/:did", "admin", async (c) => {
-  parseUlid(c.p.did);
-  const ok = await revokeDevice(c.env, c.p.did!);
-  if (!ok) throw new HttpError(404, "device_not_found");
-  return json({ ok: true });
-});
-add("GET", "/api/admin/overview", "admin", (c) => O.overview(c.env, true));
-add("GET", "/api/admin/profiles/:pid/layers/:layer/snapshots", "admin", (c) =>
-  O.snapshotPage(c.env, c.p.pid!, c.p.layer!, c.url, false),
+// ---- browser, any Access identity ----
+add("GET", "/app/api/session", "session", async (c) => U.session(c.user));
+add("POST", "/app/api/signup", "session", (c) => U.signup(c.env, c.user));
+
+// ---- browser, own account ----
+add("PATCH", "/app/api/account", "user", (c) => U.renameAccount(c.req, c.env, c.user, c.acc.id));
+add("GET", "/app/api/overview", "user", (c) => O.overview(c.env, c.acc.id, true));
+add("GET", "/app/api/profiles", "user", (c) => P.listProfiles(c.env, c.acc.id, true));
+add("PATCH", "/app/api/profiles/:pid", "user", (c) => P.userPatchProfile(c.req, c.env, c.acc.id, c.p.pid!));
+add("GET", "/app/api/profiles/:pid/layers/:layer/snapshots", "user", (c) =>
+  O.snapshotPage(c.env, c.acc.id, c.p.pid!, c.p.layer!, c.url, false),
 );
-add("GET", "/api/admin/profiles", "admin", (c) => P.listProfiles(c.env, true));
-add("PATCH", "/api/admin/profiles/:pid", "admin", (c) => P.adminPatchProfile(c.req, c.env, c.p.pid!));
-add("POST", "/api/admin/profiles/:pid/layers/:layer/head", "admin", (c) =>
-  P.adminSetHead(c.req, c.env, c.p.pid!, c.p.layer!),
+add("POST", "/app/api/profiles/:pid/layers/:layer/head", "user", (c) =>
+  P.userSetHead(c.req, c.env, c.acc.id, c.p.pid!, c.p.layer!),
 );
+add("GET", "/app/api/devices", "user", (c) => U.listDevices(c.env, c.acc.id));
+add("DELETE", "/app/api/devices/:did", "user", (c) => U.revokeOwnDevice(c.env, c.user, c.acc.id, c.p.did!));
+add("POST", "/app/api/enrollments/approve", "user", async (c) =>
+  userDecide(c.env, c.acc.id, c.user.email, userCode(await readJson(c.req)), true),
+);
+add("POST", "/app/api/enrollments/deny", "user", async (c) =>
+  userDecide(c.env, c.acc.id, c.user.email, userCode(await readJson(c.req)), false),
+);
+
+// ---- browser, global admin ----
+const A = "/app/api/admin";
+add("GET", `${A}/accounts`, "admin", (c) => Adm.listAccounts(c.env));
+add("GET", `${A}/accounts/:id`, "admin", (c) => Adm.getAccount(c.env, c.p.id!));
+add("POST", `${A}/accounts/:id/disable`, "admin", (c) => Adm.setDisabled(c.env, c.user, c.p.id!, true));
+add("POST", `${A}/accounts/:id/enable`, "admin", (c) => Adm.setDisabled(c.env, c.user, c.p.id!, false));
+add("POST", `${A}/accounts/:id/identities`, "admin", (c) => Adm.attachIdentity(c.req, c.env, c.user, c.p.id!));
+add("DELETE", `${A}/accounts/:id/identities/:email`, "admin", (c) => Adm.detachIdentity(c.env, c.user, c.p.id!, c.p.email!));
+add("POST", `${A}/accounts/:id/merge`, "admin", (c) => Adm.mergeAccounts(c.req, c.env, c.user, c.p.id!));
+add("GET", `${A}/signups`, "admin", (c) => Adm.listSignups(c.env, c.url));
+add("POST", `${A}/signups/:email/approve`, "admin", (c) => Adm.approveSignup(c.req, c.env, c.user, c.p.email!));
+add("POST", `${A}/signups/:email/deny`, "admin", (c) => Adm.denySignup(c.env, c.user, c.p.email!));
+add("GET", `${A}/admins`, "admin", (c) => Adm.listAdmins(c.env));
+add("POST", `${A}/admins`, "admin", (c) => Adm.addAdmin(c.req, c.env, c.user));
+add("DELETE", `${A}/admins/:email`, "admin", (c) => Adm.removeAdmin(c.env, c.user, c.p.email!));
+add("GET", `${A}/enrollments`, "admin", (c) => adminListEnrollments(c.env));
+add("DELETE", `${A}/devices/:did`, "admin", (c) => Adm.adminRevokeDevice(c.env, c.user, c.p.did!));
+add("GET", `${A}/audit`, "admin", (c) => Adm.auditPage(c.env, c.url));
+
+function userCode(body: Record<string, unknown>): string {
+  if (typeof body.user_code !== "string") throw new HttpError(400, "invalid_user_code");
+  return body.user_code;
+}
 
 function matchRoute(method: string, path: string): { route?: Route; p: Params; pathExists: boolean } {
   const segs = path.split("/").slice(1);
@@ -119,12 +152,17 @@ function matchRoute(method: string, path: string): { route?: Route; p: Params; p
   return { p: {}, pathExists };
 }
 
-/** Admin state changes ride on the Access cookie, so reject cross-site requests. */
+/**
+ * Browser API mutations ride on the ambient Access cookie. Require a JSON content type (a cross-site form
+ * cannot send one without a CORS preflight, which this Worker never grants) AND a positive same-origin signal.
+ */
 function csrfCheck(req: Request): void {
   const site = req.headers.get("sec-fetch-site");
-  if (site && site !== "same-origin" && site !== "none") throw new HttpError(403, "cross_site_blocked");
+  if (site && site !== "same-origin") throw new HttpError(403, "cross_site_blocked");
   const origin = req.headers.get("origin");
   if (origin && origin !== new URL(req.url).origin) throw new HttpError(403, "cross_site_blocked");
+  if (site !== "same-origin" && origin === null) throw new HttpError(403, "cross_site_blocked");
+  if (!/^application\/json\s*(;|$)/i.test(req.headers.get("content-type") ?? "")) throw new HttpError(415, "unsupported_media_type");
 }
 
 async function serveApp(c: { req: Request; env: Env; url: URL }): Promise<Response> {
@@ -143,9 +181,12 @@ async function route(req: Request, env: Env): Promise<Response> {
   const path = url.pathname;
 
   if (path === "/app" || path.startsWith("/app/")) {
-    await requireAdmin(req, env);
-    if (req.method !== "GET" && req.method !== "HEAD") throw new HttpError(405, "method_not_allowed");
-    return serveApp({ req, env, url });
+    const isApi = path.startsWith("/app/api/");
+    if (!isApi) {
+      await verifyAccess(req, env);
+      if (req.method !== "GET" && req.method !== "HEAD") throw new HttpError(405, "method_not_allowed");
+      return serveApp({ req, env, url });
+    }
   }
   if (path.startsWith("/agent/")) {
     if (req.method !== "GET") throw new HttpError(405, "method_not_allowed");
@@ -154,15 +195,22 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (path === "/") return Response.redirect(`${url.origin}/app/`, 302);
 
   const { route: r, p, pathExists } = matchRoute(req.method, path);
-  if (!r) throw new HttpError(pathExists ? 405 : 404, pathExists ? "method_not_allowed" : "not_found");
-
-  let dev = { id: "", name: "" };
-  if (r.scope === "device") dev = await authDevice(req, env);
-  else if (r.scope === "admin") {
-    await requireAdmin(req, env);
-    if (req.method !== "GET") csrfCheck(req);
+  const browser = path.startsWith("/app/api/");
+  if (browser) {
+    // Access first, so an unauthenticated caller learns nothing about which routes exist.
+    const user = await resolveUser(req, env);
+    if (!r) throw new HttpError(pathExists ? 405 : 404, pathExists ? "method_not_allowed" : "not_found");
+    if (req.method !== "GET" && req.method !== "HEAD") csrfCheck(req);
+    let acc = null as unknown as AccountInfo;
+    if (r.scope === "user") acc = requireAccount(user);
+    else if (r.scope === "admin") requireAdminUser(user);
+    return r.handler({ req, env, url, p, dev: null as unknown as DeviceCtx, user, acc });
   }
-  return r.handler({ req, env, url, p, dev });
+  if (!r) throw new HttpError(pathExists ? 405 : 404, pathExists ? "method_not_allowed" : "not_found");
+  if (r.scope !== "public" && r.scope !== "device") throw new HttpError(404, "not_found");
+  let dev = null as unknown as DeviceCtx;
+  if (r.scope === "device") dev = await authDevice(req, env);
+  return r.handler({ req, env, url, p, dev, user: null as unknown as UserCtx, acc: null as unknown as AccountInfo });
 }
 
 function finish(res: Response, isApi: boolean): Response {
@@ -175,13 +223,14 @@ function finish(res: Response, isApi: boolean): Response {
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
-    const isApi = new URL(req.url).pathname.startsWith("/api/");
+    const pn = new URL(req.url).pathname;
+    const isApi = pn.startsWith("/api/") || pn.startsWith("/app/api/");
     try {
       return finish(await route(req, env), isApi);
     } catch (e) {
       if (e instanceof HttpError) {
         const headers: Record<string, string> = {};
-        if (e.status === 401 && !new URL(req.url).pathname.startsWith("/api/admin")) headers["www-authenticate"] = "Bearer";
+        if (e.status === 401 && new URL(req.url).pathname.startsWith("/api/")) headers["www-authenticate"] = "Bearer";
         return finish(json({ error: e.code, ...e.extra }, e.status, headers), true);
       }
       // never log request content or tokens, only the error class

@@ -40,11 +40,30 @@ describe("Cloudflare Access JWT", () => {
     resetAccessCache();
     const { sign, spy } = await setup();
     const jwt = await sign({ aud: [AUD], iss: `https://${TEAM}`, exp: now() + 300, nbf: now() - 5, email: "me@example.org" });
-    const r1 = await call("/api/admin/devices", { headers: { "Cf-Access-Jwt-Assertion": jwt } }, E());
+    const r1 = await call("/app/api/session", { headers: { "Cf-Access-Jwt-Assertion": jwt } }, E());
     expect(r1.status).toBe(200);
-    const r2 = await call("/api/admin/devices", { headers: { "Cf-Access-Jwt-Assertion": jwt } }, E());
+    const r2 = await call("/app/api/session", { headers: { "Cf-Access-Jwt-Assertion": jwt } }, E());
     expect(r2.status).toBe(200);
     expect(spy).toHaveBeenCalledTimes(1);
+    // the email claim is the identity, lower-cased; the X-Dev-Email header means nothing outside dev bypass
+    const jwt2 = await sign({ aud: [AUD], iss: `https://${TEAM}`, exp: now() + 300, email: "Mixed.Case@Example.org" });
+    const s = await (await call("/app/api/session", { headers: { "Cf-Access-Jwt-Assertion": jwt2, "X-Dev-Email": "evil@example.org" } }, E())).json() as any;
+    expect(s.email).toBe("mixed.case@example.org");
+  });
+
+  it("refuses a valid JWT without an email claim (service tokens)", async () => {
+    resetAccessCache();
+    const { sign } = await setup();
+    const jwt = await sign({ aud: [AUD], iss: `https://${TEAM}`, exp: now() + 300, sub: "svc" });
+    expect((await call("/app/api/session", { headers: { "Cf-Access-Jwt-Assertion": jwt } }, E())).status).toBe(401);
+  });
+
+  it("a JWT is required on every /app path, including unknown /app/api paths", async () => {
+    resetAccessCache();
+    await setup();
+    for (const p of ["/app/", "/app/api/session", "/app/api/nope", "/app/api/admin/accounts"]) {
+      expect((await call(p, {}, E())).status, p).toBe(401);
+    }
   });
 
   it("rejects wrong aud, wrong iss, expired, not-yet-valid, bad signature, unknown kid", async () => {
@@ -62,16 +81,16 @@ describe("Cloudflare Access JWT", () => {
     tampered[1] = b64url(new TextEncoder().encode(JSON.stringify({ ...good, aud: [AUD], exp: now() + 99999 })));
     cases.tampered = tampered.join(".");
     for (const [name, jwt] of Object.entries(cases)) {
-      const r = await call("/api/admin/devices", { headers: { "Cf-Access-Jwt-Assertion": jwt } }, E());
+      const r = await call("/app/api/session", { headers: { "Cf-Access-Jwt-Assertion": jwt } }, E());
       expect(r.status, name).toBe(401);
     }
   });
 
   it("DEV_BYPASS_ACCESS is ignored on non-local hostnames", async () => {
     const e = withVars({ DEV_BYPASS_ACCESS: "true", ACCESS_TEAM_DOMAIN: "", ACCESS_AUD: "" });
-    const r = await (await import("../../src/index")).default.fetch(new Request("https://foxsync.isame12.no/api/admin/devices"), e);
+    const r = await (await import("../../src/index")).default.fetch(new Request("https://foxsync.isame12.no/app/api/session"), e);
     expect(r.status).toBe(503);
-    const r2 = await (await import("../../src/index")).default.fetch(new Request("https://example.com/api/admin/devices"), e);
+    const r2 = await (await import("../../src/index")).default.fetch(new Request("https://example.com/app/api/session"), e);
     expect(r2.status).toBe(503);
   });
 });

@@ -147,6 +147,12 @@ export async function tokenExchange(req: Request, env: Env): Promise<Response> {
     .bind(hash)
     .first<{ device_id: string; expires_at: number; used_at: number | null; revoked_at: number | null }>();
   if (!row || row.revoked_at !== null) throw new HttpError(401, "invalid_refresh_token");
+  const acct = await env.DB.prepare(
+    "SELECT a.disabled_at AS disabled_at FROM devices d LEFT JOIN accounts a ON a.id = d.account_id WHERE d.id = ?1",
+  )
+    .bind(row.device_id)
+    .first<{ disabled_at: number | null }>();
+  if (acct?.disabled_at) throw new HttpError(403, "account_disabled");
   if (row.used_at !== null) {
     await revokeDevice(env, row.device_id); // reuse of a rotated token
     throw new HttpError(401, "token_reuse_detected");
@@ -168,8 +174,9 @@ export async function tokenExchange(req: Request, env: Env): Promise<Response> {
   });
 }
 
-// ---- admin side ----
+// ---- approval side (browser, behind Access) ----
 
+/** Admin: every pending enrollment (codes are otherwise typed, never listed). */
 export async function adminListEnrollments(env: Env): Promise<Response> {
   const { results } = await env.DB.prepare(
     `SELECT user_code, name, pubkey, created_at, expires_at FROM enrollments
@@ -180,37 +187,42 @@ export async function adminListEnrollments(env: Env): Promise<Response> {
   return json({ enrollments: results });
 }
 
-export async function adminDecide(env: Env, rawCode: string, approve: boolean): Promise<Response> {
+/**
+ * Approve or deny the pending enrollment with the typed code. Approving binds the new device to the
+ * approver's own account (atomically: the device row and the status flip are one transaction).
+ */
+export async function userDecide(env: Env, accountId: string, actor: string, rawCode: string, approve: boolean): Promise<Response> {
   const userCode = normalizeUserCode(rawCode);
   const now = Date.now();
   if (!approve) {
-    const r = await env.DB.prepare(
-      "UPDATE enrollments SET status = 'denied' WHERE user_code = ?1 AND status = 'pending' AND expires_at > ?2",
-    )
-      .bind(userCode, now)
-      .run();
-    if ((r.meta.changes ?? 0) !== 1) throw new HttpError(404, "no_pending_enrollment");
+    const [r] = await env.DB.batch([
+      env.DB.prepare("UPDATE enrollments SET status = 'denied' WHERE user_code = ?1 AND status = 'pending' AND expires_at > ?2").bind(
+        userCode,
+        now,
+      ),
+      env.DB.prepare(
+        "INSERT INTO audit_log (id, at, actor_email, action, target, detail) SELECT ?1, ?2, ?3, 'enrollment.deny', ?4, ?5 WHERE changes() = 1",
+      ).bind(ulid(now), now, actor, userCode, JSON.stringify({ account_id: accountId })),
+    ]);
+    if ((r?.meta.changes ?? 0) !== 1) throw new HttpError(404, "no_pending_enrollment");
     return json({ ok: true });
   }
   const deviceId = ulid(now);
-  const claim = await env.DB.prepare(
-    `UPDATE enrollments SET status = 'approved', device_id = ?1
-      WHERE user_code = ?2 AND status = 'pending' AND expires_at > ?3
-      RETURNING name, pubkey`,
-  )
-    .bind(deviceId, userCode, now)
-    .first<{ name: string; pubkey: string }>();
-  if (!claim) throw new HttpError(404, "no_pending_enrollment");
-  await env.DB.prepare("INSERT INTO devices (id, name, pubkey, created_at) VALUES (?1, ?2, ?3, ?4)")
-    .bind(deviceId, claim.name, claim.pubkey, now)
-    .run();
+  const [ins] = await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO devices (id, name, pubkey, created_at, account_id)
+       SELECT ?1, e.name, e.pubkey, ?3, ?4 FROM enrollments e
+        WHERE e.user_code = ?2 AND e.status = 'pending' AND e.expires_at > ?3
+          AND EXISTS (SELECT 1 FROM accounts WHERE id = ?4 AND disabled_at IS NULL)`,
+    ).bind(deviceId, userCode, now, accountId),
+    env.DB.prepare(
+      `UPDATE enrollments SET status = 'approved', device_id = ?1, account_id = ?4
+        WHERE user_code = ?2 AND status = 'pending' AND expires_at > ?3 AND changes() = 1`,
+    ).bind(deviceId, userCode, now, accountId),
+    env.DB.prepare(
+      "INSERT INTO audit_log (id, at, actor_email, action, target, detail) SELECT ?1, ?2, ?3, 'enrollment.approve', ?4, ?5 WHERE changes() = 1",
+    ).bind(ulid(now), now, actor, deviceId, JSON.stringify({ account_id: accountId })),
+  ]);
+  if ((ins?.meta.changes ?? 0) !== 1) throw new HttpError(404, "no_pending_enrollment");
   return json({ device_id: deviceId });
-}
-
-export async function adminListDevices(env: Env): Promise<Response> {
-  const { results } = await env.DB.prepare(
-    `SELECT id, name, pubkey, created_at, last_seen_at, revoked_at, (wrapped_key IS NOT NULL) AS has_wrapped_key
-       FROM devices ORDER BY created_at DESC LIMIT 500`,
-  ).all();
-  return json({ devices: results });
 }

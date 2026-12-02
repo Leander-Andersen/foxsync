@@ -19,7 +19,7 @@ import {
   validName,
 } from "./util";
 
-function profileStub(env: Env, pid: string) {
+export function profileStub(env: Env, pid: string) {
   let ns: DurableObjectNamespace<import("./do").ProfileDO>;
   try {
     ns = env.PROFILE_DO.jurisdiction("eu");
@@ -32,64 +32,31 @@ function profileStub(env: Env, pid: string) {
   return ns.get(ns.idFromName(pid));
 }
 
-async function requireProfile(env: Env, pid: string): Promise<{ id: string; name: string }> {
-  const row = await env.DB.prepare("SELECT id, name FROM profiles WHERE id = ?1 AND deleted_at IS NULL")
-    .bind(pid)
+async function requireProfile(env: Env, accountId: string, pid: string, allowDeleted = false): Promise<{ id: string; name: string }> {
+  const row = await env.DB.prepare(
+    `SELECT id, name FROM profiles WHERE id = ?1 AND account_id = ?2${allowDeleted ? "" : " AND deleted_at IS NULL"}`,
+  )
+    .bind(pid, accountId)
     .first<{ id: string; name: string }>();
   if (!row) throw new HttpError(404, "profile_not_found");
   return row;
 }
 
-// ---- device info ----
-
-export async function me(env: Env, dev: DeviceCtx): Promise<Response> {
-  const row = await env.DB.prepare("SELECT id, name, pubkey, created_at, wrapped_key FROM devices WHERE id = ?1")
-    .bind(dev.id)
-    .first<{ id: string; name: string; pubkey: string; created_at: number; wrapped_key: string | null }>();
-  if (!row) throw new HttpError(401, "unauthorized");
-  // True once any non-revoked device holds a wrapped master key: the account's master key exists,
-  // so a new device must never generate its own.
-  const init = await env.DB.prepare("SELECT 1 AS x FROM devices WHERE revoked_at IS NULL AND wrapped_key IS NOT NULL LIMIT 1").first();
-  return json({
-    device: { id: row.id, name: row.name, pubkey: row.pubkey, created_at: row.created_at },
-    wrapped_key: row.wrapped_key,
-    account_initialised: init !== null,
-  });
-}
-
-export async function setWrappedKey(req: Request, env: Env, dev: DeviceCtx, did: string): Promise<Response> {
-  parseUlid(did);
-  const body = await readJson(req, 16 * 1024);
-  const w = body.wrapped;
-  // age ciphertext, binary-as-base64 or armored: printable ASCII + newlines only
-  if (typeof w !== "string" || w.length < 1 || w.length > 8192 || !/^[\x20-\x7e\r\n]+$/.test(w)) bad("invalid_wrapped");
-  const r = await env.DB.prepare(
-    "UPDATE devices SET wrapped_key = ?1 WHERE id = ?2 AND revoked_at IS NULL AND wrapped_key IS NULL",
-  )
-    .bind(w, did)
-    .run();
-  if ((r.meta.changes ?? 0) === 1) {
-    return json({ ok: true });
-  }
-  const exists = await env.DB.prepare("SELECT wrapped_key FROM devices WHERE id = ?1 AND revoked_at IS NULL")
-    .bind(did)
-    .first<{ wrapped_key: string | null }>();
-  if (!exists) throw new HttpError(404, "device_not_found");
-  throw new HttpError(409, "wrapped_key_already_set", { by: dev.id });
-}
-
 // ---- profiles ----
 
-export async function listProfiles(env: Env, includeDeleted = false): Promise<Response> {
+export async function listProfiles(env: Env, accountId: string, includeDeleted = false): Promise<Response> {
   const { results: profs } = await env.DB.prepare(
-    `SELECT id, name, created_at, deleted_at FROM profiles ${includeDeleted ? "" : "WHERE deleted_at IS NULL"}
-      ORDER BY created_at LIMIT 1000`,
-  ).all<{ id: string; name: string; created_at: number; deleted_at: number | null }>();
-  const { results: heads } = await env.DB.prepare("SELECT profile_id, layer, snapshot_id FROM layer_heads LIMIT 5000").all<{
-    profile_id: string;
-    layer: string;
-    snapshot_id: string;
-  }>();
+    `SELECT id, name, key_id, created_at, deleted_at FROM profiles
+      WHERE account_id = ?1 ${includeDeleted ? "" : "AND deleted_at IS NULL"} ORDER BY created_at LIMIT 1000`,
+  )
+    .bind(accountId)
+    .all<{ id: string; name: string; key_id: string | null; created_at: number; deleted_at: number | null }>();
+  const { results: heads } = await env.DB.prepare(
+    `SELECT h.profile_id AS profile_id, h.layer AS layer, h.snapshot_id AS snapshot_id
+       FROM layer_heads h JOIN profiles p ON p.id = h.profile_id WHERE p.account_id = ?1 LIMIT 5000`,
+  )
+    .bind(accountId)
+    .all<{ profile_id: string; layer: string; snapshot_id: string }>();
   const byProfile = new Map<string, Record<string, string | null>>();
   for (const h of heads) {
     const m = byProfile.get(h.profile_id) ?? { common: null, firefox: null, waterfox: null };
@@ -98,7 +65,7 @@ export async function listProfiles(env: Env, includeDeleted = false): Promise<Re
   }
   return json({
     profiles: profs.map((p) => ({
-      ...(includeDeleted ? p : { id: p.id, name: p.name, created_at: p.created_at }),
+      ...(includeDeleted ? p : { id: p.id, name: p.name, key_id: p.key_id, created_at: p.created_at }),
       heads: byProfile.get(p.id) ?? { common: null, firefox: null, waterfox: null },
     })),
   });
@@ -107,24 +74,45 @@ export async function listProfiles(env: Env, includeDeleted = false): Promise<Re
 export async function createProfile(req: Request, env: Env, dev: DeviceCtx): Promise<Response> {
   const body = await readJson(req);
   const name = validName(body.name);
+  let keyId: string | null = null;
+  if (body.key_id !== undefined && body.key_id !== null) keyId = parseUlid(body.key_id as string, "invalid_key_id");
+  const acc = await env.DB.prepare("SELECT primary_key_id FROM accounts WHERE id = ?1")
+    .bind(dev.accountId)
+    .first<{ primary_key_id: string | null }>();
+  keyId ??= acc?.primary_key_id ?? null;
+  if (!keyId) throw new HttpError(409, "account_has_no_key");
   const id = ulid();
   const now = Date.now();
-  await env.DB.prepare("INSERT INTO profiles (id, name, created_at, created_by) VALUES (?1, ?2, ?3, ?4)")
-    .bind(id, name, now, dev.id)
+  // The account is taken from the device row at write time and must still match the one authenticated with
+  // (an account merge in between fails closed), and the key must belong to that account.
+  const r = await env.DB.prepare(
+    `INSERT INTO profiles (id, name, created_at, created_by, account_id, key_id)
+     SELECT ?1, ?2, ?3, d.id, d.account_id, ?5 FROM devices d
+      WHERE d.id = ?4 AND d.account_id = ?6 AND d.revoked_at IS NULL
+        AND EXISTS (SELECT 1 FROM account_keys k WHERE k.key_id = ?5 AND k.account_id = ?6)`,
+  )
+    .bind(id, name, now, dev.id, keyId, dev.accountId)
     .run();
-  return json({ id, name, created_at: now }, 201);
+  if ((r.meta.changes ?? 0) !== 1) {
+    if (body.key_id !== undefined && body.key_id !== null) throw new HttpError(400, "unknown_key_id");
+    throw new HttpError(409, "conflict_retry");
+  }
+  return json({ id, name, key_id: keyId, created_at: now }, 201);
 }
 
-export async function renameProfile(req: Request, env: Env, pid: string): Promise<Response> {
+export async function renameProfile(req: Request, env: Env, accountId: string, pid: string): Promise<Response> {
   parseUlid(pid);
   const body = await readJson(req);
   const name = validName(body.name);
-  const r = await env.DB.prepare("UPDATE profiles SET name = ?1 WHERE id = ?2 AND deleted_at IS NULL").bind(name, pid).run();
+  const r = await env.DB.prepare("UPDATE profiles SET name = ?1 WHERE id = ?2 AND account_id = ?3 AND deleted_at IS NULL")
+    .bind(name, pid, accountId)
+    .run();
   if ((r.meta.changes ?? 0) !== 1) throw new HttpError(404, "profile_not_found");
   return json({ id: pid, name });
 }
 
-export async function adminPatchProfile(req: Request, env: Env, pid: string): Promise<Response> {
+/** GUI: rename and/or soft delete/undelete, inside the caller's account. */
+export async function userPatchProfile(req: Request, env: Env, accountId: string, pid: string): Promise<Response> {
   parseUlid(pid);
   const body = await readJson(req);
   const sets: string[] = [];
@@ -139,49 +127,64 @@ export async function adminPatchProfile(req: Request, env: Env, pid: string): Pr
     vals.push(body.deleted ? Date.now() : null);
   }
   if (!sets.length) bad("nothing_to_update");
-  const r = await env.DB.prepare(`UPDATE profiles SET ${sets.join(", ")} WHERE id = ?${vals.length + 1}`)
-    .bind(...vals, pid)
+  const r = await env.DB.prepare(
+    `UPDATE profiles SET ${sets.join(", ")} WHERE id = ?${vals.length + 1} AND account_id = ?${vals.length + 2}`,
+  )
+    .bind(...vals, pid, accountId)
     .run();
   if ((r.meta.changes ?? 0) !== 1) throw new HttpError(404, "profile_not_found");
   return json({ ok: true });
 }
 
-export async function getHead(env: Env, pid: string, layerRaw: string): Promise<Response> {
+export async function getHead(env: Env, accountId: string, pid: string, layerRaw: string): Promise<Response> {
   parseUlid(pid);
   const layer = parseLayer(layerRaw);
-  await requireProfile(env, pid);
+  await requireProfile(env, accountId, pid);
   const head = await profileStub(env, pid).head(layer);
   return json({ head });
 }
 
-export async function adminSetHead(req: Request, env: Env, pid: string, layerRaw: string): Promise<Response> {
+export async function userSetHead(req: Request, env: Env, accountId: string, pid: string, layerRaw: string): Promise<Response> {
   parseUlid(pid);
   const layer = parseLayer(layerRaw);
   const body = await readJson(req);
   const sid = parseUlid(body.snapshot as string, "invalid_snapshot");
-  await requireProfile(env, pid);
+  await requireProfile(env, accountId, pid);
   const r = await profileStub(env, pid).setHead(pid, layer, sid);
   if (r.status !== "ok") throw new HttpError(404, "unknown_snapshot");
   return json({ head: r.head });
 }
 
-// ---- blobs ----
+// ---- blobs (scoped by blob_owners) ----
 
-export async function blobsCheck(req: Request, env: Env): Promise<Response> {
+export async function blobsCheck(req: Request, env: Env, accountId: string): Promise<Response> {
   const body = await readJson(req, 128 * 1024);
   const ids = body.ids;
   if (!Array.isArray(ids) || ids.length > MAX_CHECK_IDS) bad("invalid_ids");
   for (const id of ids) if (typeof id !== "string" || !HEX64_RE.test(id)) bad("invalid_ids");
   if (ids.length === 0) return json({ missing: [] });
   const list = JSON.stringify([...new Set(ids as string[])]);
+  // A blob another account holds counts as missing for this one: ownership, not existence, decides.
   const [, missing] = await env.DB.batch([
-    env.DB.prepare("UPDATE blobs SET last_seen_at = ?1 WHERE id IN (SELECT value FROM json_each(?2))").bind(Date.now(), list),
-    env.DB.prepare("SELECT value AS id FROM json_each(?1) WHERE value NOT IN (SELECT id FROM blobs)").bind(list),
+    env.DB.prepare(
+      `UPDATE blobs SET last_seen_at = ?1 WHERE id IN
+         (SELECT blob_id FROM blob_owners WHERE account_id = ?3 AND blob_id IN (SELECT value FROM json_each(?2)))`,
+    ).bind(Date.now(), list, accountId),
+    env.DB.prepare(
+      "SELECT value AS id FROM json_each(?1) WHERE value NOT IN (SELECT blob_id FROM blob_owners WHERE account_id = ?2)",
+    ).bind(list, accountId),
   ]);
   return json({ missing: (missing?.results ?? []).map((r) => (r as { id: string }).id) });
 }
 
-export async function blobPut(req: Request, env: Env, id: string): Promise<Response> {
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  let diff = 0;
+  for (let i = 0; i < a.byteLength; i++) diff |= a[i]! ^ b[i]!;
+  return diff === 0;
+}
+
+export async function blobPut(req: Request, env: Env, accountId: string, id: string): Promise<Response> {
   if (!HEX64_RE.test(id)) bad("invalid_blob_id");
   const data = await readBody(req, MAX_BLOB_BYTES);
   if (data.byteLength === 0) bad("empty_blob");
@@ -189,17 +192,40 @@ export async function blobPut(req: Request, env: Env, id: string): Promise<Respo
   // Never overwrite: atomic create-if-absent in R2, idempotent for the client.
   const put = await env.BLOBS.put(key, data, { onlyIf: { etagDoesNotMatch: "*" } });
   const now = Date.now();
-  await env.DB.prepare(
-    `INSERT INTO blobs (id, size, created_at, last_seen_at) VALUES (?1, ?2, ?3, ?3)
-     ON CONFLICT (id) DO UPDATE SET last_seen_at = excluded.last_seen_at`,
-  )
-    .bind(id, data.byteLength, now)
-    .run();
+  if (put === null) {
+    // The object exists already. Its owner may re-send it freely. Anyone else may only "claim" it by sending
+    // the identical bytes (age ciphertext is randomised, so that proves they hold the object), otherwise a
+    // known id would be enough to gain read access to somebody else's blob.
+    const owner = await env.DB.prepare("SELECT 1 AS x FROM blob_owners WHERE account_id = ?1 AND blob_id = ?2")
+      .bind(accountId, id)
+      .first();
+    if (!owner) {
+      const obj = await env.BLOBS.get(key);
+      if (!obj) throw new HttpError(409, "blob_conflict");
+      const stored = new Uint8Array(await obj.arrayBuffer());
+      if (!bytesEqual(stored, data)) throw new HttpError(409, "blob_conflict");
+    }
+  }
+  const size = put === null ? data.byteLength : put.size;
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO blobs (id, size, created_at, last_seen_at) VALUES (?1, ?2, ?3, ?3)
+       ON CONFLICT (id) DO UPDATE SET last_seen_at = excluded.last_seen_at`,
+    ).bind(id, size, now),
+    // the account may have been merged away meanwhile: then there is nobody to own it
+    env.DB.prepare(
+      "INSERT OR IGNORE INTO blob_owners (account_id, blob_id) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ?1)",
+    ).bind(accountId, id),
+  ]);
   return json({ id, existed: put === null }, put === null ? 200 : 201);
 }
 
-export async function blobGet(env: Env, id: string): Promise<Response> {
+export async function blobGet(env: Env, accountId: string, id: string): Promise<Response> {
   if (!HEX64_RE.test(id)) bad("invalid_blob_id");
+  const owner = await env.DB.prepare("SELECT 1 AS x FROM blob_owners WHERE account_id = ?1 AND blob_id = ?2")
+    .bind(accountId, id)
+    .first();
+  if (!owner) throw new HttpError(404, "blob_not_found");
   const obj = await env.BLOBS.get(blobKey(id));
   if (!obj) throw new HttpError(404, "blob_not_found");
   return new Response(obj.body, {
@@ -210,6 +236,21 @@ export async function blobGet(env: Env, id: string): Promise<Response> {
       "cache-control": "private, max-age=31536000, immutable",
     },
   });
+}
+
+/** Number of ids in `ids` the account does not own. */
+async function notOwned(env: Env, accountId: string, ids: string[]): Promise<number> {
+  let missing = 0;
+  for (let i = 0; i < ids.length; i += 1000) {
+    const row = await env.DB.prepare(
+      `SELECT COUNT(*) AS n FROM json_each(?1) j
+        WHERE NOT EXISTS (SELECT 1 FROM blob_owners o WHERE o.account_id = ?2 AND o.blob_id = j.value)`,
+    )
+      .bind(JSON.stringify(ids.slice(i, i + 1000)), accountId)
+      .first<{ n: number }>();
+    missing += row?.n ?? 0;
+  }
+  return missing;
 }
 
 // ---- commits / snapshots ----
@@ -233,7 +274,10 @@ export async function commit(req: Request, env: Env, dev: DeviceCtx, pid: string
   if (!Array.isArray(blobs) || blobs.length > MAX_COMMIT_BLOBS) bad("invalid_blobs");
   for (const b of blobs) if (typeof b !== "string" || !HEX64_RE.test(b)) bad("invalid_blobs");
 
-  await requireProfile(env, pid);
+  await requireProfile(env, dev.accountId, pid);
+  // Everything a snapshot references must be a blob of this account.
+  if ((await notOwned(env, dev.accountId, [manifest])) > 0) throw new HttpError(422, "manifest_blob_missing");
+  if ((await notOwned(env, dev.accountId, [...new Set(blobs as string[])])) > 0) throw new HttpError(422, "blob_not_owned");
   const res: CommitResult = await profileStub(env, pid).commit({
     profileId: pid,
     layer,
@@ -249,14 +293,15 @@ export async function commit(req: Request, env: Env, dev: DeviceCtx, pid: string
   return json({ id: res.id }, 201);
 }
 
-const SNAP_COLS = "id, profile_id, layer, parent_id, merge_parent_id, device_id, created_at, size, manifest_blob";
+const SNAP_COLS = "s.id AS id, s.profile_id AS profile_id, s.layer AS layer, s.parent_id AS parent_id, s.merge_parent_id AS merge_parent_id, s.device_id AS device_id, s.created_at AS created_at, s.size AS size, s.manifest_blob AS manifest_blob";
 
-export async function getSnapshot(env: Env, sid: string): Promise<Response> {
+export async function getSnapshot(env: Env, accountId: string, sid: string): Promise<Response> {
   parseUlid(sid);
   const row = await env.DB.prepare(
-    `SELECT ${SNAP_COLS} FROM snapshots WHERE id = ?1 AND profile_id IN (SELECT id FROM profiles WHERE deleted_at IS NULL)`,
+    `SELECT ${SNAP_COLS} FROM snapshots s JOIN profiles p ON p.id = s.profile_id
+      WHERE s.id = ?1 AND p.account_id = ?2 AND p.deleted_at IS NULL`,
   )
-    .bind(sid)
+    .bind(sid, accountId)
     .first();
   if (!row) throw new HttpError(404, "snapshot_not_found");
   return json(row);

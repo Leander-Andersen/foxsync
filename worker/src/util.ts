@@ -142,3 +142,52 @@ export function ctEqual(a: string, b: string): boolean {
 export function blobKey(id: string): string {
   return `blobs/${id.slice(0, 2)}/${id}`;
 }
+
+// ---- accounts support ----
+
+const EMAIL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)*$/;
+/** Lower-case and validate an email. Throws 400 `invalid_email`. */
+export function normalizeEmail(raw: unknown): string {
+  if (typeof raw !== "string") bad("invalid_email");
+  const s = raw.trim().toLowerCase();
+  if (s.length > 254 || !EMAIL_RE.test(s)) bad("invalid_email");
+  return s;
+}
+
+/** Non-throwing variant for configuration values. */
+export function tryNormalizeEmail(raw: string): string | null {
+  const s = raw.trim().toLowerCase();
+  return s.length <= 254 && EMAIL_RE.test(s) ? s : null;
+}
+
+/**
+ * A statement that aborts the whole D1 batch (which then rolls back) when `cond` is false.
+ * SQLite raises "integer overflow" for abs(min int64). Put it first in a batch to re-check
+ * preconditions atomically with the writes that follow.
+ */
+export function guard(env: Env, cond: string, ...binds: unknown[]): D1PreparedStatement {
+  return env.DB.prepare(`SELECT CASE WHEN (${cond}) THEN 1 ELSE abs(-9223372036854775808) END AS ok`).bind(...binds);
+}
+
+/** Run a batch that starts with guard(); a failed guard becomes 409 `conflict_retry`. */
+export async function guardedBatch(env: Env, stmts: D1PreparedStatement[]): Promise<D1Result[]> {
+  try {
+    return await env.DB.batch(stmts);
+  } catch (e) {
+    if (/integer overflow/i.test(String(e))) throw new HttpError(409, "conflict_retry");
+    throw e;
+  }
+}
+
+/** audit_log insert; never put secrets or key material in `detail`. */
+export function auditStmt(env: Env, actor: string, action: string, target: string | null, detail?: Record<string, unknown>) {
+  const now = Date.now();
+  return env.DB.prepare("INSERT INTO audit_log (id, at, actor_email, action, target, detail) VALUES (?1, ?2, ?3, ?4, ?5, ?6)").bind(
+    ulid(now),
+    now,
+    actor,
+    action,
+    target,
+    detail ? JSON.stringify(detail) : null,
+  );
+}
