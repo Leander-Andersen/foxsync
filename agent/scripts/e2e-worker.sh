@@ -3,7 +3,10 @@
 #   FOXSYNC_E2E_DIR=<scratch> bash scripts/e2e-worker.sh start   # fresh state, port 8799
 #   FOXSYNC_E2E_DIR=<scratch> bash scripts/e2e-worker.sh stop    # kills only the saved pid
 # State lives in $FOXSYNC_E2E_DIR/wstate (export FOXSYNC_E2E_WRANGLER_STATE=$FOXSYNC_E2E_DIR/wstate).
-# DEV_BYPASS_ACCESS=true must be in worker/.dev.vars (loopback only). Never touches Cloudflare.
+# DEV_BYPASS_ACCESS=true and BOOTSTRAP_ADMINS=dev@localhost are passed as --var to the local dev server
+# and --local-upstream keeps the request host on loopback (wrangler.toml's custom-domain route would otherwise
+# rewrite it to the production host, which switches the dev bypass off). Loopback only.
+# Never touches Cloudflare.
 set -eu
 D=${FOXSYNC_E2E_DIR:?set FOXSYNC_E2E_DIR}
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../worker" && pwd)"
@@ -16,13 +19,13 @@ start|resume)
     rm -rf "$D/wstate"; mkdir -p "$D/wstate/v3/do/foxsync-ProfileDO"   # workerd does not create the DO dir itself
     (cd "$W" && npx wrangler d1 migrations apply DB --local --persist-to "$D/wstate" >/dev/null 2>&1)
   fi
-  (cd "$W" && nohup npx wrangler dev --port "$PORT" --ip 127.0.0.1 --persist-to "$D/wstate" >"$D/wrangler.log" 2>&1 </dev/null &
+  (cd "$W" && nohup npx wrangler dev --port "$PORT" --ip 127.0.0.1 --persist-to "$D/wstate" --local-upstream 127.0.0.1:$PORT --var DEV_BYPASS_ACCESS:true --var BOOTSTRAP_ADMINS:dev@localhost >"$D/wrangler.log" 2>&1 </dev/null &
    echo $! >"$D/wrangler.pid") >/dev/null 2>&1
   for i in $(seq 1 60); do
     if curl -fsS "http://127.0.0.1:$PORT/policy" >/dev/null 2>&1; then
       # remember the workerd that owns the port too (it is not always a descendant of the saved pid)
       ss -ltnp "sport = :$PORT" 2>/dev/null | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2 >"$D/workerd.pid"
-      if [ "$1" = start ] && ! curl -fsS "http://127.0.0.1:$PORT/api/admin/devices" | grep -q '"devices":\[\]'; then
+      if [ "$1" = start ] && ! curl -fsS -H "Origin: http://127.0.0.1:$PORT" "http://127.0.0.1:$PORT/app/api/admin/accounts" | grep -q '"accounts":\[\]'; then
         echo "a stale worker still answers on :$PORT (state not fresh); stop it first" >&2; exit 1
       fi
       echo "worker up on :$PORT"; exit 0

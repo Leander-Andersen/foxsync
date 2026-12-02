@@ -27,9 +27,10 @@ var (
 )
 
 type engineCache struct {
-	mu sync.Mutex
-	e  *engine.Engine
-	at time.Time
+	mu     sync.Mutex
+	e      *engine.Engine
+	at     time.Time
+	keysAt time.Time // last key refresh from /api/me
 }
 
 // engine returns an Engine with a fresh copy of the config (the daemon and the CLI change it too).
@@ -41,7 +42,7 @@ func (s *Server) engine(ctx context.Context) (*engine.Engine, error) {
 	if cfg.Server == "" || cfg.DeviceID == "" {
 		return nil, errNotEnrolled
 	}
-	if !s.St.HasMasterKey() {
+	if !s.St.HasKeys() {
 		return nil, errLocked
 	}
 	s.eng.mu.Lock()
@@ -51,7 +52,11 @@ func (s *Server) engine(ctx context.Context) (*engine.Engine, error) {
 		if err != nil {
 			return nil, err
 		}
-		s.eng.e, s.eng.at = e, time.Now()
+		s.eng.e, s.eng.at, s.eng.keysAt = e, time.Now(), time.Now()
+	} else if time.Since(s.eng.keysAt) > 30*time.Second {
+		// keys shared to this device since the last request become usable without a restart
+		s.eng.keysAt = time.Now()
+		_, _ = s.eng.e.RefreshKeys(ctx)
 	}
 	c := *s.eng.e
 	c.Cfg = cfg
@@ -73,6 +78,11 @@ func mapErr(err error) (int, apiError) {
 		return 412, apiError{"not_enrolled", "This device is not enrolled. Run `foxsync enroll --server <origin>` in a terminal first."}
 	case errors.Is(err, errLocked):
 		return 423, apiError{"locked", "This device has no master key yet, so it cannot read profile content. Finish the key setup (`foxsync unlock`, or approve key sharing from another device)."}
+	case api.IsAccountDisabled(err):
+		return 403, apiError{"account_disabled", "This account was disabled by an administrator. Nothing syncs until it is enabled again."}
+	case needKey(err) != nil:
+		nk := needKey(err)
+		return 409, apiError{"need_key", "Profile \"" + nk.Name + "\" is encrypted with key " + nk.KeyID + ", which this device does not have. Share it from a device that has it (Devices > Share key), or run `foxsync unlock --recovery-key <key>`."}
 	case errors.As(err, &inuse):
 		return 409, apiError{"in_use", "The browser has this profile open (" + inuse.Why + "). Close it and try again."}
 	case errors.As(err, &ce):
@@ -99,6 +109,11 @@ func mapErr(err error) (int, apiError) {
 		return 502, apiError{"offline", "Could not reach the server: " + oneLine(err.Error())}
 	}
 	return 500, apiError{"error", oneLine(err.Error())}
+}
+
+func needKey(err error) *engine.NeedKeyError {
+	nk, _ := engine.IsNeedKey(err)
+	return nk
 }
 
 func oneLine(s string) string {
@@ -222,7 +237,11 @@ func (s *Server) routes(mux *http.ServeMux) {
 				local = append(local, lm{p.LogicalID, p.Family, p.Name, p.Path, p.InUse, g})
 			}
 		}
-		return map[string]any{"remote": json.RawMessage(raw), "local": local, "device_id": e.Cfg.DeviceID}, nil
+		return map[string]any{"remote": json.RawMessage(raw), "local": local, "device_id": e.Cfg.DeviceID, "keys": e.KeyStatus()}, nil
+	})
+	// the keyring as this device sees it, refreshed from the server on each call
+	s.get(mux, "/local-api/keys", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
+		return e.RefreshKeys(ctx)
 	})
 	s.get(mux, "/local-api/devices/awaiting", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
 		d, err := e.API.AwaitingKey(ctx)
@@ -275,6 +294,9 @@ func (s *Server) routes(mux *http.ServeMux) {
 				continue
 			}
 			c, err := e.Conflicts(ctx, p.ID)
+			if needKey(err) != nil {
+				continue // this device cannot read that profile; /local-api/keys lists it
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -499,11 +521,12 @@ func (s *Server) routes(mux *http.ServeMux) {
 		if !api.ValidULID(in.DeviceID) || in.Pubkey == "" || in.Fingerprint == "" {
 			return nil, bad("device, public key and the device's fingerprint are required")
 		}
-		p("Wrapping the master key for that device")
-		if err := e.WrapKeyFor(ctx, in.DeviceID, in.Pubkey, in.Fingerprint); err != nil {
+		p("Sharing the encryption keys with that device")
+		res, err := e.WrapKeyFor(ctx, in.DeviceID, in.Pubkey, in.Fingerprint)
+		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"ok": true}, nil
+		return map[string]any{"ok": true, "shared": res.Shared, "skipped": res.Skipped, "notes": res.Notes}, nil
 	})
 }
 
@@ -564,7 +587,8 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"version":        s.Opt.Version,
 		"commit":         s.Opt.Commit,
 		"enrolled":       cfg.Server != "" && cfg.DeviceID != "",
-		"unlocked":       s.St.HasMasterKey(),
+		"unlocked":       s.St.HasKeys(),
+		"key_ids":        s.St.KeyIDs(),
 		"server":         cfg.Server,
 		"device_id":      cfg.DeviceID,
 		"device_name":    cfg.DeviceName,

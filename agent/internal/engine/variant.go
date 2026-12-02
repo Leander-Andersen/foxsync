@@ -168,6 +168,10 @@ func (e *Engine) CreateVariant(ctx context.Context, sel, family, rootOverride st
 }
 
 func (e *Engine) seedPlaces(ctx context.Context, src state.Mapping, family, dir string) error {
+	e, kerr := e.scoped(ctx, src.LogicalID)
+	if kerr != nil {
+		return kerr
+	}
 	other := src.Family
 	head, err := e.API.Head(ctx, src.LogicalID, other)
 	if err != nil {

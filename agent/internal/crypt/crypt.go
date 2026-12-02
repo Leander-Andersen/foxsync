@@ -134,6 +134,44 @@ func EncodeRecovery(m MasterKey) string {
 	return groupString(s, 8)
 }
 
+// EncodeRecoveryKey renders a keyring entry as a recovery key that carries its key id:
+// bech32("fsrk", ulid(16 bytes) || master key(32 bytes)). The older 32-byte form (EncodeRecovery) has no
+// id and is still accepted by DecodeRecoveryKey.
+func EncodeRecoveryKey(keyID string, m MasterKey) (string, error) {
+	idb, err := ULIDBytes(keyID)
+	if err != nil {
+		return "", err
+	}
+	s, err := bech32Encode(recoveryHRP, append(idb[:], m[:]...))
+	if err != nil {
+		return "", err
+	}
+	return groupString(s, 8), nil
+}
+
+// DecodeRecoveryKey accepts both formats. keyID is "" for the legacy 32-byte form: the caller must
+// work out which key of the account it belongs to.
+func DecodeRecoveryKey(s string) (keyID string, m MasterKey, err error) {
+	hrp, data, err := bech32Decode(s)
+	if err != nil {
+		return "", m, fmt.Errorf("recovery key: %w", err)
+	}
+	if hrp != recoveryHRP {
+		return "", m, errors.New("recovery key: not a foxsync recovery key")
+	}
+	switch len(data) {
+	case MasterKeySize:
+		copy(m[:], data)
+		return "", m, nil
+	case 16 + MasterKeySize:
+		var idb [16]byte
+		copy(idb[:], data[:16])
+		copy(m[:], data[16:])
+		return ulidFromBytes(idb), m, nil
+	}
+	return "", m, errors.New("recovery key: not a foxsync recovery key")
+}
+
 func groupString(s string, n int) string {
 	var parts []string
 	for len(s) > n {

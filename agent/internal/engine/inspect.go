@@ -10,6 +10,10 @@ import (
 // Inspect prints the structure of the layer manifests (file paths, sizes, pref names, bookmark
 // counts). It never prints pref values or file contents (conflict entries show kind, key and which side was kept).
 func (e *Engine) Inspect(ctx context.Context, m state.Mapping, snapshot string) error {
+	e, kerr := e.scoped(ctx, m.LogicalID)
+	if kerr != nil {
+		return kerr
+	}
 	for _, l := range layersOf(m) {
 		sid := ""
 		if snapshot != "" {

@@ -409,3 +409,24 @@ Worker implementation notes (accounts)
   to the stored object (409 `blob_conflict` otherwise), so knowing an id never grants read access.
 - Browser mutations: JSON content type plus a same-origin signal are both required (403 `cross_site_blocked`, 415).
 - Dev bypass (loopback host only): the identity comes from `X-Dev-Email`, default `dev@localhost`.
+
+Agent implementation notes (keyring)
+- Local state: `keyring.json` in the data dir (0600), `{"keys":[{"key_id","key"}]}` with every master key by key_id. An old `master.key`
+  (single key, no id) is adopted on first read under `00000000000000000000000KEY` (the id the Worker migration gave the old key) and the
+  file is renamed to `master.key.migrated`, never deleted. Keys received from `/api/me` are unwrapped into the keyring on every start,
+  every `status`, and every minute in the daemon, so a key shared later works without a restart.
+- Per-profile crypto: `Engine.Keys` is set only on the copy returned by `scoped(logical id)`; every profile operation (push, pull,
+  restore, status, inspect, conflicts, content, seedPlaces) starts with it. `blob_key` and the age identity are derived per key.
+  A profile whose key is missing yields a `*NeedKeyError`; sync commands skip it with one line (an error only when it was named
+  explicitly), the daemon logs it once per profile and keeps going, `foxsync status` lists "N profile(s) need a key this device does
+  not have" with the key ids. New profiles use the account primary key, and only if this device holds it.
+- Recovery key: bech32 `fsrk1...` of `ULID(16 bytes) || master key (32 bytes)`, so it names its key. The old 32-byte form is still
+  accepted: it is matched to the account key whose data it decrypts (else the legacy id, else the account's only key). A recovery key
+  is only stored locally: `POST /api/devices/:did/keys` requires the caller to hold the key on the server, so such a device cannot
+  upload its own wrapped copy; another device that holds it can still share it (the device keeps showing in awaiting-key until then).
+- First device: `/api/me.account.has_key == false` -> generate key id + key, `POST /api/keys`, print the recovery key and key id once.
+  `--first-device` is accepted and ignored. A 409 `account_has_key` (a race) falls through to the "wait for a shared key" path.
+- `foxsync share-key [<device id> --fingerprint ...]` and the local GUI "wrap-key" job share every key the target lacks (`missing`)
+  that this device holds; the typed fingerprint is checked against the server-listed pubkey.
+- 403 `account_disabled` (from any device route or `/api/token`): the CLI prints it and exits; the daemon logs one error line, pauses all
+  work and rechecks every 15 minutes (one "enabled again" line when it clears).

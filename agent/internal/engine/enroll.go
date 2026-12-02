@@ -21,7 +21,7 @@ type EnrollOpts struct {
 	Server      string
 	Name        string
 	RecoveryKey string // bech32 recovery key; "-" reads one line from In
-	FirstDevice bool   // assume this is the first device of the account (skip detection)
+	FirstDevice bool   // deprecated and ignored: /api/me tells whether the account has a key
 	Force       bool   // enroll again even though this machine already has a device identity
 	WaitKey     time.Duration
 	In          io.Reader
@@ -53,18 +53,18 @@ func Enroll(ctx context.Context, st *state.State, o EnrollOpts) error {
 		}
 	}
 	// resolve the recovery key first so that a bad flag fails before any server round trip
-	var recovered *crypt.MasterKey
+	var recovered *recoveredKey
 	if o.RecoveryKey != "" {
 		raw := o.RecoveryKey
 		if raw == "-" {
 			line, _ := bufio.NewReader(o.In).ReadString('\n')
 			raw = line
 		}
-		mk, err := crypt.DecodeRecovery(strings.TrimSpace(raw))
+		rk, err := parseRecovery(raw)
 		if err != nil {
 			return err
 		}
-		recovered = &mk
+		recovered = rk
 	}
 
 	ident, err := crypt.GenerateDeviceIdentity()
@@ -132,7 +132,7 @@ func Enroll(ctx context.Context, st *state.State, o EnrollOpts) error {
 	if err != nil {
 		return err
 	}
-	return setupMasterKey(ctx, st, client, ident, me, recovered, o)
+	return setupKeys(ctx, st, client, ident, me, recovered, o)
 }
 
 // Unlock completes key setup on an already-enrolled device from a recovery key.
@@ -144,7 +144,7 @@ func Unlock(ctx context.Context, st *state.State, recovery string, o EnrollOpts)
 	if cfg.DeviceID == "" {
 		return errors.New("not enrolled")
 	}
-	mk, err := crypt.DecodeRecovery(strings.TrimSpace(recovery))
+	rk, err := parseRecovery(recovery)
 	if err != nil {
 		return err
 	}
@@ -161,81 +161,116 @@ func Unlock(ctx context.Context, st *state.State, recovery string, o EnrollOpts)
 	if err != nil {
 		return err
 	}
-	return setupMasterKey(ctx, st, client, ident, me, &mk, o)
+	return setupKeys(ctx, st, client, ident, me, rk, o)
 }
 
-func setupMasterKey(ctx context.Context, st *state.State, client *api.Client, ident *age.X25519Identity, me *api.Me, recovered *crypt.MasterKey, o EnrollOpts) error {
+// recoveredKey is a parsed recovery key. keyID is "" for the legacy 32-byte format.
+type recoveredKey struct {
+	keyID string
+	mk    crypt.MasterKey
+}
+
+func parseRecovery(raw string) (*recoveredKey, error) {
+	id, mk, err := crypt.DecodeRecoveryKey(strings.TrimSpace(raw))
+	if err != nil {
+		return nil, err
+	}
+	return &recoveredKey{id, mk}, nil
+}
+
+// installFromServer unwraps every key the server holds for this device into the keyring.
+func installFromServer(st *state.State, ident *age.X25519Identity, keys []api.WrappedKey, o EnrollOpts) (int, error) {
+	n := 0
+	for _, wk := range keys {
+		mk, err := crypt.UnwrapMasterKey(wk.Wrapped, ident)
+		if err != nil {
+			fmt.Fprintf(o.Err, "warning: key %s cannot be unwrapped by this device: %v\n", wk.KeyID, sanitize(err))
+			continue
+		}
+		if _, err := st.AddKey(wk.KeyID, mk); err != nil {
+			return n, err
+		}
+		n++
+	}
+	if n > 0 {
+		fmt.Fprintf(o.Out, "%d encryption key(s) received from the server (wrapped for this device).\n", n)
+	}
+	return n, nil
+}
+
+// setupKeys finishes key setup after enrollment or on `unlock` (DESIGN section 14):
+//   - a recovery key is installed (and, on an account without any key, becomes its first key);
+//   - an account without a key gets a new one generated here and the recovery key printed once;
+//   - an account with keys hands them to this device when another device shares them; until then
+//     the device fingerprint is shown and the device waits.
+func setupKeys(ctx context.Context, st *state.State, client *api.Client, ident *age.X25519Identity, me *api.Me, recovered *recoveredKey, o EnrollOpts) error {
 	pub := ident.Recipient().String()
 
-	// 1. a recovery key was supplied
 	if recovered != nil {
-		if err := verifyMasterKey(ctx, client, *recovered); err != nil {
-			return err
-		}
-		if err := st.SaveMasterKey(*recovered); err != nil {
-			return err
-		}
-		if me.WrappedKey == nil {
-			if w, err := crypt.WrapMasterKey(*recovered, pub); err == nil {
-				if err := client.SetWrappedKey(ctx, me.Device.ID, w); err != nil {
-					fmt.Fprintf(o.Err, "warning: could not upload this device's wrapped key: %v\n", sanitize(err))
-				}
-			}
-		}
-		fmt.Fprintln(o.Out, "Master key installed from the recovery key.")
-		return nil
+		return installRecovered(ctx, st, client, pub, me, recovered, o)
 	}
 
-	// 2. an already-enrolled device wrapped the key for us
-	if me.WrappedKey != nil {
-		return installWrapped(st, ident, *me.WrappedKey, o)
-	}
-
-	// 3. first device, or wait for another device to approve us
-	profiles, err := client.ListProfiles(ctx)
-	if err != nil {
-		return err
-	}
-	first, err := decideFirstDevice(me.AccountInitialised, len(profiles), o.FirstDevice)
-	if err != nil {
-		return err
-	}
-	if first && !o.FirstDevice && o.Interactive {
-		fmt.Fprint(o.Out, "\nThe server has no master key yet. Is this the FIRST device of your account? [y/N] ")
-		ans, _ := bufio.NewReader(o.In).ReadString('\n')
-		first = strings.HasPrefix(strings.ToLower(strings.TrimSpace(ans)), "y")
-	}
-	if first {
+	for attempt := 0; attempt < 2 && !me.Account.HasKey; attempt++ {
 		mk, err := crypt.NewMasterKey()
 		if err != nil {
 			return err
 		}
-		// Print the recovery key before anything can fail, once.
-		fmt.Fprintf(o.Out, "\n==================== RECOVERY KEY ====================\n%s\n=======================================================\n", crypt.EncodeRecovery(mk))
-		fmt.Fprintln(o.Out, "Write this down and keep it safe. It is shown only once and is the only way to")
-		fmt.Fprintln(o.Out, "unlock your data on a new device or after losing every enrolled device.")
-		if err := st.SaveMasterKey(mk); err != nil {
+		keyID, err := crypt.NewKeyID()
+		if err != nil {
 			return err
 		}
 		w, err := crypt.WrapMasterKey(mk, pub)
 		if err != nil {
 			return err
 		}
-		if err := client.SetWrappedKey(ctx, me.Device.ID, w); err != nil {
-			return fmt.Errorf("upload wrapped key: %w", err)
+		err = client.CreateFirstKey(ctx, keyID, w)
+		if api.IsCode(err, 409, "account_has_key") {
+			// another device of this account was faster: take the keys it shares instead
+			if me, err = client.Me(ctx); err != nil {
+				return err
+			}
+			continue
 		}
-		fmt.Fprintln(o.Out, "\nMaster key created and wrapped for this device.")
+		if err != nil {
+			return fmt.Errorf("upload the account key: %w", err)
+		}
+		rec, err := crypt.EncodeRecoveryKey(keyID, mk)
+		if err != nil {
+			return err
+		}
+		// printed before the local save can fail, once
+		fmt.Fprintf(o.Out, "\n==================== RECOVERY KEY ====================\n%s\n=======================================================\n", rec)
+		fmt.Fprintf(o.Out, "Key id: %s\n", keyID)
+		fmt.Fprintln(o.Out, "Write this down and keep it safe. It is shown only once and is the only way to")
+		fmt.Fprintln(o.Out, "unlock your data on a new device or after losing every enrolled device.")
+		if _, err := st.AddKey(keyID, mk); err != nil {
+			return err
+		}
+		fmt.Fprintln(o.Out, "\nEncryption key created and wrapped for this device.")
 		return nil
 	}
 
-	fmt.Fprintln(o.Out, "\nThis account already has data. To unlock it on this device either:")
-	fmt.Fprintln(o.Out, "  - approve this device from the local GUI on an already enrolled device, or")
+	// The account has keys. Take every wrapped copy the server holds for this device.
+	if n, err := installFromServer(st, ident, me.Keys, o); err != nil {
+		return err
+	} else if n > 0 {
+		return nil
+	}
+	if !me.Account.HasKey {
+		return errors.New("the account still has no key after another device raced to create it; run: foxsync unlock")
+	}
+
+	fmt.Fprintf(o.Out, "\nThis account already has data, encrypted with %d key(s) this device does not have yet.\n", len(me.Account.KeyIDs))
+	fmt.Fprintf(o.Out, "Device key fingerprint: %s\n", crypt.Fingerprint(pub))
+	fmt.Fprintln(o.Out, "To unlock it on this device either:")
+	fmt.Fprintln(o.Out, "  - on a device that already has the keys run `foxsync ui`, open Devices and choose \"Share key\" for this")
+	fmt.Fprintln(o.Out, "    device (it asks you to type the fingerprint above), or `foxsync share-key <device id> --fingerprint <it>`, or")
 	fmt.Fprintln(o.Out, "  - run: foxsync unlock --recovery-key <your recovery key>")
 	wait := o.WaitKey
 	if wait == 0 {
 		wait = 10 * time.Minute
 	}
-	fmt.Fprintf(o.Out, "Waiting up to %d minutes for a wrapped key...\n", int(wait.Minutes()))
+	fmt.Fprintf(o.Out, "Waiting up to %d minutes for a key to be shared...\n", int(wait.Minutes()))
 	end := time.Now().Add(wait)
 	for time.Now().Before(end) {
 		select {
@@ -244,75 +279,137 @@ func setupMasterKey(ctx context.Context, st *state.State, client *api.Client, id
 		case <-time.After(5 * time.Second):
 		}
 		m, err := client.Me(ctx)
-		if err == nil && m.WrappedKey != nil {
-			return installWrapped(st, ident, *m.WrappedKey, o)
+		if err != nil {
+			if api.IsAccountDisabled(err) {
+				return err
+			}
+			continue
+		}
+		if len(m.Keys) > 0 {
+			_, err := installFromServer(st, ident, m.Keys, o)
+			return err
 		}
 	}
-	return errors.New("this device is enrolled but has no master key yet; run: foxsync unlock --recovery-key <key>")
+	return errors.New("this device is enrolled but has no encryption key yet; share one from another device or run: foxsync unlock --recovery-key <key>")
 }
 
-// decideFirstDevice says whether this device may generate the account's master key. The server's
-// account_initialised flag is authoritative: once any non-revoked device holds a wrapped key the
-// answer is always no (the device needs the recovery key or a wrap from another device), even
-// with --first-device. Only on an uninitialised account is a key generated, and then not when
-// profiles already exist (their data is encrypted under a key nobody holds now) unless the user
-// explicitly says --first-device.
-func decideFirstDevice(initialised bool, profiles int, flagFirst bool) (bool, error) {
-	if initialised {
-		if flagFirst {
-			return false, errors.New("this account already has a master key; --first-device would orphan the existing data. Use --recovery-key <key>, or approve this device from an enrolled one")
-		}
-		return false, nil
-	}
-	if flagFirst {
-		return true, nil
-	}
-	return profiles == 0, nil
-}
-
-func installWrapped(st *state.State, ident *age.X25519Identity, wrapped string, o EnrollOpts) error {
-	mk, err := crypt.UnwrapMasterKey(wrapped, ident)
-	if err != nil {
-		return err
-	}
-	if err := st.SaveMasterKey(mk); err != nil {
-		return err
-	}
-	fmt.Fprintln(o.Out, "Master key received from the server (wrapped for this device).")
-	return nil
-}
-
-// verifyMasterKey checks a supplied key against existing data (any layer head's manifest) so a
-// mistyped-but-valid key from another account is caught. With no data yet it cannot verify.
-func verifyMasterKey(ctx context.Context, client *api.Client, mk crypt.MasterKey) error {
-	keys, err := crypt.DeriveKeys(mk)
-	if err != nil {
-		return err
-	}
+// installRecovered stores a recovery key under the key id it belongs to. A recovery key from the
+// old single-key format has no id: it is matched against the account's keys by decrypting data.
+func installRecovered(ctx context.Context, st *state.State, client *api.Client, pub string, me *api.Me, rk *recoveredKey, o EnrollOpts) error {
+	keyID := rk.keyID
 	profiles, err := client.ListProfiles(ctx)
 	if err != nil {
 		return err
 	}
+	switch {
+	case !me.Account.HasKey:
+		// The server lost its keys (or this is a brand-new account): the recovery key becomes its first key.
+		if keyID == "" {
+			keyID = crypt.LegacyKeyID
+		}
+		w, err := crypt.WrapMasterKey(rk.mk, pub)
+		if err != nil {
+			return err
+		}
+		if err := client.CreateFirstKey(ctx, keyID, w); err != nil {
+			return fmt.Errorf("register the recovery key as the account key: %w", err)
+		}
+	case keyID != "":
+		if !contains(me.Account.KeyIDs, keyID) {
+			return fmt.Errorf("this recovery key is for key %s, which is not a key of this account (wrong account or server?)", keyID)
+		}
+		if err := verifyKey(ctx, client, profiles, keyID, rk.mk); err != nil {
+			return err
+		}
+	default:
+		var err error
+		if keyID, err = matchLegacyKey(ctx, client, profiles, me.Account.KeyIDs, rk.mk); err != nil {
+			return err
+		}
+	}
+	if _, err := st.AddKey(keyID, rk.mk); err != nil {
+		return err
+	}
+	fmt.Fprintf(o.Out, "Key %s installed from the recovery key.\n", keyID)
+	return nil
+}
+
+func contains(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// verifyKey checks a key against the data of one profile that uses it (any layer head's manifest), so
+// a mistyped-but-valid key is caught. With no such data it cannot verify and accepts.
+func verifyKey(ctx context.Context, client *api.Client, profiles []api.Profile, keyID string, mk crypt.MasterKey) error {
+	ok, tested, err := tryKey(ctx, client, profiles, keyID, mk)
+	if err != nil {
+		return err
+	}
+	if tested && !ok {
+		return errors.New("this recovery key does not decrypt the data on the server (wrong key?)")
+	}
+	return nil
+}
+
+// tryKey opens the newest-listed head manifest of a profile that uses keyID. tested is false when no
+// profile with data uses that key.
+func tryKey(ctx context.Context, client *api.Client, profiles []api.Profile, keyID string, mk crypt.MasterKey) (ok, tested bool, err error) {
+	keys, err := crypt.DeriveKeys(mk)
+	if err != nil {
+		return false, false, err
+	}
 	for _, p := range profiles {
+		if p.KeyID != keyID {
+			continue
+		}
 		for _, h := range p.Heads {
 			if h == nil {
 				continue
 			}
 			snap, err := client.GetSnapshot(ctx, *h)
 			if err != nil {
-				return err
+				return false, false, err
 			}
 			ct, err := client.GetBlob(ctx, snap.ManifestBlob)
 			if err != nil {
-				return err
+				return false, false, err
 			}
-			if _, err := keys.OpenBlob(snap.ManifestBlob, ct); err != nil {
-				return errors.New("this recovery key does not decrypt the data on the server (wrong key?)")
-			}
-			return nil
+			_, oerr := keys.OpenBlob(snap.ManifestBlob, ct)
+			return oerr == nil, true, nil
 		}
 	}
-	return nil
+	return false, false, nil
+}
+
+// matchLegacyKey finds which key of the account an id-less (old format) recovery key is: the one whose
+// data it decrypts; with no data to test, the migration's legacy id or the account's only key.
+func matchLegacyKey(ctx context.Context, client *api.Client, profiles []api.Profile, keyIDs []string, mk crypt.MasterKey) (string, error) {
+	anyTested := false
+	for _, id := range keyIDs {
+		ok, tested, err := tryKey(ctx, client, profiles, id, mk)
+		if err != nil {
+			return "", err
+		}
+		anyTested = anyTested || tested
+		if ok {
+			return id, nil
+		}
+	}
+	if anyTested {
+		return "", errors.New("this recovery key does not decrypt the data on the server (wrong key?)")
+	}
+	switch {
+	case contains(keyIDs, crypt.LegacyKeyID):
+		return crypt.LegacyKeyID, nil
+	case len(keyIDs) == 1:
+		return keyIDs[0], nil
+	}
+	return "", errors.New("this is an old-format recovery key and the account has several keys with no data to tell which one it opens; use a recovery key that shows its key id")
 }
 
 func sanitize(err error) string {

@@ -24,6 +24,10 @@ func (e *Engine) localName(m state.Mapping) string {
 // ConflictCount is the number of unresolved conflict entries in the remote head manifests of the
 // layers a mapping uses (0 when they cannot be read).
 func (e *Engine) conflictCount(ctx context.Context, m state.Mapping) int {
+	e, kerr := e.scoped(ctx, m.LogicalID)
+	if kerr != nil {
+		return 0
+	}
 	n := 0
 	for _, l := range layersOf(m) {
 		head, err := e.API.Head(ctx, m.LogicalID, l.Name)

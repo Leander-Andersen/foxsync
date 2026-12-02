@@ -160,3 +160,38 @@ func TestFingerprintMatches(t *testing.T) {
 		}
 	}
 }
+
+func TestKeyIDAndRecoveryWithID(t *testing.T) {
+	id, err := NewKeyID()
+	if err != nil || len(id) != 26 {
+		t.Fatalf("id %q %v", id, err)
+	}
+	b, err := ULIDBytes(id)
+	if err != nil || ulidFromBytes(b) != id {
+		t.Fatalf("ulid round trip: %v", err)
+	}
+	if _, err := ULIDBytes(LegacyKeyID); err != nil {
+		t.Fatalf("legacy id must decode: %v", err)
+	}
+	if _, err := ULIDBytes("ZZZZZZZZZZZZZZZZZZZZZZZZZZ"); err == nil {
+		t.Fatal("out of range ulid accepted")
+	}
+	m, _ := NewMasterKey()
+	s, err := EncodeRecoveryKey(id, m)
+	if err != nil || !strings.HasPrefix(s, "fsrk1") {
+		t.Fatal(s, err)
+	}
+	gid, gm, err := DecodeRecoveryKey(s)
+	if err != nil || gid != id || gm != m {
+		t.Fatalf("round trip: %v %s", err, gid)
+	}
+	// the legacy form still decodes, with no id
+	gid, gm, err = DecodeRecoveryKey(EncodeRecovery(m))
+	if err != nil || gid != "" || gm != m {
+		t.Fatalf("legacy: %v", err)
+	}
+	// the new form is not accepted by the legacy decoder (it would silently drop the id)
+	if _, err := DecodeRecovery(s); err == nil {
+		t.Fatal("legacy decoder accepted the id form")
+	}
+}

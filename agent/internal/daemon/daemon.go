@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"foxsync/internal/api"
 	"foxsync/internal/discover"
 	"foxsync/internal/engine"
 	"foxsync/internal/extcompat"
@@ -75,6 +76,7 @@ type watch struct {
 	nextTry                         time.Time
 	notified                        string // remote head combination a notification was shown for
 	warnedUnsynced, warnedGuardHold bool
+	warnedNoKey                     bool // logged that this device lacks the profile's key
 }
 
 type Daemon struct {
@@ -87,6 +89,11 @@ type Daemon struct {
 	// engineAt is when the engine was built (policy refresh)
 	engineAt time.Time
 	notReady bool
+
+	keysAt         time.Time // last key refresh from the server
+	lastKeyErr     string
+	disabledUntil  time.Time // account disabled: no work until then
+	disabledLogged bool
 
 	updateOffLogged bool
 	dirty           bool      // something changed since the last variant report
@@ -144,6 +151,10 @@ func (d *Daemon) Run(ctx context.Context) error {
 			if cfg, err := d.St.LoadConfig(); err == nil {
 				e.Cfg = cfg
 			}
+			d.refreshKeys(ctx, e)
+			if d.paused() {
+				goto wait
+			}
 			var paths []string
 			for _, m := range e.Cfg.Mappings {
 				paths = append(paths, m.Path)
@@ -158,6 +169,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 			d.maybeReport(ctx, e)
 			d.maybeUpdate(ctx, e)
 		}
+	wait:
 		select {
 		case <-ctx.Done():
 			d.log("info", "daemon stopping (signal)")
@@ -172,6 +184,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 // is not an error: the daemon starts with the service, possibly before enroll finished, and then
 // just waits quietly.
 func (d *Daemon) engine(ctx context.Context) *engine.Engine {
+	if d.paused() {
+		return nil
+	}
 	if d.eng != nil && time.Since(d.engineAt) < time.Hour {
 		return d.eng
 	}
@@ -184,7 +199,7 @@ func (d *Daemon) engine(ctx context.Context) *engine.Engine {
 	// Not enrolled: look at the config before any network use, retry slowly.
 	if d.eng == nil {
 		cfg, err := d.St.LoadConfig()
-		if err != nil || cfg.Server == "" || cfg.DeviceID == "" || !d.St.HasMasterKey() {
+		if err != nil || cfg.Server == "" || cfg.DeviceID == "" {
 			if !d.notReady {
 				d.notReady = true
 				d.log("info", "not enrolled yet; waiting (run: foxsync enroll --server <origin>)")
@@ -198,6 +213,10 @@ func (d *Daemon) engine(ctx context.Context) *engine.Engine {
 	}
 	e, err := open(ctx)
 	if err != nil {
+		if api.IsAccountDisabled(err) {
+			d.setDisabled(err)
+			return nil
+		}
 		if d.eng != nil {
 			return d.eng // keep the old engine, policy refresh failed
 		}
@@ -224,11 +243,68 @@ func (d *Daemon) maybeReport(ctx context.Context, e *engine.Engine) {
 	d.reportedAt = time.Now()
 	d.dirty = false
 	if err := e.ReportVariants(ctx); err != nil {
+		if api.IsAccountDisabled(err) {
+			d.setDisabled(err)
+			return
+		}
 		d.log("warn", "variant report failed", "err", err)
 	}
 }
 
+// accountRecheck is how often a disabled account is looked at again.
+const accountRecheck = 15 * time.Minute
+
+func (d *Daemon) paused() bool { return time.Now().Before(d.disabledUntil) }
+
+// setDisabled handles 403 account_disabled: one clear log line, then no work and no requests except a
+// recheck every accountRecheck, so a disabled account does not hammer the server or fill the log.
+func (d *Daemon) setDisabled(err error) {
+	d.disabledUntil = time.Now().Add(accountRecheck)
+	d.keysAt = time.Time{}
+	if !d.disabledLogged {
+		d.disabledLogged = true
+		d.log("error", "the account of this device is disabled by an administrator; syncing is paused and rechecked every 15 minutes", "err", err)
+	}
+}
+
+func (d *Daemon) clearDisabled() {
+	if d.disabledLogged {
+		d.disabledLogged = false
+		d.log("info", "the account is enabled again; syncing resumed")
+	}
+}
+
+// refreshKeys pulls newly shared keys from the server (at most once a minute) so they work without a
+// restart. A failure is logged when it changes, never fatal.
+func (d *Daemon) refreshKeys(ctx context.Context, e *engine.Engine) {
+	if time.Since(d.keysAt) < time.Minute {
+		return
+	}
+	d.keysAt = time.Now()
+	r, err := e.RefreshKeys(ctx)
+	if err != nil {
+		if api.IsAccountDisabled(err) {
+			d.setDisabled(err)
+			return
+		}
+		if s := err.Error(); s != d.lastKeyErr {
+			d.lastKeyErr = s
+			d.log("warn", "key refresh failed", "err", err)
+		}
+		return
+	}
+	d.lastKeyErr = ""
+	d.clearDisabled()
+	if len(r.Added) > 0 {
+		d.log("info", "received encryption keys from another device", "keys", strings.Join(r.Added, ","))
+	}
+}
+
 func (d *Daemon) fail(w *watch, m state.Mapping, what string, err error) {
+	if api.IsAccountDisabled(err) {
+		d.setDisabled(err)
+		return
+	}
 	if w.backoff < 30*time.Second {
 		w.backoff = 30 * time.Second
 	} else {
@@ -259,6 +335,25 @@ func (d *Daemon) handle(ctx context.Context, e *engine.Engine, m state.Mapping) 
 		w.known, w.open = true, in
 	}()
 
+	// A profile whose key this device does not hold is skipped (one log line), never retried in a loop;
+	// it starts syncing by itself once the key is shared.
+	if err := e.CheckKey(ctx, m.LogicalID); err != nil {
+		if nk, ok := engine.IsNeedKey(err); ok {
+			if !w.warnedNoKey {
+				w.warnedNoKey = true
+				d.log("warn", "profile skipped: this device does not have its encryption key; share the key from another device or run `foxsync unlock --recovery-key <key>`", "profile", m.LogicalID, "key", nk.KeyID)
+			}
+			return
+		}
+		if !time.Now().Before(w.nextTry) {
+			d.fail(w, m, "key lookup", err)
+		}
+		return
+	}
+	if w.warnedNoKey {
+		w.warnedNoKey = false
+		d.log("info", "encryption key available; profile syncing again", "profile", m.LogicalID)
+	}
 	if d.guard(ctx, e, m, in, w) {
 		return // contaminated by the other browser: nothing is synced until repaired
 	}

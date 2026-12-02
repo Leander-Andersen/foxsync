@@ -32,10 +32,20 @@ func (e *Engine) Link(ctx context.Context, sel, newName, toID string) (*state.Ma
 	}
 	m := state.Mapping{Path: p.Path, Family: p.Family}
 	if newName != "" {
-		lp, err := e.API.CreateProfile(ctx, newName)
+		if _, err := e.RefreshKeys(ctx); err != nil {
+			return nil, err
+		}
+		kid, err := e.primaryHeld()
 		if err != nil {
 			return nil, err
 		}
+		lp, err := e.API.CreateProfile(ctx, newName, kid)
+		if err != nil {
+			return nil, err
+		}
+		e.ks.mu.Lock()
+		e.ks.profKey[lp.ID], e.ks.profName[lp.ID] = kid, lp.Name
+		e.ks.mu.Unlock()
 		m.LogicalID, m.LogicalName = lp.ID, lp.Name
 	} else {
 		if !api.ValidULID(toID) {

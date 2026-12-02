@@ -35,8 +35,14 @@ const usage = `foxsync - sync Firefox / Waterfox profiles (end-to-end encrypted)
 
 usage: foxsync <command> [flags]
 
-  enroll --server <origin> [--name <device>] [--recovery-key <key>|-] [--first-device]
-  unlock --recovery-key <key>|-       finish key setup on an enrolled device
+  enroll --server <origin> [--name <device>] [--recovery-key <key>|-]
+                                      enroll this device; the first device of an account creates its
+                                      encryption key and prints the recovery key once
+  unlock --recovery-key <key>|-       install a key from its recovery key on an enrolled device
+  share-key [<device id> --fingerprint <XXXX-XXXX-XXXX-XXXX>]
+                                      give another device of your account every key it lacks (type the
+                                      fingerprint shown on that device); without an id: list devices
+                                      that wait for keys
   install-service [--method systemd|cron|autostart] [--dry-run]
   uninstall-service
   profiles [--json]                   local profiles and their logical mapping
@@ -241,6 +247,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 				cfg, _ := st.LoadConfig()
 				fmt.Fprintf(out, "device: %s (%s)  key fingerprint: %s\n", cfg.DeviceName, cfg.DeviceID, crypt.Fingerprint(ident.Recipient().String()))
 			}
+			printKeyStatus(ctx, e, out, errw)
 		}
 		if *mergeNoBase {
 			e.Merger = &engine.ThreeWay{AllowNoBase: true, Attempts: 8, Sleep: time.Sleep}
@@ -249,7 +256,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		if err != nil {
 			return err
 		}
-		return runOnMappings(ctx, e, cmd, ms, *changes, out, errw)
+		return runOnMappings(ctx, e, cmd, ms, sel != "", *changes, out, errw)
 	case "restore":
 		fs := flag.NewFlagSet("restore", flag.ContinueOnError)
 		snap := fs.String("snapshot", "", "snapshot id to restore (its layer only)")
@@ -272,6 +279,12 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		}
 		var firstErr error
 		for _, m := range ms {
+			if err := e.CheckKey(ctx, m.LogicalID); err != nil {
+				if nk, ok := engine.IsNeedKey(err); ok && sel == "" {
+					fmt.Fprintf(out, "%s: skipped, %v\n", m.Path, nk)
+					continue
+				}
+			}
 			r, err := e.RestoreProfile(ctx, m, engine.RestoreOpts{Snapshot: *snap})
 			if err != nil {
 				fmt.Fprintf(errw, "%s: %v\n", m.Path, err)
@@ -283,6 +296,14 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 			printRestore(out, m, r)
 		}
 		return firstErr
+	case "share-key":
+		fs := flag.NewFlagSet("share-key", flag.ContinueOnError)
+		fp := fs.String("fingerprint", "", "the fingerprint printed on the other device (enroll / status)")
+		pos, err := parse(fs, rest)
+		if err != nil {
+			return err
+		}
+		return cmdShareKey(ctx, e, pos, *fp, out)
 	case "inspect":
 		fs := flag.NewFlagSet("inspect", flag.ContinueOnError)
 		snap := fs.String("snapshot", "", "snapshot id (default: remote head of each layer)")
@@ -405,7 +426,7 @@ func cmdEnroll(ctx context.Context, st *state.State, args []string, in io.Reader
 	server := fs.String("server", "", "server origin, e.g. https://foxsync.isame12.no")
 	name := fs.String("name", "", "device name (default: hostname)")
 	rk := fs.String("recovery-key", "", "recovery key of an existing account (or - to read stdin)")
-	first := fs.Bool("first-device", false, "this is the first device: generate the master key")
+	first := fs.Bool("first-device", false, "deprecated, ignored: the server tells whether the account has a key")
 	force := fs.Bool("force", false, "enroll again although this machine is already enrolled")
 	wait := fs.Duration("wait-key", 0, "how long to wait for another device to wrap the master key (default 10m)")
 	poll := fs.Duration("poll-interval", 0, "override the poll interval (testing)")
@@ -416,6 +437,9 @@ func cmdEnroll(ctx context.Context, st *state.State, args []string, in io.Reader
 		return usageErr("enroll needs --server <origin>")
 	}
 	key := firstNonEmpty(*rk, os.Getenv("FOXSYNC_RECOVERY_KEY"))
+	if *first {
+		fmt.Fprintln(errw, "note: --first-device is ignored; the server tells whether the account already has a key")
+	}
 	f, _ := in.(*os.File)
 	return engine.Enroll(ctx, st, engine.EnrollOpts{
 		Server: *server, Name: *name, RecoveryKey: key, FirstDevice: *first, Force: *force,
@@ -488,11 +512,23 @@ func yn(b bool) string {
 	return "no"
 }
 
-func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state.Mapping, changes bool, out, errw io.Writer) error {
+func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state.Mapping, explicit, changes bool, out, errw io.Writer) error {
 	var failed bool
 	var conflict *engine.ConflictError
 	for _, m := range ms {
 		fmt.Fprintf(out, "== %s (%s, %s)\n", m.LogicalName, m.Family, m.Path)
+		if cmd != "status" {
+			// a profile whose key this device lacks is skipped, not an error (unless it was asked for by name)
+			if err := e.CheckKey(ctx, m.LogicalID); err != nil {
+				if nk, ok := engine.IsNeedKey(err); ok {
+					fmt.Fprintf(out, "  skipped: %v\n", nk)
+					if explicit {
+						failed = true
+					}
+					continue
+				}
+			}
+		}
 		switch cmd {
 		case "push":
 			res, err := e.PushProfile(ctx, m)
@@ -554,6 +590,10 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 				state = "directory missing"
 			}
 			fmt.Fprintf(out, "  browser: %s\n", state)
+			if s.NeedKey != nil {
+				fmt.Fprintf(out, "  NEEDS KEY: %v\n", s.NeedKey)
+				continue
+			}
 			for _, l := range s.Layers {
 				line := fmt.Sprintf("  %-9s base=%s head=%s pulled=%s", l.Layer, dash(l.Base), dash(l.Head), dash(l.Pulled))
 				switch {
@@ -692,4 +732,56 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 		}
 	}
 	return srv.Run(ctx)
+}
+
+// printKeyStatus refreshes the keyring from the server and reports keys this device holds and the
+// profiles it cannot use for lack of a key.
+func printKeyStatus(ctx context.Context, e *engine.Engine, out, errw io.Writer) {
+	r, err := e.RefreshKeys(ctx)
+	if err != nil {
+		fmt.Fprintf(errw, "warning: could not refresh keys from the server: %v\n", err)
+		r = e.KeyStatus()
+	}
+	if len(r.AccountKeys) > 0 || len(r.Held) > 0 {
+		fmt.Fprintf(out, "keys: this device holds %d of %d account key(s)\n", len(r.Held), len(r.AccountKeys))
+	}
+	if len(r.Needs) > 0 {
+		fmt.Fprintf(out, "%d profile(s) need a key this device does not have:\n", len(r.Needs))
+		for _, n := range r.Needs {
+			fmt.Fprintf(out, "  %s (%s) needs key %s\n", n.Name, n.ProfileID, n.KeyID)
+		}
+		fmt.Fprintln(out, "  share the key from a device that has it (foxsync share-key, or Devices > Share key in the GUI)")
+		fmt.Fprintln(out, "  or run: foxsync unlock --recovery-key <key>")
+	}
+}
+
+func cmdShareKey(ctx context.Context, e *engine.Engine, pos []string, fingerprint string, out io.Writer) error {
+	if len(pos) == 0 {
+		ds, err := e.API.AwaitingKey(ctx)
+		if err != nil {
+			return err
+		}
+		if len(ds) == 0 {
+			fmt.Fprintln(out, "no device of your account is waiting for a key")
+			return nil
+		}
+		fmt.Fprintln(out, "devices missing keys (compare the fingerprint on THAT device, then run: foxsync share-key <id> --fingerprint <XXXX-XXXX-XXXX-XXXX>):")
+		for _, d := range ds {
+			fmt.Fprintf(out, "  %s  %-20s  missing %d key(s)\n", d.ID, d.Name, len(d.Missing))
+		}
+		return nil
+	}
+	if len(pos) != 1 || fingerprint == "" {
+		return usageErr("usage: foxsync share-key <device id> --fingerprint <XXXX-XXXX-XXXX-XXXX>")
+	}
+	res, err := e.WrapKeyFor(ctx, pos[0], "", fingerprint)
+	if res != nil {
+		for _, k := range res.Shared {
+			fmt.Fprintf(out, "shared key %s\n", k)
+		}
+		for _, n := range res.Notes {
+			fmt.Fprintf(out, "note: %s\n", n)
+		}
+	}
+	return err
 }

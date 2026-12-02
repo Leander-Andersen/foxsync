@@ -14,7 +14,6 @@ import (
 	"unicode/utf8"
 
 	"foxsync/internal/api"
-	"foxsync/internal/crypt"
 	"foxsync/internal/discover"
 	"foxsync/internal/places"
 	"foxsync/internal/policy"
@@ -76,40 +75,6 @@ func (e *Engine) Rename(ctx context.Context, lid, name string) error {
 		}
 	}
 	return e.St.SaveConfig(e.Cfg)
-}
-
-// ---- wrap the master key for another device ----
-
-// WrapKeyFor wraps this device's master key for a device that is approved but has no key yet.
-// pubkey must echo the key the server lists for that device, and fingerprint is what the owner
-// typed from the new device's own screen (`foxsync enroll` / `foxsync status` print it). A server
-// that swapped the pubkey cannot produce a matching fingerprint, so the wrap is refused.
-func (e *Engine) WrapKeyFor(ctx context.Context, deviceID, pubkey, fingerprint string) error {
-	list, err := e.API.AwaitingKey(ctx)
-	if err != nil {
-		return err
-	}
-	for _, d := range list {
-		if d.ID != deviceID {
-			continue
-		}
-		if d.Pubkey != pubkey {
-			return errors.New("the device's public key changed; reload and compare it again")
-		}
-		if !crypt.FingerprintMatches(d.Pubkey, fingerprint) {
-			return errors.New("the fingerprint you typed does not match the key the server lists for that device. Do not share the key: the server may have replaced the device's key. Compare it with the one printed on the new device")
-		}
-		mk, err := e.St.MasterKey()
-		if err != nil {
-			return err
-		}
-		w, err := crypt.WrapMasterKey(mk, d.Pubkey)
-		if err != nil {
-			return err
-		}
-		return e.API.SetWrappedKey(ctx, d.ID, w)
-	}
-	return errors.New("that device is not waiting for a key (already done, revoked, or unknown)")
 }
 
 // ---- conflicts with values ----
@@ -271,6 +236,10 @@ func (e *Engine) allLayers() []string { return []string{"common", "firefox", "wa
 
 // Conflicts returns every recorded conflict of a logical profile, with decrypted values.
 func (e *Engine) Conflicts(ctx context.Context, lid string) ([]ConflictView, error) {
+	e, kerr := e.scoped(ctx, lid)
+	if kerr != nil {
+		return nil, kerr
+	}
 	out := []ConflictView{}
 	for _, layer := range e.allLayers() {
 		head, err := e.API.Head(ctx, lid, layer)
@@ -314,6 +283,10 @@ type ResolveResult struct {
 // closed. Variants that are open take it when their browser closes (the daemon's normal flow).
 // headEcho must be the snapshot the conflicts were read from.
 func (e *Engine) ResolveConflicts(ctx context.Context, lid, layer, headEcho string, ids []string, action string) (*ResolveResult, error) {
+	e, kerr := e.scoped(ctx, lid)
+	if kerr != nil {
+		return nil, kerr
+	}
 	if !api.ValidULID(lid) || !api.ValidULID(headEcho) {
 		return nil, errors.New("invalid ids")
 	}
@@ -566,6 +539,10 @@ func rawString(m map[string]json.RawMessage, k string) string {
 
 // Content summarises what a snapshot (default: the layer's head) holds, with decrypted values.
 func (e *Engine) Content(ctx context.Context, lid, layer, snap string) (*LayerContent, error) {
+	e, kerr := e.scoped(ctx, lid)
+	if kerr != nil {
+		return nil, kerr
+	}
 	if snap == "" {
 		var err error
 		if snap, err = e.API.Head(ctx, lid, layer); err != nil {

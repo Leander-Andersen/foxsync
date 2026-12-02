@@ -61,6 +61,10 @@ func (e *Engine) PushProfile(ctx context.Context, m state.Mapping) ([]LayerResul
 	if !api.ValidULID(m.LogicalID) {
 		return nil, errors.New("mapping has an invalid logical profile id")
 	}
+	e, kerr := e.scoped(ctx, m.LogicalID)
+	if kerr != nil {
+		return nil, kerr
+	}
 	if err := e.St.MkdirData(e.St.TmpDir()); err != nil {
 		return nil, err
 	}

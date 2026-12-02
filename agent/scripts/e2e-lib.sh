@@ -58,7 +58,24 @@ PY
   echo 'SECRET-COOKIES' > "$p/cookies.sqlite"
 }
 
-# enroll with background approval; args: home name [extra enroll flags]
+# ---- browser API of the local worker (DEV_BYPASS_ACCESS=true, loopback only) ----
+# The identity is the X-Dev-Email header (default dev@localhost, a BOOTSTRAP_ADMINS entry in worker/.dev.vars).
+# Mutations need a JSON content type and a same-origin Origin (CSRF check).
+ADMIN_EMAIL=dev@localhost
+app_api() { # <email> <METHOD> <path> [json body]
+  curl -sS --fail-with-body -X "$2" -H "X-Dev-Email: $1" -H "Content-Type: application/json" -H "Origin: $SERVER" ${4:+--data "$4"} "$SERVER$3"
+}
+json_get() { python3 -I -c 'import json,sys
+d=json.load(sys.stdin)
+for k in sys.argv[1].split("."): d=d[int(k)] if k.isdigit() else d[k]
+print(d if not isinstance(d,bool) else str(d).lower())' "$1"; }
+# ensure_account <email> [name]: sign up and let the admin approve (idempotent); prints the account id
+ensure_account() {
+  app_api "$1" POST /app/api/signup '{}' >/dev/null 2>&1 || true
+  app_api $ADMIN_EMAIL POST "/app/api/admin/signups/$1/approve" "{\"name\":\"${2:-$1}\"}" >/dev/null 2>&1 || true
+  app_api "$1" GET /app/api/session | json_get account.id
+}
+# enroll with background approval; args: home name [extra enroll flags]. $E2E_USER picks the account owner.
 enroll_with_approval() {
   local home=$1 name=$2; shift 2
   FOXSYNC_HOME=$home $FS enroll --server $SERVER --name "$name" --poll-interval 1s "$@" > "$home/enroll.log" 2>&1 &
@@ -69,7 +86,8 @@ enroll_with_approval() {
     [ -n "$code" ] && break; sleep 0.5
   done
   [ -n "$code" ] || { echo "no user code"; cat "$home/enroll.log"; return 1; }
-  curl -fsS -X POST "$SERVER/api/admin/enrollments/$code/approve"; echo
+  ensure_account "${E2E_USER:-$ADMIN_EMAIL}" >/dev/null || { echo "no account for ${E2E_USER:-$ADMIN_EMAIL}"; return 1; }
+  app_api "${E2E_USER:-$ADMIN_EMAIL}" POST /app/api/enrollments/approve "{\"user_code\":\"$code\"}"; echo
   wait $pid; local rc=$?
   cat "$home/enroll.log"
   return $rc

@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 
@@ -142,22 +143,145 @@ func (s *State) HasDeviceIdentity() bool {
 	return err == nil
 }
 
-func (s *State) SaveMasterKey(m crypt.MasterKey) error {
-	return s.writeSecret("master.key", []byte(crypt.EncodeRecovery(m)+"\n"))
+// ---- keyring ----
+
+// The keyring holds every master key this device has, by key_id (DESIGN section 14). It lives in
+// keyring.json (0600). Older agents kept one key in master.key without an id; it is adopted into the
+// keyring under crypt.LegacyKeyID (the id the Worker migration gave the account's old single key) and the
+// old file is renamed to master.key.migrated, never deleted.
+
+type keyringFile struct {
+	Keys []struct {
+		KeyID string `json:"key_id"`
+		Key   string `json:"key"` // crypt.EncodeRecovery form (bech32, no id)
+	} `json:"keys"`
 }
 
-func (s *State) MasterKey() (crypt.MasterKey, error) {
-	b, err := os.ReadFile(s.dataPath("master.key"))
-	if err != nil {
-		return crypt.MasterKey{}, err
+func (s *State) keyringPath() string { return s.dataPath("keyring.json") }
+
+func (s *State) readKeyring() (map[string]crypt.MasterKey, error) {
+	out := map[string]crypt.MasterKey{}
+	b, err := os.ReadFile(s.keyringPath())
+	if errors.Is(err, fs.ErrNotExist) {
+		return out, nil
 	}
-	return crypt.DecodeRecovery(strings.TrimSpace(string(b)))
+	if err != nil {
+		return nil, err
+	}
+	var f keyringFile
+	if err := json.Unmarshal(b, &f); err != nil {
+		return nil, fmt.Errorf("keyring.json: %w", err)
+	}
+	for _, e := range f.Keys {
+		mk, err := crypt.DecodeRecovery(e.Key)
+		if err != nil {
+			return nil, fmt.Errorf("keyring.json: key %s: %w", e.KeyID, err)
+		}
+		out[e.KeyID] = mk
+	}
+	return out, nil
 }
 
-func (s *State) HasMasterKey() bool {
-	_, err := os.Stat(s.dataPath("master.key"))
-	return err == nil
+func (s *State) writeKeyring(m map[string]crypt.MasterKey) error {
+	ids := make([]string, 0, len(m))
+	for id := range m {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var f keyringFile
+	for _, id := range ids {
+		f.Keys = append(f.Keys, struct {
+			KeyID string `json:"key_id"`
+			Key   string `json:"key"`
+		}{id, crypt.EncodeRecovery(m[id])})
+	}
+	b, _ := json.MarshalIndent(f, "", "  ")
+	return s.writeSecret("keyring.json", append(b, '\n'))
 }
+
+// migrateLegacyKey adopts master.key into the keyring (caller holds keyring.lock).
+func (s *State) migrateLegacyKey() error {
+	old := s.dataPath("master.key")
+	b, err := os.ReadFile(old)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	mk, err := crypt.DecodeRecovery(strings.TrimSpace(string(b)))
+	if err != nil {
+		return fmt.Errorf("master.key: %w", err)
+	}
+	ring, err := s.readKeyring()
+	if err != nil {
+		return err
+	}
+	if _, ok := ring[crypt.LegacyKeyID]; !ok {
+		ring[crypt.LegacyKeyID] = mk
+		if err := s.writeKeyring(ring); err != nil {
+			return err
+		}
+	}
+	return os.Rename(old, old+".migrated")
+}
+
+// Keyring returns every master key on this device, keyed by key_id.
+func (s *State) Keyring() (map[string]crypt.MasterKey, error) {
+	if _, err := os.Stat(s.dataPath("master.key")); err == nil {
+		unlock, err := s.flock("keyring.lock", true)
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+		if err := s.migrateLegacyKey(); err != nil {
+			return nil, err
+		}
+	}
+	return s.readKeyring()
+}
+
+// AddKey stores a master key under its id. It reports whether the key was new. Adding an id that
+// exists with different bytes is refused (a key id never changes its key).
+func (s *State) AddKey(keyID string, mk crypt.MasterKey) (bool, error) {
+	unlock, err := s.flock("keyring.lock", true)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	if err := s.migrateLegacyKey(); err != nil {
+		return false, err
+	}
+	ring, err := s.readKeyring()
+	if err != nil {
+		return false, err
+	}
+	if cur, ok := ring[keyID]; ok {
+		if cur != mk {
+			return false, fmt.Errorf("key %s is already stored with different content", keyID)
+		}
+		return false, nil
+	}
+	ring[keyID] = mk
+	return true, s.writeKeyring(ring)
+}
+
+// KeyIDs lists the key ids this device holds, sorted. Unreadable state yields none.
+func (s *State) KeyIDs() []string {
+	ring, err := s.Keyring()
+	if err != nil {
+		return nil
+	}
+	ids := make([]string, 0, len(ring))
+	for id := range ring {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// HasKeys reports whether this device holds at least one master key.
+func (s *State) HasKeys() bool { return len(s.KeyIDs()) > 0 }
 
 // RefreshStore implements api.RefreshStore on files in the data dir.
 type RefreshStore struct{ s *State }

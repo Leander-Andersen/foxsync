@@ -58,8 +58,8 @@ enroll_bg() { # home name [flags...]: start enroll in the background, print the 
   echo "$code"
 }
 CODE_C=$(enroll_bg $HOMEC machine-C); cp $HOMEC/enroll.pid $SCR/c.pid
-curl -fsS -X POST "$SERVER/api/admin/enrollments/$CODE_C/approve" >/dev/null
-CODE_E=$(enroll_bg $HOMEE machine-E --recovery-key "$RK"); curl -fsS -X POST "$SERVER/api/admin/enrollments/$CODE_E/approve" >/dev/null; wait $(cat $HOMEE/enroll.pid) 2>/dev/null
+app_api "${E2E_USER:-$ADMIN_EMAIL}" POST /app/api/enrollments/approve "{\"user_code\":\"$CODE_C\"}" >/dev/null
+CODE_E=$(enroll_bg $HOMEE machine-E --recovery-key "$RK"); app_api "${E2E_USER:-$ADMIN_EMAIL}" POST /app/api/enrollments/approve "{\"user_code\":\"$CODE_E\"}" >/dev/null; wait $(cat $HOMEE/enroll.pid) 2>/dev/null
 CODE_D=$(enroll_bg $HOMED machine-D); cp $HOMED/enroll.pid $SCR/d.pid
 echo "codes: C=$CODE_C D=$CODE_D E=$CODE_E"
 export FOXSYNC_HOME=$HOMEB; $FS push >/dev/null   # refresh B's variant report

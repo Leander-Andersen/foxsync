@@ -19,6 +19,10 @@ type PullResult struct {
 // PullProfile downloads the remote head snapshot of each layer into the local (encrypted)
 // cache and records it as "pulled". Nothing in the profile directory is touched.
 func (e *Engine) PullProfile(ctx context.Context, m state.Mapping) ([]PullResult, error) {
+	e, kerr := e.scoped(ctx, m.LogicalID)
+	if kerr != nil {
+		return nil, kerr
+	}
 	var out []PullResult
 	for _, l := range layersOf(m) {
 		head, err := e.API.Head(ctx, m.LogicalID, l.Name)
@@ -59,10 +63,20 @@ type ProfileStatus struct {
 	InUse   bool
 	Why     string
 	Layers  []LayerStatus
+	NeedKey error // set when this device lacks the profile's key: nothing else is filled in
 }
 
 func (e *Engine) StatusProfile(ctx context.Context, m state.Mapping, checkChanges bool) (*ProfileStatus, error) {
 	ps := &ProfileStatus{Mapping: m}
+	if err := e.CheckKey(ctx, m.LogicalID); err != nil {
+		if _, ok := IsNeedKey(err); ok {
+			ps.Exists = dirExists(m.Path)
+			ps.NeedKey = err
+			return ps, nil
+		}
+		return nil, err
+	}
+	e, _ = e.scoped(ctx, m.LogicalID)
 	ps.Exists = dirExists(m.Path)
 	if ps.Exists {
 		ps.InUse, ps.Why = inUse(m.Path)

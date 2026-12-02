@@ -1,28 +1,34 @@
 package engine
 
-import "testing"
+import (
+	"testing"
 
-func TestDecideFirstDevice(t *testing.T) {
-	cases := []struct {
-		name        string
-		initialised bool
-		profiles    int
-		flag        bool
-		wantFirst   bool
-		wantErr     bool
-	}{
-		{"fresh server", false, 0, false, true, false},
-		{"fresh server, --first-device", false, 0, true, true, false},
-		{"initialised account, no profiles yet: never generate a key", true, 0, false, false, false},
-		{"initialised account with profiles", true, 3, false, false, false},
-		{"initialised account, --first-device is refused", true, 0, true, false, true},
-		{"uninitialised but profiles exist (old key lost): do not guess", false, 2, false, false, false},
-		{"uninitialised, profiles exist, explicit --first-device", false, 2, true, true, false},
+	"foxsync/internal/crypt"
+)
+
+func TestParseRecoveryBothFormats(t *testing.T) {
+	mk, _ := crypt.NewMasterKey()
+	id, _ := crypt.NewKeyID()
+	newFmt, err := crypt.EncodeRecoveryKey(id, mk)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, c := range cases {
-		got, err := decideFirstDevice(c.initialised, c.profiles, c.flag)
-		if got != c.wantFirst || (err != nil) != c.wantErr {
-			t.Errorf("%s: first=%v err=%v", c.name, got, err)
-		}
+	rk, err := parseRecovery("  " + newFmt + "\n")
+	if err != nil || rk.keyID != id || rk.mk != mk {
+		t.Fatalf("new format: %+v %v", rk, err)
+	}
+	old, err := parseRecovery(crypt.EncodeRecovery(mk))
+	if err != nil || old.keyID != "" || old.mk != mk {
+		t.Fatalf("legacy format: %+v %v", old, err)
+	}
+	if _, err := parseRecovery("fsrk1nonsense"); err == nil {
+		t.Fatal("garbage accepted")
+	}
+}
+
+func TestNeedKeyErrorMessage(t *testing.T) {
+	e := &NeedKeyError{NeedKey{ProfileID: "P", Name: "work", KeyID: "K"}}
+	if nk, ok := IsNeedKey(e); !ok || nk.KeyID != "K" {
+		t.Fatal("IsNeedKey")
 	}
 }

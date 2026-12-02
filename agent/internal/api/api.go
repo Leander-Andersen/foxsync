@@ -41,7 +41,32 @@ type APIError struct {
 	Retry  int     // interval hint on 428
 }
 
-func (e *APIError) Error() string { return fmt.Sprintf("server returned %d %s", e.Status, e.Code) }
+func (e *APIError) Error() string {
+	switch e.Code {
+	case "account_disabled":
+		return "the account of this device is disabled by an administrator (server returned 403 account_disabled)"
+	case "blob_conflict":
+		return "the server already holds a different blob under this id (409 blob_conflict); not retrying"
+	case "blob_not_owned", "manifest_blob_missing":
+		return fmt.Sprintf("the server refused the snapshot: a blob it references is not stored for this account (%d %s)", e.Status, e.Code)
+	case "account_has_no_key":
+		return "this account has no encryption key yet (409 account_has_no_key)"
+	}
+	return fmt.Sprintf("server returned %d %s", e.Status, e.Code)
+}
+
+// IsAccountDisabled reports a 403 account_disabled from any device route or /api/token. The caller
+// must stop and say so; retrying cannot help until an administrator enables the account again.
+func IsAccountDisabled(err error) bool {
+	var ae *APIError
+	return errors.As(err, &ae) && ae.Status == 403 && ae.Code == "account_disabled"
+}
+
+// IsCode reports an APIError with this status and code.
+func IsCode(err error, status int, code string) bool {
+	var ae *APIError
+	return errors.As(err, &ae) && ae.Status == status && ae.Code == code
+}
 
 func IsStatus(err error, status int) bool {
 	var ae *APIError
@@ -352,16 +377,27 @@ func (c *Client) PollEnroll(ctx context.Context, deviceCode string) (*EnrollResu
 
 // ---- device ----
 
+// WrappedKey is a master key wrapped (age, armored) to this device's public key.
+type WrappedKey struct {
+	KeyID   string `json:"key_id"`
+	Wrapped string `json:"wrapped"`
+}
+
 type Me struct {
 	Device struct {
-		ID     string `json:"id"`
-		Name   string `json:"name"`
-		Pubkey string `json:"pubkey"`
+		ID        string `json:"id"`
+		Name      string `json:"name"`
+		Pubkey    string `json:"pubkey"`
+		CreatedAt int64  `json:"created_at"`
 	} `json:"device"`
-	WrappedKey *string `json:"wrapped_key"`
-	// AccountInitialised: some non-revoked device already holds a wrapped master key, so the
-	// account's master key exists and a new device must never generate its own.
-	AccountInitialised bool `json:"account_initialised"`
+	Account struct {
+		ID           string   `json:"id"`
+		Name         string   `json:"name"`
+		PrimaryKeyID *string  `json:"primary_key_id"`
+		HasKey       bool     `json:"has_key"`
+		KeyIDs       []string `json:"key_ids"`
+	} `json:"account"`
+	Keys []WrappedKey `json:"keys"`
 }
 
 func (c *Client) Me(ctx context.Context) (*Me, error) {
@@ -372,6 +408,19 @@ func (c *Client) Me(ctx context.Context) (*Me, error) {
 	if !ulidRE.MatchString(m.Device.ID) {
 		return nil, errors.New("malformed /api/me response")
 	}
+	for _, id := range m.Account.KeyIDs {
+		if !ulidRE.MatchString(id) {
+			return nil, errors.New("malformed key id from server")
+		}
+	}
+	if m.Account.PrimaryKeyID != nil && !ulidRE.MatchString(*m.Account.PrimaryKeyID) {
+		return nil, errors.New("malformed key id from server")
+	}
+	for _, k := range m.Keys {
+		if !ulidRE.MatchString(k.KeyID) {
+			return nil, errors.New("malformed key id from server")
+		}
+	}
 	return &m, nil
 }
 
@@ -379,6 +428,7 @@ type Profile struct {
 	ID    string             `json:"id"`
 	Name  string             `json:"name"`
 	Heads map[string]*string `json:"heads"`
+	KeyID string             `json:"key_id"`
 }
 
 func (c *Client) ListProfiles(ctx context.Context) ([]Profile, error) {
@@ -396,9 +446,14 @@ func (c *Client) ListProfiles(ctx context.Context) ([]Profile, error) {
 	return out.Profiles, nil
 }
 
-func (c *Client) CreateProfile(ctx context.Context, name string) (*Profile, error) {
+// CreateProfile makes a logical profile. keyID "" uses the account's primary key (the server's default).
+func (c *Client) CreateProfile(ctx context.Context, name, keyID string) (*Profile, error) {
 	var p Profile
-	if _, err := c.jsonCall(ctx, "POST", "/api/profiles", map[string]string{"name": name}, &p, 201); err != nil {
+	body := map[string]string{"name": name}
+	if keyID != "" {
+		body["key_id"] = keyID
+	}
+	if _, err := c.jsonCall(ctx, "POST", "/api/profiles", body, &p, 201); err != nil {
 		return nil, err
 	}
 	if !ulidRE.MatchString(p.ID) {
@@ -534,8 +589,17 @@ func (c *Client) ListSnapshots(ctx context.Context, pid, layer string, limit int
 	return out.Snapshots, nil
 }
 
-func (c *Client) SetWrappedKey(ctx context.Context, deviceID, wrapped string) error {
-	_, err := c.jsonCall(ctx, "POST", "/api/devices/"+deviceID+"/wrapped-key", map[string]string{"wrapped": wrapped}, nil, 200)
+// CreateFirstKey uploads the account's first key (wrapped for the calling device). 409 account_has_key
+// when another device was faster.
+func (c *Client) CreateFirstKey(ctx context.Context, keyID, wrapped string) error {
+	_, err := c.jsonCall(ctx, "POST", "/api/keys", map[string]string{"key_id": keyID, "wrapped": wrapped}, nil, 201)
+	return err
+}
+
+// ShareKey stores a key wrapped for another device of the account. 403 key_not_held when the caller
+// does not hold the key itself, 409 key_already_shared when the target already has it.
+func (c *Client) ShareKey(ctx context.Context, deviceID, keyID, wrapped string) error {
+	_, err := c.jsonCall(ctx, "POST", "/api/devices/"+deviceID+"/keys", map[string]string{"key_id": keyID, "wrapped": wrapped}, nil, 200, 201)
 	return err
 }
 
@@ -621,6 +685,8 @@ type AwaitingDevice struct {
 	Name       string `json:"name"`
 	Pubkey     string `json:"pubkey"`
 	ApprovedAt int64  `json:"approved_at"`
+	// Missing lists the account's key ids this device has no wrapped copy of.
+	Missing []string `json:"missing"`
 }
 
 func (c *Client) AwaitingKey(ctx context.Context) ([]AwaitingDevice, error) {
@@ -633,6 +699,11 @@ func (c *Client) AwaitingKey(ctx context.Context) ([]AwaitingDevice, error) {
 	for _, d := range out.Devices {
 		if !ulidRE.MatchString(d.ID) {
 			return nil, errors.New("malformed device id from server")
+		}
+		for _, k := range d.Missing {
+			if !ulidRE.MatchString(k) {
+				return nil, errors.New("malformed key id from server")
+			}
 		}
 	}
 	return out.Devices, nil

@@ -50,7 +50,8 @@ type Engine struct {
 	St     *state.State
 	Cfg    *state.Config
 	API    *api.Client
-	Keys   *crypt.Keys
+	Keys   *crypt.Keys // keys of ONE profile; only set on the copy returned by scoped()
+	ks     *keyState   // the account keyring as this device sees it
 	Pol    *policy.Policy
 	Merger Merger
 	Out    io.Writer
@@ -60,7 +61,9 @@ type Engine struct {
 func (e *Engine) printf(f string, a ...any) { fmt.Fprintf(e.Out, f, a...) }
 func (e *Engine) warnf(f string, a ...any)  { fmt.Fprintf(e.Err, "warning: "+f+"\n", a...) }
 
-// Open builds an Engine from on-disk state. The device must be enrolled and hold the master key.
+// Open builds an Engine from on-disk state. The device must be enrolled. The keyring is refreshed
+// from the server (a server that cannot be reached leaves the local keyring in use); an account
+// disabled by an administrator is returned as an error.
 func Open(ctx context.Context, st *state.State, out, errw io.Writer) (*Engine, error) {
 	cfg, err := st.LoadConfig()
 	if err != nil {
@@ -73,15 +76,13 @@ func Open(ctx context.Context, st *state.State, out, errw io.Writer) (*Engine, e
 	if err != nil {
 		return nil, err
 	}
-	mk, err := st.MasterKey()
-	if err != nil {
-		return nil, fmt.Errorf("no master key on this device (enrollment incomplete?): %w", err)
-	}
-	keys, err := crypt.DeriveKeys(mk)
-	if err != nil {
+	e := &Engine{St: st, Cfg: cfg, API: api.New(base, st.RefreshStore()), ks: newKeyState(), Merger: NewThreeWay(), Out: out, Err: errw}
+	if err := e.loadLocalKeys(); err != nil {
 		return nil, err
 	}
-	e := &Engine{St: st, Cfg: cfg, API: api.New(base, st.RefreshStore()), Keys: keys, Merger: NewThreeWay(), Out: out, Err: errw}
+	if _, err := e.RefreshKeys(ctx); err != nil && api.IsAccountDisabled(err) {
+		return nil, err
+	}
 	e.Pol = e.loadPolicy(ctx)
 	return e, nil
 }
@@ -169,6 +170,9 @@ func (e *Engine) cachePath(id string) string { return filepath.Join(e.St.BlobCac
 
 // blob returns verified plaintext for a blob id, using the local (encrypted) cache.
 func (e *Engine) blob(ctx context.Context, id string) ([]byte, error) {
+	if e.Keys == nil {
+		return nil, errors.New("internal error: no profile key in scope")
+	}
 	if !api.ValidBlobID(id) {
 		return nil, errors.New("invalid blob id")
 	}
