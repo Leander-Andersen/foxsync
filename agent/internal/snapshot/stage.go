@@ -9,7 +9,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"time"
 
 	"foxsync/internal/crypt"
 	"foxsync/internal/extcompat"
@@ -47,6 +49,26 @@ type StageOpts struct {
 	// Platform maps a browser family to its Gecko platform version (see extcompat). An extension
 	// is "common" only if its manifest admits every known platform version.
 	Platform map[string]string
+	// Live says the browser has the profile open. A SQLite file that stays locked after a short
+	// wait is then deferred instead of failing the snapshot (see Staged.Deferred). When false a
+	// locked file is a real error.
+	Live bool
+	// LiveWait is the total time a live stage may spend waiting for locked databases (default
+	// LiveBusyTotal); each locked file waits at most LiveBusyEach.
+	LiveWait time.Duration
+}
+
+// Busy-wait budget of a live stage: a few hundred ms per locked file, ~2 s for the whole profile.
+const (
+	LiveBusyEach  = 500 * time.Millisecond
+	LiveBusyTotal = 2 * time.Second
+)
+
+// DeferredFile is a SQLite file the browser held locked during a live snapshot. It is neither
+// staged nor copied raw; the manifest carries the base snapshot's entry for it (CarryDeferred).
+type DeferredFile struct {
+	Rel    string // slash path in the profile
+	Target string // policy layer target of the file
 }
 
 // Staged is a consistent, private copy of everything syncable in a profile.
@@ -58,6 +80,31 @@ type Staged struct {
 	Prefs     map[string]prefs.Map // layer target ("common"|"native") -> prefs
 	Bookmarks *places.Tree
 	Warnings  []string
+	// Deferred lists files left out of this snapshot because the browser held them locked
+	// (live stage only), sorted by path.
+	Deferred []DeferredFile
+	// deferredExt: extension id -> storage keys of deferred extension storage files.
+	deferredExt map[string][]string
+}
+
+// DeferredPaths returns the deferred paths (profile-relative, slash form), sorted.
+func (s *Staged) DeferredPaths() []string {
+	var out []string
+	for _, d := range s.Deferred {
+		out = append(out, d.Rel)
+	}
+	return out
+}
+
+// DeferredFor returns the deferred paths that belong to the given layer target.
+func (s *Staged) DeferredFor(target string) []string {
+	var out []string
+	for _, d := range s.Deferred {
+		if d.Target == target {
+			out = append(out, d.Rel)
+		}
+	}
+	return out
 }
 
 func (s *Staged) Cleanup() { _ = os.RemoveAll(s.Dir) }
@@ -147,6 +194,10 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 	}()
 
 	n := 0
+	waitLeft := opts.LiveWait
+	if waitLeft <= 0 {
+		waitLeft = LiveBusyTotal
+	}
 	extFiles := map[string]*StagedFile{}
 	var uuids map[string]string // extension id -> profile-local uuid
 	err = Walk(profileDir, pol, func(rel, abs string, fi fs.FileInfo, res policy.Result) error {
@@ -184,8 +235,24 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 		mode := fi.Mode().Perm()
 		switch {
 		case policy.IsSQLiteName(rel) && isSQLiteFile(abs):
-			if err := places.Backup(abs, dst); err != nil {
-				return err
+			if !opts.Live {
+				if err := places.Backup(abs, dst); err != nil {
+					return err
+				}
+				break
+			}
+			wait := min(LiveBusyEach, waitLeft)
+			t0 := time.Now()
+			err := places.BackupWait(abs, dst, wait)
+			if err != nil {
+				if !places.IsBusy(err) {
+					return err
+				}
+				// The browser holds this database locked (exclusive locking mode). Never copy it raw:
+				// leave it out; the manifest keeps the base snapshot's entry.
+				waitLeft = max(0, waitLeft-time.Since(t0))
+				s.Deferred = append(s.Deferred, DeferredFile{Rel: rel, Target: res.Target})
+				return nil
 			}
 		case res.Handler == "extensions" && strings.HasSuffix(rel, ".json"):
 			b, err := os.ReadFile(abs)
@@ -216,7 +283,9 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 	if err != nil {
 		return nil, err
 	}
+	sort.Slice(s.Deferred, func(i, j int) bool { return s.Deferred[i].Rel < s.Deferred[j].Rel })
 	s.assembleExts(extFiles, uuids, pol, opts)
+	s.mapDeferredExt(uuids)
 	if f, has := s.Files["places.sqlite"]; has {
 		tree, err := places.Extract(f.StagePath)
 		if err != nil {
@@ -326,6 +395,73 @@ func (s *Staged) assembleExts(files map[string]*StagedFile, uuids map[string]str
 		}
 		if ext := s.Exts[uuidToID[uuid]]; ext != nil {
 			ext.Storage[attrs+"|"+parts[1]] = f
+		}
+	}
+}
+
+// mapDeferredExt files deferred extension storage under its extension id (like assembleExts does
+// for staged files), so CarryDeferred can find the base entry.
+func (s *Staged) mapDeferredExt(uuids map[string]string) {
+	uuidToID := map[string]string{}
+	for id, u := range uuids {
+		uuidToID[u] = id
+	}
+	for _, d := range s.Deferred {
+		if !strings.HasPrefix(d.Rel, "storage/default/moz-extension+++") {
+			continue
+		}
+		parts := strings.SplitN(strings.TrimPrefix(d.Rel, "storage/default/"), "/", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		uuid, attrs, _ := strings.Cut(strings.TrimPrefix(parts[0], "moz-extension+++"), "^")
+		if attrs != "" {
+			attrs = "^" + attrs
+		}
+		if id := uuidToID[uuid]; id != "" {
+			if s.deferredExt == nil {
+				s.deferredExt = map[string][]string{}
+			}
+			s.deferredExt[id] = append(s.deferredExt[id], attrs+"|"+parts[1])
+		}
+	}
+}
+
+// CarryDeferred makes the layer manifest man keep, for every file the browser held locked during
+// the live snapshot, the entry of the base snapshot unchanged (same chunk ids, nothing re-uploads).
+// A deferred file the base does not have is simply absent: no base entry means other devices see
+// neither an add nor a delete, and a later push (once the lock is gone) adds it. An absent path is
+// otherwise a deletion, which is why the base entry must be carried and never dropped.
+func (s *Staged) CarryDeferred(man, base *Manifest, target string) {
+	if base == nil || len(s.Deferred) == 0 {
+		return
+	}
+	for _, d := range s.Deferred {
+		if d.Target != target {
+			continue
+		}
+		if d.Rel == "places.sqlite" && man.Bookmarks == nil {
+			man.Bookmarks = base.Bookmarks // bookmarks are extracted from the staged places.sqlite
+		}
+		if divertToExt(d.Rel, policy.Result{Target: d.Target}) {
+			continue // extension files: below
+		}
+		if be, ok := base.Files[d.Rel]; ok {
+			man.Files[d.Rel] = be
+		}
+	}
+	for id, keys := range s.deferredExt {
+		rec, brec := man.Extensions[id], base.Extensions[id]
+		if rec == nil || brec == nil {
+			continue
+		}
+		for _, k := range keys {
+			if be, ok := brec.Storage[k]; ok {
+				if rec.Storage == nil {
+					rec.Storage = map[string]FileEntry{}
+				}
+				rec.Storage[k] = be
+			}
 		}
 	}
 }

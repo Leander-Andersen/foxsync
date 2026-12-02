@@ -7,7 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-
+	"sort"
 	"time"
 
 	"foxsync/internal/api"
@@ -31,6 +31,9 @@ type LayerResult struct {
 	Snapshot string // pushed: new snapshot id
 	Head     string // remote head (conflict/behind)
 	Detail   string
+	// Deferred lists files of this layer that a running browser held locked: they were left out of
+	// this snapshot (the base's entry is carried) and are sent once the browser closes.
+	Deferred []string
 	Applied  *RestoreResult // merged layers: the merged state was applied locally
 }
 
@@ -61,6 +64,11 @@ func (e *Engine) PushProfile(ctx context.Context, m state.Mapping) ([]LayerResul
 	if !api.ValidULID(m.LogicalID) {
 		return nil, errors.New("mapping has an invalid logical profile id")
 	}
+	ctx, unlock, lerr := e.lockProfile(ctx, m)
+	if lerr != nil {
+		return nil, lerr
+	}
+	defer unlock()
 	e, kerr := e.scoped(ctx, m.LogicalID)
 	if kerr != nil {
 		return nil, kerr
@@ -123,6 +131,8 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	if err != nil {
 		return res, err
 	}
+	st.CarryDeferred(man, baseM, l.Target)
+	res.Deferred = st.DeferredFor(l.Target)
 	merge.Carry(man, baseM, time.Now().Unix())
 	man.Stabilise(baseM)
 	raw, err := man.Marshal()
@@ -199,6 +209,16 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 				remote = *ae.Head
 			}
 			res.Head = remote
+			// Defensive: the head that beat us may be this very device's own earlier push (a daemon
+			// and a CLI that raced on one state dir). Adopt it instead of calling it a conflict.
+			if remote != "" && e.ownChain(ctx, remote, base) {
+				if r, ok, aerr := e.adoptOwn(ctx, m, l, remote, man, raw, manID); aerr != nil {
+					return res, aerr
+				} else if ok {
+					r.Layer, r.Deferred = res.Layer, res.Deferred
+					return r, nil
+				}
+			}
 			mid, merr := e.Merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: base, RemoteHead: remote, Local: man, Refs: refs})
 			if merr != nil {
 				if !errors.Is(merr, ErrConflict) {
@@ -228,6 +248,75 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	res.Snapshot = id
 	res.Head = id
 	return res, nil
+}
+
+// DeferredOf merges the deferred paths of all layer results (sorted, unique).
+func DeferredOf(res []LayerResult) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, r := range res {
+		for _, p := range r.Deferred {
+			if !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ownChain says whether every snapshot from head back to base (exclusive; base "" = the root) was
+// committed by this device as a plain (non-merge) commit. Then nobody else's changes are in it.
+func (e *Engine) ownChain(ctx context.Context, head, base string) bool {
+	cur := head
+	for i := 0; i < 16; i++ {
+		if cur == base {
+			return true
+		}
+		s, err := e.API.GetSnapshot(ctx, cur)
+		if err != nil || s.DeviceID != e.Cfg.DeviceID || s.MergeParentID != nil {
+			return false
+		}
+		if s.ParentID == nil {
+			return base == ""
+		}
+		cur = *s.ParentID
+	}
+	return false
+}
+
+// adoptOwn handles a 409 whose head is our own work: if its manifest equals what we would push, it
+// becomes the base (nothing to commit); otherwise our state is committed on top of it.
+func (e *Engine) adoptOwn(ctx context.Context, m state.Mapping, l layerSpec, remote string, man *snapshot.Manifest, raw []byte, manID string) (LayerResult, bool, error) {
+	res := LayerResult{Layer: l.Name, Head: remote}
+	_, rraw, _, err := e.LoadManifest(ctx, remote)
+	if err != nil {
+		return res, false, nil // cannot tell: fall back to the normal conflict handling
+	}
+	id := remote
+	if string(snapshot.Canonical(rraw)) == string(snapshot.Canonical(raw)) {
+		res.Status = StUnchanged
+		res.Detail = "adopted snapshot " + remote + " committed by this device"
+	} else {
+		req := api.CommitReq{Base: &remote, ManifestBlob: manID, Size: man.Size(), Blobs: append(man.Blobs(), manID)}
+		id, err = e.API.Commit(ctx, m.LogicalID, l.Name, req)
+		if err != nil {
+			var ae *api.APIError
+			if errors.As(err, &ae) && ae.Status == 409 {
+				return res, false, nil // moved again: normal conflict handling
+			}
+			return res, false, err
+		}
+		res.Status = StPushed
+	}
+	if err := e.St.SetBase(m.Key(), l.Name, id); err != nil {
+		return res, false, err
+	}
+	_ = e.St.SetApplied(m.Key(), l.Name, id, manifestSum(raw))
+	_ = e.St.SetPulled(m.Key(), l.Name, id)
+	res.Snapshot, res.Head = id, id
+	return res, true, nil
 }
 
 func orNone(s string) string {
@@ -291,5 +380,6 @@ func (e *Engine) applyMerged(ctx context.Context, m state.Mapping, results []Lay
 
 // stage snapshots a profile with the platform versions this device knows about.
 func (e *Engine) stage(path string) (*snapshot.Staged, error) {
-	return snapshot.StageWith(path, e.St.TmpDir(), e.Pol, snapshot.StageOpts{Platform: e.PlatformVersions()})
+	live, _ := inUse(path)
+	return snapshot.StageWith(path, e.St.TmpDir(), e.Pol, snapshot.StageOpts{Platform: e.PlatformVersions(), Live: live})
 }

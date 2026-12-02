@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"time"
 
 	"filippo.io/age"
 
@@ -365,6 +366,47 @@ func (s *State) saveKV(name string, m kv) error {
 	return s.writeSecret(name, append(b, '\n'))
 }
 
+// updateKV is a read-modify-write of one of the small json maps under a blocking lock, so two
+// foxsync processes (daemon and CLI) setting different keys never drop each other's update. The
+// file itself is replaced atomically (writeSecret).
+func (s *State) updateKV(name string, fn func(kv)) error {
+	unlock, err := s.flock("kv.lock", true)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	m, err := s.loadKV(name)
+	if err != nil {
+		return err
+	}
+	fn(m)
+	return s.saveKV(name, m)
+}
+
+// LockProfile takes the inter-process lock of one linked profile (key = Mapping.Key()): the
+// daemon, the CLI and the local GUI never push, pull or apply the same profile concurrently.
+// It waits up to wait, calling onWait once when it has to; ErrLocked after that.
+func (s *State) LockProfile(key string, wait time.Duration, onWait func()) (func(), error) {
+	h := sha256.Sum256([]byte(key))
+	name := "profile-" + hex.EncodeToString(h[:8]) + ".lock"
+	deadline := time.Now().Add(wait)
+	told := false
+	for {
+		unlock, err := s.flock(name, false)
+		if err == nil {
+			return unlock, nil
+		}
+		if !errors.Is(err, ErrLocked) || !time.Now().Before(deadline) {
+			return nil, err
+		}
+		if !told && onWait != nil {
+			told = true
+			onWait()
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+}
+
 func key(pid, layer string) string { return pid + "/" + layer }
 
 // Base returns the last snapshot this device synced for (profile, layer), or "".
@@ -378,12 +420,7 @@ func (s *State) Base(pid, layer string) (string, error) {
 }
 
 func (s *State) SetBase(pid, layer, sid string) error {
-	m, err := s.loadKV("bases.json")
-	if err != nil {
-		return err
-	}
-	m[key(pid, layer)] = sid
-	return s.saveKV("bases.json", m)
+	return s.updateKV("bases.json", func(m kv) { m[key(pid, layer)] = sid })
 }
 
 // Pulled is the remote head snapshot that has been downloaded (not applied) for (profile, layer).
@@ -397,12 +434,7 @@ func (s *State) Pulled(pid, layer string) (string, error) {
 }
 
 func (s *State) SetPulled(pid, layer, sid string) error {
-	m, err := s.loadKV("pulled.json")
-	if err != nil {
-		return err
-	}
-	m[key(pid, layer)] = sid
-	return s.saveKV("pulled.json", m)
+	return s.updateKV("pulled.json", func(m kv) { m[key(pid, layer)] = sid })
 }
 
 // Applied records which snapshot a layer was last materialised from and a SHA-256 of the local
@@ -422,12 +454,7 @@ func (s *State) Applied(pid, layer string) (sid, sum string, err error) {
 }
 
 func (s *State) SetApplied(pid, layer, sid, sum string) error {
-	m, err := s.loadKV("applied.json")
-	if err != nil {
-		return err
-	}
-	m[key(pid, layer)] = sid + ":" + sum
-	return s.saveKV("applied.json", m)
+	return s.updateKV("applied.json", func(m kv) { m[key(pid, layer)] = sid + ":" + sum })
 }
 
 // ---- directories ----
@@ -497,12 +524,7 @@ func (s *State) Time(kind, mappingKey string) int64 {
 }
 
 func (s *State) SetTime(kind, mappingKey string, ms int64) error {
-	m, err := s.loadKV("times.json")
-	if err != nil {
-		m = kv{}
-	}
-	m[kind+"/"+mappingKey] = fmt.Sprint(ms)
-	return s.saveKV("times.json", m)
+	return s.updateKV("times.json", func(m kv) { m[kind+"/"+mappingKey] = fmt.Sprint(ms) })
 }
 
 // ---- daemon log (content-free key=value lines) ----

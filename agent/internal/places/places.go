@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -85,27 +86,57 @@ func init() {
 
 var ErrUnknownSchema = errors.New("places.sqlite schema version is not in the known allowlist")
 
-func dsn(path string, ro bool) string {
+func dsn(path string, ro bool) string { return dsnWait(path, ro, 10*time.Second) }
+
+func dsnWait(path string, ro bool, wait time.Duration) string {
 	u := url.URL{Scheme: "file", Path: path}
 	q := url.Values{}
 	if ro {
 		q.Set("mode", "ro")
 	}
-	q.Add("_pragma", "busy_timeout(10000)")
+	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", wait.Milliseconds()))
 	u.RawQuery = q.Encode()
 	return u.String()
 }
 
 // Backup makes a consistent copy of a (possibly live, WAL-mode) SQLite DB with VACUUM INTO.
 // dst must not exist.
-func Backup(src, dst string) error {
-	db, err := sql.Open("sqlite", dsn(src, true))
+func Backup(src, dst string) error { return BackupWait(src, dst, 10*time.Second) }
+
+// ErrBusy marks a backup that failed because another connection holds the database locked (a
+// running browser keeps some databases in exclusive locking mode). Test with errors.Is.
+var ErrBusy = errors.New("database is locked")
+
+// IsBusy says whether err is a SQLite BUSY/LOCKED failure.
+func IsBusy(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, ErrBusy) {
+		return true
+	}
+	m := err.Error()
+	return strings.Contains(m, "SQLITE_BUSY") || strings.Contains(m, "SQLITE_LOCKED") || strings.Contains(m, "database is locked")
+}
+
+// BackupWait is Backup with an explicit busy timeout. A locked database yields an error for which
+// IsBusy is true (and errors.Is(err, ErrBusy)); dst is removed on any failure.
+func BackupWait(src, dst string, wait time.Duration) (err error) {
+	defer func() {
+		if err != nil {
+			_ = os.Remove(dst)
+		}
+	}()
+	db, err := sql.Open("sqlite", dsnWait(src, true, wait))
 	if err != nil {
 		return err
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	if _, err := db.Exec("VACUUM INTO ?", dst); err != nil {
+		if IsBusy(err) {
+			return fmt.Errorf("sqlite backup of %s: %w: %v", filepath.Base(src), ErrBusy, err)
+		}
 		return fmt.Errorf("sqlite backup of %s: %w", filepath.Base(src), err)
 	}
 	return nil

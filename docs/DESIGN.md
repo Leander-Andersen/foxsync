@@ -467,3 +467,22 @@ Agent implementation notes (keyring)
   `/etc/hosts` only.
 - A mapping whose logical profile was deleted on the server is reported ("deleted on the server") by status/sync/daemon
   instead of failing the command; `foxsync link --unlink <profile>` removes the mapping.
+
+## 16. Locked SQLite files during a live push (2026-12)
+
+Firefox keeps some databases (`content-prefs.sqlite` for certain, possibly `permissions.sqlite`, `storage-sync-v2.sqlite`) in exclusive locking mode while it runs, so even a read-only `VACUUM INTO` gets SQLITE_BUSY. A busy file must not fail the whole profile.
+
+- While the profile is in use, a SQLite file that is still busy after a short wait (500 ms per file, about 2 s in total per snapshot) is *deferred*: it is never copied raw. The manifest keeps the base snapshot's entry for it unchanged (same chunk ids, nothing uploads), or, if the base has no entry, omits the path.
+- A carried entry is "unchanged" for sameAsBase, Stabilise and the 3-way merge, so deferral produces neither a commit nor a conflict. Absence is a deletion, which is why the base entry is carried instead of dropped; an omitted path was never in the base, so there is nothing to delete. For `places.sqlite` the base bookmarks are carried too.
+- No format change: there is no deferred marker in the manifest. The deferred list lives only in the result of the push (`LayerResult.Deferred`): CLI line `deferred (browser holds a lock; sent when the browser closes): ...` once per profile, `deferred` arrays in the local GUI job result, one info log line (count only, no file names) in the daemon, and in `status --changes`.
+- A closed profile keeps the old behaviour: the normal 10 s timeout and a real error. The daemon's final push after browser exit runs closed, so it includes the previously deferred files. Edits made to such a file while the browser runs reach the server only then (or at the next push after the lock is released).
+- Tests: `agent/internal/snapshot/deferred_test.go`, `agent/internal/merge/deferred_test.go`, `agent/scripts/e2e-deferred.sh`.
+
+## 17. One writer per profile on a device (2026-12)
+
+The daemon and a hand-run `foxsync push` on the same device raced on a never-synced profile: both saw base "none", one committed, the other got a 409 against the device's own snapshot and reported a conflict.
+
+- `State.LockProfile` is an flock on `profile-<hash>.lock` in the data dir (one per logical profile and path). `PushProfile`, `PullProfile`, `RestoreProfile` and `SyncProfile` take it (re-entrant through the context, so Sync/Resolve calling Push/Restore do not deadlock). Waiting up to 90 s; the CLI prints "background sync is working on this profile, waiting...". Bases, pulled and applied marks are read from disk after the lock is taken.
+- The small json state maps (`bases.json`, `pulled.json`, `applied.json`, `times.json`) are updated under a short blocking lock (`kv.lock`) plus atomic replace, so two processes touching different profiles cannot drop each other's update.
+- Defensive: on a 409 where every snapshot from the remote head back to our base (or the root, when the base is none) was committed by this device as a plain commit, the head is our own work. If its manifest equals what we would push it is adopted as the base ("unchanged ... adopted snapshot"); otherwise our state is committed on top of it. Any other 409 goes to the merge as before.
+- Tests: `internal/state/lock_test.go`, `scripts/e2e-concurrent.sh` (daemon + 3 CLI pushes on a never-synced profile, the waiting message, and base-lost adoption).

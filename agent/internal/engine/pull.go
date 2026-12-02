@@ -19,6 +19,11 @@ type PullResult struct {
 // PullProfile downloads the remote head snapshot of each layer into the local (encrypted)
 // cache and records it as "pulled". Nothing in the profile directory is touched.
 func (e *Engine) PullProfile(ctx context.Context, m state.Mapping) ([]PullResult, error) {
+	ctx, unlock, lerr := e.lockProfile(ctx, m)
+	if lerr != nil {
+		return nil, lerr
+	}
+	defer unlock()
 	e, kerr := e.scoped(ctx, m.LogicalID)
 	if kerr != nil {
 		return nil, kerr
@@ -55,6 +60,9 @@ type LayerStatus struct {
 	Head    string
 	Pulled  string
 	Changed *bool // local changes since base (only with --changes)
+	// Deferred: files a running browser holds locked right now (only with --changes); they keep
+	// their base entry and are sent when the browser closes.
+	Deferred []string
 }
 
 type ProfileStatus struct {
@@ -112,6 +120,7 @@ func (e *Engine) StatusProfile(ctx context.Context, m state.Mapping, checkChange
 				return nil, err
 			}
 			ls.Changed = &changed
+			ls.Deferred = st.DeferredFor(l.Target)
 		}
 		ps.Layers = append(ps.Layers, ls)
 	}
@@ -130,6 +139,7 @@ func (e *Engine) localChanged(ctx context.Context, m state.Mapping, st *snapshot
 	if err != nil {
 		return false, err
 	}
+	st.CarryDeferred(man, bm, l.Target)
 	man.Stabilise(bm)
 	now, err := man.Marshal()
 	if err != nil {

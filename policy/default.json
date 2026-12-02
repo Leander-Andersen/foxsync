@@ -325,6 +325,21 @@
       "comment": "temporary files"
     },
     {
+      "match": "file:waterfox-blocker/lists/**",
+      "target": "exclude",
+      "comment": "downloaded filter lists, Waterfox fetches them itself"
+    },
+    {
+      "match": "file:waterfox-blocker/*.cache",
+      "target": "exclude",
+      "comment": "compiled blocker engine cache, rebuilt locally"
+    },
+    {
+      "match": "file:waterfox-blocker/remote-*.json",
+      "target": "exclude",
+      "comment": "downloaded scriptlets/resources, fetched by Waterfox"
+    },
+    {
       "match": "file:waterfox-blocker/**",
       "target": "native",
       "comment": "Waterfox-only"

@@ -214,12 +214,21 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		fs := flag.NewFlagSet("link", flag.ContinueOnError)
 		newName := fs.String("new", "", "create a new logical profile with this name")
 		to := fs.String("to", "", "link to an existing logical profile id")
+		unlink := fs.Bool("unlink", false, "remove the link of this profile (directory and server data stay)")
 		pos, err := parse(fs, rest)
 		if err != nil {
 			return err
 		}
 		if len(pos) != 1 {
 			return usageErr("link needs exactly one local profile")
+		}
+		if *unlink {
+			m, err := e.Unlink(pos[0])
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "unlinked %s (was logical profile %s %q)\n", m.Path, m.LogicalID, m.LogicalName)
+			return nil
 		}
 		m, err := e.Link(ctx, pos[0], *newName, *to)
 		if err != nil {
@@ -630,6 +639,9 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 					line += map[bool]string{true: "  [local changes]", false: "  [no local changes]"}[*l.Changed]
 				}
 				fmt.Fprintln(out, line)
+				if len(l.Deferred) > 0 {
+					fmt.Fprintf(out, "            deferred (browser holds a lock; sent when the browser closes): %s\n", strings.Join(l.Deferred, ", "))
+				}
 			}
 		}
 	}
@@ -653,6 +665,7 @@ func dash(s string) string {
 }
 
 func printPush(out io.Writer, res []engine.LayerResult) {
+	defer printDeferred(out, res)
 	for _, r := range res {
 		switch r.Status {
 		case engine.StPushed:
@@ -669,6 +682,13 @@ func printPush(out io.Writer, res []engine.LayerResult) {
 				fmt.Fprintf(out, "            merged state applied locally; backup %s\n", r.Applied.Backup)
 			}
 		}
+	}
+}
+
+// printDeferred prints one line per profile for files a running browser held locked.
+func printDeferred(out io.Writer, res []engine.LayerResult) {
+	if d := engine.DeferredOf(res); len(d) > 0 {
+		fmt.Fprintf(out, "  deferred (browser holds a lock; sent when the browser closes): %s\n", strings.Join(d, ", "))
 	}
 }
 

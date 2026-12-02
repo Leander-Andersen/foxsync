@@ -400,12 +400,15 @@ func (s *Server) routes(mux *http.ServeMux) {
 		type layerOut struct {
 			Layer  string `json:"layer"`
 			Status string `json:"status"`
-			Detail string `json:"detail,omitempty"`
+			Detail   string   `json:"detail,omitempty"`
+			Deferred []string `json:"deferred,omitempty"`
 		}
 		type mapOut struct {
 			Path    string     `json:"path"`
 			Name    string     `json:"name"`
 			Layers  []layerOut `json:"layers"`
+			// Deferred: files the running browser held locked; they are sent when it closes.
+			Deferred []string `json:"deferred,omitempty"`
 			Applied bool       `json:"applied"`
 			Note    string     `json:"note,omitempty"`
 		}
@@ -418,8 +421,9 @@ func (s *Server) routes(mux *http.ServeMux) {
 			case "sync":
 				o := e.SyncProfile(ctx, m)
 				for _, r := range o.Pushed {
-					mo.Layers = append(mo.Layers, layerOut{r.Layer, r.Status, r.Detail})
+					mo.Layers = append(mo.Layers, layerOut{r.Layer, r.Status, r.Detail, r.Deferred})
 				}
+				mo.Deferred = engine.DeferredOf(o.Pushed)
 				mo.Applied = o.Applied != nil
 				mo.Note = o.Note
 				if o.Err != nil && firstErr == nil {
@@ -430,8 +434,9 @@ func (s *Server) routes(mux *http.ServeMux) {
 				}
 			case "push":
 				res, err := e.PushProfile(ctx, m)
+				mo.Deferred = engine.DeferredOf(res)
 				for _, r := range res {
-					mo.Layers = append(mo.Layers, layerOut{r.Layer, r.Status, r.Detail})
+					mo.Layers = append(mo.Layers, layerOut{r.Layer, r.Status, r.Detail, r.Deferred})
 				}
 				if err != nil && firstErr == nil {
 					firstErr = err
@@ -443,7 +448,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 					if r.Head == "" {
 						st = "empty"
 					}
-					mo.Layers = append(mo.Layers, layerOut{r.Layer, st, ""})
+					mo.Layers = append(mo.Layers, layerOut{Layer: r.Layer, Status: st})
 				}
 				mo.Note = "Downloaded only. Use Restore from history, or Sync now, to apply it."
 				if err != nil && firstErr == nil {

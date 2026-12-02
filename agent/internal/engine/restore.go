@@ -48,6 +48,11 @@ type RestoreResult struct {
 // RestoreProfile makes the local profile match the remote head (or a chosen snapshot):
 // refuse if in use, back up first, then materialise common + native.
 func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreOpts) (*RestoreResult, error) {
+	ctx, unlock, lerr := e.lockProfile(ctx, m)
+	if lerr != nil {
+		return nil, lerr
+	}
+	defer unlock()
 	e, kerr := e.scoped(ctx, m.LogicalID)
 	if kerr != nil {
 		return nil, kerr

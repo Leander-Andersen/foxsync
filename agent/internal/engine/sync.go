@@ -89,6 +89,12 @@ func (e *Engine) SyncProfile(ctx context.Context, m state.Mapping) SyncOutcome {
 		out.Err = fmt.Errorf("profile directory %s does not exist", m.Path)
 		return out
 	}
+	ctx, unlock, lerr := e.lockProfile(ctx, m)
+	if lerr != nil {
+		out.Err = lerr
+		return out
+	}
+	defer unlock()
 	res, err := e.PushProfile(ctx, m)
 	out.Pushed = res
 	var ce *ConflictError

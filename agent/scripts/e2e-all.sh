@@ -7,7 +7,7 @@ export FOXSYNC_E2E_DIR=${FOXSYNC_E2E_DIR:?set FOXSYNC_E2E_DIR}
 export FOXSYNC_E2E_WRANGLER_STATE=$FOXSYNC_E2E_DIR/wstate
 export FOXSYNC_BIN=${FOXSYNC_BIN:-$H/../bin/foxsync}
 rc=0
-for s in ${SCENARIOS:-e2e e2e-merge e2e-daemon e2e-rollback e2e-firefox e2e-variant e2e-accounts}; do
+for s in ${SCENARIOS:-e2e e2e-merge e2e-deferred e2e-concurrent e2e-daemon e2e-rollback e2e-firefox e2e-variant e2e-accounts}; do
   echo "################ $s"
   bash "$H/e2e-worker.sh" start || { echo "worker start failed"; exit 1; }
   timeout 600 bash "$H/$s.sh" || rc=1
