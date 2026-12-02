@@ -63,12 +63,18 @@ type ProfileStatus struct {
 	InUse   bool
 	Why     string
 	Layers  []LayerStatus
+	Deleted bool  // the logical profile no longer exists on the server (stale mapping)
 	NeedKey error // set when this device lacks the profile's key: nothing else is filled in
 }
 
 func (e *Engine) StatusProfile(ctx context.Context, m state.Mapping, checkChanges bool) (*ProfileStatus, error) {
 	ps := &ProfileStatus{Mapping: m}
 	if err := e.CheckKey(ctx, m.LogicalID); err != nil {
+		if _, ok := IsDeleted(err); ok {
+			ps.Exists = dirExists(m.Path)
+			ps.Deleted = true
+			return ps, nil
+		}
 		if _, ok := IsNeedKey(err); ok {
 			ps.Exists = dirExists(m.Path)
 			ps.NeedKey = err

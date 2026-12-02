@@ -126,3 +126,39 @@ func (e *Engine) SyncProfile(ctx context.Context, m state.Mapping) SyncOutcome {
 	out.Applied = rr
 	return out
 }
+
+// Unlink removes the mapping of a local profile (the directory and the server's logical profile are
+// untouched). Needed when the logical profile was deleted on the server. The per-profile sync state
+// (base/pulled) is left behind; it is keyed by logical id and path and is inert without the mapping.
+func (e *Engine) Unlink(sel string) (*state.Mapping, error) {
+	var m *state.Mapping
+	if ps, err := e.LocalProfiles(); err == nil {
+		if p, err := ResolveLocal(ps, sel); err == nil {
+			m = e.Cfg.Mapping(p.Path)
+		}
+	}
+	if m == nil { // a directory that no longer exists, or a logical id/name of a mapping
+		for i := range e.Cfg.Mappings {
+			c := &e.Cfg.Mappings[i]
+			if c.Path == sel || c.LogicalID == sel {
+				m = c
+				break
+			}
+		}
+	}
+	if m == nil {
+		return nil, fmt.Errorf("profile %q is not linked", sel)
+	}
+	gone := *m
+	kept := e.Cfg.Mappings[:0:0]
+	for _, c := range e.Cfg.Mappings {
+		if c.Path != gone.Path {
+			kept = append(kept, c)
+		}
+	}
+	e.Cfg.Mappings = kept
+	if err := e.St.SaveConfig(e.Cfg); err != nil {
+		return nil, err
+	}
+	return &gone, nil
+}

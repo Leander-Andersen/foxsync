@@ -46,7 +46,7 @@ usage: foxsync <command> [flags]
   install-service [--method systemd|cron|autostart] [--dry-run]
   uninstall-service
   profiles [--json]                   local profiles and their logical mapping
-  link <local-profile> (--new <name> | --to <logical-id>)
+  link <local-profile> (--new <name> | --to <logical-id> | --unlink)
   push [profile] [--merge]            snapshot + upload changed layers (merges when the head moved;
                                       --merge also merges a profile that was never synced)
   pull [profile]                      download the remote head (does not apply it)
@@ -280,6 +280,10 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		var firstErr error
 		for _, m := range ms {
 			if err := e.CheckKey(ctx, m.LogicalID); err != nil {
+				if de, ok := engine.IsDeleted(err); ok && sel == "" {
+					fmt.Fprintf(out, "%s: skipped, %v\n", m.Path, de)
+					continue
+				}
 				if nk, ok := engine.IsNeedKey(err); ok && sel == "" {
 					fmt.Fprintf(out, "%s: skipped, %v\n", m.Path, nk)
 					continue
@@ -490,7 +494,7 @@ func cmdProfiles(st *state.State, args []string, out io.Writer) error {
 		return nil
 	}
 	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "FAMILY\tNAME\tDEFAULT\tIN-USE\tLOGICAL\tPATH")
+	fmt.Fprintln(tw, "FAMILY\tNAME\tGROUP\tDEFAULT\tIN-USE\tLOGICAL\tPATH")
 	for _, r := range rows {
 		logical := "-"
 		if r.LogicalID != "" {
@@ -500,7 +504,11 @@ func cmdProfiles(st *state.State, args []string, out io.Writer) error {
 		if !r.Exists {
 			path += " (missing)"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Family, r.Name, yn(r.Default), yn(r.InUse), logical, path)
+		group := r.Group
+		if group == "" {
+			group = "-"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Family, r.Name, group, yn(r.Default), yn(r.InUse), logical, path)
 	}
 	return tw.Flush()
 }
@@ -520,6 +528,13 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 		if cmd != "status" {
 			// a profile whose key this device lacks is skipped, not an error (unless it was asked for by name)
 			if err := e.CheckKey(ctx, m.LogicalID); err != nil {
+				if de, ok := engine.IsDeleted(err); ok {
+					fmt.Fprintf(out, "  skipped: deleted on the server (%s) - unlink with: foxsync link --unlink %s\n", de.ID, m.Path)
+					if explicit {
+						failed = true
+					}
+					continue
+				}
 				if nk, ok := engine.IsNeedKey(err); ok {
 					fmt.Fprintf(out, "  skipped: %v\n", nk)
 					if explicit {
@@ -590,6 +605,13 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 				state = "directory missing"
 			}
 			fmt.Fprintf(out, "  browser: %s\n", state)
+			if s.Deleted {
+				fmt.Fprintf(out, "  DELETED ON THE SERVER: logical profile %s no longer exists - unlink with: foxsync link --unlink %s (or relink with --new / --to)\n", m.LogicalID, m.Path)
+				if explicit {
+					failed = true
+				}
+				continue
+			}
 			if s.NeedKey != nil {
 				fmt.Fprintf(out, "  NEEDS KEY: %v\n", s.NeedKey)
 				continue

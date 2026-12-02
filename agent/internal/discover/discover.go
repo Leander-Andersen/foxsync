@@ -26,11 +26,13 @@ type Profile struct {
 	Root            string `json:"root"`
 	Path            string `json:"path"` // absolute profile directory
 	Name            string `json:"name"`
+	Group           string `json:"group,omitempty"` // profile group (selectable profiles) store id, e.g. "8df0e124"
 	Default         bool   `json:"default"`
 	Exists          bool   `json:"exists"`
 	Empty           bool   `json:"empty,omitempty"`             // never used: no prefs.js / places.sqlite (e.g. Waterfox's legacy *.68-edition-default)
 	LastVersion     string `json:"last_version,omitempty"`      // compatibility.ini
 	LastPlatformDir string `json:"last_platform_dir,omitempty"` // compatibility.ini
+	order           int    // row id inside the group store (sorting only)
 }
 
 // DefaultRoots lists the well-known roots relative to home, plus extras from config.
@@ -71,6 +73,16 @@ func Discover(home string, extra []Root) ([]Profile, error) {
 		if out[i].Family != out[j].Family {
 			return out[i].Family < out[j].Family
 		}
+		// profile-group members first (by store, then the store's own order), then classic ones by name
+		if (out[i].Group != "") != (out[j].Group != "") {
+			return out[i].Group != ""
+		}
+		if out[i].Group != out[j].Group {
+			return out[i].Group < out[j].Group
+		}
+		if out[i].Group != "" && out[i].order != out[j].order {
+			return out[i].order < out[j].order
+		}
 		return out[i].Name < out[j].Name
 	})
 	return out, nil
@@ -85,11 +97,11 @@ func resolve(root, p string, isRelative bool) string {
 }
 
 func readRoot(r Root) []Profile {
+	var secs []ini.Section
 	data, err := os.ReadFile(filepath.Join(r.Path, "profiles.ini"))
-	if err != nil {
-		return nil
+	if err == nil {
+		secs = ini.Parse(data)
 	}
-	secs := ini.Parse(data)
 
 	// install defaults: [InstallXXXX] Default=<relative path> in profiles.ini, and installs.ini [HASH].
 	installDefaults := map[string]bool{}
@@ -137,7 +149,7 @@ func readRoot(r Root) []Profile {
 		}
 		out = append(out, p)
 	}
-	return out
+	return mergeGroups(r, out, groupStores(r.Path, secs))
 }
 
 func readCompat(dir string) (version, platformDir string) {

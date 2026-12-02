@@ -62,12 +62,31 @@ func isLocalHost(host string) bool {
 			return true
 		}
 	}
-	if hn, err := os.Hostname(); err == nil {
-		if ips, err := net.LookupIP(hn); err == nil {
-			for _, x := range ips {
-				if x.Equal(ip) {
-					return true
-				}
+	// Names the machine's own hostname resolves to via /etc/hosts. Never a DNS lookup: the pure-Go
+	// resolver can spend tens of seconds on timeouts, and this runs for every profile.
+	return hostsHas(ip)
+}
+
+func hostsHas(ip net.IP) bool {
+	hn, err := os.Hostname()
+	if err != nil {
+		return false
+	}
+	b, err := os.ReadFile("/etc/hosts")
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if i := strings.IndexByte(line, '#'); i >= 0 {
+			line = line[:i]
+		}
+		f := strings.Fields(line)
+		if len(f) < 2 || !net.ParseIP(f[0]).Equal(ip) {
+			continue
+		}
+		for _, n := range f[1:] {
+			if strings.EqualFold(n, hn) {
+				return true
 			}
 		}
 	}

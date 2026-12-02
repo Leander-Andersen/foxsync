@@ -49,6 +49,23 @@ func (e *NeedKeyError) Error() string {
 	return fmt.Sprintf("profile %q needs key %s, which this device does not have (share it from a device that has it, or run: foxsync unlock --recovery-key <key>)", e.Name, e.KeyID)
 }
 
+// DeletedError says a linked logical profile no longer exists on the server (deleted from another
+// device or the GUI). The local mapping is stale: unlink it or relink the directory.
+type DeletedError struct{ ID string }
+
+func (e *DeletedError) Error() string {
+	return fmt.Sprintf("logical profile %s was deleted on the server; unlink it with `foxsync link --unlink <profile>` or relink the directory with `foxsync link <profile> --new <name>` / `--to <logical-id>`", e.ID)
+}
+
+// IsDeleted reports a *DeletedError.
+func IsDeleted(err error) (*DeletedError, bool) {
+	var de *DeletedError
+	if errors.As(err, &de) {
+		return de, true
+	}
+	return nil, false
+}
+
 // KeyReport is the result of RefreshKeys.
 type KeyReport struct {
 	Held        []string  `json:"held"`         // key ids this device can use
@@ -172,7 +189,7 @@ func (e *Engine) KeyFor(ctx context.Context, lid string) (*crypt.Keys, error) {
 		recent := time.Since(e.ks.listedAt) < 30*time.Second
 		e.ks.mu.Unlock()
 		if recent {
-			return nil, fmt.Errorf("profile %s is not known to the server", lid)
+			return nil, &DeletedError{ID: lid}
 		}
 		ps, err := e.API.ListProfiles(ctx)
 		if err != nil {
@@ -185,7 +202,7 @@ func (e *Engine) KeyFor(ctx context.Context, lid string) (*crypt.Keys, error) {
 		}
 		e.ks.mu.Unlock()
 		if kid, name, ok = lookup(); !ok {
-			return nil, fmt.Errorf("profile %s is not known to the server", lid)
+			return nil, &DeletedError{ID: lid}
 		}
 	}
 	e.ks.mu.Lock()

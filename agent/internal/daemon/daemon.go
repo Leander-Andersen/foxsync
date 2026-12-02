@@ -76,6 +76,7 @@ type watch struct {
 	nextTry                         time.Time
 	notified                        string // remote head combination a notification was shown for
 	warnedUnsynced, warnedGuardHold bool
+	warnedDeleted                   bool // logged that the logical profile is gone from the server
 	warnedNoKey                     bool // logged that this device lacks the profile's key
 }
 
@@ -342,6 +343,13 @@ func (d *Daemon) handle(ctx context.Context, e *engine.Engine, m state.Mapping) 
 			if !w.warnedNoKey {
 				w.warnedNoKey = true
 				d.log("warn", "profile skipped: this device does not have its encryption key; share the key from another device or run `foxsync unlock --recovery-key <key>`", "profile", m.LogicalID, "key", nk.KeyID)
+			}
+			return
+		}
+		if de, ok := engine.IsDeleted(err); ok {
+			if !w.warnedDeleted {
+				w.warnedDeleted = true
+				d.log("warn", "profile skipped: its logical profile was deleted on the server; run `foxsync link --unlink "+m.Path+"` or relink", "profile", de.ID, "path", m.Path)
 			}
 			return
 		}

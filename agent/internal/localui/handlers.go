@@ -101,6 +101,8 @@ func mapErr(err error) (int, apiError) {
 			return 409, apiError{"remote_moved", "The remote changed while this was running. Reload and try again."}
 		}
 		return 502, apiError{"server_error", "The server answered " + strconv.Itoa(ae.Status) + " " + ae.Code + "."}
+	case isDeleted(err):
+		return 404, apiError{"profile_deleted", oneLine(err.Error())}
 	case errors.Is(err, errBadInput):
 		return 400, apiError{"bad_request", err.Error()}
 	}
@@ -109,6 +111,11 @@ func mapErr(err error) (int, apiError) {
 		return 502, apiError{"offline", "Could not reach the server: " + oneLine(err.Error())}
 	}
 	return 500, apiError{"error", oneLine(err.Error())}
+}
+
+func isDeleted(err error) bool {
+	_, ok := engine.IsDeleted(err)
+	return ok
 }
 
 func needKey(err error) *engine.NeedKeyError {
