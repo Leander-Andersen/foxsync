@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"foxsync/internal/diag"
 	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
 )
@@ -19,6 +20,22 @@ type PullResult struct {
 // PullProfile downloads the remote head snapshot of each layer into the local (encrypted)
 // cache and records it as "pulled". Nothing in the profile directory is touched.
 func (e *Engine) PullProfile(ctx context.Context, m state.Mapping) ([]PullResult, error) {
+	t0 := time.Now()
+	res, err := e.pullProfile(ctx, m)
+	blobs := 0
+	for _, r := range res {
+		blobs += r.Blobs
+	}
+	data := map[string]any{"blobs": blobs, "outcome": "ok"}
+	if err != nil {
+		data["outcome"] = "error"
+		diag.Error("pull_failed", err, nil)
+	}
+	diag.Timing("pull", time.Since(t0), data)
+	return res, err
+}
+
+func (e *Engine) pullProfile(ctx context.Context, m state.Mapping) ([]PullResult, error) {
 	ctx, unlock, lerr := e.lockProfile(ctx, m)
 	if lerr != nil {
 		return nil, lerr
@@ -76,6 +93,18 @@ type ProfileStatus struct {
 }
 
 func (e *Engine) StatusProfile(ctx context.Context, m state.Mapping, checkChanges bool) (*ProfileStatus, error) {
+	t0 := time.Now()
+	ps, err := e.statusProfile(ctx, m, checkChanges)
+	data := map[string]any{"changes": checkChanges, "outcome": "ok"}
+	if err != nil {
+		data["outcome"] = "error"
+		diag.Error("status_failed", err, nil)
+	}
+	diag.Timing("status", time.Since(t0), data)
+	return ps, err
+}
+
+func (e *Engine) statusProfile(ctx context.Context, m state.Mapping, checkChanges bool) (*ProfileStatus, error) {
 	ps := &ProfileStatus{Mapping: m}
 	if err := e.CheckKey(ctx, m.LogicalID); err != nil {
 		if _, ok := IsDeleted(err); ok {

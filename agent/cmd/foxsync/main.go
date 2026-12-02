@@ -20,6 +20,7 @@ import (
 
 	"foxsync/internal/crypt"
 	"foxsync/internal/daemon"
+	"foxsync/internal/diag"
 	"foxsync/internal/discover"
 	"foxsync/internal/engine"
 	"foxsync/internal/localui"
@@ -100,6 +101,14 @@ func main() {
 	}
 }
 
+// flushDiagCLI sends the diagnostics of a finished push/pull/sync/status with a short timeout; failure is
+// ignored (TEMPORARY, see internal/diag).
+func flushDiagCLI() {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	diag.Flush(ctx)
+}
+
 func usageErr(f string, a ...any) error { return &exitError{2, fmt.Sprintf(f, a...)} }
 
 // parse allows flags after positional arguments (go's flag package stops at the first one).
@@ -135,6 +144,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 	if err != nil {
 		return err
 	}
+	diag.Init(version, st.Env.Home) // TEMPORARY diagnostics, see internal/diag
 	switch cmd {
 	case "update":
 		return cmdUpdate(ctx, st, rest, out, errw)
@@ -237,6 +247,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		fmt.Fprintf(out, "linked %s (%s) -> logical profile %s %q; layers: common + %s\n", m.Path, m.Family, m.LogicalID, m.LogicalName, m.Family)
 		return nil
 	case "push", "pull", "sync", "status":
+		defer flushDiagCLI()
 		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 		changes := fs.Bool("changes", false, "status: also check for local changes (takes a snapshot)")
 		mergeNoBase := fs.Bool("merge", false, "push/sync: also merge a profile that never synced this layer")

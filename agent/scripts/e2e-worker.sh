@@ -6,6 +6,7 @@
 # DEV_BYPASS_ACCESS=true and BOOTSTRAP_ADMINS=dev@localhost are passed as --var to the local dev server
 # and --local-upstream keeps the request host on loopback (wrangler.toml's custom-domain route would otherwise
 # rewrite it to the production host, which switches the dev bypass off). Loopback only.
+# FOXSYNC_E2E_PORT (default 8799) picks the port; FOXSYNC_E2E_EXTRA_VARS="--var NAME:value ..." adds worker vars.
 # Never touches Cloudflare.
 set -eu
 D=${FOXSYNC_E2E_DIR:?set FOXSYNC_E2E_DIR}
@@ -19,7 +20,7 @@ start|resume)
     rm -rf "$D/wstate"; mkdir -p "$D/wstate/v3/do/foxsync-ProfileDO"   # workerd does not create the DO dir itself
     (cd "$W" && npx wrangler d1 migrations apply DB --local --persist-to "$D/wstate" >/dev/null 2>&1)
   fi
-  (cd "$W" && nohup npx wrangler dev --port "$PORT" --ip 127.0.0.1 --persist-to "$D/wstate" --local-upstream 127.0.0.1:$PORT --var DEV_BYPASS_ACCESS:true --var BOOTSTRAP_ADMINS:dev@localhost >"$D/wrangler.log" 2>&1 </dev/null &
+  (cd "$W" && nohup npx wrangler dev --port "$PORT" --ip 127.0.0.1 --persist-to "$D/wstate" --local-upstream 127.0.0.1:$PORT --var DEV_BYPASS_ACCESS:true --var BOOTSTRAP_ADMINS:dev@localhost ${FOXSYNC_E2E_EXTRA_VARS:-} >"$D/wrangler.log" 2>&1 </dev/null &
    echo $! >"$D/wrangler.pid") >/dev/null 2>&1
   for i in $(seq 1 60); do
     if curl -fsS "http://127.0.0.1:$PORT/policy" >/dev/null 2>&1; then

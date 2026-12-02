@@ -128,14 +128,14 @@ sha256 and says so, and agents refuse to self-update (they log why). The next st
 ## 9. First release upload
 
 1. `FOXSYNC_SIGNING_KEY` defaults to `~/.config/foxsync-release/signing.pem` (must be mode 0600).
-2. `bash agent/scripts/release.sh 0.3.0`
+2. `bash agent/scripts/release.sh 0.3.3`
    It builds the GUI and the three static binaries with that version, writes
    `agent/dist/agent/manifest.json`, signs it, verifies the signature against `pubkey.pem`, and
    PRINTS the upload commands. It does not upload.
 3. Keep `agent/dist/agent/` for every release you ship (it holds that version's manifest and
    signature, which you need for a rollback, step 14).
 4. Upload. Either run the printed `npx wrangler r2 object put ... --remote` commands from
-   `worker/` yourself, or `bash agent/scripts/release.sh 0.3.0 --upload`. The order is: the three
+   `worker/` yourself, or `bash agent/scripts/release.sh 0.3.3 --upload`. The order is: the three
    binaries, then `manifest.json.sig`, then `manifest.json`.
 5. Check:
    `curl -s https://foxsync.isame12.no/agent/manifest.json` and
@@ -202,6 +202,39 @@ Pick the fastest option that fits.
    - on a machine: `foxsync update --rollback` puts the previous binary back; or
    - on a machine: `foxsync update --allow-downgrade` with the old manifest published.
 4. Keep the signing key private through all of it. Never re-sign an old version under a new number.
+
+## Reading the diagnostics (TEMPORARY, 0.3.3)
+
+Agents send diagnostic events to the Worker while `DIAG_ENABLED = "true"` in `worker/wrangler.toml` (design: DESIGN.md
+section 18). Read them with wrangler (from `worker/`; the database name is `foxsync`):
+
+```
+npx wrangler d1 execute foxsync --remote --command "SELECT datetime(received_at/1000,'unixepoch') AS at, device_id, agent_version, kind, event, file, duration_ms, data FROM diag_events ORDER BY received_at DESC LIMIT 50"
+npx wrangler d1 execute foxsync --remote --command "SELECT event, COUNT(*) AS n, AVG(duration_ms) AS avg_ms, MAX(duration_ms) AS max_ms FROM diag_events WHERE kind='timing' GROUP BY event"
+npx wrangler d1 execute foxsync --remote --command "SELECT received_at, event, data FROM diag_events WHERE kind IN ('error','warn') ORDER BY received_at DESC LIMIT 50"
+npx wrangler d1 execute foxsync --remote --command "SELECT received_at, device_id, data FROM diag_events WHERE kind='resource' ORDER BY received_at DESC LIMIT 20"
+```
+
+Add `--local` instead of `--remote` for a local database. To switch the channel off without a code change set
+`DIAG_ENABLED = "false"` and deploy: the endpoint answers 404 and agents stop sending until they restart. Rows are
+deleted after 14 days by the daily cron.
+
+## Removing the diagnostics channel (before the repo goes public)
+
+1. Add migration `worker/migrations/0005_drop_diag.sql` containing `DROP TABLE IF EXISTS diag_events;` and register it
+   in `worker/src/migrations.ts`. Never edit or delete `0004_diag.sql` (it has shipped and stays in the history).
+2. Delete `worker/src/diag.ts` and `worker/test/workers/diag.test.ts`; remove the `diag` import, the
+   `add("POST", "/api/diag", ...)` route and the `diagEnabled` 404 line from `worker/src/index.ts`, the `pruneDiag`
+   import and call from `worker/src/gc.ts`, `DIAG_ENABLED` from `worker/src/env.d.ts` and from `[vars]` in
+   `worker/wrangler.toml`.
+3. Delete the Go package `agent/internal/diag/` and every `diag.` call and import: `agent/internal/engine`
+   (`engine.go`, `push.go`, `pull.go`, plus the `Files`/`Bytes` fields of `LayerResult`), `agent/internal/daemon/daemon.go`
+   (`flushDiag`, `finalDiag`, `diagAt`), `agent/internal/api/api.go` (`PostDiag`), `agent/cmd/foxsync/main.go`
+   (`diag.Init`, `flushDiagCLI`).
+4. Delete `agent/scripts/e2e-diag.sh` and its entry in `agent/scripts/e2e-all.sh`; remove DESIGN.md section 18 and this
+   part of DEPLOY.md. `grep -ri diag worker/src agent docs` must find nothing afterwards.
+5. Release an agent without the code first or together with the Worker: an old agent that still posts gets a 404 and
+   stops sending by itself, so the order is not critical.
 
 ## Appendix: local check without touching Cloudflare
 

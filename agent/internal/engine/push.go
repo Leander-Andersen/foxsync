@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"foxsync/internal/api"
+	"foxsync/internal/diag"
 	"foxsync/internal/merge"
 	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
@@ -28,6 +29,8 @@ const (
 type LayerResult struct {
 	Layer    string
 	Status   string
+	Files    int    // files in the layer's manifest (diagnostics)
+	Bytes    int64  // their total size (diagnostics)
 	Snapshot string // pushed: new snapshot id
 	Head     string // remote head (conflict/behind)
 	Detail   string
@@ -61,6 +64,13 @@ func joinComma(p []string) string {
 
 // PushProfile snapshots the local profile and commits every changed layer.
 func (e *Engine) PushProfile(ctx context.Context, m state.Mapping) ([]LayerResult, error) {
+	t0 := time.Now()
+	res, err := e.pushProfile(ctx, m)
+	diagPush(time.Since(t0), res, err)
+	return res, err
+}
+
+func (e *Engine) pushProfile(ctx context.Context, m state.Mapping) ([]LayerResult, error) {
 	if !api.ValidULID(m.LogicalID) {
 		return nil, errors.New("mapping has an invalid logical profile id")
 	}
@@ -133,6 +143,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	}
 	st.CarryDeferred(man, baseM, l.Target)
 	res.Deferred = st.DeferredFor(l.Target)
+	res.Files, res.Bytes = len(man.Files), man.Size()
 	merge.Carry(man, baseM, time.Now().Unix())
 	man.Stabilise(baseM)
 	raw, err := man.Marshal()
@@ -209,13 +220,15 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 				remote = *ae.Head
 			}
 			res.Head = remote
+			diag.Warn("commit_409", "", map[string]any{"layer": l.Name, "had_base": base != ""})
 			// Defensive: the head that beat us may be this very device's own earlier push (a daemon
 			// and a CLI that raced on one state dir). Adopt it instead of calling it a conflict.
 			if remote != "" && e.ownChain(ctx, remote, base) {
 				if r, ok, aerr := e.adoptOwn(ctx, m, l, remote, man, raw, manID); aerr != nil {
 					return res, aerr
 				} else if ok {
-					r.Layer, r.Deferred = res.Layer, res.Deferred
+					r.Layer, r.Deferred, r.Files, r.Bytes = res.Layer, res.Deferred, res.Files, res.Bytes
+					diag.Info("commit_409_adopted_own", map[string]any{"layer": l.Name, "status": r.Status})
 					return r, nil
 				}
 			}
@@ -382,4 +395,33 @@ func (e *Engine) applyMerged(ctx context.Context, m state.Mapping, results []Lay
 func (e *Engine) stage(path string) (*snapshot.Staged, error) {
 	live, _ := inUse(path)
 	return snapshot.StageWith(path, e.St.TmpDir(), e.Pol, snapshot.StageOpts{Platform: e.PlatformVersions(), Live: live})
+}
+
+// diagPush records the diagnostics of one push (TEMPORARY, see internal/diag): duration, counts and the
+// profile-relative names of deferred files. Never file contents or absolute paths.
+func diagPush(d time.Duration, res []LayerResult, err error) {
+	var files int
+	var bytes int64
+	var sts []string
+	for _, r := range res {
+		files += r.Files
+		bytes += r.Bytes
+		sts = append(sts, r.Layer+"="+r.Status)
+		for _, f := range r.Deferred {
+			diag.Warn("deferred_locked", f, map[string]any{"layer": r.Layer})
+		}
+	}
+	data := map[string]any{"files": files, "bytes": bytes, "layers": joinComma(sts), "deferred": len(DeferredOf(res))}
+	var ce *ConflictError
+	switch {
+	case errors.As(err, &ce):
+		data["outcome"] = "conflict"
+		diag.Warn("push_conflict", "", map[string]any{"layers": len(ce.Layers)})
+	case err != nil:
+		data["outcome"] = "error"
+		diag.Error("push_failed", err, nil)
+	default:
+		data["outcome"] = "ok"
+	}
+	diag.Timing("push", d, data)
 }

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"foxsync/internal/api"
+	"foxsync/internal/diag"
 	"foxsync/internal/discover"
 	"foxsync/internal/engine"
 	"foxsync/internal/extcompat"
@@ -96,6 +97,7 @@ type Daemon struct {
 	disabledUntil  time.Time // account disabled: no work until then
 	disabledLogged bool
 
+	diagAt          time.Time // last diagnostics flush (TEMPORARY, see internal/diag)
 	updateOffLogged bool
 	dirty           bool      // something changed since the last variant report
 	reportedAt      time.Time // last variant report
@@ -137,6 +139,7 @@ func (d *Daemon) notify(summary, body string) {
 // Run loops until ctx is cancelled (SIGTERM). The caller holds the single-instance lock.
 func (d *Daemon) Run(ctx context.Context) error {
 	d.log("info", "daemon started", "push_every", d.Opt.PushEvery, "poll_every", d.Opt.PollEvery, "tick", d.Opt.Tick)
+	diag.Info("daemon_start", nil)
 	wake := make(chan struct{}, 1)
 	ino := newInotify(wake)
 	defer ino.Close()
@@ -171,14 +174,37 @@ func (d *Daemon) Run(ctx context.Context) error {
 			d.maybeUpdate(ctx, e)
 		}
 	wait:
+		d.flushDiag(ctx)
 		select {
 		case <-ctx.Done():
 			d.log("info", "daemon stopping (signal)")
+			d.finalDiag()
 			return nil
 		case <-tick.C:
 		case <-wake:
 		}
 	}
+}
+
+// flushDiag sends the diagnostics queue about once a minute together with a resource snapshot
+// (TEMPORARY, see internal/diag). Never blocks long, never fails the daemon.
+func (d *Daemon) flushDiag(ctx context.Context) {
+	if ctx.Err() != nil || time.Since(d.diagAt) < time.Minute {
+		return
+	}
+	d.diagAt = time.Now()
+	diag.Resource()
+	fctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	diag.Flush(fctx)
+}
+
+// finalDiag is the flush on shutdown (the daemon context is already cancelled, so it gets its own).
+func (d *Daemon) finalDiag() {
+	diag.Resource()
+	fctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	diag.Flush(fctx)
 }
 
 // engine returns the engine, or nil when the device is not enrolled / has no master key yet. That
@@ -222,6 +248,7 @@ func (d *Daemon) engine(ctx context.Context) *engine.Engine {
 			return d.eng // keep the old engine, policy refresh failed
 		}
 		d.log("warn", "cannot open engine", "err", err)
+		diag.Warn("engine_open_failed", "", map[string]any{"msg": err.Error()})
 		select {
 		case <-ctx.Done():
 		case <-time.After(30 * time.Second):
@@ -249,6 +276,7 @@ func (d *Daemon) maybeReport(ctx context.Context, e *engine.Engine) {
 			return
 		}
 		d.log("warn", "variant report failed", "err", err)
+		diag.Warn("variant_report_failed", "", map[string]any{"msg": err.Error()})
 	}
 }
 
@@ -291,6 +319,7 @@ func (d *Daemon) refreshKeys(ctx context.Context, e *engine.Engine) {
 		if s := err.Error(); s != d.lastKeyErr {
 			d.lastKeyErr = s
 			d.log("warn", "key refresh failed", "err", err)
+			diag.Warn("key_refresh_failed", "", map[string]any{"msg": s})
 		}
 		return
 	}
@@ -312,6 +341,9 @@ func (d *Daemon) fail(w *watch, m state.Mapping, what string, err error) {
 		w.backoff = min(w.backoff*2, 30*time.Minute)
 	}
 	w.nextTry = time.Now().Add(w.backoff)
+	if what == "poll" || what == "key lookup" { // push/sync failures are recorded by the engine
+		diag.Error("daemon_"+strings.ReplaceAll(what, " ", "_")+"_failed", err, map[string]any{"retry_in_s": int64(w.backoff.Seconds())})
+	}
 	d.log("warn", what+" failed", "profile", m.LogicalID, "family", m.Family, "err", err, "retry_in", w.backoff)
 }
 
@@ -435,6 +467,7 @@ func (d *Daemon) needsAdoption(ctx context.Context, e *engine.Engine, m state.Ma
 		if head != "" {
 			if !w.warnedUnsynced {
 				w.warnedUnsynced = true
+				diag.Warn("needs_adoption", "", map[string]any{"layer": l})
 				d.log("warn", "profile was never synced but the server has data; run `foxsync restore` to adopt it or `foxsync push --merge` to merge", "profile", m.LogicalID, "layer", l)
 			}
 			return true
@@ -601,6 +634,7 @@ func (d *Daemon) maybeUpdate(ctx context.Context, e *engine.Engine) {
 		d.Opt.AutoUpdate = nil // nothing can change until a new binary is installed
 	case err != nil:
 		d.log("warn", "update check failed", "err", err)
+		diag.Warn("update_check_failed", "", map[string]any{"msg": err.Error()})
 	case updated:
 		d.log("info", "agent updated; restarting", "detail", detail, "from", d.Opt.Version)
 		if d.Opt.Restart != nil {

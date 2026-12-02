@@ -8,6 +8,8 @@ declare namespace Cloudflare {
     ACCESS_TEAM_DOMAIN: string;
     ACCESS_AUD: string;
     DEV_BYPASS_ACCESS: string;
+    /** TEMPORARY diagnostics channel (src/diag.ts): "true" switches POST /api/diag on, anything else gives 404. */
+    DIAG_ENABLED?: string;
     /** Secret (wrangler secret put BOOTSTRAP_ADMINS): comma separated admin emails. Never in wrangler.toml. */
     BOOTSTRAP_ADMINS?: string;
   }

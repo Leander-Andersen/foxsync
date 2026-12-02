@@ -14,6 +14,7 @@ import (
 
 	"foxsync/internal/api"
 	"foxsync/internal/crypt"
+	"foxsync/internal/diag"
 	"foxsync/internal/discover"
 	"foxsync/internal/extcompat"
 	"foxsync/internal/fsutil"
@@ -84,6 +85,7 @@ func Open(ctx context.Context, st *state.State, out, errw io.Writer) (*Engine, e
 		return nil, err
 	}
 	e.Pol = e.loadPolicy(ctx)
+	diag.SetSender(e.API.PostDiag)
 	return e, nil
 }
 

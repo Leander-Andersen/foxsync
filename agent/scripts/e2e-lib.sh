@@ -2,7 +2,7 @@
 # Helpers for scripts/e2e.sh: builds a fake Firefox profile tree and drives enrollment.
 SCR=${FOXSYNC_E2E_DIR:?set FOXSYNC_E2E_DIR to an empty scratch directory}/e2e
 FS=${FOXSYNC_BIN:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/bin/foxsync}
-SERVER=${FOXSYNC_E2E_SERVER:-http://127.0.0.1:8799}
+SERVER=${FOXSYNC_E2E_SERVER:-http://127.0.0.1:${FOXSYNC_E2E_PORT:-8799}}
 export HOMEA=$SCR/machA HOMEB=$SCR/machB
 
 mkprofile() { # $1 = home, $2 = root rel (e.g. .mozilla/firefox), $3 = dir name, $4 = family tag
