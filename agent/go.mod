@@ -4,6 +4,8 @@ go 1.27.4
 
 require (
 	filippo.io/age v1.3.2
+	fyne.io/systray v1.12.2
+	github.com/godbus/dbus/v5 v5.1.0
 	github.com/klauspost/compress v1.20.5
 	golang.org/x/sys v0.50.0
 	modernc.org/sqlite v1.63.0

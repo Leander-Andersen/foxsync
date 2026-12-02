@@ -113,17 +113,7 @@ func Enroll(ctx context.Context, st *state.State, o EnrollOpts) error {
 		}
 	}
 
-	// Persist before anything else: the refresh token is delivered exactly once.
-	if err := st.SaveDeviceIdentity(ident); err != nil {
-		return err
-	}
-	if err := st.RefreshStore().Save(res.RefreshToken); err != nil {
-		return err
-	}
-	cfg.Server = base.String()
-	cfg.DeviceID = res.DeviceID
-	cfg.DeviceName = name
-	if err := st.SaveConfig(cfg); err != nil {
+	if err := persistEnrollment(st, cfg, base.String(), name, ident, res); err != nil {
 		return err
 	}
 	fmt.Fprintf(o.Out, "Approved. This device is %s.\n", res.DeviceID)
@@ -133,6 +123,45 @@ func Enroll(ctx context.Context, st *state.State, o EnrollOpts) error {
 		return err
 	}
 	return setupKeys(ctx, st, client, ident, me, recovered, o)
+}
+
+// persistEnrollment stores the device identity, the refresh token (delivered exactly once, so first)
+// and the config. Shared by the CLI and the GUI walkthrough.
+func persistEnrollment(st *state.State, cfg *state.Config, server, name string, ident *age.X25519Identity, res *api.EnrollResult) error {
+	if err := st.SaveDeviceIdentity(ident); err != nil {
+		return err
+	}
+	if err := st.RefreshStore().Save(res.RefreshToken); err != nil {
+		return err
+	}
+	cfg.Server = server
+	cfg.DeviceID = res.DeviceID
+	cfg.DeviceName = name
+	return st.SaveConfig(cfg)
+}
+
+// newFirstKey generates the account's first master key, uploads its copy wrapped for this device and
+// returns the key and its recovery key. It stores nothing locally: the caller shows the recovery key
+// and then calls st.AddKey. A 409 account_has_key is returned as is (a race with another device).
+func newFirstKey(ctx context.Context, client *api.Client, pub string) (keyID string, mk crypt.MasterKey, recovery string, err error) {
+	if mk, err = crypt.NewMasterKey(); err != nil {
+		return
+	}
+	if keyID, err = crypt.NewKeyID(); err != nil {
+		return
+	}
+	var w string
+	if w, err = crypt.WrapMasterKey(mk, pub); err != nil {
+		return
+	}
+	if err = client.CreateFirstKey(ctx, keyID, w); err != nil {
+		if !api.IsCode(err, 409, "account_has_key") {
+			err = fmt.Errorf("upload the account key: %w", err)
+		}
+		return
+	}
+	recovery, err = crypt.EncodeRecoveryKey(keyID, mk)
+	return
 }
 
 // Unlock completes key setup on an already-enrolled device from a recovery key.
@@ -211,19 +240,7 @@ func setupKeys(ctx context.Context, st *state.State, client *api.Client, ident *
 	}
 
 	for attempt := 0; attempt < 2 && !me.Account.HasKey; attempt++ {
-		mk, err := crypt.NewMasterKey()
-		if err != nil {
-			return err
-		}
-		keyID, err := crypt.NewKeyID()
-		if err != nil {
-			return err
-		}
-		w, err := crypt.WrapMasterKey(mk, pub)
-		if err != nil {
-			return err
-		}
-		err = client.CreateFirstKey(ctx, keyID, w)
+		keyID, mk, rec, err := newFirstKey(ctx, client, pub)
 		if api.IsCode(err, 409, "account_has_key") {
 			// another device of this account was faster: take the keys it shares instead
 			if me, err = client.Me(ctx); err != nil {
@@ -231,10 +248,6 @@ func setupKeys(ctx context.Context, st *state.State, client *api.Client, ident *
 			}
 			continue
 		}
-		if err != nil {
-			return fmt.Errorf("upload the account key: %w", err)
-		}
-		rec, err := crypt.EncodeRecoveryKey(keyID, mk)
 		if err != nil {
 			return err
 		}

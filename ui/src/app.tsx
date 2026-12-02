@@ -1,4 +1,4 @@
-import { useEffect } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import type { LocalBackend } from "./backend";
 import { liveDevices, missingKeys, problems } from "./derive";
 import { Banner, IconAlert, IconDevices, IconFolder, IconFox, IconGear, IconHome, IconMerge, IconUser, Loading, Toasts } from "./ui";
@@ -14,6 +14,7 @@ import { LocalProfiles } from "./views/LocalProfiles";
 import { Overview } from "./views/Overview";
 import { Profile } from "./views/Profile";
 import { Settings } from "./views/Settings";
+import { Setup } from "./views/Setup";
 
 export function App({ config }: { config: UiConfig }) {
   if (config.mode === "local") return <LocalGate config={config} />;
@@ -51,40 +52,44 @@ function RemoteGate({ config }: { config: UiConfig }) {
   return <Shell config={config} status={null} session={sess} noAccount={!usable} reloadSession={s.reload} />;
 }
 
-/** Local mode: the device must be enrolled and hold the master key before anything else works. */
+/** Local mode: a device that is not fully set up gets the first-run walkthrough (views/Setup.tsx). */
 function LocalGate({ config }: { config: UiConfig }) {
   const st = useAsync(() => local().status(), []);
+  // once the walkthrough has been shown it stays up until the owner leaves it, also after the status changed
+  const [wizard, setWizard] = useState(false);
+  const [left, setLeft] = useState(false); // the owner left the walkthrough
   useEffect(() => {
-    if (st.data?.enrolled && st.data.unlocked) startPolling();
-  }, [st.data?.enrolled, st.data?.unlocked]);
+    if (st.data?.stage) setWizard(true);
+  }, [st.data?.stage]);
+  useEffect(() => {
+    if (st.data?.enrolled && st.data.unlocked && (left || !st.data.stage)) startPolling();
+  }, [st.data?.enrolled, st.data?.unlocked, st.data?.stage, left]);
   if (st.loading && !st.data) return <Loading what="Connecting to foxsync on this computer…" />;
   if (st.error)
     return (
       <div class="main">
         <Banner level="bad" title="Cannot talk to foxsync">
-          {st.error.message} If you opened this page from an old tab, run <code>foxsync ui</code> again and use the new address.
+          {st.error.message} If you opened this page from an old tab, open foxsync again from the tray icon or the application menu and use the new window.
         </Banner>
       </div>
     );
   const s = st.data!;
-  if (!s.enrolled)
+  if (!left && (wizard || s.stage))
     return (
       <div class="main">
-        <h1>This device is not enrolled yet</h1>
-        <p class="muted">Enroll first, then come back to this page. In a terminal:</p>
-        <pre class="logbox">foxsync enroll --server https://your-foxsync-server</pre>
-      </div>
-    );
-  if (!s.unlocked)
-    return (
-      <div class="main">
-        <h1>This device has no encryption key yet</h1>
-        <p>Profile content is end-to-end encrypted, so this page cannot show anything until the device has the key. Either:</p>
-        <ul>
-          <li>on a device that is already unlocked, run <code>foxsync ui</code>, open Devices and choose "Share key" for this device, or</li>
-          <li>run <code>foxsync unlock --recovery-key -</code> here and paste your recovery key.</li>
-        </ul>
-        <button class="btn" onClick={st.reload}>Check again</button>
+        <Setup
+          onFinished={async () => {
+            try {
+              await local().setupFinish();
+            } catch {
+              /* the Shell still works without the marker */
+            }
+            setLeft(true);
+            setWizard(false);
+            st.reload();
+          }}
+        />
+        <Toasts />
       </div>
     );
   return <Shell config={config} status={s} />;

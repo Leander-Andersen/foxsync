@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # Helpers for scripts/e2e.sh: builds a fake Firefox profile tree and drives enrollment.
+# Never start a real browser or talk to a real desktop from a test run.
+export FOXSYNC_NO_BROWSER=1 BROWSER=true
+unset DISPLAY WAYLAND_DISPLAY
 SCR=${FOXSYNC_E2E_DIR:?set FOXSYNC_E2E_DIR to an empty scratch directory}/e2e
 FS=${FOXSYNC_BIN:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/bin/foxsync}
 SERVER=${FOXSYNC_E2E_SERVER:-http://127.0.0.1:8799}

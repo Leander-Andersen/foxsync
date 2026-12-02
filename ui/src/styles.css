@@ -317,3 +317,29 @@ ul.plain { list-style: none; padding: 0; margin: 0; }
 .pcard.needkey { opacity: 0.72; border-style: dashed; }
 .pcard.needkey a { color: var(--muted); }
 .needkey-note { margin: 0; padding: 8px 14px; background: var(--warn-bg); color: var(--text); }
+
+/* ---- first-run walkthrough (views/Setup.tsx) ---- */
+.wizard { max-width: 720px; margin: 0 auto; padding: 8px 0 40px; }
+.wizard-head { display: flex; gap: 16px; align-items: center; margin-bottom: 16px; }
+.wizard-head h1 { margin: 0; }
+.wizard-head p { margin: 4px 0 0; }
+.wizard-logo { width: 52px; height: 52px; flex: none; }
+.steps { list-style: none; display: flex; gap: 8px; padding: 0; margin: 0 0 16px; flex-wrap: wrap; }
+.steps li { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); background: var(--surface); }
+.steps li.cur { border-color: var(--accent); color: var(--text); font-weight: 600; }
+.steps li.done { color: var(--ok); }
+.steps .n { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--surface-2); font-size: 0.8rem; }
+.steps li.cur .n { background: var(--accent); color: var(--accent-ink); }
+.steps .n svg { width: 14px; height: 14px; }
+.wizard-body h2 { margin: 0; }
+.bigcode { font-family: var(--mono); font-size: 2.2rem; letter-spacing: 0.14em; font-weight: 700; text-align: center; background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: 10px; padding: 16px 12px; overflow-wrap: anywhere; }
+.keybox { background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: 8px; padding: 14px; font-size: 1rem; overflow-wrap: anywhere; user-select: all; }
+.btn.big { min-height: 46px; padding: 10px 22px; font-size: 1.05rem; }
+a.btn { text-decoration: none; display: inline-flex; align-items: center; }
+.how { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
+.check { gap: 8px; align-items: center; }
+.plist { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.plist li { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: var(--surface); }
+.plist li.on { border-color: var(--accent); }
+.plist .opts { margin-top: 8px; }
+.plist .opts .input { flex: 1; min-width: 12ch; }

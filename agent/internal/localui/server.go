@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"foxsync/internal/engine"
 	"foxsync/internal/state"
 )
 
@@ -49,6 +50,7 @@ type Server struct {
 	lastReq time.Time
 
 	eng  engineCache
+	onb  *engine.Onboarding
 	jobs *jobStore
 	opMu sync.Mutex // one mutating operation at a time
 
@@ -74,7 +76,7 @@ func New(st *state.State, o Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{St: st, Opt: o, Token: hex.EncodeToString(tok), ln: ln, lastReq: time.Now(), jobs: newJobStore(), stopC: make(chan struct{})}
+	s := &Server{St: st, Opt: o, Token: hex.EncodeToString(tok), ln: ln, lastReq: time.Now(), jobs: newJobStore(), stopC: make(chan struct{}), onb: engine.NewOnboarding(st)}
 	s.srv = &http.Server{Handler: s.handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 2 * time.Minute, IdleTimeout: 2 * time.Minute}
 	return s, nil
 }
@@ -118,6 +120,7 @@ loop:
 	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	err := s.srv.Shutdown(sctx)
+	s.onb.Stop()
 	s.jobs.wait(5 * time.Second)
 	return err
 }

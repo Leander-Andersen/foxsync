@@ -123,14 +123,51 @@ export interface LocalStatus {
   device_id: string;
   device_name: string;
   daemon_running: boolean;
+  /** first-run walkthrough step this device is at ("" = fully set up) */
+  stage?: SetupStage;
+  paused?: boolean;
   linked: number;
   policy: { version: number; excluded: { match: string; why: string }[]; retention: { keep_all_days: number; keep_daily_days: number } };
+}
+export type SetupStage = "" | "server" | "enroll" | "key" | "recovery" | "profiles";
+export interface OnboardInfo {
+  state: "idle" | "waiting_approval" | "denied" | "expired" | "key_wait" | "done" | "error";
+  user_code?: string;
+  approve_url?: string;
+  expires_at?: number;
+  fingerprint?: string;
+  device_name?: string;
+  message?: string;
+}
+export interface SetupState {
+  stage: SetupStage;
+  server: string;
+  device_name: string;
+  onboarding: OnboardInfo;
+  recovery_key?: string;
+  key_id?: string;
+}
+export interface SetupItem {
+  path: string;
+  mode: "new" | "existing";
+  name?: string;
+  to?: string;
+}
+export interface SetupItemResult {
+  path: string;
+  ok: boolean;
+  logical_id?: string;
+  error?: string;
+  code?: string;
+  detail?: string;
 }
 export interface LocalProfile {
   family: Family;
   root: string;
   path: string;
   name: string;
+  /** profile group (selectable profiles) store id; name is then the group name */
+  group?: string;
   default: boolean;
   exists: boolean;
   empty?: boolean;

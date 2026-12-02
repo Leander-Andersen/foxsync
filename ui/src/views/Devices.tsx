@@ -33,7 +33,7 @@ export function Devices() {
           </header>
           <div class="card pad">
             <p>
-              On the new computer run <code>foxsync enroll --server {location.origin}</code>. It prints a code. Type that code here to add the computer to this account. Codes are valid for 15 minutes.
+              Install foxsync on the new computer (<code>curl -fsSL {location.origin}/install.sh | sh</code>). It opens a setup page that shows a code. Type that code here to add the computer to this account. Codes are valid for 15 minutes.
             </p>
             <p class="row">
               <a class="btn primary" href="#/enroll">
@@ -241,7 +241,7 @@ function WrapDialog({ d, onClose, onDone }: { d: AwaitingDevice; onClose: () => 
         This lets <strong>{d.name}</strong> read your synced profile data. Every account key this computer holds that {d.name} lacks is shared{d.missing && d.missing.length > 0 ? <> ({d.missing.length}: {d.missing.map((k) => shortKey(k)).join(", ")})</> : null}. Only continue if you approved this device and it is yours.
       </p>
       <p>
-        On <strong>{d.name}</strong>, <code>foxsync enroll</code> printed a <em>Key fingerprint</em> (<code>foxsync status</code> shows it again). Type it here. It proves the server has not swapped the device's key for another one. If it does not match, do not share the key.
+        On <strong>{d.name}</strong>, the setup screen shows a <em>fingerprint</em> (command line: <code>foxsync status</code> prints it). Type it here. It proves the server has not swapped the device's key for another one. If it does not match, do not share the key.
       </p>
       <p class="muted small">
         The key is encrypted to that device's own public key before it is sent, so the server never sees it.

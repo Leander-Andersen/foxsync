@@ -1,0 +1,153 @@
+package localui
+
+import (
+	"context"
+	"net/http"
+	"path/filepath"
+	"time"
+
+	"foxsync/internal/api"
+	"foxsync/internal/engine"
+)
+
+// First-run walkthrough endpoints (DESIGN section 18). They work on a device that is not enrolled or
+// unlocked yet, so they do not go through s.engine(). Same protections as every /local-api route (token,
+// Host, Origin / Sec-Fetch-Site, JSON content type). The recovery key is only ever returned while the
+// walkthrough is at the "recovery" stage, i.e. until the owner confirmed saving it.
+
+func (s *Server) setupRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /local-api/setup", func(w http.ResponseWriter, r *http.Request) {
+		stage, err := engine.SetupStage(s.St)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		cfg, err := s.St.LoadConfig()
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		// a stale "done" must not hide a device that lost its key meanwhile: the stage wins
+		out := map[string]any{
+			"stage":       stage,
+			"server":      cfg.Server,
+			"device_name": cfg.DeviceName,
+			"onboarding":  s.onb.Info(),
+		}
+		if stage == engine.StageRecovery {
+			key, kid, err := engine.PendingRecoveryKey(s.St)
+			if err != nil {
+				s.fail(w, err)
+				return
+			}
+			out["recovery_key"], out["key_id"] = key, kid
+		}
+		writeJSON(w, 200, out)
+	})
+	type startIn struct {
+		Server string `json:"server"`
+		Name   string `json:"name"`
+	}
+	mux.HandleFunc("POST /local-api/setup/start", func(w http.ResponseWriter, r *http.Request) {
+		var in startIn
+		if err := readBody(r, &in); err != nil {
+			s.fail(w, bad("%v", err))
+			return
+		}
+		if err := s.onb.Start(in.Server, in.Name); err != nil {
+			s.fail(w, bad("%v", err))
+			return
+		}
+		writeJSON(w, 202, map[string]any{"ok": true})
+	})
+	type empty struct{}
+	mux.HandleFunc("POST /local-api/setup/recovery-confirm", func(w http.ResponseWriter, r *http.Request) {
+		var in empty
+		if err := readBody(r, &in); err != nil {
+			s.fail(w, bad("%v", err))
+			return
+		}
+		if err := engine.ConfirmRecoverySaved(s.St); err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true})
+	})
+	mux.HandleFunc("POST /local-api/setup/finish", func(w http.ResponseWriter, r *http.Request) {
+		var in empty
+		if err := readBody(r, &in); err != nil {
+			s.fail(w, bad("%v", err))
+			return
+		}
+		if err := engine.FinishSetup(s.St); err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true})
+	})
+	type unlockIn struct {
+		RecoveryKey string `json:"recovery_key"`
+	}
+	mux.HandleFunc("POST /local-api/setup/unlock", func(w http.ResponseWriter, r *http.Request) {
+		var in unlockIn
+		if err := readBody(r, &in); err != nil {
+			s.fail(w, bad("%v", err))
+			return
+		}
+		if in.RecoveryKey == "" || len(in.RecoveryKey) > 200 {
+			s.fail(w, bad("paste the recovery key (it starts with fsrk1)"))
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+		defer cancel()
+		// the same call as `foxsync unlock --recovery-key`
+		if err := engine.Unlock(ctx, s.St, in.RecoveryKey, engine.EnrollOpts{Out: io_discard{}, Err: io_discard{}}); err != nil {
+			s.fail(w, bad("%v", err))
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true})
+	})
+	s.get(mux, "/local-api/setup/remote-profiles", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
+		ps, err := e.API.ListProfiles(ctx)
+		out := []map[string]string{}
+		for _, p := range ps {
+			out = append(out, map[string]string{"id": p.ID, "name": p.Name})
+		}
+		return map[string]any{"profiles": out}, err
+	})
+	type syncIn struct {
+		Items []engine.SetupItem `json:"items"`
+	}
+	post(s, mux, "/local-api/setup/sync", "setup-sync", func(ctx context.Context, e *engine.Engine, r *http.Request, in syncIn, p progress) (any, error) {
+		if len(in.Items) == 0 || len(in.Items) > 50 {
+			return nil, bad("choose between 1 and 50 profiles")
+		}
+		seen := map[string]bool{}
+		for i, it := range in.Items {
+			if seen[it.Path] {
+				return nil, bad("a profile was chosen twice")
+			}
+			seen[it.Path] = true
+			if !filepath.IsAbs(it.Path) {
+				return nil, bad("invalid profile path")
+			}
+			if err := s.mustBeDiscovered(e, it.Path); err != nil {
+				return nil, err
+			}
+			switch it.Mode {
+			case "new":
+				if len(it.Name) == 0 || len(it.Name) > 100 {
+					return nil, bad("profile %d needs a name", i+1)
+				}
+			case "existing":
+				if !api.ValidULID(it.To) {
+					return nil, bad("profile %d: choose an existing synced profile", i+1)
+				}
+			default:
+				return nil, bad("unknown mode")
+			}
+		}
+		res := e.SetupLinkAndSync(ctx, in.Items, func(m string) { p(m) })
+		return map[string]any{"items": res}, nil
+	})
+}

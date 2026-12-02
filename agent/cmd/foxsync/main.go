@@ -18,14 +18,17 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"foxsync/internal/api"
 	"foxsync/internal/crypt"
 	"foxsync/internal/daemon"
+	"foxsync/internal/desktop"
 	"foxsync/internal/discover"
 	"foxsync/internal/engine"
 	"foxsync/internal/localui"
 	"foxsync/internal/release"
 	"foxsync/internal/service"
 	"foxsync/internal/state"
+	"foxsync/internal/tray"
 	"foxsync/internal/uiassets"
 )
 
@@ -44,7 +47,10 @@ usage: foxsync <command> [flags]
                                       fingerprint shown on that device); without an id: list devices
                                       that wait for keys
   install-service [--method systemd|cron|autostart] [--dry-run]
-  uninstall-service
+  uninstall-service                   also removes the application-menu entry, icons and tray autostart
+  install-desktop [--dry-run]         application-menu entry "foxsync" (opens the GUI), its icons and the tray
+                                      autostart entry, in your home directory
+  uninstall-desktop [--dry-run]
   profiles [--json]                   local profiles and their logical mapping
   link <local-profile> (--new <name> | --to <logical-id> | --unlink)
   push [profile] [--merge]            snapshot + upload changed layers (merges when the head moved;
@@ -64,6 +70,12 @@ usage: foxsync <command> [flags]
   ui [--port N] [--no-open] [--idle minutes]
                                       the profile manager GUI on 127.0.0.1 (random port, access token in the
                                       printed address); exits after 60 idle minutes
+  gui [--server <origin>] [--no-open]
+                                      open the GUI (reuses a running one); on a new device it starts the
+                                      first-run walkthrough, --server records the address to enrol at
+  tray [--wait 45s]                   the status icon (system tray): status, open, sync now, pause/resume;
+                                      exits quietly when there is no tray
+  pause | resume                      stop / restart background syncing (the daemon keeps running)
   update [--check] [--allow-downgrade] [--rollback] [--server <origin>]
                                       check for / install a signed release (verified with the key built into
                                       this binary); the previous binary is kept for --rollback
@@ -164,6 +176,11 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		}
 		if cmd == "uninstall-service" {
 			done, err := service.Uninstall(st.Env, service.Options{DryRun: *dry})
+			if dd, derr := desktop.Remove(st.Env, *dry); derr == nil {
+				done = append(done, dd...)
+			} else if err == nil {
+				err = derr
+			}
 			for _, d := range done {
 				fmt.Fprintln(out, d)
 			}
@@ -185,6 +202,48 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 			fmt.Fprintln(out, " ", d)
 		}
 		return nil
+	case "install-desktop", "uninstall-desktop":
+		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+		dry := fs.Bool("dry-run", false, "show what would be done")
+		if _, err := parse(fs, rest); err != nil {
+			return err
+		}
+		var done []string
+		var err error
+		if cmd == "uninstall-desktop" {
+			done, err = desktop.Remove(st.Env, *dry)
+			if err == nil && len(done) == 0 {
+				fmt.Fprintln(out, "nothing to remove")
+			}
+		} else {
+			var exe string
+			if exe, err = os.Executable(); err == nil {
+				done, err = desktop.Install(st.Env, exe, *dry)
+			}
+			if err == nil {
+				for i := range done {
+					done[i] = "wrote " + done[i]
+				}
+			}
+		}
+		for _, d := range done {
+			fmt.Fprintln(out, d)
+		}
+		return err
+	case "pause", "resume":
+		if err := st.SetUserPaused(cmd == "pause"); err != nil {
+			return err
+		}
+		if cmd == "pause" {
+			fmt.Fprintln(out, "background syncing is paused (foxsync sync still works); resume with: foxsync resume")
+		} else {
+			fmt.Fprintln(out, "background syncing resumed")
+		}
+		return nil
+	case "gui":
+		return cmdGUI(ctx, st, rest, out, errw)
+	case "tray":
+		return cmdTray(ctx, st, rest, errw)
 	case "profiles":
 		return cmdProfiles(st, rest, out)
 	case "ui":
@@ -758,9 +817,14 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 		return err
 	}
 	url := srv.URL()
+	// lets `foxsync gui` and the tray reuse this server instead of starting another one
+	_ = st.SaveUISession(state.UISession{URL: url, PID: os.Getpid()})
+	defer st.ClearUISession(os.Getpid())
 	fmt.Fprintf(out, "foxsync ui: %s\n", url)
 	fmt.Fprintln(out, "This address contains a one-time access token for this run. Do not share it. Press Ctrl+C to stop.")
-	if !*noOpen {
+	if !*noOpen && localui.NoBrowser() {
+		fmt.Fprintln(errw, "FOXSYNC_NO_BROWSER is set; open the address above in your browser")
+	} else if !*noOpen {
 		if p, err := exec.LookPath("xdg-open"); err == nil {
 			c := exec.Command(p, url)
 			c.Stdin, c.Stdout, c.Stderr = nil, nil, nil
@@ -824,6 +888,73 @@ func cmdShareKey(ctx context.Context, e *engine.Engine, pos []string, fingerprin
 		for _, n := range res.Notes {
 			fmt.Fprintf(out, "note: %s\n", n)
 		}
+	}
+	return err
+}
+
+// cmdGUI opens the GUI in the browser, starting the local server when none runs. On a device that is not
+// enrolled yet the GUI shows the first-run walkthrough; --server records where to enrol.
+func cmdGUI(ctx context.Context, st *state.State, args []string, out, errw io.Writer) error {
+	fs := flag.NewFlagSet("gui", flag.ContinueOnError)
+	server := fs.String("server", "", "server origin to enrol at (only used while this device is not enrolled)")
+	noOpen := fs.Bool("no-open", false, "print the address instead of opening a browser")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	if *server != "" {
+		base, err := api.ParseServer(*server)
+		if err != nil {
+			return usageErr("%v", err)
+		}
+		cfg, err := st.LoadConfig()
+		if err != nil {
+			return err
+		}
+		if cfg.DeviceID == "" && cfg.Server != base.String() {
+			cfg.Server = base.String()
+			if err := st.SaveConfig(cfg); err != nil {
+				return err
+			}
+		}
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	url, err := localui.EnsureServer(ctx, st, exe)
+	if err != nil {
+		return err
+	}
+	if !*noOpen && localui.OpenBrowser(url) {
+		fmt.Fprintln(out, "foxsync is open in your browser.")
+		return nil
+	}
+	if !*noOpen && !localui.HasDisplay() {
+		fmt.Fprintln(errw, "no graphical session found (are you on SSH?); open this address in a browser on this computer:")
+	}
+	fmt.Fprintln(out, url)
+	fmt.Fprintln(out, "The address contains an access token for this run. Do not share it.")
+	return nil
+}
+
+func cmdTray(ctx context.Context, st *state.State, args []string, errw io.Writer) error {
+	fs := flag.NewFlagSet("tray", flag.ContinueOnError)
+	wait := fs.Duration("wait", 45*time.Second, "how long to wait for a system tray to appear at login")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	err = tray.Run(ctx, tray.Options{St: st, Exe: exe, WatcherWait: *wait, Log: errw})
+	if errors.Is(err, tray.ErrNoTray) {
+		// no tray (e.g. GNOME without the AppIndicator extension, or no desktop at all): not an error, the
+		// application-menu entry still opens the GUI
+		if isTTY(os.Stderr) {
+			fmt.Fprintln(errw, "foxsync tray: no system tray found; use the foxsync entry in the application menu")
+		}
+		return nil
 	}
 	return err
 }

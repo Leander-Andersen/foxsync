@@ -1,8 +1,8 @@
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { health, lastSync, variantRows, type Problem, type VRow, type VState } from "../derive";
 import { plural, relTime } from "../format";
 import { Banner, Chip, Empty, IconCheck, PageHead, Pill, Spinner, Time } from "../ui";
-import { backend, isLocal, refresh, useOverview } from "../store";
+import { backend, isLocal, local, refresh, useAsync, useOverview } from "../store";
 import type { Layer, Overview as Ov, ProfileInfo } from "../types";
 import { LAYERS } from "../types";
 
@@ -10,8 +10,16 @@ export function Overview({ problems }: { problems: Problem[] }) {
   const { data: ov, loading } = useOverview();
   const [q, setQ] = useState("");
   const [only, setOnly] = useState(false);
+  // devices of the account the server lists as waiting for a key; only this computer can be asked to share (local mode)
+  const awaiting = useAsync(async () => (isLocal() ? local().awaiting() : []), []);
+  useEffect(() => {
+    if (!isLocal()) return;
+    const t = setInterval(() => document.visibilityState === "visible" && awaiting.reload(), 15_000);
+    return () => clearInterval(t);
+  }, []);
   if (!ov) return null;
   const profiles = ov.profiles.filter((p) => !p.deleted_at);
+  const waiting = awaiting.data ?? [];
   const bad = problems.filter((p) => p.level === "bad").length;
   const rows = profiles.map((p) => ({ p, rows: variantRows(ov, p.id) }));
   const shown = rows.filter(({ p, rows: r }) => (!q || p.name.toLowerCase().includes(q.toLowerCase())) && (!only || health(r, p).level !== "ok"));
@@ -23,6 +31,18 @@ export function Overview({ problems }: { problems: Problem[] }) {
         </button>
       </PageHead>
 
+      {isLocal() && waiting.length > 0 && (
+        <div style="margin-bottom:12px" data-testid="key-request">
+          <Banner level="info" title={waiting.length === 1 ? waiting[0]!.name + " is waiting for an encryption key" : waiting.length + " computers are waiting for an encryption key"}>
+            A new computer you approved cannot read your profiles until you share the key from here. Open Devices, choose Share key, and type the fingerprint shown on the new computer.
+            <div style="margin-top:8px">
+              <a class="btn primary" href="#/devices">
+                Share key…
+              </a>
+            </div>
+          </Banner>
+        </div>
+      )}
       {problems.length === 0 ? (
         <Banner level="ok" title={profiles.length ? "Everything is in sync" : "Nothing to sync yet"}>
           {profiles.length

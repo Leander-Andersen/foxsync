@@ -1,0 +1,528 @@
+import { useEffect, useRef, useState } from "preact/hooks";
+import { familyName } from "../format";
+import { local, useAsync } from "../store";
+import type { LocalProfile, SetupItem, SetupItemResult, SetupState } from "../types";
+import { Banner, Chip, ErrorBox, IconCheck, IconFox, Loading, Pill, ProgressLines, Spinner, useAction } from "../ui";
+
+/**
+ * First-run walkthrough of the local app. It replaces the terminal steps (foxsync enroll, the recovery key
+ * on the terminal, share-key, link, push) with four screens: connect, key, profiles, done. Each screen's
+ * actions are plain buttons; nothing needs a keyboard shortcut or a command.
+ */
+const STEPS = ["Connect", "Key", "Profiles", "Done"] as const;
+
+function stepIndex(stage: string): number {
+  switch (stage) {
+    case "server":
+    case "enroll":
+      return 0;
+    case "key":
+    case "recovery":
+      return 1;
+    case "profiles":
+      return 2;
+    default:
+      return 3;
+  }
+}
+
+export function Setup({ onFinished }: { onFinished: () => void }) {
+  const [st, setSt] = useState<SetupState | null>(null);
+  const [err, setErr] = useState<Error | null>(null);
+  const [done, setDone] = useState(false); // the Done screen, shown after profiles were started
+  const stopped = useRef(false);
+
+  const load = async () => {
+    try {
+      setSt(await local().setup());
+      setErr(null);
+    } catch (e) {
+      setErr(e as Error);
+    }
+  };
+  useEffect(() => {
+    stopped.current = false;
+    void load();
+    // follow the background enrollment / key wait
+    const t = setInterval(() => {
+      if (!stopped.current && document.visibilityState === "visible") void load();
+    }, 1500);
+    return () => {
+      stopped.current = true;
+      clearInterval(t);
+    };
+  }, []);
+
+  if (err && !st) return <ErrorBox error={err} retry={load} what="Could not load the setup" />;
+  if (!st) return <Loading what="Preparing the setup…" />;
+  const stage = done ? "done" : st.stage;
+  const idx = stepIndex(stage);
+  let body;
+  switch (stage) {
+    case "server":
+      body = <ServerStep st={st} reload={load} />;
+      break;
+    case "enroll":
+      body = <EnrollStep st={st} reload={load} />;
+      break;
+    case "key":
+      body = <KeyStep st={st} reload={load} />;
+      break;
+    case "recovery":
+      body = <RecoveryStep st={st} reload={load} />;
+      break;
+    case "profiles":
+      body = <ProfilesStep reload={load} onStarted={() => setDone(true)} onSkip={onFinished} />;
+      break;
+    default:
+      body = <DoneStep onFinished={onFinished} />;
+  }
+  return (
+    <div class="wizard">
+      <div class="wizard-head">
+        <IconFox class="wizard-logo" />
+        <div>
+          <h1>Set up foxsync</h1>
+          <p class="muted">A few steps and your browser profiles sync between your computers. No terminal needed.</p>
+        </div>
+      </div>
+      <ol class="steps" aria-label="Setup progress">
+        {STEPS.map((s, i) => (
+          <li key={s} aria-current={i === idx ? "step" : undefined} class={i < idx ? "done" : i === idx ? "cur" : ""}>
+            <span class="n">{i < idx ? <IconCheck /> : i + 1}</span> {s}
+          </li>
+        ))}
+      </ol>
+      <div class="card pad stack wizard-body" data-step={stage || "done"}>
+        {body}
+      </div>
+    </div>
+  );
+}
+
+// ---- 1. connect ----
+
+function ServerStep({ st, reload }: { st: SetupState; reload: () => Promise<void> }) {
+  const [server, setServer] = useState(st.server || "");
+  const a = useAction();
+  const go = async () => {
+    await a.run(() => local().setupStart(server.trim()));
+    await reload();
+  };
+  return (
+    <>
+      <h2>Where is your foxsync server?</h2>
+      <p>Enter the address you were given, for example <code>https://foxsync.example.com</code>.</p>
+      <label class="field">
+        Server address
+        <input class="input mono" value={server} autofocus spellcheck={false} placeholder="https://foxsync.example.com" onInput={(e) => setServer((e.target as HTMLInputElement).value)} />
+      </label>
+      {a.error && <ErrorBox error={a.error} what="Could not use that address" />}
+      <div class="row">
+        <button class="btn primary big" disabled={a.busy || !server.trim()} onClick={go}>
+          {a.busy && <Spinner />} Continue
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** Only http(s) links to the configured server are rendered as links. */
+function safeApproveUrl(url: string | undefined, server: string): string | null {
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    const s = new URL(server);
+    if ((u.protocol === "https:" || u.protocol === "http:") && u.origin === s.origin) return u.href;
+  } catch {
+    /* fall through */
+  }
+  return null;
+}
+
+function EnrollStep({ st, reload }: { st: SetupState; reload: () => Promise<void> }) {
+  const ob = st.onboarding;
+  const started = useRef(false);
+  const a = useAction();
+  const start = async () => {
+    await a.run(() => local().setupStart());
+    await reload();
+  };
+  useEffect(() => {
+    if (ob.state === "idle" && !started.current) {
+      started.current = true;
+      void start();
+    }
+  }, [ob.state]);
+  const link = safeApproveUrl(ob.approve_url, st.server);
+  const [copied, setCopied] = useState(false);
+  if (ob.state === "denied" || ob.state === "expired" || ob.state === "error")
+    return (
+      <>
+        <h2>{ob.state === "denied" ? "The request was denied" : ob.state === "expired" ? "The code expired" : "Something went wrong"}</h2>
+        <Banner level={ob.state === "error" ? "bad" : "warn"} title={ob.message ?? "Enrollment did not finish."}>
+          Nothing was changed on this computer. You can get a new code and try again.
+        </Banner>
+        {a.error && <ErrorBox error={a.error} />}
+        <div class="row">
+          <button class="btn primary big" disabled={a.busy} onClick={start}>
+            Get a new code
+          </button>
+        </div>
+      </>
+    );
+  if (ob.state !== "waiting_approval")
+    return (
+      <>
+        <h2>Connecting to your server…</h2>
+        <Loading what={`Asking ${st.server || "the server"} for an approval code…`} />
+      </>
+    );
+  return (
+    <>
+      <h2>Approve this computer</h2>
+      <p>
+        Open the approval page, sign in, and approve <strong>{ob.device_name || "this computer"}</strong>. Check that the code there matches this one.
+      </p>
+      <div class="bigcode" aria-label="Approval code" data-testid="approve-code">
+        {ob.user_code}
+      </div>
+      <div class="row">
+        {link ? (
+          <a class="btn primary big" href={link} target="_blank" rel="noopener noreferrer" data-testid="approve-link">
+            Open the approval page
+          </a>
+        ) : (
+          <span class="muted">Open the approval page of your server and enter the code.</span>
+        )}
+        <button
+          class="btn"
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(ob.user_code ?? "");
+              setCopied(true);
+            } catch {
+              /* no clipboard permission: the code is on screen */
+            }
+          }}
+        >
+          {copied ? "Copied" : "Copy code"}
+        </button>
+      </div>
+      <p class="muted small">
+        <Spinner /> Waiting for approval. This page continues by itself. The code is valid for 15 minutes.
+      </p>
+      {ob.fingerprint && (
+        <p class="muted small">
+          This computer's key fingerprint: <code>{ob.fingerprint}</code>
+        </p>
+      )}
+    </>
+  );
+}
+
+// ---- 2. key ----
+
+function KeyStep({ st, reload }: { st: SetupState; reload: () => Promise<void> }) {
+  const ob = st.onboarding;
+  const started = useRef(false);
+  const a = useAction();
+  const [showRecovery, setShowRecovery] = useState(false);
+  const [rk, setRk] = useState("");
+  const start = async () => {
+    await a.run(() => local().setupStart());
+    await reload();
+  };
+  useEffect(() => {
+    if ((ob.state === "idle" || ob.state === "error") && !started.current) {
+      started.current = true;
+      void start();
+    }
+  }, [ob.state]);
+  const unlock = async () => {
+    const ok = await a.run(async () => {
+      await local().setupUnlock(rk.trim());
+      return true;
+    });
+    if (ok) await reload();
+  };
+  if (ob.state === "error")
+    return (
+      <>
+        <h2>Could not set up the encryption key</h2>
+        <Banner level="bad" title={ob.message ?? "Error"}>
+          Your data is not affected. Try again.
+        </Banner>
+        <div class="row">
+          <button class="btn primary" onClick={start}>
+            Try again
+          </button>
+        </div>
+      </>
+    );
+  return (
+    <>
+      <h2>Waiting for a key from another device</h2>
+      <p>
+        Your profiles are encrypted before they leave your computers, and the server cannot read them. This computer needs the key from one of your other computers.
+      </p>
+      <ol class="how">
+        <li>
+          On your other computer, open <strong>foxsync</strong> (the fox icon in the system tray, or the application menu).
+        </li>
+        <li>
+          Go to <strong>Devices</strong> and choose <strong>Share key…</strong> next to <strong>{ob.device_name || st.device_name || "this computer"}</strong>.
+        </li>
+        <li>Type the fingerprint below to confirm it is really this computer.</li>
+      </ol>
+      <div class="bigcode" aria-label="Key fingerprint" data-testid="fingerprint">
+        {ob.fingerprint ?? "…"}
+      </div>
+      <p class="muted small">
+        <Spinner /> Waiting. This page continues by itself as soon as the key arrives.
+      </p>
+      <details open={showRecovery} onToggle={(e) => setShowRecovery((e.target as HTMLDetailsElement).open)}>
+        <summary>I have a recovery key instead</summary>
+        <div class="stack" style="margin-top:10px">
+          <label class="field">
+            Recovery key (starts with fsrk1)
+            <input class="input mono" value={rk} spellcheck={false} autocomplete="off" onInput={(e) => setRk((e.target as HTMLInputElement).value)} />
+          </label>
+          {a.error && <ErrorBox error={a.error} what="That recovery key did not work" />}
+          <div class="row">
+            <button class="btn" disabled={a.busy || !rk.trim()} onClick={unlock}>
+              {a.busy && <Spinner />} Use recovery key
+            </button>
+          </div>
+        </div>
+      </details>
+    </>
+  );
+}
+
+function RecoveryStep({ st, reload }: { st: SetupState; reload: () => Promise<void> }) {
+  const [ack, setAck] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const a = useAction();
+  const key = st.recovery_key ?? "";
+  const save = () => {
+    const blob = new Blob(["foxsync recovery key\n\n" + key + "\n\nKeep this file somewhere safe and private. Anyone with it can read your synced browser data.\n"], { type: "text/plain" });
+    const url = URL.createObjectURL(blob);
+    const el = document.createElement("a");
+    el.href = url;
+    el.download = "foxsync-recovery-key.txt";
+    el.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const confirm = async () => {
+    await a.run(() => local().setupConfirmRecovery());
+    await reload();
+  };
+  return (
+    <>
+      <h2>Save your recovery key</h2>
+      <p>
+        This is the first computer of your account, so foxsync just created its encryption key. The recovery key is the <strong>only way</strong> to get your data back if you lose every computer. foxsync cannot recover it for you.
+      </p>
+      <div class="keybox mono" data-testid="recovery-key" aria-label="Recovery key">
+        {key}
+      </div>
+      <div class="row">
+        <button
+          class="btn"
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(key);
+              setCopied(true);
+            } catch {
+              /* select and copy by hand */
+            }
+          }}
+        >
+          {copied ? "Copied" : "Copy"}
+        </button>
+        <button class="btn" onClick={save}>
+          Save as a file
+        </button>
+      </div>
+      <p class="muted small">Store it in your password manager or print it. Do not keep it only on this computer.</p>
+      <label class="row check">
+        <input type="checkbox" checked={ack} onChange={(e) => setAck((e.target as HTMLInputElement).checked)} /> I have saved my recovery key somewhere safe
+      </label>
+      {a.error && <ErrorBox error={a.error} />}
+      <div class="row">
+        <button class="btn primary big" disabled={!ack || a.busy} onClick={confirm}>
+          {a.busy && <Spinner />} I've saved it, continue
+        </button>
+      </div>
+    </>
+  );
+}
+
+// ---- 3. profiles ----
+
+interface Row {
+  p: LocalProfile;
+  on: boolean;
+  mode: "new" | "existing";
+  name: string;
+  to: string;
+}
+
+function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<void>; onStarted: () => void; onSkip: () => void }) {
+  const lp = useAsync(() => local().localProfiles(), []);
+  const remote = useAsync(() => local().setupRemoteProfiles(), []);
+  const [rows, setRows] = useState<Row[] | null>(null);
+  const a = useAction();
+  const [results, setResults] = useState<SetupItemResult[] | null>(null);
+  useEffect(() => {
+    if (!lp.data || remote.loading || rows) return;
+    const hasRemote = (remote.data ?? []).length > 0;
+    const usable = lp.data.filter((p) => p.exists && !p.empty && !p.legacy && !p.logical_id);
+    setRows(
+      usable.map((p) => ({
+        p,
+        on: !hasRemote,
+        mode: "new",
+        name: p.name === "default-release" || p.name === "default" ? "Main profile" : p.name,
+        to: remote.data?.[0]?.id ?? "",
+      })),
+    );
+  }, [lp.data, remote.loading]);
+  if ((lp.loading && !lp.data) || remote.loading || !rows) {
+    if (lp.error) return <ErrorBox error={lp.error} retry={lp.reload} what="Could not list your browser profiles" />;
+    return <Loading what="Looking for Firefox and Waterfox profiles…" />;
+  }
+  const upd = (i: number, f: Partial<Row>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...f } : r)));
+  const chosen = rows.filter((r) => r.on);
+  const remoteList = remote.data ?? [];
+  const valid = chosen.length > 0 && chosen.every((r) => (r.mode === "new" ? r.name.trim().length > 0 : !!r.to));
+  const run = async (only?: SetupItemResult[]) => {
+    const failed = new Set((only ?? []).map((x) => x.path));
+    const items: SetupItem[] = chosen
+      .filter((r) => !only || failed.has(r.p.path))
+      .map((r) => (r.mode === "new" ? { path: r.p.path, mode: "new", name: r.name.trim() } : { path: r.p.path, mode: "existing", to: r.to }));
+    const res = await a.run((onP) => local().setupSync(items, (j) => onP(j.progress)));
+    if (res) {
+      setResults(res.items);
+      await reload();
+      if (res.items.every((x) => x.ok)) onStarted();
+    }
+  };
+  const failedItems = (results ?? []).filter((x) => !x.ok);
+  return (
+    <>
+      <h2>Choose what to sync</h2>
+      <p>
+        Pick the browser profiles on this computer that foxsync should keep in sync. Profile groups appear under their group name. Passwords, logins and cookies are never uploaded.
+      </p>
+      {rows.length === 0 ? (
+        <Banner level="info" title="No browser profiles found">
+          foxsync looked for Firefox (including Flatpak and Snap) and Waterfox. Start the browser once so it creates a profile, then rescan.
+          <div style="margin-top:8px">
+            <button class="btn" onClick={() => (setRows(null), lp.reload())}>
+              Rescan
+            </button>
+          </div>
+        </Banner>
+      ) : (
+        <ul class="plist">
+          {rows.map((r, i) => (
+            <li key={r.p.path} class={r.on ? "on" : ""}>
+              <label class="row check">
+                <input type="checkbox" checked={r.on} disabled={a.busy} onChange={(e) => upd(i, { on: (e.target as HTMLInputElement).checked })} aria-label={`Sync ${r.p.name}`} />
+                <strong>{r.p.name}</strong> <Chip family={r.p.family} /> {r.p.group && <Pill level="neutral" title={`Profile group ${r.p.group}`}>Group</Pill>}
+                {r.p.in_use && <Pill level="info">Open now</Pill>}
+              </label>
+              <div class="muted small mono">{r.p.path}</div>
+              {r.on && (
+                <div class="row opts">
+                  {remoteList.length > 0 && (
+                    <select class="input" value={r.mode} disabled={a.busy} onChange={(e) => upd(i, { mode: (e.target as HTMLSelectElement).value as Row["mode"] })} aria-label="How to sync this profile">
+                      <option value="new">Add as a new synced profile</option>
+                      <option value="existing">Join a synced profile from my other computer</option>
+                    </select>
+                  )}
+                  {r.mode === "new" ? (
+                    <input class="input" value={r.name} maxLength={100} disabled={a.busy} aria-label="Name of the synced profile" onInput={(e) => upd(i, { name: (e.target as HTMLInputElement).value })} />
+                  ) : (
+                    <select class="input" value={r.to} disabled={a.busy} aria-label="Synced profile to join" onChange={(e) => upd(i, { to: (e.target as HTMLSelectElement).value })}>
+                      {remoteList.map((x) => (
+                        <option key={x.id} value={x.id}>
+                          {x.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              )}
+              {r.on && r.mode === "existing" && (
+                <div class="muted small">The profile's files here are replaced by the synced copy. A backup of the old files is taken first. Close {familyName(r.p.family)} first.</div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <ProgressLines lines={a.progress} />
+      {a.error && <ErrorBox error={a.error} what="Could not start syncing" />}
+      {results && (
+        <div class="stack">
+          {results.map((x) => (
+            <Banner key={x.path} level={x.ok ? "ok" : "bad"} title={`${x.path.split("/").pop()}: ${x.ok ? "synced" : "not synced"}`}>
+              {x.ok ? x.detail ?? "Uploaded." : x.code === "in_use" ? `${x.error} Close the browser and try again.` : x.error}
+            </Banner>
+          ))}
+        </div>
+      )}
+      <div class="row">
+        {failedItems.length > 0 ? (
+          <>
+            <button class="btn primary big" disabled={a.busy} onClick={() => run(failedItems)}>
+              {a.busy && <Spinner />} Try the failed ones again
+            </button>
+            <button class="btn" disabled={a.busy} onClick={onStarted}>
+              Continue anyway
+            </button>
+          </>
+        ) : (
+          <button class="btn primary big" disabled={!valid || a.busy} onClick={() => run()}>
+            {a.busy && <Spinner />} Start syncing
+          </button>
+        )}
+        <button class="btn" disabled={a.busy} onClick={onSkip} title="You can link profiles later under This computer">
+          Skip for now
+        </button>
+      </div>
+    </>
+  );
+}
+
+// ---- 4. done ----
+
+function DoneStep({ onFinished }: { onFinished: () => void }) {
+  const a = useAction();
+  const finish = async () => {
+    await a.run(() => local().setupFinish());
+    onFinished();
+  };
+  return (
+    <>
+      <h2>You're all set</h2>
+      <p>foxsync now runs quietly in the background and keeps your profiles in sync.</p>
+      <ul class="how">
+        <li>
+          Look for the <strong>fox icon in your system tray</strong>: it shows the sync status, and lets you open foxsync, sync now or pause.
+        </li>
+        <li>
+          No tray icon? Open <strong>foxsync</strong> from your application menu any time.
+        </li>
+      </ul>
+      {a.error && <ErrorBox error={a.error} />}
+      <div class="row">
+        <button class="btn primary big" disabled={a.busy} onClick={finish}>
+          Open foxsync
+        </button>
+      </div>
+    </>
+  );
+}

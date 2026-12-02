@@ -255,7 +255,8 @@ func (d *Daemon) maybeReport(ctx context.Context, e *engine.Engine) {
 // accountRecheck is how often a disabled account is looked at again.
 const accountRecheck = 15 * time.Minute
 
-func (d *Daemon) paused() bool { return time.Now().Before(d.disabledUntil) }
+// paused: the account is disabled, or the owner paused syncing (tray / foxsync pause).
+func (d *Daemon) paused() bool { return time.Now().Before(d.disabledUntil) || d.St.UserPaused() }
 
 // setDisabled handles 403 account_disabled: one clear log line, then no work and no requests except a
 // recheck every accountRecheck, so a disabled account does not hammer the server or fill the log.

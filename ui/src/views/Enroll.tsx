@@ -65,7 +65,7 @@ export function Enroll({ code: initial }: { code: string }) {
     );
   return (
     <>
-      <PageHead title="Approve a new device" sub="Type the code that foxsync enroll printed on the new computer." />
+      <PageHead title="Approve a new device" sub="Type the code shown on the new computer's setup screen (or printed by foxsync enroll)." />
       <div class="card pad stack" style="max-width:560px">
         <label class="field">
           Code

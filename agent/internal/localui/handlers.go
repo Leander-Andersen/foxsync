@@ -75,9 +75,9 @@ func mapErr(err error) (int, apiError) {
 	var ae *api.APIError
 	switch {
 	case errors.Is(err, errNotEnrolled):
-		return 412, apiError{"not_enrolled", "This device is not enrolled. Run `foxsync enroll --server <origin>` in a terminal first."}
+		return 412, apiError{"not_enrolled", "This device is not set up yet. Open foxsync and follow the setup steps (the command-line equivalent is `foxsync enroll --server <origin>`)."}
 	case errors.Is(err, errLocked):
-		return 423, apiError{"locked", "This device has no master key yet, so it cannot read profile content. Finish the key setup (`foxsync unlock`, or approve key sharing from another device)."}
+		return 423, apiError{"locked", "This device has no encryption key yet, so it cannot read profile content. Finish the setup: approve the key from another device of your account, or enter your recovery key (command line: `foxsync unlock`)."}
 	case api.IsAccountDisabled(err):
 		return 403, apiError{"account_disabled", "This account was disabled by an administrator. Nothing syncs until it is enabled again."}
 	case needKey(err) != nil:
@@ -203,6 +203,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 		writeJSON(w, 200, map[string]any{"lines": s.St.TailLog(n)})
 	})
 
+	s.setupRoutes(mux)
 	s.get(mux, "/local-api/local-profiles", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
 		ps, err := e.LocalProfileList()
 		return map[string]any{"profiles": ps}, err
@@ -587,6 +588,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	if lerr == nil {
 		unlock()
 	}
+	stage, _ := engine.SetupStage(s.St)
 	pol := policy.Embedded()
 	var excluded []map[string]string
 	for _, r := range pol.Rules {
@@ -607,6 +609,8 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"daemon_running": daemon,
 		"policy":         map[string]any{"version": pol.Version, "excluded": excluded, "retention": pol.Retention},
 		"linked":         len(cfg.Mappings),
+		"stage":          stage,
+		"paused":         s.St.UserPaused(),
 	})
 }
 

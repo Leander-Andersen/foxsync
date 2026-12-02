@@ -16,7 +16,7 @@ export function releasePubkey(file: string = pubkeyFile): string {
 // dollar-brace sequences and backticks so it can live in a raw template literal.
 const TEMPLATE = String.raw`#!/bin/sh
 # foxsync installer: curl -fsSL @ORIGIN@/install.sh | sh
-# Installs the agent to ~/.local/bin without root, then starts enrollment.
+# Installs the agent to ~/.local/bin without root, then opens the GUI that finishes the setup.
 
 set -eu
 
@@ -127,15 +127,30 @@ main() {
 
   trap - EXIT INT TERM
   cleanup
-  # Enroll first: the background service starts only after a successful enrollment, so it never
-  # runs on an unenrolled device. stdin is the script when piped from curl, so give enroll the
-  # terminal if there is one.
-  if ( : < /dev/tty ) 2>/dev/null; then
-    "$BIN_DIR/foxsync" enroll --server "$ORIGIN" < /dev/tty || die "enrollment failed; the background service was not installed. Run: foxsync enroll --server $ORIGIN, then: foxsync install-service"
-  else
-    "$BIN_DIR/foxsync" enroll --server "$ORIGIN" || die "enrollment failed; the background service was not installed. Run: foxsync enroll --server $ORIGIN, then: foxsync install-service"
-  fi
+  # Everything after the download needs no terminal: the background service waits quietly until this device
+  # is set up, the application-menu entry and tray autostart are written into the home directory, and the
+  # GUI (opened below) walks through approving the device, the encryption key and choosing profiles.
   "$BIN_DIR/foxsync" install-service || say "could not install the background service; run 'foxsync install-service' later"
+  "$BIN_DIR/foxsync" install-desktop >/dev/null || say "could not install the application-menu entry; run 'foxsync install-desktop' later"
+  # (printenv, not parameter expansion: this script lives in a JS template literal)
+  HAVE_DISPLAY="$(printenv DISPLAY || true)$(printenv WAYLAND_DISPLAY || true)"
+  NO_GUI="$(printenv FOXSYNC_NO_GUI || true)$(printenv FOXSYNC_NO_BROWSER || true)"
+  if [ -n "$HAVE_DISPLAY" ] && [ -z "$NO_GUI" ]; then
+    # the status icon for this session; it exits quietly when there is no system tray
+    if have setsid
+    then
+      setsid "$BIN_DIR/foxsync" tray </dev/null >/dev/null 2>&1 &
+    else
+      nohup "$BIN_DIR/foxsync" tray </dev/null >/dev/null 2>&1 &
+    fi
+  fi
+  say "installed; opening foxsync to finish the setup"
+  # No graphical session (SSH, a server) or FOXSYNC_NO_GUI: gui prints the address to open instead.
+  if [ -n "$NO_GUI" ]; then
+    "$BIN_DIR/foxsync" gui --server "$ORIGIN" --no-open || say "could not start the GUI; run: foxsync gui --server $ORIGIN"
+  else
+    "$BIN_DIR/foxsync" gui --server "$ORIGIN" || say "could not start the GUI; run: foxsync gui --server $ORIGIN"
+  fi
   say "done"
 }
 
