@@ -174,11 +174,17 @@ func TestOriginCheckOnStateChangingRequests(t *testing.T) {
 	if c := post(func(h map[string]string) { h["Content-Type"] = "text/plain" }); c != 415 {
 		t.Errorf("text/plain: %d, want 415", c)
 	}
-	if c := post(func(h map[string]string) { delete(h, "Authorization"); h["Origin"] = fmt.Sprintf("http://127.0.0.1:%d", port) }); c != 401 {
+	if c := post(func(h map[string]string) {
+		delete(h, "Authorization")
+		h["Origin"] = fmt.Sprintf("http://127.0.0.1:%d", port)
+	}); c != 401 {
 		t.Errorf("no token: %d, want 401", c)
 	}
 	// good origin reaches the handler (unenrolled device: 412)
-	if c := post(func(h map[string]string) { h["Origin"] = fmt.Sprintf("http://localhost:%d", port); h["Sec-Fetch-Site"] = "same-origin" }); c != 412 {
+	if c := post(func(h map[string]string) {
+		h["Origin"] = fmt.Sprintf("http://localhost:%d", port)
+		h["Sec-Fetch-Site"] = "same-origin"
+	}); c != 412 {
 		t.Errorf("good origin: %d, want 412", c)
 	}
 	// static files accept GET only

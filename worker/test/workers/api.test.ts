@@ -360,13 +360,16 @@ describe("public routes", () => {
     expect(t).toContain("ORIGIN='http://localhost'");
     expect(t).not.toContain("@ORIGIN@");
     expect(t).toContain("foxsync-linux-");
-    // enroll runs first and is checked; the service is installed only after it succeeded
-    const iEnroll = t.indexOf('foxsync" enroll --server');
+    // no terminal step any more: service, application-menu entry and tray, then the GUI does the enrollment
     const iSvc = t.indexOf('foxsync" install-service');
-    expect(iEnroll).toBeGreaterThan(0);
-    expect(iSvc).toBeGreaterThan(iEnroll);
-    expect(t).not.toMatch(/exec "\$BIN_DIR\/foxsync" enroll/);
-    expect(t.slice(iEnroll, iSvc)).toContain("|| die");
+    const iDesk = t.indexOf('foxsync" install-desktop');
+    const iGui = t.indexOf('foxsync" gui --server "$ORIGIN"');
+    expect(iSvc).toBeGreaterThan(0);
+    expect(iDesk).toBeGreaterThan(iSvc);
+    expect(iGui).toBeGreaterThan(iDesk);
+    expect(t).toContain('foxsync" tray');
+    expect(t).not.toMatch(/foxsync" enroll/);
+    expect(t).not.toContain('${'); // the script is embedded in a JS template literal
   });
 
   it("/install.sh embeds the release key from the agent's pubkey.pem (never from R2) and verifies the signature when it can", async () => {

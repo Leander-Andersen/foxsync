@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Tray end-to-end on a headless machine: a private D-Bus session bus, a StatusNotifierWatcher test double
+# (scripts/snistub) and the real `foxsync tray`, against the local worker and an enrolled scratch device.
+# Checks: the item registers with the watcher, exposes Title / Status / IconPixmap / Menu, the menu has the
+# expected entries, "Sync now" really syncs (a local change reaches the server), "Pause syncing" /
+# "Resume" flip the pause marker and the icon, "Open foxsync" starts the GUI and opens it through xdg-open,
+# "Quit tray" ends the process, and with no watcher the tray exits quietly.
+#   FOXSYNC_E2E_DIR=<scratch> FOXSYNC_BIN=$PWD/bin/foxsync bash scripts/e2e-tray.sh
+# Needs a running local worker (e2e-all.sh starts one); starts its own when run alone.
+set -u
+source "$(dirname "${BASH_SOURCE[0]}")/e2e-lib.sh"
+H="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+STUB=${FOXSYNC_SNISTUB:-$H/../bin/snistub}
+[ -x "$STUB" ] || (cd "$H/.." && CGO_ENABLED=0 go build -o bin/snistub ./scripts/snistub) || { echo "cannot build snistub"; exit 1; }
+curl -fsS "$SERVER/policy" >/dev/null 2>&1 || { export FOXSYNC_E2E_WRANGLER_STATE=$FOXSYNC_E2E_DIR/wstate; bash "$H/e2e-worker.sh" start || exit 1; OWN_WORKER=1; }
+rm -rf "$SCR" && mkdir -p "$HOMEA" "$SCR/bin"
+PIDS=""
+cleanup() {
+  for p in $PIDS; do kill -TERM "$p" 2>/dev/null; done
+  [ -s "$SCR/bus.pid" ] && kill -TERM "$(cat "$SCR/bus.pid")" 2>/dev/null
+  [ -s "$HOMEA/ui.pid" ] && kill -TERM "$(cat "$HOMEA/ui.pid")" 2>/dev/null
+  [ -n "${OWN_WORKER:-}" ] && bash "$H/e2e-worker.sh" stop
+}
+trap cleanup EXIT
+
+echo "##### an enrolled device with one linked profile"
+mkprofile $HOMEA .mozilla/firefox abc123.default-release
+export FOXSYNC_HOME=$HOMEA
+enroll_with_approval $HOMEA machine-T > $SCR/enroll.out 2>&1 || { cat $SCR/enroll.out; exit 1; }
+$FS link default-release --new "Tray profile" >/dev/null && $FS push >/dev/null || { echo "link/push failed"; exit 1; }
+FOXSYNC_HOME=$HOMEA $FS daemon --tick 1s > $SCR/daemon.log 2>&1 & DPID=$!; PIDS="$PIDS $DPID"
+
+echo "##### private session bus"
+export DBUS_SESSION_BUS_ADDRESS
+DBUS_SESSION_BUS_ADDRESS=$(dbus-daemon --session --print-address --fork --print-pid=3 3>"$SCR/bus.pid" | head -1)
+[ -n "$DBUS_SESSION_BUS_ADDRESS" ] || { echo "no bus"; exit 1; }
+export XDG_RUNTIME_DIR=$SCR/run; mkdir -p $XDG_RUNTIME_DIR; chmod 700 $XDG_RUNTIME_DIR
+
+echo "##### without a StatusNotifierWatcher the tray exits quietly"
+out=$(timeout 20 $FS tray --wait 1s 2>&1 </dev/null); rc=$?
+[ $rc -eq 0 ] && [ -z "$out" ] && ok "no watcher: exit 0 and no output" || bad "no watcher: rc=$rc out=[$out]"
+
+echo "##### watcher + tray"
+$STUB watch $SCR/registered >$SCR/watch.out 2>&1 & WPID=$!; PIDS="$PIDS $WPID"
+for i in $(seq 1 30); do grep -q watching $SCR/watch.out 2>/dev/null && break; sleep 0.2; done
+# xdg-open stand-in: records what it was asked to open
+mkdir -p $SCR/bin; printf '#!/bin/sh\necho "$1" > "%s/opened"\n' "$SCR" > $SCR/bin/xdg-open; chmod +x $SCR/bin/xdg-open
+( PATH=$SCR/bin:$PATH DISPLAY=:99 FOXSYNC_NO_BROWSER=0 exec $FS tray --wait 5s > $SCR/tray.out 2>&1 ) & TPID=$!; PIDS="$PIDS $TPID"
+for i in $(seq 1 50); do [ -s $SCR/registered ] && break; sleep 0.2; done
+[ -s $SCR/registered ] && ok "the item registered with the watcher ($(head -1 $SCR/registered))" || { bad "item never registered"; cat $SCR/tray.out; finish; exit 1; }
+read -r NAME IPATH < <(head -1 $SCR/registered)
+insp() { $STUB inspect "$NAME" "$IPATH"; }
+sleep 1
+I1=$(insp); echo "$I1" | sed 's/^/    /'
+echo "$I1" | grep -q '^prop Title=foxsync' && ok "Title property" || bad "Title property"
+echo "$I1" | grep -q '^prop Status=Active' && ok "Status property is Active" || bad "Status property"
+echo "$I1" | grep -q '^prop Id=' && ok "Id property" || bad "Id property"
+echo "$I1" | grep -Eq '^icon [0-9]+x[0-9]+ bytes=[1-9]' && ok "IconPixmap is exposed" || bad "IconPixmap"
+for l in "Open foxsync" "Sync now" "Pause syncing" "Quit tray"; do
+  echo "$I1" | grep -q "^menu \"$l\"" && ok "menu entry \"$l\"" || bad "menu entry \"$l\""
+done
+echo "$I1" | grep -q '^menu "In sync"' && ok "status line says In sync" || bad "status line: $(echo "$I1" | grep '^menu' | head -1)"
+ICON_OK=$(echo "$I1" | grep '^icon' | sed 's/.*sha=//')
+
+echo "##### Sync now"
+sleep 1; echo '// edited by the tray test' >> $PA/user.js
+$STUB click "$NAME" "$IPATH" "Sync now" >/dev/null && ok "clicked Sync now" || bad "click Sync now"
+synced=""
+for i in $(seq 1 60); do
+  if FOXSYNC_HOME=$HOMEA $FS status --changes 2>&1 | grep -q 'no local changes'; then synced=1; break; fi
+  sleep 0.5
+done
+[ -n "$synced" ] && ok "Sync now pushed the local change (status: no local changes)" || bad "Sync now did not push"
+
+echo "##### Pause / Resume"
+$STUB click "$NAME" "$IPATH" "Pause syncing" >/dev/null && ok "clicked Pause syncing" || bad "click Pause"
+sleep 1
+[ -e $HOMEA/.local/share/foxsync/paused ] && ok "pause marker written" || bad "pause marker missing"
+I2=$(insp)
+echo "$I2" | grep -q '^menu "Resume syncing"' && ok "menu now offers Resume syncing" || bad "Resume entry missing"
+echo "$I2" | grep -q '^menu "Syncing is paused"' && ok "status line says paused" || bad "paused line: $(echo "$I2" | grep '^menu' | head -1)"
+ICON_PAUSED=$(echo "$I2" | grep '^icon' | sed 's/.*sha=//')
+[ "$ICON_OK" != "$ICON_PAUSED" ] && ok "the icon changed with the state" || bad "icon did not change"
+$STUB click "$NAME" "$IPATH" "Resume syncing" >/dev/null; sleep 1
+[ ! -e $HOMEA/.local/share/foxsync/paused ] && ok "resume removed the marker" || bad "marker still there"
+timeout 5 $FS pause >/dev/null; [ -e $HOMEA/.local/share/foxsync/paused ] && ok "CLI: foxsync pause" || bad "CLI pause"
+$FS resume >/dev/null; [ ! -e $HOMEA/.local/share/foxsync/paused ] && ok "CLI: foxsync resume" || bad "CLI resume"
+
+echo "##### Open foxsync"
+rm -f $SCR/opened
+$STUB click "$NAME" "$IPATH" "Open foxsync" >/dev/null && ok "clicked Open foxsync" || bad "click Open"
+for i in $(seq 1 60); do [ -s $SCR/opened ] && break; sleep 0.3; done
+URL=$(cat $SCR/opened 2>/dev/null)
+case "$URL" in http://127.0.0.1:*/#t=*) ok "xdg-open was asked for the local GUI";; *) bad "xdg-open got [$URL]"; sed 's/^/    tray.out: /' $SCR/tray.out; sed 's/^/    ui.log: /' $HOMEA/.local/share/foxsync/ui.log 2>/dev/null;; esac
+PORT=$(echo "$URL" | sed 's|http://127.0.0.1:\([0-9]*\)/.*|\1|'); TOK=${URL##*#t=}
+st=$(curl -s -H "Authorization: Bearer $TOK" http://127.0.0.1:$PORT/local-api/status)
+echo "$st" | grep -q '"stage":""' && ok "the GUI answers; device is fully set up (no walkthrough)" || bad "GUI status: $st"
+if [ -s $HOMEA/.local/share/foxsync/ui-session.json ]; then
+  python3 -I -c "import json;print(json.load(open('$HOMEA/.local/share/foxsync/ui-session.json'))['pid'])" > $HOMEA/ui.pid
+  m=$(stat -c %a $HOMEA/.local/share/foxsync/ui-session.json); [ "$m" = 600 ] && ok "ui-session.json is mode 600" || bad "ui-session.json mode $m"
+fi
+# no display for these two: gui must print the address of the running server instead of starting another
+out=$(env -u DISPLAY -u WAYLAND_DISPLAY $FS gui 2>/dev/null </dev/null | head -1); [ -n "$URL" ] && [ "$out" = "$URL" ] && ok "foxsync gui reuses the running GUI server" || bad "gui printed [$out], wanted [$URL]"
+
+echo "##### a second tray process exits quietly; Quit tray ends the first"
+out=$(timeout 10 $FS tray --wait 1s 2>&1 </dev/null); [ $? -eq 0 ] && [ -z "$out" ] && ok "second tray exits 0 silently" || bad "second tray: [$out]"
+$STUB click "$NAME" "$IPATH" "Quit tray" >/dev/null
+gone=""; for i in $(seq 1 30); do kill -0 $TPID 2>/dev/null || { gone=1; break; }; sleep 0.3; done
+[ -n "$gone" ] && ok "Quit tray ended the tray process" || bad "tray still running"
+kill -0 $DPID 2>/dev/null && ok "the daemon keeps running after Quit tray" || bad "daemon died"
+finish

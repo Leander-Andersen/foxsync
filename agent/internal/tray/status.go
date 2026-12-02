@@ -1,0 +1,115 @@
+// Package tray is the foxsync status icon: a StatusNotifierItem with a dbusmenu (what KDE Plasma, and
+// GNOME with the AppIndicator extension, show in the system tray), written in pure Go over D-Bus with
+// fyne.io/systray's Linux backend, so the agent stays a static CGO_ENABLED=0 binary.
+//
+// The tray is its own process (`foxsync tray`, started by an XDG autostart entry), not part of the
+// daemon: the daemon is a systemd --user service that may not see the graphical session, and a tray
+// crash or "Quit tray" must never stop syncing. It talks to the rest of foxsync only through files the
+// other processes also use (config, daemon.lock, daemon.log, the pause marker, the GUI session file) and
+// by running the same CLI commands (`foxsync sync`, `foxsync gui`) - no extra port, no extra socket.
+package tray
+
+import (
+	"errors"
+	"strings"
+	"time"
+
+	"foxsync/internal/engine"
+	"foxsync/internal/state"
+)
+
+// Kinds, also the icon names.
+const (
+	KindOK        = "ok"
+	KindSyncing   = "syncing"
+	KindAttention = "attention"
+	KindPaused    = "paused"
+	KindSetup     = "setup"
+)
+
+type Status struct {
+	Kind string
+	Line string
+}
+
+// attentionWindow: a warning or error in the daemon log newer than this puts the icon in "attention".
+const attentionWindow = 10 * time.Minute
+
+// Compute derives the tray state from on-disk facts. syncing / lastFailed come from the tray's own
+// "Sync now" runs.
+func Compute(st *state.State, now time.Time, syncing, lastFailed bool) Status {
+	if stage, err := engine.SetupStage(st); err == nil && stage != "" {
+		return Status{KindSetup, "Finish setting up foxsync"}
+	}
+	if st.UserPaused() {
+		return Status{KindPaused, "Syncing is paused"}
+	}
+	if syncing {
+		return Status{KindSyncing, "Syncing…"}
+	}
+	if unlock, err := st.TryLock("daemon.lock"); err == nil {
+		unlock() // nobody holds it: the background sync is not running
+		return Status{KindAttention, "Needs attention: background sync is not running"}
+	} else if !errors.Is(err, state.ErrLocked) {
+		return Status{KindAttention, "Needs attention"}
+	}
+	if lastFailed {
+		return Status{KindAttention, "Needs attention: the last sync did not finish"}
+	}
+	if recentProblem(st.TailLog(60), now) {
+		return Status{KindAttention, "Needs attention: open foxsync for details"}
+	}
+	return Status{KindOK, "In sync"}
+}
+
+// recentProblem looks for error lines, and warnings about a failure or skipped profile, in the last
+// attentionWindow of the daemon log.
+func recentProblem(lines []string, now time.Time) bool {
+	for i := len(lines) - 1; i >= 0; i-- {
+		l := lines[i]
+		ts := field(l, "ts")
+		t, err := time.Parse(time.RFC3339, ts)
+		if err != nil {
+			continue
+		}
+		if now.Sub(t) > attentionWindow {
+			return false // older lines only
+		}
+		switch field(l, "level") {
+		case "error":
+			return true
+		case "warn":
+			msg := field(l, "msg")
+			if strings.Contains(msg, "failed") || strings.Contains(msg, "skipped") || strings.Contains(msg, "never synced") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// field reads key=value (value plain or double-quoted) from a daemon log line.
+func field(line, key string) string {
+	k := " " + key + "="
+	i := strings.Index(" "+line, k)
+	if i < 0 {
+		return ""
+	}
+	rest := (" " + line)[i+len(k):]
+	if strings.HasPrefix(rest, `"`) {
+		for j := 1; j < len(rest); j++ {
+			if rest[j] == '\\' {
+				j++
+				continue
+			}
+			if rest[j] == '"' {
+				return strings.ReplaceAll(rest[1:j], `\"`, `"`)
+			}
+		}
+		return rest[1:]
+	}
+	if j := strings.IndexByte(rest, ' '); j >= 0 {
+		return rest[:j]
+	}
+	return rest
+}

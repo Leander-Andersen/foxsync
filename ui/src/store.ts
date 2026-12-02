@@ -45,7 +45,10 @@ export function refresh(): Promise<void> {
   return inflight;
 }
 
+let polling = false;
 export function startPolling(): void {
+  if (polling) return;
+  polling = true;
   refresh();
   setInterval(() => {
     if (document.visibilityState === "visible") refresh();

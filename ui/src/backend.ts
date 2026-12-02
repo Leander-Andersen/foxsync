@@ -13,6 +13,9 @@ import type {
   LocalMapping,
   LocalProfile,
   LocalStatus,
+  SetupItem,
+  SetupItemResult,
+  SetupState,
   Enrollment,
   Overview,
   Session,
@@ -138,6 +141,14 @@ export interface LocalBackend extends Backend {
   awaiting(): Promise<AwaitingDevice[]>;
   keys(): Promise<KeyReport>;
   log(): Promise<string[]>;
+  // first-run walkthrough (the same steps as foxsync enroll / unlock / link / push)
+  setup(): Promise<SetupState>;
+  setupStart(server?: string, name?: string): Promise<void>;
+  setupConfirmRecovery(): Promise<void>;
+  setupUnlock(recoveryKey: string): Promise<void>;
+  setupFinish(): Promise<void>;
+  setupRemoteProfiles(): Promise<{ id: string; name: string }[]>;
+  setupSync(items: SetupItem[], onProgress?: (j: JobState) => void): Promise<{ items: SetupItemResult[] }>;
   /** start a job and follow it; resolves with the job's result */
   job<T = any>(path: string, body: unknown, onProgress?: (j: JobState) => void): Promise<T>;
 }
@@ -284,6 +295,23 @@ export function makeLocal(): LocalBackend {
       return (await g<{ lines: string[] }>("log")).lines;
     },
     job,
+    setup: () => g<SetupState>("setup"),
+    async setupStart(server, name) {
+      await p("setup/start", { server: server ?? "", name: name ?? "" });
+    },
+    async setupConfirmRecovery() {
+      await p("setup/recovery-confirm", {});
+    },
+    async setupUnlock(recoveryKey) {
+      await p("setup/unlock", { recovery_key: recoveryKey });
+    },
+    async setupFinish() {
+      await p("setup/finish", {});
+    },
+    async setupRemoteProfiles() {
+      return (await g<{ profiles: { id: string; name: string }[] }>("setup/remote-profiles")).profiles;
+    },
+    setupSync: (items, onProgress) => job("setup/sync", { items }, onProgress),
   };
 }
 
