@@ -343,3 +343,10 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .plist li.on { border-color: var(--accent); }
 .plist .opts { margin-top: 8px; }
 .plist .opts .input { flex: 1; min-width: 12ch; }
+
+/* first-run key step: two equal choices side by side (stacked on a narrow window) */
+.choices { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+.choice { border: 1px solid var(--border-strong); border-radius: 10px; padding: 16px; background: var(--surface); display: grid; gap: 10px; }
+.choice h3 { margin: 0; }
+.choice .bigcode { font-size: 1.25rem; letter-spacing: 0.08em; }
+@media (max-width: 760px) { .choices { grid-template-columns: 1fr; } }

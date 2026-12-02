@@ -17,6 +17,7 @@ import (
 	"foxsync/internal/desktop"
 	"foxsync/internal/localui"
 	"foxsync/internal/state"
+	"foxsync/internal/testknob"
 )
 
 const watcherName = "org.kde.StatusNotifierWatcher"
@@ -80,7 +81,7 @@ func Run(ctx context.Context, o Options) error {
 		o.Log = io.Discard
 	}
 	if o.PollEvery <= 0 {
-		o.PollEvery = 5 * time.Second
+		o.PollEvery = testknob.Millis("FOXSYNC_TEST_TRAY_POLL_MS", 5*time.Second)
 	}
 	if o.WatcherWait == 0 {
 		o.WatcherWait = 45 * time.Second

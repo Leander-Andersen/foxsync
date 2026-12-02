@@ -3,6 +3,13 @@
 # Never start a real browser or talk to a real desktop from a test run.
 export FOXSYNC_NO_BROWSER=1 BROWSER=true
 unset DISPLAY WAYLAND_DISPLAY
+# Test-only timer shortcuts (honoured only with FOXSYNC_TEST=1, which nothing but this library sets; documented
+# in docs/DESIGN.md section 19 "Testing"). Production defaults are unchanged.
+export FOXSYNC_TEST=1
+export FOXSYNC_TEST_KEY_POLL_MS=${FOXSYNC_TEST_KEY_POLL_MS:-300}       # waiting for a shared key (CLI 5 s, GUI 3 s)
+export FOXSYNC_TEST_ENROLL_POLL_MS=${FOXSYNC_TEST_ENROLL_POLL_MS:-300} # GUI polling for the approval (server hint 5 s)
+export FOXSYNC_TEST_RETRY_MS=${FOXSYNC_TEST_RETRY_MS:-1000}            # daemon: retry after a failure / while not enrolled (30 s)
+export FOXSYNC_TEST_TRAY_POLL_MS=${FOXSYNC_TEST_TRAY_POLL_MS:-500}     # tray status refresh (5 s)
 SCR=${FOXSYNC_E2E_DIR:?set FOXSYNC_E2E_DIR to an empty scratch directory}/e2e
 FS=${FOXSYNC_BIN:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/bin/foxsync}
 SERVER=${FOXSYNC_E2E_SERVER:-http://127.0.0.1:${FOXSYNC_E2E_PORT:-8799}}
@@ -94,6 +101,13 @@ enroll_with_approval() {
   wait $pid; local rc=$?
   cat "$home/enroll.log"
   return $rc
+}
+
+# wait_for <seconds> <command...>: poll every 0.2 s until the command succeeds (instead of a fixed sleep)
+wait_for() {
+  local end=$((SECONDS + $1)); shift
+  while [ $SECONDS -lt $end ]; do "$@" >/dev/null 2>&1 && return 0; sleep 0.2; done
+  return 1
 }
 
 # ---- assertions for the scenario scripts ----

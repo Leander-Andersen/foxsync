@@ -41,8 +41,13 @@ usage: foxsync <command> [flags]
 
   enroll --server <origin> [--name <device>] [--recovery-key <key>|-]
                                       enroll this device; the first device of an account creates its
-                                      encryption key and prints the recovery key once
+                                      encryption key and prints the recovery key once. In a terminal, a
+                                      later device is asked to paste the recovery key or to wait for another
+                                      computer to share the key
   unlock --recovery-key <key>|-       install a key from its recovery key on an enrolled device
+  recovery-key [--key-id <id>]        show the recovery key(s) of the encryption key(s) this device holds,
+                                      primary first (treat it like a master password: store it in a password
+                                      manager; anyone with it and access to your account data can read it)
   share-key [<device id> --fingerprint <XXXX-XXXX-XXXX-XXXX>]
                                       give another device of your account every key it lacks (type the
                                       fingerprint shown on that device); without an id: list devices
@@ -177,6 +182,8 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 			return usageErr("unlock needs --recovery-key")
 		}
 		return engine.Unlock(ctx, st, k, engine.EnrollOpts{Out: out, Err: errw})
+	case "recovery-key":
+		return cmdRecoveryKey(ctx, st, rest, out, errw)
 	case "install-service", "uninstall-service":
 		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 		method := fs.String("method", "", "systemd|cron|autostart (default: first that works)")
@@ -511,6 +518,7 @@ func cmdEnroll(ctx context.Context, st *state.State, args []string, in io.Reader
 	rk := fs.String("recovery-key", "", "recovery key of an existing account (or - to read stdin)")
 	first := fs.Bool("first-device", false, "deprecated, ignored: the server tells whether the account has a key")
 	force := fs.Bool("force", false, "enroll again although this machine is already enrolled")
+	ifNeeded := fs.Bool("if-needed", false, "do nothing (exit 0) when this machine is already enrolled (used by the installer)")
 	wait := fs.Duration("wait-key", 0, "how long to wait for another device to wrap the master key (default 10m)")
 	poll := fs.Duration("poll-interval", 0, "override the poll interval (testing)")
 	if _, err := parse(fs, args); err != nil {
@@ -518,6 +526,12 @@ func cmdEnroll(ctx context.Context, st *state.State, args []string, in io.Reader
 	}
 	if *server == "" {
 		return usageErr("enroll needs --server <origin>")
+	}
+	if *ifNeeded {
+		if cfg, err := st.LoadConfig(); err == nil && cfg.DeviceID != "" && !*force {
+			fmt.Fprintf(out, "This computer is already enrolled as device %s.\n", cfg.DeviceID)
+			return nil
+		}
 	}
 	key := firstNonEmpty(*rk, os.Getenv("FOXSYNC_RECOVERY_KEY"))
 	if *first {
@@ -529,6 +543,39 @@ func cmdEnroll(ctx context.Context, st *state.State, args []string, in io.Reader
 		WaitKey: *wait, PollEvery: *poll, In: in, Out: out, Err: errw,
 		Interactive: f != nil && isTTY(f),
 	})
+}
+
+// cmdRecoveryKey prints the recovery key of every key in this device's keyring, re-derived the way the
+// enroll / setup flow does. The account's primary key comes from the server when it answers.
+func cmdRecoveryKey(ctx context.Context, st *state.State, args []string, out, errw io.Writer) error {
+	fs := flag.NewFlagSet("recovery-key", flag.ContinueOnError)
+	only := fs.String("key-id", "", "show only the key with this id")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	primary := ""
+	if cfg, err := st.LoadConfig(); err == nil && cfg.Server != "" && cfg.DeviceID != "" {
+		if base, err := api.ParseServer(cfg.Server); err == nil {
+			cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			if me, err := api.New(base, st.RefreshStore()).Me(cctx); err == nil && me.Account.PrimaryKeyID != nil {
+				primary = *me.Account.PrimaryKeyID
+			}
+			cancel()
+		}
+	}
+	keys, err := engine.RecoveryKeys(st, primary, *only)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(errw, "Treat a recovery key like a master password: store it in a password manager. Anyone with it and access to your account data can read your profiles.")
+	for _, k := range keys {
+		label := "key"
+		if k.Primary {
+			label = "primary key"
+		}
+		fmt.Fprintf(out, "\n%s %s\n%s\n", label, k.KeyID, k.Key)
+	}
+	return nil
 }
 
 func cmdProfiles(st *state.State, args []string, out io.Writer) error {

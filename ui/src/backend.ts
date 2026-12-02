@@ -9,6 +9,7 @@ import type {
   HistoryPage,
   JobState,
   KeyReport,
+  RecoveryKeyInfo,
   LayerContent,
   LocalMapping,
   LocalProfile,
@@ -140,6 +141,8 @@ export interface LocalBackend extends Backend {
   content(pid: string, layer: string, snapshot?: string): Promise<LayerContent>;
   awaiting(): Promise<AwaitingDevice[]>;
   keys(): Promise<KeyReport>;
+  /** POST (never GET); the answer is the only copy of the keys on the wire and is never cached or logged */
+  recoveryKeys(keyId?: string): Promise<RecoveryKeyInfo[]>;
   log(): Promise<string[]>;
   // first-run walkthrough (the same steps as foxsync enroll / unlock / link / push)
   setup(): Promise<SetupState>;
@@ -291,6 +294,9 @@ export function makeLocal(): LocalBackend {
       return (await g<{ devices: AwaitingDevice[] }>("devices/awaiting")).devices;
     },
     keys: () => g<KeyReport>("keys"),
+    async recoveryKeys(keyId) {
+      return (await p<{ keys: RecoveryKeyInfo[] }>("recovery-key", { key_id: keyId ?? "" })).keys;
+    },
     async log() {
       return (await g<{ lines: string[] }>("log")).lines;
     },

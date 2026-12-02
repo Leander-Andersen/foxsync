@@ -368,7 +368,9 @@ describe("public routes", () => {
     expect(iDesk).toBeGreaterThan(iSvc);
     expect(iGui).toBeGreaterThan(iDesk);
     expect(t).toContain('foxsync" tray');
-    expect(t).not.toMatch(/foxsync" enroll/);
+    // with no display (SSH) the terminal enroll asks for the key (recovery key or share); it reads /dev/tty so a piped script works
+    expect(t).toContain('foxsync" enroll --if-needed --server "$ORIGIN" </dev/tty');
+    expect(t.indexOf('foxsync" enroll --if-needed')).toBeGreaterThan(iDesk);
     expect(t).not.toContain('${'); // the script is embedded in a JS template literal
   });
 

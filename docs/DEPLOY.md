@@ -238,6 +238,6 @@ deleted after 14 days by the daily cron.
 
 ## Appendix: local check without touching Cloudflare
 
-`cd agent && FOXSYNC_E2E_DIR=<scratch> FOXSYNC_BIN=$PWD/bin/foxsync bash scripts/e2e-all.sh` runs
-a local Worker (wrangler dev, local D1/R2) against throwaway profiles. Release and installer tests
+`cd agent && FOXSYNC_E2E_DIR=<scratch> FOXSYNC_BIN=$PWD/bin/foxsync bash scripts/e2e-all.sh [--quick]` runs
+(in parallel lanes, see DESIGN.md section 19 "Testing") a local Worker (wrangler dev, local D1/R2) against throwaway profiles. Release and installer tests
 use `release.sh <version> --upload-local <dir>` into that local state; see `agent/scripts/`.

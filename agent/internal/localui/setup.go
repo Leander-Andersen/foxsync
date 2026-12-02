@@ -2,6 +2,7 @@ package localui
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"time"
@@ -102,10 +103,47 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 		defer cancel()
 		// the same call as `foxsync unlock --recovery-key`
 		if err := engine.Unlock(ctx, s.St, in.RecoveryKey, engine.EnrollOpts{Out: io_discard{}, Err: io_discard{}}); err != nil {
-			s.fail(w, bad("%v", err))
+			var re *engine.RecoveryError
+			if errors.As(err, &re) {
+				writeErr(w, http.StatusBadRequest, "bad_recovery_key", engine.FriendlyRecoveryError(err))
+			} else {
+				s.fail(w, bad("%v", err))
+			}
 			return
 		}
 		writeJSON(w, 200, map[string]any{"ok": true})
+	})
+	// "Show recovery key" on the Account page. POST, so a cross-site navigation cannot trigger it; it goes
+	// through the same token / Host / Origin / Sec-Fetch-Site / JSON checks as every /local-api route. The
+	// answer is the only place the key travels: it is never logged, never put in a job result and never
+	// sent to diagnostics. The remote web app has no such route (it never holds a key).
+	type rkIn struct {
+		KeyID string `json:"key_id"`
+	}
+	mux.HandleFunc("POST /local-api/recovery-key", func(w http.ResponseWriter, r *http.Request) {
+		var in rkIn
+		if err := readBody(r, &in); err != nil {
+			s.fail(w, bad("%v", err))
+			return
+		}
+		if in.KeyID != "" && !api.ValidULID(in.KeyID) {
+			s.fail(w, bad("invalid key id"))
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		e, err := s.engine(ctx)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		keys, err := engine.RecoveryKeys(s.St, e.KeyStatus().Primary, in.KeyID)
+		if err != nil {
+			s.fail(w, bad("%v", err))
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, map[string]any{"keys": keys})
 	})
 	s.get(mux, "/local-api/setup/remote-profiles", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
 		ps, err := e.API.ListProfiles(ctx)

@@ -552,8 +552,21 @@ First-run walkthrough (local GUI, `ui/src/views/Setup.tsx`, `internal/engine/set
   until approved. Denied / expired / error show a "Get a new code" button.
 - 2 Key: first device of the account (`/api/me` has no key): the key is generated, uploaded and stored, the recovery key (`fsrk1...`) is shown with Copy, "Save as a
   file" and a checkbox + "I've saved it" that must be used to continue. The recovery key is not stored in `setup.json`; it is re-derived from the keyring
-  while `recovery_pending`, so a reload or restart never loses it, and the endpoint stops returning it once confirmed. Later devices: "Waiting for a key from another
-  device" with the fingerprint (to be typed on the old device) and a fold-out "I have a recovery key instead" (= `foxsync unlock`).
+  while `recovery_pending`, so a reload or restart never loses it, and the endpoint stops returning it once confirmed. Later devices: two equal, always visible
+  choices side by side: "Unlock with recovery key" (paste field + Unlock = `foxsync unlock`; dashes, spaces and capitals are ignored because the bech32 decoder
+  strips and lower-cases) and "Get it from another computer" (the fingerprint to type on the old device, the page continues by itself). A refused key says why:
+  a checksum failure ("typing mistake"), not a foxsync key, or a valid key of another account / server (`engine.RecoveryError`, `FriendlyRecoveryError`).
+- Show recovery key again (local GUI only, Account page): the recovery key is derived from the keyring (`engine.RecoveryKeys`: every key this device holds, primary
+  first), so a lost key can be shown again by any device that still holds the key. "Show recovery key" asks for a confirmation ("anyone with this key and access to your
+  account data can read your profiles"), then shows the key with Copy, "Save as a file" and "Hide". Endpoint `POST /local-api/recovery-key` (POST, so a cross-site
+  navigation cannot trigger it; the usual token / Host / Origin / Sec-Fetch-Site / JSON checks; not a job, so the key is never kept in a job result; never logged, never
+  sent to diagnostics, `Cache-Control: no-store`). The remote web app has no such route: it never holds a key. CLI: `foxsync recovery-key [--key-id <id>]`.
+- Terminal setup (`foxsync enroll`, installer without a display): when stdin is a terminal and this device is not the account's first, after approval enroll asks
+  "[1] Paste recovery key  [2] Wait for another computer to share it (fingerprint ...)". The key is read with echo off (termios via golang.org/x/sys, no cgo); a bad key
+  prints the same explanation as the GUI and asks again; while waiting in [2] typing `1` switches to the recovery key. Piped / scripted runs, `--recovery-key`,
+  `FOXSYNC_RECOVERY_KEY` and `--first-device` behave and print exactly as before. `enroll --if-needed` exits 0 when the machine is already enrolled (the installer uses it).
+  The installer runs this enroll (stdin from /dev/tty, so it works under `curl | sh`) when there is no display or `FOXSYNC_NO_GUI` is set, and then prints the GUI address;
+  with a display it still opens the GUI wizard.
 - Old device: the existing Devices > Share key (typed fingerprint, owner decision of section 13 kept) plus a banner with a "Share key..." button on the local overview
   when the server lists a device as awaiting a key (checked every 15 s).
 - 3 Profiles: local profiles (Profile Group names as the profile name), checkbox each (default on when the account has no synced profile yet), a name, or on a later device
@@ -568,8 +581,9 @@ CLI and GUI parity (the CLI is unchanged; no existing command, flag or output ch
 |---|---|
 | Connect / approve code | `foxsync enroll --server <origin> [--name]` |
 | Recovery key shown + confirmed | printed once by `enroll` (the CLI has no confirmation step) |
-| Enter a recovery key | `foxsync unlock --recovery-key`, `enroll --recovery-key` |
-| Wait for a key / see fingerprint | `enroll` waits and prints it; `foxsync status` |
+| Show the recovery key again (Account page, local GUI only) | **new** `foxsync recovery-key [--key-id <id>]` |
+| Enter a recovery key (Key step, "Unlock with recovery key") | `foxsync unlock --recovery-key`, `enroll --recovery-key`; interactive `enroll`: "[1] Paste recovery key" |
+| Wait for a key / see fingerprint ("Get it from another computer") | `enroll` waits and prints it, interactive `enroll`: "[2] Wait for another computer to share it"; `foxsync status` |
 | Share key to a waiting device (old device) | `foxsync share-key [<id> --fingerprint ...]` |
 | Choose profiles: new | `foxsync link <p> --new <name>` then `foxsync push` |
 | Choose profiles: join existing | `foxsync link <p> --to <id>`, `pull`, `restore` |
@@ -579,6 +593,18 @@ CLI and GUI parity (the CLI is unchanged; no existing command, flag or output ch
 | The tray itself | **new** `foxsync tray [--wait]` |
 | App-menu entry, icons, tray autostart | **new** `foxsync install-desktop` / `uninstall-desktop` (and `uninstall-service`) |
 | Approve a device by code | web app only (Cloudflare Access login), as before |
+| Installer without a display | **new** runs the interactive `foxsync enroll --if-needed` (key prompt in the terminal) before printing the GUI address |
+
+Testing (e2e)
+- `agent/scripts/e2e-all.sh [--quick]` runs the scenarios in parallel lanes (`FOXSYNC_E2E_JOBS`, default 4): lane k has its own worker port (`FOXSYNC_E2E_PORT_BASE`+k, default
+  8800+k), its own scratch directory and wrangler state (`$FOXSYNC_E2E_DIR/lane<k>/run<n>`), a log per scenario (`logs/<scenario>.log`) and a summary table (scenario,
+  passed, failed, seconds) at the end; non-zero exit when anything failed. `SCENARIOS="a b"` runs just those, `--quick` runs e2e, e2e-accounts and e2e-wizard (about a
+  minute). The wizard and the tray scenario are lane-aware (own worker on the lane port, own private dbus-daemon); no scenario uses a fixed port or a shared path.
+- Test-only timer shortcuts. They are read by `internal/testknob` and honoured only when `FOXSYNC_TEST=1` is set as well; only `agent/scripts/e2e-lib.sh` sets either, so production
+  defaults are unchanged: `FOXSYNC_TEST_KEY_POLL_MS` (waiting for a shared key: CLI 5 s, GUI 3 s), `FOXSYNC_TEST_ENROLL_POLL_MS` (GUI polling for the approval: the server's
+  5 s hint), `FOXSYNC_TEST_RETRY_MS` (daemon: first retry after a failure and the pause while not enrolled, 30 s), `FOXSYNC_TEST_TRAY_POLL_MS` (tray status refresh, 5 s). The
+  scenario scripts also poll for a condition (`wait_for`) instead of sleeping a fixed time. `agent/scripts/e2e-prompt.sh` (+ `e2e-pty.py`, stdlib pty) drives the interactive
+  `foxsync enroll` prompt and `foxsync recovery-key`.
 
 Tests: `agent/scripts/e2e-tray.sh` (private session bus, `scripts/snistub` as StatusNotifierWatcher, the real tray), `agent/scripts/e2e-wizard.sh` + `ui/tests/wizard.mjs`
 (both devices of an account through the GUI only, own Worker on port 8797, screenshots per step), unit tests in `internal/tray`, `internal/desktop`, `internal/localui`.

@@ -144,11 +144,20 @@ main() {
       nohup "$BIN_DIR/foxsync" tray </dev/null >/dev/null 2>&1 &
     fi
   fi
-  say "installed; opening foxsync to finish the setup"
-  # No graphical session (SSH, a server) or FOXSYNC_NO_GUI: gui prints the address to open instead.
-  if [ -n "$NO_GUI" ]; then
+  # No graphical session (SSH, a server) or FOXSYNC_NO_GUI: finish the setup in this terminal. enroll asks for the
+  # recovery key or waits for another computer to share the key; it reads /dev/tty so it also works when this script
+  # itself was piped into sh. A device that is already enrolled is left alone (--if-needed). With no usable terminal
+  # nothing is asked: the GUI address is printed instead.
+  if [ -n "$NO_GUI" ] || [ -z "$HAVE_DISPLAY" ]; then
+    if (: </dev/tty) 2>/dev/null; then
+      say "installed; setting up this computer here in the terminal"
+      "$BIN_DIR/foxsync" enroll --if-needed --server "$ORIGIN" </dev/tty || say "setup did not finish; run: foxsync enroll --server $ORIGIN"
+    else
+      say "installed; open the address below on this computer to finish the setup"
+    fi
     "$BIN_DIR/foxsync" gui --server "$ORIGIN" --no-open || say "could not start the GUI; run: foxsync gui --server $ORIGIN"
   else
+    say "installed; opening foxsync to finish the setup"
     "$BIN_DIR/foxsync" gui --server "$ORIGIN" || say "could not start the GUI; run: foxsync gui --server $ORIGIN"
   fi
   say "done"

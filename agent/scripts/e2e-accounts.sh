@@ -58,7 +58,7 @@ check "new profiles on A's device use A's key (the primary), still fine" bash -c
 
 echo "##### 4b. the daemon skips it with exactly one log line per profile"
 FOXSYNC_HOME=$HOMEA $FS daemon --tick 1s --poll-every 1s > $SCR/daemonA.log 2>&1 & DPID=$!
-sleep 8; kill -TERM $DPID; wait $DPID 2>/dev/null
+wait_for 15 grep -q "profile skipped" $SCR/daemonA.log; sleep 3; kill -TERM $DPID; wait $DPID 2>/dev/null
 check "daemon logged the missing key once" test "$(grep -c 'profile skipped: this device does not have its encryption key' $SCR/daemonA.log)" = 1
 check "...and did not log errors in a loop" bash -c "! grep -q 'level=error' $SCR/daemonA.log && [ \$(grep -c 'failed' $SCR/daemonA.log) -le 1 ]"
 
@@ -91,7 +91,7 @@ export FOXSYNC_HOME=$HOMEA
 OUT=$($FS status 2>&1); echo "$OUT" | sc | tail -3
 check "CLI says the account is disabled" bash -c "echo \"\$0\" | grep -qi 'disabled'" "$OUT"
 FOXSYNC_HOME=$HOMEA $FS daemon --tick 1s --poll-every 1s > $SCR/daemonDis.log 2>&1 & DPID=$!
-sleep 10; kill -TERM $DPID; wait $DPID 2>/dev/null
+wait_for 15 grep -q "is disabled by an administrator" $SCR/daemonDis.log; sleep 3; kill -TERM $DPID; wait $DPID 2>/dev/null
 check "daemon logged the disabled account exactly once" test "$(grep -c 'is disabled by an administrator' $SCR/daemonDis.log)" = 1
 app_api $ADMIN_EMAIL POST "/app/api/admin/accounts/$ACC_A/enable" '{}' >/dev/null
 check "after enabling, the device works again" bash -c "FOXSYNC_HOME=$HOMEA $FS status | grep -q 'holds 2 of 2'"

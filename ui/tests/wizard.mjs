@@ -7,7 +7,7 @@ import { chromium } from "playwright";
 const E = process.env;
 const need = (k) => E[k] ?? (console.error("missing env " + k), process.exit(2));
 const SERVER = need("WIZ_SERVER"), URL1 = need("WIZ_URL1"), URL2 = need("WIZ_URL2"), SHOTS = need("WIZ_SHOTS"), USER = need("WIZ_USER");
-const HOME2 = need("WIZ_HOME2");
+const HOME2 = need("WIZ_HOME2"), HOME3 = need("WIZ_HOME3"), URL3 = need("WIZ_URL3"), OTHER_KEY = need("WIZ_OTHER_KEY");
 
 let shot = 0;
 let pass = 0, fail = 0;
@@ -139,6 +139,46 @@ await step("a reload shows the overview, not the walkthrough again", async () =>
   return !(await body(p1)).includes("Set up foxsync");
 });
 
+
+console.log("##### device 1: show the recovery key again from the Account page (local mode only)");
+await step("Account page: Show recovery key asks for a confirmation first, then shows the same key", async () => {
+  await p1.getByRole("link", { name: "Account" }).click();
+  await p1.getByRole("heading", { name: "Account", level: 1 }).waitFor();
+  const show = p1.getByRole("button", { name: "Show recovery key", exact: true });
+  await show.waitFor();
+  if ((await p1.getByTestId("shown-recovery-key").count()) !== 0) throw new Error("a key was visible before the confirmation");
+  await snap(p1, "rk-1-account-show-button");
+  await show.click();
+  await p1.getByText(/Anyone with this key and access to your account data can read your profiles/).waitFor();
+  if ((await p1.getByTestId("shown-recovery-key").count()) !== 0) throw new Error("a key was visible on the confirmation step");
+  await snap(p1, "rk-2-account-confirm");
+  await p1.getByRole("button", { name: /I understand, show the key/ }).click();
+  await p1.getByTestId("shown-recovery-key").first().waitFor();
+  await snap(p1, "rk-3-account-key-shown");
+  return (await p1.getByTestId("shown-recovery-key").first().innerText()).trim() === recovery;
+});
+await step("Account page: Copy puts the key on the clipboard; Hide removes it from the page", async () => {
+  await p1.getByRole("button", { name: "Copy", exact: true }).click();
+  if ((await p1.evaluate(() => navigator.clipboard.readText())) !== recovery) return false;
+  const [dl] = await Promise.all([p1.waitForEvent("download"), p1.getByRole("button", { name: "Save as a file" }).click()]);
+  const txt = fs.readFileSync(await dl.path(), "utf8");
+  if (!txt.includes(recovery)) throw new Error("the saved file does not contain the key");
+  await p1.getByRole("button", { name: "Hide", exact: true }).click();
+  await p1.getByRole("button", { name: "Show recovery key", exact: true }).waitFor();
+  return (await p1.getByTestId("shown-recovery-key").count()) === 0 && !(await body(p1)).includes(recovery);
+});
+await step("the recovery-key endpoint refuses GET and a cross-site Origin", async () => {
+  const u = new URL(URL1);
+  const token = new URLSearchParams(u.hash.replace(/^#/, "")).get("t") ?? "";
+  const h = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
+  const base = u.origin + "/local-api/recovery-key";
+  const g = await fetch(base, { headers: h });
+  const x = await fetch(base, { method: "POST", headers: { ...h, Origin: "http://evil.example" }, body: "{}" });
+  const okr = await fetch(base, { method: "POST", headers: h, body: "{}" });
+  console.log("    GET " + g.status + ", cross-site POST " + x.status + ", POST " + okr.status);
+  return g.status !== 200 && x.status === 403 && okr.status === 200;
+});
+
 console.log("##### device 2: a second computer of the same account");
 const p2 = await newPage();
 await p2.goto(URL2);
@@ -149,10 +189,14 @@ await step("device 2 gets its own code; approve it via the API as the account ow
   return (await approve(code)) === 200;
 });
 let fp = "";
-await step("device 2 waits for a key from another device and shows its fingerprint", async () => {
-  await p2.getByRole("heading", { name: "Waiting for a key from another device" }).waitFor();
+await step("device 2 offers both ways to unlock side by side: recovery key and another computer, with its fingerprint", async () => {
+  await p2.getByRole("heading", { name: "Unlock your encrypted profiles on this computer" }).waitFor();
+  await p2.getByRole("heading", { name: "Unlock with recovery key" }).waitFor();
+  await p2.getByRole("heading", { name: "Get it from another computer" }).waitFor();
+  await p2.getByTestId("recovery-input").waitFor();
   fp = (await p2.getByTestId("fingerprint").innerText()).trim();
   await snap(p2, "d2-2-waiting-for-key");
+  await snap(p2, "rk-4-key-step-two-choices");
   return /^[A-Z2-7]{4}(-[A-Z2-7]{4}){3}$/.test(fp);
 });
 await step("device 1's GUI shows a banner that a device waits for a key, with a Share key button", async () => {
@@ -202,7 +246,66 @@ await step("device 2 finishes and sees the overview with the shared profile", as
   return true;
 });
 
-for (const [n, p] of [["device 1", p1], ["device 2", p2]]) if (p.errors.length) bad(n + " page errors", new Error(p.errors.join(" | ")));
+
+console.log("##### device 3: a third computer unlocks with the recovery key (no sharing from another device)");
+const p3 = await newPage();
+await p3.goto(URL3);
+await step("device 3 gets its own code; approve it", async () => {
+  await p3.getByTestId("approve-code").waitFor();
+  const code = (await p3.getByTestId("approve-code").innerText()).trim();
+  return (await approve(code)) === 200;
+});
+await step("device 3 shows the two equal choices", async () => {
+  await p3.getByRole("heading", { name: "Unlock with recovery key" }).waitFor();
+  await p3.getByRole("heading", { name: "Get it from another computer" }).waitFor();
+  return (await p3.getByRole("button", { name: "Unlock", exact: true }).isDisabled()) && /^[A-Z2-7]{4}(-[A-Z2-7]{4}){3}$/.test((await p3.getByTestId("fingerprint").innerText()).trim());
+});
+const unlockBtn = p3.getByRole("button", { name: "Unlock", exact: true });
+await step("a mistyped key is refused as a typing mistake (checksum)", async () => {
+  const chars = recovery.split("");
+  const i = chars.length - 4; // flip a character inside the checksum
+  chars[i] = chars[i] === "q" ? "p" : "q";
+  await p3.getByTestId("recovery-input").fill(chars.join(""));
+  await unlockBtn.click();
+  await p3.getByText(/typing mistake/).waitFor();
+  await snap(p3, "rk-5-wrong-key-typo");
+  return true;
+});
+await step("something that is not a recovery key is refused with its own message", async () => {
+  await p3.getByTestId("recovery-input").fill("hello world this is not a key");
+  await unlockBtn.click();
+  await p3.getByText(/not a foxsync recovery key/).waitFor();
+  return true;
+});
+await step("a valid recovery key of ANOTHER account is refused as belonging to a different account", async () => {
+  await p3.getByTestId("recovery-input").fill(OTHER_KEY);
+  await unlockBtn.click();
+  await p3.getByText(/belongs to a different account/).waitFor();
+  await snap(p3, "rk-6-wrong-key-other-account");
+  return true;
+});
+await step("the right key, typed without dashes, in capitals, with spaces around it, unlocks this computer", async () => {
+  await p3.getByTestId("recovery-input").fill("  " + recovery.replaceAll("-", "").toUpperCase() + " ");
+  await snap(p3, "rk-7-recovery-key-entered");
+  await unlockBtn.click();
+  await p3.getByRole("heading", { name: "Choose what to sync" }).waitFor({ timeout: 60_000 });
+  await snap(p3, "d3-3-choose-profiles");
+  return true;
+});
+await step("device 3 joins the synced profile and ends up with device 1's marker pref", async () => {
+  const row = p3.locator("li", { has: p3.getByLabel("Sync default") });
+  await row.getByLabel("Sync default").check();
+  await row.getByLabel("How to sync this profile").selectOption("existing");
+  await row.getByLabel("Synced profile to join").selectOption({ label: "Wiz main" });
+  await p3.getByRole("button", { name: "Start syncing" }).click();
+  await p3.getByRole("heading", { name: "You're all set" }).waitFor({ timeout: 90_000 });
+  await snap(p3, "rk-8-device3-done");
+  const prefs = fs.readFileSync(path.join(HOME3, ".mozilla/firefox/xyz789.default/prefs.js"), "utf8");
+  console.log("    device 3 prefs.js: " + prefs.length + " bytes, marker " + prefs.includes("wizard.marker"));
+  return prefs.includes("wizard.marker") && prefs.includes("from-device-1");
+});
+
+for (const [n, p] of [["device 1", p1], ["device 2", p2], ["device 3", p3]]) if (p.errors.length) bad(n + " page errors", new Error(p.errors.join(" | ")));
 for (const c of ctxs) await c.close();
 await browser.close();
 console.log(`== ${pass} passed, ${fail} failed`);

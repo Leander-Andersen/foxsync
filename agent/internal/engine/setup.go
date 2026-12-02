@@ -15,6 +15,7 @@ import (
 	"foxsync/internal/api"
 	"foxsync/internal/crypt"
 	"foxsync/internal/state"
+	"foxsync/internal/testknob"
 )
 
 // This file is the engine side of the GUI first-run walkthrough (DESIGN section 18). It adds no new
@@ -228,8 +229,12 @@ func (o *Onboarding) enroll(ctx context.Context, cfg *state.Config, server, name
 		}
 	})
 	interval := time.Duration(start.Interval) * time.Second
-	if o.PollEvery > 0 {
-		interval = o.PollEvery
+	poll := o.PollEvery
+	if poll <= 0 { // the e2e scripts shorten the approval poll (FOXSYNC_TEST_ENROLL_POLL_MS), see internal/testknob
+		poll = testknob.Millis("FOXSYNC_TEST_ENROLL_POLL_MS", 0)
+	}
+	if poll > 0 {
+		interval = poll
 	}
 	var res *api.EnrollResult
 	for res == nil {
@@ -247,7 +252,7 @@ func (o *Onboarding) enroll(ctx context.Context, cfg *state.Config, server, name
 		case err == nil && r != nil:
 			res = r
 		case err == nil:
-			if hint > 0 && o.PollEvery == 0 {
+			if hint > 0 && poll == 0 {
 				interval = time.Duration(hint) * time.Second
 			}
 		case api.IsStatus(err, 403):
@@ -282,7 +287,7 @@ func (o *Onboarding) keys(ctx context.Context, server string) error {
 	fp := crypt.Fingerprint(pub)
 	poll := o.KeyPoll
 	if poll <= 0 {
-		poll = 3 * time.Second
+		poll = testknob.Millis("FOXSYNC_TEST_KEY_POLL_MS", 3*time.Second)
 	}
 	cfg, _ := o.St.LoadConfig()
 	for {

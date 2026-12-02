@@ -31,6 +31,9 @@ export function Setup({ onFinished }: { onFinished: () => void }) {
   const [err, setErr] = useState<Error | null>(null);
   const [done, setDone] = useState(false); // the Done screen, shown after profiles were started
   const stopped = useRef(false);
+  // Once the profile step was shown it stays until the owner leaves it: linking creates a mapping, which makes the
+  // device's stage "done" while the first upload / download is still running (and would hide per-profile errors).
+  const sawProfiles = useRef(false);
 
   const load = async () => {
     try {
@@ -55,7 +58,8 @@ export function Setup({ onFinished }: { onFinished: () => void }) {
 
   if (err && !st) return <ErrorBox error={err} retry={load} what="Could not load the setup" />;
   if (!st) return <Loading what="Preparing the setup…" />;
-  const stage = done ? "done" : st.stage;
+  if (st.stage === "profiles") sawProfiles.current = true;
+  const stage = done ? "done" : sawProfiles.current ? "profiles" : st.stage;
   const idx = stepIndex(stage);
   let body;
   switch (stage) {
@@ -227,7 +231,6 @@ function KeyStep({ st, reload }: { st: SetupState; reload: () => Promise<void> }
   const ob = st.onboarding;
   const started = useRef(false);
   const a = useAction();
-  const [showRecovery, setShowRecovery] = useState(false);
   const [rk, setRk] = useState("");
   const start = async () => {
     await a.run(() => local().setupStart());
@@ -262,40 +265,54 @@ function KeyStep({ st, reload }: { st: SetupState; reload: () => Promise<void> }
     );
   return (
     <>
-      <h2>Waiting for a key from another device</h2>
+      <h2>Unlock your encrypted profiles on this computer</h2>
       <p>
-        Your profiles are encrypted before they leave your computers, and the server cannot read them. This computer needs the key from one of your other computers.
+        Your profiles are encrypted before they leave your computers, and the server cannot read them. This computer needs your account key. Choose how to get it.
       </p>
-      <ol class="how">
-        <li>
-          On your other computer, open <strong>foxsync</strong> (the fox icon in the system tray, or the application menu).
-        </li>
-        <li>
-          Go to <strong>Devices</strong> and choose <strong>Share key…</strong> next to <strong>{ob.device_name || st.device_name || "this computer"}</strong>.
-        </li>
-        <li>Type the fingerprint below to confirm it is really this computer.</li>
-      </ol>
-      <div class="bigcode" aria-label="Key fingerprint" data-testid="fingerprint">
-        {ob.fingerprint ?? "…"}
-      </div>
-      <p class="muted small">
-        <Spinner /> Waiting. This page continues by itself as soon as the key arrives.
-      </p>
-      <details open={showRecovery} onToggle={(e) => setShowRecovery((e.target as HTMLDetailsElement).open)}>
-        <summary>I have a recovery key instead</summary>
-        <div class="stack" style="margin-top:10px">
+      <div class="choices">
+        <section class="choice" aria-labelledby="choice-rk" data-testid="choice-recovery">
+          <h3 id="choice-rk">Unlock with recovery key</h3>
+          <p class="muted small">Use the recovery key you saved when you set up your first computer.</p>
           <label class="field">
             Recovery key (starts with fsrk1)
-            <input class="input mono" value={rk} spellcheck={false} autocomplete="off" onInput={(e) => setRk((e.target as HTMLInputElement).value)} />
+            <input
+              class="input mono"
+              value={rk}
+              spellcheck={false}
+              autocomplete="off"
+              placeholder="fsrk1…"
+              data-testid="recovery-input"
+              onInput={(e) => setRk((e.target as HTMLInputElement).value)}
+              onKeyDown={(e) => e.key === "Enter" && rk.trim() && !a.busy && unlock()}
+            />
           </label>
+          <p class="muted small">Dashes, spaces and capital letters do not matter.</p>
           {a.error && <ErrorBox error={a.error} what="That recovery key did not work" />}
           <div class="row">
-            <button class="btn" disabled={a.busy || !rk.trim()} onClick={unlock}>
-              {a.busy && <Spinner />} Use recovery key
+            <button class="btn primary" disabled={a.busy || !rk.trim()} onClick={unlock}>
+              {a.busy && <Spinner />} Unlock
             </button>
           </div>
-        </div>
-      </details>
+        </section>
+        <section class="choice" aria-labelledby="choice-share" data-testid="choice-share">
+          <h3 id="choice-share">Get it from another computer</h3>
+          <ol class="how">
+            <li>
+              On your other computer, open <strong>foxsync</strong> (the fox icon in the system tray, or the application menu).
+            </li>
+            <li>
+              Go to <strong>Devices</strong> and choose <strong>Share key…</strong> next to <strong>{ob.device_name || st.device_name || "this computer"}</strong>.
+            </li>
+            <li>Type the fingerprint below to confirm it is really this computer.</li>
+          </ol>
+          <div class="bigcode" aria-label="Key fingerprint" data-testid="fingerprint">
+            {ob.fingerprint ?? "…"}
+          </div>
+          <p class="muted small">
+            <Spinner /> Waiting. This page continues by itself as soon as the key arrives.
+          </p>
+        </section>
+      </div>
     </>
   );
 }

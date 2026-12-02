@@ -26,6 +26,7 @@ import (
 	"foxsync/internal/extcompat"
 	"foxsync/internal/release"
 	"foxsync/internal/state"
+	"foxsync/internal/testknob"
 )
 
 type Options struct {
@@ -233,7 +234,7 @@ func (d *Daemon) engine(ctx context.Context) *engine.Engine {
 			}
 			select {
 			case <-ctx.Done():
-			case <-time.After(30 * time.Second):
+			case <-time.After(retryWait()):
 			}
 			return nil
 		}
@@ -251,7 +252,7 @@ func (d *Daemon) engine(ctx context.Context) *engine.Engine {
 		diag.Warn("engine_open_failed", "", map[string]any{"msg": err.Error()})
 		select {
 		case <-ctx.Done():
-		case <-time.After(30 * time.Second):
+		case <-time.After(retryWait()):
 		}
 		return nil
 	}
@@ -279,6 +280,10 @@ func (d *Daemon) maybeReport(ctx context.Context, e *engine.Engine) {
 		diag.Warn("variant_report_failed", "", map[string]any{"msg": err.Error()})
 	}
 }
+
+// retryWait is the first retry delay after a failure and the pause while the device is not enrolled
+// (30 s; the e2e scripts shorten it through FOXSYNC_TEST_RETRY_MS, see internal/testknob).
+func retryWait() time.Duration { return testknob.Millis("FOXSYNC_TEST_RETRY_MS", 30*time.Second) }
 
 // accountRecheck is how often a disabled account is looked at again.
 const accountRecheck = 15 * time.Minute
@@ -336,8 +341,8 @@ func (d *Daemon) fail(w *watch, m state.Mapping, what string, err error) {
 		d.setDisabled(err)
 		return
 	}
-	if w.backoff < 30*time.Second {
-		w.backoff = 30 * time.Second
+	if base := retryWait(); w.backoff < base {
+		w.backoff = base
 	} else {
 		w.backoff = min(w.backoff*2, 30*time.Minute)
 	}

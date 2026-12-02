@@ -73,6 +73,12 @@ export interface KeyReport {
   added: string[];
   needs: KeyNeed[];
 }
+/** Local mode: one recovery key this device can show. */
+export interface RecoveryKeyInfo {
+  key_id: string;
+  primary: boolean;
+  key: string;
+}
 export interface Overview {
   now: number;
   account?: AccountSummary | null;

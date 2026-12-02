@@ -124,11 +124,11 @@ echo '{"clobbered-by":"the other browser"}' > $FP/xulstore.json
 echo 'user_pref("waterfox.ui.theme", "dark");' >> $FP/prefs.js
 ln -s "127.0.0.1:+$$" $FP/lock    # the other browser is running now
 PATH=$SCR/bin:$PATH $FS daemon --tick 1s --push-every 3s --poll-every 2s 2> $SCR/daemon.log & DPID=$!
-sleep 5
+wait_for 20 grep -q '"seen": "waterfox"' $HOMEA/.local/share/foxsync/guard.json; sleep 1.5
 check "flagged in state while the other browser runs" bash -c "grep -q '\"seen\": \"waterfox\"' $HOMEA/.local/share/foxsync/guard.json"
 check "nothing restored or pushed while it runs" bash -c "grep -q clobbered $FP/xulstore.json"
 rm -f $FP/lock    # it exits
-sleep 6
+wait_for 25 grep -q '"restored": true' $HOMEA/.local/share/foxsync/guard.json; sleep 1
 kill -TERM $DPID; wait $DPID
 check "after exit: native xulstore.json restored from the firefox layer" bash -c "! grep -q clobbered $FP/xulstore.json"
 check "a backup tarball was taken first" bash -c "ls $HOMEA/.local/share/foxsync/backups | grep -q firefox || ls $HOMEA/.local/share/foxsync/backups | grep -q '$(basename $FP)'"

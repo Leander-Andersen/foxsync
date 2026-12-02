@@ -15,7 +15,13 @@ import (
 	"foxsync/internal/api"
 	"foxsync/internal/crypt"
 	"foxsync/internal/state"
+	"foxsync/internal/testknob"
 )
+
+// keyPollEvery is how often a device that waits for a shared key asks the server (5 s; e2e shortens it).
+func keyPollEvery() time.Duration {
+	return testknob.Millis("FOXSYNC_TEST_KEY_POLL_MS", 5*time.Second)
+}
 
 type EnrollOpts struct {
 	Server      string
@@ -202,7 +208,11 @@ type recoveredKey struct {
 func parseRecovery(raw string) (*recoveredKey, error) {
 	id, mk, err := crypt.DecodeRecoveryKey(strings.TrimSpace(raw))
 	if err != nil {
-		return nil, err
+		kind := RecoveryTypo
+		if m := err.Error(); strings.Contains(m, "not a foxsync recovery key") || strings.HasSuffix(m, ": malformed") {
+			kind = RecoveryNotFoxsync
+		}
+		return nil, &RecoveryError{kind, err}
 	}
 	return &recoveredKey{id, mk}, nil
 }
@@ -273,6 +283,9 @@ func setupKeys(ctx context.Context, st *state.State, client *api.Client, ident *
 		return errors.New("the account still has no key after another device raced to create it; run: foxsync unlock")
 	}
 
+	if o.Interactive && o.In != nil {
+		return promptForKey(ctx, st, client, ident, me, o)
+	}
 	fmt.Fprintf(o.Out, "\nThis account already has data, encrypted with %d key(s) this device does not have yet.\n", len(me.Account.KeyIDs))
 	fmt.Fprintf(o.Out, "Device key fingerprint: %s\n", crypt.Fingerprint(pub))
 	fmt.Fprintln(o.Out, "To unlock it on this device either:")
@@ -289,7 +302,7 @@ func setupKeys(ctx context.Context, st *state.State, client *api.Client, ident *
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(5 * time.Second):
+		case <-time.After(keyPollEvery()):
 		}
 		m, err := client.Me(ctx)
 		if err != nil {
@@ -329,7 +342,7 @@ func installRecovered(ctx context.Context, st *state.State, client *api.Client, 
 		}
 	case keyID != "":
 		if !contains(me.Account.KeyIDs, keyID) {
-			return fmt.Errorf("this recovery key is for key %s, which is not a key of this account (wrong account or server?)", keyID)
+			return &RecoveryError{RecoveryOtherAccount, fmt.Errorf("this recovery key is for key %s, which is not a key of this account (wrong account or server?)", keyID)}
 		}
 		if err := verifyKey(ctx, client, profiles, keyID, rk.mk); err != nil {
 			return err
@@ -364,7 +377,7 @@ func verifyKey(ctx context.Context, client *api.Client, profiles []api.Profile, 
 		return err
 	}
 	if tested && !ok {
-		return errors.New("this recovery key does not decrypt the data on the server (wrong key?)")
+		return &RecoveryError{RecoveryOtherAccount, errors.New("this recovery key does not decrypt the data on the server (wrong key?)")}
 	}
 	return nil
 }
@@ -414,7 +427,7 @@ func matchLegacyKey(ctx context.Context, client *api.Client, profiles []api.Prof
 		}
 	}
 	if anyTested {
-		return "", errors.New("this recovery key does not decrypt the data on the server (wrong key?)")
+		return "", &RecoveryError{RecoveryOtherAccount, errors.New("this recovery key does not decrypt the data on the server (wrong key?)")}
 	}
 	switch {
 	case contains(keyIDs, crypt.LegacyKeyID):
