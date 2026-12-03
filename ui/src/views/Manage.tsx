@@ -237,7 +237,7 @@ export function AddToBrowserDialog({ p, family, onClose }: { p: ProfileInfo; fam
 /** Link an existing local profile to this synced profile (CLI: foxsync link <profile> --to <id>). */
 export function LinkExistingDialog({ p, onClose }: { p: ProfileInfo; onClose: () => void }) {
   const lp = useAsync(() => local().localProfiles(), []);
-  const free = (lp.data ?? []).filter((x) => !x.logical_id && x.exists && !x.empty);
+  const free = (lp.data ?? []).filter((x) => !x.logical_id && x.exists && !x.legacy);
   const [path, setPath] = useState("");
   const a = useAction();
   const chosen = path || free[0]?.path || "";
@@ -245,7 +245,7 @@ export function LinkExistingDialog({ p, onClose }: { p: ProfileInfo; onClose: ()
     const r = await a.run((onP) => local().job("link", { path: chosen, to: p.id }, (j: JobState) => onP(j.progress)));
     if (r) {
       await refresh();
-      toast("Linked. Use Sync now to bring the two together.");
+      toast(free.find((x) => x.path === chosen)?.empty ? "Linked, and filled from the synced profile." : "Linked. Use Sync now to bring the two together.");
       onClose();
     }
   };
@@ -266,18 +266,23 @@ export function LinkExistingDialog({ p, onClose }: { p: ProfileInfo; onClose: ()
     >
       <div class="stack">
         {lp.loading && <Spinner label="Looking" />}
-        {lp.data && free.length === 0 && <p>Every browser profile on this computer is already linked (or has never been used).</p>}
+        {lp.data && free.length === 0 && <p>Every browser profile on this computer is already linked.</p>}
         {free.length > 0 && (
           <label class="field">
             Local profile
             <select class="input" value={chosen} onChange={(e) => setPath((e.target as HTMLSelectElement).value)}>
               {free.map((x) => (
                 <option key={x.path} value={x.path}>
-                  {familyName(x.family)}: {x.name}
+                  {familyName(x.family)}: {x.name}{x.empty ? " (empty)" : ""}
                 </option>
               ))}
             </select>
             <div class="hint">If the server already has data for this profile and the local one has its own, foxsync asks how to combine them; nothing is overwritten silently.</div>
+            {free.find((x) => x.path === chosen)?.empty && (
+              <p class="small" data-testid="empty-link-note">
+                This empty profile will be filled with the shared part of <strong>{p.name}</strong> (bookmarks, settings, compatible extensions). History and layout stay per browser. A backup is made first and the browser must be closed.
+              </p>
+            )}
           </label>
         )}
         <ProgressLines lines={a.progress} />
@@ -339,7 +344,7 @@ export function DeleteLocalDialog({ lp, onClose, onDone }: { lp: LocalProfile; o
             The link is removed. The synced profile on the server and your other computers are not touched.
           </Banner>
         )}
-        <p class="small muted">The browser must be closed. A copy of profiles.ini is kept next to it.</p>
+        <p class="small muted">The browser must be closed. A copy of profiles.ini (and of the Profile Groups store, if the browser has one) is kept next to it.</p>
       </div>
     </ConfirmDialog>
   );

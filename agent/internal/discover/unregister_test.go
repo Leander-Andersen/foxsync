@@ -25,7 +25,9 @@ func TestUnregisterProfileKeepsTheRestByteForByte(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(file)
+	// the later [Profile2] is renumbered to [Profile1]: Firefox stops reading at the first missing index
 	want := strings.Replace(ini, "[Profile1]\r\nName=two\r\nIsRelative=1\r\nPath=b.two\r\nUnknown=keep\r\n\r\n", "", 1)
+	want = strings.Replace(want, "[Profile2]", "[Profile1]", 1)
 	if string(got) != want {
 		t.Fatalf("ini changed more than the one section:\n%q\nwant\n%q", got, want)
 	}

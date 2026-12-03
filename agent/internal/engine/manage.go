@@ -12,13 +12,15 @@ import (
 
 	"foxsync/internal/api"
 	"foxsync/internal/discover"
+	"foxsync/internal/fsutil"
 	"foxsync/internal/state"
 )
 
 // Local profile management (DESIGN section 20): create an empty browser profile, copy a synced profile into a
 // new unlinked one, delete a local profile (to the trash, never removed). All of them work only inside the
 // browsers' own profile roots (discover.DefaultRoots plus the configured extra roots) and register profiles in
-// the classic profiles.ini; the "Profile Groups" sqlite store of Waterfox 6 / Firefox 138+ is never written.
+// the classic profiles.ini and, when the root has one, the "Profile Groups" sqlite store of Waterfox 6 /
+// Firefox 138+ (which that browser's profile selector lists; DESIGN section 23).
 
 // KnownRoot returns root when it is one of the family's profile roots on this machine ("" = the default pick).
 func (e *Engine) KnownRoot(family, root string) (string, error) {
@@ -62,11 +64,36 @@ func validProfileName(name string) (string, error) {
 	return name, nil
 }
 
-// newProfileDir creates a profile folder in root and registers it in profiles.ini (refused while a browser
-// runs in that root, or when the name is taken).
-func (e *Engine) newProfileDir(root, name string) (dir string, err error) {
+// rootGuard refuses while a browser of the family runs in the root: it rewrites profiles.ini and its
+// Profile Groups store when it exits and would drop what foxsync wrote.
+func rootGuard(root, family string) error {
 	if p, busy := discover.RootInUse(root); busy {
-		return "", fmt.Errorf("the profile %s in %s is in use; close that browser, then try again", filepath.Base(p), root)
+		return fmt.Errorf("Close %s first: it rewrites its profile list when it exits (%s is in use)", familyTitle(family), filepath.Base(p))
+	}
+	return nil
+}
+
+// registerEverywhere lists the profile folder in profiles.ini and in the root's Profile Groups store (when it
+// has one). On a store failure the ini entry is taken out again.
+func registerEverywhere(root, name, dir, stamp string) error {
+	if _, err := discover.RegisterProfile(root, name, filepath.Base(dir)); err != nil {
+		return err
+	}
+	if _, err := discover.AddToStore(root, name, filepath.Base(dir), stamp); err != nil {
+		_, _ = discover.UnregisterProfile(root, dir, stamp)
+		return err
+	}
+	if err := discover.SetStoreID(root, dir, false); err != nil {
+		return fmt.Errorf("the profile is registered, but its group id could not be written to prefs.js: %w", err)
+	}
+	return nil
+}
+
+// newProfileDir creates a profile folder in root and registers it in profiles.ini and the group store (refused
+// while a browser of that family runs in the root, or when the name is taken).
+func (e *Engine) newProfileDir(root, family, name string) (dir string, err error) {
+	if err := rootGuard(root, family); err != nil {
+		return "", err
 	}
 	dirName := randDirPrefix() + "." + strings.Trim(unsafeDir.ReplaceAllString(name, "-"), "-.")
 	if len(dirName) > 60 {
@@ -79,7 +106,7 @@ func (e *Engine) newProfileDir(root, name string) (dir string, err error) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return "", err
 	}
-	if _, err := discover.RegisterProfile(root, name, dirName); err != nil {
+	if err := registerEverywhere(root, name, dir, time.Now().Format("20060102-150405")); err != nil {
 		_ = os.Remove(dir) // empty, ours
 		return "", err
 	}
@@ -105,12 +132,12 @@ func (e *Engine) CreateEmptyProfile(family, name, rootOverride string) (*NewProf
 	if err != nil {
 		return nil, err
 	}
-	dir, err := e.newProfileDir(root, name)
+	dir, err := e.newProfileDir(root, family, name)
 	if err != nil {
 		return nil, err
 	}
 	return &NewProfileResult{Family: family, Name: name, Path: dir, Root: root,
-		Warnings: []string{"registered in profiles.ini only; the browser's Profile Groups store was not touched"}}, nil
+		Warnings: []string{"registered in profiles.ini" + groupNote(root)}}, nil
 }
 
 // resolveLogical finds a synced profile by id or exact name on the server.
@@ -177,7 +204,7 @@ func (e *Engine) CopyIntoNewProfile(ctx context.Context, sel, family, name, root
 	if err != nil {
 		return nil, err
 	}
-	dir, err := e.newProfileDir(root, name)
+	dir, err := e.newProfileDir(root, family, name)
 	if err != nil {
 		return nil, err
 	}
@@ -199,17 +226,18 @@ func (e *Engine) CopyIntoNewProfile(ctx context.Context, sel, family, name, root
 	}
 	res.Restore = rr
 	res.Warnings = append(res.Warnings, rr.Apply.Warnings...)
-	res.Warnings = append(res.Warnings, "registered in profiles.ini only; this copy is not linked and never syncs")
+	res.Warnings = append(res.Warnings, "registered in profiles.ini"+groupNote(root)+"; this copy is not linked and never syncs")
 	return res, nil
 }
 
 type DeleteResult struct {
-	Name      string
-	Family    string
-	Path      string
-	Trash     string // where the folder was moved
-	IniBackup string
-	Unlinked  string // logical profile name the mapping pointed to, if any
+	Name        string
+	Family      string
+	Path        string
+	Trash       string // where the folder was moved
+	IniBackup   string
+	StoreBackup string // copy of the Profile Groups store taken before its row was removed ("" = no store)
+	Unlinked    string // logical profile name the mapping pointed to, if any
 }
 
 // DeleteLocalProfile moves a local profile's folder into the trash (never removes it), takes it out of
@@ -228,9 +256,6 @@ func (e *Engine) DeleteLocalProfile(sel, confirmName string, checkName bool) (*D
 	if checkName && confirmName != p.Name {
 		return nil, fmt.Errorf("the confirmation does not match the profile's name %q", p.Name)
 	}
-	if p.Group != "" {
-		return nil, fmt.Errorf("%q belongs to a Profile Group (selectable profiles); delete it from inside %s (about:profilemanager). foxsync never edits that store", p.Name, familyTitle(p.Family))
-	}
 	if !p.Exists {
 		return nil, fmt.Errorf("the folder %s does not exist", p.Path)
 	}
@@ -246,8 +271,8 @@ func (e *Engine) DeleteLocalProfile(sel, confirmName string, checkName bool) (*D
 	if in, why := inUse(clean); in {
 		return nil, &ErrInUse{Why: why}
 	}
-	if other, busy := discover.RootInUse(root); busy {
-		return nil, fmt.Errorf("%s is running with the profile %s in the same folder; close it first (a running browser rewrites profiles.ini when it exits and would bring the entry back)", familyTitle(p.Family), filepath.Base(other))
+	if err := rootGuard(root, p.Family); err != nil {
+		return nil, err
 	}
 	stamp := time.Now().Format("20060102-150405")
 	if err := os.MkdirAll(e.St.TrashDir(), 0o700); err != nil {
@@ -267,11 +292,25 @@ func (e *Engine) DeleteLocalProfile(sel, confirmName string, checkName bool) (*D
 		return nil, err
 	}
 	bak, err := discover.UnregisterProfile(root, clean, stamp)
+	if errors.Is(err, discover.ErrNotListed) && (p.Group != "" || p.Unregistered) {
+		bak, err = "", nil // a group-only member or a stray folder has no profiles.ini entry
+	}
 	if err != nil {
 		_ = os.Rename(dest, clean) // put it back: nothing changed
 		return nil, fmt.Errorf("could not take the profile out of profiles.ini, nothing was changed: %w", err)
 	}
-	res := &DeleteResult{Name: p.Name, Family: p.Family, Path: clean, Trash: dest, IniBackup: bak}
+	sbak, err := discover.RemoveFromStore(root, clean, stamp)
+	if err != nil {
+		if bak != "" { // put profiles.ini back too
+			if b, rerr := os.ReadFile(bak); rerr == nil {
+				_ = fsutil.WriteFileAtomic(filepath.Join(root, "profiles.ini"), b, 0o644)
+			}
+		}
+		_ = os.Rename(dest, clean)
+		return nil, fmt.Errorf("could not take the profile out of the Profile Groups store, nothing was changed: %w", err)
+	}
+	_ = writeTrashMeta(dest, trashMeta{Name: p.Name, Family: p.Family, Root: root, Dir: filepath.Base(clean), Group: p.Group != ""})
+	res := &DeleteResult{Name: p.Name, Family: p.Family, Path: clean, Trash: dest, IniBackup: bak, StoreBackup: sbak}
 	if m := e.Cfg.Mapping(clean); m != nil {
 		res.Unlinked = m.LogicalName
 		kept := e.Cfg.Mappings[:0:0]
@@ -286,4 +325,11 @@ func (e *Engine) DeleteLocalProfile(sel, confirmName string, checkName bool) (*D
 		}
 	}
 	return res, nil
+}
+
+func groupNote(root string) string {
+	if discover.StoreOf(root) != "" {
+		return " and in the Profile Groups store (a backup of the store was kept)"
+	}
+	return ""
 }

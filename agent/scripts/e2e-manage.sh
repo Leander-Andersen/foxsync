@@ -53,6 +53,52 @@ check "the folder is untouched by unlink" test -f $VAR/user.js
 LID=$(py "import json;print(json.load(open('$HOMEA/.config/foxsync/config.json'))['mappings'][0]['logical_id'])")
 $FS link "$VAR" --to $LID >/dev/null; check "link --to makes it linked again" bash -c "$FS profiles --json | python3 -I -c 'import json,sys;d=[p for p in json.load(sys.stdin) if p[\"path\"]==\"$VAR\"];sys.exit(0 if d and d[0].get(\"logical_id\") else 1)'"
 
+echo "##### 0.6.1: an empty (never-used) profile follows an existing synced profile"
+pid_of() { sed -n "s/^created empty [a-z]* profile \"$2\" at \(.*\) (registered.*/\1/p" "$1"; }
+LID=$(py "import json;print(json.load(open('$HOMEA/.config/foxsync/config.json'))['mappings'][0]['logical_id'])")
+$FS link "$WFDIR" --new "Nope" >$SCR/empnew.out 2>&1; rc=$?
+check "empty profile + --new is refused" test $rc -ne 0
+check "...with a message that suggests --to" grep -q -- "--to" $SCR/empnew.out
+check "...and nothing was linked" bash -c "! grep -q '$WFDIR' $HOMEA/.config/foxsync/config.json"
+sleep 1000 & BPID=$!; ln -s "127.0.0.1:+$BPID" $WFDIR/lock
+$FS link "$WFDIR" --to $LID >$SCR/empbusy.out 2>&1; rc=$?
+check "empty profile open in its browser: link refused (in use)" bash -c "[ $rc -ne 0 ] && grep -qi 'in use' $SCR/empbusy.out"
+check "...and nothing was linked or written" bash -c "! grep -q '$WFDIR' $HOMEA/.config/foxsync/config.json && [ ! -e $WFDIR/user.js ]"
+kill $BPID; wait $BPID 2>/dev/null; rm -f $WFDIR/lock
+echo "-- no layer for this family yet: waterfox profile joins a Firefox-only synced profile"
+$FS link "$WFDIR" --to $LID 2>&1 | tee $SCR/empjoin1.out | sc
+check "output says: filled from common; waterfox layer started empty" grep -q "filled from common; waterfox layer started empty" $SCR/empjoin1.out
+check "common data arrived (user.js, userChrome.css)" bash -c "grep -q 'browser.search.region' $WFDIR/user.js && [ -f $WFDIR/chrome/userChrome.css ]"
+check "the profile is linked now" bash -c "$FS profiles --json | python3 -I -c 'import json,sys;d=[p for p in json.load(sys.stdin) if p[\"path\"]==\"$WFDIR\"];sys.exit(0 if d and d[0].get(\"logical_id\")==\"$LID\" else 1)'"
+$FS sync 2>&1 | sc >/dev/null
+check "a waterfox layer exists on the server afterwards" bash -c "$FS inspect 'Main profile' | grep -q '^layer waterfox'"
+echo "-- the synced profile already has the firefox layer: a second empty Firefox profile pulls common + firefox"
+out=$($FS profile create --family firefox --name "Empty FF2" 2>&1); FF2=$(echo "$out" | sed -n 's/^created empty firefox profile "Empty FF2" at \(.*\) (registered.*/\1/p')
+$FS link "$FF2" --to $LID 2>&1 | tee $SCR/empjoin2.out | sc
+check "output says: pulled common + firefox" grep -q "pulled common + firefox" $SCR/empjoin2.out
+check "its prefs.js carries the synced firefox prefs" grep -q 'browser.startup.homepage' $FF2/prefs.js
+check "a backup was taken first" bash -c "ls $HOMEA/.local/share/foxsync/backups | grep -q $(basename $FF2)"
+echo "-- Waterfox-only synced profile, empty Firefox profile follows it, changes flow back"
+$FS link "$WFDIR" --unlink >/dev/null
+$FS link "$WFDIR" --new "WF only" >/dev/null && $FS push >/dev/null
+check "setup: 'WF only' has a waterfox layer and no firefox layer" bash -c "$FS inspect 'WF only' | grep -q '^layer waterfox' && ! $FS inspect 'WF only' | grep -q '^layer firefox'"
+WFLID=$($FS profiles --json | py 'import json,sys;print([p["logical_id"] for p in json.load(sys.stdin) if p["path"]=="'"$WFDIR"'"][0])')
+out=$($FS profile create --family firefox --name "Empty FF3" 2>&1); FF3=$(echo "$out" | sed -n 's/^created empty firefox profile "Empty FF3" at \(.*\) (registered.*/\1/p')
+find $WFDIR -type f ! -name '*.sqlite*' ! -name lock -exec sha256sum {} + | sort -k2 > $SCR/wf.before
+$FS link "$FF3" --to $WFLID 2>&1 | tee $SCR/empjoin3.out | sc
+check "output says: filled from common; firefox layer started empty" grep -q "filled from common; firefox layer started empty" $SCR/empjoin3.out
+check "common prefs/user.js/userChrome are in the Firefox dir" bash -c "grep -q 'browser.search.region' $FF3/user.js && [ -f $FF3/chrome/userChrome.css ] && grep -q 'browser.startup.homepage' $FF3/prefs.js || grep -q 'browser.startup.homepage' $FF3/user.js"
+check "waterfox-only prefs did not leak into Firefox" bash -c "! grep -q 'waterfox' $FF3/prefs.js 2>/dev/null"
+find $WFDIR -type f ! -name '*.sqlite*' ! -name lock -exec sha256sum {} + | sort -k2 > $SCR/wf.after
+check "the Waterfox side is unaffected by the join" diff $SCR/wf.before $SCR/wf.after
+echo '{"version":1,"firefox-native":true}' > $FF3/xulstore.json   # what Firefox writes on its first run (an empty native layer is never uploaded)
+$FS sync > $SCR/ffsync.out 2>&1; sc < $SCR/ffsync.out | grep -A3 "WF only (firefox"
+check "a firefox layer exists on the server after the next sync (pushed)" grep -Eq "^  firefox +pushed snapshot" $SCR/ffsync.out
+echo 'user_pref("test.from.firefox", "yes");' >> $FF3/user.js
+$FS sync 2>&1 | sc >/dev/null; $FS sync 2>&1 | sc >/dev/null
+check "a change in the Firefox profile's common data reaches Waterfox" bash -c "grep -q 'test.from.firefox' $WFDIR/user.js || grep -rq 'test.from.firefox' $WFDIR/prefs.js"
+echo
+
 echo "##### Delete: refused without --yes, refused while the browser runs it, then allowed (to the trash)"
 $FS profile delete "$VAR" >/dev/null 2>&1; check "no --yes: nothing happens" bash -c "[ -d $VAR ]"
 sleep 1000 & BPID=$!
@@ -86,4 +132,59 @@ check "a profile folder outside the browser's own folder is refused" bash -c "[ 
 mkdir -p "$WFROOT/Profile Groups"; : > "$WFROOT/Profile Groups/store.sqlite"
 $FS profile delete "$CP" --yes >/dev/null 2>&1; check "deleting the copy (a plain unlinked profile) works" bash -c "[ ! -e $CP ]"
 $FS profile delete "/etc" --yes >/dev/null 2>&1; check "an arbitrary directory is refused (/etc still there)" bash -c "[ -d /etc ]"
+echo "##### 0.6.1: Profile Groups store, ini renumbering, running browser, strays, trash"
+STORE="$FFROOT/Profile Groups/bbdb26b3.sqlite"; mkdir -p "$FFROOT/Profile Groups"
+python3 -I - "$STORE" <<'PY'
+import sqlite3,sys
+c=sqlite3.connect(sys.argv[1])
+c.executescript("""CREATE TABLE Profiles (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, name TEXT NOT NULL, avatar TEXT NOT NULL, themeId TEXT NOT NULL, themeFg TEXT NOT NULL, themeBg TEXT NOT NULL);
+CREATE TABLE SharedPrefs (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, value BLOB, isBoolean INTEGER);
+INSERT INTO Profiles (path,name,avatar,themeId,themeFg,themeBg) VALUES ('abc123.default-release','Main','star','dark','rgb(1,2,3)','rgb(4,5,6)');""")
+c.commit()
+PY
+export STORE; store_rows() { python3 -I -c "import sqlite3,sys;print('\n'.join('%s|%s|%s' % r for r in sqlite3.connect(sys.argv[1]).execute('select path,name,avatar from Profiles order by id')))" "$STORE"; }
+export -f store_rows
+GA=$($FS profile create --family firefox --name "Grp A" 2>&1 | tee $SCR/grpa.out | sed -n 's/^created empty firefox profile "Grp A" at \(.*\) (registered.*/\1/p')
+GB=$($FS profile create --family firefox --name "Grp B" 2>&1 | sed -n 's/^created empty firefox profile "Grp B" at \(.*\) (registered.*/\1/p')
+GC=$($FS profile create --family firefox --name "Grp C" 2>&1 | sed -n 's/^created empty firefox profile "Grp C" at \(.*\) (registered.*/\1/p')
+check "output mentions the Profile Groups store" grep -q "Profile Groups store" $SCR/grpa.out
+check "new profiles got rows in the store, path relative to the root, avatar copied from an existing row" bash -c "[ \"\$(store_rows | grep -c '^$(basename $GA)|Grp A|star\$')\" = 1 ] && store_rows | grep -q '^$(basename $GB)|Grp B|star\$'"
+check "a timestamped backup of the store was kept" bash -c "ls '$FFROOT/Profile Groups'/*.foxsync-bak-* >/dev/null"
+check "new group profiles carry toolkit.profiles.storeID with the root's store id (and only that pref)" bash -c "[ \"\$(cat $GA/prefs.js)\" = 'user_pref(\"toolkit.profiles.storeID\", \"bbdb26b3\");' ]"
+check "...and still count as empty (linkable)" bash -c "$FS profiles --json | python3 -I -c 'import json,sys;d=[p for p in json.load(sys.stdin) if p[\"path\"]==\"$GA\"];sys.exit(0 if d and d[0].get(\"empty\") else 1)'"
+$FS link "$GA" --to $LID >/dev/null 2>&1; $FS sync >/dev/null 2>&1; $FS sync >/dev/null 2>&1
+check "after link-fill and syncs the storeID is still in prefs.js next to the synced prefs" bash -c "grep -q 'toolkit.profiles.storeID\", \"bbdb26b3' $GA/prefs.js && grep -q 'browser.startup.homepage' $GA/prefs.js"
+$FS restore "$GA" >/dev/null 2>&1
+check "the synced storeID of another browser never overwrites it (policy excludes toolkit.profiles.*)" bash -c "grep -c 'toolkit.profiles.storeID' $GA/prefs.js | grep -q '^1\$'"
+sleep 1000 & BPID=$!; ln -s "127.0.0.1:+$BPID" $FFROOT/abc123.default-release/lock
+$FS profile create --family firefox --name "Refused" >$SCR/ref1.out 2>&1; rc=$?
+check "create refused while Firefox runs another profile of the root, with the close-first message" bash -c "[ $rc -ne 0 ] && grep -q 'Close Firefox first: it rewrites its profile list when it exits' $SCR/ref1.out && ! store_rows | grep -q Refused && ! grep -q 'Name=Refused' $FFROOT/profiles.ini"
+$FS profile copy "Main profile" --family firefox --name "Refused2" >$SCR/ref2.out 2>&1; check "copy refused likewise" grep -q 'Close Firefox first' $SCR/ref2.out
+$FS profile delete "$GA" --yes >$SCR/ref3.out 2>&1; check "delete refused likewise (folder and row kept)" bash -c "grep -q 'Close Firefox first' $SCR/ref3.out && [ -d $GA ] && store_rows | grep -q 'Grp A'"
+kill $BPID; wait $BPID 2>/dev/null; rm -f $FFROOT/abc123.default-release/lock
+echo "-- deleting a middle profile keeps the later ones readable (contiguous [ProfileN])"
+$FS profile delete "$GB" --yes 2>&1 | tee $SCR/delgb.out | sc
+check "Grp B is gone from the store and profiles.ini; Grp A and C stay" bash -c "! store_rows | grep -q 'Grp B' && store_rows | grep -q 'Grp A' && store_rows | grep -q 'Grp C' && ! grep -q 'Name=Grp B' $FFROOT/profiles.ini && grep -q 'Name=Grp C' $FFROOT/profiles.ini"
+check "profiles.ini has contiguous [ProfileN] sections from 0" python3 -I -c "
+import re,sys
+n=[int(x) for x in re.findall(r'^\[Profile(\d+)\]',open('$FFROOT/profiles.ini').read(),re.M)]
+sys.exit(0 if n==list(range(len(n))) else 1)"
+check "delete says the store row was removed and kept a copy" grep -q "Profile Groups store" $SCR/delgb.out
+echo "-- trash list and restore"
+$FS profile trash 2>&1 | tee $SCR/trash.out | sc
+check "the trash lists Grp B" grep -q '"Grp B"' $SCR/trash.out
+$FS profile restore-trash "Grp B" 2>&1 | sc
+check "restore-trash registers it again in profiles.ini and the store, folder back in the root" bash -c "grep -q 'Name=Grp B' $FFROOT/profiles.ini && store_rows | grep -q 'Grp B' && [ -d $GB ]"
+check "...and the ini is still contiguous" python3 -I -c "
+import re,sys
+n=[int(x) for x in re.findall(r'^\[Profile(\d+)\]',open('$FFROOT/profiles.ini').read(),re.M)]
+sys.exit(0 if n==list(range(len(n))) else 1)"
+echo "-- stray folder"
+mkdir -p $FFROOT/pxmyorot.default-release; echo 'user_pref("a.b", 1);' > $FFROOT/pxmyorot.default-release/prefs.js
+check "discovery lists the stray as unregistered and registers nothing" bash -c "$FS profiles --json | python3 -I -c 'import json,sys;d=[p for p in json.load(sys.stdin) if p[\"path\"].endswith(\"pxmyorot.default-release\")];sys.exit(0 if d and d[0].get(\"unregistered\") else 1)' && ! grep -q pxmyorot $FFROOT/profiles.ini && ! store_rows | grep -q pxmyorot"
+$FS profile register $FFROOT/pxmyorot.default-release 2>&1 | sc
+check "register lists it in profiles.ini and the store, and it is no longer unregistered" bash -c "grep -q 'Path=pxmyorot.default-release' $FFROOT/profiles.ini && store_rows | grep -q pxmyorot && $FS profiles --json | python3 -I -c 'import json,sys;d=[p for p in json.load(sys.stdin) if p[\"path\"].endswith(\"pxmyorot.default-release\")];sys.exit(0 if d and not d[0].get(\"unregistered\") else 1)'"
+$FS profile delete $FFROOT/pxmyorot.default-release --yes >/dev/null 2>&1
+check "a registered stray can be deleted again (row and entry removed, folder in the trash)" bash -c "! store_rows | grep -q pxmyorot && ! grep -q pxmyorot $FFROOT/profiles.ini && [ ! -e $FFROOT/pxmyorot.default-release ]"
+
 finish

@@ -1,0 +1,204 @@
+package engine
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"foxsync/internal/discover"
+	"foxsync/internal/fsutil"
+)
+
+// The trash (DESIGN section 23): deleted profile folders are moved to <data>/trash/<stamp>-<family>-<dir>, with a
+// sidecar "<entry>.foxsync.json" that remembers the profile's name and root so it can be restored.
+
+type trashMeta struct {
+	Name   string `json:"name"`
+	Family string `json:"family"`
+	Root   string `json:"root"`
+	Dir    string `json:"dir"`
+	Group  bool   `json:"group,omitempty"`
+}
+
+const trashMetaSuffix = ".foxsync.json"
+
+func writeTrashMeta(dest string, m trashMeta) error {
+	b, _ := json.Marshal(m)
+	return fsutil.WriteFileAtomic(dest+trashMetaSuffix, b, 0o600)
+}
+
+type TrashEntry struct {
+	Entry     string `json:"entry"` // folder name inside the trash; what restore-trash takes
+	Name      string `json:"name"`
+	Family    string `json:"family"`
+	Dir       string `json:"dir"`
+	Root      string `json:"root,omitempty"`
+	TrashedAt int64  `json:"trashed_at,omitempty"` // unix ms
+	Path      string `json:"path"`
+}
+
+// ListTrash lists the profile folders in foxsync's trash, newest first.
+func (e *Engine) ListTrash() ([]TrashEntry, error) {
+	ents, err := os.ReadDir(e.St.TrashDir())
+	if errors.Is(err, os.ErrNotExist) {
+		return []TrashEntry{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := []TrashEntry{}
+	for _, d := range ents {
+		if !d.IsDir() || strings.HasSuffix(d.Name(), trashMetaSuffix) {
+			continue
+		}
+		t := TrashEntry{Entry: d.Name(), Path: filepath.Join(e.St.TrashDir(), d.Name())}
+		// <yyyymmdd-hhmmss>-<family>-<dir>[-n]
+		parts := strings.SplitN(d.Name(), "-", 4)
+		if len(parts) == 4 {
+			if ts, err := time.ParseInLocation("20060102-150405", parts[0]+"-"+parts[1], time.Local); err == nil {
+				t.TrashedAt = ts.UnixMilli()
+			}
+			t.Family, t.Dir = parts[2], parts[3]
+		}
+		t.Name = t.Dir
+		if b, err := os.ReadFile(t.Path + trashMetaSuffix); err == nil {
+			var m trashMeta
+			if json.Unmarshal(b, &m) == nil {
+				t.Name, t.Family, t.Root, t.Dir = m.Name, m.Family, m.Root, m.Dir
+			}
+		}
+		if t.Family != discover.Firefox && t.Family != discover.Waterfox {
+			continue
+		}
+		out = append(out, t)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Entry > out[j].Entry })
+	return out, nil
+}
+
+type RestoreTrashResult struct {
+	Name   string
+	Family string
+	Path   string
+	Root   string
+}
+
+// RestoreTrash moves a trashed profile folder back into its browser's profile folder and registers it again
+// (profiles.ini and the group store). sel is the trash entry name or the profile's name. Refused while the
+// browser runs; a name that is taken gets " (restored)" appended.
+func (e *Engine) RestoreTrash(sel string) (*RestoreTrashResult, error) {
+	list, err := e.ListTrash()
+	if err != nil {
+		return nil, err
+	}
+	var hit []TrashEntry
+	for _, t := range list {
+		if t.Entry == sel {
+			hit = []TrashEntry{t}
+			break
+		}
+		if t.Name == sel {
+			hit = append(hit, t)
+		}
+	}
+	if len(hit) == 0 {
+		return nil, fmt.Errorf("nothing in the trash matches %q (see: foxsync profile trash)", sel)
+	}
+	if len(hit) > 1 {
+		return nil, fmt.Errorf("%q matches several trashed profiles; use the entry name from: foxsync profile trash", sel)
+	}
+	t := hit[0]
+	root := t.Root
+	if root != "" {
+		if root, err = e.KnownRoot(t.Family, root); err != nil {
+			root = ""
+		}
+	}
+	if root == "" {
+		if root, err = e.KnownRoot(t.Family, ""); err != nil {
+			return nil, err
+		}
+	}
+	if err := rootGuard(root, t.Family); err != nil {
+		return nil, err
+	}
+	dir := t.Dir
+	if dir == "" || strings.ContainsAny(dir, "/\\") || dir == "." || dir == ".." {
+		return nil, errors.New("the trash entry has no usable folder name")
+	}
+	dest := filepath.Join(root, dir)
+	for i := 2; ; i++ {
+		if _, err := os.Lstat(dest); errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		dest = filepath.Join(root, fmt.Sprintf("%s-%d", dir, i))
+	}
+	name := t.Name
+	taken := map[string]bool{}
+	if ps, err := e.LocalProfiles(); err == nil {
+		for _, p := range ps {
+			if p.Root == root {
+				taken[p.Name] = true
+			}
+		}
+	}
+	for base, i := name, 2; taken[name]; i++ {
+		name = fmt.Sprintf("%s (restored %d)", base, i-1)
+	}
+	if err := os.Rename(t.Path, dest); err != nil {
+		return nil, err
+	}
+	if err := registerEverywhere(root, name, dest, time.Now().Format("20060102-150405")); err != nil {
+		_ = os.Rename(dest, t.Path)
+		return nil, fmt.Errorf("could not register the profile again, it stays in the trash: %w", err)
+	}
+	_ = os.Remove(t.Path + trashMetaSuffix)
+	return &RestoreTrashResult{Name: name, Family: t.Family, Path: dest, Root: root}, nil
+}
+
+// RegisterStray lists a profile-looking folder that neither profiles.ini nor the group store knows (an
+// "unregistered" profile in discovery) in both again. name "" uses the folder's name without the random prefix.
+func (e *Engine) RegisterStray(sel, name string) (*NewProfileResult, error) {
+	ps, err := e.LocalProfiles()
+	if err != nil {
+		return nil, err
+	}
+	p, err := ResolveLocal(ps, sel)
+	if err != nil {
+		return nil, err
+	}
+	if !p.Unregistered {
+		return nil, fmt.Errorf("%s is already registered", p.Path)
+	}
+	if err := rootGuard(p.Root, p.Family); err != nil {
+		return nil, err
+	}
+	if name == "" {
+		name = p.Name
+		if i := strings.IndexByte(name, '.'); i > 0 && i == 8 {
+			name = name[i+1:]
+		}
+	}
+	name, err = validProfileName(name)
+	if err != nil {
+		return nil, err
+	}
+	taken := map[string]bool{}
+	for _, q := range ps {
+		if q.Root == p.Root {
+			taken[q.Name] = true
+		}
+	}
+	for base, i := name, 2; taken[name]; i++ {
+		name = fmt.Sprintf("%s (%d)", base, i)
+	}
+	if err := registerEverywhere(p.Root, name, p.Path, time.Now().Format("20060102-150405")); err != nil {
+		return nil, err
+	}
+	return &NewProfileResult{Family: p.Family, Name: name, Path: p.Path, Root: p.Root}, nil
+}

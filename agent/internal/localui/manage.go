@@ -84,7 +84,38 @@ func (s *Server) manageRoutes(mux *http.ServeMux) {
 			return nil, err
 		}
 		_ = e.ReportVariants(ctx)
-		return map[string]any{"name": res.Name, "family": res.Family, "path": res.Path, "trash": res.Trash, "ini_backup": res.IniBackup, "unlinked": res.Unlinked}, nil
+		return map[string]any{"name": res.Name, "family": res.Family, "path": res.Path, "trash": res.Trash, "ini_backup": res.IniBackup, "store_backup": res.StoreBackup, "unlinked": res.Unlinked}, nil
+	})
+
+	// stray folders: list again in profiles.ini + the group store (never done automatically)
+	type registerIn struct {
+		Path string `json:"path"`
+		Name string `json:"name"`
+	}
+	post(s, mux, "/local-api/profiles/register", "profile-register", func(ctx context.Context, e *engine.Engine, r *http.Request, in registerIn, p progress) (any, error) {
+		if err := s.mustBeDiscovered(e, in.Path); err != nil {
+			return nil, err
+		}
+		p("Registering " + filepath.Base(in.Path))
+		res, err := e.RegisterStray(in.Path, in.Name)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"name": res.Name, "family": res.Family, "path": res.Path}, nil
+	})
+	s.get(mux, "/local-api/trash", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
+		return e.ListTrash()
+	})
+	type restoreIn struct {
+		Entry string `json:"entry"`
+	}
+	post(s, mux, "/local-api/trash/restore", "trash-restore", func(ctx context.Context, e *engine.Engine, r *http.Request, in restoreIn, p progress) (any, error) {
+		p("Restoring " + in.Entry)
+		res, err := e.RestoreTrash(in.Entry) // matches the entry names foxsync's own trash lists only
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"name": res.Name, "family": res.Family, "path": res.Path}, nil
 	})
 
 	// sync settings of the account (the same values the web app edits)

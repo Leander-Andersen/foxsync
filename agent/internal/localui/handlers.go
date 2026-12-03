@@ -330,12 +330,18 @@ func (s *Server) routes(mux *http.ServeMux) {
 			return nil, err
 		}
 		p("Linking " + filepath.Base(in.Path))
-		m, err := e.Link(ctx, in.Path, in.NewName, in.To)
+		lr, err := e.LinkEx(ctx, in.Path, in.NewName, in.To)
 		if err != nil {
 			return nil, err
 		}
 		_ = e.ReportVariants(ctx)
-		return m, nil
+		out := map[string]any{"path": lr.Mapping.Path, "family": lr.Mapping.Family, "logical_id": lr.Mapping.LogicalID, "logical_name": lr.Mapping.LogicalName}
+		if j := lr.Join; j != nil {
+			out["filled"] = true
+			out["had_layer"] = j.HadLayer
+			out["warnings"] = j.Variant.Warnings
+		}
+		return out, nil
 	})
 	type renameIn struct {
 		LogicalID string `json:"logical_id"`

@@ -32,6 +32,7 @@ type Profile struct {
 	Empty           bool   `json:"empty,omitempty"`             // never used: no prefs.js / places.sqlite (e.g. Waterfox's legacy *.68-edition-default)
 	LastVersion     string `json:"last_version,omitempty"`      // compatibility.ini
 	LastPlatformDir string `json:"last_platform_dir,omitempty"` // compatibility.ini
+	Unregistered    bool   `json:"unregistered,omitempty"`      // a profile-looking folder in the root that neither profiles.ini nor a group store lists
 	order           int    // row id inside the group store (sorting only)
 }
 
@@ -143,13 +144,11 @@ func readRoot(r Root) []Profile {
 		if fi, err := os.Stat(abs); err == nil && fi.IsDir() {
 			p.Exists = true
 			p.LastVersion, p.LastPlatformDir = readCompat(abs)
-			_, e1 := os.Stat(filepath.Join(abs, "prefs.js"))
-			_, e2 := os.Stat(filepath.Join(abs, "places.sqlite"))
-			p.Empty = e1 != nil && e2 != nil
+			p.Empty = neverUsed(abs)
 		}
 		out = append(out, p)
 	}
-	return mergeGroups(r, out, groupStores(r.Path, secs))
+	return addStrays(r, mergeGroups(r, out, groupStores(r.Path, secs)))
 }
 
 func readCompat(dir string) (version, platformDir string) {

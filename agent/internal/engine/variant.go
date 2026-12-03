@@ -127,44 +127,96 @@ func (e *Engine) CreateVariant(ctx context.Context, sel, family, rootOverride st
 	if err != nil {
 		return nil, err
 	}
-	if p, busy := discover.RootInUse(root); busy {
-		return nil, fmt.Errorf("the profile %s in %s is in use; close that browser, then try again", filepath.Base(p), root)
-	}
-	name := src.LogicalName
-	dirName := randDirPrefix() + "." + strings.Trim(unsafeDir.ReplaceAllString(name, "-"), "-.")
-	if len(dirName) > 60 {
-		dirName = dirName[:60]
-	}
-	dir := filepath.Join(root, dirName)
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		return nil, err
-	}
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		return nil, err
-	}
-	if _, err := discover.RegisterProfile(root, name, dirName); err != nil {
-		_ = os.Remove(dir) // empty, ours
+	dir, err := e.newProfileDir(root, family, src.LogicalName)
+	if err != nil {
 		return nil, err
 	}
 	res := &VariantResult{Created: true, Root: root}
+	m := state.Mapping{Path: filepath.Clean(dir), Family: family, LogicalID: src.LogicalID, LogicalName: src.LogicalName}
+	if err := e.fillVariant(ctx, m, src.Family, res); err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+// fillVariant is the shared tail of CreateVariant and of joining an empty local profile to a synced
+// profile: seed a Places database from the native layer of seedFrom (when given), register the mapping,
+// then restore common + the family's native layer (when it exists) into m.Path, with the usual backup.
+// res.Mapping and res.Restore are filled in.
+func (e *Engine) fillVariant(ctx context.Context, m state.Mapping, seedFrom string, res *VariantResult) error {
 	// A Places database with the right schema but no data, derived from the other variant's
 	// native layer, so the bookmarks of the common layer can be applied before the first start.
-	if err := e.seedPlaces(ctx, src, family, dir); err != nil {
-		res.Warnings = append(res.Warnings, "places.sqlite not seeded ("+err.Error()+"); bookmarks arrive after the browser ran once and `foxsync restore` is repeated")
+	if err := discover.SetStoreID(filepath.Dir(m.Path), m.Path, true); err != nil {
+		res.Warnings = append(res.Warnings, "toolkit.profiles.storeID not written ("+err.Error()+")")
 	}
-	m := state.Mapping{Path: filepath.Clean(dir), Family: family, LogicalID: src.LogicalID, LogicalName: src.LogicalName}
+	if seedFrom != "" {
+		if err := e.seedPlacesFromLayer(ctx, m.LogicalID, seedFrom, m.Path); err != nil {
+			res.Warnings = append(res.Warnings, "places.sqlite not seeded ("+err.Error()+"); bookmarks arrive after the browser ran once and `foxsync restore` is repeated")
+		}
+	}
 	e.Cfg.SetMapping(m)
 	if err := e.St.SaveConfig(e.Cfg); err != nil {
-		return nil, err
+		return err
 	}
 	res.Mapping = m
 	rr, err := e.RestoreProfile(ctx, m, RestoreOpts{})
 	if err != nil {
-		return res, fmt.Errorf("variant registered at %s, but filling it failed: %w", dir, err)
+		return fmt.Errorf("variant registered at %s, but filling it failed: %w", m.Path, err)
 	}
 	res.Restore = rr
 	res.Warnings = append(res.Warnings, rr.Apply.Warnings...)
-	return res, nil
+	return nil
+}
+
+type JoinResult struct {
+	Variant  *VariantResult
+	HadLayer bool // the synced profile already had this browser's own layer
+}
+
+// JoinEmpty fills an existing, never-used local profile from the synced profile m points to and links it.
+// If the synced profile already has this family's native layer, common + that layer are restored;
+// otherwise the profile is filled from common with an empty native layer (what CreateVariant does for a
+// new directory). Refused while the browser has the profile open; on failure no link is left behind.
+func (e *Engine) JoinEmpty(ctx context.Context, m state.Mapping) (*JoinResult, error) {
+	if in, why := inUse(m.Path); in {
+		return nil, &ErrInUse{Why: why}
+	}
+	if err := rootGuard(filepath.Dir(m.Path), m.Family); err != nil {
+		return nil, err
+	}
+	own, err := e.API.Head(ctx, m.LogicalID, m.Family)
+	if err != nil {
+		return nil, err
+	}
+	other := discover.Firefox
+	if m.Family == discover.Firefox {
+		other = discover.Waterfox
+	}
+	jr := &JoinResult{HadLayer: own != ""}
+	seedFrom := ""
+	if own == "" {
+		seedFrom = other
+	}
+	vr := &VariantResult{}
+	jr.Variant = vr
+	if err := e.fillVariant(ctx, m, seedFrom, vr); err != nil {
+		if vr.Restore == nil {
+			e.dropMapping(m.Path) // nothing was applied: the directory is still the user's empty profile
+		}
+		return jr, err
+	}
+	return jr, nil
+}
+
+func (e *Engine) dropMapping(path string) {
+	kept := e.Cfg.Mappings[:0:0]
+	for _, c := range e.Cfg.Mappings {
+		if c.Path != path {
+			kept = append(kept, c)
+		}
+	}
+	e.Cfg.Mappings = kept
+	_ = e.St.SaveConfig(e.Cfg)
 }
 
 func (e *Engine) seedPlaces(ctx context.Context, src state.Mapping, family, dir string) error {

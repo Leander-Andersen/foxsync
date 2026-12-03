@@ -206,6 +206,47 @@ await step("Delete after closing: names profile and path, needs the typed name, 
   return disabledBefore && !fs.existsSync(empty.path) && inTrash;
 });
 
+console.log("##### 0.6.1: trash, restore, stray folder, link an empty profile");
+await step("the deleted profile is listed in the Trash section and Restore brings it back (registered again)", async () => {
+  await a.getByTestId("refresh").first().click();
+  await a.getByTestId("trash").waitFor();
+  await snap(a, "b1-trash");
+  await a.getByTestId("trash").getByTestId("restore-trash").first().click();
+  await a.locator("tr", { hasText: "GUI empty" }).first().waitFor();
+  const back = JSON.parse(await cli("profiles", "--json")).find((p) => p.name === "GUI empty");
+  return !!back && fs.existsSync(back.path) && /Name=GUI empty/.test(fs.readFileSync(path.join(path.dirname(back.path), "profiles.ini"), "utf8"));
+});
+await step("a stray folder is shown as Not registered with Re-register, and nothing registers it by itself", async () => {
+  const root = path.dirname(empty.path);
+  const stray = path.join(root, "pxmyorot.default-release");
+  fs.mkdirSync(stray);
+  fs.writeFileSync(path.join(stray, "prefs.js"), '// stray\nuser_pref("a.b", 1);\n');
+  await a.getByTestId("refresh").first().click();
+  const row = a.locator("tr", { hasText: "pxmyorot.default-release" });
+  await row.getByText("Not registered").waitFor();
+  await snap(a, "b2-stray");
+  if (/pxmyorot/.test(fs.readFileSync(path.join(root, "profiles.ini"), "utf8"))) return false;
+  await row.getByTestId("register-profile").click();
+  await a.waitForFunction(() => !document.querySelector('[data-testid="register-profile"]'));
+  return /Path=pxmyorot.default-release/.test(fs.readFileSync(path.join(root, "profiles.ini"), "utf8"));
+});
+await step("an empty profile can be linked: the dialog only offers a synced profile and says it will be filled", async () => {
+  await cli("profile", "create", "--family", "firefox", "--name", "GUI empty2");
+  await a.getByTestId("refresh").first().click();
+  const row = a.locator("tr", { hasText: "GUI empty2" });
+  await row.getByRole("button", { name: "Link…" }).click();
+  const dlg = a.locator("dialog[open]");
+  await dlg.getByTestId("empty-link-note").waitFor();
+  const note = await dlg.getByTestId("empty-link-note").innerText();
+  const radios = await dlg.locator('input[type="radio"]').count();
+  await snap(a, "b3-link-empty");
+  await dlg.getByRole("button", { name: "Link", exact: true }).click();
+  await a.getByText(/filled from the synced profile and linked/).waitFor();
+  const j = JSON.parse(await cli("profiles", "--json")).find((p) => p.name === "GUI empty2");
+  await snap(a, "b4-linked-empty");
+  return radios === 0 && /will be filled with the shared part of/.test(note) && !!j.logical_id && fs.existsSync(path.join(j.path, "user.js"));
+});
+
 console.log("##### Settings: sync schedule");
 await a.goto(URL_A.replace(/#.*/, "") + "#/settings");
 await a.getByTestId("sync-schedule").waitFor();

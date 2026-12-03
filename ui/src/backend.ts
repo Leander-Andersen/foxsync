@@ -20,6 +20,8 @@ import type {
   Enrollment,
   Overview,
   DeleteProfileResult,
+  Family,
+  TrashEntry,
   NewProfileResult,
   Session,
   DeviceAutoUpdate,
@@ -165,6 +167,9 @@ export interface LocalBackend extends Backend {
   copyProfile(logicalId: string, family: string, name: string, root?: string, onProgress?: (j: JobState) => void): Promise<NewProfileResult>;
   deleteProfile(path: string, confirm: string, onProgress?: (j: JobState) => void): Promise<DeleteProfileResult>;
   unlink(path: string): Promise<{ path: string; logical_name: string }>;
+  registerProfile(path: string, name?: string): Promise<{ name: string; family: Family; path: string }>;
+  trash(): Promise<TrashEntry[]>;
+  restoreTrash(entry: string): Promise<{ name: string; family: Family; path: string }>;
   // first-run walkthrough (the same steps as foxsync enroll / unlock / link / push)
   setup(): Promise<SetupState>;
   setupStart(server?: string, name?: string): Promise<void>;
@@ -306,6 +311,9 @@ export function makeLocal(): LocalBackend {
     copyProfile: (logicalId, family, name, root, onProgress) => job<NewProfileResult>("profiles/copy", { logical_id: logicalId, family, name, root: root ?? "" }, onProgress),
     deleteProfile: (path, confirm, onProgress) => job<DeleteProfileResult>("profiles/delete", { path, confirm }, onProgress),
     unlink: (path) => job("unlink", { path }),
+    registerProfile: (path, name) => job("profiles/register", { path, name: name ?? "" }),
+    trash: () => g<TrashEntry[]>("trash"),
+    restoreTrash: (entry) => job("trash/restore", { entry }),
     history: (pid: string, layer: string, before?: string) =>
       g<HistoryPage>(`profiles/${pid}/history?layer=${layer}&limit=30${before ? "&before=" + before : ""}`),
     async rename(pid: string, name: string) {

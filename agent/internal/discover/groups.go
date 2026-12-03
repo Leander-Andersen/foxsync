@@ -91,9 +91,7 @@ func mergeGroups(r Root, classic []Profile, stores []string) []Profile {
 				p.Name = filepath.Base(abs)
 			}
 			p.LastVersion, p.LastPlatformDir = readCompat(abs)
-			_, e1 := os.Stat(filepath.Join(abs, "prefs.js"))
-			_, e2 := os.Stat(filepath.Join(abs, "places.sqlite"))
-			p.Empty = e1 != nil && e2 != nil
+			p.Empty = neverUsed(abs)
 			byPath[abs] = len(classic)
 			classic = append(classic, p)
 		}

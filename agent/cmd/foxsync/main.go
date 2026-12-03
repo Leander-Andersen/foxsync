@@ -59,6 +59,8 @@ usage: foxsync <command> [flags]
   uninstall-desktop [--dry-run]
   profiles [--json]                   local profiles and their logical mapping
   link <local-profile> (--new <name> | --to <logical-id> | --unlink)
+                                      a never-used profile can only follow an existing one (--to): it is filled
+                                      from that synced profile (backup first, browser must be closed)
   push [profile] [--merge]            snapshot + upload changed layers (merges when the head moved;
                                       --merge also merges a profile that was never synced)
   pull [profile]                      download the remote head (does not apply it)
@@ -74,6 +76,10 @@ usage: foxsync <command> [flags]
   profile delete <local-profile> --yes [--name <exact name>]
                                       move a local profile's folder to foxsync's trash (never removed), take it
                                       out of profiles.ini and unlink it; refused while the browser runs it
+  profile register <folder> [--name <name>]
+                                      list an unregistered profile folder in profiles.ini and the Profile Groups store
+  profile trash | profile restore-trash <entry-or-name>
+                                      list foxsync's trash / move a trashed profile back and register it again
   variant create <logical-profile> --family firefox|waterfox [--root <dir>]
                                       create the other browser's linked variant of a profile
   open <logical-profile> --browser firefox|waterfox [--dry-run]
@@ -318,9 +324,25 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 			fmt.Fprintf(out, "unlinked %s (was logical profile %s %q)\n", m.Path, m.LogicalID, m.LogicalName)
 			return nil
 		}
-		m, err := e.Link(ctx, pos[0], *newName, *to)
+		lr, err := e.LinkEx(ctx, pos[0], *newName, *to)
 		if err != nil {
 			return err
+		}
+		m := &lr.Mapping
+		if j := lr.Join; j != nil {
+			fmt.Fprintf(out, "linked %s (%s) -> logical profile %s %q\n", m.Path, m.Family, m.LogicalID, m.LogicalName)
+			if j.HadLayer {
+				fmt.Fprintf(out, "  never-used profile filled: pulled common + %s\n", m.Family)
+			} else {
+				fmt.Fprintf(out, "  never-used profile filled from common; %s layer started empty\n", m.Family)
+			}
+			if j.Variant != nil && j.Variant.Restore != nil && j.Variant.Restore.Backup != "" {
+				fmt.Fprintf(out, "  backup: %s\n", j.Variant.Restore.Backup)
+			}
+			for _, w := range j.Variant.Warnings {
+				fmt.Fprintf(out, "  warning: %s\n", w)
+			}
+			return nil
 		}
 		fmt.Fprintf(out, "linked %s (%s) -> logical profile %s %q; layers: common + %s\n", m.Path, m.Family, m.LogicalID, m.LogicalName, m.Family)
 		return nil
@@ -1184,7 +1206,7 @@ func cmdSettings(ctx context.Context, e *engine.Engine, args []string, out, errw
 // cmdProfile: foxsync profile create | copy | delete (the same engine calls as the GUI's profile management).
 func cmdProfile(ctx context.Context, e *engine.Engine, args []string, in io.Reader, out io.Writer) error {
 	if len(args) == 0 {
-		return usageErr("usage: foxsync profile create|copy|delete ... (see foxsync help)")
+		return usageErr("usage: foxsync profile create|copy|delete|register|trash|restore-trash ... (see foxsync help)")
 	}
 	sub, rest := args[0], args[1:]
 	fs := flag.NewFlagSet("profile "+sub, flag.ContinueOnError)
@@ -1225,6 +1247,38 @@ func cmdProfile(ctx context.Context, e *engine.Engine, args []string, in io.Read
 			}
 		}
 		return err
+	case "register":
+		if len(pos) != 1 {
+			return usageErr("usage: foxsync profile register <folder> [--name <name>]  (lists an unregistered profile folder in profiles.ini and the Profile Groups store)")
+		}
+		r, err := e.RegisterStray(pos[0], *name)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "registered %s profile %q at %s\n", r.Family, r.Name, r.Path)
+		return nil
+	case "trash":
+		ts, err := e.ListTrash()
+		if err != nil {
+			return err
+		}
+		if len(ts) == 0 {
+			fmt.Fprintln(out, "the trash is empty")
+		}
+		for _, t := range ts {
+			fmt.Fprintf(out, "%-45s %-8s %q\n", t.Entry, t.Family, t.Name)
+		}
+		return nil
+	case "restore-trash":
+		if len(pos) != 1 {
+			return usageErr("usage: foxsync profile restore-trash <entry-or-name>  (see: foxsync profile trash)")
+		}
+		r, err := e.RestoreTrash(pos[0])
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "restored %s profile %q to %s (registered again)\n", r.Family, r.Name, r.Path)
+		return nil
 	case "delete":
 		if len(pos) != 1 {
 			return usageErr("usage: foxsync profile delete <local-profile> --yes [--name <exact name>]")
@@ -1235,6 +1289,9 @@ func cmdProfile(ctx context.Context, e *engine.Engine, args []string, in io.Read
 		r, err := e.DeleteLocalProfile(pos[0], *name, *name != "")
 		if r != nil {
 			fmt.Fprintf(out, "deleted %s profile %q: folder moved to %s (profiles.ini saved as %s)\n", r.Family, r.Name, r.Trash, r.IniBackup)
+			if r.StoreBackup != "" {
+				fmt.Fprintf(out, "  removed from the Profile Groups store (copy: %s)\n", r.StoreBackup)
+			}
 			if r.Unlinked != "" {
 				fmt.Fprintf(out, "  unlinked from synced profile %q (the synced data on the server is untouched)\n", r.Unlinked)
 			}

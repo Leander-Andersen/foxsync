@@ -26,8 +26,42 @@ func RootInUse(root string) (string, bool) {
 			}
 		}
 	}
+	if pid := browserProcessFor(root); pid > 0 {
+		return fmt.Sprintf("a browser process (pid %d) started with this folder", pid), true
+	}
 	return "", false
 }
+
+// RenumberProfiles makes the [ProfileN] sections of a profiles.ini contiguous from 0 in file order. Firefox's
+// profile service reads Profile0, Profile1, ... and stops at the first missing index, so a gap hides every
+// later profile. Only the section headers change; everything else is kept byte for byte.
+func RenumberProfiles(data []byte) []byte {
+	lines := strings.SplitAfter(string(data), "\n")
+	k := 0
+	changed := false
+	for i, l := range lines {
+		t := strings.TrimSpace(l)
+		m := profileHdrRE.FindStringSubmatch(t)
+		if m == nil {
+			continue
+		}
+		if n, _ := strconv.Atoi(m[1]); n != k {
+			eol := l[len(strings.TrimRight(l, "\r\n")):]
+			lines[i] = fmt.Sprintf("[Profile%d]", k) + eol
+			changed = true
+		}
+		k++
+	}
+	if !changed {
+		return data
+	}
+	return []byte(strings.Join(lines, ""))
+}
+
+var profileHdrRE = regexp.MustCompile(`^\[Profile(\d+)\]$`)
+
+// ErrNotListed: the profile directory has no [ProfileN] section in profiles.ini.
+var ErrNotListed = errors.New("not listed in profiles.ini")
 
 // RegisterProfile adds a new [ProfileN] section (Name, IsRelative=1, Path) to root/profiles.ini
 // and returns the section's index. Everything already in the file (unknown keys, [Install...],
@@ -62,6 +96,7 @@ func RegisterProfile(root, name, relPath string) (int, error) {
 			return 0, fmt.Errorf("a profile named %q already exists in %s", name, root)
 		}
 	}
+	data = RenumberProfiles(data) // a gap would hide the new (and every later) profile from the browser
 	next := 0
 	for _, m := range profileSecRE.FindAllSubmatch(data, -1) {
 		if n, _ := strconv.Atoi(string(m[1])); n >= next {
@@ -129,7 +164,7 @@ func UnregisterProfile(root, dir, stamp string) (string, error) {
 		i++
 	}
 	if !removed {
-		return "", fmt.Errorf("%s is not listed in %s", dir, file)
+		return "", fmt.Errorf("%s is %w (%s)", dir, ErrNotListed, file)
 	}
 	backup := file + ".foxsync-bak-" + stamp
 	if err := fsutil.WriteFileAtomic(backup, data, 0o600); err != nil {
@@ -139,7 +174,7 @@ func UnregisterProfile(root, dir, stamp string) (string, error) {
 	if fi, e := os.Stat(file); e == nil {
 		mode = fi.Mode().Perm()
 	}
-	if err := fsutil.WriteFileAtomic(file, []byte(out.String()), mode); err != nil {
+	if err := fsutil.WriteFileAtomic(file, RenumberProfiles([]byte(out.String())), mode); err != nil {
 		return backup, err
 	}
 	return backup, nil

@@ -193,6 +193,8 @@ export interface LocalProfile {
   exists: boolean;
   empty?: boolean;
   legacy?: boolean;
+  /** a profile-looking folder that neither profiles.ini nor a Profile Groups store lists */
+  unregistered?: boolean;
   in_use: boolean;
   in_use_why?: string;
   logical_id?: string;
@@ -416,4 +418,14 @@ export interface DeleteProfileResult {
   trash: string;
   ini_backup: string;
   unlinked?: string;
+}
+
+export interface TrashEntry {
+  entry: string;
+  name: string;
+  family: Family;
+  dir: string;
+  root?: string;
+  trashed_at?: number;
+  path: string;
 }

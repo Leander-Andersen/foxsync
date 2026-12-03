@@ -1,7 +1,7 @@
 import { useState } from "preact/hooks";
 import { familyName } from "../format";
 import { go, local, refresh, toast, useAsync, useOverview } from "../store";
-import type { JobState, LocalProfile } from "../types";
+import type { JobState, LocalProfile, ProfileInfo } from "../types";
 import { Banner, Chip, Dialog, Empty, ErrorBox, Loading, PageHead, Pill, ProgressLines, RefreshBar, Spinner, useAction } from "../ui";
 import { DeleteLocalDialog, NewProfileDialog, UnlinkDialog } from "./Manage";
 
@@ -62,8 +62,9 @@ export function LocalProfiles() {
                             {p.in_use && <Pill level="info" title={p.in_use_why}>Open now</Pill>}
                             {p.legacy && <Pill level="neutral" title="Created by an old Waterfox version and unused">Legacy</Pill>}
                             {p.empty && p.exists && <Pill level="neutral" title="Has no preferences or bookmarks: the browser never ran on it">Empty</Pill>}
+                            {p.unregistered && <Pill level="warn" title="This folder is not in the browser's profile list, so the browser does not show it">Not registered</Pill>}
                             {p.guard && <Pill level="bad">Opened with {familyName(p.guard.seen)}</Pill>}
-                            {p.exists && !p.in_use && !p.empty && !p.guard && <Pill level="ok">Closed</Pill>}
+                            {p.exists && !p.in_use && !p.empty && !p.guard && !p.unregistered && <Pill level="ok">Closed</Pill>}
                           </div>
                         </td>
                         <td data-label="Linked to">
@@ -71,8 +72,10 @@ export function LocalProfiles() {
                         </td>
                         <td>
                           <div class="row" style="gap:6px;justify-content:flex-end">
-                            {!p.logical_id ? (
-                              <button class="btn sm" disabled={!p.exists || p.empty} onClick={() => setLinking(p)} title={p.empty ? "This profile was never used, so there is nothing to sync" : undefined}>
+                            {p.unregistered ? (
+                              <RegisterButton p={p} onDone={lp.reload} />
+                            ) : !p.logical_id ? (
+                              <button class="btn sm" disabled={!p.exists} onClick={() => setLinking(p)} title={p.empty ? "This profile was never used: it can follow a synced profile and is filled from it" : undefined}>
                                 Link…
                               </button>
                             ) : (
@@ -82,9 +85,9 @@ export function LocalProfiles() {
                             )}
                             <button
                               class="btn sm danger"
-                              disabled={!p.exists || !!p.group}
+                              disabled={!p.exists}
                               onClick={() => setDeleting(p)}
-                              title={p.group ? "This profile belongs to a Profile Group: delete it inside the browser (about:profilemanager)" : p.in_use ? "Close the browser first" : "Move this profile to the trash"}
+                              title={p.in_use ? "Close the browser first" : "Move this profile to the trash"}
                             >
                               Delete…
                             </button>
@@ -99,6 +102,7 @@ export function LocalProfiles() {
           );
         })
       )}
+      <TrashSection key={String(lp.updatedAt)} onChanged={lp.reload} />
       {linking && <LinkDialog p={linking} onClose={() => (setLinking(null), lp.reload())} />}
       {creating && <NewProfileDialog onClose={() => (setCreating(false), lp.reload())} />}
       {unlinking && <UnlinkDialog path={unlinking.path} name={unlinking.name} logical={unlinking.logical_name ?? ""} onClose={() => setUnlinking(null)} onDone={lp.reload} />}
@@ -107,10 +111,98 @@ export function LocalProfiles() {
   );
 }
 
+function RegisterButton({ p, onDone }: { p: LocalProfile; onDone: () => void }) {
+  const a = useAction();
+  return (
+    <button
+      class="btn sm"
+      data-testid="register-profile"
+      disabled={a.busy}
+      title="Add this folder to the browser's profile list again (profiles.ini and the Profile Groups store). The browser must be closed."
+      onClick={async () => {
+        const r = await a.run(() => local().registerProfile(p.path));
+        if (r) {
+          toast(`"${r.name}" is registered again. Restart ${familyName(p.family)} to see it.`);
+          await refresh();
+          onDone();
+        }
+      }}
+    >
+      {a.busy && <Spinner />} Re-register
+    </button>
+  );
+}
+
+function TrashSection({ onChanged }: { onChanged: () => void }) {
+  const t = useAsync(() => local().trash(), []);
+  const a = useAction();
+  const items = t.data ?? [];
+  if (items.length === 0) return null;
+  return (
+    <section class="block" aria-label="Trash" data-testid="trash">
+      <header>
+        <h2>Trash</h2>
+        <span class="sub">Deleted profiles are kept here. Restore moves the folder back and lists it in the browser again.</span>
+      </header>
+      <div class="card scroll-x">
+        <table class="t stackable">
+          <thead>
+            <tr>
+              <th>Profile</th>
+              <th>Browser</th>
+              <th>Deleted</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((x) => (
+              <tr key={x.entry}>
+                <td data-label="Profile">
+                  <strong>{x.name}</strong>
+                  <div class="muted small mono">{x.path}</div>
+                </td>
+                <td data-label="Browser">
+                  <Chip family={x.family} />
+                </td>
+                <td data-label="Deleted">{x.trashed_at ? new Date(x.trashed_at).toLocaleString() : ""}</td>
+                <td>
+                  <div class="row" style="justify-content:flex-end">
+                    <button
+                      class="btn sm"
+                      data-testid="restore-trash"
+                      disabled={a.busy}
+                      onClick={async () => {
+                        const r = await a.run(() => local().restoreTrash(x.entry));
+                        if (r) {
+                          toast(`"${r.name}" was restored. Restart ${familyName(r.family)} to see it.`);
+                          t.reload();
+                          onChanged();
+                        }
+                      }}
+                    >
+                      Restore
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {a.error && <ErrorBox error={a.error} what="Could not restore" />}
+    </section>
+  );
+}
+
+function layerFamilies(x: ProfileInfo): string[] {
+  return (["firefox", "waterfox"] as const).filter((f) => x.layers?.[f]?.head).map((f) => familyName(f));
+}
+
 function LinkDialog({ p, onClose }: { p: LocalProfile; onClose: () => void }) {
   const { data: ov } = useOverview();
   const existing = (ov?.profiles ?? []).filter((x) => !x.deleted_at);
-  const [mode, setMode] = useState<"new" | "existing">(existing.length === 0 ? "new" : "new");
+  const empty = !!p.empty;
+  const [mode, setMode] = useState<"new" | "existing">(empty ? "existing" : "new");
   const [name, setName] = useState(p.name === "default-release" || p.name === "default" ? "Main profile" : p.name);
   const [to, setTo] = useState(existing[0]?.id ?? "");
   const a = useAction();
@@ -120,7 +212,7 @@ function LinkDialog({ p, onClose }: { p: LocalProfile; onClose: () => void }) {
     );
     if (r) {
       await refresh();
-      toast(`Linked ${p.name}. Use Sync now on its page to upload it.`);
+      toast(empty ? `${p.name} was filled from the synced profile and linked.` : `Linked ${p.name}. Use Sync now on its page to upload it.`);
       onClose();
       go("/profile/" + r.logical_id);
     }
@@ -147,7 +239,13 @@ function LinkDialog({ p, onClose }: { p: LocalProfile; onClose: () => void }) {
             Linking does not change it. The first upload reads a safe copy of the files, but changes made while it is open appear in a later upload.
           </Banner>
         )}
-        <fieldset style="border:0;padding:0;margin:0">
+        {empty && (
+          <p data-testid="empty-link-note">
+            This empty {familyName(p.family)} profile will be filled with the shared part of <strong>{existing.find((x) => x.id === to)?.name ?? "the synced profile"}</strong> (bookmarks, settings, compatible extensions). History and layout stay per browser.
+          </p>
+        )}
+        {empty && existing.length === 0 && <Banner level="warn" title="No synced profile yet">A never-used profile has nothing to upload. Create a synced profile from a profile you use first, then link this one to it.</Banner>}
+        {!empty && <fieldset style="border:0;padding:0;margin:0">
           <legend class="sr">Link target</legend>
           <label class="row">
             <input type="radio" name="mode" checked={mode === "new"} onChange={() => setMode("new")} /> Create a new synced profile
@@ -156,7 +254,7 @@ function LinkDialog({ p, onClose }: { p: LocalProfile; onClose: () => void }) {
             <input type="radio" name="mode" checked={mode === "existing"} disabled={existing.length === 0} onChange={() => setMode("existing")} /> Use an existing synced profile
             {existing.length === 0 && <span class="muted small">(none yet)</span>}
           </label>
-        </fieldset>
+        </fieldset>}
         {mode === "new" ? (
           <label class="field">
             Name of the synced profile
@@ -169,12 +267,14 @@ function LinkDialog({ p, onClose }: { p: LocalProfile; onClose: () => void }) {
             <select class="input" value={to} onChange={(e) => setTo((e.target as HTMLSelectElement).value)}>
               {existing.map((x) => (
                 <option key={x.id} value={x.id}>
-                  {x.name}
+                  {x.name} ({layerFamilies(x).join(", ") || "no browser yet"})
                 </option>
               ))}
             </select>
             <div class="hint">
-              This {familyName(p.family)} profile joins it. If the server already has data for it, foxsync asks you to choose how to combine instead of overwriting anything.
+              {empty
+                ? "The parentheses show the browsers this synced profile already exists in. If it has none for " + familyName(p.family) + ", this profile starts with an empty " + familyName(p.family) + " part. A backup is made first and the browser must be closed."
+                : "This " + familyName(p.family) + " profile joins it. If the server already has data for it, foxsync asks you to choose how to combine instead of overwriting anything. If it has no " + familyName(p.family) + " part yet, the next sync uploads this profile's " + familyName(p.family) + " part and merges the shared part with the existing one."}
             </div>
           </label>
         )}

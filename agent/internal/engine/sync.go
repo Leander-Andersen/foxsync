@@ -14,6 +14,24 @@ import (
 // Link maps a local profile directory to a logical profile (new, or an existing id) and
 // persists the mapping. The profile's browser family decides which native layer it uses.
 func (e *Engine) Link(ctx context.Context, sel, newName, toID string) (*state.Mapping, error) {
+	r, err := e.LinkEx(ctx, sel, newName, toID)
+	if err != nil {
+		return nil, err
+	}
+	return &r.Mapping, nil
+}
+
+// LinkResult is a link; Join is set when the local profile was never used and was filled from the synced
+// profile (DESIGN section 23).
+type LinkResult struct {
+	Mapping state.Mapping
+	Join    *JoinResult
+}
+
+// LinkEx is Link that also reports what happened. A never-used (empty) local profile has nothing to
+// upload, so it can only follow an existing synced profile (--to): it is filled from that profile and
+// linked. Empty + --new is refused.
+func (e *Engine) LinkEx(ctx context.Context, sel, newName, toID string) (*LinkResult, error) {
 	if (newName == "") == (toID == "") {
 		return nil, errors.New("give exactly one of --new <name> or --to <logical-id>")
 	}
@@ -32,6 +50,14 @@ func (e *Engine) Link(ctx context.Context, sel, newName, toID string) (*state.Ma
 		return nil, fmt.Errorf("%s is already linked to %s (%s)", p.Path, old.LogicalID, old.LogicalName)
 	}
 	m := state.Mapping{Path: p.Path, Family: p.Family}
+	if p.Empty && newName != "" {
+		return nil, fmt.Errorf("%s was never used, so there is nothing to upload as a new synced profile; link it to an existing one with --to <logical-id> (it is then filled from that profile)", p.Path)
+	}
+	if p.Empty {
+		if in, why := inUse(p.Path); in {
+			return nil, &ErrInUse{Why: why}
+		}
+	}
 	if newName != "" {
 		if _, err := e.RefreshKeys(ctx); err != nil {
 			return nil, err
@@ -65,11 +91,18 @@ func (e *Engine) Link(ctx context.Context, sel, newName, toID string) (*state.Ma
 			return nil, fmt.Errorf("no logical profile %s on the server", toID)
 		}
 	}
+	if p.Empty {
+		jr, err := e.JoinEmpty(ctx, m)
+		if err != nil {
+			return nil, err
+		}
+		return &LinkResult{Mapping: m, Join: jr}, nil
+	}
 	e.Cfg.SetMapping(m)
 	if err := e.St.SaveConfig(e.Cfg); err != nil {
 		return nil, err
 	}
-	return &m, nil
+	return &LinkResult{Mapping: m}, nil
 }
 
 type SyncOutcome struct {
