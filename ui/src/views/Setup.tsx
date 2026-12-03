@@ -3,6 +3,7 @@ import { familyName } from "../format";
 import { local, useAsync } from "../store";
 import type { LocalProfile, SetupItem, SetupItemResult, SetupState } from "../types";
 import { Banner, Chip, ErrorBox, IconCheck, IconFox, Loading, Pill, ProgressLines, Spinner, useAction } from "../ui";
+import { KeyOfferForm } from "./KeyConfirm";
 
 /**
  * First-run walkthrough of the local app. It replaces the terminal steps (foxsync enroll, the recovery key
@@ -308,9 +309,15 @@ function KeyStep({ st, reload }: { st: SetupState; reload: () => Promise<void> }
           <div class="bigcode" aria-label="Key fingerprint" data-testid="fingerprint">
             {ob.fingerprint ?? "…"}
           </div>
-          <p class="muted small">
-            <Spinner /> Waiting. This page continues by itself as soon as the key arrives.
-          </p>
+          {(ob.pending_keys ?? []).length > 0 ? (
+            <Banner level="warn" title="A key arrived. Check it before this computer uses it">
+              <KeyOfferForm keys={ob.pending_keys ?? []} onDone={reload} />
+            </Banner>
+          ) : (
+            <p class="muted small">
+              <Spinner /> Waiting. This page continues by itself as soon as the key arrives.
+            </p>
+          )}
         </section>
       </div>
     </>

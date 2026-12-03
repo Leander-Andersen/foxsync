@@ -67,7 +67,16 @@ export FOXSYNC_HOME=$HOMEB
 $FS share-key | sc
 check "share-key lists A's device as waiting" bash -c "FOXSYNC_HOME=$HOMEB $FS share-key | grep -q $DEV_A"
 check "a wrong fingerprint is refused" bash -c "! FOXSYNC_HOME=$HOMEB $FS share-key $DEV_A --fingerprint AAAA-AAAA-AAAA-AAAA >/dev/null 2>&1"
-check "typing the device's own fingerprint shares the key" bash -c "FOXSYNC_HOME=$HOMEB $FS share-key $DEV_A --fingerprint $FP_A | grep -q 'shared key $KEY_B'"
+FOXSYNC_HOME=$HOMEB $FS share-key $DEV_A --fingerprint $FP_A > $SCR/shareBA.out 2>&1
+check "typing the device's own fingerprint shares the key" grep -q "shared key $KEY_B" $SCR/shareBA.out
+CODE_B=$(grep -o "key check code for $KEY_B: [A-Z2-7-]*" $SCR/shareBA.out | awk '{print $NF}')
+check "the share printed the key's check code" test -n "$CODE_B"
+export FOXSYNC_HOME=$HOMEA
+check "A's device does NOT use the shared key before it is confirmed (it holds 1 of 2)" bash -c "$FS status | grep -q 'holds 1 of 2'"
+check "A's device lists it as unconfirmed with the code the sharer printed" bash -c "$FS key pending | grep -q 'key $KEY_B   check code $CODE_B'"
+check "a wrong code is refused" bash -c "! $FS key confirm AAAA-AAAA >/dev/null 2>&1"
+check "typing the code the sharer showed confirms it" bash -c "$FS key confirm $CODE_B | grep -q 'confirmed'"
+export FOXSYNC_HOME=$HOMEB
 check "sharing twice is not an error that breaks anything (nothing left to share)" bash -c "FOXSYNC_HOME=$HOMEB $FS share-key | grep -q 'no device\\|$DEV_B'"
 export FOXSYNC_HOME=$HOMEA
 $FS status | sc | tee $SCR/statusA2.out
@@ -83,7 +92,9 @@ export FOXSYNC_HOME=$HOMEB
 $FS status | sc | tee $SCR/statusB.out
 check "B's device now reports A's profile as needing a key" bash -c "grep -q '1 profile(s) need a key' $SCR/statusB.out && grep -q $KEY_A $SCR/statusB.out"
 check "A's device shares it" bash -c "FOXSYNC_HOME=$HOMEA $FS share-key $DEV_B --fingerprint $FP_B | grep -q 'shared key $KEY_A'"
-check "B's device is clean" bash -c "! FOXSYNC_HOME=$HOMEB $FS status | grep -q 'need a key'"
+# A now holds both keys, so it published endorsements: B trusts KEY_A because its own key KEY_B vouches for it
+check "B's device is clean (KEY_A arrived with an endorsement from KEY_B, no confirmation needed)" bash -c "! FOXSYNC_HOME=$HOMEB $FS status | grep -q 'need a key\\|ATTENTION'"
+check "B's device now holds 2 of 2" bash -c "FOXSYNC_HOME=$HOMEB $FS status | grep -q 'holds 2 of 2'"
 
 echo "##### 7. disabled account: devices stop with a clear message"
 app_api $ADMIN_EMAIL POST "/app/api/admin/accounts/$ACC_A/disable" '{}' >/dev/null

@@ -135,6 +135,8 @@ for i in $(seq 1 60); do [ -s $SCR/opened ] && break; sleep 0.3; done
 case "$(cat $SCR/opened 2>/dev/null)" in http://127.0.0.1:*/#t=*\&go=/devices) ok "the GUI was opened on the Devices page";; *) bad "xdg-open got [$(cat $SCR/opened 2>/dev/null)]";; esac
 FOXSYNC_HOME=$HOMEA $FS share-key $DEV_W --fingerprint $FP_W > $SCR/shareW.out 2>&1
 check "sharing the key works (CLI)" grep -q 'shared key' $SCR/shareW.out
+CODE_W=$(grep -o 'key check code for [0-9A-Z]*: [A-Z2-7-]*' $SCR/shareW.out | head -1 | awk '{print $NF}')
+FOXSYNC_HOME=$HOMEW $FS key confirm "$CODE_W" >/dev/null 2>&1   # W's enroll was waiting for the confirmation
 wait_for 30 bash -c "! $STUB inspect '$NAME' '$IPATH' | grep -q '^menu \"Share key with machine-W…\" enabled=true visible=true'"
 I4=$(insp)
 check "the entry and the waiting status go away once the key is shared" bash -c '! grep -q "^menu \"Share key with machine-W…\" enabled=true visible=true" <<<"$1" && ! grep -q "is waiting for your key" <<<"$1"' _ "$I4"
