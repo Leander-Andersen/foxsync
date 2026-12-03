@@ -226,6 +226,21 @@ Optional: a Worker secret `IP_HASH_SALT` (any random string, `npx wrangler secre
 salt for the stored enrollment IP hash. Without it the Worker generates a random salt once and keeps it in D1
 (`server_secrets`); nothing needs doing.
 
+## Quotas and the approval preview (0.8.0)
+
+Migration `0010_quotas.sql` is applied by the Worker itself on its first request (section 3); nothing to run. After the
+deploy:
+
+- **Nothing to configure.** Every account gets 20 GB of stored data and 2000 commits per UTC day. The usage shows on
+  each account's Account page; an administrator can change one account's storage limit under Admin, Accounts, the
+  account, "Storage limit" (the change is in the audit log).
+- **The nightly cron** (03:17 UTC, already configured) now also corrects the per-account usage counters. If you ever
+  want it to run by hand: Cloudflare dashboard, Workers, foxsync, Triggers, Cron, "Trigger".
+- **Country in the approval preview** comes from Cloudflare (`request.cf.country`); it needs no setting. It is empty on
+  `wrangler dev`.
+- If you use a Cloudflare rate-limit rule on `/app/api/`, keep `/app/api/enrollments/preview` out of the strict rule:
+  the Worker already limits wrong codes per person (10 in 10 minutes).
+
 ## Reading the diagnostics (TEMPORARY, 0.3.3)
 
 Agents send diagnostic events to the Worker while `DIAG_ENABLED = "true"` in `worker/wrangler.toml` (design: DESIGN.md
