@@ -174,3 +174,43 @@ func TestAutoUpdateFlag(t *testing.T) {
 		t.Fatal("absent means enabled")
 	}
 }
+
+// PF-10: noise prefs/files Firefox writes on its own are excluded, in any letter case; real settings
+// and extension storage are untouched.
+func TestNoiseExclusionsCaseInsensitive(t *testing.T) {
+	p := Embedded()
+	for _, n := range []string{
+		"browser.safebrowsing.provider.google4.lastupdatetime", "browser.safebrowsing.provider.mozilla.nextupdatetime",
+		"browser.safebrowsing.provider.google.lastUpdateTime", "services.settings.last_update_seconds",
+		"services.settings.last_etag", "services.settings.clock_skew_seconds", "places.database.lastMaintenance",
+		"privacy.purge_trackers.last_purge", "browser.sessionstore.upgradeBackup.latestBuildID",
+	} {
+		if got := p.ClassifyPref(n); got != Exclude {
+			t.Errorf("pref %q: got %q, want exclude", n, got)
+		}
+	}
+	for _, n := range []string{"browser.safebrowsing.malware.enabled", "services.settings.server", "browser.startup.page", "privacy.trackingprotection.enabled"} {
+		if got := p.ClassifyPref(n); got != Common {
+			t.Errorf("pref %q must still sync (common), got %q", n, got)
+		}
+	}
+	for _, f := range []string{"Telemetry.ShutdownTime.txt", "telemetry.shutdowntime.txt"} {
+		if got := p.ClassifyFile(f).Target; got != Exclude {
+			t.Errorf("file %q: got %q, want exclude", f, got)
+		}
+	}
+	// extension storage (including .metadata-v2) and chrome/ stay synced
+	for _, f := range []string{
+		"storage/default/moz-extension+++abc-def/.metadata-v2", "storage/default/moz-extension+++abc-def/idb/x.sqlite", "chrome/userChrome.css",
+	} {
+		if got := p.ClassifyFile(f).Target; got != Common {
+			t.Errorf("file %q must stay common, got %q", f, got)
+		}
+	}
+	if !p.PruneDir("Events") {
+		t.Error("PruneDir must follow the case-insensitive exclude rule")
+	}
+	if p.PruneDir("Chrome") {
+		t.Error("Chrome/ holds common files (case-insensitive rule); it must not be pruned")
+	}
+}

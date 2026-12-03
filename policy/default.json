@@ -434,6 +434,41 @@
       "comment": "timestamps"
     },
     {
+      "match": "pref:browser.safebrowsing.provider.*.nextupdatetime",
+      "target": "exclude",
+      "comment": "timestamp of the next Safe Browsing list fetch (device-local timer; the matching lastupdatetime is covered by the case-insensitive *.lastUpdateTime* rule)"
+    },
+    {
+      "match": "pref:services.settings.last_update_seconds",
+      "target": "exclude",
+      "comment": "Remote Settings poll timestamp, rewritten on every poll"
+    },
+    {
+      "match": "pref:services.settings.last_etag",
+      "target": "exclude",
+      "comment": "Remote Settings poll state (etag of the last poll)"
+    },
+    {
+      "match": "pref:services.settings.clock_skew_seconds",
+      "target": "exclude",
+      "comment": "Remote Settings measured clock difference to the server, device-local"
+    },
+    {
+      "match": "pref:places.database.lastMaintenance",
+      "target": "exclude",
+      "comment": "timestamp of the last places.sqlite maintenance run"
+    },
+    {
+      "match": "pref:privacy.purge_trackers.last_purge",
+      "target": "exclude",
+      "comment": "timestamp of the last tracker-cookie purge"
+    },
+    {
+      "match": "pref:browser.sessionstore.upgradeBackup.latestBuildID",
+      "target": "exclude",
+      "comment": "build id of the last session-store upgrade backup (changes on every browser update)"
+    },
+    {
       "match": "pref:browser.startup.lastColdStartupCheck",
       "target": "exclude",
       "comment": "changes on every start"
