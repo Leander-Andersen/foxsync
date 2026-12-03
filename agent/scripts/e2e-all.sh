@@ -44,6 +44,10 @@ for s in $LIST; do [ -f "$H/$s.sh" ] || { echo "no such scenario: $s" >&2; exit 
 n=0; for s in $LIST; do n=$((n+1)); done
 [ "$JOBS" -gt "$n" ] && JOBS=$n
 
+# always test the agent built from this tree: a stale bin/foxsync silently tests old code
+if [ -z "${FOXSYNC_BIN:-}" ]; then
+  (cd "$H/.." && make build >/dev/null) || { echo "cannot build bin/foxsync" >&2; exit 1; }
+fi
 # the tray scenario needs the StatusNotifierWatcher double: build it once here, not in every lane
 case " $LIST " in *" e2e-tray "*)
   if [ ! -x "$H/../bin/snistub" ] && [ -z "${FOXSYNC_SNISTUB:-}" ]; then
