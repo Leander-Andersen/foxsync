@@ -73,20 +73,33 @@ func rootGuard(root, family string) error {
 	return nil
 }
 
-// registerEverywhere lists the profile folder in profiles.ini and in the root's Profile Groups store (when it
-// has one). On a store failure the ini entry is taken out again.
+// registerEverywhere lists the profile folder where the browser looks: in the root's Profile Groups store
+// (row + storeID pref, no profiles.ini entry, like Firefox's own members) when it has one, else in profiles.ini
+// (DESIGN section 27).
 func registerEverywhere(root, name, dir, stamp string) error {
-	if _, err := discover.RegisterProfile(root, name, filepath.Base(dir)); err != nil {
-		return err
+	return discover.RegisterNew(root, name, filepath.Base(dir), stamp)
+}
+
+// AddToSwitcher makes a local profile that only profiles.ini lists show up in the browser's profile switcher
+// (store row + storeID pref; the duplicate profiles.ini entry goes unless it is a default). Refused while the
+// browser runs. Explicit user action only: never called automatically.
+func (e *Engine) AddToSwitcher(sel string) (*discover.SwitcherResult, *discover.Profile, error) {
+	ps, err := e.LocalProfiles()
+	if err != nil {
+		return nil, nil, err
 	}
-	if _, err := discover.AddToStore(root, name, filepath.Base(dir), stamp); err != nil {
-		_, _ = discover.UnregisterProfile(root, dir, stamp)
-		return err
+	p, err := ResolveLocal(ps, sel)
+	if err != nil {
+		return nil, nil, err
 	}
-	if err := discover.SetStoreID(root, dir, false); err != nil {
-		return fmt.Errorf("the profile is registered, but its group id could not be written to prefs.js: %w", err)
+	if !p.NotInSwitcher {
+		return nil, p, fmt.Errorf("%s is already in the profile switcher (or its root has no Profile Groups store)", p.Name)
 	}
-	return nil
+	if err := rootGuard(p.Root, p.Family); err != nil {
+		return nil, p, err
+	}
+	res, err := discover.AddToSwitcher(p.Root, p.Path, time.Now().Format("20060102-150405"))
+	return res, p, err
 }
 
 // newProfileDir creates a profile folder in root and registers it in profiles.ini and the group store (refused

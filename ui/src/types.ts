@@ -195,6 +195,8 @@ export interface LocalProfile {
   legacy?: boolean;
   /** a profile-looking folder that neither profiles.ini nor a Profile Groups store lists */
   unregistered?: boolean;
+  /** listed in profiles.ini only, while the browser has a Profile Groups store: its profile switcher does not show it */
+  not_in_switcher?: boolean;
   in_use: boolean;
   in_use_why?: string;
   logical_id?: string;

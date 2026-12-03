@@ -77,7 +77,11 @@ usage: foxsync <command> [flags]
                                       move a local profile's folder to foxsync's trash (never removed), take it
                                       out of profiles.ini and unlink it; refused while the browser runs it
   profile register <folder> [--name <name>]
-                                      list an unregistered profile folder in profiles.ini and the Profile Groups store
+                                      list an unregistered profile folder where the browser looks (Profile Groups
+                                      store when the browser has one, else profiles.ini); also what add-to-switcher does
+  profile add-to-switcher <local-profile>
+                                      show a profile that only profiles.ini lists in Firefox's profile switcher
+                                      (store row + group id; browser must be closed; store backed up first)
   profile trash | profile restore-trash <entry-or-name>
                                       list foxsync's trash / move a trashed profile back and register it again
   variant create <logical-profile> --family firefox|waterfox [--root <dir>]
@@ -1247,6 +1251,25 @@ func cmdProfile(ctx context.Context, e *engine.Engine, args []string, in io.Read
 			}
 		}
 		return err
+	case "add-to-switcher":
+		if len(pos) != 1 {
+			return usageErr("usage: foxsync profile add-to-switcher <local-profile>  (lists a profile that only profiles.ini knows in the browser's profile switcher; the browser must be closed)")
+		}
+		res, p, err := e.AddToSwitcher(pos[0])
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "%s profile %q is in the Profile Groups store now; restart the browser to see it in the profile switcher\n", p.Family, p.Name)
+		if res.StoreBackup != "" {
+			fmt.Fprintf(out, "  store backup: %s\n", res.StoreBackup)
+		}
+		if res.IniBackup != "" {
+			fmt.Fprintf(out, "  removed its duplicate profiles.ini entry (backup %s)\n", res.IniBackup)
+		}
+		if res.IniKept != "" {
+			fmt.Fprintf(out, "  note: %s\n", res.IniKept)
+		}
+		return nil
 	case "register":
 		if len(pos) != 1 {
 			return usageErr("usage: foxsync profile register <folder> [--name <name>]  (lists an unregistered profile folder in profiles.ini and the Profile Groups store)")
