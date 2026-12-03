@@ -6,7 +6,7 @@ import (
 )
 
 func TestQuotaError(t *testing.T) {
-	ae := parseErr(429, []byte(`{"error":"quota_exceeded","quota":"storage_bytes","limit":20000000000,"used":19900000000}`))
+	ae := parseErr(429, []byte(`{"error":"quota_exceeded","quota":"storage_bytes","limit":21474836480,"used":21367453491}`))
 	if got, ok := AsQuota(ae); !ok || got.Quota != "storage_bytes" {
 		t.Fatalf("not recognised: %+v", ae)
 	}
@@ -21,12 +21,12 @@ func TestQuotaError(t *testing.T) {
 	if _, ok := AsQuota(parseErr(429, []byte(`{"error":"rate_limited"}`))); ok {
 		t.Error("another 429 is not a quota refusal")
 	}
-	for n, w := range map[int64]string{0: "0 B", 999: "999 B", 1500: "1.5 kB", 340_000_000: "340 MB", 20_000_000_000: "20 GB"} {
+	for n, w := range map[int64]string{0: "0 B", 999: "999 B", 1536: "1.5 KB", 340 << 20: "340 MB", 20 << 30: "20 GB"} {
 		if got := FormatBytes(n); got != w {
 			t.Errorf("FormatBytes(%d)=%q want %q", n, got, w)
 		}
 	}
-	u := UsageOf([]byte(`{"account":{"usage":{"storage_bytes_used":5000000,"storage_bytes_limit":20000000000,"commits_today":3,"commits_per_day_limit":2000}}}`))
+	u := UsageOf([]byte(`{"account":{"usage":{"storage_bytes_used":5242880,"storage_bytes_limit":21474836480,"commits_today":3,"commits_per_day_limit":2000}}}`))
 	if u == nil || u.Line() != "usage: storage 5 MB of 20 GB, 3 of 2000 syncs today" {
 		t.Errorf("usage line: %+v", u)
 	}

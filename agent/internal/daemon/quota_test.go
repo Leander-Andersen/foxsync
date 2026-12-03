@@ -12,7 +12,7 @@ import (
 func TestQuotaRefusalHoldsWorkAndLeavesANote(t *testing.T) {
 	d, _, log, _ := updDaemon(t, true)
 	w := &watch{}
-	ae := &api.APIError{Status: 429, Code: "quota_exceeded", Quota: "storage_bytes", Limit: 20_000_000_000, Used: 19_900_000_000}
+	ae := &api.APIError{Status: 429, Code: "quota_exceeded", Quota: "storage_bytes", Limit: 20 << 30, Used: 21367453491}
 	d.fail(w, state.Mapping{LogicalID: "p"}, "push", ae)
 	if !d.quotaUntil.After(time.Now().Add(10*time.Minute)) || !w.nextTry.Equal(d.quotaUntil) {
 		t.Fatalf("no long hold after a quota refusal: until=%v next=%v", d.quotaUntil, w.nextTry)

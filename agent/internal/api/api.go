@@ -89,13 +89,14 @@ func AsQuota(err error) (*APIError, bool) {
 	return nil, false
 }
 
-// FormatBytes writes a size with decimal units and at most one decimal: "19.9 GB", "20 GB", "340 MB".
+// FormatBytes writes a size in the plain units people know (1 GB = 1024 MB, so the default limit of 20 GiB reads
+// "20 GB"), with at most one decimal: "19.9 GB", "20 GB", "340 MB".
 func FormatBytes(n int64) string {
-	units := []string{"B", "kB", "MB", "GB", "TB"}
+	units := []string{"B", "KB", "MB", "GB", "TB"}
 	f := float64(n)
 	i := 0
-	for f >= 1000 && i < len(units)-1 {
-		f /= 1000
+	for f >= 1024 && i < len(units)-1 {
+		f /= 1024
 		i++
 	}
 	if i == 0 {

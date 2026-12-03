@@ -4,6 +4,7 @@ import type {
   AdminEntry,
   AuditPage,
   AwaitingDevice,
+  EnrollPreview,
   Conflict,
   ConflictGroup,
   HistoryPage,
@@ -140,6 +141,8 @@ export interface AdminApi {
   attachEmail(id: string, email: string): Promise<void>;
   detachEmail(id: string, email: string): Promise<void>;
   merge(target: string, source: string): Promise<void>;
+  /** storage limit override in bytes; null = back to the default */
+  setQuota(id: string, bytes: number | null): Promise<void>;
   signups(status: "pending" | "approved" | "denied" | "all"): Promise<SignupRequest[]>;
   approveSignup(email: string, opts: { account_id?: string; name?: string }): Promise<void>;
   denySignup(email: string): Promise<void>;
@@ -157,6 +160,8 @@ export interface RemoteBackend extends Backend {
   session(): Promise<Session>;
   signup(): Promise<void>;
   renameAccount(name: string): Promise<void>;
+  /** what is behind a pending code (name, time, country, key fingerprint); never consumes it */
+  previewEnrollment(code: string): Promise<EnrollPreview>;
   approve(code: string): Promise<void>;
   deny(code: string): Promise<void>;
   revoke(id: string): Promise<void>;
@@ -234,6 +239,9 @@ export function makeRemote(): RemoteBackend {
     async detachEmail(id, email) {
       await http("DELETE", A + `accounts/${enc(id)}/identities/${enc(email)}`);
     },
+    async setQuota(id, bytes) {
+      await http("PUT", A + `accounts/${enc(id)}/quota`, { quota_bytes: bytes });
+    },
     async merge(target, source) {
       await http("POST", A + `accounts/${enc(target)}/merge`, { source });
     },
@@ -284,6 +292,7 @@ export function makeRemote(): RemoteBackend {
     async rename(pid, name) {
       await http("PATCH", `api/profiles/${pid}`, { name });
     },
+    previewEnrollment: (code) => http<EnrollPreview>("POST", "api/enrollments/preview", { user_code: code }),
     async approve(code) {
       await http("POST", "api/enrollments/approve", { user_code: code });
     },

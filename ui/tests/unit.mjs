@@ -114,4 +114,13 @@ t("friendlyError words the admin and sign-up errors", () => {
   assert.match(friendlyError(403, "something_new"), /not signed in/);
   assert.match(friendlyError(418, "teapot"), /418 teapot/);
 });
+t("friendlyError words the quota refusals like the agent does", () => {
+  assert.equal(
+    friendlyError(429, "quota_exceeded", { quota: "storage_bytes", limit: 20 * 1024 ** 3, used: Math.floor(19.9 * 1024 ** 3) }),
+    "Storage quota reached: 19.9 GB of 20 GB. Delete old profiles or ask the administrator.",
+  );
+  assert.match(friendlyError(429, "quota_exceeded", { quota: "commits_per_day", limit: 2000, used: 2000, retry_after: 7200 }), /2000 syncs today.*in 2 hours/);
+  assert.match(friendlyError(429, "quota_exceeded", {}), /usage limit/);
+  assert.match(friendlyError(429, "too_many_wrong_codes"), /wrong codes/);
+});
 console.log(`${n} unit tests passed`);

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import { absTime, bytes, plural } from "../format";
+import { quotaBytes } from "../errors";
 import { fingerprint } from "../fingerprint";
 import { go, remote, toast, useAsync } from "../store";
 import type { AdminAccount, AdminAccountRow, AdminEntry, AuditEntry, Enrollment, SignupRequest } from "../types";
@@ -131,6 +132,59 @@ function AccountsList() {
   );
 }
 
+const GIB = 1024 ** 3;
+
+/** Per-account storage limit: shows use against the limit, sets an override in GB, or goes back to the default. */
+function QuotaEditor({ a, onSaved }: { a: AdminAccount; onSaved: () => void }) {
+  const def = a.quota_default_bytes ?? 20 * GIB;
+  const cur = a.quota_bytes ?? null;
+  const [gb, setGb] = useState(cur === null ? "" : String(+(cur / GIB).toFixed(2)));
+  const act = useAction();
+  const n = gb.trim() === "" ? null : Number(gb);
+  const valid = n === null || (Number.isFinite(n) && n >= 0 && n <= 1024 * 1024);
+  const save = async (bytes: number | null) => {
+    const ok = await act.run(async () => {
+      await adm().setQuota(a.id, bytes);
+      return true;
+    });
+    if (ok) {
+      toast(bytes === null ? "Storage limit set back to the default." : "Storage limit saved.");
+      if (bytes === null) setGb("");
+      onSaved();
+    }
+  };
+  return (
+    <section class="block" aria-label="Storage limit" data-testid="quota-editor">
+      <header>
+        <h2>Storage limit</h2>
+        <span class="sub">Stored (encrypted) data of this account</span>
+      </header>
+      <div class="card pad">
+        <p>
+          Using <strong>{quotaBytes(a.used_bytes ?? 0)}</strong> of <strong>{quotaBytes(cur ?? def)}</strong>
+          {cur === null ? <span class="muted small"> (the default)</span> : <span class="muted small"> (set for this account; the default is {quotaBytes(def)})</span>}
+        </p>
+        <div class="row" style="margin-top:10px">
+          <label class="sr" for="quota-gb">
+            Storage limit in GB
+          </label>
+          <input id="quota-gb" class="input" type="number" min="0" step="any" placeholder={String(+(def / GIB).toFixed(2))} value={gb} style="max-width:160px" onInput={(e) => setGb((e.target as HTMLInputElement).value)} />
+          <span class="muted">GB</span>
+          <button class="btn primary" disabled={!valid || act.busy} onClick={() => save(n === null ? null : Math.round(n * GIB))}>
+            {n === null ? "Use the default" : "Save limit"}
+          </button>
+          {cur !== null && (
+            <button class="btn" disabled={act.busy} onClick={() => save(null)}>
+              Back to default
+            </button>
+          )}
+        </div>
+        {act.error && <ErrorBox error={act.error} what="Could not save the limit" />}
+      </div>
+    </section>
+  );
+}
+
 function AccountDetail({ id }: { id: string }) {
   const q = useAsync(() => adm().account(id), [id]);
   const [dlg, setDlg] = useState<null | "merge" | "disable">(null);
@@ -219,6 +273,8 @@ function AccountDetail({ id }: { id: string }) {
           </div>
         </div>
       </section>
+
+      <QuotaEditor a={a} onSaved={q.reload} />
 
       <section class="block" aria-label="Devices">
         <header>
