@@ -1,4 +1,5 @@
 import type { DeviceCtx } from "./auth";
+import { getUsage } from "./quota";
 import {
   HttpError,
   LAYERS,
@@ -198,10 +199,12 @@ export async function overview(env: Env, accountId: string, full: boolean): Prom
     .bind(accountId)
     .all<{ key_id: string }>();
 
+  const usage = await getUsage(env, accountId, now);
   return json({
     now,
     account: acc
       ? {
+          usage,
           id: acc.id,
           name: acc.name,
           primary_key_id: acc.primary_key_id,

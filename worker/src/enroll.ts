@@ -117,6 +117,9 @@ export async function enrollStart(req: Request, env: Env): Promise<Response> {
     throw new HttpError(429, "too_many_pending_enrollments");
   }
 
+  // two-letter country Cloudflare saw the request come from; shown to the approver (preview). Absent in local dev.
+  const cc = (req as Request & { cf?: { country?: unknown } }).cf?.country;
+  const country = typeof cc === "string" && /^[A-Za-z]{2}$/.test(cc) ? cc.toUpperCase() : null;
   const deviceCode = randomToken("fsd_");
   const deviceCodeHash = await sha256hex(deviceCode);
   let userCode = "";
@@ -124,10 +127,10 @@ export async function enrollStart(req: Request, env: Env): Promise<Response> {
     const candidate = makeUserCode();
     try {
       await env.DB.prepare(
-        `INSERT INTO enrollments (user_code, device_code_hash, name, pubkey, ip_hash, ip_group, status, created_at, expires_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?8, 'pending', ?6, ?7)`,
+        `INSERT INTO enrollments (user_code, device_code_hash, name, pubkey, ip_hash, ip_group, status, created_at, expires_at, country)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?8, 'pending', ?6, ?7, ?9)`,
       )
-        .bind(candidate, deviceCodeHash, name, pubkey, ipHash, now, now + ENROLL_TTL_MS, ipGroup)
+        .bind(candidate, deviceCodeHash, name, pubkey, ipHash, now, now + ENROLL_TTL_MS, ipGroup, country)
         .run();
       userCode = candidate;
     } catch (e) {
@@ -266,7 +269,7 @@ export async function tokenExchange(req: Request, env: Env): Promise<Response> {
 /** Admin: every pending enrollment (codes are otherwise typed, never listed). */
 export async function adminListEnrollments(env: Env): Promise<Response> {
   const { results } = await env.DB.prepare(
-    `SELECT user_code, name, pubkey, created_at, expires_at FROM enrollments
+    `SELECT user_code, name, pubkey, created_at, expires_at, country FROM enrollments
       WHERE status = 'pending' AND expires_at > ?1 ORDER BY created_at DESC LIMIT 100`,
   )
     .bind(Date.now())
@@ -279,6 +282,55 @@ export async function adminListEnrollments(env: Env): Promise<Response> {
  * approver's own account (atomically: the device row and the status flip are one transaction).
  */
 export async function userDecide(env: Env, accountId: string, actor: string, rawCode: string, approve: boolean): Promise<Response> {
+  return withCodeLimit(env, accountId, actor, approve, () => decide(env, accountId, actor, rawCode, approve));
+}
+
+/**
+ * Preview the pending enrollment with this code before approving it: device name, when it asked, the country the
+ * request came from and the device key fingerprint (what the new computer prints). Same account auth and the same
+ * wrong-code rate limit as approve/deny, so the preview cannot be used to guess codes either.
+ */
+export async function userPreview(env: Env, accountId: string, actor: string, rawCode: string): Promise<Response> {
+  return withCodeLimit(env, accountId, actor, false, async () => {
+    const userCode = normalizeUserCode(rawCode);
+    const row = await env.DB.prepare(
+      "SELECT name, pubkey, created_at, expires_at, country FROM enrollments WHERE user_code = ?1 AND status = 'pending' AND expires_at > ?2",
+    )
+      .bind(userCode, Date.now())
+      .first<{ name: string; pubkey: string; created_at: number; expires_at: number; country: string | null }>();
+    if (!row) throw new HttpError(404, "no_pending_enrollment");
+    return json({
+      user_code: userCode,
+      name: row.name,
+      created_at: row.created_at,
+      expires_at: row.expires_at,
+      country: row.country,
+      fingerprint: await fingerprint(row.pubkey),
+    });
+  });
+}
+
+const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+/** Device key fingerprint, identical to crypt.Fingerprint (agent) and fingerprint() (ui): first 80 bits of SHA-256 of the recipient, base32, XXXX-XXXX-XXXX-XXXX. */
+export async function fingerprint(recipient: string): Promise<string> {
+  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(recipient))).subarray(0, 10);
+  let bits = 0;
+  let acc = 0;
+  let s = "";
+  for (const byte of d) {
+    acc = (acc << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      s += B32[(acc >>> (bits - 5)) & 31];
+      bits -= 5;
+      acc &= (1 << bits) - 1;
+    }
+  }
+  return `${s.slice(0, 4)}-${s.slice(4, 8)}-${s.slice(8, 12)}-${s.slice(12, 16)}`;
+}
+
+async function withCodeLimit(env: Env, accountId: string, actor: string, approve: boolean, fn: () => Promise<Response>): Promise<Response> {
   // Wrong codes are rate limited per Access identity and audited, so guessing is slow and visible.
   const since = Date.now() - BAD_CODE_WINDOW_MS;
   const fails = await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE actor_email = ?1 AND action = 'enrollment.bad_code' AND at > ?2")
@@ -286,7 +338,7 @@ export async function userDecide(env: Env, accountId: string, actor: string, raw
     .first<{ n: number }>();
   if ((fails?.n ?? 0) >= MAX_BAD_CODES) throw new HttpError(429, "too_many_wrong_codes");
   try {
-    return await decide(env, accountId, actor, rawCode, approve);
+    return await fn();
   } catch (e) {
     if (e instanceof HttpError && (e.code === "no_pending_enrollment" || e.code === "invalid_user_code")) {
       const now = Date.now();

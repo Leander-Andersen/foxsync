@@ -3,9 +3,10 @@ import { verifyAccess } from "./access";
 import * as Adm from "./admin";
 import { publishedVersion, serveAgent } from "./agent";
 import { authDevice, requireAccount, requireAdminUser, resolveUser, type AccountInfo, type DeviceCtx, type UserCtx } from "./auth";
-import { adminListEnrollments, enrollPoll, enrollStart, tokenExchange, userDecide } from "./enroll";
+import { adminListEnrollments, enrollPoll, enrollStart, tokenExchange, userDecide, userPreview } from "./enroll";
 import { diagEnabled, postDiag } from "./diag";
 import { runCron } from "./gc";
+import { reconcileQuotas } from "./quota";
 import { ensureSchema } from "./schema";
 import { installScript, releasePubkeyFor } from "./install";
 import * as K from "./keys";
@@ -107,6 +108,9 @@ add("DELETE", "/app/api/devices/:did", "user", (c) => U.revokeOwnDevice(c.env, c
 add("POST", "/app/api/enrollments/approve", "user", async (c) =>
   userDecide(c.env, c.acc.id, c.user.email, userCode(await readJson(c.req)), true),
 );
+add("POST", "/app/api/enrollments/preview", "user", async (c) =>
+  userPreview(c.env, c.acc.id, c.user.email, userCode(await readJson(c.req))),
+);
 add("POST", "/app/api/enrollments/deny", "user", async (c) =>
   userDecide(c.env, c.acc.id, c.user.email, userCode(await readJson(c.req)), false),
 );
@@ -119,6 +123,7 @@ add("POST", `${A}/accounts/:id/disable`, "admin", (c) => Adm.setDisabled(c.env, 
 add("POST", `${A}/accounts/:id/enable`, "admin", (c) => Adm.setDisabled(c.env, c.user, c.p.id!, false));
 add("POST", `${A}/accounts/:id/identities`, "admin", (c) => Adm.attachIdentity(c.req, c.env, c.user, c.p.id!));
 add("DELETE", `${A}/accounts/:id/identities/:email`, "admin", (c) => Adm.detachIdentity(c.env, c.user, c.p.id!, c.p.email!));
+add("PUT", `${A}/accounts/:id/quota`, "admin", (c) => Adm.setQuota(c.req, c.env, c.user, c.p.id!));
 add("POST", `${A}/accounts/:id/merge`, "admin", (c) => Adm.mergeAccounts(c.req, c.env, c.user, c.p.id!));
 add("GET", `${A}/signups`, "admin", (c) => Adm.listSignups(c.env, c.url));
 add("POST", `${A}/signups/:email/approve`, "admin", (c) => Adm.approveSignup(c.req, c.env, c.user, c.p.email!));
@@ -261,6 +266,9 @@ export default {
   },
 
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(ensureSchema(env).then(() => runCron(env)));
+    ctx.waitUntil(ensureSchema(env).then(async () => {
+      await runCron(env);
+      await reconcileQuotas(env); // after the GC pass: corrects accounts.used_bytes (0.8.0 storage quota)
+    }));
   },
 } satisfies ExportedHandler<Env>;
