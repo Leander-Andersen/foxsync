@@ -1,12 +1,17 @@
 import { revokeDevice } from "./auth";
 import { bad, HttpError, json, randomToken, readJson, sha256hex, ulid, validName } from "./util";
 
-const ENROLL_TTL_MS = 15 * 60 * 1000;
+const ENROLL_TTL_MS = 10 * 60 * 1000;
+/** A just-rotated refresh token may be presented once more within this window (a lost response must not revoke the device). */
+export const REFRESH_GRACE_MS = 60 * 1000;
 const POLL_INTERVAL_S = 5;
 const ACCESS_TTL_S = 15 * 60;
 const REFRESH_TTL_MS = 180 * 24 * 3600 * 1000;
-const MAX_PENDING_PER_IP = 10;
-const MAX_PENDING_TOTAL = 500;
+const MAX_PENDING_PER_IP = 10; // per IPv4 address / IPv6 /64
+const MAX_PENDING_PER_NET = 30; // per IPv4 /24 / IPv6 /48
+const MAX_PENDING_TOTAL = 2000; // backstop only: one actor is stopped by the per-address and per-network caps long before
+const MAX_BAD_CODES = 10; // wrong approval codes per Access identity per BAD_CODE_WINDOW_MS
+const BAD_CODE_WINDOW_MS = 10 * 60 * 1000;
 
 // No I, L, O, 0, 1.
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -33,6 +38,57 @@ export function normalizeUserCode(raw: string): string {
   return code;
 }
 
+/**
+ * The client-network buckets the pending-enrollment caps count by: fine = the IPv4 address or the IPv6 /64
+ * (a single subscriber owns a whole /64, so per-address counting would be meaningless), coarse = IPv4 /24 or IPv6 /48.
+ */
+export function ipBuckets(ip: string): { fine: string; coarse: string } {
+  const v = ip.trim().toLowerCase();
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(v);
+  const v4 = mapped ? mapped[1]! : v;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(v4)) return { fine: v4, coarse: v4.split(".").slice(0, 3).join(".") + ".0/24" };
+  if (v.includes(":") && /^[0-9a-f:]+$/.test(v)) {
+    const g = expandV6(v);
+    if (g) return { fine: g.slice(0, 4).join(":") + "::/64", coarse: g.slice(0, 3).join(":") + "::/48" };
+  }
+  return { fine: "unknown", coarse: "unknown" };
+}
+
+function expandV6(v: string): string[] | null {
+  const halves = v.split("::");
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(":") : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  let groups: string[];
+  if (halves.length === 2) {
+    const fill = 8 - head.length - tail.length;
+    if (fill < 1) return null;
+    groups = [...head, ...Array<string>(fill).fill("0"), ...tail];
+  } else groups = head;
+  if (groups.length !== 8 || groups.some((x) => !/^[0-9a-f]{1,4}$/.test(x))) return null;
+  return groups.map((x) => x.replace(/^0+(?=.)/, ""));
+}
+
+let saltMemo: string | null = null;
+/** Tests only. */
+export function resetIpSalt(): void {
+  saltMemo = null;
+}
+/**
+ * Server-side salt for the enrollment IP hash: the IP_HASH_SALT secret when set, else a random value generated
+ * once and kept in D1 (server_secrets). Without a salt the hash of an IPv4 address is reversible in seconds.
+ */
+async function ipSalt(env: Env): Promise<string> {
+  if (typeof env.IP_HASH_SALT === "string" && env.IP_HASH_SALT.length >= 8) return env.IP_HASH_SALT;
+  if (saltMemo) return saltMemo;
+  const fresh = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
+  await env.DB.prepare("INSERT OR IGNORE INTO server_secrets (name, value) VALUES ('ip_hash_salt', ?1)").bind(fresh).run();
+  const row = await env.DB.prepare("SELECT value FROM server_secrets WHERE name = 'ip_hash_salt'").first<{ value: string }>();
+  if (!row) throw new HttpError(503, "try_again");
+  saltMemo = row.value;
+  return saltMemo;
+}
+
 export async function enrollStart(req: Request, env: Env): Promise<Response> {
   const body = await readJson(req);
   const name = validName(body.name, 64);
@@ -40,17 +96,24 @@ export async function enrollStart(req: Request, env: Env): Promise<Response> {
   if (typeof pubkey !== "string" || !AGE_PUBKEY_RE.test(pubkey)) bad("invalid_pubkey");
 
   const now = Date.now();
-  const ipHash = await sha256hex(`ip:${req.headers.get("cf-connecting-ip") ?? "unknown"}`);
+  const salt = await ipSalt(env);
+  const buckets = ipBuckets(req.headers.get("cf-connecting-ip") ?? "unknown");
+  const [ipHash, ipGroup] = await Promise.all([sha256hex(`ip:${salt}:${buckets.fine}`), sha256hex(`net:${salt}:${buckets.coarse}`)]);
   const counts = await env.DB.batch([
     env.DB.prepare("SELECT COUNT(*) AS n FROM enrollments WHERE ip_hash = ?1 AND status = 'pending' AND expires_at > ?2").bind(
       ipHash,
       now,
     ),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM enrollments WHERE ip_group = ?1 AND status = 'pending' AND expires_at > ?2").bind(
+      ipGroup,
+      now,
+    ),
     env.DB.prepare("SELECT COUNT(*) AS n FROM enrollments WHERE status = 'pending' AND expires_at > ?1").bind(now),
   ]);
   const perIp = (counts[0]?.results[0] as { n: number } | undefined)?.n ?? 0;
-  const total = (counts[1]?.results[0] as { n: number } | undefined)?.n ?? 0;
-  if (perIp >= MAX_PENDING_PER_IP || total >= MAX_PENDING_TOTAL) {
+  const perNet = (counts[1]?.results[0] as { n: number } | undefined)?.n ?? 0;
+  const total = (counts[2]?.results[0] as { n: number } | undefined)?.n ?? 0;
+  if (perIp >= MAX_PENDING_PER_IP || perNet >= MAX_PENDING_PER_NET || total >= MAX_PENDING_TOTAL) {
     throw new HttpError(429, "too_many_pending_enrollments");
   }
 
@@ -61,10 +124,10 @@ export async function enrollStart(req: Request, env: Env): Promise<Response> {
     const candidate = makeUserCode();
     try {
       await env.DB.prepare(
-        `INSERT INTO enrollments (user_code, device_code_hash, name, pubkey, ip_hash, status, created_at, expires_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?7)`,
+        `INSERT INTO enrollments (user_code, device_code_hash, name, pubkey, ip_hash, ip_group, status, created_at, expires_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?8, 'pending', ?6, ?7)`,
       )
-        .bind(candidate, deviceCodeHash, name, pubkey, ipHash, now, now + ENROLL_TTL_MS)
+        .bind(candidate, deviceCodeHash, name, pubkey, ipHash, now, now + ENROLL_TTL_MS, ipGroup)
         .run();
       userCode = candidate;
     } catch (e) {
@@ -83,7 +146,7 @@ export async function enrollStart(req: Request, env: Env): Promise<Response> {
   });
 }
 
-async function issueTokens(env: Env, deviceId: string, now: number) {
+async function issueTokens(env: Env, deviceId: string, now: number, parentHash?: string) {
   const refresh = randomToken("fsr_");
   const access = randomToken("fsa_");
   const [rh, ah] = await Promise.all([sha256hex(refresh), sha256hex(access)]);
@@ -100,6 +163,8 @@ async function issueTokens(env: Env, deviceId: string, now: number) {
       now + ACCESS_TTL_S * 1000,
     ),
     env.DB.prepare("DELETE FROM access_tokens WHERE device_id = ?1 AND expires_at <= ?2").bind(deviceId, now),
+    // remember the child on the rotated parent: the grace redemption needs it (see tokenExchange)
+    env.DB.prepare("UPDATE refresh_tokens SET child_hash = ?1 WHERE token_hash = ?2").bind(rh, parentHash ?? ""),
   ]);
   return { refresh, access };
 }
@@ -141,11 +206,11 @@ export async function tokenExchange(req: Request, env: Env): Promise<Response> {
   const now = Date.now();
   const hash = await sha256hex(rt);
   const row = await env.DB.prepare(
-    `SELECT r.device_id AS device_id, r.expires_at AS expires_at, r.used_at AS used_at, d.revoked_at AS revoked_at
+    `SELECT r.device_id AS device_id, r.expires_at AS expires_at, r.used_at AS used_at, r.child_hash AS child_hash, d.revoked_at AS revoked_at
        FROM refresh_tokens r JOIN devices d ON d.id = r.device_id WHERE r.token_hash = ?1`,
   )
     .bind(hash)
-    .first<{ device_id: string; expires_at: number; used_at: number | null; revoked_at: number | null }>();
+    .first<{ device_id: string; expires_at: number; used_at: number | null; child_hash: string | null; revoked_at: number | null }>();
   if (!row || row.revoked_at !== null) throw new HttpError(401, "invalid_refresh_token");
   const acct = await env.DB.prepare(
     "SELECT a.disabled_at AS disabled_at FROM devices d LEFT JOIN accounts a ON a.id = d.account_id WHERE d.id = ?1",
@@ -153,11 +218,33 @@ export async function tokenExchange(req: Request, env: Env): Promise<Response> {
     .bind(row.device_id)
     .first<{ disabled_at: number | null }>();
   if (acct?.disabled_at) throw new HttpError(403, "account_disabled");
+  if (row.expires_at <= now) throw new HttpError(401, "invalid_refresh_token");
   if (row.used_at !== null) {
+    // An ordinary network failure (the response to the rotation never arrived) looks exactly like reuse. So the
+    // just-rotated token is honoured ONCE within a short window: the child it produced is withdrawn (when nobody
+    // used it yet) and a fresh pair is issued. Anything else is reuse of a stolen token: revoke the device.
+    if (now - row.used_at <= REFRESH_GRACE_MS && row.child_hash) {
+      const claim = await env.DB.prepare(
+        "UPDATE refresh_tokens SET grace_used = 1 WHERE token_hash = ?1 AND grace_used = 0 AND used_at IS NOT NULL AND used_at >= ?2",
+      )
+        .bind(hash, now - REFRESH_GRACE_MS)
+        .run();
+      if ((claim.meta.changes ?? 0) === 1) {
+        const withdrawn = await env.DB.prepare("DELETE FROM refresh_tokens WHERE token_hash = ?1 AND used_at IS NULL")
+          .bind(row.child_hash)
+          .run();
+        if ((withdrawn.meta.changes ?? 0) === 1) {
+          const { refresh, access } = await issueTokens(env, row.device_id, now, hash);
+          await env.DB.prepare("UPDATE devices SET last_seen_at = ?1 WHERE id = ?2").bind(now, row.device_id).run();
+          return json({ access_token: access, expires_in: ACCESS_TTL_S, refresh_token: refresh }, 200, {
+            "cache-control": "no-store",
+          });
+        }
+      }
+    }
     await revokeDevice(env, row.device_id); // reuse of a rotated token
     throw new HttpError(401, "token_reuse_detected");
   }
-  if (row.expires_at <= now) throw new HttpError(401, "invalid_refresh_token");
 
   // Atomic rotation: only one concurrent caller can flip used_at.
   const flip = await env.DB.prepare("UPDATE refresh_tokens SET used_at = ?1 WHERE token_hash = ?2 AND used_at IS NULL")
@@ -167,7 +254,7 @@ export async function tokenExchange(req: Request, env: Env): Promise<Response> {
     await revokeDevice(env, row.device_id);
     throw new HttpError(401, "token_reuse_detected");
   }
-  const { refresh, access } = await issueTokens(env, row.device_id, now);
+  const { refresh, access } = await issueTokens(env, row.device_id, now, hash);
   await env.DB.prepare("UPDATE devices SET last_seen_at = ?1 WHERE id = ?2").bind(now, row.device_id).run();
   return json({ access_token: access, expires_in: ACCESS_TTL_S, refresh_token: refresh }, 200, {
     "cache-control": "no-store",
@@ -192,6 +279,26 @@ export async function adminListEnrollments(env: Env): Promise<Response> {
  * approver's own account (atomically: the device row and the status flip are one transaction).
  */
 export async function userDecide(env: Env, accountId: string, actor: string, rawCode: string, approve: boolean): Promise<Response> {
+  // Wrong codes are rate limited per Access identity and audited, so guessing is slow and visible.
+  const since = Date.now() - BAD_CODE_WINDOW_MS;
+  const fails = await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE actor_email = ?1 AND action = 'enrollment.bad_code' AND at > ?2")
+    .bind(actor, since)
+    .first<{ n: number }>();
+  if ((fails?.n ?? 0) >= MAX_BAD_CODES) throw new HttpError(429, "too_many_wrong_codes");
+  try {
+    return await decide(env, accountId, actor, rawCode, approve);
+  } catch (e) {
+    if (e instanceof HttpError && (e.code === "no_pending_enrollment" || e.code === "invalid_user_code")) {
+      const now = Date.now();
+      await env.DB.prepare("INSERT INTO audit_log (id, at, actor_email, action, target, detail) VALUES (?1, ?2, ?3, 'enrollment.bad_code', NULL, ?4)")
+        .bind(ulid(now), now, actor, JSON.stringify({ account_id: accountId, approve }))
+        .run();
+    }
+    throw e;
+  }
+}
+
+async function decide(env: Env, accountId: string, actor: string, rawCode: string, approve: boolean): Promise<Response> {
   const userCode = normalizeUserCode(rawCode);
   const now = Date.now();
   if (!approve) {

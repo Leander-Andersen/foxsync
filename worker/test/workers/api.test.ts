@@ -6,8 +6,8 @@ import pubkeyFile from "../../../agent/internal/release/pubkey.pem";
 import { pruneSnapshots } from "../../src/gc";
 import { resetPublishedVersion } from "../../src/agent";
 import { installScript, releasePubkey } from "../../src/install";
-import { ULID_RE } from "../../src/util";
-import { ADMIN, PUBKEY, USER, baseEnv, call, enrollDevice, ensureAccount, jsonOf, newProfile, putBlob, randHex } from "./helpers";
+import { ULID_RE, sha256hex } from "../../src/util";
+import { ADMIN, PUBKEY, USER, baseEnv, call, enrollDevice, ensureAccount, jsonOf, newProfile, putBlob, randHex, signedRelease } from "./helpers";
 
 const e = () => baseEnv();
 
@@ -16,7 +16,7 @@ describe("enrollment + tokens", () => {
     await ensureAccount(USER);
     const start = await jsonOf(await call("/api/enroll/start", { method: "POST", json: { name: "laptop", pubkey: PUBKEY } }));
     expect(start.user_code).toMatch(/^[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$/);
-    expect(start.expires_in).toBe(900);
+    expect(start.expires_in).toBe(600);
 
     const pending = await call("/api/enroll/poll", { method: "POST", json: { device_code: start.device_code } });
     expect(pending.status).toBe(428);
@@ -87,6 +87,10 @@ describe("enrollment + tokens", () => {
     expect(t2.refresh_token).not.toBe(r1);
     expect((await call("/api/me", { token: t2.access_token })).status).toBe(200);
 
+    // past the grace window a rotated token is stolen-token reuse
+    await env.DB.prepare("UPDATE refresh_tokens SET used_at = ?1 WHERE token_hash = ?2")
+      .bind(Date.now() - 120_000, await sha256hex(r1))
+      .run();
     const reuse = await call("/api/token", { method: "POST", json: { refresh_token: r1 } });
     expect(reuse.status).toBe(401);
     expect((await jsonOf(reuse)).error).toBe("token_reuse_detected");
@@ -414,7 +418,8 @@ describe("public routes", () => {
     expect(t).toContain(`PUBKEY='${releasePubkey()}'`);
     expect(t).toContain("openssl pkeyutl -verify -rawin");
     expect(t).toContain("/agent/manifest.json.sig");
-    expect(t).toContain("sha256 checksum only"); // the documented fallback when openssl is missing
+    expect(t).not.toContain("checksum only"); // no unsigned fallback: it refuses instead
+    expect(t).toContain("Refusing to install an unverified binary");
     expect(t.indexOf("verify_signature\n")).toBeLessThan(t.indexOf('sed -n \'s/.*"version"'));
     expect(t).toContain("FOXSYNC_TEST_UNAME_M");
   });
@@ -446,20 +451,17 @@ describe("public routes", () => {
   });
 
   it("serves agent files from R2 and rejects traversal", async () => {
-    await env.BLOBS.put("agent/manifest.json", '{"version":"1.2.3"}');
+    await signedRelease('{"version":"1.2.3"}');
     await env.BLOBS.put("agent/1.2.3/foxsync-linux-amd64", "BINARY");
     await env.BLOBS.put("secret.txt", "TOP SECRET");
     const m = await call("/agent/manifest.json");
     expect(m.status).toBe(200);
     expect(await m.text()).toContain("1.2.3");
-    await env.BLOBS.put("agent/manifest.json.sig", "c2lnbmF0dXJl\n");
     const sig = await call("/agent/manifest.json.sig");
     expect(sig.status).toBe(200);
-    expect(await sig.text()).toBe("c2lnbmF0dXJl\n");
+    expect((await sig.text()).trim()).toMatch(/^[A-Za-z0-9+/=]{80,100}$/);
     expect(sig.headers.get("cache-control")).toBe("no-cache");
     expect(sig.headers.get("content-type")).toContain("text/plain");
-    await env.BLOBS.delete("agent/manifest.json.sig");
-    expect((await call("/agent/manifest.json.sig")).status).toBe(404);
     const f = await call("/agent/1.2.3/foxsync-linux-amd64");
     expect(f.status).toBe(200);
     expect(await f.text()).toBe("BINARY");

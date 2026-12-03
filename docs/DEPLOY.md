@@ -110,8 +110,9 @@ the Worker decides what they may do.
 
 ## 7. Check which signing state you are in
 
-While `agent/internal/release/pubkey.pem` is the committed placeholder, `install.sh` verifies only
-sha256 and says so, and agents refuse to self-update (they log why). The next step ends that.
+While `agent/internal/release/pubkey.pem` is the committed placeholder, there is no key to verify against:
+since 0.7.1 the Worker answers 503 `release_unverified` for everything under `/agent/`, `install.sh` refuses to
+install, and agents refuse to self-update (they log why). The next step ends that.
 
 ## 8. Generate the release signing key (once)
 
@@ -136,7 +137,9 @@ sha256 and says so, and agents refuse to self-update (they log why). The next st
    signature, which you need for a rollback, step 14).
 4. Upload. Either run the printed `npx wrangler r2 object put ... --remote` commands from
    `worker/` yourself, or `bash agent/scripts/release.sh 0.3.3 --upload`. The order is: the three
-   binaries, then `manifest.json.sig`, then `manifest.json`.
+   binaries, then `manifest.json.sig`, then `manifest.json`. Since 0.7.1 the Worker verifies the signature of
+   `agent/manifest.json` against the bundled key before it serves anything under `/agent/`, so for the second
+   between the last two uploads (old manifest, new signature) it answers 503 `release_unverified`; that is expected.
 5. Check:
    `curl -s https://foxsync.isame12.no/agent/manifest.json` and
    `curl -s https://foxsync.isame12.no/agent/manifest.json.sig`.
@@ -202,6 +205,26 @@ Pick the fastest option that fits.
    - on a machine: `foxsync update --rollback` puts the previous binary back; or
    - on a machine: `foxsync update --allow-downgrade` with the old manifest published.
 4. Keep the signing key private through all of it. Never re-sign an old version under a new number.
+
+## Recommended Cloudflare WAF rate limits (0.7.1, you configure them)
+
+The Worker limits enrollment starts itself (10 pending per IPv4 address or IPv6 /64, 30 per /24 or /48), but the
+public endpoints still cost a D1 query or three per request, so rate-limit them at the edge too. The Worker does
+not configure anything in Cloudflare; this is for you to set up in the dashboard (Security, WAF, Rate limiting
+rules) for the zone `isame12.no`:
+
+| Rule | Expression | Characteristics | Limit | Action |
+|---|---|---|---|---|
+| foxsync enroll | `http.host eq "foxsync.isame12.no" and starts_with(http.request.uri.path, "/api/enroll/")` | IP (for IPv6 Cloudflare counts the /64) | 20 requests per 10 minutes | Block 1 hour |
+| foxsync token | `http.host eq "foxsync.isame12.no" and http.request.uri.path eq "/api/token"` | IP | 60 requests per 10 minutes | Block 10 minutes |
+
+Polling is about one request per 5 seconds for at most 10 minutes (about 120 `/api/enroll/poll` calls), so
+if you also want a poll limit give it a higher number, or leave `/api/enroll/poll` out of the first rule.
+Do not put these rules on `/api/blobs`, `/api/profiles` or `/app/`: a sync legitimately makes many calls.
+
+Optional: a Worker secret `IP_HASH_SALT` (any random string, `npx wrangler secret put IP_HASH_SALT`) is used as the
+salt for the stored enrollment IP hash. Without it the Worker generates a random salt once and keeps it in D1
+(`server_secrets`); nothing needs doing.
 
 ## Reading the diagnostics (TEMPORARY, 0.3.3)
 

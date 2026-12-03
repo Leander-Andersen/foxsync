@@ -1,7 +1,56 @@
+import { releasePubkeyFor } from "./install";
 import { HttpError } from "./util";
 
 const VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]{1,32})?$/;
 const FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+const MAX_MANIFEST_BYTES = 64 * 1024;
+let pubkeyOverride: string | null = null;
+/** Tests only: verify against this PEM instead of the bundled release key (null restores it). */
+export function setReleasePubkeyForTests(pem: string | null): void {
+  pubkeyOverride = pem;
+  verified = null;
+}
+let verified: { key: string; ok: boolean; at: number } | null = null;
+const VERIFIED_TTL_MS = 30_000;
+
+async function importEd25519(pem: string): Promise<CryptoKey | null> {
+  const m = /-----BEGIN PUBLIC KEY-----([A-Za-z0-9+/=\s]+)-----END PUBLIC KEY-----/.exec(pem);
+  if (!m) return null;
+  try {
+    const der = Uint8Array.from(atob(m[1]!.replace(/\s+/g, "")), (c) => c.charCodeAt(0));
+    return await crypto.subtle.importKey("spki", der, { name: "Ed25519" }, false, ["verify"]);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Check agent/manifest.json in R2 against its detached signature agent/manifest.json.sig with the release key bundled
+ * into this Worker (the same file the agent embeds), so the sha256 values that install.sh trusts are anchored here even
+ * on hosts without openssl 3. Fails closed: no key, no manifest, no signature or a bad signature all mean "not verified".
+ */
+export async function manifestVerified(env: Env): Promise<boolean> {
+  const pem = pubkeyOverride ?? releasePubkeyFor(env);
+  const [mo, so] = await Promise.all([env.BLOBS.get("agent/manifest.json"), env.BLOBS.get("agent/manifest.json.sig")]);
+  if (!pem || !mo || !so || mo.size > MAX_MANIFEST_BYTES || so.size > 1024) return false;
+  const [manifest, sigText] = await Promise.all([mo.arrayBuffer(), so.text()]);
+  const cacheKey = `${mo.etag}|${so.etag}|${pem.length}`;
+  const now = Date.now();
+  if (verified && verified.key === cacheKey && now - verified.at < VERIFIED_TTL_MS) return verified.ok;
+  let ok = false;
+  const key = await importEd25519(pem);
+  if (key && /^[A-Za-z0-9+/=\s]{80,120}$/.test(sigText)) {
+    try {
+      const sig = Uint8Array.from(atob(sigText.replace(/\s+/g, "")), (c) => c.charCodeAt(0));
+      ok = await crypto.subtle.verify({ name: "Ed25519" }, key, sig, manifest);
+    } catch {
+      ok = false;
+    }
+  }
+  verified = { key: cacheKey, ok, at: now };
+  return ok;
+}
 
 export async function serveAgent(env: Env, path: string): Promise<Response> {
   let key: string;
@@ -19,6 +68,11 @@ export async function serveAgent(env: Env, path: string): Promise<Response> {
     }
     key = `agent/${m[1]}/${m[2]}`;
     cache = "public, max-age=31536000, immutable";
+  }
+  // Nothing from agent/ is served unless the published manifest carries a valid signature (fail closed, no bypass).
+  if (!(await manifestVerified(env))) {
+    console.error("agent_manifest_unverified");
+    throw new HttpError(503, "release_unverified");
   }
   const obj = await env.BLOBS.get(key);
   if (!obj) throw new HttpError(404, "not_found");

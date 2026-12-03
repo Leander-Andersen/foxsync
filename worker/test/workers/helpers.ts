@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { setReleasePubkeyForTests } from "../../src/agent";
 import worker from "../../src/index";
 import { ulid } from "../../src/util";
 
@@ -111,3 +112,19 @@ export async function newProfile(dev: Dev, name = "p"): Promise<string> {
   if (r.status !== 201) throw new Error("profile create failed " + r.status);
   return (await jsonOf(r)).id;
 }
+
+/** Generate a throwaway ed25519 key, trust it in the Worker and publish `manifest` signed with it (returns the key pair). */
+export async function signedRelease(manifest: string) {
+  const pair = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
+  const spki = new Uint8Array((await crypto.subtle.exportKey("spki", pair.publicKey)) as ArrayBuffer);
+  let b64 = "";
+  for (const b of spki) b64 += String.fromCharCode(b);
+  setReleasePubkeyForTests(`-----BEGIN PUBLIC KEY-----\n${btoa(b64)}\n-----END PUBLIC KEY-----`);
+  const sigBytes = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, pair.privateKey, new TextEncoder().encode(manifest)));
+  let sb = "";
+  for (const b of sigBytes) sb += String.fromCharCode(b);
+  await env.BLOBS.put("agent/manifest.json", manifest);
+  await env.BLOBS.put("agent/manifest.json.sig", btoa(sb) + "\n");
+  return pair;
+}
+

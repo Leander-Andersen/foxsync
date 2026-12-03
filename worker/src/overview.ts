@@ -4,12 +4,14 @@ import {
   LAYERS,
   bad,
   json,
+  readBody,
   parseLayer,
   parseUlid,
   validName,
 } from "./util";
 
 const MAX_VARIANTS = 200;
+const MAX_VARIANTS_BODY = 256 * 1024; // 200 variants are about 80 KB
 const FAMILIES = ["firefox", "waterfox"];
 
 function optTime(v: unknown, code: string): number | null {
@@ -24,12 +26,18 @@ export async function putVariants(req: Request, env: Env, dev: DeviceCtx): Promi
   const ct = req.headers.get("content-type") ?? "";
   if (!/^application\/json\s*(;|$)/i.test(ct)) bad("unsupported_media_type", 415);
   try {
-    list = JSON.parse(await req.text());
-  } catch {
+    list = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(await readBody(req, MAX_VARIANTS_BODY)));
+  } catch (e) {
+    if (e instanceof HttpError) throw e; // payload_too_large
     bad("invalid_json");
   }
   if (!Array.isArray(list) || list.length > MAX_VARIANTS) bad("invalid_variants");
   const now = Date.now();
+  // profile ids of other accounts (or unknown ones) are ignored: the rows would only ever be read back in this account
+  const own = new Set(
+    (await env.DB.prepare("SELECT id FROM profiles WHERE account_id = ?1").bind(dev.accountId).all<{ id: string }>()).results.map((r) => r.id),
+  );
+  let accepted = 0;
   const stmts: D1PreparedStatement[] = [env.DB.prepare("DELETE FROM device_variants WHERE device_id = ?1").bind(dev.id)];
   const seen = new Set<string>();
   for (const raw of list) {
@@ -41,6 +49,8 @@ export async function putVariants(req: Request, env: Env, dev: DeviceCtx): Promi
     const key = `${pid}|${v.family}|${name}`;
     if (seen.has(key)) bad("duplicate_variant");
     seen.add(key);
+    if (!own.has(pid)) continue;
+    accepted++;
     const push = optTime(v.last_push_at, "invalid_last_push_at");
     const apply = optTime(v.last_apply_at, "invalid_last_apply_at");
     const pending = v.pending_remote;
@@ -66,7 +76,7 @@ export async function putVariants(req: Request, env: Env, dev: DeviceCtx): Promi
     );
   }
   await env.DB.batch(stmts);
-  return json({ ok: true, count: list.length });
+  return json({ ok: true, count: accepted });
 }
 
 interface LayerInfo {

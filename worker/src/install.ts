@@ -12,6 +12,20 @@ export function releasePubkey(file: string = pubkeyFile): string {
   return m && PEM_RE.test(m[0]) ? m[0] : "";
 }
 
+/**
+ * The key this deployment trusts: the optional RELEASE_PUBKEY Worker variable (owner-set, never from R2; used by the
+ * local e2e runs that sign releases with a throwaway key) as a PEM or the bare base64 body, else the bundled file.
+ */
+export function releasePubkeyFor(env: { RELEASE_PUBKEY?: string }): string {
+  const v = env.RELEASE_PUBKEY;
+  if (typeof v === "string" && v.trim() !== "") {
+    const body = v.replace(/-----(BEGIN|END) PUBLIC KEY-----/g, "").replace(/\s+/g, "");
+    if (/^[A-Za-z0-9+/=]{40,200}$/.test(body)) return releasePubkey(`-----BEGIN PUBLIC KEY-----\n${body}\n-----END PUBLIC KEY-----`);
+    return ""; // a set but malformed override never falls back to the bundled key silently
+  }
+  return releasePubkey();
+}
+
 // POSIX sh. Only the single placeholder below is substituted at serve time. Written without
 // dollar-brace sequences and backticks so it can live in a raw template literal.
 const TEMPLATE = String.raw`#!/bin/sh
@@ -55,16 +69,14 @@ sha256_of() {
   fi
 }
 
-# The detached ed25519 signature over the exact manifest bytes. Needs openssl 3 (pkeyutl -rawin);
-# without it the sha256 from the manifest is all that is checked, and that is said out loud.
+# The detached ed25519 signature over the exact manifest bytes. Needs openssl 3 (pkeyutl -rawin). Fails closed: when the
+# signature cannot be verified here, nothing is installed (there is no way to skip the check).
 verify_signature() {
   if [ -z "$PUBKEY" ]; then
-    say "warning: this server has no release signing key configured; verifying the sha256 checksum only"
-    return 0
+    die "this server has no release signing key configured, so the download cannot be verified; refusing to install"
   fi
   if ! have openssl || ! openssl pkeyutl -help 2>&1 | grep -q rawin; then
-    say "warning: openssl 3 not found; the release signature was NOT verified (sha256 checksum only)"
-    return 0
+    die "cannot verify the release signature: OpenSSL 3 or newer is required (check with: openssl version). Install it, or use a newer system, and run this again. Refusing to install an unverified binary."
   fi
   download "$ORIGIN/agent/manifest.json.sig" "$TMP/manifest.json.sig" || die "the release signature is missing; refusing to install"
   printf '%s\n' "$PUBKEY" > "$TMP/pub.pem"

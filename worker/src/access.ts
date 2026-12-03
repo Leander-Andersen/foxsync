@@ -113,12 +113,13 @@ export async function verifyAccess(req: Request, env: Env): Promise<AccessIdenti
   }
   if (!key) unauthorized();
 
-  const ok = await crypto.subtle.verify(
-    "RSASSA-PKCS1-v1_5",
-    key,
-    b64urlDecode(s),
-    new TextEncoder().encode(`${h}.${p}`),
-  );
+  let sig: Uint8Array;
+  try {
+    sig = b64urlDecode(s); // atob throws on a length of 1 mod 4: a bad token, not a server error
+  } catch {
+    return unauthorized();
+  }
+  const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, sig, new TextEncoder().encode(`${h}.${p}`));
   if (!ok) unauthorized();
 
   const claims = parsePart(p);
