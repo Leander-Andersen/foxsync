@@ -15,6 +15,7 @@ import (
 	"foxsync/internal/merge"
 	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
+	"foxsync/internal/testknob"
 )
 
 // Layer states reported by push.
@@ -90,6 +91,9 @@ func (e *Engine) pushProfile(ctx context.Context, m state.Mapping) ([]LayerResul
 	// changed (no staging at all) or at least let unchanged files skip copying and hashing.
 	idx := e.loadIndex(m)
 	if res, ok := e.fastUnchanged(ctx, m, idx); ok {
+		if testknob.On() && e.Err != nil { // lets the e2e scripts prove the shortcut was taken
+			fmt.Fprintln(e.Err, "file index: nothing changed (stat check), staging skipped")
+		}
 		return res, nil
 	}
 	res, err := e.pushStaged(ctx, m, idx)

@@ -31,3 +31,15 @@ func TestSealOpenConcurrentPooledEncoders(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func BenchmarkSealText(b *testing.B) {
+	k, _ := DeriveKeys(MasterKey{7})
+	pt := bytes.Repeat([]byte("https://example.org/path?q=1 filter ##ads ||cdn.example^$third-party\n"), (ChunkSize/68)+1)[:ChunkSize]
+	b.SetBytes(int64(len(pt)))
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if _, err := k.SealBlob(pt); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
