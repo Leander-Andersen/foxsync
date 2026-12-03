@@ -307,6 +307,9 @@ await step("Devices: machine-C waits for a key; 'Share key' wraps it and C then 
   await shot(local, "wrap-key-dialog");
   await share.click();
   await local.getByText("can now decrypt your profiles").first().waitFor();
+  // key pinning (DESIGN section 31): C trusts its first key only after the owner types the check code the sharer shows
+  const code = (await local.getByTestId("share-codes").locator("code").first().innerText()).trim();
+  sh(E.GUI_HOMEC, ["key", "confirm", code]);
   // C's enroll process picks the key up (polls every 5 s)
   const keyFile = path.join(E.GUI_HOMEC, ".local/share/foxsync/keyring.json");
   for (let i = 0; i < 40 && !fs.existsSync(keyFile); i++) await sleep(500);
@@ -850,6 +853,10 @@ await step("machine-F (which holds Bob's key) shares it to B; the locked profile
   const devB = JSON.parse(fs.readFileSync(path.join(E.GUI_HOMEB, ".config/foxsync/config.json"), "utf8")).device_id;
   const out = sh(E.GUI_HOMEF, ["share-key", devB, "--fingerprint", fpB]);
   if (!/shared key/.test(out)) throw new Error(out);
+  // B already trusts its own key; Bob's key is new to it, so the owner confirms the check code F printed (DESIGN section 31)
+  for (const m of out.matchAll(/key check code for \S+: ([A-Z2-7]{4}-[A-Z2-7]{4})/g)) {
+    try { sh(E.GUI_HOMEB, ["key", "confirm", m[1]]); } catch { /* already trusted through an endorsement */ }
+  }
   await local.evaluate(() => (location.hash = "#/"));
   await local.reload();
   const card = local.locator('article[aria-label="Bob profile"]');
