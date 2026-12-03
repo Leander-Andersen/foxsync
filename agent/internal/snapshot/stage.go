@@ -518,6 +518,7 @@ func BuildLayer(s *Staged, layer, target string, keys *crypt.Keys) (*Manifest, [
 	}
 	var refs []ChunkRef
 	seen := map[string]bool{}
+	var buf []byte
 	chunk := func(rel string, f *StagedFile) (FileEntry, error) {
 		fh, err := os.Open(f.StagePath)
 		if err != nil {
@@ -525,7 +526,15 @@ func BuildLayer(s *Staged, layer, target string, keys *crypt.Keys) (*Manifest, [
 		}
 		defer fh.Close()
 		entry := FileEntry{Mode: uint32(f.Mode), MTime: f.MTime, Size: f.Size, Chunks: []string{}}
-		buf := make([]byte, crypt.ChunkSize)
+		// One buffer for the whole layer, grown to the largest chunk actually needed (PF-2): an
+		// 8 MiB buffer per file cost gigabytes of zeroing per push on profiles with many files.
+		need := int(min(f.Size, int64(crypt.ChunkSize)))
+		if need < 1 {
+			need = 1
+		}
+		if len(buf) < need {
+			buf = make([]byte, need)
+		}
 		var off int64
 		for {
 			n, err := io.ReadFull(fh, buf)
