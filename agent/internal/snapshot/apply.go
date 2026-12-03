@@ -71,7 +71,7 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 			return nil, err
 		}
 		if err := writeEntry(in, dst, j.rel, j.entry, j.res); err != nil {
@@ -122,6 +122,16 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 	return res, nil
 }
 
+// ClampFileMode turns the mode a manifest asks for into one that is safe to apply: owner
+// read/write always, group/other read only if the entry had it, never group/world-writable,
+// never executable and never setuid/setgid/sticky.
+func ClampFileMode(m uint32) fs.FileMode {
+	if m&0o044 != 0 {
+		return 0o644
+	}
+	return 0o600
+}
+
 func writeEntry(in ApplyInput, dst, rel string, e FileEntry, r policy.Result) error {
 	tmp, err := os.CreateTemp(filepath.Dir(dst), ".foxsync-tmp-")
 	if err != nil {
@@ -159,7 +169,7 @@ func writeEntry(in ApplyInput, dst, rel string, e FileEntry, r policy.Result) er
 			return err
 		}
 	}
-	if err := os.Chmod(tmpName, fs.FileMode(e.Mode&0o777)); err != nil {
+	if err := os.Chmod(tmpName, ClampFileMode(e.Mode)); err != nil {
 		return err
 	}
 	mt := timeUnix(e.MTime)
@@ -296,7 +306,7 @@ func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error)
 			if err != nil {
 				return nil, err
 			}
-			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 				return nil, err
 			}
 			if err := writeEntry(in, dst, "extensions/"+id+".xpi", *r.XPI, policy.Result{}); err != nil {
@@ -329,7 +339,7 @@ func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error)
 			if err != nil {
 				return nil, err
 			}
-			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 				return nil, err
 			}
 			if err := writeEntry(in, dst, rel, r.Storage[k], policy.Result{}); err != nil {
@@ -375,7 +385,15 @@ func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error)
 		if _, ok := desired[id]; ok {
 			continue // replaced below
 		}
-		xpi := filepath.Join(in.ProfileDir, "extensions", id+".xpi")
+		if !ValidExtID(id) {
+			kept = append(kept, a) // never build a path from an unvetted id
+			continue
+		}
+		xpi, err := fsutil.ResolveUnder(in.ProfileDir, "extensions/"+id+".xpi")
+		if err != nil {
+			kept = append(kept, a)
+			continue
+		}
 		if _, ok := in.Layers[ExtTarget(in.Pol, id, xpi, in.Platform)]; !ok {
 			kept = append(kept, a) // belongs to a layer that is not being applied
 			continue

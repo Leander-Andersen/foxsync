@@ -122,7 +122,7 @@ check "foxsync settings: no, from the account setting, and the waiting update" b
 echo "##### the local GUI: shows it, sets this computer's override, Install"
 ( FOXSYNC_HOME=$HOMEU exec $U ui --no-open --port 0 > $SCR/ui.out 2>&1 ) & GPID=$!; PIDS="$PIDS $GPID"
 wait_for 20 grep -q 'foxsync ui: http' $SCR/ui.out
-GURL=$(grep -o 'http://127.0.0.1:[0-9]*/#t=[A-Za-z0-9_-]*' $SCR/ui.out | head -1); GPORT=$(echo "$GURL" | sed 's|http://127.0.0.1:\([0-9]*\)/.*|\1|'); TOK=${GURL##*#t=}
+GURL=$(session_url $HOMEU); GPORT=$(echo "$GURL" | sed 's|http://127.0.0.1:\([0-9]*\)/.*|\1|'); TOK=${GURL##*#t=}
 gui() { curl -sS -X "$1" -H "Authorization: Bearer $TOK" -H "Content-Type: application/json" -H "Origin: http://127.0.0.1:$GPORT" ${3:+--data "$3"} "http://127.0.0.1:$GPORT$2"; }
 gui_job() { local id j st=""; id=$(gui POST "$1" "$2" | json_get job) || return 1
   for i in $(seq 1 120); do j=$(gui GET /local-api/jobs/$id); st=$(echo "$j" | json_get state 2>/dev/null); [ "$st" = done ] || [ "$st" = error ] && break; sleep 0.5; done; echo "$j"; }
@@ -187,7 +187,7 @@ stopd
 kill -TERM $GPID 2>/dev/null; wait $GPID 2>/dev/null
 ( FOXSYNC_HOME=$HOMEU exec $U ui --no-open --port 0 > $SCR/ui.out 2>&1 ) & GPID=$!; PIDS="$PIDS $GPID"
 wait_for 20 grep -q 'foxsync ui: http' $SCR/ui.out
-GURL=$(grep -o 'http://127.0.0.1:[0-9]*/#t=[A-Za-z0-9_-]*' $SCR/ui.out | head -1); GPORT=$(echo "$GURL" | sed 's|http://127.0.0.1:\([0-9]*\)/.*|\1|'); TOK=${GURL##*#t=}
+GURL=$(session_url $HOMEU); GPORT=$(echo "$GURL" | sed 's|http://127.0.0.1:\([0-9]*\)/.*|\1|'); TOK=${GURL##*#t=}
 r=$(gui_job /local-api/update/install '{}')
 check "the GUI's Install job finished" test "$(echo "$r" | json_get state)" = done
 check "...it installed 0.1.1 despite the policy (manual always works)" test "$(ver)" = 0.1.1
@@ -280,6 +280,7 @@ URL0=$(sess_url); check "a GUI server runs on the 0.1.0 build" test "$(served_ve
 cp $SCR/foxsync-0.1.1 $U.new && chmod 755 $U.new && mv -f $U.new $U
 sleep 1.5
 URL1=$(env -u DISPLAY -u WAYLAND_DISPLAY FOXSYNC_HOME=$HOMEU $U gui 2>/dev/null </dev/null | head -1)
+URL1=$(sess_url)
 PID1=$(sess_pid); PIDS="$PIDS $PID1"
 check "foxsync gui (new binary) replaced the old server: it serves 0.1.1" test "$(served_ver "$URL1")" = 0.1.1
 check "...a different process, the old one is gone" bash -c "[ '$PID1' != '$UPID' ] && ! kill -0 $UPID 2>/dev/null"

@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
+import { launch } from "./launch.mjs";
 
 const E = process.env;
 const need = (k) => E[k] ?? (console.error("missing env " + k), process.exit(2));
@@ -60,7 +61,7 @@ console.log("##### computer A, local GUI: delete with 'Also delete the synced co
 const a = await newPage();
 let popupUrl = "";
 a.context().on("page", (p) => { popupUrl = p.url(); });
-await a.goto(URL_A);
+await a.goto(await launch(URL_A));
 await a.getByRole("heading", { name: "Profiles" }).waitFor();
 await a.evaluate(() => (location.hash = "#/local"));
 await a.getByRole("heading", { name: "This computer" }).waitFor();
@@ -145,7 +146,7 @@ await step("deleting it again (the other computers will notice)", async () => {
 
 console.log("##### computer B, local GUI: the notice");
 const b = await newPage();
-await b.goto(URL_B);
+await b.goto(await launch(URL_B));
 await step("B shows 'was deleted from the server on <date>' with the unlinked-and-kept text and both buttons", async () => {
   await b.getByTestId("deleted-notice").waitFor({ timeout: 100_000 }); // the GUI re-reads the server list every 30 s
   const t = await b.getByTestId("deleted-notices").innerText();

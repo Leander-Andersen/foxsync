@@ -282,6 +282,12 @@ func (e *Engine) DeleteLocalProfile(sel, confirmName string, checkName bool) (*D
 	if fi, err := os.Lstat(clean); err != nil || fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
 		return nil, fmt.Errorf("%s is not a plain profile folder", clean)
 	}
+	// a daemon or CLI push/pull/restore of this profile must not be writing while it moves
+	_, unlock, lerr := e.lockPath(context.Background(), clean)
+	if lerr != nil {
+		return nil, lerr
+	}
+	defer unlock()
 	if in, why := inUse(clean); in {
 		return nil, &ErrInUse{Why: why}
 	}
@@ -332,14 +338,10 @@ func (e *Engine) DeleteLocalProfile(sel, confirmName string, checkName bool) (*D
 	res := &DeleteResult{Name: p.Name, Family: p.Family, Path: clean, Trash: dest, IniBackup: bak, StoreBackup: sbak}
 	if m := e.Cfg.Mapping(clean); m != nil {
 		res.Unlinked, res.LogicalID = m.LogicalName, m.LogicalID
-		kept := e.Cfg.Mappings[:0:0]
-		for _, c := range e.Cfg.Mappings {
-			if c.Path != clean {
-				kept = append(kept, c)
-			}
-		}
-		e.Cfg.Mappings = kept
-		if err := e.St.SaveConfig(e.Cfg); err != nil {
+		if err := e.updateCfg(func(c *state.Config) error {
+			dropMappingsWhere(c, func(x state.Mapping) bool { return x.Path == clean })
+			return nil
+		}); err != nil {
 			return res, fmt.Errorf("the profile was moved to the trash, but removing its link failed: %w", err)
 		}
 	}

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
+import { launch } from "./launch.mjs";
 
 const E = process.env;
 const need = (k) => E[k] ?? (console.error("missing env " + k), process.exit(2));
@@ -56,7 +57,7 @@ const body = (page) => page.locator("body").innerText();
 
 console.log("##### device 1: the first device of the account");
 const p1 = await newPage();
-await p1.goto(URL1);
+await p1.goto(await launch(URL1));
 await step("the walkthrough is shown on a fresh device, and the approve code with its link", async () => {
   await p1.getByRole("heading", { name: "Set up foxsync" }).waitFor();
   await p1.getByTestId("approve-code").waitFor();
@@ -181,7 +182,7 @@ await step("the recovery-key endpoint refuses GET and a cross-site Origin", asyn
 
 console.log("##### device 2: a second computer of the same account");
 const p2 = await newPage();
-await p2.goto(URL2);
+await p2.goto(await launch(URL2));
 await step("device 2 gets its own code; approve it via the API as the account owner", async () => {
   await p2.getByTestId("approve-code").waitFor();
   const code = (await p2.getByTestId("approve-code").innerText()).trim();
@@ -200,7 +201,7 @@ await step("device 2 offers both ways to unlock side by side: recovery key and a
   return /^[A-Z2-7]{4}(-[A-Z2-7]{4}){3}$/.test(fp);
 });
 await step("device 1's GUI shows a banner that a device waits for a key, with a Share key button", async () => {
-  await p1.goto(URL1); // only the hash differs: reload to run the overview again
+  await p1.goto(await launch(URL1)); // only the hash differs: reload to run the overview again
   await p1.reload();
   await p1.getByTestId("key-request").waitFor({ timeout: 25_000 });
   await snap(p1, "d1-7-key-request-banner");
@@ -249,7 +250,7 @@ await step("device 2 finishes and sees the overview with the shared profile", as
 
 console.log("##### device 3: a third computer unlocks with the recovery key (no sharing from another device)");
 const p3 = await newPage();
-await p3.goto(URL3);
+await p3.goto(await launch(URL3));
 await step("device 3 gets its own code; approve it", async () => {
   await p3.getByTestId("approve-code").waitFor();
   const code = (await p3.getByTestId("approve-code").innerText()).trim();

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -150,6 +151,11 @@ func (e *Engine) RestoreTrash(sel string) (*RestoreTrashResult, error) {
 	for base, i := name, 2; taken[name]; i++ {
 		name = fmt.Sprintf("%s (restored %d)", base, i-1)
 	}
+	_, unlock, lerr := e.lockPath(context.Background(), dest)
+	if lerr != nil {
+		return nil, lerr
+	}
+	defer unlock()
 	if err := os.Rename(t.Path, dest); err != nil {
 		return nil, err
 	}
@@ -184,6 +190,11 @@ func (e *Engine) RegisterStray(sel, name string) (*NewProfileResult, error) {
 	if err := rootGuard(p.Root, p.Family); err != nil {
 		return nil, err
 	}
+	_, unlock, lerr := e.lockPath(context.Background(), p.Path)
+	if lerr != nil {
+		return nil, lerr
+	}
+	defer unlock()
 	if name == "" {
 		name = p.Name
 		if i := strings.IndexByte(name, '.'); i > 0 && i == 8 {

@@ -55,14 +55,10 @@ func (e *Engine) autoUnlinkDeleted(ctx context.Context, lid string) {
 			names[p.Path] = p.Name
 		}
 	}
-	kept := e.Cfg.Mappings[:0:0]
-	for _, c := range e.Cfg.Mappings {
-		if c.LogicalID != lid {
-			kept = append(kept, c)
-		}
-	}
-	e.Cfg.Mappings = kept
-	if err := e.St.SaveConfig(e.Cfg); err != nil {
+	if err := e.updateCfg(func(c *state.Config) error {
+		dropMappingsWhere(c, func(x state.Mapping) bool { return x.LogicalID == lid })
+		return nil
+	}); err != nil {
 		return // keep the notices out: the links are still there, the next round tries again
 	}
 	_, _ = e.St.UpdateSetup(func(s *state.Setup) { s.Done = true }) // a set-up device with nothing linked is not a first run

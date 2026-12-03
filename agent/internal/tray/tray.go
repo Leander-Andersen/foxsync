@@ -402,13 +402,14 @@ func (r *runner) openGUIAt(route string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		url, err := localui.EnsureServer(ctx, r.o.St, r.o.Exe)
-		if err != nil {
+		if _, err := localui.EnsureServer(ctx, r.o.St, r.o.Exe); err != nil {
 			fmt.Fprintf(r.o.Log, "tray: cannot start the GUI: %v\n", err)
 			return
 		}
-		if route != "" && strings.Contains(url, "#t=") {
-			url += "&go=" + route
+		url, err := localui.LaunchURL(ctx, r.o.St, route)
+		if err != nil {
+			fmt.Fprintf(r.o.Log, "tray: cannot start the GUI: %v\n", err)
+			return
 		}
 		if !localui.OpenBrowser(url) {
 			fmt.Fprintln(r.o.Log, "tray: could not open a browser (no display or no xdg-open)")

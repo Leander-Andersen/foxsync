@@ -22,7 +22,8 @@ trap cleanup EXIT
 two_machines || { echo "setup failed"; exit 1; }
 URLA=$(FOXSYNC_HOME=$HOMEA $FS gui --no-open 2>$SCR/guiA.err | head -1)
 URLB=$(FOXSYNC_HOME=$HOMEB $FS gui --no-open 2>$SCR/guiB.err | head -1)
-case "$URLA$URLB" in http://127.0.0.1:*http://127.0.0.1:*) echo "guis up";; *) echo "gui did not start"; cat $SCR/guiA.err $SCR/guiB.err; exit 1;; esac
+case "$URLA$URLB" in http://127.0.0.1:*/#c=*http://127.0.0.1:*/#c=*) echo "guis up";; *) echo "gui did not start"; cat $SCR/guiA.err $SCR/guiB.err; exit 1;; esac
+URLA=$(session_url $HOMEA); URLB=$(session_url $HOMEB)
 export GM_SERVER=$SERVER GM_URL_A=$URLA GM_URL_B=$URLB GM_SHOTS=$SHOTS GM_USER=$ADMIN_EMAIL GM_HOME_B=$HOMEB GM_LID=$LID GM_PA=$PA GM_PB=$PB FOXSYNC_HOME=$HOMEA
 node "$UI/tests/delete.mjs"; rc=$?
 echo "screenshots in $SHOTS"; ls "$SHOTS"

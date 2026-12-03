@@ -79,7 +79,9 @@ mkdir -p $FFHOME
 ( exec env HOME=$FFHOME MOZ_HEADLESS=1 FOXSYNC_HOME=$HOMEB FOXSYNC_BROWSER_ARGS=--headless FOXSYNC_FIREFOX=$FIREFOX \
     $FS ui --no-open > $SCR/ui.out 2> $SCR/ui.err ) & echo $! > $SCR/ui.pid
 for i in $(seq 1 30); do grep -q 'http://127.0.0.1' $SCR/ui.out 2>/dev/null && break; sleep 0.3; done
-LOCAL_URL=$(grep -o 'http://127.0.0.1:[0-9]*/#t=[0-9a-f]*' $SCR/ui.out | head -1)
+grep -q 'http://127.0.0.1:[0-9]*/#c=[0-9a-f]\{32\}$' $SCR/ui.out || { echo "ui printed no one-time launch address"; cat $SCR/ui.out; exit 1; }
+grep -q '#t=' $SCR/ui.out && { echo "ui printed the session token"; exit 1; }
+LOCAL_URL=$(session_url $HOMEB)
 [ -n "$LOCAL_URL" ] || { echo "ui did not start"; cat $SCR/ui.err; exit 1; }
 echo "ui pid $(cat $SCR/ui.pid) on ${LOCAL_URL%%#*}"
 

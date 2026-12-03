@@ -70,7 +70,8 @@ unset E2E_USER
 # the GUI of each device is started the way the installer does it: foxsync gui --server <origin>
 gui_url() { FOXSYNC_HOME=$1 $FS gui --server $SERVER --no-open 2>$1/gui.err | head -1; }
 URL1=$(gui_url $W1); URL2=$(gui_url $W2); URL3=$(gui_url $W3)
-case "$URL1$URL2$URL3" in http://127.0.0.1:*http://127.0.0.1:*http://127.0.0.1:*) echo "guis up: ${URL1%%#*} ${URL2%%#*}";; *) echo "gui did not start"; cat $W1/gui.err $W2/gui.err $W3/gui.err; exit 1;; esac
+case "$URL1$URL2$URL3" in http://127.0.0.1:*/#c=*http://127.0.0.1:*/#c=*http://127.0.0.1:*/#c=*) echo "guis up: ${URL1%%#*} ${URL2%%#*}";; *) echo "gui did not start"; cat $W1/gui.err $W2/gui.err $W3/gui.err; exit 1;; esac
+URL1=$(session_url $W1); URL2=$(session_url $W2); URL3=$(session_url $W3)
 
 export WIZ_SERVER=$SERVER WIZ_URL1=$URL1 WIZ_URL2=$URL2 WIZ_URL3=$URL3 WIZ_OTHER_KEY=$OTHER_KEY WIZ_SHOTS=$SHOTS WIZ_USER=$USER_EMAIL WIZ_FS=$FS
 export WIZ_HOME1=$W1 WIZ_HOME2=$W2 WIZ_HOME3=$W3

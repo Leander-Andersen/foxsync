@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -146,10 +147,11 @@ func (o *Onboarding) Start(server, name string) error {
 		if err != nil {
 			return err
 		}
-		cfg.Server = base.String()
-		if err := o.St.SaveConfig(cfg); err != nil {
+		srv := base.String()
+		if _, err := o.St.UpdateConfig(func(c *state.Config) error { c.Server = srv; return nil }); err != nil {
 			return err
 		}
+		cfg.Server = srv
 	}
 	if name != "" && !nameRE.MatchString(name) {
 		return errors.New("that device name is not allowed")
@@ -222,7 +224,7 @@ func (o *Onboarding) enroll(ctx context.Context, cfg *state.Config, server, name
 		*i = OnboardInfo{
 			State:       "waiting_approval",
 			UserCode:    start.UserCode,
-			ApproveURL:  strings.TrimRight(base.String(), "/") + "/app/#/enroll?code=" + start.UserCode,
+			ApproveURL:  strings.TrimRight(base.String(), "/") + "/app/#/enroll?code=" + url.QueryEscape(start.UserCode),
 			ExpiresAt:   expires.UnixMilli(),
 			Fingerprint: crypt.Fingerprint(ident.Recipient().String()),
 			DeviceName:  name,

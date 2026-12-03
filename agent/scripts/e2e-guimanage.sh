@@ -25,7 +25,8 @@ FOXSYNC_HOME=$HOMEA $FS daemon --tick 1s 2> $SCR/daemonA.log & PIDS="$PIDS $!"
 FOXSYNC_HOME=$HOMEB $FS daemon --tick 1s 2> $SCR/daemonB.log & PIDS="$PIDS $!"
 wait_for 15 grep -q "engine ready" $SCR/daemonA.log; wait_for 15 grep -q "engine ready" $SCR/daemonB.log
 URL=$(FOXSYNC_HOME=$HOMEA $FS gui --no-open 2>$SCR/gui.err | head -1)
-case "$URL" in http://127.0.0.1:*) echo "gui up: ${URL%%#*}";; *) echo "gui did not start"; cat $SCR/gui.err; exit 1;; esac
+case "$URL" in http://127.0.0.1:*/#c=*) echo "gui up: ${URL%%#*}";; *) echo "gui did not start"; cat $SCR/gui.err; exit 1;; esac
+URL=$(session_url $HOMEA)   # the tests mint their own one-time addresses from the session token
 export GM_SERVER=$SERVER GM_URL_A=$URL GM_SHOTS=$SHOTS GM_USER=$ADMIN_EMAIL GM_HOME_A=$HOMEA GM_FS=$FS GM_PA=$PA FOXSYNC_HOME=$HOMEA
 node "$UI/tests/manage.mjs"; rc=$?
 # 0.7.0 navigation (whole-row click targets, keyboard, breadcrumbs, back button, 360 px); runs after manage.mjs on the same devices

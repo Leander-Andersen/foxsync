@@ -29,6 +29,7 @@ import (
 	"foxsync/internal/release"
 	"foxsync/internal/service"
 	"foxsync/internal/state"
+	"foxsync/internal/textsafe"
 	"foxsync/internal/tray"
 	"foxsync/internal/uiassets"
 )
@@ -140,7 +141,7 @@ func main() {
 			code = 3
 		}
 		if err.Error() != "" {
-			fmt.Fprintln(os.Stderr, "foxsync:", err)
+			fmt.Fprintln(os.Stderr, "foxsync:", textsafe.Clean(err.Error()))
 		}
 		os.Exit(code)
 	}
@@ -176,6 +177,8 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 }
 
 func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) error {
+	// everything printed may contain names and messages from the server: no control sequences reach the terminal
+	out, errw = &textsafe.Writer{W: out}, &textsafe.Writer{W: errw}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		fmt.Fprint(out, usage)
 		return nil
@@ -712,7 +715,7 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 	var conflict *engine.ConflictError
 	var tally syncTally
 	for _, m := range ms {
-		fmt.Fprintf(out, "== %s (%s, %s)\n", m.LogicalName, m.Family, m.Path)
+		fmt.Fprintf(out, "== %s (%s, %s)\n", textsafe.Clean(m.LogicalName), m.Family, m.Path)
 		if cmd != "status" {
 			// a profile whose key this device lacks is skipped, not an error (unless it was asked for by name)
 			if err := e.CheckKey(ctx, m.LogicalID); err != nil {
@@ -974,13 +977,14 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 	// lets `foxsync gui` and the tray reuse this server instead of starting another one
 	_ = st.SaveUISession(state.UISession{URL: url, PID: os.Getpid()})
 	defer st.ClearUISession(os.Getpid())
-	fmt.Fprintf(out, "foxsync ui: %s\n", url)
-	fmt.Fprintln(out, "This address contains a one-time access token for this run. Do not share it. Press Ctrl+C to stop.")
+	launch := srv.LaunchURL("")
+	fmt.Fprintf(out, "foxsync ui: %s\n", launch)
+	fmt.Fprintln(out, "This address works once and for a minute; for a new one run: foxsync gui. Press Ctrl+C to stop.")
 	if !*noOpen && localui.NoBrowser() {
 		fmt.Fprintln(errw, "FOXSYNC_NO_BROWSER is set; open the address above in your browser")
 	} else if !*noOpen {
 		if p, err := exec.LookPath("xdg-open"); err == nil {
-			c := exec.Command(p, url)
+			c := exec.Command(p, launch)
 			c.Stdin, c.Stdout, c.Stderr = nil, nil, nil
 			if c.Start() == nil {
 				go func() { _ = c.Wait() }()
@@ -1018,7 +1022,7 @@ func printKeyStatus(ctx context.Context, e *engine.Engine, out, errw io.Writer) 
 		}
 	}
 	for _, i := range r.Issues {
-		fmt.Fprintf(out, "  key %s: could not register this device's copy: %s\n", i.KeyID, i.Message)
+		fmt.Fprintf(out, "  key %s: could not register this device's copy: %s\n", i.KeyID, textsafe.Clean(i.Message))
 	}
 	if len(r.Registered) > 0 {
 		fmt.Fprintf(out, "registered this device's copy of %d key(s) with the server\n", len(r.Registered))
@@ -1026,7 +1030,7 @@ func printKeyStatus(ctx context.Context, e *engine.Engine, out, errw io.Writer) 
 	if len(r.Needs) > 0 {
 		fmt.Fprintf(out, "%d profile(s) need a key this device does not have:\n", len(r.Needs))
 		for _, n := range r.Needs {
-			fmt.Fprintf(out, "  %s (%s) needs key %s\n", n.Name, n.ProfileID, n.KeyID)
+			fmt.Fprintf(out, "  %s (%s) needs key %s\n", textsafe.Clean(n.Name), n.ProfileID, n.KeyID)
 		}
 		fmt.Fprintln(out, "  share the key from a device that has it (foxsync share-key, or Devices > Share key in the GUI)")
 		fmt.Fprintln(out, "  or run: foxsync unlock --recovery-key <key>")
@@ -1045,7 +1049,7 @@ func cmdShareKey(ctx context.Context, e *engine.Engine, pos []string, fingerprin
 		}
 		fmt.Fprintln(out, "devices missing keys (compare the fingerprint on THAT device, then run: foxsync share-key <id> --fingerprint <XXXX-XXXX-XXXX-XXXX>):")
 		for _, d := range ds {
-			fmt.Fprintf(out, "  %s  %-20s  missing %d key(s)\n", d.ID, d.Name, len(d.Missing))
+			fmt.Fprintf(out, "  %s  %-20s  missing %d key(s)\n", d.ID, textsafe.Clean(d.Name), len(d.Missing))
 		}
 		return nil
 	}
@@ -1083,8 +1087,9 @@ func cmdGUI(ctx context.Context, st *state.State, args []string, out, errw io.Wr
 			return err
 		}
 		if cfg.DeviceID == "" && cfg.Server != base.String() {
-			cfg.Server = base.String()
-			if err := st.SaveConfig(cfg); err != nil {
+			srv := base.String()
+			cfg.Server = srv
+			if _, err := st.UpdateConfig(func(c *state.Config) error { c.Server = srv; return nil }); err != nil {
 				return err
 			}
 		}
@@ -1093,7 +1098,10 @@ func cmdGUI(ctx context.Context, st *state.State, args []string, out, errw io.Wr
 	if err != nil {
 		return err
 	}
-	url, err := localui.EnsureServer(ctx, st, exe)
+	if _, err := localui.EnsureServer(ctx, st, exe); err != nil {
+		return err
+	}
+	url, err := localui.LaunchURL(ctx, st, "")
 	if err != nil {
 		return err
 	}
@@ -1105,7 +1113,7 @@ func cmdGUI(ctx context.Context, st *state.State, args []string, out, errw io.Wr
 		fmt.Fprintln(errw, "no graphical session found (are you on SSH?); open this address in a browser on this computer:")
 	}
 	fmt.Fprintln(out, url)
-	fmt.Fprintln(out, "The address contains an access token for this run. Do not share it.")
+	fmt.Fprintln(out, "This address works once and for a minute; run foxsync gui again for a new one.")
 	return nil
 }
 

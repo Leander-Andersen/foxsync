@@ -6,6 +6,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
+import { launch } from "./launch.mjs";
 
 const E = process.env;
 const need = (k) => E[k] ?? (console.error("missing env " + k), process.exit(2));
@@ -70,11 +71,22 @@ const text = async (page) => (await page.locator("body").innerText()).replace(/\
 console.log("##### local mode (foxsync ui)");
 const local = await newPage();
 await step("token moves from the URL into sessionStorage and is stripped", async () => {
-  await local.goto(LOCAL);
+  await local.goto(await launch(LOCAL));
   await local.getByRole("heading", { name: "Profiles", level: 1 }).waitFor();
   const url = local.url();
   const stored = await local.evaluate(() => sessionStorage.getItem("foxsync.ui.token"));
-  return !url.includes("t=") && !url.includes(E.GUI_TOKEN) && stored === E.GUI_TOKEN;
+  return !url.includes("t=") && !url.includes("c=") && !url.includes(E.GUI_TOKEN) && stored === E.GUI_TOKEN;
+});
+await step("a launch code works once: the same address in a fresh tab does not log in", async () => {
+  const addr = await launch(LOCAL);
+  const a = await newPage();
+  await a.goto(addr);
+  await a.getByRole("heading", { name: "Profiles", level: 1 }).waitFor();
+  const b = await newPage();
+  await b.goto(addr); // the code is used up
+  await sleep(1500);
+  const stored = await b.evaluate(() => sessionStorage.getItem("foxsync.ui.token"));
+  return stored === null;
 });
 await step("overview shows both profiles with devices machine-A and machine-B", async () => {
   await local.locator('article[aria-label="Main profile"]').waitFor();
@@ -91,7 +103,7 @@ async function shots(label, baseUrl, views) {
   for (const scheme of ["light", "dark"]) {
     for (const [vp, size] of [["desktop", { width: 1280, height: 900 }], ["phone", { width: 390, height: 844 }]]) {
       const p = await newPage({ viewport: size, colorScheme: scheme });
-      await p.goto(baseUrl);
+      await p.goto(await launch(baseUrl));
       await p.getByRole("heading", { level: 1 }).first().waitFor();
       for (const [name, hash] of views) {
         await p.evaluate((h) => (location.hash = h), hash);
@@ -362,6 +374,14 @@ const raw = (opts) =>
 await step("no token -> 401", async () => (await raw({})) === 401);
 await step("wrong token -> 401", async () => (await raw({ headers: { authorization: "Bearer " + "0".repeat(64) } })) === 401);
 await step("right token -> 200", async () => (await raw({ headers: { authorization: "Bearer " + E.GUI_TOKEN } })) === 200);
+await step("launch endpoint without a token -> 401; exchange with no Origin -> 403", async () => {
+  const post = (path, headers, body) => new Promise((resolve) => {
+    const req = http.request({ host: "127.0.0.1", port: Number(E.GUI_PORT), path, method: "POST", headers: { "content-type": "application/json", ...headers } }, (res) => { res.resume(); res.on("end", () => resolve(res.statusCode)); });
+    req.on("error", () => resolve(0));
+    req.end(body);
+  });
+  return (await post("/local-api/launch", {}, "{}")) === 401 && (await post("/local-api/exchange", {}, JSON.stringify({ code: "0".repeat(32) }))) === 403;
+});
 await step("rebinding Host (right token) -> 403", async () => (await raw({ headers: { host: "evil.example", authorization: "Bearer " + E.GUI_TOKEN } })) === 403);
 await step("cross-site Origin on a POST (right token) -> 403", async () =>
   (await raw({ method: "POST", path: "/local-api/rename", body: "{}", headers: { origin: "https://evil.example", "content-type": "application/json", authorization: "Bearer " + E.GUI_TOKEN } })) === 403);

@@ -10,14 +10,41 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
-// MkdirPrivate creates dir (and parents) with mode 0700.
+// MkdirPrivate creates dir (and parents) with mode 0700. If dir already exists, is a real
+// directory (not a symlink) owned by this user and is open to group/other, it is tightened to 0700.
+// Only the last component is touched, never its parents. Call it only for foxsync's own directories.
 func MkdirPrivate(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	if fi, err := os.Lstat(dir); err == nil && fi.IsDir() && fi.Mode().Perm()&0o077 != 0 && ownedByMe(fi) {
+		return os.Chmod(dir, 0o700)
+	}
 	return nil
+}
+
+// TightenFile makes an existing regular file (not a symlink) that this user owns private (0600) if it
+// is open to group/other. A missing file is not an error.
+func TightenFile(name string) error {
+	fi, err := os.Lstat(name)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if fi.Mode().IsRegular() && fi.Mode().Perm()&0o077 != 0 && ownedByMe(fi) {
+		return os.Chmod(name, 0o600)
+	}
+	return nil
+}
+
+func ownedByMe(fi fs.FileInfo) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return !ok || int(st.Uid) == os.Getuid()
 }
 
 // WriteFileAtomic writes data to a temp file in the same directory, fsyncs it and renames it over

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"foxsync/internal/crypt"
 	"foxsync/internal/state"
 	"foxsync/internal/testknob"
+	"foxsync/internal/textsafe"
 )
 
 // keyPollEvery is how often a device that waits for a shared key asks the server (5 s; e2e shortens it).
@@ -82,7 +84,7 @@ func Enroll(ctx context.Context, st *state.State, o EnrollOpts) error {
 	if err != nil {
 		return fmt.Errorf("start enrollment: %w", err)
 	}
-	fmt.Fprintf(o.Out, "\nTo approve this device, open:\n  %s\nand enter the code:  %s\n(or open %s?code=%s)\n(the code expires in %d minutes)\n\nKey fingerprint: %s\n(compare this when sharing the key: the GUI on your other device asks you to type it)\n\nWaiting for approval...\n", start.VerifyURL, start.UserCode, start.VerifyURL, start.UserCode, start.ExpiresIn/60, crypt.Fingerprint(ident.Recipient().String()))
+	fmt.Fprintf(o.Out, "\nTo approve this device, open:\n  %s\nand enter the code:  %s\n(or open %s?code=%s)\n(the code expires in %d minutes)\n\nKey fingerprint: %s\n(compare this when sharing the key: the GUI on your other device asks you to type it)\n\nWaiting for approval...\n", textsafe.Clean(start.VerifyURL), textsafe.Clean(start.UserCode), textsafe.Clean(start.VerifyURL), url.QueryEscape(start.UserCode), start.ExpiresIn/60, crypt.Fingerprint(ident.Recipient().String()))
 
 	deadline := time.Now().Add(time.Duration(start.ExpiresIn) * time.Second)
 	interval := time.Duration(start.Interval) * time.Second
@@ -143,7 +145,11 @@ func persistEnrollment(st *state.State, cfg *state.Config, server, name string, 
 	cfg.Server = server
 	cfg.DeviceID = res.DeviceID
 	cfg.DeviceName = name
-	return st.SaveConfig(cfg)
+	_, err := st.UpdateConfig(func(c *state.Config) error {
+		c.Server, c.DeviceID, c.DeviceName = server, res.DeviceID, name
+		return nil
+	})
+	return err
 }
 
 // newFirstKey generates the account's first master key, uploads its copy wrapped for this device and

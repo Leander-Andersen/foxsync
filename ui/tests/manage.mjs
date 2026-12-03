@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
+import { launch } from "./launch.mjs";
 
 const E = process.env;
 const need = (k) => E[k] ?? (console.error("missing env " + k), process.exit(2));
@@ -59,7 +60,7 @@ const cli = async (...args) => {
 
 console.log("##### local GUI, device A");
 const a = await newPage();
-await a.goto(URL_A);
+await a.goto(await launch(URL_A));
 await a.getByRole("heading", { name: "Profiles" }).waitFor();
 
 await step("overview: the Refresh button shows an 'Updated hh:mm:ss' stamp and it moves after a refresh", async () => {

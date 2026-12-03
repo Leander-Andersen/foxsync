@@ -101,8 +101,13 @@ rm -f $SCR/opened
 $STUB click "$NAME" "$IPATH" "Open foxsync" >/dev/null && ok "clicked Open foxsync" || bad "click Open"
 for i in $(seq 1 60); do [ -s $SCR/opened ] && break; sleep 0.3; done
 URL=$(cat $SCR/opened 2>/dev/null)
-case "$URL" in http://127.0.0.1:*/#t=*) ok "xdg-open was asked for the local GUI";; *) bad "xdg-open got [$URL]"; sed 's/^/    tray.out: /' $SCR/tray.out; sed 's/^/    ui.log: /' $HOMEA/.local/share/foxsync/ui.log 2>/dev/null;; esac
-PORT=$(echo "$URL" | sed 's|http://127.0.0.1:\([0-9]*\)/.*|\1|'); TOK=${URL##*#t=}
+case "$URL" in http://127.0.0.1:*/#c=*) ok "xdg-open was asked for the local GUI (one-time launch code, no session token)";; *) bad "xdg-open got [$URL]"; sed 's/^/    tray.out: /' $SCR/tray.out; sed 's/^/    ui.log: /' $HOMEA/.local/share/foxsync/ui.log 2>/dev/null;; esac
+PORT=$(echo "$URL" | sed 's|http://127.0.0.1:\([0-9]*\)/.*|\1|'); SURL=$(session_url $HOMEA); TOK=${SURL##*#t=}
+case "$URL" in *"$TOK"*) bad "the session token is in the browser address";; *) ok "the session token is not in the browser address";; esac
+code=${URL##*#c=}; ex=$(curl -s -X POST -H "Origin: http://127.0.0.1:$PORT" -H "Content-Type: application/json" --data "{\"code\":\"$code\"}" http://127.0.0.1:$PORT/local-api/exchange)
+[ "$(echo "$ex" | json_get token 2>/dev/null)" = "$TOK" ] && ok "the launch code buys the session token once" || bad "exchange gave [$ex]"
+ex2=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Origin: http://127.0.0.1:$PORT" -H "Content-Type: application/json" --data "{\"code\":\"$code\"}" http://127.0.0.1:$PORT/local-api/exchange)
+[ "$ex2" = 401 ] && ok "...and not a second time" || bad "second exchange answered $ex2"
 st=$(curl -s -H "Authorization: Bearer $TOK" http://127.0.0.1:$PORT/local-api/status)
 echo "$st" | grep -q '"stage":""' && ok "the GUI answers; device is fully set up (no walkthrough)" || bad "GUI status: $st"
 if [ -s $HOMEA/.local/share/foxsync/ui-session.json ]; then
@@ -110,7 +115,7 @@ if [ -s $HOMEA/.local/share/foxsync/ui-session.json ]; then
   m=$(stat -c %a $HOMEA/.local/share/foxsync/ui-session.json); [ "$m" = 600 ] && ok "ui-session.json is mode 600" || bad "ui-session.json mode $m"
 fi
 # no display for these two: gui must print the address of the running server instead of starting another
-out=$(env -u DISPLAY -u WAYLAND_DISPLAY $FS gui 2>/dev/null </dev/null | head -1); [ -n "$URL" ] && [ "$out" = "$URL" ] && ok "foxsync gui reuses the running GUI server" || bad "gui printed [$out], wanted [$URL]"
+out=$(env -u DISPLAY -u WAYLAND_DISPLAY $FS gui 2>/dev/null </dev/null | head -1); case "$out" in http://127.0.0.1:$PORT/#c=*) [ "$out" != "$URL" ] && ok "foxsync gui reuses the running GUI server (and prints a new one-time address)" || bad "gui printed the used-up address again";; *) bad "gui printed [$out], wanted an address on port $PORT";; esac
 
 echo "##### another computer waits for this computer's key: status line, menu entry, one notification, GUI on Devices"
 HOMEW=$SCR/machW; mkdir -p $HOMEW
@@ -132,7 +137,7 @@ check "...only once for that computer" test "$(grep -c 'a new computer is waitin
 rm -f $SCR/opened
 $STUB click "$NAME" "$IPATH" "Share key with machine-W…" >/dev/null && ok "clicked the Share key entry" || bad "click Share key failed"
 for i in $(seq 1 60); do [ -s $SCR/opened ] && break; sleep 0.3; done
-case "$(cat $SCR/opened 2>/dev/null)" in http://127.0.0.1:*/#t=*\&go=/devices) ok "the GUI was opened on the Devices page";; *) bad "xdg-open got [$(cat $SCR/opened 2>/dev/null)]";; esac
+case "$(cat $SCR/opened 2>/dev/null)" in http://127.0.0.1:*/#c=*\&go=/devices) ok "the GUI was opened on the Devices page";; *) bad "xdg-open got [$(cat $SCR/opened 2>/dev/null)]";; esac
 FOXSYNC_HOME=$HOMEA $FS share-key $DEV_W --fingerprint $FP_W > $SCR/shareW.out 2>&1
 check "sharing the key works (CLI)" grep -q 'shared key' $SCR/shareW.out
 wait_for 30 bash -c "! $STUB inspect '$NAME' '$IPATH' | grep -q '^menu \"Share key with machine-W…\" enabled=true visible=true'"

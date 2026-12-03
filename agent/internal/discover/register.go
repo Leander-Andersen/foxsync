@@ -68,7 +68,7 @@ var ErrNotListed = errors.New("not listed in profiles.ini")
 // [General], comments, ordering) is kept byte for byte; the write is atomic. It refuses when any
 // profile of the root is in use (a running browser rewrites profiles.ini on exit and would drop
 // the entry) or when the name is taken.
-func RegisterProfile(root, name, relPath string) (int, error) {
+func registerProfile(root, name, relPath string) (int, error) {
 	if name == "" || strings.ContainsAny(name, "\r\n\x00") {
 		return 0, errors.New("invalid profile name")
 	}
@@ -121,7 +121,7 @@ func RegisterProfile(root, name, relPath string) (int, error) {
 // else in the file is kept byte for byte (other sections, [Install...], comments, line endings); the write is
 // atomic and the previous file is saved as profiles.ini.foxsync-bak-<stamp> first. It refuses while any
 // profile of the root is in use (a running browser rewrites profiles.ini on exit). Returns the backup path.
-func UnregisterProfile(root, dir, stamp string) (string, error) {
+func unregisterProfile(root, dir, stamp string) (string, error) {
 	if p, busy := RootInUse(root); busy {
 		return "", fmt.Errorf("a profile in %s is in use (%s); close the browser first", root, filepath.Base(p))
 	}

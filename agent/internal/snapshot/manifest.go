@@ -69,6 +69,48 @@ var storageAttrRE = regexp.MustCompile(`^(\^[A-Za-z0-9=&_.%-]{1,200})?$`)
 // ValidExtID says whether an extension id is safe to use in a file name.
 func ValidExtID(id string) bool { return extIDRE.MatchString(id) && id != "." && id != ".." }
 
+// validateExtEntry checks the extensions.json add-on object that a manifest carries: it must be
+// about the extension it is filed under, live in the profile location, and point (if it names a
+// path at all) below the profile directory token.
+func validateExtEntry(id string, entry map[string]json.RawMessage) error {
+	if entry == nil {
+		return nil
+	}
+	str := func(k string) (string, bool, error) {
+		raw, ok := entry[k]
+		if !ok {
+			return "", false, nil
+		}
+		var v string
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return "", true, fmt.Errorf("manifest: extension %q: %s is not a string", id, k)
+		}
+		return v, true, nil
+	}
+	if v, ok, err := str("id"); err != nil {
+		return err
+	} else if ok && v != id {
+		return fmt.Errorf("manifest: extension entry id %q does not match %q", v, id)
+	}
+	if v, ok, err := str("location"); err != nil {
+		return err
+	} else if ok && v != "app-profile" {
+		return fmt.Errorf("manifest: extension %q has location %q", id, v)
+	}
+	if v, ok, err := str("path"); err != nil {
+		return err
+	} else if ok {
+		rest, found := strings.CutPrefix(v, ProfileToken+"/")
+		if !found {
+			return fmt.Errorf("manifest: extension %q path is outside the profile", id)
+		}
+		if _, err := fsutil.SafeRel(rest); err != nil {
+			return fmt.Errorf("manifest: extension %q path: %w", id, err)
+		}
+	}
+	return nil
+}
+
 // SplitStorageKey splits an ExtRecord.Storage key into the origin attribute suffix and the path.
 func SplitStorageKey(k string) (attrs, rel string, err error) {
 	attrs, rel, ok := strings.Cut(k, "|")
@@ -137,6 +179,9 @@ func ParseManifest(b []byte) (*Manifest, error) {
 	for id, r := range m.Extensions {
 		if !ValidExtID(id) || r == nil {
 			return nil, fmt.Errorf("manifest: bad extension id %q", id)
+		}
+		if err := validateExtEntry(id, r.Entry); err != nil {
+			return nil, err
 		}
 		if r.XPI != nil {
 			if err := chunksOK(*r.XPI); err != nil {

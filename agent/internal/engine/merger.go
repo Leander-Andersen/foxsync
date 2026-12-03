@@ -79,7 +79,7 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 		if err != nil {
 			return "", fmt.Errorf("load remote head: %w", err)
 		}
-		res, err := merge.Merge(baseM, c.Local, remoteM, merge.Options{Store: st, Now: time.Now().Unix(), MaxChunk: crypt.ChunkSize})
+		res, err := merge.Merge(baseM, c.Local, remoteM, merge.Options{Store: st, Now: time.Now().Unix(), MaxChunk: crypt.ChunkSize, TmpDir: e.St.TmpDir()})
 		if err != nil {
 			return "", fmt.Errorf("merge: %w", err)
 		}

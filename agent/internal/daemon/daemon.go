@@ -27,6 +27,7 @@ import (
 	"foxsync/internal/release"
 	"foxsync/internal/state"
 	"foxsync/internal/testknob"
+	"foxsync/internal/textsafe"
 )
 
 type Options struct {
@@ -155,7 +156,7 @@ func (d *Daemon) notify(summary, body string) {
 	if err != nil {
 		return
 	}
-	_ = exec.Command(p, "-a", "foxsync", "--", summary, body).Start()
+	_ = exec.Command(p, "-a", "foxsync", "--", textsafe.Markup(summary), textsafe.Markup(body)).Start()
 }
 
 // Run loops until ctx is cancelled (SIGTERM). The caller holds the single-instance lock.

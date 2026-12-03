@@ -34,6 +34,19 @@ var (
 	winRE   = regexp.MustCompile(`[A-Za-z]:\\[^\s"']*`)
 	// an absolute unix path: a "/" at the start or after a delimiter, followed by a path character
 	absRE = regexp.MustCompile(`(^|[\s"'(=\[:,])/[A-Za-z0-9._~+@%\-][^\s"'():,\]]*`)
+
+	ageKeyRE = regexp.MustCompile(`(?i)AGE-SECRET-KEY-1[A-Z0-9]+`)
+	ipv4RE   = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?\b`)
+	ipv6RE   = regexp.MustCompile(`(?i)(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,6}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,5})?|::(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4}|::1\b`)
+	// host:port, "lookup <host>" and names under the usual top-level domains; file names such as
+	// prefs.js or x.default are not matched
+	hostPortRE = regexp.MustCompile(`\b(?:[A-Za-z0-9-]+\.)*[A-Za-z][A-Za-z0-9-]*:\d{2,5}\b`)
+	lookupRE   = regexp.MustCompile(`(lookup\s+)[^\s:]+`)
+	fqdnRE     = regexp.MustCompile(`(?i)\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|no|dev|app|eu|local|lan|home|internal|cloud|me|co|uk|de|se|dk|fi|nl|fr)\b`)
+	extGUIDRE  = regexp.MustCompile(`(?i)\{[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}`)
+	extAtRE    = regexp.MustCompile(`[A-Za-z0-9._+\-]+@[A-Za-z0-9._\-]+`)
+	blobRE     = regexp.MustCompile(`[A-Za-z0-9+/_\-]{32,}`)
+	quotedRE   = regexp.MustCompile(`"[^"\n]{1,200}"`)
 )
 
 const maxStr = 300
@@ -44,6 +57,14 @@ func Scrub(s string) string {
 	s = urlRE.ReplaceAllString(s, "<url>")
 	s = emailRE.ReplaceAllString(s, "<email>")
 	s = tokenRE.ReplaceAllString(s, "<token>")
+	s = ageKeyRE.ReplaceAllString(s, "<token>")
+	s = ipv4RE.ReplaceAllString(s, "<ip>")
+	s = ipv6RE.ReplaceAllString(s, "<ip>")
+	s = lookupRE.ReplaceAllString(s, "${1}<host>")
+	s = hostPortRE.ReplaceAllString(s, "<host>")
+	s = fqdnRE.ReplaceAllString(s, "<host>")
+	s = extGUIDRE.ReplaceAllString(s, "<ext>")
+	s = extAtRE.ReplaceAllString(s, "<ext>")
 	homesMu.Lock()
 	hs := append([]string(nil), homes...)
 	homesMu.Unlock()
@@ -63,6 +84,14 @@ func Scrub(s string) string {
 	}
 	s = winRE.ReplaceAllString(s, "<path>")
 	s = absRE.ReplaceAllString(s, "${1}<path>")
+	s = blobRE.ReplaceAllString(s, "<blob>")
+	// names chosen by the user (profiles, devices) arrive %q-quoted in error messages
+	s = quotedRE.ReplaceAllStringFunc(s, func(q string) string {
+		if inner := q[1 : len(q)-1]; strings.HasPrefix(inner, "<") && strings.HasSuffix(inner, ">") {
+			return q
+		}
+		return `"<name>"`
+	})
 	if len(s) > maxStr {
 		s = s[:maxStr]
 	}
@@ -84,6 +113,12 @@ func RelFile(p string) string {
 	for i, s := range segs {
 		if strings.Contains(s, "+++") || strings.Contains(s, "^") {
 			segs[i] = "<origin>"
+		}
+		if strings.HasSuffix(s, ".xpi") {
+			segs[i] = "<ext>.xpi" // names an installed add-on
+		}
+		if i > 0 && segs[i-1] == "browser-extension-data" {
+			segs[i] = "<ext>"
 		}
 	}
 	out := Scrub(strings.Join(segs, "/"))

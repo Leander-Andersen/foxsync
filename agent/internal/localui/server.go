@@ -55,10 +55,11 @@ type Server struct {
 	mu      sync.Mutex
 	lastReq time.Time
 
-	eng  engineCache
-	onb  *engine.Onboarding
-	jobs *jobStore
-	opMu sync.Mutex // one mutating operation at a time
+	launch launchCodes
+	eng    engineCache
+	onb    *engine.Onboarding
+	jobs   *jobStore
+	opMu   sync.Mutex // one mutating operation at a time
 
 	updMu         sync.Mutex
 	updCache      map[string]any
@@ -91,7 +92,8 @@ func New(st *state.State, o Options) (*Server, error) {
 
 func (s *Server) Port() int { return s.ln.Addr().(*net.TCPAddr).Port }
 
-// URL is the address to open: the token rides in the fragment, which browsers never send to servers.
+// URL is the address kept in the 0600 session file for the owner's own tools (the token rides in the
+// fragment). It is never given to a browser: see LaunchURL.
 func (s *Server) URL() string { return fmt.Sprintf("http://127.0.0.1:%d/#t=%s", s.Port(), s.Token) }
 
 func (s *Server) logf(f string, a ...any) { fmt.Fprintf(s.Opt.Log, f+"\n", a...) }
@@ -179,6 +181,7 @@ func (s *Server) handler() http.Handler {
 		writeJSON(w, 200, map[string]any{"ok": true})
 		go func() { time.Sleep(200 * time.Millisecond); s.Stop() }()
 	})
+	mux.HandleFunc("POST /local-api/launch", s.launchHandler)
 	mux.Handle("GET /", static)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -192,9 +195,13 @@ func (s *Server) handler() http.Handler {
 			http.Error(w, "forbidden host", http.StatusForbidden)
 			return
 		}
+		if r.URL.Path == "/local-api/exchange" {
+			s.exchange(w, r)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/local-api/") {
 			if !s.tokenOK(r) {
-				writeErr(w, 401, "unauthorized", "Missing or wrong access token. Open the address that `foxsync ui` printed.")
+				writeErr(w, 401, "unauthorized", "Missing or wrong access token. Open foxsync again from the tray menu or with: foxsync gui")
 				return
 			}
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {

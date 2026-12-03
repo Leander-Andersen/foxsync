@@ -32,6 +32,9 @@ func Alive(sess *state.UISession) bool {
 	if len(tok) != 64 {
 		return false
 	}
+	if !ours(sess) { // a stale file whose port someone else now answers on
+		return false
+	}
 	req, err := http.NewRequest("GET", "http://"+u.Host+"/local-api/status", nil)
 	if err != nil {
 		return false
@@ -54,6 +57,9 @@ func sessionCall(sess *state.UISession, method, path string, timeout time.Durati
 	u, err := url.Parse(sess.URL)
 	if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Port() == "" {
 		return nil, errors.New("bad session address")
+	}
+	if !ours(sess) {
+		return nil, errors.New("the session file does not name a foxsync server of this user")
 	}
 	tok := strings.TrimPrefix(u.Fragment, "t=")
 	req, err := http.NewRequest(method, "http://"+u.Host+path, strings.NewReader("{}"))
