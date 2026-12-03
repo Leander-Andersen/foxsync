@@ -47,6 +47,9 @@ mkdir -p $SCR/dist/agent/0.1.1 && cp $SCR/foxsync-0.1.1 $SCR/dist/agent/0.1.1/fo
 SHA=$(sha256sum $SCR/foxsync-0.1.1 | cut -d' ' -f1); SIZE=$(stat -c %s $SCR/foxsync-0.1.1)
 printf '{"version":"0.1.1","files":{"foxsync-linux-%s":{"sha256":"%s","size":%s}},"published_at":"2026-12-03T00:00:00Z"}\n' $ARCH $SHA $SIZE > $SCR/dist/agent/manifest.json
 openssl pkeyutl -sign -rawin -inkey $SCR/sign.pem -in $SCR/dist/agent/manifest.json -out $SCR/sig.bin && openssl base64 -A -in $SCR/sig.bin > $SCR/dist/agent/manifest.json.sig; echo >> $SCR/dist/agent/manifest.json.sig
+# 0.7.1: the Worker refuses to serve an agent release whose manifest does not verify against its release key; trust the throwaway key
+# (RELEASE_PUBKEY, the bare base64 body of the PEM) by restarting the scratch worker, keeping its state
+FOXSYNC_E2E_EXTRA_VARS="--var RELEASE_PUBKEY:$(grep -v '^-----' $SCR/pub.pem | tr -d '\n')" bash "$H/e2e-worker.sh" resume >/dev/null || { echo "worker restart failed"; exit 1; }
 r2put() { (cd "$AGENT/../worker" && npx wrangler r2 object put "foxsync-blobs/$1" --file "$2" --content-type "$3" --local --persist-to "$FOXSYNC_E2E_WRANGLER_STATE" >$SCR/r2put.log 2>&1); }
 r2put agent/0.1.1/foxsync-linux-$ARCH $SCR/dist/agent/0.1.1/foxsync-linux-$ARCH application/octet-stream && r2put agent/manifest.json.sig $SCR/dist/agent/manifest.json.sig text/plain && r2put agent/manifest.json $SCR/dist/agent/manifest.json application/json || { echo "R2 upload failed"; cat $SCR/r2put.log; exit 1; }
 check "the scratch worker serves the signed manifest" bash -c "curl -fsS $SERVER/agent/manifest.json | grep -q '\"version\":\"0.1.1\"'"

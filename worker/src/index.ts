@@ -7,13 +7,13 @@ import { adminListEnrollments, enrollPoll, enrollStart, tokenExchange, userDecid
 import { diagEnabled, postDiag } from "./diag";
 import { runCron } from "./gc";
 import { ensureSchema } from "./schema";
-import { installScript } from "./install";
+import { installScript, releasePubkeyFor } from "./install";
 import * as K from "./keys";
 import * as O from "./overview";
 import * as P from "./profiles";
 import * as S from "./syncctl";
 import * as U from "./users";
-import { HttpError, json, readJson } from "./util";
+import { APP_CSP, HttpError, PLAIN_CSP, json, readJson } from "./util";
 
 export { ProfileDO } from "./do";
 
@@ -47,7 +47,7 @@ function add(method: string, pattern: string, scope: Route["scope"], handler: Ro
 }
 
 // ---- public ----
-add("GET", "/install.sh", "public", async (c) => installScript(c.req.url));
+add("GET", "/install.sh", "public", async (c) => installScript(c.req.url, releasePubkeyFor(c.env)));
 add("GET", "/policy", "public", async () => json(policy, 200, { "cache-control": "public, max-age=300" }));
 add("POST", "/api/enroll/start", "public", (c) => enrollStart(c.req, c.env));
 add("POST", "/api/enroll/poll", "public", (c) => enrollPoll(c.req, c.env));
@@ -231,10 +231,13 @@ async function route(req: Request, env: Env): Promise<Response> {
   return r.handler({ req, env, url, p, dev, user: null as unknown as UserCtx, acc: null as unknown as AccountInfo });
 }
 
-function finish(res: Response, isApi: boolean): Response {
+function finish(res: Response, isApi: boolean, pathname = ""): Response {
   const out = new Response(res.body, res);
   out.headers.set("x-content-type-options", "nosniff");
   out.headers.set("referrer-policy", "no-referrer");
+  out.headers.set("x-frame-options", "DENY");
+  const isApp = (pathname === "/app" || pathname.startsWith("/app/")) && !pathname.startsWith("/app/api/");
+  out.headers.set("content-security-policy", isApp ? APP_CSP : PLAIN_CSP);
   if (isApi && !out.headers.has("cache-control")) out.headers.set("cache-control", "no-store");
   return out;
 }
@@ -244,16 +247,16 @@ export default {
     const pn = new URL(req.url).pathname;
     const isApi = pn.startsWith("/api/") || pn.startsWith("/app/api/");
     try {
-      return finish(await route(req, env), isApi);
+      return finish(await route(req, env), isApi, pn);
     } catch (e) {
       if (e instanceof HttpError) {
         const headers: Record<string, string> = {};
         if (e.status === 401 && new URL(req.url).pathname.startsWith("/api/")) headers["www-authenticate"] = "Bearer";
-        return finish(json({ error: e.code, ...e.extra }, e.status, headers), true);
+        return finish(json({ error: e.code, ...e.extra }, e.status, headers), true, pn);
       }
       // never log request content or tokens, only the error class
       console.error("unhandled", e instanceof Error ? e.name + ": " + e.message.slice(0, 200) : typeof e);
-      return finish(json({ error: "internal" }, 500), true);
+      return finish(json({ error: "internal" }, 500), true, pn);
     }
   },
 

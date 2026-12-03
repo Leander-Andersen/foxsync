@@ -54,6 +54,7 @@ export default defineConfig({
         },
       },
       {
+        plugins: [pemAsText],
         test: {
           name: "node",
           environment: "node",

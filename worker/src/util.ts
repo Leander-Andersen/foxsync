@@ -191,3 +191,13 @@ export function auditStmt(env: Env, actor: string, action: string, target: strin
     detail ? JSON.stringify(detail) : null,
   );
 }
+
+/**
+ * CSP for the built GUI (a Preact SPA: one same-origin module script and stylesheet, same-origin fetches). Inline style
+ * attributes are used by the views, hence style-src 'unsafe-inline'; scripts stay 'self' only. Clickjacking: frame-ancestors.
+ */
+export const APP_CSP =
+  "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; " +
+  "manifest-src 'self'; base-uri 'none'; form-action 'self'; object-src 'none'; frame-ancestors 'none'";
+/** Everything else (API, install script, agent files) is never a page: no sources at all, never framed. */
+export const PLAIN_CSP = "default-src 'none'; frame-ancestors 'none'";
