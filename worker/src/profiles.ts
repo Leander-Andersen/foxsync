@@ -1,5 +1,6 @@
 import type { DeviceCtx } from "./auth";
 import type { CommitResult } from "./do";
+import { quotaExceeded } from "./quota";
 import {
   HEX64_RE,
   HttpError,
@@ -304,6 +305,7 @@ export async function commit(req: Request, env: Env, dev: DeviceCtx, pid: string
   });
   if (res.status === "conflict") return json({ error: "conflict", head: res.head }, 409);
   if (res.status === "manifest_missing") throw new HttpError(422, "manifest_blob_missing");
+  if (res.status === "snapshot_rows_exceeded") throw quotaExceeded("snapshot_rows", res.limit, res.used);
   return json({ id: res.id }, 201);
 }
 

@@ -27,7 +27,7 @@ import (
 // -wal/-journal/-shm side file, or a deferred (locked) file.
 
 // IndexVersion is the on-disk format; bump it to invalidate every index.
-const IndexVersion = 1
+const IndexVersion = 2 // 2: chunk lengths (content-defined chunks)
 
 // RacyWindow: a file whose mtime lies this close to the moment it was staged may still change
 // within the same timestamp tick without its signature changing, so it is never trusted.
@@ -60,6 +60,7 @@ type IndexEntry struct {
 	Hashed     bool     `json:"hashed,omitempty"`
 	StagedSize int64    `json:"staged_size,omitempty"`
 	Chunks     []string `json:"chunks,omitempty"`
+	Lens       []int    `json:"lens,omitempty"` // plaintext length of each chunk
 	// Plain: the staged bytes equal the source bytes (a plain or raw copy), so the live file can
 	// serve the chunks if one has to be uploaded again. False for VACUUMed databases.
 	Plain bool `json:"plain,omitempty"`
@@ -179,9 +180,9 @@ func (s *Staged) Index(env string) *FileIndex {
 	for rel, r := range s.rec {
 		e := *r
 		if sf := s.byRel[rel]; sf != nil && sf.Chunks != nil && !e.Unsafe {
-			e.Hashed, e.StagedSize, e.Chunks, e.Plain = true, sf.Size, sf.Chunks, sf.Plain
+			e.Hashed, e.StagedSize, e.Chunks, e.Lens, e.Plain = true, sf.Size, sf.Chunks, sf.Lens, sf.Plain
 		} else {
-			e.Hashed, e.StagedSize, e.Chunks, e.Plain = false, 0, nil, false
+			e.Hashed, e.StagedSize, e.Chunks, e.Lens, e.Plain = false, 0, nil, nil, false
 		}
 		idx.Files[rel] = e
 	}
