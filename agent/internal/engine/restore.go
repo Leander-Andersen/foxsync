@@ -100,7 +100,7 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 		if sid == "" {
 			continue // empty layer: nothing to apply, local files of that layer stay
 		}
-		man, _, err := e.fetchLayer(ctx, sid)
+		man, _, err := e.fetchLayer(ctx, m.LogicalID, l.Name, sid, override[l.Name] == "") // a snapshot the owner chose may be older than the head
 		if err != nil {
 			return nil, fmt.Errorf("layer %s: %w", l.Name, err)
 		}
@@ -305,7 +305,7 @@ func (e *Engine) recordApplied(ctx context.Context, m state.Mapping, applied map
 		if ok {
 			stab = layers[l.Target]
 		} else if sid, ok = pre[l.Name]; ok {
-			_, _, stab, _ = e.LoadManifest(ctx, sid)
+			_, _, stab, _ = e.LoadManifest(ctx, m.LogicalID, l.Name, sid)
 		} else {
 			continue
 		}

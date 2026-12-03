@@ -3,7 +3,12 @@
 //
 // Layout of a layer manifest (DESIGN section 3), JSON then age(zstd()) as a blob:
 //
-//	{"v":1,"layer":"common","prefs":{...},"bookmarks":{...},"files":{"path":{mode,mtime,size,chunks}}}
+//	{"v":2,"layer":"common","profile_id":"...","parent":"...","gen":7,"created_at":1700000000,"prefs":{...},...}
+//
+// Version 2 (0.8.0, DESIGN section 31) puts the manifest's own identity inside the encryption: the synced profile and layer
+// it belongs to, its parent snapshot and a generation counter (max of the parents' generations + 1, 1 for the first), so a
+// server that swaps manifests between profiles or layers, or serves an old snapshot as the head, is caught. Version 1
+// manifests (no identity) stay readable until a version 2 one was seen for the same (profile, layer).
 //
 // Extensions are per-extension-id records (the extensions.json entry, the XPI and the extension's
 // storage), never per profile-local UUID: the UUID is remapped when a layer is materialised.
@@ -22,7 +27,11 @@ import (
 	"foxsync/internal/prefs"
 )
 
-const ManifestVersion = 1
+// ManifestVersion is the version writers produce; ParseManifest also reads MinManifestVersion.
+const (
+	ManifestVersion    = 2
+	MinManifestVersion = 1
+)
 
 type FileEntry struct {
 	Mode   uint32   `json:"mode"`
@@ -53,8 +62,13 @@ type ConflictEntry struct {
 }
 
 type Manifest struct {
-	V          int                   `json:"v"`
-	Layer      string                `json:"layer"`
+	V     int    `json:"v"`
+	Layer string `json:"layer"`
+	// Version 2 identity (all four are set by the writer right before upload; see Manifest.Stamp).
+	ProfileID  string                `json:"profile_id,omitempty"`
+	Parent     string                `json:"parent,omitempty"` // snapshot id this one was committed on ("" = the first)
+	Gen        int64                 `json:"gen,omitempty"`    // max(parent gens, highest gen the writer ever saw) + 1
+	CreatedAt  int64                 `json:"created_at,omitempty"`
 	Prefs      map[string]any        `json:"prefs,omitempty"`
 	Bookmarks  *places.Tree          `json:"bookmarks,omitempty"`
 	Extensions map[string]*ExtRecord `json:"extensions,omitempty"`
@@ -90,8 +104,11 @@ func ParseManifest(b []byte) (*Manifest, error) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		return nil, fmt.Errorf("manifest: %w", err)
 	}
-	if m.V != ManifestVersion {
+	if m.V < MinManifestVersion || m.V > ManifestVersion {
 		return nil, fmt.Errorf("manifest: unsupported version %d", m.V)
+	}
+	if m.Gen < 0 || m.CreatedAt < 0 {
+		return nil, errors.New("manifest: bad generation")
 	}
 	if m.Files == nil {
 		m.Files = map[string]FileEntry{}
@@ -222,13 +239,44 @@ func (m *Manifest) Size() int64 {
 	return n
 }
 
-// Canonical re-marshals a manifest without its Conflicts audit trail and bookmark tombstones: two manifests with equal
-// canonical bytes hold the same content.
+// Stamp sets the version 2 identity of a manifest that is about to be committed: the synced profile and layer it belongs to,
+// the snapshot it is committed on ("" for the first) and its generation, which is above every generation in parentGens and
+// above floor (the highest generation this device has seen for the layer), so it also grows after a restore of an old
+// snapshot.
+func (m *Manifest) Stamp(profileID, layer, parent string, parentGens []int64, floor, now int64) {
+	g := floor
+	for _, p := range parentGens {
+		g = max(g, p)
+	}
+	m.V, m.ProfileID, m.Layer, m.Parent, m.Gen, m.CreatedAt = ManifestVersion, profileID, layer, parent, g+1, now
+}
+
+// CheckIdentity verifies, for a manifest read from the server, that it belongs to the profile and layer the caller asked
+// for. A version 2 manifest must name them exactly; a version 1 manifest names only its layer.
+func (m *Manifest) CheckIdentity(profileID, layer string) error {
+	if m.Layer != "" && m.Layer != layer {
+		return fmt.Errorf("manifest: it belongs to layer %q, not %q (the server offered the wrong snapshot)", m.Layer, layer)
+	}
+	if m.V < 2 {
+		return nil
+	}
+	if m.ProfileID != profileID {
+		return errors.New("manifest: it belongs to a different synced profile (the server offered the wrong snapshot)")
+	}
+	if m.Layer != layer || m.Gen < 1 {
+		return errors.New("manifest: its identity is incomplete")
+	}
+	return nil
+}
+
+// Canonical re-marshals a manifest without its Conflicts audit trail, bookmark tombstones and version 2 identity: two
+// manifests with equal canonical bytes hold the same content.
 func Canonical(raw []byte) []byte {
 	m, err := ParseManifest(raw)
 	if err != nil {
 		return raw
 	}
+	m.V, m.ProfileID, m.Parent, m.Gen, m.CreatedAt = ManifestVersion, "", "", 0, 0
 	m.Conflicts = nil
 	if m.Bookmarks != nil && m.Bookmarks.Tombstones != nil {
 		t := *m.Bookmarks

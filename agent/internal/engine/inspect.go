@@ -35,7 +35,11 @@ func (e *Engine) Inspect(ctx context.Context, m state.Mapping, snapshot string) 
 			e.printf("layer %s: no snapshot\n", l.Name)
 			continue
 		}
-		_, _, man, err := e.LoadManifest(ctx, sid)
+		load := e.LoadManifest
+		if snapshot == "" {
+			load = e.LoadHeadManifest
+		}
+		_, _, man, err := load(ctx, m.LogicalID, l.Name, sid)
 		if err != nil {
 			return err
 		}

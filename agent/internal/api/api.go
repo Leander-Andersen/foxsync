@@ -390,6 +390,14 @@ type WrappedKey struct {
 	Wrapped string `json:"wrapped"`
 }
 
+// Endorsement says key EndorsedBy vouches for key KeyID (crypt.Endorse). The server stores it; only a holder of the
+// endorsing key can check it.
+type Endorsement struct {
+	KeyID       string `json:"key_id"`
+	EndorsedBy  string `json:"endorsed_by"`
+	Endorsement string `json:"endorsement"`
+}
+
 type Me struct {
 	Device struct {
 		ID        string `json:"id"`
@@ -405,6 +413,8 @@ type Me struct {
 		KeyIDs       []string `json:"key_ids"`
 		// UnverifiedKeyIDs are keys with no proof-of-possession verifier recorded (made before 0.5.1).
 		UnverifiedKeyIDs []string `json:"unverified_key_ids"`
+		// Endorsements are proofs, made by devices holding two keys, that one key vouches for another (DESIGN section 31).
+		Endorsements []Endorsement `json:"endorsements"`
 	} `json:"account"`
 	Keys []WrappedKey `json:"keys"`
 }
@@ -638,6 +648,12 @@ func (c *Client) CreateFirstKey(ctx context.Context, keyID, wrapped, verifierHas
 // same value again is fine, 409 key_verifier_conflict for a different one).
 func (c *Client) SetKeyVerifier(ctx context.Context, keyID, verifierHash string) error {
 	_, err := c.jsonCall(ctx, "POST", "/api/keys/"+keyID+"/verifier", map[string]string{"verifier_hash": verifierHash}, nil, 200)
+	return err
+}
+
+// PutEndorsement records that key endorsedBy vouches for key keyID (this device holds both). 403 key_not_held.
+func (c *Client) PutEndorsement(ctx context.Context, keyID, endorsedBy, endorsement string) error {
+	_, err := c.jsonCall(ctx, "POST", "/api/keys/"+keyID+"/endorsements", map[string]string{"endorsed_by": endorsedBy, "endorsement": endorsement}, nil, 201)
 	return err
 }
 

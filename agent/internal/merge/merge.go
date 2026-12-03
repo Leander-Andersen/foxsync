@@ -64,7 +64,11 @@ func Merge(base, local, remote *snapshot.Manifest, o Options) (*Result, error) {
 		return nil, fmt.Errorf("merge needs local and remote")
 	}
 	m := &merger{o: o, newBlob: map[string][]byte{}}
-	out := &snapshot.Manifest{V: snapshot.ManifestVersion, Layer: remote.Layer, Files: map[string]snapshot.FileEntry{}}
+	// the writer stamps the merged manifest (version 2 identity) before it is committed
+	out := &snapshot.Manifest{V: remote.V, Layer: remote.Layer, Files: map[string]snapshot.FileEntry{}}
+	if out.V == 0 {
+		out.V = snapshot.ManifestVersion
+	}
 	if out.Layer == "" {
 		out.Layer = local.Layer
 	}

@@ -53,7 +53,7 @@ func (e *Engine) pullProfile(ctx context.Context, m state.Mapping) ([]PullResult
 		}
 		r := PullResult{Layer: l.Name, Head: head}
 		if head != "" {
-			_, n, err := e.fetchLayer(ctx, head)
+			_, n, err := e.fetchLayer(ctx, m.LogicalID, l.Name, head, true)
 			if err != nil {
 				return out, fmt.Errorf("layer %s: %w", l.Name, err)
 			}
@@ -164,7 +164,7 @@ func (e *Engine) localChanged(ctx context.Context, m state.Mapping, st *snapshot
 	if base == "" {
 		return len(man.Files) > 0 || len(man.Prefs) > 0 || man.Bookmarks != nil, nil
 	}
-	_, raw, bm, err := e.LoadManifest(ctx, base)
+	_, raw, bm, err := e.LoadManifest(ctx, m.LogicalID, l.Name, base)
 	if err != nil {
 		return false, err
 	}

@@ -133,7 +133,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	var baseRaw []byte
 	var baseM *snapshot.Manifest
 	if base != "" {
-		if _, baseRaw, baseM, err = e.LoadManifest(ctx, base); err != nil {
+		if _, baseRaw, baseM, err = e.LoadManifest(ctx, m.LogicalID, l.Name, base); err != nil {
 			return res, fmt.Errorf("load base %s: %w", base, err)
 		}
 	}
@@ -164,6 +164,16 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 		res.Status = StUnchanged
 		res.Detail = "layer is empty locally"
 		return res, nil
+	}
+
+	// version 2 identity: this profile and layer, the parent it is committed on and a generation above everything seen
+	var parentGens []int64
+	if baseM != nil {
+		parentGens = append(parentGens, baseM.Gen)
+	}
+	e.stamp(man, m.LogicalID, l.Name, base, parentGens...)
+	if raw, err = man.Marshal(); err != nil {
+		return res, err
 	}
 
 	// Upload the blobs the server lacks. This is also done when the commit is about to lose a
@@ -253,6 +263,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 			return res, err
 		}
 	}
+	e.noteCommitted(m.LogicalID, l.Name, man)
 	if err := e.St.SetBase(m.Key(), l.Name, id); err != nil {
 		return res, err
 	}
@@ -303,8 +314,11 @@ func (e *Engine) ownChain(ctx context.Context, head, base string) bool {
 // becomes the base (nothing to commit); otherwise our state is committed on top of it.
 func (e *Engine) adoptOwn(ctx context.Context, m state.Mapping, l layerSpec, remote string, man *snapshot.Manifest, raw []byte, manID string) (LayerResult, bool, error) {
 	res := LayerResult{Layer: l.Name, Head: remote}
-	_, rraw, _, err := e.LoadManifest(ctx, remote)
+	_, rraw, remoteM, err := e.LoadHeadManifest(ctx, m.LogicalID, l.Name, remote)
 	if err != nil {
+		if _, ok := IsRollback(err); ok {
+			return res, false, err
+		}
 		return res, false, nil // cannot tell: fall back to the normal conflict handling
 	}
 	id := remote
@@ -312,6 +326,16 @@ func (e *Engine) adoptOwn(ctx context.Context, m state.Mapping, l layerSpec, rem
 		res.Status = StUnchanged
 		res.Detail = "adopted snapshot " + remote + " committed by this device"
 	} else {
+		// the manifest was stamped for another parent: stamp it again on top of the remote head
+		e.stamp(man, m.LogicalID, l.Name, remote, remoteM.Gen)
+		raw2, merr := man.Marshal()
+		if merr != nil {
+			return res, false, merr
+		}
+		if manID, merr = e.putManifest(ctx, raw2); merr != nil {
+			return res, false, merr
+		}
+		raw = raw2
 		req := api.CommitReq{Base: &remote, ManifestBlob: manID, Size: man.Size(), Blobs: append(man.Blobs(), manID)}
 		id, err = e.API.Commit(ctx, m.LogicalID, l.Name, req)
 		if err != nil {
@@ -321,6 +345,7 @@ func (e *Engine) adoptOwn(ctx context.Context, m state.Mapping, l layerSpec, rem
 			}
 			return res, false, err
 		}
+		e.noteCommitted(m.LogicalID, l.Name, man)
 		res.Status = StPushed
 	}
 	if err := e.St.SetBase(m.Key(), l.Name, id); err != nil {

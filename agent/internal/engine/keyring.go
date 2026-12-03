@@ -11,6 +11,7 @@ import (
 
 	"foxsync/internal/api"
 	"foxsync/internal/crypt"
+	"foxsync/internal/diag"
 )
 
 // keyState is the engine's view of the account keyring: the keys this device holds (derived), which
@@ -26,6 +27,9 @@ type keyState struct {
 	profName map[string]string
 	listedAt time.Time // last profile list from the server
 
+	pending     []PendingKey // keys the server offered that this device does not trust (DESIGN section 31)
+	primaryNote string       // set when the server's primary key id was not adopted, or changed to another trusted key
+
 	onServer []string             // key ids the server holds a wrapped copy of for this device
 	issues   []KeyIssue           // held keys whose server copy could not be registered
 	regTried map[string]time.Time // last failed registration attempt per key
@@ -40,6 +44,8 @@ type NeedKey struct {
 	ProfileID string `json:"profile_id"`
 	Name      string `json:"name"`
 	KeyID     string `json:"key_id"`
+	// Code is set when the server offered the key but this device does not trust it yet (check code to compare).
+	Code string `json:"unconfirmed_code,omitempty"`
 }
 
 // NeedKeyError says a profile cannot be used on this device for lack of its key. It is not a
@@ -47,6 +53,9 @@ type NeedKey struct {
 type NeedKeyError struct{ NeedKey }
 
 func (e *NeedKeyError) Error() string {
+	if e.Code != "" {
+		return fmt.Sprintf("profile %q needs key %s, which the server offered this device but this device does not trust yet. Compare the key check code %s with the one the sharing device shows, then run: foxsync key confirm <code> (or confirm it in the foxsync GUI)", e.Name, e.KeyID, e.Code)
+	}
 	if e.KeyID == "" {
 		return fmt.Sprintf("profile %q has no encryption key on the server", e.Name)
 	}
@@ -81,17 +90,32 @@ type KeyReport struct {
 	Registered  []string   `json:"registered"` // keys whose server copy this refresh created (recovery-key devices)
 	Issues      []KeyIssue `json:"key_issues"` // held keys the server still has no usable copy of, with the reason
 	Needs       []NeedKey  `json:"needs"`      // profiles this device cannot use
+	// Unconfirmed are keys the server offered that this device does not trust (no valid endorsement from a trusted
+	// key); they are not used until the owner confirms their check code.
+	Unconfirmed []PendingKey `json:"unconfirmed"`
+	// PrimaryNote explains a server primary key id this device did not adopt (or adopted after a change).
+	PrimaryNote string `json:"primary_note,omitempty"`
+}
+
+// pendingCode is the check code of an unconfirmed key offered by the server ("" when there is none). ks.mu is held.
+func (ks *keyState) pendingCode(kid string) string {
+	for _, p := range ks.pending {
+		if p.KeyID == kid {
+			return p.Code
+		}
+	}
+	return ""
 }
 
 func (ks *keyState) report() *KeyReport {
-	r := &KeyReport{Primary: ks.primary, HasKey: ks.hasKey, AccountKeys: append([]string{}, ks.acctKeys...), Held: []string{}, Added: []string{}, OnServer: append([]string{}, ks.onServer...), Registered: []string{}, Issues: append([]KeyIssue{}, ks.issues...), Needs: []NeedKey{}}
+	r := &KeyReport{Primary: ks.primary, HasKey: ks.hasKey, AccountKeys: append([]string{}, ks.acctKeys...), Held: []string{}, Added: []string{}, OnServer: append([]string{}, ks.onServer...), Registered: []string{}, Issues: append([]KeyIssue{}, ks.issues...), Needs: []NeedKey{}, Unconfirmed: append([]PendingKey{}, ks.pending...), PrimaryNote: ks.primaryNote}
 	for id := range ks.held {
 		r.Held = append(r.Held, id)
 	}
 	sort.Strings(r.Held)
 	for pid, kid := range ks.profKey {
 		if _, ok := ks.held[kid]; !ok {
-			r.Needs = append(r.Needs, NeedKey{pid, ks.profName[pid], kid})
+			r.Needs = append(r.Needs, NeedKey{pid, ks.profName[pid], kid, ks.pendingCode(kid)})
 		}
 	}
 	sort.Slice(r.Needs, func(i, j int) bool {
@@ -133,30 +157,22 @@ func (e *Engine) RefreshKeys(ctx context.Context) (*KeyReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	var added []string
-	for _, wk := range me.Keys {
-		mk, err := crypt.UnwrapMasterKey(wk.Wrapped, ident)
-		if err != nil {
-			e.warnf("key %s from the server cannot be unwrapped by this device: %v", wk.KeyID, err)
-			continue
-		}
-		isNew, err := e.St.AddKey(wk.KeyID, mk)
-		if err != nil {
-			e.warnf("key %s: %v", wk.KeyID, err)
-			continue
-		}
-		if isNew {
-			added = append(added, wk.KeyID)
-		}
+	added, pending, err := evalServerKeys(e.St, ident, me, e.warnf)
+	if err != nil {
+		return nil, err
 	}
 	if err := e.loadLocalKeys(); err != nil {
 		return nil, err
 	}
 	// keys held locally that the server has no copy for (recovery key installs): register them, best effort
 	registered, issues := e.registerHeldKeys(ctx, me, ident)
+	// let the other devices verify the keys this one holds (best effort)
+	uploadEndorsements(ctx, e.St, e.API, me, e.warnf)
 	onServer := []string{}
 	for _, wk := range me.Keys {
-		onServer = append(onServer, wk.KeyID)
+		if e.holds(wk.KeyID) {
+			onServer = append(onServer, wk.KeyID)
+		}
 	}
 	onServer = append(onServer, registered...)
 	profiles, err := e.API.ListProfiles(ctx)
@@ -166,9 +182,11 @@ func (e *Engine) RefreshKeys(ctx context.Context) (*KeyReport, error) {
 	e.ks.mu.Lock()
 	defer e.ks.mu.Unlock()
 	e.ks.listedAt = time.Now()
-	e.ks.primary = ""
-	if me.Account.PrimaryKeyID != nil {
-		e.ks.primary = *me.Account.PrimaryKeyID
+	e.adoptPrimary(me)
+	e.ks.pending = pending
+	_ = e.St.SavePendingKeys(pendingNotes(pending), time.Now())
+	if len(pending) > 0 {
+		diag.Warn("unconfirmed_key_offered", "", map[string]any{"keys": len(pending)})
 	}
 	e.ks.hasKey = me.Account.HasKey
 	e.ks.onServer, e.ks.issues = onServer, issues
@@ -177,10 +195,65 @@ func (e *Engine) RefreshKeys(ctx context.Context) (*KeyReport, error) {
 	for _, p := range profiles {
 		e.ks.profKey[p.ID], e.ks.profName[p.ID] = p.KeyID, p.Name
 	}
+	e.pinLinked()
 	r := e.ks.report()
 	r.Added = added
 	r.Registered = registered
 	return r, nil
+}
+
+// holds reports whether the key is in this device's trusted keyring state.
+func (e *Engine) holds(kid string) bool {
+	e.ks.mu.Lock()
+	defer e.ks.mu.Unlock()
+	_, ok := e.ks.held[kid]
+	return ok
+}
+
+// adoptPrimary decides which key id this device uses for new profiles (ks.mu held). The server's primary key id is
+// adopted only when this device trusts that key; when it changes to another trusted key the owner is told, and an
+// untrusted primary is never adopted (the primary this device last accepted stays).
+func (e *Engine) adoptPrimary(me *api.Me) {
+	server := ""
+	if me.Account.PrimaryKeyID != nil {
+		server = *me.Account.PrimaryKeyID
+	}
+	stored := e.St.TrustedPrimary()
+	e.ks.primaryNote = ""
+	_, serverTrusted := e.ks.held[server]
+	switch {
+	case server == "":
+		e.ks.primary = ""
+	case serverTrusted:
+		if stored != server {
+			if stored != "" {
+				e.ks.primaryNote = fmt.Sprintf("the account's primary key changed from %s to %s; this device trusts %s, so new profiles use it", stored, server, server)
+				e.warnf("%s", e.ks.primaryNote)
+				diag.Warn("primary_key_changed", "", map[string]any{"from": stored, "to": server})
+			}
+			_ = e.St.SetTrustedPrimary(server)
+		}
+		e.ks.primary = server
+	default:
+		if _, ok := e.ks.held[stored]; ok && stored != "" {
+			e.ks.primary = stored
+			e.ks.primaryNote = fmt.Sprintf("the server named key %s as the account's primary key, but this device does not trust it; new profiles keep using %s", server, stored)
+			e.warnf("%s", e.ks.primaryNote)
+			diag.Warn("primary_key_not_adopted", "", map[string]any{"offered": server})
+		} else {
+			e.ks.primary = server // not held: primaryHeld says what is missing
+		}
+	}
+}
+
+// pinLinked pins every profile linked on this device that has no pin yet to the key the server reports for it
+// (trust on first use, which is also how pins are set for devices that upgrade). ks.mu is held.
+func (e *Engine) pinLinked() {
+	for _, m := range e.Cfg.Mappings {
+		if kid := e.ks.profKey[m.LogicalID]; kid != "" {
+			_, _ = e.St.SetProfileKeyPin(m.LogicalID, kid)
+		}
+	}
 }
 
 // KeyStatus is the last known key report without a server round trip.
@@ -221,11 +294,17 @@ func (e *Engine) KeyFor(ctx context.Context, lid string) (*crypt.Keys, error) {
 			return nil, e.deletedOnServer(ctx, lid)
 		}
 	}
+	if kid != "" {
+		if err := e.pinProfileKey(lid, name, kid); err != nil {
+			return nil, err
+		}
+	}
 	e.ks.mu.Lock()
 	k := e.ks.held[kid]
+	code := e.ks.pendingCode(kid)
 	e.ks.mu.Unlock()
 	if k == nil {
-		return nil, &NeedKeyError{NeedKey{lid, name, kid}}
+		return nil, &NeedKeyError{NeedKey{lid, name, kid, code}}
 	}
 	return k, nil
 }
@@ -278,6 +357,9 @@ type ShareResult struct {
 	Shared  []string `json:"shared"`
 	Skipped []string `json:"skipped"` // missing on the target but not shareable from here (reason in Notes)
 	Notes   []string `json:"notes,omitempty"`
+	// Codes are the key check codes of the keys shared: the owner compares them with what the new device shows
+	// before confirming there (DESIGN section 31).
+	Codes []KeyCode `json:"codes,omitempty"`
 }
 
 // WrapKeyFor wraps every key this device holds that the target device lacks, for a device that is
@@ -323,6 +405,9 @@ func (e *Engine) WrapKeyFor(ctx context.Context, deviceID, pubkey, fingerprint s
 			switch {
 			case err == nil:
 				res.Shared = append(res.Shared, kid)
+				if c, cerr := crypt.KeyCheckCode(kid, mk); cerr == nil {
+					res.Codes = append(res.Codes, KeyCode{kid, c})
+				}
 			case api.IsCode(err, 409, "key_already_shared"):
 				res.Skipped = append(res.Skipped, kid)
 				res.Notes = append(res.Notes, "key "+kid+": already shared")

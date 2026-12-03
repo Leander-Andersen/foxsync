@@ -121,6 +121,7 @@ func waitForShare(ctx context.Context, st *state.State, client *api.Client, iden
 	end := time.Now().Add(wait)
 	tick := time.NewTicker(keyPollEvery())
 	defer tick.Stop()
+	told := ""
 	for time.Now().Before(end) {
 		select {
 		case <-ctx.Done():
@@ -130,6 +131,15 @@ func waitForShare(ctx context.Context, st *state.State, client *api.Client, iden
 				lines = nil // stdin closed: keep waiting for the share
 			} else if strings.TrimSpace(l) == "1" {
 				return true, nil
+			} else if told != "" && strings.TrimSpace(l) != "" {
+				// the owner typed the check code the sharing computer shows
+				if _, err := ConfirmKeyCode(ctx, st, client, ident, l); err != nil {
+					fmt.Fprintln(o.Out, err)
+					fmt.Fprint(o.Out, "Check code shown on the other computer: ")
+				} else if st.HasKeys() {
+					fmt.Fprintln(o.Out, "Key confirmed.")
+					return false, nil
+				}
 			}
 		case <-tick.C:
 			m, err := client.Me(ctx)
@@ -139,9 +149,18 @@ func waitForShare(ctx context.Context, st *state.State, client *api.Client, iden
 				}
 				continue
 			}
+			if st.HasKeys() { // confirmed with `foxsync key confirm` in another terminal
+				return false, nil
+			}
 			if len(m.Keys) > 0 {
-				if n, err := installFromServer(st, ident, m.Keys, o); err != nil || n > 0 {
+				n, pend, err := installFromServer(st, ident, m, o)
+				if err != nil || n > 0 {
 					return false, err
+				}
+				if k := pendingIDs(pend); len(pend) > 0 && k != told {
+					told = k
+					printPending(o, pend)
+					fmt.Fprint(o.Out, "Check code shown on the other computer (Enter to keep waiting): ")
 				}
 			}
 		}

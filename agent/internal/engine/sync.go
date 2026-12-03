@@ -70,6 +70,12 @@ func (e *Engine) LinkEx(ctx context.Context, sel, newName, toID string) (*LinkRe
 		if err != nil {
 			return nil, err
 		}
+		if lp.KeyID != "" && lp.KeyID != kid {
+			return nil, &KeyPinError{ProfileID: lp.ID, Name: lp.Name, Pinned: kid, Offered: lp.KeyID}
+		}
+		if _, err := e.St.SetProfileKeyPin(lp.ID, kid); err != nil {
+			return nil, err
+		}
 		e.ks.mu.Lock()
 		e.ks.profKey[lp.ID], e.ks.profName[lp.ID] = kid, lp.Name
 		e.ks.mu.Unlock()

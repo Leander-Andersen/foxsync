@@ -34,7 +34,7 @@ func (e *Engine) conflictCount(ctx context.Context, m state.Mapping) int {
 		if err != nil || head == "" {
 			continue
 		}
-		if _, _, man, err := e.LoadManifest(ctx, head); err == nil {
+		if _, _, man, err := e.LoadHeadManifest(ctx, m.LogicalID, l.Name, head); err == nil {
 			n += len(man.Conflicts)
 		}
 	}

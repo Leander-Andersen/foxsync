@@ -70,6 +70,9 @@ type OnboardInfo struct {
 	Fingerprint string `json:"fingerprint,omitempty"`
 	DeviceName  string `json:"device_name,omitempty"`
 	Message     string `json:"message,omitempty"`
+	// PendingKeys are keys the server offered while the device waits for its first key. This device does not trust
+	// them: the owner types the check code the sharing computer shows (POST /local-api/keys/confirm).
+	PendingKeys []PendingKey `json:"pending_keys,omitempty"`
 }
 
 // Onboarding runs enrolment and key pick-up in the background (one at a time).
@@ -323,7 +326,7 @@ func (o *Onboarding) keys(ctx context.Context, server string) error {
 			if err != nil {
 				return err
 			}
-			if _, err := o.St.AddKey(keyID, mk); err != nil {
+			if _, err := o.St.AddTrustedKey(keyID, mk, state.TrustCreated, ""); err != nil {
 				return err
 			}
 			if _, err := o.St.UpdateSetup(func(s *state.Setup) { s.RecoveryPending, s.KeyID = true, keyID }); err != nil {
@@ -331,13 +334,15 @@ func (o *Onboarding) keys(ctx context.Context, server string) error {
 			}
 			continue // HasKeys() is true now
 		}
-		if n, err := installFromServer(o.St, ident, me.Keys, EnrollOpts{Out: io.Discard, Err: io.Discard}); err != nil {
+		n, pending, err := installFromServer(o.St, ident, me, EnrollOpts{Out: io.Discard, Err: io.Discard})
+		if err != nil {
 			return err
-		} else if n > 0 {
+		}
+		if n > 0 || o.St.HasKeys() {
 			continue
 		}
 		o.set(func(i *OnboardInfo) {
-			i.State, i.Fingerprint, i.DeviceName = "key_wait", fp, cfg.DeviceName
+			i.State, i.Fingerprint, i.DeviceName, i.PendingKeys = "key_wait", fp, cfg.DeviceName, pending
 		})
 		if err := sleep(ctx, poll); err != nil {
 			return err

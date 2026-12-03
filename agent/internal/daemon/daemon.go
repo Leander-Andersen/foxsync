@@ -115,6 +115,8 @@ type Daemon struct {
 	trashAt         time.Time // last look at the trash retention
 	awaitAt         time.Time // last "which computers wait for my key" question to the server
 	awaitLogged     string    // the waiting set last logged
+	keyOfferLogged  string    // the unconfirmed keys last logged (DESIGN section 31)
+	primaryLogged   string    // the primary key note last logged
 	restartAt       time.Time // last time a restart onto a replaced binary was requested
 	diagAt          time.Time // last diagnostics flush (TEMPORARY, see internal/diag)
 	updateOffLogged bool
@@ -461,6 +463,23 @@ func (d *Daemon) refreshKeys(ctx context.Context, e *engine.Engine) {
 	}
 	if len(r.Added) > 0 {
 		d.log("info", "received encryption keys from another device", "keys", strings.Join(r.Added, ","))
+	}
+	var pend []string
+	for _, k := range r.Unconfirmed {
+		pend = append(pend, k.KeyID)
+	}
+	if key := strings.Join(pend, ","); key != d.keyOfferLogged {
+		d.keyOfferLogged = key
+		if key != "" {
+			d.log("warn", "the server offered this device an encryption key it does not trust; it is not used until you confirm its check code (foxsync key confirm, or the foxsync GUI)", "keys", key)
+			d.notify("foxsync: an unconfirmed key was offered", "The server offered this computer an encryption key that no key it trusts vouches for. It is not used. Open foxsync to compare its check code, or ignore it if you did not share a key.")
+		}
+	}
+	if r.PrimaryNote != d.primaryLogged {
+		d.primaryLogged = r.PrimaryNote
+		if r.PrimaryNote != "" {
+			d.log("warn", r.PrimaryNote)
+		}
 	}
 }
 

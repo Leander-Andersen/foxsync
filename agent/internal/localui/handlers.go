@@ -85,6 +85,13 @@ func mapErr(err error) (int, apiError) {
 		return 423, apiError{"locked", "This device has no encryption key yet, so it cannot read profile content. Finish the setup: approve the key from another device of your account, or enter your recovery key (command line: `foxsync unlock`)."}
 	case api.IsAccountDisabled(err):
 		return 403, apiError{"account_disabled", "This account was disabled by an administrator. Nothing syncs until it is enabled again."}
+	case keyPin(err) != nil:
+		return 409, apiError{"key_pinned", oneLine(err.Error())}
+	case rollback(err) != nil:
+		return 409, apiError{"rollback_refused", oneLine(err.Error())}
+	case needKey(err) != nil && needKey(err).Code != "":
+		nk := needKey(err)
+		return 409, apiError{"key_unconfirmed", "Profile \"" + nk.Name + "\" needs key " + nk.KeyID + ", which the server offered but this device does not trust yet. Confirm its check code on the Account page."}
 	case needKey(err) != nil:
 		nk := needKey(err)
 		return 409, apiError{"need_key", "Profile \"" + nk.Name + "\" is encrypted with key " + nk.KeyID + ", which this device does not have. Share it from a device that has it (Devices > Share key), or run `foxsync unlock --recovery-key <key>`."}
@@ -121,6 +128,16 @@ func mapErr(err error) (int, apiError) {
 func isDeleted(err error) bool {
 	_, ok := engine.IsDeleted(err)
 	return ok
+}
+
+func keyPin(err error) *engine.KeyPinError {
+	kp, _ := engine.IsKeyPin(err)
+	return kp
+}
+
+func rollback(err error) *engine.RollbackError {
+	r, _ := engine.IsRollback(err)
+	return r
 }
 
 func needKey(err error) *engine.NeedKeyError {
@@ -521,7 +538,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"ok": true, "shared": res.Shared, "skipped": res.Skipped, "notes": res.Notes}, nil
+		return map[string]any{"ok": true, "shared": res.Shared, "skipped": res.Skipped, "notes": res.Notes, "codes": res.Codes}, nil
 	})
 }
 
@@ -596,6 +613,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"account_paused": s.St.AccountPaused(),
 		"update_pending": s.pendingUpdate(),
 		"notices":        s.St.Notices(),
+		"pending_keys":   pendingKeys(s.St),
 		"checked_at":     s.St.Time("check", "device"),
 		"last_sync_at":   s.St.Time("sync", "device"),
 	})
@@ -713,4 +731,14 @@ func (s *Server) runSync(ctx context.Context, e *engine.Engine, ms []state.Mappi
 		out = append(out, mo)
 	}
 	return out, firstErr, nil
+}
+
+// pendingKeys lists the keys the server offered this device that it does not trust (as the last refresh saw them), so the
+// shell can show a notice without a server round trip.
+func pendingKeys(st *state.State) []state.PendingKeyNote {
+	p := st.PendingKeys(time.Now(), 30*time.Minute)
+	if p == nil {
+		return []state.PendingKeyNote{}
+	}
+	return p
 }
