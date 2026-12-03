@@ -175,7 +175,7 @@ await step("link B's Waterfox profile to the existing synced profile 'Waterfox w
   const row = local.locator("tr", { hasText: "wf-b" });
   await row.getByRole("button", { name: /Link/ }).click();
   await local.getByLabel("Use an existing synced profile").check();
-  await local.getByRole("dialog").locator("select").selectOption({ label: "Waterfox work" });
+  await local.getByRole("dialog").locator("select").selectOption({ label: "Waterfox work (Waterfox)" });
   await local.getByRole("dialog").getByRole("button", { name: "Link", exact: true }).click();
   await local.getByRole("heading", { name: "Waterfox work", level: 1 }).waitFor();
   const rows = JSON.parse(cli(["profiles", "--json"]));
@@ -198,9 +198,14 @@ await step("Open in Firefox on the Waterfox profile: creates the linked variant 
   const wf = JSON.parse(cli(["profiles", "--json"])).find((r) => r.logical_name === "Waterfox work" && r.family === "waterfox");
   await local.evaluate((id) => (location.hash = "#/profile/" + id), wf.logical_id);
   await local.getByRole("heading", { name: "Waterfox work", level: 1 }).waitFor();
-  await local.getByRole("button", { name: "Open in Firefox" }).click();
+  // the Waterfox-only profile first gets its linked Firefox variant (Add to Firefox), then it can be opened
+  await local.getByTestId("add-firefox").click();
   await local.getByText("shared by both browsers", { exact: false }).first().waitFor();
-  await local.getByRole("dialog").getByRole("button", { name: "Create and open" }).click();
+  await local.getByRole("dialog").getByRole("button", { name: "Add to Firefox", exact: true }).click();
+  await local.getByText("Created the Firefox profile").waitFor();
+  await local.getByRole("dialog").getByRole("button", { name: "Done" }).click();
+  await local.getByRole("button", { name: "Open in Firefox" }).click();
+  await local.getByRole("dialog").getByRole("button", { name: "Open", exact: true }).click();
   await local.getByText("Firefox was started").waitFor({ timeout: 60_000 });
   const ff = JSON.parse(cli(["profiles", "--json"])).find((r) => r.logical_name === "Waterfox work" && r.family === "firefox");
   variantDir = ff?.path ?? "";
@@ -329,7 +334,7 @@ await step("Sync now on a profile reports a result", async () => {
   await local.evaluate((id) => (location.hash = "#/profile/" + id), LID);
   await local.getByRole("heading", { name: "Main profile", level: 1 }).waitFor();
   await local.getByRole("button", { name: "Sync now" }).click();
-  await local.getByText("Sync result").waitFor();
+  await local.getByTestId("sync-report").waitFor();
   return true;
 });
 await step("restore an older version on this computer (local rollback) takes a backup", async () => {
@@ -463,7 +468,7 @@ await step("delete requires typing the profile name", async () => {
   if (!(await btn.isDisabled())) return false;
   await remote.getByRole("dialog").getByLabel(/Type/).fill("Second profile");
   await btn.click();
-  await remote.getByRole("heading", { name: "Profiles", level: 1 }).waitFor();
+  await remote.getByText("was deleted", { exact: false }).first().waitFor(); // stays on the profile page, which now offers undo
   return !!(await api("/app/api/overview")).profiles.find((p) => p.id === wf.id).deleted_at;
 });
 await step("remote phone width 390px: no horizontal scroll on the pages", async () => {
