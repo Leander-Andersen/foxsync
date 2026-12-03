@@ -212,8 +212,12 @@ await step("the deleted profile is listed in the Trash section and Restore bring
   await a.getByTestId("trash").waitFor();
   await snap(a, "b1-trash");
   await a.getByTestId("trash").getByTestId("restore-trash").first().click();
-  await a.locator("tr", { hasText: "GUI empty" }).first().waitFor();
-  const back = JSON.parse(await cli("profiles", "--json")).find((p) => p.name === "GUI empty");
+  // the Trash table itself has a "GUI empty" row, so wait for the restore to finish on disk instead
+  let back;
+  for (let i = 0; i < 60 && !back; i++) {
+    back = JSON.parse(await cli("profiles", "--json")).find((p) => p.name === "GUI empty");
+    if (!back) await new Promise((r) => setTimeout(r, 500));
+  }
   return !!back && fs.existsSync(back.path) && /Name=GUI empty/.test(fs.readFileSync(path.join(path.dirname(back.path), "profiles.ini"), "utf8"));
 });
 await step("a stray folder is shown as Not registered with Re-register, and nothing registers it by itself", async () => {
