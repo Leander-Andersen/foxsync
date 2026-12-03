@@ -23,13 +23,26 @@ func TestScrub(t *testing.T) {
 		{`C:\Users\bob\AppData\x broke`, "<path> broke"},
 		{"read and/or write", "read and/or write"},
 		{"(/var/lib/x/y)", "(<path>)"},
+		{"dial tcp 10.0.0.5:443: connect: connection refused", "dial tcp <ip>: connect: connection refused"},
+		{"dial tcp [2001:db8::1]:443: i/o timeout", "dial tcp [<ip>]:443: i/o timeout"},
+		{"dial tcp [::1]:8787: refused", "dial tcp [<ip>]:8787: refused"},
+		{"lookup foxsync.example.org: no such host", "lookup <host>: no such host"},
+		{"dial tcp nas.lan:8443: refused", "dial tcp <host>: refused"},
+		{"host box.home failed", "host <host> failed"},
+		{`profile "Alice - bank" needs key k1`, `profile "<name>" needs key k1`},
+		{`device "Alice's laptop" revoked`, `device "<name>" revoked`},
+		{"key AGE-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ bad", "key <token> bad"},
+		{"blob " + strings.Repeat("ab12", 20) + " bad", "blob <blob> bad"},
+		{"ext {123e4567-e89b-12d3-a456-426614174000} failed", "ext <ext> failed"},
+		{"ext uBlock0@raymondhill.net failed", "ext <email> failed"},
+		{"ext my-addon@temporary failed", "ext <ext> failed"},
 	}
 	for _, c := range cases {
 		if got := Scrub(c.in); got != c.want {
 			t.Errorf("Scrub(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
-	if got := Scrub(strings.Repeat("x", 1000)); len(got) != maxStr {
+	if got := Scrub(strings.Repeat("x ", 500)); len(got) != maxStr {
 		t.Errorf("not capped: %d", len(got))
 	}
 }
@@ -40,9 +53,11 @@ func TestRelFile(t *testing.T) {
 		"places.sqlite": "places.sqlite",
 		"storage/default/https+++example.com/ls/data.sqlite": "storage/default/<origin>/ls/data.sqlite",
 		"/home/alice/.mozilla/x/places.sqlite":               "",
-		"../etc/passwd":                                      "",
-		"~/x":                                                "",
-		`C:\x\y`:                                             "",
+		"extensions/uBlock0@raymondhill.net.xpi":             "extensions/<ext>.xpi",
+		"browser-extension-data/{123e4567}/storage.js":       "browser-extension-data/<ext>/storage.js",
+		"../etc/passwd": "",
+		"~/x":           "",
+		`C:\x\y`:        "",
 	} {
 		if got := RelFile(in); got != want {
 			t.Errorf("RelFile(%q) = %q, want %q", in, got, want)
