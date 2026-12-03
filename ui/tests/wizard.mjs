@@ -206,6 +206,7 @@ await step("device 1's GUI shows a banner that a device waits for a key, with a 
   await snap(p1, "d1-7-key-request-banner");
   return true;
 });
+let shareCode = "";
 await step("share the key from device 1: wrong fingerprint is refused, the right one works", async () => {
   await p1.getByTestId("key-request").getByRole("link", { name: /Share key/ }).click();
   await p1.getByRole("button", { name: /Share key…/ }).first().click();
@@ -217,9 +218,22 @@ await step("share the key from device 1: wrong fingerprint is refused, the right
   await snap(p1, "d1-8-share-key-dialog");
   await dlg.getByRole("button", { name: "Share key", exact: true }).click();
   await p1.getByText(/can now decrypt your profiles/).first().waitFor();
+  shareCode = (await p1.getByTestId("share-codes").locator("code").first().innerText()).trim();
+  return /^[A-Z2-7]{4}-[A-Z2-7]{4}$/.test(shareCode);
+});
+await step("device 2 does NOT trust the key until the check code is typed: wrong code refused, right code accepted", async () => {
+  await p2.getByTestId("offer-input").waitFor({ timeout: 60_000 });
+  const own = (await p2.getByTestId("offer-code").innerText()).trim();
+  if (own !== shareCode) throw new Error("the codes differ: " + own + " vs " + shareCode);
+  await snap(p2, "d2-2b-confirm-key-code");
+  await p2.getByTestId("offer-input").fill("AAAA-AAAA");
+  await p2.getByTestId("offer-confirm").click();
+  await p2.getByText(/does not match any key/).first().waitFor();
+  await p2.getByTestId("offer-input").fill(shareCode);
+  await p2.getByTestId("offer-confirm").click();
   return true;
 });
-await step("device 2 picks the key up by itself and moves to the profile list", async () => {
+await step("device 2 moves to the profile list once the key is confirmed", async () => {
   await p2.getByRole("heading", { name: "Choose what to sync" }).waitFor({ timeout: 60_000 });
   await snap(p2, "d2-3-choose-profiles");
   return true;
