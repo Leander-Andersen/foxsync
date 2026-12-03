@@ -2,7 +2,7 @@ import { useState } from "preact/hooks";
 import { familyName } from "../format";
 import { go, local, refresh, toast, useAsync, useOverview } from "../store";
 import type { JobState, LocalProfile, ProfileInfo } from "../types";
-import { Banner, Chip, Dialog, Empty, ErrorBox, Loading, PageHead, Pill, ProgressLines, RefreshBar, Spinner, useAction } from "../ui";
+import { Banner, Chip, Dialog, Empty, ErrorBox, IconChevron, Loading, PageHead, Pill, ProgressLines, RefreshBar, Spinner, useAction } from "../ui";
 import { DeleteLocalDialog, NewProfileDialog, UnlinkDialog } from "./Manage";
 
 export function LocalProfiles() {
@@ -40,37 +40,33 @@ export function LocalProfiles() {
                 <span class="sub mono">{root}</span>
               </header>
               <div class="card scroll-x">
-                <table class="t stackable">
+                <table class="t stackable rows">
                   <thead>
                     <tr>
                       <th>Profile</th>
                       <th>State</th>
                       <th>Linked to</th>
                       <th />
+                      <th />
                     </tr>
                   </thead>
                   <tbody>
                     {group.map((p) => (
-                      <tr key={p.path}>
+                      <tr key={p.path} class="clickable" data-testid="local-row">
                         <td data-label="Profile">
-                          <strong>{p.name}</strong> {p.default && <Pill level="neutral">Default</Pill>}
+                          <a class="stretch" href={localHref(p)} title={p.logical_id ? "Open the synced profile this is linked to" : "Show details and actions"}>
+                            <strong>{p.name}</strong>
+                          </a>{" "}
+                          {p.default && <Pill level="neutral">Default</Pill>}
                           <div class="muted small mono">{p.path.replace(root, "…")}</div>
                         </td>
                         <td data-label="State">
-                          <div class="row" style="gap:6px">
-                            {!p.exists && <Pill level="bad">Folder missing</Pill>}
-                            {p.in_use && <Pill level="info" title={p.in_use_why}>Open now</Pill>}
-                            {p.legacy && <Pill level="neutral" title="Created by an old Waterfox version and unused">Legacy</Pill>}
-                            {p.empty && p.exists && <Pill level="neutral" title="Has no preferences or bookmarks: the browser never ran on it">Empty</Pill>}
-                            {p.unregistered && <Pill level="warn" title="This folder is not in the browser's profile list, so the browser does not show it">Not registered</Pill>}
-                            {p.guard && <Pill level="bad">Opened with {familyName(p.guard.seen)}</Pill>}
-                            {p.exists && !p.in_use && !p.empty && !p.guard && !p.unregistered && <Pill level="ok">Closed</Pill>}
-                          </div>
+                          <LocalStatePills p={p} />
                         </td>
                         <td data-label="Linked to">
-                          {p.logical_id ? <a href={`#/profile/${p.logical_id}`}>{p.logical_name}</a> : <span class="muted">Not linked</span>}
+                          {p.logical_id ? <span>{p.logical_name}</span> : <span class="muted">Not linked</span>}
                         </td>
-                        <td>
+                        <td class="act-cell">
                           <div class="row" style="gap:6px;justify-content:flex-end">
                             {p.unregistered ? (
                               <RegisterButton p={p} onDone={lp.reload} />
@@ -94,6 +90,9 @@ export function LocalProfiles() {
                             </button>
                           </div>
                         </td>
+                        <td class="chev-cell">
+                          <IconChevron class="chev" />
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -108,6 +107,125 @@ export function LocalProfiles() {
       {creating && <NewProfileDialog onClose={() => (setCreating(false), lp.reload())} />}
       {unlinking && <UnlinkDialog path={unlinking.path} name={unlinking.name} logical={unlinking.logical_name ?? ""} onClose={() => setUnlinking(null)} onDone={lp.reload} />}
       {deleting && <DeleteLocalDialog lp={deleting} onClose={() => setDeleting(null)} onDone={lp.reload} />}
+    </>
+  );
+}
+
+export const localHref = (p: LocalProfile) => (p.logical_id ? `#/profile/${p.logical_id}` : `#/local/${encodeURIComponent(p.path)}`);
+
+function LocalStatePills({ p }: { p: LocalProfile }) {
+  return (
+    <div class="row" style="gap:6px">
+      {!p.exists && <Pill level="bad">Folder missing</Pill>}
+      {p.in_use && <Pill level="info" title={p.in_use_why}>Open now</Pill>}
+      {p.legacy && <Pill level="neutral" title="Created by an old Waterfox version and unused">Legacy</Pill>}
+      {p.empty && p.exists && <Pill level="neutral" title="Has no preferences or bookmarks: the browser never ran on it">Empty</Pill>}
+      {p.unregistered && <Pill level="warn" title="This folder is not in the browser's profile list, so the browser does not show it">Not registered</Pill>}
+      {p.guard && <Pill level="bad">Opened with {familyName(p.guard.seen)}</Pill>}
+      {p.exists && !p.in_use && !p.empty && !p.guard && !p.unregistered && <Pill level="ok">Closed</Pill>}
+    </div>
+  );
+}
+
+/** The page behind an unlinked (or any) local profile: where it lives, what state it is in, and every action on it. */
+export function LocalProfileDetail({ path }: { path: string }) {
+  const lp = useAsync(() => local().localProfiles(), []);
+  const [linking, setLinking] = useState(false);
+  const [unlinking, setUnlinking] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  if (lp.loading && !lp.data) return <Loading what="Looking for Firefox and Waterfox profiles…" />;
+  if (lp.error) return <ErrorBox error={lp.error} retry={lp.reload} what="Could not list local profiles" />;
+  const p = (lp.data ?? []).find((x) => x.path === path);
+  if (!p)
+    return (
+      <>
+        <PageHead title="Profile not found" crumbs={[{ label: "This computer", href: "#/local" }, { label: "Profile not found" }]} />
+        <Empty title="This folder is not listed any more">
+          <p>
+            It may have been deleted or moved to the trash. <a href="#/local">Back to this computer</a>.
+          </p>
+        </Empty>
+      </>
+    );
+  const crumbs = [{ label: "This computer", href: "#/local" }, { label: p.name }];
+  const gone = () => go("/local");
+  return (
+    <>
+      <PageHead title={p.name} crumbs={crumbs} sub={p.logical_id ? <>Linked to <a href={`#/profile/${p.logical_id}`}>{p.logical_name}</a></> : "Not linked to a synced profile"}>
+        <Chip family={p.family} />
+        <RefreshBar onRefresh={lp.reload} loading={lp.loading} updatedAt={lp.updatedAt} label="Rescan" />
+      </PageHead>
+      <section class="block" aria-label="Actions">
+        <header>
+          <h2>Actions</h2>
+          <span class="sub">{p.logical_id ? "This profile syncs with a synced profile." : "Link it to start syncing it with your other computers."}</span>
+        </header>
+        <div class="card pad stack">
+          <div class="actionbar" data-testid="local-actions">
+            {p.logical_id && (
+              <a class="btn primary" href={`#/profile/${p.logical_id}`}>
+                Open the synced profile
+              </a>
+            )}
+            {p.unregistered ? (
+              <RegisterButton p={p} onDone={lp.reload} />
+            ) : !p.logical_id ? (
+              <button class="btn primary" disabled={!p.exists} data-testid="detail-link" onClick={() => setLinking(true)} title={p.empty ? "This profile was never used: it can follow a synced profile and is filled from it" : undefined}>
+                Link…
+              </button>
+            ) : (
+              <button class="btn" data-testid="detail-unlink" onClick={() => setUnlinking(true)} title="Stop syncing this browser profile with its synced profile">
+                Unlink…
+              </button>
+            )}
+            <button class="btn danger" data-testid="detail-delete" disabled={!p.exists} onClick={() => setDeleting(true)} title={p.in_use ? "Close the browser first" : "Move this profile to the trash"}>
+              Delete…
+            </button>
+          </div>
+          {!p.logical_id && !p.unregistered && (
+            <p class="muted small" style="margin-bottom:0">
+              Link creates a new synced profile from this one, or joins an existing one. Once it is linked you can also add it to the other browser or copy it from the synced profile's page.
+            </p>
+          )}
+        </div>
+      </section>
+      <section class="block" aria-label="Details">
+        <header>
+          <h2>Details</h2>
+        </header>
+        <div class="card pad">
+          <dl class="kv">
+            <dt>Browser</dt>
+            <dd>
+              <Chip family={p.family} />
+            </dd>
+            <dt>Folder</dt>
+            <dd class="mono wrapany">{p.path}</dd>
+            <dt>Profile list in</dt>
+            <dd class="mono wrapany">{p.root}</dd>
+            <dt>Profile group</dt>
+            <dd>{p.group ? <code>{p.group}</code> : <span class="muted">none (a classic profile)</span>}</dd>
+            <dt>State</dt>
+            <dd>
+              <LocalStatePills p={p} /> {p.default && <Pill level="neutral">Default</Pill>}
+              {p.in_use_why && <div class="muted small">{p.in_use_why}</div>}
+            </dd>
+            <dt>Linked to</dt>
+            <dd>{p.logical_id ? <a href={`#/profile/${p.logical_id}`}>{p.logical_name}</a> : <span class="muted">Not linked</span>}</dd>
+            {p.last_version && (
+              <>
+                <dt>Last version</dt>
+                <dd>
+                  <code>{p.last_version.slice(0, 12)}</code>
+                </dd>
+              </>
+            )}
+          </dl>
+        </div>
+      </section>
+      {linking && <LinkDialog p={p} onClose={() => (setLinking(false), lp.reload())} />}
+      {unlinking && <UnlinkDialog path={p.path} name={p.name} logical={p.logical_name ?? ""} onClose={() => setUnlinking(false)} onDone={lp.reload} />}
+      {deleting && <DeleteLocalDialog lp={p} onClose={() => setDeleting(false)} onDone={gone} />}
     </>
   );
 }

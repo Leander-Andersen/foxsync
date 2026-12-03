@@ -4,7 +4,7 @@ import { diffLines, hunks, splitLines } from "../diff";
 import { absTime, bytes, familyName, plural } from "../format";
 import { backend, isLocal, local, refresh, toast, useAsync, useOverview } from "../store";
 import type { Conflict, ConflictGroup, JobState, ValueView } from "../types";
-import { Banner, Chip, ConfirmDialog, Empty, ErrorBox, Loading, PageHead, Pill, ProgressLines, Spinner, Time, useAction } from "../ui";
+import { Banner, Chip, ConfirmDialog, Empty, ErrorBox, IconChevron, Loading, PageHead, Pill, ProgressLines, Spinner, Time, useAction } from "../ui";
 
 export function Conflicts() {
   return (
@@ -36,20 +36,23 @@ function RemoteConflicts() {
           </Empty>
         ) : (
           <div class="card scroll-x">
-            <table class="t stackable">
+            <table class="t stackable rows">
               <thead>
                 <tr>
                   <th>Profile</th>
                   <th>Device</th>
                   <th>Browser</th>
                   <th>Conflicts</th>
+                  <th />
                 </tr>
               </thead>
               <tbody>
                 {rows.map(({ p, r }) => (
-                  <tr key={p.id + r.device.id + r.v.family}>
+                  <tr key={p.id + r.device.id + r.v.family} class="clickable" data-testid="conflict-row">
                     <td data-label="Profile">
-                      <a href={`#/profile/${p.id}`}>{p.name}</a>
+                      <a class="stretch" href={`#/profile/${p.id}`} title="Open this profile">
+                        <strong>{p.name}</strong>
+                      </a>
                     </td>
                     <td data-label="Device">{r.device.name}</td>
                     <td data-label="Browser">
@@ -57,6 +60,9 @@ function RemoteConflicts() {
                     </td>
                     <td data-label="Conflicts">
                       <Pill level="bad">{r.v.conflicts}</Pill>
+                    </td>
+                    <td class="chev-cell">
+                      <IconChevron class="chev" />
                     </td>
                   </tr>
                 ))}
@@ -192,10 +198,13 @@ function Group({ g, onDone }: { g: ConflictGroup; onDone: () => void }) {
 
   return (
     <section class="card cgroup" aria-label={g.name}>
-      <header>
+      <header class="clickable">
         <h2>
-          <a href={`#/profile/${g.profile_id}`}>{g.name}</a>
+          <a class="stretch" href={`#/profile/${g.profile_id}`} title="Open this profile">
+            {g.name}
+          </a>
         </h2>
+        <IconChevron class="chev" />
         <Pill level="bad">{plural(g.conflicts.length, "conflict")}</Pill>
         <span class="right row">
           <button class="btn sm" onClick={() => setSel(new Set(g.conflicts.map((c) => c.id)))}>

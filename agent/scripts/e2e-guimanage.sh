@@ -28,6 +28,8 @@ URL=$(FOXSYNC_HOME=$HOMEA $FS gui --no-open 2>$SCR/gui.err | head -1)
 case "$URL" in http://127.0.0.1:*) echo "gui up: ${URL%%#*}";; *) echo "gui did not start"; cat $SCR/gui.err; exit 1;; esac
 export GM_SERVER=$SERVER GM_URL_A=$URL GM_SHOTS=$SHOTS GM_USER=$ADMIN_EMAIL GM_HOME_A=$HOMEA GM_FS=$FS GM_PA=$PA FOXSYNC_HOME=$HOMEA
 node "$UI/tests/manage.mjs"; rc=$?
+# 0.7.0 navigation (whole-row click targets, keyboard, breadcrumbs, back button, 360 px); runs after manage.mjs on the same devices
+node "$UI/tests/nav.mjs" || rc=1
 echo "screenshots in $SHOTS"; ls "$SHOTS"
 if [ -n "${FOXSYNC_E2E_SHOTS:-}" ]; then mkdir -p "$FOXSYNC_E2E_SHOTS" && cp "$SHOTS"/*.png "$FOXSYNC_E2E_SHOTS"/ 2>/dev/null; fi
 exit $rc

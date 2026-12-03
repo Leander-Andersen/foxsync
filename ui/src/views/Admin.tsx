@@ -3,7 +3,7 @@ import { absTime, bytes, plural } from "../format";
 import { fingerprint } from "../fingerprint";
 import { go, remote, toast, useAsync } from "../store";
 import type { AdminAccount, AdminAccountRow, AdminEntry, AuditEntry, Enrollment, SignupRequest } from "../types";
-import { Banner, ConfirmDialog, Dialog, Empty, ErrorBox, Loading, PageHead, Pill, Spinner, Time, useAction } from "../ui";
+import { Banner, Crumbs, ConfirmDialog, Dialog, Empty, ErrorBox, IconChevron, Loading, PageHead, Pill, Spinner, Time, useAction } from "../ui";
 import { KeyId } from "./Account";
 
 const adm = () => remote().admin;
@@ -87,7 +87,7 @@ function AccountsList() {
       {q.data && q.data.length === 0 && <Empty title="No accounts yet" />}
       {q.data && q.data.length > 0 && (
         <div class="card scroll-x">
-          <table class="t stackable" aria-label="Accounts">
+          <table class="t stackable rows" aria-label="Accounts">
             <thead>
               <tr>
                 <th>Account</th>
@@ -97,13 +97,14 @@ function AccountsList() {
                 <th>Size</th>
                 <th>Last seen</th>
                 <th>State</th>
+                <th />
               </tr>
             </thead>
             <tbody>
               {q.data.map((a: AdminAccountRow) => (
-                <tr key={a.id}>
+                <tr key={a.id} class="clickable" data-testid="account-row">
                   <td data-label="Account">
-                    <a href={`#/admin/accounts/${a.id}`}>
+                    <a class="stretch" href={`#/admin/accounts/${a.id}`} title="Open this account">
                       <strong>{a.name}</strong>
                     </a>
                   </td>
@@ -117,6 +118,9 @@ function AccountsList() {
                     <Time ms={a.last_seen_at} />
                   </td>
                   <td data-label="State">{a.disabled_at ? <Pill level="bad">Disabled</Pill> : <Pill level="ok">Active</Pill>}</td>
+                  <td class="chev-cell">
+                    <IconChevron class="chev" />
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -137,9 +141,7 @@ function AccountDetail({ id }: { id: string }) {
   if (q.error && !q.data)
     return (
       <>
-        <p class="small">
-          <a href="#/admin/accounts">&larr; All accounts</a>
-        </p>
+        <Crumbs items={[{ label: "Admin", href: "#/admin" }, { label: "Accounts", href: "#/admin/accounts" }, { label: "Account" }]} />
         <ErrorBox error={q.error} retry={q.reload} />
       </>
     );
@@ -170,10 +172,7 @@ function AccountDetail({ id }: { id: string }) {
   const liveDevs = a.devices.filter((d) => !d.revoked_at);
   return (
     <>
-      <p class="small">
-        <a href="#/admin/accounts">&larr; All accounts</a>
-      </p>
-      <PageHead title={a.name} sub={<>Created {absTime(a.created_at).slice(0, 10)}. Id <code>{a.id}</code></>}>
+      <PageHead title={a.name} crumbs={[{ label: "Admin", href: "#/admin" }, { label: "Accounts", href: "#/admin/accounts" }, { label: a.name }]} sub={<>Created {absTime(a.created_at).slice(0, 10)}. Id <code>{a.id}</code></>}>
         {disabled ? <Pill level="bad">Disabled</Pill> : <Pill level="ok">Active</Pill>}
         {disabled ? (
           <button class="btn" onClick={toggle} disabled={act.busy}>

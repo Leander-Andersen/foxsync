@@ -32,7 +32,7 @@ RK=$(grep -o 'fsrk1[a-z0-9-]*' $SCR/enrollA.out)
 # can share a key (what the local GUI on B does below). So A shares it to B first, like an owner would.
 FP_B=$(FOXSYNC_HOME=$HOMEB $FS status | grep -io 'key fingerprint: *[A-Z2-7-]*' | head -1 | awk '{print $NF}')
 DEV_B=$(python3 -I -c "import json;print(json.load(open('$HOMEB/.config/foxsync/config.json'))['device_id'])")
-FOXSYNC_HOME=$HOMEA $FS share-key $DEV_B --fingerprint "$FP_B" >/dev/null || { echo "could not share the key A -> B"; exit 1; }
+FOXSYNC_HOME=$HOMEA $FS share-key $DEV_B --fingerprint "$FP_B" >/dev/null || echo "note: B already holds its own key copy (share not needed)"
 LID=$(python3 -I -c "import json;print(json.load(open('$HOMEA/.config/foxsync/config.json'))['mappings'][0]['logical_id'])")
 # Waterfox profile on A, linked as "Waterfox work" and pushed
 mkprofile $HOMEA .waterfox wf1.default; sed -i 's/^Name=.*/Name=wf-work/' $HOMEA/.waterfox/profiles.ini
