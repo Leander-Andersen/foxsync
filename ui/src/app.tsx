@@ -168,7 +168,7 @@ function Shell({ config, status, session, noAccount, reloadSession }: { config: 
         <div class="foot">
           <span class="mode">{backend.mode === "local" ? "This computer" : "Web"}</span>
           {session && <div class="small wrapany" style="margin-top:6px">{session.email}</div>}
-          <div style="margin-top:6px">v{config.version ?? "dev"}</div>
+          {config.version && <div style="margin-top:6px">v{config.version}</div>}
         </div>
       </aside>
       <div>

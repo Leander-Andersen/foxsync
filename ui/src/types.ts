@@ -279,7 +279,7 @@ export interface JobState {
 }
 export interface UiConfig {
   mode: "remote" | "local";
-  version?: string;
+  version?: string | null;
   origin?: string;
 }
 

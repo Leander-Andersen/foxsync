@@ -160,7 +160,7 @@ func newFirstKey(ctx context.Context, client *api.Client, pub string) (keyID str
 	if w, err = crypt.WrapMasterKey(mk, pub); err != nil {
 		return
 	}
-	if err = client.CreateFirstKey(ctx, keyID, w); err != nil {
+	if err = client.CreateFirstKey(ctx, keyID, w, firstKeyVerifierHash(keyID, mk)); err != nil {
 		if !api.IsCode(err, 409, "account_has_key") {
 			err = fmt.Errorf("upload the account key: %w", err)
 		}
@@ -337,7 +337,7 @@ func installRecovered(ctx context.Context, st *state.State, client *api.Client, 
 		if err != nil {
 			return err
 		}
-		if err := client.CreateFirstKey(ctx, keyID, w); err != nil {
+		if err := client.CreateFirstKey(ctx, keyID, w, firstKeyVerifierHash(keyID, rk.mk)); err != nil {
 			return fmt.Errorf("register the recovery key as the account key: %w", err)
 		}
 	case keyID != "":
@@ -357,6 +357,18 @@ func installRecovered(ctx context.Context, st *state.State, client *api.Client, 
 		return err
 	}
 	fmt.Fprintf(o.Out, "Key %s installed from the recovery key.\n", keyID)
+	// The server has no wrapped copy of it for this device yet: register one now (best effort; the daemon and
+	// `foxsync status` retry later), so the web app shows the key and this device can share it onward.
+	if !me.Account.HasKey {
+		return nil // CreateFirstKey above stored this device's copy
+	}
+	registered, issue := registerKey(ctx, client, pub, me, keyID, rk.mk)
+	switch {
+	case registered:
+		fmt.Fprintln(o.Out, "This device's copy of the key is registered with the server (it can now share the key with your other devices).")
+	case issue != nil:
+		fmt.Fprintf(o.Err, "warning: the key works here but could not be registered with the server yet: %s\n", issue.Message)
+	}
 	return nil
 }
 
@@ -444,4 +456,14 @@ func sanitize(err error) string {
 		s = s[:200]
 	}
 	return s
+}
+
+// firstKeyVerifierHash is the verifier hash sent when a key is created; "" (never expected) leaves it unrecorded.
+func firstKeyVerifierHash(keyID string, mk crypt.MasterKey) string {
+	v, err := crypt.KeyVerifier(keyID, mk)
+	if err != nil {
+		return ""
+	}
+	h, _ := crypt.KeyVerifierHash(v)
+	return h
 }

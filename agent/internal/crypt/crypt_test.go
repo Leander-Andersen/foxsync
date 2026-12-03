@@ -195,3 +195,36 @@ func TestKeyIDAndRecoveryWithID(t *testing.T) {
 		t.Fatal("legacy decoder accepted the id form")
 	}
 }
+
+func TestKeyVerifierVector(t *testing.T) {
+	var m MasterKey
+	for i := range m {
+		m[i] = byte(i)
+	}
+	const id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	v, err := KeyVerifier(id, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := KeyVerifierHash(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v != "e6f3be5c516750251fb0d3436d2d3844bc4a5b5dc23fa545cf812d99627c0b6a" || h != "ea148c02d6632e3013fefe8390469494b783b5862b9a1ffd2629c82f6e181958" {
+		t.Fatalf("v=%s h=%s", v, h)
+	}
+	// case of the id does not matter; another id or key gives another verifier
+	if v2, _ := KeyVerifier(strings.ToLower(id), m); v2 != v {
+		t.Error("key id case must not matter")
+	}
+	if v3, _ := KeyVerifier("01ARZ3NDEKTSV4RRFFQ69G5FAW", m); v3 == v {
+		t.Error("different key id, same verifier")
+	}
+	m[0] ^= 1
+	if v4, _ := KeyVerifier(id, m); v4 == v {
+		t.Error("different key, same verifier")
+	}
+	if _, err := KeyVerifierHash("zz"); err == nil {
+		t.Error("malformed verifier accepted")
+	}
+}

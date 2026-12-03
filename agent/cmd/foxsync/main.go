@@ -960,6 +960,24 @@ func printKeyStatus(ctx context.Context, e *engine.Engine, out, errw io.Writer) 
 	if len(r.AccountKeys) > 0 || len(r.Held) > 0 {
 		fmt.Fprintf(out, "keys: this device holds %d of %d account key(s)\n", len(r.Held), len(r.AccountKeys))
 	}
+	held := map[string]bool{}
+	for _, id := range r.OnServer {
+		held[id] = true
+	}
+	for _, id := range r.Held {
+		switch {
+		case held[id]:
+			fmt.Fprintf(out, "  key %s: the server has this device's copy\n", id)
+		default:
+			fmt.Fprintf(out, "  key %s: the server has NO copy for this device (it cannot share this key onward, and the web app shows it as missing)\n", id)
+		}
+	}
+	for _, i := range r.Issues {
+		fmt.Fprintf(out, "  key %s: could not register this device's copy: %s\n", i.KeyID, i.Message)
+	}
+	if len(r.Registered) > 0 {
+		fmt.Fprintf(out, "registered this device's copy of %d key(s) with the server\n", len(r.Registered))
+	}
 	if len(r.Needs) > 0 {
 		fmt.Fprintf(out, "%d profile(s) need a key this device does not have:\n", len(r.Needs))
 		for _, n := range r.Needs {

@@ -1,7 +1,10 @@
 package crypt
 
 import (
+	"crypto/hkdf"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/big"
@@ -61,4 +64,31 @@ func ULIDBytes(id string) ([16]byte, error) {
 	}
 	n.FillBytes(out[:])
 	return out, nil
+}
+
+const infoKeyVerifier = "foxsync v1 key-verifier"
+
+// KeyVerifier is the proof of possession of a master key that a device shows the server when it registers its
+// own copy of a key it installed from a recovery key (DESIGN section 14):
+//
+//	v = HKDF-SHA256(secret = master key, salt = none, info = "foxsync v1 key-verifier" || 0x00 || KEYID, 32 bytes)
+//
+// with KEYID the 26-character ULID upper-cased. Returned as 64 lowercase hex characters. The server stores only
+// KeyVerifierHash(v), so it learns nothing about the key, and a device token alone cannot produce v.
+func KeyVerifier(keyID string, m MasterKey) (string, error) {
+	v, err := hkdf.Key(sha256.New, m[:], nil, infoKeyVerifier+"\x00"+strings.ToUpper(keyID), 32)
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(v), nil
+}
+
+// KeyVerifierHash is hex(SHA-256(v)) over the 32 raw bytes v encodes: what the server stores per key.
+func KeyVerifierHash(verifier string) (string, error) {
+	raw, err := hex.DecodeString(verifier)
+	if err != nil || len(raw) != 32 {
+		return "", errors.New("malformed key verifier")
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
 }

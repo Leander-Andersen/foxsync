@@ -424,6 +424,7 @@ Agent implementation notes (keyring)
   accepted: it is matched to the account key whose data it decrypts (else the legacy id, else the account's only key). A recovery key
   is only stored locally: `POST /api/devices/:did/keys` requires the caller to hold the key on the server, so such a device cannot
   upload its own wrapped copy; another device that holds it can still share it (the device keeps showing in awaiting-key until then).
+  **Superseded in 0.5.1** by the verifier-based self-registration below (`POST /api/keys/:kid/self`); no other route lets a device add a key to itself.
 - First device: `/api/me.account.has_key == false` -> generate key id + key, `POST /api/keys`, print the recovery key and key id once.
   `--first-device` is accepted and ignored. A 409 `account_has_key` (a race) falls through to the "wait for a shared key" path.
 - `foxsync share-key [<device id> --fingerprint ...]` and the local GUI "wrap-key" job share every key the target lacks (`missing`)
@@ -670,3 +671,21 @@ All of it works only inside the browsers' own profile roots (`discover.DefaultRo
 - Deleting a synced profile from the local GUI: not added (the device API has no deletion and a lost laptop should not be able to delete the account's data). If wanted: a typed-name flow that opens the web app page, or a device-authenticated soft delete.
 - Profile Groups: creating/deleting profiles inside the group store (sqlite) is not done; only `profiles.ini` is written. A profile created here appears in the browser's chooser through `profiles.ini`; whether Waterfox 6 / Firefox 138+ migrate it into its group store on the next start is not verified here.
 - `foxsync profile delete` moves into the data directory's trash and refuses across file systems; trash is never emptied automatically (no retention rule decided).
+
+## 21. 0.5.1: recovery-key devices register their own key copy
+
+Bug: a device that unlocked with a recovery key held the key locally but had no `device_keys` row, so the web app showed "approved but has no encryption key yet", and the device was refused (403 `key_not_held`) when sharing the key onward.
+
+**Proof of possession.** The server must never learn a key, and a stolen device token must not be able to claim a key the device does not hold, so each key carries a verifier:
+- `v = HKDF-SHA256(secret = master key, salt = none, info = "foxsync v1 key-verifier" || 0x00 || KEYID, 32 bytes)`, KEYID = the 26-char key ULID, upper case; `v` is sent as 64 lowercase hex. Stable test vector in `crypt_test.go` (cross-checked with an independent Python HMAC implementation).
+- The server stores only `verifier_hash = hex(SHA-256(v bytes))` in `account_keys.verifier_hash` (migration `0006_key_verifier.sql`, nullable, additive).
+- `POST /api/keys` also takes `verifier_hash` (64 hex, optional, so an older agent still works; its key just has NULL).
+- `POST /api/keys/:kid/verifier {verifier_hash}`: back-fill for keys made before 0.5.1. Only a device that holds a copy (has a `device_keys` row), only while the column is NULL; the same value again is a no-op, a different value is 409 `key_verifier_conflict`, a non-holder 403 `key_not_held`. Agents do it from their own key on every key refresh (`/api/me.account.unverified_key_ids` lists what is missing).
+- `POST /api/keys/:kid/self {wrapped, verifier}` (device auth, same account): 404 `key_not_found` (also for another account's key), 409 `key_already_held`, 409 `key_verifier_missing` (NULL: ask a device that already syncs, which back-fills it), 403 `key_verifier_mismatch`, 429 `rate_limited` after 10 refused proofs per device per hour. The check is constant time. Success inserts the `device_keys` row (the age-wrapped copy to the device's own public key, same format as shares) and returns 201. Both outcomes are in `audit_log` (`key.self_register`, `key.self_denied`, actor `device:<id>`, never key material).
+- Residual trust: a device that already holds a copy could record a wrong back-fill hash for a NULL key (it holds the key anyway; the effect is only that later self-registrations fail, fixable by the admin clearing the column). Anyone with the recovery key can register a device; that is the recovery key's purpose.
+
+**Agent.** `engine/keyreg.go`: right after a recovery-key install (enroll option [1], `enroll --recovery-key`, `unlock --recovery-key`, GUI "Unlock with recovery key") and on every `RefreshKeys` (startup, each sync, the daemon, `foxsync status`) a held key without a server copy is registered; a held key whose copy exists but whose verifier is unset is back-filled. Best effort: failures are warnings, never block syncing, and a key is retried at most every 10 minutes per process. `foxsync status` prints per key "the server has this device's copy" or "NO copy ..." with the reason and the fix (`key_verifier_missing`: open foxsync on a computer that already syncs once, or share the key from it).
+
+**Web app footer.** `/app/ui-config.json` (remote mode) now carries `version` = the published release version read from R2 `agent/manifest.json` (cached in the isolate 5 min; null when missing or unreadable). The footer hides the version line when it is null instead of showing "vdev".
+
+Tests: worker `accounts.test.ts` ("key self-registration"), `api.test.ts` (ui-config version); agent `TestKeyVerifierVector`; e2e `e2e-recovery.sh` (recovery-key device registers, shares onward, `unlock`, legacy NULL verifier back-filled).

@@ -403,6 +403,8 @@ type Me struct {
 		PrimaryKeyID *string  `json:"primary_key_id"`
 		HasKey       bool     `json:"has_key"`
 		KeyIDs       []string `json:"key_ids"`
+		// UnverifiedKeyIDs are keys with no proof-of-possession verifier recorded (made before 0.5.1).
+		UnverifiedKeyIDs []string `json:"unverified_key_ids"`
 	} `json:"account"`
 	Keys []WrappedKey `json:"keys"`
 }
@@ -598,8 +600,28 @@ func (c *Client) ListSnapshots(ctx context.Context, pid, layer string, limit int
 
 // CreateFirstKey uploads the account's first key (wrapped for the calling device). 409 account_has_key
 // when another device was faster.
-func (c *Client) CreateFirstKey(ctx context.Context, keyID, wrapped string) error {
-	_, err := c.jsonCall(ctx, "POST", "/api/keys", map[string]string{"key_id": keyID, "wrapped": wrapped}, nil, 201)
+// verifierHash is crypt.KeyVerifierHash of the key (recorded so other devices can later register their own copy).
+func (c *Client) CreateFirstKey(ctx context.Context, keyID, wrapped, verifierHash string) error {
+	body := map[string]string{"key_id": keyID, "wrapped": wrapped}
+	if verifierHash != "" {
+		body["verifier_hash"] = verifierHash
+	}
+	_, err := c.jsonCall(ctx, "POST", "/api/keys", body, nil, 201)
+	return err
+}
+
+// SetKeyVerifier records the verifier hash of a key this device already holds on the server (set once; the
+// same value again is fine, 409 key_verifier_conflict for a different one).
+func (c *Client) SetKeyVerifier(ctx context.Context, keyID, verifierHash string) error {
+	_, err := c.jsonCall(ctx, "POST", "/api/keys/"+keyID+"/verifier", map[string]string{"verifier_hash": verifierHash}, nil, 200)
+	return err
+}
+
+// RegisterOwnKey stores this device's own wrapped copy of a key it holds but the server has no copy of for it.
+// verifier is crypt.KeyVerifier of the key (proof of possession). Errors: 409 key_verifier_missing,
+// 403 key_verifier_mismatch, 409 key_already_held, 404 key_not_found, 429 rate_limited.
+func (c *Client) RegisterOwnKey(ctx context.Context, keyID, wrapped, verifier string) error {
+	_, err := c.jsonCall(ctx, "POST", "/api/keys/"+keyID+"/self", map[string]string{"wrapped": wrapped, "verifier": verifier}, nil, 201)
 	return err
 }
 

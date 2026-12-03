@@ -31,3 +31,28 @@ export async function serveAgent(env: Env, path: string): Promise<Response> {
     },
   });
 }
+
+let published: { v: string | null; at: number } | null = null;
+const PUBLISHED_TTL_MS = 5 * 60_000;
+
+/** The currently published release version (R2 agent/manifest.json), cached in this isolate for a few minutes. null when missing or unreadable. */
+export async function publishedVersion(env: Env, now = Date.now()): Promise<string | null> {
+  if (published && now - published.at < PUBLISHED_TTL_MS) return published.v;
+  let v: string | null = null;
+  try {
+    const obj = await env.BLOBS.get("agent/manifest.json");
+    if (obj && obj.size <= 64 * 1024) {
+      const m = JSON.parse(await obj.text()) as { version?: unknown };
+      if (typeof m.version === "string" && VERSION_RE.test(m.version)) v = m.version;
+    }
+  } catch {
+    v = null;
+  }
+  published = { v, at: now };
+  return v;
+}
+
+/** Tests only. */
+export function resetPublishedVersion(): void {
+  published = null;
+}

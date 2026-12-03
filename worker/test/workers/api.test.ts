@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import worker from "../../src/index";
 import pubkeyFile from "../../../agent/internal/release/pubkey.pem";
 import { pruneSnapshots } from "../../src/gc";
+import { resetPublishedVersion } from "../../src/agent";
 import { installScript, releasePubkey } from "../../src/install";
 import { ULID_RE } from "../../src/util";
 import { ADMIN, PUBKEY, USER, baseEnv, call, enrollDevice, ensureAccount, jsonOf, newProfile, putBlob, randHex } from "./helpers";
@@ -457,5 +458,22 @@ describe("public routes", () => {
     const cfg = await call("/app/ui-config.json");
     expect(cfg.status).toBe(200);
     expect((await jsonOf(cfg)).mode).toBe("remote");
+  });
+
+  it("/app/ui-config.json carries the published release version from R2, or null", async () => {
+    resetPublishedVersion();
+    await env.BLOBS.delete("agent/manifest.json");
+    expect((await jsonOf(await call("/app/ui-config.json"))).version).toBeNull();
+    resetPublishedVersion();
+    await env.BLOBS.put("agent/manifest.json", JSON.stringify({ version: "0.5.0", files: {} }));
+    expect((await jsonOf(await call("/app/ui-config.json"))).version).toBe("0.5.0");
+    resetPublishedVersion();
+    await env.BLOBS.put("agent/manifest.json", "not json");
+    expect((await jsonOf(await call("/app/ui-config.json"))).version).toBeNull();
+    resetPublishedVersion();
+    await env.BLOBS.put("agent/manifest.json", JSON.stringify({ version: "<script>" }));
+    expect((await jsonOf(await call("/app/ui-config.json"))).version).toBeNull();
+    resetPublishedVersion();
+    await env.BLOBS.delete("agent/manifest.json");
   });
 });

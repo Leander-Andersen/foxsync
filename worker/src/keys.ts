@@ -1,5 +1,5 @@
 import type { DeviceCtx } from "./auth";
-import { HttpError, bad, json, parseUlid, readJson } from "./util";
+import { HEX64_RE, HttpError, auditStmt, bad, ctEqual, json, parseUlid, readJson, ulid } from "./util";
 
 /** age ciphertext, binary-as-base64 or armored: printable ASCII + newlines only. */
 export function validWrapped(w: unknown): string {
@@ -13,7 +13,7 @@ export async function me(env: Env, dev: DeviceCtx): Promise<Response> {
     env.DB.prepare("SELECT id, name, pubkey, created_at FROM devices WHERE id = ?1").bind(dev.id),
     env.DB.prepare("SELECT id, name, primary_key_id FROM accounts WHERE id = ?1").bind(dev.accountId),
     env.DB.prepare("SELECT key_id, wrapped FROM device_keys WHERE device_id = ?1 ORDER BY key_id").bind(dev.id),
-    env.DB.prepare("SELECT key_id FROM account_keys WHERE account_id = ?1 ORDER BY key_id").bind(dev.accountId),
+    env.DB.prepare("SELECT key_id, verifier_hash IS NULL AS no_verifier FROM account_keys WHERE account_id = ?1 ORDER BY key_id").bind(dev.accountId),
   ]);
   const device = d?.results[0] as { id: string; name: string; pubkey: string; created_at: number } | undefined;
   const acc = a?.results[0] as { id: string; name: string; primary_key_id: string | null } | undefined;
@@ -26,16 +26,38 @@ export async function me(env: Env, dev: DeviceCtx): Promise<Response> {
       primary_key_id: acc.primary_key_id,
       has_key: acc.primary_key_id !== null,
       key_ids: (all?.results ?? []).map((r) => (r as { key_id: string }).key_id),
+      // keys with no verifier recorded yet: a device holding one backfills it (POST /api/keys/:kid/verifier)
+      unverified_key_ids: (all?.results ?? []).filter((r) => (r as { no_verifier: number }).no_verifier === 1).map((r) => (r as { key_id: string }).key_id),
     },
     keys: keys?.results ?? [],
   });
 }
 
-/** POST /api/keys {key_id, wrapped}: the account's first key, wrapped for the calling device. 409 if one exists. */
+/** An optional verifier hash (see keyVerifier): 64 lowercase hex characters, or absent. */
+function optVerifierHash(v: unknown): string | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== "string" || !HEX64_RE.test(v)) bad("invalid_verifier");
+  return v;
+}
+
+const SELF_FAILS_PER_HOUR = 10;
+
+/** SHA-256 of the 32 raw bytes a 64-hex verifier encodes, as lowercase hex (what account_keys.verifier_hash holds). */
+async function hashVerifier(v: string): Promise<string> {
+  const raw = new Uint8Array(32);
+  for (let i = 0; i < 32; i++) raw[i] = parseInt(v.slice(2 * i, 2 * i + 2), 16);
+  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", raw));
+  let out = "";
+  for (const b of d) out += b.toString(16).padStart(2, "0");
+  return out;
+}
+
+/** POST /api/keys {key_id, wrapped, verifier_hash?}: the account's first key, wrapped for the calling device. 409 if one exists. */
 export async function createFirstKey(req: Request, env: Env, dev: DeviceCtx): Promise<Response> {
   const body = await readJson(req, 16 * 1024);
   const keyId = parseUlid(body.key_id as string, "invalid_key_id");
   const wrapped = validWrapped(body.wrapped);
+  const verifierHash = optVerifierHash(body.verifier_hash);
   const now = Date.now();
   let res;
   try {
@@ -43,10 +65,10 @@ export async function createFirstKey(req: Request, env: Env, dev: DeviceCtx): Pr
     // racing to be "first" cannot both win.
     res = await env.DB.batch([
       env.DB.prepare(
-        `INSERT INTO account_keys (key_id, account_id, created_at, created_by_device)
-         SELECT ?1, ?2, ?3, ?4 WHERE NOT EXISTS (SELECT 1 FROM account_keys WHERE account_id = ?2)
+        `INSERT INTO account_keys (key_id, account_id, created_at, created_by_device, verifier_hash)
+         SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (SELECT 1 FROM account_keys WHERE account_id = ?2)
            AND EXISTS (SELECT 1 FROM devices WHERE id = ?4 AND account_id = ?2 AND revoked_at IS NULL)`,
-      ).bind(keyId, dev.accountId, now, dev.id),
+      ).bind(keyId, dev.accountId, now, dev.id, verifierHash),
       env.DB.prepare(
         `INSERT INTO device_keys (device_id, key_id, wrapped)
          SELECT ?4, ?1, ?5 WHERE EXISTS (SELECT 1 FROM account_keys WHERE key_id = ?1 AND account_id = ?2 AND created_by_device = ?4)`,
@@ -90,4 +112,80 @@ export async function shareKey(req: Request, env: Env, dev: DeviceCtx, did: stri
     .run();
   if ((r.meta.changes ?? 0) !== 1) throw new HttpError(409, "key_already_shared", { by: dev.id });
   return json({ ok: true });
+}
+
+/**
+ * POST /api/keys/:kid/verifier {verifier_hash}: a device that already holds the key (it has a device_keys row)
+ * records the key's verifier hash once. Only ever set while NULL; the same value again is fine, a different
+ * one is refused. It exists for keys made before 0.5.1, which have no verifier.
+ */
+export async function setKeyVerifier(req: Request, env: Env, dev: DeviceCtx, kid: string): Promise<Response> {
+  parseUlid(kid, "invalid_key_id");
+  const body = await readJson(req, 4 * 1024);
+  const h = optVerifierHash(body.verifier_hash);
+  if (h === null) bad("invalid_verifier");
+  const holds = await env.DB.prepare(
+    `SELECT k.verifier_hash AS h FROM device_keys dk JOIN account_keys k ON k.key_id = dk.key_id
+      WHERE dk.device_id = ?1 AND dk.key_id = ?2 AND k.account_id = ?3`,
+  )
+    .bind(dev.id, kid, dev.accountId)
+    .first<{ h: string | null }>();
+  if (!holds) throw new HttpError(403, "key_not_held");
+  if (holds.h !== null) {
+    if (!ctEqual(holds.h, h)) throw new HttpError(409, "key_verifier_conflict");
+    return json({ ok: true, unchanged: true });
+  }
+  const r = await env.DB.prepare("UPDATE account_keys SET verifier_hash = ?1 WHERE key_id = ?2 AND account_id = ?3 AND verifier_hash IS NULL")
+    .bind(h, kid, dev.accountId)
+    .run();
+  if ((r.meta.changes ?? 0) !== 1) {
+    // another device set it between our read and write: same value is fine
+    const now = await env.DB.prepare("SELECT verifier_hash AS h FROM account_keys WHERE key_id = ?1 AND account_id = ?2").bind(kid, dev.accountId).first<{ h: string | null }>();
+    if (!now?.h || !ctEqual(now.h, h)) throw new HttpError(409, "key_verifier_conflict");
+    return json({ ok: true, unchanged: true });
+  }
+  return json({ ok: true });
+}
+
+/**
+ * POST /api/keys/:kid/self {wrapped, verifier}: a device that holds a key but has no copy on the server (it was
+ * installed from a recovery key) registers its own wrapped copy. Proof of possession: SHA-256(verifier) must equal
+ * the key's stored verifier_hash, so a stolen device token alone cannot claim a key. The server never sees the key.
+ * Failed proofs are audited and limited to SELF_FAILS_PER_HOUR per device.
+ */
+export async function selfRegisterKey(req: Request, env: Env, dev: DeviceCtx, kid: string): Promise<Response> {
+  parseUlid(kid, "invalid_key_id");
+  const body = await readJson(req, 16 * 1024);
+  const wrapped = validWrapped(body.wrapped);
+  if (typeof body.verifier !== "string" || !HEX64_RE.test(body.verifier)) bad("invalid_verifier");
+  const key = await env.DB.prepare("SELECT verifier_hash AS h FROM account_keys WHERE key_id = ?1 AND account_id = ?2")
+    .bind(kid, dev.accountId)
+    .first<{ h: string | null }>();
+  if (!key) throw new HttpError(404, "key_not_found");
+  const have = await env.DB.prepare("SELECT 1 AS x FROM device_keys WHERE device_id = ?1 AND key_id = ?2").bind(dev.id, kid).first();
+  if (have) throw new HttpError(409, "key_already_held");
+  if (key.h === null) throw new HttpError(409, "key_verifier_missing");
+
+  const actor = "device:" + dev.id;
+  const now = Date.now();
+  const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE id >= ?1 AND actor_email = ?2 AND action = 'key.self_denied'")
+    .bind(ulid(now - 3600_000).slice(0, 10) + "0".repeat(16), actor)
+    .first<{ n: number }>();
+  if ((recent?.n ?? 0) >= SELF_FAILS_PER_HOUR) throw new HttpError(429, "rate_limited", { retry_after: 600 });
+
+  if (!ctEqual(await hashVerifier(body.verifier), key.h)) {
+    await auditStmt(env, actor, "key.self_denied", kid, { account: dev.accountId }).run();
+    throw new HttpError(403, "key_verifier_mismatch");
+  }
+  const r = await env.DB.prepare(
+    `INSERT INTO device_keys (device_id, key_id, wrapped)
+     SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM devices WHERE id = ?1 AND account_id = ?4 AND revoked_at IS NULL)
+       AND EXISTS (SELECT 1 FROM account_keys WHERE key_id = ?2 AND account_id = ?4)
+     ON CONFLICT (device_id, key_id) DO NOTHING`,
+  )
+    .bind(dev.id, kid, wrapped, dev.accountId)
+    .run();
+  if ((r.meta.changes ?? 0) !== 1) throw new HttpError(409, "key_already_held");
+  await auditStmt(env, actor, "key.self_register", kid, { account: dev.accountId }).run();
+  return json({ ok: true }, 201);
 }

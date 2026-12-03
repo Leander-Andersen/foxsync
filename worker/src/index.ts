@@ -1,7 +1,7 @@
 import policy from "../../policy/default.json";
 import { verifyAccess } from "./access";
 import * as Adm from "./admin";
-import { serveAgent } from "./agent";
+import { publishedVersion, serveAgent } from "./agent";
 import { authDevice, requireAccount, requireAdminUser, resolveUser, type AccountInfo, type DeviceCtx, type UserCtx } from "./auth";
 import { adminListEnrollments, enrollPoll, enrollStart, tokenExchange, userDecide } from "./enroll";
 import { diagEnabled, postDiag } from "./diag";
@@ -56,6 +56,8 @@ add("POST", "/api/token", "public", (c) => tokenExchange(c.req, c.env));
 // ---- device (bearer token; everything inside the device's account) ----
 add("GET", "/api/me", "device", (c) => K.me(c.env, c.dev));
 add("POST", "/api/keys", "device", (c) => K.createFirstKey(c.req, c.env, c.dev));
+add("POST", "/api/keys/:kid/verifier", "device", (c) => K.setKeyVerifier(c.req, c.env, c.dev, c.p.kid!));
+add("POST", "/api/keys/:kid/self", "device", (c) => K.selfRegisterKey(c.req, c.env, c.dev, c.p.kid!));
 add("POST", "/api/devices/:did/keys", "device", (c) => K.shareKey(c.req, c.env, c.dev, c.p.did!));
 add("GET", "/api/profiles", "device", (c) => P.listProfiles(c.env, c.dev.accountId));
 add("POST", "/api/profiles", "device", (c) => P.createProfile(c.req, c.env, c.dev));
@@ -181,7 +183,7 @@ async function serveApp(c: { req: Request; env: Env; url: URL }): Promise<Respon
   const rest = c.url.pathname.slice("/app".length);
   if (rest === "") return Response.redirect(`${c.url.origin}/app/`, 308);
   if (rest === "/ui-config.json") {
-    return json({ mode: "remote", origin: c.url.origin }, 200, { "cache-control": "no-store" });
+    return json({ mode: "remote", origin: c.url.origin, version: await publishedVersion(c.env) }, 200, { "cache-control": "no-store" });
   }
   const u = new URL(c.url);
   u.pathname = rest;

@@ -25,10 +25,14 @@ type keyState struct {
 	profKey  map[string]string // logical profile id -> key id
 	profName map[string]string
 	listedAt time.Time // last profile list from the server
+
+	onServer []string             // key ids the server holds a wrapped copy of for this device
+	issues   []KeyIssue           // held keys whose server copy could not be registered
+	regTried map[string]time.Time // last failed registration attempt per key
 }
 
 func newKeyState() *keyState {
-	return &keyState{held: map[string]*crypt.Keys{}, profKey: map[string]string{}, profName: map[string]string{}}
+	return &keyState{held: map[string]*crypt.Keys{}, profKey: map[string]string{}, profName: map[string]string{}, regTried: map[string]time.Time{}}
 }
 
 // NeedKey is a profile whose key this device does not hold.
@@ -68,16 +72,19 @@ func IsDeleted(err error) (*DeletedError, bool) {
 
 // KeyReport is the result of RefreshKeys.
 type KeyReport struct {
-	Held        []string  `json:"held"`         // key ids this device can use
-	AccountKeys []string  `json:"account_keys"` // every key id of the account
-	Primary     string    `json:"primary_key_id"`
-	HasKey      bool      `json:"has_key"`
-	Added       []string  `json:"added"` // keys stored by this refresh
-	Needs       []NeedKey `json:"needs"` // profiles this device cannot use
+	Held        []string   `json:"held"`         // key ids this device can use
+	AccountKeys []string   `json:"account_keys"` // every key id of the account
+	Primary     string     `json:"primary_key_id"`
+	HasKey      bool       `json:"has_key"`
+	Added       []string   `json:"added"`      // keys stored by this refresh
+	OnServer    []string   `json:"on_server"`  // keys the server holds a wrapped copy of for this device
+	Registered  []string   `json:"registered"` // keys whose server copy this refresh created (recovery-key devices)
+	Issues      []KeyIssue `json:"key_issues"` // held keys the server still has no usable copy of, with the reason
+	Needs       []NeedKey  `json:"needs"`      // profiles this device cannot use
 }
 
 func (ks *keyState) report() *KeyReport {
-	r := &KeyReport{Primary: ks.primary, HasKey: ks.hasKey, AccountKeys: append([]string{}, ks.acctKeys...), Held: []string{}, Added: []string{}, Needs: []NeedKey{}}
+	r := &KeyReport{Primary: ks.primary, HasKey: ks.hasKey, AccountKeys: append([]string{}, ks.acctKeys...), Held: []string{}, Added: []string{}, OnServer: append([]string{}, ks.onServer...), Registered: []string{}, Issues: append([]KeyIssue{}, ks.issues...), Needs: []NeedKey{}}
 	for id := range ks.held {
 		r.Held = append(r.Held, id)
 	}
@@ -145,6 +152,13 @@ func (e *Engine) RefreshKeys(ctx context.Context) (*KeyReport, error) {
 	if err := e.loadLocalKeys(); err != nil {
 		return nil, err
 	}
+	// keys held locally that the server has no copy for (recovery key installs): register them, best effort
+	registered, issues := e.registerHeldKeys(ctx, me, ident)
+	onServer := []string{}
+	for _, wk := range me.Keys {
+		onServer = append(onServer, wk.KeyID)
+	}
+	onServer = append(onServer, registered...)
 	profiles, err := e.API.ListProfiles(ctx)
 	if err != nil {
 		return nil, err
@@ -157,6 +171,7 @@ func (e *Engine) RefreshKeys(ctx context.Context) (*KeyReport, error) {
 		e.ks.primary = *me.Account.PrimaryKeyID
 	}
 	e.ks.hasKey = me.Account.HasKey
+	e.ks.onServer, e.ks.issues = onServer, issues
 	e.ks.acctKeys = me.Account.KeyIDs
 	e.ks.profKey, e.ks.profName = map[string]string{}, map[string]string{}
 	for _, p := range profiles {
@@ -164,6 +179,7 @@ func (e *Engine) RefreshKeys(ctx context.Context) (*KeyReport, error) {
 	}
 	r := e.ks.report()
 	r.Added = added
+	r.Registered = registered
 	return r, nil
 }
 
@@ -312,7 +328,7 @@ func (e *Engine) WrapKeyFor(ctx context.Context, deviceID, pubkey, fingerprint s
 				res.Notes = append(res.Notes, "key "+kid+": already shared")
 			case api.IsCode(err, 403, "key_not_held"):
 				res.Skipped = append(res.Skipped, kid)
-				res.Notes = append(res.Notes, "key "+kid+": the server has no wrapped copy for this device (it was installed from a recovery key); share it from a device that received it normally")
+				res.Notes = append(res.Notes, "key "+kid+": the server has no wrapped copy for this device. A device installed from a recovery key registers its own copy automatically; open foxsync on it once (or run `foxsync status` there) and try again")
 			default:
 				return res, err
 			}

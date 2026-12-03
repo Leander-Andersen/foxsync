@@ -227,6 +227,105 @@ describe("keyring", () => {
   });
 });
 
+describe("key self-registration (recovery-key devices)", () => {
+  const VER = "ab".repeat(32);
+  async function sha(v: string): Promise<string> {
+    const raw = new Uint8Array(32).map((_, i) => parseInt(v.slice(2 * i, 2 * i + 2), 16));
+    return [...new Uint8Array(await crypto.subtle.digest("SHA-256", raw))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  async function setup(withVerifier = true) {
+    const email = freshEmail("sr");
+    await ensureAccount(email);
+    const a = await enrollDevice("a", email);
+    const b = await enrollDevice("b", email);
+    const keyId = ulid();
+    const body: Record<string, unknown> = { key_id: keyId, wrapped: WRAPPED };
+    if (withVerifier) body.verifier_hash = await sha(VER);
+    expect((await call("/api/keys", { method: "POST", token: a.access, json: body })).status).toBe(201);
+    return { a, b, keyId };
+  }
+  const self = (d: Dev, kid: string, verifier: string, wrapped = WRAPPED + "self") =>
+    call(`/api/keys/${kid}/self`, { method: "POST", token: d.access, json: { wrapped, verifier } });
+
+  it("a good verifier registers the device's own copy; it then shows in /api/me and can share onward", async () => {
+    const { a, b, keyId } = await setup();
+    const r = await self(b, keyId, VER);
+    expect(r.status).toBe(201);
+    expect((await jsonOf(await call("/api/me", { token: b.access }))).keys).toEqual([{ key_id: keyId, wrapped: WRAPPED + "self" }]);
+    expect((await jsonOf(await call("/api/devices/awaiting-key", { token: a.access }))).devices).toEqual([]);
+    const c = await enrollDevice("c", a.email);
+    expect((await call(`/api/devices/${c.deviceId}/keys`, { method: "POST", token: b.access, json: { key_id: keyId, wrapped: WRAPPED } })).status).toBe(200);
+    const row = await env.DB.prepare("SELECT action, target FROM audit_log WHERE actor_email = ?1").bind("device:" + b.deviceId).first<any>();
+    expect(row).toEqual({ action: "key.self_register", target: keyId });
+  });
+
+  it("a wrong verifier is refused, audited and registers nothing", async () => {
+    const { b, keyId } = await setup();
+    const r = await self(b, keyId, "cd".repeat(32));
+    expect(r.status).toBe(403);
+    expect((await jsonOf(r)).error).toBe("key_verifier_mismatch");
+    expect((await jsonOf(await call("/api/me", { token: b.access }))).keys).toEqual([]);
+    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE actor_email = ?1 AND action = 'key.self_denied'").bind("device:" + b.deviceId).first<any>();
+    expect(n.n).toBe(1);
+    // malformed verifier and wrapped
+    expect((await self(b, keyId, "xyz")).status).toBe(400);
+    expect((await self(b, keyId, VER, "\u0000")).status).toBe(400);
+  });
+
+  it("a key without a verifier cannot be claimed (key_verifier_missing)", async () => {
+    const { b, keyId } = await setup(false);
+    const r = await self(b, keyId, VER);
+    expect(r.status).toBe(409);
+    expect((await jsonOf(r)).error).toBe("key_verifier_missing");
+    const me = await jsonOf(await call("/api/me", { token: b.access }));
+    expect(me.account.unverified_key_ids).toEqual([keyId]);
+  });
+
+  it("a key of another account is not found; an unknown key too", async () => {
+    const { keyId } = await setup();
+    const other = await enrollDevice("o", freshEmail("sr-other"));
+    expect((await self(other, keyId, VER)).status).toBe(404);
+    expect((await self(other, ulid(), VER)).status).toBe(404);
+  });
+
+  it("a device that already holds the key gets 409 key_already_held", async () => {
+    const { a, b, keyId } = await setup();
+    expect((await self(a, keyId, VER)).status).toBe(409);
+    expect((await self(b, keyId, VER)).status).toBe(201);
+    const r = await self(b, keyId, VER);
+    expect(r.status).toBe(409);
+    expect((await jsonOf(r)).error).toBe("key_already_held");
+  });
+
+  it("the verifier is backfilled once by a holder: same value ok, other value 409, non-holder 403", async () => {
+    const { a, b, keyId } = await setup(false);
+    const h = await sha(VER);
+    const url = `/api/keys/${keyId}/verifier`;
+    expect((await call(url, { method: "POST", token: b.access, json: { verifier_hash: h } })).status).toBe(403);
+    expect((await call(url, { method: "POST", token: a.access, json: { verifier_hash: "nope" } })).status).toBe(400);
+    expect((await call(url, { method: "POST", token: a.access, json: { verifier_hash: h } })).status).toBe(200);
+    expect((await jsonOf(await call("/api/me", { token: a.access }))).account.unverified_key_ids).toEqual([]);
+    const again = await jsonOf(await call(url, { method: "POST", token: a.access, json: { verifier_hash: h } }));
+    expect(again.unchanged).toBe(true);
+    expect((await call(url, { method: "POST", token: a.access, json: { verifier_hash: "00".repeat(32) } })).status).toBe(409);
+    // after the backfill b can register with the matching verifier
+    expect((await self(b, keyId, VER)).status).toBe(201);
+  });
+
+  it("a key made without a verifier_hash is refused when it is malformed", async () => {
+    const a = await enrollDevice("a", freshEmail("sr-bad"));
+    expect((await call("/api/keys", { method: "POST", token: a.access, json: { key_id: ulid(), wrapped: WRAPPED, verifier_hash: "short" } })).status).toBe(400);
+  });
+
+  it("failed proofs are limited per device (10 per hour), then even a right verifier waits", async () => {
+    const { b, keyId } = await setup();
+    for (let i = 0; i < 10; i++) expect((await self(b, keyId, "cd".repeat(32))).status).toBe(403);
+    const r = await self(b, keyId, "cd".repeat(32));
+    expect(r.status).toBe(429);
+    expect((await self(b, keyId, VER)).status).toBe(429);
+  });
+});
+
 describe("isolation between accounts", () => {
   it("account A cannot see, read or write anything of account B (device API)", async () => {
     const A = await tenant("isoA");
