@@ -6,6 +6,9 @@ export const FAMILIES: Family[] = ["firefox", "waterfox"];
 export interface LayerInfo {
   head: string | null;
   last_commit_at: number | null;
+  /** the device that made the current head commit (server record) */
+  last_commit_device_id?: string | null;
+  last_commit_device?: string | null;
   size: number | null;
   commits: number;
 }
@@ -40,6 +43,8 @@ export interface DeviceInfo {
   name: string;
   created_at: number;
   last_seen_at: number | null;
+  /** when this device last finished a sync cycle (its own report) */
+  last_sync_at?: number | null;
   revoked_at: number | null;
   /** key ids this device holds (may be absent from an older server) */
   key_ids?: string[];
@@ -58,6 +63,9 @@ export interface AccountSummary {
   name: string;
   primary_key_id: string | null;
   key_ids: string[];
+  /** "Ask my computers to sync": server time of the last request */
+  sync_requested_at?: number | null;
+  sync_settings?: { push_every_min: number | null; poll_every_min: number | null; paused: boolean };
 }
 export interface KeyNeed {
   profile_id: string;
@@ -84,6 +92,9 @@ export interface Overview {
   account?: AccountSummary | null;
   /** local mode only */
   keys?: KeyReport | null;
+  /** local mode only: when this computer last talked to the server / last finished a sync (unix ms, 0 = never) */
+  checked_at?: number;
+  last_sync_at?: number;
   profiles: ProfileInfo[];
   devices: DeviceInfo[];
   enrollments: Enrollment[];
@@ -132,6 +143,9 @@ export interface LocalStatus {
   /** first-run walkthrough step this device is at ("" = fully set up) */
   stage?: SetupStage;
   paused?: boolean;
+  account_paused?: boolean;
+  checked_at?: number;
+  last_sync_at?: number;
   linked: number;
   policy: { version: number; excluded: { match: string; why: string }[]; retention: { keep_all_days: number; keep_daily_days: number } };
 }
@@ -325,4 +339,62 @@ export interface AuditEntry {
 export interface AuditPage {
   entries: AuditEntry[];
   next_before: string | null;
+}
+
+// ---- 0.5.0: sync results, settings, profile management ----
+export interface SyncVariantResult {
+  path: string;
+  name: string;
+  logical_name: string;
+  family: Family;
+  layers: { layer: string; status: string; detail?: string; deferred?: string[] }[];
+  deferred?: string[];
+  applied: boolean;
+  note?: string;
+  uploaded?: string;
+  downloaded?: string;
+  kind?: "error" | "conflict" | "uploaded" | "downloaded" | "both" | "nothing" | "deferred";
+  error?: string;
+  conflict?: boolean;
+}
+/** A finished sync (one profile or all), kept on the page with its time. */
+export interface SyncReport {
+  at: number;
+  ok: boolean;
+  /** what ran: "all" or a logical profile id */
+  scope: string;
+  variants: SyncVariantResult[];
+  skipped?: { path: string; name: string; why: string }[];
+  error?: string;
+}
+export interface EffectiveInterval {
+  minutes: number;
+  source: string;
+}
+export interface SyncSettings {
+  push_every_min: number | null;
+  poll_every_min: number | null;
+  paused: boolean;
+  /** local GUI only */
+  effective_push?: EffectiveInterval;
+  effective_poll?: EffectiveInterval;
+  fetched_at?: number;
+  offline?: boolean;
+  bounds?: { push_every_min: number[]; poll_every_min: number[] };
+  defaults?: { push_every_min: number; poll_every_min: number };
+}
+export interface NewProfileResult {
+  path: string;
+  name: string;
+  family: Family;
+  root: string;
+  warnings?: string[];
+}
+export interface DeleteProfileResult {
+  name: string;
+  family: Family;
+  path: string;
+  trash: string;
+  ini_backup: string;
+  unlinked?: string;
 }

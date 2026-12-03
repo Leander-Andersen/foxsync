@@ -36,6 +36,10 @@ DBUS_SESSION_BUS_ADDRESS=$(dbus-daemon --session --print-address --fork --print-
 [ -n "$DBUS_SESSION_BUS_ADDRESS" ] || { echo "no bus"; exit 1; }
 export XDG_RUNTIME_DIR=$SCR/run; mkdir -p $XDG_RUNTIME_DIR; chmod 700 $XDG_RUNTIME_DIR
 
+# a notification daemon double on the private bus: only here may a test ever show a desktop notification
+$STUB notifyd $SCR/notifications >$SCR/notifyd.out 2>&1 & NPID=$!; PIDS="$PIDS $NPID"
+for i in $(seq 1 30); do grep -q notifying $SCR/notifyd.out 2>/dev/null && break; sleep 0.2; done
+
 echo "##### without a StatusNotifierWatcher the tray exits quietly"
 out=$(timeout 20 $FS tray --wait 1s 2>&1 </dev/null); rc=$?
 [ $rc -eq 0 ] && [ -z "$out" ] && ok "no watcher: exit 0 and no output" || bad "no watcher: rc=$rc out=[$out]"
@@ -59,7 +63,7 @@ echo "$I1" | grep -Eq '^icon [0-9]+x[0-9]+ bytes=[1-9]' && ok "IconPixmap is exp
 for l in "Open foxsync" "Sync now" "Pause syncing" "Quit tray"; do
   echo "$I1" | grep -q "^menu \"$l\"" && ok "menu entry \"$l\"" || bad "menu entry \"$l\""
 done
-echo "$I1" | grep -q '^menu "In sync"' && ok "status line says In sync" || bad "status line: $(echo "$I1" | grep '^menu' | head -1)"
+echo "$I1" | grep -Eq '^menu "(In sync|Synced [0-9]{2}:[0-9]{2})"' && ok "status line says In sync / Synced hh:mm" || bad "status line: $(echo "$I1" | grep '^menu' | head -1)"
 ICON_OK=$(echo "$I1" | grep '^icon' | sed 's/.*sha=//')
 
 echo "##### Sync now"
@@ -71,6 +75,12 @@ for i in $(seq 1 60); do
   sleep 0.5
 done
 [ -n "$synced" ] && ok "Sync now pushed the local change (status: no local changes)" || bad "Sync now did not push"
+wait_for 20 grep -q "foxsync: synced" $SCR/notifications
+check "a desktop notification reported the Sync now result (private bus)" grep -Eq "^foxsync	foxsync: synced [0-9]{2}:[0-9]{2}	1 profile\\(s\\) synced at" $SCR/notifications
+wait_for 10 bash -c "$STUB inspect '$NAME' '$IPATH' | grep -Eq '^menu \"Synced [0-9]{2}:[0-9]{2}\"'"
+check "the status line now says Synced hh:mm" bash -c "$STUB inspect '$NAME' '$IPATH' | grep -Eq '^menu \"Synced [0-9]{2}:[0-9]{2}\"'"
+n=$(wc -l < $SCR/notifications); sleep 3
+check "the daemon's own cycles do not notify (still one notification)" test "$(wc -l < $SCR/notifications)" = "$n"
 
 echo "##### Pause / Resume"
 $STUB click "$NAME" "$IPATH" "Pause syncing" >/dev/null && ok "clicked Pause syncing" || bad "click Pause"

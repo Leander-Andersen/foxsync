@@ -1,6 +1,9 @@
-import { backend, isLocal, local, useAsync } from "../store";
+import { useState } from "preact/hooks";
+import { clockSec } from "../format";
+import { backend, isLocal, local, toast, useAsync } from "../store";
 import type { LocalStatus, UpdateInfo } from "../types";
-import { Banner, ErrorBox, Loading, PageHead, Pill } from "../ui";
+import type { SyncSettings } from "../types";
+import { Banner, ErrorBox, Loading, PageHead, Pill, RefreshBar, Spinner, useAction } from "../ui";
 
 const NEVER = [
   ["Passwords and saved logins", "logins.json, logins.db, key4.db, cert9.db"],
@@ -32,6 +35,7 @@ export function Settings({ status }: { status: LocalStatus | null }) {
   return (
     <>
       <PageHead title="Settings and about" />
+      <SyncSchedule />
       <section class="block" aria-label="Connection">
         <header>
           <h2>Connection</h2>
@@ -149,5 +153,84 @@ export function Settings({ status }: { status: LocalStatus | null }) {
         </section>
       )}
     </>
+  );
+}
+
+/** Account-wide sync schedule, managed in the web app and read by every computer's background sync. */
+function SyncSchedule() {
+  const st = useAsync(() => backend.settings(), []);
+  const [savedAt, setSavedAt] = useState<number | null>(null);
+  return (
+    <section class="block" aria-label="Sync schedule">
+      <header>
+        <h2>Sync schedule</h2>
+        <span class="sub">For every computer of this account. Each computer picks a change up within about a minute, without a restart.</span>
+        <span class="right">
+          <RefreshBar onRefresh={st.reload} loading={st.loading} updatedAt={st.updatedAt} />
+        </span>
+      </header>
+      {st.error && <ErrorBox error={st.error} retry={st.reload} what="Could not load the sync settings" />}
+      {st.data && <ScheduleForm key={JSON.stringify([st.data.push_every_min, st.data.poll_every_min, st.data.paused])} s={st.data} savedAt={savedAt} onSaved={() => (setSavedAt(Date.now()), st.reload())} />}
+    </section>
+  );
+}
+
+function ScheduleForm({ s, savedAt, onSaved }: { s: SyncSettings; savedAt: number | null; onSaved: () => void }) {
+  const defs = s.defaults ?? { push_every_min: 10, poll_every_min: 3 };
+  const [push, setPush] = useState(s.push_every_min === null ? "" : String(s.push_every_min));
+  const [poll, setPoll] = useState(s.poll_every_min === null ? "" : String(s.poll_every_min));
+  const [paused, setPaused] = useState(s.paused);
+  const a = useAction();
+  const pb = s.bounds?.push_every_min ?? [1, 240];
+  const lb = s.bounds?.poll_every_min ?? [1, 60];
+  const num = (v: string) => (v.trim() === "" ? null : Number(v));
+  const bad = (v: string, b: number[]) => v.trim() !== "" && (!Number.isInteger(Number(v)) || Number(v) < b[0]! || Number(v) > b[1]!);
+  const invalid = bad(push, pb) || bad(poll, lb);
+  const save = async () => {
+    const r = await a.run(() => backend.setSettings({ push_every_min: num(push), poll_every_min: num(poll), paused }));
+    if (r) {
+      toast("Sync schedule saved. Computers pick it up within about a minute.");
+      onSaved();
+    }
+  };
+  return (
+    <div class="card pad stack" data-testid="sync-schedule">
+      <div class="grid cols-2">
+        <label class="field">
+          Upload while a browser is open: every
+          <span class="row">
+            <input class="input" style="max-width:6em" type="number" min={pb[0]} max={pb[1]} placeholder={String(defs.push_every_min)} value={push} onInput={(e) => setPush((e.target as HTMLInputElement).value)} data-testid="push-every" aria-label="Upload interval in minutes" /> min
+          </span>
+          <span class="hint">Empty = the default ({defs.push_every_min} min). Allowed {pb[0]} to {pb[1]}.</span>
+          {s.effective_push && <span class="hint">This computer uses {s.effective_push.minutes} min ({s.effective_push.source}).</span>}
+        </label>
+        <label class="field">
+          Check for changes: every
+          <span class="row">
+            <input class="input" style="max-width:6em" type="number" min={lb[0]} max={lb[1]} placeholder={String(defs.poll_every_min)} value={poll} onInput={(e) => setPoll((e.target as HTMLInputElement).value)} data-testid="poll-every" aria-label="Check interval in minutes" /> min
+          </span>
+          <span class="hint">Empty = the default ({defs.poll_every_min} min). Allowed {lb[0]} to {lb[1]}.</span>
+          {s.effective_poll && <span class="hint">This computer uses {s.effective_poll.minutes} min ({s.effective_poll.source}).</span>}
+        </label>
+      </div>
+      <label class="row">
+        <input type="checkbox" checked={paused} onChange={(e) => setPaused((e.target as HTMLInputElement).checked)} data-testid="pause-all" /> Pause all syncing on every computer of this account
+      </label>
+      {paused && <div class="muted small">Computers keep checking this page's settings, but upload and download nothing until you untick this. A manual "Sync now" on a computer still works.</div>}
+      {isLocal() && s.fetched_at ? (
+        <div class="muted small">
+          Last read from the server at {clockSec(s.fetched_at)}
+          {s.offline ? " (the server could not be reached just now; these are the last known values)" : ""}.
+        </div>
+      ) : null}
+      <div class="row">
+        <button class="btn primary" data-testid="save-schedule" disabled={a.busy || invalid} onClick={save}>
+          {a.busy && <Spinner label="Saving" />} Save
+        </button>
+        {invalid && <span class="muted small">Use whole minutes within the allowed range.</span>}
+        {savedAt && <span class="muted small" data-testid="schedule-saved">Saved at {clockSec(savedAt)}</span>}
+      </div>
+      {a.error && <ErrorBox error={a.error} what="Could not save" />}
+    </div>
   );
 }

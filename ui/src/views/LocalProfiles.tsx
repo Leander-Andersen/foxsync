@@ -2,11 +2,15 @@ import { useState } from "preact/hooks";
 import { familyName } from "../format";
 import { go, local, refresh, toast, useAsync, useOverview } from "../store";
 import type { JobState, LocalProfile } from "../types";
-import { Banner, Chip, Dialog, Empty, ErrorBox, Loading, PageHead, Pill, ProgressLines, Spinner, useAction } from "../ui";
+import { Banner, Chip, Dialog, Empty, ErrorBox, Loading, PageHead, Pill, ProgressLines, RefreshBar, Spinner, useAction } from "../ui";
+import { DeleteLocalDialog, NewProfileDialog, UnlinkDialog } from "./Manage";
 
 export function LocalProfiles() {
   const lp = useAsync(() => local().localProfiles(), []);
   const [linking, setLinking] = useState<LocalProfile | null>(null);
+  const [unlinking, setUnlinking] = useState<LocalProfile | null>(null);
+  const [deleting, setDeleting] = useState<LocalProfile | null>(null);
+  const [creating, setCreating] = useState(false);
   if (lp.loading && !lp.data) return <Loading what="Looking for Firefox and Waterfox profiles…" />;
   if (lp.error) return <ErrorBox error={lp.error} retry={lp.reload} what="Could not list local profiles" />;
   const ps = lp.data!;
@@ -14,9 +18,10 @@ export function LocalProfiles() {
   return (
     <>
       <PageHead title="This computer" sub="Firefox and Waterfox profiles found here, and which are linked to a synced profile.">
-        <button class="btn" onClick={lp.reload}>
-          Rescan
+        <button class="btn primary" data-testid="new-profile" onClick={() => setCreating(true)}>
+          New empty profile…
         </button>
+        <RefreshBar onRefresh={lp.reload} loading={lp.loading} updatedAt={lp.updatedAt} label="Rescan" />
       </PageHead>
       {ps.length === 0 ? (
         <Empty title="No browser profiles found">
@@ -65,11 +70,25 @@ export function LocalProfiles() {
                           {p.logical_id ? <a href={`#/profile/${p.logical_id}`}>{p.logical_name}</a> : <span class="muted">Not linked</span>}
                         </td>
                         <td>
-                          {!p.logical_id && (
-                            <button class="btn sm" disabled={!p.exists || p.empty} onClick={() => setLinking(p)} title={p.empty ? "This profile was never used, so there is nothing to sync" : undefined}>
-                              Link…
+                          <div class="row" style="gap:6px;justify-content:flex-end">
+                            {!p.logical_id ? (
+                              <button class="btn sm" disabled={!p.exists || p.empty} onClick={() => setLinking(p)} title={p.empty ? "This profile was never used, so there is nothing to sync" : undefined}>
+                                Link…
+                              </button>
+                            ) : (
+                              <button class="btn sm" onClick={() => setUnlinking(p)} title="Stop syncing this browser profile with its synced profile">
+                                Unlink…
+                              </button>
+                            )}
+                            <button
+                              class="btn sm danger"
+                              disabled={!p.exists || !!p.group}
+                              onClick={() => setDeleting(p)}
+                              title={p.group ? "This profile belongs to a Profile Group: delete it inside the browser (about:profilemanager)" : p.in_use ? "Close the browser first" : "Move this profile to the trash"}
+                            >
+                              Delete…
                             </button>
-                          )}
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -81,6 +100,9 @@ export function LocalProfiles() {
         })
       )}
       {linking && <LinkDialog p={linking} onClose={() => (setLinking(null), lp.reload())} />}
+      {creating && <NewProfileDialog onClose={() => (setCreating(false), lp.reload())} />}
+      {unlinking && <UnlinkDialog path={unlinking.path} name={unlinking.name} logical={unlinking.logical_name ?? ""} onClose={() => setUnlinking(null)} onDone={lp.reload} />}
+      {deleting && <DeleteLocalDialog lp={deleting} onClose={() => setDeleting(null)} onDone={lp.reload} />}
     </>
   );
 }

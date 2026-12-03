@@ -72,6 +72,9 @@ export async function putVariants(req: Request, env: Env, dev: DeviceCtx): Promi
 interface LayerInfo {
   head: string | null;
   last_commit_at: number | null;
+  /** device that made the head commit (server-side record) */
+  last_commit_device_id: string | null;
+  last_commit_device: string | null;
   size: number | null;
   commits: number;
 }
@@ -89,12 +92,14 @@ export async function overview(env: Env, accountId: string, full: boolean): Prom
     .bind(accountId)
     .all<{ id: string; name: string; key_id: string | null; created_at: number; deleted_at: number | null }>();
   const { results: heads } = await env.DB.prepare(
-    `SELECT h.profile_id AS profile_id, h.layer AS layer, h.snapshot_id AS head, s.created_at AS created_at, s.size AS size, h.updated_at AS updated_at
+    `SELECT h.profile_id AS profile_id, h.layer AS layer, h.snapshot_id AS head, s.created_at AS created_at, s.size AS size, h.updated_at AS updated_at,
+            s.device_id AS device_id, d.name AS device_name
        FROM layer_heads h JOIN profiles p ON p.id = h.profile_id AND p.account_id = ?1
-       LEFT JOIN snapshots s ON s.id = h.snapshot_id LIMIT 5000`,
+       LEFT JOIN snapshots s ON s.id = h.snapshot_id
+       LEFT JOIN devices d ON d.id = s.device_id LIMIT 5000`,
   )
     .bind(accountId)
-    .all<{ profile_id: string; layer: string; head: string; created_at: number | null; size: number | null; updated_at: number }>();
+    .all<{ profile_id: string; layer: string; head: string; created_at: number | null; size: number | null; updated_at: number; device_id: string | null; device_name: string | null }>();
   const { results: counts } = await env.DB.prepare(
     `SELECT s.profile_id AS profile_id, s.layer AS layer, COUNT(*) AS n
        FROM snapshots s JOIN profiles p ON p.id = s.profile_id AND p.account_id = ?1
@@ -107,14 +112,14 @@ export async function overview(env: Env, accountId: string, full: boolean): Prom
     let m = layers.get(pid);
     if (!m) {
       m = {};
-      for (const l of LAYERS) m[l] = { head: null, last_commit_at: null, size: null, commits: 0 };
+      for (const l of LAYERS) m[l] = { head: null, last_commit_at: null, last_commit_device_id: null, last_commit_device: null, size: null, commits: 0 };
       layers.set(pid, m);
     }
     return m;
   };
   for (const h of heads) {
     const li = slot(h.profile_id)[h.layer];
-    if (li) Object.assign(li, { head: h.head, last_commit_at: h.created_at ?? h.updated_at, size: h.size });
+    if (li) Object.assign(li, { head: h.head, last_commit_at: h.created_at ?? h.updated_at, last_commit_device_id: h.device_id, last_commit_device: h.device_name, size: h.size });
   }
   for (const c of counts) {
     const li = slot(c.profile_id)[c.layer];
@@ -122,11 +127,11 @@ export async function overview(env: Env, accountId: string, full: boolean): Prom
   }
 
   const { results: devs } = await env.DB.prepare(
-    `SELECT id, name, created_at, last_seen_at, revoked_at FROM devices
+    `SELECT id, name, created_at, last_seen_at, last_sync_at, revoked_at FROM devices
       WHERE account_id = ?1 ${full ? "" : "AND revoked_at IS NULL"} ORDER BY created_at DESC LIMIT 500`,
   )
     .bind(accountId)
-    .all<{ id: string; name: string; created_at: number; last_seen_at: number | null; revoked_at: number | null }>();
+    .all<{ id: string; name: string; created_at: number; last_seen_at: number | null; last_sync_at: number | null; revoked_at: number | null }>();
   const { results: dkeys } = await env.DB.prepare(
     "SELECT dk.device_id AS device_id, dk.key_id AS key_id FROM device_keys dk JOIN devices d ON d.id = dk.device_id WHERE d.account_id = ?1 LIMIT 5000",
   )
@@ -169,10 +174,14 @@ export async function overview(env: Env, accountId: string, full: boolean): Prom
     byDev.set(v.device_id as string, arr);
   }
 
-  const acc = await env.DB.prepare("SELECT id, name, primary_key_id FROM accounts WHERE id = ?1").bind(accountId).first<{
+  const acc = await env.DB.prepare("SELECT id, name, primary_key_id, sync_requested_at, push_every_min, poll_every_min, sync_paused FROM accounts WHERE id = ?1").bind(accountId).first<{
     id: string;
     name: string;
     primary_key_id: string | null;
+    sync_requested_at: number | null;
+    push_every_min: number | null;
+    poll_every_min: number | null;
+    sync_paused: number;
   }>();
   const { results: akeys } = await env.DB.prepare("SELECT key_id FROM account_keys WHERE account_id = ?1 ORDER BY key_id")
     .bind(accountId)
@@ -180,7 +189,16 @@ export async function overview(env: Env, accountId: string, full: boolean): Prom
 
   return json({
     now,
-    account: acc ? { ...acc, key_ids: akeys.map((k) => k.key_id) } : null,
+    account: acc
+      ? {
+          id: acc.id,
+          name: acc.name,
+          primary_key_id: acc.primary_key_id,
+          sync_requested_at: acc.sync_requested_at,
+          sync_settings: { push_every_min: acc.push_every_min, poll_every_min: acc.poll_every_min, paused: acc.sync_paused === 1 },
+          key_ids: akeys.map((k) => k.key_id),
+        }
+      : null,
     profiles: profs.map((p) => ({
       id: p.id,
       name: p.name,
@@ -196,6 +214,7 @@ export async function overview(env: Env, accountId: string, full: boolean): Prom
         name: d.name,
         created_at: d.created_at,
         last_seen_at: d.last_seen_at,
+        last_sync_at: d.last_sync_at,
         revoked_at: d.revoked_at,
         key_ids,
         has_wrapped_key: key_ids.length > 0,

@@ -10,6 +10,7 @@ export FOXSYNC_TEST_KEY_POLL_MS=${FOXSYNC_TEST_KEY_POLL_MS:-300}       # waiting
 export FOXSYNC_TEST_ENROLL_POLL_MS=${FOXSYNC_TEST_ENROLL_POLL_MS:-300} # GUI polling for the approval (server hint 5 s)
 export FOXSYNC_TEST_RETRY_MS=${FOXSYNC_TEST_RETRY_MS:-1000}            # daemon: retry after a failure / while not enrolled (30 s)
 export FOXSYNC_TEST_TRAY_POLL_MS=${FOXSYNC_TEST_TRAY_POLL_MS:-500}     # tray status refresh (5 s)
+export FOXSYNC_TEST_REQUEST_MS=${FOXSYNC_TEST_REQUEST_MS:-300}         # daemon: sync request / settings poll (60 s)
 SCR=${FOXSYNC_E2E_DIR:?set FOXSYNC_E2E_DIR to an empty scratch directory}/e2e
 FS=${FOXSYNC_BIN:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/bin/foxsync}
 SERVER=${FOXSYNC_E2E_SERVER:-http://127.0.0.1:${FOXSYNC_E2E_PORT:-8799}}

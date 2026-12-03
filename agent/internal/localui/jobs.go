@@ -91,6 +91,7 @@ func (js *jobStore) start(kind string, lock *sync.Mutex, fn func(ctx context.Con
 		if err != nil {
 			_, e := mapErr(err)
 			j.State, j.Error = "error", &e
+			j.Result = res // a partial result (e.g. per-profile sync outcomes) stays visible next to the error
 			return
 		}
 		j.State, j.Result = "done", res

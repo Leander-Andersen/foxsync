@@ -90,5 +90,11 @@ func (e *Engine) BuildVariantReports(ctx context.Context) []api.VariantReport {
 // ReportVariants sends the variant report to the server. It is best effort: a failure is returned
 // for logging but must never break a sync.
 func (e *Engine) ReportVariants(ctx context.Context) error {
-	return e.API.PutVariants(ctx, e.BuildVariantReports(ctx))
+	if err := e.API.PutVariants(ctx, e.BuildVariantReports(ctx)); err != nil {
+		return err
+	}
+	if t := e.St.Time("sync", "device"); t > 0 {
+		_ = e.API.PostSynced(ctx, t) // the server's per-device "last synced"; best effort
+	}
+	return nil
 }

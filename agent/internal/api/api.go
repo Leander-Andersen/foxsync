@@ -715,3 +715,37 @@ func (c *Client) AwaitingKey(ctx context.Context) ([]AwaitingDevice, error) {
 	}
 	return out.Devices, nil
 }
+
+// SyncSettings are the account-wide sync settings managed from the web app (nil = the built-in default).
+type SyncSettings struct {
+	PushEveryMin *int `json:"push_every_min"`
+	PollEveryMin *int `json:"poll_every_min"`
+	Paused       bool `json:"paused"`
+}
+
+// SyncConfig is what a daemon reads on its poll: the account's sync-request stamp and sync settings.
+type SyncConfig struct {
+	Now             int64        `json:"now"`
+	SyncRequestedAt *int64       `json:"sync_requested_at"`
+	Settings        SyncSettings `json:"settings"`
+}
+
+func (c *Client) SyncConfig(ctx context.Context) (*SyncConfig, error) {
+	var out SyncConfig
+	if _, err := c.jsonCall(ctx, "GET", "/api/sync-config", nil, &out, 200); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// PutSettings changes account settings. A field left out of the map is kept; JSON null resets it.
+func (c *Client) PutSettings(ctx context.Context, patch map[string]any) error {
+	_, err := c.jsonCall(ctx, "PUT", "/api/settings", patch, nil, 200)
+	return err
+}
+
+// PostSynced tells the server this device finished a sync cycle at atMS (the device's clock).
+func (c *Client) PostSynced(ctx context.Context, atMS int64) error {
+	_, err := c.jsonCall(ctx, "POST", "/api/devices/me/synced", map[string]int64{"at": atMS}, nil, 200)
+	return err
+}

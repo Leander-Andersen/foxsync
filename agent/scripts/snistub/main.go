@@ -3,6 +3,7 @@
 //
 //	snistub watch <registered-file>     act as org.kde.StatusNotifierWatcher; append every registered item
 //	                                    ("<unique name> <path>") to the file
+//	snistub notifyd <file>              act as org.freedesktop.Notifications; append "app<TAB>summary<TAB>body" per call
 //	snistub inspect <name> <path>       print the item's properties and its dbusmenu layout as JSON lines
 //	snistub click <name> <path> <label> activate the menu entry with that label (what a click does)
 package main
@@ -48,6 +49,25 @@ func (w *watcher) RegisterStatusNotifierItem(sender dbus.Sender, service string)
 	return nil
 }
 
+type notifyd struct {
+	file string
+	n    uint32
+}
+
+func (n *notifyd) Notify(app string, replaces uint32, icon, summary, body string, actions []string, hints map[string]dbus.Variant, timeout int32) (uint32, *dbus.Error) {
+	f, err := os.OpenFile(n.file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err == nil {
+		fmt.Fprintf(f, "%s\t%s\t%s\n", app, summary, strings.ReplaceAll(body, "\n", " / "))
+		f.Close()
+	}
+	n.n++
+	return n.n, nil
+}
+
+func (n *notifyd) GetServerInformation() (string, string, string, string, *dbus.Error) {
+	return "snistub", "foxsync-tests", "1", "1.2", nil
+}
+
 func die(f string, a ...any) {
 	fmt.Fprintf(os.Stderr, "snistub: "+f+"\n", a...)
 	os.Exit(1)
@@ -81,6 +101,20 @@ func main() {
 			die("cannot own %s: %v %v", watcherName, rep, err)
 		}
 		fmt.Println("watching")
+		c := make(chan os.Signal, 1)
+		signal.Notify(c, os.Interrupt)
+		<-c
+	case "notifyd":
+		// a notification daemon test double: records "<summary>\t<body>" per Notify call
+		n := &notifyd{file: os.Args[2]}
+		if err := conn.Export(n, "/org/freedesktop/Notifications", "org.freedesktop.Notifications"); err != nil {
+			die("export: %v", err)
+		}
+		rep, err := conn.RequestName("org.freedesktop.Notifications", dbus.NameFlagDoNotQueue)
+		if err != nil || rep != dbus.RequestNameReplyPrimaryOwner {
+			die("cannot own org.freedesktop.Notifications: %v %v", rep, err)
+		}
+		fmt.Println("notifying")
 		c := make(chan os.Signal, 1)
 		signal.Notify(c, os.Interrupt)
 		<-c

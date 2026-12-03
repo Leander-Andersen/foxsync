@@ -11,6 +11,7 @@ import { installScript } from "./install";
 import * as K from "./keys";
 import * as O from "./overview";
 import * as P from "./profiles";
+import * as S from "./syncctl";
 import * as U from "./users";
 import { HttpError, json, readJson } from "./util";
 
@@ -67,6 +68,10 @@ add("GET", "/api/profiles/:pid/layers/:layer/snapshots", "device", (c) =>
   O.snapshotPage(c.env, c.dev.accountId, c.p.pid!, c.p.layer!, c.url, true),
 );
 add("PUT", "/api/devices/me/variants", "device", (c) => O.putVariants(c.req, c.env, c.dev));
+add("GET", "/api/sync-config", "device", (c) => S.deviceConfig(c.env, c.dev));
+add("POST", "/api/devices/me/synced", "device", (c) => S.deviceSynced(c.req, c.env, c.dev));
+add("GET", "/api/settings", "device", (c) => S.getSettings(c.env, c.dev.accountId));
+add("PUT", "/api/settings", "device", (c) => S.devicePutSettings(c.req, c.env, c.dev));
 add("GET", "/api/devices/awaiting-key", "device", (c) => O.awaitingKey(c.env, c.dev));
 add("GET", "/api/overview", "device", (c) => O.overview(c.env, c.dev.accountId, false));
 add("GET", "/api/snapshots/:sid", "device", (c) => P.getSnapshot(c.env, c.dev.accountId, c.p.sid!));
@@ -82,6 +87,9 @@ add("POST", "/app/api/signup", "session", (c) => U.signup(c.env, c.user));
 
 // ---- browser, own account ----
 add("PATCH", "/app/api/account", "user", (c) => U.renameAccount(c.req, c.env, c.user, c.acc.id));
+add("POST", "/app/api/sync-request", "user", (c) => S.userSyncRequest(c.env, c.user, c.acc.id));
+add("GET", "/app/api/settings", "user", (c) => S.getSettings(c.env, c.acc.id));
+add("PUT", "/app/api/settings", "user", (c) => S.userPutSettings(c.req, c.env, c.user, c.acc.id));
 add("GET", "/app/api/overview", "user", (c) => O.overview(c.env, c.acc.id, true));
 add("GET", "/app/api/profiles", "user", (c) => P.listProfiles(c.env, c.acc.id, true));
 add("PATCH", "/app/api/profiles/:pid", "user", (c) => P.userPatchProfile(c.req, c.env, c.acc.id, c.p.pid!));

@@ -204,6 +204,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	})
 
 	s.setupRoutes(mux)
+	s.manageRoutes(mux)
 	s.get(mux, "/local-api/local-profiles", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
 		ps, err := e.LocalProfileList()
 		return map[string]any{"profiles": ps}, err
@@ -245,7 +246,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 				local = append(local, lm{p.LogicalID, p.Family, p.Name, p.Path, p.InUse, g})
 			}
 		}
-		return map[string]any{"remote": json.RawMessage(raw), "local": local, "device_id": e.Cfg.DeviceID, "keys": e.KeyStatus()}, nil
+		return map[string]any{"remote": json.RawMessage(raw), "local": local, "device_id": e.Cfg.DeviceID, "keys": e.KeyStatus(),
+			"checked_at": e.St.Time("check", "device"), "last_sync_at": e.St.Time("sync", "device")}, nil
 	})
 	// the keyring as this device sees it, refreshed from the server on each call
 	s.get(mux, "/local-api/keys", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
@@ -398,70 +400,39 @@ func (s *Server) routes(mux *http.ServeMux) {
 		if in.Action == "" {
 			in.Action = "sync"
 		}
-		type layerOut struct {
-			Layer    string   `json:"layer"`
-			Status   string   `json:"status"`
-			Detail   string   `json:"detail,omitempty"`
-			Deferred []string `json:"deferred,omitempty"`
-		}
-		type mapOut struct {
-			Path   string     `json:"path"`
-			Name   string     `json:"name"`
-			Layers []layerOut `json:"layers"`
-			// Deferred: files the running browser held locked; they are sent when it closes.
-			Deferred []string `json:"deferred,omitempty"`
-			Applied  bool     `json:"applied"`
-			Note     string   `json:"note,omitempty"`
-		}
-		var out []mapOut
-		var firstErr error
-		for _, m := range ms {
-			mo := mapOut{Path: m.Path, Name: filepath.Base(m.Path)}
-			p(fmt.Sprintf("%s: %s", filepath.Base(m.Path), in.Action))
-			switch in.Action {
-			case "sync":
-				o := e.SyncProfile(ctx, m)
-				for _, r := range o.Pushed {
-					mo.Layers = append(mo.Layers, layerOut{r.Layer, r.Status, r.Detail, r.Deferred})
-				}
-				mo.Deferred = engine.DeferredOf(o.Pushed)
-				mo.Applied = o.Applied != nil
-				mo.Note = o.Note
-				if o.Err != nil && firstErr == nil {
-					firstErr = o.Err
-				}
-				if o.Conflict != nil && firstErr == nil {
-					firstErr = o.Conflict
-				}
-			case "push":
-				res, err := e.PushProfile(ctx, m)
-				mo.Deferred = engine.DeferredOf(res)
-				for _, r := range res {
-					mo.Layers = append(mo.Layers, layerOut{r.Layer, r.Status, r.Detail, r.Deferred})
-				}
-				if err != nil && firstErr == nil {
-					firstErr = err
-				}
-			case "pull":
-				res, err := e.PullProfile(ctx, m)
-				for _, r := range res {
-					st := "downloaded"
-					if r.Head == "" {
-						st = "empty"
-					}
-					mo.Layers = append(mo.Layers, layerOut{Layer: r.Layer, Status: st})
-				}
-				mo.Note = "Downloaded only. Use Restore from history, or Sync now, to apply it."
-				if err != nil && firstErr == nil {
-					firstErr = err
-				}
-			default:
-				return nil, bad("unknown action")
-			}
-			out = append(out, mo)
+		out, firstErr, err := s.runSync(ctx, e, ms, in.Action, p)
+		if err != nil {
+			return nil, err
 		}
 		_ = e.ReportVariants(ctx)
-		return map[string]any{"variants": out}, firstErr
+		return map[string]any{"variants": out, "finished_at": time.Now().UnixMilli()}, firstErr
+	})
+	// "Sync all now": every linked profile of this computer in one job, one result per profile
+	post(s, mux, "/local-api/sync-all", "sync-all", func(ctx context.Context, e *engine.Engine, r *http.Request, in struct{}, p progress) (any, error) {
+		if len(e.Cfg.Mappings) == 0 {
+			return nil, bad("no profile is linked on this computer yet")
+		}
+		var ms []state.Mapping
+		var skipped []map[string]string
+		for _, m := range e.Cfg.Mappings {
+			if err := e.CheckKey(ctx, m.LogicalID); err != nil {
+				if de, ok := engine.IsDeleted(err); ok {
+					skipped = append(skipped, map[string]string{"path": m.Path, "name": m.LogicalName, "why": "deleted on the server (" + de.ID + ")"})
+					continue
+				}
+				if nk, ok := engine.IsNeedKey(err); ok {
+					skipped = append(skipped, map[string]string{"path": m.Path, "name": m.LogicalName, "why": nk.Error()})
+					continue
+				}
+			}
+			ms = append(ms, m)
+		}
+		out, firstErr, err := s.runSync(ctx, e, ms, "sync", p)
+		if err != nil {
+			return nil, err
+		}
+		_ = e.ReportVariants(ctx)
+		return map[string]any{"variants": out, "skipped": skipped, "finished_at": time.Now().UnixMilli()}, firstErr
 	})
 	type restoreIn struct {
 		Path     string `json:"path"`
@@ -611,6 +582,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"linked":         len(cfg.Mappings),
 		"stage":          stage,
 		"paused":         s.St.UserPaused(),
+		"account_paused": s.St.AccountPaused(),
+		"checked_at":     s.St.Time("check", "device"),
+		"last_sync_at":   s.St.Time("sync", "device"),
 	})
 }
 
@@ -643,4 +617,87 @@ func (s *Server) updateInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	s.updCache, s.updAt = info, time.Now()
 	writeJSON(w, 200, info)
+}
+
+type syncLayerOut struct {
+	Layer    string   `json:"layer"`
+	Status   string   `json:"status"`
+	Detail   string   `json:"detail,omitempty"`
+	Deferred []string `json:"deferred,omitempty"`
+}
+
+// syncMapOut is the per-profile result of a sync job.
+type syncMapOut struct {
+	Path    string         `json:"path"`
+	Name    string         `json:"name"`
+	Logical string         `json:"logical_name"`
+	Family  string         `json:"family"`
+	Layers  []syncLayerOut `json:"layers"`
+	// Deferred: files the running browser held locked; they are sent when it closes.
+	Deferred []string `json:"deferred,omitempty"`
+	Applied  bool     `json:"applied"`
+	Note     string   `json:"note,omitempty"`
+	// Both directions in words (the same text as the CLI's "uploaded:" / "downloaded:" lines).
+	Uploaded   string `json:"uploaded,omitempty"`
+	Downloaded string `json:"downloaded,omitempty"`
+	Kind       string `json:"kind,omitempty"` // engine.Summary.Kind
+	Error      string `json:"error,omitempty"`
+	Conflict   bool   `json:"conflict,omitempty"`
+}
+
+// runSync runs sync / push / pull over the mappings and returns one result per profile plus the first error.
+func (s *Server) runSync(ctx context.Context, e *engine.Engine, ms []state.Mapping, action string, p progress) ([]syncMapOut, error, error) {
+	var out []syncMapOut
+	var firstErr error
+	for _, m := range ms {
+		mo := syncMapOut{Path: m.Path, Name: filepath.Base(m.Path), Logical: m.LogicalName, Family: m.Family}
+		p(fmt.Sprintf("%s: %s", m.LogicalName+" ("+filepath.Base(m.Path)+")", action))
+		note := func(err error) {
+			if err != nil {
+				mo.Error = oneLine(err.Error())
+				if firstErr == nil {
+					firstErr = err
+				}
+			}
+		}
+		switch action {
+		case "sync":
+			o := e.SyncProfile(ctx, m)
+			for _, r := range o.Pushed {
+				mo.Layers = append(mo.Layers, syncLayerOut{r.Layer, r.Status, r.Detail, r.Deferred})
+			}
+			mo.Deferred = engine.DeferredOf(o.Pushed)
+			mo.Applied = o.Applied != nil
+			mo.Note = o.Note
+			sum := o.Summary()
+			mo.Uploaded, mo.Downloaded, mo.Kind = sum.Uploaded, sum.Downloaded, sum.Kind
+			note(o.Err)
+			if o.Conflict != nil {
+				mo.Conflict = true
+				note(o.Conflict)
+			}
+		case "push":
+			res, err := e.PushProfile(ctx, m)
+			mo.Deferred = engine.DeferredOf(res)
+			for _, r := range res {
+				mo.Layers = append(mo.Layers, syncLayerOut{r.Layer, r.Status, r.Detail, r.Deferred})
+			}
+			note(err)
+		case "pull":
+			res, err := e.PullProfile(ctx, m)
+			for _, r := range res {
+				st := "downloaded"
+				if r.Head == "" {
+					st = "empty"
+				}
+				mo.Layers = append(mo.Layers, syncLayerOut{Layer: r.Layer, Status: st})
+			}
+			mo.Note = "Downloaded only. Use Restore from history, or Sync now, to apply it."
+			note(err)
+		default:
+			return nil, nil, bad("unknown action")
+		}
+		out = append(out, mo)
+	}
+	return out, firstErr, nil
 }

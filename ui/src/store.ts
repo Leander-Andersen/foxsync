@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Backend, LocalBackend, RemoteBackend } from "./backend";
-import type { Overview, Session } from "./types";
+import type { Overview, Session, SyncReport } from "./types";
 
 export let backend: Backend;
 export function setBackend(b: Backend): void {
@@ -23,20 +23,24 @@ interface OvState {
   data: Overview | null;
   error: Error | null;
   loading: boolean;
+  /** when the data was last loaded successfully (unix ms) */
+  updatedAt: number | null;
 }
-let ov: OvState = { data: null, error: null, loading: true };
+let ov: OvState = { data: null, error: null, loading: true, updatedAt: null };
 const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
 let inflight: Promise<void> | null = null;
 
 export function refresh(): Promise<void> {
   if (inflight) return inflight;
+  ov = { ...ov, loading: true };
+  emit();
   inflight = (async () => {
     try {
       const data = await backend.overview();
-      ov = { data, error: null, loading: false };
+      ov = { data, error: null, loading: false, updatedAt: Date.now() };
     } catch (e) {
-      ov = { data: ov.data, error: e as Error, loading: false };
+      ov = { data: ov.data, error: e as Error, loading: false, updatedAt: ov.updatedAt };
     } finally {
       inflight = null;
       emit();
@@ -69,20 +73,38 @@ export function useOverview(): OvState & { reload: () => Promise<void> } {
 }
 
 // ---- generic async data ----
-export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]): { data: T | null; error: Error | null; loading: boolean; reload: () => void } {
-  const [state, set] = useState<{ data: T | null; error: Error | null; loading: boolean }>({ data: null, error: null, loading: true });
+export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]): { data: T | null; error: Error | null; loading: boolean; updatedAt: number | null; reload: () => void } {
+  const [state, set] = useState<{ data: T | null; error: Error | null; loading: boolean; updatedAt: number | null }>({ data: null, error: null, loading: true, updatedAt: null });
   const [tick, setTick] = useState(0);
   const seq = useRef(0);
   useEffect(() => {
     const my = ++seq.current;
     set((s) => ({ ...s, loading: true, error: null }));
     fn().then(
-      (data) => my === seq.current && set({ data, error: null, loading: false }),
-      (error) => my === seq.current && set((s) => ({ data: s.data, error, loading: false })),
+      (data) => my === seq.current && set({ data, error: null, loading: false, updatedAt: Date.now() }),
+      (error) => my === seq.current && set((s) => ({ data: s.data, error, loading: false, updatedAt: s.updatedAt })),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, tick]);
   return { ...state, reload: () => setTick((t) => t + 1) };
+}
+
+// ---- last sync results (kept on the page, not only in a toast) ----
+const reports = new Map<string, SyncReport>();
+const rsubs = new Set<() => void>();
+/** scope: "all" or a logical profile id */
+export function setReport(r: SyncReport): void {
+  reports.set(r.scope, r);
+  rsubs.forEach((f) => f());
+}
+export function useReport(scope: string): SyncReport | undefined {
+  const [, force] = useState(0);
+  useEffect(() => {
+    const f = () => force((n) => n + 1);
+    rsubs.add(f);
+    return () => void rsubs.delete(f);
+  }, []);
+  return reports.get(scope);
 }
 
 // ---- toasts ----

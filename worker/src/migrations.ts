@@ -2,6 +2,7 @@ import m0001 from "../migrations/0001_init.sql";
 import m0002 from "../migrations/0002_variants.sql";
 import m0003 from "../migrations/0003_accounts.sql";
 import m0004 from "../migrations/0004_diag.sql";
+import m0005 from "../migrations/0005_sync_control.sql";
 import { splitSql } from "./sqlsplit";
 
 /**
@@ -21,6 +22,7 @@ export const MIGRATIONS: Migration[] = [
   { name: "0002_variants.sql", sql: m0002 },
   { name: "0003_accounts.sql", sql: m0003 },
   { name: "0004_diag.sql", sql: m0004 },
+  { name: "0005_sync_control.sql", sql: m0005 },
 ];
 
 export function statementsOf(m: Migration): string[] {

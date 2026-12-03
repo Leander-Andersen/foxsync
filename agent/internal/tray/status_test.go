@@ -1,6 +1,7 @@
 package tray
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -36,5 +37,17 @@ func TestRecentProblem(t *testing.T) {
 		if got := recentProblem(c.lines, now); got != c.want {
 			t.Errorf("%s: got %v want %v (%s)", c.name, got, c.want, strings.Join(c.lines, " | "))
 		}
+	}
+}
+
+func TestReport(t *testing.T) {
+	now := time.Date(2026, 12, 3, 23, 41, 0, 0, time.UTC)
+	ti, b := Report("== x\n  uploaded: nothing changed\nsummary: 1 profile(s) synced at 23:41:00: 0 uploaded, 0 downloaded, 1 unchanged, 0 with deferred files, 0 problem(s)\n", "", nil, now)
+	if ti != "foxsync: synced 23:41" || !strings.Contains(b, "1 profile(s) synced") {
+		t.Errorf("success: %q %q", ti, b)
+	}
+	ti, b = Report("", "error: layer common: boom\nfoxsync: \n", errors.New("exit status 1"), now)
+	if ti != "foxsync: sync did not finish" || b != "foxsync:" {
+		t.Errorf("failure: %q %q", ti, b)
 	}
 }

@@ -30,8 +30,12 @@ import (
 )
 
 type Options struct {
-	PushEvery        time.Duration // while the browser runs (policy interval, default 10 min)
-	PollEvery        time.Duration // remote head poll (default 3 min)
+	// PushEvery / PollEvery are explicit overrides (command-line flags). Zero = use the account setting from the
+	// web app, then config.json, then the built-in default (state.EffectiveIntervals), re-read live.
+	PushEvery time.Duration // push interval while the browser runs (default 10 min)
+	PollEvery time.Duration // remote head poll (default 3 min)
+	// RequestEvery: how often the sync request and the account settings are fetched (default 60 s).
+	RequestEvery     time.Duration
 	ClosedCheckEvery time.Duration // local-change check of a closed profile (default 30 min)
 	Tick             time.Duration // in-use polling fallback (default 5 s)
 	Log              io.Writer
@@ -51,11 +55,8 @@ type Options struct {
 }
 
 func (o *Options) defaults() {
-	if o.PushEvery <= 0 {
-		o.PushEvery = 10 * time.Minute
-	}
-	if o.PollEvery <= 0 {
-		o.PollEvery = 3 * time.Minute
+	if o.RequestEvery <= 0 {
+		o.RequestEvery = testknob.Millis("FOXSYNC_TEST_REQUEST_MS", 60*time.Second)
 	}
 	if o.ClosedCheckEvery <= 0 {
 		o.ClosedCheckEvery = 30 * time.Minute
@@ -98,6 +99,11 @@ type Daemon struct {
 	disabledUntil  time.Time // account disabled: no work until then
 	disabledLogged bool
 
+	pushEvery, pollEvery time.Duration // effective intervals (flag > web setting > config > default)
+	cfgAt                time.Time     // last sync-config fetch
+	cfgErr               string
+	seenSettings         state.SyncSettingsCache // last settings this daemon saw on the server
+
 	diagAt          time.Time // last diagnostics flush (TEMPORARY, see internal/diag)
 	updateOffLogged bool
 	dirty           bool      // something changed since the last variant report
@@ -139,7 +145,9 @@ func (d *Daemon) notify(summary, body string) {
 
 // Run loops until ctx is cancelled (SIGTERM). The caller holds the single-instance lock.
 func (d *Daemon) Run(ctx context.Context) error {
-	d.log("info", "daemon started", "push_every", d.Opt.PushEvery, "poll_every", d.Opt.PollEvery, "tick", d.Opt.Tick)
+	d.pushEvery, d.pollEvery = state.DefaultPushEvery, state.DefaultPollEvery
+	d.applyIntervals(nil)
+	d.log("info", "daemon started", "push_every", d.pushEvery, "poll_every", d.pollEvery, "tick", d.Opt.Tick)
 	diag.Info("daemon_start", nil)
 	wake := make(chan struct{}, 1)
 	ino := newInotify(wake)
@@ -157,6 +165,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 				e.Cfg = cfg
 			}
 			d.refreshKeys(ctx, e)
+			d.applyIntervals(e.Cfg)
+			d.maybeSyncConfig(ctx, e)
 			if d.paused() {
 				goto wait
 			}
@@ -212,7 +222,7 @@ func (d *Daemon) finalDiag() {
 // is not an error: the daemon starts with the service, possibly before enroll finished, and then
 // just waits quietly.
 func (d *Daemon) engine(ctx context.Context) *engine.Engine {
-	if d.paused() {
+	if d.localHold() {
 		return nil
 	}
 	if d.eng != nil && time.Since(d.engineAt) < time.Hour {
@@ -289,7 +299,11 @@ func retryWait() time.Duration { return testknob.Millis("FOXSYNC_TEST_RETRY_MS",
 const accountRecheck = 15 * time.Minute
 
 // paused: the account is disabled, or the owner paused syncing (tray / foxsync pause).
-func (d *Daemon) paused() bool { return time.Now().Before(d.disabledUntil) || d.St.UserPaused() }
+func (d *Daemon) paused() bool { return d.localHold() || d.St.AccountPaused() }
+
+// localHold: the account is disabled or this computer was paused by its owner. Both stop all network use;
+// the account-wide pause from the web app (AccountPaused) still lets the daemon poll to learn about a resume.
+func (d *Daemon) localHold() bool { return time.Now().Before(d.disabledUntil) || d.St.UserPaused() }
 
 // setDisabled handles 403 account_disabled: one clear log line, then no work and no requests except a
 // recheck every accountRecheck, so a disabled account does not hammer the server or fill the log.
@@ -422,15 +436,15 @@ func (d *Daemon) handle(ctx context.Context, e *engine.Engine, m state.Mapping) 
 		if !w.known || !w.open {
 			d.log("info", "browser running", "profile", m.LogicalID, "family", m.Family)
 		}
-		if w.lastPush.IsZero() || now.Sub(w.lastPush) >= d.Opt.PushEvery {
+		if w.lastPush.IsZero() || now.Sub(w.lastPush) >= d.pushEvery {
 			d.push(ctx, e, m, w)
 		}
-		if now.Sub(w.lastPoll) >= d.Opt.PollEvery {
+		if now.Sub(w.lastPoll) >= d.pollEvery {
 			w.lastPoll = now
 			d.checkWaiting(ctx, e, m, w)
 		}
 	default:
-		if w.lastPoll.IsZero() || now.Sub(w.lastPoll) >= d.Opt.PollEvery {
+		if w.lastPoll.IsZero() || now.Sub(w.lastPoll) >= d.pollEvery {
 			w.lastPoll = now
 			moved, err := d.headsMoved(ctx, e, m)
 			if err != nil {
@@ -607,6 +621,94 @@ func compatSum(dir string) string {
 	}
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:8])
+}
+
+// applyIntervals re-resolves the push / poll intervals (flag > web setting > config.json > default) so a change
+// made in the web app takes effect without a restart.
+func (d *Daemon) applyIntervals(cfg *state.Config) {
+	push, poll := d.St.EffectiveIntervals(cfg, d.Opt.PushEvery, d.Opt.PollEvery)
+	if (push.Every != d.pushEvery || poll.Every != d.pollEvery) && d.pushEvery > 0 && d.cfgAt != (time.Time{}) {
+		d.log("info", "sync intervals changed", "push_every", push.Every, "push_source", push.Source, "poll_every", poll.Every, "poll_source", poll.Source)
+	}
+	d.pushEvery, d.pollEvery = push.Every, poll.Every
+}
+
+// maybeSyncConfig is the daemon's lightweight poll of the account's sync control (one small GET every
+// RequestEvery): it caches the web-managed settings (offline daemons keep the last known values) and runs a
+// sync of every linked profile when "Ask my computers to sync" was pressed after the last request this
+// device handled.
+func (d *Daemon) maybeSyncConfig(ctx context.Context, e *engine.Engine) {
+	if time.Since(d.cfgAt) < d.Opt.RequestEvery || ctx.Err() != nil {
+		return
+	}
+	first := d.cfgAt.IsZero()
+	d.cfgAt = time.Now()
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	sc, err := e.API.SyncConfig(cctx)
+	if err != nil {
+		if api.IsAccountDisabled(err) {
+			d.setDisabled(err)
+			return
+		}
+		if s := err.Error(); s != d.cfgErr {
+			d.cfgErr = s
+			d.log("warn", "sync settings check failed; keeping the last known settings", "err", err)
+		}
+		return
+	}
+	d.cfgErr = ""
+	old := d.seenSettings
+	cur := state.SyncSettingsCache{PushEveryMin: sc.Settings.PushEveryMin, PollEveryMin: sc.Settings.PollEveryMin, Paused: sc.Settings.Paused, FetchedAt: time.Now().UnixMilli()}
+	changed := !eqInt(old.PushEveryMin, cur.PushEveryMin) || !eqInt(old.PollEveryMin, cur.PollEveryMin) || old.Paused != cur.Paused
+	_ = d.St.SaveSyncSettings(cur)
+	d.seenSettings = cur
+	if changed && !first {
+		d.log("info", "sync settings changed in the web app", "push_every_min", intStr(cur.PushEveryMin), "poll_every_min", intStr(cur.PollEveryMin), "paused", cur.Paused)
+	}
+	d.applyIntervals(e.Cfg)
+	if cur.Paused || d.St.UserPaused() || sc.SyncRequestedAt == nil {
+		return
+	}
+	at := *sc.SyncRequestedAt
+	if at <= d.St.Time("syncreq", "device") {
+		return
+	}
+	_ = d.St.SetTime("syncreq", "device", at) // handled once per request, also when some profile fails
+	d.log("info", "sync requested from the web app; syncing every linked profile", "requested_at", at)
+	n := 0
+	for _, m := range e.Cfg.Mappings {
+		if ctx.Err() != nil {
+			break
+		}
+		if err := e.CheckKey(ctx, m.LogicalID); err != nil {
+			continue
+		}
+		w := d.ws[m.Path]
+		if w == nil {
+			in, _ := discover.InUse(m.Path)
+			w = &watch{open: in}
+			d.ws[m.Path] = w
+		}
+		if d.needsAdoption(ctx, e, m, w) {
+			continue
+		}
+		d.sync(ctx, e, m, w)
+		n++
+	}
+	d.log("info", "requested sync finished", "profiles", n)
+	d.reportedAt = time.Now()
+	if err := e.ReportVariants(ctx); err != nil {
+		d.log("warn", "variant report failed", "err", err)
+	}
+}
+
+func eqInt(a, b *int) bool { return (a == nil && b == nil) || (a != nil && b != nil && *a == *b) }
+func intStr(a *int) string {
+	if a == nil {
+		return "default"
+	}
+	return fmt.Sprint(*a)
 }
 
 func (d *Daemon) updateStamp() string { return filepath.Join(d.St.Env.DataDir, "update-check") }

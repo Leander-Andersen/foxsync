@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"foxsync/internal/fsutil"
+	"foxsync/internal/ini"
 )
 
 var profileSecRE = regexp.MustCompile(`(?m)^\[Profile(\d+)\][ \t]*\r?$`)
@@ -79,4 +80,67 @@ func RegisterProfile(root, name, relPath string) (int, error) {
 		return 0, err
 	}
 	return next, nil
+}
+
+// UnregisterProfile removes the [ProfileN] section of root/profiles.ini whose directory is dir. Everything
+// else in the file is kept byte for byte (other sections, [Install...], comments, line endings); the write is
+// atomic and the previous file is saved as profiles.ini.foxsync-bak-<stamp> first. It refuses while any
+// profile of the root is in use (a running browser rewrites profiles.ini on exit). Returns the backup path.
+func UnregisterProfile(root, dir, stamp string) (string, error) {
+	if p, busy := RootInUse(root); busy {
+		return "", fmt.Errorf("a profile in %s is in use (%s); close the browser first", root, filepath.Base(p))
+	}
+	file := filepath.Join(root, "profiles.ini")
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return "", err
+	}
+	text := string(data)
+	lines := strings.SplitAfter(text, "\n")
+	var out strings.Builder
+	removed := false
+	i := 0
+	for i < len(lines) {
+		l := lines[i]
+		t := strings.TrimSpace(l)
+		if strings.HasPrefix(t, "[Profile") && strings.HasSuffix(t, "]") {
+			j := i + 1
+			for j < len(lines) && !strings.HasPrefix(strings.TrimSpace(lines[j]), "[") {
+				j++
+			}
+			block := strings.Join(lines[i:j], "")
+			secs := ini.Parse([]byte(block))
+			match := false
+			for _, s := range secs {
+				if s.Keys["Path"] != "" && resolve(root, s.Keys["Path"], s.Keys["IsRelative"] == "1") == filepath.Clean(dir) {
+					match = true
+				}
+			}
+			if match {
+				removed = true
+				i = j
+				continue
+			}
+			out.WriteString(block)
+			i = j
+			continue
+		}
+		out.WriteString(l)
+		i++
+	}
+	if !removed {
+		return "", fmt.Errorf("%s is not listed in %s", dir, file)
+	}
+	backup := file + ".foxsync-bak-" + stamp
+	if err := fsutil.WriteFileAtomic(backup, data, 0o600); err != nil {
+		return "", err
+	}
+	mode := fs.FileMode(0o644)
+	if fi, e := os.Stat(file); e == nil {
+		mode = fi.Mode().Perm()
+	}
+	if err := fsutil.WriteFileAtomic(file, []byte(out.String()), mode); err != nil {
+		return backup, err
+	}
+	return backup, nil
 }

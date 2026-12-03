@@ -1,0 +1,272 @@
+// 0.5.0 GUI flows end-to-end: visible confirmation (timestamps, refresh stamps, sync results), "Sync all now",
+// profile management (create / add to a browser / copy / unlink / delete), the sync schedule, and the web app's
+// "Ask my computers to sync". Driven by agent/scripts/e2e-guimanage.sh (scratch devices, local Worker).
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { chromium } from "playwright";
+
+const E = process.env;
+const need = (k) => E[k] ?? (console.error("missing env " + k), process.exit(2));
+const SERVER = need("GM_SERVER"), URL_A = need("GM_URL_A"), SHOTS = need("GM_SHOTS"), USER = need("GM_USER"), HOME_A = need("GM_HOME_A"), FS = need("GM_FS");
+const PA = need("GM_PA");
+
+let shot = 0, pass = 0, fail = 0;
+const ok = (m) => (pass++, console.log("  PASS: " + m));
+const bad = (m, e) => (fail++, console.log("  FAIL: " + m + (e ? " -- " + String(e.message ?? e).split("\n").slice(0, 4).join(" | ") : "")));
+const pages = [];
+async function step(name, fn) {
+  try {
+    if ((await fn()) === false) bad(name);
+    else ok(name);
+  } catch (e) {
+    bad(name, e);
+    for (const [i, p] of pages.entries()) await p.screenshot({ path: path.join(SHOTS, `fail-${String(++shot).padStart(2, "0")}-page${i}.png`), fullPage: true }).catch(() => {});
+  }
+}
+function findChromium() {
+  if (E.PLAYWRIGHT_CHROMIUM) return E.PLAYWRIGHT_CHROMIUM;
+  const base = path.join(os.homedir(), ".cache", "ms-playwright");
+  const dirs = fs.readdirSync(base).filter((d) => /^chromium_headless_shell-\d+$/.test(d)).sort((a, b) => parseInt(b.split("-")[1]) - parseInt(a.split("-")[1]));
+  for (const d of dirs) {
+    const p = path.join(base, d, "chrome-headless-shell-linux64", "chrome-headless-shell");
+    if (fs.existsSync(p)) return p;
+  }
+  throw new Error("no cached headless Chromium in " + base);
+}
+const browser = await chromium.launch({ executablePath: findChromium(), args: ["--no-sandbox"] });
+async function newPage(extra = {}) {
+  const ctx = await browser.newContext({ viewport: { width: 1100, height: 1000 }, ...extra });
+  const page = await ctx.newPage();
+  pages.push(page);
+  page.setDefaultTimeout(30_000);
+  return page;
+}
+const snap = async (page, name) => {
+  const f = path.join(SHOTS, `${String(++shot).padStart(2, "0")}-${name}.png`);
+  await page.screenshot({ path: f, fullPage: true });
+  console.log("    screenshot " + f);
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const cli = async (...args) => {
+  const { execFileSync } = await import("node:child_process");
+  try {
+    return execFileSync(FS, args, { env: { ...process.env, FOXSYNC_HOME: HOME_A }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  } catch (e) {
+    return "EXIT " + e.status + "\n" + (e.stdout ?? "") + (e.stderr ?? "");
+  }
+};
+
+console.log("##### local GUI, device A");
+const a = await newPage();
+await a.goto(URL_A);
+await a.getByRole("heading", { name: "Profiles" }).waitFor();
+
+await step("overview: the Refresh button shows an 'Updated hh:mm:ss' stamp and it moves after a refresh", async () => {
+  const stamp = a.getByTestId("updated-stamp").first();
+  await a.waitForFunction(() => /Updated \d\d:\d\d:\d\d/.test(document.querySelector('[data-testid="updated-stamp"]')?.textContent ?? ""));
+  const t1 = await stamp.innerText();
+  await sleep(1200);
+  await a.getByTestId("refresh").first().click();
+  await a.waitForFunction((t) => (document.querySelector('[data-testid="updated-stamp"]')?.textContent ?? "") !== t, t1);
+  return true;
+});
+await step("overview: the card says 'Last synced hh:mm by <device>' and 'Checked'; the header says when this computer last checked", async () => {
+  const line = await a.getByTestId("head-line").first().innerText();
+  const chk = await a.getByTestId("checked-card").first().innerText();
+  const top = await a.getByTestId("checked-line").innerText();
+  await snap(a, "a1-overview");
+  return /Last synced \d\d:\d\d by machine-[AB]/.test(line) && /Checked/.test(chk) && /last checked with the server at/.test(top);
+});
+await step("Sync all now: a result stays on the page with a time, both directions per profile", async () => {
+  await a.getByTestId("sync-all").click();
+  await a.getByTestId("sync-report").waitFor();
+  const t = await a.getByTestId("sync-report").innerText();
+  await snap(a, "a2-sync-all-result");
+  return /Sync all at \d\d:\d\d:\d\d/.test(t) && /Uploaded:\s*nothing changed/.test(t) && /Downloaded:\s*nothing new/.test(t) && /Main profile/.test(t);
+});
+await step("the result is still there after a refresh (not only a toast)", async () => {
+  await a.getByTestId("refresh").first().click();
+  await sleep(500);
+  return (await a.getByTestId("sync-report").count()) === 1;
+});
+
+console.log("##### profile page: Sync now, layers with the committing device");
+await a.getByRole("link", { name: "Main profile" }).first().click();
+await a.getByRole("heading", { name: "Main profile" }).waitFor();
+await step("profile page has its own refresh bar and each layer shows its last change with the device", async () => {
+  await a.getByTestId("updated-stamp").first().waitFor();
+  const t = await a.getByTestId("layer-time-common").innerText();
+  return /\(\d\d:\d\d by machine-[AB]\)/.test(t);
+});
+fs.appendFileSync(path.join(PA, "user.js"), '\nuser_pref("gm.marker", "edited-in-gui-test");\n');
+await step("Sync now after a local edit: result says what was uploaded, with a time", async () => {
+  await a.getByTestId("sync-now").click();
+  await a.getByTestId("sync-report").waitFor();
+  await a.waitForFunction(() => /Uploaded:\s*common/.test(document.querySelector('[data-testid="sync-report"]')?.textContent ?? ""));
+  const t = await a.getByTestId("sync-report").innerText();
+  await snap(a, "a3-profile-sync-result");
+  return /Last sync at \d\d:\d\d:\d\d/.test(t) && /Downloaded:\s*nothing new/.test(t);
+});
+
+console.log("##### Add to Waterfox / Copy / Unlink / Link");
+await step("Add to Waterfox explains what is shared and what is browser-specific, then creates the linked profile", async () => {
+  await a.getByTestId("add-waterfox").click();
+  const dlg = a.locator("dialog[open]");
+  await dlg.getByText("Shared by both browsers").waitFor();
+  await dlg.getByText("Stays with each browser").waitFor();
+  await snap(a, "a4-add-to-waterfox");
+  await a.getByRole("button", { name: "Add to Waterfox" }).last().click();
+  await a.getByText("Created the Waterfox profile").waitFor();
+  await a.getByRole("button", { name: "Done" }).click();
+  const j = JSON.parse(await cli("profiles", "--json"));
+  return j.some((p) => p.family === "waterfox" && p.logical_name === "Main profile");
+});
+await step("Copy into a new profile: one-time, unlinked", async () => {
+  await a.getByTestId("copy-profile").click();
+  await a.getByText("not linked").first().waitFor();
+  await a.getByLabel("Name of the new profile").fill("GUI copy");
+  await snap(a, "a5-copy-dialog");
+  await a.getByRole("button", { name: "Copy into a new profile" }).last().click();
+  await a.getByText(/Copied into: GUI copy/).waitFor();
+  await a.getByRole("button", { name: "Done" }).click();
+  const j = JSON.parse(await cli("profiles", "--json"));
+  const c = j.find((p) => p.name === "GUI copy");
+  return !!c && !c.logical_id && fs.existsSync(path.join(c.path, "user.js"));
+});
+await step("Unlink is a visible button on each linked local profile; it asks, names the profile, and unlinks", async () => {
+  await a.locator('[data-testid="unlink"]').last().click();
+  await a.getByText("stops syncing with").waitFor();
+  await snap(a, "a6-unlink-dialog");
+  await a.getByRole("button", { name: "Unlink", exact: true }).click();
+  await a.waitForFunction(() => document.querySelectorAll('[data-testid="unlink"]').length === 1);
+  const j = JSON.parse(await cli("profiles", "--json"));
+  return !j.some((p) => p.family === "waterfox" && p.logical_name === "Main profile");
+});
+await step("Link a local profile to this synced profile brings the Waterfox profile back", async () => {
+  await a.getByTestId("link-existing").click();
+  const sel = a.locator("dialog[open] select");
+  await sel.waitFor();
+  const opts = await sel.locator("option").allInnerTexts();
+  await sel.selectOption({ label: opts.find((o) => o.startsWith("Waterfox")) });
+  await snap(a, "a7-link-existing");
+  await a.locator("dialog[open]").getByRole("button", { name: "Link", exact: true }).click();
+  await a.waitForFunction(() => document.querySelectorAll('[data-testid="unlink"]').length === 2);
+  return true;
+});
+
+console.log("##### This computer: new empty profile, delete");
+await a.goto(URL_A.replace(/#.*/, "") + "#/local");
+await a.getByRole("heading", { name: "This computer" }).waitFor();
+await step("New empty profile: Firefox, a name, created in the browser's folder, listed after", async () => {
+  await a.getByTestId("new-profile").click();
+  await a.getByLabel("Name").fill("GUI empty");
+  await snap(a, "a8-new-profile");
+  await a.getByRole("button", { name: "Create profile" }).click();
+  await a.getByText(/Created: GUI empty/).waitFor();
+  await a.getByRole("button", { name: "Done" }).click();
+  await a.getByText("GUI empty").first().waitFor();
+  return true;
+});
+const empty = JSON.parse(await cli("profiles", "--json")).find((p) => p.name === "GUI empty");
+await step("Delete is refused while the browser has the profile open (error in the dialog, folder kept)", async () => {
+  const { spawn } = await import("node:child_process");
+  const sl = spawn("sleep", ["300"]);
+  fs.symlinkSync(`127.0.0.1:+${sl.pid}`, path.join(empty.path, "lock"));
+  try {
+    await a.getByTestId("refresh").first().click();
+    const row = a.locator("tr", { hasText: "GUI empty" });
+    await row.getByRole("button", { name: "Delete…" }).click();
+    await a.getByText("Folder:").first().waitFor();
+    await a.getByLabel(/Type/).fill("GUI empty");
+    await a.getByRole("button", { name: "Move to trash and remove" }).click();
+    await a.getByText(/in use|has this profile open/i).first().waitFor();
+    await snap(a, "a9-delete-refused");
+    await a.getByRole("button", { name: "Cancel" }).click();
+    return fs.existsSync(empty.path);
+  } finally {
+    fs.unlinkSync(path.join(empty.path, "lock"));
+    sl.kill();
+  }
+});
+await step("Delete after closing: names profile and path, needs the typed name, moves the folder to the trash", async () => {
+  await a.getByTestId("refresh").first().click();
+  const row = a.locator("tr", { hasText: "GUI empty" });
+  await row.getByRole("button", { name: "Delete…" }).click();
+  const btn = a.getByRole("button", { name: "Move to trash and remove" });
+  await a.getByText(empty.path).first().waitFor();
+  const disabledBefore = await btn.isDisabled();
+  await a.getByLabel(/Type/).fill("GUI empty");
+  await snap(a, "a10-delete-dialog");
+  await btn.click();
+  await a.waitForFunction(() => !document.body.innerText.includes("GUI empty") || document.querySelector("dialog[open]") === null);
+  await sleep(500);
+  const trash = path.join(HOME_A, ".local/share/foxsync/trash");
+  const inTrash = fs.readdirSync(trash).some((d) => d.endsWith(path.basename(empty.path)));
+  return disabledBefore && !fs.existsSync(empty.path) && inTrash;
+});
+
+console.log("##### Settings: sync schedule");
+await a.goto(URL_A.replace(/#.*/, "") + "#/settings");
+await a.getByTestId("sync-schedule").waitFor();
+await step("the sync schedule is editable in the local GUI and saves to the account", async () => {
+  await a.getByTestId("push-every").fill("5");
+  await a.getByTestId("poll-every").fill("2");
+  await a.getByTestId("save-schedule").click();
+  await a.getByTestId("schedule-saved").waitFor();
+  await snap(a, "a11-schedule");
+  const out = await cli("settings");
+  return /every 5 min {2}\(account setting/.test(out) && /every 2 min {2}\(account setting/.test(out);
+});
+
+console.log("##### web app (remote mode)");
+const w = await newPage({ extraHTTPHeaders: { "X-Dev-Email": USER } });
+await w.goto(SERVER + "/app/");
+await w.getByRole("heading", { name: "Profiles" }).waitFor();
+await step("web: Refresh button + Updated stamp, per-card 'Last synced ... by ...'", async () => {
+  await w.getByTestId("updated-stamp").first().waitFor();
+  await w.waitForFunction(() => /Updated \d\d:\d\d:\d\d/.test(document.querySelector('[data-testid="updated-stamp"]')?.textContent ?? ""));
+  const line = await w.getByTestId("head-line").first().innerText();
+  return /Last synced \d\d:\d\d by machine-[AB]/.test(line);
+});
+await step("web: Ask my computers to sync shows which computers have synced since", async () => {
+  await w.getByTestId("ask-sync").click();
+  await w.getByTestId("ask-status").waitFor();
+  await snap(w, "w1-asked");
+  // both devices run a daemon: wait until the page says everyone has synced
+  await w.waitForFunction(() => /(\d) of \1 have synced since/.test(document.querySelector('[data-testid="ask-status"]')?.textContent ?? ""), null, { timeout: 60_000 });
+  await snap(w, "w2-all-synced");
+  return true;
+});
+await step("web: asking again at once is refused with a clear message", async () => {
+  await w.getByTestId("ask-sync").click();
+  await w.getByText(/asked a moment ago/i).waitFor();
+  return true;
+});
+await step("web: Devices lists 'Last synced' per computer", async () => {
+  await w.goto(SERVER + "/app/#/devices");
+  await w.getByTestId("last-synced-machine-A").waitFor();
+  const t = await w.getByTestId("last-synced-machine-A").innerText();
+  await snap(w, "w3-devices");
+  return /\(\d\d:\d\d\)/.test(t);
+});
+await step("web: the sync schedule shows the values saved from the local GUI and can pause everything", async () => {
+  await w.goto(SERVER + "/app/#/settings");
+  await w.getByTestId("sync-schedule").waitFor();
+  await w.waitForFunction(() => document.querySelector('[data-testid="push-every"]')?.value === "5");
+  const poll = await w.getByTestId("poll-every").inputValue();
+  await w.getByTestId("pause-all").check();
+  await w.getByTestId("save-schedule").click();
+  await w.getByTestId("schedule-saved").waitFor();
+  await snap(w, "w4-schedule-paused");
+  const out = await cli("settings");
+  const paused = /paused \(account\): +yes/.test(out);
+  await w.getByTestId("pause-all").uncheck();
+  await w.getByTestId("save-schedule").click();
+  await sleep(800);
+  return poll === "2" && paused && /paused \(account\): +no/.test(await cli("settings"));
+});
+
+await browser.close();
+console.log(`== ${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

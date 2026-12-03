@@ -1,6 +1,7 @@
 package tray
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 
 	"foxsync/internal/desktop"
 	"foxsync/internal/localui"
+	"foxsync/internal/notify"
 	"foxsync/internal/state"
 	"foxsync/internal/testknob"
 )
@@ -215,7 +218,9 @@ func (r *runner) openGUI() {
 	}()
 }
 
-// syncNow runs `foxsync sync` (every linked profile, exactly the CLI command) in the background.
+// syncNow runs `foxsync sync` (every linked profile, exactly the CLI command) in the background. While it runs
+// the icon shows "Syncing…"; afterwards the status line says "Synced hh:mm" (or the error) and a desktop
+// notification reports the result. Only this user-triggered sync notifies, never the daemon's own cycles.
 func (r *runner) syncNow() {
 	r.mu.Lock()
 	if r.syncing {
@@ -228,7 +233,8 @@ func (r *runner) syncNow() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, r.o.Exe, "sync")
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
+		var so, se bytes.Buffer
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, &so, &se
 		err := cmd.Run()
 		r.mu.Lock()
 		r.syncing = false
@@ -237,5 +243,40 @@ func (r *runner) syncNow() {
 		if err != nil {
 			fmt.Fprintf(r.o.Log, "tray: sync now: %v\n", err)
 		}
+		title, body := Report(so.String(), se.String(), err, time.Now())
+		nctx, ncancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer ncancel()
+		if _, nerr := notify.Send(nctx, title, body, 8*time.Second); nerr != nil {
+			fmt.Fprintf(r.o.Log, "tray: no desktop notification: %v\n", nerr)
+		}
 	}()
+}
+
+// Report turns the output of a finished `foxsync sync` into a notification title and body.
+func Report(stdout, stderr string, err error, now time.Time) (title, body string) {
+	if err == nil {
+		sum := ""
+		for _, l := range strings.Split(stdout, "\n") {
+			if rest, ok := strings.CutPrefix(l, "summary: "); ok {
+				sum = rest
+			}
+		}
+		if sum == "" {
+			sum = "done"
+		}
+		return "foxsync: synced " + now.Format("15:04"), sum
+	}
+	msg := ""
+	for _, l := range strings.Split(strings.TrimSpace(stderr), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			msg = l
+		}
+	}
+	if msg == "" {
+		msg = err.Error()
+	}
+	if len(msg) > 240 {
+		msg = msg[:240] + "…"
+	}
+	return "foxsync: sync did not finish", msg
 }

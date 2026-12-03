@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"foxsync/internal/api"
 	"foxsync/internal/state"
@@ -84,6 +85,24 @@ type SyncOutcome struct {
 // SyncProfile pushes, then pulls; the remote changes are applied only when the profile is not
 // in use and the layer had no local changes since its base.
 func (e *Engine) SyncProfile(ctx context.Context, m state.Mapping) SyncOutcome {
+	o := e.syncProfile(ctx, m)
+	e.noteSync(o)
+	return o
+}
+
+// noteSync records when this device last talked to the server ("check") and last finished a sync cycle
+// without an error or conflict ("sync"); the GUI, the tray and the server's per-device "last synced" use them.
+func (e *Engine) noteSync(o SyncOutcome) {
+	now := time.Now().UnixMilli()
+	if o.Err == nil {
+		_ = e.St.SetTime("check", "device", now)
+		if o.Conflict == nil {
+			_ = e.St.SetTime("sync", "device", now)
+		}
+	}
+}
+
+func (e *Engine) syncProfile(ctx context.Context, m state.Mapping) SyncOutcome {
 	out := SyncOutcome{Mapping: m}
 	if !dirExists(m.Path) {
 		out.Err = fmt.Errorf("profile directory %s does not exist", m.Path)

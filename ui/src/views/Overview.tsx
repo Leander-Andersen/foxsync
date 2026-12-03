@@ -1,13 +1,16 @@
 import { useEffect, useState } from "preact/hooks";
-import { health, lastSync, variantRows, type Problem, type VRow, type VState } from "../derive";
-import { plural, relTime } from "../format";
-import { Banner, Chip, Empty, IconCheck, PageHead, Pill, Spinner, Time } from "../ui";
-import { backend, isLocal, local, refresh, useAsync, useOverview } from "../store";
+import { health, lastSync, liveDevices, variantRows, type Problem, type VRow, type VState } from "../derive";
+import { clock, clockSec, plural, relTime } from "../format";
+import { Banner, Chip, Empty, IconCheck, PageHead, Pill, RefreshBar, Spinner, Time, useAction } from "../ui";
+import { backend, isLocal, local, refresh, remote, toast, useAsync, useOverview, useReport } from "../store";
+import { SyncReportView, runSyncJob } from "../syncrun";
 import type { Layer, Overview as Ov, ProfileInfo } from "../types";
 import { LAYERS } from "../types";
 
 export function Overview({ problems }: { problems: Problem[] }) {
-  const { data: ov, loading } = useOverview();
+  const { data: ov, loading, updatedAt } = useOverview();
+  const syncAll = useAction();
+  const allReport = useReport("all");
   const [q, setQ] = useState("");
   const [only, setOnly] = useState(false);
   // devices of the account the server lists as waiting for a key; only this computer can be asked to share (local mode)
@@ -26,10 +29,31 @@ export function Overview({ problems }: { problems: Problem[] }) {
   return (
     <>
       <PageHead title="Profiles" sub="Every logical profile, the browsers it runs in, and where it stands.">
-        <button class="btn" onClick={() => refresh()} disabled={loading}>
-          {loading ? <Spinner label="Refreshing" /> : null} Refresh
-        </button>
+        {isLocal() && (
+          <button
+            class="btn primary"
+            data-testid="sync-all"
+            disabled={syncAll.busy || ov.profiles.length === 0}
+            onClick={() => syncAll.run((onP) => runSyncJob("all", "sync-all", {}, (j) => onP(j.progress)))}
+          >
+            {syncAll.busy && <Spinner label="Syncing" />} Sync all now
+          </button>
+        )}
+        {!isLocal() && <AskToSync ov={ov} />}
+        <RefreshBar onRefresh={() => refresh()} loading={loading} updatedAt={updatedAt} />
       </PageHead>
+      {isLocal() && (
+        <p class="muted small" data-testid="checked-line" style="margin:-6px 0 12px">
+          This computer last checked with the server at <strong>{clock(ov.checked_at)}</strong>; last finished a sync at <strong>{clock(ov.last_sync_at)}</strong>.
+        </p>
+      )}
+      {isLocal() && syncAll.busy && <ProgressNote lines={syncAll.progress} />}
+      {isLocal() && allReport && !syncAll.busy && (
+        <div style="margin-bottom:12px">
+          <SyncReportView r={allReport} title="Sync all" />
+        </div>
+      )}
+      {!isLocal() && <AskStatus ov={ov} />}
 
       {isLocal() && waiting.length > 0 && (
         <div style="margin-bottom:12px" data-testid="key-request">
@@ -116,6 +140,79 @@ export function Overview({ problems }: { problems: Problem[] }) {
   );
 }
 
+function ProgressNote({ lines }: { lines: string[] }) {
+  return (
+    <div class="banner info" role="status" data-testid="sync-progress" style="margin-bottom:12px">
+      <Spinner label="Syncing" />
+      <div>
+        <div class="t">Syncing…</div>
+        <div class="d small">{lines[lines.length - 1] ?? "Starting"}</div>
+      </div>
+    </div>
+  );
+}
+
+/** Web app: ask every computer of the account to sync (they do it on their next poll, within about a minute). */
+function AskToSync({ ov }: { ov: Ov }) {
+  const [busy, setBusy] = useState(false);
+  const devices = liveDevices(ov).length;
+  return (
+    <button
+      class="btn primary"
+      data-testid="ask-sync"
+      disabled={busy || devices === 0}
+      title="Each computer syncs on its next check (within about a minute while it is on)"
+      onClick={async () => {
+        setBusy(true);
+        try {
+          await remote().requestSync();
+          toast("Asked your computers to sync. Watch the list below.");
+          await refresh();
+        } catch (e) {
+          toast((e as Error).message, true);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      {busy && <Spinner label="Asking" />} Ask my computers to sync
+    </button>
+  );
+}
+
+/** Which computers have synced since the last request (kept fresh while a request is open). */
+function AskStatus({ ov }: { ov: Ov }) {
+  const at = ov.account?.sync_requested_at ?? null;
+  const devs = liveDevices(ov);
+  const done = at ? devs.filter((d) => (d.last_sync_at ?? 0) >= at) : [];
+  const open = !!at && done.length < devs.length && Date.now() - at < 10 * 60_000;
+  useEffect(() => {
+    if (!open) return;
+    const t = setInterval(() => refresh(), 4000);
+    return () => clearInterval(t);
+  }, [open]);
+  if (!at) return null;
+  return (
+    <div class={"banner " + (open ? "info" : "ok")} role="status" data-testid="ask-status" style="margin-bottom:12px">
+      {open ? <Spinner label="Waiting" /> : <IconCheck />}
+      <div style="width:100%">
+        <div class="t">
+          You asked your computers to sync at {clockSec(at)}: {done.length} of {devs.length} have synced since
+        </div>
+        <div class="d small">
+          {devs.map((d) => (
+            <div key={d.id}>
+              <strong>{d.name}</strong>:{" "}
+              {(d.last_sync_at ?? 0) >= at ? <>synced at {clockSec(d.last_sync_at)}</> : <>not yet (last synced {d.last_sync_at ? clock(d.last_sync_at) : "never"}, last seen {d.last_seen_at ? clock(d.last_seen_at) : "never"})</>}
+            </div>
+          ))}
+          {open && <div class="muted">A computer that is off or paused syncs when it is back on.</div>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 const STATE_UI: Record<VState, { level: "ok" | "warn" | "bad" | "info" | "neutral"; text: string }> = {
   conflict: { level: "bad", text: "Conflicts" },
   guard: { level: "bad", text: "Opened with wrong browser" },
@@ -152,6 +249,8 @@ function ProfileCard({ p, rows, ov }: { p: ProfileInfo; rows: VRow[]; ov: Ov }) 
   const total = LAYERS.reduce((n, l) => n + (p.layers[l]?.commits ?? 0), 0);
   const last = Math.max(0, ...LAYERS.map((l) => p.layers[l]?.last_commit_at ?? 0));
   const need = ov.keys?.needs.find((n) => n.profile_id === p.id);
+  const head = LAYERS.map((l) => p.layers[l]).filter((l) => l?.head).sort((a, b) => (b!.last_commit_at ?? 0) - (a!.last_commit_at ?? 0))[0];
+  const checked = isLocal() ? ov.checked_at : Math.max(0, ...liveDevices(ov).map((d) => d.last_seen_at ?? 0));
   return (
     <article class={"card pcard" + (need ? " needkey" : "")} aria-label={p.name}>
       <header>
@@ -198,6 +297,17 @@ function ProfileCard({ p, rows, ov }: { p: ProfileInfo; rows: VRow[]; ov: Ov }) 
         )}
       </div>
       <footer>
+        <span data-testid="head-line">
+          {head ? (
+            <>
+              Last synced <strong>{clock(head.last_commit_at)}</strong>
+              {head.last_commit_device ? <> by <strong>{head.last_commit_device}</strong></> : null}
+            </>
+          ) : (
+            "Nothing synced yet"
+          )}
+        </span>
+        <span data-testid="checked-card">{isLocal() ? "Checked" : "Last seen"} {clock(checked || null)}</span>
         <span>
           Last sync: <strong>{t ? relTime(t, ov.now) : "never"}</strong>
         </span>

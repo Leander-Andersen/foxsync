@@ -44,6 +44,9 @@ func Compute(st *state.State, now time.Time, syncing, lastFailed bool) Status {
 	if st.UserPaused() {
 		return Status{KindPaused, "Syncing is paused"}
 	}
+	if st.AccountPaused() {
+		return Status{KindPaused, "Syncing is paused for the whole account"}
+	}
 	if syncing {
 		return Status{KindSyncing, "Syncing…"}
 	}
@@ -58,6 +61,9 @@ func Compute(st *state.State, now time.Time, syncing, lastFailed bool) Status {
 	}
 	if recentProblem(st.TailLog(60), now) {
 		return Status{KindAttention, "Needs attention: open foxsync for details"}
+	}
+	if t := st.Time("sync", "device"); t > 0 {
+		return Status{KindOK, "Synced " + time.UnixMilli(t).Format("15:04")}
 	}
 	return Status{KindOK, "In sync"}
 }

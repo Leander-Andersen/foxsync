@@ -168,12 +168,17 @@ func (e *Engine) CreateVariant(ctx context.Context, sel, family, rootOverride st
 }
 
 func (e *Engine) seedPlaces(ctx context.Context, src state.Mapping, family, dir string) error {
-	e, kerr := e.scoped(ctx, src.LogicalID)
+	return e.seedPlacesFromLayer(ctx, src.LogicalID, src.Family, dir)
+}
+
+// seedPlacesFromLayer writes an empty Places database with the schema of the given native layer's
+// places.sqlite into dir, so bookmarks can be applied before the browser ran once.
+func (e *Engine) seedPlacesFromLayer(ctx context.Context, lid, other, dir string) error {
+	e, kerr := e.scoped(ctx, lid)
 	if kerr != nil {
 		return kerr
 	}
-	other := src.Family
-	head, err := e.API.Head(ctx, src.LogicalID, other)
+	head, err := e.API.Head(ctx, lid, other)
 	if err != nil {
 		return err
 	}

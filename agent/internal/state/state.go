@@ -462,7 +462,10 @@ func (s *State) SetApplied(pid, layer, sid, sum string) error {
 func (s *State) BlobCacheDir() string { return s.dataPath("pulled", "blobs") }
 func (s *State) BackupDir() string    { return s.dataPath("backups") }
 func (s *State) TmpDir() string       { return s.dataPath("tmp") }
-func (s *State) PolicyCache() string  { return s.dataPath("policy.json") }
+
+// TrashDir is where "delete a local profile" moves the profile folder (nothing is ever removed outright).
+func (s *State) TrashDir() string    { return s.dataPath("trash") }
+func (s *State) PolicyCache() string { return s.dataPath("policy.json") }
 
 func (s *State) MkdirData(p string) error { return fsutil.MkdirPrivate(p) }
 

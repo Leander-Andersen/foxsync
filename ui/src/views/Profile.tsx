@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { variantRows, health, type VRow } from "../derive";
-import { absTime, bytes, familyName, plural, relTime, shortId } from "../format";
-import { backend, go, isLocal, local, refresh, remote, toast, useAsync, useOverview } from "../store";
+import { absTime, bytes, clock, familyName, plural, relTime, shortId } from "../format";
+import { backend, go, isLocal, local, refresh, remote, toast, useAsync, useOverview, useReport } from "../store";
 import type { BookmarkNode, JobState, Layer, LayerContent, LocalMapping, ProfileInfo, Snapshot } from "../types";
 import { LAYERS } from "../types";
 import {
@@ -16,14 +16,17 @@ import {
   PageHead,
   Pill,
   ProgressLines,
+  RefreshBar,
   Spinner,
   Time,
   useAction,
 } from "../ui";
 import { VariantState } from "./Overview";
+import { AddToBrowserDialog, CopyDialog, LinkExistingDialog, UnlinkDialog } from "./Manage";
+import { SyncReportView, runSyncJob } from "../syncrun";
 
 export function Profile({ id }: { id: string }) {
-  const { data: ov } = useOverview();
+  const { data: ov, loading, updatedAt } = useOverview();
   const [dlg, setDlg] = useState<null | "rename" | "delete">(null);
   const [inspect, setInspect] = useState<{ layer: Layer; snapshot?: string } | null>(null);
   const p = ov?.profiles.find((x) => x.id === id && !x.deleted_at);
@@ -46,6 +49,7 @@ export function Profile({ id }: { id: string }) {
       </p>
       <PageHead title={p.name} sub={<>Created {absTime(p.created_at).slice(0, 10)}. Id <code>{p.id}</code></>}>
         <Pill level={h.level}>{h.label}</Pill>
+        <RefreshBar onRefresh={() => refresh()} loading={loading} updatedAt={updatedAt} />
         <button class="btn" onClick={() => setDlg("rename")}>
           Rename
         </button>
@@ -135,16 +139,15 @@ function LocalActions({ p }: { p: ProfileInfo }) {
   const maps = useAsync(() => local().localOverviewExtras(), [p.id]);
   const mine: LocalMapping[] = (maps.data?.local ?? []).filter((m) => m.logical_id === p.id);
   const [open, setOpen] = useState<null | "firefox" | "waterfox">(null);
+  const [add, setAdd] = useState<null | "firefox" | "waterfox">(null);
+  const [copy, setCopy] = useState(false);
+  const [linkEx, setLinkEx] = useState(false);
+  const [unlink, setUnlink] = useState<LocalMapping | null>(null);
   const sync = useAction();
-  const [result, setResult] = useState<any>(null);
+  const report = useReport(p.id);
   const runSync = async () => {
-    setResult(null);
-    const r = await sync.run((onP) => local().job("profiles/" + p.id + "/sync", { action: "sync" }, (j: JobState) => onP(j.progress)));
-    if (r) {
-      setResult(r);
-      toast("Sync finished");
-      refresh();
-    }
+    const r = await sync.run((onP) => runSyncJob(p.id, "profiles/" + p.id + "/sync", { action: "sync" }, (j: JobState) => onP(j.progress)));
+    if (r) toast(r.ok ? "Sync finished" : "Sync did not finish cleanly", !r.ok);
   };
   return (
     <section class="block" aria-label="This computer">
@@ -154,16 +157,26 @@ function LocalActions({ p }: { p: ProfileInfo }) {
       </header>
       <div class="card pad stack">
         <div class="row">
+          <button class="btn primary" data-testid="sync-now" onClick={runSync} disabled={sync.busy || mine.length === 0}>
+            {sync.busy && <Spinner label="Syncing" />} Sync now
+          </button>
           {(["firefox", "waterfox"] as const).map((f) => {
             const has = mine.find((m) => m.family === f);
-            return (
+            return has ? (
               <button key={f} class="btn" onClick={() => setOpen(f)} aria-label={`Open in ${familyName(f)}`}>
-                Open in {familyName(f)} {has ? "" : <span class="muted small">(creates a linked profile)</span>}
+                Open in {familyName(f)}
+              </button>
+            ) : (
+              <button key={f} class="btn" data-testid={"add-" + f} onClick={() => setAdd(f)} title="Creates a linked profile in this browser, with the shared settings">
+                Add to {familyName(f)}
               </button>
             );
           })}
-          <button class="btn primary" onClick={runSync} disabled={sync.busy || mine.length === 0}>
-            {sync.busy && <Spinner />} Sync now
+          <button class="btn" data-testid="copy-profile" onClick={() => setCopy(true)} title="A one-time copy that is not linked">
+            Copy into a new profile…
+          </button>
+          <button class="btn" data-testid="link-existing" onClick={() => setLinkEx(true)}>
+            Link a local profile…
           </button>
         </div>
         {mine.map((m) => (
@@ -171,33 +184,32 @@ function LocalActions({ p }: { p: ProfileInfo }) {
             <Chip family={m.family} /> <span>{m.local_name}</span>
             {m.in_use ? <Pill level="info">Open now</Pill> : <Pill level="neutral">Closed</Pill>}
             {m.guard?.flagged && <Pill level="bad">Opened with wrong browser</Pill>}
+            <span class="right">
+              <button class="btn sm" data-testid="unlink" onClick={() => setUnlink(m)} title="Stop syncing this browser profile with this synced profile">
+                Unlink…
+              </button>
+            </span>
           </div>
         ))}
         {maps.error && <ErrorBox error={maps.error} retry={maps.reload} />}
-        <ProgressLines lines={sync.progress} />
+        {sync.busy && (
+          <div class="banner info" role="status" data-testid="sync-progress">
+            <Spinner label="Syncing" />
+            <div>
+              <div class="t">Syncing…</div>
+              <div class="d small">{sync.progress[sync.progress.length - 1] ?? "Starting"}</div>
+            </div>
+          </div>
+        )}
         {sync.error && <ErrorBox error={sync.error} what="Sync did not finish" />}
-        {result && <SyncResult r={result} />}
+        {report && !sync.busy && <SyncReportView r={report} />}
       </div>
       {open && <OpenDialog p={p} family={open} exists={!!mine.find((m) => m.family === open)} onClose={() => (setOpen(null), maps.reload())} />}
+      {add && <AddToBrowserDialog p={p} family={add} onClose={() => (setAdd(null), maps.reload())} />}
+      {copy && <CopyDialog p={p} onClose={() => setCopy(false)} />}
+      {linkEx && <LinkExistingDialog p={p} onClose={() => (setLinkEx(false), maps.reload())} />}
+      {unlink && <UnlinkDialog path={unlink.path} name={unlink.local_name} logical={p.name} onClose={() => setUnlink(null)} onDone={maps.reload} />}
     </section>
-  );
-}
-
-function SyncResult({ r }: { r: { variants: { name: string; layers: { layer: string; status: string; detail?: string }[]; applied: boolean; note?: string }[] } }) {
-  const words: Record<string, string> = { pushed: "uploaded", unchanged: "nothing changed", behind: "server has newer changes", merged: "merged with the server", conflict: "conflict" };
-  return (
-    <div class="banner ok" role="status">
-      <div>
-        <div class="t">Sync result</div>
-        {r.variants.map((v) => (
-          <div key={v.name} class="d small">
-            <strong>{v.name}</strong>: {v.layers.map((l) => `${l.layer} ${words[l.status] ?? l.status}`).join(", ")}
-            {v.applied ? "; applied the server's changes locally" : ""}
-            {v.note ? `. ${v.note}` : ""}
-          </div>
-        ))}
-      </div>
-    </div>
   );
 }
 
@@ -295,8 +307,8 @@ function LayersPanel({ p }: { p: ProfileInfo }) {
                     <code>{shortId(li.head)}</code>
                   </dd>
                   <dt>Last change</dt>
-                  <dd>
-                    <Time ms={li.last_commit_at} />
+                  <dd data-testid={"layer-time-" + l}>
+                    <Time ms={li.last_commit_at} /> <span class="muted small">({clock(li.last_commit_at)}{li.last_commit_device ? ` by ${li.last_commit_device}` : ""})</span>
                   </dd>
                   <dt>Size</dt>
                   <dd>{bytes(li.size)}</dd>

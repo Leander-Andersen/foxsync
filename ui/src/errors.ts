@@ -24,6 +24,9 @@ const KNOWN: Record<string, string> = {
   same_account: "Choose a different account to merge from.",
   invalid_email: "That does not look like an email address.",
   invalid_account_id: "Choose an account.",
+  sync_request_too_soon: "The computers were asked a moment ago. Give them a few seconds before asking again.",
+  invalid_push_every_min: "Upload interval: choose a whole number of minutes from 1 to 240.",
+  invalid_poll_every_min: "Check interval: choose a whole number of minutes from 1 to 60.",
   account_has_no_key: "The account has no encryption key yet. Enroll the first device first.",
 };
 

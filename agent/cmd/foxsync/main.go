@@ -64,8 +64,16 @@ usage: foxsync <command> [flags]
   pull [profile]                      download the remote head (does not apply it)
   restore [profile] [--snapshot id]   apply remote state (profile must be closed)
   status [profile] [--changes]
-  sync [profile]                      push, then pull/apply when safe
+  sync [profile | --all]              push, then pull/apply when safe; always says what went up and what
+                                      came down; without a profile every linked profile is synced
   inspect <profile> [--snapshot id]   list what a snapshot contains (paths, pref names, no values)
+  profile create --family firefox|waterfox --name <name> [--root <dir>]
+                                      a new, empty browser profile (registered in profiles.ini)
+  profile copy <synced-profile> --family firefox|waterfox --name <name> [--root <dir>]
+                                      one-time, unlinked copy of a synced profile into a new local profile
+  profile delete <local-profile> --yes [--name <exact name>]
+                                      move a local profile's folder to foxsync's trash (never removed), take it
+                                      out of profiles.ini and unlink it; refused while the browser runs it
   variant create <logical-profile> --family firefox|waterfox [--root <dir>]
                                       create the other browser's linked variant of a profile
   open <logical-profile> --browser firefox|waterfox [--dry-run]
@@ -81,6 +89,9 @@ usage: foxsync <command> [flags]
                                       first-run walkthrough, --server records the address to enrol at
   tray [--wait 45s]                   the status icon (system tray): status, open, sync now, pause/resume;
                                       exits quietly when there is no tray
+  settings [--push-every N|default] [--poll-every N|default] [--paused true|false]
+                                      the account's sync settings (managed in the web app too): effective upload /
+                                      check intervals and where each value comes from; flags change them
   pause | resume                      stop / restart background syncing (the daemon keeps running)
   update [--check] [--allow-downgrade] [--rollback] [--server <origin>]
                                       check for / install a signed release (verified with the key built into
@@ -317,6 +328,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 		changes := fs.Bool("changes", false, "status: also check for local changes (takes a snapshot)")
 		mergeNoBase := fs.Bool("merge", false, "push/sync: also merge a profile that never synced this layer")
+		all := fs.Bool("all", false, "sync: every linked profile (this is already the default without a profile argument)")
 		pos, err := parse(fs, rest)
 		if err != nil {
 			return err
@@ -327,6 +339,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		sel := ""
 		if len(pos) == 1 {
 			sel = pos[0]
+		}
+		if *all && sel != "" {
+			return usageErr("--all and a profile name exclude each other")
 		}
 		if cmd == "status" {
 			if ident, err := st.DeviceIdentity(); err == nil {
@@ -386,6 +401,8 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 			printRestore(out, m, r)
 		}
 		return firstErr
+	case "settings":
+		return cmdSettings(ctx, e, rest, out, errw)
 	case "share-key":
 		fs := flag.NewFlagSet("share-key", flag.ContinueOnError)
 		fp := fs.String("fingerprint", "", "the fingerprint printed on the other device (enroll / status)")
@@ -412,6 +429,8 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 			}
 		}
 		return e.Inspect(ctx, ms[0], *snap)
+	case "profile":
+		return cmdProfile(ctx, e, rest, in, out)
 	case "variant":
 		if len(rest) == 0 || rest[0] != "create" {
 			return usageErr("usage: foxsync variant create <logical-profile> --family firefox|waterfox [--root <dir>]")
@@ -649,6 +668,7 @@ func yn(b bool) string {
 func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state.Mapping, explicit, changes bool, out, errw io.Writer) error {
 	var failed bool
 	var conflict *engine.ConflictError
+	var tally syncTally
 	for _, m := range ms {
 		fmt.Fprintf(out, "== %s (%s, %s)\n", m.LogicalName, m.Family, m.Path)
 		if cmd != "status" {
@@ -709,6 +729,10 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 			if o.Note != "" {
 				fmt.Fprintln(out, "  note:", o.Note)
 			}
+			// both directions, always (DESIGN section 20)
+			sum := o.Summary()
+			fmt.Fprintf(out, "  uploaded: %s\n  downloaded: %s\n", sum.Uploaded, sum.Downloaded)
+			tally.add(sum.Kind)
 			if o.Conflict != nil {
 				conflict = o.Conflict
 			}
@@ -762,6 +786,9 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 			}
 		}
 	}
+	if cmd == "sync" {
+		tally.print(out)
+	}
 	if cmd == "push" || cmd == "sync" {
 		_ = e.ReportVariants(ctx) // best effort: the GUI's device view; never fails a sync
 	}
@@ -772,6 +799,33 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 		return &exitError{1, ""}
 	}
 	return nil
+}
+
+// syncTally counts the outcomes of one `foxsync sync` run for its last line (the tray reads it).
+type syncTally struct{ n, up, down, same, deferred, bad int }
+
+func (t *syncTally) add(kind string) {
+	t.n++
+	switch kind {
+	case "uploaded":
+		t.up++
+	case "downloaded":
+		t.down++
+	case "both":
+		t.up++
+		t.down++
+	case "deferred":
+		t.deferred++
+	case "nothing":
+		t.same++
+	default:
+		t.bad++
+	}
+}
+
+func (t *syncTally) print(out io.Writer) {
+	fmt.Fprintf(out, "summary: %d profile(s) synced at %s: %d uploaded, %d downloaded, %d unchanged, %d with deferred files, %d problem(s)\n",
+		t.n, time.Now().Format("15:04:05"), t.up, t.down, t.same, t.deferred, t.bad)
 }
 
 func dash(s string) string {
@@ -840,9 +894,6 @@ func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, p
 	if lf, err := st.DaemonLog(); err == nil { // the GUI shows the tail of this file
 		defer lf.Close()
 		o.Log = io.MultiWriter(errw, lf)
-	}
-	if cfg, err := st.LoadConfig(); err == nil && cfg.SyncIntervalMinutes > 0 && interval == 0 {
-		interval = cfg.SyncIntervalMinutes
 	}
 	if interval > 0 {
 		o.PushEvery = time.Duration(interval) * time.Minute
@@ -1015,4 +1066,138 @@ func cmdTray(ctx context.Context, st *state.State, args []string, errw io.Writer
 		return nil
 	}
 	return err
+}
+
+// cmdSettings shows (and with flags changes) the account-wide sync settings and the effective values.
+func cmdSettings(ctx context.Context, e *engine.Engine, args []string, out, errw io.Writer) error {
+	fs := flag.NewFlagSet("settings", flag.ContinueOnError)
+	push := fs.String("push-every", "", "minutes between uploads while a browser is open (1-240), or default")
+	poll := fs.String("poll-every", "", "minutes between checks for changes (1-60), or default")
+	paused := fs.String("paused", "", "true or false: pause / resume all syncing of the account")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	patch := map[string]any{}
+	minutes := func(name, v string) error {
+		if v == "" {
+			return nil
+		}
+		key := strings.ReplaceAll(name, "-", "_") + "_min"
+		if v == "default" {
+			patch[key] = nil
+			return nil
+		}
+		var n int
+		if _, err := fmt.Sscanf(v, "%d", &n); err != nil || fmt.Sprint(n) != v {
+			return usageErr("--%s needs a whole number of minutes or \"default\"", name)
+		}
+		patch[key] = n
+		return nil
+	}
+	if err := minutes("push-every", *push); err != nil {
+		return err
+	}
+	if err := minutes("poll-every", *poll); err != nil {
+		return err
+	}
+	switch *paused {
+	case "":
+	case "true", "false":
+		patch["paused"] = *paused == "true"
+	default:
+		return usageErr("--paused needs true or false")
+	}
+	if len(patch) > 0 {
+		if err := e.API.PutSettings(ctx, patch); err != nil {
+			return err
+		}
+		fmt.Fprintln(out, "settings saved on the server; every computer picks them up within a minute")
+	}
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	sc, err := e.API.SyncConfig(cctx)
+	note := ""
+	if err != nil {
+		fmt.Fprintf(errw, "warning: could not reach the server (%v); showing the last known settings\n", err)
+	} else {
+		cur := e.St.LoadSyncSettings()
+		cur.PushEveryMin, cur.PollEveryMin, cur.Paused, cur.FetchedAt = sc.Settings.PushEveryMin, sc.Settings.PollEveryMin, sc.Settings.Paused, time.Now().UnixMilli()
+		_ = e.St.SaveSyncSettings(cur)
+	}
+	set := e.St.LoadSyncSettings()
+	pu, po := e.St.EffectiveIntervals(e.Cfg, 0, 0)
+	fmt.Fprintf(out, "upload while a browser is open:  every %d min  (%s)\n", pu.Minutes, pu.Source)
+	fmt.Fprintf(out, "check for changes:               every %d min  (%s)\n", po.Minutes, po.Source)
+	fmt.Fprintf(out, "all syncing paused (account):    %s\n", yn(set.Paused))
+	if set.FetchedAt > 0 {
+		note = time.UnixMilli(set.FetchedAt).Format("2006-01-02 15:04:05")
+	} else {
+		note = "never"
+	}
+	fmt.Fprintf(out, "settings last read from server:  %s\n", note)
+	fmt.Fprintln(out, "(a daemon started with --interval/--push-every/--poll-every uses those flags instead)")
+	return nil
+}
+
+// cmdProfile: foxsync profile create | copy | delete (the same engine calls as the GUI's profile management).
+func cmdProfile(ctx context.Context, e *engine.Engine, args []string, in io.Reader, out io.Writer) error {
+	if len(args) == 0 {
+		return usageErr("usage: foxsync profile create|copy|delete ... (see foxsync help)")
+	}
+	sub, rest := args[0], args[1:]
+	fs := flag.NewFlagSet("profile "+sub, flag.ContinueOnError)
+	fam := fs.String("family", "", "firefox or waterfox")
+	name := fs.String("name", "", "name of the new profile (delete: the exact name of the profile, as a second check)")
+	root := fs.String("root", "", "a profile folder of that browser (default: the one with a profiles.ini)")
+	yes := fs.Bool("yes", false, "delete: really do it")
+	pos, err := parse(fs, rest)
+	if err != nil {
+		return err
+	}
+	switch sub {
+	case "create":
+		if len(pos) != 0 || *fam == "" || *name == "" {
+			return usageErr("usage: foxsync profile create --family firefox|waterfox --name <name> [--root <dir>]")
+		}
+		r, err := e.CreateEmptyProfile(*fam, *name, *root)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "created empty %s profile %q at %s (registered in %s/profiles.ini)\n", r.Family, r.Name, r.Path, r.Root)
+		for _, w := range r.Warnings {
+			fmt.Fprintf(out, "  note: %s\n", w)
+		}
+		return nil
+	case "copy":
+		if len(pos) != 1 || *fam == "" || *name == "" {
+			return usageErr("usage: foxsync profile copy <synced-profile> --family firefox|waterfox --name <name> [--root <dir>]")
+		}
+		r, err := e.CopyIntoNewProfile(ctx, pos[0], *fam, *name, *root)
+		if r != nil && r.Path != "" {
+			fmt.Fprintf(out, "copied %q into new %s profile %q at %s\n", r.Logical, r.Family, r.Name, r.Path)
+			if r.Restore != nil {
+				printRestore(out, state.Mapping{Path: r.Path}, r.Restore)
+			}
+			for _, w := range r.Warnings {
+				fmt.Fprintf(out, "  note: %s\n", w)
+			}
+		}
+		return err
+	case "delete":
+		if len(pos) != 1 {
+			return usageErr("usage: foxsync profile delete <local-profile> --yes [--name <exact name>]")
+		}
+		if !*yes {
+			return usageErr("this moves the profile folder to foxsync's trash and removes it from profiles.ini; add --yes to do it")
+		}
+		r, err := e.DeleteLocalProfile(pos[0], *name, *name != "")
+		if r != nil {
+			fmt.Fprintf(out, "deleted %s profile %q: folder moved to %s (profiles.ini saved as %s)\n", r.Family, r.Name, r.Trash, r.IniBackup)
+			if r.Unlinked != "" {
+				fmt.Fprintf(out, "  unlinked from synced profile %q (the synced data on the server is untouched)\n", r.Unlinked)
+			}
+		}
+		return err
+	}
+	return usageErr("unknown profile command %q", sub)
 }

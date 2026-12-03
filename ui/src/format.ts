@@ -37,3 +37,20 @@ export const familyName = (f: string) => (f === "firefox" ? "Firefox" : f === "w
 export const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
 export { fingerprint } from "./fingerprint";
+
+const pad2 = (n: number) => String(n).padStart(2, "0");
+/** Local clock time of an instant: "23:41" today, "3 Dec 23:41" on another day. "never" for nothing. */
+export function clock(ms: number | null | undefined, now = Date.now()): string {
+  if (!ms) return "never";
+  const d = new Date(ms);
+  const t = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  const n = new Date(now);
+  if (d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate()) return t;
+  return `${d.getDate()} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()]} ${t}`;
+}
+/** hh:mm:ss in local time (the "Updated" stamps). */
+export function clockSec(ms: number | null | undefined): string {
+  if (!ms) return "never";
+  const d = new Date(ms);
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}

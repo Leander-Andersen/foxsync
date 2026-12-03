@@ -1,6 +1,6 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { absTime, familyName, relTime } from "./format";
+import { absTime, clockSec, familyName, relTime } from "./format";
 import { useToasts } from "./store";
 
 // ---- icons (inline, 24px grid, currentColor) ----
@@ -254,5 +254,19 @@ export function ProgressLines({ lines }: { lines: string[] }) {
         <div key={i}>{l}</div>
       ))}
     </div>
+  );
+}
+
+/** A Refresh button with a spinner while loading and the time of the last successful load. */
+export function RefreshBar({ onRefresh, loading, updatedAt, label = "Refresh" }: { onRefresh: () => void; loading: boolean; updatedAt: number | null; label?: string }) {
+  return (
+    <span class="refreshbar">
+      <button class="btn" onClick={onRefresh} disabled={loading} data-testid="refresh">
+        {loading && <Spinner label="Refreshing" />} {label}
+      </button>
+      <span class="muted small" data-testid="updated-stamp" aria-live="polite">
+        {updatedAt ? "Updated " + clockSec(updatedAt) : ""}
+      </span>
+    </span>
   );
 }

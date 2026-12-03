@@ -227,3 +227,39 @@ func TestMapErr(t *testing.T) {
 		}
 	}
 }
+
+// every 0.5.0 route (sync all, profile management, settings) sits behind the same token / Origin / content checks
+func TestNewRoutesAreProtected(t *testing.T) {
+	srv, stop := start(t, 0)
+	defer stop()
+	port := srv.Port()
+	posts := []string{"/local-api/sync-all", "/local-api/profiles/create", "/local-api/profiles/copy", "/local-api/profiles/delete", "/local-api/unlink", "/local-api/settings"}
+	gets := []string{"/local-api/profile-roots", "/local-api/settings"}
+	for _, p := range posts {
+		auth := map[string]string{"Authorization": "Bearer " + srv.Token, "Content-Type": "application/json"}
+		if r, _ := do(t, srv, "POST", p, map[string]string{"Content-Type": "application/json", "Origin": fmt.Sprintf("http://127.0.0.1:%d", port)}, "{}"); r.StatusCode != 401 {
+			t.Errorf("%s without token: %d", p, r.StatusCode)
+		}
+		evil := map[string]string{"Authorization": auth["Authorization"], "Content-Type": "application/json", "Origin": "https://evil.example"}
+		if r, _ := do(t, srv, "POST", p, evil, "{}"); r.StatusCode != 403 {
+			t.Errorf("%s evil origin: %d", p, r.StatusCode)
+		}
+		cs := map[string]string{"Authorization": auth["Authorization"], "Content-Type": "application/json", "Sec-Fetch-Site": "cross-site"}
+		if r, _ := do(t, srv, "POST", p, cs, "{}"); r.StatusCode != 403 {
+			t.Errorf("%s cross-site: %d", p, r.StatusCode)
+		}
+		tp := map[string]string{"Authorization": auth["Authorization"], "Content-Type": "text/plain", "Origin": fmt.Sprintf("http://127.0.0.1:%d", port)}
+		if r, _ := do(t, srv, "POST", p, tp, "{}"); r.StatusCode != 415 {
+			t.Errorf("%s text/plain: %d", p, r.StatusCode)
+		}
+		// a GET on a POST-only route is not routed to the handler
+		if r, _ := do(t, srv, "GET", p, map[string]string{"Authorization": auth["Authorization"]}, ""); r.StatusCode == 200 && p != "/local-api/settings" {
+			t.Errorf("GET %s answered 200", p)
+		}
+	}
+	for _, p := range gets {
+		if r, _ := do(t, srv, "GET", p, nil, ""); r.StatusCode != 401 {
+			t.Errorf("GET %s without token: %d", p, r.StatusCode)
+		}
+	}
+}

@@ -350,3 +350,9 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .choice h3 { margin: 0; }
 .choice .bigcode { font-size: 1.25rem; letter-spacing: 0.08em; }
 @media (max-width: 760px) { .choices { grid-template-columns: 1fr; } }
+
+/* 0.5.0: refresh bars, sync results */
+.refreshbar { display: inline-flex; align-items: center; gap: 8px; }
+.syncrows { display: grid; gap: 8px; margin-top: 8px; }
+.syncrow { padding: 6px 0; border-top: 1px solid var(--border); }
+.syncrow:first-child { border-top: 0; }

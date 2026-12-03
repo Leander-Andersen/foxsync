@@ -19,7 +19,10 @@ import type {
   SetupState,
   Enrollment,
   Overview,
+  DeleteProfileResult,
+  NewProfileResult,
   Session,
+  SyncSettings,
   SignupRequest,
   UiConfig,
   UpdateInfo,
@@ -33,6 +36,8 @@ export class ApiError extends Error {
     message: string,
     public status = 0,
     public extra?: Record<string, unknown>,
+    /** a partial result a failed job still produced (e.g. the per-profile outcomes of a sync) */
+    public result?: any,
   ) {
     super(message);
   }
@@ -96,6 +101,9 @@ export interface Backend {
   overview(): Promise<Overview>;
   history(pid: string, layer: string, before?: string): Promise<HistoryPage>;
   rename(pid: string, name: string): Promise<void>;
+  /** account-wide sync settings (push / check intervals, pause), the same values in both modes */
+  settings(): Promise<SyncSettings>;
+  setSettings(patch: Record<string, unknown>): Promise<SyncSettings>;
 }
 
 export interface AdminApi {
@@ -127,6 +135,8 @@ export interface RemoteBackend extends Backend {
   revoke(id: string): Promise<void>;
   deleteProfile(pid: string): Promise<void>;
   setHead(pid: string, layer: string, snapshot: string): Promise<void>;
+  /** "Ask my computers to sync": every daemon of the account syncs on its next poll. Returns the server time of the request. */
+  requestSync(): Promise<number>;
 }
 
 export interface LocalBackend extends Backend {
@@ -144,6 +154,12 @@ export interface LocalBackend extends Backend {
   /** POST (never GET); the answer is the only copy of the keys on the wire and is never cached or logged */
   recoveryKeys(keyId?: string): Promise<RecoveryKeyInfo[]>;
   log(): Promise<string[]>;
+  // profile management (every action also exists in the CLI, see DESIGN section 20)
+  profileRoots(): Promise<{ firefox: string[]; waterfox: string[] }>;
+  createProfile(family: string, name: string, root?: string, onProgress?: (j: JobState) => void): Promise<NewProfileResult>;
+  copyProfile(logicalId: string, family: string, name: string, root?: string, onProgress?: (j: JobState) => void): Promise<NewProfileResult>;
+  deleteProfile(path: string, confirm: string, onProgress?: (j: JobState) => void): Promise<DeleteProfileResult>;
+  unlink(path: string): Promise<{ path: string; logical_name: string }>;
   // first-run walkthrough (the same steps as foxsync enroll / unlock / link / push)
   setup(): Promise<SetupState>;
   setupStart(server?: string, name?: string): Promise<void>;
@@ -240,6 +256,11 @@ export function makeRemote(): RemoteBackend {
     async setHead(pid, layer, snapshot) {
       await http("POST", `api/profiles/${pid}/layers/${layer}/head`, { snapshot });
     },
+    async requestSync() {
+      return (await http<{ sync_requested_at: number }>("POST", "api/sync-request")).sync_requested_at;
+    },
+    settings: () => get<SyncSettings>("api/settings"),
+    setSettings: (patch) => http<SyncSettings>("PUT", "api/settings", patch),
   };
 }
 
@@ -253,7 +274,7 @@ export function makeLocal(): LocalBackend {
       const j = await g<JobState>("jobs/" + id);
       onProgress?.(j);
       if (j.state === "done") return j.result as T;
-      if (j.state === "error") throw new ApiError(j.error?.code ?? "error", j.error?.message ?? "The operation failed.");
+      if (j.state === "error") throw new ApiError(j.error?.code ?? "error", j.error?.message ?? "The operation failed.", 0, undefined, j.result);
     }
   };
   return {
@@ -262,9 +283,24 @@ export function makeLocal(): LocalBackend {
     canRead: true,
     async overview() {
       // /keys refreshes the keyring from the server first, so a key shared a moment ago shows up at once
-      const [r, k] = await Promise.all([g<{ remote: Overview; keys?: KeyReport | null }>("overview"), g<KeyReport>("keys").catch(() => null)]);
-      return { ...r.remote, enrollments: [], keys: k ?? r.keys ?? null };
+      const [r, k] = await Promise.all([g<{ remote: Overview; keys?: KeyReport | null; checked_at?: number; last_sync_at?: number }>("overview"), g<KeyReport>("keys").catch(() => null)]);
+      return { ...r.remote, enrollments: [], keys: k ?? r.keys ?? null, checked_at: r.checked_at, last_sync_at: r.last_sync_at };
     },
+    settings: () => g<SyncSettings>("settings"),
+    setSettings: (patch) => {
+      // the local API takes numbers and booleans as they are and resets as a list (JSON null means "not mentioned" there)
+      const body: Record<string, unknown> = { reset: [] as string[] };
+      for (const [k, v] of Object.entries(patch)) {
+        if (v === null) (body.reset as string[]).push(k);
+        else body[k] = v;
+      }
+      return job<SyncSettings>("settings", body);
+    },
+    profileRoots: () => g<{ firefox: string[]; waterfox: string[] }>("profile-roots"),
+    createProfile: (family, name, root, onProgress) => job<NewProfileResult>("profiles/create", { family, name, root: root ?? "" }, onProgress),
+    copyProfile: (logicalId, family, name, root, onProgress) => job<NewProfileResult>("profiles/copy", { logical_id: logicalId, family, name, root: root ?? "" }, onProgress),
+    deleteProfile: (path, confirm, onProgress) => job<DeleteProfileResult>("profiles/delete", { path, confirm }, onProgress),
+    unlink: (path) => job("unlink", { path }),
     history: (pid: string, layer: string, before?: string) =>
       g<HistoryPage>(`profiles/${pid}/history?layer=${layer}&limit=30${before ? "&before=" + before : ""}`),
     async rename(pid: string, name: string) {

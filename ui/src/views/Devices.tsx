@@ -5,10 +5,11 @@ import { plural } from "../format";
 import { backend, isAdmin, isLocal, local, refresh, remote, toast, useAsync, useOverview } from "../store";
 import { KeyId } from "./Account";
 import type { AwaitingDevice, DeviceInfo, ShareResult } from "../types";
-import { Banner, ConfirmDialog, Empty, ErrorBox, PageHead, Pill, Time } from "../ui";
+import { clock } from "../format";
+import { Banner, ConfirmDialog, Empty, ErrorBox, PageHead, Pill, RefreshBar, Time } from "../ui";
 
 export function Devices() {
-  const { data: ov } = useOverview();
+  const { data: ov, loading, updatedAt } = useOverview();
   const [revoking, setRevoking] = useState<DeviceInfo | null>(null);
   const [wrapping, setWrapping] = useState<AwaitingDevice | null>(null);
   const [shared, setShared] = useState<{ name: string; r: ShareResult } | null>(null);
@@ -23,7 +24,16 @@ export function Devices() {
   const now = ov.now;
   return (
     <>
-      <PageHead title="Devices" sub="Computers that sync with this account." />
+      <PageHead title="Devices" sub="Computers that sync with this account.">
+        <RefreshBar
+          onRefresh={() => {
+            refresh();
+            awaiting.reload();
+          }}
+          loading={loading || awaiting.loading}
+          updatedAt={updatedAt}
+        />
+      </PageHead>
 
       {backend.canAdmin ? (
         <section class="block" aria-label="Add a device">
@@ -134,6 +144,7 @@ export function Devices() {
                 <tr>
                   <th>Device</th>
                   <th>Last seen</th>
+                  <th>Last synced</th>
                   <th>Profiles</th>
                   <th>State</th>
                   <th />
@@ -150,6 +161,15 @@ export function Devices() {
                       </td>
                       <td data-label="Last seen">
                         <Time ms={d.last_seen_at} />
+                      </td>
+                      <td data-label="Last synced" data-testid={"last-synced-" + d.name}>
+                        {d.last_sync_at ? (
+                          <>
+                            <Time ms={d.last_sync_at} /> <span class="muted small">({clock(d.last_sync_at)})</span>
+                          </>
+                        ) : (
+                          <span class="muted">never reported</span>
+                        )}
                       </td>
                       <td data-label="Profiles">{d.variants.length}</td>
                       <td data-label="State">
