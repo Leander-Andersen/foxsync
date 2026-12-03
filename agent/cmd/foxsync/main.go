@@ -106,6 +106,7 @@ usage: foxsync <command> [flags]
                                       exits quietly when there is no tray
   settings [--push-every N|default] [--poll-every N|default] [--paused true|false]
            [--auto-update on|off|default] [--device-auto-update account|always|never]
+           [--trash-days N|off]
                                       the account's sync settings (managed in the web app too): effective upload /
                                       check intervals and where each value comes from; flags change them
   pause | resume                      stop / restart background syncing (the daemon keeps running)
@@ -928,10 +929,12 @@ func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, p
 	}
 	defer unlock()
 	o := daemon.Options{Log: errw, Tick: tick, Version: version}
+	// a binary installed by hand (foxsync update, the GUI, the tray, --rollback) is picked up within a tick
+	o.Restart = func(log func(string, ...any)) { restartSelf(st, log) }
+	o.BinaryReplaced = func() bool { return release.Replaced(exePath) }
 	if !release.IsDev(version) {
 		o.AutoUpdate = func(ctx context.Context) (bool, string, error) { return daemonAutoUpdate(ctx, st) }
 		o.CheckUpdate = func(ctx context.Context) (string, bool, error) { return daemonCheckUpdate(ctx, st) }
-		o.Restart = func(log func(string, ...any)) { restartSelf(st, log) }
 	}
 	if lf, err := st.DaemonLog(); err == nil { // the GUI shows the tail of this file
 		defer lf.Close()
@@ -963,7 +966,7 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 	if *port < 0 || *port > 65535 {
 		return usageErr("--port must be 0-65535")
 	}
-	srv, err := localui.New(st, localui.Options{Port: *port, Idle: time.Duration(*idle) * time.Minute, Version: version, Commit: commitID(), Update: func(ctx context.Context) (map[string]any, error) { return updateInfo(ctx, st) }, Install: func(ctx context.Context, out io.Writer) error { return cmdUpdate(ctx, st, nil, out, io.Discard) }, Assets: uiassets.FS(), Log: errw})
+	srv, err := localui.New(st, localui.Options{Port: *port, Idle: time.Duration(*idle) * time.Minute, Version: version, Commit: commitID(), Update: func(ctx context.Context) (map[string]any, error) { return updateInfo(ctx, st) }, Install: func(ctx context.Context, out io.Writer) error { return cmdUpdate(ctx, st, nil, out, io.Discard) }, Assets: uiassets.FS(), Log: errw, BinaryReplaced: func() bool { return release.Replaced(exePath) }})
 	if err != nil {
 		return err
 	}
@@ -1136,6 +1139,7 @@ func cmdSettings(ctx context.Context, e *engine.Engine, args []string, out, errw
 	paused := fs.String("paused", "", "true or false: pause / resume all syncing of the account")
 	auto := fs.String("auto-update", "", "on, off or default: the account's \"install updates automatically\"")
 	devAuto := fs.String("device-auto-update", "", "account, always or never: this computer's own override of that setting (stored locally)")
+	trashDays := fs.String("trash-days", "", "N or off: remove trashed profile folders older than N days (this computer only; off = keep forever, the default)")
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
@@ -1187,6 +1191,22 @@ func cmdSettings(ctx context.Context, e *engine.Engine, args []string, out, errw
 		}
 		fmt.Fprintf(out, "this computer: automatic updates %s\n", map[string]string{state.DeviceAccount: "follow the account setting", state.DeviceAlways: "always on", state.DeviceNever: "never"}[*devAuto])
 	}
+	if *trashDays != "" {
+		n := 0
+		if *trashDays != "off" {
+			if _, err := fmt.Sscanf(*trashDays, "%d", &n); err != nil || fmt.Sprint(n) != *trashDays || n < 1 || n > state.MaxTrashDays {
+				return usageErr("--trash-days needs a number of days (1-%d) or \"off\"", state.MaxTrashDays)
+			}
+		}
+		if err := e.St.SetTrashDays(n); err != nil {
+			return err
+		}
+		if n == 0 {
+			fmt.Fprintln(out, "this computer: the trash is kept until you remove things by hand")
+		} else {
+			fmt.Fprintf(out, "this computer: the background sync removes trashed profiles older than %d days (once a day, logged)\n", n)
+		}
+	}
 	if len(patch) > 0 {
 		if err := e.API.PutSettings(ctx, patch); err != nil {
 			return err
@@ -1210,6 +1230,11 @@ func cmdSettings(ctx context.Context, e *engine.Engine, args []string, out, errw
 	fmt.Fprintf(out, "check for changes:               every %d min  (%s)\n", po.Minutes, po.Source)
 	fmt.Fprintf(out, "all syncing paused (account):    %s\n", yn(set.Paused))
 	printAutoUpdate(out, e.St, e.Pol.AutoUpdateEnabled())
+	if n := e.St.TrashDays(); n > 0 {
+		fmt.Fprintf(out, "trash (this computer):           removed after %d days\n", n)
+	} else {
+		fmt.Fprintf(out, "trash (this computer):           kept until removed by hand\n")
+	}
 	if set.FetchedAt > 0 {
 		note = time.UnixMilli(set.FetchedAt).Format("2006-01-02 15:04:05")
 	} else {

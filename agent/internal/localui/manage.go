@@ -212,6 +212,24 @@ func (s *Server) manageRoutes(mux *http.ServeMux) {
 		}
 		return s.settingsView(ctx, e)
 	})
+	// trash retention (this computer only; 0 / null = keep forever)
+	type trashDaysIn struct {
+		Days *int `json:"days"`
+	}
+	post(s, mux, "/local-api/settings/trash-days", "trash-days", func(ctx context.Context, e *engine.Engine, r *http.Request, in trashDaysIn, p progress) (any, error) {
+		n := 0
+		if in.Days != nil {
+			n = *in.Days
+		}
+		if n < 0 || n > state.MaxTrashDays {
+			return nil, bad("days must be between 1 and %d (or empty to keep the trash)", state.MaxTrashDays)
+		}
+		p("Saving this computer's trash setting")
+		if err := s.St.SetTrashDays(n); err != nil {
+			return nil, err
+		}
+		return s.settingsView(ctx, e)
+	})
 	// "Update available - Install": the same code as `foxsync update`
 	post(s, mux, "/local-api/update/install", "update-install", func(ctx context.Context, e *engine.Engine, r *http.Request, in struct{}, p progress) (any, error) {
 		if s.Opt.Install == nil {
@@ -275,7 +293,7 @@ func (s *Server) settingsView(ctx context.Context, e *engine.Engine) (any, error
 	return map[string]any{
 		"push_every_min": cur.PushEveryMin, "poll_every_min": cur.PollEveryMin, "paused": cur.Paused, "auto_update": cur.AutoUpdate,
 		"auto_update_effective": s.St.EffectiveAutoUpdate(e.Pol.AutoUpdateEnabled()), "update_pending": s.pendingUpdate(),
-		"effective_push": push, "effective_poll": poll,
+		"effective_push": push, "effective_poll": poll, "trash_days": s.St.TrashDays(),
 		"fetched_at": cur.FetchedAt, "offline": offline,
 		"bounds":   map[string][]int{"push_every_min": {1, 240}, "poll_every_min": {1, 60}},
 		"defaults": map[string]any{"push_every_min": 10, "poll_every_min": 3, "auto_update": true},

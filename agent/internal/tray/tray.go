@@ -19,6 +19,7 @@ import (
 	"foxsync/internal/desktop"
 	"foxsync/internal/localui"
 	"foxsync/internal/notify"
+	"foxsync/internal/release"
 	"foxsync/internal/state"
 	"foxsync/internal/testknob"
 )
@@ -78,6 +79,8 @@ type runner struct {
 	syncing    bool
 	lastFailed bool
 	updating   bool
+
+	restartFailed bool // checkBinary: the re-exec onto a replaced binary failed (tried once)
 }
 
 // UpdateOffer is what the tray's "Update available" entry shows: the version of a newer release the daemon found,
@@ -150,10 +153,16 @@ func (r *runner) onReady() {
 	install.Hide()
 	review := systray.AddMenuItem("A synced profile was deleted — review", "A synced profile was deleted from the server; open foxsync to keep or trash its local copy")
 	review.Hide()
+	// computers waiting for this computer's key (a few slots; the GUI lists them all)
+	var shares [3]*systray.MenuItem
+	for i := range shares {
+		shares[i] = systray.AddMenuItem("Share key…", "Open foxsync's Devices page to share the encryption key")
+		shares[i].Hide()
+	}
 	systray.AddSeparator()
 	quit := systray.AddMenuItem("Quit tray", "Remove this icon (syncing keeps running)")
 
-	var lastKind, lastLine, lastPause, lastOffer string
+	var lastKind, lastLine, lastPause, lastOffer, lastWaiting string
 	reviewShown := false
 	var umu sync.Mutex
 	update := func(force bool) {
@@ -213,6 +222,26 @@ func (r *runner) onReady() {
 			}
 			reviewShown = has
 		}
+		waiting := Waiting(r.o.St, time.Now())
+		wkey := ""
+		for _, w := range waiting {
+			wkey += w.ID + "=" + w.Name + ";"
+		}
+		if force {
+			lastWaiting = "?"
+		}
+		if wkey != lastWaiting {
+			for i, it := range shares {
+				if i < len(waiting) {
+					it.SetTitle("Share key with " + waiting[i].Name + "…")
+					it.Show()
+				} else {
+					it.Hide()
+				}
+			}
+			lastWaiting = wkey
+		}
+		r.notifyWaiting(waiting)
 		if s.Kind == KindSyncing || s.Kind == KindSetup {
 			syncNow.Disable()
 		} else {
@@ -239,6 +268,7 @@ func (r *runner) onReady() {
 		for {
 			select {
 			case <-tk.C:
+				r.checkBinary()
 			case <-open.ClickedCh:
 				r.openGUI()
 			case <-syncNow.ClickedCh:
@@ -247,6 +277,12 @@ func (r *runner) onReady() {
 				r.installUpdate()
 			case <-review.ClickedCh:
 				r.openGUI()
+			case <-shares[0].ClickedCh:
+				r.openGUIAt("/devices")
+			case <-shares[1].ClickedCh:
+				r.openGUIAt("/devices")
+			case <-shares[2].ClickedCh:
+				r.openGUIAt("/devices")
 			case <-pause.ClickedCh:
 				_ = r.o.St.SetUserPaused(!r.o.St.UserPaused())
 			case <-quit.ClickedCh:
@@ -311,11 +347,58 @@ func oneLine(s string) string {
 	return s
 }
 
+// checkBinary restarts the tray in place when the binary on disk was replaced by someone else (`foxsync update` in a
+// terminal, the GUI's Install, a package reinstall), so the icon and menu never run an older version than the
+// daemon. The tray's own Install restarts itself right away; this covers every other way.
+func (r *runner) checkBinary() {
+	r.mu.Lock()
+	busy := r.updating
+	r.mu.Unlock()
+	if busy || r.restartFailed || RestartSelf == nil || !release.Replaced(r.o.Exe) {
+		return
+	}
+	fmt.Fprintf(r.o.Log, "tray: the foxsync program file was replaced; restarting the tray with the new binary\n")
+	RestartSelf(r.o.Exe)
+	r.restartFailed = true // only reached when the re-exec failed: say so once, not every poll
+	fmt.Fprintf(r.o.Log, "tray: could not restart itself; quit and start the tray again\n")
+}
+
 // RestartSelf replaces this process with the (new) binary at exe, same arguments and environment; the single
 // instance lock is close-on-exec, so the new process takes it. Set by restart_linux.go; returns only on failure.
 var RestartSelf func(exe string)
 
-func (r *runner) openGUI() {
+// notifyWaiting shows one desktop notification per waiting computer, ever (the ids already notified are kept in a
+// file, so a tray restart does not repeat them; ids that stopped waiting are forgotten).
+func (r *runner) notifyWaiting(waiting []state.WaitingDevice) {
+	done := r.o.St.NotifiedWaiting()
+	var keep []string
+	var fresh []state.WaitingDevice
+	for _, w := range waiting {
+		keep = append(keep, w.ID)
+		if !done[w.ID] {
+			fresh = append(fresh, w)
+		}
+	}
+	if len(fresh) == 0 && len(keep) == len(done) {
+		return
+	}
+	_ = r.o.St.SetNotifiedWaiting(keep)
+	for _, w := range fresh {
+		w := w
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if _, err := notify.Send(ctx, "foxsync: a new computer is waiting", w.Name+" is approved but cannot read your profiles until you share the key. Use Share key in the foxsync menu.", 15*time.Second); err != nil {
+				fmt.Fprintf(r.o.Log, "tray: no desktop notification: %v\n", err)
+			}
+		}()
+	}
+}
+
+func (r *runner) openGUI() { r.openGUIAt("") }
+
+// openGUIAt opens the local GUI (starting its server when needed) on a page, e.g. "/devices".
+func (r *runner) openGUIAt(route string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -323,6 +406,9 @@ func (r *runner) openGUI() {
 		if err != nil {
 			fmt.Fprintf(r.o.Log, "tray: cannot start the GUI: %v\n", err)
 			return
+		}
+		if route != "" && strings.Contains(url, "#t=") {
+			url += "&go=" + route
 		}
 		if !localui.OpenBrowser(url) {
 			fmt.Fprintln(r.o.Log, "tray: could not open a browser (no display or no xdg-open)")

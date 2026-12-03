@@ -103,3 +103,43 @@ func TestComputeDeletedNotice(t *testing.T) {
 		t.Fatalf("got %+v", s)
 	}
 }
+
+func TestWaitingDevices(t *testing.T) {
+	d := t.TempDir()
+	st := &state.State{Env: paths.Env{Home: d, ConfigDir: d + "/c", DataDir: d + "/d"}}
+	if err := st.MkdirData(st.Env.DataDir); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if len(Waiting(st, now)) != 0 {
+		t.Fatal("nothing waits at the start")
+	}
+	if err := st.SaveWaitingDevices([]state.WaitingDevice{{ID: "A", Name: "new\nlaptop\x1b[0m"}}, now); err != nil {
+		t.Fatal(err)
+	}
+	w := Waiting(st, now)
+	if len(w) != 1 || w[0].ID != "A" || strings.ContainsAny(w[0].Name, "\n\x1b") {
+		t.Fatalf("waiting: %+v", w)
+	}
+	if len(Waiting(st, now.Add(10*time.Minute))) != 0 {
+		t.Fatal("a note older than the daemon's refresh window must not count")
+	}
+	if n := CleanName(strings.Repeat("x", 100)); len([]rune(n)) != 41 {
+		t.Fatalf("long names are cut: %d", len([]rune(n)))
+	}
+	if CleanName("\n") != "another computer" {
+		t.Fatal("empty name")
+	}
+	// notified ids are remembered and forgotten once the device stops waiting
+	if got := st.NotifiedWaiting(); len(got) != 0 {
+		t.Fatal(got)
+	}
+	_ = st.SetNotifiedWaiting([]string{"A"})
+	if !st.NotifiedWaiting()["A"] {
+		t.Fatal("not remembered")
+	}
+	_ = st.SetNotifiedWaiting(nil)
+	if st.NotifiedWaiting()["A"] {
+		t.Fatal("not forgotten")
+	}
+}

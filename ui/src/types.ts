@@ -401,6 +401,8 @@ export interface SyncSettings {
   /** local GUI only */
   auto_update_effective?: AutoUpdateEffective;
   update_pending?: PendingUpdate | null;
+  /** local GUI only: days the trash keeps deleted profile folders on this computer; 0 = forever (default) */
+  trash_days?: number;
   effective_push?: EffectiveInterval;
   effective_poll?: EffectiveInterval;
   fetched_at?: number;

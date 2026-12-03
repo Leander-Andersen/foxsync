@@ -37,6 +37,7 @@ export function Settings({ status }: { status: LocalStatus | null }) {
       <PageHead title="Settings and about" />
       <SyncSchedule />
       {isLocal() && <DeviceUpdates />}
+      {isLocal() && <TrashRetention />}
       <section class="block" aria-label="Connection">
         <header>
           <h2>Connection</h2>
@@ -312,6 +313,53 @@ function DeviceUpdates() {
             </div>
           )}
           {i.error && <ErrorBox error={i.error} what="Could not install the update" />}
+          {a.error && <ErrorBox error={a.error} what="Could not save" />}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Local GUI: how long the trash keeps deleted profile folders on this computer (off by default: nothing is removed). */
+function TrashRetention() {
+  const st = useAsync(() => backend.settings(), []);
+  const a = useAction();
+  const [days, setDays] = useState<string | null>(null);
+  const cur = st.data?.trash_days ?? 0;
+  const shown = days ?? (cur > 0 ? String(cur) : "");
+  const bad = shown.trim() !== "" && (!Number.isInteger(Number(shown)) || Number(shown) < 1 || Number(shown) > 3650);
+  const save = async () => {
+    const r = await a.run(() => local().setTrashDays(shown.trim() === "" ? null : Number(shown)));
+    if (r) {
+      toast(shown.trim() === "" ? "The trash is kept until you remove things by hand." : `Trashed profiles older than ${shown} days will be removed.`);
+      setDays(null);
+      st.reload();
+    }
+  };
+  return (
+    <section class="block" aria-label="Trash">
+      <header>
+        <h2>Trash</h2>
+        <span class="sub">Deleted profile folders on this computer</span>
+      </header>
+      {st.error && <ErrorBox error={st.error} retry={st.reload} what="Could not load the trash setting" />}
+      {st.data && (
+        <div class="card pad stack" data-testid="trash-retention">
+          <label class="field">
+            Remove trashed profiles after
+            <span class="row">
+              <input class="input" style="max-width:6em" type="number" min={1} max={3650} placeholder="never" value={shown} onInput={(e) => setDays((e.target as HTMLInputElement).value)} data-testid="trash-days" aria-label="Days to keep trashed profiles" /> days
+            </span>
+            <span class="hint">
+              Empty = never (the default): deleted profiles stay in the trash until you remove them yourself. When set, the background sync removes trash entries older than that once a day and logs each one. Kept on this computer only.
+            </span>
+          </label>
+          <div class="row">
+            <button class="btn primary" data-testid="save-trash-days" disabled={a.busy || bad || shown === (cur > 0 ? String(cur) : "")} onClick={save}>
+              {a.busy && <Spinner label="Saving" />} Save
+            </button>
+            {bad && <span class="muted small">Use a whole number of days from 1 to 3650, or leave it empty.</span>}
+          </div>
           {a.error && <ErrorBox error={a.error} what="Could not save" />}
         </div>
       )}

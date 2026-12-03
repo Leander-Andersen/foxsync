@@ -59,7 +59,9 @@ export function adoptToken(): void {
     /* storage blocked: the token stays in memory only */
     memoryToken = m[1]!;
   }
-  history.replaceState(null, "", location.pathname + location.search + "#/");
+  // `&go=/devices` after the token opens that page (the tray's "Share key with ..." entry)
+  const go = /[#&]go=(\/[A-Za-z0-9/_-]*)/.exec(location.hash);
+  history.replaceState(null, "", location.pathname + location.search + "#" + (go ? go[1] : "/"));
 }
 let memoryToken = "";
 function token(): string {
@@ -151,6 +153,8 @@ export interface LocalBackend extends Backend {
   update(): Promise<UpdateInfo>;
   /** this computer's own override of "install updates automatically" (kept locally) */
   setDeviceAutoUpdate(mode: DeviceAutoUpdate): Promise<SyncSettings>;
+  /** how long the trash keeps deleted profile folders on this computer (null = forever, the default) */
+  setTrashDays(days: number | null): Promise<SyncSettings>;
   /** "Update available - Install": the same as `foxsync update`; resolves with the lines it printed */
   installUpdate(): Promise<string[]>;
   localProfiles(): Promise<LocalProfile[]>;
@@ -336,6 +340,7 @@ export function makeLocal(): LocalBackend {
     status: () => g<LocalStatus>("status"),
     update: () => g<UpdateInfo>("update"),
     setDeviceAutoUpdate: (mode) => job<SyncSettings>("settings/device-auto-update", { mode }),
+    setTrashDays: (days) => job<SyncSettings>("settings/trash-days", { days }),
     async installUpdate() {
       return (await job<{ output: string[] }>("update/install", {})).output;
     },

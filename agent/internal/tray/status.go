@@ -59,6 +59,9 @@ func Compute(st *state.State, now time.Time, syncing, lastFailed bool) Status {
 	} else if !errors.Is(err, state.ErrLocked) {
 		return Status{KindAttention, "Needs attention"}
 	}
+	if len(Waiting(st, now)) > 0 {
+		return Status{KindAttention, "A new computer is waiting for your key"}
+	}
 	if lastFailed {
 		return Status{KindAttention, "Needs attention: the last sync did not finish"}
 	}
@@ -69,6 +72,40 @@ func Compute(st *state.State, now time.Time, syncing, lastFailed bool) Status {
 		return Status{KindOK, "Synced " + time.UnixMilli(t).Format("15:04")}
 	}
 	return Status{KindOK, "In sync"}
+}
+
+// waitingMaxAge: the daemon refreshes the "computers waiting for a key" note about once a minute; an older note
+// means the daemon stopped, so it no longer counts.
+const waitingMaxAge = 5 * time.Minute
+
+// Waiting lists the other computers of the account that wait for a key this computer can share, as the daemon last
+// saw them. Names are cleaned for display in a menu and a notification.
+func Waiting(st *state.State, now time.Time) []state.WaitingDevice {
+	var out []state.WaitingDevice
+	for _, d := range st.WaitingDevices(now, waitingMaxAge) {
+		d.Name = CleanName(d.Name)
+		out = append(out, d)
+	}
+	return out
+}
+
+// CleanName makes a device name safe for a menu title: no control characters, at most 40 characters.
+func CleanName(n string) string {
+	var sb strings.Builder
+	for _, r := range n {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		sb.WriteRune(r)
+	}
+	out := strings.TrimSpace(sb.String())
+	if r := []rune(out); len(r) > 40 {
+		out = string(r[:40]) + "…"
+	}
+	if out == "" {
+		out = "another computer"
+	}
+	return out
 }
 
 // recentProblem looks for error lines, and warnings about a failure or skipped profile, in the last
