@@ -84,7 +84,15 @@ func (s *State) ensure() error {
 	if err := fsutil.MkdirPrivate(s.Env.ConfigDir); err != nil {
 		return err
 	}
-	return fsutil.MkdirPrivate(s.Env.DataDir)
+	if err := fsutil.MkdirPrivate(s.Env.DataDir); err != nil {
+		return err
+	}
+	// secrets written by an older version, or by hand, with loose modes
+	_ = fsutil.TightenFile(s.configPath())
+	for _, n := range []string{"keyring.json", "device.key", "refresh_token", "master.key", "ui-session.json"} {
+		_ = fsutil.TightenFile(s.dataPath(n))
+	}
+	return nil
 }
 
 func (s *State) configPath() string { return filepath.Join(s.Env.ConfigDir, "config.json") }

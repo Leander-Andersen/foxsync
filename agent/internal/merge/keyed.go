@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 
+	"foxsync/internal/fsutil"
 	"foxsync/internal/places"
 	"foxsync/internal/snapshot"
 )
@@ -225,7 +226,13 @@ func (m *merger) history(path string, lv, rv snapshot.FileEntry) (snapshot.FileE
 	if err1 != nil || err2 != nil {
 		return snapshot.FileEntry{}, false
 	}
-	dir, err := os.MkdirTemp("", "foxsync-hist-")
+	base := m.o.TmpDir
+	if base != "" {
+		if err := fsutil.MkdirPrivate(base); err != nil {
+			return snapshot.FileEntry{}, false
+		}
+	}
+	dir, err := os.MkdirTemp(base, "foxsync-hist-")
 	if err != nil {
 		return snapshot.FileEntry{}, false
 	}

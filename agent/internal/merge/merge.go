@@ -33,6 +33,9 @@ type Options struct {
 	Now   int64 // unix seconds, stamped on conflict entries and tombstones
 	// MaxChunk is the largest plaintext chunk (crypt.ChunkSize).
 	MaxChunk int
+	// TmpDir is where scratch files with decrypted content go (a private directory under the data
+	// dir). Empty: the system temp directory (tests only).
+	TmpDir string
 }
 
 type Result struct {
