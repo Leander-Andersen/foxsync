@@ -147,10 +147,11 @@ func (o *Onboarding) Start(server, name string) error {
 		if err != nil {
 			return err
 		}
-		cfg.Server = base.String()
-		if err := o.St.SaveConfig(cfg); err != nil {
+		srv := base.String()
+		if _, err := o.St.UpdateConfig(func(c *state.Config) error { c.Server = srv; return nil }); err != nil {
 			return err
 		}
+		cfg.Server = srv
 	}
 	if name != "" && !nameRE.MatchString(name) {
 		return errors.New("that device name is not allowed")

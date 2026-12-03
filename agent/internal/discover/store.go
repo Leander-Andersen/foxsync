@@ -61,7 +61,7 @@ var storeDefaults = map[string]any{
 // AddToStore inserts a row for the profile directory (stored relative to the root) into the root's group
 // store, copying the avatar and theme columns from an existing row. No-op (empty backup) when the root has no
 // store or the directory is already a member. Returns the backup path.
-func AddToStore(root, name, relPath, stamp string) (string, error) {
+func addToStore(root, name, relPath, stamp string) (string, error) {
 	id := StoreOf(root)
 	if id == "" {
 		return "", nil
@@ -165,9 +165,9 @@ func unusedAvatar(db *sql.DB) string {
 // gets a store row and the folder's toolkit.profiles.storeID pref and NO profiles.ini entry (like Firefox's own
 // non-launcher members, DESIGN section 27); a root without a store gets the classic profiles.ini entry.
 // Refuses while a browser of the root runs or when the name is taken. The stamp names the store backup.
-func RegisterNew(root, name, relPath, stamp string) error {
+func registerNew(root, name, relPath, stamp string) error {
 	if StoreOf(root) == "" {
-		_, err := RegisterProfile(root, name, relPath)
+		_, err := registerProfile(root, name, relPath)
 		return err
 	}
 	if name == "" || strings.ContainsAny(name, "\r\n\x00") {
@@ -181,7 +181,7 @@ func RegisterNew(root, name, relPath, stamp string) error {
 			return fmt.Errorf("a profile named %q already exists in %s", name, root)
 		}
 	}
-	if _, err := AddToStore(root, name, relPath, stamp); err != nil {
+	if _, err := addToStore(root, name, relPath, stamp); err != nil {
 		return err
 	}
 	if err := SetStoreID(root, filepath.Join(root, relPath), false); err != nil {
@@ -201,7 +201,7 @@ type SwitcherResult struct {
 // the browser's profile switcher: store row + storeID pref, then the duplicate [ProfileN] entry is removed
 // unless the entry is a default (Default=1 or an [Install...] Default=), where removing it could change which
 // profile the browser starts. Refuses while a browser of the root runs.
-func AddToSwitcher(root, dir, stamp string) (*SwitcherResult, error) {
+func addToSwitcher(root, dir, stamp string) (*SwitcherResult, error) {
 	if StoreOf(root) == "" {
 		return nil, errors.New("this browser has no Profile Groups store, so there is no profile switcher to add it to")
 	}
@@ -225,7 +225,7 @@ func AddToSwitcher(root, dir, stamp string) (*SwitcherResult, error) {
 	}
 	res := &SwitcherResult{}
 	if found.Group == "" {
-		bak, err := AddToStore(root, found.Name, rel, stamp)
+		bak, err := addToStore(root, found.Name, rel, stamp)
 		if err != nil {
 			return res, err
 		}
@@ -238,7 +238,7 @@ func AddToSwitcher(root, dir, stamp string) (*SwitcherResult, error) {
 		res.IniKept = "it is a default profile or the group's launcher; its profiles.ini entry stays"
 		return res, nil
 	}
-	bak, err := UnregisterProfile(root, dir, stamp)
+	bak, err := unregisterProfile(root, dir, stamp)
 	switch {
 	case errors.Is(err, ErrNotListed):
 	case err != nil:
@@ -250,7 +250,7 @@ func AddToSwitcher(root, dir, stamp string) (*SwitcherResult, error) {
 }
 
 // RemoveFromStore deletes the row of the profile directory from the root's group store (backup first).
-func RemoveFromStore(root, dir, stamp string) (string, error) {
+func removeFromStore(root, dir, stamp string) (string, error) {
 	id := StoreOf(root)
 	if id == "" {
 		return "", nil

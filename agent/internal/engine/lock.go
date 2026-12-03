@@ -10,6 +10,39 @@ import (
 
 type heldKey struct{ key string }
 
+// lockPath takes the per-profile lock of the local profile at path: the mapping's own lock when the
+// profile is linked (the one push, pull and restore use), else a path-keyed one. The mapping is read
+// fresh from disk, so a link made by another process is seen.
+func (e *Engine) lockPath(ctx context.Context, path string) (context.Context, func(), error) {
+	m := state.Mapping{Path: path}
+	if cfg, err := e.St.LoadConfig(); err == nil {
+		if lm := cfg.Mapping(path); lm != nil {
+			m = *lm
+		}
+	}
+	return e.lockProfile(ctx, m)
+}
+
+// updateCfg changes config.json under the config lock, from a fresh read, and refreshes e.Cfg.
+func (e *Engine) updateCfg(fn func(*state.Config) error) error {
+	c, err := e.St.UpdateConfig(fn)
+	if err == nil && c != nil && e.Cfg != nil {
+		*e.Cfg = *c
+	}
+	return err
+}
+
+// dropMappingsWhere removes every mapping for which match is true.
+func dropMappingsWhere(c *state.Config, match func(state.Mapping) bool) {
+	kept := c.Mappings[:0:0]
+	for _, m := range c.Mappings {
+		if !match(m) {
+			kept = append(kept, m)
+		}
+	}
+	c.Mappings = kept
+}
+
 // ProfileLockWait is how long a push/pull/restore waits for another foxsync process (typically the
 // background daemon) that is working on the same profile.
 var ProfileLockWait = 90 * time.Second

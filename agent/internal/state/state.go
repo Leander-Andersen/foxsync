@@ -77,10 +77,12 @@ func Open() (*State, error) {
 	if err != nil {
 		return nil, err
 	}
+	discover.SetLockDir(env.DataDir) // cross-process lock files for profiles.ini and the group store
 	return &State{Env: env}, nil
 }
 
 func (s *State) ensure() error {
+	discover.SetLockDir(s.Env.DataDir)
 	if err := fsutil.MkdirPrivate(s.Env.ConfigDir); err != nil {
 		return err
 	}
@@ -124,6 +126,25 @@ func (s *State) SaveConfig(c *Config) error {
 		return err
 	}
 	return fsutil.WriteFileAtomic(s.configPath(), append(b, '\n'), 0o600)
+}
+
+// UpdateConfig is a read-modify-write of config.json under the inter-process config lock
+// (config.lock in the data dir): the daemon, the CLI and the local GUI never drop each other's
+// change. fn gets the freshly read config. Do not call it while already inside an UpdateConfig.
+func (s *State) UpdateConfig(fn func(*Config) error) (*Config, error) {
+	unlock, err := s.flock("config.lock", true)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	c, err := s.LoadConfig()
+	if err != nil {
+		return nil, err
+	}
+	if err := fn(c); err != nil {
+		return c, err
+	}
+	return c, s.SaveConfig(c)
 }
 
 // ---- secrets ----

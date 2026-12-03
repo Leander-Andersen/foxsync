@@ -145,7 +145,11 @@ func persistEnrollment(st *state.State, cfg *state.Config, server, name string, 
 	cfg.Server = server
 	cfg.DeviceID = res.DeviceID
 	cfg.DeviceName = name
-	return st.SaveConfig(cfg)
+	_, err := st.UpdateConfig(func(c *state.Config) error {
+		c.Server, c.DeviceID, c.DeviceName = server, res.DeviceID, name
+		return nil
+	})
+	return err
 }
 
 // newFirstKey generates the account's first master key, uploads its copy wrapped for this device and

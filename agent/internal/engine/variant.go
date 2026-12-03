@@ -154,8 +154,7 @@ func (e *Engine) fillVariant(ctx context.Context, m state.Mapping, seedFrom stri
 			res.Warnings = append(res.Warnings, "places.sqlite not seeded ("+err.Error()+"); bookmarks arrive after the browser ran once and `foxsync restore` is repeated")
 		}
 	}
-	e.Cfg.SetMapping(m)
-	if err := e.St.SaveConfig(e.Cfg); err != nil {
+	if err := e.updateCfg(func(c *state.Config) error { c.SetMapping(m); return nil }); err != nil {
 		return err
 	}
 	res.Mapping = m
@@ -209,14 +208,10 @@ func (e *Engine) JoinEmpty(ctx context.Context, m state.Mapping) (*JoinResult, e
 }
 
 func (e *Engine) dropMapping(path string) {
-	kept := e.Cfg.Mappings[:0:0]
-	for _, c := range e.Cfg.Mappings {
-		if c.Path != path {
-			kept = append(kept, c)
-		}
-	}
-	e.Cfg.Mappings = kept
-	_ = e.St.SaveConfig(e.Cfg)
+	_ = e.updateCfg(func(c *state.Config) error {
+		dropMappingsWhere(c, func(x state.Mapping) bool { return x.Path == path })
+		return nil
+	})
 }
 
 func (e *Engine) seedPlaces(ctx context.Context, src state.Mapping, family, dir string) error {

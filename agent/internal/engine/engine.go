@@ -270,8 +270,7 @@ func (e *Engine) PlatformVersions() map[string]string {
 		}
 	}
 	if changed {
-		e.Cfg.PlatformVersions = out
-		_ = e.St.SaveConfig(e.Cfg)
+		_ = e.updateCfg(func(c *state.Config) error { c.PlatformVersions = out; return nil })
 	}
 	return out
 }

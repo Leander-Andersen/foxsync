@@ -1,0 +1,88 @@
+package discover
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"sync"
+	"syscall"
+)
+
+var (
+	lockDirMu sync.Mutex
+	lockDir   string
+)
+
+// SetLockDir sets where the per-root lock files live (foxsync's private data dir). Empty means no
+// cross-process locking (unit tests).
+func SetLockDir(d string) {
+	lockDirMu.Lock()
+	lockDir = d
+	lockDirMu.Unlock()
+}
+
+func getLockDir() string {
+	lockDirMu.Lock()
+	defer lockDirMu.Unlock()
+	return lockDir
+}
+
+// lockRoot serialises every foxsync process (daemon, CLI, GUI) that edits profiles.ini or the Profile
+// Groups store of one browser profile root. It blocks until the lock is free. The exported mutators
+// take it once at the top; the unexported variants never take it, so they can call each other.
+func lockRoot(root string) func() {
+	dir := getLockDir()
+	if dir == "" {
+		return func() {}
+	}
+	h := sha256.Sum256([]byte(filepath.Clean(root)))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return func() {}
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "profiles-"+hex.EncodeToString(h[:8])+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return func() {}
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		f.Close()
+		return func() {}
+	}
+	return func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }
+}
+
+// RegisterProfile: see registerProfile. Runs under the root's lock.
+func RegisterProfile(root, name, relPath string) (int, error) {
+	defer lockRoot(root)()
+	return registerProfile(root, name, relPath)
+}
+
+// UnregisterProfile: see unregisterProfile. Runs under the root's lock.
+func UnregisterProfile(root, dir, stamp string) (string, error) {
+	defer lockRoot(root)()
+	return unregisterProfile(root, dir, stamp)
+}
+
+// AddToStore: see addToStore. Runs under the root's lock.
+func AddToStore(root, name, relPath, stamp string) (string, error) {
+	defer lockRoot(root)()
+	return addToStore(root, name, relPath, stamp)
+}
+
+// RegisterNew: see registerNew. Runs under the root's lock.
+func RegisterNew(root, name, relPath, stamp string) error {
+	defer lockRoot(root)()
+	return registerNew(root, name, relPath, stamp)
+}
+
+// RemoveFromStore: see removeFromStore. Runs under the root's lock.
+func RemoveFromStore(root, dir, stamp string) (string, error) {
+	defer lockRoot(root)()
+	return removeFromStore(root, dir, stamp)
+}
+
+// AddToSwitcher: see addToSwitcher. Runs under the root's lock.
+func AddToSwitcher(root, dir, stamp string) (*SwitcherResult, error) {
+	defer lockRoot(root)()
+	return addToSwitcher(root, dir, stamp)
+}

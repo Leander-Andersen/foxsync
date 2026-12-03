@@ -91,6 +91,11 @@ func (e *Engine) LinkEx(ctx context.Context, sel, newName, toID string) (*LinkRe
 			return nil, fmt.Errorf("no logical profile %s on the server", toID)
 		}
 	}
+	ctx, unlock, lerr := e.lockProfile(ctx, m)
+	if lerr != nil {
+		return nil, lerr
+	}
+	defer unlock()
 	if p.Empty {
 		jr, err := e.JoinEmpty(ctx, m)
 		if err != nil {
@@ -98,8 +103,7 @@ func (e *Engine) LinkEx(ctx context.Context, sel, newName, toID string) (*LinkRe
 		}
 		return &LinkResult{Mapping: m, Join: jr}, nil
 	}
-	e.Cfg.SetMapping(m)
-	if err := e.St.SaveConfig(e.Cfg); err != nil {
+	if err := e.updateCfg(func(c *state.Config) error { c.SetMapping(m); return nil }); err != nil {
 		return nil, err
 	}
 	return &LinkResult{Mapping: m}, nil
@@ -208,14 +212,15 @@ func (e *Engine) Unlink(sel string) (*state.Mapping, error) {
 		return nil, fmt.Errorf("profile %q is not linked", sel)
 	}
 	gone := *m
-	kept := e.Cfg.Mappings[:0:0]
-	for _, c := range e.Cfg.Mappings {
-		if c.Path != gone.Path {
-			kept = append(kept, c)
-		}
+	_, unlock, lerr := e.lockProfile(context.Background(), gone)
+	if lerr != nil {
+		return nil, lerr
 	}
-	e.Cfg.Mappings = kept
-	if err := e.St.SaveConfig(e.Cfg); err != nil {
+	defer unlock()
+	if err := e.updateCfg(func(c *state.Config) error {
+		dropMappingsWhere(c, func(x state.Mapping) bool { return x.Path == gone.Path })
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	return &gone, nil

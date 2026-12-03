@@ -69,12 +69,14 @@ func (e *Engine) Rename(ctx context.Context, lid, name string) error {
 	if err := e.API.RenameProfile(ctx, lid, name); err != nil {
 		return err
 	}
-	for i := range e.Cfg.Mappings {
-		if e.Cfg.Mappings[i].LogicalID == lid {
-			e.Cfg.Mappings[i].LogicalName = name
+	return e.updateCfg(func(c *state.Config) error {
+		for i := range c.Mappings {
+			if c.Mappings[i].LogicalID == lid {
+				c.Mappings[i].LogicalName = name
+			}
 		}
-	}
-	return e.St.SaveConfig(e.Cfg)
+		return nil
+	})
 }
 
 // ---- conflicts with values ----

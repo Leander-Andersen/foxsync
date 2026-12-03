@@ -1086,8 +1086,9 @@ func cmdGUI(ctx context.Context, st *state.State, args []string, out, errw io.Wr
 			return err
 		}
 		if cfg.DeviceID == "" && cfg.Server != base.String() {
-			cfg.Server = base.String()
-			if err := st.SaveConfig(cfg); err != nil {
+			srv := base.String()
+			cfg.Server = srv
+			if _, err := st.UpdateConfig(func(c *state.Config) error { c.Server = srv; return nil }); err != nil {
 				return err
 			}
 		}
