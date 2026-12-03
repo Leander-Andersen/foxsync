@@ -207,6 +207,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 		if err := e.putBlobRetry(ctx, manID, ct); err != nil {
 			return res, fmt.Errorf("upload manifest: %w", err)
 		}
+		e.cacheBlob(manID, ct) // the next round's LoadManifest(base) finds it locally (PF-13)
 	}
 
 	req := api.CommitReq{ManifestBlob: manID, Size: man.Size(), Blobs: append(man.Blobs(), manID)}
