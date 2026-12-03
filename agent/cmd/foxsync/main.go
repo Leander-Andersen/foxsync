@@ -28,6 +28,7 @@ import (
 	"foxsync/internal/localui"
 	"foxsync/internal/release"
 	"foxsync/internal/service"
+	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
 	"foxsync/internal/tray"
 	"foxsync/internal/uiassets"
@@ -190,6 +191,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return err
 	}
 	diag.Init(version, st.Env.Home) // TEMPORARY diagnostics, see internal/diag
+	snapshot.AgentVersion = version // a file index written by another version is ignored
 	switch cmd {
 	case "update":
 		return cmdUpdate(ctx, st, rest, out, errw)

@@ -92,6 +92,45 @@ func testKeys() *crypt.Keys {
 	return k
 }
 
+// BenchmarkPushRoundIndexed: the same round with a file index from the previous round (PF-1), and
+// the pure "nothing changed" stat walk that replaces it when no file changed.
+func BenchmarkPushRoundIndexed(b *testing.B) {
+	if perfProfile == "" {
+		b.Skip("set FOXSYNC_PERF")
+	}
+	pol := policy.Embedded()
+	k := testKeys()
+	root := b.TempDir()
+	st, err := StageWith(perfProfile, root, pol, StageOpts{})
+	if err != nil {
+		b.Fatal(err)
+	}
+	BuildLayer(st, "common", policy.Common, k)
+	BuildLayer(st, "waterfox", policy.Native, k)
+	idx := st.Index("bench")
+	st.Cleanup()
+	b.Run("partial", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			st, err := StageWith(perfProfile, root, pol, StageOpts{Index: idx})
+			if err != nil {
+				b.Fatal(err)
+			}
+			BuildLayer(st, "common", policy.Common, k)
+			BuildLayer(st, "waterfox", policy.Native, k)
+			st.Cleanup()
+		}
+	})
+	b.Run("nothing-changed", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			if !IndexUnchanged(perfProfile, pol, idx) {
+				b.Fatal("expected unchanged (is the synthetic profile quiet?)")
+			}
+		}
+	})
+}
+
 // BenchmarkPushRound models the CPU part of one push round on an unchanged profile: stage, then
 // hash both layers. Set FOXSYNC_PERF to a directory holding (or receiving) the synthetic profile.
 func BenchmarkPushRound(b *testing.B) {
@@ -112,4 +151,3 @@ func BenchmarkPushRound(b *testing.B) {
 		st.Cleanup()
 	}
 }
-

@@ -133,7 +133,7 @@ func (e *Engine) uploadMerged(ctx context.Context, res *merge.Result, raw []byte
 		if err != nil {
 			return err
 		}
-		if err := e.API.PutBlob(ctx, id, ct); err != nil {
+		if err := e.putBlobRetry(ctx, id, ct); err != nil {
 			return err
 		}
 	}
@@ -142,7 +142,7 @@ func (e *Engine) uploadMerged(ctx context.Context, res *merge.Result, raw []byte
 		if err != nil {
 			return err
 		}
-		return e.API.PutBlob(ctx, manID, ct)
+		return e.putBlobRetry(ctx, manID, ct)
 	}
 	return nil
 }

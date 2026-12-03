@@ -37,8 +37,9 @@ type Options struct {
 	// RequestEvery: how often the sync request and the account settings are fetched (default 60 s).
 	RequestEvery     time.Duration
 	ClosedCheckEvery time.Duration // local-change check of a closed profile (default 30 min)
-	Tick             time.Duration // in-use polling fallback (default 5 s)
+	Tick             time.Duration // in-use polling fallback (default 5 s; 30 s when inotify works, see tickEvery)
 	Log              io.Writer
+	tickDefault      bool // Tick was not set explicitly
 	// Notify shows a desktop notification; nil = use notify-send when present.
 	Notify func(summary, body string)
 	// OpenEngine builds the engine (default engine.Open); replaced in tests.
@@ -71,6 +72,7 @@ func (o *Options) defaults() {
 	}
 	if o.Tick <= 0 {
 		o.Tick = 5 * time.Second
+		o.tickDefault = true
 	}
 	if o.UpdateEvery <= 0 {
 		o.UpdateEvery = testknob.Millis("FOXSYNC_TEST_UPDATE_MS", 24*time.Hour)
@@ -172,7 +174,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	} else {
 		d.log("info", "inotify unavailable; polling the in-use state", "tick", d.Opt.Tick)
 	}
-	tick := time.NewTicker(d.Opt.Tick)
+	tick := time.NewTimer(d.tickEvery(ino.ok()))
 	defer tick.Stop()
 	for {
 		d.checkBinary()
@@ -212,7 +214,34 @@ func (d *Daemon) Run(ctx context.Context) error {
 		case <-tick.C:
 		case <-wake:
 		}
+		if !tick.Stop() {
+			select {
+			case <-tick.C:
+			default:
+			}
+		}
+		tick.Reset(d.tickEvery(ino.ok()))
 	}
+}
+
+// IdleTick is the loop period when inotify reports lock and compatibility.ini changes (PF-11): the
+// timer then only drives the polling intervals, so waking every 5 s buys nothing.
+const IdleTick = 30 * time.Second
+
+// tickEvery is the loop period. An explicit Tick (--tick), the 5 s polling fallback without inotify
+// and test mode (FOXSYNC_TEST=1: the e2e knobs shorten the intervals) keep Options.Tick; otherwise
+// IdleTick, never longer than the push/poll intervals.
+func (d *Daemon) tickEvery(inotifyOK bool) time.Duration {
+	if !d.Opt.tickDefault || !inotifyOK || testknob.On() {
+		return d.Opt.Tick
+	}
+	t := IdleTick
+	for _, iv := range []time.Duration{d.pushEvery, d.pollEvery, d.Opt.RequestEvery} {
+		if iv > 0 && iv < t {
+			t = iv
+		}
+	}
+	return t
 }
 
 // checkBinary restarts the daemon when its executable was replaced on disk (see Options.BinaryReplaced). It runs at
