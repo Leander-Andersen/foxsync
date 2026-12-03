@@ -182,6 +182,12 @@ check "...the log names the policy" grep -q 'switched off by the server policy' 
 Uc settings > $SCR/se3.out 2>&1
 check "settings: no, server policy (auto_update=false)" grep -q 'install updates automatically:   no  (server policy (auto_update=false))' $SCR/se3.out
 stopd
+# the GUI server started above ran an older copy of the binary that was replaced since (reset_old): by design it
+# left on its own, so start one on the current 0.1.0 build for the Install button
+kill -TERM $GPID 2>/dev/null; wait $GPID 2>/dev/null
+( FOXSYNC_HOME=$HOMEU exec $U ui --no-open --port 0 > $SCR/ui.out 2>&1 ) & GPID=$!; PIDS="$PIDS $GPID"
+wait_for 20 grep -q 'foxsync ui: http' $SCR/ui.out
+GURL=$(grep -o 'http://127.0.0.1:[0-9]*/#t=[A-Za-z0-9_-]*' $SCR/ui.out | head -1); GPORT=$(echo "$GURL" | sed 's|http://127.0.0.1:\([0-9]*\)/.*|\1|'); TOK=${GURL##*#t=}
 r=$(gui_job /local-api/update/install '{}')
 check "the GUI's Install job finished" test "$(echo "$r" | json_get state)" = done
 check "...it installed 0.1.1 despite the policy (manual always works)" test "$(ver)" = 0.1.1
@@ -236,4 +242,54 @@ Uc settings --device-auto-update always >/dev/null 2>&1
 wait_for 15 offer_hidden
 check "this computer 'always' overrides: the entry disappears" offer_hidden
 $STUB click "$NAME" "$IPATH" "Quit tray" >/dev/null
+
+echo "##### a binary replaced by someone else (foxsync update in a terminal, a package install): the running daemon and tray follow"
+# the daemon here is NOT managed by systemd (FOXSYNC_HOME never touches systemd): the cron / autostart case
+reset_old; acct '{"auto_update":false}'
+wait_for 10 bash -c "! kill -0 $TPID 2>/dev/null"
+NREG=$(wc -l < $SCR/registered)
+startd
+( FOXSYNC_HOME=$HOMEU FOXSYNC_TEST_TRAY_POLL_MS=1000 exec $U tray --wait 5s > $SCR/tray2.out 2>&1 ) & TPID=$!; PIDS="$PIDS $TPID"
+wait_for 20 test "$(wc -l < $SCR/registered)" -gt "$NREG"
+check "daemon and tray run the 0.1.0 build" bash -c "grep -q 'daemon started.*version=\"0.1.0\"' $SCR/daemon.log && kill -0 $TPID"
+DPID0=$DP
+cp $SCR/foxsync-0.1.1 $U.new && chmod 755 $U.new && mv -f $U.new $U
+check "the file on disk is now 0.1.1 (replaced by hand, not by foxsync)" test "$(ver)" = 0.1.1
+wait_for 20 grep -q 'daemon started.*version="0.1.1"' $SCR/daemon.log
+check "the daemon re-executed itself onto 0.1.1 within a few seconds" grep -q 'daemon started.*version="0.1.1"' $SCR/daemon.log
+check "...it logged why, and it is the same process" bash -c "grep -q 'program file was replaced' $SCR/daemon.log && kill -0 $DPID0"
+check "...its running image is the new file, not a deleted one" test "$(readlink /proc/$DPID0/exe)" = "$U"
+wait_for 20 grep -q 'program file was replaced; restarting the tray' $SCR/tray2.out
+check "the tray noticed the replaced binary and restarted itself" grep -q 'program file was replaced; restarting the tray' $SCR/tray2.out
+wait_for 20 test "$(wc -l < $SCR/registered)" -gt "$((NREG+1))"
+check "...it registered again with the watcher (same process, new image)" bash -c "kill -0 $TPID && [ \"\$(readlink /proc/$TPID/exe)\" = '$U' ]"
+stopd
+kill -TERM $TPID 2>/dev/null
+
+echo "##### the local GUI server follows an update too (it used to keep serving the old version)"
+SESS=$HOMEU/.local/share/foxsync/ui-session.json
+sess_url() { python3 -I -c "import json,sys;print(json.load(open(sys.argv[1]))['url'])" "$SESS" 2>/dev/null; }
+sess_pid() { python3 -I -c "import json,sys;print(json.load(open(sys.argv[1]))['pid'])" "$SESS" 2>/dev/null; }
+served_ver() { local u=$1 p t; p=$(echo "$u" | sed 's|http://127.0.0.1:\([0-9]*\)/.*|\1|'); t=${u##*#t=}; curl -fsS -H "Authorization: Bearer $t" http://127.0.0.1:$p/local-api/status | json_get version; }
+gone() { ! kill -0 "$1" 2>/dev/null; }
+sess_is() { [ "$(sess_pid)" = "$1" ]; }
+reset_old
+( FOXSYNC_HOME=$HOMEU exec $U ui --no-open --port 0 > $SCR/ui2.out 2>&1 ) & UPID=$!; PIDS="$PIDS $UPID"
+wait_for 20 sess_is $UPID
+URL0=$(sess_url); check "a GUI server runs on the 0.1.0 build" test "$(served_ver "$URL0")" = 0.1.0
+cp $SCR/foxsync-0.1.1 $U.new && chmod 755 $U.new && mv -f $U.new $U
+sleep 1.5
+URL1=$(env -u DISPLAY -u WAYLAND_DISPLAY FOXSYNC_HOME=$HOMEU $U gui 2>/dev/null </dev/null | head -1)
+PID1=$(sess_pid); PIDS="$PIDS $PID1"
+check "foxsync gui (new binary) replaced the old server: it serves 0.1.1" test "$(served_ver "$URL1")" = 0.1.1
+check "...a different process, the old one is gone" bash -c "[ '$PID1' != '$UPID' ] && ! kill -0 $UPID 2>/dev/null"
+# foxsync update asks a running server to make room; an idle server also leaves by itself once its file is replaced
+reset_old
+( FOXSYNC_HOME=$HOMEU exec $U ui --no-open --port 0 > $SCR/ui3.out 2>&1 ) & UPID=$!; PIDS="$PIDS $UPID"
+wait_for 20 sess_is $UPID
+Uc update > $SCR/upd3.out 2>&1
+check "foxsync update installed 0.1.1" test "$(ver)" = 0.1.1
+wait_for 10 gone $UPID
+check "...and the running GUI server exited (its address is no longer served)" gone $UPID
+check "...it removed its session file" test ! -e $SESS
 finish

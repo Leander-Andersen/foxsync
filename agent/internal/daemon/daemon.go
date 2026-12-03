@@ -55,6 +55,11 @@ type Options struct {
 	// installs are off, so the GUI / tray / status can offer "Update available - Install" (DESIGN section 22).
 	CheckUpdate func(ctx context.Context) (latest string, newer bool, err error)
 	Restart     func(log func(msg string, kv ...any))
+	// BinaryReplaced (nil = never) says whether the executable on disk is no longer the running image (someone ran
+	// `foxsync update`, the GUI's or the tray's Install, --rollback, or a rebuild). It is asked on every tick,
+	// between two units of work; when true the daemon calls Restart, so a daemon that systemd does not manage
+	// (cron / autostart) picks up a manually installed version too.
+	BinaryReplaced func() bool
 }
 
 func (o *Options) defaults() {
@@ -107,6 +112,10 @@ type Daemon struct {
 	cfgErr               string
 	seenSettings         state.SyncSettingsCache // last settings this daemon saw on the server
 
+	trashAt         time.Time // last look at the trash retention
+	awaitAt         time.Time // last "which computers wait for my key" question to the server
+	awaitLogged     string    // the waiting set last logged
+	restartAt       time.Time // last time a restart onto a replaced binary was requested
 	diagAt          time.Time // last diagnostics flush (TEMPORARY, see internal/diag)
 	updateOffLogged bool
 	autoSeen        bool // autoPrev is valid
@@ -153,7 +162,7 @@ func (d *Daemon) notify(summary, body string) {
 func (d *Daemon) Run(ctx context.Context) error {
 	d.pushEvery, d.pollEvery = state.DefaultPushEvery, state.DefaultPollEvery
 	d.applyIntervals(nil)
-	d.log("info", "daemon started", "push_every", d.pushEvery, "poll_every", d.pollEvery, "tick", d.Opt.Tick)
+	d.log("info", "daemon started", "version", d.Opt.Version, "push_every", d.pushEvery, "poll_every", d.pollEvery, "tick", d.Opt.Tick)
 	diag.Info("daemon_start", nil)
 	wake := make(chan struct{}, 1)
 	ino := newInotify(wake)
@@ -166,6 +175,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 	tick := time.NewTicker(d.Opt.Tick)
 	defer tick.Stop()
 	for {
+		d.checkBinary()
+		d.maybeTrashPurge()
 		if e := d.engine(ctx); e != nil {
 			if cfg, err := d.St.LoadConfig(); err == nil {
 				e.Cfg = cfg
@@ -188,6 +199,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 				d.handle(ctx, e, m)
 			}
 			d.maybeReport(ctx, e)
+			d.maybeAwaiting(ctx, e)
 			d.maybeUpdate(ctx, e)
 		}
 	wait:
@@ -199,6 +211,97 @@ func (d *Daemon) Run(ctx context.Context) error {
 			return nil
 		case <-tick.C:
 		case <-wake:
+		}
+	}
+}
+
+// checkBinary restarts the daemon when its executable was replaced on disk (see Options.BinaryReplaced). It runs at
+// the top of the loop, so no profile is in the middle of a merge or push; the single-instance lock and the log file
+// are close-on-exec and go with the re-exec, and systemd gets a restart request instead. If the process is still
+// alive afterwards (the restart is asynchronous or failed) it asks again no sooner than 30 s later.
+func (d *Daemon) checkBinary() {
+	if d.Opt.BinaryReplaced == nil || d.Opt.Restart == nil || time.Since(d.restartAt) < 30*time.Second {
+		return
+	}
+	if !d.Opt.BinaryReplaced() {
+		return
+	}
+	d.restartAt = time.Now()
+	d.log("info", "the foxsync program file was replaced (manual update or reinstall); restarting to run the new version", "running", d.Opt.Version)
+	d.finalDiag()
+	d.Opt.Restart(func(msg string, kv ...any) { d.log("info", msg, kv...) })
+}
+
+// maybeTrashPurge applies the owner's trash retention (`foxsync settings --trash-days`, default off): once a day it
+// removes trash entries older than that. It never runs when the setting is off, logs every removal and works only
+// inside <data>/trash (see engine.PurgeTrash).
+func (d *Daemon) maybeTrashPurge() {
+	if time.Since(d.trashAt) < 10*time.Minute {
+		return
+	}
+	d.trashAt = time.Now()
+	days := d.St.TrashDays()
+	if days == 0 {
+		return
+	}
+	stamp := d.St.TrashPurgeStamp()
+	if b, err := os.ReadFile(stamp); err == nil {
+		var ts int64
+		if _, err := fmt.Sscan(strings.TrimSpace(string(b)), &ts); err == nil && time.Since(time.Unix(ts, 0)) < 24*time.Hour {
+			return
+		}
+	}
+	_ = os.WriteFile(stamp, []byte(fmt.Sprint(time.Now().Unix())+"\n"), 0o600)
+	keep := time.Duration(days) * 24 * time.Hour
+	removed, err := engine.PurgeTrash(d.St.TrashDir(), keep, time.Now())
+	for _, name := range removed {
+		d.log("info", "trash: removed an entry past the retention", "entry", name, "keep_days", days)
+	}
+	if err != nil {
+		d.log("warn", "trash: could not remove everything", "err", err)
+	}
+}
+
+// maybeAwaiting asks the server, at most once a minute, which approved computers of the account
+// cannot read the profiles yet and lack a key THIS computer holds, and records the answer for the tray
+// (state.WaitingDevices): "A new computer is waiting for your key". One cheap GET; nothing when this computer has
+// no keys to share.
+func (d *Daemon) maybeAwaiting(ctx context.Context, e *engine.Engine) {
+	if ctx.Err() != nil || time.Since(d.awaitAt) < testknob.Millis("FOXSYNC_TEST_AWAIT_MS", time.Minute) {
+		return
+	}
+	d.awaitAt = time.Now()
+	ks := e.KeyStatus()
+	if ks == nil || len(ks.Held) == 0 {
+		_ = d.St.SaveWaitingDevices(nil, time.Now())
+		return
+	}
+	held := map[string]bool{}
+	for _, k := range ks.Held {
+		held[k] = true
+	}
+	actx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	devs, err := e.API.AwaitingKey(actx)
+	if err != nil {
+		return // keep the last note; it expires by itself
+	}
+	var out []state.WaitingDevice
+	var ids []string
+	for _, dv := range devs {
+		for _, k := range dv.Missing {
+			if held[k] {
+				out = append(out, state.WaitingDevice{ID: dv.ID, Name: dv.Name})
+				ids = append(ids, dv.ID)
+				break
+			}
+		}
+	}
+	_ = d.St.SaveWaitingDevices(out, time.Now())
+	if key := strings.Join(ids, ","); key != d.awaitLogged {
+		d.awaitLogged = key
+		if len(out) > 0 {
+			d.log("info", "computers waiting for a key this computer can share", "count", len(out))
 		}
 	}
 }

@@ -28,7 +28,7 @@ mkprofile $HOMEA .mozilla/firefox abc123.default-release
 export FOXSYNC_HOME=$HOMEA
 enroll_with_approval $HOMEA machine-T > $SCR/enroll.out 2>&1 || { cat $SCR/enroll.out; exit 1; }
 $FS link default-release --new "Tray profile" >/dev/null && $FS push >/dev/null || { echo "link/push failed"; exit 1; }
-FOXSYNC_HOME=$HOMEA $FS daemon --tick 1s > $SCR/daemon.log 2>&1 & DPID=$!; PIDS="$PIDS $DPID"
+FOXSYNC_HOME=$HOMEA FOXSYNC_TEST_AWAIT_MS=500 $FS daemon --tick 1s > $SCR/daemon.log 2>&1 & DPID=$!; PIDS="$PIDS $DPID"
 
 echo "##### private session bus"
 export DBUS_SESSION_BUS_ADDRESS
@@ -111,6 +111,34 @@ if [ -s $HOMEA/.local/share/foxsync/ui-session.json ]; then
 fi
 # no display for these two: gui must print the address of the running server instead of starting another
 out=$(env -u DISPLAY -u WAYLAND_DISPLAY $FS gui 2>/dev/null </dev/null | head -1); [ -n "$URL" ] && [ "$out" = "$URL" ] && ok "foxsync gui reuses the running GUI server" || bad "gui printed [$out], wanted [$URL]"
+
+echo "##### another computer waits for this computer's key: status line, menu entry, one notification, GUI on Devices"
+HOMEW=$SCR/machW; mkdir -p $HOMEW
+FOXSYNC_HOME=$HOMEW $FS enroll --server $SERVER --name machine-W --poll-interval 1s --wait-key 120s > $SCR/enrollW.log 2>&1 & WENR=$!; PIDS="$PIDS $WENR"
+code=""; for i in $(seq 1 30); do code=$(grep -o 'code:  [A-Z0-9-]*' $SCR/enrollW.log 2>/dev/null | awk '{print $2}'); [ -n "$code" ] && break; sleep 0.5; done
+app_api "$ADMIN_EMAIL" POST /app/api/enrollments/approve "{\"user_code\":\"$code\"}" >/dev/null
+wait_for 30 grep -q 'Device key fingerprint' $SCR/enrollW.log
+FP_W=$(grep -o 'Device key fingerprint: [A-Z0-9-]*' $SCR/enrollW.log | awk '{print $NF}')
+DEV_W=$(python3 -I -c "import json;print(json.load(open('$HOMEW/.config/foxsync/config.json'))['device_id'])")
+check "a second computer is enrolled and waits for a key (fingerprint $FP_W)" test -n "$FP_W" -a -n "$DEV_W"
+wait_for 30 bash -c "$STUB inspect '$NAME' '$IPATH' | grep -q '^menu \"Share key with machine-W…\" enabled=true visible=true'"
+I3=$(insp); echo "$I3" | grep '^menu' | sed 's/^/    /'
+check "the status line says a new computer is waiting for the key" grep -q '^menu "A new computer is waiting for your key"' <<<"$I3"
+check "the menu offers Share key with machine-W" grep -q '^menu "Share key with machine-W…" enabled=true visible=true' <<<"$I3"
+wait_for 20 grep -q 'a new computer is waiting' $SCR/notifications
+check "a desktop notification named it (private bus)" grep -Eq "foxsync: a new computer is waiting.machine-W is approved" $SCR/notifications
+sleep 3
+check "...only once for that computer" test "$(grep -c 'a new computer is waiting' $SCR/notifications)" = 1
+rm -f $SCR/opened
+$STUB click "$NAME" "$IPATH" "Share key with machine-W…" >/dev/null && ok "clicked the Share key entry" || bad "click Share key failed"
+for i in $(seq 1 60); do [ -s $SCR/opened ] && break; sleep 0.3; done
+case "$(cat $SCR/opened 2>/dev/null)" in http://127.0.0.1:*/#t=*\&go=/devices) ok "the GUI was opened on the Devices page";; *) bad "xdg-open got [$(cat $SCR/opened 2>/dev/null)]";; esac
+FOXSYNC_HOME=$HOMEA $FS share-key $DEV_W --fingerprint $FP_W > $SCR/shareW.out 2>&1
+check "sharing the key works (CLI)" grep -q 'shared key' $SCR/shareW.out
+wait_for 30 bash -c "! $STUB inspect '$NAME' '$IPATH' | grep -q '^menu \"Share key with machine-W…\" enabled=true visible=true'"
+I4=$(insp)
+check "the entry and the waiting status go away once the key is shared" bash -c '! grep -q "^menu \"Share key with machine-W…\" enabled=true visible=true" <<<"$1" && ! grep -q "is waiting for your key" <<<"$1"' _ "$I4"
+wait $WENR 2>/dev/null
 
 echo "##### a second tray process exits quietly; Quit tray ends the first"
 out=$(timeout 10 $FS tray --wait 1s 2>&1 </dev/null); [ $? -eq 0 ] && [ -z "$out" ] && ok "second tray exits 0 silently" || bad "second tray: [$out]"

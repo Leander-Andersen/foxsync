@@ -188,3 +188,31 @@ func TestAutoUpdateTurnedOnInstallsWaitingUpdate(t *testing.T) {
 		t.Fatalf("installs=%d", installs)
 	}
 }
+
+func TestReplacedBinaryRestartsTheDaemon(t *testing.T) {
+	d, _, log, _ := updDaemon(t, true)
+	replaced, restarts := false, 0
+	d.Opt.BinaryReplaced = func() bool { return replaced }
+	d.Opt.Restart = func(func(string, ...any)) { restarts++ }
+	d.checkBinary()
+	if restarts != 0 {
+		t.Fatal("restarted although the binary is unchanged")
+	}
+	replaced = true
+	d.checkBinary()
+	if restarts != 1 || !strings.Contains(log.String(), "program file was replaced") {
+		t.Fatalf("restarts=%d log=%s", restarts, log)
+	}
+	d.checkBinary() // the restart is asynchronous under systemd: do not ask again straight away
+	if restarts != 1 {
+		t.Fatalf("asked again within 30 s: %d", restarts)
+	}
+	d.restartAt = time.Now().Add(-time.Minute)
+	d.checkBinary()
+	if restarts != 2 {
+		t.Fatalf("no retry after 30 s: %d", restarts)
+	}
+	// no restart hook (tests): never acts
+	d2 := New(d.St, Options{Log: log, BinaryReplaced: func() bool { return true }})
+	d2.checkBinary()
+}

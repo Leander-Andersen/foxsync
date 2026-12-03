@@ -2,8 +2,10 @@ package localui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -44,11 +46,79 @@ func Alive(sess *state.UISession) bool {
 	return resp.StatusCode == 200
 }
 
+// ExpectVersion is the version of the program that calls EnsureServer (set by main). A running GUI server of
+// another version is replaced: after an update the old server would otherwise keep serving old code.
+var ExpectVersion string
+
+func sessionCall(sess *state.UISession, method, path string, timeout time.Duration) (*http.Response, error) {
+	u, err := url.Parse(sess.URL)
+	if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Port() == "" {
+		return nil, errors.New("bad session address")
+	}
+	tok := strings.TrimPrefix(u.Fragment, "t=")
+	req, err := http.NewRequest(method, "http://"+u.Host+path, strings.NewReader("{}"))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "http://"+u.Host)
+	c := &http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return c.Do(req)
+}
+
+// serverVersion is the version the running server reports ("" when unknown).
+func serverVersion(sess *state.UISession) string {
+	resp, err := sessionCall(sess, "GET", "/local-api/status", 1500*time.Millisecond)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	var v struct {
+		Version string `json:"version"`
+	}
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&v)
+	return v.Version
+}
+
+// stopServer asks the server of sess to shut down and waits for it; a server that does not answer to that is
+// ended by the pid in the session file (never our own).
+func stopServer(sess *state.UISession) {
+	if resp, err := sessionCall(sess, "POST", "/local-api/shutdown", 3*time.Second); err == nil {
+		resp.Body.Close()
+	}
+	for i := 0; i < 80 && Alive(sess); i++ {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if Alive(sess) && sess.PID > 1 && sess.PID != os.Getpid() {
+		_ = syscall.Kill(sess.PID, syscall.SIGTERM)
+		for i := 0; i < 30 && Alive(sess); i++ {
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+}
+
+// Retire asks a running GUI server to exit after an update so that the next start runs the new version. The
+// server that is running this very update (the GUI's Install button) is left alone: it notices the replaced
+// file itself once its job is done.
+func Retire(st *state.State) {
+	sess, err := st.LoadUISession()
+	if err != nil || sess.PID == os.Getpid() || !Alive(sess) {
+		return
+	}
+	if resp, err := sessionCall(sess, "POST", "/local-api/shutdown", 3*time.Second); err == nil {
+		resp.Body.Close()
+	}
+}
+
 // EnsureServer returns the address of a running GUI server, starting one (detached, from exe) when none
 // answers. extraArgs are appended to `ui --no-open`.
 func EnsureServer(ctx context.Context, st *state.State, exe string, extraArgs ...string) (string, error) {
 	if sess, err := st.LoadUISession(); err == nil && Alive(sess) {
-		return sess.URL, nil
+		if ExpectVersion == "" || serverVersion(sess) == ExpectVersion {
+			return sess.URL, nil
+		}
+		stopServer(sess) // it runs another version than this program: replace it
 	}
 	if !strings.HasPrefix(exe, "/") {
 		return "", errors.New("need the absolute path of the foxsync binary")

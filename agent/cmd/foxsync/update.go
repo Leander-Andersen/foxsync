@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"foxsync/internal/localui"
 	"foxsync/internal/release"
 	"foxsync/internal/service"
 	"foxsync/internal/state"
@@ -41,6 +42,8 @@ func versionLine() string {
 
 // exePath is the resolved path of this binary, taken at start: after a self-update the original
 // path is replaced and /proc/self/exe would read "(deleted)".
+func init() { localui.ExpectVersion = version }
+
 var exePath = func() string {
 	p, err := os.Executable()
 	if err != nil {
@@ -129,6 +132,7 @@ func cmdUpdate(ctx context.Context, st *state.State, args []string, out, errw io
 	} else {
 		fmt.Fprintf(out, "updated %s -> %s (previous binary kept as %s; undo with: foxsync update --rollback)\n", res.From, res.To, res.Prev)
 	}
+	localui.Retire(st) // a running GUI server would keep serving the old version
 	restartNote(st, out)
 	return nil
 }
@@ -142,7 +146,7 @@ func restartNote(st *state.State, out io.Writer) {
 	case ok:
 		fmt.Fprintln(out, "restarted the foxsync systemd user service")
 	default:
-		fmt.Fprintln(out, "a background daemon started by cron or autostart keeps the old version until it restarts")
+		fmt.Fprintln(out, "a background daemon started by cron or autostart notices the new file within a few seconds and restarts itself (the tray does the same)")
 	}
 }
 

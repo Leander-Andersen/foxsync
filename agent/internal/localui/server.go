@@ -37,7 +37,11 @@ type Options struct {
 	// Install runs what `foxsync update` runs (nil = not available); it writes the same lines to out.
 	Install func(ctx context.Context, out io.Writer) error
 	Assets  fs.FS // the built SPA (index.html at the root)
-	Log     io.Writer
+	// BinaryReplaced (nil = never) says the program file on disk is no longer the running image (an update was
+	// installed). The server then exits once no job runs, after a short grace period so a page that just ran the
+	// install can still read its result; the next `foxsync gui` / tray click starts the new version.
+	BinaryReplaced func() bool
+	Log            io.Writer
 	// OpenEngine builds the engine (default engine.Open); replaced in tests.
 }
 
@@ -56,10 +60,12 @@ type Server struct {
 	jobs *jobStore
 	opMu sync.Mutex // one mutating operation at a time
 
-	updMu    sync.Mutex
-	updCache map[string]any
-	updAt    time.Time
-	stopC    chan struct{}
+	updMu         sync.Mutex
+	updCache      map[string]any
+	updAt         time.Time
+	stopC         chan struct{}
+	stopOnce      sync.Once
+	replacedSince time.Time
 }
 
 // New creates the server and binds 127.0.0.1.
@@ -103,6 +109,9 @@ loop:
 		case <-ctx.Done():
 			reason = "stopped"
 			break loop
+		case <-s.stopC:
+			reason = "restart requested (a newer foxsync was installed)"
+			break loop
 		case err := <-errc:
 			if !errors.Is(err, http.ErrServerClosed) {
 				return err
@@ -112,6 +121,15 @@ loop:
 			s.mu.Lock()
 			idle := time.Since(s.lastReq)
 			s.mu.Unlock()
+			if s.Opt.BinaryReplaced != nil && s.Opt.BinaryReplaced() {
+				if s.replacedSince.IsZero() {
+					s.replacedSince = time.Now()
+				}
+				if time.Since(s.replacedSince) > replacedGrace && !s.jobs.running() {
+					reason = "the foxsync program file was replaced; the next start runs the new version"
+					break loop
+				}
+			}
 			if idle > s.Opt.Idle && !s.jobs.running() {
 				reason = fmt.Sprintf("idle for %s", s.Opt.Idle)
 				break loop
@@ -126,6 +144,12 @@ loop:
 	s.jobs.wait(5 * time.Second)
 	return err
 }
+
+// replacedGrace: how long a server keeps answering after it noticed that its program file was replaced.
+const replacedGrace = 15 * time.Second
+
+// Stop asks Run to shut down gracefully (jobs finish first).
+func (s *Server) Stop() { s.stopOnce.Do(func() { close(s.stopC) }) }
 
 func (s *Server) touch() {
 	s.mu.Lock()
@@ -149,6 +173,11 @@ func (s *Server) handler() http.Handler {
 	static := http.FileServerFS(s.Opt.Assets)
 	mux.HandleFunc("GET /ui-config.json", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"mode": "local", "version": s.Opt.Version})
+	})
+	// the owner's own tools (foxsync update, gui, tray) ask a server that runs an older version to make room
+	mux.HandleFunc("POST /local-api/shutdown", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"ok": true})
+		go func() { time.Sleep(200 * time.Millisecond); s.Stop() }()
 	})
 	mux.Handle("GET /", static)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
