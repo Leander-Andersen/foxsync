@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+
+	"foxsync/internal/textsafe"
 )
 
 const (
@@ -40,7 +42,7 @@ func Send(ctx context.Context, summary, body string, timeout time.Duration) (uin
 	}
 	var id uint32
 	call := conn.Object(dest, path).CallWithContext(ctx, dest+".Notify", 0,
-		"foxsync", uint32(0), "foxsync", summary, body, []string{}, map[string]dbus.Variant{"category": dbus.MakeVariant("network.transfer")}, ms)
+		"foxsync", uint32(0), "foxsync", textsafe.Markup(summary), textsafe.Markup(body), []string{}, map[string]dbus.Variant{"category": dbus.MakeVariant("network.transfer")}, ms)
 	if call.Err != nil {
 		return 0, call.Err
 	}
