@@ -99,3 +99,24 @@ Legend: **0.7.1** = being fixed now, **decide** = needs the owner, **later** = p
 4. **PF-3, extension caches.** After 0.7.1's `inspect` shows sizes per extension: exclude or cap specific caches (e.g. a blocker's compiled lists), keeping user settings. Your rule stays: block only what has no value.
 5. **PF-6, chunking.** Content-defined chunking (~1–2 MiB average) cuts re-uploads but adds rows (PF-9). Do it together with PF-9's cleanup rework.
 6. **WS-5, diagnostics.** Keep until the repo goes public, then remove (checklist in DEPLOY.md).
+
+## Owner decisions (2026-12-03)
+
+0.7.1 is not released on its own. Everything on `release-0.7.1` is squashed into **0.8.0** and tested as one release.
+
+| # | Item | Decision |
+|---|---|---|
+| 1 | Release 0.7.1 | No separate release: goes into 0.8.0 |
+| 2 | AS-1 + AS-3 key pinning, authenticated manifests | **Yes, 0.8.0** |
+| 3 | WS-2 quotas | **Yes, 0.8.0.** Default 20 GB R2 per account; 200k snapshot_blob rows and 2,000 commits/day as proposed |
+| 4 | WS-3 approval preview | **Yes, 0.8.0** |
+| 5 | PF-3 extension caches | After 0.8.0 is out (owner runs `foxsync inspect` first) |
+| 6 | PF-6 + PF-9 chunking and snapshot_blobs/GC rework | **Yes, 0.8.0** |
+| 7 | Small defaults (RELEASE_PUBKEY test-only var, enrollment cap 2000, trash 1–3650 days, attention icon for key waiting) | **Yes, 0.8.0** |
+| 8 | Remove diagnostics and docs/review | Not now: keep both |
+| 9 | WAF rule, stray placeholder file | Owner, after 0.8.0 (itgoo TODO — Programming, item 7) |
+
+Everything else still open (PF-5, PF-8, WS-11, AS-7 expiry, AS-13, WS-13/15/16, merging the per-minute polls,
+the e2e wrangler flake) moves to **0.9.0**.
+
+Work on 0.8.0 starts when the owner gives the go-ahead.
