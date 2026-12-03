@@ -80,10 +80,10 @@ Legend: **0.7.1** = being fixed now, **decide** = needs the owner, **later** = p
 | PF-3 | high | The ~110 MB common layer is extension XPIs + extension storage, likely a blocker's rebuildable cache, kept daily for 365 days | **0.7.1** shows sizes per extension in `inspect`; then **decide** exclude/cap |
 | PF-4 | medium | Idle daemon ~10,700 requests/device/day, many redundant | **0.7.1** (agent side) |
 | PF-5 | medium | Head reads go through the Durable Object instead of D1 | later |
-| PF-6 | medium | Fixed 8 MiB chunks: 43 % of chunks re-uploaded after 30 small DB changes | later (content-defined chunking; **decide** chunk size) |
+| PF-6 | medium | Fixed 8 MiB chunks: 43 % of chunks re-uploaded after 30 small DB changes | **0.8.0** done (FastCDC 64K/256K/2M, see DESIGN section 33) |
 | PF-7 | medium | Single-threaded zstd, new compressor per blob, no upload retry | **0.7.1** |
 | PF-8 | medium | Applying remote changes does the work up to 3 times | later |
-| PF-9 | medium | `snapshot_blobs` grows with snapshots × files; cron queries scan/quadratic | later |
+| PF-9 | medium | `snapshot_blobs` grows with snapshots × files; cron queries scan/quadratic | **0.8.0** done (delta references, fold on prune, DESIGN section 33) |
 | PF-10 | low | Case-sensitive policy matching lets timestamp/telemetry noise commit | **0.7.1** (only valueless noise; `.metadata-v2` left for owner) |
 | PF-11 | low | 5 s tick even with inotify | **0.7.1** |
 | PF-12 | low | GUI polls while the tab is hidden; overview runs 7 queries serially | GUI part **0.7.1**, Worker batching later |

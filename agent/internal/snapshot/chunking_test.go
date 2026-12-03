@@ -33,7 +33,6 @@ func randBytes(seed int64, n int) []byte {
 func TestBuildLayerContentDefinedChunks(t *testing.T) {
 	data := randBytes(1, 21<<20+777)
 	dir := bigProfile(t, data)
-	keys, _ := crypt.DeriveKeys(crypt.MasterKey{4, 5, 6})
 
 	r1 := round(t, dir, nil)
 	e1 := r1.common.Files["chrome/big.bin"]
@@ -74,9 +73,7 @@ func TestBuildLayerContentDefinedChunks(t *testing.T) {
 	}
 	// the refs of the reused round read back the right bytes
 	keys2, _ := crypt.DeriveKeys(crypt.MasterKey{4, 5, 6})
-	_ = keys
-	st2 := r2.st
-	_, refs, err := BuildLayer(st2, "common", policy.Common, keys2)
+	_, refs, err := BuildLayer(r2.st, "common", policy.Common, keys2)
 	if err != nil {
 		t.Fatal(err)
 	}
