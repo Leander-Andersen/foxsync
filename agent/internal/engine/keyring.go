@@ -25,10 +25,30 @@ type keyState struct {
 	profKey  map[string]string // logical profile id -> key id
 	profName map[string]string
 	listedAt time.Time // last profile list from the server
+	// heads: layer heads of every profile as that list returned them (PF-4), so the daemon's polls
+	// need no per-layer request; conflicts memoises the (immutable) conflict count of a head manifest.
+	heads     map[string]map[string]string
+	conflicts map[string]int
 
 	onServer []string             // key ids the server holds a wrapped copy of for this device
 	issues   []KeyIssue           // held keys whose server copy could not be registered
 	regTried map[string]time.Time // last failed registration attempt per key
+}
+
+// setHeads remembers the layer heads of a profile list (ks.mu held by the caller).
+func (ks *keyState) setHeads(ps []api.Profile) {
+	ks.heads = make(map[string]map[string]string, len(ps))
+	for _, p := range ps {
+		h := make(map[string]string, len(p.Heads))
+		for layer, id := range p.Heads {
+			if id != nil {
+				h[layer] = *id
+			} else {
+				h[layer] = ""
+			}
+		}
+		ks.heads[p.ID] = h
+	}
 }
 
 func newKeyState() *keyState {
@@ -166,6 +186,7 @@ func (e *Engine) RefreshKeys(ctx context.Context) (*KeyReport, error) {
 	e.ks.mu.Lock()
 	defer e.ks.mu.Unlock()
 	e.ks.listedAt = time.Now()
+	e.ks.setHeads(profiles)
 	e.ks.primary = ""
 	if me.Account.PrimaryKeyID != nil {
 		e.ks.primary = *me.Account.PrimaryKeyID
@@ -213,6 +234,7 @@ func (e *Engine) KeyFor(ctx context.Context, lid string) (*crypt.Keys, error) {
 		}
 		e.ks.mu.Lock()
 		e.ks.listedAt = time.Now()
+		e.ks.setHeads(ps)
 		for _, p := range ps {
 			e.ks.profKey[p.ID], e.ks.profName[p.ID] = p.KeyID, p.Name
 		}
