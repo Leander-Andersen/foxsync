@@ -6,7 +6,7 @@ import { backend, isAdmin, isLocal, local, refresh, remote, toast, useAsync, use
 import { KeyId } from "./Account";
 import type { AwaitingDevice, DeviceInfo, ShareResult } from "../types";
 import { clock } from "../format";
-import { Banner, ConfirmDialog, Empty, ErrorBox, PageHead, Pill, RefreshBar, Time } from "../ui";
+import { Banner, ConfirmDialog, Empty, ErrorBox, IconChevron, PageHead, Pill, RefreshBar, Time } from "../ui";
 
 export function Devices() {
   const { data: ov, loading, updatedAt } = useOverview();
@@ -139,7 +139,7 @@ export function Devices() {
           </Empty>
         ) : (
           <div class="card scroll-x">
-            <table class="t stackable">
+            <table class="t stackable rows">
               <thead>
                 <tr>
                   <th>Device</th>
@@ -148,15 +148,18 @@ export function Devices() {
                   <th>Profiles</th>
                   <th>State</th>
                   <th />
+                  <th />
                 </tr>
               </thead>
               <tbody>
                 {live.map((d) => {
                   const stale = !!d.last_seen_at && now - d.last_seen_at > STALE_DAYS * 86_400_000;
                   return (
-                    <tr key={d.id}>
+                    <tr key={d.id} class="clickable" data-testid="device-row">
                       <td data-label="Device">
-                        <strong>{d.name}</strong>
+                        <a class="stretch" href={`#/devices/${encodeURIComponent(d.id)}`} title="Show this device">
+                          <strong>{d.name}</strong>
+                        </a>
                         <div class="muted small">added <Time ms={d.created_at} /></div>
                       </td>
                       <td data-label="Last seen">
@@ -183,12 +186,15 @@ export function Devices() {
                           )}
                         </div>
                       </td>
-                      <td>
+                      <td class="act-cell">
                         {backend.canAdmin && (
                           <button class="btn sm danger" onClick={() => setRevoking(d)}>
                             Revoke…
                           </button>
                         )}
+                      </td>
+                      <td class="chev-cell">
+                        <IconChevron class="chev" />
                       </td>
                     </tr>
                   );
@@ -211,28 +217,33 @@ export function Devices() {
         )}
       </section>
 
-      {revoking && (
-        <ConfirmDialog
-          title={`Revoke "${revoking.name}"?`}
-          confirmLabel="Revoke device"
-          danger
-          onClose={() => setRevoking(null)}
-          onConfirm={async () => {
-            await remote().revoke(revoking.id);
-            await refresh();
-            toast(`${revoking.name} was revoked.`);
-          }}
-        >
-          <ul class="small">
-            <li>Its access and refresh tokens stop working immediately. It can no longer upload or download.</li>
-            <li>Files already on that computer stay where they are. Its profiles are not deleted.</li>
-            <li>To use it again it has to enroll from scratch and be approved again.</li>
-            <li>The master encryption key is not rotated. If the computer was lost or stolen, treat your synced data as exposed to whoever has its disk.</li>
-          </ul>
-        </ConfirmDialog>
-      )}
+      {revoking && <RevokeDialog d={revoking} onClose={() => setRevoking(null)} />}
       {wrapping && <WrapDialog d={wrapping} onDone={(r) => setShared({ name: wrapping.name, r })} onClose={() => (setWrapping(null), awaiting.reload(), refresh())} />}
     </>
+  );
+}
+
+export function RevokeDialog({ d, onClose, onDone }: { d: DeviceInfo; onClose: () => void; onDone?: () => void }) {
+  return (
+    <ConfirmDialog
+      title={`Revoke "${d.name}"?`}
+      confirmLabel="Revoke device"
+      danger
+      onClose={onClose}
+      onConfirm={async () => {
+        await remote().revoke(d.id);
+        await refresh();
+        toast(`${d.name} was revoked.`);
+        onDone?.();
+      }}
+    >
+      <ul class="small">
+        <li>Its access and refresh tokens stop working immediately. It can no longer upload or download.</li>
+        <li>Files already on that computer stay where they are. Its profiles are not deleted.</li>
+        <li>To use it again it has to enroll from scratch and be approved again.</li>
+        <li>The master encryption key is not rotated. If the computer was lost or stolen, treat your synced data as exposed to whoever has its disk.</li>
+      </ul>
+    </ConfirmDialog>
   );
 }
 

@@ -123,6 +123,19 @@ await step("remote screenshots: overview, profile, conflicts, devices (desktop+p
   await shots("remote", REMOTE, [["overview", "#/"], ["profile", "#/profile/" + LID], ["conflicts", "#/conflicts"], ["devices", "#/devices"]]);
 });
 
+await step("web: a conflicts row opens its profile when clicked anywhere on the row (seeded conflicts, before anything is resolved)", async () => {
+  const p = await newPage();
+  await p.goto(REMOTE + "#/conflicts");
+  await p.getByRole("heading", { name: "Conflicts", level: 1 }).waitFor();
+  const row = p.locator('tr[data-testid="conflict-row"]').first();
+  await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const b = await row.locator("td").nth(1).boundingBox();
+  await p.mouse.click(b.x + b.width * 0.9, b.y + b.height / 2);
+  await p.waitForFunction(() => location.hash.startsWith("#/profile/"));
+  await p.getByTestId("crumbs").waitFor();
+  return (await p.getByTestId("crumbs").locator("li").first().innerText()) === "Overview";
+});
+
 // ---- profile detail (local)
 await step("profile detail: layers, variants, history with a merge commit, inspector", async () => {
   await local.evaluate((id) => (location.hash = "#/profile/" + id), LID);
@@ -441,6 +454,39 @@ await step("remote phone width 390px: no horizontal scroll on the pages", async 
   await p.goto(REMOTE);
   await p.locator('article[aria-label="Main profile"]').waitFor();
   await shot(p, "remote-overview-phone-390");
+  return true;
+});
+// ---- 0.7.0 navigation in the web app: the whole row opens the item; no horizontal scroll at 360 px
+await step("web: a device row and an admin account row each open their page when clicked anywhere on the row", async () => {
+  const p = await newPage();
+  const clickSpot = async (loc, fx) => {
+    await loc.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    const b = await loc.boundingBox();
+    await p.mouse.click(b.x + b.width * fx, b.y + b.height / 2);
+  };
+  const crumbs = () => p.getByTestId("crumbs").locator("li").evaluateAll((l) => l.map((x) => x.textContent.trim()).join(" / "));
+  await p.goto(REMOTE + "#/devices");
+  await p.getByRole("heading", { name: "Devices", level: 1 }).waitFor();
+  await clickSpot(p.locator('tr[data-testid="device-row"]').first().locator("td").nth(2), 0.5);
+  await p.waitForFunction(() => location.hash.startsWith("#/devices/"));
+  await p.getByTestId("crumbs").waitFor();
+  if ((await crumbs()).split(" / ")[0] !== "Devices") return false;
+  await p.goto(REMOTE + "#/admin/accounts");
+  await p.getByRole("table", { name: "Accounts" }).waitFor();
+  await clickSpot(p.locator('tr[data-testid="account-row"]').first().locator("td").nth(2), 0.5);
+  await p.waitForFunction(() => location.hash.startsWith("#/admin/accounts/"));
+  await p.getByTestId("crumbs").waitFor();
+  return (await crumbs()).startsWith("Admin / Accounts / ");
+});
+await step("remote 360px: overview, profile, device, conflicts, admin accounts do not scroll sideways", async () => {
+  const p = await newPage({ viewport: { width: 360, height: 740 } });
+  await p.goto(REMOTE);
+  const dev = (await api("/app/api/overview")).devices[0].id;
+  for (const h of ["#/", "#/profile/" + LID, "#/devices", "#/devices/" + dev, "#/conflicts", "#/admin/accounts"]) {
+    await p.evaluate((x) => (location.hash = x), h);
+    await sleep(700);
+    if (!(await noHScroll(p))) throw new Error("sideways scroll on " + h);
+  }
   return true;
 });
 // ============================================================= MULTI-USER

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { health, lastSync, liveDevices, variantRows, type Problem, type VRow, type VState } from "../derive";
 import { clock, clockSec, plural, relTime } from "../format";
-import { Banner, Chip, Empty, IconCheck, PageHead, Pill, RefreshBar, Spinner, Time, useAction } from "../ui";
+import { Banner, Chip, Empty, IconCheck, IconChevron, PageHead, Pill, RefreshBar, Spinner, Time, useAction } from "../ui";
 import { backend, isLocal, local, refresh, remote, toast, useAsync, useOverview, useReport } from "../store";
 import { SyncReportView, runSyncJob } from "../syncrun";
 import { UpdateBanner } from "./Settings";
@@ -254,10 +254,12 @@ function ProfileCard({ p, rows, ov }: { p: ProfileInfo; rows: VRow[]; ov: Ov }) 
   const head = LAYERS.map((l) => p.layers[l]).filter((l) => l?.head).sort((a, b) => (b!.last_commit_at ?? 0) - (a!.last_commit_at ?? 0))[0];
   const checked = isLocal() ? ov.checked_at : Math.max(0, ...liveDevices(ov).map((d) => d.last_seen_at ?? 0));
   return (
-    <article class={"card pcard" + (need ? " needkey" : "")} aria-label={p.name}>
+    <article class={"card pcard clickable" + (need ? " needkey" : "")} aria-label={p.name}>
       <header>
         <h3>
-          <a href={`#/profile/${p.id}`}>{p.name}</a>
+          <a class="stretch" href={`#/profile/${p.id}`} title="Open this profile">
+            {p.name}
+          </a>
         </h3>
         {(["firefox", "waterfox"] as const).map((f) => (
           <Chip key={f} family={f} absent={!fams.has(f)} />
@@ -267,6 +269,7 @@ function ProfileCard({ p, rows, ov }: { p: ProfileInfo; rows: VRow[]; ov: Ov }) 
             {h.level === "ok" && <IconCheck />} {h.label}
           </Pill>
         </span>
+        <IconChevron class="chev" />
       </header>
       {need && (
         <p class="needkey-note small" role="note">

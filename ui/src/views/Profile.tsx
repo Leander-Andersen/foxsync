@@ -33,21 +33,21 @@ export function Profile({ id }: { id: string }) {
   if (!ov) return null;
   if (!p)
     return (
-      <Empty title="Profile not found">
-        <p>
-          It may have been deleted, or this link is from another account. <a href="#/">Back to all profiles</a>.
-        </p>
-      </Empty>
+      <>
+        <PageHead title="Profile not found" crumbs={[{ label: "Overview", href: "#/" }, { label: "Profile not found" }]} />
+        <Empty title="No such profile">
+          <p>
+            It may have been deleted, or this link is from another account. <a href="#/">Back to all profiles</a>.
+          </p>
+        </Empty>
+      </>
     );
   const rows = variantRows(ov, p.id);
   const need = ov.keys?.needs.find((n) => n.profile_id === p.id);
   const h = health(rows, p);
   return (
     <>
-      <p class="small">
-        <a href="#/">&larr; All profiles</a>
-      </p>
-      <PageHead title={p.name} sub={<>Created {absTime(p.created_at).slice(0, 10)}. Id <code>{p.id}</code></>}>
+      <PageHead title={p.name} crumbs={[{ label: "Overview", href: "#/" }, { label: p.name }]} sub={<>Created {absTime(p.created_at).slice(0, 10)}. Id <code>{p.id}</code></>}>
         <Pill level={h.level}>{h.label}</Pill>
         <RefreshBar onRefresh={() => refresh()} loading={loading} updatedAt={updatedAt} />
         <button class="btn" onClick={() => setDlg("rename")}>

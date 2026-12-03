@@ -17,6 +17,7 @@ export const IconFolder = P("M3 6h6l2 2h10v11H3z");
 export const IconGear = P("M12 15a3 3 0 100-6 3 3 0 000 6zM19 12a7 7 0 00-.1-1.3l2-1.5-2-3.4-2.3.9a7 7 0 00-2.2-1.3L14 3h-4l-.4 2.4a7 7 0 00-2.2 1.3l-2.3-.9-2 3.4 2 1.5A7 7 0 005 12c0 .4 0 .9.1 1.3l-2 1.5 2 3.4 2.3-.9c.7.6 1.4 1 2.2 1.3L10 21h4l.4-2.4c.8-.3 1.5-.7 2.2-1.3l2.3.9 2-3.4-2-1.5c.1-.4.1-.9.1-1.3z");
 export const IconUser = P("M12 12a4 4 0 100-8 4 4 0 000 8zM4 21a8 8 0 0116 0");
 export const IconMerge = P("M6 3v6a6 6 0 006 6h6M6 21V9M15 12l3 3-3 3");
+export const IconChevron = P("M9 6l6 6-6 6");
 export const IconInfo = P("M12 8h.01M11 12h1v5h1M12 22a10 10 0 100-20 10 10 0 000 20z");
 export const IconWarn = IconAlert;
 export const IconFox = (p: { class?: string }) => (
@@ -104,21 +105,44 @@ export function Time({ ms, prefix }: { ms: number | null | undefined; prefix?: s
   );
 }
 
-export function PageHead({ title, sub, children }: { title: string; sub?: ComponentChildren; children?: ComponentChildren }) {
+export interface Crumb {
+  label: string;
+  href?: string;
+}
+
+/** "Overview / Name": every link goes up one level; the last item is the current page. */
+export function Crumbs({ items }: { items: Crumb[] }) {
+  return (
+    <nav class="crumbs" aria-label="Breadcrumb" data-testid="crumbs">
+      <ol>
+        {items.map((c, i) => (
+          <li key={i} aria-current={i === items.length - 1 ? "page" : undefined}>
+            {c.href && i < items.length - 1 ? <a href={c.href}>{c.label}</a> : <span>{c.label}</span>}
+          </li>
+        ))}
+      </ol>
+    </nav>
+  );
+}
+
+export function PageHead({ title, sub, children, crumbs }: { title: string; sub?: ComponentChildren; children?: ComponentChildren; crumbs?: Crumb[] }) {
   const ref = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     ref.current?.focus({ preventScroll: true });
   }, [title]);
   return (
-    <div class="page-head">
-      <div>
-        <h1 ref={ref} tabIndex={-1}>
-          {title}
-        </h1>
-        {sub && <div class="sub">{sub}</div>}
+    <>
+      {crumbs && crumbs.length > 0 && <Crumbs items={crumbs} />}
+      <div class="page-head">
+        <div>
+          <h1 ref={ref} tabIndex={-1}>
+            {title}
+          </h1>
+          {sub && <div class="sub">{sub}</div>}
+        </div>
+        {children && <div class="actions">{children}</div>}
       </div>
-      {children && <div class="actions">{children}</div>}
-    </div>
+    </>
   );
 }
 
