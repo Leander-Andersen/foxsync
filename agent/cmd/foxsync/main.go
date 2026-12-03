@@ -90,6 +90,7 @@ usage: foxsync <command> [flags]
   tray [--wait 45s]                   the status icon (system tray): status, open, sync now, pause/resume;
                                       exits quietly when there is no tray
   settings [--push-every N|default] [--poll-every N|default] [--paused true|false]
+           [--auto-update on|off|default] [--device-auto-update account|always|never]
                                       the account's sync settings (managed in the web app too): effective upload /
                                       check intervals and where each value comes from; flags change them
   pause | resume                      stop / restart background syncing (the daemon keeps running)
@@ -349,6 +350,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 				fmt.Fprintf(out, "device: %s (%s)  key fingerprint: %s\n", cfg.DeviceName, cfg.DeviceID, crypt.Fingerprint(ident.Recipient().String()))
 			}
 			printKeyStatus(ctx, e, out, errw)
+			printPendingUpdate(out, st)
 		}
 		if *mergeNoBase {
 			e.Merger = &engine.ThreeWay{AllowNoBase: true, Attempts: 8, Sleep: time.Sleep}
@@ -889,6 +891,7 @@ func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, p
 	o := daemon.Options{Log: errw, Tick: tick, Version: version}
 	if !release.IsDev(version) {
 		o.AutoUpdate = func(ctx context.Context) (bool, string, error) { return daemonAutoUpdate(ctx, st) }
+		o.CheckUpdate = func(ctx context.Context) (string, bool, error) { return daemonCheckUpdate(ctx, st) }
 		o.Restart = func(log func(string, ...any)) { restartSelf(st, log) }
 	}
 	if lf, err := st.DaemonLog(); err == nil { // the GUI shows the tail of this file
@@ -921,7 +924,7 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 	if *port < 0 || *port > 65535 {
 		return usageErr("--port must be 0-65535")
 	}
-	srv, err := localui.New(st, localui.Options{Port: *port, Idle: time.Duration(*idle) * time.Minute, Version: version, Commit: commitID(), Update: func(ctx context.Context) (map[string]any, error) { return updateInfo(ctx, st) }, Assets: uiassets.FS(), Log: errw})
+	srv, err := localui.New(st, localui.Options{Port: *port, Idle: time.Duration(*idle) * time.Minute, Version: version, Commit: commitID(), Update: func(ctx context.Context) (map[string]any, error) { return updateInfo(ctx, st) }, Install: func(ctx context.Context, out io.Writer) error { return cmdUpdate(ctx, st, nil, out, io.Discard) }, Assets: uiassets.FS(), Log: errw})
 	if err != nil {
 		return err
 	}
@@ -1074,7 +1077,7 @@ func cmdTray(ctx context.Context, st *state.State, args []string, errw io.Writer
 	if err != nil {
 		return err
 	}
-	err = tray.Run(ctx, tray.Options{St: st, Exe: exe, WatcherWait: *wait, Log: errw})
+	err = tray.Run(ctx, tray.Options{St: st, Exe: exe, Version: version, WatcherWait: *wait, Log: errw})
 	if errors.Is(err, tray.ErrNoTray) {
 		// no tray (e.g. GNOME without the AppIndicator extension, or no desktop at all): not an error, the
 		// application-menu entry still opens the GUI
@@ -1092,6 +1095,8 @@ func cmdSettings(ctx context.Context, e *engine.Engine, args []string, out, errw
 	push := fs.String("push-every", "", "minutes between uploads while a browser is open (1-240), or default")
 	poll := fs.String("poll-every", "", "minutes between checks for changes (1-60), or default")
 	paused := fs.String("paused", "", "true or false: pause / resume all syncing of the account")
+	auto := fs.String("auto-update", "", "on, off or default: the account's \"install updates automatically\"")
+	devAuto := fs.String("device-auto-update", "", "account, always or never: this computer's own override of that setting (stored locally)")
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
@@ -1125,6 +1130,24 @@ func cmdSettings(ctx context.Context, e *engine.Engine, args []string, out, errw
 	default:
 		return usageErr("--paused needs true or false")
 	}
+	switch *auto {
+	case "":
+	case "on", "off":
+		patch["auto_update"] = *auto == "on"
+	case "default":
+		patch["auto_update"] = nil
+	default:
+		return usageErr("--auto-update needs on, off or default")
+	}
+	if *devAuto != "" {
+		if !state.ValidDeviceAutoUpdate(*devAuto) {
+			return usageErr("--device-auto-update needs account, always or never")
+		}
+		if err := e.St.SetDeviceAutoUpdate(*devAuto); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "this computer: automatic updates %s\n", map[string]string{state.DeviceAccount: "follow the account setting", state.DeviceAlways: "always on", state.DeviceNever: "never"}[*devAuto])
+	}
 	if len(patch) > 0 {
 		if err := e.API.PutSettings(ctx, patch); err != nil {
 			return err
@@ -1139,7 +1162,7 @@ func cmdSettings(ctx context.Context, e *engine.Engine, args []string, out, errw
 		fmt.Fprintf(errw, "warning: could not reach the server (%v); showing the last known settings\n", err)
 	} else {
 		cur := e.St.LoadSyncSettings()
-		cur.PushEveryMin, cur.PollEveryMin, cur.Paused, cur.FetchedAt = sc.Settings.PushEveryMin, sc.Settings.PollEveryMin, sc.Settings.Paused, time.Now().UnixMilli()
+		cur.PushEveryMin, cur.PollEveryMin, cur.Paused, cur.AutoUpdate, cur.FetchedAt = sc.Settings.PushEveryMin, sc.Settings.PollEveryMin, sc.Settings.Paused, sc.Settings.AutoUpdate, time.Now().UnixMilli()
 		_ = e.St.SaveSyncSettings(cur)
 	}
 	set := e.St.LoadSyncSettings()
@@ -1147,6 +1170,7 @@ func cmdSettings(ctx context.Context, e *engine.Engine, args []string, out, errw
 	fmt.Fprintf(out, "upload while a browser is open:  every %d min  (%s)\n", pu.Minutes, pu.Source)
 	fmt.Fprintf(out, "check for changes:               every %d min  (%s)\n", po.Minutes, po.Source)
 	fmt.Fprintf(out, "all syncing paused (account):    %s\n", yn(set.Paused))
+	printAutoUpdate(out, e.St, e.Pol.AutoUpdateEnabled())
 	if set.FetchedAt > 0 {
 		note = time.UnixMilli(set.FetchedAt).Format("2006-01-02 15:04:05")
 	} else {
@@ -1218,4 +1242,26 @@ func cmdProfile(ctx context.Context, e *engine.Engine, args []string, in io.Read
 		return err
 	}
 	return usageErr("unknown profile command %q", sub)
+}
+
+// printAutoUpdate prints the effective "install updates automatically" with its source, the two settings it comes
+// from, and a waiting update when there is one (shared by `foxsync settings` and `foxsync status`).
+func printAutoUpdate(out io.Writer, st *state.State, policyAllows bool) {
+	a := st.EffectiveAutoUpdate(policyAllows)
+	fmt.Fprintf(out, "install updates automatically:   %s  (%s)\n", yn(a.On), a.Source)
+	acct := "not set (default on)"
+	if a.Account != nil {
+		acct = map[bool]string{true: "on", false: "off"}[*a.Account]
+	}
+	fmt.Fprintf(out, "  account setting:               %s\n", acct)
+	dev := map[string]string{state.DeviceAccount: "use the account setting", state.DeviceAlways: "always", state.DeviceNever: "never"}[a.Device]
+	fmt.Fprintf(out, "  this computer:                 %s\n", dev)
+	printPendingUpdate(out, st)
+}
+
+// printPendingUpdate says so when the daemon found a newer release that is not installed.
+func printPendingUpdate(out io.Writer, st *state.State) {
+	if p := st.LoadPendingUpdate(version); p != nil {
+		fmt.Fprintf(out, "update available:                %s (installed %s): run foxsync update\n", p.Version, version)
+	}
 }

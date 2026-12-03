@@ -583,6 +583,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"stage":          stage,
 		"paused":         s.St.UserPaused(),
 		"account_paused": s.St.AccountPaused(),
+		"update_pending": s.pendingUpdate(),
 		"checked_at":     s.St.Time("check", "device"),
 		"last_sync_at":   s.St.Time("sync", "device"),
 	})

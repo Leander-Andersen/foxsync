@@ -1,14 +1,17 @@
 package localui
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"foxsync/internal/api"
 	"foxsync/internal/discover"
 	"foxsync/internal/engine"
+	"foxsync/internal/state"
 )
 
 // Profile management and sync settings of the local GUI (DESIGN section 20). Every route sits behind the
@@ -92,7 +95,8 @@ func (s *Server) manageRoutes(mux *http.ServeMux) {
 		PushEveryMin *int  `json:"push_every_min"`
 		PollEveryMin *int  `json:"poll_every_min"`
 		Paused       *bool `json:"paused"`
-		// Reset lists fields to put back to the built-in default: "push_every_min", "poll_every_min".
+		AutoUpdate   *bool `json:"auto_update"` // the account's "install updates automatically"
+		// Reset lists fields to put back to the built-in default: "push_every_min", "poll_every_min", "auto_update".
 		Reset []string `json:"reset"`
 	}
 	post(s, mux, "/local-api/settings", "settings", func(ctx context.Context, e *engine.Engine, r *http.Request, in settingsIn, p progress) (any, error) {
@@ -106,8 +110,11 @@ func (s *Server) manageRoutes(mux *http.ServeMux) {
 		if in.Paused != nil {
 			patch["paused"] = *in.Paused
 		}
+		if in.AutoUpdate != nil {
+			patch["auto_update"] = *in.AutoUpdate
+		}
 		for _, f := range in.Reset {
-			if f != "push_every_min" && f != "poll_every_min" {
+			if f != "push_every_min" && f != "poll_every_min" && f != "auto_update" {
 				return nil, bad("unknown setting %q", f)
 			}
 			patch[f] = nil
@@ -121,6 +128,50 @@ func (s *Server) manageRoutes(mux *http.ServeMux) {
 		}
 		return s.settingsView(ctx, e)
 	})
+	// this computer's own override of "install updates automatically" (stored locally, never sent to the server)
+	type deviceAutoIn struct {
+		Mode string `json:"mode"` // account | always | never
+	}
+	post(s, mux, "/local-api/settings/device-auto-update", "device-auto-update", func(ctx context.Context, e *engine.Engine, r *http.Request, in deviceAutoIn, p progress) (any, error) {
+		if !state.ValidDeviceAutoUpdate(in.Mode) {
+			return nil, bad("mode must be account, always or never")
+		}
+		p("Saving this computer's update setting")
+		if err := s.St.SetDeviceAutoUpdate(in.Mode); err != nil {
+			return nil, err
+		}
+		return s.settingsView(ctx, e)
+	})
+	// "Update available - Install": the same code as `foxsync update`
+	post(s, mux, "/local-api/update/install", "update-install", func(ctx context.Context, e *engine.Engine, r *http.Request, in struct{}, p progress) (any, error) {
+		if s.Opt.Install == nil {
+			return nil, bad("installing updates is not available in this run")
+		}
+		p("Installing the latest release")
+		var buf bytes.Buffer
+		err := s.Opt.Install(ctx, &buf)
+		s.updMu.Lock()
+		s.updCache = nil
+		s.updMu.Unlock()
+		lines := []string{}
+		for _, l := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+			if l = strings.TrimSpace(l); l != "" {
+				lines = append(lines, l)
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"output": lines}, nil
+	})
+}
+
+// pendingUpdate is the newer release the daemon (or a check) found and that is not installed yet, or nil.
+func (s *Server) pendingUpdate() any {
+	if p := s.St.LoadPendingUpdate(s.Opt.Version); p != nil {
+		return map[string]any{"version": p.Version, "checked_at": p.CheckedAt}
+	}
+	return nil
 }
 
 func nz(v []string) []string {
@@ -145,17 +196,18 @@ func (s *Server) settingsView(ctx context.Context, e *engine.Engine) (any, error
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if sc, err := e.API.SyncConfig(cctx); err == nil {
-		cur.PushEveryMin, cur.PollEveryMin, cur.Paused, cur.FetchedAt = sc.Settings.PushEveryMin, sc.Settings.PollEveryMin, sc.Settings.Paused, time.Now().UnixMilli()
+		cur.PushEveryMin, cur.PollEveryMin, cur.Paused, cur.AutoUpdate, cur.FetchedAt = sc.Settings.PushEveryMin, sc.Settings.PollEveryMin, sc.Settings.Paused, sc.Settings.AutoUpdate, time.Now().UnixMilli()
 		_ = s.St.SaveSyncSettings(cur)
 	} else {
 		offline = true
 	}
 	push, poll := s.St.EffectiveIntervals(e.Cfg, 0, 0)
 	return map[string]any{
-		"push_every_min": cur.PushEveryMin, "poll_every_min": cur.PollEveryMin, "paused": cur.Paused,
+		"push_every_min": cur.PushEveryMin, "poll_every_min": cur.PollEveryMin, "paused": cur.Paused, "auto_update": cur.AutoUpdate,
+		"auto_update_effective": s.St.EffectiveAutoUpdate(e.Pol.AutoUpdateEnabled()), "update_pending": s.pendingUpdate(),
 		"effective_push": push, "effective_poll": poll,
 		"fetched_at": cur.FetchedAt, "offline": offline,
 		"bounds":   map[string][]int{"push_every_min": {1, 240}, "poll_every_min": {1, 60}},
-		"defaults": map[string]int{"push_every_min": 10, "poll_every_min": 3},
+		"defaults": map[string]any{"push_every_min": 10, "poll_every_min": 3, "auto_update": true},
 	}, nil
 }

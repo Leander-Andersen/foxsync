@@ -27,7 +27,9 @@ const watcherName = "org.kde.StatusNotifierWatcher"
 
 type Options struct {
 	St  *state.State
-	Exe string // absolute path of the foxsync binary (runs `sync`, `gui`)
+	Exe string // absolute path of the foxsync binary (runs `sync`, `gui`, `update`)
+	// Version is the running agent version: an "update available" note counts only when it is newer.
+	Version string
 	// WatcherWait: how long to wait for a StatusNotifierWatcher at login (Plasma's panel may start after
 	// the autostart entries). Default 45 s.
 	WatcherWait time.Duration
@@ -75,6 +77,17 @@ type runner struct {
 	mu         sync.Mutex
 	syncing    bool
 	lastFailed bool
+	updating   bool
+}
+
+// UpdateOffer is what the tray's "Update available" entry shows: the version of a newer release the daemon found,
+// and only while automatic installs are off (otherwise the daemon installs it itself). "" = no entry.
+func UpdateOffer(st *state.State, running string) string {
+	p := st.LoadPendingUpdate(running)
+	if p == nil || st.EffectiveAutoUpdate(!p.PolicyOff).On {
+		return ""
+	}
+	return p.Version
 }
 
 // Run shows the tray until ctx is done or "Quit tray" is chosen. It returns ErrNoTray (after waiting
@@ -133,10 +146,12 @@ func (r *runner) onReady() {
 	open := systray.AddMenuItem("Open foxsync", "Open the foxsync window in your browser")
 	syncNow := systray.AddMenuItem("Sync now", "Sync every linked profile now")
 	pause := systray.AddMenuItem("Pause syncing", "Stop background syncing until resumed")
+	install := systray.AddMenuItem("Update available", "Install the new foxsync version")
+	install.Hide()
 	systray.AddSeparator()
 	quit := systray.AddMenuItem("Quit tray", "Remove this icon (syncing keeps running)")
 
-	var lastKind, lastLine, lastPause string
+	var lastKind, lastLine, lastPause, lastOffer string
 	var umu sync.Mutex
 	update := func(force bool) {
 		umu.Lock()
@@ -161,6 +176,31 @@ func (r *runner) onReady() {
 		if p != lastPause {
 			pause.SetTitle(p)
 			lastPause = p
+		}
+		offer := UpdateOffer(r.o.St, r.o.Version)
+		r.mu.Lock()
+		busy := r.updating
+		r.mu.Unlock()
+		if busy {
+			offer = "..."
+		}
+		if force {
+			lastOffer = "?"
+		}
+		if offer != lastOffer {
+			switch {
+			case offer == "":
+				install.Hide()
+			case busy:
+				install.SetTitle("Updating foxsync…")
+				install.Disable()
+				install.Show()
+			default:
+				install.SetTitle("Update available (" + offer + ") — Install")
+				install.Enable()
+				install.Show()
+			}
+			lastOffer = offer
 		}
 		if s.Kind == KindSyncing || s.Kind == KindSetup {
 			syncNow.Disable()
@@ -192,6 +232,8 @@ func (r *runner) onReady() {
 				r.openGUI()
 			case <-syncNow.ClickedCh:
 				r.syncNow()
+			case <-install.ClickedCh:
+				r.installUpdate()
 			case <-pause.ClickedCh:
 				_ = r.o.St.SetUserPaused(!r.o.St.UserPaused())
 			case <-quit.ClickedCh:
@@ -202,6 +244,63 @@ func (r *runner) onReady() {
 		}
 	}()
 }
+
+// installUpdate runs `foxsync update` (exactly the CLI command: signature, checksum, atomic replace, restart of the
+// background service) and then restarts the tray itself in place with the new binary, so the icon, the menu and the
+// version it runs never lag behind the installed one. On failure the entry stays and a notification says why.
+func (r *runner) installUpdate() {
+	r.mu.Lock()
+	if r.updating {
+		r.mu.Unlock()
+		return
+	}
+	r.updating = true
+	r.mu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, r.o.Exe, "update")
+		var so, se bytes.Buffer
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, &so, &se
+		err := cmd.Run()
+		if err == nil {
+			fmt.Fprintf(r.o.Log, "tray: updated; restarting the tray with the new binary\n")
+			nctx, ncancel := context.WithTimeout(context.Background(), 3*time.Second)
+			_, _ = notify.Send(nctx, "foxsync: updated", "The new version is installed.", 6*time.Second)
+			ncancel()
+			if RestartSelf != nil {
+				RestartSelf(r.o.Exe)
+			}
+			// re-exec failed or is not available: tell the user instead of leaving a stale tray behind
+			fmt.Fprintf(r.o.Log, "tray: could not restart itself; quit and start the tray again\n")
+		} else {
+			msg := strings.TrimSpace(se.String())
+			if msg == "" {
+				msg = err.Error()
+			}
+			fmt.Fprintf(r.o.Log, "tray: update failed: %s\n", msg)
+			nctx, ncancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_, _ = notify.Send(nctx, "foxsync: update did not finish", oneLine(msg), 8*time.Second)
+			ncancel()
+		}
+		r.mu.Lock()
+		r.updating = false
+		r.mu.Unlock()
+	}()
+}
+
+func oneLine(s string) string {
+	l := strings.Split(strings.TrimSpace(s), "\n")
+	s = strings.TrimSpace(l[len(l)-1])
+	if len(s) > 240 {
+		s = s[:240] + "…"
+	}
+	return s
+}
+
+// RestartSelf replaces this process with the (new) binary at exe, same arguments and environment; the single
+// instance lock is close-on-exec, so the new process takes it. Set by restart_linux.go; returns only on failure.
+var RestartSelf func(exe string)
 
 func (r *runner) openGUI() {
 	go func() {

@@ -4,6 +4,7 @@ import { clock, clockSec, plural, relTime } from "../format";
 import { Banner, Chip, Empty, IconCheck, PageHead, Pill, RefreshBar, Spinner, Time, useAction } from "../ui";
 import { backend, isLocal, local, refresh, remote, toast, useAsync, useOverview, useReport } from "../store";
 import { SyncReportView, runSyncJob } from "../syncrun";
+import { UpdateBanner } from "./Settings";
 import type { Layer, Overview as Ov, ProfileInfo } from "../types";
 import { LAYERS } from "../types";
 
@@ -55,6 +56,7 @@ export function Overview({ problems }: { problems: Problem[] }) {
       )}
       {!isLocal() && <AskStatus ov={ov} />}
 
+      {isLocal() && <UpdateBanner />}
       {isLocal() && waiting.length > 0 && (
         <div style="margin-bottom:12px" data-testid="key-request">
           <Banner level="info" title={waiting.length === 1 ? waiting[0]!.name + " is waiting for an encryption key" : waiting.length + " computers are waiting for an encryption key"}>

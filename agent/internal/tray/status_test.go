@@ -5,6 +5,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"foxsync/internal/paths"
+	"foxsync/internal/state"
 )
 
 func TestField(t *testing.T) {
@@ -49,5 +52,33 @@ func TestReport(t *testing.T) {
 	ti, b = Report("", "error: layer common: boom\nfoxsync: \n", errors.New("exit status 1"), now)
 	if ti != "foxsync: sync did not finish" || b != "foxsync:" {
 		t.Errorf("failure: %q %q", ti, b)
+	}
+}
+
+func TestUpdateOffer(t *testing.T) {
+	d := t.TempDir()
+	st := &state.State{Env: paths.Env{Home: d, ConfigDir: d + "/c", DataDir: d + "/d"}}
+	off := false
+	if UpdateOffer(st, "1.0.0") != "" {
+		t.Fatal("nothing pending: no entry")
+	}
+	_ = st.SetPendingUpdate(&state.PendingUpdate{Version: "1.1.0"})
+	if UpdateOffer(st, "1.0.0") != "" {
+		t.Fatal("automatic installs are on: the daemon installs it, no entry")
+	}
+	_ = st.SaveSyncSettings(state.SyncSettingsCache{AutoUpdate: &off})
+	if UpdateOffer(st, "1.0.0") != "1.1.0" {
+		t.Fatal("account off + pending: entry")
+	}
+	if UpdateOffer(st, "1.1.0") != "" {
+		t.Fatal("already installed: no entry")
+	}
+	_ = st.SetDeviceAutoUpdate(state.DeviceAlways)
+	if UpdateOffer(st, "1.0.0") != "" {
+		t.Fatal("device always: no entry")
+	}
+	_ = st.SetPendingUpdate(&state.PendingUpdate{Version: "1.1.0", PolicyOff: true})
+	if UpdateOffer(st, "1.0.0") != "1.1.0" {
+		t.Fatal("policy off beats device always: entry")
 	}
 }

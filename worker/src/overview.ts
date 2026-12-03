@@ -174,7 +174,7 @@ export async function overview(env: Env, accountId: string, full: boolean): Prom
     byDev.set(v.device_id as string, arr);
   }
 
-  const acc = await env.DB.prepare("SELECT id, name, primary_key_id, sync_requested_at, push_every_min, poll_every_min, sync_paused FROM accounts WHERE id = ?1").bind(accountId).first<{
+  const acc = await env.DB.prepare("SELECT id, name, primary_key_id, sync_requested_at, push_every_min, poll_every_min, sync_paused, auto_update FROM accounts WHERE id = ?1").bind(accountId).first<{
     id: string;
     name: string;
     primary_key_id: string | null;
@@ -182,6 +182,7 @@ export async function overview(env: Env, accountId: string, full: boolean): Prom
     push_every_min: number | null;
     poll_every_min: number | null;
     sync_paused: number;
+    auto_update: number | null;
   }>();
   const { results: akeys } = await env.DB.prepare("SELECT key_id FROM account_keys WHERE account_id = ?1 ORDER BY key_id")
     .bind(accountId)
@@ -195,7 +196,7 @@ export async function overview(env: Env, accountId: string, full: boolean): Prom
           name: acc.name,
           primary_key_id: acc.primary_key_id,
           sync_requested_at: acc.sync_requested_at,
-          sync_settings: { push_every_min: acc.push_every_min, poll_every_min: acc.poll_every_min, paused: acc.sync_paused === 1 },
+          sync_settings: { push_every_min: acc.push_every_min, poll_every_min: acc.poll_every_min, paused: acc.sync_paused === 1, auto_update: acc.auto_update === null ? null : acc.auto_update === 1 },
           key_ids: akeys.map((k) => k.key_id),
         }
       : null,

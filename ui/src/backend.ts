@@ -22,6 +22,7 @@ import type {
   DeleteProfileResult,
   NewProfileResult,
   Session,
+  DeviceAutoUpdate,
   SyncSettings,
   SignupRequest,
   UiConfig,
@@ -143,6 +144,10 @@ export interface LocalBackend extends Backend {
   mode: "local";
   status(): Promise<LocalStatus>;
   update(): Promise<UpdateInfo>;
+  /** this computer's own override of "install updates automatically" (kept locally) */
+  setDeviceAutoUpdate(mode: DeviceAutoUpdate): Promise<SyncSettings>;
+  /** "Update available - Install": the same as `foxsync update`; resolves with the lines it printed */
+  installUpdate(): Promise<string[]>;
   localProfiles(): Promise<LocalProfile[]>;
   mappings(): Promise<LocalMapping[]>;
   localOverviewExtras(): Promise<{ local: LocalMapping[]; device_id: string }>;
@@ -308,6 +313,10 @@ export function makeLocal(): LocalBackend {
     },
     status: () => g<LocalStatus>("status"),
     update: () => g<UpdateInfo>("update"),
+    setDeviceAutoUpdate: (mode) => job<SyncSettings>("settings/device-auto-update", { mode }),
+    async installUpdate() {
+      return (await job<{ output: string[] }>("update/install", {})).output;
+    },
     async localProfiles() {
       return (await g<{ profiles: LocalProfile[] }>("local-profiles")).profiles;
     },

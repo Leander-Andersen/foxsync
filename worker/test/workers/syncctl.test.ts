@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { call, enrollDevice, ensureAccount, freshEmail, jsonOf, newProfile, putBlob } from "./helpers";
+import { ADMIN, call, enrollDevice, ensureAccount, freshEmail, jsonOf, newProfile, putBlob } from "./helpers";
 
 describe("sync request, sync settings and last-synced", () => {
   it("the web app asks the computers to sync; devices read it; rate limited", async () => {
@@ -45,7 +45,7 @@ describe("sync request, sync settings and last-synced", () => {
     expect(p.layers.common.last_commit_device_id).toBe(d.deviceId);
     expect(p.layers.firefox.last_commit_device).toBeNull();
     expect(ov.account.sync_requested_at).toBeNull();
-    expect(ov.account.sync_settings).toEqual({ push_every_min: null, poll_every_min: null, paused: false });
+    expect(ov.account.sync_settings).toEqual({ push_every_min: null, poll_every_min: null, paused: false, auto_update: null });
   });
 
   it("account sync settings: bounds, partial updates, null resets, device and browser agree", async () => {
@@ -73,5 +73,47 @@ describe("sync request, sync settings and last-synced", () => {
     const other = freshEmail("st");
     await ensureAccount(other);
     expect((await jsonOf(await call("/app/api/settings", { as: other }))).paused).toBe(false);
+  });
+
+  it("auto_update: default null (= on), round trip, validation, null resets, device and browser agree, account scoping", async () => {
+    const email = freshEmail("au");
+    const d = await enrollDevice("pc", email);
+    const put = (json: unknown) => call("/app/api/settings", { method: "PUT", as: email, json: json as any });
+    const cfg = async () => (await jsonOf(await call("/api/sync-config", { token: d.access }))).settings;
+    expect((await cfg()).auto_update).toBeNull();
+    expect((await cfg()).defaults.auto_update).toBe(true);
+    // validation: only a boolean or null; nothing else is stored
+    for (const v of ["yes", 1, 0, "off", {}, []]) expect((await put({ auto_update: v })).status).toBe(400);
+    expect((await jsonOf(await put({ auto_update: 1 }))).error).toBe("invalid_auto_update");
+    expect((await cfg()).auto_update).toBeNull();
+    // off, and the other settings are kept
+    expect(await jsonOf(await put({ push_every_min: 5 }))).toMatchObject({ push_every_min: 5, auto_update: null });
+    expect(await jsonOf(await put({ auto_update: false }))).toMatchObject({ push_every_min: 5, auto_update: false });
+    expect((await cfg()).auto_update).toBe(false);
+    // a partial update that does not mention it keeps it
+    expect(await jsonOf(await put({ paused: true }))).toMatchObject({ paused: true, auto_update: false });
+    // explicit on is distinct from "not set"
+    expect(await jsonOf(await put({ auto_update: true }))).toMatchObject({ auto_update: true });
+    // the device can change it too (local GUI / foxsync settings --auto-update)
+    expect(await jsonOf(await call("/api/settings", { method: "PUT", token: d.access, json: { auto_update: false } }))).toMatchObject({ auto_update: false });
+    expect((await call("/api/settings", { method: "PUT", token: d.access, json: { auto_update: "x" } })).status).toBe(400);
+    const ov = await jsonOf(await call("/app/api/overview", { as: email }));
+    expect(ov.account.sync_settings.auto_update).toBe(false);
+    // null resets to the default
+    expect(await jsonOf(await put({ auto_update: null }))).toMatchObject({ auto_update: null });
+    expect((await cfg()).auto_update).toBeNull();
+    // CSRF like every /app/api mutation
+    expect((await call("/app/api/settings", { method: "PUT", as: email, json: { auto_update: false }, headers: { origin: "https://evil.example" } })).status).toBe(403);
+    expect((await cfg()).auto_update).toBeNull();
+    // accounts are isolated
+    await put({ auto_update: false });
+    const other = freshEmail("au");
+    await ensureAccount(other);
+    expect((await jsonOf(await call("/app/api/settings", { as: other }))).auto_update).toBeNull();
+    const od = await enrollDevice("pc2", freshEmail("au"));
+    expect((await jsonOf(await call("/api/sync-config", { token: od.access }))).settings.auto_update).toBeNull();
+    // the audit log records the change without anything secret
+    const audit = await jsonOf(await call("/app/api/admin/audit?limit=200", { as: ADMIN }));
+    expect(JSON.stringify(audit)).toContain("auto_update");
   });
 });

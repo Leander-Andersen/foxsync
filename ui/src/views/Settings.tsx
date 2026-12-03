@@ -1,7 +1,7 @@
 import { useState } from "preact/hooks";
 import { clockSec } from "../format";
 import { backend, isLocal, local, toast, useAsync } from "../store";
-import type { LocalStatus, UpdateInfo } from "../types";
+import type { DeviceAutoUpdate, LocalStatus, UpdateInfo } from "../types";
 import type { SyncSettings } from "../types";
 import { Banner, ErrorBox, Loading, PageHead, Pill, RefreshBar, Spinner, useAction } from "../ui";
 
@@ -36,6 +36,7 @@ export function Settings({ status }: { status: LocalStatus | null }) {
     <>
       <PageHead title="Settings and about" />
       <SyncSchedule />
+      {isLocal() && <DeviceUpdates />}
       <section class="block" aria-label="Connection">
         <header>
           <h2>Connection</h2>
@@ -86,7 +87,7 @@ export function Settings({ status }: { status: LocalStatus | null }) {
                   ) : status && !upd.data.error ? (
                     <Pill level="ok">Up to date</Pill>
                   ) : null}
-                  {upd.data.newer && <div class="small muted">Run <code>foxsync update</code>. The background service also updates itself daily unless the server policy switches that off.</div>}
+                  {upd.data.newer && <div class="small muted">Run <code>foxsync update</code>{isLocal() ? ", or use Install under Updates above" : ""}. The background service installs updates itself unless automatic updates are switched off (below the sync schedule) or the server policy forbids it.</div>}
                 </>
               )}
               {upd.data?.error && <span class="muted small">{upd.data.error}</span>}
@@ -170,7 +171,7 @@ function SyncSchedule() {
         </span>
       </header>
       {st.error && <ErrorBox error={st.error} retry={st.reload} what="Could not load the sync settings" />}
-      {st.data && <ScheduleForm key={JSON.stringify([st.data.push_every_min, st.data.poll_every_min, st.data.paused])} s={st.data} savedAt={savedAt} onSaved={() => (setSavedAt(Date.now()), st.reload())} />}
+      {st.data && <ScheduleForm key={JSON.stringify([st.data.push_every_min, st.data.poll_every_min, st.data.paused, st.data.auto_update ?? null])} s={st.data} savedAt={savedAt} onSaved={() => (setSavedAt(Date.now()), st.reload())} />}
     </section>
   );
 }
@@ -180,6 +181,8 @@ function ScheduleForm({ s, savedAt, onSaved }: { s: SyncSettings; savedAt: numbe
   const [push, setPush] = useState(s.push_every_min === null ? "" : String(s.push_every_min));
   const [poll, setPoll] = useState(s.poll_every_min === null ? "" : String(s.poll_every_min));
   const [paused, setPaused] = useState(s.paused);
+  const [auto, setAuto] = useState(s.auto_update ?? true);
+  const [autoTouched, setAutoTouched] = useState(false);
   const a = useAction();
   const pb = s.bounds?.push_every_min ?? [1, 240];
   const lb = s.bounds?.poll_every_min ?? [1, 60];
@@ -187,7 +190,7 @@ function ScheduleForm({ s, savedAt, onSaved }: { s: SyncSettings; savedAt: numbe
   const bad = (v: string, b: number[]) => v.trim() !== "" && (!Number.isInteger(Number(v)) || Number(v) < b[0]! || Number(v) > b[1]!);
   const invalid = bad(push, pb) || bad(poll, lb);
   const save = async () => {
-    const r = await a.run(() => backend.setSettings({ push_every_min: num(push), poll_every_min: num(poll), paused }));
+    const r = await a.run(() => backend.setSettings({ push_every_min: num(push), poll_every_min: num(poll), paused, auto_update: autoTouched ? auto : (s.auto_update ?? null) }));
     if (r) {
       toast("Sync schedule saved. Computers pick it up within about a minute.");
       onSaved();
@@ -214,6 +217,12 @@ function ScheduleForm({ s, savedAt, onSaved }: { s: SyncSettings; savedAt: numbe
         </label>
       </div>
       <label class="row">
+        <input type="checkbox" checked={auto} onChange={(e) => (setAuto((e.target as HTMLInputElement).checked), setAutoTouched(true))} data-testid="auto-update" /> Install updates automatically on every computer of this account
+      </label>
+      <div class="muted small">
+        On by default. When off, each computer still checks daily and shows "Update available" with an Install button; <code>foxsync update</code> always works. A single computer can override this (see Updates).
+      </div>
+      <label class="row">
         <input type="checkbox" checked={paused} onChange={(e) => setPaused((e.target as HTMLInputElement).checked)} data-testid="pause-all" /> Pause all syncing on every computer of this account
       </label>
       {paused && <div class="muted small">Computers keep checking this page's settings, but upload and download nothing until you untick this. A manual "Sync now" on a computer still works.</div>}
@@ -231,6 +240,118 @@ function ScheduleForm({ s, savedAt, onSaved }: { s: SyncSettings; savedAt: numbe
         {savedAt && <span class="muted small" data-testid="schedule-saved">Saved at {clockSec(savedAt)}</span>}
       </div>
       {a.error && <ErrorBox error={a.error} what="Could not save" />}
+    </div>
+  );
+}
+
+const DEVICE_LABEL: Record<DeviceAutoUpdate, string> = { account: "Use the account setting", always: "Always install automatically", never: "Never install automatically" };
+
+/** Local GUI: this computer's own override of "install updates automatically", the effective value and a waiting update. */
+function DeviceUpdates() {
+  const st = useAsync(() => backend.settings(), []);
+  const a = useAction();
+  const i = useAction();
+  const [out, setOut] = useState<string[] | null>(null);
+  const eff = st.data?.auto_update_effective;
+  const pending = st.data?.update_pending;
+  const setMode = async (mode: DeviceAutoUpdate) => {
+    const r = await a.run(() => local().setDeviceAutoUpdate(mode));
+    if (r) {
+      toast("Saved for this computer only.");
+      st.reload();
+    }
+  };
+  const install = async () => {
+    const r = await i.run(() => local().installUpdate());
+    if (r) {
+      setOut(r);
+      st.reload();
+    }
+  };
+  return (
+    <section class="block" aria-label="Updates">
+      <header>
+        <h2>Updates</h2>
+        <span class="sub">Automatic updates for this computer</span>
+      </header>
+      {st.error && <ErrorBox error={st.error} retry={st.reload} what="Could not load the update settings" />}
+      {eff && (
+        <div class="card pad stack" data-testid="device-updates">
+          <label class="field">
+            On this computer
+            <select class="input" style="max-width:20em" value={eff.device} disabled={a.busy} onChange={(e) => setMode((e.target as HTMLSelectElement).value as DeviceAutoUpdate)} data-testid="device-auto-update" aria-label="Automatic updates on this computer">
+              {(Object.keys(DEVICE_LABEL) as DeviceAutoUpdate[]).map((m) => (
+                <option key={m} value={m}>
+                  {DEVICE_LABEL[m]}
+                </option>
+              ))}
+            </select>
+            <span class="hint">
+              A work computer may need different behaviour than the rest of the account. Kept on this computer only. Now: updates are installed {eff.on ? "automatically" : "only when you choose"} ({eff.source}).
+            </span>
+          </label>
+          {eff.policy_off && <div class="muted small">The server owner switched automatic updates off for everyone; this overrides every setting.</div>}
+          {pending ? (
+            <div class="row" data-testid="update-pending">
+              <Pill level="warn">Update available</Pill> <span class="mono">{pending.version}</span>
+              <button class="btn primary" data-testid="install-update" disabled={i.busy} onClick={install}>
+                {i.busy && <Spinner label="Installing" />} Install
+              </button>
+            </div>
+          ) : (
+            <div class="muted small">No update is waiting.</div>
+          )}
+          {out && (
+            <div class="small" data-testid="install-output">
+              {out.map((l) => (
+                <div key={l} class="mono">
+                  {l}
+                </div>
+              ))}
+              <div class="muted">Close and reopen foxsync windows to use the new version.</div>
+            </div>
+          )}
+          {i.error && <ErrorBox error={i.error} what="Could not install the update" />}
+          {a.error && <ErrorBox error={a.error} what="Could not save" />}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Overview banner (local GUI): a newer release is waiting and automatic installs are off. */
+export function UpdateBanner() {
+  const st = useAsync(() => local().status(), []);
+  const i = useAction();
+  const [out, setOut] = useState<string[] | null>(null);
+  const p = st.data?.update_pending;
+  if (!p && !out) return null;
+  return (
+    <div style="margin-bottom:12px" data-testid="update-banner">
+      <Banner level="info" title={out ? "foxsync was updated" : `Update available: ${p!.version}`}>
+        {out ? (
+          out.join(" ")
+        ) : (
+          <>
+            A newer version is ready. Updates are not installed automatically here.
+            <div style="margin-top:8px">
+              <button
+                class="btn primary"
+                data-testid="install-update-banner"
+                disabled={i.busy}
+                onClick={async () => {
+                  const r = await i.run(() => local().installUpdate());
+                  if (r) setOut(r);
+                  st.reload();
+                }}
+              >
+                {i.busy && <Spinner label="Installing" />} Install
+              </button>
+            </div>
+            {i.error && <ErrorBox error={i.error} what="Could not install the update" />}
+          </>
+        )}
+      </Banner>
     </div>
   );
 }

@@ -10,6 +10,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"syscall"
+	"time"
 
 	"foxsync/internal/release"
 	"foxsync/internal/service"
@@ -95,6 +96,7 @@ func cmdUpdate(ctx context.Context, st *state.State, args []string, out, errw io
 	if err != nil {
 		return err
 	}
+	noteUpdateState(st, stt)
 	fmt.Fprintf(out, "installed: %s\nlatest:    %s", version, stt.Latest)
 	if stt.PublishedAt != "" {
 		fmt.Fprintf(out, " (published %s)", stt.PublishedAt)
@@ -121,6 +123,7 @@ func cmdUpdate(ctx context.Context, st *state.State, args []string, out, errw io
 	if err != nil {
 		return err
 	}
+	_ = st.SetPendingUpdate(nil) // installed: the "update available" offer is gone (also for a still-running GUI or tray)
 	if res.OnDisk {
 		fmt.Fprintf(out, "%s is already installed on disk\n", res.To)
 	} else {
@@ -161,6 +164,33 @@ func restartSelf(st *state.State, log func(msg string, kv ...any)) {
 	if err := syscall.Exec(exePath, os.Args, os.Environ()); err != nil {
 		log("re-exec failed; keeping the old process until the next restart", "err", err)
 	}
+}
+
+// noteUpdateState records (or clears) the "update available" note after a manual look at the release.
+func noteUpdateState(st *state.State, stt *release.Status) {
+	if stt.Newer {
+		_ = st.RecordUpdate(stt.Latest, time.Now().UnixMilli())
+	} else {
+		_ = st.SetPendingUpdate(nil)
+	}
+}
+
+// daemonCheckUpdate only looks: the latest published version and whether it is newer than this binary
+// (used while automatic installs are off).
+func daemonCheckUpdate(ctx context.Context, st *state.State) (string, bool, error) {
+	u, err := updaterFor(st, "")
+	if err != nil {
+		return "", false, err
+	}
+	m, err := u.Fetch(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	stt, err := u.Compare(m)
+	if err != nil {
+		return "", false, err
+	}
+	return stt.Latest, stt.Newer, nil
 }
 
 // daemonAutoUpdate is the daemon's daily check. It never downgrades. It returns whether the binary
@@ -211,6 +241,7 @@ func updateInfo(ctx context.Context, st *state.State) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	noteUpdateState(st, stt)
 	info["latest"], info["newer"], info["unsupported"], info["min_version"], info["published_at"] = stt.Latest, stt.Newer, stt.Unsupported, stt.MinVersion, stt.PublishedAt
 	return info, nil
 }

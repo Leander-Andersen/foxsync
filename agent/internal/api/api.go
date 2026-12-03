@@ -743,6 +743,8 @@ type SyncSettings struct {
 	PushEveryMin *int `json:"push_every_min"`
 	PollEveryMin *int `json:"poll_every_min"`
 	Paused       bool `json:"paused"`
+	// AutoUpdate: the account's "install updates automatically" (nil = not set = on).
+	AutoUpdate *bool `json:"auto_update"`
 }
 
 // SyncConfig is what a daemon reads on its poll: the account's sync-request stamp and sync settings.

@@ -34,8 +34,10 @@ type Options struct {
 	Commit  string
 	// Update checks the signed release on the server (nil = not available). The result is cached by the server.
 	Update func(ctx context.Context) (map[string]any, error)
-	Assets fs.FS // the built SPA (index.html at the root)
-	Log    io.Writer
+	// Install runs what `foxsync update` runs (nil = not available); it writes the same lines to out.
+	Install func(ctx context.Context, out io.Writer) error
+	Assets  fs.FS // the built SPA (index.html at the root)
+	Log     io.Writer
 	// OpenEngine builds the engine (default engine.Open); replaced in tests.
 }
 

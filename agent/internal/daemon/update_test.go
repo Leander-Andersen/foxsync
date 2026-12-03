@@ -87,3 +87,104 @@ func TestAutoUpdateFailureIsLoggedNotFatal(t *testing.T) {
 		t.Fatalf("log=%s", log)
 	}
 }
+
+func bptr(b bool) *bool { return &b }
+
+// automatic installs off (account setting): the daily check only records "update available", nothing is installed
+func TestAutoUpdateOffRecordsButDoesNotInstall(t *testing.T) {
+	d, e, log, _ := updDaemon(t, true)
+	if err := d.St.SaveSyncSettings(state.SyncSettingsCache{AutoUpdate: bptr(false)}); err != nil {
+		t.Fatal(err)
+	}
+	installs, restarts := 0, 0
+	d.Opt.AutoUpdate = func(context.Context) (bool, string, error) { installs++; return true, "x", nil }
+	d.Opt.CheckUpdate = func(context.Context) (string, bool, error) { return "0.0.2", true, nil }
+	d.Opt.Restart = func(func(string, ...any)) { restarts++ }
+	d.maybeUpdate(context.Background(), e)
+	if installs != 0 || restarts != 0 {
+		t.Fatalf("installed while off: installs=%d restarts=%d log=%s", installs, restarts, log)
+	}
+	p := d.St.LoadPendingUpdate("0.0.1")
+	if p == nil || p.Version != "0.0.2" || p.PolicyOff {
+		t.Fatalf("pending=%+v log=%s", p, log)
+	}
+	if !strings.Contains(log.String(), "update available") {
+		t.Fatalf("log=%s", log)
+	}
+	// up to date again: the note is cleared on the next check
+	_ = os.Remove(d.updateStamp())
+	d.Opt.CheckUpdate = func(context.Context) (string, bool, error) { return "0.0.1", false, nil }
+	d.maybeUpdate(context.Background(), e)
+	if d.St.LoadPendingUpdate("0.0.1") != nil {
+		t.Fatal("note not cleared")
+	}
+}
+
+// the device override beats the account setting, in both directions
+func TestAutoUpdateDeviceOverride(t *testing.T) {
+	d, e, _, _ := updDaemon(t, true)
+	_ = d.St.SaveSyncSettings(state.SyncSettingsCache{AutoUpdate: bptr(false)})
+	_ = d.St.SetDeviceAutoUpdate(state.DeviceAlways)
+	installs := 0
+	d.Opt.AutoUpdate = func(context.Context) (bool, string, error) { installs++; return true, "0.0.1 -> 0.0.2", nil }
+	d.Opt.CheckUpdate = func(context.Context) (string, bool, error) {
+		t.Fatal("must install, not only look")
+		return "", false, nil
+	}
+	d.Opt.Restart = func(func(string, ...any)) {}
+	_ = d.St.SetPendingUpdate(&state.PendingUpdate{Version: "0.0.2"})
+	d.maybeUpdate(context.Background(), e)
+	if installs != 1 {
+		t.Fatalf("always: installs=%d", installs)
+	}
+	if d.St.LoadPendingUpdate("0.0.1") != nil {
+		t.Fatal("note must be cleared after the install")
+	}
+	// never, with the account on
+	d2, e2, _, _ := updDaemon(t, true)
+	_ = d2.St.SaveSyncSettings(state.SyncSettingsCache{AutoUpdate: bptr(true)})
+	_ = d2.St.SetDeviceAutoUpdate(state.DeviceNever)
+	d2.Opt.AutoUpdate = func(context.Context) (bool, string, error) { t.Fatal("never means never"); return true, "", nil }
+	d2.Opt.CheckUpdate = func(context.Context) (string, bool, error) { return "0.0.2", true, nil }
+	d2.maybeUpdate(context.Background(), e2)
+	if d2.St.LoadPendingUpdate("0.0.1") == nil {
+		t.Fatal("never: the update must still be reported")
+	}
+}
+
+// the server policy is a hard off: it wins over a device "always"; the update is still reported (policy flag set)
+func TestAutoUpdatePolicyOffBeatsDeviceAlways(t *testing.T) {
+	d, e, log, _ := updDaemon(t, false)
+	_ = d.St.SetDeviceAutoUpdate(state.DeviceAlways)
+	_ = d.St.SaveSyncSettings(state.SyncSettingsCache{AutoUpdate: bptr(true)})
+	d.Opt.AutoUpdate = func(context.Context) (bool, string, error) {
+		t.Fatal("policy off must never install")
+		return true, "", nil
+	}
+	d.Opt.CheckUpdate = func(context.Context) (string, bool, error) { return "0.0.2", true, nil }
+	d.maybeUpdate(context.Background(), e)
+	p := d.St.LoadPendingUpdate("0.0.1")
+	if p == nil || !p.PolicyOff || !strings.Contains(log.String(), "auto_update=false") {
+		t.Fatalf("pending=%+v log=%s", p, log)
+	}
+}
+
+// turning automatic installs on while an update waits installs it at the next look, not tomorrow
+func TestAutoUpdateTurnedOnInstallsWaitingUpdate(t *testing.T) {
+	d, e, _, _ := updDaemon(t, true)
+	_ = d.St.SaveSyncSettings(state.SyncSettingsCache{AutoUpdate: bptr(false)})
+	installs := 0
+	d.Opt.AutoUpdate = func(context.Context) (bool, string, error) { installs++; return true, "0.0.1 -> 0.0.2", nil }
+	d.Opt.CheckUpdate = func(context.Context) (string, bool, error) { return "0.0.2", true, nil }
+	d.Opt.Restart = func(func(string, ...any)) {}
+	d.maybeUpdate(context.Background(), e) // off: records
+	d.maybeUpdate(context.Background(), e) // still off, stamp fresh: nothing
+	if installs != 0 {
+		t.Fatal("installed while off")
+	}
+	_ = d.St.SaveSyncSettings(state.SyncSettingsCache{AutoUpdate: bptr(true)}) // the web app switched it on
+	d.maybeUpdate(context.Background(), e)
+	if installs != 1 {
+		t.Fatalf("installs=%d", installs)
+	}
+}

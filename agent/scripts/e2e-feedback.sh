@@ -84,6 +84,37 @@ B settings --paused false --poll-every default --push-every default >/dev/null 2
 wait_for 15 grep -q 'paused="false"' $LOGB
 B settings > $SCR/set2.out 2>&1
 check "back to the defaults, not paused" bash -c "grep -q 'every 10 min  (built-in default)' $SCR/set2.out && grep -q 'paused (account):    no' $SCR/set2.out"
+echo "##### automatic updates: account setting, device override, CLI parity (DESIGN section 22)"
+srv_auto() { app_api $ADMIN_EMAIL GET /app/api/settings | json_get auto_update; }
+B settings > $SCR/au0.out 2>&1; sed 's/^/    /' $SCR/au0.out
+check "default: install updates automatically = yes (default)" grep -q 'install updates automatically:   yes  (default)' $SCR/au0.out
+check "...account setting not set, this computer follows the account" bash -c "grep -q 'account setting:               not set (default on)' $SCR/au0.out && grep -q 'this computer:                 use the account setting' $SCR/au0.out"
+check "server: auto_update is null (not set) by default, default on" test "$(srv_auto) $(app_api $ADMIN_EMAIL GET /app/api/settings | json_get defaults.auto_update)" = "None true"
+app_api $ADMIN_EMAIL PUT /app/api/settings '{"auto_update":false}' >/dev/null
+wait_for 15 grep -q 'auto_update="false"' $LOGB
+check "the running daemon saw the web change (logged)" grep -q 'sync settings changed in the web app.*auto_update="false"' $LOGB
+B settings > $SCR/au1.out 2>&1
+check "web app off: effective no, source account setting" bash -c "grep -q 'install updates automatically:   no  (account setting (web app))' $SCR/au1.out && grep -q 'account setting:               off' $SCR/au1.out"
+check "the last known value is cached for offline use" grep -q '"auto_update":false' $HOMEB/.local/share/foxsync/sync-settings.json
+B settings --device-auto-update always > $SCR/au2.out 2>&1
+check "device override always beats account off" bash -c "grep -q 'install updates automatically:   yes  (this device.s setting)' $SCR/au2.out && grep -q 'this computer:                 always' $SCR/au2.out"
+check "the override is a local file, mode 600" bash -c "test \$(stat -c %a $HOMEB/.local/share/foxsync/auto-update-device) = 600 && grep -q always $HOMEB/.local/share/foxsync/auto-update-device"
+B settings --device-auto-update never >/dev/null 2>&1; app_api $ADMIN_EMAIL PUT /app/api/settings '{"auto_update":true}' >/dev/null
+B settings > $SCR/au3.out 2>&1
+check "device never beats account on" grep -q 'install updates automatically:   no  (this device.s setting)' $SCR/au3.out
+B settings --device-auto-update account >/dev/null 2>&1
+check "device account removes the override file" bash -c "! test -e $HOMEB/.local/share/foxsync/auto-update-device"
+B settings --auto-update off > $SCR/au4.out 2>&1
+check "CLI --auto-update off changes the account setting (server)" test "$(srv_auto)" = false
+check "...and prints it as the account setting" grep -q 'install updates automatically:   no  (account setting (web app))' $SCR/au4.out
+B settings --auto-update on >/dev/null 2>&1
+check "CLI --auto-update on" test "$(srv_auto)" = true
+B settings --auto-update default >/dev/null 2>&1
+check "CLI --auto-update default clears it" test "$(srv_auto)" = None
+B settings --auto-update maybe >/dev/null 2>&1; check "--auto-update with a bad value is a usage error" test $? -eq 2
+B settings --device-auto-update sometimes >/dev/null 2>&1; check "--device-auto-update with a bad value is a usage error" test $? -eq 2
+bad=$(app_api $ADMIN_EMAIL PUT /app/api/settings '{"auto_update":"yes"}' 2>&1); check "a non-boolean is refused by the server" bash -c "echo '$bad' | grep -q invalid_auto_update"
+check "the overview carries the account value for the web app" test -n "$(app_api $ADMIN_EMAIL GET /app/api/overview | json_get account.sync_settings.auto_update)"
 echo "##### offline: the last known settings are kept"
 app_api $ADMIN_EMAIL PUT /app/api/settings '{"push_every_min":7}' >/dev/null
 B settings >/dev/null 2>&1

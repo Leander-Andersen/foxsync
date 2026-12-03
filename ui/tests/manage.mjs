@@ -218,6 +218,30 @@ await step("the sync schedule is editable in the local GUI and saves to the acco
   const out = await cli("settings");
   return /every 5 min {2}\(account setting/.test(out) && /every 2 min {2}\(account setting/.test(out);
 });
+await step("local GUI: 'Install updates automatically' is on by default, can be turned off for the account", async () => {
+  await a.getByTestId("auto-update").waitFor();
+  const before = await a.getByTestId("auto-update").isChecked();
+  await a.getByTestId("auto-update").uncheck();
+  await a.getByTestId("save-schedule").click();
+  await a.getByTestId("schedule-saved").waitFor();
+  await snap(a, "a11b-auto-update-off");
+  const out = await cli("settings");
+  return before && /install updates automatically: +no +\(account setting \(web app\)\)/.test(out);
+});
+await step("local GUI: this computer's own override (Always / Never / account) is saved locally and shown with its source", async () => {
+  await a.getByTestId("device-auto-update").waitFor();
+  await a.getByTestId("device-auto-update").selectOption("always");
+  await a.getByText(/updates are installed automatically \(this device's setting\)/).waitFor();
+  await snap(a, "a11c-device-always");
+  const always = /install updates automatically: +yes +\(this device's setting\)/.test(await cli("settings"));
+  await a.getByTestId("device-auto-update").selectOption("never");
+  await a.getByText(/updates are installed only when you choose \(this device's setting\)/).waitFor();
+  const never = /install updates automatically: +no +\(this device's setting\)/.test(await cli("settings"));
+  await a.getByTestId("device-auto-update").selectOption("account");
+  await a.getByText(/updates are installed only when you choose \(account setting \(web app\)\)/).waitFor();
+  return always && never;
+});
+await step("local GUI: no update waiting, so no Install button", async () => (await a.getByTestId("install-update").count()) === 0);
 
 console.log("##### web app (remote mode)");
 const w = await newPage({ extraHTTPHeaders: { "X-Dev-Email": USER } });
@@ -265,6 +289,17 @@ await step("web: the sync schedule shows the values saved from the local GUI and
   await w.getByTestId("save-schedule").click();
   await sleep(800);
   return poll === "2" && paused && /paused \(account\): +no/.test(await cli("settings"));
+});
+await step("web: the account's 'Install updates automatically' shows the value saved from the local GUI and can be turned back on", async () => {
+  await w.goto(SERVER + "/app/#/settings");
+  await w.getByTestId("auto-update").waitFor();
+  await w.waitForFunction(() => document.querySelector('[data-testid="auto-update"]')?.checked === false);
+  await snap(w, "w5-auto-update-off");
+  const noDeviceBlock = (await w.getByTestId("device-auto-update").count()) === 0; // a computer's own override is local-only
+  await w.getByTestId("auto-update").check();
+  await w.getByTestId("save-schedule").click();
+  await w.getByTestId("schedule-saved").waitFor();
+  return noDeviceBlock && /install updates automatically: +yes +\(account setting \(web app\)\)/.test(await cli("settings"));
 });
 
 await browser.close();

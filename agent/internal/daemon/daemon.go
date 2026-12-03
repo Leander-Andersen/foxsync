@@ -51,6 +51,9 @@ type Options struct {
 	Version     string
 	UpdateEvery time.Duration
 	AutoUpdate  func(ctx context.Context) (updated bool, detail string, err error)
+	// CheckUpdate only looks (cheap): the latest published version and whether it is newer. Used while automatic
+	// installs are off, so the GUI / tray / status can offer "Update available - Install" (DESIGN section 22).
+	CheckUpdate func(ctx context.Context) (latest string, newer bool, err error)
 	Restart     func(log func(msg string, kv ...any))
 }
 
@@ -65,7 +68,7 @@ func (o *Options) defaults() {
 		o.Tick = 5 * time.Second
 	}
 	if o.UpdateEvery <= 0 {
-		o.UpdateEvery = 24 * time.Hour
+		o.UpdateEvery = testknob.Millis("FOXSYNC_TEST_UPDATE_MS", 24*time.Hour)
 	}
 	if o.Log == nil {
 		o.Log = os.Stderr
@@ -106,6 +109,9 @@ type Daemon struct {
 
 	diagAt          time.Time // last diagnostics flush (TEMPORARY, see internal/diag)
 	updateOffLogged bool
+	autoSeen        bool // autoPrev is valid
+	autoPrev        bool // the effective "install updates automatically" at the last look
+	pendingLogged   string
 	dirty           bool      // something changed since the last variant report
 	reportedAt      time.Time // last variant report
 }
@@ -659,12 +665,12 @@ func (d *Daemon) maybeSyncConfig(ctx context.Context, e *engine.Engine) {
 	}
 	d.cfgErr = ""
 	old := d.seenSettings
-	cur := state.SyncSettingsCache{PushEveryMin: sc.Settings.PushEveryMin, PollEveryMin: sc.Settings.PollEveryMin, Paused: sc.Settings.Paused, FetchedAt: time.Now().UnixMilli()}
-	changed := !eqInt(old.PushEveryMin, cur.PushEveryMin) || !eqInt(old.PollEveryMin, cur.PollEveryMin) || old.Paused != cur.Paused
+	cur := state.SyncSettingsCache{PushEveryMin: sc.Settings.PushEveryMin, PollEveryMin: sc.Settings.PollEveryMin, Paused: sc.Settings.Paused, AutoUpdate: sc.Settings.AutoUpdate, FetchedAt: time.Now().UnixMilli()}
+	changed := !eqInt(old.PushEveryMin, cur.PushEveryMin) || !eqInt(old.PollEveryMin, cur.PollEveryMin) || old.Paused != cur.Paused || !eqBool(old.AutoUpdate, cur.AutoUpdate)
 	_ = d.St.SaveSyncSettings(cur)
 	d.seenSettings = cur
 	if changed && !first {
-		d.log("info", "sync settings changed in the web app", "push_every_min", intStr(cur.PushEveryMin), "poll_every_min", intStr(cur.PollEveryMin), "paused", cur.Paused)
+		d.log("info", "sync settings changed in the web app", "push_every_min", intStr(cur.PushEveryMin), "poll_every_min", intStr(cur.PollEveryMin), "paused", cur.Paused, "auto_update", boolStr(cur.AutoUpdate))
 	}
 	d.applyIntervals(e.Cfg)
 	if cur.Paused || d.St.UserPaused() || sc.SyncRequestedAt == nil {
@@ -703,7 +709,14 @@ func (d *Daemon) maybeSyncConfig(ctx context.Context, e *engine.Engine) {
 	}
 }
 
-func eqInt(a, b *int) bool { return (a == nil && b == nil) || (a != nil && b != nil && *a == *b) }
+func eqInt(a, b *int) bool   { return (a == nil && b == nil) || (a != nil && b != nil && *a == *b) }
+func eqBool(a, b *bool) bool { return (a == nil && b == nil) || (a != nil && b != nil && *a == *b) }
+func boolStr(a *bool) string {
+	if a == nil {
+		return "default"
+	}
+	return fmt.Sprint(*a)
+}
 func intStr(a *int) string {
 	if a == nil {
 		return "default"
@@ -713,28 +726,45 @@ func intStr(a *int) string {
 
 func (d *Daemon) updateStamp() string { return filepath.Join(d.St.Env.DataDir, "update-check") }
 
-// maybeUpdate is the daily self-update check (see Options.AutoUpdate).
+// maybeUpdate is the daily update check (see Options.AutoUpdate). The effective "install updates automatically"
+// (server policy > this device > account > default on) decides what a check does: install, or only record that a
+// newer release exists. Turning it on while an update is waiting installs it at the next look instead of tomorrow.
 func (d *Daemon) maybeUpdate(ctx context.Context, e *engine.Engine) {
 	if d.Opt.AutoUpdate == nil || ctx.Err() != nil {
 		return
 	}
+	eff := d.St.EffectiveAutoUpdate(e.Pol.AutoUpdateEnabled())
+	turnedOn := d.autoSeen && !d.autoPrev && eff.On
+	if !d.autoSeen || d.autoPrev != eff.On {
+		d.log("info", "automatic updates", "install_automatically", eff.On, "source", eff.Source)
+	}
+	d.autoSeen, d.autoPrev = true, eff.On
+	due := true
 	if b, err := os.ReadFile(d.updateStamp()); err == nil {
 		var ts int64
 		if _, err := fmt.Sscan(strings.TrimSpace(string(b)), &ts); err == nil && time.Since(time.Unix(ts, 0)) < d.Opt.UpdateEvery {
-			return
+			due = false
 		}
 	}
-	if !e.Pol.AutoUpdateEnabled() {
-		if !d.updateOffLogged {
-			d.updateOffLogged = true
-			d.log("info", "self-update is switched off by the server policy (auto_update=false)")
-		}
+	if !due && turnedOn && d.St.LoadPendingUpdate(d.Opt.Version) != nil {
+		due = true
+	}
+	if !due {
 		return
 	}
-	d.updateOffLogged = false
+	if eff.PolicyOff && !d.updateOffLogged {
+		d.updateOffLogged = true
+		d.log("info", "self-update is switched off by the server policy (auto_update=false); only checking for a newer release")
+	} else if !eff.PolicyOff {
+		d.updateOffLogged = false
+	}
 	_ = os.WriteFile(d.updateStamp(), []byte(fmt.Sprint(time.Now().Unix())+"\n"), 0o600) // before the call: a failing check is not retried every tick
 	uctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
+	if !eff.On {
+		d.checkOnly(uctx, eff)
+		return
+	}
 	updated, detail, err := d.Opt.AutoUpdate(uctx)
 	switch {
 	case err != nil && errors.Is(err, release.ErrPlaceholderKey):
@@ -744,11 +774,39 @@ func (d *Daemon) maybeUpdate(ctx context.Context, e *engine.Engine) {
 		d.log("warn", "update check failed", "err", err)
 		diag.Warn("update_check_failed", "", map[string]any{"msg": err.Error()})
 	case updated:
+		_ = d.St.SetPendingUpdate(nil)
 		d.log("info", "agent updated; restarting", "detail", detail, "from", d.Opt.Version)
 		if d.Opt.Restart != nil {
 			d.Opt.Restart(func(msg string, kv ...any) { d.log("info", msg, kv...) })
 		}
 	default:
+		_ = d.St.SetPendingUpdate(nil)
 		d.log("info", "update check", "result", detail)
+	}
+}
+
+// checkOnly is the check while automatic installs are off: look, record "update available: X.Y.Z" (or clear it),
+// install nothing.
+func (d *Daemon) checkOnly(ctx context.Context, eff state.AutoUpdate) {
+	if d.Opt.CheckUpdate == nil {
+		return
+	}
+	latest, newer, err := d.Opt.CheckUpdate(ctx)
+	switch {
+	case err != nil && errors.Is(err, release.ErrPlaceholderKey):
+		d.log("info", "self-update is disabled: the release signing key is not configured in this build")
+		d.Opt.AutoUpdate = nil
+	case err != nil:
+		d.log("warn", "update check failed", "err", err)
+		diag.Warn("update_check_failed", "", map[string]any{"msg": err.Error()})
+	case newer:
+		_ = d.St.SetPendingUpdate(&state.PendingUpdate{Version: latest, CheckedAt: time.Now().UnixMilli(), PolicyOff: eff.PolicyOff})
+		if d.pendingLogged != latest {
+			d.pendingLogged = latest
+			d.log("info", "update available; not installed because automatic installs are off", "latest", latest, "source", eff.Source)
+		}
+	default:
+		_ = d.St.SetPendingUpdate(nil)
+		d.log("info", "update check", "result", "up to date ("+latest+")")
 	}
 }

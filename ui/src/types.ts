@@ -65,7 +65,7 @@ export interface AccountSummary {
   key_ids: string[];
   /** "Ask my computers to sync": server time of the last request */
   sync_requested_at?: number | null;
-  sync_settings?: { push_every_min: number | null; poll_every_min: number | null; paused: boolean };
+  sync_settings?: { push_every_min: number | null; poll_every_min: number | null; paused: boolean; auto_update?: boolean | null };
 }
 export interface KeyNeed {
   profile_id: string;
@@ -144,6 +144,7 @@ export interface LocalStatus {
   stage?: SetupStage;
   paused?: boolean;
   account_paused?: boolean;
+  update_pending?: PendingUpdate | null;
   checked_at?: number;
   last_sync_at?: number;
   linked: number;
@@ -371,17 +372,35 @@ export interface EffectiveInterval {
   minutes: number;
   source: string;
 }
+/** Local GUI: "install updates automatically" after the precedence (server policy > this device > account > default on). */
+export interface AutoUpdateEffective {
+  on: boolean;
+  source: string;
+  account: boolean | null;
+  device: DeviceAutoUpdate;
+  policy_off: boolean;
+}
+export type DeviceAutoUpdate = "account" | "always" | "never";
+/** A newer release the background sync found and that is not installed. */
+export interface PendingUpdate {
+  version: string;
+  checked_at?: number;
+}
 export interface SyncSettings {
   push_every_min: number | null;
   poll_every_min: number | null;
   paused: boolean;
+  /** the account's "install updates automatically"; null = not set = on */
+  auto_update?: boolean | null;
   /** local GUI only */
+  auto_update_effective?: AutoUpdateEffective;
+  update_pending?: PendingUpdate | null;
   effective_push?: EffectiveInterval;
   effective_poll?: EffectiveInterval;
   fetched_at?: number;
   offline?: boolean;
   bounds?: { push_every_min: number[]; poll_every_min: number[] };
-  defaults?: { push_every_min: number; poll_every_min: number };
+  defaults?: { push_every_min: number; poll_every_min: number; auto_update?: boolean };
 }
 export interface NewProfileResult {
   path: string;

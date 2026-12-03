@@ -21,7 +21,8 @@ type SyncSettingsCache struct {
 	PushEveryMin *int  `json:"push_every_min"`
 	PollEveryMin *int  `json:"poll_every_min"`
 	Paused       bool  `json:"paused"`
-	FetchedAt    int64 `json:"fetched_at"` // unix ms of the last successful fetch (0 = never)
+	AutoUpdate   *bool `json:"auto_update"` // account-level "install updates automatically"; nil = not set = on
+	FetchedAt    int64 `json:"fetched_at"`  // unix ms of the last successful fetch (0 = never)
 }
 
 func (s *State) LoadSyncSettings() SyncSettingsCache {
