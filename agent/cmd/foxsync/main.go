@@ -977,13 +977,14 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 	// lets `foxsync gui` and the tray reuse this server instead of starting another one
 	_ = st.SaveUISession(state.UISession{URL: url, PID: os.Getpid()})
 	defer st.ClearUISession(os.Getpid())
-	fmt.Fprintf(out, "foxsync ui: %s\n", url)
-	fmt.Fprintln(out, "This address contains a one-time access token for this run. Do not share it. Press Ctrl+C to stop.")
+	launch := srv.LaunchURL("")
+	fmt.Fprintf(out, "foxsync ui: %s\n", launch)
+	fmt.Fprintln(out, "This address works once and for a minute; for a new one run: foxsync gui. Press Ctrl+C to stop.")
 	if !*noOpen && localui.NoBrowser() {
 		fmt.Fprintln(errw, "FOXSYNC_NO_BROWSER is set; open the address above in your browser")
 	} else if !*noOpen {
 		if p, err := exec.LookPath("xdg-open"); err == nil {
-			c := exec.Command(p, url)
+			c := exec.Command(p, launch)
 			c.Stdin, c.Stdout, c.Stderr = nil, nil, nil
 			if c.Start() == nil {
 				go func() { _ = c.Wait() }()
@@ -1097,7 +1098,10 @@ func cmdGUI(ctx context.Context, st *state.State, args []string, out, errw io.Wr
 	if err != nil {
 		return err
 	}
-	url, err := localui.EnsureServer(ctx, st, exe)
+	if _, err := localui.EnsureServer(ctx, st, exe); err != nil {
+		return err
+	}
+	url, err := localui.LaunchURL(ctx, st, "")
 	if err != nil {
 		return err
 	}
@@ -1109,7 +1113,7 @@ func cmdGUI(ctx context.Context, st *state.State, args []string, out, errw io.Wr
 		fmt.Fprintln(errw, "no graphical session found (are you on SSH?); open this address in a browser on this computer:")
 	}
 	fmt.Fprintln(out, url)
-	fmt.Fprintln(out, "The address contains an access token for this run. Do not share it.")
+	fmt.Fprintln(out, "This address works once and for a minute; run foxsync gui again for a new one.")
 	return nil
 }
 

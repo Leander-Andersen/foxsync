@@ -49,19 +49,40 @@ export class ApiError extends Error {
 
 const TOKEN_KEY = "foxsync.ui.token";
 
-/** Move the one-run token from the URL fragment (#t=...) into sessionStorage and strip it. */
-export function adoptToken(): void {
-  const m = /[#&]t=([0-9a-f]{64})/.exec(location.hash);
+/**
+ * The page is opened with a one-time launch code (#c=..., valid about a minute, single use), never with
+ * the session token itself, so the token is not in the browser's command line or history. Strip the
+ * fragment at once, then trade the code for the token (POST /local-api/exchange) and keep that in
+ * sessionStorage. A reload or a second tab has no code: it uses the stored token, or the page says the
+ * link was used up.
+ */
+export async function adoptToken(): Promise<void> {
+  const m = /[#&]c=([0-9a-f]{32})/.exec(location.hash);
   if (!m) return;
-  try {
-    sessionStorage.setItem(TOKEN_KEY, m[1]!);
-  } catch {
-    /* storage blocked: the token stays in memory only */
-    memoryToken = m[1]!;
-  }
-  // `&go=/devices` after the token opens that page (the tray's "Share key with ..." entry)
+  const code = m[1]!;
+  // `&go=/devices` opens that page (the tray's "Share key with ..." entry)
   const go = /[#&]go=(\/[A-Za-z0-9/_-]*)/.exec(location.hash);
   history.replaceState(null, "", location.pathname + location.search + "#" + (go ? go[1] : "/"));
+  let tok = "";
+  try {
+    const res = await fetch("/local-api/exchange", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ code }),
+      cache: "no-store",
+      credentials: "same-origin",
+    });
+    if (res.ok) tok = ((await res.json()) as { token?: string }).token ?? "";
+  } catch {
+    /* the server is gone: the first request reports it */
+  }
+  if (!/^[0-9a-f]{64}$/.test(tok)) return; // used up or expired; an already stored token (reload) keeps working
+  try {
+    sessionStorage.setItem(TOKEN_KEY, tok);
+  } catch {
+    /* storage blocked: the token stays in memory only */
+    memoryToken = tok;
+  }
 }
 let memoryToken = "";
 function token(): string {

@@ -6,7 +6,7 @@ import "./styles.css";
 
 async function boot() {
   const root = document.getElementById("app")!;
-  adoptToken();
+  await adoptToken();
   let cfg;
   try {
     cfg = await loadConfig();

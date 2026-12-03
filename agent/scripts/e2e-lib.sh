@@ -105,6 +105,9 @@ enroll_with_approval() {
 }
 
 # wait_for <seconds> <command...>: poll every 0.2 s until the command succeeds (instead of a fixed sleep)
+# session_url <home>: the address (with the session token, for curl/Playwright helpers) in a device's ui-session.json.
+# What a browser is given is a one-time #c=<code> address; tests that need to open one mint it from this (ui/tests/launch.mjs).
+session_url() { python3 -I -c "import json,sys;print(json.load(open(sys.argv[1]))['url'])" "$1/.local/share/foxsync/ui-session.json" 2>/dev/null; }
 wait_for() {
   local end=$((SECONDS + $1)); shift
   while [ $SECONDS -lt $end ]; do "$@" >/dev/null 2>&1 && return 0; sleep 0.2; done

@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
+import { launch } from "./launch.mjs";
 
 const E = process.env;
 const need = (k) => E[k] ?? (console.error("missing env " + k), process.exit(2));
@@ -68,7 +69,7 @@ const noHScroll = (p) => p.evaluate(() => document.documentElement.scrollWidth <
 
 console.log("##### local GUI: Overview");
 const a = await newPage();
-await a.goto(URL_A);
+await a.goto(await launch(URL_A));
 await a.getByRole("heading", { name: "Profiles" }).waitFor();
 const card = a.locator('article[aria-label="Main profile"]');
 await step("overview: a profile card shows a pointer cursor and a chevron, and darkens its border on hover", async () => {
@@ -235,7 +236,7 @@ await step("web devices: the row opens the device page; the nested Revoke… but
 
 console.log("##### small screens (360 px)");
 const ph = await newPage({ viewport: { width: 360, height: 740 } });
-await ph.goto(URL_A);
+await ph.goto(await launch(URL_A));
 await ph.getByRole("heading", { level: 1 }).first().waitFor();
 for (const [name, h] of [["overview", "#/"], ["this-computer", "#/local"], ["local-detail", "#/local/" + encodeURIComponent((JSON.parse(await cli("profiles", "--json")).find((p) => p.name === "Nav unlinked") ?? {}).path ?? "")], ["devices", "#/devices"], ["settings", "#/settings"]]) {
   await step(`360 px: ${name} has no horizontal scroll and the row targets stay reachable`, async () => {
