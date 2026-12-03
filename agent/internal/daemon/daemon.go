@@ -109,6 +109,8 @@ type Daemon struct {
 	lastKeyErr     string
 	disabledUntil  time.Time // account disabled: no work until then
 	disabledLogged bool
+	quotaUntil     time.Time // 0.8.0: a quota refusal holds all work until then
+	quotaMsg       string    // the refusal last logged (log once per change)
 
 	pushEvery, pollEvery time.Duration // effective intervals (flag > web setting > config > default)
 	cfgAt                time.Time     // last sync-config fetch
@@ -503,9 +505,50 @@ func (d *Daemon) refreshKeys(ctx context.Context, e *engine.Engine) {
 	}
 }
 
+// quotaWait is how long all work pauses after a quota refusal: until the per-day commit limit resets (at most a
+// day), else a quarter of an hour (storage frees up when the owner deletes profiles or an administrator raises it).
+func quotaWait(ae *api.APIError) time.Duration {
+	if d := testknob.Millis("FOXSYNC_TEST_QUOTA_MS", 0); d > 0 {
+		return d
+	}
+	if ae.Quota == "commits_per_day" && ae.RetryAfter > 0 {
+		return time.Duration(min(max(ae.RetryAfter, 60), 86400)+5) * time.Second
+	}
+	return 15 * time.Minute
+}
+
+// setQuota handles 429 quota_exceeded: one clear log line per change, a note for the tray and the local GUI, and no
+// more attempts until quotaWait has passed (the server is not hammered).
+func (d *Daemon) setQuota(ae *api.APIError) {
+	wait := quotaWait(ae)
+	d.quotaUntil = time.Now().Add(wait)
+	msg := ae.QuotaMessage()
+	_ = d.St.SaveQuotaNote(&state.QuotaNote{Quota: ae.Quota, Limit: ae.Limit, Used: ae.Used, Message: msg, At: time.Now().UnixMilli(), RetryAt: d.quotaUntil.UnixMilli()})
+	if msg != d.quotaMsg {
+		d.quotaMsg = msg
+		d.log("warn", "sync failed: "+msg, "retry_in", wait.Round(time.Second))
+		d.notify("foxsync: syncing paused", msg)
+	}
+	d.dirty = true
+}
+
+// clearQuota runs after a push or sync that went through: the note for the tray and the GUI goes away. quotaMsg is kept
+// so the same refusal coming back is not announced (log line, notification) again and again.
+func (d *Daemon) clearQuota() {
+	if !d.quotaUntil.IsZero() {
+		d.quotaUntil = time.Time{}
+		_ = d.St.SaveQuotaNote(nil)
+	}
+}
+
 func (d *Daemon) fail(w *watch, m state.Mapping, what string, err error) {
 	if api.IsAccountDisabled(err) {
 		d.setDisabled(err)
+		return
+	}
+	if ae, ok := api.AsQuota(err); ok {
+		d.setQuota(ae)
+		w.nextTry = d.quotaUntil
 		return
 	}
 	if base := retryWait(); w.backoff < base {
@@ -573,7 +616,7 @@ func (d *Daemon) handle(ctx context.Context, e *engine.Engine, m state.Mapping) 
 	if d.guard(ctx, e, m, in, w) {
 		return // contaminated by the other browser: nothing is synced until repaired
 	}
-	if time.Now().Before(w.nextTry) {
+	if time.Now().Before(w.nextTry) || time.Now().Before(d.quotaUntil) {
 		return
 	}
 	// A profile that was never synced while the server already has data needs a human decision
@@ -668,6 +711,7 @@ func (d *Daemon) push(ctx context.Context, e *engine.Engine, m state.Mapping, w 
 		d.fail(w, m, "push", err)
 	default:
 		d.ok(w)
+		d.clearQuota()
 		d.logResults("pushed while running", m, res)
 		d.checkWaiting(ctx, e, m, w)
 	}
@@ -689,6 +733,7 @@ func (d *Daemon) sync(ctx context.Context, e *engine.Engine, m state.Mapping, w 
 		d.fail(w, m, "sync (conflict)", o.Conflict)
 	default:
 		d.ok(w)
+		d.clearQuota()
 		d.logResults("synced", m, o.Pushed)
 		if o.Applied != nil {
 			d.log("info", "applied remote changes", "profile", m.LogicalID, "layers", len(o.Applied.Applied))

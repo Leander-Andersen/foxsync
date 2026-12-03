@@ -29,6 +29,9 @@ func transientErr(ctx context.Context, err error) bool {
 		return false
 	}
 	var ae *api.APIError
+	if _, quota := api.AsQuota(err); quota {
+		return false // a quota refusal does not go away by trying again within seconds
+	}
 	return errors.As(err, &ae) && (ae.Status >= 500 || ae.Status == 429)
 }
 

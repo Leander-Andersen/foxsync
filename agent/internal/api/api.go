@@ -39,10 +39,18 @@ type APIError struct {
 	Code   string
 	Head   *string // set on 409 commit conflicts
 	Retry  int     // interval hint on 428
+
+	// 429 quota_exceeded (0.8.0): which limit, its size, how much is used, and (per-day commit limit) seconds until it resets.
+	Quota      string
+	Limit      int64
+	Used       int64
+	RetryAfter int
 }
 
 func (e *APIError) Error() string {
 	switch e.Code {
+	case "quota_exceeded":
+		return e.QuotaMessage()
 	case "account_disabled":
 		return "the account of this device is disabled by an administrator (server returned 403 account_disabled)"
 	case "blob_conflict":
@@ -53,6 +61,60 @@ func (e *APIError) Error() string {
 		return "this account has no encryption key yet (409 account_has_no_key)"
 	}
 	return fmt.Sprintf("server returned %d %s", e.Status, e.Code)
+}
+
+// QuotaMessage is the plain-language text for a quota_exceeded answer.
+func (e *APIError) QuotaMessage() string {
+	switch e.Quota {
+	case "storage_bytes":
+		return fmt.Sprintf("Storage quota reached: %s of %s. Delete old profiles or ask the administrator.", FormatBytes(e.Used), FormatBytes(e.Limit))
+	case "commits_per_day":
+		s := fmt.Sprintf("Daily sync limit reached: %d syncs today.", e.Limit)
+		if e.RetryAfter > 0 {
+			s += " It resets at midnight UTC (in " + FormatWait(e.RetryAfter) + ")."
+		}
+		return s
+	case "snapshot_rows":
+		return "Snapshot limit reached for this account. Delete old profiles or ask the administrator."
+	}
+	return "A usage limit of this account was reached. Ask the administrator."
+}
+
+// AsQuota returns the quota_exceeded answer inside err, if any.
+func AsQuota(err error) (*APIError, bool) {
+	var ae *APIError
+	if errors.As(err, &ae) && ae.Status == 429 && ae.Code == "quota_exceeded" {
+		return ae, true
+	}
+	return nil, false
+}
+
+// FormatBytes writes a size with decimal units and at most one decimal: "19.9 GB", "20 GB", "340 MB".
+func FormatBytes(n int64) string {
+	units := []string{"B", "kB", "MB", "GB", "TB"}
+	f := float64(n)
+	i := 0
+	for f >= 1000 && i < len(units)-1 {
+		f /= 1000
+		i++
+	}
+	if i == 0 {
+		return fmt.Sprintf("%d B", n)
+	}
+	s := fmt.Sprintf("%.1f", f)
+	s = strings.TrimSuffix(s, ".0")
+	return s + " " + units[i]
+}
+
+// FormatWait writes seconds as "5 minutes" / "3 hours".
+func FormatWait(sec int) string {
+	switch {
+	case sec >= 5400:
+		return fmt.Sprintf("%d hours", (sec+1800)/3600)
+	case sec >= 90:
+		return fmt.Sprintf("%d minutes", (sec+30)/60)
+	}
+	return "a minute"
 }
 
 // IsAccountDisabled reports a 403 account_disabled from any device route or /api/token. The caller
@@ -162,9 +224,17 @@ func parseErr(status int, data []byte) *APIError {
 		Error    string  `json:"error"`
 		Head     *string `json:"head"`
 		Interval int     `json:"interval"`
+
+		Quota      string `json:"quota"`
+		Limit      int64  `json:"limit"`
+		Used       int64  `json:"used"`
+		RetryAfter int    `json:"retry_after"`
 	}
 	_ = json.Unmarshal(data, &e)
 	ae := &APIError{Status: status, Code: e.Error, Retry: e.Interval}
+	if e.Error == "quota_exceeded" && len(e.Quota) <= 32 {
+		ae.Quota, ae.Limit, ae.Used, ae.RetryAfter = e.Quota, e.Limit, e.Used, e.RetryAfter
+	}
 	if ae.Code == "" || len(ae.Code) > 64 {
 		ae.Code = "error"
 	}

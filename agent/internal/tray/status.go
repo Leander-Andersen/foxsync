@@ -59,6 +59,9 @@ func Compute(st *state.State, now time.Time, syncing, lastFailed bool) Status {
 	} else if !errors.Is(err, state.ErrLocked) {
 		return Status{KindAttention, "Needs attention"}
 	}
+	if n := st.QuotaNote(now, quotaMaxAge); n != nil {
+		return Status{KindAttention, "Syncing paused: " + cleanLine(n.Message)}
+	}
 	if len(Waiting(st, now)) > 0 {
 		return Status{KindAttention, "A new computer is waiting for your key"}
 	}
@@ -72,6 +75,20 @@ func Compute(st *state.State, now time.Time, syncing, lastFailed bool) Status {
 		return Status{KindOK, "Synced " + time.UnixMilli(t).Format("15:04")}
 	}
 	return Status{KindOK, "In sync"}
+}
+
+// quotaMaxAge: the daemon removes the quota note after the next successful sync; one that nobody removed for a day
+// and an hour (the daemon stopped) no longer counts.
+const quotaMaxAge = 25 * time.Hour
+
+// cleanLine drops control characters from text read from a file before it goes into a menu.
+func cleanLine(t string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, t))
 }
 
 // waitingMaxAge: the daemon refreshes the "computers waiting for a key" note about once a minute; an older note

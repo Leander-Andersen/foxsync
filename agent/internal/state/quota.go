@@ -1,0 +1,48 @@
+package state
+
+import (
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"time"
+)
+
+// QuotaNote is what the daemon last learned from a 429 quota_exceeded answer (DESIGN section 32). The tray and
+// the local GUI read it to say why syncing is paused; the daemon removes it after a successful sync.
+type QuotaNote struct {
+	Quota   string `json:"quota"` // storage_bytes | commits_per_day | snapshot_rows
+	Limit   int64  `json:"limit"`
+	Used    int64  `json:"used"`
+	Message string `json:"message"` // plain-language text, as printed by the CLI
+	At      int64  `json:"at"`      // unix ms of the refusal
+	RetryAt int64  `json:"retry_at"`
+}
+
+const quotaFile = "quota-note.json"
+
+// SaveQuotaNote records a refusal (nil removes the note).
+func (s *State) SaveQuotaNote(n *QuotaNote) error {
+	if n == nil {
+		if err := os.Remove(s.dataPath(quotaFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	b, _ := json.Marshal(n)
+	return s.writeSecret(quotaFile, b)
+}
+
+// QuotaNote returns the recorded refusal, or nil when there is none or it is older than maxAge (the daemon stopped,
+// or the situation was resolved without the daemon noticing).
+func (s *State) QuotaNote(now time.Time, maxAge time.Duration) *QuotaNote {
+	b, err := os.ReadFile(s.dataPath(quotaFile))
+	if err != nil {
+		return nil
+	}
+	var n QuotaNote
+	if json.Unmarshal(b, &n) != nil || len(n.Message) > 400 || now.Sub(time.UnixMilli(n.At)) > maxAge {
+		return nil
+	}
+	return &n
+}

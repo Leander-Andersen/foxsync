@@ -596,6 +596,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"account_paused": s.St.AccountPaused(),
 		"update_pending": s.pendingUpdate(),
 		"notices":        s.St.Notices(),
+		"quota":          s.St.QuotaNote(time.Now(), 25*time.Hour),
 		"checked_at":     s.St.Time("check", "device"),
 		"last_sync_at":   s.St.Time("sync", "device"),
 	})
