@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"foxsync/internal/cdc"
 	"foxsync/internal/crypt"
 	"foxsync/internal/extcompat"
 	"foxsync/internal/fsutil"
@@ -43,6 +44,7 @@ type StagedFile struct {
 	Plain   bool
 	SrcPath string
 	Chunks  []string // set by BuildLayer (or taken from the index)
+	Lens    []int    // plaintext length of each chunk (content-defined, so not derivable from Size)
 }
 
 // StagedExt is one extension of the profile, ready to become an ExtRecord.
@@ -258,7 +260,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 			rec.Unsafe = true
 		}
 		if e, ok := opts.Index.reusable(rel, res, sig, rec.Unsafe); ok {
-			sf := &StagedFile{Mode: mode, MTime: fi.ModTime().Unix(), Size: e.StagedSize, Target: res.Target, Handler: res.Handler, Reused: true, Plain: e.Plain, Chunks: e.Chunks}
+			sf := &StagedFile{Mode: mode, MTime: fi.ModTime().Unix(), Size: e.StagedSize, Target: res.Target, Handler: res.Handler, Reused: true, Plain: e.Plain, Chunks: e.Chunks, Lens: e.Lens}
 			if sf.Chunks == nil {
 				sf.Chunks = []string{}
 			}
@@ -642,17 +644,23 @@ func BuildLayer(s *Staged, layer, target string, keys *crypt.Keys) (*Manifest, [
 	chunk := func(rel string, f *StagedFile) (FileEntry, error) {
 		if f.Reused {
 			entry := FileEntry{Mode: uint32(f.Mode), MTime: f.MTime, Size: f.Size, Chunks: append([]string{}, f.Chunks...)}
-			if int64(len(f.Chunks)) != (f.Size+crypt.ChunkSize-1)/crypt.ChunkSize {
+			if len(f.Lens) != len(f.Chunks) {
 				return FileEntry{}, fmt.Errorf("file index is inconsistent for %s", rel)
 			}
 			var off int64
-			for _, id := range f.Chunks {
-				n := int(min(int64(crypt.ChunkSize), f.Size-off))
+			for i, id := range f.Chunks {
+				n := f.Lens[i]
+				if n <= 0 || n > cdc.MaxSize {
+					return FileEntry{}, fmt.Errorf("file index is inconsistent for %s", rel)
+				}
 				if !seen[id] {
 					seen[id] = true
 					refs = append(refs, ChunkRef{ID: id, Path: f.SrcPath, Off: off, Len: n, Reused: true})
 				}
 				off += int64(n)
+			}
+			if off != f.Size {
+				return FileEntry{}, fmt.Errorf("file index is inconsistent for %s", rel)
 			}
 			return entry, nil
 		}
@@ -663,37 +671,33 @@ func BuildLayer(s *Staged, layer, target string, keys *crypt.Keys) (*Manifest, [
 		}
 		defer fh.Close()
 		entry := FileEntry{Mode: uint32(f.Mode), MTime: f.MTime, Size: f.Size, Chunks: []string{}}
-		// One buffer for the whole layer, grown to the largest chunk actually needed (PF-2): an
-		// 8 MiB buffer per file cost gigabytes of zeroing per push on profiles with many files.
-		need := int(min(f.Size, int64(crypt.ChunkSize)))
-		if need < 1 {
-			need = 1
-		}
-		if len(buf) < need {
-			buf = make([]byte, need)
-		}
+		// Content-defined chunks (PF-6). One buffer for the whole layer (PF-2): a fresh 16 MiB
+		// buffer per file would cost gigabytes of zeroing per push on profiles with many files.
+		ck := cdc.New(fh, f.Size, buf)
 		var off int64
+		var lens []int
 		for {
-			n, err := io.ReadFull(fh, buf)
-			if n > 0 {
-				id := keys.BlobID(buf[:n])
-				entry.Chunks = append(entry.Chunks, id)
-				if !seen[id] {
-					seen[id] = true
-					refs = append(refs, ChunkRef{ID: id, Path: f.StagePath, Off: off, Len: n})
-				}
-				off += int64(n)
+			b, err := ck.Next()
+			if errors.Is(err, io.EOF) {
+				break
 			}
 			if err != nil {
-				if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-					break
-				}
 				return FileEntry{}, err
 			}
+			id := keys.BlobID(b)
+			entry.Chunks = append(entry.Chunks, id)
+			lens = append(lens, len(b))
+			if !seen[id] {
+				seen[id] = true
+				refs = append(refs, ChunkRef{ID: id, Path: f.StagePath, Off: off, Len: len(b)})
+			}
+			off += int64(len(b))
 		}
+		buf = ck.Buffer()
 		if off != f.Size {
 			return FileEntry{}, fmt.Errorf("staged size mismatch for %s", rel)
 		}
+		f.Lens = lens
 		f.Chunks = entry.Chunks
 		return entry, nil
 	}

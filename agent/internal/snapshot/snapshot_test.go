@@ -158,7 +158,7 @@ func TestStageClassifyAndRoundTrip(t *testing.T) {
 			t.Errorf("native missing %s", want)
 		}
 	}
-	if len(common.Files["chrome/big.bin"].Chunks) != 2 {
+	if len(common.Files["chrome/big.bin"].Chunks) < 2 {
 		t.Errorf("big file chunks: %d", len(common.Files["chrome/big.bin"].Chunks))
 	}
 	if common.Bookmarks == nil || common.Bookmarks.Nodes["bmExample001"].URL != "https://example.org/" {
