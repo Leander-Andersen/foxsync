@@ -73,7 +73,18 @@ export interface KeyNeed {
   key_id: string;
 }
 /** Local mode: the keyring as this device sees it. */
+/** A key the server offered that this computer does not trust yet (DESIGN section 31). */
+export interface PendingKey {
+  key_id: string;
+  /** key check code: the sharing computer shows the same one */
+  code: string;
+  /** this computer trusts no key at all yet */
+  first?: boolean;
+}
 export interface KeyReport {
+  unconfirmed?: PendingKey[];
+  /** why the server's primary key id was not adopted, or changed */
+  primary_note?: string;
   held: string[];
   account_keys: string[];
   primary_key_id: string;
@@ -149,6 +160,8 @@ export interface LocalStatus {
   last_sync_at?: number;
   /** synced profiles deleted on the server whose local profile was unlinked and kept (DESIGN section 24) */
   notices?: DeletedNotice[];
+  /** keys the server offered that this computer does not trust yet (key pinning, DESIGN section 31) */
+  pending_keys?: { key_id: string; code: string }[];
   linked: number;
   policy: { version: number; excluded: { match: string; why: string }[]; retention: { keep_all_days: number; keep_daily_days: number } };
 }
@@ -161,6 +174,8 @@ export interface OnboardInfo {
   fingerprint?: string;
   device_name?: string;
   message?: string;
+  /** keys the server offered while this computer waits for its first key; the owner confirms the check code */
+  pending_keys?: PendingKey[];
 }
 export interface SetupState {
   stage: SetupStage;
@@ -275,6 +290,8 @@ export interface ShareResult {
   shared: string[];
   skipped: string[];
   notes: string[];
+  /** key check codes of the keys shared: compare with what the new computer shows */
+  codes?: { key_id: string; code: string }[];
 }
 export interface JobState {
   id: string;

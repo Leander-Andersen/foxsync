@@ -223,24 +223,30 @@ func parseRecovery(raw string) (*recoveredKey, error) {
 	return &recoveredKey{id, mk}, nil
 }
 
-// installFromServer unwraps every key the server holds for this device into the keyring.
-func installFromServer(st *state.State, ident *age.X25519Identity, keys []api.WrappedKey, o EnrollOpts) (int, error) {
-	n := 0
-	for _, wk := range keys {
-		mk, err := crypt.UnwrapMasterKey(wk.Wrapped, ident)
-		if err != nil {
-			fmt.Fprintf(o.Err, "warning: key %s cannot be unwrapped by this device: %v\n", wk.KeyID, sanitize(err))
-			continue
-		}
-		if _, err := st.AddKey(wk.KeyID, mk); err != nil {
-			return n, err
-		}
-		n++
+// installFromServer takes the keys the server holds for this device that it can trust (a valid endorsement from a key
+// already in the keyring) into the keyring. Keys it cannot trust are returned as pending and are not stored: the owner
+// confirms them by typing the check code the sharing device shows (ConfirmKeyCode). It returns how many keys were
+// stored now.
+func installFromServer(st *state.State, ident *age.X25519Identity, me *api.Me, o EnrollOpts) (int, []PendingKey, error) {
+	added, pending, err := evalServerKeys(st, ident, me, func(f string, a ...any) { fmt.Fprintf(o.Err, "warning: "+f+"\n", a...) })
+	if err != nil {
+		return 0, nil, err
 	}
-	if n > 0 {
-		fmt.Fprintf(o.Out, "%d encryption key(s) received from the server (wrapped for this device).\n", n)
+	if len(added) > 0 {
+		fmt.Fprintf(o.Out, "%d encryption key(s) received from the server and verified by a key this device already trusts.\n", len(added))
 	}
-	return n, nil
+	return len(added), pending, nil
+}
+
+// printPending tells the owner how to confirm keys the server offered.
+func printPending(o EnrollOpts, pending []PendingKey) {
+	fmt.Fprintf(o.Out, "\nThe server offered this device %d encryption key(s). This device does not trust them yet.\n", len(pending))
+	for _, k := range pending {
+		fmt.Fprintf(o.Out, "  key %s   check code %s\n", k.KeyID, k.Code)
+	}
+	fmt.Fprintln(o.Out, "On the computer that shared the key, open foxsync, Devices, Share key: it shows a check code for the key it shared.")
+	fmt.Fprintln(o.Out, "If that code is exactly the one above, confirm it here:  foxsync key confirm <code shown there>")
+	fmt.Fprintln(o.Out, "If it differs, or you did not share a key, do NOT confirm: the server may have made the key itself.")
 }
 
 // setupKeys finishes key setup after enrollment or on `unlock` (DESIGN section 14):
@@ -272,7 +278,7 @@ func setupKeys(ctx context.Context, st *state.State, client *api.Client, ident *
 		fmt.Fprintf(o.Out, "Key id: %s\n", keyID)
 		fmt.Fprintln(o.Out, "Write this down and keep it safe. It is shown only once and is the only way to")
 		fmt.Fprintln(o.Out, "unlock your data on a new device or after losing every enrolled device.")
-		if _, err := st.AddKey(keyID, mk); err != nil {
+		if _, err := st.AddTrustedKey(keyID, mk, state.TrustCreated, ""); err != nil {
 			return err
 		}
 		fmt.Fprintln(o.Out, "\nEncryption key created and wrapped for this device.")
@@ -280,9 +286,11 @@ func setupKeys(ctx context.Context, st *state.State, client *api.Client, ident *
 	}
 
 	// The account has keys. Take every wrapped copy the server holds for this device.
-	if n, err := installFromServer(st, ident, me.Keys, o); err != nil {
+	n, pending, err := installFromServer(st, ident, me, o)
+	if err != nil {
 		return err
-	} else if n > 0 {
+	}
+	if n > 0 || st.HasKeys() {
 		return nil
 	}
 	if !me.Account.HasKey {
@@ -291,6 +299,11 @@ func setupKeys(ctx context.Context, st *state.State, client *api.Client, ident *
 
 	if o.Interactive && o.In != nil {
 		return promptForKey(ctx, st, client, ident, me, o)
+	}
+	told := ""
+	if len(pending) > 0 {
+		told = pendingIDs(pending)
+		printPending(o, pending)
 	}
 	fmt.Fprintf(o.Out, "\nThis account already has data, encrypted with %d key(s) this device does not have yet.\n", len(me.Account.KeyIDs))
 	fmt.Fprintf(o.Out, "Device key fingerprint: %s\n", crypt.Fingerprint(pub))
@@ -317,10 +330,26 @@ func setupKeys(ctx context.Context, st *state.State, client *api.Client, ident *
 			}
 			continue
 		}
-		if len(m.Keys) > 0 {
-			_, err := installFromServer(st, ident, m.Keys, o)
-			return err
+		if st.HasKeys() { // confirmed meanwhile with `foxsync key confirm` in another terminal
+			return nil
 		}
+		if len(m.Keys) > 0 {
+			var n int
+			n, pending, err = installFromServer(st, ident, m, o)
+			if err != nil {
+				return err
+			}
+			if n > 0 || st.HasKeys() {
+				return nil
+			}
+			if k := pendingIDs(pending); len(pending) > 0 && k != told {
+				told = k
+				printPending(o, pending)
+			}
+		}
+	}
+	if len(pending) > 0 {
+		return errors.New("this device is enrolled, but the key the server offered is not confirmed yet; compare its check code with the sharing device, then run: foxsync key confirm <code>")
 	}
 	return errors.New("this device is enrolled but has no encryption key yet; share one from another device or run: foxsync unlock --recovery-key <key>")
 }
@@ -359,7 +388,7 @@ func installRecovered(ctx context.Context, st *state.State, client *api.Client, 
 			return err
 		}
 	}
-	if _, err := st.AddKey(keyID, rk.mk); err != nil {
+	if _, err := st.AddTrustedKey(keyID, rk.mk, state.TrustRecovery, ""); err != nil {
 		return err
 	}
 	fmt.Fprintf(o.Out, "Key %s installed from the recovery key.\n", keyID)
@@ -376,6 +405,14 @@ func installRecovered(ctx context.Context, st *state.State, client *api.Client, 
 		fmt.Fprintf(o.Err, "warning: the key works here but could not be registered with the server yet: %s\n", issue.Message)
 	}
 	return nil
+}
+
+func pendingIDs(p []PendingKey) string {
+	var ids []string
+	for _, k := range p {
+		ids = append(ids, k.KeyID+"="+k.Code)
+	}
+	return strings.Join(ids, ",")
 }
 
 func contains(l []string, s string) bool {

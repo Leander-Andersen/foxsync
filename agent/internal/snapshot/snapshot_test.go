@@ -304,7 +304,7 @@ func TestManifestDeterministicAndStabilise(t *testing.T) {
 }
 
 func TestParseManifestRejectsTraversal(t *testing.T) {
-	for _, bad := range []string{`{"v":1,"files":{"../x":{"mode":420,"size":0,"chunks":[]}}}`, `{"v":1,"files":{"/etc/passwd":{"mode":420,"size":0,"chunks":[]}}}`, `{"v":2,"files":{}}`} {
+	for _, bad := range []string{`{"v":1,"files":{"../x":{"mode":420,"size":0,"chunks":[]}}}`, `{"v":1,"files":{"/etc/passwd":{"mode":420,"size":0,"chunks":[]}}}`, `{"v":3,"files":{}}`, `{"v":0,"files":{}}`} {
 		if _, err := ParseManifest([]byte(bad)); err == nil {
 			t.Errorf("accepted %s", bad)
 		}

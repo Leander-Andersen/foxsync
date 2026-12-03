@@ -207,6 +207,7 @@ export async function mergeAccounts(req: Request, env: Env, actor: UserCtx, targ
     db.prepare("UPDATE devices SET account_id = ?1 WHERE account_id = ?2").bind(target, source),
     db.prepare("UPDATE identities SET account_id = ?1 WHERE account_id = ?2").bind(target, source),
     db.prepare("UPDATE account_keys SET account_id = ?1 WHERE account_id = ?2").bind(target, source),
+    db.prepare("UPDATE key_endorsements SET account_id = ?1 WHERE account_id = ?2").bind(target, source),
     db.prepare("UPDATE enrollments SET account_id = ?1 WHERE account_id = ?2").bind(target, source),
     db.prepare("INSERT OR IGNORE INTO blob_owners (account_id, blob_id) SELECT ?1, blob_id FROM blob_owners WHERE account_id = ?2").bind(target, source),
     db.prepare("DELETE FROM blob_owners WHERE account_id = ?1").bind(source),

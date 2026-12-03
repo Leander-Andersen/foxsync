@@ -44,7 +44,10 @@ FP_C=$(fp_of $SCR/enrollC.out); DEV_C=$(cfg $HOMEC device_id)
 check "C is enrolled without a key and printed its fingerprint" test -n "$FP_C" -a -n "$DEV_C"
 FOXSYNC_HOME=$HOMEB $FS share-key "$DEV_C" --fingerprint "$FP_C" > $SCR/shareBC.out 2>&1
 check "B (recovery-key device) shares the key to C" grep -q "shared key $KID" $SCR/shareBC.out
-FOXSYNC_HOME=$HOMEC $FS status >/dev/null 2>&1   # the daemon / any command picks the shared key up
+CODE_C=$(grep -o "key check code for $KID: [A-Z2-7-]*" $SCR/shareBC.out | awk '{print $NF}')
+FOXSYNC_HOME=$HOMEC $FS status >/dev/null 2>&1   # the daemon / any command sees the offered key, which is NOT trusted yet
+check "C does not use the shared key before its check code is confirmed" bash -c "! FOXSYNC_HOME=$HOMEC $FS recovery-key >/dev/null 2>&1"
+check "C confirms it with the code B showed" bash -c "FOXSYNC_HOME=$HOMEC $FS key confirm $CODE_C | grep -q confirmed"
 check "C holds the key (same recovery key)" bash -c "[ \"\$(FOXSYNC_HOME=$HOMEC $FS recovery-key 2>/dev/null | grep fsrk1)\" = '$REC' ]"
 
 echo "##### 4. 'foxsync unlock --recovery-key' on an enrolled device registers too"

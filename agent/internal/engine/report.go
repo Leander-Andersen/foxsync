@@ -34,7 +34,7 @@ func (e *Engine) conflictCount(ctx context.Context, m state.Mapping, heads map[s
 		if head == "" {
 			continue
 		}
-		if c, ok := e.conflictsOf(ctx, head); ok { // remembered per head id: no manifest download while nothing moved
+		if c, ok := e.conflictsOf(ctx, m.LogicalID, l.Name, head); ok { // remembered per head id: no manifest download while nothing moved
 			n += c
 		}
 	}

@@ -69,13 +69,13 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 	var baseM *snapshot.Manifest
 	if c.Base != "" {
 		var err error
-		if _, _, baseM, err = e.LoadManifest(ctx, c.Base); err != nil {
+		if _, _, baseM, err = e.LoadManifest(ctx, c.ProfileID, c.Layer, c.Base); err != nil {
 			return "", fmt.Errorf("load base: %w", err)
 		}
 	}
 	remote := c.RemoteHead
 	for i := 0; i < attempts; i++ {
-		_, rraw, remoteM, err := e.LoadManifest(ctx, remote)
+		_, rraw, remoteM, err := e.LoadHeadManifest(ctx, c.ProfileID, c.Layer, remote)
 		if err != nil {
 			return "", fmt.Errorf("load remote head: %w", err)
 		}
@@ -83,6 +83,11 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 		if err != nil {
 			return "", fmt.Errorf("merge: %w", err)
 		}
+		gens := []int64{remoteM.Gen}
+		if baseM != nil {
+			gens = append(gens, baseM.Gen)
+		}
+		e.stamp(res.Manifest, c.ProfileID, c.Layer, remote, gens...)
 		raw, err := res.Manifest.Marshal()
 		if err != nil {
 			return "", err
@@ -101,6 +106,7 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 		}
 		id, err := e.API.Commit(ctx, c.ProfileID, c.Layer, req)
 		if err == nil {
+			e.noteCommitted(c.ProfileID, c.Layer, res.Manifest)
 			return id, nil
 		}
 		var ae *api.APIError

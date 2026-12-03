@@ -53,7 +53,14 @@ usage: foxsync <command> [flags]
   share-key [<device id> --fingerprint <XXXX-XXXX-XXXX-XXXX>]
                                       give another device of your account every key it lacks (type the
                                       fingerprint shown on that device); without an id: list devices
-                                      that wait for keys
+                                      that wait for keys. Prints the key check code of each key shared:
+                                      compare it with the code the new device shows, then confirm there
+  key confirm <code>                  trust a key the server offered this device after you compared its
+                                      check code (XXXX-XXXX) with the one the sharing device shows
+  key pending                         list the keys the server offered that this device does not trust yet,
+                                      with their check codes
+  key codes                           the check codes of the keys this device holds (compare them when
+                                      sharing a key)
   install-service [--method systemd|cron|autostart] [--dry-run]
   uninstall-service                   also removes the application-menu entry, icons and tray autostart
   install-desktop [--dry-run]         application-menu entry "foxsync" (opens the GUI), its icons and the tray
@@ -217,6 +224,8 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return engine.Unlock(ctx, st, k, engine.EnrollOpts{Out: out, Err: errw})
 	case "recovery-key":
 		return cmdRecoveryKey(ctx, st, rest, out, errw)
+	case "key":
+		return cmdKey(ctx, st, rest, out)
 	case "install-service", "uninstall-service":
 		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 		method := fs.String("method", "", "systemd|cron|autostart (default: first that works)")
@@ -609,6 +618,60 @@ func cmdEnroll(ctx context.Context, st *state.State, args []string, in io.Reader
 		WaitKey: *wait, PollEvery: *poll, In: in, Out: out, Err: errw,
 		Interactive: f != nil && isTTY(f),
 	})
+}
+
+// cmdKey handles `foxsync key confirm|pending|codes`. None of them needs a working key, so none opens the engine.
+func cmdKey(ctx context.Context, st *state.State, args []string, out io.Writer) error {
+	if len(args) == 0 {
+		return usageErr("usage: foxsync key confirm <code> | pending | codes")
+	}
+	switch args[0] {
+	case "confirm":
+		if len(args) != 2 {
+			return usageErr("usage: foxsync key confirm <code>   (the check code, like AB3D-7KQ2, shown on the device that shared the key)")
+		}
+		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		ids, err := engine.ConfirmKeyOnDevice(cctx, st, args[1])
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			fmt.Fprintf(out, "key %s confirmed: this device trusts it now\n", id)
+		}
+		return nil
+	case "pending":
+		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		p, err := engine.OfferedKeys(cctx, st)
+		if err != nil {
+			return err
+		}
+		if len(p) == 0 {
+			fmt.Fprintln(out, "the server offers this device no key that needs confirming")
+			return nil
+		}
+		fmt.Fprint(out, engine.DescribePending(p))
+		return nil
+	case "codes":
+		ring, err := st.Keyring()
+		if err != nil {
+			return err
+		}
+		ids := st.KeyIDs()
+		if len(ids) == 0 {
+			fmt.Fprintln(out, "this device holds no key")
+		}
+		for _, id := range ids {
+			c, err := crypt.KeyCheckCode(id, ring[id])
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "key %s   check code %s\n", id, c)
+		}
+		return nil
+	}
+	return usageErr("usage: foxsync key confirm <code> | pending | codes")
 }
 
 // cmdRecoveryKey prints the recovery key of every key in this device's keyring, re-derived the way the
@@ -1029,6 +1092,15 @@ func printKeyStatus(ctx context.Context, e *engine.Engine, out, errw io.Writer) 
 	if len(r.Registered) > 0 {
 		fmt.Fprintf(out, "registered this device's copy of %d key(s) with the server\n", len(r.Registered))
 	}
+	if len(r.Unconfirmed) > 0 {
+		fmt.Fprintf(out, "ATTENTION: the server offered this device %d key(s) it does not trust (no endorsement from a key it trusts). They are NOT used.\n", len(r.Unconfirmed))
+		fmt.Fprint(out, engine.DescribePending(r.Unconfirmed))
+		fmt.Fprintln(out, "  If you just shared a key from another computer and its check code is exactly the one above, run: foxsync key confirm <code>")
+		fmt.Fprintln(out, "  Otherwise do not confirm it: the server may have made the key itself.")
+	}
+	if r.PrimaryNote != "" {
+		fmt.Fprintf(out, "NOTE: %s\n", r.PrimaryNote)
+	}
 	if len(r.Needs) > 0 {
 		fmt.Fprintf(out, "%d profile(s) need a key this device does not have:\n", len(r.Needs))
 		for _, n := range r.Needs {
@@ -1062,6 +1134,12 @@ func cmdShareKey(ctx context.Context, e *engine.Engine, pos []string, fingerprin
 	if res != nil {
 		for _, k := range res.Shared {
 			fmt.Fprintf(out, "shared key %s\n", k)
+		}
+		for _, c := range res.Codes {
+			fmt.Fprintf(out, "key check code for %s: %s\n", c.KeyID, c.Code)
+		}
+		if len(res.Codes) > 0 {
+			fmt.Fprintln(out, "The new device shows a check code too. Confirm there only if it is exactly the same as the code above; if it differs, do not confirm.")
 		}
 		for _, n := range res.Notes {
 			fmt.Fprintf(out, "note: %s\n", n)

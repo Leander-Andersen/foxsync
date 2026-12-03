@@ -232,7 +232,7 @@ func (e *Engine) seedPlacesFromLayer(ctx context.Context, lid, other, dir string
 	if head == "" {
 		return errors.New("the " + other + " layer has no snapshot yet; run foxsync push on that profile first")
 	}
-	_, _, man, err := e.LoadManifest(ctx, head)
+	_, _, man, err := e.LoadHeadManifest(ctx, lid, other, head)
 	if err != nil {
 		return err
 	}

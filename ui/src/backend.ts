@@ -208,6 +208,8 @@ export interface LocalBackend extends Backend {
   setupStart(server?: string, name?: string): Promise<void>;
   setupConfirmRecovery(): Promise<void>;
   setupUnlock(recoveryKey: string): Promise<void>;
+  /** trust the key the server offered whose check code was typed (the code the sharing computer shows) */
+  confirmKey(code: string): Promise<{ confirmed: string[] }>;
   setupFinish(): Promise<void>;
   setupRemoteProfiles(): Promise<{ id: string; name: string }[]>;
   setupSync(items: SetupItem[], onProgress?: (j: JobState) => void): Promise<{ items: SetupItemResult[] }>;
@@ -404,6 +406,7 @@ export function makeLocal(): LocalBackend {
     async setupUnlock(recoveryKey) {
       await p("setup/unlock", { recovery_key: recoveryKey });
     },
+    confirmKey: (code) => p<{ confirmed: string[] }>("keys/confirm", { code }),
     async setupFinish() {
       await p("setup/finish", {});
     },

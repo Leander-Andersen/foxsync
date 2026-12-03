@@ -6,6 +6,7 @@ import m0005 from "../migrations/0005_sync_control.sql";
 import m0006 from "../migrations/0006_key_verifier.sql";
 import m0007 from "../migrations/0007_auto_update.sql";
 import m0008 from "../migrations/0008_security_hardening.sql";
+import m0009 from "../migrations/0009_key_endorsements.sql";
 import { splitSql } from "./sqlsplit";
 
 /**
@@ -29,6 +30,7 @@ export const MIGRATIONS: Migration[] = [
   { name: "0006_key_verifier.sql", sql: m0006 },
   { name: "0007_auto_update.sql", sql: m0007 },
   { name: "0008_security_hardening.sql", sql: m0008 },
+  { name: "0009_key_endorsements.sql", sql: m0009 },
 ];
 
 export function statementsOf(m: Migration): string[] {

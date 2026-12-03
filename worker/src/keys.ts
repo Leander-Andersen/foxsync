@@ -9,11 +9,12 @@ export function validWrapped(w: unknown): string {
 
 /** GET /api/me: device, account and the wrapped keys this device holds. */
 export async function me(env: Env, dev: DeviceCtx): Promise<Response> {
-  const [d, a, keys, all] = await env.DB.batch([
+  const [d, a, keys, all, ends] = await env.DB.batch([
     env.DB.prepare("SELECT id, name, pubkey, created_at FROM devices WHERE id = ?1").bind(dev.id),
     env.DB.prepare("SELECT id, name, primary_key_id FROM accounts WHERE id = ?1").bind(dev.accountId),
     env.DB.prepare("SELECT key_id, wrapped FROM device_keys WHERE device_id = ?1 ORDER BY key_id").bind(dev.id),
     env.DB.prepare("SELECT key_id, verifier_hash IS NULL AS no_verifier FROM account_keys WHERE account_id = ?1 ORDER BY key_id").bind(dev.accountId),
+    env.DB.prepare("SELECT key_id, endorsed_by, endorsement FROM key_endorsements WHERE account_id = ?1 ORDER BY key_id, endorsed_by LIMIT 500").bind(dev.accountId),
   ]);
   const device = d?.results[0] as { id: string; name: string; pubkey: string; created_at: number } | undefined;
   const acc = a?.results[0] as { id: string; name: string; primary_key_id: string | null } | undefined;
@@ -28,6 +29,8 @@ export async function me(env: Env, dev: DeviceCtx): Promise<Response> {
       key_ids: (all?.results ?? []).map((r) => (r as { key_id: string }).key_id),
       // keys with no verifier recorded yet: a device holding one backfills it (POST /api/keys/:kid/verifier)
       unverified_key_ids: (all?.results ?? []).filter((r) => (r as { no_verifier: number }).no_verifier === 1).map((r) => (r as { key_id: string }).key_id),
+      // proofs that a key was endorsed by another key (DESIGN section 31): only a device holding the endorsing key can check one
+      endorsements: ends?.results ?? [],
     },
     keys: keys?.results ?? [],
   });
@@ -187,5 +190,34 @@ export async function selfRegisterKey(req: Request, env: Env, dev: DeviceCtx, ki
     .run();
   if ((r.meta.changes ?? 0) !== 1) throw new HttpError(409, "key_already_held");
   await auditStmt(env, actor, "key.self_register", kid, { account: dev.accountId }).run();
+  return json({ ok: true }, 201);
+}
+
+/**
+ * POST /api/keys/:kid/endorsements {endorsed_by, endorsement}: a device that holds BOTH keys records that key `endorsed_by`
+ * vouches for key `kid` (DESIGN section 31). The server cannot check the HMAC (it holds no key); it checks that both keys
+ * belong to the account, that they differ, that the caller holds both and that the value is 64 lowercase hex characters.
+ * A later upload for the same pair replaces the value (devices only ever use what they can verify).
+ */
+export async function putEndorsement(req: Request, env: Env, dev: DeviceCtx, kid: string): Promise<Response> {
+  parseUlid(kid, "invalid_key_id");
+  const body = await readJson(req, 4 * 1024);
+  const by = parseUlid(body.endorsed_by as string, "invalid_key_id");
+  if (typeof body.endorsement !== "string" || !HEX64_RE.test(body.endorsement)) bad("invalid_endorsement");
+  if (by === kid) bad("invalid_endorsement");
+  const held = await env.DB.prepare(
+    `SELECT COUNT(DISTINCT dk.key_id) AS n FROM device_keys dk JOIN account_keys k ON k.key_id = dk.key_id
+      WHERE dk.device_id = ?1 AND k.account_id = ?2 AND dk.key_id IN (?3, ?4)`,
+  )
+    .bind(dev.id, dev.accountId, kid, by)
+    .first<{ n: number }>();
+  if ((held?.n ?? 0) !== 2) throw new HttpError(403, "key_not_held");
+  await env.DB.prepare(
+    `INSERT INTO key_endorsements (key_id, endorsed_by, account_id, endorsement, created_by_device, created_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+     ON CONFLICT (key_id, endorsed_by) DO UPDATE SET endorsement = excluded.endorsement, created_by_device = excluded.created_by_device, created_at = excluded.created_at`,
+  )
+    .bind(kid, by, dev.accountId, body.endorsement, dev.id, Date.now())
+    .run();
   return json({ ok: true }, 201);
 }

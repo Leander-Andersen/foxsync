@@ -59,6 +59,9 @@ func Compute(st *state.State, now time.Time, syncing, lastFailed bool) Status {
 	} else if !errors.Is(err, state.ErrLocked) {
 		return Status{KindAttention, "Needs attention"}
 	}
+	if len(st.PendingKeys(now, waitingMaxAge)) > 0 {
+		return Status{KindAttention, "Needs attention: an unconfirmed key was offered by the server"}
+	}
 	if len(Waiting(st, now)) > 0 {
 		return Status{KindAttention, "A new computer is waiting for your key"}
 	}

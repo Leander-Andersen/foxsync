@@ -200,27 +200,14 @@ func (e *Engine) blob(ctx context.Context, id string) ([]byte, error) {
 	return pt, nil
 }
 
-// LoadManifest fetches a snapshot's manifest. It returns the snapshot row, the raw plaintext
-// manifest bytes and the parsed manifest.
-func (e *Engine) LoadManifest(ctx context.Context, sid string) (*api.Snapshot, []byte, *snapshot.Manifest, error) {
-	s, err := e.API.GetSnapshot(ctx, sid)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	raw, err := e.blob(ctx, s.ManifestBlob)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	m, err := snapshot.ParseManifest(raw)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	return s, raw, m, nil
-}
-
 // fetchLayer downloads (and verifies) the manifest and every chunk of a snapshot into the cache.
-func (e *Engine) fetchLayer(ctx context.Context, sid string) (*snapshot.Manifest, int, error) {
-	_, _, m, err := e.LoadManifest(ctx, sid)
+// head says the snapshot is being taken as the layer's current head (see LoadHeadManifest).
+func (e *Engine) fetchLayer(ctx context.Context, lid, layer, sid string, head bool) (*snapshot.Manifest, int, error) {
+	load := e.LoadManifest
+	if head {
+		load = e.LoadHeadManifest
+	}
+	_, _, m, err := load(ctx, lid, layer, sid)
 	if err != nil {
 		return nil, 0, err
 	}

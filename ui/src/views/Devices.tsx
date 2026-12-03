@@ -120,6 +120,19 @@ export function Devices() {
                   Skipped (this computer does not hold them): {shared.r.skipped.map((k) => <KeyId key={k} id={k} />)}. Run Share key from a computer that has them.
                 </div>
               )}
+              {(shared.r.codes ?? []).length > 0 && (
+                <div data-testid="share-codes">
+                  Key check code{(shared.r.codes ?? []).length === 1 ? "" : "s"}:{" "}
+                  {(shared.r.codes ?? []).map((c) => (
+                    <span key={c.key_id}>
+                      <code>{c.code}</code> <span class="muted small">(key {shortKey(c.key_id)})</span>{" "}
+                    </span>
+                  ))}
+                  <div class="small">
+                    {shared.name} shows a check code too and asks you to type this one. Confirm there only if they are the same; if they differ, do not confirm.
+                  </div>
+                </div>
+              )}
               {shared.r.notes.map((n) => (
                 <div key={n}>{n}</div>
               ))}
@@ -263,7 +276,7 @@ function WrapDialog({ d, onClose, onDone }: { d: AwaitingDevice; onClose: () => 
       }}
       onConfirm={async (typed) => {
         const r = await local().job<ShareResult>("devices/wrap-key", { device_id: d.id, pubkey: d.pubkey, fingerprint: typed.trim() });
-        const res: ShareResult = { ok: !!r?.ok, shared: r?.shared ?? [], skipped: r?.skipped ?? [], notes: r?.notes ?? [] };
+        const res: ShareResult = { ok: !!r?.ok, shared: r?.shared ?? [], skipped: r?.skipped ?? [], notes: r?.notes ?? [], codes: r?.codes ?? [] };
         onDone(res);
         toast(res.skipped.length ? `Shared ${res.shared.length} key(s) with ${d.name}; ${res.skipped.length} skipped.` : `${d.name} can now decrypt your profiles.`, res.skipped.length > 0);
       }}

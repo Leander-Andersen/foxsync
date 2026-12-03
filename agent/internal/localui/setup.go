@@ -113,6 +113,33 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, map[string]any{"ok": true})
 	})
+	// The owner typed the check code the sharing computer shows: trust the key the server offered with that code.
+	// Needs no engine (the device may hold no key yet). A wrong code confirms nothing.
+	type confirmIn struct {
+		Code string `json:"code"`
+	}
+	mux.HandleFunc("POST /local-api/keys/confirm", func(w http.ResponseWriter, r *http.Request) {
+		var in confirmIn
+		if err := readBody(r, &in); err != nil {
+			s.fail(w, bad("%v", err))
+			return
+		}
+		if len(in.Code) == 0 || len(in.Code) > 32 {
+			s.fail(w, bad("type the check code shown on the other computer"))
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		ids, err := engine.ConfirmKeyOnDevice(ctx, s.St, in.Code)
+		if err != nil {
+			s.fail(w, bad("%v", err))
+			return
+		}
+		s.eng.mu.Lock()
+		s.eng.e = nil // reopen with the new key on the next request
+		s.eng.mu.Unlock()
+		writeJSON(w, 200, map[string]any{"ok": true, "confirmed": ids})
+	})
 	// "Show recovery key" on the Account page. POST, so a cross-site navigation cannot trigger it; it goes
 	// through the same token / Host / Origin / Sec-Fetch-Site / JSON checks as every /local-api route. The
 	// answer is the only place the key travels: it is never logged, never put in a job result and never

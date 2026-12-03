@@ -153,6 +153,8 @@ func (r *runner) onReady() {
 	install.Hide()
 	review := systray.AddMenuItem("A synced profile was deleted — review", "A synced profile was deleted from the server; open foxsync to keep or trash its local copy")
 	review.Hide()
+	keyReview := systray.AddMenuItem("An unconfirmed key was offered — review", "The server offered an encryption key this computer does not trust; open foxsync to compare its check code")
+	keyReview.Hide()
 	// computers waiting for this computer's key (a few slots; the GUI lists them all)
 	var shares [3]*systray.MenuItem
 	for i := range shares {
@@ -163,7 +165,7 @@ func (r *runner) onReady() {
 	quit := systray.AddMenuItem("Quit tray", "Remove this icon (syncing keeps running)")
 
 	var lastKind, lastLine, lastPause, lastOffer, lastWaiting string
-	reviewShown := false
+	reviewShown, keyReviewShown := false, false
 	var umu sync.Mutex
 	update := func(force bool) {
 		umu.Lock()
@@ -222,6 +224,14 @@ func (r *runner) onReady() {
 			}
 			reviewShown = has
 		}
+		if has := len(r.o.St.PendingKeys(time.Now(), waitingMaxAge)) > 0; has != keyReviewShown || force {
+			if has {
+				keyReview.Show()
+			} else {
+				keyReview.Hide()
+			}
+			keyReviewShown = has
+		}
 		waiting := Waiting(r.o.St, time.Now())
 		wkey := ""
 		for _, w := range waiting {
@@ -277,6 +287,8 @@ func (r *runner) onReady() {
 				r.installUpdate()
 			case <-review.ClickedCh:
 				r.openGUI()
+			case <-keyReview.ClickedCh:
+				r.openGUIAt("/account")
 			case <-shares[0].ClickedCh:
 				r.openGUIAt("/devices")
 			case <-shares[1].ClickedCh:

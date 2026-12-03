@@ -33,14 +33,14 @@ func (e *Engine) HeadCached(ctx context.Context, pid, layer string, maxAge time.
 
 // conflictsOf returns the number of conflict entries of the manifest of snapshot head. A
 // snapshot's manifest never changes, so the answer is remembered by id (PF-4).
-func (e *Engine) conflictsOf(ctx context.Context, head string) (int, bool) {
+func (e *Engine) conflictsOf(ctx context.Context, lid, layer, head string) (int, bool) {
 	e.ks.mu.Lock()
 	n, ok := e.ks.conflicts[head]
 	e.ks.mu.Unlock()
 	if ok {
 		return n, true
 	}
-	_, _, man, err := e.LoadManifest(ctx, head)
+	_, _, man, err := e.LoadHeadManifest(ctx, lid, layer, head) // identity and rollback checks (DESIGN section 31)
 	if err != nil {
 		return 0, false
 	}

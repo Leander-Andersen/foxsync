@@ -251,7 +251,7 @@ func (e *Engine) Conflicts(ctx context.Context, lid string) ([]ConflictView, err
 		if head == "" {
 			continue
 		}
-		_, _, man, err := e.LoadManifest(ctx, head)
+		_, _, man, err := e.LoadHeadManifest(ctx, lid, layer, head)
 		if err != nil {
 			return nil, err
 		}
@@ -329,7 +329,7 @@ func (e *Engine) ResolveConflicts(ctx context.Context, lid, layer, headEcho stri
 		if head, err = e.API.Head(ctx, lid, layer); err != nil {
 			return nil, err
 		}
-		_, _, man, err := e.LoadManifest(ctx, head)
+		_, _, man, err := e.LoadHeadManifest(ctx, lid, layer, head)
 		if err != nil {
 			return nil, err
 		}
@@ -464,6 +464,7 @@ func swapIn(man *snapshot.Manifest, c snapshot.ConflictEntry) error {
 
 // commitManifest uploads a manifest (every chunk it references already is on the server) and commits it on top of parent.
 func (e *Engine) commitManifest(ctx context.Context, lid, layer, parent string, man *snapshot.Manifest) (string, error) {
+	e.stamp(man, lid, layer, parent, man.Gen) // man was read from parent: its generation is the parent's
 	raw, err := man.Marshal()
 	if err != nil {
 		return "", err
@@ -487,7 +488,11 @@ func (e *Engine) commitManifest(ctx context.Context, lid, layer, parent string, 
 			return "", err
 		}
 	}
-	return e.API.Commit(ctx, lid, layer, api.CommitReq{Base: &parent, ManifestBlob: manID, Size: man.Size(), Blobs: append(man.Blobs(), manID)})
+	id, err := e.API.Commit(ctx, lid, layer, api.CommitReq{Base: &parent, ManifestBlob: manID, Size: man.Size(), Blobs: append(man.Blobs(), manID)})
+	if err == nil {
+		e.noteCommitted(lid, layer, man)
+	}
+	return id, err
 }
 
 // ---- content summary ----
@@ -548,6 +553,7 @@ func (e *Engine) Content(ctx context.Context, lid, layer, snap string) (*LayerCo
 	if kerr != nil {
 		return nil, kerr
 	}
+	headRead := snap == ""
 	if snap == "" {
 		var err error
 		if snap, err = e.API.Head(ctx, lid, layer); err != nil {
@@ -557,7 +563,11 @@ func (e *Engine) Content(ctx context.Context, lid, layer, snap string) (*LayerCo
 			return &LayerContent{Layer: layer, Prefs: []PrefRow{}, Bookmarks: []*BookmarkNode{}, Extensions: []ExtRow{}, Files: []FileRow{}}, nil
 		}
 	}
-	s, _, man, err := e.LoadManifest(ctx, snap)
+	load := e.LoadManifest
+	if headRead {
+		load = e.LoadHeadManifest
+	}
+	s, _, man, err := load(ctx, lid, layer, snap)
 	if err != nil {
 		return nil, err
 	}
