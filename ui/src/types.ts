@@ -260,7 +260,7 @@ export interface LayerContent {
   bookmarks: BookmarkNode[];
   bookmark_count: number;
   folder_count: number;
-  extensions: { id: string; name: string; version: string; layer: Layer; why: string; active: boolean }[];
+  extensions: { id: string; name: string; version: string; layer: Layer; why: string; active: boolean; xpi_size: number; storage_size: number }[];
   files: { path: string; size: number }[];
 }
 export interface AwaitingDevice {

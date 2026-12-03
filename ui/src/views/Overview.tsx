@@ -190,7 +190,7 @@ function AskStatus({ ov }: { ov: Ov }) {
   const open = !!at && done.length < devs.length && Date.now() - at < 10 * 60_000;
   useEffect(() => {
     if (!open) return;
-    const t = setInterval(() => refresh(), 4000);
+    const t = setInterval(() => document.visibilityState === "visible" && refresh(), 4000);
     return () => clearInterval(t);
   }, [open]);
   if (!at) return null;

@@ -510,6 +510,9 @@ type ExtRow struct {
 	Layer   string `json:"layer"`
 	Why     string `json:"why"`
 	Active  bool   `json:"active"`
+	// XPISize and StorageSize: what the extension weighs in this layer (bytes), PF-3.
+	XPISize     int64 `json:"xpi_size"`
+	StorageSize int64 `json:"storage_size"`
 }
 
 type FileRow struct {
@@ -612,6 +615,8 @@ func (e *Engine) Content(ctx context.Context, lid, layer, snap string) (*LayerCo
 		var active bool
 		_ = json.Unmarshal(ent["active"], &active)
 		row.Active = active
+		sz := extSize(id, r)
+		row.XPISize, row.StorageSize = sz.XPI, sz.Storage
 		if layer == "common" {
 			row.Why = "Works in both Firefox and Waterfox, so it follows the profile in either browser."
 		} else if e.Pol.ClassifyExt(id).Target == policy.Native {

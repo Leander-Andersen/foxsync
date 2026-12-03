@@ -795,7 +795,7 @@ function BmNode({ n, depth }: { n: BookmarkNode; depth: number }) {
 function ExtensionsAll({ p, layers }: { p: ProfileInfo; layers: Layer[] }) {
   const all = useAsync(async () => {
     const res: LayerContent[] = await Promise.all(layers.map((l) => local().content(p.id, l)));
-    return res.flatMap((c) => c.extensions);
+    return res.flatMap((c) => c.extensions).sort((a, b) => b.xpi_size + b.storage_size - (a.xpi_size + a.storage_size));
   }, [p.id, layers.join()]);
   if (all.loading && !all.data) return <Loading what="Decrypting…" />;
   if (all.error) return <ErrorBox error={all.error} retry={all.reload} />;
@@ -809,6 +809,7 @@ function ExtensionsAll({ p, layers }: { p: ProfileInfo; layers: Layer[] }) {
             <th>Extension</th>
             <th>Version</th>
             <th>Synced in</th>
+            <th>Size</th>
             <th>Why</th>
           </tr>
         </thead>
@@ -822,6 +823,10 @@ function ExtensionsAll({ p, layers }: { p: ProfileInfo; layers: Layer[] }) {
               <td data-label="Version">{e.version || "-"}</td>
               <td data-label="Synced in">
                 <Chip family={e.layer} />
+              </td>
+              <td data-label="Size" class="small">
+                {bytes(e.xpi_size + e.storage_size)}
+                <div class="muted">add-on {bytes(e.xpi_size)}, storage {bytes(e.storage_size)}</div>
               </td>
               <td data-label="Why" class="small">
                 {e.why}

@@ -2,10 +2,78 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"sort"
 
+	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
 )
+
+// ExtSize is what one extension weighs in a layer manifest (PF-3): its XPI and its storage files.
+type ExtSize struct {
+	ID           string
+	Name         string // the add-on's own name when its extensions.json entry has one, else the id
+	XPI          int64
+	Storage      int64
+	StorageFiles int
+}
+
+func (x ExtSize) Total() int64 { return x.XPI + x.Storage }
+
+func humanBytes(n int64) string {
+	const k = 1024
+	switch {
+	case n >= k*k*k:
+		return fmt.Sprintf("%.1f GiB", float64(n)/(k*k*k))
+	case n >= k*k:
+		return fmt.Sprintf("%.1f MiB", float64(n)/(k*k))
+	case n >= k:
+		return fmt.Sprintf("%.1f KiB", float64(n)/k)
+	}
+	return fmt.Sprintf("%d B", n)
+}
+
+// extName is the display name of an extension record (defaultLocale.name), "" when unknown.
+func extName(r *snapshot.ExtRecord) string {
+	var dl struct {
+		Name string `json:"name"`
+	}
+	if json.Unmarshal(r.Entry["defaultLocale"], &dl) == nil {
+		return dl.Name
+	}
+	return ""
+}
+
+func extSize(id string, r *snapshot.ExtRecord) ExtSize {
+	x := ExtSize{ID: id, Name: extName(r)}
+	if x.Name == "" {
+		x.Name = id
+	}
+	if r.XPI != nil {
+		x.XPI = r.XPI.Size
+	}
+	for _, f := range r.Storage {
+		x.Storage += f.Size
+		x.StorageFiles++
+	}
+	return x
+}
+
+// ExtSizes lists the extensions of a manifest, heaviest first.
+func ExtSizes(man *snapshot.Manifest) []ExtSize {
+	out := make([]ExtSize, 0, len(man.Extensions))
+	for id, r := range man.Extensions {
+		out = append(out, extSize(id, r))
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Total() != out[j].Total() {
+			return out[i].Total() > out[j].Total()
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
 
 // Inspect prints the structure of the layer manifests (file paths, sizes, pref names, bookmark
 // counts). It never prints pref values or file contents (conflict entries show kind, key and which side was kept).
@@ -61,14 +129,17 @@ func (e *Engine) Inspect(ctx context.Context, m state.Mapping, snapshot string) 
 			b, f := man.Bookmarks.Counts()
 			e.printf("  bookmarks: %d bookmarks, %d folders, %d tombstones\n", b, f, len(man.Bookmarks.Tombstones))
 		}
-		var exts []string
-		for id := range man.Extensions {
-			exts = append(exts, id)
+		var xpiTotal, storTotal int64
+		sizes := ExtSizes(man)
+		for _, x := range sizes {
+			xpiTotal += x.XPI
+			storTotal += x.Storage
 		}
-		sort.Strings(exts)
-		for _, id := range exts {
-			r := man.Extensions[id]
-			e.printf("  ext   %-40s %d storage file(s)\n", id, len(r.Storage))
+		if len(sizes) > 0 {
+			e.printf("  extensions: %d, XPI %s + storage %s = %s (heaviest first)\n", len(sizes), humanBytes(xpiTotal), humanBytes(storTotal), humanBytes(xpiTotal+storTotal))
+		}
+		for _, x := range sizes {
+			e.printf("  ext   %-40s %-28.28s XPI %9s  storage %9s in %d file(s)\n", x.ID, x.Name, humanBytes(x.XPI), humanBytes(x.Storage), x.StorageFiles)
 		}
 		for _, c := range man.Conflicts {
 			e.printf("  conflict  %-12s %-40s kept=%s at=%d\n", c.Kind, c.Key, c.Kept, c.At)
