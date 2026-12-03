@@ -27,8 +27,40 @@ const KNOWN: Record<string, string> = {
   sync_request_too_soon: "The computers were asked a moment ago. Give them a few seconds before asking again.",
   invalid_push_every_min: "Upload interval: choose a whole number of minutes from 1 to 240.",
   invalid_poll_every_min: "Check interval: choose a whole number of minutes from 1 to 60.",
+  too_many_wrong_codes: "Too many wrong codes in a short time. Wait ten minutes and try again.",
+  invalid_quota_bytes: "Enter a size between 0 and 1 PB, or clear the field to use the default.",
   account_has_no_key: "The account has no encryption key yet. Enroll the first device first.",
 };
+
+/** A size in the plain units people know (1 GB = 1024 MB, so the default 20 GiB limit reads "20 GB"). Same wording as the agent. */
+export function quotaBytes(n: number): string {
+  const u = ["B", "KB", "MB", "GB", "TB"];
+  let v = n;
+  let i = 0;
+  while (v >= 1024 && i < u.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  if (i === 0) return `${Math.round(v)} B`;
+  return `${v.toFixed(1).replace(/\.0$/, "")} ${u[i]}`;
+}
+
+/** The plain sentence for a 429 quota_exceeded answer (same wording as the agent prints). */
+export function quotaMessage(extra?: Record<string, unknown>): string {
+  const n = (k: string) => (typeof extra?.[k] === "number" ? (extra[k] as number) : 0);
+  switch (extra?.quota) {
+    case "storage_bytes":
+      return `Storage quota reached: ${quotaBytes(n("used"))} of ${quotaBytes(n("limit"))}. Delete old profiles or ask the administrator.`;
+    case "commits_per_day": {
+      const s = n("retry_after");
+      const wait = s >= 5400 ? `${Math.round(s / 3600)} hours` : s >= 90 ? `${Math.round(s / 60)} minutes` : "a minute";
+      return `Daily sync limit reached: ${n("limit")} syncs today.${s > 0 ? ` It resets at midnight UTC (in ${wait}).` : ""}`;
+    }
+    case "snapshot_rows":
+      return "Snapshot limit reached for this account. Delete old profiles or ask the administrator.";
+  }
+  return "A usage limit of this account was reached. Ask the administrator.";
+}
 
 function hours(ms: unknown): string {
   const n = typeof ms === "number" && ms > 0 ? ms : 0;
@@ -38,6 +70,7 @@ function hours(ms: unknown): string {
 
 export function friendlyError(status: number, code: string, extra?: Record<string, unknown>): string {
   if (code === "signup_cooldown") return `Your last request was denied. You can ask again ${hours(extra?.retry_after_ms)}.`;
+  if (code === "quota_exceeded") return quotaMessage(extra);
   const k = KNOWN[code];
   if (k) return k;
   if (status === 401 || status === 403) return "You are not signed in, or the session expired. Reload the page.";

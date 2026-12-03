@@ -1,8 +1,9 @@
 import { useState } from "preact/hooks";
 import { missingKeys } from "../derive";
+import { quotaBytes } from "../errors";
 import { plural, shortId } from "../format";
 import { isLocal, local, refresh, remote, session, setSession, toast, useAsync, useOverview } from "../store";
-import type { DeviceInfo, Overview, RecoveryKeyInfo } from "../types";
+import type { DeviceInfo, Overview, RecoveryKeyInfo, Usage } from "../types";
 import { Banner, Dialog, ErrorBox, Loading, PageHead, Pill, Spinner, useAction } from "../ui";
 
 export const KeyId = ({ id }: { id: string }) => (
@@ -10,6 +11,50 @@ export const KeyId = ({ id }: { id: string }) => (
     {shortId(id)}
   </code>
 );
+
+/** Local mode: syncing is paused because the account hit a usage limit (the daemon's note, plain wording). */
+export function QuotaBanner() {
+  const st = useAsync(() => local().status(), []);
+  const q = st.data?.quota;
+  if (!q) return null;
+  return (
+    <div style="margin-bottom:12px" data-testid="quota-banner">
+      <Banner level="warn" title="Syncing is paused by a usage limit">
+        {q.message} foxsync tries again by itself.
+      </Banner>
+    </div>
+  );
+}
+
+/** Storage and daily syncs against the account's limits. */
+export function UsageCard({ usage }: { usage?: Usage }) {
+  if (!usage) return null;
+  const pct = usage.storage_bytes_limit > 0 ? Math.min(100, (usage.storage_bytes_used / usage.storage_bytes_limit) * 100) : 0;
+  return (
+    <section class="block" aria-label="Usage" data-testid="usage">
+      <header>
+        <h2>Usage</h2>
+        <span class="sub">What this account has stored, against its limits</span>
+      </header>
+      <div class="card pad">
+        <dl class="kv">
+          <dt>Storage</dt>
+          <dd>
+            <span data-testid="usage-storage">
+              {quotaBytes(usage.storage_bytes_used)} of {quotaBytes(usage.storage_bytes_limit)}
+            </span>
+            {usage.storage_bytes_overridden && <span class="muted small"> (limit set by an administrator)</span>}
+            <progress value={pct} max={100} style="display:block;width:100%;max-width:320px" aria-label="Storage used" />
+          </dd>
+          <dt>Syncs today</dt>
+          <dd data-testid="usage-commits">
+            {usage.commits_today} of {usage.commits_per_day_limit} <span class="muted small">(resets at midnight UTC)</span>
+          </dd>
+        </dl>
+      </div>
+    </section>
+  );
+}
 
 export function Account() {
   const { data: ov } = useOverview();
@@ -55,6 +100,9 @@ export function Account() {
           <dd>{plural(ov.profiles.filter((p) => !p.deleted_at).length, "profile")}</dd>
         </dl>
       </div>
+
+      {isLocal() && <QuotaBanner />}
+      <UsageCard usage={acc?.usage} />
 
       <section class="block" aria-label="Encryption keys">
         <header>

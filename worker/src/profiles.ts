@@ -1,6 +1,6 @@
 import type { DeviceCtx } from "./auth";
 import type { CommitResult } from "./do";
-import { quotaExceeded } from "./quota";
+import { checkCommits, checkStorage, countCommit, quotaExceeded } from "./quota";
 import {
   HEX64_RE,
   HttpError,
@@ -204,6 +204,9 @@ export async function blobPut(req: Request, env: Env, accountId: string, id: str
   const data = await readBody(req, MAX_BLOB_BYTES);
   if (data.byteLength === 0) bad("empty_blob");
   const key = blobKey(id);
+  // Storage quota (0.8.0): a blob the account already owns is a free re-send; anything else must fit.
+  const ownedAlready = (await env.DB.prepare("SELECT 1 AS x FROM blob_owners WHERE account_id = ?1 AND blob_id = ?2").bind(accountId, id).first()) !== null;
+  await checkStorage(env, accountId, data.byteLength, ownedAlready);
   // Never overwrite: atomic create-if-absent in R2, idempotent for the client.
   const put = await env.BLOBS.put(key, data, { onlyIf: { etagDoesNotMatch: "*" } });
   const now = Date.now();
@@ -231,6 +234,8 @@ export async function blobPut(req: Request, env: Env, accountId: string, id: str
     env.DB.prepare(
       "INSERT OR IGNORE INTO blob_owners (account_id, blob_id) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ?1)",
     ).bind(accountId, id),
+    // running storage counter: only when the ownership row above was really added (changes() is that insert's)
+    env.DB.prepare("UPDATE accounts SET used_bytes = used_bytes + ?1 WHERE id = ?2 AND changes() = 1").bind(size, accountId),
   ]);
   return json({ id, existed: put === null }, put === null ? 200 : 201);
 }
@@ -290,6 +295,7 @@ export async function commit(req: Request, env: Env, dev: DeviceCtx, pid: string
   for (const b of blobs) if (typeof b !== "string" || !HEX64_RE.test(b)) bad("invalid_blobs");
 
   await requireProfile(env, dev.accountId, pid);
+  await checkCommits(env, dev.accountId); // 0.8.0 daily commit quota
   // Everything a snapshot references must be a blob of this account.
   if ((await notOwned(env, dev.accountId, [manifest])) > 0) throw new HttpError(422, "manifest_blob_missing");
   if ((await notOwned(env, dev.accountId, [...new Set(blobs as string[])])) > 0) throw new HttpError(422, "blob_not_owned");
@@ -306,6 +312,7 @@ export async function commit(req: Request, env: Env, dev: DeviceCtx, pid: string
   if (res.status === "conflict") return json({ error: "conflict", head: res.head }, 409);
   if (res.status === "manifest_missing") throw new HttpError(422, "manifest_blob_missing");
   if (res.status === "snapshot_rows_exceeded") throw quotaExceeded("snapshot_rows", res.limit, res.used);
+  await countCommit(env, dev.accountId);
   return json({ id: res.id }, 201);
 }
 

@@ -58,8 +58,27 @@ export interface Enrollment {
   created_at: number;
   expires_at: number;
 }
+/** Use of the account's limits (0.8.0, DESIGN section 32). Older servers do not send it. */
+export interface Usage {
+  storage_bytes_used: number;
+  storage_bytes_limit: number;
+  storage_bytes_overridden: boolean;
+  commits_today: number;
+  commits_per_day_limit: number;
+}
+/** What the approver sees before approving a pending device. */
+export interface EnrollPreview {
+  user_code: string;
+  name: string;
+  created_at: number;
+  expires_at: number;
+  /** two letters, null when the server could not tell */
+  country: string | null;
+  fingerprint: string;
+}
 export interface AccountSummary {
   id: string;
+  usage?: Usage;
   name: string;
   primary_key_id: string | null;
   key_ids: string[];
@@ -162,6 +181,8 @@ export interface LocalStatus {
   notices?: DeletedNotice[];
   /** keys the server offered that this computer does not trust yet (key pinning, DESIGN section 31) */
   pending_keys?: { key_id: string; code: string }[];
+  /** the daemon was refused by a usage limit (plain-language message), until its next successful sync */
+  quota?: { quota: string; limit: number; used: number; message: string; at: number; retry_at: number } | null;
   linked: number;
   policy: { version: number; excluded: { match: string; why: string }[]; retention: { keep_all_days: number; keep_daily_days: number } };
 }
@@ -325,6 +346,8 @@ export interface AdminAccountRow {
   device_count: number;
   profile_count: number;
   bytes: number;
+  /** administrator override of the storage limit; null = the default */
+  quota_bytes?: number | null;
   last_seen_at: number | null;
 }
 export interface AdminAccount {
@@ -333,6 +356,9 @@ export interface AdminAccount {
   primary_key_id: string | null;
   disabled_at: number | null;
   created_at: number;
+  quota_bytes?: number | null;
+  used_bytes?: number;
+  quota_default_bytes?: number;
   identities: { email: string; created_at: number; last_login_at: number | null }[];
   devices: { id: string; name: string; created_at: number; last_seen_at: number | null; revoked_at: number | null }[];
   profiles: { id: string; name: string; key_id: string | null; created_at: number; deleted_at: number | null }[];

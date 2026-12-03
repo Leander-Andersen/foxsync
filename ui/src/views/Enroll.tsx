@@ -1,20 +1,55 @@
 import { useEffect, useState } from "preact/hooks";
 import { fingerprint } from "../format";
 import { backend, go, isAdmin, refresh, remote, toast, useAsync } from "../store";
+import type { EnrollPreview } from "../types";
 import { Banner, Empty, ErrorBox, PageHead, Spinner, Time, useAction } from "../ui";
 
-/** The page `verify_url` (<origin>/app/#/enroll) lands on: approve a device by its code. */
+/** "NO" -> "Norway" (falls back to the two letters). */
+function countryName(cc: string | null): string {
+  if (!cc) return "unknown";
+  try {
+    return new Intl.DisplayNames(["en"], { type: "region" }).of(cc) ?? cc;
+  } catch {
+    return cc;
+  }
+}
+
+type Preview = { state: "idle" | "loading" | "none" } | { state: "ok"; data: EnrollPreview } | { state: "error"; error: Error };
+
+/** The page `verify_url` (<origin>/app/#/enroll) lands on: approve a device by its code, after seeing what is behind it. */
 export function Enroll({ code: initial }: { code: string }) {
-  // only admins can list pending codes (to show the device's name and key fingerprint before approving)
+  // only admins can list pending codes (a convenience: pick one instead of typing it)
   const pending = useAsync(async () => (isAdmin() ? remote().admin.enrollments() : []), []);
   const list = pending.data ?? [];
   const [code, setCode] = useState(initial.toUpperCase());
   const a = useAction();
   const [result, setResult] = useState<null | { approved: boolean; name: string }>(null);
+  const [pv, setPv] = useState<Preview>({ state: "idle" });
+  const norm = code.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const pretty = norm.length === 8 ? norm.slice(0, 4) + "-" + norm.slice(4) : code.toUpperCase();
   useEffect(() => {
     setCode(initial.toUpperCase());
     setResult(null);
   }, [initial]);
+  // Look the code up as soon as all eight characters are there (never earlier: every wrong code counts against a limit).
+  useEffect(() => {
+    if (!backend.canAdmin || norm.length !== 8) {
+      setPv({ state: "idle" });
+      return;
+    }
+    let dead = false;
+    setPv({ state: "loading" });
+    remote()
+      .previewEnrollment(pretty)
+      .then((data) => !dead && setPv({ state: "ok", data }))
+      .catch((e: Error & { code?: string }) => {
+        if (dead) return;
+        setPv(e.code === "no_pending_enrollment" ? { state: "none" } : { state: "error", error: e });
+      });
+    return () => {
+      dead = true;
+    };
+  }, [norm]);
   if (!backend.canAdmin)
     return (
       <>
@@ -24,16 +59,13 @@ export function Enroll({ code: initial }: { code: string }) {
         </Banner>
       </>
     );
-  const norm = code.toUpperCase().replace(/[^A-Z0-9]/g, "");
-  const pretty = norm.length === 8 ? norm.slice(0, 4) + "-" + norm.slice(4) : code.toUpperCase();
-  const cannot = norm.length !== 8 || (isAdmin() && !pending.loading && !list.some((e) => e.user_code === pretty));
-  const match = list.find((e) => e.user_code === pretty);
+  const ready = pv.state === "ok";
   const decide = async (approve: boolean) => {
     const r = await a.run(async () => {
       await (approve ? remote().approve(pretty) : remote().deny(pretty));
       await refresh();
       pending.reload();
-      return { approved: approve, name: match?.name ?? "The device" };
+      return { approved: approve, name: pv.state === "ok" ? pv.data.name : "The device" };
     });
     if (r) {
       setResult(r);
@@ -84,24 +116,47 @@ export function Enroll({ code: initial }: { code: string }) {
             Eight letters and digits, like ABCD-2345. It is valid for 15 minutes.
           </div>
         </label>
-        {match ? (
-          <Banner level="info" title={`"${match.name}" is asking to join`}>
-            Asked <Time ms={match.created_at} />. Its key fingerprint is <code>{fingerprint(match.pubkey)}</code>. Approve only if the code on its screen is exactly <strong>{match.user_code}</strong>.
+        {pv.state === "loading" && (
+          <p class="muted">
+            <Spinner label="Looking up the code" /> Looking up the code…
+          </p>
+        )}
+        {pv.state === "ok" && (
+          <Banner level="info" title={`"${pv.data.name}" is asking to join`}>
+            <dl class="kv" data-testid="enroll-preview">
+              <dt>Device name</dt>
+              <dd>{pv.data.name}</dd>
+              <dt>Asked</dt>
+              <dd>
+                <Time ms={pv.data.created_at} />
+              </dd>
+              <dt>From</dt>
+              <dd>{countryName(pv.data.country)}</dd>
+              <dt>Key fingerprint</dt>
+              <dd>
+                <code data-testid="enroll-fingerprint">{pv.data.fingerprint}</code>
+              </dd>
+              <dt>Code</dt>
+              <dd>
+                <strong>{pv.data.user_code}</strong>
+              </dd>
+            </dl>
+            <p style="margin-top:8px">
+              Approve only if you just started foxsync on that computer and the fingerprint above is exactly what that computer shows. Once it has the encryption key, it can read everything in your account. If you do not recognise it, press Deny.
+            </p>
           </Banner>
-        ) : isAdmin() && norm.length === 8 && !pending.loading ? (
+        )}
+        {pv.state === "none" && (
           <Banner level="warn" title="No pending device has that code">
             It may have expired (15 minutes), been approved already, or be mistyped. Run foxsync enroll again if needed.
           </Banner>
-        ) : norm.length === 8 ? (
-          <Banner level="info" title={`Code ${pretty}`}>
-            Approve only if exactly this code is shown in the terminal of a computer you are setting up right now. The device joins your own account and, once it has the encryption key, can read everything in it.
-          </Banner>
-        ) : null}
+        )}
+        {pv.state === "error" && <ErrorBox error={pv.error} what="Could not look up that code" />}
         <div class="row">
-          <button class="btn primary" disabled={cannot || a.busy} onClick={() => decide(true)}>
+          <button class="btn primary" disabled={!ready || a.busy} onClick={() => decide(true)}>
             {a.busy && <Spinner />} Approve
           </button>
-          <button class="btn danger" disabled={cannot || a.busy} onClick={() => decide(false)}>
+          <button class="btn danger" disabled={!ready || a.busy} onClick={() => decide(false)}>
             Deny
           </button>
         </div>
@@ -126,7 +181,7 @@ export function Enroll({ code: initial }: { code: string }) {
                   <button class="btn sm" onClick={() => setCode(e.user_code)}>
                     {e.user_code}
                   </button>{" "}
-                  {e.name}
+                  {e.name} <span class="muted small">{fingerprint(e.pubkey)}</span>
                 </li>
               ))}
             </ul>

@@ -398,6 +398,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 				fmt.Fprintf(out, "device: %s (%s)  key fingerprint: %s\n", cfg.DeviceName, cfg.DeviceID, crypt.Fingerprint(ident.Recipient().String()))
 			}
 			printKeyStatus(ctx, e, out, errw)
+			printUsage(ctx, e, st, out)
 			printPendingUpdate(out, st)
 		}
 		if *mergeNoBase {
@@ -1533,5 +1534,22 @@ func printAutoUpdate(out io.Writer, st *state.State, policyAllows bool) {
 func printPendingUpdate(out io.Writer, st *state.State) {
 	if p := st.LoadPendingUpdate(version); p != nil {
 		fmt.Fprintf(out, "update available:                %s (installed %s): run foxsync update\n", p.Version, version)
+	}
+}
+
+// printUsage prints the account's storage and daily-sync use, and the reason syncing is paused when the daemon was
+// refused by a quota. Best effort: no line when the server is unreachable or too old to send it.
+func printUsage(ctx context.Context, e *engine.Engine, st *state.State, out io.Writer) {
+	if n := st.QuotaNote(time.Now(), 25*time.Hour); n != nil {
+		fmt.Fprintf(out, "PAUSED BY A LIMIT: %s\n", textsafe.Clean(n.Message))
+	}
+	octx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	raw, err := e.API.Overview(octx)
+	if err != nil {
+		return
+	}
+	if u := api.UsageOf(raw); u != nil {
+		fmt.Fprintln(out, u.Line())
 	}
 }

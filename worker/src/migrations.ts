@@ -8,6 +8,7 @@ import m0007 from "../migrations/0007_auto_update.sql";
 import m0008 from "../migrations/0008_security_hardening.sql";
 import m0009 from "../migrations/0009_key_endorsements.sql";
 import m0011 from "../migrations/0011_snapshot_refs.sql";
+import m0010 from "../migrations/0010_quotas.sql";
 import { splitSql } from "./sqlsplit";
 
 /**
@@ -32,6 +33,7 @@ export const MIGRATIONS: Migration[] = [
   { name: "0007_auto_update.sql", sql: m0007 },
   { name: "0008_security_hardening.sql", sql: m0008 },
   { name: "0009_key_endorsements.sql", sql: m0009 },
+  { name: "0010_quotas.sql", sql: m0010 },
   { name: "0011_snapshot_refs.sql", sql: m0011 },
 ];
 

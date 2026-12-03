@@ -38,8 +38,8 @@ Legend: **0.7.1** = being fixed now, **decide** = needs the owner, **later** = p
 | AS-3 | medium | Manifests aren't bound to profile/layer/time: a compromised server can swap or roll back snapshots | **0.8.0** done |
 | AS-2 | medium | GUI token visible in the process list and saved in browser history (which foxsync then syncs) | **0.7.1** (one-time launch code), if it fits safely |
 | WS-1 | medium | install.sh installs unsigned releases when openssl 3 is missing | **0.7.1** (refuse; Worker verifies the manifest too) |
-| WS-2 | medium | No per-account quotas: one device or a stolen token can fill the shared D1 | **decide** (pick limits) |
-| WS-3 | medium | Blind enrollment approval (phishing with "type this code"); approved devices can change settings and roll back heads without the key | **decide** (approval preview with device name, time, country, fingerprint) |
+| WS-2 | medium | No per-account quotas: one device or a stolen token can fill the shared D1 | **0.8.0** done (storage + commits/day here; snapshot rows in the chunking part) |
+| WS-3 | medium | Blind enrollment approval (phishing with "type this code"); approved devices can change settings and roll back heads without the key | **0.8.0** done (preview with device name, time, country, fingerprint) |
 | WS-4 | medium | Anyone can fill the global pending-enrollment cap by rotating IPv6 | **0.7.1** + WAF rule for the owner to add |
 
 ### Security, low and info

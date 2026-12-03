@@ -1,4 +1,5 @@
 import { bootstrapAdmins, revokeDevice, type UserCtx } from "./auth";
+import { recomputeAccountStmt, DEFAULT_QUOTA_BYTES } from "./quota";
 import { HttpError, auditStmt, bad, guard, guardedBatch, json, normalizeEmail, parseUlid, readJson, ulid, validName } from "./util";
 
 type Row = Record<string, unknown>;
@@ -20,7 +21,7 @@ function parseList(v: unknown): string[] {
 
 export async function listAccounts(env: Env): Promise<Response> {
   const { results } = await env.DB.prepare(
-    `SELECT a.id AS id, a.name AS name, a.primary_key_id AS primary_key_id, a.disabled_at AS disabled_at, a.created_at AS created_at,
+    `SELECT a.id AS id, a.name AS name, a.primary_key_id AS primary_key_id, a.disabled_at AS disabled_at, a.created_at AS created_at, a.quota_bytes AS quota_bytes, a.used_bytes AS used_bytes,
             (SELECT json_group_array(i.email) FROM identities i WHERE i.account_id = a.id) AS identities,
             (SELECT COUNT(*) FROM devices d WHERE d.account_id = a.id AND d.revoked_at IS NULL) AS device_count,
             (SELECT COUNT(*) FROM profiles p WHERE p.account_id = a.id AND p.deleted_at IS NULL) AS profile_count,
@@ -34,7 +35,7 @@ export async function listAccounts(env: Env): Promise<Response> {
 /** Metadata of one account (names, sizes, last-seen). Never contents. */
 export async function getAccount(env: Env, id: string): Promise<Response> {
   parseUlid(id);
-  const acc = await env.DB.prepare("SELECT id, name, primary_key_id, disabled_at, created_at FROM accounts WHERE id = ?1").bind(id).first<Row>();
+  const acc = await env.DB.prepare("SELECT id, name, primary_key_id, disabled_at, created_at, quota_bytes, used_bytes FROM accounts WHERE id = ?1").bind(id).first<Row>();
   if (!acc) throw new HttpError(404, "account_not_found");
   const [ids, devs, profs, keys] = await env.DB.batch([
     env.DB.prepare("SELECT email, created_at, last_login_at FROM identities WHERE account_id = ?1 ORDER BY created_at").bind(id),
@@ -44,7 +45,7 @@ export async function getAccount(env: Env, id: string): Promise<Response> {
     env.DB.prepare("SELECT id, name, key_id, created_at, deleted_at FROM profiles WHERE account_id = ?1 ORDER BY created_at LIMIT 1000").bind(id),
     env.DB.prepare("SELECT key_id, created_at FROM account_keys WHERE account_id = ?1 ORDER BY key_id").bind(id),
   ]);
-  return json({ ...acc, identities: ids?.results, devices: devs?.results, profiles: profs?.results, keys: keys?.results });
+  return json({ ...acc, quota_default_bytes: DEFAULT_QUOTA_BYTES, identities: ids?.results, devices: devs?.results, profiles: profs?.results, keys: keys?.results });
 }
 
 export async function setDisabled(env: Env, actor: UserCtx, id: string, disabled: boolean): Promise<Response> {
@@ -61,6 +62,21 @@ export async function setDisabled(env: Env, actor: UserCtx, id: string, disabled
     ).bind(ulid(), Date.now(), actor.email, disabled ? "account.disable" : "account.enable", id),
   ]);
   return json({ ok: true, changed: (r?.meta.changes ?? 0) === 1 });
+}
+
+/** Admin: set (bytes) or clear (null) the storage override of one account. Audit logged. */
+export async function setQuota(req: Request, env: Env, actor: UserCtx, id: string): Promise<Response> {
+  parseUlid(id);
+  const body = await readJson(req);
+  const q = body.quota_bytes;
+  if (q !== null && (typeof q !== "number" || !Number.isSafeInteger(q) || q < 0 || q > 2 ** 50)) bad("invalid_quota_bytes");
+  const prev = await env.DB.prepare("SELECT quota_bytes FROM accounts WHERE id = ?1").bind(id).first<{ quota_bytes: number | null }>();
+  if (!prev) throw new HttpError(404, "account_not_found");
+  await env.DB.batch([
+    env.DB.prepare("UPDATE accounts SET quota_bytes = ?1 WHERE id = ?2").bind(q, id),
+    auditStmt(env, actor.email, "account.quota", id, { quota_bytes: q, previous: prev.quota_bytes }),
+  ]);
+  return json({ ok: true, quota_bytes: q, effective_bytes: q ?? DEFAULT_QUOTA_BYTES });
 }
 
 // ---- identities ----
@@ -218,6 +234,7 @@ export async function mergeAccounts(req: Request, env: Env, actor: UserCtx, targ
       )
       .bind(target, source),
     db.prepare("DELETE FROM accounts WHERE id = ?1").bind(source),
+    recomputeAccountStmt(env, target), // the target now owns the source's blobs too
     auditStmt(env, actor.email, "account.merge", target, { source, ...counts }),
   ]);
   return json({ ok: true, merged: counts });

@@ -18,3 +18,102 @@ export function quotaExceeded(quota: QuotaKind, limit: number, used: number, ret
   if (retryAfter !== undefined) extra.retry_after = retryAfter;
   return new HttpError(429, "quota_exceeded", extra);
 }
+
+const DAY_MS = 24 * 3600 * 1000;
+
+/** UTC day number (days since the epoch) used as the key of the per-day commit counter. */
+export function utcDay(now: number): number {
+  return Math.floor(now / DAY_MS);
+}
+
+/** Seconds until the next UTC midnight (at least 1). */
+export function secondsToUtcMidnight(now: number): number {
+  return Math.max(1, Math.ceil(((utcDay(now) + 1) * DAY_MS - now) / 1000));
+}
+
+export interface Usage {
+  storage_bytes_used: number;
+  /** effective limit: the per-account override or the default */
+  storage_bytes_limit: number;
+  /** true when an administrator set the limit for this account */
+  storage_bytes_overridden: boolean;
+  commits_today: number;
+  commits_per_day_limit: number;
+}
+
+/** One account's current usage against its limits (two indexed single-row reads). */
+export async function getUsage(env: Env, accountId: string, now = Date.now()): Promise<Usage> {
+  const [a, c] = await env.DB.batch([
+    env.DB.prepare("SELECT used_bytes, quota_bytes FROM accounts WHERE id = ?1").bind(accountId),
+    env.DB.prepare("SELECT n FROM commit_counts WHERE account_id = ?1 AND day = ?2").bind(accountId, utcDay(now)),
+  ]);
+  const acc = a?.results[0] as { used_bytes: number; quota_bytes: number | null } | undefined;
+  const cnt = c?.results[0] as { n: number } | undefined;
+  return {
+    storage_bytes_used: acc?.used_bytes ?? 0,
+    storage_bytes_limit: acc?.quota_bytes ?? DEFAULT_QUOTA_BYTES,
+    storage_bytes_overridden: acc?.quota_bytes != null,
+    commits_today: cnt?.n ?? 0,
+    commits_per_day_limit: DEFAULT_QUOTA_COMMITS_PER_DAY,
+  };
+}
+
+/**
+ * Upload gate for a blob. `alreadyOwned` blobs (an idempotent re-send) never count. Refuses with the shared 429
+ * shape when the blob would take the account past its storage limit. Soft limit: two uploads racing at the
+ * boundary may both pass; the next one is refused.
+ */
+export async function checkStorage(env: Env, accountId: string, addBytes: number, alreadyOwned: boolean): Promise<void> {
+  if (alreadyOwned) return;
+  const a = await env.DB.prepare("SELECT used_bytes, quota_bytes FROM accounts WHERE id = ?1")
+    .bind(accountId)
+    .first<{ used_bytes: number; quota_bytes: number | null }>();
+  if (!a) return; // account merged away: the later ownership insert is a no-op anyway
+  const limit = a.quota_bytes ?? DEFAULT_QUOTA_BYTES;
+  if (a.used_bytes + addBytes > limit) throw quotaExceeded("storage_bytes", limit, a.used_bytes);
+}
+
+/** Commit gate: refuses when today's commit counter of the account reached the daily limit. */
+export async function checkCommits(env: Env, accountId: string, now = Date.now()): Promise<void> {
+  const r = await env.DB.prepare("SELECT n FROM commit_counts WHERE account_id = ?1 AND day = ?2")
+    .bind(accountId, utcDay(now))
+    .first<{ n: number }>();
+  const used = r?.n ?? 0;
+  if (used >= DEFAULT_QUOTA_COMMITS_PER_DAY) {
+    throw quotaExceeded("commits_per_day", DEFAULT_QUOTA_COMMITS_PER_DAY, used, secondsToUtcMidnight(now));
+  }
+}
+
+/** Count one accepted commit against today. */
+export async function countCommit(env: Env, accountId: string, now = Date.now()): Promise<void> {
+  await env.DB.prepare(
+    `INSERT INTO commit_counts (account_id, day, n) VALUES (?1, ?2, 1)
+     ON CONFLICT (account_id, day) DO UPDATE SET n = n + 1`,
+  )
+    .bind(accountId, utcDay(now))
+    .run();
+}
+
+/** SQL expression: the true stored bytes of the account row being updated. */
+const TRUE_BYTES = `COALESCE((SELECT SUM(b.size) FROM blob_owners o JOIN blobs b ON b.id = o.blob_id WHERE o.account_id = accounts.id), 0)`;
+
+/** Adjust an account's running byte counter (clamped at 0). For callers that delete blobs and know the size. */
+export async function adjustUsedBytes(env: Env, accountId: string, delta: number): Promise<void> {
+  await env.DB.prepare("UPDATE accounts SET used_bytes = MAX(0, used_bytes + ?2) WHERE id = ?1").bind(accountId, delta).run();
+}
+
+/** Statement that recomputes used_bytes of one account from the ground truth (used after an account merge). */
+export function recomputeAccountStmt(env: Env, accountId: string): D1PreparedStatement {
+  return env.DB.prepare(`UPDATE accounts SET used_bytes = ${TRUE_BYTES} WHERE id = ?1`).bind(accountId);
+}
+
+/**
+ * Cron: correct every account's running counter against the truth (GC deletes blobs without touching the counter)
+ * and drop old per-day commit counters. Runs after the GC pass.
+ */
+export async function reconcileQuotas(env: Env, now = Date.now()): Promise<void> {
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE accounts SET used_bytes = ${TRUE_BYTES} WHERE used_bytes != ${TRUE_BYTES}`),
+    env.DB.prepare("DELETE FROM commit_counts WHERE day < ?1").bind(utcDay(now) - 2),
+  ]);
+}
