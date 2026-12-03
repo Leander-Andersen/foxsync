@@ -1,0 +1,101 @@
+# foxsync pain points
+
+Code review of release 0.7.0 (main @ c230b1c), 2026-12-03: Worker security, agent security and performance.
+Full write-ups with file:line, scenarios and fixes: `docs/review/2026-12-03/` (worker-security.md, agent-security.md,
+performance.md). IDs below refer to those files.
+
+**Before the repo goes public:** remove or sanitise `docs/review/` (open findings are described in detail there) and
+remove the temporary diagnostics channel (WS-5, checklist in DEPLOY.md).
+
+## Overall
+
+- No critical findings. One high (AS-1, needs a protocol change).
+- Worker: no auth bypass, no cross-account access by id, no SQL injection, no R2 path traversal.
+- Agent: loopback-only GUI with Host/Origin/token checks, safe path resolution, verified self-update chain.
+- Biggest practical cost today is performance (PF-1): every push re-copies and re-hashes the whole profile.
+
+## Real-world numbers (production diagnostics, agents 0.4.0–0.6.1)
+
+| What | Value |
+|---|---|
+| Push duration | 111 pushes, average 3.2 s, max 13.6 s |
+| Pull duration | 8 pulls, average 0.9 s |
+| Daemon memory / CPU | RSS ~36 MB, ~24 s CPU over its uptime |
+| Files deferred while Waterfox is open | places.sqlite, permissions.sqlite, content-prefs.sqlite, an extension's local storage and IndexedDB: deferred on every live push |
+
+Consequence of the last row: history (places.sqlite) only syncs when the browser closes. That is by design (§16), but
+worth knowing.
+
+## Status of every finding
+
+Legend: **0.7.1** = being fixed now, **decide** = needs the owner, **later** = planned, bigger job.
+
+### Security, high and medium
+
+| ID | Sev | Summary | Status |
+|---|---|---|---|
+| AS-1 | high | A compromised server can hand devices a key it made, and new profiles would be encrypted to it | **decide** (protocol change, proposed for 0.8.0) |
+| AS-3 | medium | Manifests aren't bound to profile/layer/time: a compromised server can swap or roll back snapshots | **decide** (same protocol change as AS-1) |
+| AS-2 | medium | GUI token visible in the process list and saved in browser history (which foxsync then syncs) | **0.7.1** (one-time launch code), if it fits safely |
+| WS-1 | medium | install.sh installs unsigned releases when openssl 3 is missing | **0.7.1** (refuse; Worker verifies the manifest too) |
+| WS-2 | medium | No per-account quotas: one device or a stolen token can fill the shared D1 | **decide** (pick limits) |
+| WS-3 | medium | Blind enrollment approval (phishing with "type this code"); approved devices can change settings and roll back heads without the key | **decide** (approval preview with device name, time, country, fingerprint) |
+| WS-4 | medium | Anyone can fill the global pending-enrollment cap by rotating IPv6 | **0.7.1** + WAF rule for the owner to add |
+
+### Security, low and info
+
+| ID | Summary | Status |
+|---|---|---|
+| WS-5 | Temporary diagnostics still on | **decide** (remove before going public) |
+| WS-6 | No CSP / frame-ancestors on /app | **0.7.1** |
+| WS-7 | Unbounded body on variants upload | **0.7.1** |
+| WS-8 | Malformed JWT gives 500, not 401 | **0.7.1** |
+| WS-9 | One lost token-refresh reply revokes the device | **0.7.1** (grace window) |
+| WS-10 | Enrollment IP hash is unsalted | **0.7.1** |
+| WS-11 | Rare GC/blob-reuse race can orphan a blob | later |
+| WS-12 | No rate limit/audit on wrong approval codes | **0.7.1** |
+| WS-13 | Pre-0.5.1 keys: first device to set a verifier wins | later (rare; fixable by an admin) |
+| WS-14 | Variant reports accept foreign profile ids (nothing leaks) | **0.7.1** |
+| WS-15 | Dev bypass guarded by one variable + hostname | later (add a second guard) |
+| WS-16 | Admin powers and "no key rotation on revoke" not in the threat model doc | later (docs) |
+| AS-4 | Crafted extension id could delete *.xpi outside the profile | **0.7.1** |
+| AS-5 | Delete/link/config writes race the daemon (no lock) | **0.7.1** |
+| AS-6 | Server names printed raw to terminal; markup in notifications | **0.7.1** |
+| AS-7 | Optional installer signature; release manifests never expire (freeze/old release) | install part **0.7.1** (WS-1); expiry **later** |
+| AS-8 | Stale ui-session.json lets another local user squat the GUI port | **0.7.1** |
+| AS-9 | Diagnostics scrubber lets names, IPs, hostnames, extension ids through | **0.7.1** |
+| AS-10 | Manifest controls file modes | **0.7.1** |
+| AS-11 | Decrypted history merged in /tmp | **0.7.1** |
+| AS-12 | Existing dirs not tightened to 0700 | **0.7.1** |
+| AS-13 | Server-supplied policy unauthenticated | later (sign it with the release key) |
+| AS-14 | Tray D-Bus menu reachable by the user's own processes | accepted (same user) |
+| AS-15 | Approve URL built from unescaped code | **0.7.1** |
+
+### Performance
+
+| ID | Impact | Summary | Status |
+|---|---|---|---|
+| PF-1 | high | No "nothing changed" check: ~11–13 GB SSD writes and ~3 min CPU per day per linked profile (estimate) | **0.7.1** (size/mtime/inode index) |
+| PF-2 | high | 8 MiB buffer allocated per file while hashing (2.5 GB allocated per push in the benchmark) | **0.7.1** |
+| PF-3 | high | The ~110 MB common layer is extension XPIs + extension storage, likely a blocker's rebuildable cache, kept daily for 365 days | **0.7.1** shows sizes per extension in `inspect`; then **decide** exclude/cap |
+| PF-4 | medium | Idle daemon ~10,700 requests/device/day, many redundant | **0.7.1** (agent side) |
+| PF-5 | medium | Head reads go through the Durable Object instead of D1 | later |
+| PF-6 | medium | Fixed 8 MiB chunks: 43 % of chunks re-uploaded after 30 small DB changes | later (content-defined chunking; **decide** chunk size) |
+| PF-7 | medium | Single-threaded zstd, new compressor per blob, no upload retry | **0.7.1** |
+| PF-8 | medium | Applying remote changes does the work up to 3 times | later |
+| PF-9 | medium | `snapshot_blobs` grows with snapshots × files; cron queries scan/quadratic | later |
+| PF-10 | low | Case-sensitive policy matching lets timestamp/telemetry noise commit | **0.7.1** (only valueless noise; `.metadata-v2` left for owner) |
+| PF-11 | low | 5 s tick even with inotify | **0.7.1** |
+| PF-12 | low | GUI polls while the tab is hidden; overview runs 7 queries serially | GUI part **0.7.1**, Worker batching later |
+| PF-13 | low | Re-downloads own manifest; hot blobs evicted by age | **0.7.1** |
+| PF-14 | low | VACUUM INTO even when the browser is closed | **0.7.1** |
+| PF-15 | info | UI bundle 181 KB (53 KB gzip), fine | — |
+
+## Decisions for the owner
+
+1. **AS-1 + AS-3, key pinning and authenticated manifests (0.8.0).** Devices remember profile→key locally; a new key is accepted only with proof from an already-held key; a check code for a device's first key; manifests carry profile/layer/sequence inside the encryption. Protocol change across Worker, agent and GUI, with a migration for existing data.
+2. **WS-2, quotas.** Proposal: per account 20 GB R2, 200k snapshot_blob rows, 2,000 commits/day, diag 120 batches/h (exists). Over the limit: 429 with a clear message in the GUI.
+3. **WS-3, approval preview.** Proposal: after typing the code, show device name, when it asked, country (from Cloudflare), the device fingerprint and "Approve / Deny".
+4. **PF-3, extension caches.** After 0.7.1's `inspect` shows sizes per extension: exclude or cap specific caches (e.g. a blocker's compiled lists), keeping user settings. Your rule stays: block only what has no value.
+5. **PF-6, chunking.** Content-defined chunking (~1–2 MiB average) cuts re-uploads but adds rows (PF-9). Do it together with PF-9's cleanup rework.
+6. **WS-5, diagnostics.** Keep until the repo goes public, then remove (checklist in DEPLOY.md).
