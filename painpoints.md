@@ -34,8 +34,8 @@ Legend: **0.7.1** = being fixed now, **decide** = needs the owner, **later** = p
 
 | ID | Sev | Summary | Status |
 |---|---|---|---|
-| AS-1 | high | A compromised server can hand devices a key it made, and new profiles would be encrypted to it | **decide** (protocol change, proposed for 0.8.0) |
-| AS-3 | medium | Manifests aren't bound to profile/layer/time: a compromised server can swap or roll back snapshots | **decide** (same protocol change as AS-1) |
+| AS-1 | high | A compromised server can hand devices a key it made, and new profiles would be encrypted to it | **0.8.0** done |
+| AS-3 | medium | Manifests aren't bound to profile/layer/time: a compromised server can swap or roll back snapshots | **0.8.0** done |
 | AS-2 | medium | GUI token visible in the process list and saved in browser history (which foxsync then syncs) | **0.7.1** (one-time launch code), if it fits safely |
 | WS-1 | medium | install.sh installs unsigned releases when openssl 3 is missing | **0.7.1** (refuse; Worker verifies the manifest too) |
 | WS-2 | medium | No per-account quotas: one device or a stolen token can fill the shared D1 | **decide** (pick limits) |
