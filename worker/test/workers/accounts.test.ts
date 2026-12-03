@@ -227,6 +227,39 @@ describe("keyring", () => {
   });
 });
 
+describe("key endorsements", () => {
+  const E1 = "ab".repeat(32);
+  it("a device holding both keys uploads an endorsement; it is listed in /api/me; others and bad input are refused", async () => {
+    const a = await enrollDevice("a", freshEmail("en"));
+    const k1 = await ensureKey(a);
+    const b = await enrollDevice("b", a.email);
+    const k2 = ulid();
+    await env.DB.prepare("INSERT INTO account_keys (key_id, account_id, created_at) SELECT ?1, account_id, ?2 FROM devices WHERE id = ?3").bind(k2, Date.now(), a.deviceId).run();
+    const url = `/api/keys/${k2}/endorsements`;
+    const put = (d: Dev, body: unknown) => call(url, { method: "POST", token: d.access, json: body });
+    // a does not hold k2 yet
+    expect((await put(a, { endorsed_by: k1, endorsement: E1 })).status).toBe(403);
+    await env.DB.prepare("INSERT INTO device_keys (device_id, key_id, wrapped) VALUES (?1, ?2, ?3)").bind(a.deviceId, k2, WRAPPED).run();
+    expect((await put(a, { endorsed_by: k1, endorsement: "short" })).status).toBe(400);
+    expect((await put(a, { endorsed_by: k1, endorsement: E1.toUpperCase() })).status).toBe(400);
+    expect((await put(a, { endorsed_by: "bad", endorsement: E1 })).status).toBe(400);
+    expect((await put(a, { endorsed_by: k2, endorsement: E1 })).status).toBe(400);
+    expect((await put(a, { endorsed_by: ulid(), endorsement: E1 })).status).toBe(403); // not a key of the account
+    expect((await put(b, { endorsed_by: k1, endorsement: E1 })).status).toBe(403); // b holds neither key
+    expect((await put(a, { endorsed_by: k1, endorsement: E1 })).status).toBe(201);
+    let me = await jsonOf(await call("/api/me", { token: b.access }));
+    expect(me.account.endorsements).toEqual([{ key_id: k2, endorsed_by: k1, endorsement: E1 }]);
+    // a later upload for the same pair replaces the value
+    expect((await put(a, { endorsed_by: k1, endorsement: "cd".repeat(32) })).status).toBe(201);
+    me = await jsonOf(await call("/api/me", { token: a.access }));
+    expect(me.account.endorsements).toEqual([{ key_id: k2, endorsed_by: k1, endorsement: "cd".repeat(32) }]);
+    // another account sees none and cannot write for these keys
+    const o = await enrollDevice("o", freshEmail("en-o"));
+    expect((await jsonOf(await call("/api/me", { token: o.access }))).account.endorsements).toEqual([]);
+    expect((await put(o, { endorsed_by: k1, endorsement: E1 })).status).toBe(403);
+  });
+});
+
 describe("key self-registration (recovery-key devices)", () => {
   const VER = "ab".repeat(32);
   async function sha(v: string): Promise<string> {

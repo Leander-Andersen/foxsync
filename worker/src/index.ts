@@ -57,6 +57,7 @@ add("POST", "/api/token", "public", (c) => tokenExchange(c.req, c.env));
 add("GET", "/api/me", "device", (c) => K.me(c.env, c.dev));
 add("POST", "/api/keys", "device", (c) => K.createFirstKey(c.req, c.env, c.dev));
 add("POST", "/api/keys/:kid/verifier", "device", (c) => K.setKeyVerifier(c.req, c.env, c.dev, c.p.kid!));
+add("POST", "/api/keys/:kid/endorsements", "device", (c) => K.putEndorsement(c.req, c.env, c.dev, c.p.kid!));
 add("POST", "/api/keys/:kid/self", "device", (c) => K.selfRegisterKey(c.req, c.env, c.dev, c.p.kid!));
 add("POST", "/api/devices/:did/keys", "device", (c) => K.shareKey(c.req, c.env, c.dev, c.p.did!));
 add("GET", "/api/profiles", "device", (c) => P.listProfiles(c.env, c.dev.accountId));
