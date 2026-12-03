@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"foxsync/internal/crypt"
 	"foxsync/internal/paths"
 	"foxsync/internal/state"
 )
@@ -80,5 +81,25 @@ func TestUpdateOffer(t *testing.T) {
 	_ = st.SetPendingUpdate(&state.PendingUpdate{Version: "1.1.0", PolicyOff: true})
 	if UpdateOffer(st, "1.0.0") != "1.1.0" {
 		t.Fatal("policy off beats device always: entry")
+	}
+}
+
+func TestComputeDeletedNotice(t *testing.T) {
+	d := t.TempDir()
+	st := &state.State{Env: paths.Env{Home: d, ConfigDir: d + "/c", DataDir: d + "/d"}}
+	if err := st.SaveConfig(&state.Config{Server: "http://127.0.0.1:1", DeviceID: "d"}); err != nil {
+		t.Fatal(err)
+	}
+	mk, _ := crypt.NewMasterKey()
+	if _, err := st.AddKey("01HZZZZZZZZZZZZZZZZZZZZZZZ", mk); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = st.UpdateSetup(func(s *state.Setup) { s.Done = true })
+	if err := st.AddNotice(state.DeletedNotice{LogicalID: "01HZZZZZZZZZZZZZZZZZZZZZZZ", LogicalName: "x", Path: d + "/p", Family: "firefox", DetectedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	s := Compute(st, time.Now(), false, false)
+	if s.Kind != KindAttention || !strings.Contains(s.Line, "deleted") {
+		t.Fatalf("got %+v", s)
 	}
 }

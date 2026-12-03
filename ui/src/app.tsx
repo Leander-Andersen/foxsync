@@ -8,6 +8,7 @@ import { Account } from "./views/Account";
 import { Admin } from "./views/Admin";
 import { SignupPanel, SignupScreen } from "./views/Signup";
 import { Conflicts } from "./views/Conflicts";
+import { DeletedNotices } from "./views/Notices";
 import { Devices } from "./views/Devices";
 import { Enroll } from "./views/Enroll";
 import { LocalProfiles } from "./views/LocalProfiles";
@@ -184,6 +185,7 @@ function Shell({ config, status, session, noAccount, reloadSession }: { config: 
               </Banner>
             </div>
           )}
+          {!noAccount && isLocal() && <DeletedNotices />}
           {!noAccount && ov.loading && !ov.data ? <Loading what="Loading profiles and devices…" /> : view}
         </main>
       </div>

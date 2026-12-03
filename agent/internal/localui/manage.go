@@ -73,6 +73,9 @@ func (s *Server) manageRoutes(mux *http.ServeMux) {
 	type deleteIn struct {
 		Path    string `json:"path"`
 		Confirm string `json:"confirm"` // must equal the profile's name
+		// AlsoServer: after the local profile went to the trash, open the web app's delete page for the synced copy
+		// (the owner confirms there with their own login; this local GUI never deletes anything on the server).
+		AlsoServer bool `json:"also_server"`
 	}
 	post(s, mux, "/local-api/profiles/delete", "profile-delete", func(ctx context.Context, e *engine.Engine, r *http.Request, in deleteIn, p progress) (any, error) {
 		if err := s.mustBeDiscovered(e, in.Path); err != nil {
@@ -84,7 +87,43 @@ func (s *Server) manageRoutes(mux *http.ServeMux) {
 			return nil, err
 		}
 		_ = e.ReportVariants(ctx)
-		return map[string]any{"name": res.Name, "family": res.Family, "path": res.Path, "trash": res.Trash, "ini_backup": res.IniBackup, "store_backup": res.StoreBackup, "unlinked": res.Unlinked}, nil
+		out := map[string]any{"name": res.Name, "family": res.Family, "path": res.Path, "trash": res.Trash, "ini_backup": res.IniBackup, "store_backup": res.StoreBackup, "unlinked": res.Unlinked}
+		if in.AlsoServer && res.LogicalID != "" {
+			u := e.ServerDeleteURL(res.LogicalID)
+			out["server_url"] = u
+			out["server_opened"] = OpenBrowser(u)
+		}
+		return out, nil
+	})
+
+	// "deleted on the server" notices (DESIGN section 24): the computer unlinked these local profiles by itself
+	s.get(mux, "/local-api/notices", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
+		return map[string]any{"notices": e.DeletedNotices()}, nil
+	})
+	type noticeIn struct {
+		ID string `json:"id"`
+	}
+	post(s, mux, "/local-api/notices/dismiss", "notice-dismiss", func(ctx context.Context, e *engine.Engine, r *http.Request, in noticeIn, p progress) (any, error) {
+		if err := e.DismissNotice(in.ID); err != nil {
+			return nil, bad("%v", err)
+		}
+		return map[string]any{"id": in.ID}, nil
+	})
+	post(s, mux, "/local-api/notices/trash", "notice-trash", func(ctx context.Context, e *engine.Engine, r *http.Request, in noticeIn, p progress) (any, error) {
+		n := s.St.Notice(in.ID)
+		if n == nil {
+			return nil, bad("no such notice")
+		}
+		p("Moving " + filepath.Base(n.Path) + " to the trash")
+		res, err := e.TrashNoticeProfile(in.ID)
+		if err != nil {
+			return nil, err
+		}
+		if res == nil { // the folder was already gone
+			return map[string]any{"name": n.LocalName, "trash": ""}, nil
+		}
+		_ = e.ReportVariants(ctx)
+		return map[string]any{"name": res.Name, "family": res.Family, "path": res.Path, "trash": res.Trash}, nil
 	})
 
 	// stray folders: list again in profiles.ini + the group store (never done automatically)

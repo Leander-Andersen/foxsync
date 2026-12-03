@@ -206,6 +206,36 @@ describe("profiles, commits, rollback", () => {
     expect(after.profiles.find((p: any) => p.id === pid)).toBeUndefined();
   });
 
+  it("deleted profile: devices cannot push, delete or restore it; the user can undo; devices can read when it was deleted", async () => {
+    const d = await enrollDevice();
+    const pid = await newProfile(d, "Gone");
+    const c1 = await commit(d, pid, "common", null);
+    expect(c1.res.status).toBe(201);
+    const head = (await jsonOf(c1.res)).id;
+    // a device token cannot delete (only the signed-in user can): the device PATCH only knows "name"
+    expect((await call(`/api/profiles/${pid}`, { method: "PATCH", token: d.access, json: { deleted: true } })).status).toBe(400);
+    const deletedIds = async () => (await jsonOf(await call("/api/profiles/deleted", { token: d.access }))).profiles.map((x: any) => x.id);
+    expect(await deletedIds()).not.toContain(pid);
+    // the user deletes
+    expect((await call(`/app/api/profiles/${pid}`, { method: "PATCH", as: USER, json: { deleted: true } })).status).toBe(200);
+    // no push (a device that missed the news must not bring the profile back) and no head read
+    const after = await commit(d, pid, "common", head);
+    expect(after.res.status).toBe(404);
+    expect((await jsonOf(after.res)).error).toBe("profile_not_found");
+    expect((await call(`/api/profiles/${pid}/layers/common/head`, { token: d.access })).status).toBe(404);
+    // renaming it is refused too, and a device cannot undelete
+    expect((await call(`/api/profiles/${pid}`, { method: "PATCH", token: d.access, json: { name: "Back" } })).status).toBe(404);
+    expect((await call(`/api/profiles/${pid}`, { method: "PATCH", token: d.access, json: { deleted: false } })).status).toBe(400);
+    // devices can read when it was deleted
+    const del = (await jsonOf(await call("/api/profiles/deleted", { token: d.access }))).profiles.find((x: any) => x.id === pid);
+    expect(del).toMatchObject({ id: pid, name: "Gone" });
+    expect(del.deleted_at).toBeGreaterThan(0);
+    // the user undoes it within the retention (the soft delete keeps everything): pushes work again
+    expect((await call(`/app/api/profiles/${pid}`, { method: "PATCH", as: USER, json: { deleted: false } })).status).toBe(200);
+    expect(await deletedIds()).not.toContain(pid);
+    expect((await commit(d, pid, "common", head)).res.status).toBe(201);
+  });
+
   it("commit CAS: success, chain, 409 on stale base, base null only when empty", async () => {
     const d = await enrollDevice();
     const pid = await newProfile(d);

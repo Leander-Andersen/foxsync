@@ -50,6 +50,9 @@ func Compute(st *state.State, now time.Time, syncing, lastFailed bool) Status {
 	if syncing {
 		return Status{KindSyncing, "Syncing…"}
 	}
+	if len(st.Notices()) > 0 {
+		return Status{KindAttention, "Needs attention: a synced profile was deleted"}
+	}
 	if unlock, err := st.TryLock("daemon.lock"); err == nil {
 		unlock() // nobody holds it: the background sync is not running
 		return Status{KindAttention, "Needs attention: background sync is not running"}

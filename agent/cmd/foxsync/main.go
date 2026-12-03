@@ -73,9 +73,14 @@ usage: foxsync <command> [flags]
                                       a new, empty browser profile (registered in profiles.ini)
   profile copy <synced-profile> --family firefox|waterfox --name <name> [--root <dir>]
                                       one-time, unlinked copy of a synced profile into a new local profile
-  profile delete <local-profile> --yes [--name <exact name>]
+  profile delete <local-profile> --yes [--name <exact name>] [--also-server] [--no-open]
                                       move a local profile's folder to foxsync's trash (never removed), take it
-                                      out of profiles.ini and unlink it; refused while the browser runs it
+                                      out of profiles.ini and unlink it; refused while the browser runs it.
+                                      --also-server also prints (and opens, unless --no-open) the web app page
+                                      where you confirm deleting the synced copy from the server
+  notices [--dismiss <id>|--all]      synced profiles that were deleted on the server: this computer unlinked its
+                                      local profiles and kept them; --dismiss keeps one as a normal profile (to
+                                      trash it instead: foxsync profile delete <folder> --yes)
   profile register <folder> [--name <name>]
                                       list an unregistered profile folder where the browser looks (Profile Groups
                                       store when the browser has one, else profiles.ini); also what add-to-switcher does
@@ -285,6 +290,8 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return cmdTray(ctx, st, rest, errw)
 	case "profiles":
 		return cmdProfiles(st, rest, out)
+	case "notices":
+		return cmdNotices(st, rest, out)
 	case "ui":
 		return cmdUI(ctx, st, rest, out, errw)
 	}
@@ -383,9 +390,15 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		}
 		ms, err := e.Mappings(sel)
 		if err != nil {
+			if cmd == "status" && sel == "" && len(st.Notices()) > 0 {
+				printNotices(out, st) // everything linked here was deleted on the server
+				return nil
+			}
 			return err
 		}
-		return runOnMappings(ctx, e, cmd, ms, sel != "", *changes, out, errw)
+		err = runOnMappings(ctx, e, cmd, ms, sel != "", *changes, out, errw)
+		printNotices(out, st)
+		return err
 	case "restore":
 		fs := flag.NewFlagSet("restore", flag.ContinueOnError)
 		snap := fs.String("snapshot", "", "snapshot id to restore (its layer only)")
@@ -703,7 +716,7 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 			// a profile whose key this device lacks is skipped, not an error (unless it was asked for by name)
 			if err := e.CheckKey(ctx, m.LogicalID); err != nil {
 				if de, ok := engine.IsDeleted(err); ok {
-					fmt.Fprintf(out, "  skipped: deleted on the server (%s) - unlink with: foxsync link --unlink %s\n", de.ID, m.Path)
+					fmt.Fprintf(out, "  skipped: deleted on the server (%s); it was unlinked here and the local profile kept (see: foxsync notices)\n", de.ID)
 					if explicit {
 						failed = true
 					}
@@ -784,7 +797,7 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 			}
 			fmt.Fprintf(out, "  browser: %s\n", state)
 			if s.Deleted {
-				fmt.Fprintf(out, "  DELETED ON THE SERVER: logical profile %s no longer exists - unlink with: foxsync link --unlink %s (or relink with --new / --to)\n", m.LogicalID, m.Path)
+				fmt.Fprintf(out, "  DELETED ON THE SERVER: logical profile %s no longer exists; it was unlinked here and the local profile kept (see: foxsync notices)\n", m.LogicalID)
 				if explicit {
 					failed = true
 				}
@@ -1218,6 +1231,8 @@ func cmdProfile(ctx context.Context, e *engine.Engine, args []string, in io.Read
 	name := fs.String("name", "", "name of the new profile (delete: the exact name of the profile, as a second check)")
 	root := fs.String("root", "", "a profile folder of that browser (default: the one with a profiles.ini)")
 	yes := fs.Bool("yes", false, "delete: really do it")
+	alsoServer := fs.Bool("also-server", false, "delete: also start deleting the synced copy from the server (confirmed in the web app)")
+	noOpen := fs.Bool("no-open", false, "delete --also-server: only print the web app address")
 	pos, err := parse(fs, rest)
 	if err != nil {
 		return err
@@ -1318,10 +1333,72 @@ func cmdProfile(ctx context.Context, e *engine.Engine, args []string, in io.Read
 			if r.Unlinked != "" {
 				fmt.Fprintf(out, "  unlinked from synced profile %q (the synced data on the server is untouched)\n", r.Unlinked)
 			}
+			if *alsoServer {
+				if r.LogicalID == "" {
+					fmt.Fprintln(out, "  --also-server: this profile was not linked, so there is no synced copy to delete")
+				} else {
+					u := e.ServerDeleteURL(r.LogicalID)
+					fmt.Fprintf(out, "  to delete the synced copy %q from the server, confirm it in the web app (your own login; nothing is deleted until you do):\n  %s\n", r.Unlinked, u)
+					if !*noOpen && localui.OpenBrowser(u) {
+						fmt.Fprintln(out, "  (opened in your browser)")
+					}
+				}
+			}
 		}
 		return err
 	}
 	return usageErr("unknown profile command %q", sub)
+}
+
+// printNotices lists the "deleted on the server" notices of this computer (nothing when there are none).
+func printNotices(out io.Writer, st *state.State) {
+	for _, n := range st.Notices() {
+		when := "an unknown date"
+		if n.DeletedAt > 0 {
+			when = time.UnixMilli(n.DeletedAt).Format("2006-01-02")
+		}
+		fmt.Fprintf(out, "NOTICE %s: %q was deleted from the server on %s. The %s profile %q on this computer (%s) was unlinked and kept.\n", n.ID, n.LogicalName, when, n.Family, n.LocalName, n.Path)
+		fmt.Fprintf(out, "  keep it as a normal profile: foxsync notices --dismiss %s\n  move it to the trash:        foxsync profile delete %q --yes\n", n.ID, n.Path)
+	}
+}
+
+// cmdNotices: foxsync notices [--dismiss <id>|--all]
+func cmdNotices(st *state.State, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("notices", flag.ContinueOnError)
+	dismiss := fs.String("dismiss", "", "close one notice and keep the local profile as a normal profile")
+	all := fs.Bool("all", false, "close every notice")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 0 {
+		return usageErr("usage: foxsync notices [--dismiss <id>|--all]")
+	}
+	switch {
+	case *dismiss != "":
+		ok, err := st.DismissNotice(*dismiss)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("no such notice %q", *dismiss)
+		}
+		fmt.Fprintf(out, "notice %s closed; the local profile stays as a normal, unlinked profile\n", *dismiss)
+	case *all:
+		for _, n := range st.Notices() {
+			if _, err := st.DismissNotice(n.ID); err != nil {
+				return err
+			}
+		}
+		fmt.Fprintln(out, "all notices closed")
+	default:
+		if len(st.Notices()) == 0 {
+			fmt.Fprintln(out, "no notices")
+			return nil
+		}
+		printNotices(out, st)
+	}
+	return nil
 }
 
 // printAutoUpdate prints the effective "install updates automatically" with its source, the two settings it comes

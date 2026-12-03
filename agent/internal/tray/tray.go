@@ -148,10 +148,13 @@ func (r *runner) onReady() {
 	pause := systray.AddMenuItem("Pause syncing", "Stop background syncing until resumed")
 	install := systray.AddMenuItem("Update available", "Install the new foxsync version")
 	install.Hide()
+	review := systray.AddMenuItem("A synced profile was deleted — review", "A synced profile was deleted from the server; open foxsync to keep or trash its local copy")
+	review.Hide()
 	systray.AddSeparator()
 	quit := systray.AddMenuItem("Quit tray", "Remove this icon (syncing keeps running)")
 
 	var lastKind, lastLine, lastPause, lastOffer string
+	reviewShown := false
 	var umu sync.Mutex
 	update := func(force bool) {
 		umu.Lock()
@@ -202,6 +205,14 @@ func (r *runner) onReady() {
 			}
 			lastOffer = offer
 		}
+		if has := len(r.o.St.Notices()) > 0; has != reviewShown || force {
+			if has {
+				review.Show()
+			} else {
+				review.Hide()
+			}
+			reviewShown = has
+		}
 		if s.Kind == KindSyncing || s.Kind == KindSetup {
 			syncNow.Disable()
 		} else {
@@ -234,6 +245,8 @@ func (r *runner) onReady() {
 				r.syncNow()
 			case <-install.ClickedCh:
 				r.installUpdate()
+			case <-review.ClickedCh:
+				r.openGUI()
 			case <-pause.ClickedCh:
 				_ = r.o.St.SetUserPaused(!r.o.St.UserPaused())
 			case <-quit.ClickedCh:

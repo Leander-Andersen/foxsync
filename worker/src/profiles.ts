@@ -71,6 +71,20 @@ export async function listProfiles(env: Env, accountId: string, includeDeleted =
   });
 }
 
+/**
+ * Device: the profiles of this account that were soft deleted (id, name, deleted_at only). A computer that
+ * had one linked uses it to say when the profile was deleted. Devices can read this but never delete or
+ * restore: that stays with the signed-in user (PATCH /app/api/profiles/:pid).
+ */
+export async function listDeletedProfiles(env: Env, accountId: string): Promise<Response> {
+  const { results } = await env.DB.prepare(
+    "SELECT id, name, deleted_at FROM profiles WHERE account_id = ?1 AND deleted_at IS NOT NULL ORDER BY deleted_at DESC LIMIT 500",
+  )
+    .bind(accountId)
+    .all<{ id: string; name: string; deleted_at: number }>();
+  return json({ profiles: results });
+}
+
 export async function createProfile(req: Request, env: Env, dev: DeviceCtx): Promise<Response> {
   const body = await readJson(req);
   const name = validName(body.name);

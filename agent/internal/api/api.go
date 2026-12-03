@@ -455,6 +455,30 @@ func (c *Client) ListProfiles(ctx context.Context) ([]Profile, error) {
 	return out.Profiles, nil
 }
 
+// DeletedProfile is a soft deleted logical profile: when it was deleted, nothing else.
+type DeletedProfile struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	DeletedAt int64  `json:"deleted_at"` // unix ms
+}
+
+// ListDeletedProfiles lists the account's soft deleted profiles (read only; only the signed-in user can delete or undo).
+func (c *Client) ListDeletedProfiles(ctx context.Context) ([]DeletedProfile, error) {
+	var out struct {
+		Profiles []DeletedProfile `json:"profiles"`
+	}
+	if _, err := c.jsonCall(ctx, "GET", "/api/profiles/deleted", nil, &out, 200); err != nil {
+		return nil, err
+	}
+	keep := out.Profiles[:0]
+	for _, p := range out.Profiles {
+		if ulidRE.MatchString(p.ID) {
+			keep = append(keep, p)
+		}
+	}
+	return keep, nil
+}
+
 // CreateProfile makes a logical profile. keyID "" uses the account's primary key (the server's default).
 func (c *Client) CreateProfile(ctx context.Context, name, keyID string) (*Profile, error) {
 	var p Profile
