@@ -114,6 +114,7 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	if in, why := inUse(m.Path); in {
 		return nil, &ErrInUse{Why: why}
 	}
+	e.St.DropIndex(m.Key()) // the profile files are about to change under the file index
 	pre := e.unchangedLayers(ctx, m, applied)
 	backup, err := e.backupProfile(m)
 	if err != nil {
@@ -276,7 +277,7 @@ func (e *Engine) unchangedLayers(ctx context.Context, m state.Mapping, applied m
 				return out
 			}
 			var err error
-			if st, err = e.stage(m.Path); err != nil {
+			if st, err = e.stage(m.Path, nil); err != nil {
 				return out
 			}
 			defer st.Cleanup()
@@ -293,7 +294,7 @@ func (e *Engine) recordApplied(ctx context.Context, m state.Mapping, applied map
 	if err := e.St.MkdirData(e.St.TmpDir()); err != nil {
 		return
 	}
-	st, err := e.stage(m.Path)
+	st, err := e.stage(m.Path, nil)
 	if err != nil {
 		e.warnf("could not fingerprint restored state: %v", err)
 		return

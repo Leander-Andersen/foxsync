@@ -130,7 +130,7 @@ func (e *Engine) statusProfile(ctx context.Context, m state.Mapping, checkChange
 			return nil, err
 		}
 		var err error
-		if st, err = e.stage(m.Path); err != nil {
+		if st, err = e.stage(m.Path, nil); err != nil {
 			return nil, err
 		}
 		defer st.Cleanup()

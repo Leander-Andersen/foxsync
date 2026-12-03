@@ -70,4 +70,24 @@ check "...nothing deferred any more" bash -c "! grep -q deferred $SCR/push3.out"
 export FOXSYNC_HOME=$HOMEB; $FS sync >/dev/null
 check "B received the live edit of content-prefs.sqlite" bash -c "[ \"\$(python3 -I -c \"import sqlite3,sys;print(sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True).execute('select v from t order by rowid desc limit 1').fetchone()[0])\" $PB/content-prefs.sqlite)\" = v2-live ]"
 check "B received permissions.sqlite" test -f $PB/permissions.sqlite
+
+echo "##### PF-1 file index: a repeated closed push is a stat check; a same-size edit with a new mtime is still found"
+export FOXSYNC_HOME=$HOMEA
+# the lock holders above were killed, which leaves their (exclusive-mode) rollback journals behind; the file
+# index rightly never trusts a database that has a side file, so clear this test's leftovers first
+rm -f $PA/content-prefs.sqlite-journal $PA/permissions.sqlite-journal
+printf 'aaaa' > $PA/chrome/idx-test.css
+sleep 3                                   # past the racy window, so the stage below writes a trusted file index
+$FS push >/dev/null 2>&1                  # pushes idx-test.css, records the index
+$FS push > $SCR/push4.out 2> $SCR/push4.err
+check "repeat push reports the stat check (no staging)" grep -q 'nothing changed (stat check)' $SCR/push4.err
+check "...and says unchanged" grep -q unchanged $SCR/push4.out
+sleep 1.2
+printf 'bbbb' > $PA/chrome/idx-test.css   # same size, newer mtime
+$FS push > $SCR/push5.out 2> $SCR/push5.err
+check "the same-size edit is not hidden by the index" grep -q 'pushed snapshot' $SCR/push5.out
+check "...and was not mistaken for a no-op" bash -c "! grep -q 'nothing changed (stat check)' $SCR/push5.err"
+export FOXSYNC_HOME=$HOMEB; $FS sync >/dev/null
+check "B received the edit" bash -c "[ \"\$(cat $PB/chrome/idx-test.css)\" = bbbb ]"
+export FOXSYNC_HOME=$HOMEA
 finish

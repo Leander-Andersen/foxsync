@@ -217,9 +217,15 @@ func TestApplyKeepsOwnCopyOfDeferredFile(t *testing.T) {
 		store[r.ID] = ct
 	}
 	lockExclusive(t, filepath.Join(dir, "content-prefs.sqlite"), "browser")
-	s, lc, ln, _ := stageLayers(t, dir, true)
+	s, lc, ln, refs2 := stageLayers(t, dir, true)
 	s.CarryDeferred(lc, bc, policy.Common)
 	s.CarryDeferred(ln, bn, policy.Native)
+	// the live stage VACUUMs where the closed one raw-copied (PF-14): both byte forms are on the "server"
+	for _, r := range refs2 {
+		pt, _ := r.Read()
+		ct, _ := keys.SealBlob(pt)
+		store[r.ID] = ct
+	}
 
 	// a second device that already has the file applies the layer carrying the base entry
 	other := filepath.Join(t.TempDir(), "other.default")

@@ -38,8 +38,9 @@ type Options struct {
 	// RequestEvery: how often the sync request and the account settings are fetched (default 60 s).
 	RequestEvery     time.Duration
 	ClosedCheckEvery time.Duration // local-change check of a closed profile (default 30 min)
-	Tick             time.Duration // in-use polling fallback (default 5 s)
+	Tick             time.Duration // in-use polling fallback (default 5 s; 30 s when inotify works, see tickEvery)
 	Log              io.Writer
+	tickDefault      bool // Tick was not set explicitly
 	// Notify shows a desktop notification; nil = use notify-send when present.
 	Notify func(summary, body string)
 	// OpenEngine builds the engine (default engine.Open); replaced in tests.
@@ -72,6 +73,7 @@ func (o *Options) defaults() {
 	}
 	if o.Tick <= 0 {
 		o.Tick = 5 * time.Second
+		o.tickDefault = true
 	}
 	if o.UpdateEvery <= 0 {
 		o.UpdateEvery = testknob.Millis("FOXSYNC_TEST_UPDATE_MS", 24*time.Hour)
@@ -118,6 +120,7 @@ type Daemon struct {
 	awaitLogged     string    // the waiting set last logged
 	restartAt       time.Time // last time a restart onto a replaced binary was requested
 	diagAt          time.Time // last diagnostics flush (TEMPORARY, see internal/diag)
+	resAt           time.Time // last resource snapshot queued for the diagnostics
 	updateOffLogged bool
 	autoSeen        bool // autoPrev is valid
 	autoPrev        bool // the effective "install updates automatically" at the last look
@@ -173,7 +176,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	} else {
 		d.log("info", "inotify unavailable; polling the in-use state", "tick", d.Opt.Tick)
 	}
-	tick := time.NewTicker(d.Opt.Tick)
+	tick := time.NewTimer(d.tickEvery(ino.ok()))
 	defer tick.Stop()
 	for {
 		d.checkBinary()
@@ -213,7 +216,34 @@ func (d *Daemon) Run(ctx context.Context) error {
 		case <-tick.C:
 		case <-wake:
 		}
+		if !tick.Stop() {
+			select {
+			case <-tick.C:
+			default:
+			}
+		}
+		tick.Reset(d.tickEvery(ino.ok()))
 	}
+}
+
+// IdleTick is the loop period when inotify reports lock and compatibility.ini changes (PF-11): the
+// timer then only drives the polling intervals, so waking every 5 s buys nothing.
+const IdleTick = 30 * time.Second
+
+// tickEvery is the loop period. An explicit Tick (--tick), the 5 s polling fallback without inotify
+// and test mode (FOXSYNC_TEST=1: the e2e knobs shorten the intervals) keep Options.Tick; otherwise
+// IdleTick, never longer than the push/poll intervals.
+func (d *Daemon) tickEvery(inotifyOK bool) time.Duration {
+	if !d.Opt.tickDefault || !inotifyOK || testknob.On() {
+		return d.Opt.Tick
+	}
+	t := IdleTick
+	for _, iv := range []time.Duration{d.pushEvery, d.pollEvery, d.Opt.RequestEvery} {
+		if iv > 0 && iv < t {
+			t = iv
+		}
+	}
+	return t
 }
 
 // checkBinary restarts the daemon when its executable was replaced on disk (see Options.BinaryReplaced). It runs at
@@ -314,11 +344,19 @@ func (d *Daemon) flushDiag(ctx context.Context) {
 		return
 	}
 	d.diagAt = time.Now()
-	diag.Resource()
+	// A resource snapshot is itself an event: queueing one every minute made the daemon post (and the
+	// server insert) a diag batch every minute. Flush sends only when something is queued (PF-4).
+	if time.Since(d.resAt) >= ResourceEvery {
+		d.resAt = time.Now()
+		diag.Resource()
+	}
 	fctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	diag.Flush(fctx)
 }
+
+// ResourceEvery is how often a resource snapshot is queued for the diagnostics.
+const ResourceEvery = 15 * time.Minute
 
 // finalDiag is the flush on shutdown (the daemon context is already cancelled, so it gets its own).
 func (d *Daemon) finalDiag() {
@@ -577,10 +615,14 @@ func (d *Daemon) handle(ctx context.Context, e *engine.Engine, m state.Mapping) 
 	}
 }
 
+// headAge is how old the cached heads of the last profile list may be for a poll: never older than
+// half the poll interval, so a short interval (tests) keeps asking the server.
+func (d *Daemon) headAge() time.Duration { return min(engine.HeadMaxAge, d.pollEvery/2) }
+
 func (d *Daemon) headsMoved(ctx context.Context, e *engine.Engine, m state.Mapping) (bool, error) {
 	moved := false
 	for _, l := range []string{"common", m.Family} {
-		head, err := e.API.Head(ctx, m.LogicalID, l)
+		head, err := e.HeadCached(ctx, m.LogicalID, l, d.headAge())
 		if err != nil {
 			return false, err
 		}
@@ -598,7 +640,7 @@ func (d *Daemon) needsAdoption(ctx context.Context, e *engine.Engine, m state.Ma
 		if base != "" {
 			continue
 		}
-		head, err := e.API.Head(ctx, m.LogicalID, l)
+		head, err := e.HeadCached(ctx, m.LogicalID, l, d.headAge())
 		if err != nil {
 			return false // transient: the normal path reports it
 		}
@@ -670,7 +712,7 @@ func (d *Daemon) logResults(msg string, m state.Mapping, res []engine.LayerResul
 func (d *Daemon) checkWaiting(ctx context.Context, e *engine.Engine, m state.Mapping, w *watch) {
 	var key []string
 	for _, l := range []string{"common", m.Family} {
-		head, err := e.API.Head(ctx, m.LogicalID, l)
+		head, err := e.HeadCached(ctx, m.LogicalID, l, d.headAge())
 		if err != nil {
 			return
 		}

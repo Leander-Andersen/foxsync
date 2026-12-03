@@ -181,6 +181,7 @@ func (e *Engine) blob(ctx context.Context, id string) ([]byte, error) {
 	}
 	if ct, err := os.ReadFile(e.cachePath(id)); err == nil {
 		if pt, err := e.Keys.OpenBlob(id, ct); err == nil {
+			e.touchCache(id)
 			return pt, nil
 		}
 		_ = os.Remove(e.cachePath(id)) // corrupt cache entry
@@ -226,6 +227,7 @@ func (e *Engine) fetchLayer(ctx context.Context, sid string) (*snapshot.Manifest
 	fresh := 0
 	for _, id := range m.Blobs() {
 		if _, err := os.Stat(e.cachePath(id)); err == nil {
+			e.touchCache(id)
 			continue
 		}
 		if _, err := e.blob(ctx, id); err != nil {
@@ -234,6 +236,24 @@ func (e *Engine) fetchLayer(ctx context.Context, sid string) (*snapshot.Manifest
 		fresh++
 	}
 	return m, fresh, nil
+}
+
+// touchCache marks a cached blob as used now (at most once a day per blob), so pruneCache's age
+// limit evicts what nothing has needed for a month, not what is in daily use (PF-13).
+func (e *Engine) touchCache(id string) {
+	p := e.cachePath(id)
+	if fi, err := os.Stat(p); err == nil && time.Since(fi.ModTime()) > 24*time.Hour {
+		now := time.Now()
+		_ = os.Chtimes(p, now, now)
+	}
+}
+
+// cacheBlob stores a blob ciphertext this device just produced (a pushed manifest), so the next
+// round does not download what it uploaded itself.
+func (e *Engine) cacheBlob(id string, ct []byte) {
+	if err := fsutil.MkdirPrivate(e.St.BlobCacheDir()); err == nil {
+		_ = fsutil.WriteFileAtomic(e.cachePath(id), ct, 0o600)
+	}
 }
 
 func (e *Engine) pruneCache(maxAge time.Duration) {

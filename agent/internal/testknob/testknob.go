@@ -21,3 +21,6 @@ func Millis(name string, def time.Duration) time.Duration {
 	}
 	return time.Duration(n) * time.Millisecond
 }
+
+// On says whether test mode (FOXSYNC_TEST=1, set only by the e2e scripts) is active.
+func On() bool { return os.Getenv("FOXSYNC_TEST") == "1" }

@@ -34,6 +34,15 @@ type StagedFile struct {
 	Size      int64
 	Target    string // policy.Common | policy.Native
 	Handler   string
+
+	// Index reuse (PF-1). Reused: nothing was copied; Chunks are the chunk ids remembered from the
+	// last successful push (StagePath is empty). SrcPath is the live source file when the staged
+	// bytes equal it (Plain); a chunk that has to be uploaded again is then read from there and
+	// verified against its id.
+	Reused  bool
+	Plain   bool
+	SrcPath string
+	Chunks  []string // set by BuildLayer (or taken from the index)
 }
 
 // StagedExt is one extension of the profile, ready to become an ExtRecord.
@@ -56,6 +65,9 @@ type StageOpts struct {
 	// LiveWait is the total time a live stage may spend waiting for locked databases (default
 	// LiveBusyTotal); each locked file waits at most LiveBusyEach.
 	LiveWait time.Duration
+	// Index, when set, lets files whose size/mtime/ctime/inode are unchanged since the last
+	// successful push skip the copy and the hashing (see index.go). Nil = full stage.
+	Index *FileIndex
 }
 
 // Busy-wait budget of a live stage: a few hundred ms per locked file, ~2 s for the whole profile.
@@ -85,6 +97,10 @@ type Staged struct {
 	Deferred []DeferredFile
 	// deferredExt: extension id -> storage keys of deferred extension storage files.
 	deferredExt map[string][]string
+	// rec: what was seen of every walked file (for the next index); byRel: its StagedFile.
+	rec     map[string]*IndexEntry
+	byRel   map[string]*StagedFile
+	skipped bool // a file was skipped (too large): never "complete"
 }
 
 // DeferredPaths returns the deferred paths (profile-relative, slash form), sorted.
@@ -185,7 +201,9 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 	if err != nil {
 		return nil, err
 	}
-	s := &Staged{Dir: dir, Files: map[string]*StagedFile{}, Exts: map[string]*StagedExt{}, Prefs: map[string]prefs.Map{policy.Common: {}, policy.Native: {}}}
+	s := &Staged{Dir: dir, Files: map[string]*StagedFile{}, Exts: map[string]*StagedExt{}, Prefs: map[string]prefs.Map{policy.Common: {}, policy.Native: {}},
+		rec: map[string]*IndexEntry{}, byRel: map[string]*StagedFile{}}
+	t0 := time.Now()
 	ok := false
 	defer func() {
 		if !ok {
@@ -203,8 +221,12 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 	err = Walk(profileDir, pol, func(rel, abs string, fi fs.FileInfo, res policy.Result) error {
 		if fi.Size() > maxFileSize {
 			s.warn("skipping %s: larger than %d MiB", rel, maxFileSize>>20)
+			s.skipped = true
 			return nil
 		}
+		sig, sigOK := sigOf(fi)
+		rec := &IndexEntry{Sig: sig, Unsafe: !sigOK || racy(fi, t0)}
+		s.rec[rel] = rec
 		if res.Handler == "prefs" && rel == "prefs.js" {
 			b, err := os.ReadFile(abs)
 			if err != nil {
@@ -230,12 +252,40 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 			}
 			return nil
 		}
+		mode := fi.Mode().Perm()
+		isDB := policy.IsSQLiteName(rel)
+		if isDB && hasSideFiles(abs) {
+			rec.Unsafe = true
+		}
+		if e, ok := opts.Index.reusable(rel, res, sig, rec.Unsafe); ok {
+			sf := &StagedFile{Mode: mode, MTime: fi.ModTime().Unix(), Size: e.StagedSize, Target: res.Target, Handler: res.Handler, Reused: true, Plain: e.Plain, Chunks: e.Chunks}
+			if sf.Chunks == nil {
+				sf.Chunks = []string{}
+			}
+			if e.Plain {
+				sf.SrcPath = abs
+			}
+			s.byRel[rel] = sf
+			if divertToExt(rel, res) {
+				extFiles[rel] = sf
+			} else {
+				s.Files[rel] = sf
+			}
+			return nil
+		}
 		n++
 		dst := filepath.Join(dir, fmt.Sprintf("f%06d", n))
-		mode := fi.Mode().Perm()
+		plain := false
+		Stats.Copied.Add(1)
 		switch {
-		case policy.IsSQLiteName(rel) && isSQLiteFile(abs):
+		case isDB && isSQLiteFile(abs):
 			if !opts.Live {
+				// PF-14: with the browser closed and no -wal/-journal/-shm the main file is
+				// self-consistent; a raw copy is ~4x faster than VACUUM INTO.
+				if sigOK && !hasSideFiles(abs) && rawCopyClosedDB(abs, dst, sig) {
+					plain = true
+					break
+				}
 				if err := places.Backup(abs, dst); err != nil {
 					return err
 				}
@@ -267,12 +317,20 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 			if err := copyFile(abs, dst); err != nil {
 				return err
 			}
+			plain = true
 		}
 		st, err := os.Stat(dst)
 		if err != nil {
 			return err
 		}
-		sf := &StagedFile{StagePath: dst, Mode: mode, MTime: fi.ModTime().Unix(), Size: st.Size(), Target: res.Target, Handler: res.Handler}
+		// A file that changed while it was being staged is not trusted next time.
+		if fi2, err := os.Lstat(abs); err != nil {
+			rec.Unsafe = true
+		} else if sig2, ok := sigOf(fi2); !ok || sig2 != sig {
+			rec.Unsafe = true
+		}
+		sf := &StagedFile{StagePath: dst, Mode: mode, MTime: fi.ModTime().Unix(), Size: st.Size(), Target: res.Target, Handler: res.Handler, Plain: plain}
+		s.byRel[rel] = sf
 		if divertToExt(rel, res) {
 			extFiles[rel] = sf // becomes part of an ExtRecord below
 			return nil
@@ -286,7 +344,9 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 	sort.Slice(s.Deferred, func(i, j int) bool { return s.Deferred[i].Rel < s.Deferred[j].Rel })
 	s.assembleExts(extFiles, uuids, pol, opts)
 	s.mapDeferredExt(uuids)
-	if f, has := s.Files["places.sqlite"]; has {
+	if f, has := s.Files["places.sqlite"]; has && f.Reused {
+		s.Bookmarks = opts.Index.Bookmarks
+	} else if has {
 		tree, err := places.Extract(f.StagePath)
 		if err != nil {
 			return nil, err
@@ -295,6 +355,15 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 	}
 	ok = true
 	return s, nil
+}
+
+// readPath is where the file's bytes can be read now: the staged copy, or the live source of a
+// reused file.
+func (f *StagedFile) readPath() string {
+	if f.StagePath != "" {
+		return f.StagePath
+	}
+	return f.SrcPath
 }
 
 // divertToExt: files that belong to an extension record rather than the plain file map.
@@ -379,7 +448,7 @@ func (s *Staged) assembleExts(files map[string]*StagedFile, uuids map[string]str
 		if pol.ClassifyExt(id).Target == policy.Exclude {
 			continue
 		}
-		s.Exts[id] = &StagedExt{Entry: ent, XPI: xpi, Storage: map[string]*StagedFile{}, Target: ExtTarget(pol, id, xpi.StagePath, opts.Platform)}
+		s.Exts[id] = &StagedExt{Entry: ent, XPI: xpi, Storage: map[string]*StagedFile{}, Target: ExtTarget(pol, id, xpi.readPath(), opts.Platform)}
 	}
 	for rel, f := range files {
 		if !strings.HasPrefix(rel, "storage/default/moz-extension+++") {
@@ -466,6 +535,51 @@ func (s *Staged) CarryDeferred(man, base *Manifest, target string) {
 	}
 }
 
+// rawCopyClosedDB copies a SQLite file byte for byte when it is demonstrably quiet: no side files
+// before and after the copy and an unchanged signature. false = use VACUUM INTO instead.
+func rawCopyClosedDB(abs, dst string, sig FileSig) bool {
+	if _, ok := sigOf2(abs); !ok {
+		return false
+	}
+	if err := copyFile(abs, dst); err != nil {
+		_ = os.Remove(dst)
+		return false
+	}
+	if s2, ok := sigOf2(abs); !ok || s2 != sig || hasSideFiles(abs) {
+		_ = os.Remove(dst)
+		return false
+	}
+	return true
+}
+
+func sigOf2(abs string) (FileSig, bool) {
+	fi, err := os.Lstat(abs)
+	if err != nil {
+		return FileSig{}, false
+	}
+	return sigOf(fi)
+}
+
+// reusable says whether the index lets rel skip copying and hashing.
+func (idx *FileIndex) reusable(rel string, res policy.Result, sig FileSig, unsafe bool) (IndexEntry, bool) {
+	if idx == nil || unsafe {
+		return IndexEntry{}, false
+	}
+	e, ok := idx.Files[rel]
+	if !ok || !e.Hashed || e.Unsafe || e.Sig != sig {
+		return IndexEntry{}, false
+	}
+	// These are always processed: prefs.js is parsed, extensions.json rewritten and read for the
+	// extension records, places.sqlite feeds the bookmark extraction (unless the index kept them).
+	if rel == "prefs.js" || rel == "extensions.json" || (rel == "places.sqlite" && idx.Bookmarks == nil) || (res.Handler == "extensions" && strings.HasSuffix(rel, ".json")) {
+		return IndexEntry{}, false
+	}
+	if strings.HasSuffix(rel, ".xpi") && !e.Plain {
+		return IndexEntry{}, false
+	}
+	return e, true
+}
+
 func copyFile(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {
@@ -486,13 +600,19 @@ func copyFile(src, dst string) error {
 // ChunkRef locates one content chunk inside a staged file.
 type ChunkRef struct {
 	ID   string
-	Path string
+	Path string // "" = the bytes are not on disk (a reused SQLite chunk): upload needs a fresh stage
 	Off  int64
 	Len  int
+	// Reused: the id came from the file index, not from hashing a fresh copy. Path (if any) is the
+	// live file, so the bytes must be verified against ID before use.
+	Reused bool
 }
 
 // Read returns the chunk's plaintext.
 func (c ChunkRef) Read() ([]byte, error) {
+	if c.Path == "" {
+		return nil, errors.New("chunk bytes are not staged")
+	}
 	f, err := os.Open(c.Path)
 	if err != nil {
 		return nil, err
@@ -518,14 +638,40 @@ func BuildLayer(s *Staged, layer, target string, keys *crypt.Keys) (*Manifest, [
 	}
 	var refs []ChunkRef
 	seen := map[string]bool{}
+	var buf []byte
 	chunk := func(rel string, f *StagedFile) (FileEntry, error) {
+		if f.Reused {
+			entry := FileEntry{Mode: uint32(f.Mode), MTime: f.MTime, Size: f.Size, Chunks: append([]string{}, f.Chunks...)}
+			if int64(len(f.Chunks)) != (f.Size+crypt.ChunkSize-1)/crypt.ChunkSize {
+				return FileEntry{}, fmt.Errorf("file index is inconsistent for %s", rel)
+			}
+			var off int64
+			for _, id := range f.Chunks {
+				n := int(min(int64(crypt.ChunkSize), f.Size-off))
+				if !seen[id] {
+					seen[id] = true
+					refs = append(refs, ChunkRef{ID: id, Path: f.SrcPath, Off: off, Len: n, Reused: true})
+				}
+				off += int64(n)
+			}
+			return entry, nil
+		}
+		Stats.Hashed.Add(1)
 		fh, err := os.Open(f.StagePath)
 		if err != nil {
 			return FileEntry{}, err
 		}
 		defer fh.Close()
 		entry := FileEntry{Mode: uint32(f.Mode), MTime: f.MTime, Size: f.Size, Chunks: []string{}}
-		buf := make([]byte, crypt.ChunkSize)
+		// One buffer for the whole layer, grown to the largest chunk actually needed (PF-2): an
+		// 8 MiB buffer per file cost gigabytes of zeroing per push on profiles with many files.
+		need := int(min(f.Size, int64(crypt.ChunkSize)))
+		if need < 1 {
+			need = 1
+		}
+		if len(buf) < need {
+			buf = make([]byte, need)
+		}
 		var off int64
 		for {
 			n, err := io.ReadFull(fh, buf)
@@ -548,6 +694,7 @@ func BuildLayer(s *Staged, layer, target string, keys *crypt.Keys) (*Manifest, [
 		if off != f.Size {
 			return FileEntry{}, fmt.Errorf("staged size mismatch for %s", rel)
 		}
+		f.Chunks = entry.Chunks
 		return entry, nil
 	}
 	for rel, f := range s.Files {

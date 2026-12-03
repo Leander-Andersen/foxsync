@@ -15,6 +15,7 @@ import (
 	"foxsync/internal/merge"
 	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
+	"foxsync/internal/testknob"
 )
 
 // Layer states reported by push.
@@ -86,7 +87,27 @@ func (e *Engine) pushProfile(ctx context.Context, m state.Mapping) ([]LayerResul
 	if err := e.St.MkdirData(e.St.TmpDir()); err != nil {
 		return nil, err
 	}
-	st, err := e.stage(m.Path)
+	// PF-1: with a file index from the last successful push, a stat walk can prove that nothing
+	// changed (no staging at all) or at least let unchanged files skip copying and hashing.
+	idx := e.loadIndex(m)
+	if res, ok := e.fastUnchanged(ctx, m, idx); ok {
+		if testknob.On() && e.Err != nil { // lets the e2e scripts prove the shortcut was taken
+			fmt.Fprintln(e.Err, "file index: nothing changed (stat check), staging skipped")
+		}
+		return res, nil
+	}
+	res, err := e.pushStaged(ctx, m, idx)
+	if err != nil {
+		e.St.DropIndex(m.Key()) // any doubt: the next round starts from scratch
+		if errors.Is(err, errStaleIndex) {
+			return e.pushStaged(ctx, m, nil)
+		}
+	}
+	return res, err
+}
+
+func (e *Engine) pushStaged(ctx context.Context, m state.Mapping, idx *snapshot.FileIndex) ([]LayerResult, error) {
+	st, err := e.stage(m.Path, idx)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot %s: %w", m.Path, err)
 	}
@@ -109,6 +130,7 @@ func (e *Engine) pushProfile(ctx context.Context, m state.Mapping) ([]LayerResul
 	if len(conflicts) > 0 {
 		return results, &ConflictError{Layers: conflicts}
 	}
+	e.recordIndex(m, st, results)
 	e.applyMerged(ctx, m, results)
 	for _, r := range results {
 		if r.Status == StPushed || r.Status == StMerged {
@@ -178,33 +200,18 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	if err != nil {
 		return res, err
 	}
-	for _, r := range refs {
-		if !missing[r.ID] {
-			continue
-		}
-		pt, err := r.Read()
-		if err != nil {
-			return res, err
-		}
-		if e.Keys.BlobID(pt) != r.ID {
-			return res, errors.New("staged file changed while uploading")
-		}
-		ct, err := e.Keys.SealBlob(pt)
-		if err != nil {
-			return res, err
-		}
-		if err := e.API.PutBlob(ctx, r.ID, ct); err != nil {
-			return res, fmt.Errorf("upload blob %s: %w", r.ID[:8], err)
-		}
+	if err := e.uploadRefs(ctx, refs, missing); err != nil {
+		return res, err
 	}
 	if missing[manID] {
 		ct, err := e.Keys.SealBlob(raw)
 		if err != nil {
 			return res, err
 		}
-		if err := e.API.PutBlob(ctx, manID, ct); err != nil {
+		if err := e.putBlobRetry(ctx, manID, ct); err != nil {
 			return res, fmt.Errorf("upload manifest: %w", err)
 		}
+		e.cacheBlob(manID, ct) // the next round's LoadManifest(base) finds it locally (PF-13)
 	}
 
 	req := api.CommitReq{ManifestBlob: manID, Size: man.Size(), Blobs: append(man.Blobs(), manID)}
@@ -392,9 +399,9 @@ func (e *Engine) applyMerged(ctx context.Context, m state.Mapping, results []Lay
 }
 
 // stage snapshots a profile with the platform versions this device knows about.
-func (e *Engine) stage(path string) (*snapshot.Staged, error) {
+func (e *Engine) stage(path string, idx *snapshot.FileIndex) (*snapshot.Staged, error) {
 	live, _ := inUse(path)
-	return snapshot.StageWith(path, e.St.TmpDir(), e.Pol, snapshot.StageOpts{Platform: e.PlatformVersions(), Live: live})
+	return snapshot.StageWith(path, e.St.TmpDir(), e.Pol, snapshot.StageOpts{Platform: e.PlatformVersions(), Live: live, Index: idx})
 }
 
 // diagPush records the diagnostics of one push (TEMPORARY, see internal/diag): duration, counts and the

@@ -1,0 +1,54 @@
+package engine
+
+import (
+	"context"
+	"time"
+)
+
+// HeadMaxAge is how old the heads of the last profile list (RefreshKeys, once a minute in the daemon)
+// may be for HeadCached to answer from it instead of asking the server.
+const HeadMaxAge = 2 * time.Minute
+
+// cachedHead returns the layer head from the last /api/profiles answer when that answer is younger
+// than maxAge.
+func (e *Engine) cachedHead(pid, layer string, maxAge time.Duration) (string, bool) {
+	e.ks.mu.Lock()
+	defer e.ks.mu.Unlock()
+	if e.ks.heads == nil || time.Since(e.ks.listedAt) > maxAge {
+		return "", false
+	}
+	h, ok := e.ks.heads[pid][layer]
+	return h, ok
+}
+
+// HeadCached is API.Head for polling: it uses the heads the periodic profile list already
+// returned (PF-4) and asks the server only when that list is older than maxAge or does not
+// know the layer. Never use it where a stale head would matter (commit, restore).
+func (e *Engine) HeadCached(ctx context.Context, pid, layer string, maxAge time.Duration) (string, error) {
+	if h, ok := e.cachedHead(pid, layer, maxAge); ok {
+		return h, nil
+	}
+	return e.API.Head(ctx, pid, layer)
+}
+
+// conflictsOf returns the number of conflict entries of the manifest of snapshot head. A
+// snapshot's manifest never changes, so the answer is remembered by id (PF-4).
+func (e *Engine) conflictsOf(ctx context.Context, head string) (int, bool) {
+	e.ks.mu.Lock()
+	n, ok := e.ks.conflicts[head]
+	e.ks.mu.Unlock()
+	if ok {
+		return n, true
+	}
+	_, _, man, err := e.LoadManifest(ctx, head)
+	if err != nil {
+		return 0, false
+	}
+	e.ks.mu.Lock()
+	if e.ks.conflicts == nil || len(e.ks.conflicts) > 64 {
+		e.ks.conflicts = map[string]int{}
+	}
+	e.ks.conflicts[head] = len(man.Conflicts)
+	e.ks.mu.Unlock()
+	return len(man.Conflicts), true
+}

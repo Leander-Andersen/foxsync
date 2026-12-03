@@ -1,6 +1,6 @@
 // Package policy loads and evaluates the sync classification policy (policy/default.json).
 //
-// Rules are ordered and the first match wins. A rule's Match is "<kind>:<glob>" where kind is
+// Rules are ordered and the first match wins. Matching ignores letter case. A rule's Match is "<kind>:<glob>" where kind is
 // pref, file or ext. Prefs and extension ids use a glob where "*" matches anything; file paths are
 // slash separated relative to the profile dir, "*" does not cross "/", "**" does, and "**/" also
 // matches zero directories.
@@ -120,7 +120,9 @@ func Parse(b []byte) (*Policy, error) {
 
 func compileGlob(kind, glob string) (*regexp.Regexp, error) {
 	var sb strings.Builder
-	sb.WriteString("^")
+	// Case-insensitive (PF-10): Firefox writes the same kind of pref or file in mixed case
+	// (browser.safebrowsing.provider.*.lastupdatetime vs *.lastUpdateTime, Telemetry.ShutdownTime.txt).
+	sb.WriteString("(?i)^")
 	if kind != "file" {
 		for _, r := range glob {
 			if r == '*' {
@@ -221,8 +223,8 @@ func (p *Policy) PruneDir(rel string) bool {
 		if e.kind != "file" || e.Target == Exclude {
 			continue
 		}
-		lp := literalPrefix(e.glob)
-		d := rel + "/"
+		lp := strings.ToLower(literalPrefix(e.glob)) // rules match case-insensitively
+		d := strings.ToLower(rel) + "/"
 		if strings.HasPrefix(lp, d) || strings.HasPrefix(d, lp) {
 			return false
 		}

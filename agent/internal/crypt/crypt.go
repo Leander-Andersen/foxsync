@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 
 	"filippo.io/age"
 	"filippo.io/age/armor"
@@ -77,21 +78,29 @@ func (k *Keys) BlobID(plaintext []byte) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// encoders pools zstd encoders: creating one per blob costs tens of MB of allocation each time, but
+// a long-lived shared encoder would pin that memory in the daemon, so a sync.Pool (freed by the GC
+// when idle) it is.
+var encoders = sync.Pool{New: func() any {
+	enc, err := zstd.NewWriter(nil, zstd.WithEncoderConcurrency(1))
+	if err != nil {
+		panic("zstd encoder: " + err.Error())
+	}
+	return enc
+}}
+
 // SealBlob returns age(zstd(plaintext)) encrypted to the account recipient.
 func (k *Keys) SealBlob(plaintext []byte) ([]byte, error) {
+	enc := encoders.Get().(*zstd.Encoder)
+	z := enc.EncodeAll(plaintext, make([]byte, 0, len(plaintext)/2+1024))
+	encoders.Put(enc)
 	var buf bytes.Buffer
+	buf.Grow(len(z) + len(z)/16 + 512)
 	w, err := age.Encrypt(&buf, k.Recipient)
 	if err != nil {
 		return nil, err
 	}
-	zw, err := zstd.NewWriter(w, zstd.WithEncoderConcurrency(1))
-	if err != nil {
-		return nil, err
-	}
-	if _, err := zw.Write(plaintext); err != nil {
-		return nil, err
-	}
-	if err := zw.Close(); err != nil {
+	if _, err := w.Write(z); err != nil {
 		return nil, err
 	}
 	if err := w.Close(); err != nil {

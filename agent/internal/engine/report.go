@@ -23,19 +23,19 @@ func (e *Engine) localName(m state.Mapping) string {
 
 // ConflictCount is the number of unresolved conflict entries in the remote head manifests of the
 // layers a mapping uses (0 when they cannot be read).
-func (e *Engine) conflictCount(ctx context.Context, m state.Mapping) int {
+func (e *Engine) conflictCount(ctx context.Context, m state.Mapping, heads map[string]string) int {
 	e, kerr := e.scoped(ctx, m.LogicalID)
 	if kerr != nil {
 		return 0
 	}
 	n := 0
 	for _, l := range layersOf(m) {
-		head, err := e.API.Head(ctx, m.LogicalID, l.Name)
-		if err != nil || head == "" {
+		head := heads[l.Name]
+		if head == "" {
 			continue
 		}
-		if _, _, man, err := e.LoadManifest(ctx, head); err == nil {
-			n += len(man.Conflicts)
+		if c, ok := e.conflictsOf(ctx, head); ok { // remembered per head id: no manifest download while nothing moved
+			n += c
 		}
 	}
 	return n
@@ -68,17 +68,19 @@ func (e *Engine) BuildVariantReports(ctx context.Context) []api.VariantReport {
 		if t := e.St.Time("apply", m.Key()); t > 0 {
 			r.LastApplyAt = &t
 		}
+		heads := map[string]string{}
 		for _, l := range layersOf(m) {
-			head, err := e.API.Head(ctx, m.LogicalID, l.Name)
+			head, err := e.HeadCached(ctx, m.LogicalID, l.Name, HeadMaxAge)
 			if err != nil {
 				continue
 			}
+			heads[l.Name] = head
 			base, _ := e.St.Base(m.Key(), l.Name)
 			if head != "" && head != base {
 				r.PendingRemote = true
 			}
 		}
-		r.Conflicts = e.conflictCount(ctx, m)
+		r.Conflicts = e.conflictCount(ctx, m, heads)
 		if g, ok := guards[m.Path]; ok {
 			r.Guard = &api.GuardState{Flagged: true, OpenedBy: g.Seen, Restored: g.Restored}
 		}

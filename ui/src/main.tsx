@@ -33,7 +33,8 @@ function watchServer(loaded: string | null | undefined) {
     }
     el.textContent = text;
   };
-  setInterval(async () => {
+  // PF-12: a hidden tab does not poll; it checks once when it becomes visible again.
+  const check = async () => {
     try {
       const r = await fetch("ui-config.json", { cache: "no-store" });
       const c = (await r.json()) as { version?: string };
@@ -45,6 +46,12 @@ function watchServer(loaded: string | null | undefined) {
     } catch {
       if (++misses >= 2) note("foxsync was updated or stopped. Open it again from the tray menu or with: foxsync gui");
     }
+  };
+  setInterval(() => {
+    if (document.visibilityState === "visible") void check();
   }, 8000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") void check();
+  });
 }
 void boot();
