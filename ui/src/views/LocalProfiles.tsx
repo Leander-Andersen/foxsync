@@ -83,6 +83,7 @@ export function LocalProfiles() {
                                 Unlink…
                               </button>
                             )}
+                            {p.not_in_switcher && p.logical_id && !p.unregistered && <SwitcherButton p={p} onDone={lp.reload} />}
                             <button
                               class="btn sm danger"
                               disabled={!p.exists}
@@ -129,6 +130,28 @@ function RegisterButton({ p, onDone }: { p: LocalProfile; onDone: () => void }) 
       }}
     >
       {a.busy && <Spinner />} Re-register
+    </button>
+  );
+}
+
+function SwitcherButton({ p, onDone }: { p: LocalProfile; onDone: () => void }) {
+  const a = useAction();
+  return (
+    <button
+      class="btn sm"
+      data-testid="add-to-switcher"
+      disabled={a.busy || p.in_use}
+      title={`${familyName(p.family)}'s profile switcher does not list this profile yet. This adds it to the switcher's list. The browser must be closed.`}
+      onClick={async () => {
+        const r = await a.run(() => local().registerProfile(p.path));
+        if (r) {
+          toast(`"${r.name}" is in the profile switcher. Restart ${familyName(p.family)} to see it.`);
+          await refresh();
+          onDone();
+        }
+      }}
+    >
+      {a.busy && <Spinner />} Add to {familyName(p.family)}'s profile switcher
     </button>
   );
 }

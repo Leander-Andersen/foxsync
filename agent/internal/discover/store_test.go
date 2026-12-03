@@ -82,8 +82,8 @@ func TestGroupStoreAddAndRemove(t *testing.T) {
 	defer db.Close()
 	var av, th string
 	db.QueryRow(`SELECT avatar, themeId FROM Profiles WHERE name='Mine'`).Scan(&av, &th)
-	if av != "star" || th != "dark" {
-		t.Fatalf("avatar/theme not copied from an existing row: %s %s", av, th)
+	if av == "star" || av == "" || th != "dark" { // a not yet used avatar, theme copied
+		t.Fatalf("avatar not renewed or theme not copied: %s %s", av, th)
 	}
 	// discovery sees it as a member (no stray) and a second add is a no-op
 	if b, err := AddToStore(root, "Mine", "new.Mine", "t2"); err != nil || b != "" {

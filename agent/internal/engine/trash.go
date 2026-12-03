@@ -172,6 +172,12 @@ func (e *Engine) RegisterStray(sel, name string) (*NewProfileResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	if p.NotInSwitcher { // listed in profiles.ini only: same as `profile add-to-switcher`
+		if _, _, err := e.AddToSwitcher(p.Path); err != nil {
+			return nil, err
+		}
+		return &NewProfileResult{Family: p.Family, Name: p.Name, Path: p.Path, Root: p.Root}, nil
+	}
 	if !p.Unregistered {
 		return nil, fmt.Errorf("%s is already registered", p.Path)
 	}

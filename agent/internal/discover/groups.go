@@ -31,6 +31,14 @@ func groupStores(root string, secs []ini.Section) []string {
 			set[id] = true
 		}
 	}
+	// StoreID lives on the launcher's [ProfileN] section (not in [General]); a member's prefs.js carries it too
+	for _, s := range secs {
+		if strings.HasPrefix(s.Name, "Profile") && s.Keys["Path"] != "" {
+			if id := prefStoreID(resolve(root, s.Keys["Path"], s.Keys["IsRelative"] == "1")); id != "" {
+				set[id] = true
+			}
+		}
+	}
 	if ents, err := os.ReadDir(filepath.Join(root, "Profile Groups")); err == nil {
 		for _, e := range ents {
 			if id, ok := strings.CutSuffix(e.Name(), ".sqlite"); ok && storeIDRe.MatchString(id) && e.Type().IsRegular() {
@@ -46,6 +54,20 @@ func groupStores(root string, secs []ini.Section) []string {
 	}
 	sort.Strings(ids)
 	return ids
+}
+
+var storeIDPrefRE = regexp.MustCompile(`user_pref\("toolkit\.profiles\.storeID",\s*"([A-Za-z0-9]{1,32})"\)`)
+
+// prefStoreID reads toolkit.profiles.storeID from a profile's prefs.js ("" = none).
+func prefStoreID(dir string) string {
+	b, err := os.ReadFile(filepath.Join(dir, "prefs.js"))
+	if err != nil {
+		return ""
+	}
+	if m := storeIDPrefRE.FindSubmatch(b); m != nil {
+		return string(m[1])
+	}
+	return ""
 }
 
 func storeFile(root, id string) string { return filepath.Join(root, "Profile Groups", id+".sqlite") }

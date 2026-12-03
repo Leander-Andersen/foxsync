@@ -111,6 +111,9 @@ func AddToStore(root, name, relPath, stamp string) (string, error) {
 			vals[c] = d
 		}
 	}
+	if a := unusedAvatar(db); a != "" {
+		vals["avatar"] = a
+	}
 	vals["path"], vals["name"] = relPath, name
 	var names []string
 	var args []any
@@ -125,6 +128,125 @@ func AddToStore(root, name, relPath, stamp string) (string, error) {
 		return bak, fmt.Errorf("adding the profile to the Profile Groups store failed (backup %s): %w", bak, err)
 	}
 	return bak, checkpoint(db)
+}
+
+// firefoxAvatars: the avatar names Firefox's profile picker knows (an enum, not free text).
+var firefoxAvatars = []string{"book", "briefcase", "flower", "heart", "shopping", "star", "circle", "dollar", "fence", "fruit", "game", "key", "moon", "pet", "soccer", "sparkle"}
+
+// unusedAvatar picks the first known avatar no row uses yet, but only when the existing values look like that
+// enum (all of them known names); "" = keep the copied value.
+func unusedAvatar(db *sql.DB) string {
+	rs, err := db.Query("SELECT avatar FROM Profiles")
+	if err != nil {
+		return ""
+	}
+	defer rs.Close()
+	known := map[string]bool{}
+	for _, a := range firefoxAvatars {
+		known[a] = true
+	}
+	used := map[string]bool{}
+	for rs.Next() {
+		var a sql.NullString
+		if rs.Scan(&a) != nil || !known[a.String] {
+			return ""
+		}
+		used[a.String] = true
+	}
+	for _, a := range firefoxAvatars {
+		if !used[a] {
+			return a
+		}
+	}
+	return ""
+}
+
+// RegisterNew lists a new profile folder where the browser looks for it. A root with a Profile Groups store
+// gets a store row and the folder's toolkit.profiles.storeID pref and NO profiles.ini entry (like Firefox's own
+// non-launcher members, DESIGN section 27); a root without a store gets the classic profiles.ini entry.
+// Refuses while a browser of the root runs or when the name is taken. The stamp names the store backup.
+func RegisterNew(root, name, relPath, stamp string) error {
+	if StoreOf(root) == "" {
+		_, err := RegisterProfile(root, name, relPath)
+		return err
+	}
+	if name == "" || strings.ContainsAny(name, "\r\n\x00") {
+		return errors.New("invalid profile name")
+	}
+	if p, busy := RootInUse(root); busy {
+		return fmt.Errorf("a profile in %s is in use (%s); close the browser first", root, filepath.Base(p))
+	}
+	for _, p := range readRoot(Root{Path: root}) {
+		if p.Name == name {
+			return fmt.Errorf("a profile named %q already exists in %s", name, root)
+		}
+	}
+	if _, err := AddToStore(root, name, relPath, stamp); err != nil {
+		return err
+	}
+	if err := SetStoreID(root, filepath.Join(root, relPath), false); err != nil {
+		return fmt.Errorf("the profile is in the Profile Groups store, but its group id could not be written to prefs.js: %w", err)
+	}
+	return nil
+}
+
+// SwitcherResult reports what AddToSwitcher did.
+type SwitcherResult struct {
+	StoreBackup string // backup of the store ("" = it already had the row)
+	IniBackup   string // backup of profiles.ini ("" = the entry was kept)
+	IniKept     string // why the profiles.ini entry stayed ("" = removed)
+}
+
+// AddToSwitcher makes a profile listed in profiles.ini (but not in the root's Profile Groups store) show up in
+// the browser's profile switcher: store row + storeID pref, then the duplicate [ProfileN] entry is removed
+// unless the entry is a default (Default=1 or an [Install...] Default=), where removing it could change which
+// profile the browser starts. Refuses while a browser of the root runs.
+func AddToSwitcher(root, dir, stamp string) (*SwitcherResult, error) {
+	if StoreOf(root) == "" {
+		return nil, errors.New("this browser has no Profile Groups store, so there is no profile switcher to add it to")
+	}
+	if p, busy := RootInUse(root); busy {
+		return nil, fmt.Errorf("a profile in %s is in use (%s); close the browser first", root, filepath.Base(p))
+	}
+	dir = filepath.Clean(dir)
+	rel, err := filepath.Rel(filepath.Clean(root), dir)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return nil, fmt.Errorf("%s is not inside %s", dir, root)
+	}
+	var found *Profile
+	for _, p := range readRoot(Root{Path: root}) {
+		if filepath.Clean(p.Path) == dir {
+			p := p
+			found = &p
+		}
+	}
+	if found == nil || !found.Exists {
+		return nil, fmt.Errorf("%s is not a profile of %s", dir, root)
+	}
+	res := &SwitcherResult{}
+	if found.Group == "" {
+		bak, err := AddToStore(root, found.Name, rel, stamp)
+		if err != nil {
+			return res, err
+		}
+		res.StoreBackup = bak
+	}
+	if err := SetStoreID(root, dir, false); err != nil {
+		return res, fmt.Errorf("the profile is in the Profile Groups store, but its group id could not be written to prefs.js: %w", err)
+	}
+	if found.Default || found.Group != "" {
+		res.IniKept = "it is a default profile or the group's launcher; its profiles.ini entry stays"
+		return res, nil
+	}
+	bak, err := UnregisterProfile(root, dir, stamp)
+	switch {
+	case errors.Is(err, ErrNotListed):
+	case err != nil:
+		return res, err
+	default:
+		res.IniBackup = bak
+	}
+	return res, nil
 }
 
 // RemoveFromStore deletes the row of the profile directory from the root's group store (backup first).
