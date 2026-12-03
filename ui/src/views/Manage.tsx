@@ -318,6 +318,7 @@ export function UnlinkDialog({ path, name, logical, onClose, onDone }: { path: s
 
 /** Delete a local profile: the folder moves to foxsync's trash, never removed (CLI: foxsync profile delete). */
 export function DeleteLocalDialog({ lp, onClose, onDone }: { lp: LocalProfile; onClose: () => void; onDone?: () => void }) {
+  const [alsoServer, setAlsoServer] = useState(false);
   return (
     <ConfirmDialog
       title={`Delete the local profile "${lp.name}"?`}
@@ -326,9 +327,13 @@ export function DeleteLocalDialog({ lp, onClose, onDone }: { lp: LocalProfile; o
       typeToConfirm={lp.name}
       onClose={onClose}
       onConfirm={async () => {
-        const r = await local().deleteProfile(lp.path, lp.name);
+        const r = await local().deleteProfile(lp.path, lp.name, undefined, alsoServer);
         await refresh();
         toast(`"${r.name}" was moved to ${r.trash}.`);
+        if (alsoServer && r.server_url) {
+          if (!r.server_opened) window.open(r.server_url, "_blank", "noopener");
+          toast("Confirm deleting the synced copy in the web app: " + r.server_url);
+        }
         onDone?.();
       }}
     >
@@ -341,8 +346,18 @@ export function DeleteLocalDialog({ lp, onClose, onDone }: { lp: LocalProfile; o
         </p>
         {lp.logical_id && (
           <Banner level="info" title={`It is linked to "${lp.logical_name}"`}>
-            The link is removed. The synced profile on the server and your other computers are not touched.
+            The link is removed. Unless you also delete the synced copy below, the synced profile on the server and your other computers are not touched.
           </Banner>
+        )}
+        {lp.logical_id && (
+          <div data-testid="also-server">
+            <label class="row">
+              <input type="checkbox" checked={alsoServer} onChange={(e) => setAlsoServer((e.target as HTMLInputElement).checked)} /> Also delete the synced copy from the server
+            </label>
+            <div class="hint">
+              After the local profile is in the trash, the web app opens on "{lp.logical_name}" where you confirm with your own login; nothing is deleted on the server until you do. Your other computers then unlink their copy and keep it.
+            </div>
+          </div>
         )}
         <p class="small muted">The browser must be closed. A copy of profiles.ini (and of the Profile Groups store, if the browser has one) is kept next to it.</p>
       </div>

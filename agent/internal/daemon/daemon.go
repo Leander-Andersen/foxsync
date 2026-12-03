@@ -332,7 +332,7 @@ func (d *Daemon) clearDisabled() {
 // refreshKeys pulls newly shared keys from the server (at most once a minute) so they work without a
 // restart. A failure is logged when it changes, never fatal.
 func (d *Daemon) refreshKeys(ctx context.Context, e *engine.Engine) {
-	if time.Since(d.keysAt) < time.Minute {
+	if time.Since(d.keysAt) < testknob.Millis("FOXSYNC_TEST_KEYS_MS", time.Minute) {
 		return
 	}
 	d.keysAt = time.Now()
@@ -351,6 +351,11 @@ func (d *Daemon) refreshKeys(ctx context.Context, e *engine.Engine) {
 	}
 	d.lastKeyErr = ""
 	d.clearDisabled()
+	if n := e.ReconcileDeleted(ctx); n > 0 {
+		d.dirty = true
+		d.log("info", "a synced profile was deleted on the server: its local profiles were unlinked and kept; review them in the foxsync GUI", "unlinked", n)
+		d.notify("foxsync: a synced profile was deleted", "It was deleted from the server. The browser profile on this computer was unlinked and kept. Open foxsync to review it.")
+	}
 	if len(r.Added) > 0 {
 		d.log("info", "received encryption keys from another device", "keys", strings.Join(r.Added, ","))
 	}
@@ -405,9 +410,12 @@ func (d *Daemon) handle(ctx context.Context, e *engine.Engine, m state.Mapping) 
 			return
 		}
 		if de, ok := engine.IsDeleted(err); ok {
+			// the engine already took the link off and recorded a notice (DESIGN section 24); the local profile is untouched
 			if !w.warnedDeleted {
 				w.warnedDeleted = true
-				d.log("warn", "profile skipped: its logical profile was deleted on the server; run `foxsync link --unlink "+m.Path+"` or relink", "profile", de.ID, "path", m.Path)
+				d.log("info", "its synced profile was deleted on the server: unlinked, the local profile is kept; review it in the foxsync GUI", "profile", de.ID, "path", m.Path)
+				d.notify("foxsync: a synced profile was deleted", "\""+m.LogicalName+"\" was deleted from the server. The browser profile on this computer was unlinked and kept. Open foxsync to review it.")
+				d.dirty = true
 			}
 			return
 		}

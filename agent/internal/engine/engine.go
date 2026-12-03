@@ -84,6 +84,7 @@ func Open(ctx context.Context, st *state.State, out, errw io.Writer) (*Engine, e
 	if _, err := e.RefreshKeys(ctx); err != nil && api.IsAccountDisabled(err) {
 		return nil, err
 	}
+	e.ReconcileDeleted(ctx) // synced profiles deleted on the server: unlink them here, keep the local profile, note it
 	e.Pol = e.loadPolicy(ctx)
 	diag.SetSender(e.API.PostDiag)
 	return e, nil

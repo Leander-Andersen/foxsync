@@ -20,6 +20,7 @@ import type {
   Enrollment,
   Overview,
   DeleteProfileResult,
+  DeletedNotice,
   Family,
   TrashEntry,
   NewProfileResult,
@@ -137,6 +138,8 @@ export interface RemoteBackend extends Backend {
   deny(code: string): Promise<void>;
   revoke(id: string): Promise<void>;
   deleteProfile(pid: string): Promise<void>;
+  /** undo a delete (the server keeps a deleted profile; only the signed-in user can do this) */
+  undeleteProfile(pid: string): Promise<void>;
   setHead(pid: string, layer: string, snapshot: string): Promise<void>;
   /** "Ask my computers to sync": every daemon of the account syncs on its next poll. Returns the server time of the request. */
   requestSync(): Promise<number>;
@@ -165,7 +168,12 @@ export interface LocalBackend extends Backend {
   profileRoots(): Promise<{ firefox: string[]; waterfox: string[] }>;
   createProfile(family: string, name: string, root?: string, onProgress?: (j: JobState) => void): Promise<NewProfileResult>;
   copyProfile(logicalId: string, family: string, name: string, root?: string, onProgress?: (j: JobState) => void): Promise<NewProfileResult>;
-  deleteProfile(path: string, confirm: string, onProgress?: (j: JobState) => void): Promise<DeleteProfileResult>;
+  deleteProfile(path: string, confirm: string, onProgress?: (j: JobState) => void, alsoServer?: boolean): Promise<DeleteProfileResult>;
+  notices(): Promise<DeletedNotice[]>;
+  /** "Keep as a normal profile" */
+  dismissNotice(id: string): Promise<void>;
+  /** "Move to trash" (refused while the browser runs) */
+  trashNotice(id: string): Promise<{ name: string; trash: string }>;
   unlink(path: string): Promise<{ path: string; logical_name: string }>;
   registerProfile(path: string, name?: string): Promise<{ name: string; family: Family; path: string }>;
   trash(): Promise<TrashEntry[]>;
@@ -263,6 +271,9 @@ export function makeRemote(): RemoteBackend {
     async deleteProfile(pid) {
       await http("PATCH", `api/profiles/${pid}`, { deleted: true });
     },
+    async undeleteProfile(pid) {
+      await http("PATCH", `api/profiles/${pid}`, { deleted: false });
+    },
     async setHead(pid, layer, snapshot) {
       await http("POST", `api/profiles/${pid}/layers/${layer}/head`, { snapshot });
     },
@@ -309,7 +320,10 @@ export function makeLocal(): LocalBackend {
     profileRoots: () => g<{ firefox: string[]; waterfox: string[] }>("profile-roots"),
     createProfile: (family, name, root, onProgress) => job<NewProfileResult>("profiles/create", { family, name, root: root ?? "" }, onProgress),
     copyProfile: (logicalId, family, name, root, onProgress) => job<NewProfileResult>("profiles/copy", { logical_id: logicalId, family, name, root: root ?? "" }, onProgress),
-    deleteProfile: (path, confirm, onProgress) => job<DeleteProfileResult>("profiles/delete", { path, confirm }, onProgress),
+    deleteProfile: (path, confirm, onProgress, alsoServer) => job<DeleteProfileResult>("profiles/delete", { path, confirm, also_server: !!alsoServer }, onProgress),
+    notices: async () => (await g<{ notices: DeletedNotice[] }>("notices")).notices,
+    dismissNotice: async (id) => void (await job("notices/dismiss", { id })),
+    trashNotice: (id) => job<{ name: string; trash: string }>("notices/trash", { id }),
     unlink: (path) => job("unlink", { path }),
     registerProfile: (path, name) => job("profiles/register", { path, name: name ?? "" }),
     trash: () => g<TrashEntry[]>("trash"),

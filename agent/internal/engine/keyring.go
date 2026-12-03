@@ -205,7 +205,7 @@ func (e *Engine) KeyFor(ctx context.Context, lid string) (*crypt.Keys, error) {
 		recent := time.Since(e.ks.listedAt) < 30*time.Second
 		e.ks.mu.Unlock()
 		if recent {
-			return nil, &DeletedError{ID: lid}
+			return nil, e.deletedOnServer(ctx, lid)
 		}
 		ps, err := e.API.ListProfiles(ctx)
 		if err != nil {
@@ -218,7 +218,7 @@ func (e *Engine) KeyFor(ctx context.Context, lid string) (*crypt.Keys, error) {
 		}
 		e.ks.mu.Unlock()
 		if kid, name, ok = lookup(); !ok {
-			return nil, &DeletedError{ID: lid}
+			return nil, e.deletedOnServer(ctx, lid)
 		}
 	}
 	e.ks.mu.Lock()

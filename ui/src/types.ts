@@ -147,6 +147,8 @@ export interface LocalStatus {
   update_pending?: PendingUpdate | null;
   checked_at?: number;
   last_sync_at?: number;
+  /** synced profiles deleted on the server whose local profile was unlinked and kept (DESIGN section 24) */
+  notices?: DeletedNotice[];
   linked: number;
   policy: { version: number; excluded: { match: string; why: string }[]; retention: { keep_all_days: number; keep_daily_days: number } };
 }
@@ -418,6 +420,21 @@ export interface DeleteProfileResult {
   trash: string;
   ini_backup: string;
   unlinked?: string;
+  /** with "also delete the synced copy": the web app page where the owner confirms it, and whether a browser was opened on it */
+  server_url?: string;
+  server_opened?: boolean;
+}
+
+export interface DeletedNotice {
+  id: string;
+  logical_id: string;
+  logical_name: string;
+  path: string;
+  family: Family;
+  local_name?: string;
+  /** unix ms, as the server recorded it (0 / missing = not known) */
+  deleted_at?: number;
+  detected_at: number;
 }
 
 export interface TrashEntry {

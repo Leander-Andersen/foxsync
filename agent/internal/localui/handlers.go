@@ -56,7 +56,12 @@ func (s *Server) engine(ctx context.Context) (*engine.Engine, error) {
 	} else if time.Since(s.eng.keysAt) > 30*time.Second {
 		// keys shared to this device since the last request become usable without a restart
 		s.eng.keysAt = time.Now()
-		_, _ = s.eng.e.RefreshKeys(ctx)
+		if _, err := s.eng.e.RefreshKeys(ctx); err == nil {
+			c := *s.eng.e
+			c.Cfg = cfg
+			c.ReconcileDeleted(ctx)
+			cfg, _ = s.St.LoadConfig()
+		}
 	}
 	c := *s.eng.e
 	c.Cfg = cfg
@@ -590,6 +595,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"paused":         s.St.UserPaused(),
 		"account_paused": s.St.AccountPaused(),
 		"update_pending": s.pendingUpdate(),
+		"notices":        s.St.Notices(),
 		"checked_at":     s.St.Time("check", "device"),
 		"last_sync_at":   s.St.Time("sync", "device"),
 	})

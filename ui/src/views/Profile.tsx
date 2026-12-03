@@ -1,7 +1,7 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { variantRows, health, type VRow } from "../derive";
 import { absTime, bytes, clock, familyName, plural, relTime, shortId } from "../format";
-import { backend, go, isLocal, local, refresh, remote, toast, useAsync, useOverview, useReport } from "../store";
+import { backend, go, isLocal, local, refresh, remote, toast, useAsync, useOverview, useReport, useRoute } from "../store";
 import type { BookmarkNode, JobState, Layer, LayerContent, LocalMapping, ProfileInfo, Snapshot } from "../types";
 import { LAYERS } from "../types";
 import {
@@ -30,7 +30,48 @@ export function Profile({ id }: { id: string }) {
   const [dlg, setDlg] = useState<null | "rename" | "delete">(null);
   const [inspect, setInspect] = useState<{ layer: Layer; snapshot?: string } | null>(null);
   const p = ov?.profiles.find((x) => x.id === id && !x.deleted_at);
+  const gone = ov?.profiles.find((x) => x.id === id && x.deleted_at);
+  // "#/profile/<id>?delete=1&from=<computer>": the local app sent the owner here to confirm a delete (DESIGN section 24).
+  // The dialog opens ready, but nothing is deleted before the typed name and the explicit click.
+  const route = useRoute();
+  const askedBy = route.query.get("delete") === "1" ? (route.query.get("from") ?? "").slice(0, 80) || "a computer of yours" : null;
+  const askedFor = useRef("");
+  useEffect(() => {
+    const key = askedBy === null ? "" : route.path + "?" + route.query.toString();
+    if (key !== askedFor.current && p && backend.canAdmin) {
+      askedFor.current = key;
+      if (key) setDlg("delete"); // a new request (also when the address changes in an open tab)
+    }
+  }, [askedBy, route.query.toString(), !!p]);
   if (!ov) return null;
+  if (gone && !p)
+    return (
+      <Empty title={`"${gone.name}" was deleted`}>
+        <p data-testid="deleted-state">
+          Deleted {absTime(gone.deleted_at!)}. It is hidden from every device and no longer syncs; the server still keeps its data{backend.canAdmin ? ", so you can undo this" : ""}. Computers that had it linked have unlinked their local copy and kept it; undoing does not link them again.
+        </p>
+        {backend.canAdmin && (
+          <p>
+            <button
+              class="btn primary"
+              data-testid="undo-delete"
+              onClick={async () => {
+                try {
+                  await remote().undeleteProfile(gone.id);
+                  await refresh();
+                  toast(`"${gone.name}" is back.`);
+                } catch (e) {
+                  toast((e as Error).message, true);
+                }
+              }}
+            >
+              Undo delete
+            </button>{" "}
+            <a href="#/">Back to all profiles</a>
+          </p>
+        )}
+      </Empty>
+    );
   if (!p)
     return (
       <Empty title="Profile not found">
@@ -66,14 +107,22 @@ export function Profile({ id }: { id: string }) {
           confirmLabel="Delete profile"
           danger
           typeToConfirm={p.name}
-          onClose={() => setDlg(null)}
+          onClose={() => {
+            setDlg(null);
+            if (askedBy !== null) go(`/profile/${p.id}`); // drop the ?delete=1 request from the address
+          }}
           onConfirm={async () => {
             await remote().deleteProfile(p.id);
             await refresh();
-            toast(`"${p.name}" was deleted.`);
-            go("/");
+            toast(`"${p.name}" was deleted. You can undo this from its page.`);
+            go(`/profile/${p.id}`);
           }}
         >
+          {askedBy !== null && (
+            <Banner level="info" title={`Requested from ${askedBy}`}>
+              You deleted this profile's local copy there and asked to delete the synced copy too. Nothing is deleted until you type its name and confirm here.
+            </Banner>
+          )}
           <p>
             This hides the profile from every device and stops syncing it. Nothing is erased from the server right away (it is a soft delete), but devices will no longer find it. Local browser profiles on your computers are not touched.
           </p>

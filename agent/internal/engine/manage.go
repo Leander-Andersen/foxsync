@@ -238,6 +238,7 @@ type DeleteResult struct {
 	IniBackup   string
 	StoreBackup string // copy of the Profile Groups store taken before its row was removed ("" = no store)
 	Unlinked    string // logical profile name the mapping pointed to, if any
+	LogicalID   string // id of that synced profile, if any
 }
 
 // DeleteLocalProfile moves a local profile's folder into the trash (never removes it), takes it out of
@@ -309,10 +310,15 @@ func (e *Engine) DeleteLocalProfile(sel, confirmName string, checkName bool) (*D
 		_ = os.Rename(dest, clean)
 		return nil, fmt.Errorf("could not take the profile out of the Profile Groups store, nothing was changed: %w", err)
 	}
+	for _, n := range e.St.Notices() { // a "deleted on the server" notice for this folder is settled by trashing it
+		if filepath.Clean(n.Path) == clean {
+			_, _ = e.St.DismissNotice(n.ID)
+		}
+	}
 	_ = writeTrashMeta(dest, trashMeta{Name: p.Name, Family: p.Family, Root: root, Dir: filepath.Base(clean), Group: p.Group != ""})
 	res := &DeleteResult{Name: p.Name, Family: p.Family, Path: clean, Trash: dest, IniBackup: bak, StoreBackup: sbak}
 	if m := e.Cfg.Mapping(clean); m != nil {
-		res.Unlinked = m.LogicalName
+		res.Unlinked, res.LogicalID = m.LogicalName, m.LogicalID
 		kept := e.Cfg.Mappings[:0:0]
 		for _, c := range e.Cfg.Mappings {
 			if c.Path != clean {
