@@ -119,4 +119,10 @@ Legend: **0.7.1** = being fixed now, **decide** = needs the owner, **later** = p
 Everything else still open (PF-5, PF-8, WS-11, AS-7 expiry, AS-13, WS-13/15/16, merging the per-minute polls,
 the e2e wrangler flake) moves to **0.9.0**.
 
-Work on 0.8.0 starts when the owner gives the go-ahead.
+0.8.0 released 2026-12-05 (Worker 10beef50, agent 0.8.0 signed, tag v0.8.0).
+
+**0.9.0 addition (owner, 2026-12-05): configurable backup settings.** Storage grew to 694 MiB in about two
+days: 227 snapshots, all kept because the fixed policy keeps every snapshot for 30 days, then one per day for
+365 days. Make retention per account, editable in the web GUI and with `foxsync settings`. Settings: keep-all
+days, keep-daily days, an optional maximum number of snapshots per profile, and a "prune now" button. Show
+history vs current size so the effect is visible.
