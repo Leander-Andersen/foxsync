@@ -77,8 +77,8 @@ out, ids = sys.argv[1], sys.argv[2:]
 day = 86400000
 base = (int(time.time() * 1000) - 100 * day) // day * day + 12 * 3600 * 1000   # 12:00 UTC, 100 days ago
 sql = ["UPDATE snapshots SET created_at = %d WHERE id = '%s';" % (base + i * 60000, s) for i, s in enumerate(ids)]
-# 0.9.0 retention rules (DESIGN section 34): newest snapshot of each of the last 2 days, nothing else (the old fixed policy's effect here)
-sql.append("INSERT OR REPLACE INTO retention_settings (id, keep_last, keep_hourly, keep_daily, keep_weekly, keep_monthly, keep_yearly, storage_limit_bytes, updated_at) VALUES (1, 0, 0, 2, 0, 0, 0, NULL, 0);")
+# 0.9.0 retention rules (DESIGN section 34): the 2 newest snapshots of each group plus the newest of each of the last 2 days
+sql.append("INSERT OR REPLACE INTO retention_settings (id, keep_last, keep_hourly, keep_daily, keep_weekly, keep_monthly, keep_yearly, storage_limit_bytes, updated_at) VALUES (1, 2, 0, 2, 0, 0, 0, NULL, 0);")
 sql.append("UPDATE blobs SET created_at = created_at - %d, last_seen_at = last_seen_at - %d;" % (3 * day, 3 * day))
 open(out, 'w').write("\n".join(sql) + "\n")
 PY
