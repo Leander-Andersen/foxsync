@@ -110,3 +110,41 @@ export async function publishedVersion(env: Env, now = Date.now()): Promise<stri
 export function resetPublishedVersion(): void {
   published = null;
 }
+
+/** Old releases are only removed once they have been out of the manifest this long (an upload in progress is never touched). */
+export const OLD_RELEASE_GRACE_MS = 24 * 3600 * 1000;
+
+/**
+ * Daily: delete every agent/<version>/ object that is not the version in the signed manifest. Only the current release is
+ * kept in R2; rollback uses the owner's saved dist/ (DEPLOY.md section 14). Does nothing unless the manifest verifies,
+ * so a broken or half-finished upload never causes deletions, and skips objects younger than the grace period.
+ */
+export async function pruneOldReleases(env: Env, now: number): Promise<number> {
+  if (!(await manifestVerified(env))) return 0;
+  const mo = await env.BLOBS.get("agent/manifest.json");
+  if (!mo) return 0;
+  let current: string;
+  try {
+    current = String((JSON.parse(await mo.text()) as { version?: unknown }).version ?? "");
+  } catch {
+    return 0;
+  }
+  if (!VERSION_RE.test(current)) return 0;
+  let deleted = 0;
+  let cursor: string | undefined;
+  do {
+    const page = await env.BLOBS.list({ prefix: "agent/", cursor });
+    const doomed = page.objects
+      .filter((o) => {
+        const m = /^agent\/([^/]+)\/[^/]+$/.exec(o.key);
+        return !!m && m[1] !== current && now - o.uploaded.getTime() > OLD_RELEASE_GRACE_MS;
+      })
+      .map((o) => o.key);
+    if (doomed.length) {
+      await env.BLOBS.delete(doomed);
+      deleted += doomed.length;
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return deleted;
+}

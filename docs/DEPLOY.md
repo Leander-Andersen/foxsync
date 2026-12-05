@@ -198,7 +198,9 @@ Pick the fastest option that fits.
    that have not updated yet stay where they are. Set it back to `true` later.
 2. Stop new installs and slow updaters: republish the previous version's `manifest.json` and
    `manifest.json.sig` (from your saved `agent/dist/agent/` of that release) with the two `r2 object
-   put` commands. Machines that already moved to the bad version will NOT go back by themselves,
+   put` commands. Upload that release's binaries again first (`agent/<version>/foxsync-linux-*` from the
+   same folder): since 0.9.0 the daily cron deletes every `agent/<version>/` that is not the published
+   version once it is a day old, so R2 only holds the current release. Machines that already moved to the bad version will NOT go back by themselves,
    because agents refuse downgrades.
 3. Fix machines that already updated, in this order of preference:
    - ship a fixed newer version (`release.sh <bad+1>`), which everyone takes automatically; or

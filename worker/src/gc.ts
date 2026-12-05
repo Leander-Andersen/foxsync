@@ -1,4 +1,5 @@
 import policy from "../../policy/default.json";
+import { pruneOldReleases } from "./agent";
 import { pruneDiag } from "./diag";
 import { blobKey } from "./util";
 
@@ -297,6 +298,7 @@ export async function runCron(env: Env, now = Date.now()): Promise<GcStats> {
   const blobsDeleted = await gcBlobs(env, now);
   await cleanupOwners(env);
   await pruneDiag(env, now); // TEMPORARY diagnostics retention
-  console.log(JSON.stringify({ event: "cron", snapshotsConverted, snapshotsPruned, orphanRefsDeleted, blobsDeleted }));
+  const oldReleaseFiles = await pruneOldReleases(env, now);
+  console.log(JSON.stringify({ event: "cron", snapshotsConverted, snapshotsPruned, orphanRefsDeleted, blobsDeleted, oldReleaseFiles }));
   return { snapshotsPruned, blobsDeleted, orphanRefsDeleted, snapshotsConverted };
 }
