@@ -953,12 +953,27 @@ store-only members (they are in the group and not flagged).
 **Repair.** Discovery flags `not_in_switcher` for a profile that is listed in `profiles.ini`, exists, is not a store
 member, in a root with a store. `foxsync profile add-to-switcher <profile>` (and `foxsync profile register <profile>`,
 which now does the same for such a profile) and the GUI button "Add to Firefox's profile switcher" on the profile's row
-in "This computer" (offered only for profiles linked to a synced profile; explicit click only; the CLI works for any
-flagged profile, so the user decides for profiles foxsync did not create) do: refuse while the browser runs; back up the
+in "This computer" (offered only for profiles linked to a synced profile; the CLI works for any flagged profile, so the
+user decides for profiles foxsync did not create) do: refuse while the browser runs; back up the
 store (`<file>.foxsync-bak-<stamp>` plus `-wal` when it is non-empty; the db is never copied without its `-wal`);
 insert the row; write the `storeID` pref; then remove the duplicate `[ProfileN]` (renumbered, ini backed up) **unless** it
 is a default (`Default=1` or an `[Install...]` `Default=`) or already the group's launcher, in which case both are
 kept and the output says why (removing a default's entry could change which profile the browser starts).
+
+**Automatic repair (0.9.0).** The daemon runs `Engine.EnsureSwitcher` (`maybeSwitcher`, at most every 10 minutes, only
+for roots whose browser is closed; a running browser is retried later) over the SYNCED profiles only (a profile with a
+mapping); an unsynced profile is never touched, whatever its state. For each it does, with the same backups as the
+explicit commands:
+- `not_in_switcher`: the "add to switcher" steps above.
+- `unregistered` (a profile-looking folder that neither `profiles.ini` nor the store lists, e.g. after the browser's
+  profile manager dropped it): when foxsync made or registered the folder itself, `RegisterStray` lists it again (a copy
+  of `profiles.ini` is kept as `profiles.ini.foxsync-bak-<stamp>` first; the store is backed up as above). "Made or
+  registered by foxsync" is the durable marker `owned_dirs` in `config.json`, set when foxsync creates a profile folder
+  (new empty profile, copy, variant) or registers a stray one (the "Re-register" button / `profile register`), and
+  dropped when the profile is trashed. Folders without the marker (a profile the user made in the browser and linked
+  later, or one linked before 0.9.0) may have been removed on purpose, so they are never re-registered by themselves:
+  the daemon shows one notification per profile and run, and the GUI lists a warning problem (Overview, "This
+  computer") whose page offers two buttons, "Re-register" and "Unlink".
 
 **Columns.** The new row copies the non-key columns (avatar, themeId, themeFg, themeBg, ...) of the first row; when the
 existing avatars are all names from Firefox's avatar list, the first list name no row uses is chosen instead.

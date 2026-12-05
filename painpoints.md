@@ -121,6 +121,13 @@ the e2e wrangler flake) moves to **0.9.0**.
 
 0.8.0 released 2026-12-05 (Worker 10beef50, agent 0.8.0 signed, tag v0.8.0).
 
+**0.9.0 additions (owner rule: obvious repairs happen automatically, with backups and safety checks; from the audit):**
+- Audit 5: a linked profile that dropped out of `profiles.ini` is re-registered by itself by the daemon when foxsync made or registered the folder (`owned_dirs` marker); otherwise the GUI shows a problem with "Re-register" and "Unlink" plus one notification. DESIGN section 27.
+- Audit 7: conflicts that cannot be swapped no longer count towards the reported conflict number, so they do not drive the attention count or the tray; they stay listed with Dismiss on the profile's Conflicts page.
+- Audit 8: hints no longer ask for work the software repeats: the key-registration hint says the computer retries by itself; a key share refused with `key_not_held` is kept (device id + confirmed public key, 7 days) and retried by the daemon's key refresh, GUI result "will share automatically"; `pull` points at `foxsync sync`.
+- Audit 9a: an expired (not denied) enrollment code is replaced by a new one automatically in the GUI walkthrough and in the interactive terminal enroll; approval still needs a person.
+- Audit 10: DESIGN section 27 and DEPLOY sections 10-11 match the code (automatic switcher repair; installer opens the GUI walkthrough).
+
 **0.9.0 addition (owner, 2026-12-05): configurable backup settings. DONE (DESIGN section 34).** Storage grew to 694 MiB in about two
 days: 227 snapshots, all kept because the fixed policy keeps every snapshot for 30 days, then one per day for
 365 days. Make retention per account, editable in the web GUI and with `foxsync settings`. Settings: keep-all

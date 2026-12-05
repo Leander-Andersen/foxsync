@@ -107,15 +107,20 @@ export function Devices() {
         {shared && (
           <div style="margin-top:12px">
             <Banner
-              level={shared.r.skipped.length ? "warn" : "ok"}
-              title={shared.r.skipped.length ? `Shared ${plural(shared.r.shared.length, "key")} with ${shared.name}; ${shared.r.skipped.length} could not be shared` : `${shared.name} can now decrypt your profiles`}
+              level={shared.r.pending ? "info" : shared.r.skipped.length ? "warn" : "ok"}
+              title={shared.r.pending ? `The key will be shared with ${shared.name} automatically` : shared.r.skipped.length ? `Shared ${plural(shared.r.shared.length, "key")} with ${shared.name}; ${shared.r.skipped.length} could not be shared` : `${shared.name} can now decrypt your profiles`}
             >
               {shared.r.shared.length > 0 && (
                 <div>
                   Shared: {shared.r.shared.map((k) => <KeyId key={k} id={k} />)}
                 </div>
               )}
-              {shared.r.skipped.length > 0 && (
+              {shared.r.pending && (
+                <div data-testid="share-pending">
+                  {shared.name} has not stored its own copy of the key on the server yet. That happens by itself when foxsync runs there. This computer shares the key as soon as it has (for up to 7 days); you do not need to type the fingerprint again.
+                </div>
+              )}
+              {shared.r.skipped.length > 0 && !shared.r.pending && (
                 <div>
                   Skipped (this computer does not hold them): {shared.r.skipped.map((k) => <KeyId key={k} id={k} />)}. Run Share key from a computer that has them.
                 </div>
@@ -276,9 +281,9 @@ function WrapDialog({ d, onClose, onDone }: { d: AwaitingDevice; onClose: () => 
       }}
       onConfirm={async (typed) => {
         const r = await local().job<ShareResult>("devices/wrap-key", { device_id: d.id, pubkey: d.pubkey, fingerprint: typed.trim() });
-        const res: ShareResult = { ok: !!r?.ok, shared: r?.shared ?? [], skipped: r?.skipped ?? [], notes: r?.notes ?? [], codes: r?.codes ?? [] };
+        const res: ShareResult = { ok: !!r?.ok, shared: r?.shared ?? [], skipped: r?.skipped ?? [], notes: r?.notes ?? [], codes: r?.codes ?? [], pending: !!r?.pending };
         onDone(res);
-        toast(res.skipped.length ? `Shared ${res.shared.length} key(s) with ${d.name}; ${res.skipped.length} skipped.` : `${d.name} can now decrypt your profiles.`, res.skipped.length > 0);
+        toast(res.pending ? `${d.name} will get the key automatically.` : res.skipped.length ? `Shared ${res.shared.length} key(s) with ${d.name}; ${res.skipped.length} skipped.` : `${d.name} can now decrypt your profiles.`, res.skipped.length > 0);
       }}
     >
       <p>

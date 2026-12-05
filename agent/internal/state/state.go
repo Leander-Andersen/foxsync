@@ -41,6 +41,29 @@ type Config struct {
 	Mappings            []Mapping           `json:"mappings"`
 	PlatformVersions    map[string]string   `json:"platform_versions,omitempty"`
 	Browsers            map[string][]string `json:"browsers,omitempty"` // family -> command line
+	// OwnedDirs are profile folders foxsync itself created or registered (new, copy, variant, re-register). Only
+	// these are listed in the browser's profile list again by themselves when they drop out of it; any other
+	// linked folder may have been removed on purpose (DESIGN section 27).
+	OwnedDirs []string `json:"owned_dirs,omitempty"`
+}
+
+// MarkOwned records that foxsync made or registered the profile folder dir.
+func (c *Config) MarkOwned(dir string) {
+	dir = filepath.Clean(dir)
+	if !c.Owns(dir) {
+		c.OwnedDirs = append(c.OwnedDirs, dir)
+	}
+}
+
+// Owns reports whether foxsync made or registered the profile folder dir.
+func (c *Config) Owns(dir string) bool {
+	dir = filepath.Clean(dir)
+	for _, d := range c.OwnedDirs {
+		if filepath.Clean(d) == dir {
+			return true
+		}
+	}
+	return false
 }
 
 // Key identifies the sync state (base, pulled, applied) of one LOCAL profile: two variants or two

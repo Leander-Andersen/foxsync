@@ -147,16 +147,20 @@ install, and agents refuse to self-update (they log why). The next step ends tha
 
 ## 10. Install the first device
 
-1. On that machine, in a normal terminal (it asks questions):
-   `curl -fsSL https://foxsync.isame12.no/install.sh | sh`
+1. On that machine run: `curl -fsSL https://foxsync.isame12.no/install.sh | sh`
 2. The installer fetches the manifest, verifies the signature (openssl 3 present) and the sha256,
-   installs `~/.local/bin/foxsync`, and starts `foxsync enroll`.
-3. Enroll prints a code and a **Key fingerprint**. Open the URL it prints (behind Access), type the code,
-   check the fingerprint, and approve it. The device joins the account you are signed in as.
-4. On the very first device it asks "Is this the FIRST device?" Answer `y`. It then prints the
-   **recovery key once**. Write it down and keep it offline. It is the only way to read your data
-   on a new device without another device's help.
-5. The background service starts after a successful enrollment.
+   installs `~/.local/bin/foxsync`, installs the background service (it waits quietly until the device is set up),
+   the application-menu entry and, in a graphical session, the status icon.
+3. In a graphical session the installer opens the GUI, which walks through the rest: it shows an approval
+   code (a new one is requested by itself when it expires), you open the approval page behind Access and
+   approve it there (the code is the same as the one on the screen). On the very first device the GUI creates the
+   account key and shows the **recovery key once**; write it down and keep it offline, it is the only way to read your
+   data on a new device without another device's help. Then you choose the profiles to sync.
+   (The installer does not ask "Is this the first device?"; the server tells whether the account already has a key.)
+4. Without a graphical session (SSH, a server, or `FOXSYNC_NO_GUI=1`) the installer finishes in the terminal when one
+   is available: `foxsync enroll --if-needed` prints a code and a **Key fingerprint**, you approve the code on the
+   approval page, and it prints the recovery key once on the first device. The terminal renews an expired code
+   by itself (up to three times). With no usable terminal it only prints the GUI address (`foxsync gui --server ... --no-open`).
 
 ## 11. Every further device
 
