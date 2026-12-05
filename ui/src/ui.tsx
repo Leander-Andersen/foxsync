@@ -283,10 +283,25 @@ export function ProgressLines({ lines }: { lines: string[] }) {
 
 /** A Refresh button with a spinner while loading and the time of the last successful load. */
 export function RefreshBar({ onRefresh, loading, updatedAt, label = "Refresh" }: { onRefresh: () => void; loading: boolean; updatedAt: number | null; label?: string }) {
+  // Background polls also set `loading`; only a click shows the spinner, so the bar does not flicker every few seconds.
+  const [clicked, setClicked] = useState(false);
+  useEffect(() => {
+    if (!loading) setClicked(false);
+  }, [loading]);
+  const busy = clicked && loading;
   return (
     <span class="refreshbar">
-      <button class="btn" onClick={onRefresh} disabled={loading} data-testid="refresh">
-        {loading && <Spinner label="Refreshing" />} {label}
+      <button
+        class="btn"
+        onClick={() => {
+          setClicked(true);
+          onRefresh();
+        }}
+        disabled={busy}
+        aria-busy={busy}
+        data-testid="refresh"
+      >
+        {busy && <Spinner label="Refreshing" />} {label}
       </button>
       <span class="muted small" data-testid="updated-stamp" aria-live="polite">
         {updatedAt ? "Updated " + clockSec(updatedAt) : ""}
