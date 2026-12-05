@@ -150,11 +150,31 @@ func (s *Server) manageRoutes(mux *http.ServeMux) {
 	}
 	post(s, mux, "/local-api/trash/restore", "trash-restore", func(ctx context.Context, e *engine.Engine, r *http.Request, in restoreIn, p progress) (any, error) {
 		p("Restoring " + in.Entry)
-		res, err := e.RestoreTrash(in.Entry) // matches the entry names foxsync's own trash lists only
+		res, err := e.RestoreTrash(ctx, in.Entry) // matches the entry names foxsync's own trash lists only
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"name": res.Name, "family": res.Family, "path": res.Path}, nil
+		return res, nil
+	})
+	post(s, mux, "/local-api/trash/purge", "trash-purge", func(ctx context.Context, e *engine.Engine, r *http.Request, in restoreIn, p progress) (any, error) {
+		p("Deleting " + in.Entry + " for good")
+		t, n, err := e.PurgeTrashEntry(in.Entry) // only an exact entry name of foxsync's own trash; the engine checks the path
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"deleted": 1, "bytes": n, "name": t.Name}, nil
+	})
+	post(s, mux, "/local-api/trash/purge-all", "trash-purge-all", func(ctx context.Context, e *engine.Engine, r *http.Request, in struct{}, p progress) (any, error) {
+		p("Emptying the trash")
+		done, n, err := e.PurgeAllTrash()
+		if err != nil && len(done) == 0 {
+			return nil, err
+		}
+		out := map[string]any{"deleted": len(done), "bytes": n}
+		if err != nil {
+			out["note"] = err.Error()
+		}
+		return out, nil
 	})
 
 	// sync settings of the account (the same values the web app edits)

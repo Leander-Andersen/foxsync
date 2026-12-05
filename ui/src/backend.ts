@@ -27,6 +27,8 @@ import type {
   DeleteProfileResult,
   DeletedNotice,
   Family,
+  PurgeTrashResult,
+  RestoreTrashResult,
   TrashEntry,
   NewProfileResult,
   Session,
@@ -233,7 +235,11 @@ export interface LocalBackend extends Backend {
   unlink(path: string): Promise<{ path: string; logical_name: string }>;
   registerProfile(path: string, name?: string): Promise<{ name: string; family: Family; path: string }>;
   trash(): Promise<TrashEntry[]>;
-  restoreTrash(entry: string): Promise<{ name: string; family: Family; path: string }>;
+  restoreTrash(entry: string): Promise<RestoreTrashResult>;
+  /** deletes one trashed folder for good */
+  purgeTrash(entry: string): Promise<PurgeTrashResult>;
+  /** deletes everything in the trash for good */
+  purgeAllTrash(): Promise<PurgeTrashResult>;
   // first-run walkthrough (the same steps as foxsync enroll / unlock / link / push)
   setup(): Promise<SetupState>;
   setupStart(server?: string, name?: string): Promise<void>;
@@ -397,7 +403,9 @@ export function makeLocal(): LocalBackend {
     unlink: (path) => job("unlink", { path }),
     registerProfile: (path, name) => job("profiles/register", { path, name: name ?? "" }),
     trash: () => g<TrashEntry[]>("trash"),
-    restoreTrash: (entry) => job("trash/restore", { entry }),
+    restoreTrash: (entry) => job<RestoreTrashResult>("trash/restore", { entry }),
+    purgeTrash: (entry) => job<PurgeTrashResult>("trash/purge", { entry }),
+    purgeAllTrash: () => job<PurgeTrashResult>("trash/purge-all", {}),
     history: (pid: string, layer: string, before?: string) =>
       g<HistoryPage>(`profiles/${pid}/history?layer=${layer}&limit=30${before ? "&before=" + before : ""}`),
     async rename(pid: string, name: string) {

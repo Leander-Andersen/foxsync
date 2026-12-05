@@ -102,8 +102,13 @@ usage: foxsync <command> [flags]
   profile add-to-switcher <local-profile>
                                       show a profile that only profiles.ini lists in Firefox's profile switcher
                                       (store row + group id; browser must be closed; store backed up first)
-  profile trash | profile restore-trash <entry-or-name>
-                                      list foxsync's trash / move a trashed profile back and register it again
+  trash list                          list foxsync's trash (deleted profile folders): entry, browser, size, when
+  trash restore <entry-or-name>       move a trashed profile back, list it in the browser again and, if it was
+                                      synced, link it to its synced profile again (merge: nothing is lost);
+                                      refused while that browser runs; never overwrites a folder
+  trash purge <entry-or-name>|--all [--yes]
+                                      delete trashed folders for good (only inside foxsync's trash); needs --yes
+                                      or a typed yes. Same as: profile trash / profile restore-trash
   variant create <logical-profile> --family firefox|waterfox [--root <dir>]
                                       create the other browser's linked variant of a profile
   open <logical-profile> --browser firefox|waterfox [--dry-run]
@@ -535,6 +540,8 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return e.Inspect(ctx, ms[0], *snap)
 	case "profile":
 		return cmdProfile(ctx, e, rest, in, out)
+	case "trash":
+		return cmdTrash(ctx, e, rest, in, out)
 	case "variant":
 		if len(rest) == 0 || rest[0] != "create" {
 			return usageErr("usage: foxsync variant create <logical-profile> --family firefox|waterfox [--root <dir>]")
@@ -1644,27 +1651,12 @@ func cmdProfile(ctx context.Context, e *engine.Engine, args []string, in io.Read
 		fmt.Fprintf(out, "registered %s profile %q at %s\n", r.Family, r.Name, r.Path)
 		return nil
 	case "trash":
-		ts, err := e.ListTrash()
-		if err != nil {
-			return err
-		}
-		if len(ts) == 0 {
-			fmt.Fprintln(out, "the trash is empty")
-		}
-		for _, t := range ts {
-			fmt.Fprintf(out, "%-45s %-8s %q\n", t.Entry, t.Family, t.Name)
-		}
-		return nil
+		return cmdTrash(ctx, e, append([]string{"list"}, pos...), in, out)
 	case "restore-trash":
 		if len(pos) != 1 {
-			return usageErr("usage: foxsync profile restore-trash <entry-or-name>  (see: foxsync profile trash)")
+			return usageErr("usage: foxsync trash restore <entry-or-name>  (see: foxsync trash list)")
 		}
-		r, err := e.RestoreTrash(pos[0])
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(out, "restored %s profile %q to %s (registered again)\n", r.Family, r.Name, r.Path)
-		return nil
+		return cmdTrash(ctx, e, []string{"restore", pos[0]}, in, out)
 	case "delete":
 		if len(pos) != 1 {
 			return usageErr("usage: foxsync profile delete <local-profile> --yes [--name <exact name>]")
@@ -1789,4 +1781,88 @@ func printUsage(ctx context.Context, e *engine.Engine, st *state.State, out io.W
 			fmt.Fprintln(out, u.Retention.Line(u.StorageLimit))
 		}
 	}
+}
+
+// cmdTrash: foxsync trash list | restore | purge (the same engine calls as the GUI's Trash section).
+func cmdTrash(ctx context.Context, e *engine.Engine, args []string, in io.Reader, out io.Writer) error {
+	if len(args) == 0 {
+		args = []string{"list"}
+	}
+	sub := args[0]
+	fs := flag.NewFlagSet("trash "+sub, flag.ContinueOnError)
+	yes := fs.Bool("yes", false, "purge: really delete, without asking")
+	all := fs.Bool("all", false, "purge: everything in the trash")
+	pos, err := parse(fs, args[1:])
+	if err != nil {
+		return err
+	}
+	switch sub {
+	case "list":
+		ts, err := e.ListTrash()
+		if err != nil {
+			return err
+		}
+		if len(ts) == 0 {
+			fmt.Fprintln(out, "the trash is empty")
+		}
+		for _, t := range ts {
+			fmt.Fprintf(out, "%-45s %-8s %q\n", t.Entry, t.Family, t.Name)
+		}
+		return nil
+	case "restore":
+		if len(pos) != 1 {
+			return usageErr("usage: foxsync trash restore <entry-or-name>  (see: foxsync trash list)")
+		}
+		r, err := e.RestoreTrash(ctx, pos[0])
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "restored %s profile %q to %s (registered again)\n", r.Family, r.Name, r.Path)
+		switch {
+		case r.Relinked:
+			fmt.Fprintf(out, "  linked to %q again (merge: nothing local or remote is lost)\n", r.Synced)
+		case r.LinkNote != "":
+			fmt.Fprintf(out, "  %s\n", r.LinkNote)
+		}
+		return nil
+	case "purge":
+		if (len(pos) == 1) == *all || len(pos) > 1 {
+			return usageErr("usage: foxsync trash purge <entry-or-name> | --all  [--yes]")
+		}
+		what := "everything in the trash"
+		if !*all {
+			t, err := e.SelectTrash(pos[0])
+			if err != nil {
+				return err
+			}
+			what = fmt.Sprintf("%s (%q)", t.Entry, t.Name)
+		}
+		if !*yes {
+			f, ok := in.(*os.File)
+			if !ok || !isTTY(f) {
+				return usageErr("this deletes %s for good; add --yes to do it", what)
+			}
+			fmt.Fprintf(out, "Delete %s for good? Type yes: ", what)
+			var ans string
+			_, _ = fmt.Fscanln(in, &ans)
+			if strings.TrimSpace(ans) != "yes" {
+				return errors.New("not confirmed; nothing was deleted")
+			}
+		}
+		if *all {
+			done, n, err := e.PurgeAllTrash()
+			for _, t := range done {
+				fmt.Fprintf(out, "deleted %s\n", t.Entry)
+			}
+			fmt.Fprintf(out, "%d trashed folder(s) deleted, %d bytes freed\n", len(done), n)
+			return err
+		}
+		t, n, err := e.PurgeTrashEntry(pos[0])
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "deleted %s (%q), %d bytes freed\n", t.Entry, t.Name, n)
+		return nil
+	}
+	return usageErr("usage: foxsync trash list | restore <entry-or-name> | purge <entry-or-name>|--all [--yes]")
 }
