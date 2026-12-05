@@ -749,3 +749,31 @@ describe("batch guard", () => {
     expect(ok).toHaveLength(1);
   });
 });
+
+describe("profile audit (0.10.0)", () => {
+  it("rename, delete and undelete from the GUI are audited with the actor, target and previous values", async () => {
+    const t = await tenant("paud");
+    const patch = (json: unknown) => call(`/app/api/profiles/${t.pid}`, { method: "PATCH", as: t.email, json });
+    const rows = async () =>
+      (await env.DB.prepare("SELECT actor_email, action, target, detail FROM audit_log WHERE target = ?1 ORDER BY id").bind(t.pid).all<any>()).results.map(
+        (r) => ({ ...r, detail: JSON.parse(r.detail) }),
+      );
+    expect((await patch({ name: "Renamed" })).status).toBe(200);
+    expect((await patch({ deleted: true })).status).toBe(200);
+    // repeating a delete changes nothing and logs nothing
+    expect((await patch({ deleted: true })).status).toBe(200);
+    expect((await patch({ deleted: false })).status).toBe(200);
+    expect((await patch({ name: "Renamed" })).status).toBe(200);
+    const r = await rows();
+    expect(r.map((x) => x.action)).toEqual(["profile.rename", "profile.delete", "profile.undelete"]);
+    expect(r.every((x) => x.actor_email === t.email && x.target === t.pid)).toBe(true);
+    expect(r[0].detail).toEqual({ name: "Renamed", previous_name: "paud-profile" });
+    expect(r[1].detail.name).toBe("Renamed");
+    expect(r[1].detail.previous_deleted_at).toBeNull();
+    expect(typeof r[2].detail.previous_deleted_at).toBe("number");
+    // a foreign request writes nothing
+    const other = await tenant("paud2");
+    expect((await call(`/app/api/profiles/${t.pid}`, { method: "PATCH", as: other.email, json: { deleted: true } })).status).toBe(404);
+    expect((await rows()).length).toBe(3);
+  });
+});

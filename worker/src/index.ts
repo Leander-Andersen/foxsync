@@ -99,7 +99,7 @@ add("GET", "/app/api/settings", "user", (c) => S.getSettings(c.env, c.acc.id));
 add("PUT", "/app/api/settings", "user", (c) => S.userPutSettings(c.req, c.env, c.user, c.acc.id));
 add("GET", "/app/api/overview", "user", (c) => O.overview(c.env, c.acc.id, true));
 add("GET", "/app/api/profiles", "user", (c) => P.listProfiles(c.env, c.acc.id, true));
-add("PATCH", "/app/api/profiles/:pid", "user", (c) => P.userPatchProfile(c.req, c.env, c.acc.id, c.p.pid!));
+add("PATCH", "/app/api/profiles/:pid", "user", (c) => P.userPatchProfile(c.req, c.env, c.acc.id, c.p.pid!, c.user.email));
 add("GET", "/app/api/profiles/:pid/layers/:layer/snapshots", "user", (c) =>
   O.snapshotPage(c.env, c.acc.id, c.p.pid!, c.p.layer!, c.url, false),
 );

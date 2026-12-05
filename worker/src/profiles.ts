@@ -9,8 +9,11 @@ import {
   MAX_CHECK_IDS,
   MAX_COMMIT_BLOBS,
   MAX_COMMIT_BYTES,
+  auditStmt,
   bad,
   blobKey,
+  guard,
+  guardedBatch,
   json,
   parseLayer,
   parseUlid,
@@ -126,28 +129,47 @@ export async function renameProfile(req: Request, env: Env, accountId: string, p
   return json({ id: pid, name });
 }
 
-/** GUI: rename and/or soft delete/undelete, inside the caller's account. */
-export async function userPatchProfile(req: Request, env: Env, accountId: string, pid: string): Promise<Response> {
+/**
+ * GUI: rename and/or soft delete/undelete, inside the caller's account. Every real change is audit logged
+ * (profile.rename / profile.delete / profile.undelete, target = profile id) in the same batch as the update.
+ */
+export async function userPatchProfile(req: Request, env: Env, accountId: string, pid: string, actorEmail: string): Promise<Response> {
   parseUlid(pid);
   const body = await readJson(req);
-  const sets: string[] = [];
-  const vals: unknown[] = [];
-  if ("name" in body) {
-    sets.push(`name = ?${vals.length + 1}`);
-    vals.push(validName(body.name));
-  }
+  let newName: string | null = null;
+  let newDeleted: boolean | null = null;
+  if ("name" in body) newName = validName(body.name);
   if ("deleted" in body) {
     if (typeof body.deleted !== "boolean") bad("invalid_deleted");
-    sets.push(`deleted_at = ?${vals.length + 1}`);
-    vals.push(body.deleted ? Date.now() : null);
+    newDeleted = body.deleted;
   }
-  if (!sets.length) bad("nothing_to_update");
-  const r = await env.DB.prepare(
-    `UPDATE profiles SET ${sets.join(", ")} WHERE id = ?${vals.length + 1} AND account_id = ?${vals.length + 2}`,
-  )
-    .bind(...vals, pid, accountId)
-    .run();
-  if ((r.meta.changes ?? 0) !== 1) throw new HttpError(404, "profile_not_found");
+  if (newName === null && newDeleted === null) bad("nothing_to_update");
+  const prev = await env.DB.prepare("SELECT name, deleted_at FROM profiles WHERE id = ?1 AND account_id = ?2")
+    .bind(pid, accountId)
+    .first<{ name: string; deleted_at: number | null }>();
+  if (!prev) throw new HttpError(404, "profile_not_found");
+  const name = newName ?? prev.name;
+  const deletedAt = newDeleted === null ? prev.deleted_at : newDeleted ? (prev.deleted_at ?? Date.now()) : null;
+  const audits: D1PreparedStatement[] = [];
+  if (newName !== null && newName !== prev.name) {
+    audits.push(auditStmt(env, actorEmail, "profile.rename", pid, { name: newName, previous_name: prev.name }));
+  }
+  if (newDeleted !== null && newDeleted !== (prev.deleted_at !== null)) {
+    audits.push(
+      auditStmt(env, actorEmail, newDeleted ? "profile.delete" : "profile.undelete", pid, {
+        name,
+        previous_name: prev.name,
+        previous_deleted_at: prev.deleted_at,
+      }),
+    );
+  }
+  // The guard fails the whole batch (409 conflict_retry) if the row changed since it was read, so the audit
+  // detail always matches what was really replaced.
+  await guardedBatch(env, [
+    guard(env, "EXISTS (SELECT 1 FROM profiles WHERE id = ?1 AND account_id = ?2 AND name = ?3 AND deleted_at IS ?4)", pid, accountId, prev.name, prev.deleted_at),
+    env.DB.prepare("UPDATE profiles SET name = ?1, deleted_at = ?2 WHERE id = ?3 AND account_id = ?4").bind(name, deletedAt, pid, accountId),
+    ...audits,
+  ]);
   return json({ ok: true });
 }
 
