@@ -296,12 +296,8 @@ func (e *Engine) KeyFor(ctx context.Context, lid string) (*crypt.Keys, error) {
 	}
 	kid, name, ok := lookup()
 	if !ok {
-		e.ks.mu.Lock()
-		recent := time.Since(e.ks.listedAt) < 30*time.Second
-		e.ks.mu.Unlock()
-		if recent {
-			return nil, e.deletedOnServer(ctx, lid)
-		}
+		// Always ask again: a profile created a moment ago (by the GUI server, another process or another device) is
+		// missing from a list fetched seconds before. Never conclude "deleted" from a cached list.
 		ps, err := e.API.ListProfiles(ctx)
 		if err != nil {
 			return nil, err
@@ -314,7 +310,7 @@ func (e *Engine) KeyFor(ctx context.Context, lid string) (*crypt.Keys, error) {
 		}
 		e.ks.mu.Unlock()
 		if kid, name, ok = lookup(); !ok {
-			return nil, e.deletedOnServer(ctx, lid)
+			return nil, e.unknownProfile(ctx, lid)
 		}
 	}
 	if kid != "" {

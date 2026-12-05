@@ -18,6 +18,34 @@ import (
 
 // deletedOnServer is what KeyFor returns for a logical profile the server no longer lists: a *DeletedError,
 // after the local links to it were taken off and noted.
+// NotListedError: the server lists the profile neither as live nor as deleted (yet). Temporary: nothing is unlinked.
+type NotListedError struct{ ID string }
+
+func (e *NotListedError) Error() string {
+	return fmt.Sprintf("the server does not list synced profile %s yet; trying again later", e.ID)
+}
+
+// unknownProfile handles a logical profile missing from a fresh profile list. Only a profile the server reports
+// as deleted (GET /api/profiles/deleted) is treated as deleted and unlinked; anything else, including a failed
+// check, is a temporary *NotListedError, so a brand-new profile or a network hiccup never unlinks anything.
+func (e *Engine) unknownProfile(ctx context.Context, lid string) error {
+	if e.API == nil {
+		return &NotListedError{ID: lid}
+	}
+	cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	ds, err := e.API.ListDeletedProfiles(cctx)
+	cancel()
+	if err != nil {
+		return &NotListedError{ID: lid}
+	}
+	for _, d := range ds {
+		if d.ID == lid {
+			return e.deletedOnServer(ctx, lid)
+		}
+	}
+	return &NotListedError{ID: lid}
+}
+
 func (e *Engine) deletedOnServer(ctx context.Context, lid string) error {
 	e.autoUnlinkDeleted(ctx, lid)
 	return &DeletedError{ID: lid}
