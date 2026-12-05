@@ -508,6 +508,26 @@ export interface TrashEntry {
   root?: string;
   trashed_at?: number;
   path: string;
+  /** bytes in the folder */
+  size: number;
+  /** the synced profile it was linked to when it was deleted (restoring links it again) */
+  logical_id?: string;
+  synced_name?: string;
+}
+
+export interface RestoreTrashResult {
+  name: string;
+  family: Family;
+  path: string;
+  relinked?: boolean;
+  synced_name?: string;
+  link_note?: string;
+}
+
+export interface PurgeTrashResult {
+  deleted: number;
+  bytes: number;
+  note?: string;
 }
 
 // ---- backup retention (admin, DESIGN section 34) ----

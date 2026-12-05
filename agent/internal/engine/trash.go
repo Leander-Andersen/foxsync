@@ -13,6 +13,7 @@ import (
 
 	"foxsync/internal/discover"
 	"foxsync/internal/fsutil"
+	"foxsync/internal/state"
 )
 
 // The trash (DESIGN section 23): deleted profile folders are moved to <data>/trash/<stamp>-<family>-<dir>, with a
@@ -24,6 +25,9 @@ type trashMeta struct {
 	Root   string `json:"root"`
 	Dir    string `json:"dir"`
 	Group  bool   `json:"group,omitempty"`
+	// LogicalID / LogicalName: the synced profile this folder was linked to when it was trashed (restore links it again).
+	LogicalID   string `json:"logical_id,omitempty"`
+	LogicalName string `json:"logical_name,omitempty"`
 }
 
 const trashMetaSuffix = ".foxsync.json"
@@ -41,6 +45,26 @@ type TrashEntry struct {
 	Root      string `json:"root,omitempty"`
 	TrashedAt int64  `json:"trashed_at,omitempty"` // unix ms
 	Path      string `json:"path"`
+	Size      int64  `json:"size"`                  // bytes in the folder (links are not followed)
+	LogicalID string `json:"logical_id,omitempty"`  // the synced profile it was linked to, if any
+	Synced    string `json:"synced_name,omitempty"` // that synced profile's name
+}
+
+// dirSize adds up the regular files below dir; symbolic links are never followed.
+func dirSize(dir string) int64 {
+	var n int64
+	_ = filepath.WalkDir(dir, func(_ string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.Type().IsRegular() {
+			if fi, err := d.Info(); err == nil {
+				n += fi.Size()
+			}
+		}
+		return nil
+	})
+	return n
 }
 
 // ListTrash lists the profile folders in foxsync's trash, newest first.
@@ -71,11 +95,13 @@ func (e *Engine) ListTrash() ([]TrashEntry, error) {
 			var m trashMeta
 			if json.Unmarshal(b, &m) == nil {
 				t.Name, t.Family, t.Root, t.Dir = m.Name, m.Family, m.Root, m.Dir
+				t.LogicalID, t.Synced = m.LogicalID, m.LogicalName
 			}
 		}
 		if t.Family != discover.Firefox && t.Family != discover.Waterfox {
 			continue
 		}
+		t.Size = dirSize(t.Path)
 		out = append(out, t)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Entry > out[j].Entry })
@@ -83,19 +109,24 @@ func (e *Engine) ListTrash() ([]TrashEntry, error) {
 }
 
 type RestoreTrashResult struct {
-	Name   string
-	Family string
-	Path   string
-	Root   string
+	Name   string `json:"name"`
+	Family string `json:"family"`
+	Path   string `json:"path"`
+	Root   string `json:"root,omitempty"`
+	// Relinked: the folder was linked to its synced profile again (first transfer intent "merge"). LinkNote says why
+	// not when it was linked before the trash but could not be linked now (the folder is restored either way).
+	Relinked bool   `json:"relinked,omitempty"`
+	Synced   string `json:"synced_name,omitempty"`
+	LinkNote string `json:"link_note,omitempty"`
 }
 
-// RestoreTrash moves a trashed profile folder back into its browser's profile folder and registers it again
-// (profiles.ini and the group store). sel is the trash entry name or the profile's name. Refused while the
-// browser runs; a name that is taken gets " (restored)" appended.
-func (e *Engine) RestoreTrash(sel string) (*RestoreTrashResult, error) {
+// selectTrash finds one trash entry by its entry name or by the profile's name (which must be unambiguous).
+func (e *Engine) SelectTrash(sel string) (TrashEntry, error) { return e.selectTrash(sel) }
+
+func (e *Engine) selectTrash(sel string) (TrashEntry, error) {
 	list, err := e.ListTrash()
 	if err != nil {
-		return nil, err
+		return TrashEntry{}, err
 	}
 	var hit []TrashEntry
 	for _, t := range list {
@@ -108,12 +139,22 @@ func (e *Engine) RestoreTrash(sel string) (*RestoreTrashResult, error) {
 		}
 	}
 	if len(hit) == 0 {
-		return nil, fmt.Errorf("nothing in the trash matches %q (see: foxsync profile trash)", sel)
+		return TrashEntry{}, fmt.Errorf("nothing in the trash matches %q (see: foxsync trash list)", sel)
 	}
 	if len(hit) > 1 {
-		return nil, fmt.Errorf("%q matches several trashed profiles; use the entry name from: foxsync profile trash", sel)
+		return TrashEntry{}, fmt.Errorf("%q matches several trashed profiles; use the entry name from: foxsync trash list", sel)
 	}
-	t := hit[0]
+	return hit[0], nil
+}
+
+// RestoreTrash moves a trashed profile folder back into its browser's profile folder and registers it again
+// (profiles.ini and the group store). sel is the trash entry name or the profile's name. Refused while the
+// browser runs; a name that is taken gets " (restored)" appended.
+func (e *Engine) RestoreTrash(ctx context.Context, sel string) (*RestoreTrashResult, error) {
+	t, err := e.selectTrash(sel)
+	if err != nil {
+		return nil, err
+	}
 	root := t.Root
 	if root != "" {
 		if root, err = e.KnownRoot(t.Family, root); err != nil {
@@ -151,20 +192,21 @@ func (e *Engine) RestoreTrash(sel string) (*RestoreTrashResult, error) {
 	for base, i := name, 2; taken[name]; i++ {
 		name = fmt.Sprintf("%s (restored %d)", base, i-1)
 	}
-	_, unlock, lerr := e.lockPath(context.Background(), dest)
-	if lerr != nil {
-		return nil, lerr
-	}
-	defer unlock()
-	if err := os.Rename(t.Path, dest); err != nil {
+	if err := e.moveBack(t, root, dest, name); err != nil {
 		return nil, err
 	}
-	if err := registerEverywhere(root, name, dest, time.Now().Format("20060102-150405")); err != nil {
-		_ = os.Rename(dest, t.Path)
-		return nil, fmt.Errorf("could not register the profile again, it stays in the trash: %w", err)
+	res := &RestoreTrashResult{Name: name, Family: t.Family, Path: dest, Root: root}
+	e.audit("trash restored", "entry", t.Entry, "name", name, "path", dest)
+	if t.LogicalID != "" {
+		lr, err := e.LinkWith(ctx, dest, "", t.LogicalID, state.TransferMerge)
+		if err != nil {
+			res.LinkNote = fmt.Sprintf("restored, but not linked to %q again: %v", t.Synced, err)
+		} else {
+			res.Relinked, res.Synced = true, lr.Mapping.LogicalName
+			e.audit("trash restore relinked", "path", dest, "logical", t.LogicalID)
+		}
 	}
-	_ = os.Remove(t.Path + trashMetaSuffix)
-	return &RestoreTrashResult{Name: name, Family: t.Family, Path: dest, Root: root}, nil
+	return res, nil
 }
 
 // RegisterStray lists a profile-looking folder that neither profiles.ini nor the group store knows (an
@@ -219,4 +261,22 @@ func (e *Engine) RegisterStray(sel, name string) (*NewProfileResult, error) {
 	}
 	e.markOwned(p.Path) // registered by foxsync: it may list this folder again by itself if it drops out later
 	return &NewProfileResult{Family: p.Family, Name: name, Path: p.Path, Root: p.Root}, nil
+}
+
+// moveBack renames the trashed folder to dest and lists it in the browser again; on failure it stays in the trash.
+func (e *Engine) moveBack(t TrashEntry, root, dest, name string) error {
+	_, unlock, lerr := e.lockPath(context.Background(), dest)
+	if lerr != nil {
+		return lerr
+	}
+	defer unlock()
+	if err := os.Rename(t.Path, dest); err != nil {
+		return err
+	}
+	if err := registerEverywhere(root, name, dest, time.Now().Format("20060102-150405")); err != nil {
+		_ = os.Rename(dest, t.Path)
+		return fmt.Errorf("could not register the profile again, it stays in the trash: %w", err)
+	}
+	_ = os.Remove(t.Path + trashMetaSuffix)
+	return nil
 }

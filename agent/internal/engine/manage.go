@@ -425,7 +425,11 @@ func (e *Engine) DeleteLocalProfile(sel, confirmName string, checkName bool) (*D
 			_, _ = e.St.DismissNotice(n.ID)
 		}
 	}
-	_ = writeTrashMeta(dest, trashMeta{Name: p.Name, Family: p.Family, Root: root, Dir: filepath.Base(clean), Group: p.Group != ""})
+	tm := trashMeta{Name: p.Name, Family: p.Family, Root: root, Dir: filepath.Base(clean), Group: p.Group != ""}
+	if m := e.Cfg.Mapping(clean); m != nil {
+		tm.LogicalID, tm.LogicalName = m.LogicalID, m.LogicalName
+	}
+	_ = writeTrashMeta(dest, tm)
 	res := &DeleteResult{Name: p.Name, Family: p.Family, Path: clean, Trash: dest, IniBackup: bak, StoreBackup: sbak}
 	_ = e.updateCfg(func(c *state.Config) error { // the folder is gone: forget that foxsync made it
 		kept := c.OwnedDirs[:0:0]

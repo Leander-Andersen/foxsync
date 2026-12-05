@@ -1,8 +1,8 @@
 import { useState } from "preact/hooks";
-import { familyName } from "../format";
+import { bytes, familyName, plural } from "../format";
 import { go, local, refresh, toast, useAsync, useOverview } from "../store";
-import type { JobState, LocalProfile, ProfileInfo } from "../types";
-import { Banner, Chip, Dialog, Path, Empty, ErrorBox, IconChevron, Loading, PageHead, Pill, ProgressLines, RefreshBar, Spinner, useAction } from "../ui";
+import type { JobState, LocalProfile, ProfileInfo, TrashEntry } from "../types";
+import { Banner, Chip, ConfirmDialog, Dialog, Path, Empty, ErrorBox, IconChevron, Loading, PageHead, Pill, ProgressLines, RefreshBar, Spinner, useAction } from "../ui";
 import { DeleteLocalDialog, NewProfileDialog, UnlinkDialog } from "./Manage";
 
 export function LocalProfiles() {
@@ -296,13 +296,21 @@ function SwitcherButton({ p, onDone }: { p: LocalProfile; onDone: () => void }) 
 function TrashSection({ onChanged }: { onChanged: () => void }) {
   const t = useAsync(() => local().trash(), []);
   const a = useAction();
+  const [purging, setPurging] = useState<TrashEntry | null>(null);
+  const [emptying, setEmptying] = useState(false);
   const items = t.data ?? [];
   if (items.length === 0) return null;
+  const total = items.reduce((n, x) => n + (x.size || 0), 0);
   return (
     <section class="block" aria-label="Trash" data-testid="trash">
       <header>
         <h2>Trash</h2>
-        <span class="sub">Deleted profiles are kept here. Restore moves the folder back and lists it in the browser again.</span>
+        <span class="sub">
+          {plural(items.length, "folder")}, {bytes(total)}. Restore moves a folder back and lists it in the browser again.
+        </span>
+        <button class="btn sm ghost danger" style="margin-left:auto" data-testid="empty-trash" disabled={a.busy} onClick={() => setEmptying(true)}>
+          Empty trash…
+        </button>
       </header>
       <div class="card scroll-x">
         <table class="t stackable">
@@ -311,20 +319,25 @@ function TrashSection({ onChanged }: { onChanged: () => void }) {
               <th>Profile</th>
               <th>Browser</th>
               <th>Deleted</th>
+              <th>Size</th>
               <th />
             </tr>
           </thead>
           <tbody>
             {items.map((x) => (
-              <tr key={x.entry}>
+              <tr key={x.entry} data-entry={x.entry}>
                 <td data-label="Profile">
                   <strong>{x.name}</strong>
-                  <div class="muted small mono">{x.path}</div>
+                  {x.synced_name && <div class="muted small">Was linked to {x.synced_name}; restoring links it again and merges.</div>}
+                  <div class="muted small">
+                    <Path path={x.path} keep={2} />
+                  </div>
                 </td>
                 <td data-label="Browser">
                   <Chip family={x.family} />
                 </td>
-                <td data-label="Deleted">{x.trashed_at ? new Date(x.trashed_at).toLocaleString() : ""}</td>
+                <td data-label="Deleted" style="white-space:nowrap">{x.trashed_at ? new Date(x.trashed_at).toLocaleString() : ""}</td>
+                <td data-label="Size" style="white-space:nowrap">{bytes(x.size)}</td>
                 <td>
                   <div class="row" style="justify-content:flex-end">
                     <button
@@ -334,13 +347,19 @@ function TrashSection({ onChanged }: { onChanged: () => void }) {
                       onClick={async () => {
                         const r = await a.run(() => local().restoreTrash(x.entry));
                         if (r) {
-                          toast(`"${r.name}" was restored. Restart ${familyName(r.family)} to see it.`);
+                          toast(
+                            `"${r.name}" was restored${r.relinked ? ` and linked to ${r.synced_name} again` : ""}. Restart ${familyName(r.family)} to see it.`,
+                          );
+                          if (r.link_note) toast(r.link_note, true);
                           t.reload();
                           onChanged();
                         }
                       }}
                     >
                       Restore
+                    </button>
+                    <button class="btn sm ghost danger" data-testid="purge-trash" disabled={a.busy} onClick={() => setPurging(x)}>
+                      Delete permanently…
                     </button>
                   </div>
                 </td>
@@ -350,6 +369,43 @@ function TrashSection({ onChanged }: { onChanged: () => void }) {
         </table>
       </div>
       {a.error && <ErrorBox error={a.error} what="Could not restore" />}
+      {purging && (
+        <ConfirmDialog
+          title="Delete permanently?"
+          confirmLabel="Delete permanently"
+          danger
+          onClose={() => setPurging(null)}
+          onConfirm={async () => {
+            await local().purgeTrash(purging.entry);
+            toast(`"${purging.name}" was deleted for good.`);
+            t.reload();
+            onChanged();
+          }}
+        >
+          <p>
+            The folder of <strong>{purging.name}</strong> ({bytes(purging.size)}) is removed from this computer. This cannot be undone. A synced copy on the server is not touched.
+          </p>
+        </ConfirmDialog>
+      )}
+      {emptying && (
+        <ConfirmDialog
+          title="Empty the trash?"
+          confirmLabel="Empty trash"
+          danger
+          onClose={() => setEmptying(false)}
+          onConfirm={async () => {
+            const r = await local().purgeAllTrash();
+            toast(`${plural(r.deleted, "folder")} deleted for good (${bytes(r.bytes)}).`);
+            if (r.note) toast(r.note, true);
+            t.reload();
+            onChanged();
+          }}
+        >
+          <p>
+            All {plural(items.length, "folder")} in the trash ({bytes(total)}) are removed from this computer. This cannot be undone. Synced copies on the server are not touched.
+          </p>
+        </ConfirmDialog>
+      )}
     </section>
   );
 }
