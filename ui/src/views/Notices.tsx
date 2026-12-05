@@ -33,7 +33,7 @@ export function DeletedNotices() {
     }
   };
   return (
-    <div class="stack" style="margin-bottom:18px" data-testid="deleted-notices">
+    <div class="stack" style="margin-bottom:var(--s4)" data-testid="deleted-notices">
       {list.map((n) => (
         <Banner key={n.id} level="warn" title={`"${n.logical_name}" was deleted from the server${n.deleted_at ? " on " + absTime(n.deleted_at).slice(0, 10) : ""}`}>
           <div data-testid="deleted-notice">

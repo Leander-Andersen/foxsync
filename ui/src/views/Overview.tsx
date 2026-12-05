@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { health, lastSync, liveDevices, variantRows, type Problem, type VRow, type VState } from "../derive";
 import { clock, clockSec, plural, relTime } from "../format";
-import { Banner, Chip, Empty, IconCheck, IconChevron, PageHead, Pill, RefreshBar, Spinner, Time, useAction } from "../ui";
+import { Banner, Chip, Empty, IconCheck, IconChevron, PageHead, Pill, RefreshBar, Spinner, StatusLine, Time, useAction } from "../ui";
 import { backend, isLocal, local, refresh, remote, toast, useAsync, useOverview, useReport } from "../store";
 import { SyncReportView, runSyncJob } from "../syncrun";
 import { QuotaBanner } from "./Account";
@@ -55,7 +55,7 @@ export function Overview({ problems }: { problems: Problem[] }) {
           <SyncReportView r={allReport} title="Sync all" />
         </div>
       )}
-      {!isLocal() && <AskStatus ov={ov} />}
+      {!isLocal() && <AskStatus ov={ov} allClear={problems.length === 0 && profiles.length > 0} />}
 
       {isLocal() && <UpdateBanner />}
       {isLocal() && <QuotaBanner />}
@@ -72,11 +72,13 @@ export function Overview({ problems }: { problems: Problem[] }) {
         </div>
       )}
       {problems.length === 0 ? (
-        <Banner level="ok" title={profiles.length ? "Everything is in sync" : "Nothing to sync yet"}>
-          {profiles.length
-            ? "No conflicts, nothing waiting, every device checked in recently."
-            : "Link a profile from this computer to get started."}
-        </Banner>
+        profiles.length === 0 ? (
+          <p class="muted">
+            <strong>Nothing to sync yet.</strong> Link a profile from this computer to get started.
+          </p>
+        ) : isLocal() || !ov.account?.sync_requested_at ? (
+          <StatusLine title="Everything is in sync.">No conflicts, nothing waiting, every device checked in recently.</StatusLine>
+        ) : null // the web app merges this into the "you asked your computers to sync" line below the header
       ) : (
         <section aria-labelledby="needs-attention">
           <Banner level={bad ? "bad" : "warn"} title={`${plural(problems.length, "thing")} need${problems.length === 1 ? "s" : ""} attention`}>
@@ -185,7 +187,7 @@ function AskToSync({ ov }: { ov: Ov }) {
 }
 
 /** Which computers have synced since the last request (kept fresh while a request is open). */
-function AskStatus({ ov }: { ov: Ov }) {
+function AskStatus({ ov, allClear }: { ov: Ov; allClear: boolean }) {
   const at = ov.account?.sync_requested_at ?? null;
   const devs = liveDevices(ov);
   const done = at ? devs.filter((d) => (d.last_sync_at ?? 0) >= at) : [];
@@ -196,23 +198,34 @@ function AskStatus({ ov }: { ov: Ov }) {
     return () => clearInterval(t);
   }, [open]);
   if (!at) return null;
-  return (
-    <div class={"banner " + (open ? "info" : "ok")} role="status" data-testid="ask-status" style="margin-bottom:12px">
-      {open ? <Spinner label="Waiting" /> : <IconCheck />}
-      <div style="width:100%">
-        <div class="t">
-          You asked your computers to sync at {clockSec(at)}: {done.length} of {devs.length} have synced since
+  const headline = `You asked your computers to sync at ${clockSec(at)}: ${done.length} of ${devs.length} have synced since`;
+  const perDevice = (
+    <div class="small">
+      {devs.map((d) => (
+        <div key={d.id}>
+          <strong>{d.name}</strong>:{" "}
+          {(d.last_sync_at ?? 0) >= at ? <>synced at {clockSec(d.last_sync_at)}</> : <>not yet (last synced {d.last_sync_at ? clock(d.last_sync_at) : "never"}, last seen {d.last_seen_at ? clock(d.last_seen_at) : "never"})</>}
         </div>
-        <div class="d small">
-          {devs.map((d) => (
-            <div key={d.id}>
-              <strong>{d.name}</strong>:{" "}
-              {(d.last_sync_at ?? 0) >= at ? <>synced at {clockSec(d.last_sync_at)}</> : <>not yet (last synced {d.last_sync_at ? clock(d.last_sync_at) : "never"}, last seen {d.last_seen_at ? clock(d.last_seen_at) : "never"})</>}
-            </div>
-          ))}
-          {open && <div class="muted">A computer that is off or paused syncs when it is back on.</div>}
+      ))}
+      {open && <div class="muted">A computer that is off or paused syncs when it is back on.</div>}
+    </div>
+  );
+  if (open)
+    return (
+      <div class="banner info" role="status" data-testid="ask-status" style="margin-bottom:12px">
+        <Spinner label="Waiting" />
+        <div style="width:100%">
+          <div class="t">{headline}</div>
+          <div class="d">{perDevice}</div>
         </div>
       </div>
+    );
+  // finished: one calm line (merged with "Everything is in sync" when nothing needs attention), per-computer detail behind a toggle
+  return (
+    <div data-testid="ask-status" style="margin-bottom:12px">
+      <StatusLine title={allClear ? "Everything is in sync." : "Sync requested."} details={perDevice}>
+        {headline}.
+      </StatusLine>
     </div>
   );
 }
@@ -226,13 +239,15 @@ const STATE_UI: Record<VState, { level: "ok" | "warn" | "bad" | "info" | "neutra
   synced: { level: "ok", text: "In sync" },
 };
 
-export function VariantState({ r }: { r: VRow }) {
+/** `summary` is the label of the surrounding card; a row in the same state shows quiet text instead of a pill. */
+export function VariantState({ r, summary }: { r: VRow; summary?: string }) {
   const u = STATE_UI[r.state];
   const extra: string[] = [];
   if (r.state === "pending" && r.v.in_use) extra.push("applies when the browser closes");
+  const same = summary !== undefined && u.text === summary;
   return (
     <>
-      {r.state !== "conflict" && <Pill level={u.level}>{u.text}</Pill>}
+      {r.state !== "conflict" && (same ? <span class="muted small">{u.text}</span> : <Pill level={u.level}>{u.text}</Pill>)}
       {r.v.in_use && r.state !== "open" && <Pill level="info">Open now</Pill>}
       {r.v.conflicts > 0 && <Pill level="bad">{plural(r.v.conflicts, "conflict")}</Pill>}
       {extra.map((t) => (
@@ -267,9 +282,13 @@ function ProfileCard({ p, rows, ov }: { p: ProfileInfo; rows: VRow[]; ov: Ov }) 
           <Chip key={f} family={f} absent={!fams.has(f)} />
         ))}
         <span class="right">
-          <Pill level={h.level}>
-            {h.level === "ok" && <IconCheck />} {h.label}
-          </Pill>
+          {h.level === "ok" ? (
+            <span class="okmark">
+              <IconCheck /> {h.label}
+            </span>
+          ) : (
+            <Pill level={h.level}>{h.label}</Pill>
+          )}
         </span>
         <IconChevron class="chev" />
       </header>
@@ -294,7 +313,7 @@ function ProfileCard({ p, rows, ov }: { p: ProfileInfo; rows: VRow[]; ov: Ov }) 
                 <div class="muted small">{r.v.local_name}</div>
               </div>
               <div class="st">
-                <VariantState r={r} />
+                <VariantState r={r} summary={h.label} />
                 <span class="muted small">
                   synced <Time ms={r.v.last_push_at} />
                 </span>

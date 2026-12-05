@@ -850,8 +850,18 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 	var failed bool
 	var conflict *engine.ConflictError
 	var tally syncTally
-	for _, m := range ms {
-		fmt.Fprintf(out, "== %s (%s, %s)\n", textsafe.Clean(m.LogicalName), m.Family, m.Path)
+	// one heading per synced profile, then one indented block per browser copy of it
+	ms = groupByLogical(ms)
+	realOut := out
+	lastLogical := ""
+	for i, m := range ms {
+		out = realOut
+		if i == 0 || m.LogicalID != lastLogical {
+			fmt.Fprintf(out, "== %s\n", textsafe.Clean(m.LogicalName))
+		}
+		lastLogical = m.LogicalID
+		fmt.Fprintf(out, "  %s (%s)\n", m.Family, m.Path)
+		out = &indentWriter{w: realOut}
 		if cmd != "status" {
 			// a profile whose key this device lacks is skipped, not an error (unless it was asked for by name)
 			if err := e.CheckKey(ctx, m.LogicalID); err != nil {
@@ -967,6 +977,7 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 			}
 		}
 	}
+	out = realOut
 	if cmd == "sync" {
 		tally.print(out)
 	}
@@ -980,6 +991,47 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 		return &exitError{1, ""}
 	}
 	return nil
+}
+
+// groupByLogical keeps the order of first appearance and moves the copies of one synced profile together.
+func groupByLogical(ms []state.Mapping) []state.Mapping {
+	var order []string
+	by := map[string][]state.Mapping{}
+	for _, m := range ms {
+		if _, ok := by[m.LogicalID]; !ok {
+			order = append(order, m.LogicalID)
+		}
+		by[m.LogicalID] = append(by[m.LogicalID], m)
+	}
+	out := make([]state.Mapping, 0, len(ms))
+	for _, id := range order {
+		out = append(out, by[id]...)
+	}
+	return out
+}
+
+// indentWriter indents every line it writes by two spaces (a browser copy's lines sit under its heading).
+type indentWriter struct {
+	w   io.Writer
+	mid bool
+}
+
+func (i *indentWriter) Write(p []byte) (int, error) {
+	for _, b := range p {
+		if !i.mid {
+			if _, err := i.w.Write([]byte("  ")); err != nil {
+				return 0, err
+			}
+			i.mid = true
+		}
+		if _, err := i.w.Write([]byte{b}); err != nil {
+			return 0, err
+		}
+		if b == '\n' {
+			i.mid = false
+		}
+	}
+	return len(p), nil
 }
 
 // syncTally counts the outcomes of one `foxsync sync` run for its last line (the tray reads it).

@@ -15,29 +15,29 @@ echo "##### both directions are always stated"
 A sync > $SCR/s1.out 2>&1; rc=$?; sed 's/^/    /' $SCR/s1.out | sc
 check "sync succeeds" test $rc -eq 0
 check "existing line kept: 'common    unchanged'" grep -q 'common    unchanged' $SCR/s1.out
-check "uploaded: nothing changed" grep -q '^  uploaded: nothing changed' $SCR/s1.out
-check "downloaded: nothing new" grep -q '^  downloaded: nothing new' $SCR/s1.out
+check "uploaded: nothing changed" grep -q '^    uploaded: nothing changed' $SCR/s1.out
+check "downloaded: nothing new" grep -q '^    downloaded: nothing new' $SCR/s1.out
 check "a final summary line with a time and the counts" grep -Eq '^summary: 1 profile\(s\) synced at [0-9:]{8}: 0 uploaded, 0 downloaded, 1 unchanged' $SCR/s1.out
 echo '// edited on A' >> $PA/user.js
 A sync > $SCR/s2.out 2>&1
-check "after a local edit: uploaded names the layer" grep -Eq '^  uploaded: common' $SCR/s2.out
+check "after a local edit: uploaded names the layer" grep -Eq '^    uploaded: common' $SCR/s2.out
 check "...and the existing 'pushed snapshot' line is still there" grep -q 'pushed snapshot' $SCR/s2.out
 B sync > $SCR/s3.out 2>&1; sed 's/^/    /' $SCR/s3.out | sc
-check "B downloads and applies: 'downloaded: N change(s), applied (backup ...)'" grep -Eq '^  downloaded: [0-9]+ change\(s\), applied \(backup ' $SCR/s3.out
+check "B downloads and applies: 'downloaded: N change(s), applied (backup ...)'" grep -Eq '^    downloaded: [0-9]+ change\(s\), applied \(backup ' $SCR/s3.out
 check "...the existing 'pulled' and 'restored' lines are still there" bash -c "grep -q 'pulled ' $SCR/s3.out && grep -q 'restored ' $SCR/s3.out"
 check "B has the edit" grep -q 'edited on A' $PB/user.js
 echo '// second edit on A' >> $PA/user.js; A sync >/dev/null 2>&1
 sleep 1000 & BPID=$!; ln -s "127.0.0.1:+$BPID" $PB/lock
 B sync > $SCR/s4.out 2>&1
-check "B's browser is open: 'downloaded: will apply when Firefox closes'" grep -q '^  downloaded: will apply when Firefox closes' $SCR/s4.out
+check "B's browser is open: 'downloaded: will apply when Firefox closes'" grep -q '^    downloaded: will apply when Firefox closes' $SCR/s4.out
 check "...and nothing was applied" bash -c "! grep -q 'second edit on A' $PB/user.js"
 kill $BPID; wait $BPID 2>/dev/null; rm -f $PB/lock
 B sync --all > $SCR/s5.out 2>&1
-check "sync --all works (explicit spelling of the default)" grep -Eq '^  downloaded: [0-9]+ change' $SCR/s5.out
+check "sync --all works (explicit spelling of the default)" grep -Eq '^    downloaded: [0-9]+ change' $SCR/s5.out
 check "...and applied after the browser closed" grep -q 'second edit on A' $PB/user.js
 B sync --all "Main profile" >/dev/null 2>&1; check "--all together with a profile is a usage error" test $? -eq 2
 B sync > $SCR/s6.out 2>&1
-check "nothing new on a repeat" bash -c "grep -q '^  uploaded: nothing changed' $SCR/s6.out && grep -q '^  downloaded: nothing new' $SCR/s6.out"
+check "nothing new on a repeat" bash -c "grep -q '^    uploaded: nothing changed' $SCR/s6.out && grep -q '^    downloaded: nothing new' $SCR/s6.out"
 
 echo "##### the server shows who committed the head and when"
 OV=$(app_api $ADMIN_EMAIL GET /app/api/overview)

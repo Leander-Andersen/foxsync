@@ -258,7 +258,7 @@ function ShowRecoveryKey() {
             Treat it like a master password and store it in a password manager. Make sure nobody is looking at your screen.
           </Banner>
           {a.error && <ErrorBox error={a.error} />}
-          <div class="row" style="margin-top:10px">
+          <div class="row" style="margin-top:var(--s3)">
             <button class="btn" onClick={hide} disabled={a.busy}>
               Cancel
             </button>
@@ -278,7 +278,7 @@ function ShowRecoveryKey() {
               <div class="keybox mono" data-testid="shown-recovery-key" aria-label={`Recovery key ${k.key_id}`}>
                 {k.key}
               </div>
-              <div class="row" style="margin-top:6px">
+              <div class="row" style="margin-top:var(--s2)">
                 <button
                   class="btn"
                   onClick={async () => {

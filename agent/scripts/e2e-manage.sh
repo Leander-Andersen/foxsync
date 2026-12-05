@@ -92,8 +92,8 @@ check "waterfox-only prefs did not leak into Firefox" bash -c "! grep -q 'waterf
 find $WFDIR -type f ! -name '*.sqlite*' ! -name lock -exec sha256sum {} + | sort -k2 > $SCR/wf.after
 check "the Waterfox side is unaffected by the join" diff $SCR/wf.before $SCR/wf.after
 echo '{"version":1,"firefox-native":true}' > $FF3/xulstore.json   # what Firefox writes on its first run (an empty native layer is never uploaded)
-$FS sync > $SCR/ffsync.out 2>&1; sc < $SCR/ffsync.out | grep -A3 "WF only (firefox"
-check "a firefox layer exists on the server after the next sync (pushed)" grep -Eq "^  firefox +pushed snapshot" $SCR/ffsync.out
+$FS sync > $SCR/ffsync.out 2>&1; sc < $SCR/ffsync.out | grep -A4 "WF only"
+check "a firefox layer exists on the server after the next sync (pushed)" grep -Eq "^    firefox +pushed snapshot" $SCR/ffsync.out
 echo 'user_pref("test.from.firefox", "yes");' >> $FF3/user.js
 $FS sync 2>&1 | sc >/dev/null; $FS sync 2>&1 | sc >/dev/null
 check "a change in the Firefox profile's common data reaches Waterfox" bash -c "grep -q 'test.from.firefox' $WFDIR/user.js || grep -rq 'test.from.firefox' $WFDIR/prefs.js"

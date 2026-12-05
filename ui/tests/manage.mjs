@@ -277,14 +277,14 @@ await step("local GUI: 'Install updates automatically' is on by default, can be 
 await step("local GUI: this computer's own override (Always / Never / account) is saved locally and shown with its source", async () => {
   await a.getByTestId("device-auto-update").waitFor();
   await a.getByTestId("device-auto-update").selectOption("always");
-  await a.getByText(/updates are installed automatically \(this device's setting\)/).waitFor();
+  await a.getByText(/updates are installed automatically, set by the device's setting/).waitFor();
   await snap(a, "a11c-device-always");
   const always = /install updates automatically: +yes +\(this device's setting\)/.test(await cli("settings"));
   await a.getByTestId("device-auto-update").selectOption("never");
-  await a.getByText(/updates are installed only when you choose \(this device's setting\)/).waitFor();
+  await a.getByText(/updates are installed only when you choose, set by the device's setting/).waitFor();
   const never = /install updates automatically: +no +\(this device's setting\)/.test(await cli("settings"));
   await a.getByTestId("device-auto-update").selectOption("account");
-  await a.getByText(/updates are installed only when you choose \(account setting \(web app\)\)/).waitFor();
+  await a.getByText(/updates are installed only when you choose, set by the account setting from the web app/).waitFor();
   return always && never;
 });
 await step("local GUI: no update waiting, so no Install button", async () => (await a.getByTestId("install-update").count()) === 0);

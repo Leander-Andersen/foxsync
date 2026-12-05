@@ -123,7 +123,7 @@ function AccountsList() {
                   <td data-label="Last seen">
                     <Time ms={a.last_seen_at} />
                   </td>
-                  <td data-label="State">{a.disabled_at ? <Pill level="bad">Disabled</Pill> : <Pill level="ok">Active</Pill>}</td>
+                  <td data-label="State">{a.disabled_at ? <Pill level="bad">Disabled</Pill> : <span class="muted small">Active</span>}</td>
                   <td class="chev-cell">
                     <IconChevron class="chev" />
                   </td>
@@ -169,7 +169,7 @@ function QuotaEditor({ a, onSaved }: { a: AdminAccount; onSaved: () => void }) {
           Using <strong>{quotaBytes(a.used_bytes ?? 0)}</strong> of <strong>{quotaBytes(cur ?? def)}</strong>
           {cur === null ? <span class="muted small"> (the default)</span> : <span class="muted small"> (set for this account; the default is {quotaBytes(def)})</span>}
         </p>
-        <div class="row" style="margin-top:10px">
+        <div class="row" style="margin-top:var(--s3)">
           <label class="sr" for="quota-gb">
             Storage limit in GB
           </label>
@@ -232,7 +232,7 @@ function AccountDetail({ id }: { id: string }) {
   return (
     <>
       <PageHead title={a.name} crumbs={[{ label: "Admin", href: "#/admin" }, { label: "Accounts", href: "#/admin/accounts" }, { label: a.name }]} sub={<>Created {absTime(a.created_at).slice(0, 10)}. Id <code>{a.id}</code></>}>
-        {disabled ? <Pill level="bad">Disabled</Pill> : <Pill level="ok">Active</Pill>}
+        {disabled ? <Pill level="bad">Disabled</Pill> : <span class="muted small">Active</span>}
         {disabled ? (
           <button class="btn" onClick={toggle} disabled={act.busy}>
             Enable account
@@ -267,7 +267,7 @@ function AccountDetail({ id }: { id: string }) {
               </li>
             ))}
           </ul>
-          <div class="row" style="margin-top:10px">
+          <div class="row" style="margin-top:var(--s3)">
             <label class="sr" for="attach-email">
               Email to attach
             </label>
@@ -556,7 +556,7 @@ function Signups() {
                   </td>
                   <td>
                     {s.status === "pending" && (
-                      <div class="row" style="gap:6px">
+                      <div class="row" style="gap:var(--s2)">
                         <button class="btn sm primary" onClick={() => setDlg({ kind: "new", s })}>
                           Approve as new account…
                         </button>

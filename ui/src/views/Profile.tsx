@@ -1,3 +1,4 @@
+import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { variantRows, health, type VRow } from "../derive";
 import { absTime, bytes, clock, familyName, plural, relTime, shortId } from "../format";
@@ -11,6 +12,7 @@ import {
   Dialog,
   Empty,
   ErrorBox,
+  IconCheck,
   IconMerge,
   Loading,
   PageHead,
@@ -89,7 +91,13 @@ export function Profile({ id }: { id: string }) {
   return (
     <>
       <PageHead title={p.name} crumbs={[{ label: "Overview", href: "#/" }, { label: p.name }]} sub={<>Created {absTime(p.created_at).slice(0, 10)}. Id <code>{p.id}</code></>}>
-        <Pill level={h.level}>{h.label}</Pill>
+        {h.level === "ok" ? (
+          <span class="okmark">
+            <IconCheck /> {h.label}
+          </span>
+        ) : (
+          <Pill level={h.level}>{h.label}</Pill>
+        )}
         <RefreshBar onRefresh={() => refresh()} loading={loading} updatedAt={updatedAt} />
         <button class="btn" onClick={() => setDlg("rename")}>
           Rename
@@ -136,7 +144,7 @@ export function Profile({ id }: { id: string }) {
       )}
       {isLocal() && !need && <LocalActions p={p} />}
       <LayersPanel p={p} />
-      <VariantsPanel rows={rows} />
+      <VariantsPanel rows={rows} summary={h.label} />
       <History p={p} onInspect={(layer, snapshot) => setInspect({ layer, snapshot })} />
       {isLocal() ? need ? null : <Inspector p={p} target={inspect} onClear={() => setInspect(null)} /> : <RemoteContentNote />}
     </>
@@ -205,7 +213,7 @@ function LocalActions({ p }: { p: ProfileInfo }) {
         <span class="sub">{mine.length ? plural(mine.length, "local profile") + " linked" : "No local profile is linked to this yet"}</span>
       </header>
       <div class="card pad stack">
-        <div class="row">
+        <div class="actionrow">
           <button class="btn primary" data-testid="sync-now" onClick={runSync} disabled={sync.busy || mine.length === 0}>
             {sync.busy && <Spinner label="Syncing" />} Sync now
           </button>
@@ -221,25 +229,33 @@ function LocalActions({ p }: { p: ProfileInfo }) {
               </button>
             );
           })}
-          <button class="btn" data-testid="copy-profile" onClick={() => setCopy(true)} title="A one-time copy that is not linked">
+        </div>
+        <div class="actionrow minor">
+          <span class="lead">Less common:</span>
+          <button class="btn sm ghost" data-testid="copy-profile" onClick={() => setCopy(true)} title="A one-time copy that is not linked">
             Copy into a new profile…
           </button>
-          <button class="btn" data-testid="link-existing" onClick={() => setLinkEx(true)}>
+          <button class="btn sm ghost" data-testid="link-existing" onClick={() => setLinkEx(true)}>
             Link a local profile…
           </button>
         </div>
-        {mine.map((m) => (
-          <div key={m.path} class="row small">
-            <Chip family={m.family} /> <span>{m.local_name}</span>
-            {m.in_use ? <Pill level="info">Open now</Pill> : <Pill level="neutral">Closed</Pill>}
-            {m.guard?.flagged && <Pill level="bad">Opened with wrong browser</Pill>}
-            <span class="right">
-              <button class="btn sm" data-testid="unlink" onClick={() => setUnlink(m)} title="Stop syncing this browser profile with this synced profile">
-                Unlink…
-              </button>
-            </span>
+        {mine.length > 0 && (
+          <div class="mapped">
+            {mine.map((m) => (
+              <Fragment key={m.path}>
+                <Chip family={m.family} />
+                <span>
+                  {m.local_name}{" "}
+                  {m.in_use ? <Pill level="info">Open now</Pill> : <span class="st">Closed</span>}{" "}
+                  {m.guard?.flagged && <Pill level="bad">Opened with wrong browser</Pill>}
+                </span>
+                <button class="btn sm ghost" data-testid="unlink" onClick={() => setUnlink(m)} title="Stop syncing this browser profile with this synced profile">
+                  Unlink…
+                </button>
+              </Fragment>
+            ))}
           </div>
-        ))}
+        )}
         {maps.error && <ErrorBox error={maps.error} retry={maps.reload} />}
         {sync.busy && (
           <div class="banner info" role="status" data-testid="sync-progress">
@@ -340,42 +356,59 @@ function LayersPanel({ p }: { p: ProfileInfo }) {
         <h2>Layers</h2>
         <span class="sub">Each layer is its own history. A browser profile is the common layer plus its own.</span>
       </header>
-      <div class="grid cols-3">
-        {LAYERS.map((l) => {
-          const li = p.layers[l];
-          return (
-            <div class="card layer" key={l}>
-              <div class="name">
-                <Chip family={l} />
-                <span class="muted small">{what[l]}</span>
-              </div>
-              {li.head ? (
-                <dl>
-                  <dt>Current version</dt>
-                  <dd>
-                    <code>{shortId(li.head)}</code>
-                  </dd>
-                  <dt>Last change</dt>
-                  <dd data-testid={"layer-time-" + l}>
-                    <Time ms={li.last_commit_at} /> <span class="muted small">({clock(li.last_commit_at)}{li.last_commit_device ? ` by ${li.last_commit_device}` : ""})</span>
-                  </dd>
-                  <dt>Size</dt>
-                  <dd>{bytes(li.size)}</dd>
-                  <dt>Versions kept</dt>
-                  <dd>{li.commits}</dd>
-                </dl>
-              ) : (
-                <p class="muted small">Nothing uploaded yet. {l === "common" ? "It fills when a device syncs this profile." : `It fills when a ${familyName(l)} profile syncs.`}</p>
-              )}
-            </div>
-          );
-        })}
+      <div class="card scroll-x">
+        <table class="t layers stackable">
+          <thead>
+            <tr>
+              <th>Layer</th>
+              <th>Current version</th>
+              <th>Last change</th>
+              <th>Size</th>
+              <th>Versions kept</th>
+            </tr>
+          </thead>
+          <tbody>
+            {LAYERS.map((l) => {
+              const li = p.layers[l];
+              return (
+                <tr key={l}>
+                  <td data-label="Layer">
+                    <div class="layer-name">
+                      <Chip family={l} />
+                      <span class="muted">{what[l]}</span>
+                    </div>
+                  </td>
+                  {li.head ? (
+                    <>
+                      <td data-label="Current version" class="nw">
+                        <code>{shortId(li.head)}</code>
+                      </td>
+                      <td data-label="Last change" class="nw" data-testid={"layer-time-" + l}>
+                        <Time ms={li.last_commit_at} /> <span class="muted">({clock(li.last_commit_at)}{li.last_commit_device ? ` by ${li.last_commit_device}` : ""})</span>
+                      </td>
+                      <td data-label="Size" class="nw num">
+                        {bytes(li.size)}
+                      </td>
+                      <td data-label="Versions kept" class="nw num">
+                        {li.commits}
+                      </td>
+                    </>
+                  ) : (
+                    <td colSpan={4} class="muted">
+                      Nothing uploaded yet. {l === "common" ? "It fills when a device syncs this profile." : `It fills when a ${familyName(l)} profile syncs.`}
+                    </td>
+                  )}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       </div>
     </section>
   );
 }
 
-function VariantsPanel({ rows }: { rows: VRow[] }) {
+function VariantsPanel({ rows, summary }: { rows: VRow[]; summary: string }) {
   return (
     <section class="block" aria-label="Variants per device">
       <header>
@@ -402,16 +435,16 @@ function VariantsPanel({ rows }: { rows: VRow[] }) {
             <tbody>
               {rows.map((r) => (
                 <tr key={r.device.id + r.v.family + r.v.local_name}>
-                  <td data-label="Device">
-                    <strong>{r.device.name}</strong>
+                  <td data-label="Device" class="nm">
+                    {r.device.name}
                   </td>
                   <td data-label="Browser">
                     <Chip family={r.v.family} />
                   </td>
                   <td data-label="Local profile">{r.v.local_name}</td>
                   <td data-label="State">
-                    <div class="row" style="gap:6px">
-                      <VariantState r={r} />
+                    <div class="row" style="gap:var(--s2)">
+                      <VariantState r={r} summary={summary} />
                     </div>
                   </td>
                   <td data-label="Last upload">
@@ -497,14 +530,14 @@ function Timeline({ p, layer, onInspect }: { p: ProfileInfo; layer: Layer; onIns
               <div class="line1">
                 {isHead && <Pill level="ok">Current</Pill>}
                 {isMerge && <Pill level="info">Merge</Pill>}
-                <strong>{s.device_name ?? "unknown device"}</strong>
+                <span class="nm">{s.device_name ?? "unknown device"}</span>
                 <span class="muted">
                   <Time ms={s.created_at} />
                 </span>
                 <span class="muted small num">{bytes(s.size)}</span>
                 <span class="acts row">
                   {isLocal() && (
-                    <button class="btn sm ghost" onClick={() => onInspect(layer, s.id)}>
+                    <button class="btn sm" onClick={() => onInspect(layer, s.id)}>
                       Inspect
                     </button>
                   )}
@@ -526,7 +559,7 @@ function Timeline({ p, layer, onInspect }: { p: ProfileInfo; layer: Layer; onIns
         })}
       </ol>
       {next && (
-        <div style="padding:10px 14px">
+        <div style="padding:var(--s3) var(--s4)">
           <button class="btn" disabled={a.busy} onClick={() => loadPage(next)}>
             {a.busy && <Spinner />} Older versions
           </button>
@@ -658,7 +691,7 @@ function Inspector({ p, target, onClear }: { p: ProfileInfo; target: { layer: La
         <span class="sub">Decrypted on this computer, never uploaded.</span>
       </header>
       {snapshot && (
-        <div style="margin-bottom:10px">
+        <div style="margin-bottom:var(--s3)">
           <Banner level="info" title={`Inspecting an older version (${shortId(snapshot)}) of the ${familyName(cur)} layer`}>
             <button class="btn sm" onClick={onClear}>
               Back to the current version
@@ -695,7 +728,7 @@ function LayerView({ pid, layer, snapshot, tab }: { pid: string; layer: Layer; s
     const f = q ? d.prefs.filter((r) => r.name.toLowerCase().includes(q.toLowerCase()) || r.value.toLowerCase().includes(q.toLowerCase())) : d.prefs;
     return (
       <div class="card">
-        <div class="toolbar" style="padding:10px 12px 0">
+        <div class="toolbar" style="padding:var(--s3) var(--s3) 0">
           <input class="input" type="search" placeholder={`Search ${d.pref_count} preferences by name or value`} aria-label="Search preferences" value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} />
           <span class="muted small">
             {f.length} of {d.pref_count}

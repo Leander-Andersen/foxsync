@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { absTime, clockSec, familyName, relTime } from "./format";
-import { useToasts } from "./store";
+import { dismissToast, useToasts } from "./store";
 
 // ---- icons (inline, 24px grid, currentColor) ----
 const P = (d: string) => (props: { class?: string }) => (
@@ -94,6 +94,40 @@ export function Pill({ level, children, title }: { level: "ok" | "warn" | "bad" 
 
 export function Chip({ family, absent }: { family: string; absent?: boolean }) {
   return <span class={`chip ${family}${absent ? " absent" : ""}`}>{familyName(family)}</span>;
+}
+
+/** "/home/me/.mozilla/firefox" becomes "…/.mozilla/firefox" (the last two segments); the full path stays in the tooltip. */
+export function shortPath(p: string, keep = 2): string {
+  const parts = p.split(/[\\/]+/).filter(Boolean);
+  return parts.length <= keep ? p : "…/" + parts.slice(-keep).join("/");
+}
+export function Path({ path, keep = 2 }: { path: string; keep?: number }) {
+  return (
+    <span class="path" title={path}>
+      {shortPath(path, keep)}
+    </span>
+  );
+}
+
+/** A calm success line: a check and a sentence, optionally with details behind a visible "Details" toggle. */
+export function StatusLine({ title, children, details }: { title: string; children?: ComponentChildren; details?: ComponentChildren }) {
+  return (
+    <div class="statusline" role="status">
+      <IconCheck />
+      <div>
+        <div>
+          <span class="t">{title}</span>
+          {children && <span class="d"> {children}</span>}
+        </div>
+        {details && (
+          <details class="more">
+            <summary>Details</summary>
+            {details}
+          </details>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export function Time({ ms, prefix }: { ms: number | null | undefined; prefix?: string }) {
@@ -242,7 +276,10 @@ export function Toasts() {
     <div class="toasts" aria-live="polite">
       {ts.map((t) => (
         <div key={t.id} class={"toast" + (t.error ? " error" : "")} role={t.error ? "alert" : "status"}>
-          {t.text}
+          <span class="tx">{t.text}</span>
+          <button class="x" onClick={() => dismissToast(t.id)} aria-label="Dismiss message" title="Dismiss">
+            ×
+          </button>
         </div>
       ))}
     </div>
@@ -303,7 +340,7 @@ export function RefreshBar({ onRefresh, loading, updatedAt, label = "Refresh" }:
       >
         {busy && <Spinner label="Refreshing" />} {label}
       </button>
-      <span class="muted small" data-testid="updated-stamp" aria-live="polite">
+      <span class="stamp" data-testid="updated-stamp" aria-live="polite">
         {updatedAt ? "Updated " + clockSec(updatedAt) : ""}
       </span>
     </span>

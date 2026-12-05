@@ -71,7 +71,7 @@ export function KeyOffers() {
   const list = q.data?.pending_keys ?? [];
   if (!list.length) return null;
   return (
-    <div style="margin-bottom:18px" data-testid="key-offers">
+    <div style="margin-bottom:var(--s4)" data-testid="key-offers">
       <Banner level="warn" title="An unconfirmed encryption key was offered by the server">
         <KeyOfferForm keys={list.map((k) => ({ key_id: k.key_id, code: k.code }))} onDone={() => q.reload()} />
       </Banner>

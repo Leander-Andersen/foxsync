@@ -1,7 +1,7 @@
 import { useState } from "preact/hooks";
-import { clockSec } from "../format";
-import { backend, isLocal, local, toast, useAsync } from "../store";
-import type { DeviceAutoUpdate, LocalStatus, UpdateInfo } from "../types";
+import { bytes, clockSec } from "../format";
+import { backend, isAdmin, isLocal, local, toast, useAsync, useOverview } from "../store";
+import type { DeviceAutoUpdate, LocalStatus, UpdateInfo, Usage } from "../types";
 import type { SyncSettings } from "../types";
 import { Banner, ErrorBox, Loading, PageHead, Pill, RefreshBar, Spinner, useAction } from "../ui";
 
@@ -45,6 +45,23 @@ function BackgroundSync({ status }: { status: LocalStatus }) {
   );
 }
 
+/** Where an effective value comes from, in words without nested parentheses ("account setting (web app)" becomes "the account setting from the web app"). */
+function srcText(s: string): string {
+  const m = /^(.*?)\s*\((.*)\)\s*$/.exec(s);
+  return m ? `the ${m[1]} from the ${m[2]}` : s.startsWith("this ") || s.startsWith("built-in") ? "the " + s.replace(/^this /, "") : s;
+}
+
+/** "History: keep last 10, hourly 24, daily 14; storage limit 20 GiB." from the account's effective retention (account.usage.retention). */
+function retentionText(u: Usage | undefined): string | null {
+  const r = u?.retention?.rules;
+  if (!u || !r) return null;
+  const rules: [string, number][] = [["last", r.keep_last], ["hourly", r.keep_hourly], ["daily", r.keep_daily], ["weekly", r.keep_weekly], ["monthly", r.keep_monthly], ["yearly", r.keep_yearly]];
+  const parts = rules.filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`);
+  const keep = parts.length ? "keep " + parts.join(", ") : "keep everything (no rules)";
+  const limit = u.storage_bytes_limit > 0 ? `; storage limit ${bytes(u.storage_bytes_limit).replace(".0 ", " ")}` : "";
+  return `History: ${keep}${limit}.`;
+}
+
 export function Settings({ status }: { status: LocalStatus | null }) {
   const pol = useAsync(async () => {
     if (isLocal()) return null;
@@ -61,7 +78,8 @@ export function Settings({ status }: { status: LocalStatus | null }) {
     return { current: "", latest: m.version, min_version: m.min_version, published_at: m.published_at };
   }, []);
   const log = useAsync(async () => (isLocal() ? local().log() : []), []);
-  const retention = status?.policy.retention ?? pol.data?.retention;
+  const { data: ovData } = useOverview();
+  const retentionLine = retentionText(ovData?.account?.usage);
   const excluded = status?.policy.excluded ?? (pol.data?.rules ?? []).filter((r) => r.target === "exclude" && r.comment).map((r) => ({ match: r.match, why: r.comment! }));
   return (
     <>
@@ -160,9 +178,15 @@ export function Settings({ status }: { status: LocalStatus | null }) {
           )}
           {pol.loading && !isLocal() && <Loading what="Reading the server's policy…" />}
           {pol.error && <ErrorBox error={pol.error} retry={pol.reload} />}
-          {retention && (
-            <p class="small muted" style="margin-top:10px">
-              History is kept in full for {retention.keep_all_days} days, then one version per day for {retention.keep_daily_days} days.
+          {retentionLine && (
+            <p class="small muted" style="margin-top:var(--s3)" data-testid="retention-line">
+              {retentionLine}
+              {isAdmin() && (
+                <>
+                  {" "}
+                  <a href="#/admin/retention">Change it under Admin, Backup retention</a>.
+                </>
+              )}
             </p>
           )}
         </div>
@@ -236,7 +260,7 @@ function ScheduleForm({ s, savedAt, onSaved }: { s: SyncSettings; savedAt: numbe
             <input class="input" style="max-width:6em" type="number" min={pb[0]} max={pb[1]} placeholder={String(defs.push_every_min)} value={push} onInput={(e) => setPush((e.target as HTMLInputElement).value)} data-testid="push-every" aria-label="Upload interval in minutes" /> min
           </span>
           <span class="hint">Empty = the default ({defs.push_every_min} min). Allowed {pb[0]} to {pb[1]}.</span>
-          {s.effective_push && <span class="hint">This computer uses {s.effective_push.minutes} min ({s.effective_push.source}).</span>}
+          {s.effective_push && <span class="hint"> This computer uses {s.effective_push.minutes} min, {srcText(s.effective_push.source)}.</span>}
         </label>
         <label class="field">
           Check for changes: every
@@ -244,7 +268,7 @@ function ScheduleForm({ s, savedAt, onSaved }: { s: SyncSettings; savedAt: numbe
             <input class="input" style="max-width:6em" type="number" min={lb[0]} max={lb[1]} placeholder={String(defs.poll_every_min)} value={poll} onInput={(e) => setPoll((e.target as HTMLInputElement).value)} data-testid="poll-every" aria-label="Check interval in minutes" /> min
           </span>
           <span class="hint">Empty = the default ({defs.poll_every_min} min). Allowed {lb[0]} to {lb[1]}.</span>
-          {s.effective_poll && <span class="hint">This computer uses {s.effective_poll.minutes} min ({s.effective_poll.source}).</span>}
+          {s.effective_poll && <span class="hint"> This computer uses {s.effective_poll.minutes} min, {srcText(s.effective_poll.source)}.</span>}
         </label>
       </div>
       <label class="row">
@@ -318,7 +342,7 @@ function DeviceUpdates() {
               ))}
             </select>
             <span class="hint">
-              A work computer may need different behaviour than the rest of the account. Kept on this computer only. Now: updates are installed {eff.on ? "automatically" : "only when you choose"} ({eff.source}).
+              A work computer may need different behaviour than the rest of the account. Kept on this computer only. Now: updates are installed {eff.on ? "automatically" : "only when you choose"}, set by {srcText(eff.source)}.
             </span>
           </label>
           {eff.policy_off && <div class="muted small">The server owner switched automatic updates off for everyone; this overrides every setting.</div>}

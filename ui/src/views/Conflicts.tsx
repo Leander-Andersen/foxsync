@@ -219,19 +219,19 @@ function Group({ g, onDone }: { g: ConflictGroup; onDone: () => void }) {
         </span>
       </header>
       {a.busy && (
-        <div style="padding:10px 16px">
+        <div style="padding:var(--s3) var(--s4)">
           <Spinner /> Working…
           <ProgressLines lines={a.progress} />
         </div>
       )}
       {a.error && (
-        <div style="padding:10px 16px">
+        <div style="padding:var(--s3) var(--s4)">
           <ErrorBox error={a.error} what="Could not resolve" />
         </div>
       )}
       {kinds.map((k) => (
         <div key={k}>
-          <h3 style="padding:10px 16px 0;color:var(--muted);font-size:.8rem;text-transform:uppercase;letter-spacing:.04em">{KIND[k] ?? k}</h3>
+          <h3 style="padding:var(--s3) var(--s4) 0;color:var(--muted);font-size:.8rem;text-transform:uppercase;letter-spacing:.04em">{KIND[k] ?? k}</h3>
           {g.conflicts
             .filter((c) => c.kind === k)
             .map((c) => (

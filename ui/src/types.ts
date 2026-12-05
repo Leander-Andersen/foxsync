@@ -65,6 +65,8 @@ export interface Usage {
   storage_bytes_overridden: boolean;
   commits_today: number;
   commits_per_day_limit: number;
+  /** the backup retention in force for the account (0.9.0 and later servers) */
+  retention?: { rules: { keep_last: number; keep_hourly: number; keep_daily: number; keep_weekly: number; keep_monthly: number; keep_yearly: number }; rules_overridden?: boolean } | null;
 }
 /** What the approver sees before approving a pending device. */
 export interface EnrollPreview {
@@ -405,6 +407,7 @@ export interface AuditPage {
 export interface SyncVariantResult {
   path: string;
   name: string;
+  logical_id?: string;
   logical_name: string;
   family: Family;
   layers: { layer: string; status: string; detail?: string; deferred?: string[] }[];

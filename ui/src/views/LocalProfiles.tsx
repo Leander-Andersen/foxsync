@@ -2,7 +2,7 @@ import { useState } from "preact/hooks";
 import { familyName } from "../format";
 import { go, local, refresh, toast, useAsync, useOverview } from "../store";
 import type { JobState, LocalProfile, ProfileInfo } from "../types";
-import { Banner, Chip, Dialog, Empty, ErrorBox, IconChevron, Loading, PageHead, Pill, ProgressLines, RefreshBar, Spinner, useAction } from "../ui";
+import { Banner, Chip, Dialog, Path, Empty, ErrorBox, IconChevron, Loading, PageHead, Pill, ProgressLines, RefreshBar, Spinner, useAction } from "../ui";
 import { DeleteLocalDialog, NewProfileDialog, UnlinkDialog } from "./Manage";
 
 export function LocalProfiles() {
@@ -37,7 +37,7 @@ export function LocalProfiles() {
                 <h2>
                   <Chip family={fam} />
                 </h2>
-                <span class="sub mono">{root}</span>
+                <Path path={root} />
               </header>
               <div class="card scroll-x">
                 <table class="t stackable rows">
@@ -55,10 +55,10 @@ export function LocalProfiles() {
                       <tr key={p.path} class="clickable" data-testid="local-row">
                         <td data-label="Profile">
                           <a class="stretch" href={localHref(p)} title={p.logical_id ? "Open the synced profile this is linked to" : "Show details and actions"}>
-                            <strong>{p.name}</strong>
+                            <span class="nm">{p.name}</span>
                           </a>{" "}
                           {p.default && <Pill level="neutral">Default</Pill>}
-                          <div class="muted small mono">{p.path.replace(root, "…")}</div>
+                          <Path path={p.path} />
                         </td>
                         <td data-label="State">
                           <LocalStatePills p={p} />
@@ -67,7 +67,7 @@ export function LocalProfiles() {
                           {p.logical_id ? <span>{p.logical_name}</span> : <span class="muted">Not linked</span>}
                         </td>
                         <td class="act-cell">
-                          <div class="row" style="gap:6px;justify-content:flex-end">
+                          <div class="row" style="gap:var(--s2);justify-content:flex-end">
                             {p.unregistered ? (
                               <>
                                 <RegisterButton p={p} onDone={lp.reload} />
@@ -88,7 +88,7 @@ export function LocalProfiles() {
                             )}
                             {p.not_in_switcher && p.logical_id && !p.unregistered && <SwitcherButton p={p} onDone={lp.reload} />}
                             <button
-                              class="btn sm danger"
+                              class="btn sm ghost danger"
                               disabled={!p.exists}
                               onClick={() => setDeleting(p)}
                               title={p.in_use ? "Close the browser first" : "Move this profile to the trash"}
@@ -122,14 +122,14 @@ export const localHref = (p: LocalProfile) => (p.logical_id && !p.unregistered ?
 
 function LocalStatePills({ p }: { p: LocalProfile }) {
   return (
-    <div class="row" style="gap:6px">
+    <div class="row" style="gap:var(--s2)">
       {!p.exists && <Pill level="bad">Folder missing</Pill>}
       {p.in_use && <Pill level="info" title={p.in_use_why}>Open now</Pill>}
       {p.legacy && <Pill level="neutral" title="Created by an old Waterfox version and unused">Legacy</Pill>}
       {p.empty && p.exists && <Pill level="neutral" title="Has no preferences or bookmarks: the browser never ran on it">Empty</Pill>}
       {p.unregistered && <Pill level="warn" title="This folder is not in the browser's profile list, so the browser does not show it">Not registered</Pill>}
       {p.guard && <Pill level="bad">Opened with {familyName(p.guard.seen)}</Pill>}
-      {p.exists && !p.in_use && !p.empty && !p.guard && !p.unregistered && <Pill level="ok">Closed</Pill>}
+      {p.exists && !p.in_use && !p.empty && !p.guard && !p.unregistered && <span class="muted small">Closed</span>}
     </div>
   );
 }
@@ -219,9 +219,9 @@ export function LocalProfileDetail({ path }: { path: string }) {
               <Chip family={p.family} />
             </dd>
             <dt>Folder</dt>
-            <dd class="mono wrapany">{p.path}</dd>
+            <dd><Path path={p.path} keep={4} /></dd>
             <dt>Profile list in</dt>
-            <dd class="mono wrapany">{p.root}</dd>
+            <dd><Path path={p.root} keep={4} /></dd>
             <dt>Profile group</dt>
             <dd>{p.group ? <code>{p.group}</code> : <span class="muted">none (a classic profile)</span>}</dd>
             <dt>State</dt>

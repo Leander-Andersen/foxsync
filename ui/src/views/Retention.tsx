@@ -174,18 +174,18 @@ export function Retention() {
           <span class="sub">Like Proxmox Backup Server prune options, applied per profile and layer. 0 switches a rule off; all off keeps everything.</span>
         </header>
         <div class="card pad" data-testid="ret-default">
-          <div class="grid cols-3">
+          <div class="ruleform">
             {RULE_KEYS.map((k) => (
               <label class="field" key={k}>
-                {RULES[k][0]}
-                <input class="input" type="number" min={0} max={cfg.bounds.max_rule} step={1} data-testid={`ret-def-${k}`} value={form.def[k]} onInput={(e) => set({ def: { ...form.def, [k]: (e.target as HTMLInputElement).value } })} />
-                <div class="hint">{RULES[k][1]}</div>
+                <span class="lbl">{RULES[k][0]}</span>
+                <input class="input compact" type="number" min={0} max={cfg.bounds.max_rule} step={1} data-testid={`ret-def-${k}`} value={form.def[k]} onInput={(e) => set({ def: { ...form.def, [k]: (e.target as HTMLInputElement).value } })} />
+                <span class="hint">{RULES[k][1]}</span>
               </label>
             ))}
             <label class="field">
-              Storage limit (GiB)
-              <input class="input" type="number" min={0} step="any" data-testid="ret-def-limit" value={form.limit} onInput={(e) => set({ limit: (e.target as HTMLInputElement).value })} />
-              <div class="hint">When an account is over it after the rules ran, its oldest history is removed too.</div>
+              <span class="lbl">Storage limit (GiB)</span>
+              <input class="input compact" type="number" min={0} step="any" data-testid="ret-def-limit" value={form.limit} onInput={(e) => set({ limit: (e.target as HTMLInputElement).value })} />
+              <span class="hint">When an account is over it after the rules ran, its oldest history is removed too.</span>
             </label>
           </div>
         </div>
@@ -221,18 +221,20 @@ export function Retention() {
                   </div>
                 </div>
                 {o.on && (
-                  <div class="grid cols-3" style="margin-top:12px">
+                  <div class="ruleform" style="margin-top:var(--s3)">
                     {RULE_KEYS.map((k) => (
                       <label class="field" key={k}>
-                        {RULES[k][0]}
-                        <input class="input" type="number" min={0} max={cfg.bounds.max_rule} step={1} placeholder={`${form.def[k]} (default)`} data-testid={`ret-${a.id}-${k}`} value={o.rules[k]} onInput={(e) => setOv(a.id, { rules: { ...o.rules, [k]: (e.target as HTMLInputElement).value } })} />
+                        <span class="lbl">{RULES[k][0]}</span>
+                        <input class="input compact" type="number" min={0} max={cfg.bounds.max_rule} step={1} placeholder={`${form.def[k]}`} title={`Default ${form.def[k]}`} data-testid={`ret-${a.id}-${k}`} value={o.rules[k]} onInput={(e) => setOv(a.id, { rules: { ...o.rules, [k]: (e.target as HTMLInputElement).value } })} />
+                        <span class="hint">Default {form.def[k]}</span>
                       </label>
                     ))}
                     <label class="field">
-                      Storage limit (GiB)
-                      <input class="input" type="number" min={0} step="any" placeholder={`${form.limit} (default)`} data-testid={`ret-${a.id}-limit`} value={o.limit} onInput={(e) => setOv(a.id, { limit: (e.target as HTMLInputElement).value })} />
+                      <span class="lbl">Storage limit (GiB)</span>
+                      <input class="input compact" type="number" min={0} step="any" placeholder={`${form.limit}`} title={`Default ${form.limit}`} data-testid={`ret-${a.id}-limit`} value={o.limit} onInput={(e) => setOv(a.id, { limit: (e.target as HTMLInputElement).value })} />
+                      <span class="hint">Default {form.limit}</span>
                     </label>
-                    <div class="hint" style="grid-column:1/-1;margin-top:-6px">An empty field inherits the default.</div>
+                    <div class="hint full">An empty field inherits the default.</div>
                   </div>
                 )}
                 {p ? <UsageBar p={p} /> : <p class="muted small" style="margin-top:12px">{pvBusy ? "Calculating…" : "No preview yet."}</p>}
@@ -294,7 +296,7 @@ function UsageBar({ p }: { p: RetentionPreviewAccount }) {
   const summary =
     `Current data ${bytes(heads)}, history kept ${bytes(history)}, would be freed ${bytes(freed)}, limit ${bytes(p.limit_bytes)}, used now ${bytes(p.used_bytes)}.`;
   return (
-    <div style="margin-top:14px" data-testid="ret-preview">
+    <div style="margin-top:var(--s4)" data-testid="ret-preview">
       <div class="retbar" role="img" aria-label={summary}>
         <span class="seg heads" style={`width:${pct(heads)}`} />
         <span class="seg history" style={`width:${pct(history)}`} />
@@ -302,13 +304,13 @@ function UsageBar({ p }: { p: RetentionPreviewAccount }) {
         <span class="limit" style={`left:${pct(p.limit_bytes)}`} title={`Limit ${bytes(p.limit_bytes)}`} />
       </div>
       <ul class="retlegend small">
-        <li><span class="sw heads" aria-hidden="true" /> Current data: <strong data-testid="ret-heads">{bytes(heads)}</strong></li>
-        <li><span class="sw history" aria-hidden="true" /> History kept: <strong data-testid="ret-history">{bytes(history)}</strong></li>
-        <li><span class="sw freed" aria-hidden="true" /> Would be freed: <strong data-testid="ret-freed">{bytes(freed)}</strong> ({plural(p.snapshots_now - p.snapshots_after, "snapshot")} of {p.snapshots_now})</li>
-        <li><span class="sw limit" aria-hidden="true" /> Limit: <strong>{bytes(p.limit_bytes)}</strong>, used now {bytes(p.used_bytes)}</li>
+        <li><span class="sw heads" aria-hidden="true" /> <span class="what">Current data</span> <span class="val"><strong data-testid="ret-heads">{bytes(heads)}</strong></span></li>
+        <li><span class="sw history" aria-hidden="true" /> <span class="what">History kept</span> <span class="val"><strong data-testid="ret-history">{bytes(history)}</strong></span></li>
+        <li><span class="sw freed" aria-hidden="true" /> <span class="what">Would be freed</span> <span class="val"><strong data-testid="ret-freed">{bytes(freed)}</strong> ({plural(p.snapshots_now - p.snapshots_after, "snapshot")} of {p.snapshots_now})</span></li>
+        <li><span class="sw limit" aria-hidden="true" /> <span class="what">Limit</span> <span class="val"><strong>{bytes(p.limit_bytes)}</strong>, used now {bytes(p.used_bytes)}</span></li>
       </ul>
       {over && <Pill level="bad" title="Heads alone are over the limit">Still over the limit after cleanup</Pill>}
-      <p class="small" style="margin-top:6px" data-testid="ret-full-by">
+      <p class="small" style="margin-top:var(--s2)" data-testid="ret-full-by">
         {p.full_by ? `At ~${bytes(p.growth_bytes_per_day)}/day this account is full by ${p.full_by}.` : "Not expected to fill up."}
       </p>
     </div>

@@ -116,14 +116,30 @@ export interface Toast {
 let toasts: Toast[] = [];
 let tid = 0;
 const tsubs = new Set<() => void>();
+const MAX_TOASTS = 3;
+const timers = new Map<number, ReturnType<typeof setTimeout>>();
+function notify(): void {
+  tsubs.forEach((f) => f());
+}
+export function dismissToast(id: number): void {
+  clearTimeout(timers.get(id));
+  timers.delete(id);
+  toasts = toasts.filter((x) => x.id !== id);
+  notify();
+}
+/** Successes fade after a few seconds; errors stay until dismissed. An identical message already on screen is not stacked again (its timer restarts); at most three show at once. */
 export function toast(text: string, error = false): void {
+  const same = toasts.find((x) => x.text === text && x.error === error);
+  if (same) {
+    clearTimeout(timers.get(same.id));
+    if (!error) timers.set(same.id, setTimeout(() => dismissToast(same.id), 4500));
+    return;
+  }
   const t = { id: ++tid, text, error };
   toasts = [...toasts, t];
-  tsubs.forEach((f) => f());
-  setTimeout(() => {
-    toasts = toasts.filter((x) => x !== t);
-    tsubs.forEach((f) => f());
-  }, error ? 9000 : 4500);
+  while (toasts.length > MAX_TOASTS) dismissToast(toasts[0]!.id); // oldest goes first
+  if (!error) timers.set(t.id, setTimeout(() => dismissToast(t.id), 4500));
+  notify();
 }
 export function useToasts(): Toast[] {
   const [, force] = useState(0);

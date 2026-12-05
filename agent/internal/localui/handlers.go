@@ -684,11 +684,12 @@ type syncLayerOut struct {
 
 // syncMapOut is the per-profile result of a sync job.
 type syncMapOut struct {
-	Path    string         `json:"path"`
-	Name    string         `json:"name"`
-	Logical string         `json:"logical_name"`
-	Family  string         `json:"family"`
-	Layers  []syncLayerOut `json:"layers"`
+	Path      string         `json:"path"`
+	Name      string         `json:"name"`
+	LogicalID string         `json:"logical_id,omitempty"`
+	Logical   string         `json:"logical_name"`
+	Family    string         `json:"family"`
+	Layers    []syncLayerOut `json:"layers"`
 	// Deferred: files the running browser held locked; they are sent when it closes.
 	Deferred []string `json:"deferred,omitempty"`
 	Applied  bool     `json:"applied"`
@@ -706,7 +707,7 @@ func (s *Server) runSync(ctx context.Context, e *engine.Engine, ms []state.Mappi
 	var out []syncMapOut
 	var firstErr error
 	for _, m := range ms {
-		mo := syncMapOut{Path: m.Path, Name: filepath.Base(m.Path), Logical: m.LogicalName, Family: m.Family}
+		mo := syncMapOut{Path: m.Path, Name: filepath.Base(m.Path), LogicalID: m.LogicalID, Logical: m.LogicalName, Family: m.Family}
 		p(fmt.Sprintf("%s: %s", m.LogicalName+" ("+filepath.Base(m.Path)+")", action))
 		note := func(err error) {
 			if err != nil {

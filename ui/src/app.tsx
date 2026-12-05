@@ -164,6 +164,7 @@ function Shell({ config, status, session, noAccount, reloadSession }: { config: 
   return (
     <div class="shell">
       <aside class="side">
+       <div class="side-in">
         <a class="brand" href="#/">
           <IconFox /> foxsync
         </a>
@@ -187,6 +188,7 @@ function Shell({ config, status, session, noAccount, reloadSession }: { config: 
           {session && <div class="small wrapany" style="margin-top:6px">{session.email}</div>}
           {config.version && <div style="margin-top:6px">v{config.version}</div>}
         </div>
+       </div>
       </aside>
       <div>
         <div class="topbar">

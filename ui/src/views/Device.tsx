@@ -27,7 +27,8 @@ export function Device({ id }: { id: string }) {
   const stale = !!d.last_seen_at && ov.now - d.last_seen_at > STALE_DAYS * 86_400_000;
   const missing = missingKeys(ov, d);
   const names = new Map(ov.profiles.map((p) => [p.id, p]));
-  const vs = d.variants.filter((v) => names.has(v.profile_id) && !names.get(v.profile_id)!.deleted_at);
+  // copies of one synced profile sit together, the profile name shown once
+  const vs = d.variants.filter((v) => names.has(v.profile_id) && !names.get(v.profile_id)!.deleted_at).sort((a, b) => names.get(a.profile_id)!.name.localeCompare(names.get(b.profile_id)!.name) || a.profile_id.localeCompare(b.profile_id) || a.family.localeCompare(b.family));
   return (
     <>
       <PageHead
@@ -39,7 +40,7 @@ export function Device({ id }: { id: string }) {
           </>
         }
       >
-        {d.revoked_at ? <Pill level="neutral">Revoked</Pill> : stale ? <Pill level="warn">Not seen for {STALE_DAYS}+ days</Pill> : <Pill level="ok">Active</Pill>}
+        {d.revoked_at ? <Pill level="neutral">Revoked</Pill> : stale ? <Pill level="warn">Not seen for {STALE_DAYS}+ days</Pill> : <span class="muted small">Active</span>}
         <RefreshBar onRefresh={() => refresh()} loading={loading} updatedAt={updatedAt} />
         {backend.canAdmin && !d.revoked_at && (
           <button class="btn danger" data-testid="device-revoke" onClick={() => setRevoking(true)}>
@@ -103,11 +104,11 @@ export function Device({ id }: { id: string }) {
                 </tr>
               </thead>
               <tbody>
-                {vs.map((v) => (
-                  <tr key={v.profile_id + v.family + v.local_name} class="clickable">
+                {vs.map((v, i) => (
+                  <tr key={v.profile_id + v.family + v.local_name} class={"clickable" + (i > 0 && vs[i - 1]!.profile_id === v.profile_id ? " cont" : "")}>
                     <td data-label="Synced profile">
                       <a class="stretch" href={`#/profile/${v.profile_id}`} title="Open this profile">
-                        <strong>{names.get(v.profile_id)!.name}</strong>
+                        <span class="nm">{names.get(v.profile_id)!.name}</span>
                       </a>
                     </td>
                     <td data-label="Browser">
@@ -115,7 +116,7 @@ export function Device({ id }: { id: string }) {
                     </td>
                     <td data-label="Local name">{v.local_name}</td>
                     <td data-label="State">
-                      <div class="row" style="gap:6px">
+                      <div class="row" style="gap:var(--s2)">
                         <VariantState r={{ device: d, v, state: variantState(v) }} />
                       </div>
                     </td>

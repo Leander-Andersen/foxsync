@@ -194,8 +194,8 @@ export function Devices() {
                       </td>
                       <td data-label="Profiles">{d.variants.length}</td>
                       <td data-label="State">
-                        <div class="row" style="gap:6px">
-                          {stale ? <Pill level="warn">Not seen for {STALE_DAYS}+ days</Pill> : <Pill level="ok">Active</Pill>}
+                        <div class="row" style="gap:var(--s2)">
+                          {stale ? <Pill level="warn">Not seen for {STALE_DAYS}+ days</Pill> : <span class="muted small">Active</span>}
                           {(d.key_ids ?? []).length === 0 && ov.account && ov.account.key_ids.length > 0 && <Pill level="warn">No key yet</Pill>}
                           {(d.key_ids ?? []).length > 0 && missingKeys(ov, d).length > 0 && (
                             <Pill level="warn" title={missingKeys(ov, d).join(", ")}>
