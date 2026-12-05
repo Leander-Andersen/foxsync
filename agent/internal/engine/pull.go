@@ -144,6 +144,7 @@ func (e *Engine) statusProfile(ctx context.Context, m state.Mapping, checkChange
 			return nil, err
 		}
 		ls.Base, _ = e.St.Base(m.Key(), l.Name)
+		ls.Skipped = e.St.Skipped(m.Key(), l.Name) // as recorded by the last push; --changes below re-checks live
 		ls.Pulled, _ = e.St.Pulled(m.Key(), l.Name)
 		if st != nil {
 			changed, err := e.localChanged(ctx, m, st, l, ls.Base)

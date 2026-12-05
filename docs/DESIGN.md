@@ -1788,6 +1788,12 @@ locked file it is not "deferred until the browser closes"; it is reported as `sk
 in `status --changes`, `warnings` in the local GUI sync result (shown under the profile in the sync report), a `warn`
 line in the daemon log. The file index is not "complete" while a file is skipped, so every sync retries it.
 
+The warnings are remembered per profile and layer in `skipped.json` (state dir; `State.Skipped/SetSkipped`), written by
+each push and cleared as soon as the file is read again. Plain `foxsync status` prints them per layer, the local
+overview carries them as `skipped` per local profile (the GUI problem list shows "Some files of X could not be read"). The
+daemon logs each skipped file once while its error stays the same; a changed error logs again, and a file that recovers
+logs one info line (`engine.SkippedChanges`, comparing against the previous push's recorded warnings).
+
 Stays fatal: a missing or unreadable profile folder (checked up front; a vanished root used to look like an empty
 profile), `places.sqlite` and `prefs.js` (they carry the bookmark and pref merges; a snapshot without them would lose
 bookmarks or prefs on the other devices, so they fail or, if locked, defer as before), and failures of our own staging

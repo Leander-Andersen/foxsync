@@ -257,6 +257,8 @@ export interface LocalMapping {
   join?: "adopt" | "merge";
   /** the synced bookmarks are added once the browser has started once */
   bookmarks_pending?: boolean;
+  /** files the last sync could not read and left out, e.g. "skipped suggest.sqlite: cannot be read (...)" */
+  skipped?: string[];
 }
 export interface ValueView {
   present: boolean;

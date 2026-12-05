@@ -262,6 +262,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 			// bookmarks are added once the browser has started once
 			Join             string `json:"join,omitempty"`
 			BookmarksPending bool   `json:"bookmarks_pending,omitempty"`
+			// Skipped: files the last sync could not read and left out ("skipped x: cannot be read (...)")
+			Skipped []string `json:"skipped,omitempty"`
 		}
 		var local []lm
 		for _, p := range ps {
@@ -273,6 +275,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 				row := lm{LogicalID: p.LogicalID, Family: p.Family, Name: p.Name, Path: p.Path, InUse: p.InUse, Guard: g}
 				if m := e.Cfg.Mapping(p.Path); m != nil {
 					row.Join, row.BookmarksPending = m.FirstTransfer, m.BookmarksPending
+					row.Skipped = e.SkippedRecorded(*m)
 				}
 				local = append(local, row)
 			}

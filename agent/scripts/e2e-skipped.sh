@@ -36,6 +36,8 @@ check "warns about permissions.sqlite" grep -q 'skipped permissions.sqlite: cann
 check "...and still pushed the pref change" grep -q 'pushed snapshot' $SCR/push1.out
 $FS status --changes | sc | tee $SCR/status.out
 check "status --changes shows the warning" grep -q 'warning: skipped content-prefs.sqlite' $SCR/status.out
+$FS status | sc > $SCR/status0.out
+check "plain status (no --changes) shows the recorded warning" grep -q "warning: skipped content-prefs.sqlite" $SCR/status0.out
 export FOXSYNC_HOME=$HOMEB; $FS sync >/dev/null
 check "B got the pref edit" grep -q 'while-broken' $PB/prefs.js
 check "B keeps its previous content-prefs.sqlite (not taken for deleted)" test -f $PB/content-prefs.sqlite
@@ -51,6 +53,8 @@ $FS push > $SCR/push2.out 2>&1; rc=$?
 sc < $SCR/push2.out
 check "push exits 0" test $rc -eq 0
 check "no warning any more" bash -c "! grep -q 'skipped' $SCR/push2.out"
+$FS status | sc > $SCR/status1.out
+check "...and plain status no longer lists it" bash -c "! grep -q skipped $SCR/status1.out"
 export FOXSYNC_HOME=$HOMEB; $FS sync >/dev/null
 check "B received the repaired file" bash -c "[ \"\$(python3 -I -c \"import sqlite3,sys;print(sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True).execute('select v from t').fetchone()[0])\" $PB/content-prefs.sqlite)\" = v2 ]"
 export FOXSYNC_HOME=$HOMEA
