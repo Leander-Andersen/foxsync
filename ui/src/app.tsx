@@ -8,6 +8,7 @@ import { Account } from "./views/Account";
 import { Admin } from "./views/Admin";
 import { SignupPanel, SignupScreen } from "./views/Signup";
 import { Conflicts } from "./views/Conflicts";
+import { SettingsCopy } from "./views/SettingsCopy";
 import { KeyOffers } from "./views/KeyConfirm";
 import { DeletedNotices } from "./views/Notices";
 import { Devices } from "./views/Devices";
@@ -142,6 +143,9 @@ function Shell({ config, status, session, noAccount, reloadSession }: { config: 
     case "local":
       view = !isLocal() ? <NotHere /> : route.parts[1] ? <LocalProfileDetail path={dec(route.parts[1])} /> : <LocalProfiles />;
       break;
+    case "settings-copy":
+      view = !isLocal() ? <NotHere /> : <SettingsCopy />;
+      break;
     case "devices":
       view = route.parts[1] ? <Device id={dec(route.parts[1])} /> : <Devices />;
 
@@ -176,6 +180,7 @@ function Shell({ config, status, session, noAccount, reloadSession }: { config: 
               <NavLink href="#/" id="" label="Overview" icon={IconHome} badge={probs.filter((p) => p.level === "bad").length} />
               <NavLink href="#/conflicts" id="conflicts" label="Conflicts" icon={IconAlert} badge={conflictCount} />
               {backend.mode === "local" && <NavLink href="#/local" id="local" label="This computer" icon={IconFolder} />}
+              {backend.mode === "local" && <NavLink href="#/settings-copy" id="settings-copy" label="Copy settings" icon={IconMerge} />}
               <NavLink href="#/devices" id="devices" label="Devices" icon={IconDevices} badge={devBadge} />
               <NavLink href="#/account" id="account" label="Account" icon={IconUser} />
               <NavLink href="#/settings" id="settings" label="Settings" icon={IconGear} />
