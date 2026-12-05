@@ -31,6 +31,7 @@ done
 : "${FOXSYNC_E2E_DIR:?set FOXSYNC_E2E_DIR}"
 mkdir -p "$FOXSYNC_E2E_DIR"
 DIR="$(cd "$FOXSYNC_E2E_DIR" && pwd)"
+BUILD_BIN=0; [ -z "${FOXSYNC_BIN:-}" ] && BUILD_BIN=1   # no binary given: build this tree's (below)
 export FOXSYNC_BIN=${FOXSYNC_BIN:-$H/../bin/foxsync}
 JOBS=${FOXSYNC_E2E_JOBS:-4}
 PORT_BASE=${FOXSYNC_E2E_PORT_BASE:-8800}
@@ -45,7 +46,7 @@ n=0; for s in $LIST; do n=$((n+1)); done
 [ "$JOBS" -gt "$n" ] && JOBS=$n
 
 # always test the agent built from this tree: a stale bin/foxsync silently tests old code
-if [ -z "${FOXSYNC_BIN:-}" ]; then
+if [ $BUILD_BIN = 1 ]; then
   (cd "$H/.." && make build >/dev/null) || { echo "cannot build bin/foxsync" >&2; exit 1; }
 fi
 # the tray scenario needs the StatusNotifierWatcher double: build it once here, not in every lane
