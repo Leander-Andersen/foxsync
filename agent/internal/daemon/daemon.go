@@ -118,6 +118,7 @@ type Daemon struct {
 	seenSettings         state.SyncSettingsCache // last settings this daemon saw on the server
 
 	trashAt         time.Time // last look at the trash retention
+	switcherAt      time.Time // last EnsureSwitcher pass
 	awaitAt         time.Time // last "which computers wait for my key" question to the server
 	awaitLogged     string    // the waiting set last logged
 	keyOfferLogged  string    // the unconfirmed keys last logged (DESIGN section 31)
@@ -206,6 +207,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 				}
 				d.handle(ctx, e, m)
 			}
+			d.maybeSwitcher(e)
 			d.maybeReport(ctx, e)
 			d.maybeAwaiting(ctx, e)
 			d.maybeUpdate(ctx, e)
@@ -294,6 +296,27 @@ func (d *Daemon) maybeTrashPurge() {
 	}
 	if err != nil {
 		d.log("warn", "trash: could not remove everything", "err", err)
+	}
+}
+
+// maybeSwitcher lists synced profiles in the browser's profile switcher when only profiles.ini knows them (profiles
+// created by foxsync before 0.8.0, or linked from such a profile). At most every 10 minutes; a running browser is
+// skipped and retried later.
+func (d *Daemon) maybeSwitcher(e *engine.Engine) {
+	if time.Since(d.switcherAt) < 10*time.Minute {
+		return
+	}
+	d.switcherAt = time.Now()
+	fixed, errs := e.EnsureSwitcher()
+	for _, f := range fixed {
+		bak := ""
+		if f.Res != nil {
+			bak = f.Res.StoreBackup
+		}
+		d.log("info", "profile added to the browser's profile switcher", "profile", f.Name, "family", f.Family, "store_backup", bak)
+	}
+	for _, err := range errs {
+		d.log("warn", "could not add a synced profile to the profile switcher", "err", err)
 	}
 }
 

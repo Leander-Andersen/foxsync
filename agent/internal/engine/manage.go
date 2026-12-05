@@ -82,7 +82,7 @@ func registerEverywhere(root, name, dir, stamp string) error {
 
 // AddToSwitcher makes a local profile that only profiles.ini lists show up in the browser's profile switcher
 // (store row + storeID pref; the duplicate profiles.ini entry goes unless it is a default). Refused while the
-// browser runs. Explicit user action only: never called automatically.
+// browser runs. The daemon also does this by itself for synced profiles (EnsureSwitcher).
 func (e *Engine) AddToSwitcher(sel string) (*discover.SwitcherResult, *discover.Profile, error) {
 	ps, err := e.LocalProfiles()
 	if err != nil {
@@ -100,6 +100,46 @@ func (e *Engine) AddToSwitcher(sel string) (*discover.SwitcherResult, *discover.
 	}
 	res, err := discover.AddToSwitcher(p.Root, p.Path, time.Now().Format("20060102-150405"))
 	return res, p, err
+}
+
+// SwitcherFix is one synced profile that EnsureSwitcher added to the browser's profile switcher.
+type SwitcherFix struct {
+	Name, Family, Path string
+	Res                *discover.SwitcherResult
+}
+
+// EnsureSwitcher adds every SYNCED (mapped) profile that the browser's profile switcher does not list (profiles.ini
+// only, while the root has a Profile Groups store) to that switcher: a profile you sync is one you want to pick. Same
+// steps and backups as AddToSwitcher. A root whose browser is running is skipped (its profile list is rewritten when it
+// exits) and retried on a later call. Profiles that are not synced are never touched.
+func (e *Engine) EnsureSwitcher() (fixed []SwitcherFix, errs []error) {
+	if len(e.Cfg.Mappings) == 0 {
+		return nil, nil
+	}
+	ps, err := e.LocalProfiles()
+	if err != nil {
+		return nil, []error{err}
+	}
+	synced := map[string]bool{}
+	for _, m := range e.Cfg.Mappings {
+		synced[filepath.Clean(m.Path)] = true
+	}
+	stamp := time.Now().Format("20060102-150405")
+	for _, p := range ps {
+		if !p.NotInSwitcher || !synced[filepath.Clean(p.Path)] {
+			continue
+		}
+		if _, busy := discover.RootInUse(p.Root); busy {
+			continue
+		}
+		res, err := discover.AddToSwitcher(p.Root, p.Path, stamp)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s (%s): %w", p.Name, p.Family, err))
+			continue
+		}
+		fixed = append(fixed, SwitcherFix{Name: p.Name, Family: p.Family, Path: p.Path, Res: res})
+	}
+	return fixed, errs
 }
 
 // newProfileDir creates a profile folder in root and registers it in profiles.ini and the group store (refused
