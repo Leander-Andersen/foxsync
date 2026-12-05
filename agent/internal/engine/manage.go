@@ -102,44 +102,94 @@ func (e *Engine) AddToSwitcher(sel string) (*discover.SwitcherResult, *discover.
 	return res, p, err
 }
 
-// SwitcherFix is one synced profile that EnsureSwitcher added to the browser's profile switcher.
-type SwitcherFix struct {
-	Name, Family, Path string
-	Res                *discover.SwitcherResult
+// markOwned remembers (durably, in the config) that foxsync made or registered this profile folder. Best effort:
+// without the marker the folder is only flagged, never re-registered by itself, which is the safe side.
+func (e *Engine) markOwned(dir string) {
+	if e.Cfg == nil || e.St == nil {
+		return
+	}
+	_ = e.updateCfg(func(c *state.Config) error { c.MarkOwned(dir); return nil })
 }
 
-// EnsureSwitcher adds every SYNCED (mapped) profile that the browser's profile switcher does not list (profiles.ini
-// only, while the root has a Profile Groups store) to that switcher: a profile you sync is one you want to pick. Same
-// steps and backups as AddToSwitcher. A root whose browser is running is skipped (its profile list is rewritten when it
-// exits) and retried on a later call. Profiles that are not synced are never touched.
-func (e *Engine) EnsureSwitcher() (fixed []SwitcherFix, errs []error) {
+// SwitcherFix is one synced profile that EnsureSwitcher repaired: added to the browser's profile switcher, or (when
+// Registered) listed in the browser's profile list again.
+type SwitcherFix struct {
+	Name, Family, Path string
+	Registered         bool
+	Res                *discover.SwitcherResult
+	IniBackup          string // copy of profiles.ini taken before a re-register ("" = none)
+}
+
+// UnregisteredFlag is a synced profile whose folder dropped out of the browser's profile list but that foxsync did
+// not make itself: it may have been removed there on purpose, so it is only reported (GUI problem with
+// "Re-register" and "Unlink", plus one notification).
+type UnregisteredFlag struct {
+	Name, Family, Path, Logical string
+}
+
+// EnsureSwitcher repairs the browser-side listing of every SYNCED (mapped) profile, automatically and with backups:
+//   - one that only profiles.ini lists (while the root has a Profile Groups store) is added to that switcher: a
+//     profile you sync is one you want to pick (same steps and backups as AddToSwitcher);
+//   - one that dropped out of the browser's profile list altogether (Unregistered) is listed again through
+//     RegisterStray, but ONLY when foxsync made or registered that folder itself (Config.OwnedDirs). Any other one
+//     is returned in flagged instead, because the user may have removed it in the browser's profile manager on
+//     purpose. A copy of profiles.ini is kept before a re-register.
+//
+// A root whose browser is running is skipped (its profile list is rewritten when it exits) and retried on a later
+// call. Profiles that are not synced are never touched.
+func (e *Engine) EnsureSwitcher() (fixed []SwitcherFix, flagged []UnregisteredFlag, errs []error) {
 	if len(e.Cfg.Mappings) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	ps, err := e.LocalProfiles()
 	if err != nil {
-		return nil, []error{err}
+		return nil, nil, []error{err}
 	}
-	synced := map[string]bool{}
+	synced := map[string]string{}
 	for _, m := range e.Cfg.Mappings {
-		synced[filepath.Clean(m.Path)] = true
+		synced[filepath.Clean(m.Path)] = m.LogicalName
 	}
 	stamp := time.Now().Format("20060102-150405")
 	for _, p := range ps {
-		if !p.NotInSwitcher || !synced[filepath.Clean(p.Path)] {
+		logical, ok := synced[filepath.Clean(p.Path)]
+		if !ok {
 			continue
 		}
-		if _, busy := discover.RootInUse(p.Root); busy {
-			continue
+		switch {
+		case p.Unregistered && p.Exists:
+			if !e.Cfg.Owns(p.Path) {
+				flagged = append(flagged, UnregisteredFlag{Name: p.Name, Family: p.Family, Path: p.Path, Logical: logical})
+				continue
+			}
+			if _, busy := discover.RootInUse(p.Root); busy {
+				continue
+			}
+			bak := ""
+			if b, err := os.ReadFile(filepath.Join(p.Root, "profiles.ini")); err == nil {
+				bak = filepath.Join(p.Root, "profiles.ini.foxsync-bak-"+stamp)
+				if err := fsutil.WriteFileAtomic(bak, b, 0o600); err != nil {
+					errs = append(errs, fmt.Errorf("%s (%s): could not back up profiles.ini, not re-registering: %w", p.Name, p.Family, err))
+					continue
+				}
+			}
+			if _, err := e.RegisterStray(p.Path, ""); err != nil {
+				errs = append(errs, fmt.Errorf("%s (%s): %w", p.Name, p.Family, err))
+				continue
+			}
+			fixed = append(fixed, SwitcherFix{Name: p.Name, Family: p.Family, Path: p.Path, Registered: true, IniBackup: bak})
+		case p.NotInSwitcher:
+			if _, busy := discover.RootInUse(p.Root); busy {
+				continue
+			}
+			res, err := discover.AddToSwitcher(p.Root, p.Path, stamp)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s (%s): %w", p.Name, p.Family, err))
+				continue
+			}
+			fixed = append(fixed, SwitcherFix{Name: p.Name, Family: p.Family, Path: p.Path, Res: res})
 		}
-		res, err := discover.AddToSwitcher(p.Root, p.Path, stamp)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s (%s): %w", p.Name, p.Family, err))
-			continue
-		}
-		fixed = append(fixed, SwitcherFix{Name: p.Name, Family: p.Family, Path: p.Path, Res: res})
 	}
-	return fixed, errs
+	return fixed, flagged, errs
 }
 
 // newProfileDir creates a profile folder in root and registers it in profiles.ini and the group store (refused
@@ -163,6 +213,7 @@ func (e *Engine) newProfileDir(root, family, name string) (dir string, err error
 		_ = os.Remove(dir) // empty, ours
 		return "", err
 	}
+	e.markOwned(dir)
 	return filepath.Clean(dir), nil
 }
 
@@ -376,6 +427,16 @@ func (e *Engine) DeleteLocalProfile(sel, confirmName string, checkName bool) (*D
 	}
 	_ = writeTrashMeta(dest, trashMeta{Name: p.Name, Family: p.Family, Root: root, Dir: filepath.Base(clean), Group: p.Group != ""})
 	res := &DeleteResult{Name: p.Name, Family: p.Family, Path: clean, Trash: dest, IniBackup: bak, StoreBackup: sbak}
+	_ = e.updateCfg(func(c *state.Config) error { // the folder is gone: forget that foxsync made it
+		kept := c.OwnedDirs[:0:0]
+		for _, d := range c.OwnedDirs {
+			if filepath.Clean(d) != clean {
+				kept = append(kept, d)
+			}
+		}
+		c.OwnedDirs = kept
+		return nil
+	})
 	if m := e.Cfg.Mapping(clean); m != nil {
 		res.Unlinked, res.LogicalID = m.LogicalName, m.LogicalID
 		if err := e.updateCfg(func(c *state.Config) error {

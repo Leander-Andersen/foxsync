@@ -66,7 +66,8 @@ foxsync/
 ### What goes in which layer
 Classification is driven by `policy/default.json` (ordered rules, first match wins),
 served by the Worker and embedded in the agent as fallback. Rule kinds:
-`pref:<glob>`, `file:<glob>`, `ext:<id-glob>`; target `common` | `native` | `exclude`.
+`pref:<glob>`, `file:<glob>`, `ext:<id-glob>`, `extidb:<id-glob>/<database name>` (section 35); target
+`common` | `native` | `exclude`.
 
 `common` holds browser-neutral, *normalised* data (never raw SQLite files):
 - `prefs` — map name → value, prefs not matched as native/excluded (e.g. `waterfox.*` is
@@ -77,7 +78,8 @@ served by the Worker and embedded in the agent as fallback. Rule kinds:
   permission, storage blobs. Extension storage dirs are keyed by the per-profile UUID in
   `extensions.webextensions.uuids`; the agent remaps UUIDs on materialise. An extension
   goes to `common` only if its manifest is compatible with both browsers' versions,
-  otherwise to the native layer.
+  otherwise to the native layer. Named rebuildable cache databases of an extension are
+  left out (uBlock Origin's filter-list cache, section 35); everything else in its storage syncs.
 - raw files: `user.js`, `chrome/**`, `containers.json`, `handlers.json`.
 
 Native layer holds everything else that is synced: native prefs, history (Places
@@ -953,12 +955,27 @@ store-only members (they are in the group and not flagged).
 **Repair.** Discovery flags `not_in_switcher` for a profile that is listed in `profiles.ini`, exists, is not a store
 member, in a root with a store. `foxsync profile add-to-switcher <profile>` (and `foxsync profile register <profile>`,
 which now does the same for such a profile) and the GUI button "Add to Firefox's profile switcher" on the profile's row
-in "This computer" (offered only for profiles linked to a synced profile; explicit click only; the CLI works for any
-flagged profile, so the user decides for profiles foxsync did not create) do: refuse while the browser runs; back up the
+in "This computer" (offered only for profiles linked to a synced profile; the CLI works for any flagged profile, so the
+user decides for profiles foxsync did not create) do: refuse while the browser runs; back up the
 store (`<file>.foxsync-bak-<stamp>` plus `-wal` when it is non-empty; the db is never copied without its `-wal`);
 insert the row; write the `storeID` pref; then remove the duplicate `[ProfileN]` (renumbered, ini backed up) **unless** it
 is a default (`Default=1` or an `[Install...]` `Default=`) or already the group's launcher, in which case both are
 kept and the output says why (removing a default's entry could change which profile the browser starts).
+
+**Automatic repair (0.9.0).** The daemon runs `Engine.EnsureSwitcher` (`maybeSwitcher`, at most every 10 minutes, only
+for roots whose browser is closed; a running browser is retried later) over the SYNCED profiles only (a profile with a
+mapping); an unsynced profile is never touched, whatever its state. For each it does, with the same backups as the
+explicit commands:
+- `not_in_switcher`: the "add to switcher" steps above.
+- `unregistered` (a profile-looking folder that neither `profiles.ini` nor the store lists, e.g. after the browser's
+  profile manager dropped it): when foxsync made or registered the folder itself, `RegisterStray` lists it again (a copy
+  of `profiles.ini` is kept as `profiles.ini.foxsync-bak-<stamp>` first; the store is backed up as above). "Made or
+  registered by foxsync" is the durable marker `owned_dirs` in `config.json`, set when foxsync creates a profile folder
+  (new empty profile, copy, variant) or registers a stray one (the "Re-register" button / `profile register`), and
+  dropped when the profile is trashed. Folders without the marker (a profile the user made in the browser and linked
+  later, or one linked before 0.9.0) may have been removed on purpose, so they are never re-registered by themselves:
+  the daemon shows one notification per profile and run, and the GUI lists a warning problem (Overview, "This
+  computer") whose page offers two buttons, "Re-register" and "Unlink".
 
 **Columns.** The new row copies the non-key columns (avatar, themeId, themeFg, themeBg, ...) of the first row; when the
 existing avatars are all names from Firefox's avatar list, the first list name no row uses is chosen instead.
@@ -1628,9 +1645,41 @@ preview, preview changes no table, growth and `full_by`, 1200 snapshots in one p
 `ui/tests/manage.mjs` (run by `e2e-guimanage.sh`) edits a rule on the page, sees the preview request and bar, saves
 through the confirmation and restores the defaults.
 
-## 35. 0.9.0 first transfer, pending bookmarks, notifications
+## 35. 0.9.0 extension caches (PF-3)
 
-### 35.1 First transfer of a linked profile
+Real data (`foxsync inspect`, 0.8.0): the common layer was 110-119 MB per profile, almost all extensions. uBlock Origin's
+storage was 75-80 MiB in 21 files, nearly all of it the filter-list cache it downloads and compiles itself.
+
+**Rule kind `extidb:<extension id glob>/<database name>`** (target `exclude` only, validated by the agent and
+`policy/schema.json`). It leaves the named IndexedDB database of that extension out of snapshots. Firefox names the files
+`<hash><scrambled name>.sqlite` (with `-wal`/`-shm` side files, and `<same>.files/` for large values), where the hash is
+`HashString` of the UTF-16 database name in decimal (checked against `webExtensions-storage-local` ->
+`3647222921wleabcEoxlt-eengsairo.sqlite`). The agent computes the hash from the name and matches the file-name prefix, so
+nothing depends on the scrambled part, and no database is opened. A database name may not start with a digit (it would be
+ambiguous with the hash) and the character after the hash may not be a digit or a dot.
+
+The extension id of a storage folder comes from `extensions.webextensions.uuids` in `prefs.js`, read before the walk. An
+unknown UUID is never excluded (sync when unsure).
+
+First entry: `uBlock0@raymondhill.net` / `uBlock0CacheStorage`. From uBlock Origin's source: that database holds only
+`cache/*` (downloaded and compiled lists, selfie), `assetCacheRegistry`, `assetSourceRegistry` and the compiled/selfie
+magic numbers. User settings, selected lists, imported list URLs and the user's own filters (`user-filters`, saved with
+`vAPI.storage`) are in `storage.local` (`webExtensions-storage-local`), which still syncs.
+
+**Restore.** Nothing in a restore requires the excluded files: they are simply not in the manifest, and the extension
+rebuilds the cache on first start. A restore never deletes a cache the device already has (the usual "remove files the
+snapshot does not list" sweep skips excluded files), and a snapshot from an older agent that still carries the cache does
+not write it back. Excluded files are not read, so they are never a local change.
+
+**`foxsync inspect`** lists, from the local profile folder, the excluded storage per extension as
+`skipped (cache) <size> in <n> file(s): <database>`. The numbers are local (excluded files are in no manifest).
+
+Compatibility: an agent older than 0.9.0 that fetches this policy cannot parse the new kind and falls back to its cached
+or embedded policy, so it keeps syncing the cache until it updates. Snapshots already containing the cache stay until pruned.
+
+## 36. 0.9.0 first transfer, pending bookmarks, notifications
+
+### 36.1 First transfer of a linked profile
 
 A used profile linked to a synced profile that already has data has no base for the layers the server holds, so
 nothing could sync. The link now stores the intent on the mapping (`first_transfer` in config.json): **adopt** (the
@@ -1648,7 +1697,7 @@ and the profile shows the GUI problem "Waiting for <browser> to close to join th
 attention. A link without a recorded intent that still lacks a base (made before 0.9.0) is stored as **merge** and logged.
 `needsAdoption`'s old "run `foxsync restore` / `push --merge`" log line is gone.
 
-### 35.2 Bookmarks that could not be applied
+### 36.2 Bookmarks that could not be applied
 
 `snapshot.Materialise` reports `BookmarksPending` when the common layer has bookmarks but the profile has no places.sqlite
 yet (or Apply failed); `RestoreProfile` stores it as `bookmarks_pending` on the mapping. Without this, the restore set the
@@ -1661,7 +1710,7 @@ with an empty base) and go up as an ordinary change in the next push. Places see
 family too (`seedPlacesAny`). Test: `scripts/e2e-firstsync.sh` (fails on 0.9.0 without the fix: 2 tombstones, bookmarks removed
 on the other device).
 
-### 35.3 Notifications
+### 36.3 Notifications
 
 The cross-browser notification names the "Add to Firefox/Waterfox" button and opens the GUI on that profile (`notify-send`
 action, same `go=` route as the tray). The "remote changes are waiting, restart the browser" notification is removed:

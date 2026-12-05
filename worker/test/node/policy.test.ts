@@ -42,6 +42,12 @@ describe("policy/default.json", () => {
     }
   });
 
+  it("has an extidb rule for uBlock Origin's cache database that excludes", () => {
+    const r = policy.rules.find((x: { match: string }) => x.match === "extidb:uBlock0@raymondhill.net/uBlock0CacheStorage");
+    expect(r?.target).toBe("exclude");
+    expect(validate({ ...policy, rules: [{ match: "extidb:a@b/Db", target: "exclude" }] })).toBe(true);
+  });
+
   it("keeps the moz-extension storage exception before the storage/** exclusion", () => {
     const m: string[] = policy.rules.map((r: { match: string }) => r.match);
     expect(m.indexOf("file:storage/default/moz-extension+++*/**")).toBeLessThan(m.indexOf("file:storage/**"));

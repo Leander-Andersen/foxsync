@@ -153,11 +153,20 @@ function EnrollStep({ st, reload }: { st: SetupState; reload: () => Promise<void
     await a.run(() => local().setupStart());
     await reload();
   };
+  // An expired code (not a denied one) is replaced by itself once: approving still needs a person, so nothing is weakened.
+  const renewed = useRef(false);
+  const [wasRenewed, setWasRenewed] = useState(false);
   useEffect(() => {
     if (ob.state === "idle" && !started.current) {
       started.current = true;
       void start();
     }
+    if (ob.state === "expired" && !renewed.current) {
+      renewed.current = true;
+      setWasRenewed(true);
+      void start();
+    }
+    if (ob.state === "waiting_approval") renewed.current = false;
   }, [ob.state]);
   const link = safeApproveUrl(ob.approve_url, st.server);
   const [copied, setCopied] = useState(false);
@@ -186,6 +195,7 @@ function EnrollStep({ st, reload }: { st: SetupState; reload: () => Promise<void
   return (
     <>
       <h2>Approve this computer</h2>
+      {wasRenewed && <Banner level="info" title="The previous code expired, so this is a new one." />}
       <p>
         Open the approval page, sign in, and approve <strong>{ob.device_name || "this computer"}</strong>. Check that the code there matches this one.
       </p>

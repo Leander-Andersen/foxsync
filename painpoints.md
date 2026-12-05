@@ -77,7 +77,7 @@ Legend: **0.7.1** = being fixed now, **decide** = needs the owner, **later** = p
 |---|---|---|---|
 | PF-1 | high | No "nothing changed" check: ~11–13 GB SSD writes and ~3 min CPU per day per linked profile (estimate) | **0.7.1** (size/mtime/inode index) |
 | PF-2 | high | 8 MiB buffer allocated per file while hashing (2.5 GB allocated per push in the benchmark) | **0.7.1** |
-| PF-3 | high | The ~110 MB common layer is extension XPIs + extension storage, likely a blocker's rebuildable cache, kept daily for 365 days | **0.7.1** shows sizes per extension in `inspect`; then **decide** exclude/cap |
+| PF-3 | high | The ~110 MB common layer is extension XPIs + extension storage, likely a blocker's rebuildable cache, kept daily for 365 days | **0.9.0** done: `extidb:` policy rule excludes uBlock Origin's cache database, settings still sync (DESIGN section 35) |
 | PF-4 | medium | Idle daemon ~10,700 requests/device/day, many redundant | **0.7.1** (agent side) |
 | PF-5 | medium | Head reads go through the Durable Object instead of D1 | later |
 | PF-6 | medium | Fixed 8 MiB chunks: 43 % of chunks re-uploaded after 30 small DB changes | **0.8.0** done (FastCDC 64K/256K/2M, see DESIGN section 33) |
@@ -110,7 +110,7 @@ Legend: **0.7.1** = being fixed now, **decide** = needs the owner, **later** = p
 | 2 | AS-1 + AS-3 key pinning, authenticated manifests | **Yes, 0.8.0** |
 | 3 | WS-2 quotas | **Yes, 0.8.0.** Default 20 GB R2 per account; 200k snapshot_blob rows and 2,000 commits/day as proposed |
 | 4 | WS-3 approval preview | **Yes, 0.8.0** |
-| 5 | PF-3 extension caches | After 0.8.0 is out (owner runs `foxsync inspect` first) |
+| 5 | PF-3 extension caches | After 0.8.0 is out (owner runs `foxsync inspect` first). **Done in 0.9.0**: uBlock Origin cache excluded (DESIGN section 35) |
 | 6 | PF-6 + PF-9 chunking and snapshot_blobs/GC rework | **Yes, 0.8.0** |
 | 7 | Small defaults (RELEASE_PUBKEY test-only var, enrollment cap 2000, trash 1–3650 days, attention icon for key waiting) | **Yes, 0.8.0** |
 | 8 | Remove diagnostics and docs/review | Not now: keep both |
@@ -120,6 +120,13 @@ Everything else still open (PF-5, PF-8, WS-11, AS-7 expiry, AS-13, WS-13/15/16, 
 the e2e wrangler flake) moves to **0.9.0**.
 
 0.8.0 released 2026-12-05 (Worker 10beef50, agent 0.8.0 signed, tag v0.8.0).
+
+**0.9.0 additions (owner rule: obvious repairs happen automatically, with backups and safety checks; from the audit):**
+- Audit 5: a linked profile that dropped out of `profiles.ini` is re-registered by itself by the daemon when foxsync made or registered the folder (`owned_dirs` marker); otherwise the GUI shows a problem with "Re-register" and "Unlink" plus one notification. DESIGN section 27.
+- Audit 7: conflicts that cannot be swapped no longer count towards the reported conflict number, so they do not drive the attention count or the tray; they stay listed with Dismiss on the profile's Conflicts page.
+- Audit 8: hints no longer ask for work the software repeats: the key-registration hint says the computer retries by itself; a key share refused with `key_not_held` is kept (device id + confirmed public key, 7 days) and retried by the daemon's key refresh, GUI result "will share automatically"; `pull` points at `foxsync sync`.
+- Audit 9a: an expired (not denied) enrollment code is replaced by a new one automatically in the GUI walkthrough and in the interactive terminal enroll; approval still needs a person.
+- Audit 10: DESIGN section 27 and DEPLOY sections 10-11 match the code (automatic switcher repair; installer opens the GUI walkthrough).
 
 **0.9.0 addition (owner, 2026-12-05): configurable backup settings. DONE (DESIGN section 34).** Storage grew to 694 MiB in about two
 days: 227 snapshots, all kept because the fixed policy keeps every snapshot for 30 days, then one per day for
@@ -135,6 +142,6 @@ preview with a used / history / would-be-freed bar and a "full by" projection, a
 edit retention.
 
 **0.9.0 additions (audit, 2026-12-05):**
-- Used profile linked to an existing synced profile stalled forever (no base, only a log line, wrong GUI hints). FIXED: adopt/merge intent on the link, the daemon does the first transfer by itself after a backup, one notification, GUI/tray signal (DESIGN 35.1).
-- Bookmarks not applied to a profile without places.sqlite were later tombstoned on all devices. FIXED: `bookmarks_pending` flag, pushes leave bookmarks alone, applied (merged with local additions) after the browser ran once (DESIGN 35.2).
-- Cross-browser notification told the user to run a CLI command. FIXED: names the button and opens the profile page; "remote changes waiting" desktop notification removed (DESIGN 35.3).
+- Used profile linked to an existing synced profile stalled forever (no base, only a log line, wrong GUI hints). FIXED: adopt/merge intent on the link, the daemon does the first transfer by itself after a backup, one notification, GUI/tray signal (DESIGN 36.1).
+- Bookmarks not applied to a profile without places.sqlite were later tombstoned on all devices. FIXED: `bookmarks_pending` flag, pushes leave bookmarks alone, applied (merged with local additions) after the browser ran once (DESIGN 36.2).
+- Cross-browser notification told the user to run a CLI command. FIXED: names the button and opens the profile page; "remote changes waiting" desktop notification removed (DESIGN 36.3).

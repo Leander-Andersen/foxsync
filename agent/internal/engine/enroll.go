@@ -80,45 +80,20 @@ func Enroll(ctx context.Context, st *state.State, o EnrollOpts) error {
 		return err
 	}
 	client := api.New(base, st.RefreshStore())
-	start, err := client.StartEnroll(ctx, name, ident.Recipient().String())
-	if err != nil {
-		return fmt.Errorf("start enrollment: %w", err)
-	}
-	fmt.Fprintf(o.Out, "\nTo approve this device, open:\n  %s\nand enter the code:  %s\n(or open %s?code=%s)\n(the code expires in %d minutes)\n\nKey fingerprint: %s\n(compare this when sharing the key: the GUI on your other device asks you to type it)\n\nWaiting for approval...\n", textsafe.Clean(start.VerifyURL), textsafe.Clean(start.UserCode), textsafe.Clean(start.VerifyURL), url.QueryEscape(start.UserCode), start.ExpiresIn/60, crypt.Fingerprint(ident.Recipient().String()))
-
-	deadline := time.Now().Add(time.Duration(start.ExpiresIn) * time.Second)
-	interval := time.Duration(start.Interval) * time.Second
-	if o.PollEvery > 0 {
-		interval = o.PollEvery
-	}
 	var res *api.EnrollResult
-	for res == nil {
-		if time.Now().After(deadline) {
-			return errors.New("enrollment timed out before it was approved")
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(interval):
-		}
-		r, hint, err := client.PollEnroll(ctx, start.DeviceCode)
-		switch {
-		case err == nil && r != nil:
+	// An expired code is renewed by itself at a terminal (up to enrollRenewals times): approving still needs a
+	// person, so nothing is weakened, but nobody has to run enroll again.
+	for attempt := 0; ; attempt++ {
+		r, err := enrollOnce(ctx, client, name, ident, o)
+		if err == nil {
 			res = r
-		case err == nil:
-			if hint > 0 && o.PollEvery == 0 {
-				interval = time.Duration(hint) * time.Second
-			}
-		case api.IsStatus(err, 403):
-			return errors.New("enrollment was denied")
-		case api.IsStatus(err, 410):
-			return errors.New("enrollment expired or was already used; run enroll again")
-		case api.IsStatus(err, 429):
-			interval += 5 * time.Second
-		default:
-			// transient network problem: keep trying until the deadline
-			fmt.Fprintf(o.Err, "warning: poll failed (%v); retrying\n", sanitize(err))
+			break
 		}
+		if errors.Is(err, errEnrollExpired) && o.Interactive && attempt < enrollRenewals {
+			fmt.Fprintf(o.Out, "\nThat code expired. Requesting a new one...\n")
+			continue
+		}
+		return err
 	}
 
 	if err := persistEnrollment(st, cfg, base.String(), name, ident, res); err != nil {
@@ -131,6 +106,58 @@ func Enroll(ctx context.Context, st *state.State, o EnrollOpts) error {
 		return err
 	}
 	return setupKeys(ctx, st, client, ident, me, recovered, o)
+}
+
+// enrollRenewals is how often an interactive `foxsync enroll` asks for a new code after one expired.
+const enrollRenewals = 3
+
+var errEnrollExpired = errors.New("the enrollment code expired")
+
+// enrollOnce asks for one approval code, shows it and waits until it is approved. It returns errEnrollExpired (a
+// wrapped, readable error) when the code ran out or was used up.
+func enrollOnce(ctx context.Context, client *api.Client, name string, ident *age.X25519Identity, o EnrollOpts) (*api.EnrollResult, error) {
+	start, err := client.StartEnroll(ctx, name, ident.Recipient().String())
+	if err != nil {
+		return nil, fmt.Errorf("start enrollment: %w", err)
+	}
+	fmt.Fprintf(o.Out, "\nTo approve this device, open:\n  %s\nand enter the code:  %s\n(or open %s?code=%s)\n(the code expires in %d minutes)\n\nKey fingerprint: %s\n(compare this when sharing the key: the GUI on your other device asks you to type it)\n\nWaiting for approval...\n", textsafe.Clean(start.VerifyURL), textsafe.Clean(start.UserCode), textsafe.Clean(start.VerifyURL), url.QueryEscape(start.UserCode), start.ExpiresIn/60, crypt.Fingerprint(ident.Recipient().String()))
+
+	deadline := time.Now().Add(time.Duration(start.ExpiresIn) * time.Second)
+	interval := time.Duration(start.Interval) * time.Second
+	if o.PollEvery > 0 {
+		interval = o.PollEvery
+	}
+	var res *api.EnrollResult
+	for res == nil {
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("enrollment timed out before it was approved: %w", errEnrollExpired)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(interval):
+		}
+		r, hint, err := client.PollEnroll(ctx, start.DeviceCode)
+		switch {
+		case err == nil && r != nil:
+			res = r
+		case err == nil:
+			if hint > 0 && o.PollEvery == 0 {
+				interval = time.Duration(hint) * time.Second
+			}
+		case api.IsStatus(err, 403):
+			return nil, errors.New("enrollment was denied")
+		case api.IsStatus(err, 410):
+			return nil, fmt.Errorf("enrollment expired or was already used: %w", errEnrollExpired)
+		case api.IsStatus(err, 429):
+			interval += 5 * time.Second
+		default:
+			// transient network problem: keep trying until the deadline
+			fmt.Fprintf(o.Err, "warning: poll failed (%v); retrying\n", sanitize(err))
+		}
+	}
+
+	return res, nil
 }
 
 // persistEnrollment stores the device identity, the refresh token (delivered exactly once, so first)

@@ -120,15 +120,16 @@ type Daemon struct {
 	cfgErr               string
 	seenSettings         state.SyncSettingsCache // last settings this daemon saw on the server
 
-	trashAt         time.Time // last look at the trash retention
-	switcherAt      time.Time // last EnsureSwitcher pass
-	awaitAt         time.Time // last "which computers wait for my key" question to the server
-	awaitLogged     string    // the waiting set last logged
-	keyOfferLogged  string    // the unconfirmed keys last logged (DESIGN section 31)
-	primaryLogged   string    // the primary key note last logged
-	restartAt       time.Time // last time a restart onto a replaced binary was requested
-	diagAt          time.Time // last diagnostics flush (TEMPORARY, see internal/diag)
-	resAt           time.Time // last resource snapshot queued for the diagnostics
+	trashAt         time.Time       // last look at the trash retention
+	switcherAt      time.Time       // last EnsureSwitcher pass
+	unregNotified   map[string]bool // folders already notified about as missing from the browser's list
+	awaitAt         time.Time       // last "which computers wait for my key" question to the server
+	awaitLogged     string          // the waiting set last logged
+	keyOfferLogged  string          // the unconfirmed keys last logged (DESIGN section 31)
+	primaryLogged   string          // the primary key note last logged
+	restartAt       time.Time       // last time a restart onto a replaced binary was requested
+	diagAt          time.Time       // last diagnostics flush (TEMPORARY, see internal/diag)
+	resAt           time.Time       // last resource snapshot queued for the diagnostics
 	updateOffLogged bool
 	autoSeen        bool // autoPrev is valid
 	autoPrev        bool // the effective "install updates automatically" at the last look
@@ -319,13 +320,28 @@ func (d *Daemon) maybeSwitcher(e *engine.Engine) {
 		return
 	}
 	d.switcherAt = time.Now()
-	fixed, errs := e.EnsureSwitcher()
+	fixed, flagged, errs := e.EnsureSwitcher()
 	for _, f := range fixed {
+		if f.Registered {
+			d.log("info", "profile listed in the browser's profile list again", "profile", f.Name, "family", f.Family, "ini_backup", f.IniBackup)
+			continue
+		}
 		bak := ""
 		if f.Res != nil {
 			bak = f.Res.StoreBackup
 		}
 		d.log("info", "profile added to the browser's profile switcher", "profile", f.Name, "family", f.Family, "store_backup", bak)
+	}
+	for _, f := range flagged { // one notification per profile and daemon run; the GUI shows it until fixed
+		if d.unregNotified[f.Path] {
+			continue
+		}
+		if d.unregNotified == nil {
+			d.unregNotified = map[string]bool{}
+		}
+		d.unregNotified[f.Path] = true
+		d.log("warn", "a synced profile is no longer in the browser's profile list", "profile", f.Name, "family", f.Family)
+		d.notify("foxsync: a synced profile is missing from the browser", fmt.Sprintf("%q is linked to %q but %s no longer lists it. Open foxsync to list it again (Re-register) or stop syncing it (Unlink).", f.Name, f.Logical, f.Family))
 	}
 	for _, err := range errs {
 		d.log("warn", "could not add a synced profile to the profile switcher", "err", err)
@@ -536,6 +552,9 @@ func (d *Daemon) refreshKeys(ctx context.Context, e *engine.Engine) {
 		d.dirty = true
 		d.log("info", "a synced profile was deleted on the server: its local profiles were unlinked and kept; review them in the foxsync GUI", "unlinked", n)
 		d.notify("foxsync: a synced profile was deleted", "It was deleted from the server. The browser profile on this computer was unlinked and kept. Open foxsync to review it.")
+	}
+	for _, id := range e.RetryPendingShares(ctx) { // key shares that waited for the other computer's key copy
+		d.log("info", "shared the encryption keys with a computer that was waiting for its key copy", "device", id)
 	}
 	if len(r.Added) > 0 {
 		d.log("info", "received encryption keys from another device", "keys", strings.Join(r.Added, ","))

@@ -42,7 +42,7 @@ out=$($FS profile copy "Main profile" --family firefox --name "Copy of main" 2>&
 check "profile copy succeeds" test $rc -eq 0
 CP=$(profiles_json | py 'import json,sys;print([p["path"] for p in json.load(sys.stdin) if p["name"]=="Copy of main"][0])')
 check "the copy has the synced user.js and userChrome.css" bash -c "grep -q 'browser.search.region' $CP/user.js && [ -f $CP/chrome/userChrome.css ]"
-check "the copy is NOT linked (no mapping, no logical id)" bash -c "! grep -q '$CP' $HOMEA/.config/foxsync/config.json && $FS profiles --json | python3 -I -c 'import json,sys;d=[p for p in json.load(sys.stdin) if p[\"name\"]==\"Copy of main\"];sys.exit(0 if d and not d[0].get(\"logical_id\") else 1)'"
+check "the copy is NOT linked (no mapping, no logical id)" bash -c "! grep -Eq '"path": ?"$CP"' $HOMEA/.config/foxsync/config.json && $FS profiles --json | python3 -I -c 'import json,sys;d=[p for p in json.load(sys.stdin) if p[\"name\"]==\"Copy of main\"];sys.exit(0 if d and not d[0].get(\"logical_id\") else 1)'"
 check "the copy has no secrets (logins.json / key4.db never travel)" bash -c "[ ! -e $CP/logins.json ] && [ ! -e $CP/key4.db ]"
 $FS profile copy "No such profile" --family firefox --name x >/dev/null 2>&1; check "copying an unknown synced profile fails" test $? -ne 0
 
@@ -59,11 +59,11 @@ LID=$(py "import json;print(json.load(open('$HOMEA/.config/foxsync/config.json')
 $FS link "$WFDIR" --new "Nope" >$SCR/empnew.out 2>&1; rc=$?
 check "empty profile + --new is refused" test $rc -ne 0
 check "...with a message that suggests --to" grep -q -- "--to" $SCR/empnew.out
-check "...and nothing was linked" bash -c "! grep -q '$WFDIR' $HOMEA/.config/foxsync/config.json"
+check "...and nothing was linked" bash -c "! grep -Eq '"path": ?"$WFDIR"' $HOMEA/.config/foxsync/config.json"
 sleep 1000 & BPID=$!; ln -s "127.0.0.1:+$BPID" $WFDIR/lock
 $FS link "$WFDIR" --to $LID >$SCR/empbusy.out 2>&1; rc=$?
 check "empty profile open in its browser: link refused (in use)" bash -c "[ $rc -ne 0 ] && grep -qi 'in use' $SCR/empbusy.out"
-check "...and nothing was linked or written" bash -c "! grep -q '$WFDIR' $HOMEA/.config/foxsync/config.json && [ ! -e $WFDIR/user.js ]"
+check "...and nothing was linked or written" bash -c "! grep -Eq '"path": ?"$WFDIR"' $HOMEA/.config/foxsync/config.json && [ ! -e $WFDIR/user.js ]"
 kill $BPID; wait $BPID 2>/dev/null; rm -f $WFDIR/lock
 echo "-- no layer for this family yet: waterfox profile joins a Firefox-only synced profile"
 $FS link "$WFDIR" --to $LID 2>&1 | tee $SCR/empjoin1.out | sc
@@ -223,5 +223,27 @@ sleep 1000 & BPID=$!; ln -s "127.0.0.1:+$BPID" $FFROOT/abc123.default-release/lo
 $FS profile add-to-switcher Busy >$SCR/own3.out 2>&1; rc=$?
 check "add-to-switcher refused while Firefox runs: no row, ini entry kept" bash -c "[ $rc -ne 0 ] && grep -q 'Close Firefox first' $SCR/own3.out && ! store_rows | grep -q '|Busy|' && grep -q 'Name=Busy' $FFROOT/profiles.ini"
 kill $BPID; wait $BPID 2>/dev/null; rm -f $FFROOT/abc123.default-release/lock
+
+echo "##### 0.9.0: a linked profile that dropped out of the profile list (daemon, automatic repair)"
+mkdir -p $SCR/bin; printf '#!/bin/sh\necho "$*" >> %s/notifications.txt\n' "$SCR" > $SCR/bin/notify-send; chmod +x $SCR/bin/notify-send
+$FS profile create --family firefox --name "Auto back" 2>&1 | tee $SCR/auto1.out | sc
+AB=$(sed -n 's/^created empty firefox profile "Auto back" at \(.*\) (registered.*/\1/p' $SCR/auto1.out)
+FOR=$FFROOT/qqqq0001.Foreign; mkdir -p $FOR; : > $FOR/times.json
+LID=$(py "import json;print(json.load(open('$HOMEA/.config/foxsync/config.json'))['mappings'][0]['logical_id'])")
+$FS link "$AB" --to $LID >/dev/null 2>&1; check "the foxsync-made profile is linked" bash -c "$FS profiles --json | python3 -I -c 'import json,sys;d=[p for p in json.load(sys.stdin) if p[\"path\"]==\"$AB\"];sys.exit(0 if d and d[0].get(\"logical_id\") else 1)'"
+$FS link "$FOR" --to $LID >/dev/null 2>&1; check "the foreign folder is linked" bash -c "$FS profiles --json | python3 -I -c 'import json,sys;d=[p for p in json.load(sys.stdin) if p[\"path\"]==\"$FOR\"];sys.exit(0 if d and d[0].get(\"logical_id\") else 1)'"
+check "the foxsync-made folder carries the durable marker" grep -q "$(basename $AB)" $HOMEA/.config/foxsync/config.json
+check "the foreign folder does not" bash -c "python3 -I -c \"import json,sys;c=json.load(open('$HOMEA/.config/foxsync/config.json'));sys.exit(0 if '$FOR' not in c.get('owned_dirs',[]) and '$AB' in c.get('owned_dirs',[]) else 1)\""
+python3 -I -c "import sqlite3,sys;c=sqlite3.connect(sys.argv[1]);c.execute('delete from Profiles where path=?',(sys.argv[2],));c.commit()" "$STORE" "$(basename $AB)"
+check "the browser's list no longer has it (flagged unregistered)" bash -c "! store_rows | grep -q 'Auto' && $FS profiles --json | python3 -I -c 'import json,sys;d=[p for p in json.load(sys.stdin) if p[\"path\"]==\"$AB\"];sys.exit(0 if d and d[0].get(\"unregistered\") else 1)'"
+rm -f $SCR/notifications.txt
+PATH=$SCR/bin:$PATH $FS daemon --tick 1s 2> $SCR/auto.log & APID=$!
+wait_for 20 bash -c "store_rows | grep -q 'Auto-back'"; sleep 2
+kill -TERM $APID; wait $APID 2>/dev/null
+check "the daemon listed the foxsync-made profile again (store row)" bash -c "store_rows | grep -q '^$(basename $AB)|Auto-back|'"
+check "...and kept a copy of profiles.ini first" bash -c "ls $FFROOT/profiles.ini.foxsync-bak-* | wc -l | grep -qv '^0$'"
+check "...and logged it" grep -q "listed in the browser's profile list again" $SCR/auto.log
+check "the foreign folder was NOT registered (not in the store, not in profiles.ini)" bash -c "! store_rows | grep -q Foreign && ! grep -q qqqq0001 $FFROOT/profiles.ini"
+check "...it is still flagged, with exactly one notification" bash -c "$FS profiles --json | python3 -I -c 'import json,sys;d=[p for p in json.load(sys.stdin) if p[\"path\"]==\"$FOR\"];sys.exit(0 if d and d[0].get(\"unregistered\") else 1)' && [ \"\$(grep -c 'missing from the browser' $SCR/notifications.txt)\" = 1 ]"
 
 finish

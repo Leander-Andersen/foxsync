@@ -149,6 +149,11 @@
       "comment": "Firefox Account session"
     },
     {
+      "match": "extidb:uBlock0@raymondhill.net/uBlock0CacheStorage",
+      "target": "exclude",
+      "comment": "uBlock Origin filter-list cache (downloaded lists, compiled filters, selfie); it re-downloads and recompiles them itself. Settings and user filters live in storage.local and still sync"
+    },
+    {
       "match": "file:storage/default/moz-extension+++*/**",
       "target": "common",
       "handler": "extension-storage",

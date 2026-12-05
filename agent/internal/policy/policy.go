@@ -5,6 +5,10 @@
 // slash separated relative to the profile dir, "*" does not cross "/", "**" does, and "**/" also
 // matches zero directories.
 //
+// A fourth kind, extidb, excludes named IndexedDB databases of an extension: "extidb:<ext id glob>/<database name>"
+// (target exclude only). Firefox names the database files <hash of the name><scrambled name>.sqlite (plus a
+// <same>.files/ directory for large values), so the rule matches the hash prefix, computed from the name (PF-3).
+//
 // On top of whatever the (server supplied) policy says, HardExcluded enforces the credential and
 // session-data exclusions from DESIGN section 1 in code, so a bad or hostile policy can never make
 // the agent read or upload them.
@@ -17,7 +21,9 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
+	"unicode/utf16"
 )
 
 //go:generate cp ../../../policy/default.json default.json
@@ -46,7 +52,13 @@ type Rule struct {
 	kind string
 	glob string
 	re   *regexp.Regexp
+	// extidb rules: the database name and the decimal hash Firefox puts in front of its file name.
+	dbName string
+	dbHash string
 }
+
+// DBName is the IndexedDB database an extidb rule excludes ("" for other kinds).
+func (r *Rule) DBName() string { return r.dbName }
 
 type Policy struct {
 	Version   int       `json:"version"`
@@ -100,7 +112,7 @@ func Parse(b []byte) (*Policy, error) {
 			return nil, fmt.Errorf("policy rule %d: bad match %q", i, r.Match)
 		}
 		switch kind {
-		case "pref", "file", "ext":
+		case "pref", "file", "ext", "extidb":
 		default:
 			return nil, fmt.Errorf("policy rule %d: bad kind %q", i, kind)
 		}
@@ -109,6 +121,16 @@ func Parse(b []byte) (*Policy, error) {
 		default:
 			return nil, fmt.Errorf("policy rule %d: bad target %q", i, r.Target)
 		}
+		if kind == "extidb" {
+			if r.Target != Exclude {
+				return nil, fmt.Errorf("policy rule %d: extidb rules can only exclude", i)
+			}
+			if err := r.compileExtDB(glob); err != nil {
+				return nil, fmt.Errorf("policy rule %d: %w", i, err)
+			}
+			r.kind, r.glob = kind, glob
+			continue
+		}
 		re, err := compileGlob(kind, glob)
 		if err != nil {
 			return nil, fmt.Errorf("policy rule %d: %w", i, err)
@@ -116,6 +138,82 @@ func Parse(b []byte) (*Policy, error) {
 		r.kind, r.glob, r.re = kind, glob, re
 	}
 	return &p, nil
+}
+
+// compileExtDB parses "<ext id glob>/<database name>" of an extidb rule.
+func (r *Rule) compileExtDB(glob string) error {
+	i := strings.LastIndex(glob, "/")
+	if i <= 0 || i == len(glob)-1 {
+		return fmt.Errorf("extidb needs <extension id>/<database name>, got %q", glob)
+	}
+	idGlob, name := glob[:i], glob[i+1:]
+	if strings.ContainsAny(name, "*?") || name[0] >= '0' && name[0] <= '9' {
+		return fmt.Errorf("extidb: bad database name %q", name)
+	}
+	re, err := compileGlob("ext", idGlob)
+	if err != nil {
+		return err
+	}
+	r.re, r.dbName, r.dbHash = re, name, IDBNameHash(name)
+	return nil
+}
+
+// IDBNameHash is the decimal prefix of a Firefox IndexedDB file name: HashString (the golden-ratio
+// hash: rotate left 5, xor the code unit, multiply by 0x9E3779B9) over the UTF-16 code units of the
+// database name. Verified against webExtensions-storage-local -> 3647222921wleabcEoxlt-eengsairo.sqlite.
+func IDBNameHash(name string) string {
+	var h uint32
+	for _, c := range utf16.Encode([]rune(name)) {
+		h = (h<<5 | h>>27) ^ uint32(c)
+		h *= 0x9E3779B9
+	}
+	return strconv.FormatUint(uint64(h), 10)
+}
+
+// ExtDBRule returns the extidb rule that excludes rel for extension extID, or nil. rel is the slash
+// path below the extension's origin directory (storage/default/moz-extension+++<uuid>[^attrs]/): the
+// database file "idb/<hash><scrambled name>.sqlite" with its -wal/-shm/-journal side files, or anything in
+// "idb/<hash><scrambled name>.files/".
+func (p *Policy) ExtDBRule(extID, rel string) *Rule {
+	if p == nil {
+		return nil
+	}
+	dir, rest, ok := strings.Cut(rel, "/")
+	if !ok || !strings.EqualFold(dir, "idb") {
+		return nil
+	}
+	file, below, nested := strings.Cut(rest, "/")
+	lf := strings.ToLower(file)
+	switch {
+	case nested && below != "" && strings.HasSuffix(lf, ".files"):
+	case !nested && (strings.HasSuffix(lf, ".sqlite") || strings.Contains(lf, ".sqlite-")):
+	default:
+		return nil
+	}
+	for i := range p.Rules {
+		r := &p.Rules[i]
+		if r.kind != "extidb" || !strings.HasPrefix(file, r.dbHash) || !r.re.MatchString(extID) {
+			continue
+		}
+		// the character after the hash starts the scrambled name (never "." or a digit: that would be a longer hash or no name)
+		if tail := file[len(r.dbHash):]; tail != "" && tail[0] != '.' && (tail[0] < '0' || tail[0] > '9') {
+			return r
+		}
+	}
+	return nil
+}
+
+// HasExtDBRules reports whether any extidb rule exists (lets callers skip work).
+func (p *Policy) HasExtDBRules() bool {
+	if p == nil {
+		return false
+	}
+	for i := range p.Rules {
+		if p.Rules[i].kind == "extidb" {
+			return true
+		}
+	}
+	return false
 }
 
 func compileGlob(kind, glob string) (*regexp.Regexp, error) {

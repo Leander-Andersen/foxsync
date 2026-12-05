@@ -220,7 +220,16 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 	}
 	extFiles := map[string]*StagedFile{}
 	var uuids map[string]string // extension id -> profile-local uuid
+	// PF-3: extension databases the policy leaves out (caches the extension rebuilds itself) are never
+	// read, staged or listed; prefs.js is read ahead of the walk because the storage folders are named by UUID.
+	var cacheUUIDs map[string]string
+	if pol.HasExtDBRules() {
+		cacheUUIDs = uuidToIDMap(LocalUUIDs(profileDir))
+	}
 	err = Walk(profileDir, pol, func(rel, abs string, fi fs.FileInfo, res policy.Result) error {
+		if len(cacheUUIDs) > 0 && extStorageExcluded(pol, cacheUUIDs, rel) != nil {
+			return nil
+		}
 		if fi.Size() > maxFileSize {
 			s.warn("skipping %s: larger than %d MiB", rel, maxFileSize>>20)
 			s.skipped = true

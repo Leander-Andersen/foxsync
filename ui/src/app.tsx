@@ -101,7 +101,20 @@ function LocalGate({ config }: { config: UiConfig }) {
 function Shell({ config, status, session, noAccount, reloadSession }: { config: UiConfig; status: LocalStatus | null; session?: Session; noAccount?: boolean; reloadSession?: () => void }) {
   const route = useRoute();
   const ov = useOverview();
-  const probs = ov.data ? problems(ov.data) : [];
+  // linked profiles that dropped out of the browser's profile list (this computer only): foxsync lists the ones it made
+  // itself again by itself; the others are shown here with Re-register / Unlink on the profile's page
+  const unreg = useAsync(async () => (isLocal() ? (await local().localProfiles()).filter((p) => p.unregistered && p.logical_id) : []), [ov.updatedAt]);
+  const probs = [
+    ...(ov.data ? problems(ov.data) : []),
+    ...(unreg.data ?? []).map((p) => ({
+      id: `u:${p.path}`,
+      level: "warn" as const,
+      title: `"${p.name}" is no longer in ${p.family === "waterfox" ? "Waterfox" : "Firefox"}'s profile list`,
+      detail: `It is linked to "${p.logical_name ?? "a synced profile"}" and still syncs, but the browser does not show it. If you removed it there on purpose, unlink it; otherwise list it again with Re-register.`,
+      href: `#/local/${encodeURIComponent(p.path)}`,
+      action: "Fix",
+    })),
+  ];
   const conflictCount = ov.data ? liveDevices(ov.data).reduce((n, d) => n + d.variants.reduce((m, v) => m + (v.conflicts > 0 ? 1 : 0), 0), 0) : 0;
   const devBadge = ov.data ? ov.data.enrollments.length + liveDevices(ov.data).filter((d) => missingKeys(ov.data!, d).length > 0).length : 0;
   const cur = route.parts[0] ?? "";
