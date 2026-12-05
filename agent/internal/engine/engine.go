@@ -131,6 +131,13 @@ func ResolveLocal(ps []discover.Profile, sel string) (*discover.Profile, error) 
 			hits = append(hits, p)
 		}
 	}
+	if len(hits) == 0 { // then ignore case: "user" finds "User"
+		for _, p := range ps {
+			if strings.EqualFold(p.Family+":"+p.Name, sel) || strings.EqualFold(p.Name, sel) || strings.EqualFold(filepath.Base(p.Path), sel) {
+				hits = append(hits, p)
+			}
+		}
+	}
 	switch len(hits) {
 	case 0:
 		return nil, fmt.Errorf("no local profile matches %q (see: foxsync profiles)", sel)
