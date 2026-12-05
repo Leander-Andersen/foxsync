@@ -54,6 +54,9 @@ type Options struct {
 	EnsureDaemon func()
 	// EnsureDesktop (nil = never) installs the application-menu entry when it is missing (once, at start).
 	EnsureDesktop func()
+	// EnableService (nil = not available) does what `foxsync install-service` does and starts the background sync;
+	// it also clears the owner's "removed on purpose" mark. Behind the Settings page's "Turn background sync back on".
+	EnableService func() error
 	// OpenEngine builds the engine (default engine.Open); replaced in tests.
 }
 

@@ -242,6 +242,8 @@ export interface LocalBackend extends Backend {
   /** trust the key the server offered whose check code was typed (the code the sharing computer shows) */
   confirmKey(code: string): Promise<{ confirmed: string[] }>;
   setupFinish(): Promise<void>;
+  /** same as `foxsync install-service`: installs the automatic background service and starts it */
+  enableBackgroundSync(): Promise<void>;
   setupRemoteProfiles(): Promise<{ id: string; name: string }[]>;
   setupSync(items: SetupItem[], onProgress?: (j: JobState) => void): Promise<{ items: SetupItemResult[] }>;
   /** start a job and follow it; resolves with the job's result */
@@ -450,6 +452,9 @@ export function makeLocal(): LocalBackend {
     confirmKey: (code) => p<{ confirmed: string[] }>("keys/confirm", { code }),
     async setupFinish() {
       await p("setup/finish", {});
+    },
+    async enableBackgroundSync() {
+      await p("service/enable", {});
     },
     async setupRemoteProfiles() {
       return (await g<{ profiles: { id: string; name: string }[] }>("setup/remote-profiles")).profiles;

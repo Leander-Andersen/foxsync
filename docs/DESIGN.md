@@ -66,7 +66,8 @@ foxsync/
 ### What goes in which layer
 Classification is driven by `policy/default.json` (ordered rules, first match wins),
 served by the Worker and embedded in the agent as fallback. Rule kinds:
-`pref:<glob>`, `file:<glob>`, `ext:<id-glob>`; target `common` | `native` | `exclude`.
+`pref:<glob>`, `file:<glob>`, `ext:<id-glob>`, `extidb:<id-glob>/<database name>` (section 35); target
+`common` | `native` | `exclude`.
 
 `common` holds browser-neutral, *normalised* data (never raw SQLite files):
 - `prefs` — map name → value, prefs not matched as native/excluded (e.g. `waterfox.*` is
@@ -77,7 +78,8 @@ served by the Worker and embedded in the agent as fallback. Rule kinds:
   permission, storage blobs. Extension storage dirs are keyed by the per-profile UUID in
   `extensions.webextensions.uuids`; the agent remaps UUIDs on materialise. An extension
   goes to `common` only if its manifest is compatible with both browsers' versions,
-  otherwise to the native layer.
+  otherwise to the native layer. Named rebuildable cache databases of an extension are
+  left out (uBlock Origin's filter-list cache, section 35); everything else in its storage syncs.
 - raw files: `user.js`, `chrome/**`, `containers.json`, `handlers.json`.
 
 Native layer holds everything else that is synced: native prefs, history (Places
@@ -718,7 +720,7 @@ Until 0.5.1 the daemon installed a newer signed release once a day, switchable o
 | Local routes `POST /local-api/settings/device-auto-update {mode}`, `POST /local-api/update/install`; `GET /local-api/status` carries `update_pending`; `GET /local-api/settings` carries `auto_update`, `auto_update_effective`, `update_pending` | (behind the usual token / Origin / content-type checks, covered by `TestNewRoutesAreProtected`) |
 
 ### 22.4 Tray install and restart
-The entry runs `<foxsync> update` (signature, checksum, atomic replace, restart of the systemd user service when there is one), then **re-executes the tray in place with the new binary** (`syscall.Exec`; the tray's single-instance lock is close-on-exec, the bus connection is re-established, the icon and menu come back from the new version) after a notification "foxsync: updated". Chosen over "ask the user to restart the tray" because it needs no action and cannot leave a stale tray; if the re-exec fails the tray logs it and keeps running. On failure the entry stays and a notification carries the last stderr line. Note: a daemon started by cron/autostart (not systemd) keeps running the old binary after a manual `foxsync update` until it restarts (existing behaviour, printed by `update`); with systemd it is restarted by `update`.
+The entry runs `<foxsync> update` (signature, checksum, atomic replace, restart of the systemd user service when there is one), then **re-executes the tray in place with the new binary** (`syscall.Exec`; the tray's single-instance lock is close-on-exec, the bus connection is re-established, the icon and menu come back from the new version) after a notification "foxsync: updated". Chosen over "ask the user to restart the tray" because it needs no action and cannot leave a stale tray; if the re-exec fails the tray starts a fresh `foxsync tray` from the new file and quits (section 36.3). On failure the entry stays and a notification carries the last stderr line. A daemon that cron or autostart started (not systemd) also follows a manual `foxsync update`: since section 26 (`checkBinary`) it notices the replaced file within a tick and re-executes itself (systemd: restarted by `update`).
 
 ### 22.5 Tests
 - Worker `test/workers/syncctl.test.ts` (default null, validation incl. `1`/`"yes"`, partial updates keep it, null resets, device and browser agree, overview, CSRF, account scoping, audit); `test/node/migrations.test.ts` (0007 listed).
@@ -882,9 +884,7 @@ running the Install job is skipped), (2) the server watches its own program file
 `localui.EnsureServer` compares the running server's reported `version` with its own (`localui.ExpectVersion`) and, when
 they differ, shuts it down (shutdown endpoint, then SIGTERM to the pid in the session file as a fallback) and starts a
 new one. The page polls `ui-config.json` every 8 s: a changed version reloads it ("foxsync was updated — reloading"),
-a server that no longer answers shows "foxsync was updated or stopped. Open it again from the tray menu or with:
-foxsync gui" (the new server has a new port and token, so the old tab cannot follow). `e2e-update.sh`: a server on the old
-build is replaced by `foxsync gui` after a manual file replacement, and `foxsync update` makes a running server exit.
+a server that no longer answers for about 30 s shows "foxsync was updated or stopped. Open it again from the tray menu or with: foxsync gui". (Superseded in 0.9.0: the replacement server takes over the same port and session, section 36.2.)
 
 **The embedded GUI is in git.** `agent/.gitignore` had `dist/`, which also hid `internal/uiassets/dist/assets/*`: a fresh
 clone had an `index.html` that named hashed files that were not there, and the committed hashes could not match.
@@ -953,12 +953,27 @@ store-only members (they are in the group and not flagged).
 **Repair.** Discovery flags `not_in_switcher` for a profile that is listed in `profiles.ini`, exists, is not a store
 member, in a root with a store. `foxsync profile add-to-switcher <profile>` (and `foxsync profile register <profile>`,
 which now does the same for such a profile) and the GUI button "Add to Firefox's profile switcher" on the profile's row
-in "This computer" (offered only for profiles linked to a synced profile; explicit click only; the CLI works for any
-flagged profile, so the user decides for profiles foxsync did not create) do: refuse while the browser runs; back up the
+in "This computer" (offered only for profiles linked to a synced profile; the CLI works for any flagged profile, so the
+user decides for profiles foxsync did not create) do: refuse while the browser runs; back up the
 store (`<file>.foxsync-bak-<stamp>` plus `-wal` when it is non-empty; the db is never copied without its `-wal`);
 insert the row; write the `storeID` pref; then remove the duplicate `[ProfileN]` (renumbered, ini backed up) **unless** it
 is a default (`Default=1` or an `[Install...]` `Default=`) or already the group's launcher, in which case both are
 kept and the output says why (removing a default's entry could change which profile the browser starts).
+
+**Automatic repair (0.9.0).** The daemon runs `Engine.EnsureSwitcher` (`maybeSwitcher`, at most every 10 minutes, only
+for roots whose browser is closed; a running browser is retried later) over the SYNCED profiles only (a profile with a
+mapping); an unsynced profile is never touched, whatever its state. For each it does, with the same backups as the
+explicit commands:
+- `not_in_switcher`: the "add to switcher" steps above.
+- `unregistered` (a profile-looking folder that neither `profiles.ini` nor the store lists, e.g. after the browser's
+  profile manager dropped it): when foxsync made or registered the folder itself, `RegisterStray` lists it again (a copy
+  of `profiles.ini` is kept as `profiles.ini.foxsync-bak-<stamp>` first; the store is backed up as above). "Made or
+  registered by foxsync" is the durable marker `owned_dirs` in `config.json`, set when foxsync creates a profile folder
+  (new empty profile, copy, variant) or registers a stray one (the "Re-register" button / `profile register`), and
+  dropped when the profile is trashed. Folders without the marker (a profile the user made in the browser and linked
+  later, or one linked before 0.9.0) may have been removed on purpose, so they are never re-registered by themselves:
+  the daemon shows one notification per profile and run, and the GUI lists a warning problem (Overview, "This
+  computer") whose page offers two buttons, "Re-register" and "Unlink".
 
 **Columns.** The new row copies the non-key columns (avatar, themeId, themeFg, themeBg, ...) of the first row; when the
 existing avatars are all names from Firefox's avatar list, the first list name no row uses is chosen instead.
@@ -1627,3 +1642,89 @@ overrides, limit-driven pruning with exact byte accounting and the real GC, the 
 preview, preview changes no table, growth and `full_by`, 1200 snapshots in one preview, usage upsert and backfill.
 `ui/tests/manage.mjs` (run by `e2e-guimanage.sh`) edits a rule on the page, sees the preview request and bar, saves
 through the confirmation and restores the defaults.
+
+## 35. 0.9.0 extension caches (PF-3)
+
+Real data (`foxsync inspect`, 0.8.0): the common layer was 110-119 MB per profile, almost all extensions. uBlock Origin's
+storage was 75-80 MiB in 21 files, nearly all of it the filter-list cache it downloads and compiles itself.
+
+**Rule kind `extidb:<extension id glob>/<database name>`** (target `exclude` only, validated by the agent and
+`policy/schema.json`). It leaves the named IndexedDB database of that extension out of snapshots. Firefox names the files
+`<hash><scrambled name>.sqlite` (with `-wal`/`-shm` side files, and `<same>.files/` for large values), where the hash is
+`HashString` of the UTF-16 database name in decimal (checked against `webExtensions-storage-local` ->
+`3647222921wleabcEoxlt-eengsairo.sqlite`). The agent computes the hash from the name and matches the file-name prefix, so
+nothing depends on the scrambled part, and no database is opened. A database name may not start with a digit (it would be
+ambiguous with the hash) and the character after the hash may not be a digit or a dot.
+
+The extension id of a storage folder comes from `extensions.webextensions.uuids` in `prefs.js`, read before the walk. An
+unknown UUID is never excluded (sync when unsure).
+
+First entry: `uBlock0@raymondhill.net` / `uBlock0CacheStorage`. From uBlock Origin's source: that database holds only
+`cache/*` (downloaded and compiled lists, selfie), `assetCacheRegistry`, `assetSourceRegistry` and the compiled/selfie
+magic numbers. User settings, selected lists, imported list URLs and the user's own filters (`user-filters`, saved with
+`vAPI.storage`) are in `storage.local` (`webExtensions-storage-local`), which still syncs.
+
+**Restore.** Nothing in a restore requires the excluded files: they are simply not in the manifest, and the extension
+rebuilds the cache on first start. A restore never deletes a cache the device already has (the usual "remove files the
+snapshot does not list" sweep skips excluded files), and a snapshot from an older agent that still carries the cache does
+not write it back. Excluded files are not read, so they are never a local change.
+
+**`foxsync inspect`** lists, from the local profile folder, the excluded storage per extension as
+`skipped (cache) <size> in <n> file(s): <database>`. The numbers are local (excluded files are in no manifest).
+
+Compatibility: an agent older than 0.9.0 that fetches this policy cannot parse the new kind and falls back to its cached
+or embedded policy, so it keeps syncing the cache until it updates. Snapshots already containing the cache stay until pruned.
+
+## 36. 0.9.0 self-repair of background sync, GUI server across updates, tray relaunch
+
+### 36.1 Background sync starts by itself (audit issue 3)
+`service.Ensure(st, exe, log)` (agent/internal/service/ensure.go) is the one place that decides. In order: `daemon.lock` held
+-> nothing (idempotent; a second `foxsync daemon` would only exit); device not enrolled or `UserPaused` -> nothing; a systemd
+unit is installed -> rewrite it when it differs from `UnitText(exe)` (`daemon-reload`, no restart) and `systemctl --user start`
+it; no scheduler entry (systemd unit, autostart file, cron block) -> install the automatic method once and, unless that was
+systemd (`enable --now` started it), start a detached daemon; any other case (cron/autostart cannot be started on demand, systemd
+unusable) -> start `foxsync daemon` detached (`Setsid`, no terminal). Callers: the tray's status poll (at most once per 5 minutes,
+the first time 5 minutes after the tray started so the login scheduler is not raced), and the local GUI server at start and when
+the first-run walkthrough finishes. Every action logs one `service:` line.
+
+**Unit restart policy kept at `Restart=on-failure`.** `Restart=always` would restart the clean "another daemon is running" exit every
+`RestartSec` for as long as a detached, cron or autostart daemon holds the lock. The clean exit that on-failure never restarts is
+covered by the tray / GUI check instead. The unit file is still refreshed when the program moved or a newer foxsync changes it.
+
+**Opt-out.** `uninstall-service` and `uninstall-desktop` write `service.optout` / `desktop.optout` in the data dir; `Ensure` then
+does nothing for that part (the service is never reinstalled behind the owner's back); `install-service` / `install-desktop`
+clear it. The Settings page shows "You turned background sync off" with a **Turn background sync back on** button
+(`POST /local-api/service/enable`, `status.service_optout`), which does what `install-service` does and starts the daemon.
+The CLI stays for nerds (CLI parity). The application-menu entry is re-written by `desktop.Ensure` when it is missing (tray and
+GUI server, at start) unless opted out; an existing entry is never rewritten.
+
+**Gating.** `systemctl` is never run when `FOXSYNC_HOME` is set. Under `FOXSYNC_TEST=1` the automatic repairs are off unless a
+scenario sets `FOXSYNC_TEST_AUTOREPAIR=1` (tray interval knob `FOXSYNC_TEST_ENSURE_MS`); a development build outside tests does not
+run them against the real home. Messages now say "foxsync starts background sync by itself"; the installer says it retries by itself.
+
+### 36.2 The GUI tab survives updates and idle hours (audit issue 4)
+- **Keepalive.** The page sends an authenticated `GET /local-api/ping` every 10 minutes whether visible or hidden (hidden tabs do
+  not poll, PF-12). The request counts as activity, so the 60 minute idle exit only happens when no tab exists.
+- **Handover.** When the program file was replaced (the server's own detector, or `POST /local-api/restart` from `foxsync update`
+  and `EnsureServer`'s version check), the server shuts down and starts `foxsync ui --no-open --resume` from the new file, detached.
+  `--resume` reads port and token from the 0600 `ui-session.json` (which the old server leaves in place), binds the same port
+  (retrying up to 10 s while the old one lets go) and writes the file again with its own pid. A tab that already holds the token
+  reconnects, sees the new version in `ui-config.json` and reloads. **Why the server itself, not the tray or daemon:** it owns the
+  port and token, it works with no tray, and nothing else needs to know the port. If the port is taken the successor falls back to
+  a new port and token (the old behaviour, "foxsync was updated or stopped" after about 30 s in the old tab). A server too old to know
+  `/restart` is shut down instead.
+- **Security unchanged.** Loopback only, Host/Origin/Sec-Fetch-Site/content-type/token checks all apply to the new server. Launch codes
+  (AS-2) are in memory and one-time: they are never carried over, only the already established session token is, and only from the
+  user's own 0600 file.
+
+### 36.3 Tray relaunch (audit issue 9)
+When the in-place re-exec after an update fails (or the replaced-binary check cannot exec), the tray releases `tray.lock`, starts a
+fresh `foxsync tray` in its own session and quits; if that start fails it takes the lock back and logs. No "quit and start the tray
+again" step remains.
+
+### 36.4 Tests
+Unit: `service/ensure_test.go`, `localui/handover_test.go` (ping, restart handover, same port and token, enable endpoint,
+session parsing), `tray/ensure_test.go`, `desktop/ensure_test.go`. e2e: `e2e-tray.sh` (the tray poll starts a detached daemon, writes
+the autostart and menu entries under `FOXSYNC_HOME`, never touches systemd, respects pause, does not start a second one; the GUI server
+starts a missing daemon at start), `e2e-update.sh` (after `foxsync update` and after a by-hand replacement the server returns on the same
+port with the same token serving the new version; a taken port falls back).

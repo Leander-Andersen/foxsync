@@ -18,6 +18,7 @@ import (
 	"foxsync/internal/engine"
 	"foxsync/internal/launch"
 	"foxsync/internal/policy"
+	"foxsync/internal/service"
 	"foxsync/internal/state"
 )
 
@@ -538,7 +539,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"ok": true, "shared": res.Shared, "skipped": res.Skipped, "notes": res.Notes, "codes": res.Codes}, nil
+		return map[string]any{"ok": true, "shared": res.Shared, "skipped": res.Skipped, "notes": res.Notes, "codes": res.Codes, "pending": res.Pending}, nil
 	})
 }
 
@@ -606,6 +607,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"device_id":      cfg.DeviceID,
 		"device_name":    cfg.DeviceName,
 		"daemon_running": daemon,
+		"service_optout": service.OptOut(s.St.Env, "service"),
 		"policy":         map[string]any{"version": pol.Version, "excluded": excluded, "retention": pol.Retention},
 		"linked":         len(cfg.Mappings),
 		"stage":          stage,

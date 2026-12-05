@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -90,6 +91,29 @@ func TestShutdownWithoutHandoverKeepsNoSessionForCtrlC(t *testing.T) {
 	stop() // context cancelled, like Ctrl+C
 	if srv.KeepSession() {
 		t.Fatal("a plain stop must let the process remove its session file")
+	}
+}
+
+func TestEnableServiceEndpoint(t *testing.T) {
+	t.Setenv("FOXSYNC_HOME", t.TempDir())
+	st, err := state.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	srv := newTestServer(t, st, Options{EnableService: func() error { calls++; return nil }})
+	defer srv.ln.Close()
+	go srv.Run(context.Background())
+	defer srv.Stop()
+	hdr := map[string]string{"Authorization": "Bearer " + srv.Token, "Content-Type": "application/json"}
+	if resp, body := do(t, srv, "POST", "/local-api/service/enable", hdr, "{}"); resp.StatusCode != 200 || calls != 1 {
+		t.Fatalf("%d %s calls=%d", resp.StatusCode, body, calls)
+	}
+	if resp, _ := do(t, srv, "POST", "/local-api/service/enable", map[string]string{"Content-Type": "application/json"}, "{}"); resp.StatusCode != 401 {
+		t.Fatalf("no token must be refused: %d", resp.StatusCode)
+	}
+	if resp, body := do(t, srv, "GET", "/local-api/status", hdr, ""); resp.StatusCode != 200 || !strings.Contains(body, `"service_optout"`) {
+		t.Fatalf("status lacks service_optout: %s", body)
 	}
 }
 

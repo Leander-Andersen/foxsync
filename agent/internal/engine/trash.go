@@ -217,5 +217,6 @@ func (e *Engine) RegisterStray(sel, name string) (*NewProfileResult, error) {
 	if err := registerEverywhere(p.Root, name, p.Path, time.Now().Format("20060102-150405")); err != nil {
 		return nil, err
 	}
+	e.markOwned(p.Path) // registered by foxsync: it may list this folder again by itself if it drops out later
 	return &NewProfileResult{Family: p.Family, Name: name, Path: p.Path, Root: p.Root}, nil
 }

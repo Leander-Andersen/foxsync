@@ -170,6 +170,8 @@ export interface LocalStatus {
   device_id: string;
   device_name: string;
   daemon_running: boolean;
+  /** the owner removed the background service on purpose (foxsync uninstall-service): foxsync does not start it by itself */
+  service_optout?: boolean;
   /** first-run walkthrough step this device is at ("" = fully set up) */
   stage?: SetupStage;
   paused?: boolean;
@@ -311,6 +313,8 @@ export interface ShareResult {
   shared: string[];
   skipped: string[];
   notes: string[];
+  /** the other computer has not registered its own key copy yet: the key is shared automatically once it has */
+  pending?: boolean;
   /** key check codes of the keys shared: compare with what the new computer shows */
   codes?: { key_id: string; code: string }[];
 }

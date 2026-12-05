@@ -74,6 +74,22 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, map[string]any{"ok": true})
 	})
+	mux.HandleFunc("POST /local-api/service/enable", func(w http.ResponseWriter, r *http.Request) {
+		var in empty
+		if err := readBody(r, &in); err != nil {
+			s.fail(w, bad("%v", err))
+			return
+		}
+		if s.Opt.EnableService == nil {
+			writeErr(w, 501, "not_available", "Turning background sync on is not available here; run: foxsync install-service")
+			return
+		}
+		if err := s.Opt.EnableService(); err != nil {
+			s.fail(w, bad("%v", err))
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true})
+	})
 	mux.HandleFunc("POST /local-api/setup/finish", func(w http.ResponseWriter, r *http.Request) {
 		var in empty
 		if err := readBody(r, &in); err != nil {

@@ -52,12 +52,12 @@ func TestEnsureSwitcherFixesOnlySyncedProfiles(t *testing.T) {
 	if err := os.Symlink("127.0.0.1:+"+strconv.Itoa(os.Getpid()), lock); err != nil {
 		t.Fatal(err)
 	}
-	if fixed, errs := e.EnsureSwitcher(); len(fixed) != 0 || len(errs) != 0 {
+	if fixed, _, errs := e.EnsureSwitcher(); len(fixed) != 0 || len(errs) != 0 {
 		t.Fatalf("while running: fixed=%v errs=%v", fixed, errs)
 	}
 	os.Remove(lock)
 
-	fixed, errs := e.EnsureSwitcher()
+	fixed, _, errs := e.EnsureSwitcher()
 	if len(errs) != 0 || len(fixed) != 1 || fixed[0].Name != "User" {
 		t.Fatalf("fixed=%+v errs=%v", fixed, errs)
 	}
@@ -70,7 +70,7 @@ func TestEnsureSwitcherFixesOnlySyncedProfiles(t *testing.T) {
 		t.Fatalf("ini: User entry must go, Other (not synced) must stay:\n%s", ib)
 	}
 	// second pass: nothing left to do
-	if fixed, errs := e.EnsureSwitcher(); len(fixed) != 0 || len(errs) != 0 {
+	if fixed, _, errs := e.EnsureSwitcher(); len(fixed) != 0 || len(errs) != 0 {
 		t.Fatalf("second pass: fixed=%v errs=%v", fixed, errs)
 	}
 }

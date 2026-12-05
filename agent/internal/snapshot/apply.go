@@ -335,6 +335,9 @@ func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error)
 				return nil, err
 			}
 			full := "storage/default/moz-extension+++" + u + attrs + "/" + rel
+			if in.Pol.ExtDBRule(id, rel) != nil {
+				continue // PF-3: a cache the policy excludes (an older snapshot may still carry it); the extension rebuilds it
+			}
 			dst, err := fsutil.ResolveUnder(in.ProfileDir, full)
 			if err != nil {
 				return nil, err
@@ -352,6 +355,9 @@ func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error)
 		for _, d := range storageDirs(in.ProfileDir, u) {
 			_ = filepath.WalkDir(d, func(p string, de fs.DirEntry, err error) error {
 				if err == nil && de.Type().IsRegular() && !written[p] {
+					if pr, rerr := filepath.Rel(in.ProfileDir, p); rerr == nil && extStorageExcluded(in.Pol, map[string]string{strings.ToLower(u): id}, filepath.ToSlash(pr)) != nil {
+						return nil // excluded caches are local-only: keep them, never treat their absence from the snapshot as a deletion
+					}
 					if os.Remove(p) == nil {
 						res.Deleted++
 					}

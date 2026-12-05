@@ -69,7 +69,14 @@ export function LocalProfiles() {
                         <td class="act-cell">
                           <div class="row" style="gap:6px;justify-content:flex-end">
                             {p.unregistered ? (
-                              <RegisterButton p={p} onDone={lp.reload} />
+                              <>
+                                <RegisterButton p={p} onDone={lp.reload} />
+                                {p.logical_id && (
+                                  <button class="btn sm" onClick={() => setUnlinking(p)} title="Stop syncing this browser profile with its synced profile">
+                                    Unlink…
+                                  </button>
+                                )}
+                              </>
                             ) : !p.logical_id ? (
                               <button class="btn sm" disabled={!p.exists} onClick={() => setLinking(p)} title={p.empty ? "This profile was never used: it can follow a synced profile and is filled from it" : undefined}>
                                 Link…
@@ -111,7 +118,7 @@ export function LocalProfiles() {
   );
 }
 
-export const localHref = (p: LocalProfile) => (p.logical_id ? `#/profile/${p.logical_id}` : `#/local/${encodeURIComponent(p.path)}`);
+export const localHref = (p: LocalProfile) => (p.logical_id && !p.unregistered ? `#/profile/${p.logical_id}` : `#/local/${encodeURIComponent(p.path)}`);
 
 function LocalStatePills({ p }: { p: LocalProfile }) {
   return (
@@ -155,6 +162,11 @@ export function LocalProfileDetail({ path }: { path: string }) {
         <Chip family={p.family} />
         <RefreshBar onRefresh={lp.reload} loading={lp.loading} updatedAt={lp.updatedAt} label="Rescan" />
       </PageHead>
+      {p.unregistered && p.logical_id && (
+        <Banner level="warn" title={`${familyName(p.family)} no longer lists this profile`}>
+          It is still linked and syncs, but the browser does not show it. If you removed it in the browser's profile manager on purpose, choose Unlink. Otherwise choose Re-register to list it again (the browser must be closed).
+        </Banner>
+      )}
       <section class="block" aria-label="Actions">
         <header>
           <h2>Actions</h2>
@@ -168,7 +180,14 @@ export function LocalProfileDetail({ path }: { path: string }) {
               </a>
             )}
             {p.unregistered ? (
-              <RegisterButton p={p} onDone={lp.reload} />
+              <>
+                <RegisterButton p={p} onDone={lp.reload} />
+                {p.logical_id && (
+                  <button class="btn" data-testid="detail-unlink" onClick={() => setUnlinking(true)} title="Stop syncing this browser profile with its synced profile">
+                    Unlink…
+                  </button>
+                )}
+              </>
             ) : !p.logical_id ? (
               <button class="btn primary" disabled={!p.exists} data-testid="detail-link" onClick={() => setLinking(true)} title={p.empty ? "This profile was never used: it can follow a synced profile and is filled from it" : undefined}>
                 Link…

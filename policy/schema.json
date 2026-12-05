@@ -26,7 +26,7 @@
         "required": ["match", "target"],
         "additionalProperties": false,
         "properties": {
-          "match": { "type": "string", "pattern": "^(pref|file|ext):.+$" },
+          "match": { "type": "string", "pattern": "^(pref|file|ext|extidb):.+$" },
           "target": { "enum": ["common", "native", "exclude"] },
           "handler": { "enum": ["prefs", "places", "keyed-json", "extensions", "extension-storage"] },
           "comment": { "type": "string" }

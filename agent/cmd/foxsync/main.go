@@ -836,7 +836,7 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 				case r.Head == "":
 					fmt.Fprintf(out, "  %-9s no snapshots on the server yet\n", r.Layer)
 				default:
-					fmt.Fprintf(out, "  %-9s head %s downloaded (%d new blobs)%s\n", r.Layer, r.Head, r.Blobs, map[bool]string{true: ", differs from local base - run restore to apply", false: ""}[r.New])
+					fmt.Fprintf(out, "  %-9s head %s downloaded (%d new blobs)%s\n", r.Layer, r.Head, r.Blobs, map[bool]string{true: ", differs from local base - run restore to apply, or `foxsync sync`, which applies it when the browser is closed", false: ""}[r.New])
 				}
 			}
 			if err != nil {
@@ -1055,6 +1055,7 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 	opts.Handover = func(port int) error { return handOverUI(st, *idle) }
 	opts.EnsureDaemon = func() { ensureDaemon(st, errw) }
 	opts.EnsureDesktop = func() { ensureDesktop(st, errw) }
+	opts.EnableService = func() error { return enableService(st) }
 	var srv *localui.Server
 	var err error
 	if *resume {
@@ -1156,6 +1157,23 @@ func autoRepairOff() bool {
 		return os.Getenv("FOXSYNC_TEST_AUTOREPAIR") != "1"
 	}
 	return release.IsDev(version) && os.Getenv("FOXSYNC_HOME") == ""
+}
+
+// enableService is `foxsync install-service` for the GUI's "Turn background sync back on": install the automatic
+// scheduler entry, clear the "removed on purpose" mark and make sure a daemon runs.
+func enableService(st *state.State) error {
+	if exePath == "" {
+		return errors.New("unknown program path")
+	}
+	if _, err := service.Install(st.Env, exePath, service.Options{}); err != nil {
+		return err
+	}
+	_ = service.SetOptOut(st.Env, "service", false)
+	if autoRepairOff() {
+		return nil
+	}
+	_, err := service.Ensure(st, exePath, io.Discard)
+	return err
 }
 
 func ensureDesktop(st *state.State, log io.Writer) {
