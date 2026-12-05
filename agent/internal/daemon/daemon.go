@@ -43,6 +43,9 @@ type Options struct {
 	tickDefault      bool // Tick was not set explicitly
 	// Notify shows a desktop notification; nil = use notify-send when present.
 	Notify func(summary, body string)
+	// NotifyAt is Notify for a notification that opens the GUI on a page (route like "/profile/<id>") when it is
+	// clicked; nil = Notify without the action.
+	NotifyAt func(summary, body, route string)
 	// OpenEngine builds the engine (default engine.Open); replaced in tests.
 	OpenEngine func(ctx context.Context) (*engine.Engine, error)
 
@@ -165,6 +168,15 @@ func (d *Daemon) notify(summary, body string) {
 		return
 	}
 	_ = exec.Command(p, "-a", "foxsync", "--", textsafe.Markup(summary), textsafe.Markup(body)).Start()
+}
+
+// notifyAt is notify for a notification that leads to a page of the GUI (the same go= route the tray uses).
+func (d *Daemon) notifyAt(summary, body, route string) {
+	if d.Opt.NotifyAt != nil {
+		d.Opt.NotifyAt(summary, body, route)
+		return
+	}
+	d.notify(summary, body)
 }
 
 // Run loops until ctx is cancelled (SIGTERM). The caller holds the single-instance lock.
@@ -661,10 +673,17 @@ func (d *Daemon) handle(ctx context.Context, e *engine.Engine, m state.Mapping) 
 	if time.Now().Before(w.nextTry) || time.Now().Before(d.quotaUntil) {
 		return
 	}
-	// A profile that was never synced while the server already has data needs a human decision
-	// (restore to adopt, or push --merge): the daemon never guesses.
-	if d.needsAdoption(ctx, e, m, w) {
+	// A profile linked to a synced profile that already has data: its first transfer (adopt or merge, as chosen
+	// when it was linked) runs by itself as soon as the browser is closed.
+	if d.firstTransfer(ctx, e, m, in, w) {
 		return
+	}
+	// Bookmarks that could not be written into a new profile are added once the browser has made places.sqlite
+	// and is closed; until then pushes leave bookmarks alone (engine.pushLayer).
+	if m.BookmarksPending && !in {
+		if d.resolveBookmarks(ctx, e, m, w) {
+			return // it synced the profile as part of it
+		}
 	}
 	now := time.Now()
 	switch {
@@ -719,26 +738,90 @@ func (d *Daemon) headsMoved(ctx context.Context, e *engine.Engine, m state.Mappi
 	return moved, nil
 }
 
-func (d *Daemon) needsAdoption(ctx context.Context, e *engine.Engine, m state.Mapping, w *watch) bool {
-	for _, l := range []string{"common", m.Family} {
-		base, _ := e.St.Base(m.Key(), l)
-		if base != "" {
-			continue
-		}
-		head, err := e.HeadCached(ctx, m.LogicalID, l, d.headAge())
-		if err != nil {
-			return false // transient: the normal path reports it
-		}
-		if head != "" {
-			if !w.warnedUnsynced {
-				w.warnedUnsynced = true
-				diag.Warn("needs_adoption", "", map[string]any{"layer": l})
-				d.log("warn", "profile was never synced but the server has data; run `foxsync restore` to adopt it or `foxsync push --merge` to merge", "profile", m.LogicalID, "layer", l)
-			}
-			return true
-		}
+// needsAdoption says whether the profile still waits for its first transfer (no quiet logging): used by the
+// requested sync, which leaves such profiles to the normal rounds.
+func (d *Daemon) needsAdoption(ctx context.Context, e *engine.Engine, m state.Mapping) bool {
+	need, err := e.NeedsFirstTransfer(ctx, m, d.headAge())
+	return err == nil && need
+}
+
+// firstTransfer runs the pending first transfer of a linked profile. It returns true while the profile must not be
+// synced normally (waiting for the browser, or the transfer ran / failed this round).
+func (d *Daemon) firstTransfer(ctx context.Context, e *engine.Engine, m state.Mapping, in bool, w *watch) bool {
+	need, err := e.NeedsFirstTransfer(ctx, m, d.headAge())
+	if err != nil {
+		return false // transient: the normal path reports it
 	}
-	return false
+	if !need {
+		if m.FirstTransfer != "" {
+			e.SetFirstTransfer(m, "") // the synced profile has no data (any more): nothing to transfer
+			d.dirty = true
+		}
+		w.warnedUnsynced = false
+		return false
+	}
+	intent := m.FirstTransfer
+	if intent == "" {
+		// a link made before the first transfer was recorded: keep both sides, the safest default
+		intent = state.TransferMerge
+		e.SetFirstTransfer(m, intent)
+		d.dirty = true
+		diag.Warn("needs_adoption", "", map[string]any{"intent": intent})
+		d.log("warn", "profile was linked without a recorded choice for the first transfer; treating it as merge (keeps both sides)", "profile", m.LogicalID)
+	}
+	if in {
+		if !w.warnedUnsynced {
+			w.warnedUnsynced = true
+			d.log("warn", "profile was never synced and waits for the browser to close to join the synced profile", "profile", m.LogicalID, "intent", intent)
+			d.notifyAt("foxsync: waiting for "+browserName(m.Family),
+				fmt.Sprintf("Close %s to let profile %q join the synced profile \"%s\". foxsync does it by itself and keeps a backup.", browserName(m.Family), filepath.Base(m.Path), m.LogicalName), "/profile/"+m.LogicalID)
+		}
+		return true
+	}
+	d.log("info", "first transfer", "profile", m.LogicalID, "intent", intent)
+	tr, err := e.FirstTransfer(ctx, m, intent)
+	d.dirty = true
+	if err != nil {
+		var inuse *engine.ErrInUse
+		if errors.As(err, &inuse) {
+			return true // the browser started again; try when it closes
+		}
+		d.fail(w, m, "first transfer", err)
+		return true
+	}
+	d.ok(w)
+	w.warnedUnsynced = false
+	d.log("info", "first transfer finished; a backup was taken first", "profile", m.LogicalID, "intent", tr.Intent, "backup", filepath.Base(tr.Backup))
+	return true
+}
+
+func browserName(family string) string {
+	if family == discover.Waterfox {
+		return "Waterfox"
+	}
+	return "Firefox"
+}
+
+// resolveBookmarks adds the synced bookmarks to a profile that had no places.sqlite when it was filled. It returns
+// true when it did the work (or failed doing it), false when there is nothing to do yet (no places.sqlite).
+func (d *Daemon) resolveBookmarks(ctx context.Context, e *engine.Engine, m state.Mapping, w *watch) bool {
+	if _, err := os.Stat(filepath.Join(m.Path, "places.sqlite")); err != nil {
+		return false
+	}
+	done, err := e.ResolveBookmarksPending(ctx, m)
+	d.dirty = true
+	if err != nil {
+		var inuse *engine.ErrInUse
+		if !errors.As(err, &inuse) {
+			d.fail(w, m, "bookmark apply", err)
+		}
+		return true
+	}
+	if done {
+		d.ok(w)
+		d.log("info", "synced bookmarks added to the profile; a backup was taken first", "profile", m.LogicalID)
+	}
+	return true
 }
 
 func (d *Daemon) push(ctx context.Context, e *engine.Engine, m state.Mapping, w *watch) {
@@ -840,7 +923,7 @@ func (d *Daemon) guard(ctx context.Context, e *engine.Engine, m state.Mapping, i
 		ent = state.GuardEntry{Path: m.Path, Expected: m.Family, Seen: seen, Since: time.Now().Unix(), CompatSum: sum}
 		_ = d.St.SetGuard(m.Path, ent, true)
 		d.log("warn", "linked profile was last opened by the other browser", "profile", m.LogicalID, "linked_as", m.Family, "opened_by", seen)
-		d.notify("foxsync", fmt.Sprintf("Profile %q (%s) was opened with %s. Its %s-only files will be restored when that browser closes. To use it from %s safely run: foxsync variant create %q --family %s", m.LogicalName, m.Family, seen, m.Family, seen, m.LogicalName, seen))
+		d.notifyAt("foxsync", fmt.Sprintf("Profile %q (%s) was opened with %s. Its %s-only files will be restored when that browser closes. To use it from %s safely, open the profile in foxsync and press \"Add to %s\".", m.LogicalName, m.Family, seen, m.Family, seen, browserName(seen)), "/profile/"+m.LogicalID)
 	}
 	if in {
 		return true // wait for that browser to exit
@@ -937,7 +1020,7 @@ func (d *Daemon) maybeSyncConfig(ctx context.Context, e *engine.Engine) {
 			w = &watch{open: in}
 			d.ws[m.Path] = w
 		}
-		if d.needsAdoption(ctx, e, m, w) {
+		if d.needsAdoption(ctx, e, m) {
 			continue
 		}
 		d.sync(ctx, e, m, w)

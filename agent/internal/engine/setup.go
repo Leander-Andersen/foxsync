@@ -461,24 +461,25 @@ func (e *Engine) SetupLinkAndSync(ctx context.Context, items []SetupItem, progre
 				r.Detail = "some files are locked by the open browser and are sent when it closes"
 			}
 		case "existing":
+			// "Join a synced profile" means adopt: the local files become the synced copy (after a backup). Linking
+			// again to the same profile continues, so a retry after "the browser is open" does not get stuck.
 			progress("Linking " + base)
-			m, err := e.Link(ctx, it.Path, "", it.To)
+			lr, err := e.LinkWith(ctx, it.Path, "", it.To, state.TransferAdopt)
 			if err != nil {
 				fail(err)
 				break
 			}
-			r.LogicalID = m.LogicalID
-			progress("Downloading into " + base)
-			if _, err := e.PullProfile(ctx, *m); err != nil {
-				fail(err)
-				break
+			r.LogicalID = lr.Mapping.LogicalID
+			switch {
+			case lr.TransferErr != nil:
+				fail(lr.TransferErr)
+			case lr.TransferPending:
+				r.OK = true
+				r.Detail = "linked; the synced data arrives by itself as soon as the browser is closed (a backup of the previous files is taken first)"
+			default:
+				r.OK = true
+				r.Detail = "a backup of the previous files was taken first"
 			}
-			if _, err := e.RestoreProfile(ctx, *m, RestoreOpts{}); err != nil {
-				fail(err)
-				break
-			}
-			r.OK = true
-			r.Detail = "a backup of the previous files was taken first"
 		default:
 			fail(errors.New("unknown mode"))
 		}

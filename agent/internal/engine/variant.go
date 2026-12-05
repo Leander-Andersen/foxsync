@@ -150,8 +150,8 @@ func (e *Engine) fillVariant(ctx context.Context, m state.Mapping, seedFrom stri
 		res.Warnings = append(res.Warnings, "toolkit.profiles.storeID not written ("+err.Error()+")")
 	}
 	if seedFrom != "" {
-		if err := e.seedPlacesFromLayer(ctx, m.LogicalID, seedFrom, m.Path); err != nil {
-			res.Warnings = append(res.Warnings, "places.sqlite not seeded ("+err.Error()+"); bookmarks arrive after the browser ran once and `foxsync restore` is repeated")
+		if err := e.seedPlacesAny(ctx, m.LogicalID, seedFrom, m.Path); err != nil {
+			res.Warnings = append(res.Warnings, "places.sqlite not seeded ("+err.Error()+"); the bookmarks are added by foxsync after the browser has started once")
 		}
 	}
 	if err := e.updateCfg(func(c *state.Config) error { c.SetMapping(m); return nil }); err != nil {
@@ -212,6 +212,23 @@ func (e *Engine) dropMapping(path string) {
 		dropMappingsWhere(c, func(x state.Mapping) bool { return x.Path == path })
 		return nil
 	})
+}
+
+// seedPlacesAny seeds dir's places.sqlite from the first family's native layer that can provide one: first, then the
+// other browser family.
+func (e *Engine) seedPlacesAny(ctx context.Context, lid, first, dir string) error {
+	other := discover.Firefox
+	if first == discover.Firefox {
+		other = discover.Waterfox
+	}
+	err1 := e.seedPlacesFromLayer(ctx, lid, first, dir)
+	if err1 == nil {
+		return nil
+	}
+	if err2 := e.seedPlacesFromLayer(ctx, lid, other, dir); err2 == nil {
+		return nil
+	}
+	return err1
 }
 
 func (e *Engine) seedPlaces(ctx context.Context, src state.Mapping, family, dir string) error {

@@ -1,5 +1,7 @@
 import type { DeviceInfo, Enrollment, Overview, ProfileInfo, VariantInfo } from "./types";
 
+const familyName = (f: string) => (f === "firefox" ? "Firefox" : f === "waterfox" ? "Waterfox" : f);
+
 export const STALE_DAYS = 14;
 const DAY = 86_400_000;
 
@@ -85,7 +87,7 @@ export function problems(ov: Overview, awaitingKeyIds?: Set<string>, now = Date.
           id: `g:${d.id}:${v.profile_id}:${v.family}`,
           level: "bad",
           title: `"${pn}" was opened with the wrong browser on ${d.name}`,
-          detail: `The ${v.family} profile was last opened by ${v.guard.opened_by ?? "the other browser"}. ${v.guard.restored ? "foxsync already restored the browser-specific files." : "foxsync restores the browser-specific files when that browser closes."} Create a linked variant to use it safely in both.`,
+          detail: `The ${v.family} profile was last opened by ${v.guard.opened_by ?? "the other browser"}. ${v.guard.restored ? "foxsync already restored the browser-specific files." : "foxsync restores the browser-specific files when that browser closes."} To use it safely in both browsers, open the profile and press "Add to ${v.guard.opened_by === "waterfox" ? "Waterfox" : v.guard.opened_by === "firefox" ? "Firefox" : "the other browser"}".`,
           href: `#/profile/${v.profile_id}`,
           action: "Open profile",
         });
@@ -123,6 +125,29 @@ export function problems(ov: Overview, awaitingKeyIds?: Set<string>, now = Date.
         detail: "If it is gone for good, revoke it so its token stops working.",
         href: "#/devices",
         action: "Devices",
+      });
+  }
+  for (const l of ov.local ?? []) {
+    if (!name.has(l.logical_id)) continue;
+    const pn = name.get(l.logical_id)!;
+    const b = familyName(l.family);
+    if (l.join)
+      out.push({
+        id: `j:${l.path}`,
+        level: "warn",
+        title: l.in_use ? `Waiting for ${b} to close to join the synced profile "${pn}"` : `Joining the synced profile "${pn}"`,
+        detail: `This ${b} profile ("${l.local_name}") was linked to a synced profile that already has data. foxsync ${l.join === "merge" ? "keeps both sides and records conflicts" : "replaces this profile's files with the synced copy"} by itself as soon as ${b} is closed, after taking a backup.`,
+        href: `#/profile/${l.logical_id}`,
+        action: "Open profile",
+      });
+    else if (l.bookmarks_pending)
+      out.push({
+        id: `b:${l.path}`,
+        level: "info",
+        title: `Bookmarks of "${pn}" are added after ${b} has started once`,
+        detail: `This ${b} profile has no bookmarks database yet. Start ${b} with it once and close it: foxsync then adds the synced bookmarks by itself, after a backup.`,
+        href: `#/profile/${l.logical_id}`,
+        action: "Open profile",
       });
   }
   const needs = ov.keys?.needs ?? [];

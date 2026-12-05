@@ -34,6 +34,9 @@ type ApplyInput struct {
 type ApplyResult struct {
 	Written, Deleted int
 	Bookmarks        *places.ApplyResult
+	// BookmarksPending: the applied common layer has bookmarks that could not be written (the profile has no
+	// places.sqlite yet, or it could not be changed). The caller records it and retries once the browser ran.
+	BookmarksPending bool
 	Warnings         []string
 }
 
@@ -112,9 +115,11 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 	if m := in.Layers[policy.Common]; m != nil && m.Bookmarks != nil {
 		dbPath := filepath.Join(in.ProfileDir, "places.sqlite")
 		if _, err := os.Stat(dbPath); err != nil {
-			res.Warnings = append(res.Warnings, "bookmarks not applied: this profile has no places.sqlite yet (start the browser once, then restore again)")
+			res.BookmarksPending = true
+			res.Warnings = append(res.Warnings, "bookmarks are added after the browser has started once (this profile has no places.sqlite yet)")
 		} else if r, err := places.Apply(dbPath, m.Bookmarks); err != nil {
-			res.Warnings = append(res.Warnings, "bookmarks not applied: "+err.Error())
+			res.BookmarksPending = true
+			res.Warnings = append(res.Warnings, "bookmarks not applied yet, foxsync retries when the browser is closed: "+err.Error())
 		} else {
 			res.Bookmarks = &r
 		}

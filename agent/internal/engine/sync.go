@@ -26,14 +26,31 @@ func (e *Engine) Link(ctx context.Context, sel, newName, toID string) (*state.Ma
 type LinkResult struct {
 	Mapping state.Mapping
 	Join    *JoinResult
+	// A used profile linked to a synced profile that already has data gets a first transfer (DESIGN section 32).
+	// Transfer is set when it ran during the link; TransferPending when the browser has the profile open (the
+	// daemon runs it as soon as the browser is closed); TransferErr when it failed (the link stays, the daemon retries).
+	Transfer        *TransferResult
+	TransferPending bool
+	TransferErr     error
 }
 
 // LinkEx is Link that also reports what happened. A never-used (empty) local profile has nothing to
 // upload, so it can only follow an existing synced profile (--to): it is filled from that profile and
 // linked. Empty + --new is refused.
 func (e *Engine) LinkEx(ctx context.Context, sel, newName, toID string) (*LinkResult, error) {
+	return e.LinkWith(ctx, sel, newName, toID, "")
+}
+
+// LinkWith is LinkEx with the intent of the first transfer for a used profile joining a synced profile that
+// already has data: "adopt" (the default) or "merge" (state.TransferAdopt / TransferMerge). Linking again to the
+// logical profile the directory is already linked to continues instead of failing (a retry after the browser was
+// open), and may change the intent while the first transfer has not run.
+func (e *Engine) LinkWith(ctx context.Context, sel, newName, toID, intent string) (*LinkResult, error) {
 	if (newName == "") == (toID == "") {
 		return nil, errors.New("give exactly one of --new <name> or --to <logical-id>")
+	}
+	if intent != "" && intent != state.TransferAdopt && intent != state.TransferMerge {
+		return nil, errors.New("the first transfer is either adopt or merge")
 	}
 	ps, err := e.LocalProfiles()
 	if err != nil {
@@ -46,8 +63,11 @@ func (e *Engine) LinkEx(ctx context.Context, sel, newName, toID string) (*LinkRe
 	if !p.Exists {
 		return nil, fmt.Errorf("profile directory %s does not exist", p.Path)
 	}
-	if old := e.Cfg.Mapping(p.Path); old != nil {
-		return nil, fmt.Errorf("%s is already linked to %s (%s)", p.Path, old.LogicalID, old.LogicalName)
+	if cur := e.freshMapping(state.Mapping{Path: p.Path}); cur.LogicalID != "" {
+		if toID == "" || cur.LogicalID != toID {
+			return nil, fmt.Errorf("%s is already linked to %s (%s)", p.Path, cur.LogicalID, cur.LogicalName)
+		}
+		return e.continueLink(ctx, cur, intent)
 	}
 	m := state.Mapping{Path: p.Path, Family: p.Family}
 	if p.Empty && newName != "" {
@@ -109,10 +129,63 @@ func (e *Engine) LinkEx(ctx context.Context, sel, newName, toID string) (*LinkRe
 		}
 		return &LinkResult{Mapping: m, Join: jr}, nil
 	}
+	if toID != "" {
+		if intent == "" {
+			intent = state.TransferAdopt
+		}
+		m.FirstTransfer = intent
+	}
 	if err := e.updateCfg(func(c *state.Config) error { c.SetMapping(m); return nil }); err != nil {
 		return nil, err
 	}
-	return &LinkResult{Mapping: m}, nil
+	return e.startTransfer(ctx, m), nil
+}
+
+// continueLink is LinkWith for a directory that is already linked to the requested synced profile.
+func (e *Engine) continueLink(ctx context.Context, cur state.Mapping, intent string) (*LinkResult, error) {
+	ctx, unlock, lerr := e.lockProfile(ctx, cur)
+	if lerr != nil {
+		return nil, lerr
+	}
+	defer unlock()
+	if intent != "" && cur.FirstTransfer != intent {
+		e.SetFirstTransfer(cur, intent)
+		cur = e.freshMapping(cur)
+	}
+	return e.startTransfer(ctx, cur), nil
+}
+
+// startTransfer runs the first transfer of a just linked profile right away when the browser is closed. Nothing is
+// pending when the synced profile has no data yet (the first push then simply uploads).
+func (e *Engine) startTransfer(ctx context.Context, m state.Mapping) *LinkResult {
+	r := &LinkResult{Mapping: m}
+	need, err := e.NeedsFirstTransfer(ctx, m, 0)
+	if err != nil {
+		r.TransferErr = err
+		return r
+	}
+	if !need {
+		if m.FirstTransfer != "" {
+			e.SetFirstTransfer(m, "")
+			r.Mapping.FirstTransfer = ""
+		}
+		return r
+	}
+	if m.FirstTransfer == "" {
+		return r // a stuck link from before intents existed: the daemon decides (merge) and logs it
+	}
+	tr, err := e.FirstTransfer(ctx, m, m.FirstTransfer)
+	var iu *ErrInUse
+	switch {
+	case errors.As(err, &iu):
+		r.TransferPending = true
+	case err != nil:
+		r.TransferErr = err
+	default:
+		r.Transfer = tr
+		r.Mapping = e.freshMapping(m)
+	}
+	return r
 }
 
 type SyncOutcome struct {
@@ -129,6 +202,11 @@ type SyncOutcome struct {
 // in use and the layer had no local changes since its base.
 func (e *Engine) SyncProfile(ctx context.Context, m state.Mapping) SyncOutcome {
 	o := e.syncProfile(ctx, m)
+	if o.Err == nil && o.Conflict == nil {
+		if err := e.applyPendingBookmarks(ctx, m); err != nil {
+			o.Note = strings.TrimSpace(o.Note + " bookmarks: " + err.Error())
+		}
+	}
 	e.noteSync(o)
 	return o
 }

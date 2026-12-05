@@ -30,7 +30,21 @@ type Mapping struct {
 	Family      string `json:"family"` // firefox | waterfox
 	LogicalID   string `json:"logical_id"`
 	LogicalName string `json:"logical_name"`
+	// FirstTransfer is the intent for the first transfer of a profile that was linked to a synced profile that
+	// already has data: "adopt" (replace the local files with the synced copy) or "merge" (keep both sides, conflicts
+	// are recorded). The daemon runs it by itself once the browser is closed, then clears it. Empty = none pending.
+	FirstTransfer string `json:"first_transfer,omitempty"`
+	// BookmarksPending is set while the synced bookmarks could not be written into this profile (it has no
+	// places.sqlite yet). While it is set, a push never derives bookmark changes or tombstones from the profile's
+	// own places.sqlite: that database was not written by foxsync.
+	BookmarksPending bool `json:"bookmarks_pending,omitempty"`
 }
+
+// First-transfer intents.
+const (
+	TransferAdopt = "adopt"
+	TransferMerge = "merge"
+)
 
 type Config struct {
 	Server              string              `json:"server"`

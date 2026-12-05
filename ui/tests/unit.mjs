@@ -104,6 +104,23 @@ t("problems: local profiles that need a key this computer lacks", () => {
   const p = problems(o).find((x) => x.id === "needkey");
   assert.ok(p && p.title === "1 profile needs a key this computer does not have" && p.detail.startsWith("Work."));
 });
+t("problems: a linked profile waiting for its first transfer, and bookmarks pending", () => {
+  const prof = { id: "P1", name: "Work", layers: {}, deleted_at: null };
+  const o = ovWith([], [], {
+    profiles: [prof],
+    local: [
+      { logical_id: "P1", family: "firefox", local_name: "default", path: "/a", in_use: true, guard: null, join: "adopt" },
+      { logical_id: "P1", family: "waterfox", local_name: "wf", path: "/b", in_use: false, guard: null, bookmarks_pending: true },
+    ],
+  });
+  const ps = problems(o);
+  const j = ps.find((x) => x.id === "j:/a");
+  assert.ok(j && j.title === 'Waiting for Firefox to close to join the synced profile "Work"' && j.level === "warn", JSON.stringify(j));
+  assert.match(j.detail, /replaces this profile's files with the synced copy/);
+  const b = ps.find((x) => x.id === "b:/b");
+  assert.ok(b && b.title === 'Bookmarks of "Work" are added after Waterfox has started once' && b.level === "info", JSON.stringify(b));
+  assert.equal(problems({ ...o, local: [{ ...o.local[0], join: "merge", in_use: false }] })[0].title, 'Joining the synced profile "Work"');
+});
 t("friendlyError words the admin and sign-up errors", () => {
   assert.match(friendlyError(409, "last_identity"), /at least one email/);
   assert.match(friendlyError(409, "last_admin"), /last administrator/);

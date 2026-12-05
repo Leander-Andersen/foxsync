@@ -269,8 +269,8 @@ func (e *Engine) CopyIntoNewProfile(ctx context.Context, sel, family, name, root
 			seedFrom = discover.Waterfox
 		}
 	}
-	if err := e.seedPlacesFromLayer(ctx, lid, seedFrom, dir); err != nil {
-		res.Warnings = append(res.Warnings, "bookmarks were not applied ("+err.Error()+"); they arrive only if the profile is linked and restored after the browser ran once")
+	if err := e.seedPlacesAny(ctx, lid, seedFrom, dir); err != nil {
+		res.Warnings = append(res.Warnings, "bookmarks were not applied ("+err.Error()+"); this copy is not linked, so they are not added later")
 	}
 	tmp := state.Mapping{Path: dir, Family: family, LogicalID: lid, LogicalName: lname} // never saved to the config
 	rr, err := e.RestoreProfile(ctx, tmp, RestoreOpts{})

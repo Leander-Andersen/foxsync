@@ -98,7 +98,7 @@ func mapErr(err error) (int, apiError) {
 	case errors.As(err, &inuse):
 		return 409, apiError{"in_use", "The browser has this profile open (" + inuse.Why + "). Close it and try again."}
 	case errors.As(err, &ce):
-		return 409, apiError{"conflict", "The server's copy changed in a way foxsync cannot merge safely for a profile that never synced before. Use Sync with merge from the profile page, or restore the server's version."}
+		return 409, apiError{"conflict", "The server's copy changed at the same time as this computer's and foxsync could not combine them safely. Nothing was changed on this computer. Try Sync now again in a moment; if it keeps happening, look at the Conflicts page."}
 	case errors.As(err, &stale):
 		return 409, apiError{"stale", stale.Msg}
 	case errors.Is(err, launch.ErrNoBrowser):
@@ -257,6 +257,10 @@ func (s *Server) routes(mux *http.ServeMux) {
 			Path      string `json:"path"`
 			InUse     bool   `json:"in_use"`
 			Guard     any    `json:"guard"`
+			// Join: the first transfer this profile still waits for ("adopt" | "merge"); BookmarksPending: the synced
+			// bookmarks are added once the browser has started once
+			Join             string `json:"join,omitempty"`
+			BookmarksPending bool   `json:"bookmarks_pending,omitempty"`
 		}
 		var local []lm
 		for _, p := range ps {
@@ -265,7 +269,11 @@ func (s *Server) routes(mux *http.ServeMux) {
 				if p.Guard != nil {
 					g = map[string]any{"flagged": true, "opened_by": p.Guard.Seen, "restored": p.Guard.Restored}
 				}
-				local = append(local, lm{p.LogicalID, p.Family, p.Name, p.Path, p.InUse, g})
+				row := lm{LogicalID: p.LogicalID, Family: p.Family, Name: p.Name, Path: p.Path, InUse: p.InUse, Guard: g}
+				if m := e.Cfg.Mapping(p.Path); m != nil {
+					row.Join, row.BookmarksPending = m.FirstTransfer, m.BookmarksPending
+				}
+				local = append(local, row)
 			}
 		}
 		return map[string]any{"remote": json.RawMessage(raw), "local": local, "device_id": e.Cfg.DeviceID, "keys": e.KeyStatus(),
@@ -343,6 +351,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 		Path    string `json:"path"`
 		NewName string `json:"new_name"`
 		To      string `json:"to"`
+		// Intent: what the first transfer does when the synced profile already has data: "adopt" (default) or "merge"
+		Intent string `json:"intent"`
 	}
 	post(s, mux, "/local-api/link", "link", func(ctx context.Context, e *engine.Engine, r *http.Request, in linkIn, p progress) (any, error) {
 		if in.Path == "" || (in.NewName == "") == (in.To == "") {
@@ -352,12 +362,24 @@ func (s *Server) routes(mux *http.ServeMux) {
 			return nil, err
 		}
 		p("Linking " + filepath.Base(in.Path))
-		lr, err := e.LinkEx(ctx, in.Path, in.NewName, in.To)
+		if in.Intent != "" && in.Intent != state.TransferAdopt && in.Intent != state.TransferMerge {
+			return nil, bad("the first transfer is either adopt or merge")
+		}
+		lr, err := e.LinkWith(ctx, in.Path, in.NewName, in.To, in.Intent)
 		if err != nil {
 			return nil, err
 		}
 		_ = e.ReportVariants(ctx)
 		out := map[string]any{"path": lr.Mapping.Path, "family": lr.Mapping.Family, "logical_id": lr.Mapping.LogicalID, "logical_name": lr.Mapping.LogicalName}
+		if lr.TransferErr != nil {
+			return nil, lr.TransferErr // the link stays; linking again continues
+		}
+		if lr.TransferPending {
+			out["transfer_pending"] = true // the daemon finishes the join when the browser is closed
+		}
+		if lr.Transfer != nil {
+			out["transferred"] = lr.Transfer.Intent
+		}
 		if j := lr.Join; j != nil {
 			out["filled"] = true
 			out["had_layer"] = j.HadLayer

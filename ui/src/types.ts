@@ -128,6 +128,8 @@ export interface Overview {
   profiles: ProfileInfo[];
   devices: DeviceInfo[];
   enrollments: Enrollment[];
+  /** local mode only: the linked profiles of this computer */
+  local?: LocalMapping[];
 }
 
 export interface Snapshot {
@@ -249,6 +251,10 @@ export interface LocalMapping {
   path: string;
   in_use: boolean;
   guard: GuardState | null;
+  /** the first transfer this profile still waits for: it joins a synced profile that has data once the browser is closed */
+  join?: "adopt" | "merge";
+  /** the synced bookmarks are added once the browser has started once */
+  bookmarks_pending?: boolean;
 }
 export interface ValueView {
   present: boolean;

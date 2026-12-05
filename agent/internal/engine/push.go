@@ -13,6 +13,7 @@ import (
 	"foxsync/internal/api"
 	"foxsync/internal/diag"
 	"foxsync/internal/merge"
+	"foxsync/internal/policy"
 	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
 	"foxsync/internal/testknob"
@@ -162,6 +163,15 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	man, refs, err := snapshot.BuildLayer(st, l.Name, l.Target, e.Keys)
 	if err != nil {
 		return res, err
+	}
+	if l.Target == policy.Common && e.freshMapping(m).BookmarksPending {
+		// The synced bookmarks never made it into this profile, so its places.sqlite is a tree foxsync did not
+		// write (a browser's fresh default set). Bookmarks stay exactly as in the base: no change is derived from
+		// it, and nothing is tombstoned (merge.Carry sees every base bookmark as still present).
+		man.Bookmarks = nil
+		if baseM != nil {
+			man.Bookmarks = baseM.Bookmarks
+		}
 	}
 	st.CarryDeferred(man, baseM, l.Target)
 	res.Deferred = st.DeferredFor(l.Target)

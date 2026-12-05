@@ -356,8 +356,8 @@ export function makeLocal(): LocalBackend {
     canRead: true,
     async overview() {
       // /keys refreshes the keyring from the server first, so a key shared a moment ago shows up at once
-      const [r, k] = await Promise.all([g<{ remote: Overview; keys?: KeyReport | null; checked_at?: number; last_sync_at?: number }>("overview"), g<KeyReport>("keys").catch(() => null)]);
-      return { ...r.remote, enrollments: [], keys: k ?? r.keys ?? null, checked_at: r.checked_at, last_sync_at: r.last_sync_at };
+      const [r, k] = await Promise.all([g<{ remote: Overview; local?: LocalMapping[] | null; keys?: KeyReport | null; checked_at?: number; last_sync_at?: number }>("overview"), g<KeyReport>("keys").catch(() => null)]);
+      return { ...r.remote, enrollments: [], local: r.local ?? [], keys: k ?? r.keys ?? null, checked_at: r.checked_at, last_sync_at: r.last_sync_at };
     },
     settings: () => g<SyncSettings>("settings"),
     setSettings: (patch) => {

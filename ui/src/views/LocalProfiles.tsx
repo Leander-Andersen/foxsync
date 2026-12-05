@@ -346,14 +346,23 @@ function LinkDialog({ p, onClose }: { p: LocalProfile; onClose: () => void }) {
   const [mode, setMode] = useState<"new" | "existing">(empty ? "existing" : "new");
   const [name, setName] = useState(p.name === "default-release" || p.name === "default" ? "Main profile" : p.name);
   const [to, setTo] = useState(existing[0]?.id ?? "");
+  const [intent, setIntent] = useState<"adopt" | "merge">("adopt");
   const a = useAction();
   const run = async () => {
     const r = await a.run((onP) =>
-      local().job("link", mode === "new" ? { path: p.path, new_name: name.trim() } : { path: p.path, to }, (j: JobState) => onP(j.progress)),
+      local().job("link", mode === "new" ? { path: p.path, new_name: name.trim() } : empty ? { path: p.path, to } : { path: p.path, to, intent }, (j: JobState) => onP(j.progress)),
     );
     if (r) {
       await refresh();
-      toast(empty ? `${p.name} was filled from the synced profile and linked.` : `Linked ${p.name}. Use Sync now on its page to upload it.`);
+      toast(
+        empty
+          ? `${p.name} was filled from the synced profile and linked.`
+          : r.transfer_pending
+            ? `Linked ${p.name}. foxsync joins the synced profile by itself as soon as ${familyName(p.family)} is closed.`
+            : r.transferred
+              ? `Linked ${p.name} and ${r.transferred === "merge" ? "merged it with" : "replaced it by"} the synced profile (a backup was taken first).`
+              : `Linked ${p.name}. Use Sync now on its page to upload it.`,
+      );
       onClose();
       go("/profile/" + r.logical_id);
     }
@@ -415,9 +424,22 @@ function LinkDialog({ p, onClose }: { p: LocalProfile; onClose: () => void }) {
             <div class="hint">
               {empty
                 ? "The parentheses show the browsers this synced profile already exists in. If it has none for " + familyName(p.family) + ", this profile starts with an empty " + familyName(p.family) + " part. A backup is made first and the browser must be closed."
-                : "This " + familyName(p.family) + " profile joins it. If the server already has data for it, foxsync asks you to choose how to combine instead of overwriting anything. If it has no " + familyName(p.family) + " part yet, the next sync uploads this profile's " + familyName(p.family) + " part and merges the shared part with the existing one."}
+                : "This " + familyName(p.family) + " profile joins it. If the synced profile already has data, choose below what happens the first time. foxsync takes a backup first and does it by itself as soon as " + familyName(p.family) + " is closed."}
             </div>
           </label>
+        )}
+        {!empty && mode === "existing" && (
+          <fieldset style="border:0;padding:0;margin:0" data-testid="link-intent">
+            <legend>If the synced profile already has data</legend>
+            <label class="row">
+              <input type="radio" name="intent" checked={intent === "adopt"} onChange={() => setIntent("adopt")} /> <span><strong>Use the synced copy</strong> (recommended)</span>
+            </label>
+            <div class="hint">This profile's bookmarks, settings and extensions are replaced by the synced profile's. Use this when you are setting up another computer. A backup of the current files is kept.</div>
+            <label class="row">
+              <input type="radio" name="intent" checked={intent === "merge"} onChange={() => setIntent("merge")} /> <span><strong>Keep both</strong></span>
+            </label>
+            <div class="hint">Everything from this profile and from the synced profile is combined. When both have a different value for the same thing, one is kept and the other is saved on the Conflicts page.</div>
+          </fieldset>
         )}
         <ProgressLines lines={a.progress} />
         {a.error && <ErrorBox error={a.error} what="Could not link" />}

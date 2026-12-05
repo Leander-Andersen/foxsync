@@ -53,6 +53,13 @@ func Compute(st *state.State, now time.Time, syncing, lastFailed bool) Status {
 	if len(st.Notices()) > 0 {
 		return Status{KindAttention, "Needs attention: a synced profile was deleted"}
 	}
+	if cfg, err := st.LoadConfig(); err == nil {
+		for _, m := range cfg.Mappings {
+			if m.FirstTransfer != "" { // linked to a synced profile that has data; the daemon joins it once the browser is closed
+				return Status{KindAttention, "Waiting for " + browserLabel(m.Family) + " to close to join a synced profile"}
+			}
+		}
+	}
 	if unlock, err := st.TryLock("daemon.lock"); err == nil {
 		unlock() // nobody holds it: the background sync is not running
 		return Status{KindAttention, "Needs attention: background sync is not running"}
@@ -78,6 +85,13 @@ func Compute(st *state.State, now time.Time, syncing, lastFailed bool) Status {
 		return Status{KindOK, "Synced " + time.UnixMilli(t).Format("15:04")}
 	}
 	return Status{KindOK, "In sync"}
+}
+
+func browserLabel(family string) string {
+	if family == "waterfox" {
+		return "Waterfox"
+	}
+	return "Firefox"
 }
 
 // quotaMaxAge: the daemon removes the quota note after the next successful sync; one that nobody removed for a day

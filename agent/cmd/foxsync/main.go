@@ -67,9 +67,13 @@ usage: foxsync <command> [flags]
                                       autostart entry, in your home directory
   uninstall-desktop [--dry-run]
   profiles [--json]                   local profiles and their logical mapping
-  link <local-profile> (--new <name> | --to <logical-id> | --unlink)
+  link <local-profile> (--new <name> | --to <logical-id> [--adopt | --merge] | --unlink)
                                       a never-used profile can only follow an existing one (--to): it is filled
-                                      from that synced profile (backup first, browser must be closed)
+                                      from that synced profile (backup first, browser must be closed).
+                                      A used profile joining a synced profile that already has data: --adopt
+                                      replaces its files with the synced copy, --merge keeps both sides (conflicts
+                                      are recorded). Neither: asked on a terminal, else adopt. Done at once, or by
+                                      the background sync as soon as the browser is closed; a backup comes first.
   push [profile] [--merge]            snapshot + upload changed layers (merges when the head moved;
                                       --merge also merges a profile that was never synced)
   pull [profile]                      download the remote head (does not apply it)
@@ -335,12 +339,20 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		newName := fs.String("new", "", "create a new logical profile with this name")
 		to := fs.String("to", "", "link to an existing logical profile id")
 		unlink := fs.Bool("unlink", false, "remove the link of this profile (directory and server data stay)")
+		adopt := fs.Bool("adopt", false, "with --to: replace this profile's files with the synced copy (after a backup)")
+		mergeFirst := fs.Bool("merge", false, "with --to: keep both sides; differing values are recorded as conflicts")
 		pos, err := parse(fs, rest)
 		if err != nil {
 			return err
 		}
 		if len(pos) != 1 {
 			return usageErr("link needs exactly one local profile")
+		}
+		if *adopt && *mergeFirst {
+			return usageErr("--adopt and --merge exclude each other")
+		}
+		if (*adopt || *mergeFirst) && *to == "" {
+			return usageErr("--adopt and --merge only go with --to <logical-id>")
 		}
 		if *unlink {
 			m, err := e.Unlink(pos[0])
@@ -350,7 +362,19 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 			fmt.Fprintf(out, "unlinked %s (was logical profile %s %q)\n", m.Path, m.LogicalID, m.LogicalName)
 			return nil
 		}
-		lr, err := e.LinkEx(ctx, pos[0], *newName, *to)
+		intent := ""
+		switch {
+		case *adopt:
+			intent = state.TransferAdopt
+		case *mergeFirst:
+			intent = state.TransferMerge
+		case *to != "":
+			intent = state.TransferAdopt // no terminal: replace with the synced copy, after a backup
+			if f, ok := in.(*os.File); ok && isTTY(f) && linkNeedsChoice(e, pos[0]) {
+				intent = askTransfer(in, out)
+			}
+		}
+		lr, err := e.LinkWith(ctx, pos[0], *newName, *to, intent)
 		if err != nil {
 			return err
 		}
@@ -371,6 +395,14 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 			return nil
 		}
 		fmt.Fprintf(out, "linked %s (%s) -> logical profile %s %q; layers: common + %s\n", m.Path, m.Family, m.LogicalID, m.LogicalName, m.Family)
+		switch {
+		case lr.TransferErr != nil:
+			return fmt.Errorf("linked, but the first transfer did not finish (the background sync retries; linking again continues it): %w", lr.TransferErr)
+		case lr.TransferPending:
+			fmt.Fprintf(out, "  the synced profile already has data and this profile is open: close the browser and foxsync joins it by itself (%s, backup first)\n", m.FirstTransfer)
+		case lr.Transfer != nil:
+			fmt.Fprintf(out, "  first transfer (%s) done; backup: %s\n", lr.Transfer.Intent, lr.Transfer.Backup)
+		}
 		return nil
 	case "push", "pull", "sync", "status":
 		defer flushDiagCLI()
@@ -553,6 +585,29 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 	}
 	fmt.Fprint(errw, usage)
 	return usageErr("unknown command %q", cmd)
+}
+
+// linkNeedsChoice: a used (not empty) local profile, which is the only kind that has something to choose.
+func linkNeedsChoice(e *engine.Engine, sel string) bool {
+	ps, err := e.LocalProfiles()
+	if err != nil {
+		return false
+	}
+	p, err := engine.ResolveLocal(ps, sel)
+	return err == nil && p.Exists && !p.Empty
+}
+
+// askTransfer asks once how a used profile joins a synced profile that has data; adopt is the default.
+func askTransfer(in io.Reader, out io.Writer) string {
+	fmt.Fprint(out, `If the synced profile already has data, how should this profile join it?
+  [a] adopt: this profile becomes the synced copy (its own files are replaced; a backup is taken first)
+  [m] merge: keep both sides (differing values are recorded as conflicts)
+Choose a or m [a]: `)
+	l, _ := bufioLine(in)
+	if strings.HasPrefix(strings.ToLower(l), "m") {
+		return state.TransferMerge
+	}
+	return state.TransferAdopt
 }
 
 func firstNonEmpty(s ...string) string {
@@ -997,7 +1052,7 @@ func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, p
 		return err
 	}
 	defer unlock()
-	o := daemon.Options{Log: errw, Tick: tick, Version: version}
+	o := daemon.Options{Log: errw, Tick: tick, Version: version, NotifyAt: daemonNotifyAt(st)}
 	// a binary installed by hand (foxsync update, the GUI, the tray, --rollback) is picked up within a tick
 	o.Restart = func(log func(string, ...any)) { restartSelf(st, log) }
 	o.BinaryReplaced = func() bool { return release.Replaced(exePath) }

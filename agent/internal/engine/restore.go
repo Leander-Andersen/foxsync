@@ -127,6 +127,10 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	if err != nil {
 		return nil, fmt.Errorf("restore failed part-way (backup: %s): %w", backup, err)
 	}
+	if _, ok := layers[policy.Common]; ok {
+		// bookmarks that could not be written must not be taken for "deleted" by the next push (see pushLayer)
+		e.setBookmarksPending(m, res.BookmarksPending)
+	}
 	// Restoring an OLD snapshot is a revert: the profile now holds old content, and the base is the
 	// current remote head, so the next push commits the old content on top of the head (a normal
 	// fast-forward, never a 409). No "applied" fingerprint is recorded for those layers, so the
