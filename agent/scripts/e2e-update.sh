@@ -26,6 +26,7 @@ PEND=$HOMEU/.local/share/foxsync/update-available.json
 DEVF=$HOMEU/.local/share/foxsync/auto-update-device
 PIDS=""
 cleanup() {
+  [ -s "$HOMEU/.local/share/foxsync/ui-session.json" ] && kill -TERM "$(python3 -I -c "import json,sys;print(json.load(open(sys.argv[1]))['pid'])" "$HOMEU/.local/share/foxsync/ui-session.json" 2>/dev/null)" 2>/dev/null
   for p in $PIDS; do kill -TERM "$p" 2>/dev/null; done
   [ -s "$SCR/bus.pid" ] && kill -TERM "$(cat "$SCR/bus.pid")" 2>/dev/null
   [ -n "${OWN_WORKER:-}" ] && bash "$H/e2e-worker.sh" stop
