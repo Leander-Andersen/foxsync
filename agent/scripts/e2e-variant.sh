@@ -133,7 +133,7 @@ kill -TERM $DPID; wait $DPID
 check "after exit: native xulstore.json restored from the firefox layer" bash -c "! grep -q clobbered $FP/xulstore.json"
 check "a backup tarball was taken first" bash -c "ls $HOMEA/.local/share/foxsync/backups | grep -q firefox || ls $HOMEA/.local/share/foxsync/backups | grep -q '$(basename $FP)'"
 check "guard entry says restored" bash -c "grep -q '\"restored\": true' $HOMEA/.local/share/foxsync/guard.json"
-check "notification mentions variant create" grep -q "variant create" $SCR/notifications.txt
+check "the notification names the Add to Waterfox button, not a command" bash -c "grep -q 'Add to Waterfox' $SCR/notifications.txt && ! grep -q 'variant create' $SCR/notifications.txt"
 check "the contaminated native state was never pushed" bash -c "! $FS inspect 'Real profile' | grep -q 'pref  waterfox.ui.theme.*firefox' ; true"
 check "nothing was auto-deleted: the waterfox profile dir is intact" test -f $WP/prefs.js
 sed "s|$SCR|<scr>|g" $SCR/daemon.log | cut -c1-210 | head -12

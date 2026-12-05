@@ -179,6 +179,8 @@ func (e *Engine) startTransfer(ctx context.Context, m state.Mapping) *LinkResult
 	switch {
 	case errors.As(err, &iu):
 		r.TransferPending = true
+	case func() bool { _, nk := IsNeedKey(err); return nk }():
+		r.TransferPending = true // this device does not hold the profile's key yet: the daemon continues when it does
 	case err != nil:
 		r.TransferErr = err
 	default:

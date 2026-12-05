@@ -414,7 +414,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		case lr.TransferErr != nil:
 			return fmt.Errorf("linked, but the first transfer did not finish (the background sync retries; linking again continues it): %w", lr.TransferErr)
 		case lr.TransferPending:
-			fmt.Fprintf(out, "  the synced profile already has data and this profile is open: close the browser and foxsync joins it by itself (%s, backup first)\n", m.FirstTransfer)
+			fmt.Fprintf(out, "  the synced profile already has data; foxsync joins it by itself once the browser is closed and this computer has the profile's key (%s, backup first)\n", m.FirstTransfer)
 		case lr.Transfer != nil:
 			fmt.Fprintf(out, "  first transfer (%s) done; backup: %s\n", lr.Transfer.Intent, lr.Transfer.Backup)
 		}

@@ -66,7 +66,7 @@ enroll_with_approval $HOMEB machine-B > $SCR/enrollB.out 2>&1 || { cat $SCR/enro
 unset FOXSYNC_RECOVERY_KEY
 LID=$(python3 -I -c "import json;print(json.load(open('$HOMEA/.config/foxsync/config.json'))['mappings'][0]['logical_id'])")
 export FOXSYNC_HOME=$HOMEB
-$FS link xyz789.default --to $LID | sc
+$FS link xyz789.default --to $LID --merge | sc   # merge at link time (the default, adopt, would replace B's own data)
 $FS push 2>&1 | sc; echo "(no common base: refused, as designed)"
 $FS push --merge | sc
 echo "-- B's places.sqlite after the merge was applied"
