@@ -133,3 +133,8 @@ default plus per-account overrides edited by the global administrator in the web
 preview with a used / history / would-be-freed bar and a "full by" projection, and "Run cleanup now" per account.
 `foxsync status` shows the effective rules read-only; editing stays web-only. The `foxsync settings` command does not
 edit retention.
+
+**0.9.0 additions (audit, 2026-12-05):**
+- Used profile linked to an existing synced profile stalled forever (no base, only a log line, wrong GUI hints). FIXED: adopt/merge intent on the link, the daemon does the first transfer by itself after a backup, one notification, GUI/tray signal (DESIGN 35.1).
+- Bookmarks not applied to a profile without places.sqlite were later tombstoned on all devices. FIXED: `bookmarks_pending` flag, pushes leave bookmarks alone, applied (merged with local additions) after the browser ran once (DESIGN 35.2).
+- Cross-browser notification told the user to run a CLI command. FIXED: names the button and opens the profile page; "remote changes waiting" desktop notification removed (DESIGN 35.3).

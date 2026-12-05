@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"time"
 
+	"foxsync/internal/merge"
+	"foxsync/internal/places"
+	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
 )
 
@@ -212,11 +215,51 @@ func (e *Engine) applyPendingBookmarks(ctx context.Context, m state.Mapping) err
 	if base, _ := e.St.Base(m.Key(), "common"); base != head {
 		return errors.New("the synced profile changed meanwhile; the bookmarks are added in the next round")
 	}
+	dbPath := filepath.Join(m.Path, "places.sqlite")
+	if ver, err := places.UserVersion(dbPath); err != nil || !places.KnownSchemas[ver] {
+		// not a database foxsync can write to: say so without a backup and restore on every retry
+		return fmt.Errorf("places.sqlite has a schema foxsync does not know yet; the synced bookmarks wait (user_version %d)", ver)
+	}
+	merged := e.mergedPendingBookmarks(ctx, m, head)
 	if _, err := e.RestoreProfile(ctx, m, RestoreOpts{Layers: []string{"common"}}); err != nil {
-		return err
+		return err // backed up first; the head's bookmarks replace the browser's own set
 	}
 	if e.freshMapping(m).BookmarksPending {
 		return errors.New("the synced bookmarks could not be written into places.sqlite yet")
 	}
+	if merged != nil {
+		// keep what the user added in the new profile meanwhile: the next push sends it as an ordinary local change
+		if _, err := places.Apply(dbPath, merged); err != nil {
+			e.warnf("could not keep the bookmarks added in %s meanwhile: %v (they are in the backup)", m.Path, err)
+		}
+	}
 	return nil
+}
+
+// mergedPendingBookmarks is the union of the synced bookmarks (head of the common layer) and the bookmarks the profile's
+// own places.sqlite holds now, by the same three-way merge a push uses with an empty base. Nil when the profile has
+// nothing the synced set lacks (or anything could not be read): then the head's bookmarks simply apply.
+func (e *Engine) mergedPendingBookmarks(ctx context.Context, m state.Mapping, head string) *places.Tree {
+	local, err := places.Extract(filepath.Join(m.Path, "places.sqlite"))
+	if err != nil || local == nil {
+		return nil
+	}
+	se, err := e.scoped(ctx, m.LogicalID)
+	if err != nil {
+		return nil
+	}
+	_, _, man, err := se.LoadHeadManifest(ctx, m.LogicalID, "common", head)
+	if err != nil || man.Bookmarks == nil {
+		return nil
+	}
+	res, err := merge.Merge(nil, &snapshot.Manifest{Layer: "common", Bookmarks: local}, &snapshot.Manifest{Layer: "common", Bookmarks: man.Bookmarks}, merge.Options{Now: time.Now().Unix(), TmpDir: e.St.TmpDir()})
+	if err != nil || res.Manifest.Bookmarks == nil {
+		return nil
+	}
+	b, _ := local.Counts()
+	hb, _ := man.Bookmarks.Counts()
+	if len(res.Manifest.Bookmarks.Nodes) <= len(man.Bookmarks.Nodes) && b <= hb {
+		return nil
+	}
+	return res.Manifest.Bookmarks
 }

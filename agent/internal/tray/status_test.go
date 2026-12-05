@@ -143,3 +143,21 @@ func TestWaitingDevices(t *testing.T) {
 		t.Fatal("not forgotten")
 	}
 }
+
+func TestComputeWaitingToJoin(t *testing.T) {
+	d := t.TempDir()
+	st := &state.State{Env: paths.Env{Home: d, ConfigDir: d + "/c", DataDir: d + "/d"}}
+	cfg := &state.Config{Server: "http://127.0.0.1:1", DeviceID: "d", Mappings: []state.Mapping{{Path: d + "/p", Family: "waterfox", LogicalID: "01HZZZZZZZZZZZZZZZZZZZZZZZ", LogicalName: "x", FirstTransfer: state.TransferAdopt}}}
+	if err := st.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	mk, _ := crypt.NewMasterKey()
+	if _, err := st.AddKey("01HZZZZZZZZZZZZZZZZZZZZZZZ", mk); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = st.UpdateSetup(func(s *state.Setup) { s.Done = true })
+	s := Compute(st, time.Now(), false, false)
+	if s.Kind != KindAttention || !strings.Contains(s.Line, "Waterfox to close to join") {
+		t.Fatalf("got %+v", s)
+	}
+}

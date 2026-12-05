@@ -878,7 +878,9 @@ func (d *Daemon) logResults(msg string, m state.Mapping, res []engine.LayerResul
 	}
 }
 
-// checkWaiting tells the user (once per remote state) that remote changes wait for a restart.
+// checkWaiting logs (once per remote state) that remote changes wait for the browser to close. There is no desktop
+// notification: the changes are applied by themselves when the browser closes, and a push by the other variant of
+// the same profile on this computer would only make it noise.
 func (d *Daemon) checkWaiting(ctx context.Context, e *engine.Engine, m state.Mapping, w *watch) {
 	var key []string
 	for _, l := range []string{"common", m.Family} {
@@ -901,7 +903,6 @@ func (d *Daemon) checkWaiting(ctx context.Context, e *engine.Engine, m state.Map
 	}
 	w.notified = k
 	d.log("info", "remote changes are waiting for the browser to close", "profile", m.LogicalID)
-	d.notify("foxsync", fmt.Sprintf("Profile %q has remote changes. Close the browser and reopen it to apply them.", m.LogicalName))
 }
 
 // guard implements the cross-browser guard (DESIGN 6.4). It returns true while the profile must

@@ -21,6 +21,9 @@ chmod +x $SCR/bin/notify-send
 
 # ---- machine A: Firefox profile with bookmarks, pushed ----
 mkprofile $HOMEA .mozilla/firefox abc123.default-release
+# a Places schema version foxsync does not know: no Places seed can be made from it, so the join below has to leave
+# the bookmarks pending (what any seeding failure does)
+python3 -I -c "import sqlite3;d=sqlite3.connect('$HOMEA/.mozilla/firefox/abc123.default-release/places.sqlite');d.execute('PRAGMA user_version=9999');d.commit()"
 export FOXSYNC_HOME=$HOMEA
 enroll_with_approval $HOMEA machine-A > $SCR/enrollA.out 2>&1 || { cat $SCR/enrollA.out; exit 1; }
 $FS link default-release --new "Main profile" >/dev/null
@@ -37,6 +40,7 @@ mkfx() { # <dir> <pref name> <value>: a used profile with a local-only pref and 
 mkfx fx1 browser.tabs.warnOnClose false
 mkfx fx2 browser.tabs.warnOnCloseOtherTabs false
 mkfx fx3 browser.tabs.warnOnOpen false
+sed -i '/homepage/d' $FXR/fx2/prefs.js $FXR/fx3/prefs.js   # only fx1 has its own homepage: a differing value would be a recorded conflict, not a union
 printf '[Profile0]\nName=fx1\nIsRelative=1\nPath=fx1\nDefault=1\n\n[Profile1]\nName=fx2\nIsRelative=1\nPath=fx2\n\n[Profile2]\nName=fx3\nIsRelative=1\nPath=fx3\n\n[General]\nStartWithLastProfile=1\n' > $FXR/profiles.ini
 enroll_with_approval $HOMEB machine-B > $SCR/enrollB.out 2>&1 || { cat $SCR/enrollB.out; exit 1; }
 unset FOXSYNC_RECOVERY_KEY
@@ -70,7 +74,7 @@ for m in c['mappings']:
     if m['path'].endswith('/fx3'): m.pop('first_transfer',None)
 json.dump(c,open(f,'w'),indent=1)
 PY
-check "nothing was changed in the three profiles yet" bash -c "grep -q local-fx1 $FXR/fx1/prefs.js && grep -q local-fx2 $FXR/fx2/prefs.js && grep -q local-fx3 $FXR/fx3/prefs.js"
+check "nothing was changed in the three profiles yet" bash -c "grep -q local-fx1 $FXR/fx1/prefs.js && ! grep -q example.org/start $FXR/fx2/prefs.js && ! grep -q example.org/start $FXR/fx3/prefs.js"
 
 LOG=$SCR/daemon.log
 PATH=$SCR/bin:$PATH $FS daemon --tick 1s --push-every 3s --poll-every 1s 2> $LOG & DPID=$!
@@ -80,13 +84,13 @@ check "the daemon logged that each profile waits for the browser" bash -c "[ \$(
 check "the old link was treated as merge and that was logged" grep -q "treating it as merge" $LOG
 check "one desktop notification per profile (not on every tick)" bash -c "[ \$(grep -c 'Close Firefox' $SCR/notifications.txt) -eq 3 ]"
 check "the notification names the profile" bash -c "grep -q 'fx1' $SCR/notifications.txt"
-check "still untouched while the browser runs" bash -c "grep -q local-fx1 $FXR/fx1/prefs.js && grep -q local-fx2 $FXR/fx2/prefs.js"
+check "still untouched while the browser runs" bash -c "grep -q local-fx1 $FXR/fx1/prefs.js && grep -q warnOnCloseOtherTabs $FXR/fx2/prefs.js && ! grep -q example.org/start $FXR/fx2/prefs.js"
 rm -f $FXR/fx1/lock $FXR/fx2/lock $FXR/fx3/lock
 wait_for 40 bash -c "[ \$(grep -c 'first transfer finished' $LOG) -ge 3 ]"
 sleep 3
 check "all three first transfers finished by themselves" bash -c "[ \$(grep -c 'first transfer finished' $LOG) -eq 3 ]"
 check "adopt: the profile now has the synced homepage, not its own" bash -c "grep -q 'example.org/start' $FXR/fx1/prefs.js && ! grep -q local-fx1 $FXR/fx1/prefs.js"
-check "merge: the local-only pref is kept and the synced homepage came in" bash -c "grep -q warnOnCloseOtherTabs $FXR/fx2/prefs.js && grep -q 'example.org/start\|local-fx2' $FXR/fx2/prefs.js"
+check "merge: the local-only pref is kept and the synced homepage came in" bash -c "grep -q warnOnCloseOtherTabs $FXR/fx2/prefs.js && grep -q 'example.org/start' $FXR/fx2/prefs.js"
 check "the old link: kept both sides (merge)" bash -c "grep -q warnOnOpen $FXR/fx3/prefs.js"
 check "a backup of each profile was taken first" bash -c "[ \$(ls $HOMEB/.local/share/foxsync/backups | grep -c 'fx[123]') -ge 3 ]"
 check "no first_transfer is left on any link" bash -c "! grep -q first_transfer $HOMEB/.config/foxsync/config.json"
@@ -115,11 +119,21 @@ printf '[Profile0]\nName=wf1\nIsRelative=1\nPath=wf1.default\nDefault=1\n\n[Prof
 export FOXSYNC_HOME=$HOMEB
 $FS link wf1.default --to $LID | sc | tee $SCR/join1.out
 check "precondition: the new Waterfox profile has no places.sqlite after the join" bash -c "[ ! -e $WFR/wf1.default/places.sqlite ]"
+python3 -I -c "import sqlite3;d=sqlite3.connect('$HOMEA/.mozilla/firefox/abc123.default-release/places.sqlite');d.execute('PRAGMA user_version=86');d.commit()"   # A can apply changes again
 check "the bookmarks are flagged as pending on the link" grep -q bookmarks_pending $HOMEB/.config/foxsync/config.json
 echo "-- the browser runs, creates its own places.sqlite (default bookmarks only), foxsync pushes"
 sleep 1000 & BPID=$!
 ln -s "127.0.0.1:+$BPID" $WFR/wf1.default/lock
 cp $FRESH $WFR/wf1.default/places.sqlite
+# ...and the user adds a bookmark of their own in the new profile meanwhile
+python3 -I - $WFR/wf1.default/places.sqlite <<'PY'
+import sqlite3,sys
+d=sqlite3.connect(sys.argv[1])
+d.execute("insert into moz_places (url,title,guid,url_hash) values ('https://local-added.example/','Local added','LLLLLLLLLLLL',1)")
+pid=d.execute("select id from moz_places where guid='LLLLLLLLLLLL'").fetchone()[0]
+d.execute("insert into moz_bookmarks (type,fk,parent,position,title,dateAdded,lastModified,guid) values (1,?,(select id from moz_bookmarks where guid='menu________'),0,'Local added',1000,2000,'bmLocalAdd01')",(pid,))
+d.commit()
+PY
 echo 'user_pref("browser.startup.homepage", "https://wf1-edit.example/");' >> $WFR/wf1.default/prefs.js
 $FS push | sc
 $FS inspect "Main profile" | sc | grep -E "^layer common|bookmarks:" | tee $SCR/inspect1.out
@@ -127,25 +141,38 @@ check "the push from the new profile does not tombstone any bookmark" bash -c "g
 check "...and the synced bookmarks are all still in the common layer" bash -c "grep 'bookmarks:' $SCR/inspect1.out | head -1 | grep -q ' 2 bookmarks'"
 export FOXSYNC_HOME=$HOMEA
 $FS sync | sc
-check "device A kept both bookmarks" bash -c "bm_of $PA/places.sqlite | grep -q bmExample001 && bm_of $PA/places.sqlite | grep -q bmWaterfox01"
+check "device A kept both bookmarks" bash -c "bm_user $PA/places.sqlite | grep -q bmExample001 && bm_user $PA/places.sqlite | grep -q bmWaterfox01"
 export FOXSYNC_HOME=$HOMEB
 echo "-- the browser closes: bookmarks are added"
 kill $BPID; wait $BPID 2>/dev/null; rm -f $WFR/wf1.default/lock
 $FS sync | sc
 check "the synced bookmarks are in the new profile's places.sqlite" bash -c "bm_user $WFR/wf1.default/places.sqlite | grep -q 'Example' && bm_user $WFR/wf1.default/places.sqlite | grep -q 'Waterfox'"
+check "the bookmark added in the new profile meanwhile was merged in, not replaced" bash -c "bm_user $WFR/wf1.default/places.sqlite | grep -q 'Local added'"
 check "places.sqlite is still a sound database" bash -c "[ \$(places_check $WFR/wf1.default/places.sqlite) = ok ]"
 check "the pending flag is gone" bash -c "! grep -q bookmarks_pending $HOMEB/.config/foxsync/config.json || ! grep -q bookmarks_pending <(python3 -I -c \"
 import json
 print([m for m in json.load(open('$HOMEB/.config/foxsync/config.json'))['mappings'] if m['path'].endswith('/wf1.default')][0])\")"
+$FS sync | sc
+check "the bookmark added meanwhile reached device A as an ordinary local change" bash -c "export FOXSYNC_HOME=$HOMEA; $FS sync >/dev/null; bm_user $PA/places.sqlite | grep -q bmLocalAdd01"
 check "the edit made in the new profile reached the server" bash -c "export FOXSYNC_HOME=$HOMEA; $FS sync >/dev/null; grep -q wf1-edit $PA/prefs.js"
 export FOXSYNC_HOME=$HOMEA
-check "device A still has both bookmarks" bash -c "bm_of $PA/places.sqlite | grep -q bmExample001 && bm_of $PA/places.sqlite | grep -q bmWaterfox01"
+check "device A still has both bookmarks" bash -c "bm_user $PA/places.sqlite | grep -q bmExample001 && bm_user $PA/places.sqlite | grep -q bmWaterfox01"
 export FOXSYNC_HOME=$HOMEB
 $FS push | sc | tee $SCR/push-after.out
 check "afterwards nothing is pushed again" bash -c "! grep -q pushed $SCR/push-after.out"
 
 echo "-- second profile: the daemon does it"
 $FS link wf2.default --to $LID | sc
+# (it already has the Waterfox layer, so the join restored a places.sqlite; make it look like a join that could not)
+rm -f $WFR/wf2.default/places.sqlite*
+python3 -I - <<PY
+import json
+f='$HOMEB/.config/foxsync/config.json'
+c=json.load(open(f))
+for m in c['mappings']:
+    if m['path'].endswith('/wf2.default'): m['bookmarks_pending']=True
+json.dump(c,open(f,'w'),indent=1)
+PY
 cp $FRESH $WFR/wf2.default/places.sqlite
 LOG2=$SCR/daemon2.log
 PATH=$SCR/bin:$PATH $FS daemon --tick 1s --push-every 3s --poll-every 1s 2> $LOG2 & DPID=$!
@@ -155,6 +182,6 @@ check "the daemon added the bookmarks after the browser closed" bash -c "bm_user
 check "...after a backup" bash -c "ls $HOMEB/.local/share/foxsync/backups | grep -q wf2"
 export FOXSYNC_HOME=$HOMEA
 $FS sync >/dev/null
-check "device A still has both bookmarks after that too" bash -c "bm_of $PA/places.sqlite | grep -q bmExample001 && bm_of $PA/places.sqlite | grep -q bmWaterfox01"
+check "device A still has both bookmarks after that too" bash -c "bm_user $PA/places.sqlite | grep -q bmExample001 && bm_user $PA/places.sqlite | grep -q bmWaterfox01"
 sed "s|$SCR|<scr>|g" $LOG | cut -c1-200 | head -30
 finish

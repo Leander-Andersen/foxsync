@@ -40,11 +40,12 @@ export FOXSYNC_HOME=$HOMEB; wait_for 30 bash -c "$FS sync >/dev/null 2>&1; grep 
 check "B received the edit made while A's browser was open" grep -q 'edited-while-open' $PB/prefs.js
 echo "##### B changes something while A's browser is still open: noticed, notified, NOT applied"
 setpref $PB/prefs.js browser.toolbars.bookmarks.visibility '"never"'; $FS push >/dev/null
-wait_for 20 grep -q "remote changes" $SCR/notifications.txt; sleep 3   # a few more polls: it must not notify again
+wait_for 20 grep -q "remote changes are waiting" $LOG; sleep 3   # a few more polls: it must not log again
 export FOXSYNC_HOME=$HOMEA
 check "A's profile is untouched while its browser runs" bash -c "! grep -q 'visibility\", \"never\"' $PA/prefs.js"
-check "notify-send was called (remote changes wait)" grep -q "remote changes" $SCR/notifications.txt
-check "notified once, not on every poll" bash -c "[ \$(grep -c 'remote changes' $SCR/notifications.txt) -eq 1 ]"
+check "the waiting remote change is logged" grep -q "remote changes are waiting" $LOG
+check "logged once, not on every poll" bash -c "[ \$(grep -c 'remote changes are waiting' $LOG) -eq 1 ]"
+check "no desktop notification is shown for it (applied by itself when the browser closes)" bash -c "! grep -q 'remote changes' $SCR/notifications.txt 2>/dev/null"
 echo "##### last edit, then the browser exits: final push, then pull + apply"
 setpref $PA/prefs.js browser.startup.homepage '"https://last-edit-before-exit.example/"'
 kill $BPID; wait $BPID 2>/dev/null; rm -f $PA/lock

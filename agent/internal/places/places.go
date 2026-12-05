@@ -350,12 +350,29 @@ func applyTx(db *sql.DB, t *Tree) (res ApplyResult, err error) {
 		ids[g] = id
 	}
 	rows.Close()
-	for g := range RootGUIDs {
-		if _, ok := t.Nodes[g]; ok {
-			if _, ok := ids[g]; !ok {
-				return res, fmt.Errorf("local places.sqlite lacks root %s", g)
-			}
+	// A browser that has only just started may not have made every root folder yet (newer Firefox makes toolbar,
+	// unfiled and mobile on demand): add the missing ones as the browser itself would.
+	rootTitle := map[string]string{"menu________": "menu", "toolbar_____": "toolbar", "unfiled_____": "unfiled", "mobile______": "mobile", "tags________": "tags"}
+	for _, g := range []string{"menu________", "toolbar_____", "unfiled_____", "mobile______", "tags________"} {
+		if _, ok := t.Nodes[g]; !ok {
+			continue
 		}
+		if _, ok := ids[g]; ok {
+			continue
+		}
+		rootID, ok := ids["root________"]
+		if !ok {
+			return res, fmt.Errorf("local places.sqlite lacks root %s", g)
+		}
+		var pos int
+		_ = tx.QueryRow(`SELECT COUNT(*) FROM moz_bookmarks WHERE parent=?`, rootID).Scan(&pos)
+		now := time.Now().UnixMicro()
+		r, ierr := tx.Exec(`INSERT INTO moz_bookmarks (type, parent, position, title, dateAdded, lastModified, guid) VALUES (2,?,?,?,?,?,?)`,
+			rootID, pos, rootTitle[g], now, now, g)
+		if ierr != nil {
+			return res, fmt.Errorf("add root %s: %w", g, ierr)
+		}
+		ids[g], _ = r.LastInsertId()
 	}
 
 	// Parents before children: breadth-first from the roots.
