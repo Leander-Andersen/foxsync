@@ -1,15 +1,17 @@
-import policy from "../../policy/default.json";
 import { pruneOldReleases } from "./agent";
 import { pruneDiag } from "./diag";
+import { foldAndDelete, recountProfiles } from "./fold";
+import { pruneSnapshots } from "./prune";
+import { STMTS_PER_BATCH } from "./limits";
 import { blobKey } from "./util";
+
+export { foldAndDelete, pruneSnapshots };
 
 const DAY = 24 * 3600 * 1000;
 const GC_GRACE_MS = DAY;
 const B32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const ORPHAN_REFS_EVERY_MS = 7 * DAY;
-const PRUNE_BATCH = 100;
 const CONVERT_BATCH = 50;
-const STMTS_PER_BATCH = 40;
 
 function ulidPrefixAt(ms: number): string {
   let t = ms;
@@ -26,133 +28,6 @@ export interface GcStats {
   blobsDeleted: number;
   orphanRefsDeleted: number;
   snapshotsConverted: number;
-}
-
-/*
- * Snapshot references (DESIGN section 33). snapshot_blobs holds reference events, not full sets:
- *   dead = 0 "birth": the blob is in the snapshot and not in its ref parent's set
- *   dead = 1 "death": the blob is in the ref parent's set and not in the snapshot
- * snapshots.ref_base = 1 means the births are the complete set (legacy rows, chain walks stop);
- * ref_base = 0 means set(S) = set(ref_parent(S)) + births - deaths. ref_parent is NULL or names an existing snapshot.
- *
- * Invariants kept here:
- *  - pruning a snapshot P folds P's events into each snapshot that has P as ref parent (the child's own
- *    event on the same blob wins) and re-points the child, so the set of every remaining snapshot is unchanged;
- *  - a blob is referenced iff some birth row names it: such a row sits on an existing snapshot, which contains the blob.
- */
-
-/** Statements that remove snapshot `id` (?1) from the reference graph without changing any other snapshot's set. */
-function foldStatements(db: D1Database, id: string): D1PreparedStatement[] {
-  const baseOfP = "(SELECT ref_base FROM snapshots WHERE id = ?1)";
-  const parentOfP = "(SELECT ref_parent FROM snapshots WHERE id = ?1)";
-  return [
-    // P is a delta: move its events to the children. INSERT OR IGNORE: a child's own event on a blob wins.
-    // Deaths are pointless when P has no ref parent (nothing above to remove the blob from).
-    db
-      .prepare(
-        `INSERT OR IGNORE INTO snapshot_blobs (snapshot_id, blob_id, dead)
-         SELECT c.id, e.blob_id, e.dead FROM snapshots c JOIN snapshot_blobs e ON e.snapshot_id = ?1
-          WHERE c.ref_parent = ?1 AND ${baseOfP} = 0 AND (e.dead = 0 OR ${parentOfP} IS NOT NULL)`,
-      )
-      .bind(id),
-    // P is a base (full set): its children become bases holding P's set with their own events applied.
-    db
-      .prepare(
-        `INSERT OR IGNORE INTO snapshot_blobs (snapshot_id, blob_id, dead)
-         SELECT c.id, e.blob_id, 0 FROM snapshots c JOIN snapshot_blobs e ON e.snapshot_id = ?1
-          WHERE c.ref_parent = ?1 AND e.dead = 0 AND ${baseOfP} = 1`,
-      )
-      .bind(id),
-    db
-      .prepare(
-        `DELETE FROM snapshot_blobs WHERE dead = 1 AND ${baseOfP} = 1
-            AND snapshot_id IN (SELECT id FROM snapshots WHERE ref_parent = ?1)`,
-      )
-      .bind(id),
-    db
-      .prepare(
-        `UPDATE snapshots SET
-           ref_base = (SELECT p.ref_base FROM snapshots p WHERE p.id = ?1),
-           ref_parent = (SELECT CASE WHEN p.ref_base = 1 THEN NULL ELSE p.ref_parent END FROM snapshots p WHERE p.id = ?1)
-          WHERE ref_parent = ?1 AND EXISTS (SELECT 1 FROM snapshots WHERE id = ?1)`,
-      )
-      .bind(id),
-    db.prepare("DELETE FROM snapshot_blobs WHERE snapshot_id = ?1").bind(id),
-    db.prepare("DELETE FROM snapshots WHERE id = ?1").bind(id),
-  ];
-}
-
-/** Delete snapshots (never a head), folding their reference rows into their ref children in the same D1 batch. */
-export async function foldAndDelete(env: Env, ids: string[]): Promise<number> {
-  if (ids.length === 0) return 0;
-  const { results: heads } = await env.DB.prepare(
-    "SELECT snapshot_id FROM layer_heads WHERE snapshot_id IN (SELECT value FROM json_each(?1))",
-  )
-    .bind(JSON.stringify(ids))
-    .all<{ snapshot_id: string }>();
-  const skip = new Set(heads.map((h) => h.snapshot_id));
-  const todo = ids.filter((i) => !skip.has(i));
-  // Oldest first, and a snapshot's six statements stay in one batch (a transaction).
-  let stmts: D1PreparedStatement[] = [];
-  for (const id of todo) {
-    const s = foldStatements(env.DB, id);
-    if (stmts.length + s.length > STMTS_PER_BATCH) {
-      await env.DB.batch(stmts);
-      stmts = [];
-    }
-    stmts.push(...s);
-  }
-  if (stmts.length) await env.DB.batch(stmts);
-  return todo.length;
-}
-
-/** Recount the reference rows of profiles whose rows the cron changed (the per-account quota reads the counters). */
-async function recountProfiles(env: Env, profiles: Iterable<string>): Promise<void> {
-  const stmts = [...profiles].map((p) =>
-    env.DB
-      .prepare(
-        `INSERT OR REPLACE INTO profile_refs (profile_id, n_rows)
-         SELECT ?1, COUNT(*) FROM snapshot_blobs WHERE snapshot_id IN (SELECT id FROM snapshots WHERE profile_id = ?1)`,
-      )
-      .bind(p),
-  );
-  for (let i = 0; i < stmts.length; i += STMTS_PER_BATCH) await env.DB.batch(stmts.slice(i, i + STMTS_PER_BATCH));
-}
-
-/**
- * Retention: keep everything for keep_all_days, then newest snapshot per UTC day until keep_daily_days. Heads are never
- * pruned. Reference rows are folded into the surviving children in the same batch as the delete.
- */
-export async function pruneSnapshots(env: Env, now: number): Promise<number> {
-  const keepAll = now - policy.retention.keep_all_days * DAY;
-  const keepDaily = now - policy.retention.keep_daily_days * DAY;
-  let total = 0;
-  const touched = new Set<string>();
-  for (let i = 0; i < 50; i++) {
-    // The day test is a created_at range on the (profile_id, layer, created_at) index, not a division per row.
-    const { results } = await env.DB.prepare(
-      `SELECT s.id AS id, s.profile_id AS profile_id FROM snapshots s
-        WHERE s.created_at < ?1
-          AND NOT EXISTS (SELECT 1 FROM layer_heads h WHERE h.snapshot_id = s.id)
-          AND (s.created_at < ?2 OR EXISTS (
-               SELECT 1 FROM snapshots n
-                WHERE n.profile_id = s.profile_id AND n.layer = s.layer
-                  AND n.created_at >= (s.created_at / 86400000) * 86400000
-                  AND n.created_at < (s.created_at / 86400000) * 86400000 + 86400000
-                  AND (n.created_at > s.created_at OR (n.created_at = s.created_at AND n.id > s.id))))
-        ORDER BY s.created_at, s.id
-        LIMIT ${PRUNE_BATCH}`,
-    )
-      .bind(keepAll, keepDaily)
-      .all<{ id: string; profile_id: string }>();
-    if (results.length === 0) break;
-    const n = await foldAndDelete(env, results.map((r) => r.id));
-    for (const r of results) touched.add(r.profile_id);
-    total += n;
-    if (n === 0 || results.length < PRUNE_BATCH) break;
-  }
-  await recountProfiles(env, touched);
-  return total;
 }
 
 /**
@@ -278,6 +153,8 @@ export async function cleanupOwners(env: Env): Promise<void> {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM blob_owners WHERE blob_id NOT IN (SELECT id FROM blobs)"),
     env.DB.prepare("DELETE FROM blob_owners WHERE account_id NOT IN (SELECT id FROM accounts)"),
+    env.DB.prepare("DELETE FROM account_retention WHERE account_id NOT IN (SELECT id FROM accounts)"),
+    env.DB.prepare("DELETE FROM usage_daily WHERE account_id NOT IN (SELECT id FROM accounts)"),
   ]);
 }
 

@@ -1,3 +1,5 @@
+import { BUILTIN_LIMIT_BYTES, type Rules } from "./retention";
+import { effectiveFor } from "./retentionConfig";
 import { HttpError } from "./util";
 
 /**
@@ -8,8 +10,11 @@ import { HttpError } from "./util";
  */
 export type QuotaKind = "storage_bytes" | "snapshot_rows" | "commits_per_day";
 
-/** Defaults; an administrator can override storage per account (accounts.quota_bytes, NULL = default). */
-export const DEFAULT_QUOTA_BYTES = 20 * 1024 * 1024 * 1024; // 20 GiB of stored blobs (R2), owner decision 2026-12-03
+/**
+ * Built-in storage limit; an administrator can change the environment default (retention_settings) and override it per
+ * account (accounts.quota_bytes, NULL = the default). 0.9.0: reaching it also triggers pruning (DESIGN section 34).
+ */
+export const DEFAULT_QUOTA_BYTES = BUILTIN_LIMIT_BYTES; // 20 GiB of stored blobs (R2), owner decision 2026-12-03
 export const DEFAULT_QUOTA_SNAPSHOT_ROWS = 200_000; // snapshot_blobs rows per account
 export const DEFAULT_QUOTA_COMMITS_PER_DAY = 2_000; // commits per account per UTC day
 
@@ -31,6 +36,9 @@ export function secondsToUtcMidnight(now: number): number {
   return Math.max(1, Math.ceil(((utcDay(now) + 1) * DAY_MS - now) / 1000));
 }
 
+/** SQL: the administrator-set environment default limit (NULL while none is stored). */
+const DEFAULT_LIMIT_SQL = "(SELECT storage_limit_bytes FROM retention_settings WHERE id = 1)";
+
 export interface Usage {
   storage_bytes_used: number;
   /** effective limit: the per-account override or the default */
@@ -39,22 +47,26 @@ export interface Usage {
   storage_bytes_overridden: boolean;
   commits_today: number;
   commits_per_day_limit: number;
+  /** the backup retention rules in force for this account (read-only for devices; editing is admin/web only) */
+  retention: { rules: Rules; rules_overridden: boolean };
 }
 
 /** One account's current usage against its limits (two indexed single-row reads). */
 export async function getUsage(env: Env, accountId: string, now = Date.now()): Promise<Usage> {
   const [a, c] = await env.DB.batch([
-    env.DB.prepare("SELECT used_bytes, quota_bytes FROM accounts WHERE id = ?1").bind(accountId),
+    env.DB.prepare(`SELECT used_bytes, quota_bytes, ${DEFAULT_LIMIT_SQL} AS default_bytes FROM accounts WHERE id = ?1`).bind(accountId),
     env.DB.prepare("SELECT n FROM commit_counts WHERE account_id = ?1 AND day = ?2").bind(accountId, utcDay(now)),
   ]);
-  const acc = a?.results[0] as { used_bytes: number; quota_bytes: number | null } | undefined;
+  const acc = a?.results[0] as { used_bytes: number; quota_bytes: number | null; default_bytes: number | null } | undefined;
   const cnt = c?.results[0] as { n: number } | undefined;
+  const pol = await effectiveFor(env, accountId);
   return {
     storage_bytes_used: acc?.used_bytes ?? 0,
-    storage_bytes_limit: acc?.quota_bytes ?? DEFAULT_QUOTA_BYTES,
+    storage_bytes_limit: acc?.quota_bytes ?? acc?.default_bytes ?? DEFAULT_QUOTA_BYTES,
     storage_bytes_overridden: acc?.quota_bytes != null,
     commits_today: cnt?.n ?? 0,
     commits_per_day_limit: DEFAULT_QUOTA_COMMITS_PER_DAY,
+    retention: { rules: pol.rules, rules_overridden: pol.rules_overridden },
   };
 }
 
@@ -65,11 +77,11 @@ export async function getUsage(env: Env, accountId: string, now = Date.now()): P
  */
 export async function checkStorage(env: Env, accountId: string, addBytes: number, alreadyOwned: boolean): Promise<void> {
   if (alreadyOwned) return;
-  const a = await env.DB.prepare("SELECT used_bytes, quota_bytes FROM accounts WHERE id = ?1")
+  const a = await env.DB.prepare(`SELECT used_bytes, quota_bytes, ${DEFAULT_LIMIT_SQL} AS default_bytes FROM accounts WHERE id = ?1`)
     .bind(accountId)
-    .first<{ used_bytes: number; quota_bytes: number | null }>();
+    .first<{ used_bytes: number; quota_bytes: number | null; default_bytes: number | null }>();
   if (!a) return; // account merged away: the later ownership insert is a no-op anyway
-  const limit = a.quota_bytes ?? DEFAULT_QUOTA_BYTES;
+  const limit = a.quota_bytes ?? a.default_bytes ?? DEFAULT_QUOTA_BYTES;
   if (a.used_bytes + addBytes > limit) throw quotaExceeded("storage_bytes", limit, a.used_bytes);
 }
 

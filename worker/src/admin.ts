@@ -1,5 +1,6 @@
 import { bootstrapAdmins, revokeDevice, type UserCtx } from "./auth";
-import { recomputeAccountStmt, DEFAULT_QUOTA_BYTES } from "./quota";
+import { recomputeAccountStmt } from "./quota";
+import { loadDefaults } from "./retentionConfig";
 import { HttpError, auditStmt, bad, guard, guardedBatch, json, normalizeEmail, parseUlid, readJson, ulid, validName } from "./util";
 
 type Row = Record<string, unknown>;
@@ -45,7 +46,7 @@ export async function getAccount(env: Env, id: string): Promise<Response> {
     env.DB.prepare("SELECT id, name, key_id, created_at, deleted_at FROM profiles WHERE account_id = ?1 ORDER BY created_at LIMIT 1000").bind(id),
     env.DB.prepare("SELECT key_id, created_at FROM account_keys WHERE account_id = ?1 ORDER BY key_id").bind(id),
   ]);
-  return json({ ...acc, quota_default_bytes: DEFAULT_QUOTA_BYTES, identities: ids?.results, devices: devs?.results, profiles: profs?.results, keys: keys?.results });
+  return json({ ...acc, quota_default_bytes: (await loadDefaults(env)).limit_bytes, identities: ids?.results, devices: devs?.results, profiles: profs?.results, keys: keys?.results });
 }
 
 export async function setDisabled(env: Env, actor: UserCtx, id: string, disabled: boolean): Promise<Response> {
@@ -76,7 +77,7 @@ export async function setQuota(req: Request, env: Env, actor: UserCtx, id: strin
     env.DB.prepare("UPDATE accounts SET quota_bytes = ?1 WHERE id = ?2").bind(q, id),
     auditStmt(env, actor.email, "account.quota", id, { quota_bytes: q, previous: prev.quota_bytes }),
   ]);
-  return json({ ok: true, quota_bytes: q, effective_bytes: q ?? DEFAULT_QUOTA_BYTES });
+  return json({ ok: true, quota_bytes: q, effective_bytes: q ?? (await loadDefaults(env)).limit_bytes });
 }
 
 // ---- identities ----

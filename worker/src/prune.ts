@@ -1,0 +1,140 @@
+import { foldAndDelete, recountProfiles } from "./fold";
+import { planAccount, type ModelEvent, type ModelSnap, type Plan } from "./retention";
+import { effective, loadDefaults, loadRuleOverrides, type Override, type Policy, type RuleOverride } from "./retentionConfig";
+
+const PRUNE_BATCH = 100;
+
+/** Accounts a pass looks at. `override` replaces the stored override (the preview); absent = use what is stored. */
+export interface AccountRow {
+  id: string;
+  name: string;
+  used_bytes: number;
+  quota_bytes: number | null;
+}
+
+/** Everything one account's plan needs, read in a handful of statements for all accounts at once. */
+export interface Models {
+  accounts: AccountRow[];
+  /** "" holds snapshots whose profile has no account (legacy rows): default rules, no limit */
+  snaps: Map<string, ModelSnap[]>;
+  events: Map<string, ModelEvent[]>;
+}
+
+/**
+ * Load the reference model of one account, or of every account (accountId null). Batched: one statement for the
+ * accounts, one for the snapshots, one for the reference rows (with blob sizes). No per-account round trips.
+ */
+export async function loadModels(env: Env, accountId: string | null): Promise<Models> {
+  const [a, s, e] = await env.DB.batch([
+    env.DB.prepare(
+      "SELECT id, name, used_bytes, quota_bytes FROM accounts WHERE (?1 IS NULL OR id = ?1) ORDER BY created_at, id LIMIT 500",
+    ).bind(accountId),
+    env.DB.prepare(
+      `SELECT s.id AS id, s.profile_id AS profile_id, s.layer AS layer, s.created_at AS created_at, s.ref_parent AS ref_parent,
+              s.ref_base AS ref_base, s.manifest_blob AS manifest_blob, COALESCE(mb.size, 0) AS manifest_size,
+              COALESCE(p.account_id, '') AS account_id,
+              EXISTS (SELECT 1 FROM layer_heads h WHERE h.snapshot_id = s.id) AS head
+         FROM snapshots s LEFT JOIN profiles p ON p.id = s.profile_id LEFT JOIN blobs mb ON mb.id = s.manifest_blob
+        WHERE (?1 IS NULL OR p.account_id = ?1)`,
+    ).bind(accountId),
+    env.DB.prepare(
+      `SELECT e.snapshot_id AS snapshot_id, e.blob_id AS blob_id, e.dead AS dead, COALESCE(b.size, 0) AS size,
+              COALESCE(p.account_id, '') AS account_id
+         FROM snapshot_blobs e JOIN snapshots s ON s.id = e.snapshot_id LEFT JOIN profiles p ON p.id = s.profile_id
+         LEFT JOIN blobs b ON b.id = e.blob_id AND e.dead = 0
+        WHERE (?1 IS NULL OR p.account_id = ?1)`,
+    ).bind(accountId),
+  ]);
+  const snaps = new Map<string, ModelSnap[]>();
+  for (const r of (s?.results ?? []) as (Omit<ModelSnap, "head"> & { account_id: string; head: number })[]) {
+    const snap: ModelSnap = { ...r, head: !!r.head };
+    const l = snaps.get(r.account_id);
+    if (l) l.push(snap);
+    else snaps.set(r.account_id, [snap]);
+  }
+  const events = new Map<string, ModelEvent[]>();
+  for (const r of (e?.results ?? []) as (ModelEvent & { account_id: string })[]) {
+    const l = events.get(r.account_id);
+    if (l) l.push(r);
+    else events.set(r.account_id, [r]);
+  }
+  return { accounts: (a?.results ?? []) as unknown as AccountRow[], snaps, events };
+}
+
+/** The policy an account gets: its stored rule override and quota_bytes over the default, both replaceable (preview). */
+export function policyOf(def: Policy, a: AccountRow, stored: Map<string, RuleOverride>, override?: Override): Policy {
+  if (override) return effective(def, override.rules, override.limit_bytes);
+  return effective(def, stored.get(a.id), a.quota_bytes);
+}
+
+export interface AccountPlan {
+  account: AccountRow;
+  policy: Policy;
+  plan: Plan;
+}
+
+/** Plan every account in `models` (plus legacy account-less snapshots with the default rules and no limit). */
+export function planAll(models: Models, def: Policy, stored: Map<string, RuleOverride>, overrides: Map<string, Override> = new Map()): AccountPlan[] {
+  const out: AccountPlan[] = [];
+  for (const a of models.accounts) {
+    const policy = policyOf(def, a, stored, overrides.get(a.id));
+    const plan = planAccount(models.snaps.get(a.id) ?? [], models.events.get(a.id) ?? [], policy.rules, policy.limit_bytes, a.used_bytes);
+    out.push({ account: a, policy, plan });
+  }
+  const orphan = models.snaps.get("");
+  if (orphan) {
+    const account: AccountRow = { id: "", name: "", used_bytes: 0, quota_bytes: null };
+    const policy: Policy = { rules: def.rules, limit_bytes: def.limit_bytes };
+    out.push({ account, policy, plan: planAccount(orphan, models.events.get("") ?? [], def.rules, null, 0) });
+  }
+  return out;
+}
+
+export interface PruneResult {
+  retention: number;
+  limit: number;
+  accounts: number;
+}
+
+/** Apply plans: fold-and-delete in small batches, oldest first, then recount the touched profiles. */
+async function apply(env: Env, models: Models, plans: AccountPlan[]): Promise<PruneResult> {
+  const profileOf = new Map<string, string>();
+  for (const l of models.snaps.values()) for (const s of l) profileOf.set(s.id, s.profile_id);
+  const touched = new Set<string>();
+  const res: PruneResult = { retention: 0, limit: 0, accounts: 0 };
+  for (const { plan } of plans) {
+    const ids = [...plan.retentionRemove, ...plan.limitRemove];
+    if (ids.length === 0) continue;
+    res.accounts++;
+    for (let i = 0; i < ids.length; i += PRUNE_BATCH) {
+      const chunk = ids.slice(i, i + PRUNE_BATCH);
+      const n = await foldAndDelete(env, chunk);
+      for (const id of chunk) touched.add(profileOf.get(id)!);
+      // foldAndDelete skips heads; the plan never names one, so n < chunk.length only when a head moved meanwhile
+      const fromRetention = Math.max(0, Math.min(chunk.length, plan.retentionRemove.length - i));
+      res.retention += Math.min(n, fromRetention);
+      res.limit += Math.max(0, n - fromRetention);
+    }
+  }
+  await recountProfiles(env, touched);
+  return res;
+}
+
+/**
+ * The retention pass of the daily cron (DESIGN section 34): per account, the keep-* rules first, then, while the
+ * account is still over its storage limit, the oldest prunable snapshots. Returns how many snapshots were removed.
+ * Blob rows and R2 objects are not touched here: gcBlobs collects whatever no snapshot references any more.
+ */
+export async function pruneSnapshots(env: Env, _now: number, accountId: string | null = null): Promise<number> {
+  const [def, stored, models] = await Promise.all([loadDefaults(env), loadRuleOverrides(env), loadModels(env, accountId)]);
+  const r = await apply(env, models, planAll(models, def, stored));
+  return r.retention + r.limit;
+}
+
+/** Same as pruneSnapshots for one account, with the split between the two steps (the admin "run cleanup now"). */
+export async function pruneAccount(env: Env, accountId: string): Promise<PruneResult & { before: number; projected: number }> {
+  const [def, stored, models] = await Promise.all([loadDefaults(env), loadRuleOverrides(env), loadModels(env, accountId)]);
+  const plans = planAll(models, def, stored).filter((p) => p.account.id === accountId);
+  const r = await apply(env, models, plans);
+  return { ...r, before: plans[0]?.plan.usedBytes ?? 0, projected: plans[0]?.plan.projectedBytes ?? 0 };
+}
