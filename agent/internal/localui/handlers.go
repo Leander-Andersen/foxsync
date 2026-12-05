@@ -538,7 +538,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"ok": true, "shared": res.Shared, "skipped": res.Skipped, "notes": res.Notes, "codes": res.Codes}, nil
+		return map[string]any{"ok": true, "shared": res.Shared, "skipped": res.Skipped, "notes": res.Notes, "codes": res.Codes, "pending": res.Pending}, nil
 	})
 }
 

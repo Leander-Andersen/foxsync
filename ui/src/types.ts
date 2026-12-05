@@ -311,6 +311,8 @@ export interface ShareResult {
   shared: string[];
   skipped: string[];
   notes: string[];
+  /** the other computer has not registered its own key copy yet: the key is shared automatically once it has */
+  pending?: boolean;
   /** key check codes of the keys shared: compare with what the new computer shows */
   codes?: { key_id: string; code: string }[];
 }

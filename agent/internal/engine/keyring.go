@@ -12,6 +12,7 @@ import (
 	"foxsync/internal/api"
 	"foxsync/internal/crypt"
 	"foxsync/internal/diag"
+	"foxsync/internal/state"
 )
 
 // keyState is the engine's view of the account keyring: the keys this device holds (derived), which
@@ -382,6 +383,9 @@ type ShareResult struct {
 	// Codes are the key check codes of the keys shared: the owner compares them with what the new device shows
 	// before confirming there (DESIGN section 31).
 	Codes []KeyCode `json:"codes,omitempty"`
+	// Pending: the target computer has not registered its own key copy yet, so foxsync shares the key by itself
+	// as soon as it has (no second fingerprint entry).
+	Pending bool `json:"pending,omitempty"`
 }
 
 // WrapKeyFor wraps every key this device holds that the target device lacks, for a device that is
@@ -407,43 +411,101 @@ func (e *Engine) WrapKeyFor(ctx context.Context, deviceID, pubkey, fingerprint s
 		if !crypt.FingerprintMatches(d.Pubkey, fingerprint) {
 			return nil, errors.New("the fingerprint you typed does not match the key the server lists for that device. Do not share the key: the server may have replaced the device's key. Compare it with the one printed on the new device")
 		}
-		ring, err := e.St.Keyring()
+		res, notHeld, err := e.shareMissing(ctx, d)
 		if err != nil {
-			return nil, err
+			return res, err
 		}
-		res := &ShareResult{Device: d.ID, Shared: []string{}, Skipped: []string{}}
-		for _, kid := range d.Missing {
-			mk, ok := ring[kid]
-			if !ok {
-				res.Skipped = append(res.Skipped, kid)
-				res.Notes = append(res.Notes, "key "+kid+": this device does not hold it")
-				continue
-			}
-			w, err := crypt.WrapMasterKey(mk, d.Pubkey)
-			if err != nil {
-				return res, err
-			}
-			err = e.API.ShareKey(ctx, d.ID, kid, w)
-			switch {
-			case err == nil:
-				res.Shared = append(res.Shared, kid)
-				if c, cerr := crypt.KeyCheckCode(kid, mk); cerr == nil {
-					res.Codes = append(res.Codes, KeyCode{kid, c})
-				}
-			case api.IsCode(err, 409, "key_already_shared"):
-				res.Skipped = append(res.Skipped, kid)
-				res.Notes = append(res.Notes, "key "+kid+": already shared")
-			case api.IsCode(err, 403, "key_not_held"):
-				res.Skipped = append(res.Skipped, kid)
-				res.Notes = append(res.Notes, "key "+kid+": the server has no wrapped copy for this device. A device installed from a recovery key registers its own copy automatically; open foxsync on it once (or run `foxsync status` there) and try again")
-			default:
-				return res, err
+		if notHeld {
+			// The fingerprint was checked against d.Pubkey just now: keep the device and that key, and retry by
+			// itself once the device's own key copy is on the server (RetryPendingShares).
+			if perr := e.St.AddPendingShare(state.PendingShare{DeviceID: d.ID, Pubkey: d.Pubkey, CreatedAt: time.Now().UnixMilli()}); perr == nil {
+				res.Pending = true
+				res.Notes = append(res.Notes, "will share automatically: foxsync retries as soon as that computer has registered its key copy (for up to 7 days), you do not need to type the fingerprint again")
 			}
 		}
-		if len(res.Shared) == 0 && len(res.Skipped) > 0 {
+		if len(res.Shared) == 0 && len(res.Skipped) > 0 && !res.Pending {
 			return res, fmt.Errorf("no key could be shared: %s", strings.Join(res.Notes, "; "))
 		}
 		return res, nil
 	}
 	return nil, errors.New("that device is not waiting for a key (already done, revoked, or unknown)")
+}
+
+// shareMissing wraps every key this device holds that d (an awaiting device) lacks and sends it. notHeld reports that
+// the server refused at least one with key_not_held (the device's own copy is not registered yet).
+func (e *Engine) shareMissing(ctx context.Context, d api.AwaitingDevice) (res *ShareResult, notHeld bool, err error) {
+	ring, err := e.St.Keyring()
+	if err != nil {
+		return nil, false, err
+	}
+	res = &ShareResult{Device: d.ID, Shared: []string{}, Skipped: []string{}}
+	for _, kid := range d.Missing {
+		mk, ok := ring[kid]
+		if !ok {
+			res.Skipped = append(res.Skipped, kid)
+			res.Notes = append(res.Notes, "key "+kid+": this device does not hold it")
+			continue
+		}
+		w, err := crypt.WrapMasterKey(mk, d.Pubkey)
+		if err != nil {
+			return res, notHeld, err
+		}
+		err = e.API.ShareKey(ctx, d.ID, kid, w)
+		switch {
+		case err == nil:
+			res.Shared = append(res.Shared, kid)
+			if c, cerr := crypt.KeyCheckCode(kid, mk); cerr == nil {
+				res.Codes = append(res.Codes, KeyCode{kid, c})
+			}
+		case api.IsCode(err, 409, "key_already_shared"):
+			res.Skipped = append(res.Skipped, kid)
+			res.Notes = append(res.Notes, "key "+kid+": already shared")
+		case api.IsCode(err, 403, "key_not_held"):
+			notHeld = true
+			res.Skipped = append(res.Skipped, kid)
+			res.Notes = append(res.Notes, "key "+kid+": the server has no wrapped copy for that computer yet; it registers its own copy by itself when foxsync runs there")
+		default:
+			return res, notHeld, err
+		}
+	}
+	return res, notHeld, nil
+}
+
+// RetryPendingShares completes the key shares that WrapKeyFor could not finish because the target computer had not
+// registered its own copy of the key yet. Nothing here weakens the check: the device must still be listed as waiting
+// with exactly the public key whose fingerprint the owner confirmed, otherwise the pending share is dropped. Called
+// from the daemon's key refresh. Returns the ids of the devices that were shared with now.
+func (e *Engine) RetryPendingShares(ctx context.Context) []string {
+	now := time.Now()
+	pend := e.St.PendingShares(now)
+	if len(pend) == 0 {
+		_ = e.St.DropPendingShare("", now) // clears expired entries
+		return nil
+	}
+	list, err := e.API.AwaitingKey(ctx)
+	if err != nil {
+		return nil // try again on the next refresh
+	}
+	var done []string
+	for _, p := range pend {
+		var dev *api.AwaitingDevice
+		for i := range list {
+			if list[i].ID == p.DeviceID {
+				dev = &list[i]
+			}
+		}
+		if dev == nil || dev.Pubkey != p.Pubkey { // done, revoked, or its key changed: the owner must confirm again
+			_ = e.St.DropPendingShare(p.DeviceID, now)
+			continue
+		}
+		res, notHeld, err := e.shareMissing(ctx, *dev)
+		if err != nil || notHeld {
+			continue
+		}
+		_ = e.St.DropPendingShare(p.DeviceID, now)
+		if res != nil && len(res.Shared) > 0 {
+			done = append(done, p.DeviceID)
+		}
+	}
+	return done
 }

@@ -821,7 +821,7 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 				case r.Head == "":
 					fmt.Fprintf(out, "  %-9s no snapshots on the server yet\n", r.Layer)
 				default:
-					fmt.Fprintf(out, "  %-9s head %s downloaded (%d new blobs)%s\n", r.Layer, r.Head, r.Blobs, map[bool]string{true: ", differs from local base - run restore to apply", false: ""}[r.New])
+					fmt.Fprintf(out, "  %-9s head %s downloaded (%d new blobs)%s\n", r.Layer, r.Head, r.Blobs, map[bool]string{true: ", differs from local base - run restore to apply, or `foxsync sync`, which applies it when the browser is closed", false: ""}[r.New])
 				}
 			}
 			if err != nil {

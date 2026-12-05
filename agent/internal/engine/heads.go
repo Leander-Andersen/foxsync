@@ -31,8 +31,10 @@ func (e *Engine) HeadCached(ctx context.Context, pid, layer string, maxAge time.
 	return e.API.Head(ctx, pid, layer)
 }
 
-// conflictsOf returns the number of conflict entries of the manifest of snapshot head. A
-// snapshot's manifest never changes, so the answer is remembered by id (PF-4).
+// conflictsOf returns the number of conflict entries of the manifest of snapshot head that can be acted on
+// (swapped; see swappable). Entries of a kind that cannot be swapped are only informational: the GUI still lists
+// them for dismissing, but they are not counted as "needs attention". A snapshot's manifest never changes, so the
+// answer is remembered by id (PF-4).
 func (e *Engine) conflictsOf(ctx context.Context, lid, layer, head string) (int, bool) {
 	e.ks.mu.Lock()
 	n, ok := e.ks.conflicts[head]
@@ -48,7 +50,13 @@ func (e *Engine) conflictsOf(ctx context.Context, lid, layer, head string) (int,
 	if e.ks.conflicts == nil || len(e.ks.conflicts) > 64 {
 		e.ks.conflicts = map[string]int{}
 	}
-	e.ks.conflicts[head] = len(man.Conflicts)
+	act := 0
+	for _, c := range man.Conflicts {
+		if swappable(c.Kind) {
+			act++
+		}
+	}
+	e.ks.conflicts[head] = act
 	e.ks.mu.Unlock()
-	return len(man.Conflicts), true
+	return act, true
 }
