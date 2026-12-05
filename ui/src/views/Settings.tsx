@@ -1,9 +1,10 @@
 import { useState } from "preact/hooks";
-import { bytes, clockSec } from "../format";
+import { absTime, bytes, clock, clockSec, plural, shortId } from "../format";
+import { parseLog } from "../logparse";
 import { backend, isAdmin, isLocal, local, toast, useAsync, useOverview } from "../store";
 import type { DeviceAutoUpdate, LocalStatus, UpdateInfo, Usage } from "../types";
 import type { SyncSettings } from "../types";
-import { Banner, ErrorBox, Loading, PageHead, Pill, RefreshBar, Spinner, useAction } from "../ui";
+import { Banner, Chip, ErrorBox, Loading, PageHead, Pill, RefreshBar, Spinner, useAction } from "../ui";
 
 const NEVER = [
   ["Passwords and saved logins", "logins.json, logins.db, key4.db, cert9.db"],
@@ -77,28 +78,112 @@ export function Settings({ status }: { status: LocalStatus | null }) {
     const m = (await r.json()) as { version?: string; min_version?: string; published_at?: string };
     return { current: "", latest: m.version, min_version: m.min_version, published_at: m.published_at };
   }, []);
-  const log = useAsync(async () => (isLocal() ? local().log() : []), []);
   const { data: ovData } = useOverview();
   const retentionLine = retentionText(ovData?.account?.usage);
   const excluded = status?.policy.excluded ?? (pol.data?.rules ?? []).filter((r) => r.target === "exclude" && r.comment).map((r) => ({ match: r.match, why: r.comment! }));
   return (
     <>
-      <PageHead title="Settings and about" />
-      <SyncSchedule />
-      {isLocal() && <DeviceUpdates />}
-      {isLocal() && <TrashRetention />}
-      <section class="block" aria-label="Connection">
-        <header>
-          <h2>Connection</h2>
+      <PageHead title="Settings and about" sub="Settings for every computer of the account come first. Settings that only change this computer are in the second group." />
+
+      <section class="sgroup" aria-labelledby="group-all" data-testid="group-all">
+        <header class="sgroup-head">
+          <h2 id="group-all">All computers</h2>
+          <p class="muted">Saved in your account on the server. Every computer follows these within about a minute.</p>
         </header>
-        <div class="card pad">
-          <dl class="kv">
-            <dt>This app</dt>
-            <dd>{backend.mode === "local" ? "Local app on this computer (can read your profile content)" : "Web app behind Cloudflare Access (sees metadata only)"}</dd>
-            <dt>Server</dt>
-            <dd class="mono">{status?.server || location.origin}</dd>
-            {status && (
-              <>
+        <SyncSchedule />
+        <section class="block" aria-label="Server">
+          <header>
+            <h3>Server and releases</h3>
+          </header>
+          <div class="card pad">
+            <dl class="kv">
+              <dt>This app</dt>
+              <dd>{backend.mode === "local" ? "Local app on this computer (can read your profile content)" : "Web app behind Cloudflare Access (sees metadata only)"}</dd>
+              <dt>Server</dt>
+              <dd class="mono">{status?.server || location.origin}</dd>
+              <dt>Latest on the server</dt>
+              <dd>
+                {upd.loading && <Loading what="Checking…" />}
+                {upd.data?.latest && (
+                  <>
+                    <span class="mono">{upd.data.latest}</span>
+                    {upd.data.published_at && <span class="muted small"> (published {upd.data.published_at.slice(0, 10)})</span>}{" "}
+                    {upd.data.unsupported ? (
+                      <Pill level="bad" title="This computer runs a version the server no longer accepts. Update it now.">Unsupported: update now</Pill>
+                    ) : upd.data.newer ? (
+                      <Pill level="warn" title="A newer release is published on the server.">Update available</Pill>
+                    ) : status && !upd.data.error ? (
+                      <Pill level="ok" title="This computer runs the newest published release.">Up to date</Pill>
+                    ) : null}
+                    {upd.data.newer && <div class="small muted">Run <code>foxsync update</code>{isLocal() ? ", or use Install under Updates below" : ""}. The background service installs updates itself unless automatic updates are switched off (in the sync schedule above) or the server policy forbids it.</div>}
+                  </>
+                )}
+                {upd.data?.error && <span class="muted small">{upd.data.error}</span>}
+                {upd.error && <span class="muted small">Could not check: {upd.error.message}</span>}
+                {upd.data && upd.data.signing_configured === false && <div class="small muted">Self-update is off until the release signing key is set up (see docs/DEPLOY.md).</div>}
+                {upd.data?.dev && <div class="small muted">This is a development build; it does not self-update.</div>}
+              </dd>
+            </dl>
+          </div>
+        </section>
+
+        <section class="block" aria-label="What is synced">
+          <header>
+            <h3>What is never synced</h3>
+            <span class="sub">Enforced in the agent, whatever the server policy says</span>
+          </header>
+          <div class="card pad">
+            <p>
+              <strong>Passwords, cookies and sessions are never synced.</strong> Use a password manager for logins. Everything that is synced is encrypted on your computer before upload; the server never sees plain content.
+            </p>
+            <ul class="small">
+              {NEVER.map(([a, b]) => (
+                <li key={a}>
+                  <strong>{a}</strong> <span class="muted">({b})</span>
+                </li>
+              ))}
+            </ul>
+            {excluded.length > 0 && (
+              <details>
+                <summary>Also excluded by policy ({excluded.length})</summary>
+                <ul class="small">
+                  {excluded.map((e) => (
+                    <li key={e.match}>
+                      <code>{e.match}</code> <span class="muted">{e.why}</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+            {pol.loading && !isLocal() && <Loading what="Reading the server's policy…" />}
+            {pol.error && <ErrorBox error={pol.error} retry={pol.reload} />}
+            {retentionLine && (
+              <p class="small muted" style="margin-top:var(--s3)" data-testid="retention-line">
+                {retentionLine}
+                {isAdmin() && (
+                  <>
+                    {" "}
+                    <a href="#/admin/retention">Change it under Admin, Backup retention</a>.
+                  </>
+                )}
+              </p>
+            )}
+          </div>
+        </section>
+      </section>
+
+      {status ? (
+        <section class="sgroup" aria-labelledby="group-this" data-testid="group-this">
+          <header class="sgroup-head">
+            <h2 id="group-this">This computer</h2>
+            <p class="muted">Kept on {status.device_name} only. Changing them here does not change your other computers.</p>
+          </header>
+          <section class="block" aria-label="This computer">
+            <header>
+              <h3>Program and background sync</h3>
+            </header>
+            <div class="card pad">
+              <dl class="kv">
                 <dt>This device</dt>
                 <dd>
                   {status.device_name} <span class="muted mono small">{status.device_id}</span>
@@ -109,106 +194,100 @@ export function Settings({ status }: { status: LocalStatus | null }) {
                 </dd>
                 <dt>Linked profiles</dt>
                 <dd>{status.linked}</dd>
-              </>
-            )}
-            <dt>Agent version</dt>
-            <dd>
-              {status ? (
-                <>
+                <dt>Agent version</dt>
+                <dd>
                   <span class="mono">{status.version}</span>
                   {status.commit && status.commit !== "unknown" && <span class="muted mono small"> ({status.commit})</span>}
-                </>
-              ) : (
-                <span class="muted">Shown in the local app (foxsync ui); each computer runs its own agent.</span>
-              )}
-            </dd>
-            <dt>Latest on the server</dt>
-            <dd>
-              {upd.loading && <Loading what="Checking…" />}
-              {upd.data?.latest && (
-                <>
-                  <span class="mono">{upd.data.latest}</span>
-                  {upd.data.published_at && <span class="muted small"> (published {upd.data.published_at.slice(0, 10)})</span>}{" "}
-                  {upd.data.unsupported ? (
-                    <Pill level="bad">Unsupported: update now</Pill>
-                  ) : upd.data.newer ? (
-                    <Pill level="warn">Update available</Pill>
-                  ) : status && !upd.data.error ? (
-                    <Pill level="ok">Up to date</Pill>
-                  ) : null}
-                  {upd.data.newer && <div class="small muted">Run <code>foxsync update</code>{isLocal() ? ", or use Install under Updates above" : ""}. The background service installs updates itself unless automatic updates are switched off (below the sync schedule) or the server policy forbids it.</div>}
-                </>
-              )}
-              {upd.data?.error && <span class="muted small">{upd.data.error}</span>}
-              {upd.error && <span class="muted small">Could not check: {upd.error.message}</span>}
-              {upd.data && upd.data.signing_configured === false && <div class="small muted">Self-update is off until the release signing key is set up (see docs/DEPLOY.md).</div>}
-              {upd.data?.dev && <div class="small muted">This is a development build; it does not self-update.</div>}
-            </dd>
-          </dl>
-        </div>
-      </section>
-
-      <section class="block" aria-label="What is synced">
-        <header>
-          <h2>What is never synced</h2>
-          <span class="sub">Enforced in the agent, whatever the server policy says</span>
-        </header>
-        <div class="card pad">
-          <p>
-            <strong>Passwords, cookies and sessions are never synced.</strong> Use a password manager for logins. Everything that is synced is encrypted on your computer before upload; the server never sees plain content.
-          </p>
-          <ul class="small">
-            {NEVER.map(([a, b]) => (
-              <li key={a}>
-                <strong>{a}</strong> <span class="muted">({b})</span>
-              </li>
-            ))}
-          </ul>
-          {excluded.length > 0 && (
-            <details>
-              <summary>Also excluded by policy ({excluded.length})</summary>
-              <ul class="small">
-                {excluded.map((e) => (
-                  <li key={e.match}>
-                    <code>{e.match}</code> <span class="muted">{e.why}</span>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
-          {pol.loading && !isLocal() && <Loading what="Reading the server's policy…" />}
-          {pol.error && <ErrorBox error={pol.error} retry={pol.reload} />}
-          {retentionLine && (
-            <p class="small muted" style="margin-top:var(--s3)" data-testid="retention-line">
-              {retentionLine}
-              {isAdmin() && (
-                <>
-                  {" "}
-                  <a href="#/admin/retention">Change it under Admin, Backup retention</a>.
-                </>
-              )}
-            </p>
-          )}
-        </div>
-      </section>
-
-      {isLocal() && (
-        <section class="block" aria-label="Background sync log">
-          <header>
-            <h2>Background sync log</h2>
-            <span class="sub">Ids and counts only, never content</span>
-          </header>
-          {log.error && <ErrorBox error={log.error} retry={log.reload} />}
-          {log.data && log.data.length === 0 && <Banner level="info" title="No log yet">The background sync has not run on this computer, or has written nothing yet.</Banner>}
-          {log.data && log.data.length > 0 && <pre class="logbox" tabIndex={0}>{log.data.join("\n")}</pre>}
-          <p>
-            <button class="btn sm" onClick={log.reload}>
-              Refresh log
-            </button>
-          </p>
+                </dd>
+              </dl>
+            </div>
+          </section>
+          <DeviceUpdates />
+          <TrashRetention />
+          <SyncLog />
         </section>
+      ) : (
+        <p class="muted small" style="margin-top:var(--s5)">
+          Settings that belong to one computer (automatic updates there, the trash, background sync and its log) are in the app on that computer: run <code>foxsync ui</code>.
+        </p>
       )}
     </>
+  );
+}
+
+/** Background sync log of this computer as a table; "Show raw" switches to the original text. */
+function SyncLog() {
+  const log = useAsync(() => local().log(), []);
+  const { data: ov } = useOverview();
+  const [onlyProblems, setOnlyProblems] = useState(false);
+  const [raw, setRaw] = useState(false);
+  const names = new Map((ov?.profiles ?? []).map((p) => [p.id, p.name]));
+  const rows = parseLog(log.data ?? []);
+  const shown = onlyProblems ? rows.filter((r) => r.problem) : rows;
+  if (log.error)
+    return (
+      <section class="block" aria-label="Background sync log">
+        <ErrorBox error={log.error} retry={log.reload} what="Could not read the log" />
+      </section>
+    );
+  if (!log.data || rows.length === 0) return null; // nothing logged yet: no empty heading
+  return (
+    <section class="block" aria-label="Background sync log" data-testid="sync-log">
+      <header>
+        <h3>Background sync log</h3>
+        <span class="sub">Ids and counts only, never content. Newest first.</span>
+      </header>
+      <div class="toolbar">
+        <label class="row small">
+          <input type="checkbox" checked={onlyProblems} onChange={(e) => setOnlyProblems((e.target as HTMLInputElement).checked)} data-testid="log-problems" /> Problems only
+        </label>
+        <label class="row small">
+          <input type="checkbox" checked={raw} onChange={(e) => setRaw((e.target as HTMLInputElement).checked)} data-testid="log-raw" /> Show raw
+        </label>
+        <button class="btn sm" onClick={log.reload}>
+          Refresh log
+        </button>
+      </div>
+      {raw ? (
+        <pre class="logbox" tabIndex={0}>{shown.slice().reverse().map((r) => r.raw).join("\n")}</pre>
+      ) : shown.length === 0 ? (
+        <p class="muted small">No problems in the last {plural(rows.length, "log line")}.</p>
+      ) : (
+        <div class="card scroll-x logtable">
+          <table class="t stackable">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Profile</th>
+                <th>Browser</th>
+                <th>Result</th>
+                <th>Message</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((r, i) => (
+                <tr key={i} data-testid="log-row">
+                  <td data-label="Time" class="nowrap" title={absTime(r.at)}>
+                    {clock(r.at)}
+                  </td>
+                  <td data-label="Profile">{r.profile ? names.get(r.profile) ?? shortId(r.profile) : <span class="muted">-</span>}</td>
+                  <td data-label="Browser">{r.family ? <Chip family={r.family} /> : <span class="muted">-</span>}</td>
+                  <td data-label="Result">
+                    <Pill level={r.level === "error" ? "bad" : r.level === "warn" ? "warn" : "ok"} title={r.tip}>
+                      {r.result}
+                    </Pill>
+                  </td>
+                  <td data-label="Message">
+                    {r.msg}
+                    {r.detail && <div class="muted small">{r.detail}</div>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -219,7 +298,7 @@ function SyncSchedule() {
   return (
     <section class="block" aria-label="Sync schedule">
       <header>
-        <h2>Sync schedule</h2>
+        <h3>Sync schedule</h3>
         <span class="sub">For every computer of this account. Each computer picks a change up within about a minute, without a restart.</span>
         <span class="right">
           <RefreshBar onRefresh={st.reload} loading={st.loading} updatedAt={st.updatedAt} />
@@ -326,7 +405,7 @@ function DeviceUpdates() {
   return (
     <section class="block" aria-label="Updates">
       <header>
-        <h2>Updates</h2>
+        <h3>Updates</h3>
         <span class="sub">Automatic updates for this computer</span>
       </header>
       {st.error && <ErrorBox error={st.error} retry={st.reload} what="Could not load the update settings" />}
@@ -393,7 +472,7 @@ function TrashRetention() {
   return (
     <section class="block" aria-label="Trash">
       <header>
-        <h2>Trash</h2>
+        <h3>Trash</h3>
         <span class="sub">Deleted profile folders on this computer</span>
       </header>
       {st.error && <ErrorBox error={st.error} retry={st.reload} what="Could not load the trash setting" />}

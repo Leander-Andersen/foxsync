@@ -1,6 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import type { LocalBackend } from "./backend";
-import { liveDevices, missingKeys, problems } from "./derive";
+import { attentionCount, liveDevices, missingKeys, problems, tabTitle } from "./derive";
 import { Banner, IconAlert, IconDevices, IconFolder, IconFox, IconGear, IconHome, IconMerge, IconUser, Loading, Toasts } from "./ui";
 import { backend, isLocal, local, remote, setSession, startPolling, useAsync, useOverview, useRoute } from "./store";
 import type { LocalStatus, Session, UiConfig } from "./types";
@@ -115,6 +115,10 @@ function Shell({ config, status, session, noAccount, reloadSession }: { config: 
       action: "Fix",
     })),
   ];
+  const attention = ov.data ? attentionCount(ov.data) : 0;
+  useEffect(() => {
+    document.title = tabTitle(attention);
+  }, [attention]);
   const conflictCount = ov.data ? liveDevices(ov.data).reduce((n, d) => n + d.variants.reduce((m, v) => m + (v.conflicts > 0 ? 1 : 0), 0), 0) : 0;
   const devBadge = ov.data ? ov.data.enrollments.length + liveDevices(ov.data).filter((d) => missingKeys(ov.data!, d).length > 0).length : 0;
   const cur = route.parts[0] ?? "";

@@ -57,6 +57,30 @@ describe("WS-2: storage quota", () => {
     expect(dv.account.usage.storage_bytes_used).toBe(50);
   });
 
+  it("the overview carries the account's own growth trend and 'full by' date, not another account's", async () => {
+    const mine = freshEmail("quota");
+    const other = freshEmail("quota");
+    await enrollDevice("d", mine);
+    await enrollDevice("d", other);
+    const a = await accountOf(mine);
+    const b = await accountOf(other);
+    const today = utcDay(Date.now());
+    await setQuota(a, 10_000);
+    await q("UPDATE accounts SET used_bytes = 4000 WHERE id = ?1", a).run();
+    for (let i = 0; i < 5; i++) {
+      await q("INSERT OR REPLACE INTO usage_daily (account_id, day, used_bytes, snapshot_count) VALUES (?1, ?2, ?3, 1)", a, today - 4 + i, 2000 + i * 500).run();
+      // the other account grows ten times faster; it must not leak into mine
+      await q("INSERT OR REPLACE INTO usage_daily (account_id, day, used_bytes, snapshot_count) VALUES (?1, ?2, ?3, 1)", b, today - 4 + i, 1000 + i * 5000).run();
+    }
+    const ov = await jsonOf(await call("/app/api/overview", { as: mine }));
+    expect(ov.account.usage.growth_bytes_per_day).toBe(500);
+    // (10000 - 4000) / 500 = 12 days from today
+    const want = new Date(ov.now + 12 * 86_400_000).toISOString().slice(0, 10);
+    expect(ov.account.usage.full_by).toBe(want);
+    const theirs = await jsonOf(await call("/app/api/overview", { as: other }));
+    expect(theirs.account.usage.growth_bytes_per_day).toBe(5000);
+  });
+
   it("the cron reconcile corrects the counter after blobs vanished", async () => {
     const email = freshEmail("quota");
     const dev = await enrollDevice("d", email);

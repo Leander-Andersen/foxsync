@@ -1,5 +1,7 @@
 import type { DeviceCtx } from "./auth";
 import { getUsage } from "./quota";
+import { fullBy } from "./retention";
+import { growthPerDay } from "./usageDaily";
 import {
   HttpError,
   LAYERS,
@@ -199,7 +201,14 @@ export async function overview(env: Env, accountId: string, full: boolean): Prom
     .bind(accountId)
     .all<{ key_id: string }>();
 
-  const usage = await getUsage(env, accountId, now);
+  const usageNow = await getUsage(env, accountId, now);
+  // the account's own growth trend (last 14 daily points) and the day its storage limit would be reached; only this account's rows are read
+  const perDay = (await growthPerDay(env, now, accountId)).get(accountId) ?? 0;
+  const usage = {
+    ...usageNow,
+    growth_bytes_per_day: Math.round(perDay),
+    full_by: fullBy(usageNow.storage_bytes_used, usageNow.storage_bytes_limit, perDay, now),
+  };
   return json({
     now,
     account: acc

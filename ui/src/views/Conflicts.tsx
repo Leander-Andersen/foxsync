@@ -54,7 +54,7 @@ function RemoteConflicts() {
                         <strong>{p.name}</strong>
                       </a>
                     </td>
-                    <td data-label="Device">{r.device.name}</td>
+                    <td data-label="Computer">{r.device.name}</td>
                     <td data-label="Browser">
                       <Chip family={r.v.family} />
                     </td>

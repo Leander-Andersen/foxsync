@@ -1,7 +1,7 @@
 import { useState } from "preact/hooks";
 import { missingKeys } from "../derive";
 import { quotaBytes } from "../errors";
-import { plural, shortId } from "../format";
+import { bytes, plural, shortId } from "../format";
 import { isLocal, local, refresh, remote, session, setSession, toast, useAsync, useOverview } from "../store";
 import type { DeviceInfo, Overview, RecoveryKeyInfo, Usage } from "../types";
 import { Banner, Dialog, ErrorBox, Loading, PageHead, Pill, Spinner, useAction } from "../ui";
@@ -30,6 +30,7 @@ export function QuotaBanner() {
 export function UsageCard({ usage }: { usage?: Usage }) {
   if (!usage) return null;
   const pct = usage.storage_bytes_limit > 0 ? Math.min(100, (usage.storage_bytes_used / usage.storage_bytes_limit) * 100) : 0;
+  const tone = pct >= 95 ? "bad" : pct >= 80 ? "warn" : "ok";
   return (
     <section class="block" aria-label="Usage" data-testid="usage">
       <header>
@@ -44,7 +45,11 @@ export function UsageCard({ usage }: { usage?: Usage }) {
               {quotaBytes(usage.storage_bytes_used)} of {quotaBytes(usage.storage_bytes_limit)}
             </span>
             {usage.storage_bytes_overridden && <span class="muted small"> (limit set by an administrator)</span>}
-            <progress value={pct} max={100} style="display:block;width:100%;max-width:320px" aria-label="Storage used" />
+            <div class={"meter " + tone} role="meter" aria-label="Storage used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-valuetext={`${Math.round(pct)} percent of the storage limit used`} data-testid="usage-meter">
+              <span style={`width:${pct}%`} />
+            </div>
+            <div class="muted small">{pct < 1 && usage.storage_bytes_used > 0 ? "Less than 1" : Math.round(pct)}% used</div>
+            <FullBy usage={usage} />
           </dd>
           <dt>Syncs today</dt>
           <dd data-testid="usage-commits">
@@ -53,6 +58,23 @@ export function UsageCard({ usage }: { usage?: Usage }) {
         </dl>
       </div>
     </section>
+  );
+}
+
+/** "Full by 2027-03-01 at +120 MiB a day": this account's own trend, from the daily usage history. Silent on servers that do not send it. */
+function FullBy({ usage }: { usage: Usage }) {
+  if (usage.growth_bytes_per_day === undefined) return null;
+  const pace = usage.growth_bytes_per_day;
+  const full = usage.storage_bytes_used >= usage.storage_bytes_limit && usage.storage_bytes_limit > 0;
+  let text: string;
+  if (full) text = "The storage limit is reached: new uploads are refused until older versions are pruned or the limit is raised.";
+  else if (pace <= 0) text = "Storage is not growing at the moment, so it will not fill up at this pace.";
+  else if (usage.full_by) text = `At the current pace (+${bytes(pace)} a day, last 14 days) the storage is full by ${usage.full_by}.`;
+  else text = `Growing by about ${bytes(pace)} a day, which is more than five years from full.`;
+  return (
+    <div class={"small " + (full ? "" : "muted")} data-testid="usage-fullby" title="Projection from this account's usage over the last 14 days. The oldest versions are pruned by the retention rules first.">
+      {text}
+    </div>
   );
 }
 

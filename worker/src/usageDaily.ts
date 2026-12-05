@@ -93,13 +93,15 @@ export async function backfillUsageDaily(env: Env, now: number): Promise<number>
  * Growth per account in bytes per day: a least-squares fit over the last 14 usage_daily points; with fewer than two
  * points, the bytes of new blobs of the last 14 days divided by 14. Never negative. Two statements for all accounts.
  */
-export async function growthPerDay(env: Env, now: number): Promise<Map<string, number>> {
+export async function growthPerDay(env: Env, now: number, onlyAccount?: string): Promise<Map<string, number>> {
   const since = utcDay(now) - GROWTH_WINDOW_DAYS;
+  // with onlyAccount (the signed-in user's own account) both statements are limited to that account; ?3 = '' means all
+  const acc = onlyAccount ?? "";
   const [pts, fresh] = await env.DB.batch([
-    env.DB.prepare("SELECT account_id, day, used_bytes FROM usage_daily WHERE day >= ?1 ORDER BY account_id, day").bind(since),
+    env.DB.prepare("SELECT account_id, day, used_bytes FROM usage_daily WHERE day >= ?1 AND (?2 = '' OR account_id = ?2) ORDER BY account_id, day").bind(since, acc),
     env.DB.prepare(
-      "SELECT o.account_id AS a, SUM(b.size) AS n FROM blob_owners o JOIN blobs b ON b.id = o.blob_id WHERE b.created_at >= ?1 GROUP BY o.account_id",
-    ).bind(now - GROWTH_WINDOW_DAYS * DAY_MS),
+      "SELECT o.account_id AS a, SUM(b.size) AS n FROM blob_owners o JOIN blobs b ON b.id = o.blob_id WHERE b.created_at >= ?1 AND (?2 = '' OR o.account_id = ?2) GROUP BY o.account_id",
+    ).bind(now - GROWTH_WINDOW_DAYS * DAY_MS, acc),
   ]);
   const by = new Map<string, { day: number; bytes: number }[]>();
   for (const r of (pts?.results ?? []) as { account_id: string; day: number; used_bytes: number }[]) {

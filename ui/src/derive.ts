@@ -21,6 +21,34 @@ export function variantState(v: VariantInfo): VState {
   return "synced";
 }
 
+export type Tone = "ok" | "warn" | "bad" | "info" | "neutral";
+export interface StateInfo {
+  level: Tone;
+  /** short plain label; "Synced <time>" is built by the view from this plus the last upload */
+  label: string;
+  /** one sentence for the tooltip */
+  tip: string;
+}
+/** What each per-browser state means, in words a person would use. */
+export function stateInfo(v: VariantInfo, state: VState): StateInfo {
+  switch (state) {
+    case "conflict":
+      return { level: "bad", label: "Conflicts to review", tip: "Both sides changed the same thing. foxsync kept one version and saved the other; open Conflicts to choose." };
+    case "guard":
+      return { level: "bad", label: "Opened in the wrong browser", tip: "This profile was last opened by the other browser than the one it is linked to. foxsync restores the browser-specific files when that browser closes." };
+    case "pending":
+      return v.in_use
+        ? { level: "warn", label: "Waiting for browser to close", tip: "Changes from another computer are ready. They are applied as soon as the browser using this profile is closed." }
+        : { level: "warn", label: "Changes waiting to apply", tip: "Changes from another computer are ready and are applied on the next sync of this computer." };
+    case "never":
+      return { level: "warn", label: "Not uploaded yet", tip: "This computer has not uploaded this profile yet. It does so on its next sync." };
+    case "open":
+      return { level: "info", label: "Browser open", tip: "The browser is running with this profile. foxsync uploads on a timer and does a final sync when the browser closes." };
+    default:
+      return { level: "ok", label: "In sync", tip: "This computer has uploaded its latest changes and has applied everything from the other computers." };
+  }
+}
+
 export function liveDevices(ov: Overview): DeviceInfo[] {
   return ov.devices.filter((d) => !d.revoked_at);
 }
@@ -46,17 +74,18 @@ export type Level = "ok" | "warn" | "bad";
 export interface Health {
   level: Level;
   label: string;
+  tip: string;
 }
 
 export function health(rows: VRow[], p: ProfileInfo): Health {
-  if (rows.some((r) => r.state === "conflict")) return { level: "bad", label: "Conflicts" };
-  if (rows.some((r) => r.state === "guard")) return { level: "bad", label: "Wrong browser used" };
-  if (rows.some((r) => r.state === "pending")) return { level: "warn", label: "Changes waiting" };
+  if (rows.some((r) => r.state === "conflict")) return { level: "bad", label: "Conflicts to review", tip: "At least one computer reports conflicts: both sides changed the same thing." };
+  if (rows.some((r) => r.state === "guard")) return { level: "bad", label: "Opened in the wrong browser", tip: "A computer opened this profile in the other browser than the one it is linked to." };
+  if (rows.some((r) => r.state === "pending")) return { level: "warn", label: "Changes waiting to apply", tip: "Changes from another computer are ready and wait for the next sync or for a browser to close." };
   const never = Object.values(p.layers).every((l) => !l.head);
-  if (never) return { level: "warn", label: "Nothing synced yet" };
-  if (rows.length === 0) return { level: "warn", label: "No device reports it" };
-  if (rows.some((r) => r.state === "never")) return { level: "warn", label: "Not synced yet" };
-  return { level: "ok", label: "In sync" };
+  if (never) return { level: "warn", label: "Nothing uploaded yet", tip: "No computer has uploaded this profile to the server yet." };
+  if (rows.length === 0) return { level: "warn", label: "No computer reports it", tip: "The profile exists on the server but no computer has reported having it linked. Computers report after their next sync." };
+  if (rows.some((r) => r.state === "never")) return { level: "warn", label: "A computer has not uploaded yet", tip: "At least one computer has this profile linked but has not uploaded it yet." };
+  return { level: "ok", label: "In sync", tip: "Every computer that has this profile has uploaded and applied the latest changes." };
 }
 
 export interface Problem {
@@ -186,8 +215,30 @@ function enrollProblem(e: Enrollment): Problem {
   };
 }
 
+/** How many live profiles are not simply "in sync" (conflicts, waiting changes, never uploaded...). Drives the tab title. */
+export function attentionCount(ov: Overview): number {
+  return ov.profiles.filter((p) => !p.deleted_at && health(variantRows(ov, p.id), p).level !== "ok").length;
+}
+
+/** The browser tab title: "(2) foxsync" while profiles need attention, plain "foxsync" otherwise. */
+export function tabTitle(n: number): string {
+  return n > 0 ? `(${n}) foxsync` : "foxsync";
+}
+
 export function lastSync(rows: VRow[]): number | null {
   let t: number | null = null;
   for (const r of rows) if (r.v.last_push_at && (t === null || r.v.last_push_at > t)) t = r.v.last_push_at;
   return t;
+}
+
+export type SortKey = "name" | "sync" | "status";
+const LEVEL_RANK = { bad: 0, warn: 1, ok: 2 } as const;
+/** Name: A to Z. Last sync: newest first, never last. Status: problems first, then by name. */
+export function sortProfiles<T extends { p: ProfileInfo; rows: VRow[] }>(list: T[], by: SortKey): T[] {
+  const byName = (a: T, b: T) => a.p.name.localeCompare(b.p.name, undefined, { sensitivity: "base" });
+  const out = [...list];
+  if (by === "sync") out.sort((a, b) => (lastSync(b.rows) ?? 0) - (lastSync(a.rows) ?? 0) || byName(a, b));
+  else if (by === "status") out.sort((a, b) => LEVEL_RANK[health(a.rows, a.p).level] - LEVEL_RANK[health(b.rows, b.p).level] || byName(a, b));
+  else out.sort(byName);
+  return out;
 }
