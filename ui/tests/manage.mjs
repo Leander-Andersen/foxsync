@@ -348,6 +348,45 @@ await step("web: the account's 'Install updates automatically' shows the value s
   return noDeviceBlock && /install updates automatically: +yes +\(account setting \(web app\)\)/.test(await cli("settings"));
 });
 
+await step("web admin: Backup retention previews edits live (nothing written), confirms with the removal count, saves, and offers Run cleanup now", async () => {
+  await w.goto(SERVER + "/app/#/admin/retention");
+  await w.getByTestId("ret-default").waitFor();
+  await w.getByTestId("ret-preview").first().waitFor();
+  const before = await w.getByTestId("ret-account").count();
+  if (before < 1) return false;
+  const saveDisabled = await w.getByTestId("ret-save").isDisabled();
+  // edit: keep only the newest snapshot of every group; the preview endpoint is asked again and the bar is redrawn
+  const asked = w.waitForResponse((r) => r.url().includes("/admin/retention/preview") && (r.request().postData() ?? "").includes('"keep_last":1,'));
+  for (const k of ["keep_hourly", "keep_daily", "keep_weekly", "keep_monthly", "keep_yearly"]) await w.getByTestId("ret-def-" + k).fill("0");
+  await w.getByTestId("ret-def-keep_last").fill("1");
+  const pv = await (await asked).json();
+  await w.getByTestId("ret-freed").first().waitFor();
+  const label = await w.locator(".retbar").first().getAttribute("aria-label");
+  const fullBy = await w.getByTestId("ret-full-by").first().innerText();
+  await snap(w, "w6-retention-preview");
+  // the cleanup button is a visible control and asks for a confirmation before doing anything
+  await w.locator('[data-testid^="ret-cleanup-"]').first().click();
+  await w.getByText("This prunes the account").waitFor();
+  await w.getByRole("button", { name: "Cancel" }).click();
+  // save: the dialog says how much the next nightly run removes
+  await w.getByTestId("ret-save").click();
+  const txt = await w.getByTestId("ret-confirm-text").innerText();
+  await snap(w, "w7-retention-confirm");
+  await w.getByRole("button", { name: "Save", exact: true }).click();
+  await w.waitForFunction(() => document.querySelector('[data-testid="ret-save"]')?.disabled === true);
+  await w.goto(SERVER + "/app/#/admin/retention");
+  await w.reload();
+  await w.getByTestId("ret-default").waitFor();
+  await w.waitForFunction(() => document.querySelector('[data-testid="ret-def-keep_last"]')?.value === "1");
+  // put the defaults back so later scenarios see the built-in policy
+  for (const [k, v] of [["keep_last", "10"], ["keep_hourly", "24"], ["keep_daily", "14"], ["keep_weekly", "8"], ["keep_monthly", "12"], ["keep_yearly", "2"]]) await w.getByTestId("ret-def-" + k).fill(v);
+  await w.getByTestId("ret-save").click();
+  await w.getByTestId("ret-confirm-text").waitFor();
+  await w.getByRole("button", { name: "Save", exact: true }).click();
+  await w.waitForFunction(() => document.querySelector('[data-testid="ret-save"]')?.disabled === true);
+  return saveDisabled && Array.isArray(pv.accounts) && /Current data .*would be freed/.test(label ?? "") && /full by|Not expected to fill up/.test(fullBy) && /will remove .*snapshot/.test(txt);
+});
+
 await browser.close();
 console.log(`== ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

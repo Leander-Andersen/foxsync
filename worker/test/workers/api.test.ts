@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import worker from "../../src/index";
 import pubkeyFile from "../../../agent/internal/release/pubkey.pem";
 import { pruneSnapshots } from "../../src/gc";
+import { BUILTIN_RULES, selectKeep } from "../../src/retention";
 import { resetPublishedVersion } from "../../src/agent";
 import { installScript, releasePubkey } from "../../src/install";
 import { ULID_RE, sha256hex } from "../../src/util";
@@ -364,25 +365,30 @@ describe("cron: blob GC and retention", () => {
     expect(row).toBeNull();
   });
 
-  it("retention: keeps all for 30d, then newest per day, never the head", async () => {
+  it("retention: a profile without an account follows the default rules, and the head is never pruned", async () => {
+    await env.DB.prepare("DELETE FROM retention_settings").run();
     const pid = "01RETENTIONTEST000000000000".slice(0, 26);
     const now = Date.UTC(2026, 10, 29, 12, 0, 0);
-    const mk = (id: string, ageDays: number, hourOffset = 0) =>
+    const mk = (id: string, ageDays: number) =>
       env.DB.prepare(
         "INSERT INTO snapshots (id, profile_id, layer, device_id, created_at, size, manifest_blob) VALUES (?1, ?2, 'common', 'dev', ?3, 1, ?4)",
-      ).bind(id, pid, now - ageDays * DAY + hourOffset * 3_600_000, "a".repeat(64));
-    // 3 snapshots on the same old day (40d ago), 1 recent (5d), 1 older than a year, the head (old day)
-    await env.DB.batch([
-      mk("S-OLD-A", 40, 0), mk("S-OLD-B", 40, 1), mk("S-OLD-C", 40, 2),
-      mk("S-RECENT", 5),
-      mk("S-ANCIENT", 400),
-      mk("S-HEAD-OLD", 100),
-      env.DB.prepare("INSERT INTO layer_heads (profile_id, layer, snapshot_id, updated_at) VALUES (?1, 'common', 'S-HEAD-OLD', ?2)").bind(pid, now),
-    ]);
+      ).bind(id, pid, now - ageDays * DAY, "a".repeat(64));
+    // one snapshot per day for 60 days; the oldest is the head
+    const stmts = Array.from({ length: 60 }, (_, i) => mk(`S-${String(i).padStart(2, "0")}`, i));
+    stmts.push(env.DB.prepare("INSERT INTO layer_heads (profile_id, layer, snapshot_id, updated_at) VALUES (?1, 'common', 'S-59', ?2)").bind(pid, now));
+    await env.DB.batch(stmts);
     const pruned = await pruneSnapshots(e(), now);
     const left = (await env.DB.prepare("SELECT id FROM snapshots WHERE profile_id = ?1 ORDER BY id").bind(pid).all<{ id: string }>()).results.map((r) => r.id);
-    expect(left).toEqual(["S-HEAD-OLD", "S-OLD-C", "S-RECENT"]);
-    expect(pruned).toBe(3);
+    const want = selectKeep(
+      Array.from({ length: 60 }, (_, i) => ({ id: `S-${String(i).padStart(2, "0")}`, created_at: now - i * DAY, head: i === 59 })),
+      BUILTIN_RULES,
+    );
+    expect(left).toEqual([...want].sort());
+    expect(left).toContain("S-59");
+    expect(left).toContain("S-00");
+    expect(left.length).toBeGreaterThan(14); // 10 newest + more days + weeks + months
+    expect(left.length).toBeLessThan(60);
+    expect(pruned).toBe(60 - left.length);
   });
 });
 

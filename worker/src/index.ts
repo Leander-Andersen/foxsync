@@ -7,6 +7,8 @@ import { adminListEnrollments, enrollPoll, enrollStart, tokenExchange, userDecid
 import { diagEnabled, postDiag } from "./diag";
 import { runCron } from "./gc";
 import { reconcileQuotas } from "./quota";
+import * as R from "./retentionAdmin";
+import { backfillUsageDaily, recordUsageDaily } from "./usageDaily";
 import { ensureSchema } from "./schema";
 import { installScript, releasePubkeyFor } from "./install";
 import * as K from "./keys";
@@ -125,6 +127,10 @@ add("POST", `${A}/accounts/:id/enable`, "admin", (c) => Adm.setDisabled(c.env, c
 add("POST", `${A}/accounts/:id/identities`, "admin", (c) => Adm.attachIdentity(c.req, c.env, c.user, c.p.id!));
 add("DELETE", `${A}/accounts/:id/identities/:email`, "admin", (c) => Adm.detachIdentity(c.env, c.user, c.p.id!, c.p.email!));
 add("PUT", `${A}/accounts/:id/quota`, "admin", (c) => Adm.setQuota(c.req, c.env, c.user, c.p.id!));
+add("POST", `${A}/accounts/:id/cleanup`, "admin", (c) => R.cleanupAccount(c.env, c.user, c.p.id!));
+add("GET", `${A}/retention`, "admin", (c) => R.getRetention(c.env));
+add("PUT", `${A}/retention`, "admin", (c) => R.putRetention(c.req, c.env, c.user));
+add("POST", `${A}/retention/preview`, "admin", (c) => R.previewRetention(c.req, c.env));
 add("POST", `${A}/accounts/:id/merge`, "admin", (c) => Adm.mergeAccounts(c.req, c.env, c.user, c.p.id!));
 add("GET", `${A}/signups`, "admin", (c) => Adm.listSignups(c.env, c.url));
 add("POST", `${A}/signups/:email/approve`, "admin", (c) => Adm.approveSignup(c.req, c.env, c.user, c.p.email!));
@@ -268,8 +274,11 @@ export default {
 
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(ensureSchema(env).then(async () => {
+      await reconcileQuotas(env); // before pruning: the storage-limit step plans against the true byte counts
       await runCron(env);
       await reconcileQuotas(env); // after the GC pass: corrects accounts.used_bytes (0.8.0 storage quota)
+      await backfillUsageDaily(env, Date.now()); // once
+      await recordUsageDaily(env, Date.now()); // today's point of the usage graph (0.9.0)
     }));
   },
 } satisfies ExportedHandler<Env>;

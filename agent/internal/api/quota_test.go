@@ -30,6 +30,17 @@ func TestQuotaError(t *testing.T) {
 	if u == nil || u.Line() != "usage: storage 5 MB of 20 GB, 3 of 2000 syncs today" {
 		t.Errorf("usage line: %+v", u)
 	}
+	r := UsageOf([]byte(`{"account":{"usage":{"storage_bytes_limit":21474836480,"retention":{"rules":{"keep_last":10,"keep_hourly":0,"keep_daily":14,"keep_weekly":8,"keep_monthly":12,"keep_yearly":2},"rules_overridden":false}}}}`))
+	if r == nil || r.Retention == nil {
+		t.Fatal("retention not parsed")
+	}
+	if got, want := r.Retention.Line(r.StorageLimit), "retention: keep last 10, daily 14, weekly 8, monthly 12, yearly 2 (environment default); oldest history is pruned above 20 GB"; got != want {
+		t.Errorf("retention line %q", got)
+	}
+	off := UsageOf([]byte(`{"account":{"usage":{"storage_bytes_limit":1,"retention":{"rules":{},"rules_overridden":true}}}}`))
+	if got := off.Retention.Line(0); got != "retention: keep everything (no rules) (set for this account)" {
+		t.Errorf("all-off line %q", got)
+	}
 	if UsageOf([]byte(`{"account":{}}`)) != nil {
 		t.Error("no usage from an old server")
 	}

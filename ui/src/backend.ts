@@ -2,6 +2,10 @@ import type {
   AdminAccount,
   AdminAccountRow,
   AdminEntry,
+  CleanupResult,
+  RetentionConfig,
+  RetentionDraft,
+  RetentionPreview,
   AuditPage,
   AwaitingDevice,
   EnrollPreview,
@@ -152,6 +156,12 @@ export interface AdminApi {
   enrollments(): Promise<Enrollment[]>;
   revokeDevice(id: string): Promise<void>;
   audit(before?: string): Promise<AuditPage>;
+  retention(): Promise<RetentionConfig>;
+  /** read-only: what the draft policy would do if applied now */
+  previewRetention(draft: RetentionDraft): Promise<RetentionPreview>;
+  saveRetention(draft: RetentionDraft): Promise<void>;
+  /** prune (rules, then the storage limit) and collect blobs for one account now, using the stored policy */
+  cleanup(id: string): Promise<CleanupResult>;
 }
 
 export interface RemoteBackend extends Backend {
@@ -272,6 +282,12 @@ export function makeRemote(): RemoteBackend {
       await http("DELETE", A + `devices/${enc(id)}`);
     },
     audit: (before) => get<AuditPage>(A + "audit?limit=50" + (before ? "&before=" + enc(before) : "")),
+    retention: () => get<RetentionConfig>(A + "retention"),
+    previewRetention: (draft) => http<RetentionPreview>("POST", A + "retention/preview", draft),
+    async saveRetention(draft) {
+      await http("PUT", A + "retention", draft);
+    },
+    cleanup: (id) => http<CleanupResult>("POST", A + `accounts/${enc(id)}/cleanup`, {}),
   };
   return {
     mode: "remote",
