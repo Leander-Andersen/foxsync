@@ -90,6 +90,22 @@ export async function adoptToken(): Promise<void> {
   }
 }
 let memoryToken = "";
+
+/**
+ * A tiny authenticated request that counts as activity for the local server's idle timeout. A hidden tab does not
+ * poll (PF-12), so without this the server would exit after 60 minutes underneath a tab that is still open. Returns
+ * false when the server did not answer (the caller's own watcher reports that).
+ */
+export async function keepAlive(): Promise<boolean> {
+  const tok = token();
+  if (!tok) return false;
+  try {
+    const r = await fetch("/local-api/ping", { headers: { authorization: "Bearer " + tok }, cache: "no-store", credentials: "same-origin" });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
 function token(): string {
   try {
     return sessionStorage.getItem(TOKEN_KEY) ?? memoryToken;

@@ -84,6 +84,9 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 			s.fail(w, err)
 			return
 		}
+		if f := s.Opt.EnsureDaemon; f != nil {
+			go f() // the walkthrough is done: start background sync now instead of waiting for a login
+		}
 		writeJSON(w, 200, map[string]any{"ok": true})
 	})
 	type unlockIn struct {

@@ -1,6 +1,6 @@
 import { render } from "preact";
 import { App } from "./app";
-import { adoptToken, loadConfig, makeLocal, makeRemote } from "./backend";
+import { adoptToken, keepAlive, loadConfig, makeLocal, makeRemote } from "./backend";
 import { setBackend } from "./store";
 import "./styles.css";
 
@@ -19,7 +19,13 @@ async function boot() {
   if (cfg.mode === "local") watchServer(cfg.version);
 }
 
-/** The local server exits after an update (or when idle): say so instead of leaving a page that fails on every click. */
+/**
+ * The local server restarts itself after an update (same port, same session), so the page reconnects by itself and
+ * reloads once it sees the new version. It exits only when it is stopped or was idle for an hour: a tab that is still
+ * open prevents the second with a keepalive, since a hidden tab does not poll.
+ */
+const KEEPALIVE_MS = 10 * 60 * 1000;
+
 function watchServer(loaded: string | null | undefined) {
   let misses = 0;
   const note = (text: string) => {
@@ -44,12 +50,15 @@ function watchServer(loaded: string | null | undefined) {
         setTimeout(() => location.reload(), 800);
       }
     } catch {
-      if (++misses >= 2) note("foxsync was updated or stopped. Open it again from the tray menu or with: foxsync gui");
+      // an update takes the server away for a second or two; only a longer gap is worth a message
+      if (++misses >= 4) note("foxsync was updated or stopped. Open it again from the tray menu or with: foxsync gui");
     }
   };
   setInterval(() => {
     if (document.visibilityState === "visible") void check();
   }, 8000);
+  // PF-12 keepalive: visible or hidden, tell the server now and then that this tab is still here
+  setInterval(() => void keepAlive(), KEEPALIVE_MS);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") void check();
   });

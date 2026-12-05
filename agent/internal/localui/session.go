@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -104,33 +105,66 @@ func stopServer(sess *state.UISession) {
 	}
 }
 
-// Retire asks a running GUI server to exit after an update so that the next start runs the new version. The
-// server that is running this very update (the GUI's Install button) is left alone: it notices the replaced
-// file itself once its job is done.
+// ParseSession returns the port and token a session file names (ok=false when they do not look right).
+func ParseSession(sess *state.UISession) (port int, token string, ok bool) {
+	u, err := url.Parse(sess.URL)
+	if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" {
+		return 0, "", false
+	}
+	p, err := strconv.Atoi(u.Port())
+	if err != nil || p <= 0 || p > 65535 {
+		return 0, "", false
+	}
+	tok := strings.TrimPrefix(u.Fragment, "t=")
+	if !ValidToken(tok) {
+		return 0, "", false
+	}
+	return p, tok, true
+}
+
+// Retire asks a running GUI server to restart after an update, so that it runs the new version on the same
+// port and session (an open tab reconnects by itself). A server too old to know that exits instead. The server
+// that is running this very update (the GUI's Install button) is left alone: it notices the replaced file
+// itself once its job is done.
 func Retire(st *state.State) {
 	sess, err := st.LoadUISession()
 	if err != nil || sess.PID == os.Getpid() || !Alive(sess) {
 		return
 	}
-	if resp, err := sessionCall(sess, "POST", "/local-api/shutdown", 3*time.Second); err == nil {
-		resp.Body.Close()
+	resp, err := sessionCall(sess, "POST", "/local-api/restart", 3*time.Second)
+	if err != nil {
+		return
+	}
+	code := resp.StatusCode
+	resp.Body.Close()
+	if code == http.StatusNotFound || code == http.StatusMethodNotAllowed { // an older server
+		if resp, err := sessionCall(sess, "POST", "/local-api/shutdown", 3*time.Second); err == nil {
+			resp.Body.Close()
+		}
 	}
 }
 
 // EnsureServer returns the address of a running GUI server, starting one (detached, from exe) when none
 // answers. extraArgs are appended to `ui --no-open`.
 func EnsureServer(ctx context.Context, st *state.State, exe string, extraArgs ...string) (string, error) {
+	resume := false
 	if sess, err := st.LoadUISession(); err == nil && Alive(sess) {
 		if ExpectVersion == "" || serverVersion(sess) == ExpectVersion {
 			return sess.URL, nil
 		}
-		stopServer(sess) // it runs another version than this program: replace it
+		resume = true
+		stopServer(sess) // it runs another version than this program: replace it, on the same port and session
 	}
 	if !strings.HasPrefix(exe, "/") {
 		return "", errors.New("need the absolute path of the foxsync binary")
 	}
-	_ = os.Remove(st.Env.DataDir + "/ui-session.json") // stale
-	cmd := exec.Command(exe, append([]string{"ui", "--no-open"}, extraArgs...)...)
+	args := []string{"ui", "--no-open"}
+	if resume {
+		args = append(args, "--resume") // keeps the session file: the new server reads port + token from it
+	} else {
+		_ = os.Remove(st.Env.DataDir + "/ui-session.json") // stale
+	}
+	cmd := exec.Command(exe, append(args, extraArgs...)...)
 	cmd.Stdin, cmd.Stdout = nil, nil
 	if lf, err := os.OpenFile(st.Env.DataDir+"/ui.log", os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err == nil {
 		cmd.Stderr = lf

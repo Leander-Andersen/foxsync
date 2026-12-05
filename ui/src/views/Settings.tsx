@@ -57,7 +57,7 @@ export function Settings({ status }: { status: LocalStatus | null }) {
                 <dt>Background sync</dt>
                 <dd>
                   {status.daemon_running ? <Pill level="ok">Running</Pill> : <Pill level="warn">Not running</Pill>}
-                  {!status.daemon_running && <span class="muted small"> Start it with <code>foxsync install-service</code> so profiles sync while you browse.</span>}
+                  {!status.daemon_running && <span class="muted small"> {status.paused ? "Syncing is paused on this computer; resume it from the tray menu, or with: foxsync resume." : "foxsync starts background sync by itself within a few minutes."} (Technical users: foxsync install-service installs it as a service by hand.)</span>}
                 </dd>
                 <dt>Linked profiles</dt>
                 <dd>{status.linked}</dd>

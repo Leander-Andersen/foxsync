@@ -42,6 +42,18 @@ type Options struct {
 	// install can still read its result; the next `foxsync gui` / tray click starts the new version.
 	BinaryReplaced func() bool
 	Log            io.Writer
+	// Token (64 hex characters) resumes the session of a server that handed over to this one after an update, so
+	// a browser tab that already holds it keeps working. "" = a fresh random token.
+	Token string
+	// Handover starts the replacement server (same port, same session) after this one has shut down because its
+	// program file was replaced or because an update asked for a restart. nil = just exit (the next start runs
+	// the new version, and an open tab has to be reopened).
+	Handover func(port int) error
+	// EnsureDaemon (nil = never) starts the background sync when it is not running. It is called once when the
+	// server starts and again when the first-run setup finishes; it must be quick, idempotent and must not block.
+	EnsureDaemon func()
+	// EnsureDesktop (nil = never) installs the application-menu entry when it is missing (once, at start).
+	EnsureDesktop func()
 	// OpenEngine builds the engine (default engine.Open); replaced in tests.
 }
 
@@ -67,6 +79,9 @@ type Server struct {
 	stopC         chan struct{}
 	stopOnce      sync.Once
 	replacedSince time.Time
+	handover      bool // the shutdown is an update restart: hand the port and session to the new program
+	handedOver    bool
+	peerStop      bool // another foxsync program asked this server to stop: its successor may still need the session file
 }
 
 // New creates the server and binds 127.0.0.1.
@@ -77,17 +92,51 @@ func New(st *state.State, o Options) (*Server, error) {
 	if o.Log == nil {
 		o.Log = io.Discard
 	}
-	tok := make([]byte, 32)
-	if _, err := rand.Read(tok); err != nil {
-		return nil, err
+	tokHex := o.Token
+	if !ValidToken(tokHex) {
+		tok := make([]byte, 32)
+		if _, err := rand.Read(tok); err != nil {
+			return nil, err
+		}
+		tokHex = hex.EncodeToString(tok)
 	}
 	ln, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", o.Port))
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{St: st, Opt: o, Token: hex.EncodeToString(tok), ln: ln, lastReq: time.Now(), jobs: newJobStore(), stopC: make(chan struct{}), onb: engine.NewOnboarding(st)}
+	s := &Server{St: st, Opt: o, Token: tokHex, ln: ln, lastReq: time.Now(), jobs: newJobStore(), stopC: make(chan struct{}), onb: engine.NewOnboarding(st)}
 	s.srv = &http.Server{Handler: s.handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 2 * time.Minute, IdleTimeout: 2 * time.Minute}
 	return s, nil
+}
+
+// ValidToken says whether t has the shape of a session token (64 lowercase hex characters).
+func ValidToken(t string) bool {
+	if len(t) != 64 {
+		return false
+	}
+	for _, c := range t {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// KeepSession reports that the session file must stay when Run returns: the replacement server has been started
+// (or is about to be, by the program that asked this one to stop) and reads port and token from it.
+func (s *Server) KeepSession() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.handedOver || s.peerStop
+}
+
+func (s *Server) markStop(handover bool) {
+	s.mu.Lock()
+	s.peerStop = true
+	if handover {
+		s.handover = true
+	}
+	s.mu.Unlock()
 }
 
 func (s *Server) Port() int { return s.ln.Addr().(*net.TCPAddr).Port }
@@ -102,6 +151,12 @@ func (s *Server) logf(f string, a ...any) { fmt.Fprintf(s.Opt.Log, f+"\n", a...)
 func (s *Server) Run(ctx context.Context) error {
 	errc := make(chan error, 1)
 	go func() { errc <- s.srv.Serve(s.ln) }()
+	if f := s.Opt.EnsureDaemon; f != nil {
+		go f() // a computer that is set up but whose background sync is not running gets it started
+	}
+	if f := s.Opt.EnsureDesktop; f != nil {
+		go f()
+	}
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	var reason string
@@ -112,7 +167,7 @@ loop:
 			reason = "stopped"
 			break loop
 		case <-s.stopC:
-			reason = "restart requested (a newer foxsync was installed)"
+			reason = "restart requested"
 			break loop
 		case err := <-errc:
 			if !errors.Is(err, http.ErrServerClosed) {
@@ -129,6 +184,9 @@ loop:
 				}
 				if time.Since(s.replacedSince) > replacedGrace && !s.jobs.running() {
 					reason = "the foxsync program file was replaced; the next start runs the new version"
+					s.mu.Lock()
+					s.handover = true
+					s.mu.Unlock()
 					break loop
 				}
 			}
@@ -144,6 +202,19 @@ loop:
 	err := s.srv.Shutdown(sctx)
 	s.onb.Stop()
 	s.jobs.wait(5 * time.Second)
+	s.mu.Lock()
+	handover := s.handover
+	s.mu.Unlock()
+	if handover && s.Opt.Handover != nil {
+		if herr := s.Opt.Handover(s.Port()); herr != nil {
+			s.logf("foxsync ui: could not start the replacement server: %v", herr)
+		} else {
+			s.mu.Lock()
+			s.handedOver = true
+			s.mu.Unlock()
+			s.logf("foxsync ui: handed over to the new program on port %d", s.Port())
+		}
+	}
 	return err
 }
 
@@ -179,7 +250,17 @@ func (s *Server) handler() http.Handler {
 	// the owner's own tools (foxsync update, gui, tray) ask a server that runs an older version to make room
 	mux.HandleFunc("POST /local-api/shutdown", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": true})
-		go func() { time.Sleep(200 * time.Millisecond); s.Stop() }()
+		go func() { time.Sleep(200 * time.Millisecond); s.markStop(false); s.Stop() }()
+	})
+	// an update installed by another process: leave, and come back as the new version on the same port and session
+	mux.HandleFunc("POST /local-api/restart", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"ok": true})
+		go func() { time.Sleep(200 * time.Millisecond); s.markStop(true); s.Stop() }()
+	})
+	// a page that stays open in a hidden tab (it does not poll) says so now and then, so the idle timeout
+	// does not end the server underneath it; the request itself counts as activity (/local-api/ touches)
+	mux.HandleFunc("GET /local-api/ping", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"ok": true})
 	})
 	mux.HandleFunc("POST /local-api/launch", s.launchHandler)
 	mux.Handle("GET /", static)

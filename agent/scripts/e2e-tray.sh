@@ -153,4 +153,48 @@ $STUB click "$NAME" "$IPATH" "Quit tray" >/dev/null
 gone=""; for i in $(seq 1 30); do kill -0 $TPID 2>/dev/null || { gone=1; break; }; sleep 0.3; done
 [ -n "$gone" ] && ok "Quit tray ended the tray process" || bad "tray still running"
 kill -0 $DPID 2>/dev/null && ok "the daemon keeps running after Quit tray" || bad "daemon died"
+
+echo "##### the tray starts a background sync that is not running (never installs a real systemd unit: FOXSYNC_HOME)"
+DLOG=$HOMEA/.local/share/foxsync/daemon.log
+# pid(s) of the daemon of this scratch computer: a `foxsync daemon` whose environment names HOMEA (kill by pid only)
+daemon_pids() { local p; for p in $(pgrep -u "$(id -u)" -f "^$FS daemon" 2>/dev/null); do tr '\0' '\n' < /proc/$p/environ 2>/dev/null | grep -qx "FOXSYNC_HOME=$HOMEA" && echo $p; done; }
+kill -TERM $DPID 2>/dev/null; wait_for 10 bash -c "! kill -0 $DPID 2>/dev/null"
+rm -f $HOMEA/.config/autostart/foxsync.desktop $HOMEA/.local/share/applications/foxsync.desktop
+STARTS0=$(grep -c 'daemon started' $DLOG 2>/dev/null || echo 0)
+check "no daemon runs now" test -z "$(daemon_pids)"
+( PATH=$SCR/bin:$PATH DISPLAY=:99 FOXSYNC_NO_BROWSER=0 FOXSYNC_TEST_AUTOREPAIR=1 FOXSYNC_TEST_ENSURE_MS=2000 exec $FS tray --wait 5s > $SCR/tray3.out 2>&1 ) & TPID3=$!; PIDS="$PIDS $TPID3"
+wait_for 30 bash -c "[ -n \"\$(pgrep -u $(id -u) -f '^$FS daemon')\" ]"
+NEWD=$(daemon_pids | head -1)
+check "the tray poll started a detached daemon by itself" test -n "$NEWD"
+[ -n "$NEWD" ] && PIDS="$PIDS $NEWD"
+check "...the daemon is not a child of the tray (own session)" bash -c "[ \"\$(ps -o ppid= -p ${NEWD:-0} | tr -d ' ')\" != '$TPID3' ] || [ \"\$(ps -o sid= -p ${NEWD:-0} | tr -d ' ')\" = '${NEWD:-0}' ]"
+check "...it logged that it started" grep -q 'daemon started' $DLOG
+check "no scheduler was installed: the automatic one (autostart entry under FOXSYNC_HOME) was written once" test -s $HOMEA/.config/autostart/foxsync.desktop
+check "...and no systemd unit was touched" test ! -e $HOMEA/.config/systemd/user/foxsync.service
+check "the tray log says it started background sync" grep -q 'service: background sync was not running' $SCR/tray3.out
+check "the missing application-menu entry was written by the tray" test -s $HOMEA/.local/share/applications/foxsync.desktop
+sleep 5
+check "later polls did not start a second daemon (daemon.lock keeps it idempotent)" test "$(daemon_pids | wc -l)" = 1
+# paused by the owner: respected
+kill -TERM $NEWD 2>/dev/null; wait_for 10 bash -c "! kill -0 $NEWD 2>/dev/null"
+$FS pause >/dev/null
+sleep 5
+check "paused on this computer: the tray does not start the daemon" test -z "$(daemon_pids)"
+$FS resume >/dev/null
+wait_for 30 bash -c "[ -n \"\$(pgrep -u $(id -u) -f '^$FS daemon')\" ]"
+NEWD2=$(daemon_pids | head -1)
+check "resumed: the next poll starts it again" test -n "$NEWD2"
+[ -n "$NEWD2" ] && PIDS="$PIDS $NEWD2"
+kill -TERM $TPID3 2>/dev/null
+
+echo "##### the local GUI server starts a missing background sync at its start too"
+kill -TERM $NEWD2 2>/dev/null; wait_for 10 bash -c "! kill -0 $NEWD2 2>/dev/null"
+check "no daemon runs" test -z "$(daemon_pids)"
+( FOXSYNC_TEST_AUTOREPAIR=1 exec $FS ui --no-open > $SCR/ui-ensure.out 2>$SCR/ui-ensure.err ) & UIPID=$!; PIDS="$PIDS $UIPID"
+wait_for 30 bash -c "[ -n \"\$(pgrep -u $(id -u) -f '^$FS daemon')\" ]"
+NEWD3=$(daemon_pids | head -1)
+check "foxsync ui started the daemon" test -n "$NEWD3"
+[ -n "$NEWD3" ] && PIDS="$PIDS $NEWD3"
+check "...and said so in its log" grep -q 'service: background sync was not running' $SCR/ui-ensure.err
+kill -TERM $UIPID 2>/dev/null
 finish
