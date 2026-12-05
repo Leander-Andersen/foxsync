@@ -720,7 +720,7 @@ Until 0.5.1 the daemon installed a newer signed release once a day, switchable o
 | Local routes `POST /local-api/settings/device-auto-update {mode}`, `POST /local-api/update/install`; `GET /local-api/status` carries `update_pending`; `GET /local-api/settings` carries `auto_update`, `auto_update_effective`, `update_pending` | (behind the usual token / Origin / content-type checks, covered by `TestNewRoutesAreProtected`) |
 
 ### 22.4 Tray install and restart
-The entry runs `<foxsync> update` (signature, checksum, atomic replace, restart of the systemd user service when there is one), then **re-executes the tray in place with the new binary** (`syscall.Exec`; the tray's single-instance lock is close-on-exec, the bus connection is re-established, the icon and menu come back from the new version) after a notification "foxsync: updated". Chosen over "ask the user to restart the tray" because it needs no action and cannot leave a stale tray; if the re-exec fails the tray logs it and keeps running. On failure the entry stays and a notification carries the last stderr line. Note: a daemon started by cron/autostart (not systemd) keeps running the old binary after a manual `foxsync update` until it restarts (existing behaviour, printed by `update`); with systemd it is restarted by `update`.
+The entry runs `<foxsync> update` (signature, checksum, atomic replace, restart of the systemd user service when there is one), then **re-executes the tray in place with the new binary** (`syscall.Exec`; the tray's single-instance lock is close-on-exec, the bus connection is re-established, the icon and menu come back from the new version) after a notification "foxsync: updated". Chosen over "ask the user to restart the tray" because it needs no action and cannot leave a stale tray; if the re-exec fails the tray starts a fresh `foxsync tray` from the new file and quits (section 36.3). On failure the entry stays and a notification carries the last stderr line. A daemon that cron or autostart started (not systemd) also follows a manual `foxsync update`: since section 26 (`checkBinary`) it notices the replaced file within a tick and re-executes itself (systemd: restarted by `update`).
 
 ### 22.5 Tests
 - Worker `test/workers/syncctl.test.ts` (default null, validation incl. `1`/`"yes"`, partial updates keep it, null resets, device and browser agree, overview, CSRF, account scoping, audit); `test/node/migrations.test.ts` (0007 listed).
@@ -884,9 +884,7 @@ running the Install job is skipped), (2) the server watches its own program file
 `localui.EnsureServer` compares the running server's reported `version` with its own (`localui.ExpectVersion`) and, when
 they differ, shuts it down (shutdown endpoint, then SIGTERM to the pid in the session file as a fallback) and starts a
 new one. The page polls `ui-config.json` every 8 s: a changed version reloads it ("foxsync was updated — reloading"),
-a server that no longer answers shows "foxsync was updated or stopped. Open it again from the tray menu or with:
-foxsync gui" (the new server has a new port and token, so the old tab cannot follow). `e2e-update.sh`: a server on the old
-build is replaced by `foxsync gui` after a manual file replacement, and `foxsync update` makes a running server exit.
+a server that no longer answers for about 30 s shows "foxsync was updated or stopped. Open it again from the tray menu or with: foxsync gui". (Superseded in 0.9.0: the replacement server takes over the same port and session, section 36.2.)
 
 **The embedded GUI is in git.** `agent/.gitignore` had `dist/`, which also hid `internal/uiassets/dist/assets/*`: a fresh
 clone had an `index.html` that named hashed files that were not there, and the committed hashes could not match.
@@ -1677,9 +1675,63 @@ not write it back. Excluded files are not read, so they are never a local change
 Compatibility: an agent older than 0.9.0 that fetches this policy cannot parse the new kind and falls back to its cached
 or embedded policy, so it keeps syncing the cache until it updates. Snapshots already containing the cache stay until pruned.
 
-## 36. 0.9.0 first transfer, pending bookmarks, notifications
+## 36. 0.9.0 self-repair of background sync, GUI server across updates, tray relaunch
 
-### 36.1 First transfer of a linked profile
+### 36.1 Background sync starts by itself (audit issue 3)
+`service.Ensure(st, exe, log)` (agent/internal/service/ensure.go) is the one place that decides. In order: `daemon.lock` held
+-> nothing (idempotent; a second `foxsync daemon` would only exit); device not enrolled or `UserPaused` -> nothing; a systemd
+unit is installed -> rewrite it when it differs from `UnitText(exe)` (`daemon-reload`, no restart) and `systemctl --user start`
+it; no scheduler entry (systemd unit, autostart file, cron block) -> install the automatic method once and, unless that was
+systemd (`enable --now` started it), start a detached daemon; any other case (cron/autostart cannot be started on demand, systemd
+unusable) -> start `foxsync daemon` detached (`Setsid`, no terminal). Callers: the tray's status poll (at most once per 5 minutes,
+the first time 5 minutes after the tray started so the login scheduler is not raced), and the local GUI server at start and when
+the first-run walkthrough finishes. Every action logs one `service:` line.
+
+**Unit restart policy kept at `Restart=on-failure`.** `Restart=always` would restart the clean "another daemon is running" exit every
+`RestartSec` for as long as a detached, cron or autostart daemon holds the lock. The clean exit that on-failure never restarts is
+covered by the tray / GUI check instead. The unit file is still refreshed when the program moved or a newer foxsync changes it.
+
+**Opt-out.** `uninstall-service` and `uninstall-desktop` write `service.optout` / `desktop.optout` in the data dir; `Ensure` then
+does nothing for that part (the service is never reinstalled behind the owner's back); `install-service` / `install-desktop`
+clear it. The Settings page shows "You turned background sync off" with a **Turn background sync back on** button
+(`POST /local-api/service/enable`, `status.service_optout`), which does what `install-service` does and starts the daemon.
+The CLI stays for nerds (CLI parity). The application-menu entry is re-written by `desktop.Ensure` when it is missing (tray and
+GUI server, at start) unless opted out; an existing entry is never rewritten.
+
+**Gating.** `systemctl` is never run when `FOXSYNC_HOME` is set. Under `FOXSYNC_TEST=1` the automatic repairs are off unless a
+scenario sets `FOXSYNC_TEST_AUTOREPAIR=1` (tray interval knob `FOXSYNC_TEST_ENSURE_MS`); a development build outside tests does not
+run them against the real home. Messages now say "foxsync starts background sync by itself"; the installer says it retries by itself.
+
+### 36.2 The GUI tab survives updates and idle hours (audit issue 4)
+- **Keepalive.** The page sends an authenticated `GET /local-api/ping` every 10 minutes whether visible or hidden (hidden tabs do
+  not poll, PF-12). The request counts as activity, so the 60 minute idle exit only happens when no tab exists.
+- **Handover.** When the program file was replaced (the server's own detector, or `POST /local-api/restart` from `foxsync update`
+  and `EnsureServer`'s version check), the server shuts down and starts `foxsync ui --no-open --resume` from the new file, detached.
+  `--resume` reads port and token from the 0600 `ui-session.json` (which the old server leaves in place), binds the same port
+  (retrying up to 10 s while the old one lets go) and writes the file again with its own pid. A tab that already holds the token
+  reconnects, sees the new version in `ui-config.json` and reloads. **Why the server itself, not the tray or daemon:** it owns the
+  port and token, it works with no tray, and nothing else needs to know the port. If the port is taken the successor falls back to
+  a new port and token (the old behaviour, "foxsync was updated or stopped" after about 30 s in the old tab). A server too old to know
+  `/restart` is shut down instead.
+- **Security unchanged.** Loopback only, Host/Origin/Sec-Fetch-Site/content-type/token checks all apply to the new server. Launch codes
+  (AS-2) are in memory and one-time: they are never carried over, only the already established session token is, and only from the
+  user's own 0600 file.
+
+### 36.3 Tray relaunch (audit issue 9)
+When the in-place re-exec after an update fails (or the replaced-binary check cannot exec), the tray releases `tray.lock`, starts a
+fresh `foxsync tray` in its own session and quits; if that start fails it takes the lock back and logs. No "quit and start the tray
+again" step remains.
+
+### 36.4 Tests
+Unit: `service/ensure_test.go`, `localui/handover_test.go` (ping, restart handover, same port and token, enable endpoint,
+session parsing), `tray/ensure_test.go`, `desktop/ensure_test.go`. e2e: `e2e-tray.sh` (the tray poll starts a detached daemon, writes
+the autostart and menu entries under `FOXSYNC_HOME`, never touches systemd, respects pause, does not start a second one; the GUI server
+starts a missing daemon at start), `e2e-update.sh` (after `foxsync update` and after a by-hand replacement the server returns on the same
+port with the same token serving the new version; a taken port falls back).
+
+## 37. 0.9.0 first transfer, pending bookmarks, notifications
+
+### 37.1 First transfer of a linked profile
 
 A used profile linked to a synced profile that already has data has no base for the layers the server holds, so
 nothing could sync. The link now stores the intent on the mapping (`first_transfer` in config.json): **adopt** (the
@@ -1697,7 +1749,7 @@ and the profile shows the GUI problem "Waiting for <browser> to close to join th
 attention. A link without a recorded intent that still lacks a base (made before 0.9.0) is stored as **merge** and logged.
 `needsAdoption`'s old "run `foxsync restore` / `push --merge`" log line is gone.
 
-### 36.2 Bookmarks that could not be applied
+### 37.2 Bookmarks that could not be applied
 
 `snapshot.Materialise` reports `BookmarksPending` when the common layer has bookmarks but the profile has no places.sqlite
 yet (or Apply failed); `RestoreProfile` stores it as `bookmarks_pending` on the mapping. Without this, the restore set the
@@ -1710,7 +1762,7 @@ with an empty base) and go up as an ordinary change in the next push. Places see
 family too (`seedPlacesAny`). Test: `scripts/e2e-firstsync.sh` (fails on 0.9.0 without the fix: 2 tombstones, bookmarks removed
 on the other device).
 
-### 36.3 Notifications
+### 37.3 Notifications
 
 The cross-browser notification names the "Add to Firefox/Waterfox" button and opens the GUI on that profile (`notify-send`
 action, same `go=` route as the tray). The "remote changes are waiting, restart the browser" notification is removed:

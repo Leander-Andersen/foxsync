@@ -127,6 +127,9 @@ the e2e wrangler flake) moves to **0.9.0**.
 - Audit 8: hints no longer ask for work the software repeats: the key-registration hint says the computer retries by itself; a key share refused with `key_not_held` is kept (device id + confirmed public key, 7 days) and retried by the daemon's key refresh, GUI result "will share automatically"; `pull` points at `foxsync sync`.
 - Audit 9a: an expired (not denied) enrollment code is replaced by a new one automatically in the GUI walkthrough and in the interactive terminal enroll; approval still needs a person.
 - Audit 10: DESIGN section 27 and DEPLOY sections 10-11 match the code (automatic switcher repair; installer opens the GUI walkthrough).
+- Audit 3 (background sync not running): the tray (every 5 min) and the local GUI server (at start, after setup) start the daemon by themselves when it is enrolled, not paused and not running; they install the automatic service once if none exists, unless the owner ran `uninstall-service` (then Settings offers "Turn background sync back on"). Unit stays `Restart=on-failure`. DESIGN section 36.1.
+- Audit 4 (GUI tab dies after an update / 60 min): open tabs send a 10 minute keepalive; after an update the server comes back on the same port with the same session, so the tab reconnects and reloads by itself. DESIGN section 36.2.
+- Audit 9 (tray after an update, menu entry): the tray relaunches itself if the in-place re-exec fails; the application-menu entry is put back automatically when missing. DESIGN sections 36.1, 36.3.
 
 **0.9.0 addition (owner, 2026-12-05): configurable backup settings. DONE (DESIGN section 34).** Storage grew to 694 MiB in about two
 days: 227 snapshots, all kept because the fixed policy keeps every snapshot for 30 days, then one per day for
@@ -142,6 +145,6 @@ preview with a used / history / would-be-freed bar and a "full by" projection, a
 edit retention.
 
 **0.9.0 additions (audit, 2026-12-05):**
-- Used profile linked to an existing synced profile stalled forever (no base, only a log line, wrong GUI hints). FIXED: adopt/merge intent on the link, the daemon does the first transfer by itself after a backup, one notification, GUI/tray signal (DESIGN 36.1).
-- Bookmarks not applied to a profile without places.sqlite were later tombstoned on all devices. FIXED: `bookmarks_pending` flag, pushes leave bookmarks alone, applied (merged with local additions) after the browser ran once (DESIGN 36.2).
-- Cross-browser notification told the user to run a CLI command. FIXED: names the button and opens the profile page; "remote changes waiting" desktop notification removed (DESIGN 36.3).
+- Used profile linked to an existing synced profile stalled forever (no base, only a log line, wrong GUI hints). FIXED: adopt/merge intent on the link, the daemon does the first transfer by itself after a backup, one notification, GUI/tray signal (DESIGN 37.1).
+- Bookmarks not applied to a profile without places.sqlite were later tombstoned on all devices. FIXED: `bookmarks_pending` flag, pushes leave bookmarks alone, applied (merged with local additions) after the browser ran once (DESIGN 37.2).
+- Cross-browser notification told the user to run a CLI command. FIXED: names the button and opens the profile page; "remote changes waiting" desktop notification removed (DESIGN 37.3).

@@ -142,8 +142,8 @@ main() {
   # Everything after the download needs no terminal: the background service waits quietly until this device
   # is set up, the application-menu entry and tray autostart are written into the home directory, and the
   # GUI (opened below) walks through approving the device, the encryption key and choosing profiles.
-  "$BIN_DIR/foxsync" install-service || say "could not install the background service; run 'foxsync install-service' later"
-  "$BIN_DIR/foxsync" install-desktop >/dev/null || say "could not install the application-menu entry; run 'foxsync install-desktop' later"
+  "$BIN_DIR/foxsync" install-service || say "could not install the background service now; foxsync tries again by itself once it runs (or run 'foxsync install-service')"
+  "$BIN_DIR/foxsync" install-desktop >/dev/null || say "could not install the application-menu entry now; foxsync tries again by itself (or run 'foxsync install-desktop')"
   # (printenv, not parameter expansion: this script lives in a JS template literal)
   HAVE_DISPLAY="$(printenv DISPLAY || true)$(printenv WAYLAND_DISPLAY || true)"
   NO_GUI="$(printenv FOXSYNC_NO_GUI || true)$(printenv FOXSYNC_NO_BROWSER || true)"

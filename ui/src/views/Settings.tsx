@@ -14,6 +14,37 @@ const NEVER = [
   ["Lock files and database journals", "lock, .parentlock, *-wal, *-shm"],
 ];
 
+/** Background sync state; when the owner removed the service on purpose it offers the same as `foxsync install-service`. */
+function BackgroundSync({ status }: { status: LocalStatus }) {
+  const a = useAction();
+  const [done, setDone] = useState(false);
+  const off = !!status.service_optout && !done;
+  const enable = async () => {
+    if ((await a.run(() => local().enableBackgroundSync())) !== undefined) {
+      setDone(true);
+      toast("Background sync is turned on.");
+    }
+  };
+  return (
+    <>
+      {status.daemon_running ? <Pill level="ok">Running</Pill> : <Pill level="warn">Not running</Pill>}
+      {!status.daemon_running && !off && (
+        <span class="muted small"> {status.paused ? "Syncing is paused on this computer; resume it from the tray menu, or with: foxsync resume." : "foxsync starts background sync by itself within a few minutes."} (Technical users: foxsync install-service installs it as a service by hand.)</span>
+      )}
+      {off && (
+        <span class="small">
+          {" "}
+          <span class="muted">You turned background sync off, so foxsync leaves it off.</span>{" "}
+          <button class="btn" data-testid="enable-background-sync" disabled={a.busy} onClick={enable}>
+            {a.busy && <Spinner label="Turning on" />} Turn background sync back on
+          </button>
+        </span>
+      )}
+      {a.error && <ErrorBox error={a.error} retry={a.clear} what="Could not turn background sync on" />}
+    </>
+  );
+}
+
 export function Settings({ status }: { status: LocalStatus | null }) {
   const pol = useAsync(async () => {
     if (isLocal()) return null;
@@ -56,8 +87,7 @@ export function Settings({ status }: { status: LocalStatus | null }) {
                 </dd>
                 <dt>Background sync</dt>
                 <dd>
-                  {status.daemon_running ? <Pill level="ok">Running</Pill> : <Pill level="warn">Not running</Pill>}
-                  {!status.daemon_running && <span class="muted small"> Start it with <code>foxsync install-service</code> so profiles sync while you browse.</span>}
+                  <BackgroundSync status={status} />
                 </dd>
                 <dt>Linked profiles</dt>
                 <dd>{status.linked}</dd>

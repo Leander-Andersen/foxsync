@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -30,6 +31,7 @@ import (
 	"foxsync/internal/service"
 	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
+	"foxsync/internal/testknob"
 	"foxsync/internal/textsafe"
 	"foxsync/internal/tray"
 	"foxsync/internal/uiassets"
@@ -244,6 +246,10 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 			} else if err == nil {
 				err = derr
 			}
+			if !*dry && err == nil { // removed on purpose: foxsync must not put them back by itself
+				_ = service.SetOptOut(st.Env, "service", true)
+				_ = service.SetOptOut(st.Env, "desktop", true)
+			}
 			for _, d := range done {
 				fmt.Fprintln(out, d)
 			}
@@ -260,6 +266,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		if err != nil {
 			return err
 		}
+		if !*dry {
+			_ = service.SetOptOut(st.Env, "service", false)
+		}
 		fmt.Fprintf(out, "service method: %s\n", r.Method)
 		for _, d := range r.Detail {
 			fmt.Fprintln(out, " ", d)
@@ -275,6 +284,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		var err error
 		if cmd == "uninstall-desktop" {
 			done, err = desktop.Remove(st.Env, *dry)
+			if err == nil && !*dry {
+				_ = service.SetOptOut(st.Env, "desktop", true)
+			}
 			if err == nil && len(done) == 0 {
 				fmt.Fprintln(out, "nothing to remove")
 			}
@@ -282,6 +294,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 			var exe string
 			if exe, err = os.Executable(); err == nil {
 				done, err = desktop.Install(st.Env, exe, *dry)
+				if err == nil && !*dry {
+					_ = service.SetOptOut(st.Env, "desktop", false)
+				}
 			}
 			if err == nil {
 				for i := range done {
@@ -1084,26 +1099,59 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 	port := fs.Int("port", 0, "port on 127.0.0.1 (default: random)")
 	noOpen := fs.Bool("no-open", false, "print the address instead of opening a browser")
 	idle := fs.Int("idle", 60, "exit after this many idle minutes")
+	resume := fs.Bool("resume", false, "internal: continue the session (port and token) of a server that just handed over after an update")
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
 	if *port < 0 || *port > 65535 {
 		return usageErr("--port must be 0-65535")
 	}
-	srv, err := localui.New(st, localui.Options{Port: *port, Idle: time.Duration(*idle) * time.Minute, Version: version, Commit: commitID(), Update: func(ctx context.Context) (map[string]any, error) { return updateInfo(ctx, st) }, Install: func(ctx context.Context, out io.Writer) error { return cmdUpdate(ctx, st, nil, out, io.Discard) }, Assets: uiassets.FS(), Log: errw, BinaryReplaced: func() bool { return release.Replaced(exePath) }})
-	if err != nil {
-		return err
+	opts := localui.Options{Port: *port, Idle: time.Duration(*idle) * time.Minute, Version: version, Commit: commitID(), Update: func(ctx context.Context) (map[string]any, error) { return updateInfo(ctx, st) }, Install: func(ctx context.Context, out io.Writer) error { return cmdUpdate(ctx, st, nil, out, io.Discard) }, Assets: uiassets.FS(), Log: errw, BinaryReplaced: func() bool { return release.Replaced(exePath) }}
+	opts.Handover = func(port int) error { return handOverUI(st, *idle) }
+	opts.EnsureDaemon = func() { ensureDaemon(st, errw) }
+	opts.EnsureDesktop = func() { ensureDesktop(st, errw) }
+	opts.EnableService = func() error { return enableService(st) }
+	var srv *localui.Server
+	var err error
+	if *resume {
+		// the program that replaced the old server asked for the same port and session, so a browser tab that is
+		// still open reconnects by itself; the old server may need a moment to let go of the port
+		if sess, lerr := st.LoadUISession(); lerr == nil {
+			if p, tok, ok := localui.ParseSession(sess); ok {
+				ro := opts
+				ro.Port, ro.Token = p, tok
+				for i := 0; i < 50; i++ {
+					if srv, err = localui.New(st, ro); err == nil {
+						break
+					}
+					srv = nil
+					time.Sleep(200 * time.Millisecond)
+				}
+			}
+		}
+		if srv == nil {
+			fmt.Fprintln(errw, "foxsync ui: could not take over the previous port and session; using a new one")
+		}
+	}
+	if srv == nil {
+		if srv, err = localui.New(st, opts); err != nil {
+			return err
+		}
 	}
 	url := srv.URL()
 	// lets `foxsync gui` and the tray reuse this server instead of starting another one
 	_ = st.SaveUISession(state.UISession{URL: url, PID: os.Getpid()})
-	defer st.ClearUISession(os.Getpid())
+	defer func() {
+		if !srv.KeepSession() { // after an update restart the successor owns the file
+			st.ClearUISession(os.Getpid())
+		}
+	}()
 	launch := srv.LaunchURL("")
 	fmt.Fprintf(out, "foxsync ui: %s\n", launch)
 	fmt.Fprintln(out, "This address works once and for a minute; for a new one run: foxsync gui. Press Ctrl+C to stop.")
 	if !*noOpen && localui.NoBrowser() {
 		fmt.Fprintln(errw, "FOXSYNC_NO_BROWSER is set; open the address above in your browser")
-	} else if !*noOpen {
+	} else if !*noOpen && !*resume {
 		if p, err := exec.LookPath("xdg-open"); err == nil {
 			c := exec.Command(p, launch)
 			c.Stdin, c.Stdout, c.Stderr = nil, nil, nil
@@ -1117,6 +1165,79 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 		}
 	}
 	return srv.Run(ctx)
+}
+
+// handOverUI starts the replacement GUI server (the program file on disk, now the new version) on the port and
+// session of the one that is shutting down. Detached, so it outlives this process; --resume keeps loopback, the
+// token checks and the one-time launch codes exactly as for any server (a launch code is never reused: only the
+// already established session token carries over).
+func handOverUI(st *state.State, idle int) error {
+	if exePath == "" || !filepath.IsAbs(exePath) {
+		return errors.New("unknown program path")
+	}
+	cmd := exec.Command(exePath, "ui", "--no-open", "--resume", "--idle", fmt.Sprint(idle))
+	cmd.Stdin, cmd.Stdout = nil, nil
+	if lf, err := os.OpenFile(st.Env.DataDir+"/ui.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
+		cmd.Stderr = lf
+		defer lf.Close()
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
+}
+
+// ensureDaemon starts the background sync when this computer is set up and it is not running (see service.Ensure);
+// ensureDesktop puts the application-menu entry back when it is missing. Both only log.
+func ensureDaemon(st *state.State, log io.Writer) {
+	if autoRepairOff() {
+		return
+	}
+	if _, err := service.Ensure(st, exePath, log); err != nil {
+		fmt.Fprintf(log, "service: %v\n", err)
+	}
+}
+
+// autoRepairOff: no automatic repairs when the program path is unknown; for a development build run from a
+// checkout (it never installs services into the real home directory); and in e2e runs (FOXSYNC_TEST=1) unless a
+// scenario opts in with FOXSYNC_TEST_AUTOREPAIR=1, so a GUI server that merely starts in some scenario does not
+// start daemons the scenario did not ask for. systemctl is never run under FOXSYNC_HOME either way.
+func autoRepairOff() bool {
+	if exePath == "" {
+		return true
+	}
+	if testknob.On() {
+		return os.Getenv("FOXSYNC_TEST_AUTOREPAIR") != "1"
+	}
+	return release.IsDev(version) && os.Getenv("FOXSYNC_HOME") == ""
+}
+
+// enableService is `foxsync install-service` for the GUI's "Turn background sync back on": install the automatic
+// scheduler entry, clear the "removed on purpose" mark and make sure a daemon runs.
+func enableService(st *state.State) error {
+	if exePath == "" {
+		return errors.New("unknown program path")
+	}
+	if _, err := service.Install(st.Env, exePath, service.Options{}); err != nil {
+		return err
+	}
+	_ = service.SetOptOut(st.Env, "service", false)
+	if autoRepairOff() {
+		return nil
+	}
+	_, err := service.Ensure(st, exePath, io.Discard)
+	return err
+}
+
+func ensureDesktop(st *state.State, log io.Writer) {
+	if autoRepairOff() {
+		return
+	}
+	if _, err := desktop.Ensure(st.Env, exePath, service.OptOut(st.Env, "desktop")); err != nil {
+		fmt.Fprintf(log, "desktop: %v\n", err)
+	}
 }
 
 // printKeyStatus refreshes the keyring from the server and reports keys this device holds and the
@@ -1263,7 +1384,7 @@ func cmdTray(ctx context.Context, st *state.State, args []string, errw io.Writer
 	if err != nil {
 		return err
 	}
-	err = tray.Run(ctx, tray.Options{St: st, Exe: exe, Version: version, WatcherWait: *wait, Log: errw})
+	err = tray.Run(ctx, tray.Options{St: st, Exe: exe, Version: version, WatcherWait: *wait, Log: errw, EnsureDaemon: func() { ensureDaemon(st, errw) }, EnsureDesktop: func() { ensureDesktop(st, errw) }})
 	if errors.Is(err, tray.ErrNoTray) {
 		// no tray (e.g. GNOME without the AppIndicator extension, or no desktop at all): not an error, the
 		// application-menu entry still opens the GUI

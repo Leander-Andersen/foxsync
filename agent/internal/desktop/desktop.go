@@ -128,6 +128,20 @@ func Install(env paths.Env, exe string, dry bool) ([]string, error) {
 	return done, nil
 }
 
+// Ensure writes the application-menu entry, its icons and the tray autostart entry when the menu entry is
+// missing (the installer could not write them, or something removed them). optedOut (the owner ran
+// `foxsync uninstall-desktop` / `uninstall-service`) makes it do nothing. It never rewrites an entry that exists,
+// so a hand-edited one survives. Returns what it wrote.
+func Ensure(env paths.Env, exe string, optedOut bool) ([]string, error) {
+	if optedOut {
+		return nil, nil
+	}
+	if _, err := os.Lstat(appEntryPath(env)); err == nil {
+		return nil, nil
+	}
+	return Install(env, exe, false)
+}
+
 // Remove deletes every file Install wrote (and only those). It returns what it removed.
 func Remove(env paths.Env, dry bool) ([]string, error) {
 	var done []string

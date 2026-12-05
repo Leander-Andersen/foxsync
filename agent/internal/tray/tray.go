@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"fyne.io/systray"
@@ -36,6 +37,13 @@ type Options struct {
 	WatcherWait time.Duration
 	PollEvery   time.Duration // default 5 s
 	Log         io.Writer
+	// EnsureDaemon (nil = never) starts the background sync when it is not running (service.Ensure). The tray
+	// calls it from its poll, at most once per EnsureEvery, the first time after EnsureEvery has passed since the
+	// tray started (so a daemon that the login scheduler is still starting is not raced).
+	EnsureDaemon func()
+	EnsureEvery  time.Duration // default 5 minutes
+	// EnsureDesktop (nil = never) puts the application-menu entry back when it is missing; called once at start.
+	EnsureDesktop func()
 }
 
 // ErrNoTray means there is no system tray to show an icon in; callers exit quietly.
@@ -81,6 +89,12 @@ type runner struct {
 	updating   bool
 
 	restartFailed bool // checkBinary: the re-exec onto a replaced binary failed (tried once)
+
+	unlock      func() // releases tray.lock (a relaunched tray needs it)
+	started     time.Time
+	lastEnsure  time.Time
+	ensuring    bool
+	relaunching bool
 }
 
 // UpdateOffer is what the tray's "Update available" entry shows: the version of a newer release the daemon found,
@@ -120,7 +134,10 @@ func Run(ctx context.Context, o Options) error {
 	if !ok {
 		return ErrNoTray
 	}
-	r := &runner{o: o}
+	if o.EnsureEvery <= 0 {
+		o.EnsureEvery = testknob.Millis("FOXSYNC_TEST_ENSURE_MS", 5*time.Minute)
+	}
+	r := &runner{o: o, unlock: unlock, started: time.Now()}
 	done := make(chan struct{})
 	go func() {
 		select {
@@ -264,6 +281,9 @@ func (r *runner) onReady() {
 		}
 	}
 	update(false)
+	if f := r.o.EnsureDesktop; f != nil {
+		go f()
+	}
 	// fyne.io/systray exports the item's properties concurrently with onReady and can drop a SetIcon /
 	// SetTitle made in that window; send them again a few times right after the start
 	go func() {
@@ -279,6 +299,7 @@ func (r *runner) onReady() {
 			select {
 			case <-tk.C:
 				r.checkBinary()
+				r.maybeEnsure()
 			case <-open.ClickedCh:
 				r.openGUI()
 			case <-syncNow.ClickedCh:
@@ -332,8 +353,8 @@ func (r *runner) installUpdate() {
 			if RestartSelf != nil {
 				RestartSelf(r.o.Exe)
 			}
-			// re-exec failed or is not available: tell the user instead of leaving a stale tray behind
-			fmt.Fprintf(r.o.Log, "tray: could not restart itself; quit and start the tray again\n")
+			// re-exec failed or is not available: start a fresh tray process instead of leaving a stale one behind
+			r.relaunch()
 		} else {
 			msg := strings.TrimSpace(se.String())
 			if msg == "" {
@@ -371,8 +392,65 @@ func (r *runner) checkBinary() {
 	}
 	fmt.Fprintf(r.o.Log, "tray: the foxsync program file was replaced; restarting the tray with the new binary\n")
 	RestartSelf(r.o.Exe)
-	r.restartFailed = true // only reached when the re-exec failed: say so once, not every poll
-	fmt.Fprintf(r.o.Log, "tray: could not restart itself; quit and start the tray again\n")
+	r.restartFailed = true // only reached when the re-exec failed: try the relaunch once, not every poll
+	r.relaunch()
+}
+
+// maybeEnsure runs EnsureDaemon (in the background: it may call systemctl) at most once per EnsureEvery. The clock
+// starts when the tray starts, so the first check comes EnsureEvery after login, after the scheduler had its turn.
+func (r *runner) maybeEnsure() {
+	f := r.o.EnsureDaemon
+	if f == nil {
+		return
+	}
+	r.mu.Lock()
+	now := time.Now()
+	ref := r.lastEnsure
+	if ref.IsZero() {
+		ref = r.started
+	}
+	if r.ensuring || now.Sub(ref) < r.o.EnsureEvery {
+		r.mu.Unlock()
+		return
+	}
+	r.ensuring, r.lastEnsure = true, now
+	r.mu.Unlock()
+	go func() {
+		defer func() { r.mu.Lock(); r.ensuring = false; r.mu.Unlock() }()
+		f()
+	}()
+}
+
+// relaunch is the fallback when the in-place re-exec did not work: let go of the single-instance lock, start a
+// fresh `foxsync tray` from the (new) program file in its own session, and quit this one. If the new process
+// cannot be started the lock is taken back and the old tray stays, with a note in the log.
+func (r *runner) relaunch() {
+	r.mu.Lock()
+	if r.relaunching {
+		r.mu.Unlock()
+		return
+	}
+	r.relaunching = true
+	r.mu.Unlock()
+	if r.unlock != nil {
+		r.unlock()
+	}
+	cmd := exec.Command(r.o.Exe, "tray")
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		fmt.Fprintf(r.o.Log, "tray: could not restart itself (%v); quit the tray and start it again\n", err)
+		if u, lerr := r.o.St.TryLock("tray.lock"); lerr == nil {
+			r.unlock = u
+		}
+		r.mu.Lock()
+		r.relaunching = false
+		r.mu.Unlock()
+		return
+	}
+	go func() { _ = cmd.Wait() }()
+	fmt.Fprintf(r.o.Log, "tray: could not re-execute in place; started a new tray with the new binary\n")
+	systray.Quit()
 }
 
 // RestartSelf replaces this process with the (new) binary at exe, same arguments and environment; the single

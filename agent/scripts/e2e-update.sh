@@ -26,6 +26,7 @@ PEND=$HOMEU/.local/share/foxsync/update-available.json
 DEVF=$HOMEU/.local/share/foxsync/auto-update-device
 PIDS=""
 cleanup() {
+  [ -s "$HOMEU/.local/share/foxsync/ui-session.json" ] && kill -TERM "$(python3 -I -c "import json,sys;print(json.load(open(sys.argv[1]))['pid'])" "$HOMEU/.local/share/foxsync/ui-session.json" 2>/dev/null)" 2>/dev/null
   for p in $PIDS; do kill -TERM "$p" 2>/dev/null; done
   [ -s "$SCR/bus.pid" ] && kill -TERM "$(cat "$SCR/bus.pid")" 2>/dev/null
   [ -n "${OWN_WORKER:-}" ] && bash "$H/e2e-worker.sh" stop
@@ -287,13 +288,41 @@ URL1=$(sess_url)
 PID1=$(sess_pid); PIDS="$PIDS $PID1"
 check "foxsync gui (new binary) replaced the old server: it serves 0.1.1" test "$(served_ver "$URL1")" = 0.1.1
 check "...a different process, the old one is gone" bash -c "[ '$PID1' != '$UPID' ] && ! kill -0 $UPID 2>/dev/null"
-# foxsync update asks a running server to make room; an idle server also leaves by itself once its file is replaced
+# foxsync update asks a running server to restart: the replacement serves the new version on the SAME port with the
+# SAME session token, so a browser tab that is already open reconnects by itself (only the session carries over)
 reset_old
 ( FOXSYNC_HOME=$HOMEU exec $U ui --no-open --port 0 > $SCR/ui3.out 2>&1 ) & UPID=$!; PIDS="$PIDS $UPID"
 wait_for 20 sess_is $UPID
+URL3=$(sess_url)
 Uc update > $SCR/upd3.out 2>&1
 check "foxsync update installed 0.1.1" test "$(ver)" = 0.1.1
 wait_for 10 gone $UPID
-check "...and the running GUI server exited (its address is no longer served)" gone $UPID
-check "...it removed its session file" test ! -e $SESS
+check "the old GUI server exited" gone $UPID
+newpid() { [ -n "$(sess_pid)" ] && [ "$(sess_pid)" != "$UPID" ]; }
+wait_for 20 newpid
+PID3=$(sess_pid); PIDS="$PIDS $PID3"
+check "a replacement server took over (new process, session file kept)" bash -c "[ -n '$PID3' ] && [ '$PID3' != '$UPID' ] && kill -0 $PID3"
+check "...on the same port and with the same session token (the open tab keeps working)" test "$(sess_url)" = "$URL3"
+check "...it serves 0.1.1 to the old token" test "$(served_ver "$URL3")" = 0.1.1
+check "...its running image is the new file" test "$(readlink /proc/$PID3/exe)" = "$U"
+# a binary replaced by hand: an idle server notices it itself and hands over the same way
+kill -TERM $PID3 2>/dev/null; wait_for 10 gone $PID3
+( FOXSYNC_HOME=$HOMEU exec $U ui --no-open --port 0 > $SCR/ui4.out 2>&1 ) & UPID=$!; PIDS="$PIDS $UPID"
+wait_for 20 sess_is $UPID
+URL4=$(sess_url)
+cp $SCR/foxsync-0.1.0 $U.new && chmod 755 $U.new && mv -f $U.new $U   # a different file, replaced behind the server's back
+wait_for 60 newpid
+PID4=$(sess_pid); PIDS="$PIDS $PID4"
+check "an idle server whose file was replaced by hand handed over by itself" bash -c "[ -n '$PID4' ] && [ '$PID4' != '$UPID' ] && ! kill -0 $UPID 2>/dev/null"
+check "...same port and token again" test "$(sess_url)" = "$URL4"
+# a port that is taken: the successor falls back to a fresh port and token (the former behaviour), it does not fail
+kill -TERM $PID4 2>/dev/null; wait_for 10 gone $PID4
+P4=$(echo "$URL4" | sed 's|http://127.0.0.1:\([0-9]*\)/.*|\1|')
+printf 'import socket,time\ns=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(("127.0.0.1",%s));s.listen(1);time.sleep(60)\n' "$P4" > $SCR/hold.py
+python3 -I $SCR/hold.py & HOLD=$!; PIDS="$PIDS $HOLD"; sleep 0.5
+printf '{"url":"%s","pid":1}\n' "$URL4" > $SESS   # a session naming the taken port
+( FOXSYNC_HOME=$HOMEU exec $U ui --no-open --resume > $SCR/ui5.out 2>&1 ) & UPID=$!; PIDS="$PIDS $UPID"
+wait_for 60 sess_is $UPID
+check "port taken: the successor falls back to a new port and token" bash -c "[ \"\$(sess_url)\" != '$URL4' ] && grep -q 'using a new one' $SCR/ui5.out"
+kill -TERM $HOLD 2>/dev/null
 finish

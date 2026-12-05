@@ -11,6 +11,9 @@ export FOXSYNC_TEST_ENROLL_POLL_MS=${FOXSYNC_TEST_ENROLL_POLL_MS:-300} # GUI pol
 export FOXSYNC_TEST_RETRY_MS=${FOXSYNC_TEST_RETRY_MS:-1000}            # daemon: retry after a failure / while not enrolled (30 s)
 export FOXSYNC_TEST_TRAY_POLL_MS=${FOXSYNC_TEST_TRAY_POLL_MS:-500}     # tray status refresh (5 s)
 export FOXSYNC_TEST_REQUEST_MS=${FOXSYNC_TEST_REQUEST_MS:-300}         # daemon: sync request / settings poll (60 s)
+# Automatic repairs (the tray / GUI server starting a daemon that is not running, putting the application-menu entry
+# back) are OFF under FOXSYNC_TEST=1 unless a scenario sets FOXSYNC_TEST_AUTOREPAIR=1 (and, for the tray,
+# FOXSYNC_TEST_ENSURE_MS=<ms between checks>); systemctl is never run under FOXSYNC_HOME in any case.
 SCR=${FOXSYNC_E2E_DIR:?set FOXSYNC_E2E_DIR to an empty scratch directory}/e2e
 FS=${FOXSYNC_BIN:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/bin/foxsync}
 SERVER=${FOXSYNC_E2E_SERVER:-http://127.0.0.1:${FOXSYNC_E2E_PORT:-8799}}
