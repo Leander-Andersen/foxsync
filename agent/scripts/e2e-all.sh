@@ -38,7 +38,7 @@ PORT_BASE=${FOXSYNC_E2E_PORT_BASE:-8800}
 case "$JOBS" in ''|*[!0-9]*|0) echo "FOXSYNC_E2E_JOBS must be a positive number" >&2; exit 2;; esac
 
 # longest first, so the lanes finish together
-FULL="e2e-trash e2e-extcache e2e-firstsync e2e-chunking e2e-firefox e2e-keypin e2e-delete e2e-deletegui e2e-update e2e-guimanage e2e-manage e2e-feedback e2e-variant e2e-wizard e2e-diag e2e-daemon e2e-accounts e2e-tray e2e-prompt e2e-recovery e2e-merge e2e-concurrent e2e e2e-deferred e2e-skipped e2e-rollback e2e-quota"
+FULL="e2e-trash e2e-settingscopy e2e-extcache e2e-firstsync e2e-chunking e2e-firefox e2e-keypin e2e-delete e2e-deletegui e2e-update e2e-guimanage e2e-manage e2e-feedback e2e-variant e2e-wizard e2e-diag e2e-daemon e2e-accounts e2e-tray e2e-prompt e2e-recovery e2e-merge e2e-concurrent e2e e2e-deferred e2e-skipped e2e-rollback e2e-quota"
 QUICKSET="e2e e2e-accounts e2e-wizard"
 if [ -n "${SCENARIOS:-}" ]; then LIST=$SCENARIOS; elif [ $QUICK = 1 ]; then LIST=$QUICKSET; else LIST=$FULL; fi
 for s in $LIST; do [ -f "$H/$s.sh" ] || { echo "no such scenario: $s" >&2; exit 2; }; done
@@ -56,7 +56,7 @@ case " $LIST " in *" e2e-tray "*)
   fi ;;
 esac
 # the wizard needs the built GUI (only one lane builds it, before the lanes start)
-case " $LIST " in *" e2e-wizard "*|*" e2e-guimanage "*|*" e2e-deletegui "*)
+case " $LIST " in *" e2e-wizard "*|*" e2e-guimanage "*|*" e2e-deletegui "*|*" e2e-settingscopy "*)
   [ -f "$H/../../ui/dist/index.html" ] || (cd "$H/../../ui" && npm run build >/dev/null) || { echo "cannot build the GUI" >&2; exit 1; } ;;
 esac
 

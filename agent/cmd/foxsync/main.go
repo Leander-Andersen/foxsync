@@ -109,6 +109,13 @@ usage: foxsync <command> [flags]
   trash purge <entry-or-name>|--all [--yes]
                                       delete trashed folders for good (only inside foxsync's trash); needs --yes
                                       or a typed yes. Same as: profile trash / profile restore-trash
+  settings-copy --from <profile> --to <profile>[,<profile>...] [--only layout,theme,prefs,search,containers,extensions] [--dry-run] [--yes]
+  settings-copy --from <profile> --new <name> [--browser firefox|waterfox] [--only ...] [--dry-run]
+                                      copy layout, theme, general settings, search engines and containers (and, with
+                                      --only extensions, the add-on files) from one local profile into others or into
+                                      a new one. Never bookmarks, history, logins, cookies, sessions, site data or ids.
+                                      Both browsers must be closed; replaced files are saved first. --dry-run lists
+                                      exactly what would change; changing existing profiles needs --yes
   variant create <logical-profile> --family firefox|waterfox [--root <dir>]
                                       create the other browser's linked variant of a profile
   open <logical-profile> --browser firefox|waterfox [--dry-run]
@@ -542,6 +549,8 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return cmdProfile(ctx, e, rest, in, out)
 	case "trash":
 		return cmdTrash(ctx, e, rest, in, out)
+	case "settings-copy":
+		return cmdSettingsCopy(ctx, e, rest, out)
 	case "variant":
 		if len(rest) == 0 || rest[0] != "create" {
 			return usageErr("usage: foxsync variant create <logical-profile> --family firefox|waterfox [--root <dir>]")

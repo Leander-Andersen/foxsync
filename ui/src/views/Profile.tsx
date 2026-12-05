@@ -1,7 +1,7 @@
 import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { variantRows, health, lastSync, type VRow } from "../derive";
-import { absTime, bytes, clock, familyName, plural, relTime, shortId } from "../format";
+import { absTime, bytes, clock, familyName, plural, shortId } from "../format";
 import { backend, go, isLocal, local, refresh, remote, toast, useAsync, useOverview, useReport, useRoute } from "../store";
 import type { BookmarkNode, JobState, Layer, LayerContent, LocalMapping, ProfileInfo, Snapshot } from "../types";
 import { LAYERS } from "../types";
@@ -567,7 +567,7 @@ function RollbackExplain({ layer, s, remote: isRemote }: { layer: Layer; s: Snap
   return (
     <>
       <p>
-        <strong>{familyName(layer)}</strong> version from <strong>{absTime(s.created_at)}</strong> by {s.device_name ?? "an unknown device"} ({relTime(s.created_at)}).
+        <strong>{familyName(layer)}</strong> version from <strong>{absTime(s.created_at)}</strong> by {s.device_name ?? "an unknown device"} (<Time ms={s.created_at} />).
       </p>
       {isRemote ? (
         <ul class="small">
