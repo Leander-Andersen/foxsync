@@ -93,10 +93,10 @@ PY
 
 echo "##### 3. a head that goes back is refused; an explicit restore of an old snapshot is not"
 export FOXSYNC_HOME=$HOMEA
-OLD=$($FS status | awk '/^  common/{print $2}' | cut -d= -f2)
+OLD=$($FS status | awk '/^ +common/{print $2}' | cut -d= -f2)
 setpref $PA/prefs.js browser.startup.homepage '"https://v2.example/"'; $FS push >/dev/null
 setpref $PA/prefs.js browser.startup.homepage '"https://v3.example/"'; $FS push >/dev/null
-HEAD=$($FS status | awk '/^  common/{print $3}' | cut -d= -f2)
+HEAD=$($FS status | awk '/^ +common/{print $3}' | cut -d= -f2)
 export FOXSYNC_HOME=$HOMEB
 $FS sync xyz789.default >/dev/null 2>&1
 check "B follows to v3 (it has seen the head's generation)" grep -q 'v3.example' $PB/prefs.js
