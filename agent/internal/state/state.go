@@ -523,6 +523,33 @@ func (s *State) SetApplied(pid, layer, sid, sum string) error {
 	return s.updateKV("applied.json", func(m kv) { m[key(pid, layer)] = sid + ":" + sum })
 }
 
+// Skipped returns the warnings of files the last snapshot of (profile, layer) could not read ("skipped x:
+// cannot be read (...)"); they were left out of that snapshot and their previous version kept.
+func (s *State) Skipped(pid, layer string) []string {
+	m, _ := s.loadKV("skipped.json")
+	v := m[key(pid, layer)]
+	if v == "" {
+		return nil
+	}
+	return strings.Split(v, "\n")
+}
+
+// SetSkipped records the current warnings of (profile, layer); none clears the entry (the files read fine
+// again). It returns the previous ones, so the caller can tell what is new and what recovered.
+func (s *State) SetSkipped(pid, layer string, lines []string) (prev []string, err error) {
+	err = s.updateKV("skipped.json", func(m kv) {
+		if v := m[key(pid, layer)]; v != "" {
+			prev = strings.Split(v, "\n")
+		}
+		if len(lines) == 0 {
+			delete(m, key(pid, layer))
+			return
+		}
+		m[key(pid, layer)] = strings.Join(lines, "\n")
+	})
+	return prev, err
+}
+
 // ---- directories ----
 
 func (s *State) BlobCacheDir() string { return s.dataPath("pulled", "blobs") }

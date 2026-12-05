@@ -80,6 +80,8 @@ type LayerStatus struct {
 	// Deferred: files a running browser holds locked right now (only with --changes); they keep
 	// their base entry and are sent when the browser closes.
 	Deferred []string
+	// Skipped: files that cannot be read or backed up (only with --changes); left out, the base entry is kept.
+	Skipped []string
 }
 
 type ProfileStatus struct {
@@ -142,6 +144,7 @@ func (e *Engine) statusProfile(ctx context.Context, m state.Mapping, checkChange
 			return nil, err
 		}
 		ls.Base, _ = e.St.Base(m.Key(), l.Name)
+		ls.Skipped = e.St.Skipped(m.Key(), l.Name) // as recorded by the last push; --changes below re-checks live
 		ls.Pulled, _ = e.St.Pulled(m.Key(), l.Name)
 		if st != nil {
 			changed, err := e.localChanged(ctx, m, st, l, ls.Base)
@@ -150,6 +153,7 @@ func (e *Engine) statusProfile(ctx context.Context, m state.Mapping, checkChange
 			}
 			ls.Changed = &changed
 			ls.Deferred = st.DeferredFor(l.Target)
+			ls.Skipped = st.SkippedFor(l.Target)
 		}
 		ps.Layers = append(ps.Layers, ls)
 	}

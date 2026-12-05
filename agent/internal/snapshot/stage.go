@@ -80,9 +80,44 @@ const (
 
 // DeferredFile is a SQLite file the browser held locked during a live snapshot. It is neither
 // staged nor copied raw; the manifest carries the base snapshot's entry for it (CarryDeferred).
+//
+// A file that could not be read or backed up at all (Reason set) travels the same way: it is left out
+// of this snapshot and the base entry is carried, so it is never mistaken for a deletion. It is not
+// "deferred until the browser closes" though; SkippedFor reports it as a warning instead.
 type DeferredFile struct {
 	Rel    string // slash path in the profile
 	Target string // policy layer target of the file
+	Reason string // "" = the browser held it locked; else why it cannot be read
+}
+
+// srcError marks a failure to read a file's source (as opposed to writing our own staging copy).
+type srcError struct{ err error }
+
+func (e srcError) Error() string { return e.err.Error() }
+func (e srcError) Unwrap() error { return e.err }
+
+// skippableFile says whether a failed stage of one file may be turned into "leave this file out and
+// warn". Never for places.sqlite (bookmark merges) or prefs.js (pref merges): without them a snapshot
+// would silently lose bookmarks/prefs, so those stay a hard error (or a lock deferral). Never for
+// failures of our own staging area (disk full, no permission in the stage dir).
+func skippableFile(rel string, res policy.Result, err error) bool {
+	if rel == "places.sqlite" || res.Handler == "prefs" || rel == "prefs.js" {
+		return false
+	}
+	var se srcError
+	if errors.As(err, &se) {
+		return true
+	}
+	m := err.Error()
+	if strings.Contains(m, "sqlite backup of") {
+		return !strings.Contains(m, "disk is full") && !strings.Contains(m, "SQLITE_FULL")
+	}
+	return false
+}
+
+// oneLineReason keeps a warning on a single line.
+func oneLineReason(err error) string {
+	return strings.Join(strings.Fields(err.Error()), " ")
 }
 
 // Staged is a consistent, private copy of everything syncable in a profile.
@@ -105,21 +140,36 @@ type Staged struct {
 	skipped bool // a file was skipped (too large): never "complete"
 }
 
-// DeferredPaths returns the deferred paths (profile-relative, slash form), sorted.
+// DeferredPaths returns the paths deferred because the browser held them locked (profile-relative,
+// slash form), sorted.
 func (s *Staged) DeferredPaths() []string {
 	var out []string
 	for _, d := range s.Deferred {
-		out = append(out, d.Rel)
+		if d.Reason == "" {
+			out = append(out, d.Rel)
+		}
 	}
 	return out
 }
 
-// DeferredFor returns the deferred paths that belong to the given layer target.
+// DeferredFor returns the locked-file deferrals that belong to the given layer target.
 func (s *Staged) DeferredFor(target string) []string {
 	var out []string
 	for _, d := range s.Deferred {
-		if d.Target == target {
+		if d.Target == target && d.Reason == "" {
 			out = append(out, d.Rel)
+		}
+	}
+	return out
+}
+
+// SkippedFor returns one warning line per file of the layer that could not be read or backed up and
+// was left out of this snapshot (its previous version is kept), e.g. "skipped suggest.sqlite: cannot be read (...)".
+func (s *Staged) SkippedFor(target string) []string {
+	var out []string
+	for _, d := range s.Deferred {
+		if d.Target == target && d.Reason != "" {
+			out = append(out, fmt.Sprintf("skipped %s: cannot be read (%s)", d.Rel, d.Reason))
 		}
 	}
 	return out
@@ -196,6 +246,13 @@ func Stage(profileDir, stageRoot string, pol *policy.Policy) (*Staged, error) {
 
 // StageWith is Stage with options.
 func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts) (*Staged, error) {
+	// The profile folder itself must be readable: a missing or unreadable folder is never "an empty
+	// profile" (Walk tolerates files vanishing, which would otherwise hide a missing root).
+	if fi, err := os.Stat(profileDir); err != nil {
+		return nil, err
+	} else if !fi.IsDir() {
+		return nil, fmt.Errorf("%s is not a directory", profileDir)
+	}
 	if err := fsutil.MkdirPrivate(stageRoot); err != nil {
 		return nil, err
 	}
@@ -288,6 +345,17 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 		dst := filepath.Join(dir, fmt.Sprintf("f%06d", n))
 		plain := false
 		Stats.Copied.Add(1)
+		// One unreadable file must not fail the whole profile: leave it out (the base entry is carried,
+		// like a locked file) and report it. Errors that make the snapshot untrustworthy stay fatal.
+		fail := func(err error) error {
+			if !skippableFile(rel, res, err) {
+				return err
+			}
+			_ = os.Remove(dst)
+			delete(s.byRel, rel)
+			s.Deferred = append(s.Deferred, DeferredFile{Rel: rel, Target: res.Target, Reason: oneLineReason(err)})
+			return nil
+		}
 		switch {
 		case isDB && isSQLiteFile(abs):
 			if !opts.Live {
@@ -298,7 +366,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 					break
 				}
 				if err := places.Backup(abs, dst); err != nil {
-					return err
+					return fail(err)
 				}
 				break
 			}
@@ -307,7 +375,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 			err := places.BackupWait(abs, dst, wait)
 			if err != nil {
 				if !places.IsBusy(err) {
-					return err
+					return fail(err)
 				}
 				// The browser holds this database locked (exclusive locking mode). Never copy it raw:
 				// leave it out; the manifest keeps the base snapshot's entry.
@@ -318,7 +386,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 		case res.Handler == "extensions" && strings.HasSuffix(rel, ".json"):
 			b, err := os.ReadFile(abs)
 			if err != nil {
-				return err
+				return fail(srcError{err})
 			}
 			b = bytes.ReplaceAll(b, []byte(profileDir), []byte(ProfileToken))
 			if err := os.WriteFile(dst, b, 0o600); err != nil {
@@ -326,7 +394,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 			}
 		default:
 			if err := copyFile(abs, dst); err != nil {
-				return err
+				return fail(err)
 			}
 			plain = true
 		}
@@ -591,17 +659,28 @@ func (idx *FileIndex) reusable(rel string, res policy.Result, sig FileSig, unsaf
 	return e, true
 }
 
+// srcReader tags read errors of the source file (not of the destination) as srcError.
+type srcReader struct{ r io.Reader }
+
+func (s *srcReader) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p)
+	if err != nil && err != io.EOF {
+		err = srcError{err}
+	}
+	return n, err
+}
+
 func copyFile(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {
-		return err
+		return srcError{err}
 	}
 	defer in.Close()
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
+	if _, err := io.Copy(out, &srcReader{in}); err != nil {
 		out.Close()
 		return err
 	}

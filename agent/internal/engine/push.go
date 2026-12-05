@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"foxsync/internal/api"
@@ -39,7 +40,12 @@ type LayerResult struct {
 	// Deferred lists files of this layer that a running browser held locked: they were left out of
 	// this snapshot (the base's entry is carried) and are sent once the browser closes.
 	Deferred []string
-	Applied  *RestoreResult // merged layers: the merged state was applied locally
+	// Skipped: files that could not be read or backed up; left out of this snapshot (the base entry is kept)
+	// and reported as warnings, e.g. "skipped suggest.sqlite: cannot be read (...)".
+	Skipped []string
+	// SkippedBefore: the warnings recorded by the previous push (tells new, unchanged and recovered files apart).
+	SkippedBefore []string
+	Applied       *RestoreResult // merged layers: the merged state was applied locally
 }
 
 // ConflictError is returned (after all layers were tried) when any layer conflicted.
@@ -175,6 +181,9 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	}
 	st.CarryDeferred(man, baseM, l.Target)
 	res.Deferred = st.DeferredFor(l.Target)
+	res.Skipped = st.SkippedFor(l.Target)
+	// remembered per profile and layer: plain `status` and the GUI show it, the daemon logs only changes
+	res.SkippedBefore, _ = e.St.SetSkipped(m.Key(), l.Name, res.Skipped)
 	res.Files, res.Bytes = len(man.Files), man.Size()
 	merge.Carry(man, baseM, time.Now().Unix())
 	man.Stabilise(baseM)
@@ -254,7 +263,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 				if r, ok, aerr := e.adoptOwn(ctx, m, l, remote, man, raw, manID); aerr != nil {
 					return res, aerr
 				} else if ok {
-					r.Layer, r.Deferred, r.Files, r.Bytes = res.Layer, res.Deferred, res.Files, res.Bytes
+					r.Layer, r.Deferred, r.Skipped, r.SkippedBefore, r.Files, r.Bytes = res.Layer, res.Deferred, res.Skipped, res.SkippedBefore, res.Files, res.Bytes
 					diag.Info("commit_409_adopted_own", map[string]any{"layer": l.Name, "status": r.Status})
 					return r, nil
 				}
@@ -289,6 +298,65 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	res.Snapshot = id
 	res.Head = id
 	return res, nil
+}
+
+// SkippedOf merges the "skipped <file>: cannot be read (...)" warnings of all layer results (sorted, unique).
+func SkippedOf(res []LayerResult) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, r := range res {
+		for _, p := range r.Skipped {
+			if !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// SkippedRecorded returns the skipped-file warnings the last push of the mapping recorded (all layers).
+func (e *Engine) SkippedRecorded(m state.Mapping) []string {
+	var out []string
+	for _, l := range layersOf(m) {
+		out = append(out, e.St.Skipped(m.Key(), l.Name)...)
+	}
+	return out
+}
+
+// skippedFile extracts the path from a "skipped <path>: cannot be read (...)" warning.
+func skippedFile(w string) string {
+	w = strings.TrimPrefix(w, "skipped ")
+	if i := strings.Index(w, ": cannot be read"); i >= 0 {
+		return w[:i]
+	}
+	return w
+}
+
+// SkippedChanges compares the skipped-file warnings of a push with those of the previous one: fresh
+// holds warnings that are new or whose error changed, recovered the files that were skipped before and
+// read fine now. Unchanged ones are in neither (so a daemon logs each problem once).
+func SkippedChanges(res []LayerResult) (fresh, recovered []string) {
+	for _, r := range res {
+		before := map[string]bool{}
+		for _, w := range r.SkippedBefore {
+			before[w] = true
+		}
+		now := map[string]bool{}
+		for _, w := range r.Skipped {
+			now[skippedFile(w)] = true
+			if !before[w] {
+				fresh = append(fresh, w)
+			}
+		}
+		for _, w := range r.SkippedBefore {
+			if f := skippedFile(w); !now[f] {
+				recovered = append(recovered, f)
+			}
+		}
+	}
+	return fresh, recovered
 }
 
 // DeferredOf merges the deferred paths of all layer results (sorted, unique).

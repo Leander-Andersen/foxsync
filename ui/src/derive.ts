@@ -149,6 +149,15 @@ export function problems(ov: Overview, awaitingKeyIds?: Set<string>, now = Date.
         href: `#/profile/${l.logical_id}`,
         action: "Open profile",
       });
+    if (l.skipped && l.skipped.length > 0)
+      out.push({
+        id: `s:${l.path}`,
+        level: "warn",
+        title: `Some files of "${pn}" could not be read`,
+        detail: `${l.skipped.join("; ")}. The rest of the profile still syncs and the previous version of each file is kept.`,
+        href: `#/profile/${l.logical_id}`,
+        action: "Open profile",
+      });
   }
   const needs = ov.keys?.needs ?? [];
   if (needs.length > 0)

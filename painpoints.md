@@ -148,3 +148,8 @@ edit retention.
 - Used profile linked to an existing synced profile stalled forever (no base, only a log line, wrong GUI hints). FIXED: adopt/merge intent on the link, the daemon does the first transfer by itself after a backup, one notification, GUI/tray signal (DESIGN 37.1).
 - Bookmarks not applied to a profile without places.sqlite were later tombstoned on all devices. FIXED: `bookmarks_pending` flag, pushes leave bookmarks alone, applied (merged with local additions) after the browser ran once (DESIGN 37.2).
 - Cross-browser notification told the user to run a CLI command. FIXED: names the button and opens the profile page; "remote changes waiting" desktop notification removed (DESIGN 37.3).
+
+## 0.10.0
+- Deleting, undeleting or renaming a synced profile in the GUI left no audit row, so the owner could not tell who deleted one. FIXED: `profile.delete` / `profile.undelete` / `profile.rename` with actor, profile id and previous values, same D1 batch (DESIGN 38.1).
+- One unreadable file (Firefox's `suggest.sqlite`, an index with the `i18n_collate` collation) failed the backup of the whole profile, so nothing synced either way. FIXED: that file is skipped with its previous version kept, reported as a per-profile warning in the GUI sync report, `foxsync sync/push` and `status --changes`; `places.sqlite`, `prefs.js` and an unreadable profile folder stay fatal (DESIGN 38.2).
+- A missing profile folder staged as an empty profile. FIXED: the folder is checked up front.

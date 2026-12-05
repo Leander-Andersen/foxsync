@@ -127,6 +127,7 @@ function CopyRow({ v, groupLevel }: { v: SyncVariantResult; groupLevel: Level })
         )}
         {v.note && <div class="muted">{v.note}</div>}
         {v.deferred && v.deferred.length > 0 && <DeferredFiles files={v.deferred} />}
+        {v.warnings && v.warnings.length > 0 && <div class="muted">{v.warnings.join("; ")}</div>}
         {v.error && <div>{v.error}</div>}
       </div>
     </div>
