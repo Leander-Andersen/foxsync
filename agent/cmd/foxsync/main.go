@@ -964,6 +964,9 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 				if len(l.Deferred) > 0 {
 					fmt.Fprintf(out, "            deferred (browser holds a lock; sent when the browser closes): %s\n", strings.Join(l.Deferred, ", "))
 				}
+				for _, w := range l.Skipped {
+					fmt.Fprintf(out, "            warning: %s\n", w)
+				}
 			}
 		}
 	}
@@ -1041,6 +1044,9 @@ func printPush(out io.Writer, res []engine.LayerResult) {
 func printDeferred(out io.Writer, res []engine.LayerResult) {
 	if d := engine.DeferredOf(res); len(d) > 0 {
 		fmt.Fprintf(out, "  deferred (browser holds a lock; sent when the browser closes): %s\n", strings.Join(d, ", "))
+	}
+	for _, w := range engine.SkippedOf(res) {
+		fmt.Fprintf(out, "  warning: %s\n", w)
 	}
 }
 

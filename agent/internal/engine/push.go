@@ -39,7 +39,10 @@ type LayerResult struct {
 	// Deferred lists files of this layer that a running browser held locked: they were left out of
 	// this snapshot (the base's entry is carried) and are sent once the browser closes.
 	Deferred []string
-	Applied  *RestoreResult // merged layers: the merged state was applied locally
+	// Skipped: files that could not be read or backed up; left out of this snapshot (the base entry is kept)
+	// and reported as warnings, e.g. "skipped suggest.sqlite: cannot be read (...)".
+	Skipped []string
+	Applied *RestoreResult // merged layers: the merged state was applied locally
 }
 
 // ConflictError is returned (after all layers were tried) when any layer conflicted.
@@ -175,6 +178,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	}
 	st.CarryDeferred(man, baseM, l.Target)
 	res.Deferred = st.DeferredFor(l.Target)
+	res.Skipped = st.SkippedFor(l.Target)
 	res.Files, res.Bytes = len(man.Files), man.Size()
 	merge.Carry(man, baseM, time.Now().Unix())
 	man.Stabilise(baseM)
@@ -254,7 +258,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 				if r, ok, aerr := e.adoptOwn(ctx, m, l, remote, man, raw, manID); aerr != nil {
 					return res, aerr
 				} else if ok {
-					r.Layer, r.Deferred, r.Files, r.Bytes = res.Layer, res.Deferred, res.Files, res.Bytes
+					r.Layer, r.Deferred, r.Skipped, r.Files, r.Bytes = res.Layer, res.Deferred, res.Skipped, res.Files, res.Bytes
 					diag.Info("commit_409_adopted_own", map[string]any{"layer": l.Name, "status": r.Status})
 					return r, nil
 				}
@@ -289,6 +293,22 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	res.Snapshot = id
 	res.Head = id
 	return res, nil
+}
+
+// SkippedOf merges the "skipped <file>: cannot be read (...)" warnings of all layer results (sorted, unique).
+func SkippedOf(res []LayerResult) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, r := range res {
+		for _, p := range r.Skipped {
+			if !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // DeferredOf merges the deferred paths of all layer results (sorted, unique).

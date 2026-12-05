@@ -409,6 +409,7 @@ export interface SyncVariantResult {
   family: Family;
   layers: { layer: string; status: string; detail?: string; deferred?: string[] }[];
   deferred?: string[];
+  warnings?: string[];
   applied: boolean;
   note?: string;
   uploaded?: string;

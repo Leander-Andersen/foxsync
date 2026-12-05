@@ -64,6 +64,7 @@ export function SyncReportView({ r, title = "Last sync" }: { r: SyncReport; titl
                 {v.deferred && v.deferred.length > 0 && (
                   <div class="small muted">Deferred until the browser closes: {v.deferred.join(", ")}</div>
                 )}
+                {v.warnings && v.warnings.length > 0 && <div class="small muted">{v.warnings.join("; ")}</div>}
                 {v.error && <div class="small">{v.error}</div>}
               </div>
             ))}

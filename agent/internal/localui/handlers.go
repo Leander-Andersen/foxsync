@@ -691,6 +691,8 @@ type syncMapOut struct {
 	Layers  []syncLayerOut `json:"layers"`
 	// Deferred: files the running browser held locked; they are sent when it closes.
 	Deferred []string `json:"deferred,omitempty"`
+	// Warnings: files that could not be read and were left out of the snapshot ("skipped x: cannot be read (...)").
+	Warnings []string `json:"warnings,omitempty"`
 	Applied  bool     `json:"applied"`
 	Note     string   `json:"note,omitempty"`
 	// Both directions in words (the same text as the CLI's "uploaded:" / "downloaded:" lines).
@@ -723,6 +725,7 @@ func (s *Server) runSync(ctx context.Context, e *engine.Engine, ms []state.Mappi
 				mo.Layers = append(mo.Layers, syncLayerOut{r.Layer, r.Status, r.Detail, r.Deferred})
 			}
 			mo.Deferred = engine.DeferredOf(o.Pushed)
+			mo.Warnings = engine.SkippedOf(o.Pushed)
 			mo.Applied = o.Applied != nil
 			mo.Note = o.Note
 			sum := o.Summary()
@@ -735,6 +738,7 @@ func (s *Server) runSync(ctx context.Context, e *engine.Engine, ms []state.Mappi
 		case "push":
 			res, err := e.PushProfile(ctx, m)
 			mo.Deferred = engine.DeferredOf(res)
+			mo.Warnings = engine.SkippedOf(res)
 			for _, r := range res {
 				mo.Layers = append(mo.Layers, syncLayerOut{r.Layer, r.Status, r.Detail, r.Deferred})
 			}

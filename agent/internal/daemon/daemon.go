@@ -889,6 +889,9 @@ func (d *Daemon) logResults(msg string, m state.Mapping, res []engine.LayerResul
 	if n := len(engine.DeferredOf(res)); n > 0 {
 		d.log("info", "files held locked by the browser deferred until it closes", "profile", m.LogicalID, "files", n)
 	}
+	for _, w := range engine.SkippedOf(res) {
+		d.log("warn", w, "profile", m.LogicalID)
+	}
 	for _, r := range res {
 		if r.Status == engine.StUnchanged {
 			continue
