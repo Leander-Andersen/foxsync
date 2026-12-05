@@ -361,10 +361,10 @@ function LayersPanel({ p }: { p: ProfileInfo }) {
           <thead>
             <tr>
               <th>Layer</th>
-              <th>Current version</th>
+              <th>Version</th>
               <th>Last change</th>
               <th>Size</th>
-              <th>Versions kept</th>
+              <th title="Versions kept on the server">Kept</th>
             </tr>
           </thead>
           <tbody>
