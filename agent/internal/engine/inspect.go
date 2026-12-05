@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 
 	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
@@ -145,9 +146,38 @@ func (e *Engine) Inspect(ctx context.Context, m state.Mapping, snapshot string) 
 		for _, x := range sizes {
 			e.printf("  ext   %-40s %-28.28s XPI %9s  storage %9s in %d file(s)\n", x.ID, x.Name, humanBytes(x.XPI), humanBytes(x.Storage), x.StorageFiles)
 		}
+		if l.Name == "common" {
+			e.printExcludedExt(m.Path, sizes)
+		}
 		for _, c := range man.Conflicts {
 			e.printf("  conflict  %-12s %-40s kept=%s at=%d\n", c.Kind, c.Key, c.Kept, c.At)
 		}
 	}
 	return nil
+}
+
+// printExcludedExt lists, from this device's profile folder, extension storage that the policy leaves
+// out of snapshots (PF-3) so the saving is visible. The numbers are local: excluded files are never in a
+// manifest.
+func (e *Engine) printExcludedExt(profileDir string, sizes []ExtSize) {
+	ex := snapshot.ExcludedExtStorage(profileDir, e.Pol)
+	if len(ex) == 0 {
+		return
+	}
+	names := map[string]string{}
+	for _, x := range sizes {
+		names[x.ID] = x.Name
+	}
+	var total int64
+	for _, x := range ex {
+		total += x.Bytes
+	}
+	e.printf("  skipped (cache): %s on this device, not synced (the extension rebuilds it)\n", humanBytes(total))
+	for _, x := range ex {
+		name := names[x.ID]
+		if name == "" {
+			name = x.ID
+		}
+		e.printf("  ext   %-40s %-28.28s skipped (cache) %9s in %d file(s): %s\n", x.ID, name, humanBytes(x.Bytes), x.Files, strings.Join(x.Databases, ", "))
+	}
 }

@@ -77,7 +77,7 @@ Legend: **0.7.1** = being fixed now, **decide** = needs the owner, **later** = p
 |---|---|---|---|
 | PF-1 | high | No "nothing changed" check: ~11–13 GB SSD writes and ~3 min CPU per day per linked profile (estimate) | **0.7.1** (size/mtime/inode index) |
 | PF-2 | high | 8 MiB buffer allocated per file while hashing (2.5 GB allocated per push in the benchmark) | **0.7.1** |
-| PF-3 | high | The ~110 MB common layer is extension XPIs + extension storage, likely a blocker's rebuildable cache, kept daily for 365 days | **0.7.1** shows sizes per extension in `inspect`; then **decide** exclude/cap |
+| PF-3 | high | The ~110 MB common layer is extension XPIs + extension storage, likely a blocker's rebuildable cache, kept daily for 365 days | **0.9.0** done: `extidb:` policy rule excludes uBlock Origin's cache database, settings still sync (DESIGN section 35) |
 | PF-4 | medium | Idle daemon ~10,700 requests/device/day, many redundant | **0.7.1** (agent side) |
 | PF-5 | medium | Head reads go through the Durable Object instead of D1 | later |
 | PF-6 | medium | Fixed 8 MiB chunks: 43 % of chunks re-uploaded after 30 small DB changes | **0.8.0** done (FastCDC 64K/256K/2M, see DESIGN section 33) |
@@ -110,7 +110,7 @@ Legend: **0.7.1** = being fixed now, **decide** = needs the owner, **later** = p
 | 2 | AS-1 + AS-3 key pinning, authenticated manifests | **Yes, 0.8.0** |
 | 3 | WS-2 quotas | **Yes, 0.8.0.** Default 20 GB R2 per account; 200k snapshot_blob rows and 2,000 commits/day as proposed |
 | 4 | WS-3 approval preview | **Yes, 0.8.0** |
-| 5 | PF-3 extension caches | After 0.8.0 is out (owner runs `foxsync inspect` first) |
+| 5 | PF-3 extension caches | After 0.8.0 is out (owner runs `foxsync inspect` first). **Done in 0.9.0**: uBlock Origin cache excluded (DESIGN section 35) |
 | 6 | PF-6 + PF-9 chunking and snapshot_blobs/GC rework | **Yes, 0.8.0** |
 | 7 | Small defaults (RELEASE_PUBKEY test-only var, enrollment cap 2000, trash 1–3650 days, attention icon for key waiting) | **Yes, 0.8.0** |
 | 8 | Remove diagnostics and docs/review | Not now: keep both |
