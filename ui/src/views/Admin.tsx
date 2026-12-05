@@ -6,12 +6,14 @@ import { go, remote, toast, useAsync } from "../store";
 import type { AdminAccount, AdminAccountRow, AdminEntry, AuditEntry, Enrollment, SignupRequest } from "../types";
 import { Banner, Crumbs, ConfirmDialog, Dialog, Empty, ErrorBox, IconChevron, Loading, PageHead, Pill, Spinner, Time, useAction } from "../ui";
 import { KeyId } from "./Account";
+import { Retention } from "./Retention";
 
 const adm = () => remote().admin;
 
 const TABS: [string, string][] = [
   ["accounts", "Accounts"],
   ["signups", "Sign-up requests"],
+  ["retention", "Backup retention"],
   ["admins", "Admins"],
   ["enrollments", "Pending codes"],
   ["audit", "Audit log"],
@@ -26,6 +28,9 @@ export function Admin({ parts }: { parts: string[] }) {
       break;
     case "signups":
       view = <Signups />;
+      break;
+    case "retention":
+      view = <Retention />;
       break;
     case "admins":
       view = <Admins />;

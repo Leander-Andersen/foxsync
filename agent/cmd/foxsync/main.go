@@ -1551,5 +1551,8 @@ func printUsage(ctx context.Context, e *engine.Engine, st *state.State, out io.W
 	}
 	if u := api.UsageOf(raw); u != nil {
 		fmt.Fprintln(out, u.Line())
+		if u.Retention != nil {
+			fmt.Fprintln(out, u.Retention.Line(u.StorageLimit))
+		}
 	}
 }

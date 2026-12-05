@@ -121,8 +121,15 @@ the e2e wrangler flake) moves to **0.9.0**.
 
 0.8.0 released 2026-12-05 (Worker 10beef50, agent 0.8.0 signed, tag v0.8.0).
 
-**0.9.0 addition (owner, 2026-12-05): configurable backup settings.** Storage grew to 694 MiB in about two
+**0.9.0 addition (owner, 2026-12-05): configurable backup settings. DONE (DESIGN section 34).** Storage grew to 694 MiB in about two
 days: 227 snapshots, all kept because the fixed policy keeps every snapshot for 30 days, then one per day for
 365 days. Make retention per account, editable in the web GUI and with `foxsync settings`. Settings: keep-all
 days, keep-daily days, an optional maximum number of snapshots per profile, and a "prune now" button. Show
 history vs current size so the effect is visible.
+
+Done as Proxmox-style retention instead of the three settings first sketched: keep-last / hourly / daily / weekly /
+monthly / yearly per snapshot group, a storage limit per account where whichever kicks in first acts, an environment
+default plus per-account overrides edited by the global administrator in the web app (Admin, Backup retention), a live
+preview with a used / history / would-be-freed bar and a "full by" projection, and "Run cleanup now" per account.
+`foxsync status` shows the effective rules read-only; editing stays web-only. The `foxsync settings` command does not
+edit retention.
