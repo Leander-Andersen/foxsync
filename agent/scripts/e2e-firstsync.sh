@@ -54,7 +54,7 @@ export FOXSYNC_HOME=$HOMEB
 sleep 1000 & BPID=$!
 for p in fx1 fx2 fx3; do ln -s "127.0.0.1:+$BPID" $FXR/$p/lock; done
 $FS link fx1 --to $LID --adopt | sc | tee $SCR/link1.out
-check "link --adopt while the browser runs succeeds and says what happens" grep -q "close the browser" $SCR/link1.out
+check "link --adopt while the browser runs succeeds and says what happens" grep -q "once the browser is closed" $SCR/link1.out
 check "the intent is recorded on the link: adopt" bash -c "[ \"\$(python3 -I -c \"
 import json
 print([m for m in json.load(open('$HOMEB/.config/foxsync/config.json'))['mappings'] if m['path'].endswith('/fx1')][0].get('first_transfer',''))\")\" = adopt ]"
