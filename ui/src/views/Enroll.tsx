@@ -2,7 +2,7 @@ import { useEffect, useState } from "preact/hooks";
 import { fingerprint } from "../format";
 import { backend, go, isAdmin, refresh, remote, toast, useAsync } from "../store";
 import type { EnrollPreview } from "../types";
-import { Banner, Empty, ErrorBox, PageHead, Spinner, Time, useAction } from "../ui";
+import { Banner, CommandBox, ErrorBox, PageHead, Spinner, Time, useAction } from "../ui";
 
 /** "NO" -> "Norway" (falls back to the two letters). */
 function countryName(cc: string | null): string {
@@ -169,11 +169,10 @@ export function Enroll({ code: initial }: { code: string }) {
             <span class="sub">Every pending code on the server (administrators only)</span>
           </header>
           {list.length === 0 ? (
-            <Empty title="No pending enrollments">
-              <p>
-                Run <code>foxsync enroll --server {location.origin}</code> on the new computer.
-              </p>
-            </Empty>
+            <p class="muted">
+              Nothing is waiting. On the new computer, run:
+              <CommandBox cmd={`foxsync enroll --server ${location.origin}`} what="enroll command" />
+            </p>
           ) : (
             <ul>
               {list.map((e) => (

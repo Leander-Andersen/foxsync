@@ -1,7 +1,9 @@
 import { useEffect, useState } from "preact/hooks";
-import { health, lastSync, liveDevices, variantRows, type Problem, type VRow, type VState } from "../derive";
-import { clock, clockSec, plural, relTime } from "../format";
-import { Banner, Chip, Empty, IconCheck, IconChevron, PageHead, Pill, RefreshBar, Spinner, StatusLine, Time, useAction } from "../ui";
+import type { ComponentChildren } from "preact";
+import { health, liveDevices, sortProfiles, stateInfo, variantRows, lastSync, type Problem, type SortKey, type VRow } from "../derive";
+import { clock, clockSec, plural } from "../format";
+import { Banner, Chip, Empty, HealthMark, IconChevron, PageHead, Pill, RefreshBar, Spinner, StatusLine, Time, useAction } from "../ui";
+import { GettingStarted } from "./GettingStarted";
 import { backend, isLocal, local, refresh, remote, toast, useAsync, useOverview, useReport } from "../store";
 import { SyncReportView, runSyncJob } from "../syncrun";
 import { QuotaBanner } from "./Account";
@@ -15,6 +17,7 @@ export function Overview({ problems }: { problems: Problem[] }) {
   const allReport = useReport("all");
   const [q, setQ] = useState("");
   const [only, setOnly] = useState(false);
+  const [sort, setSort] = useState<SortKey>("name");
   // devices of the account the server lists as waiting for a key; only this computer can be asked to share (local mode)
   const awaiting = useAsync(async () => (isLocal() ? local().awaiting() : []), []);
   useEffect(() => {
@@ -27,7 +30,10 @@ export function Overview({ problems }: { problems: Problem[] }) {
   const waiting = awaiting.data ?? [];
   const bad = problems.filter((p) => p.level === "bad").length;
   const rows = profiles.map((p) => ({ p, rows: variantRows(ov, p.id) }));
-  const shown = rows.filter(({ p, rows: r }) => (!q || p.name.toLowerCase().includes(q.toLowerCase())) && (!only || health(r, p).level !== "ok"));
+  const shown = sortProfiles(
+    rows.filter(({ p, rows: r }) => (!q || p.name.toLowerCase().includes(q.toLowerCase())) && (!only || health(r, p).level !== "ok")),
+    sort,
+  );
   return (
     <>
       <PageHead title="Profiles" sub="Every logical profile, the browsers it runs in, and where it stands.">
@@ -72,11 +78,7 @@ export function Overview({ problems }: { problems: Problem[] }) {
         </div>
       )}
       {problems.length === 0 ? (
-        profiles.length === 0 ? (
-          <p class="muted">
-            <strong>Nothing to sync yet.</strong> Link a profile from this computer to get started.
-          </p>
-        ) : isLocal() || !ov.account?.sync_requested_at ? (
+        profiles.length === 0 ? null : isLocal() || !ov.account?.sync_requested_at ? (
           <StatusLine title="Everything is in sync.">No conflicts, nothing waiting, every device checked in recently.</StatusLine>
         ) : null // the web app merges this into the "you asked your computers to sync" line below the header
       ) : (
@@ -107,29 +109,24 @@ export function Overview({ problems }: { problems: Problem[] }) {
       )}
 
       <section class="block" aria-label="Profiles">
-        {profiles.length > 4 && (
-          <div class="toolbar">
-            <input class="input" type="search" placeholder="Search profiles" aria-label="Search profiles" value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} />
+        {profiles.length >= 4 && (
+          <div class="toolbar" data-testid="overview-toolbar">
+            <input class="input" type="search" placeholder="Filter profiles by name" aria-label="Filter profiles by name" value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} />
+            <label class="row small">
+              Sort by
+              <select class="input" style="width:auto" aria-label="Sort profiles" value={sort} onChange={(e) => setSort((e.target as HTMLSelectElement).value as SortKey)} data-testid="overview-sort">
+                <option value="name">Name</option>
+                <option value="sync">Last sync (newest first)</option>
+                <option value="status">Status (problems first)</option>
+              </select>
+            </label>
             <label class="row small">
               <input type="checkbox" checked={only} onChange={(e) => setOnly((e.target as HTMLInputElement).checked)} /> Only those needing attention
             </label>
           </div>
         )}
         {profiles.length === 0 ? (
-          <Empty title="No profiles yet">
-            <p>
-              A profile appears here once a computer links one.{" "}
-              {isLocal() ? (
-                <>
-                  Go to <a href="#/local">This computer</a>, pick a Firefox or Waterfox profile and choose "Link".
-                </>
-              ) : (
-                <>
-                  On a computer, run <code>foxsync enroll --server {location.origin}</code>, approve it under <a href="#/devices">Devices</a>, then <code>foxsync link &lt;profile&gt; --new "Name"</code>.
-                </>
-              )}
-            </p>
-          </Empty>
+          <GettingStarted what="profiles" />
         ) : shown.length === 0 ? (
           <Empty title="No profile matches">
             <p>Clear the search or the filter to see all {profiles.length} profiles.</p>
@@ -230,31 +227,45 @@ function AskStatus({ ov, allClear }: { ov: Ov; allClear: boolean }) {
   );
 }
 
-const STATE_UI: Record<VState, { level: "ok" | "warn" | "bad" | "info" | "neutral"; text: string }> = {
-  conflict: { level: "bad", text: "Conflicts" },
-  guard: { level: "bad", text: "Opened with wrong browser" },
-  pending: { level: "warn", text: "Changes waiting" },
-  never: { level: "warn", text: "Not synced yet" },
-  open: { level: "info", text: "Open now" },
-  synced: { level: "ok", text: "In sync" },
-};
-
-/** `summary` is the label of the surrounding card; a row in the same state shows quiet text instead of a pill. */
+/** `summary` is the label of the surrounding card; a row in the same state shows quiet text instead of a pill. Every label has a tooltip that says what it means. */
 export function VariantState({ r, summary }: { r: VRow; summary?: string }) {
-  const u = STATE_UI[r.state];
-  const extra: string[] = [];
-  if (r.state === "pending" && r.v.in_use) extra.push("applies when the browser closes");
-  const same = summary !== undefined && u.text === summary;
+  const u = stateInfo(r.v, r.state);
+  const same = summary !== undefined && u.label === summary;
+  const text: ComponentChildren =
+    r.state === "synced" && r.v.last_push_at ? (
+      <>
+        Synced <Time ms={r.v.last_push_at} />
+      </>
+    ) : (
+      u.label
+    );
   return (
     <>
-      {r.state !== "conflict" && (same ? <span class="muted small">{u.text}</span> : <Pill level={u.level}>{u.text}</Pill>)}
-      {r.v.in_use && r.state !== "open" && <Pill level="info">Open now</Pill>}
-      {r.v.conflicts > 0 && <Pill level="bad">{plural(r.v.conflicts, "conflict")}</Pill>}
-      {extra.map((t) => (
-        <span key={t} class="muted small">
-          {t}
+      {r.state !== "conflict" &&
+        (same ? (
+          <span class="muted small" title={u.tip}>
+            {text}
+          </span>
+        ) : (
+          <Pill level={u.level} title={u.tip}>
+            {text}
+          </Pill>
+        ))}
+      {r.v.in_use && r.state !== "open" && r.state !== "pending" && (
+        <Pill level="info" title={stateInfo(r.v, "open").tip}>
+          Browser open
+        </Pill>
+      )}
+      {r.v.conflicts > 0 && (
+        <Pill level="bad" title={stateInfo(r.v, "conflict").tip}>
+          {plural(r.v.conflicts, "conflict")} to review
+        </Pill>
+      )}
+      {r.state !== "synced" && r.v.last_push_at ? (
+        <span class="muted small">
+          Last upload <Time ms={r.v.last_push_at} />
         </span>
-      ))}
+      ) : null}
     </>
   );
 }
@@ -281,14 +292,8 @@ function ProfileCard({ p, rows, ov }: { p: ProfileInfo; rows: VRow[]; ov: Ov }) 
         {(["firefox", "waterfox"] as const).map((f) => (
           <Chip key={f} family={f} absent={!fams.has(f)} />
         ))}
-        <span class="right">
-          {h.level === "ok" ? (
-            <span class="okmark">
-              <IconCheck /> {h.label}
-            </span>
-          ) : (
-            <Pill level={h.level}>{h.label}</Pill>
-          )}
+        <span class="right pstatus">
+          <HealthMark h={h} at={t} />
         </span>
         <IconChevron class="chev" />
       </header>
@@ -314,9 +319,6 @@ function ProfileCard({ p, rows, ov }: { p: ProfileInfo; rows: VRow[]; ov: Ov }) 
               </div>
               <div class="st">
                 <VariantState r={r} summary={h.label} />
-                <span class="muted small">
-                  synced <Time ms={r.v.last_push_at} />
-                </span>
               </div>
             </div>
           ))
@@ -335,11 +337,11 @@ function ProfileCard({ p, rows, ov }: { p: ProfileInfo; rows: VRow[]; ov: Ov }) 
         </span>
         <span data-testid="checked-card">{isLocal() ? "Checked" : "Last seen"} {clock(checked || null)}</span>
         <span>
-          Last sync: <strong>{t ? relTime(t, ov.now) : "never"}</strong>
+          Last sync: <strong>{t ? <Time ms={t} /> : "never"}</strong>
         </span>
         <span>
           Server: {plural(total, "version")}
-          {last ? `, last change ${relTime(last, ov.now)}` : ""}
+          {last ? <>, last change <Time ms={last} /></> : ""}
         </span>
         <span>{rows.length ? `${plural(new Set(rows.map((r) => r.device.id)).size, "device")}` : "no devices"}</span>
       </footer>

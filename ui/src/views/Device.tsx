@@ -82,16 +82,13 @@ export function Device({ id }: { id: string }) {
           </dl>
         </div>
       </section>
+      {vs.length > 0 && (
       <section class="block" aria-label="Profiles on this device">
         <header>
           <h2>Profiles on this device</h2>
           <span class="sub">{plural(vs.length, "browser profile")} reported</span>
         </header>
-        {vs.length === 0 ? (
-          <Empty title="Nothing reported">
-            <p>This device has not reported a linked profile yet. It does after its next sync.</p>
-          </Empty>
-        ) : (
+        {(
           <div class="card scroll-x">
             <table class="t stackable rows">
               <thead>
@@ -130,6 +127,7 @@ export function Device({ id }: { id: string }) {
           </div>
         )}
       </section>
+      )}
       {revoking && <RevokeDialog d={d} onClose={() => setRevoking(false)} onDone={() => (location.hash = "#/devices")} />}
     </>
   );

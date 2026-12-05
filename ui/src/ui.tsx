@@ -1,7 +1,8 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { absTime, clockSec, familyName, relTime } from "./format";
-import { dismissToast, useToasts } from "./store";
+import type { Health } from "./derive";
+import { dismissToast, useNow, useToasts } from "./store";
 
 // ---- icons (inline, 24px grid, currentColor) ----
 const P = (d: string) => (props: { class?: string }) => (
@@ -92,6 +93,21 @@ export function Pill({ level, children, title }: { level: "ok" | "warn" | "bad" 
   );
 }
 
+/** The one status of a profile: a check and "Synced 3 min ago" when all is well, else a pill; the tooltip says what it means. */
+export function HealthMark({ h, at }: { h: Health; at?: number | null }) {
+  if (h.level === "ok")
+    return (
+      <span class="okmark" title={h.tip}>
+        <IconCheck /> {at ? <>Synced <Time ms={at} /></> : h.label}
+      </span>
+    );
+  return (
+    <Pill level={h.level} title={h.tip}>
+      {h.label}
+    </Pill>
+  );
+}
+
 export function Chip({ family, absent }: { family: string; absent?: boolean }) {
   return <span class={`chip ${family}${absent ? " absent" : ""}`}>{familyName(family)}</span>;
 }
@@ -130,12 +146,49 @@ export function StatusLine({ title, children, details }: { title: string; childr
   );
 }
 
+/** A relative time ("3 min ago") that ticks every 30 s; the exact UTC time is the tooltip. */
 export function Time({ ms, prefix }: { ms: number | null | undefined; prefix?: string }) {
+  const now = useNow();
   return (
     <time dateTime={ms ? new Date(ms).toISOString() : undefined} title={absTime(ms)}>
       {prefix}
-      {relTime(ms)}
+      {relTime(ms, now)}
     </time>
+  );
+}
+
+/** A small button that copies `text` to the clipboard and shows "Copied" for a moment. */
+export function CopyButton({ text, label = "Copy", what }: { text: string; label?: string; what?: string }) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
+  const copy = async () => {
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch {
+      /* clipboard blocked: the text stays selectable next to the button */
+    }
+    setState(ok ? "copied" : "failed");
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setState("idle"), 2500);
+  };
+  return (
+    <button type="button" class={"btn sm copybtn" + (state === "copied" ? " done" : "")} onClick={copy} aria-label={what ? `${label} ${what}` : label} data-testid="copy-btn">
+      {state === "copied" ? <IconCheck /> : null}
+      <span aria-live="polite">{state === "copied" ? "Copied" : state === "failed" ? "Copy failed, select it by hand" : label}</span>
+    </button>
+  );
+}
+
+/** A command in a code box with its Copy button. */
+export function CommandBox({ cmd, what = "command" }: { cmd: string; what?: string }) {
+  return (
+    <div class="cmdbox" data-testid="cmdbox">
+      <code>{cmd}</code>
+      <CopyButton text={cmd} what={"the " + what} />
+    </div>
   );
 }
 

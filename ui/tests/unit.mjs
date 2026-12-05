@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { fingerprint, fingerprintMatches, sha256 } from "../src/fingerprint.ts";
 import { diffLines, hunks, splitLines } from "../src/diff.ts";
-import { missingKeys, problems } from "../src/derive.ts";
+import { attentionCount, missingKeys, problems, sortProfiles, stateInfo, tabTitle, variantState } from "../src/derive.ts";
+import { parseLog, parseLogLine } from "../src/logparse.ts";
 import { friendlyError } from "../src/errors.ts";
 
 let n = 0;
@@ -139,5 +140,53 @@ t("friendlyError words the quota refusals like the agent does", () => {
   assert.match(friendlyError(429, "quota_exceeded", { quota: "commits_per_day", limit: 2000, used: 2000, retry_after: 7200 }), /2000 syncs today.*in 2 hours/);
   assert.match(friendlyError(429, "quota_exceeded", {}), /usage limit/);
   assert.match(friendlyError(429, "too_many_wrong_codes"), /wrong codes/);
+});
+// ---- 0.10 GUI items
+const variant = (o = {}) => ({ profile_id: "P", family: "firefox", local_name: "default", in_use: false, last_push_at: 1000, conflicts: 0, pending_remote: false, guard: null, ...o });
+const layer = { head: "h", commits: 1, last_commit_at: 1000 };
+const prof = (id, name) => ({ id, name, created_at: 1, deleted_at: null, layers: { common: layer, firefox: layer, waterfox: { head: null, commits: 0 } } });
+t("status labels say what is going on and carry a tooltip", () => {
+  assert.equal(stateInfo(variant({ pending_remote: true, in_use: true }), "pending").label, "Waiting for browser to close");
+  assert.equal(stateInfo(variant({ pending_remote: true }), "pending").label, "Changes waiting to apply");
+  assert.equal(stateInfo(variant(), variantState(variant({ last_push_at: null }))).label, "Not uploaded yet");
+  for (const st of ["conflict", "guard", "pending", "never", "open", "synced"]) {
+    const i = stateInfo(variant(), st);
+    assert.ok(i.tip.length > 20 && i.label.length > 3 && !["ok", "error", "pending"].includes(i.label.toLowerCase()), st);
+  }
+});
+t("tab title counts profiles needing attention and is plain at zero", () => {
+  const good = prof("A", "alpha");
+  const bad = prof("B", "beta");
+  const dv = { ...dev("d1", "one", []), variants: [variant({ profile_id: "A" }), variant({ profile_id: "B", conflicts: 2 })] };
+  const o = ovWith([dv], [], { profiles: [good, bad] });
+  assert.equal(attentionCount(o), 1);
+  assert.equal(tabTitle(1), "(1) foxsync");
+  assert.equal(tabTitle(attentionCount(ovWith([{ ...dv, variants: [variant({ profile_id: "A" })] }], [], { profiles: [good] }))), "foxsync");
+});
+t("overview sort: by name, last sync, status", () => {
+  const mk = (id, name, push, conflicts = 0) => ({ p: prof(id, name), rows: [{ device: dev("d", "d", []), v: variant({ profile_id: id, last_push_at: push, conflicts }), state: variantState(variant({ last_push_at: push, conflicts })) }] });
+  const list = [mk("1", "bravo", 500), mk("2", "Alpha", 100), mk("3", "charlie", 900, 1)];
+  assert.deepEqual(sortProfiles(list, "name").map((x) => x.p.name), ["Alpha", "bravo", "charlie"]);
+  assert.deepEqual(sortProfiles(list, "sync").map((x) => x.p.name), ["charlie", "bravo", "Alpha"]);
+  assert.deepEqual(sortProfiles(list, "status").map((x) => x.p.name), ["charlie", "Alpha", "bravo"]);
+});
+t("sync log lines become table rows; problems are warn and error", () => {
+  const a = parseLogLine('ts=2026-12-05T10:00:00Z level=info msg="applied remote changes" profile="01ABC" layers="2"');
+  assert.equal(a.profile, "01ABC");
+  assert.equal(a.result, "OK");
+  assert.equal(a.problem, false);
+  assert.equal(a.at, Date.parse("2026-12-05T10:00:00Z"));
+  const b = parseLogLine('ts=2026-12-05T10:01:00Z level=warn msg="upload failed" profile="01ABC" family="waterfox" err="timeout: \\"x\\"" retry_in="30s"');
+  assert.equal(b.result, "Failed: retrying");
+  assert.equal(b.family, "waterfox");
+  assert.equal(b.problem, true);
+  assert.match(b.detail, /Reason: timeout/);
+  assert.match(b.detail, /retrying in 30s/);
+  const c = parseLogLine("something odd");
+  assert.equal(c.msg, "something odd");
+  assert.equal(c.at, null);
+  const rows = parseLog([a.raw, "", b.raw]);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].raw, b.raw); // newest first
 });
 console.log(`${n} unit tests passed`);

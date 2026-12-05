@@ -65,6 +65,10 @@ export interface Usage {
   storage_bytes_overridden: boolean;
   commits_today: number;
   commits_per_day_limit: number;
+  /** this account's own storage growth over the last 14 days, bytes per day (servers from 0.10.0) */
+  growth_bytes_per_day?: number;
+  /** UTC date (YYYY-MM-DD) the storage limit would be reached at that pace; null when it is not growing or far away */
+  full_by?: string | null;
   /** the backup retention in force for the account (0.9.0 and later servers) */
   retention?: { rules: { keep_last: number; keep_hourly: number; keep_daily: number; keep_weekly: number; keep_monthly: number; keep_yearly: number }; rules_overridden?: boolean } | null;
 }

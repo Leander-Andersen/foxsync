@@ -6,7 +6,8 @@ import { backend, isAdmin, isLocal, local, refresh, remote, toast, useAsync, use
 import { KeyId } from "./Account";
 import type { AwaitingDevice, DeviceInfo, ShareResult } from "../types";
 import { clock } from "../format";
-import { Banner, ConfirmDialog, Empty, ErrorBox, IconChevron, PageHead, Pill, RefreshBar, Time } from "../ui";
+import { Banner, CommandBox, ConfirmDialog, ErrorBox, IconChevron, PageHead, Pill, RefreshBar, Time } from "../ui";
+import { GettingStarted } from "./GettingStarted";
 
 export function Devices() {
   const { data: ov, loading, updatedAt } = useOverview();
@@ -43,8 +44,9 @@ export function Devices() {
           </header>
           <div class="card pad">
             <p>
-              Install foxsync on the new computer (<code>curl -fsSL {location.origin}/install.sh | sh</code>). It opens a setup page that shows a code. Type that code here to add the computer to this account. Codes are valid for 15 minutes.
+              Install foxsync on the new computer with this command. It opens a setup page that shows a code. Type that code here to add the computer to this account. Codes are valid for 15 minutes.
             </p>
+            <CommandBox cmd={`curl -fsSL ${location.origin}/install.sh | sh`} what="install command" />
             <p class="row">
               <a class="btn primary" href="#/enroll">
                 Approve a device by code
@@ -64,14 +66,13 @@ export function Devices() {
         </Banner>
       )}
 
+      {(needKey.length > 0 || shared || awaiting.error) && (
       <section class="block" aria-label="Encryption keys">
         <header>
           <h2>Missing encryption keys</h2>
           <span class="sub">Devices that cannot read some or all of the account's profiles yet</span>
         </header>
-        {needKey.length === 0 ? (
-          <p class="muted">Every device has every key of the account.</p>
-        ) : (
+        {needKey.length > 0 && (
           <div class="stack">
             {needKey.map((d) => {
               const w = awaitMap.get(d.id);
@@ -145,6 +146,7 @@ export function Devices() {
           </div>
         )}
       </section>
+      )}
 
       <section class="block" aria-label="All devices">
         <header>
@@ -152,9 +154,7 @@ export function Devices() {
           <span class="sub">{plural(live.length, "active device")}</span>
         </header>
         {live.length === 0 ? (
-          <Empty title="No devices yet">
-            <p>Enroll the first computer to start syncing.</p>
-          </Empty>
+          <GettingStarted what="devices" />
         ) : (
           <div class="card scroll-x">
             <table class="t stackable rows">
@@ -174,7 +174,7 @@ export function Devices() {
                   const stale = !!d.last_seen_at && now - d.last_seen_at > STALE_DAYS * 86_400_000;
                   return (
                     <tr key={d.id} class="clickable" data-testid="device-row">
-                      <td data-label="Device">
+                      <td data-label="Computer">
                         <a class="stretch" href={`#/devices/${encodeURIComponent(d.id)}`} title="Show this device">
                           <strong>{d.name}</strong>
                         </a>
@@ -189,14 +189,22 @@ export function Devices() {
                             <Time ms={d.last_sync_at} /> <span class="muted small">({clock(d.last_sync_at)})</span>
                           </>
                         ) : (
-                          <span class="muted">never reported</span>
+                          <span class="muted" title="This computer has not finished a sync that reported to the server yet.">Waiting for its first sync</span>
                         )}
                       </td>
                       <td data-label="Profiles">{d.variants.length}</td>
                       <td data-label="State">
                         <div class="row" style="gap:var(--s2)">
-                          {stale ? <Pill level="warn">Not seen for {STALE_DAYS}+ days</Pill> : <span class="muted small">Active</span>}
-                          {(d.key_ids ?? []).length === 0 && ov.account && ov.account.key_ids.length > 0 && <Pill level="warn">No key yet</Pill>}
+                          {stale ? (
+                            <Pill level="warn" title={`This computer has not contacted the server for more than ${STALE_DAYS} days. If it is gone for good, revoke it.`}>
+                              Not seen for {STALE_DAYS}+ days
+                            </Pill>
+                          ) : (
+                            <span class="muted small" title="This computer contacted the server recently.">
+                              Checking in
+                            </span>
+                          )}
+                          {(d.key_ids ?? []).length === 0 && ov.account && ov.account.key_ids.length > 0 && <Pill level="warn" title="Approved, but it cannot read any profile until an unlocked computer shares the key with it.">Waiting for its key</Pill>}
                           {(d.key_ids ?? []).length > 0 && missingKeys(ov, d).length > 0 && (
                             <Pill level="warn" title={missingKeys(ov, d).join(", ")}>
                               Missing {plural(missingKeys(ov, d).length, "key")}

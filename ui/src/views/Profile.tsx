@@ -1,6 +1,6 @@
 import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { variantRows, health, type VRow } from "../derive";
+import { variantRows, health, lastSync, type VRow } from "../derive";
 import { absTime, bytes, clock, familyName, plural, relTime, shortId } from "../format";
 import { backend, go, isLocal, local, refresh, remote, toast, useAsync, useOverview, useReport, useRoute } from "../store";
 import type { BookmarkNode, JobState, Layer, LayerContent, LocalMapping, ProfileInfo, Snapshot } from "../types";
@@ -12,7 +12,7 @@ import {
   Dialog,
   Empty,
   ErrorBox,
-  IconCheck,
+  HealthMark,
   IconMerge,
   Loading,
   PageHead,
@@ -91,13 +91,7 @@ export function Profile({ id }: { id: string }) {
   return (
     <>
       <PageHead title={p.name} crumbs={[{ label: "Overview", href: "#/" }, { label: p.name }]} sub={<>Created {absTime(p.created_at).slice(0, 10)}. Id <code>{p.id}</code></>}>
-        {h.level === "ok" ? (
-          <span class="okmark">
-            <IconCheck /> {h.label}
-          </span>
-        ) : (
-          <Pill level={h.level}>{h.label}</Pill>
-        )}
+        <HealthMark h={h} at={lastSync(rows)} />
         <RefreshBar onRefresh={() => refresh()} loading={loading} updatedAt={updatedAt} />
         <button class="btn" onClick={() => setDlg("rename")}>
           Rename
@@ -409,18 +403,14 @@ function LayersPanel({ p }: { p: ProfileInfo }) {
 }
 
 function VariantsPanel({ rows, summary }: { rows: VRow[]; summary: string }) {
+  if (rows.length === 0) return null; // nothing to list: the status in the page header already says no computer reports it
   return (
     <section class="block" aria-label="Variants per device">
       <header>
         <h2>Devices and variants</h2>
         <span class="sub">Which computers have this profile, in which browser.</span>
       </header>
-      {rows.length === 0 ? (
-        <Empty title="No device reports this profile">
-          <p>Devices report their local profiles after each sync. Run <code>foxsync sync</code> on a computer that has it linked.</p>
-        </Empty>
-      ) : (
-        <div class="card scroll-x">
+      <div class="card scroll-x">
           <table class="t stackable">
             <thead>
               <tr>
@@ -435,7 +425,7 @@ function VariantsPanel({ rows, summary }: { rows: VRow[]; summary: string }) {
             <tbody>
               {rows.map((r) => (
                 <tr key={r.device.id + r.v.family + r.v.local_name}>
-                  <td data-label="Device" class="nm">
+                  <td data-label="Computer" class="nm">
                     {r.device.name}
                   </td>
                   <td data-label="Browser">
@@ -458,7 +448,6 @@ function VariantsPanel({ rows, summary }: { rows: VRow[]; summary: string }) {
             </tbody>
           </table>
         </div>
-      )}
     </section>
   );
 }
@@ -467,17 +456,7 @@ function VariantsPanel({ rows, summary }: { rows: VRow[]; summary: string }) {
 function History({ p, onInspect }: { p: ProfileInfo; onInspect: (layer: Layer, snapshot: string) => void }) {
   const layers = LAYERS.filter((l) => p.layers[l].head);
   const [layer, setLayer] = useState<Layer>(layers[0] ?? "common");
-  if (layers.length === 0)
-    return (
-      <section class="block">
-        <header>
-          <h2>History</h2>
-        </header>
-        <Empty title="No history yet">
-          <p>The first sync of this profile creates version 1.</p>
-        </Empty>
-      </section>
-    );
+  if (layers.length === 0) return null; // no versions yet: nothing to show
   const cur = layers.includes(layer) ? layer : layers[0]!;
   return (
     <section class="block" aria-label="History">

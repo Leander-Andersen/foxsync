@@ -72,6 +72,33 @@ export function useOverview(): OvState & { reload: () => Promise<void> } {
   return { ...ov, reload: refresh };
 }
 
+// ---- clock tick: relative times ("3 min ago") re-render every 30 s without refetching anything ----
+let nowMs = Date.now();
+const nsubs = new Set<() => void>();
+let nowTimer: ReturnType<typeof setInterval> | null = null;
+export const NOW_TICK_MS = 30_000;
+export function useNow(): number {
+  const [, force] = useState(0);
+  useEffect(() => {
+    const f = () => force((n) => n + 1);
+    nsubs.add(f);
+    nowMs = Date.now();
+    if (!nowTimer)
+      nowTimer = setInterval(() => {
+        nowMs = Date.now();
+        nsubs.forEach((g) => g());
+      }, NOW_TICK_MS);
+    return () => {
+      nsubs.delete(f);
+      if (nsubs.size === 0 && nowTimer) {
+        clearInterval(nowTimer);
+        nowTimer = null;
+      }
+    };
+  }, []);
+  return nowMs;
+}
+
 // ---- generic async data ----
 export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]): { data: T | null; error: Error | null; loading: boolean; updatedAt: number | null; reload: () => void } {
   const [state, set] = useState<{ data: T | null; error: Error | null; loading: boolean; updatedAt: number | null }>({ data: null, error: null, loading: true, updatedAt: null });
