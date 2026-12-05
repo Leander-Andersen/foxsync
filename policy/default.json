@@ -55,6 +55,11 @@
       "comment": "regenerated"
     },
     {
+      "match": "file:suggest.sqlite*",
+      "target": "exclude",
+      "comment": "Firefox Suggest data, downloaded again by the browser; its index uses a collation only Firefox has, so it cannot be read here"
+    },
+    {
       "match": "file:shield-preference-experiments.json",
       "target": "exclude",
       "comment": "experiments"
