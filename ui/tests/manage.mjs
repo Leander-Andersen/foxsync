@@ -94,7 +94,7 @@ await step("the result is still there after a refresh (not only a toast)", async
 
 console.log("##### profile page: Sync now, layers with the committing device");
 await a.getByRole("link", { name: "Main profile" }).first().click();
-await a.getByRole("heading", { name: "Main profile" }).waitFor();
+await a.getByRole("heading", { level: 1, name: "Main profile" }).waitFor();
 await step("profile page has its own refresh bar and each layer shows its last change with the device", async () => {
   await a.getByTestId("updated-stamp").first().waitFor();
   const t = await a.getByTestId("layer-time-common").innerText();

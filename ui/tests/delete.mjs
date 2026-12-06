@@ -131,7 +131,7 @@ await step("opening the address again, typing the name and confirming deletes it
 });
 await step("Undo delete brings the profile back", async () => {
   await w.getByTestId("undo-delete").click();
-  await w.getByRole("heading", { name: "Main profile" }).waitFor();
+  await w.getByRole("heading", { level: 1, name: "Main profile" }).waitFor();
   const st = await serverState(w);
   await snap(w, "w5-undone");
   return st.deleted_at === null;
