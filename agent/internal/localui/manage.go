@@ -148,6 +148,24 @@ func (s *Server) manageRoutes(mux *http.ServeMux) {
 	type restoreIn struct {
 		Entry string `json:"entry"`
 	}
+	// Making a version current is done by this device, as a new snapshot (DESIGN section 43): the server cannot do it
+	// without every computer refusing the older head as a rollback.
+	type useLocalIn struct {
+		Profile string `json:"profile"` // local profile path
+	}
+	post(s, mux, "/local-api/use-local", "use-local", func(ctx context.Context, e *engine.Engine, r *http.Request, in useLocalIn, p progress) (any, error) {
+		p("Making this computer's copy the current version")
+		return e.UseLocal(ctx, in.Profile) // ResolveLocal: only a discovered, linked profile matches
+	})
+	type makeCurrentIn struct {
+		Profile  string `json:"profile"` // synced profile id
+		Layer    string `json:"layer"`
+		Snapshot string `json:"snapshot"`
+	}
+	post(s, mux, "/local-api/make-current", "make-current", func(ctx context.Context, e *engine.Engine, r *http.Request, in makeCurrentIn, p progress) (any, error) {
+		p("Making that version current")
+		return e.MakeCurrent(ctx, in.Profile, in.Layer, in.Snapshot)
+	})
 	post(s, mux, "/local-api/trash/restore", "trash-restore", func(ctx context.Context, e *engine.Engine, r *http.Request, in restoreIn, p progress) (any, error) {
 		p("Restoring " + in.Entry)
 		res, err := e.RestoreTrash(ctx, in.Entry) // matches the entry names foxsync's own trash lists only

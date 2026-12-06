@@ -194,6 +194,7 @@ function LocalActions({ p }: { p: ProfileInfo }) {
   const [copy, setCopy] = useState(false);
   const [linkEx, setLinkEx] = useState(false);
   const [unlink, setUnlink] = useState<LocalMapping | null>(null);
+  const [useLoc, setUseLoc] = useState<LocalMapping | null>(null);
   const sync = useAction();
   const report = useReport(p.id);
   const runSync = async () => {
@@ -243,9 +244,14 @@ function LocalActions({ p }: { p: ProfileInfo }) {
                   {m.in_use ? <Pill level="info">Open now</Pill> : <span class="st">Closed</span>}{" "}
                   {m.guard?.flagged && <Pill level="bad">Opened with wrong browser</Pill>}
                 </span>
-                <button class="btn sm ghost" data-testid="unlink" onClick={() => setUnlink(m)} title="Stop syncing this browser profile with this synced profile">
-                  Unlink…
-                </button>
+                <span class="row">
+                  <button class="btn sm ghost" data-testid="use-local" onClick={() => setUseLoc(m)} title="Make this computer's copy the current version on the server">
+                    Use this copy…
+                  </button>
+                  <button class="btn sm ghost" data-testid="unlink" onClick={() => setUnlink(m)} title="Stop syncing this browser profile with this synced profile">
+                    Unlink…
+                  </button>
+                </span>
               </Fragment>
             ))}
           </div>
@@ -267,6 +273,28 @@ function LocalActions({ p }: { p: ProfileInfo }) {
       {add && <AddToBrowserDialog p={p} family={add} onClose={() => (setAdd(null), maps.reload())} />}
       {copy && <CopyDialog p={p} onClose={() => setCopy(false)} />}
       {linkEx && <LinkExistingDialog p={p} onClose={() => (setLinkEx(false), maps.reload())} />}
+      {useLoc && (
+        <ConfirmDialog
+          title="Use this computer's copy"
+          confirmLabel="Make it current"
+          danger
+          onClose={() => setUseLoc(null)}
+          onConfirm={async () => {
+            await local().job("use-local", { profile: useLoc.path });
+            await refresh();
+            toast(`This computer's ${familyName(useLoc.family)} copy of ${p.name} is now the current version.`);
+          }}
+        >
+          <p>
+            The {familyName(useLoc.family)} profile <strong>{useLoc.local_name}</strong> on this computer becomes the current version of <strong>{p.name}</strong> on the server.
+          </p>
+          <ul class="small">
+            <li>Changes other computers made since this one last synced are not merged in. They stay in the history, so you can make them current again.</li>
+            <li>The other computers apply this version on their next sync, when their browser is closed. Each keeps a backup of what it replaces.</li>
+            <li>Use it when the server's version is wrong, for example after a restore that the computers refuse.</li>
+          </ul>
+        </ConfirmDialog>
+      )}
       {unlink && <UnlinkDialog path={unlink.path} name={unlink.local_name} logical={p.name} onClose={() => setUnlink(null)} onDone={maps.reload} />}
     </section>
   );
@@ -481,6 +509,7 @@ function Timeline({ p, layer, onInspect }: { p: ProfileInfo; layer: Layer; onIns
   const [next, setNext] = useState<string | null>(null);
   const [head, setHead] = useState<string | null>(null);
   const [target, setTarget] = useState<Snapshot | null>(null);
+  const [makeCur, setMakeCur] = useState<Snapshot | null>(null);
   const a = useAction();
   const loadPage = async (before?: string) => {
     const page = await a.run(() => backend.history(p.id, layer, before));
@@ -520,6 +549,11 @@ function Timeline({ p, layer, onInspect }: { p: ProfileInfo; layer: Layer; onIns
                       Inspect
                     </button>
                   )}
+                  {!isHead && !backend.canAdmin && (
+                    <button class="btn sm" data-testid="make-current" onClick={() => setMakeCur(s)} title="Make this version the current one on every computer">
+                      Make current…
+                    </button>
+                  )}
                   {!isHead && (
                     <button class="btn sm" onClick={() => setTarget(s)}>
                       {backend.canAdmin ? "Make current…" : "Restore here…"}
@@ -545,17 +579,37 @@ function Timeline({ p, layer, onInspect }: { p: ProfileInfo; layer: Layer; onIns
         </div>
       )}
       {target && backend.canAdmin && (
+        <Dialog
+          title="Make this version current"
+          onClose={() => setTarget(null)}
+          footer={
+            <button class="btn" onClick={() => setTarget(null)}>
+              Close
+            </button>
+          }
+        >
+          <p>
+            Do this from foxsync on one of your computers: open foxsync, go to <strong>{p.name}</strong>, History, and choose <strong>Make current…</strong> on this version
+            (<code>{shortId(target.id)}</code>).
+          </p>
+          <p class="small muted">
+            The computers only accept a current version that one of them stamped as newer than anything they have seen, so the server cannot move it back on its own: every computer would refuse it as a rollback.
+          </p>
+        </Dialog>
+      )}
+      {makeCur && (
         <ConfirmDialog
           title="Make this version current"
           confirmLabel="Make current"
-          onClose={() => setTarget(null)}
+          onClose={() => setMakeCur(null)}
           onConfirm={async () => {
-            await remote().setHead(p.id, layer, target.id);
+            await local().job("make-current", { profile: p.id, layer, snapshot: makeCur.id });
             await refresh();
-            toast(`The ${familyName(layer)} layer now points at ${shortId(target.id)}.`);
+            await loadPage();
+            toast(`The ${familyName(layer)} version ${shortId(makeCur.id)} is current again.`);
           }}
         >
-          <RollbackExplain layer={layer} s={target} remote />
+          <RollbackExplain layer={layer} s={makeCur} remote />
         </ConfirmDialog>
       )}
       {target && !backend.canAdmin && <RestoreDialog p={p} layer={layer} s={target} onClose={() => setTarget(null)} />}
@@ -571,7 +625,7 @@ function RollbackExplain({ layer, s, remote: isRemote }: { layer: Layer; s: Snap
       </p>
       {isRemote ? (
         <ul class="small">
-          <li>The server's current {familyName(layer)} version moves back to this one. Newer versions stay in the history; nothing is deleted.</li>
+          <li>This computer saves this {familyName(layer)} version again as the newest one, so every computer accepts it. Newer versions stay in the history; nothing is deleted.</li>
           <li>Each device picks it up on its next sync, when its browser is closed. It keeps a backup of what it replaces.</li>
           <li>A device with unsynced local changes merges them with this older version instead of losing them.</li>
         </ul>

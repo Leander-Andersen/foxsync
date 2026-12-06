@@ -233,7 +233,7 @@ func TestNewRoutesAreProtected(t *testing.T) {
 	srv, stop := start(t, 0)
 	defer stop()
 	port := srv.Port()
-	posts := []string{"/local-api/sync-all", "/local-api/profiles/create", "/local-api/profiles/copy", "/local-api/profiles/delete", "/local-api/settings-copy/preview", "/local-api/settings-copy/apply", "/local-api/unlink", "/local-api/settings", "/local-api/settings/device-auto-update", "/local-api/settings/trash-days", "/local-api/shutdown", "/local-api/update/install"}
+	posts := []string{"/local-api/sync-all", "/local-api/profiles/create", "/local-api/profiles/copy", "/local-api/profiles/delete", "/local-api/settings-copy/preview", "/local-api/settings-copy/apply", "/local-api/unlink", "/local-api/settings", "/local-api/settings/device-auto-update", "/local-api/settings/trash-days", "/local-api/shutdown", "/local-api/update/install", "/local-api/use-local", "/local-api/make-current"}
 	gets := []string{"/local-api/profile-roots", "/local-api/settings"}
 	for _, p := range posts {
 		auth := map[string]string{"Authorization": "Bearer " + srv.Token, "Content-Type": "application/json"}

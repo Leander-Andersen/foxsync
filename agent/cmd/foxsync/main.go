@@ -109,6 +109,11 @@ usage: foxsync <command> [flags]
   trash purge <entry-or-name>|--all [--yes]
                                       delete trashed folders for good (only inside foxsync's trash); needs --yes
                                       or a typed yes. Same as: profile trash / profile restore-trash
+  use-local <local-profile> [--yes]   make this computer's copy the current version on the server (all its layers),
+                                      without merging other computers' changes; they stay in the history
+  make-current <synced-profile-id> --layer common|firefox|waterfox --snapshot <id> [--yes]
+                                      make an older version current again: committed as a new version, so every
+                                      computer accepts and applies it (the web app cannot do this)
   settings-copy --from <profile> --to <profile>[,<profile>...] [--only layout,theme,prefs,search,containers,extensions] [--dry-run] [--yes]
   settings-copy --from <profile> --new <name> [--browser firefox|waterfox] [--only ...] [--dry-run]
                                       copy layout, theme, general settings, search engines and containers (and, with
@@ -549,6 +554,10 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return cmdProfile(ctx, e, rest, in, out)
 	case "trash":
 		return cmdTrash(ctx, e, rest, in, out)
+	case "use-local":
+		return cmdUseLocal(ctx, e, rest, in, out)
+	case "make-current":
+		return cmdMakeCurrent(ctx, e, rest, in, out)
 	case "settings-copy":
 		return cmdSettingsCopy(ctx, e, rest, out)
 	case "variant":

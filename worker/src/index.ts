@@ -104,7 +104,7 @@ add("GET", "/app/api/profiles/:pid/layers/:layer/snapshots", "user", (c) =>
   O.snapshotPage(c.env, c.acc.id, c.p.pid!, c.p.layer!, c.url, false),
 );
 add("POST", "/app/api/profiles/:pid/layers/:layer/head", "user", (c) =>
-  P.userSetHead(c.req, c.env, c.acc.id, c.p.pid!, c.p.layer!),
+  P.userSetHead(c.req, c.env, c.acc.id, c.p.pid!, c.p.layer!, c.user.email),
 );
 add("GET", "/app/api/devices", "user", (c) => U.listDevices(c.env, c.acc.id));
 add("DELETE", "/app/api/devices/:did", "user", (c) => U.revokeOwnDevice(c.env, c.user, c.acc.id, c.p.did!));

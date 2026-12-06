@@ -181,14 +181,18 @@ export async function getHead(env: Env, accountId: string, pid: string, layerRaw
   return json({ head });
 }
 
-export async function userSetHead(req: Request, env: Env, accountId: string, pid: string, layerRaw: string): Promise<Response> {
+// Admin escape hatch only: devices refuse a head older than one they have seen (DESIGN 31), so the GUI makes a version
+// current from a device instead (DESIGN 43). Every use is audited.
+export async function userSetHead(req: Request, env: Env, accountId: string, pid: string, layerRaw: string, actorEmail: string): Promise<Response> {
   parseUlid(pid);
   const layer = parseLayer(layerRaw);
   const body = await readJson(req);
   const sid = parseUlid(body.snapshot as string, "invalid_snapshot");
   await requireProfile(env, accountId, pid);
+  const before = await profileStub(env, pid).head(layer);
   const r = await profileStub(env, pid).setHead(pid, layer, sid);
   if (r.status !== "ok") throw new HttpError(404, "unknown_snapshot");
+  await auditStmt(env, actorEmail, "profile.set_head", pid, { layer, snapshot: sid, previous: before ?? null }).run();
   return json({ head: r.head });
 }
 

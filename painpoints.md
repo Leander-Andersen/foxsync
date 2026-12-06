@@ -165,3 +165,9 @@ edit retention.
 ## 0.10.2
 - Bookmarks from the server were not written into Firefox 161 profiles (places.sqlite user_version 88 unknown).
   FIXED: 88 verified against a real Firefox 161.0.1 and allowed (DESIGN 42).
+
+## 0.10.3
+- A "Make current" in the web app made every computer refuse the profile as a rollback (generation went backwards), and
+  it was not audited. FIXED: versions are made current by a device as a new, newer snapshot ("Use this copy…" /
+  `foxsync use-local`, history "Make current…" / `foxsync make-current`); web head moves are audited (DESIGN 43).
+- Known test flake: e2e-update "...and clears the note" can race with the daemon re-recording the note; passes on rerun.
