@@ -1870,5 +1870,5 @@ then every 10 minutes, `EnsurePickers`), skipped while a browser of the root run
 ("profile picker repaired", family, file, change, backup).
 
 **Slow linking.** `fetchLayer` downloaded the chunks of a layer one at a time; with ~256 KiB average chunks a
-100 MB profile was ~400 sequential requests through the Worker (a minute or more). It now fetches 8 at a time
-(`DownloadWorkers`); uploads go 6 at a time (`UploadWorkers`, was 3).
+100 MB profile was ~400 sequential requests through the Worker (a minute or more). It now fetches 4 at a time
+(`DownloadWorkers`; 8 crashed the local wrangler dev server in e2e twice, 4 did not); uploads go 6 at a time (`UploadWorkers`, was 3).

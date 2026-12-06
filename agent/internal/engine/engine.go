@@ -238,9 +238,10 @@ func (e *Engine) fetchLayer(ctx context.Context, lid, layer, sid string, head bo
 	return m, len(todo), nil
 }
 
-// DownloadWorkers is how many chunks fetchLayer downloads at once. One at a time made the first transfer of a
+// DownloadWorkers is how many chunks fetchLayer downloads at once (8 crashed the local wrangler dev server in e2e).
+// One at a time made the first transfer of a
 // 100 MB profile take a minute or more: every ~256 KiB chunk is its own request through the Worker.
-var DownloadWorkers = 8
+var DownloadWorkers = 4
 
 // fetchBlobs downloads (verifies and caches) the given chunks, DownloadWorkers at a time. The first real error wins.
 func (e *Engine) fetchBlobs(ctx context.Context, ids []string) error {

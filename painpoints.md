@@ -158,4 +158,6 @@ edit retention.
 - Profile picker empty on a fresh laptop after the old default profiles were deleted: the profiles.ini section that
   points the browser at its Profile Groups store was removed with them. FIXED: foxsync keeps that pointer and the
   install defaults valid, repairs it automatically at start and every 10 minutes (DESIGN 41).
-- Linking took a minute or more per profile. FIXED: chunk downloads run 8 at a time instead of one by one, uploads 6.
+- Linking took a minute or more per profile. FIXED: chunk downloads run 4 at a time instead of one by one, uploads 6 (was 3).
+- Known test flake (not a product bug, seen since 0.10.0): e2e-guimanage "keyboard: Tab reaches the card ... Enter opens
+  it" sometimes times out waiting for the profile page after Enter; the same run passes on a rerun. Not root-caused yet.
