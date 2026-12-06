@@ -15,8 +15,8 @@ import (
 // Blob uploads (PF-7): a small worker pool seals and uploads the chunks the server lacks, each PUT
 // is retried with backoff on transient failures (PUT of a content-addressed blob is idempotent).
 
-// UploadWorkers is the number of chunks sealed and uploaded at once (each holds ~40 MB while busy).
-var UploadWorkers = 3
+// UploadWorkers is the number of chunks sealed and uploaded at once (a chunk is at most cdc.MaxSize, 2 MiB).
+var UploadWorkers = 6
 
 // BlobRetryDelays are the pauses before the 2nd, 3rd... attempt of one PUT (about +-25 % jitter).
 // Replaced in tests.

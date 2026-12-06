@@ -153,3 +153,9 @@ edit retention.
 - Deleting, undeleting or renaming a synced profile in the GUI left no audit row, so the owner could not tell who deleted one. FIXED: `profile.delete` / `profile.undelete` / `profile.rename` with actor, profile id and previous values, same D1 batch (DESIGN 38.1).
 - One unreadable file (Firefox's `suggest.sqlite`, an index with the `i18n_collate` collation) failed the backup of the whole profile, so nothing synced either way. FIXED: that file is skipped with its previous version kept, reported as a per-profile warning in the GUI sync report, `foxsync sync/push` and `status --changes`; `places.sqlite`, `prefs.js` and an unreadable profile folder stay fatal (DESIGN 38.2).
 - A missing profile folder staged as an empty profile. FIXED: the folder is checked up front.
+
+## 0.10.1
+- Profile picker empty on a fresh laptop after the old default profiles were deleted: the profiles.ini section that
+  points the browser at its Profile Groups store was removed with them. FIXED: foxsync keeps that pointer and the
+  install defaults valid, repairs it automatically at start and every 10 minutes (DESIGN 41).
+- Linking took a minute or more per profile. FIXED: chunk downloads run 8 at a time instead of one by one, uploads 6.

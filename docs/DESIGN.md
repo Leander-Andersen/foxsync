@@ -1847,3 +1847,28 @@ with a `MANIFEST.txt` that also lists the files that were newly created; the fol
 copying those files back with the browser closed. A new profile is made with the same code as `foxsync profile create`
 (after the source and compatibility checks passed), then filled; `--dry-run` for a new profile lists what it would get and
 creates nothing. Without `--dry-run`, changing existing profiles from the CLI needs `--yes`.
+
+## 41. 0.10.1 profile picker pointer, faster first transfer
+
+**Symptom (laptop, Firefox 161 / Waterfox 6.7.9).** After the old default profiles were deleted and new ones linked,
+neither browser's profile picker listed anything. Every member folder, `Profile Groups/<id>.sqlite` row and
+`toolkit.profiles.storeID` pref was intact; `profiles.ini` had no `[ProfileN]` section left, and `[Install...] Default=`
+(plus `installs.ini`) named a deleted folder.
+
+**Cause.** A store is found by the browser only through the `[ProfileN]` section that carries `StoreID=<id>` (the
+group's launcher; `ShowSelector=1` opens the picker at start). Members created in the store have no `profiles.ini`
+entry (section 27). Deleting the launcher removed the only pointer.
+
+**Fix: the pointer is foxsync-managed** (`discover.EnsureAnchor`). For every store with at least one member folder
+on disk: a section with that `StoreID` whose folder exists must be there. If the section points at a gone folder it is
+moved to the first member (store order); else a member's classic section takes `StoreID` + `ShowSelector=1`; else a new
+`[ProfileN]` (Name, IsRelative, Path, StoreID, ShowSelector=1) is added. `[Install...] Default=` in `profiles.ini`
+and `installs.ini` that names a missing folder is set to the pointer's folder (no store: the first listed profile
+that exists). Backups `.foxsync-bak-<stamp>` first; nothing else in the files changes; a healthy root is not rewritten.
+It runs after every `profiles.ini` section removal (delete, add-to-switcher) and in the daemon's repair pass (at start,
+then every 10 minutes, `EnsurePickers`), skipped while a browser of the root runs. Each change is logged
+("profile picker repaired", family, file, change, backup).
+
+**Slow linking.** `fetchLayer` downloaded the chunks of a layer one at a time; with ~256 KiB average chunks a
+100 MB profile was ~400 sequential requests through the Worker (a minute or more). It now fetches 8 at a time
+(`DownloadWorkers`); uploads go 6 at a time (`UploadWorkers`, was 3).

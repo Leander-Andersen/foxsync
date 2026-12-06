@@ -192,6 +192,35 @@ func (e *Engine) EnsureSwitcher() (fixed []SwitcherFix, flagged []UnregisteredFl
 	return fixed, flagged, errs
 }
 
+// PickerFix is one profile-picker repair in a browser root (DESIGN section 41).
+type PickerFix struct {
+	Family, Root string
+	discover.AnchorChange
+}
+
+// EnsurePickers keeps every browser root's profile picker usable: a Profile Groups store with member folders always
+// has its profiles.ini pointer, and the install defaults name a folder that exists. Automatic, with backups; a root
+// whose browser runs is skipped (busy=true) and retried on the next pass.
+func (e *Engine) EnsurePickers() (fixed []PickerFix, errs []error) {
+	stamp := time.Now().Format("20060102-150405")
+	for _, r := range discover.DefaultRoots(e.St.Env.Home, e.Cfg.ExtraRoots) {
+		if _, err := os.Stat(r.Path); err != nil {
+			continue
+		}
+		if _, busy := discover.RootInUse(r.Path); busy {
+			continue
+		}
+		ch, err := discover.EnsureAnchor(r.Path, stamp)
+		for _, c := range ch {
+			fixed = append(fixed, PickerFix{Family: r.Family, Root: r.Path, AnchorChange: c})
+		}
+		if err != nil && !errors.Is(err, discover.ErrRootBusy) {
+			errs = append(errs, fmt.Errorf("%s (%s): %w", r.Path, r.Family, err))
+		}
+	}
+	return fixed, errs
+}
+
 // newProfileDir creates a profile folder in root and registers it in profiles.ini and the group store (refused
 // while a browser of that family runs in the root, or when the name is taken).
 func (e *Engine) newProfileDir(root, family, name string) (dir string, err error) {

@@ -177,5 +177,7 @@ func unregisterProfile(root, dir, stamp string) (string, error) {
 	if err := fsutil.WriteFileAtomic(file, RenumberProfiles([]byte(out.String())), mode); err != nil {
 		return backup, err
 	}
+	// the removed section may have been the profile picker's pointer or the install default (DESIGN section 41)
+	_, _ = ensureAnchor(root, stamp+"-anchor")
 	return backup, nil
 }

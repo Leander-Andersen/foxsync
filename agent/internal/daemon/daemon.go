@@ -320,6 +320,13 @@ func (d *Daemon) maybeSwitcher(e *engine.Engine) {
 		return
 	}
 	d.switcherAt = time.Now()
+	pfix, perrs := e.EnsurePickers()
+	for _, f := range pfix {
+		d.log("info", "profile picker repaired", "family", f.Family, "file", f.File, "change", f.What, "backup", f.Backup)
+	}
+	for _, err := range perrs {
+		d.log("warn", "could not check the browser's profile picker", "err", err)
+	}
 	fixed, flagged, errs := e.EnsureSwitcher()
 	for _, f := range fixed {
 		if f.Registered {

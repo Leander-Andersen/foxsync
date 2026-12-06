@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"foxsync/internal/api"
@@ -218,18 +219,71 @@ func (e *Engine) fetchLayer(ctx context.Context, lid, layer, sid string, head bo
 	if err != nil {
 		return nil, 0, err
 	}
-	fresh := 0
+	var todo []string
+	seen := map[string]bool{}
 	for _, id := range m.Blobs() {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
 		if _, err := os.Stat(e.cachePath(id)); err == nil {
 			e.touchCache(id)
 			continue
 		}
-		if _, err := e.blob(ctx, id); err != nil {
-			return nil, 0, err
-		}
-		fresh++
+		todo = append(todo, id)
 	}
-	return m, fresh, nil
+	if err := e.fetchBlobs(ctx, todo); err != nil {
+		return nil, 0, err
+	}
+	return m, len(todo), nil
+}
+
+// DownloadWorkers is how many chunks fetchLayer downloads at once. One at a time made the first transfer of a
+// 100 MB profile take a minute or more: every ~256 KiB chunk is its own request through the Worker.
+var DownloadWorkers = 8
+
+// fetchBlobs downloads (verifies and caches) the given chunks, DownloadWorkers at a time. The first real error wins.
+func (e *Engine) fetchBlobs(ctx context.Context, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	parent := ctx
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	jobs := make(chan string)
+	var mu sync.Mutex
+	var first error
+	var wg sync.WaitGroup
+	for w := 0; w < max(1, min(DownloadWorkers, len(ids))); w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for id := range jobs {
+				if _, err := e.blob(ctx, id); err != nil {
+					mu.Lock()
+					if first == nil || (errors.Is(first, context.Canceled) && !errors.Is(err, context.Canceled)) {
+						first = err
+					}
+					mu.Unlock()
+					cancel()
+				}
+			}
+		}()
+	}
+feed:
+	for _, id := range ids {
+		select {
+		case jobs <- id:
+		case <-ctx.Done():
+			break feed
+		}
+	}
+	close(jobs)
+	wg.Wait()
+	if first == nil {
+		return parent.Err() // stopped from outside before every chunk was fetched
+	}
+	return first
 }
 
 // touchCache marks a cached blob as used now (at most once a day per blob), so pruneCache's age
