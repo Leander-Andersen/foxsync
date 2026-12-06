@@ -61,8 +61,15 @@ type Tree struct {
 // Verified: 86 = places.sqlite of Firefox ESR 153.7.0 (checked on 2026-11-29 by importing
 // bookmarks into a scratch profile, restoring them into a second one and starting Firefox on it).
 // The favicons.sqlite of the same build reports user_version 0 (it is regenerated and never synced).
+//
+// Verified: 88 = places.sqlite of Firefox 161.0.1 (official Mozilla tarball, checked on 2026-12-06 with
+// scripts/e2e-firefox.sh and FOXSYNC_FIREFOX_BIN: bookmark and history merge, restore into a second profile,
+// Firefox started on both, no corrupt or recreated places.sqlite). Against 86 it adds
+// moz_historyvisits.userContextId (INTEGER NOT NULL DEFAULT 0; copied as is by the history merge, which only uses
+// columns both sides have) and reorders the moz_origins UNIQUE (host, prefix).
 var KnownSchemas = map[int]bool{
 	86: true,
+	88: true,
 }
 
 // WaterfoxSchemasVerified: user_version values the lead verified on a real Waterfox

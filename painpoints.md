@@ -161,3 +161,7 @@ edit retention.
 - Linking took a minute or more per profile. FIXED: chunk downloads run 4 at a time instead of one by one, uploads 6 (was 3).
 - Known test flake (not a product bug, seen since 0.10.0): e2e-guimanage "keyboard: Tab reaches the card ... Enter opens
   it" sometimes times out waiting for the profile page after Enter; the same run passes on a rerun. Not root-caused yet.
+
+## 0.10.2
+- Bookmarks from the server were not written into Firefox 161 profiles (places.sqlite user_version 88 unknown).
+  FIXED: 88 verified against a real Firefox 161.0.1 and allowed (DESIGN 42).
