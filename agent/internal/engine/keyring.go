@@ -11,7 +11,6 @@ import (
 
 	"foxsync/internal/api"
 	"foxsync/internal/crypt"
-	"foxsync/internal/diag"
 	"foxsync/internal/state"
 )
 
@@ -208,7 +207,6 @@ func (e *Engine) RefreshKeys(ctx context.Context) (*KeyReport, error) {
 	e.ks.pending = pending
 	_ = e.St.SavePendingKeys(pendingNotes(pending), time.Now())
 	if len(pending) > 0 {
-		diag.Warn("unconfirmed_key_offered", "", map[string]any{"keys": len(pending)})
 	}
 	e.ks.hasKey = me.Account.HasKey
 	e.ks.onServer, e.ks.issues = onServer, issues
@@ -251,7 +249,6 @@ func (e *Engine) adoptPrimary(me *api.Me) {
 			if stored != "" {
 				e.ks.primaryNote = fmt.Sprintf("the account's primary key changed from %s to %s; this device trusts %s, so new profiles use it", stored, server, server)
 				e.warnf("%s", e.ks.primaryNote)
-				diag.Warn("primary_key_changed", "", map[string]any{"from": stored, "to": server})
 			}
 			_ = e.St.SetTrustedPrimary(server)
 		}
@@ -261,7 +258,6 @@ func (e *Engine) adoptPrimary(me *api.Me) {
 			e.ks.primary = stored
 			e.ks.primaryNote = fmt.Sprintf("the server named key %s as the account's primary key, but this device does not trust it; new profiles keep using %s", server, stored)
 			e.warnf("%s", e.ks.primaryNote)
-			diag.Warn("primary_key_not_adopted", "", map[string]any{"offered": server})
 		} else {
 			e.ks.primary = server // not held: primaryHeld says what is missing
 		}

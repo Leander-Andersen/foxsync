@@ -63,6 +63,3 @@ ACCESS_TEAM_DOMAIN = "isame12.cloudflareaccess.com"
 ACCESS_AUD = "fa4953446d2a8cc450403edf77863e2215739ba450f9982c8b7a43d9dbe340de"
 # Local dev / tests only. Never "true" in production.
 DEV_BYPASS_ACCESS = "false"
-# TEMPORARY developer diagnostics channel (src/diag.ts, docs/DEPLOY.md "Removing the diagnostics channel").
-# "true" enables POST /api/diag; anything else makes it answer 404 and the agents stop sending.
-DIAG_ENABLED = "true"

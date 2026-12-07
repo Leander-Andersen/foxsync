@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"foxsync/internal/api"
-	"foxsync/internal/diag"
 	"foxsync/internal/discover"
 	"foxsync/internal/engine"
 	"foxsync/internal/extcompat"
@@ -129,8 +128,6 @@ type Daemon struct {
 	keyOfferLogged  string          // the unconfirmed keys last logged (DESIGN section 31)
 	primaryLogged   string          // the primary key note last logged
 	restartAt       time.Time       // last time a restart onto a replaced binary was requested
-	diagAt          time.Time       // last diagnostics flush (TEMPORARY, see internal/diag)
-	resAt           time.Time       // last resource snapshot queued for the diagnostics
 	updateOffLogged bool
 	autoSeen        bool // autoPrev is valid
 	autoPrev        bool // the effective "install updates automatically" at the last look
@@ -187,7 +184,6 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.pushEvery, d.pollEvery = state.DefaultPushEvery, state.DefaultPollEvery
 	d.applyIntervals(nil)
 	d.log("info", "daemon started", "version", d.Opt.Version, "push_every", d.pushEvery, "poll_every", d.pollEvery, "tick", d.Opt.Tick)
-	diag.Info("daemon_start", nil)
 	wake := make(chan struct{}, 1)
 	ino := newInotify(wake)
 	defer ino.Close()
@@ -232,11 +228,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 			d.maybeUpdate(ctx, e)
 		}
 	wait:
-		d.flushDiag(ctx)
 		select {
 		case <-ctx.Done():
 			d.log("info", "daemon stopping (signal)")
-			d.finalDiag()
 			return nil
 		case <-tick.C:
 		case <-wake:
@@ -284,7 +278,6 @@ func (d *Daemon) checkBinary() {
 	}
 	d.restartAt = time.Now()
 	d.log("info", "the foxsync program file was replaced (manual update or reinstall); restarting to run the new version", "running", d.Opt.Version)
-	d.finalDiag()
 	d.Opt.Restart(func(msg string, kv ...any) { d.log("info", msg, kv...) })
 }
 
@@ -419,35 +412,6 @@ func (d *Daemon) maybeAwaiting(ctx context.Context, e *engine.Engine) {
 	}
 }
 
-// flushDiag sends the diagnostics queue about once a minute together with a resource snapshot
-// (TEMPORARY, see internal/diag). Never blocks long, never fails the daemon.
-func (d *Daemon) flushDiag(ctx context.Context) {
-	if ctx.Err() != nil || time.Since(d.diagAt) < time.Minute {
-		return
-	}
-	d.diagAt = time.Now()
-	// A resource snapshot is itself an event: queueing one every minute made the daemon post (and the
-	// server insert) a diag batch every minute. Flush sends only when something is queued (PF-4).
-	if time.Since(d.resAt) >= ResourceEvery {
-		d.resAt = time.Now()
-		diag.Resource()
-	}
-	fctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	diag.Flush(fctx)
-}
-
-// ResourceEvery is how often a resource snapshot is queued for the diagnostics.
-const ResourceEvery = 15 * time.Minute
-
-// finalDiag is the flush on shutdown (the daemon context is already cancelled, so it gets its own).
-func (d *Daemon) finalDiag() {
-	diag.Resource()
-	fctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	diag.Flush(fctx)
-}
-
 // engine returns the engine, or nil when the device is not enrolled / has no master key yet. That
 // is not an error: the daemon starts with the service, possibly before enroll finished, and then
 // just waits quietly.
@@ -489,7 +453,6 @@ func (d *Daemon) engine(ctx context.Context) *engine.Engine {
 			return d.eng // keep the old engine, policy refresh failed
 		}
 		d.log("warn", "cannot open engine", "err", err)
-		diag.Warn("engine_open_failed", "", map[string]any{"msg": err.Error()})
 		select {
 		case <-ctx.Done():
 		case <-time.After(retryWait()):
@@ -517,7 +480,6 @@ func (d *Daemon) maybeReport(ctx context.Context, e *engine.Engine) {
 			return
 		}
 		d.log("warn", "variant report failed", "err", err)
-		diag.Warn("variant_report_failed", "", map[string]any{"msg": err.Error()})
 	}
 }
 
@@ -569,7 +531,6 @@ func (d *Daemon) refreshKeys(ctx context.Context, e *engine.Engine) {
 		if s := err.Error(); s != d.lastKeyErr {
 			d.lastKeyErr = s
 			d.log("warn", "key refresh failed", "err", err)
-			diag.Warn("key_refresh_failed", "", map[string]any{"msg": s})
 		}
 		return
 	}
@@ -657,9 +618,6 @@ func (d *Daemon) fail(w *watch, m state.Mapping, what string, err error) {
 		w.backoff = min(w.backoff*2, 30*time.Minute)
 	}
 	w.nextTry = time.Now().Add(w.backoff)
-	if what == "poll" || what == "key lookup" { // push/sync failures are recorded by the engine
-		diag.Error("daemon_"+strings.ReplaceAll(what, " ", "_")+"_failed", err, map[string]any{"retry_in_s": int64(w.backoff.Seconds())})
-	}
 	d.log("warn", what+" failed", "profile", m.LogicalID, "family", m.Family, "err", err, "retry_in", w.backoff)
 }
 
@@ -812,7 +770,6 @@ func (d *Daemon) firstTransfer(ctx context.Context, e *engine.Engine, m state.Ma
 		intent = state.TransferMerge
 		e.SetFirstTransfer(m, intent)
 		d.dirty = true
-		diag.Warn("needs_adoption", "", map[string]any{"intent": intent})
 		d.log("warn", "profile was linked without a recorded choice for the first transfer; treating it as merge (keeps both sides)", "profile", m.LogicalID)
 	}
 	if in {
@@ -1151,7 +1108,6 @@ func (d *Daemon) maybeUpdate(ctx context.Context, e *engine.Engine) {
 		d.Opt.AutoUpdate = nil // nothing can change until a new binary is installed
 	case err != nil:
 		d.log("warn", "update check failed", "err", err)
-		diag.Warn("update_check_failed", "", map[string]any{"msg": err.Error()})
 	case updated:
 		_ = d.St.SetPendingUpdate(nil)
 		d.log("info", "agent updated; restarting", "detail", detail, "from", d.Opt.Version)
@@ -1195,7 +1151,6 @@ func (d *Daemon) checkOnly(ctx context.Context, eff state.AutoUpdate) {
 		d.Opt.AutoUpdate = nil
 	case err != nil:
 		d.log("warn", "update check failed", "err", err)
-		diag.Warn("update_check_failed", "", map[string]any{"msg": err.Error()})
 	case newer && d.exeReplaced():
 		// a newer binary was installed meanwhile (`foxsync update`, a package): the note would be stale, and the
 		// program-file watcher re-executes this daemon onto the new binary

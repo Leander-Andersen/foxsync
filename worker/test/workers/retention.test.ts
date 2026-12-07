@@ -64,7 +64,7 @@ const resetDefault = () => q("DELETE FROM retention_settings").run();
 describe("migration 0012", () => {
   it("is applied and creates the three tables", async () => {
     await ensureAccount(freshEmail("mig"));
-    expect(MIGRATIONS.at(-1)!.name).toBe("0012_retention.sql");
+    expect(MIGRATIONS.map((m) => m.name)).toContain("0012_retention.sql");
     const applied = (await q("SELECT name FROM d1_migrations WHERE name = '0012_retention.sql'").first()) !== null;
     expect(applied).toBe(true);
     for (const t of ["retention_settings", "account_retention", "usage_daily"]) {
