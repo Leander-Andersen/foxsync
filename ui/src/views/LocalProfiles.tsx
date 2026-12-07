@@ -1,3 +1,4 @@
+import { useQueueFinished } from "../queue";
 import { useState } from "preact/hooks";
 import { bytes, familyName, plural } from "../format";
 import { go, local, refresh, toast, useAsync, useOverview } from "../store";
@@ -6,7 +7,8 @@ import { Banner, Chip, ConfirmDialog, Dialog, Path, Empty, ErrorBox, IconChevron
 import { DeleteLocalDialog, NewProfileDialog, UnlinkDialog } from "./Manage";
 
 export function LocalProfiles() {
-  const lp = useAsync(() => local().localProfiles(), []);
+  const qdone = useQueueFinished();
+  const lp = useAsync(() => local().localProfiles(), [qdone]);
   const [linking, setLinking] = useState<LocalProfile | null>(null);
   const [unlinking, setUnlinking] = useState<LocalProfile | null>(null);
   const [deleting, setDeleting] = useState<LocalProfile | null>(null);
@@ -136,7 +138,8 @@ function LocalStatePills({ p }: { p: LocalProfile }) {
 
 /** The page behind an unlinked (or any) local profile: where it lives, what state it is in, and every action on it. */
 export function LocalProfileDetail({ path }: { path: string }) {
-  const lp = useAsync(() => local().localProfiles(), []);
+  const qdone = useQueueFinished();
+  const lp = useAsync(() => local().localProfiles(), [qdone]);
   const [linking, setLinking] = useState(false);
   const [unlinking, setUnlinking] = useState(false);
   const [deleting, setDeleting] = useState(false);

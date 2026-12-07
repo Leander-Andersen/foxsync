@@ -1,3 +1,4 @@
+import { QueuePanel } from "./queuepanel";
 import { useEffect, useState } from "preact/hooks";
 import type { LocalBackend } from "./backend";
 import { attentionCount, liveDevices, missingKeys, problems, tabTitle } from "./derive";
@@ -212,6 +213,7 @@ function Shell({ config, status, session, noAccount, reloadSession }: { config: 
               </Banner>
             </div>
           )}
+          {isLocal() && <QueuePanel />}
           {!noAccount && isLocal() && <KeyOffers />}
           {!noAccount && isLocal() && <DeletedNotices />}
           {!noAccount && ov.loading && !ov.data ? <Loading what="Loading profiles and devices…" /> : view}

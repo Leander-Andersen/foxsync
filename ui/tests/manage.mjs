@@ -117,9 +117,20 @@ await step("Add to Waterfox explains what is shared and what is browser-specific
   await dlg.getByText("Shared by both browsers").waitFor();
   await dlg.getByText("Stays with each browser").waitFor();
   await snap(a, "a4-add-to-waterfox");
-  await a.getByRole("button", { name: "Add to Waterfox" }).last().click();
-  await a.getByText("Created the Waterfox profile").waitFor();
-  await a.getByRole("button", { name: "Done" }).click();
+  await a.getByTestId("add-confirm").click();
+  // queued: the dialog is gone at once and the queue shows the item; the button turns into a disabled note
+  await a.locator("dialog[open]").waitFor({ state: "detached", timeout: 3000 });
+  await a.getByTestId("queue-item").first().waitFor();
+  const btn = a.getByTestId("add-waterfox");
+  const t = await btn.innerText();
+  if (!/Adding to Waterfox|Queued for Waterfox/.test(t) || !(await btn.isDisabled())) throw new Error("add button not disabled/relabelled: " + t);
+  await snap(a, "a4b-queue-working");
+  await a.locator('[data-testid="queue-item"][data-state="done"]').first().waitFor({ timeout: 60000 });
+  await a.getByText(/now exists in Waterfox too/).first().waitFor();
+  await snap(a, "a4c-queue-done");
+  await a.getByTestId("queue-clear").click();
+  await a.getByTestId("queue").waitFor({ state: "detached" });
+  await a.getByRole("button", { name: "Open in Waterfox" }).waitFor();
   const j = JSON.parse(await cli("profiles", "--json"));
   return j.some((p) => p.family === "waterfox" && p.logical_name === "Main profile");
 });
@@ -153,6 +164,48 @@ await step("Link a local profile to this synced profile brings the Waterfox prof
   await snap(a, "a7-link-existing");
   await a.locator("dialog[open]").getByRole("button", { name: "Link", exact: true }).click();
   await a.waitForFunction(() => document.querySelectorAll('[data-testid="unlink"]').length === 2);
+  return true;
+});
+
+await step("Add all to this computer lists the missing pairs, queues them, and the queue shows on every page (desktop and 390 px)", async () => {
+  // unlink the Waterfox copy again so the synced profile is missing there
+  const before = JSON.parse(await cli("profiles", "--json")).find((p) => p.family === "waterfox" && p.logical_name === "Main profile");
+  await cli("profile", "delete", before.path, "--yes"); // the add would otherwise stop at the name already in use
+  await cli("profile", "create", "--family", "waterfox", "--name", "Scratch Waterfox"); // keeps a Waterfox profile folder on this computer
+  await a.goto(URL_A.replace(/#.*/, "") + "#/");
+  await a.getByRole("heading", { name: "Profiles" }).waitFor();
+  await a.reload();
+  await a.getByTestId("add-all").waitFor();
+  await a.getByTestId("add-all").click();
+  const dlg = a.locator("dialog[open]");
+  await dlg.getByText("Main profile").first().waitFor();
+  if (!(await dlg.locator('input[type="checkbox"]').first().isChecked())) throw new Error("not ticked by default");
+  await snap(a, "a6b-add-all-dialog");
+  const label = await a.getByTestId("add-all-confirm").innerText();
+  if (!/^Add \d+ profiles?$/.test(label)) throw new Error("button label " + label);
+  await a.getByTestId("add-all-confirm").click();
+  await dlg.waitFor({ state: "detached", timeout: 3000 });
+  await a.getByTestId("queue-item").first().waitFor();
+  await a.goto(URL_A.replace(/#.*/, "") + "#/local"); // still there on another page
+  await a.getByTestId("queue").waitFor();
+  await snap(a, "a6c-queue-other-page");
+  await a.locator('[data-testid="queue-item"][data-state="done"]').first().waitFor({ timeout: 60000 });
+  await a.getByTestId("queue-clear").click();
+  const j = JSON.parse(await cli("profiles", "--json"));
+  return j.some((p) => p.family === "waterfox" && p.logical_name === "Main profile");
+});
+await step("queue panel at 390 px phone width", async () => {
+  const wf = JSON.parse(await cli("profiles", "--json")).find((p) => p.family === "waterfox" && p.logical_name === "Main profile");
+  await cli("profile", "delete", wf.path, "--yes");
+  const ph = await newPage({ viewport: { width: 390, height: 800 } });
+  await ph.goto(await launch(URL_A));
+  await ph.getByTestId("add-all").click();
+  await ph.getByTestId("add-all-confirm").click();
+  await ph.getByTestId("queue-item").first().waitFor();
+  await snap(ph, "a6d-queue-phone");
+  if ((await ph.evaluate(() => document.documentElement.scrollWidth)) > 392) throw new Error("page scrolls sideways at 390 px");
+  await ph.locator('[data-testid="queue-item"][data-state="done"]').first().waitFor({ timeout: 60000 });
+  await snap(ph, "a6e-queue-phone-done");
   return true;
 });
 

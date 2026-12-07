@@ -541,3 +541,16 @@ table.t.rows td { vertical-align: middle; }
   .pcard header .pstatus { margin-left: 0; order: 5; flex-basis: 100%; }
   .pcard header .chev { margin-left: auto; }
 }
+
+/* add-to-browser queue (local app): a compact list at the top of every page */
+.queue { background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px; padding: var(--s3); margin-bottom: var(--s4); }
+.queue header { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); flex-wrap: wrap; margin-bottom: var(--s2); }
+.queue ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.queue li { padding: var(--s2) 0; border-top: 1px solid var(--border); }
+.queue li:first-child { border-top: 0; }
+.queue .qmain { display: flex; align-items: center; gap: var(--s2) var(--s3); flex-wrap: wrap; }
+.queue .qname { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.queue .qstate { flex: none; }
+.queue .qbtns { flex: none; display: flex; gap: var(--s2); margin-left: auto; }
+.queue .qline { margin-top: 2px; overflow-wrap: anywhere; }
+.queue .qerr { margin-top: 2px; color: var(--bad); overflow-wrap: anywhere; }
