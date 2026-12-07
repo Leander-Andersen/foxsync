@@ -15,7 +15,6 @@ import (
 
 	"foxsync/internal/api"
 	"foxsync/internal/crypt"
-	"foxsync/internal/diag"
 	"foxsync/internal/discover"
 	"foxsync/internal/extcompat"
 	"foxsync/internal/fsutil"
@@ -87,7 +86,6 @@ func Open(ctx context.Context, st *state.State, out, errw io.Writer) (*Engine, e
 	}
 	e.ReconcileDeleted(ctx) // synced profiles deleted on the server: unlink them here, keep the local profile, note it
 	e.Pol = e.loadPolicy(ctx)
-	diag.SetSender(e.API.PostDiag)
 	return e, nil
 }
 

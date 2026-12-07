@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"foxsync/internal/api"
-	"foxsync/internal/diag"
 	"foxsync/internal/snapshot"
 )
 
@@ -67,17 +66,14 @@ func (e *Engine) loadManifest(ctx context.Context, lid, layer, sid string, head 
 		return nil, nil, nil, err
 	}
 	if err := m.CheckIdentity(lid, layer); err != nil {
-		diag.Error("manifest_identity_refused", err, map[string]any{"layer": layer})
 		return nil, nil, nil, err
 	}
 	seen := e.St.SeenGen(lid, layer)
 	if head {
 		switch {
 		case m.V < 2 && seen > 0:
-			diag.Error("manifest_rollback_refused", errors.New("v1 head after v2"), map[string]any{"layer": layer})
 			return nil, nil, nil, &RollbackError{ProfileID: lid, Layer: layer, Seen: seen, Version1: true}
 		case m.V >= 2 && m.Gen < seen:
-			diag.Error("manifest_rollback_refused", errors.New("older generation as head"), map[string]any{"layer": layer, "got": m.Gen, "seen": seen})
 			return nil, nil, nil, &RollbackError{ProfileID: lid, Layer: layer, Got: m.Gen, Seen: seen}
 		}
 	}

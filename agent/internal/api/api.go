@@ -378,13 +378,6 @@ func (c *Client) jsonCall(ctx context.Context, method, p string, in any, out any
 	return status, nil
 }
 
-// PostDiag sends one diagnostics batch (TEMPORARY, see internal/diag). It returns the HTTP status; the
-// body of the answer is not needed.
-func (c *Client) PostDiag(ctx context.Context, body []byte) (int, error) {
-	status, _, err := c.authed(ctx, "POST", "/api/diag", body, "application/json", 1<<16)
-	return status, err
-}
-
 // ---- public ----
 
 func (c *Client) Policy(ctx context.Context) ([]byte, error) {

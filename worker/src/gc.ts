@@ -1,5 +1,4 @@
 import { pruneOldReleases } from "./agent";
-import { pruneDiag } from "./diag";
 import { foldAndDelete, recountProfiles } from "./fold";
 import { pruneSnapshots } from "./prune";
 import { STMTS_PER_BATCH } from "./limits";
@@ -174,7 +173,6 @@ export async function runCron(env: Env, now = Date.now()): Promise<GcStats> {
   await backfillProfileRefs(env);
   const blobsDeleted = await gcBlobs(env, now);
   await cleanupOwners(env);
-  await pruneDiag(env, now); // TEMPORARY diagnostics retention
   const oldReleaseFiles = await pruneOldReleases(env, now);
   console.log(JSON.stringify({ event: "cron", snapshotsConverted, snapshotsPruned, orphanRefsDeleted, blobsDeleted, oldReleaseFiles }));
   return { snapshotsPruned, blobsDeleted, orphanRefsDeleted, snapshotsConverted };

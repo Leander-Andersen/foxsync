@@ -4,7 +4,6 @@ import * as Adm from "./admin";
 import { publishedVersion, serveAgent } from "./agent";
 import { authDevice, requireAccount, requireAdminUser, resolveUser, type AccountInfo, type DeviceCtx, type UserCtx } from "./auth";
 import { adminListEnrollments, enrollPoll, enrollStart, tokenExchange, userDecide, userPreview } from "./enroll";
-import { diagEnabled, postDiag } from "./diag";
 import { runCron } from "./gc";
 import { reconcileQuotas } from "./quota";
 import * as R from "./retentionAdmin";
@@ -84,8 +83,6 @@ add("GET", "/api/overview", "device", (c) => O.overview(c.env, c.dev.accountId, 
 add("GET", "/api/snapshots/:sid", "device", (c) => P.getSnapshot(c.env, c.dev.accountId, c.p.sid!));
 add("POST", "/api/blobs/check", "device", (c) => P.blobsCheck(c.req, c.env, c.dev.accountId));
 add("PUT", "/api/blobs/:id", "device", (c) => P.blobPut(c.req, c.env, c.dev.accountId, c.p.id!));
-// TEMPORARY diagnostics channel (src/diag.ts); route() answers 404 first while DIAG_ENABLED is not "true"
-add("POST", "/api/diag", "device", (c) => postDiag(c.req, c.env, c.dev));
 add("GET", "/api/blobs/:id", "device", (c) => P.blobGet(c.env, c.dev.accountId, c.p.id!));
 
 // ---- browser, any Access identity ----
@@ -220,7 +217,6 @@ async function route(req: Request, env: Env): Promise<Response> {
     return serveAgent(env, path);
   }
   if (path === "/") return Response.redirect(`${url.origin}/app/`, 302);
-  if (path === "/api/diag" && !diagEnabled(env)) throw new HttpError(404, "not_found"); // before auth: reveals nothing
   // everything below may touch D1 (only the static install script and the policy do not)
   if (path !== "/install.sh" && path !== "/policy") await ensureSchema(env);
 

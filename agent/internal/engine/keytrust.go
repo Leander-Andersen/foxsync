@@ -11,7 +11,6 @@ import (
 
 	"foxsync/internal/api"
 	"foxsync/internal/crypt"
-	"foxsync/internal/diag"
 	"foxsync/internal/state"
 )
 
@@ -150,7 +149,6 @@ func ConfirmKeyCode(ctx context.Context, st *state.State, client *api.Client, id
 		if len(pending) == 0 {
 			return nil, errors.New("the server offers this device no key that needs confirming")
 		}
-		diag.Warn("key_confirm_mismatch", "", map[string]any{"offered": len(pending)})
 		return nil, errors.New("that code does not match any key the server offered to this device. Do not continue: compare the code shown on the device that shared the key again; if they differ the server may have made the key itself")
 	}
 	// make the confirmation visible to the other devices; best effort (a later refresh retries)
@@ -231,7 +229,6 @@ func (e *Engine) pinProfileKey(lid, name, kid string) error {
 		return err
 	}
 	if pin != kid {
-		diag.Error("profile_key_pin_mismatch", errors.New("profile key differs from the pinned key"), map[string]any{"pinned": pin, "offered": kid})
 		return &KeyPinError{ProfileID: lid, Name: name, Pinned: pin, Offered: kid}
 	}
 	return nil

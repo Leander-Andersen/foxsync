@@ -10,6 +10,7 @@ import m0009 from "../migrations/0009_key_endorsements.sql";
 import m0011 from "../migrations/0011_snapshot_refs.sql";
 import m0010 from "../migrations/0010_quotas.sql";
 import m0012 from "../migrations/0012_retention.sql";
+import m0013 from "../migrations/0013_drop_diag.sql";
 import { splitSql } from "./sqlsplit";
 
 /**
@@ -37,6 +38,7 @@ export const MIGRATIONS: Migration[] = [
   { name: "0010_quotas.sql", sql: m0010 },
   { name: "0011_snapshot_refs.sql", sql: m0011 },
   { name: "0012_retention.sql", sql: m0012 },
+  { name: "0013_drop_diag.sql", sql: m0013 },
 ];
 
 export function statementsOf(m: Migration): string[] {
