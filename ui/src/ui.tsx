@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState, useLayoutEffect } from "preact/hooks";
 import { absTime, clockSec, familyName, relTime } from "./format";
 import type { Health } from "./derive";
 import { dismissToast, useNow, useToasts } from "./store";
@@ -212,9 +212,19 @@ export function Crumbs({ items }: { items: Crumb[] }) {
   );
 }
 
+// The page (hash) whose heading last took the focus. A heading is focused when the page changes (screen readers
+// announce the new page), never when the same page re-renders or re-mounts during a background refresh: that would
+// pull the keyboard focus away from where the user is (it did, on the overview's periodic refresh).
+let focusedFor: string | null = null;
+
 export function PageHead({ title, sub, children, crumbs }: { title: string; sub?: ComponentChildren; children?: ComponentChildren; crumbs?: Crumb[] }) {
   const ref = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
+  // a layout effect: the focus moves before the page is painted, so it can never land after the user (or a test)
+  // already started to Tab through the new page (a plain effect ran late under load and pulled the focus back)
+  useLayoutEffect(() => {
+    const page = location.hash.split("?")[0] + "|" + title;
+    if (page === focusedFor) return;
+    focusedFor = page;
     ref.current?.focus({ preventScroll: true });
   }, [title]);
   return (
