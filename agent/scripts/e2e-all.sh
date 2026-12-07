@@ -6,7 +6,7 @@
 #
 #   --quick                   only e2e, e2e-accounts and e2e-wizard (about a minute)
 #   SCENARIOS="a b c"         run exactly these scenarios (names of scripts/<name>.sh); wins over --quick
-#   FOXSYNC_E2E_JOBS=4        parallel lanes (default 4; 1 = one scenario at a time)
+#   FOXSYNC_E2E_JOBS=8        parallel lanes (default 8; 1 = one scenario at a time)
 #   FOXSYNC_E2E_PORT_BASE=8800  lane k uses port BASE+k (the wizard's worker too)
 #
 # Layout under $FOXSYNC_E2E_DIR: logs/<scenario>.log, lane<k>/run<n>/ (scratch of that run, kept for looking
@@ -33,12 +33,13 @@ mkdir -p "$FOXSYNC_E2E_DIR"
 DIR="$(cd "$FOXSYNC_E2E_DIR" && pwd)"
 BUILD_BIN=0; [ -z "${FOXSYNC_BIN:-}" ] && BUILD_BIN=1   # no binary given: build this tree's (below)
 export FOXSYNC_BIN=${FOXSYNC_BIN:-$H/../bin/foxsync}
-JOBS=${FOXSYNC_E2E_JOBS:-4}
+JOBS=${FOXSYNC_E2E_JOBS:-8}
 PORT_BASE=${FOXSYNC_E2E_PORT_BASE:-8800}
 case "$JOBS" in ''|*[!0-9]*|0) echo "FOXSYNC_E2E_JOBS must be a positive number" >&2; exit 2;; esac
 
 # longest first, so the lanes finish together
-FULL="e2e-look e2e-trash e2e-settingscopy e2e-makecurrent e2e-extcache e2e-firstsync e2e-chunking e2e-firefox e2e-keypin e2e-delete e2e-deletegui e2e-update e2e-guimanage e2e-manage e2e-feedback e2e-variant e2e-wizard e2e-diag e2e-daemon e2e-accounts e2e-tray e2e-prompt e2e-recovery e2e-merge e2e-concurrent e2e e2e-deferred e2e-skipped e2e-rollback e2e-quota"
+# longest first (seconds in a 2-lane run, 0.10.5), so a slow scenario never starts last and holds up the end
+FULL="e2e-update e2e-chunking e2e-guimanage e2e-firefox e2e-delete e2e-variant e2e-diag e2e-wizard e2e-firstsync e2e-tray e2e-manage e2e-recovery e2e-feedback e2e-deferred e2e-accounts e2e-daemon e2e-concurrent e2e-prompt e2e-trash e2e-keypin e2e-merge e2e-settingscopy e2e-deletegui e2e-look e2e e2e-quota e2e-makecurrent e2e-extcache e2e-skipped e2e-rollback"
 QUICKSET="e2e e2e-accounts e2e-wizard"
 if [ -n "${SCENARIOS:-}" ]; then LIST=$SCENARIOS; elif [ $QUICK = 1 ]; then LIST=$QUICKSET; else LIST=$FULL; fi
 for s in $LIST; do [ -f "$H/$s.sh" ] || { echo "no such scenario: $s" >&2; exit 2; }; done
@@ -94,6 +95,16 @@ lane() {
     echo "[lane $k, port $((PORT_BASE+k))] $s ..."
     run_one "$k" "$s" "$seq"
     read -r _ rc pass fail secs < "$DIR/results/$s"
+    # the local test server (wrangler dev) sometimes dies with an empty "[ERROR]" under load: that is not a test
+    # result, so such a scenario runs once more (the first log is kept next to the new one and the retry is reported)
+    if [ "$rc" != 0 ] && grep -qs '\[ERROR\]' "$DIR/lane$k/run$seq/wrangler.log" "$DIR/lane$k/run$seq/wiz/wrangler.log"; then
+      mv "$DIR/logs/$s.log" "$DIR/logs/$s.crashed-server.log"
+      echo "[lane $k] $s: the test server crashed (not a test failure); running it again"
+      seq=$((seq+1))
+      run_one "$k" "$s" "$seq"
+      read -r _ rc pass fail secs < "$DIR/results/$s"
+      echo "retried after a test-server crash: $DIR/logs/$s.crashed-server.log" >> "$DIR/logs/$s.log"
+    fi
     echo "[lane $k] $s done: rc=$rc passed=$pass failed=$fail ${secs}s"
   done
 }

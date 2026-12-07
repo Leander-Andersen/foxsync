@@ -134,13 +134,14 @@ type Daemon struct {
 	autoSeen        bool // autoPrev is valid
 	autoPrev        bool // the effective "install updates automatically" at the last look
 	pendingLogged   string
+	exeStamp        string // size+mtime of this program's file at start: a change means it was replaced (updated)
 	dirty           bool      // something changed since the last variant report
 	reportedAt      time.Time // last variant report
 }
 
 func New(st *state.State, o Options) *Daemon {
 	o.defaults()
-	return &Daemon{St: st, Opt: o, ws: map[string]*watch{}}
+	return &Daemon{St: st, Opt: o, ws: map[string]*watch{}, exeStamp: exeStamp()}
 }
 
 func (d *Daemon) log(level, msg string, kv ...any) {
@@ -1147,6 +1148,24 @@ func (d *Daemon) maybeUpdate(ctx context.Context, e *engine.Engine) {
 	}
 }
 
+func exeStamp() string {
+	p, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%d/%d", fi.Size(), fi.ModTime().UnixNano())
+}
+
+// exeReplaced: this program's file is not the one that was started.
+func (d *Daemon) exeReplaced() bool {
+	now := exeStamp()
+	return d.exeStamp != "" && now != "" && now != d.exeStamp
+}
+
 // checkOnly is the check while automatic installs are off: look, record "update available: X.Y.Z" (or clear it),
 // install nothing.
 func (d *Daemon) checkOnly(ctx context.Context, eff state.AutoUpdate) {
@@ -1161,6 +1180,9 @@ func (d *Daemon) checkOnly(ctx context.Context, eff state.AutoUpdate) {
 	case err != nil:
 		d.log("warn", "update check failed", "err", err)
 		diag.Warn("update_check_failed", "", map[string]any{"msg": err.Error()})
+	case newer && d.exeReplaced():
+		// a newer binary was installed meanwhile (`foxsync update`, a package): the note would be stale, and the
+		// program-file watcher re-executes this daemon onto the new binary
 	case newer:
 		_ = d.St.SetPendingUpdate(&state.PendingUpdate{Version: latest, CheckedAt: time.Now().UnixMilli(), PolicyOff: eff.PolicyOff})
 		if d.pendingLogged != latest {
