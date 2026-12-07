@@ -120,7 +120,8 @@ type Daemon struct {
 	cfgErr               string
 	seenSettings         state.SyncSettingsCache // last settings this daemon saw on the server
 
-	trashAt         time.Time       // last look at the trash retention
+	trashAt         time.Time // last look at the trash retention
+	pickersAt       time.Time
 	switcherAt      time.Time       // last EnsureSwitcher pass
 	unregNotified   map[string]bool // folders already notified about as missing from the browser's list
 	awaitAt         time.Time       // last "which computers wait for my key" question to the server
@@ -134,7 +135,7 @@ type Daemon struct {
 	autoSeen        bool // autoPrev is valid
 	autoPrev        bool // the effective "install updates automatically" at the last look
 	pendingLogged   string
-	exeStamp        string // size+mtime of this program's file at start: a change means it was replaced (updated)
+	exeStamp        string    // size+mtime of this program's file at start: a change means it was replaced (updated)
 	dirty           bool      // something changed since the last variant report
 	reportedAt      time.Time // last variant report
 }
@@ -200,6 +201,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	for {
 		d.checkBinary()
 		d.maybeTrashPurge()
+		d.maybePickers() // local repair of the browsers' profile lists: also while paused, offline or not enrolled
 		if e := d.engine(ctx); e != nil {
 			if cfg, err := d.St.LoadConfig(); err == nil {
 				e.Cfg = cfg
@@ -316,6 +318,27 @@ func (d *Daemon) maybeTrashPurge() {
 	}
 }
 
+// maybePickers keeps every browser folder's profile picker pointer and install default valid (DESIGN section 41). It
+// only reads two small files per folder when nothing is wrong, so it runs every minute: a browser folder that was
+// wiped or had profiles deleted by hand is repaired as soon as its browser is closed, not up to 10 minutes later.
+func (d *Daemon) maybePickers() {
+	if time.Since(d.pickersAt) < time.Minute {
+		return
+	}
+	d.pickersAt = time.Now()
+	var extra []discover.Root
+	if cfg, err := d.St.LoadConfig(); err == nil {
+		extra = cfg.ExtraRoots
+	}
+	pfix, perrs := engine.EnsurePickersIn(d.St.Env.Home, extra)
+	for _, f := range pfix {
+		d.log("info", "profile picker repaired", "family", f.Family, "file", f.File, "change", f.What, "backup", f.Backup)
+	}
+	for _, err := range perrs {
+		d.log("warn", "could not check the browser's profile picker", "err", err)
+	}
+}
+
 // maybeSwitcher lists synced profiles in the browser's profile switcher when only profiles.ini knows them (profiles
 // created by foxsync before 0.8.0, or linked from such a profile). At most every 10 minutes; a running browser is
 // skipped and retried later.
@@ -324,13 +347,6 @@ func (d *Daemon) maybeSwitcher(e *engine.Engine) {
 		return
 	}
 	d.switcherAt = time.Now()
-	pfix, perrs := e.EnsurePickers()
-	for _, f := range pfix {
-		d.log("info", "profile picker repaired", "family", f.Family, "file", f.File, "change", f.What, "backup", f.Backup)
-	}
-	for _, err := range perrs {
-		d.log("warn", "could not check the browser's profile picker", "err", err)
-	}
 	fixed, flagged, errs := e.EnsureSwitcher()
 	for _, f := range fixed {
 		if f.Registered {

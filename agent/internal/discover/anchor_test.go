@@ -176,3 +176,70 @@ func TestAnchorClassicRoot(t *testing.T) {
 		t.Fatal("created a store")
 	}
 }
+
+// A wiped browser folder (the laptop on 2026-12-07): every old profile folder deleted by hand, the store still lists
+// them, profiles.ini has no pointer and its install default names a deleted folder. Adding a synced profile must make
+// it visible in the picker at once: pointer to the new member, install defaults on it, without waiting for the
+// daemon. Adding more profiles afterwards keeps that one pointer.
+func TestRegisterNewAnchorsWipedRoot(t *testing.T) {
+	root := laptopRoot(t)
+	for _, d := range []string{"2bj0qdtg.Work", "x3d2tw62.Shop", "0xc889vz.Admin-desk", "yx1yqycy.User"} {
+		if err := os.RemoveAll(filepath.Join(root, d)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// nothing to point at yet: the repair leaves the files alone
+	if ch, err := EnsureAnchor(root, "s0"); err != nil || len(ch) != 0 {
+		t.Fatalf("repair without members: %+v %v", ch, err)
+	}
+	for i, n := range []string{"User", "Work"} {
+		rel := []string{"rcqm1fll.User", "doockbuz.Work"}[i]
+		if err := os.Mkdir(filepath.Join(root, rel), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := RegisterNew(root, n, rel, "s"+rel); err != nil {
+			t.Fatalf("register %s: %v", n, err)
+		}
+		anc := sectionsWith(t, filepath.Join(root, "profiles.ini"), "StoreID", "8b5bd8b8")
+		if len(anc) != 1 || anc[0].Keys["Path"] != "rcqm1fll.User" || anc[0].Keys["ShowSelector"] != "1" {
+			b, _ := os.ReadFile(filepath.Join(root, "profiles.ini"))
+			t.Fatalf("after adding %s: pointer = %+v\n%s", n, anc, b)
+		}
+		if s := sectionsWith(t, filepath.Join(root, "profiles.ini"), "Default", "rcqm1fll.User"); len(s) != 1 || !strings.HasPrefix(s[0].Name, "Install") {
+			t.Fatalf("install default in profiles.ini = %+v", s)
+		}
+		if s := sectionsWith(t, filepath.Join(root, "installs.ini"), "Default", "rcqm1fll.User"); len(s) != 1 {
+			t.Fatalf("installs.ini default = %+v", s)
+		}
+		if id := prefStoreID(filepath.Join(root, rel)); id != "8b5bd8b8" {
+			t.Fatalf("storeID pref of %s = %q", rel, id)
+		}
+	}
+	// the browser sees both new profiles, once each
+	names := map[string]int{}
+	for _, p := range readRoot(Root{Path: root}) {
+		if p.Exists {
+			names[p.Name]++
+		}
+	}
+	if names["User"] != 1 || names["Work"] != 1 {
+		t.Fatalf("listed: %+v", names)
+	}
+}
+
+// A browser folder that was removed completely (and never started again): the first added profile gets a classic
+// profiles.ini entry that is the install default, so the browser starts it.
+func TestRegisterNewIntoMissingRoot(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "firefox")
+	if err := os.MkdirAll(filepath.Join(root, "abcd1234.User"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := RegisterNew(root, "User", "abcd1234.User", "s1"); err != nil {
+		t.Fatal(err)
+	}
+	ps := readRoot(Root{Path: root})
+	if len(ps) != 1 || ps[0].Name != "User" || !ps[0].Exists {
+		b, _ := os.ReadFile(filepath.Join(root, "profiles.ini"))
+		t.Fatalf("profiles = %+v\n%s", ps, b)
+	}
+}

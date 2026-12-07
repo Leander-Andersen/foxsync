@@ -66,13 +66,24 @@ func UnregisterProfile(root, dir, stamp string) (string, error) {
 // AddToStore: see addToStore. Runs under the root's lock.
 func AddToStore(root, name, relPath, stamp string) (string, error) {
 	defer lockRoot(root)()
-	return addToStore(root, name, relPath, stamp)
+	bak, err := addToStore(root, name, relPath, stamp)
+	if err == nil {
+		_, _ = ensureAnchor(root, stamp+"-anchor") // a new member of a store nothing points at yet (DESIGN section 41)
+	}
+	return bak, err
 }
 
 // RegisterNew: see registerNew. Runs under the root's lock.
 func RegisterNew(root, name, relPath, stamp string) error {
 	defer lockRoot(root)()
-	return registerNew(root, name, relPath, stamp)
+	if err := registerNew(root, name, relPath, stamp); err != nil {
+		return err
+	}
+	// a store member is listed in no profiles.ini section, so a store whose pointer is gone (a wiped browser folder,
+	// old profiles deleted by hand) would hide it: make sure the pointer and the install default are there now,
+	// not only at the daemon's next 10-minute check (DESIGN section 41)
+	_, _ = ensureAnchor(root, stamp+"-anchor")
+	return nil
 }
 
 // RemoveFromStore: see removeFromStore. Runs under the root's lock.
@@ -84,5 +95,9 @@ func RemoveFromStore(root, dir, stamp string) (string, error) {
 // AddToSwitcher: see addToSwitcher. Runs under the root's lock.
 func AddToSwitcher(root, dir, stamp string) (*SwitcherResult, error) {
 	defer lockRoot(root)()
-	return addToSwitcher(root, dir, stamp)
+	res, err := addToSwitcher(root, dir, stamp)
+	if err == nil {
+		_, _ = ensureAnchor(root, stamp+"-anchor")
+	}
+	return res, err
 }

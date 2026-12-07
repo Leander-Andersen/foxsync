@@ -202,8 +202,14 @@ type PickerFix struct {
 // has its profiles.ini pointer, and the install defaults name a folder that exists. Automatic, with backups; a root
 // whose browser runs is skipped (busy=true) and retried on the next pass.
 func (e *Engine) EnsurePickers() (fixed []PickerFix, errs []error) {
+	return EnsurePickersIn(e.St.Env.Home, e.Cfg.ExtraRoots)
+}
+
+// EnsurePickersIn is EnsurePickers without an engine: it only reads and repairs local files, so the daemon runs it
+// also while syncing is paused, before enrolment and while the server cannot be reached.
+func EnsurePickersIn(home string, extraRoots []discover.Root) (fixed []PickerFix, errs []error) {
 	stamp := time.Now().Format("20060102-150405")
-	for _, r := range discover.DefaultRoots(e.St.Env.Home, e.Cfg.ExtraRoots) {
+	for _, r := range discover.DefaultRoots(home, extraRoots) {
 		if _, err := os.Stat(r.Path); err != nil {
 			continue
 		}

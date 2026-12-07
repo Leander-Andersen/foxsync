@@ -1869,6 +1869,14 @@ It runs after every `profiles.ini` section removal (delete, add-to-switcher) and
 then every 10 minutes, `EnsurePickers`), skipped while a browser of the root runs. Each change is logged
 ("profile picker repaired", family, file, change, backup).
 
+0.10.7: it also runs right after foxsync adds a profile to a store (`RegisterNew`, `AddToStore`, `AddToSwitcher`). A
+wiped browser folder (old profiles deleted by hand: the store still lists them, no pointer, install defaults on
+deleted folders) had nothing to point at until the first synced profile was added, and the store member gets no
+`profiles.ini` section of its own, so the added profiles stayed invisible until the daemon's next pass. That pass now
+runs every minute (`EnsurePickersIn`, no engine needed) before the engine is opened, so it also runs while syncing is
+paused, before enrolment and while the server is unreachable (a paused daemon skipped it entirely). Scenario
+`e2e-wiped`.
+
 **Slow linking.** `fetchLayer` downloaded the chunks of a layer one at a time; with ~256 KiB average chunks a
 100 MB profile was ~400 sequential requests through the Worker (a minute or more). It now fetches 4 at a time
 (`DownloadWorkers`; 8 crashed the local wrangler dev server in e2e twice, 4 did not); uploads go 6 at a time (`UploadWorkers`, was 3).

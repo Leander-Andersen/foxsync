@@ -39,7 +39,7 @@ case "$JOBS" in ''|*[!0-9]*|0) echo "FOXSYNC_E2E_JOBS must be a positive number"
 
 # longest first, so the lanes finish together
 # longest first (seconds in a 2-lane run, 0.10.5), so a slow scenario never starts last and holds up the end
-FULL="e2e-update e2e-chunking e2e-guimanage e2e-firefox e2e-delete e2e-variant e2e-diag e2e-wizard e2e-firstsync e2e-tray e2e-manage e2e-recovery e2e-feedback e2e-deferred e2e-accounts e2e-daemon e2e-concurrent e2e-prompt e2e-trash e2e-keypin e2e-merge e2e-settingscopy e2e-deletegui e2e-look e2e e2e-quota e2e-makecurrent e2e-extcache e2e-skipped e2e-rollback"
+FULL="e2e-update e2e-chunking e2e-guimanage e2e-firefox e2e-delete e2e-variant e2e-diag e2e-wizard e2e-firstsync e2e-tray e2e-manage e2e-recovery e2e-feedback e2e-deferred e2e-accounts e2e-daemon e2e-concurrent e2e-prompt e2e-trash e2e-keypin e2e-merge e2e-settingscopy e2e-deletegui e2e-look e2e e2e-quota e2e-makecurrent e2e-extcache e2e-wiped e2e-skipped e2e-rollback"
 QUICKSET="e2e e2e-accounts e2e-wizard"
 if [ -n "${SCENARIOS:-}" ]; then LIST=$SCENARIOS; elif [ $QUICK = 1 ]; then LIST=$QUICKSET; else LIST=$FULL; fi
 for s in $LIST; do [ -f "$H/$s.sh" ] || { echo "no such scenario: $s" >&2; exit 2; }; done

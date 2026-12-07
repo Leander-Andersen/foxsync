@@ -197,3 +197,9 @@ edit retention.
   for the version just installed. FIXED: no note once the program file was replaced (the daemon then re-executes).
 - Tests: 8 lanes, longest first, one automatic rerun when the local test server crashes: full suite ~3.5 min.
 - Worker tooling: wrangler 4.171.1.
+
+## 0.10.7
+- Synced profiles added to a wiped Firefox/Waterfox (old profile folders deleted by hand) did not show up in the
+  browser's profile picker: the store had no profiles.ini pointer and the 0.10.1 repair only ran in the daemon every 10
+  minutes, and not at all while syncing was paused. FIXED: the pointer and install defaults are repaired right after a
+  profile is added, and the daemon checks every minute regardless of pause, enrolment or network (DESIGN 41).
