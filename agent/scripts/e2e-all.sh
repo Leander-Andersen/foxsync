@@ -6,7 +6,7 @@
 #
 #   --quick                   only e2e, e2e-accounts and e2e-wizard (about a minute)
 #   SCENARIOS="a b c"         run exactly these scenarios (names of scripts/<name>.sh); wins over --quick
-#   FOXSYNC_E2E_JOBS=8        parallel lanes (default 8; 1 = one scenario at a time)
+#   FOXSYNC_E2E_JOBS=12       parallel lanes (default 12; 1 = one scenario at a time)
 #   FOXSYNC_E2E_PORT_BASE=8800  lane k uses port BASE+k (the wizard's worker too)
 #
 # Layout under $FOXSYNC_E2E_DIR: logs/<scenario>.log, lane<k>/run<n>/ (scratch of that run, kept for looking
@@ -33,13 +33,13 @@ mkdir -p "$FOXSYNC_E2E_DIR"
 DIR="$(cd "$FOXSYNC_E2E_DIR" && pwd)"
 BUILD_BIN=0; [ -z "${FOXSYNC_BIN:-}" ] && BUILD_BIN=1   # no binary given: build this tree's (below)
 export FOXSYNC_BIN=${FOXSYNC_BIN:-$H/../bin/foxsync}
-JOBS=${FOXSYNC_E2E_JOBS:-8}
+JOBS=${FOXSYNC_E2E_JOBS:-12}
 PORT_BASE=${FOXSYNC_E2E_PORT_BASE:-8800}
 case "$JOBS" in ''|*[!0-9]*|0) echo "FOXSYNC_E2E_JOBS must be a positive number" >&2; exit 2;; esac
 
 # longest first, so the lanes finish together
-# longest first (seconds in a 2-lane run, 0.10.5), so a slow scenario never starts last and holds up the end
-FULL="e2e-update e2e-chunking e2e-guimanage e2e-firefox e2e-delete e2e-variant e2e-diag e2e-wizard e2e-firstsync e2e-tray e2e-manage e2e-recovery e2e-feedback e2e-deferred e2e-accounts e2e-daemon e2e-concurrent e2e-prompt e2e-trash e2e-keypin e2e-merge e2e-settingscopy e2e-deletegui e2e-look e2e e2e-quota e2e-makecurrent e2e-extcache e2e-wiped e2e-skipped e2e-rollback"
+# longest first (0.10.5 timings; e2e-update runs as two halves since 0.10.7), so a slow scenario never starts last and holds up the end
+FULL="e2e-update-settings e2e-update-tray e2e-chunking e2e-guimanage e2e-firefox e2e-delete e2e-variant e2e-diag e2e-wizard e2e-firstsync e2e-tray e2e-manage e2e-recovery e2e-feedback e2e-deferred e2e-accounts e2e-daemon e2e-concurrent e2e-prompt e2e-trash e2e-keypin e2e-merge e2e-settingscopy e2e-deletegui e2e-look e2e e2e-quota e2e-makecurrent e2e-extcache e2e-wiped e2e-skipped e2e-rollback"
 QUICKSET="e2e e2e-accounts e2e-wizard"
 if [ -n "${SCENARIOS:-}" ]; then LIST=$SCENARIOS; elif [ $QUICK = 1 ]; then LIST=$QUICKSET; else LIST=$FULL; fi
 for s in $LIST; do [ -f "$H/$s.sh" ] || { echo "no such scenario: $s" >&2; exit 2; }; done

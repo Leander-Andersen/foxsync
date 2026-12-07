@@ -10,7 +10,11 @@
 # scratch directory is ever replaced. A small loopback proxy in front of the worker lets one device see a server
 # policy with auto_update=false (the Worker's policy is bundled at build time).
 #   FOXSYNC_E2E_DIR=<scratch> FOXSYNC_BIN=$PWD/bin/foxsync bash scripts/e2e-update.sh
+# E2E_UPDATE_PART=settings|tray runs only one half after the shared setup (settings: account/device/policy/GUI install;
+# tray: tray entry, binary replaced by hand, GUI server handover). e2e-all runs the halves as e2e-update-settings and
+# e2e-update-tray in two lanes; no value runs both.
 set -u
+PART=${E2E_UPDATE_PART:-all}
 source "$(dirname "${BASH_SOURCE[0]}")/e2e-lib.sh"
 H="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AGENT="$(cd "$H/.." && pwd)"
@@ -109,6 +113,7 @@ check "foxsync update --check sees 0.1.1 (the throwaway key verifies the signed 
 check "...and notes it as an available update" test "$(pend_ver)" = 0.1.1
 reset_old
 
+if [ "$PART" != tray ]; then
 echo "##### account setting OFF: the daemon reports the update and installs nothing"
 acct '{"auto_update":false}'
 startd
@@ -199,6 +204,8 @@ check "...and the note is gone" test ! -e $PEND
 kill -TERM $GPID 2>/dev/null; wait $GPID 2>/dev/null
 rm -f $SCR/policy-off; set_server $SERVER
 
+fi
+if [ "$PART" != settings ]; then
 echo "##### tray: 'Update available (X) - Install' appears only while installs are off and an update waits"
 reset_old; acct '{"auto_update":false}'
 export DBUS_SESSION_BUS_ADDRESS
@@ -325,4 +332,5 @@ printf '{"url":"%s","pid":1}\n' "$URL4" > $SESS   # a session naming the taken p
 wait_for 60 sess_is $UPID
 check "port taken: the successor falls back to a new port and token" bash -c "[ \"\$(sess_url)\" != '$URL4' ] && grep -q 'using a new one' $SCR/ui5.out"
 kill -TERM $HOLD 2>/dev/null
+fi
 finish
