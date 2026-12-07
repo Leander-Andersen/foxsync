@@ -485,3 +485,39 @@ func TestExtensionsPerFieldAndStorage(t *testing.T) {
 		t.Fatalf("conflicts: %+v", res.Manifest.Conflicts)
 	}
 }
+
+// A conflict resolved on one computer ("Keep current" / "Use other side" removes it from the head) must not come back
+// when another computer that still carries the old list merges (the bug of 0.10.7: dismissed conflicts reappeared).
+func TestResolvedConflictsStayResolved(t *testing.T) {
+	s := newStore()
+	old := snapshot.ConflictEntry{Kind: "pref", Key: "a", Kept: "remote", Other: []byte("1"), At: 10}
+	other := snapshot.ConflictEntry{Kind: "pref", Key: "b", Kept: "local", Other: []byte("2"), At: 11}
+	p := map[string]any{"x": int64(0)}
+	b := &snapshot.Manifest{V: 1, Layer: "common", Prefs: p, Conflicts: []snapshot.ConflictEntry{old, other}}
+	// resolved remotely: the head dropped "a"; this computer's local build still carries both (merge.Carry from base)
+	r := &snapshot.Manifest{V: 1, Layer: "common", Prefs: map[string]any{"x": int64(1)}, Conflicts: []snapshot.ConflictEntry{other}}
+	l := &snapshot.Manifest{V: 1, Layer: "common", Prefs: map[string]any{"x": int64(0), "y": int64(1)}, Conflicts: []snapshot.ConflictEntry{old, other}}
+	res := run(t, s, b, l, r)
+	if len(res.Manifest.Conflicts) != 1 || res.Manifest.Conflicts[0].Key != "b" {
+		t.Fatalf("remotely resolved conflict came back: %+v", res.Manifest.Conflicts)
+	}
+	// resolved locally (this computer dismissed "b" and its push raced with a remote commit that still has it)
+	l2 := &snapshot.Manifest{V: 1, Layer: "common", Prefs: map[string]any{"x": int64(0), "y": int64(1)}, Conflicts: []snapshot.ConflictEntry{old}}
+	r2 := &snapshot.Manifest{V: 1, Layer: "common", Prefs: map[string]any{"x": int64(1)}, Conflicts: []snapshot.ConflictEntry{old, other}}
+	res = run(t, s, b, l2, r2)
+	if len(res.Manifest.Conflicts) != 1 || res.Manifest.Conflicts[0].Key != "a" {
+		t.Fatalf("locally resolved conflict came back: %+v", res.Manifest.Conflicts)
+	}
+	// a conflict recorded on one side since base is kept, and new disagreements are added
+	newer := snapshot.ConflictEntry{Kind: "pref", Key: "c", Kept: "remote", Other: []byte("3"), At: 12}
+	r3 := &snapshot.Manifest{V: 1, Layer: "common", Prefs: map[string]any{"x": int64(1)}, Conflicts: []snapshot.ConflictEntry{old, other, newer}}
+	l3 := &snapshot.Manifest{V: 1, Layer: "common", Prefs: map[string]any{"x": int64(2)}, Conflicts: []snapshot.ConflictEntry{old, other}}
+	res = run(t, s, b, l3, r3)
+	keys := ""
+	for _, c := range res.Manifest.Conflicts {
+		keys += c.Key
+	}
+	if keys != "abcx" {
+		t.Fatalf("conflicts = %q (%+v)", keys, res.Manifest.Conflicts)
+	}
+}

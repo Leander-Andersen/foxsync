@@ -114,6 +114,10 @@ usage: foxsync <command> [flags]
   make-current <synced-profile-id> --layer common|firefox|waterfox --snapshot <id> [--yes]
                                       make an older version current again: committed as a new version, so every
                                       computer accepts and applies it (the web app cannot do this)
+  conflicts [<profile>]               list conflicts: the value kept and the other side's, with ids
+  conflicts resolve <profile> --keep current|other (--all | <id>...) [--yes]
+                                      keep the value in use, or use the other side on every computer; either way
+                                      the conflict leaves the list (the replaced value stays in the history)
   settings-copy --from <profile> --to <profile>[,<profile>...] [--only layout,theme,prefs,search,containers,extensions] [--dry-run] [--yes]
   settings-copy --from <profile> --new <name> [--browser firefox|waterfox] [--only ...] [--dry-run]
                                       copy layout, theme, general settings, search engines and containers (and, with
@@ -125,6 +129,9 @@ usage: foxsync <command> [flags]
                                       create the other browser's linked variant of a profile
   open <logical-profile> --browser firefox|waterfox [--dry-run]
                                       open a profile in a browser (creates the variant if needed)
+  restart <profile> [--browser firefox|waterfox]
+                                      close the browser that has the profile open (cleanly, tabs restored), apply
+                                      what waits for it (a resolved conflict, a new look, remote changes), open again
   daemon [--interval minutes] [--poll minutes]
                                       background sync: push while the browser runs, final push and
                                       apply on exit, poll while closed, cross-browser guard
@@ -558,6 +565,8 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return cmdUseLocal(ctx, e, rest, in, out)
 	case "make-current":
 		return cmdMakeCurrent(ctx, e, rest, in, out)
+	case "conflicts":
+		return cmdConflicts(ctx, e, rest, in, out)
 	case "settings-copy":
 		return cmdSettingsCopy(ctx, e, rest, out)
 	case "variant":
@@ -589,6 +598,45 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 			}
 		}
 		return err
+	case "restart":
+		fs := flag.NewFlagSet("restart", flag.ContinueOnError)
+		br := fs.String("browser", "", "only the copy in firefox or waterfox (default: every open copy)")
+		extra := fs.String("browser-args", os.Getenv("FOXSYNC_BROWSER_ARGS"), "extra arguments for the browser (space separated)")
+		pos, err := parse(fs, rest)
+		if err != nil {
+			return err
+		}
+		if len(pos) != 1 {
+			return usageErr("usage: foxsync restart <profile> [--browser firefox|waterfox]")
+		}
+		ms, err := e.LogicalMappings(pos[0])
+		if err != nil {
+			if ms, err = e.Mappings(pos[0]); err != nil {
+				return err
+			}
+		}
+		n := 0
+		for _, m := range ms {
+			if *br != "" && m.Family != *br {
+				continue
+			}
+			if open, _ := discover.InUse(m.Path); !open {
+				continue
+			}
+			r, err := e.RestartProfile(ctx, m, strings.Fields(*extra))
+			if err != nil {
+				return fmt.Errorf("%s: %w", m.Path, err)
+			}
+			n++
+			fmt.Fprintf(out, "%s (%s): closed pid %d, synced, opened again as pid %d\n", r.Profile, m.Family, r.Closed, r.PID)
+			if r.SyncNote != "" {
+				fmt.Fprintln(out, "  note:", r.SyncNote)
+			}
+		}
+		if n == 0 {
+			return errors.New("no browser has that profile open on this computer")
+		}
+		return nil
 	case "open":
 		fs := flag.NewFlagSet("open", flag.ContinueOnError)
 		br := fs.String("browser", "", "firefox or waterfox")

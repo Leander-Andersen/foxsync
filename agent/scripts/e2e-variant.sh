@@ -93,7 +93,17 @@ FOXSYNC_BROWSER_ARGS="--headless" $FS open "Real profile" --browser firefox | sc
 for i in $(seq 1 30); do [ -n "$(ff_pid $FP)" ] && break; sleep 0.5; done
 PID=$(ff_pid $FP); echo "firefox pid from the profile lock: $PID"
 check "Firefox is running on the variant" test -n "$PID"
-sleep 12; kill -TERM $PID; for i in $(seq 1 60); do kill -0 $PID 2>/dev/null || break; sleep 0.5; done
+sleep 8
+echo "##### 4b. restart: closes the running Firefox cleanly, syncs, opens it again (0.10.8)"
+$FS restart "Real profile" --browser firefox --browser-args --headless 2>&1 | sc | tee $SCR/restart.out
+for i in $(seq 1 30); do N=$(ff_pid $FP); [ -n "$N" ] && [ "$N" != "$PID" ] && break; sleep 0.5; done
+NEW=$(ff_pid $FP); echo "firefox pid after restart: $NEW"
+check "restart reports the closed and the new process" grep -Eq "closed pid $PID, synced, opened again as pid [0-9]+" $SCR/restart.out
+check "the old Firefox is gone" bash -c "! kill -0 $PID 2>/dev/null"
+check "a new Firefox runs on the same profile" bash -c "[ -n '$NEW' ] && [ '$NEW' != '$PID' ] && kill -0 $NEW"
+check "restart refuses when nothing is open (other browser)" bash -c "! $FS restart 'Real profile' --browser waterfox 2>/dev/null"
+PID=$NEW
+sleep 8; kill -TERM $PID; for i in $(seq 1 60); do kill -0 $PID 2>/dev/null || break; sleep 0.5; done
 check "Firefox exited" bash -c "! kill -0 $PID 2>/dev/null"
 check "no places.sqlite.corrupt*, user_version still $V, quick_check ok" bash -c "! ls $FP | grep -q corrupt && [ \$(sqlite_ver $FP/places.sqlite) = $V ] && [ \$(places_check $FP/places.sqlite) = ok ]"
 bm_user $FP/places.sqlite > $SCR/var-bm2.txt

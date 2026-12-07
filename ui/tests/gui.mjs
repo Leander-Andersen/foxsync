@@ -202,8 +202,9 @@ await step("Open in Firefox on the Waterfox profile: creates the linked variant 
   await local.getByTestId("add-firefox").click();
   await local.getByText("shared by both browsers", { exact: false }).first().waitFor();
   await local.getByRole("dialog").getByRole("button", { name: "Add to Firefox", exact: true }).click();
-  await local.getByText("Created the Firefox profile").waitFor();
-  await local.getByRole("dialog").getByRole("button", { name: "Done" }).click();
+  // 0.10.5: adding is queued, the dialog closes at once; wait for the queued add to finish
+  await local.locator('[data-testid="queue-item"][data-state="done"]').first().waitFor({ timeout: 60_000 });
+  await local.getByTestId("queue-clear").click();
   await local.getByRole("button", { name: "Open in Firefox" }).click();
   await local.getByRole("dialog").getByRole("button", { name: "Open", exact: true }).click();
   await local.getByText("Firefox was started").waitFor({ timeout: 60_000 });
@@ -243,7 +244,7 @@ await step("conflicts page shows decrypted values for the pref and user.js confl
   const t = (await art.innerText()).replace(/\s+/g, " ");
   const f = local.locator('article[aria-label="file user.js"]');
   await f.waitFor();
-  return t.includes('"B-value"') && t.includes('"A-value"') && /kept/i.test(t);
+  return t.includes('"B-value"') && t.includes('"A-value"') && /Current \(in use\)/i.test(t) && /Other side/i.test(t);
 });
 await step("the user.js conflict renders a readable line diff (not just sizes), long lines wrap", async () => {
   const f = local.locator('article[aria-label="file user.js"]');
@@ -255,20 +256,32 @@ await step("the user.js conflict renders a readable line diff (not just sizes), 
   await shot(local, "conflict-diff");
   return await noHScroll(local);
 });
-await step("keep other side for the pref: prefs.js on B changes to the other value, then it is gone from the list", async () => {
+await step("use other side for the pref: prefs.js on B changes to the other value, then it is gone from the list", async () => {
   const before = fs.readFileSync(path.join(PB, "prefs.js"), "utf8");
   if (!before.includes('"shared.pref", "B-value"')) return false;
   const art = local.locator('article[aria-label="pref shared.pref"]');
-  await art.getByRole("button", { name: "Keep other side" }).click();
-  await local.getByRole("dialog").getByRole("button", { name: "Keep other side" }).click();
+  await art.getByRole("button", { name: "Use other side" }).click();
+  await local.getByRole("dialog").getByRole("button", { name: "Apply" }).click();
   await art.waitFor({ state: "detached" });
   const after = fs.readFileSync(path.join(PB, "prefs.js"), "utf8");
   return after.includes('"shared.pref", "A-value"') && !after.includes("B-value");
 });
-await step("bulk keep other side for the remaining conflict(s): user.js on B now has A's content", async () => {
-  await local.getByRole("button", { name: "Select all" }).click();
-  await local.getByRole("button", { name: /^Keep other side \(/ }).click();
-  await local.getByRole("dialog").getByRole("button", { name: "Keep other side" }).click();
+await step("pick by clicking: the other side box of user.js becomes 'Your pick', a second click unpicks, Enter picks again", async () => {
+  const f = local.locator('article[aria-label="file user.js"]');
+  const other = f.locator(".side-box.pickable").nth(1);
+  await other.click();
+  if ((await other.getAttribute("aria-pressed")) !== "true" || !(await other.innerText()).includes("Your pick")) throw new Error("click did not pick");
+  if (!/Apply choices \(1\)/.test(await local.getByTestId("apply-picks").innerText())) throw new Error("apply count");
+  await other.click();
+  if ((await other.getAttribute("aria-pressed")) !== "false") throw new Error("second click did not unpick");
+  await other.focus();
+  await local.keyboard.press("Enter");
+  await shot(local, "conflict-picked");
+  return (await other.getAttribute("aria-pressed")) === "true";
+});
+await step("Apply choices for the picked side: user.js on B now has A's content", async () => {
+  await local.getByTestId("apply-picks").click();
+  await local.getByRole("dialog").getByRole("button", { name: "Apply" }).click();
   await local.getByRole("heading", { name: "No conflicts" }).waitFor();
   let js = "";
   for (let i = 0; i < 20; i++) {
@@ -287,6 +300,15 @@ await step("A syncs and receives the same state (pref and user.js)", async () =>
   const js = fs.readFileSync(path.join(PA, "user.js"), "utf8");
   if (!js.includes("from A")) throw new Error("A user.js is " + js + " sync said: " + out.replace(/\n/g, " | "));
   return fs.readFileSync(path.join(PA, "prefs.js"), "utf8").includes('"shared.pref", "A-value"');
+});
+
+await step("resolved conflicts stay resolved after both computers sync again (they used to come back)", async () => {
+  sh(E.GUI_HOMEA, ["sync"]);
+  cli(["sync"]);
+  sh(E.GUI_HOMEA, ["sync"]);
+  const out = cli(["conflicts"]);
+  if (!/no conflicts/.test(out)) throw new Error("foxsync conflicts said: " + out.replace(/\n/g, " | "));
+  return !/^\s+conflict\s/m.test(cli(["inspect", "Main profile"]));
 });
 
 // ---- wrap key for the awaiting device C, then C can decrypt
@@ -445,19 +467,17 @@ await step("revoke machine-E (confirm dialog) -> revoked in the API", async () =
   const e = (await api("/app/api/devices")).devices.find((x) => x.name === "machine-E");
   return !!e.revoked_at;
 });
-await step("history timeline renders with merge commits; rollback (set head) works", async () => {
+await step("history timeline renders with merge commits; the web app sends 'Make current' to a computer (0.10.3) and moves no head", async () => {
   await remote.evaluate((id) => (location.hash = "#/profile/" + id), LID);
   await remote.getByRole("heading", { name: "Main profile", level: 1 }).waitFor();
   await remote.locator("ol.timeline li.merge").first().waitFor();
-  const before = (await api(`/app/api/profiles/${LID}/layers/common/snapshots?limit=50`));
-  const target = before.snapshots[1];
+  const before = await api(`/app/api/profiles/${LID}/layers/common/snapshots?limit=50`);
   const items = remote.locator("ol.timeline li");
   await items.nth(1).getByRole("button", { name: /Make current/ }).click();
-  await remote.getByRole("dialog").getByText("Newer versions stay in the history").waitFor();
-  await remote.getByRole("dialog").getByRole("button", { name: "Make current" }).click();
-  await remote.getByText(/layer now points at/).waitFor();
+  await remote.getByRole("dialog").getByText("Do this from foxsync on one of your computers", { exact: false }).waitFor();
+  await remote.getByRole("dialog").getByRole("button", { name: "Close" }).click();
   const after = await api(`/app/api/profiles/${LID}/layers/common/snapshots?limit=50`);
-  return after.head === target.id && before.head !== target.id;
+  return after.head === before.head;
 });
 await step("delete requires typing the profile name", async () => {
   const wf = (await api("/app/api/overview")).profiles.find((p) => p.name === "Second profile");
@@ -585,7 +605,7 @@ await step("carol's Account page shows the account and the signed-in email; rena
 });
 await step("carol's Devices page offers 'Approve a device by code' and no pending list", async () => {
   await carol.evaluate(() => (location.hash = "#/devices"));
-  await carol.getByRole("link", { name: "Approve a device by code" }).waitFor();
+  await carol.getByRole("region", { name: "Add a device" }).getByRole("link", { name: "Approve a device by code" }).waitFor();
   const t = await text(carol);
   return !t.includes("All pending codes") && !t.includes("machine-D");
 });

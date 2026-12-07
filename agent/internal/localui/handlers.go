@@ -532,23 +532,62 @@ func (s *Server) routes(mux *http.ServeMux) {
 		return map[string]any{"path": m.Path, "backup": filepath.Base(rr.Backup), "layer": snap.Layer}, nil
 	})
 	type resolveIn struct {
-		Layer    string   `json:"layer"`
-		Snapshot string   `json:"snapshot"`
-		IDs      []string `json:"ids"`
-		Action   string   `json:"action"`
+		Layer    string            `json:"layer"`
+		Snapshot string            `json:"snapshot"`
+		IDs      []string          `json:"ids"`    // with Action: the same action for all
+		Action   string            `json:"action"` // keep_current | keep_other
+		Picks    map[string]string `json:"picks"`  // or: one action per conflict id (mixed choices in one commit)
 	}
 	post(s, mux, "/local-api/profiles/{lid}/conflicts/resolve", "resolve", func(ctx context.Context, e *engine.Engine, r *http.Request, in resolveIn, p progress) (any, error) {
 		lid := r.PathValue("lid")
-		if len(in.IDs) == 0 || len(in.IDs) > 500 {
+		picks := map[string]string{}
+		for id, a := range in.Picks {
+			picks[id] = a
+		}
+		for _, id := range in.IDs {
+			picks[id] = in.Action
+		}
+		if len(picks) == 0 || len(picks) > 500 {
 			return nil, bad("choose between 1 and 500 conflicts")
 		}
-		p(fmt.Sprintf("Resolving %d conflict(s)", len(in.IDs)))
-		res, err := e.ResolveConflicts(ctx, lid, in.Layer, in.Snapshot, in.IDs, in.Action)
+		p(fmt.Sprintf("Resolving %d conflict(s)", len(picks)))
+		res, err := e.ResolveConflicts(ctx, lid, in.Layer, in.Snapshot, picks)
 		if err != nil {
 			return nil, err
 		}
 		_ = e.ReportVariants(ctx)
 		return res, nil
+	})
+	type restartIn struct {
+		Family string `json:"family"` // "" = every copy of the profile that is open on this computer
+	}
+	// Restart the open browsers of a profile so they take a change now (DESIGN section 46): close cleanly, sync,
+	// open again with the tabs restored.
+	post(s, mux, "/local-api/profiles/{lid}/restart", "restart", func(ctx context.Context, e *engine.Engine, r *http.Request, in restartIn, p progress) (any, error) {
+		ms, err := s.mappingsFor(e, r.PathValue("lid"), "")
+		if err != nil {
+			return nil, err
+		}
+		out := []*engine.RestartResult{}
+		for _, m := range ms {
+			if in.Family != "" && m.Family != in.Family {
+				continue
+			}
+			if open, _ := discover.InUse(m.Path); !open {
+				continue
+			}
+			p("Closing and reopening " + filepath.Base(m.Path))
+			rr, err := e.RestartProfile(ctx, m, strings.Fields(os.Getenv("FOXSYNC_BROWSER_ARGS")))
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, rr)
+		}
+		if len(out) == 0 {
+			return nil, bad("no browser has this profile open on this computer")
+		}
+		_ = e.ReportVariants(ctx)
+		return map[string]any{"restarted": out}, nil
 	})
 	type wrapIn struct {
 		DeviceID string `json:"device_id"`

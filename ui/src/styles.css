@@ -313,6 +313,12 @@ table.t.layers .layer-name .muted { font-size: var(--fs-sm); }
 .side-box { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; background: var(--surface-2); min-width: 0; }
 .side-box h4 { margin: 0 0 4px; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
 .side-box.kept { border-color: var(--ok); }
+.side-box.pickable { cursor: pointer; transition: border-color .12s, box-shadow .12s; }
+.side-box.pickable:hover { border-color: var(--accent); }
+.side-box.pickable:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.side-box.picked { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
+.side-box[aria-disabled="true"] { cursor: not-allowed; opacity: .75; }
+.side-box .pick-tag { margin-left: 8px; padding: 0 6px; border-radius: 4px; background: var(--accent); color: var(--accent-ink); font-size: .72rem; letter-spacing: 0; text-transform: none; }
 .side-box .val { font-family: var(--mono); font-size: 0.86rem; white-space: pre-wrap; word-break: break-all; }
 .side-box .absent { color: var(--muted); font-style: italic; font-family: var(--font); }
 .conflict.look { grid-template-columns: minmax(0, 1fr); }

@@ -361,12 +361,13 @@ type ResolveResult struct {
 	Queued    []string `json:"queued"`     // local profiles in use: they take the change when closed
 }
 
-// ResolveConflicts resolves conflicts of one layer. action "keep_other" swaps the other side's value
-// in (prefs, bookmarks, files); "keep_current" dismisses the entry. The change is committed as a new
+// ResolveConflicts resolves conflicts of one layer, each with its own action (picks: conflict id -> action). "keep_other"
+// ("Use other side") swaps the other side's value in (prefs, bookmarks, files, look); "keep_current" ("Keep current")
+// keeps the value in use. Either way the entry leaves the list, all picks in one commit. The change is committed as a new
 // snapshot on top of the head (so every device gets it), then applied to the local variants that are
 // closed. Variants that are open take it when their browser closes (the daemon's normal flow).
 // headEcho must be the snapshot the conflicts were read from.
-func (e *Engine) ResolveConflicts(ctx context.Context, lid, layer, headEcho string, ids []string, action string) (*ResolveResult, error) {
+func (e *Engine) ResolveConflicts(ctx context.Context, lid, layer, headEcho string, picks map[string]string) (*ResolveResult, error) {
 	e, kerr := e.scoped(ctx, lid)
 	if kerr != nil {
 		return nil, kerr
@@ -377,10 +378,12 @@ func (e *Engine) ResolveConflicts(ctx context.Context, lid, layer, headEcho stri
 	if layer != "common" && layer != discover.Firefox && layer != discover.Waterfox {
 		return nil, errors.New("invalid layer")
 	}
-	if action != "keep_other" && action != "keep_current" {
-		return nil, errors.New("action must be keep_other or keep_current")
+	for _, action := range picks {
+		if action != "keep_other" && action != "keep_current" {
+			return nil, errors.New("action must be keep_other or keep_current")
+		}
 	}
-	if len(ids) == 0 {
+	if len(picks) == 0 {
 		return nil, errors.New("no conflicts selected")
 	}
 	head, err := e.API.Head(ctx, lid, layer)
@@ -415,20 +418,17 @@ func (e *Engine) ResolveConflicts(ctx context.Context, lid, layer, headEcho stri
 		if err != nil {
 			return nil, err
 		}
-		want := map[string]bool{}
-		for _, id := range ids {
-			want[id] = true
-		}
 		var keep []snapshot.ConflictEntry
 		n := 0
 		for _, c := range man.Conflicts {
-			if !want[conflictID(layer, c)] {
+			action, ok := picks[conflictID(layer, c)]
+			if !ok {
 				keep = append(keep, c)
 				continue
 			}
 			if action == "keep_other" {
 				if !swappable(c.Kind) {
-					return nil, fmt.Errorf("%s conflicts cannot be swapped from here; dismiss them instead", c.Kind)
+					return nil, fmt.Errorf("%s conflicts cannot be swapped from here; keep the current value instead", c.Kind)
 				}
 				if err := swapIn(man, c); err != nil {
 					return nil, err

@@ -84,26 +84,49 @@ func Merge(base, local, remote *snapshot.Manifest, o Options) (*Result, error) {
 	if out.Files, err = m.files(base.Files, local.Files, remote.Files); err != nil {
 		return nil, err
 	}
-	out.Conflicts = mergeConflictLists(remote.Conflicts, local.Conflicts, m.out)
+	out.Conflicts = mergeConflictLists(base.Conflicts, remote.Conflicts, local.Conflicts, m.out)
 	return &Result{Manifest: out, NewBlobs: m.newBlob, New: m.out}, nil
 }
 
 const maxConflicts = 500
 
-// mergeConflictLists accumulates: everything already recorded on either side, then the new
-// entries; exact duplicates are dropped and the list is capped to the newest entries.
-func mergeConflictLists(lists ...[]snapshot.ConflictEntry) []snapshot.ConflictEntry {
+// mergeConflictLists accumulates the recorded conflicts of both sides plus the new entries, three-way like the data:
+// an entry that was in base but is gone from either side was resolved there ("Keep current" / "Use other side"), so
+// it stays gone. Without that, a computer still carrying the old list put every resolved conflict back on its next
+// sync. Exact duplicates are dropped and the list is capped to the newest entries.
+func mergeConflictLists(base, remote, local, fresh []snapshot.ConflictEntry) []snapshot.ConflictEntry {
+	key := func(c snapshot.ConflictEntry) string {
+		return c.Kind + "\x00" + c.Key + "\x00" + c.Kept + "\x00" + string(c.Other)
+	}
+	set := func(l []snapshot.ConflictEntry) map[string]bool {
+		m := map[string]bool{}
+		for _, c := range l {
+			m[key(c)] = true
+		}
+		return m
+	}
+	inBase, inRemote, inLocal := set(base), set(remote), set(local)
 	var out []snapshot.ConflictEntry
 	seen := map[string]bool{}
-	for _, l := range lists {
-		for _, c := range l {
-			k := c.Kind + "\x00" + c.Key + "\x00" + c.Kept + "\x00" + string(c.Other)
-			if seen[k] {
-				continue
-			}
-			seen[k] = true
-			out = append(out, c)
+	add := func(c snapshot.ConflictEntry) {
+		k := key(c)
+		if seen[k] {
+			return
 		}
+		seen[k] = true
+		out = append(out, c)
+	}
+	for _, l := range [][]snapshot.ConflictEntry{remote, local} {
+		for _, c := range l {
+			k := key(c)
+			if inBase[k] && (!inRemote[k] || !inLocal[k]) {
+				continue // resolved on one side since base
+			}
+			add(c)
+		}
+	}
+	for _, c := range fresh {
+		add(c)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].At < out[j].At })
 	if len(out) > maxConflicts {

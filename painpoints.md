@@ -203,3 +203,13 @@ edit retention.
   browser's profile picker: the store had no profiles.ini pointer and the 0.10.1 repair only ran in the daemon every 10
   minutes, and not at all while syncing was paused. FIXED: the pointer and install defaults are repaired right after a
   profile is added, and the daemon checks every minute regardless of pause, enrolment or network (DESIGN 41).
+
+## 0.10.8
+- Dismissed conflicts did not go away: another computer's sync put them back (conflict lists were unioned). FIXED:
+  three-way merge of the conflict list (DESIGN 46).
+- "Dismiss" sounded like the problem stayed; choosing meant one dialog per conflict. FIXED: "Keep current" / "Use other
+  side", click a side to pick it, "Apply choices" for all picks at once; `foxsync conflicts` / `conflicts resolve` for
+  the CLI, which had none.
+- A resolved conflict only reached an open browser when it was closed. FIXED: "Restart the browser now" /
+  `foxsync restart` closes it cleanly, applies the change and reopens it with its tabs.
+- e2e-gui was not part of the full run, and four of its checks had gone stale. FIXED: added and updated.

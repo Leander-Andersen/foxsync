@@ -86,10 +86,27 @@ const KIND: Record<string, string> = {
   look: "Look",
 };
 
-function ValueBox({ title, v, kind, kept }: { title: string; v: ValueView; kind: string; kept?: boolean }) {
+/**
+ * One side of a conflict. Clicking it picks that side (shown as "Your pick"); the picks of a profile are applied together
+ * with "Apply choices". Keyboard: Tab to it, Enter or Space.
+ */
+function ValueBox({ title, v, kind, kept, picked, disabled, onPick }: { title: string; v: ValueView; kind: string; kept?: boolean; picked?: boolean; disabled?: boolean; onPick?: () => void }) {
+  const pickable = !!onPick && !disabled;
   return (
-    <div class={"side-box" + (kept ? " kept" : "")}>
-      <h4>{title}</h4>
+    <div
+      class={"side-box" + (kept ? " kept" : "") + (pickable ? " pickable" : "") + (picked ? " picked" : "")}
+      role={onPick ? "button" : undefined}
+      tabIndex={pickable ? 0 : undefined}
+      aria-pressed={onPick ? !!picked : undefined}
+      aria-disabled={onPick && disabled ? true : undefined}
+      title={onPick ? (disabled ? "This kind of change cannot be put back from here" : picked ? "Picked: click again to unpick" : "Click to pick this side") : undefined}
+      onClick={pickable ? onPick : undefined}
+      onKeyDown={pickable ? (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onPick!()) : undefined}
+    >
+      <h4>
+        {title}
+        {picked && <span class="pick-tag">Your pick</span>}
+      </h4>
       {!v.present ? (
         <div class="val absent">{kind === "pref" ? "Not set (removed on this side)" : "Removed on this side"}</div>
       ) : kind === "bookmark" ? (
@@ -141,62 +158,118 @@ function DiffView({ kept, other }: { kept: string; other: string }) {
   );
 }
 
+/** Open browsers that still have to take a resolved conflict: they get it when they close, or now with a restart. */
+type Waiting = { lid: string; name: string; who: string[] };
+
 function LocalConflicts() {
   const g = useAsync(() => local().conflicts(), []);
   const { data: ov } = useOverview();
+  const [waiting, setWaiting] = useState<Waiting[]>([]);
+  const done = (w?: Waiting) => {
+    if (w && w.who.length) setWaiting((cur) => [...cur.filter((x) => x.lid !== w.lid), w]);
+    g.reload();
+    refresh();
+  };
   if (g.loading && !g.data) return <Loading what="Decrypting conflicts…" />;
   if (g.error) return <ErrorBox error={g.error} retry={g.reload} what="Could not load conflicts" />;
   const all = g.data!;
   const looks = all.flatMap((grp) => grp.conflicts.filter((c) => c.kind === "look").map((c) => ({ grp, c })));
   const groups = all.map((grp) => ({ ...grp, conflicts: grp.conflicts.filter((c) => c.kind !== "look") })).filter((grp) => grp.conflicts.length > 0);
-  if (groups.length === 0 && looks.length === 0)
-    return (
-      <Empty title="No conflicts">
-        <p>All profiles merged cleanly. If two devices ever change the same preference or bookmark at once, it shows up here{ov ? "" : ""}.</p>
-      </Empty>
-    );
   return (
     <div class="stack">
-      {looks.length > 0 && <LookConflicts items={looks} onDone={() => (g.reload(), refresh())} />}
-      {groups.map((grp) => (
-        <Group key={grp.profile_id} g={grp} onDone={() => (g.reload(), refresh())} />
+      {waiting.map((w) => (
+        <RestartOffer key={w.lid} w={w} onGone={() => setWaiting((cur) => cur.filter((x) => x.lid !== w.lid))} />
       ))}
+      {groups.length === 0 && looks.length === 0 ? (
+        <Empty title="No conflicts">
+          <p>All profiles merged cleanly. If two devices ever change the same preference or bookmark at once, it shows up here{ov ? "" : ""}.</p>
+        </Empty>
+      ) : (
+        <>
+          {looks.length > 0 && <LookConflicts items={looks} onDone={done} />}
+          {groups.map((grp) => (
+            <Group key={grp.profile_id} g={grp} onDone={done} />
+          ))}
+        </>
+      )}
     </div>
   );
 }
 
-function Group({ g, onDone }: { g: ConflictGroup; onDone: () => void }) {
-  const [sel, setSel] = useState<Set<string>>(new Set());
-  const [confirm, setConfirm] = useState<null | { ids: string[]; action: "keep_other" | "keep_current" }>(null);
+/** "Restart the browser now": close it cleanly, apply the change, open it again with the same tabs. */
+function RestartOffer({ w, onGone }: { w: Waiting; onGone: () => void }) {
+  const a = useAction();
+  const restart = async () => {
+    const r = await a.run((onP) => local().job("profiles/" + w.lid + "/restart", {}, (j: JobState) => onP(j.progress)));
+    if (r) {
+      toast(`${w.name}: the browser was restarted with the change`);
+      onGone();
+    }
+  };
+  return (
+    <div data-testid="restart-offer">
+      <Banner level="info" title={`${w.name} is open in ${w.who.join(", ")}`}>
+        <p>The browser takes your choice when it closes. Restart it now to get it straight away: foxsync closes it, applies the change and opens it again with the same tabs.</p>
+        <div class="row">
+          <button class="btn sm primary" disabled={a.busy} onClick={restart}>
+            Restart the browser now
+          </button>
+          <button class="btn sm ghost" disabled={a.busy} onClick={onGone}>
+            Later
+          </button>
+          {a.busy && <Spinner />}
+        </div>
+        {a.busy && <ProgressLines lines={a.progress} />}
+        {a.error && <ErrorBox error={a.error} what="Could not restart the browser" />}
+      </Banner>
+    </div>
+  );
+}
+
+type Pick = "keep_current" | "keep_other";
+
+function Group({ g, onDone }: { g: ConflictGroup; onDone: (w?: Waiting) => void }) {
+  const [picks, setPicks] = useState<Map<string, Pick>>(new Map());
+  const [confirm, setConfirm] = useState<null | { picks: Map<string, Pick>; title: string }>(null);
   const a = useAction();
   const byId = new Map(g.conflicts.map((c) => [c.id, c]));
   const kinds = [...new Set(g.conflicts.map((c) => c.kind))];
-  const toggle = (id: string) => setSel((s) => (s.has(id) ? new Set([...s].filter((x) => x !== id)) : new Set(s).add(id)));
-  const swappable = [...sel].filter((id) => byId.get(id)?.can_swap);
+  const pick = (id: string, p: Pick) =>
+    setPicks((cur) => {
+      const n = new Map(cur);
+      if (n.get(id) === p) n.delete(id);
+      else n.set(id, p);
+      return n;
+    });
+  const all = (p: Pick) => setPicks(new Map(g.conflicts.filter((c) => p === "keep_current" || c.can_swap).map((c) => [c.id, p])));
+  const count = (m: Map<string, Pick>, p: Pick) => [...m.values()].filter((x) => x === p).length;
 
-  const resolve = async (ids: string[], action: "keep_other" | "keep_current") => {
-    // one request per (layer, snapshot): each layer has its own history
+  const resolve = async (chosen: Map<string, Pick>) => {
+    // one request per (layer, snapshot): each layer has its own history; mixed choices go in one commit
     const by = new Map<string, Conflict[]>();
-    for (const id of ids) {
-      const c = byId.get(id)!;
+    for (const id of chosen.keys()) {
+      const c = byId.get(id);
+      if (!c) continue;
       const k = c.layer + "|" + c.snapshot;
       by.set(k, [...(by.get(k) ?? []), c]);
     }
+    const queued = new Set<string>();
     const out = await a.run(async (onP) => {
       const msgs: string[] = [];
       for (const list of by.values()) {
         const first = list[0]!;
-        const r = await local().job("profiles/" + g.profile_id + "/conflicts/resolve", { layer: first.layer, snapshot: first.snapshot, ids: list.map((c) => c.id), action }, (j: JobState) => onP([...msgs, ...j.progress]));
+        const body = { layer: first.layer, snapshot: first.snapshot, picks: Object.fromEntries(list.map((c) => [c.id, chosen.get(c.id)!])) };
+        const r = await local().job("profiles/" + g.profile_id + "/conflicts/resolve", body, (j: JobState) => onP([...msgs, ...j.progress]));
         msgs.push(`${familyName(first.layer)}: ${plural(r.resolved, "conflict")} resolved`);
-        if (r.queued?.length) msgs.push(`Open browsers (${r.queued.join(", ")}) apply it when they close`);
+        for (const q of r.queued ?? []) queued.add(q);
         if (r.applied_to?.length) msgs.push(`Applied to ${r.applied_to.join(", ")}`);
       }
       return msgs;
     });
     if (out) {
       toast(out.join(". "));
-      setSel(new Set());
-      onDone();
+      setPicks(new Map());
+      onDone({ lid: g.profile_id, name: g.name, who: [...queued] });
     }
   };
 
@@ -211,17 +284,25 @@ function Group({ g, onDone }: { g: ConflictGroup; onDone: () => void }) {
         <IconChevron class="chev" />
         <Pill level="bad">{plural(g.conflicts.length, "conflict")}</Pill>
         <span class="right row">
-          <button class="btn sm" onClick={() => setSel(new Set(g.conflicts.map((c) => c.id)))}>
-            Select all
+          <button class="btn sm" disabled={a.busy} onClick={() => all("keep_current")} title="Pick the current value of every conflict below">
+            Pick current for all
           </button>
-          <button class="btn sm" disabled={swappable.length === 0 || a.busy} onClick={() => setConfirm({ ids: swappable, action: "keep_other" })}>
-            Keep other side ({swappable.length})
+          <button class="btn sm" disabled={a.busy || !g.conflicts.some((c) => c.can_swap)} onClick={() => all("keep_other")} title="Pick the other side wherever it can be put back">
+            Pick other side for all
           </button>
-          <button class="btn sm" disabled={sel.size === 0 || a.busy} onClick={() => setConfirm({ ids: [...sel], action: "keep_current" })}>
-            Dismiss ({sel.size})
+          <button
+            class="btn sm primary"
+            data-testid="apply-picks"
+            disabled={picks.size === 0 || a.busy}
+            onClick={() => setConfirm({ picks: new Map(picks), title: `Apply ${plural(picks.size, "choice")} for ${g.name}?` })}
+          >
+            Apply choices ({picks.size})
           </button>
         </span>
       </header>
+      <p class="small muted" style="padding:0 var(--s4)">
+        Click the side that is right, then Apply choices. Or use the buttons under a conflict to decide it on its own.
+      </p>
       {a.busy && (
         <div style="padding:var(--s3) var(--s4)">
           <Spinner /> Working…
@@ -240,7 +321,6 @@ function Group({ g, onDone }: { g: ConflictGroup; onDone: () => void }) {
             .filter((c) => c.kind === k)
             .map((c) => (
               <article class="conflict" key={c.id} aria-label={`${c.kind} ${c.key}`}>
-                <input type="checkbox" checked={sel.has(c.id)} onChange={() => toggle(c.id)} aria-label={`Select ${c.key}`} />
                 <div>
                   <div class="row">
                     <strong class="mono">{c.kind === "bookmark" ? c.current.title || c.other.title || c.key : c.key}</strong>
@@ -250,17 +330,17 @@ function Group({ g, onDone }: { g: ConflictGroup; onDone: () => void }) {
                     </span>
                   </div>
                   <div class="sides">
-                    <ValueBox title="Kept (in use now)" v={c.current} kind={c.kind} kept />
-                    <ValueBox title="Other side (saved)" v={c.other} kind={c.kind} />
+                    <ValueBox title="Current (in use)" v={c.current} kind={c.kind} kept picked={picks.get(c.id) === "keep_current"} disabled={a.busy} onPick={() => pick(c.id, "keep_current")} />
+                    <ValueBox title="Other side" v={c.other} kind={c.kind} picked={picks.get(c.id) === "keep_other"} disabled={a.busy || !c.can_swap} onPick={() => pick(c.id, "keep_other")} />
                   </div>
                   {c.kind === "file" && c.current.body !== undefined && c.other.body !== undefined && <DiffView kept={c.current.body} other={c.other.body} />}
                   {c.note && <p class="muted small">{c.note}</p>}
                   <div class="row">
-                    <button class="btn sm" disabled={!c.can_swap || a.busy} onClick={() => setConfirm({ ids: [c.id], action: "keep_other" })}>
-                      Keep other side
+                    <button class="btn sm" disabled={a.busy} onClick={() => setConfirm({ picks: new Map([[c.id, "keep_current"]]), title: "Keep the current value?" })}>
+                      Keep current
                     </button>
-                    <button class="btn sm ghost" disabled={a.busy} onClick={() => setConfirm({ ids: [c.id], action: "keep_current" })}>
-                      Dismiss
+                    <button class="btn sm" disabled={!c.can_swap || a.busy} onClick={() => setConfirm({ picks: new Map([[c.id, "keep_other"]]), title: "Use the other side?" })}>
+                      Use other side
                     </button>
                   </div>
                 </div>
@@ -269,21 +349,13 @@ function Group({ g, onDone }: { g: ConflictGroup; onDone: () => void }) {
         </div>
       ))}
       {confirm && (
-        <ConfirmDialog
-          title={confirm.action === "keep_other" ? `Keep the other side of ${plural(confirm.ids.length, "conflict")}?` : `Dismiss ${plural(confirm.ids.length, "conflict")}?`}
-          confirmLabel={confirm.action === "keep_other" ? "Keep other side" : "Dismiss"}
-          onClose={() => setConfirm(null)}
-          onConfirm={() => resolve(confirm.ids, confirm.action).then(() => undefined)}
-        >
-          {confirm.action === "keep_other" ? (
-            <ul class="small">
-              <li>The saved value replaces the one in use, and this becomes a new version for every device.</li>
-              <li>Closed browsers on this computer get it now. Open browsers get it when they close.</li>
-              <li>The value being replaced stays in the history, so you can go back.</li>
-            </ul>
-          ) : (
-            <p>The version in use stays. The saved other side is dropped from this list (it remains in the older versions of the history).</p>
-          )}
+        <ConfirmDialog title={confirm.title} confirmLabel="Apply" onClose={() => setConfirm(null)} onConfirm={() => resolve(confirm.picks).then(() => undefined)}>
+          <ul class="small">
+            {count(confirm.picks, "keep_current") > 0 && <li>Keep current ({count(confirm.picks, "keep_current")}): the value in use stays.</li>}
+            {count(confirm.picks, "keep_other") > 0 && <li>Use other side ({count(confirm.picks, "keep_other")}): the other value replaces the one in use on every computer.</li>}
+            <li>Either way the conflict leaves this list, and the replaced value stays in the history, so you can go back.</li>
+            <li>Closed browsers on this computer get it now. Open browsers get it when they close, or when you restart them from here.</li>
+          </ul>
         </ConfirmDialog>
       )}
     </section>
@@ -315,25 +387,28 @@ type LookItem = { grp: ConflictGroup; c: Conflict };
  * two copies that disagreed. Each profile can take either look, and one button gives every profile the look of its
  * Waterfox (or Firefox) copy.
  */
-function LookConflicts({ items, onDone }: { items: LookItem[]; onDone: () => void }) {
+function LookConflicts({ items, onDone }: { items: LookItem[]; onDone: (w?: Waiting) => void }) {
   const a = useAction();
   const [confirm, setConfirm] = useState<null | { picks: { it: LookItem; action: "keep_other" | "keep_current" }[]; title: string }>(null);
   const sideOf = (it: LookItem, fam: string): "keep_other" | "keep_current" | null =>
     it.c.current.look?.family === fam ? "keep_current" : it.c.other.look?.family === fam ? "keep_other" : null;
   const bulk = (fam: "waterfox" | "firefox") => items.map((it) => ({ it, action: sideOf(it, fam) })).filter((x): x is { it: LookItem; action: "keep_other" | "keep_current" } => !!x.action);
   const run = async (picks: { it: LookItem; action: "keep_other" | "keep_current" }[]) => {
+    const waits: Waiting[] = [];
     const out = await a.run(async (onP) => {
       const msgs: string[] = [];
       for (const { it, action } of picks) {
         onP([...msgs, `${it.grp.name}…`]);
         const r = await local().job("profiles/" + it.grp.profile_id + "/conflicts/resolve", { layer: it.c.layer, snapshot: it.c.snapshot, ids: [it.c.id], action }, (j: JobState) => onP([...msgs, ...j.progress]));
         msgs.push(`${it.grp.name}: done` + (r.queued?.length ? ` (open browsers take it when they close)` : ""));
+        if (r.queued?.length) waits.push({ lid: it.grp.profile_id, name: it.grp.name, who: r.queued });
       }
       return msgs;
     });
     if (out) {
       toast(plural(picks.length, "profile look") + " set");
-      onDone();
+      if (waits.length === 0) onDone();
+      for (const w of waits) onDone(w);
     }
   };
   const wf = bulk("waterfox"), ff = bulk("firefox");

@@ -80,4 +80,25 @@ echo "-- A comes back after being stale AND edited the same pref B changed: push
 export FOXSYNC_HOME=$HOMEB; setpref $PB/prefs.js browser.startup.homepage '"https://b-late.example/"'; $FS push >/dev/null
 export FOXSYNC_HOME=$HOMEA; setpref $PA/prefs.js browser.startup.homepage '"https://a-stale.example/"'; $FS push | sc
 check "same pref changed on both sides is recorded as a conflict" bash -c "FOXSYNC_HOME=$HOMEA $FS inspect default-release | grep -q 'conflict  *pref  *browser.startup.homepage'"
+
+echo "-- 0.10.8 CLI: foxsync conflicts lists them; resolve keeps current / uses the other side; they stay resolved"
+export FOXSYNC_HOME=$HOMEA
+$FS conflicts | sc | tee $SCR/conf.out
+check "foxsync conflicts lists the homepage conflict with both values" bash -c "grep -q 'browser.startup.homepage' $SCR/conf.out && grep -q 'a-stale.example' $SCR/conf.out && grep -q 'b-late.example' $SCR/conf.out"
+N0=$(grep -cE '^  [0-9a-f]{16} ' $SCR/conf.out)
+HID=$(grep -E '^  [0-9a-f]{16} .*browser.startup.homepage' $SCR/conf.out | awk '{print $1}' | head -1)
+check "resolve without --yes off a terminal changes nothing" bash -c "! $FS conflicts resolve default-release --keep other $HID </dev/null && $FS conflicts | grep -q $HID"
+$FS conflicts resolve default-release --keep other $HID --yes | sc
+check "use other side: the homepage is B's value again in A's prefs.js" grep -q 'b-late.example' $PA/prefs.js
+$FS conflicts | sc > $SCR/conf2.out
+check "...and that conflict left the list (one fewer)" test "$(grep -cE '^  [0-9a-f]{16} ' $SCR/conf2.out)" = "$((N0-1))"
+check "an unknown id is refused" bash -c "! $FS conflicts resolve default-release --keep current 0123456789abcdef --yes"
+$FS conflicts resolve default-release --keep current --all --yes | sc
+check "keep current --all: no conflicts left" bash -c "$FS conflicts | grep -q '^no conflicts'"
+echo "-- B (its base still lists the old conflicts) edits and syncs, then A: the resolved conflicts do not come back"
+export FOXSYNC_HOME=$HOMEB; echo 'user_pref("some.other.pref", "b-after");' >> $PB/prefs.js; $FS sync 2>&1 | sc
+export FOXSYNC_HOME=$HOMEA; $FS sync 2>&1 | sc
+FOXSYNC_HOME=$HOMEA $FS conflicts | sc
+check "still no conflicts after both computers synced" bash -c "FOXSYNC_HOME=$HOMEA $FS conflicts | grep -q '^no conflicts'"
+check "...and B's new pref came through to A" grep -q 'b-after' $PA/prefs.js
 finish
