@@ -171,3 +171,13 @@ edit retention.
   it was not audited. FIXED: versions are made current by a device as a new, newer snapshot ("Use this copy…" /
   `foxsync use-local`, history "Make current…" / `foxsync make-current`); web head moves are audited (DESIGN 43).
 - Known test flake: e2e-update "...and clears the note" can race with the daemon re-recording the note; passes on rerun.
+
+## 0.10.4
+- A new computer with only new, empty profiles could not get the synced profiles from the GUI (walkthrough showed
+  nothing to pick; "Add to Firefox / Waterfox" failed when nothing was linked yet). FIXED: the walkthrough offers every
+  synced profile per browser, and "Add to …" works on any computer (DESIGN 44).
+- `sync User` / `status User` said "ambiguous" when User was linked in both browsers. FIXED: a synced profile's name
+  covers all its copies.
+- Open: when the web rollback hit more than one layer, "Use this copy…" only repairs the layers this copy syncs; the
+  other browser's layer needs "Make current…" in the local history. Make the repair cover every layer.
+- e2e-gui (gui.mjs, not in the FULL list) still expects the old web "Make current" dialog text from before 0.10.3.
