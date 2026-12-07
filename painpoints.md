@@ -43,7 +43,7 @@ Legend: **0.7.1** = being fixed now, **decide** = needs the owner, **later** = p
 
 | ID | Summary | Status |
 |---|---|---|
-| WS-5 | Temporary diagnostics still on | **decide** (remove before going public) |
+| WS-5 | Temporary diagnostics still on | **Removed in 0.10.9** |
 | WS-6 | No CSP / frame-ancestors on /app | **0.7.1** |
 | WS-7 | Unbounded body on variants upload | **0.7.1** |
 | WS-8 | Malformed JWT gives 500, not 401 | **0.7.1** |
@@ -95,7 +95,7 @@ Legend: **0.7.1** = being fixed now, **decide** = needs the owner, **later** = p
 3. **WS-3, approval preview.** Proposal: after typing the code, show device name, when it asked, country (from Cloudflare), the device fingerprint and "Approve / Deny".
 4. **PF-3, extension caches.** After 0.7.1's `inspect` shows sizes per extension: exclude or cap specific caches (e.g. a blocker's compiled lists), keeping user settings. Your rule stays: block only what has no value.
 5. **PF-6, chunking.** Content-defined chunking (~1–2 MiB average) cuts re-uploads but adds rows (PF-9). Do it together with PF-9's cleanup rework.
-6. **WS-5, diagnostics.** Keep until the repo goes public, then remove (checklist in DEPLOY.md).
+6. **WS-5, diagnostics.** Kept until the repo went public, then removed (0.10.9, DESIGN 47).
 
 ## Owner decisions (2026-12-03)
 
@@ -210,3 +210,9 @@ edit retention.
 - A resolved conflict only reached an open browser when it was closed. FIXED: "Restart the browser now" /
   `foxsync restart` closes it cleanly, applies the change and reopens it with its tabs.
 - e2e-gui was not part of the full run, and four of its checks had gone stale. FIXED: added and updated.
+
+## 0.10.9
+- The temporary diagnostics channel was still on with the repository about to go public. FIXED: removed from agent and
+  Worker; its table is dropped by migration 0013 (DESIGN 47).
+- Test fixtures and examples carried real profile and computer names. FIXED: neutral names; the history was rewritten
+  the same way before publishing.

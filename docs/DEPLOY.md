@@ -248,38 +248,11 @@ deploy:
 - If you use a Cloudflare rate-limit rule on `/app/api/`, keep `/app/api/enrollments/preview` out of the strict rule:
   the Worker already limits wrong codes per person (10 in 10 minutes).
 
-## Reading the diagnostics (TEMPORARY, 0.3.3)
+## Diagnostics channel (removed in 0.10.9)
 
-Agents send diagnostic events to the Worker while `DIAG_ENABLED = "true"` in `worker/wrangler.toml` (design: DESIGN.md
-section 18). Read them with wrangler (from `worker/`; the database name is `foxsync`):
-
-```
-npx wrangler d1 execute foxsync --remote --command "SELECT datetime(received_at/1000,'unixepoch') AS at, device_id, agent_version, kind, event, file, duration_ms, data FROM diag_events ORDER BY received_at DESC LIMIT 50"
-npx wrangler d1 execute foxsync --remote --command "SELECT event, COUNT(*) AS n, AVG(duration_ms) AS avg_ms, MAX(duration_ms) AS max_ms FROM diag_events WHERE kind='timing' GROUP BY event"
-npx wrangler d1 execute foxsync --remote --command "SELECT received_at, event, data FROM diag_events WHERE kind IN ('error','warn') ORDER BY received_at DESC LIMIT 50"
-npx wrangler d1 execute foxsync --remote --command "SELECT received_at, device_id, data FROM diag_events WHERE kind='resource' ORDER BY received_at DESC LIMIT 20"
-```
-
-Add `--local` instead of `--remote` for a local database. To switch the channel off without a code change set
-`DIAG_ENABLED = "false"` and deploy: the endpoint answers 404 and agents stop sending until they restart. Rows are
-deleted after 14 days by the daily cron.
-
-## Removing the diagnostics channel (before the repo goes public)
-
-1. Add migration `worker/migrations/0005_drop_diag.sql` containing `DROP TABLE IF EXISTS diag_events;` and register it
-   in `worker/src/migrations.ts`. Never edit or delete `0004_diag.sql` (it has shipped and stays in the history).
-2. Delete `worker/src/diag.ts` and `worker/test/workers/diag.test.ts`; remove the `diag` import, the
-   `add("POST", "/api/diag", ...)` route and the `diagEnabled` 404 line from `worker/src/index.ts`, the `pruneDiag`
-   import and call from `worker/src/gc.ts`, `DIAG_ENABLED` from `worker/src/env.d.ts` and from `[vars]` in
-   `worker/wrangler.toml`.
-3. Delete the Go package `agent/internal/diag/` and every `diag.` call and import: `agent/internal/engine`
-   (`engine.go`, `push.go`, `pull.go`, plus the `Files`/`Bytes` fields of `LayerResult`), `agent/internal/daemon/daemon.go`
-   (`flushDiag`, `finalDiag`, `diagAt`), `agent/internal/api/api.go` (`PostDiag`), `agent/cmd/foxsync/main.go`
-   (`diag.Init`, `flushDiagCLI`).
-4. Delete `agent/scripts/e2e-diag.sh` and its entry in `agent/scripts/e2e-all.sh`; remove DESIGN.md section 18 and this
-   part of DEPLOY.md. `grep -ri diag worker/src agent docs` must find nothing afterwards.
-5. Release an agent without the code first or together with the Worker: an old agent that still posts gets a 404 and
-   stops sending by itself, so the order is not critical.
+The temporary developer diagnostics channel of 0.3.3 is gone from the agent and the Worker. Migration
+`0013_drop_diag.sql` drops its table on the first request after the deploy. Agents older than 0.10.9 still try to send
+once per run: the Worker answers 404 and those agents stop sending until they restart (no errors are shown).
 
 ## Appendix: local check without touching Cloudflare
 

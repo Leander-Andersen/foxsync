@@ -491,6 +491,8 @@ The daemon and a hand-run `foxsync push` on the same device raced on a never-syn
 
 ## 18. TEMPORARY developer diagnostics channel (0.3.3, 2026-12)
 
+**Removed in 0.10.9** (section 47): the description below is history.
+
 **Temporary: remove before the repo goes public** (checklist in DEPLOY.md, "Removing the diagnostics channel"). It exists to find out why syncs are slow or heavy on real machines, without a GUI or admin page.
 
 - The agent queues a few events (errors, warnings, timings, a resource snapshot) in a bounded in-memory queue (200 events, oldest dropped) and POSTs them in batches (at most 50 events, under 64 KB) to `POST /api/diag`. The daemon flushes about once a minute (with a resource snapshot: RSS, CPU time, goroutines, heap) and on shutdown; the CLI flushes once at the end of push/pull/sync/status with a 4 s timeout. Sending never blocks or fails a sync; events that could not be sent are kept (bounded) for the next flush. A 404 from the server switches sending off for the rest of the process.
@@ -1995,3 +1997,17 @@ browser now"; `foxsync restart <profile> [--browser firefox|waterfox]` does the 
 - e2e: e2e-variant restarts a real headless Firefox ESR; e2e-merge covers the CLI; ui/tests/gui.mjs the picking, the
   Apply, and that resolved conflicts stay resolved after both computers sync. e2e-gui is now part of the full run
   (it had been left out, and four of its checks had gone stale since 0.10.3 and 0.10.5).
+
+## 47. 0.10.9 the repository goes public
+
+- The temporary diagnostics channel (section 18) is removed: the Go package `internal/diag`, every call to it, the
+  daemon's flushing, `POST /api/diag`, `DIAG_ENABLED`, the cron pruning and the scenario e2e-diag. Migration
+  `0013_drop_diag.sql` drops `diag_events` (`0004_diag.sql` stays as shipped). Old agents get a 404 once per run and
+  stop sending (their `Flush` disables itself on 404). `LayerResult.Files/Bytes` stay: the file index uses them.
+- Test fixtures and examples use made-up names only (Work, Shop, Admin desk, Alice, DESKTOP); real profile, folder and
+  computer names never go into the repository.
+- The detailed security and performance review notes of 2026-12-03 are kept by the maintainer, outside the repository;
+  `painpoints.md` keeps the IDs and the status of every finding.
+- `NOTICE` and `third_party/` carry the SIL OFL 1.1 of the bundled IBM Plex fonts. The README says that
+  `foxsync.isame12.no` is the maintainer's server and that self-hosters need their own release signing key.
+
