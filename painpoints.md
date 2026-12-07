@@ -1,11 +1,8 @@
 # foxsync pain points
 
-Code review of release 0.7.0 (main @ c230b1c), 2026-12-03: Worker security, agent security and performance.
-Full write-ups with file:line, scenarios and fixes: `docs/review/2026-12-03/` (worker-security.md, agent-security.md,
-performance.md). IDs below refer to those files.
-
-**Before the repo goes public:** remove or sanitise `docs/review/` (open findings are described in detail there) and
-remove the temporary diagnostics channel (WS-5, checklist in DEPLOY.md).
+Code review of release 0.7.0 (main @ c230b1c), 2026-12-03: Worker security (WS-n), agent security (AS-n) and
+performance (PF-n). The detailed write-ups are kept by the maintainer, outside this repository; the IDs below refer to
+them.
 
 ## Overall
 
@@ -113,8 +110,8 @@ Legend: **0.7.1** = being fixed now, **decide** = needs the owner, **later** = p
 | 5 | PF-3 extension caches | After 0.8.0 is out (owner runs `foxsync inspect` first). **Done in 0.9.0**: uBlock Origin cache excluded (DESIGN section 35) |
 | 6 | PF-6 + PF-9 chunking and snapshot_blobs/GC rework | **Yes, 0.8.0** |
 | 7 | Small defaults (RELEASE_PUBKEY test-only var, enrollment cap 2000, trash 1–3650 days, attention icon for key waiting) | **Yes, 0.8.0** |
-| 8 | Remove diagnostics and docs/review | Not now: keep both |
-| 9 | WAF rule, stray placeholder file | Owner, after 0.8.0 (itgoo TODO — Programming, item 7) |
+| 8 | Remove diagnostics and docs/review | **Done in 0.10.9** (before the repository went public) |
+| 9 | WAF rule, stray placeholder file | Owner, after 0.8.0 |
 
 Everything else still open (PF-5, PF-8, WS-11, AS-7 expiry, AS-13, WS-13/15/16, merging the per-minute polls,
 the e2e wrangler flake) moves to **0.9.0**.

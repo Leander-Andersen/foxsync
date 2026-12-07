@@ -37,4 +37,9 @@ Useful commands: `foxsync status`, `foxsync profiles`, `foxsync sync`, `foxsync 
 
 See [docs/DEPLOY.md](docs/DEPLOY.md) (EU storage, Cloudflare Access, signing key, first release).
 
+`foxsync.isame12.no` in this repository is the maintainer's own server. To run your own, deploy the Worker to your
+domain and generate your own release signing key (`agent/scripts/gen-signing-key.sh`): the committed
+`agent/internal/release/pubkey.pem` is the maintainer's public key, so agents built from this repository only accept
+updates signed by the maintainer until you replace it with yours and build your own release.
+
 Licensed under the Apache License 2.0. See [LICENSE](LICENSE).

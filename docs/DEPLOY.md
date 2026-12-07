@@ -110,7 +110,8 @@ the Worker decides what they may do.
 
 ## 7. Check which signing state you are in
 
-While `agent/internal/release/pubkey.pem` is the committed placeholder, there is no key to verify against:
+The repository's `agent/internal/release/pubkey.pem` is the maintainer's public key. On your own deployment, until you
+replace it with your own key (next step), your Worker has no release it can verify:
 since 0.7.1 the Worker answers 503 `release_unverified` for everything under `/agent/`, `install.sh` refuses to
 install, and agents refuse to self-update (they log why). The next step ends that.
 

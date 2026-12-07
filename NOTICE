@@ -1,2 +1,7 @@
 foxsync
 Copyright 2026 Leander Andersen
+
+This product bundles the IBM Plex Sans and IBM Plex Mono fonts (in the built GUI,
+agent/internal/uiassets/dist), Copyright 2017-2019 IBM Corp., licensed under the
+SIL Open Font License 1.1. See third_party/IBM-Plex-Sans-OFL.txt and
+third_party/IBM-Plex-Mono-OFL.txt.
