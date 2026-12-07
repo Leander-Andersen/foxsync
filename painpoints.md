@@ -189,3 +189,11 @@ edit retention.
 - Adding several profiles to browsers needed waiting in a dialog per profile. FIXED: queued (see the queue section).
 - Open: a device still on 0.10.4 pushes without a look; newer devices keep the look (never removed), but the old
   device does not apply it. Update every computer.
+
+## 0.10.6
+- Keyboard focus sometimes jumped back to the page heading on the overview (a late focus effect), so Enter on a
+  profile card did nothing. FIXED: the heading takes the focus only when the page changes, before it is painted.
+- A daemon that `foxsync update` did not restart (cron / autostart method) could keep showing "update available"
+  for the version just installed. FIXED: no note once the program file was replaced (the daemon then re-executes).
+- Tests: 8 lanes, longest first, one automatic rerun when the local test server crashes: full suite ~3.5 min.
+- Worker tooling: wrangler 4.171.1.
