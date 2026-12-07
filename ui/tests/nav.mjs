@@ -117,7 +117,10 @@ await step("keyboard: Tab reaches the card, the focus ring is on the whole card,
   }
   if (!ring) return false;
   await snap(a, "overview-focus");
+  const before = await a.evaluate(() => ({ tag: document.activeElement?.tagName, href: document.activeElement?.getAttribute("href"), cls: document.activeElement?.className }));
   await a.keyboard.press("Enter");
+  await a.waitForTimeout(1500);
+  console.log("    DEBUG before Enter " + JSON.stringify(before) + " after: hash=" + (await hash(a)) + " active=" + (await a.evaluate(() => document.activeElement?.tagName + "." + document.activeElement?.className + " " + (document.activeElement?.textContent ?? "").slice(0, 60))));
   await a.getByRole("heading", { name: "Main profile", level: 1 }).waitFor();
   return /^#\/profile\//.test(await hash(a));
 });
