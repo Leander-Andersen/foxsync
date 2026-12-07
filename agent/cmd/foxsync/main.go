@@ -549,7 +549,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 				return err
 			}
 		}
-		return e.Inspect(ctx, ms[0], *snap)
+		return e.Inspect(ctx, ms, *snap)
 	case "profile":
 		return cmdProfile(ctx, e, rest, in, out)
 	case "trash":

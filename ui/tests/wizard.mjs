@@ -320,7 +320,58 @@ await step("device 3 joins the synced profile and ends up with device 1's marker
   return prefs.includes("wizard.marker") && prefs.includes("from-device-1");
 });
 
-for (const [n, p] of [["device 1", p1], ["device 2", p2], ["device 3", p3]]) if (p.errors.length) bad(n + " page errors", new Error(p.errors.join(" | ")));
+console.log("##### device 5: a new computer with only new, empty profiles brings the synced profiles here (0.10.4)");
+const HOME5 = need("WIZ_HOME5"), URL5 = need("WIZ_URL5");
+const p5 = await newPage();
+await p5.goto(await launch(URL5));
+await step("device 5: approve, unlock with the recovery key, reach the profile step", async () => {
+  await p5.getByTestId("approve-code").waitFor();
+  const code = (await p5.getByTestId("approve-code").innerText()).trim();
+  if ((await approve(code)) !== 200) return false;
+  await p5.getByTestId("recovery-input").fill(recovery);
+  await p5.getByRole("button", { name: "Unlock", exact: true }).click();
+  await p5.getByRole("heading", { name: "Choose what to sync" }).waitFor({ timeout: 60_000 });
+  return true;
+});
+await step("the synced profiles are offered for Firefox and Waterfox, ticked by default (no profile with data here)", async () => {
+  await p5.getByTestId("setup-remote").waitFor();
+  await snap(p5, "d5-1-synced-profiles");
+  for (const l of ["Add Wiz main to Firefox", "Add Wiz main to Waterfox", "Add Work group to Firefox", "Add Work group to Waterfox"])
+    if (!(await p5.getByLabel(l).isChecked())) throw new Error(l + " is not ticked");
+  return true;
+});
+await step("Start syncing creates Wiz main in both browsers, filled from the server", async () => {
+  await p5.getByLabel("Add Work group to Firefox").uncheck();
+  await p5.getByLabel("Add Work group to Waterfox").uncheck();
+  await p5.getByRole("button", { name: "Start syncing" }).click();
+  await p5.getByRole("heading", { name: "You're all set" }).waitFor({ timeout: 120_000 });
+  await snap(p5, "d5-2-done");
+  const cfg = JSON.parse(fs.readFileSync(path.join(HOME5, ".config/foxsync/config.json"), "utf8"));
+  const ms = cfg.mappings.filter((m) => m.logical_name === "Wiz main");
+  const ff = ms.find((m) => m.family === "firefox"), wf = ms.find((m) => m.family === "waterfox");
+  if (!ff || !wf) throw new Error("mappings: " + JSON.stringify(cfg.mappings.map((m) => [m.family, m.logical_name])));
+  if (!fs.readFileSync(path.join(ff.path, "prefs.js"), "utf8").includes("from-device-1")) throw new Error("firefox copy lacks the marker pref");
+  if (!fs.readFileSync(path.join(wf.path, "prefs.js"), "utf8").includes("from-device-1")) throw new Error("waterfox copy lacks the shared marker pref");
+  if (cfg.mappings.some((m) => m.logical_name === "Work group")) throw new Error("Work group was linked although unticked");
+  return true;
+});
+await step("a synced profile with nothing linked here: Add to Waterfox on its page works", async () => {
+  await p5.getByRole("button", { name: "Open foxsync" }).click();
+  await p5.locator("article", { hasText: "Work group" }).locator("a.stretch").click();
+  await p5.getByRole("heading", { level: 1, name: "Work group" }).waitFor();
+  await p5.getByTestId("add-waterfox").click();
+  const dlg = p5.locator("dialog[open]");
+  await dlg.getByText("Shared by both browsers").waitFor();
+  await dlg.getByRole("button", { name: "Add to Waterfox" }).click();
+  await p5.getByText("Created the Waterfox profile").waitFor({ timeout: 60_000 });
+  await snap(p5, "d5-3-add-to-waterfox");
+  const cfg = JSON.parse(fs.readFileSync(path.join(HOME5, ".config/foxsync/config.json"), "utf8"));
+  const wg = cfg.mappings.find((m) => m.logical_name === "Work group" && m.family === "waterfox");
+  if (!wg) throw new Error("Work group not linked in Waterfox");
+  return fs.readFileSync(path.join(wg.path, "prefs.js"), "utf8").includes("waterfox.ui.theme");
+});
+
+for (const [n, p] of [["device 1", p1], ["device 2", p2], ["device 3", p3], ["device 5", p5]]) if (p.errors.length) bad(n + " page errors", new Error(p.errors.join(" | ")));
 for (const c of ctxs) await c.close();
 await browser.close();
 console.log(`== ${pass} passed, ${fail} failed`);

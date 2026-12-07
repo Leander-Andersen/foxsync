@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -78,12 +79,27 @@ func ExtSizes(man *snapshot.Manifest) []ExtSize {
 
 // Inspect prints the structure of the layer manifests (file paths, sizes, pref names, bookmark
 // counts). It never prints pref values or file contents (conflict entries show kind, key and which side was kept).
-func (e *Engine) Inspect(ctx context.Context, m state.Mapping, snapshot string) error {
+func (e *Engine) Inspect(ctx context.Context, ms []state.Mapping, snapshot string) error {
+	if len(ms) == 0 {
+		return errors.New("no linked profile")
+	}
+	m := ms[0]
 	e, kerr := e.scoped(ctx, m.LogicalID)
 	if kerr != nil {
 		return kerr
 	}
-	for _, l := range layersOf(m) {
+	// every layer of the copies linked here (a synced profile linked in both browsers: common, firefox, waterfox)
+	var layers []layerSpec
+	seen := map[string]bool{}
+	for _, x := range ms {
+		for _, l := range layersOf(x) {
+			if !seen[l.Name] {
+				seen[l.Name] = true
+				layers = append(layers, l)
+			}
+		}
+	}
+	for _, l := range layers {
 		sid := ""
 		if snapshot != "" {
 			s, err := e.API.GetSnapshot(ctx, snapshot)

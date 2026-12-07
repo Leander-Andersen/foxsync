@@ -27,7 +27,7 @@ bash "$H/e2e-worker.sh" start || exit 1
 rm -rf "$SCR" "$SHOTS" && mkdir -p "$SCR" "$SHOTS"
 W1=$SCR/dev1 W2=$SCR/dev2 W3=$SCR/dev3 W4=$SCR/dev4; mkdir -p $W1 $W2 $W3 $W4
 cleanup() {
-  for h in $W1 $W2 $W3; do
+  for h in $W1 $W2 $W3 $SCR/dev5; do
     f=$h/.local/share/foxsync/ui-session.json
     [ -s $f ] && kill -TERM "$(python3 -I -c "import json;print(json.load(open('$f'))['pid'])")" 2>/dev/null
   done
@@ -67,14 +67,20 @@ OTHER_KEY=$(grep -o 'fsrk1[a-z0-9-]*' $SCR/enroll4.out | head -1)
 [ -n "$OTHER_KEY" ] || { echo "no recovery key for the second account"; exit 1; }
 unset E2E_USER
 
+echo "##### seed: device 5 is a new computer with only new, EMPTY Firefox and Waterfox profiles (nothing to join)"
+W5=$SCR/dev5; mkdir -p $W5/.mozilla/firefox/new1.default $W5/.waterfox/new2.default
+printf '[Profile0]\nName=default\nIsRelative=1\nPath=new1.default\nDefault=1\n' > $W5/.mozilla/firefox/profiles.ini
+printf '[Profile0]\nName=default\nIsRelative=1\nPath=new2.default\nDefault=1\n' > $W5/.waterfox/profiles.ini
+
 # the GUI of each device is started the way the installer does it: foxsync gui --server <origin>
 gui_url() { FOXSYNC_HOME=$1 $FS gui --server $SERVER --no-open 2>$1/gui.err | head -1; }
 URL1=$(gui_url $W1); URL2=$(gui_url $W2); URL3=$(gui_url $W3)
 case "$URL1$URL2$URL3" in http://127.0.0.1:*/#c=*http://127.0.0.1:*/#c=*http://127.0.0.1:*/#c=*) echo "guis up: ${URL1%%#*} ${URL2%%#*}";; *) echo "gui did not start"; cat $W1/gui.err $W2/gui.err $W3/gui.err; exit 1;; esac
 URL1=$(session_url $W1); URL2=$(session_url $W2); URL3=$(session_url $W3)
+gui_url $W5 >/dev/null; URL5=$(session_url $W5)
 
 export WIZ_SERVER=$SERVER WIZ_URL1=$URL1 WIZ_URL2=$URL2 WIZ_URL3=$URL3 WIZ_OTHER_KEY=$OTHER_KEY WIZ_SHOTS=$SHOTS WIZ_USER=$USER_EMAIL WIZ_FS=$FS
-export WIZ_HOME1=$W1 WIZ_HOME2=$W2 WIZ_HOME3=$W3
+export WIZ_HOME1=$W1 WIZ_HOME2=$W2 WIZ_HOME3=$W3 WIZ_HOME5=$W5 WIZ_URL5=$URL5
 node "$UI/tests/wizard.mjs"; rc=$?
 echo "screenshots in $SHOTS"; ls "$SHOTS"
 # FOXSYNC_E2E_SHOTS=<dir>: also copy the recovery-key screens there

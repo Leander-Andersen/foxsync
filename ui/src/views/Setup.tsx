@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { familyName } from "../format";
 import { local, useAsync } from "../store";
-import type { LocalProfile, SetupItem, SetupItemResult, SetupState } from "../types";
+import type { Family, JobState, LocalProfile, SetupItem, SetupItemResult, SetupState } from "../types";
 import { Banner, Chip, ErrorBox, IconCheck, IconFox, Loading, Pill, ProgressLines, Spinner, useAction } from "../ui";
 import { KeyOfferForm } from "./KeyConfirm";
 
@@ -403,12 +403,36 @@ interface Row {
   to: string;
 }
 
+interface AddResult {
+  key: string;
+  name: string;
+  family: Family;
+  ok: boolean;
+  detail: string;
+}
+
 function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<void>; onStarted: () => void; onSkip: () => void }) {
   const lp = useAsync(() => local().localProfiles(), []);
   const remote = useAsync(() => local().setupRemoteProfiles(), []);
   const [rows, setRows] = useState<Row[] | null>(null);
+  // synced profiles of the account to bring to this computer: "<id>/<family>" -> chosen
+  const [adds, setAdds] = useState<Record<string, boolean> | null>(null);
   const a = useAction();
   const [results, setResults] = useState<SetupItemResult[] | null>(null);
+  const [addResults, setAddResults] = useState<AddResult[] | null>(null);
+  useEffect(() => {
+    if (!lp.data || remote.loading || adds) return;
+    // a new computer of an account: offer every synced profile in each browser installed here (both when none is found)
+    const fams = (["firefox", "waterfox"] as const).filter((f) => lp.data!.some((p) => p.family === f));
+    const want = fams.length ? fams : (["firefox", "waterfox"] as const);
+    const linked = new Set(lp.data.filter((p) => p.logical_id).map((p) => p.logical_id + "/" + p.family));
+    // ticked by default only when this computer has no profile with data of its own (a fresh computer, or only new empty
+    // profiles): otherwise the owner is more likely to join one of those
+    const fresh = !lp.data.some((p) => p.exists && !p.empty && !p.legacy && !p.logical_id);
+    const m: Record<string, boolean> = {};
+    for (const r of remote.data ?? []) for (const f of want) if (!linked.has(r.id + "/" + f)) m[r.id + "/" + f] = fresh;
+    setAdds(m);
+  }, [lp.data, remote.loading]);
   useEffect(() => {
     if (!lp.data || remote.loading || rows) return;
     const hasRemote = (remote.data ?? []).length > 0;
@@ -423,34 +447,98 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
       })),
     );
   }, [lp.data, remote.loading]);
-  if ((lp.loading && !lp.data) || remote.loading || !rows) {
+  if ((lp.loading && !lp.data) || remote.loading || !rows || !adds) {
     if (lp.error) return <ErrorBox error={lp.error} retry={lp.reload} what="Could not list your browser profiles" />;
     return <Loading what="Looking for Firefox and Waterfox profiles…" />;
   }
   const upd = (i: number, f: Partial<Row>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...f } : r)));
   const chosen = rows.filter((r) => r.on);
   const remoteList = remote.data ?? [];
-  const valid = chosen.length > 0 && chosen.every((r) => (r.mode === "new" ? r.name.trim().length > 0 : !!r.to));
-  const run = async (only?: SetupItemResult[]) => {
+  const addKeys = Object.keys(adds).filter((k) => adds[k]);
+  const valid = (chosen.length > 0 || addKeys.length > 0) && chosen.every((r) => (r.mode === "new" ? r.name.trim().length > 0 : !!r.to));
+  const nameOf = (id: string) => remoteList.find((x) => x.id === id)?.name ?? id;
+  const run = async (only?: SetupItemResult[], onlyAdds?: AddResult[]) => {
+    const retry = !!(only || onlyAdds);
     const failed = new Set((only ?? []).map((x) => x.path));
     const items: SetupItem[] = chosen
-      .filter((r) => !only || failed.has(r.p.path))
+      .filter((r) => !retry || failed.has(r.p.path))
       .map((r) => (r.mode === "new" ? { path: r.p.path, mode: "new", name: r.name.trim() } : { path: r.p.path, mode: "existing", to: r.to }));
-    const res = await a.run((onP) => local().setupSync(items, (j) => onP(j.progress)));
+    // a local profile that joins a synced profile already brings it to that browser
+    const joined = new Set(chosen.filter((r) => r.mode === "existing").map((r) => r.to + "/" + r.p.family));
+    const todo = (retry ? (onlyAdds ?? []).map((x) => x.key) : addKeys).filter((k) => !joined.has(k));
+    const res = await a.run(async (onP) => {
+      // 1. profiles already on this computer (link + first sync)
+      const linked = items.length ? (await local().setupSync(items, (j) => onP(j.progress))).items : [];
+      // 2. synced profiles brought here: a new, linked profile in each chosen browser, filled from the server
+      const added: AddResult[] = [];
+      for (const k of todo) {
+        const [id, family] = k.split("/") as [string, Family];
+        onP([`Adding "${nameOf(id)}" to ${familyName(family)}…`]);
+        try {
+          const r = await local().job<{ path: string; warnings?: string[] }>("variant", { logical_id: id, family }, (j: JobState) => onP(j.progress));
+          added.push({ key: k, name: nameOf(id), family, ok: true, detail: r.path });
+        } catch (e: any) {
+          added.push({ key: k, name: nameOf(id), family, ok: false, detail: String(e?.message ?? e) });
+        }
+      }
+      return { linked, added };
+    });
     if (res) {
-      setResults(res.items);
+      setResults(res.linked);
+      setAddResults(res.added);
       await reload();
-      if (res.items.every((x) => x.ok)) onStarted();
+      if (res.linked.every((x) => x.ok) && res.added.every((x) => x.ok)) onStarted();
     }
   };
   const failedItems = (results ?? []).filter((x) => !x.ok);
+  const failedAdds = (addResults ?? []).filter((x) => !x.ok);
   return (
     <>
       <h2>Choose what to sync</h2>
+      {remoteList.length > 0 && (
+        <>
+          <h3>Your synced profiles</h3>
+          <p>
+            These are synced from your other computers. Each one you tick is created here as a new profile in that browser, filled with everything foxsync syncs, and kept in sync from now on. Passwords, logins and
+            cookies are never synced, so you sign in to sites again.
+          </p>
+          <ul class="plist" data-testid="setup-remote">
+            {remoteList.map((x) => (
+              <li key={x.id} class={["firefox", "waterfox"].some((f) => adds[x.id + "/" + f]) ? "on" : ""}>
+                <strong>{x.name}</strong>
+                <div class="row opts">
+                  {(["firefox", "waterfox"] as const).map((f) => {
+                    const k = x.id + "/" + f;
+                    const here = !(k in adds) && lp.data!.some((p) => p.logical_id === x.id && p.family === f);
+                    return (
+                      <label key={f} class="row check">
+                        <input
+                          type="checkbox"
+                          checked={here || !!adds[k]}
+                          disabled={here || a.busy}
+                          onChange={(e) => setAdds({ ...adds, [k]: (e.target as HTMLInputElement).checked })}
+                          aria-label={`Add ${x.name} to ${familyName(f)}`}
+                        />
+                        {familyName(f)}
+                        {here && <span class="muted small">(already here)</span>}
+                      </label>
+                    );
+                  })}
+                </div>
+              </li>
+            ))}
+          </ul>
+          <h3>Profiles already on this computer</h3>
+        </>
+      )}
       <p>
-        Pick the browser profiles on this computer that foxsync should keep in sync. Profile groups appear under their group name. Passwords, logins and cookies are never uploaded.
+        {remoteList.length > 0
+          ? "Tick a profile here only to keep its own data: as a new synced profile, or merged into one of the synced profiles above (its files are then replaced by the synced copy)."
+          : "Pick the browser profiles on this computer that foxsync should keep in sync. Profile groups appear under their group name. Passwords, logins and cookies are never uploaded."}
       </p>
-      {rows.length === 0 ? (
+      {rows.length === 0 && remoteList.length > 0 ? (
+        <p class="muted small">No other profiles with data were found here.</p>
+      ) : rows.length === 0 ? (
         <Banner level="info" title="No browser profiles found">
           foxsync looked for Firefox (including Flatpak and Snap) and Waterfox. Start the browser once so it creates a profile, then rescan.
           <div style="margin-top:8px">
@@ -499,6 +587,15 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
       )}
       <ProgressLines lines={a.progress} />
       {a.error && <ErrorBox error={a.error} what="Could not start syncing" />}
+      {addResults && addResults.length > 0 && (
+        <div class="stack">
+          {addResults.map((x) => (
+            <Banner key={x.key} level={x.ok ? "ok" : "bad"} title={`${x.name} in ${familyName(x.family)}: ${x.ok ? "added" : "not added"}`}>
+              {x.ok ? <code>{x.detail}</code> : x.detail}
+            </Banner>
+          ))}
+        </div>
+      )}
       {results && (
         <div class="stack">
           {results.map((x) => (
@@ -509,9 +606,9 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
         </div>
       )}
       <div class="row">
-        {failedItems.length > 0 ? (
+        {failedItems.length > 0 || failedAdds.length > 0 ? (
           <>
-            <button class="btn primary big" disabled={a.busy} onClick={() => run(failedItems)}>
+            <button class="btn primary big" disabled={a.busy} onClick={() => run(failedItems, failedAdds)}>
               {a.busy && <Spinner />} Try the failed ones again
             </button>
             <button class="btn" disabled={a.busy} onClick={onStarted}>

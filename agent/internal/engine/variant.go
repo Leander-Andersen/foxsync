@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"foxsync/internal/api"
 	"foxsync/internal/discover"
 	"foxsync/internal/fsutil"
 	"foxsync/internal/launch"
@@ -40,6 +41,34 @@ func (e *Engine) LogicalMappings(sel string) ([]state.Mapping, error) {
 		}
 	}
 	return out, nil
+}
+
+// remoteProfile finds a synced profile of the account by id or (unique) name on the server.
+func (e *Engine) remoteProfile(ctx context.Context, sel string) (*api.Profile, error) {
+	ps, err := e.API.ListProfiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var hits []api.Profile
+	for _, p := range ps {
+		if p.ID == sel || p.Name == sel {
+			hits = append(hits, p)
+		}
+	}
+	if len(hits) == 0 {
+		for _, p := range ps {
+			if strings.EqualFold(p.Name, sel) {
+				hits = append(hits, p)
+			}
+		}
+	}
+	switch len(hits) {
+	case 0:
+		return nil, fmt.Errorf("no synced profile matches %q", sel)
+	case 1:
+		return &hits[0], nil
+	}
+	return nil, fmt.Errorf("%d synced profiles are called %q; use the profile id", len(hits), sel)
 }
 
 func sandboxed(p string) bool {
@@ -114,8 +143,17 @@ func (e *Engine) CreateVariant(ctx context.Context, sel, family, rootOverride st
 		return nil, errors.New("--family must be firefox or waterfox")
 	}
 	maps, err := e.LogicalMappings(sel)
-	if err != nil {
-		return nil, err
+	if err != nil || len(maps) == 0 {
+		// Nothing of this synced profile is linked on this computer yet (a new computer): take it from the
+		// server's list, so "Add to <browser>" works on any computer of the account.
+		rp, rerr := e.remoteProfile(ctx, sel)
+		if rerr != nil {
+			if err != nil {
+				return nil, err
+			}
+			return nil, rerr
+		}
+		maps = []state.Mapping{{LogicalID: rp.ID, LogicalName: rp.Name}}
 	}
 	for _, m := range maps {
 		if m.Family == family {
@@ -123,6 +161,10 @@ func (e *Engine) CreateVariant(ctx context.Context, sel, family, rootOverride st
 		}
 	}
 	src := maps[0]
+	seedFrom := src.Family
+	if seedFrom == "" {
+		seedFrom = family // its own layer when the server has one, else the other browser's
+	}
 	root, err := e.PickRoot(family, rootOverride)
 	if err != nil {
 		return nil, err
@@ -133,7 +175,7 @@ func (e *Engine) CreateVariant(ctx context.Context, sel, family, rootOverride st
 	}
 	res := &VariantResult{Created: true, Root: root}
 	m := state.Mapping{Path: filepath.Clean(dir), Family: family, LogicalID: src.LogicalID, LogicalName: src.LogicalName}
-	if err := e.fillVariant(ctx, m, src.Family, res); err != nil {
+	if err := e.fillVariant(ctx, m, seedFrom, res); err != nil {
 		return res, err
 	}
 	return res, nil
@@ -309,10 +351,7 @@ type OpenResult struct {
 // OpenProfile opens a logical profile in a browser family, creating the variant if needed, applying
 // pending remote changes first (the browser is not running yet), then starting the browser.
 func (e *Engine) OpenProfile(ctx context.Context, sel string, o OpenOpts) (*OpenResult, error) {
-	maps, err := e.LogicalMappings(sel)
-	if err != nil {
-		return nil, err
-	}
+	maps, _ := e.LogicalMappings(sel) // nothing linked here yet: CreateVariant takes it from the server
 	res := &OpenResult{}
 	var m *state.Mapping
 	for i := range maps {

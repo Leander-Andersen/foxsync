@@ -36,6 +36,10 @@ $FS variant create "Main profile" --family waterfox 2>&1 | sc
 check "the waterfox variant is linked to the synced profile" bash -c "$FS profiles --json | python3 -I -c 'import json,sys;d=[p for p in json.load(sys.stdin) if p[\"family\"]==\"waterfox\" and p.get(\"logical_name\")==\"Main profile\"];sys.exit(0 if d else 1)'"
 VAR=$(profiles_json | py 'import json,sys;print([p["path"] for p in json.load(sys.stdin) if p["family"]=="waterfox" and p.get("logical_name")=="Main profile"][0])')
 check "the variant has the shared user.js" grep -q 'browser.search.region' $VAR/user.js
+$FS status "Main profile" > $SCR/st2.out 2>&1
+check "status <synced profile name> covers both linked copies (no 'ambiguous')" bash -c "grep -q '  firefox (' $SCR/st2.out && grep -q '  waterfox (' $SCR/st2.out && ! grep -q ambiguous $SCR/st2.out"
+$FS use-local "Main profile" --yes > $SCR/ul2.out 2>&1
+check "use-local with a name linked in two browsers asks for the copy" grep -q 'linked in more than one browser' $SCR/ul2.out
 
 echo "##### Copy into a new profile (one-time, unlinked)"
 out=$($FS profile copy "Main profile" --family firefox --name "Copy of main" 2>&1); rc=$?; echo "$out" | sc

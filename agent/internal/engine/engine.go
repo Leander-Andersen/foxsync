@@ -160,6 +160,23 @@ func (e *Engine) Mappings(sel string) ([]state.Mapping, error) {
 		}
 		return e.Cfg.Mappings, nil
 	}
+	// The name (or id) of a synced profile selects every copy of it linked here, Firefox and Waterfox alike.
+	var byLogical []state.Mapping
+	for _, m := range e.Cfg.Mappings {
+		if m.LogicalID == sel || m.LogicalName == sel {
+			byLogical = append(byLogical, m)
+		}
+	}
+	if len(byLogical) == 0 {
+		for _, m := range e.Cfg.Mappings {
+			if strings.EqualFold(m.LogicalName, sel) {
+				byLogical = append(byLogical, m)
+			}
+		}
+	}
+	if len(byLogical) > 0 {
+		return byLogical, nil
+	}
 	ps, err := e.LocalProfiles()
 	if err != nil {
 		return nil, err
