@@ -6,9 +6,12 @@ import { Banner, Chip, Empty, HealthMark, IconChevron, PageHead, Pill, RefreshBa
 import { GettingStarted } from "./GettingStarted";
 import { backend, isLocal, local, refresh, remote, toast, useAsync, useOverview, useReport } from "../store";
 import { SyncReportView, runSyncJob } from "../syncrun";
+import { enqueueAdd, isActive, useQueue } from "../queue";
+import { Dialog } from "../ui";
+import { familyName } from "../format";
 import { QuotaBanner } from "./Account";
 import { UpdateBanner } from "./Settings";
-import type { Layer, Overview as Ov, ProfileInfo } from "../types";
+import type { Family, Layer, Overview as Ov, ProfileInfo } from "../types";
 import { LAYERS } from "../types";
 
 export function Overview({ problems }: { problems: Problem[] }) {
@@ -47,6 +50,7 @@ export function Overview({ problems }: { problems: Problem[] }) {
             {syncAll.busy && <Spinner label="Syncing" />} Sync all now
           </button>
         )}
+        {isLocal() && <AddAll ov={ov} />}
         {!isLocal() && <AskToSync ov={ov} />}
         <RefreshBar onRefresh={() => refresh()} loading={loading} updatedAt={updatedAt} />
       </PageHead>
@@ -346,5 +350,70 @@ function ProfileCard({ p, rows, ov }: { p: ProfileInfo; rows: VRow[]; ov: Ov }) 
         <span>{rows.length ? `${plural(new Set(rows.map((r) => r.device.id)).size, "device")}` : "no devices"}</span>
       </footer>
     </article>
+  );
+}
+
+/** "Add all to this computer": every synced profile missing in Firefox or Waterfox here, queued in one go (queue.ts). */
+function AddAll({ ov }: { ov: Ov }) {
+  const [open, setOpen] = useState(false);
+  const lp = useAsync(() => local().localProfiles(), [ov.local?.length]);
+  const queue = useQueue();
+  if (!lp.data) return null;
+  // browsers that have a profile folder here; both when none is found (the setup walkthrough does the same)
+  const fams = (["firefox", "waterfox"] as const).filter((f) => lp.data!.some((x) => x.family === f));
+  const want = fams.length ? fams : (["firefox", "waterfox"] as const);
+  const linked = new Set((ov.local ?? []).map((m) => m.logical_id + "/" + m.family));
+  const pending = new Set(queue.filter(isActive).map((i) => i.logicalId + "/" + i.family));
+  const missing: { key: string; p: ProfileInfo; family: Family }[] = [];
+  for (const p of ov.profiles.filter((x) => !x.deleted_at))
+    for (const f of want) if (!linked.has(p.id + "/" + f) && !pending.has(p.id + "/" + f)) missing.push({ key: p.id + "/" + f, p, family: f });
+  if (missing.length === 0) return null;
+  return (
+    <>
+      <button class="btn" data-testid="add-all" onClick={() => setOpen(true)}>
+        Add all to this computer…
+      </button>
+      {open && <AddAllDialog missing={missing} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function AddAllDialog({ missing, onClose }: { missing: { key: string; p: ProfileInfo; family: Family }[]; onClose: () => void }) {
+  const [on, setOn] = useState<Record<string, boolean>>(() => Object.fromEntries(missing.map((m) => [m.key, true])));
+  const chosen = missing.filter((m) => on[m.key]);
+  const run = () => {
+    for (const m of chosen) enqueueAdd(m.p.id, m.p.name, m.family);
+    onClose();
+  };
+  return (
+    <Dialog
+      title="Add synced profiles to this computer"
+      onClose={onClose}
+      footer={
+        <>
+          <button class="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button class="btn primary" data-testid="add-all-confirm" disabled={chosen.length === 0} onClick={run}>
+            Add {plural(chosen.length, "profile")}
+          </button>
+        </>
+      }
+    >
+      <div class="stack">
+        <p class="small">
+          Each ticked pair becomes a new browser profile that is linked to the synced profile and filled from the server. They are added one after another in the background; the browsers must be closed.
+        </p>
+        <ul class="plain" style="list-style:none;margin:0;padding:0">
+          {missing.map((m) => (
+            <li key={m.key}>
+              <label class="row">
+                <input type="checkbox" checked={!!on[m.key]} onChange={(e) => setOn({ ...on, [m.key]: (e.target as HTMLInputElement).checked })} /> {m.p.name} <span class="muted">in {familyName(m.family)}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </Dialog>
   );
 }

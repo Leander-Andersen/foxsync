@@ -363,7 +363,7 @@ await step("a synced profile with nothing linked here: Add to Waterfox on its pa
   const dlg = p5.locator("dialog[open]");
   await dlg.getByText("Shared by both browsers").waitFor();
   await dlg.getByRole("button", { name: "Add to Waterfox" }).click();
-  await p5.getByText("Created the Waterfox profile").waitFor({ timeout: 60_000 });
+  await p5.locator('[data-testid="queue-item"][data-state="done"]').first().waitFor({ timeout: 60_000 });
   await snap(p5, "d5-3-add-to-waterfox");
   const cfg = JSON.parse(fs.readFileSync(path.join(HOME5, ".config/foxsync/config.json"), "utf8"));
   const wg = cfg.mappings.find((m) => m.logical_name === "Work group" && m.family === "waterfox");

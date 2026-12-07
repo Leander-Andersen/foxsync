@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { variantRows, health, lastSync, type VRow } from "../derive";
 import { absTime, bytes, clock, familyName, plural, shortId } from "../format";
 import { backend, go, isLocal, local, refresh, remote, toast, useAsync, useOverview, useReport, useRoute } from "../store";
-import type { BookmarkNode, JobState, Layer, LayerContent, LocalMapping, ProfileInfo, Snapshot } from "../types";
+import type { BookmarkNode, Family, JobState, Layer, LayerContent, LocalMapping, ProfileInfo, Snapshot } from "../types";
 import { LAYERS } from "../types";
 import {
   Banner,
@@ -24,6 +24,7 @@ import {
   useAction,
 } from "../ui";
 import { VariantState } from "./Overview";
+import { isActive, useQueue, useQueueFinished } from "../queue";
 import { AddToBrowserDialog, CopyDialog, LinkExistingDialog, UnlinkDialog } from "./Manage";
 import { SyncReportView, runSyncJob } from "../syncrun";
 
@@ -187,7 +188,8 @@ function RenameDialog({ p, onClose }: { p: ProfileInfo; onClose: () => void }) {
 
 // ---------- local actions ----------
 function LocalActions({ p }: { p: ProfileInfo }) {
-  const maps = useAsync(() => local().localOverviewExtras(), [p.id]);
+  const qdone = useQueueFinished();
+  const maps = useAsync(() => local().localOverviewExtras(), [p.id, qdone]);
   const mine: LocalMapping[] = (maps.data?.local ?? []).filter((m) => m.logical_id === p.id);
   const [open, setOpen] = useState<null | "firefox" | "waterfox">(null);
   const [add, setAdd] = useState<null | "firefox" | "waterfox">(null);
@@ -195,6 +197,8 @@ function LocalActions({ p }: { p: ProfileInfo }) {
   const [linkEx, setLinkEx] = useState(false);
   const [unlink, setUnlink] = useState<LocalMapping | null>(null);
   const [useLoc, setUseLoc] = useState<LocalMapping | null>(null);
+  const queue = useQueue();
+  const queued = (f: Family) => queue.find((i) => i.logicalId === p.id && i.family === f && isActive(i)) ?? null;
   const sync = useAction();
   const report = useReport(p.id);
   const runSync = async () => {
@@ -217,6 +221,10 @@ function LocalActions({ p }: { p: ProfileInfo }) {
             return has ? (
               <button key={f} class="btn" onClick={() => setOpen(f)} aria-label={`Open in ${familyName(f)}`}>
                 Open in {familyName(f)}
+              </button>
+            ) : queued(f) ? (
+              <button key={f} class="btn" data-testid={"add-" + f} disabled>
+                {queued(f)!.state === "working" ? `Adding to ${familyName(f)}…` : `Queued for ${familyName(f)}`}
               </button>
             ) : (
               <button key={f} class="btn" data-testid={"add-" + f} onClick={() => setAdd(f)} title="Creates a linked profile in this browser, with the shared settings">

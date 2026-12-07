@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
 import { familyName } from "../format";
 import { local, refresh, toast, useAsync } from "../store";
+import { enqueueAdd } from "../queue";
 import type { Family, JobState, LocalProfile, NewProfileResult, ProfileInfo } from "../types";
 import { Banner, ConfirmDialog, Dialog, ErrorBox, ProgressLines, Spinner, useAction } from "../ui";
 
@@ -169,43 +170,32 @@ export function CopyDialog({ p, onClose }: { p: ProfileInfo; onClose: () => void
   );
 }
 
-/** "Add to Firefox / Add to Waterfox": the linked variant (CLI: foxsync variant create). */
+/** "Add to Firefox / Add to Waterfox": the linked variant (CLI: foxsync variant create). Confirming queues the job (queue.ts) and closes at once. */
 export function AddToBrowserDialog({ p, family, onClose }: { p: ProfileInfo; family: Family; onClose: () => void }) {
   const other = family === "firefox" ? "Waterfox" : "Firefox";
-  const [done, setDone] = useState<any>(null);
-  const a = useAction();
-  const run = async () => {
-    const r = await a.run((onP) => local().job("variant", { logical_id: p.id, family }, (j: JobState) => onP(j.progress)));
-    if (r) {
-      setDone(r);
-      refresh();
-      toast(`"${p.name}" now exists in ${familyName(family)} too.`);
-    }
+  const run = () => {
+    enqueueAdd(p.id, p.name, family);
+    onClose();
   };
   return (
     <Dialog
       title={`Add "${p.name}" to ${familyName(family)}`}
       onClose={onClose}
       footer={
-        done ? (
-          <button class="btn primary" onClick={onClose}>
-            Done
+        <>
+          <button class="btn" onClick={onClose}>
+            Cancel
           </button>
-        ) : (
-          <>
-            <button class="btn" onClick={onClose} disabled={a.busy}>
-              Cancel
-            </button>
-            <button class="btn primary" onClick={run} disabled={a.busy}>
-              {a.busy && <Spinner />} Add to {familyName(family)}
-            </button>
-          </>
-        )
+          <button class="btn primary" data-testid="add-confirm" onClick={run}>
+            Add to {familyName(family)}
+          </button>
+        </>
       }
     >
       <div class="stack">
         <p>
-          Creates a {familyName(family)} profile named "{p.name}" next to your {other} one and links both, so they stay together. It does not start the browser.
+          Creates a {familyName(family)} profile named "{p.name}" next to your {other} one and links both, so they stay together. It does not start the browser. It runs in the background: you can leave
+          this dialog and queue more profiles, and the list at the top of the page shows how far each one is.
         </p>
         <div class="grid cols-2">
           <div class="card pad">
@@ -217,18 +207,6 @@ export function AddToBrowserDialog({ p, family, onClose }: { p: ProfileInfo; fam
             <p class="small muted">History, search engines, window layout, and {familyName(family)}-only or {other}-only preferences and extensions.</p>
           </div>
         </div>
-        <ProgressLines lines={a.progress} />
-        {a.error && <ErrorBox error={a.error} what={`Could not add to ${familyName(family)}`} />}
-        {done && (
-          <Banner level="ok" title={done.created ? `Created the ${familyName(family)} profile` : `${familyName(family)} already had it`}>
-            <code>{done.path}</code>
-            {(done.warnings ?? []).map((w: string) => (
-              <div key={w} class="small">
-                {w}
-              </div>
-            ))}
-          </Banner>
-        )}
       </div>
     </Dialog>
   );
