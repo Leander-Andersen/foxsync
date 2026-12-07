@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -89,9 +91,75 @@ type ValueView struct {
 	Size    int64  `json:"size,omitempty"`
 	// File conflicts: modification time (unix seconds), a short prefix of the content's blob id
 	// (an HMAC of the content: equal ids mean equal content), and for small text files the content.
-	MTime     int64   `json:"mtime,omitempty"`
-	ContentID string  `json:"content_id,omitempty"`
-	Body      *string `json:"body,omitempty"`
+	MTime     int64     `json:"mtime,omitempty"`
+	ContentID string    `json:"content_id,omitempty"`
+	Body      *string   `json:"body,omitempty"`
+	Look      *LookView `json:"look,omitempty"`
+}
+
+// LookView is one side of a "look" conflict: picker icon and colours plus the browser theme (section 45).
+type LookView struct {
+	Avatar      string `json:"avatar"`                 // standard avatar name ("" when custom)
+	AvatarImage string `json:"avatar_image,omitempty"` // data: URL of a custom avatar image
+	ThemeID     string `json:"theme_id"`
+	ThemeName   string `json:"theme_name"`
+	ThemeFg     string `json:"theme_fg,omitempty"`
+	ThemeBg     string `json:"theme_bg,omitempty"`
+	From        string `json:"from,omitempty"` // "Waterfox on DESKTOP"
+	Family      string `json:"family,omitempty"`
+}
+
+var builtinThemeNames = map[string]string{
+	"default-theme@mozilla.org":         "System theme (automatic)",
+	"firefox-compact-light@mozilla.org": "Light",
+	"firefox-compact-dark@mozilla.org":  "Dark",
+	"firefox-alpenglow@mozilla.org":     "Alpenglow",
+}
+
+func lookView(l *snapshot.Look, man *snapshot.Manifest) *LookView {
+	if l == nil {
+		return nil
+	}
+	v := &LookView{Avatar: l.Avatar, ThemeID: l.ThemeID, ThemeFg: l.ThemeFg, ThemeBg: l.ThemeBg, From: l.From}
+	switch {
+	case strings.HasPrefix(l.From, "Firefox "):
+		v.Family = "firefox"
+	case strings.HasPrefix(l.From, "Waterfox "):
+		v.Family = "waterfox"
+	}
+	if len(l.AvatarData) > 0 {
+		v.Avatar = ""
+		mt := http.DetectContentType(l.AvatarData)
+		if strings.HasPrefix(mt, "image/") && mt != "image/svg+xml" {
+			v.AvatarImage = "data:" + mt + ";base64," + base64.StdEncoding.EncodeToString(l.AvatarData)
+		}
+	}
+	v.ThemeName = builtinThemeNames[l.ThemeID]
+	if v.ThemeName == "" && man != nil {
+		if r := man.Extensions[l.ThemeID]; r != nil {
+			var loc struct {
+				Name string `json:"name"`
+			}
+			if raw, ok := r.Entry["defaultLocale"]; ok && json.Unmarshal(raw, &loc) == nil {
+				v.ThemeName = loc.Name
+			}
+		}
+	}
+	if v.ThemeName == "" {
+		v.ThemeName = l.ThemeID
+	}
+	return v
+}
+
+func lookText(l *LookView) string {
+	if l == nil {
+		return ""
+	}
+	icon := l.Avatar
+	if icon == "" {
+		icon = "custom image"
+	}
+	return "icon " + icon + ", theme " + l.ThemeName
 }
 
 // MaxDiffBytes: text files up to this size are sent to the GUI whole so it can show a line diff.
@@ -168,7 +236,9 @@ func nodeView(n places.Node) ValueView {
 }
 
 // swappable kinds: the value can be swapped by writing a manifest entry.
-func swappable(kind string) bool { return kind == "pref" || kind == "file" || kind == "bookmark" }
+func swappable(kind string) bool {
+	return kind == "pref" || kind == "file" || kind == "bookmark" || kind == "look"
+}
 
 func conflictView(layer, snap string, man *snapshot.Manifest, c snapshot.ConflictEntry) ConflictView {
 	v := ConflictView{ID: conflictID(layer, c), Layer: layer, Snapshot: snap, Kind: c.Kind, Key: c.Key, Kept: c.Kept, At: c.At, CanSwap: swappable(c.Kind)}
@@ -190,6 +260,18 @@ func conflictView(layer, snap string, man *snapshot.Manifest, c snapshot.Conflic
 		}
 		if f, ok := c.OtherFile(); ok {
 			v.Other = fileView(f)
+		}
+	case "look":
+		if man.Look != nil {
+			lv := lookView(man.Look, man)
+			v.Current = ValueView{Present: true, Look: lv, Text: lookText(lv)}
+		}
+		if !null {
+			var o snapshot.Look
+			if json.Unmarshal(c.Other, &o) == nil {
+				lv := lookView(&o, man)
+				v.Other = ValueView{Present: true, Look: lv, Text: lookText(lv)}
+			}
 		}
 	case "bookmark":
 		if man.Bookmarks != nil {
@@ -394,6 +476,18 @@ func (s *StaleError) Error() string { return s.Msg }
 func swapIn(man *snapshot.Manifest, c snapshot.ConflictEntry) error {
 	null := len(c.Other) == 0 || string(c.Other) == "null"
 	switch c.Kind {
+	case "look":
+		if null {
+			return nil
+		}
+		var o snapshot.Look
+		if err := json.Unmarshal(c.Other, &o); err != nil {
+			return err
+		}
+		if err := o.Validate(); err != nil {
+			return err
+		}
+		man.Look = &o
 	case "pref":
 		if null {
 			delete(man.Prefs, c.Key)

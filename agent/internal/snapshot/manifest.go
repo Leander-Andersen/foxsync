@@ -54,7 +54,7 @@ type ExtRecord struct {
 // ConflictEntry records a both-changed merge decision. Other is the losing side's value (JSON null
 // = it was deleted there); for file-like kinds it is a FileEntry, whose chunks stay referenced.
 type ConflictEntry struct {
-	Kind  string          `json:"kind"` // pref | bookmark | extension | keyed-json | file | history
+	Kind  string          `json:"kind"` // pref | bookmark | extension | keyed-json | file | history | look
 	Key   string          `json:"key"`
 	Kept  string          `json:"kept"` // local | remote
 	Other json.RawMessage `json:"other"`
@@ -75,6 +75,7 @@ type Manifest struct {
 	ExtSchema  int                   `json:"ext_schema,omitempty"` // extensions.json schemaVersion
 	Files      map[string]FileEntry  `json:"files"`
 	Conflicts  []ConflictEntry       `json:"conflicts,omitempty"`
+	Look       *Look                 `json:"look,omitempty"` // common layer only (section 45)
 }
 
 var extIDRE = regexp.MustCompile(`^[A-Za-z0-9@._{}+=-]{1,200}$`)
@@ -176,6 +177,9 @@ func ParseManifest(b []byte) (*Manifest, error) {
 				return nil, errors.New("manifest: bad chunk id")
 			}
 		}
+	}
+	if err := m.Look.Validate(); err != nil {
+		return nil, err
 	}
 	if m.Bookmarks != nil {
 		if err := m.Bookmarks.Validate(); err != nil {
@@ -342,6 +346,9 @@ func (m *Manifest) Stabilise(base *Manifest) {
 		return
 	}
 	m.stabiliseExt(base)
+	if m.Look != nil && m.Look.Same(base.Look) {
+		m.Look.From = base.Look.From // unchanged: keep where it came from
+	}
 	for p, f := range m.Files {
 		b, ok := base.Files[p]
 		if !ok || b.Mode != f.Mode || b.Size != f.Size || len(b.Chunks) != len(f.Chunks) {

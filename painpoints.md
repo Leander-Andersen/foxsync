@@ -181,3 +181,11 @@ edit retention.
 - Open: when the web rollback hit more than one layer, "Use this copy…" only repairs the layers this copy syncs; the
   other browser's layer needs "Make current…" in the local history. Make the repair cover every layer.
 - e2e-gui (gui.mjs, not in the FULL list) still expects the old web "Make current" dialog text from before 0.10.3.
+
+## 0.10.5
+- Profiles were grey in the picker and kept their own theme in the other browser. FIXED: the look (picker icon,
+  picker colours, browser theme) is synced as one unit; copies that disagree become one "look" conflict, with
+  "Use the Waterfox look for all" (DESIGN 45).
+- Adding several profiles to browsers needed waiting in a dialog per profile. FIXED: queued (see the queue section).
+- Open: a device still on 0.10.4 pushes without a look; newer devices keep the look (never removed), but the old
+  device does not apply it. Update every computer.

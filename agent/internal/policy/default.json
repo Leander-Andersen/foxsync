@@ -522,6 +522,11 @@
       "comment": "per-profile UUIDs; the agent remaps and regenerates"
     },
     {
+      "match": "pref:extensions.activeThemeID",
+      "target": "exclude",
+      "comment": "the theme travels in the profile's look (common layer) and is switched by foxsync; the pref alone does not change it"
+    },
+    {
       "match": "pref:extensions.lastAppVersion",
       "target": "exclude"
     },

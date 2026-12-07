@@ -173,6 +173,7 @@ func (e *Engine) localChanged(ctx context.Context, m state.Mapping, st *snapshot
 		return false, err
 	}
 	st.CarryDeferred(man, bm, l.Target)
+	e.withLook(m, man, bm, l.Target)
 	man.Stabilise(bm)
 	now, err := man.Marshal()
 	if err != nil {

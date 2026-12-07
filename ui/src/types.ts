@@ -276,6 +276,18 @@ export interface ValueView {
   mtime?: number;
   content_id?: string;
   body?: string;
+  /** "look" conflicts: picker icon and colours plus the browser theme */
+  look?: LookView;
+}
+export interface LookView {
+  avatar: string;
+  avatar_image?: string;
+  theme_id: string;
+  theme_name: string;
+  theme_fg?: string;
+  theme_bg?: string;
+  from?: string;
+  family?: "firefox" | "waterfox";
 }
 export interface Conflict {
   id: string;

@@ -79,6 +79,7 @@ func Merge(base, local, remote *snapshot.Manifest, o Options) (*Result, error) {
 	out.Bookmarks = m.bookmarks(base.Bookmarks, local.Bookmarks, remote.Bookmarks)
 	out.Extensions = m.extensions(base.Extensions, local.Extensions, remote.Extensions)
 	out.ExtSchema = max(local.ExtSchema, remote.ExtSchema)
+	out.Look = m.look(base.Look, local.Look, remote.Look)
 	var err error
 	if out.Files, err = m.files(base.Files, local.Files, remote.Files); err != nil {
 		return nil, err
@@ -184,6 +185,33 @@ func (m *merger) prefs(b, l, r map[string]any) map[string]any {
 		return nil
 	}
 	return out
+}
+
+// ---- look (icon, picker colours, browser theme: one unit, section 45) ----
+
+// look: a change on one side wins. When both sides changed it differently (typically two copies that had their own
+// look before they were synced), the server's (remote) look is kept, so what other computers already show does not
+// flip, and the local one is recorded as a "look" conflict: the owner picks the right one in Conflicts.
+func (m *merger) look(b, l, r *snapshot.Look) *snapshot.Look {
+	if l == nil && r == nil {
+		return nil
+	}
+	if l == nil { // an agent without look support pushed, or nothing could be read: not a removal
+		return r.Copy()
+	}
+	if r == nil {
+		return l.Copy()
+	}
+	switch {
+	case l.Same(r):
+		return r.Copy()
+	case l.Same(b):
+		return r.Copy()
+	case r.Same(b):
+		return l.Copy()
+	}
+	m.conflict("look", "look", "remote", l)
+	return r.Copy()
 }
 
 // ---- files ----

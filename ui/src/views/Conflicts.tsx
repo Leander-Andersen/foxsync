@@ -3,7 +3,7 @@ import { liveDevices, variantRows } from "../derive";
 import { diffLines, hunks, splitLines } from "../diff";
 import { absTime, bytes, familyName, plural } from "../format";
 import { backend, isLocal, local, refresh, toast, useAsync, useOverview } from "../store";
-import type { Conflict, ConflictGroup, JobState, ValueView } from "../types";
+import type { Conflict, ConflictGroup, JobState, LookView, ValueView } from "../types";
 import { Banner, Chip, ConfirmDialog, Empty, ErrorBox, IconChevron, Loading, PageHead, Pill, ProgressLines, Spinner, Time, useAction } from "../ui";
 
 export function Conflicts() {
@@ -83,6 +83,7 @@ const KIND: Record<string, string> = {
   extension: "Extensions",
   "extension-file": "Extension files",
   history: "History",
+  look: "Look",
 };
 
 function ValueBox({ title, v, kind, kept }: { title: string; v: ValueView; kind: string; kept?: boolean }) {
@@ -145,8 +146,10 @@ function LocalConflicts() {
   const { data: ov } = useOverview();
   if (g.loading && !g.data) return <Loading what="Decrypting conflicts…" />;
   if (g.error) return <ErrorBox error={g.error} retry={g.reload} what="Could not load conflicts" />;
-  const groups = g.data!;
-  if (groups.length === 0)
+  const all = g.data!;
+  const looks = all.flatMap((grp) => grp.conflicts.filter((c) => c.kind === "look").map((c) => ({ grp, c })));
+  const groups = all.map((grp) => ({ ...grp, conflicts: grp.conflicts.filter((c) => c.kind !== "look") })).filter((grp) => grp.conflicts.length > 0);
+  if (groups.length === 0 && looks.length === 0)
     return (
       <Empty title="No conflicts">
         <p>All profiles merged cleanly. If two devices ever change the same preference or bookmark at once, it shows up here{ov ? "" : ""}.</p>
@@ -154,6 +157,7 @@ function LocalConflicts() {
     );
   return (
     <div class="stack">
+      {looks.length > 0 && <LookConflicts items={looks} onDone={() => (g.reload(), refresh())} />}
       {groups.map((grp) => (
         <Group key={grp.profile_id} g={grp} onDone={() => (g.reload(), refresh())} />
       ))}
@@ -280,6 +284,120 @@ function Group({ g, onDone }: { g: ConflictGroup; onDone: () => void }) {
           ) : (
             <p>The version in use stays. The saved other side is dropped from this list (it remains in the older versions of the history).</p>
           )}
+        </ConfirmDialog>
+      )}
+    </section>
+  );
+}
+
+/** One side of a look conflict: a picker-style tile in the profile's colours plus what it consists of. */
+function LookTile({ l, label }: { l?: LookView; label: string }) {
+  if (!l) return <div class="look-tile absent">Not set</div>;
+  return (
+    <div class="look-tile">
+      <span class="look-swatch" style={{ background: l.theme_bg || "var(--surface-2)", color: l.theme_fg || "var(--text)" }} aria-hidden="true">
+        {l.avatar_image && <img src={l.avatar_image} alt="" />}
+      </span>
+      <span class="look-meta">
+        <strong>{label}</strong>
+        <span class="small">Icon: {l.avatar_image ? "custom image" : l.avatar || "none"}</span>
+        <span class="small">Theme: {l.theme_name}</span>
+        {l.from && <span class="small muted">From {l.from}</span>}
+      </span>
+    </div>
+  );
+}
+
+type LookItem = { grp: ConflictGroup; c: Conflict };
+
+/**
+ * Look conflicts of every profile in one place (section 45): the picker icon, picker colours and browser theme of
+ * two copies that disagreed. Each profile can take either look, and one button gives every profile the look of its
+ * Waterfox (or Firefox) copy.
+ */
+function LookConflicts({ items, onDone }: { items: LookItem[]; onDone: () => void }) {
+  const a = useAction();
+  const [confirm, setConfirm] = useState<null | { picks: { it: LookItem; action: "keep_other" | "keep_current" }[]; title: string }>(null);
+  const sideOf = (it: LookItem, fam: string): "keep_other" | "keep_current" | null =>
+    it.c.current.look?.family === fam ? "keep_current" : it.c.other.look?.family === fam ? "keep_other" : null;
+  const bulk = (fam: "waterfox" | "firefox") => items.map((it) => ({ it, action: sideOf(it, fam) })).filter((x): x is { it: LookItem; action: "keep_other" | "keep_current" } => !!x.action);
+  const run = async (picks: { it: LookItem; action: "keep_other" | "keep_current" }[]) => {
+    const out = await a.run(async (onP) => {
+      const msgs: string[] = [];
+      for (const { it, action } of picks) {
+        onP([...msgs, `${it.grp.name}…`]);
+        const r = await local().job("profiles/" + it.grp.profile_id + "/conflicts/resolve", { layer: it.c.layer, snapshot: it.c.snapshot, ids: [it.c.id], action }, (j: JobState) => onP([...msgs, ...j.progress]));
+        msgs.push(`${it.grp.name}: done` + (r.queued?.length ? ` (open browsers take it when they close)` : ""));
+      }
+      return msgs;
+    });
+    if (out) {
+      toast(plural(picks.length, "profile look") + " set");
+      onDone();
+    }
+  };
+  const wf = bulk("waterfox"), ff = bulk("firefox");
+  return (
+    <section class="card cgroup" aria-label="Profile look" data-testid="look-conflicts">
+      <header>
+        <h2>Profile look</h2>
+        <Pill level="bad">{plural(items.length, "profile")}</Pill>
+        <span class="right row">
+          <button class="btn sm" disabled={wf.length === 0 || a.busy} data-testid="look-all-waterfox" onClick={() => setConfirm({ picks: wf, title: `Use the Waterfox look for ${plural(wf.length, "profile")}?` })}>
+            Use the Waterfox look for all ({wf.length})
+          </button>
+          <button class="btn sm" disabled={ff.length === 0 || a.busy} data-testid="look-all-firefox" onClick={() => setConfirm({ picks: ff, title: `Use the Firefox look for ${plural(ff.length, "profile")}?` })}>
+            Use the Firefox look for all ({ff.length})
+          </button>
+        </span>
+      </header>
+      <p class="small muted" style="padding:0 var(--s4)">
+        The icon and colours in the profile picker and the browser theme travel together. These copies had different ones; the first one is in use on every computer now. Pick the right one per profile.
+      </p>
+      {a.busy && (
+        <div style="padding:var(--s3) var(--s4)">
+          <Spinner /> Working…
+          <ProgressLines lines={a.progress} />
+        </div>
+      )}
+      {a.error && (
+        <div style="padding:var(--s3) var(--s4)">
+          <ErrorBox error={a.error} what="Could not set the look" />
+        </div>
+      )}
+      {items.map((it) => (
+        <article class="conflict look" key={it.c.id} aria-label={`Look of ${it.grp.name}`} data-testid="look-conflict">
+          <div>
+            <div class="row">
+              <strong>{it.grp.name}</strong>
+              <span class="muted small">
+                found <Time ms={it.c.at * 1000} />
+              </span>
+            </div>
+            <div class="sides">
+              <div class="side-box kept">
+                <LookTile l={it.c.current.look} label="In use now" />
+                <button class="btn sm" disabled={a.busy} onClick={() => setConfirm({ picks: [{ it, action: "keep_current" }], title: `Keep the look in use for ${it.grp.name}?` })}>
+                  Keep this look
+                </button>
+              </div>
+              <div class="side-box">
+                <LookTile l={it.c.other.look} label="Other copy" />
+                <button class="btn sm" disabled={a.busy} onClick={() => setConfirm({ picks: [{ it, action: "keep_other" }], title: `Use the other look for ${it.grp.name}?` })}>
+                  Use this look
+                </button>
+              </div>
+            </div>
+          </div>
+        </article>
+      ))}
+      {confirm && (
+        <ConfirmDialog title={confirm.title} confirmLabel="Set the look" onClose={() => setConfirm(null)} onConfirm={() => run(confirm.picks).then(() => undefined)}>
+          <ul class="small">
+            <li>Every copy of {confirm.picks.length === 1 ? "this profile" : "these profiles"} in Firefox and Waterfox, on every computer, gets that icon, picker colour and theme.</li>
+            <li>Closed browsers on this computer get it now. Open browsers get it when they close.</li>
+            <li>A theme that one browser does not have keeps that browser's current theme; the icon and colours still change.</li>
+          </ul>
         </ConfirmDialog>
       )}
     </section>

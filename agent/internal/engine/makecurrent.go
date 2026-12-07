@@ -175,6 +175,7 @@ func (e *Engine) useLocalLayer(ctx context.Context, m state.Mapping, st *snapsho
 	}
 	st.CarryDeferred(man, baseM, l.Target)
 	merge.Carry(man, baseM, time.Now().Unix())
+	e.withLook(m, man, baseM, l.Target)
 	man.Stabilise(baseM)
 	id, replaced, err := e.commitOver(ctx, m.LogicalID, l.Name, man, refs, man.Blobs())
 	if err != nil {

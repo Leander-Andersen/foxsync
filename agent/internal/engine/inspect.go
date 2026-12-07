@@ -165,6 +165,13 @@ func (e *Engine) Inspect(ctx context.Context, ms []state.Mapping, snapshot strin
 		if l.Name == "common" {
 			e.printExcludedExt(m.Path, sizes)
 		}
+		if lv := lookView(man.Look, man); lv != nil {
+			icon := lv.Avatar
+			if icon == "" {
+				icon = "custom image"
+			}
+			e.printf("  look      icon %s, picker colours %s / %s, theme %s (%s), from %s\n", icon, orNone(lv.ThemeBg), orNone(lv.ThemeFg), lv.ThemeName, lv.ThemeID, orNone(lv.From))
+		}
 		for _, c := range man.Conflicts {
 			e.printf("  conflict  %-12s %-40s kept=%s at=%d\n", c.Kind, c.Key, c.Kept, c.At)
 		}

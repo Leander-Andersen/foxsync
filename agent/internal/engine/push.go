@@ -186,6 +186,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	res.SkippedBefore, _ = e.St.SetSkipped(m.Key(), l.Name, res.Skipped)
 	res.Files, res.Bytes = len(man.Files), man.Size()
 	merge.Carry(man, baseM, time.Now().Unix())
+	e.withLook(m, man, baseM, l.Target)
 	man.Stabilise(baseM)
 	raw, err := man.Marshal()
 	if err != nil {

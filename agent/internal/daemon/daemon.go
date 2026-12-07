@@ -221,6 +221,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 				d.handle(ctx, e, m)
 			}
 			d.maybeSwitcher(e)
+			for _, name := range e.WritePendingLooks() {
+				d.log("info", "profile picker icon and colours updated", "profile", name)
+			}
 			d.maybeReport(ctx, e)
 			d.maybeAwaiting(ctx, e)
 			d.maybeUpdate(ctx, e)

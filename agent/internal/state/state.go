@@ -661,3 +661,22 @@ func (s *State) TailLog(n int) []string {
 	}
 	return lines
 }
+
+// ---- picker looks waiting to be written (section 45) ----
+
+// PendingLook is the JSON of a look that could not be written into the browser's profile list yet (a browser of
+// that profile folder ran); "" = nothing pending.
+func (s *State) PendingLook(mappingKey string) string {
+	m, _ := s.loadKV("looks.json")
+	return m[mappingKey]
+}
+
+func (s *State) SetPendingLook(mappingKey, js string) error {
+	return s.updateKV("looks.json", func(m kv) {
+		if js == "" {
+			delete(m, mappingKey)
+		} else {
+			m[mappingKey] = js
+		}
+	})
+}

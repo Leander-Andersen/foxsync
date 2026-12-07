@@ -127,6 +127,9 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	if err != nil {
 		return nil, fmt.Errorf("restore failed part-way (backup: %s): %w", backup, err)
 	}
+	if cm := layers[policy.Common]; cm != nil {
+		e.applyLook(m, cm.Look) // theme now, picker row now or once the browser is closed (section 45)
+	}
 	if _, ok := layers[policy.Common]; ok {
 		// bookmarks that could not be written must not be taken for "deleted" by the next push (see pushLayer)
 		e.setBookmarksPending(m, res.BookmarksPending)
@@ -318,6 +321,7 @@ func (e *Engine) recordApplied(ctx context.Context, m state.Mapping, applied map
 		if err != nil {
 			continue
 		}
+		e.withLook(m, man, stab, l.Target)
 		man.Stabilise(stab)
 		raw, err := man.Marshal()
 		if err != nil {
