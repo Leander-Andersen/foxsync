@@ -1,3 +1,4 @@
+import { devBypassEnabled } from "./access";
 import type { DeviceCtx } from "./auth";
 import type { CommitResult } from "./do";
 import { checkCommits, checkStorage, countCommit, quotaExceeded } from "./quota";
@@ -23,6 +24,7 @@ import {
   validName,
 } from "./util";
 
+
 export function profileStub(env: Env, pid: string) {
   let ns: DurableObjectNamespace<import("./do").ProfileDO>;
   try {
@@ -30,7 +32,7 @@ export function profileStub(env: Env, pid: string) {
   } catch (e) {
     // Local workerd (wrangler dev / vitest) does not implement jurisdictions. Only tolerate that in
     // dev mode; in production a failure here must never fall back to an unrestricted namespace.
-    if (env.DEV_BYPASS_ACCESS !== "true") throw e;
+    if (!devBypassEnabled(env)) throw e;
     ns = env.PROFILE_DO;
   }
   return ns.get(ns.idFromName(pid));

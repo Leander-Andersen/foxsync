@@ -1,7 +1,8 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { gcBlobs } from "../../src/gc";
-import { baseEnv, call, enrollDevice, jsonOf, putBlob } from "./helpers";
+import { ulid } from "../../src/util";
+import { ADMIN, WRAPPED, baseEnv, call, enrollDevice, ensureAccount, freshEmail, jsonOf, putBlob, withVars, type Dev } from "./helpers";
 
 const e = () => baseEnv();
 const DAY = 86_400_000;
@@ -60,5 +61,94 @@ describe("WS-11: GC versus blob reuse", () => {
     // the object is still there: a re-upload registers it again
     expect((await call(`/api/blobs/${id}`, { method: "PUT", token: d.access, body: bytes })).status).toBe(200);
     expect(await env.BLOBS.head(r2key(id))).not.toBeNull();
+  });
+});
+
+describe("WS-13: pre-0.5.1 key verifiers", () => {
+  const GOOD = "ab".repeat(32);
+  const EVIL = "cd".repeat(32);
+  async function sha(v: string): Promise<string> {
+    const raw = new Uint8Array(32).map((_, i) => parseInt(v.slice(2 * i, 2 * i + 2), 16));
+    return [...new Uint8Array(await crypto.subtle.digest("SHA-256", raw))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  async function setup() {
+    const email = freshEmail("v13");
+    await ensureAccount(email);
+    const a = await enrollDevice("a", email);
+    const b = await enrollDevice("b", email);
+    const keyId = ulid();
+    // a key made before 0.5.1: no verifier; both devices hold their copy
+    expect((await call("/api/keys", { method: "POST", token: a.access, json: { key_id: keyId, wrapped: WRAPPED } })).status).toBe(201);
+    expect((await call(`/api/devices/${b.deviceId}/keys`, { method: "POST", token: a.access, json: { key_id: keyId, wrapped: WRAPPED } })).status).toBe(200);
+    const vote = (d: Dev, v: string) => call(`/api/keys/${keyId}/verifier`, { method: "POST", token: d.access, json: { verifier_hash: v } });
+    const stored = async () =>
+      (await env.DB.prepare("SELECT verifier_hash AS h FROM account_keys WHERE key_id = ?1").bind(keyId).first<{ h: string | null }>())!.h;
+    return { email, a, b, keyId, vote, stored };
+  }
+
+  it("a device with a stolen token cannot pin a wrong verifier by being first", async () => {
+    const { a, b, vote, stored } = await setup();
+    expect((await jsonOf(await vote(b, await sha(EVIL)))).pending).toBe(true); // the attacker goes first
+    expect(await stored()).toBeNull();
+    expect((await jsonOf(await vote(a, await sha(GOOD)))).pending).toBe(true); // differing votes: nothing decided
+    expect(await stored()).toBeNull();
+  });
+
+  it("two devices that agree set it, even after a wrong vote was cast first", async () => {
+    const { email, a, b, keyId, vote, stored } = await setup();
+    const c = await enrollDevice("c", email);
+    await call(`/api/devices/${c.deviceId}/keys`, { method: "POST", token: a.access, json: { key_id: keyId, wrapped: WRAPPED } });
+    await vote(b, await sha(EVIL));
+    await vote(a, await sha(GOOD));
+    expect(await stored()).toBeNull();
+    await vote(c, await sha(GOOD));
+    expect(await stored()).toBe(await sha(GOOD));
+    expect(await env.DB.prepare("SELECT 1 AS x FROM key_verifier_votes WHERE key_id = ?1").bind(keyId).first()).toBeNull();
+  });
+
+  it("the owner accepts one proposal in the browser; a stranger and a device cannot", async () => {
+    const { email, a, keyId, vote, stored } = await setup();
+    await vote(a, await sha(GOOD));
+    const pend = await jsonOf(await call("/app/api/keys/pending-verifiers", { as: email }));
+    expect(pend.pending).toEqual([expect.objectContaining({ key_id: keyId, device_id: a.deviceId })]);
+    const url = `/app/api/keys/${keyId}/verifier/accept`;
+    const stranger = freshEmail("v13x");
+    await ensureAccount(stranger);
+    expect((await call(url, { method: "POST", as: stranger, json: { device_id: a.deviceId } })).status).toBe(404);
+    expect((await call(url, { method: "POST", token: a.access, json: { device_id: a.deviceId } })).status).toBeGreaterThanOrEqual(400);
+    expect(await stored()).toBeNull();
+    expect((await call(url, { method: "POST", as: email, json: { device_id: a.deviceId } })).status).toBe(200);
+    expect(await stored()).toBe(await sha(GOOD));
+  });
+
+  it("an admin can reset an affected key: verifier and proposals are cleared and the holders propose again", async () => {
+    const { email, a, b, keyId, vote, stored } = await setup();
+    // a verifier set wrongly by the old first-wins rule
+    await env.DB.prepare("UPDATE account_keys SET verifier_hash = ?1 WHERE key_id = ?2").bind(await sha(EVIL), keyId).run();
+    const acc = (await jsonOf(await call("/api/me", { token: a.access }))).account.id;
+    const url = `/app/api/admin/accounts/${acc}/keys/${keyId}/verifier/reset`;
+    expect((await call(url, { method: "POST", as: email })).status).toBe(403); // not an admin
+    expect((await call(url, { method: "POST", as: ADMIN })).status).toBe(200);
+    expect(await stored()).toBeNull();
+    await vote(a, await sha(GOOD));
+    await vote(b, await sha(GOOD));
+    expect(await stored()).toBe(await sha(GOOD));
+    const log = await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'key.verifier_reset' AND target = ?1").bind(keyId).first<{ n: number }>();
+    expect(log!.n).toBe(1);
+  });
+});
+
+describe("WS-15: dev bypass needs a second variable", () => {
+  it("DEV_BYPASS_ACCESS alone does not open /app/api, even on a loopback host", async () => {
+    const worker = (await import("../../src/index")).default;
+    const only = withVars({ DEV_BYPASS_ACCESS: "true", DEV_BYPASS_LOCAL_ONLY: "", ACCESS_TEAM_DOMAIN: "", ACCESS_AUD: "" });
+    const r = await worker.fetch(new Request("http://localhost/app/api/session", { headers: { "x-dev-email": "x@example.org" } }), only);
+    expect(r.status).toBe(503);
+    const wrong = withVars({ DEV_BYPASS_ACCESS: "true", DEV_BYPASS_LOCAL_ONLY: "true", ACCESS_TEAM_DOMAIN: "", ACCESS_AUD: "" });
+    expect((await worker.fetch(new Request("http://localhost/app/api/session"), wrong)).status).toBe(503);
+    // both set (the test setup): works on loopback, still refused on a real hostname
+    const both = withVars({ ACCESS_TEAM_DOMAIN: "", ACCESS_AUD: "" });
+    expect((await worker.fetch(new Request("http://localhost/app/api/session"), both)).status).toBe(200);
+    expect((await worker.fetch(new Request("https://foxsync.example.org/app/api/session"), both)).status).toBe(503);
   });
 });

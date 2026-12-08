@@ -40,6 +40,7 @@ export default defineConfig({
                 bindings: {
                   TEST_MIGRATIONS: migrations,
                   DEV_BYPASS_ACCESS: "true",
+                  DEV_BYPASS_LOCAL_ONLY: "this-is-a-local-dev-server",
                   // example.org only: never a real address
                   BOOTSTRAP_ADMINS: "boot@example.org, Boot2@Example.org",
                 },

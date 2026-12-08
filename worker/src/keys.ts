@@ -13,7 +13,11 @@ export async function me(env: Env, dev: DeviceCtx): Promise<Response> {
     env.DB.prepare("SELECT id, name, pubkey, created_at FROM devices WHERE id = ?1").bind(dev.id),
     env.DB.prepare("SELECT id, name, primary_key_id FROM accounts WHERE id = ?1").bind(dev.accountId),
     env.DB.prepare("SELECT key_id, wrapped FROM device_keys WHERE device_id = ?1 ORDER BY key_id").bind(dev.id),
-    env.DB.prepare("SELECT key_id, verifier_hash IS NULL AS no_verifier FROM account_keys WHERE account_id = ?1 ORDER BY key_id").bind(dev.accountId),
+    env.DB.prepare(
+      `SELECT key_id, verifier_hash IS NULL AS no_verifier,
+              EXISTS (SELECT 1 FROM key_verifier_votes v WHERE v.key_id = account_keys.key_id AND v.device_id = ?2) AS voted
+         FROM account_keys WHERE account_id = ?1 ORDER BY key_id`,
+    ).bind(dev.accountId, dev.id),
     env.DB.prepare("SELECT key_id, endorsed_by, endorsement FROM key_endorsements WHERE account_id = ?1 ORDER BY key_id, endorsed_by LIMIT 500").bind(dev.accountId),
   ]);
   const device = d?.results[0] as { id: string; name: string; pubkey: string; created_at: number } | undefined;
@@ -27,8 +31,8 @@ export async function me(env: Env, dev: DeviceCtx): Promise<Response> {
       primary_key_id: acc.primary_key_id,
       has_key: acc.primary_key_id !== null,
       key_ids: (all?.results ?? []).map((r) => (r as { key_id: string }).key_id),
-      // keys with no verifier recorded yet: a device holding one backfills it (POST /api/keys/:kid/verifier)
-      unverified_key_ids: (all?.results ?? []).filter((r) => (r as { no_verifier: number }).no_verifier === 1).map((r) => (r as { key_id: string }).key_id),
+      // keys with no verifier recorded yet that this device has not proposed one for (POST /api/keys/:kid/verifier)
+      unverified_key_ids: (all?.results ?? []).filter((r) => (r as { no_verifier: number }).no_verifier === 1 && (r as { voted: number }).voted === 0).map((r) => (r as { key_id: string }).key_id),
       // proofs that a key was endorsed by another key (DESIGN section 31): only a device holding the endorsing key can check one
       endorsements: ends?.results ?? [],
     },
@@ -119,8 +123,13 @@ export async function shareKey(req: Request, env: Env, dev: DeviceCtx, did: stri
 
 /**
  * POST /api/keys/:kid/verifier {verifier_hash}: a device that already holds the key (it has a device_keys row)
- * records the key's verifier hash once. Only ever set while NULL; the same value again is fine, a different
- * one is refused. It exists for keys made before 0.5.1, which have no verifier.
+ * proposes the key's verifier hash. It exists for keys made before 0.5.1, which have no verifier (WS-13).
+ *
+ * The first device no longer wins: a proposal is only a vote. The hash becomes the key's verifier when two different
+ * devices of the account propose the same value, or when the account's owner accepts one proposal in the browser
+ * (acceptKeyVerifier). Until then /self answers key_verifier_missing, as for any key without a verifier. A device that
+ * proposes a wrong value only holds its own vote. Old agents keep working: they post once, get 200 and stop (the key
+ * leaves their unverified list once they have voted).
  */
 export async function setKeyVerifier(req: Request, env: Env, dev: DeviceCtx, kid: string): Promise<Response> {
   parseUlid(kid, "invalid_key_id");
@@ -138,15 +147,84 @@ export async function setKeyVerifier(req: Request, env: Env, dev: DeviceCtx, kid
     if (!ctEqual(holds.h, h)) throw new HttpError(409, "key_verifier_conflict");
     return json({ ok: true, unchanged: true });
   }
-  const r = await env.DB.prepare("UPDATE account_keys SET verifier_hash = ?1 WHERE key_id = ?2 AND account_id = ?3 AND verifier_hash IS NULL")
-    .bind(h, kid, dev.accountId)
+  await env.DB.prepare(
+    `INSERT INTO key_verifier_votes (key_id, device_id, hash, created_at) VALUES (?1, ?2, ?3, ?4)
+     ON CONFLICT (key_id, device_id) DO UPDATE SET hash = excluded.hash, created_at = excluded.created_at`,
+  )
+    .bind(kid, dev.id, h, Date.now())
     .run();
-  if ((r.meta.changes ?? 0) !== 1) {
-    // another device set it between our read and write: same value is fine
+  // two different, still active devices of this account agree: the value is the verifier
+  const agree = await env.DB.prepare(
+    `SELECT COUNT(*) AS n FROM key_verifier_votes v JOIN devices d ON d.id = v.device_id
+      WHERE v.key_id = ?1 AND v.hash = ?2 AND d.account_id = ?3 AND d.revoked_at IS NULL`,
+  )
+    .bind(kid, h, dev.accountId)
+    .first<{ n: number }>();
+  if ((agree?.n ?? 0) >= 2) {
+    await env.DB.batch([
+      env.DB.prepare("UPDATE account_keys SET verifier_hash = ?1 WHERE key_id = ?2 AND account_id = ?3 AND verifier_hash IS NULL").bind(h, kid, dev.accountId),
+      env.DB.prepare("DELETE FROM key_verifier_votes WHERE key_id = ?1 AND (SELECT verifier_hash FROM account_keys WHERE key_id = ?1) IS NOT NULL").bind(kid),
+    ]);
     const now = await env.DB.prepare("SELECT verifier_hash AS h FROM account_keys WHERE key_id = ?1 AND account_id = ?2").bind(kid, dev.accountId).first<{ h: string | null }>();
-    if (!now?.h || !ctEqual(now.h, h)) throw new HttpError(409, "key_verifier_conflict");
-    return json({ ok: true, unchanged: true });
+    if (now?.h && !ctEqual(now.h, h)) throw new HttpError(409, "key_verifier_conflict");
+    return json({ ok: true });
   }
+  return json({ ok: true, pending: true });
+}
+
+/** GET /app/api/keys/pending-verifiers: proposals waiting for a second device or for the owner (own account). */
+export async function listPendingVerifiers(env: Env, accountId: string): Promise<Response> {
+  const { results } = await env.DB.prepare(
+    `SELECT v.key_id AS key_id, v.device_id AS device_id, d.name AS device_name, v.created_at AS created_at
+       FROM key_verifier_votes v JOIN devices d ON d.id = v.device_id
+       JOIN account_keys k ON k.key_id = v.key_id
+      WHERE k.account_id = ?1 AND d.account_id = ?1 AND d.revoked_at IS NULL AND k.verifier_hash IS NULL
+      ORDER BY v.key_id, v.created_at LIMIT 200`,
+  )
+    .bind(accountId)
+    .all();
+  return json({ pending: results });
+}
+
+/**
+ * POST /app/api/keys/:kid/verifier/accept {device_id}: the account's owner (a browser session, not a device) accepts the
+ * proposal one device made. Only while the key has no verifier.
+ */
+export async function acceptKeyVerifier(req: Request, env: Env, actorEmail: string, accountId: string, kid: string): Promise<Response> {
+  parseUlid(kid, "invalid_key_id");
+  const body = await readJson(req, 4 * 1024);
+  const did = parseUlid(body.device_id as string, "invalid_device_id");
+  const r = await env.DB.prepare(
+    `UPDATE account_keys SET verifier_hash = (
+        SELECT v.hash FROM key_verifier_votes v JOIN devices d ON d.id = v.device_id
+         WHERE v.key_id = ?1 AND v.device_id = ?2 AND d.account_id = ?3 AND d.revoked_at IS NULL)
+      WHERE key_id = ?1 AND account_id = ?3 AND verifier_hash IS NULL
+        AND EXISTS (SELECT 1 FROM key_verifier_votes v JOIN devices d ON d.id = v.device_id
+                     WHERE v.key_id = ?1 AND v.device_id = ?2 AND d.account_id = ?3 AND d.revoked_at IS NULL)`,
+  )
+    .bind(kid, did, accountId)
+    .run();
+  if ((r.meta.changes ?? 0) !== 1) throw new HttpError(404, "no_pending_verifier");
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM key_verifier_votes WHERE key_id = ?1").bind(kid),
+    auditStmt(env, actorEmail, "key.verifier_accept", kid, { account: accountId, device: did }),
+  ]);
+  return json({ ok: true });
+}
+
+/**
+ * POST /app/api/admin/accounts/:id/keys/:kid/verifier/reset (global admin): forget the key's verifier and every pending
+ * proposal, so the holders propose again. The way out for an account whose verifier was set wrongly before 0.11.0.
+ */
+export async function resetKeyVerifier(env: Env, actorEmail: string, accountId: string, kid: string): Promise<Response> {
+  parseUlid(accountId);
+  parseUlid(kid, "invalid_key_id");
+  const r = await env.DB.prepare("UPDATE account_keys SET verifier_hash = NULL WHERE key_id = ?1 AND account_id = ?2").bind(kid, accountId).run();
+  if ((r.meta.changes ?? 0) !== 1) throw new HttpError(404, "key_not_found");
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM key_verifier_votes WHERE key_id = ?1").bind(kid),
+    auditStmt(env, actorEmail, "key.verifier_reset", kid, { account: accountId }),
+  ]);
   return json({ ok: true });
 }
 
