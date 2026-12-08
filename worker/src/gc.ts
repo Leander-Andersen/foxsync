@@ -117,54 +117,64 @@ async function deleteOrphanRefs(env: Env, now: number): Promise<number> {
   return total;
 }
 
-/** Test seam: runs between the D1 deletes and the R2 deletes of one gcBlobs batch (where the old race lived). */
+/** Test seam: runs after the D1 batch of one gcBlobs round and before its R2 delete (where the old races lived). */
 export interface GcHooks {
   afterD1Delete?: () => Promise<void>;
+  /** after the R2 delete, before the blobs rows are removed */
+  afterR2Delete?: () => Promise<void>;
 }
 
 // A blob is dead when nothing retained references it and nobody touched it for a day. One definition, used by both
-// the owner delete and the blobs delete of a batch, so they agree inside the batch's transaction.
-const DEAD_BLOB = `b.created_at < ?1 AND b.last_seen_at < ?1
+// statements of the marking batch, so they agree inside the batch's transaction.
+const DEAD_BLOB = `b.deleting = 0 AND b.created_at < ?1 AND b.last_seen_at < ?1
    AND NOT EXISTS (SELECT 1 FROM snapshot_blobs sb WHERE sb.blob_id = b.id AND sb.dead = 0)
    AND NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.manifest_blob = b.id)`;
 
 /**
- * Delete R2 blobs not referenced by any retained snapshot and not touched in the last 24h.
+ * Delete R2 blobs not referenced by any retained snapshot and not touched in the last 24h (WS-11).
  *
- * Order matters (WS-11): the ownership rows and the blobs rows go in ONE D1 batch (one transaction), before anything
- * is deleted in R2. From then on blobsCheck and commit see the blob as not owned, so a device re-uploads it instead of
- * referencing it. A re-upload that races the R2 delete is handled twice: the R2 delete skips every id that has a
- * blobs row again, and blobPut verifies the object after writing its rows and re-writes it when it vanished.
+ * Three steps, each safe to repeat and to stop after:
+ *  1. ONE D1 batch deletes the ownership rows and marks the blobs row `deleting = 1`. From then on check and commit see
+ *     the blob as not owned, and blobPut answers 503 for the id (it cannot start owning it again), so nothing can come
+ *     to depend on the object.
+ *  2. The R2 objects are deleted.
+ *  3. Only then the blobs rows still marked `deleting` are removed. A crash between the steps leaves rows marked
+ *     `deleting`: the next run finishes them first.
  */
 export async function gcBlobs(env: Env, now: number, hooks: GcHooks = {}): Promise<number> {
   const cutoff = now - GC_GRACE_MS;
   let total = 0;
+  const finish = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    await env.BLOBS.delete(ids.map((id) => blobKey(id)));
+    if (hooks.afterR2Delete) await hooks.afterR2Delete();
+    await env.DB.prepare("DELETE FROM blobs WHERE deleting = 1 AND id IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(ids)).run();
+  };
+  // leftovers of an earlier run that stopped between the steps
+  for (let i = 0; i < 100; i++) {
+    const { results } = await env.DB.prepare("SELECT id FROM blobs WHERE deleting = 1 LIMIT 500").all<{ id: string }>();
+    if (results.length === 0) break;
+    await finish(results.map((r) => r.id));
+    total += results.length;
+  }
   for (let i = 0; i < 100; i++) {
     const { results: cand } = await env.DB.prepare(`SELECT b.id AS id FROM blobs b WHERE ${DEAD_BLOB} ORDER BY b.id LIMIT 500`)
       .bind(cutoff)
       .all<{ id: string }>();
     if (cand.length === 0) break;
     const ids = JSON.stringify(cand.map((r) => r.id));
-    const [, del] = await env.DB.batch([
+    const [, marked] = await env.DB.batch([
       env.DB.prepare(
         `DELETE FROM blob_owners WHERE blob_id IN (SELECT b.id FROM blobs b WHERE b.id IN (SELECT value FROM json_each(?2)) AND ${DEAD_BLOB})`,
       ).bind(cutoff, ids),
       env.DB.prepare(
-        `DELETE FROM blobs WHERE id IN (SELECT b.id FROM blobs b WHERE b.id IN (SELECT value FROM json_each(?2)) AND ${DEAD_BLOB})
-         RETURNING id, size`,
+        `UPDATE blobs SET deleting = 1 WHERE id IN (SELECT b.id FROM blobs b WHERE b.id IN (SELECT value FROM json_each(?2)) AND ${DEAD_BLOB})
+         RETURNING id`,
       ).bind(cutoff, ids),
     ]);
-    const gone = ((del?.results ?? []) as { id: string; size: number }[]).map((r) => r.id);
+    const gone = ((marked?.results ?? []) as { id: string }[]).map((r) => r.id);
     if (hooks.afterD1Delete) await hooks.afterD1Delete();
-    if (gone.length > 0) {
-      // skip anything that was registered again since the D1 delete
-      const back = await env.DB.prepare("SELECT id FROM blobs WHERE id IN (SELECT value FROM json_each(?1))")
-        .bind(JSON.stringify(gone))
-        .all<{ id: string }>();
-      const keep = new Set(back.results.map((r) => r.id));
-      const doomed = gone.filter((id) => !keep.has(id));
-      if (doomed.length) await env.BLOBS.delete(doomed.map((id) => blobKey(id)));
-    }
+    await finish(gone);
     // QUOTA HOOK: used_bytes -= size (the blob_owners rows deleted above named the accounts)
     total += gone.length;
     if (gone.length === 0 || cand.length < 500) break; // nothing changed (candidates touched meanwhile) or last page

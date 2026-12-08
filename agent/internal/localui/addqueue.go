@@ -128,6 +128,9 @@ func (q *addQueue) next() *addItem {
 			return i
 		}
 	}
+	// No work left. The worker stops in the same critical section that found the queue empty: an enqueue or retry
+	// after this point sees running == false and starts a new worker (otherwise its item would wait for nobody).
+	q.running = false
 	return nil
 }
 
@@ -150,11 +153,6 @@ func (s *Server) startAddQueue() {
 	s.jobs.wg.Add(1)
 	go func() {
 		defer s.jobs.wg.Done()
-		defer func() {
-			q.mu.Lock()
-			q.running = false
-			q.mu.Unlock()
-		}()
 		for {
 			it := q.next()
 			if it == nil {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -44,9 +45,12 @@ func TestAddQueueSurvivesReload(t *testing.T) {
 	defer stop()
 	release := make(chan struct{})
 	var order []string
+	var omu sync.Mutex
 	srv.addRun = func(it *addItem) error {
 		srv.addq.update(it, func(i *addItem) { i.Line = "Copying files" })
+		omu.Lock()
 		order = append(order, it.Name)
+		omu.Unlock()
 		<-release
 		if it.Name == "Shop" {
 			return errors.New("browser is open")
@@ -85,6 +89,8 @@ func TestAddQueueSurvivesReload(t *testing.T) {
 	if v.Items[0].State != qDone || v.Items[1].State != qFailed || !strings.Contains(v.Items[1].Error, "browser is open") || v.Fin != 2 {
 		t.Fatalf("final state: %+v", v)
 	}
+	omu.Lock()
+	defer omu.Unlock()
 	if strings.Join(order, ",") != "Work,Shop" {
 		t.Fatalf("order %v", order)
 	}
@@ -98,5 +104,45 @@ func TestAddQueueSurvivesReload(t *testing.T) {
 	srv.addq.clearFinished()
 	if n := len(getQueue(t, srv).Items); n != 0 {
 		t.Fatalf("%d items left after dismiss", n)
+	}
+}
+
+// A worker that has just found the queue empty must not swallow the next enqueue: the item has to run every time
+// (the old code reset "running" after the worker left the lock, so an enqueue in between never started a worker).
+func TestAddQueueNoLostWakeup(t *testing.T) {
+	srv := &Server{jobs: newJobStore()}
+	srv.addRun = func(it *addItem) error { return nil }
+	const ulid = "01HZX0000000000000000000A0"
+	for n := 0; n < 5000; n++ {
+		if !srv.addq.enqueue(ulid, "Work", "firefox") {
+			t.Fatalf("iteration %d: enqueue refused (a previous item never finished)", n)
+		}
+		srv.startAddQueue()
+		deadline := time.Now().Add(5 * time.Second)
+		for srv.addq.active() {
+			if time.Now().After(deadline) {
+				t.Fatalf("iteration %d: item never ran (lost wakeup)", n)
+			}
+			time.Sleep(50 * time.Microsecond)
+		}
+		srv.addq.clearFinished()
+	}
+}
+
+// Deterministic form of the same bug: the moment the worker learns that the queue is empty it must no longer count as
+// running, in the same critical section. Otherwise an enqueue right after sees "running" and starts nobody.
+func TestAddQueueWorkerStopsWhereItFindsNothing(t *testing.T) {
+	var q addQueue
+	q.running = true // a worker is in its loop
+	if q.next() != nil {
+		t.Fatal("empty queue returned an item")
+	}
+	if q.running {
+		t.Fatal("the worker still counts as running after it found the queue empty")
+	}
+	q.enqueue("01HZX0000000000000000000A0", "Work", "firefox")
+	q.running = true
+	if it := q.next(); it == nil || !q.running {
+		t.Fatal("a waiting item must be returned and the worker keeps running")
 	}
 }

@@ -33,34 +33,51 @@ describe("WS-11: GC versus blob reuse", () => {
     expect(await env.BLOBS.head(r2key(id))).toBeNull();
   });
 
-  it("a re-upload that lands between the GC's D1 delete and its R2 delete keeps the object", async () => {
+  it("an upload while the GC is between its steps is told to retry; afterwards it works and the object is whole", async () => {
     const d = await enrollDevice();
     const bytes = crypto.getRandomValues(new Uint8Array(64));
     const id = await putBlob(d, bytes);
     const now = Date.now();
     await ageBlob(id, now);
+    const put = () => call(`/api/blobs/${id}`, { method: "PUT", token: d.access, body: bytes });
+    const seen: number[] = [];
     await gcBlobs(e(), now, {
-      afterD1Delete: async () => {
-        const r = await call(`/api/blobs/${id}`, { method: "PUT", token: d.access, body: bytes });
-        expect(r.status).toBe(200); // the object still exists in R2, so this is the "existed" path
-      },
+      // the exact interleaving of the old code: rows gone, object still there
+      afterD1Delete: async () => void seen.push((await put()).status),
+      // and after the object is gone but before the row is removed
+      afterR2Delete: async () => void seen.push((await put()).status),
     });
+    expect(seen).toEqual([503, 503]);
+    expect(await env.DB.prepare("SELECT 1 AS x FROM blob_owners WHERE blob_id = ?1").bind(id).first()).toBeNull();
+    expect(await env.DB.prepare("SELECT 1 AS x FROM blobs WHERE id = ?1").bind(id).first()).toBeNull();
+    expect(await env.BLOBS.head(r2key(id))).toBeNull();
+    // the device retries: the blob is registered again with its object
+    expect((await put()).status).toBe(201);
     expect(await env.BLOBS.head(r2key(id))).not.toBeNull();
-    const owned = await env.DB.prepare("SELECT 1 AS x FROM blob_owners WHERE blob_id = ?1").bind(id).first();
-    expect(owned).not.toBeNull();
-    const row = await env.DB.prepare("SELECT 1 AS x FROM blobs WHERE id = ?1").bind(id).first();
-    expect(row).not.toBeNull();
+    expect(await env.DB.prepare("SELECT 1 AS x FROM blob_owners WHERE blob_id = ?1").bind(id).first()).not.toBeNull();
+    expect((await jsonOf(await call("/api/blobs/check", { method: "POST", token: d.access, json: { ids: [id] } }))).missing).toEqual([]);
   });
 
-  it("an upload that finds the object already deleted writes it back", async () => {
+  it("a GC that died after marking is finished by the next run", async () => {
     const d = await enrollDevice();
-    const bytes = crypto.getRandomValues(new Uint8Array(64));
-    const id = await putBlob(d, bytes);
+    const id = await putBlob(d);
+    await env.DB.prepare("UPDATE blobs SET deleting = 1 WHERE id = ?1").bind(id).run();
+    await env.DB.prepare("DELETE FROM blob_owners WHERE blob_id = ?1").bind(id).run();
+    expect(await gcBlobs(e(), Date.now())).toBe(1);
+    expect(await env.BLOBS.head(r2key(id))).toBeNull();
+    expect(await env.DB.prepare("SELECT 1 AS x FROM blobs WHERE id = ?1").bind(id).first()).toBeNull();
+  });
+
+  it("an object with no rows (a GC that died) is garbage: a fresh upload of that id replaces it", async () => {
+    const d = await enrollDevice();
+    const id = await putBlob(d, crypto.getRandomValues(new Uint8Array(64)));
     await env.DB.prepare("DELETE FROM blobs WHERE id = ?1").bind(id).run();
     await env.DB.prepare("DELETE FROM blob_owners WHERE blob_id = ?1").bind(id).run();
-    // the object is still there: a re-upload registers it again
-    expect((await call(`/api/blobs/${id}`, { method: "PUT", token: d.access, body: bytes })).status).toBe(200);
-    expect(await env.BLOBS.head(r2key(id))).not.toBeNull();
+    const fresh = crypto.getRandomValues(new Uint8Array(64)); // same id, other ciphertext
+    expect((await call(`/api/blobs/${id}`, { method: "PUT", token: d.access, body: fresh })).status).toBe(201);
+    const got = new Uint8Array(await (await env.BLOBS.get(r2key(id)))!.arrayBuffer());
+    expect(got).toEqual(fresh);
+    expect(await env.DB.prepare("SELECT 1 AS x FROM blob_owners WHERE blob_id = ?1").bind(id).first()).not.toBeNull();
   });
 });
 
@@ -110,15 +127,45 @@ describe("WS-13: pre-0.5.1 key verifiers", () => {
     const { email, a, keyId, vote, stored } = await setup();
     await vote(a, await sha(GOOD));
     const pend = await jsonOf(await call("/app/api/keys/pending-verifiers", { as: email }));
-    expect(pend.pending).toEqual([expect.objectContaining({ key_id: keyId, device_id: a.deviceId })]);
+    const gh = (await sha(GOOD)).slice(0, 8);
+    expect(pend.pending).toEqual([expect.objectContaining({ key_id: keyId, hash_prefix: gh, votes: 1, disagree: false, devices: [expect.objectContaining({ device_id: a.deviceId })] })]);
+    expect(JSON.stringify(pend)).not.toContain(await sha(GOOD)); // only the prefix is shown
     const url = `/app/api/keys/${keyId}/verifier/accept`;
     const stranger = freshEmail("v13x");
     await ensureAccount(stranger);
     expect((await call(url, { method: "POST", as: stranger, json: { device_id: a.deviceId } })).status).toBe(404);
     expect((await call(url, { method: "POST", token: a.access, json: { device_id: a.deviceId } })).status).toBeGreaterThanOrEqual(400);
     expect(await stored()).toBeNull();
-    expect((await call(url, { method: "POST", as: email, json: { device_id: a.deviceId } })).status).toBe(200);
+    expect((await call(url, { method: "POST", as: email, json: { device_id: a.deviceId, hash_prefix: "00000000" } })).status).toBe(404); // not what was shown
+    expect((await call(url, { method: "POST", as: email, json: { device_id: a.deviceId, hash_prefix: gh } })).status).toBe(200);
     expect(await stored()).toBe(await sha(GOOD));
+    const src = await env.DB.prepare("SELECT verifier_source AS s FROM account_keys WHERE key_id = ?1").bind(keyId).first<{ s: string }>();
+    expect(src!.s).toBe("accept");
+    const log = await env.DB.prepare("SELECT detail FROM audit_log WHERE action = 'key.verifier_accept' AND target = ?1").bind(keyId).first<{ detail: string }>();
+    expect(JSON.parse(log!.detail)).toMatchObject({ device: a.deviceId, hash_prefix: gh });
+  });
+
+  it("disagreeing proposals are listed as separate groups, flagged, each with its own votes", async () => {
+    const { email, a, b, keyId, vote } = await setup();
+    await vote(a, await sha(GOOD));
+    await vote(b, await sha(EVIL));
+    const pend = (await jsonOf(await call("/app/api/keys/pending-verifiers", { as: email }))).pending;
+    expect(pend.length).toBe(2);
+    expect(pend.every((g: any) => g.key_id === keyId && g.disagree === true && g.votes === 1)).toBe(true);
+    expect(new Set(pend.map((g: any) => g.hash_prefix)).size).toBe(2);
+  });
+
+  it("two devices agreeing is audited with both device ids and the hash prefix, and marks the source", async () => {
+    const { a, b, keyId, vote, stored } = await setup();
+    await vote(a, await sha(GOOD));
+    await vote(b, await sha(GOOD));
+    expect(await stored()).toBe(await sha(GOOD));
+    const row = await env.DB.prepare("SELECT detail FROM audit_log WHERE action = 'key.verifier_promoted' AND target = ?1").bind(keyId).first<{ detail: string }>();
+    const d = JSON.parse(row!.detail);
+    expect(d.devices.sort()).toEqual([a.deviceId, b.deviceId].sort());
+    expect(d.hash_prefix).toBe((await sha(GOOD)).slice(0, 8));
+    const src = await env.DB.prepare("SELECT verifier_source AS s FROM account_keys WHERE key_id = ?1").bind(keyId).first<{ s: string }>();
+    expect(src!.s).toBe("votes");
   });
 
   it("an admin can reset an affected key: verifier and proposals are cleared and the holders propose again", async () => {
@@ -128,13 +175,21 @@ describe("WS-13: pre-0.5.1 key verifiers", () => {
     const acc = (await jsonOf(await call("/api/me", { token: a.access }))).account.id;
     const url = `/app/api/admin/accounts/${acc}/keys/${keyId}/verifier/reset`;
     expect((await call(url, { method: "POST", as: email })).status).toBe(403); // not an admin
-    expect((await call(url, { method: "POST", as: ADMIN })).status).toBe(200);
+    // set when the key was created (or by the old Worker): refused unless forced
+    const refused = await call(url, { method: "POST", as: ADMIN, json: {} });
+    expect(refused.status).toBe(409);
+    expect((await jsonOf(refused)).error).toBe("verifier_from_creation");
+    expect(await stored()).not.toBeNull();
+    expect((await call(url, { method: "POST", as: ADMIN, json: { force: true } })).status).toBe(200);
     expect(await stored()).toBeNull();
     await vote(a, await sha(GOOD));
     await vote(b, await sha(GOOD));
     expect(await stored()).toBe(await sha(GOOD));
+    // a verifier that came from votes resets without force
+    expect((await call(url, { method: "POST", as: ADMIN, json: {} })).status).toBe(200);
+    expect(await stored()).toBeNull();
     const log = await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'key.verifier_reset' AND target = ?1").bind(keyId).first<{ n: number }>();
-    expect(log!.n).toBe(1);
+    expect(log!.n).toBe(2);
   });
 });
 
@@ -146,6 +201,9 @@ describe("WS-15: dev bypass needs a second variable", () => {
     expect(r.status).toBe(503);
     const wrong = withVars({ DEV_BYPASS_ACCESS: "true", DEV_BYPASS_LOCAL_ONLY: "true", ACCESS_TEAM_DOMAIN: "", ACCESS_AUD: "" });
     expect((await worker.fetch(new Request("http://localhost/app/api/session"), wrong)).status).toBe(503);
+    // a configured Access AUD (production always has one) refuses the bypass even when both variables are set
+    const withAud = withVars({ ACCESS_TEAM_DOMAIN: "team.example.org", ACCESS_AUD: "aud123" });
+    expect((await worker.fetch(new Request("http://localhost/app/api/session"), withAud)).status).toBe(401);
     // both set (the test setup): works on loopback, still refused on a real hostname
     const both = withVars({ ACCESS_TEAM_DOMAIN: "", ACCESS_AUD: "" });
     expect((await worker.fetch(new Request("http://localhost/app/api/session"), both)).status).toBe(200);
@@ -195,6 +253,25 @@ describe("PF-5: head reads come from D1", () => {
     const next = await commitOn(d, pid, c2id); // a device that read it can commit on top
     expect(next.status).toBe(201);
     expect(await head(d, pid)).toBe((await jsonOf(next)).id);
+  });
+
+  it("a commit on the stale base is refused with 409 when D1 already moved on (no fork)", async () => {
+    const d = await enrollDevice();
+    const pid = await newProfile(d);
+    const c1 = await jsonOf(await commitOn(d, pid, null));
+    const c2id = ulid();
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO snapshots (id, profile_id, layer, parent_id, device_id, created_at, size, manifest_blob, ref_parent, ref_base)
+         SELECT ?1, profile_id, layer, id, device_id, ?2, 1, manifest_blob, id, 0 FROM snapshots WHERE id = ?3`,
+      ).bind(c2id, Date.now(), c1.id),
+      env.DB.prepare("UPDATE layer_heads SET snapshot_id = ?1 WHERE profile_id = ?2 AND layer = 'firefox'").bind(c2id, pid),
+    ]);
+    // the Durable Object still says c1: a commit on c1 must not be accepted
+    const stale = await commitOn(d, pid, c1.id);
+    expect(stale.status).toBe(409);
+    expect((await jsonOf(stale)).head).toBe(c2id);
+    expect(await head(d, pid)).toBe(c2id);
   });
 });
 

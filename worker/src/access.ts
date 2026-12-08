@@ -24,12 +24,12 @@ const DEV_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 export const DEV_BYPASS_CONFIRM = "this-is-a-local-dev-server";
 
 /**
- * Both variables must agree. DEV_BYPASS_ACCESS alone (one mistaken edit or "wrangler deploy --var") does nothing: the
+ * Three independent guards: both variables must agree, and ACCESS_AUD must be empty (a real deployment always has it). DEV_BYPASS_ACCESS alone (one mistaken edit or "wrangler deploy --var") does nothing: the
  * second, independent variable exists only in the test setups (worker/vitest.config.ts, agent/scripts/e2e-worker.sh,
  * worker/.dev.vars) and is not in wrangler.toml. The request hostname is checked on top of that (verifyAccess).
  */
 export function devBypassEnabled(env: Env): boolean {
-  return env.DEV_BYPASS_ACCESS === "true" && env.DEV_BYPASS_LOCAL_ONLY === DEV_BYPASS_CONFIRM;
+  return env.DEV_BYPASS_ACCESS === "true" && env.DEV_BYPASS_LOCAL_ONLY === DEV_BYPASS_CONFIRM && !env.ACCESS_AUD;
 }
 
 /** Test helper. */

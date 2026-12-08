@@ -20,6 +20,7 @@ import type {
   LocalProfile,
   LocalStatus,
   SetupItem,
+  PendingVerifier,
   QueueItemDto,
   SetupItemResult,
   SetupState,
@@ -192,8 +193,8 @@ export interface RemoteBackend extends Backend {
   signup(): Promise<void>;
   renameAccount(name: string): Promise<void>;
   /** keys from before 0.5.1 whose check value a device proposed but no second device agreed to yet (WS-13) */
-  pendingVerifiers(): Promise<{ key_id: string; device_id: string; device_name: string; created_at: number }[]>;
-  acceptVerifier(keyId: string, deviceId: string): Promise<void>;
+  pendingVerifiers(): Promise<PendingVerifier[]>;
+  acceptVerifier(keyId: string, deviceId: string, hashPrefix: string): Promise<void>;
   /** what is behind a pending code (name, time, country, key fingerprint); never consumes it */
   previewEnrollment(code: string): Promise<EnrollPreview>;
   approve(code: string): Promise<void>;
@@ -341,10 +342,10 @@ export function makeRemote(): RemoteBackend {
       await http("PATCH", "api/account", { name });
     },
     async pendingVerifiers() {
-      return (await get<{ pending: { key_id: string; device_id: string; device_name: string; created_at: number }[] }>("api/keys/pending-verifiers")).pending;
+      return (await get<{ pending: PendingVerifier[] }>("api/keys/pending-verifiers")).pending;
     },
-    async acceptVerifier(keyId, deviceId) {
-      await http("POST", `api/keys/${enc(keyId)}/verifier/accept`, { device_id: deviceId });
+    async acceptVerifier(keyId, deviceId, hashPrefix) {
+      await http("POST", `api/keys/${enc(keyId)}/verifier/accept`, { device_id: deviceId, hash_prefix: hashPrefix });
     },
     async overview() {
       const o = await get<Overview>("api/overview");

@@ -354,6 +354,15 @@ export interface QueueItemDto {
   line: string;
   error?: string;
 }
+/** A proposed check value for an old key, grouped by value (several groups for one key: the devices disagree). */
+export interface PendingVerifier {
+  key_id: string;
+  hash_prefix: string;
+  votes: number;
+  devices: { device_id: string; device_name: string }[];
+  disagree: boolean;
+  created_at: number;
+}
 export interface JobState {
   id: string;
   kind: string;
@@ -402,7 +411,7 @@ export interface AdminAccount {
   identities: { email: string; created_at: number; last_login_at: number | null }[];
   devices: { id: string; name: string; created_at: number; last_seen_at: number | null; revoked_at: number | null }[];
   profiles: { id: string; name: string; key_id: string | null; created_at: number; deleted_at: number | null }[];
-  keys: { key_id: string; created_at: number }[];
+  keys: { key_id: string; created_at: number; /** how the check value was set: null = at creation; only 'votes' and 'accept' can be reset */ verifier_source?: "votes" | "accept" | null }[];
 }
 export interface SignupRequest {
   email: string;

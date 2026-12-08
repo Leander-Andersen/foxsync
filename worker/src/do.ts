@@ -60,6 +60,19 @@ export class ProfileDO extends DurableObject<Env> {
     this.ctx.storage.sql.exec("INSERT OR REPLACE INTO heads (layer, snapshot_id) VALUES (?, ?)", layer, id);
   }
 
+  /** The layer's head as D1 has it; the DO's own copy is repaired to match. */
+  private async syncHead(profileId: string, layer: Layer): Promise<string | null> {
+    const mine = this.readHead(layer);
+    const d1 = await this.env.DB.prepare("SELECT snapshot_id FROM layer_heads WHERE profile_id = ?1 AND layer = ?2")
+      .bind(profileId, layer)
+      .first<{ snapshot_id: string }>();
+    if (d1 && d1.snapshot_id !== mine) {
+      this.writeHead(layer, d1.snapshot_id);
+      return d1.snapshot_id;
+    }
+    return mine;
+  }
+
   async head(layer: Layer): Promise<string | null> {
     return this.readHead(layer);
   }
@@ -89,17 +102,10 @@ export class ProfileDO extends DurableObject<Env> {
 
   commit(input: CommitInput): Promise<CommitResult> {
     return this.serial(async () => {
-      let head = this.readHead(input.layer);
-      if (input.base !== head) {
-        // D1 is written before the DO moves its head (PF-5: readers use D1). If a crash left the DO behind, D1 is right.
-        const d1 = await this.env.DB.prepare("SELECT snapshot_id FROM layer_heads WHERE profile_id = ?1 AND layer = ?2")
-          .bind(input.profileId, input.layer)
-          .first<{ snapshot_id: string }>();
-        if (d1 && d1.snapshot_id !== head) {
-          this.writeHead(input.layer, d1.snapshot_id);
-          head = d1.snapshot_id;
-        }
-      }
+      // D1 is the truth (PF-5): it is written before the DO moves its own head, and readers use it. Read it on EVERY
+      // commit, not only on a mismatch: after a crash between the two writes the DO is behind, and a commit on the
+      // stale base would otherwise be accepted and fork the newer head away.
+      const head = await this.syncHead(input.profileId, input.layer);
       if (input.base !== head) return { status: "conflict", head };
       if (!(await this.env.BLOBS.head(blobKey(input.manifestBlob)))) return { status: "manifest_missing" };
 
@@ -167,6 +173,7 @@ export class ProfileDO extends DurableObject<Env> {
   /** Rollback / admin: point a layer's head at an existing snapshot of that layer. */
   setHead(profileId: string, layer: Layer, snapshotId: string): Promise<SetHeadResult> {
     return this.serial(async () => {
+      await this.syncHead(profileId, layer); // a crashed earlier write is settled before this one
       const snap = await this.env.DB.prepare("SELECT 1 AS ok FROM snapshots WHERE id = ?1 AND profile_id = ?2 AND layer = ?3")
         .bind(snapshotId, profileId, layer)
         .first();

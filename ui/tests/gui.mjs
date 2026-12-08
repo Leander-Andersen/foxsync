@@ -530,17 +530,12 @@ await step("web: a device row and an admin account row each open their page when
   await p.getByTestId("crumbs").waitFor();
   return (await crumbs()).startsWith("Admin / Accounts / ");
 });
-await step("admin: Reset check value on an account's key asks first, then clears it and is audited", async () => {
+await step("admin: a key whose check value was set at creation has no Reset check value button", async () => {
   const p = await newPage();
-  await p.goto(REMOTE + "#/admin/accounts");
-  await p.getByRole("table", { name: "Accounts" }).waitFor();
   const acc = (await api("/app/api/admin/accounts")).accounts[0];
   await p.goto(REMOTE + "#/admin/accounts/" + acc.id);
-  await p.getByTestId("reset-verifier").first().click();
-  await p.getByRole("dialog").getByRole("button", { name: "Reset", exact: true }).click();
-  await p.getByText("Check value reset.").waitFor();
-  const log = await api("/app/api/admin/audit?limit=20");
-  return JSON.stringify(log).includes("key.verifier_reset");
+  await p.getByRole("heading", { name: "Profiles and keys" }).waitFor();
+  return (await p.getByTestId("reset-verifier").count()) === 0;
 });
 await step("remote 360px: overview, profile, device, conflicts, admin accounts do not scroll sideways", async () => {
   const p = await newPage({ viewport: { width: 360, height: 740 } });

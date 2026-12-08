@@ -51,7 +51,7 @@ Legend: **0.7.1** = being fixed now, **decide** = needs the owner, **later** = p
 | WS-10 | Enrollment IP hash is unsalted | **0.7.1** |
 | WS-11 | Rare GC/blob-reuse race can orphan a blob | **0.11.0** (DESIGN section 51) |
 | WS-12 | No rate limit/audit on wrong approval codes | **0.7.1** |
-| WS-13 | Pre-0.5.1 keys: first device to set a verifier wins | **0.11.0** (two devices must agree, or the owner accepts; admin reset) |
+| WS-13 | Pre-0.5.1 keys: first device to set a verifier wins | **0.11.0** (two devices must agree, or the owner accepts on the Account page; admin reset) |
 | WS-14 | Variant reports accept foreign profile ids (nothing leaks) | **0.7.1** |
 | WS-15 | Dev bypass guarded by one variable + hostname | **0.11.0** (second variable `DEV_BYPASS_LOCAL_ONLY`) |
 | WS-16 | Admin powers and "no key rotation on revoke" not in the threat model doc | **0.11.0** (DESIGN section 5.1) |

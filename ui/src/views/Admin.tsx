@@ -356,9 +356,11 @@ function AccountDetail({ id }: { id: string }) {
                 a.keys.map((k) => (
                   <span key={k.key_id}>
                     <KeyId id={k.key_id} /> {a.primary_key_id === k.key_id && <Pill level="info">Primary</Pill>}{" "}
+                    {k.verifier_source && (
                     <button class="btn sm ghost" data-testid="reset-verifier" title="Clear this key's check value and pending proposals; its devices propose it again" onClick={() => setResetKey(k.key_id)}>
                       Reset check value
-                    </button>{" "}
+                    </button>
+                    )}{" "}
                   </span>
                 ))
               )}
