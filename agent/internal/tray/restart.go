@@ -10,6 +10,6 @@ func init() {
 		if exe == "" {
 			return
 		}
-		_ = platform.ReExec(exe, os.Args, os.Environ())
+		_ = platform.ReExec(platform.RelaunchPath(exe), os.Args, os.Environ())
 	}
 }

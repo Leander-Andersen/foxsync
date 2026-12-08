@@ -205,26 +205,28 @@ function Install-Foxsync {
     Say 'added the foxsync folder to your PATH (open a new terminal to use it)'
   }
 
-  # Start Menu shortcut (opens the GUI)
-  try {
-    $shell = New-Object -ComObject WScript.Shell
-    $lnk = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'foxsync.lnk'))
-    $lnk.TargetPath = $exe
-    $lnk.Arguments = 'gui'
-    $lnk.WorkingDirectory = $dir
-    $lnk.WindowStyle = 7
-    $lnk.Save()
-  } catch { Say 'could not create the Start Menu shortcut; open foxsync with: foxsync gui' }
-
+  # the logon task and the tray's Run key; they also make foxsyncw.exe, the same program without a console window
   & $exe install-service
   if ($LASTEXITCODE -ne 0) { Say "could not install the background task now; foxsync tries again by itself once it runs (or run 'foxsync install-service')" }
   & $exe install-desktop | Out-Null
   if ($LASTEXITCODE -ne 0) { Say "could not set up the tray icon at login now; foxsync tries again by itself (or run 'foxsync install-desktop')" }
+  $gui = Join-Path $dir 'foxsyncw.exe'
+  if (-not (Test-Path -LiteralPath $gui)) { $gui = $exe }
+
+  # Start Menu shortcut (opens the GUI)
+  try {
+    $shell = New-Object -ComObject WScript.Shell
+    $lnk = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'foxsync.lnk'))
+    $lnk.TargetPath = $gui
+    $lnk.Arguments = 'gui'
+    $lnk.WorkingDirectory = $dir
+    $lnk.Save()
+  } catch { Say 'could not create the Start Menu shortcut; open foxsync with: foxsync gui' }
 
   if ($env:FOXSYNC_NO_GUI -or $env:FOXSYNC_NO_BROWSER) {
     Say 'installed; to finish the setup run: foxsync gui'
   } else {
-    Start-Process -FilePath $exe -ArgumentList 'tray' -WindowStyle Hidden
+    Start-Process -FilePath $gui -ArgumentList 'tray' -WindowStyle Hidden
     Say 'installed; opening foxsync to finish the setup'
     & $exe gui --server $Origin
     if ($LASTEXITCODE -ne 0) { Say ('could not start the GUI; run: foxsync gui --server ' + $Origin) }

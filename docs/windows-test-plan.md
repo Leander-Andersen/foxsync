@@ -76,11 +76,20 @@ a test server, and the dev signing key for that server (never the release key). 
 5. SmartScreen: from `iex` there should be no prompt; also try downloading the exe in a browser and running it, to record
    what the user sees ("unknown publisher").
 
-## 8. Self-update (after release.sh and internal/release carry the Windows file, DESIGN 52.3)
+## 8. Self-update (DESIGN 52.3)
 
-Publish 0.11.0-b.2 to the test server with the exe in the manifest; `foxsync update` must rename the running exe to `.prev`,
-write the new one, and restart through a detached process; `foxsync version` shows the new version, the task still works,
-`foxsync update --rollback` (if present) puts `.prev` back.
+Publish 0.11.0-b.2 with `release.sh` to the test server (the Windows exe is in the manifest) and set it as the update
+target. `foxsync update` must rename the running exe to `.prev`, write the new one, and restart through a detached process;
+`foxsync version` shows the new version, the task still works, and `foxsyncw.exe` was rebuilt (its size equals foxsync.exe,
+last-write time is newer). Check no second daemon runs and no console window appears. `foxsync update --rollback` puts
+`.prev` back (check the floor refuses a version below it). Also set a target below the installed version (rollback) and
+watch the daemon follow it.
+
+## 8b. Window-less program
+
+- `Get-ChildItem $env:LOCALAPPDATA\foxsync` shows `foxsync.exe` and `foxsyncw.exe` of the same size. Starting
+  `foxsyncw.exe tray` shows no console window; `foxsync.exe version` in a terminal prints.
+- The task action (`schtasks /Query /TN foxsync /XML`), the Run key and the Start Menu shortcut all name `foxsyncw.exe`.
 
 ## 9. Things to record while testing
 

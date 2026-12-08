@@ -9,6 +9,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 
 	"foxsync/internal/paths"
+	"foxsync/internal/platform"
 )
 
 // On Windows the tray icon starts at login from the per-user Run key (no administrator needed). The Start Menu
@@ -31,7 +32,7 @@ func installLogin(_ paths.Env, exe string, dry bool) ([]string, error) {
 		return nil, err
 	}
 	defer k.Close()
-	return done, k.SetStringValue(runValue, `"`+exe+`" tray`)
+	return done, k.SetStringValue(runValue, `"`+platform.BackgroundExe(exe)+`" tray`)
 }
 
 func removeLogin(_ paths.Env, dry bool) ([]string, error) {

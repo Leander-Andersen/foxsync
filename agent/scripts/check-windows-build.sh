@@ -18,6 +18,20 @@ go build ./... || { echo "check-windows-build: go build failed for windows/amd64
 go vet ./... || { echo "check-windows-build: go vet failed for windows/amd64" >&2; exit 1; }
 go build -trimpath -o "$OUT/foxsync.exe" ./cmd/foxsync || { echo "check-windows-build: linking foxsync.exe failed" >&2; exit 1; }
 
+go build -trimpath -ldflags '-H=windowsgui' -o "$OUT/foxsyncw-real.exe" ./cmd/foxsync || { echo "check-windows-build: linking the windowsgui exe failed" >&2; exit 1; }
+# the agent makes foxsyncw.exe by changing the PE subsystem of foxsync.exe (internal/platform/guiexe.go): the Go linker
+# must agree about where that field is and what its values are (console 3, GUI 2)
+python3 -I - "$OUT/foxsync.exe" "$OUT/foxsyncw-real.exe" <<'PY'
+import struct, sys
+def subsystem(path):
+    b = open(path, "rb").read(4096)
+    pe = struct.unpack_from("<I", b, 0x3C)[0]
+    return struct.unpack_from("<H", b, pe + 24 + 68)[0]
+c, g = subsystem(sys.argv[1]), subsystem(sys.argv[2])
+if (c, g) != (3, 2):
+    sys.exit("PE subsystem fields are console=%d gui=%d, expected 3 and 2: update internal/platform/guiexe.go" % (c, g))
+PY
+
 python3 -I - "$OUT/foxsync.exe" <<'PY'
 import struct, sys
 b = open(sys.argv[1], "rb").read(4096)

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"foxsync/internal/api"
+	"foxsync/internal/platform"
 )
 
 // Updater fetches, verifies and installs releases from one server.
@@ -194,7 +195,8 @@ func (u *Updater) exe() (string, error) {
 			return "", err
 		}
 	}
-	return filepath.EvalSymlinks(p)
+	// the window-less copy on Windows (foxsyncw.exe) is made from foxsync.exe: that is the file an update replaces
+	return filepath.EvalSymlinks(platform.ConsoleExeFor(p))
 }
 
 // Apply installs the release described by the verified manifest m. It refuses a downgrade unless
@@ -278,8 +280,11 @@ func (u *Updater) Apply(ctx context.Context, m *Manifest, allowDowngrade bool) (
 		return res, errors.New("download sha256 does not match the signed manifest")
 	}
 	head := make([]byte, 4)
-	if _, err := tmp.ReadAt(head, 0); err != nil || string(head) != "\x7fELF" {
+	if _, err := tmp.ReadAt(head, 0); err != nil || !magicOK(name, head) {
 		_ = tmp.Close()
+		if strings.HasSuffix(name, ".exe") {
+			return res, errors.New("download is not a Windows executable")
+		}
 		return res, errors.New("download is not an ELF executable")
 	}
 	if err := tmp.Chmod(0o755); err != nil {
@@ -293,17 +298,10 @@ func (u *Updater) Apply(ctx context.Context, m *Manifest, allowDowngrade bool) (
 	if err := tmp.Close(); err != nil {
 		return res, err
 	}
-	// keep the old binary: hard link (same inode, so the running process is unaffected), copy as fallback
-	prev := exe + ".prev"
-	_ = os.Remove(prev)
-	if err := os.Link(exe, prev); err != nil {
-		if cerr := copyFile(exe, prev); cerr != nil {
-			return res, fmt.Errorf("cannot keep the previous binary: %w", cerr)
-		}
-	}
-	u.raiseFloor(m.MinVersion) // before the new binary is in place: a crash in between must not lose the floor
-	if err := os.Rename(tmpName, exe); err != nil {
-		return res, fmt.Errorf("replace binary: %w", err)
+	// u.raiseFloor runs before the new binary is in place: a crash in between must not lose the floor
+	prev, err := swapIn(tmpName, exe, func() { u.raiseFloor(m.MinVersion) })
+	if err != nil {
+		return res, err
 	}
 	res.Updated, res.Prev = true, prev
 	return res, nil
@@ -347,7 +345,7 @@ func (u *Updater) Rollback() (string, error) {
 			return "", fmt.Errorf("%w: the previous version is %s, the oldest this computer accepts is %s", ErrBelowFloor, v, f)
 		}
 	}
-	if err := os.Rename(prev, exe); err != nil {
+	if err := restorePrev(prev, exe); err != nil {
 		return "", err
 	}
 	return exe, nil

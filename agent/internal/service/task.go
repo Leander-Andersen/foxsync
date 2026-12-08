@@ -10,6 +10,7 @@ import (
 
 	"foxsync/internal/fsutil"
 	"foxsync/internal/paths"
+	"foxsync/internal/platform"
 )
 
 // Task is the Windows method (DESIGN section 52): a Task Scheduler task that starts `foxsync daemon` when the
@@ -101,7 +102,7 @@ var schtasks = func(args ...string) ([]byte, error) { return run("schtasks", arg
 
 // registerTask writes the XML next to the marker and registers it (replacing an existing task of the same name).
 func registerTask(env paths.Env, exe string) error {
-	xml := TaskXML(exe, taskUser())
+	xml := TaskXML(platform.BackgroundExe(exe), taskUser()) // the window-less copy on Windows
 	if err := fsutil.MkdirPrivate(env.DataDir); err != nil {
 		return err
 	}
@@ -120,7 +121,7 @@ func registerTask(env paths.Env, exe string) error {
 // RefreshTask re-registers the task when the program moved since it was registered. It never starts anything.
 func RefreshTask(env paths.Env, exe string) (bool, error) {
 	cur, err := os.ReadFile(taskMarkerPath(env))
-	if err != nil || string(cur) == string(utf16LE(TaskXML(exe, taskUser()))) {
+	if err != nil || string(cur) == string(utf16LE(TaskXML(platform.BackgroundExe(exe), taskUser()))) {
 		return false, nil
 	}
 	if err := checkExe(exe); err != nil {
