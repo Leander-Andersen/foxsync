@@ -25,7 +25,7 @@ type KeyIssue struct {
 
 const keyRegRetry = 10 * time.Minute // between attempts for one key within one process
 
-const msgNoVerifier = "the server cannot check this key yet. Open foxsync on a computer that already syncs this account once (it records the check on its next sync), or share the key from it; this computer retries by itself"
+const msgNoVerifier = "the server cannot check this key yet. Open foxsync on two computers that already sync this account (each records the check on its next sync; the account owner can also accept it on the Account page of the web app), or share the key from one of them; this computer retries by itself"
 
 // registerKey makes the server hold this device's own copy of key kid (installed locally from a recovery key),
 // or records the key's verifier when the server already holds this device's copy. Returns registered=true when

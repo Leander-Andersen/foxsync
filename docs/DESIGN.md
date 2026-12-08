@@ -2104,7 +2104,10 @@ An admin can clear a key's verifier and all votes (`POST /app/api/admin/accounts
 out for an account that already holds a wrong value. All three are audited. Old agents are unaffected: they post once,
 get `200` and, because `/api/me` stops listing the key as unverified for a device that voted, do not post again. A new
 verifier that needs the owner (an account with one device only) shows as `key_verifier_missing` on a recovery-key
-install until the owner accepts. This is Worker-only: the accept and reset calls have no GUI button yet.
+install until the owner accepts. GUI: the web app's Account page lists pending proposals with "Accept"; the admin account page has "Reset check value"
+next to each key. There is no CLI command for these two: they are owner and admin actions behind Cloudflare Access, and the
+CLI only holds a device token (a device that could accept its own proposal would defeat the rule). The devices' side needs no
+command: it proposes by itself on every key refresh.
 
 ### 51.3 WS-15: second guard on the dev bypass
 

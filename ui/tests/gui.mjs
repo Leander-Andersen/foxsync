@@ -534,7 +534,8 @@ await step("admin: Reset check value on an account's key asks first, then clears
   const p = await newPage();
   await p.goto(REMOTE + "#/admin/accounts");
   await p.getByRole("table", { name: "Accounts" }).waitFor();
-  await p.locator('tr[data-testid="account-row"]').first().locator("td").nth(2).click();
+  const acc = (await api("/app/api/admin/accounts")).accounts[0];
+  await p.goto(REMOTE + "#/admin/accounts/" + acc.id);
   await p.getByTestId("reset-verifier").first().click();
   await p.getByRole("dialog").getByRole("button", { name: "Reset", exact: true }).click();
   await p.getByText("Check value reset.").waitFor();
