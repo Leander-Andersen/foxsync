@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -67,6 +68,15 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 			owner[rel] = target
 			jobs = append(jobs, job{rel, e, r})
 		}
+	}
+	if skip := dropCaseClashes(owner, res); len(skip) > 0 {
+		kept := jobs[:0]
+		for _, j := range jobs {
+			if !skip[j.rel] {
+				kept = append(kept, j)
+			}
+		}
+		jobs = kept
 	}
 	// 1. files
 	for _, j := range jobs {
@@ -450,4 +460,37 @@ func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error)
 		return uuids, nil
 	}
 	return nil, nil
+}
+
+// caseInsensitiveFS: Windows treats README and readme as one file. A snapshot made on Linux can hold both.
+var caseInsensitiveFS = runtime.GOOS == "windows"
+
+// dropCaseClashes finds paths in owner that differ only by capitals. The first in path order is kept (the same choice on
+// every run), the others are returned as the set to skip, removed from owner, and warned about: writing both would
+// silently overwrite one with the other. Does nothing on a case-sensitive file system.
+func dropCaseClashes(owner map[string]string, res *ApplyResult) map[string]bool {
+	if !caseInsensitiveFS {
+		return nil
+	}
+	paths := make([]string, 0, len(owner))
+	for p := range owner {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	kept := map[string]string{}
+	var skip map[string]bool
+	for _, p := range paths {
+		k := strings.ToLower(p)
+		if first, clash := kept[k]; clash {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("skipped %s: it differs only by capitals from %s, and this file system treats them as one file", p, first))
+			delete(owner, p)
+			if skip == nil {
+				skip = map[string]bool{}
+			}
+			skip[p] = true
+			continue
+		}
+		kept[k] = p
+	}
+	return skip
 }

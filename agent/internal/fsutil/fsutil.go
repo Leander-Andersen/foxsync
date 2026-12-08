@@ -165,8 +165,12 @@ func WindowsUnsafeName(part string) bool {
 	if windowsReserved[stem] {
 		return true
 	}
-	if len(stem) == 4 && (strings.HasPrefix(stem, "COM") || strings.HasPrefix(stem, "LPT")) && stem[3] >= '1' && stem[3] <= '9' {
-		return true
+	// COM1-COM9 and LPT1-LPT9, also with the superscript digits (COM¹, COM², COM³) that Windows treats as devices too
+	if len(stem) >= 4 && (strings.HasPrefix(stem, "COM") || strings.HasPrefix(stem, "LPT")) {
+		switch rest := stem[3:]; rest {
+		case "1", "2", "3", "4", "5", "6", "7", "8", "9", "\u00b9", "\u00b2", "\u00b3":
+			return true
+		}
 	}
 	return false
 }
@@ -189,7 +193,9 @@ func ResolveUnder(root, rel string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if fi.Mode()&fs.ModeSymlink != 0 {
+		// a symlink, and on Windows a junction or any other reparse point (Go reports those as irregular), would let a
+		// write land outside root; devices and pipes are never part of a profile
+		if fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular|fs.ModeDevice|fs.ModeNamedPipe|fs.ModeSocket) != 0 {
 			return "", fmt.Errorf("refusing to follow symlink at %q", strings.Join(parts[:i+1], "/"))
 		}
 	}
