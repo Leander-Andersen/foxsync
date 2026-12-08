@@ -530,6 +530,17 @@ await step("web: a device row and an admin account row each open their page when
   await p.getByTestId("crumbs").waitFor();
   return (await crumbs()).startsWith("Admin / Accounts / ");
 });
+await step("admin: Reset check value on an account's key asks first, then clears it and is audited", async () => {
+  const p = await newPage();
+  await p.goto(REMOTE + "#/admin/accounts");
+  await p.getByRole("table", { name: "Accounts" }).waitFor();
+  await p.locator('tr[data-testid="account-row"]').first().locator("td").nth(2).click();
+  await p.getByTestId("reset-verifier").first().click();
+  await p.getByRole("dialog").getByRole("button", { name: "Reset", exact: true }).click();
+  await p.getByText("Check value reset.").waitFor();
+  const log = await api("/app/api/admin/audit?limit=20");
+  return JSON.stringify(log).includes("key.verifier_reset");
+});
 await step("remote 360px: overview, profile, device, conflicts, admin accounts do not scroll sideways", async () => {
   const p = await newPage({ viewport: { width: 360, height: 740 } });
   await p.goto(REMOTE);

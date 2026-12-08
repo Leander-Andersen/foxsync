@@ -166,6 +166,8 @@ export interface AdminApi {
   merge(target: string, source: string): Promise<void>;
   /** storage limit override in bytes; null = back to the default */
   setQuota(id: string, bytes: number | null): Promise<void>;
+  /** clear a key's check value and every pending proposal; its devices propose again (WS-13) */
+  resetVerifier(id: string, keyId: string): Promise<void>;
   signups(status: "pending" | "approved" | "denied" | "all"): Promise<SignupRequest[]>;
   approveSignup(email: string, opts: { account_id?: string; name?: string }): Promise<void>;
   denySignup(email: string): Promise<void>;
@@ -189,6 +191,9 @@ export interface RemoteBackend extends Backend {
   session(): Promise<Session>;
   signup(): Promise<void>;
   renameAccount(name: string): Promise<void>;
+  /** keys from before 0.5.1 whose check value a device proposed but no second device agreed to yet (WS-13) */
+  pendingVerifiers(): Promise<{ key_id: string; device_id: string; device_name: string; created_at: number }[]>;
+  acceptVerifier(keyId: string, deviceId: string): Promise<void>;
   /** what is behind a pending code (name, time, country, key fingerprint); never consumes it */
   previewEnrollment(code: string): Promise<EnrollPreview>;
   approve(code: string): Promise<void>;
@@ -282,6 +287,9 @@ export function makeRemote(): RemoteBackend {
     async detachEmail(id, email) {
       await http("DELETE", A + `accounts/${enc(id)}/identities/${enc(email)}`);
     },
+    async resetVerifier(id, keyId) {
+      await http("POST", A + `accounts/${enc(id)}/keys/${enc(keyId)}/verifier/reset`, {});
+    },
     async setQuota(id, bytes) {
       await http("PUT", A + `accounts/${enc(id)}/quota`, { quota_bytes: bytes });
     },
@@ -331,6 +339,12 @@ export function makeRemote(): RemoteBackend {
     },
     async renameAccount(name) {
       await http("PATCH", "api/account", { name });
+    },
+    async pendingVerifiers() {
+      return (await get<{ pending: { key_id: string; device_id: string; device_name: string; created_at: number }[] }>("api/keys/pending-verifiers")).pending;
+    },
+    async acceptVerifier(keyId, deviceId) {
+      await http("POST", `api/keys/${enc(keyId)}/verifier/accept`, { device_id: deviceId });
     },
     async overview() {
       const o = await get<Overview>("api/overview");

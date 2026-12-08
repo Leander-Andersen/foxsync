@@ -144,8 +144,48 @@ export function Account() {
         {isLocal() && keys.data && keys.data.held.length > 0 && <ShowRecoveryKey />}
       </section>
 
+      {!isLocal() && <PendingVerifiers />}
+
       {renaming && <RenameAccount current={name} onClose={() => setRenaming(false)} />}
     </>
+  );
+}
+
+/** Keys from before 0.5.1 whose check value only one device has proposed so far (WS-13): the owner can accept it. */
+function PendingVerifiers() {
+  const q = useAsync(() => remote().pendingVerifiers(), []);
+  const a = useAction();
+  if (!q.data || q.data.length === 0) return null;
+  return (
+    <section class="block" aria-label="Keys waiting for a check" data-testid="pending-verifiers">
+      <header>
+        <h2>Keys waiting for a check</h2>
+        <span class="sub">Old keys have no check value yet. A second device that holds the key sets it by itself; if you trust one device, accept its value here.</span>
+      </header>
+      {a.error && <ErrorBox error={a.error} />}
+      <div class="card pad stack">
+        {q.data.map((v) => (
+          <div key={v.key_id + v.device_id} class="row">
+            <span>
+              Key <KeyId id={v.key_id} /> proposed by <strong>{v.device_name}</strong>
+            </span>
+            <button
+              class="btn sm"
+              disabled={a.busy}
+              onClick={async () => {
+                await a.run(async () => {
+                  await remote().acceptVerifier(v.key_id, v.device_id);
+                  toast("Check value accepted.");
+                  q.reload();
+                });
+              }}
+            >
+              {a.busy && <Spinner />} Accept
+            </button>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 
