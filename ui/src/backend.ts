@@ -20,6 +20,7 @@ import type {
   LocalProfile,
   LocalStatus,
   SetupItem,
+  QueueItemDto,
   SetupItemResult,
   SetupState,
   Enrollment,
@@ -252,6 +253,12 @@ export interface LocalBackend extends Backend {
   enableBackgroundSync(): Promise<void>;
   setupRemoteProfiles(): Promise<{ id: string; name: string }[]>;
   setupSync(items: SetupItem[], onProgress?: (j: JobState) => void): Promise<{ items: SetupItemResult[] }>;
+  /** the agent-side "Add to browser" queue (survives a page reload; CLI: foxsync variant create) */
+  queueList(): Promise<{ items: QueueItemDto[]; finished: number }>;
+  queueAdd(logicalId: string, name: string, family: Family): Promise<{ queued: boolean }>;
+  queueRetry(id: number): Promise<void>;
+  queueRemove(id: number): Promise<void>;
+  queueClear(): Promise<void>;
   /** start a job and follow it; resolves with the job's result */
   job<T = any>(path: string, body: unknown, onProgress?: (j: JobState) => void): Promise<T>;
 }
@@ -468,6 +475,11 @@ export function makeLocal(): LocalBackend {
       return (await g<{ profiles: { id: string; name: string }[] }>("setup/remote-profiles")).profiles;
     },
     setupSync: (items, onProgress) => job("setup/sync", { items }, onProgress),
+    queueList: () => g("queue"),
+    queueAdd: (logical_id, name, family) => p("queue", { logical_id, name, family }),
+    queueRetry: async (id) => void (await p(`queue/${id}/retry`, {})),
+    queueRemove: async (id) => void (await p(`queue/${id}/remove`, {})),
+    queueClear: async () => void (await p("queue/clear", {})),
   };
 }
 

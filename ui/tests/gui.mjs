@@ -203,6 +203,10 @@ await step("Open in Firefox on the Waterfox profile: creates the linked variant 
   await local.getByText("shared by both browsers", { exact: false }).first().waitFor();
   await local.getByRole("dialog").getByRole("button", { name: "Add to Firefox", exact: true }).click();
   // 0.10.5: adding is queued, the dialog closes at once; wait for the queued add to finish
+  // 0.11.0: the queue lives in the agent, so a page reload still shows it (and its progress or result)
+  await local.getByTestId("queue-item").first().waitFor();
+  await local.reload();
+  await local.getByTestId("queue-item").first().waitFor({ timeout: 15_000 });
   await local.locator('[data-testid="queue-item"][data-state="done"]').first().waitFor({ timeout: 60_000 });
   await local.getByTestId("queue-clear").click();
   await local.getByRole("button", { name: "Open in Firefox" }).click();

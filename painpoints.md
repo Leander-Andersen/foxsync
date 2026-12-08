@@ -49,12 +49,12 @@ Legend: **0.7.1** = being fixed now, **decide** = needs the owner, **later** = p
 | WS-8 | Malformed JWT gives 500, not 401 | **0.7.1** |
 | WS-9 | One lost token-refresh reply revokes the device | **0.7.1** (grace window) |
 | WS-10 | Enrollment IP hash is unsalted | **0.7.1** |
-| WS-11 | Rare GC/blob-reuse race can orphan a blob | later |
+| WS-11 | Rare GC/blob-reuse race can orphan a blob | **0.11.0** (DESIGN section 51) |
 | WS-12 | No rate limit/audit on wrong approval codes | **0.7.1** |
-| WS-13 | Pre-0.5.1 keys: first device to set a verifier wins | later (rare; fixable by an admin) |
+| WS-13 | Pre-0.5.1 keys: first device to set a verifier wins | **0.11.0** (two devices must agree, or the owner accepts; admin reset) |
 | WS-14 | Variant reports accept foreign profile ids (nothing leaks) | **0.7.1** |
-| WS-15 | Dev bypass guarded by one variable + hostname | later (add a second guard) |
-| WS-16 | Admin powers and "no key rotation on revoke" not in the threat model doc | later (docs) |
+| WS-15 | Dev bypass guarded by one variable + hostname | **0.11.0** (second variable `DEV_BYPASS_LOCAL_ONLY`) |
+| WS-16 | Admin powers and "no key rotation on revoke" not in the threat model doc | **0.11.0** (DESIGN section 5.1) |
 | AS-4 | Crafted extension id could delete *.xpi outside the profile | **0.7.1** |
 | AS-5 | Delete/link/config writes race the daemon (no lock) | **0.7.1** |
 | AS-6 | Server names printed raw to terminal; markup in notifications | **0.7.1** |
@@ -76,14 +76,14 @@ Legend: **0.7.1** = being fixed now, **decide** = needs the owner, **later** = p
 | PF-2 | high | 8 MiB buffer allocated per file while hashing (2.5 GB allocated per push in the benchmark) | **0.7.1** |
 | PF-3 | high | The ~110 MB common layer is extension XPIs + extension storage, likely a blocker's rebuildable cache, kept daily for 365 days | **0.9.0** done: `extidb:` policy rule excludes uBlock Origin's cache database, settings still sync (DESIGN section 35) |
 | PF-4 | medium | Idle daemon ~10,700 requests/device/day, many redundant | **0.7.1** (agent side) |
-| PF-5 | medium | Head reads go through the Durable Object instead of D1 | later |
+| PF-5 | medium | Head reads go through the Durable Object instead of D1 | **0.11.0** (DESIGN section 51) |
 | PF-6 | medium | Fixed 8 MiB chunks: 43 % of chunks re-uploaded after 30 small DB changes | **0.8.0** done (FastCDC 64K/256K/2M, see DESIGN section 33) |
 | PF-7 | medium | Single-threaded zstd, new compressor per blob, no upload retry | **0.7.1** |
 | PF-8 | medium | Applying remote changes does the work up to 3 times | later |
 | PF-9 | medium | `snapshot_blobs` grows with snapshots × files; cron queries scan/quadratic | **0.8.0** done (delta references, fold on prune, DESIGN section 33) |
 | PF-10 | low | Case-sensitive policy matching lets timestamp/telemetry noise commit | **0.7.1** (only valueless noise; `.metadata-v2` left for owner) |
 | PF-11 | low | 5 s tick even with inotify | **0.7.1** |
-| PF-12 | low | GUI polls while the tab is hidden; overview runs 7 queries serially | GUI part **0.7.1**, Worker batching later |
+| PF-12 | low | GUI polls while the tab is hidden; overview runs 7 queries serially | GUI part **0.7.1**, Worker overview batching **0.11.0**; merging the per-minute polls (sync-config, me, profiles, awaiting-key) still open: needs `agent/internal/daemon` |
 | PF-13 | low | Re-downloads own manifest; hot blobs evicted by age | **0.7.1** |
 | PF-14 | low | VACUUM INTO even when the browser is closed | **0.7.1** |
 | PF-15 | info | UI bundle 181 KB (53 KB gzip), fine | — |

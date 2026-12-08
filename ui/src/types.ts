@@ -344,6 +344,16 @@ export interface ShareResult {
   /** key check codes of the keys shared: compare with what the new computer shows */
   codes?: { key_id: string; code: string }[];
 }
+/** One entry of the agent's "Add to browser" queue (agent/internal/localui/addqueue.go). */
+export interface QueueItemDto {
+  id: number;
+  logical_id: string;
+  name: string;
+  family: Family;
+  state: "waiting" | "working" | "done" | "failed";
+  line: string;
+  error?: string;
+}
 export interface JobState {
   id: string;
   kind: string;

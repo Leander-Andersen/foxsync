@@ -96,7 +96,7 @@ the Worker decides what they may do.
 6. Set the bootstrap admins. These are comma separated emails, are always admins, cannot be removed in the
    GUI and are the break-glass path. They are personal data, so they are a secret and never go into the repo:
    `cd worker && npx wrangler secret put BOOTSTRAP_ADMINS` and enter e.g. `you@example.org,spare@example.org`.
-   (For local `wrangler dev` put `BOOTSTRAP_ADMINS=...` in `worker/.dev.vars`, which is gitignored.)
+   (For local `wrangler dev` put `BOOTSTRAP_ADMINS=...` in `worker/.dev.vars`, which is gitignored.) The dev bypass needs `DEV_BYPASS_ACCESS=true` and `DEV_BYPASS_LOCAL_ONLY=this-is-a-local-dev-server` together; never put either in `wrangler.toml`.
 7. After the first deploy: open `/app/` and sign in with an admin email. You have no account yet, so press
    "request account", then in the admin view approve your own request (it creates your account).
 
