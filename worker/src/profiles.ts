@@ -263,6 +263,9 @@ export async function blobPut(req: Request, env: Env, accountId: string, id: str
     // running storage counter: only when the ownership row above was really added (changes() is that insert's)
     env.DB.prepare("UPDATE accounts SET used_bytes = used_bytes + ?1 WHERE id = ?2 AND changes() = 1").bind(size, accountId),
   ]);
+  // WS-11: the object we found may be the one the GC is deleting right now (it removes the D1 rows first, then the
+  // object). Our rows are written again, so the GC skips the delete from here on; if it already happened, write it back.
+  if (put === null && (await env.BLOBS.head(key)) === null) await env.BLOBS.put(key, data, { onlyIf: { etagDoesNotMatch: "*" } });
   return json({ id, existed: put === null }, put === null ? 200 : 201);
 }
 
