@@ -145,10 +145,7 @@ describe.skipIf(!haveTools)("install.ps1 runs fail closed (real script under pws
     expect(r.hits.some((h) => h.endsWith(".exe"))).toBe(false);
   }, 120_000);
 
-  it.each([
-    ["console404", "foxsync-windows-amd64.exe"],
-    ["gui404", "foxsyncw-windows-amd64.exe"],
-  ] as const)("installs neither program when %s", async (brk) => {
+  it.each([["console404"], ["gui404"]] as const)("installs neither program when %s", async (brk) => {
     const r = await run({ signWith: "good", brk });
     expect(r.status).not.toBe(0);
     expect(r.installed).toBe(false);
