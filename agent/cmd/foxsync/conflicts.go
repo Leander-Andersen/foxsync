@@ -11,16 +11,23 @@ import (
 
 	"foxsync/internal/api"
 	"foxsync/internal/engine"
+	"foxsync/internal/merge"
 )
 
 // foxsync conflicts [<profile>]
-// foxsync conflicts resolve <profile> --keep current|other (--all | <conflict-id>...) [--yes]
+// foxsync conflicts resolve <profile> --keep current|other (--all | --all-auto | <conflict-id>...) [--yes]
+// foxsync conflicts rules [<kind> auto|ask]
 //
-// The CLI side of the GUI's Conflicts page: list what was kept and what the other side had, then keep the current value
-// or use the other side. Either way the conflict leaves the list (the replaced value stays in the history).
+// The CLI side of the GUI's Conflicts page: list what needs the owner and what was resolved automatically (and by
+// which rule), then keep the current value or use the other side. Either way the entry leaves the list (the replaced
+// value stays in the history). "rules" shows and sets, per kind, whether a real conflict is decided by its rule or
+// waits for the owner.
 func cmdConflicts(ctx context.Context, e *engine.Engine, args []string, in io.Reader, out io.Writer) error {
 	if len(args) > 0 && args[0] == "resolve" {
 		return cmdConflictsResolve(ctx, e, args[1:], in, out)
+	}
+	if len(args) > 0 && args[0] == "rules" {
+		return cmdConflictRules(e, args[1:], out)
 	}
 	fs := flag.NewFlagSet("conflicts", flag.ContinueOnError)
 	pos, err := parse(fs, args)
@@ -34,7 +41,7 @@ func cmdConflicts(ctx context.Context, e *engine.Engine, args []string, in io.Re
 	if err != nil {
 		return err
 	}
-	total := 0
+	needs, autos := 0, 0
 	for _, p := range ps {
 		cs, err := e.Conflicts(ctx, p.ID)
 		if err != nil {
@@ -47,35 +54,89 @@ func cmdConflicts(ctx context.Context, e *engine.Engine, args []string, in io.Re
 		if len(cs) == 0 {
 			continue
 		}
-		total += len(cs)
-		fmt.Fprintf(out, "%s (%s): %d conflict(s)\n", p.Name, p.ID, len(cs))
+		var need, auto []engine.ConflictView
 		for _, c := range cs {
-			fmt.Fprintf(out, "  %s  %-8s %-12s %s\n", c.ID, c.Layer, c.Kind, c.Key)
-			fmt.Fprintf(out, "      current: %s\n      other:   %s\n", valueText(c.Kind, c.Current), valueText(c.Kind, c.Other))
-			if !c.CanSwap {
-				fmt.Fprintf(out, "      (the other side cannot be put back from here; keep current to clear it)\n")
+			if c.Auto {
+				auto = append(auto, c)
+			} else {
+				need = append(need, c)
 			}
 		}
+		needs += len(need)
+		autos += len(auto)
+		fmt.Fprintf(out, "%s (%s): %d need you, %d resolved automatically\n", p.Name, p.ID, len(need), len(auto))
+		show := func(title string, list []engine.ConflictView) {
+			if len(list) == 0 {
+				return
+			}
+			fmt.Fprintf(out, "%s:\n", title)
+			for _, c := range list {
+				fmt.Fprintf(out, "  %s  %-8s %-12s %s\n", c.ID, c.Layer, c.Kind, c.Key)
+				kept := "current"
+				if c.Auto {
+					kept = "kept   "
+				}
+				fmt.Fprintf(out, "      %s: %s\n      other:   %s\n", kept, valueText(c.Kind, c.Current), valueText(c.Kind, c.Other))
+				if c.Auto && c.Rule != "" {
+					fmt.Fprintf(out, "      rule (%s): %s\n", c.RuleKind, c.Rule)
+				}
+				if !c.CanSwap {
+					fmt.Fprintf(out, "      (the other side cannot be put back from here; keep current to clear it)\n")
+				}
+			}
+		}
+		show("needs you", need)
+		show("resolved automatically", auto)
 	}
-	if total == 0 {
+	if needs+autos == 0 {
 		fmt.Fprintln(out, "no conflicts")
 		return nil
 	}
-	fmt.Fprintln(out, "resolve: foxsync conflicts resolve <profile> --keep current|other (--all | <id>...)")
+	fmt.Fprintln(out, "resolve: foxsync conflicts resolve <profile> --keep current|other (--all | --all-auto | <id>...)")
+	fmt.Fprintln(out, "rules:   foxsync conflicts rules")
 	return nil
+}
+
+// cmdConflictRules: list the rules, or set one kind to auto (the rule decides) or ask (the owner decides).
+func cmdConflictRules(e *engine.Engine, args []string, out io.Writer) error {
+	if len(args) == 2 {
+		if err := e.SetConflictRule(args[0], args[1]); err != nil {
+			return usageErr("%v (kinds: %s)", err, ruleKindNames())
+		}
+	} else if len(args) != 0 {
+		return usageErr("usage: foxsync conflicts rules [<kind> auto|ask]")
+	}
+	for _, r := range e.ConflictRules() {
+		mode := "auto: the rule decides"
+		if r.Mode == "ask" {
+			mode = "ask: waits for you"
+		}
+		fmt.Fprintf(out, "%-15s %-22s %s\n", r.Kind, mode, r.Title)
+		fmt.Fprintf(out, "%-15s %s\n", "", r.Rule)
+	}
+	return nil
+}
+
+func ruleKindNames() string {
+	var n []string
+	for _, r := range merge.RuleKinds {
+		n = append(n, r.Kind)
+	}
+	return strings.Join(n, ", ")
 }
 
 func cmdConflictsResolve(ctx context.Context, e *engine.Engine, args []string, in io.Reader, out io.Writer) error {
 	fs := flag.NewFlagSet("conflicts resolve", flag.ContinueOnError)
 	keep := fs.String("keep", "", "current (keep the value in use) or other (use the other side)")
-	all := fs.Bool("all", false, "every conflict of the profile")
+	all := fs.Bool("all", false, "every conflict that needs you")
+	allAuto := fs.Bool("all-auto", false, "every conflict that was resolved automatically")
 	yes := fs.Bool("yes", false, "do it without asking")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
-	usage := "usage: foxsync conflicts resolve <synced-profile> --keep current|other (--all | <conflict-id>...) [--yes]"
-	if len(pos) < 1 || (*keep != "current" && *keep != "other") || (*all == (len(pos) > 1)) {
+	usage := "usage: foxsync conflicts resolve <synced-profile> --keep current|other (--all | --all-auto | <conflict-id>...) [--yes]"
+	if len(pos) < 1 || (*keep != "current" && *keep != "other") || ((*all || *allAuto) == (len(pos) > 1)) {
 		return usageErr("%s", usage)
 	}
 	ps, err := conflictProfiles(ctx, e, pos[:1])
@@ -100,13 +161,13 @@ func cmdConflictsResolve(ctx context.Context, e *engine.Engine, args []string, i
 	snap := map[string]string{}
 	n := 0
 	for _, c := range cs {
-		if !*all && !want[c.ID] {
+		if !want[c.ID] && !(*all && !c.Auto) && !(*allAuto && c.Auto) {
 			continue
 		}
 		delete(want, c.ID)
 		a := action
 		if a == "keep_other" && !c.CanSwap {
-			if !*all {
+			if !*all && !*allAuto {
 				return fmt.Errorf("conflict %s (%s %s) cannot use the other side from here; use --keep current", c.ID, c.Kind, c.Key)
 			}
 			continue // --all --keep other: leave these for the owner

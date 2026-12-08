@@ -79,7 +79,7 @@ Legend: **0.7.1** = being fixed now, **decide** = needs the owner, **later** = p
 | PF-5 | medium | Head reads go through the Durable Object instead of D1 | **0.11.0** (DESIGN section 51) |
 | PF-6 | medium | Fixed 8 MiB chunks: 43 % of chunks re-uploaded after 30 small DB changes | **0.8.0** done (FastCDC 64K/256K/2M, see DESIGN section 33) |
 | PF-7 | medium | Single-threaded zstd, new compressor per blob, no upload retry | **0.7.1** |
-| PF-8 | medium | Applying remote changes does the work up to 3 times | later |
+| PF-8 | medium | Applying remote changes does the work up to 3 times | fixed in 0.11.0 (DESIGN 50.7) |
 | PF-9 | medium | `snapshot_blobs` grows with snapshots × files; cron queries scan/quadratic | **0.8.0** done (delta references, fold on prune, DESIGN section 33) |
 | PF-10 | low | Case-sensitive policy matching lets timestamp/telemetry noise commit | **0.7.1** (only valueless noise; `.metadata-v2` left for owner) |
 | PF-11 | low | 5 s tick even with inotify | **0.7.1** |
@@ -222,4 +222,20 @@ edit retention.
   notifications, self-update that renames the running exe, per-user installer. Unsigned at first (no paid certificate).
 - Chromium browser family (DESIGN 48.1): Chrome, Chromium, Brave, Vivaldi, Edge as a second family; same never-sync
   rule for passwords, cookies and session data.
+
+## 0.11.0 conflicts v2 (DESIGN 50)
+- Two computers working at the same time produced conflict entries for things that did not really collide (a bookmark
+  retitled on one side and moved on the other, the same change made twice at different moments, an add-on updated
+  twice to the same version, a container renamed here and recoloured there, an icon changed here and a theme there).
+  FIXED: merged part by part, no entry (DESIGN 50.2).
+- A real conflict always needed a click, even when "the newest change wins" was the obvious answer. FIXED: a rule per
+  kind decides it, the other value is kept and listed under "Resolved automatically" with a swap button; "Always ask
+  me" per kind keeps it manual; add-on data and databases stay manual by default (DESIGN 50.3).
+- The merge preferred "whoever pushes last" for prefs and looks, whatever was changed when. FIXED: each manifest dates the values it changed (first seen with that content, not the file's last write;
+  `changed_at`), times are clamped to now and the server's clock; the newest change wins, a tie is broken the same way on
+  every computer (DESIGN 50.4).
+- No way to force one computer's theme across. FIXED: `foxsync look push` / "Push this look" (DESIGN 50.6).
+- PF-8: applying one remote pref into a 120 MB profile took 4.2-5.2 s (4.7 s CPU); now 1.8-2.3 s (1.2 s CPU): files
+  that already hold the right content are no longer decrypted and rewritten, and the two fingerprint stages reuse the
+  stat index (DESIGN 50.7).
 - Update control (DESIGN 49): the server names the version every computer runs and knows each computer's version. AS-7 FIXED (no automatic downgrade; an explicit roll back is only installed at or above a signed floor that every manifest carries and every agent remembers, no expiry). AS-13 FIXED (the server policy is signed with the release key, never accepted unsigned or older; the cached signed copy stays). Known trust boundary: any device of an administrator's account can change the update target through the CLI route.

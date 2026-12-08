@@ -59,6 +59,17 @@ type ConflictEntry struct {
 	Kept  string          `json:"kept"` // local | remote
 	Other json.RawMessage `json:"other"`
 	At    int64           `json:"at"` // unix seconds of the merge
+	// Added in 0.11.0 (older agents ignore the fields and keep the entry as a plain conflict).
+	// Auto: the merge decided this by its rule for the kind (Rule says which) and nothing needs the owner; the entry
+	// stays in the list so the decision is visible and can be swapped. KeptAt/OtherAt: when the kept and the other
+	// value were changed (unix seconds, 0 = unknown).
+	Auto    bool   `json:"auto,omitempty"`
+	Rule    string `json:"rule,omitempty"`
+	KeptAt  int64  `json:"kept_at,omitempty"`
+	OtherAt int64  `json:"other_at,omitempty"`
+	// Parts: the parts of the value both sides changed (a bookmark: parent, title, url, type; a look: icon, theme).
+	// Swapping puts back only these from Other; empty = the whole value.
+	Parts []string `json:"parts,omitempty"`
 }
 
 type Manifest struct {
@@ -75,7 +86,12 @@ type Manifest struct {
 	ExtSchema  int                   `json:"ext_schema,omitempty"` // extensions.json schemaVersion
 	Files      map[string]FileEntry  `json:"files"`
 	Conflicts  []ConflictEntry       `json:"conflicts,omitempty"`
-	Look       *Look                 `json:"look,omitempty"` // common layer only (section 45)
+	// ChangedAt: when the computer that built this manifest last changed the files the merge rules of a kind live in
+	// ("pref", "extension", "look": the browser's last write, unix seconds). A merge compares it with the same value
+	// of the other side to find the newest change (DESIGN section 50). Not part of the content (see Canonical); older
+	// agents ignore it, and a manifest without it is dated by its commit time.
+	ChangedAt map[string]int64 `json:"changed_at,omitempty"`
+	Look      *Look            `json:"look,omitempty"` // common layer only (section 45)
 }
 
 var extIDRE = regexp.MustCompile(`^[A-Za-z0-9@._{}+=-]{1,200}$`)
@@ -327,6 +343,7 @@ func Canonical(raw []byte) []byte {
 	}
 	m.V, m.ProfileID, m.Parent, m.Gen, m.CreatedAt = ManifestVersion, "", "", 0, 0
 	m.Conflicts = nil
+	m.ChangedAt = nil
 	if m.Bookmarks != nil && m.Bookmarks.Tombstones != nil {
 		t := *m.Bookmarks
 		t.Tombstones = nil

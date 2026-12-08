@@ -9,7 +9,9 @@ import (
 func TestLookMerge(t *testing.T) {
 	wf := &snapshot.Look{Avatar: "flower", ThemeID: "firefox-compact-dark@mozilla.org", ThemeFg: "rgb(1,1,1)", ThemeBg: "rgb(2,2,2)", From: "Waterfox on A"}
 	ff := &snapshot.Look{Avatar: "book", ThemeID: "default-theme@mozilla.org", From: "Firefox on B"}
-	mk := func(l *snapshot.Look) *snapshot.Manifest { return &snapshot.Manifest{V: snapshot.ManifestVersion, Layer: "common", Look: l} }
+	mk := func(l *snapshot.Look) *snapshot.Manifest {
+		return &snapshot.Manifest{V: snapshot.ManifestVersion, Layer: "common", Look: l}
+	}
 
 	// both copies had their own look before they were synced: remote kept, local recorded
 	r, err := Merge(nil, mk(ff), mk(wf), Options{})

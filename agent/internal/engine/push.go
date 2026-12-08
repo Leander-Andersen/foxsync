@@ -184,6 +184,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	merge.Carry(man, baseM, time.Now().Unix())
 	e.withLook(m, man, baseM, l.Target)
 	man.Stabilise(baseM)
+	man.ChangedAt = e.changeTimes(m, l.Name, man, baseM) // after Stabilise: mtimes that did not change are not changes
 	raw, err := man.Marshal()
 	if err != nil {
 		return res, err

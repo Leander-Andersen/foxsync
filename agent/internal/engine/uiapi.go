@@ -17,6 +17,7 @@ import (
 
 	"foxsync/internal/api"
 	"foxsync/internal/discover"
+	"foxsync/internal/merge"
 	"foxsync/internal/places"
 	"foxsync/internal/policy"
 	"foxsync/internal/prefs"
@@ -177,6 +178,13 @@ type ConflictView struct {
 	Other    ValueView `json:"other"`
 	CanSwap  bool      `json:"can_swap"`
 	Note     string    `json:"note,omitempty"`
+	// Auto: decided by the rule of its kind (RuleKind, Rule), nothing needs the owner; listed so it can be looked at
+	// and swapped. KeptAt/OtherAt: when the kept and the other value were changed (unix seconds, 0 = unknown).
+	Auto     bool   `json:"auto"`
+	RuleKind string `json:"rule_kind,omitempty"`
+	Rule     string `json:"rule,omitempty"`
+	KeptAt   int64  `json:"kept_at,omitempty"`
+	OtherAt  int64  `json:"other_at,omitempty"`
 }
 
 func conflictID(layer string, c snapshot.ConflictEntry) string {
@@ -235,13 +243,38 @@ func nodeView(n places.Node) ValueView {
 	return ValueView{Present: true, Title: t, URL: n.URL}
 }
 
-// swappable kinds: the value can be swapped by writing a manifest entry.
-func swappable(kind string) bool {
-	return kind == "pref" || kind == "file" || kind == "bookmark" || kind == "look"
+// swappable entries: the value can be swapped by writing a manifest entry. Not swappable: the history union (nothing
+// was dropped), containers and handlers (inside a file), and the add-on file itself (its settings follow it).
+func swappable(c snapshot.ConflictEntry) bool {
+	switch c.Kind {
+	case "pref", "file", "bookmark", "look", "extension":
+		return true
+	case "extension-file":
+		return !strings.HasSuffix(c.Key, ".xpi")
+	}
+	return false
 }
 
-func conflictView(layer, snap string, man *snapshot.Manifest, c snapshot.ConflictEntry) ConflictView {
-	v := ConflictView{ID: conflictID(layer, c), Layer: layer, Snapshot: snap, Kind: c.Kind, Key: c.Key, Kept: c.Kept, At: c.At, CanSwap: swappable(c.Kind)}
+// entryAuto says whether this computer treats the entry as resolved automatically: it names a rule kind (an entry
+// of an older agent does not, it needs the owner) and this computer's own mode for that kind is "auto". The merging
+// computer's mode does not decide it: "always ask me" here must hold for what another computer merged.
+func entryAuto(c snapshot.ConflictEntry, rules map[string]string) bool {
+	switch c.Rule {
+	case "":
+		return false
+	}
+	return merge.Mode(rules, c.Rule) == merge.ModeAuto
+}
+
+func conflictView(layer, snap string, man *snapshot.Manifest, c snapshot.ConflictEntry, rules map[string]string) ConflictView {
+	v := ConflictView{ID: conflictID(layer, c), Layer: layer, Snapshot: snap, Kind: c.Kind, Key: c.Key, Kept: c.Kept, At: c.At, CanSwap: swappable(c),
+		Auto: entryAuto(c, rules), KeptAt: c.KeptAt, OtherAt: c.OtherAt}
+	if rk := merge.RuleKindOf(c.Kind, c.Key); rk != "" {
+		v.RuleKind = rk
+		if v.Auto {
+			v.Rule = merge.RuleText(rk)
+		}
+	}
 	null := len(c.Other) == 0 || string(c.Other) == "null"
 	switch c.Kind {
 	case "pref":
@@ -285,6 +318,29 @@ func conflictView(layer, snap string, man *snapshot.Manifest, c snapshot.Conflic
 				v.Other = nodeView(n)
 			}
 		}
+	case "extension":
+		id, field, isField := splitExtKey(c.Key)
+		if rec := man.Extensions[id]; rec != nil {
+			if !isField {
+				v.Current = ValueView{Present: true, Text: id}
+			} else if raw, ok := rec.Entry[field]; ok {
+				v.Current = ValueView{Present: true, Text: prefText(json.RawMessage(raw))}
+			}
+		}
+		if !null {
+			v.Other = ValueView{Present: true, Text: prefText(json.RawMessage(c.Other))}
+		}
+		v.Note = "Add-on " + id
+		if isField {
+			v.Note += ", setting " + field
+		}
+	case "extension-file":
+		if cur, ok := extFile(man, c.Key); ok {
+			v.Current = fileView(cur)
+		}
+		if f, ok := c.OtherFile(); ok {
+			v.Other = fileView(f)
+		}
 	default:
 		if !null {
 			s := string(c.Other)
@@ -325,6 +381,7 @@ func (e *Engine) Conflicts(ctx context.Context, lid string) ([]ConflictView, err
 		return nil, kerr
 	}
 	out := []ConflictView{}
+	rules := e.St.LoadConflictRules()
 	for _, layer := range e.allLayers() {
 		head, err := e.API.Head(ctx, lid, layer)
 		if err != nil {
@@ -338,7 +395,7 @@ func (e *Engine) Conflicts(ctx context.Context, lid string) ([]ConflictView, err
 			return nil, err
 		}
 		for _, c := range man.Conflicts {
-			cv := conflictView(layer, head, man, c)
+			cv := conflictView(layer, head, man, c, rules)
 			if c.Kind == "file" {
 				if cur, ok := man.Files[c.Key]; ok {
 					cv.Current = e.withBody(ctx, cv.Current, cur)
@@ -427,12 +484,13 @@ func (e *Engine) ResolveConflicts(ctx context.Context, lid, layer, headEcho stri
 				continue
 			}
 			if action == "keep_other" {
-				if !swappable(c.Kind) {
+				if !swappable(c) {
 					return nil, fmt.Errorf("%s conflicts cannot be swapped from here; keep the current value instead", c.Kind)
 				}
 				if err := swapIn(man, c); err != nil {
 					return nil, err
 				}
+				stampSwapped(man, c)
 			}
 			n++
 		}
@@ -487,6 +545,21 @@ func swapIn(man *snapshot.Manifest, c snapshot.ConflictEntry) error {
 		if err := o.Validate(); err != nil {
 			return err
 		}
+		if man.Look != nil && len(c.Parts) > 0 { // only the group both sides changed; the other half stays as merged
+			n := man.Look.Copy()
+			for _, p := range c.Parts {
+				switch p {
+				case "icon":
+					n.Avatar, n.AvatarData = o.Avatar, o.AvatarData
+				case "theme":
+					n.ThemeID, n.ThemeFg, n.ThemeBg, n.From = o.ThemeID, o.ThemeFg, o.ThemeBg, o.From
+				}
+			}
+			if len(n.AvatarData) == 0 {
+				n.AvatarData = nil
+			}
+			o = *n
+		}
 		man.Look = &o
 	case "pref":
 		if null {
@@ -505,6 +578,56 @@ func swapIn(man *snapshot.Manifest, c snapshot.ConflictEntry) error {
 			man.Prefs = map[string]any{}
 		}
 		man.Prefs[c.Key] = nv
+	case "extension":
+		id, field, isField := splitExtKey(c.Key)
+		rec := man.Extensions[id]
+		switch {
+		case !isField && null: // the add-on was removed on the other side
+			delete(man.Extensions, id)
+		case !isField:
+			return errors.New("that add-on cannot be swapped from here")
+		case rec == nil:
+			return errors.New("that add-on is no longer in the profile")
+		case null:
+			nr := *rec
+			nr.Entry = map[string]json.RawMessage{}
+			for k, v := range rec.Entry {
+				if k != field {
+					nr.Entry[k] = v
+				}
+			}
+			man.Extensions[id] = &nr
+		default:
+			nr := *rec
+			nr.Entry = map[string]json.RawMessage{}
+			for k, v := range rec.Entry {
+				nr.Entry[k] = v
+			}
+			nr.Entry[field] = append(json.RawMessage(nil), c.Other...)
+			man.Extensions[id] = &nr
+		}
+	case "extension-file":
+		id, rest, ok := strings.Cut(c.Key, "/")
+		rec := man.Extensions[id]
+		if !ok || rec == nil {
+			return errors.New("that add-on is no longer in the profile")
+		}
+		nr := *rec
+		nr.Storage = map[string]snapshot.FileEntry{}
+		for k, v := range rec.Storage {
+			nr.Storage[k] = v
+		}
+		if null {
+			delete(nr.Storage, rest)
+		} else {
+			f, ok := c.OtherFile()
+			if !ok {
+				return errors.New("the other version of that file is no longer available")
+			}
+			f.MTime = time.Now().Unix() // a swapped file is the newest version of it
+			nr.Storage[rest] = f
+		}
+		man.Extensions[id] = &nr
 	case "file":
 		if null {
 			delete(man.Files, c.Key)
@@ -514,6 +637,7 @@ func swapIn(man *snapshot.Manifest, c snapshot.ConflictEntry) error {
 		if !ok {
 			return errors.New("the other version of that file is no longer available")
 		}
+		f.MTime = time.Now().Unix()
 		man.Files[c.Key] = f
 	case "bookmark":
 		if man.Bookmarks == nil {
@@ -538,6 +662,21 @@ func swapIn(man *snapshot.Manifest, c snapshot.ConflictEntry) error {
 			var n places.Node
 			if err := json.Unmarshal(c.Other, &n); err != nil {
 				return err
+			}
+			if cur, ok := man.Bookmarks.Nodes[c.Key]; ok && len(c.Parts) > 0 { // only the parts both sides changed
+				for _, p := range c.Parts {
+					switch p {
+					case "parent":
+						cur.Parent = n.Parent
+					case "title":
+						cur.Title = n.Title
+					case "url":
+						cur.URL = n.URL
+					case "type":
+						cur.Type = n.Type
+					}
+				}
+				n = cur
 			}
 			n.Modified = time.Now().UnixMicro()
 			t.Nodes[c.Key] = n
@@ -744,4 +883,52 @@ func (e *Engine) Content(ctx context.Context, lid, layer, snap string) (*LayerCo
 		c.Files = append(c.Files, FileRow{Path: p, Size: man.Files[p].Size})
 	}
 	return c, nil
+}
+
+// splitExtKey: "extension:<id>#<field>" (one setting of an add-on) or "<id>" (the add-on itself).
+func splitExtKey(key string) (id, field string, isField bool) {
+	if rest, ok := strings.CutPrefix(key, "extension:"); ok {
+		id, field, _ = strings.Cut(rest, "#")
+		return id, field, true
+	}
+	return key, "", false
+}
+
+// extFile finds the file entry an "extension-file" conflict key points at (id/<storage key>).
+func extFile(man *snapshot.Manifest, key string) (snapshot.FileEntry, bool) {
+	id, rest, ok := strings.Cut(key, "/")
+	if !ok {
+		if strings.HasSuffix(key, ".xpi") {
+			if r := man.Extensions[strings.TrimSuffix(key, ".xpi")]; r != nil && r.XPI != nil {
+				return *r.XPI, true
+			}
+		}
+		return snapshot.FileEntry{}, false
+	}
+	if r := man.Extensions[id]; r != nil {
+		f, ok := r.Storage[rest]
+		return f, ok
+	}
+	return snapshot.FileEntry{}, false
+}
+
+// stampSwapped dates a swapped value as the newest change, so that a computer that still merges against an older base
+// does not put the replaced value back.
+func stampSwapped(man *snapshot.Manifest, c snapshot.ConflictEntry) {
+	var key string
+	switch c.Kind {
+	case "pref":
+		key = "pref:" + c.Key
+	case "extension":
+		id, _, _ := splitExtKey(c.Key)
+		key = "extension:" + id
+	case "look":
+		key = "look"
+	default:
+		return
+	}
+	if man.ChangedAt == nil {
+		man.ChangedAt = map[string]int64{}
+	}
+	man.ChangedAt[key] = time.Now().Unix()
 }

@@ -46,6 +46,8 @@ mkdir -p $HOMEB/.waterfox/legacy.68-edition-default; echo '{}' > $HOMEB/.waterfo
 mkdir -p $HOMEB/.mozilla/firefox/sec456.second; echo 'user_pref("second.profile", true);' > $HOMEB/.mozilla/firefox/sec456.second/prefs.js
 printf '\n[Profile1]\nName=second\nIsRelative=1\nPath=sec456.second\n' >> $HOMEB/.mozilla/firefox/profiles.ini
 echo "##### seed: concurrent edits -> merge commit + two conflicts (pref and file)"
+# these two stay manual (the default is to decide them by the rule); gui.mjs switches the pref rule back and tests the automatic path
+for h in $HOMEA $HOMEB; do FOXSYNC_HOME=$h $FS conflicts rules pref ask >/dev/null && FOXSYNC_HOME=$h $FS conflicts rules file ask >/dev/null || exit 1; done
 addpref() { echo "user_pref(\"$2\", $3);" >> "$1/prefs.js"; }
 export FOXSYNC_HOME=$HOMEA
 addpref $PA shared.pref '"A-value"'; echo '/* user.js from A */' > $PA/user.js; touch -d '-1 minute' $PA/user.js;   # B must be clearly newer: a same-second tie is broken by content id, which differs per run

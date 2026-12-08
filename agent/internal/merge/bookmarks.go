@@ -11,6 +11,66 @@ func eqContent(a, b places.Node) bool {
 	return a == b
 }
 
+// samePart: the same bookmark apart from its position and its time stamps. Two computers that make the same change
+// at different moments agree on it, and a bookmark that was only touched is not an edit.
+func samePart(a, b places.Node) bool {
+	a.Index, b.Index = 0, 0
+	a.Modified, b.Modified = 0, 0
+	a.Added, b.Added = 0, 0
+	return a == b
+}
+
+// mergeNode merges the parts of one bookmark both sides changed (parent, kind, title, address), three-way each. A part
+// changed on both sides differently takes the value of the newer bookmark and is reported as real (true).
+func mergeNode(bn places.Node, bok bool, ln, rn places.Node, lWins bool) (places.Node, []string) {
+	var parts []string
+	part := ""
+	str := func(b, l, r string) string {
+		switch {
+		case l == r, l == b && bok:
+			return r
+		case r == b && bok:
+			return l
+		}
+		parts = append(parts, part)
+		if lWins {
+			return l
+		}
+		return r
+	}
+	out := ln
+	part = "parent"
+	out.Parent = str(bn.Parent, ln.Parent, rn.Parent)
+	part = "title"
+	out.Title = str(bn.Title, ln.Title, rn.Title)
+	part = "url"
+	out.URL = str(bn.URL, ln.URL, rn.URL)
+	if ln.Type != rn.Type {
+		parts = append(parts, "type")
+		if !lWins {
+			out.Type = rn.Type
+		}
+	}
+	out.Modified = max(ln.Modified, rn.Modified)
+	if rn.Added != 0 && (ln.Added == 0 || rn.Added < ln.Added) {
+		out.Added = rn.Added
+	}
+	out.Index = pickIndex(bn, bok, ln, rn)
+	return out, parts
+}
+
+// bmTimes: the two change times of a bookmark (microseconds), clamped like every change time.
+func (m *merger) bmTimes(ln, rn places.Node) (int64, int64) {
+	l, r := ln.Modified, rn.Modified
+	if lim := m.clampL(l/1_000_000) * 1_000_000; l > lim {
+		l = lim
+	}
+	if lim := m.clampR(r/1_000_000) * 1_000_000; r > lim {
+		r = lim
+	}
+	return l, r
+}
+
 // pickIndex chooses the position of a node both sides agree on in content: the side that moved
 // it wins; if both moved it, the smaller index (order independent).
 func pickIndex(bn places.Node, bok bool, l, r places.Node) int {
@@ -62,6 +122,7 @@ func (m *merger) bookmarks(b, l, r *places.Tree) *places.Tree {
 		rt, rtok := r.Tombstones[g]
 		root := places.RootGUIDs[g]
 		var pick string
+		var merged *places.Node
 		switch threeWay(bok, lok, rok, lok && rok && eqContent(ln, rn), lok && bok && eqContent(ln, bn), rok && bok && eqContent(rn, bn)) {
 		case "none":
 			continue
@@ -72,28 +133,32 @@ func (m *merger) bookmarks(b, l, r *places.Tree) *places.Tree {
 		case "c":
 			switch {
 			case lok && rok:
-				// both changed: later lastModified wins (tie: local)
-				if rn.Modified > ln.Modified {
-					pick = "r"
-					m.conflict("bookmark", g, "remote", ln)
-				} else {
-					pick = "l"
-					m.conflict("bookmark", g, "local", rn)
-				}
-			case lok: // remote deleted it, local changed it
-				if rtok && rt > ln.Modified && !root {
-					m.conflict("bookmark", g, "remote", ln)
-					continue
+				// both changed the same bookmark: the parts (parent, kind, title, address) are merged one by one,
+				// a part changed on both differently takes the newer bookmark's value
+				lt, rt := m.bmTimes(ln, rn)
+				lw := !m.lostBefore("bookmark", g, ln, lt/1_000_000) && (lt > rt || (lt == rt && newest(0, 0, ln, rn)))
+				mn, parts := mergeNode(bn, bok, ln, rn, lw)
+				merged = &mn
+				if len(parts) > 0 {
+					if lw {
+						m.conflictParts("bookmark", g, "local", rn, lt/1_000_000, rt/1_000_000, parts)
+					} else {
+						m.conflictParts("bookmark", g, "remote", ln, rt/1_000_000, lt/1_000_000, parts)
+					}
 				}
 				pick = "l"
-				m.conflict("bookmark", g, "local", nil)
+			case lok: // remote deleted it, local changed it: the changed bookmark is kept
+				if bok && samePart(ln, bn) {
+					continue // only touched (time stamp, position): the deletion stands
+				}
+				pick = "l"
+				m.conflictAt("bookmark", g, "local", nil, ln.Modified/1_000_000, rt/1_000_000)
 			default:
-				if ltok && lt > rn.Modified && !root {
-					m.conflict("bookmark", g, "local", rn)
+				if bok && samePart(rn, bn) {
 					continue
 				}
 				pick = "r"
-				m.conflict("bookmark", g, "remote", nil)
+				m.conflictAt("bookmark", g, "remote", nil, rn.Modified/1_000_000, lt/1_000_000)
 			}
 		}
 		// a node only one side has, against a newer tombstone of the other side: deleted
@@ -106,6 +171,9 @@ func (m *merger) bookmarks(b, l, r *places.Tree) *places.Tree {
 		n := ln
 		if pick == "r" {
 			n = rn
+		}
+		if merged != nil {
+			n = *merged
 		}
 		if lok && rok && eqContent(ln, rn) {
 			n.Index = pickIndex(bn, bok, ln, rn)

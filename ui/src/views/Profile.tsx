@@ -197,6 +197,7 @@ function LocalActions({ p }: { p: ProfileInfo }) {
   const [linkEx, setLinkEx] = useState(false);
   const [unlink, setUnlink] = useState<LocalMapping | null>(null);
   const [useLoc, setUseLoc] = useState<LocalMapping | null>(null);
+  const [pushLook, setPushLook] = useState<LocalMapping | null>(null);
   const queue = useQueue();
   const queued = (f: Family) => queue.find((i) => i.logicalId === p.id && i.family === f && isActive(i)) ?? null;
   const sync = useAction();
@@ -253,6 +254,9 @@ function LocalActions({ p }: { p: ProfileInfo }) {
                   {m.guard?.flagged && <Pill level="bad">Opened with wrong browser</Pill>}
                 </span>
                 <span class="row">
+                  <button class="btn sm ghost" data-testid="push-look" onClick={() => setPushLook(m)} title="Make this copy's icon and theme the look of this profile on every computer">
+                    Push this look…
+                  </button>
                   <button class="btn sm ghost" data-testid="use-local" onClick={() => setUseLoc(m)} title="Make this computer's copy the current version on the server">
                     Use this copy…
                   </button>
@@ -281,6 +285,26 @@ function LocalActions({ p }: { p: ProfileInfo }) {
       {add && <AddToBrowserDialog p={p} family={add} onClose={() => (setAdd(null), maps.reload())} />}
       {copy && <CopyDialog p={p} onClose={() => setCopy(false)} />}
       {linkEx && <LinkExistingDialog p={p} onClose={() => (setLinkEx(false), maps.reload())} />}
+      {pushLook && (
+        <ConfirmDialog
+          title="Push this look to every computer"
+          confirmLabel="Push this look"
+          onClose={() => setPushLook(null)}
+          onConfirm={async () => {
+            const r = await local().pushLook(p.id, pushLook.family);
+            await refresh();
+            toast(r.already ? "The synced look already is this one" : `The look of ${p.name} is pushed. Every computer applies it on its next sync.`);
+          }}
+        >
+          <p>
+            The icon, the picker colours and the theme of the {familyName(pushLook.family)} profile <strong>{pushLook.local_name}</strong> become the look of <strong>{p.name}</strong> on every computer, even if another computer changed its look meanwhile.
+          </p>
+          <ul class="small">
+            <li>Nothing else is changed. The look that is replaced stays in the history.</li>
+            <li>Without this, a look that only this computer changed travels on its own; use this to settle a disagreement in your favour.</li>
+          </ul>
+        </ConfirmDialog>
+      )}
       {useLoc && (
         <ConfirmDialog
           title="Use this computer's copy"

@@ -43,36 +43,6 @@ func compact(v json.RawMessage) string {
 	return c.String()
 }
 
-// mergeMap 3-way merges a map of raw JSON values; both-changed keeps local and records it.
-func (m *merger) mergeRawMap(path string, b, l, r jobj) jobj {
-	out := jobj{}
-	for _, k := range keysOf(b, l, r) {
-		bv, bok := b[k]
-		lv, lok := l[k]
-		rv, rok := r[k]
-		eq := func(x, y json.RawMessage) bool { return compact(x) == compact(y) }
-		switch threeWay(bok, lok, rok, lok && rok && eq(lv, rv), lok && bok && eq(lv, bv), rok && bok && eq(rv, bv)) {
-		case "l":
-			out[k] = lv
-		case "r":
-			out[k] = rv
-		case "c":
-			switch {
-			case lok && !rok:
-				out[k] = lv
-				m.conflict("keyed-json", path+"#"+k, "local", nil)
-			case rok && !lok:
-				out[k] = rv
-				m.conflict("keyed-json", path+"#"+k, "remote", nil)
-			default:
-				out[k] = lv
-				m.conflict("keyed-json", path+"#"+k, "local", json.RawMessage(compact(rv)))
-			}
-		}
-	}
-	return out
-}
-
 // containers.json: {"version":N,"lastUserContextId":N,"identities":[{"userContextId":N,...}]}
 func (m *merger) mergeContainers(b, l, r []byte) ([]byte, error) {
 	var docs [3]jobj
@@ -101,7 +71,7 @@ func (m *merger) mergeContainers(b, l, r []byte) ([]byte, error) {
 		}
 		delete(o, "identities")
 	}
-	top := m.mergeRawMap("containers.json", docs[0], docs[1], docs[2])
+	top := m.mergeRawMap("containers.json", docs[0], docs[1], docs[2], m.keyedOpts(false))
 	// derived counters: never lower than any side's
 	var lastMax int64
 	for _, d := range docs[1:] {
@@ -121,7 +91,7 @@ func (m *merger) mergeContainers(b, l, r []byte) ([]byte, error) {
 		}
 	}
 	top["lastUserContextId"], _ = json.Marshal(lastMax)
-	merged := m.mergeRawMap("containers.json", idents[0], idents[1], idents[2])
+	merged := m.mergeRawMap("containers.json", idents[0], idents[1], idents[2], m.keyedOpts(true))
 	ids := keysOf(merged)
 	sort.Slice(ids, func(i, j int) bool {
 		a, _ := strconv.ParseInt(ids[i], 10, 64)
@@ -157,14 +127,19 @@ func (m *merger) mergeHandlers(b, l, r []byte) ([]byte, error) {
 		}
 		docs[i] = o
 	}
-	top := m.mergeRawMap("handlers.json", docs[0], docs[1], docs[2])
+	top := m.mergeRawMap("handlers.json", docs[0], docs[1], docs[2], m.keyedOpts(false))
 	for j, sec := range sections {
-		s := m.mergeRawMap("handlers.json/"+sec, sub[0][j], sub[1][j], sub[2][j])
+		s := m.mergeRawMap("handlers.json/"+sec, sub[0][j], sub[1][j], sub[2][j], m.keyedOpts(true))
 		if len(s) > 0 || len(sub[1][j]) > 0 || len(sub[2][j]) > 0 {
 			top[sec], _ = json.Marshal(s)
 		}
 	}
 	return json.Marshal(top)
+}
+
+// keyedOpts: containers.json and handlers.json are decided per entry, newest file wins.
+func (m *merger) keyedOpts(deep bool) rawOpts {
+	return rawOpts{kind: "keyed-json", lAt: m.clampL(m.kAt[0]), rAt: m.clampR(m.kAt[1]), deep: deep, m: m}
 }
 
 func canonJSON(b []byte) string {
@@ -191,6 +166,7 @@ func (m *merger) keyedFile(path, kind string, bv snapshot.FileEntry, bok bool, l
 		return snapshot.FileEntry{}, false
 	}
 	var out []byte
+	m.kAt = [2]int64{lv.MTime, rv.MTime}
 	saved := len(m.out)
 	if kind == "containers.json" {
 		out, err = m.mergeContainers(bb, lb, rb)
@@ -214,12 +190,10 @@ func (m *merger) keyedFile(path, kind string, bv snapshot.FileEntry, bok bool, l
 // history merges places.sqlite: later file wins, plus a union of the loser's history rows.
 // ok=false (unknown schema, differing schemas, any failure) falls back to the opaque rule.
 func (m *merger) history(path string, lv, rv snapshot.FileEntry) (snapshot.FileEntry, bool) {
-	winLocal := laterFile(lv, rv)
+	winLocal := m.laterF(lv, rv)
 	win, lose := lv, rv
-	kept, other := "local", rv
 	if !winLocal {
 		win, lose = rv, lv
-		kept, other = "remote", lv
 	}
 	wb, err1 := m.readFile(win)
 	lb, err2 := m.readFile(lose)
@@ -241,13 +215,17 @@ func (m *merger) history(path string, lv, rv snapshot.FileEntry) (snapshot.FileE
 	if os.WriteFile(wp, wb, 0o600) != nil || os.WriteFile(lp, lb, 0o600) != nil {
 		return snapshot.FileEntry{}, false
 	}
-	if _, err := places.MergeHistory(wp, lp, op); err != nil {
+	if hs, err := places.MergeHistory(wp, lp, op); err == nil {
+		m.notes = append(m.notes, hs.Clashes...)
+	} else {
 		return snapshot.FileEntry{}, false
 	}
 	merged, err := os.ReadFile(op)
 	if err != nil {
 		return snapshot.FileEntry{}, false
 	}
-	m.conflict("history", path, kept, other)
+	// No entry: the union keeps every visit, the address bar's input history and the keywords of both sides. (Keeping
+	// the losing file as an entry pinned a whole places.sqlite per merged snapshot in retention: 2.4 to 4.3 GB a month,
+	// DESIGN 50.10.)
 	return m.putFile(merged, win.Mode, max(lv.MTime, rv.MTime)), true
 }

@@ -36,23 +36,211 @@ type Options struct {
 	// TmpDir is where scratch files with decrypted content go (a private directory under the data
 	// dir). Empty: the system temp directory (tests only).
 	TmpDir string
+	// Rules: rule kind -> "auto" | "ask" (RuleKinds; absent = the kind's default). A kind set to "ask" is merged the
+	// same way (the profile keeps working) but its conflict entries need the owner instead of being auto-resolved.
+	Rules map[string]string
+	// When the local and the remote changes were made, if the manifests do not say (Manifest.ChangedAt): LocalAts per
+	// rule kind, else LocalAt, else Now; RemoteAt (the commit time of the remote head) for the remote side. "Newest
+	// wins" compares them; at an equal second the larger value wins, so every computer picks the same one.
+	LocalAt  int64
+	LocalAts map[string]int64
+	RemoteAt int64
+	// RemoteServerAt: when the server created the remote head (unix seconds, 0 = unknown). No remote change time, and no
+	// bookmark or file time of the remote side, counts as later than this; no local time counts as later than Now.
+	RemoteServerAt int64
+	// ServerNow: the server's clock now (unix seconds, from the Date header of its last answer; 0 = unknown). A local
+	// time is never later than that either, so a local clock running ahead cannot win.
+	ServerNow int64
+}
+
+// clampL: a local time is never later than now (a clock that runs ahead must not win everything).
+func (m *merger) clampL(t int64) int64 {
+	lim := m.o.Now
+	if s := m.o.ServerNow; s > 0 && (lim == 0 || s < lim) {
+		lim = s
+	}
+	if lim > 0 && t > lim {
+		return lim
+	}
+	return t
+}
+
+// clampR: a remote time is never later than the moment the server created the remote head (or, without that, the
+// time the remote computer stamped on it).
+func (m *merger) clampR(t int64) int64 {
+	lim := m.o.RemoteServerAt
+	if lim == 0 {
+		lim = m.o.RemoteAt
+	}
+	if lim == 0 {
+		lim = m.rCreated
+	}
+	if lim > 0 && t > lim {
+		return lim
+	}
+	return t
+}
+
+// localAt: when the local side changed a value of a rule kind: its own time (kind:key, then kind), else the
+// options, else the time the local manifest was stamped, else now.
+func (m *merger) localAt(kind, key string) int64 {
+	t := m.lAts[kind+":"+key]
+	if t <= 0 {
+		t = m.lAts[kind]
+	}
+	if t <= 0 {
+		t = m.o.LocalAts[kind]
+	}
+	if t <= 0 {
+		t = m.o.LocalAt
+	}
+	if t <= 0 && m.noBase {
+		return 0 // never synced: what the server already has comes first, this computer's different values are listed
+	}
+	if t <= 0 {
+		t = m.lCreated
+	}
+	if t <= 0 {
+		t = m.o.Now
+	}
+	return m.clampL(t)
+}
+
+// remoteAt: the same for the remote side (fallback: when the remote manifest was stamped).
+func (m *merger) remoteAt(kind, key string) int64 {
+	t := m.rAts[kind+":"+key]
+	if t <= 0 {
+		t = m.rAts[kind]
+	}
+	if t <= 0 {
+		t = m.o.RemoteAt
+	}
+	if t <= 0 {
+		t = m.rCreated
+	}
+	return m.clampR(t)
+}
+
+// lostBefore: the remote head already lists this very local value as the loser of a decision (a computer whose
+// browser stayed open keeps re-merging its old change against the same head: that change has lost already, it must
+// neither win later because a file got rewritten nor be recorded again).
+//
+// Only while the local value is not newer than the listed loss: a value chosen again on purpose (edited back to it
+// later) is a new change and may win.
+func (m *merger) lostBefore(kind, key string, lv any, lAt int64) bool {
+	want := canonVal(lv)
+	for _, c := range m.rConf {
+		if c.Kind == kind && c.Key == key && len(c.Other) > 0 && compact(c.Other) == want {
+			if c.OtherAt > 0 && lAt > c.OtherAt {
+				continue
+			}
+			return true
+		}
+	}
+	return false
+}
+
+// localWinsAt decides who wins a value both sides changed: never a value that lost before, else the newest.
+func (m *merger) localWinsAt(kind, key string, lAt, rAt int64, lv, rv any) bool {
+	if m.lostBefore(kind, key, lv, lAt) {
+		return false
+	}
+	return newest(lAt, rAt, lv, rv)
+}
+
+// laterF is laterFile with the file times clamped like every other change time.
+func (m *merger) laterF(l, r snapshot.FileEntry) bool {
+	l.MTime, r.MTime = m.clampL(l.MTime), m.clampR(r.MTime)
+	return laterFile(l, r)
+}
+
+// keptTime is the date of a value in the merged manifest: the date of the side whose value was kept (when an older
+// change wins because the newer one had lost before, the newer date must not travel with it); the later of the two
+// when the merge made a new value or both agree.
+func keptTime(k string, out, l, r *snapshot.Manifest) int64 {
+	lt, rt := l.ChangedAt[k], r.ChangedAt[k]
+	if lt == 0 || rt == 0 {
+		return max(lt, rt)
+	}
+	same := func(a, b any) bool { return jsonEq(a, b) }
+	var eqL, eqR bool
+	switch {
+	case strings.HasPrefix(k, "pref:"):
+		n := strings.TrimPrefix(k, "pref:")
+		eqL, eqR = same(out.Prefs[n], l.Prefs[n]), same(out.Prefs[n], r.Prefs[n])
+	case strings.HasPrefix(k, "extension:"):
+		n := strings.TrimPrefix(k, "extension:")
+		eqL, eqR = same(out.Extensions[n], l.Extensions[n]), same(out.Extensions[n], r.Extensions[n])
+	case k == "look":
+		eqL, eqR = out.Look.Same(l.Look), out.Look.Same(r.Look)
+	}
+	switch {
+	case eqL && !eqR:
+		return lt
+	case eqR && !eqL:
+		return rt
+	}
+	return max(lt, rt)
 }
 
 type Result struct {
+	Notes    []string // things the merge could not do fully, to be logged (a keyword that clashed)
 	Manifest *snapshot.Manifest
 	NewBlobs map[string][]byte // id -> plaintext, to be uploaded before the commit
 	New      []snapshot.ConflictEntry
 }
 
 type merger struct {
-	o       Options
-	newBlob map[string][]byte
-	out     []snapshot.ConflictEntry
+	o                  Options
+	newBlob            map[string][]byte
+	out                []snapshot.ConflictEntry
+	rConf              []snapshot.ConflictEntry // the remote head's conflict list
+	lCreated, rCreated int64
+	noBase             bool
+	notes              []string
+	kAt                [2]int64 // file times of the keyed-JSON file being merged (local, remote)
+	lAts               map[string]int64
+	rAts               map[string]int64
 }
 
 func (m *merger) conflict(kind, key, kept string, other any) {
+	m.conflictAt(kind, key, kept, other, 0, 0)
+}
+
+// conflictAt records what lost a both-changed decision. Whether it needs the owner depends on the rule of its kind.
+func (m *merger) conflictAt(kind, key, kept string, other any, keptAt, otherAt int64) {
+	m.conflictParts(kind, key, kept, other, keptAt, otherAt, nil)
+}
+
+// conflictParts is conflictAt for a value of which only some parts were in conflict.
+func (m *merger) conflictParts(kind, key, kept string, other any, keptAt, otherAt int64, parts []string) {
 	b, _ := json.Marshal(other)
-	m.out = append(m.out, snapshot.ConflictEntry{Kind: kind, Key: key, Kept: kept, Other: b, At: m.o.Now})
+	for _, c := range m.rConf { // the remote head already lists exactly this loser: nothing new to record
+		if c.Kind == kind && c.Key == key && compact(c.Other) == compact(b) {
+			return
+		}
+	}
+	e := snapshot.ConflictEntry{Kind: kind, Key: key, Kept: kept, Other: b, At: m.o.Now, KeptAt: keptAt, OtherAt: otherAt, Parts: parts}
+	if rk := RuleKindOf(kind, key); rk != "" {
+		// Rule names the rule kind; Auto only says what the merging computer's mode was. Who counts the entry as
+		// "needs you" is decided when it is read, from the reading computer's own rules.
+		e.Rule = rk
+		e.Auto = Mode(m.o.Rules, rk) == ModeAuto
+	}
+	m.out = append(m.out, e)
+}
+
+// decide picks the winner of two different values by change time and records the loser. Returns true when local wins.
+func (m *merger) decide(kind, key string, lv, rv any) bool {
+	rk := RuleKindOf(kind, key)
+	ck := key
+	la, ra := m.localAt(rk, ck), m.remoteAt(rk, ck)
+	if m.localWinsAt(kind, key, la, ra, lv, rv) {
+		m.conflictAt(kind, key, "local", rv, la, ra)
+		return true
+	}
+	m.conflictAt(kind, key, "remote", lv, ra, la)
+	return false
 }
 
 // Merge merges layer manifests. base may be nil (no common ancestor: everything is "added").
@@ -60,13 +248,14 @@ func Merge(base, local, remote *snapshot.Manifest, o Options) (*Result, error) {
 	if o.MaxChunk == 0 {
 		o.MaxChunk = 8 << 20
 	}
+	noBase := base == nil
 	if base == nil {
 		base = &snapshot.Manifest{}
 	}
 	if local == nil || remote == nil {
 		return nil, fmt.Errorf("merge needs local and remote")
 	}
-	m := &merger{o: o, newBlob: map[string][]byte{}}
+	m := &merger{o: o, newBlob: map[string][]byte{}, lAts: local.ChangedAt, rAts: remote.ChangedAt, rConf: remote.Conflicts, noBase: noBase, lCreated: local.CreatedAt, rCreated: remote.CreatedAt}
 	// the writer stamps the merged manifest (version 2 identity) before it is committed
 	out := &snapshot.Manifest{V: remote.V, Layer: remote.Layer, Files: map[string]snapshot.FileEntry{}}
 	if out.V == 0 {
@@ -80,21 +269,32 @@ func Merge(base, local, remote *snapshot.Manifest, o Options) (*Result, error) {
 	out.Extensions = m.extensions(base.Extensions, local.Extensions, remote.Extensions)
 	out.ExtSchema = max(local.ExtSchema, remote.ExtSchema)
 	out.Look = m.look(base.Look, local.Look, remote.Look)
+	for _, k := range keysOf(local.ChangedAt, remote.ChangedAt) {
+		if out.ChangedAt == nil {
+			out.ChangedAt = map[string]int64{}
+		}
+		out.ChangedAt[k] = keptTime(k, out, local, remote)
+	}
 	var err error
 	if out.Files, err = m.files(base.Files, local.Files, remote.Files); err != nil {
 		return nil, err
 	}
-	out.Conflicts = mergeConflictLists(base.Conflicts, remote.Conflicts, local.Conflicts, m.out)
-	return &Result{Manifest: out, NewBlobs: m.newBlob, New: m.out}, nil
+	out.Conflicts = mergeConflictLists(base.Conflicts, remote.Conflicts, local.Conflicts, m.out, o.Now, o.RemoteServerAt)
+	return &Result{Manifest: out, NewBlobs: m.newBlob, New: m.out, Notes: m.notes}, nil
 }
 
-const maxConflicts = 500
+const (
+	maxConflicts = 500
+	// Auto-resolved entries are history: they expire after autoKeepSeconds and at most maxAuto are kept (the losing
+	// value of a file is only kept as long as its entry is).
+	autoKeepSeconds = 90 * 24 * 3600
+)
 
 // mergeConflictLists accumulates the recorded conflicts of both sides plus the new entries, three-way like the data:
 // an entry that was in base but is gone from either side was resolved there ("Keep current" / "Use other side"), so
 // it stays gone. Without that, a computer still carrying the old list put every resolved conflict back on its next
 // sync. Exact duplicates are dropped and the list is capped to the newest entries.
-func mergeConflictLists(base, remote, local, fresh []snapshot.ConflictEntry) []snapshot.ConflictEntry {
+func mergeConflictLists(base, remote, local, fresh []snapshot.ConflictEntry, now, serverAt int64) []snapshot.ConflictEntry {
 	key := func(c snapshot.ConflictEntry) string {
 		return c.Kind + "\x00" + c.Key + "\x00" + c.Kept + "\x00" + string(c.Other)
 	}
@@ -107,13 +307,16 @@ func mergeConflictLists(base, remote, local, fresh []snapshot.ConflictEntry) []s
 	}
 	inBase, inRemote, inLocal := set(base), set(remote), set(local)
 	var out []snapshot.ConflictEntry
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	add := func(c snapshot.ConflictEntry) {
 		k := key(c)
-		if seen[k] {
+		if i, ok := seen[k]; ok {
+			if c.Auto && !out[i].Auto { // an older agent carried the entry without the new fields
+				out[i].Auto, out[i].Rule, out[i].KeptAt, out[i].OtherAt = c.Auto, c.Rule, c.KeptAt, c.OtherAt
+			}
 			return
 		}
-		seen[k] = true
+		seen[k] = len(out)
 		out = append(out, c)
 	}
 	for _, l := range [][]snapshot.ConflictEntry{remote, local} {
@@ -129,10 +332,39 @@ func mergeConflictLists(base, remote, local, fresh []snapshot.ConflictEntry) []s
 		add(c)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].At < out[j].At })
-	if len(out) > maxConflicts {
-		out = out[len(out)-maxConflicts:]
+	// Expire old auto-resolved entries, by age only, and only when this computer's clock is plausible: not ahead of
+	// the server's time for the head it merges (an entry from this merge is never dropped).
+	freshKeys := map[string]bool{}
+	for _, c := range fresh {
+		freshKeys[key(c)] = true
+	}
+	if now > 0 && serverAt > 0 && now <= serverAt+7*24*3600 {
+		kept := out[:0:0]
+		for _, c := range out {
+			if !expirable(c) || c.At == 0 || freshKeys[key(c)] || now-c.At <= autoKeepSeconds {
+				kept = append(kept, c)
+			}
+		}
+		out = kept
+	}
+	// the overall cap drops the oldest entries, never one of this merge (a first transfer can make more than the cap)
+	for i := 0; len(out) > maxConflicts && i < len(out); {
+		if freshKeys[key(out[i])] {
+			i++
+			continue
+		}
+		out = append(out[:i], out[i+1:]...)
 	}
 	return out
+}
+
+// expirable: only entries that were auto-resolved and whose rule kind is auto by default age out. An entry that needed
+// the owner (or is of a kind that asks by default) stays until it is resolved.
+func expirable(c snapshot.ConflictEntry) bool {
+	if !c.Auto {
+		return false
+	}
+	return c.Rule != "" && Mode(nil, c.Rule) == ModeAuto
 }
 
 // threeWay decides one key: "none" (absent everywhere), "l", "r" or "c" (both changed).
@@ -199,8 +431,11 @@ func (m *merger) prefs(b, l, r map[string]any) map[string]any {
 				out[k] = rv
 				m.conflict("pref", k, "remote", nil)
 			default:
-				out[k] = lv // both changed: the pushing (later) device wins
-				m.conflict("pref", k, "local", rv)
+				if m.decide("pref", k, lv, rv) { // both changed: the newest change wins
+					out[k] = lv
+				} else {
+					out[k] = rv
+				}
 			}
 		}
 	}
@@ -212,9 +447,10 @@ func (m *merger) prefs(b, l, r map[string]any) map[string]any {
 
 // ---- look (icon, picker colours, browser theme: one unit, section 45) ----
 
-// look: a change on one side wins. When both sides changed it differently (typically two copies that had their own
-// look before they were synced), the server's (remote) look is kept, so what other computers already show does not
-// flip, and the local one is recorded as a "look" conflict: the owner picks the right one in Conflicts.
+// look: the icon (with a custom image) and the theme (with the picker colours that belong to it) are two groups, each
+// merged on its own like any three-way value: a change on one side only is taken, the same change on both is no
+// conflict, an icon changed here and a theme changed there both apply. Only when both sides changed the same group
+// differently is it a real conflict: the newest change wins and the other look is kept in the list.
 func (m *merger) look(b, l, r *snapshot.Look) *snapshot.Look {
 	if l == nil && r == nil {
 		return nil
@@ -225,16 +461,51 @@ func (m *merger) look(b, l, r *snapshot.Look) *snapshot.Look {
 	if r == nil {
 		return l.Copy()
 	}
-	switch {
-	case l.Same(r):
+	if l.Same(r) {
 		return r.Copy()
-	case l.Same(b):
-		return r.Copy()
-	case r.Same(b):
-		return l.Copy()
 	}
-	m.conflict("look", "look", "remote", l)
-	return r.Copy()
+	if b == nil {
+		b = &snapshot.Look{}
+	}
+	icon := func(x *snapshot.Look) string { return x.Avatar + "\x00" + string(x.AvatarData) }
+	theme := func(x *snapshot.Look) string { return x.ThemeID + "\x00" + x.ThemeFg + "\x00" + x.ThemeBg }
+	// winner of a real conflict, decided once for the whole look
+	la, ra := m.localAt("look", ""), m.remoteAt("look", "")
+	localWins := m.localWinsAt("look", "look", la, ra, l, r)
+	var parts []string
+	conflict := false
+	group := ""
+	pick := func(of func(*snapshot.Look) string) *snapshot.Look { // the side a group is taken from
+		lg, rg, bg := of(l), of(r), of(b)
+		switch {
+		case lg == rg, lg == bg:
+			return r
+		case rg == bg:
+			return l
+		}
+		conflict = true
+		parts = append(parts, group)
+		if localWins {
+			return l
+		}
+		return r
+	}
+	group = "icon"
+	ic := pick(icon)
+	group = "theme"
+	th := pick(theme)
+	out := &snapshot.Look{Avatar: ic.Avatar, AvatarData: ic.AvatarData, ThemeID: th.ThemeID, ThemeFg: th.ThemeFg, ThemeBg: th.ThemeBg, From: th.From}
+	if len(out.AvatarData) == 0 {
+		out.AvatarData = nil
+	}
+	if conflict {
+		if localWins {
+			m.conflictParts("look", "look", "local", r, la, ra, parts)
+		} else {
+			m.conflictParts("look", "look", "remote", l, ra, la, parts)
+		}
+	}
+	return out
 }
 
 // ---- files ----
@@ -318,11 +589,11 @@ func (m *merger) fileConflict(k string, bv snapshot.FileEntry, bok bool, lv snap
 }
 
 func (m *merger) opaque(k string, lv, rv snapshot.FileEntry) snapshot.FileEntry {
-	if laterFile(lv, rv) {
-		m.conflict("file", k, "local", rv)
+	if !m.lostBefore("file", k, lv, m.clampL(lv.MTime)) && m.laterF(lv, rv) {
+		m.conflictAt("file", k, "local", rv, lv.MTime, rv.MTime)
 		return lv
 	}
-	m.conflict("file", k, "remote", lv)
+	m.conflictAt("file", k, "remote", lv, rv.MTime, lv.MTime)
 	return rv
 }
 

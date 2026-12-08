@@ -211,6 +211,7 @@ func (c *Client) raw(ctx context.Context, method, p string, body []byte, ctype, 
 	}
 	defer resp.Body.Close()
 	noteTarget(resp.Header)
+	noteDate(resp.Header)
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResp+1))
 	if err != nil {
 		return resp.StatusCode, nil, err
