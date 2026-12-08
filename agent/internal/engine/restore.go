@@ -114,15 +114,19 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	if in, why := inUse(m.Path); in {
 		return nil, &ErrInUse{Why: why}
 	}
-	e.St.DropIndex(m.Key()) // the profile files are about to change under the file index
-	pre := e.unchangedLayers(ctx, m, applied)
+	// The file index describes the files as they are now. It is dropped (the files change under it), but this restore
+	// still uses it: files whose stat signature still matches need not be copied and hashed again (PF-8).
+	idx := e.loadIndex(m)
+	e.St.DropIndex(m.Key())
+	pre := e.unchangedLayers(ctx, m, applied, idx)
 	backup, err := e.backupProfile(m)
 	if err != nil {
 		return nil, fmt.Errorf("backup failed, nothing was changed: %w", err)
 	}
 	res, err := snapshot.Materialise(snapshot.ApplyInput{
 		ProfileDir: m.Path, Pol: e.Pol, Layers: layers, Platform: e.PlatformVersions(),
-		Blob: func(id string) ([]byte, error) { return e.blob(ctx, id) },
+		Blob:      func(id string) ([]byte, error) { return e.blob(ctx, id) },
+		Unchanged: unchangedOnDisk(m.Path, idx),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("restore failed part-way (backup: %s): %w", backup, err)
@@ -164,7 +168,7 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 		}
 		_ = e.St.SetPulled(m.Key(), layer, base)
 	}
-	e.recordApplied(ctx, m, fingerprint, layers, pre)
+	e.recordApplied(ctx, m, fingerprint, layers, pre, idx)
 	_ = e.St.SetTime("apply", m.Key(), time.Now().UnixMilli())
 	return &RestoreResult{Backup: backup, Applied: applied, Apply: res}, nil
 }
@@ -268,7 +272,7 @@ func (e *Engine) rotateBackups(pid string, n int) {
 // unchangedLayers finds the layers a restore does NOT apply but whose local state currently
 // equals their base. Applying bookmarks rewrites places.sqlite, which lives in the native layer,
 // so those layers' fingerprints must be refreshed afterwards or they would look user-modified.
-func (e *Engine) unchangedLayers(ctx context.Context, m state.Mapping, applied map[string]string) map[string]string {
+func (e *Engine) unchangedLayers(ctx context.Context, m state.Mapping, applied map[string]string, idx *snapshot.FileIndex) map[string]string {
 	out := map[string]string{}
 	var st *snapshot.Staged
 	for _, l := range layersOf(m) {
@@ -284,7 +288,7 @@ func (e *Engine) unchangedLayers(ctx context.Context, m state.Mapping, applied m
 				return out
 			}
 			var err error
-			if st, err = e.stage(m.Path, nil); err != nil {
+			if st, err = e.stage(m.Path, idx); err != nil {
 				return out
 			}
 			defer st.Cleanup()
@@ -297,11 +301,11 @@ func (e *Engine) unchangedLayers(ctx context.Context, m state.Mapping, applied m
 }
 
 // recordApplied fingerprints the local state right after a restore (see state.Applied).
-func (e *Engine) recordApplied(ctx context.Context, m state.Mapping, applied map[string]string, layers map[string]*snapshot.Manifest, pre map[string]string) {
+func (e *Engine) recordApplied(ctx context.Context, m state.Mapping, applied map[string]string, layers map[string]*snapshot.Manifest, pre map[string]string, idx *snapshot.FileIndex) {
 	if err := e.St.MkdirData(e.St.TmpDir()); err != nil {
 		return
 	}
-	st, err := e.stage(m.Path, nil)
+	st, err := e.stage(m.Path, idx) // every reused entry is checked against the file's current signature
 	if err != nil {
 		e.warnf("could not fingerprint restored state: %v", err)
 		return
@@ -328,5 +332,27 @@ func (e *Engine) recordApplied(ctx context.Context, m state.Mapping, applied map
 			continue
 		}
 		_ = e.St.SetApplied(m.Key(), l.Name, sid, manifestSum(raw))
+	}
+}
+
+// unchangedOnDisk answers, from the file index of the last push, whether the local file already holds exactly the
+// content of a snapshot entry: the index entry is hashed and plain, its stat signature still matches the file, its
+// chunks are the entry's chunks and the permissions are the ones a restore would set. nil without an index.
+func unchangedOnDisk(profile string, idx *snapshot.FileIndex) func(string, snapshot.FileEntry) bool {
+	if idx == nil {
+		return nil
+	}
+	return func(rel string, fe snapshot.FileEntry) bool {
+		ie, ok := idx.Files[rel]
+		if !ok || !ie.Hashed || !ie.Plain || ie.Unsafe || len(ie.Chunks) != len(fe.Chunks) || ie.StagedSize != fe.Size {
+			return false
+		}
+		for i := range ie.Chunks {
+			if ie.Chunks[i] != fe.Chunks[i] {
+				return false
+			}
+		}
+		sig, ok := snapshot.SigOfPath(filepath.Join(profile, rel))
+		return ok && sig == ie.Sig && sig.Size == fe.Size && fs.FileMode(sig.Mode).Perm() == snapshot.ClampFileMode(fe.Mode)
 	}
 }

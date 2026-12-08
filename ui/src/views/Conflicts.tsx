@@ -3,7 +3,7 @@ import { liveDevices, variantRows } from "../derive";
 import { diffLines, hunks, splitLines } from "../diff";
 import { absTime, bytes, familyName, plural } from "../format";
 import { backend, isLocal, local, refresh, toast, useAsync, useOverview } from "../store";
-import type { Conflict, ConflictGroup, JobState, LookView, ValueView } from "../types";
+import type { Conflict, ConflictGroup, ConflictRule, JobState, LookView, ValueView } from "../types";
 import { Banner, Chip, ConfirmDialog, Empty, ErrorBox, IconChevron, Loading, PageHead, Pill, ProgressLines, Spinner, Time, useAction } from "../ui";
 
 export function Conflicts() {
@@ -11,7 +11,7 @@ export function Conflicts() {
     <>
       <PageHead
         title="Conflicts"
-        sub="When two devices changed the same thing at the same time, foxsync keeps one version and saves the other here. Nothing is lost until you decide."
+        sub="Changes to different things on two computers just combine. When two computers changed the same thing, foxsync decides by a rule (the newest change wins) or asks you, and always saves the other value here."
       />
       {isLocal() ? <LocalConflicts /> : <RemoteConflicts />}
     </>
@@ -173,25 +173,49 @@ function LocalConflicts() {
   if (g.loading && !g.data) return <Loading what="Decrypting conflicts…" />;
   if (g.error) return <ErrorBox error={g.error} retry={g.reload} what="Could not load conflicts" />;
   const all = g.data!;
-  const looks = all.flatMap((grp) => grp.conflicts.filter((c) => c.kind === "look").map((c) => ({ grp, c })));
-  const groups = all.map((grp) => ({ ...grp, conflicts: grp.conflicts.filter((c) => c.kind !== "look") })).filter((grp) => grp.conflicts.length > 0);
+  const manual = all.map((grp) => ({ ...grp, conflicts: grp.conflicts.filter((c) => !c.auto) }));
+  const looks = manual.flatMap((grp) => grp.conflicts.filter((c) => c.kind === "look").map((c) => ({ grp, c })));
+  const groups = manual.map((grp) => ({ ...grp, conflicts: grp.conflicts.filter((c) => c.kind !== "look") })).filter((grp) => grp.conflicts.length > 0);
+  const autos = all.map((grp) => ({ ...grp, conflicts: grp.conflicts.filter((c) => c.auto) })).filter((grp) => grp.conflicts.length > 0);
   return (
     <div class="stack">
       {waiting.map((w) => (
         <RestartOffer key={w.lid} w={w} onGone={() => setWaiting((cur) => cur.filter((x) => x.lid !== w.lid))} />
       ))}
-      {groups.length === 0 && looks.length === 0 ? (
-        <Empty title="No conflicts">
-          <p>All profiles merged cleanly. If two devices ever change the same preference or bookmark at once, it shows up here{ov ? "" : ""}.</p>
-        </Empty>
-      ) : (
-        <>
-          {looks.length > 0 && <LookConflicts items={looks} onDone={done} />}
-          {groups.map((grp) => (
-            <Group key={grp.profile_id} g={grp} onDone={done} />
-          ))}
-        </>
-      )}
+      <section class="block" aria-label="Needs you" data-testid="needs-you">
+        <header>
+          <h2>Needs you</h2>
+          <span class="sub">{groups.length === 0 && looks.length === 0 ? "Nothing" : plural(groups.reduce((n, x) => n + x.conflicts.length, 0) + looks.length, "conflict")}</span>
+        </header>
+        {groups.length === 0 && looks.length === 0 ? (
+          <Empty title="Nothing needs you">
+            <p>Changes to different things combine on their own. If two computers change the same thing at once, foxsync decides by the rules below and lists it under Resolved automatically{ov ? "" : ""}.</p>
+          </Empty>
+        ) : (
+          <div class="stack">
+            {looks.length > 0 && <LookConflicts items={looks} onDone={done} />}
+            {groups.map((grp) => (
+              <Group key={grp.profile_id} g={grp} onDone={done} />
+            ))}
+          </div>
+        )}
+      </section>
+      <section class="block" aria-label="Resolved automatically" data-testid="resolved-auto">
+        <header>
+          <h2>Resolved automatically</h2>
+          <span class="sub">{autos.length === 0 ? "Nothing recent" : plural(autos.reduce((n, x) => n + x.conflicts.length, 0), "decision") + ", kept for 90 days"}</span>
+        </header>
+        {autos.length === 0 ? (
+          <p class="muted small">When two computers change the same thing, the newest change wins and the other value is saved here, so you can swap it back with one click.</p>
+        ) : (
+          <div class="stack">
+            {autos.map((grp) => (
+              <Group key={grp.profile_id} g={grp} auto onDone={done} />
+            ))}
+          </div>
+        )}
+      </section>
+      <RulesPanel />
     </div>
   );
 }
@@ -228,7 +252,7 @@ function RestartOffer({ w, onGone }: { w: Waiting; onGone: () => void }) {
 
 type Pick = "keep_current" | "keep_other";
 
-function Group({ g, onDone }: { g: ConflictGroup; onDone: (w?: Waiting) => void }) {
+function Group({ g, auto, onDone }: { g: ConflictGroup; auto?: boolean; onDone: (w?: Waiting) => void }) {
   const [picks, setPicks] = useState<Map<string, Pick>>(new Map());
   const [confirm, setConfirm] = useState<null | { picks: Map<string, Pick>; title: string }>(null);
   const a = useAction();
@@ -282,10 +306,10 @@ function Group({ g, onDone }: { g: ConflictGroup; onDone: (w?: Waiting) => void 
           </a>
         </h2>
         <IconChevron class="chev" />
-        <Pill level="bad">{plural(g.conflicts.length, "conflict")}</Pill>
+        <Pill level={auto ? "info" : "bad"}>{plural(g.conflicts.length, auto ? "decision" : "conflict")}</Pill>
         <span class="right row">
-          <button class="btn sm" disabled={a.busy} onClick={() => all("keep_current")} title="Pick the current value of every conflict below">
-            Pick current for all
+          <button class="btn sm" disabled={a.busy} onClick={() => all("keep_current")} title={auto ? "Accept the decision of every entry below" : "Pick the current value of every conflict below"}>
+            {auto ? "Pick kept for all" : "Pick current for all"}
           </button>
           <button class="btn sm" disabled={a.busy || !g.conflicts.some((c) => c.can_swap)} onClick={() => all("keep_other")} title="Pick the other side wherever it can be put back">
             Pick other side for all
@@ -301,7 +325,9 @@ function Group({ g, onDone }: { g: ConflictGroup; onDone: (w?: Waiting) => void 
         </span>
       </header>
       <p class="small muted" style="padding:0 var(--s4)">
-        Click the side that is right, then Apply choices. Or use the buttons under a conflict to decide it on its own.
+        {auto
+          ? "These were decided by the rule shown under each one. The value that lost is saved: swap it back with one click, or press OK to clear the entry."
+          : "Click the side that is right, then Apply choices. Or use the buttons under a conflict to decide it on its own."}
       </p>
       {a.busy && (
         <div style="padding:var(--s3) var(--s4)">
@@ -330,17 +356,23 @@ function Group({ g, onDone }: { g: ConflictGroup; onDone: (w?: Waiting) => void 
                     </span>
                   </div>
                   <div class="sides">
-                    <ValueBox title="Current (in use)" v={c.current} kind={c.kind} kept picked={picks.get(c.id) === "keep_current"} disabled={a.busy} onPick={() => pick(c.id, "keep_current")} />
-                    <ValueBox title="Other side" v={c.other} kind={c.kind} picked={picks.get(c.id) === "keep_other"} disabled={a.busy || !c.can_swap} onPick={() => pick(c.id, "keep_other")} />
+                    <ValueBox title={auto ? "Kept (in use)" : "Current (in use)"} v={c.current} kind={c.kind} kept picked={picks.get(c.id) === "keep_current"} disabled={a.busy} onPick={() => pick(c.id, "keep_current")} />
+                    <ValueBox title={auto ? "Other side (saved)" : "Other side"} v={c.other} kind={c.kind} picked={picks.get(c.id) === "keep_other"} disabled={a.busy || !c.can_swap} onPick={() => pick(c.id, "keep_other")} />
                   </div>
                   {c.kind === "file" && c.current.body !== undefined && c.other.body !== undefined && <DiffView kept={c.current.body} other={c.other.body} />}
                   {c.note && <p class="muted small">{c.note}</p>}
+                  {auto && c.rule && (
+                    <p class="muted small" data-testid="auto-rule">
+                      Rule: {c.rule}
+                      {c.kept_at ? " The kept value changed " + absTime(c.kept_at * 1000) + (c.other_at ? ", the other " + absTime(c.other_at * 1000) + "." : ".") : ""}
+                    </p>
+                  )}
                   <div class="row">
-                    <button class="btn sm" disabled={a.busy} onClick={() => setConfirm({ picks: new Map([[c.id, "keep_current"]]), title: "Keep the current value?" })}>
-                      Keep current
+                    <button class="btn sm" data-testid={auto ? "auto-ok" : undefined} disabled={a.busy} onClick={() => setConfirm({ picks: new Map([[c.id, "keep_current"]]), title: auto ? "Clear this entry?" : "Keep the current value?" })}>
+                      {auto ? "OK" : "Keep current"}
                     </button>
-                    <button class="btn sm" disabled={!c.can_swap || a.busy} onClick={() => setConfirm({ picks: new Map([[c.id, "keep_other"]]), title: "Use the other side?" })}>
-                      Use other side
+                    <button class="btn sm" data-testid={auto ? "auto-swap" : undefined} disabled={!c.can_swap || a.busy} onClick={() => setConfirm({ picks: new Map([[c.id, "keep_other"]]), title: auto ? "Swap to the other side?" : "Use the other side?" })}>
+                      {auto ? "Swap to the other side" : "Use other side"}
                     </button>
                   </div>
                 </div>
@@ -475,6 +507,67 @@ function LookConflicts({ items, onDone }: { items: LookItem[]; onDone: (w?: Wait
           </ul>
         </ConfirmDialog>
       )}
+    </section>
+  );
+}
+
+/**
+ * The rules, per kind (DESIGN section 50): what decides a real conflict, and whether this computer decides it by the
+ * rule ("auto") or always asks. The setting is per computer, because the computer that merges decides.
+ */
+function RulesPanel() {
+  const r = useAsync(() => local().conflictRules(), []);
+  const a = useAction();
+  const set = async (rule: ConflictRule, mode: "auto" | "ask") => {
+    const ok = await a.run(async () => {
+      await local().setConflictRule(rule.kind, mode);
+      return true;
+    });
+    if (ok) {
+      toast(`${rule.title}: ${mode === "ask" ? "you will be asked" : "decided by the rule"}`);
+      r.reload();
+    }
+  };
+  return (
+    <section class="block" aria-label="How conflicts are decided" data-testid="rules-panel">
+      <header>
+        <h2>How conflicts are decided</h2>
+        <span class="sub">on this computer</span>
+      </header>
+      <div class="card pad stack">
+        <p class="small muted">
+          Different changes always combine, with no entry here. Only when two computers changed the very same thing do these rules apply. Choose "Always ask me" for a kind to decide those yourself; foxsync then keeps the newest value meanwhile and lists the conflict under Needs you.
+          The command line does the same: <code>foxsync conflicts rules</code>.
+        </p>
+        {r.loading && !r.data && <Loading what="Loading the rules…" />}
+        {r.error && <ErrorBox error={r.error} retry={r.reload} what="Could not load the rules" />}
+        {a.error && <ErrorBox error={a.error} what="Could not change the rule" />}
+        {r.data && (
+          <ul class="rules" style="list-style:none;margin:0;padding:0">
+            {r.data.map((x) => (
+              <li key={x.kind} data-testid={"rule-" + x.kind} style="display:grid;grid-template-columns:1fr auto;gap:var(--s3);padding:var(--s2) 0;border-top:1px solid var(--border)">
+                <div>
+                  <strong>{x.title}</strong>
+                  <div class="small muted">{x.rule}</div>
+                </div>
+                <label class="small">
+                  <select
+                    class="input"
+                    aria-label={"Mode for " + x.title}
+                    data-testid={"rule-mode-" + x.kind}
+                    value={x.mode}
+                    disabled={a.busy}
+                    onChange={(e) => set(x, (e.target as HTMLSelectElement).value as "auto" | "ask")}
+                  >
+                    <option value="auto">Decide by the rule</option>
+                    <option value="ask">Always ask me</option>
+                  </select>
+                </label>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </section>
   );
 }

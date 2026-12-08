@@ -112,10 +112,16 @@ usage: foxsync <command> [flags]
   make-current <synced-profile-id> --layer common|firefox|waterfox --snapshot <id> [--yes]
                                       make an older version current again: committed as a new version, so every
                                       computer accepts and applies it (the web app cannot do this)
-  conflicts [<profile>]               list conflicts: the value kept and the other side's, with ids
-  conflicts resolve <profile> --keep current|other (--all | <id>...) [--yes]
+  conflicts [<profile>]               list what needs you and what was resolved automatically (the value kept,
+                                      the other side's, and the rule), with ids
+  conflicts resolve <profile> --keep current|other (--all | --all-auto | <id>...) [--yes]
                                       keep the value in use, or use the other side on every computer; either way
-                                      the conflict leaves the list (the replaced value stays in the history)
+                                      the entry leaves the list (the replaced value stays in the history).
+                                      --all: everything that needs you, --all-auto: everything resolved automatically
+  conflicts rules [<kind> auto|ask]   show how real conflicts are decided per kind, or set one: auto (the rule
+                                      decides, the entry is listed as resolved automatically) or ask (waits for you)
+  look push <profile> [--yes]         make this computer's look (icon, theme) the look of the synced profile on
+                                      every computer, whatever the other computers changed meanwhile
   settings-copy --from <profile> --to <profile>[,<profile>...] [--only layout,theme,prefs,search,containers,extensions] [--dry-run] [--yes]
   settings-copy --from <profile> --new <name> [--browser firefox|waterfox] [--only ...] [--dry-run]
                                       copy layout, theme, general settings, search engines and containers (and, with
@@ -570,6 +576,8 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return cmdMakeCurrent(ctx, e, rest, in, out)
 	case "conflicts":
 		return cmdConflicts(ctx, e, rest, in, out)
+	case "look":
+		return cmdLook(ctx, e, rest, in, out)
 	case "settings-copy":
 		return cmdSettingsCopy(ctx, e, rest, out)
 	case "variant":

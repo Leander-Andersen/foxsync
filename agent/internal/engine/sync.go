@@ -309,5 +309,6 @@ func (e *Engine) Unlink(sel string) (*state.Mapping, error) {
 	}); err != nil {
 		return nil, err
 	}
+	e.St.DropChangeTimes(gone.Key())
 	return &gone, nil
 }

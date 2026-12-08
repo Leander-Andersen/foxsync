@@ -30,10 +30,15 @@ type ApplyInput struct {
 	// Platform: browser family -> Gecko platform version, for deciding which layer a local
 	// extension that the snapshot lacks belongs to.
 	Platform map[string]string
+	// Unchanged (optional) says that the file already on disk has exactly the content of the entry, so writing it again
+	// (decrypting and rewriting every chunk) is skipped. Never asked for prefs.js, SQLite files or the extensions
+	// handler's files, which are always rewritten.
+	Unchanged func(rel string, e FileEntry) bool
 }
 
 type ApplyResult struct {
 	Written, Deleted int
+	Skipped          int // files that already had the right content
 	Bookmarks        *places.ApplyResult
 	// BookmarksPending: the applied common layer has bookmarks that could not be written (the profile has no
 	// places.sqlite yet, or it could not be changed). The caller records it and retries once the browser ran.
@@ -83,6 +88,10 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 		dst, err := fsutil.ResolveUnder(in.ProfileDir, j.rel)
 		if err != nil {
 			return nil, err
+		}
+		if in.Unchanged != nil && j.res.Handler != "extensions" && j.rel != "prefs.js" && !policy.IsSQLiteName(j.rel) && in.Unchanged(j.rel, j.entry) {
+			res.Skipped++
+			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 			return nil, err

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 )
 
@@ -36,8 +37,11 @@ func (e *Engine) HeadCached(ctx context.Context, pid, layer string, maxAge time.
 // them for dismissing, but they are not counted as "needs attention". A snapshot's manifest never changes, so the
 // answer is remembered by id (PF-4).
 func (e *Engine) conflictsOf(ctx context.Context, lid, layer, head string) (int, bool) {
+	rules := e.St.LoadConflictRules()
+	rk, _ := json.Marshal(rules) // the answer depends on this computer's rules
+	ck := head + "|" + string(rk)
 	e.ks.mu.Lock()
-	n, ok := e.ks.conflicts[head]
+	n, ok := e.ks.conflicts[ck]
 	e.ks.mu.Unlock()
 	if ok {
 		return n, true
@@ -52,11 +56,11 @@ func (e *Engine) conflictsOf(ctx context.Context, lid, layer, head string) (int,
 	}
 	act := 0
 	for _, c := range man.Conflicts {
-		if swappable(c.Kind) {
+		if swappable(c) && !entryAuto(c, rules) { // auto-resolved entries are history, not something the owner has to do
 			act++
 		}
 	}
-	e.ks.conflicts[head] = act
+	e.ks.conflicts[ck] = act
 	e.ks.mu.Unlock()
 	return act, true
 }

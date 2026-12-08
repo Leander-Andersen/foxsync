@@ -74,14 +74,22 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 		}
 	}
 	remote := c.RemoteHead
+	rules := e.St.LoadConflictRules()
 	for i := 0; i < attempts; i++ {
 		_, rraw, remoteM, err := e.LoadHeadManifest(ctx, c.ProfileID, c.Layer, remote)
 		if err != nil {
 			return "", fmt.Errorf("load remote head: %w", err)
 		}
-		res, err := merge.Merge(baseM, c.Local, remoteM, merge.Options{Store: st, Now: time.Now().Unix(), MaxChunk: crypt.ChunkSize, TmpDir: e.St.TmpDir()})
+		var serverAt int64 // when the server created the remote head: the latest any change of that side can be dated
+		if sn, serr := e.API.GetSnapshot(ctx, remote); serr == nil {
+			serverAt = sn.CreatedAt / 1000
+		}
+		res, err := merge.Merge(baseM, c.Local, remoteM, merge.Options{Store: st, Now: time.Now().Unix(), MaxChunk: crypt.ChunkSize, TmpDir: e.St.TmpDir(), Rules: rules, RemoteAt: remoteM.CreatedAt, RemoteServerAt: serverAt, ServerNow: api.ServerNow()})
 		if err != nil {
 			return "", fmt.Errorf("merge: %w", err)
+		}
+		for _, n := range res.Notes {
+			e.warnf("merge: %s", n)
 		}
 		gens := []int64{remoteM.Gen}
 		if baseM != nil {
@@ -92,8 +100,12 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 		if err != nil {
 			return "", err
 		}
-		if string(snapshot.Canonical(raw)) == string(snapshot.Canonical(rraw)) && len(res.New) == 0 {
-			return remote, nil // the remote head already contains everything: nothing to commit
+		// The remote head already has everything (the local changes lost, or were nothing new) and lists every decision
+		// this merge made: committing would only stamp the same content again. A computer whose browser stays open keeps
+		// its old base and would otherwise commit an identical snapshot every interval, each one forcing the others to
+		// restore and back up.
+		if nothingToCommit(raw, rraw, res.New) {
+			return remote, nil
 		}
 		if err := e.uploadMerged(ctx, res, raw); err != nil {
 			return "", err
@@ -151,4 +163,11 @@ func (e *Engine) uploadMerged(ctx context.Context, res *merge.Result, raw []byte
 		return e.putBlobRetry(ctx, manID, ct)
 	}
 	return nil
+}
+
+// nothingToCommit: the merged content equals the remote head and the merge recorded nothing new (a decision that is
+// only a repeat of one the head lists is already suppressed by the merge). A genuinely new losing value is an entry,
+// so it is committed even when the content is the head's.
+func nothingToCommit(raw, remoteRaw []byte, fresh []snapshot.ConflictEntry) bool {
+	return len(fresh) == 0 && string(snapshot.Canonical(raw)) == string(snapshot.Canonical(remoteRaw))
 }
