@@ -39,7 +39,7 @@ a test server, and the dev signing key for that server (never the release key). 
 4. With Firefox open, from another PowerShell, try `[IO.File]::Open("<profile>\parent.lock",'Open','ReadWrite','ReadWrite')`: it
    must fail with a sharing violation (this is the signal the agent uses). If it opens, `platform.FileHeld` is wrong.
 
-## 4. Restart a browser (WM_CLOSE and Restart Manager)
+## 4. Restart a browser (Restart Manager, WM_CLOSE as fallback)
 
 1. Firefox running on "Work" with two tabs. `foxsync restart "Work"` (or the GUI "Restart browser").
 2. Expect: Firefox closes through its window (no "Firefox closed unexpectedly" page on the next start), the change is applied,
@@ -91,6 +91,34 @@ watch the daemon follow it.
 - The task action (`schtasks /Query /TN foxsync /XML`), the Run key and the Start Menu shortcut all name `foxsyncw.exe`.
 - Update twice (b.2, then b.3): both files change together, both `.prev` files exist, `foxsync update --rollback` restores both.
   Break the second download (wrong sha256 on the server) and check neither program changed.
+
+## 8c. Review fixes: only testable on Windows
+
+- **Two windows restored (Restart Manager).** Firefox with two windows of three tabs each; `foxsync restart "Work"`. After the
+  restart both windows come back. If only one does, `RmShutdown` was not used (see the log for the fallback) and
+  `platform.RequestCloseFile` needs work. Also try with a private window open and with a page that asks before closing: the
+  browser must stay open and foxsync must report that it did not close, not kill it.
+- **Re-exec after an update.** After `foxsync update` the daemon and the tray come back by themselves (one daemon, one tray
+  icon, `daemon.log` shows no "another daemon is running; exiting"). Repeat three times.
+- **Task registration failure.** Make `schtasks /Create` fail (run the install as a user without the right to create tasks, or
+  rename the XML to something invalid) and check `%LOCALAPPDATA%\foxsync\task.xml` was not written and the next `foxsync
+  status` run tries again.
+- **Task user.** `schtasks /Query /TN foxsync /XML` shows the SID of the user, also on a Microsoft account.
+- **GUI server ownership.** With the GUI open, stop it, start a different program on the same port (for example
+  `python -m http.server <port> --bind 127.0.0.1` as the same user, then as another user), and run `foxsync gui`: the tray and
+  the CLI must not hand the token to it; they start a new server.
+- **Junction.** Create a junction inside a test profile (`cmd /c mklink /J chrome C:\temp\x`) and pull a snapshot that has
+  files under `chrome/`: the pull must refuse that path, not write into `C:\temp\x`.
+- **Case clash.** A snapshot from Linux with `chrome/userChrome.css` and `chrome/userchrome.css`: one file written, one warning.
+- **Long path.** Install the browser under a path longer than 260 characters (or a junction to it) and run `foxsync restart`;
+  the image check must still recognise it.
+- **Directory watcher.** Delete and recreate a profile folder while the daemon runs; `parent.lock` changes are noticed again
+  afterwards (no restart of the daemon needed).
+- **PATH.** `reg query HKCU\Environment /v Path` still shows `REG_EXPAND_SZ` and unexpanded `%...%` entries after the installer
+  ran; a new terminal finds `foxsync`.
+- **Pair repair.** Delete `foxsyncw.exe` and run `foxsync update` at the same version after setting `foxsync.pair` to
+  `updating`: both programs are reinstalled. Kill the updater between the two swaps (Process Explorer) and check the next
+  update repairs it.
 
 ## 9. Things to record while testing
 

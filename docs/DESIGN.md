@@ -2363,7 +2363,43 @@ exists the script should read it from the same place the agent does.
   downloads and checks both files (sha256, `MZ`) before moving either into place.
 - **Check:** `check-windows-build.sh` links a real `-H=windowsgui` exe and a console exe and requires PE subsystem 2 and 3.
 
-### 52.4 Tests
+### 52.4 Review fixes (hardening of the Windows code)
+
+- **Installer fails closed.** PowerShell goes on after a failed command unless told to stop, so a failed `Add-Type` used to
+  skip the signature check and install unverified programs. The installer now sets `$ErrorActionPreference = 'Stop'`,
+  compiles the verifier inside a `try` (naming `System.Numerics` on Windows PowerShell, which needs it; PowerShell 7 must
+  not name it), requires the result to be exactly `$true`, and treats a failed download, move or delete as fatal. The steps
+  after the install (task, tray, shortcut, PATH, GUI) are best effort and reported. Tested by running the real script under
+  pwsh against a local server: good signature installs, another key, a verifier that does not compile and a missing type
+  install nothing and download no program.
+- **PATH** is edited in the registry (`HKCU\Environment`) with its value type kept, so `%USERPROFILE%` entries stay
+  expandable, and `WM_SETTINGCHANGE` is broadcast.
+- **Re-exec lock race.** Windows has no exec: the new process starts while the old one still holds `daemon.lock` or
+  `tray.lock`. `ReExec` passes `FOXSYNC_REEXEC_PARENT=<pid>`, and `main` waits (at most 20 s) for that pid to be gone
+  before anything takes a lock; the parent exits at once after starting the child.
+- **Pair repair.** A missing `foxsyncw.exe` beside `foxsync.exe` no longer blocks updates (the file is installed without a
+  `.prev`; a failed second swap removes it again). `foxsync.pair` records the version both programs were installed as; it
+  says `updating` during an update and `rolled back` after a rollback, and any marker that is not the target version makes
+  the next update reinstall both from the signed manifest, also at the same version. `.old-<ns>` leftovers are removed after
+  an update. `Rollback` restores both programs; the floor is checked on the console program's `.prev` (the window-less
+  program cannot report a version, and both come from the same release).
+- **Quitting a browser keeps every window.** Closing windows one by one (`WM_CLOSE`) loses all but the last from the restored
+  session. `platform.RequestCloseFile` first asks Restart Manager (`RmShutdown`, no force flag, never kills) on the session
+  that registered `parent.lock`, which makes the browser quit as at logoff with its whole session saved. `WM_CLOSE` is only
+  the fallback when Restart Manager fails at once.
+- **GUI server ownership on Windows** (`localui.oursWindows`): the TCP listener table (`GetExtendedTcpTable`, owner pid)
+  must show exactly the session's pid on `127.0.0.1:<port>`, the image must be foxsync, and the process token's user SID must
+  be ours. Any doubt says no, so another user's process on the port never gets the token or the opened page.
+- **Task registration** hands schtasks a temporary XML file and writes the `task.xml` marker only after it succeeded; the
+  task runs as the current token's SID (not `DOMAIN\name` from the environment).
+- **Smaller:** one `EnumWindows` callback for the whole process (callbacks are never freed); a directory watcher whose
+  loop ended is forgotten and set up again by the next `Watch`, and only its own loop closes its handle (after
+  `CancelIoEx`); `ImageName` grows its buffer for long paths; the toast uses the system PowerShell by absolute path;
+  `COM1`..`COM3` and `LPT1`..`LPT3` written with superscript digits are refused; `ResolveUnder` refuses every component that
+  is not a plain file or folder (junctions are reported as irregular); a snapshot with two paths that differ only by
+  capitals keeps the first in path order on Windows, warns about the other and never overwrites silently.
+
+### 52.5 Tests
 
 - Go, on Linux: `platform` (alive, lock, held-file probe, detach), `discover` (Windows roots, a profiles.ini with backslash
   paths and an install section, Linux roots unchanged), `paths.baseDirs` for both OSes, `fsutil.WindowsUnsafeName`,
