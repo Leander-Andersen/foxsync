@@ -197,3 +197,36 @@ describe("PF-5: head reads come from D1", () => {
     expect(await head(d, pid)).toBe((await jsonOf(next)).id);
   });
 });
+
+describe("PF-12: the overview batches its D1 queries", () => {
+  it("answers the same and makes few D1 round trips", async () => {
+    const d = await enrollDevice();
+    await newProfile(d, "Work");
+    let trips = 0;
+    const real = baseEnv().DB;
+    const stmt = (s: D1PreparedStatement): D1PreparedStatement =>
+      new Proxy(s, {
+        get(t, k) {
+          if (k === "bind") return (...a: unknown[]) => stmt(t.bind(...a));
+          if (k === "all" || k === "first" || k === "run" || k === "raw") return (...a: unknown[]) => (trips++, (t as any)[k](...a));
+          return Reflect.get(t, k);
+        },
+      });
+    const db = new Proxy(real, {
+      get(t, k) {
+        if (k === "prepare") return (q: string) => stmt(t.prepare(q));
+        if (k === "batch") return (l: D1PreparedStatement[]) => (trips++, t.batch(l.map((x) => (x as any)))); // statements are proxies of real ones
+        return Reflect.get(t, k);
+      },
+    });
+    const counted = new Proxy(baseEnv(), { get: (t, k) => (k === "DB" ? db : Reflect.get(t, k)) });
+    const accountId = (await jsonOf(await call("/api/me", { token: d.access }))).account.id;
+    const { overview } = await import("../../src/overview");
+    trips = 0;
+    const r = await overview(counted as typeof counted, accountId, false);
+    expect(r.status).toBe(200);
+    const body = await jsonOf(r);
+    expect(body.profiles.map((p: { name: string }) => p.name)).toContain("Work");
+    expect(trips).toBeLessThanOrEqual(6); // was 13: eight account queries in series plus five usage reads
+  });
+});
