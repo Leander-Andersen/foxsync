@@ -154,7 +154,37 @@ func (m *merger) laterF(l, r snapshot.FileEntry) bool {
 	return laterFile(l, r)
 }
 
+// keptTime is the date of a value in the merged manifest: the date of the side whose value was kept (when an older
+// change wins because the newer one had lost before, the newer date must not travel with it); the later of the two
+// when the merge made a new value or both agree.
+func keptTime(k string, out, l, r *snapshot.Manifest) int64 {
+	lt, rt := l.ChangedAt[k], r.ChangedAt[k]
+	if lt == 0 || rt == 0 {
+		return max(lt, rt)
+	}
+	same := func(a, b any) bool { return jsonEq(a, b) }
+	var eqL, eqR bool
+	switch {
+	case strings.HasPrefix(k, "pref:"):
+		n := strings.TrimPrefix(k, "pref:")
+		eqL, eqR = same(out.Prefs[n], l.Prefs[n]), same(out.Prefs[n], r.Prefs[n])
+	case strings.HasPrefix(k, "extension:"):
+		n := strings.TrimPrefix(k, "extension:")
+		eqL, eqR = same(out.Extensions[n], l.Extensions[n]), same(out.Extensions[n], r.Extensions[n])
+	case k == "look":
+		eqL, eqR = out.Look.Same(l.Look), out.Look.Same(r.Look)
+	}
+	switch {
+	case eqL && !eqR:
+		return lt
+	case eqR && !eqL:
+		return rt
+	}
+	return max(lt, rt)
+}
+
 type Result struct {
+	Notes    []string // things the merge could not do fully, to be logged (a keyword that clashed)
 	Manifest *snapshot.Manifest
 	NewBlobs map[string][]byte // id -> plaintext, to be uploaded before the commit
 	New      []snapshot.ConflictEntry
@@ -167,6 +197,7 @@ type merger struct {
 	rConf              []snapshot.ConflictEntry // the remote head's conflict list
 	lCreated, rCreated int64
 	noBase             bool
+	notes              []string
 	kAt                [2]int64 // file times of the keyed-JSON file being merged (local, remote)
 	lAts               map[string]int64
 	rAts               map[string]int64
@@ -242,14 +273,14 @@ func Merge(base, local, remote *snapshot.Manifest, o Options) (*Result, error) {
 		if out.ChangedAt == nil {
 			out.ChangedAt = map[string]int64{}
 		}
-		out.ChangedAt[k] = max(local.ChangedAt[k], remote.ChangedAt[k])
+		out.ChangedAt[k] = keptTime(k, out, local, remote)
 	}
 	var err error
 	if out.Files, err = m.files(base.Files, local.Files, remote.Files); err != nil {
 		return nil, err
 	}
 	out.Conflicts = mergeConflictLists(base.Conflicts, remote.Conflicts, local.Conflicts, m.out, o.Now, o.RemoteServerAt)
-	return &Result{Manifest: out, NewBlobs: m.newBlob, New: m.out}, nil
+	return &Result{Manifest: out, NewBlobs: m.newBlob, New: m.out, Notes: m.notes}, nil
 }
 
 const (

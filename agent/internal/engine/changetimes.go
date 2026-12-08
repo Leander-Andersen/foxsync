@@ -77,7 +77,7 @@ func (e *Engine) changeTimes(m state.Mapping, layer string, man, base *snapshot.
 	// A value that still equals the base keeps the date it was given when it was changed (the base carries it): the
 	// date must not vanish on this computer's next unrelated push, or the other side's newer push stamp would win.
 	for k, at := range base.ChangedAt {
-		if _, has := out[k]; has || now-at > 90*24*3600 {
+		if _, has := out[k]; has {
 			continue
 		}
 		switch {

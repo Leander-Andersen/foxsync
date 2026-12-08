@@ -215,7 +215,9 @@ func (m *merger) history(path string, lv, rv snapshot.FileEntry) (snapshot.FileE
 	if os.WriteFile(wp, wb, 0o600) != nil || os.WriteFile(lp, lb, 0o600) != nil {
 		return snapshot.FileEntry{}, false
 	}
-	if _, err := places.MergeHistory(wp, lp, op); err != nil {
+	if hs, err := places.MergeHistory(wp, lp, op); err == nil {
+		m.notes = append(m.notes, hs.Clashes...)
+	} else {
 		return snapshot.FileEntry{}, false
 	}
 	merged, err := os.ReadFile(op)

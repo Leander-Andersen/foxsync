@@ -88,6 +88,9 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 		if err != nil {
 			return "", fmt.Errorf("merge: %w", err)
 		}
+		for _, n := range res.Notes {
+			e.warnf("merge: %s", n)
+		}
 		gens := []int64{remoteM.Gen}
 		if baseM != nil {
 			gens = append(gens, baseM.Gen)

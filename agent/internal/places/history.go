@@ -11,6 +11,8 @@ import (
 // HistoryStats says what MergeHistory copied.
 type HistoryStats struct {
 	Places, Visits int
+	Keywords       int      // keywords copied from the loser
+	Clashes        []string // keywords that could not be copied (said in plain words, so they are not lost silently)
 }
 
 // MergeHistory writes to out a copy of the winner places.sqlite that additionally holds the
@@ -111,7 +113,7 @@ func MergeHistory(winner, loser, out string) (HistoryStats, error) {
 		}
 	}
 	idMap := map[int64]int64{}
-	for _, p := range los {
+	ensure := func(p lplace) error {
 		var wid int64
 		err := tx.QueryRow(`SELECT id FROM main.moz_places WHERE guid = ?`, p.guid).Scan(&wid)
 		if errors.Is(err, sql.ErrNoRows) && p.url != "" {
@@ -119,10 +121,10 @@ func MergeHistory(winner, loser, out string) (HistoryStats, error) {
 		}
 		if err == nil {
 			idMap[p.id] = wid
-			continue
+			return nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
-			return st, err
+			return err
 		}
 		cols := "url, guid, url_hash, visit_count, last_visit_date, frecency, foreign_count"
 		sel := "url, guid, url_hash, 0, NULL, -1, 0"
@@ -135,10 +137,10 @@ func MergeHistory(winner, loser, out string) (HistoryStats, error) {
 			sel += ", 1"
 		}
 		if _, err := tx.Exec(`INSERT INTO main.moz_places (`+cols+`) SELECT `+sel+` FROM lo.moz_places WHERE id = ?`, p.id); err != nil {
-			return st, fmt.Errorf("history merge: insert place: %w", err)
+			return fmt.Errorf("history merge: insert place: %w", err)
 		}
 		if err := tx.QueryRow(`SELECT id FROM main.moz_places WHERE guid = ?`, p.guid).Scan(&wid); err != nil {
-			return st, err
+			return err
 		}
 		if wp["origin_id"] {
 			var u string
@@ -149,6 +151,12 @@ func MergeHistory(winner, loser, out string) (HistoryStats, error) {
 		}
 		idMap[p.id] = wid
 		st.Places++
+		return nil
+	}
+	for _, p := range los {
+		if err := ensure(p); err != nil {
+			return st, err
+		}
 	}
 
 	// 2. visits
@@ -208,7 +216,23 @@ func MergeHistory(winner, loser, out string) (HistoryStats, error) {
 	}
 
 	// 3. what the visits do not carry, so that keeping the loser's whole file is not needed: the address bar's input
-	// history and the keywords of the loser. Best effort: a table that is missing or shaped differently is left alone.
+	// history and the keywords of the loser. A place that has no visits (a keyword's search URL with %s) is matched
+	// or inserted like step 1 does. Best effort: a table that is missing or shaped differently is left alone.
+	mapPlace := func(lid int64) (int64, bool) {
+		if wid, ok := idMap[lid]; ok {
+			return wid, true
+		}
+		var p lplace
+		p.id = lid
+		if err := tx.QueryRow(`SELECT COALESCE(guid,''), COALESCE(url,'') FROM lo.moz_places WHERE id = ?`, lid).Scan(&p.guid, &p.url); err != nil {
+			return 0, false
+		}
+		if ensure(p) != nil {
+			return 0, false
+		}
+		wid, ok := idMap[lid]
+		return wid, ok
+	}
 	if wi, li := tableCols(tx, "main.moz_inputhistory"), tableCols(tx, "lo.moz_inputhistory"); wi["place_id"] && wi["input"] && li["place_id"] && li["input"] {
 		hasUse := wi["use_count"] && li["use_count"]
 		q := `SELECT place_id, input FROM lo.moz_inputhistory`
@@ -233,7 +257,7 @@ func MergeHistory(winner, loser, out string) (HistoryStats, error) {
 			}
 			ir.Close()
 			for _, x := range all {
-				if wid, ok := idMap[x.place]; ok {
+				if wid, ok := mapPlace(x.place); ok {
 					if hasUse {
 						_, _ = tx.Exec(`INSERT OR IGNORE INTO main.moz_inputhistory (place_id, input, use_count) VALUES (?, ?, ?)`, wid, x.input, x.use)
 					} else {
@@ -244,22 +268,61 @@ func MergeHistory(winner, loser, out string) (HistoryStats, error) {
 		}
 	}
 	if wk, lk := tableCols(tx, "main.moz_keywords"), tableCols(tx, "lo.moz_keywords"); wk["keyword"] && wk["place_id"] && lk["keyword"] && lk["place_id"] {
-		if kr, err := tx.Query(`SELECT keyword, place_id FROM lo.moz_keywords`); err == nil {
+		post := wk["post_data"] && lk["post_data"]
+		q := `SELECT keyword, place_id FROM lo.moz_keywords`
+		if post {
+			q = `SELECT keyword, place_id, post_data FROM lo.moz_keywords`
+		}
+		if kr, err := tx.Query(q); err == nil {
 			type kw struct {
 				word  string
 				place int64
+				post  sql.NullString
 			}
 			var all []kw
 			for kr.Next() {
 				var x kw
-				_ = kr.Scan(&x.word, &x.place)
+				if post {
+					_ = kr.Scan(&x.word, &x.place, &x.post)
+				} else {
+					_ = kr.Scan(&x.word, &x.place)
+				}
 				all = append(all, x)
 			}
 			kr.Close()
 			for _, x := range all {
-				if wid, ok := idMap[x.place]; ok {
-					_, _ = tx.Exec(`INSERT OR IGNORE INTO main.moz_keywords (keyword, place_id) VALUES (?, ?)`, x.word, wid)
+				wid, ok := mapPlace(x.place)
+				if !ok {
+					st.Clashes = append(st.Clashes, fmt.Sprintf("keyword %q: its page is missing in the other history, not copied", x.word))
+					continue
 				}
+				// the same keyword for the same page (and POST data) is there already
+				var have int
+				if post {
+					_ = tx.QueryRow(`SELECT COUNT(*) FROM main.moz_keywords WHERE keyword = ? AND place_id = ? AND post_data IS ?`, x.word, wid, x.post).Scan(&have)
+				} else {
+					_ = tx.QueryRow(`SELECT COUNT(*) FROM main.moz_keywords WHERE keyword = ? AND place_id = ?`, x.word, wid).Scan(&have)
+				}
+				if have > 0 {
+					continue
+				}
+				var res sql.Result
+				var err error
+				if post {
+					res, err = tx.Exec(`INSERT OR IGNORE INTO main.moz_keywords (keyword, place_id, post_data) VALUES (?, ?, ?)`, x.word, wid, x.post)
+				} else {
+					res, err = tx.Exec(`INSERT OR IGNORE INTO main.moz_keywords (keyword, place_id) VALUES (?, ?)`, x.word, wid)
+				}
+				if n, _ := res.RowsAffected(); err != nil || n == 0 {
+					// the keyword (it is unique) already means something else here, or this page already has one with the
+					// same POST data: the winner's stays, the loser's is reported, not dropped silently
+					st.Clashes = append(st.Clashes, fmt.Sprintf("keyword %q of the other computer was not copied: the same keyword or page already has another keyword here", x.word))
+					continue
+				}
+				// Firefox counts a keyword in its page's foreign_count (no trigger does it in the file): the page must not
+				// look unreferenced to the browser's expiry
+				_, _ = tx.Exec(`UPDATE main.moz_places SET foreign_count = foreign_count + 1 WHERE id = ?`, wid)
+				st.Keywords++
 			}
 		}
 	}

@@ -2144,8 +2144,9 @@ in Conflicts ("How conflicts are decided") and with `foxsync conflicts rules [<k
   content hash decides. A value back at the base is forgotten, so a restore of the synced state is never a local
   change. With no base (first merge) nothing is dated per value.
 - A value that still equals the base keeps the date its base carries (`changeTimes` copies `base.changed_at` forward for
-  values still present), so the date survives the computer's next unrelated push; the date of a swap or "push this
-  look" lives on the same way. An add-on is dated by its extensions.json entry without the install/update/signed dates
+  values still present, however old), so the date survives the computer's next unrelated push; the date of a swap or "push this
+  look" lives on the same way. When a merge keeps the older side's value (the newer one lost before), the merged
+  manifest carries the kept side's date, not the loser's newer one. An add-on is dated by its extensions.json entry without the install/update/signed dates
   (not by its file's mtime or stored data), and the dates are taken after `Stabilise`.
 - Merge: a side's time for a value is its own entry, else the stamp time of its manifest (both sides alike). Local times
   are clamped to now and to the server's clock (the `Date` header of the last answer, `api.ServerNow`); remote times to
@@ -2211,8 +2212,12 @@ content-defined chunking for deduplication), over 30 days:
 
 Deduplication barely helps (updates are scattered over the file's pages). That is far over any account's quota, so the
 entry is not recorded. Instead the union itself now also copies `moz_inputhistory` and `moz_keywords` of the loser
-(`places.MergeHistory`, mapped by place). What is still not carried over from the loser: other tables (`moz_meta`,
-annotations, favicons), by design.
+(`places.MergeHistory`, mapped by place; a keyword's page without visits, such as a search URL with `%s`, is matched
+or inserted like a visited one; POST data is copied; the page's `foreign_count` is raised, because the real Firefox
+file keeps no triggers: checked against a places.sqlite made by Firefox ESR 153, user_version 86). A keyword that
+clashes with a different one of the winner (the keyword is unique, and so is a page with the same POST data) keeps
+the winner's and is logged as a merge note, not dropped silently. What is still not carried over from the loser:
+other tables (`moz_meta`, annotations, favicons), by design.
 
 ### 50.10 Tests
 

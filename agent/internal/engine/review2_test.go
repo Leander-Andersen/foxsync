@@ -44,15 +44,18 @@ func TestChangeTimesAreCarriedForwardWhileTheValueStaysTheSame(t *testing.T) {
 	e, m, _ := changeTimesFixture(t)
 	at := time.Now().Unix() - 5000
 	base := &snapshot.Manifest{
-		Prefs:      map[string]any{"p": int64(1), "gone": int64(1)},
-		ChangedAt:  map[string]int64{"pref:p": at, "pref:gone": at + 10, "look": at + 20},
+		Prefs:      map[string]any{"p": int64(1), "gone": int64(1), "old": int64(1)},
+		ChangedAt:  map[string]int64{"pref:p": at, "pref:gone": at + 10, "look": at + 20, "pref:old": at - 100*24*3600},
 		Extensions: map[string]*snapshot.ExtRecord{},
 		Look:       &snapshot.Look{ThemeID: "t"},
 	}
-	man := &snapshot.Manifest{Prefs: map[string]any{"p": int64(1), "other": int64(9)}, Look: &snapshot.Look{ThemeID: "t"}}
+	man := &snapshot.Manifest{Prefs: map[string]any{"p": int64(1), "old": int64(1), "other": int64(9)}, Look: &snapshot.Look{ThemeID: "t"}}
 	got := e.changeTimes(m, "common", man, base)
 	if got["pref:p"] != at || got["look"] != at+20 {
 		t.Fatalf("dates of unchanged values were lost: %v", got)
+	}
+	if got["pref:old"] != at-100*24*3600 {
+		t.Fatalf("a date older than 90 days was dropped (the remote's push stamp would beat it): %v", got)
 	}
 	if _, has := got["pref:gone"]; has && got["pref:gone"] == at+10 {
 		t.Fatalf("a removed value kept its old date: %v", got)
