@@ -74,12 +74,13 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 		}
 	}
 	remote := c.RemoteHead
+	rules := e.St.LoadConflictRules()
 	for i := 0; i < attempts; i++ {
 		_, rraw, remoteM, err := e.LoadHeadManifest(ctx, c.ProfileID, c.Layer, remote)
 		if err != nil {
 			return "", fmt.Errorf("load remote head: %w", err)
 		}
-		res, err := merge.Merge(baseM, c.Local, remoteM, merge.Options{Store: st, Now: time.Now().Unix(), MaxChunk: crypt.ChunkSize, TmpDir: e.St.TmpDir()})
+		res, err := merge.Merge(baseM, c.Local, remoteM, merge.Options{Store: st, Now: time.Now().Unix(), MaxChunk: crypt.ChunkSize, TmpDir: e.St.TmpDir(), Rules: rules, LocalAts: c.LocalAts, RemoteAt: remoteM.CreatedAt})
 		if err != nil {
 			return "", fmt.Errorf("merge: %w", err)
 		}

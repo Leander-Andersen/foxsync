@@ -31,6 +31,9 @@ type Conflict struct {
 	RemoteHead string // the server's current head
 	Local      *snapshot.Manifest
 	Refs       []snapshot.ChunkRef // where the local chunks can be read from
+	// LocalAts: when the local changes were made, per merge rule kind (unix seconds; the time the browser last wrote
+	// the file a kind lives in). Empty = the time of the merge.
+	LocalAts map[string]int64
 }
 
 // Merger is the seam for a 3-way merge of (base, local, remote) that returns the id of the

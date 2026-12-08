@@ -558,6 +558,47 @@ func (s *Server) routes(mux *http.ServeMux) {
 		_ = e.ReportVariants(ctx)
 		return res, nil
 	})
+	// How real conflicts are decided per kind on this computer (DESIGN section 50).
+	s.get(mux, "/local-api/conflict-rules", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
+		return map[string]any{"rules": e.ConflictRules()}, nil
+	})
+	type ruleIn struct {
+		Kind string `json:"kind"`
+		Mode string `json:"mode"` // auto | ask
+	}
+	post(s, mux, "/local-api/conflict-rules", "conflict-rules", func(ctx context.Context, e *engine.Engine, r *http.Request, in ruleIn, p progress) (any, error) {
+		if err := e.SetConflictRule(in.Kind, in.Mode); err != nil {
+			return nil, bad(err.Error())
+		}
+		return map[string]any{"rules": e.ConflictRules()}, nil
+	})
+	type lookPushIn struct {
+		Family string `json:"family"` // which copy's look: "" = the only linked copy
+	}
+	// Push this computer's look of a profile to every computer (the explicit action; a normal sync already publishes a
+	// look only this computer changed).
+	post(s, mux, "/local-api/profiles/{lid}/look/push", "look-push", func(ctx context.Context, e *engine.Engine, r *http.Request, in lookPushIn, p progress) (any, error) {
+		all, err := s.mappingsFor(e, r.PathValue("lid"), "")
+		if err != nil {
+			return nil, err
+		}
+		var ms []state.Mapping
+		for _, m := range all {
+			if in.Family == "" || m.Family == in.Family {
+				ms = append(ms, m)
+			}
+		}
+		if len(ms) != 1 {
+			return nil, bad("this profile has more than one copy on this computer; choose the browser")
+		}
+		p("Pushing the look of " + filepath.Base(ms[0].Path))
+		res, err := e.PushLook(ctx, ms[0])
+		if err != nil {
+			return nil, err
+		}
+		_ = e.ReportVariants(ctx)
+		return res, nil
+	})
 	type restartIn struct {
 		Family string `json:"family"` // "" = every copy of the profile that is open on this computer
 	}

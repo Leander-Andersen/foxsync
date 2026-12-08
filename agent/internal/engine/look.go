@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"time"
 
+	"foxsync/internal/api"
 	"foxsync/internal/discover"
 	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
@@ -146,4 +148,66 @@ func (e *Engine) WritePendingLooks() []string {
 		}
 	}
 	return done
+}
+
+// PushLookResult says what "push this look" did.
+type PushLookResult struct {
+	Snapshot string `json:"snapshot"`          // the new head of the common layer ("" when nothing had to change)
+	Already  bool   `json:"already,omitempty"` // the synced look already is this copy's look
+	Applied  bool   `json:"applied"`           // the head was applied to this copy now (closed browser)
+	Queued   bool   `json:"queued,omitempty"`  // this copy is open: it takes the head when the browser closes
+}
+
+// PushLook makes this copy's look (picker icon and colours, browser theme) the look of the synced profile on every
+// computer. A normal sync already publishes a look only this computer changed; this is the explicit action for the
+// case the owner wants to force: whatever another computer changed meanwhile, the next version carries this look and
+// is the newest change, so every computer applies it (DESIGN section 50).
+func (e *Engine) PushLook(ctx context.Context, m state.Mapping) (*PushLookResult, error) {
+	e, kerr := e.scoped(ctx, m.LogicalID)
+	if kerr != nil {
+		return nil, kerr
+	}
+	// bring this copy's own edits (the look included) and the other computers' changes together first
+	if _, err := e.PushProfile(ctx, m); err != nil {
+		return nil, fmt.Errorf("could not sync %s first: %w", e.localName(m), err)
+	}
+	res := &PushLookResult{}
+	for attempt := 0; attempt < 3; attempt++ {
+		head, err := e.API.Head(ctx, m.LogicalID, "common")
+		if err != nil {
+			return nil, err
+		}
+		if head == "" {
+			return nil, errors.New("the profile has no synced version yet")
+		}
+		_, _, man, err := e.LoadHeadManifest(ctx, m.LogicalID, "common", head)
+		if err != nil {
+			return nil, err
+		}
+		l := e.localLook(m, man.Look)
+		if l == nil || man.Look.Same(l) {
+			res.Already = true
+			return res, nil
+		}
+		man.Look = l
+		id, err := e.commitManifest(ctx, m.LogicalID, "common", head, man)
+		if err != nil {
+			var ae *api.APIError
+			if errors.As(err, &ae) && ae.Status == 409 && attempt < 2 {
+				continue
+			}
+			return nil, err
+		}
+		res.Snapshot = id
+		if in, _ := inUse(m.Path); in {
+			res.Queued = true
+			return res, nil
+		}
+		if _, err := e.RestoreProfile(ctx, m, RestoreOpts{Layers: []string{"common"}}); err != nil {
+			return res, fmt.Errorf("pushed, but applying it to %s failed: %w", e.localName(m), err)
+		}
+		res.Applied = true
+		return res, nil
+	}
+	return nil, &StaleError{Msg: "the remote head kept moving; try again"}
 }

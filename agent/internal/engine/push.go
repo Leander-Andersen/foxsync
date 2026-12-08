@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -263,7 +265,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 					return r, nil
 				}
 			}
-			mid, merr := e.Merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: base, RemoteHead: remote, Local: man, Refs: refs})
+			mid, merr := e.Merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: base, RemoteHead: remote, Local: man, Refs: refs, LocalAts: localChangeTimes(m.Path)})
 			if merr != nil {
 				if !errors.Is(merr, ErrConflict) {
 					return res, merr
@@ -500,4 +502,23 @@ func (e *Engine) applyMerged(ctx context.Context, m state.Mapping, results []Lay
 func (e *Engine) stage(path string, idx *snapshot.FileIndex) (*snapshot.Staged, error) {
 	live, _ := inUse(path)
 	return snapshot.StageWith(path, e.St.TmpDir(), e.Pol, snapshot.StageOpts{Platform: e.PlatformVersions(), Live: live, Index: idx})
+}
+
+// localChangeTimes says when the local side's changes were made, per merge rule kind: the time the browser last wrote
+// the file the kind lives in (the best honest time a computer has for a change that is not committed yet).
+func localChangeTimes(profile string) map[string]int64 {
+	mt := func(rel string) int64 {
+		if fi, err := os.Stat(filepath.Join(profile, rel)); err == nil {
+			return fi.ModTime().Unix()
+		}
+		return 0
+	}
+	pr, ex := mt("prefs.js"), mt("extensions.json")
+	out := map[string]int64{"pref": pr, "extension": ex, "look": max(pr, ex)}
+	for k, v := range out {
+		if v <= 0 {
+			delete(out, k)
+		}
+	}
+	return out
 }
