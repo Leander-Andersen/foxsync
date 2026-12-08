@@ -149,9 +149,15 @@ usage: foxsync <command> [flags]
                                       check intervals and where each value comes from; flags change them
   pause | resume                      stop / restart background syncing (the daemon keeps running)
   update [--check] [--allow-downgrade] [--rollback] [--server <origin>]
-                                      check for / install a signed release (verified with the key built into
-                                      this binary); the previous binary is kept for --rollback
-  version                             version and commit
+                                      install the version the server wants this computer to run (a signed release,
+                                      verified with the key built into this binary); --check only looks. The
+                                      previous binary is kept for --rollback. Never goes below the signed floor
+  update-target [--set <version> [--rollback]] [--clear] [--json]
+                                      administrators: which version the computers run (default: the newest
+                                      plain release); --rollback marks an older target as an explicit roll
+                                      back; lists the published versions and the computers by version
+  devices [--json]                    the account's computers with the version each runs and when it was seen
+  version                            version and commit
 
 exit status: 0 ok, 1 error, 2 usage, 3 conflict (remote head moved; nothing changed locally)
 `
@@ -459,6 +465,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 			}
 			printKeyStatus(ctx, e, out, errw)
 			printUsage(ctx, e, st, out)
+			printUpdateState(out, st)
 			printPendingUpdate(out, st)
 		}
 		if *mergeNoBase {
@@ -520,6 +527,10 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return firstErr
 	case "settings":
 		return cmdSettings(ctx, e, rest, out, errw)
+	case "devices":
+		return cmdDevices(ctx, e, rest, out)
+	case "update-target":
+		return cmdUpdateTarget(ctx, e, rest, out)
 	case "share-key":
 		fs := flag.NewFlagSet("share-key", flag.ContinueOnError)
 		fp := fs.String("fingerprint", "", "the fingerprint printed on the other device (enroll / status)")

@@ -26,6 +26,26 @@ type Updater struct {
 	File    string            // release file name (default: FileName())
 	Exe     string            // binary to replace (default: the running executable)
 	Client  *http.Client
+
+	// Floor returns the highest min_version this computer has ever seen in a signed manifest ("" if none);
+	// RaiseFloor stores a new one (only ever upwards). Nil: no floor is kept (tests, --server probes).
+	Floor      func() string
+	RaiseFloor func(version string)
+	// Target is what the server announced with the last manifest (nil: an old server, nothing announced).
+	Target *api.Target
+}
+
+func (u *Updater) floor() string {
+	if u.Floor == nil {
+		return ""
+	}
+	return u.Floor()
+}
+
+func (u *Updater) raiseFloor(v string) {
+	if u.RaiseFloor != nil && v != "" {
+		u.RaiseFloor(v)
+	}
 }
 
 func (u *Updater) client() *http.Client {
@@ -47,30 +67,36 @@ func (u *Updater) key() (ed25519.PublicKey, error) {
 }
 
 func (u *Updater) get(ctx context.Context, path string, max int64) ([]byte, error) {
+	b, _, err := u.getH(ctx, path, max)
+	return b, err
+}
+
+func (u *Updater) getH(ctx context.Context, path string, max int64) ([]byte, http.Header, error) {
 	base, err := api.ParseServer(u.Server)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, "GET", base.String()+path, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	req.Header.Set("user-agent", api.UserAgent())
 	res, err := u.client().Do(req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		return nil, fmt.Errorf("GET %s: HTTP %d", path, res.StatusCode)
+		return nil, nil, fmt.Errorf("GET %s: HTTP %d", path, res.StatusCode)
 	}
 	b, err := io.ReadAll(io.LimitReader(res.Body, max+1))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if int64(len(b)) > max {
-		return nil, fmt.Errorf("GET %s: response too large", path)
+		return nil, nil, fmt.Errorf("GET %s: response too large", path)
 	}
-	return b, nil
+	return b, res.Header, nil
 }
 
 // Fetch downloads the manifest and its signature and verifies it. A placeholder key, a missing or
@@ -80,9 +106,14 @@ func (u *Updater) Fetch(ctx context.Context) (*Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
-	mb, err := u.get(ctx, "/agent/manifest.json", 64<<10)
+	mb, hdr, err := u.getH(ctx, "/agent/manifest.json", 64<<10)
 	if err != nil {
 		return nil, fmt.Errorf("fetch manifest: %w", err)
+	}
+	u.Target = nil
+	if t, ok := api.ParseTarget(hdr); ok {
+		u.Target = &t
+		api.NoteTarget(hdr)
 	}
 	sb, err := u.get(ctx, "/agent/manifest.json.sig", 4<<10)
 	if err != nil {
@@ -91,7 +122,34 @@ func (u *Updater) Fetch(ctx context.Context) (*Manifest, error) {
 	if err := Verify(pub, mb, sb); err != nil {
 		return nil, err
 	}
-	return ParseManifest(mb)
+	m, err := ParseManifest(mb)
+	if err != nil {
+		return nil, err
+	}
+	// the server announced which version it wants; a signed manifest of another version is not what was asked for
+	if u.Target != nil && u.Target.Version != m.Version {
+		return nil, fmt.Errorf("%w (announced %s, manifest %s)", ErrTargetMismatch, u.Target.Version, m.Version)
+	}
+	// remember the highest floor ever seen, then refuse a manifest below it (AS-7: no old signed release can come back)
+	u.raiseFloor(m.MinVersion)
+	if f := u.floor(); f != "" {
+		if c, err := Compare(m.Version, f); err == nil && c < 0 {
+			return nil, fmt.Errorf("%w: %s is older than %s", ErrBelowFloor, m.Version, f)
+		}
+	}
+	return m, nil
+}
+
+// Assess decides what to do with a verified manifest (the one Fetch returned, the server's target).
+func (u *Updater) Assess(m *Manifest) (*Assessment, error) {
+	rb := u.Target != nil && u.Target.Rollback
+	a := &Assessment{Current: u.Current, Target: m.Version, Rollback: rb, Floor: u.floor(), MinVersion: m.MinVersion, PublishedAt: m.PublishedAt}
+	act, err := Decide(u.Current, m.Version, rb, a.Floor)
+	if err != nil {
+		return nil, err
+	}
+	a.Action = act
+	return a, nil
 }
 
 // Status compares the running version with a (verified) manifest.
@@ -149,6 +207,11 @@ func (u *Updater) Apply(ctx context.Context, m *Manifest, allowDowngrade bool) (
 	res := &Result{From: u.Current, To: m.Version}
 	if st.Older && !allowDowngrade {
 		return res, ErrDowngrade
+	}
+	if f := u.floor(); f != "" {
+		if c, err := Compare(m.Version, f); err == nil && c < 0 {
+			return res, fmt.Errorf("%w: %s is older than %s", ErrBelowFloor, m.Version, f)
+		}
 	}
 	if !st.Newer && !st.Older {
 		return res, nil // already current
@@ -237,6 +300,7 @@ func (u *Updater) Apply(ctx context.Context, m *Manifest, allowDowngrade bool) (
 			return res, fmt.Errorf("cannot keep the previous binary: %w", cerr)
 		}
 	}
+	u.raiseFloor(m.MinVersion) // before the new binary is in place: a crash in between must not lose the floor
 	if err := os.Rename(tmpName, exe); err != nil {
 		return res, fmt.Errorf("replace binary: %w", err)
 	}
