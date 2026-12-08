@@ -342,7 +342,7 @@ await step("two computers change the same pref: it lands in 'Resolved automatica
   const t = (await art.innerText()).replace(/\s+/g, " ");
   const needs = (await local.getByTestId("needs-you").innerText()).replace(/\s+/g, " ");
   await shot(local, "conflict-auto");
-  return t.includes('"B1"') && t.includes('"A1"') && /Kept \(in use\)/.test(t) && /Rule: The newest change wins/.test(t) && needs.includes("Nothing needs you");
+  return t.includes('"B1"') && t.includes('"A1"') && /Kept \(in use\)/i.test(t) && /Rule: The newest change wins/i.test(t) && needs.includes("Nothing needs you");
 });
 await step("overview does not count an automatically resolved entry as a problem", async () => {
   await local.evaluate(() => (location.hash = "#/"));

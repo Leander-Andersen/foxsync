@@ -167,6 +167,11 @@ func (e *Engine) PushLook(ctx context.Context, m state.Mapping) (*PushLookResult
 	if kerr != nil {
 		return nil, kerr
 	}
+	// the look this copy has now: a sync that merges another computer's newer look would switch it
+	mine := e.localLook(m, nil)
+	if mine == nil {
+		return nil, errors.New("this copy's look cannot be read")
+	}
 	// bring this copy's own edits (the look included) and the other computers' changes together first
 	if _, err := e.PushProfile(ctx, m); err != nil {
 		return nil, fmt.Errorf("could not sync %s first: %w", e.localName(m), err)
@@ -184,8 +189,16 @@ func (e *Engine) PushLook(ctx context.Context, m state.Mapping) (*PushLookResult
 		if err != nil {
 			return nil, err
 		}
-		l := e.localLook(m, man.Look)
-		if l == nil || man.Look.Same(l) {
+		l := mine.Copy()
+		if man.Look != nil { // what this copy cannot read itself (a profile outside a picker group) comes from the synced look
+			if l.Avatar == "" && len(l.AvatarData) == 0 {
+				l.Avatar, l.AvatarData = man.Look.Avatar, man.Look.AvatarData
+			}
+			if l.ThemeFg == "" && l.ThemeID == man.Look.ThemeID {
+				l.ThemeFg, l.ThemeBg = man.Look.ThemeFg, man.Look.ThemeBg
+			}
+		}
+		if l.Validate() != nil || man.Look.Same(l) {
 			res.Already = true
 			return res, nil
 		}
