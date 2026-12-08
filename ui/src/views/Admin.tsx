@@ -7,6 +7,7 @@ import type { AdminAccount, AdminAccountRow, AdminEntry, AuditEntry, Enrollment,
 import { Banner, Crumbs, ConfirmDialog, Dialog, Empty, ErrorBox, IconChevron, Loading, PageHead, Pill, Spinner, Time, useAction } from "../ui";
 import { KeyId } from "./Account";
 import { Retention } from "./Retention";
+import { UpdateControl } from "./UpdateControl";
 
 const adm = () => remote().admin;
 
@@ -14,6 +15,7 @@ const TABS: [string, string][] = [
   ["accounts", "Accounts"],
   ["signups", "Sign-up requests"],
   ["retention", "Backup retention"],
+  ["updates", "Updates"],
   ["admins", "Admins"],
   ["enrollments", "Pending codes"],
   ["audit", "Audit log"],
@@ -31,6 +33,9 @@ export function Admin({ parts }: { parts: string[] }) {
       break;
     case "retention":
       view = <Retention />;
+      break;
+    case "updates":
+      view = <UpdateControl />;
       break;
     case "admins":
       view = <Admins />;

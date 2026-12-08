@@ -58,13 +58,13 @@ Legend: **0.7.1** = being fixed now, **decide** = needs the owner, **later** = p
 | AS-4 | Crafted extension id could delete *.xpi outside the profile | **0.7.1** |
 | AS-5 | Delete/link/config writes race the daemon (no lock) | **0.7.1** |
 | AS-6 | Server names printed raw to terminal; markup in notifications | **0.7.1** |
-| AS-7 | Optional installer signature; release manifests never expire (freeze/old release) | install part **0.7.1** (WS-1); expiry **later** |
+| AS-7 | Optional installer signature; release manifests never expire (freeze/old release) | install part **0.7.1** (WS-1); replay/old release **0.11.0** (signed floor, no automatic downgrade, DESIGN 49.3) |
 | AS-8 | Stale ui-session.json lets another local user squat the GUI port | **0.7.1** |
 | AS-9 | Diagnostics scrubber lets names, IPs, hostnames, extension ids through | **0.7.1** |
 | AS-10 | Manifest controls file modes | **0.7.1** |
 | AS-11 | Decrypted history merged in /tmp | **0.7.1** |
 | AS-12 | Existing dirs not tightened to 0700 | **0.7.1** |
-| AS-13 | Server-supplied policy unauthenticated | later (sign it with the release key) |
+| AS-13 | Server-supplied policy unauthenticated | **0.11.0** (signed with the release key, version never goes back, DESIGN 49.4) |
 | AS-14 | Tray D-Bus menu reachable by the user's own processes | accepted (same user) |
 | AS-15 | Approve URL built from unescaped code | **0.7.1** |
 
@@ -222,3 +222,4 @@ edit retention.
   notifications, self-update that renames the running exe, per-user installer. Unsigned at first (no paid certificate).
 - Chromium browser family (DESIGN 48.1): Chrome, Chromium, Brave, Vivaldi, Edge as a second family; same never-sync
   rule for passwords, cookies and session data.
+- Update control (DESIGN 49): the server names the version every computer runs and knows each computer's version. AS-7 FIXED (no automatic downgrade; an explicit roll back is only installed at or above a signed floor that every manifest carries and every agent remembers, no expiry). AS-13 FIXED (the server policy is signed with the release key, never accepted unsigned or older; the cached signed copy stays). Known trust boundary: any device of an administrator's account can change the update target through the CLI route.

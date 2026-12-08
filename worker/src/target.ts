@@ -1,0 +1,265 @@
+import { manifestVerified } from "./agent";
+import { bootstrapAdmins, type DeviceCtx } from "./auth";
+import { HttpError, auditStmt, bad, json, readJson } from "./util";
+
+/**
+ * Update control (DESIGN section 49): the administrator decides which agent version the computers run.
+ * Versions come from R2: agent/<v>/manifest.json (+ .sig) per version, and the legacy agent/manifest.json.
+ */
+export const VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]{1,32})?$/;
+const LEGACY = "agent/manifest.json";
+const LIST_TTL_MS = 30_000;
+/** Pruning keeps the target, the legacy manifest's version and this many of the newest versions. */
+export const KEEP_NEWEST = 4;
+
+/** Same ordering as agent/internal/release Compare: a pre-release is older than its release; numeric parts numerically. */
+export function compareVersions(a: string, b: string): number {
+  const pa = parse(a);
+  const pb = parse(b);
+  for (let i = 0; i < 3; i++) if (pa.n[i] !== pb.n[i]) return pa.n[i]! < pb.n[i]! ? -1 : 1;
+  if (pa.pre === "" && pb.pre === "") return 0;
+  if (pa.pre === "") return 1;
+  if (pb.pre === "") return -1;
+  const ia = pa.pre.split(".");
+  const ib = pb.pre.split(".");
+  for (let i = 0; i < ia.length && i < ib.length; i++) {
+    const na = /^[0-9]+$/.test(ia[i]!) ? Number(ia[i]) : null;
+    const nb = /^[0-9]+$/.test(ib[i]!) ? Number(ib[i]) : null;
+    let c: number;
+    if (na !== null && nb !== null) c = na === nb ? 0 : na < nb ? -1 : 1;
+    else if (na !== null) c = -1;
+    else if (nb !== null) c = 1;
+    else c = ia[i]! === ib[i]! ? 0 : ia[i]! < ib[i]! ? -1 : 1;
+    if (c !== 0) return c;
+  }
+  return ia.length === ib.length ? 0 : ia.length < ib.length ? -1 : 1;
+}
+
+function parse(v: string): { n: number[]; pre: string } {
+  if (!VERSION_RE.test(v)) throw new Error("bad version");
+  const i = v.indexOf("-");
+  return { n: (i < 0 ? v : v.slice(0, i)).split(".").map(Number), pre: i < 0 ? "" : v.slice(i + 1) };
+}
+
+export const isPlain = (v: string): boolean => !v.includes("-");
+
+/** The version an agent reports in "foxsync-agent/<version> (...)"; null for the old "foxsync-agent/0" and anything else. */
+export function versionFromUserAgent(ua: string | null): string | null {
+  const m = /^foxsync-agent\/([0-9A-Za-z.+-]{1,48})(?: |$)/.exec(ua ?? "");
+  return m && VERSION_RE.test(m[1]!) ? m[1]! : null;
+}
+
+export interface Available {
+  version: string;
+  /** a per-version manifest exists (false: only the legacy manifest.json carries this version) */
+  per_version: boolean;
+}
+interface AvailableSet {
+  versions: Available[];
+  legacy: string | null;
+}
+
+let listCache: { at: number; v: AvailableSet } | null = null;
+let effCache: { at: number; v: Effective } | null = null;
+/** How long an isolate keeps the R2 list and the effective target. A change by an administrator reaches other isolates within this. */
+const EFFECTIVE_TTL_MS = 30_000;
+/** Tests only. */
+export function resetTargetCache(): void {
+  listCache = null;
+  effCache = null;
+}
+
+/** The version of a manifest in R2 whose signature verifies against the release key; null otherwise (missing, unsigned, tampered). */
+async function verifiedVersion(env: Env, base: string): Promise<string | null> {
+  try {
+    if (!(await manifestVerified(env, base))) return null;
+    const o = await env.BLOBS.get(base);
+    if (!o || o.size > 64 * 1024) return null;
+    const v = (JSON.parse(await o.text()) as { version?: unknown }).version;
+    return typeof v === "string" && VERSION_RE.test(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+const legacyVersion = (env: Env) => verifiedVersion(env, LEGACY);
+
+/** Every version an administrator may pick, newest first. Cached a few seconds per isolate (`fresh` bypasses). */
+export async function availableVersions(env: Env, fresh = false, now = Date.now()): Promise<AvailableSet> {
+  if (!fresh && listCache && now - listCache.at < LIST_TTL_MS) return listCache.v;
+  const have = new Map<string, { m: boolean; s: boolean }>();
+  let cursor: string | undefined;
+  do {
+    const page = await env.BLOBS.list({ prefix: "agent/", cursor });
+    for (const o of page.objects) {
+      const m = /^agent\/([^/]+)\/manifest\.json(\.sig)?$/.exec(o.key);
+      if (!m || !VERSION_RE.test(m[1]!)) continue;
+      const e = have.get(m[1]!) ?? { m: false, s: false };
+      if (m[2]) e.s = true;
+      else e.m = true;
+      have.set(m[1]!, e);
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  const legacy = await legacyVersion(env);
+  const out = new Map<string, Available>();
+  // only a manifest that verifies counts: an unsigned or tampered upload must never become the default for the fleet
+  for (const [v, e] of have) {
+    if (e.m && e.s && (await verifiedVersion(env, `agent/${v}/manifest.json`)) === v) out.set(v, { version: v, per_version: true });
+  }
+  if (legacy && !out.has(legacy)) out.set(legacy, { version: legacy, per_version: false });
+  const versions = [...out.values()].sort((a, b) => compareVersions(b.version, a.version));
+  const v = { versions, legacy };
+  listCache = { at: now, v };
+  return v;
+}
+
+export interface StoredTarget {
+  version: string;
+  rollback: boolean;
+  updated_at: number;
+  updated_by: string | null;
+}
+
+export async function loadStored(env: Env): Promise<StoredTarget | null> {
+  const r = await env.DB.prepare("SELECT version, rollback, updated_at, updated_by FROM update_target WHERE id = 1").first<{
+    version: string;
+    rollback: number;
+    updated_at: number;
+    updated_by: string | null;
+  }>();
+  return r ? { version: r.version, rollback: r.rollback === 1, updated_at: r.updated_at, updated_by: r.updated_by } : null;
+}
+
+export interface Effective {
+  /** null: nothing is published */
+  version: string | null;
+  rollback: boolean;
+  source: "set" | "default";
+  /** the stored target is no longer in R2, so the default applies */
+  stale: boolean;
+  default_version: string | null;
+}
+
+/** The newest plain release; when R2 has none, the legacy manifest's version (what agents followed before 0.11). */
+export function defaultVersion(av: AvailableSet): string | null {
+  return av.versions.find((a) => isPlain(a.version))?.version ?? av.legacy ?? av.versions[0]?.version ?? null;
+}
+
+/** Cached per isolate for EFFECTIVE_TTL_MS (every device request asks); setting or clearing the target drops this isolate's copy at once. */
+export async function effectiveTarget(env: Env, now = Date.now()): Promise<Effective> {
+  if (effCache && now - effCache.at < EFFECTIVE_TTL_MS) return effCache.v;
+  const [av, stored] = await Promise.all([availableVersions(env), loadStored(env)]);
+  const def = defaultVersion(av);
+  const v: Effective =
+    stored && av.versions.some((a) => a.version === stored.version)
+      ? { version: stored.version, rollback: stored.rollback, source: "set", stale: false, default_version: def }
+      : { version: def, rollback: false, source: "default", stale: stored !== null, default_version: def };
+  effCache = { at: now, v };
+  return v;
+}
+
+/** Adds the target to a response (device routes and the manifest endpoints). Never breaks the request it decorates. */
+export async function withTargetHeaders(env: Env, res: Response, t?: Effective): Promise<Response> {
+  try {
+    const eff = t ?? (await effectiveTarget(env));
+    if (!eff.version) return res;
+    const out = new Response(res.body, res);
+    out.headers.set("x-foxsync-target", eff.version);
+    if (eff.rollback) out.headers.set("x-foxsync-rollback", "1");
+    return out;
+  } catch {
+    return res;
+  }
+}
+
+/** Device route: remember which version the device runs (at most one write a minute unless it changed). */
+export async function recordAgentVersion(env: Env, deviceId: string, ua: string | null, now: number): Promise<void> {
+  const v = versionFromUserAgent(ua);
+  if (!v) return;
+  await env.DB.prepare(
+    "UPDATE devices SET agent_version = ?1, agent_version_at = ?2 WHERE id = ?3 AND (agent_version IS NOT ?1 OR agent_version_at IS NULL OR agent_version_at < ?4)",
+  )
+    .bind(v, now, deviceId, now - 60_000)
+    .run();
+}
+
+interface ManifestInfo {
+  min_version: string | null;
+  published_at: string | null;
+}
+async function manifestInfo(env: Env, a: Available): Promise<ManifestInfo> {
+  try {
+    const o = await env.BLOBS.get(a.per_version ? `agent/${a.version}/manifest.json` : LEGACY);
+    if (!o || o.size > 64 * 1024) return { min_version: null, published_at: null };
+    const m = JSON.parse(await o.text()) as { min_version?: unknown; published_at?: unknown };
+    return {
+      min_version: typeof m.min_version === "string" && VERSION_RE.test(m.min_version) ? m.min_version : null,
+      published_at: typeof m.published_at === "string" ? m.published_at.slice(0, 40) : null,
+    };
+  } catch {
+    return { min_version: null, published_at: null };
+  }
+}
+
+/** GET (admin web app and, for the CLI, an admin's device): the state of update control. */
+export async function getTargetOverview(env: Env): Promise<Response> {
+  const [av, stored] = await Promise.all([availableVersions(env, true), loadStored(env)]);
+  effCache = null;
+  const eff = await effectiveTarget(env);
+  const available = await Promise.all(
+    av.versions.map(async (a) => ({ version: a.version, plain: isPlain(a.version), ...(await manifestInfo(env, a)) })),
+  );
+  const { results } = await env.DB.prepare(
+    "SELECT agent_version AS version, COUNT(*) AS n FROM devices WHERE revoked_at IS NULL GROUP BY agent_version",
+  ).all<{ version: string | null; n: number }>();
+  return json({
+    target: { version: eff.version, rollback: eff.rollback, source: eff.source, stale: eff.stale },
+    stored: stored ? { version: stored.version, rollback: stored.rollback, updated_at: stored.updated_at, updated_by: stored.updated_by } : null,
+    default_version: eff.default_version,
+    available,
+    devices_by_version: results.map((r) => ({ version: r.version, count: r.n })),
+  });
+}
+
+/** PUT: body { version, rollback? }. The version must be in R2 right now. */
+export async function putTarget(req: Request, env: Env, actor: string): Promise<Response> {
+  const body = await readJson(req);
+  const version = body.version;
+  if (typeof version !== "string" || !VERSION_RE.test(version)) bad("invalid_version");
+  const rollback = body.rollback === undefined ? false : body.rollback;
+  if (typeof rollback !== "boolean") bad("invalid_rollback");
+  const av = await availableVersions(env, true);
+  if (!av.versions.some((a) => a.version === version)) bad("version_not_published", 404);
+  const now = Date.now();
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO update_target (id, version, rollback, updated_at, updated_by) VALUES (1, ?1, ?2, ?3, ?4)
+       ON CONFLICT(id) DO UPDATE SET version = ?1, rollback = ?2, updated_at = ?3, updated_by = ?4`,
+    ).bind(version, rollback ? 1 : 0, now, actor),
+    auditStmt(env, actor, rollback ? "update_target.rollback" : "update_target.set", version),
+  ]);
+  effCache = null;
+  return json({ ok: true, version, rollback });
+}
+
+/** DELETE: back to the default (the newest plain release). */
+export async function clearTarget(env: Env, actor: string): Promise<Response> {
+  await env.DB.batch([env.DB.prepare("DELETE FROM update_target WHERE id = 1"), auditStmt(env, actor, "update_target.clear", null)]);
+  effCache = null;
+  return json({ ok: true });
+}
+
+/**
+ * The CLI reaches the same routes with a device token. Only devices of an account that has an administrator identity
+ * may (the web app's admin check, applied to the device's account). Returns that administrator's email for the audit log.
+ */
+export async function requireAdminDevice(env: Env, dev: DeviceCtx): Promise<string> {
+  const { results } = await env.DB.prepare("SELECT email FROM identities WHERE account_id = ?1 LIMIT 50").bind(dev.accountId).all<{ email: string }>();
+  const boot = bootstrapAdmins(env);
+  for (const r of results) {
+    if (boot.has(r.email)) return r.email;
+    if ((await env.DB.prepare("SELECT 1 AS x FROM admins WHERE email = ?1").bind(r.email).first()) !== null) return r.email;
+  }
+  throw new HttpError(403, "forbidden");
+}

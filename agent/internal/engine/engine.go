@@ -4,6 +4,7 @@ package engine
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +20,7 @@ import (
 	"foxsync/internal/extcompat"
 	"foxsync/internal/fsutil"
 	"foxsync/internal/policy"
+	"foxsync/internal/release"
 	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
 )
@@ -89,23 +91,89 @@ func Open(ctx context.Context, st *state.State, out, errw io.Writer) (*Engine, e
 	return e, nil
 }
 
-// loadPolicy: server copy (cached on success) -> cached copy -> embedded default.
+// policyKey is the key server policies must be signed with (the release key compiled into this build; tests swap it).
+var policyKey = release.EmbeddedKey
+
+// loadPolicy: server copy -> last good cached copy -> embedded default. A server copy counts only with a valid release
+// key signature over its exact bytes and a version not below the trusted one (AS-13); otherwise the cached signed copy
+// stays, else the embedded one, and the reason is logged once.
 func (e *Engine) loadPolicy(ctx context.Context) *policy.Policy {
+	var pub ed25519.PublicKey
+	if k, err := policyKey(); err == nil {
+		pub = k
+	}
+	sigPath := e.St.PolicyCache() + ".sig"
+	trusted := embeddedVersion()
+	cached := cachedSigned(e.St, pub)
+	if cached != nil && cached.Version > trusted {
+		trusted = cached.Version
+	}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if b, err := e.API.Policy(cctx); err == nil {
-		if p, err := policy.Parse(b); err == nil {
+	if b, sig, err := e.API.PolicySigned(cctx); err == nil {
+		p, verr := policy.VerifySigned(pub, b, sig, trusted)
+		if verr == nil {
 			_ = fsutil.MkdirPrivate(e.St.Env.DataDir)
 			_ = fsutil.WriteFileAtomic(e.St.PolicyCache(), b, 0o600)
+			_ = fsutil.WriteFileAtomic(sigPath, []byte(strings.TrimSpace(sig)+"\n"), 0o600)
+			e.policyRejected("")
 			return p
 		}
+		e.policyRejected(verr.Error())
 	}
-	if b, err := os.ReadFile(e.St.PolicyCache()); err == nil {
-		if p, err := policy.Parse(b); err == nil {
-			return p
-		}
+	// an older cached copy never beats the policy built into this (newer) binary
+	if cached != nil && cached.Version >= embeddedVersion() {
+		return cached
 	}
 	return policy.Embedded()
+}
+
+// embeddedVersion is the version of the policy compiled into this build (tests swap it).
+var embeddedVersion = func() int { return policy.Embedded().Version }
+
+// cachedSigned is the last server policy that was accepted (policy.json with its signature), re-verified; nil if none.
+func cachedSigned(st *state.State, pub ed25519.PublicKey) *policy.Policy {
+	b, err := os.ReadFile(st.PolicyCache())
+	if err != nil {
+		return nil
+	}
+	sb, err := os.ReadFile(st.PolicyCache() + ".sig")
+	if err != nil {
+		return nil
+	}
+	p, err := policy.VerifySigned(pub, b, string(sb), 0)
+	if err != nil {
+		return nil
+	}
+	return p
+}
+
+// TrustedPolicy is the policy this computer would use without asking the server: the cached signed one (not older than
+// the built-in one), else the built-in one. For status lines that must not trust an unsigned cache.
+func TrustedPolicy(st *state.State) *policy.Policy {
+	var pub ed25519.PublicKey
+	if k, err := policyKey(); err == nil {
+		pub = k
+	}
+	if p := cachedSigned(st, pub); p != nil && p.Version >= embeddedVersion() {
+		return p
+	}
+	return policy.Embedded()
+}
+
+// policyRejected warns once per distinct reason that the server's policy was not used ("" clears the memory).
+func (e *Engine) policyRejected(reason string) {
+	f := e.St.PolicyCache() + ".rejected"
+	if reason == "" {
+		_ = os.Remove(f)
+		return
+	}
+	if b, err := os.ReadFile(f); err == nil && string(b) == reason {
+		return
+	}
+	_ = fsutil.MkdirPrivate(e.St.Env.DataDir)
+	_ = fsutil.WriteFileAtomic(f, []byte(reason), 0o600)
+	e.warnf("the server's policy was not used (%s); keeping the last good signed policy, else the built-in one", reason)
 }
 
 // Layers of a mapping: the shared common layer and the browser family's native layer.

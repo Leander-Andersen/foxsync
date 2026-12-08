@@ -9,32 +9,62 @@
 #    (base64 of the raw signature), and verifies it against agent/internal/release/pubkey.pem
 # 4. prints the wrangler commands that publish it to R2 (the EU bucket). It runs them ONLY with
 #    --upload (remote, the real bucket). --upload-local <dir> uploads into a local wrangler state
-#    (for tests). Environment: MIN_VERSION=<v> adds "min_version"; SOURCE_DATE_EPOCH fixes published_at.
+#    (for tests). Environment: SOURCE_DATE_EPOCH fixes published_at.
 # --skip-ui: reuse the committed embedded GUI instead of rebuilding it (npm ci); for tests only.
+#
+# Update control (DESIGN section 49):
+# * Every build is published under its own version: agent/<version>/manifest.json (+ .sig), so an administrator can
+#   point the computers at any of them. Only a plain release (x.y.z) also replaces the legacy agent/manifest.json that
+#   old 0.10.x agents and the installer fetched; a test build x.y.z-b.N never does.
+# * The signed manifest carries "min_version", the floor (AS-7): the previous plain release (the highest plain git tag
+#   below this version), unless --min-version <v> says otherwise (--min-version none leaves it out; MIN_VERSION=<v>
+#   in the environment does the same as the flag). Agents remember the highest floor they ever saw and never install
+#   or accept anything below it.
+# * The server policy is signed with the same key (agent/scripts/sign-policy.sh): policy/default.json.sig is written
+#   in the repository (commit it, then deploy the Worker, which serves it with the policy). Every policy edit must bump
+#   the policy "version": signing refuses a changed policy whose version did not change.
+# --print-min-version: print the floor this version would get and exit (no key, no build).
 set -eu
 H="$(cd "$(dirname "$0")" && pwd)"
 AGENT="$(cd "$H/.." && pwd)"
 REPO="$(cd "$AGENT/.." && pwd)"
-PUB="$AGENT/internal/release/pubkey.pem"
+PUB="$AGENT/internal/release/pubkey.pem"   # always the key actually embedded in the agents; no override
 KEY="${FOXSYNC_SIGNING_KEY:-$HOME/.config/foxsync-release/signing.pem}"
 DIST="${FOXSYNC_DIST:-$AGENT/dist}"
 BUCKET="${FOXSYNC_BUCKET:-foxsync-blobs}"
 export PATH="$HOME/.local/go/bin:$PATH"
 
 VERSION="${1:-}"; [ $# -gt 0 ] && shift
-MODE=print; LOCAL=""; SKIPUI=0
+MODE=print; LOCAL=""; SKIPUI=0; PRINTMIN=0; MINFLAG="${MIN_VERSION:-}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --upload) MODE=remote ;;
     --upload-local) MODE=local; LOCAL="${2:?--upload-local needs a directory}"; shift ;;
     --skip-ui) SKIPUI=1 ;;
+    --min-version) MINFLAG="${2:?--min-version needs a version or none}"; shift ;;
+    --print-min-version) PRINTMIN=1 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
   shift
 done
 die() { echo "release: $*" >&2; exit 1; }
 printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' || die "usage: release.sh <version, e.g. 0.3.0> [--skip-ui] [--upload | --upload-local <dir>]"
-[ -z "${MIN_VERSION:-}" ] || printf '%s' "$MIN_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' || die "bad MIN_VERSION"
+VRE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
+{ [ -z "$MINFLAG" ] || [ "$MINFLAG" = none ] || printf '%s' "$MINFLAG" | grep -Eq "$VRE"; } || die "bad --min-version / MIN_VERSION"
+
+# the previous plain release: the highest plain tag vX.Y.Z strictly below this version's X.Y.Z
+# (FOXSYNC_RELEASE_TAGS, one tag per line, replaces the git tags; for tests)
+prev_plain() {
+  base="${VERSION%%-*}"
+  tags="${FOXSYNC_RELEASE_TAGS:-$(git -C "$REPO" tag -l 'v[0-9]*.[0-9]*.[0-9]*' 2>/dev/null || true)}"
+  printf '%s\n' "$tags" | sed -n 's/^v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' | sort -V -u \
+    | while IFS= read -r t; do [ "$(printf '%s\n%s\n' "$t" "$base" | sort -V | head -1)" = "$t" ] && [ "$t" != "$base" ] && echo "$t"; done | tail -1
+}
+if [ -n "$MINFLAG" ]; then MIN_VERSION="$MINFLAG"; else MIN_VERSION="$(prev_plain)"; fi
+[ "$MIN_VERSION" != none ] || MIN_VERSION=""
+if [ "$PRINTMIN" = 1 ]; then echo "$MIN_VERSION"; exit 0; fi
+# no previous plain release found and no explicit choice: a manifest without a floor would let any older signed build back in
+[ -n "$MINFLAG" ] || [ -n "$MIN_VERSION" ] || die "no previous plain release tag (vX.Y.Z) found to use as the floor; pass --min-version <version>, or --min-version none to release without one"
 
 command -v openssl >/dev/null || die "openssl is required"
 openssl pkeyutl -help 2>&1 | grep -q rawin || die "this openssl is too old for ed25519 file signing (need 3.x)"
@@ -49,7 +79,7 @@ case "$(cd "$(dirname "$KEY")" && pwd -P)/" in "$REPO"/*) die "the signing key m
 command -v go >/dev/null || die "go not found"
 if [ "$SKIPUI" = 0 ]; then make -C "$AGENT" ui; fi
 rm -rf "$AGENT/bin/foxsync-linux-"*
-make -C "$AGENT" cross VERSION="$VERSION"
+make -C "$AGENT" cross VERSION="$VERSION" MIN_FLOOR="$MIN_VERSION"   # the floor is compiled into the binaries too
 
 OUT="$DIST/agent"
 rm -rf "$OUT"; mkdir -p "$OUT/$VERSION"
@@ -63,14 +93,22 @@ for arch in amd64 arm64 armv7; do
   size="$(stat -c %s "$OUT/$VERSION/$f")"
   FILES="${FILES:+$FILES,}\"$f\":{\"sha256\":\"$sha\",\"size\":$size}"
 done
-MIN=""; [ -z "${MIN_VERSION:-}" ] || MIN=",\"min_version\":\"$MIN_VERSION\""
+MIN=""; [ -z "$MIN_VERSION" ] || MIN=",\"min_version\":\"$MIN_VERSION\""
 printf '{"version":"%s","files":{%s}%s,"published_at":"%s"}\n' "$VERSION" "$FILES" "$MIN" "$PUBLISHED" > "$OUT/manifest.json"
 
 openssl pkeyutl -sign -rawin -inkey "$KEY" -in "$OUT/manifest.json" -out "$OUT/manifest.sig.bin"
 openssl base64 -A -in "$OUT/manifest.sig.bin" > "$OUT/manifest.json.sig"; echo >> "$OUT/manifest.json.sig"
 openssl pkeyutl -verify -rawin -pubin -inkey "$PUB" -in "$OUT/manifest.json" -sigfile "$OUT/manifest.sig.bin" >/dev/null || die "signature does not verify against $PUB"
 rm -f "$OUT/manifest.sig.bin"
-echo "built and signed $VERSION (signature verified against $PUB)"
+echo "built and signed $VERSION (signature verified against $PUB; floor ${MIN_VERSION:-none})"
+# the server policy, signed with the same key; the file next to the policy is what the Worker bundles and serves
+# the policy the committed signature covers: the policy file as of the last commit that touched the .sig
+PREVPOL=""
+if [ -s "$REPO/policy/default.json.sig" ]; then
+  PC="$(git -C "$REPO" log -n 1 --format=%H -- policy/default.json.sig 2>/dev/null || true)"
+  if [ -n "$PC" ]; then PREVPOL="$OUT/policy.signed-before.json"; git -C "$REPO" show "$PC:policy/default.json" > "$PREVPOL" 2>/dev/null || PREVPOL=""; fi
+fi
+bash "$H/sign-policy.sh" "$REPO/policy/default.json" "$KEY" "$PUB" "${FOXSYNC_POLICY_SIG_OUT:-$REPO/policy/default.json.sig}" ${PREVPOL:+"$PREVPOL"}
 cat "$OUT/manifest.json"
 
 put() { # key file content-type
@@ -81,8 +119,13 @@ put() { # key file content-type
 }
 CMDS="$(
   for arch in amd64 arm64 armv7; do put "agent/$VERSION/foxsync-linux-$arch" "$OUT/$VERSION/foxsync-linux-$arch" application/octet-stream; done
-  put agent/manifest.json.sig "$OUT/manifest.json.sig" text/plain
-  put agent/manifest.json "$OUT/manifest.json" application/json
+  put "agent/$VERSION/manifest.json.sig" "$OUT/manifest.json.sig" text/plain
+  put "agent/$VERSION/manifest.json" "$OUT/manifest.json" application/json
+  case "$VERSION" in
+    *-*) ;; # a test build never becomes the legacy "latest": the administrator picks it as the update target
+    *) put agent/manifest.json.sig "$OUT/manifest.json.sig" text/plain
+       put agent/manifest.json "$OUT/manifest.json" application/json ;;
+  esac
 )"
 case "$MODE" in
   print)
