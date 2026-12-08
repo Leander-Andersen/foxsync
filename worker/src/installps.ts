@@ -140,6 +140,9 @@ function Get-PublicKeyBytes($pem) {
 }
 
 function Install-Foxsync {
+  # Every error stops the installer. Without this PowerShell goes on after a failed command (a failed Add-Type would skip
+  # the signature check below and install unverified programs).
+  $ErrorActionPreference = 'Stop'
   if ($env:OS -ne 'Windows_NT') { Fail 'this installer is for Windows; on Linux use install.sh' }
   if (-not ([Environment]::Is64BitOperatingSystem)) { Fail 'foxsync has a build for 64-bit Windows only' }
   if (-not $Origin.StartsWith('https://') -and -not $Origin.StartsWith('http://localhost') -and -not $Origin.StartsWith('http://127.0.0.1')) {
@@ -148,7 +151,8 @@ function Install-Foxsync {
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
   Say 'fetching release manifest'
-  $manifestBytes = Get-Bytes ($Origin + '/agent/manifest.json')
+  try { $manifestBytes = Get-Bytes ($Origin + '/agent/manifest.json') }
+  catch { Fail 'could not download the release manifest; refusing to install' }
   try { $sigText = [Text.Encoding]::ASCII.GetString((Get-Bytes ($Origin + '/agent/manifest.json.sig'))).Trim() }
   catch { Fail 'the release signature is missing; refusing to install' }
 
@@ -156,8 +160,17 @@ function Install-Foxsync {
   $pub = Get-PublicKeyBytes $PubKeyPem
   if ($null -eq $pub) { Fail 'this server has no release signing key configured, so the download cannot be verified; refusing to install' }
   try { $sig = [Convert]::FromBase64String($sigText) } catch { Fail 'the release signature is malformed; refusing to install' }
-  Add-Type -TypeDefinition $Ed25519
-  if (-not [FoxEd25519]::Verify($pub, $manifestBytes, $sig)) { Fail 'the release signature is INVALID; refusing to install' }
+  # The check must run and return exactly $true; any failure to compile or run it ends the install.
+  $verified = $false
+  try {
+    # Windows PowerShell (.NET Framework) needs System.Numerics named; PowerShell 7 already references it (and
+    # forwards the type), where naming it would break the compile
+    $addArgs = @{ TypeDefinition = $Ed25519 }
+    if ($PSVersionTable.PSEdition -ne 'Core') { $addArgs.ReferencedAssemblies = 'System.Numerics' }
+    Add-Type @addArgs
+    $verified = [FoxEd25519]::Verify($pub, $manifestBytes, $sig)
+  } catch { Fail ('the release signature could not be checked (' + $_.Exception.Message + '); refusing to install') }
+  if ($verified -ne $true) { Fail 'the release signature is INVALID; refusing to install' }
   Say 'release signature verified'
 
   $manifest = [Text.Encoding]::UTF8.GetString($manifestBytes) | ConvertFrom-Json
@@ -212,19 +225,33 @@ function Install-Foxsync {
     Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
   }
 
-  # the command line: add the folder to this user's PATH (new terminals see it)
-  $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-  if ($null -eq $userPath) { $userPath = '' }
-  if (($userPath.Split(';') | Where-Object { $_.TrimEnd('\') -ieq $dir.TrimEnd('\') }).Count -eq 0) {
-    [Environment]::SetEnvironmentVariable('Path', ($userPath.TrimEnd(';') + ';' + $dir).TrimStart(';'), 'User')
-    Say 'added the foxsync folder to your PATH (open a new terminal to use it)'
-  }
+  # the command line: add the folder to this user's PATH. The value is edited in place with its registry type kept
+  # (an expandable string stays expandable, so %USERPROFILE% and friends in it are not frozen).
+  try {
+    $envKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+    $cur = [string]$envKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    $kind = [Microsoft.Win32.RegistryValueKind]::ExpandString
+    try { $kind = $envKey.GetValueKind('Path') } catch { }
+    $have = @($cur.Split(';') | Where-Object { $_ -ne '' -and [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') -ieq $dir.TrimEnd('\') })
+    if ($have.Count -eq 0) {
+      $envKey.SetValue('Path', ($cur.TrimEnd(';') + ';' + $dir).TrimStart(';'), $kind)
+      Say 'added the foxsync folder to your PATH (open a new terminal to use it)'
+      try {
+        Add-Type -Namespace FoxNative -Name Env -MemberDefinition '[DllImport("user32.dll", SetLastError=true, CharSet=CharSet.Auto)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);'
+        $r = [UIntPtr]::Zero
+        [void][FoxNative.Env]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$r)
+      } catch { }
+    }
+    $envKey.Close()
+  } catch { Say 'could not add the foxsync folder to your PATH; run foxsync by its full path or add the folder yourself' }
 
-  # the logon task and the tray's Run key (both start foxsyncw.exe)
-  & $exe install-service
-  if ($LASTEXITCODE -ne 0) { Say "could not install the background task now; foxsync tries again by itself once it runs (or run 'foxsync install-service')" }
-  & $exe install-desktop | Out-Null
-  if ($LASTEXITCODE -ne 0) { Say "could not set up the tray icon at login now; foxsync tries again by itself (or run 'foxsync install-desktop')" }
+  # the logon task and the tray's Run key (both start foxsyncw.exe); a failure here is reported, not fatal
+  try {
+    & $exe install-service
+    if ($LASTEXITCODE -ne 0) { Say "could not install the background task now; foxsync tries again by itself once it runs (or run 'foxsync install-service')" }
+    & $exe install-desktop | Out-Null
+    if ($LASTEXITCODE -ne 0) { Say "could not set up the tray icon at login now; foxsync tries again by itself (or run 'foxsync install-desktop')" }
+  } catch { Say ('could not set up the background task and tray now (' + $_.Exception.Message + '); foxsync tries again by itself once it runs') }
   $gui = Join-Path $dir 'foxsyncw.exe'
   if (-not (Test-Path -LiteralPath $gui)) { $gui = $exe }
 
@@ -241,10 +268,12 @@ function Install-Foxsync {
   if ($env:FOXSYNC_NO_GUI -or $env:FOXSYNC_NO_BROWSER) {
     Say 'installed; to finish the setup run: foxsync gui'
   } else {
-    Start-Process -FilePath $gui -ArgumentList 'tray' -WindowStyle Hidden
-    Say 'installed; opening foxsync to finish the setup'
-    & $exe gui --server $Origin
-    if ($LASTEXITCODE -ne 0) { Say ('could not start the GUI; run: foxsync gui --server ' + $Origin) }
+    try {
+      Start-Process -FilePath $gui -ArgumentList 'tray' -WindowStyle Hidden
+      Say 'installed; opening foxsync to finish the setup'
+      & $exe gui --server $Origin
+      if ($LASTEXITCODE -ne 0) { Say ('could not start the GUI; run: foxsync gui --server ' + $Origin) }
+    } catch { Say ('installed, but the GUI did not start (' + $_.Exception.Message + '); run: foxsync gui --server ' + $Origin) }
   }
   Say 'done'
 }
@@ -254,14 +283,14 @@ Install-Foxsync
 
 const SAFE_ORIGIN = /^https?:\/\/[A-Za-z0-9.\-]+(:[0-9]{1,5})?$/;
 
-export function installPowerShell(requestUrl: string, pubkey: string = releasePubkey()): Response {
+export function installPowerShell(requestUrl: string, pubkey: string = releasePubkey(), csharp: string = ED25519_CSHARP): Response {
   const origin = new URL(requestUrl).origin;
   if (!SAFE_ORIGIN.test(origin)) throw new HttpError(400, "invalid_origin");
   // PEM_RE (base64 and newlines only) guarantees the key cannot break out of the here-string
   const key = releasePubkey(pubkey);
   // the C# and the origin and key are substituted in one pass, so none of them can inject another placeholder
   const body = TEMPLATE.replace(/@(ORIGIN|PUBKEY_PEM|ED25519_CSHARP)@/g, (_m, k: string) =>
-    k === "ORIGIN" ? origin : k === "PUBKEY_PEM" ? key : ED25519_CSHARP.trimEnd(),
+    k === "ORIGIN" ? origin : k === "PUBKEY_PEM" ? key : csharp.trimEnd(),
   );
   return new Response(body, {
     headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-cache" },
