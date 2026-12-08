@@ -631,6 +631,9 @@ func rawCopyClosedDB(abs, dst string, sig FileSig) bool {
 	return true
 }
 
+// SigOfPath is the cheap fingerprint of the file at abs (false when it is not a regular file or cannot be read).
+func SigOfPath(abs string) (FileSig, bool) { return sigOf2(abs) }
+
 func sigOf2(abs string) (FileSig, bool) {
 	fi, err := os.Lstat(abs)
 	if err != nil {
