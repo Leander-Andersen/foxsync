@@ -8,7 +8,8 @@
 # file and the owner's real signing key are never read), signs a 0.1.1 manifest with it and publishes it into the
 # scratch worker's local R2. The updating agent runs from a scratch copy of the 0.1.0 build, so nothing outside the
 # scratch directory is ever replaced. A small loopback proxy in front of the worker lets one device see a server
-# policy with auto_update=false (the Worker's policy is bundled at build time).
+# policy with auto_update=false (the Worker's policy is bundled at build time); since 0.11.0 the agents only accept a
+# policy signed with the release key, so the proxy signs what it changes with the throwaway key.
 #   FOXSYNC_E2E_DIR=<scratch> FOXSYNC_BIN=$PWD/bin/foxsync bash scripts/e2e-update.sh
 # E2E_UPDATE_PART=settings|tray runs only one half after the shared setup (settings: account/device/policy/GUI install;
 # tray: tray entry, binary replaced by hand, GUI server handover). e2e-all runs the halves as e2e-update-settings and
@@ -18,6 +19,7 @@ PART=${E2E_UPDATE_PART:-all}
 source "$(dirname "${BASH_SOURCE[0]}")/e2e-lib.sh"
 H="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AGENT="$(cd "$H/.." && pwd)"
+source "$H/e2e-release-lib.sh"; RELD=$SCR   # this scenario keeps its key pair directly in the scratch directory
 [ -d "$HOME/.local/go/bin" ] && case ":$PATH:" in *":$HOME/.local/go/bin:"*) ;; *) PATH="$HOME/.local/go/bin:$PATH";; esac
 STUB=${FOXSYNC_SNISTUB:-$AGENT/bin/snistub}
 [ -x "$STUB" ] || (cd "$AGENT" && CGO_ENABLED=0 go build -o bin/snistub ./scripts/snistub) || { echo "cannot build snistub"; exit 1; }
@@ -53,16 +55,22 @@ SHA=$(sha256sum $SCR/foxsync-0.1.1 | cut -d' ' -f1); SIZE=$(stat -c %s $SCR/foxs
 printf '{"version":"0.1.1","files":{"foxsync-linux-%s":{"sha256":"%s","size":%s}},"published_at":"2026-12-03T00:00:00Z"}\n' $ARCH $SHA $SIZE > $SCR/dist/agent/manifest.json
 openssl pkeyutl -sign -rawin -inkey $SCR/sign.pem -in $SCR/dist/agent/manifest.json -out $SCR/sig.bin && openssl base64 -A -in $SCR/sig.bin > $SCR/dist/agent/manifest.json.sig; echo >> $SCR/dist/agent/manifest.json.sig
 # 0.7.1: the Worker refuses to serve an agent release whose manifest does not verify against its release key; trust the throwaway key
-# (RELEASE_PUBKEY, the bare base64 body of the PEM) by restarting the scratch worker, keeping its state
-FOXSYNC_E2E_EXTRA_VARS="--var RELEASE_PUBKEY:$(grep -v '^-----' $SCR/pub.pem | tr -d '\n')" bash "$H/e2e-worker.sh" resume >/dev/null || { echo "worker restart failed"; exit 1; }
+# (RELEASE_PUBKEY, the bare base64 body of the PEM) and to serve the policy signature made with it (POLICY_SIG) by
+# restarting the scratch worker, keeping its state
+rel_worker || { echo "worker restart failed"; exit 1; }
 r2put() { (cd "$AGENT/../worker" && npx wrangler r2 object put "foxsync-blobs/$1" --file "$2" --content-type "$3" --local --persist-to "$FOXSYNC_E2E_WRANGLER_STATE" >$SCR/r2put.log 2>&1); }
 r2put agent/0.1.1/foxsync-linux-$ARCH $SCR/dist/agent/0.1.1/foxsync-linux-$ARCH application/octet-stream && r2put agent/manifest.json.sig $SCR/dist/agent/manifest.json.sig text/plain && r2put agent/manifest.json $SCR/dist/agent/manifest.json application/json || { echo "R2 upload failed"; cat $SCR/r2put.log; exit 1; }
 check "the scratch worker serves the signed manifest" bash -c "curl -fsS $SERVER/agent/manifest.json | grep -q '\"version\":\"0.1.1\"'"
 
 echo "##### a loopback proxy that can show this device a server policy with auto_update=false"
 cat > $SCR/proxy.py <<'PY'
-import http.client, http.server, json, os, sys
-UP, PORT, FLAG = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+import base64, http.client, http.server, json, os, subprocess, sys, tempfile
+UP, PORT, FLAG, KEY = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4]
+def sign(data):
+    with tempfile.TemporaryDirectory() as d:
+        f = os.path.join(d, "p"); open(f, "wb").write(data)
+        subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", KEY, "-in", f, "-out", f + ".sig"], check=True)
+        return base64.b64encode(open(f + ".sig", "rb").read()).decode()
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do(self):
@@ -72,16 +80,18 @@ class H(http.server.BaseHTTPRequestHandler):
         c = http.client.HTTPConnection("127.0.0.1", UP, timeout=60)
         c.request(self.command, self.path, body or None, hd)
         r = c.getresponse(); data = r.read()
+        resign = None
         if self.path.split("?")[0] == "/policy" and os.path.exists(FLAG):
-            p = json.loads(data); p["auto_update"] = False; data = json.dumps(p).encode()
+            p = json.loads(data); p["auto_update"] = False; data = json.dumps(p).encode(); resign = sign(data)
         self.send_response(r.status)
         for k, v in r.getheaders():
-            if k.lower() not in ("transfer-encoding", "connection", "content-length"): self.send_header(k, v)
+            if k.lower() not in ("transfer-encoding", "connection", "content-length") and not (resign and k.lower() == "x-foxsync-policy-sig"): self.send_header(k, v)
+        if resign: self.send_header("x-foxsync-policy-sig", resign)
         self.send_header("content-length", str(len(data))); self.end_headers(); self.wfile.write(data)
     do_GET = do_POST = do_PUT = do_DELETE = do
 http.server.ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()
 PY
-python3 -I $SCR/proxy.py $PORT $PPORT $SCR/policy-off >$SCR/proxy.out 2>&1 & PIDS="$PIDS $!"
+python3 -I $SCR/proxy.py $PORT $PPORT $SCR/policy-off $SCR/sign.pem >$SCR/proxy.out 2>&1 & PIDS="$PIDS $!"
 for i in $(seq 1 30); do curl -fsS http://127.0.0.1:$PPORT/policy >/dev/null 2>&1 && break; sleep 0.2; done
 check "the proxy forwards the policy unchanged..." bash -c "! curl -fsS http://127.0.0.1:$PPORT/policy | grep -q '\"auto_update\": *false'"
 touch $SCR/policy-off
