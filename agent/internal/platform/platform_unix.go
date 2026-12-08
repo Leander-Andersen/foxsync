@@ -70,3 +70,6 @@ func HideConsole() {}
 
 // IsCrossDevice reports whether err is a rename across file systems.
 func IsCrossDevice(err error) bool { return errors.Is(err, syscall.EXDEV) }
+
+// RequestCloseFile asks the browser to quit; on Linux that is SIGTERM to its pid (lockFile is not needed).
+func RequestCloseFile(pid int, _ string) error { return RequestClose(pid) }

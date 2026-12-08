@@ -51,7 +51,7 @@ func (e *Engine) RestartProfile(ctx context.Context, m state.Mapping, extra []st
 		if err != nil {
 			return res, err
 		}
-		if err := platform.RequestClose(pid); err != nil {
+		if err := platform.RequestCloseFile(pid, filepath.Join(m.Path, "parent.lock")); err != nil {
 			return res, fmt.Errorf("could not ask the browser (pid %d) to close: %w", pid, err)
 		}
 		res.Closed = pid

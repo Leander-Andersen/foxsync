@@ -1,0 +1,116 @@
+package release
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// foxsync.exe was copied by hand: there is no foxsyncw.exe beside it. The update must still go through and create it.
+func TestApplyWindowsWithoutExistingCompanion(t *testing.T) {
+	u, f, dir := winSetup(t)
+	if err := os.Remove(filepath.Join(dir, "foxsyncw.exe")); err != nil {
+		t.Fatal(err)
+	}
+	u.Server = serveWindows(t, f, mz("new-console"), mz("new-gui"), false)
+	m, err := u.Fetch(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := u.Apply(context.Background(), m, false); err != nil {
+		t.Fatal(err)
+	}
+	if content(t, filepath.Join(dir, "foxsyncw.exe")) != string(mz("new-gui")) || content(t, filepath.Join(dir, "foxsync.exe")) != string(mz("new-console")) {
+		t.Fatal("pair not installed")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "foxsyncw.exe.prev")); err == nil {
+		t.Fatal("there was no old window-less program to keep")
+	}
+	// the next update (now both exist) and a rollback work as for any pair
+	if _, err := u.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if content(t, filepath.Join(dir, "foxsync.exe")) != string(mz("old-console")) {
+		t.Fatal("rollback of the console program")
+	}
+}
+
+func TestSwapWithNoOldFileHasNoPrevAndCanBeUndone(t *testing.T) {
+	for name, swap := range map[string]func(string, string, func()) (string, error){"link": swapByLink, "rename": swapByRename} {
+		d := t.TempDir()
+		exe, tmp := filepath.Join(d, "foxsyncw.exe"), filepath.Join(d, ".new")
+		os.WriteFile(tmp, mz("new"), 0o755)
+		prev, err := swap(tmp, exe, func() {})
+		if err != nil || prev != "" {
+			t.Fatalf("%s: %q %v", name, prev, err)
+		}
+		if content(t, exe) != string(mz("new")) {
+			t.Fatalf("%s: not installed", name)
+		}
+		if err := undoSwap(prev, exe, restorePrev); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if _, err := os.Stat(exe); err == nil {
+			t.Fatalf("%s: undo must take the new file away again", name)
+		}
+	}
+}
+
+// A crash between the two swaps, or a rollback without a .prev for the window-less program, leaves a marker that is not
+// the target version: the next update run reinstalls both programs even though foxsync.exe already reports the version.
+func TestPairMarkerMakesTheNextUpdateRepairTheSet(t *testing.T) {
+	u, f, dir := winSetup(t)
+	u.Server = serveWindows(t, f, mz("new-console"), mz("new-gui"), false)
+	u.Current = "0.0.2" // the version of the manifest: Compare says "already current"
+	m, err := u.Fetch(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := u.Apply(context.Background(), m, false)
+	if err != nil || res.Updated {
+		t.Fatalf("no marker: nothing to do, got %+v %v", res, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "foxsync.pair"), []byte("updating\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if res, err = u.Apply(context.Background(), m, false); err != nil || !res.Updated {
+		t.Fatalf("marker left by a crash: must repair, got %+v %v", res, err)
+	}
+	for name, want := range map[string]string{"foxsync.exe": "new-console", "foxsyncw.exe": "new-gui"} {
+		if content(t, filepath.Join(dir, name)) != string(mz(want)) {
+			t.Errorf("%s not repaired", name)
+		}
+	}
+	if content(t, filepath.Join(dir, "foxsync.pair")) != "0.0.2\n" {
+		t.Fatal("a complete update records the version")
+	}
+	if res, err = u.Apply(context.Background(), m, false); err != nil || res.Updated {
+		t.Fatalf("repaired: nothing more to do, got %+v %v", res, err)
+	}
+}
+
+func TestCleanOldRemovesLeftovers(t *testing.T) {
+	d := t.TempDir()
+	for _, n := range []string{"foxsync.exe.old-1", "foxsyncw.exe.old-22", "foxsync.exe", "foxsync.exe.prev"} {
+		os.WriteFile(filepath.Join(d, n), nil, 0o644)
+	}
+	cleanOld(d)
+	for n, gone := range map[string]bool{"foxsync.exe.old-1": true, "foxsyncw.exe.old-22": true, "foxsync.exe": false, "foxsync.exe.prev": false} {
+		if _, err := os.Stat(filepath.Join(d, n)); (err != nil) != gone {
+			t.Errorf("%s: gone=%v want %v", n, err != nil, gone)
+		}
+	}
+}
+
+func TestLinuxRollbackLeavesNoPairMarker(t *testing.T) {
+	u, _, exe, done := setup(t, nil, "0.0.1")
+	defer done()
+	os.WriteFile(exe+".prev", elf("old"), 0o755)
+	if _, err := u.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(exe), "foxsync.pair")); err == nil {
+		t.Fatal("the pair marker is a Windows thing")
+	}
+}

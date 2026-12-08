@@ -3,6 +3,8 @@ package release
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -13,6 +15,9 @@ import (
 
 // swapByLink is the Linux way. beforeSwap runs after the old binary is kept and before the new one is in place.
 func swapByLink(tmpName, exe string, beforeSwap func()) (prev string, err error) {
+	if missing(exe) {
+		return installFresh(tmpName, exe, beforeSwap)
+	}
 	prev = exe + ".prev"
 	_ = os.Remove(prev)
 	if err := os.Link(exe, prev); err != nil {
@@ -35,6 +40,9 @@ func moveAside(name string) error {
 // swapByRename is the Windows way. A leftover .prev (from an earlier update, maybe still running) is removed, or moved
 // aside when it cannot be removed, so the update still goes through. A failed second rename puts the old file back.
 func swapByRename(tmpName, exe string, beforeSwap func()) (prev string, err error) {
+	if missing(exe) {
+		return installFresh(tmpName, exe, beforeSwap)
+	}
 	prev = exe + ".prev"
 	if err := os.Remove(prev); err != nil && !os.IsNotExist(err) {
 		if err := moveAside(prev); err != nil {
@@ -63,4 +71,60 @@ func restoreByRename(prev, exe string) error {
 		return err
 	}
 	return nil
+}
+
+func missing(name string) bool {
+	_, err := os.Lstat(name)
+	return os.IsNotExist(err)
+}
+
+// installFresh puts the new file in place when there is no old one (a Windows pair whose second program was never
+// installed, a hand-copied foxsync.exe): nothing to keep, so no .prev, and prev is returned empty.
+func installFresh(tmpName, exe string, beforeSwap func()) (string, error) {
+	beforeSwap()
+	if err := os.Rename(tmpName, exe); err != nil {
+		return "", fmt.Errorf("replace binary: %w", err)
+	}
+	return "", nil
+}
+
+// undoSwap reverses a swap: prev is what swapIn returned. An empty prev means the file did not exist before, so it
+// is taken away again (moved aside when it cannot be deleted because it runs).
+func undoSwap(prev, exe string, restore func(prev, exe string) error) error {
+	if prev == "" {
+		if err := os.Remove(exe); err != nil && !os.IsNotExist(err) {
+			return moveAside(exe)
+		}
+		return nil
+	}
+	return restore(prev, exe)
+}
+
+// cleanOld removes the ".old-<ns>" files that moveAside leaves for programs that were running at the time (best effort:
+// one that still runs cannot be deleted and is tried again at the next update).
+func cleanOld(dir string) {
+	for _, pat := range []string{"foxsync.exe.old-*", "foxsyncw.exe.old-*"} {
+		old, _ := filepath.Glob(filepath.Join(dir, pat))
+		for _, o := range old {
+			_ = os.Remove(o)
+		}
+	}
+}
+
+// The pair marker (foxsync.pair next to the programs) says which version both Windows programs were last installed as
+// together: the version after a complete update, "updating" while one is in progress (so a crash leaves it behind), and
+// "rolled back" after a rollback. A missing marker (a fresh install) is fine; a marker that is not the target version
+// makes Apply reinstall both files from the manifest.
+const pairMarkerName = "foxsync.pair"
+
+func writePairMarker(dir, v string) {
+	_ = os.WriteFile(filepath.Join(dir, pairMarkerName), []byte(v+"\n"), 0o644)
+}
+
+func pairMarkerDiffers(dir, version string) bool {
+	b, err := os.ReadFile(filepath.Join(dir, pairMarkerName))
+	if err != nil {
+		return false
+	}
+	return strings.TrimSpace(string(b)) != version
 }

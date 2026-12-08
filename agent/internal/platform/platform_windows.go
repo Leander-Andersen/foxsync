@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -44,26 +46,36 @@ const wmClose = 0x0010
 // (what clicking the window's close button does; Firefox then shuts down cleanly and saves the session).
 // It never terminates the process. An error means the process has no window to ask.
 func RequestClose(pid int) error {
-	var hwnds []windows.HWND
-	cb := syscall.NewCallback(func(h windows.HWND, _ uintptr) uintptr {
-		var p uint32
-		_, _ = windows.GetWindowThreadProcessId(h, &p)
-		if int(p) == pid && windows.IsWindowVisible(h) {
-			hwnds = append(hwnds, h)
-		}
-		return 1 // keep enumerating
-	})
-	if err := windows.EnumWindows(cb, nil); err != nil {
+	enumMu.Lock()
+	defer enumMu.Unlock()
+	enumPID, enumHwnds = uint32(pid), nil
+	if err := windows.EnumWindows(enumCallback, nil); err != nil {
 		return err
 	}
-	if len(hwnds) == 0 {
+	if len(enumHwnds) == 0 {
 		return errors.New("the process has no open window to close")
 	}
-	for _, h := range hwnds {
+	for _, h := range enumHwnds {
 		_, _, _ = procPostMessage.Call(uintptr(h), wmClose, 0, 0)
 	}
 	return nil
 }
+
+// One callback for the whole process: syscall.NewCallback slots are never freed (about 2000 exist), so creating one per
+// call would run out. EnumWindows is synchronous, so the target and the result live in package variables under a mutex.
+var (
+	enumMu       sync.Mutex
+	enumPID      uint32
+	enumHwnds    []windows.HWND
+	enumCallback = syscall.NewCallback(func(h windows.HWND, _ uintptr) uintptr {
+		var p uint32
+		_, _ = windows.GetWindowThreadProcessId(h, &p)
+		if p == enumPID && windows.IsWindowVisible(h) {
+			enumHwnds = append(enumHwnds, h)
+		}
+		return 1 // keep enumerating
+	})
+)
 
 const (
 	createNewProcessGroup  = 0x00000200
@@ -148,3 +160,23 @@ func HideConsole() {
 
 // IsCrossDevice reports whether err is a move across volumes.
 func IsCrossDevice(err error) bool { return errors.Is(err, windows.ERROR_NOT_SAME_DEVICE) }
+
+// RequestCloseFile asks the browser that holds lockFile (its parent.lock) to quit with its whole session saved. First
+// choice is Restart Manager's RmShutdown (no force flag, so nothing is ever terminated): it makes the browser quit as at
+// logoff, which saves every window. Closing one window at a time (WM_CLOSE, RequestClose) would lose all but the last
+// window from the restored session. If Restart Manager fails at once (it cannot start or the browser refuses), the
+// WM_CLOSE fallback is used. RmShutdown blocks until the browser quit, so it runs in the background; the caller
+// polls the browser's state as before.
+func RequestCloseFile(pid int, lockFile string) error {
+	done := make(chan error, 1)
+	go func() { done <- shutdownHolders(lockFile) }()
+	select {
+	case err := <-done:
+		if err == nil {
+			return nil
+		}
+		return RequestClose(pid) // Restart Manager could not do it
+	case <-time.After(3 * time.Second):
+		return nil // still working: the browser is quitting (or waiting on a prompt); the caller polls
+	}
+}

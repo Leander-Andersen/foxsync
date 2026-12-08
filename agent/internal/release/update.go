@@ -187,6 +187,13 @@ type Result struct {
 	OnDisk   bool   // the installed binary already was the new version (an earlier `foxsync update`); nothing was downloaded
 }
 
+func (u *Updater) fileName() string {
+	if u.File != "" {
+		return u.File
+	}
+	return FileName()
+}
+
 func (u *Updater) exe() (string, error) {
 	p := u.Exe
 	if p == "" {
@@ -216,19 +223,21 @@ func (u *Updater) Apply(ctx context.Context, m *Manifest, allowDowngrade bool) (
 			return res, fmt.Errorf("%w: %s is older than %s", ErrBelowFloor, m.Version, f)
 		}
 	}
-	if !st.Newer && !st.Older {
+	// a Windows pair that a rollback or a crash left half old counts as not current, so it is repaired from the manifest
+	repair := false
+	if e, err := u.exe(); err == nil && companionOf(u.fileName()) != "" {
+		repair = pairMarkerDiffers(filepath.Dir(e), m.Version)
+	}
+	if !st.Newer && !st.Older && !repair {
 		return res, nil // already current
 	}
-	if st.Newer {
+	if st.Newer && !repair {
 		if e, err := u.exe(); err == nil && InstalledVersion(e) == m.Version {
 			res.Updated, res.OnDisk = true, true
 			return res, nil
 		}
 	}
-	name := u.File
-	if name == "" {
-		name = FileName()
-	}
+	name := u.fileName()
 	if _, ok := m.Files[name]; !ok {
 		return res, fmt.Errorf("%w (%s)", ErrNoFile, name)
 	}
@@ -269,17 +278,20 @@ func (u *Updater) Apply(ctx context.Context, m *Manifest, allowDowngrade bool) (
 	}
 	defer func() { _ = os.Remove(ctmp) }()
 	cexe := filepath.Join(dir, platform.GUIName)
+	writePairMarker(dir, "updating") // a crash from here on leaves a marker that makes the next run repair the pair
 	cprev, err := swapIn(ctmp, cexe, func() { u.raiseFloor(m.MinVersion) })
 	if err != nil {
 		return res, err
 	}
 	prev, err := swapIn(tmpName, exe, func() {})
 	if err != nil {
-		if rerr := restorePrev(cprev, cexe); rerr != nil {
+		if rerr := undoSwap(cprev, cexe, restorePrev); rerr != nil {
 			return res, fmt.Errorf("%w (and the window-less program could not be put back: %v)", err, rerr)
 		}
 		return res, err
 	}
+	writePairMarker(dir, m.Version)
+	cleanOld(dir)
 	res.Updated, res.Prev = true, prev
 	return res, nil
 }
@@ -388,6 +400,9 @@ func (u *Updater) Rollback() (string, error) {
 	}
 	// Windows: the window-less program goes back with it (only an update that installed both leaves this file)
 	gui := filepath.Join(filepath.Dir(exe), platform.GUIName)
+	if _, err := os.Stat(gui); err == nil {
+		writePairMarker(filepath.Dir(exe), "rolled back") // the next update run repairs the pair even at the same version
+	}
 	if _, err := os.Stat(gui + ".prev"); err == nil {
 		if err := restorePrev(gui+".prev", gui); err != nil {
 			return "", fmt.Errorf("the console program is back, the window-less one could not be restored: %w", err)
