@@ -262,8 +262,6 @@ func entryAuto(c snapshot.ConflictEntry, rules map[string]string) bool {
 	switch c.Rule {
 	case "":
 		return false
-	case "history":
-		return true
 	}
 	return merge.Mode(rules, c.Rule) == merge.ModeAuto
 }
@@ -275,9 +273,6 @@ func conflictView(layer, snap string, man *snapshot.Manifest, c snapshot.Conflic
 		v.RuleKind = rk
 		if v.Auto {
 			v.Rule = merge.RuleText(rk)
-			if rk == "history" {
-				v.Rule = "The histories of both computers were combined. The other computer's file is kept too, for what the combining does not copy (keywords, input history)."
-			}
 		}
 	}
 	null := len(c.Other) == 0 || string(c.Other) == "null"

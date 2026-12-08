@@ -65,6 +65,29 @@ func SeenTarget() *Target { return seenTarget.Load() }
 // NoteTarget records a target learned elsewhere (the update check reads it from the manifest response).
 func NoteTarget(h http.Header) { noteTarget(h) }
 
+var (
+	serverDate atomic.Int64 // the Date header of the last answer, unix seconds
+	serverSeen atomic.Int64 // when this computer got it, unix nanoseconds
+)
+
+// noteDate remembers the server's clock from an answer's Date header.
+func noteDate(h http.Header) {
+	if t, err := http.ParseTime(h.Get("Date")); err == nil {
+		serverDate.Store(t.Unix())
+		serverSeen.Store(time.Now().UnixNano())
+	}
+}
+
+// ServerNow is the server's clock now (the last Date header plus the time since), 0 when no answer had one yet or
+// it is old. The merge uses it to bound this computer's own change times.
+func ServerNow() int64 {
+	d, seen := serverDate.Load(), serverSeen.Load()
+	if d == 0 || time.Since(time.Unix(0, seen)) > 10*time.Minute {
+		return 0
+	}
+	return d + int64(time.Since(time.Unix(0, seen))/time.Second)
+}
+
 // ---- the administrator's side (devices of an administrator's account only) ----
 
 // AvailableRelease is a version an administrator may choose.

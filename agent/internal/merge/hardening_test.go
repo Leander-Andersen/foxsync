@@ -106,14 +106,6 @@ func TestPartsOfAConflictAreRecorded(t *testing.T) {
 	}
 }
 
-func TestHistoryLoserIsKept(t *testing.T) {
-	// the entry for a places.sqlite union exists, holds the loser, is auto and not swappable by kind
-	e := snapshot.ConflictEntry{Kind: "history", Key: "places.sqlite", Other: json.RawMessage(`{"mode":420,"mtime":1,"size":3,"chunks":["c"]}`)}
-	if _, ok := e.OtherFile(); !ok {
-		t.Fatal("the loser file is not reachable from the entry (its chunks would be collected)")
-	}
-}
-
 // both sides are dated the same way when the manifests carry no change time: by when they were stamped
 func TestFallbackTimeIsSymmetric(t *testing.T) {
 	b := mfst(map[string]any{"p": int64(0)})

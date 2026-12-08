@@ -84,7 +84,7 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 		if sn, serr := e.API.GetSnapshot(ctx, remote); serr == nil {
 			serverAt = sn.CreatedAt / 1000
 		}
-		res, err := merge.Merge(baseM, c.Local, remoteM, merge.Options{Store: st, Now: time.Now().Unix(), MaxChunk: crypt.ChunkSize, TmpDir: e.St.TmpDir(), Rules: rules, RemoteAt: remoteM.CreatedAt, RemoteServerAt: serverAt})
+		res, err := merge.Merge(baseM, c.Local, remoteM, merge.Options{Store: st, Now: time.Now().Unix(), MaxChunk: crypt.ChunkSize, TmpDir: e.St.TmpDir(), Rules: rules, RemoteAt: remoteM.CreatedAt, RemoteServerAt: serverAt, ServerNow: api.ServerNow()})
 		if err != nil {
 			return "", fmt.Errorf("merge: %w", err)
 		}
@@ -101,7 +101,7 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 		// this merge made: committing would only stamp the same content again. A computer whose browser stays open keeps
 		// its old base and would otherwise commit an identical snapshot every interval, each one forcing the others to
 		// restore and back up.
-		if string(snapshot.Canonical(raw)) == string(snapshot.Canonical(rraw)) && allListed(res.New, remoteM.Conflicts) {
+		if nothingToCommit(raw, rraw, res.New) {
 			return remote, nil
 		}
 		if err := e.uploadMerged(ctx, res, raw); err != nil {
@@ -162,19 +162,9 @@ func (e *Engine) uploadMerged(ctx context.Context, res *merge.Result, raw []byte
 	return nil
 }
 
-// allListed: every new entry is already in the list (same kind and key), so nothing new would be recorded.
-func allListed(fresh, list []snapshot.ConflictEntry) bool {
-	for _, f := range fresh {
-		found := false
-		for _, c := range list {
-			if c.Kind == f.Kind && c.Key == f.Key {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return false
-		}
-	}
-	return true
+// nothingToCommit: the merged content equals the remote head and the merge recorded nothing new (a decision that is
+// only a repeat of one the head lists is already suppressed by the merge). A genuinely new losing value is an entry,
+// so it is committed even when the content is the head's.
+func nothingToCommit(raw, remoteRaw []byte, fresh []snapshot.ConflictEntry) bool {
+	return len(fresh) == 0 && string(snapshot.Canonical(raw)) == string(snapshot.Canonical(remoteRaw))
 }

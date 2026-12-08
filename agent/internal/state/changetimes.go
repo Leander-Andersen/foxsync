@@ -34,6 +34,9 @@ func (s *State) LoadChangeTimes(key string) (map[string]ChangeStamp, bool) {
 	return out, true
 }
 
+// DropChangeTimes forgets the stamps of a profile that is no longer linked.
+func (s *State) DropChangeTimes(key string) { _ = os.Remove(s.changeTimesPath(key)) }
+
 func (s *State) SaveChangeTimes(key string, v map[string]ChangeStamp) error {
 	if err := s.ensure(); err != nil {
 		return err

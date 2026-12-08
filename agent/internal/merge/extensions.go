@@ -71,7 +71,7 @@ func (m *merger) extRecord(id string, b, l, r *snapshot.ExtRecord) *snapshot.Ext
 		case rok && !lok:
 			w = rx
 			m.conflict("extension-file", id+".xpi", "remote", nil)
-		case !m.lostBefore("extension-file", id+".xpi", lx) && m.laterF(lx, rx):
+		case !m.lostBefore("extension-file", id+".xpi", lx, m.clampL(lx.MTime)) && m.laterF(lx, rx):
 			w = lx
 			force = 1 // the add-on's version and the like follow the newer add-on file
 			m.conflictAt("extension-file", id+".xpi", "local", rx, lx.MTime, rx.MTime)
@@ -113,7 +113,7 @@ func (m *merger) extRecord(id string, b, l, r *snapshot.ExtRecord) *snapshot.Ext
 			case rok && !lok:
 				st[k] = rv
 				m.conflict("extension-file", id+"/"+k, "remote", nil)
-			case !m.lostBefore("extension-file", id+"/"+k, lv) && m.laterF(lv, rv):
+			case !m.lostBefore("extension-file", id+"/"+k, lv, m.clampL(lv.MTime)) && m.laterF(lv, rv):
 				st[k] = lv
 				m.conflictAt("extension-file", id+"/"+k, "local", rv, lv.MTime, rv.MTime)
 			default:

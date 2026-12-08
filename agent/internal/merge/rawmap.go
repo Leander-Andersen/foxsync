@@ -32,6 +32,9 @@ func (ro rawOpts) localWins(key string, lv, rv any) bool {
 // computers that updated the same add-on independently differ in them without any real disagreement.
 var extNoise = map[string]bool{"installDate": true, "updateDate": true, "signedDate": true, "lastModifiedTime": true}
 
+// IsExtNoise says whether an add-on entry field is one of the dates each computer writes for itself.
+func IsExtNoise(k string) bool { return extNoise[k] }
+
 func asObj(raw json.RawMessage) (jobj, bool) {
 	o := jobj{}
 	if len(raw) == 0 || raw[0] != '{' || json.Unmarshal(raw, &o) != nil {

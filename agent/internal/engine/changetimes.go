@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"foxsync/internal/merge"
 	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
 )
@@ -60,15 +62,41 @@ func (e *Engine) changeTimes(m state.Mapping, layer string, man, base *snapshot.
 			observe("pref:"+k, "\x00removed", prT)
 		}
 	}
+	// an add-on's date follows its settings (the entry without the dates every computer writes for itself), not its
+	// file's mtime or its stored data
 	for id, r := range man.Extensions {
-		if br, ok := base.Extensions[id]; !ok || !jsonSame(br, r) {
-			observe("extension:"+id, r, exT)
+		if br, ok := base.Extensions[id]; !ok || !jsonSame(extSettings(br), extSettings(r)) {
+			observe("extension:"+id, extSettings(r), exT)
 		}
 	}
 	if man.Look != nil && !man.Look.Same(base.Look) {
 		c := man.Look.Copy()
 		c.From = ""
 		observe("look", c, max(prT, exT))
+	}
+	// A value that still equals the base keeps the date it was given when it was changed (the base carries it): the
+	// date must not vanish on this computer's next unrelated push, or the other side's newer push stamp would win.
+	for k, at := range base.ChangedAt {
+		if _, has := out[k]; has || now-at > 90*24*3600 {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(k, "pref:"):
+			if _, ok := man.Prefs[strings.TrimPrefix(k, "pref:")]; !ok {
+				continue
+			}
+		case strings.HasPrefix(k, "extension:"):
+			if man.Extensions[strings.TrimPrefix(k, "extension:")] == nil {
+				continue
+			}
+		case k == "look":
+			if man.Look == nil {
+				continue
+			}
+		default:
+			continue
+		}
+		out[k] = at
 	}
 	for id := range tr { // back to the base (or gone): forget
 		if len(id) > len(layer) && id[:len(layer)+1] == layer+"|" && !seen[id] {
@@ -81,6 +109,20 @@ func (e *Engine) changeTimes(m state.Mapping, layer string, man, base *snapshot.
 	}
 	if len(out) == 0 {
 		return nil
+	}
+	return out
+}
+
+// extSettings is the add-on's extensions.json entry without the fields only dates of installing and updating.
+func extSettings(r *snapshot.ExtRecord) map[string]json.RawMessage {
+	out := map[string]json.RawMessage{}
+	if r == nil {
+		return out
+	}
+	for k, v := range r.Entry {
+		if !merge.IsExtNoise(k) {
+			out[k] = v
+		}
 	}
 	return out
 }

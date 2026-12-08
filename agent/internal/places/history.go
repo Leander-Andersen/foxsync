@@ -16,7 +16,8 @@ type HistoryStats struct {
 // MergeHistory writes to out a copy of the winner places.sqlite that additionally holds the
 // history rows of the loser: places the winner lacks (matched by guid, then by url) and visits
 // the winner lacks (matched by place + visit_date). Bookmarks, keywords and everything else
-// come from the winner untouched (bookmarks are merged separately, per guid).
+// come from the winner untouched (bookmarks are merged separately, per guid), except that the address bar's input
+// history (moz_inputhistory) and keywords (moz_keywords) of the loser are added too.
 //
 // Both databases must carry the same PRAGMA user_version and it must be in KnownSchemas;
 // otherwise ErrUnknownSchema (or a mismatch error) is returned and the caller falls back to
@@ -203,6 +204,63 @@ func MergeHistory(winner, loser, out string) (HistoryStats, error) {
 		  last_visit_date = (SELECT MAX(visit_date) FROM main.moz_historyvisits WHERE place_id = ?1)
 		  WHERE id = ?1`, wid); err != nil {
 			return st, err
+		}
+	}
+
+	// 3. what the visits do not carry, so that keeping the loser's whole file is not needed: the address bar's input
+	// history and the keywords of the loser. Best effort: a table that is missing or shaped differently is left alone.
+	if wi, li := tableCols(tx, "main.moz_inputhistory"), tableCols(tx, "lo.moz_inputhistory"); wi["place_id"] && wi["input"] && li["place_id"] && li["input"] {
+		hasUse := wi["use_count"] && li["use_count"]
+		q := `SELECT place_id, input FROM lo.moz_inputhistory`
+		if hasUse {
+			q = `SELECT place_id, input, use_count FROM lo.moz_inputhistory`
+		}
+		if ir, err := tx.Query(q); err == nil {
+			type inp struct {
+				place int64
+				input string
+				use   float64
+			}
+			var all []inp
+			for ir.Next() {
+				var x inp
+				if hasUse {
+					_ = ir.Scan(&x.place, &x.input, &x.use)
+				} else {
+					_ = ir.Scan(&x.place, &x.input)
+				}
+				all = append(all, x)
+			}
+			ir.Close()
+			for _, x := range all {
+				if wid, ok := idMap[x.place]; ok {
+					if hasUse {
+						_, _ = tx.Exec(`INSERT OR IGNORE INTO main.moz_inputhistory (place_id, input, use_count) VALUES (?, ?, ?)`, wid, x.input, x.use)
+					} else {
+						_, _ = tx.Exec(`INSERT OR IGNORE INTO main.moz_inputhistory (place_id, input) VALUES (?, ?)`, wid, x.input)
+					}
+				}
+			}
+		}
+	}
+	if wk, lk := tableCols(tx, "main.moz_keywords"), tableCols(tx, "lo.moz_keywords"); wk["keyword"] && wk["place_id"] && lk["keyword"] && lk["place_id"] {
+		if kr, err := tx.Query(`SELECT keyword, place_id FROM lo.moz_keywords`); err == nil {
+			type kw struct {
+				word  string
+				place int64
+			}
+			var all []kw
+			for kr.Next() {
+				var x kw
+				_ = kr.Scan(&x.word, &x.place)
+				all = append(all, x)
+			}
+			kr.Close()
+			for _, x := range all {
+				if wid, ok := idMap[x.place]; ok {
+					_, _ = tx.Exec(`INSERT OR IGNORE INTO main.moz_keywords (keyword, place_id) VALUES (?, ?)`, x.word, wid)
+				}
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {

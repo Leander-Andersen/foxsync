@@ -48,12 +48,19 @@ type Options struct {
 	// RemoteServerAt: when the server created the remote head (unix seconds, 0 = unknown). No remote change time, and no
 	// bookmark or file time of the remote side, counts as later than this; no local time counts as later than Now.
 	RemoteServerAt int64
+	// ServerNow: the server's clock now (unix seconds, from the Date header of its last answer; 0 = unknown). A local
+	// time is never later than that either, so a local clock running ahead cannot win.
+	ServerNow int64
 }
 
 // clampL: a local time is never later than now (a clock that runs ahead must not win everything).
 func (m *merger) clampL(t int64) int64 {
-	if m.o.Now > 0 && t > m.o.Now {
-		return m.o.Now
+	lim := m.o.Now
+	if s := m.o.ServerNow; s > 0 && (lim == 0 || s < lim) {
+		lim = s
+	}
+	if lim > 0 && t > lim {
+		return lim
 	}
 	return t
 }
@@ -117,10 +124,16 @@ func (m *merger) remoteAt(kind, key string) int64 {
 // lostBefore: the remote head already lists this very local value as the loser of a decision (a computer whose
 // browser stayed open keeps re-merging its old change against the same head: that change has lost already, it must
 // neither win later because a file got rewritten nor be recorded again).
-func (m *merger) lostBefore(kind, key string, lv any) bool {
+//
+// Only while the local value is not newer than the listed loss: a value chosen again on purpose (edited back to it
+// later) is a new change and may win.
+func (m *merger) lostBefore(kind, key string, lv any, lAt int64) bool {
 	want := canonVal(lv)
 	for _, c := range m.rConf {
 		if c.Kind == kind && c.Key == key && len(c.Other) > 0 && compact(c.Other) == want {
+			if c.OtherAt > 0 && lAt > c.OtherAt {
+				continue
+			}
 			return true
 		}
 	}
@@ -129,7 +142,7 @@ func (m *merger) lostBefore(kind, key string, lv any) bool {
 
 // localWinsAt decides who wins a value both sides changed: never a value that lost before, else the newest.
 func (m *merger) localWinsAt(kind, key string, lAt, rAt int64, lv, rv any) bool {
-	if m.lostBefore(kind, key, lv) {
+	if m.lostBefore(kind, key, lv, lAt) {
 		return false
 	}
 	return newest(lAt, rAt, lv, rv)
@@ -176,16 +189,12 @@ func (m *merger) conflictParts(kind, key, kept string, other any, keptAt, otherA
 			return
 		}
 	}
-	at := m.o.Now
-	if s := m.o.RemoteServerAt; s > 0 && s < at { // never later than the server's own clock says it can be
-		at = s
-	}
-	e := snapshot.ConflictEntry{Kind: kind, Key: key, Kept: kept, Other: b, At: at, KeptAt: keptAt, OtherAt: otherAt, Parts: parts}
+	e := snapshot.ConflictEntry{Kind: kind, Key: key, Kept: kept, Other: b, At: m.o.Now, KeptAt: keptAt, OtherAt: otherAt, Parts: parts}
 	if rk := RuleKindOf(kind, key); rk != "" {
 		// Rule names the rule kind; Auto only says what the merging computer's mode was. Who counts the entry as
 		// "needs you" is decided when it is read, from the reading computer's own rules.
 		e.Rule = rk
-		e.Auto = rk == "history" || Mode(m.o.Rules, rk) == ModeAuto
+		e.Auto = Mode(m.o.Rules, rk) == ModeAuto
 	}
 	m.out = append(m.out, e)
 }
@@ -248,7 +257,6 @@ const (
 	// Auto-resolved entries are history: they expire after autoKeepSeconds and at most maxAuto are kept (the losing
 	// value of a file is only kept as long as its entry is).
 	autoKeepSeconds = 90 * 24 * 3600
-	maxHistory      = 3
 )
 
 // mergeConflictLists accumulates the recorded conflicts of both sides plus the new entries, three-way like the data:
@@ -294,8 +302,7 @@ func mergeConflictLists(base, remote, local, fresh []snapshot.ConflictEntry, now
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].At < out[j].At })
 	// Expire old auto-resolved entries, by age only, and only when this computer's clock is plausible: not ahead of
-	// the server's time for the head it merges (an entry from this merge is never dropped). Old history entries
-	// (which keep a whole file alive) are limited to the newest maxHistory.
+	// the server's time for the head it merges (an entry from this merge is never dropped).
 	freshKeys := map[string]bool{}
 	for _, c := range fresh {
 		freshKeys[key(c)] = true
@@ -303,24 +310,30 @@ func mergeConflictLists(base, remote, local, fresh []snapshot.ConflictEntry, now
 	if now > 0 && serverAt > 0 && now <= serverAt+7*24*3600 {
 		kept := out[:0:0]
 		for _, c := range out {
-			if !c.Auto || c.At == 0 || freshKeys[key(c)] || now-c.At <= autoKeepSeconds {
+			if !expirable(c) || c.At == 0 || freshKeys[key(c)] || now-c.At <= autoKeepSeconds {
 				kept = append(kept, c)
 			}
 		}
 		out = kept
 	}
-	nHist := 0
-	for i := len(out) - 1; i >= 0; i-- {
-		if out[i].Kind == "history" && !freshKeys[key(out[i])] {
-			if nHist++; nHist > maxHistory {
-				out = append(out[:i], out[i+1:]...)
-			}
+	// the overall cap drops the oldest entries, never one of this merge (a first transfer can make more than the cap)
+	for i := 0; len(out) > maxConflicts && i < len(out); {
+		if freshKeys[key(out[i])] {
+			i++
+			continue
 		}
-	}
-	if len(out) > maxConflicts {
-		out = out[len(out)-maxConflicts:]
+		out = append(out[:i], out[i+1:]...)
 	}
 	return out
+}
+
+// expirable: only entries that were auto-resolved and whose rule kind is auto by default age out. An entry that needed
+// the owner (or is of a kind that asks by default) stays until it is resolved.
+func expirable(c snapshot.ConflictEntry) bool {
+	if !c.Auto {
+		return false
+	}
+	return c.Rule != "" && Mode(nil, c.Rule) == ModeAuto
 }
 
 // threeWay decides one key: "none" (absent everywhere), "l", "r" or "c" (both changed).
@@ -545,7 +558,7 @@ func (m *merger) fileConflict(k string, bv snapshot.FileEntry, bok bool, lv snap
 }
 
 func (m *merger) opaque(k string, lv, rv snapshot.FileEntry) snapshot.FileEntry {
-	if !m.lostBefore("file", k, lv) && m.laterF(lv, rv) {
+	if !m.lostBefore("file", k, lv, m.clampL(lv.MTime)) && m.laterF(lv, rv) {
 		m.conflictAt("file", k, "local", rv, lv.MTime, rv.MTime)
 		return lv
 	}

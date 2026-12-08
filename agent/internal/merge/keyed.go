@@ -192,10 +192,8 @@ func (m *merger) keyedFile(path, kind string, bv snapshot.FileEntry, bok bool, l
 func (m *merger) history(path string, lv, rv snapshot.FileEntry) (snapshot.FileEntry, bool) {
 	winLocal := m.laterF(lv, rv)
 	win, lose := lv, rv
-	kept := "local"
 	if !winLocal {
 		win, lose = rv, lv
-		kept = "remote"
 	}
 	wb, err1 := m.readFile(win)
 	lb, err2 := m.readFile(lose)
@@ -224,8 +222,8 @@ func (m *merger) history(path string, lv, rv snapshot.FileEntry) (snapshot.FileE
 	if err != nil {
 		return snapshot.FileEntry{}, false
 	}
-	// The union keeps every visit of both sides, but the losing file also had things the union does not copy (keywords,
-	// input history, metadata): an entry keeps that file (not swappable, the newest few are kept).
-	m.conflictAt("history", path, kept, lose, win.MTime, lose.MTime)
+	// No entry: the union keeps every visit, the address bar's input history and the keywords of both sides. (Keeping
+	// the losing file as an entry pinned a whole places.sqlite per merged snapshot in retention: 2.4 to 4.3 GB a month,
+	// DESIGN 50.10.)
 	return m.putFile(merged, win.Mode, max(lv.MTime, rv.MTime)), true
 }

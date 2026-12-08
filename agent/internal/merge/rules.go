@@ -36,7 +36,7 @@ var RuleKinds = []RuleKind{
 // RuleKindOf maps a conflict entry to its rule kind ("" = none, such as the history union).
 func RuleKindOf(kind, key string) string {
 	switch kind {
-	case "pref", "bookmark", "look", "keyed-json", "extension", "history":
+	case "pref", "bookmark", "look", "keyed-json", "extension":
 		return kind
 	case "extension-file":
 		if strings.HasSuffix(key, ".xpi") {

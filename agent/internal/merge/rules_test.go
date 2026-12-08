@@ -364,21 +364,6 @@ func TestOpaqueFilesAndDatabases(t *testing.T) {
 	}
 }
 
-func TestHistoryEntryKeepsTheLoserFileButIsLimited(t *testing.T) {
-	if RuleKindOf("history", "places.sqlite") != "history" {
-		t.Fatal("history entries belong to the history rule")
-	}
-	now := int64(1_800_000_000)
-	var hist []snapshot.ConflictEntry
-	for i := 0; i < 6; i++ {
-		hist = append(hist, snapshot.ConflictEntry{Kind: "history", Key: "places.sqlite", Kept: "local", Other: json.RawMessage(fmt.Sprintf(`{"chunks":["c%d"]}`, i)), At: now - int64(100-i), Auto: true, Rule: "history"})
-	}
-	out := mergeConflictLists(nil, hist, nil, nil, now, now)
-	if len(out) != maxHistory || out[len(out)-1].At != now-95 {
-		t.Fatalf("history entries: %d %+v", len(out), out)
-	}
-}
-
 func TestAutoEntriesExpireByAgeAndOldEntriesAreUpgraded(t *testing.T) {
 	now := int64(1_800_000_000)
 	old := snapshot.ConflictEntry{Kind: "pref", Key: "old", Kept: "local", Other: json.RawMessage("1"), At: now - autoKeepSeconds - 10, Auto: true, Rule: "pref"}

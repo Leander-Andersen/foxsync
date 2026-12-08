@@ -136,7 +136,7 @@ func (m *merger) bookmarks(b, l, r *places.Tree) *places.Tree {
 				// both changed the same bookmark: the parts (parent, kind, title, address) are merged one by one,
 				// a part changed on both differently takes the newer bookmark's value
 				lt, rt := m.bmTimes(ln, rn)
-				lw := !m.lostBefore("bookmark", g, ln) && (lt > rt || (lt == rt && newest(0, 0, ln, rn)))
+				lw := !m.lostBefore("bookmark", g, ln, lt/1_000_000) && (lt > rt || (lt == rt && newest(0, 0, ln, rn)))
 				mn, parts := mergeNode(bn, bok, ln, rn, lw)
 				merged = &mn
 				if len(parts) > 0 {

@@ -2096,10 +2096,11 @@ lose data stay manual.
   rule kind and this computer's mode for it is auto. So "always ask me" holds for what another computer merged, and an
   entry of a 0.10.x agent (no `rule`) always needs you. Only entries that need you count as "needs attention" (status
   count, tray, overview).
-- Auto entries are history and expire by age only: after 90 days, and only when this computer's clock is plausible (not
-  ahead of the server's creation time of the head it merges, plus a week). Entries of the merge in hand are never
-  dropped, whatever their number (a first transfer can make hundreds; the losers exist nowhere else). `At` is never
-  later than the server's creation time of the remote head.
+- Auto entries are history and expire by age only: after 90 days, only entries that were auto-resolved and whose rule
+  kind is auto by default (an entry that needed the owner, of an older agent, or of an "ask" kind stays until resolved),
+  and only when this computer's clock is plausible (not ahead of the server's creation time of the head it merges, plus
+  a week). Entries of the merge in hand are never dropped, by age or by either cap, whatever their number (a first
+  transfer can make hundreds; the losers exist nowhere else). New entries are dated by the merge (`At` = now).
 
 ### 50.2 What auto-merges and what is a real conflict
 
@@ -2113,7 +2114,7 @@ lose data stay manual.
 | add-on data (storage files) | one side; identical | the same file changed on both |
 | containers.json, handlers.json | different entries; different fields of one entry | the same field of one entry |
 | other files | one side; identical content | the same file changed on both; edited on one side, removed on the other (kept) |
-| places.sqlite (history) | always: union of both sides' visits | none; but the union copies only history rows, so an auto entry keeps the other computer's whole file (keywords, input history; not swappable, the newest 3 are kept) |
+| places.sqlite (history) | always: union of both sides' visits, address-bar input history and keywords; no entry | none (the loser's file is not kept, see 50.9) |
 
 ### 50.3 Rules for the real conflicts (per kind)
 
@@ -2142,12 +2143,19 @@ in Conflicts ("How conflicts are decided") and with `foxsync conflicts rules [<k
   extensions.json) at that moment. The browser rewriting prefs.js on every start and close does not renew a date: the
   content hash decides. A value back at the base is forgotten, so a restore of the synced state is never a local
   change. With no base (first merge) nothing is dated per value.
+- A value that still equals the base keeps the date its base carries (`changeTimes` copies `base.changed_at` forward for
+  values still present), so the date survives the computer's next unrelated push; the date of a swap or "push this
+  look" lives on the same way. An add-on is dated by its extensions.json entry without the install/update/signed dates
+  (not by its file's mtime or stored data), and the dates are taken after `Stabilise`.
 - Merge: a side's time for a value is its own entry, else the stamp time of its manifest (both sides alike). Local times
-  are clamped to now; remote times to the moment the server created the remote head (`GET /api/snapshots/<id>`
-  `created_at`), bookmark and file times too, so a clock far ahead does not win everything. A computer that never
+  are clamped to now and to the server's clock (the `Date` header of the last answer, `api.ServerNow`); remote times to
+  the moment the server created the remote head (`GET /api/snapshots/<id>` `created_at`), bookmark and file times too,
+  so a clock far ahead does not win everything. A computer that never
   synced the layer (no base) loses ties to what the server has: its different values are listed.
 - A value that already lost against this remote head (the head lists it as the loser of the same entry) stays lost and is
-  not recorded again. A computer whose browser is open never applies the merge, keeps its old base and merges against
+  not recorded again, but only while it is not newer than that loss (`other_at`): choosing the value again later is a
+  new change and may win. A different losing value is always recorded, even when the head lists another loss for the
+  same key. A computer whose browser is open never applies the merge, keeps its old base and merges against
   the same head every interval: when the merge result equals the head and every decision is already listed in it, nothing
   is committed (before, every interval committed an identical snapshot and made the others restore).
 - A tie at the same second goes to the larger canonical JSON of the value, so every computer picks the same winner
@@ -2188,7 +2196,25 @@ receiving computer, three runs: before 4.2 / 4.4 / 5.2 s wall, 4.7 / 4.7 / 5.6 s
   the fields when another copy still has them). A 0.10.x agent's own conflicts are manual entries.
 - No server change, no migration. Snapshots of old agents are dated by their upload time.
 
-### 50.9 Tests
+### 50.9 Quota cost of keeping the loser's places.sqlite (measured, dropped)
+
+Keeping the losing computer's whole places.sqlite as an entry (to hold keywords, input history) pins one file per merged
+snapshot for as long as that snapshot is retained. Measured with a synthetic Firefox-shaped places.sqlite (32 KiB pages,
+history rows added and a few hundred rows' frecency updated a day, summed over both computers; the repository's
+content-defined chunking for deduplication), over 30 days:
+
+| places.sqlite | merges a day | entries | unique bytes pinned |
+|---|---|---|---|
+| 21 MB | 4 | 120 | 2.4 GB (whole copies would be 2.7 GB) |
+| 21 MB | 12 | 360 | 4.9 GB (8.0 GB as whole copies) |
+| 53 MB | 4 | 120 | 4.3 GB (6.5 GB as whole copies) |
+
+Deduplication barely helps (updates are scattered over the file's pages). That is far over any account's quota, so the
+entry is not recorded. Instead the union itself now also copies `moz_inputhistory` and `moz_keywords` of the loser
+(`places.MergeHistory`, mapped by place). What is still not carried over from the loser: other tables (`moz_meta`,
+annotations, favicons), by design.
+
+### 50.10 Tests
 
 Go: `internal/merge/rules_test.go`, `changetimes_test.go`, `internal/engine/swap_test.go`, `internal/snapshot/unchanged_test.go`.
 e2e: `e2e-merge2` (different things combine; same pref newest wins, swap, stays resolved; bookmark title on one side;
