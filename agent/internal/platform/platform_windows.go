@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"strconv"
 	"syscall"
 	"unsafe"
 
@@ -82,7 +83,7 @@ func ReExec(exe string, args, env []string) error {
 	}
 	start := func(flags uint32) error {
 		cmd := exec.Command(exe, args[1:]...)
-		cmd.Env = env
+		cmd.Env = append(append([]string(nil), env...), ReExecParentEnv+"="+strconv.Itoa(os.Getpid()))
 		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: flags}
 		return cmd.Start()
 	}
