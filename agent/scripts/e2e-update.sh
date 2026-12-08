@@ -119,7 +119,7 @@ reset_old() { # the 0.1.0 binary again, nothing recorded, defaults everywhere, o
 reset_old
 check "the device runs 0.1.0" test "$(ver)" = 0.1.0
 Uc update --check > $SCR/chk.out 2>&1
-check "foxsync update --check sees 0.1.1 (the throwaway key verifies the signed manifest)" grep -q 'latest:    0.1.1' $SCR/chk.out
+check "foxsync update --check sees 0.1.1 (the throwaway key verifies the signed manifest)" grep -q 'server target: 0.1.1' $SCR/chk.out
 check "...and notes it as an available update" test "$(pend_ver)" = 0.1.1
 reset_old
 
