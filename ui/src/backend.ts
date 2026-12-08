@@ -37,6 +37,7 @@ import type {
   SignupRequest,
   UiConfig,
   UpdateInfo,
+  UpdateTargetState,
 } from "./types";
 import { friendlyError } from "./errors";
 
@@ -178,6 +179,9 @@ export interface AdminApi {
   /** read-only: what the draft policy would do if applied now */
   previewRetention(draft: RetentionDraft): Promise<RetentionPreview>;
   saveRetention(draft: RetentionDraft): Promise<void>;
+  updateTarget(): Promise<UpdateTargetState>;
+  /** version null = back to the default (the newest plain release); rollback marks an explicit roll back */
+  setUpdateTarget(version: string | null, rollback?: boolean): Promise<void>;
   /** prune (rules, then the storage limit) and collect blobs for one account now, using the stored policy */
   cleanup(id: string): Promise<CleanupResult>;
 }
@@ -312,6 +316,11 @@ export function makeRemote(): RemoteBackend {
       await http("PUT", A + "retention", draft);
     },
     cleanup: (id) => http<CleanupResult>("POST", A + `accounts/${enc(id)}/cleanup`, {}),
+    updateTarget: () => get<UpdateTargetState>(A + "update-target"),
+    async setUpdateTarget(version, rollback) {
+      if (version === null) await http("DELETE", A + "update-target");
+      else await http("PUT", A + "update-target", { version, rollback: !!rollback });
+    },
   };
   return {
     mode: "remote",

@@ -59,6 +59,11 @@ export function Device({ id }: { id: string }) {
             <dd>
               <Time ms={d.last_seen_at} />
             </dd>
+            <dt>foxsync version</dt>
+            <dd data-testid="device-version">
+              {d.agent_version ? <span class="mono">{d.agent_version}</span> : <span class="muted">not reported (older than 0.11, or not connected since)</span>}
+              {d.agent_version_at ? <span class="muted small"> (as of <Time ms={d.agent_version_at} />)</span> : null}
+            </dd>
             <dt>Last synced</dt>
             <dd>{d.last_sync_at ? <Time ms={d.last_sync_at} /> : <span class="muted">never reported</span>}</dd>
             <dt>Encryption keys</dt>
