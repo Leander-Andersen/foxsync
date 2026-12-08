@@ -1,10 +1,13 @@
 import { familyName } from "./format";
-import { clearFinished, isActive, removeItem, retryItem, useQueue } from "./queue";
+import { useEffect } from "preact/hooks";
+import { clearFinished, isActive, removeItem, retryItem, syncQueue, useQueue } from "./queue";
 import { Pill, Spinner } from "./ui";
 
 /** The "Adding profiles" queue (queue.ts), shown at the top of every page of the local app while it has items. */
 export function QueuePanel() {
   const q = useQueue();
+  // read the agent's queue when the page opens (a reload keeps the list and its progress)
+  useEffect(() => void syncQueue(), []);
   if (q.length === 0) return null;
   const active = q.filter(isActive).length;
   return (

@@ -49,22 +49,22 @@ Legend: **0.7.1** = being fixed now, **decide** = needs the owner, **later** = p
 | WS-8 | Malformed JWT gives 500, not 401 | **0.7.1** |
 | WS-9 | One lost token-refresh reply revokes the device | **0.7.1** (grace window) |
 | WS-10 | Enrollment IP hash is unsalted | **0.7.1** |
-| WS-11 | Rare GC/blob-reuse race can orphan a blob | later |
+| WS-11 | Rare GC/blob-reuse race can orphan a blob | **0.11.0** (DESIGN section 51) |
 | WS-12 | No rate limit/audit on wrong approval codes | **0.7.1** |
-| WS-13 | Pre-0.5.1 keys: first device to set a verifier wins | later (rare; fixable by an admin) |
+| WS-13 | Pre-0.5.1 keys: first device to set a verifier wins | **0.11.0** (two devices must agree, or the owner accepts on the Account page; admin reset) |
 | WS-14 | Variant reports accept foreign profile ids (nothing leaks) | **0.7.1** |
-| WS-15 | Dev bypass guarded by one variable + hostname | later (add a second guard) |
-| WS-16 | Admin powers and "no key rotation on revoke" not in the threat model doc | later (docs) |
+| WS-15 | Dev bypass guarded by one variable + hostname | **0.11.0** (second variable `DEV_BYPASS_LOCAL_ONLY`) |
+| WS-16 | Admin powers and "no key rotation on revoke" not in the threat model doc | **0.11.0** (DESIGN section 5.1) |
 | AS-4 | Crafted extension id could delete *.xpi outside the profile | **0.7.1** |
 | AS-5 | Delete/link/config writes race the daemon (no lock) | **0.7.1** |
 | AS-6 | Server names printed raw to terminal; markup in notifications | **0.7.1** |
-| AS-7 | Optional installer signature; release manifests never expire (freeze/old release) | install part **0.7.1** (WS-1); expiry **later** |
+| AS-7 | Optional installer signature; release manifests never expire (freeze/old release) | install part **0.7.1** (WS-1); replay/old release **0.11.0** (signed floor, no automatic downgrade, DESIGN 49.3) |
 | AS-8 | Stale ui-session.json lets another local user squat the GUI port | **0.7.1** |
 | AS-9 | Diagnostics scrubber lets names, IPs, hostnames, extension ids through | **0.7.1** |
 | AS-10 | Manifest controls file modes | **0.7.1** |
 | AS-11 | Decrypted history merged in /tmp | **0.7.1** |
 | AS-12 | Existing dirs not tightened to 0700 | **0.7.1** |
-| AS-13 | Server-supplied policy unauthenticated | later (sign it with the release key) |
+| AS-13 | Server-supplied policy unauthenticated | **0.11.0** (signed with the release key, version never goes back, DESIGN 49.4) |
 | AS-14 | Tray D-Bus menu reachable by the user's own processes | accepted (same user) |
 | AS-15 | Approve URL built from unescaped code | **0.7.1** |
 
@@ -76,14 +76,14 @@ Legend: **0.7.1** = being fixed now, **decide** = needs the owner, **later** = p
 | PF-2 | high | 8 MiB buffer allocated per file while hashing (2.5 GB allocated per push in the benchmark) | **0.7.1** |
 | PF-3 | high | The ~110 MB common layer is extension XPIs + extension storage, likely a blocker's rebuildable cache, kept daily for 365 days | **0.9.0** done: `extidb:` policy rule excludes uBlock Origin's cache database, settings still sync (DESIGN section 35) |
 | PF-4 | medium | Idle daemon ~10,700 requests/device/day, many redundant | **0.7.1** (agent side) |
-| PF-5 | medium | Head reads go through the Durable Object instead of D1 | later |
+| PF-5 | medium | Head reads go through the Durable Object instead of D1 | **0.11.0** (DESIGN section 51) |
 | PF-6 | medium | Fixed 8 MiB chunks: 43 % of chunks re-uploaded after 30 small DB changes | **0.8.0** done (FastCDC 64K/256K/2M, see DESIGN section 33) |
 | PF-7 | medium | Single-threaded zstd, new compressor per blob, no upload retry | **0.7.1** |
 | PF-8 | medium | Applying remote changes does the work up to 3 times | fixed in 0.11.0 (DESIGN 50.7) |
 | PF-9 | medium | `snapshot_blobs` grows with snapshots × files; cron queries scan/quadratic | **0.8.0** done (delta references, fold on prune, DESIGN section 33) |
 | PF-10 | low | Case-sensitive policy matching lets timestamp/telemetry noise commit | **0.7.1** (only valueless noise; `.metadata-v2` left for owner) |
 | PF-11 | low | 5 s tick even with inotify | **0.7.1** |
-| PF-12 | low | GUI polls while the tab is hidden; overview runs 7 queries serially | GUI part **0.7.1**, Worker batching later |
+| PF-12 | low | GUI polls while the tab is hidden; overview runs 7 queries serially | GUI part **0.7.1**, Worker overview batching **0.11.0**; merging the per-minute polls (sync-config, me, profiles, awaiting-key) still open: needs `agent/internal/daemon` |
 | PF-13 | low | Re-downloads own manifest; hot blobs evicted by age | **0.7.1** |
 | PF-14 | low | VACUUM INTO even when the browser is closed | **0.7.1** |
 | PF-15 | info | UI bundle 181 KB (53 KB gzip), fine | — |
@@ -238,3 +238,4 @@ edit retention.
 - PF-8: applying one remote pref into a 120 MB profile took 4.2-5.2 s (4.7 s CPU); now 1.8-2.3 s (1.2 s CPU): files
   that already hold the right content are no longer decrypted and rewritten, and the two fingerprint stages reuse the
   stat index (DESIGN 50.7).
+- Update control (DESIGN 49): the server names the version every computer runs and knows each computer's version. AS-7 FIXED (no automatic downgrade; an explicit roll back is only installed at or above a signed floor that every manifest carries and every agent remembers, no expiry). AS-13 FIXED (the server policy is signed with the release key, never accepted unsigned or older; the cached signed copy stays). Known trust boundary: any device of an administrator's account can change the update target through the CLI route.

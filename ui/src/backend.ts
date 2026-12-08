@@ -21,6 +21,8 @@ import type {
   LocalProfile,
   LocalStatus,
   SetupItem,
+  PendingVerifier,
+  QueueItemDto,
   SetupItemResult,
   SetupState,
   Enrollment,
@@ -38,6 +40,7 @@ import type {
   SignupRequest,
   UiConfig,
   UpdateInfo,
+  UpdateTargetState,
 } from "./types";
 import { friendlyError } from "./errors";
 
@@ -166,6 +169,8 @@ export interface AdminApi {
   merge(target: string, source: string): Promise<void>;
   /** storage limit override in bytes; null = back to the default */
   setQuota(id: string, bytes: number | null): Promise<void>;
+  /** clear a key's check value and every pending proposal; its devices propose again (WS-13) */
+  resetVerifier(id: string, keyId: string): Promise<void>;
   signups(status: "pending" | "approved" | "denied" | "all"): Promise<SignupRequest[]>;
   approveSignup(email: string, opts: { account_id?: string; name?: string }): Promise<void>;
   denySignup(email: string): Promise<void>;
@@ -179,6 +184,9 @@ export interface AdminApi {
   /** read-only: what the draft policy would do if applied now */
   previewRetention(draft: RetentionDraft): Promise<RetentionPreview>;
   saveRetention(draft: RetentionDraft): Promise<void>;
+  updateTarget(): Promise<UpdateTargetState>;
+  /** version null = back to the default (the newest plain release); rollback marks an explicit roll back */
+  setUpdateTarget(version: string | null, rollback?: boolean): Promise<void>;
   /** prune (rules, then the storage limit) and collect blobs for one account now, using the stored policy */
   cleanup(id: string): Promise<CleanupResult>;
 }
@@ -189,6 +197,9 @@ export interface RemoteBackend extends Backend {
   session(): Promise<Session>;
   signup(): Promise<void>;
   renameAccount(name: string): Promise<void>;
+  /** keys from before 0.5.1 whose check value a device proposed but no second device agreed to yet (WS-13) */
+  pendingVerifiers(): Promise<PendingVerifier[]>;
+  acceptVerifier(keyId: string, deviceId: string, hashPrefix: string): Promise<void>;
   /** what is behind a pending code (name, time, country, key fingerprint); never consumes it */
   previewEnrollment(code: string): Promise<EnrollPreview>;
   approve(code: string): Promise<void>;
@@ -257,6 +268,12 @@ export interface LocalBackend extends Backend {
   enableBackgroundSync(): Promise<void>;
   setupRemoteProfiles(): Promise<{ id: string; name: string }[]>;
   setupSync(items: SetupItem[], onProgress?: (j: JobState) => void): Promise<{ items: SetupItemResult[] }>;
+  /** the agent-side "Add to browser" queue (survives a page reload; CLI: foxsync variant create) */
+  queueList(): Promise<{ items: QueueItemDto[]; finished: number }>;
+  queueAdd(logicalId: string, name: string, family: Family): Promise<{ queued: boolean }>;
+  queueRetry(id: number): Promise<void>;
+  queueRemove(id: number): Promise<void>;
+  queueClear(): Promise<void>;
   /** start a job and follow it; resolves with the job's result */
   job<T = any>(path: string, body: unknown, onProgress?: (j: JobState) => void): Promise<T>;
 }
@@ -279,6 +296,9 @@ export function makeRemote(): RemoteBackend {
     },
     async detachEmail(id, email) {
       await http("DELETE", A + `accounts/${enc(id)}/identities/${enc(email)}`);
+    },
+    async resetVerifier(id, keyId) {
+      await http("POST", A + `accounts/${enc(id)}/keys/${enc(keyId)}/verifier/reset`, {});
     },
     async setQuota(id, bytes) {
       await http("PUT", A + `accounts/${enc(id)}/quota`, { quota_bytes: bytes });
@@ -317,6 +337,11 @@ export function makeRemote(): RemoteBackend {
       await http("PUT", A + "retention", draft);
     },
     cleanup: (id) => http<CleanupResult>("POST", A + `accounts/${enc(id)}/cleanup`, {}),
+    updateTarget: () => get<UpdateTargetState>(A + "update-target"),
+    async setUpdateTarget(version, rollback) {
+      if (version === null) await http("DELETE", A + "update-target");
+      else await http("PUT", A + "update-target", { version, rollback: !!rollback });
+    },
   };
   return {
     mode: "remote",
@@ -329,6 +354,12 @@ export function makeRemote(): RemoteBackend {
     },
     async renameAccount(name) {
       await http("PATCH", "api/account", { name });
+    },
+    async pendingVerifiers() {
+      return (await get<{ pending: PendingVerifier[] }>("api/keys/pending-verifiers")).pending;
+    },
+    async acceptVerifier(keyId, deviceId, hashPrefix) {
+      await http("POST", `api/keys/${enc(keyId)}/verifier/accept`, { device_id: deviceId, hash_prefix: hashPrefix });
     },
     async overview() {
       const o = await get<Overview>("api/overview");
@@ -480,6 +511,11 @@ export function makeLocal(): LocalBackend {
       return (await g<{ profiles: { id: string; name: string }[] }>("setup/remote-profiles")).profiles;
     },
     setupSync: (items, onProgress) => job("setup/sync", { items }, onProgress),
+    queueList: () => g("queue"),
+    queueAdd: (logical_id, name, family) => p("queue", { logical_id, name, family }),
+    queueRetry: async (id) => void (await p(`queue/${id}/retry`, {})),
+    queueRemove: async (id) => void (await p(`queue/${id}/remove`, {})),
+    queueClear: async () => void (await p("queue/clear", {})),
   };
 }
 

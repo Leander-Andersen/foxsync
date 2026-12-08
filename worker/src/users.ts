@@ -61,7 +61,7 @@ export async function renameAccount(req: Request, env: Env, u: UserCtx, accountI
 /** GET /app/api/devices */
 export async function listDevices(env: Env, accountId: string): Promise<Response> {
   const { results } = await env.DB.prepare(
-    `SELECT id, name, pubkey, created_at, last_seen_at, revoked_at FROM devices
+    `SELECT id, name, pubkey, created_at, last_seen_at, revoked_at, agent_version, agent_version_at FROM devices
       WHERE account_id = ?1 ORDER BY created_at DESC LIMIT 500`,
   )
     .bind(accountId)

@@ -98,28 +98,55 @@ interface LayerInfo {
  */
 export async function overview(env: Env, accountId: string, full: boolean): Promise<Response> {
   const now = Date.now();
-  const { results: profs } = await env.DB.prepare(
+  // One round trip for every account query (PF-12): D1 runs a batch in order, in one transaction.
+  const q = [
+    env.DB.prepare(
     `SELECT id, name, key_id, created_at, deleted_at FROM profiles
       WHERE account_id = ?1 ${full ? "" : "AND deleted_at IS NULL"} ORDER BY created_at LIMIT 1000`,
   )
-    .bind(accountId)
-    .all<{ id: string; name: string; key_id: string | null; created_at: number; deleted_at: number | null }>();
-  const { results: heads } = await env.DB.prepare(
+    .bind(accountId),
+    env.DB.prepare(
     `SELECT h.profile_id AS profile_id, h.layer AS layer, h.snapshot_id AS head, s.created_at AS created_at, s.size AS size, h.updated_at AS updated_at,
             s.device_id AS device_id, d.name AS device_name
        FROM layer_heads h JOIN profiles p ON p.id = h.profile_id AND p.account_id = ?1
        LEFT JOIN snapshots s ON s.id = h.snapshot_id
        LEFT JOIN devices d ON d.id = s.device_id LIMIT 5000`,
   )
-    .bind(accountId)
-    .all<{ profile_id: string; layer: string; head: string; created_at: number | null; size: number | null; updated_at: number; device_id: string | null; device_name: string | null }>();
-  const { results: counts } = await env.DB.prepare(
+    .bind(accountId),
+    env.DB.prepare(
     `SELECT s.profile_id AS profile_id, s.layer AS layer, COUNT(*) AS n
        FROM snapshots s JOIN profiles p ON p.id = s.profile_id AND p.account_id = ?1
       GROUP BY s.profile_id, s.layer LIMIT 5000`,
   )
-    .bind(accountId)
-    .all<{ profile_id: string; layer: string; n: number }>();
+    .bind(accountId),
+    env.DB.prepare(
+    `SELECT id, name, created_at, last_seen_at, last_sync_at, revoked_at, agent_version, agent_version_at FROM devices
+      WHERE account_id = ?1 ${full ? "" : "AND revoked_at IS NULL"} ORDER BY created_at DESC LIMIT 500`,
+  )
+    .bind(accountId),
+    env.DB.prepare(
+    "SELECT dk.device_id AS device_id, dk.key_id AS key_id FROM device_keys dk JOIN devices d ON d.id = dk.device_id WHERE d.account_id = ?1 LIMIT 5000",
+  )
+    .bind(accountId),
+    env.DB.prepare(
+    `SELECT v.device_id AS device_id, v.profile_id AS profile_id, v.family AS family, v.local_name AS local_name,
+            v.last_push_at AS last_push_at, v.last_apply_at AS last_apply_at, v.pending_remote AS pending_remote,
+            v.in_use AS in_use, v.guard AS guard, v.conflicts AS conflicts, v.reported_at AS reported_at
+       FROM device_variants v JOIN devices d ON d.id = v.device_id WHERE d.account_id = ?1 LIMIT 5000`,
+  )
+    .bind(accountId),
+    env.DB.prepare("SELECT id, name, primary_key_id, sync_requested_at, push_every_min, poll_every_min, sync_paused, auto_update FROM accounts WHERE id = ?1").bind(accountId),
+    env.DB.prepare("SELECT key_id FROM account_keys WHERE account_id = ?1 ORDER BY key_id").bind(accountId),
+  ];
+  // the usage figures read other tables: run them next to the batch, not after it
+  const [[rProfs, rHeads, rCounts, rDevs, rDkeys, rVars, rAcc, rAkeys], usageNow, growth] = await Promise.all([env.DB.batch(q), getUsage(env, accountId, now), growthPerDay(env, now, accountId)]);
+  const profs = (rProfs?.results ?? []) as { id: string; name: string; key_id: string | null; created_at: number; deleted_at: number | null }[];
+  const heads = (rHeads?.results ?? []) as { profile_id: string; layer: string; head: string; created_at: number | null; size: number | null; updated_at: number; device_id: string | null; device_name: string | null }[];
+  const counts = (rCounts?.results ?? []) as { profile_id: string; layer: string; n: number }[];
+  const devs = (rDevs?.results ?? []) as { id: string; name: string; created_at: number; last_seen_at: number | null; last_sync_at: number | null; revoked_at: number | null; agent_version: string | null; agent_version_at: number | null }[];
+  const dkeys = (rDkeys?.results ?? []) as { device_id: string; key_id: string }[];
+  const vars = (rVars?.results ?? []) as Record<string, any>[];
+  const akeys = (rAkeys?.results ?? []) as { key_id: string }[];
   const layers = new Map<string, Record<string, LayerInfo>>();
   const slot = (pid: string) => {
     let m = layers.get(pid);
@@ -139,27 +166,8 @@ export async function overview(env: Env, accountId: string, full: boolean): Prom
     if (li) li.commits = c.n;
   }
 
-  const { results: devs } = await env.DB.prepare(
-    `SELECT id, name, created_at, last_seen_at, last_sync_at, revoked_at FROM devices
-      WHERE account_id = ?1 ${full ? "" : "AND revoked_at IS NULL"} ORDER BY created_at DESC LIMIT 500`,
-  )
-    .bind(accountId)
-    .all<{ id: string; name: string; created_at: number; last_seen_at: number | null; last_sync_at: number | null; revoked_at: number | null }>();
-  const { results: dkeys } = await env.DB.prepare(
-    "SELECT dk.device_id AS device_id, dk.key_id AS key_id FROM device_keys dk JOIN devices d ON d.id = dk.device_id WHERE d.account_id = ?1 LIMIT 5000",
-  )
-    .bind(accountId)
-    .all<{ device_id: string; key_id: string }>();
   const keysByDev = new Map<string, string[]>();
   for (const k of dkeys) keysByDev.set(k.device_id, [...(keysByDev.get(k.device_id) ?? []), k.key_id]);
-  const { results: vars } = await env.DB.prepare(
-    `SELECT v.device_id AS device_id, v.profile_id AS profile_id, v.family AS family, v.local_name AS local_name,
-            v.last_push_at AS last_push_at, v.last_apply_at AS last_apply_at, v.pending_remote AS pending_remote,
-            v.in_use AS in_use, v.guard AS guard, v.conflicts AS conflicts, v.reported_at AS reported_at
-       FROM device_variants v JOIN devices d ON d.id = v.device_id WHERE d.account_id = ?1 LIMIT 5000`,
-  )
-    .bind(accountId)
-    .all<Record<string, any>>();
   const byDev = new Map<string, unknown[]>();
   for (const v of vars) {
     let g: unknown = null;
@@ -187,23 +195,21 @@ export async function overview(env: Env, accountId: string, full: boolean): Prom
     byDev.set(v.device_id as string, arr);
   }
 
-  const acc = await env.DB.prepare("SELECT id, name, primary_key_id, sync_requested_at, push_every_min, poll_every_min, sync_paused, auto_update FROM accounts WHERE id = ?1").bind(accountId).first<{
-    id: string;
-    name: string;
-    primary_key_id: string | null;
-    sync_requested_at: number | null;
-    push_every_min: number | null;
-    poll_every_min: number | null;
-    sync_paused: number;
-    auto_update: number | null;
-  }>();
-  const { results: akeys } = await env.DB.prepare("SELECT key_id FROM account_keys WHERE account_id = ?1 ORDER BY key_id")
-    .bind(accountId)
-    .all<{ key_id: string }>();
+  const acc = rAcc?.results[0] as
+    | {
+        id: string;
+        name: string;
+        primary_key_id: string | null;
+        sync_requested_at: number | null;
+        push_every_min: number | null;
+        poll_every_min: number | null;
+        sync_paused: number;
+        auto_update: number | null;
+      }
+    | undefined;
 
-  const usageNow = await getUsage(env, accountId, now);
   // the account's own growth trend (last 14 daily points) and the day its storage limit would be reached; only this account's rows are read
-  const perDay = (await growthPerDay(env, now, accountId)).get(accountId) ?? 0;
+  const perDay = growth.get(accountId) ?? 0;
   const usage = {
     ...usageNow,
     growth_bytes_per_day: Math.round(perDay),
@@ -239,6 +245,8 @@ export async function overview(env: Env, accountId: string, full: boolean): Prom
         last_seen_at: d.last_seen_at,
         last_sync_at: d.last_sync_at,
         revoked_at: d.revoked_at,
+        agent_version: d.agent_version,
+        agent_version_at: d.agent_version_at,
         key_ids,
         has_wrapped_key: key_ids.length > 0,
         variants: byDev.get(d.id) ?? [],

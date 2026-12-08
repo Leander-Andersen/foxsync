@@ -344,8 +344,13 @@ await step("Start syncing creates Wiz main in both browsers, filled from the ser
   await p5.getByLabel("Add Work group to Firefox").uncheck();
   await p5.getByLabel("Add Work group to Waterfox").uncheck();
   await p5.getByRole("button", { name: "Start syncing" }).click();
+  // 0.11.0: the adds run in the background: the walkthrough moves on at once and the queue shows the progress
   await p5.getByRole("heading", { name: "You're all set" }).waitFor({ timeout: 120_000 });
+  await p5.getByTestId("queue").waitFor();
+  if (!(await p5.getByRole("button", { name: "Open foxsync" }).isEnabled())) throw new Error("the walkthrough is blocked while profiles are added");
   await snap(p5, "d5-2-done");
+  await p5.locator('[data-testid="queue-item"]').nth(1).waitFor();
+  await p5.locator('[data-testid="queue-item"]:not([data-state="done"])').first().waitFor({ state: "detached", timeout: 90_000 });
   const cfg = JSON.parse(fs.readFileSync(path.join(HOME5, ".config/foxsync/config.json"), "utf8"));
   const ms = cfg.mappings.filter((m) => m.logical_name === "Wiz main");
   const ff = ms.find((m) => m.family === "firefox"), wf = ms.find((m) => m.family === "waterfox");

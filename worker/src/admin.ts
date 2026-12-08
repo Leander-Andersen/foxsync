@@ -44,7 +44,7 @@ export async function getAccount(env: Env, id: string): Promise<Response> {
       "SELECT id, name, created_at, last_seen_at, revoked_at FROM devices WHERE account_id = ?1 ORDER BY created_at DESC LIMIT 500",
     ).bind(id),
     env.DB.prepare("SELECT id, name, key_id, created_at, deleted_at FROM profiles WHERE account_id = ?1 ORDER BY created_at LIMIT 1000").bind(id),
-    env.DB.prepare("SELECT key_id, created_at FROM account_keys WHERE account_id = ?1 ORDER BY key_id").bind(id),
+    env.DB.prepare("SELECT key_id, created_at, verifier_source FROM account_keys WHERE account_id = ?1 ORDER BY key_id").bind(id),
   ]);
   return json({ ...acc, quota_default_bytes: (await loadDefaults(env)).limit_bytes, identities: ids?.results, devices: devs?.results, profiles: profs?.results, keys: keys?.results });
 }

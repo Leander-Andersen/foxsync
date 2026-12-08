@@ -7,6 +7,7 @@ import type { AdminAccount, AdminAccountRow, AdminEntry, AuditEntry, Enrollment,
 import { Banner, Crumbs, ConfirmDialog, Dialog, Empty, ErrorBox, IconChevron, Loading, PageHead, Pill, Spinner, Time, useAction } from "../ui";
 import { KeyId } from "./Account";
 import { Retention } from "./Retention";
+import { UpdateControl } from "./UpdateControl";
 
 const adm = () => remote().admin;
 
@@ -14,6 +15,7 @@ const TABS: [string, string][] = [
   ["accounts", "Accounts"],
   ["signups", "Sign-up requests"],
   ["retention", "Backup retention"],
+  ["updates", "Updates"],
   ["admins", "Admins"],
   ["enrollments", "Pending codes"],
   ["audit", "Audit log"],
@@ -31,6 +33,9 @@ export function Admin({ parts }: { parts: string[] }) {
       break;
     case "retention":
       view = <Retention />;
+      break;
+    case "updates":
+      view = <UpdateControl />;
       break;
     case "admins":
       view = <Admins />;
@@ -195,6 +200,7 @@ function AccountDetail({ id }: { id: string }) {
   const [dlg, setDlg] = useState<null | "merge" | "disable">(null);
   const [revoke, setRevoke] = useState<AdminAccount["devices"][number] | null>(null);
   const [detach, setDetach] = useState<string | null>(null);
+  const [resetKey, setResetKey] = useState<string | null>(null);
   const [email, setEmail] = useState("");
   const act = useAction();
   if (q.error && !q.data)
@@ -355,6 +361,11 @@ function AccountDetail({ id }: { id: string }) {
                 a.keys.map((k) => (
                   <span key={k.key_id}>
                     <KeyId id={k.key_id} /> {a.primary_key_id === k.key_id && <Pill level="info">Primary</Pill>}{" "}
+                    {k.verifier_source && (
+                    <button class="btn sm ghost" data-testid="reset-verifier" title="Clear this key's check value and pending proposals; its devices propose it again" onClick={() => setResetKey(k.key_id)}>
+                      Reset check value
+                    </button>
+                    )}{" "}
                   </span>
                 ))
               )}
@@ -362,6 +373,22 @@ function AccountDetail({ id }: { id: string }) {
           </dl>
         </div>
       </section>
+
+      {resetKey && (
+        <ConfirmDialog
+          title="Reset this key's check value?"
+          confirmLabel="Reset"
+          onClose={() => setResetKey(null)}
+          onConfirm={async () => {
+            await adm().resetVerifier(a.id, resetKey);
+            setResetKey(null);
+            toast("Check value reset. The devices that hold the key propose it again.");
+            q.reload();
+          }}
+        >
+          Recovery-key installs of this key wait until two devices that hold it agree on a new value, or the account owner accepts one.
+        </ConfirmDialog>
+      )}
 
       {dlg === "disable" && (
         <ConfirmDialog

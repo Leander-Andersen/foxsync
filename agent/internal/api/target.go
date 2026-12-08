@@ -1,0 +1,115 @@
+package api
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"regexp"
+	"runtime"
+	"sync/atomic"
+	"time"
+)
+
+// What this program tells the server about itself, and what the server answers (DESIGN section 49).
+
+var agentUA atomic.Value // string
+
+var uaVersionRE = regexp.MustCompile(`[^0-9A-Za-z.+-]`)
+
+// SetAgentVersion sets the user-agent every request carries: foxsync-agent/<version> (<os>; <arch>).
+func SetAgentVersion(version string) {
+	v := uaVersionRE.ReplaceAllString(version, "")
+	if v == "" {
+		v = "0"
+	}
+	agentUA.Store(fmt.Sprintf("foxsync-agent/%s (%s; %s)", v, runtime.GOOS, runtime.GOARCH))
+}
+
+// UserAgent is the current user-agent string ("foxsync-agent/0" until SetAgentVersion ran).
+func UserAgent() string {
+	if s, ok := agentUA.Load().(string); ok {
+		return s
+	}
+	return "foxsync-agent/0"
+}
+
+// Target is the version the administrator wants the computers to run, as the server last said it.
+type Target struct {
+	Version  string
+	Rollback bool // an explicit roll back: older than the installed version is allowed (down to the signed floor)
+	SeenAt   time.Time
+}
+
+var targetRE = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]{1,32})?$`)
+
+// ParseTarget reads x-foxsync-target / x-foxsync-rollback; ok is false when the server sent no valid target.
+func ParseTarget(h http.Header) (Target, bool) {
+	v := h.Get("x-foxsync-target")
+	if !targetRE.MatchString(v) {
+		return Target{}, false
+	}
+	return Target{Version: v, Rollback: h.Get("x-foxsync-rollback") == "1", SeenAt: time.Now()}, true
+}
+
+var seenTarget atomic.Pointer[Target]
+
+func noteTarget(h http.Header) {
+	if t, ok := ParseTarget(h); ok {
+		seenTarget.Store(&t)
+	}
+}
+
+// SeenTarget is the target announced by the most recent server response in this process (nil: none yet, or an old server).
+func SeenTarget() *Target { return seenTarget.Load() }
+
+// NoteTarget records a target learned elsewhere (the update check reads it from the manifest response).
+func NoteTarget(h http.Header) { noteTarget(h) }
+
+// ---- the administrator's side (devices of an administrator's account only) ----
+
+// AvailableRelease is a version an administrator may choose.
+type AvailableRelease struct {
+	Version     string `json:"version"`
+	Plain       bool   `json:"plain"`
+	MinVersion  string `json:"min_version"`
+	PublishedAt string `json:"published_at"`
+}
+
+// TargetOverview is GET /api/admin/update-target.
+type TargetOverview struct {
+	Target struct {
+		Version  string `json:"version"`
+		Rollback bool   `json:"rollback"`
+		Source   string `json:"source"` // "set" or "default"
+		Stale    bool   `json:"stale"`
+	} `json:"target"`
+	DefaultVersion string             `json:"default_version"`
+	Available      []AvailableRelease `json:"available"`
+	DevicesByVer   []struct {
+		Version *string `json:"version"`
+		Count   int     `json:"count"`
+	} `json:"devices_by_version"`
+}
+
+func (c *Client) UpdateTarget(ctx context.Context) (*TargetOverview, error) {
+	var out TargetOverview
+	if _, err := c.jsonCall(ctx, "GET", "/api/admin/update-target", nil, &out, 200); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// SetUpdateTarget makes version the one every computer runs; rollback marks it as an explicit roll back.
+func (c *Client) SetUpdateTarget(ctx context.Context, version string, rollback bool) error {
+	_, err := c.jsonCall(ctx, "PUT", "/api/admin/update-target", map[string]any{"version": version, "rollback": rollback}, nil, 200)
+	return err
+}
+
+// ClearUpdateTarget goes back to the default (the newest plain release).
+func (c *Client) ClearUpdateTarget(ctx context.Context) error {
+	_, err := c.jsonCall(ctx, "DELETE", "/api/admin/update-target", nil, nil, 200)
+	return err
+}
+
+// ResetSeenTarget is for tests.
+func ResetSeenTarget() { seenTarget.Store(nil) }

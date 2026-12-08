@@ -228,6 +228,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 
 	s.setupRoutes(mux)
 	s.manageRoutes(mux)
+	s.queueRoutes(mux)
 	s.settingsCopyRoutes(mux)
 	s.get(mux, "/local-api/local-profiles", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
 		ps, err := e.LocalProfileList()
@@ -408,16 +409,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 		Family    string `json:"family"`
 	}
 	post(s, mux, "/local-api/variant", "variant", func(ctx context.Context, e *engine.Engine, r *http.Request, in variantIn, p progress) (any, error) {
-		if !api.ValidULID(in.LogicalID) || !validFamily(in.Family) {
-			return nil, bad("invalid profile or browser")
-		}
 		p("Creating the " + in.Family + " variant")
-		res, err := e.CreateVariant(ctx, in.LogicalID, in.Family, "")
-		if err != nil {
-			return nil, err
-		}
-		_ = e.ReportVariants(ctx)
-		return map[string]any{"created": res.Created, "path": res.Mapping.Path, "warnings": res.Warnings}, nil
+		return s.createVariant(ctx, e, in.LogicalID, in.Family)
 	})
 	post(s, mux, "/local-api/open", "open", func(ctx context.Context, e *engine.Engine, r *http.Request, in variantIn, p progress) (any, error) {
 		if !api.ValidULID(in.LogicalID) || !validFamily(in.Family) {

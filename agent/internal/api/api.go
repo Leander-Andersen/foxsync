@@ -204,12 +204,13 @@ func (c *Client) raw(ctx context.Context, method, p string, body []byte, ctype, 
 	if bearer != "" {
 		req.Header.Set("authorization", "Bearer "+bearer)
 	}
-	req.Header.Set("user-agent", "foxsync-agent/0")
+	req.Header.Set("user-agent", UserAgent())
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
+	noteTarget(resp.Header)
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResp+1))
 	if err != nil {
 		return resp.StatusCode, nil, err
@@ -381,14 +382,38 @@ func (c *Client) jsonCall(ctx context.Context, method, p string, in any, out any
 // ---- public ----
 
 func (c *Client) Policy(ctx context.Context) ([]byte, error) {
-	status, data, err := c.raw(ctx, "GET", "/policy", nil, "", "", 1<<20)
+	b, _, err := c.PolicySigned(ctx)
+	return b, err
+}
+
+// PolicySigned is GET /policy: the exact body and the detached release-key signature the server sent along
+// (x-foxsync-policy-sig, base64; "" when it sent none).
+func (c *Client) PolicySigned(ctx context.Context) ([]byte, string, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", c.endpoint("/policy"), nil)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	if status != 200 {
-		return nil, parseErr(status, data)
+	req.Header.Set("user-agent", UserAgent())
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, "", err
 	}
-	return data, nil
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20+1))
+	if err != nil {
+		return nil, "", err
+	}
+	if len(data) > 1<<20 {
+		return nil, "", errors.New("response too large")
+	}
+	if resp.StatusCode != 200 {
+		return nil, "", parseErr(resp.StatusCode, data)
+	}
+	sig := strings.TrimSpace(resp.Header.Get("x-foxsync-policy-sig"))
+	if len(sig) > 256 {
+		sig = ""
+	}
+	return data, sig, nil
 }
 
 type EnrollStart struct {

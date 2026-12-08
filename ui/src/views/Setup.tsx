@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { familyName } from "../format";
 import { local, useAsync } from "../store";
-import type { Family, JobState, LocalProfile, SetupItem, SetupItemResult, SetupState } from "../types";
+import { enqueueAdd } from "../queue";
+import type { Family, LocalProfile, SetupItem, SetupItemResult, SetupState } from "../types";
 import { Banner, Chip, ErrorBox, IconCheck, IconFox, Loading, Pill, ProgressLines, Spinner, useAction } from "../ui";
 import { KeyOfferForm } from "./KeyConfirm";
 
@@ -403,14 +404,6 @@ interface Row {
   to: string;
 }
 
-interface AddResult {
-  key: string;
-  name: string;
-  family: Family;
-  ok: boolean;
-  detail: string;
-}
-
 function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<void>; onStarted: () => void; onSkip: () => void }) {
   const lp = useAsync(() => local().localProfiles(), []);
   const remote = useAsync(() => local().setupRemoteProfiles(), []);
@@ -419,7 +412,7 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
   const [adds, setAdds] = useState<Record<string, boolean> | null>(null);
   const a = useAction();
   const [results, setResults] = useState<SetupItemResult[] | null>(null);
-  const [addResults, setAddResults] = useState<AddResult[] | null>(null);
+  const [queuedAdds, setQueuedAdds] = useState(0);
   useEffect(() => {
     if (!lp.data || remote.loading || adds) return;
     // a new computer of an account: offer every synced profile in each browser installed here (both when none is found)
@@ -457,41 +450,35 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
   const addKeys = Object.keys(adds).filter((k) => adds[k]);
   const valid = (chosen.length > 0 || addKeys.length > 0) && chosen.every((r) => (r.mode === "new" ? r.name.trim().length > 0 : !!r.to));
   const nameOf = (id: string) => remoteList.find((x) => x.id === id)?.name ?? id;
-  const run = async (only?: SetupItemResult[], onlyAdds?: AddResult[]) => {
-    const retry = !!(only || onlyAdds);
+  const run = async (only?: SetupItemResult[]) => {
+    const retry = !!only;
     const failed = new Set((only ?? []).map((x) => x.path));
     const items: SetupItem[] = chosen
       .filter((r) => !retry || failed.has(r.p.path))
       .map((r) => (r.mode === "new" ? { path: r.p.path, mode: "new", name: r.name.trim() } : { path: r.p.path, mode: "existing", to: r.to }));
     // a local profile that joins a synced profile already brings it to that browser
     const joined = new Set(chosen.filter((r) => r.mode === "existing").map((r) => r.to + "/" + r.p.family));
-    const todo = (retry ? (onlyAdds ?? []).map((x) => x.key) : addKeys).filter((k) => !joined.has(k));
+    const todo = (retry ? [] : addKeys).filter((k) => !joined.has(k));
     const res = await a.run(async (onP) => {
       // 1. profiles already on this computer (link + first sync)
       const linked = items.length ? (await local().setupSync(items, (j) => onP(j.progress))).items : [];
-      // 2. synced profiles brought here: a new, linked profile in each chosen browser, filled from the server
-      const added: AddResult[] = [];
+      // 2. synced profiles brought here: a new, linked profile in each chosen browser, filled from the server. These
+      // go to the agent's queue and run in the background, so the walkthrough does not wait for them: the list above
+      // shows each one's progress, and a failed one can be tried again there.
       for (const k of todo) {
         const [id, family] = k.split("/") as [string, Family];
-        onP([`Adding "${nameOf(id)}" to ${familyName(family)}…`]);
-        try {
-          const r = await local().job<{ path: string; warnings?: string[] }>("variant", { logical_id: id, family }, (j: JobState) => onP(j.progress));
-          added.push({ key: k, name: nameOf(id), family, ok: true, detail: r.path });
-        } catch (e: any) {
-          added.push({ key: k, name: nameOf(id), family, ok: false, detail: String(e?.message ?? e) });
-        }
+        enqueueAdd(id, nameOf(id), family);
       }
-      return { linked, added };
+      return { linked };
     });
     if (res) {
       setResults(res.linked);
-      setAddResults(res.added);
+      setQueuedAdds(todo.length);
       await reload();
-      if (res.linked.every((x) => x.ok) && res.added.every((x) => x.ok)) onStarted();
+      if (res.linked.every((x) => x.ok)) onStarted();
     }
   };
   const failedItems = (results ?? []).filter((x) => !x.ok);
-  const failedAdds = (addResults ?? []).filter((x) => !x.ok);
   return (
     <>
       <h2>Choose what to sync</h2>
@@ -587,14 +574,10 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
       )}
       <ProgressLines lines={a.progress} />
       {a.error && <ErrorBox error={a.error} what="Could not start syncing" />}
-      {addResults && addResults.length > 0 && (
-        <div class="stack">
-          {addResults.map((x) => (
-            <Banner key={x.key} level={x.ok ? "ok" : "bad"} title={`${x.name} in ${familyName(x.family)}: ${x.ok ? "added" : "not added"}`}>
-              {x.ok ? <code>{x.detail}</code> : x.detail}
-            </Banner>
-          ))}
-        </div>
+      {queuedAdds > 0 && (
+        <p class="muted small" data-testid="setup-queued">
+          {queuedAdds === 1 ? "1 profile is being added" : `${queuedAdds} profiles are being added`} in the background. You can carry on; the list at the top shows how far each one is.
+        </p>
       )}
       {results && (
         <div class="stack">
@@ -606,9 +589,9 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
         </div>
       )}
       <div class="row">
-        {failedItems.length > 0 || failedAdds.length > 0 ? (
+        {failedItems.length > 0 ? (
           <>
-            <button class="btn primary big" disabled={a.busy} onClick={() => run(failedItems, failedAdds)}>
+            <button class="btn primary big" disabled={a.busy} onClick={() => run(failedItems)}>
               {a.busy && <Spinner />} Try the failed ones again
             </button>
             <button class="btn" disabled={a.busy} onClick={onStarted}>

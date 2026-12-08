@@ -46,6 +46,9 @@ export interface DeviceInfo {
   /** when this device last finished a sync cycle (its own report) */
   last_sync_at?: number | null;
   revoked_at: number | null;
+  /** the agent version this computer reported on its last request (null: older than 0.11 or never) */
+  agent_version?: string | null;
+  agent_version_at?: number | null;
   /** key ids this device holds (may be absent from an older server) */
   key_ids?: string[];
   has_wrapped_key: boolean;
@@ -155,8 +158,22 @@ export interface HistoryPage {
 }
 
 // ---- local mode ----
+/** Admin: which agent version the computers run (GET /app/api/admin/update-target). */
+export interface UpdateTargetState {
+  target: { version: string | null; rollback: boolean; source: "set" | "default"; stale: boolean };
+  default_version: string | null;
+  available: { version: string; plain: boolean; min_version: string | null; published_at: string | null }[];
+  devices_by_version: { version: string | null; count: number }[];
+}
 export interface UpdateInfo {
   current: string;
+  /** the version the server wants this computer to run, and what this computer does about it */
+  target?: string;
+  rollback?: boolean;
+  floor?: string;
+  action?: "up_to_date" | "update" | "stay_older" | "rollback" | "below_floor";
+  status?: string;
+  status_text?: string;
   commit?: string;
   latest?: string;
   newer?: boolean;
@@ -359,6 +376,25 @@ export interface ShareResult {
   /** key check codes of the keys shared: compare with what the new computer shows */
   codes?: { key_id: string; code: string }[];
 }
+/** One entry of the agent's "Add to browser" queue (agent/internal/localui/addqueue.go). */
+export interface QueueItemDto {
+  id: number;
+  logical_id: string;
+  name: string;
+  family: Family;
+  state: "waiting" | "working" | "done" | "failed";
+  line: string;
+  error?: string;
+}
+/** A proposed check value for an old key, grouped by value (several groups for one key: the devices disagree). */
+export interface PendingVerifier {
+  key_id: string;
+  hash_prefix: string;
+  votes: number;
+  devices: { device_id: string; device_name: string }[];
+  disagree: boolean;
+  created_at: number;
+}
 export interface JobState {
   id: string;
   kind: string;
@@ -405,9 +441,9 @@ export interface AdminAccount {
   used_bytes?: number;
   quota_default_bytes?: number;
   identities: { email: string; created_at: number; last_login_at: number | null }[];
-  devices: { id: string; name: string; created_at: number; last_seen_at: number | null; revoked_at: number | null }[];
+  devices: { id: string; name: string; created_at: number; last_seen_at: number | null; revoked_at: number | null; agent_version?: string | null }[];
   profiles: { id: string; name: string; key_id: string | null; created_at: number; deleted_at: number | null }[];
-  keys: { key_id: string; created_at: number }[];
+  keys: { key_id: string; created_at: number; /** how the check value was set: null = at creation; only 'votes' and 'accept' can be reset */ verifier_source?: "votes" | "accept" | null }[];
 }
 export interface SignupRequest {
   email: string;

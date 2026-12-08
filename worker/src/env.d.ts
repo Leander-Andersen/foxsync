@@ -8,8 +8,12 @@ declare namespace Cloudflare {
     ACCESS_TEAM_DOMAIN: string;
     ACCESS_AUD: string;
     DEV_BYPASS_ACCESS: string;
+    /** Second, independent guard of the dev bypass (see devBypassEnabled). Only ever set by local test setups. */
+    DEV_BYPASS_LOCAL_ONLY?: string;
     /** Optional owner-set override of the release verification key (PEM or bare base64 SPKI). Normally unset: the bundled agent/internal/release/pubkey.pem is used. */
     RELEASE_PUBKEY?: string;
+    /** Optional override of policy/default.json.sig (base64 ed25519 signature over the served policy bytes); used by the local e2e runs. */
+    POLICY_SIG?: string;
     /** Optional secret: salt for the enrollment IP hash. When unset a random salt generated once is kept in D1 (server_secrets). */
     IP_HASH_SALT?: string;
     /** Secret (wrangler secret put BOOTSTRAP_ADMINS): comma separated admin emails. Never in wrangler.toml. */
@@ -24,6 +28,11 @@ declare module "*.pem" {
 }
 
 declare module "*.sql" {
+  const text: string;
+  export default text;
+}
+
+declare module "*.sig" {
   const text: string;
   export default text;
 }

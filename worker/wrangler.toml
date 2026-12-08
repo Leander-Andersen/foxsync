@@ -11,7 +11,7 @@ preview_urls = false
 # agent/internal/release/pubkey.pem (the release verification key) is bundled as text; see src/install.ts.
 [[rules]]
 type = "Text"
-globs = ["**/*.pem"]
+globs = ["**/*.pem", "**/*.sig"]
 fallthrough = true
 
 # migrations/*.sql are bundled as text; src/schema.ts applies them itself (see docs/DEPLOY.md).

@@ -162,6 +162,7 @@ export function Devices() {
                 <tr>
                   <th>Device</th>
                   <th>Last seen</th>
+                  <th>Version</th>
                   <th>Last synced</th>
                   <th>Profiles</th>
                   <th>State</th>
@@ -182,6 +183,9 @@ export function Devices() {
                       </td>
                       <td data-label="Last seen">
                         <Time ms={d.last_seen_at} />
+                      </td>
+                      <td data-label="Version" data-testid={"version-" + d.name}>
+                        {d.agent_version ? <span class="mono">{d.agent_version}</span> : <span class="muted" title="Not reported yet: this computer runs a version older than 0.11 or has not connected since.">unknown</span>}
                       </td>
                       <td data-label="Last synced" data-testid={"last-synced-" + d.name}>
                         {d.last_sync_at ? (

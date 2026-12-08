@@ -162,6 +162,22 @@ the profile lock to clear → local backup tarball → materialise → update `b
   verifies sha256 from the manifest (and the signature if `openssl` is available).
 - The repo is written as if public. No secrets in it, ever.
 
+### 5.1 What an administrator can do, and what revoking a device does not do
+
+Stated plainly, because they are properties of the design and not bugs:
+
+- **Admins.** Any global admin (the `BOOTSTRAP_ADMINS` secret, or an admin added in the GUI) can attach their own email to
+  any account. That gives them the account's metadata (profile and device names, sync times), lets them change its
+  settings and approve new devices into it. They cannot read profile content: the master key is wrapped only to device
+  keys, and sharing a key to a new device still needs the check code typed on the sharing computer (section 13).
+  Any admin can add or remove other admins; the audit log records all of this. Admin access to a stolen account is
+  therefore a metadata and availability risk, not a content risk, unless a person also types a key onto a device.
+- **Revoking a device does not rotate the key.** Revoking deletes the device's tokens, so it can no longer reach the
+  server. It keeps its own copy of the master key, and any ciphertext it downloaded earlier stays readable by it. foxsync
+  has no master-key rotation. If a device was stolen with its disk unlocked, treat everything it synced up to the
+  revoke as exposed, and change the passwords of anything stored in those profiles (foxsync never syncs passwords or
+  cookies, which limits the damage).
+
 ## 6. Agent
 
 ### 6.1 Distribution and install
@@ -2157,3 +2173,195 @@ Go: `internal/merge/rules_test.go`, `changetimes_test.go`, `internal/engine/swap
 e2e: `e2e-merge2` (different things combine; same pref newest wins, swap, stays resolved; bookmark title on one side;
 theme on one side / both sides; "always ask"; look push), `e2e-merge` (the 0.10.8 CLI path on auto entries), `e2e-look`
 (manual look path with the rule set to ask), `e2e-gui` (rules panel, resolved automatically, swap).
+## 49. 0.11.0 update control: the computers follow the server
+
+The administrator decides which foxsync version the computers run; the server knows what each computer runs; everything
+the server hands out for updates is authenticated end to end.
+
+### 49.1 Version reporting
+Every request carries `user-agent: foxsync-agent/<version> (<os>; <arch>)` (`api.SetAgentVersion`). On device routes the
+Worker stores the version and the time per device (`devices.agent_version`, `agent_version_at`, migration 0014; written
+when it changes or at most once a minute). An older agent sends `foxsync-agent/0`, which leaves the column empty: the
+views say "unknown (older than 0.11)". Shown in the web app (Devices table, Device page, Admin > Updates, "computers by
+version"), by `foxsync devices` and in `/api/overview` and `/app/api/devices` (`agent_version`, `agent_version_at`).
+
+### 49.2 The target version
+- One row `update_target` (version, rollback flag, who, when). Without a row the target is the **newest plain release in
+  R2** (when R2 has no plain one: the version in the legacy `agent/manifest.json`), so behaviour today is preserved. A
+  test build `x.y.z-b.N` reaches the computers only when an administrator sets it. A stored target that is no longer in
+  R2 falls back to the default and is flagged `stale`.
+- R2 layout: every build is published under `agent/<version>/` with its own signed `manifest.json` and `.sig`
+  (`release.sh`). Only a plain release also replaces the legacy `agent/manifest.json` (what 0.10.x agents and the
+  installer fetch); a -b.N build never does. The versions an administrator can pick are those with a per-version manifest
+  plus the version of the legacy manifest, **and only those whose manifest verifies** against the release key and names
+  that version: an unsigned, tampered, foreign-signed or misplaced manifest is not available and is never the default.
+  If the target's own manifest stops verifying, `/agent/manifest.json` serves the legacy manifest and announces its
+  version (logged `agent_target_manifest_unverified`). The effective target and the R2 list are cached 30 s per Worker
+  isolate (every device request asks for the target); a change by an administrator is visible in the isolate that took it
+  at once and in the others within 30 s. Pruning keeps the legacy version, the target, the default and the newest four.
+- The Worker adds `x-foxsync-target: <version>` (and `x-foxsync-rollback: 1`) to every device response and to the manifest
+  endpoints. `GET /agent/manifest.json` and `.sig` serve the manifest **of the target** (the legacy file when there is no
+  per-version one). So 0.10.x agents, which only know "fetch the latest manifest", and `install.sh` land on the target
+  without any change. Each manifest is verified against the release key before it is served (fail closed); a binary is
+  served when the manifest that vouches for its version verifies.
+- Agent: the update check fetches `/agent/manifest.json`, verifies the signature (unchanged), requires that the manifest's
+  version equals the announced target (`ErrTargetMismatch`), and installs exactly that: never a newer build it finds itself.
+  The daemon checks as soon as the announced target changes (next request), else daily as before. `auto_update` keeps
+  working: off (account, device or server policy) means the agent records "update available" and waits for the user.
+- Set from the web app (Admin > Updates: "Use this version", "Back to the default") and the CLI
+  (`foxsync update-target --set <version>`, `--clear`, `--json`; no flags lists the state). Audit entries
+  `update_target.set|rollback|clear`.
+- Known trust boundary: the CLI reaches the same code through device-token routes `/api/admin/update-target`, allowed
+  for any device whose account has an administrator identity (bootstrap admin or `admins` row). A device of an
+  administrator's account can therefore change the target; a signature still protects what can be installed (49.3).
+
+### 49.3 Downgrades and the signed floor (AS-7)
+- Decision (`release.Decide`): target equals installed: up to date; newer: install; older and not an explicit rollback:
+  **stay** and report ("server target is older: not downgrading"); older with the rollback flag and not below the floor:
+  install; below the floor: refuse.
+- Every signed manifest carries `min_version`, the floor. `release.sh` sets it to the previous plain release (the highest
+  plain git tag below the version), `--min-version <v|none>` or `MIN_VERSION` overrides. An agent remembers the highest
+  floor it has ever seen (`update-floor` in its data dir; only rises; no expiry, releases can be months apart), refuses any
+  manifest whose version is below it (`ErrBelowFloor`) and `Apply` re-checks before replacing the binary, also for
+  `--allow-downgrade`. The floor is raised before the new binary is put in place, under a file lock
+  (`update-floor.lock`), so the daemon, the CLI and the GUI cannot overwrite each other's higher value.
+- The floor has a **built-in baseline**: `release.sh` compiles the release's `min_version` into every binary
+  (`-X foxsync/internal/release.compiledFloor=`, `make cross MIN_FLOOR=`). The floor in force is
+  `max(update-floor file, compiled floor)`; a missing, empty or corrupt file counts as the compiled floor (fail closed),
+  so a computer that updated from 0.10.9 (which never wrote a floor file) still refuses to be rolled back below what its
+  own build was released with. `foxsync update --rollback` (the kept `.prev` binary) is checked against the floor too, and
+  refused when the previous binary is below it or cannot report its version.
+- `release.sh` refuses to release when it finds no previous plain tag to use as the floor and `--min-version <v>` or
+  `--min-version none` was not given explicitly. It always checks against the key embedded in the agents
+  (`agent/internal/release/pubkey.pem`); there is no override.
+- "Roll back" (web app and `foxsync update-target --set <v> --rollback`) marks the target as an explicit roll back. 0.10.x
+  agents never downgrade, so a roll back only moves 0.11+ computers.
+- The server can still point agents at any older **signed** release at or above their floor, only with the explicit flag;
+  it cannot make an agent install anything below the floor or anything unsigned.
+
+### 49.4 The signed server policy (AS-13)
+- `GET /policy` serves exactly `JSON.stringify(policy/default.json)` with the detached signature in the header
+  `x-foxsync-policy-sig` (base64 ed25519 over those bytes, made with the release key by `agent/scripts/sign-policy.sh`,
+  which `release.sh` runs; the result is committed as `policy/default.json.sig` and bundled into the Worker; it is
+  public-safe). Old agents parse the same JSON body and ignore the header. A release that changes the policy or the key
+  must re-run `release.sh` (or `sign-policy.sh`), commit the `.sig` and deploy the Worker; while the file is empty no
+  header is sent and 0.11 agents use their cached signed or embedded policy. **Every policy edit bumps `version`**:
+  `release.sh` compares the policy with the one the committed `.sig` covers (the policy file at the last commit that
+  touched the `.sig`) and `sign-policy.sh` refuses a changed policy whose version did not change.
+- Agent (`engine.loadPolicy`): accept the server policy only with a valid signature over the exact bytes and a `version`
+  not below the trusted one (the embedded policy's, or the cached signed policy's if higher); otherwise keep the last
+  good cached **signed** policy (`policy.json` + `policy.json.sig`) that is not older than the built-in policy, else the
+  embedded one, and warn once per reason. An unsigned cache from 0.10.x is not trusted, also not by the status lines
+  (`engine.TrustedPolicy`). A build with the placeholder key never accepts a server policy.
+- The per-account retention overrides (`account_retention`, `accounts.quota_bytes`, `worker/src/prune.ts`) are
+  server-side retention only and are not part of `/policy`. The Worker shows the retention rules in force to a device as
+  read-only information in the overview (`usage.retention`); the agent never uses them for decisions, and the `retention`
+  block of the signed policy is the separate client-side default.
+
+### 49.5 What the user sees
+- Local GUI (Settings): this computer's version, the server target, and the state: up to date / updating / waiting for you
+  / server target is older: not downgrading / refused (below the floor). The same lines in `foxsync status`
+  (`version`, `server target`, `update state`) and `foxsync update [--check]`.
+- Admin > Updates: target, published versions with their floors, roll back, computers by version.
+
+### 49.6 Testing
+- `release.sh --print-min-version` prints the floor a version would get. `e2e-release-lib.sh` makes a throwaway key,
+  builds agents that trust it (`go build -overlay`), publishes signed per-version manifests into the scratch R2 and starts
+  the scratch Worker with `RELEASE_PUBKEY` and `POLICY_SIG`. The owner's key is never read.
+- `e2e-target.sh`: version reporting, target set to a test build (CLI) and the next one (web API), lowered target stays,
+  roll back at the floor goes, below the floor refused (also with `--allow-downgrade`), a policy changed in transit
+  rejected with the cached one kept, an agent built from the previous source tree (user agent `foxsync-agent/0`) landing
+  on the target. `e2e-update.sh` was adapted to the signed policy (its proxy re-signs with the throwaway key).
+- Go: `release` (Decide, floor, target mismatch, rollback), `policy` (VerifySigned), `engine` (loadPolicy), `state`,
+  `api`. Worker: `updatetarget.test.ts`, `policysig.test.ts`.
+- Compatibility: deploy the Worker first, then agents. New agents against an old Worker see no target header and follow
+  the plain manifest. Old agents against the new Worker follow the target through `/agent/manifest.json`, send no
+  version, never downgrade.
+
+## 51. 0.11.0 hardening (Worker) and background adds (GUI)
+
+Review findings WS-11, WS-13, WS-15, WS-16, PF-5 and PF-12 (Worker part), and two GUI leftovers. Worker migrations
+`0016_key_verifier_votes.sql` and `0017_gc_deleting_verifier_source.sql` are the schema changes (additive; the previous Worker keeps working on them).
+
+### 51.1 WS-11: blob GC versus blob reuse
+
+`gcBlobs` used to delete the `blobs` row, then the R2 object, then the `blob_owners` rows. In between, `/api/blobs/check`
+still said "present" and a commit could reference a blob that was about to vanish. Now (migration `0017`, column
+`blobs.deleting`) it works in three steps, each safe to repeat:
+
+1. ONE D1 batch deletes the ownership rows and marks the blobs row `deleting = 1` (same dead-blob condition in both
+   statements). From then on check and commit see the blob as not owned, and `PUT /api/blobs/:id` answers `503 blob_busy`
+   for that id: nobody can start owning it while the object is being deleted. The upsert and the ownership insert in
+   `blobPut` are conditional on `deleting = 0` and it re-reads the row afterwards, so an upload that raced the batch also gets 503.
+2. The R2 objects are deleted.
+3. The blobs rows still marked `deleting` are removed. A run that died between the steps leaves marked rows; the next run
+   finishes them first.
+
+The agent retries a `PUT` that answers 5xx (3 tries, 0.5 to 1.5 s apart, plus its upload retry), long past the few
+milliseconds the window lasts. `/api/blobs/check` simply reports a marked blob as missing (its owners are gone), so the
+device uploads it and meets the 503 only if it is still being deleted. An object with no `blobs` row at all (a run that
+died, or an old Worker) is garbage: `blobPut` replaces it with the fresh ciphertext instead of answering `blob_conflict`
+for ever. Tests play the interleavings through two hooks in the GC (`afterD1Delete`, `afterR2Delete`).
+
+### 51.2 WS-13: pre-0.5.1 key verifiers
+
+Keys made before 0.5.1 have no verifier hash. Any device holding such a key could set one, first come first served, and a
+wrong value blocks recovery-key self-registration. Now `POST /api/keys/:kid/verifier` records a **vote** per (key, device)
+in `key_verifier_votes`. The hash becomes `account_keys.verifier_hash` when two different, not revoked devices of the
+account vote the same value (audited as `key.verifier_promoted` with both device ids and the first 8 characters of the
+value, `verifier_source = 'votes'`), or when the account owner accepts one proposal in the browser
+(`POST /app/api/keys/:kid/verifier/accept {device_id, hash_prefix}`, `verifier_source = 'accept'`; check, write, vote
+removal and audit are one guarded batch). `GET /app/api/keys/pending-verifiers` returns the proposals grouped by value:
+`hash_prefix`, `votes`, the proposing devices, and `disagree` when one key has more than one group. The Account page shows
+them grouped, warns when they disagree and asks for an explicit confirmation before accepting then.
+An admin can clear a key's verifier and all votes (`POST /app/api/admin/accounts/:id/keys/:kid/verifier/reset`). Without
+`{"force": true}` this is refused (`409 verifier_from_creation`) for a verifier set when the key was created or by an older
+Worker (`verifier_source` NULL); the admin page offers the button only for keys set by votes or accept. Old agents are
+unaffected: they post once, get `200` and, because `/api/me` stops listing the key as unverified for a device that voted,
+do not post again.
+
+Release note: an account whose only device holds a pre-0.5.1 key needs the owner's **Accept** on the web Account page
+before a recovery-key install can register its copy. 0.10.x agents still print the old message ("open foxsync on a
+computer that already syncs once"), which is not enough any more; 0.11 agents say two computers or the owner's accept.
+There is no CLI command for accept and reset: they are owner and admin actions behind Cloudflare Access, and the CLI only
+holds a device token (a device that could accept its own proposal would defeat the rule). The devices' side needs no
+command: it proposes by itself on every key refresh.
+
+### 51.3 WS-15: three guards on the dev bypass
+
+`devBypassEnabled(env)` needs `DEV_BYPASS_ACCESS = "true"`, **and** `DEV_BYPASS_LOCAL_ONLY` equal to a fixed string, **and**
+an empty `ACCESS_AUD` (a real deployment always has one), besides the loopback hostname. The second variable is not in
+`wrangler.toml`; `worker/vitest.config.ts` and `agent/scripts/e2e-worker.sh` (`--var`) set it and blank the AUD that
+`wrangler.toml` carries. For a hand-run `wrangler dev` put the same three in `worker/.dev.vars`. The same function guards
+the Durable Object jurisdiction fallback. Flipping the first variable alone does nothing.
+
+### 51.4 PF-5: head reads from D1
+
+`GET .../head` reads `layer_heads` instead of asking the Durable Object. Consistency: a commit writes `layer_heads` in D1
+(same batch as the snapshot row) inside the DO's serial chain and only afterwards moves the DO's own head, so D1 is never
+behind the DO. A reader can therefore see a new head a few milliseconds before the committing device gets its reply,
+which is harmless: the snapshot and its blobs are already complete. Writers keep the compare-and-swap in the DO, but D1
+is the truth: every commit and every `setHead` first reads D1's head and repairs the DO's copy when they differ. So after a
+crash between the D1 batch and the DO write, a commit on the stale base gets `409` with the real head (it cannot fork the
+newer head away), and a rollback written to D1 is not undone. The cost is one extra D1 read per commit; the idle daemon's
+head polls no longer wake the DO.
+
+### 51.5 PF-12 (Worker): one batch for the overview
+
+The overview's eight account queries (profiles, heads, counts, devices, device keys, variants, account row, keys) go in one
+`env.DB.batch`, run next to the usage reads instead of before them: 13 sequential D1 calls became 6, four of them
+concurrent. Merging the daemon's four per-minute polls (`me`/`profiles`, `sync-config`, `awaiting-key`) into one call is
+not done: it needs the daemon loop (`agent/internal/daemon`), which carries the update check, and is left open.
+
+### 51.6 GUI: the "Add to browser" queue lives in the agent
+
+The queue of "Add <profile> to <browser>" jobs used to live in the page, so a reload lost every waiting item. It is now in
+the GUI server of the agent (`agent/internal/localui/addqueue.go`): `GET /local-api/queue`, `POST /local-api/queue`
+(add), `.../queue/{id}/retry`, `.../queue/{id}/remove`, `.../queue/clear`. Items still run one at a time, in order; the
+server counts as busy (no idle exit, no handover) while any is waiting. A reload, or a second window, reads the same list
+and progress and shows what finished meanwhile. The queue is in memory: it survives page reloads, not an agent restart.
+CLI: `foxsync variant create` per profile, as before.
+
+The first-run walkthrough no longer waits for the adds. "Start syncing" links the profiles already on this computer
+(first sync, as before) and hands the synced profiles to the queue; the walkthrough moves on at once and the queue
+list, now also shown above the walkthrough, shows each one's progress and offers "Try again" for a failed one.

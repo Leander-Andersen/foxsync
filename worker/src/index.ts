@@ -1,4 +1,5 @@
 import policy from "../../policy/default.json";
+import policySig from "../../policy/default.json.sig";
 import { verifyAccess } from "./access";
 import * as Adm from "./admin";
 import { publishedVersion, serveAgent } from "./agent";
@@ -11,6 +12,7 @@ import { backfillUsageDaily, recordUsageDaily } from "./usageDaily";
 import { ensureSchema } from "./schema";
 import { installScript, releasePubkeyFor } from "./install";
 import * as K from "./keys";
+import * as T from "./target";
 import * as O from "./overview";
 import * as P from "./profiles";
 import * as S from "./syncctl";
@@ -50,7 +52,15 @@ function add(method: string, pattern: string, scope: Route["scope"], handler: Ro
 
 // ---- public ----
 add("GET", "/install.sh", "public", async (c) => installScript(c.req.url, releasePubkeyFor(c.env)));
-add("GET", "/policy", "public", async () => json(policy, 200, { "cache-control": "public, max-age=300" }));
+// The policy is signed with the release key: the body is exactly JSON.stringify(policy/default.json) and the detached
+// signature over those bytes (policy/default.json.sig, written by agent/scripts/release.sh) rides in a header, so old
+// agents still parse the same body. POLICY_SIG (a Worker variable) replaces the file for the local e2e runs.
+add("GET", "/policy", "public", async (c) => {
+  const sig = (c.env.POLICY_SIG ?? policySig).trim();
+  const h: Record<string, string> = { "cache-control": "public, max-age=300" };
+  if (/^[A-Za-z0-9+/=]{80,120}$/.test(sig)) h["x-foxsync-policy-sig"] = sig;
+  return json(policy, 200, h);
+});
 add("POST", "/api/enroll/start", "public", (c) => enrollStart(c.req, c.env));
 add("POST", "/api/enroll/poll", "public", (c) => enrollPoll(c.req, c.env));
 add("POST", "/api/token", "public", (c) => tokenExchange(c.req, c.env));
@@ -84,6 +94,13 @@ add("GET", "/api/snapshots/:sid", "device", (c) => P.getSnapshot(c.env, c.dev.ac
 add("POST", "/api/blobs/check", "device", (c) => P.blobsCheck(c.req, c.env, c.dev.accountId));
 add("PUT", "/api/blobs/:id", "device", (c) => P.blobPut(c.req, c.env, c.dev.accountId, c.p.id!));
 add("GET", "/api/blobs/:id", "device", (c) => P.blobGet(c.env, c.dev.accountId, c.p.id!));
+// the CLI's way to the update control (the web app's admin routes below); devices of an administrator's account only
+add("GET", "/api/admin/update-target", "device", async (c) => {
+  await T.requireAdminDevice(c.env, c.dev);
+  return T.getTargetOverview(c.env);
+});
+add("PUT", "/api/admin/update-target", "device", async (c) => T.putTarget(c.req, c.env, "device:" + (await T.requireAdminDevice(c.env, c.dev))));
+add("DELETE", "/api/admin/update-target", "device", async (c) => T.clearTarget(c.env, "device:" + (await T.requireAdminDevice(c.env, c.dev))));
 
 // ---- browser, any Access identity ----
 add("GET", "/app/api/session", "session", async (c) => U.session(c.user));
@@ -103,6 +120,8 @@ add("GET", "/app/api/profiles/:pid/layers/:layer/snapshots", "user", (c) =>
 add("POST", "/app/api/profiles/:pid/layers/:layer/head", "user", (c) =>
   P.userSetHead(c.req, c.env, c.acc.id, c.p.pid!, c.p.layer!, c.user.email),
 );
+add("GET", "/app/api/keys/pending-verifiers", "user", (c) => K.listPendingVerifiers(c.env, c.acc.id));
+add("POST", "/app/api/keys/:kid/verifier/accept", "user", (c) => K.acceptKeyVerifier(c.req, c.env, c.user.email, c.acc.id, c.p.kid!));
 add("GET", "/app/api/devices", "user", (c) => U.listDevices(c.env, c.acc.id));
 add("DELETE", "/app/api/devices/:did", "user", (c) => U.revokeOwnDevice(c.env, c.user, c.acc.id, c.p.did!));
 add("POST", "/app/api/enrollments/approve", "user", async (c) =>
@@ -125,6 +144,7 @@ add("POST", `${A}/accounts/:id/identities`, "admin", (c) => Adm.attachIdentity(c
 add("DELETE", `${A}/accounts/:id/identities/:email`, "admin", (c) => Adm.detachIdentity(c.env, c.user, c.p.id!, c.p.email!));
 add("PUT", `${A}/accounts/:id/quota`, "admin", (c) => Adm.setQuota(c.req, c.env, c.user, c.p.id!));
 add("POST", `${A}/accounts/:id/cleanup`, "admin", (c) => R.cleanupAccount(c.env, c.user, c.p.id!));
+add("POST", `${A}/accounts/:id/keys/:kid/verifier/reset`, "admin", (c) => K.resetKeyVerifier(c.req, c.env, c.user.email, c.p.id!, c.p.kid!));
 add("GET", `${A}/retention`, "admin", (c) => R.getRetention(c.env));
 add("PUT", `${A}/retention`, "admin", (c) => R.putRetention(c.req, c.env, c.user));
 add("POST", `${A}/retention/preview`, "admin", (c) => R.previewRetention(c.req, c.env));
@@ -137,6 +157,9 @@ add("POST", `${A}/admins`, "admin", (c) => Adm.addAdmin(c.req, c.env, c.user));
 add("DELETE", `${A}/admins/:email`, "admin", (c) => Adm.removeAdmin(c.env, c.user, c.p.email!));
 add("GET", `${A}/enrollments`, "admin", (c) => adminListEnrollments(c.env));
 add("DELETE", `${A}/devices/:did`, "admin", (c) => Adm.adminRevokeDevice(c.env, c.user, c.p.did!));
+add("GET", `${A}/update-target`, "admin", (c) => T.getTargetOverview(c.env));
+add("PUT", `${A}/update-target`, "admin", (c) => T.putTarget(c.req, c.env, c.user.email));
+add("DELETE", `${A}/update-target`, "admin", (c) => T.clearTarget(c.env, c.user.email));
 add("GET", `${A}/audit`, "admin", (c) => Adm.auditPage(c.env, c.url));
 
 function userCode(body: Record<string, unknown>): string {
@@ -236,7 +259,9 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (r.scope !== "public" && r.scope !== "device") throw new HttpError(404, "not_found");
   let dev = null as unknown as DeviceCtx;
   if (r.scope === "device") dev = await authDevice(req, env);
-  return r.handler({ req, env, url, p, dev, user: null as unknown as UserCtx, acc: null as unknown as AccountInfo });
+  const res = await r.handler({ req, env, url, p, dev, user: null as unknown as UserCtx, acc: null as unknown as AccountInfo });
+  // every device response says which version the administrator wants this computer to run (DESIGN section 49)
+  return r.scope === "device" ? T.withTargetHeaders(env, res) : res;
 }
 
 function finish(res: Response, isApi: boolean, pathname = ""): Response {

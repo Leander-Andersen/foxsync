@@ -20,6 +20,18 @@ const REFETCH_MIN_MS = 60 * 1000;
 const DOMAIN_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
 const DEV_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
+/** The value DEV_BYPASS_LOCAL_ONLY must have for the bypass to work (WS-15). Never set in wrangler.toml. */
+export const DEV_BYPASS_CONFIRM = "this-is-a-local-dev-server";
+
+/**
+ * Three independent guards: both variables must agree, and ACCESS_AUD must be empty (a real deployment always has it). DEV_BYPASS_ACCESS alone (one mistaken edit or "wrangler deploy --var") does nothing: the
+ * second, independent variable exists only in the test setups (worker/vitest.config.ts, agent/scripts/e2e-worker.sh,
+ * worker/.dev.vars) and is not in wrangler.toml. The request hostname is checked on top of that (verifyAccess).
+ */
+export function devBypassEnabled(env: Env): boolean {
+  return env.DEV_BYPASS_ACCESS === "true" && env.DEV_BYPASS_LOCAL_ONLY === DEV_BYPASS_CONFIRM && !env.ACCESS_AUD;
+}
+
 /** Test helper. */
 export function resetAccessCache(): void {
   cache = null;
@@ -82,7 +94,7 @@ export interface AccessIdentity {
  */
 export async function verifyAccess(req: Request, env: Env): Promise<AccessIdentity> {
   const host = new URL(req.url).hostname;
-  if (env.DEV_BYPASS_ACCESS === "true" && DEV_HOSTS.has(host)) {
+  if (devBypassEnabled(env) && DEV_HOSTS.has(host)) {
     const raw = req.headers.get("X-Dev-Email");
     let email: string;
     try {

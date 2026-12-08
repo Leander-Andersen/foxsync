@@ -11,7 +11,7 @@ const pemAsText = {
   name: "pem-as-text",
   enforce: "pre" as const,
   load(id: string) {
-    if (id.endsWith(".pem")) return `export default ${JSON.stringify(readFileSync(id, "utf8"))};`;
+    if (id.endsWith(".pem") || id.endsWith(".sig")) return `export default ${JSON.stringify(readFileSync(id, "utf8"))};`;
     return undefined;
   },
 };
@@ -40,6 +40,9 @@ export default defineConfig({
                 bindings: {
                   TEST_MIGRATIONS: migrations,
                   DEV_BYPASS_ACCESS: "true",
+                  DEV_BYPASS_LOCAL_ONLY: "this-is-a-local-dev-server",
+                  // wrangler.toml carries the production AUD; the dev bypass is refused while one is set
+                  ACCESS_AUD: "",
                   // example.org only: never a real address
                   BOOTSTRAP_ADMINS: "boot@example.org, Boot2@Example.org",
                 },
