@@ -301,6 +301,21 @@ export interface Conflict {
   other: ValueView;
   can_swap: boolean;
   note?: string;
+  /** decided by the rule of its kind: nothing needs the owner, it is listed so it can be looked at and swapped */
+  auto?: boolean;
+  rule_kind?: string;
+  rule?: string;
+  /** when the kept and the other value were changed (unix seconds) */
+  kept_at?: number;
+  other_at?: number;
+}
+/** How real conflicts of one kind are decided on this computer (DESIGN section 50). */
+export interface ConflictRule {
+  kind: string;
+  title: string;
+  rule: string;
+  default: "auto" | "ask";
+  mode: "auto" | "ask";
 }
 export interface ConflictGroup {
   profile_id: string;

@@ -85,7 +85,7 @@ func (m *merger) extRecord(id string, b, l, r *snapshot.ExtRecord) *snapshot.Ext
 	// the extensions.json entry per field (so "disabled here" and "updated there" combine); a field both sides
 	// changed follows the newer add-on file when the files differ, else the newest change
 	entry := jobj{}
-	ro := rawOpts{kind: "extension", lAt: m.o.localAt("extension"), rAt: m.o.RemoteAt, force: force, noise: extNoise}
+	ro := rawOpts{kind: "extension", lAt: m.localAt("extension"), rAt: m.remoteAt("extension"), force: force, noise: extNoise}
 	for k, v := range m.mergeRawMap("extension:"+id, jobj(b.Entry), jobj(l.Entry), jobj(r.Entry), ro) {
 		entry[k] = v
 	}

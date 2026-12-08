@@ -282,7 +282,7 @@ await step("pick by clicking: the other side box of user.js becomes 'Your pick',
 await step("Apply choices for the picked side: user.js on B now has A's content", async () => {
   await local.getByTestId("apply-picks").click();
   await local.getByRole("dialog").getByRole("button", { name: "Apply" }).click();
-  await local.getByRole("heading", { name: "No conflicts" }).waitFor();
+  await local.getByRole("heading", { name: "Nothing needs you" }).waitFor();
   let js = "";
   for (let i = 0; i < 20; i++) {
     js = fs.readFileSync(path.join(PB, "user.js"), "utf8");
@@ -309,6 +309,65 @@ await step("resolved conflicts stay resolved after both computers sync again (th
   const out = cli(["conflicts"]);
   if (!/no conflicts/.test(out)) throw new Error("foxsync conflicts said: " + out.replace(/\n/g, " | "));
   return !/^\s+conflict\s/m.test(cli(["inspect", "Main profile"]));
+});
+
+// ---- 0.11.0: concurrent changes resolve by themselves (DESIGN section 50)
+await step("rules panel: the pref rule is set to ask here; switching it to 'Decide by the rule' is saved (CLI shows it)", async () => {
+  await local.evaluate(() => (location.hash = "#/conflicts"));
+  const panel = local.getByTestId("rules-panel");
+  await panel.waitFor();
+  const sel = local.getByTestId("rule-mode-pref");
+  if ((await sel.inputValue()) !== "ask") throw new Error("pref should be 'ask' (the seed set it)");
+  await sel.selectOption("auto");
+  for (let i = 0; i < 20; i++) {
+    if (/^pref\s+auto/m.test(cli(["conflicts", "rules"]))) break;
+    await sleep(300);
+  }
+  const t = cli(["conflicts", "rules"]);
+  await shot(local, "conflict-rules");
+  return /^pref\s+auto/m.test(t) && /^extension-data\s+ask/m.test(t) && /^database\s+ask/m.test(t) && /^file\s+ask/m.test(t) && (await noHScroll(local));
+});
+await step("two computers change the same pref: it lands in 'Resolved automatically' (newest wins), 'Needs you' stays empty", async () => {
+  sh(E.GUI_HOMEA, ["sync"]);
+  cli(["sync"]);
+  fs.appendFileSync(path.join(PA, "prefs.js"), 'user_pref("auto.pref", "A1");\n');
+  sh(E.GUI_HOMEA, ["push"]);
+  await sleep(1300);
+  fs.appendFileSync(path.join(PB, "prefs.js"), 'user_pref("auto.pref", "B1");\n');
+  cli(["push"]);
+  await local.reload();
+  await local.getByRole("heading", { name: "Conflicts", level: 1 }).waitFor();
+  const art = local.getByTestId("resolved-auto").locator('article[aria-label="pref auto.pref"]');
+  await art.waitFor();
+  const t = (await art.innerText()).replace(/\s+/g, " ");
+  const needs = (await local.getByTestId("needs-you").innerText()).replace(/\s+/g, " ");
+  await shot(local, "conflict-auto");
+  return t.includes('"B1"') && t.includes('"A1"') && /Kept \(in use\)/.test(t) && /Rule: The newest change wins/.test(t) && needs.includes("Nothing needs you");
+});
+await step("overview does not count an automatically resolved entry as a problem", async () => {
+  await local.evaluate(() => (location.hash = "#/"));
+  await local.getByRole("heading", { name: "Profiles", level: 1 }).waitFor();
+  return !/conflicts? in "Main profile"/i.test(await text(local));
+});
+await step("swap to the other side: B's prefs.js gets A's value, the entry is gone, and it stays resolved after both sync", async () => {
+  await local.evaluate(() => (location.hash = "#/conflicts"));
+  const art = local.getByTestId("resolved-auto").locator('article[aria-label="pref auto.pref"]');
+  await art.waitFor();
+  await art.getByRole("button", { name: "Swap to the other side" }).click();
+  await local.getByRole("dialog").getByRole("button", { name: "Apply" }).click();
+  await art.waitFor({ state: "detached" });
+  let js = "";
+  for (let i = 0; i < 20; i++) {
+    js = fs.readFileSync(path.join(PB, "prefs.js"), "utf8");
+    if (js.includes('"auto.pref", "A1"')) break;
+    await sleep(500);
+  }
+  if (!js.includes('"auto.pref", "A1"')) throw new Error("B prefs.js did not get A1");
+  sh(E.GUI_HOMEA, ["sync"]);
+  cli(["sync"]);
+  sh(E.GUI_HOMEA, ["sync"]);
+  const out = cli(["conflicts"]);
+  return /no conflicts/.test(out) && fs.readFileSync(path.join(PA, "prefs.js"), "utf8").includes('"auto.pref", "A1"');
 });
 
 // ---- wrap key for the awaiting device C, then C can decrypt

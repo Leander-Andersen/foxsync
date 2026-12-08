@@ -184,6 +184,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	res.SkippedBefore, _ = e.St.SetSkipped(m.Key(), l.Name, res.Skipped)
 	res.Files, res.Bytes = len(man.Files), man.Size()
 	merge.Carry(man, baseM, time.Now().Unix())
+	man.ChangedAt = localChangeTimes(m.Path)
 	e.withLook(m, man, baseM, l.Target)
 	man.Stabilise(baseM)
 	raw, err := man.Marshal()
@@ -265,7 +266,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 					return r, nil
 				}
 			}
-			mid, merr := e.Merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: base, RemoteHead: remote, Local: man, Refs: refs, LocalAts: localChangeTimes(m.Path)})
+			mid, merr := e.Merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: base, RemoteHead: remote, Local: man, Refs: refs})
 			if merr != nil {
 				if !errors.Is(merr, ErrConflict) {
 					return res, merr

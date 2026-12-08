@@ -11,6 +11,7 @@ import type {
   EnrollPreview,
   Conflict,
   ConflictGroup,
+  ConflictRule,
   HistoryPage,
   JobState,
   KeyReport,
@@ -216,6 +217,10 @@ export interface LocalBackend extends Backend {
   localOverviewExtras(): Promise<{ local: LocalMapping[]; device_id: string }>;
   conflicts(): Promise<ConflictGroup[]>;
   profileConflicts(pid: string): Promise<Conflict[]>;
+  conflictRules(): Promise<ConflictRule[]>;
+  setConflictRule(kind: string, mode: "auto" | "ask"): Promise<ConflictRule[]>;
+  /** make this computer's look of a profile the look on every computer */
+  pushLook(logicalId: string, family?: string, onProgress?: (j: JobState) => void): Promise<{ snapshot: string; already?: boolean; applied: boolean; queued?: boolean }>;
   content(pid: string, layer: string, snapshot?: string): Promise<LayerContent>;
   awaiting(): Promise<AwaitingDevice[]>;
   keys(): Promise<KeyReport>;
@@ -431,6 +436,13 @@ export function makeLocal(): LocalBackend {
     async conflicts() {
       return (await g<{ groups: ConflictGroup[] }>("conflicts")).groups;
     },
+    async conflictRules() {
+      return (await g<{ rules: ConflictRule[] }>("conflict-rules")).rules;
+    },
+    async setConflictRule(kind: string, mode: "auto" | "ask") {
+      return (await job<{ rules: ConflictRule[] }>("conflict-rules", { kind, mode })).rules;
+    },
+    pushLook: (logicalId, family, onProgress) => job("profiles/" + logicalId + "/look/push", { family: family ?? "" }, onProgress),
     async profileConflicts(pid: string) {
       return (await g<{ conflicts: Conflict[] }>(`profiles/${pid}/conflicts`)).conflicts;
     },

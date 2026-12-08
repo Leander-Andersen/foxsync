@@ -83,7 +83,12 @@ type Manifest struct {
 	ExtSchema  int                   `json:"ext_schema,omitempty"` // extensions.json schemaVersion
 	Files      map[string]FileEntry  `json:"files"`
 	Conflicts  []ConflictEntry       `json:"conflicts,omitempty"`
-	Look       *Look                 `json:"look,omitempty"` // common layer only (section 45)
+	// ChangedAt: when the computer that built this manifest last changed the files the merge rules of a kind live in
+	// ("pref", "extension", "look": the browser's last write, unix seconds). A merge compares it with the same value
+	// of the other side to find the newest change (DESIGN section 50). Not part of the content (see Canonical); older
+	// agents ignore it, and a manifest without it is dated by its commit time.
+	ChangedAt map[string]int64 `json:"changed_at,omitempty"`
+	Look      *Look            `json:"look,omitempty"` // common layer only (section 45)
 }
 
 var extIDRE = regexp.MustCompile(`^[A-Za-z0-9@._{}+=-]{1,200}$`)
@@ -335,6 +340,7 @@ func Canonical(raw []byte) []byte {
 	}
 	m.V, m.ProfileID, m.Parent, m.Gen, m.CreatedAt = ManifestVersion, "", "", 0, 0
 	m.Conflicts = nil
+	m.ChangedAt = nil
 	if m.Bookmarks != nil && m.Bookmarks.Tombstones != nil {
 		t := *m.Bookmarks
 		t.Tombstones = nil

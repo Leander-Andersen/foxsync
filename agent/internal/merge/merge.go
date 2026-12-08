@@ -39,22 +39,34 @@ type Options struct {
 	// Rules: rule kind -> "auto" | "ask" (RuleKinds; absent = the kind's default). A kind set to "ask" is merged the
 	// same way (the profile keeps working) but its conflict entries need the owner instead of being auto-resolved.
 	Rules map[string]string
-	// LocalAt is when the local changes were made (unix seconds; 0 = Now). LocalAts overrides it per rule kind (the
-	// time the browser last wrote the file a kind lives in). RemoteAt is the commit time of the remote head.
-	// "Newest wins" compares them; at an equal second the larger value wins, so every computer picks the same one.
+	// When the local and the remote changes were made, if the manifests do not say (Manifest.ChangedAt): LocalAts per
+	// rule kind, else LocalAt, else Now; RemoteAt (the commit time of the remote head) for the remote side. "Newest
+	// wins" compares them; at an equal second the larger value wins, so every computer picks the same one.
 	LocalAt  int64
 	LocalAts map[string]int64
 	RemoteAt int64
 }
 
-func (o Options) localAt(kind string) int64 {
-	if t := o.LocalAts[kind]; t > 0 {
+// localAt: when the local side changed the files of a rule kind.
+func (m *merger) localAt(kind string) int64 {
+	if t := m.lAts[kind]; t > 0 {
 		return t
 	}
-	if o.LocalAt > 0 {
-		return o.LocalAt
+	if t := m.o.LocalAts[kind]; t > 0 {
+		return t
 	}
-	return o.Now
+	if m.o.LocalAt > 0 {
+		return m.o.LocalAt
+	}
+	return m.o.Now
+}
+
+// remoteAt: the same for the remote side.
+func (m *merger) remoteAt(kind string) int64 {
+	if t := m.rAts[kind]; t > 0 {
+		return t
+	}
+	return m.o.RemoteAt
 }
 
 type Result struct {
@@ -68,6 +80,8 @@ type merger struct {
 	newBlob map[string][]byte
 	out     []snapshot.ConflictEntry
 	kAt     [2]int64 // file times of the keyed-JSON file being merged (local, remote)
+	lAts    map[string]int64
+	rAts    map[string]int64
 }
 
 func (m *merger) conflict(kind, key, kept string, other any) {
@@ -87,7 +101,7 @@ func (m *merger) conflictAt(kind, key, kept string, other any, keptAt, otherAt i
 // decide picks the winner of two different values by change time and records the loser. Returns true when local wins.
 func (m *merger) decide(kind, key string, lv, rv any) bool {
 	rk := RuleKindOf(kind, key)
-	la, ra := m.o.localAt(rk), m.o.RemoteAt
+	la, ra := m.localAt(rk), m.remoteAt(rk)
 	if newest(la, ra, lv, rv) {
 		m.conflictAt(kind, key, "local", rv, la, ra)
 		return true
@@ -107,7 +121,7 @@ func Merge(base, local, remote *snapshot.Manifest, o Options) (*Result, error) {
 	if local == nil || remote == nil {
 		return nil, fmt.Errorf("merge needs local and remote")
 	}
-	m := &merger{o: o, newBlob: map[string][]byte{}}
+	m := &merger{o: o, newBlob: map[string][]byte{}, lAts: local.ChangedAt, rAts: remote.ChangedAt}
 	// the writer stamps the merged manifest (version 2 identity) before it is committed
 	out := &snapshot.Manifest{V: remote.V, Layer: remote.Layer, Files: map[string]snapshot.FileEntry{}}
 	if out.V == 0 {
@@ -121,6 +135,12 @@ func Merge(base, local, remote *snapshot.Manifest, o Options) (*Result, error) {
 	out.Extensions = m.extensions(base.Extensions, local.Extensions, remote.Extensions)
 	out.ExtSchema = max(local.ExtSchema, remote.ExtSchema)
 	out.Look = m.look(base.Look, local.Look, remote.Look)
+	for _, k := range keysOf(local.ChangedAt, remote.ChangedAt) {
+		if out.ChangedAt == nil {
+			out.ChangedAt = map[string]int64{}
+		}
+		out.ChangedAt[k] = max(local.ChangedAt[k], remote.ChangedAt[k])
+	}
 	var err error
 	if out.Files, err = m.files(base.Files, local.Files, remote.Files); err != nil {
 		return nil, err
@@ -315,7 +335,7 @@ func (m *merger) look(b, l, r *snapshot.Look) *snapshot.Look {
 	icon := func(x *snapshot.Look) string { return x.Avatar + "\x00" + string(x.AvatarData) }
 	theme := func(x *snapshot.Look) string { return x.ThemeID + "\x00" + x.ThemeFg + "\x00" + x.ThemeBg }
 	// winner of a real conflict, decided once for the whole look
-	la, ra := m.o.localAt("look"), m.o.RemoteAt
+	la, ra := m.localAt("look"), m.remoteAt("look")
 	localWins := newest(la, ra, l, r)
 	conflict := false
 	pick := func(of func(*snapshot.Look) string) *snapshot.Look { // the side a group is taken from
