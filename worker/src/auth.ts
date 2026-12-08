@@ -1,4 +1,5 @@
 import { verifyAccess } from "./access";
+import { recordAgentVersion } from "./target";
 import { HttpError, ctEqual, sha256hex, tryNormalizeEmail } from "./util";
 
 const LAST_SEEN_THROTTLE_MS = 60_000;
@@ -32,6 +33,7 @@ export async function authDevice(req: Request, env: Env): Promise<DeviceCtx> {
   await env.DB.prepare("UPDATE devices SET last_seen_at = ?1 WHERE id = ?2 AND (last_seen_at IS NULL OR last_seen_at < ?3)")
     .bind(now, row.id, now - LAST_SEEN_THROTTLE_MS)
     .run();
+  await recordAgentVersion(env, row.id, req.headers.get("user-agent"), now);
   return { id: row.id, name: row.name, accountId: row.account_id };
 }
 

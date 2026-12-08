@@ -132,6 +132,7 @@ type Daemon struct {
 	autoSeen        bool // autoPrev is valid
 	autoPrev        bool // the effective "install updates automatically" at the last look
 	pendingLogged   string
+	targetKey       string    // the server's update target (and roll back flag) at the last look: a change triggers a check at once
 	exeStamp        string    // size+mtime of this program's file at start: a change means it was replaced (updated)
 	dirty           bool      // something changed since the last variant report
 	reportedAt      time.Time // last variant report
@@ -1084,6 +1085,17 @@ func (d *Daemon) maybeUpdate(ctx context.Context, e *engine.Engine) {
 	}
 	if !due && turnedOn && d.St.LoadPendingUpdate(d.Opt.Version) != nil {
 		due = true
+	}
+	// the server names the version the computers run (DESIGN section 49): when that changes, look now, not tomorrow
+	if t := api.SeenTarget(); t != nil {
+		key := t.Version
+		if t.Rollback {
+			key += "!"
+		}
+		if key != d.targetKey {
+			d.targetKey = key
+			due = true
+		}
 	}
 	if !due {
 		return

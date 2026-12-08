@@ -2,7 +2,9 @@
 export CGO_ENABLED = 0
 VERSION ?= 0.2.0-dev
 COMMIT ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
-LDFLAGS = -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT)
+# MIN_FLOOR: the release's min_version, compiled in as the floor no roll back may go below (release.sh sets it)
+MIN_FLOOR ?=
+LDFLAGS = -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X foxsync/internal/release.compiledFloor=$(MIN_FLOOR)
 
 .PHONY: all policy ui build test vet cross check-windows clean
 

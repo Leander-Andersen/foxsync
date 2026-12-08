@@ -2075,6 +2075,112 @@ shell and CLI are family-neutral and are reused; each family has its own profile
 - Browser running: Chromium's `SingletonLock` (Linux) / process check (Windows).
 - Settings copy (section 39) gets a Chromium variant only within the Chromium family.
 
+
+## 49. 0.11.0 update control: the computers follow the server
+
+The administrator decides which foxsync version the computers run; the server knows what each computer runs; everything
+the server hands out for updates is authenticated end to end.
+
+### 49.1 Version reporting
+Every request carries `user-agent: foxsync-agent/<version> (<os>; <arch>)` (`api.SetAgentVersion`). On device routes the
+Worker stores the version and the time per device (`devices.agent_version`, `agent_version_at`, migration 0014; written
+when it changes or at most once a minute). An older agent sends `foxsync-agent/0`, which leaves the column empty: the
+views say "unknown (older than 0.11)". Shown in the web app (Devices table, Device page, Admin > Updates, "computers by
+version"), by `foxsync devices` and in `/api/overview` and `/app/api/devices` (`agent_version`, `agent_version_at`).
+
+### 49.2 The target version
+- One row `update_target` (version, rollback flag, who, when). Without a row the target is the **newest plain release in
+  R2** (when R2 has no plain one: the version in the legacy `agent/manifest.json`), so behaviour today is preserved. A
+  test build `x.y.z-b.N` reaches the computers only when an administrator sets it. A stored target that is no longer in
+  R2 falls back to the default and is flagged `stale`.
+- R2 layout: every build is published under `agent/<version>/` with its own signed `manifest.json` and `.sig`
+  (`release.sh`). Only a plain release also replaces the legacy `agent/manifest.json` (what 0.10.x agents and the
+  installer fetch); a -b.N build never does. The versions an administrator can pick are those with a per-version manifest
+  plus the version of the legacy manifest, **and only those whose manifest verifies** against the release key and names
+  that version: an unsigned, tampered, foreign-signed or misplaced manifest is not available and is never the default.
+  If the target's own manifest stops verifying, `/agent/manifest.json` serves the legacy manifest and announces its
+  version (logged `agent_target_manifest_unverified`). The effective target and the R2 list are cached 30 s per Worker
+  isolate (every device request asks for the target); a change by an administrator is visible in the isolate that took it
+  at once and in the others within 30 s. Pruning keeps the legacy version, the target, the default and the newest four.
+- The Worker adds `x-foxsync-target: <version>` (and `x-foxsync-rollback: 1`) to every device response and to the manifest
+  endpoints. `GET /agent/manifest.json` and `.sig` serve the manifest **of the target** (the legacy file when there is no
+  per-version one). So 0.10.x agents, which only know "fetch the latest manifest", and `install.sh` land on the target
+  without any change. Each manifest is verified against the release key before it is served (fail closed); a binary is
+  served when the manifest that vouches for its version verifies.
+- Agent: the update check fetches `/agent/manifest.json`, verifies the signature (unchanged), requires that the manifest's
+  version equals the announced target (`ErrTargetMismatch`), and installs exactly that: never a newer build it finds itself.
+  The daemon checks as soon as the announced target changes (next request), else daily as before. `auto_update` keeps
+  working: off (account, device or server policy) means the agent records "update available" and waits for the user.
+- Set from the web app (Admin > Updates: "Use this version", "Back to the default") and the CLI
+  (`foxsync update-target --set <version>`, `--clear`, `--json`; no flags lists the state). Audit entries
+  `update_target.set|rollback|clear`.
+- Known trust boundary: the CLI reaches the same code through device-token routes `/api/admin/update-target`, allowed
+  for any device whose account has an administrator identity (bootstrap admin or `admins` row). A device of an
+  administrator's account can therefore change the target; a signature still protects what can be installed (49.3).
+
+### 49.3 Downgrades and the signed floor (AS-7)
+- Decision (`release.Decide`): target equals installed: up to date; newer: install; older and not an explicit rollback:
+  **stay** and report ("server target is older: not downgrading"); older with the rollback flag and not below the floor:
+  install; below the floor: refuse.
+- Every signed manifest carries `min_version`, the floor. `release.sh` sets it to the previous plain release (the highest
+  plain git tag below the version), `--min-version <v|none>` or `MIN_VERSION` overrides. An agent remembers the highest
+  floor it has ever seen (`update-floor` in its data dir; only rises; no expiry, releases can be months apart), refuses any
+  manifest whose version is below it (`ErrBelowFloor`) and `Apply` re-checks before replacing the binary, also for
+  `--allow-downgrade`. The floor is raised before the new binary is put in place, under a file lock
+  (`update-floor.lock`), so the daemon, the CLI and the GUI cannot overwrite each other's higher value.
+- The floor has a **built-in baseline**: `release.sh` compiles the release's `min_version` into every binary
+  (`-X foxsync/internal/release.compiledFloor=`, `make cross MIN_FLOOR=`). The floor in force is
+  `max(update-floor file, compiled floor)`; a missing, empty or corrupt file counts as the compiled floor (fail closed),
+  so a computer that updated from 0.10.9 (which never wrote a floor file) still refuses to be rolled back below what its
+  own build was released with. `foxsync update --rollback` (the kept `.prev` binary) is checked against the floor too, and
+  refused when the previous binary is below it or cannot report its version.
+- `release.sh` refuses to release when it finds no previous plain tag to use as the floor and `--min-version <v>` or
+  `--min-version none` was not given explicitly. It always checks against the key embedded in the agents
+  (`agent/internal/release/pubkey.pem`); there is no override.
+- "Roll back" (web app and `foxsync update-target --set <v> --rollback`) marks the target as an explicit roll back. 0.10.x
+  agents never downgrade, so a roll back only moves 0.11+ computers.
+- The server can still point agents at any older **signed** release at or above their floor, only with the explicit flag;
+  it cannot make an agent install anything below the floor or anything unsigned.
+
+### 49.4 The signed server policy (AS-13)
+- `GET /policy` serves exactly `JSON.stringify(policy/default.json)` with the detached signature in the header
+  `x-foxsync-policy-sig` (base64 ed25519 over those bytes, made with the release key by `agent/scripts/sign-policy.sh`,
+  which `release.sh` runs; the result is committed as `policy/default.json.sig` and bundled into the Worker; it is
+  public-safe). Old agents parse the same JSON body and ignore the header. A release that changes the policy or the key
+  must re-run `release.sh` (or `sign-policy.sh`), commit the `.sig` and deploy the Worker; while the file is empty no
+  header is sent and 0.11 agents use their cached signed or embedded policy. **Every policy edit bumps `version`**:
+  `release.sh` compares the policy with the one the committed `.sig` covers (the policy file at the last commit that
+  touched the `.sig`) and `sign-policy.sh` refuses a changed policy whose version did not change.
+- Agent (`engine.loadPolicy`): accept the server policy only with a valid signature over the exact bytes and a `version`
+  not below the trusted one (the embedded policy's, or the cached signed policy's if higher); otherwise keep the last
+  good cached **signed** policy (`policy.json` + `policy.json.sig`) that is not older than the built-in policy, else the
+  embedded one, and warn once per reason. An unsigned cache from 0.10.x is not trusted, also not by the status lines
+  (`engine.TrustedPolicy`). A build with the placeholder key never accepts a server policy.
+- The per-account retention overrides (`account_retention`, `accounts.quota_bytes`, `worker/src/prune.ts`) are
+  server-side retention only and are not part of `/policy`. The Worker shows the retention rules in force to a device as
+  read-only information in the overview (`usage.retention`); the agent never uses them for decisions, and the `retention`
+  block of the signed policy is the separate client-side default.
+
+### 49.5 What the user sees
+- Local GUI (Settings): this computer's version, the server target, and the state: up to date / updating / waiting for you
+  / server target is older: not downgrading / refused (below the floor). The same lines in `foxsync status`
+  (`version`, `server target`, `update state`) and `foxsync update [--check]`.
+- Admin > Updates: target, published versions with their floors, roll back, computers by version.
+
+### 49.6 Testing
+- `release.sh --print-min-version` prints the floor a version would get. `e2e-release-lib.sh` makes a throwaway key,
+  builds agents that trust it (`go build -overlay`), publishes signed per-version manifests into the scratch R2 and starts
+  the scratch Worker with `RELEASE_PUBKEY` and `POLICY_SIG`. The owner's key is never read.
+- `e2e-target.sh`: version reporting, target set to a test build (CLI) and the next one (web API), lowered target stays,
+  roll back at the floor goes, below the floor refused (also with `--allow-downgrade`), a policy changed in transit
+  rejected with the cached one kept, an agent built from the previous source tree (user agent `foxsync-agent/0`) landing
+  on the target. `e2e-update.sh` was adapted to the signed policy (its proxy re-signs with the throwaway key).
+- Go: `release` (Decide, floor, target mismatch, rollback), `policy` (VerifySigned), `engine` (loadPolicy), `state`,
+  `api`. Worker: `updatetarget.test.ts`, `policysig.test.ts`.
+- Compatibility: deploy the Worker first, then agents. New agents against an old Worker see no target header and follow
+  the plain manifest. Old agents against the new Worker follow the target through `/agent/manifest.json`, send no
+  version, never downgrade.
+
 ## 51. 0.11.0 hardening (Worker) and background adds (GUI)
 
 Review findings WS-11, WS-13, WS-15, WS-16, PF-5 and PF-12 (Worker part), and two GUI leftovers. Worker migrations

@@ -101,6 +101,21 @@ export function Settings({ status }: { status: LocalStatus | null }) {
               <dd>{backend.mode === "local" ? "Local app on this computer (can read your profile content)" : "Web app behind Cloudflare Access (sees metadata only)"}</dd>
               <dt>Server</dt>
               <dd class="mono">{status?.server || location.origin}</dd>
+              {upd.data?.target && (
+                <>
+                  <dt>This computer</dt>
+                  <dd class="mono" data-testid="this-version">{upd.data.current}</dd>
+                  <dt>Server target</dt>
+                  <dd data-testid="server-target">
+                    <span class="mono">{upd.data.target}</span>
+                    {upd.data.rollback ? <span class="muted small"> (the administrator asks for a roll back)</span> : null}
+                  </dd>
+                  <dt>Status</dt>
+                  <dd data-testid="update-status">
+                    <Pill level={upd.data.status === "up_to_date" ? "ok" : upd.data.status === "refused" ? "bad" : "warn"}>{upd.data.status_text}</Pill>
+                  </dd>
+                </>
+              )}
               <dt>Latest on the server</dt>
               <dd>
                 {upd.loading && <Loading what="Checking…" />}
