@@ -10,16 +10,20 @@ type rawOpts struct {
 	kind     string // conflict kind recorded: "keyed-json" or "extension"
 	lAt, rAt int64  // when the local and the remote side changed (newest wins)
 	force    int    // 1: local wins every conflict, 2: remote does (a value that must follow another decision)
-	deep     bool   // both sides changed one JSON object: merge its fields too (one level)
+	m        *merger
+	deep     bool // both sides changed one JSON object: merge its fields too (one level)
 	noise    map[string]bool
 }
 
-func (ro rawOpts) localWins(lv, rv any) bool {
+func (ro rawOpts) localWins(key string, lv, rv any) bool {
 	switch ro.force {
 	case 1:
 		return true
 	case 2:
 		return false
+	}
+	if ro.m != nil {
+		return ro.m.localWinsAt(ro.kind, key, ro.lAt, ro.rAt, lv, rv)
 	}
 	return newest(ro.lAt, ro.rAt, lv, rv)
 }
@@ -90,7 +94,7 @@ func (m *merger) mergeRawMap(path string, b, l, r jobj, ro rawOpts) jobj {
 						continue
 					}
 				}
-				if ro.localWins(lv, rv) {
+				if ro.localWins(key, lv, rv) {
 					out[k] = lv
 					m.conflictAt(ro.kind, key, "local", json.RawMessage(compact(rv)), ro.lAt, ro.rAt)
 				} else {

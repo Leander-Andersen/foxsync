@@ -139,7 +139,7 @@ func (m *merger) mergeHandlers(b, l, r []byte) ([]byte, error) {
 
 // keyedOpts: containers.json and handlers.json are decided per entry, newest file wins.
 func (m *merger) keyedOpts(deep bool) rawOpts {
-	return rawOpts{kind: "keyed-json", lAt: m.kAt[0], rAt: m.kAt[1], deep: deep}
+	return rawOpts{kind: "keyed-json", lAt: m.clampL(m.kAt[0]), rAt: m.clampR(m.kAt[1]), deep: deep, m: m}
 }
 
 func canonJSON(b []byte) string {
@@ -190,10 +190,12 @@ func (m *merger) keyedFile(path, kind string, bv snapshot.FileEntry, bok bool, l
 // history merges places.sqlite: later file wins, plus a union of the loser's history rows.
 // ok=false (unknown schema, differing schemas, any failure) falls back to the opaque rule.
 func (m *merger) history(path string, lv, rv snapshot.FileEntry) (snapshot.FileEntry, bool) {
-	winLocal := laterFile(lv, rv)
+	winLocal := m.laterF(lv, rv)
 	win, lose := lv, rv
+	kept := "local"
 	if !winLocal {
 		win, lose = rv, lv
+		kept = "remote"
 	}
 	wb, err1 := m.readFile(win)
 	lb, err2 := m.readFile(lose)
@@ -222,6 +224,8 @@ func (m *merger) history(path string, lv, rv snapshot.FileEntry) (snapshot.FileE
 	if err != nil {
 		return snapshot.FileEntry{}, false
 	}
-	// No conflict entry: the union keeps every visit of both sides, so nothing is lost and nothing needs a decision.
+	// The union keeps every visit of both sides, but the losing file also had things the union does not copy (keywords,
+	// input history, metadata): an entry keeps that file (not swappable, the newest few are kept).
+	m.conflictAt("history", path, kept, lose, win.MTime, lose.MTime)
 	return m.putFile(merged, win.Mode, max(lv.MTime, rv.MTime)), true
 }

@@ -198,11 +198,18 @@ func (e *Engine) PushLook(ctx context.Context, m state.Mapping) (*PushLookResult
 				l.ThemeFg, l.ThemeBg = man.Look.ThemeFg, man.Look.ThemeBg
 			}
 		}
-		if l.Validate() != nil || man.Look.Same(l) {
+		if err := l.Validate(); err != nil {
+			return nil, fmt.Errorf("this copy's look cannot be pushed: %w", err)
+		}
+		if man.Look.Same(l) {
 			res.Already = true
 			return res, nil
 		}
 		man.Look = l
+		if man.ChangedAt == nil {
+			man.ChangedAt = map[string]int64{}
+		}
+		man.ChangedAt["look"] = time.Now().Unix() // the newest change, whatever an older base still carries
 		id, err := e.commitManifest(ctx, m.LogicalID, "common", head, man)
 		if err != nil {
 			var ae *api.APIError

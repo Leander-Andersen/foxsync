@@ -22,9 +22,9 @@ func samePart(a, b places.Node) bool {
 
 // mergeNode merges the parts of one bookmark both sides changed (parent, kind, title, address), three-way each. A part
 // changed on both sides differently takes the value of the newer bookmark and is reported as real (true).
-func mergeNode(bn places.Node, bok bool, ln, rn places.Node) (places.Node, bool) {
-	lWins := ln.Modified > rn.Modified || (ln.Modified == rn.Modified && newest(0, 0, ln, rn))
-	real := false
+func mergeNode(bn places.Node, bok bool, ln, rn places.Node, lWins bool) (places.Node, []string) {
+	var parts []string
+	part := ""
 	str := func(b, l, r string) string {
 		switch {
 		case l == r, l == b && bok:
@@ -32,18 +32,21 @@ func mergeNode(bn places.Node, bok bool, ln, rn places.Node) (places.Node, bool)
 		case r == b && bok:
 			return l
 		}
-		real = true
+		parts = append(parts, part)
 		if lWins {
 			return l
 		}
 		return r
 	}
 	out := ln
+	part = "parent"
 	out.Parent = str(bn.Parent, ln.Parent, rn.Parent)
+	part = "title"
 	out.Title = str(bn.Title, ln.Title, rn.Title)
+	part = "url"
 	out.URL = str(bn.URL, ln.URL, rn.URL)
 	if ln.Type != rn.Type {
-		real = true
+		parts = append(parts, "type")
 		if !lWins {
 			out.Type = rn.Type
 		}
@@ -53,7 +56,19 @@ func mergeNode(bn places.Node, bok bool, ln, rn places.Node) (places.Node, bool)
 		out.Added = rn.Added
 	}
 	out.Index = pickIndex(bn, bok, ln, rn)
-	return out, real
+	return out, parts
+}
+
+// bmTimes: the two change times of a bookmark (microseconds), clamped like every change time.
+func (m *merger) bmTimes(ln, rn places.Node) (int64, int64) {
+	l, r := ln.Modified, rn.Modified
+	if lim := m.clampL(l/1_000_000) * 1_000_000; l > lim {
+		l = lim
+	}
+	if lim := m.clampR(r/1_000_000) * 1_000_000; r > lim {
+		r = lim
+	}
+	return l, r
 }
 
 // pickIndex chooses the position of a node both sides agree on in content: the side that moved
@@ -120,13 +135,15 @@ func (m *merger) bookmarks(b, l, r *places.Tree) *places.Tree {
 			case lok && rok:
 				// both changed the same bookmark: the parts (parent, kind, title, address) are merged one by one,
 				// a part changed on both differently takes the newer bookmark's value
-				mn, real := mergeNode(bn, bok, ln, rn)
+				lt, rt := m.bmTimes(ln, rn)
+				lw := !m.lostBefore("bookmark", g, ln) && (lt > rt || (lt == rt && newest(0, 0, ln, rn)))
+				mn, parts := mergeNode(bn, bok, ln, rn, lw)
 				merged = &mn
-				if real {
-					if ln.Modified > rn.Modified || (ln.Modified == rn.Modified && newest(0, 0, ln, rn)) {
-						m.conflictAt("bookmark", g, "local", rn, ln.Modified/1_000_000, rn.Modified/1_000_000)
+				if len(parts) > 0 {
+					if lw {
+						m.conflictParts("bookmark", g, "local", rn, lt/1_000_000, rt/1_000_000, parts)
 					} else {
-						m.conflictAt("bookmark", g, "remote", ln, rn.Modified/1_000_000, ln.Modified/1_000_000)
+						m.conflictParts("bookmark", g, "remote", ln, rt/1_000_000, lt/1_000_000, parts)
 					}
 				}
 				pick = "l"

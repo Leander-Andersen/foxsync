@@ -121,7 +121,7 @@ func TestAskModeKeepsTheSameValueButNeedsYou(t *testing.T) {
 	o := Options{LocalAts: map[string]int64{"pref": 2000}, RemoteAt: 1000, Rules: map[string]string{"pref": "ask"}}
 	res := runAt(t, newStore(), b, l, r, o)
 	c := res.Manifest.Conflicts
-	if res.Manifest.Prefs["p"] != int64(1) || len(c) != 1 || c[0].Auto || c[0].Rule != "" {
+	if res.Manifest.Prefs["p"] != int64(1) || len(c) != 1 || c[0].Auto || c[0].Rule != "pref" {
 		t.Fatalf("ask: %v %+v", res.Manifest.Prefs, c)
 	}
 }
@@ -284,7 +284,7 @@ func TestExtensionNoiseAndFollowTheNewerFile(t *testing.T) {
 		t.Fatalf("same update on both: %+v", res.New)
 	}
 	// different versions: the newer add-on file wins and the version follows it; the other file is kept
-	res = runAt(t, s, b, mk(rec("2.0", "200", "xpi2", 20)), mk(rec("3.0", "300", "xpi3", 30)), Options{LocalAts: map[string]int64{"extension": 9999}, RemoteAt: 1})
+	res = runAt(t, s, b, mk(rec("2.0", "200", "xpi2", 20)), mk(rec("3.0", "300", "xpi3", 30)), Options{LocalAts: map[string]int64{"extension": 9999}, RemoteAt: 100})
 	if string(res.Manifest.Extensions["a@x"].Entry["version"]) != `"3.0"` {
 		t.Fatalf("version did not follow the newer file: %s", res.Manifest.Extensions["a@x"].Entry["version"])
 	}
@@ -364,42 +364,50 @@ func TestOpaqueFilesAndDatabases(t *testing.T) {
 	}
 }
 
-func TestHistoryUnionIsNotAConflictEntry(t *testing.T) {
-	// the entry that used to be recorded for every concurrent places.sqlite change is gone: the union loses nothing
-	for _, k := range RuleKinds {
-		if k.Kind == "history" {
-			t.Fatal("history has no rule kind")
-		}
+func TestHistoryEntryKeepsTheLoserFileButIsLimited(t *testing.T) {
+	if RuleKindOf("history", "places.sqlite") != "history" {
+		t.Fatal("history entries belong to the history rule")
 	}
-	if RuleKindOf("history", "places.sqlite") != "" {
-		t.Fatal("history entries have no rule kind")
+	now := int64(1_800_000_000)
+	var hist []snapshot.ConflictEntry
+	for i := 0; i < 6; i++ {
+		hist = append(hist, snapshot.ConflictEntry{Kind: "history", Key: "places.sqlite", Kept: "local", Other: json.RawMessage(fmt.Sprintf(`{"chunks":["c%d"]}`, i)), At: now - int64(100-i), Auto: true, Rule: "history"})
+	}
+	out := mergeConflictLists(nil, hist, nil, nil, now, now)
+	if len(out) != maxHistory || out[len(out)-1].At != now-95 {
+		t.Fatalf("history entries: %d %+v", len(out), out)
 	}
 }
 
-func TestAutoEntriesExpireAndOldEntriesAreUpgraded(t *testing.T) {
+func TestAutoEntriesExpireByAgeAndOldEntriesAreUpgraded(t *testing.T) {
 	now := int64(1_800_000_000)
 	old := snapshot.ConflictEntry{Kind: "pref", Key: "old", Kept: "local", Other: json.RawMessage("1"), At: now - autoKeepSeconds - 10, Auto: true, Rule: "pref"}
 	oldManual := old
 	oldManual.Key, oldManual.Auto, oldManual.Rule = "old.manual", false, ""
 	recent := snapshot.ConflictEntry{Kind: "pref", Key: "recent", Kept: "local", Other: json.RawMessage("1"), At: now - 10, Auto: true, Rule: "pref"}
-	out := mergeConflictLists(nil, []snapshot.ConflictEntry{old, oldManual, recent}, nil, nil, now)
+	out := mergeConflictLists(nil, []snapshot.ConflictEntry{old, oldManual, recent}, nil, nil, now, now)
 	if len(out) != 2 || out[0].Key != "old.manual" || out[1].Key != "recent" {
 		t.Fatalf("expiry: %+v", out)
+	}
+	// a clock far ahead of the server's time expires nothing
+	out = mergeConflictLists(nil, []snapshot.ConflictEntry{old, recent}, nil, nil, now+400*24*3600, now)
+	if len(out) != 2 {
+		t.Fatalf("an implausible clock expired entries: %+v", out)
 	}
 	// an older agent carried the entry without the new fields: the entry that has them wins
 	stripped := recent
 	stripped.Auto, stripped.Rule = false, ""
-	out = mergeConflictLists(nil, []snapshot.ConflictEntry{stripped}, []snapshot.ConflictEntry{recent}, nil, now)
+	out = mergeConflictLists(nil, []snapshot.ConflictEntry{stripped}, []snapshot.ConflictEntry{recent}, nil, now, now)
 	if len(out) != 1 || !out[0].Auto {
 		t.Fatalf("upgrade: %+v", out)
 	}
-	// the cap
+	// no count cap: hundreds of entries from one merge (a first transfer) are all kept, the losers exist nowhere else
 	var many []snapshot.ConflictEntry
-	for i := 0; i < maxAuto+30; i++ {
-		many = append(many, snapshot.ConflictEntry{Kind: "pref", Key: fmt.Sprint("k", i), Kept: "local", Other: json.RawMessage("1"), At: now - int64(i), Auto: true})
+	for i := 0; i < 350; i++ {
+		many = append(many, snapshot.ConflictEntry{Kind: "pref", Key: fmt.Sprint("k", i), Kept: "local", Other: json.RawMessage("1"), At: now, Auto: true, Rule: "pref"})
 	}
-	if out = mergeConflictLists(nil, many, nil, nil, now); len(out) != maxAuto {
-		t.Fatalf("cap: %d", len(out))
+	if out = mergeConflictLists(nil, nil, nil, many, now, now); len(out) != 350 {
+		t.Fatalf("entries of the current merge were dropped: %d", len(out))
 	}
 }
 

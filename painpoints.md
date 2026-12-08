@@ -231,8 +231,8 @@ edit retention.
 - A real conflict always needed a click, even when "the newest change wins" was the obvious answer. FIXED: a rule per
   kind decides it, the other value is kept and listed under "Resolved automatically" with a swap button; "Always ask
   me" per kind keeps it manual; add-on data and databases stay manual by default (DESIGN 50.3).
-- The merge preferred "whoever pushes last" for prefs and looks, whatever was changed when. FIXED: each manifest carries
-  the time its computer last changed the files (`changed_at`); the newest change wins, a tie is broken the same way on
+- The merge preferred "whoever pushes last" for prefs and looks, whatever was changed when. FIXED: each manifest dates the values it changed (first seen with that content, not the file's last write;
+  `changed_at`), times are clamped to now and the server's clock; the newest change wins, a tie is broken the same way on
   every computer (DESIGN 50.4).
 - No way to force one computer's theme across. FIXED: `foxsync look push` / "Push this look" (DESIGN 50.6).
 - PF-8: applying one remote pref into a 120 MB profile took 4.2-5.2 s (4.7 s CPU); now 1.8-2.3 s (1.2 s CPU): files

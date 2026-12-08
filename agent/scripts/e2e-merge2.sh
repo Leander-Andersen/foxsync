@@ -36,12 +36,15 @@ ids=["default-theme@mozilla.org","firefox-compact-light@mozilla.org","firefox-co
 json.dump({"schemaVersion":37,"addons":[{"id":i,"type":"theme","location":"app-builtin","active":i==on,"userDisabled":i!=on,"visible":True} for i in ids]},open(sys.argv[1],"w"))
 PY
 }
+# no entry but the places.sqlite history ones (every concurrent browsing session leaves one; they only keep the other file)
+clean() { ! FOXSYNC_HOME=$1 $FS conflicts | grep -E '^  [0-9a-f]{16} ' | grep -v ' history ' | grep -q .; }
+export -f clean; export FS
 conf() { FOXSYNC_HOME=$1 $FS conflicts 2>&1; }
 A() { export FOXSYNC_HOME=$HOMEA; }
 B() { export FOXSYNC_HOME=$HOMEB; }
 settheme $PA $DEF; settheme $PB $DEF
 A; $FS push >/dev/null; B; $FS sync >/dev/null; A; $FS sync >/dev/null
-check "start: no conflicts" bash -c "FOXSYNC_HOME=$HOMEA $FS conflicts | grep -q '^no conflicts'"
+check "start: no conflicts" bash -c "clean $HOMEA"
 
 echo "##### 1. different things: prefs and bookmarks combine, no entry at all"
 A; addpref $PA a.only '"from-A"'; setpref $PA browser.startup.homepage '"https://a-home.example/"'
@@ -57,8 +60,8 @@ A; $FS sync | sc
 check "A has B's pref and B has A's (both ways)" bash -c "grep -q b.only $PA/prefs.js && grep -q a.only $PB/prefs.js"
 guids() { python3 -I -c "import sqlite3,sys;print(' '.join(sorted(r[0] for r in sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True).execute('select guid from moz_bookmarks'))))" "$1"; }
 check "bookmarks added on different sides are on both, the same set" bash -c "$(declare -f guids); a=\$(guids $PA/places.sqlite); b=\$(guids $PB/places.sqlite); [ \"\$a\" = \"\$b\" ] && echo \"\$a\" | grep -q bmOnlyA00001 && echo \"\$a\" | grep -q bmOnlyB00001"
-check "different things, no conflict entry for A" bash -c "FOXSYNC_HOME=$HOMEA $FS conflicts | grep -q '^no conflicts'"
-check "different things, no conflict entry for B" bash -c "FOXSYNC_HOME=$HOMEB $FS conflicts | grep -q '^no conflicts'"
+check "different things, no conflict entry for A" bash -c "clean $HOMEA"
+check "different things, no conflict entry for B" bash -c "clean $HOMEB"
 
 echo "##### 2. the same pref: newest wins, listed as resolved automatically, swap works, stays resolved"
 A; $FS sync >/dev/null; setpref $PA same.pref '"A-value"'; $FS push >/dev/null
@@ -66,26 +69,26 @@ sleep 2
 B; setpref $PB same.pref '"B-value"'; $FS push | sc
 conf $HOMEB | sc > $SCR/c2.out; cat $SCR/c2.out
 check "B's (newer) value is kept" grep -q 'same.pref' $PB/prefs.js
-check "listed under resolved automatically with the rule, none needs you" bash -c "grep -q ' 0 need you, 1 resolved automatically' $SCR/c2.out && grep -q 'rule (pref)' $SCR/c2.out && grep -q 'A-value' $SCR/c2.out"
+check "listed under resolved automatically with the rule, none needs you" bash -c "grep -q ' 0 need you,' $SCR/c2.out && grep -q 'rule (pref)' $SCR/c2.out && grep -q 'A-value' $SCR/c2.out"
 A; $FS sync >/dev/null
 check "A has B's value" grep -q '"same.pref", "B-value"' $PA/prefs.js
 ID=$(grep -E '^  [0-9a-f]{16} .*same.pref' $SCR/c2.out | awk '{print $1}')
 B; $FS conflicts resolve "Main profile" --keep other $ID --yes | sc
 check "swap: B's prefs.js has A's value" grep -q '"same.pref", "A-value"' $PB/prefs.js
 A; $FS sync >/dev/null; B; $FS sync >/dev/null; A; $FS sync >/dev/null
-check "swap reached A and stays resolved after both synced" bash -c "grep -q '\"same.pref\", \"A-value\"' $PA/prefs.js && FOXSYNC_HOME=$HOMEA $FS conflicts | grep -q '^no conflicts' && FOXSYNC_HOME=$HOMEB $FS conflicts | grep -q '^no conflicts'"
+check "swap reached A and stays resolved after both synced" bash -c "grep -q '\"same.pref\", \"A-value\"' $PA/prefs.js && clean $HOMEA && clean $HOMEB"
 
 echo "##### 3. same bookmark: title on one side, nothing else; edited here, deleted there"
 A; bm_retitle $PA/places.sqlite bmShared0001 "Renamed by A"; $FS push >/dev/null
 B; $FS sync >/dev/null
 check "a title changed on one side only is taken" bash -c "python3 -I -c \"import sqlite3,sys;sys.exit(0 if sqlite3.connect('file:$PB/places.sqlite?mode=ro',uri=True).execute(\\\"select title from moz_bookmarks where guid='bmShared0001'\\\").fetchone()[0]=='Renamed by A' else 1)\""
-check "...with no conflict" bash -c "FOXSYNC_HOME=$HOMEB $FS conflicts | grep -q '^no conflicts'"
+check "...with no conflict" bash -c "clean $HOMEB"
 
 echo "##### 4. theme changed on one computer only: plain, applied, no entry"
 A; settheme $PA $DARK; $FS push >/dev/null
 B; $FS sync | sc
 check "B switched to the dark theme (pref and extensions.json)" bash -c "grep -q 'activeThemeID\", \"$DARK' $PB/prefs.js && [ \"\$(python3 -I -c \"import json;print(','.join(a['id'] for a in json.load(open('$PB/extensions.json'))['addons'] if a['type']=='theme' and a['active']))\")\" = $DARK ]"
-check "no conflict" bash -c "FOXSYNC_HOME=$HOMEB $FS conflicts | grep -q '^no conflicts'"
+check "no conflict" bash -c "clean $HOMEB"
 
 echo "##### 5. theme changed on both: the newest wins, the other is listed and swappable"
 A; settheme $PA $LIGHT; $FS push >/dev/null
@@ -93,7 +96,7 @@ sleep 2
 B; settheme $PB $DEF; $FS push | sc
 conf $HOMEB | sc > $SCR/c5.out; cat $SCR/c5.out
 check "B's newer theme is kept (default)" grep -q "activeThemeID\", \"$DEF" $PB/prefs.js
-check "the other look is listed as resolved automatically (kind look)" bash -c "grep -q ' 0 need you, 1 resolved automatically' $SCR/c5.out && grep -Eq '^  [0-9a-f]{16} .* look ' $SCR/c5.out"
+check "the other look is listed as resolved automatically (kind look)" bash -c "grep -q ' 0 need you,' $SCR/c5.out && grep -Eq '^  [0-9a-f]{16} .* look ' $SCR/c5.out"
 A; $FS sync >/dev/null
 check "A follows to the default theme" grep -q "activeThemeID\", \"$DEF" $PA/prefs.js
 B; $FS conflicts resolve "Main profile" --keep current --all-auto --yes >/dev/null
@@ -105,10 +108,10 @@ A; $FS sync >/dev/null; setpref $PA ask.pref '"A-ask"'; $FS push >/dev/null
 sleep 2
 B; setpref $PB ask.pref '"B-ask"'; $FS push >/dev/null
 conf $HOMEB | sc > $SCR/c6.out; cat $SCR/c6.out
-check "1 needs you, 0 resolved automatically" grep -q ' 1 need you, 0 resolved automatically' $SCR/c6.out
+check "1 needs you, 0 resolved automatically" grep -q ' 1 need you,' $SCR/c6.out
 check "still the newest value meanwhile" grep -q '"ask.pref", "B-ask"' $PB/prefs.js
 $FS conflicts resolve "Main profile" --keep current --all --yes >/dev/null
-check "resolved by hand, none left" bash -c "FOXSYNC_HOME=$HOMEB $FS conflicts | grep -q '^no conflicts'"
+check "resolved by hand, none left" bash -c "clean $HOMEB"
 $FS conflicts rules pref auto >/dev/null
 check "databases and add-on data default to ask" bash -c "FOXSYNC_HOME=$HOMEB $FS conflicts rules | grep -E '^(database|extension-data) +ask'  | wc -l | grep -q 2"
 
@@ -122,4 +125,23 @@ B; $FS sync >/dev/null
 check "B has A's (dark) theme although its own change was newer" grep -q "activeThemeID\", \"$DARK" $PB/prefs.js
 check "A keeps it" grep -q "activeThemeID\", \"$DARK" $PA/prefs.js
 check "a second push says it is already the look" bash -c "FOXSYNC_HOME=$HOMEA $FS look push \"Main profile\" --yes | grep -q already"
+echo "##### 8. the losing computer's browser stays open: it must not commit again and again, and the loser must not win later"
+A; $FS sync >/dev/null; B; $FS sync >/dev/null
+A; setpref $PA open.pref '"A-old"'
+sleep 2
+B; setpref $PB open.pref '"B-new"'; $FS push >/dev/null
+A; ln -sfn "127.0.0.1:+$$" $PA/lock   # a browser holds A's profile: the merge cannot be applied, A's base stays old
+$FS push | sc
+headof() { FOXSYNC_HOME=$1 $FS status | grep -o 'head=[0-9A-Z]*' | head -1; }
+H1=$(headof $HOMEA)
+touch $PA/prefs.js   # the browser rewrites prefs.js: newer mtime, same content
+sleep 1
+$FS push >/dev/null; $FS push >/dev/null
+H2=$(headof $HOMEA)
+check "pushing again while the browser is open commits nothing" test -n "$H1" -a "$H1" = "$H2"
+check "the winner stays B's value" bash -c "FOXSYNC_HOME=$HOMEB $FS sync >/dev/null; grep -q '\"open.pref\", \"B-new\"' $PB/prefs.js"
+check "one entry for it, not two" bash -c "[ \$(FOXSYNC_HOME=$HOMEB $FS conflicts | grep -c 'open.pref') = 1 ]"
+rm -f $PA/lock
+A; $FS sync >/dev/null
+check "after the browser closed, A has B's value" grep -q '"open.pref", "B-new"' $PA/prefs.js
 finish

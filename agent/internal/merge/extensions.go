@@ -71,7 +71,7 @@ func (m *merger) extRecord(id string, b, l, r *snapshot.ExtRecord) *snapshot.Ext
 		case rok && !lok:
 			w = rx
 			m.conflict("extension-file", id+".xpi", "remote", nil)
-		case laterFile(lx, rx):
+		case !m.lostBefore("extension-file", id+".xpi", lx) && m.laterF(lx, rx):
 			w = lx
 			force = 1 // the add-on's version and the like follow the newer add-on file
 			m.conflictAt("extension-file", id+".xpi", "local", rx, lx.MTime, rx.MTime)
@@ -85,7 +85,7 @@ func (m *merger) extRecord(id string, b, l, r *snapshot.ExtRecord) *snapshot.Ext
 	// the extensions.json entry per field (so "disabled here" and "updated there" combine); a field both sides
 	// changed follows the newer add-on file when the files differ, else the newest change
 	entry := jobj{}
-	ro := rawOpts{kind: "extension", lAt: m.localAt("extension"), rAt: m.remoteAt("extension"), force: force, noise: extNoise}
+	ro := rawOpts{kind: "extension", lAt: m.localAt("extension", id), rAt: m.remoteAt("extension", id), m: m, force: force, noise: extNoise}
 	for k, v := range m.mergeRawMap("extension:"+id, jobj(b.Entry), jobj(l.Entry), jobj(r.Entry), ro) {
 		entry[k] = v
 	}
@@ -113,7 +113,7 @@ func (m *merger) extRecord(id string, b, l, r *snapshot.ExtRecord) *snapshot.Ext
 			case rok && !lok:
 				st[k] = rv
 				m.conflict("extension-file", id+"/"+k, "remote", nil)
-			case laterFile(lv, rv):
+			case !m.lostBefore("extension-file", id+"/"+k, lv) && m.laterF(lv, rv):
 				st[k] = lv
 				m.conflictAt("extension-file", id+"/"+k, "local", rv, lv.MTime, rv.MTime)
 			default:

@@ -67,6 +67,9 @@ type ConflictEntry struct {
 	Rule    string `json:"rule,omitempty"`
 	KeptAt  int64  `json:"kept_at,omitempty"`
 	OtherAt int64  `json:"other_at,omitempty"`
+	// Parts: the parts of the value both sides changed (a bookmark: parent, title, url, type; a look: icon, theme).
+	// Swapping puts back only these from Other; empty = the whole value.
+	Parts []string `json:"parts,omitempty"`
 }
 
 type Manifest struct {

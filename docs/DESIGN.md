@@ -2089,8 +2089,17 @@ lose data stay manual.
   by its rule, nothing needs the owner), `rule` (the rule kind), `kept_at` / `other_at` (when the kept and the other
   value were changed). Entries stay in the same `conflicts` list of the manifest, so `Blobs()` keeps the losing file
   chunks alive, and the three-way list merge of section 46 makes a resolved entry stay gone.
-- Auto entries are history: they expire after 90 days and at most 200 are kept (`autoKeepSeconds`, `maxAuto`).
-- Only entries that are not `auto` count as "needs attention" (status count, tray, overview).
+- Entry fields: `rule` (the rule kind), `auto` (what the merging computer's mode was; informational), `kept_at` /
+  `other_at`, and `parts` (what exactly both sides changed: a bookmark's `parent`/`title`/`url`/`type`, a look's
+  `icon`/`theme`; "Use other side" puts back only these parts, the rest of the merged value stays).
+- Whether an entry "needs you" is decided when it is READ, by the reading computer's own rules (`entryAuto`): it names a
+  rule kind and this computer's mode for it is auto. So "always ask me" holds for what another computer merged, and an
+  entry of a 0.10.x agent (no `rule`) always needs you. Only entries that need you count as "needs attention" (status
+  count, tray, overview).
+- Auto entries are history and expire by age only: after 90 days, and only when this computer's clock is plausible (not
+  ahead of the server's creation time of the head it merges, plus a week). Entries of the merge in hand are never
+  dropped, whatever their number (a first transfer can make hundreds; the losers exist nowhere else). `At` is never
+  later than the server's creation time of the remote head.
 
 ### 50.2 What auto-merges and what is a real conflict
 
@@ -2104,16 +2113,16 @@ lose data stay manual.
 | add-on data (storage files) | one side; identical | the same file changed on both |
 | containers.json, handlers.json | different entries; different fields of one entry | the same field of one entry |
 | other files | one side; identical content | the same file changed on both; edited on one side, removed on the other (kept) |
-| places.sqlite (history) | always: union of both sides' visits; no entry at all | none |
+| places.sqlite (history) | always: union of both sides' visits | none; but the union copies only history rows, so an auto entry keeps the other computer's whole file (keywords, input history; not swappable, the newest 3 are kept) |
 
 ### 50.3 Rules for the real conflicts (per kind)
 
 | Rule kind | Default | Decision |
 |---|---|---|
-| pref | auto | newest change wins; edit beats removal |
-| bookmark | auto | newest bookmark wins the parts both changed; edit beats delete |
+| pref | auto | newest change wins; edit beats removal (a setting reset on purpose can come back) |
+| bookmark | auto | newest bookmark wins the parts both changed; edit beats delete (a deleted bookmark can come back). Two bookmarks added independently stay two, even for the same page |
 | look | auto | newest change wins the group both changed |
-| extension | auto | newest change wins per field; a newer add-on file brings its version; edit beats removal |
+| extension | auto | newest change wins per field; a newer add-on file brings its version; edit beats removal (an uninstalled add-on can come back) |
 | extension-data | ask | one copy of the add-on's own data would be dropped |
 | keyed-json | auto | newest file wins the field |
 | file | auto | newest file wins; edit beats removal |
@@ -2123,16 +2132,27 @@ lose data stay manual.
 The mode is per computer (the computer that merges decides): `conflict-rules.json` in the data directory, shown and set
 in Conflicts ("How conflicts are decided") and with `foxsync conflicts rules [<kind> auto|ask]`.
 
-### 50.4 "Newest" and ties
+### 50.4 "Newest", change times and ties
 
-Every manifest carries `changed_at` (kind -> unix seconds): the browser's last write of the file a kind lives in
-(`prefs.js` for pref, `extensions.json` for extension, the later of both for look), taken when the manifest is built.
-It is not content (excluded from `Canonical`), so touching a file never makes a push. A merge compares the local and the
-remote `changed_at`; a side without it (an older agent) is dated by its upload time. Bookmarks use their own
-`lastModified`, files their mtime, containers and handlers the file's mtime. The merged manifest keeps the later time.
-A tie at the same second goes to the larger canonical JSON of the value, so every computer picks the same winner
-whichever of them merges. Limits: the clocks of the computers are trusted; the remote time of a snapshot that another
-computer merged is that merge's later time.
+- Each manifest carries `changed_at` (change id -> unix seconds), only for values that differ from the base the
+  manifest was built on: `pref:<name>`, `extension:<id>`, `look`. It is not content (excluded from `Canonical`), so it
+  never makes a push.
+- The date of a value is when this computer first saw it with its present content (`changeTimes`, state
+  `changetimes/<mapping>.json`: hash and date per value), taken from the last write of the file it lives in (prefs.js,
+  extensions.json) at that moment. The browser rewriting prefs.js on every start and close does not renew a date: the
+  content hash decides. A value back at the base is forgotten, so a restore of the synced state is never a local
+  change. With no base (first merge) nothing is dated per value.
+- Merge: a side's time for a value is its own entry, else the stamp time of its manifest (both sides alike). Local times
+  are clamped to now; remote times to the moment the server created the remote head (`GET /api/snapshots/<id>`
+  `created_at`), bookmark and file times too, so a clock far ahead does not win everything. A computer that never
+  synced the layer (no base) loses ties to what the server has: its different values are listed.
+- A value that already lost against this remote head (the head lists it as the loser of the same entry) stays lost and is
+  not recorded again. A computer whose browser is open never applies the merge, keeps its old base and merges against
+  the same head every interval: when the merge result equals the head and every decision is already listed in it, nothing
+  is committed (before, every interval committed an identical snapshot and made the others restore).
+- A tie at the same second goes to the larger canonical JSON of the value, so every computer picks the same winner
+  whichever merges. Swapping an entry, and "push this look", date their value now. Remaining limits: the clocks are
+  trusted within the clamps; the remote time of a snapshot another computer merged is that merge's later time.
 
 ### 50.5 Resolving
 
@@ -2148,7 +2168,8 @@ Apply choices and the restart offer, and is split into "Needs you" and "Resolved
 A look only one computer changed already travels by itself. To settle a disagreement in one computer's favour:
 `foxsync look push <profile> [--browser firefox|waterfox] [--yes]` or "Push this look..." on the profile's local copy
 (`POST /local-api/profiles/{lid}/look/push`). It remembers this copy's look, syncs, then puts that look on top of the
-head as the newest change; the replaced look stays in the history.
+head as the newest change (dated now, so an old base cannot undo it); the replaced look stays in the history. An
+invalid look is an error, not "already the look".
 
 ### 50.7 PF-8: applying remote changes
 
@@ -2163,8 +2184,8 @@ receiving computer, three runs: before 4.2 / 4.4 / 5.2 s wall, 4.7 / 4.7 / 5.6 s
 ### 50.8 Compatibility
 
 - 0.10.x agents read and re-write the same manifests: they ignore `changed_at` and the new entry fields (tested); an
-  entry they carry forward loses `auto` and shows as "needs you" on 0.11 (nothing is lost; the merge restores the flag
-  when another copy still has it). A 0.10.x agent's own conflicts are handled as manual entries.
+  entry they carry forward loses `rule`/`parts` and shows as "needs you" on 0.11 (nothing is lost; the merge restores
+  the fields when another copy still has them). A 0.10.x agent's own conflicts are manual entries.
 - No server change, no migration. Snapshots of old agents are dated by their upload time.
 
 ### 50.9 Tests

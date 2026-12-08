@@ -2,9 +2,14 @@ package engine
 
 import (
 	"fmt"
+	"sync"
 
 	"foxsync/internal/merge"
 )
+
+// rulesMu serialises load-modify-save of the rules file inside this process (the GUI server and the CLI each run their
+// own process, but a setting is one small write and the last one wins, as for every other setting).
+var rulesMu sync.Mutex
 
 // RuleView is one kind of conflict rule with this computer's current mode (DESIGN section 50).
 type RuleView struct {
@@ -35,6 +40,8 @@ func (e *Engine) SetConflictRule(kind, mode string) error {
 	if mode != merge.ModeAuto && mode != merge.ModeAsk {
 		return fmt.Errorf("mode must be auto or ask")
 	}
+	rulesMu.Lock()
+	defer rulesMu.Unlock()
 	set := e.St.LoadConflictRules()
 	if mode == merge.Mode(nil, kind) {
 		delete(set, kind) // the default: nothing to remember
