@@ -175,7 +175,8 @@ check "with the real server again the policy is accepted and the note is cleared
 
 echo "##### an agent from the previous source tree (user-agent foxsync-agent/0) follows the target too"
 OLDSRC=$SCR/oldsrc; mkdir -p $OLDSRC
-if git -C "$AGENT/.." rev-parse --verify -q next >/dev/null && git -C "$AGENT/.." archive next agent | tar -x -C $OLDSRC && rel_build 0.1.9 $O $OLDSRC/agent; then
+OLD_REF=${E2E_OLD_REF:-v0.10.9}  # the last release before version reporting
+if git -C "$AGENT/.." rev-parse --verify -q "$OLD_REF" >/dev/null && git -C "$AGENT/.." archive "$OLD_REF" agent | tar -x -C $OLDSRC && rel_build 0.1.9 $O $OLDSRC/agent; then
   mkprofile $HOMEO .mozilla/firefox abc123.default-release
   export FOXSYNC_HOME=$HOMEO
   E2E_USER=old@example.org FS=$O enroll_with_approval $HOMEO machine-O > $SCR/enrollo.out 2>&1 || { cat $SCR/enrollo.out; exit 1; }
