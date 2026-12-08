@@ -85,8 +85,12 @@ func utf16LE(s string) []byte {
 	return b
 }
 
-// taskUser is the account the task runs as.
+// taskUser is the account the task runs as: the SID of the current token (right for domain, Microsoft and renamed
+// accounts alike, where DOMAIN\name from the environment can be wrong), else DOMAIN\name.
 func taskUser() string {
+	if sid := platform.CurrentUserSID(); sid != "" {
+		return sid
+	}
 	name := os.Getenv("USERNAME")
 	if name == "" {
 		name = os.Getenv("USER")
@@ -100,22 +104,25 @@ func taskUser() string {
 // schtasks runs schtasks.exe (replaced in tests).
 var schtasks = func(args ...string) ([]byte, error) { return run("schtasks", args...) }
 
-// registerTask writes the XML next to the marker and registers it (replacing an existing task of the same name).
+// registerTask registers the task with schtasks from a temporary XML file and only then writes the marker: a failed
+// registration leaves no marker behind, so nothing believes a task exists that was never created (and the next
+// Ensure tries again). Under FOXSYNC_HOME the real Task Scheduler is never touched; the marker is written alone.
 func registerTask(env paths.Env, exe string) error {
-	xml := TaskXML(platform.BackgroundExe(exe), taskUser()) // the window-less copy on Windows
+	xml := utf16LE(TaskXML(platform.BackgroundExe(exe), taskUser())) // the window-less program on Windows
 	if err := fsutil.MkdirPrivate(env.DataDir); err != nil {
 		return err
 	}
-	if err := fsutil.WriteFileAtomic(taskMarkerPath(env), utf16LE(xml), 0o600); err != nil {
-		return err
+	if realSystem() {
+		tmp := taskMarkerPath(env) + ".new"
+		if err := fsutil.WriteFileAtomic(tmp, xml, 0o600); err != nil {
+			return err
+		}
+		defer os.Remove(tmp)
+		if out, err := schtasks("/Create", "/TN", taskName, "/XML", tmp, "/F"); err != nil {
+			return fmt.Errorf("schtasks /Create: %v: %s", err, strings.TrimSpace(string(out)))
+		}
 	}
-	if !realSystem() {
-		return nil // FOXSYNC_HOME: the definition is written, the real Task Scheduler is never touched
-	}
-	if out, err := schtasks("/Create", "/TN", taskName, "/XML", taskMarkerPath(env), "/F"); err != nil {
-		return fmt.Errorf("schtasks /Create: %v: %s", err, strings.TrimSpace(string(out)))
-	}
-	return nil
+	return fsutil.WriteFileAtomic(taskMarkerPath(env), xml, 0o600)
 }
 
 // RefreshTask re-registers the task when the program moved since it was registered. It never starts anything.

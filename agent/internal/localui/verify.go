@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -24,10 +25,14 @@ var exeLooksOurs = func(exe string) bool {
 // server of this user: its pid is alive and owned by this user, runs a foxsync binary, and holds the
 // listening socket of the session's port. A different local user (or process) that grabbed the port
 // after a crash fails these checks, so its address is never handed to the browser and the token is
-// never sent to it. Without /proc (not Linux) it cannot tell and says yes.
+// never sent to it. On Windows the TCP table and the process token answer the same questions (verify_windows.go), and
+// any doubt says no. Elsewhere without /proc it cannot tell and says yes.
 func ours(sess *state.UISession) bool {
+	if runtime.GOOS == "windows" {
+		return oursWindows(sess)
+	}
 	if _, err := os.Stat("/proc/self"); err != nil {
-		return true
+		return true // neither Linux nor Windows: cannot tell
 	}
 	if sess.PID <= 1 {
 		return false

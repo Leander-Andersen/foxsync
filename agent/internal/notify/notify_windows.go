@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"syscall"
 	"time"
 )
@@ -15,8 +16,10 @@ import (
 // registration is needed. The text goes in through the environment, never into the script, so it needs no quoting.
 // timeout is ignored: Windows decides how long a toast stays.
 func Send(ctx context.Context, summary, body string, _ time.Duration) (uint32, error) {
-	ps, err := exec.LookPath("powershell.exe")
-	if err != nil {
+	// the system's own PowerShell by absolute path: never a powershell.exe that happens to be in the current folder or
+	// early on the PATH
+	ps := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+	if _, err := os.Stat(ps); err != nil {
 		return 0, err
 	}
 	cmd := exec.CommandContext(ctx, ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", toastScript())
