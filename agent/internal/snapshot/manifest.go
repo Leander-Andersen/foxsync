@@ -59,6 +59,14 @@ type ConflictEntry struct {
 	Kept  string          `json:"kept"` // local | remote
 	Other json.RawMessage `json:"other"`
 	At    int64           `json:"at"` // unix seconds of the merge
+	// Added in 0.11.0 (older agents ignore the fields and keep the entry as a plain conflict).
+	// Auto: the merge decided this by its rule for the kind (Rule says which) and nothing needs the owner; the entry
+	// stays in the list so the decision is visible and can be swapped. KeptAt/OtherAt: when the kept and the other
+	// value were changed (unix seconds, 0 = unknown).
+	Auto    bool   `json:"auto,omitempty"`
+	Rule    string `json:"rule,omitempty"`
+	KeptAt  int64  `json:"kept_at,omitempty"`
+	OtherAt int64  `json:"other_at,omitempty"`
 }
 
 type Manifest struct {
