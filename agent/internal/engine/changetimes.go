@@ -34,7 +34,11 @@ func (e *Engine) changeTimes(m state.Mapping, layer string, man, base *snapshot.
 		}
 		return now
 	}
-	prT, exT := mt("prefs.js"), mt("extensions.json")
+	prefsFile := "prefs.js"
+	if isChromium(m) {
+		prefsFile = "Preferences"
+	}
+	prT, exT := mt(prefsFile), mt("extensions.json")
 	out := map[string]int64{}
 	dirty := false
 	seen := map[string]bool{}

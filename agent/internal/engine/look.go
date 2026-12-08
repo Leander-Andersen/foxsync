@@ -76,7 +76,7 @@ func (e *Engine) localLook(m state.Mapping, base *snapshot.Look) *snapshot.Look 
 
 // withLook sets the common-layer manifest's look from this copy (no-op for other layers).
 func (e *Engine) withLook(m state.Mapping, man, base *snapshot.Manifest, target string) {
-	if target != "common" || man == nil {
+	if target != "common" || man == nil || isChromium(m) {
 		return
 	}
 	var bl *snapshot.Look

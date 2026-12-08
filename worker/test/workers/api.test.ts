@@ -198,7 +198,8 @@ describe("profiles, commits, rollback", () => {
     const pid = await newProfile(d, "Work");
     expect(pid).toMatch(ULID_RE);
     const list = await jsonOf(await call("/api/profiles", { token: d.access }));
-    expect(list.profiles.find((p: any) => p.id === pid).heads).toEqual({ common: null, firefox: null, waterfox: null });
+    expect(list.profiles.find((p: any) => p.id === pid).heads).toEqual({ common: null, firefox: null, waterfox: null, chromium: null, chrome: null, brave: null, vivaldi: null, edge: null });
+    expect(list.profiles.find((p: any) => p.id === pid).family).toBe("gecko");
     expect((await call(`/api/profiles/${pid}`, { method: "PATCH", token: d.access, json: { name: "Home" } })).status).toBe(200);
     expect((await call("/api/profiles", { method: "POST", token: d.access, json: { name: "bad\u0000name" } })).status).toBe(400);
     expect((await call("/api/profiles/not-a-ulid", { method: "PATCH", token: d.access, json: { name: "x" } })).status).toBe(400);
@@ -451,7 +452,7 @@ describe("public routes", () => {
 
   it("/policy serves the bundled policy", async () => {
     const p = await jsonOf(await call("/policy"));
-    expect(p.version).toBe(1);
+    expect(p.version).toBe(2);
     expect(Array.isArray(p.rules)).toBe(true);
     expect(p.retention.keep_all_days).toBe(30);
   });

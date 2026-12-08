@@ -31,7 +31,7 @@ func ValidULID(s string) bool   { return ulidRE.MatchString(s) }
 func ValidBlobID(s string) bool { return hex64RE.MatchString(s) }
 
 // Layers known to the server.
-var Layers = []string{"common", "firefox", "waterfox"}
+var Layers = []string{"common", "firefox", "waterfox", "chromium", "chrome", "brave", "vivaldi", "edge"}
 
 // APIError is a non-2xx answer from the server.
 type APIError struct {

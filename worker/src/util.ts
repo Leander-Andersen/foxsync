@@ -1,4 +1,7 @@
-export const LAYERS = ["common", "firefox", "waterfox"] as const;
+/** Layers: the shared one and one native layer per browser (Firefox family, then the Chromium family). */
+export const LAYERS = ["common", "firefox", "waterfox", "chromium", "chrome", "brave", "vivaldi", "edge"] as const;
+/** Browser families a synced profile can belong to (profiles.family; NULL = gecko). */
+export const PROFILE_FAMILIES = ["gecko", "chromium"] as const;
 export type Layer = (typeof LAYERS)[number];
 
 export const ULID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
