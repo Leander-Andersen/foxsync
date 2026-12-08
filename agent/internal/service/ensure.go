@@ -8,10 +8,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"foxsync/internal/fsutil"
 	"foxsync/internal/paths"
+	"foxsync/internal/platform"
 	"foxsync/internal/state"
 )
 
@@ -53,6 +53,8 @@ func SetOptOut(env paths.Env, kind string, on bool) error {
 // system (never under FOXSYNC_HOME).
 func InstalledMethod(env paths.Env) string {
 	switch {
+	case fileExists(taskMarkerPath(env)):
+		return Task
 	case fileExists(unitPath(env)):
 		return Systemd
 	case fileExists(desktopPath(env)):
@@ -110,7 +112,7 @@ func startDetached(env paths.Env, exe string) error {
 		cmd.Stderr = lf
 		defer lf.Close()
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	platform.Detach(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -168,6 +170,18 @@ func Ensure(st *state.State, exe string, log io.Writer) (string, error) {
 				fmt.Fprintf(log, "service: could not start foxsync.service (%v); starting the daemon directly\n", err)
 			}
 		}
+	case Task:
+		if _, err := RefreshTask(st.Env, exe); err != nil {
+			fmt.Fprintf(log, "service: could not refresh the scheduled task: %v\n", err)
+		}
+		if realSystem() {
+			if err := startTask(); err == nil {
+				fmt.Fprintln(log, "service: background sync was not running; started the scheduled task")
+				return ActionStartedUnit, nil
+			} else {
+				fmt.Fprintf(log, "service: could not start the scheduled task (%v); starting the daemon directly\n", err)
+			}
+		}
 	case "":
 		if OptOut(st.Env, "service") {
 			return ActionOptedOut, nil
@@ -177,8 +191,8 @@ func Ensure(st *state.State, exe string, log io.Writer) (string, error) {
 			fmt.Fprintf(log, "service: could not install the background service (%v); starting the daemon directly\n", err)
 		} else {
 			fmt.Fprintf(log, "service: background sync was not running and no service was installed; installed one (%s)\n", r.Method)
-			if r.Method == Systemd && realSystem() {
-				return ActionInstalled, nil // enable --now started it
+			if (r.Method == Systemd || r.Method == Task) && realSystem() {
+				return ActionInstalled, nil // enable --now / the task run started it
 			}
 		}
 	}

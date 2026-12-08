@@ -2,25 +2,22 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
-	"syscall"
 	"time"
 
 	"foxsync/internal/fsutil"
 	"foxsync/internal/launch"
+	"foxsync/internal/platform"
 	"foxsync/internal/prefs"
 	"foxsync/internal/state"
 )
 
 // Restarting a browser so that it takes a change now (a resolved conflict, a look, a pulled version) instead of when the
 // owner closes it (DESIGN section 46). foxsync never writes into a profile while its browser runs, so the browser is
-// asked to quit (SIGTERM: Firefox and Waterfox shut down cleanly on it and save the session), the change is synced in
+// asked to quit (SIGTERM, or WM_CLOSE on Windows: Firefox and Waterfox shut down cleanly on it and save the session), the change is synced in
 // while it is closed, and the profile is opened again with its tabs restored once (the pref Firefox's own Restart
 // uses). The process is only signalled after checking that it really holds files of that profile folder; a browser
 // that does not close within the wait is left alone (never killed).
@@ -54,13 +51,13 @@ func (e *Engine) RestartProfile(ctx context.Context, m state.Mapping, extra []st
 		if err != nil {
 			return res, err
 		}
-		if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+		if err := platform.RequestClose(pid); err != nil {
 			return res, fmt.Errorf("could not ask the browser (pid %d) to close: %w", pid, err)
 		}
 		res.Closed = pid
 		deadline := time.Now().Add(RestartWait)
 		for {
-			alive := syscall.Kill(pid, 0) == nil
+			alive := platform.PidAlive(pid)
 			in, _ := inUse(m.Path)
 			if !alive && !in {
 				break
@@ -83,31 +80,6 @@ func (e *Engine) RestartProfile(ctx context.Context, m state.Mapping, extra []st
 		res.PID, res.SyncNote = or.PID, or.SyncNote
 	}
 	return res, err
-}
-
-// browserPID is the process holding the profile's lock, after checking it is a local process that has files of this
-// profile folder open (so a recycled pid or a lock of another computer is never signalled).
-func browserPID(dir string) (int, error) {
-	target, err := os.Readlink(filepath.Join(dir, "lock"))
-	if err != nil {
-		return 0, errors.New("the browser's lock does not name a process; close the browser yourself")
-	}
-	i := strings.LastIndexByte(target, '+')
-	pid, perr := strconv.Atoi(target[i+1:])
-	if i < 0 || perr != nil || pid <= 1 {
-		return 0, errors.New("the browser's lock does not name a process; close the browser yourself")
-	}
-	clean := filepath.Clean(dir) + string(filepath.Separator)
-	fds, err := os.ReadDir(fmt.Sprintf("/proc/%d/fd", pid))
-	if err != nil {
-		return 0, fmt.Errorf("process %d of the lock cannot be checked (%v); close the browser yourself", pid, err)
-	}
-	for _, f := range fds {
-		if t, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/%s", pid, f.Name())); err == nil && strings.HasPrefix(t, clean) {
-			return pid, nil
-		}
-	}
-	return 0, fmt.Errorf("process %d does not have this profile open; close the browser yourself", pid)
 }
 
 // setResumeOnce makes the next start of a CLOSED profile restore its last session once.

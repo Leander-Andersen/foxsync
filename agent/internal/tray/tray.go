@@ -9,9 +9,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"fyne.io/systray"
@@ -20,6 +20,7 @@ import (
 	"foxsync/internal/desktop"
 	"foxsync/internal/localui"
 	"foxsync/internal/notify"
+	"foxsync/internal/platform"
 	"foxsync/internal/release"
 	"foxsync/internal/state"
 	"foxsync/internal/testknob"
@@ -51,6 +52,9 @@ var ErrNoTray = errors.New("no StatusNotifierWatcher on the session bus")
 
 // HasWatcher waits up to wait for the watcher to exist on the session bus. It never starts a bus.
 func HasWatcher(ctx context.Context, wait time.Duration) (bool, error) {
+	if runtime.GOOS == "windows" {
+		return true, nil // the notification area always exists; no StatusNotifier involved
+	}
 	if os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "" {
 		// godbus would try to autolaunch a bus; only use the standard per-user socket
 		if rd := os.Getenv("XDG_RUNTIME_DIR"); rd == "" {
@@ -437,7 +441,7 @@ func (r *runner) relaunch() {
 	}
 	cmd := exec.Command(r.o.Exe, "tray")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	platform.Detach(cmd)
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintf(r.o.Log, "tray: could not restart itself (%v); quit the tray and start it again\n", err)
 		if u, lerr := r.o.St.TryLock("tray.lock"); lerr == nil {

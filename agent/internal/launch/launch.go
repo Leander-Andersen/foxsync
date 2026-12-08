@@ -45,6 +45,9 @@ func Find(family string, configured map[string][]string) (*Browser, error) {
 			return &Browser{Argv: []string{p}, Kind: "native"}, nil
 		}
 	}
+	if p := findPlatform(family); p != "" {
+		return &Browser{Argv: []string{p}, Kind: "native"}, nil
+	}
 	if family == "firefox" {
 		if _, err := os.Stat("/snap/bin/firefox"); err == nil {
 			return &Browser{Argv: []string{"/snap/bin/firefox"}, Kind: "snap"}, nil

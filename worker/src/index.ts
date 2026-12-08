@@ -10,6 +10,7 @@ import * as R from "./retentionAdmin";
 import { backfillUsageDaily, recordUsageDaily } from "./usageDaily";
 import { ensureSchema } from "./schema";
 import { installScript, releasePubkeyFor } from "./install";
+import { installPowerShell } from "./installps";
 import * as K from "./keys";
 import * as O from "./overview";
 import * as P from "./profiles";
@@ -50,6 +51,7 @@ function add(method: string, pattern: string, scope: Route["scope"], handler: Ro
 
 // ---- public ----
 add("GET", "/install.sh", "public", async (c) => installScript(c.req.url, releasePubkeyFor(c.env)));
+add("GET", "/install.ps1", "public", async (c) => installPowerShell(c.req.url, releasePubkeyFor(c.env)));
 add("GET", "/policy", "public", async () => json(policy, 200, { "cache-control": "public, max-age=300" }));
 add("POST", "/api/enroll/start", "public", (c) => enrollStart(c.req, c.env));
 add("POST", "/api/enroll/poll", "public", (c) => enrollPoll(c.req, c.env));
@@ -221,7 +223,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   }
   if (path === "/") return Response.redirect(`${url.origin}/app/`, 302);
   // everything below may touch D1 (only the static install script and the policy do not)
-  if (path !== "/install.sh" && path !== "/policy") await ensureSchema(env);
+  if (path !== "/install.sh" && path !== "/install.ps1" && path !== "/policy") await ensureSchema(env);
 
   const { route: r, p, pathExists } = matchRoute(req.method, path);
   const browser = path.startsWith("/app/api/");

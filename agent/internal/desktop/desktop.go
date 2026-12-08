@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"foxsync/internal/fsutil"
@@ -22,6 +23,9 @@ func TrayIcon(kind string) []byte {
 	b, err := iconFS.ReadFile("icons/tray-" + kind + ".png")
 	if err != nil {
 		b, _ = iconFS.ReadFile("icons/tray-attention.png")
+	}
+	if runtime.GOOS == "windows" {
+		return PNGToICO(b) // the Windows tray only takes .ico
 	}
 	return b
 }
@@ -99,6 +103,9 @@ func Install(env paths.Env, exe string, dry bool) ([]string, error) {
 	if err := checkExe(exe); err != nil {
 		return nil, err
 	}
+	if runtime.GOOS == "windows" {
+		return installLogin(env, exe, dry)
+	}
 	var done []string
 	write := func(p string, data []byte) error {
 		done = append(done, p)
@@ -136,6 +143,12 @@ func Ensure(env paths.Env, exe string, optedOut bool) ([]string, error) {
 	if optedOut {
 		return nil, nil
 	}
+	if runtime.GOOS == "windows" {
+		if loginEntryExists(env) {
+			return nil, nil
+		}
+		return Install(env, exe, false)
+	}
 	if _, err := os.Lstat(appEntryPath(env)); err == nil {
 		return nil, nil
 	}
@@ -144,6 +157,9 @@ func Ensure(env paths.Env, exe string, optedOut bool) ([]string, error) {
 
 // Remove deletes every file Install wrote (and only those). It returns what it removed.
 func Remove(env paths.Env, dry bool) ([]string, error) {
+	if runtime.GOOS == "windows" {
+		return removeLogin(env, dry)
+	}
 	var done []string
 	targets := []string{appEntryPath(env), trayAutostartPath(env)}
 	for _, f := range iconFiles(env) {

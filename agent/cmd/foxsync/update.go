@@ -9,10 +9,10 @@ import (
 	"os"
 	"runtime/debug"
 	"strings"
-	"syscall"
 	"time"
 
 	"foxsync/internal/localui"
+	"foxsync/internal/platform"
 	"foxsync/internal/release"
 	"foxsync/internal/service"
 	"foxsync/internal/state"
@@ -165,7 +165,7 @@ func restartSelf(st *state.State, log func(msg string, kv ...any)) {
 		return
 	}
 	log("re-executing the new binary")
-	if err := syscall.Exec(exePath, os.Args, os.Environ()); err != nil {
+	if err := platform.ReExec(exePath, os.Args, os.Environ()); err != nil {
 		log("re-exec failed; keeping the old process until the next restart", "err", err)
 	}
 }

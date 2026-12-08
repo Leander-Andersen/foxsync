@@ -1,3 +1,5 @@
+//go:build linux
+
 package daemon
 
 import (
@@ -9,9 +11,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// inotify wakes the daemon when a profile's lock files change, so browser start/exit is noticed
+const watcherName = "inotify"
+
+// dirWatcher wakes the daemon when a profile's lock files change, so browser start/exit is noticed
 // at once; the periodic tick stays as the fallback and the safety net.
-type inotify struct {
+type dirWatcher struct {
 	f    *os.File
 	fd   int
 	mu   sync.Mutex
@@ -19,26 +23,26 @@ type inotify struct {
 	wake chan<- struct{}
 }
 
-func newInotify(wake chan<- struct{}) *inotify {
+func newWatcher(wake chan<- struct{}) *dirWatcher {
 	fd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
 	if err != nil {
-		return &inotify{fd: -1}
+		return &dirWatcher{fd: -1}
 	}
-	i := &inotify{fd: fd, f: os.NewFile(uintptr(fd), "inotify"), seen: map[string]bool{}, wake: wake}
+	i := &dirWatcher{fd: fd, f: os.NewFile(uintptr(fd), "dirWatcher"), seen: map[string]bool{}, wake: wake}
 	go i.loop()
 	return i
 }
 
-func (i *inotify) ok() bool { return i.f != nil }
+func (i *dirWatcher) ok() bool { return i.f != nil }
 
-func (i *inotify) Close() {
+func (i *dirWatcher) Close() {
 	if i.f != nil {
 		_ = i.f.Close()
 	}
 }
 
 // Watch adds the profile directories not watched yet.
-func (i *inotify) Watch(dirs []string) {
+func (i *dirWatcher) Watch(dirs []string) {
 	if i.f == nil {
 		return
 	}
@@ -54,7 +58,7 @@ func (i *inotify) Watch(dirs []string) {
 	}
 }
 
-func (i *inotify) loop() {
+func (i *dirWatcher) loop() {
 	buf := make([]byte, 16*(unix.SizeofInotifyEvent+unix.NAME_MAX+1))
 	for {
 		n, err := i.f.Read(buf)
@@ -76,7 +80,7 @@ func (i *inotify) loop() {
 				name = filepath.Base(string(b))
 			}
 			off += unix.SizeofInotifyEvent + nameLen
-			if name == "lock" || name == ".parentlock" || name == "parent.lock" || name == "compatibility.ini" {
+			if isWatchedName(name) {
 				select {
 				case i.wake <- struct{}{}:
 				default:

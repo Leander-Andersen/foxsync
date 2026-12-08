@@ -17,8 +17,6 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"foxsync/internal/api"
 	"foxsync/internal/crypt"
 	"foxsync/internal/daemon"
@@ -26,6 +24,7 @@ import (
 	"foxsync/internal/discover"
 	"foxsync/internal/engine"
 	"foxsync/internal/localui"
+	"foxsync/internal/platform"
 	"foxsync/internal/release"
 	"foxsync/internal/service"
 	"foxsync/internal/snapshot"
@@ -62,7 +61,7 @@ usage: foxsync <command> [flags]
                                       with their check codes
   key codes                           the check codes of the keys this device holds (compare them when
                                       sharing a key)
-  install-service [--method systemd|cron|autostart] [--dry-run]
+  install-service [--method systemd|cron|autostart|task] [--dry-run]
   uninstall-service                   also removes the application-menu entry, icons and tray autostart
   install-desktop [--dry-run]         application-menu entry "foxsync" (opens the GUI), its icons and the tray
                                       autostart entry, in your home directory
@@ -164,6 +163,9 @@ type exitError struct {
 func (e *exitError) Error() string { return e.msg }
 
 func main() {
+	if len(os.Args) > 1 && (os.Args[1] == "daemon" || os.Args[1] == "tray") {
+		platform.HideConsole() // started by Task Scheduler or the Run key on Windows: no console window to keep open
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	err := run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 	stop()
@@ -248,7 +250,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return cmdKey(ctx, st, rest, out)
 	case "install-service", "uninstall-service":
 		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
-		method := fs.String("method", "", "systemd|cron|autostart (default: first that works)")
+		method := fs.String("method", "", "systemd|cron|autostart|task (default: first that works; task on Windows)")
 		dry := fs.Bool("dry-run", false, "show what would be done")
 		if _, err := parse(fs, rest); err != nil {
 			return err
@@ -715,8 +717,7 @@ func bufioLine(r io.Reader) (string, error) {
 }
 
 func isTTY(f *os.File) bool {
-	_, err := unix.IoctlGetTermios(int(f.Fd()), unix.TCGETS)
-	return err == nil
+	return platform.IsTerminal(f)
 }
 
 func cmdEnroll(ctx context.Context, st *state.State, args []string, in io.Reader, out, errw io.Writer) error {
@@ -1272,16 +1273,15 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 	if !*noOpen && localui.NoBrowser() {
 		fmt.Fprintln(errw, "FOXSYNC_NO_BROWSER is set; open the address above in your browser")
 	} else if !*noOpen && !*resume {
-		if p, err := exec.LookPath("xdg-open"); err == nil {
-			c := exec.Command(p, launch)
+		if c, err := localui.OpenCommand(launch); err == nil {
 			c.Stdin, c.Stdout, c.Stderr = nil, nil, nil
 			if c.Start() == nil {
 				go func() { _ = c.Wait() }()
 			} else {
-				fmt.Fprintln(errw, "could not start xdg-open; open the address above in your browser")
+				fmt.Fprintln(errw, "could not open a browser; open the address above in your browser")
 			}
 		} else {
-			fmt.Fprintln(errw, "xdg-open not found; open the address above in your browser")
+			fmt.Fprintln(errw, "no way to open a browser here; open the address above in your browser")
 		}
 	}
 	return srv.Run(ctx)
@@ -1301,7 +1301,7 @@ func handOverUI(st *state.State, idle int) error {
 		cmd.Stderr = lf
 		defer lf.Close()
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	platform.Detach(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}

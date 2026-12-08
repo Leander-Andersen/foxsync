@@ -7,7 +7,38 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 )
+
+// baseDirs picks the folders the "foxsync" directories go under. Linux: XDG config and data. Windows: %APPDATA%
+// (roaming) for configuration and %LOCALAPPDATA% for the data directory (keys and state must not roam). Under
+// FOXSYNC_HOME (override) everything stays inside that home. getenv is a parameter so both are tested on Linux.
+func baseDirs(goos, home string, override bool, getenv func(string) string) (cfg, data string) {
+	if goos == "windows" {
+		cfg = filepath.Join(home, "AppData", "Roaming")
+		data = filepath.Join(home, "AppData", "Local")
+		if !override {
+			if v := getenv("APPDATA"); filepath.IsAbs(v) {
+				cfg = v
+			}
+			if v := getenv("LOCALAPPDATA"); filepath.IsAbs(v) {
+				data = v
+			}
+		}
+		return cfg, data
+	}
+	cfg = filepath.Join(home, ".config")
+	data = filepath.Join(home, ".local", "share")
+	if !override {
+		if v := getenv("XDG_CONFIG_HOME"); filepath.IsAbs(v) {
+			cfg = v
+		}
+		if v := getenv("XDG_DATA_HOME"); filepath.IsAbs(v) {
+			data = v
+		}
+	}
+	return cfg, data
+}
 
 type Env struct {
 	Home      string // treated as $HOME for browser profile discovery
@@ -31,16 +62,7 @@ func Resolve() (Env, error) {
 		return Env{}, err
 	}
 	home = abs
-	cfg := filepath.Join(home, ".config")
-	data := filepath.Join(home, ".local", "share")
-	if !override {
-		if v := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(v) {
-			cfg = v
-		}
-		if v := os.Getenv("XDG_DATA_HOME"); filepath.IsAbs(v) {
-			data = v
-		}
-	}
+	cfg, data := baseDirs(runtime.GOOS, home, override, os.Getenv)
 	return Env{
 		Home:      home,
 		XDGConfig: cfg,

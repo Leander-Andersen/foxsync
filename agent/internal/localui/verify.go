@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 
+	"foxsync/internal/platform"
 	"foxsync/internal/state"
 )
 
@@ -45,7 +45,7 @@ func ours(sess *state.UISession) bool {
 	if err != nil {
 		return false
 	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Getuid() {
+	if !platform.OwnedByMe(fi) {
 		return false
 	}
 	exe, err := os.Readlink(dir + "/exe")

@@ -9,8 +9,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
-	"syscall"
 )
 
 // MkdirPrivate creates dir (and parents) with mode 0700. If dir already exists, is a real
@@ -40,11 +40,6 @@ func TightenFile(name string) error {
 		return os.Chmod(name, 0o600)
 	}
 	return nil
-}
-
-func ownedByMe(fi fs.FileInfo) bool {
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	return !ok || int(st.Uid) == os.Getuid()
 }
 
 // WriteFileAtomic writes data to a temp file in the same directory, fsyncs it and renames it over
@@ -137,8 +132,43 @@ func SafeRel(p string) (string, error) {
 		if part == "" || part == "." || part == ".." {
 			return "", fmt.Errorf("unsafe path %q", p)
 		}
+		if runtime.GOOS == "windows" && WindowsUnsafeName(part) {
+			return "", fmt.Errorf("path %q cannot be written on Windows", p)
+		}
 	}
 	return p, nil
+}
+
+var windowsReserved = map[string]bool{"CON": true, "PRN": true, "AUX": true, "NUL": true, "CONIN$": true, "CONOUT$": true}
+
+// WindowsUnsafeName reports whether one path component cannot be created as a normal file on Windows:
+// characters it forbids (which include ":", the NTFS alternate data stream separator), a trailing dot or
+// space, or a reserved device name (CON, NUL, COM1, LPT1 ..., with or without an extension). It is OS-neutral so
+// it is tested on Linux; SafeRel applies it only when running on Windows.
+func WindowsUnsafeName(part string) bool {
+	if part == "" || strings.ContainsAny(part, `<>:"|?*`) {
+		return true
+	}
+	for _, r := range part {
+		if r < 0x20 {
+			return true
+		}
+	}
+	if last := part[len(part)-1]; last == '.' || last == ' ' {
+		return true
+	}
+	stem := part
+	if i := strings.IndexByte(stem, '.'); i >= 0 {
+		stem = stem[:i]
+	}
+	stem = strings.ToUpper(strings.TrimRight(stem, " "))
+	if windowsReserved[stem] {
+		return true
+	}
+	if len(stem) == 4 && (strings.HasPrefix(stem, "COM") || strings.HasPrefix(stem, "LPT")) && stem[3] >= '1' && stem[3] <= '9' {
+		return true
+	}
+	return false
 }
 
 // ResolveUnder joins root and rel and verifies that no existing component of the result is a

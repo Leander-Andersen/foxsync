@@ -1,0 +1,252 @@
+import { releasePubkey } from "./install";
+import { HttpError } from "./util";
+
+/**
+ * The Windows installer, served as /install.ps1: `irm https://<server>/install.ps1 | iex`.
+ *
+ * Same trust model as install.sh: the manifest signature is verified against the release key that this Worker injects
+ * (the file the agent embeds), and nothing is installed when it cannot be verified. Windows PowerShell 5.1 and .NET
+ * Framework have no Ed25519, so the script carries a small verifier (RFC 8032, System.Numerics.BigInteger) compiled with
+ * Add-Type; the same C# is exercised by test/node/installps.test.ts when pwsh is available.
+ *
+ * Written without dollar-brace sequences and backticks so it can live in a raw template literal; PowerShell 5.1 syntax
+ * only. Per user, no administrator: %LOCALAPPDATA%\foxsync, the logon task and the Run key are made by the agent itself.
+ */
+export const ED25519_CSHARP = String.raw`using System;
+using System.Numerics;
+using System.Security.Cryptography;
+
+public static class FoxEd25519
+{
+    static readonly BigInteger P = BigInteger.Pow(2, 255) - 19;
+    static readonly BigInteger L = BigInteger.Pow(2, 252) + BigInteger.Parse("27742317777372353535851937790883648493");
+    static readonly BigInteger D = Mod(-121665 * Inv(121666));
+    static readonly BigInteger I = BigInteger.ModPow(2, (P - 1) / 4, P);
+
+    static BigInteger Mod(BigInteger a) { BigInteger r = a % P; return r.Sign < 0 ? r + P : r; }
+    static BigInteger Inv(BigInteger a) { return BigInteger.ModPow(Mod(a), P - 2, P); }
+
+    static BigInteger[] Add(BigInteger[] a, BigInteger[] b)
+    {
+        BigInteger x1 = a[0], y1 = a[1], x2 = b[0], y2 = b[1];
+        BigInteger t = Mod(D * x1 * x2 * y1 * y2);
+        BigInteger x3 = Mod((x1 * y2 + x2 * y1) * Inv(1 + t));
+        BigInteger y3 = Mod((y1 * y2 + x1 * x2) * Inv(1 - t));
+        return new BigInteger[] { x3, y3 };
+    }
+
+    static BigInteger[] Mul(BigInteger[] pt, BigInteger e)
+    {
+        BigInteger[] result = new BigInteger[] { BigInteger.Zero, BigInteger.One };
+        BigInteger[] addend = pt;
+        while (!e.IsZero)
+        {
+            if (!e.IsEven) result = Add(result, addend);
+            addend = Add(addend, addend);
+            e = e >> 1;
+        }
+        return result;
+    }
+
+    static BigInteger Le(byte[] b, int offset, int count)
+    {
+        byte[] t = new byte[count + 1];
+        Array.Copy(b, offset, t, 0, count);
+        return new BigInteger(t);
+    }
+
+    static BigInteger RecoverX(BigInteger y, int sign)
+    {
+        BigInteger xx = Mod((y * y - 1) * Inv(D * y * y + 1));
+        BigInteger x = BigInteger.ModPow(xx, (P + 3) / 8, P);
+        if (!Mod(x * x - xx).IsZero) x = Mod(x * I);
+        if (!Mod(x * x - xx).IsZero) return BigInteger.MinusOne;
+        if (x.IsZero && sign == 1) return BigInteger.MinusOne;
+        if ((x.IsEven ? 0 : 1) != sign) x = P - x;
+        return x;
+    }
+
+    static BigInteger[] Decode(byte[] b, int offset)
+    {
+        byte[] t = new byte[32];
+        Array.Copy(b, offset, t, 0, 32);
+        int sign = t[31] >> 7;
+        t[31] = (byte)(t[31] & 0x7f);
+        BigInteger y = Le(t, 0, 32);
+        if (y >= P) return null;
+        BigInteger x = RecoverX(y, sign);
+        if (x.Sign < 0) return null;
+        return new BigInteger[] { x, y };
+    }
+
+    public static bool Verify(byte[] publicKey, byte[] message, byte[] signature)
+    {
+        if (publicKey == null || signature == null || publicKey.Length != 32 || signature.Length != 64) return false;
+        BigInteger[] A = Decode(publicKey, 0);
+        BigInteger[] R = Decode(signature, 0);
+        if (A == null || R == null) return false;
+        BigInteger S = Le(signature, 32, 32);
+        if (S >= L) return false;
+        byte[] input = new byte[64 + message.Length];
+        Array.Copy(signature, 0, input, 0, 32);
+        Array.Copy(publicKey, 0, input, 32, 32);
+        Array.Copy(message, 0, input, 64, message.Length);
+        byte[] digest;
+        using (SHA512 sha = SHA512.Create()) { digest = sha.ComputeHash(input); }
+        BigInteger h = Le(digest, 0, 64) % L;
+        BigInteger by = Mod(4 * Inv(5));
+        BigInteger[] B = new BigInteger[] { RecoverX(by, 0), by };
+        BigInteger[] left = Mul(B, S);
+        BigInteger[] right = Add(R, Mul(A, h));
+        return left[0] == right[0] && left[1] == right[1];
+    }
+}
+`;
+
+const TEMPLATE = String.raw`# foxsync installer for Windows:  irm @ORIGIN@/install.ps1 | iex
+# Installs foxsync for this user only (no administrator) into %LOCALAPPDATA%\foxsync, registers the logon task,
+# then opens the GUI that finishes the setup. The program is not code-signed: Windows may show "unknown publisher"
+# if you start the downloaded file by hand; this script verifies the release itself (see below).
+
+$Origin = '@ORIGIN@'
+# Release signing key (ed25519, PEM), injected by the server from the same file the agent embeds.
+$PubKeyPem = @'
+@PUBKEY_PEM@
+'@
+$FileName = 'foxsync-windows-amd64.exe'
+
+function Say($m) { Write-Host ('foxsync: ' + $m) }
+function Fail($m) { throw ('foxsync: error: ' + $m) }
+
+$Ed25519 = @'
+@ED25519_CSHARP@
+'@
+
+function Get-Bytes($url) {
+  $wc = New-Object System.Net.WebClient
+  try { return $wc.DownloadData($url) } finally { $wc.Dispose() }
+}
+
+function Get-PublicKeyBytes($pem) {
+  $b64 = ($pem -replace '-----[A-Z ]+-----', '' -replace '\s', '')
+  if ($b64 -eq '') { return $null }
+  $der = [Convert]::FromBase64String($b64)
+  # SubjectPublicKeyInfo of an Ed25519 key: 12 bytes of header, then the 32-byte key
+  if ($der.Length -ne 44) { return $null }
+  $key = New-Object byte[] 32
+  [Array]::Copy($der, 12, $key, 0, 32)
+  return ,$key
+}
+
+function Install-Foxsync {
+  if ($env:OS -ne 'Windows_NT') { Fail 'this installer is for Windows; on Linux use install.sh' }
+  if (-not ([Environment]::Is64BitOperatingSystem)) { Fail 'foxsync has a build for 64-bit Windows only' }
+  if (-not $Origin.StartsWith('https://') -and -not $Origin.StartsWith('http://localhost') -and -not $Origin.StartsWith('http://127.0.0.1')) {
+    Fail 'refusing to install over an insecure origin'
+  }
+  [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+  Say 'fetching release manifest'
+  $manifestBytes = Get-Bytes ($Origin + '/agent/manifest.json')
+  try { $sigText = [Text.Encoding]::ASCII.GetString((Get-Bytes ($Origin + '/agent/manifest.json.sig'))).Trim() }
+  catch { Fail 'the release signature is missing; refusing to install' }
+
+  # Verify the signature over the exact manifest bytes. Fails closed: nothing is downloaded or installed otherwise.
+  $pub = Get-PublicKeyBytes $PubKeyPem
+  if ($null -eq $pub) { Fail 'this server has no release signing key configured, so the download cannot be verified; refusing to install' }
+  try { $sig = [Convert]::FromBase64String($sigText) } catch { Fail 'the release signature is malformed; refusing to install' }
+  Add-Type -TypeDefinition $Ed25519
+  if (-not [FoxEd25519]::Verify($pub, $manifestBytes, $sig)) { Fail 'the release signature is INVALID; refusing to install' }
+  Say 'release signature verified'
+
+  $manifest = [Text.Encoding]::UTF8.GetString($manifestBytes) | ConvertFrom-Json
+  $version = [string]$manifest.version
+  if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$') { Fail 'bad version in manifest' }
+  $entry = $manifest.files.$FileName
+  if ($null -eq $entry -or [string]$entry.sha256 -notmatch '^[0-9a-f]{64}$') { Fail ('manifest has no checksum for ' + $FileName) }
+  $want = [string]$entry.sha256
+
+  $tmpDir = Join-Path ([IO.Path]::GetTempPath()) ('foxsync-' + [Guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Path $tmpDir | Out-Null
+  try {
+    Say ('downloading ' + $FileName + ' ' + $version)
+    $tmpExe = Join-Path $tmpDir $FileName
+    $wc = New-Object System.Net.WebClient
+    try { $wc.DownloadFile($Origin + '/agent/' + $version + '/' + $FileName, $tmpExe) } finally { $wc.Dispose() }
+    $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $tmpExe).Hash.ToLowerInvariant()
+    if ($got -ne $want) { Fail ('checksum mismatch for ' + $FileName) }
+    $head = New-Object byte[] 2
+    $fs = [IO.File]::OpenRead($tmpExe)
+    try { [void]$fs.Read($head, 0, 2) } finally { $fs.Dispose() }
+    if ($head[0] -ne 0x4D -or $head[1] -ne 0x5A) { Fail 'the download is not a Windows program' }
+
+    $dir = Join-Path $env:LOCALAPPDATA 'foxsync'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $exe = Join-Path $dir 'foxsync.exe'
+    if (Test-Path -LiteralPath $exe) {
+      # a running program cannot be overwritten but can be renamed; the new file takes its name
+      $prev = $exe + '.prev'
+      if (Test-Path -LiteralPath $prev) {
+        try { Remove-Item -LiteralPath $prev -Force } catch { Move-Item -LiteralPath $prev -Destination ($exe + '.old-' + [Guid]::NewGuid().ToString('N')) -Force }
+      }
+      Move-Item -LiteralPath $exe -Destination $prev -Force
+    }
+    Move-Item -LiteralPath $tmpExe -Destination $exe -Force
+    Say ('installed ' + $exe)
+  } finally {
+    Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+  }
+
+  # the command line: add the folder to this user's PATH (new terminals see it)
+  $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+  if ($null -eq $userPath) { $userPath = '' }
+  if (($userPath.Split(';') | Where-Object { $_.TrimEnd('\') -ieq $dir.TrimEnd('\') }).Count -eq 0) {
+    [Environment]::SetEnvironmentVariable('Path', ($userPath.TrimEnd(';') + ';' + $dir).TrimStart(';'), 'User')
+    Say 'added the foxsync folder to your PATH (open a new terminal to use it)'
+  }
+
+  # Start Menu shortcut (opens the GUI)
+  try {
+    $shell = New-Object -ComObject WScript.Shell
+    $lnk = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'foxsync.lnk'))
+    $lnk.TargetPath = $exe
+    $lnk.Arguments = 'gui'
+    $lnk.WorkingDirectory = $dir
+    $lnk.WindowStyle = 7
+    $lnk.Save()
+  } catch { Say 'could not create the Start Menu shortcut; open foxsync with: foxsync gui' }
+
+  & $exe install-service
+  if ($LASTEXITCODE -ne 0) { Say "could not install the background task now; foxsync tries again by itself once it runs (or run 'foxsync install-service')" }
+  & $exe install-desktop | Out-Null
+  if ($LASTEXITCODE -ne 0) { Say "could not set up the tray icon at login now; foxsync tries again by itself (or run 'foxsync install-desktop')" }
+
+  if ($env:FOXSYNC_NO_GUI -or $env:FOXSYNC_NO_BROWSER) {
+    Say 'installed; to finish the setup run: foxsync gui'
+  } else {
+    Start-Process -FilePath $exe -ArgumentList 'tray' -WindowStyle Hidden
+    Say 'installed; opening foxsync to finish the setup'
+    & $exe gui --server $Origin
+    if ($LASTEXITCODE -ne 0) { Say ('could not start the GUI; run: foxsync gui --server ' + $Origin) }
+  }
+  Say 'done'
+}
+
+Install-Foxsync
+`;
+
+const SAFE_ORIGIN = /^https?:\/\/[A-Za-z0-9.\-]+(:[0-9]{1,5})?$/;
+
+export function installPowerShell(requestUrl: string, pubkey: string = releasePubkey()): Response {
+  const origin = new URL(requestUrl).origin;
+  if (!SAFE_ORIGIN.test(origin)) throw new HttpError(400, "invalid_origin");
+  // PEM_RE (base64 and newlines only) guarantees the key cannot break out of the here-string
+  const key = releasePubkey(pubkey);
+  // the C# and the origin and key are substituted in one pass, so none of them can inject another placeholder
+  const body = TEMPLATE.replace(/@(ORIGIN|PUBKEY_PEM|ED25519_CSHARP)@/g, (_m, k: string) =>
+    k === "ORIGIN" ? origin : k === "PUBKEY_PEM" ? key : ED25519_CSHARP.trimEnd(),
+  );
+  return new Response(body, {
+    headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-cache" },
+  });
+}
