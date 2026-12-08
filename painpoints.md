@@ -216,3 +216,9 @@ edit retention.
   Worker; its table is dropped by migration 0013 (DESIGN 47).
 - Test fixtures and examples carried real profile and computer names. FIXED: neutral names; the history was rewritten
   the same way before publishing.
+
+## 0.11.0 (planned, owner decision 2026-12-06)
+- Windows client (DESIGN 48): profile roots, browser-running check, file watching, Task Scheduler service, tray and toast
+  notifications, self-update that renames the running exe, per-user installer. Unsigned at first (no paid certificate).
+- Chromium browser family (DESIGN 48.1): Chrome, Chromium, Brave, Vivaldi, Edge as a second family; same never-sync
+  rule for passwords, cookies and session data.
