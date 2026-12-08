@@ -14,6 +14,9 @@ import (
 // "lock" symlink points at "<host>+<pid>" with a live pid on this host, or a foreign host holds
 // it (treated as in use, conservatively), or ".parentlock" is held by another process (fcntl).
 func InUse(dir string) (bool, string) {
+	if root := ChromiumRootOf(dir); root != "" {
+		return ChromiumInUse(root)
+	}
 	if target, err := os.Readlink(filepath.Join(dir, "lock")); err == nil {
 		if inUse, why := lockTarget(target); inUse {
 			return true, why

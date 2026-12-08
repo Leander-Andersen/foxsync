@@ -240,10 +240,27 @@ func (t *Tree) Counts() (int, int) {
 	return b, f
 }
 
+// validUUIDGuid: the node ids of Chromium bookmarks are UUIDs (36 characters: hex and dashes).
+func validUUIDGuid(g string) bool {
+	if len(g) != 36 {
+		return false
+	}
+	for i := 0; i < len(g); i++ {
+		c := g[i]
+		switch {
+		case c >= '0' && c <= '9', c >= 'a' && c <= 'f', c >= 'A' && c <= 'F':
+		case c == '-' && (i == 8 || i == 13 || i == 18 || i == 23):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // Validate checks a tree received from a manifest before it is written anywhere.
 func (t *Tree) Validate() error {
 	for g, n := range t.Nodes {
-		if len(g) != 12 || strings.ContainsAny(g, "'\"\\ \x00") {
+		if !(len(g) == 12 || validUUIDGuid(g)) || strings.ContainsAny(g, "'\"\\ \x00") {
 			return fmt.Errorf("bad bookmark guid %q", g)
 		}
 		if n.Type < 1 || n.Type > 3 {

@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "auto_update": true,
   "retention": {
     "keep_all_days": 30,
@@ -624,6 +624,149 @@
       "match": "file:**",
       "target": "native",
       "comment": "unclassified files that are not excluded"
+    }
+  ],
+  "chromium_rules": [
+    {
+      "match": "file:Bookmarks",
+      "target": "common",
+      "handler": "chromebookmarks",
+      "comment": "read into a tree by node guid, merged like the Firefox bookmarks, written back with the checksum Chromium validates"
+    },
+    {
+      "match": "file:Preferences",
+      "target": "common",
+      "handler": "chromeprefs",
+      "comment": "split into single settings; the pref: rules below decide which ones travel and in which layer"
+    },
+    {
+      "match": "file:History",
+      "target": "native",
+      "handler": "chromehistory",
+      "comment": "visits of the browser itself; a union of both sides' visits when two computers changed it"
+    },
+    {
+      "match": "file:Custom Dictionary.txt",
+      "target": "common",
+      "comment": "words added to the spell checker"
+    },
+    {
+      "match": "file:Extensions/**",
+      "target": "exclude",
+      "comment": "extensions are registered in Secure Preferences, which is never synced (a MAC protects it): the files alone would be inert; not synced yet"
+    },
+    {
+      "match": "file:**",
+      "target": "exclude",
+      "comment": "everything else is the browser's own, regenerated, or bound to this computer"
+    },
+    {
+      "match": "pref:bookmark_bar.*",
+      "target": "common"
+    },
+    {
+      "match": "pref:browser.theme.*",
+      "target": "common",
+      "comment": "colours and colour scheme of the browser"
+    },
+    {
+      "match": "pref:browser.custom_chrome_frame",
+      "target": "common"
+    },
+    {
+      "match": "pref:browser.clear_data.*",
+      "target": "common"
+    },
+    {
+      "match": "pref:webkit.webprefs.*",
+      "target": "common",
+      "comment": "fonts, font sizes, default encoding"
+    },
+    {
+      "match": "pref:spellcheck.dictionaries",
+      "target": "common"
+    },
+    {
+      "match": "pref:browser.enable_spellchecking",
+      "target": "common"
+    },
+    {
+      "match": "pref:translate.enabled",
+      "target": "common"
+    },
+    {
+      "match": "pref:translate_blocked_languages",
+      "target": "common"
+    },
+    {
+      "match": "pref:search.suggest_enabled",
+      "target": "common"
+    },
+    {
+      "match": "pref:alternate_error_pages.enabled",
+      "target": "common"
+    },
+    {
+      "match": "pref:net.network_prediction_options",
+      "target": "common"
+    },
+    {
+      "match": "pref:safebrowsing.enabled",
+      "target": "common"
+    },
+    {
+      "match": "pref:safebrowsing.enhanced",
+      "target": "common"
+    },
+    {
+      "match": "pref:enable_do_not_track",
+      "target": "common"
+    },
+    {
+      "match": "pref:profile.default_content_setting_values.*",
+      "target": "common",
+      "comment": "the default allow/block of each kind of site permission"
+    },
+    {
+      "match": "pref:profile.cookie_controls_mode",
+      "target": "common"
+    },
+    {
+      "match": "pref:profile.block_third_party_cookies",
+      "target": "common"
+    },
+    {
+      "match": "pref:profile.password_manager_enabled",
+      "target": "common",
+      "comment": "only the on/off switch; no passwords"
+    },
+    {
+      "match": "pref:credentials_enable_service",
+      "target": "common",
+      "comment": "only the on/off switch; no passwords"
+    },
+    {
+      "match": "pref:credentials_enable_autosignin",
+      "target": "common"
+    },
+    {
+      "match": "pref:autofill.profile_enabled",
+      "target": "common",
+      "comment": "only the on/off switch; no autofill data"
+    },
+    {
+      "match": "pref:autofill.credit_card_enabled",
+      "target": "common",
+      "comment": "only the on/off switch; no cards"
+    },
+    {
+      "match": "pref:download.prompt_for_download",
+      "target": "common"
+    },
+    {
+      "match": "pref:*",
+      "target": "exclude",
+      "comment": "everything else is volatile, tied to this computer, or protected by a MAC"
     }
   ]
 }

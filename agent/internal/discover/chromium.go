@@ -1,0 +1,265 @@
+package discover
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+)
+
+// The Chromium family (DESIGN section 53): Chromium, Chrome, Brave, Vivaldi and Edge. A profile's "family" field in
+// this package is the browser's id, like "firefox" and "waterfox" for the Gecko family; ChromiumBrowsers lists the
+// ids of the Chromium family, FamilyOf says which browser family an id belongs to.
+const (
+	Chromium = "chromium"
+	Chrome   = "chrome"
+	Brave    = "brave"
+	Vivaldi  = "vivaldi"
+	Edge     = "edge"
+)
+
+// Browser families (not to be confused with the per-browser Family field of a Profile).
+const (
+	FamilyGecko    = "gecko"
+	FamilyChromium = "chromium"
+)
+
+// ChromiumBrowsers lists the browser ids of the Chromium family in display order.
+var ChromiumBrowsers = []string{Chromium, Chrome, Brave, Vivaldi, Edge}
+
+// IsChromium says whether a browser id belongs to the Chromium family.
+func IsChromium(browser string) bool {
+	for _, b := range ChromiumBrowsers {
+		if b == browser {
+			return true
+		}
+	}
+	return false
+}
+
+// FamilyOf maps a browser id to its family ("" for an unknown id).
+func FamilyOf(browser string) string {
+	switch {
+	case IsChromium(browser):
+		return FamilyChromium
+	case browser == Firefox || browser == Waterfox:
+		return FamilyGecko
+	}
+	return ""
+}
+
+// BrowserTitle is the display name of a browser id.
+func BrowserTitle(browser string) string {
+	switch browser {
+	case Firefox:
+		return "Firefox"
+	case Waterfox:
+		return "Waterfox"
+	case Chromium:
+		return "Chromium"
+	case Chrome:
+		return "Chrome"
+	case Brave:
+		return "Brave"
+	case Vivaldi:
+		return "Vivaldi"
+	case Edge:
+		return "Edge"
+	}
+	return browser
+}
+
+// ChromiumRoots lists the user-data directories of the Chromium family relative to home (Linux: native, Flatpak and
+// Snap locations), plus extras from the configuration. Windows locations are a TODO (DESIGN section 53.8).
+func ChromiumRoots(home string, extra []Root) []Root {
+	j := func(p ...string) string { return filepath.Join(append([]string{home}, p...)...) }
+	roots := []Root{
+		{j(".config", "chromium"), Chromium},
+		{j(".var", "app", "org.chromium.Chromium", "config", "chromium"), Chromium},
+		{j("snap", "chromium", "common", "chromium"), Chromium},
+		{j(".config", "google-chrome"), Chrome},
+		{j(".var", "app", "com.google.Chrome", "config", "google-chrome"), Chrome},
+		{j(".config", "BraveSoftware", "Brave-Browser"), Brave},
+		{j(".var", "app", "com.brave.Browser", "config", "BraveSoftware", "Brave-Browser"), Brave},
+		{j(".config", "vivaldi"), Vivaldi},
+		{j(".var", "app", "com.vivaldi.Vivaldi", "config", "vivaldi"), Vivaldi},
+		{j(".config", "microsoft-edge"), Edge},
+		{j(".var", "app", "com.microsoft.Edge", "config", "microsoft-edge"), Edge},
+	}
+	for _, e := range extra {
+		if e.Path != "" && IsChromium(e.Family) {
+			roots = append(roots, Root{filepath.Clean(e.Path), e.Family})
+		}
+	}
+	return roots
+}
+
+// profileDirRE: the folder names Chromium gives profiles.
+var profileDirRE = regexp.MustCompile(`^(Default|Profile [0-9]+)$`)
+
+// ValidProfileDirName says whether name is a profile folder name Chromium itself would use.
+func ValidProfileDirName(name string) bool { return profileDirRE.MatchString(name) }
+
+type chromiumLocalState struct {
+	Profile struct {
+		InfoCache map[string]struct {
+			Name string `json:"name"`
+		} `json:"info_cache"`
+		LastUsed string `json:"last_used"`
+	} `json:"profile"`
+}
+
+// ReadLocalState parses the user-data directory's Local State (profile.info_cache) into folder name -> display name.
+func ReadLocalState(root string) (names map[string]string, lastUsed string, err error) {
+	b, err := os.ReadFile(filepath.Join(root, "Local State"))
+	if err != nil {
+		return nil, "", err
+	}
+	var ls chromiumLocalState
+	if err := json.Unmarshal(b, &ls); err != nil {
+		return nil, "", fmt.Errorf("Local State: %w", err)
+	}
+	names = map[string]string{}
+	for dir, v := range ls.Profile.InfoCache {
+		names[dir] = v.Name
+	}
+	return names, ls.Profile.LastUsed, nil
+}
+
+// readChromiumRoot lists the profiles of one user-data directory: those Local State lists, plus profile-looking
+// folders (Default, Profile N with a Preferences file) it does not list.
+func readChromiumRoot(r Root) []Profile {
+	if fi, err := os.Stat(r.Path); err != nil || !fi.IsDir() {
+		return nil
+	}
+	names, last, err := ReadLocalState(r.Path)
+	if err != nil {
+		names = map[string]string{}
+	}
+	seen := map[string]bool{}
+	var out []Profile
+	add := func(dir, name string, listed bool) {
+		abs := filepath.Join(r.Path, dir)
+		if seen[abs] || !profileDirRE.MatchString(dir) {
+			return
+		}
+		seen[abs] = true
+		p := Profile{Family: r.Family, Root: r.Path, Path: abs, Name: name, Default: dir == "Default" && last == "" || dir == last}
+		if p.Name == "" {
+			p.Name = dir
+		}
+		if fi, err := os.Stat(abs); err == nil && fi.IsDir() {
+			p.Exists = true
+			p.Empty = chromiumNeverUsed(abs)
+			p.LastVersion = chromiumLastVersion(r.Path)
+		} else if !listed {
+			return
+		}
+		out = append(out, p)
+	}
+	for dir, name := range names {
+		add(dir, name, true)
+	}
+	if ents, err := os.ReadDir(r.Path); err == nil {
+		for _, de := range ents {
+			if !de.IsDir() || !profileDirRE.MatchString(de.Name()) {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(r.Path, de.Name(), "Preferences")); err == nil {
+				add(de.Name(), "", false)
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := filepath.Base(out[i].Path), filepath.Base(out[j].Path)
+		if (a == "Default") != (b == "Default") {
+			return a == "Default"
+		}
+		ai, bi := profileNumber(a), profileNumber(b)
+		if ai != bi {
+			return ai < bi
+		}
+		return a < b
+	})
+	return out
+}
+
+func profileNumber(dir string) int {
+	n, _ := strconv.Atoi(strings.TrimPrefix(dir, "Profile "))
+	return n
+}
+
+// chromiumNeverUsed: a profile folder without a Preferences file has never been started.
+func chromiumNeverUsed(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, "Preferences"))
+	return err != nil
+}
+
+func chromiumLastVersion(root string) string {
+	b, err := os.ReadFile(filepath.Join(root, "Last Version"))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// ChromiumRootOf returns the user-data directory a Chromium profile folder lives in ("" when dir does not look like a
+// Chromium profile: its parent has no Local State and the folder is not named like a Chromium profile).
+func ChromiumRootOf(dir string) string {
+	if !profileDirRE.MatchString(filepath.Base(dir)) {
+		return ""
+	}
+	root := filepath.Dir(dir)
+	if _, err := os.Stat(filepath.Join(root, "Local State")); err != nil {
+		if _, err := os.Stat(filepath.Join(dir, "Preferences")); err != nil {
+			return ""
+		}
+	}
+	return root
+}
+
+// ChromiumInUse reports whether a Chromium-family browser has the user-data directory open: SingletonLock is a symlink
+// "<host>-<pid>"; a live process on this host whose command line is a Chromium-family browser, or a lock of another
+// host, counts as in use. In a sandbox (Flatpak, Snap) the pid belongs to another pid namespace and cannot be
+// checked, so a lock that names this host counts. A stale lock (dead pid, or a pid that is another program now) does
+// not.
+func ChromiumInUse(root string) (bool, string) {
+	target, err := os.Readlink(filepath.Join(root, "SingletonLock"))
+	if err != nil {
+		return false, ""
+	}
+	i := strings.LastIndexByte(target, '-')
+	if i <= 0 {
+		return false, ""
+	}
+	host, pidS := target[:i], target[i+1:]
+	pid, err := strconv.Atoi(pidS)
+	if err != nil || pid <= 0 {
+		return false, ""
+	}
+	if !isLocalHost(host) {
+		return true, "lock held from another host (" + host + ")"
+	}
+	if strings.Contains(root, "/.var/app/") || strings.Contains(root, "/snap/") {
+		return true, "the browser's lock file is present (sandboxed browser)"
+	}
+	if err := syscall.Kill(pid, 0); err != nil && err != syscall.EPERM {
+		return false, "" // dead pid: a stale lock left by a crash
+	}
+	cmd, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+	if err != nil {
+		return true, fmt.Sprintf("lock held by live pid %d", pid)
+	}
+	low := strings.ToLower(string(cmd))
+	for _, w := range []string{"chrom", "brave", "vivaldi", "edge", "opera"} {
+		if strings.Contains(low, w) {
+			return true, fmt.Sprintf("lock held by live pid %d", pid)
+		}
+	}
+	return false, "" // the pid is another program: the lock is stale
+}

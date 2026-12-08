@@ -67,6 +67,10 @@ type Policy struct {
 	// `foxsync update` still works). Absent = true.
 	AutoUpdate *bool  `json:"auto_update,omitempty"`
 	Rules      []Rule `json:"rules"`
+	// ChromiumRules classify the files and settings of Chromium-family profiles (DESIGN section 53). A separate list,
+	// so that the Firefox rules and their order are untouched and 0.10.x agents (which ignore unknown fields) keep
+	// reading the policy. Rule kinds are "file" and "pref"; what no rule matches is excluded.
+	ChromiumRules []Rule `json:"chromium_rules,omitempty"`
 }
 
 // AutoUpdateEnabled reports whether the daemon may self-update (default true).
@@ -104,6 +108,9 @@ func Parse(b []byte) (*Policy, error) {
 	}
 	if len(p.Rules) == 0 || len(p.Rules) > 5000 {
 		return nil, errors.New("policy: bad rule count")
+	}
+	if err := p.compileChromium(); err != nil {
+		return nil, err
 	}
 	for i := range p.Rules {
 		r := &p.Rules[i]
