@@ -60,10 +60,12 @@ echo "##### 5. legacy key: verifier NULL on the server"
 (cd "$W" && npx wrangler d1 execute DB --local --persist-to "$STATE" --command "UPDATE account_keys SET verifier_hash = NULL" >$SCR/d1.out 2>&1) || { cat $SCR/d1.out; bad "could not clear the verifier in local D1"; }
 enroll_with_approval $HOMEE machine-E --wait-key 2s > $SCR/enrollE.out 2>&1 < /dev/null; true
 FOXSYNC_HOME=$HOMEE $FS unlock --recovery-key "$REC" > $SCR/unlockE.out 2>&1
-check "E's unlock says the server cannot check the key yet and how to fix it" grep -q "already syncs" $SCR/unlockE.out
+check "E's unlock says the server cannot check the key yet and how to fix it" grep -q "already sync" $SCR/unlockE.out
 check "E's status shows no server copy and the reason" bash -c "FOXSYNC_HOME=$HOMEE $FS status 2>&1 | grep -q 'NO copy for this device'"
-FOXSYNC_HOME=$HOMEA $FS status >/dev/null 2>&1   # A holds a copy: it back-fills the verifier on this refresh
+FOXSYNC_HOME=$HOMEA $FS status >/dev/null 2>&1   # A holds a copy: it proposes the verifier on this refresh (0.11.0: one vote is not enough)
+check "one device's proposal alone does not let E register (WS-13)" bash -c "FOXSYNC_HOME=$HOMEE $FS status 2>&1 | grep -q 'NO copy for this device'"
+FOXSYNC_HOME=$HOMEB $FS status >/dev/null 2>&1   # B agrees: two devices, so the verifier is set
 FOXSYNC_HOME=$HOMEE $FS status 2>&1 | sc | tee $SCR/statusE.out >/dev/null
-check "after A's back-fill, E registers on its next status" grep -q "key $KID: the server has this device's copy" $SCR/statusE.out
+check "after A and B agree, E registers on its next status" grep -q "key $KID: the server has this device's copy" $SCR/statusE.out
 check "the web app view: nobody is waiting for a key" bash -c "FOXSYNC_HOME=$HOMEA $FS share-key | grep -q 'no device of your account is waiting'"
 finish

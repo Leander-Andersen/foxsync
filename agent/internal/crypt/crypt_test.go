@@ -45,6 +45,28 @@ func TestHKDFDeterministicAndDistinct(t *testing.T) {
 	}
 }
 
+// leaks reports whether a recognisable piece of the plaintext sits in the ciphertext. Only plaintext of 64 bytes or
+// more has a piece worth looking for: the old check looked for the first byte of a 1-byte zero plaintext, which any
+// ciphertext contains by chance (the test was wrong, not the code).
+func leaks(ct, pt []byte) bool { return len(pt) >= 64 && bytes.Contains(ct, pt[:64]) }
+
+func TestBlobTinyPlaintextNoFalseLeak(t *testing.T) {
+	k, _ := DeriveKeys(testMaster(7))
+	for i := 0; i < 2000; i++ {
+		ct, err := k.SealBlob([]byte{0})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if leaks(ct, []byte{0}) {
+			t.Fatal("tiny plaintext flagged as leaked")
+		}
+		got, err := k.OpenBlob(k.BlobID([]byte{0}), ct)
+		if err != nil || len(got) != 1 || got[0] != 0 {
+			t.Fatal("round trip failed")
+		}
+	}
+}
+
 func TestBlobRoundTrip(t *testing.T) {
 	k, _ := DeriveKeys(testMaster(7))
 	for _, size := range []int{0, 1, 1000, ChunkSize} {
@@ -57,7 +79,7 @@ func TestBlobRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if size > 0 && bytes.Contains(ct, pt[:min(size, 64)]) {
+		if leaks(ct, pt) {
 			t.Fatal("plaintext leaked into ciphertext")
 		}
 		if len(ct) > 10<<20 {

@@ -1,3 +1,4 @@
+import { devBypassEnabled } from "./access";
 import type { DeviceCtx } from "./auth";
 import type { CommitResult } from "./do";
 import { checkCommits, checkStorage, countCommit, quotaExceeded } from "./quota";
@@ -23,6 +24,7 @@ import {
   validName,
 } from "./util";
 
+
 export function profileStub(env: Env, pid: string) {
   let ns: DurableObjectNamespace<import("./do").ProfileDO>;
   try {
@@ -30,7 +32,7 @@ export function profileStub(env: Env, pid: string) {
   } catch (e) {
     // Local workerd (wrangler dev / vitest) does not implement jurisdictions. Only tolerate that in
     // dev mode; in production a failure here must never fall back to an unrestricted namespace.
-    if (env.DEV_BYPASS_ACCESS !== "true") throw e;
+    if (!devBypassEnabled(env)) throw e;
     ns = env.PROFILE_DO;
   }
   return ns.get(ns.idFromName(pid));
@@ -177,8 +179,12 @@ export async function getHead(env: Env, accountId: string, pid: string, layerRaw
   parseUlid(pid);
   const layer = parseLayer(layerRaw);
   await requireProfile(env, accountId, pid);
-  const head = await profileStub(env, pid).head(layer);
-  return json({ head });
+  // PF-5: read the D1 mirror, not the Durable Object. The DO writes layer_heads (in the same batch as the snapshot row)
+  // before it moves its own head and always inside its serial chain, so D1 is never behind the DO; a reader can see a
+  // new head a few ms before the committing device gets its answer, which is harmless (the snapshot is complete).
+  // Writers still compare-and-swap in the DO (do.ts), which also repairs its head from D1 if a crash left it behind.
+  const row = await env.DB.prepare("SELECT snapshot_id FROM layer_heads WHERE profile_id = ?1 AND layer = ?2").bind(pid, layer).first<{ snapshot_id: string }>();
+  return json({ head: row?.snapshot_id ?? null });
 }
 
 // Admin escape hatch only: devices refuse a head older than one they have seen (DESIGN 31), so the GUI makes a version
@@ -189,7 +195,7 @@ export async function userSetHead(req: Request, env: Env, accountId: string, pid
   const body = await readJson(req);
   const sid = parseUlid(body.snapshot as string, "invalid_snapshot");
   await requireProfile(env, accountId, pid);
-  const before = await profileStub(env, pid).head(layer);
+  const before = (await env.DB.prepare("SELECT snapshot_id FROM layer_heads WHERE profile_id = ?1 AND layer = ?2").bind(pid, layer).first<{ snapshot_id: string }>())?.snapshot_id ?? null;
   const r = await profileStub(env, pid).setHead(pid, layer, sid);
   if (r.status !== "ok") throw new HttpError(404, "unknown_snapshot");
   await auditStmt(env, actorEmail, "profile.set_head", pid, { layer, snapshot: sid, previous: before ?? null }).run();
@@ -230,14 +236,22 @@ export async function blobPut(req: Request, env: Env, accountId: string, id: str
   const data = await readBody(req, MAX_BLOB_BYTES);
   if (data.byteLength === 0) bad("empty_blob");
   const key = blobKey(id);
+  // WS-11: the GC is deleting this blob right now (it marks the row first). Nobody may start to own it until that is over.
+  const busy = () => new HttpError(503, "blob_busy", { retry_after: 5 });
+  const row0 = await env.DB.prepare("SELECT deleting FROM blobs WHERE id = ?1").bind(id).first<{ deleting: number }>();
+  if (row0?.deleting === 1) throw busy();
   // Storage quota (0.8.0): a blob the account already owns is a free re-send; anything else must fit.
   const ownedAlready = (await env.DB.prepare("SELECT 1 AS x FROM blob_owners WHERE account_id = ?1 AND blob_id = ?2").bind(accountId, id).first()) !== null;
   await checkStorage(env, accountId, data.byteLength, ownedAlready);
-  // Never overwrite: atomic create-if-absent in R2, idempotent for the client.
-  const put = await env.BLOBS.put(key, data, { onlyIf: { etagDoesNotMatch: "*" } });
+  // Never overwrite a registered blob: atomic create-if-absent in R2, idempotent for the client.
+  let put = await env.BLOBS.put(key, data, { onlyIf: { etagDoesNotMatch: "*" } });
   const now = Date.now();
-  if (put === null) {
-    // The object exists already. Its owner may re-send it freely. Anyone else may only "claim" it by sending
+  if (put === null && !row0) {
+    // An object with no blobs row (the GC marks the row first and removes it last, so this is not a GC in progress):
+    // garbage left by a run that died between its steps. Nobody owns it, so the fresh ciphertext replaces it.
+    put = await env.BLOBS.put(key, data);
+  } else if (put === null) {
+    // The object exists and is registered. Its owner may re-send it freely. Anyone else may only "claim" it by sending
     // the identical bytes (age ciphertext is randomised, so that proves they hold the object), otherwise a
     // known id would be enough to gain read access to somebody else's blob.
     const owner = await env.DB.prepare("SELECT 1 AS x FROM blob_owners WHERE account_id = ?1 AND blob_id = ?2")
@@ -251,18 +265,22 @@ export async function blobPut(req: Request, env: Env, accountId: string, id: str
     }
   }
   const size = put === null ? data.byteLength : put.size;
+  // Both writes are conditional on the row not being marked by the GC meanwhile (the GC marks inside its own batch).
   await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO blobs (id, size, created_at, last_seen_at) VALUES (?1, ?2, ?3, ?3)
-       ON CONFLICT (id) DO UPDATE SET last_seen_at = excluded.last_seen_at`,
+       ON CONFLICT (id) DO UPDATE SET last_seen_at = excluded.last_seen_at WHERE blobs.deleting = 0`,
     ).bind(id, size, now),
     // the account may have been merged away meanwhile: then there is nobody to own it
     env.DB.prepare(
-      "INSERT OR IGNORE INTO blob_owners (account_id, blob_id) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ?1)",
+      `INSERT OR IGNORE INTO blob_owners (account_id, blob_id)
+       SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ?1) AND EXISTS (SELECT 1 FROM blobs WHERE id = ?2 AND deleting = 0)`,
     ).bind(accountId, id),
     // running storage counter: only when the ownership row above was really added (changes() is that insert's)
     env.DB.prepare("UPDATE accounts SET used_bytes = used_bytes + ?1 WHERE id = ?2 AND changes() = 1").bind(size, accountId),
   ]);
+  const row1 = await env.DB.prepare("SELECT deleting FROM blobs WHERE id = ?1").bind(id).first<{ deleting: number }>();
+  if (row1?.deleting === 1) throw busy();
   return json({ id, existed: put === null }, put === null ? 200 : 201);
 }
 

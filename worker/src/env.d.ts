@@ -8,6 +8,8 @@ declare namespace Cloudflare {
     ACCESS_TEAM_DOMAIN: string;
     ACCESS_AUD: string;
     DEV_BYPASS_ACCESS: string;
+    /** Second, independent guard of the dev bypass (see devBypassEnabled). Only ever set by local test setups. */
+    DEV_BYPASS_LOCAL_ONLY?: string;
     /** Optional owner-set override of the release verification key (PEM or bare base64 SPKI). Normally unset: the bundled agent/internal/release/pubkey.pem is used. */
     RELEASE_PUBKEY?: string;
     /** Optional secret: salt for the enrollment IP hash. When unset a random salt generated once is kept in D1 (server_secrets). */

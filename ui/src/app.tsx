@@ -82,6 +82,7 @@ function LocalGate({ config }: { config: UiConfig }) {
   if (!left && (wizard || s.stage))
     return (
       <div class="main">
+        <QueuePanel />
         <Setup
           onFinished={async () => {
             try {

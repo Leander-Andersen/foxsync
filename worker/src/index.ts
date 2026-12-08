@@ -103,6 +103,8 @@ add("GET", "/app/api/profiles/:pid/layers/:layer/snapshots", "user", (c) =>
 add("POST", "/app/api/profiles/:pid/layers/:layer/head", "user", (c) =>
   P.userSetHead(c.req, c.env, c.acc.id, c.p.pid!, c.p.layer!, c.user.email),
 );
+add("GET", "/app/api/keys/pending-verifiers", "user", (c) => K.listPendingVerifiers(c.env, c.acc.id));
+add("POST", "/app/api/keys/:kid/verifier/accept", "user", (c) => K.acceptKeyVerifier(c.req, c.env, c.user.email, c.acc.id, c.p.kid!));
 add("GET", "/app/api/devices", "user", (c) => U.listDevices(c.env, c.acc.id));
 add("DELETE", "/app/api/devices/:did", "user", (c) => U.revokeOwnDevice(c.env, c.user, c.acc.id, c.p.did!));
 add("POST", "/app/api/enrollments/approve", "user", async (c) =>
@@ -125,6 +127,7 @@ add("POST", `${A}/accounts/:id/identities`, "admin", (c) => Adm.attachIdentity(c
 add("DELETE", `${A}/accounts/:id/identities/:email`, "admin", (c) => Adm.detachIdentity(c.env, c.user, c.p.id!, c.p.email!));
 add("PUT", `${A}/accounts/:id/quota`, "admin", (c) => Adm.setQuota(c.req, c.env, c.user, c.p.id!));
 add("POST", `${A}/accounts/:id/cleanup`, "admin", (c) => R.cleanupAccount(c.env, c.user, c.p.id!));
+add("POST", `${A}/accounts/:id/keys/:kid/verifier/reset`, "admin", (c) => K.resetKeyVerifier(c.req, c.env, c.user.email, c.p.id!, c.p.kid!));
 add("GET", `${A}/retention`, "admin", (c) => R.getRetention(c.env));
 add("PUT", `${A}/retention`, "admin", (c) => R.putRetention(c.req, c.env, c.user));
 add("POST", `${A}/retention/preview`, "admin", (c) => R.previewRetention(c.req, c.env));

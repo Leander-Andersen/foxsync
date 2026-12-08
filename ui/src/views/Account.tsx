@@ -3,8 +3,8 @@ import { missingKeys } from "../derive";
 import { quotaBytes } from "../errors";
 import { bytes, plural, shortId } from "../format";
 import { isLocal, local, refresh, remote, session, setSession, toast, useAsync, useOverview } from "../store";
-import type { DeviceInfo, Overview, RecoveryKeyInfo, Usage } from "../types";
-import { Banner, Dialog, ErrorBox, Loading, PageHead, Pill, Spinner, useAction } from "../ui";
+import type { DeviceInfo, Overview, PendingVerifier, RecoveryKeyInfo, Usage } from "../types";
+import { Banner, ConfirmDialog, Dialog, ErrorBox, Loading, PageHead, Pill, Spinner, useAction } from "../ui";
 
 export const KeyId = ({ id }: { id: string }) => (
   <code title={id} class="keyid">
@@ -144,8 +144,66 @@ export function Account() {
         {isLocal() && keys.data && keys.data.held.length > 0 && <ShowRecoveryKey />}
       </section>
 
+      {!isLocal() && <PendingVerifiers />}
+
       {renaming && <RenameAccount current={name} onClose={() => setRenaming(false)} />}
     </>
+  );
+}
+
+/** Keys from before 0.5.1 whose check value no second device has confirmed yet (WS-13): the owner can accept one. */
+function PendingVerifiers() {
+  const q = useAsync(() => remote().pendingVerifiers(), []);
+  const a = useAction();
+  const [sure, setSure] = useState<PendingVerifier | null>(null);
+  if (!q.data || q.data.length === 0) return null;
+  const accept = async (v: PendingVerifier) => {
+    await a.run(async () => {
+      await remote().acceptVerifier(v.key_id, v.devices[0]!.device_id, v.hash_prefix);
+      toast("Check value accepted.");
+      q.reload();
+    });
+  };
+  return (
+    <section class="block" aria-label="Keys waiting for a check" data-testid="pending-verifiers">
+      <header>
+        <h2>Keys waiting for a check</h2>
+        <span class="sub">Old keys have no check value yet. A second device that holds the key sets it by itself; if you trust one device, accept its value here.</span>
+      </header>
+      {a.error && <ErrorBox error={a.error} />}
+      <div class="card pad stack">
+        {q.data.map((v) => (
+          <div key={v.key_id + v.hash_prefix} class="stack">
+            {v.disagree && (
+              <Banner level="warn" title="The devices disagree about this key">
+                Different devices proposed different check values. Accept one only if you know which device holds the right key.
+              </Banner>
+            )}
+            <div class="row">
+              <span>
+                Key <KeyId id={v.key_id} />, value <code>{v.hash_prefix}</code>, proposed by <strong>{v.devices.map((d) => d.device_name).join(", ")}</strong> ({plural(v.votes, "device")})
+              </span>
+              <button class="btn sm" disabled={a.busy} onClick={() => (v.disagree ? setSure(v) : accept(v))}>
+                {a.busy && <Spinner />} Accept
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+      {sure && (
+        <ConfirmDialog
+          title="Accept this value although the devices disagree?"
+          confirmLabel="Accept this value"
+          danger
+          onClose={() => setSure(null)}
+          onConfirm={async () => {
+            await accept(sure);
+          }}
+        >
+          Other devices proposed a different value for this key. Accepting <code>{sure.hash_prefix}</code> decides it for the account.
+        </ConfirmDialog>
+      )}
+    </section>
   );
 }
 

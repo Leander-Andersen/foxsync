@@ -17,7 +17,7 @@ export function baseEnv(): TestEnv {
 }
 /** Env with some vars overridden (bindings kept). */
 export function withVars(
-  vars: Partial<Record<"ACCESS_TEAM_DOMAIN" | "ACCESS_AUD" | "DEV_BYPASS_ACCESS" | "BOOTSTRAP_ADMINS", string>>,
+  vars: Partial<Record<"ACCESS_TEAM_DOMAIN" | "ACCESS_AUD" | "DEV_BYPASS_ACCESS" | "DEV_BYPASS_LOCAL_ONLY" | "BOOTSTRAP_ADMINS", string>>,
 ): TestEnv {
   const e = baseEnv();
   return new Proxy(e, {

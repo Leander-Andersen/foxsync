@@ -74,6 +74,8 @@ type Server struct {
 	eng    engineCache
 	onb    *engine.Onboarding
 	jobs   *jobStore
+	addq   addQueue // the "Add to browser" queue (addqueue.go)
+	addRun func(*addItem) error // test seam: replaces the engine call of one queued add
 	opMu   sync.Mutex // one mutating operation at a time
 
 	updMu         sync.Mutex
@@ -185,7 +187,7 @@ loop:
 				if s.replacedSince.IsZero() {
 					s.replacedSince = time.Now()
 				}
-				if time.Since(s.replacedSince) > replacedGrace && !s.jobs.running() {
+				if time.Since(s.replacedSince) > replacedGrace && !s.busy() {
 					reason = "the foxsync program file was replaced; the next start runs the new version"
 					s.mu.Lock()
 					s.handover = true
@@ -193,7 +195,7 @@ loop:
 					break loop
 				}
 			}
-			if idle > s.Opt.Idle && !s.jobs.running() {
+			if idle > s.Opt.Idle && !s.busy() {
 				reason = fmt.Sprintf("idle for %s", s.Opt.Idle)
 				break loop
 			}
