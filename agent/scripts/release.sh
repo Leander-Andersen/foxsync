@@ -21,13 +21,14 @@
 #   in the environment does the same as the flag). Agents remember the highest floor they ever saw and never install
 #   or accept anything below it.
 # * The server policy is signed with the same key (agent/scripts/sign-policy.sh): policy/default.json.sig is written
-#   in the repository (commit it, then deploy the Worker, which serves it with the policy).
+#   in the repository (commit it, then deploy the Worker, which serves it with the policy). Every policy edit must bump
+#   the policy "version": signing refuses a changed policy whose version did not change.
 # --print-min-version: print the floor this version would get and exit (no key, no build).
 set -eu
 H="$(cd "$(dirname "$0")" && pwd)"
 AGENT="$(cd "$H/.." && pwd)"
 REPO="$(cd "$AGENT/.." && pwd)"
-PUB="${FOXSYNC_PUBKEY:-$AGENT/internal/release/pubkey.pem}"
+PUB="$AGENT/internal/release/pubkey.pem"   # always the key actually embedded in the agents; no override
 KEY="${FOXSYNC_SIGNING_KEY:-$HOME/.config/foxsync-release/signing.pem}"
 DIST="${FOXSYNC_DIST:-$AGENT/dist}"
 BUCKET="${FOXSYNC_BUCKET:-foxsync-blobs}"
@@ -62,6 +63,8 @@ prev_plain() {
 if [ -n "$MINFLAG" ]; then MIN_VERSION="$MINFLAG"; else MIN_VERSION="$(prev_plain)"; fi
 [ "$MIN_VERSION" != none ] || MIN_VERSION=""
 if [ "$PRINTMIN" = 1 ]; then echo "$MIN_VERSION"; exit 0; fi
+# no previous plain release found and no explicit choice: a manifest without a floor would let any older signed build back in
+[ -n "$MINFLAG" ] || [ -n "$MIN_VERSION" ] || die "no previous plain release tag (vX.Y.Z) found to use as the floor; pass --min-version <version>, or --min-version none to release without one"
 
 command -v openssl >/dev/null || die "openssl is required"
 openssl pkeyutl -help 2>&1 | grep -q rawin || die "this openssl is too old for ed25519 file signing (need 3.x)"
@@ -76,7 +79,7 @@ case "$(cd "$(dirname "$KEY")" && pwd -P)/" in "$REPO"/*) die "the signing key m
 command -v go >/dev/null || die "go not found"
 if [ "$SKIPUI" = 0 ]; then make -C "$AGENT" ui; fi
 rm -rf "$AGENT/bin/foxsync-linux-"*
-make -C "$AGENT" cross VERSION="$VERSION"
+make -C "$AGENT" cross VERSION="$VERSION" MIN_FLOOR="$MIN_VERSION"   # the floor is compiled into the binaries too
 
 OUT="$DIST/agent"
 rm -rf "$OUT"; mkdir -p "$OUT/$VERSION"
@@ -99,7 +102,13 @@ openssl pkeyutl -verify -rawin -pubin -inkey "$PUB" -in "$OUT/manifest.json" -si
 rm -f "$OUT/manifest.sig.bin"
 echo "built and signed $VERSION (signature verified against $PUB; floor ${MIN_VERSION:-none})"
 # the server policy, signed with the same key; the file next to the policy is what the Worker bundles and serves
-bash "$H/sign-policy.sh" "$REPO/policy/default.json" "$KEY" "$PUB" "${FOXSYNC_POLICY_SIG_OUT:-$REPO/policy/default.json.sig}"
+# the policy the committed signature covers: the policy file as of the last commit that touched the .sig
+PREVPOL=""
+if [ -s "$REPO/policy/default.json.sig" ]; then
+  PC="$(git -C "$REPO" log -n 1 --format=%H -- policy/default.json.sig 2>/dev/null || true)"
+  if [ -n "$PC" ]; then PREVPOL="$OUT/policy.signed-before.json"; git -C "$REPO" show "$PC:policy/default.json" > "$PREVPOL" 2>/dev/null || PREVPOL=""; fi
+fi
+bash "$H/sign-policy.sh" "$REPO/policy/default.json" "$KEY" "$PUB" "${FOXSYNC_POLICY_SIG_OUT:-$REPO/policy/default.json.sig}" ${PREVPOL:+"$PREVPOL"}
 cat "$OUT/manifest.json"
 
 put() { # key file content-type

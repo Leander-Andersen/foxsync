@@ -122,13 +122,48 @@ describe("the update target", () => {
     expect((await jsonOf(await call("/app/api/admin/update-target", { as: ADMIN }))).target.stale).toBe(true);
   });
 
-  it("refuses a per-version manifest whose signature is wrong", async () => {
+  it("a target whose manifest stopped verifying falls back to the legacy manifest and announces that version", async () => {
     await publish("0.10.9", { legacy: true });
     await publish("0.11.0-b.1");
     await setTarget("0.11.0-b.1");
     await env.BLOBS.put("agent/0.11.0-b.1/manifest.json", '{"version":"0.11.0-b.1","files":{"x":1}}');
-    expect((await served()).status).toBe(503);
+    expect(await served()).toMatchObject({ status: 200, version: "0.10.9", target: "0.10.9" });
     expect((await call("/agent/0.11.0-b.1/foxsync-linux-amd64")).status).toBe(503);
+    expect((await call("/agent/0.11.0-b.1/manifest.json")).status).toBe(503);
+  });
+
+  it("a newest plain release whose manifest does not verify is not available and never the default", async () => {
+    await publish("0.10.9", { legacy: true });
+    await publish("0.11.0");
+    await env.BLOBS.put("agent/0.11.0/manifest.json", '{"version":"0.11.0","files":{"x":1}}'); // tampered after signing
+    resetTargetCache();
+    expect(await served()).toMatchObject({ status: 200, target: "0.10.9", version: "0.10.9" });
+    const o = await jsonOf(await call("/app/api/admin/update-target", { as: ADMIN }));
+    expect(o.available.map((a: { version: string }) => a.version)).toEqual(["0.10.9"]);
+    expect((await setTarget("0.11.0")).status).toBe(404);
+    // signed by someone else: also not available
+    const other = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
+    const m = '{"version":"0.12.0","files":{}}';
+    await env.BLOBS.put("agent/0.12.0/manifest.json", m);
+    await env.BLOBS.put("agent/0.12.0/manifest.json.sig", b64(new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, other.privateKey, new TextEncoder().encode(m)))) + "\n");
+    // a manifest copied under another version's directory is not that version
+    await publish("0.9.0");
+    await env.BLOBS.put("agent/0.13.0/manifest.json", await (await env.BLOBS.get("agent/0.9.0/manifest.json"))!.text());
+    await env.BLOBS.put("agent/0.13.0/manifest.json.sig", await (await env.BLOBS.get("agent/0.9.0/manifest.json.sig"))!.text());
+    resetTargetCache();
+    expect((await jsonOf(await call("/app/api/admin/update-target", { as: ADMIN }))).available.map((a: { version: string }) => a.version)).toEqual(["0.10.9", "0.9.0"]);
+  });
+
+  it("the effective target is cached briefly per isolate, and an admin change in this isolate shows at once", async () => {
+    await publish("0.10.9", { legacy: true });
+    await publish("0.11.0-b.1");
+    expect((await served()).target).toBe("0.10.9");
+    await env.DB.prepare("INSERT INTO update_target (id, version, rollback, updated_at) VALUES (1, '0.11.0-b.1', 0, 1)").run(); // behind this isolate's back
+    expect((await served()).target).toBe("0.10.9"); // still the cached answer (at most 30 s old)
+    await setTarget("0.11.0-b.1");
+    expect((await served()).target).toBe("0.11.0-b.1");
+    resetTargetCache();
+    expect((await served()).target).toBe("0.11.0-b.1");
   });
 
   it("the CLI route works for a device of an administrator's account only", async () => {

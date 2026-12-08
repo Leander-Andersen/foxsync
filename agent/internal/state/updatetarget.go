@@ -13,6 +13,7 @@ import (
 
 const (
 	floorFile      = "update-floor"
+	floorLockFile  = "update-floor.lock"
 	targetNoteFile = "update-target.json"
 )
 
@@ -39,6 +40,10 @@ func (s *State) RaiseUpdateFloor(v string) {
 	}
 	floorMu.Lock()
 	defer floorMu.Unlock()
+	// two foxsync processes (daemon, CLI, GUI) may raise it at the same time: read-compare-write under a file lock
+	if unlock, err := s.flock(floorLockFile, true); err == nil {
+		defer unlock()
+	}
 	cur := s.UpdateFloor()
 	if cur != "" {
 		if c, err := release.Compare(cur, v); err != nil || c >= 0 {

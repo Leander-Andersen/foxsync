@@ -35,11 +35,12 @@ type Updater struct {
 	Target *api.Target
 }
 
+// floor is the floor in force: the remembered one (u.Floor) and the one compiled into this build, whichever is higher.
 func (u *Updater) floor() string {
 	if u.Floor == nil {
-		return ""
+		return EffectiveFloor("")
 	}
-	return u.Floor()
+	return EffectiveFloor(u.Floor())
 }
 
 func (u *Updater) raiseFloor(v string) {
@@ -335,6 +336,16 @@ func (u *Updater) Rollback() (string, error) {
 	prev := exe + ".prev"
 	if _, err := os.Stat(prev); err != nil {
 		return "", errors.New("there is no previous version to roll back to")
+	}
+	// the kept binary is an older release: never put back one below the floor (AS-7)
+	if f := u.floor(); f != "" {
+		v := InstalledVersion(prev)
+		if v == "" {
+			return "", fmt.Errorf("%w: the previous binary does not report its version, so it cannot be checked against the floor %s", ErrBelowFloor, f)
+		}
+		if c, err := Compare(v, f); err == nil && c < 0 {
+			return "", fmt.Errorf("%w: the previous version is %s, the oldest this computer accepts is %s", ErrBelowFloor, v, f)
+		}
 	}
 	if err := os.Rename(prev, exe); err != nil {
 		return "", err

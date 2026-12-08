@@ -103,17 +103,10 @@ func (e *Engine) loadPolicy(ctx context.Context) *policy.Policy {
 		pub = k
 	}
 	sigPath := e.St.PolicyCache() + ".sig"
-	trusted := policy.Embedded().Version
-	var cached *policy.Policy
-	if b, err := os.ReadFile(e.St.PolicyCache()); err == nil {
-		if sb, err := os.ReadFile(sigPath); err == nil {
-			if p, err := policy.VerifySigned(pub, b, string(sb), 0); err == nil {
-				cached = p
-				if p.Version > trusted {
-					trusted = p.Version
-				}
-			}
-		}
+	trusted := embeddedVersion()
+	cached := cachedSigned(e.St, pub)
+	if cached != nil && cached.Version > trusted {
+		trusted = cached.Version
 	}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -128,8 +121,42 @@ func (e *Engine) loadPolicy(ctx context.Context) *policy.Policy {
 		}
 		e.policyRejected(verr.Error())
 	}
-	if cached != nil {
+	// an older cached copy never beats the policy built into this (newer) binary
+	if cached != nil && cached.Version >= embeddedVersion() {
 		return cached
+	}
+	return policy.Embedded()
+}
+
+// embeddedVersion is the version of the policy compiled into this build (tests swap it).
+var embeddedVersion = func() int { return policy.Embedded().Version }
+
+// cachedSigned is the last server policy that was accepted (policy.json with its signature), re-verified; nil if none.
+func cachedSigned(st *state.State, pub ed25519.PublicKey) *policy.Policy {
+	b, err := os.ReadFile(st.PolicyCache())
+	if err != nil {
+		return nil
+	}
+	sb, err := os.ReadFile(st.PolicyCache() + ".sig")
+	if err != nil {
+		return nil
+	}
+	p, err := policy.VerifySigned(pub, b, string(sb), 0)
+	if err != nil {
+		return nil
+	}
+	return p
+}
+
+// TrustedPolicy is the policy this computer would use without asking the server: the cached signed one (not older than
+// the built-in one), else the built-in one. For status lines that must not trust an unsigned cache.
+func TrustedPolicy(st *state.State) *policy.Policy {
+	var pub ed25519.PublicKey
+	if k, err := policyKey(); err == nil {
+		pub = k
+	}
+	if p := cachedSigned(st, pub); p != nil && p.Version >= embeddedVersion() {
+		return p
 	}
 	return policy.Embedded()
 }

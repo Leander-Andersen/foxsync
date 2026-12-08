@@ -117,3 +117,42 @@ func TestLoadPolicyOnlyTrustsSignedAndNotOlderPolicies(t *testing.T) {
 		t.Fatalf("an unsigned cache was trusted (%d)", got)
 	}
 }
+
+// The built-in policy of a newer binary beats an older cached signed policy when the server cannot be reached.
+func TestOlderCachedPolicyNeverBeatsTheBuiltInOne(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	orig, origV := policyKey, embeddedVersion
+	policyKey = func() (ed25519.PublicKey, error) { return pub, nil }
+	t.Cleanup(func() { policyKey, embeddedVersion = orig, origV })
+	dir := t.TempDir()
+	st := &state.State{Env: paths.Env{Home: dir, ConfigDir: filepath.Join(dir, "cfg"), DataDir: filepath.Join(dir, "data")}}
+	body := policyWithVersion(t, 2, 13)
+	if err := os.MkdirAll(st.Env.DataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(st.PolicyCache(), body, 0o600)
+	os.WriteFile(st.PolicyCache()+".sig", []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(priv, body))+"\n"), 0o600)
+	srv := httptest.NewServer(http.NotFoundHandler())
+	base, _ := api.ParseServer(srv.URL)
+	srv.Close() // unreachable
+	e := &Engine{St: st, API: api.New(base, nil), Err: &bytes.Buffer{}}
+	embeddedVersion = func() int { return 2 }
+	if got := e.loadPolicy(context.Background()); got.Retention.KeepAllDays != 13 {
+		t.Fatalf("a cached policy of the same version as the built-in one is fine (%d)", got.Retention.KeepAllDays)
+	}
+	embeddedVersion = func() int { return 3 }
+	if got := e.loadPolicy(context.Background()); got.Retention.KeepAllDays != policy.Embedded().Retention.KeepAllDays {
+		t.Fatalf("an older cached policy beat the built-in one (%d)", got.Retention.KeepAllDays)
+	}
+	if got := TrustedPolicy(st); got.Retention.KeepAllDays != policy.Embedded().Retention.KeepAllDays {
+		t.Fatal("TrustedPolicy used an older cached policy")
+	}
+	embeddedVersion = func() int { return 2 }
+	if got := TrustedPolicy(st); got.Retention.KeepAllDays != 13 {
+		t.Fatal("TrustedPolicy ignored the signed cache")
+	}
+	os.Remove(st.PolicyCache() + ".sig") // an unsigned cache is never trusted
+	if got := TrustedPolicy(st); got.Retention.KeepAllDays == 13 {
+		t.Fatal("TrustedPolicy trusted an unsigned cache")
+	}
+}

@@ -59,7 +59,8 @@ echo "##### throwaway key, signed releases, a worker that trusts the key"
 rel_init || exit 1
 rel_worker || { echo "worker restart failed"; exit 1; }
 for v in 0.2.0 0.3.0-b.1 0.3.0-b.2 0.1.5 0.1.0; do
-  rel_build $v $SCR/b/foxsync-$v || { echo "build $v failed"; exit 1; }
+  case $v in 0.1.*) REL_FLOOR="" ;; *) REL_FLOOR=0.1.5 ;; esac   # release.sh compiles the release's min_version into the binary
+  REL_FLOOR=$REL_FLOOR rel_build $v $SCR/b/foxsync-$v || { echo "build $v failed"; exit 1; }
 done
 rel_publish 0.1.0 $SCR/b/foxsync-0.1.0 "" 0 && rel_publish 0.1.5 $SCR/b/foxsync-0.1.5 "" 0 \
   && rel_publish 0.3.0-b.1 $SCR/b/foxsync-0.3.0-b.1 0.1.5 0 && rel_publish 0.3.0-b.2 $SCR/b/foxsync-0.3.0-b.2 0.1.5 0 \
@@ -122,6 +123,7 @@ echo "##### explicit roll back below the floor is refused"
 target_api PUT /app/api/admin/update-target '{"version":"0.3.0-b.2"}' >/dev/null
 wait_for 40 ver_is 0.3.0-b.2
 check "back on 0.3.0-b.2 (a normal update from the older build)" test "$(ver)" = 0.3.0-b.2
+echo garbage > $D/update-floor   # a corrupt (or lost) floor file: the floor compiled into the build still holds
 N0=$(wc -l < $SCR/daemon.log)
 target_api PUT /app/api/admin/update-target '{"version":"0.1.0","rollback":true}' >/dev/null
 wait_for 20 bash -c "tail -n +$((N0+1)) $SCR/daemon.log | grep -q 'signed floor'"
@@ -194,4 +196,17 @@ else
 fi
 target_api DELETE /app/api/admin/update-target >/dev/null
 check "the audit log records who changed the target" audit_ok
+
+echo "##### release.sh and sign-policy.sh guard rails"
+P0=$SCR/pol0.json; P1=$SCR/pol1.json; P2=$SCR/pol2.json
+python3 -I -c "
+import json
+p=json.load(open('$AGENT/../policy/default.json')); json.dump(p,open('$P0','w'))
+p['retention']['keep_all_days']=p['retention']['keep_all_days']+1; json.dump(p,open('$P1','w'))
+p['version']=p['version']+1; json.dump(p,open('$P2','w'))"
+sp() { bash "$H/sign-policy.sh" "$1" $SCR/rel/sign.pem $SCR/rel/pub.pem $SCR/pol.sig "${2:-}" >$SCR/sp.out 2>&1; }
+check "sign-policy signs an unchanged policy" sp $P0 $P0
+check "sign-policy refuses a changed policy whose version did not change" bash -c "! bash $H/sign-policy.sh $P1 $SCR/rel/sign.pem $SCR/rel/pub.pem $SCR/pol.sig $P0 2>&1 | grep -q signed; bash $H/sign-policy.sh $P1 $SCR/rel/sign.pem $SCR/rel/pub.pem $SCR/pol.sig $P0 2>&1 | grep -q 'did not'"
+check "sign-policy signs a changed policy with a bumped version" sp $P2 $P0
+check "release.sh refuses to release without a floor when no previous release tag exists" bash -c "FOXSYNC_RELEASE_TAGS=' ' bash $H/release.sh 0.11.0 2>&1 | grep -q 'no previous plain release'"
 finish

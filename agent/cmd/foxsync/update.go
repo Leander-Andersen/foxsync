@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"foxsync/internal/api"
+	"foxsync/internal/engine"
 	"foxsync/internal/localui"
-	"foxsync/internal/policy"
 	"foxsync/internal/release"
 	"foxsync/internal/service"
 	"foxsync/internal/state"
@@ -71,13 +71,7 @@ func updaterFor(st *state.State, server string) (*release.Updater, error) {
 // autoInstallOn is the effective "install updates automatically" (server policy > this computer > account > on),
 // read from the cached policy, for the status lines.
 func autoInstallOn(st *state.State) bool {
-	allows := true
-	if b, err := os.ReadFile(st.PolicyCache()); err == nil {
-		if p, err := policy.Parse(b); err == nil {
-			allows = p.AutoUpdateEnabled()
-		}
-	}
-	return st.EffectiveAutoUpdate(allows).On
+	return st.EffectiveAutoUpdate(engine.TrustedPolicy(st).AutoUpdateEnabled()).On
 }
 
 // targetStatus is the plain-language state of this computer against the server's target.
@@ -291,8 +285,8 @@ func updateInfo(ctx context.Context, st *state.State) (map[string]any, error) {
 			return info, nil
 		}
 		if errors.Is(err, release.ErrBelowFloor) {
-			info["floor"] = st.UpdateFloor()
-			info["status"], info["status_text"] = "refused", "refused: the server target is below the oldest version this computer accepts ("+st.UpdateFloor()+")"
+			info["floor"] = release.EffectiveFloor(st.UpdateFloor())
+			info["status"], info["status_text"] = "refused", "refused: the server target is below the oldest version this computer accepts ("+release.EffectiveFloor(st.UpdateFloor())+")"
 		}
 		return nil, err
 	}

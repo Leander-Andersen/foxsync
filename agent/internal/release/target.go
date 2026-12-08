@@ -25,6 +25,32 @@ const (
 	ActRefused   Action = "below_floor" // the target is below the floor: never installed
 )
 
+// compiledFloor is the floor built into this binary (release.sh passes the release's min_version with
+// -X foxsync/internal/release.compiledFloor=<version>): a computer that never wrote a floor file, or whose file is lost or
+// corrupt, still refuses to go below what its own build was released with.
+var compiledFloor = ""
+
+func validVersion(v string) bool {
+	_, err := Compare(v, v)
+	return err == nil
+}
+
+// CompiledFloor is the floor of this build ("" for a development build).
+func CompiledFloor() string {
+	if validVersion(compiledFloor) {
+		return compiledFloor
+	}
+	return ""
+}
+
+// EffectiveFloor is the higher of the remembered floor and the compiled one; an unreadable remembered floor counts as none.
+func EffectiveFloor(remembered string) string {
+	if !validVersion(remembered) {
+		remembered = ""
+	}
+	return MaxVersion(remembered, CompiledFloor())
+}
+
 // Decide is the whole policy in one place. floor "" means none seen yet.
 func Decide(current, target string, rollback bool, floor string) (Action, error) {
 	c, err := Compare(current, target)

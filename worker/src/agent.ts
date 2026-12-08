@@ -55,6 +55,17 @@ export async function manifestVerified(env: Env, base = "agent/manifest.json"): 
   return ok;
 }
 
+async function legacyVersionOf(env: Env): Promise<string | null> {
+  if (!(await manifestVerified(env))) return null;
+  try {
+    const o = await env.BLOBS.get("agent/manifest.json");
+    const v = o ? (JSON.parse(await o.text()) as { version?: unknown }).version : null;
+    return typeof v === "string" && VERSION_RE.test(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function serveAgent(env: Env, path: string): Promise<Response> {
   let key: string;
   let cache: string;
@@ -70,8 +81,16 @@ export async function serveAgent(env: Env, path: string): Promise<Response> {
       if (target.version) {
         const own = `agent/${target.version}/manifest.json`;
         if ((await env.BLOBS.head(own)) && (await env.BLOBS.head(own + ".sig"))) {
-          key = path.endsWith(".sig") ? own + ".sig" : own;
-          gate = own;
+          if (await manifestVerified(env, own)) {
+            key = path.endsWith(".sig") ? own + ".sig" : own;
+            gate = own;
+          } else {
+            // the target's own manifest does not verify (tampered or half uploaded): serve the legacy one and announce
+            // ITS version, so agents are not told to expect a manifest that is not served
+            console.error("agent_target_manifest_unverified");
+            const lv = await legacyVersionOf(env);
+            if (lv) target = { ...target, version: lv, rollback: false, source: "default" };
+          }
         }
       }
     } catch {

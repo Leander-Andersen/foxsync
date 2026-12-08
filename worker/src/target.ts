@@ -1,3 +1,4 @@
+import { manifestVerified } from "./agent";
 import { bootstrapAdmins, type DeviceCtx } from "./auth";
 import { HttpError, auditStmt, bad, json, readJson } from "./util";
 
@@ -59,14 +60,20 @@ interface AvailableSet {
 }
 
 let listCache: { at: number; v: AvailableSet } | null = null;
+let effCache: { at: number; v: Effective } | null = null;
+/** How long an isolate keeps the R2 list and the effective target. A change by an administrator reaches other isolates within this. */
+const EFFECTIVE_TTL_MS = 30_000;
 /** Tests only. */
 export function resetTargetCache(): void {
   listCache = null;
+  effCache = null;
 }
 
-async function legacyVersion(env: Env): Promise<string | null> {
+/** The version of a manifest in R2 whose signature verifies against the release key; null otherwise (missing, unsigned, tampered). */
+async function verifiedVersion(env: Env, base: string): Promise<string | null> {
   try {
-    const o = await env.BLOBS.get(LEGACY);
+    if (!(await manifestVerified(env, base))) return null;
+    const o = await env.BLOBS.get(base);
     if (!o || o.size > 64 * 1024) return null;
     const v = (JSON.parse(await o.text()) as { version?: unknown }).version;
     return typeof v === "string" && VERSION_RE.test(v) ? v : null;
@@ -74,6 +81,8 @@ async function legacyVersion(env: Env): Promise<string | null> {
     return null;
   }
 }
+
+const legacyVersion = (env: Env) => verifiedVersion(env, LEGACY);
 
 /** Every version an administrator may pick, newest first. Cached a few seconds per isolate (`fresh` bypasses). */
 export async function availableVersions(env: Env, fresh = false, now = Date.now()): Promise<AvailableSet> {
@@ -94,7 +103,10 @@ export async function availableVersions(env: Env, fresh = false, now = Date.now(
   } while (cursor);
   const legacy = await legacyVersion(env);
   const out = new Map<string, Available>();
-  for (const [v, e] of have) if (e.m && e.s) out.set(v, { version: v, per_version: true });
+  // only a manifest that verifies counts: an unsigned or tampered upload must never become the default for the fleet
+  for (const [v, e] of have) {
+    if (e.m && e.s && (await verifiedVersion(env, `agent/${v}/manifest.json`)) === v) out.set(v, { version: v, per_version: true });
+  }
   if (legacy && !out.has(legacy)) out.set(legacy, { version: legacy, per_version: false });
   const versions = [...out.values()].sort((a, b) => compareVersions(b.version, a.version));
   const v = { versions, legacy };
@@ -134,13 +146,17 @@ export function defaultVersion(av: AvailableSet): string | null {
   return av.versions.find((a) => isPlain(a.version))?.version ?? av.legacy ?? av.versions[0]?.version ?? null;
 }
 
-export async function effectiveTarget(env: Env): Promise<Effective> {
+/** Cached per isolate for EFFECTIVE_TTL_MS (every device request asks); setting or clearing the target drops this isolate's copy at once. */
+export async function effectiveTarget(env: Env, now = Date.now()): Promise<Effective> {
+  if (effCache && now - effCache.at < EFFECTIVE_TTL_MS) return effCache.v;
   const [av, stored] = await Promise.all([availableVersions(env), loadStored(env)]);
   const def = defaultVersion(av);
-  if (stored && av.versions.some((a) => a.version === stored.version)) {
-    return { version: stored.version, rollback: stored.rollback, source: "set", stale: false, default_version: def };
-  }
-  return { version: def, rollback: false, source: "default", stale: stored !== null, default_version: def };
+  const v: Effective =
+    stored && av.versions.some((a) => a.version === stored.version)
+      ? { version: stored.version, rollback: stored.rollback, source: "set", stale: false, default_version: def }
+      : { version: def, rollback: false, source: "default", stale: stored !== null, default_version: def };
+  effCache = { at: now, v };
+  return v;
 }
 
 /** Adds the target to a response (device routes and the manifest endpoints). Never breaks the request it decorates. */
@@ -189,6 +205,7 @@ async function manifestInfo(env: Env, a: Available): Promise<ManifestInfo> {
 /** GET (admin web app and, for the CLI, an admin's device): the state of update control. */
 export async function getTargetOverview(env: Env): Promise<Response> {
   const [av, stored] = await Promise.all([availableVersions(env, true), loadStored(env)]);
+  effCache = null;
   const eff = await effectiveTarget(env);
   const available = await Promise.all(
     av.versions.map(async (a) => ({ version: a.version, plain: isPlain(a.version), ...(await manifestInfo(env, a)) })),
@@ -222,12 +239,14 @@ export async function putTarget(req: Request, env: Env, actor: string): Promise<
     ).bind(version, rollback ? 1 : 0, now, actor),
     auditStmt(env, actor, rollback ? "update_target.rollback" : "update_target.set", version),
   ]);
+  effCache = null;
   return json({ ok: true, version, rollback });
 }
 
 /** DELETE: back to the default (the newest plain release). */
 export async function clearTarget(env: Env, actor: string): Promise<Response> {
   await env.DB.batch([env.DB.prepare("DELETE FROM update_target WHERE id = 1"), auditStmt(env, actor, "update_target.clear", null)]);
+  effCache = null;
   return json({ ok: true });
 }
 

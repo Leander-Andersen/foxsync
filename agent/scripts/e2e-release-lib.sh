@@ -7,7 +7,8 @@
 # signature made with it (POLICY_SIG), by rel_worker.
 #
 #   rel_init                               key pair and overlay under $SCR/rel
-#   rel_build <version> <out> [agent dir]  static agent build that trusts the throwaway key (agent dir: another tree)
+#   rel_build <version> <out> [agent dir]  static agent build that trusts the throwaway key (agent dir: another tree);
+#                                          REL_FLOOR=<version> compiles that floor in, as release.sh does
 #   rel_publish <version> <binary> [min_version] [legacy]
 #                                          signed per-version manifest + binary into the scratch R2;
 #                                          legacy=1 also replaces agent/manifest.json (what 0.10.x agents fetch)
@@ -25,7 +26,7 @@ rel_init() {
 rel_build() { # <version> <out> [agent dir]
   local dir=${3:-$AGENT} ov="$RELD/overlay-$(echo "${3:-main}" | tr -c 'A-Za-z0-9\n' _).json"
   printf '{"Replace":{"%s":"%s"}}' "$dir/internal/release/pubkey.pem" "$RELD/pub.pem" > "$ov"
-  (cd "$dir" && CGO_ENABLED=0 go build -overlay "$ov" -trimpath -ldflags "-X main.version=$1 -X main.commit=e2e" -o "$2" ./cmd/foxsync)
+  (cd "$dir" && CGO_ENABLED=0 go build -overlay "$ov" -trimpath -ldflags "-X main.version=$1 -X main.commit=e2e -X foxsync/internal/release.compiledFloor=${REL_FLOOR:-}" -o "$2" ./cmd/foxsync)
 }
 
 rel_r2put() { (cd "$AGENT/../worker" && npx wrangler r2 object put "foxsync-blobs/$1" --file "$2" --content-type "$3" --local --persist-to "$FOXSYNC_E2E_WRANGLER_STATE" >"$RELD/r2put.log" 2>&1); }

@@ -2080,7 +2080,12 @@ version"), by `foxsync devices` and in `/api/overview` and `/app/api/devices` (`
 - R2 layout: every build is published under `agent/<version>/` with its own signed `manifest.json` and `.sig`
   (`release.sh`). Only a plain release also replaces the legacy `agent/manifest.json` (what 0.10.x agents and the
   installer fetch); a -b.N build never does. The versions an administrator can pick are those with a per-version manifest
-  plus the version of the legacy manifest. Pruning keeps the legacy version, the target, the default and the newest four.
+  plus the version of the legacy manifest, **and only those whose manifest verifies** against the release key and names
+  that version: an unsigned, tampered, foreign-signed or misplaced manifest is not available and is never the default.
+  If the target's own manifest stops verifying, `/agent/manifest.json` serves the legacy manifest and announces its
+  version (logged `agent_target_manifest_unverified`). The effective target and the R2 list are cached 30 s per Worker
+  isolate (every device request asks for the target); a change by an administrator is visible in the isolate that took it
+  at once and in the others within 30 s. Pruning keeps the legacy version, the target, the default and the newest four.
 - The Worker adds `x-foxsync-target: <version>` (and `x-foxsync-rollback: 1`) to every device response and to the manifest
   endpoints. `GET /agent/manifest.json` and `.sig` serve the manifest **of the target** (the legacy file when there is no
   per-version one). So 0.10.x agents, which only know "fetch the latest manifest", and `install.sh` land on the target
@@ -2105,7 +2110,17 @@ version"), by `foxsync devices` and in `/api/overview` and `/app/api/devices` (`
   plain git tag below the version), `--min-version <v|none>` or `MIN_VERSION` overrides. An agent remembers the highest
   floor it has ever seen (`update-floor` in its data dir; only rises; no expiry, releases can be months apart), refuses any
   manifest whose version is below it (`ErrBelowFloor`) and `Apply` re-checks before replacing the binary, also for
-  `--allow-downgrade`. The floor is raised before the new binary is put in place.
+  `--allow-downgrade`. The floor is raised before the new binary is put in place, under a file lock
+  (`update-floor.lock`), so the daemon, the CLI and the GUI cannot overwrite each other's higher value.
+- The floor has a **built-in baseline**: `release.sh` compiles the release's `min_version` into every binary
+  (`-X foxsync/internal/release.compiledFloor=`, `make cross MIN_FLOOR=`). The floor in force is
+  `max(update-floor file, compiled floor)`; a missing, empty or corrupt file counts as the compiled floor (fail closed),
+  so a computer that updated from 0.10.9 (which never wrote a floor file) still refuses to be rolled back below what its
+  own build was released with. `foxsync update --rollback` (the kept `.prev` binary) is checked against the floor too, and
+  refused when the previous binary is below it or cannot report its version.
+- `release.sh` refuses to release when it finds no previous plain tag to use as the floor and `--min-version <v>` or
+  `--min-version none` was not given explicitly. It always checks against the key embedded in the agents
+  (`agent/internal/release/pubkey.pem`); there is no override.
 - "Roll back" (web app and `foxsync update-target --set <v> --rollback`) marks the target as an explicit roll back. 0.10.x
   agents never downgrade, so a roll back only moves 0.11+ computers.
 - The server can still point agents at any older **signed** release at or above their floor, only with the explicit flag;
@@ -2117,11 +2132,14 @@ version"), by `foxsync devices` and in `/api/overview` and `/app/api/devices` (`
   which `release.sh` runs; the result is committed as `policy/default.json.sig` and bundled into the Worker; it is
   public-safe). Old agents parse the same JSON body and ignore the header. A release that changes the policy or the key
   must re-run `release.sh` (or `sign-policy.sh`), commit the `.sig` and deploy the Worker; while the file is empty no
-  header is sent and 0.11 agents use their cached signed or embedded policy.
+  header is sent and 0.11 agents use their cached signed or embedded policy. **Every policy edit bumps `version`**:
+  `release.sh` compares the policy with the one the committed `.sig` covers (the policy file at the last commit that
+  touched the `.sig`) and `sign-policy.sh` refuses a changed policy whose version did not change.
 - Agent (`engine.loadPolicy`): accept the server policy only with a valid signature over the exact bytes and a `version`
   not below the trusted one (the embedded policy's, or the cached signed policy's if higher); otherwise keep the last
-  good cached **signed** policy (`policy.json` + `policy.json.sig`), else the embedded one, and warn once per reason. An
-  unsigned cache from 0.10.x is not trusted. A build with the placeholder key never accepts a server policy.
+  good cached **signed** policy (`policy.json` + `policy.json.sig`) that is not older than the built-in policy, else the
+  embedded one, and warn once per reason. An unsigned cache from 0.10.x is not trusted, also not by the status lines
+  (`engine.TrustedPolicy`). A build with the placeholder key never accepts a server policy.
 - The per-account retention overrides (`account_retention`, `accounts.quota_bytes`, `worker/src/prune.ts`) are
   server-side retention only and are not part of `/policy`. The Worker shows the retention rules in force to a device as
   read-only information in the overview (`usage.retention`); the agent never uses them for decisions, and the `retention`
