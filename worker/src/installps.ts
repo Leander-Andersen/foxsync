@@ -114,6 +114,7 @@ $PubKeyPem = @'
 @PUBKEY_PEM@
 '@
 $FileName = 'foxsync-windows-amd64.exe'
+$GuiFileName = 'foxsyncw-windows-amd64.exe'
 
 function Say($m) { Write-Host ('foxsync: ' + $m) }
 function Fail($m) { throw ('foxsync: error: ' + $m) }
@@ -162,37 +163,51 @@ function Install-Foxsync {
   $manifest = [Text.Encoding]::UTF8.GetString($manifestBytes) | ConvertFrom-Json
   $version = [string]$manifest.version
   if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$') { Fail 'bad version in manifest' }
-  $entry = $manifest.files.$FileName
-  if ($null -eq $entry -or [string]$entry.sha256 -notmatch '^[0-9a-f]{64}$') { Fail ('manifest has no checksum for ' + $FileName) }
-  $want = [string]$entry.sha256
+  # two programs from the same signed manifest: foxsync.exe (console, for the command line) and foxsyncw.exe (no
+  # console window, used by the logon task, the tray and the Start Menu shortcut)
+  $parts = @(
+    @{ Release = $FileName; Install = 'foxsync.exe' },
+    @{ Release = $GuiFileName; Install = 'foxsyncw.exe' }
+  )
+  foreach ($p in $parts) {
+    $entry = $manifest.files.($p.Release)
+    if ($null -eq $entry -or [string]$entry.sha256 -notmatch '^[0-9a-f]{64}$') { Fail ('manifest has no checksum for ' + $p.Release) }
+    $p.Want = [string]$entry.sha256
+  }
 
   $tmpDir = Join-Path ([IO.Path]::GetTempPath()) ('foxsync-' + [Guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory -Path $tmpDir | Out-Null
   try {
-    Say ('downloading ' + $FileName + ' ' + $version)
-    $tmpExe = Join-Path $tmpDir $FileName
-    $wc = New-Object System.Net.WebClient
-    try { $wc.DownloadFile($Origin + '/agent/' + $version + '/' + $FileName, $tmpExe) } finally { $wc.Dispose() }
-    $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $tmpExe).Hash.ToLowerInvariant()
-    if ($got -ne $want) { Fail ('checksum mismatch for ' + $FileName) }
-    $head = New-Object byte[] 2
-    $fs = [IO.File]::OpenRead($tmpExe)
-    try { [void]$fs.Read($head, 0, 2) } finally { $fs.Dispose() }
-    if ($head[0] -ne 0x4D -or $head[1] -ne 0x5A) { Fail 'the download is not a Windows program' }
+    # download and check both before anything is installed
+    foreach ($p in $parts) {
+      Say ('downloading ' + $p.Release + ' ' + $version)
+      $p.Tmp = Join-Path $tmpDir $p.Release
+      $wc = New-Object System.Net.WebClient
+      try { $wc.DownloadFile($Origin + '/agent/' + $version + '/' + $p.Release, $p.Tmp) } finally { $wc.Dispose() }
+      $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $p.Tmp).Hash.ToLowerInvariant()
+      if ($got -ne $p.Want) { Fail ('checksum mismatch for ' + $p.Release) }
+      $head = New-Object byte[] 2
+      $fs = [IO.File]::OpenRead($p.Tmp)
+      try { [void]$fs.Read($head, 0, 2) } finally { $fs.Dispose() }
+      if ($head[0] -ne 0x4D -or $head[1] -ne 0x5A) { Fail ('the download ' + $p.Release + ' is not a Windows program') }
+    }
 
     $dir = Join-Path $env:LOCALAPPDATA 'foxsync'
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    $exe = Join-Path $dir 'foxsync.exe'
-    if (Test-Path -LiteralPath $exe) {
-      # a running program cannot be overwritten but can be renamed; the new file takes its name
-      $prev = $exe + '.prev'
-      if (Test-Path -LiteralPath $prev) {
-        try { Remove-Item -LiteralPath $prev -Force } catch { Move-Item -LiteralPath $prev -Destination ($exe + '.old-' + [Guid]::NewGuid().ToString('N')) -Force }
+    foreach ($p in $parts) {
+      $target = Join-Path $dir $p.Install
+      if (Test-Path -LiteralPath $target) {
+        # a running program cannot be overwritten but can be renamed; the new file takes its name
+        $prev = $target + '.prev'
+        if (Test-Path -LiteralPath $prev) {
+          try { Remove-Item -LiteralPath $prev -Force } catch { Move-Item -LiteralPath $prev -Destination ($target + '.old-' + [Guid]::NewGuid().ToString('N')) -Force }
+        }
+        Move-Item -LiteralPath $target -Destination $prev -Force
       }
-      Move-Item -LiteralPath $exe -Destination $prev -Force
+      Move-Item -LiteralPath $p.Tmp -Destination $target -Force
+      Say ('installed ' + $target)
     }
-    Move-Item -LiteralPath $tmpExe -Destination $exe -Force
-    Say ('installed ' + $exe)
+    $exe = Join-Path $dir 'foxsync.exe'
   } finally {
     Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
   }
@@ -205,7 +220,7 @@ function Install-Foxsync {
     Say 'added the foxsync folder to your PATH (open a new terminal to use it)'
   }
 
-  # the logon task and the tray's Run key; they also make foxsyncw.exe, the same program without a console window
+  # the logon task and the tray's Run key (both start foxsyncw.exe)
   & $exe install-service
   if ($LASTEXITCODE -ne 0) { Say "could not install the background task now; foxsync tries again by itself once it runs (or run 'foxsync install-service')" }
   & $exe install-desktop | Out-Null

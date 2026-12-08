@@ -80,16 +80,17 @@ a test server, and the dev signing key for that server (never the release key). 
 
 Publish 0.11.0-b.2 with `release.sh` to the test server (the Windows exe is in the manifest) and set it as the update
 target. `foxsync update` must rename the running exe to `.prev`, write the new one, and restart through a detached process;
-`foxsync version` shows the new version, the task still works, and `foxsyncw.exe` was rebuilt (its size equals foxsync.exe,
-last-write time is newer). Check no second daemon runs and no console window appears. `foxsync update --rollback` puts
+`foxsync version` shows the new version, the task still works, and `foxsyncw.exe` was replaced too (new last-write time). Check no second daemon runs and no console window appears. `foxsync update --rollback` puts
 `.prev` back (check the floor refuses a version below it). Also set a target below the installed version (rollback) and
 watch the daemon follow it.
 
 ## 8b. Window-less program
 
-- `Get-ChildItem $env:LOCALAPPDATA\foxsync` shows `foxsync.exe` and `foxsyncw.exe` of the same size. Starting
-  `foxsyncw.exe tray` shows no console window; `foxsync.exe version` in a terminal prints.
+- `Get-ChildItem $env:LOCALAPPDATA\foxsync` shows `foxsync.exe` and `foxsyncw.exe` (two different files, both listed in the
+  manifest). Starting `foxsyncw.exe tray` shows no console window; `foxsync.exe version` in a terminal prints.
 - The task action (`schtasks /Query /TN foxsync /XML`), the Run key and the Start Menu shortcut all name `foxsyncw.exe`.
+- Update twice (b.2, then b.3): both files change together, both `.prev` files exist, `foxsync update --rollback` restores both.
+  Break the second download (wrong sha256 on the server) and check neither program changed.
 
 ## 9. Things to record while testing
 

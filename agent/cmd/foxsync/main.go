@@ -1306,7 +1306,7 @@ func handOverUI(st *state.State, idle int) error {
 	if exePath == "" || !filepath.IsAbs(exePath) {
 		return errors.New("unknown program path")
 	}
-	cmd := exec.Command(platform.RelaunchPath(exePath), "ui", "--no-open", "--resume", "--idle", fmt.Sprint(idle))
+	cmd := exec.Command(exePath, "ui", "--no-open", "--resume", "--idle", fmt.Sprint(idle))
 	cmd.Stdin, cmd.Stdout = nil, nil
 	if lf, err := os.OpenFile(st.Env.DataDir+"/ui.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
 		cmd.Stderr = lf

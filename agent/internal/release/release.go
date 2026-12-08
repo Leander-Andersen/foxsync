@@ -102,7 +102,7 @@ type Manifest struct {
 
 var (
 	versionRE = regexp.MustCompile(`^([0-9]+)\.([0-9]+)\.([0-9]+)(?:-([0-9A-Za-z.]{1,32}))?$`)
-	fileRE    = regexp.MustCompile(`^(foxsync-linux-[a-z0-9]{1,16}|foxsync-windows-amd64\.exe)$`)
+	fileRE    = regexp.MustCompile(`^(foxsync-linux-[a-z0-9]{1,16}|foxsync-windows-amd64\.exe|foxsyncw-windows-amd64\.exe)$`)
 	shaRE     = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
@@ -144,6 +144,19 @@ func FileName() string {
 
 // WindowsFile is the release file of the 64-bit Windows build (the only Windows target).
 const WindowsFile = "foxsync-windows-amd64.exe"
+
+// WindowsGUIFile is the window-less build of the same program (linked with -H windowsgui); it is installed as
+// foxsyncw.exe next to foxsync.exe and updated together with it.
+const WindowsGUIFile = "foxsyncw-windows-amd64.exe"
+
+// companionOf is the second release file that must be installed with name ("" = none): the Windows console program
+// comes with its window-less twin.
+func companionOf(name string) string {
+	if name == WindowsFile {
+		return WindowsGUIFile
+	}
+	return ""
+}
 
 // magicOK checks the first bytes of a downloaded release file: a Windows program starts with "MZ", the others are ELF.
 func magicOK(name string, head []byte) bool {

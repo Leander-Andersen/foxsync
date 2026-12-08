@@ -19,6 +19,11 @@ describe("install.ps1 rendering", () => {
     // it must verify before it downloads the program, and fail closed
     expect(s.indexOf("[FoxEd25519]::Verify")).toBeLessThan(s.indexOf("DownloadFile"));
     expect(s).toContain("refusing to install");
+    // both programs are downloaded and checked before the first one is moved into place
+    expect(s).toContain("foxsync-windows-amd64.exe");
+    expect(s).toContain("foxsyncw-windows-amd64.exe");
+    expect(s.lastIndexOf("DownloadFile")).toBeLessThan(s.indexOf("Move-Item -LiteralPath $target"));
+    expect(s.indexOf("$got -ne $p.Want")).toBeLessThan(s.indexOf("Move-Item -LiteralPath $target"));
   });
 
   it("serves an empty key as an empty here-string (the script then refuses to install)", async () => {

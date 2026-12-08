@@ -2,6 +2,12 @@ package release
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,13 +17,13 @@ import (
 
 func mz(tag string) []byte { return append([]byte("MZ\x90\x00"), []byte(strings.Repeat(tag, 50))...) }
 
-func TestManifestAcceptsTheWindowsFileOnly(t *testing.T) {
-	for _, ok := range []string{"foxsync-linux-amd64", "foxsync-linux-armv7", "foxsync-windows-amd64.exe"} {
+func TestManifestAcceptsTheTwoWindowsFilesOnly(t *testing.T) {
+	for _, ok := range []string{"foxsync-linux-amd64", "foxsync-linux-armv7", "foxsync-windows-amd64.exe", "foxsyncw-windows-amd64.exe"} {
 		if !fileRE.MatchString(ok) {
 			t.Errorf("%s must be accepted", ok)
 		}
 	}
-	for _, bad := range []string{"foxsync-windows-amd64", "foxsync-windows-arm64.exe", "foxsync-windows-amd64.exe.sh", "../foxsync-windows-amd64.exe", "foxsyncw.exe", "foxsync-windows-amd64.exex"} {
+	for _, bad := range []string{"foxsync-windows-amd64", "foxsync-windows-arm64.exe", "foxsync-windows-amd64.exe.sh", "../foxsync-windows-amd64.exe", "foxsyncw.exe", "foxsyncw-windows-amd64", "foxsyncw-windows-arm64.exe", "foxsync-windows-amd64.exex"} {
 		if fileRE.MatchString(bad) {
 			t.Errorf("%s must be refused", bad)
 		}
@@ -33,21 +39,61 @@ func TestMagicOK(t *testing.T) {
 	}
 }
 
-// The whole update (signed manifest, floor, sha256, size, magic) runs for the Windows file name too; only the last
-// step (how the new file takes the old one's place) differs, and that is tested below in both shapes.
-func TestApplyWindowsFileOnLinux(t *testing.T) {
-	u, f, exe, done := setup(t, func(f *fakeRelease) { f.binary = mz("new") }, "0.0.1")
+// serveWindows serves a signed manifest with both Windows files.
+func serveWindows(t *testing.T, f *fakeRelease, console, gui []byte, badGUISum bool) string {
+	t.Helper()
+	sum := func(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
+	guiSum := sum(gui)
+	if badGUISum {
+		guiSum = strings.Repeat("0", 64)
+	}
+	man, _ := json.Marshal(Manifest{Version: f.version, PublishedAt: "2026-12-09T00:00:00Z", Files: map[string]FileInfo{
+		WindowsFile:    {SHA256: sum(console), Size: int64(len(console))},
+		WindowsGUIFile: {SHA256: guiSum, Size: int64(len(gui))},
+	}})
+	sig := EncodeSignature(ed25519.Sign(f.priv, man))
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/agent/manifest.json":
+			rw.Write(man)
+		case "/agent/manifest.json.sig":
+			rw.Write([]byte(sig))
+		case "/agent/" + f.version + "/" + WindowsFile:
+			rw.Write(console)
+		case "/agent/" + f.version + "/" + WindowsGUIFile:
+			rw.Write(gui)
+		default:
+			http.NotFound(rw, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+func winSetup(t *testing.T) (*Updater, *fakeRelease, string) {
+	u, f, exe, done := setup(t, nil, "0.0.1")
 	done()
-	// a second server for the Windows name
-	f.build(WindowsFile)
-	srv := f.serve(WindowsFile)
-	defer srv.Close()
 	dir := filepath.Dir(exe)
 	wexe := filepath.Join(dir, "foxsync.exe")
-	if err := os.WriteFile(wexe, mz("old"), 0o755); err != nil {
+	os.WriteFile(wexe, mz("old-console"), 0o755)
+	os.WriteFile(filepath.Join(dir, "foxsyncw.exe"), mz("old-gui"), 0o755)
+	u.File, u.Exe = WindowsFile, wexe
+	return u, f, dir
+}
+
+func content(t *testing.T, path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	u.Server, u.File, u.Exe = srv.URL, WindowsFile, wexe
+	return string(b)
+}
+
+// The whole update (signed manifest, floor, sha256, size, magic) runs for the Windows file names too; the last step
+// (how new files take the old ones' place) differs by OS and is tested below in both shapes.
+func TestApplyWindowsPairOnLinux(t *testing.T) {
+	u, f, dir := winSetup(t)
+	u.Server = serveWindows(t, f, mz("new-console"), mz("new-gui"), false)
 	m, err := u.Fetch(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -55,26 +101,56 @@ func TestApplyWindowsFileOnLinux(t *testing.T) {
 	if _, err := u.Apply(context.Background(), m, false); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := os.ReadFile(wexe); string(got) != string(mz("new")) {
-		t.Fatal("not replaced")
+	for name, want := range map[string]string{"foxsync.exe": "new-console", "foxsyncw.exe": "new-gui", "foxsync.exe.prev": "old-console", "foxsyncw.exe.prev": "old-gui"} {
+		if content(t, filepath.Join(dir, name)) != string(mz(want)) {
+			t.Errorf("%s is not %s", name, want)
+		}
 	}
-	// an ELF file under the .exe name is refused
-	f.binary = elf("evil")
-	f.build(WindowsFile)
-	srv2 := f.serve(WindowsFile)
-	defer srv2.Close()
-	if err := os.WriteFile(wexe, mz("old"), 0o755); err != nil {
+	if _, err := u.Rollback(); err != nil { // both programs come back
 		t.Fatal(err)
 	}
-	u.Server = srv2.URL
-	m, err = u.Fetch(context.Background())
+	for name, want := range map[string]string{"foxsync.exe": "old-console", "foxsyncw.exe": "old-gui"} {
+		if content(t, filepath.Join(dir, name)) != string(mz(want)) {
+			t.Errorf("after rollback %s is not %s", name, want)
+		}
+	}
+}
+
+// A bad second file stops the update before either program is touched.
+func TestApplyWindowsBadCompanionChangesNothing(t *testing.T) {
+	u, f, dir := winSetup(t)
+	u.Server = serveWindows(t, f, mz("new-console"), mz("new-gui"), true)
+	m, err := u.Fetch(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := u.Apply(context.Background(), m, false); err == nil || !strings.Contains(err.Error(), "sha256") {
+		t.Fatalf("got %v", err)
+	}
+	for name, want := range map[string]string{"foxsync.exe": "old-console", "foxsyncw.exe": "old-gui"} {
+		if content(t, filepath.Join(dir, name)) != string(mz(want)) {
+			t.Errorf("%s was changed by a failed update", name)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "foxsync.exe.prev")); err == nil {
+		t.Error(".prev created by a failed update")
+	}
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), ".foxsync-update-") {
+			t.Errorf("temp file left: %s", e.Name())
+		}
+	}
+}
+
+func TestApplyWindowsRefusesELFUnderExeName(t *testing.T) {
+	u, f, dir := winSetup(t)
+	u.Server = serveWindows(t, f, elf("evil"), mz("new-gui"), false)
+	m, _ := u.Fetch(context.Background())
 	if _, err := u.Apply(context.Background(), m, false); err == nil || !strings.Contains(err.Error(), "not a Windows executable") {
 		t.Fatalf("got %v", err)
 	}
-	if got, _ := os.ReadFile(wexe); string(got) != string(mz("old")) {
+	if content(t, filepath.Join(dir, "foxsync.exe")) != string(mz("old-console")) {
 		t.Fatal("a refused download must leave the program alone")
 	}
 }

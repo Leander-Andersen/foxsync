@@ -2297,7 +2297,7 @@ environment as a parameter, so it is unit-tested on Linux.
 | Notifications | `notify` | org.freedesktop.Notifications | toast through a hidden `powershell.exe` using PowerShell's own application id (no shortcut registration); the text travels in environment variables, never in the script |
 | Open the GUI | `localui.OpenCommand` | `xdg-open` | `rundll32 url.dll,FileProtocolHandler` |
 | Launch the browser | `launch.findPlatform` | PATH, snap, Flatpak | `App Paths\firefox.exe` / `waterfox.exe` in HKCU then HKLM (64 and 32 bit), then `Program Files\Mozilla Firefox`, `Program Files\Waterfox`, `%LOCALAPPDATA%\...` |
-| Console window | `platform.EnsureGUICopy`, `HideConsole` | no-op | background starts use `foxsyncw.exe` (section 52.3); `daemon` and `tray` also free a console that only they own |
+| Console window | `platform.BackgroundExe`, `HideConsole` | no-op | background starts use the second release file `foxsyncw.exe` (section 52.3); `daemon` and `tray` also free a console that only they own |
 | File modes | `fsutil` | `Stat_t` owner check, 0700/0600 tightening | no owner in `FileInfo`; mode bits mean nothing, tightening is skipped (the per-user profile folders are private by ACL) |
 | Paths from other computers | `fsutil.SafeRel` | slash, no `..`, no backslash | the same, and on Windows also refuses what NTFS cannot store as a normal file: `: < > " \| ? *`, control characters, trailing dot or space, `CON`, `NUL`, `COM1` and so on (a colon would otherwise be an alternate data stream) |
 
@@ -2331,31 +2331,37 @@ hand from a browser download it shows "unknown publisher" once (no paid certific
 It installs the manifest's version, because the "server target version" (update control) is another branch; once that
 exists the script should read it from the same place the agent does.
 
-### 52.3 Release, self-update, the window-less copy
+### 52.3 Release, self-update, the window-less program
 
-- **Release:** `make cross` builds `bin/foxsync-windows-amd64.exe` with the same flags as the Linux files (the floor is
-  compiled in too). `release.sh` copies it, adds `"foxsync-windows-amd64.exe":{sha256,size}` to the signed manifest and
-  uploads it with the others; the min_version floor, the signed policy and the per-version manifests are untouched, so the
-  signed floor and the server's target apply to Windows exactly as to Linux (`Fetch`, `Assess`, `Apply` and `Rollback` are
-  shared code). `fileRE` accepts `foxsync-windows-amd64.exe` only; `FileName()` returns it on Windows; the download must
-  start with `MZ` (an ELF under the `.exe` name is refused).
-- **Replacing the running exe:** one shape per OS, both OS-neutral code in `release/swap.go` and both tested on Linux.
-  Linux keeps the hard link plus rename. Windows (`swapByRename`) removes an old `.prev` (or moves it aside when it still
-  runs), renames the running exe to `.prev`, moves the new file in, and puts the old one back if that fails. The floor is
-  raised between the two steps on both. `Rollback` on Windows (`restoreByRename`) moves the current file aside first.
+- **Two Windows files:** the release carries `foxsync-windows-amd64.exe` (console program: the CLI prints) and
+  `foxsyncw-windows-amd64.exe` (the same source linked with `-H windowsgui`: no console window), both in the signed
+  manifest. They are installed as `foxsync.exe` and `foxsyncw.exe` next to each other in `%LOCALAPPDATA%\foxsync`. The logon
+  task, the tray's Run key and the Start Menu shortcut start `foxsyncw.exe`; the PATH entry and the CLI use `foxsync.exe`.
+- **Release:** `make cross` builds both with the same flags (the floor is compiled in too; the GUI one adds `-H=windowsgui`).
+  `release.sh` copies both, adds both to the manifest and uploads them; the min_version floor, the signed policy and the
+  per-version manifests are untouched, so the signed floor and the server's target apply to Windows exactly as to Linux
+  (`Fetch`, `Assess`, `Apply` and `Rollback` are shared code). `fileRE` accepts exactly these two Windows names; the downloads
+  must start with `MZ` (an ELF under an `.exe` name is refused).
+- **Updating the pair (`Apply`):** both files are downloaded and checked (size, sha256, magic) into temp files before
+  anything on disk is touched, so a failed or interrupted download changes nothing. The floor is raised, then
+  `foxsyncw.exe` is swapped first (it is what the logon task starts), then `foxsync.exe`. If the second swap fails the first is
+  put back, so a failure leaves the old working pair. A crash between the two swaps leaves a new `foxsyncw.exe` next to an old
+  `foxsync.exe`, both from signed releases; the next update run still sees the old `foxsync.exe` and repeats the update. A
+  manifest that lacks the second file is refused (`ErrNoFile`) before anything is downloaded. The updater always works from
+  the directory of `foxsync.exe`, also when the running program is `foxsyncw.exe`. Release files that are not a Windows pair
+  (Linux) take the single-file path as before.
+- **Replacing a running exe:** one shape per OS, OS-neutral code in `release/swap.go`, both tested on Linux. Linux keeps the
+  hard link plus rename. Windows (`swapByRename`) removes an old `.prev` (or moves it aside when it still runs), renames the
+  running exe to `.prev`, moves the new file in, and puts the old one back if that fails. `Rollback` restores both programs
+  (`restoreByRename` moves the current file aside first).
 - **`Replaced()`:** there is no `/proc/self/exe` on Windows. The daemon and the GUI server compare `foxsync.exe` with a
-  snapshot (size and modification time) taken at start; a different, non-empty file that has settled for a second counts as
-  replaced. The restart then goes through `platform.ReExec`, which starts a detached new process and exits.
-- **No console flash (`foxsyncw.exe`):** the shipped program is a console program, so the CLI prints. The logon task, the
-  tray's Run key and the Start Menu shortcut use `foxsyncw.exe` instead: the same file with one PE header field changed,
-  the subsystem (console 3 to GUI 2), made on the computer by `platform.EnsureGUICopy` from the verified `foxsync.exe`
-  (so there is no second signed file, no second download and no extra trust). It is rewritten whenever `foxsync.exe` is
-  newer (after an update, at the next service refresh or restart; `platform.RelaunchPath` does it before re-executing),
-  a running copy is renamed aside, not overwritten, and the updater always replaces `foxsync.exe`, also when the running
-  program is the copy. `check-windows-build.sh` builds a real `-H=windowsgui` exe and checks the two subsystem values and
-  the field offset against the Go linker.
+  snapshot (size and modification time) taken at the first call; a different, non-empty file that has settled for a second
+  counts as replaced. The restart goes through `platform.ReExec`, which starts a detached new process (the path of the
+  running program, now the new file) and exits.
 - **Installer and target:** `install.ps1` reads `/agent/manifest.json`, which the server answers with the manifest of its
-  update target (section 49), so it installs the target version the way install.sh does, after verifying the signature.
+  update target (section 49), so it installs the target version the way install.sh does, after verifying the signature. It
+  downloads and checks both files (sha256, `MZ`) before moving either into place.
+- **Check:** `check-windows-build.sh` links a real `-H=windowsgui` exe and a console exe and requires PE subsystem 2 and 3.
 
 ### 52.4 Tests
 

@@ -229,82 +229,120 @@ func (u *Updater) Apply(ctx context.Context, m *Manifest, allowDowngrade bool) (
 	if name == "" {
 		name = FileName()
 	}
-	fi, ok := m.Files[name]
-	if !ok {
+	if _, ok := m.Files[name]; !ok {
 		return res, fmt.Errorf("%w (%s)", ErrNoFile, name)
+	}
+	cname := companionOf(name)
+	if cname != "" {
+		if _, ok := m.Files[cname]; !ok {
+			return res, fmt.Errorf("%w (%s)", ErrNoFile, cname)
+		}
 	}
 	exe, err := u.exe()
 	if err != nil {
 		return res, err
 	}
 	dir := filepath.Dir(exe)
-	tmp, err := os.CreateTemp(dir, ".foxsync-update-*")
+	// Everything is downloaded and verified (size, sha256, magic) before anything on disk is touched, so a failed
+	// or interrupted download changes nothing.
+	tmpName, err := u.fetchFile(ctx, m, name, dir)
 	if err != nil {
-		return res, fmt.Errorf("cannot write next to %s: %w", exe, err)
+		return res, err
 	}
-	tmpName := tmp.Name()
 	defer func() { _ = os.Remove(tmpName) }() // no-op after a successful rename
-
-	base, err := api.ParseServer(u.Server)
-	if err != nil {
-		_ = tmp.Close()
-		return res, err
-	}
-	req, err := http.NewRequestWithContext(ctx, "GET", base.String()+"/agent/"+m.Version+"/"+name, nil)
-	if err != nil {
-		_ = tmp.Close()
-		return res, err
-	}
-	resp, err := u.client().Do(req)
-	if err != nil {
-		_ = tmp.Close()
-		return res, fmt.Errorf("download: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		_ = tmp.Close()
-		return res, fmt.Errorf("download: HTTP %d", resp.StatusCode)
-	}
-	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(resp.Body, fi.Size+1))
-	if err != nil {
-		_ = tmp.Close()
-		return res, fmt.Errorf("download: %w", err)
-	}
-	if n != fi.Size {
-		_ = tmp.Close()
-		return res, fmt.Errorf("download size %d does not match the signed manifest (%d)", n, fi.Size)
-	}
-	if hex.EncodeToString(h.Sum(nil)) != fi.SHA256 {
-		_ = tmp.Close()
-		return res, errors.New("download sha256 does not match the signed manifest")
-	}
-	head := make([]byte, 4)
-	if _, err := tmp.ReadAt(head, 0); err != nil || !magicOK(name, head) {
-		_ = tmp.Close()
-		if strings.HasSuffix(name, ".exe") {
-			return res, errors.New("download is not a Windows executable")
+	if cname == "" {
+		// u.raiseFloor runs before the new binary is in place: a crash in between must not lose the floor
+		prev, err := swapIn(tmpName, exe, func() { u.raiseFloor(m.MinVersion) })
+		if err != nil {
+			return res, err
 		}
-		return res, errors.New("download is not an ELF executable")
+		res.Updated, res.Prev = true, prev
+		return res, nil
 	}
-	if err := tmp.Chmod(0o755); err != nil {
-		_ = tmp.Close()
-		return res, err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return res, err
-	}
-	if err := tmp.Close(); err != nil {
-		return res, err
-	}
-	// u.raiseFloor runs before the new binary is in place: a crash in between must not lose the floor
-	prev, err := swapIn(tmpName, exe, func() { u.raiseFloor(m.MinVersion) })
+	// Windows: two programs from the same signed manifest. The window-less one is swapped first (it is what the logon
+	// task starts), then the console one. If the second swap fails the first is put back, so a failure leaves the old
+	// working pair; a crash between the two leaves a new window-less program next to an old console program, both
+	// from signed releases, and the next update run sees foxsync.exe still old and repeats the whole update.
+	ctmp, err := u.fetchFile(ctx, m, cname, dir)
 	if err != nil {
+		return res, err
+	}
+	defer func() { _ = os.Remove(ctmp) }()
+	cexe := filepath.Join(dir, platform.GUIName)
+	cprev, err := swapIn(ctmp, cexe, func() { u.raiseFloor(m.MinVersion) })
+	if err != nil {
+		return res, err
+	}
+	prev, err := swapIn(tmpName, exe, func() {})
+	if err != nil {
+		if rerr := restorePrev(cprev, cexe); rerr != nil {
+			return res, fmt.Errorf("%w (and the window-less program could not be put back: %v)", err, rerr)
+		}
 		return res, err
 	}
 	res.Updated, res.Prev = true, prev
 	return res, nil
+}
+
+// fetchFile downloads release file name of manifest m into a temp file in dir and checks size, sha256 and magic
+// against the signed manifest. It returns the temp file's name, or removes it and fails.
+func (u *Updater) fetchFile(ctx context.Context, m *Manifest, name, dir string) (string, error) {
+	fi := m.Files[name]
+	tmp, err := os.CreateTemp(dir, ".foxsync-update-*")
+	if err != nil {
+		return "", fmt.Errorf("cannot write next to %s: %w", dir, err)
+	}
+	tmpName := tmp.Name()
+	fail := func(err error) (string, error) {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return "", err
+	}
+	base, err := api.ParseServer(u.Server)
+	if err != nil {
+		return fail(err)
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", base.String()+"/agent/"+m.Version+"/"+name, nil)
+	if err != nil {
+		return fail(err)
+	}
+	resp, err := u.client().Do(req)
+	if err != nil {
+		return fail(fmt.Errorf("download: %w", err))
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return fail(fmt.Errorf("download: HTTP %d", resp.StatusCode))
+	}
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(resp.Body, fi.Size+1))
+	if err != nil {
+		return fail(fmt.Errorf("download: %w", err))
+	}
+	if n != fi.Size {
+		return fail(fmt.Errorf("download size %d does not match the signed manifest (%d)", n, fi.Size))
+	}
+	if hex.EncodeToString(h.Sum(nil)) != fi.SHA256 {
+		return fail(errors.New("download sha256 does not match the signed manifest"))
+	}
+	head := make([]byte, 4)
+	if _, err := tmp.ReadAt(head, 0); err != nil || !magicOK(name, head) {
+		if strings.HasSuffix(name, ".exe") {
+			return fail(errors.New("download is not a Windows executable"))
+		}
+		return fail(errors.New("download is not an ELF executable"))
+	}
+	if err := tmp.Chmod(0o755); err != nil {
+		return fail(err)
+	}
+	if err := tmp.Sync(); err != nil {
+		return fail(err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return "", err
+	}
+	return tmpName, nil
 }
 
 func copyFile(src, dst string) error {
@@ -347,6 +385,13 @@ func (u *Updater) Rollback() (string, error) {
 	}
 	if err := restorePrev(prev, exe); err != nil {
 		return "", err
+	}
+	// Windows: the window-less program goes back with it (only an update that installed both leaves this file)
+	gui := filepath.Join(filepath.Dir(exe), platform.GUIName)
+	if _, err := os.Stat(gui + ".prev"); err == nil {
+		if err := restorePrev(gui+".prev", gui); err != nil {
+			return "", fmt.Errorf("the console program is back, the window-less one could not be restored: %w", err)
+		}
 	}
 	return exe, nil
 }

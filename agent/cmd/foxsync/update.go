@@ -219,7 +219,7 @@ func restartSelf(st *state.State, log func(msg string, kv ...any)) {
 		return
 	}
 	log("re-executing the new binary")
-	if err := platform.ReExec(platform.RelaunchPath(exePath), os.Args, os.Environ()); err != nil {
+	if err := platform.ReExec(exePath, os.Args, os.Environ()); err != nil {
 		log("re-exec failed; keeping the old process until the next restart", "err", err)
 	}
 }
