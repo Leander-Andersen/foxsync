@@ -140,11 +140,11 @@ export async function overview(env: Env, accountId: string, full: boolean): Prom
   }
 
   const { results: devs } = await env.DB.prepare(
-    `SELECT id, name, created_at, last_seen_at, last_sync_at, revoked_at FROM devices
+    `SELECT id, name, created_at, last_seen_at, last_sync_at, revoked_at, agent_version, agent_version_at FROM devices
       WHERE account_id = ?1 ${full ? "" : "AND revoked_at IS NULL"} ORDER BY created_at DESC LIMIT 500`,
   )
     .bind(accountId)
-    .all<{ id: string; name: string; created_at: number; last_seen_at: number | null; last_sync_at: number | null; revoked_at: number | null }>();
+    .all<{ id: string; name: string; created_at: number; last_seen_at: number | null; last_sync_at: number | null; revoked_at: number | null; agent_version: string | null; agent_version_at: number | null }>();
   const { results: dkeys } = await env.DB.prepare(
     "SELECT dk.device_id AS device_id, dk.key_id AS key_id FROM device_keys dk JOIN devices d ON d.id = dk.device_id WHERE d.account_id = ?1 LIMIT 5000",
   )
@@ -239,6 +239,8 @@ export async function overview(env: Env, accountId: string, full: boolean): Prom
         last_seen_at: d.last_seen_at,
         last_sync_at: d.last_sync_at,
         revoked_at: d.revoked_at,
+        agent_version: d.agent_version,
+        agent_version_at: d.agent_version_at,
         key_ids,
         has_wrapped_key: key_ids.length > 0,
         variants: byDev.get(d.id) ?? [],

@@ -11,7 +11,7 @@ const pemAsText = {
   name: "pem-as-text",
   enforce: "pre" as const,
   load(id: string) {
-    if (id.endsWith(".pem")) return `export default ${JSON.stringify(readFileSync(id, "utf8"))};`;
+    if (id.endsWith(".pem") || id.endsWith(".sig")) return `export default ${JSON.stringify(readFileSync(id, "utf8"))};`;
     return undefined;
   },
 };
