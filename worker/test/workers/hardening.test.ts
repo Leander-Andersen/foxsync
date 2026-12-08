@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { gcBlobs } from "../../src/gc";
 import { ulid } from "../../src/util";
-import { ADMIN, WRAPPED, baseEnv, call, enrollDevice, ensureAccount, freshEmail, jsonOf, putBlob, withVars, type Dev } from "./helpers";
+import { ADMIN, WRAPPED, baseEnv, call, enrollDevice, ensureAccount, freshEmail, jsonOf, newProfile, putBlob, withVars, type Dev } from "./helpers";
 
 const e = () => baseEnv();
 const DAY = 86_400_000;
@@ -150,5 +150,50 @@ describe("WS-15: dev bypass needs a second variable", () => {
     const both = withVars({ ACCESS_TEAM_DOMAIN: "", ACCESS_AUD: "" });
     expect((await worker.fetch(new Request("http://localhost/app/api/session"), both)).status).toBe(200);
     expect((await worker.fetch(new Request("https://foxsync.example.org/app/api/session"), both)).status).toBe(503);
+  });
+});
+
+describe("PF-5: head reads come from D1", () => {
+  async function commitOn(d: Dev, pid: string, base: string | null) {
+    const manifest = await putBlob(d);
+    return call(`/api/profiles/${pid}/layers/firefox/commits`, {
+      method: "POST",
+      token: d.access,
+      json: { base, manifest_blob: manifest, size: 1, blobs: [manifest] },
+    });
+  }
+  const head = async (d: Dev, pid: string) => (await jsonOf(await call(`/api/profiles/${pid}/layers/firefox/head`, { token: d.access }))).head;
+
+  it("a head read right after a commit sees it, and a profile without commits reads null", async () => {
+    const d = await enrollDevice();
+    const pid = await newProfile(d);
+    expect(await head(d, pid)).toBeNull();
+    const c1 = await jsonOf(await commitOn(d, pid, null));
+    expect(await head(d, pid)).toBe(c1.id);
+    const c2 = await jsonOf(await commitOn(d, pid, c1.id));
+    expect(await head(d, pid)).toBe(c2.id);
+    // the compare-and-swap still sits in the Durable Object: a stale base is refused with the real head
+    const stale = await commitOn(d, pid, c1.id);
+    expect(stale.status).toBe(409);
+    expect((await jsonOf(stale)).head).toBe(c2.id);
+  });
+
+  it("a Durable Object left behind by a crash (D1 written, DO not) repairs itself from D1 on the next commit", async () => {
+    const d = await enrollDevice();
+    const pid = await newProfile(d);
+    const c1 = await jsonOf(await commitOn(d, pid, null));
+    // the interleaving: a second commit's D1 batch landed, the DO never moved its head
+    const c2id = ulid();
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO snapshots (id, profile_id, layer, parent_id, device_id, created_at, size, manifest_blob, ref_parent, ref_base)
+         SELECT ?1, profile_id, layer, id, device_id, ?2, 1, manifest_blob, id, 0 FROM snapshots WHERE id = ?3`,
+      ).bind(c2id, Date.now(), c1.id),
+      env.DB.prepare("UPDATE layer_heads SET snapshot_id = ?1 WHERE profile_id = ?2 AND layer = 'firefox'").bind(c2id, pid),
+    ]);
+    expect(await head(d, pid)).toBe(c2id); // readers see it
+    const next = await commitOn(d, pid, c2id); // a device that read it can commit on top
+    expect(next.status).toBe(201);
+    expect(await head(d, pid)).toBe((await jsonOf(next)).id);
   });
 });

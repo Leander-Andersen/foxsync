@@ -179,8 +179,12 @@ export async function getHead(env: Env, accountId: string, pid: string, layerRaw
   parseUlid(pid);
   const layer = parseLayer(layerRaw);
   await requireProfile(env, accountId, pid);
-  const head = await profileStub(env, pid).head(layer);
-  return json({ head });
+  // PF-5: read the D1 mirror, not the Durable Object. The DO writes layer_heads (in the same batch as the snapshot row)
+  // before it moves its own head and always inside its serial chain, so D1 is never behind the DO; a reader can see a
+  // new head a few ms before the committing device gets its answer, which is harmless (the snapshot is complete).
+  // Writers still compare-and-swap in the DO (do.ts), which also repairs its head from D1 if a crash left it behind.
+  const row = await env.DB.prepare("SELECT snapshot_id FROM layer_heads WHERE profile_id = ?1 AND layer = ?2").bind(pid, layer).first<{ snapshot_id: string }>();
+  return json({ head: row?.snapshot_id ?? null });
 }
 
 // Admin escape hatch only: devices refuse a head older than one they have seen (DESIGN 31), so the GUI makes a version

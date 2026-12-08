@@ -89,7 +89,17 @@ export class ProfileDO extends DurableObject<Env> {
 
   commit(input: CommitInput): Promise<CommitResult> {
     return this.serial(async () => {
-      const head = this.readHead(input.layer);
+      let head = this.readHead(input.layer);
+      if (input.base !== head) {
+        // D1 is written before the DO moves its head (PF-5: readers use D1). If a crash left the DO behind, D1 is right.
+        const d1 = await this.env.DB.prepare("SELECT snapshot_id FROM layer_heads WHERE profile_id = ?1 AND layer = ?2")
+          .bind(input.profileId, input.layer)
+          .first<{ snapshot_id: string }>();
+        if (d1 && d1.snapshot_id !== head) {
+          this.writeHead(input.layer, d1.snapshot_id);
+          head = d1.snapshot_id;
+        }
+      }
       if (input.base !== head) return { status: "conflict", head };
       if (!(await this.env.BLOBS.head(blobKey(input.manifestBlob)))) return { status: "manifest_missing" };
 
