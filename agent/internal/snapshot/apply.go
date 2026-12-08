@@ -97,6 +97,15 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	// on a case-insensitive file system the walk reports a file with the capitals it already had on disk (Dir/x written
+	// into an existing dir/x), which is the file just written: compare lower-cased so it is not deleted as a stray
+	var ownerFold map[string]bool
+	if caseInsensitiveFS {
+		ownerFold = make(map[string]bool, len(owner))
+		for p := range owner {
+			ownerFold[strings.ToLower(p)] = true
+		}
+	}
 	// 2. files that exist locally in an applied layer but not in the snapshot are removed
 	err = Walk(in.ProfileDir, in.Pol, func(rel, abs string, fi fs.FileInfo, r policy.Result) error {
 		if _, applied := in.Layers[r.Target]; !applied {
@@ -105,7 +114,7 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 		if divertToExt(rel, r) && !legacyExtFiles(in) {
 			return nil // extension files are handled per extension id above
 		}
-		if _, inSnap := owner[rel]; inSnap || rel == "prefs.js" || rel == "places.sqlite" {
+		if _, inSnap := owner[rel]; inSnap || rel == "prefs.js" || rel == "places.sqlite" || ownerFold[strings.ToLower(rel)] {
 			return nil
 		}
 		if err := os.Remove(abs); err != nil && !errors.Is(err, fs.ErrNotExist) {

@@ -385,21 +385,33 @@ func (u *Updater) Rollback() (string, error) {
 	if _, err := os.Stat(prev); err != nil {
 		return "", errors.New("there is no previous version to roll back to")
 	}
-	// the kept binary is an older release: never put back one below the floor (AS-7)
+	dir := filepath.Dir(exe)
+	gui := filepath.Join(dir, platform.GUIName)
+	// an update that was interrupted leaves the two programs from different releases: finish or repair it first
+	if pairMarkerIs(dir, "updating") {
+		return "", errors.New("an update was interrupted and the two programs may be from different releases; run foxsync update first, then roll back")
+	}
+	// the kept binaries are an older release: never put back one below the floor (AS-7); the window-less program is
+	// checked too (it answers `version` like the console one)
+	toRestore := []string{prev}
+	if _, err := os.Stat(gui + ".prev"); err == nil {
+		toRestore = append(toRestore, gui+".prev")
+	}
 	if f := u.floor(); f != "" {
-		v := InstalledVersion(prev)
-		if v == "" {
-			return "", fmt.Errorf("%w: the previous binary does not report its version, so it cannot be checked against the floor %s", ErrBelowFloor, f)
-		}
-		if c, err := Compare(v, f); err == nil && c < 0 {
-			return "", fmt.Errorf("%w: the previous version is %s, the oldest this computer accepts is %s", ErrBelowFloor, v, f)
+		for _, p := range toRestore {
+			v := InstalledVersion(p)
+			if v == "" {
+				return "", fmt.Errorf("%w: %s does not report its version, so it cannot be checked against the floor %s", ErrBelowFloor, filepath.Base(p), f)
+			}
+			if c, err := Compare(v, f); err == nil && c < 0 {
+				return "", fmt.Errorf("%w: %s is version %s, the oldest this computer accepts is %s", ErrBelowFloor, filepath.Base(p), v, f)
+			}
 		}
 	}
 	if err := restorePrev(prev, exe); err != nil {
 		return "", err
 	}
 	// Windows: the window-less program goes back with it (only an update that installed both leaves this file)
-	gui := filepath.Join(filepath.Dir(exe), platform.GUIName)
 	if _, err := os.Stat(gui); err == nil {
 		writePairMarker(filepath.Dir(exe), "rolled back") // the next update run repairs the pair even at the same version
 	}

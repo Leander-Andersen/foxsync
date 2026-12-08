@@ -128,3 +128,8 @@ func pairMarkerDiffers(dir, version string) bool {
 	}
 	return strings.TrimSpace(string(b)) != version
 }
+
+func pairMarkerIs(dir, v string) bool {
+	b, err := os.ReadFile(filepath.Join(dir, pairMarkerName))
+	return err == nil && strings.TrimSpace(string(b)) == v
+}
