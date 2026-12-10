@@ -186,12 +186,12 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.applyIntervals(nil)
 	d.log("info", "daemon started", "version", d.Opt.Version, "push_every", d.pushEvery, "poll_every", d.pollEvery, "tick", d.Opt.Tick)
 	wake := make(chan struct{}, 1)
-	ino := newInotify(wake)
+	ino := newWatcher(wake)
 	defer ino.Close()
 	if ino.ok() {
-		d.log("info", "watching profile locks with inotify")
+		d.log("info", "watching profile locks with "+watcherName)
 	} else {
-		d.log("info", "inotify unavailable; polling the in-use state", "tick", d.Opt.Tick)
+		d.log("info", watcherName+" unavailable; polling the in-use state", "tick", d.Opt.Tick)
 	}
 	tick := time.NewTimer(d.tickEvery(ino.ok()))
 	defer tick.Stop()

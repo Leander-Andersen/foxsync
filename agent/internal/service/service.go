@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -140,6 +141,8 @@ func Install(env paths.Env, exe string, o Options) (*Result, error) {
 	method := o.Method
 	if method == "" {
 		switch {
+		case runtime.GOOS == "windows":
+			method = Task
 		case realSystem() && systemdUsable():
 			method = Systemd
 		case realSystem() && cronUsable():
@@ -199,6 +202,24 @@ func Install(env paths.Env, exe string, o Options) (*Result, error) {
 			return nil, fmt.Errorf("crontab: %v: %s", err, bytes.TrimSpace(b))
 		}
 		res.Detail = append(res.Detail, "crontab entries installed (@reboot + 30 minute watchdog)")
+	case Task:
+		res.Detail = append(res.Detail, "scheduled task: "+taskName+" (starts at logon, this user only)")
+		if o.DryRun {
+			res.Detail = append(res.Detail, "(dry run) would register the task with schtasks /Create /XML and run it")
+			return res, nil
+		}
+		if err := registerTask(env, exe); err != nil {
+			return nil, err
+		}
+		if !realSystem() {
+			res.Detail = append(res.Detail, "FOXSYNC_HOME is set: task definition written but Task Scheduler not invoked")
+			return res, nil
+		}
+		if err := startTask(); err != nil {
+			res.Detail = append(res.Detail, "registered; could not start it now ("+err.Error()+"); it starts at the next logon")
+		} else {
+			res.Detail = append(res.Detail, "registered and started the task")
+		}
 	case Autostart:
 		p := desktopPath(env)
 		res.Detail = append(res.Detail, "autostart entry: "+p)
@@ -212,7 +233,7 @@ func Install(env paths.Env, exe string, o Options) (*Result, error) {
 			return nil, err
 		}
 	default:
-		return nil, fmt.Errorf("unknown method %q (systemd|cron|autostart)", method)
+		return nil, fmt.Errorf("unknown method %q (systemd|cron|autostart|task)", method)
 	}
 	return res, nil
 }
@@ -233,6 +254,11 @@ func Uninstall(env paths.Env, o Options) ([]string, error) {
 			}
 		}
 		done = append(done, "removed "+p)
+	}
+	if d, err := removeTask(env, o.DryRun); err != nil {
+		return done, err
+	} else {
+		done = append(done, d...)
 	}
 	if p := desktopPath(env); fileExists(p) {
 		if !o.DryRun {

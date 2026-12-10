@@ -11,6 +11,7 @@ import * as R from "./retentionAdmin";
 import { backfillUsageDaily, recordUsageDaily } from "./usageDaily";
 import { ensureSchema } from "./schema";
 import { installScript, releasePubkeyFor } from "./install";
+import { installPowerShell } from "./installps";
 import * as K from "./keys";
 import * as T from "./target";
 import * as O from "./overview";
@@ -52,6 +53,7 @@ function add(method: string, pattern: string, scope: Route["scope"], handler: Ro
 
 // ---- public ----
 add("GET", "/install.sh", "public", async (c) => installScript(c.req.url, releasePubkeyFor(c.env)));
+add("GET", "/install.ps1", "public", async (c) => installPowerShell(c.req.url, releasePubkeyFor(c.env)));
 // The policy is signed with the release key: the body is exactly JSON.stringify(policy/default.json) and the detached
 // signature over those bytes (policy/default.json.sig, written by agent/scripts/release.sh) rides in a header, so old
 // agents still parse the same body. POLICY_SIG (a Worker variable) replaces the file for the local e2e runs.
@@ -241,7 +243,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   }
   if (path === "/") return Response.redirect(`${url.origin}/app/`, 302);
   // everything below may touch D1 (only the static install script and the policy do not)
-  if (path !== "/install.sh" && path !== "/policy") await ensureSchema(env);
+  if (path !== "/install.sh" && path !== "/install.ps1" && path !== "/policy") await ensureSchema(env);
 
   const { route: r, p, pathExists } = matchRoute(req.method, path);
   const browser = path.startsWith("/app/api/");

@@ -6,7 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"syscall"
+
+	"foxsync/internal/platform"
 )
 
 var (
@@ -44,11 +45,11 @@ func lockRoot(root string) func() {
 	if err != nil {
 		return func() {}
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+	if err := platform.LockFile(f, true); err != nil {
 		f.Close()
 		return func() {}
 	}
-	return func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }
+	return func() { platform.UnlockFile(f); f.Close() }
 }
 
 // RegisterProfile: see registerProfile. Runs under the root's lock.

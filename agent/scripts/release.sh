@@ -2,8 +2,8 @@
 # Builds, signs and (optionally) uploads an agent release.
 #   bash agent/scripts/release.sh <version> [--skip-ui] [--upload | --upload-local <persist-dir>]
 #
-# 1. make ui + make cross with -X main.version=<version> (static linux amd64/arm64/armv7 binaries)
-# 2. writes dist/agent/manifest.json  {"version","files":{"foxsync-linux-<arch>":{"sha256","size"}},"published_at"}
+# 1. make ui + make cross with -X main.version=<version> (static linux amd64/arm64/armv7 and windows amd64 binaries)
+# 2. writes dist/agent/manifest.json  {"version","files":{"foxsync-linux-<arch>":{"sha256","size"},"foxsync-windows-amd64.exe":{...},"foxsyncw-windows-amd64.exe":{...}},"published_at"}
 # 3. signs the exact manifest bytes with the owner's ed25519 key ($FOXSYNC_SIGNING_KEY, default
 #    ~/.config/foxsync-release/signing.pem; refused when group/other can read it) -> manifest.json.sig
 #    (base64 of the raw signature), and verifies it against agent/internal/release/pubkey.pem
@@ -78,7 +78,7 @@ case "$(cd "$(dirname "$KEY")" && pwd -P)/" in "$REPO"/*) die "the signing key m
 
 command -v go >/dev/null || die "go not found"
 if [ "$SKIPUI" = 0 ]; then make -C "$AGENT" ui; fi
-rm -rf "$AGENT/bin/foxsync-linux-"*
+rm -rf "$AGENT/bin/foxsync-linux-"* "$AGENT/bin/foxsync-windows-amd64.exe" "$AGENT/bin/foxsyncw-windows-amd64.exe"
 make -C "$AGENT" cross VERSION="$VERSION" MIN_FLOOR="$MIN_VERSION"   # the floor is compiled into the binaries too
 
 OUT="$DIST/agent"
@@ -92,6 +92,13 @@ for arch in amd64 arm64 armv7; do
   sha="$(sha256sum "$OUT/$VERSION/$f" | cut -d' ' -f1)"
   size="$(stat -c %s "$OUT/$VERSION/$f")"
   FILES="${FILES:+$FILES,}\"$f\":{\"sha256\":\"$sha\",\"size\":$size}"
+done
+# the two Windows programs (DESIGN section 52): the console one and foxsyncw.exe (linked -H windowsgui, no console window)
+for f in foxsync-windows-amd64.exe foxsyncw-windows-amd64.exe; do
+cp "$AGENT/bin/$f" "$OUT/$VERSION/$f"
+sha="$(sha256sum "$OUT/$VERSION/$f" | cut -d' ' -f1)"
+size="$(stat -c %s "$OUT/$VERSION/$f")"
+FILES="$FILES,\"$f\":{\"sha256\":\"$sha\",\"size\":$size}"
 done
 MIN=""; [ -z "$MIN_VERSION" ] || MIN=",\"min_version\":\"$MIN_VERSION\""
 printf '{"version":"%s","files":{%s}%s,"published_at":"%s"}\n' "$VERSION" "$FILES" "$MIN" "$PUBLISHED" > "$OUT/manifest.json"
@@ -119,6 +126,7 @@ put() { # key file content-type
 }
 CMDS="$(
   for arch in amd64 arm64 armv7; do put "agent/$VERSION/foxsync-linux-$arch" "$OUT/$VERSION/foxsync-linux-$arch" application/octet-stream; done
+  for f in foxsync-windows-amd64.exe foxsyncw-windows-amd64.exe; do put "agent/$VERSION/$f" "$OUT/$VERSION/$f" application/octet-stream; done
   put "agent/$VERSION/manifest.json.sig" "$OUT/manifest.json.sig" text/plain
   put "agent/$VERSION/manifest.json" "$OUT/manifest.json" application/json
   case "$VERSION" in

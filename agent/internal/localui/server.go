@@ -74,9 +74,9 @@ type Server struct {
 	eng    engineCache
 	onb    *engine.Onboarding
 	jobs   *jobStore
-	addq   addQueue // the "Add to browser" queue (addqueue.go)
+	addq   addQueue             // the "Add to browser" queue (addqueue.go)
 	addRun func(*addItem) error // test seam: replaces the engine call of one queued add
-	opMu   sync.Mutex // one mutating operation at a time
+	opMu   sync.Mutex           // one mutating operation at a time
 
 	updMu         sync.Mutex
 	updCache      map[string]any

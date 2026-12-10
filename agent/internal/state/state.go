@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 
 	"filippo.io/age"
@@ -23,6 +22,7 @@ import (
 	"foxsync/internal/discover"
 	"foxsync/internal/fsutil"
 	"foxsync/internal/paths"
+	"foxsync/internal/platform"
 )
 
 type Mapping struct {
@@ -381,18 +381,14 @@ func (s *State) flock(name string, wait bool) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	how := syscall.LOCK_EX
-	if !wait {
-		how |= syscall.LOCK_NB
-	}
-	if err := syscall.Flock(int(f.Fd()), how); err != nil {
+	if err := platform.LockFile(f, wait); err != nil {
 		f.Close()
-		if err == syscall.EWOULDBLOCK {
+		if errors.Is(err, platform.ErrWouldBlock) {
 			return nil, ErrLocked
 		}
 		return nil, err
 	}
-	return func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, nil
+	return func() { platform.UnlockFile(f); f.Close() }, nil
 }
 
 // TryLock is used to keep two sync runs (or a daemon and a CLI) from racing.

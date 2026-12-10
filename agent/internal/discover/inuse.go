@@ -7,7 +7,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
+
+	"foxsync/internal/platform"
 )
 
 // InUse reports whether a browser currently has the profile open (DESIGN section 6.3): the
@@ -23,7 +24,7 @@ func InUse(dir string) (bool, string) {
 		}
 	}
 	for _, name := range []string{".parentlock", "parent.lock"} {
-		if held, err := fcntlHeld(filepath.Join(dir, name)); err == nil && held {
+		if held, err := platform.FileHeld(filepath.Join(dir, name)); err == nil && held {
 			return true, name + " is locked"
 		}
 	}
@@ -44,7 +45,7 @@ func lockTarget(target string) (bool, string) {
 	if !isLocalHost(host) {
 		return true, "lock held from another host (" + host + ")"
 	}
-	if err := syscall.Kill(pid, 0); err == nil || err == syscall.EPERM {
+	if platform.PidAlive(pid) {
 		return true, fmt.Sprintf("lock held by live pid %d", pid)
 	}
 	return false, "" // stale lock left behind by a crash
@@ -94,18 +95,4 @@ func hostsHas(ip net.IP) bool {
 		}
 	}
 	return false
-}
-
-// fcntlHeld probes whether another process holds a POSIX write lock on the file.
-func fcntlHeld(file string) (bool, error) {
-	f, err := os.Open(file)
-	if err != nil {
-		return false, err
-	}
-	defer f.Close()
-	fl := syscall.Flock_t{Type: syscall.F_WRLCK, Whence: 0, Start: 0, Len: 0}
-	if err := syscall.FcntlFlock(f.Fd(), syscall.F_GETLK, &fl); err != nil {
-		return false, err
-	}
-	return fl.Type != syscall.F_UNLCK, nil
 }

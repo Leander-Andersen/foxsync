@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"foxsync/internal/api"
+	"foxsync/internal/platform"
 )
 
 // Updater fetches, verifies and installs releases from one server.
@@ -186,6 +187,13 @@ type Result struct {
 	OnDisk   bool   // the installed binary already was the new version (an earlier `foxsync update`); nothing was downloaded
 }
 
+func (u *Updater) fileName() string {
+	if u.File != "" {
+		return u.File
+	}
+	return FileName()
+}
+
 func (u *Updater) exe() (string, error) {
 	p := u.Exe
 	if p == "" {
@@ -194,7 +202,8 @@ func (u *Updater) exe() (string, error) {
 			return "", err
 		}
 	}
-	return filepath.EvalSymlinks(p)
+	// the window-less copy on Windows (foxsyncw.exe) is made from foxsync.exe: that is the file an update replaces
+	return filepath.EvalSymlinks(platform.ConsoleExeFor(p))
 }
 
 // Apply installs the release described by the verified manifest m. It refuses a downgrade unless
@@ -214,99 +223,138 @@ func (u *Updater) Apply(ctx context.Context, m *Manifest, allowDowngrade bool) (
 			return res, fmt.Errorf("%w: %s is older than %s", ErrBelowFloor, m.Version, f)
 		}
 	}
-	if !st.Newer && !st.Older {
+	// a Windows pair that a rollback or a crash left half old counts as not current, so it is repaired from the manifest
+	repair := false
+	if e, err := u.exe(); err == nil && companionOf(u.fileName()) != "" {
+		repair = pairMarkerDiffers(filepath.Dir(e), m.Version)
+	}
+	if !st.Newer && !st.Older && !repair {
 		return res, nil // already current
 	}
-	if st.Newer {
+	if st.Newer && !repair {
 		if e, err := u.exe(); err == nil && InstalledVersion(e) == m.Version {
 			res.Updated, res.OnDisk = true, true
 			return res, nil
 		}
 	}
-	name := u.File
-	if name == "" {
-		name = FileName()
-	}
-	fi, ok := m.Files[name]
-	if !ok {
+	name := u.fileName()
+	if _, ok := m.Files[name]; !ok {
 		return res, fmt.Errorf("%w (%s)", ErrNoFile, name)
+	}
+	cname := companionOf(name)
+	if cname != "" {
+		if _, ok := m.Files[cname]; !ok {
+			return res, fmt.Errorf("%w (%s)", ErrNoFile, cname)
+		}
 	}
 	exe, err := u.exe()
 	if err != nil {
 		return res, err
 	}
 	dir := filepath.Dir(exe)
+	// Everything is downloaded and verified (size, sha256, magic) before anything on disk is touched, so a failed
+	// or interrupted download changes nothing.
+	tmpName, err := u.fetchFile(ctx, m, name, dir)
+	if err != nil {
+		return res, err
+	}
+	defer func() { _ = os.Remove(tmpName) }() // no-op after a successful rename
+	if cname == "" {
+		// u.raiseFloor runs before the new binary is in place: a crash in between must not lose the floor
+		prev, err := swapIn(tmpName, exe, func() { u.raiseFloor(m.MinVersion) })
+		if err != nil {
+			return res, err
+		}
+		res.Updated, res.Prev = true, prev
+		return res, nil
+	}
+	// Windows: two programs from the same signed manifest. The window-less one is swapped first (it is what the logon
+	// task starts), then the console one. If the second swap fails the first is put back, so a failure leaves the old
+	// working pair; a crash between the two leaves a new window-less program next to an old console program, both
+	// from signed releases, and the next update run sees foxsync.exe still old and repeats the whole update.
+	ctmp, err := u.fetchFile(ctx, m, cname, dir)
+	if err != nil {
+		return res, err
+	}
+	defer func() { _ = os.Remove(ctmp) }()
+	cexe := filepath.Join(dir, platform.GUIName)
+	writePairMarker(dir, "updating") // a crash from here on leaves a marker that makes the next run repair the pair
+	cprev, err := swapIn(ctmp, cexe, func() { u.raiseFloor(m.MinVersion) })
+	if err != nil {
+		return res, err
+	}
+	prev, err := swapIn(tmpName, exe, func() {})
+	if err != nil {
+		if rerr := undoSwap(cprev, cexe, restorePrev); rerr != nil {
+			return res, fmt.Errorf("%w (and the window-less program could not be put back: %v)", err, rerr)
+		}
+		return res, err
+	}
+	writePairMarker(dir, m.Version)
+	cleanOld(dir)
+	res.Updated, res.Prev = true, prev
+	return res, nil
+}
+
+// fetchFile downloads release file name of manifest m into a temp file in dir and checks size, sha256 and magic
+// against the signed manifest. It returns the temp file's name, or removes it and fails.
+func (u *Updater) fetchFile(ctx context.Context, m *Manifest, name, dir string) (string, error) {
+	fi := m.Files[name]
 	tmp, err := os.CreateTemp(dir, ".foxsync-update-*")
 	if err != nil {
-		return res, fmt.Errorf("cannot write next to %s: %w", exe, err)
+		return "", fmt.Errorf("cannot write next to %s: %w", dir, err)
 	}
 	tmpName := tmp.Name()
-	defer func() { _ = os.Remove(tmpName) }() // no-op after a successful rename
-
+	fail := func(err error) (string, error) {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return "", err
+	}
 	base, err := api.ParseServer(u.Server)
 	if err != nil {
-		_ = tmp.Close()
-		return res, err
+		return fail(err)
 	}
 	req, err := http.NewRequestWithContext(ctx, "GET", base.String()+"/agent/"+m.Version+"/"+name, nil)
 	if err != nil {
-		_ = tmp.Close()
-		return res, err
+		return fail(err)
 	}
 	resp, err := u.client().Do(req)
 	if err != nil {
-		_ = tmp.Close()
-		return res, fmt.Errorf("download: %w", err)
+		return fail(fmt.Errorf("download: %w", err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		_ = tmp.Close()
-		return res, fmt.Errorf("download: HTTP %d", resp.StatusCode)
+		return fail(fmt.Errorf("download: HTTP %d", resp.StatusCode))
 	}
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(resp.Body, fi.Size+1))
 	if err != nil {
-		_ = tmp.Close()
-		return res, fmt.Errorf("download: %w", err)
+		return fail(fmt.Errorf("download: %w", err))
 	}
 	if n != fi.Size {
-		_ = tmp.Close()
-		return res, fmt.Errorf("download size %d does not match the signed manifest (%d)", n, fi.Size)
+		return fail(fmt.Errorf("download size %d does not match the signed manifest (%d)", n, fi.Size))
 	}
 	if hex.EncodeToString(h.Sum(nil)) != fi.SHA256 {
-		_ = tmp.Close()
-		return res, errors.New("download sha256 does not match the signed manifest")
+		return fail(errors.New("download sha256 does not match the signed manifest"))
 	}
 	head := make([]byte, 4)
-	if _, err := tmp.ReadAt(head, 0); err != nil || string(head) != "\x7fELF" {
-		_ = tmp.Close()
-		return res, errors.New("download is not an ELF executable")
+	if _, err := tmp.ReadAt(head, 0); err != nil || !magicOK(name, head) {
+		if strings.HasSuffix(name, ".exe") {
+			return fail(errors.New("download is not a Windows executable"))
+		}
+		return fail(errors.New("download is not an ELF executable"))
 	}
 	if err := tmp.Chmod(0o755); err != nil {
-		_ = tmp.Close()
-		return res, err
+		return fail(err)
 	}
 	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return res, err
+		return fail(err)
 	}
 	if err := tmp.Close(); err != nil {
-		return res, err
+		_ = os.Remove(tmpName)
+		return "", err
 	}
-	// keep the old binary: hard link (same inode, so the running process is unaffected), copy as fallback
-	prev := exe + ".prev"
-	_ = os.Remove(prev)
-	if err := os.Link(exe, prev); err != nil {
-		if cerr := copyFile(exe, prev); cerr != nil {
-			return res, fmt.Errorf("cannot keep the previous binary: %w", cerr)
-		}
-	}
-	u.raiseFloor(m.MinVersion) // before the new binary is in place: a crash in between must not lose the floor
-	if err := os.Rename(tmpName, exe); err != nil {
-		return res, fmt.Errorf("replace binary: %w", err)
-	}
-	res.Updated, res.Prev = true, prev
-	return res, nil
+	return tmpName, nil
 }
 
 func copyFile(src, dst string) error {
@@ -337,18 +385,40 @@ func (u *Updater) Rollback() (string, error) {
 	if _, err := os.Stat(prev); err != nil {
 		return "", errors.New("there is no previous version to roll back to")
 	}
-	// the kept binary is an older release: never put back one below the floor (AS-7)
+	dir := filepath.Dir(exe)
+	gui := filepath.Join(dir, platform.GUIName)
+	// an update that was interrupted leaves the two programs from different releases: finish or repair it first
+	if pairMarkerIs(dir, "updating") {
+		return "", errors.New("an update was interrupted and the two programs may be from different releases; run foxsync update first, then roll back")
+	}
+	// the kept binaries are an older release: never put back one below the floor (AS-7); the window-less program is
+	// checked too (it answers `version` like the console one)
+	toRestore := []string{prev}
+	if _, err := os.Stat(gui + ".prev"); err == nil {
+		toRestore = append(toRestore, gui+".prev")
+	}
 	if f := u.floor(); f != "" {
-		v := InstalledVersion(prev)
-		if v == "" {
-			return "", fmt.Errorf("%w: the previous binary does not report its version, so it cannot be checked against the floor %s", ErrBelowFloor, f)
-		}
-		if c, err := Compare(v, f); err == nil && c < 0 {
-			return "", fmt.Errorf("%w: the previous version is %s, the oldest this computer accepts is %s", ErrBelowFloor, v, f)
+		for _, p := range toRestore {
+			v := InstalledVersion(p)
+			if v == "" {
+				return "", fmt.Errorf("%w: %s does not report its version, so it cannot be checked against the floor %s", ErrBelowFloor, filepath.Base(p), f)
+			}
+			if c, err := Compare(v, f); err == nil && c < 0 {
+				return "", fmt.Errorf("%w: %s is version %s, the oldest this computer accepts is %s", ErrBelowFloor, filepath.Base(p), v, f)
+			}
 		}
 	}
-	if err := os.Rename(prev, exe); err != nil {
+	if err := restorePrev(prev, exe); err != nil {
 		return "", err
+	}
+	// Windows: the window-less program goes back with it (only an update that installed both leaves this file)
+	if _, err := os.Stat(gui); err == nil {
+		writePairMarker(filepath.Dir(exe), "rolled back") // the next update run repairs the pair even at the same version
+	}
+	if _, err := os.Stat(gui + ".prev"); err == nil {
+		if err := restorePrev(gui+".prev", gui); err != nil {
+			return "", fmt.Errorf("the console program is back, the window-less one could not be restored: %w", err)
+		}
 	}
 	return exe, nil
 }
