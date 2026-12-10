@@ -9,7 +9,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
+
+	"foxsync/internal/platform"
 )
 
 // The Chromium family (DESIGN section 53): Chromium, Chrome, Brave, Vivaldi and Edge. A profile's "family" field in
@@ -248,7 +249,7 @@ func ChromiumInUse(root string) (bool, string) {
 	if strings.Contains(root, "/.var/app/") || strings.Contains(root, "/snap/") {
 		return true, "the browser's lock file is present (sandboxed browser)"
 	}
-	if err := syscall.Kill(pid, 0); err != nil && err != syscall.EPERM {
+	if !platform.PidAlive(pid) {
 		return false, "" // dead pid: a stale lock left by a crash
 	}
 	cmd, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
