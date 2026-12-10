@@ -11,8 +11,8 @@ import { Dialog } from "../ui";
 import { familyName } from "../format";
 import { QuotaBanner } from "./Account";
 import { UpdateBanner } from "./Settings";
-import type { Family, Layer, Overview as Ov, ProfileInfo } from "../types";
-import { LAYERS } from "../types";
+import type { Family, Overview as Ov, ProfileInfo } from "../types";
+import { FAMILIES, GECKO_FAMILIES, LAYERS, familiesOf } from "../types";
 
 export function Overview({ problems }: { problems: Problem[] }) {
   const { data: ov, loading, updatedAt } = useOverview();
@@ -278,7 +278,7 @@ function ProfileCard({ p, rows, ov }: { p: ProfileInfo; rows: VRow[]; ov: Ov }) 
   const h = health(rows, p);
   const fams = new Set<string>();
   rows.forEach((r) => fams.add(r.v.family));
-  (["firefox", "waterfox"] as Layer[]).forEach((l) => p.layers[l]?.head && fams.add(l));
+  LAYERS.forEach((l) => l !== "common" && p.layers[l]?.head && fams.add(l));
   const t = lastSync(rows);
   const total = LAYERS.reduce((n, l) => n + (p.layers[l]?.commits ?? 0), 0);
   const last = Math.max(0, ...LAYERS.map((l) => p.layers[l]?.last_commit_at ?? 0));
@@ -293,7 +293,7 @@ function ProfileCard({ p, rows, ov }: { p: ProfileInfo; rows: VRow[]; ov: Ov }) 
             {p.name}
           </a>
         </h3>
-        {(["firefox", "waterfox"] as const).map((f) => (
+        {familiesOf(p).map((f) => (
           <Chip key={f} family={f} absent={!fams.has(f)} />
         ))}
         <span class="right pstatus">
@@ -360,13 +360,13 @@ function AddAll({ ov }: { ov: Ov }) {
   const queue = useQueue();
   if (!lp.data) return null;
   // browsers that have a profile folder here; both when none is found (the setup walkthrough does the same)
-  const fams = (["firefox", "waterfox"] as const).filter((f) => lp.data!.some((x) => x.family === f));
-  const want = fams.length ? fams : (["firefox", "waterfox"] as const);
+  const fams = FAMILIES.filter((f) => lp.data!.some((x) => x.family === f));
+  const want = fams.length ? fams : GECKO_FAMILIES;
   const linked = new Set((ov.local ?? []).map((m) => m.logical_id + "/" + m.family));
   const pending = new Set(queue.filter(isActive).map((i) => i.logicalId + "/" + i.family));
   const missing: { key: string; p: ProfileInfo; family: Family }[] = [];
   for (const p of ov.profiles.filter((x) => !x.deleted_at))
-    for (const f of want) if (!linked.has(p.id + "/" + f) && !pending.has(p.id + "/" + f)) missing.push({ key: p.id + "/" + f, p, family: f });
+    for (const f of want.filter((w) => familiesOf(p).includes(w))) if (!linked.has(p.id + "/" + f) && !pending.has(p.id + "/" + f)) missing.push({ key: p.id + "/" + f, p, family: f });
   if (missing.length === 0) return null;
   return (
     <>

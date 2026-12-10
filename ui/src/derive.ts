@@ -1,6 +1,6 @@
 import type { DeviceInfo, Enrollment, Overview, ProfileInfo, VariantInfo } from "./types";
 
-const familyName = (f: string) => (f === "firefox" ? "Firefox" : f === "waterfox" ? "Waterfox" : f);
+const familyName = (f: string) => ({ firefox: "Firefox", waterfox: "Waterfox", chromium: "Chromium", chrome: "Chrome", brave: "Brave", vivaldi: "Vivaldi", edge: "Edge" } as Record<string, string>)[f] ?? f;
 
 export const STALE_DAYS = 14;
 const DAY = 86_400_000;

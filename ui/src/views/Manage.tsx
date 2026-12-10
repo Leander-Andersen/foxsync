@@ -2,7 +2,7 @@ import { useState } from "preact/hooks";
 import { familyName } from "../format";
 import { local, refresh, toast, useAsync } from "../store";
 import { enqueueAdd } from "../queue";
-import type { Family, JobState, LocalProfile, NewProfileResult, ProfileInfo } from "../types";
+import { FAMILIES, type Family, type JobState, LocalProfile, NewProfileResult, ProfileInfo } from "../types";
 import { Banner, ConfirmDialog, Dialog, ErrorBox, ProgressLines, Spinner, useAction } from "../ui";
 
 // Profile management dialogs of the local GUI. Every one of them has a CLI twin (DESIGN section 20):
@@ -13,7 +13,7 @@ function FamilyChoice({ value, onChange }: { value: Family; onChange: (f: Family
     <fieldset style="border:0;padding:0;margin:0">
       <legend class="field">Browser</legend>
       <div class="row">
-        {(["firefox", "waterfox"] as const).map((f) => (
+        {FAMILIES.map((f) => (
           <label class="row" key={f}>
             <input type="radio" name="family" checked={value === f} onChange={() => onChange(f)} /> {familyName(f)}
           </label>
@@ -172,7 +172,7 @@ export function CopyDialog({ p, onClose }: { p: ProfileInfo; onClose: () => void
 
 /** "Add to Firefox / Add to Waterfox": the linked variant (CLI: foxsync variant create). Confirming queues the job (queue.ts) and closes at once. */
 export function AddToBrowserDialog({ p, family, onClose }: { p: ProfileInfo; family: Family; onClose: () => void }) {
-  const other = family === "firefox" ? "Waterfox" : "Firefox";
+  const other = family === "firefox" ? "Waterfox" : family === "waterfox" ? "Firefox" : "other";
   const run = () => {
     enqueueAdd(p.id, p.name, family);
     onClose();

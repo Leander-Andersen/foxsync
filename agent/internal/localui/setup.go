@@ -195,7 +195,7 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 		ps, err := e.API.ListProfiles(ctx)
 		out := []map[string]string{}
 		for _, p := range ps {
-			out = append(out, map[string]string{"id": p.ID, "name": p.Name})
+			out = append(out, map[string]string{"id": p.ID, "name": p.Name, "family": p.FamilyOf()})
 		}
 		return map[string]any{"profiles": out}, err
 	})

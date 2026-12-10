@@ -643,7 +643,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 }
 
 func validLayer(l string) bool  { return l == "common" || l == "firefox" || l == "waterfox" }
-func validFamily(f string) bool { return f == "firefox" || f == "waterfox" }
+func validFamily(f string) bool { return discover.FamilyOf(f) != "" }
 
 // mustBeDiscovered: paths from the GUI must be a profile this machine's profiles.ini files list.
 func (s *Server) mustBeDiscovered(e *engine.Engine, path string) error {
@@ -656,7 +656,7 @@ func (s *Server) mustBeDiscovered(e *engine.Engine, path string) error {
 			return nil
 		}
 	}
-	return bad("that is not a profile listed by Firefox or Waterfox on this computer")
+	return bad("that is not a browser profile foxsync found on this computer")
 }
 
 // mappingsFor: the local variants of a logical profile, or just the one at path.

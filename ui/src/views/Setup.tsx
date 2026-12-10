@@ -3,6 +3,7 @@ import { familyName } from "../format";
 import { local, useAsync } from "../store";
 import { enqueueAdd } from "../queue";
 import type { Family, LocalProfile, SetupItem, SetupItemResult, SetupState } from "../types";
+import { FAMILIES, GECKO_FAMILIES, familiesOf } from "../types";
 import { Banner, Chip, ErrorBox, IconCheck, IconFox, Loading, Pill, ProgressLines, Spinner, useAction } from "../ui";
 import { KeyOfferForm } from "./KeyConfirm";
 
@@ -416,8 +417,8 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
   useEffect(() => {
     if (!lp.data || remote.loading || adds) return;
     // a new computer of an account: offer every synced profile in each browser installed here (both when none is found)
-    const fams = (["firefox", "waterfox"] as const).filter((f) => lp.data!.some((p) => p.family === f));
-    const want = fams.length ? fams : (["firefox", "waterfox"] as const);
+    const fams = FAMILIES.filter((f) => lp.data!.some((p) => p.family === f));
+    const want = fams.length ? fams : GECKO_FAMILIES;
     const linked = new Set(lp.data.filter((p) => p.logical_id).map((p) => p.logical_id + "/" + p.family));
     // ticked by default only when this computer has no profile with data of its own (a fresh computer, or only new empty
     // profiles): otherwise the owner is more likely to join one of those
@@ -442,7 +443,7 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
   }, [lp.data, remote.loading]);
   if ((lp.loading && !lp.data) || remote.loading || !rows || !adds) {
     if (lp.error) return <ErrorBox error={lp.error} retry={lp.reload} what="Could not list your browser profiles" />;
-    return <Loading what="Looking for Firefox and Waterfox profiles…" />;
+    return <Loading what="Looking for browser profiles…" />;
   }
   const upd = (i: number, f: Partial<Row>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...f } : r)));
   const chosen = rows.filter((r) => r.on);
@@ -491,10 +492,10 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
           </p>
           <ul class="plist" data-testid="setup-remote">
             {remoteList.map((x) => (
-              <li key={x.id} class={["firefox", "waterfox"].some((f) => adds[x.id + "/" + f]) ? "on" : ""}>
+              <li key={x.id} class={FAMILIES.some((f) => adds[x.id + "/" + f]) ? "on" : ""}>
                 <strong>{x.name}</strong>
                 <div class="row opts">
-                  {(["firefox", "waterfox"] as const).map((f) => {
+                  {familiesOf(x).map((f) => {
                     const k = x.id + "/" + f;
                     const here = !(k in adds) && lp.data!.some((p) => p.logical_id === x.id && p.family === f);
                     return (
@@ -527,7 +528,7 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
         <p class="muted small">No other profiles with data were found here.</p>
       ) : rows.length === 0 ? (
         <Banner level="info" title="No browser profiles found">
-          foxsync looked for Firefox (including Flatpak and Snap) and Waterfox. Start the browser once so it creates a profile, then rescan.
+          foxsync looked for Firefox (including Flatpak and Snap), Waterfox, Chromium, Chrome, Brave, Vivaldi and Edge. Start the browser once so it creates a profile, then rescan.
           <div style="margin-top:8px">
             <button class="btn" onClick={() => (setRows(null), lp.reload())}>
               Rescan

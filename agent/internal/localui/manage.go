@@ -20,7 +20,11 @@ import (
 func (s *Server) manageRoutes(mux *http.ServeMux) {
 	// the roots a new profile can go to, per browser
 	s.get(mux, "/local-api/profile-roots", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
-		return map[string]any{"firefox": nz(e.ProfileRoots(discover.Firefox)), "waterfox": nz(e.ProfileRoots(discover.Waterfox))}, nil
+		out := map[string]any{"firefox": nz(e.ProfileRoots(discover.Firefox)), "waterfox": nz(e.ProfileRoots(discover.Waterfox))}
+		for _, b := range discover.ChromiumBrowsers {
+			out[b] = nz(e.ChromiumRoots(b))
+		}
+		return out, nil
 	})
 	type createIn struct {
 		Family string `json:"family"`
@@ -29,7 +33,7 @@ func (s *Server) manageRoutes(mux *http.ServeMux) {
 	}
 	post(s, mux, "/local-api/profiles/create", "profile-create", func(ctx context.Context, e *engine.Engine, r *http.Request, in createIn, p progress) (any, error) {
 		if !validFamily(in.Family) {
-			return nil, bad("choose Firefox or Waterfox")
+			return nil, bad("choose a browser")
 		}
 		p("Creating an empty " + in.Family + " profile")
 		res, err := e.CreateEmptyProfile(in.Family, in.Name, in.Root)

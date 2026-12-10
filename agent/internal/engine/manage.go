@@ -267,6 +267,9 @@ func (e *Engine) CreateEmptyProfile(family, name, rootOverride string) (*NewProf
 	if err != nil {
 		return nil, err
 	}
+	if discover.IsChromium(family) {
+		return e.createChromiumEmpty(family, name, rootOverride)
+	}
 	root, err := e.KnownRoot(family, rootOverride)
 	if err != nil {
 		return nil, err
@@ -317,6 +320,9 @@ func (e *Engine) CopyIntoNewProfile(ctx context.Context, sel, family, name, root
 	name, err := validProfileName(name)
 	if err != nil {
 		return nil, err
+	}
+	if discover.IsChromium(family) {
+		return nil, errors.New("one-off copies into a new Chromium-family profile are not available yet; add the synced profile to the browser instead")
 	}
 	if family != discover.Firefox && family != discover.Waterfox {
 		return nil, errors.New("the browser must be firefox or waterfox")

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -21,11 +22,21 @@ type Browser struct {
 var names = map[string][]string{
 	"firefox":  {"firefox", "firefox-esr"},
 	"waterfox": {"waterfox", "waterfox-g", "waterfox-classic"},
+	"chromium": {"chromium", "chromium-browser"},
+	"chrome":   {"google-chrome", "google-chrome-stable"},
+	"brave":    {"brave-browser", "brave", "brave-browser-stable"},
+	"vivaldi":  {"vivaldi", "vivaldi-stable"},
+	"edge":     {"microsoft-edge", "microsoft-edge-stable"},
 }
 
 var flatpakIDs = map[string]string{
 	"firefox":  "org.mozilla.firefox",
 	"waterfox": "net.waterfox.waterfox",
+	"chromium": "org.chromium.Chromium",
+	"chrome":   "com.google.Chrome",
+	"brave":    "com.brave.Browser",
+	"vivaldi":  "com.vivaldi.Vivaldi",
+	"edge":     "com.microsoft.Edge",
 }
 
 // Find resolves the command for a family: $FOXSYNC_FIREFOX / $FOXSYNC_WATERFOX (a command line),
@@ -64,6 +75,12 @@ func Find(family string, configured map[string][]string) (*Browser, error) {
 // its name in profiles.ini with -P. extra are appended (e.g. --headless in tests).
 func (b *Browser) Command(profileDir, profileName string, extra []string) *exec.Cmd {
 	args := append([]string(nil), b.Argv[1:]...)
+	if isChromiumDir(profileDir) {
+		// Chromium family: the user-data directory and the profile folder inside it
+		args = append(args, "--user-data-dir="+filepath.Dir(profileDir), "--profile-directory="+filepath.Base(profileDir))
+		args = append(args, extra...)
+		return exec.Command(b.Argv[0], args...)
+	}
 	switch b.Kind {
 	case "flatpak", "snap":
 		args = append(args, "-no-remote", "-P", profileName)
@@ -72,6 +89,16 @@ func (b *Browser) Command(profileDir, profileName string, extra []string) *exec.
 	}
 	args = append(args, extra...)
 	return exec.Command(b.Argv[0], args...)
+}
+
+// isChromiumDir: a profile folder named like Chromium's (Default, Profile N) inside a directory with a Local State.
+func isChromiumDir(dir string) bool {
+	b := filepath.Base(dir)
+	if b != "Default" && !(strings.HasPrefix(b, "Profile ") && len(b) > 8) {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(filepath.Dir(dir), "Local State"))
+	return err == nil
 }
 
 // Start launches the browser detached from this process.

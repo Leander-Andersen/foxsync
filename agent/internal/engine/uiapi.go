@@ -384,7 +384,11 @@ func (e *Engine) Conflicts(ctx context.Context, lid string) ([]ConflictView, err
 	}
 	out := []ConflictView{}
 	rules := e.St.LoadConflictRules()
-	for _, layer := range e.allLayers() {
+	layers := e.allLayers()[:3]
+	if e.ProfileFamily(ctx, lid) == discover.FamilyChromium {
+		layers = append([]string{"common"}, discover.ChromiumBrowsers...)
+	}
+	for _, layer := range layers {
 		head, err := e.API.Head(ctx, lid, layer)
 		if err != nil {
 			return nil, err

@@ -1,0 +1,182 @@
+package engine
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"time"
+
+	"foxsync/internal/discover"
+	"foxsync/internal/fsutil"
+	"foxsync/internal/state"
+)
+
+// New profiles of the Chromium family (DESIGN section 53.6): a folder "Profile N" in the browser's user-data
+// directory, listed in its Local State so the browser shows it in the profile picker.
+
+// ChromiumRoot picks the user-data directory of a Chromium-family browser for a new profile: the override when it is a
+// known one, else the first known directory that has a Local State (the browser was started once).
+func (e *Engine) ChromiumRoot(browser, override string) (string, error) {
+	if !discover.IsChromium(browser) {
+		return "", errors.New("the browser must be one of chromium, chrome, brave, vivaldi, edge")
+	}
+	var known []string
+	for _, r := range discover.ChromiumRoots(e.St.Env.Home, e.Cfg.ExtraRoots) {
+		if r.Family == browser {
+			known = append(known, filepath.Clean(r.Path))
+		}
+	}
+	if override != "" {
+		abs, err := filepath.Abs(override)
+		if err != nil {
+			return "", err
+		}
+		for _, k := range known {
+			if k == filepath.Clean(abs) {
+				return k, nil
+			}
+		}
+		return "", fmt.Errorf("%s is not a %s folder foxsync knows (see: foxsync profiles)", override, discover.BrowserTitle(browser))
+	}
+	for _, k := range known {
+		if _, err := os.Stat(filepath.Join(k, "Local State")); err == nil {
+			return k, nil
+		}
+	}
+	return "", fmt.Errorf("no %s folder with a Local State was found; start %s once, or pass --root <dir>", discover.BrowserTitle(browser), discover.BrowserTitle(browser))
+}
+
+// registerChromiumProfile lists the profile folder in the user-data directory's Local State (profile.info_cache and
+// profile.profiles_order), keeping every other key as it is. The browser must not run. A copy of the old file is kept.
+func registerChromiumProfile(root, dir, name string) error {
+	path := filepath.Join(root, "Local State")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var doc map[string]any
+	if err := dec.Decode(&doc); err != nil {
+		return fmt.Errorf("Local State cannot be read, not changed: %w", err)
+	}
+	prof, _ := doc["profile"].(map[string]any)
+	if prof == nil {
+		prof = map[string]any{}
+		doc["profile"] = prof
+	}
+	ic, _ := prof["info_cache"].(map[string]any)
+	if ic == nil {
+		ic = map[string]any{}
+		prof["info_cache"] = ic
+	}
+	if _, ok := ic[dir]; ok {
+		return nil
+	}
+	ic[dir] = map[string]any{"name": name, "is_using_default_name": false, "is_ephemeral": false, "avatar_icon": "chrome://theme/IDR_PROFILE_AVATAR_26", "active_time": float64(time.Now().Unix())}
+	if ord, ok := prof["profiles_order"].([]any); ok {
+		prof["profiles_order"] = append(ord, dir)
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(doc); err != nil {
+		return err
+	}
+	if err := fsutil.WriteFileAtomic(path+".foxsync-bak", b, 0o600); err != nil {
+		return err
+	}
+	return fsutil.WriteFileAtomic(path, bytes.TrimSuffix(buf.Bytes(), []byte("\n")), 0o600)
+}
+
+// newChromiumProfileDir creates the next free "Profile N" folder in root and lists it. Refused while the browser runs.
+func (e *Engine) newChromiumProfileDir(root, name string) (string, error) {
+	if in, why := discover.ChromiumInUse(root); in {
+		return "", &ErrInUse{Why: why + "; close the browser first"}
+	}
+	n := 1
+	for {
+		if _, err := os.Stat(filepath.Join(root, "Profile "+strconv.Itoa(n))); os.IsNotExist(err) {
+			break
+		}
+		n++
+	}
+	dir := filepath.Join(root, "Profile "+strconv.Itoa(n))
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return "", err
+	}
+	if err := registerChromiumProfile(root, filepath.Base(dir), name); err != nil {
+		_ = os.Remove(dir)
+		return "", err
+	}
+	e.markOwned(dir)
+	return dir, nil
+}
+
+// ChromiumRoots lists, for the GUI, the user-data directories a new profile of the browser can go to.
+func (e *Engine) ChromiumRoots(browser string) []string {
+	var out []string
+	for _, r := range discover.ChromiumRoots(e.St.Env.Home, e.Cfg.ExtraRoots) {
+		if r.Family != browser {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(r.Path, "Local State")); err == nil {
+			out = append(out, r.Path)
+		}
+	}
+	return out
+}
+
+func (e *Engine) createChromiumEmpty(browser, name, rootOverride string) (*NewProfileResult, error) {
+	root, err := e.ChromiumRoot(browser, rootOverride)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := e.newChromiumProfileDir(root, name)
+	if err != nil {
+		return nil, err
+	}
+	return &NewProfileResult{Family: browser, Name: name, Path: dir, Root: root,
+		Warnings: []string{"listed in the browser's Local State"}}, nil
+}
+
+func (e *Engine) createChromiumVariant(ctx context.Context, maps []state.Mapping, browser, rootOverride string) (*VariantResult, error) {
+	src := maps[0]
+	if f := e.ProfileFamily(ctx, src.LogicalID); f != "" && f != discover.FamilyChromium {
+		return nil, e.checkSameFamily(ctx, src.LogicalID, browser)
+	}
+	root, err := e.ChromiumRoot(browser, rootOverride)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := e.newChromiumProfileDir(root, src.LogicalName)
+	if err != nil {
+		return nil, err
+	}
+	res := &VariantResult{Created: true, Root: root}
+	m := state.Mapping{Path: filepath.Clean(dir), Family: browser, LogicalID: src.LogicalID, LogicalName: src.LogicalName}
+	if err := e.fillChromium(ctx, m, res); err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+// fillChromium links an empty Chromium profile folder and restores the synced profile into it.
+func (e *Engine) fillChromium(ctx context.Context, m state.Mapping, res *VariantResult) error {
+	if err := e.updateCfg(func(c *state.Config) error { c.SetMapping(m); return nil }); err != nil {
+		return err
+	}
+	res.Mapping = m
+	rr, err := e.RestoreProfile(ctx, m, RestoreOpts{})
+	if err != nil {
+		return fmt.Errorf("profile registered at %s, but filling it failed: %w", m.Path, err)
+	}
+	res.Restore = rr
+	res.Warnings = append(res.Warnings, rr.Apply.Warnings...)
+	return nil
+}

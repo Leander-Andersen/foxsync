@@ -538,6 +538,22 @@ type Profile struct {
 	Name  string             `json:"name"`
 	Heads map[string]*string `json:"heads"`
 	KeyID string             `json:"key_id"`
+	// Family: "gecko" (Firefox, Waterfox) or "chromium"; an older server sends none (= gecko).
+	Family string `json:"family,omitempty"`
+}
+
+// FamilyOf is the browser family of the profile: what the server says, else what its layers say (an older server sends
+// no family). A profile that has no browser layer yet counts as the Firefox family.
+func (p Profile) FamilyOf() string {
+	if p.Family == "chromium" {
+		return "chromium"
+	}
+	for _, b := range []string{"chromium", "chrome", "brave", "vivaldi", "edge"} {
+		if h := p.Heads[b]; h != nil && *h != "" {
+			return "chromium"
+		}
+	}
+	return "gecko"
 }
 
 func (c *Client) ListProfiles(ctx context.Context) ([]Profile, error) {
@@ -580,9 +596,12 @@ func (c *Client) ListDeletedProfiles(ctx context.Context) ([]DeletedProfile, err
 }
 
 // CreateProfile makes a logical profile. keyID "" uses the account's primary key (the server's default).
-func (c *Client) CreateProfile(ctx context.Context, name, keyID string) (*Profile, error) {
+func (c *Client) CreateProfile(ctx context.Context, name, keyID, family string) (*Profile, error) {
 	var p Profile
 	body := map[string]string{"name": name}
+	if family == "chromium" {
+		body["family"] = family
+	}
 	if keyID != "" {
 		body["key_id"] = keyID
 	}
