@@ -33,7 +33,8 @@ export function bytes(n: number | null | undefined): string {
 }
 
 export const shortId = (id: string | null | undefined) => (id ? id.slice(-8) : "-");
-export const familyName = (f: string) => (f === "firefox" ? "Firefox" : f === "waterfox" ? "Waterfox" : f === "common" ? "Common" : f);
+const FAMILY_NAMES: Record<string, string> = { firefox: "Firefox", waterfox: "Waterfox", chromium: "Chromium", chrome: "Chrome", brave: "Brave", vivaldi: "Vivaldi", edge: "Edge", common: "Common" };
+export const familyName = (f: string) => FAMILY_NAMES[f] ?? f;
 export const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
 export { fingerprint } from "./fingerprint";

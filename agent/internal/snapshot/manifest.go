@@ -28,10 +28,24 @@ import (
 )
 
 // ManifestVersion is the version writers produce; ParseManifest also reads MinManifestVersion.
+//
+// Version 3 (0.11.0, DESIGN section 53) is written only for layers of the Chromium family (Fam is "chromium"): an agent
+// that does not know the family refuses it as an unsupported version instead of writing Chromium files into a
+// Firefox profile.
 const (
-	ManifestVersion    = 2
-	MinManifestVersion = 1
+	ManifestVersion       = 2
+	ManifestVersionChrome = 3
+	MinManifestVersion    = 1
+	FamChromium           = "chromium"
 )
+
+// VersionFor is the manifest version a writer produces for a layer of the given browser family ("" = Firefox family).
+func VersionFor(fam string) int {
+	if fam == FamChromium {
+		return ManifestVersionChrome
+	}
+	return ManifestVersion
+}
 
 type FileEntry struct {
 	Mode   uint32   `json:"mode"`
@@ -92,6 +106,10 @@ type Manifest struct {
 	// agents ignore it, and a manifest without it is dated by its commit time.
 	ChangedAt map[string]int64 `json:"changed_at,omitempty"`
 	Look      *Look            `json:"look,omitempty"` // common layer only (section 45)
+	// Fam is the browser family the layer belongs to; empty = the Firefox family. "chromium" layers hold a Chromium-family
+	// profile: Prefs maps a dotted setting name to the JSON text of its value, Bookmarks is the tree of the Bookmarks file
+	// (DESIGN section 53).
+	Fam string `json:"fam,omitempty"`
 }
 
 var extIDRE = regexp.MustCompile(`^[A-Za-z0-9@._{}+=-]{1,200}$`)
@@ -163,8 +181,11 @@ func ParseManifest(b []byte) (*Manifest, error) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		return nil, fmt.Errorf("manifest: %w", err)
 	}
-	if m.V < MinManifestVersion || m.V > ManifestVersion {
+	if m.V < MinManifestVersion || m.V > ManifestVersionChrome {
 		return nil, fmt.Errorf("manifest: unsupported version %d", m.V)
+	}
+	if (m.Fam != "" && m.Fam != FamChromium) || (m.V == ManifestVersionChrome) != (m.Fam == FamChromium) {
+		return nil, errors.New("manifest: unknown browser family")
 	}
 	if m.Gen < 0 || m.CreatedAt < 0 {
 		return nil, errors.New("manifest: bad generation")
@@ -198,7 +219,11 @@ func ParseManifest(b []byte) (*Manifest, error) {
 		return nil, err
 	}
 	if m.Bookmarks != nil {
-		if err := m.Bookmarks.Validate(); err != nil {
+		validate := m.Bookmarks.Validate
+		if m.Fam == FamChromium {
+			validate = m.Bookmarks.ValidateChromium
+		}
+		if err := validate(); err != nil {
 			return nil, fmt.Errorf("manifest: %w", err)
 		}
 	}
@@ -313,7 +338,7 @@ func (m *Manifest) Stamp(profileID, layer, parent string, parentGens []int64, fl
 	for _, p := range parentGens {
 		g = max(g, p)
 	}
-	m.V, m.ProfileID, m.Layer, m.Parent, m.Gen, m.CreatedAt = ManifestVersion, profileID, layer, parent, g+1, now
+	m.V, m.ProfileID, m.Layer, m.Parent, m.Gen, m.CreatedAt = VersionFor(m.Fam), profileID, layer, parent, g+1, now
 }
 
 // CheckIdentity verifies, for a manifest read from the server, that it belongs to the profile and layer the caller asked
@@ -341,7 +366,7 @@ func Canonical(raw []byte) []byte {
 	if err != nil {
 		return raw
 	}
-	m.V, m.ProfileID, m.Parent, m.Gen, m.CreatedAt = ManifestVersion, "", "", 0, 0
+	m.V, m.ProfileID, m.Parent, m.Gen, m.CreatedAt = VersionFor(m.Fam), "", "", 0, 0
 	m.Conflicts = nil
 	m.ChangedAt = nil
 	if m.Bookmarks != nil && m.Bookmarks.Tombstones != nil {

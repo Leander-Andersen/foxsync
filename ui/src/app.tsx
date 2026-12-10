@@ -4,6 +4,7 @@ import type { LocalBackend } from "./backend";
 import { attentionCount, liveDevices, missingKeys, problems, tabTitle } from "./derive";
 import { Banner, IconAlert, IconDevices, IconFolder, IconFox, IconGear, IconHome, IconMerge, IconUser, Loading, Toasts } from "./ui";
 import { backend, isLocal, local, remote, setSession, startPolling, useAsync, useOverview, useRoute } from "./store";
+import { familyName } from "./format";
 import type { LocalStatus, Session, UiConfig } from "./types";
 import { Account } from "./views/Account";
 import { Admin } from "./views/Admin";
@@ -112,7 +113,7 @@ function Shell({ config, status, session, noAccount, reloadSession }: { config: 
     ...(unreg.data ?? []).map((p) => ({
       id: `u:${p.path}`,
       level: "warn" as const,
-      title: `"${p.name}" is no longer in ${p.family === "waterfox" ? "Waterfox" : "Firefox"}'s profile list`,
+      title: `"${p.name}" is no longer in ${familyName(p.family)}'s profile list`,
       detail: `It is linked to "${p.logical_name ?? "a synced profile"}" and still syncs, but the browser does not show it. If you removed it there on purpose, unlink it; otherwise list it again with Re-register.`,
       href: `#/local/${encodeURIComponent(p.path)}`,
       action: "Fix",

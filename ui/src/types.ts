@@ -1,7 +1,12 @@
-export type Family = "firefox" | "waterfox";
-export type Layer = "common" | "firefox" | "waterfox";
-export const LAYERS: Layer[] = ["common", "firefox", "waterfox"];
-export const FAMILIES: Family[] = ["firefox", "waterfox"];
+/** A browser. The Firefox family is firefox + waterfox, the Chromium family chromium, chrome, brave, vivaldi, edge (DESIGN section 53). */
+export type Family = "firefox" | "waterfox" | "chromium" | "chrome" | "brave" | "vivaldi" | "edge";
+export type Layer = "common" | Family;
+export const GECKO_FAMILIES: Family[] = ["firefox", "waterfox"];
+export const CHROMIUM_FAMILIES: Family[] = ["chromium", "chrome", "brave", "vivaldi", "edge"];
+export const LAYERS: Layer[] = ["common", ...GECKO_FAMILIES, ...CHROMIUM_FAMILIES];
+export const FAMILIES: Family[] = [...GECKO_FAMILIES, ...CHROMIUM_FAMILIES];
+/** The browsers a synced profile can live in: its own browser family (a profile never links across families). */
+export const familiesOf = (p: { family?: string } | undefined | null): Family[] => (p?.family === "chromium" ? CHROMIUM_FAMILIES : GECKO_FAMILIES);
 
 export interface LayerInfo {
   head: string | null;
@@ -19,6 +24,8 @@ export interface ProfileInfo {
   key_id?: string | null;
   created_at: number;
   deleted_at: number | null;
+  /** "gecko" (Firefox, Waterfox) or "chromium"; absent from an older server = gecko */
+  family?: "gecko" | "chromium";
   layers: Record<Layer, LayerInfo>;
 }
 export interface GuardState {
@@ -304,7 +311,7 @@ export interface LookView {
   theme_fg?: string;
   theme_bg?: string;
   from?: string;
-  family?: "firefox" | "waterfox";
+  family?: Family;
 }
 export interface Conflict {
   id: string;

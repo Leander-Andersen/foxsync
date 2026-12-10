@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"foxsync/internal/api"
+	"foxsync/internal/discover"
 	"foxsync/internal/merge"
 	"foxsync/internal/policy"
 	"foxsync/internal/snapshot"
@@ -110,7 +111,7 @@ func (e *Engine) pushProfile(ctx context.Context, m state.Mapping) ([]LayerResul
 }
 
 func (e *Engine) pushStaged(ctx context.Context, m state.Mapping, idx *snapshot.FileIndex) ([]LayerResult, error) {
-	st, err := e.stage(m.Path, idx)
+	st, err := e.stage(m, idx)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot %s: %w", m.Path, err)
 	}
@@ -498,7 +499,13 @@ func (e *Engine) applyMerged(ctx context.Context, m state.Mapping, results []Lay
 }
 
 // stage snapshots a profile with the platform versions this device knows about.
-func (e *Engine) stage(path string, idx *snapshot.FileIndex) (*snapshot.Staged, error) {
-	live, _ := inUse(path)
-	return snapshot.StageWith(path, e.St.TmpDir(), e.Pol, snapshot.StageOpts{Platform: e.PlatformVersions(), Live: live, Index: idx})
+func (e *Engine) stage(m state.Mapping, idx *snapshot.FileIndex) (*snapshot.Staged, error) {
+	live, _ := inUse(m.Path)
+	if isChromium(m) {
+		return snapshot.StageChromium(m.Path, e.St.TmpDir(), e.Pol, snapshot.StageOpts{Live: live})
+	}
+	return snapshot.StageWith(m.Path, e.St.TmpDir(), e.Pol, snapshot.StageOpts{Platform: e.PlatformVersions(), Live: live, Index: idx})
 }
+
+// isChromium says whether a linked profile belongs to the Chromium family (DESIGN section 53).
+func isChromium(m state.Mapping) bool { return discover.IsChromium(m.Family) }

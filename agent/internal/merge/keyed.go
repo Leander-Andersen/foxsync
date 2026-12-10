@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"foxsync/internal/chromium"
 	"os"
 	"path/filepath"
 	"sort"
@@ -190,6 +191,21 @@ func (m *merger) keyedFile(path, kind string, bv snapshot.FileEntry, bok bool, l
 // history merges places.sqlite: later file wins, plus a union of the loser's history rows.
 // ok=false (unknown schema, differing schemas, any failure) falls back to the opaque rule.
 func (m *merger) history(path string, lv, rv snapshot.FileEntry) (snapshot.FileEntry, bool) {
+	return m.historyWith(lv, rv, func(w, l, o string) ([]string, error) {
+		hs, err := places.MergeHistory(w, l, o)
+		return hs.Clashes, err
+	})
+}
+
+// chromeHistory is history for the History database of a Chromium-family profile (DESIGN section 53.5).
+func (m *merger) chromeHistory(lv, rv snapshot.FileEntry) (snapshot.FileEntry, bool) {
+	return m.historyWith(lv, rv, func(w, l, o string) ([]string, error) {
+		_, err := chromium.MergeHistory(w, l, o)
+		return nil, err
+	})
+}
+
+func (m *merger) historyWith(lv, rv snapshot.FileEntry, union func(winner, loser, out string) ([]string, error)) (snapshot.FileEntry, bool) {
 	winLocal := m.laterF(lv, rv)
 	win, lose := lv, rv
 	if !winLocal {
@@ -215,8 +231,8 @@ func (m *merger) history(path string, lv, rv snapshot.FileEntry) (snapshot.FileE
 	if os.WriteFile(wp, wb, 0o600) != nil || os.WriteFile(lp, lb, 0o600) != nil {
 		return snapshot.FileEntry{}, false
 	}
-	if hs, err := places.MergeHistory(wp, lp, op); err == nil {
-		m.notes = append(m.notes, hs.Clashes...)
+	if notes, err := union(wp, lp, op); err == nil {
+		m.notes = append(m.notes, notes...)
 	} else {
 		return snapshot.FileEntry{}, false
 	}

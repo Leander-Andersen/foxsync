@@ -65,7 +65,7 @@ func (e *Engine) CopySettings(ctx context.Context, rq SettingsCopyReq) (*Setting
 			return nil, err
 		}
 		if fam != discover.Firefox && fam != discover.Waterfox {
-			return nil, errors.New("the browser must be firefox or waterfox")
+			return nil, errors.New("the browser must be firefox or waterfox (settings are not copied between Chromium-family browsers yet)")
 		}
 		t := settingscopy.Profile{Path: "(new profile) " + name, Family: fam, New: true}
 		if !rq.DryRun {

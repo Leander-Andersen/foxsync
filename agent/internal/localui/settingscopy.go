@@ -31,7 +31,7 @@ func (s *Server) settingsCopyRoutes(mux *http.ServeMux) {
 				}
 			}
 			if in.New != "" && in.Family != "" && !validFamily(in.Family) {
-				return nil, bad("choose Firefox or Waterfox")
+				return nil, bad("choose a browser")
 			}
 			if len(in.Categories) == 0 {
 				return nil, bad("choose at least one thing to copy")

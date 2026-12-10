@@ -122,6 +122,7 @@ func oneLineReason(err error) string {
 
 // Staged is a consistent, private copy of everything syncable in a profile.
 type Staged struct {
+	Fam       string // "" = Firefox family, FamChromium (DESIGN section 53)
 	Dir       string
 	Files     map[string]*StagedFile
 	Exts      map[string]*StagedExt
@@ -722,7 +723,7 @@ func (c ChunkRef) Read() ([]byte, error) {
 // native layer holds the browser family's own files and prefs. Chunk ids are HMACs of the
 // plaintext chunk; the returned ChunkRefs (deduplicated) say where to read each one.
 func BuildLayer(s *Staged, layer, target string, keys *crypt.Keys) (*Manifest, []ChunkRef, error) {
-	m := &Manifest{V: ManifestVersion, Layer: layer, Files: map[string]FileEntry{}}
+	m := &Manifest{V: VersionFor(s.Fam), Fam: s.Fam, Layer: layer, Files: map[string]FileEntry{}}
 	if len(s.Prefs[target]) > 0 {
 		m.Prefs = map[string]any(s.Prefs[target])
 	}

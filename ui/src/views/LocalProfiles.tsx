@@ -3,6 +3,7 @@ import { useState } from "preact/hooks";
 import { bytes, familyName, plural } from "../format";
 import { go, local, refresh, toast, useAsync, useOverview } from "../store";
 import type { JobState, LocalProfile, ProfileInfo, TrashEntry } from "../types";
+import { FAMILIES } from "../types";
 import { Banner, Chip, ConfirmDialog, Dialog, Path, Empty, ErrorBox, IconChevron, Loading, PageHead, Pill, ProgressLines, RefreshBar, Spinner, useAction } from "../ui";
 import { DeleteLocalDialog, NewProfileDialog, UnlinkDialog } from "./Manage";
 
@@ -13,13 +14,13 @@ export function LocalProfiles() {
   const [unlinking, setUnlinking] = useState<LocalProfile | null>(null);
   const [deleting, setDeleting] = useState<LocalProfile | null>(null);
   const [creating, setCreating] = useState(false);
-  if (lp.loading && !lp.data) return <Loading what="Looking for Firefox and Waterfox profiles…" />;
+  if (lp.loading && !lp.data) return <Loading what="Looking for browser profiles…" />;
   if (lp.error) return <ErrorBox error={lp.error} retry={lp.reload} what="Could not list local profiles" />;
   const ps = lp.data!;
   const roots = [...new Set(ps.map((p) => p.family + "\0" + p.root))];
   return (
     <>
-      <PageHead title="This computer" sub="Firefox and Waterfox profiles found here, and which are linked to a synced profile.">
+      <PageHead title="This computer" sub="Browser profiles found here (Firefox, Waterfox, Chromium, Chrome, Brave, Vivaldi, Edge), and which are linked to a synced profile.">
         <button class="btn primary" data-testid="new-profile" onClick={() => setCreating(true)}>
           New empty profile…
         </button>
@@ -27,7 +28,7 @@ export function LocalProfiles() {
       </PageHead>
       {ps.length === 0 ? (
         <Empty title="No browser profiles found">
-          <p>foxsync looked in the usual places for Firefox (including Flatpak and Snap) and Waterfox. Start the browser once so it creates a profile, then rescan.</p>
+          <p>foxsync looked in the usual places for Firefox (including Flatpak and Snap), Waterfox, Chromium, Chrome, Brave, Vivaldi and Edge. Start the browser once so it creates a profile, then rescan.</p>
         </Empty>
       ) : (
         roots.map((k) => {
@@ -143,7 +144,7 @@ export function LocalProfileDetail({ path }: { path: string }) {
   const [linking, setLinking] = useState(false);
   const [unlinking, setUnlinking] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  if (lp.loading && !lp.data) return <Loading what="Looking for Firefox and Waterfox profiles…" />;
+  if (lp.loading && !lp.data) return <Loading what="Looking for browser profiles…" />;
   if (lp.error) return <ErrorBox error={lp.error} retry={lp.reload} what="Could not list local profiles" />;
   const p = (lp.data ?? []).find((x) => x.path === path);
   if (!p)
@@ -414,7 +415,7 @@ function TrashSection({ onChanged }: { onChanged: () => void }) {
 }
 
 function layerFamilies(x: ProfileInfo): string[] {
-  return (["firefox", "waterfox"] as const).filter((f) => x.layers?.[f]?.head).map((f) => familyName(f));
+  return FAMILIES.filter((f) => x.layers?.[f]?.head).map((f) => familyName(f));
 }
 
 function LinkDialog({ p, onClose }: { p: LocalProfile; onClose: () => void }) {

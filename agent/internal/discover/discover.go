@@ -100,9 +100,18 @@ func Discover(home string, extra []Root) ([]Profile, error) {
 			out = append(out, p)
 		}
 	}
+	for _, r := range ChromiumRoots(home, extra) {
+		for _, p := range readChromiumRoot(r) {
+			if seen[p.Path] {
+				continue
+			}
+			seen[p.Path] = true
+			out = append(out, p)
+		}
+	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Family != out[j].Family {
-			return out[i].Family < out[j].Family
+			return browserRank(out[i].Family) < browserRank(out[j].Family)
 		}
 		// profile-group members first (by store, then the store's own order), then classic ones by name
 		if (out[i].Group != "") != (out[j].Group != "") {
@@ -117,6 +126,22 @@ func Discover(home string, extra []Root) ([]Profile, error) {
 		return out[i].Name < out[j].Name
 	})
 	return out, nil
+}
+
+// browserRank orders the browsers in listings: Firefox, Waterfox, then the Chromium family.
+func browserRank(b string) int {
+	switch b {
+	case Firefox:
+		return 0
+	case Waterfox:
+		return 1
+	}
+	for i, c := range ChromiumBrowsers {
+		if c == b {
+			return 2 + i
+		}
+	}
+	return 100
 }
 
 func resolve(root, p string, isRelative bool) string {

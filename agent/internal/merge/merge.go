@@ -194,6 +194,7 @@ type merger struct {
 	o                  Options
 	newBlob            map[string][]byte
 	out                []snapshot.ConflictEntry
+	fam                string                   // browser family of the layer being merged (snapshot.FamChromium or "")
 	rConf              []snapshot.ConflictEntry // the remote head's conflict list
 	lCreated, rCreated int64
 	noBase             bool
@@ -255,11 +256,17 @@ func Merge(base, local, remote *snapshot.Manifest, o Options) (*Result, error) {
 	if local == nil || remote == nil {
 		return nil, fmt.Errorf("merge needs local and remote")
 	}
-	m := &merger{o: o, newBlob: map[string][]byte{}, lAts: local.ChangedAt, rAts: remote.ChangedAt, rConf: remote.Conflicts, noBase: noBase, lCreated: local.CreatedAt, rCreated: remote.CreatedAt}
+	if local.Fam != remote.Fam {
+		return nil, fmt.Errorf("the synced layer belongs to the other browser family (Firefox and Chromium profiles cannot be merged); nothing was changed")
+	}
+	m := &merger{o: o, newBlob: map[string][]byte{}, lAts: local.ChangedAt, rAts: remote.ChangedAt, rConf: remote.Conflicts, noBase: noBase, lCreated: local.CreatedAt, rCreated: remote.CreatedAt, fam: local.Fam}
 	// the writer stamps the merged manifest (version 2 identity) before it is committed
-	out := &snapshot.Manifest{V: remote.V, Layer: remote.Layer, Files: map[string]snapshot.FileEntry{}}
+	out := &snapshot.Manifest{V: remote.V, Layer: remote.Layer, Files: map[string]snapshot.FileEntry{}, Fam: remote.Fam}
+	if out.Fam == "" {
+		out.Fam = local.Fam
+	}
 	if out.V == 0 {
-		out.V = snapshot.ManifestVersion
+		out.V = snapshot.VersionFor(out.Fam)
 	}
 	if out.Layer == "" {
 		out.Layer = local.Layer
@@ -577,6 +584,11 @@ func (m *merger) fileConflict(k string, bv snapshot.FileEntry, bok bool, lv snap
 	}
 	if k == "places.sqlite" {
 		if e, ok := m.history(k, lv, rv); ok {
+			return e, nil
+		}
+	}
+	if k == "History" && m.fam == snapshot.FamChromium {
+		if e, ok := m.chromeHistory(lv, rv); ok {
 			return e, nil
 		}
 	}

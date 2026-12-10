@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"foxsync/internal/api"
+	"foxsync/internal/discover"
 	"foxsync/internal/state"
 )
 
@@ -70,6 +71,11 @@ func (e *Engine) LinkWith(ctx context.Context, sel, newName, toID, intent string
 		return e.continueLink(ctx, cur, intent)
 	}
 	m := state.Mapping{Path: p.Path, Family: p.Family}
+	if toID != "" {
+		if err := e.checkSameFamily(ctx, toID, p.Family); err != nil {
+			return nil, err
+		}
+	}
 	if p.Empty && newName != "" {
 		return nil, fmt.Errorf("%s was never used, so there is nothing to upload as a new synced profile; link it to an existing one with --to <logical-id> (it is then filled from that profile)", p.Path)
 	}
@@ -86,7 +92,7 @@ func (e *Engine) LinkWith(ctx context.Context, sel, newName, toID, intent string
 		if err != nil {
 			return nil, err
 		}
-		lp, err := e.API.CreateProfile(ctx, newName, kid)
+		lp, err := e.API.CreateProfile(ctx, newName, kid, discover.FamilyOf(p.Family))
 		if err != nil {
 			return nil, err
 		}

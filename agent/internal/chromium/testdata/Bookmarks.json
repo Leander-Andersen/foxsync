@@ -1,0 +1,89 @@
+{
+   "checksum": "250cb31ff0dd6d56505496081b1f1ece",
+   "roots": {
+      "bookmark_bar": {
+         "children": [ {
+            "children": [ {
+               "date_added": "13441205473172968",
+               "date_last_used": "0",
+               "guid": "cd586d00-adfc-4895-a3f8-118a43251d09",
+               "id": "6",
+               "meta_info": {
+                  "power_bookmark_meta": ""
+               },
+               "name": "Example åø",
+               "type": "url",
+               "url": "https://example.org/a"
+            }, {
+               "date_added": "13441205473174718",
+               "date_last_used": "0",
+               "guid": "69e956f3-7e37-4dff-b8a3-24de04044f96",
+               "id": "7",
+               "meta_info": {
+                  "power_bookmark_meta": ""
+               },
+               "name": "Second",
+               "type": "url",
+               "url": "https://example.org/b?x=1&y=2"
+            } ],
+            "date_added": "13441205473167199",
+            "date_last_used": "0",
+            "date_modified": "13441205473174718",
+            "guid": "89cc1966-1b3f-4962-b44b-612f10bf6629",
+            "id": "5",
+            "name": "Work",
+            "type": "folder"
+         }, {
+            "date_added": "13441205473175586",
+            "date_last_used": "0",
+            "guid": "950def09-a9c3-480d-9e7b-80e4db204f0c",
+            "id": "8",
+            "meta_info": {
+               "power_bookmark_meta": ""
+            },
+            "name": "Docs",
+            "type": "url",
+            "url": "https://example.org/docs"
+         } ],
+         "date_added": "13441205473103403",
+         "date_last_used": "0",
+         "date_modified": "13441205473175586",
+         "guid": "0bc5d13f-2cba-5d74-951f-3f233fe6c908",
+         "id": "1",
+         "name": "Bookmarks bar",
+         "type": "folder"
+      },
+      "other": {
+         "children": [ {
+            "date_added": "13441205473188801",
+            "date_last_used": "0",
+            "guid": "89639443-2fff-44e8-8214-f63a5d441670",
+            "id": "9",
+            "meta_info": {
+               "power_bookmark_meta": ""
+            },
+            "name": "Other one",
+            "type": "url",
+            "url": "https://example.net/"
+         } ],
+         "date_added": "13441205473103403",
+         "date_last_used": "0",
+         "date_modified": "13441205473188801",
+         "guid": "82b081ec-3dd3-529c-8475-ab6c344590dd",
+         "id": "2",
+         "name": "Other bookmarks",
+         "type": "folder"
+      },
+      "synced": {
+         "children": [  ],
+         "date_added": "13441205473103403",
+         "date_last_used": "0",
+         "date_modified": "0",
+         "guid": "4cf2e351-0e85-532b-bb37-df045d8f8d0f",
+         "id": "3",
+         "name": "Mobile bookmarks",
+         "type": "folder"
+      }
+   },
+   "version": 1
+}

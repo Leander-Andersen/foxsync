@@ -240,10 +240,39 @@ func (t *Tree) Counts() (int, int) {
 	return b, f
 }
 
+// ValidUUIDGuid says whether g has the shape of a UUID. The node ids of Chromium bookmarks are UUIDs (36 characters: hex and dashes).
+func ValidUUIDGuid(g string) bool {
+	if len(g) != 36 {
+		return false
+	}
+	for i := 0; i < len(g); i++ {
+		c := g[i]
+		switch {
+		case c >= '0' && c <= '9', c >= 'a' && c <= 'f', c >= 'A' && c <= 'F':
+		case c == '-' && (i == 8 || i == 13 || i == 18 || i == 23):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // Validate checks a tree received from a manifest before it is written anywhere.
-func (t *Tree) Validate() error {
+//
+// A tree of the Firefox family has 12-character Places guids only; ValidateChromium is the same check for a Chromium
+// bookmark tree, whose nodes have UUIDs (the permanent folders keep the 12-character Places root names).
+func (t *Tree) Validate() error { return t.validate(false) }
+
+// ValidateChromium is Validate for a Chromium-family tree: UUID node guids.
+func (t *Tree) ValidateChromium() error { return t.validate(true) }
+
+func (t *Tree) validate(chromium bool) error {
 	for g, n := range t.Nodes {
-		if len(g) != 12 || strings.ContainsAny(g, "'\"\\ \x00") {
+		shapeOK := len(g) == 12 && !chromium
+		if chromium {
+			shapeOK = ValidUUIDGuid(g) || (RootGUIDs[g] && len(g) == 12)
+		}
+		if !shapeOK || strings.ContainsAny(g, "'\"\\ \x00") {
 			return fmt.Errorf("bad bookmark guid %q", g)
 		}
 		if n.Type < 1 || n.Type > 3 {

@@ -372,7 +372,9 @@ func (e *Engine) logicalLayers(lid string) []string {
 }
 
 // AllLayers: every layer name, in display order.
-func (e *Engine) allLayers() []string { return []string{"common", "firefox", "waterfox"} }
+func (e *Engine) allLayers() []string {
+	return append([]string{"common", discover.Firefox, discover.Waterfox}, discover.ChromiumBrowsers...)
+}
 
 // Conflicts returns every recorded conflict of a logical profile, with decrypted values.
 func (e *Engine) Conflicts(ctx context.Context, lid string) ([]ConflictView, error) {
@@ -382,7 +384,11 @@ func (e *Engine) Conflicts(ctx context.Context, lid string) ([]ConflictView, err
 	}
 	out := []ConflictView{}
 	rules := e.St.LoadConflictRules()
-	for _, layer := range e.allLayers() {
+	layers := e.allLayers()[:3]
+	if e.ProfileFamily(ctx, lid) == discover.FamilyChromium {
+		layers = append([]string{"common"}, discover.ChromiumBrowsers...)
+	}
+	for _, layer := range layers {
 		head, err := e.API.Head(ctx, lid, layer)
 		if err != nil {
 			return nil, err
@@ -432,7 +438,7 @@ func (e *Engine) ResolveConflicts(ctx context.Context, lid, layer, headEcho stri
 	if !api.ValidULID(lid) || !api.ValidULID(headEcho) {
 		return nil, errors.New("invalid ids")
 	}
-	if layer != "common" && layer != discover.Firefox && layer != discover.Waterfox {
+	if layer != "common" && discover.FamilyOf(layer) == "" {
 		return nil, errors.New("invalid layer")
 	}
 	for _, action := range picks {

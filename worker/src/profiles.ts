@@ -4,12 +4,15 @@ import type { CommitResult } from "./do";
 import { checkCommits, checkStorage, countCommit, quotaExceeded } from "./quota";
 import {
   HEX64_RE,
+  agentKnowsChromium,
+  layerFitsFamily,
   HttpError,
   LAYERS,
   MAX_BLOB_BYTES,
   MAX_CHECK_IDS,
   MAX_COMMIT_BLOBS,
   MAX_COMMIT_BYTES,
+  PROFILE_FAMILIES,
   auditStmt,
   bad,
   blobKey,
@@ -50,13 +53,20 @@ async function requireProfile(env: Env, accountId: string, pid: string, allowDel
 
 // ---- profiles ----
 
-export async function listProfiles(env: Env, accountId: string, includeDeleted = false): Promise<Response> {
+/** Every layer with no head yet (the shape of `heads` in the profile list). */
+function emptyHeads(): Record<string, string | null> {
+  const m: Record<string, string | null> = {};
+  for (const l of LAYERS) m[l] = null;
+  return m;
+}
+
+export async function listProfiles(env: Env, accountId: string, includeDeleted = false, agentVersion?: string | null): Promise<Response> {
   const { results: profs } = await env.DB.prepare(
-    `SELECT id, name, key_id, created_at, deleted_at FROM profiles
+    `SELECT id, name, key_id, created_at, deleted_at, family FROM profiles
       WHERE account_id = ?1 ${includeDeleted ? "" : "AND deleted_at IS NULL"} ORDER BY created_at LIMIT 1000`,
   )
     .bind(accountId)
-    .all<{ id: string; name: string; key_id: string | null; created_at: number; deleted_at: number | null }>();
+    .all<{ id: string; name: string; key_id: string | null; created_at: number; deleted_at: number | null; family: string | null }>();
   const { results: heads } = await env.DB.prepare(
     `SELECT h.profile_id AS profile_id, h.layer AS layer, h.snapshot_id AS snapshot_id
        FROM layer_heads h JOIN profiles p ON p.id = h.profile_id WHERE p.account_id = ?1 LIMIT 5000`,
@@ -65,14 +75,17 @@ export async function listProfiles(env: Env, accountId: string, includeDeleted =
     .all<{ profile_id: string; layer: string; snapshot_id: string }>();
   const byProfile = new Map<string, Record<string, string | null>>();
   for (const h of heads) {
-    const m = byProfile.get(h.profile_id) ?? { common: null, firefox: null, waterfox: null };
+    const m = byProfile.get(h.profile_id) ?? emptyHeads();
     m[h.layer] = h.snapshot_id;
     byProfile.set(h.profile_id, m);
   }
+  // a device that does not know the Chromium family does not see those profiles (agentVersion undefined = the web app)
+  const visible = agentVersion === undefined ? profs : profs.filter((p) => p.family !== "chromium" || agentKnowsChromium(agentVersion));
   return json({
-    profiles: profs.map((p) => ({
+    profiles: visible.map((p) => ({
       ...(includeDeleted ? p : { id: p.id, name: p.name, key_id: p.key_id, created_at: p.created_at }),
-      heads: byProfile.get(p.id) ?? { common: null, firefox: null, waterfox: null },
+      family: p.family ?? "gecko",
+      heads: byProfile.get(p.id) ?? emptyHeads(),
     })),
   });
 }
@@ -101,23 +114,28 @@ export async function createProfile(req: Request, env: Env, dev: DeviceCtx): Pro
     .first<{ primary_key_id: string | null }>();
   keyId ??= acc?.primary_key_id ?? null;
   if (!keyId) throw new HttpError(409, "account_has_no_key");
+  let family: string | null = null; // NULL = the Firefox family ("gecko")
+  if (body.family !== undefined && body.family !== null) {
+    if (typeof body.family !== "string" || !(PROFILE_FAMILIES as readonly string[]).includes(body.family)) bad("invalid_family");
+    if (body.family !== "gecko") family = body.family;
+  }
   const id = ulid();
   const now = Date.now();
   // The account is taken from the device row at write time and must still match the one authenticated with
   // (an account merge in between fails closed), and the key must belong to that account.
   const r = await env.DB.prepare(
-    `INSERT INTO profiles (id, name, created_at, created_by, account_id, key_id)
-     SELECT ?1, ?2, ?3, d.id, d.account_id, ?5 FROM devices d
+    `INSERT INTO profiles (id, name, created_at, created_by, account_id, key_id, family)
+     SELECT ?1, ?2, ?3, d.id, d.account_id, ?5, ?7 FROM devices d
       WHERE d.id = ?4 AND d.account_id = ?6 AND d.revoked_at IS NULL
         AND EXISTS (SELECT 1 FROM account_keys k WHERE k.key_id = ?5 AND k.account_id = ?6)`,
   )
-    .bind(id, name, now, dev.id, keyId, dev.accountId)
+    .bind(id, name, now, dev.id, keyId, dev.accountId, family)
     .run();
   if ((r.meta.changes ?? 0) !== 1) {
     if (body.key_id !== undefined && body.key_id !== null) throw new HttpError(400, "unknown_key_id");
     throw new HttpError(409, "conflict_retry");
   }
-  return json({ id, name, key_id: keyId, created_at: now }, 201);
+  return json({ id, name, key_id: keyId, created_at: now, family: family ?? "gecko" }, 201);
 }
 
 export async function renameProfile(req: Request, env: Env, accountId: string, pid: string): Promise<Response> {
@@ -339,6 +357,9 @@ export async function commit(req: Request, env: Env, dev: DeviceCtx, pid: string
   for (const b of blobs) if (typeof b !== "string" || !HEX64_RE.test(b)) bad("invalid_blobs");
 
   await requireProfile(env, dev.accountId, pid);
+  const fam = (await env.DB.prepare("SELECT family FROM profiles WHERE id = ?1").bind(pid).first<{ family: string | null }>())?.family ?? null;
+  if (fam === "chromium" && !agentKnowsChromium(dev.agentVersion)) throw new HttpError(403, "agent_too_old_for_profile");
+  if (!layerFitsFamily(layer, fam)) bad("layer_not_for_profile_family");
   await checkCommits(env, dev.accountId); // 0.8.0 daily commit quota
   // Everything a snapshot references must be a blob of this account.
   if ((await notOwned(env, dev.accountId, [manifest])) > 0) throw new HttpError(422, "manifest_blob_missing");

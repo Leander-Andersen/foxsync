@@ -4,7 +4,7 @@ import { variantRows, health, lastSync, type VRow } from "../derive";
 import { absTime, bytes, clock, familyName, plural, shortId } from "../format";
 import { backend, go, isLocal, local, refresh, remote, toast, useAsync, useOverview, useReport, useRoute } from "../store";
 import type { BookmarkNode, Family, JobState, Layer, LayerContent, LocalMapping, ProfileInfo, Snapshot } from "../types";
-import { LAYERS } from "../types";
+import { LAYERS, familiesOf } from "../types";
 import {
   Banner,
   Chip,
@@ -191,8 +191,8 @@ function LocalActions({ p }: { p: ProfileInfo }) {
   const qdone = useQueueFinished();
   const maps = useAsync(() => local().localOverviewExtras(), [p.id, qdone]);
   const mine: LocalMapping[] = (maps.data?.local ?? []).filter((m) => m.logical_id === p.id);
-  const [open, setOpen] = useState<null | "firefox" | "waterfox">(null);
-  const [add, setAdd] = useState<null | "firefox" | "waterfox">(null);
+  const [open, setOpen] = useState<null | Family>(null);
+  const [add, setAdd] = useState<null | Family>(null);
   const [copy, setCopy] = useState(false);
   const [linkEx, setLinkEx] = useState(false);
   const [unlink, setUnlink] = useState<LocalMapping | null>(null);
@@ -217,7 +217,7 @@ function LocalActions({ p }: { p: ProfileInfo }) {
           <button class="btn primary" data-testid="sync-now" onClick={runSync} disabled={sync.busy || mine.length === 0}>
             {sync.busy && <Spinner label="Syncing" />} Sync now
           </button>
-          {(["firefox", "waterfox"] as const).map((f) => {
+          {familiesOf(p).map((f) => {
             const has = mine.find((m) => m.family === f);
             return has ? (
               <button key={f} class="btn" onClick={() => setOpen(f)} aria-label={`Open in ${familyName(f)}`}>
@@ -332,10 +332,10 @@ function LocalActions({ p }: { p: ProfileInfo }) {
   );
 }
 
-function OpenDialog({ p, family, exists, onClose }: { p: ProfileInfo; family: "firefox" | "waterfox"; exists: boolean; onClose: () => void }) {
+function OpenDialog({ p, family, exists, onClose }: { p: ProfileInfo; family: Family; exists: boolean; onClose: () => void }) {
   const a = useAction();
   const [done, setDone] = useState<any>(null);
-  const other = family === "firefox" ? "Waterfox" : "Firefox";
+  const other = family === "firefox" ? "Waterfox" : family === "waterfox" ? "Firefox" : "other";
   const run = async () => {
     const r = await a.run((onP) => local().job("open", { logical_id: p.id, family }, (j: JobState) => onP(j.progress)));
     if (r) {
@@ -400,9 +400,14 @@ function OpenDialog({ p, family, exists, onClose }: { p: ProfileInfo; family: "f
 // ---------- layers ----------
 function LayersPanel({ p }: { p: ProfileInfo }) {
   const what: Record<Layer, string> = {
-    common: "Shared by both browsers",
+    common: "Shared by the browsers of this profile",
     firefox: "Firefox only",
     waterfox: "Waterfox only",
+    chromium: "Chromium only",
+    chrome: "Chrome only",
+    brave: "Brave only",
+    vivaldi: "Vivaldi only",
+    edge: "Edge only",
   };
   return (
     <section class="block" aria-label="Layers">

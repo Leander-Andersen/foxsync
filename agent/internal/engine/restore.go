@@ -104,6 +104,9 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 		if err != nil {
 			return nil, fmt.Errorf("layer %s: %w", l.Name, err)
 		}
+		if err := checkManifestFamily(m, man, l.Name); err != nil {
+			return nil, err
+		}
 		layers[l.Target] = man
 		applied[l.Name] = sid
 	}
@@ -123,7 +126,11 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	if err != nil {
 		return nil, fmt.Errorf("backup failed, nothing was changed: %w", err)
 	}
-	res, err := snapshot.Materialise(snapshot.ApplyInput{
+	materialise := snapshot.Materialise
+	if isChromium(m) {
+		materialise = snapshot.MaterialiseChromium
+	}
+	res, err := materialise(snapshot.ApplyInput{
 		ProfileDir: m.Path, Pol: e.Pol, Layers: layers, Platform: e.PlatformVersions(),
 		Blob:      func(id string) ([]byte, error) { return e.blob(ctx, id) },
 		Unchanged: unchangedOnDisk(m.Path, idx),
@@ -131,10 +138,10 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	if err != nil {
 		return nil, fmt.Errorf("restore failed part-way (backup: %s): %w", backup, err)
 	}
-	if cm := layers[policy.Common]; cm != nil {
+	if cm := layers[policy.Common]; cm != nil && !isChromium(m) {
 		e.applyLook(m, cm.Look) // theme now, picker row now or once the browser is closed (section 45)
 	}
-	if _, ok := layers[policy.Common]; ok {
+	if _, ok := layers[policy.Common]; ok && !isChromium(m) {
 		// bookmarks that could not be written must not be taken for "deleted" by the next push (see pushLayer)
 		e.setBookmarksPending(m, res.BookmarksPending)
 	}
@@ -213,12 +220,16 @@ func (e *Engine) backupProfile(m state.Mapping) (string, error) {
 		_, err = io.Copy(tw, in)
 		return err
 	}
-	err = snapshot.Walk(m.Path, e.Pol, func(rel, abs string, fi fs.FileInfo, r policy.Result) error {
+	walk := snapshot.Walk
+	if isChromium(m) {
+		walk = snapshot.WalkChromium
+	}
+	err = walk(m.Path, e.Pol, func(rel, abs string, fi fs.FileInfo, r policy.Result) error {
 		if err := add(rel, abs, fi); err != nil {
 			return err
 		}
-		if policy.IsSQLiteName(rel) {
-			for _, side := range []string{"-wal", "-shm"} {
+		if policy.IsSQLiteName(rel) || r.Handler == "chromehistory" {
+			for _, side := range []string{"-wal", "-shm", "-journal"} {
 				if sfi, err := os.Lstat(abs + side); err == nil && sfi.Mode().IsRegular() {
 					if err := add(rel+side, abs+side, sfi); err != nil {
 						return err
@@ -288,7 +299,7 @@ func (e *Engine) unchangedLayers(ctx context.Context, m state.Mapping, applied m
 				return out
 			}
 			var err error
-			if st, err = e.stage(m.Path, idx); err != nil {
+			if st, err = e.stage(m, idx); err != nil {
 				return out
 			}
 			defer st.Cleanup()
@@ -305,7 +316,7 @@ func (e *Engine) recordApplied(ctx context.Context, m state.Mapping, applied map
 	if err := e.St.MkdirData(e.St.TmpDir()); err != nil {
 		return
 	}
-	st, err := e.stage(m.Path, idx) // every reused entry is checked against the file's current signature
+	st, err := e.stage(m, idx) // every reused entry is checked against the file's current signature
 	if err != nil {
 		e.warnf("could not fingerprint restored state: %v", err)
 		return

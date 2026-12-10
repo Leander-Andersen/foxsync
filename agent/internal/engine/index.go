@@ -38,6 +38,9 @@ func (e *Engine) indexEnv(m state.Mapping) string {
 }
 
 func (e *Engine) loadIndex(m state.Mapping) *snapshot.FileIndex {
+	if isChromium(m) {
+		return nil // the few files of a Chromium profile are staged every time
+	}
 	return snapshot.LoadIndex(e.St.IndexPath(m.Key()), e.indexEnv(m))
 }
 
@@ -82,6 +85,9 @@ func (e *Engine) fastUnchanged(ctx context.Context, m state.Mapping, idx *snapsh
 // recordIndex stores the index of a stage after a push, or removes it when the push left any
 // layer in a state other than "local == base".
 func (e *Engine) recordIndex(m state.Mapping, st *snapshot.Staged, results []LayerResult) {
+	if isChromium(m) {
+		return
+	}
 	for _, r := range results {
 		if r.Status != StPushed && r.Status != StUnchanged && r.Status != StBehind {
 			e.St.DropIndex(m.Key())

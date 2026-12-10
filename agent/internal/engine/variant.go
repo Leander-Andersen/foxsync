@@ -139,8 +139,8 @@ type VariantResult struct {
 // filled from the common layer (and the family's native layer if it already exists on the server),
 // with an otherwise empty native layer, and linked. If the variant already exists it is returned.
 func (e *Engine) CreateVariant(ctx context.Context, sel, family, rootOverride string) (*VariantResult, error) {
-	if family != discover.Firefox && family != discover.Waterfox {
-		return nil, errors.New("--family must be firefox or waterfox")
+	if discover.FamilyOf(family) == "" {
+		return nil, errors.New("--family must be firefox, waterfox, chromium, chrome, brave, vivaldi or edge")
 	}
 	maps, err := e.LogicalMappings(sel)
 	if err != nil || len(maps) == 0 {
@@ -159,6 +159,12 @@ func (e *Engine) CreateVariant(ctx context.Context, sel, family, rootOverride st
 		if m.Family == family {
 			return &VariantResult{Mapping: m}, nil
 		}
+	}
+	if discover.IsChromium(family) {
+		return e.createChromiumVariant(ctx, maps, family, rootOverride)
+	}
+	if err := e.checkSameFamily(ctx, maps[0].LogicalID, family); err != nil {
+		return nil, err
 	}
 	src := maps[0]
 	seedFrom := src.Family
@@ -221,6 +227,17 @@ type JoinResult struct {
 func (e *Engine) JoinEmpty(ctx context.Context, m state.Mapping) (*JoinResult, error) {
 	if in, why := inUse(m.Path); in {
 		return nil, &ErrInUse{Why: why}
+	}
+	if isChromium(m) {
+		vr := &VariantResult{}
+		jr := &JoinResult{Variant: vr}
+		if err := e.fillChromium(ctx, m, vr); err != nil {
+			if vr.Restore == nil {
+				e.dropMapping(m.Path)
+			}
+			return jr, err
+		}
+		return jr, nil
 	}
 	if err := rootGuard(filepath.Dir(m.Path), m.Family); err != nil {
 		return nil, err

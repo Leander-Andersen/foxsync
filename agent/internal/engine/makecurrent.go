@@ -127,7 +127,7 @@ func (e *Engine) UseLocal(ctx context.Context, sel string) ([]MakeCurrentResult,
 	if err := e.St.MkdirData(e.St.TmpDir()); err != nil {
 		return nil, err
 	}
-	st, err := e.stage(m.Path, nil)
+	st, err := e.stage(m, nil)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot %s: %w", m.Path, err)
 	}

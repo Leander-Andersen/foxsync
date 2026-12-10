@@ -84,7 +84,7 @@ describe("device variants and overview", () => {
     const put = (json: unknown) => call("/api/devices/me/variants", { method: "PUT", token: a.access, json: json as any });
     expect((await put({ not: "a list" })).status).toBe(400);
     expect((await put([variant("bad-id")])).status).toBe(400);
-    expect((await put([variant(pid, { family: "chrome" })])).status).toBe(400);
+    expect((await put([variant(pid, { family: "opera" })])).status).toBe(400);
     expect((await put([variant(pid, { local_name: "" })])).status).toBe(400);
     expect((await put([variant(pid, { conflicts: -1 })])).status).toBe(400);
     expect((await put([variant(pid, { last_push_at: "yesterday" })])).status).toBe(400);
