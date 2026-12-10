@@ -2417,3 +2417,139 @@ CLI: `foxsync variant create` per profile, as before.
 The first-run walkthrough no longer waits for the adds. "Start syncing" links the profiles already on this computer
 (first sync, as before) and hands the synced profiles to the queue; the walkthrough moves on at once and the queue
 list, now also shown above the walkthrough, shows each one's progress and offers "Try again" for a failed one.
+
+## 53. 0.11.0 the Chromium family (Chromium, Chrome, Brave, Vivaldi, Edge)
+
+Plan: section 48.1. Linux only in this release. A logical profile belongs to one browser family; its browsers are the
+variants. Layers are `common` plus one native layer per browser (`chromium`, `chrome`, `brave`, `vivaldi`, `edge`), like
+`firefox` and `waterfox` on the Gecko side.
+
+### 53.1 Family rules
+
+- `discover.FamilyOf(browser)` is `gecko` or `chromium`. The server stores the family of a synced profile
+  (`profiles.family`, NULL = gecko; migration 0018) and the agent also reads it from the layers a profile already has.
+  `link --to`, `variant create` and the GUI refuse a browser of the other family with a plain message; the GUI lists only the
+  browsers of the profile's family. Linking `--new` creates the profile with the family of the local browser.
+- Manifests of Chromium layers are version 3 with `fam: "chromium"`. A 0.10.x agent refuses them as an unsupported version,
+  so an old agent can never write Chromium files into a Firefox profile.
+- Migration 0018 was needed because `snapshots.layer`, `layer_heads.layer` and `device_variants.family` had a CHECK
+  constraint listing the old names, which SQLite cannot change in place. The tables are rebuilt without it (the Worker
+  validates layers and families against `LAYERS` / `FAMILIES`), indexes and rows unchanged; `profiles.family` is added.
+  Back up D1 before the deploy (the migration rebuilds `snapshots`); deploy the Worker before the agents.
+
+### 53.2 Discovery and "browser running"
+
+- User-data directories (relative to home): Chromium `.config/chromium`, `.var/app/org.chromium.Chromium/config/chromium`,
+  `snap/chromium/common/chromium`; Chrome `.config/google-chrome`, `.var/app/com.google.Chrome/config/google-chrome`;
+  Brave `.config/BraveSoftware/Brave-Browser` (+ Flatpak); Vivaldi `.config/vivaldi` (+ Flatpak); Edge
+  `.config/microsoft-edge` (+ Flatpak). Extra roots in the configuration may name a Chromium browser as the family.
+- `Local State` (`profile.info_cache`, `profile.last_used`) lists the profiles; folders `Default` and `Profile N` with a
+  `Preferences` that Local State does not list are shown too. A folder without `Preferences` counts as never used.
+- Running: `SingletonLock` is a symlink `<host>-<pid>` in the user-data directory (it covers every profile in it). In use when
+  the pid is alive on this host and its command line names a Chromium-family browser, or the lock names another host. A dead pid, or
+  a pid that is another program now, is a stale lock. For Flatpak and Snap roots (other pid namespace) a lock that names this host counts.
+  Nothing is written while it holds; the existing in-use handling (deferred apply, first transfer pending, tray) is reused.
+- Launch (`open`, `restart`): `launch.Find` knows the binaries (`chromium`, `google-chrome`, `brave-browser`, `vivaldi`,
+  `microsoft-edge`) and Flatpak ids; a Chromium profile is started with `--user-data-dir=<root> --profile-directory=<folder>`.
+  `FOXSYNC_CHROMIUM` / `_CHROME` / `_BRAVE` / `_VIVALDI` / `_EDGE` override the command, as for Firefox.
+- New profiles (`profile create --family brave`, `variant create`): the next free `Profile N` folder, listed in `Local State`
+  (a copy `Local State.foxsync-bak` is kept), refused while the browser runs. Deleting a Chromium profile, copying settings and
+  one-off copies are not offered yet.
+
+### 53.3 What syncs: the policy list `chromium_rules`
+
+A separate list in `policy/default.json` (older agents ignore it; the policy version went from 1 to 2). First match wins; **what
+no rule matches is not synced** (a Chromium profile is mostly volatile or machine-bound files). Kinds are `file` and `pref`.
+
+| What | Where | How |
+|---|---|---|
+| `Bookmarks` | common | read into the bookmark tree (below), merged by node guid, written back with a fresh checksum |
+| `Preferences` | common / native per setting | split into settings: dotted path -> JSON text of the value |
+| `History` | native | a union of both sides' visits (53.5) |
+| `Custom Dictionary.txt` | common | plain file |
+| themes, fonts, privacy toggles | common | the `pref:` allow-list (bookmark bar, `browser.theme.*`, `webkit.webprefs.*`, default site permissions, safe browsing, translate, a few on/off switches) |
+| `Extensions/**` | not synced yet | see 53.7 |
+
+Settings of the Preferences file: a setting is the path of a leaf (`a.b.c`; a dot inside a key is written `%2E`, a percent
+`%25`), arrays are leaves, empty dictionaries are not settings. The value is stored as its JSON text, so numbers keep their
+exact form (a double stays a double). The settings travel in the manifest's `prefs`, so the pref merge of section 50 (newest
+change wins, edit beats removal, change dates per value, `foxsync conflicts`, swap) applies unchanged; the Chromium
+dates come from the mtime of `Preferences`. Whatever is not on the allow-list (hundreds of keys: window placement, download folder,
+per-site engagement scores, hardware settings, `intl.*`) is device-local and never read into a snapshot or changed by a restore.
+
+Bookmarks in the tree: bookmark_bar = toolbar, other = unfiled, synced (mobile) = mobile, under the virtual root; node ids are
+Chromium's UUIDs (the tree accepts 12-character Places guids and UUIDs). A bookmark's time is its creation time (Chromium keeps
+no edit time for bookmarks; "last used" would make every click look like an edit), a folder's is its `date_modified`. The merge
+rules are those of section 50.2/50.3: parts merged one by one, edit beats delete, two bookmarks added independently stay two.
+Because a Chromium bookmark has no edit time, two different edits of the same part are decided by the larger value (the same
+on every computer), not by time. Writing keeps the ids, `meta_info`, last-used times and `sync_metadata` of the local file for nodes it
+already has, gives new nodes the next free id, and recomputes the checksum: MD5 over, for every node in file order (bookmark bar,
+other, mobile; depth first), its id, its name as UTF-16LE, its type and for a bookmark its address. Checked against the
+checksum Chromium 156 writes itself (unit test with a file made by the browser, and the e2e scenario).
+
+### 53.4 Never synced (hard-excluded in code, whatever a policy says)
+
+`policy.HardExcludedChromium` (files) and `HardExcludedChromiumPref` (settings), tested with a policy that tries to include everything:
+`Login Data*`, `Cookies*`, `Web Data*` (autofill, cards), `Account Web Data`, `Network/`, `Sessions/`, `Session Storage/`,
+`Current Session`/`Current Tabs`/`Last Session`/`Last Tabs`, `Local Storage`, `IndexedDB`, `Service Worker`, `File System`,
+`databases`, every cache (`Cache`, `Code Cache`, `GPUCache`, `Dawn*Cache`, `GrShaderCache`, `ShaderCache`, ...),
+`Secure Preferences`, `Local State` (holds the `os_crypt` key material; foxsync reads it only to list profiles and to
+register a new one), `Sync Data`, extension state and cookies, `Local Extension Settings`, lock and journal files, `.tmp`.
+The staging code also forces `Preferences` and `Bookmarks` through their readers even for a policy that names no handler, so
+they can never be uploaded as raw files. These files are the ones Chromium encrypts with a machine-bound key, so foxsync never needs that key.
+
+### 53.5 History
+
+`History` is a SQLite file (version 70 on Chromium 156, verified; other versions are not unioned until verified, the newest file wins
+with a conflict entry, like an unknown `places.sqlite`). Staged with `VACUUM INTO`; while the browser runs it holds the database
+locked, so it is deferred and sent when the browser closes (the Firefox mechanism). The union (`chromium.MergeHistory`): pages
+the winner lacks (by address), visits it lacks (same page and time), referrers of the new visits when the referring visit is known, counters
+(`visit_count`, `typed_count`, `last_visit_time`, empty titles). Not carried: downloads, search terms (they point into the keyword table of `Web
+Data`, which differs per computer), annotations, clusters. When restoring, a History whose `last_compatible_version` is above the local
+database's version is not applied (an older browser would discard it), with a warning. It is in the native layer (per browser), because
+the schema follows the browser's version.
+
+### 53.6 Secure Preferences and the MACs
+
+Chromium protects some settings against changes made by other programs: a MAC per setting, kept under `protection.macs` of the
+file that holds the setting (`Preferences`, `Secure Preferences` for extensions), checked at start; on a mismatch the browser resets the
+setting and may show "unusual settings changes". Since version 15x the MACs are accompanied by `*_encrypted_hash` values that
+use the operating system's keyring (`os_crypt`), so they cannot be computed on another computer at all. Observed on Chromium 156 on Linux
+(headless, scratch profile, 2026-12-08): the tracked settings in `Preferences` are `homepage`, `homepage_is_newtabpage`,
+`browser.show_home_button`, `session.restore_on_startup`, `session.startup_urls`, `default_search_provider_data.template_url_data`,
+`search_provider_overrides`, `pinned_tabs`, `extensions.ui.developer_mode`, `google.services.*`, `media.storage_id_salt`,
+`prefs.preference_reset_time` and more; this Linux build did not reset a changed `homepage` (it validates but does not enforce here; a
+branded Chrome or a Windows build does). foxsync's rule, independent of platform: **a tracked setting is never synced, never changed and
+never has its MAC touched.** The set is the static list in `policy.HardExcludedChromiumPref` plus, at run time, every path found under
+`protection.macs` of the profile's own file (`chromium.TrackedNames`), on both the staging and the writing side. Everything else in
+`Preferences` can be edited freely (verified: an edited untracked setting survives a browser start and no reset time is recorded; the
+e2e scenario checks `prefs.preference_reset_time` and the synced values after a real start). `protection` itself and `Secure Preferences`
+are never touched, so the browser's checks keep passing. Consequence: the home page, start-up pages, search engine and extension
+registrations do not sync.
+
+### 53.7 Extensions (not in this release)
+
+An installed extension is a directory under `Extensions/<id>/<version>` plus its registration in `Secure Preferences`
+(`extensions.settings.<id>`, MAC protected, never synced). Files without the registration are inert, so syncing `Extensions/` alone
+would only fill disks. The rule is in the list with target `exclude` and a comment saying so; a signed policy can switch it later. Open
+product decision: install through the browser's External Extensions mechanism (a JSON file per extension id pointing at the store's update
+URL, installed by the browser itself at its next start) instead of copying files. Extension settings and data live in LevelDB
+directories (`Local Extension Settings`) that cannot be copied consistently while the browser runs; also not synced yet.
+
+### 53.8 Windows (TODO, in flight on another branch)
+
+User-data directories: `%LOCALAPPDATA%\Chromium\User Data`, `Google\Chrome\User Data`, `BraveSoftware\Brave-Browser\User Data`,
+`Vivaldi\User Data`, `Microsoft\Edge\User Data`. Running: `lockfile` held open in the user-data directory (and the process list). On Windows the
+MACs are enforced, which is why 53.6 excludes every tracked setting by rule. `discover/chromium.go` keeps the Linux specifics in `ChromiumRoots` and
+`ChromiumInUse`; a Windows build needs its own versions of both behind the platform helpers.
+
+### 53.9 Not backwards compatible / tested
+
+- 0.10.x agents refuse Chromium layers (version 3) and know nothing of the new list or `profiles.family`; the Worker (with migration 0018) must be
+  deployed first. The policy version is 2: an older agent keeps working on it.
+- Tested on real Chromium 156 (Debian) only: profile creation, bookmarks through its API, restart with synced files, no reset. Untested on real Chrome,
+  Brave, Vivaldi, Edge (their files are the same shape; their own settings under `brave.*`, `vivaldi.*`, `edge.*` are deliberately not synced), on
+  Flatpak/Snap, on Windows and macOS.
+- Tests: Go `internal/chromium`, `discover/chromium_test.go`, `policy/chromium_test.go` (every excluded item, even for a policy that includes it),
+  `snapshot/chromium_test.go` (stage/restore keeps protected and local settings), `merge/chromium_test.go`; Worker `test/workers/chromium.test.ts`;
+  e2e `e2e-chromium` (two computers, real Chromium on scratch user-data directories, family refusal, Brave copy).
