@@ -4,6 +4,8 @@ import type { CommitResult } from "./do";
 import { checkCommits, checkStorage, countCommit, quotaExceeded } from "./quota";
 import {
   HEX64_RE,
+  agentKnowsChromium,
+  layerFitsFamily,
   HttpError,
   LAYERS,
   MAX_BLOB_BYTES,
@@ -58,7 +60,7 @@ function emptyHeads(): Record<string, string | null> {
   return m;
 }
 
-export async function listProfiles(env: Env, accountId: string, includeDeleted = false): Promise<Response> {
+export async function listProfiles(env: Env, accountId: string, includeDeleted = false, agentVersion?: string | null): Promise<Response> {
   const { results: profs } = await env.DB.prepare(
     `SELECT id, name, key_id, created_at, deleted_at, family FROM profiles
       WHERE account_id = ?1 ${includeDeleted ? "" : "AND deleted_at IS NULL"} ORDER BY created_at LIMIT 1000`,
@@ -77,8 +79,10 @@ export async function listProfiles(env: Env, accountId: string, includeDeleted =
     m[h.layer] = h.snapshot_id;
     byProfile.set(h.profile_id, m);
   }
+  // a device that does not know the Chromium family does not see those profiles (agentVersion undefined = the web app)
+  const visible = agentVersion === undefined ? profs : profs.filter((p) => p.family !== "chromium" || agentKnowsChromium(agentVersion));
   return json({
-    profiles: profs.map((p) => ({
+    profiles: visible.map((p) => ({
       ...(includeDeleted ? p : { id: p.id, name: p.name, key_id: p.key_id, created_at: p.created_at }),
       family: p.family ?? "gecko",
       heads: byProfile.get(p.id) ?? emptyHeads(),
@@ -353,6 +357,9 @@ export async function commit(req: Request, env: Env, dev: DeviceCtx, pid: string
   for (const b of blobs) if (typeof b !== "string" || !HEX64_RE.test(b)) bad("invalid_blobs");
 
   await requireProfile(env, dev.accountId, pid);
+  const fam = (await env.DB.prepare("SELECT family FROM profiles WHERE id = ?1").bind(pid).first<{ family: string | null }>())?.family ?? null;
+  if (fam === "chromium" && !agentKnowsChromium(dev.agentVersion)) throw new HttpError(403, "agent_too_old_for_profile");
+  if (!layerFitsFamily(layer, fam)) bad("layer_not_for_profile_family");
   await checkCommits(env, dev.accountId); // 0.8.0 daily commit quota
   // Everything a snapshot references must be a blob of this account.
   if ((await notOwned(env, dev.accountId, [manifest])) > 0) throw new HttpError(422, "manifest_blob_missing");

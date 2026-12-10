@@ -256,6 +256,9 @@ func Merge(base, local, remote *snapshot.Manifest, o Options) (*Result, error) {
 	if local == nil || remote == nil {
 		return nil, fmt.Errorf("merge needs local and remote")
 	}
+	if local.Fam != remote.Fam {
+		return nil, fmt.Errorf("the synced layer belongs to the other browser family (Firefox and Chromium profiles cannot be merged); nothing was changed")
+	}
 	m := &merger{o: o, newBlob: map[string][]byte{}, lAts: local.ChangedAt, rAts: remote.ChangedAt, rConf: remote.Conflicts, noBase: noBase, lCreated: local.CreatedAt, rCreated: remote.CreatedAt, fam: local.Fam}
 	// the writer stamps the merged manifest (version 2 identity) before it is committed
 	out := &snapshot.Manifest{V: remote.V, Layer: remote.Layer, Files: map[string]snapshot.FileEntry{}, Fam: remote.Fam}

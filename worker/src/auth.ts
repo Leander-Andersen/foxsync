@@ -1,5 +1,5 @@
 import { verifyAccess } from "./access";
-import { recordAgentVersion } from "./target";
+import { recordAgentVersion, versionFromUserAgent } from "./target";
 import { HttpError, ctEqual, sha256hex, tryNormalizeEmail } from "./util";
 
 const LAST_SEEN_THROTTLE_MS = 60_000;
@@ -11,6 +11,8 @@ export interface DeviceCtx {
   id: string;
   name: string;
   accountId: string;
+  /** the version the agent names in its User-Agent ("foxsync-agent/<version>"); null = none or unknown */
+  agentVersion?: string | null;
 }
 
 export async function authDevice(req: Request, env: Env): Promise<DeviceCtx> {
@@ -34,7 +36,7 @@ export async function authDevice(req: Request, env: Env): Promise<DeviceCtx> {
     .bind(now, row.id, now - LAST_SEEN_THROTTLE_MS)
     .run();
   await recordAgentVersion(env, row.id, req.headers.get("user-agent"), now);
-  return { id: row.id, name: row.name, accountId: row.account_id };
+  return { id: row.id, name: row.name, accountId: row.account_id, agentVersion: versionFromUserAgent(req.headers.get("user-agent")) };
 }
 
 /**

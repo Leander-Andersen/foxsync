@@ -4,9 +4,12 @@ import { MIGRATIONS } from "../../src/migrations";
 import { ensureSchema, resetSchemaMemo, runMigrations } from "../../src/schema";
 import { USER, call, enrollDevice, ensureKey, jsonOf, newProfile, putBlob } from "./helpers";
 
-async function commit(d: any, pid: string, layer: string, base: string | null) {
+const NEW = { "user-agent": "foxsync-agent/0.11.0 (linux)" };
+const OLD = { "user-agent": "foxsync-agent/0.10.9 (linux)" };
+
+async function commit(d: any, pid: string, layer: string, base: string | null, headers: Record<string, string> = NEW) {
   const manifest = await putBlob(d);
-  return call(`/api/profiles/${pid}/layers/${layer}/commits`, { method: "POST", token: d.access, json: { base, manifest_blob: manifest, size: 10, blobs: [] } });
+  return call(`/api/profiles/${pid}/layers/${layer}/commits`, { method: "POST", token: d.access, headers, json: { base, manifest_blob: manifest, size: 10, blobs: [] } });
 }
 
 describe("the Chromium browser family (migration 0018)", () => {
@@ -25,22 +28,24 @@ describe("the Chromium browser family (migration 0018)", () => {
     const d = await enrollDevice("laptop");
     await ensureKey(d);
     const mk = async (family?: string) =>
-      call("/api/profiles", { method: "POST", token: d.access, json: family === undefined ? { name: "P" } : { name: "P", family } });
+      call("/api/profiles", { method: "POST", token: d.access, headers: NEW, json: family === undefined ? { name: "P" } : { name: "P", family } });
     expect((await jsonOf(await mk())).family).toBe("gecko");
     expect((await jsonOf(await mk("gecko"))).family).toBe("gecko");
     expect((await mk("opera")).status).toBe(400);
     const made = await jsonOf(await mk("chromium"));
     expect(made.family).toBe("chromium");
     const pid = made.id as string;
-    const list = await jsonOf(await call("/api/profiles", { token: d.access }));
+    const list = await jsonOf(await call("/api/profiles", { token: d.access, headers: NEW }));
     const p = list.profiles.find((x: any) => x.id === pid);
     expect(p.family).toBe("chromium");
     expect(Object.keys(p.heads)).toEqual(expect.arrayContaining(["common", "firefox", "waterfox", "chromium", "chrome", "brave", "vivaldi", "edge"]));
     for (const layer of ["common", "chromium", "chrome", "brave", "vivaldi", "edge"]) {
       expect((await commit(d, pid, layer, null)).status).toBe(201);
     }
+    // the layers of the other family are refused for this profile
+    for (const layer of ["firefox", "waterfox"]) expect((await commit(d, pid, layer, null)).status).toBe(400);
     expect((await call(`/api/profiles/${pid}/layers/opera/head`, { token: d.access })).status).toBe(400);
-    const heads = (await jsonOf(await call("/api/profiles", { token: d.access }))).profiles.find((x: any) => x.id === pid).heads;
+    const heads = (await jsonOf(await call("/api/profiles", { token: d.access, headers: NEW }))).profiles.find((x: any) => x.id === pid).heads;
     expect(heads.brave).toMatch(/^[0-9A-Z]{26}$/);
     expect(heads.firefox).toBeNull();
     // the admin overview shows the family too
@@ -59,6 +64,30 @@ describe("the Chromium browser family (migration 0018)", () => {
       });
     for (const f of ["chromium", "chrome", "brave", "vivaldi", "edge", "firefox"]) expect((await put(f)).status).toBe(200);
     expect((await put("opera")).status).toBe(400);
+  });
+
+  it("a Firefox profile takes no Chromium layer; an old or unknown agent never sees or writes a Chromium profile", async () => {
+    const d = await enrollDevice("mixed");
+    await ensureKey(d);
+    const gecko = await newProfile(d, "Fx");
+    for (const layer of ["chromium", "chrome", "brave", "vivaldi", "edge"]) expect((await commit(d, gecko, layer, null, OLD)).status).toBe(400);
+    expect((await commit(d, gecko, "firefox", null, OLD)).status).toBe(201);
+    const made = await jsonOf(await call("/api/profiles", { method: "POST", token: d.access, headers: NEW, json: { name: "Cr", family: "chromium" } }));
+    const cr = made.id as string;
+    expect((await commit(d, cr, "chromium", null)).status).toBe(201);
+    for (const h of [OLD, {}, { "user-agent": "foxsync-agent/0" }, { "user-agent": "foxsync-agent/0.2.0-dev (linux)" }]) {
+      expect((await commit(d, cr, "common", null, h)).status).toBe(403);
+      const ids = (await jsonOf(await call("/api/profiles", { token: d.access, headers: h }))).profiles.map((p: any) => p.id);
+      expect(ids).toContain(gecko);
+      expect(ids).not.toContain(cr);
+    }
+    // 0.11 builds (also branch test builds) see it
+    for (const v of ["0.11.0", "0.11.0-b.2", "0.12.1", "1.0.0"]) {
+      const ids = (await jsonOf(await call("/api/profiles", { token: d.access, headers: { "user-agent": `foxsync-agent/${v} (linux)` } }))).profiles.map((p: any) => p.id);
+      expect(ids).toContain(cr);
+    }
+    // the web app lists everything
+    expect((await jsonOf(await call("/app/api/profiles", { as: USER }))).profiles.map((p: any) => p.id)).toContain(cr);
   });
 
   it("a Firefox profile keeps working next to it (old agents send no family)", async () => {

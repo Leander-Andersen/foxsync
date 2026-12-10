@@ -104,6 +104,9 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 		if err != nil {
 			return nil, fmt.Errorf("layer %s: %w", l.Name, err)
 		}
+		if err := checkManifestFamily(m, man, l.Name); err != nil {
+			return nil, err
+		}
 		layers[l.Target] = man
 		applied[l.Name] = sid
 	}

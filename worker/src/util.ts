@@ -204,3 +204,23 @@ export const APP_CSP =
   "manifest-src 'self'; base-uri 'none'; form-action 'self'; object-src 'none'; frame-ancestors 'none'";
 /** Everything else (API, install script, agent files) is never a page: no sources at all, never framed. */
 export const PLAIN_CSP = "default-src 'none'; frame-ancestors 'none'";
+
+/** Layers of the Chromium family (every browser layer that is not Firefox or Waterfox). */
+export const CHROMIUM_LAYERS: readonly string[] = ["chromium", "chrome", "brave", "vivaldi", "edge"];
+
+/** Whether the layer may be written for a profile of the family (profiles.family: NULL / "gecko" or "chromium"). */
+export function layerFitsFamily(layer: string, family: string | null): boolean {
+  if (layer === "common") return true;
+  return CHROMIUM_LAYERS.includes(layer) === (family === "chromium");
+}
+
+/**
+ * Agents that know the Chromium family are 0.11 and newer (0.11.0-b.N included). An older or unknown agent must not
+ * see or write such a profile: it would read its manifests as Firefox ones or commit one over it (DESIGN section 53.1).
+ */
+export function agentKnowsChromium(version: string | null | undefined): boolean {
+  const m = /^(\d+)\.(\d+)\./.exec(version ?? "");
+  if (!m) return false;
+  const major = Number(m[1]), minor = Number(m[2]);
+  return major > 0 || minor >= 11;
+}
