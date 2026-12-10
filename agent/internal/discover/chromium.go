@@ -230,6 +230,41 @@ func ChromiumRootOf(dir string) string {
 // checked, so a lock that names this host counts. A stale lock (dead pid, or a pid that is another program now) does
 // not.
 func ChromiumInUse(root string) (bool, string) {
+	if in, why := chromiumSingletonInUse(root); in {
+		return true, why
+	}
+	return chromiumLocksHeld(root)
+}
+
+// chromiumLocksHeld is the second look, for a browser in another pid namespace (a sandbox, a container, a different
+// user) whose SingletonLock names a pid this process cannot see: the browser's LevelDB stores keep an fcntl lock for as
+// long as it runs, and the kernel answers for every namespace. A lock that is held, or a file that cannot be probed,
+// counts as in use (unknown = in use); a store that does not exist is no sign of anything.
+func chromiumLocksHeld(root string) (bool, string) {
+	ents, err := os.ReadDir(root)
+	if err != nil {
+		return false, ""
+	}
+	for _, de := range ents {
+		if !de.IsDir() || !profileDirRE.MatchString(de.Name()) {
+			continue
+		}
+		for _, rel := range []string{"Local Storage/leveldb/LOCK", "Session Storage/LOCK", "Sync Data/LevelDB/LOCK", "IndexedDB/LOCK"} {
+			f := filepath.Join(root, de.Name(), filepath.FromSlash(rel))
+			held, err := platform.FileHeld(f)
+			switch {
+			case err != nil && os.IsNotExist(err):
+			case err != nil:
+				return true, fmt.Sprintf("%s cannot be checked (%v), so the browser may be running", rel, err)
+			case held:
+				return true, fmt.Sprintf("%s is locked by a running browser", rel)
+			}
+		}
+	}
+	return false, ""
+}
+
+func chromiumSingletonInUse(root string) (bool, string) {
 	target, err := os.Readlink(filepath.Join(root, "SingletonLock"))
 	if err != nil {
 		return false, ""

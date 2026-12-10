@@ -2580,7 +2580,19 @@ variants. Layers are `common` plus one native layer per browser (`chromium`, `ch
 - Migration 0018 was needed because `snapshots.layer`, `layer_heads.layer` and `device_variants.family` had a CHECK
   constraint listing the old names, which SQLite cannot change in place. The tables are rebuilt without it (the Worker
   validates layers and families against `LAYERS` / `FAMILIES`), indexes and rows unchanged; `profiles.family` is added.
-  Back up D1 before the deploy (the migration rebuilds `snapshots`); deploy the Worker before the agents.
+  Deploy notes: count the rows of `snapshots`, `layer_heads` and `device_variants` before the deploy and compare after (the
+  migration copies them into new tables inside one batch, so it either completes or changes nothing). Note the D1 Time Travel
+  bookmark (`wrangler d1 time-travel info`) and take a D1 export as the backup anyway. Deploy the Worker before the agents.
+- The family is enforced at every step, not only when linking: `RestoreProfile`, `pull` and the first transfer refuse a manifest whose
+  `fam` is not the mapping's browser family (`checkManifestFamily`, nothing is changed), and `merge.Merge` returns an error when the
+  local and the remote layer differ in `fam` (it used to adopt the remote one). A failed lookup of a profile's family is a refusal
+  too ("try again"), never a guess.
+- The Worker keeps the families apart: a commit to a Chromium profile is refused for a Firefox or Waterfox layer and a commit to a
+  Firefox profile for a Chromium layer (`400 layer_not_for_profile_family`). A device whose User-Agent names no version, or one
+  below 0.11 (0.11.0-b.N counts as 0.11), can neither commit to a Chromium profile (`403 agent_too_old_for_profile`) nor see
+  it in `GET /api/profiles`: an old agent could otherwise link to it with `--to` and "use this computer's copy" would put a
+  Firefox manifest over a Chromium head. The web app lists every profile. (A build made without a version, such as a plain
+  `make build`, counts as unknown; the e2e scenario builds its agent with `-X main.version=0.11.0-e2e`.)
 
 ### 53.2 Discovery and "browser running"
 
@@ -2593,12 +2605,20 @@ variants. Layers are `common` plus one native layer per browser (`chromium`, `ch
 - Running: `SingletonLock` is a symlink `<host>-<pid>` in the user-data directory (it covers every profile in it). In use when
   the pid is alive on this host and its command line names a Chromium-family browser, or the lock names another host. A dead pid, or
   a pid that is another program now, is a stale lock. For Flatpak and Snap roots (other pid namespace) a lock that names this host counts.
+  A second look covers a browser in another pid namespace (a container, a sandbox, another user), whose lock names a pid
+  this process cannot judge: the browser's LevelDB stores keep an fcntl lock for as long as it runs and the kernel answers for every
+  namespace, so a held `Local Storage/leveldb/LOCK`, `Session Storage/LOCK`, `Sync Data/LevelDB/LOCK` or `IndexedDB/LOCK` in any profile
+  folder counts as in use, and so does one that cannot be probed (unknown = in use).
   Nothing is written while it holds; the existing in-use handling (deferred apply, first transfer pending, tray) is reused.
 - Launch (`open`, `restart`): `launch.Find` knows the binaries (`chromium`, `google-chrome`, `brave-browser`, `vivaldi`,
   `microsoft-edge`) and Flatpak ids; a Chromium profile is started with `--user-data-dir=<root> --profile-directory=<folder>`.
   `FOXSYNC_CHROMIUM` / `_CHROME` / `_BRAVE` / `_VIVALDI` / `_EDGE` override the command, as for Firefox.
-- New profiles (`profile create --family brave`, `variant create`): the next free `Profile N` folder, listed in `Local State`
-  (a copy `Local State.foxsync-bak` is kept), refused while the browser runs. Deleting a Chromium profile, copying settings and
+- New profiles (`profile create --family brave`, `variant create`): Chromium names its next folder from the counter
+  `profile.profiles_created` in `Local State` without looking at the disk, and deletes a profile it creates at a path nobody lists as an
+  orphan (checked in chrome/browser/profiles/profile_manager.cc: `GenerateNextProfileDirectoryPath` only bumps the counter,
+  `CreateMultiProfileAsync` skips listed paths). So `Profile N` starts at the counter, moves past every folder that exists or is
+  listed, and the folder, the `info_cache` / `profiles_order` entries and `profiles_created = N+1` are written in ONE atomic write of
+  `Local State`. A timestamped copy of the old file is kept each time (`Local State.foxsync-bak-<time>`, the last ten). Refused while the browser runs. Deleting a Chromium profile, copying settings and
   one-off copies are not offered yet.
 
 ### 53.3 What syncs: the policy list `chromium_rules`
@@ -2623,7 +2643,7 @@ dates come from the mtime of `Preferences`. Whatever is not on the allow-list (h
 per-site engagement scores, hardware settings, `intl.*`) is device-local and never read into a snapshot or changed by a restore.
 
 Bookmarks in the tree: bookmark_bar = toolbar, other = unfiled, synced (mobile) = mobile, under the virtual root; node ids are
-Chromium's UUIDs (the tree accepts 12-character Places guids and UUIDs). A bookmark's time is its creation time (Chromium keeps
+Chromium's UUIDs (a Firefox tree accepts only 12-character Places guids, a Chromium tree only UUIDs: `Tree.Validate` / `ValidateChromium`, chosen by the manifest's `fam`). A bookmark's time is its creation time (Chromium keeps
 no edit time for bookmarks; "last used" would make every click look like an edit), a folder's is its `date_modified`. The merge
 rules are those of section 50.2/50.3: parts merged one by one, edit beats delete, two bookmarks added independently stay two.
 Because a Chromium bookmark has no edit time, two different edits of the same part are decided by the larger value (the same
@@ -2634,14 +2654,22 @@ checksum Chromium 156 writes itself (unit test with a file made by the browser, 
 
 ### 53.4 Never synced (hard-excluded in code, whatever a policy says)
 
+Two layers in code, neither of which a policy can open. First an ALLOW-list: only `Bookmarks`, `Preferences` (through its reader),
+`History` and `Custom Dictionary.txt` at the top of the profile folder (and `Extensions/**` only if `allowChromiumExtensions` is ever turned on) can sync,
+and only the settings under the prefixes of `chromiumAllowedPrefs`; a policy can narrow these lists, never add to them (a rule
+`file:**` or `pref:*` -> common still syncs just those). Then the deny-list, which checks every path element and the file's own suffix, not only the first element:
 `policy.HardExcludedChromium` (files) and `HardExcludedChromiumPref` (settings), tested with a policy that tries to include everything:
 `Login Data*`, `Cookies*`, `Web Data*` (autofill, cards), `Account Web Data`, `Network/`, `Sessions/`, `Session Storage/`,
 `Current Session`/`Current Tabs`/`Last Session`/`Last Tabs`, `Local Storage`, `IndexedDB`, `Service Worker`, `File System`,
 `databases`, every cache (`Cache`, `Code Cache`, `GPUCache`, `Dawn*Cache`, `GrShaderCache`, `ShaderCache`, ...),
+`Favicons`, `Top Sites`, `Shortcuts`, `Visited Links`, `DIPS`, `Interest Groups`, `Conversions`, `SharedStorage`, `Shared Dictionary`, `MediaDeviceSalts`,
+`Accounts/`, `trusted_vault.pb`, and the settings `account_info`, `sharing.*`, `media_router.*`, `push_messaging.*`, `profile.gaia_*`, `brave.stats|p3a|referral|brave_vpn`,
+`optimization_guide`, `segmentation_platform`, `privacy_sandbox`, `trusted_vault`,
 `Secure Preferences`, `Local State` (holds the `os_crypt` key material; foxsync reads it only to list profiles and to
 register a new one), `Sync Data`, extension state and cookies, `Local Extension Settings`, lock and journal files, `.tmp`.
-The staging code also forces `Preferences` and `Bookmarks` through their readers even for a policy that names no handler, so
-they can never be uploaded as raw files. These files are the ones Chromium encrypts with a machine-bound key, so foxsync never needs that key.
+The staging code also forces `Preferences` and `Bookmarks` through their readers even for a policy that names no handler, and a file that
+carries a `chrome*` handler (any letter case) that is not its own is never staged or written as a raw file. When applying, a
+file found in a layer other than the one its rule puts it in is ignored with a warning. These files are the ones Chromium encrypts with a machine-bound key, so foxsync never needs that key.
 
 ### 53.5 History
 
