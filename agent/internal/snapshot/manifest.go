@@ -219,7 +219,11 @@ func ParseManifest(b []byte) (*Manifest, error) {
 		return nil, err
 	}
 	if m.Bookmarks != nil {
-		if err := m.Bookmarks.Validate(); err != nil {
+		validate := m.Bookmarks.Validate
+		if m.Fam == FamChromium {
+			validate = m.Bookmarks.ValidateChromium
+		}
+		if err := validate(); err != nil {
 			return nil, fmt.Errorf("manifest: %w", err)
 		}
 	}

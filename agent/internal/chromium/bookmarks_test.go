@@ -31,7 +31,7 @@ func TestDecodeBookmarks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := tr.Validate(); err != nil {
+	if err := tr.ValidateChromium(); err != nil {
 		t.Fatal(err)
 	}
 	b, f := tr.Counts()
@@ -129,7 +129,7 @@ func TestDecodeSkipsBrokenAndDerivesGuids(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := tr.Validate(); err != nil {
+	if err := tr.ValidateChromium(); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := tr.Counts(); b != 1 {

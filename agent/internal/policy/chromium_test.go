@@ -17,6 +17,9 @@ var chromiumNeverSync = []string{
 	"SingletonLock", "SingletonCookie", "SingletonSocket", "LOCK", "LOG", "History-journal", "History-wal", "x/y.lock", "Foo.tmp",
 	"File System/000/t/Paths/000.log", "databases/Databases.db", "blob_storage/abc/1", "shared_proto_db/000003.log",
 	"AccountBookmarks", "Bookmarks.bak", "BookmarkMergedSurfaceOrdering",
+	"trusted_vault.pb", "MediaDeviceSalts", "MediaDeviceSalts-journal", "Shared Dictionary/db", "SharedStorage", "Accounts/Default/x", "DIPS", "DIPS-wal",
+	"Interest Groups", "Conversions", "Favicons", "Top Sites", "Shortcuts", "Visited Links", "a/b/Login Data", "Extensions/abc/1.0/Cookies",
+	"Extensions/abc/1.0/manifest.json", "Unknown File", "some/dir/Preferences", "Bookmarks/x", "History/x",
 }
 
 func TestChromiumNeverSyncedEvenIfPolicyTriesToInclude(t *testing.T) {
@@ -41,6 +44,10 @@ func TestChromiumNeverSyncedEvenIfPolicyTriesToInclude(t *testing.T) {
 		"signin.allowed", "sync.has_setup_completed", "os_crypt.portal.prev_desktop", "pinned_tabs", "prefs.preference_reset_time",
 		"media.storage_id_salt", "homepage_encrypted_hash", "account_values.homepage", "profile.info_cache.Default.name",
 		"brave.wallet.keyrings", "brave.rewards.enabled", "brave.sync_v2.enabled",
+		"account_info", "account_info.0.email", "sharing.vapid_key", "media_router.receiver_id_hash_token", "push_messaging.app_ids",
+		"profile.gaia_cookie.changed_time", "profile.gaia_info_picture_url", "brave.stats.weekly", "brave.p3a.enabled", "brave.referral.promo_code",
+		"brave.brave_vpn.x", "optimization_guide.hintsfetcher", "segmentation_platform.client_result_prefs", "privacy_sandbox.m1.topics_enabled", "trusted_vault.x",
+		"intl.accept_languages", "download.default_directory", "profile.content_settings.exceptions.cookies", "totally.unknown.setting", "browser.window_placement.x",
 	} {
 		for name, p := range map[string]*Policy{"embedded": embedded, "permissive": permissive} {
 			if got := p.ClassifyChromiumPref(n); got != Exclude {

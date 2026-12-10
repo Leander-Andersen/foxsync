@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"foxsync/internal/chromium"
@@ -61,6 +62,24 @@ func WalkChromium(profileDir string, pol *policy.Policy, fn func(rel string, abs
 	})
 }
 
+// rawChromeHandler says a file carries a chrome* handler (any letter case) that is not its own: chromeprefs belongs to
+// Preferences, chromebookmarks to Bookmarks, chromehistory to History. Such a file is never staged or written as a raw file.
+func rawChromeHandler(handler, rel string) bool {
+	h := strings.ToLower(handler)
+	if !strings.HasPrefix(h, "chrome") {
+		return false
+	}
+	switch h {
+	case "chromeprefs":
+		return rel != "Preferences"
+	case "chromebookmarks":
+		return rel != "Bookmarks"
+	case "chromehistory":
+		return rel != "History"
+	}
+	return true
+}
+
 // StageChromium is StageWith for a Chromium-family profile folder. The file index is not used (the few files that sync
 // are small next to a Firefox profile). A SQLite database goes through VACUUM INTO; one the browser holds locked
 // (it keeps History in exclusive mode) is deferred while the browser runs, exactly like on the Firefox side.
@@ -94,6 +113,10 @@ func StageChromium(profileDir, stageRoot string, pol *policy.Policy, opts StageO
 		if fi.Size() > maxFileSize {
 			s.warn("skipping %s: larger than %d MiB", rel, maxFileSize>>20)
 			s.skipped = true
+			return nil
+		}
+		if rawChromeHandler(res.Handler, rel) {
+			s.warn("%s: a policy rule gave it a handler that belongs to another file; not synced", rel)
 			return nil
 		}
 		switch {
@@ -198,8 +221,13 @@ func MaterialiseChromium(in ApplyInput) (*ApplyResult, error) {
 				return nil, err
 			}
 			r := in.Pol.ClassifyChromiumFile(rel)
-			if r.Target == policy.Exclude || r.Handler == "chromeprefs" || r.Handler == "chromebookmarks" || rel == "Preferences" || rel == "Bookmarks" {
+			if r.Target == policy.Exclude || rawChromeHandler(r.Handler, rel) || rel == "Preferences" || rel == "Bookmarks" {
 				res.Warnings = append(res.Warnings, "ignored path in snapshot that is not synced here: "+rel)
+				continue
+			}
+			if r.Target != target {
+				// a file belongs to the layer the policy puts it in (History: the browser's own; Custom Dictionary: common)
+				res.Warnings = append(res.Warnings, fmt.Sprintf("ignored %s in the %s layer: the policy puts it in another layer", rel, target))
 				continue
 			}
 			if prev, dup := owner[rel]; dup {
@@ -217,7 +245,7 @@ func MaterialiseChromium(in ApplyInput) (*ApplyResult, error) {
 		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 			return nil, err
 		}
-		if j.res.Handler == "chromehistory" {
+		if strings.EqualFold(j.res.Handler, "chromehistory") || j.rel == "History" {
 			if err := writeChromeHistory(in, dst, j.rel, j.entry, res); err != nil {
 				return nil, fmt.Errorf("restore %s: %w", j.rel, err)
 			}
@@ -251,6 +279,9 @@ func MaterialiseChromium(in ApplyInput) (*ApplyResult, error) {
 	if m := in.Layers[policy.Common]; m != nil && m.Bookmarks != nil {
 		path := filepath.Join(in.ProfileDir, "Bookmarks")
 		local, _ := os.ReadFile(path)
+		if err := m.Bookmarks.ValidateChromium(); err != nil {
+			return nil, err
+		}
 		out, err := chromium.EncodeBookmarks(m.Bookmarks, local)
 		if err != nil {
 			return nil, err

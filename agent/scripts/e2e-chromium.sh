@@ -4,6 +4,10 @@
 # it, and a Brave copy can be added. The profiles are made by a real Chromium (headless, scratch --user-data-dir under
 # the scenario's directory, stopped by pid) when one is installed; the rest is checked on the files.
 set -u
+AGENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# the server hides Chromium profiles from agents older than 0.11 (and from builds that name no version), so this scenario runs a binary that says it is 0.11
+mkdir -p "${FOXSYNC_E2E_DIR:?}" && (cd "$AGENT_DIR" && CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=0.11.0-e2e" -o "$FOXSYNC_E2E_DIR/foxsync-0.11" ./cmd/foxsync) || { echo "cannot build the agent"; exit 1; }
+export FOXSYNC_BIN="$FOXSYNC_E2E_DIR/foxsync-0.11"
 source "$(dirname "${BASH_SOURCE[0]}")/e2e-lib.sh"
 cd /
 rm -rf $SCR && mkdir -p $HOMEA $HOMEB $SCR/chhome $SCR/ext-seed $SCR/ext-dump

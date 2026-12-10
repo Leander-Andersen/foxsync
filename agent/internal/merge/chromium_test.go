@@ -72,7 +72,7 @@ func TestMergeChromiumBookmarksAndPrefs(t *testing.T) {
 	if out.Prefs["a"] != `2` || out.Prefs["b"] != `3` {
 		t.Errorf("prefs merge per setting: %v", out.Prefs)
 	}
-	if err := out.Bookmarks.Validate(); err != nil {
+	if err := out.Bookmarks.ValidateChromium(); err != nil {
 		t.Fatal(err)
 	}
 	// the merged tree can be written as a Bookmarks file the browser accepts

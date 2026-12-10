@@ -71,7 +71,7 @@ func TestStageChromiumNeverStagesSecretsOrSessions(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		for rel := range st.Files {
-			if rel != "History" && rel != "Custom Dictionary.txt" && !(name == "permissive" && (rel == "Favicons" || rel == "Top Sites" || strings.HasPrefix(rel, "Extensions/"))) {
+			if rel != "History" && rel != "Custom Dictionary.txt" {
 				t.Errorf("%s: %q was staged", name, rel)
 			}
 		}

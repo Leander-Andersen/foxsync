@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"time"
 
@@ -51,19 +52,24 @@ func (e *Engine) ChromiumRoot(browser, override string) (string, error) {
 	return "", fmt.Errorf("no %s folder with a Local State was found; start %s once, or pass --root <dir>", discover.BrowserTitle(browser), discover.BrowserTitle(browser))
 }
 
-// registerChromiumProfile lists the profile folder in the user-data directory's Local State (profile.info_cache and
-// profile.profiles_order), keeping every other key as it is. The browser must not run. A copy of the old file is kept.
-func registerChromiumProfile(root, dir, name string) error {
+// reserveChromiumProfile creates the next "Profile N" folder and lists it in the user-data directory's Local State
+// (profile.info_cache, profile.profiles_order) in ONE atomic write that also sets profile.profiles_created to N+1, keeping
+// every other key. The browser must not run. Chromium's own counter (profile.profiles_created) names the next folder
+// without looking at the disk, and a profile it creates at a path nobody lists is deleted as an orphan (checked in
+// chrome/browser/profiles/profile_manager.cc: GenerateNextProfileDirectoryPath bumps the counter only, CreateMultiProfileAsync
+// skips listed paths), so the counter must move past every folder foxsync makes. N starts at the counter, and moves up past
+// folders that exist or are listed. A timestamped copy of the old Local State is kept (the last ten).
+func reserveChromiumProfile(root, name string) (string, error) {
 	path := filepath.Join(root, "Local State")
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return err
+		return "", err
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
 	var doc map[string]any
 	if err := dec.Decode(&doc); err != nil {
-		return fmt.Errorf("Local State cannot be read, not changed: %w", err)
+		return "", fmt.Errorf("Local State cannot be read, not changed: %w", err)
 	}
 	prof, _ := doc["profile"].(map[string]any)
 	if prof == nil {
@@ -75,43 +81,66 @@ func registerChromiumProfile(root, dir, name string) error {
 		ic = map[string]any{}
 		prof["info_cache"] = ic
 	}
-	if _, ok := ic[dir]; ok {
-		return nil
+	n := 1
+	if c, ok := prof["profiles_created"].(json.Number); ok {
+		if v, err := c.Int64(); err == nil && v > 1 && v < 1_000_000 {
+			n = int(v)
+		}
+	}
+	var dir string
+	for ; ; n++ {
+		dir = "Profile " + strconv.Itoa(n)
+		if _, listed := ic[dir]; listed {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(root, dir)); err == nil {
+			continue
+		}
+		break
+	}
+	if err := os.Mkdir(filepath.Join(root, dir), 0o700); err != nil {
+		return "", err
 	}
 	ic[dir] = map[string]any{"name": name, "is_using_default_name": false, "is_ephemeral": false, "avatar_icon": "chrome://theme/IDR_PROFILE_AVATAR_26", "active_time": float64(time.Now().Unix())}
 	if ord, ok := prof["profiles_order"].([]any); ok {
 		prof["profiles_order"] = append(ord, dir)
 	}
+	prof["profiles_created"] = n + 1
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(doc); err != nil {
-		return err
+		_ = os.Remove(filepath.Join(root, dir))
+		return "", err
 	}
-	if err := fsutil.WriteFileAtomic(path+".foxsync-bak", b, 0o600); err != nil {
-		return err
+	bak := path + ".foxsync-bak-" + time.Now().Format("20060102-150405.000")
+	if err := fsutil.WriteFileAtomic(bak, b, 0o600); err == nil {
+		pruneBackups(path+".foxsync-bak-", 10)
 	}
-	return fsutil.WriteFileAtomic(path, bytes.TrimSuffix(buf.Bytes(), []byte("\n")), 0o600)
+	if err := fsutil.WriteFileAtomic(path, bytes.TrimSuffix(buf.Bytes(), []byte("\n")), 0o600); err != nil {
+		_ = os.Remove(filepath.Join(root, dir))
+		return "", err
+	}
+	return filepath.Join(root, dir), nil
 }
 
-// newChromiumProfileDir creates the next free "Profile N" folder in root and lists it. Refused while the browser runs.
+// pruneBackups keeps the newest n files named prefix*.
+func pruneBackups(prefix string, n int) {
+	m, _ := filepath.Glob(prefix + "*")
+	sort.Strings(m)
+	for len(m) > n {
+		_ = os.Remove(m[0])
+		m = m[1:]
+	}
+}
+
+// newChromiumProfileDir creates a profile folder in root and lists it. Refused while the browser runs.
 func (e *Engine) newChromiumProfileDir(root, name string) (string, error) {
 	if in, why := discover.ChromiumInUse(root); in {
 		return "", &ErrInUse{Why: why + "; close the browser first"}
 	}
-	n := 1
-	for {
-		if _, err := os.Stat(filepath.Join(root, "Profile "+strconv.Itoa(n))); os.IsNotExist(err) {
-			break
-		}
-		n++
-	}
-	dir := filepath.Join(root, "Profile "+strconv.Itoa(n))
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		return "", err
-	}
-	if err := registerChromiumProfile(root, filepath.Base(dir), name); err != nil {
-		_ = os.Remove(dir)
+	dir, err := reserveChromiumProfile(root, name)
+	if err != nil {
 		return "", err
 	}
 	e.markOwned(dir)

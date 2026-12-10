@@ -71,7 +71,7 @@ func firstRule(rules []Rule, kind, s string) (*Rule, int) {
 // ClassifyChromiumFile classifies a profile-relative slash path of a Chromium-family profile. The hard exclusions win
 // over the policy; a file no rule matches is excluded.
 func (p *Policy) ClassifyChromiumFile(rel string) Result {
-	if HardExcludedChromium(rel) {
+	if HardExcludedChromium(rel) || !chromiumFileAllowed(rel) {
 		return Result{Target: Exclude}
 	}
 	if r, _ := firstRule(p.chromiumRules(), "file", rel); r != nil {
@@ -82,7 +82,7 @@ func (p *Policy) ClassifyChromiumFile(rel string) Result {
 
 // ClassifyChromiumPref classifies a setting (dotted path of the Preferences file): the layer it travels in, or exclude.
 func (p *Policy) ClassifyChromiumPref(name string) string {
-	if HardExcludedChromiumPref(name) {
+	if HardExcludedChromiumPref(name) || !chromiumPrefAllowed(name) {
 		return Exclude
 	}
 	if r, _ := firstRule(p.chromiumRules(), "pref", name); r != nil {
@@ -111,6 +111,47 @@ func (p *Policy) PruneChromiumDir(rel string) bool {
 	return true
 }
 
+// allowChromiumExtensions: Extensions/** may sync only when extension registration is solved (DESIGN section 53.7).
+const allowChromiumExtensions = false
+
+// chromiumAllowedFiles is the code-level ALLOW-list of the Chromium family: these files, at the top of the profile folder,
+// are the only ones that can ever sync. The policy can only narrow it (a rule cannot add a file), and the deny-list below
+// stays as a second layer.
+var chromiumAllowedFiles = map[string]bool{"Bookmarks": true, "Preferences": true, "History": true, "Custom Dictionary.txt": true}
+
+func chromiumFileAllowed(rel string) bool {
+	rel = strings.TrimPrefix(rel, "./")
+	if chromiumAllowedFiles[rel] {
+		return true
+	}
+	return allowChromiumExtensions && strings.HasPrefix(rel, "Extensions/")
+}
+
+// chromiumAllowedPrefs is the ALLOW-list of settings: a name ending in "." is a subtree, any other is that setting
+// (and what lies below it). The policy can only narrow it.
+var chromiumAllowedPrefs = []string{
+	"bookmark_bar.", "browser.theme.", "browser.custom_chrome_frame", "browser.clear_data.", "webkit.webprefs.",
+	"spellcheck.dictionaries", "browser.enable_spellchecking", "translate.enabled", "translate_blocked_languages",
+	"search.suggest_enabled", "alternate_error_pages.enabled", "net.network_prediction_options", "safebrowsing.enabled",
+	"safebrowsing.enhanced", "enable_do_not_track", "profile.default_content_setting_values.", "profile.cookie_controls_mode",
+	"profile.block_third_party_cookies", "profile.password_manager_enabled", "credentials_enable_service",
+	"credentials_enable_autosignin", "autofill.profile_enabled", "autofill.credit_card_enabled", "download.prompt_for_download",
+}
+
+func chromiumPrefAllowed(name string) bool {
+	l := strings.ToLower(name)
+	for _, a := range chromiumAllowedPrefs {
+		if strings.HasSuffix(a, ".") {
+			if strings.HasPrefix(l, a) {
+				return true
+			}
+		} else if l == a || strings.HasPrefix(l, a+".") {
+			return true
+		}
+	}
+	return false
+}
+
 // Names (files or directories at the top of the profile folder) that are credentials, cookies, autofill, sessions, site
 // storage, caches, or protected by the browser with machine-bound keys or MACs. Case-insensitive regular expressions.
 var hardChromiumNames = []string{
@@ -125,6 +166,9 @@ var hardChromiumNames = []string{
 	`download service`, `budgetdatabase`, `media cache`, `media history.*`, `clientcertificates`, `webrtc logs`, `crashpad`, `crash reports`,
 	`secure preferences.*`, `preferences\.bak`, `local state`, `bookmarks\.bak`, `accountbookmarks.*`, `bookmarkmergedsurfaceordering`,
 	`lock`, `log`, `log\.old`, `singleton.*`, `\.org\.chromium\..*`,
+	`trusted_vault\.pb`, `mediadevicesalts.*`, `shared dictionary`, `sharedstorage.*`, `accounts`, `dips.*`, `interest groups.*`,
+	`conversions.*`, `favicons.*`, `top sites.*`, `shortcuts.*`, `visited links.*`, `affiliation database.*`, `heavy_ad_intervention_opt_out\.db.*`,
+	`account_info.*`, `bookmarkmergedsurfaceordering`, `segmentation platform`, `optimizationhints`, `optimization_guide.*`,
 }
 
 // Suffixes of files that are never synced wherever they are: lock files, temporary files, database side files.
@@ -153,9 +197,10 @@ func hardChromiumName(n string) bool {
 // Sync Data, lock files and database side files. A policy cannot include them.
 func HardExcludedChromium(rel string) bool {
 	rel = strings.TrimPrefix(rel, "./")
-	first, _, _ := strings.Cut(rel, "/")
-	if hardChromiumName(first) {
-		return true
+	for _, el := range strings.Split(rel, "/") { // every element, not only the first: a secret in a folder of an allowed name
+		if hardChromiumName(el) {
+			return true
+		}
 	}
 	base := strings.ToLower(path.Base(rel))
 	for _, suf := range hardChromiumSuffixes {
@@ -175,7 +220,7 @@ func HardExcludedChromiumPref(name string) bool {
 		return true
 	}
 	for _, pre := range hardChromiumPrefs {
-		if l == pre || strings.HasPrefix(l, pre+".") {
+		if l == pre || strings.HasPrefix(l, pre+".") || (strings.HasSuffix(pre, "_") && strings.HasPrefix(l, pre)) { // "x_" = every name starting with it
 			return true
 		}
 	}
@@ -191,5 +236,7 @@ var hardChromiumPrefs = []string{
 	"safebrowsing.incidents_sent", "schedule_to_flush_to_disk", "media.storage_id_salt", "media.device_id_salt", "enterprise_signin",
 	"account_values", "google", "signin", "sync", "gaia_cookie", "account_tracker_service_last_update", "os_crypt", "profile.info_cache",
 	"enterprise_profile_guid", "dual_layer_user_pref_store", "gcm", "invalidation", "oauth2", "brave.sync_v2", "brave.wallet", "brave.rewards",
-	"brave.ads", "vivaldi.sync", "vivaldi.account", "edge.account", "browser.edge_sync", "browser.window_placement", "sessions", "intl.app_locale",
+	"brave.ads", "brave.stats", "brave.p3a", "brave.referral", "brave.brave_vpn", "account_info", "sharing", "media_router",
+	"push_messaging", "profile.gaia_", "optimization_guide", "segmentation_platform",
+	"privacy_sandbox", "trusted_vault", "vivaldi.sync", "vivaldi.account", "edge.account", "browser.edge_sync", "browser.window_placement", "sessions", "intl.app_locale",
 }
