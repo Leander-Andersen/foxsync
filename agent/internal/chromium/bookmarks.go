@@ -134,7 +134,7 @@ func DecodeBookmarks(b []byte) (*places.Tree, error) {
 				continue
 			}
 			g := c.GUID
-			if g == "" || used[g] || places.RootGUIDs[g] {
+			if !places.ValidUUIDGuid(g) || used[g] || places.RootGUIDs[g] { // a guid that is no UUID (an old or hand-made file) is replaced: the tree is validated before it is uploaded
 				g = derivedGUID(parent, idx, c)
 				for used[g] {
 					g = derivedGUID(g, idx, c)

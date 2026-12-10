@@ -90,6 +90,22 @@ describe("the Chromium browser family (migration 0018)", () => {
     expect((await jsonOf(await call("/app/api/profiles", { as: USER }))).profiles.map((p: any) => p.id)).toContain(cr);
   });
 
+  it("the device overview hides Chromium profiles from agents below 0.11 and from unknown ones", async () => {
+    const d = await enrollDevice("ov");
+    await ensureKey(d);
+    const cr = (await jsonOf(await call("/api/profiles", { method: "POST", token: d.access, headers: NEW, json: { name: "Cr", family: "chromium" } }))).id as string;
+    const fx = await newProfile(d, "Fx");
+    expect((await commit(d, cr, "brave", null)).status).toBe(201);
+    const ids = async (h: Record<string, string>) => (await jsonOf(await call("/api/overview", { token: d.access, headers: h }))).profiles.map((p: any) => p.id);
+    for (const h of [OLD, {}, { "user-agent": "foxsync-agent/0.2.0-dev (linux)" }]) {
+      const got = await ids(h);
+      expect(got).toContain(fx);
+      expect(got).not.toContain(cr);
+    }
+    expect(await ids(NEW)).toContain(cr);
+    expect((await jsonOf(await call("/app/api/overview", { as: USER }))).profiles.map((p: any) => p.id)).toContain(cr);
+  });
+
   it("a Firefox profile keeps working next to it (old agents send no family)", async () => {
     const d = await enrollDevice("old");
     const pid = await newProfile(d, "Old");

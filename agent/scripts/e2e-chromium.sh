@@ -226,6 +226,7 @@ fi
 echo "##### 6. edits travel both ways; the same bookmark edited on both sides is merged"
 export FOXSYNC_HOME=$HOMEB
 python3 -I $SCR/chk.py add $PB/Bookmarks "Added on B" "https://example.org/b-added" "11111111-2222-4333-8444-555555555555"
+python3 -I $SCR/chk.py add $PB/Bookmarks "Odd guid" "https://example.org/odd" "not-a-uuid"
 pref $PB/Preferences set browser.theme.color_scheme2 2
 $FS sync > $SCR/syncB1.out 2>&1; cat $SCR/syncB1.out
 export FOXSYNC_HOME=$HOMEA
@@ -233,6 +234,7 @@ python3 -I $SCR/chk.py add $PA/Bookmarks "Added on A" "https://example.org/a-add
 pref $PA/Preferences set bookmark_bar.show_on_all_tabs false
 $FS sync > $SCR/syncA1.out 2>&1; cat $SCR/syncA1.out
 check "A has its own and B's new bookmark" bash -c "python3 -I $SCR/chk.py titles $PA/Bookmarks | grep -q 'Added on B' && python3 -I $SCR/chk.py titles $PA/Bookmarks | grep -q 'Added on A'"
+check "a bookmark whose id is no UUID travelled too (it got one) and A can read the head" bash -c "python3 -I $SCR/chk.py titles $PA/Bookmarks | grep -q 'Odd guid'"
 check "A's Bookmarks checksum is valid after the merge" bmcheck valid $PA/Bookmarks
 check "B's setting reached A" test "$(pref $PA/Preferences get browser.theme.color_scheme2)" = 2
 export FOXSYNC_HOME=$HOMEB

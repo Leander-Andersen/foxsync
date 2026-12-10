@@ -5,6 +5,7 @@ import { growthPerDay } from "./usageDaily";
 import {
   HttpError,
   LAYERS,
+  agentKnowsChromium,
   bad,
   json,
   readBody,
@@ -96,7 +97,7 @@ interface LayerInfo {
  * Profiles with per-layer head info, devices with their reported variants, all inside one account. Metadata only.
  * `full` (the GUI) also lists deleted profiles and revoked devices; the device view hides them.
  */
-export async function overview(env: Env, accountId: string, full: boolean): Promise<Response> {
+export async function overview(env: Env, accountId: string, full: boolean, agentVersion?: string | null): Promise<Response> {
   const now = Date.now();
   // One round trip for every account query (PF-12): D1 runs a batch in order, in one transaction.
   const q = [
@@ -140,12 +141,17 @@ export async function overview(env: Env, accountId: string, full: boolean): Prom
   ];
   // the usage figures read other tables: run them next to the batch, not after it
   const [[rProfs, rHeads, rCounts, rDevs, rDkeys, rVars, rAcc, rAkeys], usageNow, growth] = await Promise.all([env.DB.batch(q), getUsage(env, accountId, now), growthPerDay(env, now, accountId)]);
-  const profs = (rProfs?.results ?? []) as { id: string; name: string; key_id: string | null; created_at: number; deleted_at: number | null; family: string | null }[];
-  const heads = (rHeads?.results ?? []) as { profile_id: string; layer: string; head: string; created_at: number | null; size: number | null; updated_at: number; device_id: string | null; device_name: string | null }[];
-  const counts = (rCounts?.results ?? []) as { profile_id: string; layer: string; n: number }[];
+  // a device that does not know the Chromium family does not see those profiles (agentVersion undefined = the web app)
+  const hidden = new Set<string>();
+  const profs0 = (rProfs?.results ?? []) as { id: string; name: string; key_id: string | null; created_at: number; deleted_at: number | null; family: string | null }[];
+  const hideChromium = agentVersion !== undefined && !agentKnowsChromium(agentVersion);
+  for (const p of profs0) if (hideChromium && p.family === "chromium") hidden.add(p.id);
+  const profs = profs0.filter((p) => !hidden.has(p.id));
+  const heads = ((rHeads?.results ?? []) as { profile_id: string; layer: string; head: string; created_at: number | null; size: number | null; updated_at: number; device_id: string | null; device_name: string | null }[]).filter((h) => !hidden.has(h.profile_id));
+  const counts = ((rCounts?.results ?? []) as { profile_id: string; layer: string; n: number }[]).filter((c) => !hidden.has(c.profile_id));
   const devs = (rDevs?.results ?? []) as { id: string; name: string; created_at: number; last_seen_at: number | null; last_sync_at: number | null; revoked_at: number | null; agent_version: string | null; agent_version_at: number | null }[];
   const dkeys = (rDkeys?.results ?? []) as { device_id: string; key_id: string }[];
-  const vars = (rVars?.results ?? []) as Record<string, any>[];
+  const vars = ((rVars?.results ?? []) as Record<string, any>[]).filter((v) => !hidden.has(v.profile_id as string));
   const akeys = (rAkeys?.results ?? []) as { key_id: string }[];
   const layers = new Map<string, Record<string, LayerInfo>>();
   const slot = (pid: string) => {

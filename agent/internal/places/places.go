@@ -240,8 +240,8 @@ func (t *Tree) Counts() (int, int) {
 	return b, f
 }
 
-// validUUIDGuid: the node ids of Chromium bookmarks are UUIDs (36 characters: hex and dashes).
-func validUUIDGuid(g string) bool {
+// ValidUUIDGuid says whether g has the shape of a UUID. The node ids of Chromium bookmarks are UUIDs (36 characters: hex and dashes).
+func ValidUUIDGuid(g string) bool {
 	if len(g) != 36 {
 		return false
 	}
@@ -270,7 +270,7 @@ func (t *Tree) validate(chromium bool) error {
 	for g, n := range t.Nodes {
 		shapeOK := len(g) == 12 && !chromium
 		if chromium {
-			shapeOK = validUUIDGuid(g) || (RootGUIDs[g] && len(g) == 12)
+			shapeOK = ValidUUIDGuid(g) || (RootGUIDs[g] && len(g) == 12)
 		}
 		if !shapeOK || strings.ContainsAny(g, "'\"\\ \x00") {
 			return fmt.Errorf("bad bookmark guid %q", g)

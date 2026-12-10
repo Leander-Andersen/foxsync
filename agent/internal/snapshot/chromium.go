@@ -131,6 +131,9 @@ func StageChromium(profileDir, stageRoot string, pol *policy.Policy, opts StageO
 			if err != nil {
 				return err
 			}
+			if err := tree.ValidateChromium(); err != nil {
+				return fmt.Errorf("Bookmarks: %w", err)
+			}
 			s.Bookmarks = tree
 			return nil
 		}
