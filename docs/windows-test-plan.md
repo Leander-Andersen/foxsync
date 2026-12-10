@@ -92,6 +92,9 @@ watch the daemon follow it.
 - Update twice (b.2, then b.3): both files change together, both `.prev` files exist, `foxsync update --rollback` restores both.
   Break the second download (wrong sha256 on the server) and check neither program changed.
 
+- `& "$env:LOCALAPPDATA\foxsync\foxsyncw.exe" version | Out-String` prints the version (a window-less program must still
+  answer through a pipe; the rollback floor check of `foxsyncw.exe.prev` depends on it).
+
 ## 8c. Review fixes: only testable on Windows
 
 - **Two windows restored (Restart Manager).** Firefox with two windows of three tabs each; `foxsync restart "Work"`. After the
