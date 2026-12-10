@@ -594,7 +594,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		r, err := e.CreateVariant(ctx, pos[0], *fam, *root)
 		if r != nil {
 			if r.Created {
-				fmt.Fprintf(out, "created %s variant of %q at %s (listed in %s)\n", r.Mapping.Family, r.Mapping.LogicalName, r.Mapping.Path, regDesc(r.Mapping.Family, r.Root))
+				fmt.Fprintf(out, "created %s variant of %q at %s (%s)\n", r.Mapping.Family, r.Mapping.LogicalName, r.Mapping.Path, regDesc(r.Mapping.Family, r.Root))
 				if r.Restore != nil {
 					printRestore(out, r.Mapping, r.Restore)
 				}
@@ -1675,7 +1675,7 @@ func cmdProfile(ctx context.Context, e *engine.Engine, args []string, in io.Read
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "created empty %s profile %q at %s (listed in %s)\n", r.Family, r.Name, r.Path, regDesc(r.Family, r.Root))
+		fmt.Fprintf(out, "created empty %s profile %q at %s (%s)\n", r.Family, r.Name, r.Path, regDesc(r.Family, r.Root))
 		for _, w := range r.Warnings {
 			fmt.Fprintf(out, "  note: %s\n", w)
 		}
@@ -1944,7 +1944,7 @@ func cmdTrash(ctx context.Context, e *engine.Engine, args []string, in io.Reader
 // regDesc names where a new profile is listed: profiles.ini of a Firefox-family root, Local State of a Chromium one.
 func regDesc(browser, root string) string {
 	if discover.IsChromium(browser) {
-		return root + "/Local State"
+		return "listed in " + root + "/Local State"
 	}
-	return root + "/profiles.ini"
+	return "registered in " + root + "/profiles.ini"
 }
