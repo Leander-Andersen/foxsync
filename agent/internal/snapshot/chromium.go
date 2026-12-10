@@ -97,9 +97,9 @@ func StageChromium(profileDir, stageRoot string, pol *policy.Policy, opts StageO
 			return nil
 		}
 		switch {
-		case res.Handler == "chromeprefs" && rel == "Preferences":
+		case rel == "Preferences": // whatever the policy says, never as a raw file (its protection section is the browser's own)
 			return s.stageChromePrefs(abs, pol)
-		case res.Handler == "chromebookmarks" && rel == "Bookmarks":
+		case rel == "Bookmarks":
 			b, err := os.ReadFile(abs)
 			if err != nil {
 				return err
@@ -198,7 +198,7 @@ func MaterialiseChromium(in ApplyInput) (*ApplyResult, error) {
 				return nil, err
 			}
 			r := in.Pol.ClassifyChromiumFile(rel)
-			if r.Target == policy.Exclude || r.Handler == "chromeprefs" || r.Handler == "chromebookmarks" {
+			if r.Target == policy.Exclude || r.Handler == "chromeprefs" || r.Handler == "chromebookmarks" || rel == "Preferences" || rel == "Bookmarks" {
 				res.Warnings = append(res.Warnings, "ignored path in snapshot that is not synced here: "+rel)
 				continue
 			}
@@ -230,7 +230,7 @@ func MaterialiseChromium(in ApplyInput) (*ApplyResult, error) {
 	}
 	// files of an applied layer that are not in the snapshot go away (never History, Preferences, Bookmarks)
 	err := WalkChromium(in.ProfileDir, in.Pol, func(rel, abs string, fi fs.FileInfo, r policy.Result) error {
-		if _, applied := in.Layers[r.Target]; !applied || r.Handler != "" {
+		if _, applied := in.Layers[r.Target]; !applied || r.Handler != "" || rel == "Preferences" || rel == "Bookmarks" || rel == "History" {
 			return nil
 		}
 		if _, inSnap := owner[rel]; inSnap {
