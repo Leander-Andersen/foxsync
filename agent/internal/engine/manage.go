@@ -7,12 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"foxsync/internal/api"
 	"foxsync/internal/discover"
 	"foxsync/internal/fsutil"
+	"foxsync/internal/platform"
 	"foxsync/internal/state"
 )
 
@@ -432,7 +432,7 @@ func (e *Engine) DeleteLocalProfile(sel, confirmName string, checkName bool) (*D
 		dest = fmt.Sprintf("%s-%d", filepath.Join(e.St.TrashDir(), stamp+"-"+p.Family+"-"+filepath.Base(clean)), i)
 	}
 	if err := os.Rename(clean, dest); err != nil {
-		if errors.Is(err, syscall.EXDEV) {
+		if platform.IsCrossDevice(err) {
 			return nil, fmt.Errorf("cannot move %s into %s (different file systems); move or delete the folder by hand", clean, e.St.TrashDir())
 		}
 		return nil, err

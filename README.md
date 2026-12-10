@@ -21,6 +21,15 @@ POSIX sh, no root. It downloads the static agent to `~/.local/bin/foxsync`, veri
 and a key fingerprint; approve the code in the web app. The agent then runs as a systemd user
 service (or cron / autostart) and keeps itself up to date from signed releases (`foxsync update`).
 
+On Windows (64-bit), in PowerShell, per user and without administrator rights:
+
+```powershell
+irm https://foxsync.isame12.no/install.ps1 | iex
+```
+
+It verifies the same signed manifest, installs to `%LOCALAPPDATA%\foxsync`, registers a Task Scheduler task that starts
+the agent at logon and opens the GUI. The program is not code-signed (see docs/DESIGN.md section 52).
+
 Useful commands: `foxsync status`, `foxsync profiles`, `foxsync sync`, `foxsync update --check`,
 `foxsync version`.
 

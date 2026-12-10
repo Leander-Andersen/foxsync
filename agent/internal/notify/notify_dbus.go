@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Package notify shows a desktop notification through org.freedesktop.Notifications on the session bus,
 // in pure Go (godbus, no cgo, no notify-send). It never starts a bus: without a session bus it returns an
 // error and the caller just skips the notification.

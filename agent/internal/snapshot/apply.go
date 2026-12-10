@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -73,6 +74,15 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 			jobs = append(jobs, job{rel, e, r})
 		}
 	}
+	if skip := dropCaseClashes(owner, res); len(skip) > 0 {
+		kept := jobs[:0]
+		for _, j := range jobs {
+			if !skip[j.rel] {
+				kept = append(kept, j)
+			}
+		}
+		jobs = kept
+	}
 	// 1. files
 	for _, j := range jobs {
 		dst, err := fsutil.ResolveUnder(in.ProfileDir, j.rel)
@@ -96,6 +106,15 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	// on a case-insensitive file system the walk reports a file with the capitals it already had on disk (Dir/x written
+	// into an existing dir/x), which is the file just written: compare lower-cased so it is not deleted as a stray
+	var ownerFold map[string]bool
+	if caseInsensitiveFS {
+		ownerFold = make(map[string]bool, len(owner))
+		for p := range owner {
+			ownerFold[strings.ToLower(p)] = true
+		}
+	}
 	// 2. files that exist locally in an applied layer but not in the snapshot are removed
 	err = Walk(in.ProfileDir, in.Pol, func(rel, abs string, fi fs.FileInfo, r policy.Result) error {
 		if _, applied := in.Layers[r.Target]; !applied {
@@ -104,7 +123,7 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 		if divertToExt(rel, r) && !legacyExtFiles(in) {
 			return nil // extension files are handled per extension id above
 		}
-		if _, inSnap := owner[rel]; inSnap || rel == "prefs.js" || rel == "places.sqlite" {
+		if _, inSnap := owner[rel]; inSnap || rel == "prefs.js" || rel == "places.sqlite" || ownerFold[strings.ToLower(rel)] {
 			return nil
 		}
 		if err := os.Remove(abs); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -459,4 +478,37 @@ func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error)
 		return uuids, nil
 	}
 	return nil, nil
+}
+
+// caseInsensitiveFS: Windows treats README and readme as one file. A snapshot made on Linux can hold both.
+var caseInsensitiveFS = runtime.GOOS == "windows"
+
+// dropCaseClashes finds paths in owner that differ only by capitals. The first in path order is kept (the same choice on
+// every run), the others are returned as the set to skip, removed from owner, and warned about: writing both would
+// silently overwrite one with the other. Does nothing on a case-sensitive file system.
+func dropCaseClashes(owner map[string]string, res *ApplyResult) map[string]bool {
+	if !caseInsensitiveFS {
+		return nil
+	}
+	paths := make([]string, 0, len(owner))
+	for p := range owner {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	kept := map[string]string{}
+	var skip map[string]bool
+	for _, p := range paths {
+		k := strings.ToLower(p)
+		if first, clash := kept[k]; clash {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("skipped %s: it differs only by capitals from %s, and this file system treats them as one file", p, first))
+			delete(owner, p)
+			if skip == nil {
+				skip = map[string]bool{}
+			}
+			skip[p] = true
+			continue
+		}
+		kept[k] = p
+	}
+	return skip
 }

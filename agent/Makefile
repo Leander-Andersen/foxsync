@@ -6,7 +6,7 @@ COMMIT ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 MIN_FLOOR ?=
 LDFLAGS = -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X foxsync/internal/release.compiledFloor=$(MIN_FLOOR)
 
-.PHONY: all policy ui build test vet cross clean
+.PHONY: all policy ui build test vet cross check-windows clean
 
 all: policy vet test build
 
@@ -35,6 +35,12 @@ cross: policy
 	GOOS=linux GOARCH=amd64 go build -trimpath -ldflags '$(LDFLAGS)' -o bin/foxsync-linux-amd64 ./cmd/foxsync
 	GOOS=linux GOARCH=arm64 go build -trimpath -ldflags '$(LDFLAGS)' -o bin/foxsync-linux-arm64 ./cmd/foxsync
 	GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags '$(LDFLAGS)' -o bin/foxsync-linux-armv7 ./cmd/foxsync
+	GOOS=windows GOARCH=amd64 go build -trimpath -ldflags '$(LDFLAGS)' -o bin/foxsync-windows-amd64.exe ./cmd/foxsync
+	GOOS=windows GOARCH=amd64 go build -trimpath -ldflags '$(LDFLAGS) -H=windowsgui' -o bin/foxsyncw-windows-amd64.exe ./cmd/foxsync
+
+# Windows must keep compiling and vetting (DESIGN section 52); also run by the e2e suite.
+check-windows:
+	bash scripts/check-windows-build.sh
 
 clean:
 	rm -rf bin

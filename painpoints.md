@@ -220,6 +220,9 @@ edit retention.
 ## 0.11.0 (planned, owner decision 2026-12-06)
 - Windows client (DESIGN 48): profile roots, browser-running check, file watching, Task Scheduler service, tray and toast
   notifications, self-update that renames the running exe, per-user installer. Unsigned at first (no paid certificate).
+- Windows client built (DESIGN 52, branch feature/windows): everything cross-compiles and the OS-neutral parts are
+  unit-tested, but nothing has run on a real Windows machine yet (manual plan in docs/windows-test-plan.md). A
+  `GOOS=windows` build can no longer break unnoticed: scripts/check-windows-build.sh runs in the e2e suite.
 - Chromium browser family (DESIGN 48.1): Chrome, Chromium, Brave, Vivaldi, Edge as a second family; same never-sync
   rule for passwords, cookies and session data.
 
