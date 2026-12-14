@@ -2599,7 +2599,9 @@ What the first run on a real machine found and changed (docs/windows-test-plan.m
   and names the setting that keeps the old version.
 - **Pair repair.** `Assess` compared version numbers only and said "up to date", so `Apply`'s repair never ran (neither from
   the CLI nor the daemon). A pair whose marker is not the target version, or a missing `foxsyncw.exe` next to a marker, is now
-  an install (`Assessment.Repair`), reported as a repair.
+  an install (`Assessment.Repair`), reported as a repair. A repair that does not hold afterwards (the marker cannot be
+  written, antivirus removed a program again) is an error, not "updated": the daemon would otherwise restart into the same
+  repair forever; as an error it is retried at the next regular check.
 - **Installer.** When antivirus blocks or removes the download, it says so instead of PowerShell's "null-valued expression".
 - **Defender (open).** The first install was quarantined as `Behavior:Win32/Persistence.A!ml`: an unsigned program that
   PowerShell downloads and adds to PATH, a logon task and the Run key. The same file was then blocked on every download; a
