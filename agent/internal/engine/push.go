@@ -177,6 +177,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 		}
 	}
 	st.CarryDeferred(man, baseM, l.Target)
+	snapshot.CarryUnstorable(man, baseM)
 	res.Deferred = st.DeferredFor(l.Target)
 	res.Skipped = st.SkippedFor(l.Target)
 	// remembered per profile and layer: plain `status` and the GUI show it, the daemon logs only changes

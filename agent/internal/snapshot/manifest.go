@@ -202,7 +202,7 @@ func ParseManifest(b []byte) (*Manifest, error) {
 	}
 	var total int64
 	for p, f := range m.Files {
-		if _, err := fsutil.SafeRel(p); err != nil {
+		if _, err := fsutil.SafeRelPortable(p); err != nil { // Windows-only names are skipped at apply (Materialise)
 			return nil, fmt.Errorf("manifest: %w", err)
 		}
 		if f.Size < 0 || f.Size > 1<<40 {
