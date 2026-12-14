@@ -159,3 +159,40 @@ func TestRollbackIsRefusedWhileAnUpdateWasInterrupted(t *testing.T) {
 		t.Fatalf("a complete pair rolls back: %v", err)
 	}
 }
+
+// The CLI and the daemon ask Assess first and only call Apply when it says to install: a broken pair at the current
+// version must therefore be an install there, or it is never repaired (found on Windows: "up to date" with foxsyncw.exe
+// missing and the marker at "updating"). A missing window-less program next to a marker counts as broken too.
+func TestAssessReportsABrokenPairAsAnInstall(t *testing.T) {
+	u, f, dir := winSetup(t)
+	u.Server = serveWindows(t, f, mz("new-console"), mz("new-gui"), false)
+	u.Current = "0.0.2"
+	m, err := u.Fetch(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, err := u.Assess(m); err != nil || a.Action != ActUpToDate || a.Repair {
+		t.Fatalf("no marker: up to date, got %+v %v", a, err)
+	}
+	marker := filepath.Join(dir, "foxsync.pair")
+	os.WriteFile(marker, []byte("updating\n"), 0o644)
+	a, err := u.Assess(m)
+	if err != nil || !a.Installs() || !a.Repair {
+		t.Fatalf("marker at updating: must install, got %+v %v", a, err)
+	}
+	if !strings.Contains(a.Summary(), "0.0.2") {
+		t.Fatalf("summary: %q", a.Summary())
+	}
+	os.WriteFile(marker, []byte("0.0.2\n"), 0o644)
+	os.Remove(filepath.Join(dir, "foxsyncw.exe"))
+	if a, err = u.Assess(m); err != nil || !a.Installs() {
+		t.Fatalf("window-less program missing: must install, got %+v %v", a, err)
+	}
+	res, err := u.Apply(context.Background(), m, false)
+	if err != nil || !res.Updated || content(t, filepath.Join(dir, "foxsyncw.exe")) != string(mz("new-gui")) {
+		t.Fatalf("not repaired: %+v %v", res, err)
+	}
+	if a, err = u.Assess(m); err != nil || a.Action != ActUpToDate {
+		t.Fatalf("repaired: up to date again, got %+v %v", a, err)
+	}
+}

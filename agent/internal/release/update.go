@@ -151,7 +151,31 @@ func (u *Updater) Assess(m *Manifest) (*Assessment, error) {
 		return nil, err
 	}
 	a.Action = act
+	if act == ActUpToDate && u.pairBroken(m.Version) {
+		a.Action, a.Repair = ActUpdate, true // Apply reinstalls both programs
+	}
 	return a, nil
+}
+
+// pairBroken: on Windows, the two programs are not a complete install of version (an interrupted update or a rollback
+// left the marker at something else, or the window-less program is missing next to a marker).
+func (u *Updater) pairBroken(version string) bool {
+	if companionOf(u.fileName()) == "" {
+		return false
+	}
+	e, err := u.exe()
+	if err != nil {
+		return false
+	}
+	dir := filepath.Dir(e)
+	if pairMarkerDiffers(dir, version) {
+		return true
+	}
+	if _, err := os.Stat(filepath.Join(dir, pairMarkerName)); err != nil {
+		return false // no marker: a program copied by hand, not a pair foxsync installed
+	}
+	_, err = os.Stat(filepath.Join(dir, platform.GUIName))
+	return errors.Is(err, os.ErrNotExist)
 }
 
 // Status compares the running version with a (verified) manifest.
@@ -224,10 +248,7 @@ func (u *Updater) Apply(ctx context.Context, m *Manifest, allowDowngrade bool) (
 		}
 	}
 	// a Windows pair that a rollback or a crash left half old counts as not current, so it is repaired from the manifest
-	repair := false
-	if e, err := u.exe(); err == nil && companionOf(u.fileName()) != "" {
-		repair = pairMarkerDiffers(filepath.Dir(e), m.Version)
-	}
+	repair := u.pairBroken(m.Version)
 	if !st.Newer && !st.Older && !repair {
 		return res, nil // already current
 	}
