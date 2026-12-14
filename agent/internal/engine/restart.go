@@ -27,6 +27,11 @@ var RestartWait = 90 * time.Second
 
 const resumeOncePref = "browser.sessionstore.resume_session_once"
 
+// osRestartPref: Firefox on Windows sets it (with resumeOncePref) when Restart Manager closes it, as at logoff, and then
+// restores the tabs only when Windows itself restarts it (-os-restarted). Started by foxsync it would only offer
+// "Open previous tabs?", so it is removed.
+const osRestartPref = "browser.sessionstore.resuming_after_os_restart"
+
 type RestartResult struct {
 	Profile  string `json:"profile"`   // local name
 	Closed   int    `json:"closed"`    // pid that was asked to quit (0 = it was not running)
@@ -93,10 +98,12 @@ func setResumeOnce(dir string) error {
 	if err != nil {
 		return err
 	}
-	if v, _ := m[resumeOncePref].(bool); v {
+	_, osRestart := m[osRestartPref]
+	if v, _ := m[resumeOncePref].(bool); v && !osRestart {
 		return nil
 	}
 	m[resumeOncePref] = true
+	delete(m, osRestartPref)
 	mode := fs.FileMode(0o600)
 	if fi, err := os.Stat(pp); err == nil {
 		mode = fi.Mode().Perm()
