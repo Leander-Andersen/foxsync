@@ -841,6 +841,7 @@ func (d *Daemon) push(ctx context.Context, e *engine.Engine, m state.Mapping, w 
 	default:
 		d.ok(w)
 		d.clearQuota()
+		e.NotePushed()
 		d.logResults("pushed while running", m, res)
 		d.checkWaiting(ctx, e, m, w)
 	}
