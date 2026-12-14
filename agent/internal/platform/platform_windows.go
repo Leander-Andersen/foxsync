@@ -100,11 +100,23 @@ const (
 	createNewProcessGroup  = 0x00000200
 	detachedProcess        = 0x00000008
 	createBreakawayFromJob = 0x01000000
+	createNoWindow         = 0x08000000
 )
 
 // Detach makes cmd start without a console window and independent of this process.
 func Detach(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNewProcessGroup | detachedProcess}
+}
+
+// NoWindow makes cmd start without a console window of its own (CREATE_NO_WINDOW). The tray and the background
+// daemon have no console (foxsyncw.exe, or HideConsole), so a console program they start, foxsync.exe itself or
+// schtasks, would otherwise open a new black window for as long as it runs. Pipes for its output keep working.
+func NoWindow(cmd *exec.Cmd) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.HideWindow = true
+	cmd.SysProcAttr.CreationFlags |= createNoWindow
 }
 
 // ReExec starts exe again and ends this process (Windows has no exec). It only returns on failure.

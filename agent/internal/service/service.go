@@ -17,6 +17,7 @@ import (
 
 	"foxsync/internal/fsutil"
 	"foxsync/internal/paths"
+	"foxsync/internal/platform"
 )
 
 const (
@@ -50,7 +51,9 @@ func realSystem() bool { return os.Getenv("FOXSYNC_HOME") == "" }
 func run(name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return exec.CommandContext(ctx, name, args...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, name, args...)
+	platform.NoWindow(cmd) // schtasks from the tray or the GUI server: no console window flashing
+	return cmd.CombinedOutput()
 }
 
 func systemdUsable() bool {

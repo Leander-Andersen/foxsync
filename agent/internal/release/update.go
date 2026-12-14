@@ -427,7 +427,9 @@ func (u *Updater) Rollback() (string, error) {
 func InstalledVersion(exe string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, exe, "version").Output()
+	cmd := exec.CommandContext(ctx, exe, "version")
+	platform.NoWindow(cmd) // the daemon has no console: no window flashing during an automatic update
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}

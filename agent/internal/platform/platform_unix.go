@@ -24,6 +24,9 @@ func RequestClose(pid int) error { return syscall.Kill(pid, syscall.SIGTERM) }
 // Detach makes cmd start in its own session, so it outlives this process and its terminal.
 func Detach(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
 
+// NoWindow: only Windows opens console windows for child programs.
+func NoWindow(*exec.Cmd) {}
+
 // ReExec replaces the running process image with exe. It only returns on failure.
 func ReExec(exe string, args, env []string) error { return syscall.Exec(exe, args, env) }
 
