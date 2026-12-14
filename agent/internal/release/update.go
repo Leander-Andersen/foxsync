@@ -313,7 +313,13 @@ func (u *Updater) Apply(ctx context.Context, m *Manifest, allowDowngrade bool) (
 	}
 	writePairMarker(dir, m.Version)
 	cleanOld(dir)
-	res.Updated, res.Prev = true, prev
+	res.Prev = prev
+	if u.pairBroken(m.Version) {
+		// the marker could not be written or a program is gone again (antivirus): reporting "updated" would restart the
+		// daemon into the same repair, forever; as an error it is retried at the next regular check
+		return res, fmt.Errorf("both programs were installed, but the install of %s does not hold (%s or %s missing or not writable; antivirus software may have removed a program)", m.Version, pairMarkerName, platform.GUIName)
+	}
+	res.Updated = true
 	return res, nil
 }
 

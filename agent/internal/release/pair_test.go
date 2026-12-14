@@ -196,3 +196,25 @@ func TestAssessReportsABrokenPairAsAnInstall(t *testing.T) {
 		t.Fatalf("repaired: up to date again, got %+v %v", a, err)
 	}
 }
+
+// A repair that does not hold (the marker cannot be written, or antivirus takes foxsyncw.exe away again) must be an
+// error, not "updated": the daemon restarts after an update and would otherwise repair, restart and repair forever.
+func TestRepairThatDoesNotHoldIsAnError(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes read-only files")
+	}
+	u, f, dir := winSetup(t)
+	u.Server = serveWindows(t, f, mz("new-console"), mz("new-gui"), false)
+	u.Current = "0.0.2"
+	m, err := u.Fetch(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(dir, "foxsync.pair")
+	os.WriteFile(marker, []byte("rolled back\n"), 0o444)
+	t.Cleanup(func() { os.Chmod(marker, 0o644) })
+	res, err := u.Apply(context.Background(), m, false)
+	if err == nil || res.Updated {
+		t.Fatalf("a repair that did not hold must fail, got %+v %v", res, err)
+	}
+}
