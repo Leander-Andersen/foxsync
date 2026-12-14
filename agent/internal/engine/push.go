@@ -233,7 +233,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 		return res, err
 	}
 	if missing[manID] {
-		ct, err := e.Keys.SealBlob(raw)
+		ct, err := e.sealManifest(raw)
 		if err != nil {
 			return res, err
 		}

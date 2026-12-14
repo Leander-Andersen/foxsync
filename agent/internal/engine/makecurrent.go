@@ -60,7 +60,7 @@ func (e *Engine) commitOver(ctx context.Context, lid, layer string, man *snapsho
 			}
 		}
 		if missing[manID] {
-			ct, err := e.Keys.SealBlob(raw)
+			ct, err := e.sealManifest(raw)
 			if err != nil {
 				return "", "", err
 			}

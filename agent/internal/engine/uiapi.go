@@ -719,7 +719,7 @@ func (e *Engine) commitManifest(ctx context.Context, lid, layer, parent string, 
 				return "", errors.New("a file the new version needs is missing on the server")
 			}
 		}
-		ct, err := e.Keys.SealBlob(raw)
+		ct, err := e.sealManifest(raw)
 		if err != nil {
 			return "", err
 		}
