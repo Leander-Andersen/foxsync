@@ -1,7 +1,6 @@
 package snapshot
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -201,7 +200,7 @@ func writeEntry(in ApplyInput, dst, rel string, e FileEntry, r policy.Result) er
 		if err != nil {
 			return err
 		}
-		b = bytes.ReplaceAll(b, []byte(ProfileToken), []byte(in.ProfileDir))
+		b = untokenisePaths(b, in.ProfileDir)
 		if err := os.WriteFile(tmpName, b, 0o600); err != nil {
 			return err
 		}
@@ -457,7 +456,7 @@ func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error)
 		}
 		e := map[string]json.RawMessage{}
 		for k, v := range desired[id].Entry {
-			e[k] = json.RawMessage(bytes.ReplaceAll(v, []byte(ProfileToken), []byte(in.ProfileDir)))
+			e[k] = json.RawMessage(untokenisePaths(v, in.ProfileDir))
 		}
 		kept = append(kept, e)
 		addedAny = true
