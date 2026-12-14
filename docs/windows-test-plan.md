@@ -139,7 +139,7 @@ watch the daemon follow it.
 | 2 Enrol, first sync, Linux round trip, Windows-unsafe names | pass after fixes (SQLite file URI, unsafe names skipped and carried, extensions.json path tokens) |
 | 3 Browser running detection (Firefox, Waterfox) | pass |
 | 4 Restart | pass after fixes (one window: WM_CLOSE; several: Restart Manager after a wait; session restore flags). Waterfox asks "Close N tabs?" on a one-window restart (its own setting); the user clicks it |
-| 5 Background task | pass; log off/on not run yet |
+| 5 Background task | pass, including log off and on: the daemon and the tray started by themselves, no console window |
 | 6 Tray, toast, GUI | pass after fixes ("Open foxsync" path check, console flash on Sync now, daemon.log empty under Task Scheduler) |
 | 7.1-7.4 Installer, negative checks, second install | pass |
 | 7.5 SmartScreen (exe with the internet zone mark, opened from Explorer) | as expected for an unsigned program: "Windows protected your PC", publisher "Unknown publisher", "Run anyway" only behind "More info". `irm \| iex` shows no prompt |
