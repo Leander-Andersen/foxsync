@@ -84,6 +84,12 @@ func targetStatus(a *release.Assessment, autoOn bool) (code, text string) {
 	case release.ActUpToDate:
 		return "up_to_date", "up to date"
 	case release.ActUpdate, release.ActRollback:
+		if a.Repair {
+			if autoOn {
+				return "updating", "repairing the install of " + a.Target
+			}
+			return "waiting", "waiting for you: run foxsync update to repair the install of " + a.Target
+		}
 		if autoOn {
 			return "updating", "updating to " + a.Target
 		}
@@ -190,6 +196,8 @@ func cmdUpdate(ctx context.Context, st *state.State, args []string, out, errw io
 	_ = st.SetPendingUpdate(nil) // installed: the "update available" offer is gone (also for a still-running GUI or tray)
 	if res.OnDisk {
 		fmt.Fprintf(out, "%s is already installed on disk\n", res.To)
+	} else if a.Repair {
+		fmt.Fprintf(out, "repaired: both programs are %s again (an earlier update or roll back was not complete)\n", res.To)
 	} else {
 		fmt.Fprintf(out, "updated %s -> %s (previous binary kept as %s; undo with: foxsync update --rollback)\n", res.From, res.To, res.Prev)
 	}
