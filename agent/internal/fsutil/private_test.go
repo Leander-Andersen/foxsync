@@ -1,3 +1,7 @@
+//go:build !windows
+
+// Mode bits mean nothing on Windows: there foxsync relies on the per-user profile folder ACL (see owner_windows.go).
+
 package fsutil
 
 import (
