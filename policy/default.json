@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "auto_update": true,
   "retention": {
     "keep_all_days": 30,
@@ -472,6 +472,16 @@
       "match": "pref:privacy.purge_trackers.last_purge",
       "target": "exclude",
       "comment": "timestamp of the last tracker-cookie purge"
+    },
+    {
+      "match": "pref:browser.sessionstore.resume_session_once",
+      "target": "exclude",
+      "comment": "set by foxsync's restart so the next start restores the tabs once; device-local (applying a snapshot must not drop it, and it must never reach another computer)"
+    },
+    {
+      "match": "pref:browser.sessionstore.resuming_after_os_restart",
+      "target": "exclude",
+      "comment": "Windows: set when the system (or foxsync's restart through Restart Manager) closed the browser; device-local"
     },
     {
       "match": "pref:browser.sessionstore.upgradeBackup.latestBuildID",

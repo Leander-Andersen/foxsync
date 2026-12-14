@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -51,7 +52,7 @@ func backupStore(file, stamp string) (string, error) {
 }
 
 func openStore(file string) (*sql.DB, error) {
-	return sql.Open("sqlite", "file:"+file+"?_pragma=busy_timeout(3000)")
+	return sql.Open("sqlite", fsutil.SQLiteURI(file, url.Values{"_pragma": {"busy_timeout(3000)"}}))
 }
 
 var storeDefaults = map[string]any{

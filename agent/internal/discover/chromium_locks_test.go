@@ -5,12 +5,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
 // A browser in another pid namespace leaves a SingletonLock this process cannot judge (the pid is dead or means
 // something else here); its LevelDB lock file is still locked, and the kernel says so.
 func TestChromiumInUseSeesAnFcntlLockWithoutAVisiblePid(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("SingletonLock symlinks and fcntl locks are Linux only")
+	}
 	root := filepath.Join(t.TempDir(), "chromium")
 	mk(t, filepath.Join(root, "Local State"), "{}")
 	mk(t, filepath.Join(root, "Default", "Preferences"), "{}")

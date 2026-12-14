@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { fingerprint, fingerprintMatches, sha256 } from "../src/fingerprint.ts";
 import { diffLines, hunks, splitLines } from "../src/diff.ts";
-import { attentionCount, missingKeys, problems, sortProfiles, stateInfo, tabTitle, variantState } from "../src/derive.ts";
+import { attentionCount, calmLine, missingKeys, problems, sortProfiles, stateInfo, tabTitle, variantState } from "../src/derive.ts";
 import { parseLog, parseLogLine } from "../src/logparse.ts";
 import { friendlyError } from "../src/errors.ts";
 
@@ -189,4 +189,13 @@ t("sync log lines become table rows; problems are warn and error", () => {
   assert.equal(rows.length, 2);
   assert.equal(rows[0].raw, b.raw); // newest first
 });
+
+t("overview calm line: 'in sync' only when no computer has changes waiting", () => {
+  const row = (state) => ({ device: {}, v: {}, state });
+  assert.equal(calmLine([[row("synced"), row("open")]]).title, "Everything is in sync.");
+  const w = calmLine([[row("synced")], [row("open"), row("pending")]]);
+  assert.equal(w.title, "No conflicts.");
+  assert.ok(!w.text.includes("nothing waiting"));
+});
+
 console.log(`${n} unit tests passed`);

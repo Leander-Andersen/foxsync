@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -21,6 +22,7 @@ const localState = `{"profile":{"info_cache":{"Default":{"name":"Work"},"Profile
 
 func TestDiscoverChromiumFamily(t *testing.T) {
 	home := t.TempDir()
+	t.Setenv("FOXSYNC_HOME", home) // never the real %APPDATA% / %LOCALAPPDATA%
 	root := filepath.Join(home, ".config", "chromium")
 	mk(t, filepath.Join(root, "Local State"), localState)
 	mk(t, filepath.Join(root, "Default", "Preferences"), "{}")
@@ -70,6 +72,9 @@ func TestDiscoverChromiumFamily(t *testing.T) {
 }
 
 func TestChromiumInUse(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs the Linux SingletonLock symlink, bash and /proc")
+	}
 	root := filepath.Join(t.TempDir(), "chromium")
 	mk(t, filepath.Join(root, "Local State"), "{}")
 	mk(t, filepath.Join(root, "Default", "Preferences"), "{}")

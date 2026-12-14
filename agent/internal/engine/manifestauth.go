@@ -98,6 +98,15 @@ func (e *Engine) noteCommitted(lid, layer string, man *snapshot.Manifest) {
 	}
 }
 
+// sealManifest encrypts a manifest for upload after checking it reads back: a snapshot that ParseManifest refuses
+// would make the layer unreadable on every computer (each pull and push loads it), so it is never uploaded.
+func (e *Engine) sealManifest(raw []byte) ([]byte, error) {
+	if _, err := snapshot.ParseManifest(raw); err != nil {
+		return nil, fmt.Errorf("this snapshot would be unreadable, so it was not uploaded (please report this): %w", err)
+	}
+	return e.Keys.SealBlob(raw)
+}
+
 // putManifest uploads a (stamped) manifest blob unless the server has it, and returns its blob id.
 func (e *Engine) putManifest(ctx context.Context, raw []byte) (string, error) {
 	manID := e.Keys.BlobID(raw)
@@ -106,7 +115,7 @@ func (e *Engine) putManifest(ctx context.Context, raw []byte) (string, error) {
 		return "", err
 	}
 	if missing[manID] {
-		ct, err := e.Keys.SealBlob(raw)
+		ct, err := e.sealManifest(raw)
 		if err != nil {
 			return "", err
 		}

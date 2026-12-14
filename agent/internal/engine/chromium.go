@@ -114,6 +114,12 @@ func reserveChromiumProfile(root, name string) (string, error) {
 		return "", err
 	}
 	bak := path + ".foxsync-bak-" + time.Now().Format("20060102-150405.000")
+	for i := 1; ; i++ { // two changes within the same millisecond must not overwrite the first backup
+		if _, err := os.Lstat(bak); err != nil { // free (or not checkable: the write below then fails on its own)
+			break
+		}
+		bak = path + ".foxsync-bak-" + time.Now().Format("20060102-150405.000") + fmt.Sprintf("-%d", i)
+	}
 	if err := fsutil.WriteFileAtomic(bak, b, 0o600); err == nil {
 		pruneBackups(path+".foxsync-bak-", 10)
 	}

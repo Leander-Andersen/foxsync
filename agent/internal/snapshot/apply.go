@@ -1,7 +1,6 @@
 package snapshot
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -59,8 +58,12 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 	owner := map[string]string{}
 	for target, m := range in.Layers {
 		for rel, e := range m.Files {
-			if _, err := fsutil.SafeRel(rel); err != nil {
+			if _, err := fsutil.SafeRelPortable(rel); err != nil {
 				return nil, err
+			}
+			if unstorableName(rel) {
+				res.Warnings = append(res.Warnings, "skipped "+rel+": this system cannot store that file name (it stays in the snapshot for the other computers)")
+				continue
 			}
 			r := in.Pol.ClassifyFile(rel)
 			if r.Target == policy.Exclude {
@@ -197,7 +200,7 @@ func writeEntry(in ApplyInput, dst, rel string, e FileEntry, r policy.Result) er
 		if err != nil {
 			return err
 		}
-		b = bytes.ReplaceAll(b, []byte(ProfileToken), []byte(in.ProfileDir))
+		b = untokenisePaths(b, in.ProfileDir)
 		if err := os.WriteFile(tmpName, b, 0o600); err != nil {
 			return err
 		}
@@ -453,7 +456,7 @@ func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error)
 		}
 		e := map[string]json.RawMessage{}
 		for k, v := range desired[id].Entry {
-			e[k] = json.RawMessage(bytes.ReplaceAll(v, []byte(ProfileToken), []byte(in.ProfileDir)))
+			e[k] = json.RawMessage(untokenisePaths(v, in.ProfileDir))
 		}
 		kept = append(kept, e)
 		addedAny = true
@@ -482,6 +485,60 @@ func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error)
 
 // caseInsensitiveFS: Windows treats README and readme as one file. A snapshot made on Linux can hold both.
 var caseInsensitiveFS = runtime.GOOS == "windows"
+
+// windowsNames: file names Windows cannot store (a:b, CON, a trailing dot) are skipped on apply and carried on push.
+var windowsNames = runtime.GOOS == "windows"
+
+// unstorableName reports whether rel has a component this system cannot store as a normal file.
+func unstorableName(rel string) bool {
+	if !windowsNames {
+		return false
+	}
+	for _, part := range strings.Split(rel, "/") {
+		if fsutil.WindowsUnsafeName(part) {
+			return true
+		}
+	}
+	return false
+}
+
+// CarryUnstorable keeps in man the base files this computer could not have written: names this system cannot store,
+// and on a case-insensitive file system the second of two paths that differ only by capitals. Apply skipped them, so
+// their absence here is not a delete; without this a push from Windows would remove them on every other computer.
+func CarryUnstorable(man, base *Manifest) {
+	if base == nil || (!windowsNames && !caseInsensitiveFS) {
+		return
+	}
+	// a case clash counts only when the base itself held both spellings and this side kept the other one (a rename that
+	// only changes capitals, README -> Readme, is a real change and is not carried)
+	clash := map[string]bool{}
+	if caseInsensitiveFS {
+		byLower := map[string][]string{}
+		for p := range base.Files {
+			byLower[strings.ToLower(p)] = append(byLower[strings.ToLower(p)], p)
+		}
+		for _, ps := range byLower {
+			if len(ps) < 2 {
+				continue
+			}
+			for _, p := range ps {
+				for _, q := range ps {
+					if _, kept := man.Files[q]; q != p && kept {
+						clash[p] = true
+					}
+				}
+			}
+		}
+	}
+	for p, be := range base.Files {
+		if _, ok := man.Files[p]; ok {
+			continue
+		}
+		if unstorableName(p) || clash[p] {
+			man.Files[p] = be
+		}
+	}
+}
 
 // dropCaseClashes finds paths in owner that differ only by capitals. The first in path order is kept (the same choice on
 // every run), the others are returned as the set to skip, removed from owner, and warned about: writing both would

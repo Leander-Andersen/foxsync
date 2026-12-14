@@ -156,7 +156,7 @@ func (e *Engine) uploadMerged(ctx context.Context, res *merge.Result, raw []byte
 		}
 	}
 	if missing[manID] {
-		ct, err := e.Keys.SealBlob(raw)
+		ct, err := e.sealManifest(raw)
 		if err != nil {
 			return err
 		}

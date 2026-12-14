@@ -94,6 +94,7 @@ type Assessment struct {
 	Rollback    bool   `json:"rollback"` // the administrator marked the target as an explicit roll back
 	Floor       string `json:"floor,omitempty"`
 	Action      Action `json:"action"`
+	Repair      bool   `json:"repair,omitempty"` // running the target, but the Windows pair is not a complete install of it
 	MinVersion  string `json:"min_version,omitempty"`
 	PublishedAt string `json:"published_at,omitempty"`
 }
@@ -104,6 +105,9 @@ func (a *Assessment) Summary() string {
 	case ActUpToDate:
 		return "up to date"
 	case ActUpdate:
+		if a.Repair {
+			return "the two programs are not a complete install of " + a.Target + ": reinstalling it"
+		}
 		return "update available: " + a.Target
 	case ActRollback:
 		return "the server asks for an older version (roll back to " + a.Target + ")"

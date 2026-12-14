@@ -151,7 +151,31 @@ func (u *Updater) Assess(m *Manifest) (*Assessment, error) {
 		return nil, err
 	}
 	a.Action = act
+	if act == ActUpToDate && u.pairBroken(m.Version) {
+		a.Action, a.Repair = ActUpdate, true // Apply reinstalls both programs
+	}
 	return a, nil
+}
+
+// pairBroken: on Windows, the two programs are not a complete install of version (an interrupted update or a rollback
+// left the marker at something else, or the window-less program is missing next to a marker).
+func (u *Updater) pairBroken(version string) bool {
+	if companionOf(u.fileName()) == "" {
+		return false
+	}
+	e, err := u.exe()
+	if err != nil {
+		return false
+	}
+	dir := filepath.Dir(e)
+	if pairMarkerDiffers(dir, version) {
+		return true
+	}
+	if _, err := os.Stat(filepath.Join(dir, pairMarkerName)); err != nil {
+		return false // no marker: a program copied by hand, not a pair foxsync installed
+	}
+	_, err = os.Stat(filepath.Join(dir, platform.GUIName))
+	return errors.Is(err, os.ErrNotExist)
 }
 
 // Status compares the running version with a (verified) manifest.
@@ -224,10 +248,7 @@ func (u *Updater) Apply(ctx context.Context, m *Manifest, allowDowngrade bool) (
 		}
 	}
 	// a Windows pair that a rollback or a crash left half old counts as not current, so it is repaired from the manifest
-	repair := false
-	if e, err := u.exe(); err == nil && companionOf(u.fileName()) != "" {
-		repair = pairMarkerDiffers(filepath.Dir(e), m.Version)
-	}
+	repair := u.pairBroken(m.Version)
 	if !st.Newer && !st.Older && !repair {
 		return res, nil // already current
 	}
@@ -292,7 +313,13 @@ func (u *Updater) Apply(ctx context.Context, m *Manifest, allowDowngrade bool) (
 	}
 	writePairMarker(dir, m.Version)
 	cleanOld(dir)
-	res.Updated, res.Prev = true, prev
+	res.Prev = prev
+	if u.pairBroken(m.Version) {
+		// the marker could not be written or a program is gone again (antivirus): reporting "updated" would restart the
+		// daemon into the same repair, forever; as an error it is retried at the next regular check
+		return res, fmt.Errorf("both programs were installed, but the install of %s does not hold (%s or %s missing or not writable; antivirus software may have removed a program)", m.Version, pairMarkerName, platform.GUIName)
+	}
+	res.Updated = true
 	return res, nil
 }
 
@@ -427,7 +454,9 @@ func (u *Updater) Rollback() (string, error) {
 func InstalledVersion(exe string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, exe, "version").Output()
+	cmd := exec.CommandContext(ctx, exe, "version")
+	platform.NoWindow(cmd) // the daemon has no console: no window flashing during an automatic update
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}

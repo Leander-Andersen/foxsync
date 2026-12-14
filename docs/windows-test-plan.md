@@ -130,3 +130,36 @@ watch the daemon follow it.
 - Whether Task Scheduler's job object kills a daemon that re-executes itself after an update.
 - Any message that shows a forward-slash path or `/proc`, `systemd`, `xdg-open`.
 - Antivirus or SmartScreen reactions to the exe and to the PowerShell toast.
+
+## Results of run 1 (Windows 11 VM, December 2026, branch fix/windows-run1)
+
+| Section | Result |
+| --- | --- |
+| 0 Build, 1 Smoke | pass |
+| 2 Enrol, first sync, Linux round trip, Windows-unsafe names | pass after fixes (SQLite file URI, unsafe names skipped and carried, extensions.json path tokens) |
+| 3 Browser running detection (Firefox, Waterfox) | pass |
+| 4 Restart | pass after fixes (one window: WM_CLOSE; several: Restart Manager after a wait; session restore flags). Waterfox asks "Close N tabs?" on a one-window restart (its own setting); the user clicks it |
+| 5 Background task | pass, including log off and on: the daemon and the tray started by themselves, no console window |
+| 6 Tray, toast, GUI | pass after fixes ("Open foxsync" path check, console flash on Sync now, daemon.log empty under Task Scheduler) |
+| 7.1-7.4 Installer, negative checks, second install | pass |
+| 7.5 SmartScreen (exe with the internet zone mark, opened from Explorer) | as expected for an unsigned program: "Windows protected your PC", publisher "Unknown publisher", "Run anyway" only behind "More info". `irm \| iex` shows no prompt |
+| 8 Self-update, rollback, server rollback | pass; rollback now warns that automatic updates put the server's version back |
+| 8b Window-less program, pair update, broken download | pass |
+| 8c Two windows, re-exec, task user, PATH | pass |
+| 8c Task registration failure | pass (unit test on Windows with a failing schtasks; `status` retries because no marker is written) |
+| 8c GUI server ownership | pass for another program of the same user (unit test on Windows); another user not run |
+| 8c Junction, case clash, long path (343 characters), directory watcher | pass (Windows unit tests) |
+| 8c Pair repair | pass after a fix: `update` said "up to date" with `foxsyncw.exe` missing; Assess now treats a broken pair as an install |
+
+Recorded (section 9):
+
+- Waterfox folder: `%APPDATA%\Waterfox` (the older layout), Firefox `%APPDATA%\Mozilla\Firefox`.
+- Restart Manager lists the Firefox main process for `parent.lock`.
+- Task Scheduler does not kill a daemon that re-executes itself after an update.
+- No forward-slash paths, `/proc`, `systemd` or `xdg-open` in logs or messages; `foxsync help` lists every
+  `install-service` method on every system.
+- Defender: the first install was quarantined as `Behavior:Win32/Persistence.A!ml` (download + PATH + logon task + Run key
+  from PowerShell, unsigned). The same file was then blocked on every download, and the installer stopped with an unclear
+  PowerShell error; a rebuilt file installed cleanly. Needs code signing or another decision by the owner.
+- The file index never reuses unchanged files on Windows (no file fingerprint, `sig_other.go`): every push reads the whole
+  profile. Correct, but slower; a Windows fingerprint (file ID + change time) is a possible improvement.

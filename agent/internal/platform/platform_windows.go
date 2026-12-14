@@ -77,15 +77,46 @@ var (
 	})
 )
 
+// BrowserWindows counts the visible top-level browser windows (class MozillaWindowClass, the Gecko main window; Firefox
+// and Waterfox) of the process pid.
+func BrowserWindows(pid int) int {
+	enumMu.Lock()
+	defer enumMu.Unlock()
+	enumPID, enumHwnds = uint32(pid), nil
+	if err := windows.EnumWindows(enumCallback, nil); err != nil {
+		return 0
+	}
+	n := 0
+	buf := make([]uint16, 64)
+	for _, h := range enumHwnds {
+		if c, err := windows.GetClassName(h, &buf[0], int32(len(buf))); err == nil && windows.UTF16ToString(buf[:c]) == "MozillaWindowClass" {
+			n++
+		}
+	}
+	return n
+}
+
 const (
 	createNewProcessGroup  = 0x00000200
 	detachedProcess        = 0x00000008
 	createBreakawayFromJob = 0x01000000
+	createNoWindow         = 0x08000000
 )
 
 // Detach makes cmd start without a console window and independent of this process.
 func Detach(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNewProcessGroup | detachedProcess}
+}
+
+// NoWindow makes cmd start without a console window of its own (CREATE_NO_WINDOW). The tray and the background
+// daemon have no console (foxsyncw.exe, or HideConsole), so a console program they start, foxsync.exe itself or
+// schtasks, would otherwise open a new black window for as long as it runs. Pipes for its output keep working.
+func NoWindow(cmd *exec.Cmd) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.HideWindow = true
+	cmd.SysProcAttr.CreationFlags |= createNoWindow
 }
 
 // ReExec starts exe again and ends this process (Windows has no exec). It only returns on failure.
@@ -161,13 +192,24 @@ func HideConsole() {
 // IsCrossDevice reports whether err is a move across volumes.
 func IsCrossDevice(err error) bool { return errors.Is(err, windows.ERROR_NOT_SAME_DEVICE) }
 
-// RequestCloseFile asks the browser that holds lockFile (its parent.lock) to quit with its whole session saved. First
-// choice is Restart Manager's RmShutdown (no force flag, so nothing is ever terminated): it makes the browser quit as at
-// logoff, which saves every window. Closing one window at a time (WM_CLOSE, RequestClose) would lose all but the last
-// window from the restored session. If Restart Manager fails at once (it cannot start or the browser refuses), the
-// WM_CLOSE fallback is used. RmShutdown blocks until the browser quit, so it runs in the background; the caller
-// polls the browser's state as before.
+// RequestCloseFile asks the browser that holds lockFile (its parent.lock) to quit with its whole session saved.
+//
+// With ONE browser window it posts WM_CLOSE (the window's close button): the browser quits normally, and a page that
+// asks before closing (beforeunload, an unsaved form) shows its question; if the user keeps the page, the browser stays
+// open and the caller reports that it did not close.
+//
+// With several windows WM_CLOSE would close them one at a time and lose all but the last from the restored session, so
+// Restart Manager's RmShutdown is used (no force flag, so nothing is ever terminated): the browser quits as at logoff,
+// which saves every window, but as of a periodic session save (every 15 s; the caller waits one interval first, see
+// engine.waitSessionSave). Known limit, seen on Windows 11 with Firefox 162: a page that asks before closing
+// cannot show its question in that mode; Firefox hides its windows, hangs about 35 s and exits without its final
+// session write (once through its own shutdown crash guard), so the tabs come back from that periodic save.
+// If Restart Manager fails at once, the WM_CLOSE fallback is used. RmShutdown blocks until the browser quit, so it
+// runs in the background; the caller polls the browser's state as before.
 func RequestCloseFile(pid int, lockFile string) error {
+	if BrowserWindows(pid) == 1 {
+		return RequestClose(pid)
+	}
 	done := make(chan error, 1)
 	go func() { done <- shutdownHolders(lockFile) }()
 	select {

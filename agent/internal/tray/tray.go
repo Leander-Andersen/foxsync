@@ -346,6 +346,7 @@ func (r *runner) installUpdate() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, r.o.Exe, "update")
+		platform.NoWindow(cmd)
 		var so, se bytes.Buffer
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, &so, &se
 		err := cmd.Run()
@@ -526,6 +527,7 @@ func (r *runner) syncNow() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, r.o.Exe, "sync")
+		platform.NoWindow(cmd) // on Windows a console window would flash for the whole sync
 		var so, se bytes.Buffer
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, &so, &se
 		err := cmd.Run()

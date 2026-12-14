@@ -27,6 +27,11 @@ var RestartWait = 90 * time.Second
 
 const resumeOncePref = "browser.sessionstore.resume_session_once"
 
+// osRestartPref: Firefox on Windows sets it (with resumeOncePref) when Restart Manager closes it, as at logoff, and then
+// restores the tabs only when Windows itself restarts it (-os-restarted). Started by foxsync it would only offer
+// "Open previous tabs?", so it is removed.
+const osRestartPref = "browser.sessionstore.resuming_after_os_restart"
+
 type RestartResult struct {
 	Profile  string `json:"profile"`   // local name
 	Closed   int    `json:"closed"`    // pid that was asked to quit (0 = it was not running)
@@ -50,6 +55,11 @@ func (e *Engine) RestartProfile(ctx context.Context, m state.Mapping, extra []st
 		pid, err := browserPID(m.Path)
 		if err != nil {
 			return res, err
+		}
+		if platform.BrowserWindows(pid) > 1 {
+			if err := waitSessionSave(ctx, m.Path, sessionSaveWait); err != nil {
+				return res, err // cancelled while waiting: the browser stays open, untouched
+			}
 		}
 		if err := platform.RequestCloseFile(pid, filepath.Join(m.Path, "parent.lock")); err != nil {
 			return res, fmt.Errorf("could not ask the browser (pid %d) to close: %w", pid, err)
@@ -93,13 +103,36 @@ func setResumeOnce(dir string) error {
 	if err != nil {
 		return err
 	}
-	if v, _ := m[resumeOncePref].(bool); v {
+	_, osRestart := m[osRestartPref]
+	if v, _ := m[resumeOncePref].(bool); v && !osRestart {
 		return nil
 	}
 	m[resumeOncePref] = true
+	delete(m, osRestartPref)
 	mode := fs.FileMode(0o600)
 	if fi, err := os.Stat(pp); err == nil {
 		mode = fi.Mode().Perm()
 	}
 	return fsutil.WriteFileAtomic(pp, prefs.Serialise(m), mode)
+}
+
+// sessionSaveWait is a little over Firefox's periodic session save (browser.sessionstore.interval, 15 s).
+var sessionSaveWait = 16 * time.Second
+
+// waitSessionSave waits one full periodic session save of the browser before it is closed through Restart Manager (a
+// browser with several windows on Windows). Firefox then quits with its session as of a periodic save, and a window
+// opened a few seconds before was missing after the restart in most runs, even when a save had happened in between;
+// waiting one whole interval kept every window in every run (Windows 11, Firefox 162, windows 2 s to 25 s old). A
+// profile without Firefox's session file (Chromium) does not wait.
+// It returns ctx.Err() when the restart was cancelled.
+func waitSessionSave(ctx context.Context, dir string, d time.Duration) error {
+	if _, err := os.Stat(filepath.Join(dir, "sessionstore-backups", "recovery.jsonlz4")); err != nil {
+		return ctx.Err()
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
+	}
 }

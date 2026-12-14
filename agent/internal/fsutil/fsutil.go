@@ -120,8 +120,26 @@ func syncDir(dir string) {
 }
 
 // SafeRel validates a manifest-supplied relative slash path: no absolute paths, no "..", no
-// empty or "." elements, no NUL, no backslashes. It returns the cleaned path.
+// empty or "." elements, no NUL, no backslashes, and on Windows no component Windows cannot store (see
+// WindowsUnsafeName). It returns the cleaned path. Use it before writing a path to disk.
 func SafeRel(p string) (string, error) {
+	if _, err := SafeRelPortable(p); err != nil {
+		return "", err
+	}
+	if runtime.GOOS == "windows" {
+		for _, part := range strings.Split(p, "/") {
+			if WindowsUnsafeName(part) {
+				return "", fmt.Errorf("path %q cannot be written on Windows", p)
+			}
+		}
+	}
+	return p, nil
+}
+
+// SafeRelPortable is SafeRel without the Windows name rule: the checks that make a path unsafe on every system. A
+// manifest is validated with it, so a file another computer may hold (chrome/a:b.css made on Linux) does not make
+// the whole snapshot unreadable on Windows; the Windows rule is applied where files are written.
+func SafeRelPortable(p string) (string, error) {
 	if p == "" || strings.ContainsAny(p, "\x00\\") || strings.HasPrefix(p, "/") {
 		return "", fmt.Errorf("unsafe path %q", p)
 	}
@@ -131,9 +149,6 @@ func SafeRel(p string) (string, error) {
 	for _, part := range strings.Split(p, "/") {
 		if part == "" || part == "." || part == ".." {
 			return "", fmt.Errorf("unsafe path %q", p)
-		}
-		if runtime.GOOS == "windows" && WindowsUnsafeName(part) {
-			return "", fmt.Errorf("path %q cannot be written on Windows", p)
 		}
 	}
 	return p, nil

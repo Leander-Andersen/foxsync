@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -47,6 +48,9 @@ PRAGMA user_version = 86;`)
 	}
 }
 
+// jsonPath is a file path as it goes inside a JSON string (Windows backslashes doubled).
+func jsonPath(p string) string { return strings.ReplaceAll(p, `\`, `\\`) }
+
 func xpiBytes(t *testing.T, manifest string) string {
 	var b bytes.Buffer
 	zw := zip.NewWriter(&b)
@@ -70,7 +74,7 @@ user_pref("a.number", 12);
 	wr(t, dir, "chrome/userChrome.css", "#nav-bar { color: red }\n", 0o644)
 	wr(t, dir, "xulstore.json", "{}", 0o600)
 	wr(t, dir, "unknown.bin", "native by default", 0o600)
-	wr(t, dir, "extensions.json", `{"schemaVersion":37,"addons":[{"id":"a@b","location":"app-profile","version":"1.0","active":true,"path":"`+dir+`/extensions/a@b.xpi"},{"id":"old@b","location":"app-profile","version":"1","active":true,"path":"`+dir+`/extensions/old@b.xpi"},{"id":"newtab@mozilla.org","location":"app-builtin-addons","version":"1"}]}`, 0o644)
+	wr(t, dir, "extensions.json", `{"schemaVersion":37,"addons":[{"id":"a@b","location":"app-profile","version":"1.0","active":true,"path":"`+jsonPath(filepath.Join(dir, "extensions", "a@b.xpi"))+`"},{"id":"old@b","location":"app-profile","version":"1","active":true,"path":"`+jsonPath(filepath.Join(dir, "extensions", "old@b.xpi"))+`"},{"id":"newtab@mozilla.org","location":"app-builtin-addons","version":"1"}]}`, 0o644)
 	wr(t, dir, "extensions/a@b.xpi", xpiBytes(t, `{"browser_specific_settings":{"gecko":{"strict_min_version":"100.0"}}}`), 0o644)
 	wr(t, dir, "extensions/old@b.xpi", xpiBytes(t, `{"browser_specific_settings":{"gecko":{"strict_max_version":"100.*"}}}`), 0o644)
 	wr(t, dir, "storage/default/moz-extension+++aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa/idb/x.sqlite", "EXT-STORAGE-A", 0o644)
@@ -234,11 +238,11 @@ func TestStageClassifyAndRoundTrip(t *testing.T) {
 	if !bytes.Equal(got, big) {
 		t.Error("big file differs after round trip")
 	}
-	if fi, _ := os.Stat(filepath.Join(target, "user.js")); fi.Mode().Perm() != 0o644 {
+	if fi, _ := os.Stat(filepath.Join(target, "user.js")); fi.Mode().Perm() != 0o644 && runtime.GOOS != "windows" { // no mode bits on Windows
 		t.Errorf("mode not kept: %v", fi.Mode())
 	}
 	ext, _ := os.ReadFile(filepath.Join(target, "extensions.json"))
-	if !bytes.Contains(ext, []byte(target+"/extensions/a@b.xpi")) || !bytes.Contains(ext, []byte(target+"/extensions/old@b.xpi")) {
+	if !bytes.Contains(ext, []byte(jsonPath(filepath.Join(target, "extensions", "a@b.xpi")))) || !bytes.Contains(ext, []byte(jsonPath(filepath.Join(target, "extensions", "old@b.xpi")))) {
 		t.Errorf("extensions.json path not remapped: %s", ext)
 	}
 	if bytes.Contains(ext, []byte("newtab")) {

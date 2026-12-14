@@ -12,6 +12,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"foxsync/internal/fsutil"
 	"foxsync/internal/places"
 )
 
@@ -37,14 +38,12 @@ var ErrUnknownHistory = errors.New("History database version is not in the known
 type HistoryStats struct{ URLs, Visits int }
 
 func dsn(path string, ro bool) string {
-	u := url.URL{Scheme: "file", Path: path}
 	q := url.Values{}
 	if ro {
 		q.Set("mode", "ro")
 	}
 	q.Add("_pragma", "busy_timeout(10000)")
-	u.RawQuery = q.Encode()
-	return u.String()
+	return fsutil.SQLiteURI(path, q)
 }
 
 // HistoryVersion returns meta.version and meta.last_compatible_version of a History database.

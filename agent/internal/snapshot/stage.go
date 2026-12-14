@@ -389,7 +389,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 			if err != nil {
 				return fail(srcError{err})
 			}
-			b = bytes.ReplaceAll(b, []byte(profileDir), []byte(ProfileToken))
+			b = tokenisePaths(b, profileDir)
 			if err := os.WriteFile(dst, b, 0o600); err != nil {
 				return err
 			}

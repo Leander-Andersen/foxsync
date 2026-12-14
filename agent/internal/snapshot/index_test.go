@@ -65,6 +65,19 @@ func canon(t *testing.T, m *Manifest) string {
 	return string(Canonical(b))
 }
 
+// needFileSig skips a test of the file index fast path on a system without a file fingerprint (Windows: sigOf
+// reports none by design, so nothing is reused and the index is never complete).
+func needFileSig(t *testing.T) {
+	t.Helper()
+	fi, err := os.Lstat(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := sigOf(fi); !ok {
+		t.Skip("no file fingerprint on this system (by design): nothing is reused")
+	}
+}
+
 func indexProfile(t *testing.T) (string, *FileIndex, roundResult) {
 	dir := fakeProfile(t)
 	_ = os.Remove(filepath.Join(dir, "places.sqlite-wal")) // a closed browser has none
@@ -77,6 +90,7 @@ func indexProfile(t *testing.T) (string, *FileIndex, roundResult) {
 // A second round on an untouched profile copies and hashes only what is always processed
 // (extensions.json, places.sqlite), reuses the rest and builds identical manifests.
 func TestIndexReusesUnchangedFiles(t *testing.T) {
+	needFileSig(t)
 	dir, idx, r1 := indexProfile(t)
 	if r1.hashed == 0 || r1.copied == 0 {
 		t.Fatalf("first round did no work? copied=%d hashed=%d", r1.copied, r1.hashed)
@@ -103,6 +117,7 @@ func TestIndexReusesUnchangedFiles(t *testing.T) {
 
 // A one-byte change in a same-size file with a changed mtime must be seen.
 func TestIndexDetectsSameSizeChange(t *testing.T) {
+	needFileSig(t)
 	dir, idx, r1 := indexProfile(t)
 	p := filepath.Join(dir, "chrome", "userChrome.css")
 	b, _ := os.ReadFile(p)
@@ -159,6 +174,7 @@ func TestIndexDetectsSameMtimeChanges(t *testing.T) {
 }
 
 func TestIndexDistrustsSQLiteSideFilesAndNewFiles(t *testing.T) {
+	needFileSig(t)
 	dir, idx, _ := indexProfile(t)
 	if !IndexUnchanged(dir, policy.Embedded(), idx) {
 		t.Fatal("precondition")
@@ -222,6 +238,7 @@ func TestIndexSaveLoadAndEnv(t *testing.T) {
 // PF-14: a closed database without side files is raw-copied (byte-identical); with a side file it
 // goes through VACUUM INTO.
 func TestClosedSQLiteRawCopy(t *testing.T) {
+	needFileSig(t)
 	dir := fakeProfile(t)
 	_ = os.Remove(filepath.Join(dir, "places.sqlite-wal"))
 	r := round(t, dir, nil)

@@ -184,11 +184,17 @@ Uc update > $SCR/upd.out 2>&1; sed 's/^/    /' $SCR/upd.out
 check "manual foxsync update installs it (CLI)" test "$(ver)" = 0.1.1
 check "...and clears the note" test ! -e $PEND
 Uc update > $SCR/upd2.out 2>&1; check "a second update says up to date" grep -q 'up to date' $SCR/upd2.out
+Uc update --rollback > $SCR/rb1.out 2>&1; sed 's/^/    /' $SCR/rb1.out
+check "update --rollback puts the previous binary back" test "$(ver)" = 0.1.0
+check "...without the automatic-updates note (this device never installs by itself)" bash -c "! grep -q 'installs updates automatically' $SCR/rb1.out"
 
 echo "##### default (nothing set anywhere): installs automatically"
 reset_old; startd
 wait_for 30 ver_is 0.1.1; check "the daemon installed 0.1.1 by itself" test "$(ver)" = 0.1.1
 check "...logged the automatic update" grep -q 'agent updated; restarting' $SCR/daemon.log
+Uc update --rollback > $SCR/rb2.out 2>&1
+check "a rollback while updates install automatically says the server's version comes back" grep -q "puts the server's version back" $SCR/rb2.out
+wait_for 30 ver_is 0.1.1; check "...and the daemon does install it again" test "$(ver)" = 0.1.1
 
 echo "##### server policy auto_update=false: a hard off over device ALWAYS and account ON"
 reset_old; touch $SCR/policy-off; set_server http://127.0.0.1:$PPORT; acct '{"auto_update":true}'; echo always > $DEVF; startd

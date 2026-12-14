@@ -68,6 +68,10 @@ func updaterFor(st *state.State, server string) (*release.Updater, error) {
 	return &release.Updater{Server: server, Current: version, Exe: exePath, Floor: st.UpdateFloor, RaiseFloor: st.RaiseUpdateFloor}, nil
 }
 
+// rollbackAutoNote follows a local rollback while updates install automatically: computers follow the server's target
+// (DESIGN section 49), so the background sync installs that version again at its next check, within a minute.
+const rollbackAutoNote = "note: this computer installs updates automatically, so the background sync puts the server's version back within a minute; to stay on this version run: foxsync settings --device-auto-update never"
+
 // autoInstallOn is the effective "install updates automatically" (server policy > this computer > account > on),
 // read from the cached policy, for the status lines.
 func autoInstallOn(st *state.State) bool {
@@ -80,6 +84,12 @@ func targetStatus(a *release.Assessment, autoOn bool) (code, text string) {
 	case release.ActUpToDate:
 		return "up_to_date", "up to date"
 	case release.ActUpdate, release.ActRollback:
+		if a.Repair {
+			if autoOn {
+				return "updating", "repairing the install of " + a.Target
+			}
+			return "waiting", "waiting for you: run foxsync update to repair the install of " + a.Target
+		}
 		if autoOn {
 			return "updating", "updating to " + a.Target
 		}
@@ -120,6 +130,9 @@ func cmdUpdate(ctx context.Context, st *state.State, args []string, out, errw io
 		}
 		fmt.Fprintf(out, "rolled back: %s is the previous version again\n", p)
 		restartNote(st, out)
+		if autoInstallOn(st) {
+			fmt.Fprintln(out, rollbackAutoNote)
+		}
 		return nil
 	}
 	m, err := u.Fetch(ctx)
@@ -171,6 +184,10 @@ func cmdUpdate(ctx context.Context, st *state.State, args []string, out, errw io
 		}
 		fmt.Fprintf(out, "the administrator chose a roll back to %s\n", a.Target)
 	default:
+		if *check && a.Repair {
+			fmt.Fprintf(out, "the two programs are not a complete install of %s: run foxsync update to repair it\n", a.Target)
+			return nil
+		}
 		if *check {
 			fmt.Fprintf(out, "update available: run foxsync update\n")
 			return nil
@@ -183,6 +200,8 @@ func cmdUpdate(ctx context.Context, st *state.State, args []string, out, errw io
 	_ = st.SetPendingUpdate(nil) // installed: the "update available" offer is gone (also for a still-running GUI or tray)
 	if res.OnDisk {
 		fmt.Fprintf(out, "%s is already installed on disk\n", res.To)
+	} else if a.Repair {
+		fmt.Fprintf(out, "repaired: both programs are %s again (an earlier update or roll back was not complete)\n", res.To)
 	} else {
 		fmt.Fprintf(out, "updated %s -> %s (previous binary kept as %s; undo with: foxsync update --rollback)\n", res.From, res.To, res.Prev)
 	}

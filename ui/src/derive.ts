@@ -12,6 +12,14 @@ export interface VRow {
   state: VState;
 }
 
+// The overview's line when nothing needs attention: "in sync" only when no computer has changes waiting to apply
+// (waiting changes are no problem, they apply by themselves, but "nothing waiting" would then be untrue).
+export function calmLine(rows: VRow[][]): { title: string; text: string } {
+  if (rows.some((r) => r.some((x) => x.state === "pending")))
+    return { title: "No conflicts.", text: "Changes from another computer wait for a browser to close or for the next sync; they apply by themselves." };
+  return { title: "Everything is in sync.", text: "No conflicts, nothing waiting, every device checked in recently." };
+}
+
 export function variantState(v: VariantInfo): VState {
   if (v.conflicts > 0) return "conflict";
   if (v.guard?.flagged) return "guard";

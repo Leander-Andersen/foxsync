@@ -2533,9 +2533,9 @@ exists the script should read it from the same place the agent does.
   an update. `Rollback` restores both programs; the floor is checked on the console program's `.prev` (the window-less
   program cannot report a version, and both come from the same release).
 - **Quitting a browser keeps every window.** Closing windows one by one (`WM_CLOSE`) loses all but the last from the restored
-  session. `platform.RequestCloseFile` first asks Restart Manager (`RmShutdown`, no force flag, never kills) on the session
-  that registered `parent.lock`, which makes the browser quit as at logoff with its whole session saved. `WM_CLOSE` is only
-  the fallback when Restart Manager fails at once.
+  session, so a browser with several windows is quit through Restart Manager (`RmShutdown`, no force flag, never kills) on
+  the session that registered `parent.lock`, as at logoff with its whole session saved. A browser with one window gets
+  `WM_CLOSE` (changed after the first run on Windows, section 52.6).
 - **GUI server ownership on Windows** (`localui.oursWindows`): the TCP listener table (`GetExtendedTcpTable`, owner pid)
   must show exactly the session's pid on `127.0.0.1:<port>`, the image must be foxsync, and the process token's user SID must
   be ours. Any doubt says no, so another user's process on the port never gets the token or the opened page.
@@ -2560,8 +2560,54 @@ exists the script should read it from the same place the agent does.
 - `agent/scripts/check-windows-build.sh`: `go build` and `go vet ./...` (tests included) for windows/amd64, then links the
   exe and checks it is a PE x86-64 file. `make check-windows`, and scenario `e2e-windows` (which also covers
   `install-service --method task` on Linux) in the full e2e run.
-- Not tested anywhere yet: everything that calls Windows APIs (the `_windows.go` files), the registry lookups, Task Scheduler,
-  toasts, the tray, the installer end to end. docs/windows-test-plan.md lists the steps.
+- On Windows (first run, section 52.6): the Windows unit tests (`*_windows_test.go`: junction, long program path, GUI port
+  owned by another program, directory watcher with a remade folder, `CREATE_NO_WINDOW`, absolute program paths) and the whole
+  Go suite, built with `GOOS=windows go test -c` and run on the machine from each package folder (so `testdata` is found),
+  with `APPDATA` and `LOCALAPPDATA` pointed at an empty folder. The steps and results are in docs/windows-test-plan.md.
+
+### 52.6 First run on Windows (Windows 11, Firefox 162, Waterfox)
+
+What the first run on a real machine found and changed (docs/windows-test-plan.md has the steps and results):
+
+- **SQLite.** A Windows path put into a `file:` URL gave `file://C:%5CUsers...`, which SQLite reads as a host, so every
+  snapshot failed at the first `places.sqlite` backup. `fsutil.SQLiteURI` writes `file:///C:/Users/...`.
+- **Names Windows cannot store** (`a:b.css` made on Linux) made the whole manifest invalid on Windows. Manifests are
+  checked with the portable rules; apply skips such names with a warning, and a push from Windows carries them (and the
+  skipped half of a case clash) from the base, so other computers keep them.
+- **extensions.json.** Firefox on Windows writes the add-on path JSON-escaped with backslashes and `rootURI` as
+  `file:///C:/...`; neither was tokenised, so the absolute path went into the snapshot and every computer refused it. Both
+  forms now become `${FOXSYNC_PROFILE}/...` and turn back into native JSON on apply. Every manifest is parsed back with
+  `ParseManifest` before upload, so an unreadable head can never be committed again.
+- **Restart.** `browser.sessionstore.resume_session_once` and `resuming_after_os_restart` are device-local (policy 3): the
+  first was rebuilt away by an apply during the restart, and the second (set when Restart Manager closes Firefox) made
+  Firefox restore only on `-os-restarted`. Through Restart Manager a page that asks before closing cannot show its question
+  (Firefox hides its windows, hangs about 35 s and exits without its last session write), and Firefox quits with the
+  session of its last periodic save. So one window gets `WM_CLOSE` (the question shows; if the page is kept, foxsync reports
+  that the browser did not close), and several windows wait one save interval (16 s) before Restart Manager. Waterfox asks
+  "Close N tabs?" on `WM_CLOSE` (its `browser.tabs.warnOnClose` is on by default); the user answers it.
+- **Firefox 162** (`places.sqlite` user_version 89, schema identical to 88) is allowed.
+- **Tray and GUI.** `EnsureServer` took only paths starting with `/` as absolute, so "Open foxsync" did nothing on Windows.
+  The tray calls `FreeConsole`, so every console program it or the daemon started (sync, update, `schtasks`, the version
+  probe) opened its own console window for seconds; `platform.NoWindow` sets `CREATE_NO_WINDOW`.
+- **daemon.log** stayed empty under Task Scheduler: the log went through a `MultiWriter` with stderr first, and a write to the
+  missing stderr stopped it before the file. The file comes first and stderr is best effort.
+- **Last synced** did not move while the browser ran: only a full sync noted it, and with the browser open only pushes run.
+  A successful push notes it too (also on Linux).
+- **Overview** said "Everything is in sync ... nothing waiting" above changes waiting to apply; with waiting changes it says
+  "No conflicts." and that they apply by themselves.
+- **Rollback.** `foxsync update --rollback` says when automatic installs will put the server's version back within a minute
+  and names the setting that keeps the old version.
+- **Pair repair.** `Assess` compared version numbers only and said "up to date", so `Apply`'s repair never ran (neither from
+  the CLI nor the daemon). A pair whose marker is not the target version, or a missing `foxsyncw.exe` next to a marker, is now
+  an install (`Assessment.Repair`), reported as a repair. A repair that does not hold afterwards (the marker cannot be
+  written, antivirus removed a program again) is an error, not "updated": the daemon would otherwise restart into the same
+  repair forever; as an error it is retried at the next regular check.
+- **Installer.** When antivirus blocks or removes the download, it says so instead of PowerShell's "null-valued expression".
+- **Defender (open).** The first install was quarantined as `Behavior:Win32/Persistence.A!ml`: an unsigned program that
+  PowerShell downloads and adds to PATH, a logon task and the Run key. The same file was then blocked on every download; a
+  rebuild installed cleanly. Code signing is the real fix (owner's decision).
+- **Not changed, noted:** the file index never reuses files on Windows (`sig_other.go` has no fingerprint), so every push
+  reads the whole profile; a fingerprint from the file ID and the change time would make pushes cheaper.
 
 ## 53. 0.11.0 the Chromium family (Chromium, Chrome, Brave, Vivaldi, Edge)
 

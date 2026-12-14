@@ -24,6 +24,9 @@ func RequestClose(pid int) error { return syscall.Kill(pid, syscall.SIGTERM) }
 // Detach makes cmd start in its own session, so it outlives this process and its terminal.
 func Detach(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
 
+// NoWindow: only Windows opens console windows for child programs.
+func NoWindow(*exec.Cmd) {}
+
 // ReExec replaces the running process image with exe. It only returns on failure.
 func ReExec(exe string, args, env []string) error { return syscall.Exec(exe, args, env) }
 
@@ -70,6 +73,9 @@ func HideConsole() {}
 
 // IsCrossDevice reports whether err is a rename across file systems.
 func IsCrossDevice(err error) bool { return errors.Is(err, syscall.EXDEV) }
+
+// BrowserWindows is only needed on Windows (the close method depends on it there).
+func BrowserWindows(int) int { return 0 }
 
 // RequestCloseFile asks the browser to quit; on Linux that is SIGTERM to its pid (lockFile is not needed).
 func RequestCloseFile(pid int, _ string) error { return RequestClose(pid) }

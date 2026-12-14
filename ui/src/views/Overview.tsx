@@ -1,6 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
-import { health, liveDevices, sortProfiles, stateInfo, variantRows, lastSync, type Problem, type SortKey, type VRow } from "../derive";
+import { calmLine, health, liveDevices, sortProfiles, stateInfo, variantRows, lastSync, type Problem, type SortKey, type VRow } from "../derive";
 import { clock, clockSec, plural } from "../format";
 import { Banner, Chip, Empty, HealthMark, IconChevron, PageHead, Pill, RefreshBar, Spinner, StatusLine, Time, useAction } from "../ui";
 import { GettingStarted } from "./GettingStarted";
@@ -33,6 +33,7 @@ export function Overview({ problems }: { problems: Problem[] }) {
   const waiting = awaiting.data ?? [];
   const bad = problems.filter((p) => p.level === "bad").length;
   const rows = profiles.map((p) => ({ p, rows: variantRows(ov, p.id) }));
+  const calm = calmLine(rows.map((x) => x.rows));
   const shown = sortProfiles(
     rows.filter(({ p, rows: r }) => (!q || p.name.toLowerCase().includes(q.toLowerCase())) && (!only || health(r, p).level !== "ok")),
     sort,
@@ -83,7 +84,7 @@ export function Overview({ problems }: { problems: Problem[] }) {
       )}
       {problems.length === 0 ? (
         profiles.length === 0 ? null : isLocal() || !ov.account?.sync_requested_at ? (
-          <StatusLine title="Everything is in sync.">No conflicts, nothing waiting, every device checked in recently.</StatusLine>
+          <StatusLine title={calm.title}>{calm.text}</StatusLine>
         ) : null // the web app merges this into the "you asked your computers to sync" line below the header
       ) : (
         <section aria-labelledby="needs-attention">

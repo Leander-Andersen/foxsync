@@ -243,3 +243,24 @@ edit retention.
   stat index (DESIGN 50.7).
 - Update control (DESIGN 49): the server names the version every computer runs and knows each computer's version. AS-7 FIXED (no automatic downgrade; an explicit roll back is only installed at or above a signed floor that every manifest carries and every agent remembers, no expiry). AS-13 FIXED (the server policy is signed with the release key, never accepted unsigned or older; the cached signed copy stays). Known trust boundary: any device of an administrator's account can change the update target through the CLI route.
 - Chromium-based browsers (Chromium, Chrome, Brave, Vivaldi, Edge) could not be synced at all. FIXED for Linux: a second browser family next to Firefox/Waterfox with bookmarks (merged by guid, valid checksum), settings and history; credentials, cookies, sessions, site storage and the MAC-protected settings never travel (DESIGN 53). Extensions, home page and search engine do not sync yet (53.6, 53.7).
+
+## 0.11.0 first run on Windows (DESIGN 52.6)
+- Every snapshot failed on Windows at the first places.sqlite backup (bad SQLite file URI). FIXED.
+- A file name Windows cannot store, made on Linux, stopped the whole layer from arriving on Windows. FIXED: skipped with a
+  warning there, kept for the other computers.
+- Add-ons on Windows put an absolute path into the snapshot, which every computer then refused. FIXED; no manifest that
+  cannot be read back is uploaded any more.
+- After a restart the tabs did not come back, a window opened shortly before was lost, and a page asking before closing
+  made Firefox hang. FIXED (one window: normal close; several: wait for a session save, then Restart Manager).
+- Firefox 162 kept bookmarks waiting (new places.sqlite version). FIXED.
+- The tray's "Open foxsync" did nothing on Windows. FIXED.
+- A console window flashed for seconds after "Sync now" and other tray actions. FIXED.
+- daemon.log stayed empty when the background task started the daemon. FIXED.
+- "Synced" time stayed old for hours while the browser was open (also on Linux). FIXED.
+- The overview said "nothing waiting" above changes waiting to apply. FIXED.
+- `foxsync update --rollback` did not say that automatic updates put the server's version back. FIXED.
+- A half-finished update (one program missing or from another release) was reported as "up to date" and never repaired.
+  FIXED.
+- A download blocked by antivirus ended the installer with an unclear PowerShell error. FIXED (clear message).
+- Defender quarantined the first install as Behavior:Win32/Persistence.A!ml. OPEN: needs code signing (owner decision).
+- Every push on Windows reads the whole profile (no file fingerprint for the index). OPEN, performance only.
