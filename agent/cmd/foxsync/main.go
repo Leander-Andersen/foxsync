@@ -1198,6 +1198,19 @@ func printRestore(out io.Writer, m state.Mapping, r *engine.RestoreResult) {
 	}
 }
 
+// daemonLogWriter writes each daemon log line to the log file and, as far as it works, to stderr. A daemon started by
+// Task Scheduler or the Run key on Windows (foxsyncw.exe, or foxsync.exe after HideConsole) has no usable stderr, and
+// io.MultiWriter stops at the first writer that fails: with stderr first, daemon.log stayed empty there.
+func daemonLogWriter(errw, file io.Writer) io.Writer { return io.MultiWriter(file, bestEffort{errw}) }
+
+// bestEffort writes to w and ignores its errors.
+type bestEffort struct{ w io.Writer }
+
+func (b bestEffort) Write(p []byte) (int, error) {
+	_, _ = b.w.Write(p)
+	return len(p), nil
+}
+
 func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, pushEvery, pollEvery time.Duration, errw io.Writer) error {
 	unlock, err := st.TryLock("daemon.lock")
 	if err != nil {
@@ -1218,7 +1231,7 @@ func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, p
 	}
 	if lf, err := st.DaemonLog(); err == nil { // the GUI shows the tail of this file
 		defer lf.Close()
-		o.Log = io.MultiWriter(errw, lf)
+		o.Log = daemonLogWriter(errw, lf)
 	}
 	if interval > 0 {
 		o.PushEvery = time.Duration(interval) * time.Minute
