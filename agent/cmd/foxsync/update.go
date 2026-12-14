@@ -68,6 +68,10 @@ func updaterFor(st *state.State, server string) (*release.Updater, error) {
 	return &release.Updater{Server: server, Current: version, Exe: exePath, Floor: st.UpdateFloor, RaiseFloor: st.RaiseUpdateFloor}, nil
 }
 
+// rollbackAutoNote follows a local rollback while updates install automatically: computers follow the server's target
+// (DESIGN section 49), so the background sync installs that version again at its next check, within a minute.
+const rollbackAutoNote = "note: this computer installs updates automatically, so the background sync puts the server's version back within a minute; to stay on this version run: foxsync settings --device-auto-update never"
+
 // autoInstallOn is the effective "install updates automatically" (server policy > this computer > account > on),
 // read from the cached policy, for the status lines.
 func autoInstallOn(st *state.State) bool {
@@ -120,6 +124,9 @@ func cmdUpdate(ctx context.Context, st *state.State, args []string, out, errw io
 		}
 		fmt.Fprintf(out, "rolled back: %s is the previous version again\n", p)
 		restartNote(st, out)
+		if autoInstallOn(st) {
+			fmt.Fprintln(out, rollbackAutoNote)
+		}
 		return nil
 	}
 	m, err := u.Fetch(ctx)
