@@ -57,7 +57,9 @@ func (e *Engine) RestartProfile(ctx context.Context, m state.Mapping, extra []st
 			return res, err
 		}
 		if platform.BrowserWindows(pid) > 1 {
-			waitSessionSave(ctx, m.Path, sessionSaveWait)
+			if err := waitSessionSave(ctx, m.Path, sessionSaveWait); err != nil {
+				return res, err // cancelled while waiting: the browser stays open, untouched
+			}
 		}
 		if err := platform.RequestCloseFile(pid, filepath.Join(m.Path, "parent.lock")); err != nil {
 			return res, fmt.Errorf("could not ask the browser (pid %d) to close: %w", pid, err)
@@ -122,12 +124,15 @@ var sessionSaveWait = 16 * time.Second
 // opened a few seconds before was missing after the restart in most runs, even when a save had happened in between;
 // waiting one whole interval kept every window in every run (Windows 11, Firefox 162, windows 2 s to 25 s old). A
 // profile without Firefox's session file (Chromium) does not wait.
-func waitSessionSave(ctx context.Context, dir string, d time.Duration) {
+// It returns ctx.Err() when the restart was cancelled.
+func waitSessionSave(ctx context.Context, dir string, d time.Duration) error {
 	if _, err := os.Stat(filepath.Join(dir, "sessionstore-backups", "recovery.jsonlz4")); err != nil {
-		return
+		return ctx.Err()
 	}
 	select {
 	case <-ctx.Done():
+		return ctx.Err()
 	case <-time.After(d):
+		return nil
 	}
 }

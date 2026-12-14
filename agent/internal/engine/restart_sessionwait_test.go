@@ -36,8 +36,12 @@ func TestWaitSessionSave(t *testing.T) {
 	cctx, cancel := context.WithCancel(ctx)
 	cancel()
 	t0 = time.Now()
-	waitSessionSave(cctx, dir, 5*time.Second)
+	err := waitSessionSave(cctx, dir, 5*time.Second)
 	if d := time.Since(t0); d > time.Second {
 		t.Fatalf("waited %s after cancel", d)
+	}
+	// ...and says so, so the caller does not go on and close the browser it will not open again
+	if err == nil {
+		t.Fatal("a cancelled wait must return the cancellation")
 	}
 }
