@@ -22,7 +22,7 @@ func uboProfile(t *testing.T) (dir, cacheFile, settingsFile string) {
 	dir = filepath.Join(t.TempDir(), "ubo.default")
 	wr(t, dir, "prefs.js", `user_pref("extensions.webextensions.uuids", "{\"`+uboID+`\":\"`+uboUUID+`\"}");
 `, 0o600)
-	wr(t, dir, "extensions.json", `{"schemaVersion":37,"addons":[{"id":"`+uboID+`","location":"app-profile","version":"1.0","active":true,"path":"`+dir+`/extensions/`+uboID+`.xpi"}]}`, 0o644)
+	wr(t, dir, "extensions.json", `{"schemaVersion":37,"addons":[{"id":"`+uboID+`","location":"app-profile","version":"1.0","active":true,"path":"`+strings.ReplaceAll(filepath.Join(dir, "extensions", uboID+".xpi"), `\`, `\\`)+`"}]}`, 0o644)
 	wr(t, dir, "extensions/"+uboID+".xpi", xpiBytes(t, `{"browser_specific_settings":{"gecko":{"strict_min_version":"100.0"}}}`), 0o644)
 	origin := "storage/default/moz-extension+++" + uboUUID + "^userContextId=4294967295/"
 	cache := policy.IDBNameHash("uBlock0CacheStorage") + "ulBlocok0CacheStorage" // the scrambled part does not matter
