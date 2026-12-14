@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -116,7 +115,7 @@ func reserveChromiumProfile(root, name string) (string, error) {
 	}
 	bak := path + ".foxsync-bak-" + time.Now().Format("20060102-150405.000")
 	for i := 1; ; i++ { // two changes within the same millisecond must not overwrite the first backup
-		if _, err := os.Lstat(bak); errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(bak); err != nil { // free (or not checkable: the write below then fails on its own)
 			break
 		}
 		bak = path + ".foxsync-bak-" + time.Now().Format("20060102-150405.000") + fmt.Sprintf("-%d", i)

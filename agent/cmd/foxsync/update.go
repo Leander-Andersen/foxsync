@@ -184,6 +184,10 @@ func cmdUpdate(ctx context.Context, st *state.State, args []string, out, errw io
 		}
 		fmt.Fprintf(out, "the administrator chose a roll back to %s\n", a.Target)
 	default:
+		if *check && a.Repair {
+			fmt.Fprintf(out, "the two programs are not a complete install of %s: run foxsync update to repair it\n", a.Target)
+			return nil
+		}
 		if *check {
 			fmt.Fprintf(out, "update available: run foxsync update\n")
 			return nil
