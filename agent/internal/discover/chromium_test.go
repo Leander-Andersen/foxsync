@@ -22,6 +22,7 @@ const localState = `{"profile":{"info_cache":{"Default":{"name":"Work"},"Profile
 
 func TestDiscoverChromiumFamily(t *testing.T) {
 	home := t.TempDir()
+	t.Setenv("FOXSYNC_HOME", home) // never the real %APPDATA% / %LOCALAPPDATA%
 	root := filepath.Join(home, ".config", "chromium")
 	mk(t, filepath.Join(root, "Local State"), localState)
 	mk(t, filepath.Join(root, "Default", "Preferences"), "{}")

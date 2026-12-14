@@ -70,7 +70,15 @@ func writeProg(t testing.TB, path, v string) error {
 	if v != "" {
 		b = script(t, v)
 	}
-	if err := os.WriteFile(path, b, 0o755); err != nil {
+	// the file may still be mapped for a moment by the scan or by the program that just ran from it
+	var err error
+	for i := 0; i < 40; i++ {
+		if err = os.WriteFile(path, b, 0o755); err == nil {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
