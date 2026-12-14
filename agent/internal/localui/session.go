@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -155,7 +156,7 @@ func EnsureServer(ctx context.Context, st *state.State, exe string, extraArgs ..
 		resume = true
 		stopServer(sess) // it runs another version than this program: replace it, on the same port and session
 	}
-	if !strings.HasPrefix(exe, "/") {
+	if !filepath.IsAbs(exe) { // not a "/" prefix: C:\... on Windows (the tray could not open the GUI there)
 		return "", errors.New("need the absolute path of the foxsync binary")
 	}
 	args := []string{"ui", "--no-open"}
