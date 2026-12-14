@@ -197,7 +197,10 @@ function Install-Foxsync {
       $p.Tmp = Join-Path $tmpDir $p.Release
       $wc = New-Object System.Net.WebClient
       try { $wc.DownloadFile($Origin + '/agent/' + $version + '/' + $p.Release, $p.Tmp) } finally { $wc.Dispose() }
-      $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $p.Tmp).Hash.ToLowerInvariant()
+      # antivirus software may block or remove the file right after the download: say so instead of a null error
+      $h = Get-FileHash -Algorithm SHA256 -LiteralPath $p.Tmp -ErrorAction SilentlyContinue
+      if (-not $h) { Fail ('the downloaded ' + $p.Release + ' cannot be read: antivirus software (for example Microsoft Defender) may have blocked or removed it; see Windows Security, Protection history') }
+      $got = $h.Hash.ToLowerInvariant()
       if ($got -ne $p.Want) { Fail ('checksum mismatch for ' + $p.Release) }
       $head = New-Object byte[] 2
       $fs = [IO.File]::OpenRead($p.Tmp)
