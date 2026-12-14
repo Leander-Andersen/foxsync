@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"io"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,6 +13,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"foxsync/internal/fsutil"
 	"foxsync/internal/ini"
 )
 
@@ -141,7 +143,7 @@ func readStore(path string) ([]storeRow, error) {
 			return nil, err
 		}
 	}
-	db, err := sql.Open("sqlite", "file:"+cp+"?_pragma=busy_timeout(2000)")
+	db, err := sql.Open("sqlite", fsutil.SQLiteURI(cp, url.Values{"_pragma": {"busy_timeout(2000)"}}))
 	if err != nil {
 		return nil, err
 	}

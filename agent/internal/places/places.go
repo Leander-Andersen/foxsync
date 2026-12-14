@@ -23,6 +23,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"foxsync/internal/fsutil"
 )
 
 // Bookmark types as stored by Places.
@@ -96,14 +98,12 @@ var ErrUnknownSchema = errors.New("places.sqlite schema version is not in the kn
 func dsn(path string, ro bool) string { return dsnWait(path, ro, 10*time.Second) }
 
 func dsnWait(path string, ro bool, wait time.Duration) string {
-	u := url.URL{Scheme: "file", Path: path}
 	q := url.Values{}
 	if ro {
 		q.Set("mode", "ro")
 	}
 	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", wait.Milliseconds()))
-	u.RawQuery = q.Encode()
-	return u.String()
+	return fsutil.SQLiteURI(path, q)
 }
 
 // Backup makes a consistent copy of a (possibly live, WAL-mode) SQLite DB with VACUUM INTO.
