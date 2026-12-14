@@ -142,7 +142,7 @@ watch the daemon follow it.
 | 5 Background task | pass; log off/on not run yet |
 | 6 Tray, toast, GUI | pass after fixes ("Open foxsync" path check, console flash on Sync now, daemon.log empty under Task Scheduler) |
 | 7.1-7.4 Installer, negative checks, second install | pass |
-| 7.5 SmartScreen (exe downloaded in a browser) | not run yet |
+| 7.5 SmartScreen (exe with the internet zone mark, opened from Explorer) | as expected for an unsigned program: "Windows protected your PC", publisher "Unknown publisher", "Run anyway" only behind "More info". `irm \| iex` shows no prompt |
 | 8 Self-update, rollback, server rollback | pass; rollback now warns that automatic updates put the server's version back |
 | 8b Window-less program, pair update, broken download | pass |
 | 8c Two windows, re-exec, task user, PATH | pass |
