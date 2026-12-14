@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -144,6 +145,9 @@ func TestUnreadableFileWithoutBaseIsAbsent(t *testing.T) {
 }
 
 func TestPlainFileUnreadableIsSkipped(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod 0 does not make a file unreadable on Windows")
+	}
 	if os.Getuid() == 0 {
 		t.Skip("root reads everything")
 	}
@@ -164,6 +168,9 @@ func TestPlainFileUnreadableIsSkipped(t *testing.T) {
 func TestUnreadablePlacesAndPrefsStayFatal(t *testing.T) {
 	for _, name := range []string{"places.sqlite", "prefs.js"} {
 		t.Run(name, func(t *testing.T) {
+			if name == "prefs.js" && runtime.GOOS == "windows" {
+				t.Skip("chmod 0 does not make a file unreadable on Windows")
+			}
 			if name == "prefs.js" && os.Getuid() == 0 {
 				t.Skip("root reads everything")
 			}

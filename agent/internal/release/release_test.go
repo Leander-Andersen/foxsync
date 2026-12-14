@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -153,7 +154,7 @@ func TestUpdateGoodSignature(t *testing.T) {
 	if string(got) != string(f.binary) {
 		t.Fatal("binary not replaced")
 	}
-	if fi, _ := os.Stat(exe); fi.Mode().Perm() != 0o755 {
+	if fi, _ := os.Stat(exe); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o755 { // Windows has no mode bits
 		t.Fatalf("mode %v", fi.Mode())
 	}
 	prev, err := os.ReadFile(exe + ".prev")

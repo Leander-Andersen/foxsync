@@ -33,6 +33,7 @@ func TestPNGToICO(t *testing.T) {
 }
 
 func TestTrayIconUnchangedOnLinux(t *testing.T) {
+	linuxOnly(t)
 	if b := TrayIcon("ok"); len(b) < 8 || string(b[1:4]) != "PNG" {
 		t.Fatal("Linux tray icons must stay PNG")
 	}

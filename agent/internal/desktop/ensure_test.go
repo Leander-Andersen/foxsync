@@ -6,6 +6,7 @@ import (
 )
 
 func TestEnsureWritesMissingEntryOnceAndRespectsOptOut(t *testing.T) {
+	linuxOnly(t)
 	env := testEnv(t)
 	if done, err := Ensure(env, "/bin/foxsync", true); err != nil || len(done) != 0 {
 		t.Fatalf("opted out: %v %v", done, err)

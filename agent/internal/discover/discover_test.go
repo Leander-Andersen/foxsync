@@ -7,10 +7,40 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
 )
+
+// ffRoot and wfRoot are where Discover looks for the Firefox and Waterfox profile roots under home on this OS. On
+// Windows that is below %APPDATA%, which FOXSYNC_HOME (set here) moves inside home so a test never reads the real one.
+func ffRoot(t *testing.T, home string) string {
+	t.Helper()
+	t.Setenv("FOXSYNC_HOME", home)
+	if runtime.GOOS == "windows" {
+		return filepath.Join(home, "AppData", "Roaming", "Mozilla", "Firefox")
+	}
+	return filepath.Join(home, ".mozilla", "firefox")
+}
+
+func wfRoot(t *testing.T, home string) string {
+	t.Helper()
+	t.Setenv("FOXSYNC_HOME", home)
+	if runtime.GOOS == "windows" {
+		return filepath.Join(home, "AppData", "Roaming", "Waterfox", "Waterfox")
+	}
+	return filepath.Join(home, ".waterfox")
+}
+
+// needLockSymlink skips a test that makes the Linux-only lock symlink (Firefox keeps profile locks as a symlink on
+// Linux and macOS only; Windows uses a lock file and a normal user may not create symlinks).
+func needLockSymlink(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the profile lock symlink is a Linux/macOS format; Windows Firefox uses parent.lock")
+	}
+}
 
 func write(t *testing.T, p, s string) {
 	t.Helper()
@@ -24,7 +54,7 @@ func write(t *testing.T, p, s string) {
 
 func TestProfilesIni(t *testing.T) {
 	home := t.TempDir()
-	root := filepath.Join(home, ".mozilla", "firefox")
+	root := ffRoot(t, home)
 	abs := filepath.Join(home, "elsewhere", "abs-profile")
 	write(t, filepath.Join(root, "profiles.ini"), fmt.Sprintf(`[Install4F96D1932A9F858E]
 Default=rel.default-release
@@ -54,7 +84,7 @@ StartWithLastProfile=1
 	os.MkdirAll(abs, 0o755)
 	write(t, filepath.Join(root, "rel.work", "compatibility.ini"), "[Compatibility]\nLastVersion=128.0_20240101/20240101\nLastPlatformDir=/usr/lib/firefox\n")
 
-	wroot := filepath.Join(home, ".waterfox")
+	wroot := wfRoot(t, home)
 	write(t, filepath.Join(wroot, "profiles.ini"), "[Profile0]\nName=wf\nIsRelative=1\nPath=wf.default\n")
 	write(t, filepath.Join(wroot, "installs.ini"), "[ABCDEF]\nDefault=wf.default\nLocked=1\n")
 	os.MkdirAll(filepath.Join(wroot, "wf.default"), 0o755)
@@ -85,6 +115,7 @@ StartWithLastProfile=1
 }
 
 func TestInUseLockSymlink(t *testing.T) {
+	needLockSymlink(t)
 	dir := t.TempDir()
 	if in, _ := InUse(dir); in {
 		t.Fatal("empty dir in use")
@@ -110,6 +141,7 @@ func TestInUseLockSymlink(t *testing.T) {
 }
 
 func TestInUseFirefoxLockFormat(t *testing.T) {
+	needLockSymlink(t)
 	// Firefox writes "<ip>:+<pid>"
 	dir := t.TempDir()
 	os.Symlink(fmt.Sprintf("127.0.0.1:+%d", os.Getpid()), filepath.Join(dir, "lock"))
@@ -141,7 +173,7 @@ func walkFiles(t *testing.T, dir string) map[string]string {
 // ownerLayout reproduces the owner's ~/.waterfox (Waterfox 6 on Firefox 153) exactly.
 func ownerLayout(t *testing.T, home string) string {
 	t.Helper()
-	root := filepath.Join(home, ".waterfox")
+	root := wfRoot(t, home)
 	write(t, filepath.Join(root, "profiles.ini"), `[General]
 StartWithLastProfile=1
 Version=2
@@ -241,7 +273,7 @@ func keys(m map[string]string) []string {
 
 func TestProfileGroupWALAndAbsolutePath(t *testing.T) {
 	home := t.TempDir()
-	root := filepath.Join(home, ".waterfox")
+	root := wfRoot(t, home)
 	abs := filepath.Join(home, "elsewhere", "abs.prof")
 	os.MkdirAll(abs, 0o755)
 	os.MkdirAll(filepath.Join(root, "rel.prof"), 0o755)

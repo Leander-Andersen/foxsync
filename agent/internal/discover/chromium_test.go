@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -70,6 +71,9 @@ func TestDiscoverChromiumFamily(t *testing.T) {
 }
 
 func TestChromiumInUse(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs the Linux SingletonLock symlink, bash and /proc")
+	}
 	root := filepath.Join(t.TempDir(), "chromium")
 	mk(t, filepath.Join(root, "Local State"), "{}")
 	mk(t, filepath.Join(root, "Default", "Preferences"), "{}")

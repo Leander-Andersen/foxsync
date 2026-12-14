@@ -3,6 +3,7 @@ package desktop
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -19,7 +20,16 @@ func testEnv(t *testing.T) paths.Env {
 	return env
 }
 
+// linuxOnly skips a test of the freedesktop entries and PNG tray icons; Windows starts the tray from the Run key.
+func linuxOnly(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("freedesktop entries and PNG tray icons are Linux only")
+	}
+}
+
 func TestInstallAndRemove(t *testing.T) {
+	linuxOnly(t)
 	env := testEnv(t)
 	exe := "/home/u/.local/bin/foxsync"
 	done, err := Install(env, exe, false)
@@ -71,7 +81,11 @@ func TestInstallAndRemove(t *testing.T) {
 
 func TestDryRunWritesNothing(t *testing.T) {
 	env := testEnv(t)
-	done, err := Install(env, "/bin/foxsync", true)
+	exe := "/bin/foxsync"
+	if runtime.GOOS == "windows" {
+		exe = `C:\foxsync\foxsync.exe`
+	}
+	done, err := Install(env, exe, true)
 	if err != nil || len(done) == 0 {
 		t.Fatal(done, err)
 	}
@@ -91,6 +105,12 @@ func TestExeQuoting(t *testing.T) {
 
 func TestTrayIcons(t *testing.T) {
 	for _, k := range []string{"ok", "syncing", "attention", "paused", "setup"} {
+		if runtime.GOOS == "windows" { // the Windows tray only takes .ico
+			if b := TrayIcon(k); len(b) < 100 || string(b[:6]) != "\x00\x00\x01\x00\x01\x00" {
+				t.Errorf("icon %s is not an ICO", k)
+			}
+			continue
+		}
 		if b := TrayIcon(k); len(b) < 100 || string(b[1:4]) != "PNG" {
 			t.Errorf("icon %s is not a PNG", k)
 		}

@@ -69,11 +69,11 @@ func TestEffectiveFloorIsTheHigherOne(t *testing.T) {
 func TestLocalRollbackChecksThePreviousBinaryAgainstTheFloor(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "foxsync")
-	if err := os.WriteFile(exe, []byte("#!/bin/sh\necho foxsync 0.11.0 \\(commit x\\)\n"), 0o755); err != nil {
+	if err := writeProg(t, exe, "0.11.0"); err != nil {
 		t.Fatal(err)
 	}
 	prev := func(v string) {
-		if err := os.WriteFile(exe+".prev", []byte("#!/bin/sh\necho foxsync "+v+" \\(commit x\\)\n"), 0o755); err != nil {
+		if err := writeProg(t, exe+".prev", v); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -90,7 +90,7 @@ func TestLocalRollbackChecksThePreviousBinaryAgainstTheFloor(t *testing.T) {
 		t.Fatalf("at the floor it is fine: %v", err)
 	}
 	// a previous binary that cannot tell its version cannot be checked: refused while a floor exists
-	if err := os.WriteFile(exe+".prev", []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+	if err := writeProg(t, exe+".prev", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := u.Rollback(); !errors.Is(err, ErrBelowFloor) {

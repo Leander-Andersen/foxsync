@@ -3,11 +3,15 @@ package release
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
 
 func TestReplaced(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("replaced() compares with /proc/self/exe by file identity and the executable bit; Windows uses changedSince (windows_test.go)")
+	}
 	dir := t.TempDir()
 	run := filepath.Join(dir, "running") // stands for /proc/self/exe
 	exe := filepath.Join(dir, "foxsync")

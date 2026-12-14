@@ -116,27 +116,25 @@ func TestLinuxRollbackLeavesNoPairMarker(t *testing.T) {
 	}
 }
 
-func script(v string) []byte { return []byte("#!/bin/sh\necho foxsync " + v + " \\(commit x\\)\n") }
-
 func TestRollbackChecksTheWindowlessProgramAgainstTheFloorToo(t *testing.T) {
 	d := t.TempDir()
 	exe, gui := filepath.Join(d, "foxsync"), filepath.Join(d, "foxsyncw.exe")
-	os.WriteFile(exe, script("0.11.0"), 0o755)
-	os.WriteFile(gui, script("0.11.0"), 0o755)
-	os.WriteFile(exe+".prev", script("0.10.9"), 0o755)
-	os.WriteFile(gui+".prev", script("0.10.0"), 0o755) // below the floor although the console one is fine
+	writeProg(t, exe, "0.11.0")
+	writeProg(t, gui, "0.11.0")
+	writeProg(t, exe+".prev", "0.10.9")
+	writeProg(t, gui+".prev", "0.10.0") // below the floor although the console one is fine
 	u := &Updater{Exe: exe, Current: "0.11.0", Floor: func() string { return "0.10.9" }}
 	if _, err := u.Rollback(); err == nil || !strings.Contains(err.Error(), "foxsyncw.exe.prev") {
 		t.Fatalf("got %v", err)
 	}
-	if content(t, exe) != string(script("0.11.0")) || content(t, gui) != string(script("0.11.0")) {
+	if content(t, exe) != string(script(t, "0.11.0")) || content(t, gui) != string(script(t, "0.11.0")) {
 		t.Fatal("nothing may change when the rollback is refused")
 	}
-	os.WriteFile(gui+".prev", script("0.10.9"), 0o755)
+	writeProg(t, gui+".prev", "0.10.9")
 	if _, err := u.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	if content(t, gui) != string(script("0.10.9")) {
+	if content(t, gui) != string(script(t, "0.10.9")) {
 		t.Fatal("window-less program not restored")
 	}
 }
@@ -144,14 +142,14 @@ func TestRollbackChecksTheWindowlessProgramAgainstTheFloorToo(t *testing.T) {
 func TestRollbackIsRefusedWhileAnUpdateWasInterrupted(t *testing.T) {
 	d := t.TempDir()
 	exe := filepath.Join(d, "foxsync")
-	os.WriteFile(exe, script("0.11.0"), 0o755)
-	os.WriteFile(exe+".prev", script("0.10.9"), 0o755)
+	writeProg(t, exe, "0.11.0")
+	writeProg(t, exe+".prev", "0.10.9")
 	os.WriteFile(filepath.Join(d, "foxsync.pair"), []byte("updating\n"), 0o644)
 	u := &Updater{Exe: exe, Current: "0.11.0"}
 	if _, err := u.Rollback(); err == nil || !strings.Contains(err.Error(), "interrupted") {
 		t.Fatalf("got %v", err)
 	}
-	if content(t, exe) != string(script("0.11.0")) {
+	if content(t, exe) != string(script(t, "0.11.0")) {
 		t.Fatal("refused rollback changed the program")
 	}
 	os.WriteFile(filepath.Join(d, "foxsync.pair"), []byte("0.11.0\n"), 0o644)

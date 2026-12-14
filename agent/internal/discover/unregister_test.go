@@ -3,7 +3,6 @@ package discover
 import (
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -38,9 +37,7 @@ func TestUnregisterProfileKeepsTheRestByteForByte(t *testing.T) {
 		t.Fatal("a profile that is not listed must be an error")
 	}
 	// a running browser in the root blocks it
-	if err := os.Symlink("127.0.0.1:+"+strconv.Itoa(os.Getpid()), filepath.Join(root, "c.three", "lock")); err != nil {
-		t.Fatal(err)
-	}
+	holdProfileOpen(t, filepath.Join(root, "c.three"))
 	if _, err := UnregisterProfile(root, filepath.Join(root, "a.one"), "t3"); err == nil {
 		t.Fatal("must refuse while a profile of the root is in use")
 	}

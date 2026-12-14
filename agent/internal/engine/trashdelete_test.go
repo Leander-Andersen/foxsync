@@ -45,9 +45,7 @@ func TestPurgeTrashEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = os.WriteFile(filepath.Join(outside, "keep"), []byte("x"), 0o600)
-	if err := os.Symlink(outside, filepath.Join(a, "link")); err != nil { // a link inside an entry must not be followed
-		t.Fatal(err)
-	}
+	trySymlink(t, outside, filepath.Join(a, "link")) // a link inside an entry must not be followed
 
 	ts, err := e.ListTrash()
 	if err != nil || len(ts) != 2 || ts[0].Size != 5 {
@@ -96,11 +94,10 @@ func TestRemoveTrashEntryRefusesEscapes(t *testing.T) {
 		}
 	}
 	// an entry that is a symlink to a folder outside
-	if err := os.Symlink(outside, filepath.Join(trash, "linked")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := removeTrashEntry(trash, "linked"); err == nil {
-		t.Fatal("symlink entry accepted")
+	if trySymlink(t, outside, filepath.Join(trash, "linked")) {
+		if _, err := removeTrashEntry(trash, "linked"); err == nil {
+			t.Fatal("symlink entry accepted")
+		}
 	}
 	// a plain file
 	_ = os.WriteFile(filepath.Join(trash, "file"), []byte("x"), 0o600)
@@ -116,8 +113,8 @@ func TestRemoveTrashEntryRefusesEscapes(t *testing.T) {
 	}
 	other := filepath.Join(home, "other")
 	_ = os.MkdirAll(filepath.Join(other, "20260101-101010-firefox-x"), 0o700)
-	if err := os.Symlink(other, trash); err != nil {
-		t.Fatal(err)
+	if !trySymlink(t, other, trash) {
+		return
 	}
 	if _, err := removeTrashEntry(trash, "20260101-101010-firefox-x"); err == nil {
 		t.Fatal("linked trash directory accepted")
@@ -129,7 +126,7 @@ func TestRemoveTrashEntryRefusesEscapes(t *testing.T) {
 
 func TestRestoreTrashPicksFreeNameAndRegisters(t *testing.T) {
 	e, home := trashEngine(t)
-	root := filepath.Join(home, ".mozilla", "firefox")
+	root := ffRoot(t, home)
 	if err := os.MkdirAll(filepath.Join(root, "abc.work"), 0o700); err != nil { // the name is taken by another folder
 		t.Fatal(err)
 	}
@@ -165,7 +162,7 @@ func TestRestoreTrashPicksFreeNameAndRegisters(t *testing.T) {
 
 func TestRestoreTrashBadFolderNameRefused(t *testing.T) {
 	e, home := trashEngine(t)
-	root := filepath.Join(home, ".mozilla", "firefox")
+	root := ffRoot(t, home)
 	_ = os.MkdirAll(root, 0o700)
 	entry := "20260101-101010-firefox-abc.work"
 	tp := addTrash(t, e, entry, trashMeta{Name: "work", Family: "firefox", Root: root, Dir: "../escape"})
