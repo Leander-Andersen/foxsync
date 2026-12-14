@@ -69,9 +69,14 @@ type Tree struct {
 // Firefox started on both, no corrupt or recreated places.sqlite). Against 86 it adds
 // moz_historyvisits.userContextId (INTEGER NOT NULL DEFAULT 0; copied as is by the history merge, which only uses
 // columns both sides have) and reorders the moz_origins UNIQUE (host, prefix).
+//
+// Verified: 89 = places.sqlite of Firefox 162.0 (official Mozilla tarball, checked on 2026-12-14 with
+// scripts/e2e-firefox.sh and FOXSYNC_FIREFOX_BIN, same checks as 88). Its schema (tables, columns, indexes, triggers)
+// is identical to 88; only the version stamp moved. Found on Windows, where Firefox 162 kept bookmarks waiting.
 var KnownSchemas = map[int]bool{
 	86: true,
 	88: true,
+	89: true,
 }
 
 // WaterfoxSchemasVerified: user_version values the lead verified on a real Waterfox
