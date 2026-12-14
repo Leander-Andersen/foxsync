@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -10,7 +11,19 @@ import (
 	"foxsync/internal/state"
 )
 
-const testExe = "/home/u/.local/bin/foxsync"
+// testExe is an absolute program path on this system; autoMethod is what Install picks by itself under FOXSYNC_HOME.
+var testExe, autoMethod = func() (string, string) {
+	if runtime.GOOS == "windows" {
+		return `C:\Users\u\AppData\Local\foxsync\foxsync.exe`, Task
+	}
+	return "/home/u/.local/bin/foxsync", Autostart
+}()
+
+func linuxSchedulersOnly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("systemd units and autostart entries are Linux only")
+	}
+}
 
 func ensureFixture(t *testing.T, enrolled bool) (*state.State, *int) {
 	t.Helper()
@@ -67,7 +80,7 @@ func TestEnsureInstallsOnceThenStartsDetached(t *testing.T) {
 	if err != nil || a != ActionStartedProc || *started != 1 {
 		t.Fatalf("%q %v started=%d", a, err, *started)
 	}
-	if InstalledMethod(st.Env) != Autostart { // FOXSYNC_HOME: the automatic method is the autostart entry
+	if InstalledMethod(st.Env) != autoMethod { // FOXSYNC_HOME: the autostart entry (Linux), the task marker (Windows)
 		t.Fatalf("installed: %q", InstalledMethod(st.Env))
 	}
 	if !strings.Contains(log.String(), "installed one") {
@@ -96,6 +109,7 @@ func TestEnsureRespectsOptOutAndInstallClearsIt(t *testing.T) {
 }
 
 func TestEnsureRefreshesAnOutdatedUnitButDoesNotRunSystemctl(t *testing.T) {
+	linuxSchedulersOnly(t)
 	st, started := ensureFixture(t, true)
 	if _, err := Install(st.Env, "/old/place/foxsync", Options{Method: Systemd}); err != nil {
 		t.Fatal(err)

@@ -9,6 +9,7 @@ import (
 )
 
 func TestAutostartIdempotentAndUninstall(t *testing.T) {
+	linuxSchedulersOnly(t)
 	t.Setenv("FOXSYNC_HOME", t.TempDir())
 	env, _ := paths.Resolve()
 	for i := 0; i < 2; i++ {
