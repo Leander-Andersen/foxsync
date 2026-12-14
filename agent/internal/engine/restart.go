@@ -56,6 +56,9 @@ func (e *Engine) RestartProfile(ctx context.Context, m state.Mapping, extra []st
 		if err != nil {
 			return res, err
 		}
+		if platform.BrowserWindows(pid) > 1 {
+			waitSessionSave(ctx, m.Path, sessionSaveWait)
+		}
 		if err := platform.RequestCloseFile(pid, filepath.Join(m.Path, "parent.lock")); err != nil {
 			return res, fmt.Errorf("could not ask the browser (pid %d) to close: %w", pid, err)
 		}
@@ -109,4 +112,22 @@ func setResumeOnce(dir string) error {
 		mode = fi.Mode().Perm()
 	}
 	return fsutil.WriteFileAtomic(pp, prefs.Serialise(m), mode)
+}
+
+// sessionSaveWait is a little over Firefox's periodic session save (browser.sessionstore.interval, 15 s).
+var sessionSaveWait = 16 * time.Second
+
+// waitSessionSave waits one full periodic session save of the browser before it is closed through Restart Manager (a
+// browser with several windows on Windows). Firefox then quits with its session as of a periodic save, and a window
+// opened a few seconds before was missing after the restart in most runs, even when a save had happened in between;
+// waiting one whole interval kept every window in every run (Windows 11, Firefox 162, windows 2 s to 25 s old). A
+// profile without Firefox's session file (Chromium) does not wait.
+func waitSessionSave(ctx context.Context, dir string, d time.Duration) {
+	if _, err := os.Stat(filepath.Join(dir, "sessionstore-backups", "recovery.jsonlz4")); err != nil {
+		return
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
 }
