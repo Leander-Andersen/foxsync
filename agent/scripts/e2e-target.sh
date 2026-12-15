@@ -154,7 +154,7 @@ wait_for 40 ver_is 0.1.5
 check "a lock (roll back) moves a main-channel computer to 0.1.5" test "$(ver)" = 0.1.5
 Uc settings --device-update-channel beta > $SCR/ch1.out 2>&1
 check "settings --device-update-channel beta is accepted" grep -q 'this computer: update channel beta' $SCR/ch1.out
-check "settings prints the channel and its source" grep -q 'update channel: *beta (this computer)' $SCR/ch1.out
+check "settings prints the channel setting of this computer (and, while locked, the lock)" bash -c "grep -q '^  this computer: *beta' $SCR/ch1.out && grep -q 'update channel: *locked by the administrator to 0.1.5' $SCR/ch1.out"
 target_api PUT /app/api/admin/update-target '{"version":"0.3.0-b.1"}' >/dev/null
 wait_for 40 ver_is 0.3.0-b.1
 check "the lock moves a BETA computer to the locked 0.3.0-b.1" test "$(ver)" = 0.3.0-b.1
@@ -194,8 +194,8 @@ wait_for 40 ver_is 0.3.0-b.2
 check "the account's beta default moves the computer to 0.3.0-b.2" test "$(ver)" = 0.3.0-b.2
 Uc settings --update-channel main > $SCR/ch4.out 2>&1
 check "settings --update-channel main (account) is accepted and shown" grep -q 'update channel: *main (account default)' $SCR/ch4.out
-Uc settings --update-channel default >/dev/null 2>&1
-check "--update-channel default clears it" bash -c "$U settings 2>&1 | grep -q 'update channel: *main (default)'"
+Uc settings --update-channel default > $SCR/ch5.out 2>&1
+check "--update-channel default clears it" grep -q 'update channel: *main (default)' $SCR/ch5.out
 Uc settings --update-channel nightly >/dev/null 2>&1; rc=$?
 check "a bad channel is a usage error (exit 2)" test $rc -eq 2
 Uc settings --device-update-channel sometimes >/dev/null 2>&1; rc=$?
