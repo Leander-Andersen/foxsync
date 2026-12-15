@@ -36,6 +36,7 @@ import type {
   NewProfileResult,
   Session,
   DeviceAutoUpdate,
+  DeviceChannel,
   SyncSettings,
   SignupRequest,
   UiConfig,
@@ -219,6 +220,7 @@ export interface LocalBackend extends Backend {
   update(): Promise<UpdateInfo>;
   /** this computer's own override of "install updates automatically" (kept locally) */
   setDeviceAutoUpdate(mode: DeviceAutoUpdate): Promise<SyncSettings>;
+  setDeviceUpdateChannel(mode: DeviceChannel): Promise<SyncSettings>;
   /** how long the trash keeps deleted profile folders on this computer (null = forever, the default) */
   setTrashDays(days: number | null): Promise<SyncSettings>;
   /** "Update available - Install": the same as `foxsync update`; resolves with the lines it printed */
@@ -450,6 +452,7 @@ export function makeLocal(): LocalBackend {
     status: () => g<LocalStatus>("status"),
     update: () => g<UpdateInfo>("update"),
     setDeviceAutoUpdate: (mode) => job<SyncSettings>("settings/device-auto-update", { mode }),
+    setDeviceUpdateChannel: (mode) => job<SyncSettings>("settings/device-update-channel", { mode }),
     setTrashDays: (days) => job<SyncSettings>("settings/trash-days", { days }),
     async installUpdate() {
       return (await job<{ output: string[] }>("update/install", {})).output;

@@ -59,7 +59,8 @@ type TargetNote struct {
 	Rollback  bool   `json:"rollback,omitempty"`
 	Action    string `json:"action"` // release.Action
 	Floor     string `json:"floor,omitempty"`
-	CheckedAt int64  `json:"checked_at"` // unix ms
+	Locked    bool   `json:"locked,omitempty"` // the administrator locked every computer to Target
+	CheckedAt int64  `json:"checked_at"`       // unix ms
 }
 
 // SaveTargetNote records the note (read by the GUI, the tray and `foxsync status`).

@@ -46,6 +46,11 @@ func versionLine() string {
 // path is replaced and /proc/self/exe would read "(deleted)".
 func init() { localui.ExpectVersion = version; api.SetAgentVersion(version) }
 
+// channelFor makes every request of this process carry the update channel st resolves (DESIGN section 49.7).
+func channelFor(st *state.State) {
+	api.SetChannelSource(func() string { return st.EffectiveChannel().Name })
+}
+
 var exePath = func() string {
 	p, err := os.Executable()
 	if err != nil {
@@ -104,7 +109,7 @@ func targetStatus(a *release.Assessment, autoOn bool) (code, text string) {
 
 // noteAssessment records the last look at the server's target (GUI, tray and status read it).
 func noteAssessment(st *state.State, a *release.Assessment) {
-	_ = st.SaveTargetNote(state.TargetNote{Target: a.Target, Rollback: a.Rollback, Action: string(a.Action), Floor: a.Floor, CheckedAt: time.Now().UnixMilli()})
+	_ = st.SaveTargetNote(state.TargetNote{Target: a.Target, Rollback: a.Rollback, Action: string(a.Action), Floor: a.Floor, Locked: a.Locked, CheckedAt: time.Now().UnixMilli()})
 	if a.Action != release.ActUpdate {
 		_ = st.SetPendingUpdate(nil)
 	}
@@ -150,7 +155,7 @@ func cmdUpdate(ctx context.Context, st *state.State, args []string, out, errw io
 	if a.Action == release.ActUpdate {
 		_ = st.RecordUpdate(a.Target, time.Now().UnixMilli())
 	}
-	fmt.Fprintf(out, "installed: %s\nserver target: %s", version, a.Target)
+	fmt.Fprintf(out, "installed: %s\nupdate channel: %s\nserver target: %s", version, channelLine(st, a.Locked, a.Target), a.Target)
 	if a.PublishedAt != "" {
 		fmt.Fprintf(out, " (published %s)", a.PublishedAt)
 	}
@@ -327,5 +332,6 @@ func updateInfo(ctx context.Context, st *state.State) (map[string]any, error) {
 	info["latest"], info["target"], info["rollback"], info["floor"] = a.Target, a.Target, a.Rollback, a.Floor
 	info["newer"], info["unsupported"], info["min_version"], info["published_at"] = a.Action == release.ActUpdate, unsupported, a.MinVersion, a.PublishedAt
 	info["action"], info["status"], info["status_text"] = string(a.Action), code, text
+	info["channel_text"] = channelLine(st, a.Locked, a.Target)
 	return info, nil
 }

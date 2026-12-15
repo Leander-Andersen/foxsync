@@ -91,7 +91,8 @@ func MaxVersion(a, b string) string {
 type Assessment struct {
 	Current     string `json:"current"`
 	Target      string `json:"target"`
-	Rollback    bool   `json:"rollback"` // the administrator marked the target as an explicit roll back
+	Rollback    bool   `json:"rollback"`         // the administrator marked the target as an explicit roll back
+	Locked      bool   `json:"locked,omitempty"` // the administrator locked every computer to the target (no channel)
 	Floor       string `json:"floor,omitempty"`
 	Action      Action `json:"action"`
 	Repair      bool   `json:"repair,omitempty"` // running the target, but the Windows pair is not a complete install of it

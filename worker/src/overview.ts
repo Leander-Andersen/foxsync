@@ -189,7 +189,7 @@ export async function overview(env: Env, accountId: string, full: boolean, agent
        FROM device_variants v JOIN devices d ON d.id = v.device_id WHERE d.account_id = ?1 LIMIT 5000`,
   )
     .bind(accountId),
-    env.DB.prepare("SELECT id, name, primary_key_id, sync_requested_at, push_every_min, poll_every_min, sync_paused, auto_update FROM accounts WHERE id = ?1").bind(accountId),
+    env.DB.prepare("SELECT id, name, primary_key_id, sync_requested_at, push_every_min, poll_every_min, sync_paused, auto_update, update_channel FROM accounts WHERE id = ?1").bind(accountId),
     env.DB.prepare("SELECT key_id FROM account_keys WHERE account_id = ?1 ORDER BY key_id").bind(accountId),
   ];
   // the usage figures read other tables: run them next to the batch, not after it
@@ -264,6 +264,7 @@ export async function overview(env: Env, accountId: string, full: boolean, agent
         poll_every_min: number | null;
         sync_paused: number;
         auto_update: number | null;
+        update_channel: string | null;
       }
     | undefined;
 
@@ -283,7 +284,7 @@ export async function overview(env: Env, accountId: string, full: boolean, agent
           name: acc.name,
           primary_key_id: acc.primary_key_id,
           sync_requested_at: acc.sync_requested_at,
-          sync_settings: { push_every_min: acc.push_every_min, poll_every_min: acc.poll_every_min, paused: acc.sync_paused === 1, auto_update: acc.auto_update === null ? null : acc.auto_update === 1 },
+          sync_settings: { push_every_min: acc.push_every_min, poll_every_min: acc.poll_every_min, paused: acc.sync_paused === 1, auto_update: acc.auto_update === null ? null : acc.auto_update === 1, update_channel: acc.update_channel === "main" || acc.update_channel === "beta" ? acc.update_channel : null },
           key_ids: akeys.map((k) => k.key_id),
         }
       : null,

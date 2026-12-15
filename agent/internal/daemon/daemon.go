@@ -1017,12 +1017,12 @@ func (d *Daemon) maybeSyncConfig(ctx context.Context, e *engine.Engine) {
 	}
 	d.cfgErr = ""
 	old := d.seenSettings
-	cur := state.SyncSettingsCache{PushEveryMin: sc.Settings.PushEveryMin, PollEveryMin: sc.Settings.PollEveryMin, Paused: sc.Settings.Paused, AutoUpdate: sc.Settings.AutoUpdate, FetchedAt: time.Now().UnixMilli()}
-	changed := !eqInt(old.PushEveryMin, cur.PushEveryMin) || !eqInt(old.PollEveryMin, cur.PollEveryMin) || old.Paused != cur.Paused || !eqBool(old.AutoUpdate, cur.AutoUpdate)
+	cur := state.SyncSettingsCache{PushEveryMin: sc.Settings.PushEveryMin, PollEveryMin: sc.Settings.PollEveryMin, Paused: sc.Settings.Paused, AutoUpdate: sc.Settings.AutoUpdate, UpdateChannel: sc.Settings.UpdateChannel, FetchedAt: time.Now().UnixMilli()}
+	changed := !eqInt(old.PushEveryMin, cur.PushEveryMin) || !eqInt(old.PollEveryMin, cur.PollEveryMin) || old.Paused != cur.Paused || !eqBool(old.AutoUpdate, cur.AutoUpdate) || !eqStr(old.UpdateChannel, cur.UpdateChannel)
 	_ = d.St.SaveSyncSettings(cur)
 	d.seenSettings = cur
 	if changed && !first {
-		d.log("info", "sync settings changed in the web app", "push_every_min", intStr(cur.PushEveryMin), "poll_every_min", intStr(cur.PollEveryMin), "paused", cur.Paused, "auto_update", boolStr(cur.AutoUpdate))
+		d.log("info", "sync settings changed in the web app", "push_every_min", intStr(cur.PushEveryMin), "poll_every_min", intStr(cur.PollEveryMin), "paused", cur.Paused, "auto_update", boolStr(cur.AutoUpdate), "update_channel", strStr(cur.UpdateChannel))
 	}
 	d.applyIntervals(e.Cfg)
 	if cur.Paused || d.St.UserPaused() || sc.SyncRequestedAt == nil {
@@ -1061,8 +1061,15 @@ func (d *Daemon) maybeSyncConfig(ctx context.Context, e *engine.Engine) {
 	}
 }
 
-func eqInt(a, b *int) bool   { return (a == nil && b == nil) || (a != nil && b != nil && *a == *b) }
-func eqBool(a, b *bool) bool { return (a == nil && b == nil) || (a != nil && b != nil && *a == *b) }
+func eqInt(a, b *int) bool    { return (a == nil && b == nil) || (a != nil && b != nil && *a == *b) }
+func eqBool(a, b *bool) bool  { return (a == nil && b == nil) || (a != nil && b != nil && *a == *b) }
+func eqStr(a, b *string) bool { return (a == nil && b == nil) || (a != nil && b != nil && *a == *b) }
+func strStr(a *string) string {
+	if a == nil {
+		return "default"
+	}
+	return *a
+}
 func boolStr(a *bool) string {
 	if a == nil {
 		return "default"

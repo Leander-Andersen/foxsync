@@ -18,9 +18,9 @@ import (
 // cmdUpdateTarget is the administrator's side of update control (DESIGN section 49): which version the computers run.
 func cmdUpdateTarget(ctx context.Context, e *engine.Engine, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("update-target", flag.ContinueOnError)
-	set := fs.String("set", "", "make this version the one every computer runs (a published release or test build)")
+	set := fs.String("set", "", "lock every computer to this version (a published release or test build), whatever channel it follows")
 	rollback := fs.Bool("rollback", false, "with --set: mark it as an explicit roll back (computers install it although it is older, never below the signed floor)")
-	clear := fs.Bool("clear", false, "go back to the default: the newest plain release")
+	clear := fs.Bool("clear", false, "remove the lock: every computer follows its update channel again")
 	asJSON := fs.Bool("json", false, "print the state as JSON")
 	if _, err := parse(fs, args); err != nil {
 		return err
@@ -37,15 +37,15 @@ func cmdUpdateTarget(ctx context.Context, e *engine.Engine, args []string, out i
 			return explainAdminErr(err)
 		}
 		if *rollback {
-			fmt.Fprintf(out, "roll back requested: computers install %s (only when it is not below the signed floor)\n", *set)
+			fmt.Fprintf(out, "locked with roll back: every computer installs %s (only when it is not below the signed floor)\n", *set)
 		} else {
-			fmt.Fprintf(out, "target set: computers follow %s\n", *set)
+			fmt.Fprintf(out, "locked: every computer follows %s, whatever its channel\n", *set)
 		}
 	case *clear:
 		if err := e.API.ClearUpdateTarget(ctx); err != nil {
 			return explainAdminErr(err)
 		}
-		fmt.Fprintln(out, "target cleared: computers follow the newest plain release")
+		fmt.Fprintln(out, "lock removed: every computer follows its update channel again")
 	}
 	o, err := e.API.UpdateTarget(ctx)
 	if err != nil {
@@ -56,14 +56,24 @@ func cmdUpdateTarget(ctx context.Context, e *engine.Engine, args []string, out i
 		fmt.Fprintln(out, string(b))
 		return nil
 	}
-	src := map[string]string{"set": "set by an administrator", "default": "default: the newest plain release"}[o.Target.Source]
+	src := map[string]string{"set": "locked by an administrator", "default": "no lock: computers follow their channel"}[o.Target.Source]
 	rb := ""
 	if o.Target.Rollback {
 		rb = ", roll back"
 	}
+	fmt.Fprintf(out, "main:     %s (the newest plain release)\n", o.Channels.Main)
+	fmt.Fprintf(out, "beta:     %s (the newest release or test build)\n", o.Channels.Beta)
+	lock := "none"
+	if o.Stored != nil {
+		lock = o.Stored.Version
+		if o.Stored.Rollback {
+			lock += " (roll back)"
+		}
+	}
+	fmt.Fprintf(out, "lock:     %s\n", lock)
 	fmt.Fprintf(out, "target:   %s (%s%s)\n", o.Target.Version, src, rb)
 	if o.Target.Stale {
-		fmt.Fprintln(out, "          the version that was set is no longer on the server, so the default applies")
+		fmt.Fprintln(out, "          the version that was locked is no longer on the server, so the channels apply")
 	}
 	fmt.Fprintln(out, "published versions (newest first):")
 	for _, a := range o.Available {
@@ -166,6 +176,7 @@ func printUpdateState(out io.Writer, st *state.State) {
 		rb = " (roll back)"
 	}
 	_, text := targetStatus(a, autoInstallOn(st))
+	fmt.Fprintf(out, "update channel:                  %s\n", channelLine(st, n.Locked, n.Target))
 	fmt.Fprintf(out, "server target:                   %s%s\n", n.Target, rb)
 	fmt.Fprintf(out, "update state:                    %s\n", text)
 }

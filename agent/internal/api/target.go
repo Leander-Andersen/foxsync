@@ -33,10 +33,31 @@ func UserAgent() string {
 	return "foxsync-agent/0"
 }
 
+var channelSrc atomic.Value // func() string
+
+// SetChannelSource sets where the channel header comes from (the resolved update channel, DESIGN section 49.7); it is
+// asked on every request, so a change by the user shows on the next one.
+func SetChannelSource(f func() string) { channelSrc.Store(f) }
+
+// Channel is what x-foxsync-channel carries: "beta" or "main" (main until a source is set, and for anything else).
+func Channel() string {
+	if f, ok := channelSrc.Load().(func() string); ok && f != nil && f() == "beta" {
+		return "beta"
+	}
+	return "main"
+}
+
+// SetClientHeaders adds what every request to the server carries: the user-agent (with the version) and the update channel.
+func SetClientHeaders(req *http.Request) {
+	req.Header.Set("user-agent", UserAgent())
+	req.Header.Set("x-foxsync-channel", Channel())
+}
+
 // Target is the version the administrator wants the computers to run, as the server last said it.
 type Target struct {
 	Version  string
 	Rollback bool // an explicit roll back: older than the installed version is allowed (down to the signed floor)
+	Locked   bool // the administrator locked every computer to this version (x-foxsync-locked), rather than the channel choosing it
 	SeenAt   time.Time
 }
 
@@ -48,7 +69,7 @@ func ParseTarget(h http.Header) (Target, bool) {
 	if !targetRE.MatchString(v) {
 		return Target{}, false
 	}
-	return Target{Version: v, Rollback: h.Get("x-foxsync-rollback") == "1", SeenAt: time.Now()}, true
+	return Target{Version: v, Rollback: h.Get("x-foxsync-rollback") == "1", Locked: h.Get("x-foxsync-locked") == "1", SeenAt: time.Now()}, true
 }
 
 var seenTarget atomic.Pointer[Target]
@@ -103,9 +124,18 @@ type TargetOverview struct {
 	Target struct {
 		Version  string `json:"version"`
 		Rollback bool   `json:"rollback"`
-		Source   string `json:"source"` // "set" or "default"
+		Source   string `json:"source"` // "set" (the lock) or "default" (the channels)
 		Stale    bool   `json:"stale"`
 	} `json:"target"`
+	// Channels are the versions the two channels resolve to now; Stored is the lock (nil: none).
+	Channels struct {
+		Main string `json:"main"`
+		Beta string `json:"beta"`
+	} `json:"channels"`
+	Stored *struct {
+		Version  string `json:"version"`
+		Rollback bool   `json:"rollback"`
+	} `json:"stored"`
 	DefaultVersion string             `json:"default_version"`
 	Available      []AvailableRelease `json:"available"`
 	DevicesByVer   []struct {

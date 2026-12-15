@@ -62,6 +62,8 @@ type targetServer struct {
 	min        string
 	announce   string // x-foxsync-target ("" = send none: an old server)
 	rollback   bool
+	locked     bool
+	channels   []string // x-foxsync-channel of every request
 	binary     []byte
 	manifest   []byte
 	sig        string
@@ -77,8 +79,12 @@ func (s *targetServer) build() {
 
 func (s *targetServer) handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.channels = append(s.channels, r.Header.Get("x-foxsync-channel"))
 		if s.announce != "" {
 			w.Header().Set("x-foxsync-target", s.announce)
+			if s.locked {
+				w.Header().Set("x-foxsync-locked", "1")
+			}
 			if s.rollback {
 				w.Header().Set("x-foxsync-rollback", "1")
 			}
@@ -251,5 +257,79 @@ func TestFetchRecordsTheAnnouncedTargetForTheDaemon(t *testing.T) {
 	}
 	if st := api.SeenTarget(); st == nil || st.Version != "0.11.0-b.1" || !st.Rollback {
 		t.Fatalf("%+v", st)
+	}
+}
+
+func TestManifestRequestsCarryTheChannel(t *testing.T) {
+	api.SetChannelSource(func() string { return "beta" })
+	defer api.SetChannelSource(nil)
+	s := &targetServer{version: "0.11.0-b.2", announce: "0.11.0-b.2"}
+	u, _ := newTargetUpdater(t, s, "0.10.9", &floorBox{})
+	if _, err := u.Fetch(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.channels) != 2 { // manifest and signature
+		t.Fatalf("requests: %v", s.channels)
+	}
+	for _, c := range s.channels {
+		if c != "beta" {
+			t.Fatalf("a manifest request carried channel %q", c)
+		}
+	}
+	api.SetChannelSource(func() string { return "main" })
+	s.channels = nil
+	if _, err := u.Fetch(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if s.channels[0] != "main" {
+		t.Fatalf("after switching: %v", s.channels)
+	}
+}
+
+func TestAssessmentKnowsAboutTheLock(t *testing.T) {
+	s := &targetServer{version: "0.11.0-b.2", announce: "0.11.0-b.2", locked: true}
+	u, _ := newTargetUpdater(t, s, "0.10.9", &floorBox{})
+	m, err := u.Fetch(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := u.Assess(m); !a.Locked {
+		t.Fatalf("%+v", a)
+	}
+	s.locked = false
+	m, _ = u.Fetch(context.Background())
+	if a, _ := u.Assess(m); a.Locked {
+		t.Fatalf("%+v", a)
+	}
+}
+
+// Switching beta -> main while running a newer test build must not downgrade: the computer stays until main passes it.
+func TestSwitchingFromBetaToMainStaysOnTheNewerBuildUntilMainPassesIt(t *testing.T) {
+	// main is 0.10.9 while this computer runs 0.11.0-b.2
+	s := &targetServer{version: "0.10.9", announce: "0.10.9"}
+	u, exe := newTargetUpdater(t, s, "0.11.0-b.2", &floorBox{})
+	m, err := u.Fetch(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := u.Assess(m)
+	if a.Action != ActStayOlder || a.Installs() {
+		t.Fatalf("%+v", a)
+	}
+	if _, err := u.Apply(context.Background(), m, false); !errors.Is(err, ErrDowngrade) {
+		t.Fatalf("Apply must refuse: %v", err)
+	}
+	if got, _ := os.ReadFile(exe); string(got) != string(elf("old")) || s.downloaded != 0 {
+		t.Fatal("the binary changed")
+	}
+	// main becomes 0.11.0, which sorts above every 0.11.0-b.N: now it installs
+	s2 := &targetServer{version: "0.11.0", announce: "0.11.0"}
+	u2, _ := newTargetUpdater(t, s2, "0.11.0-b.2", &floorBox{})
+	m2, err := u2.Fetch(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a2, _ := u2.Assess(m2); a2.Action != ActUpdate {
+		t.Fatalf("%+v", a2)
 	}
 }

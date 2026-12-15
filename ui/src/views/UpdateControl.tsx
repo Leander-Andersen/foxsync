@@ -16,14 +16,14 @@ export function UpdateControl() {
   const set = async (version: string | null) => {
     const r = await a.run(async () => (await adm().setUpdateTarget(version), true));
     if (r) {
-      toast(version ? `Computers will follow ${version}.` : "Computers follow the newest release again.");
+      toast(version ? `Every computer is locked to ${version}.` : "The lock is removed. Computers follow their channel again.");
       st.reload();
     }
   };
 
   return (
     <>
-      <PageHead title="Updates" sub="Which version of foxsync the computers run. They follow this on their next request." />
+      <PageHead title="Updates" sub="Computers follow their channel (main or beta) unless you lock them to one version. They pick up a change on their next request." />
       <RefreshBar onRefresh={st.reload} loading={st.loading} updatedAt={st.updatedAt} />
       {st.loading && !d && <Loading />}
       {st.error && <ErrorBox error={st.error} retry={st.reload} what="Could not load the update settings" />}
@@ -31,18 +31,28 @@ export function UpdateControl() {
         <>
           <section class="block" aria-label="Target version">
             <header>
-              <h3>Target version</h3>
+              <h3>Channels and lock</h3>
             </header>
             <div class="card pad stack" data-testid="update-target">
-              <div class="row">
-                <span class="mono" data-testid="target-version">{d.target.version ?? "nothing published"}</span>{" "}
-                {d.target.source === "default" ? <Pill level="neutral">default: the newest plain release</Pill> : <Pill level="info">set by an administrator</Pill>}{" "}
-                {d.target.rollback && <Pill level="warn">roll back</Pill>}
+              <div class="stack" data-testid="channels">
+                <div>
+                  Main: <span class="mono" data-testid="channel-main">{d.channels.main ?? "nothing published"}</span> <span class="muted small">the newest release</span>
+                </div>
+                <div>
+                  Beta: <span class="mono" data-testid="channel-beta">{d.channels.beta ?? "nothing published"}</span> <span class="muted small">the newest release or test build, never behind main</span>
+                </div>
+                <div>
+                  Lock:{" "}
+                  <span class="mono" data-testid="target-version">{d.stored && d.target.source === "set" ? d.target.version : "none"}</span>{" "}
+                  {d.target.source === "set" ? <Pill level="info">every computer is locked</Pill> : <Pill level="neutral">computers follow their channel</Pill>}{" "}
+                  {d.target.rollback && <Pill level="warn">roll back</Pill>}
+                </div>
               </div>
-              {d.target.stale && <Banner level="warn" title="The version that was set is no longer on the server">The default applies instead.</Banner>}
+              {d.target.stale && <Banner level="warn" title="The version that was locked is no longer on the server">The channels apply instead.</Banner>}
               <p class="muted small">
-                A computer installs exactly this version: never a newer build it finds itself. A lower target does not downgrade anything by itself; use Roll back for that. Computers that have
-                automatic updates switched off show it and wait for the person at the computer.
+                Each computer follows its own channel: the account default from Settings, or its own choice. A lock overrides every channel. A computer installs exactly its target: never a newer
+                build it finds itself. A lower target does not downgrade anything by itself; use Roll back for that. Computers that have automatic updates switched off show it and wait for the person
+                at the computer.
               </p>
               <div class="row">
                 <select class="input" style="max-width:18em" value={pick} onChange={(e) => setPick((e.target as HTMLSelectElement).value)} aria-label="Version to run" data-testid="target-pick">
@@ -54,13 +64,13 @@ export function UpdateControl() {
                   ))}
                 </select>
                 <button class="btn primary" disabled={!pick || a.busy} onClick={() => set(pick)} data-testid="target-set">
-                  Use this version
+                  Lock every computer to this version
                 </button>
                 <button class="btn" disabled={!pick || a.busy} onClick={() => setRollbackTo(pick)} data-testid="target-rollback">
-                  Roll back to it…
+                  Lock and roll back to it…
                 </button>
-                <button class="btn" disabled={a.busy || d.target.source === "default"} onClick={() => set(null)} data-testid="target-default">
-                  Back to the default
+                <button class="btn" disabled={a.busy || !d.stored} onClick={() => set(null)} data-testid="target-default">
+                  Remove the lock
                 </button>
               </div>
               {a.error && <ErrorBox error={a.error} what="Could not change the target" />}
@@ -122,7 +132,7 @@ export function UpdateControl() {
           onClose={() => setRollbackTo(null)}
           onConfirm={async () => {
             await adm().setUpdateTarget(rollbackTo, true);
-            toast(`Computers will roll back to ${rollbackTo}, where their floor allows it.`);
+            toast(`Every computer is locked to ${rollbackTo} and rolls back to it, where its floor allows it.`);
             st.reload();
           }}
         >

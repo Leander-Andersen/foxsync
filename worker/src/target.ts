@@ -60,13 +60,12 @@ interface AvailableSet {
 }
 
 let listCache: { at: number; v: AvailableSet } | null = null;
-let effCache: { at: number; v: Effective } | null = null;
 /** How long an isolate keeps the R2 list and the effective target. A change by an administrator reaches other isolates within this. */
 const EFFECTIVE_TTL_MS = 30_000;
 /** Tests only. */
 export function resetTargetCache(): void {
   listCache = null;
-  effCache = null;
+  baseCache = null;
 }
 
 /** The version of a manifest in R2 whose signature verifies against the release key; null otherwise (missing, unsigned, tampered). */
@@ -131,14 +130,30 @@ export async function loadStored(env: Env): Promise<StoredTarget | null> {
   return r ? { version: r.version, rollback: r.rollback === 1, updated_at: r.updated_at, updated_by: r.updated_by } : null;
 }
 
+/** The two release channels (DESIGN section 49.7). main = newest plain release; beta = newest published version of any kind. */
+export type Channel = "main" | "beta";
+export const CHANNELS: readonly Channel[] = ["main", "beta"];
+export const DEFAULT_CHANNEL: Channel = "main";
+
+/** What an agent says in `x-foxsync-channel`. Anything but "beta" (no header, an old agent, a typo) is main. */
+export function channelFromHeader(v: string | null | undefined): Channel {
+  return v?.trim().toLowerCase() === "beta" ? "beta" : "main";
+}
+
 export interface Effective {
   /** null: nothing is published */
   version: string | null;
   rollback: boolean;
+  /** "set": the administrator's lock; "default": the channel's version */
   source: "set" | "default";
-  /** the stored target is no longer in R2, so the default applies */
+  /** the stored lock is no longer in R2, so the channel's version applies */
   stale: boolean;
+  /** the newest plain release (the main channel) */
   default_version: string | null;
+  /** the channel this answer was computed for */
+  channel: Channel;
+  main_version: string | null;
+  beta_version: string | null;
 }
 
 /** The newest plain release; when R2 has none, the legacy manifest's version (what agents followed before 0.11). */
@@ -146,27 +161,51 @@ export function defaultVersion(av: AvailableSet): string | null {
   return av.versions.find((a) => isPlain(a.version))?.version ?? av.legacy ?? av.versions[0]?.version ?? null;
 }
 
-/** Cached per isolate for EFFECTIVE_TTL_MS (every device request asks); setting or clearing the target drops this isolate's copy at once. */
-export async function effectiveTarget(env: Env, now = Date.now()): Promise<Effective> {
-  if (effCache && now - effCache.at < EFFECTIVE_TTL_MS) return effCache.v;
-  const [av, stored] = await Promise.all([availableVersions(env), loadStored(env)]);
-  const def = defaultVersion(av);
-  const v: Effective =
-    stored && av.versions.some((a) => a.version === stored.version)
-      ? { version: stored.version, rollback: stored.rollback, source: "set", stale: false, default_version: def }
-      : { version: def, rollback: false, source: "default", stale: stored !== null, default_version: def };
-  effCache = { at: now, v };
-  return v;
+/** The newest published version of any kind, never below the main channel's version. */
+export function betaVersion(av: AvailableSet): string | null {
+  const main = defaultVersion(av);
+  const newest = av.versions[0]?.version ?? null;
+  if (!main) return newest;
+  if (!newest) return main;
+  return compareVersions(newest, main) > 0 ? newest : main;
+}
+
+interface Base {
+  main: string | null;
+  beta: string | null;
+  /** the lock, when it names a published version */
+  lock: StoredTarget | null;
+  stale: boolean;
+}
+let baseCache: { at: number; v: Base } | null = null;
+
+/**
+ * The target for a channel: the administrator's lock when set (and still published), else the channel's version.
+ * The R2 list and the lock are cached per isolate for EFFECTIVE_TTL_MS (every device request asks); setting or clearing
+ * the lock drops this isolate's copy at once.
+ */
+export async function effectiveTarget(env: Env, channel: Channel = DEFAULT_CHANNEL, now = Date.now()): Promise<Effective> {
+  if (!baseCache || now - baseCache.at >= EFFECTIVE_TTL_MS) {
+    const [av, stored] = await Promise.all([availableVersions(env), loadStored(env)]);
+    const lock = stored && av.versions.some((a) => a.version === stored.version) ? stored : null;
+    baseCache = { at: now, v: { main: defaultVersion(av), beta: betaVersion(av), lock, stale: stored !== null && lock === null } };
+  }
+  const b = baseCache.v;
+  const common = { default_version: b.main, channel, main_version: b.main, beta_version: b.beta };
+  if (b.lock) return { version: b.lock.version, rollback: b.lock.rollback, source: "set", stale: false, ...common };
+  return { version: channel === "beta" ? b.beta : b.main, rollback: false, source: "default", stale: b.stale, ...common };
 }
 
 /** Adds the target to a response (device routes and the manifest endpoints). Never breaks the request it decorates. */
-export async function withTargetHeaders(env: Env, res: Response, t?: Effective): Promise<Response> {
+export async function withTargetHeaders(env: Env, res: Response, t?: Effective, channel: Channel = DEFAULT_CHANNEL): Promise<Response> {
   try {
-    const eff = t ?? (await effectiveTarget(env));
+    const eff = t ?? (await effectiveTarget(env, channel));
     if (!eff.version) return res;
     const out = new Response(res.body, res);
     out.headers.set("x-foxsync-target", eff.version);
     if (eff.rollback) out.headers.set("x-foxsync-rollback", "1");
+    // the target is the administrator's lock, not the channel's version (the agent says so in its status lines)
+    if (eff.source === "set") out.headers.set("x-foxsync-locked", "1");
     return out;
   } catch {
     return res;
@@ -205,7 +244,7 @@ async function manifestInfo(env: Env, a: Available): Promise<ManifestInfo> {
 /** GET (admin web app and, for the CLI, an admin's device): the state of update control. */
 export async function getTargetOverview(env: Env): Promise<Response> {
   const [av, stored] = await Promise.all([availableVersions(env, true), loadStored(env)]);
-  effCache = null;
+  baseCache = null;
   const eff = await effectiveTarget(env);
   const available = await Promise.all(
     av.versions.map(async (a) => ({ version: a.version, plain: isPlain(a.version), ...(await manifestInfo(env, a)) })),
@@ -217,6 +256,8 @@ export async function getTargetOverview(env: Env): Promise<Response> {
     target: { version: eff.version, rollback: eff.rollback, source: eff.source, stale: eff.stale },
     stored: stored ? { version: stored.version, rollback: stored.rollback, updated_at: stored.updated_at, updated_by: stored.updated_by } : null,
     default_version: eff.default_version,
+    // the two channels and the lock (DESIGN section 49.7): the lock is `stored` (null = none), `target.source` says whether it is in force
+    channels: { main: eff.main_version, beta: eff.beta_version },
     available,
     devices_by_version: results.map((r) => ({ version: r.version, count: r.n })),
   });
@@ -239,14 +280,14 @@ export async function putTarget(req: Request, env: Env, actor: string): Promise<
     ).bind(version, rollback ? 1 : 0, now, actor),
     auditStmt(env, actor, rollback ? "update_target.rollback" : "update_target.set", version),
   ]);
-  effCache = null;
+  baseCache = null;
   return json({ ok: true, version, rollback });
 }
 
-/** DELETE: back to the default (the newest plain release). */
+/** DELETE: remove the lock; every computer follows its channel again. */
 export async function clearTarget(env: Env, actor: string): Promise<Response> {
   await env.DB.batch([env.DB.prepare("DELETE FROM update_target WHERE id = 1"), auditStmt(env, actor, "update_target.clear", null)]);
-  effCache = null;
+  baseCache = null;
   return json({ ok: true });
 }
 
