@@ -81,6 +81,8 @@ type fakeRelease struct {
 	sig      string
 	// tamper switches
 	badSig, badSHA, badSize bool
+	// the latest-manifest signature belongs to another version (the target moved between the two requests)
+	latestSig string
 }
 
 func (f *fakeRelease) build(file string) {
@@ -107,6 +109,12 @@ func (f *fakeRelease) serve(file string) *httptest.Server {
 		case "/agent/manifest.json":
 			w.Write(f.manifest)
 		case "/agent/manifest.json.sig":
+			if f.latestSig != "" {
+				w.Write([]byte(f.latestSig))
+				return
+			}
+			w.Write([]byte(f.sig))
+		case "/agent/" + f.version + "/manifest.json.sig":
 			w.Write([]byte(f.sig))
 		case "/agent/" + f.version + "/" + file:
 			w.Write(f.binary)
@@ -292,5 +300,22 @@ func TestParseManifestRejectsGarbage(t *testing.T) {
 	}
 	if fileFor("arm") != "foxsync-linux-armv7" || fileFor("amd64") != "foxsync-linux-amd64" {
 		t.Error("file names")
+	}
+}
+
+func TestTargetMovedBetweenManifestAndSignature(t *testing.T) {
+	u, f, _, done := setup(t, nil, "0.0.1")
+	defer done()
+	other := append([]byte(nil), f.manifest...)
+	other[len(other)-3] ^= 1
+	f.latestSig = EncodeSignature(ed25519.Sign(f.priv, other)) // the signature of a different manifest
+	m, err := u.Fetch(context.Background())
+	if err != nil || m.Version != "0.0.2" {
+		t.Fatalf("the per-version signature should verify the manifest: %v", err)
+	}
+	// a manifest that verifies under neither signature is still refused
+	f.sig = f.latestSig
+	if _, err := u.Fetch(context.Background()); !errors.Is(err, ErrBadSignature) {
+		t.Fatalf("got %v", err)
 	}
 }

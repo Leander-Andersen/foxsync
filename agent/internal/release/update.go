@@ -122,7 +122,17 @@ func (u *Updater) Fetch(ctx context.Context) (*Manifest, error) {
 		return nil, fmt.Errorf("fetch manifest signature: %w", err)
 	}
 	if err := Verify(pub, mb, sb); err != nil {
-		return nil, err
+		// The manifest and its signature are two requests and the server works out the target for each: across a target
+		// change (a new beta build, a lock) the two can name different versions. Ask for the signature of exactly the
+		// version this manifest names (the per-version copy) before calling it a bad signature.
+		pm, perr := ParseManifest(mb) // untrusted until verified: only its validated version is used for the path
+		if perr != nil {
+			return nil, err
+		}
+		sb2, gerr := u.get(ctx, "/agent/"+pm.Version+"/manifest.json.sig", 4<<10)
+		if gerr != nil || Verify(pub, mb, sb2) != nil {
+			return nil, err
+		}
 	}
 	m, err := ParseManifest(mb)
 	if err != nil {

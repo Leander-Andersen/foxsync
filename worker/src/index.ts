@@ -219,7 +219,16 @@ async function serveApp(c: { req: Request; env: Env; url: URL }): Promise<Respon
   const rest = c.url.pathname.slice("/app".length);
   if (rest === "") return Response.redirect(`${c.url.origin}/app/`, 308);
   if (rest === "/ui-config.json") {
-    return json({ mode: "remote", origin: c.url.origin, version: await publishedVersion(c.env) }, 200, { "cache-control": "no-store" });
+    // what the computers are given (sidebar): the main and beta versions, or the administrator's lock
+    let rel: { main: string | null; beta: string | null; locked: string | null } = { main: null, beta: null, locked: null };
+    try {
+      await ensureSchema(c.env);
+      const t = await T.effectiveTarget(c.env);
+      rel = { main: t.main_version, beta: t.beta_version, locked: t.source === "set" ? t.version : null };
+    } catch {
+      /* no D1: the sidebar shows the published release only */
+    }
+    return json({ mode: "remote", origin: c.url.origin, version: await publishedVersion(c.env), ...rel }, 200, { "cache-control": "no-store" });
   }
   const u = new URL(c.url);
   u.pathname = rest;

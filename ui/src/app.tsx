@@ -198,7 +198,21 @@ function Shell({ config, status, session, noAccount, reloadSession }: { config: 
         <div class="foot">
           <span class="mode">{backend.mode === "local" ? "This computer" : "Web"}</span>
           {session && <div class="small wrapany" style="margin-top:6px">{session.email}</div>}
-          {config.version && <div style="margin-top:6px">v{config.version}</div>}
+          {config.mode === "remote" && (config.locked || config.main || config.beta) ? (
+            <div style="margin-top:6px" data-testid="release-line">
+              {config.locked ? (
+                <>Locked to v{config.locked}</>
+              ) : (
+                <>
+                  {config.main && <>Main v{config.main}</>}
+                  {config.main && config.beta && config.beta !== config.main && " · "}
+                  {config.beta && config.beta !== config.main && <>Beta v{config.beta}</>}
+                </>
+              )}
+            </div>
+          ) : (
+            config.version && <div style="margin-top:6px">v{config.version}</div>
+          )}
         </div>
        </div>
       </aside>

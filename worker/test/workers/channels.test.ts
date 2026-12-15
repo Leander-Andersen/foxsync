@@ -59,6 +59,18 @@ describe("channel resolution", () => {
     expect((await served("beta", "/agent/manifest.json.sig")).target).toBe("0.11.0-b.2");
   });
 
+  it("the web app's sidebar says what the computers get: main and beta, or the lock", async () => {
+    await publish("0.10.9", true);
+    await publish("0.11.0-b.2");
+    const cfg = async () => {
+      resetTargetCache();
+      return jsonOf(await call("/app/ui-config.json"));
+    };
+    expect(await cfg()).toMatchObject({ mode: "remote", main: "0.10.9", beta: "0.11.0-b.2", locked: null });
+    expect((await lock("0.11.0-b.2")).status).toBe(200);
+    expect(await cfg()).toMatchObject({ locked: "0.11.0-b.2" });
+  });
+
   it("beta never falls below main: a plain release sorts above its test builds", async () => {
     await publish("0.10.9", true);
     await publish("0.11.0-b.2");

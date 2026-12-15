@@ -420,6 +420,10 @@ export interface UiConfig {
   mode: "remote" | "local";
   version?: string | null;
   origin?: string;
+  /** remote mode: what the computers are given (the main and beta channels, or the administrator's lock) */
+  main?: string | null;
+  beta?: string | null;
+  locked?: string | null;
 }
 
 // ---- remote mode: session and admin ----

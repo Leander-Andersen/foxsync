@@ -1083,6 +1083,19 @@ func intStr(a *int) string {
 	return fmt.Sprint(*a)
 }
 
+// targetKeyOf is what the daemon compares to notice a new announcement: the version, a roll back, and a lock (a lock or its
+// removal at the same version changes nothing to install, but status and the GUI must say it, so it is looked at again).
+func targetKeyOf(t api.Target) string {
+	key := t.Version
+	if t.Rollback {
+		key += "!"
+	}
+	if t.Locked {
+		key += "L"
+	}
+	return key
+}
+
 func (d *Daemon) updateStamp() string { return filepath.Join(d.St.Env.DataDir, "update-check") }
 
 // maybeUpdate is the daily update check (see Options.AutoUpdate). The effective "install updates automatically"
@@ -1110,11 +1123,7 @@ func (d *Daemon) maybeUpdate(ctx context.Context, e *engine.Engine) {
 	}
 	// the server names the version the computers run (DESIGN section 49): when that changes, look now, not tomorrow
 	if t := api.SeenTarget(); t != nil {
-		key := t.Version
-		if t.Rollback {
-			key += "!"
-		}
-		if key != d.targetKey {
+		if key := targetKeyOf(*t); key != d.targetKey {
 			d.targetKey = key
 			due = true
 		}
