@@ -82,7 +82,7 @@ func (u *Updater) getH(ctx context.Context, path string, max int64) ([]byte, htt
 	if err != nil {
 		return nil, nil, err
 	}
-	req.Header.Set("user-agent", api.UserAgent())
+	api.SetClientHeaders(req)
 	res, err := u.client().Do(req)
 	if err != nil {
 		return nil, nil, err
@@ -145,7 +145,7 @@ func (u *Updater) Fetch(ctx context.Context) (*Manifest, error) {
 // Assess decides what to do with a verified manifest (the one Fetch returned, the server's target).
 func (u *Updater) Assess(m *Manifest) (*Assessment, error) {
 	rb := u.Target != nil && u.Target.Rollback
-	a := &Assessment{Current: u.Current, Target: m.Version, Rollback: rb, Floor: u.floor(), MinVersion: m.MinVersion, PublishedAt: m.PublishedAt}
+	a := &Assessment{Current: u.Current, Target: m.Version, Rollback: rb, Locked: u.Target != nil && u.Target.Locked, Floor: u.floor(), MinVersion: m.MinVersion, PublishedAt: m.PublishedAt}
 	act, err := Decide(u.Current, m.Version, rb, a.Floor)
 	if err != nil {
 		return nil, err

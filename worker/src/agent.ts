@@ -1,5 +1,5 @@
 import { releasePubkeyFor } from "./install";
-import { KEEP_NEWEST, compareVersions, effectiveTarget, withTargetHeaders, type Effective } from "./target";
+import { DEFAULT_CHANNEL, KEEP_NEWEST, compareVersions, effectiveTarget, withTargetHeaders, type Channel, type Effective } from "./target";
 import { ensureSchema } from "./schema";
 import { HttpError } from "./util";
 
@@ -77,7 +77,7 @@ export function isLinuxOnlyAgent(ua: string | null): boolean {
   return ua === "foxsync-agent/0" || /^Go-http-client\//.test(ua ?? "");
 }
 
-export async function serveAgent(env: Env, path: string, ua: string | null = null): Promise<Response> {
+export async function serveAgent(env: Env, path: string, ua: string | null = null, channel: Channel = DEFAULT_CHANNEL): Promise<Response> {
   let key: string;
   let cache: string;
   let gate = "agent/manifest.json";
@@ -88,7 +88,7 @@ export async function serveAgent(env: Env, path: string, ua: string | null = nul
     cache = "no-cache";
     try {
       await ensureSchema(env);
-      target = await effectiveTarget(env);
+      target = await effectiveTarget(env, channel);
       if (target.version) {
         const own = `agent/${target.version}/manifest.json`;
         if ((await env.BLOBS.head(own)) && (await env.BLOBS.head(own + ".sig"))) {
@@ -202,6 +202,7 @@ export async function pruneOldReleases(env: Env, now: number): Promise<number> {
     const t = await effectiveTarget(env);
     if (t.version) keep.add(t.version);
     if (t.default_version) keep.add(t.default_version);
+    if (t.beta_version) keep.add(t.beta_version);
   } catch {
     return 0; // cannot tell the target: delete nothing
   }

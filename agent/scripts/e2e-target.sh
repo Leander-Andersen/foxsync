@@ -6,7 +6,9 @@
 # One agent runs from a scratch copy of the 0.2.0 build. Steps: the server learns its version; the target set to a
 # test build moves it, then the next; a lowered target keeps it where it is; an explicit roll back at or above the
 # floor goes down; one below the floor is refused (also with --allow-downgrade); a policy changed in transit is
-# rejected and the cached signed one stays; an agent built from the previous source tree (user-agent
+# rejected and the cached signed one stays; channels (DESIGN section 49.7): main and beta follow the newest plain release
+# and the newest build without any admin target, switching beta -> main never downgrades, an admin lock moves both
+# channels, removing it returns them; an agent built from the previous source tree (user-agent
 # "foxsync-agent/0", fetches only /agent/manifest.json) lands on the target too.
 #   FOXSYNC_E2E_DIR=<scratch> FOXSYNC_BIN=$PWD/bin/foxsync bash scripts/e2e-target.sh
 set -u
@@ -89,7 +91,7 @@ check "the admin view lists the published versions and the computers by version"
 
 echo "##### target set to a test build: the computer follows (CLI), then the next one (web app API)"
 Uc update-target --set 0.3.0-b.1 > $SCR/set1.out 2>&1; sed 's/^/    /' $SCR/set1.out
-check "update-target --set is accepted (an administrator's computer)" grep -q 'target set: computers follow 0.3.0-b.1' $SCR/set1.out
+check "update-target --set is accepted (an administrator's computer)" grep -q 'locked: every computer follows 0.3.0-b.1, whatever its channel' $SCR/set1.out
 wait_for 40 ver_is 0.3.0-b.1
 check "the daemon installed exactly 0.3.0-b.1 at its next request" test "$(ver)" = 0.3.0-b.1
 check "...logged the update" grep -q 'agent updated; restarting' $SCR/daemon.log
@@ -103,7 +105,7 @@ check "the floor is still 0.1.5" test "$(cat $D/update-floor)" = 0.1.5
 
 echo "##### target lowered (back to the default 0.2.0): nothing is downgraded"
 Uc update-target --clear > $SCR/clr.out 2>&1
-check "--clear goes back to the newest plain release" grep -q 'target: *0.2.0 (default' $SCR/clr.out
+check "--clear removes the lock: the main channel (the newest plain release) applies" grep -q 'target: *0.2.0 (no lock' $SCR/clr.out
 sleep 6
 check "the computer stays on 0.3.0-b.2" test "$(ver)" = 0.3.0-b.2
 Uc update --check > $SCR/chk.out 2>&1; sed 's/^/    /' $SCR/chk.out
@@ -134,6 +136,72 @@ Uc update --allow-downgrade > $SCR/upd1.out 2>&1; rc=$?
 check "a manual update with --allow-downgrade is refused below the floor too" bash -c "[ $rc -ne 0 ] && grep -q 'signed floor' $SCR/upd1.out && [ \"\$($U version | awk '{print \$2}')\" = 0.3.0-b.2 ]"
 Uc status > $SCR/st3.out 2>&1
 target_api DELETE /app/api/admin/update-target >/dev/null
+
+echo "##### channels: main and beta follow the releases without any administrator target (DESIGN section 49.7)"
+lock_none() { target_api GET /app/api/admin/update-target | python3 -I -c "
+import json,sys
+d=json.load(sys.stdin); assert d['stored'] is None and d['target']['source']=='default', d['stored']"; }
+bad_channel_refused() { target_api PUT /app/api/settings '{"update_channel":"nightly"}' 2>&1 | grep -q invalid_update_channel; }
+audit_channel_ok() { target_api GET '/app/api/admin/audit?limit=100' | grep -q account.update_channel; }
+admin_channels_ok() { target_api GET /app/api/admin/update-target | python3 -I -c "
+import json,sys
+d=json.load(sys.stdin); assert d['channels']=={'main':'0.2.0','beta':'0.3.0-b.2'}, d['channels']"; }
+check "the admin view shows main = 0.2.0 and beta = 0.3.0-b.2" admin_channels_ok
+check "no lock is set" lock_none
+# the computer stands on 0.3.0-b.2; put it on 0.1.5 with a lock so that a channel has something to catch up to
+target_api PUT /app/api/admin/update-target '{"version":"0.1.5","rollback":true}' >/dev/null
+wait_for 40 ver_is 0.1.5
+check "a lock (roll back) moves a main-channel computer to 0.1.5" test "$(ver)" = 0.1.5
+Uc settings --device-update-channel beta > $SCR/ch1.out 2>&1
+check "settings --device-update-channel beta is accepted" grep -q 'this computer: update channel beta' $SCR/ch1.out
+check "settings prints the channel setting of this computer (and, while locked, the lock)" bash -c "grep -q '^  this computer: *beta' $SCR/ch1.out && grep -q 'update channel: *locked by the administrator to 0.1.5' $SCR/ch1.out"
+target_api PUT /app/api/admin/update-target '{"version":"0.3.0-b.1"}' >/dev/null
+wait_for 40 ver_is 0.3.0-b.1
+check "the lock moves a BETA computer to the locked 0.3.0-b.1" test "$(ver)" = 0.3.0-b.1
+sleep 6
+check "...and the lock beats the beta channel: it does not go on to 0.3.0-b.2" test "$(ver)" = 0.3.0-b.1
+Uc update --check > $SCR/chl.out 2>&1; sed 's/^/    /' $SCR/chl.out
+check "update --check says the computer is locked by the administrator" grep -q 'update channel: locked by the administrator to 0.3.0-b.1' $SCR/chl.out
+Uc status > $SCR/stl.out 2>&1
+check "status says so too" grep -q 'update channel: *locked by the administrator to 0.3.0-b.1' $SCR/stl.out
+target_api DELETE /app/api/admin/update-target >/dev/null
+check "the lock is gone" lock_none
+wait_for 40 ver_is 0.3.0-b.2
+check "removing the lock returns the beta computer to its channel: the newest build 0.3.0-b.2, no admin target involved" test "$(ver)" = 0.3.0-b.2
+Uc status > $SCR/stb.out 2>&1
+check "status: beta (this computer)" grep -q 'update channel: *beta (this computer)' $SCR/stb.out
+Uc settings --device-update-channel main >/dev/null 2>&1
+sleep 6
+check "switching beta -> main on 0.3.0-b.2 does not downgrade (main is 0.2.0)" test "$(ver)" = 0.3.0-b.2
+Uc update --check > $SCR/chm.out 2>&1; sed 's/^/    /' $SCR/chm.out
+check "update --check: channel main (this computer), not downgrading" bash -c "grep -q 'update channel: main (this computer)' $SCR/chm.out && grep -q 'not downgrading' $SCR/chm.out"
+check "the daemon log has no downgrade" bash -c "! grep -q '0.3.0-b.2 -> 0.2.0' $SCR/daemon.log"
+target_api PUT /app/api/admin/update-target '{"version":"0.1.5","rollback":true}' >/dev/null
+wait_for 40 ver_is 0.1.5
+check "a lock (roll back) moves the main computer to 0.1.5" test "$(ver)" = 0.1.5
+target_api DELETE /app/api/admin/update-target >/dev/null
+wait_for 40 ver_is 0.2.0
+check "removing the lock returns the main computer to its channel: 0.2.0, not a test build" test "$(ver)" = 0.2.0
+echo "##### the account default channel (web app API), and this computer's override on top of it"
+target_api PUT /app/api/settings '{"update_channel":"beta"}' >/dev/null
+Uc settings > $SCR/ch2.out 2>&1
+check "this computer's own main override beats the account's beta: it stays on 0.2.0" bash -c "grep -q 'update channel: *main (this computer)' $SCR/ch2.out && grep -q 'account default: *beta' $SCR/ch2.out"
+sleep 4
+check "...no change of version" test "$(ver)" = 0.2.0
+Uc settings --device-update-channel account > $SCR/ch3.out 2>&1
+check "following the account: beta (account default)" grep -q 'update channel: *beta (account default)' $SCR/ch3.out
+wait_for 40 ver_is 0.3.0-b.2
+check "the account's beta default moves the computer to 0.3.0-b.2" test "$(ver)" = 0.3.0-b.2
+Uc settings --update-channel main > $SCR/ch4.out 2>&1
+check "settings --update-channel main (account) is accepted and shown" grep -q 'update channel: *main (account default)' $SCR/ch4.out
+Uc settings --update-channel default > $SCR/ch5.out 2>&1
+check "--update-channel default clears it" grep -q 'update channel: *main (default)' $SCR/ch5.out
+Uc settings --update-channel nightly >/dev/null 2>&1; rc=$?
+check "a bad channel is a usage error (exit 2)" test $rc -eq 2
+Uc settings --device-update-channel sometimes >/dev/null 2>&1; rc=$?
+check "a bad device channel is a usage error (exit 2)" test $rc -eq 2
+check "the web API refuses an unknown channel" bad_channel_refused
+check "the audit log records the account channel change" audit_channel_ok
 
 echo "##### the server policy is signed: a changed policy is rejected, the cached signed one stays"
 stopd

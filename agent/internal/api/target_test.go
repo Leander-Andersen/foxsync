@@ -68,3 +68,49 @@ func TestInvalidTargetHeadersAreIgnored(t *testing.T) {
 		t.Fatalf("%+v", tg)
 	}
 }
+
+func TestEveryRequestCarriesTheUpdateChannel(t *testing.T) {
+	defer SetChannelSource(nil)
+	if Channel() != "main" {
+		t.Fatal("no source: main")
+	}
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.URL.Path+"="+r.Header.Get("x-foxsync-channel"))
+		w.Write([]byte("{}"))
+	}))
+	defer srv.Close()
+	base, err := ParseServer(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := New(base, nil)
+	ch := "beta"
+	SetChannelSource(func() string { return ch })
+	if _, _, err := c.raw(context.Background(), "GET", "/api/me", nil, "", "", 1<<10); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.PolicySigned(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ch = "nightly" // anything but beta is main
+	if _, _, err := c.raw(context.Background(), "GET", "/api/me", nil, "", "", 1<<10); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"/api/me=beta", "/policy=beta", "/api/me=main"}
+	if strings.Join(seen, " ") != strings.Join(want, " ") {
+		t.Fatalf("got %v want %v", seen, want)
+	}
+}
+
+func TestParseTargetReadsTheLock(t *testing.T) {
+	h := http.Header{}
+	h.Set("x-foxsync-target", "0.11.0-b.1")
+	if tg, ok := ParseTarget(h); !ok || tg.Locked {
+		t.Fatalf("%+v", tg)
+	}
+	h.Set("x-foxsync-locked", "1")
+	if tg, _ := ParseTarget(h); !tg.Locked {
+		t.Fatal("lock not read")
+	}
+}

@@ -168,6 +168,10 @@ export interface HistoryPage {
 /** Admin: which agent version the computers run (GET /app/api/admin/update-target). */
 export interface UpdateTargetState {
   target: { version: string | null; rollback: boolean; source: "set" | "default"; stale: boolean };
+  /** what the two channels resolve to now */
+  channels: { main: string | null; beta: string | null };
+  /** the lock (null = none) */
+  stored: { version: string; rollback: boolean } | null;
   default_version: string | null;
   available: { version: string; plain: boolean; min_version: string | null; published_at: string | null }[];
   devices_by_version: { version: string | null; count: number }[];
@@ -181,6 +185,8 @@ export interface UpdateInfo {
   action?: "up_to_date" | "update" | "stay_older" | "rollback" | "below_floor";
   status?: string;
   status_text?: string;
+  /** "beta (this computer)", "locked by the administrator to ..." */
+  channel_text?: string;
   commit?: string;
   latest?: string;
   newer?: boolean;
@@ -520,6 +526,19 @@ export interface AutoUpdateEffective {
   policy_off: boolean;
 }
 export type DeviceAutoUpdate = "account" | "always" | "never";
+export type UpdateChannel = "main" | "beta";
+export type DeviceChannel = "account" | UpdateChannel;
+/** The channel this computer follows, where that comes from, and the administrator's lock when there is one. */
+export interface ChannelEffective {
+  name: UpdateChannel;
+  source: string;
+  account: UpdateChannel | null;
+  device: DeviceChannel;
+  locked: boolean;
+  locked_to?: string;
+  /** "beta (this computer)", "main (account default)" or "locked by the administrator to 0.11.0-b.2" */
+  text: string;
+}
 /** A newer release the background sync found and that is not installed. */
 export interface PendingUpdate {
   version: string;
@@ -533,6 +552,10 @@ export interface SyncSettings {
   auto_update?: boolean | null;
   /** local GUI only */
   auto_update_effective?: AutoUpdateEffective;
+  /** the account default update channel; null = not set = main */
+  update_channel?: UpdateChannel | null;
+  /** local GUI only */
+  update_channel_effective?: ChannelEffective;
   update_pending?: PendingUpdate | null;
   /** local GUI only: days the trash keeps deleted profile folders on this computer; 0 = forever (default) */
   trash_days?: number;
@@ -541,7 +564,7 @@ export interface SyncSettings {
   fetched_at?: number;
   offline?: boolean;
   bounds?: { push_every_min: number[]; poll_every_min: number[] };
-  defaults?: { push_every_min: number; poll_every_min: number; auto_update?: boolean };
+  defaults?: { push_every_min: number; poll_every_min: number; auto_update?: boolean; update_channel?: UpdateChannel };
 }
 export interface NewProfileResult {
   path: string;

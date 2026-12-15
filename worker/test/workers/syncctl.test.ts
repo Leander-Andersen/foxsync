@@ -45,7 +45,7 @@ describe("sync request, sync settings and last-synced", () => {
     expect(p.layers.common.last_commit_device_id).toBe(d.deviceId);
     expect(p.layers.firefox.last_commit_device).toBeNull();
     expect(ov.account.sync_requested_at).toBeNull();
-    expect(ov.account.sync_settings).toEqual({ push_every_min: null, poll_every_min: null, paused: false, auto_update: null });
+    expect(ov.account.sync_settings).toEqual({ push_every_min: null, poll_every_min: null, paused: false, auto_update: null, update_channel: null });
   });
 
   it("account sync settings: bounds, partial updates, null resets, device and browser agree", async () => {

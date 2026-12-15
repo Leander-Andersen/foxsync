@@ -204,10 +204,11 @@ func (s *Server) manageRoutes(mux *http.ServeMux) {
 		return s.settingsView(ctx, e)
 	})
 	type settingsIn struct {
-		PushEveryMin *int  `json:"push_every_min"`
-		PollEveryMin *int  `json:"poll_every_min"`
-		Paused       *bool `json:"paused"`
-		AutoUpdate   *bool `json:"auto_update"` // the account's "install updates automatically"
+		PushEveryMin  *int    `json:"push_every_min"`
+		PollEveryMin  *int    `json:"poll_every_min"`
+		Paused        *bool   `json:"paused"`
+		AutoUpdate    *bool   `json:"auto_update"`    // the account's "install updates automatically"
+		UpdateChannel *string `json:"update_channel"` // the account default update channel: main | beta
 		// Reset lists fields to put back to the built-in default: "push_every_min", "poll_every_min", "auto_update".
 		Reset []string `json:"reset"`
 	}
@@ -225,8 +226,14 @@ func (s *Server) manageRoutes(mux *http.ServeMux) {
 		if in.AutoUpdate != nil {
 			patch["auto_update"] = *in.AutoUpdate
 		}
+		if in.UpdateChannel != nil {
+			if !state.ValidChannel(*in.UpdateChannel) {
+				return nil, bad("update_channel must be main or beta")
+			}
+			patch["update_channel"] = *in.UpdateChannel
+		}
 		for _, f := range in.Reset {
-			if f != "push_every_min" && f != "poll_every_min" && f != "auto_update" {
+			if f != "push_every_min" && f != "poll_every_min" && f != "auto_update" && f != "update_channel" {
 				return nil, bad("unknown setting %q", f)
 			}
 			patch[f] = nil
@@ -250,6 +257,17 @@ func (s *Server) manageRoutes(mux *http.ServeMux) {
 		}
 		p("Saving this computer's update setting")
 		if err := s.St.SetDeviceAutoUpdate(in.Mode); err != nil {
+			return nil, err
+		}
+		return s.settingsView(ctx, e)
+	})
+	// this computer's own override of the update channel (stored locally, never sent to the server)
+	post(s, mux, "/local-api/settings/device-update-channel", "device-update-channel", func(ctx context.Context, e *engine.Engine, r *http.Request, in deviceAutoIn, p progress) (any, error) {
+		if !state.ValidDeviceChannel(in.Mode) {
+			return nil, bad("mode must be account, main or beta")
+		}
+		p("Saving this computer's update channel")
+		if err := s.St.SetDeviceChannel(in.Mode); err != nil {
 			return nil, err
 		}
 		return s.settingsView(ctx, e)
@@ -318,6 +336,17 @@ func (s *Server) mustBeLinkedHere(e *engine.Engine, path string) error {
 	return nil
 }
 
+// channelView is the effective update channel with its source, plus the administrator's lock when the last look at the
+// server's target found one.
+func (s *Server) channelView() map[string]any {
+	c := s.St.EffectiveChannel()
+	out := map[string]any{"name": c.Name, "source": c.Source, "account": c.Account, "device": c.Device, "locked": false, "text": c.Describe(false, "")}
+	if n := s.St.LoadTargetNote(); n != nil && n.Locked {
+		out["locked"], out["locked_to"], out["text"] = true, n.Target, c.Describe(true, n.Target)
+	}
+	return out
+}
+
 // settingsView: the account's settings (fresh from the server, else the last known copy) and the effective
 // intervals with their source.
 func (s *Server) settingsView(ctx context.Context, e *engine.Engine) (any, error) {
@@ -326,7 +355,7 @@ func (s *Server) settingsView(ctx context.Context, e *engine.Engine) (any, error
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if sc, err := e.API.SyncConfig(cctx); err == nil {
-		cur.PushEveryMin, cur.PollEveryMin, cur.Paused, cur.AutoUpdate, cur.FetchedAt = sc.Settings.PushEveryMin, sc.Settings.PollEveryMin, sc.Settings.Paused, sc.Settings.AutoUpdate, time.Now().UnixMilli()
+		cur.PushEveryMin, cur.PollEveryMin, cur.Paused, cur.AutoUpdate, cur.UpdateChannel, cur.FetchedAt = sc.Settings.PushEveryMin, sc.Settings.PollEveryMin, sc.Settings.Paused, sc.Settings.AutoUpdate, sc.Settings.UpdateChannel, time.Now().UnixMilli()
 		_ = s.St.SaveSyncSettings(cur)
 	} else {
 		offline = true
@@ -334,10 +363,11 @@ func (s *Server) settingsView(ctx context.Context, e *engine.Engine) (any, error
 	push, poll := s.St.EffectiveIntervals(e.Cfg, 0, 0)
 	return map[string]any{
 		"push_every_min": cur.PushEveryMin, "poll_every_min": cur.PollEveryMin, "paused": cur.Paused, "auto_update": cur.AutoUpdate,
-		"auto_update_effective": s.St.EffectiveAutoUpdate(e.Pol.AutoUpdateEnabled()), "update_pending": s.pendingUpdate(),
+		"auto_update_effective": s.St.EffectiveAutoUpdate(e.Pol.AutoUpdateEnabled()),
+		"update_channel":        cur.UpdateChannel, "update_channel_effective": s.channelView(), "update_pending": s.pendingUpdate(),
 		"effective_push": push, "effective_poll": poll, "trash_days": s.St.TrashDays(),
 		"fetched_at": cur.FetchedAt, "offline": offline,
 		"bounds":   map[string][]int{"push_every_min": {1, 240}, "poll_every_min": {1, 60}},
-		"defaults": map[string]any{"push_every_min": 10, "poll_every_min": 3, "auto_update": true},
+		"defaults": map[string]any{"push_every_min": 10, "poll_every_min": 3, "auto_update": true, "update_channel": "main"},
 	}, nil
 }

@@ -2,7 +2,7 @@ import { useState } from "preact/hooks";
 import { absTime, bytes, clock, clockSec, plural, shortId } from "../format";
 import { parseLog } from "../logparse";
 import { backend, isAdmin, isLocal, local, toast, useAsync, useOverview } from "../store";
-import type { DeviceAutoUpdate, LocalStatus, UpdateInfo, Usage } from "../types";
+import type { DeviceAutoUpdate, DeviceChannel, LocalStatus, UpdateChannel, UpdateInfo, Usage } from "../types";
 import type { SyncSettings } from "../types";
 import { Banner, Chip, ErrorBox, Loading, PageHead, Pill, RefreshBar, Spinner, useAction } from "../ui";
 
@@ -105,6 +105,12 @@ export function Settings({ status }: { status: LocalStatus | null }) {
                 <>
                   <dt>This computer</dt>
                   <dd class="mono" data-testid="this-version">{upd.data.current}</dd>
+                  {upd.data.channel_text && (
+                    <>
+                      <dt>Update channel</dt>
+                      <dd data-testid="update-channel">{upd.data.channel_text}</dd>
+                    </>
+                  )}
                   <dt>Server target</dt>
                   <dd data-testid="server-target">
                     <span class="mono">{upd.data.target}</span>
@@ -332,6 +338,8 @@ function ScheduleForm({ s, savedAt, onSaved }: { s: SyncSettings; savedAt: numbe
   const [paused, setPaused] = useState(s.paused);
   const [auto, setAuto] = useState(s.auto_update ?? true);
   const [autoTouched, setAutoTouched] = useState(false);
+  const [channel, setChannel] = useState<UpdateChannel>(s.update_channel ?? "main");
+  const [channelTouched, setChannelTouched] = useState(false);
   const a = useAction();
   const pb = s.bounds?.push_every_min ?? [1, 240];
   const lb = s.bounds?.poll_every_min ?? [1, 60];
@@ -339,7 +347,7 @@ function ScheduleForm({ s, savedAt, onSaved }: { s: SyncSettings; savedAt: numbe
   const bad = (v: string, b: number[]) => v.trim() !== "" && (!Number.isInteger(Number(v)) || Number(v) < b[0]! || Number(v) > b[1]!);
   const invalid = bad(push, pb) || bad(poll, lb);
   const save = async () => {
-    const r = await a.run(() => backend.setSettings({ push_every_min: num(push), poll_every_min: num(poll), paused, auto_update: autoTouched ? auto : (s.auto_update ?? null) }));
+    const r = await a.run(() => backend.setSettings({ push_every_min: num(push), poll_every_min: num(poll), paused, auto_update: autoTouched ? auto : (s.auto_update ?? null), update_channel: channelTouched ? channel : (s.update_channel ?? null) }));
     if (r) {
       toast("Sync schedule saved. Computers pick it up within about a minute.");
       onSaved();
@@ -371,6 +379,19 @@ function ScheduleForm({ s, savedAt, onSaved }: { s: SyncSettings; savedAt: numbe
       <div class="muted small">
         On by default. When off, each computer still checks daily and shows "Update available" with an Install button; <code>foxsync update</code> always works. A single computer can override this (see Updates).
       </div>
+      <label class="field">
+        Update channel for every computer of this account
+        <select class="input" style="max-width:24em" value={channel} onChange={(e) => (setChannel((e.target as HTMLSelectElement).value as UpdateChannel), setChannelTouched(true))} data-testid="account-channel" aria-label="Update channel for this account">
+          {(Object.keys(CHANNEL_LABEL) as UpdateChannel[]).map((c) => (
+            <option key={c} value={c}>
+              {CHANNEL_LABEL[c]}
+            </option>
+          ))}
+        </select>
+        <span class="hint">
+          Main is the newest release. Beta also gets test builds, so it is never behind main. A single computer can override this (see Updates), and an administrator can lock every computer to one version.
+        </span>
+      </label>
       <label class="row">
         <input type="checkbox" checked={paused} onChange={(e) => setPaused((e.target as HTMLInputElement).checked)} data-testid="pause-all" /> Pause all syncing on every computer of this account
       </label>
@@ -393,6 +414,9 @@ function ScheduleForm({ s, savedAt, onSaved }: { s: SyncSettings; savedAt: numbe
   );
 }
 
+const CHANNEL_LABEL: Record<UpdateChannel, string> = { main: "Main: the newest release", beta: "Beta: the newest release or test build" };
+const DEVICE_CHANNEL_LABEL: Record<DeviceChannel, string> = { account: "Use the account default", main: CHANNEL_LABEL.main, beta: CHANNEL_LABEL.beta };
+
 const DEVICE_LABEL: Record<DeviceAutoUpdate, string> = { account: "Use the account setting", always: "Always install automatically", never: "Never install automatically" };
 
 /** Local GUI: this computer's own override of "install updates automatically", the effective value and a waiting update. */
@@ -410,6 +434,14 @@ function DeviceUpdates() {
       st.reload();
     }
   };
+  const setChannelMode = async (mode: DeviceChannel) => {
+    const r = await a.run(() => local().setDeviceUpdateChannel(mode));
+    if (r) {
+      toast("Saved for this computer only.");
+      st.reload();
+    }
+  };
+  const ch = st.data?.update_channel_effective;
   const install = async () => {
     const r = await i.run(() => local().installUpdate());
     if (r) {
@@ -439,6 +471,21 @@ function DeviceUpdates() {
               A work computer may need different behaviour than the rest of the account. Kept on this computer only. Now: updates are installed {eff.on ? "automatically" : "only when you choose"}, set by {srcText(eff.source)}.
             </span>
           </label>
+          {ch && (
+            <label class="field">
+              Update channel on this computer
+              <select class="input" style="max-width:24em" value={ch.device} disabled={a.busy} onChange={(e) => setChannelMode((e.target as HTMLSelectElement).value as DeviceChannel)} data-testid="device-channel" aria-label="Update channel on this computer">
+                {(Object.keys(DEVICE_CHANNEL_LABEL) as DeviceChannel[]).map((m) => (
+                  <option key={m} value={m}>
+                    {DEVICE_CHANNEL_LABEL[m]}
+                  </option>
+                ))}
+              </select>
+              <span class="hint" data-testid="channel-now">
+                Kept on this computer only. Now: {ch.text}. Switching from beta to main never downgrades; the computer stays on its build until main passes it.
+              </span>
+            </label>
+          )}
           {eff.policy_off && <div class="muted small">The server owner switched automatic updates off for everyone; this overrides every setting.</div>}
           {pending ? (
             <div class="row" data-testid="update-pending">

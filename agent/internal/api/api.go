@@ -204,7 +204,7 @@ func (c *Client) raw(ctx context.Context, method, p string, body []byte, ctype, 
 	if bearer != "" {
 		req.Header.Set("authorization", "Bearer "+bearer)
 	}
-	req.Header.Set("user-agent", UserAgent())
+	SetClientHeaders(req)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return 0, nil, err
@@ -394,7 +394,7 @@ func (c *Client) PolicySigned(ctx context.Context) ([]byte, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	req.Header.Set("user-agent", UserAgent())
+	SetClientHeaders(req)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return nil, "", err
@@ -917,6 +917,8 @@ type SyncSettings struct {
 	Paused       bool `json:"paused"`
 	// AutoUpdate: the account's "install updates automatically" (nil = not set = on).
 	AutoUpdate *bool `json:"auto_update"`
+	// UpdateChannel: the account default update channel, main or beta (nil = not set = main).
+	UpdateChannel *string `json:"update_channel"`
 }
 
 // SyncConfig is what a daemon reads on its poll: the account's sync-request stamp and sync settings.

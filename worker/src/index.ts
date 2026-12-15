@@ -240,7 +240,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   }
   if (path.startsWith("/agent/")) {
     if (req.method !== "GET") throw new HttpError(405, "method_not_allowed");
-    return serveAgent(env, path, req.headers.get("user-agent"));
+    return serveAgent(env, path, req.headers.get("user-agent"), T.channelFromHeader(req.headers.get("x-foxsync-channel")));
   }
   if (path === "/") return Response.redirect(`${url.origin}/app/`, 302);
   // everything below may touch D1 (only the static install script and the policy do not)
@@ -264,7 +264,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (r.scope === "device") dev = await authDevice(req, env);
   const res = await r.handler({ req, env, url, p, dev, user: null as unknown as UserCtx, acc: null as unknown as AccountInfo });
   // every device response says which version the administrator wants this computer to run (DESIGN section 49)
-  return r.scope === "device" ? T.withTargetHeaders(env, res) : res;
+  return r.scope === "device" ? T.withTargetHeaders(env, res, undefined, T.channelFromHeader(req.headers.get("x-foxsync-channel"))) : res;
 }
 
 function finish(res: Response, isApi: boolean, pathname = ""): Response {

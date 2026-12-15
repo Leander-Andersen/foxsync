@@ -340,6 +340,32 @@ await step("local GUI: this computer's own override (Always / Never / account) i
   await a.getByText(/updates are installed only when you choose, set by the account setting from the web app/).waitFor();
   return always && never;
 });
+const untilSettings = async (re) => {
+  for (let i = 0; i < 50; i++) {
+    if (re.test(await cli("settings"))) return true;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return false;
+};
+await step("local GUI: the update channel (account default, this computer's override) is saved and shown with its source", async () => {
+  await a.getByTestId("account-channel").waitFor();
+  const dflt = (await a.getByTestId("account-channel").inputValue()) === "main";
+  await a.getByTestId("account-channel").selectOption("beta");
+  await a.getByTestId("save-schedule").click();
+  const acct = await untilSettings(/update channel: +beta \(account default\)/);
+  await snap(a, "a11d-account-channel");
+  await a.getByTestId("device-channel").waitFor();
+  await a.getByTestId("device-channel").selectOption("main");
+  await a.getByTestId("channel-now").getByText(/main \(this computer\)/).waitFor();
+  const dev = await untilSettings(/update channel: +main \(this computer\)/);
+  await snap(a, "a11e-device-channel");
+  await a.getByTestId("device-channel").selectOption("account");
+  await a.getByTestId("channel-now").getByText(/beta \(account default\)/).waitFor();
+  await a.getByTestId("account-channel").selectOption("main");
+  await a.getByTestId("save-schedule").click();
+  const back = await untilSettings(/update channel: +main \(account default\)/);
+  return dflt && acct && dev && back;
+});
 await step("local GUI: no update waiting, so no Install button", async () => (await a.getByTestId("install-update").count()) === 0);
 
 console.log("##### web app (remote mode)");
@@ -399,6 +425,21 @@ await step("web: the account's 'Install updates automatically' shows the value s
   await w.getByTestId("save-schedule").click();
   await w.getByTestId("schedule-saved").waitFor();
   return noDeviceBlock && /install updates automatically: +yes +\(account setting \(web app\)\)/.test(await cli("settings"));
+});
+
+await step("web: the account's update channel is a select, saved with the schedule; the per-computer override is local-only", async () => {
+  await w.goto(SERVER + "/app/#/settings");
+  await w.getByTestId("account-channel").waitFor();
+  await w.waitForFunction(() => document.querySelector('[data-testid="account-channel"]')?.value === "main");
+  const noDeviceChannel = (await w.getByTestId("device-channel").count()) === 0;
+  await w.getByTestId("account-channel").selectOption("beta");
+  await w.getByTestId("save-schedule").click();
+  const saved = await untilSettings(/update channel: +beta \(account default\)/);
+  await snap(w, "w6-account-channel");
+  await w.getByTestId("account-channel").selectOption("main");
+  await w.getByTestId("save-schedule").click();
+  const back = await untilSettings(/update channel: +main \(account default\)/);
+  return noDeviceChannel && saved && back;
 });
 
 await step("web admin: Backup retention previews edits live (nothing written), confirms with the removal count, saves, and offers Run cleanup now", async () => {
