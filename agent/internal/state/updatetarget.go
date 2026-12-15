@@ -61,6 +61,9 @@ type TargetNote struct {
 	Floor     string `json:"floor,omitempty"`
 	Locked    bool   `json:"locked,omitempty"` // the administrator locked every computer to Target
 	CheckedAt int64  `json:"checked_at"`       // unix ms
+	// Channel and ChannelSource: what the server announced on its last device response (main | beta; server | account)
+	Channel       string `json:"channel,omitempty"`
+	ChannelSource string `json:"channel_source,omitempty"`
 }
 
 // SaveTargetNote records the note (read by the GUI, the tray and `foxsync status`).

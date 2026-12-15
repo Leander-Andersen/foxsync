@@ -170,6 +170,8 @@ export interface UpdateTargetState {
   target: { version: string | null; rollback: boolean; source: "set" | "default"; stale: boolean };
   /** what the two channels resolve to now */
   channels: { main: string | null; beta: string | null };
+  /** the channel every computer follows, unless an administrator set another for its account */
+  server_channel: UpdateChannel;
   /** the lock (null = none) */
   stored: { version: string; rollback: boolean } | null;
   default_version: string | null;
@@ -185,7 +187,7 @@ export interface UpdateInfo {
   action?: "up_to_date" | "update" | "stay_older" | "rollback" | "below_floor";
   status?: string;
   status_text?: string;
-  /** "beta (this computer)", "locked by the administrator to ..." */
+  /** "beta (server)", "beta (set for this account by the administrator)", "locked by the administrator to ..." */
   channel_text?: string;
   commit?: string;
   latest?: string;
@@ -424,6 +426,8 @@ export interface UiConfig {
   main?: string | null;
   beta?: string | null;
   locked?: string | null;
+  /** remote mode: the channel the server follows */
+  server_channel?: UpdateChannel;
 }
 
 // ---- remote mode: session and admin ----
@@ -446,6 +450,8 @@ export interface AdminAccountRow {
   bytes: number;
   /** administrator override of the storage limit; null = the default */
   quota_bytes?: number | null;
+  /** administrator override of the update channel for this account (testing); null = follow the server */
+  update_channel?: UpdateChannel | null;
   last_seen_at: number | null;
 }
 export interface AdminAccount {
@@ -455,6 +461,7 @@ export interface AdminAccount {
   disabled_at: number | null;
   created_at: number;
   quota_bytes?: number | null;
+  update_channel?: UpdateChannel | null;
   used_bytes?: number;
   quota_default_bytes?: number;
   identities: { email: string; created_at: number; last_login_at: number | null }[];
@@ -531,16 +538,15 @@ export interface AutoUpdateEffective {
 }
 export type DeviceAutoUpdate = "account" | "always" | "never";
 export type UpdateChannel = "main" | "beta";
-export type DeviceChannel = "account" | UpdateChannel;
-/** The channel this computer follows, where that comes from, and the administrator's lock when there is one. */
+/** The channel the server last told this computer, and the administrator's lock when there is one. */
 export interface ChannelEffective {
-  name: UpdateChannel;
+  /** "" until the server has announced one */
+  name: UpdateChannel | "";
+  /** "server" or "account" (the administrator set it for this account) */
   source: string;
-  account: UpdateChannel | null;
-  device: DeviceChannel;
   locked: boolean;
   locked_to?: string;
-  /** "beta (this computer)", "main (account default)" or "locked by the administrator to 0.11.0-b.2" */
+  /** "beta (server)", "beta (set for this account by the administrator)" or "locked by the administrator to 0.11.0-b.2" */
   text: string;
 }
 /** A newer release the background sync found and that is not installed. */
@@ -556,8 +562,6 @@ export interface SyncSettings {
   auto_update?: boolean | null;
   /** local GUI only */
   auto_update_effective?: AutoUpdateEffective;
-  /** the account default update channel; null = not set = main */
-  update_channel?: UpdateChannel | null;
   /** local GUI only */
   update_channel_effective?: ChannelEffective;
   update_pending?: PendingUpdate | null;
@@ -568,7 +572,7 @@ export interface SyncSettings {
   fetched_at?: number;
   offline?: boolean;
   bounds?: { push_every_min: number[]; poll_every_min: number[] };
-  defaults?: { push_every_min: number; poll_every_min: number; auto_update?: boolean; update_channel?: UpdateChannel };
+  defaults?: { push_every_min: number; poll_every_min: number; auto_update?: boolean };
 }
 export interface NewProfileResult {
   path: string;

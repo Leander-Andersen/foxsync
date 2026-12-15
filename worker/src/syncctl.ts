@@ -8,7 +8,7 @@ export const PUSH_MAX = 240;
 export const POLL_MIN = 1;
 export const POLL_MAX = 60;
 /** The agent's built-in defaults (reported so a GUI can show them when nothing is set). */
-export const DEFAULTS = { push_every_min: 10, poll_every_min: 3, auto_update: true, update_channel: "main" };
+export const DEFAULTS = { push_every_min: 10, poll_every_min: 3, auto_update: true };
 /** Minimum gap between two "ask my computers to sync" requests of one account. */
 export const REQUEST_GAP_MS = 20_000;
 
@@ -18,11 +18,10 @@ interface Row {
   poll_every_min: number | null;
   sync_paused: number;
   auto_update: number | null;
-  update_channel: string | null;
 }
 
 async function load(env: Env, accountId: string): Promise<Row> {
-  const r = await env.DB.prepare("SELECT sync_requested_at, push_every_min, poll_every_min, sync_paused, auto_update, update_channel FROM accounts WHERE id = ?1")
+  const r = await env.DB.prepare("SELECT sync_requested_at, push_every_min, poll_every_min, sync_paused, auto_update FROM accounts WHERE id = ?1")
     .bind(accountId)
     .first<Row>();
   if (!r) throw new HttpError(404, "account_not_found");
@@ -36,8 +35,6 @@ function settingsOf(r: Row) {
     paused: r.sync_paused === 1,
     // null = not set = the default (on)
     auto_update: r.auto_update === null ? null : r.auto_update === 1,
-    // null = not set = the default (main)
-    update_channel: r.update_channel === "main" || r.update_channel === "beta" ? r.update_channel : null,
     defaults: DEFAULTS,
     bounds: { push_every_min: [PUSH_MIN, PUSH_MAX], poll_every_min: [POLL_MIN, POLL_MAX] },
   };
@@ -72,20 +69,17 @@ async function applySettings(req: Request, env: Env, accountId: string, actor: s
   const poll = optMinutes(body.poll_every_min, POLL_MIN, POLL_MAX, "invalid_poll_every_min");
   if (body.paused !== undefined && typeof body.paused !== "boolean") bad("invalid_paused");
   if (body.auto_update !== undefined && body.auto_update !== null && typeof body.auto_update !== "boolean") bad("invalid_auto_update");
-  const ch = body.update_channel;
-  if (ch !== undefined && ch !== null && ch !== "main" && ch !== "beta") bad("invalid_update_channel");
+  // body.update_channel is ignored: the channel is the server's (and the administrator's per-account override), never the user's (DESIGN 49.7)
   const cur = await load(env, accountId);
   const next = {
-    channel: ch === undefined ? cur.update_channel : ch,
     push: push === undefined ? cur.push_every_min : push,
     poll: poll === undefined ? cur.poll_every_min : poll,
     paused: body.paused === undefined ? cur.sync_paused : body.paused ? 1 : 0,
     auto: body.auto_update === undefined ? cur.auto_update : body.auto_update === null ? null : body.auto_update ? 1 : 0,
   };
   await env.DB.batch([
-    env.DB.prepare("UPDATE accounts SET push_every_min = ?1, poll_every_min = ?2, sync_paused = ?3, auto_update = ?4, update_channel = ?6 WHERE id = ?5").bind(next.push, next.poll, next.paused, next.auto, accountId, next.channel),
-    auditStmt(env, actor, "account.sync_settings", accountId, { push_every_min: next.push, poll_every_min: next.poll, paused: next.paused === 1, auto_update: next.auto === null ? null : next.auto === 1, update_channel: next.channel }),
-    ...(next.channel !== cur.update_channel ? [auditStmt(env, actor, "account.update_channel", accountId, { from: cur.update_channel, to: next.channel })] : []),
+    env.DB.prepare("UPDATE accounts SET push_every_min = ?1, poll_every_min = ?2, sync_paused = ?3, auto_update = ?4 WHERE id = ?5").bind(next.push, next.poll, next.paused, next.auto, accountId),
+    auditStmt(env, actor, "account.sync_settings", accountId, { push_every_min: next.push, poll_every_min: next.poll, paused: next.paused === 1, auto_update: next.auto === null ? null : next.auto === 1 }),
   ]);
   return json(settingsOf(await load(env, accountId)));
 }

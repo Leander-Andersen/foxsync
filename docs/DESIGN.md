@@ -2353,56 +2353,70 @@ version"), by `foxsync devices` and in `/api/overview` and `/app/api/devices` (`
 
 ### 49.7 Channels
 
-The administrator no longer has to set a target for test builds to reach the computers that want them. Two channels, an
-account default with a per-computer override, and the old target becomes a **lock**.
+The administrator no longer has to set a target for test builds to reach the computers. Two channels, **one server
+channel**, an administrator's per-account override for testing, and the old target becomes a **lock**. Computers
+never choose: they follow the server.
 
 - **main** = the newest plain release (what a computer without a lock followed before). **beta** = the newest published
   version of any kind (plain or `x.y.z-b.N`), **never below main**: when `0.11.0` is out it is both. The same
   availability rule as before applies: only a version whose manifest verifies counts (49.2). Pruning also keeps the
   beta version.
-- **The Worker computes the target per request**: the administrator's lock when one is set (and its version is still
-  published), else the version of the channel the request names. The agent names it in the request header
-  `x-foxsync-channel: main|beta` (api `SetClientHeaders`, on every API request, `/policy` and the manifest fetch of
-  `internal/release`). No header (0.10.x agents, the installers, curl) and any other value mean **main**, so
-  `install.sh`, `install.ps1` and old agents keep getting main (or the lock). The 0.10.x Linux-only manifest
-  (`agent.ts serveAgent`) is unchanged. The target cache per isolate holds the R2 list and the lock (30 s); the channel
-  is applied after the cache, so there is no cache key per channel.
-- Response headers: `x-foxsync-target` (and `x-foxsync-rollback`) as before, plus `x-foxsync-locked: 1` when the target is
-  the lock. Agents that do not know the new header ignore it. The agent keeps it in `TargetNote.Locked` so the status
-  lines can say "locked by the administrator to 0.11.0-b.2".
-- **Choosing the channel mirrors "install updates automatically"** (section 22). Account default: column
-  `accounts.update_channel` (`main`, `beta`, NULL = not set = main; migration `0020_update_channel.sql`, additive),
-  carried by the same settings API as `auto_update` (`PUT /app/api/settings` and `PUT /api/settings` with
-  `{"update_channel": "main"|"beta"|null}`, validated, `invalid_update_channel` otherwise), returned in
-  `/api/sync-config`, `/app/api/settings` and the overview's `sync_settings`; the daemons cache it in
-  `sync-settings.json`. Each change is audited: `account.update_channel` with `{from, to}` (besides the existing
-  `account.sync_settings`). Per computer: the local file `update-channel-device` (`main`, `beta`; absent = follow the
-  account), never sent to the server. Precedence: this computer > the account default > main
-  (`state.ResolveChannel`). A lock on the server beats all of it.
-- CLI: `foxsync settings --update-channel main|beta|default` (account) and `--device-update-channel
-  account|main|beta` (this computer); `settings` prints the effective channel with its source and both settings.
-  GUI Settings: the select "Update channel for every computer of this account" next to the schedule (web app and local
-  GUI, saved with Save) and, in the local GUI under Updates, the select "Update channel on this computer"
-  (`POST /local-api/settings/device-update-channel {mode}`) with the effective channel and its source. The local
-  `settings` view carries `update_channel` and `update_channel_effective`; the update info carries `channel_text`.
-- Status lines: `foxsync update` / `--check`, `foxsync status` and Settings say which channel the computer follows and
-  why: `beta (this computer)`, `main (account default)`, `main (default)`, or `locked by the administrator to <v>`.
-- **The lock** is the old `update_target` row and routes, unchanged for the CLI of the 0.11.0-b.1/b.2 agents
-  (`/api/admin/update-target`, `/app/api/admin/update-target`; the response only gained `channels {main, beta}` and
-  `stored`, null = no lock). Admin > Updates shows main, beta and the lock, "Lock every computer to this version",
-  "Lock and roll back to it" and "Remove the lock"; `foxsync update-target` prints the same (`--set` locks, `--clear`
-  removes the lock). The rollback flag and the signed floor (49.3) work as before. Audit entries keep their names
-  (`update_target.set|rollback|clear`).
+- **The server channel** is one setting for the whole server, `main` (default) or `beta`, set by an administrator:
+  web app Admin > Updates ("Server channel"), CLI `foxsync update-target --channel main|beta` (administrator
+  devices only, `PUT /api/admin/update-channel`; the web route is `PUT /app/api/admin/update-channel`). Stored in the
+  one-row-per-setting table `server_settings` (migration `0021_server_channel.sql`, key `update_channel`; no row =
+  main). Audited as `update_channel.set` with `{from, to}`. `GET .../update-target` returns it as `server_channel`.
+- **The per-account override** (administrators only, for testing): `accounts.update_channel` (migration 0020, now an
+  administrator-only column), `main`, `beta` or NULL = follow the server. Set from Admin > Accounts (the account detail
+  has an "Update channel" card, the list a "Channel" column) with `PUT /app/api/admin/accounts/:id/update-channel
+  {"channel": "main"|"beta"|null}`; audited as `account.update_channel` with `{from, to}`. There is no admin CLI for
+  accounts, so this one is web only. **Users cannot change it**: `update_channel` was removed from the settings routes
+  (`PUT /app/api/settings`, `PUT /api/settings`). A value sent there by an older agent or GUI is ignored (the rest of
+  the save works, nothing is audited) and `update_channel` is no longer part of the settings answers,
+  `/api/sync-config` or the overview.
+- **Precedence on the Worker: lock > account override > server channel.** `effectiveTarget(channel)` takes the
+  override of the requesting account (read with the device's token lookup, `DeviceCtx.updateChannel`), else the server
+  channel (cached with the R2 list and the lock for 30 s per isolate; setting it drops this isolate's copy).
+- **Response headers** on every device response: `x-foxsync-target` (+ `x-foxsync-rollback`, `x-foxsync-locked: 1`
+  when the target is the lock) and `x-foxsync-channel: main|beta` (the effective channel of the device's account) with
+  `x-foxsync-channel-source: server|account`. The manifest responses carry target/rollback/lock but not the channel.
+- **The agent only remembers the channel**: `api.NoteTarget`/`SeenChannel` keep the last announced one (like
+  `SeenTarget`), the update check stores it in the target note (`update-target.json`, `channel`, `channel_source`) and
+  start-up restores it. `api.SetClientHeaders` echoes it as `x-foxsync-channel` on every request, so the
+  unauthenticated `/agent/manifest.json` serves the same version the authenticated answers announced. Before the
+  server has said anything, no header is sent. The update commands (`foxsync update`, `--check`, the GUI's check) ask
+  the server one authenticated question first (`Updater.Before`, `GET /api/me`) so a channel change is known
+  before the manifest fetch. The per-computer override (`update-channel-device` file, `state/channel.go`), the CLI
+  flags `settings --update-channel` / `--device-update-channel`, the local GUI selects, `/local-api/settings/
+  device-update-channel` and the channel in `sync-settings.json` are gone.
+- **Unauthenticated requests** (`/agent/manifest.json[.sig]`, installers): the header `main|beta` selects that
+  channel, no header or any other value = the **server channel** (no longer a hard "main"); the lock beats it. 0.10.x
+  agents (no header; Go's default user-agent or `foxsync-agent/0`) keep getting the Linux-only manifest of the server
+  channel's version (`agent.ts serveAgent`, unchanged), 0.11.0-b.1 and -b.2 send no header either: server channel.
+- **0.11.0-b.3 (decision; b.1 and b.2 send no header):** b.3 computed the header from its own settings (the account default and a
+  per-computer file). Its header is **advisory only and ignored**: `ignoresChannelHeader` (user-agent version 0.11.0-b.1 to
+  0.11.0-b.3) makes the Worker serve such an agent the server channel on the manifest AND in its device answers (its
+  account override is not applied either). Both agree, so the agent's manifest fetch and its device responses never
+  name different versions (a local "beta" on a server on main cannot start a mismatch/flip loop of the daemon's target
+  key); it simply follows the server. Newer agents' headers are honored on the manifest.
+- Response of a **lock**: unchanged (`update_target` row, `/api/admin/update-target`, `x-foxsync-locked`). Admin >
+  Updates shows the server channel, main, beta and the lock; `foxsync update-target` prints the same plus
+  `server channel:`. Rollback flag and the signed floor (49.3) work as before; audit entries keep their names.
+- **Status text everywhere** (CLI `status`, `update`, `update --check`, `settings`, the local GUI's Updates card, the
+  web app): `main (server)`, `beta (server)`, `beta (set for this account by the administrator)`, `locked by the
+  administrator to <v>`, `not known yet (this computer follows the server)`. The web app sidebar shows "Main vX · Beta vY"
+  or "Locked to vZ" and "Computers follow main|beta".
 - **Switching beta -> main never downgrades.** A computer on `0.11.0-b.2` whose channel becomes main (main = `0.10.9`)
   gets `ActStayOlder` (49.3): it stays, says "not downgrading", and moves on once main passes it (any plain `0.11.0`
   sorts above every `0.11.0-b.N`). Only a lock with the rollback flag downgrades.
-- Tests: Worker `channels.test.ts` (resolution, no/unknown header = main, beta never below main, headers on device
-  responses and manifest endpoints, lock beats channel, clearing, the account setting API with validation, auth and
-  audit); Go `state/channel_test.go`, `api` (header on API, policy and manifest requests), `release`
-  (header on the manifest fetch, lock flag, beta -> main stays), `cmd/foxsync` (status text); `e2e-target.sh` (beta lands
-  on the newest test build without a target, main -> no downgrade, lock moves both, removing it returns them, the account
-  default, the device override, the old agent still lands on the lock); `ui/tests/manage.mjs` (the selects work in
-  Settings, local and web).
+- Tests: Worker `channels.test.ts` (resolution, header parsing, no header = server channel, server channel set/audit/
+  admin-only/device route, account override set/audit/admin-only and ignored in user settings, precedence lock >
+  override > server, device responses announce the channel and match `/agent/manifest.json` fetched with it, the
+  b.3 rule, ui-config); Go `state/channel_test.go` (status text), `api` (channel remembered from answers and
+  echoed), `release` (manifest fetch echoes it), `cmd/foxsync` (status text, flags gone); `e2e-target.sh` (server
+  channel beta moves a computer without a lock, lock beats it, beta -> main stays, account override for one
+  account, the flags are gone, old agent still lands on the lock); `ui/tests/manage.mjs` (no channel choice for
+  users, admin controls work).
 
 ## 51. 0.11.0 hardening (Worker) and background adds (GUI)
 

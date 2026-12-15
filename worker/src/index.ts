@@ -104,6 +104,7 @@ add("GET", "/api/admin/update-target", "device", async (c) => {
 });
 add("PUT", "/api/admin/update-target", "device", async (c) => T.putTarget(c.req, c.env, "device:" + (await T.requireAdminDevice(c.env, c.dev))));
 add("DELETE", "/api/admin/update-target", "device", async (c) => T.clearTarget(c.env, "device:" + (await T.requireAdminDevice(c.env, c.dev))));
+add("PUT", "/api/admin/update-channel", "device", async (c) => T.putServerChannel(c.req, c.env, "device:" + (await T.requireAdminDevice(c.env, c.dev))));
 
 // ---- browser, any Access identity ----
 add("GET", "/app/api/session", "session", async (c) => U.session(c.user));
@@ -163,6 +164,8 @@ add("DELETE", `${A}/devices/:did`, "admin", (c) => Adm.adminRevokeDevice(c.env, 
 add("GET", `${A}/update-target`, "admin", (c) => T.getTargetOverview(c.env));
 add("PUT", `${A}/update-target`, "admin", (c) => T.putTarget(c.req, c.env, c.user.email));
 add("DELETE", `${A}/update-target`, "admin", (c) => T.clearTarget(c.env, c.user.email));
+add("PUT", `${A}/update-channel`, "admin", (c) => T.putServerChannel(c.req, c.env, c.user.email));
+add("PUT", `${A}/accounts/:id/update-channel`, "admin", (c) => Adm.setAccountChannel(c.req, c.env, c.user, c.p.id!));
 add("GET", `${A}/audit`, "admin", (c) => Adm.auditPage(c.env, c.url));
 
 function userCode(body: Record<string, unknown>): string {
@@ -220,11 +223,11 @@ async function serveApp(c: { req: Request; env: Env; url: URL }): Promise<Respon
   if (rest === "") return Response.redirect(`${c.url.origin}/app/`, 308);
   if (rest === "/ui-config.json") {
     // what the computers are given (sidebar): the main and beta versions, or the administrator's lock
-    let rel: { main: string | null; beta: string | null; locked: string | null } = { main: null, beta: null, locked: null };
+    let rel: { main: string | null; beta: string | null; locked: string | null; server_channel?: string } = { main: null, beta: null, locked: null };
     try {
       await ensureSchema(c.env);
       const t = await T.effectiveTarget(c.env);
-      rel = { main: t.main_version, beta: t.beta_version, locked: t.source === "set" ? t.version : null };
+      rel = { main: t.main_version, beta: t.beta_version, server_channel: t.server_channel, locked: t.source === "set" ? t.version : null };
     } catch {
       /* no D1: the sidebar shows the published release only */
     }
@@ -249,7 +252,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   }
   if (path.startsWith("/agent/")) {
     if (req.method !== "GET") throw new HttpError(405, "method_not_allowed");
-    return serveAgent(env, path, req.headers.get("user-agent"), T.channelFromHeader(req.headers.get("x-foxsync-channel")));
+    return serveAgent(env, path, req.headers.get("user-agent"), T.manifestChannel(req.headers.get("x-foxsync-channel"), req.headers.get("user-agent")));
   }
   if (path === "/") return Response.redirect(`${url.origin}/app/`, 302);
   // everything below may touch D1 (only the static install script and the policy do not)
@@ -273,7 +276,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (r.scope === "device") dev = await authDevice(req, env);
   const res = await r.handler({ req, env, url, p, dev, user: null as unknown as UserCtx, acc: null as unknown as AccountInfo });
   // every device response says which version the administrator wants this computer to run (DESIGN section 49)
-  return r.scope === "device" ? T.withTargetHeaders(env, res, undefined, T.channelFromHeader(req.headers.get("x-foxsync-channel"))) : res;
+  return r.scope === "device" ? T.withTargetHeaders(env, res, undefined, T.deviceChannel(dev.updateChannel, req.headers.get("user-agent")), true) : res;
 }
 
 function finish(res: Response, isApi: boolean, pathname = ""): Response {

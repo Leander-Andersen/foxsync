@@ -21,6 +21,7 @@ func cmdUpdateTarget(ctx context.Context, e *engine.Engine, args []string, out i
 	set := fs.String("set", "", "lock every computer to this version (a published release or test build), whatever channel it follows")
 	rollback := fs.Bool("rollback", false, "with --set: mark it as an explicit roll back (computers install it although it is older, never below the signed floor)")
 	clear := fs.Bool("clear", false, "remove the lock: every computer follows its update channel again")
+	channel := fs.String("channel", "", "main or beta: the update channel every computer follows (the server's channel; computers never choose their own)")
 	asJSON := fs.Bool("json", false, "print the state as JSON")
 	if _, err := parse(fs, args); err != nil {
 		return err
@@ -30,6 +31,15 @@ func cmdUpdateTarget(ctx context.Context, e *engine.Engine, args []string, out i
 	}
 	if *set != "" && *clear {
 		return usageErr("--set and --clear exclude each other")
+	}
+	if *channel != "" {
+		if *channel != state.ChannelMain && *channel != state.ChannelBeta {
+			return usageErr("--channel needs main or beta")
+		}
+		if err := e.API.SetServerChannel(ctx, *channel); err != nil {
+			return explainAdminErr(err)
+		}
+		fmt.Fprintf(out, "server channel: every computer follows %s (unless an administrator set another for its account)\n", *channel)
 	}
 	switch {
 	case *set != "":
@@ -61,6 +71,7 @@ func cmdUpdateTarget(ctx context.Context, e *engine.Engine, args []string, out i
 	if o.Target.Rollback {
 		rb = ", roll back"
 	}
+	fmt.Fprintf(out, "server channel: %s (every computer follows it, unless an administrator set another for its account)\n", o.ServerChannel)
 	fmt.Fprintf(out, "main:     %s (the newest plain release)\n", o.Channels.Main)
 	fmt.Fprintf(out, "beta:     %s (the newest release or test build)\n", o.Channels.Beta)
 	lock := "none"
@@ -176,7 +187,7 @@ func printUpdateState(out io.Writer, st *state.State) {
 		rb = " (roll back)"
 	}
 	_, text := targetStatus(a, autoInstallOn(st))
-	fmt.Fprintf(out, "update channel:                  %s\n", channelLine(st, n.Locked, n.Target))
+	fmt.Fprintf(out, "update channel:                  %s\n", channelLine(st))
 	fmt.Fprintf(out, "server target:                   %s%s\n", n.Target, rb)
 	fmt.Fprintf(out, "update state:                    %s\n", text)
 }

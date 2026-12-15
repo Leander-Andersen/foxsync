@@ -6,9 +6,10 @@
 # One agent runs from a scratch copy of the 0.2.0 build. Steps: the server learns its version; the target set to a
 # test build moves it, then the next; a lowered target keeps it where it is; an explicit roll back at or above the
 # floor goes down; one below the floor is refused (also with --allow-downgrade); a policy changed in transit is
-# rejected and the cached signed one stays; channels (DESIGN section 49.7): main and beta follow the newest plain release
-# and the newest build without any admin target, switching beta -> main never downgrades, an admin lock moves both
-# channels, removing it returns them; an agent built from the previous source tree (user-agent
+# rejected and the cached signed one stays; channels (DESIGN section 49.7): the SERVER's channel (main or beta, set by an
+# administrator) moves every computer to the newest plain release or the newest build without any admin target,
+# switching beta -> main never downgrades, an admin lock beats the channel, an administrator's per-account override
+# moves one account only, and the computer-side channel flags are gone; an agent built from the previous source tree (user-agent
 # "foxsync-agent/0", fetches only /agent/manifest.json) lands on the target too.
 #   FOXSYNC_E2E_DIR=<scratch> FOXSYNC_BIN=$PWD/bin/foxsync bash scripts/e2e-target.sh
 set -u
@@ -137,27 +138,27 @@ check "a manual update with --allow-downgrade is refused below the floor too" ba
 Uc status > $SCR/st3.out 2>&1
 target_api DELETE /app/api/admin/update-target >/dev/null
 
-echo "##### channels: main and beta follow the releases without any administrator target (DESIGN section 49.7)"
+echo "##### channels: the SERVER's channel moves the computers, no administrator lock involved (DESIGN section 49.7)"
 lock_none() { target_api GET /app/api/admin/update-target | python3 -I -c "
 import json,sys
 d=json.load(sys.stdin); assert d['stored'] is None and d['target']['source']=='default', d['stored']"; }
-bad_channel_refused() { target_api PUT /app/api/settings '{"update_channel":"nightly"}' 2>&1 | grep -q invalid_update_channel; }
-audit_channel_ok() { target_api GET '/app/api/admin/audit?limit=100' | grep -q account.update_channel; }
 admin_channels_ok() { target_api GET /app/api/admin/update-target | python3 -I -c "
 import json,sys
-d=json.load(sys.stdin); assert d['channels']=={'main':'0.2.0','beta':'0.3.0-b.2'}, d['channels']"; }
-check "the admin view shows main = 0.2.0 and beta = 0.3.0-b.2" admin_channels_ok
+d=json.load(sys.stdin); assert d['channels']=={'main':'0.2.0','beta':'0.3.0-b.2'}, d['channels']; assert d['server_channel']=='main', d['server_channel']"; }
+audit_has() { target_api GET '/app/api/admin/audit?limit=100' | grep -q "$1"; }
+check "the admin view shows main = 0.2.0, beta = 0.3.0-b.2 and the server following main" admin_channels_ok
 check "no lock is set" lock_none
-# the computer stands on 0.3.0-b.2; put it on 0.1.5 with a lock so that a channel has something to catch up to
+# the computer stands on 0.3.0-b.2; put it on 0.1.5 with a lock so that the channel has something to catch up to
 target_api PUT /app/api/admin/update-target '{"version":"0.1.5","rollback":true}' >/dev/null
 wait_for 40 ver_is 0.1.5
-check "a lock (roll back) moves a main-channel computer to 0.1.5" test "$(ver)" = 0.1.5
-Uc settings --device-update-channel beta > $SCR/ch1.out 2>&1
-check "settings --device-update-channel beta is accepted" grep -q 'this computer: update channel beta' $SCR/ch1.out
-check "settings prints the channel setting of this computer (and, while locked, the lock)" bash -c "grep -q '^  this computer: *beta' $SCR/ch1.out && grep -q 'update channel: *locked by the administrator to 0.1.5' $SCR/ch1.out"
+check "a lock (roll back) moves a computer to 0.1.5" test "$(ver)" = 0.1.5
+Uc update-target --channel beta > $SCR/ch1.out 2>&1
+check "update-target --channel beta sets the server channel (an administrator's computer)" grep -q 'server channel: every computer follows beta' $SCR/ch1.out
+check "...and the overview prints it" grep -q '^server channel: beta' $SCR/ch1.out
+check "the audit log records the server channel change" audit_has update_channel.set
 target_api PUT /app/api/admin/update-target '{"version":"0.3.0-b.1"}' >/dev/null
 wait_for 40 ver_is 0.3.0-b.1
-check "the lock moves a BETA computer to the locked 0.3.0-b.1" test "$(ver)" = 0.3.0-b.1
+check "the lock moves the computer to the locked 0.3.0-b.1" test "$(ver)" = 0.3.0-b.1
 sleep 6
 check "...and the lock beats the beta channel: it does not go on to 0.3.0-b.2" test "$(ver)" = 0.3.0-b.1
 Uc update --check > $SCR/chl.out 2>&1; sed 's/^/    /' $SCR/chl.out
@@ -167,41 +168,40 @@ check "status says so too" grep -q 'update channel: *locked by the administrator
 target_api DELETE /app/api/admin/update-target >/dev/null
 check "the lock is gone" lock_none
 wait_for 40 ver_is 0.3.0-b.2
-check "removing the lock returns the beta computer to its channel: the newest build 0.3.0-b.2, no admin target involved" test "$(ver)" = 0.3.0-b.2
+check "removing the lock returns the computer to the server's beta channel: the newest build 0.3.0-b.2, no admin target involved" test "$(ver)" = 0.3.0-b.2
 Uc status > $SCR/stb.out 2>&1
-check "status: beta (this computer)" grep -q 'update channel: *beta (this computer)' $SCR/stb.out
-Uc settings --device-update-channel main >/dev/null 2>&1
+check "status: beta (server)" grep -q 'update channel: *beta (server)' $SCR/stb.out
+Uc settings > $SCR/stt.out 2>&1
+check "settings prints the same channel line" grep -q 'update channel: *beta (server)' $SCR/stt.out
+Uc update-target --channel main >/dev/null 2>&1
 sleep 6
-check "switching beta -> main on 0.3.0-b.2 does not downgrade (main is 0.2.0)" test "$(ver)" = 0.3.0-b.2
+check "the server moving beta -> main does not downgrade the computer on 0.3.0-b.2 (main is 0.2.0)" test "$(ver)" = 0.3.0-b.2
 Uc update --check > $SCR/chm.out 2>&1; sed 's/^/    /' $SCR/chm.out
-check "update --check: channel main (this computer), not downgrading" bash -c "grep -q 'update channel: main (this computer)' $SCR/chm.out && grep -q 'not downgrading' $SCR/chm.out"
+check "update --check: channel main (server), not downgrading" bash -c "grep -q 'update channel: main (server)' $SCR/chm.out && grep -q 'not downgrading' $SCR/chm.out"
 check "the daemon log has no downgrade" bash -c "! grep -q '0.3.0-b.2 -> 0.2.0' $SCR/daemon.log"
 target_api PUT /app/api/admin/update-target '{"version":"0.1.5","rollback":true}' >/dev/null
 wait_for 40 ver_is 0.1.5
-check "a lock (roll back) moves the main computer to 0.1.5" test "$(ver)" = 0.1.5
+check "a lock (roll back) moves the computer to 0.1.5" test "$(ver)" = 0.1.5
 target_api DELETE /app/api/admin/update-target >/dev/null
 wait_for 40 ver_is 0.2.0
-check "removing the lock returns the main computer to its channel: 0.2.0, not a test build" test "$(ver)" = 0.2.0
-echo "##### the account default channel (web app API), and this computer's override on top of it"
-target_api PUT /app/api/settings '{"update_channel":"beta"}' >/dev/null
-Uc settings > $SCR/ch2.out 2>&1
-check "this computer's own main override beats the account's beta: it stays on 0.2.0" bash -c "grep -q 'update channel: *main (this computer)' $SCR/ch2.out && grep -q 'account default: *beta' $SCR/ch2.out"
-sleep 4
-check "...no change of version" test "$(ver)" = 0.2.0
-Uc settings --device-update-channel account > $SCR/ch3.out 2>&1
-check "following the account: beta (account default)" grep -q 'update channel: *beta (account default)' $SCR/ch3.out
-wait_for 40 ver_is 0.3.0-b.2
-check "the account's beta default moves the computer to 0.3.0-b.2" test "$(ver)" = 0.3.0-b.2
-Uc settings --update-channel main > $SCR/ch4.out 2>&1
-check "settings --update-channel main (account) is accepted and shown" grep -q 'update channel: *main (account default)' $SCR/ch4.out
-Uc settings --update-channel default > $SCR/ch5.out 2>&1
-check "--update-channel default clears it" grep -q 'update channel: *main (default)' $SCR/ch5.out
-Uc settings --update-channel nightly >/dev/null 2>&1; rc=$?
+check "removing the lock returns the computer to the server's main channel: 0.2.0, not a test build" test "$(ver)" = 0.2.0
+Uc update-target --channel nightly >/dev/null 2>&1; rc=$?
 check "a bad channel is a usage error (exit 2)" test $rc -eq 2
-Uc settings --device-update-channel sometimes >/dev/null 2>&1; rc=$?
-check "a bad device channel is a usage error (exit 2)" test $rc -eq 2
-check "the web API refuses an unknown channel" bad_channel_refused
-check "the audit log records the account channel change" audit_channel_ok
+bad_server_channel_refused() { target_api PUT /app/api/admin/update-channel '{"channel":"nightly"}' 2>&1 | grep -q invalid_channel; }
+check "the web API refuses an unknown server channel" bad_server_channel_refused
+echo "##### computers do not choose: the per-computer and per-account settings are gone"
+for f in --update-channel --device-update-channel; do
+  Uc settings $f beta >/dev/null 2>&1; rc=$?
+  check "settings $f is no longer a flag (exit 2)" test $rc -eq 2
+done
+user_channel_ignored() { # a normal settings save that still carries update_channel (an older GUI): the rest saves, the channel is ignored
+  target_api PUT /app/api/settings '{"poll_every_min":4,"update_channel":"beta"}' | grep -q '"poll_every_min":4' \
+    && target_api GET /app/api/admin/accounts | python3 -I -c "
+import json,sys
+a=[x for x in json.load(sys.stdin)['accounts'] if sys.argv[1] in x['identities']][0]
+assert a['update_channel'] is None, a['update_channel']" "$ADMIN_EMAIL"; }
+check "a settings save with update_channel saves the rest and ignores the channel" user_channel_ignored
+target_api PUT /app/api/settings '{"poll_every_min":null}' >/dev/null
 
 echo "##### the server policy is signed: a changed policy is rejected, the cached signed one stays"
 stopd
@@ -264,6 +264,28 @@ else
   bad "could not build the agent of the previous source tree (branch next)"
 fi
 target_api DELETE /app/api/admin/update-target >/dev/null
+echo "##### an administrator sets the channel for ONE account (testing); the server channel stays main"
+acct_id() { target_api GET /app/api/admin/accounts | python3 -I -c "
+import json,sys
+print([x['id'] for x in json.load(sys.stdin)['accounts'] if sys.argv[1] in x['identities']][0])" "$1"; }
+acct_channel() { target_api GET /app/api/admin/accounts | python3 -I -c "
+import json,sys
+print([x['update_channel'] for x in json.load(sys.stdin)['accounts'] if sys.argv[1] in x['identities']][0])" "$1"; }
+[ -n "$DP" ] && kill -0 $DP 2>/dev/null || startd   # the policy section stopped the daemon
+TACC=$(acct_id $ADMIN_EMAIL)
+target_api PUT /app/api/admin/accounts/$TACC/update-channel '{"channel":"beta"}' >/dev/null
+check "the override is set for this account only" test "$(acct_channel $ADMIN_EMAIL) $(acct_channel old@example.org)" = "beta None"
+wait_for 40 ver_is 0.3.0-b.2
+check "the override moves this account's computer to the newest build 0.3.0-b.2 although the server follows main" test "$(ver)" = 0.3.0-b.2
+Uc status > $SCR/sto.out 2>&1
+check "status: beta (set for this account by the administrator)" grep -q 'update channel: *beta (set for this account by the administrator)' $SCR/sto.out
+check "the audit log records the account channel change" audit_has account.update_channel
+target_api PUT /app/api/admin/accounts/$TACC/update-channel '{"channel":null}' >/dev/null
+check "clearing the override: the account follows the server again" test "$(acct_channel $ADMIN_EMAIL)" = None
+sleep 6
+check "...the computer stays on 0.3.0-b.2 (no downgrade)" test "$(ver)" = 0.3.0-b.2
+Uc update --check > $SCR/chs.out 2>&1
+check "update --check: main (server) again" grep -q 'update channel: main (server)' $SCR/chs.out
 check "the audit log records who changed the target" audit_ok
 
 echo "##### release.sh and sign-policy.sh guard rails"

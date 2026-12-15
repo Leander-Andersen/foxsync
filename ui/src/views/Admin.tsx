@@ -3,7 +3,7 @@ import { absTime, bytes, plural } from "../format";
 import { quotaBytes } from "../errors";
 import { fingerprint } from "../fingerprint";
 import { go, remote, toast, useAsync } from "../store";
-import type { AdminAccount, AdminAccountRow, AdminEntry, AuditEntry, Enrollment, SignupRequest } from "../types";
+import type { AdminAccount, AdminAccountRow, AdminEntry, AuditEntry, Enrollment, SignupRequest, UpdateChannel } from "../types";
 import { Banner, Crumbs, ConfirmDialog, Dialog, Empty, ErrorBox, IconChevron, Loading, PageHead, Pill, Spinner, Time, useAction } from "../ui";
 import { KeyId } from "./Account";
 import { Retention } from "./Retention";
@@ -107,6 +107,7 @@ function AccountsList() {
                 <th>Profiles</th>
                 <th>Size</th>
                 <th>Last seen</th>
+                <th>Channel</th>
                 <th>State</th>
                 <th />
               </tr>
@@ -127,6 +128,9 @@ function AccountsList() {
                   <td data-label="Size">{bytes(a.bytes)}</td>
                   <td data-label="Last seen">
                     <Time ms={a.last_seen_at} />
+                  </td>
+                  <td data-label="Channel" data-testid="account-channel-cell">
+                    {a.update_channel ? <Pill level="info">{a.update_channel}</Pill> : <span class="muted small">server</span>}
                   </td>
                   <td data-label="State">{a.disabled_at ? <Pill level="bad">Disabled</Pill> : <span class="muted small">Active</span>}</td>
                   <td class="chev-cell">
@@ -190,6 +194,50 @@ function QuotaEditor({ a, onSaved }: { a: AdminAccount; onSaved: () => void }) {
           )}
         </div>
         {act.error && <ErrorBox error={act.error} what="Could not save the limit" />}
+      </div>
+    </section>
+  );
+}
+
+/** Per-account update channel for testing: main, beta, or follow the server (administrators only). */
+function ChannelEditor({ a, onSaved }: { a: AdminAccount; onSaved: () => void }) {
+  const cur = a.update_channel ?? null;
+  const [pick, setPick] = useState<string>(cur ?? "");
+  const act = useAction();
+  const save = async (c: UpdateChannel | null) => {
+    const ok = await act.run(async () => {
+      await adm().setAccountChannel(a.id, c);
+      return true;
+    });
+    if (ok) {
+      toast(c === null ? "This account follows the server's channel." : `This account now follows the ${c} channel.`);
+      onSaved();
+    }
+  };
+  return (
+    <section class="block" aria-label="Update channel" data-testid="channel-editor">
+      <header>
+        <h2>Update channel</h2>
+        <span class="sub">For testing a build on one account</span>
+      </header>
+      <div class="card pad">
+        <p data-testid="account-channel-now">
+          {cur === null ? "Follows the server's channel (set under Updates)." : `Set for this account by the administrator: ${cur}.`}
+        </p>
+        <div class="row" style="margin-top:var(--s3)">
+          <label class="sr" for="account-channel">
+            Update channel of this account
+          </label>
+          <select id="account-channel" class="input" style="max-width:24em" value={pick} onChange={(e) => setPick((e.target as HTMLSelectElement).value)} data-testid="account-channel-pick">
+            <option value="">Server default</option>
+            <option value="main">Main: the newest release</option>
+            <option value="beta">Beta: the newest release or test build</option>
+          </select>
+          <button class="btn primary" disabled={act.busy || pick === (cur ?? "")} onClick={() => save(pick === "" ? null : (pick as UpdateChannel))} data-testid="account-channel-save">
+            Save channel
+          </button>
+        </div>
+        {act.error && <ErrorBox error={act.error} what="Could not save the channel" />}
       </div>
     </section>
   );
@@ -286,6 +334,7 @@ function AccountDetail({ id }: { id: string }) {
       </section>
 
       <QuotaEditor a={a} onSaved={q.reload} />
+      <ChannelEditor a={a} onSaved={q.reload} />
 
       <section class="block" aria-label="Devices">
         <header>

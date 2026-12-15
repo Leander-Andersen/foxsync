@@ -209,6 +209,11 @@ function Shell({ config, status, session, noAccount, reloadSession }: { config: 
                   {config.beta && config.beta !== config.main && <>Beta v{config.beta}</>}
                 </>
               )}
+              {config.server_channel && (
+                <div class="muted small" data-testid="server-channel-line">
+                  Computers follow {config.server_channel}
+                </div>
+              )}
             </div>
           ) : (
             config.version && <div style="margin-top:6px">v{config.version}</div>

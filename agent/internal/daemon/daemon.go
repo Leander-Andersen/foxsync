@@ -1017,12 +1017,12 @@ func (d *Daemon) maybeSyncConfig(ctx context.Context, e *engine.Engine) {
 	}
 	d.cfgErr = ""
 	old := d.seenSettings
-	cur := state.SyncSettingsCache{PushEveryMin: sc.Settings.PushEveryMin, PollEveryMin: sc.Settings.PollEveryMin, Paused: sc.Settings.Paused, AutoUpdate: sc.Settings.AutoUpdate, UpdateChannel: sc.Settings.UpdateChannel, FetchedAt: time.Now().UnixMilli()}
-	changed := !eqInt(old.PushEveryMin, cur.PushEveryMin) || !eqInt(old.PollEveryMin, cur.PollEveryMin) || old.Paused != cur.Paused || !eqBool(old.AutoUpdate, cur.AutoUpdate) || !eqStr(old.UpdateChannel, cur.UpdateChannel)
+	cur := state.SyncSettingsCache{PushEveryMin: sc.Settings.PushEveryMin, PollEveryMin: sc.Settings.PollEveryMin, Paused: sc.Settings.Paused, AutoUpdate: sc.Settings.AutoUpdate, FetchedAt: time.Now().UnixMilli()}
+	changed := !eqInt(old.PushEveryMin, cur.PushEveryMin) || !eqInt(old.PollEveryMin, cur.PollEveryMin) || old.Paused != cur.Paused || !eqBool(old.AutoUpdate, cur.AutoUpdate)
 	_ = d.St.SaveSyncSettings(cur)
 	d.seenSettings = cur
 	if changed && !first {
-		d.log("info", "sync settings changed in the web app", "push_every_min", intStr(cur.PushEveryMin), "poll_every_min", intStr(cur.PollEveryMin), "paused", cur.Paused, "auto_update", boolStr(cur.AutoUpdate), "update_channel", strStr(cur.UpdateChannel))
+		d.log("info", "sync settings changed in the web app", "push_every_min", intStr(cur.PushEveryMin), "poll_every_min", intStr(cur.PollEveryMin), "paused", cur.Paused, "auto_update", boolStr(cur.AutoUpdate))
 	}
 	d.applyIntervals(e.Cfg)
 	if cur.Paused || d.St.UserPaused() || sc.SyncRequestedAt == nil {

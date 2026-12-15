@@ -133,11 +133,30 @@ export async function loadStored(env: Env): Promise<StoredTarget | null> {
 /** The two release channels (DESIGN section 49.7). main = newest plain release; beta = newest published version of any kind. */
 export type Channel = "main" | "beta";
 export const CHANNELS: readonly Channel[] = ["main", "beta"];
-export const DEFAULT_CHANNEL: Channel = "main";
 
-/** What an agent says in `x-foxsync-channel`. Anything but "beta" (no header, an old agent, a typo) is main. */
-export function channelFromHeader(v: string | null | undefined): Channel {
-  return v?.trim().toLowerCase() === "beta" ? "beta" : "main";
+/** The channel a request names in `x-foxsync-channel`; null = none (absent, empty or any other value): the request follows the server. */
+export function channelFromHeader(v: string | null | undefined): Channel | null {
+  const s = v?.trim().toLowerCase();
+  return s === "beta" || s === "main" ? s : null;
+}
+
+/**
+ * The test builds 0.11.0-b.1 to -b.3 computed the channel header from their own settings. Their header is advisory only:
+ * ignored everywhere, so they follow the server's channel on the manifest and in the device answers alike (no mismatch).
+ */
+export function ignoresChannelHeader(ua: string | null): boolean {
+  const v = versionFromUserAgent(ua);
+  return v !== null && compareVersions(v, "0.11.0-b.1") >= 0 && compareVersions(v, "0.11.0-b.3") <= 0;
+}
+
+/** The channel an UNAUTHENTICATED request (manifest, installers) is served: its header, else the server's channel (null). */
+export function manifestChannel(header: string | null | undefined, ua: string | null): Channel | null {
+  return ignoresChannelHeader(ua) ? null : channelFromHeader(header);
+}
+
+/** The channel an authenticated device is served: its account's override, else the server's channel (null). */
+export function deviceChannel(override: Channel | null | undefined, ua: string | null): Channel | null {
+  return ignoresChannelHeader(ua) ? null : (override ?? null);
 }
 
 export interface Effective {
@@ -150,8 +169,10 @@ export interface Effective {
   stale: boolean;
   /** the newest plain release (the main channel) */
   default_version: string | null;
-  /** the channel this answer was computed for */
+  /** the channel this answer was computed for (the request's, else the server's) */
   channel: Channel;
+  /** the server-wide channel */
+  server_channel: Channel;
   main_version: string | null;
   beta_version: string | null;
 }
@@ -171,6 +192,7 @@ export function betaVersion(av: AvailableSet): string | null {
 }
 
 interface Base {
+  server: Channel;
   main: string | null;
   beta: string | null;
   /** the lock, when it names a published version */
@@ -184,25 +206,55 @@ let baseCache: { at: number; v: Base } | null = null;
  * The R2 list and the lock are cached per isolate for EFFECTIVE_TTL_MS (every device request asks); setting or clearing
  * the lock drops this isolate's copy at once.
  */
-export async function effectiveTarget(env: Env, channel: Channel = DEFAULT_CHANNEL, now = Date.now()): Promise<Effective> {
+export async function effectiveTarget(env: Env, requested: Channel | null = null, now = Date.now()): Promise<Effective> {
   if (!baseCache || now - baseCache.at >= EFFECTIVE_TTL_MS) {
-    const [av, stored] = await Promise.all([availableVersions(env), loadStored(env)]);
+    const [av, stored, server] = await Promise.all([availableVersions(env), loadStored(env), loadServerChannel(env)]);
     const lock = stored && av.versions.some((a) => a.version === stored.version) ? stored : null;
-    baseCache = { at: now, v: { main: defaultVersion(av), beta: betaVersion(av), lock, stale: stored !== null && lock === null } };
+    baseCache = { at: now, v: { server, main: defaultVersion(av), beta: betaVersion(av), lock, stale: stored !== null && lock === null } };
   }
   const b = baseCache.v;
-  const common = { default_version: b.main, channel, main_version: b.main, beta_version: b.beta };
+  const channel = requested ?? b.server;
+  const common = { server_channel: b.server, default_version: b.main, channel, main_version: b.main, beta_version: b.beta };
   if (b.lock) return { version: b.lock.version, rollback: b.lock.rollback, source: "set", stale: false, ...common };
   return { version: channel === "beta" ? b.beta : b.main, rollback: false, source: "default", stale: b.stale, ...common };
 }
 
+/** The server-wide channel (DESIGN section 49.7): the row in server_settings, main when there is none. */
+export async function loadServerChannel(env: Env): Promise<Channel> {
+  const r = await env.DB.prepare("SELECT value FROM server_settings WHERE key = 'update_channel'").first<{ value: string }>();
+  return r?.value === "beta" ? "beta" : "main";
+}
+
+/** PUT: body { channel: "main" | "beta" }. Every computer without an account override follows it. */
+export async function putServerChannel(req: Request, env: Env, actor: string): Promise<Response> {
+  const body = await readJson(req);
+  const channel = body.channel;
+  if (channel !== "main" && channel !== "beta") bad("invalid_channel");
+  const from = await loadServerChannel(env);
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO server_settings (key, value, updated_at, updated_by) VALUES ('update_channel', ?1, ?2, ?3)
+       ON CONFLICT(key) DO UPDATE SET value = ?1, updated_at = ?2, updated_by = ?3`,
+    ).bind(channel, Date.now(), actor),
+    auditStmt(env, actor, "update_channel.set", null, { from, to: channel }),
+  ]);
+  baseCache = null;
+  return json({ ok: true, channel });
+}
+
 /** Adds the target to a response (device routes and the manifest endpoints). Never breaks the request it decorates. */
-export async function withTargetHeaders(env: Env, res: Response, t?: Effective, channel: Channel = DEFAULT_CHANNEL): Promise<Response> {
+export async function withTargetHeaders(env: Env, res: Response, t?: Effective, channel: Channel | null = null, announce = false): Promise<Response> {
   try {
     const eff = t ?? (await effectiveTarget(env, channel));
     if (!eff.version) return res;
     const out = new Response(res.body, res);
     out.headers.set("x-foxsync-target", eff.version);
+    // device answers say which channel this computer's account follows; the agent echoes it on its manifest fetch
+    if (announce) {
+      out.headers.set("x-foxsync-channel", eff.channel);
+      // who decided: the administrator set a channel for this account, or the computer follows the server
+      out.headers.set("x-foxsync-channel-source", channel !== null ? "account" : "server");
+    }
     if (eff.rollback) out.headers.set("x-foxsync-rollback", "1");
     // the target is the administrator's lock, not the channel's version (the agent says so in its status lines)
     if (eff.source === "set") out.headers.set("x-foxsync-locked", "1");
@@ -258,6 +310,7 @@ export async function getTargetOverview(env: Env): Promise<Response> {
     default_version: eff.default_version,
     // the two channels and the lock (DESIGN section 49.7): the lock is `stored` (null = none), `target.source` says whether it is in force
     channels: { main: eff.main_version, beta: eff.beta_version },
+    server_channel: eff.server_channel,
     available,
     devices_by_version: results.map((r) => ({ version: r.version, count: r.n })),
   });

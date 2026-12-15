@@ -34,6 +34,9 @@ type Updater struct {
 	RaiseFloor func(version string)
 	// Target is what the server announced with the last manifest (nil: an old server, nothing announced).
 	Target *api.Target
+	// Before runs ahead of the manifest fetch (nil: nothing). The commands use it to ask the server one authenticated
+	// question first, so that the channel the server announces (it may have changed) is echoed on the manifest fetch.
+	Before func(ctx context.Context)
 }
 
 // floor is the floor in force: the remembered one (u.Floor) and the one compiled into this build, whichever is higher.
@@ -107,6 +110,9 @@ func (u *Updater) Fetch(ctx context.Context) (*Manifest, error) {
 	pub, err := u.key()
 	if err != nil {
 		return nil, err
+	}
+	if u.Before != nil {
+		u.Before(ctx)
 	}
 	mb, hdr, err := u.getH(ctx, "/agent/manifest.json", 64<<10)
 	if err != nil {
