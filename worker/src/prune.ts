@@ -33,7 +33,9 @@ export async function loadModels(env: Env, accountId: string | null): Promise<Mo
       `SELECT s.id AS id, s.profile_id AS profile_id, s.layer AS layer, s.created_at AS created_at, s.ref_parent AS ref_parent,
               s.ref_base AS ref_base, s.manifest_blob AS manifest_blob, COALESCE(mb.size, 0) AS manifest_size,
               COALESCE(p.account_id, '') AS account_id,
-              EXISTS (SELECT 1 FROM layer_heads h WHERE h.snapshot_id = s.id) AS head
+              EXISTS (SELECT 1 FROM layer_heads h WHERE h.snapshot_id = s.id) AS head,
+              EXISTS (SELECT 1 FROM device_bases b JOIN devices d ON d.id = b.device_id
+                       WHERE b.snapshot_id = s.id AND d.revoked_at IS NULL) AS pinned
          FROM snapshots s LEFT JOIN profiles p ON p.id = s.profile_id LEFT JOIN blobs mb ON mb.id = s.manifest_blob
         WHERE (?1 IS NULL OR p.account_id = ?1)`,
     ).bind(accountId),
@@ -46,8 +48,8 @@ export async function loadModels(env: Env, accountId: string | null): Promise<Mo
     ).bind(accountId),
   ]);
   const snaps = new Map<string, ModelSnap[]>();
-  for (const r of (s?.results ?? []) as (Omit<ModelSnap, "head"> & { account_id: string; head: number })[]) {
-    const snap: ModelSnap = { ...r, head: !!r.head };
+  for (const r of (s?.results ?? []) as (Omit<ModelSnap, "head" | "pinned"> & { account_id: string; head: number; pinned: number })[]) {
+    const snap: ModelSnap = { ...r, head: !!r.head, pinned: !!r.pinned };
     const l = snaps.get(r.account_id);
     if (l) l.push(snap);
     else snaps.set(r.account_id, [snap]);
@@ -110,7 +112,7 @@ async function apply(env: Env, models: Models, plans: AccountPlan[]): Promise<Pr
       const chunk = ids.slice(i, i + PRUNE_BATCH);
       const n = await foldAndDelete(env, chunk);
       for (const id of chunk) touched.add(profileOf.get(id)!);
-      // foldAndDelete skips heads; the plan never names one, so n < chunk.length only when a head moved meanwhile
+      // foldAndDelete skips heads and reported bases; the plan never names one, so n < chunk.length only when a head moved meanwhile
       const fromRetention = Math.max(0, Math.min(chunk.length, plan.retentionRemove.length - i));
       res.retention += Math.min(n, fromRetention);
       res.limit += Math.max(0, n - fromRetention);

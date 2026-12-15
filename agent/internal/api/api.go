@@ -842,6 +842,29 @@ func (c *Client) PutVariants(ctx context.Context, v []VariantReport) error {
 	return err
 }
 
+// BaseReport is one snapshot this computer holds as the base of a layer of a profile.
+type BaseReport struct {
+	ProfileID  string `json:"profile_id"`
+	Layer      string `json:"layer"`
+	SnapshotID string `json:"snapshot_id"`
+}
+
+// MaxBaseReports is the most entries the server takes in one PutBases.
+const MaxBaseReports = 500
+
+// PutBases replaces the set of bases this computer reports; the server's retention never prunes them. An older
+// server answers 404 or 405 (see IsBasesUnsupported).
+func (c *Client) PutBases(ctx context.Context, b []BaseReport) error {
+	if b == nil {
+		b = []BaseReport{}
+	}
+	_, err := c.jsonCall(ctx, "PUT", "/api/bases", map[string]any{"bases": b}, nil, 200)
+	return err
+}
+
+// IsBasesUnsupported reports that the server does not know PUT /api/bases (an older server).
+func IsBasesUnsupported(err error) bool { return IsStatus(err, 404) || IsStatus(err, 405) }
+
 // Overview is the metadata overview (profiles with layer heads, devices with reported variants).
 // The raw JSON is passed through to the GUI untouched.
 func (c *Client) Overview(ctx context.Context) (json.RawMessage, error) {

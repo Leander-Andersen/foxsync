@@ -86,6 +86,7 @@ add("GET", "/api/profiles/:pid/layers/:layer/snapshots", "device", (c) =>
   O.snapshotPage(c.env, c.dev.accountId, c.p.pid!, c.p.layer!, c.url, true),
 );
 add("PUT", "/api/devices/me/variants", "device", (c) => O.putVariants(c.req, c.env, c.dev));
+add("PUT", "/api/bases", "device", (c) => O.putBases(c.req, c.env, c.dev));
 add("GET", "/api/sync-config", "device", (c) => S.deviceConfig(c.env, c.dev));
 add("POST", "/api/devices/me/synced", "device", (c) => S.deviceSynced(c.req, c.env, c.dev));
 add("GET", "/api/settings", "device", (c) => S.getSettings(c.env, c.dev.accountId));
