@@ -50,7 +50,7 @@ func (s *engStore) Get(id string) ([]byte, error) {
 }
 
 func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, error) {
-	if (c.Base == "" && !t.AllowNoBase) || c.RemoteHead == "" {
+	if (c.Base == "" && !t.AllowNoBase && !c.LostBase) || c.RemoteHead == "" {
 		return "", ErrConflict
 	}
 	attempts := t.Attempts
@@ -70,7 +70,11 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 	if c.Base != "" {
 		var err error
 		if _, _, baseM, err = e.LoadManifest(ctx, c.ProfileID, c.Layer, c.Base); err != nil {
-			return "", fmt.Errorf("load base: %w", err)
+			if !IsLostBase(err) {
+				return "", fmt.Errorf("load base: %w", err)
+			}
+			e.noteLostBase(c.ProfileID, c.Layer, c.Base)
+			baseM, c.Base = nil, "" // keep both sides, like a first transfer
 		}
 	}
 	remote := c.RemoteHead

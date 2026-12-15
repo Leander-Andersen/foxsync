@@ -144,4 +144,24 @@ check "one entry for it, not two" bash -c "[ \$(FOXSYNC_HOME=$HOMEB $FS conflict
 rm -f $PA/lock
 A; $FS sync >/dev/null
 check "after the browser closed, A has B's value" grep -q '"open.pref", "B-new"' $PA/prefs.js
+echo "##### 9. the snapshot a computer last synced from is gone from the server (retention): keep both, once"
+W="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../worker"
+WSTATE=${FOXSYNC_E2E_WRANGLER_STATE:-$FOXSYNC_E2E_DIR/wstate}
+d1() { (cd "$W" && npx wrangler d1 execute DB --local --persist-to "$WSTATE" --command "$1" >$SCR/d1.out 2>&1) || { cat $SCR/d1.out; return 1; }; }
+A; $FS sync >/dev/null; B; $FS sync >/dev/null
+LOSTBASE=$(python3 -I -c "import json,sys;d=json.load(open(sys.argv[1]));print([v for k,v in d.items() if k.endswith('/common')][0])" $HOMEA/data/bases.json 2>/dev/null || true)
+[ -n "$LOSTBASE" ] || LOSTBASE=$(find $HOMEA -name bases.json -exec python3 -I -c "import json,sys;d=json.load(open(sys.argv[1]));print([v for k,v in d.items() if k.endswith('/common')][0])" {} \; | head -1)
+check "found A's base snapshot id" test -n "$LOSTBASE"
+A; setpref $PA lost.a '"from-A"'            # A's own change, not pushed: its browser is "open"
+B; setpref $PB lost.b '"from-B"'; $FS push >/dev/null   # the head moves on
+d1 "PRAGMA defer_foreign_keys=on; UPDATE snapshots SET parent_id=NULL WHERE parent_id='$LOSTBASE'; UPDATE snapshots SET merge_parent_id=NULL WHERE merge_parent_id='$LOSTBASE'; DELETE FROM snapshots WHERE id='$LOSTBASE';" || bad "could not delete the base in local D1"
+A; $FS sync > $SCR/lost1.out 2>&1; cat $SCR/lost1.out | sc
+check "no 404 failure, the recovery is logged" bash -c "! grep -q 'snapshot_not_found' $SCR/lost1.out && grep -q 'no longer on the server' $SCR/lost1.out"
+check "A has both its own and B's pref" bash -c "grep -q lost.a $PA/prefs.js && grep -q lost.b $PA/prefs.js"
+H1=$(headof $HOMEA)
+A; $FS sync > $SCR/lost2.out 2>&1; $FS push >> $SCR/lost2.out 2>&1
+check "the next rounds neither fail nor recover again" bash -c "! grep -q 'snapshot_not_found\\|no longer on the server' $SCR/lost2.out"
+check "no commit every round" test "$H1" = "$(headof $HOMEA)"
+B; $FS sync >/dev/null
+check "B keeps its pref and gets A's" bash -c "grep -q lost.b $PB/prefs.js && grep -q lost.a $PB/prefs.js"
 finish

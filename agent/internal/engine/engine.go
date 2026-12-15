@@ -33,6 +33,10 @@ type Conflict struct {
 	RemoteHead string // the server's current head
 	Local      *snapshot.Manifest
 	Refs       []snapshot.ChunkRef // where the local chunks can be read from
+	// LostBase: Base was this device's last synced snapshot but the server no longer has it (retention removed it
+	// while the browser stayed open). Base is "" then, and the merge runs like a first transfer: both sides are
+	// kept, nothing is deleted.
+	LostBase bool
 }
 
 // Merger is the seam for a 3-way merge of (base, local, remote) that returns the id of the

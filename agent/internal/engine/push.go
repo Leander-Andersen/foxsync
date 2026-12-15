@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"foxsync/internal/api"
@@ -158,9 +159,17 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	}
 	var baseRaw []byte
 	var baseM *snapshot.Manifest
+	lostBase := false
 	if base != "" {
 		if _, baseRaw, baseM, err = e.LoadManifest(ctx, m.LogicalID, l.Name, base); err != nil {
-			return res, fmt.Errorf("load base %s: %w", base, err)
+			if !IsLostBase(err) {
+				return res, fmt.Errorf("load base %s: %w", base, err)
+			}
+			// The snapshot this computer last synced from is gone from the server: merge like a first transfer. The
+			// stored base stays until the merged result has been applied (RestoreProfile then sets it), so a failed
+			// round retries the same recovery.
+			e.noteLostBase(m.LogicalID, l.Name, base)
+			lostBase, base, baseRaw, baseM = true, "", nil, nil
 		}
 	}
 	man, refs, err := snapshot.BuildLayer(st, l.Name, l.Target, e.Keys)
@@ -204,6 +213,9 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	case base == "" && len(man.Files) == 0 && len(man.Prefs) == 0 && man.Bookmarks == nil:
 		res.Status = StUnchanged
 		res.Detail = "layer is empty locally"
+		if lostBase {
+			_ = e.St.SetBase(m.Key(), l.Name, "") // nothing local to merge: the lost base is simply forgotten
+		}
 		return res, nil
 	}
 
@@ -266,7 +278,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 					return r, nil
 				}
 			}
-			mid, merr := e.Merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: base, RemoteHead: remote, Local: man, Refs: refs})
+			mid, merr := e.Merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: base, RemoteHead: remote, Local: man, Refs: refs, LostBase: lostBase})
 			if merr != nil {
 				if !errors.Is(merr, ErrConflict) {
 					return res, merr
@@ -510,3 +522,19 @@ func (e *Engine) stage(m state.Mapping, idx *snapshot.FileIndex) (*snapshot.Stag
 
 // isChromium says whether a linked profile belongs to the Chromium family (DESIGN section 53).
 func isChromium(m state.Mapping) bool { return discover.IsChromium(m.Family) }
+
+// IsLostBase says err is the server's 404 snapshot_not_found: the snapshot asked for is gone (retention).
+func IsLostBase(err error) bool {
+	var ae *api.APIError
+	return errors.As(err, &ae) && ae.Status == 404 && ae.Code == "snapshot_not_found"
+}
+
+var lostBaseSeen sync.Map
+
+// noteLostBase tells the owner, once per lost snapshot and run, that the base is gone and both sides are kept.
+func (e *Engine) noteLostBase(pid, layer, base string) {
+	if _, dup := lostBaseSeen.LoadOrStore(pid+"/"+layer+"/"+base, true); dup {
+		return
+	}
+	e.warnf("the snapshot this computer last synced from (%s) is no longer on the server; merging this computer's and the server's data, keeping both", base)
+}
