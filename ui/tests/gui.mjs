@@ -680,6 +680,15 @@ await step("carol's Devices page offers 'Approve a device by code' and no pendin
   return !t.includes("All pending codes") && !t.includes("machine-D");
 });
 
+await step("Add a device offers the Linux and the Windows install command", async () => {
+  const add = carol.getByRole("region", { name: "Add a device" });
+  await add.getByRole("tab", { name: "Linux" }).click();
+  const linux = await add.getByTestId("cmdbox").innerText();
+  await add.getByRole("tab", { name: "Windows" }).click();
+  const win = await add.getByTestId("cmdbox").innerText();
+  return linux.includes("curl -fsSL " + REMOTE.replace(/\/app\/?.*$/, "") + "/install.sh | sh") && win.includes("irm ") && win.includes("/install.ps1 | iex") && (await add.getByRole("tab", { name: "Windows" }).getAttribute("aria-selected")) === "true";
+});
+
 const dave = await as("dave@example.org");
 await step("deny: the admin denies dave; dave sees it and a second request hits the cooldown with a readable message", async () => {
   await dave.goto(REMOTE);

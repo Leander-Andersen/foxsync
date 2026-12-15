@@ -192,6 +192,51 @@ export function CommandBox({ cmd, what = "command" }: { cmd: string; what?: stri
   );
 }
 
+export type InstallOS = "linux" | "windows";
+
+/** The system the browser runs on, for the install tab to start on (the page is often opened on the new computer). */
+export function guessOS(ua: string = typeof navigator === "undefined" ? "" : navigator.userAgent): InstallOS {
+  return /Windows/i.test(ua) ? "windows" : "linux";
+}
+
+/** The install command for Linux or Windows, with a switch between the two. */
+export function InstallCommands({ origin, initial }: { origin: string; initial?: InstallOS }) {
+  const [os, setOS] = useState<InstallOS>(initial ?? guessOS());
+  return (
+    <div class="install" data-testid="install">
+      <div class="tabs" role="tablist" aria-label="System of the new computer">
+        {(
+          [
+            ["linux", "Linux"],
+            ["windows", "Windows"],
+          ] as [InstallOS, string][]
+        ).map(([k, label]) => (
+          <button key={k} role="tab" aria-selected={os === k} data-testid={"install-" + k} onClick={() => setOS(k)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {os === "linux" ? (
+        <>
+          <p class="small">In a terminal:</p>
+          <CommandBox cmd={`curl -fsSL ${origin}/install.sh | sh`} what="install command" />
+        </>
+      ) : (
+        <>
+          <p class="small">
+            In PowerShell (open the Start menu and type <strong>PowerShell</strong>; administrator rights are not needed):
+          </p>
+          <CommandBox cmd={`irm ${origin}/install.ps1 | iex`} what="install command" />
+          <p class="small muted">
+            Installs foxsync for your Windows user (Windows 10 or 11, 64-bit), starts it when you sign in and adds a Start
+            menu shortcut. foxsync is not code-signed yet, so Windows may name the publisher as unknown.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
 export interface Crumb {
   label: string;
   href?: string;

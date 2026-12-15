@@ -6,7 +6,7 @@ import { backend, isAdmin, isLocal, local, refresh, remote, toast, useAsync, use
 import { KeyId } from "./Account";
 import type { AwaitingDevice, DeviceInfo, ShareResult } from "../types";
 import { clock } from "../format";
-import { Banner, CommandBox, ConfirmDialog, ErrorBox, IconChevron, PageHead, Pill, RefreshBar, Time } from "../ui";
+import { Banner, ConfirmDialog, ErrorBox, IconChevron, InstallCommands, PageHead, Pill, RefreshBar, Time } from "../ui";
 import { GettingStarted } from "./GettingStarted";
 
 export function Devices() {
@@ -46,7 +46,7 @@ export function Devices() {
             <p>
               Install foxsync on the new computer with this command. It opens a setup page that shows a code. Type that code here to add the computer to this account. Codes are valid for 15 minutes.
             </p>
-            <CommandBox cmd={`curl -fsSL ${location.origin}/install.sh | sh`} what="install command" />
+            <InstallCommands origin={location.origin} />
             <p class="row">
               <a class="btn primary" href="#/enroll">
                 Approve a device by code
