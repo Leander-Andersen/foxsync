@@ -11,7 +11,9 @@
 #                                          REL_FLOOR=<version> compiles that floor in, as release.sh does
 #   rel_publish <version> <binary> [min_version] [legacy]
 #                                          signed per-version manifest + binary into the scratch R2;
-#                                          legacy=1 also replaces agent/manifest.json (what 0.10.x agents fetch)
+#                                          legacy=1 also replaces agent/manifest.json (what 0.10.x agents fetch);
+#                                          the manifest lists stand-in Windows programs too, and the Linux-only
+#                                          manifest-linux.json is published (not with REL_NO_LINUX_MANIFEST=1)
 #   rel_policy_sig                         prints the base64 signature of policy/default.json (via sign-policy.sh)
 #   rel_worker                             restart the scratch worker (state kept) with both variables
 : "${AGENT:?}" "${SCR:?}" "${H:?}"
@@ -35,14 +37,22 @@ rel_publish() { # <version> <binary> [min_version] [legacy]
   local v=$1 bin=$2 min=${3:-} legacy=${4:-0} d="$RELD/dist/agent/$1" min_json=""
   mkdir -p "$d"; cp "$bin" "$d/foxsync-linux-$RARCH"
   [ -z "$min" ] || min_json=",\"min_version\":\"$min\""
-  printf '{"version":"%s","files":{"foxsync-linux-%s":{"sha256":"%s","size":%s}}%s,"published_at":"2026-12-08T00:00:00Z"}\n' \
-    "$v" "$RARCH" "$(sha256sum "$bin" | cut -d' ' -f1)" "$(stat -c %s "$bin")" "$min_json" > "$d/manifest.json"
+  # like a real release the manifest also lists the two Windows programs (stand-ins here), which 0.10.x agents refuse
+  printf 'not a real windows program %s\n' "$v" > "$d/foxsync-windows-amd64.exe"
+  local wsha wsize; wsha=$(sha256sum "$d/foxsync-windows-amd64.exe" | cut -d' ' -f1); wsize=$(stat -c %s "$d/foxsync-windows-amd64.exe")
+  printf '{"version":"%s","files":{"foxsync-linux-%s":{"sha256":"%s","size":%s},"foxsync-windows-amd64.exe":{"sha256":"%s","size":%s},"foxsyncw-windows-amd64.exe":{"sha256":"%s","size":%s}}%s,"published_at":"2026-12-08T00:00:00Z"}\n' \
+    "$v" "$RARCH" "$(sha256sum "$bin" | cut -d' ' -f1)" "$(stat -c %s "$bin")" "$wsha" "$wsize" "$wsha" "$wsize" "$min_json" > "$d/manifest.json"
   openssl pkeyutl -sign -rawin -inkey "$RELD/sign.pem" -in "$d/manifest.json" -out "$RELD/sig.bin" && openssl base64 -A -in "$RELD/sig.bin" > "$d/manifest.json.sig"; echo >> "$d/manifest.json.sig"
+  bash "$H/linux-manifest.sh" "$d" "$RELD/sign.pem" "$RELD/pub.pem" >/dev/null || { echo "linux-manifest.sh failed for $v"; return 1; }
   rel_r2put "agent/$v/foxsync-linux-$RARCH" "$d/foxsync-linux-$RARCH" application/octet-stream \
     && rel_r2put "agent/$v/manifest.json.sig" "$d/manifest.json.sig" text/plain \
     && rel_r2put "agent/$v/manifest.json" "$d/manifest.json" application/json || { echo "R2 upload of $v failed"; cat "$RELD/r2put.log"; return 1; }
-  if [ "$legacy" = 1 ]; then
-    rel_r2put agent/manifest.json.sig "$d/manifest.json.sig" text/plain && rel_r2put agent/manifest.json "$d/manifest.json" application/json || { echo "R2 upload of the legacy manifest failed"; return 1; }
+  if [ "${REL_NO_LINUX_MANIFEST:-0}" != 1 ]; then
+    rel_r2put "agent/$v/manifest-linux.json.sig" "$d/manifest-linux.json.sig" text/plain \
+      && rel_r2put "agent/$v/manifest-linux.json" "$d/manifest-linux.json" application/json || { echo "R2 upload of the Linux-only manifest of $v failed"; return 1; }
+  fi
+  if [ "$legacy" = 1 ]; then # as release.sh does: the legacy manifest is the Linux-only one
+    rel_r2put agent/manifest.json.sig "$d/manifest-linux.json.sig" text/plain && rel_r2put agent/manifest.json "$d/manifest-linux.json" application/json || { echo "R2 upload of the legacy manifest failed"; return 1; }
   fi
 }
 

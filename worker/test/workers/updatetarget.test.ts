@@ -212,3 +212,65 @@ describe("old releases in R2", () => {
     expect(await dirs()).toEqual(["0.10.1", "0.10.2", "0.10.9", "0.11.0", "0.9.0"]);
   });
 });
+
+describe("0.10.x agents and the Windows programs", () => {
+  // what 0.10.9's ParseManifest accepts as a file name; any other name makes it refuse the whole manifest
+  const OLD_FILE_RE = /^foxsync-linux-[a-z0-9]{1,16}$/;
+  const OLD_UA = "Go-http-client/1.1"; // what 0.10.9's update check sends (no user-agent of its own)
+  const NEW_UA = "foxsync-agent/0.11.0-b.1 (windows; amd64)";
+  const sha = "a".repeat(64);
+  const full = (v: string) =>
+    JSON.stringify({
+      version: v,
+      files: {
+        "foxsync-linux-amd64": { sha256: sha, size: 1 },
+        "foxsync-windows-amd64.exe": { sha256: sha, size: 1 },
+        "foxsyncw-windows-amd64.exe": { sha256: sha, size: 1 },
+      },
+      min_version: "0.10.9",
+    });
+  const linux = (v: string) => JSON.stringify({ version: v, files: { "foxsync-linux-amd64": { sha256: sha, size: 1 } }, min_version: "0.10.9" });
+  async function put(base: string, text: string) {
+    await env.BLOBS.put(base, text);
+    await env.BLOBS.put(base + ".sig", await sign(text));
+  }
+  const get = async (ua: string, path = "/agent/manifest.json") => {
+    const r = await call(path, { headers: { "user-agent": ua } });
+    return { status: r.status, target: r.headers.get("x-foxsync-target"), text: await r.text() };
+  };
+  const oldAgentAccepts = (text: string) => Object.keys((JSON.parse(text) as { files: object }).files).every((n) => OLD_FILE_RE.test(n));
+
+  it("an old agent gets the signed Linux-only manifest of the target; a new one the full manifest", async () => {
+    await publish("0.10.9", { legacy: true });
+    await put("agent/0.11.0-b.1/manifest.json", full("0.11.0-b.1"));
+    await put("agent/0.11.0-b.1/manifest-linux.json", linux("0.11.0-b.1"));
+    expect((await setTarget("0.11.0-b.1")).status).toBe(200);
+    resetTargetCache();
+
+    const o = await get(OLD_UA);
+    expect(o.status).toBe(200);
+    expect(oldAgentAccepts(o.text)).toBe(true);
+    expect(JSON.parse(o.text).version).toBe("0.11.0-b.1");
+    expect((await get(OLD_UA, "/agent/manifest.json.sig")).text).toBe(await sign(linux("0.11.0-b.1")));
+
+    const n = await get(NEW_UA);
+    expect(n.text).toBe(full("0.11.0-b.1"));
+    expect((await get(NEW_UA, "/agent/manifest.json.sig")).text).toBe(await sign(full("0.11.0-b.1")));
+    for (const ua of ["Go-http-client/2.0", "foxsync-agent/0"]) expect(oldAgentAccepts((await get(ua)).text)).toBe(true);
+    // the installers (curl, PowerShell) get the full manifest too
+    expect((await get("WindowsPowerShell/5.1")).text).toBe(full("0.11.0-b.1"));
+  });
+
+  it("without a Linux-only manifest an old agent stays on the legacy release instead of failing", async () => {
+    await publish("0.10.9", { legacy: true });
+    await put("agent/0.11.0-b.1/manifest.json", full("0.11.0-b.1"));
+    expect((await setTarget("0.11.0-b.1")).status).toBe(200);
+    resetTargetCache();
+    const o = await get(OLD_UA);
+    expect(o.status).toBe(200);
+    expect(oldAgentAccepts(o.text)).toBe(true);
+    expect(JSON.parse(o.text).version).toBe("0.10.9");
+    expect(o.target).toBe("0.10.9");
+    expect((await get(OLD_UA, "/agent/manifest.json.sig")).status).toBe(200);
+  });
+});

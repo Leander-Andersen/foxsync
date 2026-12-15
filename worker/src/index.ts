@@ -239,7 +239,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   }
   if (path.startsWith("/agent/")) {
     if (req.method !== "GET") throw new HttpError(405, "method_not_allowed");
-    return serveAgent(env, path);
+    return serveAgent(env, path, req.headers.get("user-agent"));
   }
   if (path === "/") return Response.redirect(`${url.origin}/app/`, 302);
   // everything below may touch D1 (only the static install script and the policy do not)

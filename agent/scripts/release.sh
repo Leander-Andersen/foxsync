@@ -6,7 +6,8 @@
 # 2. writes dist/agent/manifest.json  {"version","files":{"foxsync-linux-<arch>":{"sha256","size"},"foxsync-windows-amd64.exe":{...},"foxsyncw-windows-amd64.exe":{...}},"published_at"}
 # 3. signs the exact manifest bytes with the owner's ed25519 key ($FOXSYNC_SIGNING_KEY, default
 #    ~/.config/foxsync-release/signing.pem; refused when group/other can read it) -> manifest.json.sig
-#    (base64 of the raw signature), and verifies it against agent/internal/release/pubkey.pem
+#    (base64 of the raw signature), and verifies it against agent/internal/release/pubkey.pem; then the Linux-only
+#    manifest-linux.json (+ .sig) that 0.10.x agents are served (linux-manifest.sh)
 # 4. prints the wrangler commands that publish it to R2 (the EU bucket). It runs them ONLY with
 #    --upload (remote, the real bucket). --upload-local <dir> uploads into a local wrangler state
 #    (for tests). Environment: SOURCE_DATE_EPOCH fixes published_at.
@@ -14,8 +15,8 @@
 #
 # Update control (DESIGN section 49):
 # * Every build is published under its own version: agent/<version>/manifest.json (+ .sig), so an administrator can
-#   point the computers at any of them. Only a plain release (x.y.z) also replaces the legacy agent/manifest.json that
-#   old 0.10.x agents and the installer fetched; a test build x.y.z-b.N never does.
+#   point the computers at any of them. Only a plain release (x.y.z) also replaces the legacy agent/manifest.json (with
+#   its Linux-only manifest, the one old 0.10.x agents can read); a test build x.y.z-b.N never does.
 # * The signed manifest carries "min_version", the floor (AS-7): the previous plain release (the highest plain git tag
 #   below this version), unless --min-version <v> says otherwise (--min-version none leaves it out; MIN_VERSION=<v>
 #   in the environment does the same as the flag). Agents remember the highest floor they ever saw and never install
@@ -107,6 +108,7 @@ openssl pkeyutl -sign -rawin -inkey "$KEY" -in "$OUT/manifest.json" -out "$OUT/m
 openssl base64 -A -in "$OUT/manifest.sig.bin" > "$OUT/manifest.json.sig"; echo >> "$OUT/manifest.json.sig"
 openssl pkeyutl -verify -rawin -pubin -inkey "$PUB" -in "$OUT/manifest.json" -sigfile "$OUT/manifest.sig.bin" >/dev/null || die "signature does not verify against $PUB"
 rm -f "$OUT/manifest.sig.bin"
+bash "$H/linux-manifest.sh" "$OUT" "$KEY" "$PUB"   # what 0.10.x agents are served (they refuse the Windows file names)
 echo "built and signed $VERSION (signature verified against $PUB; floor ${MIN_VERSION:-none})"
 # the server policy, signed with the same key; the file next to the policy is what the Worker bundles and serves
 # the policy the committed signature covers: the policy file as of the last commit that touched the .sig
@@ -129,10 +131,13 @@ CMDS="$(
   for f in foxsync-windows-amd64.exe foxsyncw-windows-amd64.exe; do put "agent/$VERSION/$f" "$OUT/$VERSION/$f" application/octet-stream; done
   put "agent/$VERSION/manifest.json.sig" "$OUT/manifest.json.sig" text/plain
   put "agent/$VERSION/manifest.json" "$OUT/manifest.json" application/json
+  put "agent/$VERSION/manifest-linux.json.sig" "$OUT/manifest-linux.json.sig" text/plain
+  put "agent/$VERSION/manifest-linux.json" "$OUT/manifest-linux.json" application/json
   case "$VERSION" in
     *-*) ;; # a test build never becomes the legacy "latest": the administrator picks it as the update target
-    *) put agent/manifest.json.sig "$OUT/manifest.json.sig" text/plain
-       put agent/manifest.json "$OUT/manifest.json" application/json ;;
+    # the legacy manifest is what 0.10.x agents fall back to, so it carries only the Linux files they accept
+    *) put agent/manifest.json.sig "$OUT/manifest-linux.json.sig" text/plain
+       put agent/manifest.json "$OUT/manifest-linux.json" application/json ;;
   esac
 )"
 case "$MODE" in

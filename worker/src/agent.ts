@@ -66,7 +66,18 @@ async function legacyVersionOf(env: Env): Promise<string | null> {
   }
 }
 
-export async function serveAgent(env: Env, path: string): Promise<Response> {
+/**
+ * 0.10.x agents refuse a whole manifest when any file in it is not named foxsync-linux-<arch>, so a manifest with the
+ * Windows programs stops their updates. Their update check sends Go's default user-agent (Go-http-client/1.1 or /2.0;
+ * "foxsync-agent/0" is what their sync requests send). They get the Linux-only manifest every release also signs:
+ * agent/<version>/manifest-linux.json (+ .sig). 0.11 and later send foxsync-agent/<version> (<os>; <arch>); the
+ * installers (curl, PowerShell) send their own and get the full manifest.
+ */
+export function isLinuxOnlyAgent(ua: string | null): boolean {
+  return ua === "foxsync-agent/0" || /^Go-http-client\//.test(ua ?? "");
+}
+
+export async function serveAgent(env: Env, path: string, ua: string | null = null): Promise<Response> {
   let key: string;
   let cache: string;
   let gate = "agent/manifest.json";
@@ -84,6 +95,20 @@ export async function serveAgent(env: Env, path: string): Promise<Response> {
           if (await manifestVerified(env, own)) {
             key = path.endsWith(".sig") ? own + ".sig" : own;
             gate = own;
+            if (isLinuxOnlyAgent(ua)) {
+              const lin = `agent/${target.version}/manifest-linux.json`;
+              if (await manifestVerified(env, lin)) {
+                key = path.endsWith(".sig") ? lin + ".sig" : lin;
+                gate = lin;
+              } else {
+                // no Linux-only manifest for this build: an old agent cannot read the full one, so it keeps the
+                // legacy manifest (a plain release, Linux files only) and is told that version
+                key = path.slice(1);
+                gate = "agent/manifest.json";
+                const lv = await legacyVersionOf(env);
+                if (lv) target = { ...target, version: lv, rollback: false, source: "default" };
+              }
+            }
           } else {
             // the target's own manifest does not verify (tampered or half uploaded): serve the legacy one and announce
             // ITS version, so agents are not told to expect a manifest that is not served
