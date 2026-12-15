@@ -1651,6 +1651,20 @@ snapshots and bytes the next nightly run will remove; "Run cleanup now" per acco
 saved settings. CLI: `foxsync status` prints, under the usage line, the effective rules and the limit
 (`account.usage.retention` in `/api/overview`, read-only for devices; editing needs Access, so it is web only).
 
+### 34.6a Reported bases
+
+A computer keeps, per profile and layer, the last snapshot it synced (its base), and its next push is a delta against it.
+While a browser stays open that base does not move for days, so the rules above could delete it and the push would fail with
+`404 snapshot_not_found`. Each computer therefore reports its bases: `PUT /api/bases` with `{"bases":[{"profile_id","layer","snapshot_id"}]}`
+replaces the device's whole set (table `device_bases`, migration 0019, keyed device + profile + layer + snapshot, because two
+local variants of one profile can hold different bases). At most 500 entries; a malformed entry (bad id, unknown layer,
+duplicate) is `400`, an entry naming another account's profile or a snapshot that is not in that profile and layer is skipped
+silently, and the answer carries the stored count. A snapshot reported by a non-revoked device is treated like a layer head: kept
+by `selectKeep`, never a candidate of the storage-limit step, and skipped by `foldAndDelete` (so its manifest and blobs stay
+referenced and the GC keeps them). A revoked device's rows are ignored. The daemon reports once per round after the profiles
+were handled, only when the set changed or every hour; a server without the route (404/405) is asked again only once a day,
+without a log line.
+
 ### 34.7 Tests
 
 `test/node/retention.test.ts`: ISO weeks, each rule, coverage by earlier rules, discarded-stays-discarded, UTC buckets,

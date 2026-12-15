@@ -83,6 +83,59 @@ export async function putVariants(req: Request, env: Env, dev: DeviceCtx): Promi
   return json({ ok: true, count: accepted });
 }
 
+const MAX_BASES = 500;
+const MAX_BASES_BODY = 256 * 1024; // 500 entries are about 70 KB
+
+/**
+ * Device route PUT /api/bases: body {"bases":[{"profile_id","layer","snapshot_id"}]}. Replaces the device's whole set of
+ * reported bases (what it last synced, per profile and layer; the same layer may appear with different snapshots). Retention never prunes a snapshot a non-revoked device
+ * reports (DESIGN section 34). Malformed entries (bad id, unknown layer, duplicate entry, more than 500) are 400; well
+ * formed entries that name a profile of another account, or a snapshot that does not exist in that profile and layer,
+ * are skipped silently. The answer says how many were stored.
+ */
+export async function putBases(req: Request, env: Env, dev: DeviceCtx): Promise<Response> {
+  const ct = req.headers.get("content-type") ?? "";
+  if (!/^application\/json\s*(;|$)/i.test(ct)) bad("unsupported_media_type", 415);
+  let body: unknown;
+  try {
+    body = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(await readBody(req, MAX_BASES_BODY)));
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
+    bad("invalid_json");
+  }
+  const list = (body as { bases?: unknown } | null)?.bases;
+  if (!Array.isArray(list) || list.length > MAX_BASES) bad("invalid_bases");
+  const entries: { pid: string; layer: string; sid: string }[] = [];
+  const seen = new Set<string>();
+  for (const raw of list) {
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) bad("invalid_bases");
+    const v = raw as Record<string, unknown>;
+    const pid = parseUlid(v.profile_id as string, "invalid_profile_id");
+    const layer = parseLayer(v.layer as string);
+    const sid = parseUlid(v.snapshot_id as string, "invalid_snapshot_id");
+    const key = pid + "|" + layer + "|" + sid;
+    if (seen.has(key)) bad("duplicate_base");
+    seen.add(key);
+    entries.push({ pid, layer, sid });
+  }
+  const now = Date.now();
+  const stmts: D1PreparedStatement[] = [env.DB.prepare("DELETE FROM device_bases WHERE device_id = ?1").bind(dev.id)];
+  for (const e of entries) {
+    // one statement per entry checks everything: a profile of this account, a snapshot of that profile and layer
+    stmts.push(
+      env.DB.prepare(
+        `INSERT INTO device_bases (device_id, profile_id, layer, snapshot_id, reported_at)
+         SELECT ?1, ?2, ?3, s.id, ?5 FROM snapshots s JOIN profiles p ON p.id = s.profile_id
+          WHERE s.id = ?4 AND s.profile_id = ?2 AND s.layer = ?3 AND p.account_id = ?6`,
+      ).bind(dev.id, e.pid, e.layer, e.sid, now, dev.accountId),
+    );
+  }
+  const res = await env.DB.batch(stmts);
+  let stored = 0;
+  for (let i = 1; i < res.length; i++) stored += res[i]!.meta.changes ?? 0;
+  return json({ ok: true, count: stored });
+}
+
 interface LayerInfo {
   head: string | null;
   last_commit_at: number | null;

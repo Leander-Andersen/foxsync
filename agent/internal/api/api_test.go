@@ -102,3 +102,46 @@ func TestConflictCarriesHead(t *testing.T) {
 		t.Fatalf("%#v", err)
 	}
 }
+
+func TestPutBases(t *testing.T) {
+	store := &memStore{tok: tok("fsr_", 0)}
+	var got struct {
+		Method string
+		Path   string
+		Body   map[string][]BaseReport
+	}
+	status := 200
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/token" {
+			json.NewEncoder(w).Encode(map[string]any{"access_token": tok("fsa_", 1), "expires_in": 900, "refresh_token": tok("fsr_", 1)})
+			return
+		}
+		got.Method, got.Path = r.Method, r.URL.Path
+		json.NewDecoder(r.Body).Decode(&got.Body)
+		w.WriteHeader(status)
+		w.Write([]byte(`{"ok":true,"count":1}`))
+	}))
+	defer srv.Close()
+	base, _ := ParseServer(srv.URL)
+	c := New(base, store)
+	b := []BaseReport{{ProfileID: "01M8MAKX4XF8CT75QJVYGWRGE1", Layer: "common", SnapshotID: "01M8MAKX4XF8CT75QJVYGWRGE2"}}
+	if err := c.PutBases(context.Background(), b); err != nil {
+		t.Fatal(err)
+	}
+	if got.Method != "PUT" || got.Path != "/api/bases" || len(got.Body["bases"]) != 1 || got.Body["bases"][0] != b[0] {
+		t.Fatalf("%#v", got)
+	}
+	if err := c.PutBases(context.Background(), nil); err != nil || len(got.Body["bases"]) != 0 || got.Body["bases"] == nil {
+		t.Fatalf("an empty set must be sent as []: %v %#v", err, got)
+	}
+	for _, st := range []int{404, 405} {
+		status = st
+		if err := c.PutBases(context.Background(), b); !IsBasesUnsupported(err) {
+			t.Fatalf("%d: %v", st, err)
+		}
+	}
+	status = 400
+	if err := c.PutBases(context.Background(), b); err == nil || IsBasesUnsupported(err) {
+		t.Fatalf("a 400 is a real error: %v", err)
+	}
+}

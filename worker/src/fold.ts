@@ -54,7 +54,7 @@ function foldStatements(db: D1Database, id: string): D1PreparedStatement[] {
   ];
 }
 
-/** Delete snapshots (never a head), folding their reference rows into their ref children in the same D1 batch. */
+/** Delete snapshots (never a head, never a base a non-revoked device reported), folding their reference rows into their ref children in the same D1 batch. */
 export async function foldAndDelete(env: Env, ids: string[]): Promise<number> {
   if (ids.length === 0) return 0;
   const { results: heads } = await env.DB.prepare(
@@ -62,7 +62,13 @@ export async function foldAndDelete(env: Env, ids: string[]): Promise<number> {
   )
     .bind(JSON.stringify(ids))
     .all<{ snapshot_id: string }>();
-  const skip = new Set(heads.map((h) => h.snapshot_id));
+  const { results: bases } = await env.DB.prepare(
+    `SELECT b.snapshot_id AS snapshot_id FROM device_bases b JOIN devices d ON d.id = b.device_id
+      WHERE d.revoked_at IS NULL AND b.snapshot_id IN (SELECT value FROM json_each(?1))`,
+  )
+    .bind(JSON.stringify(ids))
+    .all<{ snapshot_id: string }>();
+  const skip = new Set([...heads, ...bases].map((h) => h.snapshot_id));
   const todo = ids.filter((i) => !skip.has(i));
   // Oldest first, and a snapshot's six statements stay in one batch (a transaction).
   let stmts: D1PreparedStatement[] = [];

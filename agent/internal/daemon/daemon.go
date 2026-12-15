@@ -136,6 +136,7 @@ type Daemon struct {
 	exeStamp        string    // size+mtime of this program's file at start: a change means it was replaced (updated)
 	dirty           bool      // something changed since the last variant report
 	reportedAt      time.Time // last variant report
+	bases           basesReporter
 }
 
 func New(st *state.State, o Options) *Daemon {
@@ -225,6 +226,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 				d.log("info", "profile picker icon and colours updated", "profile", name)
 			}
 			d.maybeReport(ctx, e)
+			d.maybeReportBases(ctx, e)
 			d.maybeAwaiting(ctx, e)
 			d.maybeUpdate(ctx, e)
 		}
@@ -481,6 +483,18 @@ func (d *Daemon) maybeReport(ctx context.Context, e *engine.Engine) {
 			return
 		}
 		d.log("warn", "variant report failed", "err", err)
+	}
+}
+
+// maybeReportBases tells the server which snapshots this computer holds as bases (once per round, only when they
+// changed or every hour). An older server without the route is skipped quietly.
+func (d *Daemon) maybeReportBases(ctx context.Context, e *engine.Engine) {
+	if err := d.bases.maybe(ctx, time.Now(), e.CollectBases, e.ReportBases); err != nil {
+		if api.IsAccountDisabled(err) {
+			d.setDisabled(err)
+			return
+		}
+		d.log("warn", "base report failed", "err", err)
 	}
 }
 

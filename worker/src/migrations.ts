@@ -15,6 +15,7 @@ import m0014 from "../migrations/0014_update_target.sql";
 import m0016 from "../migrations/0016_key_verifier_votes.sql";
 import m0017 from "../migrations/0017_gc_deleting_verifier_source.sql";
 import m0018 from "../migrations/0018_chromium_family.sql";
+import m0019 from "../migrations/0019_device_bases.sql";
 import { splitSql } from "./sqlsplit";
 
 /**
@@ -47,6 +48,7 @@ export const MIGRATIONS: Migration[] = [
   { name: "0016_key_verifier_votes.sql", sql: m0016 },
   { name: "0017_gc_deleting_verifier_source.sql", sql: m0017 },
   { name: "0018_chromium_family.sql", sql: m0018 },
+  { name: "0019_device_bases.sql", sql: m0019 },
 ];
 
 export function statementsOf(m: Migration): string[] {

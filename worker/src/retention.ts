@@ -29,6 +29,8 @@ export interface SnapInfo {
   created_at: number;
   /** a layer head: never pruned */
   head?: boolean;
+  /** the base a non-revoked computer reported: never pruned, like a head */
+  pinned?: boolean;
 }
 
 const pad = (n: number, w = 2) => String(n).padStart(w, "0");
@@ -107,7 +109,7 @@ export function selectKeep(snaps: SnapInfo[], rules: Rules, _now: number = 0): S
   for (const k of ["keep_hourly", "keep_daily", "keep_weekly", "keep_monthly", "keep_yearly"] as const) {
     select(rules[k], (s) => periodId(k, s.created_at));
   }
-  for (const s of list) if (mark.get(s.id) === true || s.head) keep.add(s.id);
+  for (const s of list) if (mark.get(s.id) === true || s.head || s.pinned) keep.add(s.id);
   keep.add(list[0]!.id);
   return keep;
 }
@@ -128,6 +130,8 @@ export interface ModelSnap {
   manifest_blob: string;
   manifest_size: number;
   head: boolean;
+  /** a base a non-revoked computer reported (device_bases): kept and never limit-pruned, like a head */
+  pinned?: boolean;
 }
 export interface ModelEvent {
   snapshot_id: string;
@@ -183,7 +187,7 @@ export function planAccount(snaps: ModelSnap[], events: ModelEvent[], rules: Rul
   const retentionRemove = snaps.filter((s) => removed.has(s.id)).sort(oldestFirst).map((s) => s.id);
 
   // 2. candidates for the limit step: surviving, not a head, not the newest of their group; oldest first
-  const prunable = snaps.filter((s) => !removed.has(s.id) && !s.head && !newest.has(s.id)).sort(oldestFirst);
+  const prunable = snaps.filter((s) => !removed.has(s.id) && !s.head && !s.pinned && !newest.has(s.id)).sort(oldestFirst);
   const rank = new Map<string, number>();
   prunable.forEach((s, i) => rank.set(s.id, i));
 
