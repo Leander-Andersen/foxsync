@@ -314,6 +314,13 @@ Real-browser facts (verified 2026-11-29 on Waterfox 6.7.9 and Firefox ESR 153.7/
 Merge and sync:
 - A merge commit has `parent` = remote head and `merge_parent` = the device's base (null if the device never synced that
   layer). A plain push never merges a layer without a base; `push --merge` does. A 409 retries up to 8 times with jitter.
+- Lost base: when GET /api/snapshots/<base> answers 404 `snapshot_not_found` (retention removed the snapshot this device
+  last synced from while its browser stayed open), the layer is merged as if it had no base, like a first transfer
+  (`Conflict.LostBase`): both sides are kept and nothing is deleted (a thing deleted on one side since the lost base may
+  come back). The merged result goes through the normal apply, so the local backup is taken first; the base then becomes the
+  merged snapshot, so later rounds do not hit the 404 and a merge equal to the remote head commits nothing. A line says
+  that the snapshot is no longer on the server and both sides are kept. Only this 404 on the BASE triggers it; network,
+  5xx, 403 and a missing remote head fail as before.
 - Base only advances once the merged state is on disk. While the browser is open, `pulled` is set and re-merging is idempotent.
 - Conflicts: `[{kind,key,kept,other,at}]` inside the encrypted manifest, de-duplicated, capped at 500 and carried forward.
   File-kind losers stay referenced in `blobs` so GC keeps them. Prefs have no clock, so local wins on a both-changed

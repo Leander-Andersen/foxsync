@@ -226,6 +226,8 @@ edit retention.
 - Chromium browser family (DESIGN 48.1): Chrome, Chromium, Brave, Vivaldi, Edge as a second family; same never-sync
   rule for passwords, cookies and session data.
 
+- Server retention could delete the snapshot a computer last synced from (its browser stayed open, so its base did not advance); every push then failed forever with `load base ...: 404 snapshot_not_found`. FIXED: the computer merges its data with the server's like a first transfer, keeping both sides, with the normal backup first, and moves on (DESIGN 50, lost base).
+
 ## 0.11.0 conflicts v2 (DESIGN 50)
 - Two computers working at the same time produced conflict entries for things that did not really collide (a bookmark
   retitled on one side and moved on the other, the same change made twice at different moments, an add-on updated

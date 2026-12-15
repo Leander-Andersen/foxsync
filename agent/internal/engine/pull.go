@@ -152,6 +152,9 @@ func (e *Engine) localChanged(ctx context.Context, m state.Mapping, st *snapshot
 	}
 	_, raw, bm, err := e.LoadManifest(ctx, m.LogicalID, l.Name, base)
 	if err != nil {
+		if IsLostBase(err) {
+			return true, nil // nothing to compare with: treat the local data as changed, the next push merges it
+		}
 		return false, err
 	}
 	st.CarryDeferred(man, bm, l.Target)
