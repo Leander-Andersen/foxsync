@@ -118,6 +118,9 @@ func FormatWait(sec int) string {
 	return "a minute"
 }
 
+// tokenExchangeTimeout bounds POST /api/token independently of the caller's context (see refresh).
+var tokenExchangeTimeout = 60 * time.Second
+
 // IsAccountDisabled reports a 403 account_disabled from any device route or /api/token. The caller
 // must stop and say so; retrying cannot help until an administrator enables the account again.
 func IsAccountDisabled(err error) bool {
@@ -275,7 +278,12 @@ func (c *Client) accessToken(ctx context.Context, force bool, stale string) (str
 		return "", errors.New("stored refresh token is malformed")
 	}
 	body, _ := json.Marshal(map[string]string{"refresh_token": rt})
-	status, data, err := c.raw(ctx, "POST", "/api/token", body, "application/json", "", 1<<16)
+	// The exchange spends the stored refresh token on the server. If the caller's context ended after the server rotated
+	// it but before the new one reached disk, the next refresh would reuse a spent token and the server would revoke the
+	// device. So the exchange is not cut short by the caller (a short status timeout, Ctrl-C): it has its own limit.
+	tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tokenExchangeTimeout)
+	defer cancel()
+	status, data, err := c.raw(tctx, "POST", "/api/token", body, "application/json", "", 1<<16)
 	if err != nil {
 		return "", err
 	}

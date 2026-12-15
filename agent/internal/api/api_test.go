@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func tok(prefix string, n byte) string { return prefix + strings.Repeat(string('A'+n), 43) }
@@ -143,5 +144,28 @@ func TestPutBases(t *testing.T) {
 	status = 400
 	if err := c.PutBases(context.Background(), b); err == nil || IsBasesUnsupported(err) {
 		t.Fatalf("a 400 is a real error: %v", err)
+	}
+}
+
+// A caller that gives up while the token exchange runs must not leave the spent refresh token on disk: the server already
+// rotated it, and reusing it would revoke the device.
+func TestTokenExchangeOutlivesTheCallersDeadline(t *testing.T) {
+	store := &memStore{tok: tok("fsr_", 0)}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/token":
+			time.Sleep(300 * time.Millisecond) // the server commits the rotation, the answer is slow
+			json.NewEncoder(w).Encode(map[string]any{"access_token": tok("fsa_", 1), "expires_in": 900, "refresh_token": tok("fsr_", 1)})
+		case "/api/me":
+			w.Write([]byte(`{"device":{"id":"01M8MAKR8DJFG5V2H6KPQTH72W","name":"x","pubkey":"p"},"wrapped_key":null}`))
+		}
+	}))
+	defer srv.Close()
+	base, _ := ParseServer(srv.URL)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, _ = New(base, store).Me(ctx) // the caller's deadline passes during the exchange
+	if store.tok != tok("fsr_", 1) {
+		t.Fatalf("the rotated refresh token was not saved: still %q", store.tok)
 	}
 }

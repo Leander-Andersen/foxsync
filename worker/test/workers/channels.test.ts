@@ -323,3 +323,12 @@ describe("the per-account override", () => {
     expect(await target(db)).toBe("0.11.0-b.1");
   });
 });
+
+describe("caching", () => {
+  it("the latest manifest says it varies by channel and user agent; a per-version file does not", async () => {
+    await publish("0.10.9", true);
+    expect((await call("/agent/manifest.json")).headers.get("vary")).toBe("x-foxsync-channel, user-agent");
+    expect((await call("/agent/manifest.json.sig")).headers.get("vary")).toBe("x-foxsync-channel, user-agent");
+    expect((await call("/agent/0.10.9/manifest.json")).headers.get("vary")).toBeNull();
+  });
+});

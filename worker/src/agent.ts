@@ -147,6 +147,8 @@ export async function serveAgent(env: Env, path: string, ua: string | null = nul
       "content-length": String(obj.size),
       etag: obj.httpEtag,
       "cache-control": cache,
+      // the latest manifest depends on the channel header and on the user agent (0.10.x get the Linux-only one)
+      ...(target ? { vary: "x-foxsync-channel, user-agent" } : {}),
     },
   });
   return target ? withTargetHeaders(env, res, target) : res;
