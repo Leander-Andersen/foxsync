@@ -260,11 +260,23 @@ func TestFetchRecordsTheAnnouncedTargetForTheDaemon(t *testing.T) {
 	}
 }
 
-func TestManifestRequestsCarryTheChannel(t *testing.T) {
-	api.SetChannelSource(func() string { return "beta" })
-	defer api.SetChannelSource(nil)
+func TestManifestRequestsEchoTheAnnouncedChannel(t *testing.T) {
+	api.ResetSeenTarget()
+	defer api.ResetSeenTarget()
 	s := &targetServer{version: "0.11.0-b.2", announce: "0.11.0-b.2"}
 	u, _ := newTargetUpdater(t, s, "0.10.9", &floorBox{})
+	// nothing announced yet (a fresh computer, an old server): no header, the server picks its own channel
+	if _, err := u.Fetch(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range s.channels {
+		if c != "" {
+			t.Fatalf("a manifest request carried channel %q before any announcement", c)
+		}
+	}
+	// a device answer announced beta: the manifest fetch echoes it
+	api.SetSeenChannel("beta", "server")
+	s.channels = nil
 	if _, err := u.Fetch(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -276,13 +288,13 @@ func TestManifestRequestsCarryTheChannel(t *testing.T) {
 			t.Fatalf("a manifest request carried channel %q", c)
 		}
 	}
-	api.SetChannelSource(func() string { return "main" })
+	api.SetSeenChannel("main", "server")
 	s.channels = nil
 	if _, err := u.Fetch(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if s.channels[0] != "main" {
-		t.Fatalf("after switching: %v", s.channels)
+		t.Fatalf("after the server moved to main: %v", s.channels)
 	}
 }
 

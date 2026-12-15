@@ -46,9 +46,12 @@ func versionLine() string {
 // path is replaced and /proc/self/exe would read "(deleted)".
 func init() { localui.ExpectVersion = version; api.SetAgentVersion(version) }
 
-// channelFor makes every request of this process carry the update channel st resolves (DESIGN section 49.7).
-func channelFor(st *state.State) {
-	api.SetChannelSource(func() string { return st.EffectiveChannel().Name })
+// restoreChannel gives this process the channel the server last announced (stored with the target note), so its
+// manifest fetch echoes it before the first device answer arrives (DESIGN section 49.7).
+func restoreChannel(st *state.State) {
+	if n := st.LoadTargetNote(); n != nil && state.ValidChannel(n.Channel) {
+		api.SetSeenChannel(n.Channel, n.ChannelSource)
+	}
 }
 
 var exePath = func() string {
@@ -70,7 +73,26 @@ func updaterFor(st *state.State, server string) (*release.Updater, error) {
 	if server == "" {
 		return nil, errors.New("this computer is not enrolled; pass --server <origin>")
 	}
-	return &release.Updater{Server: server, Current: version, Exe: exePath, Floor: st.UpdateFloor, RaiseFloor: st.RaiseUpdateFloor}, nil
+	u := &release.Updater{Server: server, Current: version, Exe: exePath, Floor: st.UpdateFloor, RaiseFloor: st.RaiseUpdateFloor}
+	u.Before = func(ctx context.Context) { learnChannel(ctx, st, server) }
+	return u, nil
+}
+
+// learnChannel asks the server one authenticated question so that the channel it announces for this computer (the
+// server's, or the one an administrator set for the account) is known before the unauthenticated manifest fetch.
+// Best effort: a computer that is offline or not enrolled just fetches the manifest without the header.
+func learnChannel(ctx context.Context, st *state.State, server string) {
+	cfg, err := st.LoadConfig()
+	if err != nil || cfg.Server == "" || cfg.DeviceID == "" || cfg.Server != server {
+		return
+	}
+	base, err := api.ParseServer(cfg.Server)
+	if err != nil {
+		return
+	}
+	cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	_, _ = api.New(base, st.RefreshStore()).Me(cctx)
 }
 
 // rollbackAutoNote follows a local rollback while updates install automatically: computers follow the server's target
@@ -109,7 +131,8 @@ func targetStatus(a *release.Assessment, autoOn bool) (code, text string) {
 
 // noteAssessment records the last look at the server's target (GUI, tray and status read it).
 func noteAssessment(st *state.State, a *release.Assessment) {
-	_ = st.SaveTargetNote(state.TargetNote{Target: a.Target, Rollback: a.Rollback, Action: string(a.Action), Floor: a.Floor, Locked: a.Locked, CheckedAt: time.Now().UnixMilli()})
+	ch := api.SeenChannel()
+	_ = st.SaveTargetNote(state.TargetNote{Target: a.Target, Rollback: a.Rollback, Action: string(a.Action), Floor: a.Floor, Locked: a.Locked, CheckedAt: time.Now().UnixMilli(), Channel: ch.Name, ChannelSource: ch.Source})
 	if a.Action != release.ActUpdate {
 		_ = st.SetPendingUpdate(nil)
 	}
@@ -155,7 +178,7 @@ func cmdUpdate(ctx context.Context, st *state.State, args []string, out, errw io
 	if a.Action == release.ActUpdate {
 		_ = st.RecordUpdate(a.Target, time.Now().UnixMilli())
 	}
-	fmt.Fprintf(out, "installed: %s\nupdate channel: %s\nserver target: %s", version, channelLine(st, a.Locked, a.Target), a.Target)
+	fmt.Fprintf(out, "installed: %s\nupdate channel: %s\nserver target: %s", version, channelLine(st), a.Target)
 	if a.PublishedAt != "" {
 		fmt.Fprintf(out, " (published %s)", a.PublishedAt)
 	}
@@ -332,6 +355,6 @@ func updateInfo(ctx context.Context, st *state.State) (map[string]any, error) {
 	info["latest"], info["target"], info["rollback"], info["floor"] = a.Target, a.Target, a.Rollback, a.Floor
 	info["newer"], info["unsupported"], info["min_version"], info["published_at"] = a.Action == release.ActUpdate, unsupported, a.MinVersion, a.PublishedAt
 	info["action"], info["status"], info["status_text"] = string(a.Action), code, text
-	info["channel_text"] = channelLine(st, a.Locked, a.Target)
+	info["channel_text"] = channelLine(st)
 	return info, nil
 }

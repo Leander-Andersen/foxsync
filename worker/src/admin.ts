@@ -22,7 +22,7 @@ function parseList(v: unknown): string[] {
 
 export async function listAccounts(env: Env): Promise<Response> {
   const { results } = await env.DB.prepare(
-    `SELECT a.id AS id, a.name AS name, a.primary_key_id AS primary_key_id, a.disabled_at AS disabled_at, a.created_at AS created_at, a.quota_bytes AS quota_bytes, a.used_bytes AS used_bytes,
+    `SELECT a.id AS id, a.name AS name, a.primary_key_id AS primary_key_id, a.disabled_at AS disabled_at, a.created_at AS created_at, a.quota_bytes AS quota_bytes, a.used_bytes AS used_bytes, a.update_channel AS update_channel,
             (SELECT json_group_array(i.email) FROM identities i WHERE i.account_id = a.id) AS identities,
             (SELECT COUNT(*) FROM devices d WHERE d.account_id = a.id AND d.revoked_at IS NULL) AS device_count,
             (SELECT COUNT(*) FROM profiles p WHERE p.account_id = a.id AND p.deleted_at IS NULL) AS profile_count,
@@ -36,7 +36,7 @@ export async function listAccounts(env: Env): Promise<Response> {
 /** Metadata of one account (names, sizes, last-seen). Never contents. */
 export async function getAccount(env: Env, id: string): Promise<Response> {
   parseUlid(id);
-  const acc = await env.DB.prepare("SELECT id, name, primary_key_id, disabled_at, created_at, quota_bytes, used_bytes FROM accounts WHERE id = ?1").bind(id).first<Row>();
+  const acc = await env.DB.prepare("SELECT id, name, primary_key_id, disabled_at, created_at, quota_bytes, used_bytes, update_channel FROM accounts WHERE id = ?1").bind(id).first<Row>();
   if (!acc) throw new HttpError(404, "account_not_found");
   const [ids, devs, profs, keys] = await env.DB.batch([
     env.DB.prepare("SELECT email, created_at, last_login_at FROM identities WHERE account_id = ?1 ORDER BY created_at").bind(id),
@@ -47,6 +47,21 @@ export async function getAccount(env: Env, id: string): Promise<Response> {
     env.DB.prepare("SELECT key_id, created_at, verifier_source FROM account_keys WHERE account_id = ?1 ORDER BY key_id").bind(id),
   ]);
   return json({ ...acc, quota_default_bytes: (await loadDefaults(env)).limit_bytes, identities: ids?.results, devices: devs?.results, profiles: profs?.results, keys: keys?.results });
+}
+
+/** PUT /app/api/admin/accounts/:id/update-channel {channel: main | beta | null}: the per-account override for testing (null = follow the server). */
+export async function setAccountChannel(req: Request, env: Env, actor: UserCtx, id: string): Promise<Response> {
+  parseUlid(id);
+  const body = await readJson(req);
+  const ch = body.channel;
+  if (ch !== null && ch !== "main" && ch !== "beta") throw new HttpError(400, "invalid_channel");
+  const cur = await env.DB.prepare("SELECT update_channel FROM accounts WHERE id = ?1").bind(id).first<{ update_channel: string | null }>();
+  if (!cur) throw new HttpError(404, "account_not_found");
+  await env.DB.batch([
+    env.DB.prepare("UPDATE accounts SET update_channel = ?1 WHERE id = ?2").bind(ch, id),
+    auditStmt(env, actor.email, "account.update_channel", id, { from: cur.update_channel, to: ch }),
+  ]);
+  return json({ ok: true, channel: ch });
 }
 
 export async function setDisabled(env: Env, actor: UserCtx, id: string, disabled: boolean): Promise<Response> {

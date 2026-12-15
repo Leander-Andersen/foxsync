@@ -149,7 +149,6 @@ usage: foxsync <command> [flags]
                                       exits quietly when there is no tray
   settings [--push-every N|default] [--poll-every N|default] [--paused true|false]
            [--auto-update on|off|default] [--device-auto-update account|always|never]
-           [--update-channel main|beta|default] [--device-update-channel account|main|beta]
            [--trash-days N|off]
                                       the account's sync settings (managed in the web app too): effective upload /
                                       check intervals and where each value comes from; flags change them
@@ -158,8 +157,9 @@ usage: foxsync <command> [flags]
                                       install the version the server wants this computer to run (a signed release,
                                       verified with the key built into this binary); --check only looks. The
                                       previous binary is kept for --rollback. Never goes below the signed floor
-  update-target [--set <version> [--rollback]] [--clear] [--json]
-                                      administrators: the two channels (main = newest plain release, beta =
+  update-target [--channel main|beta] [--set <version> [--rollback]] [--clear] [--json]
+                                      administrators: --channel sets the server channel every computer follows;
+                                      shows the two channels (main = newest plain release, beta =
                                       newest release or test build) and the lock: --set locks every computer to
                                       one version, --clear removes the lock; --rollback marks an older locked
                                       version as an explicit roll back; lists the published versions and the
@@ -240,7 +240,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return err
 	}
 	snapshot.AgentVersion = version // a file index written by another version is ignored
-	channelFor(st)
+	restoreChannel(st)
 	switch cmd {
 	case "update":
 		return cmdUpdate(ctx, st, rest, out, errw)
@@ -1561,8 +1561,6 @@ func cmdSettings(ctx context.Context, e *engine.Engine, args []string, out, errw
 	paused := fs.String("paused", "", "true or false: pause / resume all syncing of the account")
 	auto := fs.String("auto-update", "", "on, off or default: the account's \"install updates automatically\"")
 	devAuto := fs.String("device-auto-update", "", "account, always or never: this computer's own override of that setting (stored locally)")
-	channel := fs.String("update-channel", "", "main, beta or default: the account's default update channel (main = newest release, beta = newest release or test build)")
-	devChannel := fs.String("device-update-channel", "", "account, main or beta: this computer's own override of the update channel (stored locally)")
 	trashDays := fs.String("trash-days", "", "N or off: remove trashed profile folders older than N days (this computer only; off = keep forever, the default)")
 	if _, err := parse(fs, args); err != nil {
 		return err
@@ -1606,24 +1604,6 @@ func cmdSettings(ctx context.Context, e *engine.Engine, args []string, out, errw
 	default:
 		return usageErr("--auto-update needs on, off or default")
 	}
-	switch *channel {
-	case "":
-	case "main", "beta":
-		patch["update_channel"] = *channel
-	case "default":
-		patch["update_channel"] = nil
-	default:
-		return usageErr("--update-channel needs main, beta or default")
-	}
-	if *devChannel != "" {
-		if !state.ValidDeviceChannel(*devChannel) {
-			return usageErr("--device-update-channel needs account, main or beta")
-		}
-		if err := e.St.SetDeviceChannel(*devChannel); err != nil {
-			return err
-		}
-		fmt.Fprintf(out, "this computer: update channel %s\n", map[string]string{state.ChannelAccount: "follows the account default", state.ChannelMain: "main", state.ChannelBeta: "beta"}[*devChannel])
-	}
 	if *devAuto != "" {
 		if !state.ValidDeviceAutoUpdate(*devAuto) {
 			return usageErr("--device-auto-update needs account, always or never")
@@ -1663,7 +1643,7 @@ func cmdSettings(ctx context.Context, e *engine.Engine, args []string, out, errw
 		fmt.Fprintf(errw, "warning: could not reach the server (%v); showing the last known settings\n", err)
 	} else {
 		cur := e.St.LoadSyncSettings()
-		cur.PushEveryMin, cur.PollEveryMin, cur.Paused, cur.AutoUpdate, cur.UpdateChannel, cur.FetchedAt = sc.Settings.PushEveryMin, sc.Settings.PollEveryMin, sc.Settings.Paused, sc.Settings.AutoUpdate, sc.Settings.UpdateChannel, time.Now().UnixMilli()
+		cur.PushEveryMin, cur.PollEveryMin, cur.Paused, cur.AutoUpdate, cur.FetchedAt = sc.Settings.PushEveryMin, sc.Settings.PollEveryMin, sc.Settings.Paused, sc.Settings.AutoUpdate, time.Now().UnixMilli()
 		_ = e.St.SaveSyncSettings(cur)
 	}
 	set := e.St.LoadSyncSettings()
@@ -1869,28 +1849,14 @@ func printAutoUpdate(out io.Writer, st *state.State, policyAllows bool) {
 	printPendingUpdate(out, st)
 }
 
-// printChannel prints the effective update channel with its source and the two settings it comes from.
+// printChannel prints the update channel this computer was told, with who decided it (the server's channel
+// or, for testing, the administrator's choice for this account).
 func printChannel(out io.Writer, st *state.State) {
-	c := st.EffectiveChannel()
-	n := st.LoadTargetNote()
-	locked, lv := n != nil && n.Locked, ""
-	if n != nil {
-		lv = n.Target
-	}
-	fmt.Fprintf(out, "update channel:                  %s\n", c.Describe(locked, lv))
-	acct := "not set (default main)"
-	if c.Account != nil {
-		acct = *c.Account
-	}
-	fmt.Fprintf(out, "  account default:              %s\n", acct)
-	dev := map[string]string{state.ChannelAccount: "use the account default", state.ChannelMain: "main", state.ChannelBeta: "beta"}[c.Device]
-	fmt.Fprintf(out, "  this computer:                 %s\n", dev)
+	fmt.Fprintf(out, "update channel:                  %s\n", st.ChannelText())
 }
 
 // channelLine is the channel in one phrase for the update output, with the lock when the server announced one.
-func channelLine(st *state.State, locked bool, target string) string {
-	return st.EffectiveChannel().Describe(locked, target)
-}
+func channelLine(st *state.State) string { return st.ChannelText() }
 
 // printPendingUpdate says so when the daemon found a newer release that is not installed.
 func printPendingUpdate(out io.Writer, st *state.State) {

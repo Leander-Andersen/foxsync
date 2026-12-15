@@ -266,4 +266,4 @@ edit retention.
 - A download blocked by antivirus ended the installer with an unclear PowerShell error. FIXED (clear message).
 - Defender quarantined the first install as Behavior:Win32/Persistence.A!ml. OPEN: needs code signing (owner decision).
 - Every push on Windows reads the whole profile (no file fingerprint for the index). OPEN, performance only.
-- The administrator had to set the update target by hand for every test build, and every computer followed it. FIXED: main and beta channels (account default, per-computer override); the target is now an optional lock (DESIGN 49.7).
+- The administrator had to set the update target by hand for every test build, and every computer followed it. FIXED: main and beta channels; one server-wide channel set by an administrator, an administrator-only per-account override for testing, computers never choose; the target is now an optional lock (DESIGN 49.7).

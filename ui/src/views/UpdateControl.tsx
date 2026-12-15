@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import { remote, toast, useAsync } from "../store";
-import type { UpdateTargetState } from "../types";
+import type { UpdateChannel, UpdateTargetState } from "../types";
 import { Banner, ConfirmDialog, ErrorBox, Loading, PageHead, Pill, RefreshBar, useAction } from "../ui";
 
 const adm = () => remote().admin;
@@ -11,6 +11,7 @@ export function UpdateControl() {
   const a = useAction();
   const [pick, setPick] = useState("");
   const [rollbackTo, setRollbackTo] = useState<string | null>(null);
+  const [chan, setChan] = useState<UpdateChannel | null>(null);
   const d = st.data;
 
   const set = async (version: string | null) => {
@@ -21,14 +22,56 @@ export function UpdateControl() {
     }
   };
 
+  const saveChannel = async (c: UpdateChannel) => {
+    const r = await a.run(async () => (await adm().setServerChannel(c), true));
+    if (r) {
+      toast(`Every computer now follows the ${c} channel (except accounts with their own setting).`);
+      setChan(null);
+      st.reload();
+    }
+  };
+
   return (
     <>
-      <PageHead title="Updates" sub="Computers follow their channel (main or beta) unless you lock them to one version. They pick up a change on their next request." />
+      <PageHead title="Updates" sub="Computers follow the server's channel (main or beta) unless you lock them to one version. They pick up a change on their next request." />
       <RefreshBar onRefresh={st.reload} loading={st.loading} updatedAt={st.updatedAt} />
       {st.loading && !d && <Loading />}
       {st.error && <ErrorBox error={st.error} retry={st.reload} what="Could not load the update settings" />}
       {d && (
         <>
+          <section class="block" aria-label="Server channel">
+            <header>
+              <h3>Server channel</h3>
+              <span class="sub">The channel every computer follows</span>
+            </header>
+            <div class="card pad stack" data-testid="server-channel-card">
+              <div>
+                Following: <strong data-testid="server-channel">{d.server_channel}</strong>{" "}
+                <span class="muted small">{d.server_channel === "beta" ? "the newest release or test build" : "the newest release"}</span>
+              </div>
+              <div class="row">
+                <select
+                  class="input"
+                  style="max-width:24em"
+                  value={chan ?? d.server_channel}
+                  onChange={(e) => setChan((e.target as HTMLSelectElement).value as UpdateChannel)}
+                  aria-label="Channel every computer follows"
+                  data-testid="server-channel-pick"
+                >
+                  <option value="main">Main: the newest release</option>
+                  <option value="beta">Beta: the newest release or test build</option>
+                </select>
+                <button class="btn primary" disabled={a.busy || chan === null || chan === d.server_channel} onClick={() => chan && saveChannel(chan)} data-testid="server-channel-save">
+                  Save channel
+                </button>
+              </div>
+              <p class="muted small">
+                Computers do not choose a channel. To try a build on one account only, set a channel for that account under Admin, Accounts. Switching from beta to main never downgrades a computer:
+                it stays on its build until main passes it.
+              </p>
+            </div>
+          </section>
+
           <section class="block" aria-label="Target version">
             <header>
               <h3>Channels and lock</h3>
@@ -50,7 +93,7 @@ export function UpdateControl() {
               </div>
               {d.target.stale && <Banner level="warn" title="The version that was locked is no longer on the server">The channels apply instead.</Banner>}
               <p class="muted small">
-                Each computer follows its own channel: the account default from Settings, or its own choice. A lock overrides every channel. A computer installs exactly its target: never a newer
+                Each computer follows the server channel above, or the channel an administrator set for its account. A lock overrides every channel. A computer installs exactly its target: never a newer
                 build it finds itself. A lower target does not downgrade anything by itself; use Roll back for that. Computers that have automatic updates switched off show it and wait for the person
                 at the computer.
               </p>

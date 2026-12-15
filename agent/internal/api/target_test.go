@@ -69,14 +69,18 @@ func TestInvalidTargetHeadersAreIgnored(t *testing.T) {
 	}
 }
 
-func TestEveryRequestCarriesTheUpdateChannel(t *testing.T) {
-	defer SetChannelSource(nil)
-	if Channel() != "main" {
-		t.Fatal("no source: main")
-	}
+func TestChannelIsRememberedFromAnswersAndEchoed(t *testing.T) {
+	ResetSeenTarget()
+	defer ResetSeenTarget()
 	var seen []string
+	announce := ""
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen = append(seen, r.URL.Path+"="+r.Header.Get("x-foxsync-channel"))
+		if announce != "" {
+			w.Header().Set("x-foxsync-channel", announce)
+			w.Header().Set("x-foxsync-channel-source", "account")
+		}
+		w.Header().Set("x-foxsync-target", "0.11.0-b.2")
 		w.Write([]byte("{}"))
 	}))
 	defer srv.Close()
@@ -85,21 +89,38 @@ func TestEveryRequestCarriesTheUpdateChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := New(base, nil)
-	ch := "beta"
-	SetChannelSource(func() string { return ch })
-	if _, _, err := c.raw(context.Background(), "GET", "/api/me", nil, "", "", 1<<10); err != nil {
-		t.Fatal(err)
+	get := func() {
+		t.Helper()
+		if _, _, err := c.raw(context.Background(), "GET", "/api/me", nil, "", "", 1<<10); err != nil {
+			t.Fatal(err)
+		}
 	}
+	get() // nothing announced yet: no header, the server uses its own channel
+	if SeenChannel() != (ChannelNote{}) {
+		t.Fatalf("%+v", SeenChannel())
+	}
+	announce = "beta"
+	get() // this answer announces beta (set for the account)
+	if got := SeenChannel(); got.Name != "beta" || got.Source != "account" {
+		t.Fatalf("%+v", got)
+	}
+	announce = ""
+	get()
 	if _, _, err := c.PolicySigned(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	ch = "nightly" // anything but beta is main
-	if _, _, err := c.raw(context.Background(), "GET", "/api/me", nil, "", "", 1<<10); err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"/api/me=beta", "/policy=beta", "/api/me=main"}
+	announce = "nightly" // an unknown channel is not remembered
+	get()
+	want := []string{"/api/me=", "/api/me=", "/api/me=beta", "/policy=beta", "/api/me=beta"}
 	if strings.Join(seen, " ") != strings.Join(want, " ") {
 		t.Fatalf("got %v want %v", seen, want)
+	}
+	if SeenChannel().Name != "beta" {
+		t.Fatalf("%+v", SeenChannel())
+	}
+	SetSeenChannel("main", "")
+	if got := SeenChannel(); got.Name != "main" || got.Source != "server" {
+		t.Fatalf("%+v", got)
 	}
 }
 

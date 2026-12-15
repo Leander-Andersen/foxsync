@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"regexp"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -33,24 +34,45 @@ func UserAgent() string {
 	return "foxsync-agent/0"
 }
 
-var channelSrc atomic.Value // func() string
-
-// SetChannelSource sets where the channel header comes from (the resolved update channel, DESIGN section 49.7); it is
-// asked on every request, so a change by the user shows on the next one.
-func SetChannelSource(f func() string) { channelSrc.Store(f) }
-
-// Channel is what x-foxsync-channel carries: "beta" or "main" (main until a source is set, and for anything else).
-func Channel() string {
-	if f, ok := channelSrc.Load().(func() string); ok && f != nil && f() == "beta" {
-		return "beta"
-	}
-	return "main"
+// ChannelNote is the update channel the server last announced for this computer (DESIGN section 49.7): the channel
+// name (main | beta) and who decided it (server | account: the administrator set it for this account).
+type ChannelNote struct {
+	Name   string
+	Source string
 }
 
-// SetClientHeaders adds what every request to the server carries: the user-agent (with the version) and the update channel.
+var seenChannel atomic.Pointer[ChannelNote]
+
+func validChannelName(c string) bool { return c == "main" || c == "beta" }
+
+// SetSeenChannel remembers a channel learned elsewhere (the state file of the last update check, at start-up).
+func SetSeenChannel(name, source string) {
+	if !validChannelName(name) {
+		return
+	}
+	if source != "account" {
+		source = "server"
+	}
+	seenChannel.Store(&ChannelNote{Name: name, Source: source})
+}
+
+// SeenChannel is the channel the most recent device answer announced (zero value: none yet, or an old server).
+func SeenChannel() ChannelNote {
+	if c := seenChannel.Load(); c != nil {
+		return *c
+	}
+	return ChannelNote{}
+}
+
+// SetClientHeaders adds what every request to the server carries: the user-agent (with the version) and, once the
+// server has announced it, the update channel. The computer never chooses the channel: the header only lets the
+// unauthenticated manifest fetch serve the version the authenticated answers announced. Without it the server
+// serves its own channel.
 func SetClientHeaders(req *http.Request) {
 	req.Header.Set("user-agent", UserAgent())
-	req.Header.Set("x-foxsync-channel", Channel())
+	if c := seenChannel.Load(); c != nil {
+		req.Header.Set("x-foxsync-channel", c.Name)
+	}
 }
 
 // Target is the version the administrator wants the computers to run, as the server last said it.
@@ -75,6 +97,9 @@ func ParseTarget(h http.Header) (Target, bool) {
 var seenTarget atomic.Pointer[Target]
 
 func noteTarget(h http.Header) {
+	if c := strings.ToLower(strings.TrimSpace(h.Get("x-foxsync-channel"))); validChannelName(c) {
+		SetSeenChannel(c, strings.ToLower(strings.TrimSpace(h.Get("x-foxsync-channel-source"))))
+	}
 	if t, ok := ParseTarget(h); ok {
 		seenTarget.Store(&t)
 	}
@@ -136,6 +161,8 @@ type TargetOverview struct {
 		Version  string `json:"version"`
 		Rollback bool   `json:"rollback"`
 	} `json:"stored"`
+	// ServerChannel is the channel every computer follows unless an administrator set one for its account.
+	ServerChannel  string             `json:"server_channel"`
 	DefaultVersion string             `json:"default_version"`
 	Available      []AvailableRelease `json:"available"`
 	DevicesByVer   []struct {
@@ -165,4 +192,10 @@ func (c *Client) ClearUpdateTarget(ctx context.Context) error {
 }
 
 // ResetSeenTarget is for tests.
-func ResetSeenTarget() { seenTarget.Store(nil) }
+func ResetSeenTarget() { seenTarget.Store(nil); seenChannel.Store(nil) }
+
+// SetServerChannel sets the channel every computer follows (main or beta); an administrator's device only.
+func (c *Client) SetServerChannel(ctx context.Context, channel string) error {
+	_, err := c.jsonCall(ctx, "PUT", "/api/admin/update-channel", map[string]any{"channel": channel}, nil, 200)
+	return err
+}

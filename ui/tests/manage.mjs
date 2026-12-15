@@ -347,24 +347,12 @@ const untilSettings = async (re) => {
   }
   return false;
 };
-await step("local GUI: the update channel (account default, this computer's override) is saved and shown with its source", async () => {
-  await a.getByTestId("account-channel").waitFor();
-  const dflt = (await a.getByTestId("account-channel").inputValue()) === "main";
-  await a.getByTestId("account-channel").selectOption("beta");
-  await a.getByTestId("save-schedule").click();
-  const acct = await untilSettings(/update channel: +beta \(account default\)/);
-  await snap(a, "a11d-account-channel");
-  await a.getByTestId("device-channel").waitFor();
-  await a.getByTestId("device-channel").selectOption("main");
-  await a.getByTestId("channel-now").getByText(/main \(this computer\)/).waitFor();
-  const dev = await untilSettings(/update channel: +main \(this computer\)/);
-  await snap(a, "a11e-device-channel");
-  await a.getByTestId("device-channel").selectOption("account");
-  await a.getByTestId("channel-now").getByText(/beta \(account default\)/).waitFor();
-  await a.getByTestId("account-channel").selectOption("main");
-  await a.getByTestId("save-schedule").click();
-  const back = await untilSettings(/update channel: +main \(account default\)/);
-  return dflt && acct && dev && back;
+await step("local GUI: Settings offers no channel choice (the server decides); the Updates card says which channel the computer follows", async () => {
+  const none = (await a.getByTestId("account-channel").count()) === 0 && (await a.getByTestId("device-channel").count()) === 0;
+  await a.getByTestId("channel-now").waitFor();
+  const text = await a.getByTestId("channel-now").innerText();
+  await snap(a, "a11d-channel-text");
+  return none && /(main|beta) \((server|set for this account by the administrator)\)|not known yet|locked by the administrator/.test(text);
 });
 await step("local GUI: no update waiting, so no Install button", async () => (await a.getByTestId("install-update").count()) === 0);
 
@@ -427,19 +415,41 @@ await step("web: the account's 'Install updates automatically' shows the value s
   return noDeviceBlock && /install updates automatically: +yes +\(account setting \(web app\)\)/.test(await cli("settings"));
 });
 
-await step("web: the account's update channel is a select, saved with the schedule; the per-computer override is local-only", async () => {
+await step("web: the user's Settings has no channel select; an administrator sets the server channel (Admin > Updates) and, for testing, one account's channel (Admin > Accounts)", async () => {
   await w.goto(SERVER + "/app/#/settings");
-  await w.getByTestId("account-channel").waitFor();
-  await w.waitForFunction(() => document.querySelector('[data-testid="account-channel"]')?.value === "main");
-  const noDeviceChannel = (await w.getByTestId("device-channel").count()) === 0;
-  await w.getByTestId("account-channel").selectOption("beta");
-  await w.getByTestId("save-schedule").click();
-  const saved = await untilSettings(/update channel: +beta \(account default\)/);
+  await w.getByTestId("save-schedule").waitFor();
+  const noUserChoice = (await w.getByTestId("account-channel").count()) === 0 && (await w.getByTestId("device-channel").count()) === 0;
+  // server channel
+  await w.goto(SERVER + "/app/#/admin/updates");
+  await w.getByTestId("server-channel").waitFor();
+  const dflt = (await w.getByTestId("server-channel").innerText()) === "main";
+  await w.getByTestId("server-channel-pick").selectOption("beta");
+  await w.getByTestId("server-channel-save").click();
+  await w.getByTestId("server-channel").getByText("beta").waitFor();
+  const viaCli = /server channel: +beta/.test(await cli("update-target"));
+  await snap(w, "w6-server-channel");
+  // one account
+  await w.goto(SERVER + "/app/#/admin/accounts");
+  await w.getByTestId("account-row").first().locator("a.stretch").click();
+  await w.getByTestId("account-channel-pick").waitFor();
+  await w.getByTestId("account-channel-pick").selectOption("main");
+  await w.getByTestId("account-channel-save").click();
+  await w.getByTestId("account-channel-now").getByText(/Set for this account by the administrator: main/).waitFor();
   await snap(w, "w6-account-channel");
-  await w.getByTestId("account-channel").selectOption("main");
-  await w.getByTestId("save-schedule").click();
-  const back = await untilSettings(/update channel: +main \(account default\)/);
-  return noDeviceChannel && saved && back;
+  await w.goto(SERVER + "/app/#/admin/accounts");
+  await w.getByTestId("account-channel-cell").first().waitFor();
+  const listed = (await w.getByTestId("account-channel-cell").allInnerTexts()).some((t) => /main/.test(t));
+  await w.getByTestId("account-row").first().locator("a.stretch").click();
+  await w.getByTestId("account-channel-pick").selectOption("");
+  await w.getByTestId("account-channel-save").click();
+  await w.getByTestId("account-channel-now").getByText(/Follows the server/).waitFor();
+  // back to main
+  await w.goto(SERVER + "/app/#/admin/updates");
+  await w.getByTestId("server-channel-pick").selectOption("main");
+  await w.getByTestId("server-channel-save").click();
+  await w.getByTestId("server-channel").getByText("main").waitFor();
+  const back = /server channel: +main/.test(await cli("update-target"));
+  return noUserChoice && dflt && viaCli && listed && back;
 });
 
 await step("web admin: Backup retention previews edits live (nothing written), confirms with the removal count, saves, and offers Run cleanup now", async () => {

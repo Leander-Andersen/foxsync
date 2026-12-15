@@ -1,5 +1,5 @@
 import { releasePubkeyFor } from "./install";
-import { DEFAULT_CHANNEL, KEEP_NEWEST, compareVersions, effectiveTarget, withTargetHeaders, type Channel, type Effective } from "./target";
+import { KEEP_NEWEST, compareVersions, effectiveTarget, withTargetHeaders, type Channel, type Effective } from "./target";
 import { ensureSchema } from "./schema";
 import { HttpError } from "./util";
 
@@ -77,7 +77,7 @@ export function isLinuxOnlyAgent(ua: string | null): boolean {
   return ua === "foxsync-agent/0" || /^Go-http-client\//.test(ua ?? "");
 }
 
-export async function serveAgent(env: Env, path: string, ua: string | null = null, channel: Channel = DEFAULT_CHANNEL): Promise<Response> {
+export async function serveAgent(env: Env, path: string, ua: string | null = null, channel: Channel | null = null): Promise<Response> {
   let key: string;
   let cache: string;
   let gate = "agent/manifest.json";

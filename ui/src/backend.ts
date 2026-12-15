@@ -36,12 +36,12 @@ import type {
   NewProfileResult,
   Session,
   DeviceAutoUpdate,
-  DeviceChannel,
   SyncSettings,
   SignupRequest,
   UiConfig,
   UpdateInfo,
   UpdateTargetState,
+  UpdateChannel,
 } from "./types";
 import { friendlyError } from "./errors";
 
@@ -170,6 +170,10 @@ export interface AdminApi {
   merge(target: string, source: string): Promise<void>;
   /** storage limit override in bytes; null = back to the default */
   setQuota(id: string, bytes: number | null): Promise<void>;
+  /** per-account update channel for testing; null = follow the server */
+  setAccountChannel(id: string, channel: UpdateChannel | null): Promise<void>;
+  /** the channel every computer follows */
+  setServerChannel(channel: UpdateChannel): Promise<void>;
   /** clear a key's check value and every pending proposal; its devices propose again (WS-13) */
   resetVerifier(id: string, keyId: string): Promise<void>;
   signups(status: "pending" | "approved" | "denied" | "all"): Promise<SignupRequest[]>;
@@ -220,7 +224,6 @@ export interface LocalBackend extends Backend {
   update(): Promise<UpdateInfo>;
   /** this computer's own override of "install updates automatically" (kept locally) */
   setDeviceAutoUpdate(mode: DeviceAutoUpdate): Promise<SyncSettings>;
-  setDeviceUpdateChannel(mode: DeviceChannel): Promise<SyncSettings>;
   /** how long the trash keeps deleted profile folders on this computer (null = forever, the default) */
   setTrashDays(days: number | null): Promise<SyncSettings>;
   /** "Update available - Install": the same as `foxsync update`; resolves with the lines it printed */
@@ -304,6 +307,12 @@ export function makeRemote(): RemoteBackend {
     },
     async setQuota(id, bytes) {
       await http("PUT", A + `accounts/${enc(id)}/quota`, { quota_bytes: bytes });
+    },
+    async setAccountChannel(id, channel) {
+      await http("PUT", A + `accounts/${enc(id)}/update-channel`, { channel });
+    },
+    async setServerChannel(channel) {
+      await http("PUT", A + "update-channel", { channel });
     },
     async merge(target, source) {
       await http("POST", A + `accounts/${enc(target)}/merge`, { source });
@@ -452,7 +461,6 @@ export function makeLocal(): LocalBackend {
     status: () => g<LocalStatus>("status"),
     update: () => g<UpdateInfo>("update"),
     setDeviceAutoUpdate: (mode) => job<SyncSettings>("settings/device-auto-update", { mode }),
-    setDeviceUpdateChannel: (mode) => job<SyncSettings>("settings/device-update-channel", { mode }),
     setTrashDays: (days) => job<SyncSettings>("settings/trash-days", { days }),
     async installUpdate() {
       return (await job<{ output: string[] }>("update/install", {})).output;
