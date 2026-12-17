@@ -325,3 +325,35 @@ func TestRemovingAMappingForgetsItsFoldedRecords(t *testing.T) {
 		t.Fatal("dropMapping left the folded record behind")
 	}
 }
+
+// "Use this computer's copy" commits over the head: the conflict lists come from the head, not from this computer's
+// older base. Otherwise an entry the owner resolved meanwhile (open in the old base) comes back as open.
+func TestUseLocalKeepsResolvedConflictsResolved(t *testing.T) {
+	r := newStickRig(t)
+	setK(t, r.ma, "from-A", 100*time.Second)
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+		t.Fatal(err)
+	}
+	setK(t, r.mb, "from-B", 200*time.Second)
+	// B's browser is closed: it merges, applies the merge and its base is the head that lists the conflict as open
+	if res, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil || res[0].Status != StMerged {
+		t.Fatalf("want a merge, got %+v %v", res, err)
+	}
+	if out := r.b.syncProfile(r.ctx, r.mb); out.Err != nil {
+		t.Fatal(out.Err)
+	}
+	if n := len(r.open(t, r.b)); n != 1 {
+		t.Fatalf("want one open conflict, got %d", n)
+	}
+	r.resolve(t, r.a, "keep_current") // the owner resolves it on A; B has not heard
+	if _, err := r.b.UseLocal(r.ctx, "Work"); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(r.open(t, r.a)); n != 0 {
+		t.Fatalf("UseLocal brought the resolved conflict back (%d open)", n)
+	}
+	_, _, man, err := r.b.LoadHeadManifest(r.ctx, r.ma.LogicalID, "common", r.head())
+	if err != nil || len(man.Decided) != 1 {
+		t.Fatalf("the decision was lost: %v %+v", err, man.Decided)
+	}
+}
