@@ -173,6 +173,9 @@ func (e *Engine) Inspect(ctx context.Context, ms []state.Mapping, snapshot strin
 			e.printf("  look      icon %s, picker colours %s / %s, theme %s (%s), from %s\n", icon, orNone(lv.ThemeBg), orNone(lv.ThemeFg), lv.ThemeName, lv.ThemeID, orNone(lv.From))
 		}
 		for _, c := range man.Conflicts {
+			if c.Decided() {
+				continue
+			}
 			e.printf("  conflict  %-12s %-40s kept=%s at=%d\n", c.Kind, c.Key, c.Kept, c.At)
 		}
 	}

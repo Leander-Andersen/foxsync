@@ -150,12 +150,16 @@ func (e *Engine) localChanged(ctx context.Context, m state.Mapping, st *snapshot
 	if base == "" {
 		return len(man.Files) > 0 || len(man.Prefs) > 0 || man.Bookmarks != nil, nil
 	}
-	_, raw, bm, err := e.LoadManifest(ctx, m.LogicalID, l.Name, base)
-	if err != nil {
-		if IsLostBase(err) {
-			return true, nil // nothing to compare with: treat the local data as changed, the next push merges it
+	bm, raw := e.loadFolded(m, l.Name, base)
+	folded := bm != nil
+	if !folded {
+		var err error
+		if _, raw, bm, err = e.LoadManifest(ctx, m.LogicalID, l.Name, base); err != nil {
+			if IsLostBase(err) {
+				return true, nil // nothing to compare with: treat the local data as changed, the next push merges it
+			}
+			return false, err
 		}
-		return false, err
 	}
 	st.CarryDeferred(man, bm, l.Target)
 	e.withLook(m, man, bm, l.Target)
@@ -164,5 +168,5 @@ func (e *Engine) localChanged(ctx context.Context, m state.Mapping, st *snapshot
 	if err != nil {
 		return false, err
 	}
-	return !e.sameAsBase(m, l.Name, base, now, raw), nil
+	return !e.sameAsBase(m, l.Name, base, now, raw, folded), nil
 }

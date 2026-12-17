@@ -482,6 +482,7 @@ func (s *State) Base(pid, layer string) (string, error) {
 }
 
 func (s *State) SetBase(pid, layer, sid string) error {
+	s.DropFolded(pid, layer) // a real base replaces whatever was folded against the old one (DESIGN section 55)
 	return s.updateKV("bases.json", func(m kv) { m[key(pid, layer)] = sid })
 }
 

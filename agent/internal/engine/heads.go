@@ -56,7 +56,7 @@ func (e *Engine) conflictsOf(ctx context.Context, lid, layer, head string) (int,
 	}
 	act := 0
 	for _, c := range man.Conflicts {
-		if swappable(c) && !entryAuto(c, rules) { // auto-resolved entries are history, not something the owner has to do
+		if !c.Decided() && swappable(c) && !entryAuto(c, rules) { // auto-resolved entries are history, not something the owner has to do
 			act++
 		}
 	}

@@ -164,4 +164,24 @@ check "the next rounds neither fail nor recover again" bash -c "! grep -q 'snaps
 check "no commit every round" test "$H1" = "$(headof $HOMEA)"
 B; $FS sync >/dev/null
 check "B keeps its pref and gets A's" bash -c "grep -q lost.b $PB/prefs.js && grep -q lost.a $PB/prefs.js"
+echo "##### 10. resolving while the other computer's browser is open: the resolved conflict does not come back (DESIGN 55)"
+A; $FS sync >/dev/null; B; $FS sync >/dev/null
+$FS conflicts resolve "Main profile" --keep current --all --yes >/dev/null 2>&1
+A; setpref $PA stick.pref '"A-old"'
+sleep 2
+B; setpref $PB stick.pref '"B-new"'; $FS push >/dev/null
+A; ln -sfn "127.0.0.1:+$$" $PA/lock   # A's browser is open: the merge below is not applied, A's base stays old
+$FS push | sc
+check "A's older value is listed as a conflict" bash -c "FOXSYNC_HOME=$HOMEA $FS conflicts | grep -q stick.pref"
+B; $FS conflicts resolve "Main profile" --keep current --all-auto --yes | sc
+H10=$(headof $HOMEB)
+A; $FS push >/dev/null; $FS push >/dev/null; $FS sync >/dev/null
+check "A's browser still open: the resolved conflict did not come back" bash -c "FOXSYNC_HOME=$HOMEA $FS conflicts | grep -q '^no conflicts'"
+check "A's open profile was not written" grep -q '"stick.pref", "A-old"' $PA/prefs.js
+rm -f $PA/lock
+$FS sync >/dev/null; $FS sync >/dev/null
+check "after the browser closed A has the resolved value" grep -q '"stick.pref", "B-new"' $PA/prefs.js
+check "still no conflicts on A and on B" bash -c "FOXSYNC_HOME=$HOMEA $FS conflicts | grep -q '^no conflicts' && FOXSYNC_HOME=$HOMEB $FS conflicts | grep -q '^no conflicts'"
+B; $FS sync >/dev/null
+check "B still has the resolved value" grep -q '"stick.pref", "B-new"' $PB/prefs.js
 finish
