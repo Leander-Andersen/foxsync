@@ -69,13 +69,6 @@ func (e *Engine) CopySettings(ctx context.Context, rq SettingsCopyReq) (*Setting
 		}
 		t := settingscopy.Profile{Path: "(new profile) " + name, Family: fam, New: true}
 		if !rq.DryRun {
-			root, err := e.KnownRoot(fam, "")
-			if err != nil {
-				return nil, err
-			}
-			if err := rootGuard(root, fam); err != nil {
-				return nil, err
-			}
 			if _, err := settingscopy.Run(src, []settingscopy.Profile{t}, settingscopy.Options{Categories: cats, DryRun: true}); err != nil {
 				return nil, err // refused (incompatible, ...) before anything was created
 			}

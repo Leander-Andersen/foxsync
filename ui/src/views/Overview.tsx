@@ -403,7 +403,7 @@ function AddAllDialog({ missing, onClose }: { missing: { key: string; p: Profile
     >
       <div class="stack">
         <p class="small">
-          Each ticked pair becomes a new browser profile that is linked to the synced profile and filled from the server. They are added one after another in the background; the browsers must be closed.
+          Each ticked pair becomes a new browser profile that is linked to the synced profile and filled from the server. They are added one after another in the background. A browser that is running may need a restart to show the new profile.
         </p>
         <ul class="plain" style="list-style:none;margin:0;padding:0">
           {missing.map((m) => (

@@ -165,7 +165,8 @@ func unusedAvatar(db *sql.DB) string {
 // RegisterNew lists a new profile folder where the browser looks for it. A root with a Profile Groups store
 // gets a store row and the folder's toolkit.profiles.storeID pref and NO profiles.ini entry (like Firefox's own
 // non-launcher members, DESIGN section 27); a root without a store gets the classic profiles.ini entry.
-// Refuses while a browser of the root runs or when the name is taken. The stamp names the store backup.
+// Allowed while a browser of the root runs (it only adds; DESIGN section 54): refuses when the folder itself is in
+// use or when the name is taken. The stamp names the store backup.
 func registerNew(root, name, relPath, stamp string) error {
 	if StoreOf(root) == "" {
 		_, err := registerProfile(root, name, relPath)
@@ -174,8 +175,8 @@ func registerNew(root, name, relPath, stamp string) error {
 	if name == "" || strings.ContainsAny(name, "\r\n\x00") {
 		return errors.New("invalid profile name")
 	}
-	if p, busy := RootInUse(root); busy {
-		return fmt.Errorf("a profile in %s is in use (%s); close the browser first", root, filepath.Base(p))
+	if err := addTargetBusy(root, relPath); err != nil {
+		return err
 	}
 	for _, p := range readRoot(Root{Path: root}) {
 		if p.Name == name {

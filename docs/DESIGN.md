@@ -782,6 +782,7 @@ is only recorded, and the next sync uploads its native layer and merges the comm
 - A running browser rewrites both files when it exits, so create / copy / variant create / link-restore / delete /
   restore-trash are refused while any profile of the root holds a live lock or a firefox/waterfox process was started
   with a folder inside the root: "Close Firefox first: it rewrites its profile list when it exits".
+  *Since 0.11.0 this holds only for removing or rewriting entries; adding is allowed (section 54).*
 - Stray folders: a profile-looking folder in a root (browser-style name or `prefs.js` / `places.sqlite` / ...) that
   neither `profiles.ini` nor a store lists is shown as "Not registered" (JSON `unregistered`). Nothing registers
   it automatically; GUI "Re-register" / CLI `foxsync profile register <folder> [--name]` add it to both, delete
@@ -2860,3 +2861,53 @@ MACs are enforced, which is why 53.6 excludes every tracked setting by rule. `di
 - Tests: Go `internal/chromium`, `discover/chromium_test.go`, `policy/chromium_test.go` (every excluded item, even for a policy that includes it),
   `snapshot/chromium_test.go` (stage/restore keeps protected and local settings), `merge/chromium_test.go`; Worker `test/workers/chromium.test.ts`;
   e2e `e2e-chromium` (two computers, real Chromium on scratch user-data directories, family refusal, Brave copy).
+
+## 54. 0.11.0 adding profiles while the browser runs; copying the GUI link
+
+**Why.** Since 0.6.1 every write to the profile list was refused while a browser of the family ran in the root
+(section 23: "Close Waterfox first: it rewrites its profile list when it exits"). The owner hit it adding Waterfox
+copies of synced profiles while using Waterfox.
+
+**Experiment.** On a scratch root with a real Firefox 153 ESR running, an entry appended to `profiles.ini` and a row
+inserted into `Profile Groups/<id>.sqlite` (table `Profiles`) both survived the browser's exit (SIGTERM). The premise
+of the guard is false for adding entries.
+
+**Rule.** An operation that only ADDS a new folder and/or ADDS entries to the profile list (a `profiles.ini` entry,
+a store row, the `toolkit.profiles.storeID` pref inside the new folder) is allowed while a browser runs in the root,
+as long as the target folder itself is not in use (`discover.InUse` on it). An operation that REMOVES or rewrites
+existing entries keeps the old guard (`rootGuard` / `RootInUse`). Store writes keep their timestamped backup
+(store and `-wal`; `profiles.ini` backups where one was taken) and use a 3 s SQLite busy timeout, so a browser that
+holds the database for a moment does not fail the add.
+
+| Site | Decision |
+|---|---|
+| `newProfileDir` (profile create, copy, variant create, settings copy into a new profile) | add: allowed; target folder is new |
+| `registerProfile` / `registerNew` (discover) | add: only the target folder is checked; renumbering gaps in `[ProfileN]` rewrites existing sections, so with a running browser a root that needs it is refused (ErrRootBusy) |
+| `RestoreTrash` | add (moves a folder back): allowed |
+| `RegisterStray` (stray folder) and `EnsureSwitcher` re-register | add: allowed unless that folder is in use |
+| `JoinEmpty` (link an empty profile) | writes only inside the target folder, which is checked: root guard dropped |
+| settings copy into a new profile | guard dropped; creation goes through `newProfileDir` |
+| `AddToSwitcher`, `EnsureSwitcher` switcher branch | removes the duplicate `profiles.ini` entry: guard kept |
+| `DeleteLocalProfile`, `unregisterProfile`, `removeFromStore` | removal: guard kept |
+| anchor / picker repair (`ensureAnchor`, `ErrRootBusy`), `WriteLook` | rewrite existing entries or rows: guard kept (the anchor repair of an add is skipped while the browser runs and retried later) |
+
+The daemon's safety net stays: `EnsureSwitcher` lists a synced folder foxsync owns (`Config.OwnedDirs`; `newProfileDir`
+marks every folder it creates) again if it ever drops out of the list. A running browser may only show the new
+profile after a restart; the results carry the warning "<Browser> is running: the new profile may need a restart of
+<Browser> to show up" and the GUI says so.
+
+**Copy link to foxsync.** The GUI opens in the default browser; when that is the browser the owner needs to close,
+the tray (right under "Open foxsync") has "Copy link to foxsync", and `foxsync gui --copy` does the same: it copies
+a one-time launch address to the clipboard and (tray) shows a notification, which contains the address itself when
+copying is impossible. The launch code is still 128 bits and one-time; `POST /local-api/launch?ttl=long` (bearer
+token, same as before) hands out a code that lives 5 minutes (`LaunchCopyTTL`) instead of 60 s; the client chooses
+only between the two fixed lifetimes. Clipboard (`internal/clipboard`): Linux `wl-copy` (with `WAYLAND_DISPLAY`),
+then `xclip -selection clipboard`, then `xsel --clipboard --input`, text on stdin, the helper is left running to own
+the selection; Windows the Win32 clipboard (`CF_UNICODETEXT`).
+
+**Tests.** Go: `engine/addwhileopen_test.go` (create with and without a store while a live lock is in the root,
+register stray, delete and AddToSwitcher still refused, a folder that is itself open refused; fails without the
+change), `internal/clipboard` (command selection), `localui` (long code outlives the short one, once only). e2e:
+`e2e-addopen` (real headless Firefox ESR running, `profile create` and `variant create` meanwhile, Firefox stopped by
+the pid in its lock, entries still in `profiles.ini`); `e2e-variant` now expects `variant create` to work with a live
+lock in the root.
