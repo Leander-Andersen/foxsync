@@ -13,6 +13,7 @@ func Carry(man, base *snapshot.Manifest, now int64) {
 		return
 	}
 	man.Conflicts = append([]snapshot.ConflictEntry(nil), base.Conflicts...)
+	man.Decided = append([]snapshot.ConflictEntry(nil), base.Decided...)
 	if man.Bookmarks == nil {
 		return
 	}

@@ -484,12 +484,12 @@ func (e *Engine) ResolveConflicts(ctx context.Context, lid, layer, headEcho stri
 		if err != nil {
 			return nil, err
 		}
-		var keep []snapshot.ConflictEntry
+		var keep, decided []snapshot.ConflictEntry
 		n := 0
 		now := time.Now().Unix()
 		for _, c := range man.Conflicts {
 			action, ok := picks[conflictID(layer, c)]
-			if !ok || c.Decided() {
+			if !ok {
 				keep = append(keep, c)
 				continue
 			}
@@ -505,20 +505,21 @@ func (e *Engine) ResolveConflicts(ctx context.Context, lid, layer, headEcho stri
 				}
 				stampSwapped(man, c)
 			}
-			// The entry stays as a hidden decision (DESIGN section 55): a computer that still holds the value that lost
+			// The entry moves to the manifest's decided list (DESIGN section 55): a computer that still holds the value that lost
 			// must not be able to record the same conflict again. After a swap the loser is the value that was in use.
 			if hasPrev {
 				c.Kept = map[string]string{"local": "remote", "remote": "local"}[c.Kept]
 				c.Other, c.KeptAt, c.OtherAt = prev, c.OtherAt, c.KeptAt
 			}
 			c.Resolved, c.ResolvedAction, c.ResolvedBy = now, action, e.Cfg.DeviceID
-			keep = append(keep, c)
+			decided = append(decided, c)
 			n++
 		}
 		if n == 0 {
 			return nil, &StaleError{Msg: "those conflicts are already resolved"}
 		}
 		man.Conflicts = keep
+		man.Decided = append(man.Decided, decided...)
 		id, err := e.commitManifest(ctx, lid, layer, head, man)
 		if err != nil {
 			var ae *api.APIError

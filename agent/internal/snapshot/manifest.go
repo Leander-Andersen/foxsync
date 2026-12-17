@@ -84,9 +84,9 @@ type ConflictEntry struct {
 	// Parts: the parts of the value both sides changed (a bookmark: parent, title, url, type; a look: icon, theme).
 	// Swapping puts back only these from Other; empty = the whole value.
 	Parts []string `json:"parts,omitempty"`
-	// Resolved (unix seconds) marks a decision the owner made ("Keep current" / "Use other side"): the entry is hidden
-	// from every list and count but stays, so a computer that still holds the losing value cannot record the same
-	// conflict again (DESIGN section 55). ResolvedAction is "keep_current" or "keep_other"; ResolvedBy the device id.
+	// Resolved (unix seconds) marks a decision the owner made ("Keep current" / "Use other side"): the entry moves to
+	// Manifest.Decided, so a computer that still holds the losing value cannot record the same conflict again
+	// (DESIGN section 55). ResolvedAction is "keep_current" or "keep_other"; ResolvedBy the device id.
 	Resolved       int64  `json:"resolved,omitempty"`
 	ResolvedAction string `json:"resolved_action,omitempty"`
 	ResolvedBy     string `json:"resolved_by,omitempty"`
@@ -109,6 +109,10 @@ type Manifest struct {
 	ExtSchema  int                   `json:"ext_schema,omitempty"` // extensions.json schemaVersion
 	Files      map[string]FileEntry  `json:"files"`
 	Conflicts  []ConflictEntry       `json:"conflicts,omitempty"`
+	// Decided holds the entries the owner resolved (they carry Resolved...). They live in a field of their own, which
+	// agents before 0.11.0 drop entirely: if they sat in Conflicts, an old agent that re-writes the list would decode them
+	// without the marker and open them again (DESIGN section 55). Not an open conflict anywhere: no list or count reads it.
+	Decided []ConflictEntry `json:"decided,omitempty"`
 	// ChangedAt: when the computer that built this manifest last changed the files the merge rules of a kind live in
 	// ("pref", "extension", "look": the browser's last write, unix seconds). A merge compares it with the same value
 	// of the other side to find the newest change (DESIGN section 50). Not part of the content (see Canonical); older
@@ -268,9 +272,23 @@ func ParseManifest(b []byte) (*Manifest, error) {
 			}
 		}
 	}
+	// a decided entry that sits in the open list (an early test build wrote them there) is moved to its own list
+	open := m.Conflicts[:0:0]
 	for _, c := range m.Conflicts {
-		if c.Kept != "local" && c.Kept != "remote" {
-			return nil, errors.New("manifest: bad conflict entry")
+		if c.Decided() {
+			m.Decided = append(m.Decided, c)
+		} else {
+			open = append(open, c)
+		}
+	}
+	if len(open) != len(m.Conflicts) {
+		m.Conflicts = open
+	}
+	for _, l := range [][]ConflictEntry{m.Conflicts, m.Decided} {
+		for _, c := range l {
+			if c.Kept != "local" && c.Kept != "remote" {
+				return nil, errors.New("manifest: bad conflict entry")
+			}
 		}
 	}
 	return &m, nil
@@ -321,9 +339,11 @@ func (m *Manifest) Blobs() []string {
 	for _, f := range m.FileEntries() {
 		add(f)
 	}
-	for _, c := range m.Conflicts {
-		if f, ok := c.OtherFile(); ok {
-			add(f)
+	for _, l := range [][]ConflictEntry{m.Conflicts, m.Decided} {
+		for _, c := range l {
+			if f, ok := c.OtherFile(); ok {
+				add(f)
+			}
 		}
 	}
 	return out
@@ -376,7 +396,7 @@ func Canonical(raw []byte) []byte {
 		return raw
 	}
 	m.V, m.ProfileID, m.Parent, m.Gen, m.CreatedAt = VersionFor(m.Fam), "", "", 0, 0
-	m.Conflicts = nil
+	m.Conflicts, m.Decided = nil, nil
 	m.ChangedAt = nil
 	if m.Bookmarks != nil && m.Bookmarks.Tombstones != nil {
 		t := *m.Bookmarks

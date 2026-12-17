@@ -176,6 +176,14 @@ func (e *Engine) useLocalLayer(ctx context.Context, m state.Mapping, st *snapsho
 	st.CarryDeferred(man, baseM, l.Target)
 	snapshot.CarryUnstorable(man, baseM)
 	merge.Carry(man, baseM, time.Now().Unix())
+	// the commit goes over the head, so the audit lists come from the head: the old base would bring entries the owner
+	// resolved since back as open
+	if head, herr := e.API.Head(ctx, m.LogicalID, l.Name); herr == nil && head != "" {
+		if _, _, hm, herr := e.LoadHeadManifest(ctx, m.LogicalID, l.Name, head); herr == nil {
+			man.Conflicts = append([]snapshot.ConflictEntry(nil), hm.Conflicts...)
+			man.Decided = append([]snapshot.ConflictEntry(nil), hm.Decided...)
+		}
+	}
 	e.withLook(m, man, baseM, l.Target)
 	man.Stabilise(baseM)
 	id, replaced, err := e.commitOver(ctx, m.LogicalID, l.Name, man, refs, man.Blobs())

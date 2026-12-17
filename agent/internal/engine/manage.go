@@ -502,12 +502,14 @@ func (e *Engine) DeleteLocalProfile(sel, confirmName string, checkName bool) (*D
 	})
 	if m := e.Cfg.Mapping(clean); m != nil {
 		res.Unlinked, res.LogicalID = m.LogicalName, m.LogicalID
+		var dropped []state.Mapping
 		if err := e.updateCfg(func(c *state.Config) error {
-			dropMappingsWhere(c, func(x state.Mapping) bool { return x.Path == clean })
+			dropped = dropMappingsWhere(c, func(x state.Mapping) bool { return x.Path == clean })
 			return nil
 		}); err != nil {
 			return res, fmt.Errorf("the profile was moved to the trash, but removing its link failed: %w", err)
 		}
+		e.forgetMappingState(dropped)
 	}
 	return res, nil
 }
