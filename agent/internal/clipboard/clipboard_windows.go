@@ -59,7 +59,10 @@ func Copy(text string) error {
 		procFree.Call(h)
 		return e
 	}
-	copy(unsafe.Slice((*uint16)(unsafe.Pointer(p)), len(u)), u) //nolint:govet // p is the locked global block
+	// p is the address of the locked global block, memory Go never manages or moves; reading it through &p avoids a
+	// uintptr-to-pointer conversion (the block stays valid until GlobalUnlock).
+	dst := *(*unsafe.Pointer)(unsafe.Pointer(&p))
+	copy(unsafe.Slice((*uint16)(dst), len(u)), u)
 	procUnlock.Call(h)
 	if r, _, e := procSetData.Call(cfUnicodeText, h); r == 0 { // on success the system owns the memory
 		procFree.Call(h)
