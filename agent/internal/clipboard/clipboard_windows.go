@@ -4,6 +4,7 @@ package clipboard
 
 import (
 	"errors"
+	"runtime"
 	"syscall"
 	"time"
 	"unsafe"
@@ -31,6 +32,9 @@ var (
 
 // Copy puts text on the Windows clipboard (CF_UNICODETEXT).
 func Copy(text string) error {
+	// OpenClipboard with no owner window ties the clipboard to the calling thread: every call below must run on it
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	u, err := syscall.UTF16FromString(text)
 	if err != nil {
 		return err
@@ -48,16 +52,16 @@ func Copy(text string) error {
 	}
 	defer procClose.Call()
 	if r, _, e := procEmpty.Call(); r == 0 {
-		return e
+		return callErr("EmptyClipboard", e)
 	}
 	h, _, e := procAlloc.Call(gmemMoveable, uintptr(len(u)*2))
 	if h == 0 {
-		return e
+		return callErr("GlobalAlloc", e)
 	}
 	p, _, e := procLock.Call(h)
 	if p == 0 {
 		procFree.Call(h)
-		return e
+		return callErr("GlobalLock", e)
 	}
 	// p is the address of the locked global block, memory Go never manages or moves; reading it through &p avoids a
 	// uintptr-to-pointer conversion (the block stays valid until GlobalUnlock).
@@ -66,7 +70,17 @@ func Copy(text string) error {
 	procUnlock.Call(h)
 	if r, _, e := procSetData.Call(cfUnicodeText, h); r == 0 { // on success the system owns the memory
 		procFree.Call(h)
-		return e
+		return callErr("SetClipboardData", e)
 	}
 	return nil
+}
+
+// callErr turns the error of a failed Win32 call into a clear one: GetLastError can be 0 (the call failed without
+// setting it), and the Errno(0) the syscall layer hands back must not be returned as an "error" that prints as success.
+func callErr(what string, e error) error {
+	var en syscall.Errno
+	if e == nil || (errors.As(e, &en) && en == 0) {
+		return errors.New(what + " failed (no error code from Windows)")
+	}
+	return errors.New(what + " failed: " + e.Error())
 }

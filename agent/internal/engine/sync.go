@@ -316,13 +316,13 @@ func (e *Engine) Unlink(sel string) (*state.Mapping, error) {
 		return nil, lerr
 	}
 	defer unlock()
+	var dropped []state.Mapping
 	if err := e.updateCfg(func(c *state.Config) error {
-		dropMappingsWhere(c, func(x state.Mapping) bool { return x.Path == gone.Path })
+		dropped = dropMappingsWhere(c, func(x state.Mapping) bool { return x.Path == gone.Path })
 		return nil
 	}); err != nil {
 		return nil, err
 	}
-	e.St.DropChangeTimes(gone.Key())
-	e.St.DropFoldedAll(gone.Key())
+	e.forgetMappingState(dropped)
 	return &gone, nil
 }

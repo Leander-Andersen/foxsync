@@ -160,6 +160,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	var baseRaw []byte
 	var baseM *snapshot.Manifest
 	lostBase := false
+	storedBase := base // the id the device keeps as its base (base itself is cleared on the lost-base path)
 	// A merge of this computer's manifest into the history that could not be written to the disk (browser open) left the
 	// base where it was but remembered the manifest it folded in (DESIGN section 55): it is the comparison and merge base.
 	var folded *snapshot.Manifest
@@ -298,7 +299,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 			// is on disk (RestoreProfile in PushProfile), otherwise the unmerged local files
 			// would later look like a change on top of the merge and undo it.
 			_ = e.St.SetPulled(m.Key(), l.Name, mid)
-			e.saveFolded(m, l.Name, base, mid, raw)
+			e.saveFolded(m, l.Name, storedBase, mid, raw)
 			res.Status = StMerged
 			res.Snapshot, res.Head = mid, mid
 			res.Detail = "merged with remote head " + remote

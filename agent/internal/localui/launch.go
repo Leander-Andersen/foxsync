@@ -34,6 +34,9 @@ var LaunchCopyTTL = 5 * time.Minute
 type launchCodes struct {
 	mu sync.Mutex
 	m  map[string]time.Time
+	// order lists the codes in the order they were made (it may hold codes already used or expired), so that the
+	// cap evicts the oldest one.
+	order []string
 }
 
 // NewLaunchCode makes a one-time launch code (128 random bits, valid for LaunchTTL).
@@ -56,13 +59,22 @@ func (s *Server) newLaunchCode(ttl time.Duration) string {
 			delete(s.launch.m, c)
 		}
 	}
-	if len(s.launch.m) >= 64 { // never grow without bound
-		for c := range s.launch.m {
-			delete(s.launch.m, c)
-			break
+	for len(s.launch.m) >= 64 && len(s.launch.order) > 0 { // never grow without bound: the oldest code goes
+		c := s.launch.order[0]
+		s.launch.order = s.launch.order[1:]
+		delete(s.launch.m, c)
+	}
+	if len(s.launch.order) > 256 { // forget the codes that are gone
+		live := s.launch.order[:0:0]
+		for _, c := range s.launch.order {
+			if _, ok := s.launch.m[c]; ok {
+				live = append(live, c)
+			}
 		}
+		s.launch.order = live
 	}
 	s.launch.m[code] = now.Add(ttl)
+	s.launch.order = append(s.launch.order, code)
 	return code
 }
 

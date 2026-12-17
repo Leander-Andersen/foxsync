@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"sync"
 
 	"foxsync/internal/snapshot"
@@ -15,14 +16,27 @@ import (
 
 var foldedWarned sync.Map
 
+// foldedEnvelope is what gets sealed: L plus the identity it was made for, so a record file that was copied or swapped
+// (another base, layer or profile) is recognised when it is opened, not only by the unsealed fields next to it.
+type foldedEnvelope struct {
+	Base     string          `json:"base"`
+	Layer    string          `json:"layer"`
+	Profile  string          `json:"profile"`
+	Manifest json.RawMessage `json:"manifest"`
+}
+
 // saveFolded records L (raw = its marshalled, stamped manifest) as folded into snap, against the real base.
 func (e *Engine) saveFolded(m state.Mapping, layer, base, snap string, raw []byte) {
 	if base == "" || e.Keys == nil {
 		return
 	}
-	ct, err := e.Keys.SealBlob(raw)
+	env, err := json.Marshal(foldedEnvelope{Base: base, Layer: layer, Profile: m.LogicalID, Manifest: raw})
+	var ct []byte
 	if err == nil {
-		err = e.St.SetFolded(m.Key(), layer, state.Folded{Base: base, Snapshot: snap, BlobID: e.Keys.BlobID(raw), Sealed: ct})
+		ct, err = e.Keys.SealBlob(env)
+	}
+	if err == nil {
+		err = e.St.SetFolded(m.Key(), layer, state.Folded{Base: base, Snapshot: snap, BlobID: e.Keys.BlobID(env), Sealed: ct})
 	}
 	if err != nil {
 		e.warnf("could not remember the merged state of %s (%v); a conflict that was decided may be decided again", layer, err)
@@ -37,8 +51,7 @@ func (e *Engine) loadFolded(m state.Mapping, layer, base string) (*snapshot.Mani
 		return nil, nil
 	}
 	if f.Base != base {
-		e.St.DropFolded(m.Key(), layer) // made against a base that is no longer the real one
-		return nil, nil
+		return nil, nil // made against a base that is no longer the real one; SetBase (under the lock) removes it
 	}
 	fail := func(why string) (*snapshot.Manifest, []byte) {
 		if _, dup := foldedWarned.LoadOrStore(m.Key()+"/"+layer+"/"+f.Snapshot, true); !dup {
@@ -46,10 +59,15 @@ func (e *Engine) loadFolded(m state.Mapping, layer, base string) (*snapshot.Mani
 		}
 		return nil, nil
 	}
-	raw, err := e.Keys.OpenBlob(f.BlobID, f.Sealed)
+	env, err := e.Keys.OpenBlob(f.BlobID, f.Sealed)
 	if err != nil {
 		return fail("does not open")
 	}
+	var fe foldedEnvelope
+	if json.Unmarshal(env, &fe) != nil || fe.Base != base || fe.Layer != layer || fe.Profile != m.LogicalID {
+		return fail("made for another base, layer or profile")
+	}
+	raw := []byte(fe.Manifest)
 	man, err := snapshot.ParseManifest(raw)
 	if err != nil {
 		return fail(err.Error())

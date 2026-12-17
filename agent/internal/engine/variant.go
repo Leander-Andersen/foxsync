@@ -265,10 +265,13 @@ func (e *Engine) JoinEmpty(ctx context.Context, m state.Mapping) (*JoinResult, e
 }
 
 func (e *Engine) dropMapping(path string) {
-	_ = e.updateCfg(func(c *state.Config) error {
-		dropMappingsWhere(c, func(x state.Mapping) bool { return x.Path == path })
+	var dropped []state.Mapping
+	if e.updateCfg(func(c *state.Config) error {
+		dropped = dropMappingsWhere(c, func(x state.Mapping) bool { return x.Path == path })
 		return nil
-	})
+	}) == nil {
+		e.forgetMappingState(dropped)
+	}
 }
 
 // seedPlacesAny seeds dir's places.sqlite from the first family's native layer that can provide one: first, then the

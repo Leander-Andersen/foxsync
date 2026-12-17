@@ -95,3 +95,19 @@ func TestLaunchLongCodeOutlivesShortOne(t *testing.T) {
 		t.Fatal("long code must work exactly once")
 	}
 }
+
+// At the cap the OLDEST code is evicted, not an arbitrary one.
+func TestLaunchCodeCapEvictsTheOldest(t *testing.T) {
+	srv, stop := start(t, 0)
+	defer stop()
+	var codes []string
+	for i := 0; i < 70; i++ {
+		codes = append(codes, srv.NewLaunchCode())
+	}
+	for i, c := range codes {
+		got := srv.takeLaunchCode(c)
+		if want := i >= 70-64; got != want {
+			t.Fatalf("code %d: usable=%v, want %v", i, got, want)
+		}
+	}
+}
