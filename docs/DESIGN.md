@@ -2911,3 +2911,71 @@ change), `internal/clipboard` (command selection), `localui` (long code outlives
 `e2e-addopen` (real headless Firefox ESR running, `profile create` and `variant create` meanwhile, Firefox stopped by
 the pid in its lock, entries still in `profiles.ini`); `e2e-variant` now expects `variant create` to work with a live
 lock in the root.
+
+## 55. 0.11.0 resolved conflicts stay resolved (folded base)
+
+### 55.1 Symptom
+
+Resolving a conflict ("Keep current" or "Use other side") and even "Restart the browser now" did not make it go away: the same
+conflict was listed again after the next sync. Seen on Linux, with the browser open on the computer that held the losing value.
+
+### 55.2 Cause
+
+A computer whose browser is open merges (`pushLayer`, 409, `ThreeWay.Resolve`) and commits the merge, but does not write the
+merged state to the disk, and its base deliberately stays at the old snapshot (section 4: the base advances only once the merged
+state is on disk). Every later round stages the same unchanged files, compares them with that old base, sees "changed", gets 409
+and merges again. The only thing that stopped the old losing value from being recorded again was `lostBefore` and the repeat
+check of `conflictParts`, which read the REMOTE HEAD's conflict list. Resolving removed the entry from that list, so the next round
+decided the stale value again and recorded the conflict again. "Restart the browser" hit the same trap: after the browser closed,
+the first push still merged against the old base before the head was applied. Other computers whose browser was open did the same
+after any resolve.
+
+### 55.3 Fix 1: the folded base (the main fix)
+
+After a successful `ThreeWay.Resolve` (a commit and the case where the head already had everything), the device stores the local
+manifest L it just merged, per mapping and layer, in `<data>/folded/<hash(mapping)>-<layer>.json` (`state.Folded`): L sealed with the
+profile key exactly like a cached blob (`Keys.SealBlob`), plus the snapshot it was folded into and the real base it was made
+against. It is not the blob cache (that is pruned by age) and the server is not asked to keep L (unreferenced blobs are collected).
+While the record exists and the real base is still the one it was made against, `pushLayer` uses L instead of the base manifest:
+- as the comparison base (`sameAsBase`): local equal to L is "no change", so with a newer head the layer is `behind` and the head is
+  applied once the browser is closed (the fingerprint of the old base is not used then: a local state equal to the old base is a change since the fold);
+- as the merge base (`Conflict.BaseM`): values the owner did not touch since L take the remote side, no conflict; values changed since L
+  are real changes against L.
+`Conflict.Base`, the commit's `base` and `merge_parent` stay the real old snapshot id (the server only format-checks the latter).
+The record is cleared in `State.SetBase` (so after every push, restore, adoption, make-current and the lost-base recovery) and when the
+mapping is removed. A record that cannot be read or opened is ignored (old behaviour, one log line); `status --changes` uses L as well.
+
+What L means per use (`baseM` of `pushLayer`):
+| Use | Base used | Why |
+|---|---|---|
+| `sameAsBase`, merge (`Resolve`) | L | the point of the fix |
+| `merge.Carry` (tombstones, conflict list) | L | L holds the tombstones with their original dates; a bookmark missing from L is a deletion since L; the conflict list L carries equals the old base's |
+| `CarryDeferred`, `CarryUnstorable` | L | a file the browser holds locked keeps the entry L had, which is what the disk still holds |
+| `withLook`, `Stabilise`, `changeTimes`, `BookmarksPending` | L | all describe "what is unchanged since the last time this computer looked"; L is that moment, and its `changed_at` keeps the dates of values changed before the fold |
+| `merge_parent`, commit `base`, `stamp` parent | the real base | server contract; generations come from L (never lower than the base's) |
+
+### 55.4 Fix 2: resolved entries remain as hidden decisions (safety net)
+
+`ResolveConflicts` no longer drops a resolved entry. It marks it (`resolved` unix seconds, `resolved_action`, `resolved_by` device id) and
+keeps it in the list; every list and count (`Conflicts`, the status/tray count, `inspect`, the CLI `foxsync conflicts`) skips decided entries.
+So `lostBefore` and the repeat check still recognise the stale losing value, from any computer. For "Use other side" the value that
+was in use is now the loser: for prefs, look, bookmarks and files the entry's `Other` becomes that previous value (`kept` flips, `kept_at`
+and `other_at` swap); for the other kinds the original entry stays as the marker. The three-way list merge treats an entry by
+kind/key/kept/other, so open and decided copies are the same entry and the decided one wins (`mergeConflictLists`): no computer, older
+or newer, brings a decided entry back as open. Decided entries expire like automatic ones (90 days, from the day of the decision, only with a
+plausible clock, never entries of the merge in hand, 50.1). `Blobs()` keeps the loser's chunks of a decided file entry alive for as long as it lives.
+
+### 55.5 Compatibility
+
+No server change. 0.10.x and b.1 to b.3 agents ignore the new fields (struct decoding; tested with an old struct) and show a decided
+entry as an ordinary conflict; resolving it there removes it. An older agent that re-writes the list drops the fields, which opens the
+entry again only if every copy was re-written by old agents. Fix 1 needs nothing from other computers. Not covered: a computer that
+merges after another one used "Make current" (section 43) while its browser is open still merges against its old base until its own first
+folded record exists (it makes one on that first merge).
+
+### 55.6 Tests
+
+Go: `engine/stick_test.go` (two computers, one browser open: keep current and use other side, with and without the folded base, the head has
+no open conflict and the resolved value, the disk takes it after the close; the same computer resolving and restarting),
+`merge/decided_test.go` (stale loser recognised, never resurrected as open, expiry, old-struct decoding). They fail without the fix
+(open conflict after the first round). e2e: `e2e-merge2` section 10 through the CLI with a fake lock.

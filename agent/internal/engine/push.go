@@ -160,7 +160,14 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	var baseRaw []byte
 	var baseM *snapshot.Manifest
 	lostBase := false
+	// A merge of this computer's manifest into the history that could not be written to the disk (browser open) left the
+	// base where it was but remembered the manifest it folded in (DESIGN section 55): it is the comparison and merge base.
+	var folded *snapshot.Manifest
 	if base != "" {
+		folded, baseRaw = e.loadFolded(m, l.Name, base)
+		baseM = folded
+	}
+	if base != "" && folded == nil {
 		if _, baseRaw, baseM, err = e.LoadManifest(ctx, m.LogicalID, l.Name, base); err != nil {
 			if !IsLostBase(err) {
 				return res, fmt.Errorf("load base %s: %w", base, err)
@@ -201,7 +208,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 		return res, err
 	}
 	switch {
-	case baseM != nil && e.sameAsBase(m, l.Name, base, raw, baseRaw):
+	case baseM != nil && e.sameAsBase(m, l.Name, base, raw, baseRaw, folded != nil):
 		// no local change since base
 		if head != "" && head != base {
 			res.Status = StBehind
@@ -278,7 +285,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 					return r, nil
 				}
 			}
-			mid, merr := e.Merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: base, RemoteHead: remote, Local: man, Refs: refs, LostBase: lostBase})
+			mid, merr := e.Merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: base, RemoteHead: remote, Local: man, Refs: refs, LostBase: lostBase, BaseM: folded})
 			if merr != nil {
 				if !errors.Is(merr, ErrConflict) {
 					return res, merr
@@ -291,6 +298,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 			// is on disk (RestoreProfile in PushProfile), otherwise the unmerged local files
 			// would later look like a change on top of the merge and undo it.
 			_ = e.St.SetPulled(m.Key(), l.Name, mid)
+			e.saveFolded(m, l.Name, base, mid, raw)
 			res.Status = StMerged
 			res.Snapshot, res.Head = mid, mid
 			res.Detail = "merged with remote head " + remote
@@ -467,9 +475,15 @@ func manifestSum(raw []byte) string {
 // sameAsBase says whether the local manifest equals what this device last synced for the
 // layer: byte-identical to the base snapshot's manifest, or identical to the fingerprint taken
 // right after the base was restored.
-func (e *Engine) sameAsBase(m state.Mapping, layer, base string, raw, baseRaw []byte) bool {
+//
+// folded: baseRaw is the manifest an earlier merge folded in, not the base snapshot's, so the fingerprint of the base
+// says nothing about it (a local state equal to the old base is a change since the fold).
+func (e *Engine) sameAsBase(m state.Mapping, layer, base string, raw, baseRaw []byte, folded bool) bool {
 	if bytes.Equal(snapshot.Canonical(raw), snapshot.Canonical(baseRaw)) {
 		return true
+	}
+	if folded {
+		return false
 	}
 	sid, sum, err := e.St.Applied(m.Key(), layer)
 	return err == nil && sid == base && sum != "" && sum == manifestSum(raw)

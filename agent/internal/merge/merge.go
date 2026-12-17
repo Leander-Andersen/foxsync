@@ -318,6 +318,9 @@ func mergeConflictLists(base, remote, local, fresh []snapshot.ConflictEntry, now
 	add := func(c snapshot.ConflictEntry) {
 		k := key(c)
 		if i, ok := seen[k]; ok {
+			if c.Decided() && !out[i].Decided() { // the owner resolved it on one copy: it never goes back to open
+				out[i].Resolved, out[i].ResolvedAction, out[i].ResolvedBy = c.Resolved, c.ResolvedAction, c.ResolvedBy
+			}
 			if c.Auto && !out[i].Auto { // an older agent carried the entry without the new fields
 				out[i].Auto, out[i].Rule, out[i].KeptAt, out[i].OtherAt = c.Auto, c.Rule, c.KeptAt, c.OtherAt
 			}
@@ -348,7 +351,11 @@ func mergeConflictLists(base, remote, local, fresh []snapshot.ConflictEntry, now
 	if now > 0 && serverAt > 0 && now <= serverAt+7*24*3600 {
 		kept := out[:0:0]
 		for _, c := range out {
-			if !expirable(c) || c.At == 0 || freshKeys[key(c)] || now-c.At <= autoKeepSeconds {
+			exp, at := expirable(c), c.At
+			if c.Decided() { // a decision of the owner only remembers a losing value: it ages from the day it was made
+				exp, at = true, c.Resolved
+			}
+			if !exp || at == 0 || freshKeys[key(c)] || now-at <= autoKeepSeconds {
 				kept = append(kept, c)
 			}
 		}

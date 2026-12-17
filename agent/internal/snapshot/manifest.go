@@ -84,7 +84,16 @@ type ConflictEntry struct {
 	// Parts: the parts of the value both sides changed (a bookmark: parent, title, url, type; a look: icon, theme).
 	// Swapping puts back only these from Other; empty = the whole value.
 	Parts []string `json:"parts,omitempty"`
+	// Resolved (unix seconds) marks a decision the owner made ("Keep current" / "Use other side"): the entry is hidden
+	// from every list and count but stays, so a computer that still holds the losing value cannot record the same
+	// conflict again (DESIGN section 55). ResolvedAction is "keep_current" or "keep_other"; ResolvedBy the device id.
+	Resolved       int64  `json:"resolved,omitempty"`
+	ResolvedAction string `json:"resolved_action,omitempty"`
+	ResolvedBy     string `json:"resolved_by,omitempty"`
 }
+
+// Decided says the owner already resolved this entry; it only remembers the losing value.
+func (c ConflictEntry) Decided() bool { return c.Resolved > 0 }
 
 type Manifest struct {
 	V     int    `json:"v"`

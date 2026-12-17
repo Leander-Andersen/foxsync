@@ -401,6 +401,9 @@ func (e *Engine) Conflicts(ctx context.Context, lid string) ([]ConflictView, err
 			return nil, err
 		}
 		for _, c := range man.Conflicts {
+			if c.Decided() {
+				continue // a decision of the owner, kept only to remember the loser (DESIGN section 55)
+			}
 			cv := conflictView(layer, head, man, c, rules)
 			if c.Kind == "file" {
 				if cur, ok := man.Files[c.Key]; ok {
@@ -483,21 +486,33 @@ func (e *Engine) ResolveConflicts(ctx context.Context, lid, layer, headEcho stri
 		}
 		var keep []snapshot.ConflictEntry
 		n := 0
+		now := time.Now().Unix()
 		for _, c := range man.Conflicts {
 			action, ok := picks[conflictID(layer, c)]
-			if !ok {
+			if !ok || c.Decided() {
 				keep = append(keep, c)
 				continue
 			}
+			var prev json.RawMessage
+			var hasPrev bool
 			if action == "keep_other" {
 				if !swappable(c) {
 					return nil, fmt.Errorf("%s conflicts cannot be swapped from here; keep the current value instead", c.Kind)
 				}
+				prev, hasPrev = currentValue(man, c)
 				if err := swapIn(man, c); err != nil {
 					return nil, err
 				}
 				stampSwapped(man, c)
 			}
+			// The entry stays as a hidden decision (DESIGN section 55): a computer that still holds the value that lost
+			// must not be able to record the same conflict again. After a swap the loser is the value that was in use.
+			if hasPrev {
+				c.Kept = map[string]string{"local": "remote", "remote": "local"}[c.Kept]
+				c.Other, c.KeptAt, c.OtherAt = prev, c.OtherAt, c.KeptAt
+			}
+			c.Resolved, c.ResolvedAction, c.ResolvedBy = now, action, e.Cfg.DeviceID
+			keep = append(keep, c)
 			n++
 		}
 		if n == 0 {
@@ -530,6 +545,45 @@ func (e *Engine) ResolveConflicts(ctx context.Context, lid, layer, headEcho stri
 		return res, nil
 	}
 	return nil, &StaleError{Msg: "the remote head kept moving; try again"}
+}
+
+// currentValue is the value the merged manifest holds for a conflict's key, in the same encoding the entry's Other uses
+// ("null" = absent), taken before a swap replaces it. ok is false for kinds where it cannot be told from here: the
+// hidden decision then keeps the original loser.
+func currentValue(man *snapshot.Manifest, c snapshot.ConflictEntry) (json.RawMessage, bool) {
+	enc := func(v any) (json.RawMessage, bool) {
+		b, err := json.Marshal(v)
+		return b, err == nil
+	}
+	switch c.Kind {
+	case "pref":
+		v, ok := man.Prefs[c.Key]
+		if !ok {
+			return json.RawMessage("null"), true
+		}
+		return enc(v)
+	case "look":
+		if man.Look == nil {
+			return json.RawMessage("null"), true
+		}
+		return enc(man.Look)
+	case "bookmark":
+		if man.Bookmarks == nil {
+			return json.RawMessage("null"), true
+		}
+		n, ok := man.Bookmarks.Nodes[c.Key]
+		if !ok {
+			return json.RawMessage("null"), true
+		}
+		return enc(n)
+	case "file":
+		f, ok := man.Files[c.Key]
+		if !ok {
+			return json.RawMessage("null"), true
+		}
+		return enc(f)
+	}
+	return nil, false
 }
 
 // StaleError: the user's view is out of date (HTTP 409 in the GUI).

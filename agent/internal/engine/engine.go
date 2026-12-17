@@ -37,6 +37,9 @@ type Conflict struct {
 	// while the browser stayed open). Base is "" then, and the merge runs like a first transfer: both sides are
 	// kept, nothing is deleted.
 	LostBase bool
+	// BaseM, when set, is the merge base instead of the manifest of Base: the local manifest an earlier merge already
+	// folded into the history (DESIGN section 55). Base stays the real snapshot id (merge_parent).
+	BaseM *snapshot.Manifest
 }
 
 // Merger is the seam for a 3-way merge of (base, local, remote) that returns the id of the

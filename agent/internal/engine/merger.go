@@ -67,7 +67,9 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 	}
 	st := &engStore{ctx: ctx, e: e, refs: refs}
 	var baseM *snapshot.Manifest
-	if c.Base != "" {
+	if c.BaseM != nil {
+		baseM = c.BaseM
+	} else if c.Base != "" {
 		var err error
 		if _, _, baseM, err = e.LoadManifest(ctx, c.ProfileID, c.Layer, c.Base); err != nil {
 			if !IsLostBase(err) {
