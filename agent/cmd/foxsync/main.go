@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"foxsync/internal/clipboard"
 	"io"
 	"os"
 	"os/exec"
@@ -142,9 +143,11 @@ usage: foxsync <command> [flags]
   ui [--port N] [--no-open] [--idle minutes]
                                       the profile manager GUI on 127.0.0.1 (random port, access token in the
                                       printed address); exits after 60 idle minutes
-  gui [--server <origin>] [--no-open]
+  gui [--server <origin>] [--no-open] [--copy]
                                       open the GUI (reuses a running one); on a new device it starts the
-                                      first-run walkthrough, --server records the address to enrol at
+                                      first-run walkthrough, --server records the address to enrol at;
+                                      --copy copies a one-time address (5 minutes) to the clipboard, to paste
+                                      into another browser
   tray [--wait 45s]                   the status icon (system tray): status, open, sync now, pause/resume;
                                       exits quietly when there is no tray
   settings [--push-every N|default] [--poll-every N|default] [--paused true|false]
@@ -1488,6 +1491,7 @@ func cmdGUI(ctx context.Context, st *state.State, args []string, out, errw io.Wr
 	fs := flag.NewFlagSet("gui", flag.ContinueOnError)
 	server := fs.String("server", "", "server origin to enrol at (only used while this device is not enrolled)")
 	noOpen := fs.Bool("no-open", false, "print the address instead of opening a browser")
+	copyLink := fs.Bool("copy", false, "copy a one-time address (valid 5 minutes) to the clipboard instead of opening a browser, to paste into another browser")
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
@@ -1514,6 +1518,19 @@ func cmdGUI(ctx context.Context, st *state.State, args []string, out, errw io.Wr
 	}
 	if _, err := localui.EnsureServer(ctx, st, exe); err != nil {
 		return err
+	}
+	if *copyLink {
+		url, err := localui.LaunchURLLong(ctx, st, "")
+		if err != nil {
+			return err
+		}
+		if cerr := clipboard.Copy(url); cerr != nil {
+			fmt.Fprintf(errw, "could not copy to the clipboard (%v); open this address in a browser on this computer:\n", cerr)
+			fmt.Fprintln(out, url)
+		} else {
+			fmt.Fprintln(out, "Link copied: paste it into any browser on this computer. It works once, within 5 minutes.")
+		}
+		return nil
 	}
 	url, err := localui.LaunchURL(ctx, st, "")
 	if err != nil {

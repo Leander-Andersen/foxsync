@@ -267,3 +267,5 @@ edit retention.
 - Defender quarantined the first install as Behavior:Win32/Persistence.A!ml. OPEN: needs code signing (owner decision).
 - Every push on Windows reads the whole profile (no file fingerprint for the index). OPEN, performance only.
 - The administrator had to set the update target by hand for every test build, and every computer followed it. FIXED: main and beta channels; one server-wide channel set by an administrator, an administrator-only per-account override for testing, computers never choose; the target is now an optional lock (DESIGN 49.7).
+- Adding a profile (new, copy, "Add to Waterfox/Firefox") was refused while the browser ran ("Close Waterfox first"), although the browser keeps added entries. FIXED in 0.11.0: adds work while it runs (a restart may be needed to see them); deletes and rewrites still wait.
+- The GUI could only be opened in the default browser, which is hard when that browser has to be closed. FIXED in 0.11.0: tray "Copy link to foxsync" and `foxsync gui --copy` put a one-time link on the clipboard.

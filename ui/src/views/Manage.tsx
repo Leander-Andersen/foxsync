@@ -258,7 +258,7 @@ export function LinkExistingDialog({ p, onClose }: { p: ProfileInfo; onClose: ()
             <div class="hint">If the server already has data for this profile and the local one has its own, foxsync asks how to combine them; nothing is overwritten silently.</div>
             {free.find((x) => x.path === chosen)?.empty && (
               <p class="small" data-testid="empty-link-note">
-                This empty profile will be filled with the shared part of <strong>{p.name}</strong> (bookmarks, settings, compatible extensions). History and layout stay per browser. A backup is made first and the browser must be closed.
+                This empty profile will be filled with the shared part of <strong>{p.name}</strong> (bookmarks, settings, compatible extensions). History and layout stay per browser. A backup is made first and this profile must not be open in the browser.
               </p>
             )}
           </label>

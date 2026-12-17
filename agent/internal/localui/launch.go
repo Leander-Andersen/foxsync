@@ -26,13 +26,20 @@ import (
 // LaunchTTL is how long a launch code works.
 var LaunchTTL = 60 * time.Second
 
+// LaunchCopyTTL is how long a code asked for with ?ttl=long works: the link of "Copy link to foxsync" is pasted
+// into another browser by hand, which takes longer than the automatic open. The client only picks between the two
+// fixed lifetimes; it can never name a duration.
+var LaunchCopyTTL = 5 * time.Minute
+
 type launchCodes struct {
 	mu sync.Mutex
 	m  map[string]time.Time
 }
 
 // NewLaunchCode makes a one-time launch code (128 random bits, valid for LaunchTTL).
-func (s *Server) NewLaunchCode() string {
+func (s *Server) NewLaunchCode() string { return s.newLaunchCode(LaunchTTL) }
+
+func (s *Server) newLaunchCode(ttl time.Duration) string {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
 		panic(err) // no randomness: nothing safe to do
@@ -55,7 +62,7 @@ func (s *Server) NewLaunchCode() string {
 			break
 		}
 	}
-	s.launch.m[code] = now.Add(LaunchTTL)
+	s.launch.m[code] = now.Add(ttl)
 	return code
 }
 
@@ -83,7 +90,11 @@ func (s *Server) LaunchURL(route string) string {
 
 // launch is POST /local-api/launch (bearer token): a fresh launch code for `foxsync gui`, the tray, ...
 func (s *Server) launchHandler(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"code": s.NewLaunchCode()})
+	ttl := LaunchTTL
+	if r.URL.Query().Get("ttl") == "long" {
+		ttl = LaunchCopyTTL
+	}
+	writeJSON(w, 200, map[string]any{"code": s.newLaunchCode(ttl)})
 }
 
 // exchange is POST /local-api/exchange {code}: the page trades its launch code for the session token. It
@@ -122,6 +133,15 @@ func (s *Server) exchange(w http.ResponseWriter, r *http.Request) bool {
 // LaunchURL asks the running GUI server of this user (see EnsureServer) for a fresh one-time address and
 // returns it. route may be "". It never falls back to an address with the session token in it.
 func LaunchURL(ctx context.Context, st *state.State, route string) (string, error) {
+	return launchURL(ctx, st, route, false)
+}
+
+// LaunchURLLong is LaunchURL with the longer code lifetime (LaunchCopyTTL), for a link that is copied and pasted.
+func LaunchURLLong(ctx context.Context, st *state.State, route string) (string, error) {
+	return launchURL(ctx, st, route, true)
+}
+
+func launchURL(ctx context.Context, st *state.State, route string, long bool) (string, error) {
 	sess, err := st.LoadUISession()
 	if err != nil {
 		return "", err
@@ -130,7 +150,11 @@ func LaunchURL(ctx context.Context, st *state.State, route string) (string, erro
 	if err != nil || u.Host == "" {
 		return "", errors.New("bad session address")
 	}
-	resp, err := sessionCall(sess, "POST", "/local-api/launch", 5*time.Second)
+	path := "/local-api/launch"
+	if long {
+		path += "?ttl=long"
+	}
+	resp, err := sessionCall(sess, "POST", path, 5*time.Second)
 	if err != nil {
 		return "", err
 	}

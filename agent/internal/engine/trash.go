@@ -148,8 +148,8 @@ func (e *Engine) selectTrash(sel string) (TrashEntry, error) {
 }
 
 // RestoreTrash moves a trashed profile folder back into its browser's profile folder and registers it again
-// (profiles.ini and the group store). sel is the trash entry name or the profile's name. Refused while the
-// browser runs; a name that is taken gets " (restored)" appended.
+// (profiles.ini and the group store). sel is the trash entry name or the profile's name. Allowed while the
+// browser runs (it only adds); a name that is taken gets " (restored)" appended.
 func (e *Engine) RestoreTrash(ctx context.Context, sel string) (*RestoreTrashResult, error) {
 	t, err := e.selectTrash(sel)
 	if err != nil {
@@ -165,9 +165,6 @@ func (e *Engine) RestoreTrash(ctx context.Context, sel string) (*RestoreTrashRes
 		if root, err = e.KnownRoot(t.Family, ""); err != nil {
 			return nil, err
 		}
-	}
-	if err := rootGuard(root, t.Family); err != nil {
-		return nil, err
 	}
 	dir := t.Dir
 	if dir == "" || strings.ContainsAny(dir, "/\\") || dir == "." || dir == ".." {
@@ -229,8 +226,8 @@ func (e *Engine) RegisterStray(sel, name string) (*NewProfileResult, error) {
 	if !p.Unregistered {
 		return nil, fmt.Errorf("%s is already registered", p.Path)
 	}
-	if err := rootGuard(p.Root, p.Family); err != nil {
-		return nil, err
+	if in, why := inUse(p.Path); in { // only adds an entry for this folder: it must not be open itself
+		return nil, &ErrInUse{Why: why}
 	}
 	_, unlock, lerr := e.lockPath(context.Background(), p.Path)
 	if lerr != nil {
@@ -260,7 +257,8 @@ func (e *Engine) RegisterStray(sel, name string) (*NewProfileResult, error) {
 		return nil, err
 	}
 	e.markOwned(p.Path) // registered by foxsync: it may list this folder again by itself if it drops out later
-	return &NewProfileResult{Family: p.Family, Name: name, Path: p.Path, Root: p.Root}, nil
+	return &NewProfileResult{Family: p.Family, Name: name, Path: p.Path, Root: p.Root,
+		Warnings: withRunningNote(nil, p.Root, p.Family)}, nil
 }
 
 // moveBack renames the trashed folder to dest and lists it in the browser again; on failure it stays in the trash.

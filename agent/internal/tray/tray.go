@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"foxsync/internal/clipboard"
 	_ "image/png" // fyne.io/systray decodes the PNG icons with image.Decode
 	"io"
 	"os"
@@ -168,6 +169,7 @@ func (r *runner) onReady() {
 	line.Disable()
 	systray.AddSeparator()
 	open := systray.AddMenuItem("Open foxsync", "Open the foxsync window in your browser")
+	copyLink := systray.AddMenuItem("Copy link to foxsync", "Copy a one-time address of the foxsync window, to open it in another browser")
 	syncNow := systray.AddMenuItem("Sync now", "Sync every linked profile now")
 	pause := systray.AddMenuItem("Pause syncing", "Stop background syncing until resumed")
 	install := systray.AddMenuItem("Update available", "Install the new foxsync version")
@@ -306,6 +308,8 @@ func (r *runner) onReady() {
 				r.maybeEnsure()
 			case <-open.ClickedCh:
 				r.openGUI()
+			case <-copyLink.ClickedCh:
+				r.copyGUILink()
 			case <-syncNow.ClickedCh:
 				r.syncNow()
 			case <-install.ClickedCh:
@@ -509,6 +513,33 @@ func (r *runner) openGUIAt(route string) {
 		if !localui.OpenBrowser(url) {
 			fmt.Fprintln(r.o.Log, "tray: could not open a browser (no display or no xdg-open)")
 		}
+	}()
+}
+
+// copyGUILink is openGUIAt without the browser: it copies a one-time address valid for five minutes to the
+// clipboard, to paste into another browser, and says so in a notification (with the address itself when copying
+// is impossible).
+func (r *runner) copyGUILink() {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if _, err := localui.EnsureServer(ctx, r.o.St, r.o.Exe); err != nil {
+			fmt.Fprintf(r.o.Log, "tray: cannot start the GUI: %v\n", err)
+			return
+		}
+		url, err := localui.LaunchURLLong(ctx, r.o.St, "")
+		if err != nil {
+			fmt.Fprintf(r.o.Log, "tray: cannot start the GUI: %v\n", err)
+			return
+		}
+		body := "Link copied: paste it into any browser on this computer. It works once, within 5 minutes."
+		if err := clipboard.Copy(url); err != nil {
+			fmt.Fprintf(r.o.Log, "tray: could not copy the link: %v\n", err)
+			body = "The link could not be copied. Open this address in any browser on this computer; it works once, within 5 minutes: " + url
+		}
+		nctx, ncancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer ncancel()
+		_, _ = notify.Send(nctx, "foxsync", body, 10*time.Second)
 	}()
 }
 

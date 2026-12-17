@@ -180,6 +180,7 @@ func (e *Engine) CreateVariant(ctx context.Context, sel, family, rootOverride st
 		return nil, err
 	}
 	res := &VariantResult{Created: true, Root: root}
+	res.Warnings = withRunningNote(res.Warnings, root, family)
 	m := state.Mapping{Path: filepath.Clean(dir), Family: family, LogicalID: src.LogicalID, LogicalName: src.LogicalName}
 	if err := e.fillVariant(ctx, m, seedFrom, res); err != nil {
 		return res, err
@@ -238,9 +239,6 @@ func (e *Engine) JoinEmpty(ctx context.Context, m state.Mapping) (*JoinResult, e
 			return jr, err
 		}
 		return jr, nil
-	}
-	if err := rootGuard(filepath.Dir(m.Path), m.Family); err != nil {
-		return nil, err
 	}
 	own, err := e.API.Head(ctx, m.LogicalID, m.Family)
 	if err != nil {
