@@ -61,5 +61,23 @@ check "profile Work is still in profiles.ini" grep -q 'Name=Work' $FROOT/profile
 check "variant Shop is still in profiles.ini" grep -q 'Name=Shop' $FROOT/profiles.ini
 check "the original entry is intact" grep -q 'Path=old.default-esr' $FROOT/profiles.ini
 check "both new folders exist" bash -c "[ \$(ls -d $FROOT/*.Work $FROOT/*.Shop | wc -l) -eq 2 ]"
+
+echo "##### 5. Firefox is started again and stopped again: the entries survive a second cycle"
+# (Changing the list through Firefox's own profile manager needs a window, so it is not done headless; a second full
+# start/exit cycle is the part that can be asserted: the browser reads and may rewrite profiles.ini and the store.)
+( HOME=$FFHOME MOZ_HEADLESS=1 "$FIREFOX" --headless --no-remote --profile "$FRUN" about:blank >"$SCR/ff-run2.log" 2>&1 & )
+PID2=""
+for i in $(seq 1 40); do PID2=$(ff_pid $FRUN); [ -n "$PID2" ] && break; sleep 0.5; done
+check "Firefox started a second time" test -n "$PID2"
+check "the second pid is firefox" bash -c "ps -o comm= -p '$PID2' | grep -qi firefox"
+sleep 4
+check "profiles.ini still lists both while Firefox runs the second time" bash -c "grep -q 'Name=Work' $FROOT/profiles.ini && grep -q 'Name=Shop' $FROOT/profiles.ini"
+if ps -o comm= -p "$PID2" | grep -qi firefox; then kill -TERM "$PID2"; fi
+for i in $(seq 1 60); do kill -0 "$PID2" 2>/dev/null || break; sleep 0.5; done
+check "Firefox exited the second time" bash -c "! kill -0 $PID2 2>/dev/null"
+check "profile Work survived the second cycle" grep -q 'Name=Work' $FROOT/profiles.ini
+check "variant Shop survived the second cycle" grep -q 'Name=Shop' $FROOT/profiles.ini
+check "the original entry is intact after the second cycle" grep -q 'Path=old.default-esr' $FROOT/profiles.ini
+check "both new folders still exist" bash -c "[ \$(ls -d $FROOT/*.Work $FROOT/*.Shop | wc -l) -eq 2 ]"
 $FS profiles | sc
 finish

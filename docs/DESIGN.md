@@ -2876,7 +2876,7 @@ of the guard is false for adding entries.
 a store row, the `toolkit.profiles.storeID` pref inside the new folder) is allowed while a browser runs in the root,
 as long as the target folder itself is not in use (`discover.InUse` on it). An operation that REMOVES or rewrites
 existing entries keeps the old guard (`rootGuard` / `RootInUse`). Store writes keep their timestamped backup
-(store and `-wal`; `profiles.ini` backups where one was taken) and use a 3 s SQLite busy timeout, so a browser that
+(`VACUUM INTO` one consistent file, with the plain file copy of the store and its `-wal` only as a fallback that the log line names; `profiles.ini` backups where one was taken) and use a 3 s SQLite busy timeout, so a browser that
 holds the database for a moment does not fail the add.
 
 | Site | Decision |
@@ -2903,13 +2903,13 @@ copying is impossible. The launch code is still 128 bits and one-time; `POST /lo
 token, same as before) hands out a code that lives 5 minutes (`LaunchCopyTTL`) instead of 60 s; the client chooses
 only between the two fixed lifetimes. Clipboard (`internal/clipboard`): Linux `wl-copy` (with `WAYLAND_DISPLAY`),
 then `xclip -selection clipboard`, then `xsel --clipboard --input`, text on stdin, the helper is left running to own
-the selection; Windows the Win32 clipboard (`CF_UNICODETEXT`).
+the selection; Windows the Win32 clipboard (`CF_UNICODETEXT`; the call runs on one locked OS thread, because `OpenClipboard` without an owner window belongs to the calling thread, and a failed call reports a clear error even when Windows set no error code). The launch code table holds at most 64 codes; at the cap the oldest code is evicted.
 
 **Tests.** Go: `engine/addwhileopen_test.go` (create with and without a store while a live lock is in the root,
 register stray, delete and AddToSwitcher still refused, a folder that is itself open refused; fails without the
 change), `internal/clipboard` (command selection), `localui` (long code outlives the short one, once only). e2e:
 `e2e-addopen` (real headless Firefox ESR running, `profile create` and `variant create` meanwhile, Firefox stopped by
-the pid in its lock, entries still in `profiles.ini`); `e2e-variant` now expects `variant create` to work with a live
+the pid in its lock, entries still in `profiles.ini`; then a second start and stop of Firefox, entries still there. Changing the list through Firefox's own profile manager needs a window and is not done headless). Go: `discover/storebackup_test.go` (the store backup is one self-contained file holding rows that sit in the `-wal`); `e2e-variant` now expects `variant create` to work with a live
 lock in the root.
 
 ## 55. 0.11.0 resolved conflicts stay resolved (folded base)
@@ -2935,15 +2935,15 @@ after any resolve.
 After a successful `ThreeWay.Resolve` (a commit and the case where the head already had everything), the device stores the local
 manifest L it just merged, per mapping and layer, in `<data>/folded/<hash(mapping)>-<layer>.json` (`state.Folded`): L sealed with the
 profile key exactly like a cached blob (`Keys.SealBlob`), plus the snapshot it was folded into and the real base it was made
-against. It is not the blob cache (that is pruned by age) and the server is not asked to keep L (unreferenced blobs are collected).
+against. The base, the layer and the profile id are also sealed inside the payload and checked when it is opened, so a record file that was copied from another base, layer or profile is ignored. It is not the blob cache (that is pruned by age) and the server is not asked to keep L (unreferenced blobs are collected).
 While the record exists and the real base is still the one it was made against, `pushLayer` uses L instead of the base manifest:
 - as the comparison base (`sameAsBase`): local equal to L is "no change", so with a newer head the layer is `behind` and the head is
   applied once the browser is closed (the fingerprint of the old base is not used then: a local state equal to the old base is a change since the fold);
 - as the merge base (`Conflict.BaseM`): values the owner did not touch since L take the remote side, no conflict; values changed since L
   are real changes against L.
 `Conflict.Base`, the commit's `base` and `merge_parent` stay the real old snapshot id (the server only format-checks the latter).
-The record is cleared in `State.SetBase` (so after every push, restore, adoption, make-current and the lost-base recovery) and when the
-mapping is removed. A record that cannot be read or opened is ignored (old behaviour, one log line); `status --changes` uses L as well.
+The record is cleared in `State.SetBase` (so after every push, restore, adoption, make-current and the lost-base recovery) and whenever the
+mapping is removed (unlink, delete of the profile, a deleted-on-server notice, a failed variant). Reading never deletes: a record made against another base, or one that cannot be read or opened, is only ignored (old behaviour, one log line), because `status --changes` reads it without the profile lock. A merge against a lost base (the stored base snapshot was removed by retention) is folded too, against the base id the device still stores, so a computer with an open browser does not redo the keep-both merge every round. "Use this computer's copy" (make current) takes the conflict lists from the head it commits over, not from the older base.
 
 What L means per use (`baseM` of `pushLayer`):
 | Use | Base used | Why |
@@ -2954,28 +2954,34 @@ What L means per use (`baseM` of `pushLayer`):
 | `withLook`, `Stabilise`, `changeTimes`, `BookmarksPending` | L | all describe "what is unchanged since the last time this computer looked"; L is that moment, and its `changed_at` keeps the dates of values changed before the fold |
 | `merge_parent`, commit `base`, `stamp` parent | the real base | server contract; generations come from L (never lower than the base's) |
 
-### 55.4 Fix 2: resolved entries remain as hidden decisions (safety net)
+### 55.4 Fix 2: resolved entries remain as decided markers (safety net)
 
-`ResolveConflicts` no longer drops a resolved entry. It marks it (`resolved` unix seconds, `resolved_action`, `resolved_by` device id) and
-keeps it in the list; every list and count (`Conflicts`, the status/tray count, `inspect`, the CLI `foxsync conflicts`) skips decided entries.
-So `lostBefore` and the repeat check still recognise the stale losing value, from any computer. For "Use other side" the value that
-was in use is now the loser: for prefs, look, bookmarks and files the entry's `Other` becomes that previous value (`kept` flips, `kept_at`
-and `other_at` swap); for the other kinds the original entry stays as the marker. The three-way list merge treats an entry by
-kind/key/kept/other, so open and decided copies are the same entry and the decided one wins (`mergeConflictLists`): no computer, older
-or newer, brings a decided entry back as open. Decided entries expire like automatic ones (90 days, from the day of the decision, only with a
-plausible clock, never entries of the merge in hand, 50.1). `Blobs()` keeps the loser's chunks of a decided file entry alive for as long as it lives.
+`ResolveConflicts` moves a resolved entry from the manifest's `conflicts` list to a separate list `decided` (`resolved` unix seconds,
+`resolved_action`, `resolved_by` device id on the entry) and no list or count reads it (`Conflicts`, the status/tray count, `inspect`, the
+CLI `foxsync conflicts`). `lostBefore` and the repeat check of `conflictParts` read both lists of the remote head, so the stale losing
+value is still recognised, from any computer. For "Use other side" the value that was in use is now the loser: for prefs, look, bookmarks and
+files the entry's `Other` becomes that previous value (`kept` flips, `kept_at` and `other_at` swap); for the other kinds the original entry stays as the marker.
+An entry that records only some parts (`parts`: a bookmark's title, a look's icon) is compared on those parts only, in both checks, because the stored
+previous value is the merged one and carries the other side's untouched parts, which a stale computer's whole value never equals.
+`Carry` and the three-way merge unite the decided lists of base, remote and local by kind/key/kept/other; an entry that is decided on either side is
+removed from the open list. Decided entries expire 90 days after the decision (only with a plausible clock, 50.1), have their own cap
+(`maxDecided` 500, oldest decisions first) and never push an open entry out of the open cap. `Blobs()` keeps the loser's chunks of a decided file entry alive
+for as long as it lives. A decided entry found in the open list (an early test build wrote them there) is moved to `decided` when the manifest is read.
 
 ### 55.5 Compatibility
 
-No server change. 0.10.x and b.1 to b.3 agents ignore the new fields (struct decoding; tested with an old struct) and show a decided
-entry as an ordinary conflict; resolving it there removes it. An older agent that re-writes the list drops the fields, which opens the
-entry again only if every copy was re-written by old agents. Fix 1 needs nothing from other computers. Not covered: a computer that
-merges after another one used "Make current" (section 43) while its browser is open still merges against its old base until its own first
-folded record exists (it makes one on that first merge).
+No server change. Agents before this change (0.10.x, 0.11.0-b.2/b.3) decode the manifest without the `decided` field and write the `conflicts`
+list back on any push, even a fast-forward (`merge.Carry`). That is why the decisions are in a field of their own and not in `conflicts`: an old
+agent drops the field and nothing becomes open again. What is lost is only the safety net (the decided markers) until a newer agent merges again;
+the folded base (Fix 1) does not depend on other computers. Not covered: a computer that merges after another one used "Make current" (section 43)
+while its browser is open still merges against its old base until its own first folded record exists (it makes one on that first merge).
 
 ### 55.6 Tests
 
 Go: `engine/stick_test.go` (two computers, one browser open: keep current and use other side, with and without the folded base, the head has
 no open conflict and the resolved value, the disk takes it after the close; the same computer resolving and restarting),
-`merge/decided_test.go` (stale loser recognised, never resurrected as open, expiry, old-struct decoding). They fail without the fix
-(open conflict after the first round). e2e: `e2e-merge2` section 10 through the CLI with a fake lock.
+`engine/review4_test.go` (the head as an old agent decodes it has no entry in `conflicts`; a lost base with the browser open is folded and not redone;
+a pref changed and a bookmark deleted after the fold are pushed; `SetBase` clears the record; reading never deletes; the record is bound to base,
+layer and profile; removing a mapping forgets its records; make-current keeps resolved entries resolved),
+`merge/decided_test.go` (stale loser recognised, never resurrected as open, expiry, own cap, `Carry`, old-struct round trip, partial bookmark loser compared on its parts).
+They fail without the fix. e2e: `e2e-merge2` section 10 through the CLI with a fake lock.
