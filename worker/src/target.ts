@@ -175,6 +175,8 @@ export interface Effective {
   server_channel: Channel;
   main_version: string | null;
   beta_version: string | null;
+  /** the oldest agent version that may upload on this answer's channel (see commitFloor); null: no floor */
+  commit_floor: string | null;
 }
 
 /** The newest plain release; when R2 has none, the legacy manifest's version (what agents followed before 0.11). */
@@ -198,6 +200,10 @@ interface Base {
   /** the lock, when it names a published version */
   lock: StoredTarget | null;
   stale: boolean;
+  /** every published plain release, newest first (the legacy manifest's version counts) */
+  plain: string[];
+  /** the administrator's chosen minimum on the main channel (server_settings 'min_main_version'), when still published */
+  minMain: string | null;
 }
 let baseCache: { at: number; v: Base } | null = null;
 
@@ -208,21 +214,100 @@ let baseCache: { at: number; v: Base } | null = null;
  */
 export async function effectiveTarget(env: Env, requested: Channel | null = null, now = Date.now()): Promise<Effective> {
   if (!baseCache || now - baseCache.at >= EFFECTIVE_TTL_MS) {
-    const [av, stored, server] = await Promise.all([availableVersions(env), loadStored(env), loadServerChannel(env)]);
+    const [av, stored, server, minRow] = await Promise.all([availableVersions(env), loadStored(env), loadServerChannel(env), loadMinMain(env)]);
     const lock = stored && av.versions.some((a) => a.version === stored.version) ? stored : null;
-    baseCache = { at: now, v: { server, main: defaultVersion(av), beta: betaVersion(av), lock, stale: stored !== null && lock === null } };
+    const plain = av.versions.map((a) => a.version).filter(isPlain);
+    if (av.legacy && isPlain(av.legacy) && !plain.includes(av.legacy)) plain.push(av.legacy);
+    plain.sort((a, b) => compareVersions(b, a));
+    const minMain = minRow && plain.includes(minRow) ? minRow : null;
+    baseCache = { at: now, v: { server, main: defaultVersion(av), beta: betaVersion(av), lock, stale: stored !== null && lock === null, plain, minMain } };
   }
   const b = baseCache.v;
   const channel = requested ?? b.server;
-  const common = { server_channel: b.server, default_version: b.main, channel, main_version: b.main, beta_version: b.beta };
+  const common = { server_channel: b.server, default_version: b.main, channel, main_version: b.main, beta_version: b.beta, commit_floor: commitFloor(b, channel) };
   if (b.lock) return { version: b.lock.version, rollback: b.lock.rollback, source: "set", stale: false, ...common };
   return { version: channel === "beta" ? b.beta : b.main, rollback: false, source: "default", stale: b.stale, ...common };
+}
+
+/**
+ * The commit floor (DESIGN section 54): the oldest agent version whose uploads the server accepts. Beta: the newest
+ * published version. Main: one release behind the newest plain release (the only one when there is one), or the older
+ * published release the administrator chose. A lock on a lower version lowers it. Nothing published: no floor.
+ */
+function commitFloor(b: Base, channel: Channel): string | null {
+  let f: string | null;
+  if (channel === "beta") f = b.beta;
+  else {
+    f = mainDefaultFloor(b.plain) ?? b.main;
+    if (f && b.minMain && compareVersions(b.minMain, f) < 0) f = b.minMain;
+  }
+  if (f && b.lock && compareVersions(b.lock.version, f) < 0) f = b.lock.version;
+  return f;
+}
+
+/** One release behind the newest plain release; the newest when it is the only one. */
+export function mainDefaultFloor(plain: string[]): string | null {
+  return plain[1] ?? plain[0] ?? null;
+}
+
+async function loadMinMain(env: Env): Promise<string | null> {
+  const r = await env.DB.prepare("SELECT value FROM server_settings WHERE key = 'min_main_version'").first<{ value: string }>();
+  return r && VERSION_RE.test(r.value) ? r.value : null;
+}
+
+/** True when an agent (null = unknown, the old "foxsync-agent/0") may not upload under this floor. */
+export function agentTooOld(version: string | null, floor: string | null): boolean {
+  if (!floor) return false;
+  if (version !== null && version.endsWith("-dev")) return false;
+  return version === null || compareVersions(version, floor) < 0;
+}
+
+/**
+ * Commit routes only. A computer whose agent is older than the floor of its channel gets 426 agent_too_old: the server
+ * cannot read content, so it cannot tell a harmful merge by an old agent from a good one. Everything else (reads, blobs,
+ * the update manifest) keeps working so the agent can fetch its update. A version with the prerelease tag "dev" is a
+ * developer build (never published) and is exempt, which keeps the e2e suite independent of the releases it publishes.
+ */
+export async function requireCommitFloor(env: Env, dev: DeviceCtx, ua: string | null): Promise<void> {
+  const eff = await effectiveTarget(env, deviceChannel(dev.updateChannel, ua));
+  const floor = eff.commit_floor;
+  if (!floor) return;
+  if (!agentTooOld(versionFromUserAgent(ua), floor)) return;
+  throw new HttpError(426, "agent_too_old", { min_version: floor });
+}
+
+/** PUT: body { version: string | null }. A published plain release that the main channel may fall back to; null = one behind the newest. */
+export async function putMinMain(req: Request, env: Env, actor: string): Promise<Response> {
+  const body = await readJson(req);
+  const version = body.version;
+  if (version !== null && (typeof version !== "string" || !VERSION_RE.test(version) || !isPlain(version))) bad("invalid_version");
+  if (version === null) {
+    await env.DB.batch([env.DB.prepare("DELETE FROM server_settings WHERE key = 'min_main_version'"), auditStmt(env, actor, "min_main_version.clear", null)]);
+  } else {
+    const av = await availableVersions(env, true);
+    if (!av.versions.some((a) => a.version === version)) bad("version_not_published", 404);
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO server_settings (key, value, updated_at, updated_by) VALUES ('min_main_version', ?1, ?2, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = ?1, updated_at = ?2, updated_by = ?3`,
+      ).bind(version, Date.now(), actor),
+      auditStmt(env, actor, "min_main_version.set", version),
+    ]);
+  }
+  baseCache = null;
+  return json({ ok: true, version });
 }
 
 /** The server-wide channel (DESIGN section 49.7): the row in server_settings, main when there is none. */
 export async function loadServerChannel(env: Env): Promise<Channel> {
   const r = await env.DB.prepare("SELECT value FROM server_settings WHERE key = 'update_channel'").first<{ value: string }>();
   return r?.value === "beta" ? "beta" : "main";
+}
+
+async function commitFloors(env: Env): Promise<{ main: string | null; beta: string | null; main_default: string | null; main_chosen: string | null; main_options: string[] }> {
+  const [m, be] = await Promise.all([effectiveTarget(env, "main"), effectiveTarget(env, "beta")]);
+  const b = baseCache!.v;
+  return { main: m.commit_floor, beta: be.commit_floor, main_default: mainDefaultFloor(b.plain), main_chosen: b.minMain, main_options: b.plain };
 }
 
 /** PUT: body { channel: "main" | "beta" }. Every computer without an account override follows it. */
@@ -310,6 +395,8 @@ export async function getTargetOverview(env: Env): Promise<Response> {
     default_version: eff.default_version,
     // the two channels and the lock (DESIGN section 49.7): the lock is `stored` (null = none), `target.source` says whether it is in force
     channels: { main: eff.main_version, beta: eff.beta_version },
+    // the minimum agent version for uploads (DESIGN section 54): per channel, and the administrator's choice for main
+    commit_floor: await commitFloors(env),
     server_channel: eff.server_channel,
     available,
     devices_by_version: results.map((r) => ({ version: r.version, count: r.n })),

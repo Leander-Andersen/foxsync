@@ -1,6 +1,7 @@
 import { devBypassEnabled } from "./access";
 import type { DeviceCtx } from "./auth";
 import type { CommitResult } from "./do";
+import { requireCommitFloor } from "./target";
 import { checkCommits, checkStorage, countCommit, quotaExceeded } from "./quota";
 import {
   HEX64_RE,
@@ -338,6 +339,7 @@ async function notOwned(env: Env, accountId: string, ids: string[]): Promise<num
 // ---- commits / snapshots ----
 
 export async function commit(req: Request, env: Env, dev: DeviceCtx, pid: string, layerRaw: string): Promise<Response> {
+  await requireCommitFloor(env, dev, req.headers.get("user-agent"));
   parseUlid(pid);
   const layer = parseLayer(layerRaw);
   const body = await readJson(req, MAX_COMMIT_BYTES);
