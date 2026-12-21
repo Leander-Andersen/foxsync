@@ -218,9 +218,67 @@ func (e *Engine) MakeCurrent(ctx context.Context, lid, layer, sid string) (*Make
 		return nil, fmt.Errorf("load snapshot %s: %w", sid, err)
 	}
 	blobs := src.Blobs()
+	e.keepHeadDecisions(ctx, lid, layer, src)
 	id, replaced, err := e.commitOver(ctx, lid, layer, src, nil, blobs)
 	if err != nil {
 		return nil, err
 	}
 	return &MakeCurrentResult{Layer: layer, Snapshot: id, Replaced: replaced, FromSource: sid}, nil
+}
+
+// keepHeadDecisions makes a manifest that is about to replace the head carry the head's decisions: the open list loses
+// every entry decided on either side, and the decided list is the union. Without it an old snapshot that listed a
+// conflict the owner resolved since would bring it back as open. When the head cannot be read (a refused rollback) the
+// manifest keeps its own lists minus what its own decided list covers.
+func (e *Engine) keepHeadDecisions(ctx context.Context, lid, layer string, src *snapshot.Manifest) {
+	var hm *snapshot.Manifest
+	if head, err := e.API.Head(ctx, lid, layer); err == nil && head != "" {
+		if _, _, m, err := e.LoadHeadManifest(ctx, lid, layer, head); err == nil {
+			hm = m
+		}
+	}
+	dec := append([]snapshot.ConflictEntry(nil), src.Decided...)
+	open := src.Conflicts
+	if hm != nil {
+		dec = unionDecided(hm.Decided, src.Decided)
+		open = hm.Conflicts
+	}
+	src.Conflicts = dropDecidedEntries(open, dec)
+	src.Decided = dec
+}
+
+// decidedKey identifies a decision by what was decided, not by which side held it: Kept depends on who merged.
+func decidedKey(c snapshot.ConflictEntry) string {
+	return c.Kind + "\x00" + c.Key + "\x00" + string(c.Other)
+}
+
+func unionDecided(a, b []snapshot.ConflictEntry) []snapshot.ConflictEntry {
+	var out []snapshot.ConflictEntry
+	seen := map[string]bool{}
+	for _, l := range [][]snapshot.ConflictEntry{a, b} {
+		for _, c := range l {
+			if k := decidedKey(c); !seen[k] {
+				seen[k] = true
+				out = append(out, c)
+			}
+		}
+	}
+	return out
+}
+
+func dropDecidedEntries(open, decided []snapshot.ConflictEntry) []snapshot.ConflictEntry {
+	if len(decided) == 0 {
+		return append([]snapshot.ConflictEntry(nil), open...)
+	}
+	dec := map[string]bool{}
+	for _, c := range decided {
+		dec[decidedKey(c)] = true
+	}
+	var out []snapshot.ConflictEntry
+	for _, c := range open {
+		if !dec[decidedKey(c)] {
+			out = append(out, c)
+		}
+	}
+	return out
 }

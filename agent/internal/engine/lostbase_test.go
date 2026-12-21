@@ -41,6 +41,18 @@ func (s *memServer) newID() string {
 	return string(b)
 }
 
+// deviceTokenSuffix is the 43-character token body of a named computer ("A" -> "A000...").
+func deviceTokenSuffix(name string) string { return name + strings.Repeat("0", 43-len(name)) }
+
+// deviceOfBearer recovers the computer a request came from ("d" for the anonymous default token).
+func deviceOfBearer(h string) string {
+	sfx := strings.TrimPrefix(h, "Bearer fsa_")
+	if len(sfx) != 43 || strings.Trim(sfx, "A") == "" {
+		return "d"
+	}
+	return strings.TrimRight(sfx, "0")
+}
+
 func (s *memServer) handler(t *testing.T) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
@@ -57,7 +69,16 @@ func (s *memServer) handler(t *testing.T) http.Handler {
 		case p == "/api/profiles/deleted":
 			j(200, map[string]any{"profiles": []any{}})
 		case p == "/api/token":
-			j(200, map[string]any{"access_token": fakeTok("fsa_"), "expires_in": 900, "refresh_token": fakeTok("fsr_")})
+			// the access token carries the device: newDevice gives every computer a refresh token made of its name
+			var in struct {
+				RefreshToken string `json:"refresh_token"`
+			}
+			_ = json.Unmarshal(body, &in)
+			sfx := strings.TrimPrefix(in.RefreshToken, "fsr_")
+			if len(sfx) != 43 {
+				sfx = strings.Repeat("A", 43)
+			}
+			j(200, map[string]any{"access_token": "fsa_" + sfx, "expires_in": 900, "refresh_token": "fsr_" + sfx})
 		case strings.HasSuffix(p, "/head"):
 			parts := strings.Split(p, "/") // "", api, profiles, pid, layers, layer, head
 			var h any
@@ -96,7 +117,13 @@ func (s *memServer) handler(t *testing.T) http.Handler {
 				return
 			}
 			id := s.newID()
-			s.snaps[id] = map[string]any{"id": id, "profile_id": parts[3], "layer": parts[5], "device_id": "d", "created_at": time.Now().UnixMilli(), "size": in.Size, "manifest_blob": in.ManifestBlob}
+			s.snaps[id] = map[string]any{"id": id, "profile_id": parts[3], "layer": parts[5], "device_id": deviceOfBearer(r.Header.Get("authorization")), "created_at": time.Now().UnixMilli(), "size": in.Size, "manifest_blob": in.ManifestBlob}
+			if in.Base != nil { // like the Worker: the history keeps the parent and the merge parent
+				s.snaps[id]["parent_id"] = *in.Base
+			}
+			if in.MergeParent != nil {
+				s.snaps[id]["merge_parent_id"] = *in.MergeParent
+			}
 			s.heads[k] = id
 			j(201, map[string]any{"id": id})
 		case strings.HasPrefix(p, "/api/snapshots/"):
@@ -129,7 +156,7 @@ func newDevice(t *testing.T, srv *httptest.Server, keys *crypt.Keys, name string
 	cfg := &state.Config{Server: srv.URL, DeviceID: name, Mappings: []state.Mapping{m}}
 	ks := newKeyState()
 	ks.held["01M99KEY00000000000000000A"] = keys
-	e := &Engine{St: st, Cfg: cfg, ks: ks, API: api.New(base, &memRefresh{tok: fakeTok("fsr_")}), Keys: keys,
+	e := &Engine{St: st, Cfg: cfg, ks: ks, API: api.New(base, &memRefresh{tok: "fsr_" + deviceTokenSuffix(name)}), Keys: keys,
 		Pol: policy.Embedded(), Merger: &ThreeWay{Attempts: 3, Sleep: func(time.Duration) {}}, Out: io.Discard, Err: &bytes.Buffer{}}
 	return e, m
 }

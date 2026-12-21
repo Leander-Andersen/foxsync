@@ -276,10 +276,9 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 				remote = *ae.Head
 			}
 			res.Head = remote
-			// Defensive: the head that beat us may be this very device's own earlier push (a daemon
-			// and a CLI that raced on one state dir). Adopt it instead of calling it a conflict.
-			if remote != "" && e.ownChain(ctx, remote, base) {
-				if r, ok, aerr := e.adoptOwn(ctx, m, l, remote, man, raw, manID); aerr != nil {
+			// A head that holds exactly our content is adopted; everything else merges.
+			if remote != "" {
+				if r, ok, aerr := e.adoptIdentical(ctx, m, l, remote, raw); aerr != nil {
 					return res, aerr
 				} else if ok {
 					r.Layer, r.Deferred, r.Skipped, r.SkippedBefore, r.Files, r.Bytes = res.Layer, res.Deferred, res.Skipped, res.SkippedBefore, res.Files, res.Bytes
@@ -394,70 +393,31 @@ func DeferredOf(res []LayerResult) []string {
 	return out
 }
 
-// ownChain says whether every snapshot from head back to base (exclusive; base "" = the root) was
-// committed by this device as a plain (non-merge) commit. Then nobody else's changes are in it.
-func (e *Engine) ownChain(ctx context.Context, head, base string) bool {
-	cur := head
-	for i := 0; i < 16; i++ {
-		if cur == base {
-			return true
-		}
-		s, err := e.API.GetSnapshot(ctx, cur)
-		if err != nil || s.DeviceID != e.Cfg.DeviceID || s.MergeParentID != nil {
-			return false
-		}
-		if s.ParentID == nil {
-			return base == ""
-		}
-		cur = *s.ParentID
-	}
-	return false
-}
-
-// adoptOwn handles a 409 whose head is our own work: if its manifest equals what we would push, it
-// becomes the base (nothing to commit); otherwise our state is committed on top of it.
-func (e *Engine) adoptOwn(ctx context.Context, m state.Mapping, l layerSpec, remote string, man *snapshot.Manifest, raw []byte, manID string) (LayerResult, bool, error) {
+// adoptIdentical handles a 409 whose head already holds exactly what this device would push (a push whose answer was
+// lost, or two copies that arrived at the same content): the head becomes the base and nothing is committed. Whoever
+// committed the head does not matter. Anything else goes through the three-way merge, never a commit on top: an
+// own-looking head can be a resolve, a make current or a look push, and the other copy of this profile on this computer
+// uses the same device id (DESIGN 56).
+func (e *Engine) adoptIdentical(ctx context.Context, m state.Mapping, l layerSpec, remote string, raw []byte) (LayerResult, bool, error) {
 	res := LayerResult{Layer: l.Name, Head: remote}
-	_, rraw, remoteM, err := e.LoadHeadManifest(ctx, m.LogicalID, l.Name, remote)
+	_, rraw, _, err := e.LoadHeadManifest(ctx, m.LogicalID, l.Name, remote)
 	if err != nil {
 		if _, ok := IsRollback(err); ok {
 			return res, false, err
 		}
-		return res, false, nil // cannot tell: fall back to the normal conflict handling
+		return res, false, nil // cannot tell: the normal merge decides
 	}
-	id := remote
-	if string(snapshot.Canonical(rraw)) == string(snapshot.Canonical(raw)) {
-		res.Status = StUnchanged
-		res.Detail = "adopted snapshot " + remote + " committed by this device"
-	} else {
-		// the manifest was stamped for another parent: stamp it again on top of the remote head
-		e.stamp(man, m.LogicalID, l.Name, remote, remoteM.Gen)
-		raw2, merr := man.Marshal()
-		if merr != nil {
-			return res, false, merr
-		}
-		if manID, merr = e.putManifest(ctx, raw2); merr != nil {
-			return res, false, merr
-		}
-		raw = raw2
-		req := api.CommitReq{Base: &remote, ManifestBlob: manID, Size: man.Size(), Blobs: append(man.Blobs(), manID)}
-		id, err = e.API.Commit(ctx, m.LogicalID, l.Name, req)
-		if err != nil {
-			var ae *api.APIError
-			if errors.As(err, &ae) && ae.Status == 409 {
-				return res, false, nil // moved again: normal conflict handling
-			}
-			return res, false, err
-		}
-		e.noteCommitted(m.LogicalID, l.Name, man)
-		res.Status = StPushed
+	if string(snapshot.Canonical(rraw)) != string(snapshot.Canonical(raw)) {
+		return res, false, nil
 	}
-	if err := e.St.SetBase(m.Key(), l.Name, id); err != nil {
+	if err := e.St.SetBase(m.Key(), l.Name, remote); err != nil {
 		return res, false, err
 	}
-	_ = e.St.SetApplied(m.Key(), l.Name, id, manifestSum(raw))
-	_ = e.St.SetPulled(m.Key(), l.Name, id)
-	res.Snapshot, res.Head = id, id
+	_ = e.St.SetApplied(m.Key(), l.Name, remote, manifestSum(raw))
+	_ = e.St.SetPulled(m.Key(), l.Name, remote)
+	res.Status = StUnchanged
+	res.Detail = "adopted snapshot " + remote + ", it holds the same content"
+	res.Snapshot, res.Head = remote, remote
 	return res, true, nil
 }
 
