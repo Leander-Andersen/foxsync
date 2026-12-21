@@ -165,6 +165,7 @@ add("GET", `${A}/update-target`, "admin", (c) => T.getTargetOverview(c.env));
 add("PUT", `${A}/update-target`, "admin", (c) => T.putTarget(c.req, c.env, c.user.email));
 add("DELETE", `${A}/update-target`, "admin", (c) => T.clearTarget(c.env, c.user.email));
 add("PUT", `${A}/update-channel`, "admin", (c) => T.putServerChannel(c.req, c.env, c.user.email));
+add("PUT", `${A}/min-main-version`, "admin", (c) => T.putMinMain(c.req, c.env, c.user.email));
 add("PUT", `${A}/accounts/:id/update-channel`, "admin", (c) => Adm.setAccountChannel(c.req, c.env, c.user, c.p.id!));
 add("GET", `${A}/audit`, "admin", (c) => Adm.auditPage(c.env, c.url));
 

@@ -174,6 +174,8 @@ export interface AdminApi {
   setAccountChannel(id: string, channel: UpdateChannel | null): Promise<void>;
   /** the channel every computer follows */
   setServerChannel(channel: UpdateChannel): Promise<void>;
+  /** the oldest published release the main channel may sync with (null: one release behind the newest) */
+  setMinMainVersion(version: string | null): Promise<void>;
   /** clear a key's check value and every pending proposal; its devices propose again (WS-13) */
   resetVerifier(id: string, keyId: string): Promise<void>;
   signups(status: "pending" | "approved" | "denied" | "all"): Promise<SignupRequest[]>;
@@ -313,6 +315,9 @@ export function makeRemote(): RemoteBackend {
     },
     async setServerChannel(channel) {
       await http("PUT", A + "update-channel", { channel });
+    },
+    async setMinMainVersion(version) {
+      await http("PUT", A + "min-main-version", { version });
     },
     async merge(target, source) {
       await http("POST", A + `accounts/${enc(target)}/merge`, { source });

@@ -113,6 +113,9 @@ type Daemon struct {
 	disabledLogged bool
 	quotaUntil     time.Time // 0.8.0: a quota refusal holds all work until then
 	quotaMsg       string    // the refusal last logged (log once per change)
+	tooOldUntil    time.Time // 426 agent_too_old: uploads rest until then (cleared by a push that went through)
+	tooOldLogged   bool
+	updateNow      bool // set by setTooOld: the next maybeUpdate checks for an update regardless of the daily stamp
 
 	pushEvery, pollEvery time.Duration // effective intervals (flag > web setting > config > default)
 	cfgAt                time.Time     // last sync-config fetch
@@ -608,11 +611,35 @@ func (d *Daemon) setQuota(ae *api.APIError) {
 	d.dirty = true
 }
 
+// tooOldWait is how long uploads rest after a 426 agent_too_old (the e2e scripts shorten it).
+func tooOldWait() time.Duration { return testknob.Millis("FOXSYNC_TEST_TOOOLD_MS", 10*time.Minute) }
+
+// setTooOld handles 426 agent_too_old (DESIGN section 56): the server refuses uploads from this version. One log line,
+// a note for the tray, the GUI and the CLI, an update check at the next look (maybeUpdate), and no upload attempts
+// for tooOldWait, so the server is not hammered and the log does not fill up. Reads and pulls carry on.
+func (d *Daemon) setTooOld(err error) {
+	d.tooOldUntil = time.Now().Add(tooOldWait())
+	d.updateNow = true
+	msg := api.AgentTooOldMessage
+	if !d.tooOldLogged {
+		d.tooOldLogged = true
+		line := "uploads refused: this version is too old; checking for an update"
+		var ae *api.APIError
+		if errors.As(err, &ae) && ae.MinVersion != "" {
+			line = "uploads refused: this version is too old; the server needs " + ae.MinVersion + " or newer; checking for an update"
+		}
+		d.log("warn", line, "installed", d.Opt.Version)
+		d.notify("foxsync: update needed", msg)
+	}
+	_ = d.St.SaveQuotaNote(&state.QuotaNote{Quota: "agent_too_old", Message: msg, At: time.Now().UnixMilli(), RetryAt: d.tooOldUntil.UnixMilli()})
+	d.dirty = true
+}
+
 // clearQuota runs after a push or sync that went through: the note for the tray and the GUI goes away. quotaMsg is kept
 // so the same refusal coming back is not announced (log line, notification) again and again.
 func (d *Daemon) clearQuota() {
-	if !d.quotaUntil.IsZero() {
-		d.quotaUntil = time.Time{}
+	if !d.quotaUntil.IsZero() || !d.tooOldUntil.IsZero() {
+		d.quotaUntil, d.tooOldUntil, d.tooOldLogged = time.Time{}, time.Time{}, false
 		_ = d.St.SaveQuotaNote(nil)
 	}
 }
@@ -620,6 +647,11 @@ func (d *Daemon) clearQuota() {
 func (d *Daemon) fail(w *watch, m state.Mapping, what string, err error) {
 	if api.IsAccountDisabled(err) {
 		d.setDisabled(err)
+		return
+	}
+	if api.IsAgentTooOld(err) {
+		d.setTooOld(err)
+		w.nextTry = d.tooOldUntil
 		return
 	}
 	if ae, ok := api.AsQuota(err); ok {
@@ -1117,6 +1149,9 @@ func (d *Daemon) maybeUpdate(ctx context.Context, e *engine.Engine) {
 		if _, err := fmt.Sscan(strings.TrimSpace(string(b)), &ts); err == nil && time.Since(time.Unix(ts, 0)) < d.Opt.UpdateEvery {
 			due = false
 		}
+	}
+	if d.updateNow {
+		d.updateNow, due = false, true
 	}
 	if !due && turnedOn && d.St.LoadPendingUpdate(d.Opt.Version) != nil {
 		due = true

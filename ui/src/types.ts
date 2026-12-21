@@ -56,6 +56,8 @@ export interface DeviceInfo {
   /** the agent version this computer reported on its last request (null: older than 0.11 or never) */
   agent_version?: string | null;
   agent_version_at?: number | null;
+  /** this computer is below the minimum version for syncing changes (DESIGN section 56) */
+  too_old_to_sync?: boolean;
   /** key ids this device holds (may be absent from an older server) */
   key_ids?: string[];
   has_wrapped_key: boolean;
@@ -177,6 +179,8 @@ export interface UpdateTargetState {
   default_version: string | null;
   available: { version: string; plain: boolean; min_version: string | null; published_at: string | null }[];
   devices_by_version: { version: string | null; count: number }[];
+  /** the minimum agent version for syncing changes (DESIGN section 56); absent on an older server */
+  commit_floor?: { main: string | null; beta: string | null; main_default: string | null; main_chosen: string | null; main_options: string[] };
 }
 export interface UpdateInfo {
   current: string;

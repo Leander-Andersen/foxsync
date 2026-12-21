@@ -264,7 +264,10 @@ await step("use other side for the pref: prefs.js on B changes to the other valu
   const before = fs.readFileSync(path.join(PB, "prefs.js"), "utf8");
   if (!before.includes('"shared.pref", "B-value"')) return false;
   const art = local.locator('article[aria-label="pref shared.pref"]');
-  await art.getByRole("button", { name: "Use other side" }).click();
+  await art.getByRole("button", { name: "Use other side" }).click(); // picks it; the one Apply button of the page applies it
+  if ((await local.getByTestId("apply-picks").count()) !== 1) throw new Error("expected exactly one Apply button on the page");
+  if (await local.getByTestId("restart-offer").count()) throw new Error("the restart offer must not show while a choice is still unapplied");
+  await local.getByTestId("apply-picks").click();
   await local.getByRole("dialog").getByRole("button", { name: "Apply" }).click();
   await art.waitFor({ state: "detached" });
   const after = fs.readFileSync(path.join(PB, "prefs.js"), "utf8");
@@ -357,7 +360,8 @@ await step("swap to the other side: B's prefs.js gets A's value, the entry is go
   await local.evaluate(() => (location.hash = "#/conflicts"));
   const art = local.getByTestId("resolved-auto").locator('article[aria-label="pref auto.pref"]');
   await art.waitFor();
-  await art.getByRole("button", { name: "Swap to the other side" }).click();
+  await art.getByRole("button", { name: "Swap to the other side" }).click(); // picks it; the page's one Apply applies it
+  await local.getByTestId("apply-picks").click();
   await local.getByRole("dialog").getByRole("button", { name: "Apply" }).click();
   await art.waitFor({ state: "detached" });
   let js = "";
