@@ -86,6 +86,7 @@ func (o *Options) defaults() {
 }
 
 type watch struct {
+	proved                          bool // a round went through since the start
 	known, open                     bool
 	lastPush, lastPoll, lastClosed  time.Time
 	backoff                         time.Duration
@@ -234,12 +235,17 @@ func (d *Daemon) Run(ctx context.Context) error {
 			d.maybeUpdate(ctx, e)
 		}
 	wait:
+		before := time.Now().Round(0) // the wall clock: the monotonic one stands still while the computer sleeps
 		select {
 		case <-ctx.Done():
 			d.log("info", "daemon stopping (signal)")
 			return nil
 		case <-tick.C:
 		case <-wake:
+		}
+		if asleep := time.Now().Round(0).Sub(before); asleep >= resumeGap {
+			// foxsync doctor gives a computer that just woke up time for its first round
+			d.log("info", resumedMsg, "after", asleep.Round(time.Minute))
 		}
 		if !tick.Stop() {
 			select {
@@ -250,6 +256,12 @@ func (d *Daemon) Run(ctx context.Context) error {
 		tick.Reset(d.tickEvery(ino.ok()))
 	}
 }
+
+// A wait that took this long, far longer than any tick, means the computer was asleep or the program was suspended.
+const (
+	resumeGap  = 10 * time.Minute
+	resumedMsg = "resumed after a pause"
+)
 
 // IdleTick is the loop period when inotify reports lock and compatibility.ini changes (PF-11): the
 // timer then only drives the polling intervals, so waking every 5 s buys nothing.
@@ -687,7 +699,19 @@ func (d *Daemon) fail(w *watch, m state.Mapping, what string, err error) {
 	d.log("warn", what+" failed", "profile", m.LogicalID, "family", m.Family, "err", err, "retry_in", w.backoff)
 }
 
-func (d *Daemon) ok(w *watch) { w.backoff, w.nextTry = 0, time.Time{} }
+// ok ends the back-off of a profile and says so in the log: a round with nothing to upload logs nothing else, and
+// foxsync doctor counts an earlier failure as got over only after a later line about the same profile. The same for
+// the first good round since the start, whose failures (if any) were those of the run before.
+func (d *Daemon) ok(w *watch, m state.Mapping) {
+	switch {
+	case w.backoff != 0:
+		d.log("info", "syncing again after a problem", "profile", m.LogicalID, "family", m.Family)
+	case !w.proved:
+		d.log("info", "first round since the start went through", "profile", m.LogicalID, "family", m.Family)
+	}
+	w.proved = true
+	w.backoff, w.nextTry = 0, time.Time{}
+}
 
 // handle runs one round for one linked profile.
 func (d *Daemon) handle(ctx context.Context, e *engine.Engine, m state.Mapping) {
@@ -858,9 +882,9 @@ func (d *Daemon) firstTransfer(ctx context.Context, e *engine.Engine, m state.Ma
 		d.fail(w, m, "first transfer", err)
 		return true
 	}
-	d.ok(w)
+	d.ok(w, m)
 	w.warnedUnsynced = false
-	d.log("info", "first transfer finished; a backup was taken first", "profile", m.LogicalID, "intent", tr.Intent, "backup", filepath.Base(tr.Backup))
+	d.log("info", "first transfer finished; a backup was taken first", "profile", m.LogicalID, "family", m.Family, "intent", tr.Intent, "backup", filepath.Base(tr.Backup))
 	return true
 }
 
@@ -887,8 +911,8 @@ func (d *Daemon) resolveBookmarks(ctx context.Context, e *engine.Engine, m state
 		return true
 	}
 	if done {
-		d.ok(w)
-		d.log("info", "synced bookmarks added to the profile; a backup was taken first", "profile", m.LogicalID)
+		d.ok(w, m)
+		d.log("info", "synced bookmarks added to the profile; a backup was taken first", "profile", m.LogicalID, "family", m.Family)
 	}
 	return true
 }
@@ -904,7 +928,7 @@ func (d *Daemon) push(ctx context.Context, e *engine.Engine, m state.Mapping, w 
 	case err != nil:
 		d.fail(w, m, "push", err)
 	default:
-		d.ok(w)
+		d.ok(w, m)
 		d.clearQuota(committedAny(res))
 		e.NotePushed()
 		d.logResults("pushed while running", m, res)
@@ -927,11 +951,11 @@ func (d *Daemon) sync(ctx context.Context, e *engine.Engine, m state.Mapping, w 
 	case o.Conflict != nil:
 		d.fail(w, m, "sync (conflict)", o.Conflict)
 	default:
-		d.ok(w)
+		d.ok(w, m)
 		d.clearQuota(committedAny(o.Pushed))
 		d.logResults("synced", m, o.Pushed)
 		if o.Applied != nil {
-			d.log("info", "applied remote changes", "profile", m.LogicalID, "layers", len(o.Applied.Applied))
+			d.log("info", "applied remote changes", "profile", m.LogicalID, "family", m.Family, "layers", len(o.Applied.Applied))
 		}
 	}
 }
@@ -952,7 +976,7 @@ func (d *Daemon) logResults(msg string, m state.Mapping, res []engine.LayerResul
 		if r.Status == engine.StUnchanged {
 			continue
 		}
-		d.log("info", msg, "profile", m.LogicalID, "layer", r.Layer, "status", r.Status, "snapshot", r.Snapshot)
+		d.log("info", msg, "profile", m.LogicalID, "family", m.Family, "layer", r.Layer, "status", r.Status, "snapshot", r.Snapshot)
 	}
 }
 
