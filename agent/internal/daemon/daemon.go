@@ -636,12 +636,31 @@ func (d *Daemon) setTooOld(err error) {
 }
 
 // clearQuota runs after a push or sync that went through: the note for the tray and the GUI goes away. quotaMsg is kept
-// so the same refusal coming back is not announced (log line, notification) again and again.
-func (d *Daemon) clearQuota() {
-	if !d.quotaUntil.IsZero() || !d.tooOldUntil.IsZero() {
-		d.quotaUntil, d.tooOldUntil, d.tooOldLogged = time.Time{}, time.Time{}, false
+// so the same refusal coming back is not announced (log line, notification) again and again. The too-old state is only
+// cleared when something was really committed (committed): another profile's push with nothing to upload proves nothing
+// about the server's floor, and clearing on it would announce "update needed" again every retry. A new version starts a
+// new process, which starts without the state.
+func (d *Daemon) clearQuota(committed bool) {
+	changed := false
+	if !d.quotaUntil.IsZero() {
+		d.quotaUntil, changed = time.Time{}, true
+	}
+	if committed && !d.tooOldUntil.IsZero() {
+		d.tooOldUntil, d.tooOldLogged, changed = time.Time{}, false, true
+	}
+	if changed && d.tooOldUntil.IsZero() {
 		_ = d.St.SaveQuotaNote(nil)
 	}
+}
+
+// committedAny says whether a push or sync result holds a layer that went to the server (pushed or merged).
+func committedAny(res []engine.LayerResult) bool {
+	for _, r := range res {
+		if r.Status == engine.StPushed || r.Status == engine.StMerged {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *Daemon) fail(w *watch, m state.Mapping, what string, err error) {
@@ -886,7 +905,7 @@ func (d *Daemon) push(ctx context.Context, e *engine.Engine, m state.Mapping, w 
 		d.fail(w, m, "push", err)
 	default:
 		d.ok(w)
-		d.clearQuota()
+		d.clearQuota(committedAny(res))
 		e.NotePushed()
 		d.logResults("pushed while running", m, res)
 		d.checkWaiting(ctx, e, m, w)
@@ -909,7 +928,7 @@ func (d *Daemon) sync(ctx context.Context, e *engine.Engine, m state.Mapping, w 
 		d.fail(w, m, "sync (conflict)", o.Conflict)
 	default:
 		d.ok(w)
-		d.clearQuota()
+		d.clearQuota(committedAny(o.Pushed))
 		d.logResults("synced", m, o.Pushed)
 		if o.Applied != nil {
 			d.log("info", "applied remote changes", "profile", m.LogicalID, "layers", len(o.Applied.Applied))

@@ -258,6 +258,12 @@ func (e *Engine) syncProfile(ctx context.Context, m state.Mapping) SyncOutcome {
 		out.Note = "conflict; nothing applied locally"
 		return out
 	}
+	// A server that refuses this version's commits (DESIGN section 58) still lets the layers without local changes be read
+	// and restored; the refusal is reported after that.
+	var tooOld error
+	if err != nil && api.IsAgentTooOld(err) {
+		tooOld, err = err, nil
+	}
 	if err != nil {
 		out.Err = err
 		return out
@@ -269,12 +275,14 @@ func (e *Engine) syncProfile(ctx context.Context, m state.Mapping) SyncOutcome {
 		}
 	}
 	if len(behind) == 0 {
+		out.Err = tooOld
 		return out
 	}
 	if out.Pulled, err = e.PullProfile(ctx, m); err != nil {
 		out.Err = err
 		return out
 	}
+	out.Err = tooOld
 	if in, why := inUse(m.Path); in {
 		out.Note = "remote changes downloaded (" + strings.Join(behind, ", ") + "); not applied while the profile is in use (" + why + ")"
 		return out

@@ -122,15 +122,27 @@ func (e *Engine) pushStaged(ctx context.Context, m state.Mapping, idx *snapshot.
 	}
 	var results []LayerResult
 	var conflicts []LayerResult
+	var tooOld error
 	for _, l := range layersOf(m) {
 		r, err := e.pushLayer(ctx, m, st, l)
 		if err != nil {
+			if api.IsAgentTooOld(err) {
+				// the server refuses this version's commits: the other layers are still looked at, so one without local changes
+				// reports "behind" and the caller can restore it (DESIGN section 58)
+				if tooOld == nil {
+					tooOld = fmt.Errorf("layer %s: %w", l.Name, err)
+				}
+				continue
+			}
 			return results, fmt.Errorf("layer %s: %w", l.Name, err)
 		}
 		results = append(results, r)
 		if r.Status == StConflict {
 			conflicts = append(conflicts, r)
 		}
+	}
+	if tooOld != nil {
+		return results, tooOld
 	}
 	if len(conflicts) > 0 {
 		return results, &ConflictError{Layers: conflicts}
