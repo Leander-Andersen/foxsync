@@ -1948,8 +1948,9 @@ seen. Old snapshots stay in the history.
 - `foxsync make-current <synced-profile-id> --layer L --snapshot ID [--yes]`, GUI "Make current…" in the local history:
   the old snapshot's manifest is re-stamped (same chunks) and committed; every computer applies it on its next sync,
   merging its own local changes on top. Refused when retention already removed that version's data.
-- The web app's "Make current…" now explains this and points to the local GUI; the endpoint stays as an admin escape
-  hatch and every use is audited (`profile.set_head`, with the previous head).
+- The web app's "Make current…" now explains this and points to the local GUI. The head route (`POST /app/api/profiles/:pid/layers/:layer/head`)
+  is gone: it answers `410 gone` (review pass 1: it brought an old snapshot's old conflict lists back). Only local test servers that set
+  `ALLOW_HEAD_MOVE` (the e2e Worker, together with the dev bypass) can still use it to simulate an old or hostile server.
 - e2e: `scripts/e2e-makecurrent.sh` reproduces the refusal and both ways out.
 
 ## 44. 0.10.4 bringing synced profiles to a new computer
@@ -2964,8 +2965,8 @@ files the entry's `Other` becomes that previous value (`kept` flips, `kept_at` a
 An entry that records only some parts (`parts`: a bookmark's title, a look's icon) is compared on those parts only, in both checks, because the stored
 previous value is the merged one and carries the other side's untouched parts, which a stale computer's whole value never equals.
 `Carry` and the three-way merge unite the decided lists of base, remote and local by kind/key/kept/other; an entry that is decided on either side is
-removed from the open list. Decided entries expire 90 days after the decision (only with a plausible clock, 50.1), have their own cap
-(`maxDecided` 500, oldest decisions first) and never push an open entry out of the open cap. `Blobs()` keeps the loser's chunks of a decided file entry alive
+removed from the open list. Decided entries never expire by age (pass 1 of the b.5 review: a computer offline for months must not bring a decided conflict back); only their own cap
+(`maxDecided` 5000, oldest decisions first) bounds them, and they never push an open entry out of the open cap. `Blobs()` keeps the loser's chunks of a decided file entry alive
 for as long as it lives. A decided entry found in the open list (an early test build wrote them there) is moved to `decided` when the manifest is read.
 
 ### 55.5 Compatibility
@@ -2994,7 +2995,7 @@ They fail without the fix. e2e: `e2e-merge2` section 10 through the CLI with a f
 - **Make current and a look push** commit over the head the same way; the next own push undid them.
 - **Two copies of one profile on one computer** (Firefox and Waterfox) have the same device id and keep separate bases: one copy's plain push counted as "own" for the other, which then replaced it and lost its common-layer changes.
 
-**What it is now.** `adoptOwn` and `ownChain` are gone. On a 409 the push loads the head; when its canonical manifest equals what this device would push (an answer that was lost, two copies that arrived at the same content) the head becomes the base and nothing is committed, whoever committed it. Anything else goes through `Merger.Resolve`, the normal three-way merge with the decided list and the folded base. A merge where local equals an earlier own push resolves to "local" with no entries, so nothing is lost by dropping the shortcut. One case keeps a narrow use of the "own" idea: a push with no base at all (the state directory was lost) whose head was committed only by this device merges with the head as its base (the local state wins what it changed, the head's open and decided lists are kept) instead of ending in a conflict; it is still a merge.
+**What it is now.** `adoptOwn` and `ownChain` are gone. On a 409 the push loads the head; when its canonical manifest equals what this device would push (an answer that was lost, two copies that arrived at the same content) the head becomes the base and nothing is committed, whoever committed it. Anything else goes through `Merger.Resolve`, the normal three-way merge with the decided list and the folded base. A merge where local equals an earlier own push resolves to "local" with no entries, so nothing is lost by dropping the shortcut. One case keeps a narrow use of the "own" idea: a push with no base at all (the state directory was lost, or a second profile of this computer joined with "merge") whose head was committed only by this device merges as a lost base, like a first transfer: values only one side has are kept, differing values become listed conflicts (the head's open and decided lists are kept) instead of ending in a conflict. The head is never used as the merge base (review pass 1): that read everything the local profile lacked as a deletion and let local differences win silently. A value edited while the state was lost is therefore a listed conflict now, not a silent win.
 
 **Make current** (`MakeCurrent`) reads the head before it commits: the open list is the head's list minus everything decided on either side, and the decided list is the union of both. When the head cannot be read (a refused rollback) the snapshot's own lists are kept minus its own decided entries. The look push already starts from the head manifest, so it keeps the head's lists and only needs the own-push fix.
 
@@ -3006,19 +3007,23 @@ Follow-up to section 55 (merge side).
 
 - **Decision identity.** A conflict or decision is identified by kind, key and the canonical loser, never by `Kept`
   (`Kept` says which computer merged, and "Use other side" flips it). For entries with `Parts` (a bookmark's title, a
-  look's icon) only those parts of the loser count. `entryKey` serves `dropDecided`, `mergeDecidedLists` and
-  `mergeConflictLists` (which now also merges entries that differ only in `Kept`).
+  look's icon) only those parts of the loser count. `merge.EntryKey` serves `DropDecided`, `UnionDecided`, `mergeDecidedLists`,
+  `mergeConflictLists` (which now also merges entries that differ only in `Kept`) and everything in the engine (the engine's own copy
+  that compared raw bytes was removed in review pass 1).
 - **Healing the head.** `nothingToCommit` and `sameAsBase` compare `Canonical`, which ignores `Conflicts` and `Decided`. The
   merger therefore also commits when the merged lists differ from the head's in the way that matters: an open entry of the
   head is closed (decided) or a decision is added (`merge.HealsLists`). Entries that are only new are not counted, so a
-  second run with nothing to change commits nothing. (Push's content-identical adoption keeps the head as it is; it does
-  not go through the merger.)
+  second run with nothing to change commits nothing. Push's content-identical adoption (`adoptIdentical`) is refused when `HealsLists` would commit, so a head with a re-opened or missing decision goes
+  through the merge. Review pass 1 also heals without any commit: `Conflicts` and `needsYou` hide an entry whose decision is in the same manifest and
+  list twins (same `EntryKey`) once, `merge.Carry` (every fast-forward push) drops decided entries and twins from the open list it carries, and
+  `ResolveConflicts` closes the twins of what it resolves. Make current reads the head's lists again on every 409 retry (`commitOver`'s `prepare`),
+  so a decision made at the same moment is not overwritten.
 - **Add-on swaps.** `currentValue` encodes the value in use for `extension` (the field's raw JSON, or the record when the
   key names the add-on) and `extension-file` (the storage `FileEntry`), so "Use other side" flips the entry and records the
   value that really lost; `stampSwapped` dates add-on swaps (`extension:<id>`) like pref swaps.
 - **Change times.** A listed loser stays lost unless the local value is dated after the loss and, for a decision, after
   the decision (`Resolved`). When the change-time state is missing although the computer has synced before (reinstall,
-  relink) and a pref or the look equals a loser the server's head (or the manifest) lists, it is dated no later than its
+  relink) and a pref, the look or any field of an add-on's settings equals a loser the server's head (or the manifest) lists, it is dated no later than its
   base's creation: file times (the browser rewrites prefs.js all the time) say nothing about when it was chosen. Values
   that are not listed losers keep their file times (a freshly linked computer has no state either).
 - **Badge = list.** `needsYou` is the one definition of "Needs you" (open, not a decision, not auto-resolved by this
@@ -3031,7 +3036,7 @@ Follow-up to section 55 (merge side).
 
 **Why.** Old agents (0.10.9, 0.11.0-b.2) re-open conflicts the owner resolved (section 55 and the audit). The server cannot read content, so it cannot tell a harmful old-agent merge from a good one. It can refuse uploads from agents that are too old.
 
-**Rule (Worker, metadata only).** Only `POST /api/profiles/:pid/layers/:layer/commits` checks it. Reads, blobs, the update manifest, enrolment and everything else keep working, so a refused agent can still fetch its update. A too-old agent gets `426 {"error":"agent_too_old","min_version":"x"}`. The agent version is the User-Agent version (`versionFromUserAgent`); 0.10.x sends `foxsync-agent/0`, which is unknown and therefore too old whenever a floor exists.
+**Rule (Worker, metadata only).** Only `POST /api/profiles/:pid/layers/:layer/commits` checks it. Reads, blobs, the update manifest, enrolment and everything else keep working, so a refused agent can still fetch its update. A too-old agent gets `426 {"error":"agent_too_old","min_version":"x"}`. The agent version is the User-Agent version (`versionFromUserAgent`); 0.10.x sends `foxsync-agent/0`, which is unknown. An unknown version is refused only when the floor is a 0.11 build or newer (`agentTooOld`): below that, with only 0.10.9 published, a 0.10.x computer already runs what it would be offered, and refusing it would freeze it. Publish plain 0.11.0 before or together with the Worker that has this rule. A known version below the floor is always offered something newer (the floor never exceeds the served target). The beta floor is the newest published beta, so every beta publish asks beta computers to update (minutes with auto-update).
 
 **The floor follows the computer's effective channel** (account override, else server channel; `effectiveTarget`):
 - beta: the newest published version of any kind;
@@ -3044,9 +3049,9 @@ Versions are ordered with `compareVersions` (0.11.0-b.4 < 0.11.0-b.5 < 0.11.0).
 
 **Admin UI.** Updates shows "Minimum version for syncing": a select on main ("One release behind newest (X)", then older published releases; the general warning "Older versions may have known issues and can cause problems when they sync with newer computers. Use at your own risk." appears when an older one is chosen) and a read-only beta line. The overview (`GET /app/api/overview`) adds `commit_floor` and per computer `too_old_to_sync`; the admin Devices list shows a "too old to sync" pill. `GET .../update-target` returns `commit_floor {main, beta, main_default, main_chosen, main_options}`.
 
-**Agent.** `api.IsAgentTooOld(err)` matches the 426 (`IsAccountDisabled` does not). The daemon (`fail`) then: writes a status note (the quota note file, `quota: "agent_too_old"`) that the tray ("Syncing paused: ..."), the local GUI (Account banner "Update needed") and `foxsync status` ("UPDATE NEEDED: ...") show as "This computer must update before it can sync changes."; makes the next `maybeUpdate` run at once even though today's check ran; rests uploads for 10 minutes (`FOXSYNC_TEST_TOOOLD_MS` shortens it) without growing the backoff or logging again; logs and notifies once. A push that goes through clears the note. The local API maps it to `426 agent_too_old`. `engine/push.go` wraps errors with `%w`, so the 426 reaches the daemon unchanged.
+**Agent.** `api.IsAgentTooOld(err)` matches the 426 (`IsAccountDisabled` does not). The daemon (`fail`) then: writes a status note (the quota note file, `quota: "agent_too_old"`) that the tray ("Syncing paused: ..."), the local GUI (Account banner "Update needed") and `foxsync status` ("UPDATE NEEDED: ...") show as "This computer must update before it can sync changes."; makes the next `maybeUpdate` run at once even though today's check ran; rests uploads for 10 minutes (`FOXSYNC_TEST_TOOOLD_MS` shortens it) without growing the backoff or logging again; logs and notifies once. Only a push or sync that really committed (a pushed or merged layer) clears the state; another profile's push with nothing to upload does not, so the notice does not come back every 10 minutes. A computer that is too old with local changes in one layer still receives the layers it has no local changes in (`pushStaged` goes on with the other layers after a 426 and `syncProfile` restores the ones reported behind); the layer with local changes waits until the computer updates, then the whole profile rests for the 10 minutes. The local API maps it to `426 agent_too_old`. `engine/push.go` wraps errors with `%w`, so the 426 reaches the daemon unchanged.
 
-**Conflicts page.** One "Apply choices (N)" button for the whole page (sticky bar) applies every pick of every group, using the existing per-profile resolve call once per profile and layer snapshot, one after the other. The buttons under each conflict now pick (toggle) instead of acting at once. If one call fails, the picks not yet applied stay. The "Restart the browser" offer moved to the bottom and shows only when nothing on the page needs the user ("All conflicts are resolved. Restart <browser> to load the changes."); until then a one-line note says so. After a restart the page re-reads the conflicts and says "Done. No conflicts left." or how many still need you. Profile-look conflicts keep their own buttons.
+**Conflicts page.** One "Apply choices (N)" button for the whole page (sticky bar) applies every pick of every group, using the existing per-profile resolve call once per profile and layer snapshot, one after the other. The buttons under each conflict now pick (toggle) instead of acting at once. A resolve of one layer pushes first and can move the other layer's head, so a `stale` answer re-reads the conflicts and retries that layer once on the new snapshot (`ui/src/resolveRetry.ts`). If one call fails, the picks not yet applied stay and what went through is shown in a message next to the error. The "Restart the browser" offer moved to the bottom and shows only when nothing on the page needs the user ("All conflicts are resolved. Restart <browser> to load the changes."); until then a one-line note says so. After a restart the page re-reads the conflicts and says "Done. No conflicts left." or how many still need you. Profile-look conflicts keep their own buttons.
 
 **Tests.** `worker/test/workers/commitfloor.test.ts` (every rule, non-commit routes untouched), `api/toold_test.go`, `daemon/toold_test.go`, `ui/tests/gui.mjs` (one Apply button, no restart offer while a pick is unapplied).
 
