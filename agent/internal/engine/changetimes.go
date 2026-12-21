@@ -58,14 +58,8 @@ func (e *Engine) changeTimes(m state.Mapping, layer string, man, base *snapshot.
 	dirty := false
 	seen := map[string]bool{}
 	observe := func(id string, val any, first int64) {
-		if latest > 0 && first > latest {
-			kind, key := "pref", strings.TrimPrefix(id, "pref:")
-			if id == "look" {
-				kind, key = "look", "look"
-			}
-			if (kind == "look" || strings.HasPrefix(id, "pref:")) && merge.IsListedLoser(listed, kind, key, val) {
-				first = latest
-			}
+		if latest > 0 && first > latest && (listedLoser(listed, id, val)) {
+			first = latest
 		}
 		raw, _ := json.Marshal(val)
 		sum := sha256.Sum256(raw)
@@ -174,4 +168,24 @@ func (e *Engine) headListed(lid, layer string) []snapshot.ConflictEntry {
 		return nil
 	}
 	return append(append([]snapshot.ConflictEntry(nil), hm.Conflicts...), hm.Decided...)
+}
+
+// listedLoser says whether the observed value (change-time id "pref:<name>", "look" or "extension:<id>") is the loser of
+// an entry in listed. An add-on counts when any field of its settings is a listed loser (entries are per field:
+// kind "extension", key "extension:<id>#<field>").
+func listedLoser(listed []snapshot.ConflictEntry, id string, val any) bool {
+	switch {
+	case id == "look":
+		return merge.IsListedLoser(listed, "look", "look", val)
+	case strings.HasPrefix(id, "pref:"):
+		return merge.IsListedLoser(listed, "pref", strings.TrimPrefix(id, "pref:"), val)
+	case strings.HasPrefix(id, "extension:"):
+		fields, _ := val.(map[string]json.RawMessage)
+		for k, v := range fields {
+			if merge.IsListedLoser(listed, "extension", id+"#"+k, v) {
+				return true
+			}
+		}
+	}
+	return false
 }
