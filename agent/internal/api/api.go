@@ -41,7 +41,7 @@ type APIError struct {
 	Head   *string // set on 409 commit conflicts
 	Retry  int     // interval hint on 428
 
-	// 426 agent_too_old: the oldest agent version the server accepts uploads from (DESIGN section 54).
+	// 426 agent_too_old: the oldest agent version the server accepts uploads from (DESIGN section 56).
 	MinVersion string
 
 	// 429 quota_exceeded (0.8.0): which limit, its size, how much is used, and (per-day commit limit) seconds until it resets.

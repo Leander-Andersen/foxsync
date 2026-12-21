@@ -268,7 +268,7 @@ export async function overview(env: Env, accountId: string, full: boolean, agent
         update_channel: string | null;
       }
     | undefined;
-  // the minimum agent version for uploads on this account's channel (DESIGN section 54); a computer below it is shown as too old
+  // the minimum agent version for uploads on this account's channel (DESIGN section 56); a computer below it is shown as too old
   let commitFloor: string | null = null;
   try {
     commitFloor = (await effectiveTarget(env, acc?.update_channel === "main" || acc?.update_channel === "beta" ? acc.update_channel : null)).commit_floor;

@@ -199,7 +199,7 @@ export function UpdateControl() {
   );
 }
 
-/** The oldest version whose computers may upload changes (DESIGN section 54). Self-contained: only reads `commit_floor`. */
+/** The oldest version whose computers may upload changes (DESIGN section 56). Self-contained: only reads `commit_floor`. */
 function MinimumToSync({ f, busy, onPick }: { f: NonNullable<UpdateTargetState["commit_floor"]>; busy: boolean; onPick: (v: string) => void }) {
   const at = f.main_default ? f.main_options.indexOf(f.main_default) : -1;
   const older = at >= 0 ? f.main_options.slice(at + 1) : [];

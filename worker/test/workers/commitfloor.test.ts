@@ -4,7 +4,7 @@ import { setReleasePubkeyForTests } from "../../src/agent";
 import { resetTargetCache } from "../../src/target";
 import { ADMIN, call, enrollDevice, jsonOf, newProfile, putBlob } from "./helpers";
 
-// The commit floor (DESIGN section 54): uploads from a too-old agent are refused with 426 agent_too_old, nothing else is.
+// The commit floor (DESIGN section 56): uploads from a too-old agent are refused with 426 agent_too_old, nothing else is.
 
 let pair: CryptoKeyPair;
 const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));

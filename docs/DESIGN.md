@@ -2985,3 +2985,26 @@ a pref changed and a bookmark deleted after the fold are pushed; `SetBase` clear
 layer and profile; removing a mapping forgets its records; make-current keeps resolved entries resolved),
 `merge/decided_test.go` (stale loser recognised, never resurrected as open, expiry, own cap, `Carry`, old-struct round trip, partial bookmark loser compared on its parts).
 They fail without the fix. e2e: `e2e-merge2` section 10 through the CLI with a fake lock.
+
+## 56. b.5 commit floor (minimum agent version for uploads) and the one-Apply Conflicts page
+
+**Why.** Old agents (0.10.9, 0.11.0-b.2) re-open conflicts the owner resolved (section 55 and the audit). The server cannot read content, so it cannot tell a harmful old-agent merge from a good one. It can refuse uploads from agents that are too old.
+
+**Rule (Worker, metadata only).** Only `POST /api/profiles/:pid/layers/:layer/commits` checks it. Reads, blobs, the update manifest, enrolment and everything else keep working, so a refused agent can still fetch its update. A too-old agent gets `426 {"error":"agent_too_old","min_version":"x"}`. The agent version is the User-Agent version (`versionFromUserAgent`); 0.10.x sends `foxsync-agent/0`, which is unknown and therefore too old whenever a floor exists.
+
+**The floor follows the computer's effective channel** (account override, else server channel; `effectiveTarget`):
+- beta: the newest published version of any kind;
+- main: one release behind the newest published plain release (the only one when there is one). An administrator may pick an older published plain release (`server_settings` key `min_main_version`, `PUT /app/api/admin/min-main-version {version|null}`); no new table, so no D1 migration was needed. A choice that is no longer published is ignored;
+- a version lock (`update_target`) lowers the floor to the locked version when that is lower, never raises it;
+- nothing published on the channel: no floor.
+Versions are ordered with `compareVersions` (0.11.0-b.4 < 0.11.0-b.5 < 0.11.0).
+
+**Dev and e2e builds.** An agent whose version ends in `-dev` (the Makefile's `0.2.0-dev`) is exempt. It is never published, real computers never run it, and the e2e scripts that publish releases (update, target, rollback) keep working whatever versions they publish. The e2e default (nothing published) has no floor at all.
+
+**Admin UI.** Updates shows "Minimum version for syncing": a select on main ("One release behind newest (X)", then older published releases; the general warning "Older versions may have known issues and can cause problems when they sync with newer computers. Use at your own risk." appears when an older one is chosen) and a read-only beta line. The overview (`GET /app/api/overview`) adds `commit_floor` and per computer `too_old_to_sync`; the admin Devices list shows a "too old to sync" pill. `GET .../update-target` returns `commit_floor {main, beta, main_default, main_chosen, main_options}`.
+
+**Agent.** `api.IsAgentTooOld(err)` matches the 426 (`IsAccountDisabled` does not). The daemon (`fail`) then: writes a status note (the quota note file, `quota: "agent_too_old"`) that the tray ("Syncing paused: ..."), the local GUI (Account banner "Update needed") and `foxsync status` ("UPDATE NEEDED: ...") show as "This computer must update before it can sync changes."; makes the next `maybeUpdate` run at once even though today's check ran; rests uploads for 10 minutes (`FOXSYNC_TEST_TOOOLD_MS` shortens it) without growing the backoff or logging again; logs and notifies once. A push that goes through clears the note. The local API maps it to `426 agent_too_old`. `engine/push.go` wraps errors with `%w`, so the 426 reaches the daemon unchanged.
+
+**Conflicts page.** One "Apply choices (N)" button for the whole page (sticky bar) applies every pick of every group, using the existing per-profile resolve call once per profile and layer snapshot, one after the other. The buttons under each conflict now pick (toggle) instead of acting at once. If one call fails, the picks not yet applied stay. The "Restart the browser" offer moved to the bottom and shows only when nothing on the page needs the user ("All conflicts are resolved. Restart <browser> to load the changes."); until then a one-line note says so. After a restart the page re-reads the conflicts and says "Done. No conflicts left." or how many still need you. Profile-look conflicts keep their own buttons.
+
+**Tests.** `worker/test/workers/commitfloor.test.ts` (every rule, non-commit routes untouched), `api/toold_test.go`, `daemon/toold_test.go`, `ui/tests/gui.mjs` (one Apply button, no restart offer while a pick is unapplied).

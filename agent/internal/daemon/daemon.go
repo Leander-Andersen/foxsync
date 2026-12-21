@@ -614,7 +614,7 @@ func (d *Daemon) setQuota(ae *api.APIError) {
 // tooOldWait is how long uploads rest after a 426 agent_too_old (the e2e scripts shorten it).
 func tooOldWait() time.Duration { return testknob.Millis("FOXSYNC_TEST_TOOOLD_MS", 10*time.Minute) }
 
-// setTooOld handles 426 agent_too_old (DESIGN section 54): the server refuses uploads from this version. One log line,
+// setTooOld handles 426 agent_too_old (DESIGN section 56): the server refuses uploads from this version. One log line,
 // a note for the tray, the GUI and the CLI, an update check at the next look (maybeUpdate), and no upload attempts
 // for tooOldWait, so the server is not hammered and the log does not fill up. Reads and pulls carry on.
 func (d *Daemon) setTooOld(err error) {

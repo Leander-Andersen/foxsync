@@ -11,7 +11,7 @@ import (
 	"foxsync/internal/state"
 )
 
-// A 426 agent_too_old on an upload (DESIGN section 54): a status note, an update check at once even though today's check
+// A 426 agent_too_old on an upload (DESIGN section 56): a status note, an update check at once even though today's check
 // ran, no upload retries for a while, and no account-disabled handling.
 func TestTooOldChecksForUpdateAtOnceAndRests(t *testing.T) {
 	d, e, log, _ := updDaemon(t, true)
