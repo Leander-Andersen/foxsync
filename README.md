@@ -51,4 +51,13 @@ domain and generate your own release signing key (`agent/scripts/gen-signing-key
 `agent/internal/release/pubkey.pem` is the maintainer's public key, so agents built from this repository only accept
 updates signed by the maintainer until you replace it with yours and build your own release.
 
-Licensed under the Apache License 2.0. See [LICENSE](LICENSE).
+## License
+
+foxsync is source available, not open source. It is licensed under the
+[PolyForm Noncommercial License 1.0.0](LICENSE): you may use, change and share it for any noncommercial purpose, and
+every copy you pass on must include the license and the `Required Notice:` lines in [NOTICE](NOTICE). Commercial use
+needs a separate license from the copyright holder. This summary is not the license; the text in [LICENSE](LICENSE) is
+what applies.
+
+Versions up to and including v0.11.0-b.5 were published under the Apache License 2.0 and stay available under it.
+Bundled third-party components keep their own licenses, see [NOTICE](NOTICE).
