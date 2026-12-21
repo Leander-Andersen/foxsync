@@ -255,11 +255,18 @@ async function loadMinMain(env: Env): Promise<string | null> {
   return r && VERSION_RE.test(r.value) ? r.value : null;
 }
 
-/** True when an agent (null = unknown, the old "foxsync-agent/0") may not upload under this floor. */
+/**
+ * True when an agent may not upload under this floor. An unknown version (null: 0.10.x sends "foxsync-agent/0") is
+ * refused only when the floor is a 0.11 build or newer: below that floor the agent runs a release that is as new as the
+ * server offers (its update target is not newer than what it runs), so refusing it would freeze it with nothing to update
+ * to. A known version is below the floor only when the floor is itself what the update target serves or older, so it is
+ * always offered something newer.
+ */
 export function agentTooOld(version: string | null, floor: string | null): boolean {
   if (!floor) return false;
   if (version !== null && version.endsWith("-dev")) return false;
-  return version === null || compareVersions(version, floor) < 0;
+  if (version === null) return compareVersions(floor, "0.11.0-b.0") >= 0;
+  return compareVersions(version, floor) < 0;
 }
 
 /**

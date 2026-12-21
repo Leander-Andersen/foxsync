@@ -81,10 +81,17 @@ describe("commit floor", () => {
     expect((await commit(s, agent("0.11.0"))).status).not.toBe(426);
   });
 
-  it("unknown user agent (0.10.x sends foxsync-agent/0) is too old whenever a floor exists", async () => {
+  it("unknown user agent (0.10.x sends foxsync-agent/0) is too old once the floor is a 0.11 build or newer", async () => {
     await publish("0.11.0", true);
     const s = await setup();
     for (const ua of ["foxsync-agent/0", null, "curl/8"]) expect((await commit(s, ua)).status).toBe(426);
+  });
+
+  it("with only 0.10.9 published, a 0.10.x computer (unknown user agent) is not frozen: its update target is what it runs", async () => {
+    await publish("0.10.9", true);
+    const s = await setup();
+    for (const ua of ["foxsync-agent/0", null, "Go-http-client/1.1"]) expect((await commit(s, ua)).status).not.toBe(426);
+    expect((await commit(s, agent("0.10.8"))).status).toBe(426); // a known older version still has 0.10.9 to update to
   });
 
   it("beta: the floor is the newest published beta", async () => {
