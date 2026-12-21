@@ -226,9 +226,6 @@ func osName(goos string) string {
 	return goos
 }
 
-// bg names the background program in words that fit the system: Windows users never meet "daemon", "cron" or "systemd".
-func (e *Env) bg() string { return "background sync" }
-
 // matches reports whether a mapping is selected by the --profile filter.
 func matches(m state.Mapping, sel string) bool {
 	if sel == "" {

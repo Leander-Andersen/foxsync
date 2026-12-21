@@ -162,8 +162,8 @@ if command -v pwsh >/dev/null 2>&1; then
   # pwsh on Linux has no Task Scheduler and no Run key, so its section 3 warns; that is the only warning on a healthy computer
   check "as a file: the exit status is the worst result (1: only the Windows-only startup check warns)" bash -c "[ $rc -eq 1 ] && [ \$(grep -c '^  WARN' $SCR/field-ps.out) -eq 1 ] && grep -q 'nothing starts foxsync' $SCR/field-ps.out && grep -q '25 passed, 0 warning(s), 0 failed' $SCR/field-ps.out"
   check "...lists the copy, the report path, and no secret" bash -c "grep -q 'one copy of foxsync' $SCR/field-ps.out && grep -q 'Report file:' $SCR/field-ps.out && ! grep -E 'fsr_|fsa_|fsrk1' $SCR/field-ps.out $SCR/rep-ps.txt"
-  out=$(FOXSYNC_PSFILE=$H/doctor.ps1 FOXSYNC_DOCTOR_REPORT=$SCR/rep-ps2.txt pwsh -NoProfile -Command 'Get-Content $env:FOXSYNC_PSFILE -Raw | Invoke-Expression; "AFTER-IEX status=$LASTEXITCODE"' 2>&1 < /dev/null)
-  check "piped to Invoke-Expression the session continues after the script (no exit)" bash -c "echo '$out' | grep -q 'AFTER-IEX status=1'"
+  FOXSYNC_PSFILE=$H/doctor.ps1 FOXSYNC_DOCTOR_REPORT=$SCR/rep-ps2.txt pwsh -NoProfile -Command 'Get-Content $env:FOXSYNC_PSFILE -Raw | Invoke-Expression; "AFTER-IEX status=$LASTEXITCODE"' > $SCR/field-iex.out 2>&1 < /dev/null
+  check "piped to Invoke-Expression the session continues after the script (no exit) with the status in LASTEXITCODE" grep -q 'AFTER-IEX status=1' $SCR/field-iex.out
   PATH=$SCR/oldbin:/usr/bin:/bin FOXSYNC_DOCTOR_REPORT=$SCR/rep-ps3.txt pwsh -NoProfile -File $H/doctor.ps1 > $SCR/field-ps3.out 2>&1; rc=$?
   check "an agent too old for doctor: exit 2 and a plain message" bash -c "[ $rc -eq 2 ] && grep -q 'too old to know' $SCR/field-ps3.out"
 else
