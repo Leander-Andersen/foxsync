@@ -66,6 +66,9 @@ sleep 2 # the edit is newer than the head it is merged with (changes are dated t
 setpref $PA/prefs.js browser.startup.homepage '"https://after-state-loss.example/"'
 $FS push > $SCR/a2.out 2> $SCR/a2.err; rc=$?
 sc < $SCR/a2.out
-check "changed content: merged with the own head (both kept), no conflict, edit still on disk" bash -c "[ $rc -eq 0 ] && ! grep -qi conflict $SCR/a2.out && grep -q 'merged with remote head' $SCR/a2.out && grep -q after-state-loss $PA/prefs.js"
+# Without a base nothing says which side changed (the head must not be the base: everything the profile lacks would read as a
+# deletion), so the server's value stays and this computer's different value is saved as a listed conflict, never dropped.
+# Changed in review pass 1: it used to win silently by taking the head as the base.
+check "changed content: merged with the own head (no base: both kept), the edit is not lost" bash -c "[ $rc -eq 0 ] && grep -q 'merged with remote head' $SCR/a2.out && $FS conflicts | grep -q after-state-loss"
 export FOXSYNC_HOME=$HOMEB; LID=$(python3 -I -c "import json;print([m for m in json.load(open('$HOMEA/.config/foxsync/config.json'))['mappings']][0]['logical_id'])")
 finish
