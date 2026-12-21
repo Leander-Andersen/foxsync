@@ -1,5 +1,13 @@
 foxsync
-Copyright 2026 Leander Andersen
+
+Required Notice: Copyright 2026 Leander Thormodsrud Andersen (https://github.com/Leander-Andersen/foxsync)
+
+Licensed under the PolyForm Noncommercial License 1.0.0, see LICENSE or
+https://polyformproject.org/licenses/noncommercial/1.0.0
+Commercial licenses: support@andersen-it.no
+
+Versions up to and including v0.11.0-b.5 were published under the Apache License 2.0
+(https://www.apache.org/licenses/LICENSE-2.0) and stay available under it.
 
 This product bundles the IBM Plex Sans and IBM Plex Mono fonts (in the built GUI,
 agent/internal/uiassets/dist), Copyright 2017-2019 IBM Corp., licensed under the
