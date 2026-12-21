@@ -1,5 +1,7 @@
 import type { DeviceCtx } from "./auth";
 import { getUsage } from "./quota";
+import { resolveLatest } from "./agent";
+import { agentTooOld, effectiveTarget } from "./target";
 import { fullBy } from "./retention";
 import { growthPerDay } from "./usageDaily";
 import {
@@ -189,7 +191,7 @@ export async function overview(env: Env, accountId: string, full: boolean, agent
        FROM device_variants v JOIN devices d ON d.id = v.device_id WHERE d.account_id = ?1 LIMIT 5000`,
   )
     .bind(accountId),
-    env.DB.prepare("SELECT id, name, primary_key_id, sync_requested_at, push_every_min, poll_every_min, sync_paused, auto_update FROM accounts WHERE id = ?1").bind(accountId),
+    env.DB.prepare("SELECT id, name, primary_key_id, sync_requested_at, push_every_min, poll_every_min, sync_paused, auto_update, update_channel FROM accounts WHERE id = ?1").bind(accountId),
     env.DB.prepare("SELECT key_id FROM account_keys WHERE account_id = ?1 ORDER BY key_id").bind(accountId),
   ];
   // the usage figures read other tables: run them next to the batch, not after it
@@ -264,8 +266,19 @@ export async function overview(env: Env, accountId: string, full: boolean, agent
         poll_every_min: number | null;
         sync_paused: number;
         auto_update: number | null;
+        update_channel: string | null;
       }
     | undefined;
+  // the minimum agent version for uploads on this account's channel (DESIGN section 58); a computer below it is shown as too old
+  let commitFloor: string | null = null;
+  let legacyServed: string | null = null; // what a computer that reports no version is served as its update
+  try {
+    commitFloor = (await effectiveTarget(env, acc?.update_channel === "main" || acc?.update_channel === "beta" ? acc.update_channel : null)).commit_floor;
+    // a computer that reports no version sends no channel header: it is served the server's channel
+    legacyServed = (await resolveLatest(env, "foxsync-agent/0", null)).target?.version ?? null;
+  } catch {
+    /* no release data: no floor */
+  }
 
   // the account's own growth trend (last 14 daily points) and the day its storage limit would be reached; only this account's rows are read
   const perDay = growth.get(accountId) ?? 0;
@@ -276,6 +289,7 @@ export async function overview(env: Env, accountId: string, full: boolean, agent
   };
   return json({
     now,
+    commit_floor: commitFloor,
     account: acc
       ? {
           usage,
@@ -307,6 +321,7 @@ export async function overview(env: Env, accountId: string, full: boolean, agent
         revoked_at: d.revoked_at,
         agent_version: d.agent_version,
         agent_version_at: d.agent_version_at,
+        too_old_to_sync: d.revoked_at === null && agentTooOld(d.agent_version, commitFloor, legacyServed),
         key_ids,
         has_wrapped_key: key_ids.length > 0,
         variants: byDev.get(d.id) ?? [],

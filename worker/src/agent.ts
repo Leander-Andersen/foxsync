@@ -77,6 +77,55 @@ export function isLinuxOnlyAgent(ua: string | null): boolean {
   return ua === "foxsync-agent/0" || /^Go-http-client\//.test(ua ?? "");
 }
 
+/**
+ * What the "latest manifest" request of an agent is answered with: the manifest file (without .sig), the file that vouches
+ * for it and the target announced with it. Shared by serveAgent and the commit floor (which needs the version an agent is
+ * actually served, DESIGN section 58).
+ */
+export async function resolveLatest(env: Env, ua: string | null, channel: Channel | null): Promise<{ base: string; gate: string; target: Effective | undefined }> {
+  let base = "agent/manifest.json";
+  let gate = "agent/manifest.json";
+  let target: Effective | undefined;
+  try {
+    await ensureSchema(env);
+    target = await effectiveTarget(env, channel);
+    if (target.version) {
+      const own = `agent/${target.version}/manifest.json`;
+      if ((await env.BLOBS.head(own)) && (await env.BLOBS.head(own + ".sig"))) {
+        if (await manifestVerified(env, own)) {
+          base = own;
+          gate = own;
+          if (isLinuxOnlyAgent(ua)) {
+            const lin = `agent/${target.version}/manifest-linux.json`;
+            if (await manifestVerified(env, lin)) {
+              base = lin;
+              gate = lin;
+            } else {
+              // no Linux-only manifest for this build: an old agent cannot read the full one, so it keeps the
+              // legacy manifest (a plain release, Linux files only) and is told that version
+              base = "agent/manifest.json";
+              gate = "agent/manifest.json";
+              const lv = await legacyVersionOf(env);
+              if (lv) target = { ...target, version: lv, rollback: false, source: "default" };
+            }
+          }
+        } else {
+          // the target's own manifest does not verify (tampered or half uploaded): serve the legacy one and announce
+          // ITS version, so agents are not told to expect a manifest that is not served
+          console.error("agent_target_manifest_unverified");
+          const lv = await legacyVersionOf(env);
+          if (lv) target = { ...target, version: lv, rollback: false, source: "default" };
+        }
+      }
+    }
+  } catch {
+    target = undefined; // no D1: serve the legacy manifest as before
+    base = "agent/manifest.json";
+    gate = "agent/manifest.json";
+  }
+  return { base, gate, target };
+}
+
 export async function serveAgent(env: Env, path: string, ua: string | null = null, channel: Channel | null = null): Promise<Response> {
   let key: string;
   let cache: string;
@@ -84,45 +133,11 @@ export async function serveAgent(env: Env, path: string, ua: string | null = nul
   let target: Effective | undefined;
   if (path === "/agent/manifest.json" || path === "/agent/manifest.json.sig") {
     // the manifest of the version the administrator chose (DESIGN section 49); the legacy file while nothing else exists
-    key = path.slice(1);
     cache = "no-cache";
-    try {
-      await ensureSchema(env);
-      target = await effectiveTarget(env, channel);
-      if (target.version) {
-        const own = `agent/${target.version}/manifest.json`;
-        if ((await env.BLOBS.head(own)) && (await env.BLOBS.head(own + ".sig"))) {
-          if (await manifestVerified(env, own)) {
-            key = path.endsWith(".sig") ? own + ".sig" : own;
-            gate = own;
-            if (isLinuxOnlyAgent(ua)) {
-              const lin = `agent/${target.version}/manifest-linux.json`;
-              if (await manifestVerified(env, lin)) {
-                key = path.endsWith(".sig") ? lin + ".sig" : lin;
-                gate = lin;
-              } else {
-                // no Linux-only manifest for this build: an old agent cannot read the full one, so it keeps the
-                // legacy manifest (a plain release, Linux files only) and is told that version
-                key = path.slice(1);
-                gate = "agent/manifest.json";
-                const lv = await legacyVersionOf(env);
-                if (lv) target = { ...target, version: lv, rollback: false, source: "default" };
-              }
-            }
-          } else {
-            // the target's own manifest does not verify (tampered or half uploaded): serve the legacy one and announce
-            // ITS version, so agents are not told to expect a manifest that is not served
-            console.error("agent_target_manifest_unverified");
-            const lv = await legacyVersionOf(env);
-            if (lv) target = { ...target, version: lv, rollback: false, source: "default" };
-          }
-        }
-      }
-    } catch {
-      target = undefined; // no D1: serve the legacy manifest as before
-      key = path.slice(1);
-      gate = "agent/manifest.json";
-    }
+    const r = await resolveLatest(env, ua, channel);
+    target = r.target;
+    gate = r.gate;
+    key = path.endsWith(".sig") ? r.base + ".sig" : r.base;
   } else {
     const m = /^\/agent\/([^/]+)\/([^/]+)$/.exec(path);
     if (!m || !VERSION_RE.test(m[1]!) || !FILE_RE.test(m[2]!) || m[2]!.includes("..")) {

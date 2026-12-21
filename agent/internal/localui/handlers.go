@@ -84,6 +84,8 @@ func mapErr(err error) (int, apiError) {
 		return 412, apiError{"not_enrolled", "This device is not set up yet. Open foxsync and follow the setup steps (the command-line equivalent is `foxsync enroll --server <origin>`)."}
 	case errors.Is(err, errLocked):
 		return 423, apiError{"locked", "This device has no encryption key yet, so it cannot read profile content. Finish the setup: approve the key from another device of your account, or enter your recovery key (command line: `foxsync unlock`)."}
+	case api.IsAgentTooOld(err):
+		return 426, apiError{"agent_too_old", api.AgentTooOldMessage}
 	case api.IsAccountDisabled(err):
 		return 403, apiError{"account_disabled", "This account was disabled by an administrator. Nothing syncs until it is enabled again."}
 	case keyPin(err) != nil:

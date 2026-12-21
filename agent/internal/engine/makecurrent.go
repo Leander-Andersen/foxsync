@@ -33,13 +33,28 @@ type MakeCurrentResult struct {
 }
 
 // commitOver commits a stamped manifest on top of the current head of (lid, layer), retrying once if another device
-// committed in between. The head's own manifest is never loaded: it may be the very snapshot this device refuses.
-func (e *Engine) commitOver(ctx context.Context, lid, layer string, man *snapshot.Manifest, refs []snapshot.ChunkRef, blobs []string) (id, replaced string, err error) {
+// committed in between. The head's manifest is only read for its conflict lists (prepare gets it, nil when it cannot be
+// read: it may be the very snapshot this device refuses). prepare runs again on every attempt with the head that attempt
+// commits on, so a decision made at the same moment is not overwritten with the lists of an older head.
+func (e *Engine) commitOver(ctx context.Context, lid, layer string, man *snapshot.Manifest, refs []snapshot.ChunkRef, prepare func(head *snapshot.Manifest)) (id, replaced string, err error) {
 	for attempt := 0; attempt < 3; attempt++ {
 		head, err := e.API.Head(ctx, lid, layer)
 		if err != nil {
 			return "", "", err
 		}
+		if prepare != nil {
+			var hm *snapshot.Manifest
+			if head != "" {
+				if _, _, m, herr := e.LoadHeadManifest(ctx, lid, layer, head); herr == nil {
+					hm = m
+				}
+			}
+			prepare(hm)
+		}
+		if err := e.dropUnavailableLosers(ctx, man); err != nil {
+			return "", "", err
+		}
+		blobs := man.Blobs() // after prepare: the lists it put in decide what the commit declares
 		e.stamp(man, lid, layer, head)
 		raw, err := man.Marshal()
 		if err != nil {
@@ -176,17 +191,16 @@ func (e *Engine) useLocalLayer(ctx context.Context, m state.Mapping, st *snapsho
 	st.CarryDeferred(man, baseM, l.Target)
 	snapshot.CarryUnstorable(man, baseM)
 	merge.Carry(man, baseM, time.Now().Unix())
-	// the commit goes over the head, so the audit lists come from the head: the old base would bring entries the owner
-	// resolved since back as open
-	if head, herr := e.API.Head(ctx, m.LogicalID, l.Name); herr == nil && head != "" {
-		if _, _, hm, herr := e.LoadHeadManifest(ctx, m.LogicalID, l.Name, head); herr == nil {
-			man.Conflicts = append([]snapshot.ConflictEntry(nil), hm.Conflicts...)
-			man.Decided = append([]snapshot.ConflictEntry(nil), hm.Decided...)
-		}
-	}
 	e.withLook(m, man, baseM, l.Target)
 	man.Stabilise(baseM)
-	id, replaced, err := e.commitOver(ctx, m.LogicalID, l.Name, man, refs, man.Blobs())
+	// the commit goes over the head, so the audit lists come from the head that attempt commits on (read again on a
+	// retry): the old base would bring entries the owner resolved since back as open
+	id, replaced, err := e.commitOver(ctx, m.LogicalID, l.Name, man, refs, func(hm *snapshot.Manifest) {
+		if hm != nil {
+			man.Decided = dropRestoredDecisions(man, merge.UnionDecided(hm.Decided))
+			man.Conflicts = dropRestoredOpen(man, merge.DropDecided(hm.Conflicts, man.Decided))
+		}
+	})
 	if err != nil {
 		return res, err
 	}
@@ -217,10 +231,102 @@ func (e *Engine) MakeCurrent(ctx context.Context, lid, layer, sid string) (*Make
 	if err != nil {
 		return nil, fmt.Errorf("load snapshot %s: %w", sid, err)
 	}
-	blobs := src.Blobs()
-	id, replaced, err := e.commitOver(ctx, lid, layer, src, nil, blobs)
+	id, replaced, err := e.commitOver(ctx, lid, layer, src, nil, func(hm *snapshot.Manifest) { keepHeadDecisions(hm, src) })
 	if err != nil {
 		return nil, err
 	}
 	return &MakeCurrentResult{Layer: layer, Snapshot: id, Replaced: replaced, FromSource: sid}, nil
+}
+
+// keepHeadDecisions makes a manifest that is about to replace the head carry the head's decisions: the open list loses
+// every entry decided on either side (and twins), and the decided list is the union. Without it an old snapshot that
+// listed a conflict the owner resolved since would bring it back as open. When the head cannot be read (hm is nil, a
+// refused rollback) the manifest keeps its own lists minus what its own decided list covers.
+func keepHeadDecisions(hm, src *snapshot.Manifest) {
+	dec := merge.UnionDecided(src.Decided)
+	open := src.Conflicts
+	if hm != nil {
+		dec = merge.UnionDecided(hm.Decided, src.Decided)
+		open = hm.Conflicts
+	}
+	dec = dropRestoredDecisions(src, dec)
+	src.Conflicts = dropRestoredOpen(src, merge.DropDecided(open, dec))
+	src.Decided = dec
+}
+
+// dropRestoredDecisions removes the decisions whose loser is the value the manifest now holds: making a version current
+// (or using this computer's copy) brings that value back on purpose, so it is a new decision and the old one must not
+// stay to treat the value as lost (a stale computer's deletion of it would otherwise win silently).
+func dropRestoredDecisions(man *snapshot.Manifest, dec []snapshot.ConflictEntry) []snapshot.ConflictEntry {
+	var out []snapshot.ConflictEntry
+	for _, d := range dec {
+		if cur, ok := currentValue(man, d); ok && string(cur) != "null" && merge.IsListedLoser([]snapshot.ConflictEntry{d}, d.Kind, d.Key, cur) {
+			continue
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// dropUnavailableLosers removes the open file-conflict entries whose losing content the server no longer has (retention
+// removed it). Such an entry can no longer be swapped in, and keeping it would make every commit of the layer fail on the
+// blob it declares. Content the manifest itself uses is never touched: a missing one stays an error.
+func (e *Engine) dropUnavailableLosers(ctx context.Context, man *snapshot.Manifest) error {
+	content := map[string]bool{}
+	for _, f := range man.FileEntries() {
+		for _, c := range f.Chunks {
+			content[c] = true
+		}
+	}
+	var ids []string
+	for _, c := range man.Conflicts {
+		if f, ok := c.OtherFile(); ok {
+			for _, id := range f.Chunks {
+				if !content[id] {
+					ids = append(ids, id)
+				}
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	missing, err := e.API.BlobsMissing(ctx, ids)
+	if err != nil {
+		return err
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	var keep []snapshot.ConflictEntry
+	for _, c := range man.Conflicts {
+		drop := false
+		if f, ok := c.OtherFile(); ok {
+			for _, id := range f.Chunks {
+				if missing[id] && !content[id] {
+					drop = true
+				}
+			}
+		}
+		if drop {
+			e.warnf("the saved other version of %s is no longer on the server (retention removed it), so its conflict entry was dropped", c.Key)
+			continue
+		}
+		keep = append(keep, c)
+	}
+	man.Conflicts = keep
+	return nil
+}
+
+// dropRestoredOpen removes the open entries whose loser is the value the manifest now holds (the value was brought back on
+// purpose, so there is nothing left to choose between).
+func dropRestoredOpen(man *snapshot.Manifest, open []snapshot.ConflictEntry) []snapshot.ConflictEntry {
+	var out []snapshot.ConflictEntry
+	for _, c := range open {
+		if cur, ok := currentValue(man, c); ok && string(cur) != "null" && merge.IsListedLoser([]snapshot.ConflictEntry{c}, c.Kind, c.Key, cur) {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
 }

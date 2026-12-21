@@ -18,6 +18,7 @@ import (
 	"foxsync/internal/api"
 	"foxsync/internal/discover"
 	"foxsync/internal/fsutil"
+	"foxsync/internal/places"
 	"foxsync/internal/policy"
 	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
@@ -144,6 +145,9 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	if _, ok := layers[policy.Common]; ok && !isChromium(m) {
 		// bookmarks that could not be written must not be taken for "deleted" by the next push (see pushLayer)
 		e.setBookmarksPending(m, res.BookmarksPending)
+	}
+	if _, ok := layers[policy.Common]; !ok && !isChromium(m) && writesPlaces(layers) {
+		e.reapplyBookmarks(ctx, m)
 	}
 	// Restoring an OLD snapshot is a revert: the profile now holds old content, and the base is the
 	// current remote head, so the next push commits the old content on top of the head (a normal
@@ -365,5 +369,42 @@ func unchangedOnDisk(profile string, idx *snapshot.FileIndex) func(string, snaps
 		}
 		sig, ok := snapshot.SigOfPath(filepath.Join(profile, rel))
 		return ok && sig == ie.Sig && sig.Size == fe.Size && fs.FileMode(sig.Mode).Perm() == snapshot.ClampFileMode(fe.Mode)
+	}
+}
+
+// writesPlaces says whether a restore writes places.sqlite as a file (it is part of the browser's own layer).
+func writesPlaces(layers map[string]*snapshot.Manifest) bool {
+	for _, man := range layers {
+		if _, ok := man.Files["places.sqlite"]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// reapplyBookmarks writes the bookmarks of the common layer this computer is on (its folded merge, else its base) into
+// places.sqlite again. A restore of only the browser's own layer replaces places.sqlite with the copy another computer
+// uploaded, and that copy's bookmarks can be older than the common layer: a bookmark merged or resolved since would be
+// undone on disk, and the next push would send the old bookmark back up (DESIGN section 59).
+func (e *Engine) reapplyBookmarks(ctx context.Context, m state.Mapping) {
+	base, _ := e.St.Base(m.Key(), "common")
+	if base == "" {
+		return
+	}
+	man, _ := e.loadFolded(m, "common", base)
+	if man == nil {
+		var err error
+		if _, _, man, err = e.LoadManifest(ctx, m.LogicalID, "common", base); err != nil {
+			e.warnf("bookmarks of %s not re-applied after the restore: %v", m.Path, err)
+			e.setBookmarksPending(m, true)
+			return
+		}
+	}
+	if man == nil || man.Bookmarks == nil {
+		return
+	}
+	if _, err := places.Apply(filepath.Join(m.Path, "places.sqlite"), man.Bookmarks); err != nil {
+		e.warnf("bookmarks of %s not re-applied after the restore: %v", m.Path, err)
+		e.setBookmarksPending(m, true)
 	}
 }

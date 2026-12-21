@@ -113,6 +113,9 @@ type Daemon struct {
 	disabledLogged bool
 	quotaUntil     time.Time // 0.8.0: a quota refusal holds all work until then
 	quotaMsg       string    // the refusal last logged (log once per change)
+	tooOldUntil    time.Time // 426 agent_too_old: uploads rest until then (cleared by a push that went through)
+	tooOldLogged   bool
+	updateNow      bool // set by setTooOld: the next maybeUpdate checks for an update regardless of the daily stamp
 
 	pushEvery, pollEvery time.Duration // effective intervals (flag > web setting > config > default)
 	cfgAt                time.Time     // last sync-config fetch
@@ -608,18 +611,66 @@ func (d *Daemon) setQuota(ae *api.APIError) {
 	d.dirty = true
 }
 
+// tooOldWait is how long uploads rest after a 426 agent_too_old (the e2e scripts shorten it).
+func tooOldWait() time.Duration { return testknob.Millis("FOXSYNC_TEST_TOOOLD_MS", 10*time.Minute) }
+
+// setTooOld handles 426 agent_too_old (DESIGN section 58): the server refuses uploads from this version. One log line,
+// a note for the tray, the GUI and the CLI, an update check at the next look (maybeUpdate), and no upload attempts
+// for tooOldWait, so the server is not hammered and the log does not fill up. Reads and pulls carry on.
+func (d *Daemon) setTooOld(err error) {
+	d.tooOldUntil = time.Now().Add(tooOldWait())
+	d.updateNow = true
+	msg := api.AgentTooOldMessage
+	if !d.tooOldLogged {
+		d.tooOldLogged = true
+		line := "uploads refused: this version is too old; checking for an update"
+		var ae *api.APIError
+		if errors.As(err, &ae) && ae.MinVersion != "" {
+			line = "uploads refused: this version is too old; the server needs " + ae.MinVersion + " or newer; checking for an update"
+		}
+		d.log("warn", line, "installed", d.Opt.Version)
+		d.notify("foxsync: update needed", msg)
+	}
+	_ = d.St.SaveQuotaNote(&state.QuotaNote{Quota: "agent_too_old", AgentVersion: d.Opt.Version, Message: msg, At: time.Now().UnixMilli(), RetryAt: d.tooOldUntil.UnixMilli()})
+	d.dirty = true
+}
+
 // clearQuota runs after a push or sync that went through: the note for the tray and the GUI goes away. quotaMsg is kept
-// so the same refusal coming back is not announced (log line, notification) again and again.
-func (d *Daemon) clearQuota() {
+// so the same refusal coming back is not announced (log line, notification) again and again. The too-old state is only
+// cleared when something was really committed (committed): another profile's push with nothing to upload proves nothing
+// about the server's floor, and clearing on it would announce "update needed" again every retry. A new version starts a
+// new process, which starts without the state.
+func (d *Daemon) clearQuota(committed bool) {
+	changed := false
 	if !d.quotaUntil.IsZero() {
-		d.quotaUntil = time.Time{}
+		d.quotaUntil, changed = time.Time{}, true
+	}
+	if committed && !d.tooOldUntil.IsZero() {
+		d.tooOldUntil, d.tooOldLogged, changed = time.Time{}, false, true
+	}
+	if changed && d.tooOldUntil.IsZero() {
 		_ = d.St.SaveQuotaNote(nil)
 	}
+}
+
+// committedAny says whether a push or sync result holds a layer that went to the server (pushed or merged).
+func committedAny(res []engine.LayerResult) bool {
+	for _, r := range res {
+		if r.Status == engine.StPushed || r.Status == engine.StMerged {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *Daemon) fail(w *watch, m state.Mapping, what string, err error) {
 	if api.IsAccountDisabled(err) {
 		d.setDisabled(err)
+		return
+	}
+	if api.IsAgentTooOld(err) {
+		d.setTooOld(err)
+		w.nextTry = d.tooOldUntil
 		return
 	}
 	if ae, ok := api.AsQuota(err); ok {
@@ -854,7 +905,7 @@ func (d *Daemon) push(ctx context.Context, e *engine.Engine, m state.Mapping, w 
 		d.fail(w, m, "push", err)
 	default:
 		d.ok(w)
-		d.clearQuota()
+		d.clearQuota(committedAny(res))
 		e.NotePushed()
 		d.logResults("pushed while running", m, res)
 		d.checkWaiting(ctx, e, m, w)
@@ -877,7 +928,7 @@ func (d *Daemon) sync(ctx context.Context, e *engine.Engine, m state.Mapping, w 
 		d.fail(w, m, "sync (conflict)", o.Conflict)
 	default:
 		d.ok(w)
-		d.clearQuota()
+		d.clearQuota(committedAny(o.Pushed))
 		d.logResults("synced", m, o.Pushed)
 		if o.Applied != nil {
 			d.log("info", "applied remote changes", "profile", m.LogicalID, "layers", len(o.Applied.Applied))
@@ -1117,6 +1168,9 @@ func (d *Daemon) maybeUpdate(ctx context.Context, e *engine.Engine) {
 		if _, err := fmt.Sscan(strings.TrimSpace(string(b)), &ts); err == nil && time.Since(time.Unix(ts, 0)) < d.Opt.UpdateEvery {
 			due = false
 		}
+	}
+	if d.updateNow {
+		d.updateNow, due = false, true
 	}
 	if !due && turnedOn && d.St.LoadPendingUpdate(d.Opt.Version) != nil {
 		due = true

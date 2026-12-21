@@ -30,6 +30,9 @@ type keyState struct {
 	// need no per-layer request; conflicts memoises the (immutable) conflict count of a head manifest.
 	heads     map[string]map[string]string
 	conflicts map[string]int
+	// ownHist remembers per snapshot id whether its whole history was written by this device (snapshots never change), so a
+	// push that keeps meeting the same unchanged head does not walk the history every round.
+	ownHist map[string]bool
 
 	pending     []PendingKey // keys the server offered that this device does not trust (DESIGN section 31)
 	primaryNote string       // set when the server's primary key id was not adopted, or changed to another trusted key

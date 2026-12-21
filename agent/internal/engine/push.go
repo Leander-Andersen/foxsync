@@ -122,15 +122,27 @@ func (e *Engine) pushStaged(ctx context.Context, m state.Mapping, idx *snapshot.
 	}
 	var results []LayerResult
 	var conflicts []LayerResult
+	var tooOld error
 	for _, l := range layersOf(m) {
 		r, err := e.pushLayer(ctx, m, st, l)
 		if err != nil {
+			if api.IsAgentTooOld(err) {
+				// the server refuses this version's commits: the other layers are still looked at, so one without local changes
+				// reports "behind" and the caller can restore it (DESIGN section 58)
+				if tooOld == nil {
+					tooOld = fmt.Errorf("layer %s: %w", l.Name, err)
+				}
+				continue
+			}
 			return results, fmt.Errorf("layer %s: %w", l.Name, err)
 		}
 		results = append(results, r)
 		if r.Status == StConflict {
 			conflicts = append(conflicts, r)
 		}
+	}
+	if tooOld != nil {
+		return results, tooOld
 	}
 	if len(conflicts) > 0 {
 		return results, &ConflictError{Layers: conflicts}
@@ -276,17 +288,28 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 				remote = *ae.Head
 			}
 			res.Head = remote
-			// Defensive: the head that beat us may be this very device's own earlier push (a daemon
-			// and a CLI that raced on one state dir). Adopt it instead of calling it a conflict.
-			if remote != "" && e.ownChain(ctx, remote, base) {
-				if r, ok, aerr := e.adoptOwn(ctx, m, l, remote, man, raw, manID); aerr != nil {
+			// A head that holds exactly our content is adopted; everything else merges.
+			if remote != "" {
+				if r, ok, aerr := e.adoptIdentical(ctx, m, l, remote, raw, man); aerr != nil {
 					return res, aerr
 				} else if ok {
 					r.Layer, r.Deferred, r.Skipped, r.SkippedBefore, r.Files, r.Bytes = res.Layer, res.Deferred, res.Skipped, res.SkippedBefore, res.Files, res.Bytes
 					return r, nil
 				}
 			}
-			mid, merr := e.Merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: base, RemoteHead: remote, Local: man, Refs: refs, LostBase: lostBase, BaseM: folded})
+			// This computer has no base at all. When the head is made only of its own commits the merge may go ahead
+			// without one (a lost base), keeping both sides: values only one side has are kept, differing ones become
+			// listed conflicts. The head is never used as the base: that would read everything the local profile lacks as
+			// a deletion and let the local differences win silently.
+			noBaseOK := lostBase
+			if base == "" && remote != "" {
+				own, oerr := e.ownHistory(ctx, remote)
+				if oerr != nil {
+					return res, oerr
+				}
+				noBaseOK = noBaseOK || own
+			}
+			mid, merr := e.Merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: base, RemoteHead: remote, Local: man, Refs: refs, LostBase: noBaseOK, BaseM: folded})
 			if merr != nil {
 				if !errors.Is(merr, ErrConflict) {
 					return res, merr
@@ -394,71 +417,89 @@ func DeferredOf(res []LayerResult) []string {
 	return out
 }
 
-// ownChain says whether every snapshot from head back to base (exclusive; base "" = the root) was
-// committed by this device as a plain (non-merge) commit. Then nobody else's changes are in it.
-func (e *Engine) ownChain(ctx context.Context, head, base string) bool {
-	cur := head
-	for i := 0; i < 16; i++ {
-		if cur == base {
-			return true
-		}
-		s, err := e.API.GetSnapshot(ctx, cur)
-		if err != nil || s.DeviceID != e.Cfg.DeviceID || s.MergeParentID != nil {
-			return false
-		}
-		if s.ParentID == nil {
-			return base == ""
-		}
-		cur = *s.ParentID
-	}
-	return false
-}
-
-// adoptOwn handles a 409 whose head is our own work: if its manifest equals what we would push, it
-// becomes the base (nothing to commit); otherwise our state is committed on top of it.
-func (e *Engine) adoptOwn(ctx context.Context, m state.Mapping, l layerSpec, remote string, man *snapshot.Manifest, raw []byte, manID string) (LayerResult, bool, error) {
+// adoptIdentical handles a 409 whose head already holds exactly what this device would push (a push whose answer was
+// lost, or two copies that arrived at the same content): the head becomes the base and nothing is committed. Whoever
+// committed the head does not matter. Anything else goes through the three-way merge, never a commit on top: an
+// own-looking head can be a resolve, a make current or a look push, and the other copy of this profile on this computer
+// uses the same device id (DESIGN 56).
+func (e *Engine) adoptIdentical(ctx context.Context, m state.Mapping, l layerSpec, remote string, raw []byte, local *snapshot.Manifest) (LayerResult, bool, error) {
 	res := LayerResult{Layer: l.Name, Head: remote}
-	_, rraw, remoteM, err := e.LoadHeadManifest(ctx, m.LogicalID, l.Name, remote)
+	_, rraw, rm, err := e.LoadHeadManifest(ctx, m.LogicalID, l.Name, remote)
 	if err != nil {
 		if _, ok := IsRollback(err); ok {
 			return res, false, err
 		}
-		return res, false, nil // cannot tell: fall back to the normal conflict handling
+		return res, false, nil // cannot tell: the normal merge decides
 	}
-	id := remote
-	if string(snapshot.Canonical(rraw)) == string(snapshot.Canonical(raw)) {
-		res.Status = StUnchanged
-		res.Detail = "adopted snapshot " + remote + " committed by this device"
-	} else {
-		// the manifest was stamped for another parent: stamp it again on top of the remote head
-		e.stamp(man, m.LogicalID, l.Name, remote, remoteM.Gen)
-		raw2, merr := man.Marshal()
-		if merr != nil {
-			return res, false, merr
-		}
-		if manID, merr = e.putManifest(ctx, raw2); merr != nil {
-			return res, false, merr
-		}
-		raw = raw2
-		req := api.CommitReq{Base: &remote, ManifestBlob: manID, Size: man.Size(), Blobs: append(man.Blobs(), manID)}
-		id, err = e.API.Commit(ctx, m.LogicalID, l.Name, req)
-		if err != nil {
-			var ae *api.APIError
-			if errors.As(err, &ae) && ae.Status == 409 {
-				return res, false, nil // moved again: normal conflict handling
-			}
-			return res, false, err
-		}
-		e.noteCommitted(m.LogicalID, l.Name, man)
-		res.Status = StPushed
+	if string(snapshot.Canonical(rraw)) != string(snapshot.Canonical(raw)) {
+		return res, false, nil
 	}
-	if err := e.St.SetBase(m.Key(), l.Name, id); err != nil {
+	// the lists are not part of Canonical: a head that still lists an entry somebody decided (or lists it twice), or
+	// lacks a decision this computer holds, needs the merge to heal it
+	healed := *local
+	healed.Decided = merge.UnionDecided(rm.Decided, local.Decided)
+	healed.Conflicts = merge.DropDecided(rm.Conflicts, healed.Decided)
+	if merge.HealsLists(&healed, rm) {
+		return res, false, nil
+	}
+	if err := e.St.SetBase(m.Key(), l.Name, remote); err != nil {
 		return res, false, err
 	}
-	_ = e.St.SetApplied(m.Key(), l.Name, id, manifestSum(raw))
-	_ = e.St.SetPulled(m.Key(), l.Name, id)
-	res.Snapshot, res.Head = id, id
+	_ = e.St.SetApplied(m.Key(), l.Name, remote, manifestSum(raw))
+	_ = e.St.SetPulled(m.Key(), l.Name, remote)
+	res.Status = StUnchanged
+	res.Detail = "adopted snapshot " + remote + ", it holds the same content"
+	res.Snapshot, res.Head = remote, remote
 	return res, true, nil
+}
+
+// maxOwnHistory bounds the walk of ownHistory: far beyond any real history, so only a broken server can reach it.
+const maxOwnHistory = 100000
+
+// ownHistory says whether every snapshot from head back to the root was committed by this device. It only decides
+// whether a push without any base may merge keeping both sides; it never allows committing over the head. The walk goes
+// to the root (a long history of one computer is the normal case of a lost base), and fails with an error rather than
+// guessing when it is longer than maxOwnHistory.
+func (e *Engine) ownHistory(ctx context.Context, head string) (bool, error) {
+	cached := func(id string) (bool, bool) {
+		e.ks.mu.Lock()
+		defer e.ks.mu.Unlock()
+		v, ok := e.ks.ownHist[id]
+		return v, ok
+	}
+	var visited []string
+	remember := func(res bool) {
+		e.ks.mu.Lock()
+		defer e.ks.mu.Unlock()
+		if e.ks.ownHist == nil || len(e.ks.ownHist) > 4096 {
+			e.ks.ownHist = map[string]bool{}
+		}
+		for _, id := range visited {
+			e.ks.ownHist[id] = res
+		}
+	}
+	cur := head
+	for i := 0; i < maxOwnHistory; i++ {
+		if v, ok := cached(cur); ok {
+			remember(v)
+			return v, nil
+		}
+		s, err := e.API.GetSnapshot(ctx, cur)
+		if err != nil {
+			return false, nil // not remembered: it may work next time
+		}
+		visited = append(visited, cur)
+		if s.DeviceID != e.Cfg.DeviceID {
+			remember(false)
+			return false, nil
+		}
+		if s.ParentID == nil {
+			remember(true)
+			return true, nil
+		}
+		cur = *s.ParentID
+	}
+	return false, fmt.Errorf("the history of this profile is longer than %d snapshots, so it cannot be checked whether only this computer wrote it; run `foxsync pull` then `foxsync restore` to take the server's side", maxOwnHistory)
 }
 
 func orNone(s string) string {

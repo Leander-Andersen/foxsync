@@ -151,10 +151,16 @@ func (m *merger) bookmarks(b, l, r *places.Tree) *places.Tree {
 				if bok && samePart(ln, bn) {
 					continue // only touched (time stamp, position): the deletion stands
 				}
+				if m.lostBefore("bookmark", g, ln, ln.Modified/1_000_000) {
+					continue // the owner decided the deletion over this very bookmark: it stays deleted
+				}
 				pick = "l"
 				m.conflictAt("bookmark", g, "local", nil, ln.Modified/1_000_000, rt/1_000_000)
 			default:
 				if bok && samePart(rn, bn) {
+					continue
+				}
+				if m.lostBefore("bookmark", g, rn, rn.Modified/1_000_000) {
 					continue
 				}
 				pick = "r"

@@ -22,6 +22,14 @@ export function UpdateControl() {
     }
   };
 
+  const saveMin = async (v: string) => {
+    const r = await a.run(async () => (await adm().setMinMainVersion(v === "" ? null : v), true));
+    if (r) {
+      toast(v === "" ? "Main: computers must run the version one release behind the newest to sync changes." : `Main: computers must run ${v} or newer to sync changes.`);
+      st.reload();
+    }
+  };
+
   const saveChannel = async (c: UpdateChannel) => {
     const r = await a.run(async () => (await adm().setServerChannel(c), true));
     if (r) {
@@ -71,6 +79,8 @@ export function UpdateControl() {
               </p>
             </div>
           </section>
+
+          {d.commit_floor && <MinimumToSync f={d.commit_floor} busy={a.busy} onPick={saveMin} />}
 
           <section class="block" aria-label="Target version">
             <header>
@@ -186,5 +196,48 @@ export function UpdateControl() {
         </ConfirmDialog>
       )}
     </>
+  );
+}
+
+/** The oldest version whose computers may upload changes (DESIGN section 58). Self-contained: only reads `commit_floor`. */
+function MinimumToSync({ f, busy, onPick }: { f: NonNullable<UpdateTargetState["commit_floor"]>; busy: boolean; onPick: (v: string) => void }) {
+  const at = f.main_default ? f.main_options.indexOf(f.main_default) : -1;
+  const older = at >= 0 ? f.main_options.slice(at + 1) : [];
+  const chosen = f.main_chosen ?? "";
+  return (
+    <section class="block" aria-label="Minimum version for syncing">
+      <header>
+        <h3>Minimum version for syncing</h3>
+        <span class="sub">A computer below it can still download changes but cannot upload until it updates</span>
+      </header>
+      <div class="card pad stack" data-testid="commit-floor">
+        <div class="stack">
+          <label for="min-main">Main channel</label>
+          <select
+            id="min-main"
+            class="input"
+            style="max-width:26em"
+            value={chosen}
+            disabled={busy || !f.main_default}
+            onChange={(e) => onPick((e.target as HTMLSelectElement).value)}
+            data-testid="min-main-pick"
+          >
+            <option value="">One release behind newest ({f.main_default ?? "nothing published"})</option>
+            {older.map((v) => (
+              <option key={v} value={v}>
+                {v}
+              </option>
+            ))}
+          </select>
+          {chosen !== "" && (
+            <Banner level="warn" title="Older versions are allowed">
+              Older versions may have known issues and can cause problems when they sync with newer computers. Use at your own risk.
+            </Banner>
+          )}
+        </div>
+        <p data-testid="min-beta">Beta: computers must run the newest beta ({f.beta ?? "nothing published"}) to sync changes.</p>
+        <p class="muted small">A version lock lowers the minimum to the locked version.</p>
+      </div>
+    </section>
   );
 }

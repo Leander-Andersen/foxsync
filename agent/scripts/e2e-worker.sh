@@ -21,7 +21,7 @@ start|resume)
     rm -rf "$D/wstate"; mkdir -p "$D/wstate/v3/do/foxsync-ProfileDO"   # workerd does not create the DO dir itself
     (cd "$W" && npx wrangler d1 migrations apply DB --local --persist-to "$D/wstate" >/dev/null 2>&1)
   fi
-  (cd "$W" && nohup npx wrangler dev --port "$PORT" --inspector-port "$((PORT+100))" --ip 127.0.0.1 --persist-to "$D/wstate" --local-upstream 127.0.0.1:$PORT --var DEV_BYPASS_ACCESS:true --var DEV_BYPASS_LOCAL_ONLY:this-is-a-local-dev-server --var ACCESS_AUD: --var BOOTSTRAP_ADMINS:dev@localhost ${FOXSYNC_E2E_EXTRA_VARS:-} >"$D/wrangler.log" 2>&1 </dev/null &
+  (cd "$W" && nohup npx wrangler dev --port "$PORT" --inspector-port "$((PORT+100))" --ip 127.0.0.1 --persist-to "$D/wstate" --local-upstream 127.0.0.1:$PORT --var DEV_BYPASS_ACCESS:true --var DEV_BYPASS_LOCAL_ONLY:this-is-a-local-dev-server --var ACCESS_AUD: --var BOOTSTRAP_ADMINS:dev@localhost --var ALLOW_HEAD_MOVE:this-is-a-local-test-server ${FOXSYNC_E2E_EXTRA_VARS:-} >"$D/wrangler.log" 2>&1 </dev/null &
    echo $! >"$D/wrangler.pid") >/dev/null 2>&1
   for i in $(seq 1 150); do   # several workers starting at once (parallel e2e lanes) can take a while
     if curl -fsS "http://127.0.0.1:$PORT/policy" >/dev/null 2>&1; then

@@ -19,12 +19,13 @@ import (
 )
 
 var (
-	ulidRE    = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{26}$`)
-	hex64RE   = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	accessRE  = regexp.MustCompile(`^fsa_[A-Za-z0-9_-]{43}$`)
-	refreshRE = regexp.MustCompile(`^fsr_[A-Za-z0-9_-]{43}$`)
-	deviceRE  = regexp.MustCompile(`^fsd_[A-Za-z0-9_-]{43}$`)
-	userCode  = regexp.MustCompile(`^[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$`)
+	ulidRE       = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{26}$`)
+	hex64RE      = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	accessRE     = regexp.MustCompile(`^fsa_[A-Za-z0-9_-]{43}$`)
+	refreshRE    = regexp.MustCompile(`^fsr_[A-Za-z0-9_-]{43}$`)
+	deviceRE     = regexp.MustCompile(`^fsd_[A-Za-z0-9_-]{43}$`)
+	minVersionRE = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]{1,32})?$`)
+	userCode     = regexp.MustCompile(`^[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$`)
 )
 
 func ValidULID(s string) bool   { return ulidRE.MatchString(s) }
@@ -40,6 +41,9 @@ type APIError struct {
 	Head   *string // set on 409 commit conflicts
 	Retry  int     // interval hint on 428
 
+	// 426 agent_too_old: the oldest agent version the server accepts uploads from (DESIGN section 58).
+	MinVersion string
+
 	// 429 quota_exceeded (0.8.0): which limit, its size, how much is used, and (per-day commit limit) seconds until it resets.
 	Quota      string
 	Limit      int64
@@ -51,6 +55,8 @@ func (e *APIError) Error() string {
 	switch e.Code {
 	case "quota_exceeded":
 		return e.QuotaMessage()
+	case "agent_too_old":
+		return AgentTooOldMessage
 	case "account_disabled":
 		return "the account of this device is disabled by an administrator (server returned 403 account_disabled)"
 	case "blob_conflict":
@@ -62,6 +68,9 @@ func (e *APIError) Error() string {
 	}
 	return fmt.Sprintf("server returned %d %s", e.Status, e.Code)
 }
+
+// AgentTooOldMessage is the plain-language text for a 426 agent_too_old answer (the daemon, the tray, the GUI and the CLI all say it).
+const AgentTooOldMessage = "This computer must update before it can sync changes."
 
 // QuotaMessage is the plain-language text for a quota_exceeded answer.
 func (e *APIError) QuotaMessage() string {
@@ -126,6 +135,14 @@ var tokenExchangeTimeout = 60 * time.Second
 func IsAccountDisabled(err error) bool {
 	var ae *APIError
 	return errors.As(err, &ae) && ae.Status == 403 && ae.Code == "account_disabled"
+}
+
+// IsAgentTooOld reports a 426 agent_too_old answer to an upload: the server wants a newer agent for commits (reads
+// still work). The caller checks for an update at once and stops retrying the upload until it ran.
+// It is not an account problem, so IsAccountDisabled is false for it.
+func IsAgentTooOld(err error) bool {
+	var ae *APIError
+	return errors.As(err, &ae) && ae.Status == 426 && ae.Code == "agent_too_old"
 }
 
 // IsCode reports an APIError with this status and code.
@@ -235,11 +252,16 @@ func parseErr(status int, data []byte) *APIError {
 		Limit      int64  `json:"limit"`
 		Used       int64  `json:"used"`
 		RetryAfter int    `json:"retry_after"`
+
+		MinVersion string `json:"min_version"`
 	}
 	_ = json.Unmarshal(data, &e)
 	ae := &APIError{Status: status, Code: e.Error, Retry: e.Interval}
 	if e.Error == "quota_exceeded" && len(e.Quota) <= 32 {
 		ae.Quota, ae.Limit, ae.Used, ae.RetryAfter = e.Quota, e.Limit, e.Used, e.RetryAfter
+	}
+	if e.Error == "agent_too_old" && len(e.MinVersion) <= 48 && minVersionRE.MatchString(e.MinVersion) {
+		ae.MinVersion = e.MinVersion
 	}
 	if ae.Code == "" || len(ae.Code) > 64 {
 		ae.Code = "error"

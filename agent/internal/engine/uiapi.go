@@ -400,7 +400,7 @@ func (e *Engine) Conflicts(ctx context.Context, lid string) ([]ConflictView, err
 		if err != nil {
 			return nil, err
 		}
-		for _, c := range man.Conflicts {
+		for _, c := range merge.DropDecided(man.Conflicts, man.Decided) { // an entry the owner decided stays hidden, whatever an old agent re-opened; twins count once
 			if c.Decided() {
 				continue // a decision of the owner, kept only to remember the loser (DESIGN section 55)
 			}
@@ -487,10 +487,19 @@ func (e *Engine) ResolveConflicts(ctx context.Context, lid, layer, headEcho stri
 		var keep, decided []snapshot.ConflictEntry
 		n := 0
 		now := time.Now().Unix()
+		// twins of a picked entry (an old agent records the same loser again with Kept or At different) go with it
+		picked := map[string]bool{}
+		for _, c := range man.Conflicts {
+			if _, ok := picks[conflictID(layer, c)]; ok {
+				picked[merge.EntryKey(c)] = true
+			}
+		}
 		for _, c := range man.Conflicts {
 			action, ok := picks[conflictID(layer, c)]
 			if !ok {
-				keep = append(keep, c)
+				if !picked[merge.EntryKey(c)] {
+					keep = append(keep, c)
+				}
 				continue
 			}
 			var prev json.RawMessage
@@ -518,8 +527,8 @@ func (e *Engine) ResolveConflicts(ctx context.Context, lid, layer, headEcho stri
 		if n == 0 {
 			return nil, &StaleError{Msg: "those conflicts are already resolved"}
 		}
-		man.Conflicts = keep
-		man.Decided = append(man.Decided, decided...)
+		man.Decided = merge.UnionDecided(man.Decided, decided)
+		man.Conflicts = merge.DropDecided(keep, man.Decided)
 		id, err := e.commitManifest(ctx, lid, layer, head, man)
 		if err != nil {
 			var ae *api.APIError
@@ -579,6 +588,26 @@ func currentValue(man *snapshot.Manifest, c snapshot.ConflictEntry) (json.RawMes
 		return enc(n)
 	case "file":
 		f, ok := man.Files[c.Key]
+		if !ok {
+			return json.RawMessage("null"), true
+		}
+		return enc(f)
+	case "extension":
+		id, field, isField := splitExtKey(c.Key)
+		rec := man.Extensions[id]
+		if rec == nil {
+			return json.RawMessage("null"), true
+		}
+		if !isField {
+			return enc(rec)
+		}
+		v, ok := rec.Entry[field]
+		if !ok {
+			return json.RawMessage("null"), true
+		}
+		return append(json.RawMessage(nil), v...), true
+	case "extension-file":
+		f, ok := extFile(man, c.Key)
 		if !ok {
 			return json.RawMessage("null"), true
 		}
@@ -982,6 +1011,9 @@ func stampSwapped(man *snapshot.Manifest, c snapshot.ConflictEntry) {
 		key = "pref:" + c.Key
 	case "extension":
 		id, _, _ := splitExtKey(c.Key)
+		key = "extension:" + id
+	case "extension-file":
+		id, _, _ := strings.Cut(c.Key, "/")
 		key = "extension:" + id
 	case "look":
 		key = "look"

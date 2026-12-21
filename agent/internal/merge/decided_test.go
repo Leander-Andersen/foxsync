@@ -55,18 +55,14 @@ func TestDecidedEntryIsNeverResurrectedAsOpen(t *testing.T) {
 	}
 }
 
-// Decided entries expire 90 days after the decision, never while this computer's clock is not plausible.
-func TestDecidedEntriesExpireByAge(t *testing.T) {
-	now := int64(200 * 24 * 3600)
-	old := decidedEntry("old", `"a"`, 1, now-91*24*3600)
+// Decided entries never expire by age: a computer offline for months must not re-open a decided conflict.
+func TestDecidedEntriesDoNotExpire(t *testing.T) {
+	now := int64(900 * 24 * 3600)
+	old := decidedEntry("old", `"a"`, 1, now-800*24*3600)
 	young := decidedEntry("young", `"b"`, 1, now-10*24*3600)
-	got := mergeDecidedLists(nil, []snapshot.ConflictEntry{old, young}, nil, now, now)
-	if len(got) != 1 || got[0].Key != "young" {
-		t.Fatalf("expiry: %+v", got)
-	}
-	got = mergeDecidedLists(nil, []snapshot.ConflictEntry{old}, nil, now, now-30*24*3600) // clock ahead of the server
-	if len(got) != 1 {
-		t.Fatalf("an implausible clock must not drop entries: %+v", got)
+	got := mergeDecidedLists(nil, []snapshot.ConflictEntry{old, young}, nil)
+	if len(got) != 2 {
+		t.Fatalf("a decision must not expire: %+v", got)
 	}
 }
 
@@ -184,5 +180,29 @@ func TestPartialBookmarkLoserIsRecognisedOnItsParts(t *testing.T) {
 	}
 	if len(res.New) != 0 || len(res.Manifest.Conflicts) != 0 {
 		t.Fatalf("the decided title conflict was recorded again: %+v", res.New)
+	}
+}
+
+// Carry drops decided entries and twins from the open list it carries, so a fast-forward push heals a head an old
+// agent re-opened.
+func TestCarryDropsDecidedAndTwinsFromOpenList(t *testing.T) {
+	dec := decidedEntry("k", `"x"`, 5, 50)
+	reopened := dec
+	reopened.Resolved, reopened.ResolvedAction = 0, ""
+	if reopened.Kept == "local" {
+		reopened.Kept = "remote"
+	} else {
+		reopened.Kept = "local"
+	}
+	other := snapshot.ConflictEntry{Kind: "pref", Key: "o", Kept: "local", Other: json.RawMessage(`"y"`), At: 7}
+	twin := other
+	twin.Kept, twin.At = "remote", 9
+	base := mfst(map[string]any{"k": "v"})
+	base.Decided = []snapshot.ConflictEntry{dec}
+	base.Conflicts = []snapshot.ConflictEntry{reopened, other, twin}
+	man := mfst(map[string]any{"k": "v2"})
+	Carry(man, base, 100)
+	if len(man.Conflicts) != 1 || man.Conflicts[0].Key != "o" {
+		t.Fatalf("open list after Carry: %+v", man.Conflicts)
 	}
 }

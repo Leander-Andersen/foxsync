@@ -181,6 +181,7 @@ type exitError struct {
 func (e *exitError) Error() string { return e.msg }
 
 func main() {
+	state.RunningVersion = version
 	platform.WaitForParentAtStart() // a Windows re-exec: let the old process finish exiting (and release its locks) first
 	if len(os.Args) > 1 && (os.Args[1] == "daemon" || os.Args[1] == "tray") {
 		platform.HideConsole() // started by Task Scheduler or the Run key on Windows: no console window to keep open
@@ -1886,7 +1887,11 @@ func printPendingUpdate(out io.Writer, st *state.State) {
 // refused by a quota. Best effort: no line when the server is unreachable or too old to send it.
 func printUsage(ctx context.Context, e *engine.Engine, st *state.State, out io.Writer) {
 	if n := st.QuotaNote(time.Now(), 25*time.Hour); n != nil {
-		fmt.Fprintf(out, "PAUSED BY A LIMIT: %s\n", textsafe.Clean(n.Message))
+		if n.Quota == "agent_too_old" {
+			fmt.Fprintf(out, "UPDATE NEEDED: %s Run: foxsync update\n", textsafe.Clean(n.Message))
+		} else {
+			fmt.Fprintf(out, "PAUSED BY A LIMIT: %s\n", textsafe.Clean(n.Message))
+		}
 	}
 	octx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()

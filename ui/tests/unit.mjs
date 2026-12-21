@@ -6,6 +6,7 @@ import { diffLines, hunks, splitLines } from "../src/diff.ts";
 import { attentionCount, calmLine, missingKeys, problems, sortProfiles, stateInfo, tabTitle, variantState } from "../src/derive.ts";
 import { parseLog, parseLogLine } from "../src/logparse.ts";
 import { friendlyError } from "../src/errors.ts";
+import { resolveWithRetry } from "../src/resolveRetry.ts";
 
 let n = 0;
 const t = (name, fn) => (fn(), n++, console.log("  ok: " + name));
@@ -197,5 +198,25 @@ t("overview calm line: 'in sync' only when no computer has changes waiting", () 
   assert.equal(w.title, "No conflicts.");
   assert.ok(!w.text.includes("nothing waiting"));
 });
+
+// the first layer's resolve moves the second layer's head: the pick is retried once on the fresh snapshot
+{
+  const c = (id, snapshot) => ({ id, snapshot });
+  const stale = new Error("stale");
+  const calls = [];
+  const run = async (snap, cs) => {
+    calls.push([snap, cs.map((x) => x.id)]);
+    if (snap === "old") throw stale;
+    return { resolved: cs.length };
+  };
+  const r = await resolveWithRetry([c("a", "old"), c("b", "old")], run, async () => [c("a", "new"), c("b", "new"), c("z", "new")], (e) => e === stale);
+  assert.deepEqual(r, { resolved: 2 });
+  assert.deepEqual(calls, [["old", ["a", "b"]], ["new", ["a", "b"]]]);
+  assert.equal(await resolveWithRetry([c("a", "old")], run, async () => [], (e) => e === stale), null); // resolved elsewhere
+  await assert.rejects(() => resolveWithRetry([c("a", "old")], async () => { throw new Error("boom"); }, async () => [], (e) => e === stale), /boom/);
+  await assert.rejects(() => resolveWithRetry([c("a", "old")], run, async () => [c("a", "old")], (e) => e === stale), /stale/); // a second stale answer is an error
+  n++;
+  console.log("  ok: a stale resolve is retried once on the re-read snapshot");
+}
 
 console.log(`${n} unit tests passed`);

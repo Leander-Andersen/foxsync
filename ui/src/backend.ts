@@ -174,6 +174,8 @@ export interface AdminApi {
   setAccountChannel(id: string, channel: UpdateChannel | null): Promise<void>;
   /** the channel every computer follows */
   setServerChannel(channel: UpdateChannel): Promise<void>;
+  /** the oldest published release the main channel may sync with (null: one release behind the newest) */
+  setMinMainVersion(version: string | null): Promise<void>;
   /** clear a key's check value and every pending proposal; its devices propose again (WS-13) */
   resetVerifier(id: string, keyId: string): Promise<void>;
   signups(status: "pending" | "approved" | "denied" | "all"): Promise<SignupRequest[]>;
@@ -213,7 +215,6 @@ export interface RemoteBackend extends Backend {
   deleteProfile(pid: string): Promise<void>;
   /** undo a delete (the server keeps a deleted profile; only the signed-in user can do this) */
   undeleteProfile(pid: string): Promise<void>;
-  setHead(pid: string, layer: string, snapshot: string): Promise<void>;
   /** "Ask my computers to sync": every daemon of the account syncs on its next poll. Returns the server time of the request. */
   requestSync(): Promise<number>;
 }
@@ -314,6 +315,9 @@ export function makeRemote(): RemoteBackend {
     async setServerChannel(channel) {
       await http("PUT", A + "update-channel", { channel });
     },
+    async setMinMainVersion(version) {
+      await http("PUT", A + "min-main-version", { version });
+    },
     async merge(target, source) {
       await http("POST", A + `accounts/${enc(target)}/merge`, { source });
     },
@@ -396,9 +400,6 @@ export function makeRemote(): RemoteBackend {
     },
     async undeleteProfile(pid) {
       await http("PATCH", `api/profiles/${pid}`, { deleted: false });
-    },
-    async setHead(pid, layer, snapshot) {
-      await http("POST", `api/profiles/${pid}/layers/${layer}/head`, { snapshot });
     },
     async requestSync() {
       return (await http<{ sync_requested_at: number }>("POST", "api/sync-request")).sync_requested_at;

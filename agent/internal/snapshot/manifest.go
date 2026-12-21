@@ -324,7 +324,7 @@ func (c ConflictEntry) OtherFile() (FileEntry, bool) {
 }
 
 // Blobs lists every content blob id the manifest references, including the chunks kept alive by
-// file conflict entries (not the manifest blob itself).
+// open file conflict entries (not the manifest blob itself, not decided entries).
 func (m *Manifest) Blobs() []string {
 	seen := map[string]bool{}
 	var out []string
@@ -339,11 +339,12 @@ func (m *Manifest) Blobs() []string {
 	for _, f := range m.FileEntries() {
 		add(f)
 	}
-	for _, l := range [][]ConflictEntry{m.Conflicts, m.Decided} {
-		for _, c := range l {
-			if f, ok := c.OtherFile(); ok {
-				add(f)
-			}
+	// Only the open entries keep their loser's content alive. A decided entry needs the loser's identity (to recognise it
+	// again), not its content, so it never pins chunks: decisions do not expire and would otherwise keep every loser forever,
+	// and a chunk the server has dropped meanwhile would make every later commit of the layer fail.
+	for _, c := range m.Conflicts {
+		if f, ok := c.OtherFile(); ok {
+			add(f)
 		}
 	}
 	return out
