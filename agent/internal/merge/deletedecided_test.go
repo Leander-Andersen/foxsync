@@ -84,3 +84,36 @@ func TestDecidedDeletionStandsAgainstTheStaleChangedValue(t *testing.T) {
 		}
 	})
 }
+
+// A bookmark's identity (parent, type, title, url) decides whether it is the decided loser: a moved position or a new
+// date does not make it another bookmark. A decision stored before with the whole node still matches.
+func TestDecidedBookmarkLoserIgnoresPositionAndDates(t *testing.T) {
+	old := bm("bm__________", "toolbar_____", 0, "changed", 50_000_000)
+	dec := decidedOf("bookmark", "bm__________", old) // stored with the full node, as older agents did
+	moved := old
+	moved.Index, moved.Modified, moved.Added = 3, 99_000_000, 7
+	if !sameLoser(dec, moved) {
+		t.Fatal("a moved bookmark is not recognised as the decided loser")
+	}
+	other := old
+	other.Title = "another title"
+	if sameLoser(dec, other) {
+		t.Fatal("a renamed bookmark must not match")
+	}
+	open := dec
+	open.Resolved, open.ResolvedAction = 0, ""
+	openMoved := decidedOf("bookmark", "bm__________", moved)
+	openMoved.Resolved = 0
+	if got := DropDecided([]snapshot.ConflictEntry{openMoved}, []snapshot.ConflictEntry{dec}); len(got) != 0 {
+		t.Fatalf("the moved twin stays open: %+v", got)
+	}
+	if got := DropDecided([]snapshot.ConflictEntry{open, openMoved}, nil); len(got) != 1 {
+		t.Fatalf("twins differing only in position are not deduped: %d", len(got))
+	}
+	// an entry with parts keeps comparing those parts only
+	p := dec
+	p.Parts = []string{"title"}
+	if sameLoser(p, other) || !sameLoser(p, moved) {
+		t.Fatal("a parts entry compares those parts only")
+	}
+}

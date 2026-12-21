@@ -154,6 +154,14 @@ func (m *merger) listed() []snapshot.ConflictEntry {
 // carry the other side's untouched parts too (after "Use other side" it is the merged value), which never equals a
 // stale computer's whole value.
 func sameLoser(c snapshot.ConflictEntry, v any) bool {
+	if c.Kind == "bookmark" && len(c.Parts) == 0 && bmIdentityOK(c.Other) {
+		// a bookmark without parts (delete versus change) is the same one when its identity is: its position and dates move
+		// whenever a sibling is added or the browser touches it
+		b, _ := json.Marshal(v)
+		if eq, ok := samePartsOf(c.Kind, bmIdentity, c.Other, b); ok {
+			return eq
+		}
+	}
 	if len(c.Parts) > 0 {
 		b, _ := json.Marshal(v)
 		if eq, ok := samePartsOf(c.Kind, c.Parts, c.Other, b); ok {
@@ -448,10 +456,24 @@ func EntryKey(c snapshot.ConflictEntry) string {
 	return c.Kind + "\x00" + c.Key + "\x00" + loserID(c)
 }
 
+// bmIdentity are the parts that say which bookmark it is (not where it sits or when it was touched).
+var bmIdentity = []string{"parent", "title", "type", "url"}
+
+// bmIdentityOK says a bookmark entry's stored loser is a real node (not null or empty), so it can be compared by identity.
+func bmIdentityOK(other []byte) bool {
+	var n places.Node
+	return len(other) > 0 && compact(other) != "null" && json.Unmarshal(other, &n) == nil
+}
+
 // loserID is the canonical text of the loser of an entry.
 func loserID(c snapshot.ConflictEntry) string {
 	if len(c.Parts) > 0 {
 		if id, ok := partsID(c.Kind, c.Parts, c.Other); ok {
+			return id
+		}
+	}
+	if c.Kind == "bookmark" && len(c.Parts) == 0 && bmIdentityOK(c.Other) {
+		if id, ok := partsID(c.Kind, bmIdentity, c.Other); ok {
 			return id
 		}
 	}
