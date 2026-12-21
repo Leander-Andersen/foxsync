@@ -677,3 +677,10 @@ func (s *State) SetPendingLook(mappingKey, js string) error {
 		}
 	})
 }
+
+// NoteGood records that the profile copy with this key (Mapping.Key: one per browser) just got through something with
+// the server: "push" (an upload round), "sync" (push, pull and apply) or "poll" (the server was asked and answered).
+// foxsync doctor counts an earlier failure of that kind as got over. Older data folders simply have no such times.
+func (s *State) NoteGood(kind, mappingKey string) {
+	_ = s.SetTime("good"+kind, mappingKey, time.Now().UnixMilli())
+}

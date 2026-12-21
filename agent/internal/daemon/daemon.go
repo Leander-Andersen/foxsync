@@ -87,6 +87,7 @@ func (o *Options) defaults() {
 
 type watch struct {
 	proved                          bool // a round went through since the start
+	pollFailed                      bool // the last thing to fail was asking the server; the next answer is recorded
 	known, open                     bool
 	lastPush, lastPoll, lastClosed  time.Time
 	backoff                         time.Duration
@@ -112,9 +113,11 @@ type Daemon struct {
 	lastKeyErr     string
 	disabledUntil  time.Time // account disabled: no work until then
 	disabledLogged bool
-	quotaUntil     time.Time // 0.8.0: a quota refusal holds all work until then
-	quotaMsg       string    // the refusal last logged (log once per change)
-	tooOldUntil    time.Time // 426 agent_too_old: uploads rest until then (cleared by a push that went through)
+	quotaUntil     time.Time    // 0.8.0: a quota refusal holds all work until then
+	quotaMsg       string       // the refusal last logged (log once per change)
+	noteCleared    bool         // a note about refused uploads left by an earlier run has been removed
+	wallNow        func() int64 // the wall clock in unix nanoseconds; replaced in tests
+	tooOldUntil    time.Time    // 426 agent_too_old: uploads rest until then (cleared by a push that went through)
 	tooOldLogged   bool
 	updateNow      bool // set by setTooOld: the next maybeUpdate checks for an update regardless of the daily stamp
 
@@ -235,7 +238,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 			d.maybeUpdate(ctx, e)
 		}
 	wait:
-		before := time.Now().Round(0) // the wall clock: the monotonic one stands still while the computer sleeps
+		before := d.wall() // the wall clock: the monotonic one stands still while the computer sleeps
 		select {
 		case <-ctx.Done():
 			d.log("info", "daemon stopping (signal)")
@@ -243,7 +246,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		case <-tick.C:
 		case <-wake:
 		}
-		if asleep := time.Now().Round(0).Sub(before); asleep >= resumeGap {
+		if asleep := time.Duration(d.wall() - before); asleep >= resumeGap {
 			// foxsync doctor gives a computer that just woke up time for its first round
 			d.log("info", resumedMsg, "after", asleep.Round(time.Minute))
 		}
@@ -255,6 +258,13 @@ func (d *Daemon) Run(ctx context.Context) error {
 		}
 		tick.Reset(d.tickEvery(ino.ok()))
 	}
+}
+
+func (d *Daemon) wall() int64 {
+	if d.wallNow != nil {
+		return d.wallNow()
+	}
+	return time.Now().UnixNano()
 }
 
 // A wait that took this long, far longer than any tick, means the computer was asleep or the program was suspended.
@@ -660,7 +670,10 @@ func (d *Daemon) clearQuota(committed bool) {
 	if committed && !d.tooOldUntil.IsZero() {
 		d.tooOldUntil, d.tooOldLogged, changed = time.Time{}, false, true
 	}
-	if changed && d.tooOldUntil.IsZero() {
+	// a note of an earlier run of this program outlives its problem: something committed now proves it is over
+	leftover := committed && !d.noteCleared
+	d.noteCleared = d.noteCleared || committed
+	if (changed || leftover) && d.tooOldUntil.IsZero() {
 		_ = d.St.SaveQuotaNote(nil)
 	}
 }
@@ -676,6 +689,7 @@ func committedAny(res []engine.LayerResult) bool {
 }
 
 func (d *Daemon) fail(w *watch, m state.Mapping, what string, err error) {
+	w.pollFailed = w.pollFailed || what == "poll" || what == "key lookup"
 	if api.IsAccountDisabled(err) {
 		d.setDisabled(err)
 		return
@@ -804,6 +818,11 @@ func (d *Daemon) handle(ctx context.Context, e *engine.Engine, m state.Mapping) 
 			if err != nil {
 				d.fail(w, m, "poll", err)
 				return
+			}
+			if w.pollFailed {
+				// proves that asking the server works again, nothing more; when and what is synced is unchanged
+				w.pollFailed = false
+				d.St.NoteGood("poll", m.Key())
 			}
 			if moved || w.lastClosed.IsZero() || now.Sub(w.lastClosed) >= d.Opt.ClosedCheckEvery {
 				w.lastClosed = now

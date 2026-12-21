@@ -88,6 +88,14 @@ type TransferResult struct {
 // as conflicts). It backs the profile up first, refuses while the browser has the profile open (ErrInUse) and
 // clears the pending intent when it has finished, so it runs once: afterwards every layer has a base.
 func (e *Engine) FirstTransfer(ctx context.Context, m state.Mapping, intent string) (*TransferResult, error) {
+	res, err := e.firstTransfer(ctx, m, intent)
+	if err == nil {
+		e.St.NoteGood("sync", m.Key())
+	}
+	return res, err
+}
+
+func (e *Engine) firstTransfer(ctx context.Context, m state.Mapping, intent string) (*TransferResult, error) {
 	m = e.freshMapping(m)
 	if intent == "" {
 		intent = m.FirstTransfer
@@ -181,6 +189,7 @@ func (e *Engine) ResolveBookmarksPending(ctx context.Context, m state.Mapping) (
 	if err := e.applyPendingBookmarks(ctx, m); err != nil {
 		return false, err
 	}
+	e.St.NoteGood("sync", m.Key())
 	return !e.freshMapping(m).BookmarksPending, nil
 }
 

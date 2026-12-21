@@ -216,6 +216,9 @@ func (e *Engine) SyncProfile(ctx context.Context, m state.Mapping) SyncOutcome {
 		}
 	}
 	e.noteSync(o)
+	if o.Err == nil && o.Conflict == nil {
+		e.St.NoteGood("sync", m.Key())
+	}
 	return o
 }
 

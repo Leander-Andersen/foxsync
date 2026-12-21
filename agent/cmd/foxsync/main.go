@@ -8,11 +8,13 @@ import (
 	"flag"
 	"fmt"
 	"foxsync/internal/clipboard"
+	"foxsync/internal/fsutil"
 	"io"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -1237,6 +1239,8 @@ func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, p
 		return err
 	}
 	defer unlock()
+	// which process holds the lock: foxsync doctor on Windows cannot ask the system for that (best effort)
+	_ = fsutil.WriteFileAtomic(st.DataPath("daemon.pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
 	o := daemon.Options{Log: errw, Tick: tick, Version: version, NotifyAt: daemonNotifyAt(st)}
 	// a binary installed by hand (foxsync update, the GUI, the tray, --rollback) is picked up within a tick
 	o.Restart = func(log func(string, ...any)) { restartSelf(st, log) }

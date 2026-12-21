@@ -73,7 +73,11 @@ func joinComma(p []string) string {
 
 // PushProfile snapshots the local profile and commits every changed layer.
 func (e *Engine) PushProfile(ctx context.Context, m state.Mapping) ([]LayerResult, error) {
-	return e.pushProfile(ctx, m)
+	res, err := e.pushProfile(ctx, m)
+	if err == nil {
+		e.St.NoteGood("push", m.Key())
+	}
+	return res, err
 }
 
 func (e *Engine) pushProfile(ctx context.Context, m state.Mapping) ([]LayerResult, error) {
