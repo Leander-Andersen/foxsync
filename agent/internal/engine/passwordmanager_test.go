@@ -221,15 +221,16 @@ func TestPasswordManagerEntriesAreCarriedFrozen(t *testing.T) {
 	r.sync(s.b, s.mb)
 	same("commit after a restore")
 
-	// removing the add-on removes its entries, as before
+	// removing the add-on removes its storage entries, as before; the old storage folder stays listed, as before
 	if err := os.Remove(filepath.Join(s.ma.Path, "extensions", pwID+".xpi")); err != nil {
 		t.Fatal(err)
 	}
 	wrPW(t, s.ma.Path, "extensions.json", `{"schemaVersion":37,"addons":[{"id":"`+otherID+`","location":"app-profile","version":"1.0","active":true}]}`)
 	r.sync(s.a, s.ma)
 	r.sync(s.a, s.ma)
-	if got := r.frozen(s.head()); strings.Contains(got, `"chunks"`) {
-		t.Errorf("after removing the add-on the head still lists its data: %s", got)
+	got := r.frozen(s.head())
+	if strings.Contains(got, `"storage":`) || !strings.Contains(got, `"browser-extension-data/`+pwID+`/storage.js":{`) {
+		t.Errorf("after removing the add-on: %s", got)
 	}
 }
 
