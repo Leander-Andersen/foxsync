@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"time"
 
 	"foxsync/internal/discover"
@@ -45,18 +46,27 @@ type Env struct {
 	PathBinaries func() []Binary
 	// Installed says which browsers are installed (browser id -> true).
 	Installed func() map[string]bool
-	// Discover lists the browser profiles on disk.
-	Discover func(home string, extra []discover.Root) ([]discover.Profile, error)
 	// InUse says whether a browser has the profile folder open.
 	InUse func(dir string) (bool, string)
 	// ProbeLock says whether a lock file in the data folder is held, without taking it.
 	ProbeLock func(name string) platform.LockState
-	// Autostart names the entry that starts the background sync at login ("" = none).
-	Autostart func() string
+	// LockHolder is the program that holds a lock file of the data folder (ok false: nobody, or this system cannot tell).
+	LockHolder func(name string) (exe string, ok bool)
+	// VersionOf asks another foxsync program its version ("" = it could not be asked).
+	VersionOf func(exe string) string
+	// BootTime is when the computer was started (zero: not known).
+	BootTime func() time.Time
+	// Autostart names the entry that starts the background sync at login: on is one that is switched on, off describes
+	// one that is there and switched off; both "" = none.
+	Autostart func() (on, off string)
 	// OptedOut says the owner removed the autostart entry on purpose.
 	OptedOut func() bool
 	// ReleaseKey is the key update manifests and the policy must be signed with.
 	ReleaseKey func() (ed25519.PublicKey, error)
+	// SaveRetry is how long a failing save of the rotated login token is retried (default 5 s).
+	SaveRetry time.Duration
+	// ExchangeAttempt bounds one try of the sign-in (default 20 s).
+	ExchangeAttempt time.Duration
 	// EmbeddedPolicyVersion is the version of the policy built into this program.
 	EmbeddedPolicyVersion func() int
 }
@@ -97,15 +107,12 @@ func (e *Env) fill() {
 			}
 			out := map[string]bool{}
 			for _, b := range append([]string{discover.Firefox, discover.Waterfox}, discover.ChromiumBrowsers...) {
-				if _, err := launch.Find(b, browsers); err == nil {
+				if launch.Installed(b, browsers, flatpakAppDirs()) { // runs no program: `flatpak info` writes into the home folder
 					out[b] = true
 				}
 			}
 			return out
 		}
-	}
-	if e.Discover == nil {
-		e.Discover = discover.Discover
 	}
 	if e.InUse == nil {
 		e.InUse = discover.InUse
@@ -113,8 +120,27 @@ func (e *Env) fill() {
 	if e.ProbeLock == nil {
 		e.ProbeLock = func(name string) platform.LockState { return platform.ProbeLock(filepath.Join(e.St.Env.DataDir, name)) }
 	}
+	if e.LockHolder == nil {
+		e.LockHolder = func(name string) (string, bool) {
+			pid, ok := platform.LockHolderPID(filepath.Join(e.St.Env.DataDir, name))
+			if !ok {
+				return "", false
+			}
+			exe, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/exe")
+			return exe, err == nil
+		}
+	}
+	if e.VersionOf == nil {
+		e.VersionOf = askVersion
+	}
+	if e.BootTime == nil {
+		e.BootTime = bootTime
+	}
+	if e.SaveRetry <= 0 {
+		e.SaveRetry = 5 * time.Second
+	}
 	if e.Autostart == nil {
-		e.Autostart = func() string { return service.InstalledMethod(e.St.Env) }
+		e.Autostart = func() (string, string) { return autostartState(e.St.Env, e.GOOS, queryTask) }
 	}
 	if e.OptedOut == nil {
 		e.OptedOut = func() bool { return service.OptOut(e.St.Env, "service") }
@@ -125,4 +151,19 @@ func (e *Env) fill() {
 	if e.EmbeddedPolicyVersion == nil {
 		e.EmbeddedPolicyVersion = func() int { return policy.Embedded().Version }
 	}
+}
+
+// flatpakAppDirs are the folders where the system's and the user's Flatpak apps are installed.
+func flatpakAppDirs() []string {
+	dirs := []string{"/var/lib/flatpak/app"}
+	data := os.Getenv("XDG_DATA_HOME")
+	if data == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			data = filepath.Join(home, ".local", "share")
+		}
+	}
+	if data != "" {
+		dirs = append(dirs, filepath.Join(data, "flatpak", "app"))
+	}
+	return dirs
 }

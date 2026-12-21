@@ -96,13 +96,14 @@ func TestDoctorChangesNothingLocallyOrOnTheServer(t *testing.T) {
 	r.browsers = map[string]bool{"firefox": true, "waterfox": true}
 	r.inUse[m.Path] = true
 
+	r.realBrowserLookup()
 	roots := []string{r.dir} // data, settings and every profile folder live under it
 	before := tree(t, roots...)
 	rep := r.run()
 	if len(rep.Results) < 20 {
 		t.Fatalf("the run was cut short: %d results", len(rep.Results))
 	}
-	sameTree(t, before, tree(t, roots...))
+	sameTree(t, before, tree(t, roots...), "/data") // the folder's own time: the writability test file comes and goes
 	if w := r.writes(); len(w) != 0 {
 		t.Fatalf("doctor sent writing requests: %v", w)
 	}
@@ -151,6 +152,7 @@ func TestNothingIsCreatedWhereNothingExists(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.env.ProbeLock = nil // the real probe
+	r.realBrowserLookup()
 	before := tree(t, r.dir)
 	rep := r.run()
 	r.want(rep, "server.enrolled", Fail)
@@ -203,6 +205,24 @@ func TestKeyringReadWithoutMigrating(t *testing.T) {
 	r.profiles[0]["key_id"] = crypt.LegacyKeyID
 	before := tree(t, r.dir)
 	rep := r.run()
-	r.want(rep, "server.keys", Pass)    // the old key is found...
-	sameTree(t, before, tree(t, r.dir)) // ...and left exactly where it was
+	r.want(rep, "server.keys", Pass)             // the old key is found...
+	sameTree(t, before, tree(t, r.dir), "/data") // ...and left exactly where it was
+}
+
+// realBrowserLookup uses doctor's own lookup of installed browsers, on a computer whose only browser tool is a flatpak
+// that creates folders in the home directory whenever it is run, as `flatpak info` does.
+func (r *rig) realBrowserLookup() {
+	r.t.Helper()
+	bin := r.t.TempDir()
+	script := "#!/bin/sh\n/bin/mkdir -p \"$HOME/.local/share/flatpak/repo\" \"$HOME/.cache/flatpak\"\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(bin, "flatpak"), []byte(script), 0o755); err != nil {
+		r.t.Fatal(err)
+	}
+	r.t.Setenv("PATH", bin)
+	r.t.Setenv("HOME", r.home)
+	r.t.Setenv("XDG_DATA_HOME", "")
+	for _, v := range []string{"FIREFOX", "WATERFOX", "CHROMIUM", "CHROME", "BRAVE", "VIVALDI", "EDGE"} {
+		r.t.Setenv("FOXSYNC_"+v, "")
+	}
+	r.env.Installed = nil
 }

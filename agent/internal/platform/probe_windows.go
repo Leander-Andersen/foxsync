@@ -28,3 +28,6 @@ func ProbeLock(file string) LockState {
 	}
 	return LockUnknown
 }
+
+// LockHolderPID: Windows does not say who holds a LockFileEx lock.
+func LockHolderPID(string) (int, bool) { return 0, false }

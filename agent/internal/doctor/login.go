@@ -1,7 +1,14 @@
 package doctor
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptrace"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,8 +20,93 @@ import (
 	"foxsync/internal/state"
 )
 
-// errBusy: another foxsync program holds the refresh lock right now.
-var errBusy = errors.New("another foxsync program is refreshing the login right now")
+var (
+	// errBusy: another foxsync program holds the refresh lock right now.
+	errBusy = errors.New("another foxsync program is refreshing the login right now")
+	// errNotWritable: a new token could not be saved, so the stored one is not spent.
+	errNotWritable = errors.New("the data folder cannot be written")
+	// errTokenNotSaved: the server rotated the token and the new one did not reach the disk.
+	errTokenNotSaved = errors.New("the new login key could not be saved")
+	// errExchangeLost: the exchange was sent and no complete answer came back.
+	errExchangeLost = errors.New("the answer to the sign-in was lost")
+)
+
+// The server honours a spent token exactly once, within 60 s of the exchange that spent it, and revokes the device after
+// that. So one retry, sent early enough to arrive inside that window, and never another.
+const (
+	exchangeAttempt = 20 * time.Second
+	retryWithin     = 35 * time.Second // after the first attempt was started
+)
+
+// exchangeOnce is the transport of doctor's client. Only POST /api/token is treated differently: a lost answer is
+// asked for again at once, and after that the token is never sent again in this run.
+type exchangeOnce struct {
+	base    http.RoundTripper
+	attempt time.Duration
+	lost    bool
+}
+
+func (x *exchangeOnce) RoundTrip(req *http.Request) (*http.Response, error) {
+	base := x.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	if req.Method != http.MethodPost || req.URL.Path != "/api/token" || req.GetBody == nil {
+		return base.RoundTrip(req)
+	}
+	if x.lost {
+		return nil, errExchangeLost
+	}
+	start := time.Now()
+	resp, sent, err := x.try(base, req)
+	if err == nil {
+		return resp, nil
+	}
+	if time.Since(start) < retryWithin {
+		resp2, sent2, err2 := x.try(base, req)
+		if err2 == nil {
+			return resp2, nil
+		}
+		sent, err = sent || sent2, err2
+	}
+	if !sent {
+		return nil, err // nothing left this computer: the token is not spent
+	}
+	x.lost = true
+	return nil, fmt.Errorf("%w (%v)", errExchangeLost, err)
+}
+
+// try sends the exchange once and reads the whole answer. sent: the request was written to a connection.
+func (x *exchangeOnce) try(base http.RoundTripper, req *http.Request) (*http.Response, bool, error) {
+	limit := x.attempt
+	if limit <= 0 {
+		limit = exchangeAttempt
+	}
+	ctx, cancel := context.WithTimeout(req.Context(), limit)
+	defer cancel()
+	sent := false
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { sent = true }})
+	body, err := req.GetBody()
+	if err != nil {
+		return nil, false, err
+	}
+	clone := req.Clone(ctx)
+	clone.Body = body
+	resp, err := base.RoundTrip(clone)
+	if err != nil {
+		return nil, sent, err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16+1))
+	if err != nil {
+		return nil, true, err
+	}
+	if resp.StatusCode == http.StatusOK && !json.Valid(b) {
+		return nil, true, errors.New("incomplete answer")
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(b))
+	return resp, true, nil
+}
 
 // roStore is the refresh-token store of a doctor run. The question was how to check the login while the background sync
 // runs, because the server's refresh tokens rotate: every exchange spends the stored token and returns a new one.
@@ -26,6 +118,8 @@ var errBusy = errors.New("another foxsync program is refreshing the login right 
 //     skipping work, and it re-reads refresh_token from disk under the lock, so it always uses the newest token;
 //   - the rotated token is written to disk (atomically, same file and mode) BEFORE it is used, by api.Client as always;
 //   - when the lock is busy doctor does not wait for it or ask the server: the login check says it could not run;
+//   - before the token is spent the data folder is proven writable, a lost answer is asked for once more (exchangeOnce),
+//     and a save that fails is retried;
 //   - the access token a doctor run gets is its own and is never stored; a token the background sync holds stays valid
 //     (the server keeps access tokens until they expire).
 //
@@ -34,13 +128,15 @@ var errBusy = errors.New("another foxsync program is refreshing the login right 
 // refresh_token (only when the server really rotated it; an unchanged token is not rewritten) and the server's token
 // table. Nothing is created: a missing refresh.lock means no other foxsync ever ran here, so there is nobody to wait for.
 type roStore struct {
-	dir  string
-	wait time.Duration
+	dir   string
+	wait  time.Duration // for the refresh lock
+	retry time.Duration // how long a failing save is retried
+	spent bool          // the server rotated the stored token and the new one was not saved: never send it again
 }
 
 func (s *roStore) path() string { return filepath.Join(s.dir, "refresh_token") }
 
-func (s *roStore) Load() (string, error) {
+func (s *roStore) read() (string, error) {
 	b, err := os.ReadFile(s.path())
 	if err != nil {
 		return "", err
@@ -48,11 +144,50 @@ func (s *roStore) Load() (string, error) {
 	return strings.TrimSpace(string(b)), nil
 }
 
+// Load is called right before the exchange: it is the last moment at which not spending the token is possible.
+func (s *roStore) Load() (string, error) {
+	if s.spent {
+		return "", errTokenNotSaved
+	}
+	if err := provenWritable(s.dir); err != nil {
+		return "", fmt.Errorf("%w: %v", errNotWritable, err)
+	}
+	return s.read()
+}
+
+// provenWritable writes, syncs and removes a temporary file in dir.
+func provenWritable(dir string) error {
+	f, err := os.CreateTemp(dir, ".doctor-write-test-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(make([]byte, 4096))
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
 func (s *roStore) Save(token string) error {
-	if cur, err := s.Load(); err == nil && cur == token {
+	if cur, err := s.read(); err == nil && cur == token {
 		return nil // the server did not rotate it: leave the file (and its modification time) alone
 	}
-	return fsutil.WriteFileAtomic(s.path(), []byte(token+"\n"), 0o600)
+	deadline := time.Now().Add(s.retry)
+	for {
+		err := fsutil.WriteFileAtomic(s.path(), []byte(token+"\n"), 0o600)
+		if err == nil {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			s.spent = true
+			return fmt.Errorf("%w: %v", errTokenNotSaved, err)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 func (s *roStore) Lock() (func(), error) {
@@ -83,6 +218,6 @@ func (s *roStore) Lock() (func(), error) {
 
 var _ api.RefreshStore = (*roStore)(nil)
 
-func newStore(st *state.State, wait time.Duration) *roStore {
-	return &roStore{dir: st.Env.DataDir, wait: wait}
+func newStore(st *state.State, wait, retry time.Duration) *roStore {
+	return &roStore{dir: st.Env.DataDir, wait: wait, retry: retry}
 }

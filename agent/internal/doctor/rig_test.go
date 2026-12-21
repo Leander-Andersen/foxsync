@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"filippo.io/age"
+
 	"foxsync/internal/crypt"
 	"foxsync/internal/paths"
 	"foxsync/internal/platform"
@@ -58,6 +60,9 @@ type rig struct {
 	browsers map[string]bool
 	inUse    map[string]bool
 	nrot     int
+	// intercept answers a request itself (true) instead of the fake server; dateSkew moves the server's clock
+	intercept func(w http.ResponseWriter, q *http.Request) bool
+	dateSkew  time.Duration
 }
 
 func newRig(t *testing.T) *rig {
@@ -90,7 +95,11 @@ func newRig(t *testing.T) *rig {
 		Installed:    func() map[string]bool { return r.browsers },
 		InUse:        func(dir string) (bool, string) { return r.inUse[dir], "" },
 		ProbeLock:    func(name string) platform.LockState { return r.locks[name] },
-		Autostart:    func() string { return "systemd" },
+		Autostart:    func() (string, string) { return "systemd", "" },
+		LockHolder:   func(string) (string, bool) { return "/usr/bin/foxsync", true },
+		VersionOf:    func(string) string { return "" },
+		BootTime:     func() time.Time { return time.Time{} },
+		SaveRetry:    100 * time.Millisecond,
 		OptedOut:     func() bool { return false },
 		ReleaseKey:   func() (ed25519.PublicKey, error) { return r.pub, nil },
 	}
@@ -114,6 +123,10 @@ func (r *rig) serve(w http.ResponseWriter, q *http.Request) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.reqs = append(r.reqs, q.Method+" "+q.URL.Path)
+	w.Header().Set("date", time.Now().Add(r.dateSkew).UTC().Format(http.TimeFormat))
+	if r.intercept != nil && r.intercept(w, q) {
+		return
+	}
 	j := func(code int, v any) {
 		w.Header().Set("content-type", "application/json")
 		w.WriteHeader(code)
@@ -204,7 +217,12 @@ func (r *rig) computer(maps ...state.Mapping) {
 	b, _ := json.Marshal(cfg)
 	write(r.t, filepath.Join(r.st.Env.ConfigDir, "config.json"), string(b))
 	write(r.t, filepath.Join(r.st.Env.DataDir, "refresh_token"), "fsr_"+strings.Repeat("0", 43)+"\n")
-	write(r.t, filepath.Join(r.st.Env.DataDir, "device.key"), "AGE-SECRET-KEY-FAKE\n")
+	id, err := age.GenerateX25519Identity()
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	write(r.t, filepath.Join(r.st.Env.DataDir, "device.key"), id.String()+"\n")
+	write(r.t, filepath.Join(r.st.Env.DataDir, "daemon.log"), logLineAt(time.Now().Add(-time.Minute), "info", "daemon started"))
 	write(r.t, filepath.Join(r.st.Env.DataDir, "refresh.lock"), "")
 	ring := fmt.Sprintf(`{"keys":[{"key_id":%q,"key":%q}]}`, r.keyID, crypt.EncodeRecovery(r.mk))
 	write(r.t, filepath.Join(r.st.Env.DataDir, "keyring.json"), ring)
@@ -287,4 +305,48 @@ func (r *rig) want(rep *Report, id string, st Status) *Result {
 		r.t.Fatalf("%s: want %s, got %s: %s\n%s", id, st, x.Status, x.Message, dump(rep))
 	}
 	return x
+}
+
+// logLineAt is one line as the background sync writes it.
+func logLineAt(at time.Time, level, msg string, kv ...string) string {
+	l := fmt.Sprintf("ts=%s level=%s msg=%q", at.UTC().Format(time.RFC3339), level, msg)
+	for i := 0; i+1 < len(kv); i += 2 {
+		l += fmt.Sprintf(" %s=%q", kv[i], kv[i+1])
+	}
+	return l + "\n"
+}
+
+// list is the server's history of a layer, newest first, all made at the same time.
+func (r *rig) list(at time.Time, ids ...string) {
+	r.listing = nil
+	for _, id := range ids {
+		r.listing = append(r.listing, map[string]any{"id": id, "profile_id": r.pid, "layer": "common", "manifest_blob": strings.Repeat("a", 64), "created_at": at.UnixMilli()})
+	}
+}
+
+// log replaces the background sync's log.
+func (r *rig) log(lines ...string) {
+	write(r.t, filepath.Join(r.st.Env.DataDir, "daemon.log"), strings.Join(lines, ""))
+}
+
+// publishFor is publish for another profile of the account; the caller puts the head into the profile list.
+func (r *rig) publishFor(pid, layer string, n int, open []snapshot.ConflictEntry) string {
+	r.t.Helper()
+	man := &snapshot.Manifest{Layer: layer, Files: map[string]snapshot.FileEntry{}, Conflicts: open, Prefs: map[string]any{}}
+	man.Stamp(pid, layer, "", nil, 0, time.Now().Unix())
+	raw, err := man.Marshal()
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	blob := r.keys.BlobID(raw)
+	ct, err := r.keys.SealBlob(raw)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	sid := ulid(n)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.blobs[blob] = ct
+	r.snaps[sid] = map[string]any{"id": sid, "profile_id": pid, "layer": layer, "device_id": ulid(9), "created_at": 1, "size": 1, "manifest_blob": blob}
+	return sid
 }

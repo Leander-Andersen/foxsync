@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"flag"
 	"io"
+	"os/signal"
+	"syscall"
 
 	"foxsync/internal/doctor"
 	"foxsync/internal/state"
@@ -26,6 +28,9 @@ func cmdDoctor(ctx context.Context, st *state.State, args []string, out io.Write
 	if len(pos) > 0 {
 		return usageErr("usage: foxsync doctor [--json] [--profile <profile>]")
 	}
+	// a closed terminal is treated like Ctrl-C: the sign-in that is under way still finishes and is saved
+	ctx, stop := signal.NotifyContext(ctx, syscall.SIGHUP)
+	defer stop()
 	rep := doctor.Run(ctx, &doctor.Env{St: st, Version: version}, doctor.Options{Profile: *prof})
 	if *asJSON {
 		enc := json.NewEncoder(out)

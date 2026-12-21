@@ -13,6 +13,7 @@ import (
 	"foxsync/internal/platform"
 	"foxsync/internal/release"
 	"foxsync/internal/state"
+	"foxsync/internal/textsafe"
 )
 
 // findOnPath lists the distinct foxsync programs on PATH. Each is asked its version with `foxsync version`, which
@@ -30,7 +31,7 @@ func findOnPath(goos string) []Binary {
 		}
 		p := filepath.Join(dir, name)
 		fi, err := os.Stat(p)
-		if err != nil || !fi.Mode().IsRegular() {
+		if err != nil || !fi.Mode().IsRegular() || (goos != "windows" && fi.Mode().Perm()&0o111 == 0) {
 			continue
 		}
 		real, err := filepath.EvalSymlinks(p)
@@ -78,7 +79,14 @@ func sameFile(a, b string) bool {
 	return e1 == nil && e2 == nil && os.SameFile(fa, fb)
 }
 
-// checkInstall: group A, everything that needs no server.
+// What is known about the background sync.
+const (
+	bgUnknown = iota
+	bgRunning
+	bgStopped
+)
+
+// checkInstall: group A, everything that needs no server. cfg is nil when the settings file cannot be read.
 func (r *run) checkInstall(cfg *state.Config) {
 	e := r.env
 
@@ -97,13 +105,15 @@ func (r *run) checkInstall(cfg *state.Config) {
 		}
 	default:
 		differ := false
+		known := ""
 		var parts []string
 		for _, b := range bins {
 			v := b.Version
 			if v == "" {
 				v = "unknown version"
-			}
-			if b.Version != bins[0].Version {
+			} else if known == "" {
+				known = v
+			} else if v != known {
 				differ = true
 			}
 			parts = append(parts, b.Path+" ("+v+")")
@@ -117,11 +127,20 @@ func (r *run) checkInstall(cfg *state.Config) {
 		}
 	}
 
-	enrolled := cfg != nil && cfg.Server != "" && cfg.DeviceID != ""
+	if cfg == nil {
+		why := "foxsync's settings file cannot be read."
+		for _, id := range []string{"install.background_sync", "install.autostart"} {
+			r.unchecked(id, GInstall, "", why)
+		}
+		r.checkTooOld("")
+		return
+	}
+	enrolled := cfg.Server != "" && cfg.DeviceID != ""
 
-	// install.background_sync
 	r.checkRunning("install.background_sync", "daemon.lock", "The background sync", enrolled)
-	// install.tray: optional, so never worse than a pass
+	running := r.checkRunningProgram()
+
+	// install.tray: optional and information only, so never worse than a pass
 	switch e.ProbeLock("tray.lock") {
 	case platform.LockHeld:
 		r.pass("install.tray", GInstall, "", "The status icon (tray) is running.")
@@ -132,25 +151,77 @@ func (r *run) checkInstall(cfg *state.Config) {
 	}
 
 	// install.autostart
-	m := e.Autostart()
+	on, off := e.Autostart()
 	switch {
-	case m != "":
-		r.pass("install.autostart", GInstall, "", "The background sync starts by itself when you log in ("+autostartWords(m, e.GOOS)+").")
+	case on != "":
+		r.pass("install.autostart", GInstall, "", "The background sync starts by itself when you log in ("+autostartWords(on, e.GOOS)+").")
 	case !enrolled:
 		r.pass("install.autostart", GInstall, "", "Not needed yet: this computer is not set up.")
 	case e.OptedOut():
 		r.pass("install.autostart", GInstall, "", "You removed the automatic start of the background sync on purpose; start it yourself when you want to sync.")
+	case off != "":
+		r.warn("install.autostart", GInstall, "", "The background sync will not start when you log in: "+off+".", "Run: foxsync install-service")
 	default:
 		r.warn("install.autostart", GInstall, "", "Nothing starts the background sync when you log in, so syncing stops after a restart.",
 			"Run: foxsync install-service")
 	}
 
-	// install.too_old: the server refuses uploads from this version (a note the background sync keeps)
-	if n := e.St.QuotaNote(e.Now(), 25*time.Hour); n != nil && n.Quota == "agent_too_old" {
-		r.fail("install.too_old", GInstall, "", "The server no longer accepts changes from this version of foxsync ("+e.Version+"), so nothing is being uploaded.",
+	r.checkTooOld(running)
+}
+
+// checkRunningProgram compares the program the background sync runs with this one (only where the system says who holds
+// the lock). It returns that program's version, "" when it is not known.
+func (r *run) checkRunningProgram() string {
+	const id = "install.running_program"
+	e := r.env
+	if r.bg != bgRunning || e.GOOS == "windows" { // doctor.ps1 compares the programs on Windows
+		return ""
+	}
+	exe, ok := e.LockHolder("daemon.lock")
+	if !ok {
+		r.unchecked(id, GInstall, "", "which program the background sync runs cannot be read.")
+		return ""
+	}
+	if p, gone := strings.CutSuffix(exe, " (deleted)"); gone {
+		r.warn(id, GInstall, "", "The background sync still runs a program file that was replaced or removed since it started ("+p+").", "Log out and in, so that it starts again.")
+		return ""
+	}
+	if sameFile(exe, e.Exe) {
+		r.pass(id, GInstall, "", "The background sync runs the same program as this check.")
+		return e.Version
+	}
+	v := e.VersionOf(exe)
+	fix := "Keep one copy of foxsync, then log out and in."
+	switch {
+	case v == "":
+		r.warn(id, GInstall, "", "The background sync runs another program ("+exe+") than this check ("+e.Exe+"), and its version cannot be told.", fix)
+	case v != e.Version:
+		r.fail(id, GInstall, "", "The background sync runs version "+v+" ("+exe+"), not this version "+e.Version+" ("+e.Exe+").", fix)
+	default:
+		r.warn(id, GInstall, "", "The background sync runs another copy of this version ("+exe+").", fix)
+	}
+	return v
+}
+
+// checkTooOld: the server refuses uploads from a version (a note the background sync keeps), whichever version wrote it.
+func (r *run) checkTooOld(running string) {
+	const id = "install.too_old"
+	e := r.env
+	n, err := e.St.RawQuotaNote()
+	if err != nil {
+		r.unchecked(id, GInstall, "", "the note about refused uploads cannot be read ("+short(err)+").")
+		return
+	}
+	recent := n != nil && e.Now().Sub(time.UnixMilli(n.At)) <= 25*time.Hour
+	switch {
+	case n != nil && n.Quota == "agent_too_old" && (running != "" && n.AgentVersion == running || recent && n.AgentVersion == e.Version):
+		r.fail(id, GInstall, "", "The server no longer accepts changes from this version of foxsync ("+textsafe.Clean(n.AgentVersion)+"), so nothing is being uploaded.",
 			"Run: foxsync update")
-	} else {
-		r.pass("install.too_old", GInstall, "", "The server accepts changes from this version.")
+	case n != nil && n.Quota == "agent_too_old" && recent:
+		r.warn(id, GInstall, "", "A foxsync of version "+textsafe.Clean(n.AgentVersion)+" on this computer was refused as too old "+ago(e.Now().Sub(time.UnixMilli(n.At)))+" ago; this check is version "+e.Version+".",
+			"Make sure the background sync runs the new version: log out and in.")
+	default:
+		r.pass(id, GInstall, "", "No refusal of this version is recorded.")
 	}
 }
 
@@ -173,9 +244,10 @@ func (r *run) checkRunning(id, lock, what string, enrolled bool) {
 	e := r.env
 	switch e.ProbeLock(lock) {
 	case platform.LockHeld:
-		r.bgUp = true
+		r.bg = bgRunning
 		r.pass(id, GInstall, "", what+" is running.")
 	case platform.LockFree:
+		r.bg = bgStopped
 		if !enrolled {
 			r.pass(id, GInstall, "", what+" is not running, which is right: this computer is not set up yet.")
 			return
@@ -184,20 +256,24 @@ func (r *run) checkRunning(id, lock, what string, enrolled bool) {
 			r.pass(id, GInstall, "", what+" is not running because you paused syncing.")
 			return
 		}
-		r.fail(id, GInstall, "", what+" is not running, so nothing syncs by itself.", "Run: foxsync resume (or open the foxsync app); it starts again by itself within a minute.")
-	default:
-		// this system cannot say without taking the lock, which could stop a program that is starting: use the last sync time
-		t := e.St.Time("sync", "device")
-		if t > 0 && e.Now().Sub(time.UnixMilli(t)) < 2*time.Hour {
-			r.bgUp = true
-			r.pass(id, GInstall, "", what+" has synced recently, so it is running.")
-			return
+		// only a user service or a task is started by install-service; the app starts the others
+		fix := "Open the foxsync app (or run: foxsync ui); it starts the background sync."
+		if on, off := e.Autostart(); on == "systemd" || on == "task" || on == "" && off != "" {
+			fix = "Run: foxsync install-service (it starts the background sync again)."
 		}
+		r.fail(id, GInstall, "", what+" is not running, so nothing syncs by itself.", fix)
+	default:
+		// this system cannot say without taking the lock, which could stop a program that is starting
 		if !enrolled {
 			r.pass(id, GInstall, "", what+" is not needed yet: this computer is not set up.")
 			return
 		}
-		r.warn(id, GInstall, "", "Could not tell whether "+what+" is running, and it has not synced in the last two hours.", "Run: foxsync sync")
+		msg := "Whether " + what + " runs cannot be told from here, and no sync has finished yet."
+		if t := e.St.Time("sync", "device"); t > 0 {
+			msg = what + " synced " + ago(e.Now().Sub(time.UnixMilli(t))) + " ago; whether it runs now cannot be told from here."
+		}
+		r.add(Result{ID: id, Group: GInstall, Status: Warn, Unchecked: true, Message: msg,
+			Fix: "Look in Task Manager for foxsync, or run the doctor.ps1 script, which checks this."})
 	}
 }
 
@@ -213,7 +289,7 @@ func (r *run) checkVersion(s *session) {
 		return
 	}
 	a, err := s.assessment(r.env)
-	if err != nil && notPublished(err) {
+	if s.updateAnswer(err) == updNone {
 		r.pass(id, GInstall, "", "The server has not published a version to compare with.")
 		return
 	}

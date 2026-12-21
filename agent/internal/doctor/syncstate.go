@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"time"
@@ -14,48 +15,98 @@ import (
 // already uploaded finishes when the browser closes. How long a wait may last before it is a warning:
 const (
 	foldedStale = 30 * time.Minute // merge uploaded, browser closed, still not applied
+	behindStale = time.Hour        // the server has had something newer this long, browser closed
+	wakeGrace   = 15 * time.Minute // after the computer started or woke, for its first round
 	lastSyncOld = 24 * time.Hour
 	lastSyncBad = 72 * time.Hour
 )
 
+// syncRun is what the sync checks share.
+type syncRun struct {
+	lines  []logLine
+	logged bool  // a log exists
+	logErr error // it could not be read
+	awake  time.Time
+	stuck  map[string]string // mapping key -> why this profile's syncing is known not to work
+}
+
+// waiting: the first transfer waits for an open browser.
+func (r *run) waiting(m state.Mapping) bool {
+	in, _ := r.env.InUse(m.Path)
+	return m.FirstTransfer != "" && in
+}
+
 // checkSync: group D, per linked profile and layer. It only reads the state files and the server's heads; it does not
-// stage the profile folder, so "this computer has edits it has not uploaded yet" is not looked for (the background sync
-// uploads them within its interval).
-func (r *run) checkSync(ctx context.Context, cfg *state.Config, maps []state.Mapping, s *session) {
+// stage the profile folder, so "this computer has edits it has not uploaded yet" is not looked for, and no message
+// claims it.
+func (r *run) checkSync(ctx context.Context, cfg *state.Config, maps []state.Mapping, s *session, o Options) {
 	e := r.env
-	if cfg == nil || cfg.Server == "" || cfg.DeviceID == "" {
-		r.unchecked("sync.layer", GSync, "", "this computer is not set up.")
-		r.unchecked("sync.last_success", GSync, "", "this computer is not set up.")
-		r.unchecked("sync.recent_errors", GSync, "", "this computer is not set up.")
+	why := ""
+	switch {
+	case cfg == nil:
+		why = "foxsync's settings file cannot be read."
+	case cfg.Server == "" || cfg.DeviceID == "":
+		why = "this computer is not set up."
+	case len(maps) == 0 && o.Profile != "" && len(cfg.Mappings) > 0:
+		why = "no linked profile matches \"" + textsafe.Clean(o.Profile) + "\"."
+	}
+	if why != "" {
+		for _, id := range []string{"sync.layer", "sync.last_success", "sync.recent_errors"} {
+			r.unchecked(id, GSync, "", why)
+		}
 		return
 	}
+	if bad := e.St.DamagedFiles(); len(bad) > 0 {
+		r.fail("sync.state_files", GSync, "", "foxsync cannot read its own state file(s): "+strings.Join(bad, ", ")+". What this computer has synced is not reliably known.",
+			"Keep a copy of the foxsync data folder ("+e.St.Env.DataDir+"), then ask for help.")
+	} else {
+		r.pass("sync.state_files", GSync, "", "foxsync's own state files can be read.")
+	}
+	sr := &syncRun{stuck: map[string]string{}}
+	sr.lines, sr.logged, sr.logErr = readLog(e.St)
+	sr.awake = awakeSince(sr.lines, e.BootTime())
+	variants := map[string]int{}
+	for _, m := range cfg.Mappings {
+		variants[m.LogicalID]++
+	}
+	guard, _ := e.St.Guard() // a damaged file is reported by sync.state_files
+	for _, m := range maps {
+		if g, ok := guard[m.Path]; ok && !g.Restored {
+			sr.stuck[m.Key()] = "syncing of this profile is on hold, because the other browser opened it"
+		} else if len(profileProblems(sr.lines, m, variants[m.LogicalID], e.Now().Add(-24*time.Hour))) > 0 {
+			sr.stuck[m.Key()] = "the last attempts to sync this profile failed, so changes made here may not be uploaded"
+		}
+	}
+
 	heads := map[string]map[string]*string{}
 	known := map[string]bool{}
-	if s != nil && s.profErr == nil && s.me != nil {
+	serverOK := s != nil && s.me != nil && s.profErr == nil
+	if serverOK {
 		for _, p := range s.profiles {
 			heads[p.ID] = p.Heads
 			known[p.ID] = true
 		}
 	}
-	serverOK := s != nil && s.me != nil && s.profErr == nil
 	for _, m := range maps {
-		sub := nameOf(m) + " (" + browserTitle(m.Family) + ")"
-		exists := false
-		if fi, err := os.Stat(m.Path); err == nil && fi.IsDir() {
-			exists = true
-		}
-		if !exists {
+		sub := familyTitle(m)
+		if fi, err := os.Stat(m.Path); err != nil || !fi.IsDir() {
 			continue // profiles.folder_exists reports it
 		}
 		inUse, _ := e.InUse(m.Path)
+		if g, ok := guard[m.Path]; ok && !g.Restored {
+			r.warn("sync.held", GSync, sub, "Nothing of this profile syncs: it was opened by the other browser and waits to be repaired.", "Open the foxsync app and look at this profile.")
+		}
 		if m.FirstTransfer != "" {
 			word := map[string]string{state.TransferAdopt: "replace its files with the synced copy", state.TransferMerge: "merge with the synced copy"}[m.FirstTransfer]
-			if inUse {
+			switch stuck := sr.stuck[m.Key()]; {
+			case stuck != "":
+				r.warn("sync.first_transfer", GSync, sub, "Joining the synced profile is waiting, and "+stuck+".", "Run: foxsync sync")
+			case inUse:
 				r.pass("sync.first_transfer", GSync, sub, "Waiting for "+browserTitle(m.Family)+" to close, then foxsync will "+word+".")
-			} else if r.bgUp {
+			case r.bg == bgRunning:
 				r.pass("sync.first_transfer", GSync, sub, "Joining the synced profile ("+word+") is due; the background sync does it at its next check.")
-			} else {
-				r.warn("sync.first_transfer", GSync, sub, "Joining the synced profile is waiting, and the background sync is not running.", "Run: foxsync sync")
+			default:
+				r.warn("sync.first_transfer", GSync, sub, "Joining the synced profile is waiting, and the background sync "+r.bgWords()+".", "Run: foxsync sync")
 			}
 		}
 		if m.BookmarksPending {
@@ -75,11 +126,64 @@ func (r *run) checkSync(ctx context.Context, cfg *state.Config, maps []state.Map
 			if h := heads[m.LogicalID][layer]; h != nil {
 				head = *h
 			}
-			r.layerState(ctx, s, m, sub, layer, head, inUse)
+			r.layerState(ctx, s, sr, m, sub, layer, head, inUse)
 		}
 	}
-	r.checkLastSuccess(cfg, maps)
-	r.checkRecentErrors(cfg)
+	r.checkSkipped(maps)
+	r.checkQuota()
+	r.checkLastSuccess(sr, maps)
+	r.checkRecentErrors(sr, cfg, maps, variants, o)
+}
+
+func (r *run) bgWords() string {
+	if r.bg == bgStopped {
+		return "is not running"
+	}
+	return "cannot be seen from here"
+}
+
+// checkSkipped: files the last snapshot could not read are not on the server, whatever the layers say.
+func (r *run) checkSkipped(maps []state.Mapping) {
+	const id = "sync.skipped_files"
+	bad := 0
+	for _, m := range maps {
+		for _, layer := range []string{"common", m.Family} {
+			sub := familyTitle(m) + ", " + layerWords(layer)
+			lines, err := r.env.St.SkippedRead(m.Key(), layer)
+			if err != nil {
+				bad++
+				r.unchecked(id, GSync, sub, "the list of files left out cannot be read ("+short(err)+").")
+				continue
+			}
+			if len(lines) > 0 {
+				bad++
+				r.warn(id, GSync, sub, itoaN(len(lines))+" file(s) cannot be read and are left out, so the server has an older version of them or none.",
+					"Run: foxsync status, which names them; then repair their permissions or close whatever holds them.")
+			}
+		}
+	}
+	if bad == 0 && len(maps) > 0 {
+		r.pass(id, GSync, "", "The last uploads left no file out.")
+	}
+}
+
+// checkQuota: a usage limit of the account stops uploads (agent_too_old is install.too_old).
+func (r *run) checkQuota() {
+	const id = "sync.quota"
+	e := r.env
+	n, err := e.St.RawQuotaNote()
+	switch {
+	case err != nil:
+		r.unchecked(id, GSync, "", "the note about refused uploads cannot be read ("+short(err)+").")
+	case n != nil && n.Quota != "agent_too_old" && e.Now().Sub(time.UnixMilli(n.At)) <= 25*time.Hour:
+		msg := textsafe.Clean(n.Message)
+		if msg == "" || len(msg) > 400 {
+			msg = "A usage limit of this account was reached."
+		}
+		r.fail(id, GSync, "", "Uploads are refused: "+msg, "Free space or wait, as the message says, then run: foxsync sync")
+	default:
+		r.pass(id, GSync, "", "No usage limit of the account is recorded as reached.")
+	}
 }
 
 func layerWords(layer string) string {
@@ -89,74 +193,104 @@ func layerWords(layer string) string {
 	return browserTitle(layer) + "-specific data"
 }
 
-func (r *run) layerState(ctx context.Context, s *session, m state.Mapping, sub, layer, head string, inUse bool) {
+func (r *run) layerState(ctx context.Context, s *session, sr *syncRun, m state.Mapping, sub, layer, head string, inUse bool) {
 	e := r.env
 	const id = "sync.layer"
-	base, _ := e.St.Base(m.Key(), layer)
+	base, err := e.St.Base(m.Key(), layer)
 	what := layerWords(layer)
 	browser := browserTitle(m.Family)
-	folded, hasFolded := e.St.Folded(m.Key(), layer)
 	sub = sub + ", " + what
+	if err != nil {
+		r.fail(id, GSync, sub, "What this computer last synced cannot be read ("+short(err)+").", "Keep a copy of the foxsync data folder ("+e.St.Env.DataDir+"), then ask for help.")
+		return
+	}
+	folded, hasFolded := e.St.Folded(m.Key(), layer)
+	// ok is a pass, unless this profile's syncing is known not to work
+	ok := func(msg string) {
+		if stuck := sr.stuck[m.Key()]; stuck != "" {
+			r.warn(id, GSync, sub, msg+" But "+stuck+".", "Run: foxsync sync, and read what it says.")
+			return
+		}
+		r.pass(id, GSync, sub, msg)
+	}
 	switch {
 	case head == "" && base == "":
-		r.pass(id, GSync, sub, "Nothing has been uploaded yet; the first upload happens by itself at the next background sync.")
+		ok("Nothing has been uploaded yet; the first upload happens by itself at the next background sync.")
 	case head == "" && base != "":
 		r.warn(id, GSync, sub, "This computer synced this part before, but the server has no data for it now.", "Run: foxsync sync")
 	case base == head:
-		r.pass(id, GSync, sub, "In sync with the server.")
+		ok("This computer has the server's newest version (changes made here are not compared).")
 	case hasFolded && folded.Base == base:
 		_, at := e.St.FoldedModTime(m.Key(), layer)
 		if inUse {
-			r.pass(id, GSync, sub, "Waiting for "+browser+" to close: this computer's changes are already merged on the server; the merged result is written into the profile when it closes.")
+			ok("Waiting for " + browser + " to close: this computer's changes are already merged on the server; the merged result is written into the profile when it closes.")
 		} else if e.Now().Sub(time.Unix(at, 0)) < foldedStale {
-			r.pass(id, GSync, sub, "A merge was uploaded and is about to be written into the profile (the browser is closed).")
+			ok("A merge was uploaded and is about to be written into the profile (the browser is closed).")
 		} else {
 			r.warn(id, GSync, sub, "A merge was uploaded long ago and still has not been written into the profile, although "+browser+" is closed.", "Run: foxsync sync")
 		}
-	case base == "":
-		switch {
-		case inUse:
-			r.pass(id, GSync, sub, "Waiting for "+browser+" to close, then the synced data is brought in.")
-		case r.bgUp:
-			r.pass(id, GSync, sub, "The synced data has not been brought in yet; the background sync does it at its next check.")
-		default:
-			r.warn(id, GSync, sub, "The synced data has not been brought in, and the background sync is not running.", "Run: foxsync sync")
-		}
+	case base == "" && inUse:
+		ok("Waiting for " + browser + " to close, then the synced data is brought in.")
+	case base == "" && r.bg != bgRunning:
+		r.warn(id, GSync, sub, "The synced data has not been brought in, and the background sync "+r.bgWords()+".", "Run: foxsync sync")
 	default: // the server's head is not this computer's base: behind, or both changed
-		relation := r.relation(ctx, s, m, layer, base)
+		relation, since, err := r.relation(ctx, s, m, layer, base)
+		synced := max(e.St.Time("push", m.Key()), e.St.Time("apply", m.Key()))
 		switch {
+		case err != nil:
+			r.unchecked(id, GSync, sub, "the server has a newer version, and how long it has been waiting could not be read ("+short(err)+").")
+			return
 		case inUse:
-			r.pass(id, GSync, sub, "Waiting for "+browser+" to close: "+relation+"; it is applied when the browser closes.")
-		case r.bgUp:
-			r.pass(id, GSync, sub, relation+"; the background sync applies it at its next check.")
+			ok("Waiting for " + browser + " to close: " + relation + "; it is applied when the browser closes.")
+			return
+		}
+		if sr.awake.After(since) {
+			since = sr.awake // the computer could not have applied it while it was off or asleep
+		}
+		age := e.Now().Sub(since)
+		// a profile that never synced anything here may simply have been linked just now
+		newHere := base == "" && synced == 0
+		switch {
+		case r.bg != bgRunning:
+			r.warn(id, GSync, sub, "This computer is behind: "+relation+", and the background sync "+r.bgWords()+".", "Run: foxsync sync")
+		case age > behindStale && !newHere:
+			r.warn(id, GSync, sub, "This computer has been behind for "+ago(age)+": "+relation+", although "+browser+" is closed.", "Run: foxsync sync, and read what it says.")
+		case base == "":
+			ok("The synced data has not been brought in yet; the background sync does it at its next check.")
 		default:
-			r.warn(id, GSync, sub, "This computer is behind: "+relation+", and the background sync is not running.", "Run: foxsync sync")
+			ok(relation + "; the background sync applies it at its next check.")
 		}
 	}
 }
 
-// relation says how this computer's base stands to the server's history: n newer versions, or "history differs".
-func (r *run) relation(ctx context.Context, s *session, m state.Mapping, layer, base string) string {
+// relation says how this computer's base stands to the server's history (n newer versions, or "history differs") and
+// since when there has been something newer than the base.
+func (r *run) relation(ctx context.Context, s *session, m state.Mapping, layer, base string) (string, time.Time, error) {
 	cctx, cancel := context.WithTimeout(ctx, r.env.CallTimeout)
 	defer cancel()
 	snaps, err := s.client.ListSnapshots(cctx, m.LogicalID, layer, 100)
 	if err != nil {
-		return "the server has a newer version"
+		return "", time.Time{}, err
 	}
+	if len(snaps) == 0 {
+		return "", time.Time{}, errors.New("the server listed no versions")
+	}
+	at := func(i int) time.Time { return time.UnixMilli(snaps[i].CreatedAt) }
 	for i, sn := range snaps {
-		if sn.ID == base {
+		if sn.ID == base && i > 0 {
 			if i == 1 {
-				return "the server has 1 newer version"
+				return "the server has 1 newer version", at(0), nil
 			}
-			if i > 1 {
-				return "the server has " + itoaN(i) + " newer versions"
-			}
+			return "the server has " + itoaN(i) + " newer versions", at(i - 1), nil
 		}
 	}
-	return "the server's history has moved on (both sides changed)"
+	if base == "" {
+		return "the server has data this computer has not brought in", at(len(snaps) - 1), nil
+	}
+	return "the server's history has moved on (both sides changed)", at(len(snaps) - 1), nil
 }
 
-func (r *run) checkLastSuccess(cfg *state.Config, maps []state.Mapping) {
+func (r *run) checkLastSuccess(sr *syncRun, maps []state.Mapping) {
 	e := r.env
 	const id = "sync.last_success"
 	if len(maps) == 0 {
@@ -167,20 +301,46 @@ func (r *run) checkLastSuccess(cfg *state.Config, maps []state.Mapping) {
 		r.pass(id, GSync, "", "Syncing is paused, so no sync is expected.")
 		return
 	}
+	allWaiting := true
+	for _, m := range maps {
+		allWaiting = allWaiting && r.waiting(m)
+	}
+	if allWaiting {
+		r.pass(id, GSync, "", "No sync is expected yet: the first transfer waits for the browser to close.")
+		return
+	}
 	t := e.St.Time("sync", "device")
 	if t == 0 {
 		r.warn(id, GSync, "", "No sync has finished on this computer yet.", "Run: foxsync sync")
 		return
 	}
 	age := e.Now().Sub(time.UnixMilli(t))
+	said := "The last successful sync of any profile was " + ago(age) + " ago."
 	switch {
+	case age < -5*time.Minute:
+		r.warn(id, GSync, "", "The last successful sync is dated in the future, so the clock was changed and its age is not known.", "Run: foxsync sync")
+	case age <= lastSyncOld:
+		r.pass(id, GSync, "", said)
+	case r.justWoke(sr):
+		r.pass(id, GSync, "", said+" The computer started or woke "+ago(e.Now().Sub(sr.awake))+" ago, so the next sync is still due.")
 	case age > lastSyncBad:
-		r.fail(id, GSync, "", "The last successful sync was "+ago(age)+" ago.", "Run: foxsync sync, and read what it says.")
-	case age > lastSyncOld:
-		r.warn(id, GSync, "", "The last successful sync was "+ago(age)+" ago.", "Run: foxsync sync")
+		r.fail(id, GSync, "", said, "Run: foxsync sync, and read what it says.")
 	default:
-		r.pass(id, GSync, "", "The last successful sync was "+ago(age)+" ago.")
+		r.warn(id, GSync, "", said, "Run: foxsync sync")
 	}
+}
+
+// justWoke: the computer started or woke a moment ago and nothing has gone wrong since.
+func (r *run) justWoke(sr *syncRun) bool {
+	if r.bg == bgStopped || sr.awake.IsZero() || r.env.Now().Sub(sr.awake) >= wakeGrace || sr.logErr != nil {
+		return false
+	}
+	for _, l := range sr.lines {
+		if l.at.After(sr.awake) && (l.level == "warn" || l.level == "error") && !isWaiting(l.msg) {
+			return false
+		}
+	}
+	return true
 }
 
 func ago(d time.Duration) string {
@@ -195,76 +355,58 @@ func ago(d time.Duration) string {
 	return itoaN(int(d/(24*time.Hour))) + " days"
 }
 
-// checkRecentErrors reads the background sync's own log (key=value lines without profile contents): warnings and errors
-// of the last 24 hours that came after the last sync that finished well (a problem that a later sync got over is
-// history, not news), each message once.
-func (r *run) checkRecentErrors(cfg *state.Config) {
+// checkRecentErrors reports the warnings and errors of the last 24 hours that were not got over: for a linked profile,
+// no later success line of that same profile; for the rest, no later good sync of anything. Each message once.
+func (r *run) checkRecentErrors(sr *syncRun, cfg *state.Config, maps []state.Mapping, variants map[string]int, o Options) {
 	e := r.env
 	const id = "sync.recent_errors"
-	lines := e.St.TailLog(400)
-	since := e.Now().Add(-24 * time.Hour)
-	if t := e.St.Time("sync", "device"); t > 0 {
-		if ok := time.UnixMilli(t); ok.After(since) {
-			since = ok
-		}
+	switch {
+	case sr.logErr != nil:
+		r.unchecked(id, GSync, "", "the background sync's log cannot be read ("+short(sr.logErr)+").")
+		return
+	case !sr.logged && len(maps) > 0:
+		r.unchecked(id, GSync, "", "there is no log of the background sync, so it has not run here.")
+		return
+	}
+	day := e.Now().Add(-24 * time.Hour)
+	general := day
+	if t := e.St.Time("sync", "device"); t > 0 && time.UnixMilli(t).After(day) {
+		general = time.UnixMilli(t)
 	}
 	seen := map[string]int{}
 	var order []string
-	for _, l := range lines {
-		ts, err := time.Parse(time.RFC3339, logField(l, "ts"))
-		if err != nil || !ts.After(since) {
-			continue
+	add := func(prefix string, ps []problem) {
+		for _, p := range ps {
+			k := prefix + "\"" + p.msg + "\""
+			if seen[k] == 0 {
+				order = append(order, k)
+			}
+			seen[k]++
 		}
-		if lv := logField(l, "level"); lv != "warn" && lv != "error" {
-			continue
-		}
-		msg := textsafe.Clean(logField(l, "msg"))
-		if len(msg) > 100 {
-			msg = msg[:100] + "..."
-		}
-		if seen[msg] == 0 {
-			order = append(order, msg)
-		}
-		seen[msg]++
 	}
+	for _, m := range maps {
+		add(familyTitle(m)+": ", profileProblems(sr.lines, m, variants[m.LogicalID], day))
+	}
+	add("", generalProblems(sr.lines, cfg.Mappings, general))
 	if len(order) == 0 {
-		r.pass(id, GSync, "", "The background sync logged no problems since its last good sync.")
+		r.pass(id, GSync, "", "The background sync logged no problem that it has not got over.")
 		return
 	}
 	var parts []string
-	for _, m := range order {
+	for _, k := range order {
 		if len(parts) == 3 {
 			break
 		}
-		n := ""
-		if seen[m] > 1 {
-			n = " (x" + itoaN(seen[m]) + ")"
+		if seen[k] > 1 {
+			parts = append(parts, k+" (x"+itoaN(seen[k])+")")
+		} else {
+			parts = append(parts, k)
 		}
-		parts = append(parts, "\""+m+"\""+n)
 	}
 	more := ""
 	if len(order) > 3 {
 		more = " and " + itoaN(len(order)-3) + " more"
 	}
-	r.warn(id, GSync, "", "The background sync logged "+itoaN(len(order))+" kind(s) of problem since its last good sync: "+strings.Join(parts, ", ")+more+".", "Run: foxsync status, and see the log in the foxsync data folder (daemon.log).")
-}
-
-// logField reads key=value (plain or double-quoted) from a log line.
-func logField(line, key string) string {
-	k := " " + key + "="
-	i := strings.Index(" "+line, k)
-	if i < 0 {
-		return ""
-	}
-	rest := (" " + line)[i+len(k):]
-	if strings.HasPrefix(rest, `"`) {
-		if j := strings.Index(rest[1:], `"`); j >= 0 {
-			return strings.ReplaceAll(rest[1:1+j], `\"`, `"`)
-		}
-		return rest[1:]
-	}
-	if j := strings.IndexByte(rest, ' '); j >= 0 {
-		return rest[:j]
-	}
-	return rest
+	r.warn(id, GSync, "", "The background sync logged "+itoaN(len(order))+" kind(s) of problem it has not got over: "+strings.Join(parts, ", ")+more+".",
+		"Run: foxsync status, and see the log in the foxsync data folder (daemon.log).")
 }

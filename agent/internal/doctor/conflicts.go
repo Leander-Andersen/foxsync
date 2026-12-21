@@ -13,9 +13,6 @@ import (
 	"foxsync/internal/textsafe"
 )
 
-// maxManifests bounds the work: at most this many layer manifests are downloaded per run.
-const maxManifests = 24
-
 // loadHead reads and decrypts the head manifest of one layer WITHOUT touching local state. engine.LoadHeadManifest is not
 // used: it records the highest generation seen (a write), and the blob helper behind it caches downloads on disk.
 func loadHead(ctx context.Context, c *api.Client, keys *crypt.Keys, pid, layer, sid string) (*snapshot.Manifest, error) {
@@ -87,12 +84,21 @@ func countConflicts(man *snapshot.Manifest) conflictCounts {
 }
 
 // checkConflicts: group E, per synced profile that is linked on this computer, over every layer that has a head.
-func (r *run) checkConflicts(ctx context.Context, cfg *state.Config, maps []state.Mapping, s *session) {
+func (r *run) checkConflicts(ctx context.Context, cfg *state.Config, maps []state.Mapping, s *session, o Options) {
 	e := r.env
 	ids := []string{"conflicts.decided_reopened", "conflicts.twins", "conflicts.open"}
-	if cfg == nil || cfg.Server == "" || cfg.DeviceID == "" {
+	why := ""
+	switch {
+	case cfg == nil:
+		why = "foxsync's settings file cannot be read."
+	case cfg.Server == "" || cfg.DeviceID == "":
+		why = "this computer is not set up."
+	case len(maps) == 0 && o.Profile != "" && len(cfg.Mappings) > 0:
+		why = "no linked profile matches \"" + textsafe.Clean(o.Profile) + "\"."
+	}
+	if why != "" {
 		for _, id := range ids {
-			r.unchecked(id, GConflicts, "", "this computer is not set up.")
+			r.unchecked(id, GConflicts, "", why)
 		}
 		return
 	}
@@ -120,12 +126,12 @@ func (r *run) checkConflicts(ctx context.Context, cfg *state.Config, maps []stat
 		}
 	}
 	sort.Strings(lids)
-	loaded := 0
 	var reopenedAny, twinsAny, needsAny, readFail bool
 	for _, lid := range lids {
 		p, ok := byID[lid]
 		if !ok {
-			continue // sync.layer says the profile is gone
+			readFail = true // sync.layer says the profile is gone; its conflicts were not looked at
+			continue
 		}
 		mk, held := s.ring[p.KeyID]
 		if !held {
@@ -135,11 +141,10 @@ func (r *run) checkConflicts(ctx context.Context, cfg *state.Config, maps []stat
 		}
 		keys, err := crypt.DeriveKeys(mk)
 		if err != nil {
+			r.unchecked("conflicts.open", GConflicts, names[lid], "the profile's key cannot be used ("+short(err)+").")
 			readFail = true
 			continue
 		}
-		var tot conflictCounts
-		failed := false
 		layers := make([]string, 0, len(p.Heads))
 		for l := range p.Heads {
 			layers = append(layers, l)
@@ -150,28 +155,18 @@ func (r *run) checkConflicts(ctx context.Context, cfg *state.Config, maps []stat
 			if h == nil || *h == "" {
 				continue
 			}
-			if loaded >= maxManifests {
-				failed = true
-				break
-			}
-			loaded++
 			cctx, cancel := context.WithTimeout(ctx, e.CallTimeout)
 			man, err := loadHead(cctx, s.client, keys, lid, layer, *h)
 			cancel()
 			if err != nil {
-				failed = true
 				readFail = true
 				r.unchecked("conflicts.open", GConflicts, names[lid]+", "+layerName(layer), "the layer's history could not be read ("+short(err)+").")
 				continue
 			}
 			c := countConflicts(man)
-			tot.NeedsYou += c.NeedsYou
-			tot.Auto += c.Auto
-			tot.Reopened += c.Reopened
-			tot.Twins += c.Twins
 			if c.Reopened > 0 {
 				r.fail("conflicts.decided_reopened", GConflicts, names[lid]+", "+layerName(layer), itoaN(c.Reopened)+" conflict(s) you already resolved are open again, so they keep coming back.",
-					"Resolve them again with: foxsync conflicts resolve "+lid+" --keep current --all (or --keep other), and update every computer to the newest foxsync.")
+					"Resolve each of those again on the foxsync app's Conflicts page (foxsync conflicts "+lid+" lists them), and update every computer to the newest foxsync.")
 				reopenedAny = true
 			}
 			if c.Twins > 0 {
@@ -185,10 +180,9 @@ func (r *run) checkConflicts(ctx context.Context, cfg *state.Config, maps []stat
 				needsAny = true
 			}
 		}
-		_ = failed
 	}
 	if !reopenedAny && !readFail {
-		r.pass("conflicts.decided_reopened", GConflicts, "", "No conflict you resolved has come back.")
+		r.pass("conflicts.decided_reopened", GConflicts, "", "No conflict you resolved has come back (profiles linked on this computer).")
 	} else if !reopenedAny {
 		r.unchecked("conflicts.decided_reopened", GConflicts, "", "some layers' histories could not be read.")
 	}
@@ -199,6 +193,8 @@ func (r *run) checkConflicts(ctx context.Context, cfg *state.Config, maps []stat
 	}
 	if !needsAny && !readFail {
 		r.pass("conflicts.open", GConflicts, "", "No conflict waits for your decision.")
+	} else if !needsAny {
+		r.unchecked("conflicts.open", GConflicts, "", "some layers' histories could not be read.")
 	}
 }
 

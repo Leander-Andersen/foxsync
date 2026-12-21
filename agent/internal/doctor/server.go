@@ -3,9 +3,13 @@ package doctor
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"foxsync/internal/api"
@@ -27,6 +31,87 @@ type session struct {
 	manifest *release.Manifest
 	assess   *release.Assessment
 	assessE  error
+	fetch    *fetchLog
+}
+
+// fetchLog watches the update check's two requests: a failure to get an answer must not read as a bad update, and only
+// a 404 for manifest.json itself means that none is published.
+type fetchLog struct {
+	base              http.RoundTripper
+	mu                sync.Mutex
+	manifest, sig     int // status of each answer (0: not asked or no answer)
+	transportTroubles bool
+}
+
+func (f *fetchLog) trouble(err error) {
+	if err != nil && err != io.EOF {
+		f.mu.Lock()
+		f.transportTroubles = true
+		f.mu.Unlock()
+	}
+}
+
+func (f *fetchLog) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := f.base.RoundTrip(req)
+	if err != nil {
+		f.trouble(err)
+		return nil, err
+	}
+	f.mu.Lock()
+	switch req.URL.Path {
+	case "/agent/manifest.json":
+		f.manifest = resp.StatusCode
+	case "/agent/manifest.json.sig":
+		f.sig = resp.StatusCode
+	}
+	f.mu.Unlock()
+	resp.Body = &watchedBody{resp.Body, f}
+	return resp, nil
+}
+
+type watchedBody struct {
+	io.ReadCloser
+	f *fetchLog
+}
+
+func (b *watchedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.f.trouble(err)
+	return n, err
+}
+
+// What became of the update check.
+type updateAnswer int
+
+const (
+	updOK          updateAnswer = iota
+	updNone                     // the server publishes no update
+	updUnavailable              // no usable answer: nothing is known about the update
+	updUnsigned                 // the manifest is there, its signature is not
+	updBad                      // an answer arrived and does not verify (or is older than the floor, or no key)
+)
+
+func (s *session) updateAnswer(err error) updateAnswer {
+	f := s.fetch
+	switch {
+	case err == nil:
+		return updOK
+	case f == nil || errors.Is(err, release.ErrPlaceholderKey) || errors.Is(err, release.ErrBelowFloor):
+		return updBad
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch {
+	case f.manifest == 404:
+		return updNone
+	case f.transportTroubles || f.manifest != 200:
+		return updUnavailable
+	case f.sig == 404:
+		return updUnsigned
+	case f.sig != 200 || errors.Is(err, release.ErrTargetMismatch):
+		return updUnavailable
+	}
+	return updBad
 }
 
 func short(err error) string {
@@ -50,7 +135,14 @@ func (s *session) assessment(e *Env) (*release.Assessment, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), e.CallTimeout)
 	defer cancel()
 	// no Floor writer (RaiseFloor nil): reading the manifest must not move the stored floor
-	u := &release.Updater{Server: s.cfg.Server, Key: pub, Current: e.Version, Exe: e.Exe, Client: e.HTTP, Floor: e.St.UpdateFloor}
+	base := e.HTTP.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	s.fetch = &fetchLog{base: base}
+	httpc := *e.HTTP
+	httpc.Transport = s.fetch
+	u := &release.Updater{Server: s.cfg.Server, Key: pub, Current: e.Version, Exe: e.Exe, Client: &httpc, Floor: e.St.UpdateFloor}
 	m, err := u.Fetch(ctx)
 	if err != nil {
 		s.assessE = err
@@ -85,9 +177,9 @@ func (r *run) checkServer(ctx context.Context) (*session, *state.Config) {
 		r.skipServer("this computer is not set up.")
 		return nil, cfg
 	}
-	if !fileExists(e.St.DataPath("refresh_token")) || !fileExists(e.St.DataPath("device.key")) {
-		r.fail("server.enrolled", GServer, "", "This computer's login files are missing, so it cannot sign in to the server.", "Set it up again: foxsync enroll --server "+cfg.Server)
-		r.skipServer("this computer's login files are missing.")
+	if what := loginFiles(e.St); what != "" {
+		r.fail("server.enrolled", GServer, "", "This computer's login files are "+what+", so it cannot sign in to the server.", "Set it up again: foxsync enroll --server "+cfg.Server)
+		r.skipServer("this computer's login files are " + what + ".")
 		return nil, cfg
 	}
 	base, err := api.ParseServer(cfg.Server)
@@ -101,7 +193,9 @@ func (r *run) checkServer(ctx context.Context) (*session, *state.Config) {
 	s := &session{cfg: cfg}
 	httpc := *e.HTTP
 	httpc.Timeout = 70 * time.Second // the token exchange has its own 60 s limit and must not be cut short by this one
-	s.client = api.New(base, newStore(e.St, e.LoginLockWait))
+	store := newStore(e.St, e.LoginLockWait, e.SaveRetry)
+	httpc.Transport = &exchangeOnce{base: httpc.Transport, attempt: e.ExchangeAttempt}
+	s.client = api.New(base, store)
 	s.client.HTTP = &httpc
 	call := func() (context.Context, context.CancelFunc) { return context.WithTimeout(ctx, e.CallTimeout) }
 
@@ -136,6 +230,18 @@ func (r *run) checkServer(ctx context.Context) (*session, *state.Config) {
 	case errors.Is(merr, errBusy):
 		r.unchecked("server.login", GServer, "", "another foxsync program is refreshing the login at this moment; run foxsync doctor again in a minute.")
 		r.unchecked("server.account", GServer, "", "the login could not be checked.")
+	case errors.Is(merr, errNotWritable):
+		r.fail("server.login", GServer, "", "foxsync's data folder cannot be written ("+short(merr)+"), so the login was not tried: doing it could have cost this computer its login.",
+			"Free disk space or repair the permissions of "+e.St.Env.DataDir+", then run foxsync doctor again.")
+		r.unchecked("server.account", GServer, "", "the login was not tried.")
+	case errors.Is(merr, errTokenNotSaved):
+		r.fail("server.login", GServer, "", "The server handed out a new login key and it could not be saved, so this computer may lose its login.",
+			"Free disk space now. If syncing then reports a sign-in error, set the computer up again: foxsync enroll --server "+cfg.Server)
+		r.unchecked("server.account", GServer, "", "the login failed.")
+	case errors.Is(merr, errExchangeLost):
+		r.fail("server.login", GServer, "", "The sign-in request reached the network but no complete answer came back, twice. This computer's login may be lost.",
+			"Do not run foxsync doctor again right away. If syncing reports a sign-in error, set the computer up again: foxsync enroll --server "+cfg.Server)
+		r.unchecked("server.account", GServer, "", "the login failed.")
 	case api.IsAccountDisabled(merr):
 		r.pass("server.login", GServer, "", "The server recognises this computer.")
 		r.fail("server.account", GServer, "", "The account is switched off by an administrator, so nothing syncs.", "Ask the administrator of the server to turn the account on again.")
@@ -168,21 +274,27 @@ func (r *run) checkServer(ctx context.Context) (*session, *state.Config) {
 	case s.profErr != nil:
 		r.unchecked("server.keys", GServer, "", "the list of synced profiles could not be read ("+short(s.profErr)+").")
 	default:
-		lacking := 0
+		lacking, unnamed := 0, 0
 		linked := map[string]bool{}
 		for _, m := range cfg.Mappings {
 			linked[m.LogicalID] = true
 		}
 		for _, p := range s.profiles {
-			if linked[p.ID] && p.KeyID != "" {
-				if _, ok := s.ring[p.KeyID]; !ok {
-					lacking++
-				}
+			if !linked[p.ID] {
+				continue
+			}
+			if p.KeyID == "" {
+				unnamed++
+			} else if _, ok := s.ring[p.KeyID]; !ok {
+				lacking++
 			}
 		}
-		if lacking > 0 {
+		switch {
+		case lacking > 0:
 			r.fail("server.keys", GServer, "", itoaN(lacking)+" synced profile(s) on this computer need an encryption key this computer does not have.", "Share the key from another of your computers (foxsync share-key), or: foxsync unlock --recovery-key <key>")
-		} else {
+		case unnamed > 0:
+			r.unchecked("server.keys", GServer, "", "the server does not say which key "+itoaN(unnamed)+" synced profile(s) need.")
+		default:
 			r.pass("server.keys", GServer, "", "This computer holds the encryption keys of its synced profiles.")
 		}
 	}
@@ -208,7 +320,12 @@ func (r *run) checkPolicy(body []byte, sig string) {
 		r.fail(id, GServer, "", "The server's rules carry no signature, so this computer would ignore them.", "Ask the administrator to publish the signed rules.")
 		return
 	}
-	if _, err := policy.VerifySigned(pub, body, sig, r.env.EmbeddedPolicyVersion()); err != nil {
+	_, err = policy.VerifySigned(pub, body, sig, r.env.EmbeddedPolicyVersion())
+	if errors.Is(err, policy.ErrOldPolicy) { // the signature is checked first: it is valid, only older
+		r.pass(id, GServer, "", "The server's rules are correctly signed; they are older than the rules built into this foxsync, so the built-in rules are used.")
+		return
+	}
+	if err != nil {
 		r.fail(id, GServer, "", "The server's rules do not carry a valid signature ("+short(err)+"), so this computer ignores them.", "Ask the administrator to publish the signed rules.")
 		return
 	}
@@ -246,26 +363,50 @@ func roundDur(d time.Duration) string {
 
 func (r *run) checkUpdateSignature(s *session) {
 	const id = "server.update_signature"
-	if _, err := s.assessment(r.env); err != nil {
+	_, err := s.assessment(r.env)
+	if s.manifest != nil { // fetched and verified; whatever failed afterwards is not the signature (install.version says it)
+		err = nil
+	}
+	switch s.updateAnswer(err) {
+	case updOK:
+		r.pass(id, GServer, "", "The update the server offers carries a valid signature.")
+	case updNone:
+		r.pass(id, GServer, "", "The server has not published an update.")
+	case updUnavailable:
+		r.unchecked(id, GServer, "", "the server's update information could not be fetched ("+short(err)+").")
+	case updUnsigned:
+		r.fail(id, GServer, "", "The server offers an update without a signature, so it cannot be verified.", "Do not install it. Ask the administrator.")
+	default:
 		switch {
-		case notPublished(err):
-			r.pass(id, GServer, "", "The server has not published an update.")
 		case errors.Is(err, release.ErrBelowFloor):
 			r.warn(id, GServer, "", "The update the server offers is older than the oldest version this computer accepts.", "Ask the administrator to publish a current release.")
-		case isNoKey(err):
+		case errors.Is(err, release.ErrPlaceholderKey):
 			r.warn(id, GServer, "", "This build of foxsync has no release key, so updates cannot be verified.", "Install an official build.")
 		default:
 			r.fail(id, GServer, "", "The update the server offers could not be verified ("+short(err)+").", "Do not install it. Ask the administrator.")
 		}
-		return
 	}
-	r.pass(id, GServer, "", "The update the server offers carries a valid signature.")
 }
 
-func isNoKey(err error) bool { return errors.Is(err, release.ErrPlaceholderKey) }
+var refreshTokenRE = regexp.MustCompile(`^fsr_[A-Za-z0-9_-]{43}$`)
+
+// loginFiles says what is wrong with the two files a login needs: "" , "missing", "damaged" or "unreadable".
+func loginFiles(st *state.State) string {
+	b, err := os.ReadFile(st.DataPath("refresh_token"))
+	switch {
+	case errors.Is(err, os.ErrNotExist) || !fileExists(st.DataPath("device.key")):
+		return "missing"
+	case err != nil:
+		return "unreadable"
+	case !refreshTokenRE.MatchString(strings.TrimSpace(string(b))):
+		return "damaged"
+	}
+	if _, err := st.DeviceIdentity(); err != nil {
+		return "damaged"
+	}
+	return ""
+}
 
 func itoaN(n int) string { return strconv.Itoa(n) }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
-
-func notPublished(err error) bool { return err != nil && strings.Contains(err.Error(), "HTTP 404") }

@@ -101,10 +101,10 @@ func (r *Report) exit() int {
 }
 
 type run struct {
-	env  *Env
-	out  []*Result
-	bgUp bool   // the background sync is (probably) running; set by checkRunning
-	why  string // why the server could not be asked, when it could not
+	env *Env
+	out []*Result
+	bg  int    // bgUnknown, bgRunning or bgStopped; set by checkRunning
+	why string // why the server could not be asked, when it could not
 }
 
 func (r *run) add(res Result) { r.out = append(r.out, &res) }
@@ -127,18 +127,11 @@ func (r *run) unchecked(id, group, subject, why string) {
 		Message: "Could not be checked: " + why, Fix: "Fix the problem above, then run foxsync doctor again."})
 }
 
-// Run executes every check. It never panics and never stops early: a broken piece becomes a result.
+// Run executes every check. It never panics, and a crash in one group does not stop the others.
 func Run(ctx context.Context, env *Env, o Options) *Report {
 	env.fill()
 	r := &run{env: env}
-	func() {
-		defer func() {
-			if p := recover(); p != nil { // a bug in one check must not hide the others
-				r.fail("doctor.internal", GInstall, "", fmt.Sprintf("a check of foxsync doctor crashed: %v", p), "Report this: foxsync doctor --json")
-			}
-		}()
-		r.checkAll(ctx, o)
-	}()
+	r.checkAll(ctx, o)
 	rep := &Report{SchemaVersion: SchemaVersion, AgentVersion: env.Version, OS: env.GOOS, Arch: env.GOARCH,
 		GeneratedAt: env.Now().UTC().Format(time.RFC3339), Results: r.out}
 	for _, x := range r.out {
@@ -241,13 +234,28 @@ func matches(m state.Mapping, sel string) bool {
 // browserTitle: Firefox, Waterfox, Chrome...
 func browserTitle(b string) string { return discover.BrowserTitle(b) }
 
+// guarded runs one group of checks: a bug in it becomes a failure and the other groups still run.
+func (r *run) guarded(group string, f func()) {
+	defer func() {
+		if p := recover(); p != nil {
+			r.fail("doctor.internal", group, "", fmt.Sprintf("a check of foxsync doctor crashed: %v", p), "Report this: foxsync doctor --json")
+		}
+	}()
+	f()
+}
+
 // checkAll runs the groups in order. Group A needs nothing from the server; the later groups say "could not be
 // checked" when what they need is missing.
 func (r *run) checkAll(ctx context.Context, o Options) {
-	cfg0, _ := r.env.St.LoadConfig()
-	r.checkInstall(cfg0)
-	s, cfg := r.checkServer(ctx)
-	r.checkVersion(s)
+	cfg0, err := r.env.St.LoadConfig()
+	if err != nil {
+		cfg0 = nil
+	}
+	r.guarded(GInstall, func() { r.checkInstall(cfg0) })
+	var s *session
+	var cfg *state.Config
+	r.guarded(GServer, func() { s, cfg = r.checkServer(ctx) })
+	r.guarded(GInstall, func() { r.checkVersion(s) })
 	if cfg == nil {
 		cfg = cfg0
 	}
@@ -259,7 +267,7 @@ func (r *run) checkAll(ctx context.Context, o Options) {
 			}
 		}
 	}
-	r.checkProfiles(ctx, cfg, maps, s, o)
-	r.checkSync(ctx, cfg, maps, s)
-	r.checkConflicts(ctx, cfg, maps, s)
+	r.guarded(GProfiles, func() { r.checkProfiles(ctx, cfg, maps, s, o) })
+	r.guarded(GSync, func() { r.checkSync(ctx, cfg, maps, s, o) })
+	r.guarded(GConflicts, func() { r.checkConflicts(ctx, cfg, maps, s, o) })
 }

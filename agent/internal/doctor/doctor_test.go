@@ -140,7 +140,7 @@ func TestResolvedConflictCameBackIsAFailure(t *testing.T) {
 	_ = r.st.SetBase(m.Key(), "common", sid)
 	rep := r.run()
 	x := r.want(rep, "conflicts.decided_reopened", Fail)
-	if !strings.Contains(x.Message, "already resolved") || !strings.Contains(x.Fix, "conflicts resolve") {
+	if !strings.Contains(x.Message, "already resolved") || strings.Contains(x.Fix, "--all") || !strings.Contains(x.Fix, "Conflicts page") {
 		t.Fatalf("%+v", x)
 	}
 	if rep.ExitCode != 2 {
@@ -200,12 +200,13 @@ func TestBackgroundSyncNotRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.want(r.run(), "install.background_sync", Pass) // paused on purpose
-	// a system that cannot say: the last sync decides
+	// a system that cannot say never passes, and does not take "behind" for harmless
 	_ = r.st.SetUserPaused(false)
 	r.locks["daemon.lock"] = platform.LockUnknown
-	r.want(r.run(), "install.background_sync", Pass)
-	_ = r.st.SetTime("sync", "device", time.Now().Add(-5*time.Hour).UnixMilli())
-	r.want(r.run(), "install.background_sync", Warn)
+	x = r.want(r.run(), "install.background_sync", Warn)
+	if !x.Unchecked || !strings.Contains(x.Message, "synced a minute ago") || !strings.Contains(x.Message, "cannot be told") {
+		t.Fatalf("%+v", x)
+	}
 }
 
 // The server refuses uploads from this version: a note the background sync keeps (agent_too_old).
@@ -250,9 +251,7 @@ func TestLayerStates(t *testing.T) {
 	oldBase, _ := r.st.Base(m.Key(), "common")
 	n1 := r.publish("common", 11, nil, nil)
 	n2 := r.publish("common", 12, nil, nil)
-	r.listing = []map[string]any{{"id": n2, "profile_id": r.pid, "layer": "common", "manifest_blob": strings.Repeat("a", 64)},
-		{"id": n1, "profile_id": r.pid, "layer": "common", "manifest_blob": strings.Repeat("a", 64)},
-		{"id": oldBase, "profile_id": r.pid, "layer": "common", "manifest_blob": strings.Repeat("a", 64)}}
+	r.list(time.Now().Add(-time.Minute), n2, n1, oldBase)
 	layer := func(rep *Report, what string) *Result {
 		for _, x := range find(rep, "sync.layer") {
 			if strings.Contains(x.Subject, what) {
@@ -431,7 +430,7 @@ func TestNoLinuxWordsInAnyMessage(t *testing.T) {
 	r.env.GOOS = "windows"
 	r.healthy()
 	r.locks["daemon.lock"] = platform.LockFree
-	r.env.Autostart = func() string { return "" }
+	r.env.Autostart = func() (string, string) { return "", "" }
 	r.browsers = map[string]bool{"firefox": true, "waterfox": true}
 	rep := r.run()
 	for _, x := range rep.Results {

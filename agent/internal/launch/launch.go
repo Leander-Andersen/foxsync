@@ -72,6 +72,36 @@ func Find(family string, configured map[string][]string) (*Browser, error) {
 	return nil, fmt.Errorf("no %s browser found; install it, or set FOXSYNC_%s to its command: %w", family, strings.ToUpper(family), ErrNoBrowser)
 }
 
+// Installed says whether Find would find the browser, without running any program: `flatpak info` creates folders in the
+// user's home, so Flatpak apps are looked for in their folders (appDirs: the "app" folders of the installations).
+func Installed(family string, configured map[string][]string, appDirs []string) bool {
+	if _, ok := names[family]; !ok {
+		return false
+	}
+	if len(strings.Fields(os.Getenv("FOXSYNC_"+strings.ToUpper(family)))) > 0 || len(configured[family]) > 0 {
+		return true
+	}
+	for _, n := range names[family] {
+		if _, err := exec.LookPath(n); err == nil {
+			return true
+		}
+	}
+	if findPlatform(family) != "" {
+		return true
+	}
+	if family == "firefox" {
+		if _, err := os.Stat("/snap/bin/firefox"); err == nil {
+			return true
+		}
+	}
+	for _, d := range appDirs {
+		if fi, err := os.Stat(filepath.Join(d, flatpakIDs[family])); err == nil && fi.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
 // Command builds the exec.Cmd that opens a profile. Native/custom launches use -profile <dir>
 // (-no-remote so the browser never hands the request to an instance running another profile);
 // sandboxed ones (flatpak, snap) cannot see arbitrary host paths, so they select the profile by

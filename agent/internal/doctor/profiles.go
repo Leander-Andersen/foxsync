@@ -50,12 +50,15 @@ func (r *run) checkProfiles(ctx context.Context, cfg *state.Config, maps []state
 	}
 
 	// each linked folder exists
+	if len(maps) == 0 && len(cfg.Mappings) > 0 {
+		r.unchecked("profiles.folder_exists", GProfiles, "", "no linked profile matches \""+textsafe.Clean(o.Profile)+"\".")
+	}
 	missing := 0
 	for _, m := range maps {
 		fi, err := os.Stat(m.Path)
 		if err != nil || !fi.IsDir() {
 			missing++
-			r.fail("profiles.folder_exists", GProfiles, nameOf(m)+" ("+browserTitle(m.Family)+")", "The profile's folder is gone, so it cannot sync.",
+			r.fail("profiles.folder_exists", GProfiles, nameOf(m)+" ("+browserTitle(m.Family)+")", "The profile's folder is gone or cannot be opened, so it cannot sync.",
 				"If you moved it, link the new folder: foxsync link <folder> --to "+m.LogicalID+"; otherwise unlink it: foxsync link <folder> --unlink")
 		}
 	}
@@ -95,11 +98,12 @@ func (r *run) checkProfiles(ctx context.Context, cfg *state.Config, maps []state
 		}
 	}
 	sort.SliceStable(wants, func(i, j int) bool { return wants[i].name < wants[j].name })
-	bad := 0
+	bad, looked := 0, 0
 	for _, w := range wants {
 		if !families[w.family] {
 			continue // the computer does not use that family of browsers at all
 		}
+		looked++
 		for _, b := range familyBrowsers(w.family) {
 			if !installed[b] || have[w.id][b] {
 				continue
@@ -115,7 +119,11 @@ func (r *run) checkProfiles(ctx context.Context, cfg *state.Config, maps []state
 				Message: "Could not be checked against the server's list of profiles; only what is linked here was looked at, and nothing is missing there.", Fix: "Fix the server problem above, then run foxsync doctor again."})
 			return
 		}
-		r.pass("profiles.linked_everywhere", GProfiles, "", "Every synced profile is linked in every installed browser that you use with foxsync.")
+		if looked == 0 {
+			r.unchecked("profiles.linked_everywhere", GProfiles, "", "no synced profile of a browser family used here was found to compare.")
+			return
+		}
+		r.pass("profiles.linked_everywhere", GProfiles, "", "Every synced profile is linked in every browser found installed that you use with foxsync.")
 	}
 }
 
