@@ -206,9 +206,16 @@ export async function getHead(env: Env, accountId: string, pid: string, layerRaw
   return json({ head: row?.snapshot_id ?? null });
 }
 
-// Admin escape hatch only: devices refuse a head older than one they have seen (DESIGN 31), so the GUI makes a version
-// current from a device instead (DESIGN 43). Every use is audited.
+/** The value ALLOW_HEAD_MOVE must have for the head route to work: only the local test setups set it (never wrangler.toml). */
+export const HEAD_MOVE_CONFIRM = "this-is-a-local-test-server";
+
+// Moving a head back to an older snapshot brings that snapshot's old conflict lists back, and devices refuse a head older
+// than one they have seen (DESIGN 31), so a version is made current from a device instead (DESIGN 43). The route is
+// gone (410) everywhere except the local test servers that use it to simulate a hostile or old server.
 export async function userSetHead(req: Request, env: Env, accountId: string, pid: string, layerRaw: string, actorEmail: string): Promise<Response> {
+  if (env.ALLOW_HEAD_MOVE !== HEAD_MOVE_CONFIRM || !devBypassEnabled(env)) {
+    throw new HttpError(410, "gone", { message: "Moving a head is no longer possible; make a version current from a computer (foxsync make-current)." });
+  }
   parseUlid(pid);
   const layer = parseLayer(layerRaw);
   const body = await readJson(req);

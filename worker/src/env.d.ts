@@ -10,6 +10,8 @@ declare namespace Cloudflare {
     DEV_BYPASS_ACCESS: string;
     /** Second, independent guard of the dev bypass (see devBypassEnabled). Only ever set by local test setups. */
     DEV_BYPASS_LOCAL_ONLY?: string;
+    /** Local test servers only: lets POST /app/api/profiles/:pid/layers/:layer/head move a head (see HEAD_MOVE_CONFIRM). Never set in a deployment. */
+    ALLOW_HEAD_MOVE?: string;
     /** Optional owner-set override of the release verification key (PEM or bare base64 SPKI). Normally unset: the bundled agent/internal/release/pubkey.pem is used. */
     RELEASE_PUBKEY?: string;
     /** Optional override of policy/default.json.sig (base64 ed25519 signature over the served policy bytes); used by the local e2e runs. */

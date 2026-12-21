@@ -106,22 +106,3 @@ func (e *Engine) sealManifest(raw []byte) ([]byte, error) {
 	}
 	return e.Keys.SealBlob(raw)
 }
-
-// putManifest uploads a (stamped) manifest blob unless the server has it, and returns its blob id.
-func (e *Engine) putManifest(ctx context.Context, raw []byte) (string, error) {
-	manID := e.Keys.BlobID(raw)
-	missing, err := e.API.BlobsMissing(ctx, []string{manID})
-	if err != nil {
-		return "", err
-	}
-	if missing[manID] {
-		ct, err := e.sealManifest(raw)
-		if err != nil {
-			return "", err
-		}
-		if err := e.API.PutBlob(ctx, manID, ct); err != nil {
-			return "", fmt.Errorf("upload manifest: %w", err)
-		}
-	}
-	return manID, nil
-}

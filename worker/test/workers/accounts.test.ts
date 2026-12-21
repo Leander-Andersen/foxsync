@@ -431,9 +431,11 @@ describe("isolation between accounts", () => {
     expect((await call(`/app/api/profiles/${B.pid}`, { method: "PATCH", as, json: { name: "x" } })).status).toBe(404);
     expect((await call(`/app/api/profiles/${B.pid}`, { method: "PATCH", as, json: { deleted: true } })).status).toBe(404);
     expect((await call(`/app/api/profiles/${B.pid}/layers/common/snapshots`, { as })).status).toBe(404);
-    expect((await call(`/app/api/profiles/${B.pid}/layers/common/head`, { method: "POST", as, json: { snapshot: B.snap } })).status).toBe(404);
     // a foreign snapshot id on my own profile is unknown, and a foreign `before` cursor reveals nothing
-    expect((await call(`/app/api/profiles/${A.pid}/layers/common/head`, { method: "POST", as, json: { snapshot: B.snap } })).status).toBe(404);
+    // the head route is gone (410) for everybody: it brought old conflict lists back
+    const gone = await call(`/app/api/profiles/${A.pid}/layers/common/head`, { method: "POST", as, json: { snapshot: A.snap } });
+    expect(gone.status).toBe(410);
+    expect((await jsonOf(gone)).error).toBe("gone");
     const page = await jsonOf(await call(`/app/api/profiles/${A.pid}/layers/common/snapshots?before=${B.snap}`, { as }));
     expect(page.snapshots).toEqual([]); // a foreign cursor is unknown: empty page, no ordering leaked
     expect((await call(`/app/api/devices/${B.dev.deviceId}`, { method: "DELETE", as })).status).toBe(404);

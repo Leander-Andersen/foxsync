@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { fullSetOf } from "../../src/do";
 import { convertLegacySnapshots, foldAndDelete, gcBlobs, pruneSnapshots, runCron } from "../../src/gc";
 import { DEFAULT_QUOTA_SNAPSHOT_ROWS } from "../../src/quota";
+import { profileStub } from "../../src/profiles";
 import { ulid } from "../../src/util";
 import { baseEnv, call, enrollDevice, jsonOf, newProfile, putBlob, randHex, type Dev } from "./helpers";
 
@@ -120,8 +121,7 @@ describe("snapshot references (DESIGN section 33)", () => {
           head = id;
         } else if (roll < 0.7) {
           const target = ids[Math.floor(r() * ids.length)]!;
-          const rb = await call(`/app/api/profiles/${pid}/layers/${layer}/head`, { method: "POST", as: d.email, json: { snapshot: target } });
-          expect(rb.status).toBe(200);
+          expect((await profileStub(e(), pid).setHead(pid, layer as never, target)).status).toBe("ok");
           head = target;
         } else {
           const prunable = ids.filter((i) => i !== head);
@@ -228,7 +228,7 @@ describe("snapshot references (DESIGN section 33)", () => {
     await checkInvariant(pid, model, "legacy before conversion");
 
     // the head is the newest legacy snapshot (the Durable Object has it from the old Worker; setHead stands in for that)
-    expect((await call(`/app/api/profiles/${pid}/layers/${layer}/head`, { method: "POST", as: d.email, json: { snapshot: chain[11] } })).status).toBe(200);
+    expect((await profileStub(e(), pid).setHead(pid, layer as never, chain[11]!)).status).toBe("ok");
 
     // convert in two partial runs (interrupted cron), then fully
     expect(await convertLegacySnapshots(e(), 1)).toBeGreaterThan(0);

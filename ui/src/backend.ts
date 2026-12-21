@@ -215,7 +215,6 @@ export interface RemoteBackend extends Backend {
   deleteProfile(pid: string): Promise<void>;
   /** undo a delete (the server keeps a deleted profile; only the signed-in user can do this) */
   undeleteProfile(pid: string): Promise<void>;
-  setHead(pid: string, layer: string, snapshot: string): Promise<void>;
   /** "Ask my computers to sync": every daemon of the account syncs on its next poll. Returns the server time of the request. */
   requestSync(): Promise<number>;
 }
@@ -401,9 +400,6 @@ export function makeRemote(): RemoteBackend {
     },
     async undeleteProfile(pid) {
       await http("PATCH", `api/profiles/${pid}`, { deleted: false });
-    },
-    async setHead(pid, layer, snapshot) {
-      await http("POST", `api/profiles/${pid}/layers/${layer}/head`, { snapshot });
     },
     async requestSync() {
       return (await http<{ sync_requested_at: number }>("POST", "api/sync-request")).sync_requested_at;
