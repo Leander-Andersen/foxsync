@@ -1,4 +1,4 @@
-import { manifestVerified } from "./agent";
+import { manifestVerified, resolveLatest } from "./agent";
 import { bootstrapAdmins, type DeviceCtx } from "./auth";
 import { HttpError, auditStmt, bad, json, readJson } from "./util";
 
@@ -256,16 +256,17 @@ async function loadMinMain(env: Env): Promise<string | null> {
 }
 
 /**
- * True when an agent may not upload under this floor. An unknown version (null: 0.10.x sends "foxsync-agent/0") is
- * refused only when the floor is a 0.11 build or newer: below that floor the agent runs a release that is as new as the
- * server offers (its update target is not newer than what it runs), so refusing it would freeze it with nothing to update
- * to. A known version is below the floor only when the floor is itself what the update target serves or older, so it is
- * always offered something newer.
+ * True when an agent may not upload under this floor. A known version is refused when it is below the floor (it is always
+ * offered something newer: the floor never exceeds the served target). An unknown version (null: 0.10.x sends
+ * "foxsync-agent/0") is judged by what it is actually served as its update (servedForUnknown, after the Linux-only and
+ * legacy manifest fallback of agent.ts): refused when that is a 0.11 build or newer, because it can update to something that
+ * keeps decisions; allowed when it is served nothing newer than 0.10.x (with only 0.10.9 published it already runs that,
+ * and refusing it would freeze it). Without a served version the floor decides.
  */
-export function agentTooOld(version: string | null, floor: string | null): boolean {
+export function agentTooOld(version: string | null, floor: string | null, servedForUnknown?: string | null): boolean {
   if (!floor) return false;
   if (version !== null && version.endsWith("-dev")) return false;
-  if (version === null) return compareVersions(floor, "0.11.0-b.0") >= 0;
+  if (version === null) return compareVersions(servedForUnknown ?? floor, "0.11.0-b.0") >= 0;
   return compareVersions(version, floor) < 0;
 }
 
@@ -279,7 +280,10 @@ export async function requireCommitFloor(env: Env, dev: DeviceCtx, ua: string | 
   const eff = await effectiveTarget(env, deviceChannel(dev.updateChannel, ua));
   const floor = eff.commit_floor;
   if (!floor) return;
-  if (!agentTooOld(versionFromUserAgent(ua), floor)) return;
+  const version = versionFromUserAgent(ua);
+  // the version an unknown agent is served as its update, the way serveAgent answers it (shared code)
+  const served = version === null ? ((await resolveLatest(env, ua, deviceChannel(dev.updateChannel, ua))).target?.version ?? null) : null;
+  if (!agentTooOld(version, floor, served)) return;
   throw new HttpError(426, "agent_too_old", { min_version: floor });
 }
 

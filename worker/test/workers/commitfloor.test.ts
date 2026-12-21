@@ -34,6 +34,12 @@ async function publish(v: string, legacy = false) {
   }
   resetTargetCache();
 }
+async function publishLinux(v: string) {
+  const manifest = JSON.stringify({ version: v, files: {} });
+  await env.BLOBS.put(`agent/${v}/manifest-linux.json`, manifest);
+  await env.BLOBS.put(`agent/${v}/manifest-linux.json.sig`, await sign(manifest));
+  resetTargetCache();
+}
 const setServer = (channel: string) => call("/app/api/admin/update-channel", { method: "PUT", as: ADMIN, json: { channel } });
 const setMin = (version: string | null) => call("/app/api/admin/min-main-version", { method: "PUT", as: ADMIN, json: { version } });
 const lock = (version: string) => call("/app/api/admin/update-target", { method: "PUT", as: ADMIN, json: { version, rollback: false } });
@@ -92,6 +98,17 @@ describe("commit floor", () => {
     const s = await setup();
     for (const ua of ["foxsync-agent/0", null, "Go-http-client/1.1"]) expect((await commit(s, ua)).status).not.toBe(426);
     expect((await commit(s, agent("0.10.8"))).status).toBe(426); // a known older version still has 0.10.9 to update to
+  });
+
+  it("0.10.9 and 0.11.0 published: a 0.10.x computer (floor 0.10.9) is refused once it is served 0.11.0, and allowed while it cannot be", async () => {
+    await publish("0.10.9", true);
+    await publish("0.11.0");
+    const s = await setup();
+    // 0.11.0 has no Linux-only manifest: a 0.10.x computer is still served the legacy 0.10.9, so there is nothing to update to
+    for (const ua of ["foxsync-agent/0", "Go-http-client/1.1"]) expect((await commit(s, ua)).status).not.toBe(426);
+    await publishLinux("0.11.0");
+    for (const ua of ["foxsync-agent/0", "Go-http-client/1.1"]) expect((await commit(s, ua)).status).toBe(426);
+    expect((await commit(s, agent("0.10.9"))).status).not.toBe(426); // a known version is judged by the floor
   });
 
   it("beta: the floor is the newest published beta", async () => {

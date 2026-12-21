@@ -1,5 +1,6 @@
 import type { DeviceCtx } from "./auth";
 import { getUsage } from "./quota";
+import { resolveLatest } from "./agent";
 import { agentTooOld, effectiveTarget } from "./target";
 import { fullBy } from "./retention";
 import { growthPerDay } from "./usageDaily";
@@ -270,8 +271,11 @@ export async function overview(env: Env, accountId: string, full: boolean, agent
     | undefined;
   // the minimum agent version for uploads on this account's channel (DESIGN section 58); a computer below it is shown as too old
   let commitFloor: string | null = null;
+  let legacyServed: string | null = null; // what a computer that reports no version is served as its update
   try {
     commitFloor = (await effectiveTarget(env, acc?.update_channel === "main" || acc?.update_channel === "beta" ? acc.update_channel : null)).commit_floor;
+    const ch = acc?.update_channel === "main" || acc?.update_channel === "beta" ? acc.update_channel : null;
+    legacyServed = (await resolveLatest(env, "foxsync-agent/0", ch)).target?.version ?? null;
   } catch {
     /* no release data: no floor */
   }
@@ -317,7 +321,7 @@ export async function overview(env: Env, accountId: string, full: boolean, agent
         revoked_at: d.revoked_at,
         agent_version: d.agent_version,
         agent_version_at: d.agent_version_at,
-        too_old_to_sync: d.revoked_at === null && agentTooOld(d.agent_version, commitFloor),
+        too_old_to_sync: d.revoked_at === null && agentTooOld(d.agent_version, commitFloor, legacyServed),
         key_ids,
         has_wrapped_key: key_ids.length > 0,
         variants: byDev.get(d.id) ?? [],
