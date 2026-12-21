@@ -198,7 +198,7 @@ func (e *Engine) useLocalLayer(ctx context.Context, m state.Mapping, st *snapsho
 	id, replaced, err := e.commitOver(ctx, m.LogicalID, l.Name, man, refs, func(hm *snapshot.Manifest) {
 		if hm != nil {
 			man.Decided = dropRestoredDecisions(man, merge.UnionDecided(hm.Decided))
-			man.Conflicts = merge.DropDecided(hm.Conflicts, man.Decided)
+			man.Conflicts = dropRestoredOpen(man, merge.DropDecided(hm.Conflicts, man.Decided))
 		}
 	})
 	if err != nil {
@@ -250,7 +250,7 @@ func keepHeadDecisions(hm, src *snapshot.Manifest) {
 		open = hm.Conflicts
 	}
 	dec = dropRestoredDecisions(src, dec)
-	src.Conflicts = merge.DropDecided(open, dec)
+	src.Conflicts = dropRestoredOpen(src, merge.DropDecided(open, dec))
 	src.Decided = dec
 }
 
@@ -316,4 +316,17 @@ func (e *Engine) dropUnavailableLosers(ctx context.Context, man *snapshot.Manife
 	}
 	man.Conflicts = keep
 	return nil
+}
+
+// dropRestoredOpen removes the open entries whose loser is the value the manifest now holds (the value was brought back on
+// purpose, so there is nothing left to choose between).
+func dropRestoredOpen(man *snapshot.Manifest, open []snapshot.ConflictEntry) []snapshot.ConflictEntry {
+	var out []snapshot.ConflictEntry
+	for _, c := range open {
+		if cur, ok := currentValue(man, c); ok && string(cur) != "null" && merge.IsListedLoser([]snapshot.ConflictEntry{c}, c.Kind, c.Key, cur) {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
 }
