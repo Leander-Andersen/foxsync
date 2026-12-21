@@ -197,7 +197,7 @@ func (e *Engine) useLocalLayer(ctx context.Context, m state.Mapping, st *snapsho
 	// retry): the old base would bring entries the owner resolved since back as open
 	id, replaced, err := e.commitOver(ctx, m.LogicalID, l.Name, man, refs, func(hm *snapshot.Manifest) {
 		if hm != nil {
-			man.Decided = merge.UnionDecided(hm.Decided)
+			man.Decided = dropRestoredDecisions(man, merge.UnionDecided(hm.Decided))
 			man.Conflicts = merge.DropDecided(hm.Conflicts, man.Decided)
 		}
 	})
@@ -249,8 +249,23 @@ func keepHeadDecisions(hm, src *snapshot.Manifest) {
 		dec = merge.UnionDecided(hm.Decided, src.Decided)
 		open = hm.Conflicts
 	}
+	dec = dropRestoredDecisions(src, dec)
 	src.Conflicts = merge.DropDecided(open, dec)
 	src.Decided = dec
+}
+
+// dropRestoredDecisions removes the decisions whose loser is the value the manifest now holds: making a version current
+// (or using this computer's copy) brings that value back on purpose, so it is a new decision and the old one must not
+// stay to treat the value as lost (a stale computer's deletion of it would otherwise win silently).
+func dropRestoredDecisions(man *snapshot.Manifest, dec []snapshot.ConflictEntry) []snapshot.ConflictEntry {
+	var out []snapshot.ConflictEntry
+	for _, d := range dec {
+		if cur, ok := currentValue(man, d); ok && string(cur) != "null" && merge.IsListedLoser([]snapshot.ConflictEntry{d}, d.Kind, d.Key, cur) {
+			continue
+		}
+		out = append(out, d)
+	}
+	return out
 }
 
 // dropUnavailableLosers removes the open file-conflict entries whose losing content the server no longer has (retention

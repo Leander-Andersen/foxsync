@@ -46,3 +46,42 @@ func TestDeleteVsChangeDecisionSurvivesLostFoldedState(t *testing.T) {
 		release()
 	}
 }
+
+// Make current that brings back a value the owner had decided to delete is a new decision: the old decision must not
+// stay, or a stale computer's deletion of the value would win silently afterwards.
+func TestMakeCurrentRestoringADecidedLoserDropsTheDecision(t *testing.T) {
+	r := newStickRig(t)
+	writePrefs(t, r.ma, `"shared.pref", "1"`)
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+		t.Fatal(err)
+	}
+	setK(t, r.mb, "from-B", 50*time.Second)
+	release := holdProfileOpen(t, r.mb.Path)
+	defer release()
+	if res, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil || res[0].Status != StMerged {
+		t.Fatalf("want a merge, got %+v %v", res, err)
+	}
+	withValue := r.head() // k = from-B, the conflict open
+	cv := r.open(t, r.a)
+	if len(cv) != 1 {
+		t.Fatalf("want 1 conflict, got %d", len(cv))
+	}
+	if _, err := r.a.ResolveConflicts(r.ctx, r.ma.LogicalID, "common", cv[0].Snapshot, map[string]string{cv[0].ID: "keep_other"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.headPref(t); got != "" {
+		t.Fatalf("setup: k should be deleted, got %q", got)
+	}
+	if n := len(headMan(t, r).Decided); n != 1 {
+		t.Fatalf("setup: %d decisions", n)
+	}
+	if _, err := r.a.MakeCurrent(r.ctx, r.ma.LogicalID, "common", withValue); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.headPref(t); got != "from-B" {
+		t.Fatalf("make current did not restore the value: %q", got)
+	}
+	if n := len(headMan(t, r).Decided); n != 0 {
+		t.Errorf("the decision that made the restored value a loser is still listed (%d)", n)
+	}
+}
