@@ -631,7 +631,7 @@ func (d *Daemon) setTooOld(err error) {
 		d.log("warn", line, "installed", d.Opt.Version)
 		d.notify("foxsync: update needed", msg)
 	}
-	_ = d.St.SaveQuotaNote(&state.QuotaNote{Quota: "agent_too_old", Message: msg, At: time.Now().UnixMilli(), RetryAt: d.tooOldUntil.UnixMilli()})
+	_ = d.St.SaveQuotaNote(&state.QuotaNote{Quota: "agent_too_old", AgentVersion: d.Opt.Version, Message: msg, At: time.Now().UnixMilli(), RetryAt: d.tooOldUntil.UnixMilli()})
 	d.dirty = true
 }
 

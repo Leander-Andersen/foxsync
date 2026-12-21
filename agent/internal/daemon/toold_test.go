@@ -64,3 +64,20 @@ func TestTooOldChecksForUpdateAtOnceAndRests(t *testing.T) {
 	}
 	_ = os.Remove(d.updateStamp())
 }
+
+// After an update the "update needed" note of the old version is not shown any more, whatever its age.
+func TestTooOldNoteOfAnotherVersionIsIgnored(t *testing.T) {
+	d, _, _, _ := updDaemon(t, true)
+	d.Opt.Notify = func(string, string) {}
+	d.Opt.Version = "0.10.9"
+	d.setTooOld(&api.APIError{Status: 426, Code: "agent_too_old", MinVersion: "0.11.0"})
+	defer func() { state.RunningVersion = "" }()
+	state.RunningVersion = "0.10.9"
+	if d.St.QuotaNote(time.Now(), time.Hour) == nil {
+		t.Fatal("the note of the running version must show")
+	}
+	state.RunningVersion = "0.11.0" // the computer was updated
+	if d.St.QuotaNote(time.Now(), time.Hour) != nil {
+		t.Fatal("the note of the version that was updated away from is still shown")
+	}
+}

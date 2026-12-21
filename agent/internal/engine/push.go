@@ -302,8 +302,12 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 			// listed conflicts. The head is never used as the base: that would read everything the local profile lacks as
 			// a deletion and let the local differences win silently.
 			noBaseOK := lostBase
-			if base == "" && remote != "" && e.ownHistory(ctx, remote) {
-				noBaseOK = true
+			if base == "" && remote != "" {
+				own, oerr := e.ownHistory(ctx, remote)
+				if oerr != nil {
+					return res, oerr
+				}
+				noBaseOK = noBaseOK || own
 			}
 			mid, merr := e.Merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: base, RemoteHead: remote, Local: man, Refs: refs, LostBase: noBaseOK, BaseM: folded})
 			if merr != nil {
@@ -449,21 +453,29 @@ func (e *Engine) adoptIdentical(ctx context.Context, m state.Mapping, l layerSpe
 	return res, true, nil
 }
 
+// maxOwnHistory bounds the walk of ownHistory: far beyond any real history, so only a broken server can reach it.
+const maxOwnHistory = 100000
+
 // ownHistory says whether every snapshot from head back to the root was committed by this device. It only decides
-// whether a push without any base may merge keeping both sides; it never allows committing over the head.
-func (e *Engine) ownHistory(ctx context.Context, head string) bool {
+// whether a push without any base may merge keeping both sides; it never allows committing over the head. The walk goes
+// to the root (a long history of one computer is the normal case of a lost base), and fails with an error rather than
+// guessing when it is longer than maxOwnHistory.
+func (e *Engine) ownHistory(ctx context.Context, head string) (bool, error) {
 	cur := head
-	for i := 0; i < 16; i++ {
+	for i := 0; i < maxOwnHistory; i++ {
 		s, err := e.API.GetSnapshot(ctx, cur)
-		if err != nil || s.DeviceID != e.Cfg.DeviceID {
-			return false
+		if err != nil {
+			return false, nil
+		}
+		if s.DeviceID != e.Cfg.DeviceID {
+			return false, nil
 		}
 		if s.ParentID == nil {
-			return true
+			return true, nil
 		}
 		cur = *s.ParentID
 	}
-	return false
+	return false, fmt.Errorf("the history of this profile is longer than %d snapshots, so it cannot be checked whether only this computer wrote it; run `foxsync pull` then `foxsync restore` to take the server's side", maxOwnHistory)
 }
 
 func orNone(s string) string {
