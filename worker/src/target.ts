@@ -281,8 +281,9 @@ export async function requireCommitFloor(env: Env, dev: DeviceCtx, ua: string | 
   const floor = eff.commit_floor;
   if (!floor) return;
   const version = versionFromUserAgent(ua);
-  // the version an unknown agent is served as its update, the way serveAgent answers it (shared code)
-  const served = version === null ? ((await resolveLatest(env, ua, deviceChannel(dev.updateChannel, ua))).target?.version ?? null) : null;
+  // the version an unknown agent is served as its update, the way serveAgent answers it (shared code): it sends no channel
+  // header, so it is served the server's channel whatever its account's override says
+  const served = version === null ? ((await resolveLatest(env, ua, null)).target?.version ?? null) : null;
   if (!agentTooOld(version, floor, served)) return;
   throw new HttpError(426, "agent_too_old", { min_version: floor });
 }

@@ -134,6 +134,20 @@ describe("commit floor", () => {
     expect((await commit(s, agent("0.12.0-b.2"))).status).toBe(201);
   });
 
+  it("an unknown agent is judged by the SERVER's channel even when its account is overridden to beta (it sends no channel header)", async () => {
+    await publish("0.10.9", true);
+    await publish("0.12.0-b.2");
+    await publishLinux("0.12.0-b.2");
+    const s = await setup();
+    const acc = (await jsonOf(await call("/api/me", { token: s.dev.access }))).account.id;
+    expect((await call(`/app/api/admin/accounts/${acc}/update-channel`, { method: "PUT", as: ADMIN, json: { channel: "beta" } })).status).toBe(200);
+    resetTargetCache();
+    // main serves it 0.10.9: nothing to update to, so it must not be frozen
+    for (const ua of ["foxsync-agent/0", "Go-http-client/1.1"]) expect((await commit(s, ua)).status).not.toBe(426);
+    const o = await jsonOf(await call("/app/api/overview", { as: s.dev.email }));
+    expect(o.devices.find((d: { id: string }) => d.id === s.dev.deviceId).too_old_to_sync).toBe(false);
+  });
+
   it("an administrator can pick an older published main release as the floor", async () => {
     await publish("0.10.8");
     await publish("0.10.9", true);

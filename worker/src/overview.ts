@@ -274,8 +274,8 @@ export async function overview(env: Env, accountId: string, full: boolean, agent
   let legacyServed: string | null = null; // what a computer that reports no version is served as its update
   try {
     commitFloor = (await effectiveTarget(env, acc?.update_channel === "main" || acc?.update_channel === "beta" ? acc.update_channel : null)).commit_floor;
-    const ch = acc?.update_channel === "main" || acc?.update_channel === "beta" ? acc.update_channel : null;
-    legacyServed = (await resolveLatest(env, "foxsync-agent/0", ch)).target?.version ?? null;
+    // a computer that reports no version sends no channel header: it is served the server's channel
+    legacyServed = (await resolveLatest(env, "foxsync-agent/0", null)).target?.version ?? null;
   } catch {
     /* no release data: no floor */
   }
