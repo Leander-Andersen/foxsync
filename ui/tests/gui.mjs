@@ -453,7 +453,7 @@ await step("settings: policy summary says passwords, cookies, sessions are never
   await local.evaluate(() => (location.hash = "#/settings"));
   await local.getByRole("heading", { name: "Settings and about" }).waitFor();
   const t = await text(local);
-  return t.includes("Passwords, cookies and sessions are never synced");
+  return t.includes("saved passwords, cookies and sessions are never synced") && t.includes("sign in to it once on each computer");
 });
 
 // ============================================================= SECURITY
