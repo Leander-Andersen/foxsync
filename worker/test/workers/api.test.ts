@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import worker from "../../src/index";
 import pubkeyFile from "../../../agent/internal/release/pubkey.pem";
 import { pruneSnapshots } from "../../src/gc";
+import { profileStub } from "../../src/profiles";
 import { BUILTIN_RULES, selectKeep } from "../../src/retention";
 import { resetPublishedVersion } from "../../src/agent";
 import { installScript, releasePubkey } from "../../src/install";
@@ -309,24 +310,28 @@ describe("profiles, commits, rollback", () => {
     expect(n?.n).toBe(1);
   });
 
-  it("rollback via admin sets head to an existing snapshot of that layer only", async () => {
+  it("the web head route is gone (410) and moves nothing; the Durable Object still refuses foreign snapshots", async () => {
     const d = await enrollDevice();
     const pid = await newProfile(d);
     const s1 = (await jsonOf((await commit(d, pid, "common", null)).res)).id;
     const s2 = (await jsonOf((await commit(d, pid, "common", s1)).res)).id;
     const f1 = (await jsonOf((await commit(d, pid, "firefox", null)).res)).id;
 
-    const rb = await call(`/app/api/profiles/${pid}/layers/common/head`, { method: "POST", as: USER, json: { snapshot: s1 } });
-    expect(rb.status).toBe(200);
+    // it brought an old snapshot's old conflict lists back: refused whatever the body says
+    for (const snapshot of [s1, f1, "0".repeat(26), "bad"]) {
+      const rb = await call(`/app/api/profiles/${pid}/layers/common/head`, { method: "POST", as: USER, json: { snapshot } });
+      expect(rb.status).toBe(410);
+      expect((await jsonOf(rb)).error).toBe("gone");
+    }
+    expect((await jsonOf(await call(`/api/profiles/${pid}/layers/common/head`, { token: d.access }))).head).toBe(s2);
+
+    // the Durable Object's own setHead (what the tests use to simulate an old server) takes an existing snapshot of that layer only
+    const stub = profileStub(baseEnv(), pid);
+    expect((await stub.setHead(pid, "common", s1)).status).toBe("ok");
     expect((await jsonOf(await call(`/api/profiles/${pid}/layers/common/head`, { token: d.access }))).head).toBe(s1);
-    // the next commit must now be based on s1
     expect((await commit(d, pid, "common", s2)).res.status).toBe(409);
     expect((await commit(d, pid, "common", s1)).res.status).toBe(201);
-
-    // snapshot from another layer / nonexistent are refused
-    expect((await call(`/app/api/profiles/${pid}/layers/common/head`, { method: "POST", as: USER, json: { snapshot: f1 } })).status).toBe(404);
-    expect((await call(`/app/api/profiles/${pid}/layers/common/head`, { method: "POST", as: USER, json: { snapshot: "0".repeat(26) } })).status).toBe(404);
-    expect((await call(`/app/api/profiles/${pid}/layers/common/head`, { method: "POST", as: USER, json: { snapshot: "bad" } })).status).toBe(400);
+    expect((await stub.setHead(pid, "common", f1)).status).not.toBe("ok");
   });
 });
 
