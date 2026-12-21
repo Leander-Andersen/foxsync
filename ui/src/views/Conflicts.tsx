@@ -2,6 +2,8 @@ import { useState } from "preact/hooks";
 import { liveDevices, variantRows } from "../derive";
 import { diffLines, hunks, splitLines } from "../diff";
 import { absTime, bytes, familyName, plural } from "../format";
+import { ApiError } from "../backend";
+import { resolveWithRetry } from "../resolveRetry";
 import { backend, isLocal, local, refresh, toast, useAsync, useOverview } from "../store";
 import type { Conflict, ConflictGroup, ConflictRule, JobState, LookView, ValueView } from "../types";
 import { Banner, Chip, ConfirmDialog, Empty, ErrorBox, IconChevron, Loading, PageHead, Pill, ProgressLines, Spinner, Time, useAction } from "../ui";
@@ -224,17 +226,35 @@ function LocalConflicts() {
     const left = new Map(picks);
     const out = await a.run(async (onP) => {
       const msgs: string[] = [];
-      for (const [pid, layers] of byProfile) {
-        const name = all.find((x) => x.profile_id === pid)?.name ?? pid;
-        for (const list of layers.values()) {
-          const first = list[0]!;
-          const body = { layer: first.layer, snapshot: first.snapshot, picks: Object.fromEntries(list.map((c) => [c.id, picks.get(pickKey(pid, c.id))!])) };
-          onP([...msgs, `${name}…`]);
-          const r = await local().job("profiles/" + pid + "/conflicts/resolve", body, (j: JobState) => onP([...msgs, `${name}…`, ...j.progress]));
-          msgs.push(`${name}, ${familyName(first.layer)}: ${plural(r.resolved, "conflict")} resolved`);
-          for (const c of list) left.delete(pickKey(pid, c.id));
-          if (r.queued?.length) waits.set(pid, { lid: pid, name, who: r.queued });
+      try {
+        for (const [pid, layers] of byProfile) {
+          const name = all.find((x) => x.profile_id === pid)?.name ?? pid;
+          for (const list of layers.values()) {
+            const first = list[0]!;
+            const resolve = (snapshot: string, cs: Conflict[]) => {
+              const body = { layer: first.layer, snapshot, picks: Object.fromEntries(cs.map((c) => [c.id, picks.get(pickKey(pid, c.id))!])) };
+              return local().job("profiles/" + pid + "/conflicts/resolve", body, (j: JobState) => onP([...msgs, `${name}…`, ...j.progress]));
+            };
+            onP([...msgs, `${name}…`]);
+            const r = await resolveWithRetry(
+              list,
+              resolve,
+              async () => ((await local().conflicts()).find((x) => x.profile_id === pid)?.conflicts ?? []).filter((c) => c.layer === first.layer),
+              (e) => e instanceof ApiError && e.code === "stale",
+            );
+            if (r === null) {
+              for (const c of list) left.delete(pickKey(pid, c.id)); // resolved meanwhile
+              continue;
+            }
+            msgs.push(`${name}, ${familyName(first.layer)}: ${plural(r.resolved, "conflict")} resolved`);
+            for (const c of list) left.delete(pickKey(pid, c.id));
+            if (r.queued?.length) waits.set(pid, { lid: pid, name, who: r.queued });
+          }
         }
+      } catch (e) {
+        // what went through before the failure is already resolved: say so next to the error
+        if (msgs.length) toast(msgs.join(". ") + ". Then it stopped.");
+        throw e;
       }
       return msgs;
     });
