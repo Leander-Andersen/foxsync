@@ -295,3 +295,15 @@ func copyPasswordManagerRows(from, to string) error {
 	}
 	return nil
 }
+
+// ComposeSharedDB writes dst (which must not exist): the shared database at content without password manager rows,
+// plus the password manager rows of the database at rowsFrom ("" = none).
+func ComposeSharedDB(content, rowsFrom, dst string) error {
+	if err := RebuildWithoutPasswordManagers(content, dst); err != nil {
+		return err
+	}
+	if rowsFrom == "" {
+		return nil
+	}
+	return copyPasswordManagerRows(rowsFrom, dst)
+}

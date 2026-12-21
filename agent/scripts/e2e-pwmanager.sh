@@ -1,100 +1,226 @@
 #!/usr/bin/env bash
-# Password manager add-ons (DESIGN section 61): the add-on syncs, its data never does. Two computers with their own
-# (fake) Bitwarden data. It starts from a head made by the last agent without the exclusion (built from the tag
-# v0.11.0-b.5), then both computers run this tree's agent for several rounds in both directions.
+# Password manager add-ons (DESIGN section 61): the add-on syncs, its data never does, and computers that still run the
+# agent without the exclusion (built from the tag v0.11.0-b.5) lose nothing to the ones that have it. Every combination
+# starts from a head made by the old agent; one computer is off while the other updates and commits, then applies that
+# head with the old agent. Fake Bitwarden data: each computer has its own, checked byte for byte after every round.
 #   FOXSYNC_E2E_DIR=<scratch> bash scripts/e2e-worker.sh start
 #   FOXSYNC_E2E_DIR=<scratch> FOXSYNC_E2E_WRANGLER_STATE=<scratch>/wstate FOXSYNC_BIN=bin/foxsync bash scripts/e2e-pwmanager.sh
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/e2e-lib.sh"
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 cd /
-rm -rf $SCR && mkdir -p $HOMEA $HOMEB $SCR/oldsrc
+rm -rf $SCR && mkdir -p $SCR/oldsrc
 OLDREV=${FOXSYNC_PWM_OLDREV:-v0.11.0-b.5}
 git -C "$REPO" archive "$OLDREV" agent | tar -x -C $SCR/oldsrc || { echo "cannot read $OLDREV"; exit 1; }
 (cd $SCR/oldsrc/agent && CGO_ENABLED=0 go build -o $SCR/foxsync-old ./cmd/foxsync) || { echo "cannot build the old agent"; exit 1; }
-OLD=$SCR/foxsync-old
-two_machines || { echo "setup failed"; exit 1; }
+OLD=$SCR/foxsync-old NEW=$FS
 
 BW='{446900e4-71c2-419f-a6a7-df9c091e268b}'
 OTHER='other@example.org'
-BW_A=aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa
-OT_A=aaaaaaaa-2222-4222-8222-aaaaaaaaaaaa
 CTX='^userContextId=4294967295'
 DB=idb/3647222921wleabcEoxlt-eengsairo.sqlite
+SDB=storage-sync-v2.sqlite
 
 set_pref() { # <profile> <name> <value string>
   sed -i "/^user_pref(\"$2\",/d" $1/prefs.js; echo "user_pref(\"$2\", \"$3\");" >> $1/prefs.js
 }
 uuid_of() { sed -n 's/^user_pref("extensions.webextensions.uuids", \(.*\));$/\1/p' $1/prefs.js | python3 -I -c 'import json,sys; print(json.loads(json.loads(sys.stdin.read()))[sys.argv[1]])' "$2"; }
+row() { # <profile> <extension id> [value] : a row of the database all add-ons share
+  python3 -I - "$1/$SDB" "$2" "${3-}" <<'PY'
+import sqlite3,sys
+d=sqlite3.connect(sys.argv[1])
+d.execute('CREATE TABLE IF NOT EXISTS storage_sync_data (ext_id TEXT NOT NULL PRIMARY KEY, data TEXT)')
+if sys.argv[3]: d.execute('INSERT OR REPLACE INTO storage_sync_data VALUES (?,?)',(sys.argv[2],sys.argv[3])); d.commit()
+else:
+    r=d.execute('SELECT data FROM storage_sync_data WHERE ext_id=?',(sys.argv[2],)).fetchone()
+    print(r[0] if r else '')
+PY
+}
 bw_files() { # <profile> : the files of Bitwarden's data
   local u; u=$(uuid_of $1 "$BW")
   echo "storage/default/moz-extension+++$u$CTX/$DB storage/default/moz-extension+++$u$CTX/ls/data.sqlite storage/default/moz-extension+++$u/.metadata-v2 browser-extension-data/$BW/storage.js"
 }
-sign_in() { # <profile> <mark> : Bitwarden writes its own data
+write_files() { # <profile> <mark>
   local f; for f in $(bw_files $1); do mkdir -p "$1/$(dirname $f)"; echo "$2 $(basename $f)" > "$1/$f"; done
 }
-own_bytes() { # <profile> <mark>
-  local f; for f in $(bw_files $1); do [ "$(cat "$1/$f" 2>/dev/null)" = "$2 $(basename $f)" ] || { echo "$f: $(cat "$1/$f" 2>&1)"; return 1; }; done
+sign_in() { # <profile> <mark> : Bitwarden writes its own data
+  write_files $1 $2
+  row $1 "$BW" "$2"
 }
-installed() { test -f "$1/extensions/$BW.xpi" && grep -qF "$BW" $1/extensions.json; }
-heads() { FOXSYNC_HOME=$HOMEA $FS status | grep -o 'head=[0-9A-Z]*' | tr '\n' ' '; }
-quiet_conflicts() { FOXSYNC_HOME=$1 $FS conflicts | grep -q '^no conflicts'; }
+own_bytes() { # <profile> <mark of the files> [mark of the row]
+  local f; for f in $(bw_files $1); do [ "$(cat "$1/$f" 2>/dev/null)" = "$2 $(basename $f)" ] || { echo "$f: $(cat "$1/$f" 2>&1)"; return 1; }; done
+  [ "$(row $1 "$BW")" = "${3:-$2}" ] || { echo "row: $(row $1 "$BW")"; return 1; }
+}
+data_state() { # <profile> : what of Bitwarden is there (names only)
+  local u f out=""; u=$(uuid_of $1 "$BW")
+  for f in "extensions/$BW.xpi" "storage/default/moz-extension+++$u$CTX/$DB" "storage/default/moz-extension+++$u$CTX/ls/data.sqlite" "storage/default/moz-extension+++$u/.metadata-v2" "browser-extension-data/$BW/storage.js"; do
+    if [ -e "$1/$f" ]; then out+=1; else out+=0; fi
+  done
+  echo $out
+}
+other_file() { echo "$1/storage/default/moz-extension+++$(uuid_of $1 "$OTHER")$CTX/$DB"; }
+n() { FOXSYNC_HOME=$HN $BIN_N "$@"; }
+o() { FOXSYNC_HOME=$HO $BIN_O "$@"; }
+head_of() { app_api $E2E_USER GET "/app/api/profiles/$LID/layers/${1:-common}/snapshots" | json_get head; }
+heads() { echo "$(head_of common) $(head_of firefox)"; }
+show() { grep -E 'conflict|warn|error|restored|committed|up' | sc | head -${1:-4}; }
+no_conflicts() { n conflicts | grep -q '^no conflicts' && o conflicts | grep -q '^no conflicts'; }
 
-echo "##### 1. machine A has Bitwarden; both computers sync with the OLD agent"
-echo "user_pref(\"extensions.webextensions.uuids\", \"{\\\"$BW\\\":\\\"$BW_A\\\",\\\"$OTHER\\\":\\\"$OT_A\\\"}\");" > $SCR/uuids.line
-sed -i '/^user_pref("extensions.webextensions.uuids",/d' $PA/prefs.js; cat $SCR/uuids.line >> $PA/prefs.js
-cp $PA/extensions/ublock@raymondhill.net.xpi "$PA/extensions/$BW.xpi"
-cp $PA/extensions/ublock@raymondhill.net.xpi "$PA/extensions/$OTHER.xpi"
-cat > $PA/extensions.json <<J
+# checks after every round: own bytes, nothing lost, no conflicts, and quiet syncs commit nothing
+own_check() { # <label> <profile> <mark> [row mark]
+  local why
+  if why=$(own_bytes $2 $3 ${4-}); then ok "$1"; else bad "$1"; echo "$why" | sc | sed 's/^/      /'; fi
+}
+round_checks() { # <label>
+  own_check "$1: the updated computer keeps its own data" $PN $NM
+  own_check "$1: the other computer keeps its own data" $PO $OM $OR
+  check "$1: no conflicts" no_conflicts
+  n sync >/dev/null 2>&1; o sync >/dev/null 2>&1; n sync >/dev/null 2>&1
+  local h; h=$(heads)
+  o sync >/dev/null 2>&1; n sync >/dev/null 2>&1; o sync >/dev/null 2>&1
+  check "$1: quiet syncs commit nothing" test "$(heads)" = "$h"
+}
+
+# pair <name> <who is A: n|o> : fresh account, two computers, a head made by the old agent. N is the computer that gets
+# BIN_N later, O the one that stays on BIN_O. Both start with their own data; the head holds O's.
+pair() {
+  export E2E_USER=$1@example.org
+  export HOMEA=$SCR/$1/a HOMEB=$SCR/$1/b
+  PA=$HOMEA/.mozilla/firefox/abc123.default-release; PB=$HOMEB/.mozilla/firefox/xyz789.default
+  mkdir -p $HOMEA $HOMEB
+  two_machines || { echo "setup failed"; exit 1; }
+  if [ $2 = n ]; then HN=$HOMEA PN=$PA HO=$HOMEB PO=$PB; else HN=$HOMEB PN=$PB HO=$HOMEA PO=$PA; fi
+  local OT=aaaaaaaa-2222-4222-8222-aaaaaaaaaaaa
+  sed -i '/^user_pref("extensions.webextensions.uuids",/d' $PA/prefs.js
+  echo "user_pref(\"extensions.webextensions.uuids\", \"{\\\"$BW\\\":\\\"aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa\\\",\\\"$OTHER\\\":\\\"$OT\\\"}\");" >> $PA/prefs.js
+  cp $PA/extensions/ublock@raymondhill.net.xpi "$PA/extensions/$BW.xpi"
+  cp $PA/extensions/ublock@raymondhill.net.xpi "$PA/extensions/$OTHER.xpi"
+  cat > $PA/extensions.json <<J
 {"schemaVersion":37,"addons":[{"id":"$BW","location":"app-profile","version":"1.0","active":true,"path":"$PA/extensions/$BW.xpi"},{"id":"$OTHER","location":"app-profile","version":"1.0","active":true,"path":"$PA/extensions/$OTHER.xpi"}]}
 J
-mkdir -p "$PA/storage/default/moz-extension+++$OT_A$CTX/idb"
-echo 'OTHER-1' > "$PA/storage/default/moz-extension+++$OT_A$CTX/$DB"
-sign_in $PA VAULT-A
-FOXSYNC_HOME=$HOMEA $OLD sync | sc
-FOXSYNC_HOME=$HOMEB $OLD sync | sc
-check "setup (old behaviour): B received A's Bitwarden data" bash -c "grep -rq VAULT-A $PB/storage"
-check "B has Bitwarden installed" installed $PB
+  mkdir -p "$PA/storage/default/moz-extension+++$OT$CTX/idb"
+  echo 'OTHER-1' > "$PA/storage/default/moz-extension+++$OT$CTX/$DB"
+  row $PA "$OTHER" shared-0
+  sign_in $PA SETUP-A
+  local ha=$HOMEA hb=$HOMEB
+  FOXSYNC_HOME=$ha $OLD sync >/dev/null; FOXSYNC_HOME=$hb $OLD sync >/dev/null
+  check "$1 setup (old agents): the data travelled" bash -c "grep -rq SETUP-A $PB/storage"
+  # each computer signs in; O syncs last, so the head holds O's data
+  sign_in $PN SIGN-N; FOXSYNC_HOME=$HN $OLD sync >/dev/null; FOXSYNC_HOME=$HO $OLD sync >/dev/null
+  sign_in $PO SIGN-O; FOXSYNC_HOME=$HO $OLD sync >/dev/null; FOXSYNC_HOME=$HN $OLD sync >/dev/null
+  sign_in $PN SIGN-N
+  NM=SIGN-N OM=SIGN-O OR=SIGN-O # OR: O's row in the database all add-ons share
+  V0=$(head_of)
+}
 
-echo "##### 2. each computer signs in (its own data); both now run the new agent"
-sign_in $PA VAULT-A
-sign_in $PB VAULT-B
-H0=$(heads)
-FOXSYNC_HOME=$HOMEA $FS sync | sc; FOXSYNC_HOME=$HOMEB $FS sync | sc
-FOXSYNC_HOME=$HOMEA $FS sync | sc; FOXSYNC_HOME=$HOMEB $FS sync | sc
-check "upgrade: A keeps its own bytes" own_bytes $PA VAULT-A
-check "upgrade: B keeps its own bytes" own_bytes $PB VAULT-B
+# offline <label>: O is off while N updates and commits (and makes the pre-change version current in between); then O
+# comes back, with the old agent or whatever BIN_O is, and applies the new head first.
+offline() {
+  n sync | show
+  check "$1: updating alone commits nothing" test "$(head_of)" = "$V0"
+  set_pref $PN test.offline one; echo "OTHER-offline" > "$(other_file $PN)"; row $PN "$OTHER" shared-off
+  n sync | show
+  check "$1: the updated computer committed" test "$(head_of)" != "$V0"
+  o sync | show 6
+  check "$1: the computer coming back applied the change" grep -q '"test.offline", "one"' $PO/prefs.js
+  check "$1: and the other add-on's storage" grep -q OTHER-offline "$(other_file $PO)"
+}
 
-echo "##### 3. rounds in both directions, the add-on writing its data on both sides"
-OT_B=$(uuid_of $PB "$OTHER")
-for i in 1 2 3; do
-  sign_in $PA VAULT-A$i; sign_in $PB VAULT-B$i
-  set_pref $PA test.round a$i
-  echo "OTHER-$i-from-A" > "$PA/storage/default/moz-extension+++$OT_A$CTX/$DB"
-  FOXSYNC_HOME=$HOMEA $FS sync | sc; FOXSYNC_HOME=$HOMEB $FS sync | sc
-  check "round $i: A's change reached B" grep -q "\"test.round\", \"a$i\"" $PB/prefs.js
-  check "round $i: another add-on's storage still syncs" grep -q "OTHER-$i-from-A" "$PB/storage/default/moz-extension+++$OT_B$CTX/$DB"
-  set_pref $PB test.round b$i
-  FOXSYNC_HOME=$HOMEB $FS sync | sc; FOXSYNC_HOME=$HOMEA $FS sync | sc
-  check "round $i: B's change reached A" grep -q "\"test.round\", \"b$i\"" $PA/prefs.js
-  check "round $i: A keeps its own bytes" own_bytes $PA VAULT-A$i
-  check "round $i: B keeps its own bytes" own_bytes $PB VAULT-B$i
+rounds() { # <label>
+  local i
+  for i in 1 2; do
+    set_pref $PN test.n n$i; echo "OTHER-n$i" > "$(other_file $PN)"; row $PN "$OTHER" shared-n$i
+    n sync | show; o sync | show
+    check "$1 round $i: N's change reached O" grep -q "\"test.n\", \"n$i\"" $PO/prefs.js
+    check "$1 round $i: the other add-on's row reached O" test "$(row $PO "$OTHER")" = shared-n$i
+    round_checks "$1 round $i plain N>O"
+    set_pref $PO test.o o$i; echo "OTHER-o$i" > "$(other_file $PO)"; row $PO "$OTHER" shared-o$i
+    o sync | show; n sync | show
+    check "$1 round $i: O's change reached N" grep -q "\"test.o\", \"o$i\"" $PN/prefs.js
+    check "$1 round $i: the other add-on's storage reached N" grep -q OTHER-o$i "$(other_file $PN)"
+    round_checks "$1 round $i plain O>N"
+    set_pref $PN test.mn m$i; set_pref $PO test.mo m$i; echo "OTHER-m$i" > "$(other_file $PN)"
+    n sync | show; o sync | show; n sync | show
+    check "$1 round $i: merge by O" bash -c "grep -q '\"test.mn\", \"m$i\"' $PO/prefs.js && grep -q '\"test.mo\", \"m$i\"' $PN/prefs.js"
+    round_checks "$1 round $i merge on O"
+    set_pref $PN test.mn k$i; set_pref $PO test.mo k$i; echo "OTHER-k$i" > "$(other_file $PO)"
+    o sync | show; n sync | show; o sync | show
+    check "$1 round $i: merge by N" bash -c "grep -q '\"test.mn\", \"k$i\"' $PO/prefs.js && grep -q '\"test.mo\", \"k$i\"' $PN/prefs.js"
+    round_checks "$1 round $i merge on N"
+  done
+  # only the password manager writes: the updated computer commits nothing for it
+  local h; h=$(heads)
+  NM=WRITE-N; sign_in $PN $NM; n sync | show; o sync | show
+  check "$1: N's password manager writes commit nothing" test "$(heads)" = "$h"
+  OM=WRITE-O OR=WRITE-O; sign_in $PO $OM; o sync | show; n sync | show
+  round_checks "$1 after password manager writes"
+  # an old version again, from the updated computer
+  n make-current $LID --layer common --snapshot $V0 --yes | show
+  n sync | show; o sync | show
+  check "$1: make current reached O" bash -c "! grep -q test.offline $PO/prefs.js"
+  round_checks "$1 make current"
+  n restore --snapshot $V0 >/dev/null 2>&1
+  check "$1: restore of an old version on N keeps its data" own_bytes $PN $NM
+  n sync | show; o sync | show
+  round_checks "$1 restore"
+}
+
+uninstall() { # <profile> <home> <bin>
+  rm "$1/extensions/$BW.xpi"
+  python3 -I - "$1/extensions.json" "$BW" <<'PY'
+import json,sys
+d=json.load(open(sys.argv[1])); d['addons']=[a for a in d['addons'] if a['id']!=sys.argv[2]]
+json.dump(d,open(sys.argv[1],'w'))
+PY
+  FOXSYNC_HOME=$2 $3 sync | show
+}
+
+echo "##### old + old: today's behaviour when the add-on is removed (the comparison for the rest)"
+pair base n; BIN_N=$OLD BIN_O=$OLD
+uninstall $PN $HN $OLD; o sync | show
+BASE_UNINSTALL=$(data_state $PO); echo "  the other computer afterwards (xpi db ls metadata old-folder): $BASE_UNINSTALL"
+
+for combo in "new-A old-B n synced" "new-B old-A o synced" "new-A old-B-unsynced n unsynced"; do
+  set -- $combo
+  echo "##### updated computer $1, computer that was off $2"
+  pair "$1$2" $3; BIN_N=$NEW BIN_O=$OLD
+  if [ $4 = unsynced ]; then OM=UNSYNCED-O; write_files $PO $OM; fi # its own files changed since its last sync
+  offline "$1/$2"
+  round_checks "$1/$2 offline"
+  rounds "$1/$2"
+  uninstall $PN $HN $NEW; o sync | show
+  echo "  after N removed the add-on, O: $(data_state $PO)"
+  check "$1/$2: removing the add-on on N does to O what it did before" test "$(data_state $PO)" = "$BASE_UNINSTALL"
+  check "$1/$2: N's own data stays" own_bytes $PN $NM
 done
-check "Bitwarden is installed on A" installed $PA
-check "Bitwarden is installed on B" installed $PB
-check "no conflicts on A" quiet_conflicts $HOMEA
-check "no conflicts on B" quiet_conflicts $HOMEB
-check "the new head lists no Bitwarden storage" bash -c "FOXSYNC_HOME=$HOMEA $FS inspect default-release | grep -q 'skipped (password manager data)'"
 
-echo "##### 4. quiet rounds: only the password manager writes, nothing is committed"
-FOXSYNC_HOME=$HOMEA $FS sync >/dev/null; FOXSYNC_HOME=$HOMEB $FS sync >/dev/null
-H1=$(heads)
-for i in 1 2 3; do
-  sign_in $PA QUIET-A$i; sign_in $PB QUIET-B$i
-  FOXSYNC_HOME=$HOMEA $FS sync | sc; FOXSYNC_HOME=$HOMEB $FS sync | sc
-done
-check "no commit for password manager writes (heads $H1)" test "$(heads)" = "$H1"
-check "the heads did move during the test" test "$H0" != "$H1"
-check "quiet: A keeps its own bytes" own_bytes $PA QUIET-A3
-check "quiet: B keeps its own bytes" own_bytes $PB QUIET-B3
+echo "##### the old computer removes the add-on: the updated one keeps its data"
+pair oldremoves n; BIN_N=$NEW BIN_O=$OLD
+offline oldremoves
+uninstall $PO $HO $OLD; n sync | show
+check "the add-on is gone from N" test ! -e "$PN/extensions/$BW.xpi"
+check "N keeps its own data" own_bytes $PN $NM
+
+echo "##### the limit: the database all add-ons share is one file to the old agent"
+# O has an unsynced row of its own and N changed another add-on's row: the old agent can only take one file or the other,
+# and keeps the other in a conflict. Either way O's row is one of O's own, never N's. (Two old agents: N's can arrive.)
+pair shared n; BIN_N=$NEW BIN_O=$OLD
+row $PO "$BW" UNSYNCED-O
+set_pref $PN test.offline one; row $PN "$OTHER" shared-off; n sync | show; o sync | show 8
+check "shared database: O's row stays one of its own (newer, or as last synced), never N's" bash -c "case '$(row $PO "$BW")' in UNSYNCED-O|SIGN-O) ;; *) exit 1;; esac"
+check "shared database: the other version is kept in a conflict" bash -c "FOXSYNC_HOME=$HO $OLD conflicts | grep -q storage-sync-v2.sqlite"
+check "shared database: N's row is untouched" test "$(row $PN "$BW")" = SIGN-N
+pair sharedold n; BIN_N=$OLD BIN_O=$OLD
+row $PO "$BW" UNSYNCED-O
+set_pref $PN test.offline one; row $PN "$OTHER" shared-off; n sync | show; o sync | show 8
+check "shared database, two old agents (today): O's row is replaced by N's" test "$(row $PO "$BW")" = SIGN-N
+
+echo "##### both computers updated"
+pair newnew n; BIN_N=$NEW BIN_O=$NEW
+offline newnew
+round_checks "new+new offline"
+rounds "new+new"
+uninstall $PN $HN $NEW; o sync | show
+check "new+new: removing the add-on removes it on the other computer" test ! -e "$PO/extensions/$BW.xpi"
+check "new+new: and leaves that computer's data" test "$(data_state $PO)" = 01111
 finish

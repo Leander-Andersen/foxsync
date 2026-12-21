@@ -3076,7 +3076,7 @@ copy replaces another's (the likely, not proven, cause of a Bitwarden popup that
 
 **List.** `policy.passwordManagerIDs` (Bitwarden, 1Password, LastPass, Proton Pass, KeePassXC-Browser, Dashlane, NordPass,
 RoboForm, Keeper; ids checked on addons.mozilla.org, matched without letter case). Code, like HardExcluded: no server
-policy can switch it off.
+policy can switch it off. The server policy is unchanged.
 
 **What is excluded.**
 - `storage/default/moz-extension+++<uuid>*/` entirely (idb, ls, cache, everything): `snapshot.Walk` does not enter the
@@ -3084,8 +3084,7 @@ policy can switch it off.
 - `browser-extension-data/<id>/` (HardExcluded).
 - Their rows in `storage-sync-v2.sqlite` (and the pre-79 `storage-sync.sqlite`), which all add-ons share: removed from the
   upload (the database is rebuilt row by row, so equal remaining content gives equal bytes), and this computer's rows are
-  carried into any database a restore writes. A database that holds such rows is never removed. A merge strips them from
-  all versions before comparing.
+  carried into any database a restore writes. A database that holds such rows is never removed. See below for heads that hold such rows.
 - Uninstalling the add-on through a sync removes the XPI and leaves the storage.
 
 **Kept in sync** (settings, no secrets): `extension-settings.json` (shortcuts and overridden browser settings),
@@ -3099,30 +3098,38 @@ owner was already never put into a snapshot (only an extension record takes stor
 checked again when records are assembled, in case prefs.js changed during the walk. ("Sync when unsure" in section 35 only
 concerns the cache rule.)
 
-**Manifests of older agents** are read without this data (`ParseManifest`), including conflict entries about it: it is not
-written, compared or merged, those conflicts are no longer offered, and new commits do not reference it. Upgrading
-commits nothing by itself (both sides of the comparison are filtered); the head keeps the old entries until a real change.
-A record with no storage files makes every agent, old ones too, leave the local storage folder alone. Exception: one
-upload is made by a computer whose `storage-sync` database holds rows of a listed add-on.
+**Manifests of older agents** hold this data, and older agents still in use compare what they have with what the next
+head lists: an entry that disappears is a deletion to them (a computer that was off during the rollout may apply a new
+head before it updates). So the entries are **frozen**: `ParseManifest` moves them out of sight (nothing applies, stages,
+compares, merges, lists or offers them), and every commit puts the parent snapshot's entries back, unchanged
+(`Manifest.CarryFrozen`, `engine/frozen.go`). Frozen: extension storage entries, `browser-extension-data/<id>/` files,
+conflict and history entries about either, and the add-on's rows in the shared database.
 
-**Mixed versions.** No alternation: a new agent never commits just to remove the data. An old agent re-adds it when it
-commits; new agents ignore it. Old agents still overwrite each other. Limits an old agent keeps:
-- Without the version 4 policy, applying a new head removes `browser-extension-data/<id>/`, and when its merge keeps some
-  changed storage file of the add-on, the unchanged ones are swept, the database included.
-- With the policy, the database and the old folder are safe; an unchanged non-database file (`ls/`, `.metadata-v2`) can
-  still be swept in that merge case.
-- It replaces `storage-sync-v2.sqlite` whole, so rows removed by a new agent disappear there (none of the listed add-ons
-  is known to use storage.sync).
+- Which parent: a plain commit takes the base it commits on; a merge takes the head's (that is what the next agent compares
+  with); resolving a conflict, "use this computer's" and "Make current" or restoring an old version take the current head's,
+  never the old snapshot's. Whatever an older agent commits (changed or removed) is what gets carried from then on.
+- A new agent never adds or changes a frozen entry from its own disk. A new profile gets none.
+- Carried blobs are referenced by the new snapshot, so retention keeps them.
+- Comparisons (no change, identical head, folded base, `Canonical`) do not see the entries: carrying never causes a commit.
+- Removing the add-on removes its storage entries with the record; older agents then remove it as before. The
+  `browser-extension-data` entries stay, as they did before (removing an add-on never removed that folder).
+- Shared database: the head's entry is this computer's content plus the parent's password manager rows, and
+  `shared_stripped` (new manifest field, ignored by older agents) names the same database without them, which is what new
+  agents use. A head written by an older agent has its database stripped when it is read. Unchanged content keeps the
+  parent's entry byte for byte.
+- No head that can be read ("Make current" over a damaged head): nothing to carry, the entries are not in the new one.
 
-**Policy version 4** carries `extidb:<id>/webExtensions-storage-local` and `file:browser-extension-data/<id>/**` per add-on
-for agents without this code (a test keeps them in step with the list). It needs a new `policy/default.json.sig`. The
-policy alone is partial (ls and other files still sync) and unsafe while any computer still holds the older policy (a
-running daemon keeps it for up to an hour): applying a head committed under version 4 removes that computer's database.
+**What older agents still do.** They upload this data and overwrite each other's, as before. To them the shared database is
+one file: when one side changed another add-on's row and the other its password manager row, they keep one version and
+record a conflict (also before this change).
 
-**Open question: stored snapshots.** Snapshots made before the change still hold the data (encrypted), until retention
-removes them (all kept 30 days, then one a day up to 365 days); the current head holds it until the next commit. A shared
-`storage-sync` blob brought back by "Make current" stays referenced. Purging would mean deleting every snapshot of the
-profile older than the change and then collecting unreferenced blobs, or rewriting history on a client; neither is built.
+**Follow-up (not built).** Once every computer runs an agent with this section, a later release stops carrying: commit
+without the frozen entries and `shared_stripped`. Until then the data stays in the current head (encrypted).
 
-**Tests.** `engine/passwordmanager_test.go`, `snapshot/passwordmanagers_test.go`, `merge/extdb_test.go`,
-`policy/passwordmanagers_test.go`, `scripts/e2e-pwmanager.sh` (starts from a head made by the v0.11.0-b.5 agent).
+**Open question: stored snapshots.** Older snapshots hold the data until retention removes them (all kept 30 days, then one
+a day up to 365 days). Purging would mean deleting every snapshot of the profile older than the follow-up release and
+collecting unreferenced blobs, or rewriting history on a client; neither is built.
+
+**Tests.** `engine/passwordmanager_test.go`, `snapshot/passwordmanagers_test.go`, `policy/passwordmanagers_test.go`;
+`scripts/e2e-pwmanager.sh` (old v0.11.0-b.5 and new agents mixed); `scripts/e2e-otheraddons.sh` (other add-ons: manifests
+and results identical to v0.11.0-b.5).

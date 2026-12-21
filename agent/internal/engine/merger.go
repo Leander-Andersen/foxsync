@@ -113,11 +113,31 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 		if nothingToCommit(raw, rraw, res.New) && !merge.HealsLists(res.Manifest, remoteM) {
 			return remote, nil
 		}
+		// the head's password manager entries, not this computer's or the base's: the head is what every agent compares with
+		up, made, err := e.carryFrozen(ctx, res.Manifest, remoteM, func(id string) ([]byte, error) {
+			if b, ok := res.NewBlobs[id]; ok {
+				return b, nil
+			}
+			return st.Get(id)
+		})
+		if err != nil {
+			return "", err
+		}
+		if raw, err = up.Marshal(); err != nil {
+			return "", err
+		}
 		if err := e.uploadMerged(ctx, res, raw); err != nil {
 			return "", err
 		}
+		missing, err := e.API.BlobsMissing(ctx, made)
+		if err != nil {
+			return "", err
+		}
+		if err := e.uploadCached(ctx, made, missing); err != nil {
+			return "", err
+		}
 		manID := e.Keys.BlobID(raw)
-		req := api.CommitReq{Base: &remote, ManifestBlob: manID, Size: res.Manifest.Size(), Blobs: append(res.Manifest.Blobs(), manID)}
+		req := api.CommitReq{Base: &remote, ManifestBlob: manID, Size: up.Size(), Blobs: append(up.Blobs(), manID)}
 		if c.Base != "" {
 			b := c.Base
 			req.MergeParent = &b

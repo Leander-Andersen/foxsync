@@ -51,12 +51,30 @@ func (e *Engine) commitOver(ctx context.Context, lid, layer string, man *snapsho
 			}
 			prepare(hm)
 		}
-		if err := e.dropUnavailableLosers(ctx, man); err != nil {
+		// password manager entries: always the current head's, whatever version is being made current (DESIGN section 61)
+		parentM, err := e.parentForCommit(ctx, lid, layer, head)
+		if err != nil {
 			return "", "", err
 		}
-		blobs := man.Blobs() // after prepare: the lists it put in decide what the commit declares
-		e.stamp(man, lid, layer, head)
-		raw, err := man.Marshal()
+		up, made, err := e.carryFrozen(ctx, man, parentM, refGetter(e, ctx, refs))
+		if err != nil {
+			return "", "", err
+		}
+		if len(made) > 0 {
+			missing, err := e.API.BlobsMissing(ctx, made)
+			if err != nil {
+				return "", "", err
+			}
+			if err := e.uploadCached(ctx, made, missing); err != nil {
+				return "", "", err
+			}
+		}
+		if err := e.dropUnavailableLosers(ctx, up); err != nil {
+			return "", "", err
+		}
+		blobs := up.Blobs() // after prepare: the lists it put in decide what the commit declares
+		e.stamp(up, lid, layer, head)
+		raw, err := up.Marshal()
 		if err != nil {
 			return "", "", err
 		}
@@ -84,7 +102,7 @@ func (e *Engine) commitOver(ctx context.Context, lid, layer string, man *snapsho
 			}
 			e.cacheBlob(manID, ct)
 		}
-		req := api.CommitReq{ManifestBlob: manID, Size: man.Size(), Blobs: ids}
+		req := api.CommitReq{ManifestBlob: manID, Size: up.Size(), Blobs: ids}
 		if head != "" {
 			h := head
 			req.Base = &h
@@ -97,7 +115,7 @@ func (e *Engine) commitOver(ctx context.Context, lid, layer string, man *snapsho
 		if err != nil {
 			return "", "", err
 		}
-		e.noteCommitted(lid, layer, man)
+		e.noteCommitted(lid, layer, up)
 		return id, head, nil
 	}
 	return "", "", errors.New("other computers kept committing to this profile; try again in a moment")

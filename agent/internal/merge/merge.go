@@ -774,9 +774,6 @@ func (m *merger) files(b, l, r map[string]snapshot.FileEntry) (map[string]snapsh
 		bv, bok := b[k]
 		lv, lok := l[k]
 		rv, rok := r[k]
-		if snapshot.IsSharedExtDB(k) {
-			m.stripSharedExt([]*snapshot.FileEntry{&bv, &lv, &rv}, []bool{bok, lok, rok})
-		}
 		switch threeWay(bok, lok, rok, lok && rok && sameFile(lv, rv), lok && bok && sameFile(lv, bv), rok && bok && sameFile(rv, bv)) {
 		case "l":
 			out[k] = lv

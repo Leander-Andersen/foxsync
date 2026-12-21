@@ -3,6 +3,7 @@ package engine
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"foxsync/internal/policy"
+	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
 )
 
@@ -26,6 +28,7 @@ var pwUUID = map[string]string{"A": "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa", "B":
 type pwRig struct {
 	t     *testing.T
 	stick *stickRig
+	early string
 }
 
 func wrPW(t *testing.T, dir, rel, content string) {
@@ -86,37 +89,11 @@ func setPWPref(t *testing.T, m state.Mapping, v string) {
 	keepKSetPref(t, m, "k", v)
 }
 
-// asOld runs fn like an agent from before the exclusion, holding the given policy.
-func asOld(e *Engine, pol *policy.Policy, fn func()) {
-	restore := policy.SetPasswordManagersForTest(nil)
-	defer restore()
-	cur := e.Pol
-	e.Pol = pol
-	defer func() { e.Pol = cur }()
+// asOld runs fn like an agent from before the exclusion. Good enough to make old heads and conflicts; how a real old
+// agent reads the heads of this one is scripts/e2e-pwmanager.sh, with the old binary.
+func asOld(fn func()) {
+	defer policy.SetPasswordManagersForTest(nil)()
 	fn()
-}
-
-// policyWithoutPW is the built-in policy as it was before the password manager rules.
-func policyWithoutPW(t *testing.T) *policy.Policy {
-	t.Helper()
-	var doc map[string]any
-	if err := json.Unmarshal(policy.EmbeddedBytes(), &doc); err != nil {
-		t.Fatal(err)
-	}
-	var keep []any
-	for _, r := range doc["rules"].([]any) {
-		if c, _ := r.(map[string]any)["comment"].(string); strings.HasPrefix(c, "password manager data") {
-			continue
-		}
-		keep = append(keep, r)
-	}
-	doc["rules"] = keep
-	b, _ := json.Marshal(doc)
-	p, err := policy.Parse(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return p
 }
 
 func (r *pwRig) sync(e *Engine, m state.Mapping) {
@@ -126,49 +103,61 @@ func (r *pwRig) sync(e *Engine, m state.Mapping) {
 	}
 }
 
-// headHasPW says whether the server's common head, read as an old agent reads it, references password manager data.
-func (r *pwRig) headHasPW() bool {
+// frozen is what a snapshot says about password manager data, on the wire: storage entries, old-style files, conflict
+// entries and, for the shared database, the rows of the add-on. "" = nothing.
+func (r *pwRig) frozen(sid string) string {
 	r.t.Helper()
 	defer policy.SetPasswordManagersForTest(nil)()
-	_, _, man, err := r.stick.a.LoadHeadManifest(r.stick.ctx, r.stick.ma.LogicalID, "common", r.stick.head())
+	_, raw, _, err := r.stick.a.LoadManifest(r.stick.ctx, r.stick.ma.LogicalID, "common", sid)
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	for p := range man.Files {
+	var man snapshot.Manifest
+	if err := json.Unmarshal(raw, &man); err != nil {
+		r.t.Fatal(err)
+	}
+	out := map[string]any{}
+	if rec := man.Extensions[pwID]; rec != nil && len(rec.Storage) > 0 {
+		out["storage"] = rec.Storage
+	}
+	for p, f := range man.Files {
 		if strings.HasPrefix(p, "browser-extension-data/"+pwID) {
-			return true
+			out[p] = f
 		}
 	}
-	rec := man.Extensions[pwID]
-	return rec != nil && len(rec.Storage) > 0
+	for _, c := range append(append([]snapshot.ConflictEntry{}, man.Conflicts...), man.Decided...) {
+		if strings.Contains(c.Key, pwID) && !strings.HasSuffix(c.Key, ".xpi") {
+			out["conflict "+c.Kind+" "+c.Key+" "+c.Kept+fmt.Sprint(c.At)] = c.Key
+		}
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
 }
 
-// newOldRig: two computers that synced with the old behaviour, so the head holds A's password manager data, and each
-// computer then has its own bytes again (as if signed in there).
+// newOldRig: two computers that synced with the old behaviour, so the head holds password manager data, and each
+// computer then has its own bytes again (as if signed in there). early is an older snapshot with different data.
 func newOldRig(t *testing.T) *pwRig {
 	t.Helper()
 	r := &pwRig{t: t, stick: newStickRig(t)}
-	s, old := r.stick, policyWithoutPW(t)
-	asOld(s.a, old, func() {
+	s := r.stick
+	asOld(func() {
 		installPW(t, s.ma, pwUUID["A"], "a1", "SECRET-A0")
 		r.sync(s.a, s.ma)
-	})
-	asOld(s.b, old, func() {
+		r.early = s.head()
 		installPW(t, s.mb, pwUUID["B"], "orig", "SECRET-B0")
 		r.sync(s.b, s.mb)
 		r.sync(s.a, s.ma)
+		setPWPref(t, s.ma, "a2")
+		writePWData(t, s.ma, pwUUID["A"], "SECRET-A")
+		r.sync(s.a, s.ma)
+		r.sync(s.b, s.mb)
 	})
-	asOld(s.a, old, func() { setPWPref(t, s.ma, "a2"); r.sync(s.a, s.ma) })
-	asOld(s.b, old, func() { r.sync(s.b, s.mb) })
-	writePWData(t, s.ma, pwUUID["A"], "SECRET-A")
 	writePWData(t, s.mb, pwUUID["B"], "SECRET-B")
-	asOld(s.a, old, func() { r.sync(s.a, s.ma) })
-	asOld(s.b, old, func() { r.sync(s.b, s.mb) })
-	// the last old round leaves one shared copy in the head and on disk; give each computer its own again
-	writePWData(t, s.ma, pwUUID["A"], "SECRET-A")
-	writePWData(t, s.mb, pwUUID["B"], "SECRET-B")
-	if !r.headHasPW() {
-		t.Fatal("setup: the old head holds no password manager data")
+	if r.frozen(s.head()) == "" || r.frozen(s.head()) == r.frozen(r.early) {
+		t.Fatal("setup: the old heads hold no or equal password manager data")
 	}
 	return r
 }
@@ -179,10 +168,18 @@ func (r *pwRig) checkBoth(step string) {
 	checkPWData(r.t, step+" (B)", r.stick.mb, pwUUID["B"], "SECRET-B")
 }
 
-func TestPasswordManagerUpgradeKeepsDataAndCommitsNothing(t *testing.T) {
+// Commits of this agent repeat the head's password manager entries exactly: nothing is deleted or changed for an agent
+// that still reads them, nothing of this computer's is added, and no commit happens because of them.
+func TestPasswordManagerEntriesAreCarriedFrozen(t *testing.T) {
 	r := newOldRig(t)
 	s := r.stick
-	// settle what is left of the old rounds, then nothing may be committed just to remove the entries
+	want := r.frozen(s.head())
+	same := func(step string) {
+		t.Helper()
+		if got := r.frozen(s.head()); got != want {
+			t.Errorf("%s: the head's password manager entries changed:\n got  %s\n want %s", step, got, want)
+		}
+	}
 	r.sync(s.a, s.ma)
 	r.sync(s.b, s.mb)
 	r.sync(s.a, s.ma)
@@ -196,50 +193,44 @@ func TestPasswordManagerUpgradeKeepsDataAndCommitsNothing(t *testing.T) {
 		t.Errorf("a change in password manager data only committed a snapshot")
 	}
 	r.checkBoth("upgrade")
-	// the next real change leaves the entries out; the other computer applies that head
-	setPWPref(t, s.ma, "a3")
-	wrPW(t, s.ma.Path, "storage/default/moz-extension+++0000beef-"+pwUUID["A"][9:]+"/idb/1x.sqlite", "OTHER changed")
-	r.sync(s.a, s.ma)
-	if r.headHasPW() {
-		t.Error("the new head still references password manager data")
-	}
-	r.sync(s.b, s.mb)
-	if diskK(t, s.mb) != "a3" {
-		t.Errorf("B did not apply the head: k=%q", diskK(t, s.mb))
-	}
-	r.checkBoth("head without the entries")
-	if got := rdPW(s.mb.Path, "storage/default/moz-extension+++0000beef-"+pwUUID["B"][9:]+"/idb/1x.sqlite"); got != "OTHER changed" {
-		t.Errorf("another add-on's storage no longer syncs: %q", got)
-	}
-	for _, id := range []string{pwID, otherID} {
-		if rdPW(s.mb.Path, "extensions/"+id+".xpi") == "" {
-			t.Errorf("add-on %s missing", id)
-		}
-	}
-}
 
-func TestPasswordManagerOldSnapshotsNeverWritten(t *testing.T) {
-	r := newOldRig(t)
-	s := r.stick
-	oldHead := s.head()
-	setPWPref(t, s.ma, "a3")
+	other := func(u string) string { return "storage/default/moz-extension+++0000beef-" + u[9:] + "/idb/1x.sqlite" }
+	setPWPref(t, s.ma, "a3") // plain commit
+	wrPW(t, s.ma.Path, other(pwUUID["A"]), "OTHER changed")
 	r.sync(s.a, s.ma)
+	same("plain commit")
+	wrPW(t, s.mb.Path, other(pwUUID["B"]), "OTHER from B") // B is behind: merge
+	setPWPref(t, s.mb, "b1")
 	r.sync(s.b, s.mb)
+	same("merge")
+	r.sync(s.a, s.ma)
+	r.checkBoth("after the merge")
 
-	if _, err := s.a.MakeCurrent(s.ctx, s.ma.LogicalID, "common", oldHead); err != nil {
+	if _, err := s.a.MakeCurrent(s.ctx, s.ma.LogicalID, "common", r.early); err != nil {
 		t.Fatal(err)
 	}
-	if r.headHasPW() {
-		t.Error("make current brought the data back into the head")
-	}
+	same("make current of an old snapshot")
 	r.sync(s.a, s.ma)
 	r.sync(s.b, s.mb)
 	r.checkBoth("make current")
 
-	if _, err := s.b.RestoreProfile(s.ctx, s.mb, RestoreOpts{Snapshot: oldHead}); err != nil {
+	if _, err := s.b.RestoreProfile(s.ctx, s.mb, RestoreOpts{Snapshot: r.early}); err != nil {
 		t.Fatal(err)
 	}
 	r.checkBoth("restore of an old snapshot")
+	r.sync(s.b, s.mb)
+	same("commit after a restore")
+
+	// removing the add-on removes its entries, as before
+	if err := os.Remove(filepath.Join(s.ma.Path, "extensions", pwID+".xpi")); err != nil {
+		t.Fatal(err)
+	}
+	wrPW(t, s.ma.Path, "extensions.json", `{"schemaVersion":37,"addons":[{"id":"`+otherID+`","location":"app-profile","version":"1.0","active":true}]}`)
+	r.sync(s.a, s.ma)
+	r.sync(s.a, s.ma)
+	if got := r.frozen(s.head()); strings.Contains(got, `"chunks"`) {
+		t.Errorf("after removing the add-on the head still lists its data: %s", got)
+	}
 }
 
 func TestPasswordManagerFirstTransfer(t *testing.T) {
@@ -275,90 +266,14 @@ func TestPasswordManagerFirstTransfer(t *testing.T) {
 	}
 }
 
-// Old and new agents on one synced profile: no flapping, no conflicts on the new one, and nothing of the data is deleted
-// on either (an old agent with or without the new policy).
-func TestPasswordManagerMixedAgents(t *testing.T) {
-	for _, name := range []string{"old-agent-old-policy", "old-agent-new-policy"} {
-		t.Run(name, func(t *testing.T) {
-			r := newOldRig(t)
-			s := r.stick
-			withPolicy := name == "old-agent-new-policy"
-			pol := policyWithoutPW(t)
-			// the old computer is settled: what it holds is what it last synced
-			asOld(s.b, pol, func() { r.sync(s.b, s.mb); r.sync(s.b, s.mb) })
-			if withPolicy {
-				pol = policy.Embedded()
-				asOld(s.b, pol, func() { r.sync(s.b, s.mb) })
-			}
-			ownB := map[string]string{}
-			for _, rel := range pwData(pwUUID["B"]) {
-				ownB[rel] = rdPW(s.mb.Path, rel)
-				if ownB[rel] == "" {
-					t.Fatalf("setup: %s is empty", rel)
-				}
-			}
-			dbB := pwData(pwUUID["B"])[0]
-			if !withPolicy {
-				// Known limit (DESIGN section 61): without the policy's file rule an old agent removes the old-style folder
-				// when it applies a head that no longer lists it. Only the policy can prevent that.
-				delete(ownB, "browser-extension-data/"+pwID+"/storage.js")
-			}
-			check := func(step string) {
-				t.Helper()
-				for rel, want := range ownB {
-					if got := rdPW(s.mb.Path, rel); got != want {
-						t.Errorf("%s: old computer's %s = %q, want %q", step, rel, got, want)
-					}
-				}
-				checkPWData(t, step+" (new computer)", s.ma, pwUUID["A"], "SECRET-A")
-			}
-			for i := 0; i < 3; i++ {
-				v := string(rune('0' + i))
-				setPWPref(t, s.ma, "new"+v)
-				r.sync(s.a, s.ma)
-				asOld(s.b, pol, func() { r.sync(s.b, s.mb) })
-				check("round " + v + ", old applies")
-				if withPolicy { // the running add-on writes its database
-					ownB[dbB] = "SECRET-B written " + v
-					wrPW(t, s.mb.Path, dbB, ownB[dbB])
-				}
-				asOld(s.b, pol, func() { setPWPref(t, s.mb, "old"+v); r.sync(s.b, s.mb) })
-				r.sync(s.a, s.ma)
-				check("round " + v)
-				if diskK(t, s.ma) != "old"+v {
-					t.Errorf("round %s: the new computer did not get the old one's change", v)
-				}
-				if n := len(s.open(t, s.a)); n != 0 {
-					t.Fatalf("round %s: the new agent lists %d conflicts", v, n)
-				}
-			}
-			for i := 0; i < 2; i++ {
-				r.sync(s.a, s.ma)
-				asOld(s.b, pol, func() { r.sync(s.b, s.mb) })
-			}
-			head := s.head()
-			for i := 0; i < 4; i++ {
-				r.sync(s.a, s.ma)
-				asOld(s.b, pol, func() { r.sync(s.b, s.mb) })
-			}
-			if s.head() != head {
-				t.Error("quiet rounds keep committing: the agents alternate")
-			}
-			check("quiet")
-		})
-	}
-}
-
-// Two old agents left an open conflict about the database: the new agent does not list it and its next commit drops it.
+// Two old agents left an open conflict about the database: this agent does not offer it, its commits keep the entry.
 func TestPasswordManagerOpenConflictsDisappear(t *testing.T) {
 	r := newOldRig(t)
-	s, old := r.stick, policyWithoutPW(t)
+	s := r.stick
 	release := holdProfileOpen(t, s.mb.Path)
-	asOld(s.a, old, func() {
+	asOld(func() {
 		writePWData(t, s.ma, pwUUID["A"], "SECRET-A1")
 		r.sync(s.a, s.ma)
-	})
-	asOld(s.b, old, func() {
 		writePWData(t, s.mb, pwUUID["B"], "SECRET-B1")
 		r.sync(s.b, s.mb)
 		if len(s.open(t, s.b)) == 0 {
@@ -369,15 +284,21 @@ func TestPasswordManagerOpenConflictsDisappear(t *testing.T) {
 	if got := s.open(t, s.a); len(got) != 0 {
 		t.Fatalf("the conflicts are still offered: %+v", got)
 	}
+	want := r.frozen(s.head())
+	if !strings.Contains(want, "conflict ") {
+		t.Fatal("setup: the head lists no conflict")
+	}
 	writePWData(t, s.ma, pwUUID["A"], "SECRET-A")
 	writePWData(t, s.mb, pwUUID["B"], "SECRET-B")
 	setPWPref(t, s.ma, "after")
 	r.sync(s.a, s.ma)
 	r.sync(s.b, s.mb)
 	r.checkBoth("after the conflict")
-	defer policy.SetPasswordManagersForTest(nil)()
+	if got := r.frozen(s.head()); got != want {
+		t.Errorf("entries changed:\n got  %s\n want %s", got, want)
+	}
 	if got := s.open(t, s.a); len(got) != 0 {
-		t.Errorf("the head still lists them: %+v", got)
+		t.Errorf("offered again: %+v", got)
 	}
 }
 
@@ -473,5 +394,63 @@ func TestPasswordManagerRowsInSharedDatabase(t *testing.T) {
 	}
 	if n := len(s.open(t, s.a)); n != 0 {
 		t.Errorf("%d conflicts", n)
+	}
+}
+
+// A head written by an old agent has the add-on's rows inside the shared database: they stay in the head's database
+// through new commits, and never reach a new computer's.
+func TestPasswordManagerRowsOfAnOldHeadStay(t *testing.T) {
+	s := newStickRig(t)
+	const f = "storage-sync-v2.sqlite"
+	a, b := filepath.Join(s.ma.Path, f), filepath.Join(s.mb.Path, f)
+	r := &pwRig{t: t, stick: s}
+	syncDB(t, a, map[string]string{pwID: "SECRET-OLD", otherID: "shared-1"})
+	asOld(func() { r.sync(s.a, s.ma) })
+	headRow := func(id string) string {
+		t.Helper()
+		defer policy.SetPasswordManagersForTest(nil)()
+		_, raw, _, err := s.a.LoadHeadManifest(s.ctx, s.ma.LogicalID, "firefox", s.ms.heads[s.ma.LogicalID+"/firefox"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var man snapshot.Manifest
+		if err := json.Unmarshal(raw, &man); err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(t.TempDir(), "db")
+		if err := writeEntryTo(p, man.Files[f], refGetter(s.a, s.ctx, nil)); err != nil {
+			t.Fatal(err)
+		}
+		return syncRow(t, p, id)
+	}
+	if _, err := s.b.RestoreProfile(s.ctx, s.mb, RestoreOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := syncRow(t, b, pwID); got != "" {
+		t.Fatalf("B received the row: %q", got)
+	}
+	head := s.ms.heads[s.ma.LogicalID+"/firefox"]
+	r.sync(s.a, s.ma)
+	r.sync(s.b, s.mb)
+	if s.ms.heads[s.ma.LogicalID+"/firefox"] != head {
+		t.Error("upgrading committed a snapshot")
+	}
+	syncDB(t, b, map[string]string{otherID: "shared-2"})
+	r.sync(s.b, s.mb)
+	if got := headRow(pwID) + " " + headRow(otherID); got != "SECRET-OLD shared-2" {
+		t.Errorf("head's database: %q", got)
+	}
+	r.sync(s.a, s.ma)
+	if got := syncRow(t, a, pwID) + " " + syncRow(t, a, otherID); got != "SECRET-OLD shared-2" {
+		t.Errorf("A: %q", got)
+	}
+	syncDB(t, a, map[string]string{otherID: "shared-3"})
+	r.sync(s.a, s.ma)
+	r.sync(s.b, s.mb)
+	if got := headRow(pwID) + " " + headRow(otherID); got != "SECRET-OLD shared-3" {
+		t.Errorf("head's database: %q", got)
+	}
+	if got := syncRow(t, b, pwID) + "|" + syncRow(t, b, otherID); got != "|shared-3" {
+		t.Errorf("B: %q", got)
 	}
 }

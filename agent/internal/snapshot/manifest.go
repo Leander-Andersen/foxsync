@@ -123,6 +123,12 @@ type Manifest struct {
 	// profile: Prefs maps a dotted setting name to the JSON text of its value, Bookmarks is the tree of the Bookmarks file
 	// (DESIGN section 53).
 	Fam string `json:"fam,omitempty"`
+	// SharedStripped (DESIGN section 61): for a shared extension database whose entry in Files holds password manager rows
+	// (kept for agents that do not know better), the entry of the same database without them. Only on the wire:
+	// ParseManifest puts the stripped entry into Files. Older agents ignore the field.
+	SharedStripped map[string]FileEntry `json:"shared_stripped,omitempty"`
+
+	frozen frozen // password manager entries this agent only passes on
 }
 
 var extIDRE = regexp.MustCompile(`^[A-Za-z0-9@._{}+=-]{1,200}$`)
@@ -291,7 +297,12 @@ func ParseManifest(b []byte) (*Manifest, error) {
 			}
 		}
 	}
-	m.dropPasswordManagerData()
+	for p, f := range m.SharedStripped {
+		if err := chunksOK(f); err != nil {
+			return nil, fmt.Errorf("%w (%s)", err, p)
+		}
+	}
+	m.splitFrozen()
 	return &m, nil
 }
 
@@ -299,6 +310,9 @@ func ParseManifest(b []byte) (*Manifest, error) {
 func (m *Manifest) FileEntries() []FileEntry {
 	var out []FileEntry
 	for _, f := range m.Files {
+		out = append(out, f)
+	}
+	for _, f := range m.SharedStripped {
 		out = append(out, f)
 	}
 	for _, r := range m.Extensions {
