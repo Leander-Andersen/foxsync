@@ -21,9 +21,15 @@ func (m *merger) extensions(b, l, r map[string]*snapshot.ExtRecord) map[string]*
 		case "c":
 			switch {
 			case lok && !rok: // removed remotely, changed locally: keep it
+				if m.lostBefore("extension", id, lv, m.localAt("extension", id)) {
+					continue // unless the owner decided the removal over this very record
+				}
 				out[id] = lv
 				m.conflict("extension", id, "local", nil)
 			case rok && !lok:
+				if m.lostBefore("extension", id, rv, m.remoteAt("extension", id)) {
+					continue
+				}
 				out[id] = rv
 				m.conflict("extension", id, "remote", nil)
 			default:

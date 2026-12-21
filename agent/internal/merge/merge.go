@@ -624,9 +624,15 @@ func (m *merger) prefs(b, l, r map[string]any) map[string]any {
 		case "c":
 			switch {
 			case lok && !rok:
+				if m.lostBefore("pref", k, lv, m.localAt("pref", k)) {
+					continue // the owner decided the deletion over this very value: it stays deleted
+				}
 				out[k] = lv
 				m.conflict("pref", k, "local", nil)
 			case rok && !lok:
+				if m.lostBefore("pref", k, rv, m.remoteAt("pref", k)) {
+					continue
+				}
 				out[k] = rv
 				m.conflict("pref", k, "remote", nil)
 			default:
@@ -755,6 +761,13 @@ func (m *merger) files(b, l, r map[string]snapshot.FileEntry) (map[string]snapsh
 		case "r":
 			out[k] = rv
 		case "c":
+			// a deletion the owner decided over this very content stays (a stale computer still holds the content)
+			if lok && !rok && m.lostBefore("file", k, lv, m.clampL(lv.MTime)) {
+				continue
+			}
+			if rok && !lok && m.lostBefore("file", k, rv, m.clampR(rv.MTime)) {
+				continue
+			}
 			e, err := m.fileConflict(k, bv, bok, lv, lok, rv, rok)
 			if err != nil {
 				return nil, err
@@ -831,7 +844,7 @@ func (m *merger) putFile(content []byte, mode uint32, mtime int64) snapshot.File
 
 // HealsLists says whether the merged manifest differs from the remote head in the conflict lists in a way that must be
 // committed even when the content is equal: an open entry of the head is closed (the owner decided it, an old agent
-// re-opened it), or a decision is added to the head's decided list. Entries that are only new in the result are not
+// re-opened it), a decision is added to the head's decided list, or the head lists one conflict twice. Entries that are only new in the result are not
 // counted (the merge reports those itself as fresh entries), so a second run without a change commits nothing.
 func HealsLists(out, remote *snapshot.Manifest) bool {
 	has := func(l []snapshot.ConflictEntry) map[string]bool {
@@ -842,6 +855,9 @@ func HealsLists(out, remote *snapshot.Manifest) bool {
 		return m
 	}
 	open, dec := has(out.Conflicts), has(remote.Decided)
+	if len(has(remote.Conflicts)) != len(remote.Conflicts) {
+		return true // twins in the head (an old agent wrote one conflict twice): the merged list has each once
+	}
 	for _, c := range remote.Conflicts {
 		if !open[EntryKey(c)] {
 			return true
