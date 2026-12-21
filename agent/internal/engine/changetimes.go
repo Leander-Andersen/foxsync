@@ -20,19 +20,34 @@ import (
 // prefs.js or extensions.json on every start and close, or a restore that writes the synced state back, changes no
 // content and so no date. A value that goes back to the base is forgotten.
 func (e *Engine) changeTimes(m state.Mapping, layer string, man, base *snapshot.Manifest) map[string]int64 {
+	tr, existed := e.St.LoadChangeTimes(m.Key())
 	if base == nil {
+		if !existed { // mark the state as started: a missing file later on then means it was lost
+			_ = e.St.SaveChangeTimes(m.Key(), tr)
+		}
 		return nil // no common base: everything is "new", the merge dates both sides by their stamps
 	}
-	tr, existed := e.St.LoadChangeTimes(m.Key())
 	now := time.Now().Unix()
+	// The state is gone although this computer has synced before (reinstall, unlink and relink): the file times say
+	// nothing about when a value was chosen (the browser rewrites prefs.js all the time), and a stale value dated "now"
+	// would beat a decision made since. No value can have been first seen later than the moment this computer last
+	// synced, as far as anybody can tell, so that is the latest date it gets.
+	var latest int64
+	if !existed && base.CreatedAt > 0 && base.CreatedAt < now {
+		latest = base.CreatedAt
+	}
 	// A change is dated by the last write of the file it lives in at the moment this computer first sees it with that
 	// content (never later than now): the push may come much later than the edit, and the browser's later rewrites of
 	// the same content do not count because the content hash decides whether a stamp is renewed.
 	mt := func(rel string) int64 {
+		t := now
 		if fi, err := os.Stat(filepath.Join(m.Path, rel)); err == nil && fi.ModTime().Unix() < now {
-			return fi.ModTime().Unix()
+			t = fi.ModTime().Unix()
 		}
-		return now
+		if latest > 0 && t > latest {
+			t = latest
+		}
+		return t
 	}
 	prefsFile := "prefs.js"
 	if isChromium(m) {

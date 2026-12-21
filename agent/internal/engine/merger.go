@@ -110,7 +110,7 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 		// this merge made: committing would only stamp the same content again. A computer whose browser stays open keeps
 		// its old base and would otherwise commit an identical snapshot every interval, each one forcing the others to
 		// restore and back up.
-		if nothingToCommit(raw, rraw, res.New) {
+		if nothingToCommit(raw, rraw, res.New) && !merge.HealsLists(res.Manifest, remoteM) {
 			return remote, nil
 		}
 		if err := e.uploadMerged(ctx, res, raw); err != nil {

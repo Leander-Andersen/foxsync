@@ -2985,3 +2985,29 @@ a pref changed and a bookmark deleted after the fold are pushed; `SetBase` clear
 layer and profile; removing a mapping forgets its records; make-current keeps resolved entries resolved),
 `merge/decided_test.go` (stale loser recognised, never resurrected as open, expiry, own cap, `Carry`, old-struct round trip, partial bookmark loser compared on its parts).
 They fail without the fix. e2e: `e2e-merge2` section 10 through the CLI with a fake lock.
+
+## 56. 0.11.0-b.5 decided conflicts stay decided: identity, healing, add-on swaps, change times
+
+Follow-up to section 55 (merge side).
+
+- **Decision identity.** A conflict or decision is identified by kind, key and the canonical loser, never by `Kept`
+  (`Kept` says which computer merged, and "Use other side" flips it). For entries with `Parts` (a bookmark's title, a
+  look's icon) only those parts of the loser count. `entryKey` serves `dropDecided`, `mergeDecidedLists` and
+  `mergeConflictLists` (which now also merges entries that differ only in `Kept`).
+- **Healing the head.** `nothingToCommit` and `sameAsBase` compare `Canonical`, which ignores `Conflicts` and `Decided`. The
+  merger therefore also commits when the merged lists differ from the head's in the way that matters: an open entry of the
+  head is closed (decided) or a decision is added (`merge.HealsLists`). Entries that are only new are not counted, so a
+  second run with nothing to change commits nothing. (Push's content-identical adoption keeps the head as it is; it does
+  not go through the merger.)
+- **Add-on swaps.** `currentValue` encodes the value in use for `extension` (the field's raw JSON, or the record when the
+  key names the add-on) and `extension-file` (the storage `FileEntry`), so "Use other side" flips the entry and records the
+  value that really lost; `stampSwapped` dates add-on swaps (`extension:<id>`) like pref swaps.
+- **Change times.** A listed loser stays lost unless the local value is dated after the loss and, for a decision, after
+  the decision (`Resolved`). When the change-time state is missing although the computer synced before (reinstall, relink;
+  an empty state file is now written on the first push so "missing" means "lost"), no value is dated later than that
+  base's creation, because file times (the browser rewrites prefs.js all the time) say nothing about when a value was chosen.
+- **Badge = list.** `needsYou` is the one definition of "Needs you" (open, not a decision, not auto-resolved by this
+  computer's rules; unswappable kinds included). The badge (`conflictsOf`) and the Conflicts list both use it.
+  Rule modes are still per computer; making them a profile or account setting is a follow-up.
+- Tests: `merge/decided_identity_test.go`, `engine/heal_test.go`, `engine/swap_ext_test.go`,
+  `engine/changetimes_loss_test.go`, `engine/needsyou_test.go`.

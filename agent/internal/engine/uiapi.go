@@ -583,6 +583,26 @@ func currentValue(man *snapshot.Manifest, c snapshot.ConflictEntry) (json.RawMes
 			return json.RawMessage("null"), true
 		}
 		return enc(f)
+	case "extension":
+		id, field, isField := splitExtKey(c.Key)
+		rec := man.Extensions[id]
+		if rec == nil {
+			return json.RawMessage("null"), true
+		}
+		if !isField {
+			return enc(rec)
+		}
+		v, ok := rec.Entry[field]
+		if !ok {
+			return json.RawMessage("null"), true
+		}
+		return append(json.RawMessage(nil), v...), true
+	case "extension-file":
+		f, ok := extFile(man, c.Key)
+		if !ok {
+			return json.RawMessage("null"), true
+		}
+		return enc(f)
 	}
 	return nil, false
 }
@@ -982,6 +1002,9 @@ func stampSwapped(man *snapshot.Manifest, c snapshot.ConflictEntry) {
 		key = "pref:" + c.Key
 	case "extension":
 		id, _, _ := splitExtKey(c.Key)
+		key = "extension:" + id
+	case "extension-file":
+		id, _, _ := strings.Cut(c.Key, "/")
 		key = "extension:" + id
 	case "look":
 		key = "look"

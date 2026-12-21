@@ -131,7 +131,8 @@ func (m *merger) remoteAt(kind, key string) int64 {
 func (m *merger) lostBefore(kind, key string, lv any, lAt int64) bool {
 	for _, c := range m.listed() {
 		if c.Kind == kind && c.Key == key && len(c.Other) > 0 && sameLoser(c, lv) {
-			if c.OtherAt > 0 && lAt > c.OtherAt {
+			// chosen again on purpose: dated after the loss, and after the decision that closed it
+			if c.OtherAt > 0 && lAt > c.OtherAt && (c.Resolved == 0 || lAt > c.Resolved) {
 				continue
 			}
 			return true
@@ -376,9 +377,7 @@ const (
 // it stays gone. Without that, a computer still carrying the old list put every resolved conflict back on its next
 // sync. Exact duplicates are dropped and the list is capped to the newest entries.
 func mergeConflictLists(base, remote, local, fresh []snapshot.ConflictEntry, now, serverAt int64) []snapshot.ConflictEntry {
-	key := func(c snapshot.ConflictEntry) string {
-		return c.Kind + "\x00" + c.Key + "\x00" + c.Kept + "\x00" + string(c.Other)
-	}
+	key := entryKey
 	set := func(l []snapshot.ConflictEntry) map[string]bool {
 		m := map[string]bool{}
 		for _, c := range l {
@@ -442,8 +441,68 @@ func mergeConflictLists(base, remote, local, fresh []snapshot.ConflictEntry, now
 
 const maxDecided = 500
 
+// entryKey is the identity of a conflict or a decision: kind, key and the canonical loser. Kept is NOT part of it
+// (it says which computer merged, and "Use other side" flips it), so a decision matches the same loser whichever way
+// round a computer recorded it. For entries with Parts only those parts of the loser count.
 func entryKey(c snapshot.ConflictEntry) string {
-	return c.Kind + "\x00" + c.Key + "\x00" + c.Kept + "\x00" + string(c.Other)
+	return c.Kind + "\x00" + c.Key + "\x00" + loserID(c)
+}
+
+// loserID is the canonical text of the loser of an entry.
+func loserID(c snapshot.ConflictEntry) string {
+	if len(c.Parts) > 0 {
+		if id, ok := partsID(c.Kind, c.Parts, c.Other); ok {
+			return id
+		}
+	}
+	return compact(c.Other)
+}
+
+// partsID encodes only the named parts of a value (the same parts samePartsOf compares).
+func partsID(kind string, parts []string, raw []byte) (string, bool) {
+	ps := append([]string(nil), parts...)
+	sort.Strings(ps)
+	var out []any
+	switch kind {
+	case "bookmark":
+		var x places.Node
+		if json.Unmarshal(raw, &x) != nil {
+			return "", false
+		}
+		for _, p := range ps {
+			switch p {
+			case "parent":
+				out = append(out, p, x.Parent)
+			case "title":
+				out = append(out, p, x.Title)
+			case "url":
+				out = append(out, p, x.URL)
+			case "type":
+				out = append(out, p, x.Type)
+			default:
+				return "", false
+			}
+		}
+	case "look":
+		var x snapshot.Look
+		if json.Unmarshal(raw, &x) != nil {
+			return "", false
+		}
+		for _, p := range ps {
+			switch p {
+			case "icon":
+				out = append(out, p, x.Avatar, string(x.AvatarData))
+			case "theme":
+				out = append(out, p, x.ThemeID, x.ThemeFg, x.ThemeBg)
+			default:
+				return "", false
+			}
+		}
+	default:
+		return "", false
+	}
+	b, _ := json.Marshal(out)
+	return string(b), true
 }
 
 // mergeDecidedLists unites the decided entries of both sides and the base (a decision is never taken back). They
@@ -770,4 +829,30 @@ func (m *merger) putFile(content []byte, mode uint32, mtime int64) snapshot.File
 		e.Chunks = append(e.Chunks, id)
 	}
 	return e
+}
+
+// HealsLists says whether the merged manifest differs from the remote head in the conflict lists in a way that must be
+// committed even when the content is equal: an open entry of the head is closed (the owner decided it, an old agent
+// re-opened it), or a decision is added to the head's decided list. Entries that are only new in the result are not
+// counted (the merge reports those itself as fresh entries), so a second run without a change commits nothing.
+func HealsLists(out, remote *snapshot.Manifest) bool {
+	has := func(l []snapshot.ConflictEntry) map[string]bool {
+		m := map[string]bool{}
+		for _, c := range l {
+			m[entryKey(c)] = true
+		}
+		return m
+	}
+	open, dec := has(out.Conflicts), has(remote.Decided)
+	for _, c := range remote.Conflicts {
+		if !open[entryKey(c)] {
+			return true
+		}
+	}
+	for _, c := range out.Decided {
+		if !dec[entryKey(c)] {
+			return true
+		}
+	}
+	return false
 }
