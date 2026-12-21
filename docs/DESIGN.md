@@ -2999,3 +2999,30 @@ They fail without the fix. e2e: `e2e-merge2` section 10 through the CLI with a f
 **Make current** (`MakeCurrent`) reads the head before it commits: the open list is the head's list minus everything decided on either side, and the decided list is the union of both. When the head cannot be read (a refused rollback) the snapshot's own lists are kept minus its own decided entries. The look push already starts from the head manifest, so it keeps the head's lists and only needs the own-push fix.
 
 **Tests.** The test server (`memServer`) now records the committing device (carried in the access token, one refresh token per test computer), the parent and the merge parent like the Worker; until then `ownChain` was never true in a Go test and nothing covered it. `adoptown_test.go` (the audit repros: resolve then own push, two copies, make current then own push, make current over a resolved head, look push then own push), `matrix_test.go` (resolver open/closed with the base being its own plain push, a folded merge or another computer's snapshot; the other computer closed, open, open without a folded base, with and without its own edits; keep current and use other side; three rounds, a quiet round that commits nothing, then the browsers close and the disks must hold the resolved value), `matrix_kinds_test.go` (the same for look with parts, bookmark with parts, file, add-on field, add-on file and an entry that cannot be swapped), `oldagent_test.go` (an older agent rewrites the head without the decided list, or without rule and parts). They fail on `a3ef0f4`. e2e: `e2e-resolveopen` (resolve with a fake lock held, unrelated change, daemon push, restart path).
+
+## 57. 0.11.0-b.5 decided conflicts stay decided: identity, healing, add-on swaps, change times
+
+Follow-up to section 55 (merge side).
+
+- **Decision identity.** A conflict or decision is identified by kind, key and the canonical loser, never by `Kept`
+  (`Kept` says which computer merged, and "Use other side" flips it). For entries with `Parts` (a bookmark's title, a
+  look's icon) only those parts of the loser count. `entryKey` serves `dropDecided`, `mergeDecidedLists` and
+  `mergeConflictLists` (which now also merges entries that differ only in `Kept`).
+- **Healing the head.** `nothingToCommit` and `sameAsBase` compare `Canonical`, which ignores `Conflicts` and `Decided`. The
+  merger therefore also commits when the merged lists differ from the head's in the way that matters: an open entry of the
+  head is closed (decided) or a decision is added (`merge.HealsLists`). Entries that are only new are not counted, so a
+  second run with nothing to change commits nothing. (Push's content-identical adoption keeps the head as it is; it does
+  not go through the merger.)
+- **Add-on swaps.** `currentValue` encodes the value in use for `extension` (the field's raw JSON, or the record when the
+  key names the add-on) and `extension-file` (the storage `FileEntry`), so "Use other side" flips the entry and records the
+  value that really lost; `stampSwapped` dates add-on swaps (`extension:<id>`) like pref swaps.
+- **Change times.** A listed loser stays lost unless the local value is dated after the loss and, for a decision, after
+  the decision (`Resolved`). When the change-time state is missing although the computer has synced before (reinstall,
+  relink) and a pref or the look equals a loser the server's head (or the manifest) lists, it is dated no later than its
+  base's creation: file times (the browser rewrites prefs.js all the time) say nothing about when it was chosen. Values
+  that are not listed losers keep their file times (a freshly linked computer has no state either).
+- **Badge = list.** `needsYou` is the one definition of "Needs you" (open, not a decision, not auto-resolved by this
+  computer's rules; unswappable kinds included). The badge (`conflictsOf`) and the Conflicts list both use it.
+  Rule modes are still per computer; making them a profile or account setting is a follow-up.
+- Tests: `merge/decided_identity_test.go`, `engine/heal_test.go`, `engine/swap_ext_test.go`,
+  `engine/changetimes_loss_test.go`, `engine/needsyou_test.go`.
