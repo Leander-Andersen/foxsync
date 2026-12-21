@@ -33,12 +33,56 @@ function Invoke-FoxsyncDoctor {
         return $s
     }
 
-    function Get-FoxVersion([string]$exe) {
+    # the same for foxsync's own JSON, where a backslash is written twice; it holds no command lines
+    function Hide-FoxJson([string]$s) {
+        $s = $s -creplace 'fs[rad]_[A-Za-z0-9_-]+', '<token>'
+        $s = $s -creplace 'fsrk1[a-z0-9-]+', '<recovery-key>'
+        $h = $env:USERPROFILE
+        if ($h -and $h.Length -gt 1) {
+            foreach ($form in @($h.Replace('\', '\\'), $h.Replace('\', '/'), $h)) { $s = $s -ireplace [regex]::Escape($form), '~' }
+        }
+        return $s
+    }
+
+    # Runs a program and reads what it writes as UTF-8 (foxsync writes UTF-8; the console's code page garbles names).
+    # Not through the pipeline: PowerShell kills a program whose output it captures that way when the script is stopped
+    # (Ctrl-C), and foxsync must be allowed to finish the sign-in it has started. Nothing here ever kills it.
+    function Invoke-FoxNative([string]$exe, [string]$arguments) {
+        $info = New-Object System.Diagnostics.ProcessStartInfo
+        $info.FileName = $exe
+        $info.Arguments = $arguments
+        $info.UseShellExecute = $false
+        $info.RedirectStandardOutput = $true
+        $info.RedirectStandardError = $true
+        $info.StandardOutputEncoding = New-Object System.Text.UTF8Encoding $false
+        $info.StandardErrorEncoding = New-Object System.Text.UTF8Encoding $false
+        $res = @{ Code = -1; Out = ''; Err = ''; TimedOut = $false }
         try {
-            $o = & $exe version 2>$null | Select-Object -First 1
-            if ($o) { return [string]$o }
-        } catch { }
+            $p = [System.Diagnostics.Process]::Start($info)
+            $out = $p.StandardOutput.ReadToEndAsync()
+            $err = $p.StandardError.ReadToEndAsync()
+            $clock = [System.Diagnostics.Stopwatch]::StartNew()
+            while (-not $p.HasExited) {
+                if ($clock.Elapsed.TotalSeconds -gt 180) { $res.TimedOut = $true; return $res }
+                Start-Sleep -Milliseconds 100
+            }
+            $p.WaitForExit()
+            $res.Code = $p.ExitCode
+            $res.Out = [string]$out.Result
+            $res.Err = [string]$err.Result
+        } catch { $res.Err = [string]$_.Exception.Message }
+        return $res
+    }
+
+    function Get-FoxVersion([string]$exe) {
+        $line = ((Invoke-FoxNative $exe 'version').Out -split "`n")[0].Trim()
+        if ($line) { return $line }
         return 'version unknown'
+    }
+
+    function Get-FoxNumber([string]$line) {
+        if ($line -match '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?') { return $Matches[0] }
+        return ''
     }
 
     Write-FoxLine ('foxsync doctor, field check (' + [System.Environment]::OSVersion.VersionString + ')')
@@ -75,9 +119,12 @@ function Invoke-FoxsyncDoctor {
     Write-FoxHead '2. foxsync programs that are running'
     $procs = @()
     $haveCim = $false
+    $daemons = @()
+    $unreadable = 0
+    $session = (Get-Process -Id $PID).SessionId
     if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) {
         try {
-            $procs = @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | Where-Object { $_.Name -like 'foxsync*' })
+            $procs = @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | Where-Object { $_.Name -like 'foxsync*' -and ($null -eq $_.SessionId -or $_.SessionId -eq $session) })
             $haveCim = $true
         } catch { }
     }
@@ -88,8 +135,9 @@ function Invoke-FoxsyncDoctor {
         foreach ($pr in $procs) {
             $cl = [string]$pr.CommandLine
             if ($cl -match '\sdoctor(\s|$)') { continue }
+            if (-not $cl) { $unreadable++ }
             $role = 'command'
-            if ($cl -match '\sdaemon(\s|$)') { $role = 'background sync'; $nd++ }
+            if ($cl -match '\sdaemon(\s|$)') { $role = 'background sync'; $nd++; $daemons += [string]$pr.ExecutablePath }
             elseif ($cl -match '\stray(\s|$)') { $role = 'status icon (tray)'; $nt++ }
             elseif ($cl -match '\s(ui|gui)(\s|$)') { $role = 'control page (GUI server)' }
             Write-FoxLine ('  ' + $role + '  (process ' + $pr.ProcessId + ')')
@@ -106,12 +154,17 @@ function Invoke-FoxsyncDoctor {
     # ---- 3. what starts foxsync when you log in ----
     Write-FoxHead '3. what starts foxsync when you log in'
     $starts = 0
+    $switchedOff = $false
+    $taskRuns = @()
     if (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue) {
         try {
             $t = Get-ScheduledTask -TaskName 'foxsync' -ErrorAction Stop
-            $starts++
             Write-FoxLine ('  scheduled task "foxsync": ' + $t.State)
-            foreach ($a in $t.Actions) { Write-FoxLine ('      runs: ' + (Hide-FoxSecret (([string]$a.Execute + ' ' + [string]$a.Arguments).Trim()))) }
+            foreach ($a in $t.Actions) {
+                Write-FoxLine ('      runs: ' + (Hide-FoxSecret (([string]$a.Execute + ' ' + [string]$a.Arguments).Trim())))
+                if ($a.Execute) { $taskRuns += ([string]$a.Execute).Trim('"') }
+            }
+            if ([string]$t.State -eq 'Disabled') { $switchedOff = $true } else { $starts++ }
         } catch { }
     }
     try {
@@ -123,9 +176,11 @@ function Invoke-FoxsyncDoctor {
             }
         }
     } catch { }
-    if ($starts -eq 0) {
-        Write-FoxLine '  WARN  nothing starts foxsync when you log in. To fix: foxsync install-service'
+    if ($switchedOff) {
+        Write-FoxLine '  WARN  the scheduled task "foxsync" is disabled, so the background sync does not start with it. To fix: foxsync install-service'
         Add-FoxLevel 1
+    } elseif ($starts -eq 0) {
+        Write-FoxLine '  nothing found that starts foxsync; the check below says whether that is what you want.'
     }
 
     # ---- 4. browsers ----
@@ -156,27 +211,33 @@ function Invoke-FoxsyncDoctor {
     if (-not $first) {
         Write-FoxLine '  skipped: there is no foxsync program to ask.'
     } else {
-        $raw = ''
-        $rc = 2
-        try {
-            $lines = & $first doctor --json 2>$null
-            $rc = $LASTEXITCODE
-            $raw = ($lines | ForEach-Object { [string]$_ }) -join "`n"
-        } catch { $raw = '' }
+        $ran = Invoke-FoxNative $first 'doctor --json'
+        $raw = $ran.Out.Replace("`r`n", "`n")
+        $rc = $ran.Code
         $parsed = $null
-        if ($raw.TrimStart().StartsWith('{')) { try { $parsed = $raw | ConvertFrom-Json } catch { $parsed = $null } }
+        if ($rc -ge 0 -and $rc -le 2 -and $raw.TrimStart().StartsWith('{')) { try { $parsed = $raw | ConvertFrom-Json } catch { $parsed = $null } }
         if ($null -eq $parsed) {
-            Write-FoxLine '  FAIL  this foxsync program cannot run the check. It is probably too old to know "foxsync doctor".'
-            $said = ''
-            try { $said = (& $first doctor 2>&1 | Select-Object -First 1 | ForEach-Object { [string]$_ }) } catch { }
-            Write-FoxLine ('        It said: ' + (Hide-FoxSecret $said))
-            Write-FoxLine '        To fix: run: foxsync update   (or install the newest version with the installer)'
+            $said = (($ran.Err + $ran.Out) -split "`n")[0].Trim()
+            if ($said -match 'unknown command') {
+                Write-FoxLine '  FAIL  this foxsync program cannot run the check. It is too old to know "foxsync doctor".'
+                Write-FoxLine '        To fix: run: foxsync update   (or install the newest version with the installer)'
+            } elseif ($ran.TimedOut) {
+                Write-FoxLine '  FAIL  foxsync doctor did not finish within 3 minutes. It was left running.'
+            } else {
+                Write-FoxLine ('  FAIL  foxsync doctor stopped without a result (exit status ' + $rc + ').')
+            }
+            if ($said) { Write-FoxLine ('        It said: ' + (Hide-FoxSecret $said)) }
             Add-FoxLevel 2
         } else {
-            $json = $raw
+            $json = Hide-FoxJson $raw
+            # what only Windows can tell: whether the background sync runs, and which program it is
+            $byId = @{}
+            foreach ($r in $parsed.results) { $byId[[string]$r.id] = $r }
+            $seenRunning = $haveCim -and $nd -gt 0
+            $results = @($parsed.results | Where-Object { -not ($seenRunning -and $_.id -eq 'install.background_sync' -and $_.unchecked) })
             $unch = @{}
             $order = New-Object System.Collections.Generic.List[string]
-            foreach ($r in $parsed.results) {
+            foreach ($r in $results) {
                 if ($r.unchecked) {
                     if (-not $unch.ContainsKey($r.message)) { $unch[$r.message] = New-Object System.Collections.Generic.List[string]; $order.Add($r.message) }
                     $unch[$r.message].Add([string]$r.id)
@@ -196,10 +257,47 @@ function Invoke-FoxsyncDoctor {
                 Write-FoxLine ('       (' + ($unch[$m] -join ', ') + ')')
                 Write-FoxLine '       To fix: Fix the problem above, then run foxsync doctor again.'
             }
+            if ($seenRunning) {
+                if ($byId['install.background_sync'] -and $byId['install.background_sync'].unchecked) {
+                    Write-FoxLine '  PASS The background sync is running (seen in the list of running programs).'
+                }
+                $mine = [string][System.IO.Path]::GetDirectoryName($first)
+                $places = @($daemons | Where-Object { $_ }) + @($taskRuns)
+                $others = @($places | ForEach-Object { [string][System.IO.Path]::GetDirectoryName($_) } | Where-Object { $_ -and $_ -ine $mine } | Sort-Object -Unique)
+                foreach ($dir in $others) {
+                    $mineNo = Get-FoxNumber (Get-FoxVersion $first)
+                    $theirs = Join-Path $dir (Split-Path -Leaf $first)
+                    $theirNo = ''
+                    if (Test-Path -LiteralPath $theirs) { $theirNo = Get-FoxNumber (Get-FoxVersion $theirs) }
+                    if ($theirNo -and $theirNo -ne $mineNo) {
+                        Write-FoxLine ('  FAIL the background sync or its scheduled task runs version ' + $theirNo + ' from ' + (Hide-FoxSecret $dir) + ', not version ' + $mineNo + ' from ' + (Hide-FoxSecret $mine) + '.')
+                        Add-FoxLevel 2
+                    } else {
+                        Write-FoxLine ('  WARN the background sync or its scheduled task runs a program in ' + (Hide-FoxSecret $dir) + ', not the one in ' + (Hide-FoxSecret $mine) + '.')
+                        Add-FoxLevel 1
+                    }
+                }
+            } elseif ($haveCim -and $byId['server.enrolled'].status -eq 'PASS' -and $byId['server.paused'].status -eq 'PASS') {
+                if ($unreadable -gt 0) {
+                    Write-FoxLine '  WARN could not read what the running foxsync programs were started with, so whether the background sync runs is not known.'
+                    Add-FoxLevel 1
+                } else {
+                    Write-FoxLine '  FAIL the background sync is not running, so nothing syncs by itself.'
+                    Write-FoxLine '       To fix: open the foxsync app, or log out and in.'
+                    Add-FoxLevel 2
+                }
+            }
+            $pass = @($results | Where-Object { $_.status -eq 'PASS' }).Count
+            $warn = @($results | Where-Object { $_.status -eq 'WARN' }).Count
+            $fail = @($results | Where-Object { $_.status -eq 'FAIL' }).Count
             Write-FoxLine ''
-            Write-FoxLine ('  {0} passed, {1} warning(s), {2} failed.' -f $parsed.summary.pass, $parsed.summary.warn, $parsed.summary.fail)
-            if ($rc -ge 0 -and $rc -le 2) { Add-FoxLevel $rc } else { Add-FoxLevel 2 }
+            Write-FoxLine ('  {0} passed, {1} warning(s), {2} failed.' -f $pass, $warn, $fail)
+            if ($fail -gt 0) { Add-FoxLevel 2 } elseif ($warn -gt 0) { Add-FoxLevel 1 }
         }
+    }
+    if ($null -eq $json -and $starts -eq 0 -and -not $switchedOff) {
+        Write-FoxLine '  WARN  nothing starts foxsync when you log in. To fix: foxsync install-service'
+        Add-FoxLevel 1
     }
 
     Write-FoxHead 'Result'

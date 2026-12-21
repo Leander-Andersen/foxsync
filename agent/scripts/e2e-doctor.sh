@@ -36,8 +36,12 @@ show() { python3 -I -c 'import json,sys
 d=json.load(open(sys.argv[1]))
 for x in d["results"]:
     if x["status"]!="PASS": print("   ",x["status"],x["id"],x.get("subject",""),"-",x["message"])' $SCR/d.json; }
-# tree <dir...>: path, size and mtime of everything, minus the one file doctor may rotate (and its folder, whose time moves with it)
-tree() { find "$@" -printf '%p %s %T@\n' 2>/dev/null | grep -v -e '/refresh_token ' -e '/.local/share/foxsync [0-9]' | sort; }
+# tree <dir...>: path, size, mtime and content hash of everything, minus the one file doctor may rotate (and its folder,
+# whose time moves with it and with the file that proves it writable)
+tree() {
+  { find "$@" -printf '%p %s %T@\n' 2>/dev/null; find "$@" -type f -exec sha256sum {} + 2>/dev/null | awk '{h=$1; sub(/^[^ ]+  /, ""); print $0 " sha256 " h}'; } |
+    grep -v -e '/refresh_token ' -e '/.local/share/foxsync [0-9]' | sort
+}
 
 echo "##### A is a healthy computer: the background sync runs and starts at login"
 export FOXSYNC_HOME=$HOMEA
@@ -147,23 +151,26 @@ PATH=$SCR/second:$PATH FOXSYNC_DOCTOR_REPORT=$SCR/rep-two.txt sh $FIELD > $SCR/f
 check "two copies: doctor.sh warns (exit 1 at least)" bash -c "[ $rc -ge 1 ] && grep -q '2 copies of foxsync' $SCR/field-two.out"
 check "...and so does foxsync doctor itself, naming both" bash -c "PATH=$SCR/second:$PATH FOXSYNC_HOME=$HOMEA $FS doctor --json | grep -q '2 copies of foxsync'"
 echo "   secrets on command lines are hidden"
-SCRUB=$(sed -n '/^HOME_ESC=/,/^}/p' $FIELD)
+SCRUB=$(sed -n '/^re_quote()/,/^emit_scrubbed/p' $FIELD)
 OUT=$(HOME=/home/someone bash -c "$SCRUB
 printf '%s\n' 'foxsync enroll --server https://x.example --recovery-key fsrk1qqqqpppp --token fsr_AAAAAAAA ABCD-EFGH FOXSYNC_RECOVERY_KEY=hunter2 --code=XYZW-2345 /home/someone/.local/bin/foxsync' | scrub")
 echo "   $OUT"
 check "recovery key, tokens, enrolment code, environment secret and the home folder are gone" bash -c "! echo '$OUT' | grep -E 'fsrk1|fsr_|ABCD-EFGH|hunter2|XYZW-2345|/home/someone' && echo '$OUT' | grep -q -- '--server https://x.example'"
-echo "   read-only: the field script created nothing under the home folder"
-tree $HOMEA > $SCR/hb.txt; sh $FIELD >/dev/null 2>&1; tree $HOMEA | grep -v -e daemon.log -e times.json -e 'kv.lock' > $SCR/ha.txt; grep -v -e daemon.log -e times.json -e 'kv.lock' $SCR/hb.txt > $SCR/hb2.txt
-check "doctor.sh changed nothing under A's home (the running background sync's own files aside)" bash -c "diff <(awk '{print \$1}' $SCR/hb2.txt) <(awk '{print \$1}' $SCR/ha.txt)"
+echo "   read-only: the field script changes nothing under the home folder (background sync stopped, so nothing else writes)"
+kill -TERM $DPID; wait $DPID 2>/dev/null
+tree $HOMEA > $SCR/hb.txt; FOXSYNC_DOCTOR_REPORT=$SCR/rep-ro.txt sh $FIELD >/dev/null 2>&1; tree $HOMEA > $SCR/ha.txt
+check "doctor.sh changed nothing under A's home: same paths, sizes, times and contents" diff -u $SCR/hb.txt $SCR/ha.txt
+$FS daemon --tick 1s --poll-every 1s 2> $SCR/daemonA3.log & DPID=$!
+wait_for 15 grep -q "engine ready" $SCR/daemonA3.log
 
 if command -v pwsh >/dev/null 2>&1; then
   echo "##### doctor.ps1 under pwsh (Windows PowerShell 5.1 itself cannot be run here)"
   FOXSYNC_DOCTOR_REPORT=$SCR/rep-ps.txt pwsh -NoProfile -File $H/doctor.ps1 > $SCR/field-ps.out 2>&1; rc=$?
-  # pwsh on Linux has no Task Scheduler and no Run key, so its section 3 warns; that is the only warning on a healthy computer
-  check "as a file: the exit status is the worst result (1: only the Windows-only startup check warns)" bash -c "[ $rc -eq 1 ] && [ \$(grep -c '^  WARN' $SCR/field-ps.out) -eq 1 ] && grep -q 'nothing starts foxsync' $SCR/field-ps.out && grep -q '25 passed, 0 warning(s), 0 failed' $SCR/field-ps.out"
+  # pwsh on Linux has no Task Scheduler and no Run key: what starts foxsync is left to foxsync doctor, which passes it
+  check "as a file: a healthy computer is exit 0 without warnings" bash -c "[ $rc -eq 0 ] && ! grep -q '^  WARN' $SCR/field-ps.out && grep -q ' 0 warning(s), 0 failed' $SCR/field-ps.out"
   check "...lists the copy, the report path, and no secret" bash -c "grep -q 'one copy of foxsync' $SCR/field-ps.out && grep -q 'Report file:' $SCR/field-ps.out && ! grep -E 'fsr_|fsa_|fsrk1' $SCR/field-ps.out $SCR/rep-ps.txt"
   FOXSYNC_PSFILE=$H/doctor.ps1 FOXSYNC_DOCTOR_REPORT=$SCR/rep-ps2.txt pwsh -NoProfile -Command 'Get-Content $env:FOXSYNC_PSFILE -Raw | Invoke-Expression; "AFTER-IEX status=$LASTEXITCODE"' > $SCR/field-iex.out 2>&1 < /dev/null
-  check "piped to Invoke-Expression the session continues after the script (no exit) with the status in LASTEXITCODE" grep -q 'AFTER-IEX status=1' $SCR/field-iex.out
+  check "piped to Invoke-Expression the session continues after the script (no exit) with the status in LASTEXITCODE" grep -q 'AFTER-IEX status=0' $SCR/field-iex.out
   PATH=$SCR/oldbin:/usr/bin:/bin FOXSYNC_DOCTOR_REPORT=$SCR/rep-ps3.txt pwsh -NoProfile -File $H/doctor.ps1 > $SCR/field-ps3.out 2>&1; rc=$?
   check "an agent too old for doctor: exit 2 and a plain message" bash -c "[ $rc -eq 2 ] && grep -q 'too old to know' $SCR/field-ps3.out"
 else
