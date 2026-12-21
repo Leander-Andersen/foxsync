@@ -1,0 +1,43 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"io"
+
+	"foxsync/internal/doctor"
+	"foxsync/internal/state"
+)
+
+// foxsync doctor [--json] [--profile X]
+//
+// Is foxsync on this computer syncing correctly, and if not, why and what to do? The checks live in internal/doctor
+// (read-only, locally and on the server); this only prints them. Exit status: 0 everything passes, 1 warnings only,
+// 2 something failed.
+func cmdDoctor(ctx context.Context, st *state.State, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "machine-readable output (schema_version 1)")
+	prof := fs.String("profile", "", "only this profile (name, synced id or local folder)")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 {
+		return usageErr("usage: foxsync doctor [--json] [--profile <profile>]")
+	}
+	rep := doctor.Run(ctx, &doctor.Env{St: st, Version: version}, doctor.Options{Profile: *prof})
+	if *asJSON {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(rep); err != nil {
+			return err
+		}
+	} else {
+		doctor.Render(out, rep)
+	}
+	if rep.ExitCode != 0 {
+		return &exitError{rep.ExitCode, ""}
+	}
+	return nil
+}

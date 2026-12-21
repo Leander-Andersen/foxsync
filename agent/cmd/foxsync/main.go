@@ -168,6 +168,11 @@ usage: foxsync <command> [flags]
                                       version as an explicit roll back; lists the published versions and the
                                       computers by version
   devices [--json]                    the account's computers with the version each runs and when it was seen
+  doctor [--json] [--profile <profile>]
+                                      is foxsync on this computer syncing correctly? Checks the installation, the
+                                      server and account, the linked profiles, the sync state of every layer and the
+                                      conflicts, and says what to do about each problem. Changes nothing. Exit status:
+                                      0 everything fine, 1 warnings only, 2 something is wrong
   version                            version and commit
 
 exit status: 0 ok, 1 error, 2 usage, 3 conflict (remote head moved; nothing changed locally)
@@ -245,6 +250,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 	}
 	snapshot.AgentVersion = version // a file index written by another version is ignored
 	restoreChannel(st)
+	if cmd == "doctor" { // read-only: it opens no engine (engine.Open refreshes keys, writes notes and unlinks deleted profiles)
+		return cmdDoctor(ctx, st, rest, out)
+	}
 	switch cmd {
 	case "update":
 		return cmdUpdate(ctx, st, rest, out, errw)
