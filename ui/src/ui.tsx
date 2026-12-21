@@ -378,6 +378,103 @@ export function ConfirmDialog(p: ConfirmProps) {
   );
 }
 
+/** How long a HoldButton must be held. */
+export const HOLD_MS = 3000;
+
+/**
+ * The button for sensitive actions: outlined red, and it acts only after being held for 3 seconds while it fills from the
+ * left. Letting go, leaving the button or losing focus cancels. Works with mouse, touch, and Space or Enter held down.
+ * Assistive technology cannot hold: its click (no pointer or key before it) asks for a second one instead.
+ */
+export function HoldButton({ label, busyLabel, onDone, class: cls = "", title }: { label: string; busyLabel?: string; onDone: () => void; class?: string; title?: string }) {
+  const [state, setState] = useState<"idle" | "holding" | "done">("idle");
+  const [hint, setHint] = useState("");
+  const timer = useRef<number | undefined>(undefined);
+  const armed = useRef(0); // when an assistive click asked for the second one
+  const physical = useRef(false); // the coming click belongs to a pointer or key press
+  const stop = () => {
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+  };
+  useEffect(() => stop, []);
+  const finish = () => {
+    stop();
+    setHint("");
+    setState("done");
+    onDone();
+  };
+  const start = () => {
+    if (state !== "idle" || timer.current !== undefined) return;
+    physical.current = true;
+    setHint("");
+    setState("holding");
+    timer.current = window.setTimeout(finish, HOLD_MS);
+  };
+  const cancel = () => {
+    if (timer.current === undefined) return;
+    stop();
+    setState("idle");
+    setHint("Hold for 3 seconds");
+    window.setTimeout(() => (physical.current = false), 50); // its click, if any, comes right after the release
+  };
+  const click = () => {
+    if (physical.current) {
+      physical.current = false;
+      return;
+    }
+    if (state !== "idle") return;
+    if (Date.now() - armed.current < 10_000) return finish();
+    armed.current = Date.now();
+    setHint("Press again to confirm");
+  };
+  const isKey = (e: KeyboardEvent) => e.key === " " || e.key === "Enter";
+  const text = state === "done" ? (busyLabel ?? label) : label;
+  return (
+    <span class="holdwrap">
+      <button
+        type="button"
+        class={`btn hold ${state} ${cls}`}
+        style={{ "--hold": `${HOLD_MS}ms` } as any}
+        title={title ?? "Hold for 3 seconds"}
+        disabled={state === "done"}
+        onPointerDown={(e: PointerEvent) => {
+          if (e.isPrimary && e.button === 0) start();
+        }}
+        onPointerUp={cancel}
+        onPointerLeave={cancel}
+        onPointerCancel={cancel}
+        onKeyDown={(e: KeyboardEvent) => {
+          if (!isKey(e)) return;
+          e.preventDefault();
+          if (!e.repeat) start();
+        }}
+        onKeyUp={(e: KeyboardEvent) => {
+          if (!isKey(e)) return;
+          e.preventDefault();
+          cancel();
+          physical.current = false;
+        }}
+        onBlur={cancel}
+        onContextMenu={(e: Event) => e.preventDefault()}
+        onClick={click}
+      >
+        <span>{text}</span>
+        <span class="hold-fill" aria-hidden="true">
+          {text}
+        </span>
+      </button>
+      <span class="hold-hint" role="status">
+        {hint}
+      </span>
+    </span>
+  );
+}
+
+/** Ends the Cloudflare Access session of this browser (web app only; the local app has no sign-in). */
+export function SignOut({ class: cls }: { class?: string }) {
+  return <HoldButton label="Sign out" busyLabel="Signing out…" class={cls} title="Hold for 3 seconds to sign out" onDone={() => window.location.assign("/cdn-cgi/access/logout")} />;
+}
+
 export function Toasts() {
   const ts = useToasts();
   return (
