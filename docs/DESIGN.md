@@ -3049,3 +3049,13 @@ Versions are ordered with `compareVersions` (0.11.0-b.4 < 0.11.0-b.5 < 0.11.0).
 **Conflicts page.** One "Apply choices (N)" button for the whole page (sticky bar) applies every pick of every group, using the existing per-profile resolve call once per profile and layer snapshot, one after the other. The buttons under each conflict now pick (toggle) instead of acting at once. If one call fails, the picks not yet applied stay. The "Restart the browser" offer moved to the bottom and shows only when nothing on the page needs the user ("All conflicts are resolved. Restart <browser> to load the changes."); until then a one-line note says so. After a restart the page re-reads the conflicts and says "Done. No conflicts left." or how many still need you. Profile-look conflicts keep their own buttons.
 
 **Tests.** `worker/test/workers/commitfloor.test.ts` (every rule, non-commit routes untouched), `api/toold_test.go`, `daemon/toold_test.go`, `ui/tests/gui.mjs` (one Apply button, no restart offer while a pick is unapplied).
+
+## 59. b.5 a restore of the browser layer re-applies the common bookmarks
+
+places.sqlite is a file of the browser's own layer, while the bookmark tree is part of the common layer. A sync that
+merges the common layer (and writes the merged bookmarks) and then pulls a newer browser layer replaced places.sqlite
+with the copy another computer uploaded earlier: a bookmark merged or resolved since was undone on disk, and the next
+push sent the old bookmark back up (a resolved bookmark conflict came back with the losing title). A restore that
+writes places.sqlite without the common layer now writes the bookmarks of the common layer this computer is on (its
+folded merge, else its base) into it again. If that fails the bookmarks are marked pending, so the next push does not
+read the missing ones as deleted. Test: the bookmark rows of TestResolvedConflictMatrixKinds.
