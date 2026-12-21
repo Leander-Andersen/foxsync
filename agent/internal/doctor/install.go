@@ -214,6 +214,8 @@ func (r *run) checkTooOld(running string) {
 	}
 	recent := n != nil && e.Now().Sub(time.UnixMilli(n.At)) <= 25*time.Hour
 	switch {
+	case n != nil && n.Quota == "agent_too_old" && running != "" && n.AgentVersion != running:
+		r.pass(id, GInstall, "", "The refused version ("+textsafe.Clean(n.AgentVersion)+") is no longer the one that runs.")
 	case n != nil && n.Quota == "agent_too_old" && (running != "" && n.AgentVersion == running || recent && n.AgentVersion == e.Version):
 		r.fail(id, GInstall, "", "The server no longer accepts changes from this version of foxsync ("+textsafe.Clean(n.AgentVersion)+"), so nothing is being uploaded.",
 			"Run: foxsync update")
@@ -242,7 +244,15 @@ func autostartWords(method, goos string) string {
 // checkRunning looks at a single-instance lock without taking it.
 func (r *run) checkRunning(id, lock, what string, enrolled bool) {
 	e := r.env
-	switch e.ProbeLock(lock) {
+	state := e.ProbeLock(lock)
+	if state != platform.LockHeld && enrolled && !e.St.UserPaused() && e.OptedOut() {
+		if state == platform.LockFree {
+			r.bg = bgStopped
+		}
+		r.pass(id, GInstall, "", "You removed the background sync on purpose, so foxsync syncs only when you run it (foxsync sync). To turn it back on: foxsync install-service")
+		return
+	}
+	switch state {
 	case platform.LockHeld:
 		r.bg = bgRunning
 		r.pass(id, GInstall, "", what+" is running.")

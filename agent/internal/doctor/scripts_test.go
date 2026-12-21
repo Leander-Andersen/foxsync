@@ -151,6 +151,14 @@ func TestFieldReportHidesTheHomeFolder(t *testing.T) {
 	})
 }
 
+// The readable part hides the home folder whatever the letter case of the path.
+func TestFieldScriptHidesTheHomeFolderInAnyCase(t *testing.T) {
+	f := newFieldRig(t)
+	f.answers(0, Result{ID: "install.binary_path", Status: Pass, Message: `foxsync is at c:\users\bob\bin\foxsync.exe.`})
+	out, _ := f.pwsh("$env:USERPROFILE = 'C:\\Users\\Bob'\n& $script")
+	hasNot(t, f.reportText()+out, `users\bob`, `users\\bob`)
+}
+
 // Finding 16: foxsync writes UTF-8 and the console of a Norwegian Windows reads code page 850.
 func TestFieldScriptReadsUTF8(t *testing.T) {
 	f := newFieldRig(t)
@@ -301,6 +309,16 @@ func TestFieldPowerShellWindowsChecks(t *testing.T) {
 		out, code := run(f, cim(old+"/foxsyncw")+task("Ready", old+"/foxsyncw"))
 		has(t, out, "runs version 0.9.0")
 		if code != 2 {
+			t.Errorf("exit %d\n%s", code, out)
+		}
+	})
+	t.Run("removed on purpose", func(t *testing.T) {
+		f := newFieldRig(t)
+		off := Result{ID: "install.background_sync", Status: Pass, Message: "You removed the background sync on purpose."}
+		f.answers(0, append(ok, off)...)
+		out, code := run(f, cim(""))
+		hasNot(t, out, "FAIL the", "WARN")
+		if code != 0 {
 			t.Errorf("exit %d\n%s", code, out)
 		}
 	})

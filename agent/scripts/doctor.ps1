@@ -29,7 +29,7 @@ function Invoke-FoxsyncDoctor {
         $s = $s -replace '(--(recovery-key|token|code|user-code|device-code|password|key)[= ])\S+', '$1<hidden>'
         $s = $s -creplace '(FOXSYNC_RECOVERY_KEY=)\S+', '$1<hidden>'
         $s = $s -creplace '[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}', '<code>'
-        if ($env:USERPROFILE) { $s = $s.Replace($env:USERPROFILE, '~') }
+        if ($env:USERPROFILE -and $env:USERPROFILE.Length -gt 1) { $s = $s -ireplace [regex]::Escape($env:USERPROFILE), '~' }
         return $s
     }
 
@@ -277,7 +277,7 @@ function Invoke-FoxsyncDoctor {
                         Add-FoxLevel 1
                     }
                 }
-            } elseif ($haveCim -and $byId['server.enrolled'].status -eq 'PASS' -and $byId['server.paused'].status -eq 'PASS') {
+            } elseif ($haveCim -and $byId['install.background_sync'].unchecked -and $byId['server.enrolled'].status -eq 'PASS' -and $byId['server.paused'].status -eq 'PASS') {
                 if ($unreadable -gt 0) {
                     Write-FoxLine '  WARN could not read what the running foxsync programs were started with, so whether the background sync runs is not known.'
                     Add-FoxLevel 1

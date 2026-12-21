@@ -100,6 +100,7 @@ func newRig(t *testing.T) *rig {
 		VersionOf:    func(string) string { return "" },
 		BootTime:     func() time.Time { return time.Time{} },
 		SaveRetry:    100 * time.Millisecond,
+		RetryPause:   10 * time.Millisecond,
 		OptedOut:     func() bool { return false },
 		ReleaseKey:   func() (ed25519.PublicKey, error) { return r.pub, nil },
 	}

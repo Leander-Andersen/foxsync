@@ -194,7 +194,7 @@ func (r *run) checkServer(ctx context.Context) (*session, *state.Config) {
 	httpc := *e.HTTP
 	httpc.Timeout = 70 * time.Second // the token exchange has its own 60 s limit and must not be cut short by this one
 	store := newStore(e.St, e.LoginLockWait, e.SaveRetry)
-	httpc.Transport = &exchangeOnce{base: httpc.Transport, attempt: e.ExchangeAttempt}
+	httpc.Transport = &exchangeOnce{base: httpc.Transport, attempt: e.ExchangeAttempt, pause: e.RetryPause}
 	s.client = api.New(base, store)
 	s.client.HTTP = &httpc
 	call := func() (context.Context, context.CancelFunc) { return context.WithTimeout(ctx, e.CallTimeout) }

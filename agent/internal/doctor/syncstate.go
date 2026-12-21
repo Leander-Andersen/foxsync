@@ -16,7 +16,7 @@ import (
 const (
 	foldedStale = 30 * time.Minute // merge uploaded, browser closed, still not applied
 	behindStale = time.Hour        // the server has had something newer this long, browser closed
-	wakeGrace   = 15 * time.Minute // after the computer started or woke, for its first round
+	wakeGrace   = 45 * time.Minute // longer than the closed-profile check of the background sync (30 min) // after the computer started or woke, for its first round
 	lastSyncOld = 24 * time.Hour
 	lastSyncBad = 72 * time.Hour
 )
@@ -73,7 +73,7 @@ func (r *run) checkSync(ctx context.Context, cfg *state.Config, maps []state.Map
 	for _, m := range maps {
 		if g, ok := guard[m.Path]; ok && !g.Restored {
 			sr.stuck[m.Key()] = "syncing of this profile is on hold, because the other browser opened it"
-		} else if len(profileProblems(sr.lines, m, variants[m.LogicalID], e.Now().Add(-24*time.Hour))) > 0 {
+		} else if len(profileProblems(sr.lines, m, variants[m.LogicalID], e.Now().Add(-24*time.Hour), goodOf(r.env.St, m))) > 0 {
 			sr.stuck[m.Key()] = "the last attempts to sync this profile failed, so changes made here may not be uploaded"
 		}
 	}
@@ -175,16 +175,27 @@ func (r *run) checkQuota() {
 	switch {
 	case err != nil:
 		r.unchecked(id, GSync, "", "the note about refused uploads cannot be read ("+short(err)+").")
-	case n != nil && n.Quota != "agent_too_old" && e.Now().Sub(time.UnixMilli(n.At)) <= 25*time.Hour:
+	case n != nil && n.Quota != "agent_too_old" && e.Now().Sub(time.UnixMilli(n.At)) <= quotaNoteMax:
 		msg := textsafe.Clean(n.Message)
 		if msg == "" || len(msg) > 400 {
 			msg = "A usage limit of this account was reached."
 		}
-		r.fail(id, GSync, "", "Uploads are refused: "+msg, "Free space or wait, as the message says, then run: foxsync sync")
+		if e.Now().Before(time.UnixMilli(n.RetryAt).Add(quotaSlack)) {
+			r.fail(id, GSync, "", "Uploads are refused: "+msg, "Free space or wait, as the message says, then run: foxsync sync")
+			break
+		}
+		// the background sync would have asked again by now and written a new note if it had been refused again
+		r.warn(id, GSync, "", "A usage limit was reached "+ago(e.Now().Sub(time.UnixMilli(n.At)))+" ago; whether it still applies is not known: "+msg, "Run: foxsync sync, and read what it says.")
 	default:
 		r.pass(id, GSync, "", "No usage limit of the account is recorded as reached.")
 	}
 }
+
+// A note about a refusal is current until a while after the time of the next attempt.
+const (
+	quotaNoteMax = 25 * time.Hour
+	quotaSlack   = 45 * time.Minute
+)
 
 func layerWords(layer string) string {
 	if layer == "common" {
@@ -243,6 +254,9 @@ func (r *run) layerState(ctx context.Context, s *session, sr *syncRun, m state.M
 		case inUse:
 			ok("Waiting for " + browser + " to close: " + relation + "; it is applied when the browser closes.")
 			return
+		}
+		if closed := lastFinalSync(sr.lines, m); closed.After(since) {
+			since = closed // until then the browser was open and nothing could be applied
 		}
 		if sr.awake.After(since) {
 			since = sr.awake // the computer could not have applied it while it was off or asleep
@@ -323,7 +337,7 @@ func (r *run) checkLastSuccess(sr *syncRun, maps []state.Mapping) {
 		r.pass(id, GSync, "", said)
 	case r.justWoke(sr):
 		r.pass(id, GSync, "", said+" The computer started or woke "+ago(e.Now().Sub(sr.awake))+" ago, so the next sync is still due.")
-	case age > lastSyncBad:
+	case age > lastSyncBad && !(r.bg != bgRunning && r.env.OptedOut()):
 		r.fail(id, GSync, "", said, "Run: foxsync sync, and read what it says.")
 	default:
 		r.warn(id, GSync, "", said, "Run: foxsync sync")
@@ -336,7 +350,7 @@ func (r *run) justWoke(sr *syncRun) bool {
 		return false
 	}
 	for _, l := range sr.lines {
-		if l.at.After(sr.awake) && (l.level == "warn" || l.level == "error") && !isWaiting(l.msg) {
+		if l.at.After(sr.awake) && (l.level == "warn" || l.level == "error") && !isWaiting(l.msg) && !l.network {
 			return false
 		}
 	}
@@ -364,6 +378,9 @@ func (r *run) checkRecentErrors(sr *syncRun, cfg *state.Config, maps []state.Map
 	case sr.logErr != nil:
 		r.unchecked(id, GSync, "", "the background sync's log cannot be read ("+short(sr.logErr)+").")
 		return
+	case !sr.logged && len(maps) > 0 && r.bg != bgRunning && e.OptedOut():
+		r.pass(id, GSync, "", "You removed the background sync on purpose, and it left no log to look through.")
+		return
 	case !sr.logged && len(maps) > 0:
 		r.unchecked(id, GSync, "", "there is no log of the background sync, so it has not run here.")
 		return
@@ -384,10 +401,13 @@ func (r *run) checkRecentErrors(sr *syncRun, cfg *state.Config, maps []state.Map
 			seen[k]++
 		}
 	}
+	contact := e.St.Time("check", "device")
 	for _, m := range maps {
-		add(familyTitle(m)+": ", profileProblems(sr.lines, m, variants[m.LogicalID], day))
+		g := goodOf(e.St, m)
+		contact = max(contact, g.push, g.sync, g.poll)
+		add(familyTitle(m)+": ", profileProblems(sr.lines, m, variants[m.LogicalID], day, g))
 	}
-	add("", generalProblems(sr.lines, cfg.Mappings, general))
+	add("", generalProblems(sr.lines, cfg.Mappings, general, time.UnixMilli(contact)))
 	if len(order) == 0 {
 		r.pass(id, GSync, "", "The background sync logged no problem that it has not got over.")
 		return

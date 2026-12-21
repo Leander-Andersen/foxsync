@@ -190,7 +190,7 @@ func TestQuotaAndSkippedFiles(t *testing.T) {
 	r.want(r.run(), "sync.quota", Pass)
 	r.want(r.run(), "sync.skipped_files", Pass)
 	for _, q := range []string{"storage_bytes", "commits_per_day", "snapshot_rows"} {
-		if err := r.st.SaveQuotaNote(&state.QuotaNote{Quota: q, Message: "Limit reached.", At: time.Now().UnixMilli()}); err != nil {
+		if err := r.st.SaveQuotaNote(&state.QuotaNote{Quota: q, Message: "Limit reached.", RetryAt: time.Now().Add(time.Minute).UnixMilli(), At: time.Now().UnixMilli()}); err != nil {
 			t.Fatal(err)
 		}
 		rep := r.run()
@@ -239,7 +239,7 @@ func TestTooOldNoteOfAnotherVersion(t *testing.T) {
 	if err := r.st.SaveQuotaNote(&state.QuotaNote{Quota: "agent_too_old", AgentVersion: "0.9.0", At: time.Now().UnixMilli()}); err != nil {
 		t.Fatal(err)
 	}
-	r.want(r.run(), "install.too_old", Warn)
+	r.want(r.run(), "install.too_old", Pass) // another version runs now: the refusal is history
 	r.env.LockHolder = func(string) (string, bool) { return "/opt/old/foxsync", true }
 	r.env.VersionOf = func(string) string { return "0.9.0" }
 	r.want(r.run(), "install.too_old", Fail)

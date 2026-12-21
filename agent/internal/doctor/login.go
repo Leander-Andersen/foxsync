@@ -36,13 +36,17 @@ var (
 const (
 	exchangeAttempt = 20 * time.Second
 	retryWithin     = 35 * time.Second // after the first attempt was started
+	// retryPause lets the server finish the first request: a retry that overtakes it is taken for a replayed token
+	retryPause = 4 * time.Second
 )
 
 // exchangeOnce is the transport of doctor's client. Only POST /api/token is treated differently: a lost answer is
-// asked for again at once, and after that the token is never sent again in this run.
+// asked for again after a short pause, and after that the token is never sent again in this run.
 type exchangeOnce struct {
 	base    http.RoundTripper
 	attempt time.Duration
+	pause   time.Duration // before the retry
+	within  time.Duration // 0 = retryWithin
 	lost    bool
 }
 
@@ -62,7 +66,16 @@ func (x *exchangeOnce) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err == nil {
 		return resp, nil
 	}
-	if time.Since(start) < retryWithin {
+	pause, within := x.pause, x.within
+	if within <= 0 {
+		within = retryWithin
+	}
+	if !sent {
+		pause = 0 // nothing to overtake
+	} else if pause <= 0 {
+		pause = retryPause
+	}
+	if time.Since(start)+pause < within && sleepCtx(req.Context(), pause) {
 		resp2, sent2, err2 := x.try(base, req)
 		if err2 == nil {
 			return resp2, nil
@@ -74,6 +87,15 @@ func (x *exchangeOnce) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	x.lost = true
 	return nil, fmt.Errorf("%w (%v)", errExchangeLost, err)
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
 }
 
 // try sends the exchange once and reads the whole answer. sent: the request was written to a connection.
@@ -103,6 +125,10 @@ func (x *exchangeOnce) try(base http.RoundTripper, req *http.Request) (*http.Res
 	}
 	if resp.StatusCode == http.StatusOK && !json.Valid(b) {
 		return nil, true, errors.New("incomplete answer")
+	}
+	if resp.StatusCode >= 500 {
+		// an intermediary may have lost the server's answer, so the token may already be spent
+		return nil, true, fmt.Errorf("the server answered %d", resp.StatusCode)
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(b))
 	return resp, true, nil
@@ -155,6 +181,8 @@ func (s *roStore) Load() (string, error) {
 	return s.read()
 }
 
+var syncFile = (*os.File).Sync // replaced in tests
+
 // provenWritable writes, syncs and removes a temporary file in dir.
 func provenWritable(dir string) error {
 	f, err := os.CreateTemp(dir, ".doctor-write-test-*")
@@ -164,7 +192,7 @@ func provenWritable(dir string) error {
 	defer os.Remove(f.Name())
 	_, err = f.Write(make([]byte, 4096))
 	if err == nil {
-		err = f.Sync()
+		err = syncFile(f)
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr

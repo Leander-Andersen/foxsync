@@ -52,6 +52,8 @@ type Env struct {
 	ProbeLock func(name string) platform.LockState
 	// LockHolder is the program that holds a lock file of the data folder (ok false: nobody, or this system cannot tell).
 	LockHolder func(name string) (exe string, ok bool)
+	// Processes lists the foxsync programs of this user (Windows only).
+	Processes func() ([]Proc, error)
 	// VersionOf asks another foxsync program its version ("" = it could not be asked).
 	VersionOf func(exe string) string
 	// BootTime is when the computer was started (zero: not known).
@@ -67,6 +69,8 @@ type Env struct {
 	SaveRetry time.Duration
 	// ExchangeAttempt bounds one try of the sign-in (default 20 s).
 	ExchangeAttempt time.Duration
+	// RetryPause is the wait before the sign-in is sent again (default 4 s).
+	RetryPause time.Duration
 	// EmbeddedPolicyVersion is the version of the policy built into this program.
 	EmbeddedPolicyVersion func() int
 }
@@ -119,6 +123,19 @@ func (e *Env) fill() {
 	}
 	if e.ProbeLock == nil {
 		e.ProbeLock = func(name string) platform.LockState { return platform.ProbeLock(filepath.Join(e.St.Env.DataDir, name)) }
+	}
+	if e.Processes == nil {
+		e.Processes = listFoxsync
+	}
+	if e.GOOS == "windows" { // the lock alone does not say on Windows
+		probe := e.ProbeLock
+		e.ProbeLock = func(name string) platform.LockState {
+			s := probe(name)
+			if s == platform.LockUnknown && name == "daemon.lock" {
+				return windowsDaemon(e.St, e.Processes, os.Getpid())
+			}
+			return s
+		}
 	}
 	if e.LockHolder == nil {
 		e.LockHolder = func(name string) (string, bool) {
