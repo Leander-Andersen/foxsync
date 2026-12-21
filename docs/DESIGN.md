@@ -3067,3 +3067,62 @@ push sent the old bookmark back up (a resolved bookmark conflict came back with 
 writes places.sqlite without the common layer now writes the bookmarks of the common layer this computer is on (its
 folded merge, else its base) into it again. If that fails the bookmarks are marked pending, so the next push does not
 read the missing ones as deleted. Test: the bookmark rows of TestResolvedConflictMatrixKinds.
+
+## 61. Password manager add-ons: the add-on syncs, its data never does
+
+A password manager's storage holds sign-in tokens, a per-installation id and an encrypted vault. Synced, one computer's
+copy replaces another's (the likely, not proven, cause of a Bitwarden popup that only shows a spinner). The XPI, the
+`extensions.json` entry (enabled state), permissions and toolbar position still sync; each computer signs in once.
+
+**List.** `policy.passwordManagerIDs` (Bitwarden, 1Password, LastPass, Proton Pass, KeePassXC-Browser, Dashlane, NordPass,
+RoboForm, Keeper; ids checked on addons.mozilla.org, matched without letter case). Code, like HardExcluded: no server
+policy can switch it off.
+
+**What is excluded.**
+- `storage/default/moz-extension+++<uuid>*/` entirely (idb, ls, cache, everything): `snapshot.Walk` does not enter the
+  folder, so it is neither staged, backed up nor removed by a restore; the extension record never gets storage files.
+- `browser-extension-data/<id>/` (HardExcluded).
+- Their rows in `storage-sync-v2.sqlite` (and the pre-79 `storage-sync.sqlite`), which all add-ons share: removed from the
+  upload (the database is rebuilt row by row, so equal remaining content gives equal bytes), and this computer's rows are
+  carried into any database a restore writes. A database that holds such rows is never removed. A merge strips them from
+  all versions before comparing.
+- Uninstalling the add-on through a sync removes the XPI and leaves the storage.
+
+**Kept in sync** (settings, no secrets): `extension-settings.json` (shortcuts and overridden browser settings),
+`extension-preferences.json` and `permissions.sqlite` (granted permissions), `extension-store*`, prefs. Chromium-family
+profiles sync no add-on storage at all (allow-list and hard exclusions, section 53); a test covers it. Settings copy only
+takes XPIs.
+
+**Unknown UUID.** Storage folders are named by a per-profile UUID from `extensions.webextensions.uuids`. It can be unknown
+while a running browser has not written prefs.js yet, after a lost prefs.js, or for leftovers. Storage without a known
+owner was already never put into a snapshot (only an extension record takes storage files); a test now pins that. The id is
+checked again when records are assembled, in case prefs.js changed during the walk. ("Sync when unsure" in section 35 only
+concerns the cache rule.)
+
+**Manifests of older agents** are read without this data (`ParseManifest`), including conflict entries about it: it is not
+written, compared or merged, those conflicts are no longer offered, and new commits do not reference it. Upgrading
+commits nothing by itself (both sides of the comparison are filtered); the head keeps the old entries until a real change.
+A record with no storage files makes every agent, old ones too, leave the local storage folder alone. Exception: one
+upload is made by a computer whose `storage-sync` database holds rows of a listed add-on.
+
+**Mixed versions.** No alternation: a new agent never commits just to remove the data. An old agent re-adds it when it
+commits; new agents ignore it. Old agents still overwrite each other. Limits an old agent keeps:
+- Without the version 4 policy, applying a new head removes `browser-extension-data/<id>/`, and when its merge keeps some
+  changed storage file of the add-on, the unchanged ones are swept, the database included.
+- With the policy, the database and the old folder are safe; an unchanged non-database file (`ls/`, `.metadata-v2`) can
+  still be swept in that merge case.
+- It replaces `storage-sync-v2.sqlite` whole, so rows removed by a new agent disappear there (none of the listed add-ons
+  is known to use storage.sync).
+
+**Policy version 4** carries `extidb:<id>/webExtensions-storage-local` and `file:browser-extension-data/<id>/**` per add-on
+for agents without this code (a test keeps them in step with the list). It needs a new `policy/default.json.sig`. The
+policy alone is partial (ls and other files still sync) and unsafe while any computer still holds the older policy (a
+running daemon keeps it for up to an hour): applying a head committed under version 4 removes that computer's database.
+
+**Open question: stored snapshots.** Snapshots made before the change still hold the data (encrypted), until retention
+removes them (all kept 30 days, then one a day up to 365 days); the current head holds it until the next commit. A shared
+`storage-sync` blob brought back by "Make current" stays referenced. Purging would mean deleting every snapshot of the
+profile older than the change and then collecting unreferenced blobs, or rewriting history on a client; neither is built.
+
+**Tests.** `engine/passwordmanager_test.go`, `snapshot/passwordmanagers_test.go`, `merge/extdb_test.go`,
+`policy/passwordmanagers_test.go`, `scripts/e2e-pwmanager.sh` (starts from a head made by the v0.11.0-b.5 agent).
