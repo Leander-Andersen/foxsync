@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"foxsync/internal/merge"
 	"foxsync/internal/snapshot"
 )
 
@@ -39,7 +40,7 @@ func (e *Engine) HeadCached(ctx context.Context, pid, layer string, maxAge time.
 // (those are history). Entries that cannot be swapped count too: the list shows them.
 func needsYou(man *snapshot.Manifest, rules map[string]string) []snapshot.ConflictEntry {
 	var out []snapshot.ConflictEntry
-	for _, c := range man.Conflicts {
+	for _, c := range merge.DropDecided(man.Conflicts, man.Decided) {
 		if c.Decided() || entryAuto(c, rules) {
 			continue
 		}

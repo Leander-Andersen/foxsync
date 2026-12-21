@@ -12,8 +12,9 @@ func Carry(man, base *snapshot.Manifest, now int64) {
 	if base == nil {
 		return
 	}
-	man.Conflicts = append([]snapshot.ConflictEntry(nil), base.Conflicts...)
 	man.Decided = append([]snapshot.ConflictEntry(nil), base.Decided...)
+	// a fast-forward push also heals an old head: entries the owner decided and twins do not stay open
+	man.Conflicts = DropDecided(base.Conflicts, base.Decided)
 	if man.Bookmarks == nil {
 		return
 	}

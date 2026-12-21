@@ -36,7 +36,7 @@ func TestMergeHealsReopenedDecidedEntryInHead(t *testing.T) {
 	if _, err := r.a.commitManifest(r.ctx, r.ma.LogicalID, "common", r.head(), man); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(r.open(t, r.b)); n != 1 {
+	if n := headOpenCount(t, r); n != 1 { // the page hides it already, so count the head's own list
 		t.Fatalf("setup: want the entry open in the head, got %d", n)
 	}
 	// B merges (its change agrees with the head: the content stays equal) against the head with the entry re-opened
@@ -54,7 +54,7 @@ func TestMergeHealsReopenedDecidedEntryInHead(t *testing.T) {
 	if id := merge1(); id == before {
 		t.Fatal("the merge committed nothing: the re-opened entry stays in the head")
 	}
-	if n := len(r.open(t, r.b)); n != 0 {
+	if n := headOpenCount(t, r); n != 0 {
 		t.Fatalf("the merge left the decided entry open in the head (%d)", n)
 	}
 	h := r.head()

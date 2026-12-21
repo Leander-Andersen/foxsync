@@ -360,8 +360,8 @@ func Merge(base, local, remote *snapshot.Manifest, o Options) (*Result, error) {
 	if out.Files, err = m.files(base.Files, local.Files, remote.Files); err != nil {
 		return nil, err
 	}
-	out.Decided = mergeDecidedLists(base.Decided, remote.Decided, local.Decided, o.Now, o.RemoteServerAt)
-	out.Conflicts = dropDecided(mergeConflictLists(base.Conflicts, remote.Conflicts, local.Conflicts, m.out, o.Now, o.RemoteServerAt), out.Decided)
+	out.Decided = mergeDecidedLists(base.Decided, remote.Decided, local.Decided)
+	out.Conflicts = DropDecided(mergeConflictLists(base.Conflicts, remote.Conflicts, local.Conflicts, m.out, o.Now, o.RemoteServerAt), out.Decided)
 	return &Result{Manifest: out, NewBlobs: m.newBlob, New: m.out, Notes: m.notes}, nil
 }
 
@@ -377,7 +377,7 @@ const (
 // it stays gone. Without that, a computer still carrying the old list put every resolved conflict back on its next
 // sync. Exact duplicates are dropped and the list is capped to the newest entries.
 func mergeConflictLists(base, remote, local, fresh []snapshot.ConflictEntry, now, serverAt int64) []snapshot.ConflictEntry {
-	key := entryKey
+	key := EntryKey
 	set := func(l []snapshot.ConflictEntry) map[string]bool {
 		m := map[string]bool{}
 		for _, c := range l {
@@ -439,12 +439,12 @@ func mergeConflictLists(base, remote, local, fresh []snapshot.ConflictEntry, now
 	return out
 }
 
-const maxDecided = 500
+const maxDecided = 5000
 
-// entryKey is the identity of a conflict or a decision: kind, key and the canonical loser. Kept is NOT part of it
+// EntryKey is the identity of a conflict or a decision: kind, key and the canonical loser. Kept is NOT part of it
 // (it says which computer merged, and "Use other side" flips it), so a decision matches the same loser whichever way
 // round a computer recorded it. For entries with Parts only those parts of the loser count.
-func entryKey(c snapshot.ConflictEntry) string {
+func EntryKey(c snapshot.ConflictEntry) string {
 	return c.Kind + "\x00" + c.Key + "\x00" + loserID(c)
 }
 
@@ -505,20 +505,11 @@ func partsID(kind string, parts []string, raw []byte) (string, bool) {
 	return string(b), true
 }
 
-// mergeDecidedLists unites the decided entries of both sides and the base (a decision is never taken back). They
-// expire 90 days after the decision, only with a plausible clock, and have a cap of their own, so they never push an
-// open entry out; the oldest decisions go first.
-func mergeDecidedLists(base, remote, local []snapshot.ConflictEntry, now, serverAt int64) []snapshot.ConflictEntry {
-	var out []snapshot.ConflictEntry
-	seen := map[string]bool{}
-	for _, l := range [][]snapshot.ConflictEntry{remote, local, base} {
-		for _, c := range l {
-			if k := entryKey(c); !seen[k] {
-				seen[k] = true
-				out = append(out, c)
-			}
-		}
-	}
+// mergeDecidedLists unites the decided entries of both sides and the base (a decision is never taken back). They never
+// expire: a computer that was offline for months must not bring a decided conflict back. Only a count cap (maxDecided)
+// bounds the list, and it drops the oldest decisions first, never an open entry.
+func mergeDecidedLists(base, remote, local []snapshot.ConflictEntry) []snapshot.ConflictEntry {
+	out := UnionDecided(remote, local, base)
 	decidedAt := func(c snapshot.ConflictEntry) int64 {
 		if c.Resolved > 0 {
 			return c.Resolved
@@ -526,35 +517,42 @@ func mergeDecidedLists(base, remote, local []snapshot.ConflictEntry, now, server
 		return c.At
 	}
 	sort.SliceStable(out, func(i, j int) bool { return decidedAt(out[i]) < decidedAt(out[j]) })
-	if now > 0 && serverAt > 0 && now <= serverAt+7*24*3600 {
-		kept := out[:0:0]
-		for _, c := range out {
-			if at := decidedAt(c); at == 0 || now-at <= autoKeepSeconds {
-				kept = append(kept, c)
-			}
-		}
-		out = kept
-	}
 	if len(out) > maxDecided {
 		out = out[len(out)-maxDecided:]
 	}
 	return out
 }
 
-// dropDecided removes from the open list every entry the owner has decided on either side.
-func dropDecided(open, decided []snapshot.ConflictEntry) []snapshot.ConflictEntry {
-	if len(decided) == 0 {
-		return open
+// UnionDecided unites decided lists, first occurrence wins, one entry per EntryKey.
+func UnionDecided(lists ...[]snapshot.ConflictEntry) []snapshot.ConflictEntry {
+	var out []snapshot.ConflictEntry
+	seen := map[string]bool{}
+	for _, l := range lists {
+		for _, c := range l {
+			if k := EntryKey(c); !seen[k] {
+				seen[k] = true
+				out = append(out, c)
+			}
+		}
 	}
+	return out
+}
+
+// DropDecided returns the open list without every entry the owner has decided (by EntryKey) and without twins: two
+// entries with one EntryKey (an old agent records the same loser with Kept flipped) count once. The input is not changed.
+func DropDecided(open, decided []snapshot.ConflictEntry) []snapshot.ConflictEntry {
 	dec := map[string]bool{}
 	for _, c := range decided {
-		dec[entryKey(c)] = true
+		dec[EntryKey(c)] = true
 	}
-	out := open[:0:0]
+	var out []snapshot.ConflictEntry
 	for _, c := range open {
-		if !dec[entryKey(c)] {
-			out = append(out, c)
+		k := EntryKey(c)
+		if dec[k] {
+			continue
 		}
+		dec[k] = true // the next twin is dropped
+		out = append(out, c)
 	}
 	return out
 }
@@ -839,18 +837,18 @@ func HealsLists(out, remote *snapshot.Manifest) bool {
 	has := func(l []snapshot.ConflictEntry) map[string]bool {
 		m := map[string]bool{}
 		for _, c := range l {
-			m[entryKey(c)] = true
+			m[EntryKey(c)] = true
 		}
 		return m
 	}
 	open, dec := has(out.Conflicts), has(remote.Decided)
 	for _, c := range remote.Conflicts {
-		if !open[entryKey(c)] {
+		if !open[EntryKey(c)] {
 			return true
 		}
 	}
 	for _, c := range out.Decided {
-		if !dec[entryKey(c)] {
+		if !dec[EntryKey(c)] {
 			return true
 		}
 	}

@@ -400,7 +400,7 @@ func (e *Engine) Conflicts(ctx context.Context, lid string) ([]ConflictView, err
 		if err != nil {
 			return nil, err
 		}
-		for _, c := range man.Conflicts {
+		for _, c := range merge.DropDecided(man.Conflicts, man.Decided) { // an entry the owner decided stays hidden, whatever an old agent re-opened; twins count once
 			if c.Decided() {
 				continue // a decision of the owner, kept only to remember the loser (DESIGN section 55)
 			}
@@ -487,10 +487,19 @@ func (e *Engine) ResolveConflicts(ctx context.Context, lid, layer, headEcho stri
 		var keep, decided []snapshot.ConflictEntry
 		n := 0
 		now := time.Now().Unix()
+		// twins of a picked entry (an old agent records the same loser again with Kept or At different) go with it
+		picked := map[string]bool{}
+		for _, c := range man.Conflicts {
+			if _, ok := picks[conflictID(layer, c)]; ok {
+				picked[merge.EntryKey(c)] = true
+			}
+		}
 		for _, c := range man.Conflicts {
 			action, ok := picks[conflictID(layer, c)]
 			if !ok {
-				keep = append(keep, c)
+				if !picked[merge.EntryKey(c)] {
+					keep = append(keep, c)
+				}
 				continue
 			}
 			var prev json.RawMessage
@@ -518,8 +527,8 @@ func (e *Engine) ResolveConflicts(ctx context.Context, lid, layer, headEcho stri
 		if n == 0 {
 			return nil, &StaleError{Msg: "those conflicts are already resolved"}
 		}
-		man.Conflicts = keep
-		man.Decided = append(man.Decided, decided...)
+		man.Decided = merge.UnionDecided(man.Decided, decided)
+		man.Conflicts = merge.DropDecided(keep, man.Decided)
 		id, err := e.commitManifest(ctx, lid, layer, head, man)
 		if err != nil {
 			var ae *api.APIError

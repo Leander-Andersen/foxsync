@@ -285,14 +285,15 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 					return r, nil
 				}
 			}
-			// This computer's state was lost (no base at all) and the head is made only of its own commits, so it holds
-			// nothing another computer wrote: merge on the head as the base. The local state wins what it changed, the head's
-			// open and decided lists are kept; never a commit on top of the head without the merge.
-			mbase := base
+			// This computer has no base at all. When the head is made only of its own commits the merge may go ahead
+			// without one (a lost base), keeping both sides: values only one side has are kept, differing ones become
+			// listed conflicts. The head is never used as the base: that would read everything the local profile lacks as
+			// a deletion and let the local differences win silently.
+			noBaseOK := lostBase
 			if base == "" && remote != "" && e.ownHistory(ctx, remote) {
-				mbase = remote
+				noBaseOK = true
 			}
-			mid, merr := e.Merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: mbase, RemoteHead: remote, Local: man, Refs: refs, LostBase: lostBase, BaseM: folded})
+			mid, merr := e.Merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: base, RemoteHead: remote, Local: man, Refs: refs, LostBase: noBaseOK, BaseM: folded})
 			if merr != nil {
 				if !errors.Is(merr, ErrConflict) {
 					return res, merr
@@ -417,12 +418,13 @@ func (e *Engine) adoptIdentical(ctx context.Context, m state.Mapping, l layerSpe
 	if string(snapshot.Canonical(rraw)) != string(snapshot.Canonical(raw)) {
 		return res, false, nil
 	}
-	// the lists are not part of Canonical: a head that still lists an entry somebody decided needs the merge to heal it
-	if len(rm.Conflicts) > 0 {
-		dec := unionDecided(rm.Decided, local.Decided)
-		if len(dropDecidedEntries(rm.Conflicts, dec)) != len(rm.Conflicts) {
-			return res, false, nil
-		}
+	// the lists are not part of Canonical: a head that still lists an entry somebody decided (or lists it twice), or
+	// lacks a decision this computer holds, needs the merge to heal it
+	healed := *local
+	healed.Decided = merge.UnionDecided(rm.Decided, local.Decided)
+	healed.Conflicts = merge.DropDecided(rm.Conflicts, healed.Decided)
+	if merge.HealsLists(&healed, rm) {
+		return res, false, nil
 	}
 	if err := e.St.SetBase(m.Key(), l.Name, remote); err != nil {
 		return res, false, err

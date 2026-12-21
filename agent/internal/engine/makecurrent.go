@@ -33,12 +33,23 @@ type MakeCurrentResult struct {
 }
 
 // commitOver commits a stamped manifest on top of the current head of (lid, layer), retrying once if another device
-// committed in between. The head's own manifest is never loaded: it may be the very snapshot this device refuses.
-func (e *Engine) commitOver(ctx context.Context, lid, layer string, man *snapshot.Manifest, refs []snapshot.ChunkRef, blobs []string) (id, replaced string, err error) {
+// committed in between. The head's manifest is only read for its conflict lists (prepare gets it, nil when it cannot be
+// read: it may be the very snapshot this device refuses). prepare runs again on every attempt with the head that attempt
+// commits on, so a decision made at the same moment is not overwritten with the lists of an older head.
+func (e *Engine) commitOver(ctx context.Context, lid, layer string, man *snapshot.Manifest, refs []snapshot.ChunkRef, blobs []string, prepare func(head *snapshot.Manifest)) (id, replaced string, err error) {
 	for attempt := 0; attempt < 3; attempt++ {
 		head, err := e.API.Head(ctx, lid, layer)
 		if err != nil {
 			return "", "", err
+		}
+		if prepare != nil {
+			var hm *snapshot.Manifest
+			if head != "" {
+				if _, _, m, herr := e.LoadHeadManifest(ctx, lid, layer, head); herr == nil {
+					hm = m
+				}
+			}
+			prepare(hm)
 		}
 		e.stamp(man, lid, layer, head)
 		raw, err := man.Marshal()
@@ -176,17 +187,16 @@ func (e *Engine) useLocalLayer(ctx context.Context, m state.Mapping, st *snapsho
 	st.CarryDeferred(man, baseM, l.Target)
 	snapshot.CarryUnstorable(man, baseM)
 	merge.Carry(man, baseM, time.Now().Unix())
-	// the commit goes over the head, so the audit lists come from the head: the old base would bring entries the owner
-	// resolved since back as open
-	if head, herr := e.API.Head(ctx, m.LogicalID, l.Name); herr == nil && head != "" {
-		if _, _, hm, herr := e.LoadHeadManifest(ctx, m.LogicalID, l.Name, head); herr == nil {
-			man.Conflicts = append([]snapshot.ConflictEntry(nil), hm.Conflicts...)
-			man.Decided = append([]snapshot.ConflictEntry(nil), hm.Decided...)
-		}
-	}
 	e.withLook(m, man, baseM, l.Target)
 	man.Stabilise(baseM)
-	id, replaced, err := e.commitOver(ctx, m.LogicalID, l.Name, man, refs, man.Blobs())
+	// the commit goes over the head, so the audit lists come from the head that attempt commits on (read again on a
+	// retry): the old base would bring entries the owner resolved since back as open
+	id, replaced, err := e.commitOver(ctx, m.LogicalID, l.Name, man, refs, man.Blobs(), func(hm *snapshot.Manifest) {
+		if hm != nil {
+			man.Decided = merge.UnionDecided(hm.Decided)
+			man.Conflicts = merge.DropDecided(hm.Conflicts, man.Decided)
+		}
+	})
 	if err != nil {
 		return res, err
 	}
@@ -218,8 +228,7 @@ func (e *Engine) MakeCurrent(ctx context.Context, lid, layer, sid string) (*Make
 		return nil, fmt.Errorf("load snapshot %s: %w", sid, err)
 	}
 	blobs := src.Blobs()
-	e.keepHeadDecisions(ctx, lid, layer, src)
-	id, replaced, err := e.commitOver(ctx, lid, layer, src, nil, blobs)
+	id, replaced, err := e.commitOver(ctx, lid, layer, src, nil, blobs, func(hm *snapshot.Manifest) { keepHeadDecisions(hm, src) })
 	if err != nil {
 		return nil, err
 	}
@@ -227,58 +236,16 @@ func (e *Engine) MakeCurrent(ctx context.Context, lid, layer, sid string) (*Make
 }
 
 // keepHeadDecisions makes a manifest that is about to replace the head carry the head's decisions: the open list loses
-// every entry decided on either side, and the decided list is the union. Without it an old snapshot that listed a
-// conflict the owner resolved since would bring it back as open. When the head cannot be read (a refused rollback) the
-// manifest keeps its own lists minus what its own decided list covers.
-func (e *Engine) keepHeadDecisions(ctx context.Context, lid, layer string, src *snapshot.Manifest) {
-	var hm *snapshot.Manifest
-	if head, err := e.API.Head(ctx, lid, layer); err == nil && head != "" {
-		if _, _, m, err := e.LoadHeadManifest(ctx, lid, layer, head); err == nil {
-			hm = m
-		}
-	}
-	dec := append([]snapshot.ConflictEntry(nil), src.Decided...)
+// every entry decided on either side (and twins), and the decided list is the union. Without it an old snapshot that
+// listed a conflict the owner resolved since would bring it back as open. When the head cannot be read (hm is nil, a
+// refused rollback) the manifest keeps its own lists minus what its own decided list covers.
+func keepHeadDecisions(hm, src *snapshot.Manifest) {
+	dec := merge.UnionDecided(src.Decided)
 	open := src.Conflicts
 	if hm != nil {
-		dec = unionDecided(hm.Decided, src.Decided)
+		dec = merge.UnionDecided(hm.Decided, src.Decided)
 		open = hm.Conflicts
 	}
-	src.Conflicts = dropDecidedEntries(open, dec)
+	src.Conflicts = merge.DropDecided(open, dec)
 	src.Decided = dec
-}
-
-// decidedKey identifies a decision by what was decided, not by which side held it: Kept depends on who merged.
-func decidedKey(c snapshot.ConflictEntry) string {
-	return c.Kind + "\x00" + c.Key + "\x00" + string(c.Other)
-}
-
-func unionDecided(a, b []snapshot.ConflictEntry) []snapshot.ConflictEntry {
-	var out []snapshot.ConflictEntry
-	seen := map[string]bool{}
-	for _, l := range [][]snapshot.ConflictEntry{a, b} {
-		for _, c := range l {
-			if k := decidedKey(c); !seen[k] {
-				seen[k] = true
-				out = append(out, c)
-			}
-		}
-	}
-	return out
-}
-
-func dropDecidedEntries(open, decided []snapshot.ConflictEntry) []snapshot.ConflictEntry {
-	if len(decided) == 0 {
-		return append([]snapshot.ConflictEntry(nil), open...)
-	}
-	dec := map[string]bool{}
-	for _, c := range decided {
-		dec[decidedKey(c)] = true
-	}
-	var out []snapshot.ConflictEntry
-	for _, c := range open {
-		if !dec[decidedKey(c)] {
-			out = append(out, c)
-		}
-	}
-	return out
 }
