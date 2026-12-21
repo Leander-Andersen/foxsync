@@ -248,7 +248,7 @@ if git -C "$AGENT/.." rev-parse --verify -q "$OLD_REF" >/dev/null && git -C "$AG
   mkprofile $HOMEO .mozilla/firefox abc123.default-release
   export FOXSYNC_HOME=$HOMEO
   E2E_USER=old@example.org FS=$O enroll_with_approval $HOMEO machine-O > $SCR/enrollo.out 2>&1 || { cat $SCR/enrollo.out; exit 1; }
-  # releases are published, so the commit floor (DESIGN section 56) applies: an agent that sends no version may not upload
+  # releases are published, so the commit floor (DESIGN section 58) applies: an agent that sends no version may not upload
   { $O link default-release --new "Old profile"; $O push; } > $SCR/oldpush.out 2>&1
   unset FOXSYNC_HOME
   check "the old agent's upload is refused by the commit floor (426 agent_too_old)" grep -q agent_too_old $SCR/oldpush.out

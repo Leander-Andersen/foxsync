@@ -230,7 +230,7 @@ export async function effectiveTarget(env: Env, requested: Channel | null = null
 }
 
 /**
- * The commit floor (DESIGN section 56): the oldest agent version whose uploads the server accepts. Beta: the newest
+ * The commit floor (DESIGN section 58): the oldest agent version whose uploads the server accepts. Beta: the newest
  * published version. Main: one release behind the newest plain release (the only one when there is one), or the older
  * published release the administrator chose. A lock on a lower version lowers it. Nothing published: no floor.
  */
@@ -395,7 +395,7 @@ export async function getTargetOverview(env: Env): Promise<Response> {
     default_version: eff.default_version,
     // the two channels and the lock (DESIGN section 49.7): the lock is `stored` (null = none), `target.source` says whether it is in force
     channels: { main: eff.main_version, beta: eff.beta_version },
-    // the minimum agent version for uploads (DESIGN section 56): per channel, and the administrator's choice for main
+    // the minimum agent version for uploads (DESIGN section 58): per channel, and the administrator's choice for main
     commit_floor: await commitFloors(env),
     server_channel: eff.server_channel,
     available,
