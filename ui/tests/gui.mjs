@@ -360,7 +360,8 @@ await step("swap to the other side: B's prefs.js gets A's value, the entry is go
   await local.evaluate(() => (location.hash = "#/conflicts"));
   const art = local.getByTestId("resolved-auto").locator('article[aria-label="pref auto.pref"]');
   await art.waitFor();
-  await art.getByRole("button", { name: "Swap to the other side" }).click();
+  await art.getByRole("button", { name: "Swap to the other side" }).click(); // picks it; the page's one Apply applies it
+  await local.getByTestId("apply-picks").click();
   await local.getByRole("dialog").getByRole("button", { name: "Apply" }).click();
   await art.waitFor({ state: "detached" });
   let js = "";
