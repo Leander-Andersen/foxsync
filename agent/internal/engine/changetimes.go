@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -20,34 +21,33 @@ import (
 // prefs.js or extensions.json on every start and close, or a restore that writes the synced state back, changes no
 // content and so no date. A value that goes back to the base is forgotten.
 func (e *Engine) changeTimes(m state.Mapping, layer string, man, base *snapshot.Manifest) map[string]int64 {
-	tr, existed := e.St.LoadChangeTimes(m.Key())
 	if base == nil {
-		if !existed { // mark the state as started: a missing file later on then means it was lost
-			_ = e.St.SaveChangeTimes(m.Key(), tr)
-		}
 		return nil // no common base: everything is "new", the merge dates both sides by their stamps
 	}
+	tr, existed := e.St.LoadChangeTimes(m.Key())
 	now := time.Now().Unix()
-	// The state is gone although this computer has synced before (reinstall, unlink and relink): the file times say
-	// nothing about when a value was chosen (the browser rewrites prefs.js all the time), and a stale value dated "now"
-	// would beat a decision made since. No value can have been first seen later than the moment this computer last
-	// synced, as far as anybody can tell, so that is the latest date it gets.
+	// The state is gone although this computer has synced before (reinstall, unlink and relink) and a value is the
+	// loser of a conflict the base lists: the file times say nothing about when it was chosen (the browser rewrites
+	// prefs.js all the time), and such a value dated "now" would beat a decision made since. It was in use when this
+	// computer last synced, so that is the latest date it gets.
 	var latest int64
 	if !existed && base.CreatedAt > 0 && base.CreatedAt < now {
 		latest = base.CreatedAt
 	}
+	var listed []snapshot.ConflictEntry
+	if latest > 0 && e.API != nil {
+		// the losers the server's head lists (best effort: without an answer nothing is capped)
+		listed = e.headListed(m.LogicalID, layer)
+	}
+	listed = append(append(listed, man.Conflicts...), man.Decided...)
 	// A change is dated by the last write of the file it lives in at the moment this computer first sees it with that
 	// content (never later than now): the push may come much later than the edit, and the browser's later rewrites of
 	// the same content do not count because the content hash decides whether a stamp is renewed.
 	mt := func(rel string) int64 {
-		t := now
 		if fi, err := os.Stat(filepath.Join(m.Path, rel)); err == nil && fi.ModTime().Unix() < now {
-			t = fi.ModTime().Unix()
+			return fi.ModTime().Unix()
 		}
-		if latest > 0 && t > latest {
-			t = latest
-		}
-		return t
+		return now
 	}
 	prefsFile := "prefs.js"
 	if isChromium(m) {
@@ -58,6 +58,15 @@ func (e *Engine) changeTimes(m state.Mapping, layer string, man, base *snapshot.
 	dirty := false
 	seen := map[string]bool{}
 	observe := func(id string, val any, first int64) {
+		if latest > 0 && first > latest {
+			kind, key := "pref", strings.TrimPrefix(id, "pref:")
+			if id == "look" {
+				kind, key = "look", "look"
+			}
+			if (kind == "look" || strings.HasPrefix(id, "pref:")) && merge.IsListedLoser(listed, kind, key, val) {
+				first = latest
+			}
+		}
 		raw, _ := json.Marshal(val)
 		sum := sha256.Sum256(raw)
 		h := hex.EncodeToString(sum[:8])
@@ -150,4 +159,19 @@ func jsonSame(a, b any) bool {
 	x, _ := json.Marshal(a)
 	y, _ := json.Marshal(b)
 	return string(x) == string(y)
+}
+
+// headListed returns the entries (open and decided) the server's head of a layer lists, or nil when it cannot be read.
+func (e *Engine) headListed(lid, layer string) []snapshot.ConflictEntry {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	head, err := e.API.Head(ctx, lid, layer)
+	if err != nil || head == "" {
+		return nil
+	}
+	_, _, hm, err := e.LoadHeadManifest(ctx, lid, layer, head)
+	if err != nil {
+		return nil
+	}
+	return append(append([]snapshot.ConflictEntry(nil), hm.Conflicts...), hm.Decided...)
 }

@@ -856,3 +856,13 @@ func HealsLists(out, remote *snapshot.Manifest) bool {
 	}
 	return false
 }
+
+// IsListedLoser says whether one of the entries lists v as the loser for kind and key.
+func IsListedLoser(entries []snapshot.ConflictEntry, kind, key string, v any) bool {
+	for _, c := range entries {
+		if c.Kind == kind && c.Key == key && len(c.Other) > 0 && sameLoser(c, v) {
+			return true
+		}
+	}
+	return false
+}

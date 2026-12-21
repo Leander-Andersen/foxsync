@@ -3003,9 +3003,10 @@ Follow-up to section 55 (merge side).
   key names the add-on) and `extension-file` (the storage `FileEntry`), so "Use other side" flips the entry and records the
   value that really lost; `stampSwapped` dates add-on swaps (`extension:<id>`) like pref swaps.
 - **Change times.** A listed loser stays lost unless the local value is dated after the loss and, for a decision, after
-  the decision (`Resolved`). When the change-time state is missing although the computer synced before (reinstall, relink;
-  an empty state file is now written on the first push so "missing" means "lost"), no value is dated later than that
-  base's creation, because file times (the browser rewrites prefs.js all the time) say nothing about when a value was chosen.
+  the decision (`Resolved`). When the change-time state is missing although the computer has synced before (reinstall,
+  relink) and a pref or the look equals a loser the server's head (or the manifest) lists, it is dated no later than its
+  base's creation: file times (the browser rewrites prefs.js all the time) say nothing about when it was chosen. Values
+  that are not listed losers keep their file times (a freshly linked computer has no state either).
 - **Badge = list.** `needsYou` is the one definition of "Needs you" (open, not a decision, not auto-resolved by this
   computer's rules; unswappable kinds included). The badge (`conflictsOf`) and the Conflicts list both use it.
   Rule modes are still per computer; making them a profile or account setting is a follow-up.
