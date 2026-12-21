@@ -136,3 +136,47 @@ func TestMakeCurrentKeepsDecisionsOfTheHead(t *testing.T) {
 		t.Errorf("make current re-opened %d resolved conflict(s)", n)
 	}
 }
+
+// A look push commits over the head (changed_at["look"], the head's decided list); the same computer's next push, with
+// its base still behind that commit, must merge with it and not put its own older state on top.
+func TestLookPushIsNotUndoneByTheOwnNextPush(t *testing.T) {
+	r := newStickRig(t)
+	setK(t, r.ma, "from-A", 100*time.Second)
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+		t.Fatal(err)
+	}
+	setK(t, r.mb, "from-B", 200*time.Second)
+	if res, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil || res[0].Status != StMerged {
+		t.Fatalf("want a merge, got %+v %v", res, err)
+	}
+	if out := r.b.SyncProfile(r.ctx, r.mb); out.Err != nil {
+		t.Fatal(out.Err)
+	}
+	release := holdProfileOpen(t, r.mb.Path)
+	defer release()
+	keepKSet(t, r.mb, "x0")
+	if res, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil || res[0].Status != StPushed {
+		t.Fatalf("want a plain push, got %+v %v", res, err)
+	}
+	r.resolve(t, r.b, "keep_current")
+	if err := r.b.St.SetPendingLook(r.mb.Key(), `{"avatar":"av-b","theme_id":"b@example.org"}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.b.PushLook(r.ctx, r.mb); err != nil {
+		t.Fatal(err)
+	}
+	keepKSet(t, r.mb, "x1")
+	if _, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil {
+		t.Fatal(err)
+	}
+	man := headMan(t, r)
+	if man.Look == nil || man.Look.Avatar != "av-b" || man.ChangedAt["look"] == 0 {
+		t.Fatalf("the look push was undone: look=%+v changed_at=%v", man.Look, man.ChangedAt)
+	}
+	if len(man.Decided) == 0 || len(man.Conflicts) != 0 {
+		t.Fatalf("the decisions were lost: decided=%d open=%d", len(man.Decided), len(man.Conflicts))
+	}
+	if n := len(r.open(t, r.a)); n != 0 {
+		t.Fatalf("a resolved conflict is open again: %d", n)
+	}
+}
