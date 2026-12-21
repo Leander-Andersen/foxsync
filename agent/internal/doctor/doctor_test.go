@@ -408,16 +408,19 @@ func TestPausedAndRecentErrors(t *testing.T) {
 	}
 	r.want(r.run(), "server.paused", Warn)
 	_ = r.st.SetUserPaused(false)
+	_ = r.st.SetTime("sync", "device", time.Now().Add(-2*time.Hour).UnixMilli())
 	now := time.Now().UTC().Format(time.RFC3339)
 	old := time.Now().Add(-30 * time.Hour).UTC().Format(time.RFC3339)
+	recovered := time.Now().Add(-3 * time.Hour).UTC().Format(time.RFC3339) // before the last good sync: got over
 	write(t, filepath.Join(r.st.Env.DataDir, "daemon.log"),
 		"ts="+old+` level=warn msg="old problem"`+"\n"+
+			"ts="+recovered+` level=warn msg="recovered problem"`+"\n"+
 			"ts="+now+` level=warn msg="push failed" profile="X" err="SECRET-ERR"`+"\n"+
 			"ts="+now+` level=warn msg="push failed" profile="X"`+"\n"+
 			"ts="+now+" level=info msg=\"fine\"\n")
 	rep := r.run()
 	x := r.want(rep, "sync.recent_errors", Warn)
-	if !strings.Contains(x.Message, "1 kind(s)") || !strings.Contains(x.Message, "push failed") || !strings.Contains(x.Message, "x2") || strings.Contains(x.Message+dump(rep), "SECRET-ERR") || strings.Contains(x.Message, "old problem") {
+	if !strings.Contains(x.Message, "1 kind(s)") || !strings.Contains(x.Message, "push failed") || !strings.Contains(x.Message, "x2") || strings.Contains(x.Message+dump(rep), "SECRET-ERR") || strings.Contains(x.Message, "old problem") || strings.Contains(x.Message, "recovered problem") {
 		t.Fatalf("%+v", x)
 	}
 }

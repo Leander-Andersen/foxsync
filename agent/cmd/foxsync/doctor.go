@@ -30,6 +30,7 @@ func cmdDoctor(ctx context.Context, st *state.State, args []string, out io.Write
 	if *asJSON {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
+		enc.SetEscapeHTML(false) // "<address>" stays readable in a fix hint, and the field scripts read the lines as they are
 		if err := enc.Encode(rep); err != nil {
 			return err
 		}

@@ -11,6 +11,7 @@ import * as R from "./retentionAdmin";
 import { backfillUsageDaily, recordUsageDaily } from "./usageDaily";
 import { ensureSchema } from "./schema";
 import { installScript, releasePubkeyFor } from "./install";
+import { doctorPowerShell, doctorShell } from "./doctor";
 import { installPowerShell } from "./installps";
 import * as K from "./keys";
 import * as T from "./target";
@@ -54,6 +55,8 @@ function add(method: string, pattern: string, scope: Route["scope"], handler: Ro
 // ---- public ----
 add("GET", "/install.sh", "public", async (c) => installScript(c.req.url, releasePubkeyFor(c.env)));
 add("GET", "/install.ps1", "public", async (c) => installPowerShell(c.req.url, releasePubkeyFor(c.env)));
+add("GET", "/doctor.sh", "public", async () => doctorShell());
+add("GET", "/doctor.ps1", "public", async () => doctorPowerShell());
 // The policy is signed with the release key: the body is exactly JSON.stringify(policy/default.json) and the detached
 // signature over those bytes (policy/default.json.sig, written by agent/scripts/release.sh) rides in a header, so old
 // agents still parse the same body. POLICY_SIG (a Worker variable) replaces the file for the local e2e runs.
@@ -256,8 +259,8 @@ async function route(req: Request, env: Env): Promise<Response> {
     return serveAgent(env, path, req.headers.get("user-agent"), T.manifestChannel(req.headers.get("x-foxsync-channel"), req.headers.get("user-agent")));
   }
   if (path === "/") return Response.redirect(`${url.origin}/app/`, 302);
-  // everything below may touch D1 (only the static install script and the policy do not)
-  if (path !== "/install.sh" && path !== "/install.ps1" && path !== "/policy") await ensureSchema(env);
+  // everything below may touch D1 (only the static install and doctor scripts and the policy do not)
+  if (path !== "/install.sh" && path !== "/install.ps1" && path !== "/doctor.sh" && path !== "/doctor.ps1" && path !== "/policy") await ensureSchema(env);
 
   const { route: r, p, pathExists } = matchRoute(req.method, path);
   const browser = path.startsWith("/app/api/");
@@ -282,6 +285,9 @@ async function route(req: Request, env: Env): Promise<Response> {
 
 function finish(res: Response, isApi: boolean, pathname = ""): Response {
   const out = new Response(res.body, res);
+  // Cloudflare's edge always adds a Date header; the local dev server (workerd) does not. The agents compare it with their own
+  // clock (foxsync doctor), so the answer carries one either way.
+  if (!out.headers.has("date")) out.headers.set("date", new Date().toUTCString());
   out.headers.set("x-content-type-options", "nosniff");
   out.headers.set("referrer-policy", "no-referrer");
   out.headers.set("x-frame-options", "DENY");

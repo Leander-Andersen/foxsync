@@ -196,16 +196,23 @@ func ago(d time.Duration) string {
 }
 
 // checkRecentErrors reads the background sync's own log (key=value lines without profile contents): warnings and errors
-// of the last 24 hours, each message once.
+// of the last 24 hours that came after the last sync that finished well (a problem that a later sync got over is
+// history, not news), each message once.
 func (r *run) checkRecentErrors(cfg *state.Config) {
 	e := r.env
 	const id = "sync.recent_errors"
 	lines := e.St.TailLog(400)
+	since := e.Now().Add(-24 * time.Hour)
+	if t := e.St.Time("sync", "device"); t > 0 {
+		if ok := time.UnixMilli(t); ok.After(since) {
+			since = ok
+		}
+	}
 	seen := map[string]int{}
 	var order []string
 	for _, l := range lines {
 		ts, err := time.Parse(time.RFC3339, logField(l, "ts"))
-		if err != nil || e.Now().Sub(ts) > 24*time.Hour {
+		if err != nil || !ts.After(since) {
 			continue
 		}
 		if lv := logField(l, "level"); lv != "warn" && lv != "error" {
@@ -221,7 +228,7 @@ func (r *run) checkRecentErrors(cfg *state.Config) {
 		seen[msg]++
 	}
 	if len(order) == 0 {
-		r.pass(id, GSync, "", "The background sync logged no problems in the last 24 hours.")
+		r.pass(id, GSync, "", "The background sync logged no problems since its last good sync.")
 		return
 	}
 	var parts []string
@@ -239,7 +246,7 @@ func (r *run) checkRecentErrors(cfg *state.Config) {
 	if len(order) > 3 {
 		more = " and " + itoaN(len(order)-3) + " more"
 	}
-	r.warn(id, GSync, "", "The background sync logged "+itoaN(len(order))+" kind(s) of problem in the last 24 hours: "+strings.Join(parts, ", ")+more+".", "Run: foxsync status, and see the log in the foxsync data folder (daemon.log).")
+	r.warn(id, GSync, "", "The background sync logged "+itoaN(len(order))+" kind(s) of problem since its last good sync: "+strings.Join(parts, ", ")+more+".", "Run: foxsync status, and see the log in the foxsync data folder (daemon.log).")
 }
 
 // logField reads key=value (plain or double-quoted) from a log line.
