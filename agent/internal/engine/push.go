@@ -461,16 +461,40 @@ const maxOwnHistory = 100000
 // to the root (a long history of one computer is the normal case of a lost base), and fails with an error rather than
 // guessing when it is longer than maxOwnHistory.
 func (e *Engine) ownHistory(ctx context.Context, head string) (bool, error) {
+	cached := func(id string) (bool, bool) {
+		e.ks.mu.Lock()
+		defer e.ks.mu.Unlock()
+		v, ok := e.ks.ownHist[id]
+		return v, ok
+	}
+	var visited []string
+	remember := func(res bool) {
+		e.ks.mu.Lock()
+		defer e.ks.mu.Unlock()
+		if e.ks.ownHist == nil || len(e.ks.ownHist) > 4096 {
+			e.ks.ownHist = map[string]bool{}
+		}
+		for _, id := range visited {
+			e.ks.ownHist[id] = res
+		}
+	}
 	cur := head
 	for i := 0; i < maxOwnHistory; i++ {
+		if v, ok := cached(cur); ok {
+			remember(v)
+			return v, nil
+		}
 		s, err := e.API.GetSnapshot(ctx, cur)
 		if err != nil {
-			return false, nil
+			return false, nil // not remembered: it may work next time
 		}
+		visited = append(visited, cur)
 		if s.DeviceID != e.Cfg.DeviceID {
+			remember(false)
 			return false, nil
 		}
 		if s.ParentID == nil {
+			remember(true)
 			return true, nil
 		}
 		cur = *s.ParentID

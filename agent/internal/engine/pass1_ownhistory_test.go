@@ -2,7 +2,10 @@ package engine
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -81,5 +84,51 @@ func TestOwnHistoryLongerThanSixteenCommits(t *testing.T) {
 			t.Errorf("own history of 20 commits: %+v %v", res, err)
 		}
 		srv.Close()
+	}
+}
+
+// A repeated 409 on an unchanged head must not walk the history again: one lookup per new snapshot at most.
+func TestOwnHistoryAnswerIsRemembered(t *testing.T) {
+	ctx := context.Background()
+	mk, _ := crypt.NewMasterKey()
+	keys, _ := crypt.DeriveKeys(mk)
+	ms := &memServer{heads: map[string]string{}, snaps: map[string]map[string]any{}, blobs: map[string][]byte{}}
+	inner := ms.handler(t)
+	var gets atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/snapshots/") {
+			gets.Add(1)
+		}
+		inner.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	a1, m1 := newDevice(t, srv, keys, "A")
+	a2, _ := newDevice(t, srv, keys, "A")
+	for i := 0; i < 30; i++ {
+		writePrefs(t, m1, `"k1", "x`+string(rune('a'+i%26))+string(rune('a'+i/26))+`"`)
+		if _, err := a1.pushStaged(ctx, m1, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	head := ms.heads[m1.LogicalID+"/common"]
+	pushes := gets.Load()
+	for i := 0; i < 5; i++ {
+		if own, err := a2.ownHistory(ctx, head); err != nil || !own {
+			t.Fatalf("round %d: %v %v", i, own, err)
+		}
+	}
+	if n := gets.Load() - pushes; n > 31 {
+		t.Errorf("%d snapshot lookups for 5 rounds on one head (30 snapshots)", n)
+	}
+	before := gets.Load()
+	writePrefs(t, m1, `"k1", "newest"`)
+	if _, err := a1.pushStaged(ctx, m1, nil); err != nil {
+		t.Fatal(err)
+	}
+	if own, _ := a2.ownHistory(ctx, ms.heads[m1.LogicalID+"/common"]); !own {
+		t.Fatal("not own after one more commit")
+	}
+	if n := gets.Load() - before; n > 3 {
+		t.Errorf("a new head cost %d lookups, want about one", n)
 	}
 }
