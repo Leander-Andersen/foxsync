@@ -278,14 +278,21 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 			res.Head = remote
 			// A head that holds exactly our content is adopted; everything else merges.
 			if remote != "" {
-				if r, ok, aerr := e.adoptIdentical(ctx, m, l, remote, raw); aerr != nil {
+				if r, ok, aerr := e.adoptIdentical(ctx, m, l, remote, raw, man); aerr != nil {
 					return res, aerr
 				} else if ok {
 					r.Layer, r.Deferred, r.Skipped, r.SkippedBefore, r.Files, r.Bytes = res.Layer, res.Deferred, res.Skipped, res.SkippedBefore, res.Files, res.Bytes
 					return r, nil
 				}
 			}
-			mid, merr := e.Merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: base, RemoteHead: remote, Local: man, Refs: refs, LostBase: lostBase, BaseM: folded})
+			// This computer's state was lost (no base at all) and the head is made only of its own commits, so it holds
+			// nothing another computer wrote: merge on the head as the base. The local state wins what it changed, the head's
+			// open and decided lists are kept; never a commit on top of the head without the merge.
+			mbase := base
+			if base == "" && remote != "" && e.ownHistory(ctx, remote) {
+				mbase = remote
+			}
+			mid, merr := e.Merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: mbase, RemoteHead: remote, Local: man, Refs: refs, LostBase: lostBase, BaseM: folded})
 			if merr != nil {
 				if !errors.Is(merr, ErrConflict) {
 					return res, merr
@@ -398,9 +405,9 @@ func DeferredOf(res []LayerResult) []string {
 // committed the head does not matter. Anything else goes through the three-way merge, never a commit on top: an
 // own-looking head can be a resolve, a make current or a look push, and the other copy of this profile on this computer
 // uses the same device id (DESIGN 56).
-func (e *Engine) adoptIdentical(ctx context.Context, m state.Mapping, l layerSpec, remote string, raw []byte) (LayerResult, bool, error) {
+func (e *Engine) adoptIdentical(ctx context.Context, m state.Mapping, l layerSpec, remote string, raw []byte, local *snapshot.Manifest) (LayerResult, bool, error) {
 	res := LayerResult{Layer: l.Name, Head: remote}
-	_, rraw, _, err := e.LoadHeadManifest(ctx, m.LogicalID, l.Name, remote)
+	_, rraw, rm, err := e.LoadHeadManifest(ctx, m.LogicalID, l.Name, remote)
 	if err != nil {
 		if _, ok := IsRollback(err); ok {
 			return res, false, err
@@ -409,6 +416,13 @@ func (e *Engine) adoptIdentical(ctx context.Context, m state.Mapping, l layerSpe
 	}
 	if string(snapshot.Canonical(rraw)) != string(snapshot.Canonical(raw)) {
 		return res, false, nil
+	}
+	// the lists are not part of Canonical: a head that still lists an entry somebody decided needs the merge to heal it
+	if len(rm.Conflicts) > 0 {
+		dec := unionDecided(rm.Decided, local.Decided)
+		if len(dropDecidedEntries(rm.Conflicts, dec)) != len(rm.Conflicts) {
+			return res, false, nil
+		}
 	}
 	if err := e.St.SetBase(m.Key(), l.Name, remote); err != nil {
 		return res, false, err
@@ -419,6 +433,23 @@ func (e *Engine) adoptIdentical(ctx context.Context, m state.Mapping, l layerSpe
 	res.Detail = "adopted snapshot " + remote + ", it holds the same content"
 	res.Snapshot, res.Head = remote, remote
 	return res, true, nil
+}
+
+// ownHistory says whether every snapshot from head back to the root was committed by this device. It only decides
+// whether a push without any base may merge keeping both sides; it never allows committing over the head.
+func (e *Engine) ownHistory(ctx context.Context, head string) bool {
+	cur := head
+	for i := 0; i < 16; i++ {
+		s, err := e.API.GetSnapshot(ctx, cur)
+		if err != nil || s.DeviceID != e.Cfg.DeviceID {
+			return false
+		}
+		if s.ParentID == nil {
+			return true
+		}
+		cur = *s.ParentID
+	}
+	return false
 }
 
 func orNone(s string) string {

@@ -62,9 +62,10 @@ python3 -I - $DATA/bases.json <<'PY'
 import json, sys
 json.dump({}, open(sys.argv[1], "w"))
 PY
+sleep 2 # the edit is newer than the head it is merged with (changes are dated to the second)
 setpref $PA/prefs.js browser.startup.homepage '"https://after-state-loss.example/"'
 $FS push > $SCR/a2.out 2> $SCR/a2.err; rc=$?
 sc < $SCR/a2.out
-check "changed content: committed on top of the own head" bash -c "[ $rc -eq 0 ] && ! grep -qi conflict $SCR/a2.out && grep -q 'pushed snapshot' $SCR/a2.out"
+check "changed content: merged with the own head (both kept), no conflict, edit still on disk" bash -c "[ $rc -eq 0 ] && ! grep -qi conflict $SCR/a2.out && grep -q 'merged with remote head' $SCR/a2.out && grep -q after-state-loss $PA/prefs.js"
 export FOXSYNC_HOME=$HOMEB; LID=$(python3 -I -c "import json;print([m for m in json.load(open('$HOMEA/.config/foxsync/config.json'))['mappings']][0]['logical_id'])")
 finish

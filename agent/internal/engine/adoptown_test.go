@@ -180,3 +180,30 @@ func TestLookPushIsNotUndoneByTheOwnNextPush(t *testing.T) {
 		t.Fatalf("a resolved conflict is open again: %d", n)
 	}
 }
+
+// This computer's bases are lost (state wiped) and the head is its own earlier push: a push with a changed pref is no
+// conflict: the push merges on the head (nothing of another computer is in it) and the local state wins what it
+// changed, but it is a merge, not a commit over the head.
+func TestLostStateWithOwnHeadMergesOnTheHead(t *testing.T) {
+	r := newStickRig(t)
+	writePrefs(t, r.ma, `"k", "orig"`, `"shared.pref", "1"`)
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+		t.Fatal(err)
+	}
+	_ = r.a.St.SetBase(r.ma.Key(), "common", "") // the state is lost
+	writePrefs(t, r.ma, `"k", "orig"`, `"shared.pref", "1"`, `"edit.after.loss", "yes"`)
+	res, err := r.a.pushStaged(r.ctx, r.ma, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res[0].Status == StConflict {
+		t.Fatalf("a lost state with an own head must not be a conflict: %+v", res[0])
+	}
+	_, _, man, err := r.b.LoadHeadManifest(r.ctx, r.ma.LogicalID, "common", r.head())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := man.Prefs["edit.after.loss"]; !ok {
+		t.Fatalf("the edit is missing: %v", man.Prefs)
+	}
+}
