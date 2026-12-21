@@ -73,6 +73,9 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 			if prev, dup := owner[rel]; dup {
 				return nil, fmt.Errorf("path %s appears in both %s and %s", rel, prev, target)
 			}
+			if inPasswordManagerStorage(in.ProfileDir, rel) {
+				continue // a phase-2 snapshot lists extension storage as plain files; never over a password manager's
+			}
 			owner[rel] = target
 			jobs = append(jobs, job{rel, e, r})
 		}
@@ -99,7 +102,11 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 			return nil, err
 		}
-		if err := writeEntry(in, dst, j.rel, j.entry, j.res); err != nil {
+		write := func() error { return writeEntry(in, dst, j.rel, j.entry, j.res) }
+		if isSharedExtDB(j.rel) {
+			write = func() error { return writeSharedExtDB(in, dst, j.rel, j.entry, res) }
+		}
+		if err := write(); err != nil {
 			return nil, fmt.Errorf("restore %s: %w", j.rel, err)
 		}
 		res.Written++
@@ -128,6 +135,9 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 		}
 		if _, inSnap := owner[rel]; inSnap || rel == "prefs.js" || rel == "places.sqlite" || ownerFold[strings.ToLower(rel)] {
 			return nil
+		}
+		if isSharedExtDB(rel) && keepSharedExtDB(abs) {
+			return nil // it holds a password manager's rows, which no snapshot lists
 		}
 		if err := os.Remove(abs); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
@@ -350,7 +360,8 @@ func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error)
 			}
 			res.Written++
 		}
-		if len(r.Storage) == 0 {
+		// a record without storage files leaves the local storage folder completely alone
+		if len(r.Storage) == 0 || policy.IsPasswordManager(id) {
 			continue
 		}
 		u := uuids[id]
@@ -441,7 +452,8 @@ func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error)
 			continue
 		}
 		_ = os.Remove(xpi)
-		if u := uuids[id]; u != "" {
+		// the data of a removed password manager stays: it is this computer's only copy of its sign-in
+		if u := uuids[id]; u != "" && !policy.IsPasswordManager(id) {
 			for _, d := range storageDirs(in.ProfileDir, u) {
 				_ = os.RemoveAll(d)
 			}

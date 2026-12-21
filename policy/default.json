@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "auto_update": true,
   "retention": {
     "keep_all_days": 30,
@@ -152,6 +152,51 @@
       "match": "file:signedInUser.json",
       "target": "exclude",
       "comment": "Firefox Account session"
+    },
+    {
+      "match": "extidb:{446900e4-71c2-419f-a6a7-df9c091e268b}/webExtensions-storage-local",
+      "target": "exclude",
+      "comment": "password manager data, sign in on each computer (the agent excludes all of it from 0.11.0)"
+    },
+    {
+      "match": "extidb:{d634138d-c276-4fc8-924b-40a0ea21d284}/webExtensions-storage-local",
+      "target": "exclude",
+      "comment": "password manager data, sign in on each computer (the agent excludes all of it from 0.11.0)"
+    },
+    {
+      "match": "extidb:support@lastpass.com/webExtensions-storage-local",
+      "target": "exclude",
+      "comment": "password manager data, sign in on each computer (the agent excludes all of it from 0.11.0)"
+    },
+    {
+      "match": "extidb:78272b6fa58f4a1abaac99321d503a20@proton.me/webExtensions-storage-local",
+      "target": "exclude",
+      "comment": "password manager data, sign in on each computer (the agent excludes all of it from 0.11.0)"
+    },
+    {
+      "match": "extidb:keepassxc-browser@keepassxc.org/webExtensions-storage-local",
+      "target": "exclude",
+      "comment": "password manager data, sign in on each computer (the agent excludes all of it from 0.11.0)"
+    },
+    {
+      "match": "extidb:jetpack-extension@dashlane.com/webExtensions-storage-local",
+      "target": "exclude",
+      "comment": "password manager data, sign in on each computer (the agent excludes all of it from 0.11.0)"
+    },
+    {
+      "match": "extidb:nordpassStandalone@nordsecurity.com/webExtensions-storage-local",
+      "target": "exclude",
+      "comment": "password manager data, sign in on each computer (the agent excludes all of it from 0.11.0)"
+    },
+    {
+      "match": "extidb:rf-firefox@siber.com/webExtensions-storage-local",
+      "target": "exclude",
+      "comment": "password manager data, sign in on each computer (the agent excludes all of it from 0.11.0)"
+    },
+    {
+      "match": "extidb:KeeperFFStoreExtension@KeeperSecurityInc/webExtensions-storage-local",
+      "target": "exclude",
+      "comment": "password manager data, sign in on each computer (the agent excludes all of it from 0.11.0)"
     },
     {
       "match": "extidb:uBlock0@raymondhill.net/uBlock0CacheStorage",
@@ -406,6 +451,51 @@
     {
       "match": "file:extension-preferences.json",
       "target": "common"
+    },
+    {
+      "match": "file:browser-extension-data/{446900e4-71c2-419f-a6a7-df9c091e268b}/**",
+      "target": "exclude",
+      "comment": "password manager data (old storage folder)"
+    },
+    {
+      "match": "file:browser-extension-data/{d634138d-c276-4fc8-924b-40a0ea21d284}/**",
+      "target": "exclude",
+      "comment": "password manager data (old storage folder)"
+    },
+    {
+      "match": "file:browser-extension-data/support@lastpass.com/**",
+      "target": "exclude",
+      "comment": "password manager data (old storage folder)"
+    },
+    {
+      "match": "file:browser-extension-data/78272b6fa58f4a1abaac99321d503a20@proton.me/**",
+      "target": "exclude",
+      "comment": "password manager data (old storage folder)"
+    },
+    {
+      "match": "file:browser-extension-data/keepassxc-browser@keepassxc.org/**",
+      "target": "exclude",
+      "comment": "password manager data (old storage folder)"
+    },
+    {
+      "match": "file:browser-extension-data/jetpack-extension@dashlane.com/**",
+      "target": "exclude",
+      "comment": "password manager data (old storage folder)"
+    },
+    {
+      "match": "file:browser-extension-data/nordpassStandalone@nordsecurity.com/**",
+      "target": "exclude",
+      "comment": "password manager data (old storage folder)"
+    },
+    {
+      "match": "file:browser-extension-data/rf-firefox@siber.com/**",
+      "target": "exclude",
+      "comment": "password manager data (old storage folder)"
+    },
+    {
+      "match": "file:browser-extension-data/KeeperFFStoreExtension@KeeperSecurityInc/**",
+      "target": "exclude",
+      "comment": "password manager data (old storage folder)"
     },
     {
       "match": "file:browser-extension-data/**",

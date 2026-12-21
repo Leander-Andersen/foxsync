@@ -182,7 +182,11 @@ func (s *Staged) warn(f string, a ...any) { s.Warnings = append(s.Warnings, fmt.
 
 // Walk lists the profile's regular files (slash paths) that the policy does not exclude,
 // pruning excluded directories. Symlinks are never followed or synced.
+//
+// The storage folders of password managers are never entered (DESIGN section 61): everything that walks a profile (stage,
+// backup, the removal of files a snapshot does not have) goes through here.
 func Walk(profileDir string, pol *policy.Policy, fn func(rel string, abs string, fi fs.FileInfo, res policy.Result) error) error {
+	var secret map[string]bool // lower-case UUIDs of the password managers, read when the first storage folder shows up
 	return filepath.WalkDir(profileDir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
@@ -199,6 +203,14 @@ func Walk(profileDir string, pol *policy.Policy, fn func(rel string, abs string,
 		}
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
+			if uuid, ok := extOriginUUID(rel); ok {
+				if secret == nil {
+					secret = passwordManagerUUIDs(profileDir)
+				}
+				if secret[uuid] {
+					return filepath.SkipDir
+				}
+			}
 			if pol.PruneDir(rel) {
 				return filepath.SkipDir
 			}
@@ -399,6 +411,15 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 			}
 			plain = true
 		}
+		if isSharedExtDB(rel) && isSQLiteFile(dst) {
+			out, rebuilt, err := stripSharedExtDB(dst)
+			if err != nil {
+				return fail(srcError{fmt.Errorf("sqlite backup of %s: %w", rel, err)})
+			}
+			if rebuilt {
+				dst, plain = out, false
+			}
+		}
 		st, err := os.Stat(dst)
 		if err != nil {
 			return err
@@ -542,7 +563,9 @@ func (s *Staged) assembleExts(files map[string]*StagedFile, uuids map[string]str
 		if attrs != "" {
 			attrs = "^" + attrs
 		}
-		if ext := s.Exts[uuidToID[uuid]]; ext != nil {
+		// Only storage whose owner is known goes into a record; a UUID that prefs.js does not name is not synced, and a
+		// password manager's never is (the id decides here: prefs.js may have changed since the walk read it).
+		if ext := s.Exts[uuidToID[uuid]]; ext != nil && !policy.IsPasswordManager(uuidToID[uuid]) {
 			ext.Storage[attrs+"|"+parts[1]] = f
 		}
 	}
@@ -567,7 +590,7 @@ func (s *Staged) mapDeferredExt(uuids map[string]string) {
 		if attrs != "" {
 			attrs = "^" + attrs
 		}
-		if id := uuidToID[uuid]; id != "" {
+		if id := uuidToID[uuid]; id != "" && !policy.IsPasswordManager(id) {
 			if s.deferredExt == nil {
 				s.deferredExt = map[string][]string{}
 			}

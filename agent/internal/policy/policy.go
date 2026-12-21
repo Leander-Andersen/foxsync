@@ -355,9 +355,12 @@ var hardBase = []*regexp.Regexp{
 }
 
 // HardExcluded enforces DESIGN section 1: credentials, session data, website storage (except
-// extension storage), lock files and SQLite WAL/SHM side files are never synced, no matter
-// what the policy says.
+// extension storage), password manager data (section 61), lock files and SQLite WAL/SHM side
+// files are never synced, no matter what the policy says.
 func HardExcluded(rel string) bool {
+	if PasswordManagerPath(rel) {
+		return true
+	}
 	base := path.Base(rel)
 	for _, re := range hardBase {
 		if re.MatchString(base) {

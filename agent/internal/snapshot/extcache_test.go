@@ -144,7 +144,7 @@ func TestApplyIgnoresCacheFromOldSnapshot(t *testing.T) {
 	dir, _, _ := uboProfile(t)
 	pol := policy.Embedded()
 	// stage with a policy that has no extidb rule, like 0.8.0 did
-	old, err := policy.Parse([]byte(strings.Replace(string(policy.EmbeddedBytes()), `"extidb:`, `"file:nomatch/`, 1)))
+	old, err := policy.Parse([]byte(strings.Replace(string(policy.EmbeddedBytes()), `"extidb:uBlock0`, `"file:nomatch/uBlock0`, 1)))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -291,6 +291,7 @@ func ParseManifest(b []byte) (*Manifest, error) {
 			}
 		}
 	}
+	m.dropPasswordManagerData()
 	return &m, nil
 }
 
