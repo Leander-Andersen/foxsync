@@ -203,7 +203,7 @@ check "N keeps its own data" own_bytes $PN $NM
 
 echo "##### the limit: the database all add-ons share is one file to the old agent"
 # O has an unsynced row of its own and N changed another add-on's row: the old agent can only take one file or the other,
-# and keeps the other in a conflict. Either way O's row is one of O's own, never N's. (Two old agents: N's can arrive.)
+# and keeps the other in a conflict. Either way O's row is one of O's own, never N's. (Between two old agents N's can arrive.)
 pair shared n; BIN_N=$NEW BIN_O=$OLD
 row $PO "$BW" UNSYNCED-O
 set_pref $PN test.offline one; row $PN "$OTHER" shared-off; n sync | show; o sync | show 8
@@ -213,7 +213,8 @@ check "shared database: N's row is untouched" test "$(row $PN "$BW")" = SIGN-N
 pair sharedold n; BIN_N=$OLD BIN_O=$OLD
 row $PO "$BW" UNSYNCED-O
 set_pref $PN test.offline one; row $PN "$OTHER" shared-off; n sync | show; o sync | show 8
-check "shared database, two old agents (today): O's row is replaced by N's" test "$(row $PO "$BW")" = SIGN-N
+# which of the two files an old agent keeps depends on their times: for comparison only, nothing to assert
+echo "  two old agents (today): O's row afterwards: $(row $PO "$BW")"
 
 echo "##### both computers updated"
 pair newnew n; BIN_N=$NEW BIN_O=$NEW
