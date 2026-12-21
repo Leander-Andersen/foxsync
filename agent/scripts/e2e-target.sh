@@ -248,10 +248,11 @@ if git -C "$AGENT/.." rev-parse --verify -q "$OLD_REF" >/dev/null && git -C "$AG
   mkprofile $HOMEO .mozilla/firefox abc123.default-release
   export FOXSYNC_HOME=$HOMEO
   E2E_USER=old@example.org FS=$O enroll_with_approval $HOMEO machine-O > $SCR/enrollo.out 2>&1 || { cat $SCR/enrollo.out; exit 1; }
-  # releases are published, so the commit floor (DESIGN section 58) applies: an agent that sends no version may not upload
+  # releases are published, but the floor is below 0.11 here, so an agent that sends no version is not refused (DESIGN section 58:
+  # it already runs what the server offers it; the worker tests cover the refusal when the floor is a 0.11 build or newer)
   { $O link default-release --new "Old profile"; $O push; } > $SCR/oldpush.out 2>&1
   unset FOXSYNC_HOME
-  check "the old agent's upload is refused by the commit floor (426 agent_too_old)" grep -q agent_too_old $SCR/oldpush.out
+  check "the old agent's upload is not refused by a floor below 0.11 (no agent_too_old)" bash -c "! grep -q agent_too_old $SCR/oldpush.out"
   check "the old agent runs 0.1.9" test "$(over)" = 0.1.9
   Oc status >/dev/null 2>&1
   check "its user agent carries no version: the server shows none" test "$(dev_version old@example.org machine-O)" = None
