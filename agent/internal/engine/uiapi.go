@@ -185,6 +185,9 @@ type ConflictView struct {
 	Rule     string `json:"rule,omitempty"`
 	KeptAt   int64  `json:"kept_at,omitempty"`
 	OtherAt  int64  `json:"other_at,omitempty"`
+	// CurrentHash is a fingerprint of the whole value in use (Current.Text is cut short): an entry whose value in use
+	// changed since it was shown is not resolved by "resolve all".
+	CurrentHash string `json:"current_hash,omitempty"`
 }
 
 func conflictID(layer string, c snapshot.ConflictEntry) string {
@@ -268,7 +271,7 @@ func entryAuto(c snapshot.ConflictEntry, rules map[string]string) bool {
 
 func conflictView(layer, snap string, man *snapshot.Manifest, c snapshot.ConflictEntry, rules map[string]string) ConflictView {
 	v := ConflictView{ID: conflictID(layer, c), Layer: layer, Snapshot: snap, Kind: c.Kind, Key: c.Key, Kept: c.Kept, At: c.At, CanSwap: swappable(c),
-		Auto: entryAuto(c, rules), KeptAt: c.KeptAt, OtherAt: c.OtherAt}
+		Auto: entryAuto(c, rules), KeptAt: c.KeptAt, OtherAt: c.OtherAt, CurrentHash: currentHash(man, c)}
 	if rk := merge.RuleKindOf(c.Kind, c.Key); rk != "" {
 		v.RuleKind = rk
 		if v.Auto {
@@ -425,6 +428,7 @@ type ResolveResult struct {
 	Snapshot  string   `json:"snapshot"`
 	AppliedTo []string `json:"applied_to"` // local profiles updated now
 	Queued    []string `json:"queued"`     // local profiles in use: they take the change when closed
+	ids       []string // the conflict ids this commit decided
 }
 
 // ResolveConflicts resolves conflicts of one layer, each with its own action (picks: conflict id -> action). "keep_other"
@@ -434,6 +438,12 @@ type ResolveResult struct {
 // closed. Variants that are open take it when their browser closes (the daemon's normal flow).
 // headEcho must be the snapshot the conflicts were read from.
 func (e *Engine) ResolveConflicts(ctx context.Context, lid, layer, headEcho string, picks map[string]string) (*ResolveResult, error) {
+	return e.resolveConflicts(ctx, lid, layer, headEcho, picks, nil)
+}
+
+// resolveConflicts: with shown (conflict id -> CurrentHash as listed), an entry whose value in use is another one by now
+// is left as it is.
+func (e *Engine) resolveConflicts(ctx context.Context, lid, layer, headEcho string, picks, shown map[string]string) (*ResolveResult, error) {
 	e, kerr := e.scoped(ctx, lid)
 	if kerr != nil {
 		return nil, kerr
@@ -494,14 +504,20 @@ func (e *Engine) ResolveConflicts(ctx context.Context, lid, layer, headEcho stri
 				picked[merge.EntryKey(c)] = true
 			}
 		}
+		var ids []string
 		for _, c := range man.Conflicts {
 			action, ok := picks[conflictID(layer, c)]
+			if ok && shown != nil && currentHash(man, c) != shown[conflictID(layer, c)] {
+				keep = append(keep, c)
+				continue
+			}
 			if !ok {
 				if !picked[merge.EntryKey(c)] {
 					keep = append(keep, c)
 				}
 				continue
 			}
+			ids = append(ids, conflictID(layer, c)) // before a swap changes what the id covers
 			var prev json.RawMessage
 			var hasPrev bool
 			if action == "keep_other" {
@@ -537,7 +553,7 @@ func (e *Engine) ResolveConflicts(ctx context.Context, lid, layer, headEcho stri
 			}
 			return nil, err
 		}
-		res := &ResolveResult{Resolved: n, Snapshot: id, AppliedTo: []string{}, Queued: []string{}}
+		res := &ResolveResult{Resolved: n, Snapshot: id, AppliedTo: []string{}, Queued: []string{}, ids: ids}
 		for _, m := range open {
 			res.Queued = append(res.Queued, e.localName(m))
 		}
@@ -614,6 +630,37 @@ func currentValue(man *snapshot.Manifest, c snapshot.ConflictEntry) (json.RawMes
 		return enc(f)
 	}
 	return nil, false
+}
+
+// currentHash fingerprints the value in use. Times a sync touches by itself are left out, and of a whole add-on only
+// its registration counts, not its data.
+func currentHash(man *snapshot.Manifest, c snapshot.ConflictEntry) string {
+	raw, ok := currentValue(man, c)
+	if !ok {
+		return ""
+	}
+	if string(raw) != "null" {
+		switch c.Kind {
+		case "file", "extension-file":
+			var f snapshot.FileEntry
+			if json.Unmarshal(raw, &f) == nil {
+				f.MTime = 0
+				raw, _ = json.Marshal(f)
+			}
+		case "bookmark":
+			var n places.Node
+			if json.Unmarshal(raw, &n) == nil {
+				n.Modified = 0
+				raw, _ = json.Marshal(n)
+			}
+		case "extension":
+			if id, _, isField := splitExtKey(c.Key); !isField && man.Extensions[id] != nil {
+				raw, _ = json.Marshal(man.Extensions[id].Entry)
+			}
+		}
+	}
+	h := sha256.Sum256(raw)
+	return hex.EncodeToString(h[:8])
 }
 
 // StaleError: the user's view is out of date (HTTP 409 in the GUI).

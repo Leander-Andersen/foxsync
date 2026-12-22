@@ -45,7 +45,9 @@ func twoLayerRig(t *testing.T) *stickRig {
 		t.Fatal(out.Err)
 	}
 	// the browser writes something in its own layer before the owner resolves
-	writeXul(r.ma.Path, `{"a":"A","later":"1"}`, 0)
+	if err := os.WriteFile(filepath.Join(r.ma.Path, "search.json.mozlz4"), []byte("later"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	return r
 }
 
@@ -121,5 +123,83 @@ func TestResolveAllWhileTheHeadKeepsMoving(t *testing.T) {
 				t.Fatalf("refused %d, left %+v", refused, res.Left)
 			}
 		})
+	}
+}
+
+func picksOf(cs []ConflictView, action string) map[string]string {
+	picks := map[string]string{}
+	for _, c := range cs {
+		picks[c.ID] = action
+	}
+	return picks
+}
+
+// The value in use changes after the list was shown: that entry is left alone and named, the others are resolved.
+func TestResolveAllLeavesWhatChangedSinceItWasShown(t *testing.T) {
+	t.Parallel()
+	r := twoLayerRig(t)
+	cs := r.open(t, r.a)
+	_, _, man, err := r.a.LoadHeadManifest(r.ctx, r.ma.LogicalID, "common", r.head())
+	if err != nil {
+		t.Fatal(err)
+	}
+	man.Prefs["k"] = "third"
+	if _, err := r.a.commitManifest(r.ctx, r.ma.LogicalID, "common", r.head(), man); err != nil {
+		t.Fatal(err)
+	}
+	res, err := r.a.ResolveAll(r.ctx, r.ma.LogicalID, cs, picksOf(cs, "keep_other"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Changed) != 1 || res.Changed[0].Key != "k" || len(res.Left) != 0 || res.Elsewhere != 0 {
+		t.Fatalf("%+v", res)
+	}
+	if left := r.open(t, r.a); len(left) != 1 || left[0].Key != "k" || r.headPref(t) != "third" {
+		t.Fatalf("head k=%q, open %+v", r.headPref(t), left)
+	}
+}
+
+func TestResolveAllSaysWhatWasResolvedElsewhere(t *testing.T) {
+	t.Parallel()
+	r := twoLayerRig(t)
+	cs := r.open(t, r.a)
+	if _, err := r.b.ResolveAll(r.ctx, r.ma.LogicalID, cs, picksOf(cs, "keep_current")); err != nil {
+		t.Fatal(err)
+	}
+	res, err := r.a.ResolveAll(r.ctx, r.ma.LogicalID, cs, picksOf(cs, "keep_current"))
+	if err != nil || res.Elsewhere != len(cs) || len(res.Layers)+len(res.Left)+len(res.Changed) != 0 {
+		t.Fatalf("%+v %v", res, err)
+	}
+}
+
+// A layer fails and then the list cannot be read any more: the first error is still told.
+func TestResolveAllKeepsTheFirstError(t *testing.T) {
+	t.Parallel()
+	r := twoLayerRig(t)
+	cs := r.open(t, r.a)
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+		t.Fatal(err)
+	}
+	broken := false
+	r.ms.fail = func(w http.ResponseWriter, req *http.Request) bool {
+		commit := req.Method == http.MethodPost && strings.Contains(req.URL.Path, "/layers/common/")
+		if !commit && !broken {
+			return false
+		}
+		msg := "second"
+		if commit {
+			broken, msg = true, "first"
+		}
+		code := http.StatusForbidden
+		if commit {
+			code = http.StatusBadRequest
+		}
+		w.WriteHeader(code)
+		_, _ = w.Write([]byte(`{"error":{"code":"no","message":"` + msg + `"}}`))
+		return true
+	}
+	_, err := r.a.ResolveAll(r.ctx, r.ma.LogicalID, cs, picksOf(cs, "keep_current"))
+	if err == nil || !strings.Contains(err.Error(), "400") {
+		t.Fatalf("%v", err)
 	}
 }

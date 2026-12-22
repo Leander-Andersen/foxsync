@@ -205,6 +205,12 @@ func cmdConflictsResolve(ctx context.Context, e *engine.Engine, args []string, i
 	for _, c := range res.Left {
 		fmt.Fprintf(out, "not resolved: %s\n", name(c))
 	}
+	for _, c := range res.Changed {
+		fmt.Fprintf(out, "changed meanwhile, look again: %s\n", name(c))
+	}
+	if res.Elsewhere > 0 {
+		fmt.Fprintf(out, "%d already resolved elsewhere\n", res.Elsewhere)
+	}
 	for _, c := range res.New {
 		fmt.Fprintf(out, "new since you asked, left for you: %s\n", name(c))
 	}
@@ -213,6 +219,9 @@ func cmdConflictsResolve(ctx context.Context, e *engine.Engine, args []string, i
 	}
 	if len(res.Left) > 0 {
 		return fmt.Errorf("%d conflict(s) could not be resolved because the synced profile kept changing; run the command again", len(res.Left))
+	}
+	if len(res.Changed) > 0 {
+		return fmt.Errorf("%d conflict(s) changed meanwhile and were not resolved; look again with: foxsync conflicts %q", len(res.Changed), p.Name)
 	}
 	return nil
 }

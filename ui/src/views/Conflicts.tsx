@@ -226,6 +226,7 @@ function LocalConflicts() {
     const left = new Map(picks);
     const out = await a.run(async (onP) => {
       const msgs: string[] = [];
+      const problems: string[] = [];
       try {
         for (const [pid, layers] of byProfile) {
           const name = all.find((x) => x.profile_id === pid)?.name ?? pid;
@@ -237,9 +238,9 @@ function LocalConflicts() {
             };
             onP([...msgs, `${name}…`]);
             const isStale = (e: unknown) => e instanceof ApiError && e.code === "stale";
-            let r;
+            let out;
             try {
-              r = await resolveWithRetry(
+              out = await resolveWithRetry(
                 list,
                 resolve,
                 async () => ((await local().conflicts()).find((x) => x.profile_id === pid)?.conflicts ?? []).filter((c) => c.layer === first.layer),
@@ -248,11 +249,16 @@ function LocalConflicts() {
             } catch (e) {
               if (!isStale(e)) throw e;
               // the head kept moving: the other layers are still done; these picks stay, and are named
-              msgs.push(`${name}, ${familyName(first.layer)}: not resolved, it kept changing: ${list.map((c) => c.key).join(", ")}`);
+              problems.push(`${name}, ${familyName(first.layer)}: not resolved, it kept changing: ${list.map((c) => c.key).join(", ")}`);
               continue;
             }
+            for (const c of out.changed) left.delete(pickKey(pid, c.id)); // to be picked again after a look
+            if (out.changed.length) problems.push(`${name}, ${familyName(first.layer)}: changed meanwhile, look again: ${out.changed.map((c) => c.key).join(", ")}`);
+            const changed = new Set(out.changed.map((c) => c.id));
+            const r = out.result;
             if (r === null) {
               for (const c of list) left.delete(pickKey(pid, c.id)); // resolved meanwhile
+              if (!changed.size) msgs.push(`${name}, ${familyName(first.layer)}: already resolved elsewhere`);
               continue;
             }
             msgs.push(`${name}, ${familyName(first.layer)}: ${plural(r.resolved, "conflict")} resolved`);
@@ -264,6 +270,11 @@ function LocalConflicts() {
         // what went through before the failure is already resolved: say so next to the error
         if (msgs.length) toast(msgs.join(". ") + ". Then it stopped.");
         throw e;
+      }
+      if (problems.length) {
+        // shown in the page's error box, after the other layers are done
+        if (msgs.length) toast(msgs.join(". ") + ".");
+        throw new Error(problems.join(". "));
       }
       return msgs;
     });

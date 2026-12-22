@@ -17,7 +17,10 @@ type LayerResolved struct {
 type ResolveAllResult struct {
 	Layers []LayerResolved // one per commit
 	Left   []ConflictView  // picked, but still listed
-	New    []ConflictView  // appeared while resolving and needs the owner; never picked, so not touched
+	// Changed: still listed, but the value in use is not the one that was shown; not touched.
+	Changed   []ConflictView
+	Elsewhere int            // picked, and resolved by somebody else meanwhile
+	New       []ConflictView // appeared while resolving and needs the owner; never picked, so not touched
 }
 
 // ResolveAll resolves picks (conflict id -> action) over every layer they are in. seen is the list the picks were made
@@ -29,8 +32,9 @@ func (e *Engine) ResolveAll(ctx context.Context, lid string, seen []ConflictView
 	res := &ResolveAllResult{}
 	var layers []string
 	known, failed := map[string]bool{}, map[string]bool{}
+	shown, done := map[string]string{}, map[string]bool{}
 	for _, c := range seen {
-		known[c.ID] = true
+		known[c.ID], shown[c.ID] = true, c.CurrentHash
 		if picks[c.ID] != "" && !slices.Contains(layers, c.Layer) {
 			layers = append(layers, c.Layer)
 		}
@@ -47,12 +51,12 @@ func (e *Engine) ResolveAll(ctx context.Context, lid string, seen []ConflictView
 			}
 			list, err := e.Conflicts(ctx, lid)
 			if err != nil {
-				return res, err
+				return res, errors.Join(firstErr, err)
 			}
 			now := map[string]string{}
 			head := ""
 			for _, c := range list {
-				if c.Layer == layer && picks[c.ID] != "" {
+				if c.Layer == layer && picks[c.ID] != "" && c.CurrentHash == shown[c.ID] {
 					now[c.ID], head = picks[c.ID], c.Snapshot
 				}
 			}
@@ -60,8 +64,11 @@ func (e *Engine) ResolveAll(ctx context.Context, lid string, seen []ConflictView
 				continue
 			}
 			tried = true
-			r, err := e.ResolveConflicts(ctx, lid, layer, head, now)
+			r, err := e.resolveConflicts(ctx, lid, layer, head, now, shown)
 			if r != nil {
+				for _, id := range r.ids {
+					done[id] = true
+				}
 				res.Layers = append(res.Layers, LayerResolved{layer, *r})
 			}
 			var stale *StaleError
@@ -80,12 +87,21 @@ func (e *Engine) ResolveAll(ctx context.Context, lid string, seen []ConflictView
 	if err != nil {
 		return res, errors.Join(firstErr, err)
 	}
+	listed := map[string]bool{}
 	for _, c := range list {
+		listed[c.ID] = true
 		switch {
+		case picks[c.ID] != "" && c.CurrentHash != shown[c.ID]:
+			res.Changed = append(res.Changed, c)
 		case picks[c.ID] != "":
 			res.Left = append(res.Left, c)
 		case !known[c.ID] && !c.Auto:
 			res.New = append(res.New, c)
+		}
+	}
+	for id := range picks {
+		if !listed[id] && !done[id] {
+			res.Elsewhere++
 		}
 	}
 	return res, firstErr
