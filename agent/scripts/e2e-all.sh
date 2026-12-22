@@ -5,8 +5,8 @@
 #   FOXSYNC_E2E_DIR=<scratch> FOXSYNC_BIN=$PWD/bin/foxsync bash scripts/e2e-all.sh [--quick]
 #
 #   --quick                   only e2e, e2e-accounts and e2e-wizard (about a minute)
-#   SCENARIOS="a b c"         run exactly these scenarios (names of scripts/<name>.sh); wins over --quick
-#   FOXSYNC_E2E_JOBS=12       parallel lanes (default 12; 1 = one scenario at a time)
+#   SCENARIOS="a b c"         run exactly these scenarios (names of scripts/<name>.sh, or <name>:<part>); wins over --quick
+#   FOXSYNC_E2E_JOBS=N        parallel lanes (default: half the cores, 2 to 20; 1 = one scenario at a time)
 #   FOXSYNC_E2E_PORT_BASE=8800  lane k uses port BASE+k (the wizard's worker too)
 #
 # Layout under $FOXSYNC_E2E_DIR: logs/<scenario>.log, lane<k>/run<n>/ (scratch of that run, kept for looking
@@ -33,15 +33,17 @@ mkdir -p "$FOXSYNC_E2E_DIR"
 DIR="$(cd "$FOXSYNC_E2E_DIR" && pwd)"
 BUILD_BIN=0; [ -z "${FOXSYNC_BIN:-}" ] && BUILD_BIN=1   # no binary given: build this tree's (below)
 export FOXSYNC_BIN=${FOXSYNC_BIN:-$H/../bin/foxsync}
-JOBS=${FOXSYNC_E2E_JOBS:-12}
+CORES=$(nproc 2>/dev/null || echo 4)
+DEFJOBS=$((CORES/2)); [ "$DEFJOBS" -gt 20 ] && DEFJOBS=20; [ "$DEFJOBS" -lt 2 ] && DEFJOBS=2
+JOBS=${FOXSYNC_E2E_JOBS:-$DEFJOBS}
 PORT_BASE=${FOXSYNC_E2E_PORT_BASE:-8800}
 case "$JOBS" in ''|*[!0-9]*|0) echo "FOXSYNC_E2E_JOBS must be a positive number" >&2; exit 2;; esac
 
-# longest first, so the lanes finish together
-# longest first (0.10.5 timings; e2e-update runs as two halves since 0.10.7), so a slow scenario never starts last and holds up the end
-FULL="e2e-target e2e-update-settings e2e-gui e2e-update-tray e2e-chunking e2e-guimanage e2e-firefox e2e-chromium e2e-delete e2e-variant e2e-addopen e2e-wizard e2e-merge2 e2e-firstsync e2e-tray e2e-manage e2e-recovery e2e-feedback e2e-deferred e2e-accounts e2e-daemon e2e-concurrent e2e-prompt e2e-trash e2e-keypin e2e-merge e2e-settingscopy e2e-deletegui e2e-look e2e e2e-quota e2e-makecurrent e2e-resolveopen e2e-extcache e2e-pwmanager e2e-otheraddons e2e-wiped e2e-skipped e2e-rollback e2e-windows"
+# longest first, so a slow scenario never starts last and holds up the end
+QUICKSET="e2e e2e-accounts e2e-wizard"
+FULL="e2e-target:target e2e-target:channels e2e-target:oldagent e2e-gui e2e-update-settings e2e-update-tray e2e-chunking e2e-otheraddons e2e-pwmanager:combo1 e2e-pwmanager:combo2 e2e-pwmanager:combo3 e2e-pwmanager:oldremoves e2e-pwmanager:daemon e2e-pwmanager:daemonnew e2e-pwmanager:newnew e2e-guimanage e2e-firefox e2e-chromium e2e-delete e2e-variant e2e-addopen e2e-wizard e2e-merge2 e2e-firstsync e2e-tray e2e-manage e2e-recovery e2e-feedback e2e-deferred e2e-accounts e2e-daemon e2e-concurrent e2e-prompt e2e-trash e2e-keypin e2e-merge e2e-settingscopy e2e-deletegui e2e-look e2e e2e-quota e2e-makecurrent e2e-resolveopen e2e-extcache e2e-wiped e2e-skipped e2e-rollback e2e-windows"
 if [ -n "${SCENARIOS:-}" ]; then LIST=$SCENARIOS; elif [ $QUICK = 1 ]; then LIST=$QUICKSET; else LIST=$FULL; fi
-for s in $LIST; do [ -f "$H/$s.sh" ] || { echo "no such scenario: $s" >&2; exit 2; }; done
+for s in $LIST; do [ -f "$H/${s%%:*}.sh" ] || { echo "no such scenario: $s" >&2; exit 2; }; done
 n=0; for s in $LIST; do n=$((n+1)); done
 [ "$JOBS" -gt "$n" ] && JOBS=$n
 
@@ -64,6 +66,13 @@ rm -rf "$DIR/logs" "$DIR/results" "$DIR/queue" "$DIR"/lane*
 mkdir -p "$DIR/logs" "$DIR/results"
 for s in $LIST; do echo "$s"; done > "$DIR/queue"
 
+# shared by all lanes of this run: an empty migrated server state (applying the migrations costs every scenario
+# 20 s under load) and old agent builds (old_agent in e2e-lib.sh)
+export FOXSYNC_E2E_CACHE=$DIR/cache FOXSYNC_E2E_TEMPLATE=$DIR/cache/wstate
+rm -rf "$DIR/cache"; mkdir -p "$FOXSYNC_E2E_TEMPLATE/v3/do/foxsync-ProfileDO"
+(cd "$H/../../worker" && WRANGLER_SEND_METRICS=false node_modules/.bin/wrangler d1 migrations apply DB --local --persist-to "$FOXSYNC_E2E_TEMPLATE" >"$DIR/cache/migrate.log" 2>&1) \
+  || { echo "cannot apply the database migrations; see $DIR/cache/migrate.log" >&2; exit 1; }
+
 pop() { # next scenario from the shared queue (empty when none is left)
   flock "$DIR/queue.lock" bash -c 'q=$1; l=$(head -n 1 "$q"); if [ -n "$l" ]; then tail -n +2 "$q" > "$q.tmp" && mv "$q.tmp" "$q"; fi; printf %s "$l"' _ "$DIR/queue"
 }
@@ -72,6 +81,7 @@ run_one() { # <lane> <scenario> <sequence number in the lane>
   local k=$1 s=$2 d t0 rc pass fail
   d=$DIR/lane$k/run$3   # a neutral name: scenarios grep their own paths for words like "deferred" or "daemon"
   rm -rf "$d"; mkdir -p "$d"
+  local part=""; case $s in *:*) part=${s#*:};; esac
   export FOXSYNC_E2E_DIR=$d FOXSYNC_E2E_WRANGLER_STATE=$d/wstate FOXSYNC_E2E_PORT=$((PORT_BASE+k))
   unset FOXSYNC_E2E_SERVER FOXSYNC_E2E_WIZ_PORT
   t0=$SECONDS
@@ -81,7 +91,7 @@ run_one() { # <lane> <scenario> <sequence number in the lane>
   else
     bash "$H/e2e-worker.sh" start >> "$DIR/logs/$s.log" 2>&1 || { echo "worker start failed" >> "$DIR/logs/$s.log"; bash "$H/e2e-worker.sh" stop >/dev/null 2>&1; printf '%s 1 0 1 %s\n' "$s" $((SECONDS-t0)) > "$DIR/results/$s"; return; }
   fi
-  timeout 900 bash "$H/$s.sh" >> "$DIR/logs/$s.log" 2>&1 < /dev/null; rc=$?
+  E2E_PART=$part timeout 900 bash "$H/${s%%:*}.sh" >> "$DIR/logs/$s.log" 2>&1 < /dev/null; rc=$?
   bash "$H/e2e-worker.sh" stop >/dev/null 2>&1
   pass=$(grep -c '^ *PASS:' "$DIR/logs/$s.log"); fail=$(grep -c '^ *FAIL:' "$DIR/logs/$s.log")
   printf '%s %s %s %s %s\n' "$s" "$rc" "$pass" "$fail" $((SECONDS-t0)) > "$DIR/results/$s"

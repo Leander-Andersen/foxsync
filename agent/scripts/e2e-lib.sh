@@ -117,6 +117,22 @@ wait_for() {
   return 1
 }
 
+# old_agent <rev> <out>: the agent as built from an older tag or commit of this repository. With FOXSYNC_E2E_CACHE
+# (set by e2e-all.sh) each revision is built once per run and shared.
+old_agent() {
+  local rev=$1 out=$2 repo c
+  repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+  c=${FOXSYNC_E2E_CACHE:-$SCR/cache}/old-$rev; mkdir -p "$c"
+  (
+    flock 9 || exit 1
+    [ -x "$c/foxsync" ] && exit 0
+    command -v go >/dev/null || PATH="$HOME/.local/go/bin:$PATH"
+    rm -rf "$c/src"; mkdir -p "$c/src"
+    git -C "$repo" archive "$rev" agent | tar -x -C "$c/src" || { echo "cannot read $rev"; exit 1; }
+    cd "$c/src/agent" && CGO_ENABLED=0 go build -o "$c/foxsync.tmp" ./cmd/foxsync && mv "$c/foxsync.tmp" "$c/foxsync"
+  ) 9>"$c/lock" && cp "$c/foxsync" "$out"
+}
+
 # ---- assertions for the scenario scripts ----
 PASS=0; FAILN=0
 ok()   { PASS=$((PASS+1)); echo "  PASS: $*"; }

@@ -11,7 +11,7 @@ cd /
 rm -rf $SCR && mkdir -p $HOMEA $HOMEB
 W="$H/../../worker"
 STATE=${FOXSYNC_E2E_WRANGLER_STATE:-$FOXSYNC_E2E_DIR/wstate}
-q() { (cd "$W" && npx wrangler d1 execute DB --local --persist-to "$STATE" --json --command "$1" 2>/dev/null) | python3 -I -c 'import json,sys
+q() { (cd "$W" && node_modules/.bin/wrangler d1 execute DB --local --persist-to "$STATE" --json --command "$1" 2>/dev/null) | python3 -I -c 'import json,sys
 r=json.load(sys.stdin)[0]["results"]
 for row in r: print("|".join("" if v is None else str(v) for v in row.values()))'; }
 two_machines || { echo "setup failed"; exit 1; }
@@ -82,7 +82,7 @@ sql.append("INSERT OR REPLACE INTO retention_settings (id, keep_last, keep_hourl
 sql.append("UPDATE blobs SET created_at = created_at - %d, last_seen_at = last_seen_at - %d;" % (3 * day, 3 * day))
 open(out, 'w').write("\n".join(sql) + "\n")
 PY
-(cd "$W" && npx wrangler d1 execute DB --local --persist-to "$STATE" --file "$SCR/backdate.sql" >$SCR/d1.out 2>&1) || { cat $SCR/d1.out; bad "could not backdate in local D1"; }
+(cd "$W" && node_modules/.bin/wrangler d1 execute DB --local --persist-to "$STATE" --file "$SCR/backdate.sql" >$SCR/d1.out 2>&1) || { cat $SCR/d1.out; bad "could not backdate in local D1"; }
 BL0=$(blobs); SN0=$(q "SELECT COUNT(*) AS n FROM snapshots")
 FOXSYNC_E2E_EXTRA_VARS="--test-scheduled" bash "$H/e2e-worker.sh" resume >/dev/null || { echo "worker restart failed"; }
 PORT=${FOXSYNC_E2E_PORT:-8799}
