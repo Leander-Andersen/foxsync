@@ -393,15 +393,15 @@ func hardExcludedFile(rel string) bool {
 		}
 		return true
 	}
-	return browserOwnFile(rel)
+	return BrowserOwnFile(rel)
 }
 
 // LocalExtStorage: the add-on's private file system (OPFS). Its ids are computed from the add-on's UUID of this profile, so
 // a copy is unreadable on any other computer and kills the one that was there (DESIGN section 63).
 func LocalExtStorage(below string) bool { return strings.HasPrefix(below, "fs/") }
 
-// browserOwnFile: caches and registrations that only fit the profile that made them (DESIGN section 63).
-func browserOwnFile(rel string) bool {
+// BrowserOwnFile: caches and registrations that only fit the profile that made them (DESIGN section 63).
+func BrowserOwnFile(rel string) bool {
 	switch rel {
 	case "serviceworker.txt", "breach-alerts.db", "broadcast-listeners.json":
 		return true

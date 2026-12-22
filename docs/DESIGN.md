@@ -3240,6 +3240,10 @@ computer they came from. Effect, reproduced with Firefox 153: that add-on cannot
 - **Data that only fits its own profile never syncs** (in code, `policy.LocalExtStorage`, `browserOwnFile`): an add-on's OPFS
   (`fs/`, ids computed from the UUID), `serviceworker.txt`, `extension-dnr/` (named by UUID), `activity-stream.*.json` (rewritten
   on every start, a false conflict for two computers that only opened Firefox), `breach-alerts.db`, `broadcast-listeners.json`.
+  Entries that older versions uploaded for these stay in every snapshot, unchanged (`CarryDeferred`), and are ignored on apply:
+  left out, they are a deletion to b.6, which wiped the OPFS and blocking rules of computers not updated yet.
+- **OPFS broken by older versions**: the id of its root is sha256(UTF-16LE("root") + origin). When it is not this folder's
+  (schema 2 only), `RepairExtStorage` removes `fs/`: nothing in it can be read there, and the add-on starts with an empty one.
 - **An add-on's database and its blob files are one unit** (`merge.storageUnits`; also `ls/`, `cache/`). When both computers changed
   it, one side wins as a whole and the other's files are kept as the losers. File by file, one computer's database ended up
   with the other's blobs.

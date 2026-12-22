@@ -113,6 +113,9 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 				continue
 			}
 			r := in.Pol.ClassifyFile(rel)
+			if r.Target == policy.Exclude && policy.BrowserOwnFile(rel) {
+				continue
+			}
 			if r.Target == policy.Exclude {
 				res.Warnings = append(res.Warnings, "ignored excluded path in snapshot: "+rel)
 				continue
