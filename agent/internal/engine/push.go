@@ -199,7 +199,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 			lostBase, base, baseRaw, baseM = true, "", nil, nil
 		}
 	}
-	man, refs, err := snapshot.BuildLayer(st, l.Name, l.Target, e.Keys)
+	man, refs, err := e.buildOnBase(ctx, st, l, baseM)
 	if err != nil {
 		return res, err
 	}
@@ -229,7 +229,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 		return res, err
 	}
 	switch {
-	case !forced && baseM != nil && e.sameAsBase(m, l.Name, base, raw, baseRaw, folded != nil):
+	case !forced && baseM != nil && !merge.ListsSkipped(baseM, man) && e.sameAsBase(m, l.Name, base, raw, baseRaw, folded != nil):
 		// no local change since base
 		if head != "" && head != base {
 			res.Status = StBehind
@@ -410,6 +410,7 @@ func (e *Engine) carryBase(m state.Mapping, st *snapshot.Staged, l layerSpec, ma
 	}
 	if man.Fam == "" { // Chromium prefs have their own rules
 		man.SkipPref = func(name string) bool { return e.Pol.ClassifyPref(name) == policy.Exclude }
+		man.SkipFile = func(rel string) bool { return snapshot.Unsynced(e.Pol, rel) }
 	}
 	st.CarryDeferred(man, baseM, l.Target)
 	snapshot.CarryUnstorable(man, baseM)

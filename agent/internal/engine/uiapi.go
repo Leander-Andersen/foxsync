@@ -525,7 +525,11 @@ func (e *Engine) resolveConflicts(ctx context.Context, lid, layer, headEcho stri
 					return nil, fmt.Errorf("%s conflicts cannot be swapped from here; keep the current value instead", c.Kind)
 				}
 				prev, hasPrev = currentValue(man, c)
-				if err := swapIn(man, c); err != nil {
+				swap := func() error { return swapIn(man, c) }
+				if c.Kind == "file" && c.Key == permissionsDB && len(c.Parts) > 0 { // only the rows in question
+					swap = func() error { return e.swapPermissions(ctx, man, c) }
+				}
+				if err := swap(); err != nil {
 					return nil, err
 				}
 				stampSwapped(man, c)

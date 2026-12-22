@@ -22,7 +22,7 @@ func (m *merger) threeWayFile(path string, bv snapshot.FileEntry, bok bool, lv s
 	if w != "c" || path == "places.sqlite" || path == "History" { // those two are merged row by row anyway
 		return w
 	}
-	b, l, r := m.canonDB(bv, bok), m.canonDB(lv, lok), m.canonDB(rv, rok)
+	b, l, r := m.canonFor(path, bv, bok), m.canonFor(path, lv, lok), m.canonFor(path, rv, rok)
 	same := func(x, y []byte) bool { return x != nil && bytes.Equal(x, y) }
 	if same(l, r) {
 		return "r"

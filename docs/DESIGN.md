@@ -79,3 +79,5 @@ free number, its own file and a line here.
 - 69: [Timers the browser writes, and resolving everything at once](design/69-timer-prefs-and-resolving-all.md)
 - 70: [Add-ons' dynamic blocking rules sync; a note about add-on databases](design/70-add-ons-blocking-rules-sync.md)
 - 71: [The same checks on a Windows computer (agent/scripts/check-windows.py)](design/71-the-same-checks-on-a-windows-computer.md)
+- 72: [Only named files sync](design/72-only-named-files-sync.md)
+- 73: [Site permissions are merged row by row](design/73-permissions-row-by-row.md)

@@ -25,6 +25,7 @@ import (
 
 	"foxsync/internal/fsutil"
 	"foxsync/internal/places"
+	"foxsync/internal/policy"
 	"foxsync/internal/prefs"
 )
 
@@ -128,6 +129,8 @@ type Manifest struct {
 	// SkipPref, set on a manifest staged here, names the prefs this computer's policy does not sync: a push or merge
 	// with it drops them and the conflict entries about them (DESIGN section 69). Never serialised.
 	SkipPref func(name string) bool `json:"-"`
+	// SkipFile is the same for files (DESIGN section 72).
+	SkipFile func(rel string) bool `json:"-"`
 }
 
 var extIDRE = regexp.MustCompile(`^[A-Za-z0-9@._{}+=-]{1,200}$`)
@@ -418,6 +421,11 @@ func Canonical(raw []byte) []byte {
 	}
 	m.V, m.ProfileID, m.Parent, m.Gen, m.CreatedAt = VersionFor(m.Fam), "", "", 0, 0
 	m.Conflicts, m.Decided = nil, nil
+	for name := range m.Prefs {
+		if policy.SeedPref(name) {
+			delete(m.Prefs, name)
+		}
+	}
 	m.ChangedAt = nil
 	if m.Bookmarks != nil && m.Bookmarks.Tombstones != nil {
 		t := *m.Bookmarks

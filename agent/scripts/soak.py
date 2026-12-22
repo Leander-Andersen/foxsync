@@ -562,7 +562,11 @@ class World:
             if c.version == "current":
                 rc, out = c.agent("doctor", "--json")
                 try:
-                    bad = [x for x in json.loads(out[out.index("{"):out.rindex("}") + 1])["results"] if x["status"] == "FAIL" and not x["id"].startswith("install.")]  # no service is installed here
+                    results = json.loads(out[out.index("{"):out.rindex("}") + 1])["results"]
+                    bad = [x for x in results if x["status"] == "FAIL" and not x["id"].startswith("install.")]  # no service is installed here
+                    for x in results:
+                        if x["id"] == "profiles.unknown_files":  # a new browser file: name it in policy/default.json
+                            self.note("unknown browser file: " + x["message"].split(": ", 1)[1])
                 except ValueError:
                     raise Finding("doctor gives no report: " + out[:200])
             else:
@@ -754,6 +758,9 @@ def old_agent(rev):
             os.makedirs(d + "/src", exist_ok=True)
             a = subprocess.Popen(["git", "-C", REPO, "archive", rev, "agent"], stdout=subprocess.PIPE)
             subprocess.run(["tar", "-x", "-C", d + "/src"], stdin=a.stdout, check=True)
+            # The release order of DESIGN section 72: the server serves the new signed policy before a new agent commits, so
+            # an older agent runs with it. The local Worker's copy is unsigned, so it is built in here.
+            shutil.copy(REPO + "/agent/internal/policy/default.json", d + "/src/agent/internal/policy/default.json")
             go = shutil.which("go") or os.path.expanduser("~/.local/go/bin/go")
             subprocess.run([go, "build", "-o", out, "./cmd/foxsync"], cwd=d + "/src/agent", env=dict(os.environ, CGO_ENABLED="0"), check=True)
     return out
@@ -826,7 +833,8 @@ def lane(k, args, deadline, results):
 # Problems that are known and not fixed yet: always listed, but only a note that is NOT here makes the run red. Remove a
 # line together with the fix, so that the problem cannot come back unnoticed.
 KNOWN = [
-    r"without two concurrent changes: firefox file permissions\.sqlite ",
+    r"without two concurrent changes: firefox file permissions\.sqlite .*\(on \w, v0\.11\.0-b\.6\)",   # old versions stay as they are
+    r"without two concurrent changes: common pref browser\.startup\.couldRestoreSession\.count \(on \w, v0\.11\.0-b\.6\)",
     r"without two concurrent changes: .*\(on \w, v0\.11\.0-b\.5\)",   # fixed in b.6; old versions stay as they are
 ]
 
