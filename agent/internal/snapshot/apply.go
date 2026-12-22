@@ -418,8 +418,16 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 			}
 			res.Written++
 		}
+		var rules FileEntry
+		hasRules := false
+		for _, m := range in.Layers {
+			// the layer that holds the add-on's record decides
+			if e, ok := m.Files[dnrRel(id)]; ok && ValidExtID(id) && m.Extensions[id] != nil {
+				rules, hasRules = e, true
+			}
+		}
 		// a record without storage files leaves the local storage folder completely alone
-		if len(r.Storage) == 0 || policy.IsPasswordManager(id) {
+		if len(r.Storage) == 0 && !hasRules || policy.IsPasswordManager(id) {
 			continue
 		}
 		u := uuids[id]
@@ -432,6 +440,14 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 			u = newUUID() // the UUID is per profile: look up the local one or allocate
 			uuids[id] = u
 			changed = true
+		}
+		if hasRules {
+			if err := applyRules(in, k, id, rules, u); err != nil {
+				return nil, fmt.Errorf("extension %s rules: %w", id, err)
+			}
+		}
+		if len(r.Storage) == 0 {
+			continue
 		}
 		written := map[string]bool{}
 		keys := make([]string, 0, len(r.Storage))
@@ -548,6 +564,10 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 		if u := uuids[id]; u != "" && !policy.IsPasswordManager(id) {
 			for _, d := range storageDirs(in.ProfileDir, u) {
 				removeStorage(k, d)
+			}
+			// its blocking rules leave with it (they are in the backup)
+			if uuidRE.MatchString(u) && !k.kept(dnrRel(u)) {
+				_ = os.Remove(filepath.Join(in.ProfileDir, filepath.FromSlash(dnrRel(u))))
 			}
 		}
 		removed = true

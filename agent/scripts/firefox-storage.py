@@ -4,6 +4,8 @@
   firefox-storage.py addon <xpi> <port>                          write the test add-on
   firefox-storage.py run <firefox> <profile> <port> [new value]  start Firefox headless, print one JSON line:
      {"site": {"ls","idb","cache"}, "addon": {"had": <value found>, "set": "ok"|error, "idb": ...}}
+  With "dnr:<value>" as the new value the add-on saves a blocking rule (none when <value> is empty) and "addon" is
+  {"rules": <the rule saved now>}.
 """
 import http.server, json, os, shutil, signal, subprocess, sys, tempfile, threading, zipfile
 
@@ -14,6 +16,8 @@ o.idb=await new Promise(r=>{try{const q=indexedDB.open('x',1);q.onsuccess=()=>r(
 try{await caches.open('c');o.cache='ok'}catch(e){o.cache=String(e)}
 fetch('/site',{method:'POST',body:JSON.stringify(o)})})()</script>"""
 SCRIPT = """(async()=>{const o={},S='http://127.0.0.1:%d';const want=await (await fetch(S+'/want')).text();
+if(want.startsWith('dnr:')){const D=browser.declarativeNetRequest,v=want.slice(4);try{if(v){await D.updateDynamicRules({removeRuleIds:(await D.getDynamicRules()).map(r=>r.id),addRules:[{id:1,condition:{urlFilter:v},action:{type:'block'}}]})}
+const r=await D.getDynamicRules();o.rules=r.length?r[0].condition.urlFilter:null}catch(e){o.rules=String(e)}return fetch(S+'/addon',{method:'POST',body:JSON.stringify(o)})}
 try{o.had=(await browser.storage.local.get()).k||null;if(want){await browser.storage.local.set({k:want})}else{await browser.storage.local.set({probe:1});await browser.storage.local.remove('probe')}o.set='ok'}catch(e){o.set=String(e)}
 o.idb=await new Promise(r=>{try{const q=indexedDB.open('v',1);q.onsuccess=()=>r('ok');q.onerror=()=>r(String(q.error))}catch(e){r(String(e))}});
 fetch(S+'/addon',{method:'POST',body:JSON.stringify(o)})})()"""
@@ -21,7 +25,7 @@ fetch(S+'/addon',{method:'POST',body:JSON.stringify(o)})})()"""
 if sys.argv[1] == "addon":
     with zipfile.ZipFile(sys.argv[2], "w") as z:
         z.writestr("manifest.json", json.dumps({"manifest_version": 2, "name": "storage test", "version": "1", "browser_specific_settings": {"gecko": {"id": ID}},
-                   "permissions": ["storage", "unlimitedStorage", "http://127.0.0.1/*"], "background": {"scripts": ["b.js"]}}))
+                   "permissions": ["storage", "unlimitedStorage", "declarativeNetRequest", "http://127.0.0.1/*"], "background": {"scripts": ["b.js"]}}))
         z.writestr("b.js", SCRIPT % int(sys.argv[3]))
     sys.exit(0)
 

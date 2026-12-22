@@ -13,7 +13,7 @@ computer they came from. Effect, reproduced with Firefox 153: that add-on cannot
 - `.metadata-v2` also holds access times and flags. A profile keeps its own when that is right; in snapshots the first one
   stays, it is never a change, a conflict or a deletion.
 - **Data that only fits its own profile never syncs** (in code, `policy.LocalExtStorage`, `browserOwnFile`): an add-on's OPFS
-  (`fs/`, ids computed from the UUID), `serviceworker.txt`, `extension-dnr/` (named by UUID), `activity-stream.*.json` (rewritten
+  (`fs/`, ids computed from the UUID), `serviceworker.txt`, `extension-dnr/` (named by UUID; synced by add-on id since section 70), `activity-stream.*.json` (rewritten
   on every start, a false conflict for two computers that only opened Firefox), `breach-alerts.db`, `broadcast-listeners.json`.
   Entries that older versions uploaded for these stay in every snapshot, unchanged (`CarryDeferred`), and are ignored on apply:
   left out, they are a deletion to b.6, which wiped the OPFS and blocking rules of computers not updated yet.

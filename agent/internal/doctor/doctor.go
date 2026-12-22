@@ -271,6 +271,7 @@ func (r *run) checkAll(ctx context.Context, o Options) {
 		}
 	}
 	r.guarded(GProfiles, func() { r.checkProfiles(ctx, cfg, maps, s, o) })
+	r.guarded(GProfiles, func() { r.checkAddonData(maps) })
 	r.guarded(GSync, func() { r.checkSync(ctx, cfg, maps, s, o) })
 	r.guarded(GConflicts, func() { r.checkConflicts(ctx, cfg, maps, s, o) })
 }

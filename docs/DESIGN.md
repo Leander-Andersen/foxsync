@@ -77,4 +77,5 @@ free number, its own file and a line here.
 - 66: [Soak test with real browsers (agent/scripts/soak.sh)](design/66-soak-test-with-real-browsers.md)
 - 67: [One command for all checks (agent/scripts/check.py)](design/67-one-command-for-all-checks.md)
 - 69: [Timers the browser writes, and resolving everything at once](design/69-timer-prefs-and-resolving-all.md)
+- 70: [Add-ons' dynamic blocking rules sync; a note about add-on databases](design/70-add-ons-blocking-rules-sync.md)
 - 71: [The same checks on a Windows computer (agent/scripts/check-windows.py)](design/71-the-same-checks-on-a-windows-computer.md)

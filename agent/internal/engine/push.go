@@ -335,6 +335,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 		_ = e.St.SetPulled(m.Key(), l.Name, mid)
 		e.saveFolded(m, l.Name, storedBase, mid, raw)
 		e.dropPending(m, l.Name)
+		e.noteRules(m, l.Name, st, man, man)
 		// what was released is in the history now: that is what this copy stands on until the apply
 		if len(released) > 0 {
 			for _, key := range released {
@@ -383,6 +384,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 		}
 	}
 	e.noteCommitted(m.LogicalID, l.Name, man)
+	e.noteRules(m, l.Name, st, man, man)
 	if err := e.St.SetBase(m.Key(), l.Name, id); err != nil {
 		return res, err
 	}

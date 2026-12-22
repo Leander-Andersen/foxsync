@@ -5,7 +5,8 @@ real Firefox profiles (driven through Marionette, a local web page and a small a
 Truth: every synced thing ("unit": an add-on database, a bookmark, a pref, a container) carries a unique token per
 write, and each token knows which tokens it was written on top of. After a settle round every computer must agree, and
 every token that was synced must be an ancestor of the value in use, unless a listed conflict names the unit.
-Data that never syncs (website data, add-on OPFS and dynamic rules) must stay exactly as that computer left it."""
+Data that never syncs (website data, add-on OPFS) must stay exactly as that computer left it. Add-on dynamic rules
+sync; worlds that start on an old version leave them alone, since those versions cannot carry them."""
 import argparse, http.server, json, os, random, re, shutil, signal, socket, subprocess, sys, threading, time, traceback, urllib.request, zipfile
 
 H = os.path.dirname(os.path.abspath(__file__))
@@ -173,7 +174,7 @@ class Computer:
         self.uuid = "%s-1111-4111-8111-%s" % (str(i) * 8, str(i) * 12)
         self.bin, self.version = NEW, "current"
         self.ff = self.m = self.daemon = None
-        self.opfs_dead = self.observed = False
+        self.opfs_dead = False
         self.local = {}      # never synced: what must still be there
         self.unsynced = set()  # (unit, token) written here and not yet confirmed by a sync with the browser closed
         os.makedirs(self.profile + "/extensions")
@@ -389,6 +390,11 @@ class World:
         for c in self.computers:
             c.start()
             self.local_write(c)
+            if not self.rollout:
+                t = self.token()
+                c.addon("dnr", t)  # B's and C's are replaced by the synced profile's when they join
+                if c.name == "A":
+                    self.write(c, ("db", "dnr"), None, t)
             if c.name == "A":
                 for op in ("local", "idb", "ls"):
                     t = self.token()
@@ -427,6 +433,8 @@ class World:
 
     def dbval(self, c, op):
         v = c.addon(op)
+        if op == "dnr":
+            return v
         if v is None:
             return None
         rev = v["rev"]
@@ -465,20 +473,14 @@ class World:
         for k in ("ls", "idb", "cache"):
             if s.get(k) != c.local.get(k):
                 raise Finding("website %s data changed on %s: saved %s, reads %s, %s" % (k, c.name, c.local.get(k), s.get(k), self.last_apply(c)))
-        for k in ("opfs", "dnr"):
-            if k == "opfs" and c.opfs_dead:
-                continue
-            if k == "opfs" and c.local.get(k):
-                c.addon(k, c.local[k])  # OPFS never syncs, so this is a harmless "can the add-on still save" probe
-            got = c.addon(k)
-            if k == "dnr" and got != c.local.get(k):
-                self.note("dynamic blocking rules lost %s: %s saved %s, reads %s, %s" % ("later" if c.observed else "when the computer joined", c.name, c.local[k], got, self.last_apply(c)))
-                c.local[k] = got
-            if got != c.local.get(k):
-                raise Finding("add-on %s changed on %s: saved %s, reads %s, %s" % (k, c.name, c.local.get(k), got, self.last_apply(c)))
-        st = {("db", op): self.dbval(c, op) for op in ("local", "idb", "ls")}
+        if not c.opfs_dead:
+            if c.local.get("opfs"):
+                c.addon("opfs", c.local["opfs"])  # OPFS never syncs, so this is a harmless "can the add-on still save" probe
+            got = c.addon("opfs")
+            if got != c.local.get("opfs"):
+                raise Finding("add-on opfs changed on %s: saved %s, reads %s, %s" % (c.name, c.local.get("opfs"), got, self.last_apply(c)))
+        st = {("db", op): self.dbval(c, op) for op in ("local", "idb", "ls") + (() if self.rollout else ("dnr",))}
         r = c.chrome()
-        c.observed = True
         for g in self.guids:
             st[("bm", g)] = r["bm"].get(g)
         for n in PREFS:
@@ -488,10 +490,10 @@ class World:
 
     def local_write(self, c):
         t = self.token()
-        c.site(t); c.addon("dnr", t)
+        c.site(t)
         if not c.opfs_dead:
             c.addon("opfs", t); c.local["opfs"] = t
-        for k in ("ls", "idb", "cache", "dnr"):
+        for k in ("ls", "idb", "cache"):
             c.local[k] = t
 
     # ---- foxsync ----
@@ -518,7 +520,7 @@ class World:
             if "moz-extension" not in key and ADDON not in key:
                 return False
             local = "4294967295" in key
-            return {"ls": "|ls/" in key, "local": local and "|idb/" in key, "idb": not local and "|idb/" in key}[k]
+            return {"dnr": "extension-dnr/" in key, "ls": "|ls/" in key, "local": local and "|idb/" in key, "idb": not local and "|idb/" in key}[k]
         if t == "bm":
             return k in key or "bookmark" in kind
         if t == "pref":
@@ -621,7 +623,7 @@ class World:
         elif a == "local":
             self.local_write(c)
         elif a == "db":
-            op = ("local", "idb", "ls")[sub % 3]
+            op = ("local", "idb", "ls", "dnr")[sub % (3 if self.rollout else 4)]
             cur = self.dbval(c, op)
             keys = dict(self.content.get(cur, {}))
             k = "k%d" % (sub // 3 % 4)
@@ -630,7 +632,11 @@ class World:
                 del keys[k]
             else:
                 keys[k] = tok
-            c.addon(op, {"rev": tok, "keys": keys})
+            if op == "dnr":
+                keys = None
+                c.addon(op, tok)
+            else:
+                c.addon(op, {"rev": tok, "keys": keys})
             self.write(c, ("db", op), cur, tok, keys)
             if self.dbval(c, op) != tok:
                 c.broken("add-on %s did not keep what it saved" % op)
@@ -821,7 +827,6 @@ def lane(k, args, deadline, results):
 # line together with the fix, so that the problem cannot come back unnoticed.
 KNOWN = [
     r"without two concurrent changes: firefox file permissions\.sqlite ",
-    r"^dynamic blocking rules lost when the computer joined",
     r"without two concurrent changes: .*\(on \w, v0\.11\.0-b\.5\)",   # fixed in b.6; old versions stay as they are
 ]
 
@@ -874,7 +879,7 @@ def main():
         print("  %dx seed %s: %s" % (len(g), ",".join(str(s) for s, _ in g[:3]), g[0][1][:300]))
     notes = {}
     for seed, n in results_soft:
-        notes.setdefault(signature(n), []).append((seed, n))
+        notes.setdefault((known(n), signature(n)), []).append((seed, n))  # an unknown note is never hidden behind a known one
     for g in sorted(notes.values(), key=len, reverse=True):
         print("  %s %dx seed %s: %s" % ("known" if known(g[0][1]) else "NEW", len(g), ",".join(str(s) for s, _ in g[:3]), g[0][1][:250]))
     new = [n for _, n in results_soft if not known(n)]

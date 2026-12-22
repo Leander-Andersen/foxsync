@@ -138,6 +138,7 @@ type Staged struct {
 	Dir       string
 	Files     map[string]*StagedFile
 	Exts      map[string]*StagedExt
+	started   time.Time // when the staging began
 	ExtSchema int
 	Prefs     map[string]prefs.Map // layer target ("common"|"native") -> prefs
 	Bookmarks *places.Tree
@@ -310,6 +311,9 @@ func walk(profileDir string, pol *policy.Policy, backup bool, fn func(rel string
 			return nil // symlinks (lock), sockets, ...
 		}
 		res := classify(rel)
+		if backup && strings.HasPrefix(rel, dnrDir) && strings.HasSuffix(rel, dnrExt) {
+			res = policy.Result{Target: policy.Native} // synced under the add-on's id (dnr.go): kept before a restore writes over it
+		}
 		if res.Target == policy.Exclude {
 			return nil
 		}
@@ -366,6 +370,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 	s := &Staged{Dir: dir, Files: map[string]*StagedFile{}, Exts: map[string]*StagedExt{}, Prefs: map[string]prefs.Map{policy.Common: {}, policy.Native: {}},
 		rec: map[string]*IndexEntry{}, byRel: map[string]*StagedFile{}}
 	t0 := time.Now()
+	s.started = t0
 	ok := false
 	defer func() {
 		if !ok {
@@ -574,6 +579,9 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 	sort.Slice(s.Deferred, func(i, j int) bool { return s.Deferred[i].Rel < s.Deferred[j].Rel })
 	s.assembleExts(extFiles, uuids, pol, opts)
 	s.mapDeferredExt(uuids)
+	if err := s.stageRules(profileDir, uuids); err != nil {
+		return nil, err
+	}
 	if f, has := s.Files["places.sqlite"]; has && f.Reused {
 		s.Bookmarks = opts.Index.Bookmarks
 	} else if has {
@@ -754,7 +762,7 @@ func (s *Staged) CarryDeferred(man, base *Manifest, target string) {
 	}
 	// files that stopped syncing (DESIGN section 63) stay in the snapshot: absent, they are a deletion for older versions
 	for rel, e := range base.Files {
-		if policy.BrowserOwnFile(rel) {
+		if policy.BrowserOwnFile(rel) && !strings.HasPrefix(rel, dnrDir) {
 			man.Files[rel] = e
 		}
 	}
@@ -801,6 +809,7 @@ func (s *Staged) CarryDeferred(man, base *Manifest, target string) {
 			}
 		}
 	}
+	s.carryRules(man, base)
 	for _, d := range s.Deferred {
 		if d.Target != target {
 			continue

@@ -351,6 +351,9 @@ func (e *Engine) recordApplied(ctx context.Context, m state.Mapping, applied map
 		if err != nil {
 			continue
 		}
+		if ok {
+			e.noteRules(m, l.Name, st, man, stab)
+		}
 		st.CarryDeferred(man, stab, l.Target) // what the apply left alone counts as the snapshot's, as in a push
 		e.withLook(m, man, stab, l.Target)
 		man.Stabilise(stab)
