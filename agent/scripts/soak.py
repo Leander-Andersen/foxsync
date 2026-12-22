@@ -752,6 +752,9 @@ def old_agent(rev):
             os.makedirs(d + "/src", exist_ok=True)
             a = subprocess.Popen(["git", "-C", REPO, "archive", rev, "agent"], stdout=subprocess.PIPE)
             subprocess.run(["tar", "-x", "-C", d + "/src"], stdin=a.stdout, check=True)
+            # The release order of DESIGN section 72: the server serves the new signed policy before a new agent commits, so
+            # an older agent runs with it. The local Worker's copy is unsigned, so it is built in here.
+            shutil.copy(REPO + "/agent/internal/policy/default.json", d + "/src/agent/internal/policy/default.json")
             go = shutil.which("go") or os.path.expanduser("~/.local/go/bin/go")
             subprocess.run([go, "build", "-o", out, "./cmd/foxsync"], cwd=d + "/src/agent", env=dict(os.environ, CGO_ENABLED="0"), check=True)
     return out
