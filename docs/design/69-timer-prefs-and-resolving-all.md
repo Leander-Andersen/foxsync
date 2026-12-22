@@ -1,4 +1,4 @@
-## 68. Timers the browser writes, and resolving everything at once
+## 69. Timers the browser writes, and resolving everything at once
 
 **Timer prefs.** Excluded from sync (policy 4): `services.settings.*.last_check`, `extensions.getAddons.cache.lastUpdate`,
 `browser.region.update.updated`, `browser.contextual-services.contextId.timestamp-in-seconds`,
