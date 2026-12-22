@@ -2,6 +2,9 @@ package snapshot
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"database/sql"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -109,6 +112,13 @@ func RepairExtStorage(profileDir string) (repaired int, warnings []string) {
 				}
 			}
 		}
+		if foreignOPFS(dir, own) {
+			if err := os.RemoveAll(filepath.Join(dir, "fs")); err != nil {
+				fail(filepath.Join(dir, "fs"), err)
+			} else {
+				changed = true
+			}
+		}
 		meta := filepath.Join(dir, ".metadata-v2")
 		if b, err := os.ReadFile(meta); err == nil {
 			if u := originUUID(b); u != "" && !strings.EqualFold(u, own) {
@@ -124,4 +134,23 @@ func RepairExtStorage(profileDir string) (repaired int, warnings []string) {
 		}
 	}
 	return repaired, warnings
+}
+
+// foreignOPFS says whether the private file system in dir was made for another UUID: the id of its root is a hash of the origin.
+func foreignOPFS(dir, own string) bool {
+	db, err := sql.Open("sqlite", fsutil.SQLiteURI(filepath.Join(dir, "fs", "metadata.sqlite"), url.Values{"mode": {"ro"}}))
+	if err != nil {
+		return false
+	}
+	defer db.Close()
+	var version int // other versions of the browser may compute the id in another way: then nothing is known
+	if db.QueryRow(`PRAGMA user_version`).Scan(&version) != nil || version != 2 {
+		return false
+	}
+	var root []byte
+	if db.QueryRow(`SELECT handle FROM Entries WHERE parent IS NULL`).Scan(&root) != nil || strings.Contains(filepath.Base(dir), "^") {
+		return false
+	}
+	h := sha256.Sum256([]byte("r\x00o\x00o\x00t\x00" + extScheme + own))
+	return !bytes.Equal(root, h[:])
 }

@@ -752,6 +752,26 @@ func (s *Staged) CarryDeferred(man, base *Manifest, target string) {
 	if base == nil {
 		return
 	}
+	// files that stopped syncing (DESIGN section 63) stay in the snapshot: absent, they are a deletion for older versions
+	for rel, e := range base.Files {
+		if policy.BrowserOwnFile(rel) {
+			man.Files[rel] = e
+		}
+	}
+	for id, brec := range base.Extensions {
+		rec := man.Extensions[id]
+		if rec == nil {
+			continue
+		}
+		for k, e := range brec.Storage {
+			if _, below, _ := strings.Cut(k, "|"); policy.LocalExtStorage(below) {
+				if rec.Storage == nil {
+					rec.Storage = map[string]FileEntry{}
+				}
+				rec.Storage[k] = e
+			}
+		}
+	}
 	keepPrefs, keepExts := s.keepPrefs, s.keepExts
 	for _, d := range s.Deferred {
 		switch d.Rel {

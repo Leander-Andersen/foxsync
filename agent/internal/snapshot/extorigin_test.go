@@ -2,7 +2,9 @@ package snapshot
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -80,5 +82,45 @@ func TestStagedDatabaseIsNeutral(t *testing.T) {
 	}
 	if !bytes.Equal(got[0], got[1]) || !bytes.Contains(got[0], []byte(NeutralUUID)) {
 		t.Error("differs per computer")
+	}
+}
+
+// An OPFS made for another UUID cannot be read or written: it goes. The profile's own stays, and so does an unknown schema.
+func TestForeignOPFSIsRemoved(t *testing.T) {
+	for _, c := range []struct {
+		inside  string
+		version int
+		stays   bool
+	}{{origA, 2, false}, {origB, 2, true}, {origA, 3, true}} {
+		prof := t.TempDir()
+		d := filepath.Join(prof, "storage", "default", "moz-extension+++"+origB, "fs")
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		db, err := sql.Open("sqlite", filepath.Join(d, "metadata.sqlite"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := sha256.Sum256([]byte("r\x00o\x00o\x00t\x00" + extScheme + c.inside))
+		if _, err := db.Exec(fmt.Sprintf(`CREATE TABLE Entries(handle BLOB PRIMARY KEY, parent BLOB); PRAGMA user_version=%d; INSERT INTO Entries VALUES (x'%x', NULL)`, c.version, h[:])); err != nil {
+			t.Fatal(err)
+		}
+		db.Close()
+		RepairExtStorage(prof)
+		if _, err := os.Stat(d); (err == nil) != c.stays {
+			t.Errorf("made for %s, schema %d: stays=%v", c.inside, c.version, err == nil)
+		}
+	}
+}
+
+// Files that stopped syncing stay in the snapshot: for older versions an absent entry is a deletion.
+func TestNoLongerSyncedEntriesAreCarried(t *testing.T) {
+	e := FileEntry{Size: 1, Chunks: []string{"x"}}
+	base := &Manifest{Files: map[string]FileEntry{"serviceworker.txt": e, "extension-dnr/a.json.lz4": e, "gone.txt": e},
+		Extensions: map[string]*ExtRecord{"a@b": {Storage: map[string]FileEntry{"|fs/metadata.sqlite": e, "|idb/1.sqlite": e}}, "removed@b": {Storage: map[string]FileEntry{"|fs/x": e}}}}
+	man := &Manifest{Files: map[string]FileEntry{}, Extensions: map[string]*ExtRecord{"a@b": {}}}
+	(&Staged{}).CarryDeferred(man, base, "native")
+	if len(man.Files) != 2 || len(man.Extensions) != 1 || len(man.Extensions["a@b"].Storage) != 1 {
+		t.Errorf("files %v, extensions %v", man.Files, man.Extensions)
 	}
 }
