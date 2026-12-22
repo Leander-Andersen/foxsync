@@ -5,7 +5,8 @@ branch (committed changes only), copies it to a Windows test computer over SSH a
 build, all Go tests (engine, doctor and localui spread over several processes, with the same "every listed test ran" rule
 as section 67), the Worker tests (with a 30 s limit per test: the default 5 s fails under load), and one real sync with
 headless Firefox and one with Waterfox between two made-up computers and a local Worker (`scripts/windows/e2e.py`; it
-also runs `doctor.ps1`). The run is a scheduled task there, so a dropped connection does not stop it. The result is one
+also runs `doctor.ps1`). The run is a scheduled task there, so a dropped connection does not stop it. The engine tests are limited by the test computer's disk (every change
+is flushed), so more processes do not make them faster. The result is one
 line per check; exit status 0, 1 (a check failed) or 2 (the run did not work).
 
 `--lifecycle` replaces the checks with `scripts/windows/lifecycle.py`: install.ps1 from the local Worker with releases

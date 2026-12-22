@@ -125,6 +125,15 @@ class Browser:
     def js(self, script, *args):
         return self.cmd("WebDriver:ExecuteScript", {"script": script, "args": list(args)})["value"]
 
+    def first_run(self):
+        """A new profile gets the browser's default bookmarks some time after start, replacing what is there. Wait for
+        them, or anything added before is lost on a slow computer."""
+        script = ("return (async()=>{const b=PlacesUtils.bookmarks;return !!(await b.fetch({parentGuid:b.menuGuid,index:0})"
+                  "||await b.fetch({parentGuid:b.toolbarGuid,index:0}))})()")
+        end = time.time() + 60
+        while not self.js(script) and time.time() < end:
+            time.sleep(0.5)
+
     def add(self, url, title):
         self.js("const [url,title]=arguments; return (async()=>{await PlacesUtils.bookmarks.insert("
                 "{parentGuid:PlacesUtils.bookmarks.toolbarGuid,url,title}); return true})()", url, title)
@@ -189,6 +198,7 @@ def main():
         a, pa = computer("machA", "aaaa1111.default-release")
         b, pb = computer("machB", "bbbb2222.default-release")
         browser = Browser(pa)
+        browser.first_run()
         browser.add("https://example.org/work", "Work")
         browser.js('Services.prefs.setStringPref("browser.toolbars.bookmarks.visibility","always"); return true')
         rc, out = foxsync(a, "profiles")
@@ -206,6 +216,7 @@ def main():
         check("A: push", rc == 0, out)
 
         browser = Browser(pb)   # B has used its profile once, like a real computer
+        browser.first_run()
         browser.quit()
         enroll(b, "machine-B", FOXSYNC_RECOVERY_KEY=key.group(0))
         with open(a + r"\AppData\Roaming\foxsync\config.json") as f:
