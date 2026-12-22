@@ -282,7 +282,16 @@ func (p *Policy) first(kind, s string) (*Rule, int) {
 // ClassifyFile classifies a profile-relative slash path. Hard exclusions win over the policy;
 // files no rule matches are native.
 func (p *Policy) ClassifyFile(rel string) Result {
-	if HardExcluded(rel) {
+	if PasswordManagerPath(rel) {
+		return Result{Target: Exclude}
+	}
+	return p.ClassifyForBackup(rel)
+}
+
+// ClassifyForBackup is ClassifyFile without the exclusion of password manager data (section 61): the copy taken before
+// a restore stays on this computer, so it holds that data too. Never use it for anything that is uploaded.
+func (p *Policy) ClassifyForBackup(rel string) Result {
+	if hardExcludedFile(rel) {
 		return Result{Target: Exclude}
 	}
 	if r, _ := p.first("file", rel); r != nil {
@@ -355,9 +364,14 @@ var hardBase = []*regexp.Regexp{
 }
 
 // HardExcluded enforces DESIGN section 1: credentials, session data, website storage (except
-// extension storage), lock files and SQLite WAL/SHM side files are never synced, no matter
-// what the policy says.
+// extension storage), password manager data (section 61), lock files and SQLite WAL/SHM side
+// files are never synced, no matter what the policy says.
 func HardExcluded(rel string) bool {
+	return PasswordManagerPath(rel) || hardExcludedFile(rel)
+}
+
+// hardExcludedFile is HardExcluded without the password manager data.
+func hardExcludedFile(rel string) bool {
 	base := path.Base(rel)
 	for _, re := range hardBase {
 		if re.MatchString(base) {

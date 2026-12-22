@@ -479,6 +479,15 @@ func (e *Engine) SetupLinkAndSync(ctx context.Context, items []SetupItem, progre
 			default:
 				r.OK = true
 				r.Detail = "a backup of the previous files was taken first"
+				var notices []string
+				if lr.Transfer != nil {
+					notices = lr.Transfer.SignIn
+				} else if lr.Join != nil {
+					notices = lr.Join.Variant.SignIn
+				}
+				if len(notices) > 0 {
+					r.Detail += ". " + strings.Join(notices, ". ")
+				}
 			}
 		default:
 			fail(errors.New("unknown mode"))

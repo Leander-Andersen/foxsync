@@ -29,6 +29,10 @@ type memServer struct {
 	snaps map[string]map[string]any
 	blobs map[string][]byte
 	n     int
+	// fail, when set, may answer a request itself (fault injection)
+	fail func(w http.ResponseWriter, r *http.Request) bool
+	// strict refuses a commit that names a blob the server does not have, like the Worker (422 blob_not_owned)
+	strict bool
 }
 
 func (s *memServer) newID() string {
@@ -63,6 +67,9 @@ func (s *memServer) handler(t *testing.T) http.Handler {
 		}
 		p := r.URL.Path
 		body, _ := io.ReadAll(r.Body)
+		if s.fail != nil && s.fail(w, r) {
+			return
+		}
 		switch {
 		case p == "/api/profiles":
 			j(200, map[string]any{"profiles": []any{map[string]any{"id": "01M99WXRK0000000000000000A", "name": "Work", "heads": map[string]any{}, "key_id": "01M99KEY00000000000000000A", "family": "gecko"}}})
@@ -115,6 +122,14 @@ func (s *memServer) handler(t *testing.T) http.Handler {
 			if (in.Base == nil && cur != "") || (in.Base != nil && *in.Base != cur) {
 				j(409, map[string]any{"error": "head_moved", "head": cur})
 				return
+			}
+			if s.strict {
+				for _, b := range in.Blobs {
+					if _, ok := s.blobs[b]; !ok {
+						j(422, map[string]any{"error": "blob_not_owned"})
+						return
+					}
+				}
 			}
 			id := s.newID()
 			s.snaps[id] = map[string]any{"id": id, "profile_id": parts[3], "layer": parts[5], "device_id": deviceOfBearer(r.Header.Get("authorization")), "created_at": time.Now().UnixMilli(), "size": in.Size, "manifest_blob": in.ManifestBlob}

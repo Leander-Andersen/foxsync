@@ -8,7 +8,9 @@ Cloudflare Worker, with a profile manager. Linux-first.
 - `policy/`: what gets synced, and to which layer
 - `docs/DESIGN.md`: design
 
-Passwords, cookies and sessions are never synced.
+The browser's saved passwords, cookies and sessions are never synced. Password managers, authenticators,
+crypto wallets and VPN add-ons are synced without their data, so you sign in to them once on each computer.
+Settings an add-on keeps in the browser's own sync storage (`storage.sync`) still sync.
 
 ## Install
 

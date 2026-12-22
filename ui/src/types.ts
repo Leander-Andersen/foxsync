@@ -404,6 +404,8 @@ export interface QueueItemDto {
   state: "waiting" | "working" | "done" | "failed";
   line: string;
   error?: string;
+  /** what is left to do after a finished add: add-ons to sign in to */
+  notes?: string[];
 }
 /** A proposed check value for an old key, grouped by value (several groups for one key: the devices disagree). */
 export interface PendingVerifier {

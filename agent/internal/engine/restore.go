@@ -188,7 +188,8 @@ var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
 // backupProfile writes a tar.gz of everything restore may overwrite or delete (the syncable
 // files, plus SQLite side files) under the state dir. Credentials and other excluded files are
-// not included, because restore never touches them.
+// not included, because restore never touches them. The data of password managers is included
+// (DESIGN section 61): the copy stays here, readable by this user only, and is never uploaded.
 func (e *Engine) backupProfile(m state.Mapping) (string, error) {
 	if err := fsutil.MkdirPrivate(e.St.BackupDir()); err != nil {
 		return "", err
@@ -224,7 +225,7 @@ func (e *Engine) backupProfile(m state.Mapping) (string, error) {
 		_, err = io.Copy(tw, in)
 		return err
 	}
-	walk := snapshot.Walk
+	walk := snapshot.WalkBackup
 	if isChromium(m) {
 		walk = snapshot.WalkChromium
 	}

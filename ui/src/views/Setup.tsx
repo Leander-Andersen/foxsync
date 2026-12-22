@@ -488,7 +488,7 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
           <h3>Your synced profiles</h3>
           <p>
             These are synced from your other computers. Each one you tick is created here as a new profile in that browser, filled with everything foxsync syncs, and kept in sync from now on. Passwords, logins and
-            cookies are never synced, so you sign in to sites again.
+            cookies are never synced, so you sign in to sites again, and once to your password manager add-on.
           </p>
           <ul class="plist" data-testid="setup-remote">
             {remoteList.map((x) => (
@@ -522,7 +522,7 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
       <p>
         {remoteList.length > 0
           ? "Tick a profile here only to keep its own data: as a new synced profile, or merged into one of the synced profiles above (its files are then replaced by the synced copy)."
-          : "Pick the browser profiles on this computer that foxsync should keep in sync. Profile groups appear under their group name. Passwords, logins and cookies are never uploaded."}
+          : "Pick the browser profiles on this computer that foxsync should keep in sync. Profile groups appear under their group name. Saved passwords and cookies are never uploaded, nor is a password manager add-on's data: sign in to it once on each computer."}
       </p>
       {rows.length === 0 && remoteList.length > 0 ? (
         <p class="muted small">No other profiles with data were found here.</p>

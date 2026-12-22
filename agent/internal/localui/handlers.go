@@ -387,11 +387,13 @@ func (s *Server) routes(mux *http.ServeMux) {
 		}
 		if lr.Transfer != nil {
 			out["transferred"] = lr.Transfer.Intent
+			out["sign_in"] = lr.Transfer.SignIn
 		}
 		if j := lr.Join; j != nil {
 			out["filled"] = true
 			out["had_layer"] = j.HadLayer
 			out["warnings"] = j.Variant.Warnings
+			out["sign_in"] = j.Variant.SignIn
 		}
 		return out, nil
 	})

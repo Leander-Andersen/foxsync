@@ -37,6 +37,7 @@ type engStore struct {
 	ctx  context.Context
 	e    *Engine
 	refs map[string]snapshot.ChunkRef
+	err  error // the first content that could not be fetched for a reason that may pass (network, server error)
 }
 
 func (s *engStore) ID(pt []byte) string { return s.e.Keys.BlobID(pt) }
@@ -46,7 +47,11 @@ func (s *engStore) Get(id string) ([]byte, error) {
 			return b, nil
 		}
 	}
-	return s.e.blob(s.ctx, id)
+	b, err := s.e.blob(s.ctx, id)
+	if err != nil && s.err == nil && !snapshotUnreadable(err) { // damaged or gone for good must not stop this layer forever
+		s.err = err
+	}
+	return b, err
 }
 
 func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, error) {
@@ -94,6 +99,12 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 		if err != nil {
 			return "", fmt.Errorf("merge: %w", err)
 		}
+		if st.err != nil {
+			// The merge falls back to "one whole file wins" when it cannot read a file it merges by content (containers,
+			// handlers, history). That is right for content that is gone, but a failed download would make up a conflict and
+			// drop one side's entries: try the whole push again later instead.
+			return "", fmt.Errorf("merge: read content: %w", st.err)
+		}
 		for _, n := range res.Notes {
 			e.warnf("merge: %s", n)
 		}
@@ -113,14 +124,25 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 		if nothingToCommit(raw, rraw, res.New) && !merge.HealsLists(res.Manifest, remoteM) {
 			return remote, nil
 		}
+		// the head's password manager entries, not this computer's or the base's: the head is what every agent compares with
+		up, err := e.carryFrozen(ctx, res.Manifest, remoteM)
+		if err != nil {
+			return "", err
+		}
+		if raw, err = up.Marshal(); err != nil {
+			return "", err
+		}
 		if err := e.uploadMerged(ctx, res, raw); err != nil {
 			return "", err
 		}
 		manID := e.Keys.BlobID(raw)
-		req := api.CommitReq{Base: &remote, ManifestBlob: manID, Size: res.Manifest.Size(), Blobs: append(res.Manifest.Blobs(), manID)}
+		req := api.CommitReq{Base: &remote, ManifestBlob: manID, Size: up.Size(), Blobs: append(up.Blobs(), manID)}
 		if c.Base != "" {
 			b := c.Base
 			req.MergeParent = &b
+		}
+		if c.Committing != nil {
+			c.Committing(manID)
 		}
 		id, err := e.API.Commit(ctx, c.ProfileID, c.Layer, req)
 		if err == nil {
