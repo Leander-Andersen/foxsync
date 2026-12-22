@@ -165,6 +165,7 @@ func kindCases() []kindCase {
 }
 
 func TestResolvedConflictMatrixKinds(t *testing.T) {
+	t.Parallel()
 	for _, kc := range kindCases() {
 		for _, action := range []string{"keep_current", "keep_other"} {
 			if action == "keep_other" && !kc.swappable {
@@ -177,7 +178,7 @@ func TestResolvedConflictMatrixKinds(t *testing.T) {
 							continue // the hand-made places.sqlite of an open computer is a file conflict of its own; not what this matrix tests
 						}
 						name := fmt.Sprintf("%s/%s/%s/resolver-open=%v/%s", kc.name, action, base, resolverOpen, oth)
-						t.Run(name, func(t *testing.T) { runMatrixKind(t, kc, action, base, resolverOpen, oth) })
+						t.Run(name, func(t *testing.T) { t.Parallel(); runMatrixKind(t, kc, action, base, resolverOpen, oth) })
 					}
 				}
 			}
@@ -186,6 +187,7 @@ func TestResolvedConflictMatrixKinds(t *testing.T) {
 }
 
 func TestNonSwappableEntryRefusesTheOtherSide(t *testing.T) {
+	t.Parallel()
 	kc := kindCases()[5]
 	r, _ := seedKindRig(t, kc)
 	cv := r.open(t, r.b)

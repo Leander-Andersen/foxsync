@@ -58,13 +58,14 @@ func keepKSetPref(t *testing.T, m state.Mapping, name, extra string) {
 }
 
 func TestResolvedConflictMatrix(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"keep_current", "keep_other"} {
 		for _, base := range []mxBase{mxOwnPlain, mxFolded, mxOther} {
 			for _, resolverOpen := range []bool{false, true} {
 				for _, oth := range []mxOther2{mxOtherClosed, mxOtherOpen, mxOtherNoFold} {
 					for _, edits := range []bool{false, true} {
 						name := fmt.Sprintf("%s/%s/resolver-open=%v/%s/other-edits=%v", action, base, resolverOpen, oth, edits)
-						t.Run(name, func(t *testing.T) { runMatrixPref(t, action, base, resolverOpen, oth, edits) })
+						t.Run(name, func(t *testing.T) { t.Parallel(); runMatrixPref(t, action, base, resolverOpen, oth, edits) })
 					}
 				}
 			}

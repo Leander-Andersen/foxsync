@@ -14,6 +14,7 @@ import (
 // The time of a change is when this computer first saw the value with its content; a browser rewriting prefs.js (a new
 // mtime, the same content) and a restore that writes the synced state back change nothing.
 func TestChangeTimesFollowContentNotFiles(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	profile := filepath.Join(home, "p.default")
 	if err := os.MkdirAll(profile, 0o700); err != nil {

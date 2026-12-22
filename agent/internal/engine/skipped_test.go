@@ -6,6 +6,7 @@ import (
 )
 
 func TestSkippedChangesLogsEachProblemOnce(t *testing.T) {
+	t.Parallel()
 	a := "skipped suggest.sqlite: cannot be read (no such collation sequence: i18n_collate (257))"
 	b := "skipped suggest.sqlite: cannot be read (database disk image is malformed)"
 	c := "skipped other.sqlite: cannot be read (x)"

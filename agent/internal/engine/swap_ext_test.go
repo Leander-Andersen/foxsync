@@ -19,6 +19,7 @@ func extManifest() *snapshot.Manifest {
 }
 
 func TestCurrentValueForAddonKinds(t *testing.T) {
+	t.Parallel()
 	man := extManifest()
 	cases := []struct {
 		c    snapshot.ConflictEntry
@@ -48,6 +49,7 @@ func TestCurrentValueForAddonKinds(t *testing.T) {
 }
 
 func TestStampSwappedDatesAddonSwaps(t *testing.T) {
+	t.Parallel()
 	for _, c := range []snapshot.ConflictEntry{
 		{Kind: "extension", Key: "extension:addon@example.org#active"},
 		{Kind: "extension-file", Key: "addon@example.org/|storage.js"},

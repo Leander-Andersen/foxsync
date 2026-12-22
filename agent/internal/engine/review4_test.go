@@ -21,6 +21,7 @@ import (
 // conflicts list back (merge.Carry copies it on every push, even a fast-forward). A resolved conflict must not be in
 // that list, or the old agent re-publishes it without the marker and it is open again on every new agent.
 func TestResolvedEntryIsNotInTheListAnOldAgentRewrites(t *testing.T) {
+	t.Parallel()
 	r := newStickRig(t)
 	setK(t, r.ma, "from-A", 100*time.Second)
 	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
@@ -58,6 +59,7 @@ func TestResolvedEntryIsNotInTheListAnOldAgentRewrites(t *testing.T) {
 
 // Merging against a lost base with the browser open must be folded, so the next rounds do not redo the keep-both merge.
 func TestLostBaseWithOpenBrowserIsFolded(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	mk, _ := crypt.NewMasterKey()
 	keys, err := crypt.DeriveKeys(mk)
@@ -131,6 +133,7 @@ func headManifestOf(t *testing.T, r *stickRig) (prefs map[string]any, bm map[str
 
 // After a fold, a pref changed in the still open browser is a change since the fold: it is pushed, not lost.
 func TestPrefChangedAfterTheFoldIsPushed(t *testing.T) {
+	t.Parallel()
 	r := newStickRig(t)
 	setK(t, r.ma, "from-A", 100*time.Second)
 	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
@@ -193,6 +196,7 @@ func writePlaces(t *testing.T, m state.Mapping, withBookmark bool) {
 
 // After a fold, a bookmark deleted in the still open browser is a deletion since the fold: it is deleted remotely too.
 func TestBookmarkDeletedAfterTheFoldIsDeletedRemotely(t *testing.T) {
+	t.Parallel()
 	r := newStickRig(t)
 	// both computers hold the same bookmark; it is in the base
 	writePlaces(t, r.ma, true)
@@ -235,6 +239,7 @@ func TestBookmarkDeletedAfterTheFoldIsDeletedRemotely(t *testing.T) {
 
 // SetBase (every push, restore, adoption) clears the folded record, so it is never used against a newer base.
 func TestSetBaseClearsTheFoldedRecord(t *testing.T) {
+	t.Parallel()
 	r := newStickRig(t)
 	if err := r.b.St.SetFolded(r.mb.Key(), "common", state.Folded{Base: "01M0000000000000000000000A", Snapshot: "x", BlobID: "b", Sealed: []byte("s")}); err != nil {
 		t.Fatal(err)
@@ -253,6 +258,7 @@ func TestSetBaseClearsTheFoldedRecord(t *testing.T) {
 // Reading the folded record (status --changes does it without the profile lock) never deletes anything; a record that
 // belongs to another base is only ignored.
 func TestLoadFoldedDoesNotDeleteAStaleRecord(t *testing.T) {
+	t.Parallel()
 	r := newStickRig(t)
 	setK(t, r.ma, "from-A", 100*time.Second)
 	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
@@ -274,6 +280,7 @@ func TestLoadFoldedDoesNotDeleteAStaleRecord(t *testing.T) {
 
 // A record file that was copied from another base, layer or profile is recognised by the identity sealed inside it.
 func TestFoldedRecordIsBoundToItsBaseLayerAndProfile(t *testing.T) {
+	t.Parallel()
 	r := newStickRig(t)
 	setK(t, r.ma, "from-A", 100*time.Second)
 	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
@@ -312,6 +319,7 @@ func TestFoldedRecordIsBoundToItsBaseLayerAndProfile(t *testing.T) {
 // Removing a mapping outside sync.go (deleting the profile, a deleted-on-server notice, a failed variant) forgets its
 // folded records and change times.
 func TestRemovingAMappingForgetsItsFoldedRecords(t *testing.T) {
+	t.Parallel()
 	r := newStickRig(t)
 	rec := state.Folded{Base: "01M0000000000000000000000A", Snapshot: "x", BlobID: "b", Sealed: []byte("s")}
 	if err := r.b.St.SetFolded(r.mb.Key(), "common", rec); err != nil {
@@ -329,6 +337,7 @@ func TestRemovingAMappingForgetsItsFoldedRecords(t *testing.T) {
 // "Use this computer's copy" commits over the head: the conflict lists come from the head, not from this computer's
 // older base. Otherwise an entry the owner resolved meanwhile (open in the old base) comes back as open.
 func TestUseLocalKeepsResolvedConflictsResolved(t *testing.T) {
+	t.Parallel()
 	r := newStickRig(t)
 	setK(t, r.ma, "from-A", 100*time.Second)
 	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {

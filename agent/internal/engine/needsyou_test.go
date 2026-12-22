@@ -11,6 +11,7 @@ import (
 // The badge counts exactly what the list shows under "Needs you", including entries that cannot be swapped, and not
 // auto-resolved ones or decisions.
 func TestBadgeCountEqualsNeedsYouList(t *testing.T) {
+	t.Parallel()
 	r := newStickRig(t)
 	_, _, man, err := r.a.LoadHeadManifest(r.ctx, r.ma.LogicalID, "common", r.head())
 	if err != nil {

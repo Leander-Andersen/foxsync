@@ -253,6 +253,7 @@ type fzWorld struct {
 	bad    []string
 	log    func(f string, a ...any)
 	now    time.Time
+	mode   os.FileMode
 	mans   map[string]*snapshot.Manifest
 	last   map[string]string         // computer -> what its newest snapshot changed
 	evAt   map[string]map[string]int // snapshot -> item -> event it holds
@@ -299,13 +300,16 @@ func (w *fzWorld) flag(cat, f string, a ...any) {
 
 func fzDev2Name(i int) string { return string(rune('A' + i)) }
 
-func newFzWorld(t *testing.T) *fzWorld {
+func newFzWorld(t *testing.T) *fzWorld { return newFzWorldMode(t, fzMode) }
+
+// newFzWorldMode: a world whose browsers write files with these permissions.
+func newFzWorldMode(t *testing.T, mode os.FileMode) *fzWorld {
 	mk, _ := crypt.NewMasterKey()
 	keys, err := crypt.DeriveKeys(mk)
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &fzWorld{t: t, ctx: context.Background(), ms: &memServer{heads: map[string]string{}, snaps: map[string]map[string]any{}, blobs: map[string][]byte{}},
+	w := &fzWorld{mode: mode, t: t, ctx: context.Background(), ms: &memServer{heads: map[string]string{}, snaps: map[string]map[string]any{}, blobs: map[string][]byte{}},
 		g: fzGraph{map[string][]fzEvent{}}, head: map[string]int{}, blobs: map[string]string{}, log: func(string, ...any) {}, now: time.Now().Add(-10 * time.Hour), mans: map[string]*snapshot.Manifest{}, last: map[string]string{}, evAt: map[string]map[string]int{}}
 	inner := w.ms.handler(t)
 	w.srv = httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
@@ -423,8 +427,8 @@ func (w *fzWorld) put(d *fzDev, rel string, b []byte) {
 	p := filepath.Join(d.m.Path, rel)
 	_ = os.MkdirAll(filepath.Dir(p), 0o755)
 	mode := os.FileMode(0o644)
-	if fzMode != 0 {
-		mode = fzMode
+	if w.mode != 0 {
+		mode = w.mode
 	}
 	if err := os.WriteFile(p, b, mode); err != nil {
 		w.t.Fatal(err)
@@ -1168,6 +1172,7 @@ func fzEnv(name string, def int) int {
 }
 
 func TestFuzzConflicts(t *testing.T) {
+	t.Parallel()
 	steps := fzEnv("FOXSYNC_FUZZ_STEPS", 60)
 	from, n := fzEnv("FOXSYNC_FUZZ_FROM", 1), fzEnv("FOXSYNC_FUZZ_SEEDS", 0)
 	if s := fzEnv("FOXSYNC_FUZZ_SEED", 0); s > 0 {

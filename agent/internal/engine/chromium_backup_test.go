@@ -9,6 +9,7 @@ import (
 // Two new profiles reserved back to back (within the same millisecond) keep two backups of Local State: the second
 // must not overwrite the first, which is the only copy of the state before both changes.
 func TestReserveChromiumProfileKeepsEveryBackup(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "Local State"), []byte(`{"profile":{"info_cache":{}}}`), 0o600); err != nil {
 		t.Fatal(err)

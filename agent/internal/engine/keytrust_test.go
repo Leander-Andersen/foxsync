@@ -43,6 +43,7 @@ func meOffering(t *testing.T, pub string, endorsements []api.Endorsement, keys .
 }
 
 func TestServerKeyIsNotTrustedWithoutProof(t *testing.T) {
+	t.Parallel()
 	st := trustState(t)
 	ident, _ := crypt.GenerateDeviceIdentity()
 	pub := ident.Recipient().String()
@@ -70,6 +71,7 @@ func TestServerKeyIsNotTrustedWithoutProof(t *testing.T) {
 }
 
 func TestEndorsedKeyIsTrustedAndChains(t *testing.T) {
+	t.Parallel()
 	st := trustState(t)
 	ident, _ := crypt.GenerateDeviceIdentity()
 	pub := ident.Recipient().String()
@@ -91,6 +93,7 @@ func TestEndorsedKeyIsTrustedAndChains(t *testing.T) {
 }
 
 func TestForgedOrMisboundEndorsementIsIgnored(t *testing.T) {
+	t.Parallel()
 	st := trustState(t)
 	ident, _ := crypt.GenerateDeviceIdentity()
 	pub := ident.Recipient().String()
@@ -113,6 +116,7 @@ func TestForgedOrMisboundEndorsementIsIgnored(t *testing.T) {
 }
 
 func TestFirstKeyByShareNeedsConfirmation(t *testing.T) {
+	t.Parallel()
 	st := trustState(t)
 	ident, _ := crypt.GenerateDeviceIdentity()
 	pub := ident.Recipient().String()
@@ -124,6 +128,7 @@ func TestFirstKeyByShareNeedsConfirmation(t *testing.T) {
 }
 
 func TestUpgradeTrustsExistingKeys(t *testing.T) {
+	t.Parallel()
 	st := trustState(t)
 	k := newOffer(t)
 	if _, err := st.AddKey(k.id, k.mk); err != nil { // as an older version stored it
@@ -138,6 +143,7 @@ func TestUpgradeTrustsExistingKeys(t *testing.T) {
 }
 
 func TestKeyPinNeverChanges(t *testing.T) {
+	t.Parallel()
 	st := trustState(t)
 	pin, err := st.SetProfileKeyPin("P1", "K1")
 	if err != nil || pin != "K1" {
@@ -158,6 +164,7 @@ func TestKeyPinNeverChanges(t *testing.T) {
 }
 
 func TestGenerationsOnlyGoUp(t *testing.T) {
+	t.Parallel()
 	st := trustState(t)
 	_ = st.NoteGen("P", "common", 5)
 	_ = st.NoteGen("P", "common", 3)

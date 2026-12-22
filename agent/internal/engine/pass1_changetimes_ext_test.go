@@ -36,6 +36,7 @@ func extFoo(t *testing.T, r *stickRig) string {
 }
 
 func TestLostChangeTimesDoNotLetStaleExtensionSettingBeatDecision(t *testing.T) {
+	t.Parallel()
 	r := newStickRig(t)
 	writeAddon(t, r.ma, false)
 	setFoo(t, r.ma, "base", 1000*time.Second)

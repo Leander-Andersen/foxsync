@@ -27,6 +27,7 @@ func ringState(t *testing.T, n int) (*state.State, []string, []crypt.MasterKey) 
 }
 
 func TestRecoveryKeysPrimaryFirstAndRoundTrip(t *testing.T) {
+	t.Parallel()
 	st, ids, mks := ringState(t, 3)
 	got, err := RecoveryKeys(st, ids[2], "")
 	if err != nil || len(got) != 3 {
@@ -55,6 +56,7 @@ func TestRecoveryKeysPrimaryFirstAndRoundTrip(t *testing.T) {
 }
 
 func TestRecoveryKeysSingleKeyIsPrimary(t *testing.T) {
+	t.Parallel()
 	st, ids, _ := ringState(t, 1)
 	got, err := RecoveryKeys(st, "", "")
 	if err != nil || len(got) != 1 || !got[0].Primary || got[0].KeyID != ids[0] {
@@ -72,6 +74,7 @@ func indexOf(l []string, s string) int {
 }
 
 func TestFriendlyRecoveryErrors(t *testing.T) {
+	t.Parallel()
 	st, ids, mks := ringState(t, 1)
 	_ = st
 	good, _ := crypt.EncodeRecoveryKey(ids[0], mks[0])

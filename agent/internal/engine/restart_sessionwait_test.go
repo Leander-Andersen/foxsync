@@ -9,6 +9,7 @@ import (
 )
 
 func TestWaitSessionSave(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 
