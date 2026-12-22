@@ -728,6 +728,9 @@ func (w *fzWorld) examine(op fzOp, owner bool, src ...string) (commits map[strin
 				if len(src) > 0 {
 					from = w.evAt[src[0]][name] // the version that was made current
 				}
+				if at := w.d[di].at[name]; op.Kind == "uselocal" && w.g.ev[name][at].val == v {
+					from = at
+				}
 				w.head[name] = w.g.add(name, v, dev+" owner", from, w.head[name])
 				continue
 			}
@@ -864,7 +867,7 @@ func (w *fzWorld) step(op fzOp) {
 			q := `PRAGMA journal_mode=WAL; `
 			if op.Arg == 0 && it.name == "db-a" {
 				q = `PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT;`
-				d.locked = true
+				d.locked, d.owed = true, d.dirty
 			}
 			if _, err := db.Exec(q); err != nil {
 				w.t.Fatal(err)
