@@ -202,17 +202,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	if err != nil {
 		return res, err
 	}
-	if l.Target == policy.Common && e.freshMapping(m).BookmarksPending {
-		// The synced bookmarks never made it into this profile, so its places.sqlite is a tree foxsync did not
-		// write (a browser's fresh default set). Bookmarks stay exactly as in the base: no change is derived from
-		// it, and nothing is tombstoned (merge.Carry sees every base bookmark as still present).
-		man.Bookmarks = nil
-		if baseM != nil {
-			man.Bookmarks = baseM.Bookmarks
-		}
-	}
-	st.CarryDeferred(man, baseM, l.Target)
-	snapshot.CarryUnstorable(man, baseM)
+	e.carryBase(m, st, l, man, baseM)
 	res.Deferred = st.DeferredFor(l.Target)
 	res.Skipped = st.SkippedFor(l.Target)
 	// remembered per profile and layer: plain `status` and the GUI show it, the daemon logs only changes
@@ -351,6 +341,22 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	res.Snapshot = id
 	res.Head = id
 	return res, nil
+}
+
+// carryBase fills man with what comes from the base instead of the profile. A push, "use this computer's copy" and
+// the comparison (status --changes, doctor) prepare their manifest with it alike.
+func (e *Engine) carryBase(m state.Mapping, st *snapshot.Staged, l layerSpec, man, baseM *snapshot.Manifest) {
+	if l.Target == policy.Common && e.freshMapping(m).BookmarksPending {
+		// The synced bookmarks never made it into this profile, so its places.sqlite is a tree foxsync did not
+		// write (a browser's fresh default set). Bookmarks stay exactly as in the base: no change is derived from
+		// it, and nothing is tombstoned (merge.Carry sees every base bookmark as still present).
+		man.Bookmarks = nil
+		if baseM != nil {
+			man.Bookmarks = baseM.Bookmarks
+		}
+	}
+	st.CarryDeferred(man, baseM, l.Target)
+	snapshot.CarryUnstorable(man, baseM)
 }
 
 // SkippedOf merges the "skipped <file>: cannot be read (...)" warnings of all layer results (sorted, unique).

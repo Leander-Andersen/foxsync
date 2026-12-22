@@ -620,6 +620,15 @@ func (s *State) SetTime(kind, mappingKey string, ms int64) error {
 	return s.updateKV("times.json", func(m kv) { m[kind+"/"+mappingKey] = fmt.Sprint(ms) })
 }
 
+// SetTimes records the same time under several "kind/key" names in one write.
+func (s *State) SetTimes(ms int64, names ...string) error {
+	return s.updateKV("times.json", func(m kv) {
+		for _, n := range names {
+			m[n] = fmt.Sprint(ms)
+		}
+	})
+}
+
 // ---- daemon log (content-free key=value lines) ----
 
 func (s *State) DaemonLogPath() string { return s.dataPath("daemon.log") }

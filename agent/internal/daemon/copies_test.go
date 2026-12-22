@@ -55,7 +55,7 @@ func TestASmallCommitDoesNotEndARefusalWhileAFileWaits(t *testing.T) {
 	work := state.Mapping{LogicalID: "w", Path: "/p/work", Family: "firefox"}
 	d.fail(&watch{}, work, "push", &api.APIError{Status: 429, Code: "quota_exceeded", Quota: "storage_bytes"})
 	d.clearQuota(work, []engine.LayerResult{{Status: engine.StPushed}, {Status: engine.StUnchanged, Deferred: []string{"content-prefs.sqlite"}}})
-	if n, err := d.St.RawQuotaNote(); err != nil || n == nil || !slices.Equal(n.Copies, []string{work.Key()}) {
+	if n, err := d.St.RawQuotaNote(); err != nil || n == nil || !slices.Equal(n.Copies, []string{work.Key()}) || !n.Passed {
 		t.Fatalf("the note went although a file still waits: %+v %v", n, err)
 	}
 }

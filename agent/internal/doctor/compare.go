@@ -4,19 +4,26 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"foxsync/internal/crypt"
+	"foxsync/internal/discover"
 	"foxsync/internal/engine"
+	"foxsync/internal/policy"
+	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
 )
 
 // comparison is one linked profile folder compared with what was last synced (engine.CompareProfile, the comparison of
 // `foxsync status --changes`). err: it could not be done, so nothing is known about the folder.
 type comparison struct {
-	layers map[string]engine.LocalState
-	err    error
+	layers   map[string]engine.LocalState
+	warnings []string // of the staging: what is not synced as it is
+	err      error
 }
 
 // compare stages a private copy of the profile under a temporary folder of its own, which is removed again whatever
@@ -37,6 +44,12 @@ func (r *run) compare(ctx context.Context, cfg *state.Config, s *session, m stat
 	if err != nil {
 		return comparison{err: err}
 	}
+	removeLeftovers(e.TempDir, e.Now())
+	if need := stagingNeed(m, s.policy); need > 0 {
+		if free, ok := e.FreeSpace(tempDir(e.TempDir)); ok && free < need {
+			return comparison{err: fmt.Errorf("the folder for temporary files has %d MB free and the copy needs up to %d MB", free>>20, need>>20)}
+		}
+	}
 	tmp, err := os.MkdirTemp(e.TempDir, "foxsync-doctor-") // 0700
 	if err != nil {
 		return comparison{err: err}
@@ -47,12 +60,54 @@ func (r *run) compare(ctx context.Context, cfg *state.Config, s *session, m stat
 	}
 	cctx, cancel := context.WithTimeout(ctx, e.CompareTimeout)
 	defer cancel()
-	layers, err := engine.NewReadOnly(e.St, cfg, s.client, s.policy, tmp).CompareProfile(cctx, m, keys)
+	layers, warnings, err := engine.NewReadOnly(e.St, cfg, s.client, s.policy, tmp).CompareProfile(cctx, m, keys)
 	switch {
 	case ctx.Err() != nil:
 		return comparison{err: errors.New("doctor was interrupted")}
 	case errors.Is(cctx.Err(), context.DeadlineExceeded):
 		return comparison{err: fmt.Errorf("comparing it took more than %s", e.CompareTimeout.Round(time.Second))}
 	}
-	return comparison{layers: layers, err: err}
+	return comparison{layers: layers, warnings: warnings, err: err}
+}
+
+func tempDir(dir string) string {
+	if dir == "" {
+		return os.TempDir()
+	}
+	return dir
+}
+
+// stagingNeed is how much room comparing the profile can take: a copy of everything that syncs, a second one of the
+// largest file while a database is rewritten, and some slack. 0: the folder cannot be walked (the comparison says why).
+func stagingNeed(m state.Mapping, pol *policy.Policy) int64 {
+	walk := snapshot.Walk
+	if discover.IsChromium(m.Family) {
+		walk = snapshot.WalkChromium
+	}
+	var total, largest int64
+	err := walk(m.Path, pol, func(_, _ string, fi fs.FileInfo, _ policy.Result) error {
+		total += fi.Size()
+		largest = max(largest, fi.Size())
+		return nil
+	})
+	if err != nil {
+		return 0
+	}
+	return total + 2*largest + 64<<20
+}
+
+// removeLeftovers removes the copies a killed doctor of this user left behind.
+func removeLeftovers(dir string, now time.Time) {
+	entries, err := os.ReadDir(tempDir(dir))
+	if err != nil {
+		return
+	}
+	for _, x := range entries {
+		if !x.IsDir() || !strings.HasPrefix(x.Name(), "foxsync-doctor-") {
+			continue
+		}
+		if fi, err := x.Info(); err == nil && ownedByUser(fi) && now.Sub(fi.ModTime()) > 24*time.Hour {
+			_ = os.RemoveAll(filepath.Join(tempDir(dir), x.Name()))
+		}
+	}
 }

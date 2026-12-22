@@ -22,6 +22,8 @@ type QuotaNote struct {
 	// Copies are the profile copies (Mapping.Key) that were refused and have not got through since. Empty in notes of
 	// older versions.
 	Copies []string `json:"copies,omitempty"`
+	// Passed: something was committed since the refusal, so what it refused only may still be waiting.
+	Passed bool `json:"passed,omitempty"`
 }
 
 // RunningVersion is the version of the program that reads the note (set by main). A "too old" note written by another

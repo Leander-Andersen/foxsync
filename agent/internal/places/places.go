@@ -189,7 +189,7 @@ func BackupOwn(src, dst string) error {
 		_ = os.Remove(dst)
 		return fmt.Errorf("sqlite backup of %s: %w", filepath.Base(src), err)
 	}
-	return nil
+	return canonHeader(dst)
 }
 
 // UserVersion returns PRAGMA user_version.

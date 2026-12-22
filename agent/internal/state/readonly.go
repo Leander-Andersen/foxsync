@@ -32,16 +32,6 @@ func (s *State) KeyringReadOnly() (map[string]crypt.MasterKey, error) {
 // DataPath is the path of a file in the data directory (no file is created). Read-only callers use it to look.
 func (s *State) DataPath(name ...string) string { return s.dataPath(name...) }
 
-// FoldedModTime says when the folded record of (mapping key, layer) was written (ok false: there is none). It reads
-// the file's modification time and nothing else.
-func (s *State) FoldedModTime(key, layer string) (ok bool, unixSec int64) {
-	fi, err := os.Stat(s.foldedPath(key, layer))
-	if err != nil {
-		return false, 0
-	}
-	return true, fi.ModTime().Unix()
-}
-
 // RawQuotaNote is the recorded refusal whatever version wrote it and however old it is (nil: there is none).
 func (s *State) RawQuotaNote() (*QuotaNote, error) {
 	var n QuotaNote

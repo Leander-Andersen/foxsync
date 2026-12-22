@@ -986,6 +986,9 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 		case "push":
 			res, err := e.PushProfile(ctx, m)
 			printPush(out, res)
+			if err == nil {
+				e.NoteRound(m)
+			}
 			if err != nil {
 				var ce *engine.ConflictError
 				if errors.As(err, &ce) {

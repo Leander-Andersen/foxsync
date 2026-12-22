@@ -417,6 +417,10 @@ func TestFirstTransferWaitingForTheBrowser(t *testing.T) {
 	// browser closed: due now; with nothing running it is a warning
 	r.inUse[m.Path] = false
 	_ = r.st.SetTime("sync", "device", time.Now().UnixMilli())
+	if x := r.want(r.run(), "sync.first_transfer", Warn); !x.Unchecked {
+		t.Fatalf("no round of this copy is recorded: %s", x.Message)
+	}
+	_ = r.st.SetTime("sync", m.Key(), time.Now().UnixMilli())
 	r.want(r.run(), "sync.first_transfer", Pass)
 	r.locks["daemon.lock"] = platform.LockFree
 	r.want(r.run(), "sync.first_transfer", Warn)

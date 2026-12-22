@@ -817,6 +817,9 @@ func (s *Server) runSync(ctx context.Context, e *engine.Engine, ms []state.Mappi
 			}
 		case "push":
 			res, err := e.PushProfile(ctx, m)
+			if err == nil {
+				e.NoteRound(m)
+			}
 			mo.Deferred = engine.DeferredOf(res)
 			mo.Warnings = engine.SkippedOf(res)
 			for _, r := range res {

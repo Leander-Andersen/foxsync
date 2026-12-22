@@ -684,7 +684,12 @@ func (d *Daemon) clearQuota(m state.Mapping, res []engine.LayerResult) {
 		return
 	}
 	if len(engine.DeferredOf(res)) > 0 {
-		return // something of this copy is still waiting, perhaps the very file that was refused
+		// something of this copy is still waiting, perhaps the very file that was refused
+		if committed && !n.Passed {
+			n.Passed, n.Message = true, "A usage limit was reached earlier; what it refused may still be waiting."
+			_ = d.St.SaveQuotaNote(n)
+		}
+		return
 	}
 	left := slices.DeleteFunc(slices.Clone(n.Copies), func(k string) bool {
 		return k == m.Key() || d.eng != nil && d.eng.Cfg != nil && !slices.ContainsFunc(d.eng.Cfg.Mappings, func(x state.Mapping) bool { return x.Key() == k })
@@ -954,7 +959,7 @@ func (d *Daemon) push(ctx context.Context, e *engine.Engine, m state.Mapping, w 
 	default:
 		d.ok(w)
 		d.clearQuota(m, res)
-		e.NotePushed()
+		e.NotePushed(m)
 		d.logResults("pushed while running", m, res)
 		d.checkWaiting(ctx, e, m, w)
 	}

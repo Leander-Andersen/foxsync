@@ -9,7 +9,6 @@ import (
 
 	"foxsync/internal/api"
 	"foxsync/internal/merge"
-	"foxsync/internal/policy"
 	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
 )
@@ -181,15 +180,7 @@ func (e *Engine) useLocalLayer(ctx context.Context, m state.Mapping, st *snapsho
 	if err != nil {
 		return res, err
 	}
-	if l.Target == policy.Common && e.freshMapping(m).BookmarksPending {
-		// the browser's default bookmarks are not this profile's bookmarks: keep the last synced set
-		man.Bookmarks = nil
-		if baseM != nil {
-			man.Bookmarks = baseM.Bookmarks
-		}
-	}
-	st.CarryDeferred(man, baseM, l.Target)
-	snapshot.CarryUnstorable(man, baseM)
+	e.carryBase(m, st, l, man, baseM)
 	merge.Carry(man, baseM, time.Now().Unix())
 	e.withLook(m, man, baseM, l.Target)
 	man.Stabilise(baseM)

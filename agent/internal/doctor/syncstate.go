@@ -4,19 +4,17 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
-	"foxsync/internal/discover"
 	"foxsync/internal/state"
 	"foxsync/internal/textsafe"
 )
 
 // Something that waits is not broken by that: it is fine while there is a normal reason. These are the limits after
-// which it is not. Everything they are measured from is a fact: when a file was changed, when the server got a version,
-// when the browser last wrote its settings (it does so on closing), when a round last succeeded, when the computer woke.
+// which it is not. They are measured from when a push or sync of that profile copy last went through, and from no earlier
+// than the computer started or woke and a pause ended. File times say nothing about that and are not used.
 const (
 	waitLimit   = time.Hour        // longer than the check of a closed profile (30 min) and the push interval
 	wakeGrace   = 45 * time.Minute // after the computer started or woke, for its first round
@@ -30,6 +28,7 @@ type syncRun struct {
 	logged bool  // a log exists
 	logErr error // it could not be read
 	awake  time.Time
+	since  time.Time // awake, or the end of a pause when that is later: nothing has waited from before
 	limit  time.Duration
 	cmp    map[string]comparison // mapping key -> the profile folder compared
 }
@@ -68,8 +67,11 @@ func (r *run) checkSync(ctx context.Context, cfg *state.Config, maps []state.Map
 	sr := &syncRun{cmp: map[string]comparison{}, limit: waitLimit}
 	sr.lines, sr.logged, sr.logErr = readLog(e.St)
 	sr.awake = awakeSince(sr.lines, e.BootTime())
-	if push, _ := e.St.EffectiveIntervals(cfg, 0, 0); 3*push.Every > sr.limit {
-		sr.limit = 3 * push.Every
+	push, poll := e.St.EffectiveIntervals(cfg, 0, 0)
+	sr.limit = max(sr.limit, 3*push.Every, 3*poll.Every)
+	sr.since = sr.awake
+	if t := time.UnixMilli(e.St.Time("resume", "device")); t.After(sr.since) && e.St.Time("resume", "device") > 0 {
+		sr.since = t
 	}
 
 	heads := map[string]map[string]*string{}
@@ -138,56 +140,35 @@ func (r *run) bgWords() string {
 	return "cannot be seen from here"
 }
 
-// closedSince is when the browser last wrote the profile's settings, which it does when it closes.
-func closedSince(m state.Mapping) time.Time {
-	name := "prefs.js"
-	if discover.IsChromium(m.Family) {
-		name = "Preferences"
+// overdue says whether something of this copy that waits has waited too long: no push or sync of it has gone through
+// for longer than the limit. known is false when none is recorded, or only one in the future (the clock was changed).
+func (r *run) overdue(sr *syncRun, m state.Mapping) (late bool, waited time.Duration, known bool) {
+	last := r.env.St.Time("sync", m.Key())
+	good := time.UnixMilli(last)
+	if last <= 0 || good.Sub(r.env.Now()) > 5*time.Minute {
+		return false, 0, false
 	}
-	if fi, err := os.Stat(filepath.Join(m.Path, name)); err == nil {
-		return fi.ModTime()
+	if sr.since.After(good) {
+		good = sr.since
 	}
-	return time.Time{}
+	waited = r.env.Now().Sub(good)
+	return waited > sr.limit, waited, true
 }
 
-// overdue says whether something that has waited since then (zero: not known) has waited too long, and for how long.
-// The wait cannot have begun before the computer woke, nor, for a closed browser, before it closed. However young the
-// change, it is also too long when no round of the background sync has succeeded for that long.
-func (r *run) overdue(sr *syncRun, m state.Mapping, inUse bool, since time.Time) (bool, time.Duration) {
-	now := r.env.Now()
-	if !inUse {
-		if c := closedSince(m); c.After(since) {
-			since = c
-		}
-	}
-	var waited time.Duration
-	if !since.IsZero() {
-		if sr.awake.After(since) {
-			since = sr.awake
-		}
-		waited = now.Sub(since)
-	}
-	if last := r.env.St.Time("sync", "device"); last > 0 {
-		good := time.UnixMilli(last)
-		if sr.awake.After(good) {
-			good = sr.awake
-		}
-		if d := now.Sub(good); d > sr.limit && d > waited {
-			waited = d
-		}
-	}
-	return waited > sr.limit, waited
-}
+// unrecorded is said when nothing tells how long something has been waiting.
+const unrecorded = "no successful push or sync of this profile is recorded here yet, so how long this has been waiting is not known."
 
 func (r *run) firstTransfer(sr *syncRun, m state.Mapping, sub string, inUse bool) {
 	const id = "sync.first_transfer"
 	word := map[string]string{state.TransferAdopt: "replace its files with the synced copy", state.TransferMerge: "merge with the synced copy"}[m.FirstTransfer]
-	late, waited := r.overdue(sr, m, inUse, time.Time{})
+	late, waited, known := r.overdue(sr, m)
 	switch {
 	case inUse:
 		r.pass(id, GSync, sub, "Waiting for "+browserTitle(m.Family)+" to close, then foxsync will "+word+".")
 	case r.bg != bgRunning:
 		r.warn(id, GSync, sub, "Joining the synced profile is waiting, and the background sync "+r.bgWords()+".", "Run: foxsync sync")
+	case !known:
+		r.unchecked(id, GSync, sub, unrecorded+" Joining the synced profile is due."+lastProblem(sr.lines, m, r.env.Now()))
 	case late:
 		r.warn(id, GSync, sub, "Joining the synced profile has been waiting for "+ago(waited)+" although "+browserTitle(m.Family)+" is closed."+lastProblem(sr.lines, m, r.env.Now()), "Run: foxsync sync, and read what it says.")
 	default:
@@ -208,10 +189,18 @@ func (r *run) checkSkipped(sr *syncRun, maps []state.Mapping) {
 			continue
 		}
 		looked++
+		if n := len(c.warnings); n > 0 {
+			bad++
+			said := textsafe.Clean(strings.Join(c.warnings[:min(n, 3)], "; "))
+			if n > 3 {
+				said += "; and " + itoaN(n-3) + " more"
+			}
+			r.warn(id, GSync, familyTitle(m), "Not everything here is synced as it is: "+said+".", "Run: foxsync push, which says the same; the synced copy keeps what it had of these.")
+		}
 		for _, layer := range []string{"common", m.Family} {
 			if n := len(c.layers[layer].Skipped); n > 0 {
 				bad++
-				r.warn(id, GSync, familyTitle(m)+", "+layerWords(layer), itoaN(n)+" file(s) cannot be read and are left out, so the server has an older version of them or none.",
+				r.warn(id, GSync, familyTitle(m)+", "+layerWords(layer), itoaN(n)+" file(s) cannot be read or are too large and are left out, so the server has an older version of them or none.",
 					"Run: foxsync status --changes, which names them; then repair their permissions or close whatever holds them.")
 			}
 		}
@@ -262,7 +251,7 @@ func (r *run) checkQuota(sr *syncRun, maps []state.Mapping) {
 	if msg == "" || len(msg) > 400 {
 		msg = "A usage limit of this account was reached."
 	}
-	if e.Now().Before(time.UnixMilli(n.RetryAt).Add(quotaSlack)) {
+	if !n.Passed && e.Now().Before(time.UnixMilli(n.RetryAt).Add(quotaSlack)) {
 		r.fail(id, GSync, sub, "Uploads are refused: "+msg, "Free space or wait, as the message says, then run: foxsync sync")
 		return
 	}
@@ -326,41 +315,24 @@ func (r *run) layerState(ctx context.Context, s *session, sr *syncRun, m state.M
 	}
 
 	var what []string
-	var late bool
-	var waited time.Duration
-	note := func(since time.Time) {
-		l, d := r.overdue(sr, m, inUse, since)
-		late, waited = late || l, max(waited, d)
-	}
 	if local.Changed {
 		what = append(what, "changes made here are waiting to go up")
-		if !behind || !inUse {
-			note(local.Oldest)
-		}
 	}
 	if behind {
 		folded, ok := e.St.Folded(m.Key(), layer)
 		switch {
 		case ok && folded.Base == base:
 			what = append(what, "a merge that was uploaded is waiting to be written here")
-			if !inUse {
-				_, at := e.St.FoldedModTime(m.Key(), layer)
-				note(time.Unix(at, 0))
-			}
 		default:
-			relation, since, err := r.relation(ctx, s, m, layer, base)
+			relation, err := r.relation(ctx, s, m, layer, base)
 			if err != nil {
-				r.unchecked(id, GSync, sub, "the server has a newer version, and how long it has been waiting could not be read ("+short(err)+").")
+				r.unchecked(id, GSync, sub, "the server has a newer version, and how it stands to this computer's could not be read ("+short(err)+").")
 				return
 			}
 			what = append(what, relation)
-			if !inUse {
-				note(since)
-			} else if local.Changed {
-				note(local.Oldest)
-			}
 		}
 	}
+	late, waited, known := r.overdue(sr, m)
 	msg := strings.Join(what, "; ") + "."
 	msg = strings.ToUpper(msg[:1]) + msg[1:] + left
 	switch {
@@ -368,8 +340,10 @@ func (r *run) layerState(ctx context.Context, s *session, sr *syncRun, m state.M
 		r.pass(id, GSync, sub, msg+" It waits because syncing is paused.")
 	case r.bg == bgStopped || (!inUse && r.bg != bgRunning):
 		r.warn(id, GSync, sub, msg+" The background sync "+r.bgWords()+".", "Run: foxsync sync")
+	case !known:
+		r.unchecked(id, GSync, sub, unrecorded+" "+msg+lastProblem(sr.lines, m, e.Now()))
 	case late:
-		r.warn(id, GSync, sub, msg+" It has been waiting for "+ago(waited)+"."+lastProblem(sr.lines, m, e.Now()), "Run: foxsync sync, and read what it says.")
+		r.warn(id, GSync, sub, msg+" No push or sync of this profile has gone through for "+ago(waited)+"."+lastProblem(sr.lines, m, e.Now()), "Run: foxsync sync, and read what it says.")
 	case inUse && !local.Changed:
 		r.pass(id, GSync, sub, msg+" That is done when "+browser+" closes.")
 	case inUse && behind:
@@ -382,30 +356,28 @@ func (r *run) layerState(ctx context.Context, s *session, sr *syncRun, m state.M
 }
 
 // relation says how this computer's base stands to the server's history (n newer versions, or "history differs") and
-// since when there has been something newer than the base.
-func (r *run) relation(ctx context.Context, s *session, m state.Mapping, layer, base string) (string, time.Time, error) {
+func (r *run) relation(ctx context.Context, s *session, m state.Mapping, layer, base string) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, r.env.CallTimeout)
 	defer cancel()
 	snaps, err := s.client.ListSnapshots(cctx, m.LogicalID, layer, 100)
 	if err != nil {
-		return "", time.Time{}, err
+		return "", err
 	}
 	if len(snaps) == 0 {
-		return "", time.Time{}, errors.New("the server listed no versions")
+		return "", errors.New("the server listed no versions")
 	}
-	at := func(i int) time.Time { return time.UnixMilli(snaps[i].CreatedAt) }
 	for i, sn := range snaps {
 		if sn.ID == base && i > 0 {
 			if i == 1 {
-				return "the server has 1 newer version", at(0), nil
+				return "the server has 1 newer version", nil
 			}
-			return "the server has " + itoaN(i) + " newer versions", at(i - 1), nil
+			return "the server has " + itoaN(i) + " newer versions", nil
 		}
 	}
 	if base == "" {
-		return "the server has data this computer has not brought in", at(len(snaps) - 1), nil
+		return "the server has data this computer has not brought in", nil
 	}
-	return "the server's history has moved on (both sides changed)", at(len(snaps) - 1), nil
+	return "the server's history has moved on (both sides changed)", nil
 }
 
 func (r *run) checkLastSuccess(sr *syncRun, maps []state.Mapping) {

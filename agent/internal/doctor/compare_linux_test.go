@@ -75,7 +75,7 @@ func (r *rig) aged(m state.Mapping, d time.Duration) {
 		sn["created_at"] = at.UnixMilli()
 	}
 	r.mu.Unlock()
-	if err := r.st.SetTime("sync", "device", at.UnixMilli()); err != nil {
+	if err := r.st.SetTimes(at.UnixMilli(), "sync/device", "sync/"+m.Key()); err != nil {
 		r.t.Fatal(err)
 	}
 }
@@ -155,13 +155,13 @@ func TestVerdictFollowsTheRealState(t *testing.T) {
 		{"in sync, open", nil, true, time.Minute, Pass, "In sync"},
 		{"in sync, open, for long", nil, true, long, Pass, "In sync"},
 		{"local changes, closed", change, false, time.Minute, Pass, "waiting to go up"},
-		{"local changes, closed, for long", change, false, long, Warn, "waiting for 3 hours"},
+		{"local changes, closed, for long", change, false, long, Warn, "gone through for 3 hours"},
 		{"local changes, open", change, true, time.Minute, Pass, "next push"},
-		{"local changes, open, for long", change, true, long, Warn, "waiting for 3 hours"},
+		{"local changes, open, for long", change, true, long, Warn, "gone through for 3 hours"},
 		{"server newer, closed", (*rig).serverMovesOn, false, time.Minute, Pass, "newer version"},
 		{"server newer, closed, for long", (*rig).serverMovesOn, false, long, Warn, "newer version"},
 		{"server newer, open", (*rig).serverMovesOn, true, time.Minute, Pass, "when Firefox closes"},
-		{"server newer, open, for long", (*rig).serverMovesOn, true, long, Pass, "when Firefox closes"},
+		{"server newer, open, for long", (*rig).serverMovesOn, true, long, Warn, "gone through for 3 hours"},
 		{"unreadable, closed", unreadable, false, time.Minute, Warn, "cannot be read and were not checked"},
 		{"unreadable, open, for long", unreadable, true, long, Warn, "cannot be read and were not checked"},
 	}
@@ -216,7 +216,7 @@ func TestAJustClosedBrowserIsGivenTime(t *testing.T) {
 	r.aged(m, long)
 	now := time.Now()
 	_ = os.Chtimes(filepath.Join(m.Path, "prefs.js"), now, now)
-	_ = r.st.SetTime("sync", "device", now.UnixMilli())
+	_ = r.st.SetTime("sync", m.Key(), now.UnixMilli())
 	if got, _ := layers(r.run()); got != Pass {
 		t.Fatal(got)
 	}

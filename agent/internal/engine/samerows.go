@@ -1,0 +1,80 @@
+package engine
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"foxsync/internal/places"
+	"foxsync/internal/snapshot"
+)
+
+// sameRows gives man the base's entry for every database that differs from it in bytes only. Staging writes databases
+// in one canonical form, but a base uploaded by 0.11.0-b.5 or older can hold the raw file: the same rows, other bytes,
+// and no change to report (status --changes, doctor).
+func (e *Engine) sameRows(ctx context.Context, st *snapshot.Staged, man, bm *snapshot.Manifest) {
+	for rel, a := range man.Files {
+		if b, ok := bm.Files[rel]; ok && !slices.Equal(a.Chunks, b.Chunks) && e.equalRows(ctx, st.Files[rel], b) {
+			man.Files[rel] = b
+		}
+	}
+	for id, x := range man.Extensions {
+		y, staged := bm.Extensions[id], st.Exts[id]
+		if y == nil || staged == nil {
+			continue
+		}
+		for k, a := range x.Storage {
+			if b, ok := y.Storage[k]; ok && !slices.Equal(a.Chunks, b.Chunks) && e.equalRows(ctx, staged.Storage[k], b) {
+				x.Storage[k] = b
+			}
+		}
+	}
+}
+
+// equalRows says whether the staged database holds the same rows as the base's entry. false also when that cannot be
+// found out.
+func (e *Engine) equalRows(ctx context.Context, f *snapshot.StagedFile, base snapshot.FileEntry) bool {
+	if f == nil || f.StagePath == "" || !isDatabase(f.StagePath) {
+		return false
+	}
+	dir, err := os.MkdirTemp(filepath.Dir(f.StagePath), "rows-") // goes with the staged copy
+	if err != nil {
+		return false
+	}
+	defer os.RemoveAll(dir)
+	src, dst := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	out, err := os.OpenFile(src, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return false
+	}
+	for _, id := range base.Chunks {
+		b, err := e.blob(ctx, id)
+		if err == nil {
+			_, err = out.Write(b)
+		}
+		if err != nil {
+			out.Close()
+			return false
+		}
+	}
+	if out.Close() != nil || !isDatabase(src) || places.BackupOwn(src, dst) != nil {
+		return false
+	}
+	was, err1 := os.ReadFile(dst)
+	is, err2 := os.ReadFile(f.StagePath)
+	return err1 == nil && err2 == nil && bytes.Equal(was, is)
+}
+
+func isDatabase(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	b := make([]byte, 16)
+	_, err = io.ReadFull(f, b)
+	return err == nil && string(b) == "SQLite format 3\x00"
+}

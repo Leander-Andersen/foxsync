@@ -78,6 +78,8 @@ type Env struct {
 	Progress io.Writer
 	// TempDir is where the temporary copies go ("" = the system's).
 	TempDir string
+	// FreeSpace is the room left for a user in the file system of dir (ok false: not known).
+	FreeSpace func(dir string) (free int64, ok bool)
 	// EmbeddedPolicyVersion is the version of the policy built into this program.
 	EmbeddedPolicyVersion func() int
 }
@@ -96,6 +98,9 @@ func (e *Env) fill() {
 		if p, err := os.Executable(); err == nil {
 			e.Exe = p
 		}
+	}
+	if e.FreeSpace == nil {
+		e.FreeSpace = freeSpace
 	}
 	if e.CompareTimeout <= 0 {
 		e.CompareTimeout = 60 * time.Second

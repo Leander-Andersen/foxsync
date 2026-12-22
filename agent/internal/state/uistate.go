@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"time"
 
 	"foxsync/internal/fsutil"
 )
@@ -29,10 +30,12 @@ func (s *State) SetUserPaused(p bool) error {
 	if p {
 		return fsutil.WriteFileAtomic(s.dataPath(pausedFile), []byte("paused\n"), 0o600)
 	}
-	if err := os.Remove(s.dataPath(pausedFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := os.Remove(s.dataPath(pausedFile)); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
 		return err
 	}
-	return nil
+	return s.SetTime("resume", "device", time.Now().UnixMilli()) // doctor counts no waiting from before this
 }
 
 // ---- first-run walkthrough state (DESIGN section 18) ----

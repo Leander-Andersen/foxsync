@@ -154,6 +154,7 @@ func (e *Engine) localDiff(ctx context.Context, m state.Mapping, st *snapshot.St
 		return nil, nil, false, err
 	}
 	if base == "" {
+		e.carryBase(m, st, l, man, nil)
 		return man, nil, len(man.Files) > 0 || len(man.Prefs) > 0 || man.Bookmarks != nil, nil
 	}
 	bm, raw := e.loadFolded(m, l.Name, base)
@@ -167,8 +168,9 @@ func (e *Engine) localDiff(ctx context.Context, m state.Mapping, st *snapshot.St
 			return nil, nil, false, err
 		}
 	}
-	st.CarryDeferred(man, bm, l.Target)
+	e.carryBase(m, st, l, man, bm)
 	e.withLook(m, man, bm, l.Target)
+	e.sameRows(ctx, st, man, bm)
 	man.Stabilise(bm)
 	now, err := man.Marshal()
 	if err != nil {
