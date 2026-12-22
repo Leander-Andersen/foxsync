@@ -5,7 +5,9 @@
 
 Bundles the current branch (committed changes only), copies it to a Windows test computer reachable by that SSH host
 alias, runs go vet, go build, all Go tests, the Worker tests and one real sync with Firefox and one with Waterfox there,
-and prints a short result. The run is a scheduled task on that computer, so it goes on when the connection drops.
+and prints a short result. With --lifecycle it instead installs foxsync on that computer's account with install.ps1,
+exercises the scheduled task, an update while the program runs, a rollback and the uninstall, and removes it again
+(scripts/windows/lifecycle.py; it uses that account's real registry and Task Scheduler). The run is a scheduled task on that computer, so it goes on when the connection drops.
 Exit status 0 only when everything passed, 1 when a check failed, 2 when the run itself did not work.
 
 The test computer: Windows with OpenSSH (PowerShell as its shell), Firefox and Waterfox, and the tools that
@@ -22,6 +24,7 @@ ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDe
 ap.add_argument("--ssh-config", required=True, help="ssh configuration file that defines the host alias")
 ap.add_argument("--host", required=True, help="host alias of the Windows test computer")
 ap.add_argument("--minutes", type=int, default=20, help="give up waiting after this long (default 20)")
+ap.add_argument("--lifecycle", action="store_true", help="test install, service, update and uninstall instead")
 a = ap.parse_args()
 T0 = time.time()
 
@@ -77,11 +80,12 @@ with tempfile.TemporaryDirectory() as tmp:
                   "(Get-ScheduledTask -TaskName foxsync-test-check -ErrorAction SilentlyContinue).State" % REMOTE).strip()
     if busy == "Running":
         die("another check is running on that computer")
-    copy([bundle] + [os.path.join(HERE, "windows", f) for f in ("detach.ps1", "run.py", "e2e.py")])
+    copy([bundle] + [os.path.join(HERE, "windows", f) for f in ("detach.ps1", "run.py", "e2e.py", "lifecycle.py")])
 
 # run.py is started by a small script so that detach.ps1 can stay general
-start = ("Set-Content %s\\start.ps1 \"& 'C:\\Program Files\\Python313\\python.exe' -I '%s\\run.py' '%s\\check.bundle' '%s'; "
-         "exit `$LASTEXITCODE\"; %s -Script %s\\start.ps1") % (REMOTE, REMOTE, REMOTE, branch, detach, REMOTE)
+mode = "--lifecycle" if a.lifecycle else ""
+start = ("Set-Content %s\\start.ps1 \"& 'C:\\Program Files\\Python313\\python.exe' -I '%s\\run.py' '%s\\check.bundle' '%s' %s; "
+         "exit `$LASTEXITCODE\"; %s -Script %s\\start.ps1") % (REMOTE, REMOTE, REMOTE, branch, mode, detach, REMOTE)
 remote(start)
 while True:
     # blocks on the test computer until the run ends or the limit passes

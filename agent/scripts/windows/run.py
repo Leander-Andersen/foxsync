@@ -1,6 +1,6 @@
 """The Windows side of agent/scripts/check-windows.py: tests and real browser syncs of one code bundle, side by side.
 
-  python -I run.py <bundle> <branch>
+  python -I run.py <bundle> <branch> [--lifecycle]
 
 Works only under C:\\foxsync-test. Prints one line per check, the failing lines of a failed one, and exits non-zero
 when anything failed. Full logs are in the directory it names.
@@ -16,7 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = BASE + r"\logs\check-" + time.strftime("%Y%m%d-%H%M%S")
 NODE_DIR = r"C:\Program Files\nodejs"
 # the engine tests mostly wait; one process takes several times as long as these
-SHARDED = {"internal/engine": 8, "internal/doctor": 3, "internal/localui": 2}
+SHARDED = {"internal/engine": 16, "internal/doctor": 3, "internal/localui": 2}
 
 os.makedirs(OUT)
 os.makedirs(BASE + r"\home", exist_ok=True)
@@ -146,6 +146,9 @@ print("logs: " + OUT, flush=True)
 checkout()
 have_node = node_modules()
 os.makedirs(REPO + r"\ui\dist", exist_ok=True)   # wrangler.toml serves it; the GUI itself is not tested here
+if "--lifecycle" in sys.argv:   # instead of the checks: installer, service, update and uninstall on this account
+    sys.exit(subprocess.run([sys.executable, "-I", HERE + r"\lifecycle.py"], env=env, stdin=subprocess.DEVNULL).returncode
+             if have_node else 1)
 tests = ThreadPoolExecutor(12)
 with ThreadPoolExecutor(12) as p:
     jobs = [p.submit(simple, "go vet", ["go", "vet", "./..."]),
