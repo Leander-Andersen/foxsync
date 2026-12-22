@@ -1,6 +1,6 @@
 import { remote, toast } from "../store";
 import type { Session } from "../types";
-import { Banner, ErrorBox, IconFox, PageHead, Spinner, useAction } from "../ui";
+import { Banner, ErrorBox, IconFox, PageHead, SignOut, Spinner, useAction } from "../ui";
 
 /** Shown to a signed-in identity that has no (usable) account: ask for access, or see why it is blocked. */
 export function SignupPanel({ session, reload }: { session: Session; reload: () => void }) {
@@ -71,6 +71,9 @@ export function SignupScreen({ session, reload }: { session: Session; reload: ()
     <div class="main" style="max-width:640px;margin:0 auto">
       <div class="topbar" style="display:flex;margin:-24px calc(-1 * clamp(16px, 3vw, 36px)) 20px">
         <IconFox /> foxsync
+        <span class="right">
+          <SignOut class="sm" />
+        </span>
       </div>
       <SignupPanel session={session} reload={reload} />
     </div>

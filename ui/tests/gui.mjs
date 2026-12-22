@@ -981,6 +981,72 @@ await step("local Account page afterwards: this computer has both keys, no warni
   return !t.includes("This computer lacks it") && !t.includes("need a key this computer does not have");
 });
 
+console.log("##### sign out: held for 3 seconds, web app only");
+const outs = [];
+const signer = await as("carol@example.org");
+await signer.route("**/cdn-cgi/access/logout", (r) => (outs.push(r.request().url()), r.fulfill({ contentType: "text/html", body: "<h1>signed out</h1>" })));
+await signer.goto(SERVER + "/app/");
+const so = signer.locator(".side").getByRole("button", { name: "Sign out" });
+await step("a short press does not sign out, and says how", async () => {
+  await so.hover();
+  await signer.mouse.down();
+  await signer.waitForTimeout(1500);
+  await signer.screenshot({ path: path.join(SHOTS, "signout-holding.png") });
+  await signer.mouse.up();
+  await signer.getByText("Hold for 3 seconds", { exact: true }).waitFor();
+  await signer.waitForTimeout(2200);
+  return outs.length === 0;
+});
+await step("leaving the button cancels", async () => {
+  await so.hover();
+  await signer.mouse.down();
+  await signer.waitForTimeout(500);
+  await signer.mouse.move(700, 300);
+  await signer.waitForTimeout(3000);
+  await signer.mouse.up();
+  return outs.length === 0;
+});
+await step("a click without a pointer (assistive technology) asks for a second one", async () => {
+  await so.evaluate((b) => b.click());
+  await signer.getByText("Press again to confirm").waitFor();
+  return outs.length === 0;
+});
+await step("holding Enter for 3 seconds signs out", async () => {
+  await signer.reload();
+  await signer.getByRole("heading", { name: "Profiles", level: 1 }).waitFor(); // it takes the focus when the page has loaded
+  await so.focus();
+  await signer.keyboard.down("Enter");
+  await signer.waitForTimeout(2500);
+  if (outs.length) throw new Error("signed out too early");
+  await signer.getByRole("heading", { name: "signed out" }).waitFor();
+  await signer.keyboard.up("Enter");
+  return outs.length === 1;
+});
+await step("holding the mouse for 3 seconds signs out", async () => {
+  await signer.goto(SERVER + "/app/");
+  await so.hover();
+  await signer.mouse.down();
+  await signer.getByRole("heading", { name: "signed out" }).waitFor();
+  await signer.mouse.up();
+  return outs.length === 2;
+});
+await step("on a phone the button is in the top bar; without an account it is there too; the local app has none", async () => {
+  await signer.setViewportSize({ width: 360, height: 740 });
+  await signer.goto(SERVER + "/app/");
+  await signer.locator(".topbar").getByRole("button", { name: "Sign out" }).waitFor();
+  if (await signer.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) throw new Error("page overflows");
+  await signer.screenshot({ path: path.join(SHOTS, "signout-phone.png") });
+  const nobody = await as("nobody@example.org", { colorScheme: "dark" });
+  await nobody.goto(SERVER + "/app/");
+  const b = nobody.getByRole("button", { name: "Sign out" });
+  await b.hover();
+  await nobody.mouse.down();
+  await nobody.waitForTimeout(1500);
+  await nobody.screenshot({ path: path.join(SHOTS, "signout-noaccount-dark.png") });
+  await nobody.mouse.up();
+  return (await local.getByRole("button", { name: "Sign out" }).count()) === 0;
+});
+
 await step("no console errors in the main pages", async () => {
   const errs = [...local.errors, ...remote.errors].filter((e) => !/Failed to load resource.*(401|403|404|412|409)/.test(e));
   if (errs.length) console.log("    ", errs.slice(0, 3));

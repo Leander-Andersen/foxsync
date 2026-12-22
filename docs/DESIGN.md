@@ -3133,3 +3133,15 @@ A token the server did not rotate is not rewritten. The access token of a run is
 **Not looked at.** Local edits not uploaded yet; whether the GUI server runs; the Run key on Windows (`doctor.ps1` reads it); the single-instance count of background syncs (a lock cannot be held twice; `doctor.sh` counts this user's processes).
 
 **Tests.** `internal/doctor` (healthy, not set up, server unreachable or hanging, Firefox-only with Waterfox installed, a resolved conflict that came back, twin and open entries, two installs on PATH, behind/ahead/merge pending, per-profile failures, a lost, repeated and unsaved token exchange, damaged state files, waking from sleep, the field scripts against a made-up computer (`scripts_test.go`), too old, wrong release key, missing key, account disabled or revoked, a busy refresh lock, no secrets and the JSON shape, the read-only proofs: the whole state, settings and profile folders unchanged, no writing request, nothing created where nothing exists, the lock left untaken, the rotated token persisted), `internal/platform/probe_unix_test.go`, `worker/test/node/doctor.test.ts`, `worker/test/workers/doctor.test.ts`, `agent/scripts/e2e-doctor.sh`.
+
+## 62. Sign out, and the hold button for sensitive actions
+
+The web app has a "Sign out" button: under the signed-in email in the sidebar, in the top bar on narrow screens, and on
+the sign-up page (a person who signed in with the wrong address needs it there). It opens `/cdn-cgi/access/logout`, which
+Cloudflare Access answers itself: it ends the person's session for every application behind the same Access organisation,
+not only foxsync. Computers are not affected; they have their own login. The local app has no sign-in and no button.
+
+`HoldButton` (`ui/src/ui.tsx`) is the button for sensitive actions from here on: outlined red, held for 3 seconds
+(`HOLD_MS`) while solid red fills it from the left. Letting go, leaving the button or losing focus cancels. It works with
+mouse, touch, and Space or Enter held down; a click from assistive technology, which cannot hold, asks for a second click.
+Existing confirm dialogs stay until they are reworked.

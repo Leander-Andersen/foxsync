@@ -2,7 +2,7 @@ import { QueuePanel } from "./queuepanel";
 import { useEffect, useState } from "preact/hooks";
 import type { LocalBackend } from "./backend";
 import { attentionCount, liveDevices, missingKeys, problems, tabTitle } from "./derive";
-import { Banner, IconAlert, IconDevices, IconFolder, IconFox, IconGear, IconHome, IconMerge, IconUser, Loading, Toasts } from "./ui";
+import { Banner, IconAlert, IconDevices, IconFolder, IconFox, IconGear, IconHome, IconMerge, IconUser, Loading, SignOut, Toasts } from "./ui";
 import { backend, isLocal, local, remote, setSession, startPolling, useAsync, useOverview, useRoute } from "./store";
 import { familyName } from "./format";
 import type { LocalStatus, Session, UiConfig } from "./types";
@@ -197,7 +197,12 @@ function Shell({ config, status, session, noAccount, reloadSession }: { config: 
         </nav>
         <div class="foot">
           <span class="mode">{backend.mode === "local" ? "This computer" : "Web"}</span>
-          {session && <div class="small wrapany" style="margin-top:6px">{session.email}</div>}
+          {session && (
+            <>
+              <div class="small wrapany" style="margin:6px 0 8px">{session.email}</div>
+              <SignOut class="sm" />
+            </>
+          )}
           {config.mode === "remote" && (config.locked || config.main || config.beta) ? (
             <div style="margin-top:6px" data-testid="release-line">
               {config.locked ? (
@@ -224,6 +229,7 @@ function Shell({ config, status, session, noAccount, reloadSession }: { config: 
       <div>
         <div class="topbar">
           <IconFox /> foxsync <span class="mode right">{backend.mode === "local" ? "This computer" : "Web"}</span>
+          {session && <SignOut class="sm" />}
         </div>
         <main class="main" id="main">
           {!noAccount && ov.error && !ov.data && <Banner level="bad" title="Could not load the overview">{ov.error.message}</Banner>}
