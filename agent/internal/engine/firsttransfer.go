@@ -189,7 +189,9 @@ func (e *Engine) ResolveBookmarksPending(ctx context.Context, m state.Mapping) (
 	if err := e.applyPendingBookmarks(ctx, m); err != nil {
 		return false, err
 	}
-	e.St.NoteGood("sync", m.Key())
+	if !o.Unapplied {
+		e.St.NoteGood("sync", m.Key())
+	}
 	return !e.freshMapping(m).BookmarksPending, nil
 }
 

@@ -204,6 +204,14 @@ type SyncOutcome struct {
 	Note     string
 	Conflict *ConflictError
 	Err      error
+	// Unapplied: remote changes were downloaded and not written into the profile (it is in use).
+	Unapplied       bool
+	bookmarksFailed bool
+}
+
+// Complete says the sync did everything: no failure, and nothing from the server left to bring in.
+func (o SyncOutcome) Complete() bool {
+	return o.Err == nil && o.Conflict == nil && !o.Unapplied && !o.bookmarksFailed
 }
 
 // SyncProfile pushes, then pulls; the remote changes are applied only when the profile is not
@@ -213,10 +221,11 @@ func (e *Engine) SyncProfile(ctx context.Context, m state.Mapping) SyncOutcome {
 	if o.Err == nil && o.Conflict == nil {
 		if err := e.applyPendingBookmarks(ctx, m); err != nil {
 			o.Note = strings.TrimSpace(o.Note + " bookmarks: " + err.Error())
+			o.bookmarksFailed = true
 		}
 	}
 	e.noteSync(o)
-	if o.Err == nil && o.Conflict == nil {
+	if o.Complete() {
 		e.St.NoteGood("sync", m.Key())
 	}
 	return o
@@ -287,6 +296,7 @@ func (e *Engine) syncProfile(ctx context.Context, m state.Mapping) SyncOutcome {
 	}
 	out.Err = tooOld
 	if in, why := inUse(m.Path); in {
+		out.Unapplied = true
 		out.Note = "remote changes downloaded (" + strings.Join(behind, ", ") + "); not applied while the profile is in use (" + why + ")"
 		return out
 	}

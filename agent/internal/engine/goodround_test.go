@@ -38,6 +38,22 @@ func TestGoodRoundsAreRecorded(t *testing.T) {
 	if b.St.Time("goodsync", mb.Key()) == 0 {
 		t.Fatal("the first transfer was not recorded")
 	}
+	// S2: changes downloaded and not applied (the browser is open) are an upload round, not a sync
+	writePrefs(t, ma, `"k", "newer"`)
+	if o := a.SyncProfile(ctx, ma); o.Err != nil || !o.Complete() {
+		t.Fatal(o.Err)
+	}
+	_ = b.St.SetTime("goodsync", mb.Key(), 1)
+	_ = b.St.SetTime("goodpush", mb.Key(), 1)
+	release := holdProfileOpen(t, mb.Path)
+	o := b.SyncProfile(ctx, mb)
+	release()
+	if o.Err != nil || !o.Unapplied || o.Complete() {
+		t.Fatalf("%+v", o)
+	}
+	if b.St.Time("goodsync", mb.Key()) != 1 || b.St.Time("goodpush", mb.Key()) == 1 || b.St.Time("gooddrain", mb.Key()) == 0 {
+		t.Fatal("an unapplied sync is a push only")
+	}
 	srv.Close()
 	_ = a.St.SetTime("goodpush", ma.Key(), 1)
 	_ = a.St.SetTime("goodsync", ma.Key(), 1)

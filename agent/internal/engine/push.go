@@ -76,8 +76,20 @@ func (e *Engine) PushProfile(ctx context.Context, m state.Mapping) ([]LayerResul
 	res, err := e.pushProfile(ctx, m)
 	if err == nil {
 		e.St.NoteGood("push", m.Key())
+		if len(DeferredOf(res)) == 0 || committed(res) {
+			e.St.NoteGood("drain", m.Key()) // nothing of this copy is waiting to go up
+		}
 	}
 	return res, err
+}
+
+func committed(res []LayerResult) bool {
+	for _, r := range res {
+		if r.Status == StPushed || r.Status == StMerged {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *Engine) pushProfile(ctx context.Context, m state.Mapping) ([]LayerResult, error) {

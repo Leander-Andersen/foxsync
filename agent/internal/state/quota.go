@@ -19,6 +19,9 @@ type QuotaNote struct {
 	RetryAt int64  `json:"retry_at"`
 	// AgentVersion is the version that was refused (agent_too_old): after an update the note is stale and is ignored
 	AgentVersion string `json:"agent_version,omitempty"`
+	// Copies are the profile copies (Mapping.Key) that were refused and have not got through since. Empty in notes of
+	// older versions.
+	Copies []string `json:"copies,omitempty"`
 }
 
 // RunningVersion is the version of the program that reads the note (set by main). A "too old" note written by another
