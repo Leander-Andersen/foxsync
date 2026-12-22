@@ -3125,9 +3125,13 @@ conflict and history entries about either.
 - Removing the add-on removes its storage entries with the record; older agents then remove it as before. The
   `browser-extension-data` entries stay, as they did before (removing an add-on never removed that folder).
 - **A head that could not be fetched is not an empty head.** A commit goes on without the parent's entries only when the
-  parent is proven unreadable: a 404, or it does not decrypt or parse. A connection error, a timeout or any other server
+  parent is proven unreadable: the server's own 404 (`snapshot_not_found`, `blob_not_found`; not one from a proxy or a
+  broken deploy), or it does not decrypt or parse. A connection error, a timeout or any other server
   answer stops the commit with a message. The same rule holds for the base that "use this computer's" reads, and a
   failed read is likewise not "nothing there" for pending bookmarks and for the list of synced bases.
+- **A newer format is not a damaged one.** A manifest with a higher `v` than this agent knows gives `NewerFormatError`
+  ("this version of foxsync is too old to read this profile's data"), and nothing can replace it, "Make current" and "use
+  this computer's" included. Agents that are released cannot be changed later, so every new format must raise `v`.
 - **A carried blob the server no longer has** would make every commit fail (422 `blob_not_owned`). It is uploaded again
   from the local cache when that has it; otherwise the entry is left out, with a warning. An add-on's storage is left out
   as a whole, so an older agent leaves its folder alone. A left-out `browser-extension-data` file is a deletion to an

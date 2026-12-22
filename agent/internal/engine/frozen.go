@@ -21,16 +21,20 @@ type unreadableError struct{ err error }
 func (u *unreadableError) Error() string { return u.err.Error() }
 func (u *unreadableError) Unwrap() error { return u.err }
 
-// snapshotUnreadable says whether err proves that a snapshot can never be read: something of it is gone (404), or it
-// does not decrypt or parse. A connection error, a timeout, a server error or a full disk proves nothing: an error like
+// snapshotUnreadable says whether err proves that a snapshot can never be read: something of it is gone (the server's own
+// 404, not one from a proxy or a broken deploy), or it does not decrypt or parse. A newer format is neither. A connection error, a timeout, a server error or a full disk proves nothing: an error like
 // that must never be taken to mean that there is nothing in the snapshot.
 func snapshotUnreadable(err error) bool {
+	var newer *snapshot.NewerFormatError
+	if errors.As(err, &newer) {
+		return false
+	}
 	var u *unreadableError
 	if errors.As(err, &u) {
 		return true
 	}
 	var ae *api.APIError
-	return errors.As(err, &ae) && ae.Status == 404
+	return errors.As(err, &ae) && ae.Status == 404 && (ae.Code == "snapshot_not_found" || ae.Code == "blob_not_found")
 }
 
 // loadParent reads a snapshot that a commit builds on. It returns nil without an error only when the snapshot is proven
@@ -48,7 +52,11 @@ func (e *Engine) loadParent(ctx context.Context, lid, layer, sid string) (*snaps
 }
 
 func notRead(err error) error {
-	return fmt.Errorf("the current version of this profile could not be read, so nothing was changed (it may hold add-on data that other computers still use); try again when the server can be reached: %w", err)
+	var newer *snapshot.NewerFormatError
+	if errors.As(err, &newer) {
+		return err // says itself what to do
+	}
+	return fmt.Errorf("the current version of this profile could not be read, so nothing was changed (it may hold add-on data that other computers still use); try again later: %w", err)
 }
 
 // carryFrozen is snapshot.CarryFrozen without the entries whose data the server no longer has: a commit that names them

@@ -19,7 +19,9 @@ func (e *Engine) notePending(m state.Mapping, layer, base, manID string, raw []b
 	e.saveFolded(m, pendingLayer(layer), orNone(base), manID, raw)
 }
 
-func (e *Engine) dropPending(m state.Mapping, layer string) { e.St.DropFolded(m.Key(), pendingLayer(layer)) }
+func (e *Engine) dropPending(m state.Mapping, layer string) {
+	e.St.DropFolded(m.Key(), pendingLayer(layer))
+}
 
 // settlePending finds out what became of a commit whose answer was lost. When the history holds it, this computer's state
 // is brought to where the answer would have brought it: the base for a plain push, the folded record for a merge.

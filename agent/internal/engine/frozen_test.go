@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"foxsync/internal/api"
 	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
 )
@@ -420,5 +422,52 @@ func TestFirstTransferSaysWhereToSignIn(t *testing.T) {
 	}
 	if len(tr.SignIn) != 0 {
 		t.Errorf("a computer that has the data is told to sign in: %q", tr.SignIn)
+	}
+}
+
+// A head in a format of a later foxsync is not damaged: no way of committing may replace it.
+func TestNewerFormatIsNeverReplaced(t *testing.T) {
+	s := newStickRig(t)
+	if err := s.a.SyncProfile(s.ctx, s.ma).Err; err != nil {
+		t.Fatal(err)
+	}
+	early := s.head()
+	setPWPref(t, s.ma, "second")
+	if err := s.a.SyncProfile(s.ctx, s.ma).Err; err != nil {
+		t.Fatal(err)
+	}
+	head := s.head()
+	raw := []byte(`{"v":9,"files":"no longer a map"}`) // the rest does not decode here
+	ct, err := s.a.Keys.SealBlob(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := s.a.Keys.BlobID(raw)
+	s.ms.blobs[id] = ct
+	s.ms.snaps[head]["manifest_blob"] = id
+	dropCache(t, s.a)
+	setPWPref(t, s.ma, "third")
+	tries := map[string]func() error{
+		"make current": func() error { _, err := s.a.MakeCurrent(s.ctx, s.ma.LogicalID, "common", early); return err },
+		"use local":    func() error { _, err := s.a.UseLocal(s.ctx, s.ma.LogicalID); return err },
+		"sync":         func() error { return s.a.SyncProfile(s.ctx, s.ma).Err },
+	}
+	for name, try := range tries {
+		err := try()
+		var newer *snapshot.NewerFormatError
+		if !errors.As(err, &newer) || strings.Contains(err.Error(), "try again later") {
+			t.Errorf("%s: %v", name, err)
+		}
+		if s.head() != head {
+			t.Fatalf("%s replaced a head of a newer format", name)
+		}
+	}
+}
+
+func TestOnlyTheServersOwn404ProvesThatDataIsGone(t *testing.T) {
+	for code, want := range map[string]bool{"snapshot_not_found": true, "blob_not_found": true, "not_found": false, "": false} {
+		if got := snapshotUnreadable(&api.APIError{Status: 404, Code: code}); got != want {
+			t.Errorf("404 %q: %v", code, got)
+		}
 	}
 }

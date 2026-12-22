@@ -190,8 +190,22 @@ func SplitStorageKey(k string) (attrs, rel string, err error) {
 // Marshal is deterministic (Go sorts map keys), so equal content gives equal bytes.
 func (m *Manifest) Marshal() ([]byte, error) { return json.Marshal(m) }
 
+// NewerFormatError: the manifest was written by a later foxsync in a format this one does not know. It is not damaged:
+// this computer must update, and must never replace it (DESIGN section 61). Every new format must raise v.
+type NewerFormatError struct{ V int }
+
+func (e *NewerFormatError) Error() string {
+	return fmt.Sprintf("this version of foxsync is too old to read this profile's data (format %d); update foxsync on this computer", e.V)
+}
+
 // Parse validates a decrypted manifest received from the server/blob store.
 func ParseManifest(b []byte) (*Manifest, error) {
+	var ver struct { // read first: the rest of a newer format may not decode at all
+		V int `json:"v"`
+	}
+	if err := json.Unmarshal(b, &ver); err == nil && ver.V > ManifestVersionChrome {
+		return nil, &NewerFormatError{V: ver.V}
+	}
 	var m Manifest
 	if err := json.Unmarshal(b, &m); err != nil {
 		return nil, fmt.Errorf("manifest: %w", err)
