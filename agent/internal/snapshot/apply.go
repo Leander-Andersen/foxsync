@@ -439,7 +439,18 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
+		skip, keep, warns, err := unitFit(in, id, "storage/default/moz-extension+++"+u, r.Storage)
+		if err != nil {
+			return nil, fmt.Errorf("extension %s storage: %w", id, err)
+		}
+		res.Warnings = append(res.Warnings, warns...)
+		for _, p := range keep {
+			written[p] = true
+		}
 		for _, key := range keys {
+			if skip[key] {
+				continue
+			}
 			attrs, rel, err := SplitStorageKey(key)
 			if err != nil {
 				return nil, err
