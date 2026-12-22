@@ -73,23 +73,7 @@ func joinComma(p []string) string {
 
 // PushProfile snapshots the local profile and commits every changed layer.
 func (e *Engine) PushProfile(ctx context.Context, m state.Mapping) ([]LayerResult, error) {
-	res, err := e.pushProfile(ctx, m)
-	if err == nil {
-		e.St.NoteGood("push", m.Key())
-		if len(DeferredOf(res)) == 0 || committed(res) {
-			e.St.NoteGood("drain", m.Key()) // nothing of this copy is waiting to go up
-		}
-	}
-	return res, err
-}
-
-func committed(res []LayerResult) bool {
-	for _, r := range res {
-		if r.Status == StPushed || r.Status == StMerged {
-			return true
-		}
-	}
-	return false
+	return e.pushProfile(ctx, m)
 }
 
 func (e *Engine) pushProfile(ctx context.Context, m state.Mapping) ([]LayerResult, error) {
@@ -586,10 +570,16 @@ func (e *Engine) applyMerged(ctx context.Context, m state.Mapping, results []Lay
 // stage snapshots a profile with the platform versions this device knows about.
 func (e *Engine) stage(m state.Mapping, idx *snapshot.FileIndex) (*snapshot.Staged, error) {
 	live, _ := inUse(m.Path)
-	if isChromium(m) {
-		return snapshot.StageChromium(m.Path, e.St.TmpDir(), e.Pol, snapshot.StageOpts{Live: live})
+	dir := e.St.TmpDir()
+	if e.readOnly {
+		dir = e.tmp
 	}
-	return snapshot.StageWith(m.Path, e.St.TmpDir(), e.Pol, snapshot.StageOpts{Platform: e.PlatformVersions(), Live: live, Index: idx})
+	opts := snapshot.StageOpts{Live: live, ReadOnly: e.readOnly, Ctx: e.stageCtx}
+	if isChromium(m) {
+		return snapshot.StageChromium(m.Path, dir, e.Pol, opts)
+	}
+	opts.Platform, opts.Index = e.PlatformVersions(), idx
+	return snapshot.StageWith(m.Path, dir, e.Pol, opts)
 }
 
 // isChromium says whether a linked profile belongs to the Chromium family (DESIGN section 53).

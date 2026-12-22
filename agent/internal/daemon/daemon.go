@@ -87,8 +87,6 @@ func (o *Options) defaults() {
 }
 
 type watch struct {
-	proved                          bool // a round went through since the start
-	pollFailed                      bool // the last thing to fail was asking the server; the next answer is recorded
 	known, open                     bool
 	lastPush, lastPoll, lastClosed  time.Time
 	backoff                         time.Duration
@@ -114,11 +112,10 @@ type Daemon struct {
 	lastKeyErr     string
 	disabledUntil  time.Time // account disabled: no work until then
 	disabledLogged bool
-	quotaUntil     time.Time       // 0.8.0: a quota refusal holds all work until then
-	quotaMsg       string          // the refusal last logged (log once per change)
-	quotaLogged    map[string]bool // copy and refusal already logged
-	wallNow        func() int64    // the wall clock in unix nanoseconds; replaced in tests
-	tooOldUntil    time.Time       // 426 agent_too_old: uploads rest until then (cleared by a push that went through)
+	quotaUntil     time.Time    // 0.8.0: a quota refusal holds all work until then
+	quotaMsg       string       // the refusal last logged (log once per change)
+	wallNow        func() int64 // the wall clock in unix nanoseconds; replaced in tests
+	tooOldUntil    time.Time    // 426 agent_too_old: uploads rest until then (cleared by a push that went through)
 	tooOldLogged   bool
 	updateNow      bool // set by setTooOld: the next maybeUpdate checks for an update regardless of the daily stamp
 
@@ -575,10 +572,7 @@ func (d *Daemon) refreshKeys(ctx context.Context, e *engine.Engine) {
 		}
 		return
 	}
-	if d.lastKeyErr != "" {
-		d.lastKeyErr = ""
-		d.log("info", "key refresh works again") // foxsync doctor: the failure above is over
-	}
+	d.lastKeyErr = ""
 	d.clearDisabled()
 	if n := e.ReconcileDeleted(ctx); n > 0 {
 		d.dirty = true
@@ -636,15 +630,9 @@ func (d *Daemon) setQuota(m state.Mapping, ae *api.APIError) {
 		note.Copies = append(note.Copies, m.Key())
 	}
 	_ = d.St.SaveQuotaNote(note)
-	if tag := m.Key() + " " + msg; !d.quotaLogged[tag] {
-		if d.quotaLogged == nil {
-			d.quotaLogged = map[string]bool{}
-		}
-		d.quotaLogged[tag] = true
-		d.log("warn", "sync failed: "+msg, "profile", m.LogicalID, "family", m.Family, "retry_in", wait.Round(time.Second))
-	}
 	if msg != d.quotaMsg {
 		d.quotaMsg = msg
+		d.log("warn", "sync failed: "+msg, "retry_in", wait.Round(time.Second))
 		d.notify("foxsync: syncing paused", msg)
 	}
 	d.dirty = true
@@ -675,10 +663,10 @@ func (d *Daemon) setTooOld(err error) {
 }
 
 // clearQuota runs after a push or sync of a copy that went through. It ends the holds, and takes that copy out of the
-// note for the tray and the GUI: a usage limit refused particular copies, so another copy getting through proves
-// nothing about them unless it committed something of its own refusal. quotaMsg is kept so the same refusal coming back
-// is not notified again and again. The too-old state is only cleared when something was really committed: a push with
-// nothing to upload proves nothing about the server's floor. A new version starts a new process, without the state.
+// note for the tray and the GUI unless something of it is still waiting. A usage limit refused particular copies, so
+// another copy getting through proves nothing about them. quotaMsg is kept so the same refusal coming back is not
+// announced again. The too-old state is only cleared when something was really committed: a push with nothing to
+// upload proves nothing about the server's floor. A new version starts a new process, without the state.
 func (d *Daemon) clearQuota(m state.Mapping, res []engine.LayerResult) {
 	committed := committedAny(res)
 	d.quotaUntil = time.Time{}
@@ -695,17 +683,12 @@ func (d *Daemon) clearQuota(m state.Mapping, res []engine.LayerResult) {
 		}
 		return
 	}
-	if !committed && len(engine.DeferredOf(res)) > 0 {
-		return // something of this copy is still waiting
+	if len(engine.DeferredOf(res)) > 0 {
+		return // something of this copy is still waiting, perhaps the very file that was refused
 	}
 	left := slices.DeleteFunc(slices.Clone(n.Copies), func(k string) bool {
 		return k == m.Key() || d.eng != nil && d.eng.Cfg != nil && !slices.ContainsFunc(d.eng.Cfg.Mappings, func(x state.Mapping) bool { return x.Key() == k })
 	})
-	for tag := range d.quotaLogged {
-		if strings.HasPrefix(tag, m.Key()+" ") {
-			delete(d.quotaLogged, tag)
-		}
-	}
 	switch {
 	case len(left) == len(n.Copies):
 	case len(left) == 0:
@@ -716,7 +699,6 @@ func (d *Daemon) clearQuota(m state.Mapping, res []engine.LayerResult) {
 	}
 }
 
-// committedAny says whether a push or sync result holds a layer that went to the server (pushed or merged).
 func committedAny(res []engine.LayerResult) bool {
 	for _, r := range res {
 		if r.Status == engine.StPushed || r.Status == engine.StMerged {
@@ -727,7 +709,9 @@ func committedAny(res []engine.LayerResult) bool {
 }
 
 func (d *Daemon) fail(w *watch, m state.Mapping, what string, err error) {
-	w.pollFailed = w.pollFailed || what == "poll" || what == "key lookup"
+	if errors.Is(err, context.Canceled) {
+		return // the program is being stopped; nothing failed
+	}
 	if api.IsAccountDisabled(err) {
 		d.setDisabled(err)
 		return
@@ -751,19 +735,7 @@ func (d *Daemon) fail(w *watch, m state.Mapping, what string, err error) {
 	d.log("warn", what+" failed", "profile", m.LogicalID, "family", m.Family, "err", err, "retry_in", w.backoff)
 }
 
-// ok ends the back-off of a profile and says so in the log: a round with nothing to upload logs nothing else, and
-// foxsync doctor counts an earlier failure as got over only after a later line about the same profile. The same for
-// the first good round since the start, whose failures (if any) were those of the run before.
-func (d *Daemon) ok(w *watch, m state.Mapping, round string) {
-	switch {
-	case w.backoff != 0:
-		d.log("info", "syncing again after a problem", "profile", m.LogicalID, "family", m.Family, "round", round)
-	case !w.proved:
-		d.log("info", "first round since the start went through", "profile", m.LogicalID, "family", m.Family, "round", round)
-	}
-	w.proved = true
-	w.backoff, w.nextTry = 0, time.Time{}
-}
+func (d *Daemon) ok(w *watch) { w.backoff, w.nextTry = 0, time.Time{} }
 
 // handle runs one round for one linked profile.
 func (d *Daemon) handle(ctx context.Context, e *engine.Engine, m state.Mapping) {
@@ -790,7 +762,7 @@ func (d *Daemon) handle(ctx context.Context, e *engine.Engine, m state.Mapping) 
 		if nk, ok := engine.IsNeedKey(err); ok {
 			if !w.warnedNoKey {
 				w.warnedNoKey = true
-				d.log("warn", "profile skipped: this device does not have its encryption key; share the key from another device or run `foxsync unlock --recovery-key <key>`", "profile", m.LogicalID, "family", m.Family, "key", nk.KeyID)
+				d.log("warn", "profile skipped: this device does not have its encryption key; share the key from another device or run `foxsync unlock --recovery-key <key>`", "profile", m.LogicalID, "key", nk.KeyID)
 			}
 			return
 		}
@@ -811,7 +783,7 @@ func (d *Daemon) handle(ctx context.Context, e *engine.Engine, m state.Mapping) 
 	}
 	if w.warnedNoKey {
 		w.warnedNoKey = false
-		d.log("info", "encryption key available; profile syncing again", "profile", m.LogicalID, "family", m.Family)
+		d.log("info", "encryption key available; profile syncing again", "profile", m.LogicalID)
 	}
 	if d.guard(ctx, e, m, in, w) {
 		return // contaminated by the other browser: nothing is synced until repaired
@@ -856,11 +828,6 @@ func (d *Daemon) handle(ctx context.Context, e *engine.Engine, m state.Mapping) 
 			if err != nil {
 				d.fail(w, m, "poll", err)
 				return
-			}
-			if w.pollFailed {
-				// proves that asking the server works again, nothing more; when and what is synced is unchanged
-				w.pollFailed = false
-				d.St.NoteGood("poll", m.Key())
 			}
 			if moved || w.lastClosed.IsZero() || now.Sub(w.lastClosed) >= d.Opt.ClosedCheckEvery {
 				w.lastClosed = now
@@ -939,9 +906,9 @@ func (d *Daemon) firstTransfer(ctx context.Context, e *engine.Engine, m state.Ma
 		d.fail(w, m, "first transfer", err)
 		return true
 	}
-	d.ok(w, m, "sync")
+	d.ok(w)
 	w.warnedUnsynced = false
-	d.log("info", "first transfer finished; a backup was taken first", "profile", m.LogicalID, "family", m.Family, "intent", tr.Intent, "backup", filepath.Base(tr.Backup))
+	d.log("info", "first transfer finished; a backup was taken first", "profile", m.LogicalID, "intent", tr.Intent, "backup", filepath.Base(tr.Backup))
 	return true
 }
 
@@ -968,8 +935,8 @@ func (d *Daemon) resolveBookmarks(ctx context.Context, e *engine.Engine, m state
 		return true
 	}
 	if done {
-		d.ok(w, m, "sync")
-		d.log("info", "synced bookmarks added to the profile; a backup was taken first", "profile", m.LogicalID, "family", m.Family)
+		d.ok(w)
+		d.log("info", "synced bookmarks added to the profile; a backup was taken first", "profile", m.LogicalID)
 	}
 	return true
 }
@@ -985,7 +952,7 @@ func (d *Daemon) push(ctx context.Context, e *engine.Engine, m state.Mapping, w 
 	case err != nil:
 		d.fail(w, m, "push", err)
 	default:
-		d.ok(w, m, "push")
+		d.ok(w)
 		d.clearQuota(m, res)
 		e.NotePushed()
 		d.logResults("pushed while running", m, res)
@@ -1008,15 +975,11 @@ func (d *Daemon) sync(ctx context.Context, e *engine.Engine, m state.Mapping, w 
 	case o.Conflict != nil:
 		d.fail(w, m, "sync (conflict)", o.Conflict)
 	default:
-		round := "sync"
-		if !o.Complete() {
-			round = "push" // something is still to be brought in
-		}
-		d.ok(w, m, round)
+		d.ok(w)
 		d.clearQuota(m, o.Pushed)
 		d.logResults("synced", m, o.Pushed)
 		if o.Applied != nil {
-			d.log("info", "applied remote changes", "profile", m.LogicalID, "family", m.Family, "layers", len(o.Applied.Applied))
+			d.log("info", "applied remote changes", "profile", m.LogicalID, "layers", len(o.Applied.Applied))
 		}
 	}
 }
@@ -1028,16 +991,16 @@ func (d *Daemon) logResults(msg string, m state.Mapping, res []engine.LayerResul
 	// once per problem: only warnings that are new or whose error changed, and one line when a file recovers
 	fresh, recovered := engine.SkippedChanges(res)
 	for _, w := range fresh {
-		d.log("warn", w, "profile", m.LogicalID, "family", m.Family)
+		d.log("warn", w, "profile", m.LogicalID)
 	}
 	for _, f := range recovered {
-		d.log("info", "file can be read again and is synced: "+f, "profile", m.LogicalID, "family", m.Family)
+		d.log("info", "file can be read again and is synced: "+f, "profile", m.LogicalID)
 	}
 	for _, r := range res {
 		if r.Status == engine.StUnchanged {
 			continue
 		}
-		d.log("info", msg, "profile", m.LogicalID, "family", m.Family, "layer", r.Layer, "status", r.Status, "snapshot", r.Snapshot)
+		d.log("info", msg, "profile", m.LogicalID, "layer", r.Layer, "status", r.Status, "snapshot", r.Snapshot)
 	}
 }
 
@@ -1077,7 +1040,7 @@ func (d *Daemon) guard(ctx context.Context, e *engine.Engine, m state.Mapping, i
 	if seen == "" || seen == m.Family {
 		if flagged {
 			_ = d.St.SetGuard(m.Path, ent, false) // the right browser opened it again: resolved
-			d.log("info", "cross-browser flag cleared", "profile", m.LogicalID, "family", m.Family)
+			d.log("info", "cross-browser flag cleared", "profile", m.LogicalID)
 		}
 		w.warnedGuardHold = false
 		return false
@@ -1097,13 +1060,13 @@ func (d *Daemon) guard(ctx context.Context, e *engine.Engine, m state.Mapping, i
 		if err != nil {
 			if !w.warnedGuardHold {
 				w.warnedGuardHold = true
-				d.log("warn", "could not restore native files after cross-browser use", "profile", m.LogicalID, "family", m.Family, "err", err)
+				d.log("warn", "could not restore native files after cross-browser use", "profile", m.LogicalID, "err", err)
 			}
 			return true
 		}
 		ent.Restored, ent.RestoredAt, ent.Backup = true, time.Now().Unix(), filepath.Base(rr.Backup)
 		_ = d.St.SetGuard(m.Path, ent, true)
-		d.log("info", "native files restored from the family layer; a backup was taken first", "profile", m.LogicalID, "family", m.Family, "layer", m.Family)
+		d.log("info", "native files restored from the family layer; a backup was taken first", "profile", m.LogicalID, "layer", m.Family)
 	}
 	return false
 }
@@ -1151,10 +1114,7 @@ func (d *Daemon) maybeSyncConfig(ctx context.Context, e *engine.Engine) {
 		}
 		return
 	}
-	if d.cfgErr != "" {
-		d.cfgErr = ""
-		d.log("info", "sync settings check works again")
-	}
+	d.cfgErr = ""
 	old := d.seenSettings
 	cur := state.SyncSettingsCache{PushEveryMin: sc.Settings.PushEveryMin, PollEveryMin: sc.Settings.PollEveryMin, Paused: sc.Settings.Paused, AutoUpdate: sc.Settings.AutoUpdate, FetchedAt: time.Now().UnixMilli()}
 	changed := !eqInt(old.PushEveryMin, cur.PushEveryMin) || !eqInt(old.PollEveryMin, cur.PollEveryMin) || old.Paused != cur.Paused || !eqBool(old.AutoUpdate, cur.AutoUpdate)

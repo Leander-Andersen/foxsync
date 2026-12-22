@@ -154,6 +154,21 @@ func BackupWait(src, dst string, wait time.Duration) (err error) {
 	return nil
 }
 
+// BackupOwn is Backup of a private copy, which may need its journal replayed first (so it is opened for writing).
+func BackupOwn(src, dst string) error {
+	db, err := sql.Open("sqlite", dsn(src, false))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec("VACUUM INTO ?", dst); err != nil {
+		_ = os.Remove(dst)
+		return fmt.Errorf("sqlite backup of %s: %w", filepath.Base(src), err)
+	}
+	return nil
+}
+
 // UserVersion returns PRAGMA user_version.
 func UserVersion(path string) (int, error) {
 	db, err := sql.Open("sqlite", dsn(path, true))

@@ -2,6 +2,7 @@ package snapshot
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,6 +65,11 @@ type StageOpts struct {
 	// wait is then deferred instead of failing the snapshot (see Staged.Deferred). When false a
 	// locked file is a real error.
 	Live bool
+	// ReadOnly never opens a database of the profile with SQLite (that writes its -shm and can create a -wal): the
+	// files are copied and the copy is opened. foxsync doctor uses it.
+	ReadOnly bool
+	// Ctx, when set, ends the staging between two files.
+	Ctx context.Context
 	// LiveWait is the total time a live stage may spend waiting for locked databases (default
 	// LiveBusyTotal); each locked file waits at most LiveBusyEach.
 	LiveWait time.Duration
@@ -285,6 +291,9 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 		cacheUUIDs = uuidToIDMap(LocalUUIDs(profileDir))
 	}
 	err = Walk(profileDir, pol, func(rel, abs string, fi fs.FileInfo, res policy.Result) error {
+		if err := opts.ended(); err != nil {
+			return err
+		}
 		if len(cacheUUIDs) > 0 && extStorageExcluded(pol, cacheUUIDs, rel) != nil {
 			return nil
 		}
@@ -366,8 +375,30 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 					plain = true
 					break
 				}
+				if opts.ReadOnly {
+					held, err := backupFromCopy(abs, dst, false)
+					if err != nil {
+						return fail(err)
+					}
+					if held {
+						s.Deferred = append(s.Deferred, DeferredFile{Rel: rel, Target: res.Target})
+						return nil
+					}
+					break
+				}
 				if err := places.Backup(abs, dst); err != nil {
 					return fail(err)
+				}
+				break
+			}
+			if opts.ReadOnly {
+				held, err := backupFromCopy(abs, dst, true)
+				if err != nil {
+					return fail(err)
+				}
+				if held {
+					s.Deferred = append(s.Deferred, DeferredFile{Rel: rel, Target: res.Target})
+					return nil
 				}
 				break
 			}

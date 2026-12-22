@@ -143,12 +143,18 @@ func (e *Engine) statusProfile(ctx context.Context, m state.Mapping, checkChange
 }
 
 func (e *Engine) localChanged(ctx context.Context, m state.Mapping, st *snapshot.Staged, l layerSpec, base string) (bool, error) {
-	man, _, err := snapshot.BuildLayer(st, l.Name, l.Target, e.Keys)
+	_, _, changed, err := e.localDiff(ctx, m, st, l, base)
+	return changed, err
+}
+
+// localDiff is localChanged with the two manifests it compared (bm is nil when there is nothing to compare with).
+func (e *Engine) localDiff(ctx context.Context, m state.Mapping, st *snapshot.Staged, l layerSpec, base string) (man, bm *snapshot.Manifest, changed bool, err error) {
+	man, _, err = snapshot.BuildLayer(st, l.Name, l.Target, e.Keys)
 	if err != nil {
-		return false, err
+		return nil, nil, false, err
 	}
 	if base == "" {
-		return len(man.Files) > 0 || len(man.Prefs) > 0 || man.Bookmarks != nil, nil
+		return man, nil, len(man.Files) > 0 || len(man.Prefs) > 0 || man.Bookmarks != nil, nil
 	}
 	bm, raw := e.loadFolded(m, l.Name, base)
 	folded := bm != nil
@@ -156,9 +162,9 @@ func (e *Engine) localChanged(ctx context.Context, m state.Mapping, st *snapshot
 		var err error
 		if _, raw, bm, err = e.LoadManifest(ctx, m.LogicalID, l.Name, base); err != nil {
 			if IsLostBase(err) {
-				return true, nil // nothing to compare with: treat the local data as changed, the next push merges it
+				return man, nil, true, nil // nothing to compare with: treat the local data as changed, the next push merges it
 			}
-			return false, err
+			return nil, nil, false, err
 		}
 	}
 	st.CarryDeferred(man, bm, l.Target)
@@ -166,7 +172,7 @@ func (e *Engine) localChanged(ctx context.Context, m state.Mapping, st *snapshot
 	man.Stabilise(bm)
 	now, err := man.Marshal()
 	if err != nil {
-		return false, err
+		return nil, nil, false, err
 	}
-	return !e.sameAsBase(m, l.Name, base, now, raw, folded), nil
+	return man, bm, !e.sameAsBase(m, l.Name, base, now, raw, folded), nil
 }

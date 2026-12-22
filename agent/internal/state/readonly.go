@@ -42,18 +42,6 @@ func (s *State) FoldedModTime(key, layer string) (ok bool, unixSec int64) {
 	return true, fi.ModTime().Unix()
 }
 
-// SkippedRead is Skipped with the read error: a damaged file must not read as "nothing was left out".
-func (s *State) SkippedRead(pid, layer string) ([]string, error) {
-	m, err := s.loadKV("skipped.json")
-	if err != nil {
-		return nil, err
-	}
-	if v := m[key(pid, layer)]; v != "" {
-		return strings.Split(v, "\n"), nil
-	}
-	return nil, nil
-}
-
 // RawQuotaNote is the recorded refusal whatever version wrote it and however old it is (nil: there is none).
 func (s *State) RawQuotaNote() (*QuotaNote, error) {
 	var n QuotaNote

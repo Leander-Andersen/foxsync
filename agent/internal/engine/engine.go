@@ -66,6 +66,11 @@ type Engine struct {
 	Merger Merger
 	Out    io.Writer
 	Err    io.Writer
+	// readOnly is set on the engine NewReadOnly returns: nothing is written under the data folder or into a profile,
+	// and staging goes to tmp. stageCtx ends a long staging early.
+	readOnly bool
+	tmp      string
+	stageCtx context.Context
 }
 
 func (e *Engine) printf(f string, a ...any) { fmt.Fprintf(e.Out, f, a...) }
@@ -279,10 +284,14 @@ func (e *Engine) blob(ctx context.Context, id string) ([]byte, error) {
 	}
 	if ct, err := os.ReadFile(e.cachePath(id)); err == nil {
 		if pt, err := e.Keys.OpenBlob(id, ct); err == nil {
-			e.touchCache(id)
+			if !e.readOnly {
+				e.touchCache(id)
+			}
 			return pt, nil
 		}
-		_ = os.Remove(e.cachePath(id)) // corrupt cache entry
+		if !e.readOnly {
+			_ = os.Remove(e.cachePath(id)) // corrupt cache entry
+		}
 	}
 	ct, err := e.API.GetBlob(ctx, id)
 	if err != nil {
@@ -291,6 +300,9 @@ func (e *Engine) blob(ctx context.Context, id string) ([]byte, error) {
 	pt, err := e.Keys.OpenBlob(id, ct)
 	if err != nil {
 		return nil, fmt.Errorf("blob %s: %w", id[:8], err)
+	}
+	if e.readOnly {
+		return pt, nil
 	}
 	if err := fsutil.MkdirPrivate(e.St.BlobCacheDir()); err == nil {
 		_ = fsutil.WriteFileAtomic(e.cachePath(id), ct, 0o600)
@@ -428,7 +440,7 @@ func (e *Engine) PlatformVersions() map[string]string {
 			}
 		}
 	}
-	if changed {
+	if changed && !e.readOnly {
 		_ = e.updateCfg(func(c *state.Config) error { c.PlatformVersions = out; return nil })
 	}
 	return out

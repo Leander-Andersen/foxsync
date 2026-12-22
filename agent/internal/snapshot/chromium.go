@@ -110,6 +110,9 @@ func StageChromium(profileDir, stageRoot string, pol *policy.Policy, opts StageO
 	}
 	n := 0
 	err = WalkChromium(profileDir, pol, func(rel, abs string, fi fs.FileInfo, res policy.Result) error {
+		if err := opts.ended(); err != nil {
+			return err
+		}
 		if fi.Size() > maxFileSize {
 			s.warn("skipping %s: larger than %d MiB", rel, maxFileSize>>20)
 			s.skipped = true
@@ -148,7 +151,16 @@ func StageChromium(profileDir, stageRoot string, pol *policy.Policy, opts StageO
 			return nil
 		}
 		if isSQLiteFile(abs) {
-			if !opts.Live {
+			if opts.ReadOnly {
+				held, err := backupFromCopy(abs, dst, opts.Live)
+				if err != nil {
+					return fail(err)
+				}
+				if held {
+					s.Deferred = append(s.Deferred, DeferredFile{Rel: rel, Target: res.Target})
+					return nil
+				}
+			} else if !opts.Live {
 				if err := places.Backup(abs, dst); err != nil {
 					return fail(err)
 				}
