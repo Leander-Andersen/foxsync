@@ -5,7 +5,7 @@ id (`moz-extension://<uuid>`), there are permissions that end with the session o
 
 - Those rows and visit times are neither compared nor synced: the staged copy loses them, and applying a snapshot keeps
   this computer's own (`places.StripOwnPerms`, `places.KeepOwnPerms`). What cannot be kept is warned about.
-- When the other rows say what the base says, the base's file is staged, so dates and visits make no commit.
+- When the other rows say what the base says, the base's file is staged, so dates and visits make no commit. Push, status and the fingerprint taken after an apply build their manifest with one function (`buildOnBase`): a step that only the push had made every computer upload in turn.
 - Firefox turns a permanent permission into the timed one given over it. A timed row over a permission the base holds
   therefore means "unchanged", never removed; and it is not put back over a permanent row that arrives, so that an allow
   for a while cannot undo a block.

@@ -347,7 +347,7 @@ func (e *Engine) recordApplied(ctx context.Context, m state.Mapping, applied map
 		} else {
 			continue
 		}
-		man, _, err := snapshot.BuildLayer(st, l.Name, l.Target, e.Keys)
+		man, _, err := e.buildOnBase(ctx, st, l, stab)
 		if err != nil {
 			continue
 		}

@@ -193,3 +193,34 @@ func TestEmptiedPermissionsKeepTheOthers(t *testing.T) {
 		})
 	}
 }
+
+// The fingerprint taken after an apply must be the one the next push computes. When only the push replaced equal
+// permissions by the base's file, any other file that differs in bytes alone was uploaded, by each computer in turn.
+func TestFingerprintIsWhatAPushCompares(t *testing.T) {
+	t.Parallel()
+	r := newStickRig(t)
+	permDB(t, r.ma, perm("https://a.example", "geo", "1", "0", "100"))
+	permDB(t, r.mb, visits, `INSERT INTO moz_origin_interactions VALUES('https://b.example',7)`)
+	joined(t, r)
+	permDB(t, r.ma, perm("https://c.example", "geo", "1", "0", "300"))
+	syncBoth(t, r) // B applies: its file keeps a table A's does not have, so the same permissions are other bytes
+	st, err := r.b.stage(r.mb, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Cleanup()
+	for _, l := range layersOf(r.mb) {
+		base, _ := r.b.St.Base(r.mb.Key(), l.Name)
+		sid, sum, err := r.b.St.Applied(r.mb.Key(), l.Name)
+		if err != nil || sid != base || sum == "" {
+			t.Fatalf("%s: fingerprint of %q, base %q: %v", l.Name, sid, base, err)
+		}
+		man, _, _, err := r.b.localDiff(r.ctx, r.mb, st, l, base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if raw, _ := man.Marshal(); manifestSum(raw) != sum {
+			t.Errorf("%s: a push would not recognise what was just applied", l.Name)
+		}
+	}
+}

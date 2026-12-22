@@ -199,8 +199,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 			lostBase, base, baseRaw, baseM = true, "", nil, nil
 		}
 	}
-	e.permissionsOnBase(ctx, st, l, baseM)
-	man, refs, err := snapshot.BuildLayer(st, l.Name, l.Target, e.Keys)
+	man, refs, err := e.buildOnBase(ctx, st, l, baseM)
 	if err != nil {
 		return res, err
 	}

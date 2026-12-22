@@ -12,6 +12,18 @@ import (
 	"foxsync/internal/snapshot"
 )
 
+// buildOnBase builds the local manifest of a layer for a comparison with bm (nil: nothing to compare with). A push,
+// status and the fingerprint taken after an apply all use it: a step only one of them had would make their results
+// differ for good, and each computer would upload in turn without a change (DESIGN section 73).
+func (e *Engine) buildOnBase(ctx context.Context, st *snapshot.Staged, l layerSpec, bm *snapshot.Manifest) (*snapshot.Manifest, []snapshot.ChunkRef, error) {
+	e.permissionsOnBase(ctx, st, l, bm)
+	man, refs, err := snapshot.BuildLayer(st, l.Name, l.Target, e.Keys)
+	if err == nil && bm != nil {
+		e.sameRows(ctx, st, man, bm)
+	}
+	return man, refs, err
+}
+
 // sameRows gives man the base's entry for every database that differs from it in bytes only. Staging writes databases
 // in one canonical form, but a base uploaded by 0.11.0-b.5 or older can hold the raw file: the same rows, other bytes,
 // and no change to report (status --changes, doctor).
