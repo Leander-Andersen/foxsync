@@ -31,7 +31,7 @@ func TestQuotaRefusalHoldsWorkAndLeavesANote(t *testing.T) {
 	if strings.Count(log.String(), "Storage quota reached") != 1 {
 		t.Fatalf("logged twice: %s", log)
 	}
-	d.clearQuota(false)
+	d.clearQuota(state.Mapping{LogicalID: "p"}, nil)
 	if d.St.QuotaNote(time.Now(), time.Hour) != nil || !d.quotaUntil.IsZero() {
 		t.Fatal("a successful sync must clear the note")
 	}

@@ -50,7 +50,7 @@ func TestTooOldChecksForUpdateAtOnceAndRests(t *testing.T) {
 	}
 	// a push with nothing to upload (another profile, or no change) proves nothing: the note and the rest stay, and the
 	// next refusal is not announced again
-	d.clearQuota(committedAny([]engine.LayerResult{{Status: engine.StUnchanged}}))
+	d.clearQuota(state.Mapping{LogicalID: "p"}, []engine.LayerResult{{Status: engine.StUnchanged}})
 	if d.St.QuotaNote(time.Now(), time.Hour) == nil || d.tooOldUntil.IsZero() {
 		t.Fatal("an empty push cleared the too-old state")
 	}
@@ -58,7 +58,7 @@ func TestTooOldChecksForUpdateAtOnceAndRests(t *testing.T) {
 	if c := strings.Count(log.String(), "uploads refused"); c != 1 {
 		t.Fatalf("announced again after an empty push: %d", c)
 	}
-	d.clearQuota(committedAny([]engine.LayerResult{{Status: engine.StUnchanged}, {Status: engine.StPushed}}))
+	d.clearQuota(state.Mapping{LogicalID: "p"}, []engine.LayerResult{{Status: engine.StUnchanged}, {Status: engine.StPushed}})
 	if d.St.QuotaNote(time.Now(), time.Hour) != nil || !d.tooOldUntil.IsZero() {
 		t.Fatal("the note stays after a successful commit")
 	}

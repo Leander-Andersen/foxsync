@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"foxsync/internal/engine"
 	"foxsync/internal/state"
 )
 
@@ -18,11 +19,11 @@ func TestALeftoverRefusalNoteGoesWithTheFirstCommit(t *testing.T) {
 		if err := d.St.SaveQuotaNote(&state.QuotaNote{Quota: q, At: time.Now().UnixMilli()}); err != nil {
 			t.Fatal(err)
 		}
-		d.clearQuota(false)
+		d.clearQuota(state.Mapping{LogicalID: "p"}, nil)
 		if !note() {
 			t.Fatal(q + ": a round with nothing to upload proves nothing")
 		}
-		d.clearQuota(true)
+		d.clearQuota(state.Mapping{LogicalID: "p"}, []engine.LayerResult{{Status: engine.StPushed}})
 		if note() {
 			t.Fatal(q + ": the leftover note stays")
 		}
