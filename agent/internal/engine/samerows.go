@@ -60,7 +60,15 @@ func (e *Engine) equalRows(ctx context.Context, f *snapshot.StagedFile, base sna
 			return false
 		}
 	}
-	if out.Close() != nil || !isDatabase(src) || places.BackupOwn(src, dst) != nil {
+	if out.Close() != nil || !isDatabase(src) {
+		return false
+	}
+	if f.Permissions {
+		if same, ok := places.SamePerms(src, f.StagePath); ok {
+			return same
+		}
+	}
+	if places.BackupOwn(src, dst) != nil {
 		return false
 	}
 	was, err1 := os.ReadFile(dst)

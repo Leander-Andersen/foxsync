@@ -273,6 +273,9 @@ func writeEntry(in ApplyInput, dst, rel string, e FileEntry, r policy.Result) er
 	if err := os.Chtimes(tmpName, mt, mt); err != nil {
 		return err
 	}
+	if rel == "permissions.sqlite" {
+		_ = places.KeepOwnPerms(dst, tmpName) // DESIGN section 73; on failure the browser adds its add-ons' rows again
+	}
 	if policy.IsSQLiteName(rel) {
 		for _, side := range []string{"-wal", "-shm", "-journal"} {
 			_ = os.Remove(dst + side)

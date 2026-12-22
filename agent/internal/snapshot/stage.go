@@ -40,6 +40,8 @@ type StagedFile struct {
 	Size      int64
 	Target    string // policy.Common | policy.Native
 	Handler   string
+	// Permissions: permissions.sqlite, compared by its rows (DESIGN section 73).
+	Permissions bool
 
 	// Index reuse (PF-1). Reused: nothing was copied; Chunks are the chunk ids remembered from the
 	// last successful push (StagePath is empty). SrcPath is the live source file when the staged
@@ -544,6 +546,17 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 			}
 			plain = true
 		}
+		if rel == "permissions.sqlite" && places.StripOwnPerms(dst) {
+			// this computer's own rows are not synced; the copy gets its canonical form again
+			canon := dst + ".canon"
+			if err := places.Backup(dst, canon); err != nil {
+				return fail(err)
+			}
+			if err := os.Rename(canon, dst); err != nil {
+				return err
+			}
+			plain = false
+		}
 		if extStorage && isDB && !plain {
 			if err := NeutraliseOrigin(dst); err != nil {
 				return fail(err)
@@ -559,7 +572,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 		} else if sig2, ok := sigOf(fi2); !ok || sig2 != sig {
 			rec.Unsafe = true
 		}
-		sf := &StagedFile{StagePath: dst, Mode: mode, MTime: fi.ModTime().Unix(), Size: st.Size(), Target: res.Target, Handler: res.Handler, Plain: plain}
+		sf := &StagedFile{StagePath: dst, Mode: mode, MTime: fi.ModTime().Unix(), Size: st.Size(), Target: res.Target, Handler: res.Handler, Plain: plain, Permissions: rel == "permissions.sqlite"}
 		s.byRel[rel] = sf
 		if divertToExt(rel, res) {
 			extFiles[rel] = sf // becomes part of an ExtRecord below

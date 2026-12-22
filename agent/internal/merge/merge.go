@@ -815,6 +815,11 @@ func (m *merger) fileConflict(k string, bv snapshot.FileEntry, bok bool, lv snap
 		m.conflict("file", k, "remote", nil)
 		return rv, nil
 	}
+	if k == permissionsDB {
+		if e, ok := m.permissions(bv, bok, lv, rv); ok {
+			return e, nil
+		}
+	}
 	if k == "places.sqlite" {
 		if e, ok := m.history(k, lv, rv); ok {
 			return e, nil

@@ -820,7 +820,8 @@ def lane(k, args, deadline, results):
 # Problems that are known and not fixed yet: always listed, but only a note that is NOT here makes the run red. Remove a
 # line together with the fix, so that the problem cannot come back unnoticed.
 KNOWN = [
-    r"without two concurrent changes: firefox file permissions\.sqlite ",
+    r"without two concurrent changes: firefox file permissions\.sqlite .*\(on \w, v0\.11\.0-b\.6\)",   # old versions stay as they are
+    r"without two concurrent changes: common pref browser\.startup\.couldRestoreSession\.count \(on \w, v0\.11\.0-b\.6\)",
     r"^dynamic blocking rules lost when the computer joined",
     r"without two concurrent changes: .*\(on \w, v0\.11\.0-b\.5\)",   # fixed in b.6; old versions stay as they are
 ]
