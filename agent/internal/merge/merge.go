@@ -40,6 +40,8 @@ type Options struct {
 	// Rules: rule kind -> "auto" | "ask" (RuleKinds; absent = the kind's default). A kind set to "ask" is merged the
 	// same way (the profile keeps working) but its conflict entries need the owner instead of being auto-resolved.
 	Rules map[string]string
+	// KnownContainers are container numbers that mean the same on both sides although the base lacks them (section 68).
+	KnownContainers map[int64]bool
 	// When the local and the remote changes were made, if the manifests do not say (Manifest.ChangedAt): LocalAts per
 	// rule kind, else LocalAt, else Now; RemoteAt (the commit time of the remote head) for the remote side. "Newest
 	// wins" compares them; at an equal second the larger value wins, so every computer picks the same one.

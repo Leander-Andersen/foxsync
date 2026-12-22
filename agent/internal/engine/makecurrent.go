@@ -12,6 +12,7 @@ import (
 
 	"foxsync/internal/api"
 	"foxsync/internal/merge"
+	"foxsync/internal/policy"
 	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
 )
@@ -161,11 +162,24 @@ func (e *Engine) UseLocal(ctx context.Context, sel string) ([]MakeCurrentResult,
 	if err := e.St.MkdirData(e.St.TmpDir()); err != nil {
 		return nil, err
 	}
+	if err := e.recoverContainers(ctx, m); err != nil {
+		return nil, err
+	}
 	st, err := e.stage(m, nil)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot %s: %w", m.Path, err)
 	}
-	defer st.Cleanup()
+	defer func() { st.Cleanup() }()
+	if again, err := e.identifyContainers(ctx, m, st); err != nil {
+		return nil, err
+	} else if again {
+		next, err := e.stage(m, nil)
+		if err != nil {
+			return nil, fmt.Errorf("snapshot %s: %w", m.Path, err)
+		}
+		st.Cleanup()
+		st = next
+	}
 	for _, w := range slices.Concat(st.Warnings, st.Notes) {
 		e.warnf("%s", w)
 	}
@@ -176,6 +190,13 @@ func (e *Engine) UseLocal(ctx context.Context, sel string) ([]MakeCurrentResult,
 			return out, fmt.Errorf("layer %s: %w", l.Name, err)
 		}
 		out = append(out, r)
+	}
+	for _, r := range out {
+		if r.Layer == policy.Common {
+			if _, _, man, err := e.LoadManifest(ctx, m.LogicalID, r.Layer, r.Snapshot); err == nil {
+				e.noteCommittedContainers(ctx, m, st, man)
+			}
+		}
 	}
 	e.St.DropIndex(m.Key()) // the next push stages from scratch against the new base
 	if len(out) > 0 {

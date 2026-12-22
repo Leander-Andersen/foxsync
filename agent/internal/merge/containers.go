@@ -13,6 +13,11 @@ import (
 // reservedContext: Firefox numbers its hidden containers from 4294967295 downwards. They are never renumbered.
 const reservedContext = 4294967000
 
+const lastDefault = 4
+
+// Reserved says whether n is not a number of a container the user can have: it is never translated.
+func Reserved(n int64) bool { return n <= 0 || n >= reservedContext }
+
 // ContainerDoc is a parsed containers.json.
 type ContainerDoc struct {
 	top   jobj
@@ -110,7 +115,8 @@ func SameContainers(known map[int64]bool, floor int64, local, remote *ContainerD
 	paired := map[int64]bool{} // local numbers that have their partner
 	taken := map[int64]bool{}  // remote numbers that have their partner
 	for _, id := range local.Numbers() {
-		if _, ok := remote.ids[id]; ok && isNew(id) && local.name(id) == remote.name(id) {
+		// numbers up to 4 are Firefox's default containers on every computer, also when one side edited its copy
+		if _, ok := remote.ids[id]; ok && isNew(id) && (id <= lastDefault || local.name(id) == remote.name(id)) {
 			paired[id], taken[id] = true, true
 		}
 	}
@@ -140,25 +146,6 @@ func SameContainers(known map[int64]bool, floor int64, local, remote *ContainerD
 		}
 	}
 	return out
-}
-
-// Extend makes m one-to-one for this file: a container that has a number something else is renumbered to (made while
-// the browser stayed open) gets a fresh one. It reports whether m changed.
-func (d *ContainerDoc) Extend(m map[int64]int64) bool {
-	targets := map[int64]bool{}
-	next := d.Ceiling()
-	for from, to := range m {
-		targets[to] = true
-		next = max(next, from, to)
-	}
-	changed := false
-	for _, id := range d.Numbers() {
-		if _, ok := m[id]; !ok && targets[id] {
-			next++
-			m[id], changed = next, true
-		}
-	}
-	return changed
 }
 
 // Renumber rewrites the numbers of the containers by m, all at once. It reports whether any container changed.
@@ -221,45 +208,47 @@ func (d *ContainerDoc) Marshal() []byte {
 	return b
 }
 
-// ComposeRenumber is first, then second: disk number -> synced number. disk are the numbers the profile has. The result
-// is one-to-one over them, also when second was computed from an older copy of the profile that lacks some.
-func ComposeRenumber(first, second map[int64]int64, disk []int64) map[int64]int64 {
-	step := func(m map[int64]int64, id int64) int64 {
-		if to, ok := m[id]; ok {
-			return to
-		}
-		return id
+// Translate gives every container the number f says. It reports whether any changed.
+func (d *ContainerDoc) Translate(f func(int64) int64) bool {
+	m := map[int64]int64{}
+	for _, id := range d.Numbers() {
+		m[id] = f(id)
 	}
-	targets, next := map[int64]bool{}, int64(0)
-	for _, m := range []map[int64]int64{first, second} {
-		for from, to := range m {
-			next = max(next, from, to)
-		}
+	return d.Renumber(m)
+}
+
+// Entry is the container with number id, nil when there is none.
+func (d *ContainerDoc) Entry(id int64) json.RawMessage { return d.ids[id] }
+
+// Add puts an entry in, unless its number is taken.
+func (d *ContainerDoc) Add(e json.RawMessage) {
+	var h struct {
+		ID *int64 `json:"userContextId"`
 	}
-	for _, to := range second {
-		targets[to] = true
+	if json.Unmarshal(e, &h) != nil || h.ID == nil || d.Has(*h.ID) {
+		return
 	}
-	all := slices.Clone(disk)
-	for from := range first {
-		if !slices.Contains(all, from) {
-			all = append(all, from)
-		}
+	d.ids[*h.ID] = e
+	d.order = append(d.order, *h.ID)
+}
+
+// Last is the file's lastUserContextId: Firefox gives the next new container the number after it.
+func (d *ContainerDoc) Last() int64 {
+	var n int64
+	_ = json.Unmarshal(d.top["lastUserContextId"], &n)
+	return n
+}
+
+// Raise lifts lastUserContextId to at least n. It reports whether it changed.
+func (d *ContainerDoc) Raise(n int64) bool {
+	if n <= d.Last() {
+		return false
 	}
-	slices.Sort(all)
-	if n := len(all); n > 0 {
-		next = max(next, all[n-1])
-	}
-	out := map[int64]int64{}
-	for _, id := range all {
-		was := step(first, id)
-		t := step(second, was)
-		if _, moved := second[was]; !moved && targets[was] {
-			next++
-			t = next
-		}
-		if t != id {
-			out[id] = t
-		}
-	}
-	return out
+	d.top["lastUserContextId"] = json.RawMessage(strconv.FormatInt(n, 10))
+	return true
+}
+
+// Named says whether id has the same identity (name or l10n id) as container other of o.
+func (d *ContainerDoc) Named(id int64, o *ContainerDoc, other int64) bool {
+	return d.name(id) != "" && d.name(id) == o.name(other)
 }

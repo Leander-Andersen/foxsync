@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -94,10 +93,8 @@ func (e *Engine) pushProfile(ctx context.Context, m state.Mapping) ([]LayerResul
 	if err := e.St.MkdirData(e.St.TmpDir()); err != nil {
 		return nil, err
 	}
-	if live, _ := inUse(m.Path); !live && !e.readOnly {
-		if err := e.finishContainerMove(m); err != nil {
-			return nil, err
-		}
+	if err := e.recoverContainers(ctx, m); err != nil {
+		return nil, err
 	}
 	// PF-1: with a file index from the last successful push, a stat walk can prove that nothing
 	// changed (no staging at all) or at least let unchanged files skip copying and hashing.
@@ -111,8 +108,9 @@ func (e *Engine) pushProfile(ctx context.Context, m state.Mapping) ([]LayerResul
 	res, err := e.pushStaged(ctx, m, idx)
 	if err != nil {
 		e.St.DropIndex(m.Key()) // any doubt: the next round starts from scratch
-		if errors.Is(err, errStaleIndex) {
-			return e.pushStaged(ctx, m, nil)
+		// also after a renumbering of containers; the head can move again between the rounds
+		for i := 0; i < 4 && errors.Is(err, errStaleIndex); i++ {
+			res, err = e.pushStaged(ctx, m, nil)
 		}
 	}
 	return res, err
@@ -176,12 +174,8 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	if err != nil {
 		return res, err
 	}
-	translated := e.loadContainers(m).Map
 	if err := e.settlePending(ctx, m, l.Name, base, head); err != nil {
 		return res, err
-	}
-	if !maps.Equal(translated, e.loadContainers(m).Map) {
-		return res, errStaleIndex // what was staged still has the old container numbers
 	}
 	if base, err = e.St.Base(m.Key(), l.Name); err != nil {
 		return res, err
@@ -216,6 +210,9 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	e.carryBase(m, st, l, man, baseM)
 	res.Deferred = st.DeferredFor(l.Target)
 	res.Skipped = st.SkippedFor(l.Target)
+	if l.Target == policy.Common && !isChromium(m) {
+		res.Skipped = append(res.Skipped, e.containerNotice(m)...)
+	}
 	// remembered per profile and layer: plain `status` and the GUI show it, the daemon logs only changes
 	res.SkippedBefore, _ = e.St.SetSkipped(m.Key(), l.Name, res.Skipped)
 	res.Files, res.Bytes = len(man.Files), man.Size()
@@ -329,12 +326,19 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 			}
 			noBaseOK = noBaseOK || own
 		}
-		var renumber map[int64]int64
-		done := false
+		rec, _ := e.loadContainers(m)
 		mid, merr := e.Merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: base, RemoteHead: remote, Local: man, Refs: refs, LostBase: noBaseOK, BaseM: mergeOn,
-			Committing: func(manID string) { e.notePending(m, l.Name, storedBase, manID, raw) },
-			Renumbered: func(r map[int64]int64) { renumber, done = r, true }})
+			Committing:      func(manID string) { e.notePending(m, l.Name, storedBase, manID, raw) },
+			KnownContainers: rec.known(),
+			Committed:       func(res *snapshot.Manifest) { e.noteCommittedContainers(ctx, m, st, res) }})
 		if merr != nil {
+			var re *renumberedError
+			if errors.As(merr, &re) {
+				if err := e.takeRenumbering(m, re.ren); err != nil {
+					return res, err
+				}
+				return res, errStaleIndex
+			}
 			if !errors.Is(merr, ErrConflict) {
 				return res, merr
 			}
@@ -346,16 +350,6 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 		// is on disk (RestoreProfile in PushProfile), otherwise the unmerged local files
 		// would later look like a change on top of the merge and undo it.
 		_ = e.St.SetPulled(m.Key(), l.Name, mid)
-		if done {
-			// from here on this computer's containers carry the synced numbers, also in what was just merged
-			if err := e.noteContainers(ctx, m, man, renumber); err != nil {
-				return res, err
-			}
-			var err error
-			if raw, err = man.Marshal(); err != nil {
-				return res, err
-			}
-		}
 		e.saveFolded(m, l.Name, storedBase, mid, raw)
 		e.dropPending(m, l.Name)
 		// what was released is in the history now: that is what this copy stands on until the apply
@@ -406,6 +400,9 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 		}
 	}
 	e.noteCommitted(m.LogicalID, l.Name, man)
+	if l.Target == policy.Common {
+		e.noteCommittedContainers(ctx, m, st, man)
+	}
 	if err := e.St.SetBase(m.Key(), l.Name, id); err != nil {
 		return res, err
 	}
@@ -486,7 +483,7 @@ func SkippedChanges(res []LayerResult) (fresh, recovered []string) {
 			}
 		}
 		for _, w := range r.SkippedBefore {
-			if f := skippedFile(w); !now[f] {
+			if f := skippedFile(w); !now[f] && !isContainerNotice(f) {
 				recovered = append(recovered, f)
 			}
 		}
@@ -517,9 +514,6 @@ func DeferredOf(res []LayerResult) []string {
 // uses the same device id (DESIGN 56).
 func (e *Engine) adoptIdentical(ctx context.Context, m state.Mapping, l layerSpec, remote string, raw []byte, local *snapshot.Manifest) (LayerResult, bool, error) {
 	res := LayerResult{Layer: l.Name, Head: remote}
-	if _, has := local.Files[containersFile]; has && len(e.loadContainers(m).Map) > 0 {
-		return res, false, nil // the data has not moved yet: go the way that ends in a restore (DESIGN section 68)
-	}
 	_, rraw, rm, err := e.LoadHeadManifest(ctx, m.LogicalID, l.Name, remote)
 	if err != nil {
 		if _, ok := IsRollback(err); ok {
@@ -695,12 +689,9 @@ func (e *Engine) stage(m state.Mapping, idx *snapshot.FileIndex) (*snapshot.Stag
 	if isChromium(m) {
 		return snapshot.StageChromium(m.Path, dir, e.Pol, opts)
 	}
-	if snapshot.ContainerMovePending(m.Path) {
-		return nil, errors.New("a renumbering of containers was interrupted; close the browser so it can be finished")
-	}
-	rec := e.loadContainers(m)
+	rec, _ := e.loadContainers(m)
 	if len(rec.Map) > 0 {
-		idx = withoutContainers(idx) // the index knows the file as it was translated last time
+		idx = idx.Numbered() // the index knows these files as they were translated last time
 	}
 	opts.Platform, opts.Index = e.PlatformVersions(), idx
 	st, err := snapshot.StageWith(m.Path, dir, e.Pol, opts)

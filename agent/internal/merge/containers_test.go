@@ -117,40 +117,48 @@ func TestContainerIdentity(t *testing.T) {
 	}
 }
 
-// A browser that stays open keeps the old numbers: its file is translated before every merge, and a container made
-// meanwhile gets the next number Firefox knows, which may be in use.
-func TestContainersTranslatedWhileOpen(t *testing.T) {
-	s := newStore()
-	translate := func(doc string, m map[int64]int64) string {
-		d, _ := ParseContainers([]byte(doc))
-		d.Extend(m)
-		d.Renumber(m)
-		return string(d.Marshal())
+// The map is one-to-one in both directions: a number that is taken in the other column gets a fresh one.
+func TestNumberMap(t *testing.T) {
+	var n NumberMap
+	n.Above(7)
+	n.Renumbered(map[int64]int64{6: 8})
+	if !maps.Equal(n.Map, map[int64]int64{6: 8}) {
+		t.Fatal(n.Map)
 	}
-	disk := ctDoc("6:Work")
-	head := ctDoc("6:Shop")
-	merged, ren := ctMerge(t, s, "", disk, head)
-	saved := ComposeRenumber(nil, ren, []int64{6})
-	folded := translate(disk, saved)
-	if ctList(t, folded) != "7:Work" {
-		t.Fatalf("folded %s", ctList(t, folded))
+	if got := n.Synced(8); got == 8 || got == 6 || n.Synced(8) != got {
+		t.Fatalf("a container made here under 8 is synced as %d", got)
 	}
-	// renamed, and another one made: Firefox takes 7
-	disk = ctDoc("6:Job", "7:Bank")
-	local := translate(disk, saved)
-	if ctList(t, local) != "7:Job 8:Bank" || !maps.Equal(saved, map[int64]int64{6: 7, 7: 8}) {
-		t.Fatalf("translated %s by %v", ctList(t, local), saved)
+	unused := func(int64) bool { return true }
+	if got := n.Local(6, unused); got == 6 || n.Synced(got) != 6 {
+		t.Fatalf("the synced 6 is %d here: %v", got, n.Map)
 	}
-	merged, ren = ctMerge(t, s, folded, local, merged)
-	if ctList(t, merged) != "6:Shop 7:Job 8:Bank" || len(ren) != 0 {
-		t.Fatalf("merged %s, renumber %v", ctList(t, merged), ren)
+	if got := n.Local(20, unused); got != 20 {
+		t.Fatalf("a number never used here: %d", got)
 	}
-	// another computer took 8 meanwhile: the maps compose
-	head = ctDoc("6:Shop", "7:Job", "8:Food")
-	merged, ren = ctMerge(t, s, folded, local, head)
-	saved = ComposeRenumber(saved, ren, []int64{6, 7})
-	if ctList(t, merged) != "6:Shop 7:Job 8:Food 9:Bank" || !maps.Equal(saved, map[int64]int64{6: 7, 7: 9}) {
-		t.Fatalf("merged %s by %v", ctList(t, merged), saved)
+	if got := n.Local(21, func(int64) bool { return false }); got <= 21 {
+		t.Fatalf("a number with data of something else: %d", got)
+	}
+	seen := map[int64]bool{}
+	for _, s := range n.Map {
+		if seen[s] {
+			t.Fatalf("not one-to-one: %v", n.Map)
+		}
+		seen[s] = true
+	}
+	const hidden = 4294967295
+	if n.Synced(hidden) != hidden || n.Local(hidden, unused) != hidden {
+		t.Fatal("a reserved number is translated")
+	}
+}
+
+// An edited default container is the same one as the default on the other computer (numbers 1-4).
+func TestContainersEditedDefault(t *testing.T) {
+	local := `{"version":5,"lastUserContextId":5,"identities":[{"userContextId":1,"name":"Me","color":"red"}]}`
+	remote := `{"version":5,"lastUserContextId":5,"identities":[{"userContextId":1,"l10nId":"user-context-personal","color":"blue"}]}`
+	l, _ := ParseContainers([]byte(local))
+	r, _ := ParseContainers([]byte(remote))
+	if ren := SameContainers(nil, 0, l, r); len(ren) != 0 {
+		t.Fatalf("the edited default is doubled: %v", ren)
 	}
 }
 
@@ -175,7 +183,7 @@ func TestContainersConverge(t *testing.T) {
 				continue
 			}
 			d, _ := ParseContainers([]byte(disk[i]))
-			n := d.Ceiling() + 1
+			n := max(d.Ceiling(), 5) + 1
 			made++
 			d.ids[n] = []byte(fmt.Sprintf(`{"userContextId":%d,"name":"c%d"}`, n, made))
 			d.order = append(d.order, n)

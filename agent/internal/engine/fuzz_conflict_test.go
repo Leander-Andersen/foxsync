@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1407,7 +1408,7 @@ func fzContainers(t *testing.T, seed int64) {
 	t.Cleanup(srv.Close)
 	var d [3]*fzDev
 	made := map[string]bool{}
-	start := `{"version":5,"lastUserContextId":1,"identities":[{"userContextId":1,"name":"Home","tag":"home"}]}`
+	start := `{"version":5,"lastUserContextId":5,"identities":[{"userContextId":1,"name":"Home","tag":"home"}]}`
 	for i := range d {
 		e, m := newDevice(t, srv, keys, fzDev2Name(i))
 		d[i] = &fzDev{e: e, m: m}
@@ -1465,6 +1466,7 @@ func fzContainers(t *testing.T, seed int64) {
 		case "make": // as Firefox does it: the next number after the last one this profile used
 			serial++
 			tag := fmt.Sprint("t", serial)
+			doc.Last = max(doc.Last, 5)
 			raw["identities"] = append(ids, map[string]any{"userContextId": doc.Last + 1, "name": "n" + tag, "tag": tag})
 			raw["lastUserContextId"] = doc.Last + 1
 			ctWrite(t, x, raw)
@@ -1516,9 +1518,10 @@ func fzContainers(t *testing.T, seed int64) {
 		var have []string
 		seen := map[string]int{}
 		for _, c := range doc.Identities {
-			have = append(have, fmt.Sprintf("%d:%s:%s", c.ID, c.Tag, c.Name))
+			have = append(have, fmt.Sprintf("%s:%s", c.Tag, c.Name)) // every computer has its own numbers
 			seen[c.Tag]++
 		}
+		slices.Sort(have)
 		if i == 0 {
 			first = strings.Join(have, " ")
 		} else if got := strings.Join(have, " "); got != first {

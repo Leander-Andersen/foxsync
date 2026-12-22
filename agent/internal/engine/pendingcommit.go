@@ -51,19 +51,6 @@ func (e *Engine) settlePending(ctx context.Context, m state.Mapping, layer, base
 				}
 				_ = e.St.SetApplied(m.Key(), layer, cur, manifestSum(raw))
 			} else {
-				// the renumbering of containers this merge made was lost with the answer: the same rule gives it again
-				if man.Files[containersFile].Chunks != nil {
-					r, err := e.renumberingOf(ctx, m, layer, base, cur, man)
-					if err != nil {
-						return err
-					}
-					if err := e.noteContainers(ctx, m, man, r); err != nil {
-						return err
-					}
-					if raw, err = man.Marshal(); err != nil {
-						return err
-					}
-				}
 				e.saveFolded(m, layer, base, cur, raw)
 			}
 			break

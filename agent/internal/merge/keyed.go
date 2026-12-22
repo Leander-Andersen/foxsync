@@ -58,6 +58,9 @@ func (m *merger) mergeContainers(b, l, r []byte) ([]byte, error) {
 	for _, id := range base.Numbers() {
 		known[id] = true
 	}
+	for id := range m.o.KnownContainers {
+		known[id] = true
+	}
 	// a number that is not in the base does not say that both sides mean the same container
 	ren := SameContainers(known, base.Ceiling(), local, remote)
 	local.Renumber(ren)

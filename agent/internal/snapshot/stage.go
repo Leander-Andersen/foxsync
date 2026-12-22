@@ -293,9 +293,6 @@ func walk(profileDir string, pol *policy.Policy, backup bool, fn func(rel string
 		}
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
-			if rel == ContainerMoveDir {
-				return filepath.SkipDir // foxsync's own, half-built files (DESIGN section 68)
-			}
 			if uuid, ok := extOriginUUID(rel); ok && !backup {
 				if secret == nil {
 					secret = passwordManagerUUIDs(profileDir)
