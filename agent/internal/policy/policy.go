@@ -389,11 +389,24 @@ func hardExcludedFile(rel string) bool {
 		// only extension storage may be synced: storage/default/moz-extension+++<uuid>/...
 		parts := strings.Split(rel, "/")
 		if len(parts) >= 4 && parts[1] == "default" && strings.HasPrefix(parts[2], "moz-extension+++") {
-			return false
+			return LocalExtStorage(strings.Join(parts[3:], "/"))
 		}
 		return true
 	}
-	return false
+	return browserOwnFile(rel)
+}
+
+// LocalExtStorage: the add-on's private file system (OPFS). Its ids are computed from the add-on's UUID of this profile, so
+// a copy is unreadable on any other computer and kills the one that was there (DESIGN section 63).
+func LocalExtStorage(below string) bool { return strings.HasPrefix(below, "fs/") }
+
+// browserOwnFile: caches and registrations that only fit the profile that made them (DESIGN section 63).
+func browserOwnFile(rel string) bool {
+	switch rel {
+	case "serviceworker.txt", "breach-alerts.db", "broadcast-listeners.json":
+		return true
+	}
+	return strings.HasPrefix(rel, "extension-dnr/") || strings.HasPrefix(rel, "activity-stream.") && strings.HasSuffix(rel, ".json")
 }
 
 // HardExcludedDirOnly: directories that can be pruned outright (never contain syncable files).

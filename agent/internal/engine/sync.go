@@ -9,6 +9,7 @@ import (
 
 	"foxsync/internal/api"
 	"foxsync/internal/discover"
+	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
 )
 
@@ -260,6 +261,15 @@ func (e *Engine) syncProfile(ctx context.Context, m state.Mapping) SyncOutcome {
 		return out
 	}
 	defer unlock()
+	if live, _ := inUse(m.Path); !live && !isChromium(m) {
+		n, warns := snapshot.RepairExtStorage(m.Path) // left by versions up to 0.11.0-b.6 (DESIGN section 63)
+		for _, w := range warns {
+			e.warnf("%s", w)
+		}
+		if n > 0 {
+			e.warnf("repaired the storage of %d add-on folder(s): they named another computer's add-on, which can stop websites and add-ons from saving data", n)
+		}
+	}
 	res, err := e.PushProfile(ctx, m)
 	out.Pushed = res
 	var ce *ConflictError

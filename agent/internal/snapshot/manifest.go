@@ -466,7 +466,12 @@ func (m *Manifest) stabiliseExt(base *Manifest) {
 			r.XPI.MTime, r.XPI.Mode = br.XPI.MTime, br.XPI.Mode
 		}
 		for k, f := range r.Storage {
-			if bf, ok := br.Storage[k]; ok && SameContent(f, bf) {
+			bf, ok := br.Storage[k]
+			if ok && IsOriginMetaKey(k) {
+				r.Storage[k] = bf // written once, then never a change: every computer keeps its own (section 63)
+				continue
+			}
+			if ok && SameContent(f, bf) {
 				f.MTime, f.Mode = bf.MTime, bf.Mode
 				r.Storage[k] = f
 			}

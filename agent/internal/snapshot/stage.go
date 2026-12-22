@@ -428,6 +428,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 		}
 		mode := fi.Mode().Perm()
 		isDB := policy.IsSQLiteName(rel)
+		_, below, extStorage := splitExtStorageRel(rel)
 		if isDB && hasSideFiles(abs) {
 			rec.Unsafe = true
 		}
@@ -529,11 +530,24 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 			if err := os.WriteFile(dst, b, 0o600); err != nil {
 				return err
 			}
+		case extStorage && isOriginMeta(below):
+			b, err := os.ReadFile(abs)
+			if err != nil {
+				return fail(srcError{err})
+			}
+			if err := os.WriteFile(dst, neutraliseMeta(b), 0o600); err != nil {
+				return err
+			}
 		default:
 			if err := copyFile(abs, dst); err != nil {
 				return fail(err)
 			}
 			plain = true
+		}
+		if extStorage && isDB && !plain {
+			if err := NeutraliseOrigin(dst); err != nil {
+				return fail(err)
+			}
 		}
 		st, err := os.Stat(dst)
 		if err != nil {
