@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -55,7 +56,7 @@ func sameTree(t *testing.T, before, after map[string]fileInfoSnap, allowed ...st
 	t.Helper()
 	ok := func(p string) bool {
 		for _, a := range allowed {
-			if strings.HasSuffix(p, a) {
+			if strings.HasSuffix(filepath.ToSlash(p), a) { // the allowed suffixes are written with "/"
 				return true
 			}
 		}
@@ -129,10 +130,7 @@ func TestRotatedRefreshTokenIsPersistedAndNothingElseChanges(t *testing.T) {
 	if got := strings.TrimSpace(string(b)); got != "fsr_"+strings.Repeat("0", 42)+"1" {
 		t.Fatalf("the rotated token must be stored, got %q", got)
 	}
-	st, _ := os.Stat(filepath.Join(r.st.Env.DataDir, "refresh_token"))
-	if st.Mode().Perm() != 0o600 {
-		t.Fatalf("mode %v", st.Mode())
-	}
+	checkPrivate(t, filepath.Join(r.st.Env.DataDir, "refresh_token"))
 	if r.nrot != 1 {
 		t.Fatalf("exactly one exchange expected, got %d", r.nrot)
 	}
@@ -186,7 +184,14 @@ func TestProbingTheDaemonLockDoesNotTakeIt(t *testing.T) {
 	// nobody holds it now: doctor says so, and a program that wants the lock right after still gets it
 	_ = r.st.SetTime("sync", "device", 0)
 	rep = r.run()
-	r.want(rep, "install.background_sync", Fail)
+	if runtime.GOOS == "windows" {
+		// a free LockFileEx lock proves nothing (platform/probe_windows.go): doctor must say it cannot tell, never "running"
+		if x := r.want(rep, "install.background_sync", Warn); !strings.Contains(x.Message, "cannot be told") {
+			t.Fatalf("%+v", x)
+		}
+	} else {
+		r.want(rep, "install.background_sync", Fail)
+	}
 	u2, err := r.st.TryLock("daemon.lock")
 	if err != nil {
 		t.Fatalf("the lock was left taken by doctor: %v", err)
