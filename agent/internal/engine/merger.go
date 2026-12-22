@@ -37,6 +37,7 @@ type engStore struct {
 	ctx  context.Context
 	e    *Engine
 	refs map[string]snapshot.ChunkRef
+	err  error // the first content that could not be fetched for a reason that may pass (network, server error)
 }
 
 func (s *engStore) ID(pt []byte) string { return s.e.Keys.BlobID(pt) }
@@ -46,7 +47,12 @@ func (s *engStore) Get(id string) ([]byte, error) {
 			return b, nil
 		}
 	}
-	return s.e.blob(s.ctx, id)
+	b, err := s.e.blob(s.ctx, id)
+	var ae *api.APIError
+	if err != nil && s.err == nil && !(errors.As(err, &ae) && ae.Status == 404) {
+		s.err = err
+	}
+	return b, err
 }
 
 func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, error) {
@@ -93,6 +99,12 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 		res, err := merge.Merge(baseM, c.Local, remoteM, merge.Options{Store: st, Now: time.Now().Unix(), MaxChunk: crypt.ChunkSize, TmpDir: e.St.TmpDir(), Rules: rules, RemoteAt: remoteM.CreatedAt, RemoteServerAt: serverAt, ServerNow: api.ServerNow()})
 		if err != nil {
 			return "", fmt.Errorf("merge: %w", err)
+		}
+		if st.err != nil {
+			// The merge falls back to "one whole file wins" when it cannot read a file it merges by content (containers,
+			// handlers, history). That is right for content that is gone, but a failed download would make up a conflict and
+			// drop one side's entries: try the whole push again later instead.
+			return "", fmt.Errorf("merge: read content: %w", st.err)
 		}
 		for _, n := range res.Notes {
 			e.warnf("merge: %s", n)
