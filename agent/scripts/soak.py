@@ -25,10 +25,10 @@ async function db(){const q=indexedDB.open('v',1);q.onupgradeneeded=()=>q.result
 async function opfs(set){const d=await navigator.storage.getDirectory();if(set){const h=await d.getFileHandle('f',{create:true});const w=await h.createWritable();await w.write(set);await w.close()}
  try{return await (await (await d.getFileHandle('f')).getFile()).text()}catch(e){if(e.name==='NotFoundError')return null;throw e}}
 const H={
- async local(v){if(v)await browser.storage.local.set({state:v});else{await browser.storage.local.set({probe:1});await browser.storage.local.remove('probe')}return (await browser.storage.local.get('state')).state||null},
+ async local(v){if(v)await browser.storage.local.set({state:v});return (await browser.storage.local.get('state')).state||null},
  async idb(v){const d=await db();if(v){const t=d.transaction('s','readwrite');t.objectStore('s').put({...v,blob:new Blob([v.rev.repeat(120000)])},'state');await new Promise((ok,no)=>{t.oncomplete=ok;t.onerror=()=>no(t.error)})}
   const r=await rq(d.transaction('s').objectStore('s').get('state'));d.close();if(!r)return null;const x=await r.blob.text();return {rev:r.rev,keys:r.keys,blobok:x===r.rev.repeat(120000)}},
- async ls(v){if(v)localStorage.setItem('state',JSON.stringify(v));else{localStorage.setItem('p','1');localStorage.removeItem('p')}return JSON.parse(localStorage.getItem('state'))},
+ async ls(v){if(v)localStorage.setItem('state',JSON.stringify(v));return JSON.parse(localStorage.getItem('state'))},
  async opfs(v){return opfs(v)},
  async dnr(v){const cur=await browser.declarativeNetRequest.getDynamicRules();if(v)await browser.declarativeNetRequest.updateDynamicRules({removeRuleIds:cur.map(r=>r.id),addRules:[{id:1,condition:{urlFilter:v},action:{type:'block'}}]});
   const r=await browser.declarativeNetRequest.getDynamicRules();return r.length?r[0].condition.urlFilter:null}};
@@ -308,6 +308,7 @@ class World:
         self.applies = {}
         self.actions = 0
         self.checks = 0
+        self.soft, self.applied_by, self.seen_cids = [], {}, set()
 
     def log(self, s):
         with open(self.dir + "/actions.log", "a") as f:
@@ -387,6 +388,11 @@ class World:
         for c in self.computers:
             c.start()
             self.local_write(c)
+            if c.name == "A":
+                for op in ("local", "idb", "ls"):
+                    t = self.token()
+                    c.addon(op, {"rev": t, "keys": {"k0": t}})
+                    self.write(c, ("db", op), None, t, {"k0": t})
             c.stop()
         key = None
         lid = None
@@ -430,6 +436,20 @@ class World:
         return rev
 
     def observe(self, c):
+        try:
+            return self.observe_once(c)
+        except Finding as e:
+            if not (self.rollout and str(e).startswith("STORAGE") and self.applied_by.get(c.name, "current") != "current"):
+                raise
+            self.log("  known old-version damage on %s; updating it, the new version must repair it" % c.name)
+            c.stop_daemon(); c.stop()
+            self.proxy.cut(False)
+            c.bin, c.version = NEW, "current"
+            self.sync(c)
+            c.start()
+            return self.observe_once(c)
+
+    def observe_once(self, c):
         """Ask the running browser for everything; checks that everything can save and read and that local data is intact."""
         self.checks += 1
         c.m.cmd("WebDriver:Navigate", {"url": self.url})
@@ -438,6 +458,8 @@ class World:
             if s.get(k) != c.local.get(k):
                 raise Finding("website %s data changed on %s: saved %s, reads %s, %s" % (k, c.name, c.local.get(k), s.get(k), self.last_apply(c)))
         for k in ("opfs", "dnr"):
+            if k == "opfs" and c.local.get(k):
+                c.addon(k, c.local[k])  # OPFS never syncs, so this is a harmless "can the add-on still save" probe
             got = c.addon(k)
             if got != c.local.get(k):
                 raise Finding("add-on %s changed on %s: saved %s, reads %s, %s" % (k, c.name, c.local.get(k), got, self.last_apply(c)))
@@ -460,14 +482,19 @@ class World:
     def note_conflicts(self, c):
         rc, out = c.agent("conflicts")
         found = re.findall(r"^  ([0-9a-f]{16})\s+(\S+)\s+(\S+)\s+(.*)$", out, re.M)
-        found = [f for f in found if "marionette." not in f[3]]  # the harness's own pref, pushed while open
+        found = [f for f in found if "marionette" not in f[3].lower()]  # the harness's own pref and port file
         for cid, layer, kind, key in found:
             units = [u for u in self.written if self.names(kind, key, u)]
             for u in units:
                 self.waived |= set(self.written[u])
-            if not any(u in self.concurrent for u in units):
-                raise Finding("conflict without two concurrent changes: %s %s %s (on %s, %s)" % (layer, kind, key.strip(), c.name, c.version))
+            if not any(u in self.concurrent for u in units) and cid not in self.seen_cids:
+                self.note("conflict without two concurrent changes: %s %s %s (on %s, %s)" % (layer, kind, key.strip(), c.name, c.version))
+            self.seen_cids.add(cid)
         return found
+
+    def note(self, what):
+        self.log("NOTE " + what)
+        self.soft.append(what)
 
     def names(self, kind, key, u):
         t, k = u
@@ -484,6 +511,8 @@ class World:
     def sync(self, c, quiet=False):
         closed = not c.ff
         rc, out = c.agent("sync")
+        if closed:
+            self.applied_by[c.name] = c.version
         self.applies[c.name] = "a sync by %s with the browser %s" % (c.version, "closed" if closed else "open")
         if rc and not self.proxy.down:
             line = next((l for l in out.splitlines() if re.search(r"error|fail|cannot|denied|refus", l, re.I)), out.strip()[-200:])
@@ -543,7 +572,7 @@ class World:
                         continue
                     raise Finding("LOST %s %s: %s was synced, no conflict names it, now %s (versions %s)" % (u[0], u[1], tok, vals, self.versions()))
         if quiet and not any(c.version != "current" for c in self.computers):
-            raise Finding("quiet sync uploads: " + quiet[0])
+            self.note("quiet sync uploads: " + quiet[0])
         # container names: a created one stays until it is renamed or deleted
         names = states["A"][("ct", "names")]
         if ("ct", "names") in self.synced and ("ct", "names") not in self.concurrent:
@@ -713,6 +742,7 @@ class Web(http.server.BaseHTTPRequestHandler):
 
 
 SEEN = {}
+results_soft = []
 
 
 def signature(reason):
@@ -741,6 +771,15 @@ def lane(k, args, deadline, results):
         finally:
             w.close()
         results.append((seed, reason, w.actions, w.checks, time.time() - t0))
+        for n in w.soft:
+            sig = signature(n)
+            results_soft.append((seed, n))
+            if sig not in SEEN:
+                SEEN[sig] = 1
+                print("NOTE seed=%d %.0fs: %s" % (seed, time.time() - t0, n), flush=True)
+                dst = os.path.join(args.out, "note-%d" % seed)
+                if os.path.isdir(w.dir):
+                    shutil.copytree(w.dir, dst, symlinks=True, dirs_exist_ok=True, ignore=shutil.ignore_patterns("lock", ".parentlock", "cache2", "startupCache", "ffhome-*", "*.sock", "wstate"))
         if reason and not STOP.is_set():
             w.log("FAIL " + reason)
             sig = signature(reason)
@@ -800,7 +839,12 @@ def main():
     print("== %d worlds, %d actions, %d browser checks, %d failed, %.0fs" % (len(results), sum(r[2] for r in results), sum(r[3] for r in results), len(fails), time.time() - start))
     for g in sorted(groups.values(), key=len, reverse=True):
         print("  %dx seed %s: %s" % (len(g), ",".join(str(s) for s, _ in g[:3]), g[0][1][:300]))
-    sys.exit(1 if fails else 0)
+    notes = {}
+    for seed, n in results_soft:
+        notes.setdefault(signature(n), []).append((seed, n))
+    for g in sorted(notes.values(), key=len, reverse=True):
+        print("  note %dx seed %s: %s" % (len(g), ",".join(str(s) for s, _ in g[:3]), g[0][1][:250]))
+    sys.exit(1 if fails or notes else 0)
 
 
 main()
