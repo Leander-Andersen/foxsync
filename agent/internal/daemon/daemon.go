@@ -861,6 +861,10 @@ func (d *Daemon) firstTransfer(ctx context.Context, e *engine.Engine, m state.Ma
 	d.ok(w)
 	w.warnedUnsynced = false
 	d.log("info", "first transfer finished; a backup was taken first", "profile", m.LogicalID, "intent", tr.Intent, "backup", filepath.Base(tr.Backup))
+	if len(tr.SignIn) > 0 {
+		d.log("warn", "add-ons that start without data on this computer: "+strings.Join(tr.SignIn, "; "), "profile", m.LogicalID)
+		d.notifyAt("foxsync: sign in to add-ons", strings.Join(tr.SignIn, "\n"), "/profile/"+m.LogicalID)
+	}
 	return true
 }
 

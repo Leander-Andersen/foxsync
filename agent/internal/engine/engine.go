@@ -290,7 +290,7 @@ func (e *Engine) blob(ctx context.Context, id string) ([]byte, error) {
 	}
 	pt, err := e.Keys.OpenBlob(id, ct)
 	if err != nil {
-		return nil, fmt.Errorf("blob %s: %w", id[:8], err)
+		return nil, &unreadableError{fmt.Errorf("blob %s: %w", id[:8], err)}
 	}
 	if err := fsutil.MkdirPrivate(e.St.BlobCacheDir()); err == nil {
 		_ = fsutil.WriteFileAtomic(e.cachePath(id), ct, 0o600)

@@ -16,6 +16,7 @@ import (
 	"foxsync/internal/fsutil"
 	"foxsync/internal/launch"
 	"foxsync/internal/places"
+	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
 )
 
@@ -132,6 +133,7 @@ type VariantResult struct {
 	Root     string
 	Restore  *RestoreResult
 	Warnings []string
+	SignIn   []string // add-ons that start without data here (DESIGN section 61); also part of Warnings
 }
 
 // CreateVariant creates the <family> variant of a logical profile on this machine (DESIGN section 3,
@@ -213,6 +215,8 @@ func (e *Engine) fillVariant(ctx context.Context, m state.Mapping, seedFrom stri
 	}
 	res.Restore = rr
 	res.Warnings = append(res.Warnings, rr.Apply.Warnings...)
+	res.SignIn = snapshot.SignInNotices(m.Path)
+	res.Warnings = append(res.Warnings, res.SignIn...)
 	return nil
 }
 

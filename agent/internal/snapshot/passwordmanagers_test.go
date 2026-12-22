@@ -3,6 +3,7 @@ package snapshot
 import (
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -239,60 +240,46 @@ func TestChromiumNeverSyncsExtensionStorage(t *testing.T) {
 	}
 }
 
-// The database all add-ons share: an older snapshot's rows never replace this computer's, and a snapshot without the
-// database does not remove one that holds such rows.
-func TestSharedDatabaseKeepsLocalRowsOnApply(t *testing.T) {
-	const f = "storage-sync-v2.sqlite"
-	mk := func(path, pw, other string) {
-		t.Helper()
-		db, err := openOne(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer db.Close()
-		for _, q := range []string{
-			`CREATE TABLE storage_sync_data (ext_id TEXT NOT NULL PRIMARY KEY, data TEXT)`,
-			`INSERT INTO storage_sync_data VALUES ('` + pwmID + `', '` + pw + `'), ('` + plainID + `', '` + other + `')`,
-		} {
-			if _, err := db.Exec(q); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	row := func(path, id string) string {
-		t.Helper()
-		db, err := openOne(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer db.Close()
-		var v string
-		if err := db.QueryRow(`SELECT data FROM storage_sync_data WHERE ext_id = ?`, id).Scan(&v); err != nil {
-			t.Fatal(err)
-		}
-		return v
-	}
-	mine := filepath.Join(t.TempDir(), "p.default")
-	wr(t, mine, "prefs.js", "// x\n", 0o600)
-	local := filepath.Join(mine, f)
-	mk(local, "MINE", "old")
-	src := filepath.Join(t.TempDir(), "db")
-	mk(src, "THEIRS", "new")
-	raw, _ := os.ReadFile(src)
+// A phase-2 snapshot lists extension storage as plain files: none of them is written into a password manager's folder,
+// whatever their letter case (on Windows it is the same folder).
+func TestPlainStoragePathsNeverReachPasswordManagerData(t *testing.T) {
 	id := strings.Repeat("a", 64)
-	apply := func(files map[string]FileEntry) {
-		t.Helper()
-		if _, err := Materialise(ApplyInput{ProfileDir: mine, Pol: policy.Embedded(), Layers: map[string]*Manifest{policy.Native: {Files: files}},
-			Blob: func(string) ([]byte, error) { return raw, nil }}); err != nil {
+	e := FileEntry{Mode: 0o644, MTime: 1, Size: 6, Chunks: []string{id}}
+	paths := []string{
+		"storage/default/moz-extension+++" + pwmUUID + "/ls/data.sqlite",
+		"Storage/Default/Moz-Extension+++" + strings.ToUpper(pwmUUID) + "/ls/data.sqlite",
+	}
+	for _, p := range paths {
+		dir := pwmProfile(t) // a fresh one: applying a layer rewrites prefs.js
+		if _, err := Materialise(ApplyInput{ProfileDir: dir, Pol: noRules(t), Layers: map[string]*Manifest{policy.Common: {Files: map[string]FileEntry{p: e}}},
+			Blob: func(string) ([]byte, error) { return []byte("THEIRS"), nil }}); err != nil {
 			t.Fatal(err)
 		}
+		if b, err := os.ReadFile(filepath.Join(dir, p)); err == nil && string(b) == "THEIRS" {
+			t.Errorf("%s was written", p)
+		}
 	}
-	apply(map[string]FileEntry{f: {Mode: 0o644, MTime: 1, Size: int64(len(raw)), Chunks: []string{id}}})
-	if row(local, pwmID) != "MINE" || row(local, plainID) != "new" {
-		t.Errorf("after apply: %q %q", row(local, pwmID), row(local, plainID))
+}
+
+func TestSignInNotices(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "p.default")
+	const auth = "authenticator@mymindstorm"
+	var addons []string
+	for id, name := range map[string]string{pwmID: "Keeper", auth: "Authenticator", plainID: "Plain"} {
+		addons = append(addons, `{"id":"`+id+`","location":"app-profile","defaultLocale":{"name":"`+name+`"}}`)
+		wr(t, dir, "extensions/"+id+".xpi", "XPI", 0o644)
 	}
-	apply(map[string]FileEntry{})
-	if row(local, pwmID) != "MINE" {
-		t.Error("the database was removed or changed")
+	wr(t, dir, "extensions.json", `{"addons":[`+strings.Join(addons, ",")+`]}`, 0o644)
+	got := SignInNotices(dir)
+	sort.Strings(got)
+	want := []string{"Authenticator: set up here, foxsync does not copy its codes or keys", "Keeper: sign in on this computer"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("got %q", got)
+	}
+	wr(t, dir, "browser-extension-data/"+pwmID+"/storage.js", "x", 0o644)
+	wr(t, dir, "prefs.js", `user_pref("extensions.webextensions.uuids", "{\"`+auth+`\":\"`+pwmUUID+`\"}");`+"\n", 0o600)
+	wr(t, dir, "storage/default/moz-extension+++"+pwmUUID+"/idb/1.sqlite", "x", 0o644)
+	if got := SignInNotices(dir); len(got) != 0 {
+		t.Errorf("with data: %q", got)
 	}
 }

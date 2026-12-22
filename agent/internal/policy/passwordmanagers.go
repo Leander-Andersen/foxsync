@@ -59,6 +59,23 @@ var passwordManagerIDs = []string{
 	"secureline-vpn@avast.com",               // Avast SecureLine VPN
 }
 
+// setUpPerComputer are those of the list above that have no account to sign in to: authenticators and crypto wallets.
+var setUpPerComputer = []string{
+	"authenticator@mymindstorm", "admin@2fas.com",
+	"webextension@metamask.io", "{7c42eea1-b3e4-4be4-a56f-82a5852b12dc}", "{6d72262a-b243-4dc6-8f4f-be96c74e0a86}",
+	"ronin-wallet@axieinfinity.com", "keplr-extension@keplr.app", "wallet@tonkeeper.com",
+}
+
+// IsSetUpPerComputer says whether id is an authenticator or a wallet of the list.
+func IsSetUpPerComputer(id string) bool {
+	for _, p := range setUpPerComputer {
+		if strings.EqualFold(p, id) {
+			return true
+		}
+	}
+	return false
+}
+
 // PasswordManagerIDs returns a copy of the list.
 func PasswordManagerIDs() []string { return append([]string(nil), passwordManagerIDs...) }
 

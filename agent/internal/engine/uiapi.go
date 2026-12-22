@@ -791,7 +791,7 @@ func (e *Engine) commitManifest(ctx context.Context, lid, layer, parent string, 
 	if err != nil {
 		return "", err
 	}
-	up, made, err := e.carryFrozen(ctx, man, parentM, refGetter(e, ctx, nil))
+	up, err := e.carryFrozen(ctx, man, parentM)
 	if err != nil {
 		return "", err
 	}
@@ -803,9 +803,6 @@ func (e *Engine) commitManifest(ctx context.Context, lid, layer, parent string, 
 	manID := e.Keys.BlobID(raw)
 	missing, err := e.API.BlobsMissing(ctx, append(up.Blobs(), manID))
 	if err != nil {
-		return "", err
-	}
-	if err := e.uploadCached(ctx, made, missing); err != nil {
 		return "", err
 	}
 	if len(missing) > 0 {

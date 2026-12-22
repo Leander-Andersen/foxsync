@@ -183,9 +183,23 @@ func (s *Staged) warn(f string, a ...any) { s.Warnings = append(s.Warnings, fmt.
 // Walk lists the profile's regular files (slash paths) that the policy does not exclude,
 // pruning excluded directories. Symlinks are never followed or synced.
 //
-// The storage folders of password managers are never entered (DESIGN section 61): everything that walks a profile (stage,
-// backup, the removal of files a snapshot does not have) goes through here.
+// The data of password managers is never listed (DESIGN section 61): stage, the file index and the removal of files a
+// snapshot does not have go through here.
 func Walk(profileDir string, pol *policy.Policy, fn func(rel string, abs string, fi fs.FileInfo, res policy.Result) error) error {
+	return walk(profileDir, pol, false, fn)
+}
+
+// WalkBackup is Walk with the password managers' data: what the local copy taken before a restore holds. Never use it
+// for anything that is uploaded.
+func WalkBackup(profileDir string, pol *policy.Policy, fn func(rel string, abs string, fi fs.FileInfo, res policy.Result) error) error {
+	return walk(profileDir, pol, true, fn)
+}
+
+func walk(profileDir string, pol *policy.Policy, backup bool, fn func(rel string, abs string, fi fs.FileInfo, res policy.Result) error) error {
+	classify := pol.ClassifyFile
+	if backup {
+		classify = pol.ClassifyForBackup
+	}
 	var secret map[string]bool // lower-case UUIDs of the password managers, read when the first storage folder shows up
 	return filepath.WalkDir(profileDir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -203,7 +217,7 @@ func Walk(profileDir string, pol *policy.Policy, fn func(rel string, abs string,
 		}
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
-			if uuid, ok := extOriginUUID(rel); ok {
+			if uuid, ok := extOriginUUID(rel); ok && !backup {
 				if secret == nil {
 					secret = passwordManagerUUIDs(profileDir)
 				}
@@ -219,7 +233,7 @@ func Walk(profileDir string, pol *policy.Policy, fn func(rel string, abs string,
 		if !d.Type().IsRegular() {
 			return nil // symlinks (lock), sockets, ...
 		}
-		res := pol.ClassifyFile(rel)
+		res := classify(rel)
 		if res.Target == policy.Exclude {
 			return nil
 		}
@@ -410,15 +424,6 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 				return fail(err)
 			}
 			plain = true
-		}
-		if isSharedExtDB(rel) && isSQLiteFile(dst) {
-			out, rebuilt, err := stripSharedExtDB(dst)
-			if err != nil {
-				return fail(srcError{fmt.Errorf("sqlite backup of %s: %w", rel, err)})
-			}
-			if rebuilt {
-				dst, plain = out, false
-			}
 		}
 		st, err := os.Stat(dst)
 		if err != nil {

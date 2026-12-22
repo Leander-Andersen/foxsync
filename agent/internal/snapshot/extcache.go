@@ -15,14 +15,15 @@ const extStoragePrefix = "storage/default/moz-extension+++"
 // splitExtStorageRel splits "storage/default/moz-extension+++<uuid>[^attrs]/<below>" into the
 // UUID and the path below the origin directory. ok is false for any other path.
 func splitExtStorageRel(rel string) (uuid, below string, ok bool) {
-	if !strings.HasPrefix(rel, extStoragePrefix) {
+	// without letter case: on Windows "Storage/..." is the same folder, and the guard of a restore must see it
+	if len(rel) < len(extStoragePrefix) || !strings.EqualFold(rel[:len(extStoragePrefix)], extStoragePrefix) {
 		return "", "", false
 	}
-	dir, below, found := strings.Cut(strings.TrimPrefix(rel, "storage/default/"), "/")
+	dir, below, found := strings.Cut(rel[len("storage/default/"):], "/")
 	if !found || below == "" {
 		return "", "", false
 	}
-	uuid, _, _ = strings.Cut(strings.TrimPrefix(dir, "moz-extension+++"), "^")
+	uuid, _, _ = strings.Cut(dir[len("moz-extension+++"):], "^")
 	return strings.ToLower(uuid), below, true
 }
 

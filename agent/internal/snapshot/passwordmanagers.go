@@ -1,11 +1,9 @@
 package snapshot
 
 import (
-	"bytes"
-	"io"
+	"sort"
 	"strings"
 
-	"foxsync/internal/cdc"
 	"foxsync/internal/policy"
 )
 
@@ -21,7 +19,6 @@ type frozen struct {
 	files     map[string]FileEntry            // browser-extension-data/<id>/...
 	conflicts []ConflictEntry
 	decided   []ConflictEntry
-	shared    map[string]FileEntry // shared database -> the version that holds password manager rows
 }
 
 // extOriginUUID says whether rel is an extension's origin folder (storage/default/moz-extension+++<uuid>[^attrs]) and
@@ -76,21 +73,7 @@ func (m *Manifest) splitFrozen() {
 	}
 	m.Conflicts, f.conflicts = splitEntries(m.Conflicts)
 	m.Decided, f.decided = splitEntries(m.Decided)
-	for p, stripped := range m.SharedStripped {
-		if composed, ok := m.Files[p]; ok && IsSharedExtDB(p) {
-			f.setShared(p, composed)
-			m.Files[p] = stripped
-		}
-	}
-	m.SharedStripped = nil
 	m.frozen = f
-}
-
-func (f *frozen) setShared(p string, e FileEntry) {
-	if f.shared == nil {
-		f.shared = map[string]FileEntry{}
-	}
-	f.shared[p] = e
 }
 
 // splitEntries separates the conflict entries about password manager data from the rest.
@@ -121,19 +104,6 @@ func splitEntries(l []ConflictEntry) (rest, secret []ConflictEntry) {
 	return rest, secret
 }
 
-// SharedWithRows is the version of a shared database that holds password manager rows, when the manifest has one.
-func (m *Manifest) SharedWithRows(p string) (FileEntry, bool) {
-	e, ok := m.frozen.shared[p]
-	return e, ok
-}
-
-// SplitShared replaces the entry of a shared database, written by an older agent with password manager rows in it, by
-// its stripped version and freezes the original.
-func (m *Manifest) SplitShared(p string, stripped FileEntry) {
-	m.frozen.setShared(p, m.Files[p])
-	m.Files[p] = stripped
-}
-
 // CarryFrozen returns the manifest to commit: m with the parent's password manager entries, exactly as the parent has
 // them, and none of its own. m is not changed. A nil parent (a first snapshot) carries nothing.
 //
@@ -141,7 +111,7 @@ func (m *Manifest) SplitShared(p string, stripped FileEntry) {
 // (browser-extension-data) stay: removing an add-on never removed that folder, so older agents kept listing it.
 func (m *Manifest) CarryFrozen(parent *Manifest) *Manifest {
 	out := *m
-	out.frozen, out.SharedStripped = frozen{}, nil
+	out.frozen = frozen{}
 	if parent == nil {
 		return &out
 	}
@@ -175,21 +145,47 @@ func (m *Manifest) CarryFrozen(parent *Manifest) *Manifest {
 	return &out
 }
 
-// EntryFor chunks content the way staging does and returns its entry and the chunks by id.
-func EntryFor(content []byte, mode uint32, mtime int64, id func([]byte) string) (FileEntry, map[string][]byte, error) {
-	e := FileEntry{Mode: mode, MTime: mtime, Size: int64(len(content)), Chunks: []string{}}
-	parts := map[string][]byte{}
-	ck := cdc.New(bytes.NewReader(content), int64(len(content)), nil)
-	for {
-		b, err := ck.Next()
-		if err == io.EOF {
-			return e, parts, nil
+// WithoutFrozen returns a copy of m without the password manager entries that need one of the missing chunks, and what
+// was left out. An add-on loses its storage entries as a whole or not at all: an older agent leaves the storage of a
+// record without any alone, but removes the files a partial list does not name.
+func (m *Manifest) WithoutFrozen(missing map[string]bool) (*Manifest, []string) {
+	lacks := func(f FileEntry) bool {
+		for _, c := range f.Chunks {
+			if missing[c] {
+				return true
+			}
 		}
-		if err != nil {
-			return e, nil, err
-		}
-		k := id(b)
-		e.Chunks = append(e.Chunks, k)
-		parts[k] = append([]byte(nil), b...)
+		return false
 	}
+	out := *m
+	f := frozen{storage: map[string]map[string]FileEntry{}, files: map[string]FileEntry{}, decided: m.frozen.decided}
+	var left []string
+	for id, st := range m.frozen.storage {
+		whole := true
+		for _, e := range st {
+			whole = whole && !lacks(e)
+		}
+		if whole {
+			f.storage[id] = st
+		} else {
+			left = append(left, "the storage of "+id)
+		}
+	}
+	for p, e := range m.frozen.files {
+		if lacks(e) {
+			left = append(left, p)
+		} else {
+			f.files[p] = e
+		}
+	}
+	for _, c := range m.frozen.conflicts {
+		if e, ok := c.OtherFile(); ok && lacks(e) {
+			left = append(left, "the other version of "+c.Key)
+		} else {
+			f.conflicts = append(f.conflicts, c)
+		}
+	}
+	out.frozen = f
+	sort.Strings(left)
+	return &out, left
 }

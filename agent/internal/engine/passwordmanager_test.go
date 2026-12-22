@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
@@ -104,7 +103,7 @@ func (r *pwRig) sync(e *Engine, m state.Mapping) {
 }
 
 // frozen is what a snapshot says about password manager data, on the wire: storage entries, old-style files, conflict
-// entries and, for the shared database, the rows of the add-on. "" = nothing.
+// entries. "" = nothing.
 func (r *pwRig) frozen(sid string) string {
 	r.t.Helper()
 	defer policy.SetPasswordManagersForTest(nil)()
@@ -300,158 +299,5 @@ func TestPasswordManagerOpenConflictsDisappear(t *testing.T) {
 	}
 	if got := s.open(t, s.a); len(got) != 0 {
 		t.Errorf("offered again: %+v", got)
-	}
-}
-
-// ---- the database all add-ons share ----
-
-func syncDB(t *testing.T, path string, rows map[string]string) {
-	t.Helper()
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	for _, q := range []string{
-		`CREATE TABLE IF NOT EXISTS storage_sync_data (ext_id TEXT NOT NULL PRIMARY KEY, data TEXT, sync_change_counter INTEGER NOT NULL DEFAULT 1)`,
-		`CREATE TABLE IF NOT EXISTS storage_sync_mirror (guid TEXT NOT NULL PRIMARY KEY, ext_id TEXT, data TEXT)`,
-		`PRAGMA user_version = 2`,
-	} {
-		if _, err := db.Exec(q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for id, v := range rows {
-		if _, err := db.Exec(`INSERT OR REPLACE INTO storage_sync_data (ext_id, data) VALUES (?, ?)`, id, v); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-func syncRow(t *testing.T, path, id string) string {
-	t.Helper()
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	var v string
-	if err := db.QueryRow(`SELECT data FROM storage_sync_data WHERE ext_id = ?`, id).Scan(&v); err != nil && err != sql.ErrNoRows {
-		t.Fatal(err)
-	}
-	return v
-}
-
-func TestPasswordManagerRowsInSharedDatabase(t *testing.T) {
-	s := newStickRig(t)
-	r := &pwRig{t: t, stick: s}
-	const f = "storage-sync-v2.sqlite"
-	a, b := filepath.Join(s.ma.Path, f), filepath.Join(s.mb.Path, f)
-	syncDB(t, a, map[string]string{pwID: "SECRET-A", otherID: "shared-1"})
-	r.sync(s.a, s.ma)
-	if _, err := s.b.RestoreProfile(s.ctx, s.mb, RestoreOpts{}); err != nil {
-		t.Fatal(err)
-	}
-	if got := syncRow(t, b, pwID); got != "" {
-		t.Fatalf("B received the password manager row: %q", got)
-	}
-	syncDB(t, b, map[string]string{pwID: "SECRET-B"})
-	r.sync(s.b, s.mb)
-	r.sync(s.a, s.ma)
-	check := func(step, shared string) {
-		t.Helper()
-		for p, want := range map[string]string{a: "SECRET-A", b: "SECRET-B"} {
-			if got := syncRow(t, p, pwID); got != want {
-				t.Errorf("%s: password manager row = %q, want %q", step, got, want)
-			}
-			if got := syncRow(t, p, otherID); got != shared {
-				t.Errorf("%s: the other add-on's row = %q, want %q", step, got, shared)
-			}
-		}
-		for id, blob := range s.ms.blobs {
-			if pt, err := s.a.Keys.OpenBlob(id, blob); err == nil && strings.Contains(string(pt), "SECRET-") {
-				t.Errorf("%s: a password manager row was uploaded", step)
-			}
-		}
-	}
-	syncDB(t, a, map[string]string{otherID: "shared-2"})
-	r.sync(s.a, s.ma)
-	r.sync(s.b, s.mb)
-	r.sync(s.a, s.ma)
-	check("first", "shared-2")
-	syncDB(t, b, map[string]string{otherID: "shared-3"})
-	r.sync(s.b, s.mb)
-	r.sync(s.a, s.ma)
-	r.sync(s.b, s.mb)
-	check("second", "shared-3")
-	head := s.ms.heads[s.ma.LogicalID+"/firefox"]
-	for i := 0; i < 3; i++ {
-		syncDB(t, a, map[string]string{pwID: "SECRET-A"}) // written again, only the password manager's row
-		r.sync(s.a, s.ma)
-		r.sync(s.b, s.mb)
-	}
-	if got := s.ms.heads[s.ma.LogicalID+"/firefox"]; got != head {
-		t.Error("writing only the password manager's row committed a snapshot")
-	}
-	if n := len(s.open(t, s.a)); n != 0 {
-		t.Errorf("%d conflicts", n)
-	}
-}
-
-// A head written by an old agent has the add-on's rows inside the shared database: they stay in the head's database
-// through new commits, and never reach a new computer's.
-func TestPasswordManagerRowsOfAnOldHeadStay(t *testing.T) {
-	s := newStickRig(t)
-	const f = "storage-sync-v2.sqlite"
-	a, b := filepath.Join(s.ma.Path, f), filepath.Join(s.mb.Path, f)
-	r := &pwRig{t: t, stick: s}
-	syncDB(t, a, map[string]string{pwID: "SECRET-OLD", otherID: "shared-1"})
-	asOld(func() { r.sync(s.a, s.ma) })
-	headRow := func(id string) string {
-		t.Helper()
-		defer policy.SetPasswordManagersForTest(nil)()
-		_, raw, _, err := s.a.LoadHeadManifest(s.ctx, s.ma.LogicalID, "firefox", s.ms.heads[s.ma.LogicalID+"/firefox"])
-		if err != nil {
-			t.Fatal(err)
-		}
-		var man snapshot.Manifest
-		if err := json.Unmarshal(raw, &man); err != nil {
-			t.Fatal(err)
-		}
-		p := filepath.Join(t.TempDir(), "db")
-		if err := writeEntryTo(p, man.Files[f], refGetter(s.a, s.ctx, nil)); err != nil {
-			t.Fatal(err)
-		}
-		return syncRow(t, p, id)
-	}
-	if _, err := s.b.RestoreProfile(s.ctx, s.mb, RestoreOpts{}); err != nil {
-		t.Fatal(err)
-	}
-	if got := syncRow(t, b, pwID); got != "" {
-		t.Fatalf("B received the row: %q", got)
-	}
-	head := s.ms.heads[s.ma.LogicalID+"/firefox"]
-	r.sync(s.a, s.ma)
-	r.sync(s.b, s.mb)
-	if s.ms.heads[s.ma.LogicalID+"/firefox"] != head {
-		t.Error("upgrading committed a snapshot")
-	}
-	syncDB(t, b, map[string]string{otherID: "shared-2"})
-	r.sync(s.b, s.mb)
-	if got := headRow(pwID) + " " + headRow(otherID); got != "SECRET-OLD shared-2" {
-		t.Errorf("head's database: %q", got)
-	}
-	r.sync(s.a, s.ma)
-	if got := syncRow(t, a, pwID) + " " + syncRow(t, a, otherID); got != "SECRET-OLD shared-2" {
-		t.Errorf("A: %q", got)
-	}
-	syncDB(t, a, map[string]string{otherID: "shared-3"})
-	r.sync(s.a, s.ma)
-	r.sync(s.b, s.mb)
-	if got := headRow(pwID) + " " + headRow(otherID); got != "SECRET-OLD shared-3" {
-		t.Errorf("head's database: %q", got)
-	}
-	if got := syncRow(t, b, pwID) + "|" + syncRow(t, b, otherID); got != "|shared-3" {
-		t.Errorf("B: %q", got)
 	}
 }

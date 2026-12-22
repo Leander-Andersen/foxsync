@@ -3080,12 +3080,23 @@ policy can switch it off. The server policy is unchanged.
 
 **What is excluded.**
 - `storage/default/moz-extension+++<uuid>*/` entirely (idb, ls, cache, everything): `snapshot.Walk` does not enter the
-  folder, so it is neither staged, backed up nor removed by a restore; the extension record never gets storage files.
+  folder, so it is neither staged nor removed by a restore; the extension record never gets storage files.
 - `browser-extension-data/<id>/` (HardExcluded).
-- Their rows in `storage-sync-v2.sqlite` (and the pre-79 `storage-sync.sqlite`), which all add-ons share: removed from the
-  upload (the database is rebuilt row by row, so equal remaining content gives equal bytes), and this computer's rows are
-  carried into any database a restore writes. A database that holds such rows is never removed. See below for heads that hold such rows.
 - Uninstalling the add-on through a sync removes the XPI and leaves the storage.
+
+**Not excluded: `storage.sync`.** `storage-sync-v2.sqlite` (and the pre-79 `storage-sync.sqlite`) is one database for all
+add-ons and syncs as a file, byte for byte as in v0.11.0-b.5, rows of listed add-ons included. It holds what an add-on
+itself chose to have synced between a person's browsers, the listed password managers do not keep their vaults there, and
+rewriting a shared database puts ordinary add-ons at risk. So an add-on of the list that keeps something sensitive in
+`storage.sync` (an authenticator set to sync storage, for example) still has it synced.
+
+**The local backup** taken before a restore holds the excluded data too (`snapshot.WalkBackup`), as it did before: it
+stays in the state directory (file 0600, directory 0700), can be unpacked by hand, and nothing from it is uploaded.
+
+**The person is told once.** After a first transfer and after adding a profile to a browser (or copying it), every
+installed add-on of the list that has no data in that profile is named in the result (CLI and local app; the daemon logs
+and notifies): "sign in on this computer", for authenticators and wallets "set up here, foxsync does not copy its codes
+or keys" (`snapshot.SignInNotices`).
 
 **Kept in sync** (settings, no secrets): `extension-settings.json` (shortcuts and overridden browser settings),
 `extension-preferences.json` and `permissions.sqlite` (granted permissions), `extension-store*`, prefs. Chromium-family
@@ -3103,7 +3114,7 @@ head lists: an entry that disappears is a deletion to them (a computer that was 
 head before it updates). So the entries are **frozen**: `ParseManifest` moves them out of sight (nothing applies, stages,
 compares, merges, lists or offers them), and every commit puts the parent snapshot's entries back, unchanged
 (`Manifest.CarryFrozen`, `engine/frozen.go`). Frozen: extension storage entries, `browser-extension-data/<id>/` files,
-conflict and history entries about either, and the add-on's rows in the shared database.
+conflict and history entries about either.
 
 - Which parent: a plain commit takes the base it commits on; a merge takes the head's (that is what the next agent compares
   with); resolving a conflict, "use this computer's" and "Make current" or restoring an old version take the current head's,
@@ -3113,25 +3124,27 @@ conflict and history entries about either, and the add-on's rows in the shared d
 - Comparisons (no change, identical head, folded base, `Canonical`) do not see the entries: carrying never causes a commit.
 - Removing the add-on removes its storage entries with the record; older agents then remove it as before. The
   `browser-extension-data` entries stay, as they did before (removing an add-on never removed that folder).
-- Shared database: the head's entry is this computer's content plus the parent's password manager rows, and
-  `shared_stripped` (new manifest field, ignored by older agents) names the same database without them, which is what new
-  agents use. A head written by an older agent has its database stripped when it is read. Unchanged content keeps the
-  parent's entry byte for byte.
-- No head that can be read ("Make current" over a damaged head): nothing to carry, the entries are not in the new one.
+- **A head that could not be fetched is not an empty head.** A commit goes on without the parent's entries only when the
+  parent is proven unreadable: a 404, or it does not decrypt or parse. A connection error, a timeout or any other server
+  answer stops the commit with a message. The same rule holds for the base that "use this computer's" reads, and a
+  failed read is likewise not "nothing there" for pending bookmarks and for the list of synced bases.
+- **A carried blob the server no longer has** would make every commit fail (422 `blob_not_owned`). It is uploaded again
+  from the local cache when that has it; otherwise the entry is left out, with a warning. An add-on's storage is left out
+  as a whole, so an older agent leaves its folder alone. A left-out `browser-extension-data` file is a deletion to an
+  older agent (which keeps it in the backup it takes before applying).
 
-**What older agents still do.** They upload this data and overwrite each other's, as before. To them the shared database is
-one file: when one side changed another add-on's row and the other its password manager row, they keep one version and
-record a conflict (also before this change).
+**What older agents still do.** They upload this data and overwrite each other's, as before.
 
 **Follow-up (not built).** Once every computer runs an agent with this section, a later release stops carrying: commit
-without the frozen entries and `shared_stripped`. Until then the data stays in the current head (encrypted).
+without the frozen entries. Until then the data stays in the current head (encrypted).
 
 **Open question: stored snapshots.** Older snapshots hold the data until retention removes them (all kept 30 days, then one
 a day up to 365 days). Purging would mean deleting every snapshot of the profile older than the follow-up release and
 collecting unreferenced blobs, or rewriting history on a client; neither is built.
 
-**Tests.** `engine/passwordmanager_test.go`, `snapshot/passwordmanagers_test.go`, `policy/passwordmanagers_test.go`;
-`scripts/e2e-pwmanager.sh` (old v0.11.0-b.5 and new agents mixed); `scripts/e2e-otheraddons.sh` (other add-ons: manifests
+**Tests.** `engine/passwordmanager_test.go`, `engine/frozen_test.go`, `engine/shareddb_test.go` (shared database: same outcomes as
+v0.11.0-b.5), `snapshot/passwordmanagers_test.go`, `policy/passwordmanagers_test.go`;
+`scripts/e2e-pwmanager.sh` (old v0.11.0-b.5 and new agents mixed, the old one also as a daemon; a Waterfox copy; unlink); `scripts/e2e-otheraddons.sh` (other add-ons: manifests
 and results identical to v0.11.0-b.5).
 
 **The list.** It started with nine password managers and covers add-ons a person signs in to: password managers,

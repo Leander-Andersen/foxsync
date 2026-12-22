@@ -253,14 +253,12 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	// and raw stay without them: they are what is compared and merged.
 	parentM := baseM
 	if folded != nil {
-		if _, _, parentM, err = e.LoadManifest(ctx, m.LogicalID, l.Name, base); err != nil {
-			if !IsLostBase(err) {
-				return res, fmt.Errorf("load base %s: %w", base, err)
-			}
-			parentM = nil // the commit cannot succeed (the head moved on); it merges below
+		// unreadable (nil): the commit cannot succeed, the head has moved on; it merges below
+		if parentM, err = e.loadParent(ctx, m.LogicalID, l.Name, base); err != nil {
+			return res, err
 		}
 	}
-	up, made, err := e.carryFrozen(ctx, man, parentM, refGetter(e, ctx, refs))
+	up, err := e.carryFrozen(ctx, man, parentM)
 	if err != nil {
 		return res, err
 	}
@@ -272,19 +270,16 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	// Upload the blobs the server lacks. This is also done when the commit is about to lose a
 	// race: a later merge can reuse them.
 	manID := e.Keys.BlobID(upRaw)
-	ids := make([]string, 0, len(refs)+len(made)+1)
+	ids := make([]string, 0, len(refs)+1)
 	for _, r := range refs {
 		ids = append(ids, r.ID)
 	}
-	ids = append(append(ids, made...), manID)
+	ids = append(ids, manID)
 	missing, err := e.API.BlobsMissing(ctx, ids)
 	if err != nil {
 		return res, err
 	}
 	if err := e.uploadRefs(ctx, refs, missing); err != nil {
-		return res, err
-	}
-	if err := e.uploadCached(ctx, made, missing); err != nil {
 		return res, err
 	}
 	if missing[manID] {

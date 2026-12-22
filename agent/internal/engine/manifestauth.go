@@ -63,15 +63,10 @@ func (e *Engine) loadManifest(ctx context.Context, lid, layer, sid string, head 
 	}
 	m, err := snapshot.ParseManifest(raw)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, &unreadableError{err}
 	}
 	if err := m.CheckIdentity(lid, layer); err != nil {
-		return nil, nil, nil, err
-	}
-	if e.splitSharedDBs(ctx, m) {
-		if raw, err = m.Marshal(); err != nil { // the raw bytes are only compared: they must say what m says
-			return nil, nil, nil, err
-		}
+		return nil, nil, nil, &unreadableError{err}
 	}
 	seen := e.St.SeenGen(lid, layer)
 	if head {

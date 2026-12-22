@@ -114,12 +114,7 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 			return remote, nil
 		}
 		// the head's password manager entries, not this computer's or the base's: the head is what every agent compares with
-		up, made, err := e.carryFrozen(ctx, res.Manifest, remoteM, func(id string) ([]byte, error) {
-			if b, ok := res.NewBlobs[id]; ok {
-				return b, nil
-			}
-			return st.Get(id)
-		})
+		up, err := e.carryFrozen(ctx, res.Manifest, remoteM)
 		if err != nil {
 			return "", err
 		}
@@ -127,13 +122,6 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 			return "", err
 		}
 		if err := e.uploadMerged(ctx, res, raw); err != nil {
-			return "", err
-		}
-		missing, err := e.API.BlobsMissing(ctx, made)
-		if err != nil {
-			return "", err
-		}
-		if err := e.uploadCached(ctx, made, missing); err != nil {
 			return "", err
 		}
 		manID := e.Keys.BlobID(raw)

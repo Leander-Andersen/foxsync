@@ -102,11 +102,7 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 			return nil, err
 		}
-		write := func() error { return writeEntry(in, dst, j.rel, j.entry, j.res) }
-		if isSharedExtDB(j.rel) {
-			write = func() error { return writeSharedExtDB(in, dst, j.rel, j.entry, res) }
-		}
-		if err := write(); err != nil {
+		if err := writeEntry(in, dst, j.rel, j.entry, j.res); err != nil {
 			return nil, fmt.Errorf("restore %s: %w", j.rel, err)
 		}
 		res.Written++
@@ -135,9 +131,6 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 		}
 		if _, inSnap := owner[rel]; inSnap || rel == "prefs.js" || rel == "places.sqlite" || ownerFold[strings.ToLower(rel)] {
 			return nil
-		}
-		if isSharedExtDB(rel) && keepSharedExtDB(abs) {
-			return nil // it holds a password manager's rows, which no snapshot lists
 		}
 		if err := os.Remove(abs); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
