@@ -242,7 +242,7 @@ else
           emit "  FAIL  foxsync doctor stopped without a result (exit status $RC)."
         fi ;;
     esac
-    emit "        It said: $(printf '%s' "$OUT" | head -n 1 | scrub)"
+    emit "        It said: $(printf '%s\n' "$OUT" | grep -v '^Comparing ' | head -n 1 | scrub)"
     bump 2
   fi
 fi

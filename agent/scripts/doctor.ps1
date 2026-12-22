@@ -217,7 +217,8 @@ function Invoke-FoxsyncDoctor {
         $parsed = $null
         if ($rc -ge 0 -and $rc -le 2 -and $raw.TrimStart().StartsWith('{')) { try { $parsed = $raw | ConvertFrom-Json } catch { $parsed = $null } }
         if ($null -eq $parsed) {
-            $said = (($ran.Err + $ran.Out) -split "`n")[0].Trim()
+            $said = [string](((($ran.Err + $ran.Out) -split "`n") | Where-Object { $_ -notlike 'Comparing *' }) | Select-Object -First 1)
+            $said = $said.Trim()
             if ($said -match 'unknown command') {
                 Write-FoxLine '  FAIL  this foxsync program cannot run the check. It is too old to know "foxsync doctor".'
                 Write-FoxLine '        To fix: run: foxsync update   (or install the newest version with the installer)'

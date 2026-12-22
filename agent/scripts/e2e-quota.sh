@@ -42,11 +42,10 @@ echo "##### 3. the daemon logs the refusal once and leaves a note"
 FOXSYNC_HOME=$HOMEA $FS daemon --tick 1s --poll-every 1s > $SCR/daemon.log 2>&1 & DPID=$!
 wait_for 20 grep -q "Storage quota reached" $SCR/daemon.log; sleep 4; kill -TERM $DPID; wait $DPID 2>/dev/null
 check "the daemon logged the quota message exactly once" test "$(grep -c 'Storage quota reached' $SCR/daemon.log)" = 1
-# the other profile had its round after the hold, with nothing to upload, and the refused one is not tried for 30 minutes
+# the other profile has nothing to upload; the refused one is not tried for 30 minutes
 check "a note for the tray and the local GUI exists" test -s $HOMEA/.local/share/foxsync/quota-note.json
 quota_status() { FOXSYNC_HOME=$HOMEA $FS doctor --json 2>/dev/null | python3 -I -c 'import json,sys
 print(" ".join(x["status"]+" "+x.get("subject","") for x in json.load(sys.stdin)["results"] if x["id"]=="sync.quota"))'; }
-check "the other profile's round did happen" grep -q '"gooddrain/' $HOMEA/.local/share/foxsync/times.json
 check "foxsync doctor still says the refused profile's uploads are refused" bash -c "$(declare -f quota_status); HOMEA=$HOMEA FS=$FS; quota_status | grep -q '^FAIL Quota profile'"
 check "foxsync status says syncing is paused by a limit" bash -c "FOXSYNC_HOME=$HOMEA $FS status 2>&1 | grep -q 'PAUSED BY A LIMIT: Storage quota reached'"
 

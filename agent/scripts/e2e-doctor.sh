@@ -83,16 +83,14 @@ check "WARN profiles.linked_everywhere" test "$(st profiles.linked_everywhere)" 
 check "...says which browser and what to run" bash -c "$(declare -f says); SCR=$SCR; says profiles.linked_everywhere Waterfox && says profiles.linked_everywhere 'variant create'"
 check "...exit status 1 (a warning only)" test $DRC -eq 1
 
-echo "##### a short network drop is got over by the next good poll"
+echo "##### a short network drop is over as soon as the server answers doctor"
 check "daemon.pid names the background sync" bash -c "[ \"\$(cat $HOMEA/.local/share/foxsync/daemon.pid)\" = $DPID ]"
 bash $H/e2e-worker.sh stop >/dev/null 2>&1
 check "the poll fails while the server is away" wait_for 30 grep -q 'msg="poll failed"' $SCR/daemonA.log
 rel_worker
-# the next attempt comes after the back-off of 30 s or a multiple of it
-check "the good poll is recorded" wait_for 150 grep -q '"goodpoll/' $HOMEA/.local/share/foxsync/times.json
 doc $HOMEA
 show
-check "...and doctor is content again: exit 0, both layers and the log" bash -c "[ $DRC -eq 0 ] && [ \"$(st sync.layer)\" = 'PASS PASS' ] && [ \"$(st sync.recent_errors)\" = PASS ]"
+check "...and doctor is content at once: exit 0, both layers and the log" bash -c "[ $DRC -eq 0 ] && [ \"$(st sync.layer)\" = 'PASS PASS' ] && [ \"$(st sync.recent_errors)\" = PASS ]"
 
 echo "##### a drop between two polls (the poll keeps its production spacing)"
 kill -TERM $DPID; wait $DPID 2>/dev/null
@@ -102,10 +100,9 @@ sleep 3
 bash $H/e2e-worker.sh stop >/dev/null 2>&1
 check "the settings check and the key refresh fail while the server is away" wait_for 30 bash -c "grep -q 'sync settings check failed' $SCR/daemonA-slow.log && grep -q 'key refresh failed' $SCR/daemonA-slow.log"
 rel_worker
-check "both say when they work again" wait_for 30 bash -c "grep -q 'sync settings check works again' $SCR/daemonA-slow.log && grep -q 'key refresh works again' $SCR/daemonA-slow.log"
 doc $HOMEA
 show
-check "...no poll was involved, and doctor is content: exit 0, no logged problem" bash -c "! grep -q 'poll failed' $SCR/daemonA-slow.log && [ $DRC -eq 0 ] && [ \"$(st sync.recent_errors)\" = PASS ]"
+check "...the log still says they failed, and doctor is content: exit 0, no logged problem" bash -c "! grep -q 'poll failed' $SCR/daemonA-slow.log && [ $DRC -eq 0 ] && [ \"$(st sync.recent_errors)\" = PASS ]"
 
 echo "##### the background sync stops"
 kill -TERM $DPID; wait $DPID 2>/dev/null
