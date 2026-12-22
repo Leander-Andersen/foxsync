@@ -1,7 +1,7 @@
 # Where things are
 
-Read this first; open only the DESIGN.md sections it names (`sed -n '/^## 63\./,/^## 64\./p' docs/DESIGN.md`). DESIGN.md
-is over 300 KB and grew by release: a later section wins over an earlier one.
+Read this first; open only the design sections it names. Section 63 is the file `docs/design/63-*.md`; `docs/DESIGN.md`
+is the index of all sections.
 
 ## One sync, from start to end (agent/internal)
 
