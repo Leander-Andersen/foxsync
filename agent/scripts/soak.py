@@ -173,6 +173,7 @@ class Computer:
         self.uuid = "%s-1111-4111-8111-%s" % (str(i) * 8, str(i) * 12)
         self.bin, self.version = NEW, "current"
         self.ff = self.m = self.daemon = None
+        self.opfs_dead = False
         self.local = {}      # never synced: what must still be there
         self.unsynced = set()  # (unit, token) written here and not yet confirmed by a sync with the browser closed
         os.makedirs(self.profile + "/extensions")
@@ -447,7 +448,14 @@ class World:
             c.bin, c.version = NEW, "current"
             self.sync(c)
             c.start()
-            return self.observe_once(c)
+            try:
+                return self.observe_once(c)
+            except Finding as again:
+                if "add-on opfs" not in str(again):
+                    raise
+                self.note("updating after old-version damage does not repair the add-on's OPFS: " + str(again))
+                c.opfs_dead = True
+                return self.observe_once(c)
 
     def observe_once(self, c):
         """Ask the running browser for everything; checks that everything can save and read and that local data is intact."""
@@ -458,6 +466,8 @@ class World:
             if s.get(k) != c.local.get(k):
                 raise Finding("website %s data changed on %s: saved %s, reads %s, %s" % (k, c.name, c.local.get(k), s.get(k), self.last_apply(c)))
         for k in ("opfs", "dnr"):
+            if k == "opfs" and c.opfs_dead:
+                continue
             if k == "opfs" and c.local.get(k):
                 c.addon(k, c.local[k])  # OPFS never syncs, so this is a harmless "can the add-on still save" probe
             got = c.addon(k)
@@ -474,8 +484,10 @@ class World:
 
     def local_write(self, c):
         t = self.token()
-        c.site(t); c.addon("opfs", t); c.addon("dnr", t)
-        for k in ("ls", "idb", "cache", "opfs", "dnr"):
+        c.site(t); c.addon("dnr", t)
+        if not c.opfs_dead:
+            c.addon("opfs", t); c.local["opfs"] = t
+        for k in ("ls", "idb", "cache", "dnr"):
             c.local[k] = t
 
     # ---- foxsync ----
@@ -501,7 +513,8 @@ class World:
         if t == "db":
             if "moz-extension" not in key and ADDON not in key:
                 return False
-            return {"ls": "/ls" in key, "local": "4294967295" in key or "/ls" not in key, "idb": "/ls" not in key}[k]
+            local = "4294967295" in key
+            return {"ls": "|ls/" in key, "local": local and "|idb/" in key, "idb": not local and "|idb/" in key}[k]
         if t == "bm":
             return k in key or "bookmark" in kind
         if t == "pref":
@@ -548,6 +561,9 @@ class World:
                     raise Finding("doctor gives no report: " + out[:200])
             else:
                 bad = []
+            if bad and bad[0]["id"].startswith("server."):  # once more: the proxy was just brought back
+                rc, out = c.agent("doctor", "--json")
+                bad = [x for x in json.loads(out[out.index("{"):out.rindex("}") + 1])["results"] if x["status"] == "FAIL" and not x["id"].startswith("install.")]
             c.start()
             try:
                 states[c.name] = self.observe(c)
