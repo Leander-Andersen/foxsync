@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"foxsync/internal/api"
@@ -65,6 +66,10 @@ type Options struct {
 	// between two units of work; when true the daemon calls Restart, so a daemon that systemd does not manage
 	// (cron / autostart) picks up a manually installed version too.
 	BinaryReplaced func() bool
+	// StopRequested (nil = never) says whether the daemon was asked to exit (uninstall-service on Windows, where no
+	// signal reaches it); StopSoft is how long the work in hand may take to finish then.
+	StopRequested func() bool
+	StopSoft      time.Duration
 }
 
 func (o *Options) defaults() {
@@ -100,6 +105,8 @@ type watch struct {
 type Daemon struct {
 	St  *state.State
 	Opt Options
+
+	busy atomic.Bool // profile work or an update is in hand
 
 	mu  sync.Mutex // serialises log writes
 	ws  map[string]*watch
@@ -186,8 +193,46 @@ func (d *Daemon) notifyAt(summary, body, route string) {
 	d.notify(summary, body)
 }
 
+// watchStop ends Run when StopRequested: at once while nothing is in hand, else after the work in hand, which is
+// cancelled when it takes longer than StopSoft. The returned channel closes on the request.
+func (d *Daemon) watchStop(ctx context.Context, cancel context.CancelFunc) <-chan struct{} {
+	stopping := make(chan struct{})
+	if d.Opt.StopRequested == nil {
+		return stopping
+	}
+	go func() {
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for !d.Opt.StopRequested() {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+		close(stopping)
+		for end := time.Now().Add(d.Opt.StopSoft); d.busy.Load() && time.Now().Before(end) && ctx.Err() == nil; {
+			<-t.C
+		}
+		cancel()
+	}()
+	return stopping
+}
+
+func closed(c <-chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
+}
+
 // Run loops until ctx is cancelled (SIGTERM). The caller holds the single-instance lock.
 func (d *Daemon) Run(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stopping := d.watchStop(ctx, cancel)
 	d.pushEvery, d.pollEvery = state.DefaultPushEvery, state.DefaultPollEvery
 	d.applyIntervals(nil)
 	d.log("info", "daemon started", "version", d.Opt.Version, "push_every", d.pushEvery, "poll_every", d.pollEvery, "tick", d.Opt.Tick)
@@ -202,6 +247,10 @@ func (d *Daemon) Run(ctx context.Context) error {
 	tick := time.NewTimer(d.tickEvery(ino.ok()))
 	defer tick.Stop()
 	for {
+		if closed(stopping) {
+			d.log("info", "daemon stopping (asked to)")
+			return nil
+		}
 		d.checkBinary()
 		d.maybeTrashPurge()
 		d.maybePickers() // local repair of the browsers' profile lists: also while paused, offline or not enrolled
@@ -220,8 +269,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 				paths = append(paths, m.Path)
 			}
 			ino.Watch(paths)
+			d.busy.Store(true) // profile work: a stop request lets it finish
 			for _, m := range e.Cfg.Mappings {
-				if ctx.Err() != nil {
+				if ctx.Err() != nil || closed(stopping) {
 					break
 				}
 				d.handle(ctx, e, m)
@@ -230,15 +280,25 @@ func (d *Daemon) Run(ctx context.Context) error {
 			for _, name := range e.WritePendingLooks() {
 				d.log("info", "profile picker icon and colours updated", "profile", name)
 			}
+			d.busy.Store(false)
 			d.maybeReport(ctx, e)
 			d.maybeReportBases(ctx, e)
 			d.maybeAwaiting(ctx, e)
-			d.maybeUpdate(ctx, e)
+			if !closed(stopping) {
+				d.busy.Store(true) // an update swaps the programs
+				d.maybeUpdate(ctx, e)
+				d.busy.Store(false)
+			}
 		}
 	wait:
 		before := d.wall() // the wall clock: the monotonic one stands still while the computer sleeps
 		select {
+		case <-stopping:
+			continue
 		case <-ctx.Done():
+			if closed(stopping) {
+				continue
+			}
 			d.log("info", "daemon stopping (signal)")
 			return nil
 		case <-tick.C:

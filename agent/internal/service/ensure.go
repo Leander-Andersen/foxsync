@@ -175,11 +175,13 @@ func Ensure(st *state.State, exe string, log io.Writer) (string, error) {
 			fmt.Fprintf(log, "service: could not refresh the scheduled task: %v\n", err)
 		}
 		if realSystem() {
-			if err := startTask(); err == nil {
+			if err := startTask(); err != nil {
+				fmt.Fprintf(log, "service: could not start the scheduled task (%v); starting it directly\n", err)
+			} else if waitRunning(st.Env) {
 				fmt.Fprintln(log, "service: background sync was not running; started the scheduled task")
 				return ActionStartedUnit, nil
 			} else {
-				fmt.Fprintf(log, "service: could not start the scheduled task (%v); starting the daemon directly\n", err)
+				fmt.Fprintln(log, "service: the scheduled task did not start the background sync; starting it directly")
 			}
 		}
 	case "":
@@ -188,10 +190,14 @@ func Ensure(st *state.State, exe string, log io.Writer) (string, error) {
 		}
 		r, err := Install(st.Env, exe, Options{})
 		if err != nil {
-			fmt.Fprintf(log, "service: could not install the background service (%v); starting the daemon directly\n", err)
+			what := "the daemon"
+			if goos == "windows" {
+				what = "it"
+			}
+			fmt.Fprintf(log, "service: could not install the background service (%v); starting %s directly\n", err, what)
 		} else {
 			fmt.Fprintf(log, "service: background sync was not running and no service was installed; installed one (%s)\n", r.Method)
-			if (r.Method == Systemd || r.Method == Task) && realSystem() {
+			if realSystem() && (r.Method == Systemd || r.Method == Task && waitRunning(st.Env)) {
 				return ActionInstalled, nil // enable --now / the task run started it
 			}
 		}

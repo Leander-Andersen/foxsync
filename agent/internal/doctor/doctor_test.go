@@ -401,3 +401,17 @@ func TestCheckIDsAreStable(t *testing.T) {
 		}
 	}
 }
+
+// Windows: a background sync that was left running when its task was removed is named.
+func TestARunningBackgroundSyncWithoutAServiceIsNamed(t *testing.T) {
+	r := newRig(t)
+	r.healthy()
+	r.env.GOOS = "windows"
+	r.env.Autostart = func() (string, string) { return "", "" }
+	r.env.ProbeLock = func(string) platform.LockState { return platform.LockHeld }
+	write(t, filepath.Join(r.st.Env.DataDir, "daemon.pid"), "4321\n")
+	x := r.want(r.run(), "install.background_sync", Warn)
+	if !strings.Contains(x.Message, "4321") || !strings.Contains(x.Message, "no service is installed") || !strings.Contains(x.Fix, "uninstall-service") {
+		t.Fatalf("%+v", x)
+	}
+}
