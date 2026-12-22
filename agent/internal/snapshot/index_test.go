@@ -235,27 +235,23 @@ func TestIndexSaveLoadAndEnv(t *testing.T) {
 	}
 }
 
-// PF-14: a closed database without side files is raw-copied (byte-identical); with a side file it
-// goes through VACUUM INTO.
-func TestClosedSQLiteRawCopy(t *testing.T) {
+// A closed database without side files and the same database staged live give the same bytes, so a browser that only
+// opened it makes no commit; the copy is not the live file's bytes, so it is not flagged plain.
+func TestClosedSQLiteStagedCanonically(t *testing.T) {
 	needFileSig(t)
 	dir := fakeProfile(t)
 	_ = os.Remove(filepath.Join(dir, "places.sqlite-wal"))
 	r := round(t, dir, nil)
-	src, _ := os.ReadFile(filepath.Join(dir, "places.sqlite"))
-	got, _ := os.ReadFile(r.st.Files["places.sqlite"].StagePath)
-	if string(src) != string(got) {
-		t.Error("closed database was not raw-copied")
-	}
-	if !r.st.Files["places.sqlite"].Plain {
-		t.Error("raw copy must be flagged plain")
+	closed, _ := os.ReadFile(r.st.Files["places.sqlite"].StagePath)
+	if r.st.Files["places.sqlite"].Plain {
+		t.Error("a canonical copy must not be flagged plain")
 	}
 	if r.st.Bookmarks == nil {
 		t.Error("bookmarks must still be extracted")
 	}
 	wr(t, dir, "places.sqlite-wal", "", 0o600)
 	r = round(t, dir, nil)
-	if r.st.Files["places.sqlite"].Plain {
-		t.Error("a database with a -wal file must be VACUUMed, not copied")
+	if live, _ := os.ReadFile(r.st.Files["places.sqlite"].StagePath); string(live) != string(closed) {
+		t.Error("the same database staged closed and with a -wal file gives different bytes")
 	}
 }
