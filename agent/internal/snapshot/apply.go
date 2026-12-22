@@ -421,7 +421,8 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 		var rules FileEntry
 		hasRules := false
 		for _, m := range in.Layers {
-			if e, ok := m.Files[dnrRel(id)]; ok && ValidExtID(id) {
+			// the layer that holds the add-on's record decides
+			if e, ok := m.Files[dnrRel(id)]; ok && ValidExtID(id) && m.Extensions[id] != nil {
 				rules, hasRules = e, true
 			}
 		}
@@ -441,15 +442,8 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 			changed = true
 		}
 		if hasRules {
-			wrote, err := applyRules(in, k, id, rules, u)
-			if err != nil {
+			if err := applyRules(in, k, id, rules, u); err != nil {
 				return nil, fmt.Errorf("extension %s rules: %w", id, err)
-			}
-			if wrote {
-				res.Written++
-				if err := invalidateCaches(in.ProfileDir); err != nil {
-					return nil, err
-				}
 			}
 		}
 		if len(r.Storage) == 0 {
@@ -461,18 +455,7 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
-		skip, keep, warns, err := unitFit(in, id, "storage/default/moz-extension+++"+u, r.Storage)
-		if err != nil {
-			return nil, fmt.Errorf("extension %s storage: %w", id, err)
-		}
-		res.Warnings = append(res.Warnings, warns...)
-		for _, p := range keep {
-			written[p] = true
-		}
 		for _, key := range keys {
-			if skip[key] {
-				continue
-			}
 			attrs, rel, err := SplitStorageKey(key)
 			if err != nil {
 				return nil, err
@@ -581,6 +564,10 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 		if u := uuids[id]; u != "" && !policy.IsPasswordManager(id) {
 			for _, d := range storageDirs(in.ProfileDir, u) {
 				removeStorage(k, d)
+			}
+			// its blocking rules leave with it (they are in the backup)
+			if uuidRE.MatchString(u) && !k.kept(dnrRel(u)) {
+				_ = os.Remove(filepath.Join(in.ProfileDir, filepath.FromSlash(dnrRel(u))))
 			}
 		}
 		removed = true

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -168,6 +169,19 @@ func IndexUnchanged(profileDir string, pol *policy.Policy, idx *FileIndex) bool 
 		seen++
 		return nil
 	})
+	// the add-ons' blocking rules are synced but not walked (dnr.go)
+	rules, _ := os.ReadDir(filepath.Join(profileDir, "extension-dnr"))
+	for _, de := range rules {
+		fi, ferr := de.Info()
+		if ferr != nil || !fi.Mode().IsRegular() || !strings.HasSuffix(de.Name(), dnrExt) {
+			continue
+		}
+		e, ok := idx.Files[dnrDir+de.Name()]
+		if sig, sok := sigOf(fi); !ok || !sok || e.Unsafe || sig != e.Sig {
+			return false
+		}
+		seen++
+	}
 	return err == nil && seen == len(idx.Files)
 }
 

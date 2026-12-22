@@ -95,7 +95,6 @@ const (
 // of this snapshot and the base entry is carried, so it is never mistaken for a deletion. It is not
 // "deferred until the browser closes" though; SkippedFor reports it as a warning instead.
 type DeferredFile struct {
-	Broken bool   // an add-on database that does not fit its blob files (the unit keeps the base's version)
 	Rel    string // slash path in the profile
 	Target string // policy layer target of the file
 	Reason string // "" = the browser held it locked; else why it cannot be read
@@ -139,6 +138,7 @@ type Staged struct {
 	Dir       string
 	Files     map[string]*StagedFile
 	Exts      map[string]*StagedExt
+	started   time.Time // when the staging began
 	ExtSchema int
 	Prefs     map[string]prefs.Map // layer target ("common"|"native") -> prefs
 	Bookmarks *places.Tree
@@ -158,7 +158,6 @@ type Staged struct {
 	// unparsable statement, the list of extensions, or one listed extension without its file.
 	keepPrefs, keepExts bool
 	keepExt             map[string]bool
-	broken              map[string]map[string]bool // extension id -> database units left out as a whole
 }
 
 // skip leaves a file out although it is there, and says why. It travels like an unreadable file: the base entry is
@@ -191,7 +190,7 @@ func (s *Staged) TooLargeFor(target string) []string {
 func (s *Staged) Unstageable() map[string]string {
 	out := map[string]string{}
 	for _, d := range s.Deferred {
-		if d.Reason != "" && !d.Broken { // a broken unit may be replaced by a snapshot's
+		if d.Reason != "" {
 			out[d.Rel] = d.Reason
 		}
 	}
@@ -371,6 +370,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 	s := &Staged{Dir: dir, Files: map[string]*StagedFile{}, Exts: map[string]*StagedExt{}, Prefs: map[string]prefs.Map{policy.Common: {}, policy.Native: {}},
 		rec: map[string]*IndexEntry{}, byRel: map[string]*StagedFile{}}
 	t0 := time.Now()
+	s.started = t0
 	ok := false
 	defer func() {
 		if !ok {
@@ -579,7 +579,6 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 	sort.Slice(s.Deferred, func(i, j int) bool { return s.Deferred[i].Rel < s.Deferred[j].Rel })
 	s.assembleExts(extFiles, uuids, pol, opts)
 	s.mapDeferredExt(uuids)
-	s.dropBrokenUnits(profileDir, uuids)
 	if err := s.stageRules(profileDir, uuids); err != nil {
 		return nil, err
 	}
@@ -763,7 +762,7 @@ func (s *Staged) CarryDeferred(man, base *Manifest, target string) {
 	}
 	// files that stopped syncing (DESIGN section 63) stay in the snapshot: absent, they are a deletion for older versions
 	for rel, e := range base.Files {
-		if _, have := man.Files[rel]; !have && policy.BrowserOwnFile(rel) {
+		if policy.BrowserOwnFile(rel) && !strings.HasPrefix(rel, dnrDir) {
 			man.Files[rel] = e
 		}
 	}
@@ -810,6 +809,7 @@ func (s *Staged) CarryDeferred(man, base *Manifest, target string) {
 			}
 		}
 	}
+	s.carryRules(man, base)
 	for _, d := range s.Deferred {
 		if d.Target != target {
 			continue
@@ -817,7 +817,7 @@ func (s *Staged) CarryDeferred(man, base *Manifest, target string) {
 		if d.Rel == "places.sqlite" && man.Bookmarks == nil {
 			man.Bookmarks = base.Bookmarks // bookmarks are extracted from the staged places.sqlite
 		}
-		if d.Broken || divertToExt(d.Rel, policy.Result{Target: d.Target}) {
+		if divertToExt(d.Rel, policy.Result{Target: d.Target}) {
 			continue // extension files: below
 		}
 		if be, ok := base.Files[d.Rel]; ok {
@@ -838,7 +838,6 @@ func (s *Staged) CarryDeferred(man, base *Manifest, target string) {
 			}
 		}
 	}
-	s.carryBroken(man, base)
 }
 
 // rawCopyClosedDB copies a SQLite file byte for byte when it is demonstrably quiet: no side files

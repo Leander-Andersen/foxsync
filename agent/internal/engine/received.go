@@ -110,6 +110,12 @@ func (e *Engine) noteApplied(ctx context.Context, m state.Mapping, applied map[s
 // manifest, baseM the ordinary base. settle: baseM is the stored base, so a key that equals it has been received.
 func (e *Engine) mergeBase(m state.Mapping, st *snapshot.Staged, l layerSpec, man, baseM *snapshot.Manifest, settle bool) (eff *snapshot.Manifest, had receivedParts, released []string, err error) {
 	had, err = e.received(m, l.Name)
+	if err == nil && baseM != nil {
+		e.noteRules(m, l.Name, st, man, baseM)
+		if !had.unknown {
+			e.unreceivedRules(m, st, l.Name, man, baseM, &had)
+		}
+	}
 	if err != nil || had.empty() || baseM == nil {
 		return nil, had, nil, err
 	}

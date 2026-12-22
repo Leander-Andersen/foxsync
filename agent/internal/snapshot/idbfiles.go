@@ -2,6 +2,8 @@ package snapshot
 
 import (
 	"database/sql"
+	"errors"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -12,16 +14,15 @@ import (
 )
 
 // An add-on's IndexedDB database (idb/N.sqlite) lists the blob files of idb/N.files/ in its table "file". Versions up to
-// 0.11.0-b.6 could take the database from one computer and the files from another (DESIGN section 70). A file the
-// database does not list ("stray") makes a later write fail; a listed file that is not there ("missing") is lost data.
+// 0.11.0-b.6 could take the database from one computer and the files from another. foxsync only reports this (doctor,
+// DESIGN section 70); it changes nothing.
 
 // IDBProblem is one database whose blob folder does not match it.
 type IDBProblem struct {
 	Origin string // the storage folder, "moz-extension+++<uuid>[^attrs]"
 	DB     string // profile-relative path of the database
-	Stray  []string
-	// Pending: the strays Firefox removes by itself at its next start (it still has a note about them in journals/).
-	Pending []string
+	// Stray: files the database does not list and Firefox has no note to remove.
+	Stray   []string
 	Missing []string
 }
 
@@ -33,82 +34,64 @@ func isFileID(name string) bool {
 	return name != "" && len(name) < 19 && strings.Trim(name, "0123456789") == ""
 }
 
-// openIDB opens a database of a profile without changing anything in the profile: what has a write-ahead log or a journal
-// is copied to a temporary folder first. ok is false for anything that is not an IndexedDB schema known here (Firefox 25
-// and 26): then nothing is concluded about its files.
-func openIDB(path string) (db *sql.DB, done func(), ok bool) {
-	open, tmp := path, ""
+// listedFiles are the file ids the database at path lists. What has a write-ahead log or a journal is copied to a
+// temporary folder first, so nothing in the profile changes. ok is false when nothing can be said: unreadable, or not an
+// IndexedDB schema known here (Firefox 25 and 26).
+func listedFiles(path string) (ids map[string]bool, ok bool) {
+	open := path
 	q := url.Values{"mode": {"ro"}, "immutable": {"1"}}
 	for _, side := range []string{"-wal", "-journal"} {
-		if fi, err := os.Stat(path + side); err == nil && fi.Size() > 0 {
-			var err error
-			if tmp, err = os.MkdirTemp("", "foxsync-idb-"); err != nil {
-				return nil, nil, false
-			}
-			open, q = filepath.Join(tmp, "db"), url.Values{}
-			for _, s := range []string{"", "-wal", "-journal"} {
-				if err := copyFile(path+s, open+s); err != nil && !os.IsNotExist(err) {
-					_ = os.RemoveAll(tmp)
-					return nil, nil, false
-				}
-			}
-			break
+		if fi, err := os.Stat(path + side); err != nil || fi.Size() == 0 {
+			continue
 		}
+		tmp, err := os.MkdirTemp("", "foxsync-idb-")
+		if err != nil {
+			return nil, false
+		}
+		defer os.RemoveAll(tmp)
+		open, q = filepath.Join(tmp, "db"), url.Values{}
+		for _, s := range []string{"", "-wal", "-journal"} {
+			if err := copyFile(path+s, open+s); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return nil, false
+			}
+		}
+		break
 	}
 	db, err := sql.Open("sqlite", fsutil.SQLiteURI(open, q))
-	done = func() {
-		if db != nil {
-			_ = db.Close()
-		}
-		if tmp != "" {
-			_ = os.RemoveAll(tmp)
-		}
+	if err != nil {
+		return nil, false
 	}
+	defer db.Close()
 	var version int
-	if err != nil || db.QueryRow(`PRAGMA user_version`).Scan(&version) != nil || (version>>4 != 25 && version>>4 != 26) {
-		done()
-		return nil, nil, false
+	if db.QueryRow(`PRAGMA user_version`).Scan(&version) != nil || (version>>4 != 25 && version>>4 != 26) {
+		return nil, false
 	}
-	return db, done, true
-}
-
-// listedFiles are the file ids the database lists.
-func listedFiles(db *sql.DB) (map[string]bool, bool) {
 	rows, err := db.Query(`SELECT CAST(id AS TEXT) FROM file`)
 	if err != nil {
 		return nil, false
 	}
 	defer rows.Close()
-	out := map[string]bool{}
+	ids = map[string]bool{}
 	for rows.Next() {
 		var id string
 		if rows.Scan(&id) != nil {
 			return nil, false
 		}
-		out[id] = true
+		ids[id] = true
 	}
-	return out, rows.Err() == nil
+	return ids, rows.Err() == nil
 }
 
-// idbList is listedFiles of the database at path.
-func idbList(path string) (map[string]bool, bool) {
-	db, done, ok := openIDB(path)
-	if !ok {
-		return nil, false
-	}
-	defer done()
-	return listedFiles(db)
-}
-
-// inspectIDB compares the database at path with its blob folder. ok is false when nothing can be said.
+// inspectIDB compares the database at path with its blob folder. ok is false when nothing can be said. A file of any
+// size counts as there, and one Firefox has a note about (journals/) is one it is about to remove: both are healthy.
 func inspectIDB(path string) (p IDBProblem, ok bool) {
-	listed, ok := idbList(path)
+	listed, ok := listedFiles(path)
 	if !ok {
 		return p, false
 	}
 	have := map[string]bool{}
 	ents, err := os.ReadDir(filesDir(path))
-	if err != nil && !os.IsNotExist(err) {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return p, false
 	}
 	for _, de := range ents {
@@ -117,11 +100,8 @@ func inspectIDB(path string) (p IDBProblem, ok bool) {
 			continue
 		}
 		have[n] = true
-		if !listed[n] {
+		if _, err := os.Lstat(filepath.Join(filesDir(path), "journals", n)); !listed[n] && err != nil {
 			p.Stray = append(p.Stray, n)
-			if _, err := os.Lstat(filepath.Join(filesDir(path), "journals", n)); err == nil {
-				p.Pending = append(p.Pending, n)
-			}
 		}
 	}
 	for n := range listed {
@@ -133,7 +113,8 @@ func inspectIDB(path string) (p IDBProblem, ok bool) {
 	return p, true
 }
 
-// InspectAddonData lists the add-on databases of a profile whose blob folder does not match them. It only reads.
+// InspectAddonData lists the add-on databases of a profile whose blob folder does not match them. It only reads. The
+// browser must be closed: a running one changes both between two looks.
 func InspectAddonData(profileDir string) []IDBProblem {
 	var out []IDBProblem
 	base := filepath.Join(profileDir, "storage", "default")
