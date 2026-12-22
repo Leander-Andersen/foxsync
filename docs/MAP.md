@@ -1,7 +1,7 @@
 # Where things are
 
 Read this first; open only the design sections it names. Section 63 is the file `docs/design/63-*.md`; `docs/DESIGN.md`
-is the index of all sections.
+is the index of all sections. It grew by release: a later section wins over an earlier one.
 
 ## One sync, from start to end (agent/internal)
 
