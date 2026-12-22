@@ -103,7 +103,7 @@ func (m *merger) extRecord(id string, b, l, r *snapshot.ExtRecord) *snapshot.Ext
 		bv, bok := b.Storage[k]
 		lv, lok := l.Storage[k]
 		rv, rok := r.Storage[k]
-		switch threeWay(bok, lok, rok, lok && rok && sameFile(lv, rv), lok && bok && sameFile(lv, bv), rok && bok && sameFile(rv, bv)) {
+		switch m.threeWayFile(k, bv, bok, lv, lok, rv, rok) {
 		case "l":
 			if rok && sameFile(lv, rv) {
 				lv = laterMTime(lv, rv)

@@ -370,9 +370,18 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 		case isDB && isSQLiteFile(abs):
 			if !opts.Live {
 				// PF-14: with the browser closed and no -wal/-journal/-shm the main file is
-				// self-consistent; a raw copy is ~4x faster than VACUUM INTO.
+				// self-consistent; the profile itself is only read once, by a raw copy. The copy is then written in the same
+				// canonical form a live backup has: a raw copy differs from it, and from itself after the browser
+				// merely opened the file, which made unchanged databases look changed on every computer.
 				if sigOK && !hasSideFiles(abs) && rawCopyClosedDB(abs, dst, sig) {
-					plain = true
+					canon := dst + ".canon"
+					if err := places.Backup(dst, canon); err != nil {
+						plain = true // e.g. a collation only the browser has: the raw bytes are the best there is
+						break
+					}
+					if err := os.Rename(canon, dst); err != nil {
+						return err
+					}
 					break
 				}
 				if opts.ReadOnly {

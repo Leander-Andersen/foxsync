@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"foxsync/internal/fsutil"
@@ -411,8 +412,8 @@ func Canonical(raw []byte) []byte {
 	return b
 }
 
-// Stabilise copies mtimes from base for files whose content and mode did not change, so that
-// touching a file without changing it does not produce a new snapshot.
+// Stabilise copies mtimes and modes from base for files whose content did not change, so that
+// touching a file without changing it (or holding it with this computer's permissions) does not produce a new snapshot.
 func (m *Manifest) Stabilise(base *Manifest) {
 	if base == nil {
 		return
@@ -422,35 +423,21 @@ func (m *Manifest) Stabilise(base *Manifest) {
 		m.Look.From = base.Look.From // unchanged: keep where it came from
 	}
 	for p, f := range m.Files {
-		b, ok := base.Files[p]
-		if !ok || b.Mode != f.Mode || b.Size != f.Size || len(b.Chunks) != len(f.Chunks) {
-			continue
-		}
-		same := true
-		for i := range f.Chunks {
-			if f.Chunks[i] != b.Chunks[i] {
-				same = false
-				break
-			}
-		}
-		if same {
-			f.MTime = b.MTime
+		if b, ok := base.Files[p]; ok && SameContent(f, b) {
+			f.MTime, f.Mode = b.MTime, b.Mode
 			m.Files[p] = f
 		}
 	}
 }
 
-func sameEntry(a, b FileEntry) bool {
-	if a.Mode != b.Mode || a.Size != b.Size || len(a.Chunks) != len(b.Chunks) {
-		return false
-	}
-	for i := range a.Chunks {
-		if a.Chunks[i] != b.Chunks[i] {
-			return false
-		}
-	}
-	return true
+// SameContent says whether two entries hold the same bytes. The permissions are left out on purpose: a restore writes
+// 0600 or 0644 whatever the entry says (ClampFileMode), the umask differs per computer (0664) and Windows reports 0666
+// for everything, so a differing mode only says which computer wrote the file, never that somebody changed it.
+func SameContent(a, b FileEntry) bool {
+	return a.Size == b.Size && slices.Equal(a.Chunks, b.Chunks)
 }
+
+func sameEntry(a, b FileEntry) bool { return SameContent(a, b) }
 
 // StabiliseExt does the same for extension XPIs and storage files.
 func (m *Manifest) stabiliseExt(base *Manifest) {
@@ -459,12 +446,12 @@ func (m *Manifest) stabiliseExt(base *Manifest) {
 		if br == nil {
 			continue
 		}
-		if r.XPI != nil && br.XPI != nil && sameEntry(*r.XPI, *br.XPI) {
-			r.XPI.MTime = br.XPI.MTime
+		if r.XPI != nil && br.XPI != nil && SameContent(*r.XPI, *br.XPI) {
+			r.XPI.MTime, r.XPI.Mode = br.XPI.MTime, br.XPI.Mode
 		}
 		for k, f := range r.Storage {
-			if bf, ok := br.Storage[k]; ok && sameEntry(f, bf) {
-				f.MTime = bf.MTime
+			if bf, ok := br.Storage[k]; ok && SameContent(f, bf) {
+				f.MTime, f.Mode = bf.MTime, bf.Mode
 				r.Storage[k] = f
 			}
 		}

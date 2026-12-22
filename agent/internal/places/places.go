@@ -151,7 +151,30 @@ func BackupWait(src, dst string, wait time.Duration) (err error) {
 		}
 		return fmt.Errorf("sqlite backup of %s: %w", filepath.Base(src), err)
 	}
-	return nil
+	return canonHeader(dst)
+}
+
+// canonHeader sets the bookkeeping fields of a freshly vacuumed database file to fixed values: the change counter, the
+// schema cookie (VACUUM raises it by one every time), the version-valid-for number, the version of the SQLite library
+// that wrote it, and the journal mode mark (browsers choose the mode when they open the file). Two backups of databases that hold the same rows are then the same bytes, so a browser that only opened,
+// checkpointed or rewrote a database does not make it look changed. Nobody has dst open, so no cache depends on them.
+func canonHeader(dst string) error {
+	f, err := os.OpenFile(dst, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	one := []byte{0, 0, 0, 1}
+	for _, off := range []int64{24, 40, 92, 96} {
+		if _, err := f.WriteAt(one, off); err != nil {
+			f.Close()
+			return err
+		}
+	}
+	if _, err := f.WriteAt([]byte{1, 1}, 18); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // BackupOwn is Backup of a private copy, which may need its journal replayed first (so it is opened for writing).
