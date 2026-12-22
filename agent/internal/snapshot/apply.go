@@ -113,8 +113,8 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 				continue
 			}
 			r := in.Pol.ClassifyFile(rel)
-			if r.Target == policy.Exclude && policy.BrowserOwnFile(rel) {
-				continue
+			if r.Target == policy.Exclude && (policy.BrowserOwnFile(rel) || Unsynced(in.Pol, rel)) {
+				continue // not synced: this computer's own stays
 			}
 			if r.Target == policy.Exclude {
 				res.Warnings = append(res.Warnings, "ignored excluded path in snapshot: "+rel)

@@ -136,6 +136,7 @@ func oneLineReason(err error) string {
 
 // Staged is a consistent, private copy of everything syncable in a profile.
 type Staged struct {
+	pol       *policy.Policy
 	Fam       string // "" = Firefox family, FamChromium (DESIGN section 53)
 	Dir       string
 	Files     map[string]*StagedFile
@@ -365,7 +366,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 	if err != nil {
 		return nil, err
 	}
-	s := &Staged{Dir: dir, Files: map[string]*StagedFile{}, Exts: map[string]*StagedExt{}, Prefs: map[string]prefs.Map{policy.Common: {}, policy.Native: {}},
+	s := &Staged{pol: pol, Dir: dir, Files: map[string]*StagedFile{}, Exts: map[string]*StagedExt{}, Prefs: map[string]prefs.Map{policy.Common: {}, policy.Native: {}},
 		rec: map[string]*IndexEntry{}, byRel: map[string]*StagedFile{}}
 	t0 := time.Now()
 	ok := false
@@ -756,6 +757,13 @@ func (s *Staged) mapDeferredExt(uuids map[string]string) {
 	}
 }
 
+// Unsynced says that the policy leaves this file out, although nothing forbids it: an older version may have put it
+// into a snapshot. It stays there as it is, and is never applied (DESIGN section 72). Absent, it is a deletion for
+// older versions that still sync it.
+func Unsynced(pol *policy.Policy, rel string) bool {
+	return pol != nil && !policy.HardExcluded(rel) && pol.ClassifyFile(rel).Target == policy.Exclude
+}
+
 // CarryDeferred makes the layer manifest man keep, for every file the browser held locked during
 // the live snapshot, the entry of the base snapshot unchanged (same chunk ids, nothing re-uploads).
 // A deferred file the base does not have is simply absent: no base entry means other devices see
@@ -767,7 +775,7 @@ func (s *Staged) CarryDeferred(man, base *Manifest, target string) {
 	}
 	// files that stopped syncing (DESIGN section 63) stay in the snapshot: absent, they are a deletion for older versions
 	for rel, e := range base.Files {
-		if policy.BrowserOwnFile(rel) {
+		if policy.BrowserOwnFile(rel) || (man.Fam == "" && Unsynced(s.pol, rel)) {
 			man.Files[rel] = e
 		}
 	}

@@ -14,7 +14,7 @@ func Carry(man, base *snapshot.Manifest, now int64) {
 	}
 	man.Decided = append([]snapshot.ConflictEntry(nil), base.Decided...)
 	// a fast-forward push also heals an old head: entries the owner decided and twins do not stay open
-	man.Conflicts = dropSkipped(DropDecided(base.Conflicts, base.Decided), man.SkipPref)
+	man.Conflicts = dropSkipped(DropDecided(base.Conflicts, base.Decided), man)
 	if man.Bookmarks == nil {
 		return
 	}
@@ -45,14 +45,22 @@ func Carry(man, base *snapshot.Manifest, now int64) {
 	man.Bookmarks = &t
 }
 
-// dropSkipped leaves out the entries about prefs that are not synced any more.
-func dropSkipped(l []snapshot.ConflictEntry, skip func(string) bool) []snapshot.ConflictEntry {
-	if skip == nil {
+// ListsSkipped says whether base still lists a conflict about something man does not sync: that alone is worth a commit,
+// which drops it.
+func ListsSkipped(base, man *snapshot.Manifest) bool {
+	return len(dropSkipped(base.Conflicts, man)) != len(base.Conflicts)
+}
+
+// dropSkipped leaves out the entries about prefs and files that are not synced any more.
+func dropSkipped(l []snapshot.ConflictEntry, man *snapshot.Manifest) []snapshot.ConflictEntry {
+	if man.SkipPref == nil && man.SkipFile == nil {
 		return l
 	}
 	var out []snapshot.ConflictEntry
 	for _, c := range l {
-		if c.Kind != "pref" || !skip(c.Key) {
+		skipped := c.Kind == "pref" && man.SkipPref != nil && man.SkipPref(c.Key) ||
+			c.Kind == "file" && man.SkipFile != nil && man.SkipFile(c.Key)
+		if !skipped {
 			out = append(out, c)
 		}
 	}

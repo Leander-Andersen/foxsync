@@ -272,6 +272,7 @@ type Result struct {
 }
 
 type merger struct {
+	skipFile           func(string) bool
 	o                  Options
 	newBlob            map[string][]byte
 	out                []snapshot.ConflictEntry
@@ -341,7 +342,7 @@ func Merge(base, local, remote *snapshot.Manifest, o Options) (*Result, error) {
 	if local.Fam != remote.Fam {
 		return nil, fmt.Errorf("the synced layer belongs to the other browser family (Firefox and Chromium profiles cannot be merged); nothing was changed")
 	}
-	m := &merger{o: o, newBlob: map[string][]byte{}, lAts: local.ChangedAt, rAts: remote.ChangedAt, rConf: remote.Conflicts, rDec: remote.Decided, noBase: noBase, lCreated: local.CreatedAt, rCreated: remote.CreatedAt, fam: local.Fam}
+	m := &merger{o: o, newBlob: map[string][]byte{}, lAts: local.ChangedAt, rAts: remote.ChangedAt, rConf: remote.Conflicts, rDec: remote.Decided, noBase: noBase, lCreated: local.CreatedAt, rCreated: remote.CreatedAt, fam: local.Fam, skipFile: local.SkipFile}
 	// the writer stamps the merged manifest (version 2 identity) before it is committed
 	out := &snapshot.Manifest{V: remote.V, Layer: remote.Layer, Files: map[string]snapshot.FileEntry{}, Fam: remote.Fam}
 	if out.Fam == "" {
@@ -382,7 +383,7 @@ func Merge(base, local, remote *snapshot.Manifest, o Options) (*Result, error) {
 		return nil, err
 	}
 	out.Decided = mergeDecidedLists(base.Decided, remote.Decided, local.Decided)
-	out.Conflicts = dropSkipped(DropDecided(mergeConflictLists(base.Conflicts, remote.Conflicts, local.Conflicts, m.out, o.Now, o.RemoteServerAt), out.Decided), local.SkipPref)
+	out.Conflicts = dropSkipped(DropDecided(mergeConflictLists(base.Conflicts, remote.Conflicts, local.Conflicts, m.out, o.Now, o.RemoteServerAt), out.Decided), local)
 	return &Result{Manifest: out, NewBlobs: m.newBlob, New: m.out, Notes: m.notes}, nil
 }
 
@@ -780,6 +781,12 @@ func (m *merger) files(b, l, r map[string]snapshot.FileEntry) (map[string]snapsh
 		bv, bok := b[k]
 		lv, lok := l[k]
 		rv, rok := r[k]
+		if m.skipFile != nil && m.skipFile(k) { // not synced: nothing to decide, the head's entry stays for older versions
+			if rok {
+				out[k] = rv
+			}
+			continue
+		}
 		switch m.threeWayFile(k, bv, bok, lv, lok, rv, rok) {
 		case "l":
 			out[k] = lv

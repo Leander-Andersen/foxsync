@@ -50,8 +50,8 @@ func TestClassification(t *testing.T) {
 		"extensions/{uuid}.xpi": {Common, "extensions"},
 		"extensions.json":       {Common, "extensions"},
 		"storage/default/moz-extension+++abc-def/idb/x": {Common, "extension-storage"},
-		"some-unknown-file.bin":                         {Native, ""},
-		"nested/unknown/file":                           {Native, ""},
+		"some-unknown-file.bin":                         {Exclude, ""},
+		"nested/unknown/file":                           {Exclude, ""},
 		"favicons.sqlite":                               {Exclude, ""},
 		"compatibility.ini":                             {Exclude, ""},
 		"containers.json":                               {Common, "keyed-json"},
@@ -89,7 +89,7 @@ func TestFirstMatchWins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for f, want := range map[string]string{"a/b.txt": Native, "a/c.txt": Exclude, "z.txt": Common, "dir/z.txt": Native, "x.log": Exclude, "d/e/x.log": Exclude} {
+	for f, want := range map[string]string{"a/b.txt": Native, "a/c.txt": Exclude, "z.txt": Common, "dir/z.txt": Exclude, "x.log": Exclude, "d/e/x.log": Exclude} {
 		if got := p.ClassifyFile(f).Target; got != want {
 			t.Errorf("%q: got %q want %q", f, got, want)
 		}

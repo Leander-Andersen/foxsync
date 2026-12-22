@@ -560,7 +560,11 @@ class World:
             if c.version == "current":
                 rc, out = c.agent("doctor", "--json")
                 try:
-                    bad = [x for x in json.loads(out[out.index("{"):out.rindex("}") + 1])["results"] if x["status"] == "FAIL" and not x["id"].startswith("install.")]  # no service is installed here
+                    results = json.loads(out[out.index("{"):out.rindex("}") + 1])["results"]
+                    bad = [x for x in results if x["status"] == "FAIL" and not x["id"].startswith("install.")]  # no service is installed here
+                    for x in results:
+                        if x["id"] == "profiles.unknown_files":  # a new browser file: name it in policy/default.json
+                            self.note("unknown browser file: " + x["message"].split(": ", 1)[1])
                 except ValueError:
                     raise Finding("doctor gives no report: " + out[:200])
             else:

@@ -280,7 +280,7 @@ func (p *Policy) first(kind, s string) (*Rule, int) {
 }
 
 // ClassifyFile classifies a profile-relative slash path. Hard exclusions win over the policy;
-// files no rule matches are native.
+// files no rule matches are not synced.
 func (p *Policy) ClassifyFile(rel string) Result {
 	if PasswordManagerPath(rel) {
 		return Result{Target: Exclude}
@@ -297,7 +297,17 @@ func (p *Policy) ClassifyForBackup(rel string) Result {
 	if r, _ := p.first("file", rel); r != nil {
 		return Result{Target: r.Target, Handler: r.Handler}
 	}
-	return Result{Target: Native}
+	return Result{Target: Exclude}
+}
+
+// Named says whether something says what a profile file is: a hard exclusion or a file rule other than the catch-all
+// "file:**". What is not named is not synced, and doctor lists it so that new browser files are noticed (section 72).
+func (p *Policy) Named(rel string) bool {
+	if HardExcluded(rel) {
+		return true
+	}
+	r, _ := p.first("file", rel)
+	return r != nil && r.glob != "**"
 }
 
 // ClassifyPref returns the layer for a pref name (first matching pref: rule, default common).

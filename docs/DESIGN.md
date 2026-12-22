@@ -77,3 +77,5 @@ free number, its own file and a line here.
 - 66: [Soak test with real browsers (agent/scripts/soak.sh)](design/66-soak-test-with-real-browsers.md)
 - 67: [One command for all checks (agent/scripts/check.py)](design/67-one-command-for-all-checks.md)
 - 69: [Timers the browser writes, and resolving everything at once](design/69-timer-prefs-and-resolving-all.md)
+- 72: [Only named files sync](design/72-only-named-files-sync.md)
+- 73: [Site permissions are merged row by row](design/73-permissions-row-by-row.md)

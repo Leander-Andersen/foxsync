@@ -18,7 +18,6 @@ import (
 	"foxsync/internal/api"
 	"foxsync/internal/crypt"
 	"foxsync/internal/paths"
-	"foxsync/internal/policy"
 	"foxsync/internal/state"
 )
 
@@ -172,7 +171,7 @@ func newDevice(t *testing.T, srv *httptest.Server, keys *crypt.Keys, name string
 	ks := newKeyState()
 	ks.held["01M99KEY00000000000000000A"] = keys
 	e := &Engine{St: st, Cfg: cfg, ks: ks, API: api.New(base, &memRefresh{tok: "fsr_" + deviceTokenSuffix(name)}), Keys: keys,
-		Pol: policy.Embedded(), Merger: &ThreeWay{Attempts: 3, Sleep: func(time.Duration) {}}, Out: io.Discard, Err: &bytes.Buffer{}}
+		Pol: testPolicy(), Merger: &ThreeWay{Attempts: 3, Sleep: func(time.Duration) {}}, Out: io.Discard, Err: &bytes.Buffer{}}
 	return e, m
 }
 

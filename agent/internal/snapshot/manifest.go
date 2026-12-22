@@ -128,6 +128,8 @@ type Manifest struct {
 	// SkipPref, set on a manifest staged here, names the prefs this computer's policy does not sync: a push or merge
 	// with it drops them and the conflict entries about them (DESIGN section 69). Never serialised.
 	SkipPref func(name string) bool `json:"-"`
+	// SkipFile is the same for files (DESIGN section 72).
+	SkipFile func(rel string) bool `json:"-"`
 }
 
 var extIDRE = regexp.MustCompile(`^[A-Za-z0-9@._{}+=-]{1,200}$`)
