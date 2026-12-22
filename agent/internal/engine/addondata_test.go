@@ -115,6 +115,7 @@ func TestIncompleteDatabaseKeepsItsNewerValues(t *testing.T) {
 
 // A blob over the size limit is healthy: nothing sets its database back or moves its file.
 func TestLargeBlobKeepsItsDatabase(t *testing.T) {
+	t.Setenv("FOXSYNC_TEST", "1")
 	t.Setenv("FOXSYNC_TEST_MAX_FILE_BYTES", "100000")
 	r := newAddonRig(t)
 	r.save("A", "edited-on-A", 1, 2)

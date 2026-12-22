@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"foxsync/internal/crypt"
@@ -101,5 +102,54 @@ func TestBlockingRulesSyncByAddonID(t *testing.T) {
 	}
 	if ini, _ := os.ReadFile(filepath.Join(b, "compatibility.ini")); string(ini) != "[Compatibility]\nLastVersion=1\nInvalidateCaches=1\n" {
 		t.Errorf("startup cache not dropped: %q", ini)
+	}
+}
+
+// An apply that cannot write the rules leaves the profile's own, says so and counts them as never received; the layer
+// that holds the add-on's record decides which rules are meant.
+func TestApplyRulesGuards(t *testing.T) {
+	pol := policy.Embedded()
+	const u = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa"
+	blobs := map[string]string{"good": rulesA, "bad": "junk", "stale": lit(`{"staticRulesets":[]}`)}
+	entry := func(id string) FileEntry {
+		return FileEntry{Size: int64(len(blobs[id])), Chunks: []string{id}, Mode: 0o600}
+	}
+	apply := func(prof string, layers map[string]*Manifest) *ApplyResult {
+		res, err := Materialise(ApplyInput{ProfileDir: prof, Pol: pol, Layers: layers, Blob: func(id string) ([]byte, error) { return []byte(blobs[id]), nil }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	man := func(rules string, record bool) *Manifest {
+		m := &Manifest{Files: map[string]FileEntry{"extension-dnr/a@b.json.lz4": entry(rules)}, Extensions: map[string]*ExtRecord{}}
+		if record {
+			m.Extensions["a@b"] = &ExtRecord{}
+		}
+		return m
+	}
+	rel := "extension-dnr/" + u + ".json.lz4"
+	for name, breakIt := range map[string]func(string) string{
+		"not what Firefox reads": func(string) string { return "bad" },
+		"no startup cache flag": func(prof string) string {
+			if err := os.Mkdir(filepath.Join(prof, "compatibility.ini"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			return "good"
+		},
+	} {
+		prof := idbProfile(t, nil, nil)
+		wr(t, prof, rel, "own", 0o600)
+		res := apply(prof, map[string]*Manifest{policy.Common: man(breakIt(prof), true)})
+		if got, _ := os.ReadFile(filepath.Join(prof, filepath.FromSlash(rel))); string(got) != "own" || !slices.Contains(res.KeptPaths, "extension-dnr/a@b.json.lz4") || len(res.Warnings) == 0 {
+			t.Errorf("%s: %q, %v, %v", name, got, res.KeptPaths, res.Warnings)
+		}
+	}
+	for range 20 {
+		prof := idbProfile(t, nil, nil)
+		apply(prof, map[string]*Manifest{policy.Common: man("stale", false), policy.Native: man("good", true)})
+		if got, _ := os.ReadFile(filepath.Join(prof, filepath.FromSlash(rel))); string(got) != rulesA {
+			t.Fatalf("the rules of the other layer were taken: %q", got)
+		}
 	}
 }
