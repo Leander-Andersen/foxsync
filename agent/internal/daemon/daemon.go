@@ -193,7 +193,6 @@ func (d *Daemon) notifyAt(summary, body, route string) {
 	d.notify(summary, body)
 }
 
-// Run loops until ctx is cancelled (SIGTERM). The caller holds the single-instance lock.
 // watchStop ends Run when StopRequested: at once while nothing is in hand, else after the work in hand, which is
 // cancelled when it takes longer than StopSoft. The returned channel closes on the request.
 func (d *Daemon) watchStop(ctx context.Context, cancel context.CancelFunc) <-chan struct{} {
@@ -202,7 +201,7 @@ func (d *Daemon) watchStop(ctx context.Context, cancel context.CancelFunc) <-cha
 		return stopping
 	}
 	go func() {
-		t := time.NewTicker(250 * time.Millisecond)
+		t := time.NewTicker(time.Second)
 		defer t.Stop()
 		for !d.Opt.StopRequested() {
 			select {
@@ -229,6 +228,7 @@ func closed(c <-chan struct{}) bool {
 	}
 }
 
+// Run loops until ctx is cancelled (SIGTERM). The caller holds the single-instance lock.
 func (d *Daemon) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

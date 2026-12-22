@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -1258,8 +1259,10 @@ func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, p
 	// which process holds the lock: foxsync doctor on Windows cannot ask the system for that (best effort)
 	_ = fsutil.WriteFileAtomic(st.DataPath("daemon.pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
 	o := daemon.Options{Log: errw, Tick: tick, Version: version, NotifyAt: daemonNotifyAt(st)}
-	o.StopRequested = func() bool { return service.StopRequested(st.Env) }
-	o.StopSoft = service.StopSoft
+	if runtime.GOOS == "windows" { // elsewhere a signal does it
+		o.StopRequested = func() bool { return service.StopRequested(st.Env) }
+		o.StopSoft = service.StopSoft
+	}
 	// a binary installed by hand (foxsync update, the GUI, the tray, --rollback) is picked up within a tick
 	o.Restart = func(log func(string, ...any)) { restartSelf(st, log) }
 	o.BinaryReplaced = func() bool { return release.Replaced(exePath) }
