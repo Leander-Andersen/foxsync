@@ -987,6 +987,7 @@ const signer = await as("carol@example.org");
 await signer.route("**/cdn-cgi/access/logout", (r) => (outs.push(r.request().url()), r.fulfill({ contentType: "text/html", body: "<h1>signed out</h1>" })));
 await signer.goto(SERVER + "/app/");
 const so = signer.locator(".side").getByRole("button", { name: "Sign out" });
+await signer.getByRole("heading", { name: "Profiles", level: 1 }).waitFor();
 await step("a short press does not sign out, and says how", async () => {
   await so.hover();
   await signer.mouse.down();
@@ -1024,6 +1025,7 @@ await step("holding Enter for 3 seconds signs out", async () => {
 });
 await step("holding the mouse for 3 seconds signs out", async () => {
   await signer.goto(SERVER + "/app/");
+  await signer.getByRole("heading", { name: "Profiles", level: 1 }).waitFor(); // it takes the focus when the page has loaded
   await so.hover();
   await signer.mouse.down();
   await signer.getByRole("heading", { name: "signed out" }).waitFor();
