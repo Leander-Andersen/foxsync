@@ -77,3 +77,4 @@ free number, its own file and a line here.
 - 66: [Soak test with real browsers (agent/scripts/soak.sh)](design/66-soak-test-with-real-browsers.md)
 - 67: [One command for all checks (agent/scripts/check.py)](design/67-one-command-for-all-checks.md)
 - 70: [Add-ons' dynamic blocking rules sync; a note about add-on databases](design/70-add-ons-blocking-rules-sync.md)
+- 71: [localStorage usage and rewritten databases are no change](design/71-no-cause-localstorage.md)

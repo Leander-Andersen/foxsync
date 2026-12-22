@@ -471,6 +471,15 @@ func (m *Manifest) stabiliseExt(base *Manifest) {
 				r.Storage[k] = bf // written once, then never a change: every computer keeps its own (section 63)
 				continue
 			}
+			// localStorage's usage number is Firefox's own arithmetic over data.sqlite: with the same data, no change
+			if data, is := strings.CutSuffix(k, "/usage"); ok && is && strings.HasSuffix(data, "|ls") {
+				d, dok := r.Storage[data+"/data.sqlite"]
+				bd, bdok := br.Storage[data+"/data.sqlite"]
+				if dok && bdok && SameContent(d, bd) {
+					r.Storage[k] = bf
+					continue
+				}
+			}
 			if ok && SameContent(f, bf) {
 				f.MTime, f.Mode = bf.MTime, bf.Mode
 				r.Storage[k] = f
