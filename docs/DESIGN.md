@@ -76,3 +76,4 @@ free number, its own file and a line here.
 - 65: [Test suite speed](design/65-test-suite-speed.md)
 - 66: [Soak test with real browsers (agent/scripts/soak.sh)](design/66-soak-test-with-real-browsers.md)
 - 67: [One command for all checks (agent/scripts/check.py)](design/67-one-command-for-all-checks.md)
+- 68: [Timers the browser writes, and resolving everything at once](design/68-timer-prefs-and-resolving-all.md)
