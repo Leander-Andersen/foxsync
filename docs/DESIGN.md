@@ -76,3 +76,4 @@ free number, its own file and a line here.
 - 65: [Test suite speed](design/65-test-suite-speed.md)
 - 66: [Soak test with real browsers (agent/scripts/soak.sh)](design/66-soak-test-with-real-browsers.md)
 - 67: [One command for all checks (agent/scripts/check.py)](design/67-one-command-for-all-checks.md)
+- 70: [Add-on databases and their blob files; dynamic blocking rules](design/70-add-on-databases-and-their-files-and-blocking-rules.md)
