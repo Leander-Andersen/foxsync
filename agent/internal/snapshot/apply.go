@@ -46,8 +46,9 @@ type ApplyResult struct {
 	// places.sqlite yet, or it could not be changed). The caller records it and retries once the browser ran.
 	BookmarksPending bool
 	// Kept names the local files that were left as they are (each also has a warning).
-	Kept     []string
-	Warnings []string
+	Kept      []string
+	KeptPaths []string // the same, paths only
+	Warnings  []string
 }
 
 // keeper decides which local files an apply leaves alone: those whose content no snapshot holds.
@@ -85,6 +86,7 @@ func (k *keeper) kept(rel string) bool {
 	}
 	k.seen[rel] = true
 	k.res.Kept = append(k.res.Kept, rel+" ("+why+")")
+	k.res.KeptPaths = append(k.res.KeptPaths, rel)
 	k.res.Warnings = append(k.res.Warnings, "kept "+rel+" as it is on this computer ("+why+"): the synced version was not written over it")
 	return true
 }
@@ -420,7 +422,9 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 		u := uuids[id]
 		if !uuidRE.MatchString(u) {
 			if k.kept("prefs.js") {
-				continue // a new storage id could not be recorded
+				// no new storage id can be recorded, so this extension's storage was not received
+				res.KeptPaths = append(res.KeptPaths, "extensions/"+id+".xpi")
+				continue
 			}
 			u = newUUID() // the UUID is per profile: look up the local one or allocate
 			uuids[id] = u

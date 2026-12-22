@@ -1,8 +1,10 @@
 package snapshot
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -104,5 +106,33 @@ func TestBookmarksAreCarriedWithoutPlaces(t *testing.T) {
 	st.CarryDeferred(man, base, policy.Common)
 	if man.Bookmarks == nil {
 		t.Fatal("the bookmarks would be uploaded as gone")
+	}
+}
+
+// Storage files that were not received stay so when the whole extension is kept later.
+func TestKeptKeysOfAnExtensionKeepItsEarlierStorageFiles(t *testing.T) {
+	had := map[string]json.RawMessage{"s:a@example.org\x00|f": NoEntry}
+	old := &Manifest{Extensions: map[string]*ExtRecord{"a@example.org": {}}}
+	got := KeptKeys([]string{"extensions/a@example.org.xpi"}, nil, old, nil, had)
+	if !slices.Equal(got, []string{"s:a@example.org\x00|f", "x:a@example.org"}) {
+		t.Fatalf("%q", got)
+	}
+}
+
+// With a settings file that stays, an extension without a storage id here did not get its storage.
+func TestStorageThatCouldNotBePlacedCountsAsNotReceived(t *testing.T) {
+	t.Setenv("FOXSYNC_TEST", "1")
+	t.Setenv("FOXSYNC_TEST_MAX_FILE_BYTES", "10")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "prefs.js"), []byte(strings.Repeat("x", 11)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Materialise(ApplyInput{ProfileDir: dir, Pol: policy.Embedded(), Blob: func(string) ([]byte, error) { return nil, nil },
+		Layers: map[string]*Manifest{policy.Common: {Extensions: map[string]*ExtRecord{"a@example.org": {Storage: map[string]FileEntry{"|f": {}}}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(res.KeptPaths, "extensions/a@example.org.xpi") {
+		t.Fatalf("%q", res.KeptPaths)
 	}
 }

@@ -99,9 +99,9 @@ type fzOp struct {
 func (o fzOp) String() string {
 	d := string(rune('A' + o.Dev))
 	switch o.Kind {
-	case "edit", "delete":
+	case "edit", "delete", "grow":
 		return fmt.Sprintf("%d:%s %s %s", o.ID, d, o.Kind, fzItems[o.Arg].name)
-	case "sync", "open", "close", "restart", "uselocal", "lostanswer", "touch":
+	case "sync", "open", "close", "restart", "uselocal", "lostanswer", "touch", "shrink":
 		return fmt.Sprintf("%d:%s %s", o.ID, d, o.Kind)
 	case "midedit":
 		return fmt.Sprintf("%d:%s sync, editing %s meanwhile", o.ID, d, fzItems[o.Arg].name)
@@ -144,10 +144,21 @@ func fzOps(seed int64, steps int) []fzOp {
 	if r.Intn(2) == 0 {
 		kinds = append(kinds, "touch")
 	}
+	if r.Intn(2) == 0 {
+		kinds = append(kinds, "grow", "grow", "shrink", "shrink")
+	}
 	var ops []fzOp
 	for i := 0; i < steps; i++ {
 		o := fzOp{ID: i + 1, Kind: kinds[r.Intn(len(kinds))], Dev: dev(), Arg: r.Intn(1 << 16), Arg2: r.Intn(1 << 16)}
 		switch o.Kind {
+		case "grow":
+			var can []int
+			for k, it := range fzItems {
+				if (it.owner == -1 || it.owner == o.Dev) && (it.kind == "file" || it.kind == "addon-file") {
+					can = append(can, k)
+				}
+			}
+			o.Arg = can[r.Intn(len(can))]
 		case "edit", "delete", "midedit":
 			var can []int
 			for k, it := range fzItems {
@@ -233,6 +244,7 @@ type fzDev struct {
 	noise   bool               // ... or only rewritten with the same content
 	locked  bool               // the running browser holds db-a exclusively: it is not sent before the browser closes
 	owed    bool               // db-a was written while locked
+	grown   map[string]int64   // files grown over the size limit -> their size before
 }
 
 type fzWorld struct {
@@ -509,6 +521,7 @@ func (w *fzWorld) edit(i int, it fzItem, val string) {
 		return
 	}
 	w.write(d, it, val)
+	delete(d.grown, it.disk()) // the browser wrote or removed it itself
 	d.at[it.name] = w.g.add(it.name, val, fzDev2Name(i), d.at[it.name])
 	d.dirty = true
 	d.owed = d.owed || (d.locked && it.name == "db-a")
@@ -850,6 +863,34 @@ func (w *fzWorld) step(op fzOp) {
 		}
 	}
 	switch op.Kind {
+	case "grow": // the file outgrows the size limit: it is not synced, and nothing may overwrite or remove it
+		rel := fzItems[op.Arg].disk()
+		p := filepath.Join(d.m.Path, rel)
+		if fi, err := os.Stat(p); err == nil && fi.Size() <= keptLimit {
+			if d.grown == nil {
+				d.grown = map[string]int64{}
+			}
+			d.grown[rel] = fi.Size()
+			if err := os.Truncate(p, keptLimit+4096); err != nil {
+				w.t.Fatal(err)
+			}
+			_ = os.Chtimes(p, fi.ModTime(), fi.ModTime())
+		}
+	case "shrink":
+		for rel, size := range d.grown {
+			p := filepath.Join(d.m.Path, rel)
+			fi, err := os.Stat(p)
+			if err == nil && fi.Size() > keptLimit {
+				if err := os.Truncate(p, size); err != nil {
+					w.t.Fatal(err)
+				}
+				_ = os.Chtimes(p, fi.ModTime(), fi.ModTime())
+				d.dirty = true // what it holds may not have gone up yet
+			} else if err != nil {
+				w.flag("lost", "%s: the file that was too large on %s is gone", rel, fzDev2Name(op.Dev))
+			}
+			delete(d.grown, rel)
+		}
 	case "edit":
 		w.edit(op.Dev, fzItems[op.Arg], fmt.Sprintf("w%d", op.ID))
 	case "delete":
@@ -949,7 +990,7 @@ func (w *fzWorld) step(op fzOp) {
 		d.dirty = true
 		vals := w.read(d)
 		for _, it := range fzItems {
-			if it.layer != layer {
+			if fi, err := os.Stat(filepath.Join(d.m.Path, it.disk())); it.layer != layer || (err == nil && fi.Size() > keptLimit) {
 				continue
 			}
 			evs := w.g.withVal(it.name, vals[it.name])
@@ -1037,6 +1078,7 @@ func (w *fzWorld) finish() {
 	}
 	for i := range w.d {
 		do("close", i)
+		do("shrink", i)
 	}
 	for r := 0; r < 3; r++ {
 		for i := range w.d {
@@ -1175,6 +1217,18 @@ func TestFuzzConflicts(t *testing.T) {
 	}
 	if n == 0 {
 		t.Skip("set FOXSYNC_FUZZ_SEEDS=<n> or FOXSYNC_FUZZ_SEED=<seed>")
+	}
+	// files can grow over the size limit, shortened here (t.Setenv does not go with parallel seeds)
+	for k, v := range map[string]string{"FOXSYNC_TEST": "1", "FOXSYNC_TEST_MAX_FILE_BYTES": strconv.Itoa(keptLimit)} {
+		old, had := os.LookupEnv(k)
+		_ = os.Setenv(k, v)
+		defer func() {
+			if had {
+				_ = os.Setenv(k, old)
+			} else {
+				_ = os.Unsetenv(k)
+			}
+		}()
 	}
 	var mu sync.Mutex
 	bySig := map[string][]string{}

@@ -2,8 +2,10 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -220,6 +222,13 @@ func (e *Engine) useLocalLayer(ctx context.Context, m state.Mapping, st *snapsho
 	}
 	_ = e.St.SetApplied(m.Key(), l.Name, id, manifestSum(raw))
 	_ = e.St.SetPulled(m.Key(), l.Name, id)
+	// what could be staged is now the current version; only what is still out was not received
+	if had, err := e.received(m, l.Name); err == nil && !had.empty() {
+		maps.DeleteFunc(had.parts, func(key string, _ json.RawMessage) bool { return !st.StillOut(key) })
+		if err := e.setReceived(m, l.Name, had.parts); err != nil {
+			return res, err
+		}
+	}
 	res.Snapshot, res.Replaced = id, replaced
 	return res, nil
 }
