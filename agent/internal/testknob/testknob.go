@@ -24,3 +24,15 @@ func Millis(name string, def time.Duration) time.Duration {
 
 // On says whether test mode (FOXSYNC_TEST=1, set only by the e2e scripts) is active.
 func On() bool { return os.Getenv("FOXSYNC_TEST") == "1" }
+
+// Bytes is Millis for a size limit in bytes.
+func Bytes(name string, def int64) int64 {
+	if os.Getenv("FOXSYNC_TEST") != "1" {
+		return def
+	}
+	n, err := strconv.ParseInt(os.Getenv(name), 10, 64)
+	if err != nil || n <= 0 {
+		return def
+	}
+	return n
+}

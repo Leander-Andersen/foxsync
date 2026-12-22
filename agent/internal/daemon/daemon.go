@@ -985,6 +985,9 @@ func (d *Daemon) sync(ctx context.Context, e *engine.Engine, m state.Mapping, w 
 		d.logResults("synced", m, o.Pushed)
 		if o.Applied != nil {
 			d.log("info", "applied remote changes", "profile", m.LogicalID, "layers", len(o.Applied.Applied))
+			if a := o.Applied.Apply; a != nil && len(a.Kept) > 0 {
+				d.log("warn", "files kept as they are, the synced version was not written over them", "profile", m.LogicalID, "files", strings.Join(a.Kept, "; "))
+			}
 		}
 	}
 }

@@ -113,8 +113,8 @@ func StageChromium(profileDir, stageRoot string, pol *policy.Policy, opts StageO
 		if err := opts.ended(); err != nil {
 			return err
 		}
-		if fi.Size() > maxFileSize {
-			s.skip(rel, res.Target, tooLarge)
+		if fi.Size() > maxFileSize() {
+			s.skipTooLarge(rel, res.Target)
 			return nil
 		}
 		if rawChromeHandler(res.Handler, rel) {
@@ -222,6 +222,7 @@ func (s *Staged) stageChromePrefs(abs string, pol *policy.Policy) error {
 // Everything is validated before the first write. Files and settings the policy does not sync are never touched.
 func MaterialiseChromium(in ApplyInput) (*ApplyResult, error) {
 	res := &ApplyResult{}
+	k := &keeper{in: in, res: res, seen: map[string]bool{}}
 	type job struct {
 		rel   string
 		entry FileEntry
@@ -256,6 +257,9 @@ func MaterialiseChromium(in ApplyInput) (*ApplyResult, error) {
 		if err != nil {
 			return nil, err
 		}
+		if k.kept(j.rel) {
+			continue
+		}
 		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 			return nil, err
 		}
@@ -275,7 +279,7 @@ func MaterialiseChromium(in ApplyInput) (*ApplyResult, error) {
 		if _, applied := in.Layers[r.Target]; !applied || r.Handler != "" || rel == "Preferences" || rel == "Bookmarks" || rel == "History" {
 			return nil
 		}
-		if _, inSnap := owner[rel]; inSnap {
+		if _, inSnap := owner[rel]; inSnap || k.kept(rel) {
 			return nil
 		}
 		if err := os.Remove(abs); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -287,10 +291,13 @@ func MaterialiseChromium(in ApplyInput) (*ApplyResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := writeChromePrefs(in, res); err != nil {
-		return nil, err
+	if !k.kept("Preferences") {
+		if err := writeChromePrefs(in, res); err != nil {
+			return nil, err
+		}
 	}
-	if m := in.Layers[policy.Common]; m != nil && m.Bookmarks != nil {
+	// the Bookmarks file is rewritten whole, so one that stays gets no bookmarks
+	if m := in.Layers[policy.Common]; m != nil && m.Bookmarks != nil && !k.kept("Bookmarks") {
 		path := filepath.Join(in.ProfileDir, "Bookmarks")
 		local, _ := os.ReadFile(path)
 		if err := m.Bookmarks.ValidateChromium(); err != nil {

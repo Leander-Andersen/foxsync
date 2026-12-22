@@ -22,13 +22,16 @@ import (
 	"foxsync/internal/places"
 	"foxsync/internal/policy"
 	"foxsync/internal/prefs"
+	"foxsync/internal/testknob"
 )
 
 const (
 	// ProfileToken replaces the absolute profile path inside extensions.json.
 	ProfileToken = "${FOXSYNC_PROFILE}"
-	maxFileSize  = 512 << 20
 )
+
+// maxFileSize is the largest file that syncs. Tests lower it instead of writing half a gigabyte.
+func maxFileSize() int64 { return testknob.Bytes("FOXSYNC_TEST_MAX_FILE_BYTES", 512<<20) }
 
 type StagedFile struct {
 	StagePath string // consistent copy under the stage dir
@@ -95,6 +98,8 @@ type DeferredFile struct {
 	Rel    string // slash path in the profile
 	Target string // policy layer target of the file
 	Reason string // "" = the browser held it locked; else why it cannot be read
+	// TooLarge: left out for its size, not because anything is wrong with it.
+	TooLarge bool
 }
 
 // srcError marks a failure to read a file's source (as opposed to writing our own staging copy).
@@ -159,7 +164,35 @@ func (s *Staged) skip(rel, target, reason string) {
 	s.Deferred = append(s.Deferred, DeferredFile{Rel: rel, Target: target, Reason: reason})
 }
 
-var tooLarge = fmt.Sprintf("larger than %d MiB", maxFileSize>>20)
+func (s *Staged) skipTooLarge(rel, target string) {
+	s.skip(rel, target, tooLarge())
+	s.Deferred[len(s.Deferred)-1].TooLarge = true
+}
+
+func tooLarge() string { return fmt.Sprintf("larger than %d MiB", maxFileSize()>>20) }
+
+// TooLargeFor returns the files of the layer that are over the size limit.
+func (s *Staged) TooLargeFor(target string) []string {
+	var out []string
+	for _, d := range s.Deferred {
+		if d.Target == target && d.TooLarge {
+			out = append(out, d.Rel)
+		}
+	}
+	return out
+}
+
+// Unstageable is every file that is there but could not be staged (too large, unreadable), with why. Applying a
+// snapshot must leave them alone: what they hold is nowhere else (ApplyInput.Unstageable).
+func (s *Staged) Unstageable() map[string]string {
+	out := map[string]string{}
+	for _, d := range s.Deferred {
+		if d.Reason != "" {
+			out[d.Rel] = d.Reason
+		}
+	}
+	return out
+}
 
 // DeferredPaths returns the paths deferred because the browser held them locked (profile-relative,
 // slash form), sorted.
@@ -184,13 +217,17 @@ func (s *Staged) DeferredFor(target string) []string {
 	return out
 }
 
-// SkippedFor returns one warning line per file of the layer that could not be read or backed up and
-// was left out of this snapshot (its previous version is kept), e.g. "skipped suggest.sqlite: cannot be read (...)".
+// SkippedFor returns one warning line per file of the layer that was left out of this snapshot (its previous version
+// is kept), e.g. "skipped suggest.sqlite: cannot be read (...)" or "skipped big.db: too large to sync (...)".
 func (s *Staged) SkippedFor(target string) []string {
 	var out []string
 	for _, d := range s.Deferred {
 		if d.Target == target && d.Reason != "" {
-			out = append(out, fmt.Sprintf("skipped %s: cannot be read (%s)", d.Rel, d.Reason))
+			what := "cannot be read"
+			if d.TooLarge {
+				what = "too large to sync"
+			}
+			out = append(out, fmt.Sprintf("skipped %s: %s (%s)", d.Rel, what, d.Reason))
 		}
 	}
 	return out
@@ -311,8 +348,8 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 		if len(cacheUUIDs) > 0 && extStorageExcluded(pol, cacheUUIDs, rel) != nil {
 			return nil
 		}
-		if fi.Size() > maxFileSize {
-			s.skip(rel, res.Target, tooLarge)
+		if fi.Size() > maxFileSize() {
+			s.skipTooLarge(rel, res.Target)
 			return nil
 		}
 		sig, sigOK := sigOf(fi)
@@ -652,7 +689,7 @@ func (s *Staged) CarryDeferred(man, base *Manifest, target string) {
 			keepPrefs = true
 		case "extensions.json":
 			keepExts = true
-		case "Bookmarks":
+		case "Bookmarks", "places.sqlite": // the bookmarks are read from this file
 			if target == policy.Common && man.Bookmarks == nil {
 				man.Bookmarks = base.Bookmarks
 			}

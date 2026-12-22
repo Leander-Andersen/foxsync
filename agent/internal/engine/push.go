@@ -387,8 +387,10 @@ func (e *Engine) SkippedRecorded(m state.Mapping) []string {
 // skippedFile extracts the path from a "skipped <path>: cannot be read (...)" warning.
 func skippedFile(w string) string {
 	w = strings.TrimPrefix(w, "skipped ")
-	if i := strings.Index(w, ": cannot be read"); i >= 0 {
-		return w[:i]
+	for _, mark := range []string{": cannot be read", ": too large to sync"} {
+		if i := strings.Index(w, mark); i >= 0 {
+			return w[:i]
+		}
 	}
 	return w
 }
