@@ -575,7 +575,16 @@ func ExtTarget(pol *policy.Policy, id, xpiPath string, platform map[string]strin
 func (s *Staged) assembleExts(files map[string]*StagedFile, uuids map[string]string, pol *policy.Policy, opts StageOpts) {
 	ej := files["extensions.json"]
 	if ej == nil {
-		return // left out by the walk: CarryDeferred keeps the base's extensions
+		// Either it was left out (too large, unreadable), which CarryDeferred sees, or it is not there. A list that is
+		// missing while packages are installed says nothing about what was removed, so the base's extensions are kept.
+		for rel := range files {
+			if strings.HasPrefix(rel, "extensions/") && strings.HasSuffix(rel, ".xpi") {
+				s.keepExts = true
+				s.warn("extensions.json is missing; extensions are not synced this round")
+				break
+			}
+		}
+		return
 	}
 	b, err := os.ReadFile(ej.StagePath)
 	if err != nil {

@@ -40,7 +40,12 @@ func TestAFileThatCannotBeStagedIsNotUploadedAsRemoved(t *testing.T) {
 		"the extension list":       grow("extensions.json"),
 		"a garbled extension list": garble,
 		"a missing package":        noXPI,
-		"the settings file":        grow("prefs.js"),
+		"a missing extension list": func(t *testing.T, profile string) {
+			if err := os.Remove(filepath.Join(profile, "extensions.json")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"the settings file": grow("prefs.js"),
 		"an unreadable setting": func(t *testing.T, profile string) {
 			p := filepath.Join(profile, "prefs.js")
 			b, err := os.ReadFile(p)
