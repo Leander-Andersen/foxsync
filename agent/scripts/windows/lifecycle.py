@@ -171,7 +171,7 @@ def main():
         assert rc == 0, o
         with open(RUN + r"\overlay.json", "w") as f:
             json.dump({"Replace": {AGENT + r"\internal\release\pubkey.pem": RUN + r"\pub.pem"}}, f)
-        v1, v2, v3 = build("0.90.0"), build("0.90.1"), build("0.90.2")
+        v1, v2, v3, v4 = (build("0.90.%d" % n) for n in range(4))
         with open(RUN + r"\policy.canonical", "wb") as f:
             f.write(subprocess.check_output([NODE, "-e", 'process.stdout.write(JSON.stringify(JSON.parse(require("fs")'
                                              '.readFileSync(process.argv[1],"utf8"))))', REPO + r"\policy\default.json"]))
@@ -295,10 +295,10 @@ def main():
 
         print("== uninstall after a self-update", flush=True)
         # the daemon that restarts itself after an update is no longer the task's: ending the task would not reach it
-        publish("0.90.1", v2, state)
+        publish("0.90.3", v4, state)   # newer than the broken 0.90.2: the server's target is the newest
         old = [d[0] for d in daemons()]
         rc, o = sh([EXE, "update"])
-        check("update again, daemon running", rc == 0 and version() == "0.90.1", o)
+        check("update again, daemon running", rc == 0 and version() == "0.90.3", o)
         check("the update message has no Linux words", not re.search(r"cron|autostart|systemd|daemon", o, re.I), o)
         check("the daemon restarted itself", bool(until(90, lambda: daemons() and not any(d[0] in old for d in daemons()))), running())
         sh(["schtasks", "/End", "/TN", "foxsync"])
