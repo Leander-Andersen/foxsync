@@ -114,12 +114,11 @@ func StageChromium(profileDir, stageRoot string, pol *policy.Policy, opts StageO
 			return err
 		}
 		if fi.Size() > maxFileSize {
-			s.warn("skipping %s: larger than %d MiB", rel, maxFileSize>>20)
-			s.skipped = true
+			s.skip(rel, res.Target, tooLarge)
 			return nil
 		}
 		if rawChromeHandler(res.Handler, rel) {
-			s.warn("%s: a policy rule gave it a handler that belongs to another file; not synced", rel)
+			s.skip(rel, res.Target, "a policy rule gave it a handler that belongs to another file")
 			return nil
 		}
 		switch {

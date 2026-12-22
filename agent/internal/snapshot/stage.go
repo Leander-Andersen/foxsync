@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -145,7 +146,20 @@ type Staged struct {
 	rec     map[string]*IndexEntry
 	byRel   map[string]*StagedFile
 	skipped bool // a file was skipped (too large): never "complete"
+	// What could not be read into records and so must be taken from the base (CarryDeferred): settings of an
+	// unparsable statement, the list of extensions, or one listed extension without its file.
+	keepPrefs, keepExts bool
+	keepExt             map[string]bool
 }
+
+// skip leaves a file out although it is there, and says why. It travels like an unreadable file: the base entry is
+// carried, so it is never mistaken for a deletion.
+func (s *Staged) skip(rel, target, reason string) {
+	s.skipped = true
+	s.Deferred = append(s.Deferred, DeferredFile{Rel: rel, Target: target, Reason: reason})
+}
+
+var tooLarge = fmt.Sprintf("larger than %d MiB", maxFileSize>>20)
 
 // DeferredPaths returns the paths deferred because the browser held them locked (profile-relative,
 // slash form), sorted.
@@ -298,8 +312,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 			return nil
 		}
 		if fi.Size() > maxFileSize {
-			s.warn("skipping %s: larger than %d MiB", rel, maxFileSize>>20)
-			s.skipped = true
+			s.skip(rel, res.Target, tooLarge)
 			return nil
 		}
 		sig, sigOK := sigOf(fi)
@@ -315,6 +328,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 				return err
 			}
 			if skipped > 0 {
+				s.keepPrefs = true
 				s.warn("prefs.js: %d statement(s) could not be parsed and were ignored", skipped)
 			}
 			if raw, ok := m["extensions.webextensions.uuids"].(string); ok {
@@ -524,10 +538,11 @@ func ExtTarget(pol *policy.Policy, id, xpiPath string, platform map[string]strin
 func (s *Staged) assembleExts(files map[string]*StagedFile, uuids map[string]string, pol *policy.Policy, opts StageOpts) {
 	ej := files["extensions.json"]
 	if ej == nil {
-		return
+		return // left out by the walk: CarryDeferred keeps the base's extensions
 	}
 	b, err := os.ReadFile(ej.StagePath)
 	if err != nil {
+		s.keepExts = true
 		s.warn("extensions.json: %v", err)
 		return
 	}
@@ -536,6 +551,7 @@ func (s *Staged) assembleExts(files map[string]*StagedFile, uuids map[string]str
 		Addons []map[string]json.RawMessage `json:"addons"`
 	}
 	if err := json.Unmarshal(b, &doc); err != nil {
+		s.keepExts = true
 		s.warn("extensions.json could not be parsed; extensions are not synced this round")
 		return
 	}
@@ -555,6 +571,10 @@ func (s *Staged) assembleExts(files map[string]*StagedFile, uuids map[string]str
 		}
 		xpi := files["extensions/"+id+".xpi"]
 		if xpi == nil {
+			if s.keepExt == nil {
+				s.keepExt = map[string]bool{}
+			}
+			s.keepExt[id] = true // it is installed: what was synced of it stays
 			s.warn("extension %s has no extensions/%s.xpi (unpacked or sideloaded); not synced", id, id)
 			continue
 		}
@@ -622,8 +642,37 @@ func (s *Staged) mapDeferredExt(uuids map[string]string) {
 // neither an add nor a delete, and a later push (once the lock is gone) adds it. An absent path is
 // otherwise a deletion, which is why the base entry must be carried and never dropped.
 func (s *Staged) CarryDeferred(man, base *Manifest, target string) {
-	if base == nil || len(s.Deferred) == 0 {
+	if base == nil {
 		return
+	}
+	keepPrefs, keepExts := s.keepPrefs, s.keepExts
+	for _, d := range s.Deferred {
+		switch d.Rel {
+		case "prefs.js", "Preferences": // settings of both layers come from this one file
+			keepPrefs = true
+		case "extensions.json":
+			keepExts = true
+		case "Bookmarks":
+			if target == policy.Common && man.Bookmarks == nil {
+				man.Bookmarks = base.Bookmarks
+			}
+		}
+	}
+	if keepPrefs && len(base.Prefs) > 0 {
+		all := maps.Clone(base.Prefs)
+		maps.Copy(all, man.Prefs) // what could be read wins
+		man.Prefs = all
+	}
+	for id, rec := range base.Extensions {
+		if (keepExts || s.keepExt[id]) && man.Extensions[id] == nil {
+			if man.Extensions == nil {
+				man.Extensions = map[string]*ExtRecord{}
+			}
+			man.Extensions[id] = rec
+			if man.ExtSchema == 0 {
+				man.ExtSchema = base.ExtSchema
+			}
+		}
 	}
 	for _, d := range s.Deferred {
 		if d.Target != target {
