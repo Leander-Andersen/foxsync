@@ -201,28 +201,44 @@ class Computer:
         return r.returncode, out
 
     # ---- browser ----
+    def reset_port(self):
+        """Marionette writes the port it got into prefs.js, which then syncs to a computer where that port is taken."""
+        p = self.profile + "/prefs.js"
+        t = open(p).read()
+        n = re.sub(r'(user_pref\("marionette\.port", )\d+\)', r"\g<1>0)", t)
+        if n != t:
+            open(p, "w").write(n)
+
     def start(self):
         if self.ff:
             return
         portfile = self.profile + "/MarionetteActivePort"
         if os.path.exists(portfile):
             os.remove(portfile)
+        self.reset_port()
         env = dict(self.env(), MOZ_HEADLESS="1", MOZ_DISABLE_AUTO_SAFE_MODE="1", HOME=self.w.dir + "/ffhome-" + self.name)
         os.makedirs(env["HOME"], exist_ok=True)
         self.ff = subprocess.Popen([FIREFOX, "--headless", "--no-remote", "--marionette", "--remote-allow-system-access",
-                                    "--profile", self.profile, "about:blank"], env=env, stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL, start_new_session=True)
+                                    "--profile", self.profile, "about:blank"], env=env, stdout=open(self.home + "/firefox.log", "a"),
+                                   stderr=subprocess.STDOUT, start_new_session=True)
         for _ in range(600):
             if os.path.exists(portfile) and open(portfile).read().strip():
                 break
-            if self.ff.poll() is not None:
-                raise Finding("Firefox exits at start on %s after %s" % (self.name, self.w.last_apply(self)))
+            if self.ff.poll() is not None and not self.alive():  # (Firefox may replace itself with a new process)
+                raise Finding("Firefox exits at start (code %s) on %s (%s), %s" % (self.ff.returncode, self.name, open(self.home + "/firefox.log").read()[-150:].replace("\n", " "), self.w.last_apply(self)))
             time.sleep(0.1)
         else:
             raise Finding("Firefox does not come up on %s" % self.name)
         self.m = Marionette(int(open(portfile).read()))
         self.m.cmd("WebDriver:SetTimeouts", {"script": 30000})
         self.m.cmd("WebDriver:Navigate", {"url": self.w.url})
+
+    def alive(self):
+        try:
+            os.killpg(self.ff.pid, 0)
+            return True
+        except ProcessLookupError:
+            return False
 
     def stop(self):
         if not self.ff:
@@ -232,13 +248,17 @@ class Computer:
             self.m.cmd("Marionette:Quit", {"flags": ["eAttemptQuit"]})
         except (OSError, RuntimeError, AttributeError):
             pass
-        try:
-            self.ff.wait(30)
-        except subprocess.TimeoutExpired:
+        for _ in range(300):
+            self.ff.poll()
+            if not self.alive():
+                break
+            time.sleep(0.1)
+        else:
             os.killpg(self.ff.pid, signal.SIGKILL); self.ff.wait()
         if self.m:
             self.m.s.close()
         self.ff = self.m = None
+        self.reset_port()
 
     def addon(self, op, v=None):
         r = self.m.js("content", BRIDGE, {"op": op, "v": v})
@@ -440,6 +460,7 @@ class World:
     def note_conflicts(self, c):
         rc, out = c.agent("conflicts")
         found = re.findall(r"^  ([0-9a-f]{16})\s+(\S+)\s+(\S+)\s+(.*)$", out, re.M)
+        found = [f for f in found if "marionette." not in f[3]]  # the harness's own pref, pushed while open
         for cid, layer, kind, key in found:
             units = [u for u in self.written if self.names(kind, key, u)]
             for u in units:
@@ -493,7 +514,7 @@ class World:
             if c.version == "current":
                 rc, out = c.agent("doctor", "--json")
                 try:
-                    bad = [x for x in json.loads(out[out.index("{"):out.rindex("}") + 1])["results"] if x["status"] == "FAIL"]
+                    bad = [x for x in json.loads(out[out.index("{"):out.rindex("}") + 1])["results"] if x["status"] == "FAIL" and not x["id"].startswith("install.")]  # no service is installed here
                 except ValueError:
                     raise Finding("doctor gives no report: " + out[:200])
             else:
@@ -691,6 +712,13 @@ class Web(http.server.BaseHTTPRequestHandler):
         self.send_response(200); self.send_header("content-type", "text/html"); self.end_headers(); self.wfile.write(PAGE)
 
 
+SEEN = {}
+
+
+def signature(reason):
+    return re.sub(r"t\d+x\d+|bm\w{10}|\d+", "N", reason)[:70]
+
+
 def lane(k, args, deadline, results):
     i = 0
     while time.time() < deadline and not STOP.is_set():
@@ -715,9 +743,14 @@ def lane(k, args, deadline, results):
         results.append((seed, reason, w.actions, w.checks, time.time() - t0))
         if reason and not STOP.is_set():
             w.log("FAIL " + reason)
+            sig = signature(reason)
+            SEEN[sig] = SEEN.get(sig, 0) + 1
             dst = os.path.join(args.out, "seed-%d" % seed)
             shutil.rmtree(dst, ignore_errors=True)
-            shutil.copytree(w.dir, dst, symlinks=True, ignore=shutil.ignore_patterns("lock", ".parentlock", "cache2", "startupCache", "ffhome-*", "*.sock"))
+            heavy = ["lock", ".parentlock", "cache2", "startupCache", "ffhome-*", "*.sock"]
+            if SEEN[sig] > 2:  # logs only: the seed replays it
+                heavy += ["machine-*", "wstate"]
+            shutil.copytree(w.dir, dst, symlinks=True, ignore=shutil.ignore_patterns(*heavy))
             open(dst + "/reason.txt", "w").write(reason + "\n")
             print("FAIL seed=%d after %d actions, %.0fs: %s" % (seed, w.actions, time.time() - t0, reason), flush=True)
         shutil.rmtree(w.dir, ignore_errors=True)
@@ -763,7 +796,7 @@ def main():
     fails = [r for r in results if r[1]]
     groups = {}
     for seed, reason, *_ in fails:
-        groups.setdefault(re.sub(r"t\d+x\d+|bm\w{10}|\d+", "N", reason)[:90], []).append((seed, reason))
+        groups.setdefault(signature(reason), []).append((seed, reason))
     print("== %d worlds, %d actions, %d browser checks, %d failed, %.0fs" % (len(results), sum(r[2] for r in results), sum(r[3] for r in results), len(fails), time.time() - start))
     for g in sorted(groups.values(), key=len, reverse=True):
         print("  %dx seed %s: %s" % (len(g), ",".join(str(s) for s, _ in g[:3]), g[0][1][:300]))
