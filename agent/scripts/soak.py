@@ -158,6 +158,10 @@ class Proxy(threading.Thread):
             self.conns.clear()
 
     def close(self):
+        try:
+            self.l.shutdown(socket.SHUT_RDWR)  # close() alone leaves the port taken while accept() waits
+        except OSError:
+            pass
         self.l.close(); self.cut(True)
 
 
