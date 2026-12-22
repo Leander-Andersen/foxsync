@@ -40,6 +40,8 @@ type Conflict struct {
 	// BaseM, when set, is the merge base instead of the manifest of Base: the local manifest an earlier merge already
 	// folded into the history (DESIGN section 55). Base stays the real snapshot id (merge_parent).
 	BaseM *snapshot.Manifest
+	// Committing, when set, is told the manifest blob of a merge right before it is committed (see pendingcommit.go).
+	Committing func(manifestBlob string)
 }
 
 // Merger is the seam for a 3-way merge of (base, local, remote) that returns the id of the
