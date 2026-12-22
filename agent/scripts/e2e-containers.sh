@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Containers made on two computers stay two containers, and each computer keeps its cookies, localStorage and IndexedDB
-# in them (DESIGN section 68). Two real Firefox profiles; Firefox gives both new containers the same number.
+# Containers made on two computers stay two containers, and each computer keeps its cookies, localStorage, IndexedDB,
+# cache and service workers in them (DESIGN section 68). Two real Firefox profiles; Firefox gives both new containers the same number.
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/e2e-lib.sh"
 H="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -36,6 +36,8 @@ for name, d in got.items():
     for k in ("cookie", "ls", "idb", "cache"):
         if d[k] != want:
             bad.append("%s in %r is %r, not %r" % (k, name, d[k], want))
+    if d["sw"] != (1 if want else 0):
+        bad.append("%r has %d service workers" % (name, d["sw"]))
 bad += ["container %r is missing" % n for n in own if n not in got]
 print("\n".join(bad))
 sys.exit(bool(bad))

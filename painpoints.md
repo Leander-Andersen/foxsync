@@ -272,3 +272,4 @@ edit retention.
 
 - Resolved conflicts ("Keep current", "Use other side", even after "Restart the browser now") came back on the next sync when a computer's browser was open. FIXED: the computer remembers the manifest it already merged (folded base) and resolved entries stay as hidden decisions (DESIGN 55).
 - Password manager add-ons (Bitwarden) had their stored data synced between computers, one computer's sign-in replacing another's (popup stuck loading). FIXED: the add-on syncs, its data never does; sign in once per computer (DESIGN 61).
+- Containers made on two computers got the same number from Firefox and were merged into one: one computer then showed the other's container name on its own logins. FIXED: they stay two containers, and cookies and site data move with a renumbered one (DESIGN 68).

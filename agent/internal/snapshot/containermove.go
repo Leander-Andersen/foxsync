@@ -120,8 +120,8 @@ func FinishContainerMove(profile string, done func() error) error {
 		return fmt.Errorf("the journal of a container renumbering is damaged: %w", err)
 	}
 	for _, op := range j.Ops {
-		if _, err := fsutil.SafeRelPortable(op.Rel); err != nil && !strings.HasPrefix(op.Rel, "storage/") {
-			return err
+		if !filepath.IsLocal(filepath.FromSlash(op.Rel)) {
+			return fmt.Errorf("the journal of a container renumbering names a path outside the profile: %q", op.Rel)
 		}
 	}
 	at := func(sub string, rel string) string { return filepath.Join(dir, sub, filepath.FromSlash(rel)) }

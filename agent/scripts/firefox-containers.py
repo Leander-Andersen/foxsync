@@ -5,7 +5,7 @@
   firefox-containers.py run <firefox> <profile> <port> [make <name> <value> | put <name> <value>]...
   firefox-containers.py hold <firefox> <profile> <port> <dir> [...]   the same, then stay open until <dir>/stop exists
                                                                   (<dir>/ready is written when the browser is up)
-Prints one JSON line: {"<container name>": {"id": n, "cookie": v, "ls": v, "idb": v, "cache": v, "opfs": v}}, the
+Prints one JSON line: {"<container name>": {"id": n, "cookie": v, "ls": v, "idb": v, "cache": v, "opfs": v, "sw": n}}, the
 container "" being no container; "ids" of a container are its number in containers.json."""
 import http.server, json, os, shutil, signal, subprocess, sys, tempfile, time
 
@@ -21,7 +21,7 @@ window.put=async v=>{document.cookie='c='+v+';max-age=100000';localStorage.setIt
  await (await caches.open('c')).put('/c',new Response(v));
  const f=await (await navigator.storage.getDirectory()).getFileHandle('f',{create:true});const w=await f.createWritable();await w.write(v);await w.close();
  await navigator.serviceWorker.register('/sw.js')};
-window.get=async()=>{const o={cookie:(document.cookie.match(/c=([^;]*)/)||[])[1]||null,ls:localStorage.getItem('k'),idb:null,cache:null,opfs:null};
+window.get=async()=>{const o={sw:(await navigator.serviceWorker.getRegistrations()).length,cookie:(document.cookie.match(/c=([^;]*)/)||[])[1]||null,ls:localStorage.getItem('k'),idb:null,cache:null,opfs:null};
  if((await indexedDB.databases()).length){const d=await db();const b=await rq(d.transaction('s').objectStore('s').get('b'));d.close();
   if(b){const x=await b.text();const v=x.slice(0,b.size/100000);o.idb=x===v.repeat(100000)?v:'BAD'}}
  const r=await caches.match('/c');if(r)o.cache=await r.text();
