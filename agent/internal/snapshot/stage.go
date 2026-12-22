@@ -142,6 +142,8 @@ type Staged struct {
 	Prefs     map[string]prefs.Map // layer target ("common"|"native") -> prefs
 	Bookmarks *places.Tree
 	Warnings  []string
+	// Notes: what is not synced by its nature, not because something is wrong (an unpacked extension).
+	Notes []string
 	// Deferred lists files left out of this snapshot because the browser held them locked
 	// (live stage only), sorted by path.
 	Deferred []DeferredFile
@@ -219,10 +221,15 @@ func (s *Staged) DeferredFor(target string) []string {
 
 // SkippedFor returns one warning line per file of the layer that was left out of this snapshot (its previous version
 // is kept), e.g. "skipped suggest.sqlite: cannot be read (...)" or "skipped big.db: too large to sync (...)".
-func (s *Staged) SkippedFor(target string) []string {
+func (s *Staged) SkippedFor(target string) []string { return s.skippedFor(target, true) }
+
+// UnreadableFor is SkippedFor without the files that are only too large.
+func (s *Staged) UnreadableFor(target string) []string { return s.skippedFor(target, false) }
+
+func (s *Staged) skippedFor(target string, tooLargeToo bool) []string {
 	var out []string
 	for _, d := range s.Deferred {
-		if d.Target == target && d.Reason != "" {
+		if d.Target == target && d.Reason != "" && (tooLargeToo || !d.TooLarge) {
 			what := "cannot be read"
 			if d.TooLarge {
 				what = "too large to sync"
@@ -236,6 +243,18 @@ func (s *Staged) SkippedFor(target string) []string {
 func (s *Staged) Cleanup() { _ = os.RemoveAll(s.Dir) }
 
 func (s *Staged) warn(f string, a ...any) { s.Warnings = append(s.Warnings, fmt.Sprintf(f, a...)) }
+
+// Copies returns a filter for the files of a walk: whether staging copies this one (not one over the size limit, and
+// not an extension cache the policy leaves out).
+func Copies(profileDir string, pol *policy.Policy) func(rel string, size int64) bool {
+	var cacheUUIDs map[string]string
+	if pol.HasExtDBRules() {
+		cacheUUIDs = uuidToIDMap(LocalUUIDs(profileDir))
+	}
+	return func(rel string, size int64) bool {
+		return size <= maxFileSize() && (len(cacheUUIDs) == 0 || extStorageExcluded(pol, cacheUUIDs, rel) == nil)
+	}
+}
 
 // Walk lists the profile's regular files (slash paths) that the policy does not exclude,
 // pruning excluded directories. Symlinks are never followed or synced.
@@ -621,7 +640,7 @@ func (s *Staged) assembleExts(files map[string]*StagedFile, uuids map[string]str
 				s.keepExt = map[string]bool{}
 			}
 			s.keepExt[id] = true // it is installed: what was synced of it stays
-			s.warn("extension %s has no extensions/%s.xpi (unpacked or sideloaded); not synced", id, id)
+			s.Notes = append(s.Notes, fmt.Sprintf("extension %s has no extensions/%s.xpi (unpacked or sideloaded); not synced", id, id))
 			continue
 		}
 		ent := map[string]json.RawMessage{}

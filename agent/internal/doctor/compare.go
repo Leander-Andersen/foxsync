@@ -23,6 +23,7 @@ import (
 type comparison struct {
 	layers   map[string]engine.LocalState
 	warnings []string // of the staging: what is not synced as it is
+	notes    []string // of the staging: what is never synced, which is nothing wrong
 	err      error
 }
 
@@ -60,14 +61,14 @@ func (r *run) compare(ctx context.Context, cfg *state.Config, s *session, m stat
 	}
 	cctx, cancel := context.WithTimeout(ctx, e.CompareTimeout)
 	defer cancel()
-	layers, warnings, err := engine.NewReadOnly(e.St, cfg, s.client, s.policy, tmp).CompareProfile(cctx, m, keys)
+	layers, warnings, notes, err := engine.NewReadOnly(e.St, cfg, s.client, s.policy, tmp).CompareProfile(cctx, m, keys)
 	switch {
 	case ctx.Err() != nil:
 		return comparison{err: errors.New("doctor was interrupted")}
 	case errors.Is(cctx.Err(), context.DeadlineExceeded):
 		return comparison{err: fmt.Errorf("comparing it took more than %s", e.CompareTimeout.Round(time.Second))}
 	}
-	return comparison{layers: layers, warnings: warnings, err: err}
+	return comparison{layers: layers, warnings: warnings, notes: notes, err: err}
 }
 
 func tempDir(dir string) string {
@@ -77,7 +78,7 @@ func tempDir(dir string) string {
 	return dir
 }
 
-// stagingNeed is how much room comparing the profile can take: a copy of everything that syncs, a second one of the
+// stagingNeed is how much room comparing the profile can take: a copy of everything the staging copies, a second one of the
 // largest file while a database is rewritten, and some slack. 0: the folder cannot be walked (the comparison says why).
 func stagingNeed(m state.Mapping, pol *policy.Policy) int64 {
 	walk := snapshot.Walk
@@ -85,7 +86,11 @@ func stagingNeed(m state.Mapping, pol *policy.Policy) int64 {
 		walk = snapshot.WalkChromium
 	}
 	var total, largest int64
-	err := walk(m.Path, pol, func(_, _ string, fi fs.FileInfo, _ policy.Result) error {
+	copies := snapshot.Copies(m.Path, pol)
+	err := walk(m.Path, pol, func(rel, _ string, fi fs.FileInfo, _ policy.Result) error {
+		if !copies(rel, fi.Size()) {
+			return nil
+		}
 		total += fi.Size()
 		largest = max(largest, fi.Size())
 		return nil

@@ -21,27 +21,28 @@ func NewReadOnly(st *state.State, cfg *state.Config, client *api.Client, pol *po
 type LocalState struct {
 	Changed           bool
 	Deferred, Skipped []string // not compared: held by the browser; cannot be read
+	TooLarge          []string // not compared: over the size limit, they stay on this computer
 	Err               error
 }
 
 // CompareProfile is StatusProfile's comparison of the profile folder (--changes) without anything else it does: the
-// same staging and the same localDiff, per layer. keys are the profile's. warnings are those of the staging.
-func (e *Engine) CompareProfile(ctx context.Context, m state.Mapping, keys *crypt.Keys) (layers map[string]LocalState, warnings []string, err error) {
+// same staging and the same localDiff, per layer. keys are the profile's. warnings and notes are those of the staging.
+func (e *Engine) CompareProfile(ctx context.Context, m state.Mapping, keys *crypt.Keys) (layers map[string]LocalState, warnings, notes []string, err error) {
 	c := *e
 	c.Keys, c.stageCtx = keys, ctx
 	st, err := c.stage(m, nil)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	defer st.Cleanup()
 	out := map[string]LocalState{}
 	for _, l := range layersOf(m) {
 		base, err := c.St.Base(m.Key(), l.Name)
-		ls := LocalState{Deferred: st.DeferredFor(l.Target), Skipped: st.SkippedFor(l.Target), Err: err}
+		ls := LocalState{Deferred: st.DeferredFor(l.Target), Skipped: st.UnreadableFor(l.Target), TooLarge: st.TooLargeFor(l.Target), Err: err}
 		if err == nil {
 			_, _, ls.Changed, ls.Err = c.localDiff(ctx, m, st, l, base)
 		}
 		out[l.Name] = ls
 	}
-	return out, st.Warnings, ctx.Err()
+	return out, st.Warnings, st.Notes, ctx.Err()
 }

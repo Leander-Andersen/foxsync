@@ -3120,6 +3120,8 @@ A token the server did not rotate is not rewritten. The access token of a run is
 
 **Applying leaves alone what is in no snapshot.** A local file over the size limit (512 MiB), or one the staging just before the apply could not read or back up, is neither overwritten nor removed, whether the apply comes from a sync or from a version the person chose (restore, make current). The apply names it (`ApplyResult.Kept`: command line, app, daemon log). An extension whose package stays keeps its storage and list entry as they are; a list (`extensions.json`) that stays means no extension is touched; `prefs.js`, and Chromium's `Preferences` and `Bookmarks`, are then not rewritten. Bookmarks are still merged into a large `places.sqlite` in place, and a snapshot without that file takes the base's bookmarks. The fingerprint after the apply counts a kept file as the snapshot's, like a push, so it is no change, conflict or removal. When such a file becomes syncable again it goes up as this computer's change; the other version stays in the history. A missing `extensions.json` beside installed packages is not "all extensions removed": the base's extensions are kept.
 
+**What doctor says about what is left out.** A file over the limit is one warning naming it ("too large to sync"), not something waiting and not a permissions problem. An unpacked or sideloaded extension is information. The room needed for comparing counts only what the staging copies. When a missing round record is all there is, the advice is to wait a few minutes or run `foxsync sync`.
+
 ## 62. Sign out, and the hold button for sensitive actions
 
 The web app has a "Sign out" button: under the signed-in email in the sidebar, in the top bar on narrow screens, and on

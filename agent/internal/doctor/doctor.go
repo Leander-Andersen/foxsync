@@ -105,6 +105,8 @@ type run struct {
 	out []*Result
 	bg  int    // bgUnknown, bgRunning or bgStopped; set by checkRunning
 	why string // why the server could not be asked, when it could not
+	// young: results that only say no round is recorded yet
+	young []*Result
 }
 
 func (r *run) add(res Result) { r.out = append(r.out, &res) }
@@ -132,6 +134,7 @@ func Run(ctx context.Context, env *Env, o Options) *Report {
 	env.fill()
 	r := &run{env: env}
 	r.checkAll(ctx, o)
+	r.hintNoRound()
 	rep := &Report{SchemaVersion: SchemaVersion, AgentVersion: env.Version, OS: env.GOOS, Arch: env.GOARCH,
 		GeneratedAt: env.Now().UTC().Format(time.RFC3339), Results: r.out}
 	for _, x := range r.out {

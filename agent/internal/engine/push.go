@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -117,7 +118,7 @@ func (e *Engine) pushStaged(ctx context.Context, m state.Mapping, idx *snapshot.
 		return nil, fmt.Errorf("snapshot %s: %w", m.Path, err)
 	}
 	defer st.Cleanup()
-	for _, w := range st.Warnings {
+	for _, w := range slices.Concat(st.Warnings, st.Notes) {
 		e.warnf("%s", w)
 	}
 	var results []LayerResult

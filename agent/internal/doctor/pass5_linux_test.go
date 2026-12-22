@@ -4,10 +4,12 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"foxsync/internal/policy"
 	"foxsync/internal/state"
 )
 
@@ -83,6 +85,13 @@ func TestHowLongFollowsTheLastGoodRound(t *testing.T) {
 			m := r.healthy()
 			c.set(r, m)
 			rep := r.run()
+			if c.name == "no round is recorded" {
+				for _, x := range rep.Results {
+					if x.Status != Pass && x.Fix != "Wait a few minutes, or run: foxsync sync" {
+						t.Errorf("hint: %+v", x)
+					}
+				}
+			}
 			if got, msgs := layers(rep); got != c.want || !strings.Contains(msgs, c.message) {
 				t.Fatalf("want %s with %q, got %s\n%s", c.want, c.message, got, dump(rep))
 			}
@@ -100,7 +109,8 @@ func removedFile(r *rig, m state.Mapping) {
 	}
 }
 
-// A sync, and a push of the background sync, record the copy; a failed or conflicted round does not.
+// A sync, and a push of the background sync, record the copy (a failed or conflicted round: TestOnlyAGoodRoundIsRecorded
+// of the engine).
 func TestRoundsAreRecordedPerCopy(t *testing.T) {
 	r := newRig(t)
 	m := r.healthy()
@@ -236,12 +246,9 @@ func TestStagingWarningsAreShown(t *testing.T) {
 		says  string
 	}{
 		"a file over the limit": {func(t *testing.T, profile string) {
-			p := filepath.Join(profile, "handlers.json")
-			write(t, p, "{}")
-			if err := os.Truncate(p, 513<<20); err != nil {
-				t.Fatal(err)
-			}
-		}, "too large"},
+			smallLimit(t)
+			write(t, filepath.Join(profile, "handlers.json"), strings.Repeat("x", testLimit+1))
+		}, "oo large"},
 		"a garbled list of extensions": {func(t *testing.T, profile string) {
 			write(t, filepath.Join(profile, "extensions.json"), "{")
 		}, "extensions.json could not be parsed"},
@@ -255,6 +262,66 @@ func TestStagingWarningsAreShown(t *testing.T) {
 				t.Fatal(x.Message)
 			}
 		})
+	}
+}
+
+const testLimit = 1 << 20
+
+func smallLimit(t *testing.T) {
+	t.Setenv("FOXSYNC_TEST", "1")
+	t.Setenv("FOXSYNC_TEST_MAX_FILE_BYTES", strconv.Itoa(testLimit))
+}
+
+// A file over the limit is one warning that names it: not "waiting", and no advice about permissions.
+func TestATooLargeFileIsSaidOnce(t *testing.T) {
+	smallLimit(t)
+	r := newRig(t)
+	m := r.healthy()
+	write(t, filepath.Join(m.Path, "handlers.json"), "{}")
+	r.sync(m)
+	write(t, filepath.Join(m.Path, "handlers.json"), strings.Repeat("x", testLimit+1))
+	rep := r.run()
+	x := r.one(rep, "sync.skipped_files")
+	if x.Status != Warn || !strings.Contains(x.Message, "Too large to sync: handlers.json") || strings.Contains(x.Fix, "permission") {
+		t.Fatalf("%+v", x)
+	}
+	for _, o := range rep.Results {
+		if o != x && o.Group == GSync && o.Status != Pass {
+			t.Errorf("said again: %+v", o)
+		}
+	}
+}
+
+// An unpacked or sideloaded extension is information, not a warning.
+func TestAnUnpackedExtensionIsInformation(t *testing.T) {
+	r := newRig(t)
+	m := r.healthy()
+	write(t, filepath.Join(m.Path, "extensions.json"), `{"schemaVersion":37,"addons":[{"id":"dev@example.org","location":"app-profile"}]}`)
+	r.sync(m)
+	rep := r.run()
+	if x := r.one(rep, "sync.unsynced_extensions"); x.Status != Pass || !strings.Contains(x.Message, "dev@example.org") {
+		t.Fatalf("%+v", x)
+	}
+	for _, o := range rep.Results {
+		if o.Group == GSync && o.Status != Pass {
+			t.Errorf("%+v", o)
+		}
+	}
+}
+
+// The room asked for is what the staging copies: not files over the limit, not caches the policy leaves out.
+func TestStagingNeedCountsWhatIsCopied(t *testing.T) {
+	smallLimit(t)
+	dir := t.TempDir()
+	const uuid = "11111111-2222-3333-4444-555555555555"
+	write(t, filepath.Join(dir, "prefs.js"), `user_pref("extensions.webextensions.uuids", "{\"uBlock0@raymondhill.net\":\"`+uuid+`\"}");`+"\n")
+	m := state.Mapping{Path: dir, Family: "firefox"}
+	before := stagingNeed(m, policy.Embedded())
+	write(t, filepath.Join(dir, "handlers.json"), strings.Repeat("x", testLimit+1))
+	// an indexedDB file of the excluded database (uBlock0CacheStorage, under the browser's hashed name for it)
+	write(t, filepath.Join(dir, "storage", "default", "moz-extension+++"+uuid+"^userContextId=4294967295", "idb", policy.IDBNameHash("uBlock0CacheStorage")+"ulBlocok0CacheStorage.files", "1"), strings.Repeat("x", 4096))
+	if after := stagingNeed(m, policy.Embedded()); before == 0 || after != before {
+		t.Fatalf("%d, then %d", before, after)
 	}
 }
 

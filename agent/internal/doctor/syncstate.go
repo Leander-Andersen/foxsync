@@ -168,11 +168,35 @@ func (r *run) firstTransfer(sr *syncRun, m state.Mapping, sub string, inUse bool
 	case r.bg != bgRunning:
 		r.warn(id, GSync, sub, "Joining the synced profile is waiting, and the background sync "+r.bgWords()+".", "Run: foxsync sync")
 	case !known:
-		r.unchecked(id, GSync, sub, unrecorded+" Joining the synced profile is due."+lastProblem(sr.lines, m, r.env.Now()))
+		r.noRound(id, sub, unrecorded+" Joining the synced profile is due.", lastProblem(sr.lines, m, r.env.Now()))
 	case late:
 		r.warn(id, GSync, sub, "Joining the synced profile has been waiting for "+ago(waited)+" although "+browserTitle(m.Family)+" is closed."+lastProblem(sr.lines, m, r.env.Now()), "Run: foxsync sync, and read what it says.")
 	default:
 		r.pass(id, GSync, sub, "Joining the synced profile ("+word+") is due; the background sync does it at its next check.")
+	}
+}
+
+// noRound is the result for something that waits without any recorded round. problem is the last one the log names.
+func (r *run) noRound(id, sub, why, problem string) {
+	r.unchecked(id, GSync, sub, why+problem)
+	if problem == "" {
+		r.young = append(r.young, r.out[len(r.out)-1])
+	}
+}
+
+// hintNoRound: when a missing round is all there is, there is no "problem above" to fix.
+func (r *run) hintNoRound() {
+	other := 0
+	for _, x := range r.out {
+		if x.Status != Pass && !slices.Contains(r.young, x) {
+			other++
+		}
+	}
+	if other > 0 {
+		return
+	}
+	for _, x := range r.young {
+		x.Fix = "Wait a few minutes, or run: foxsync sync"
 	}
 }
 
@@ -189,6 +213,27 @@ func (r *run) checkSkipped(sr *syncRun, maps []state.Mapping) {
 			continue
 		}
 		looked++
+		if n := len(c.notes); n > 0 {
+			said := textsafe.Clean(strings.Join(c.notes[:min(n, 3)], "; "))
+			if n > 3 {
+				said += "; and " + itoaN(n-3) + " more"
+			}
+			r.pass("sync.unsynced_extensions", GSync, familyTitle(m), "For information: "+said+".")
+		}
+		var big []string
+		for _, layer := range []string{"common", m.Family} {
+			big = append(big, c.layers[layer].TooLarge...)
+		}
+		if n := len(big); n > 0 {
+			bad++
+			slices.Sort(big)
+			said := textsafe.Clean(strings.Join(big[:min(n, 3)], ", "))
+			if n > 3 {
+				said += " and " + itoaN(n-3) + " more"
+			}
+			r.warn(id, GSync, familyTitle(m), "Too large to sync: "+said+". "+itoaN(n)+" file(s) stay on this computer only; the synced copy keeps what it had of them, or has none.",
+				"Nothing is broken. foxsync leaves them as they are here; a file is synced again once it is under the limit.")
+		}
 		if n := len(c.warnings); n > 0 {
 			bad++
 			said := textsafe.Clean(strings.Join(c.warnings[:min(n, 3)], "; "))
@@ -200,7 +245,7 @@ func (r *run) checkSkipped(sr *syncRun, maps []state.Mapping) {
 		for _, layer := range []string{"common", m.Family} {
 			if n := len(c.layers[layer].Skipped); n > 0 {
 				bad++
-				r.warn(id, GSync, familyTitle(m)+", "+layerWords(layer), itoaN(n)+" file(s) cannot be read or are too large and are left out, so the server has an older version of them or none.",
+				r.warn(id, GSync, familyTitle(m)+", "+layerWords(layer), itoaN(n)+" file(s) cannot be read and are left out, so the server has an older version of them or none.",
 					"Run: foxsync status --changes, which names them; then repair their permissions or close whatever holds them.")
 			}
 		}
@@ -341,7 +386,7 @@ func (r *run) layerState(ctx context.Context, s *session, sr *syncRun, m state.M
 	case r.bg == bgStopped || (!inUse && r.bg != bgRunning):
 		r.warn(id, GSync, sub, msg+" The background sync "+r.bgWords()+".", "Run: foxsync sync")
 	case !known:
-		r.unchecked(id, GSync, sub, unrecorded+" "+msg+lastProblem(sr.lines, m, e.Now()))
+		r.noRound(id, sub, unrecorded+" "+msg, lastProblem(sr.lines, m, e.Now()))
 	case late:
 		r.warn(id, GSync, sub, msg+" No push or sync of this profile has gone through for "+ago(waited)+"."+lastProblem(sr.lines, m, e.Now()), "Run: foxsync sync, and read what it says.")
 	case inUse && !local.Changed:

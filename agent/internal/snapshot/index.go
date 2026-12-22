@@ -174,7 +174,7 @@ func IndexUnchanged(profileDir string, pol *policy.Policy, idx *FileIndex) bool 
 // Index returns the index of this stage; the caller fills Layers and Env. Chunk ids are known
 // only after BuildLayer ran for every layer.
 func (s *Staged) Index(env string) *FileIndex {
-	idx := &FileIndex{V: IndexVersion, Env: env, Complete: len(s.Deferred) == 0 && len(s.Warnings) == 0 && !s.skipped,
+	idx := &FileIndex{V: IndexVersion, Env: env, Complete: len(s.Deferred) == 0 && len(s.Warnings) == 0 && len(s.Notes) == 0 && !s.skipped,
 		Layers: map[string]LayerNote{}, Files: make(map[string]IndexEntry, len(s.rec))}
 	idx.Bookmarks = s.Bookmarks
 	for rel, r := range s.rec {

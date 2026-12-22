@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -146,7 +147,7 @@ func (e *Engine) UseLocal(ctx context.Context, sel string) ([]MakeCurrentResult,
 		return nil, fmt.Errorf("snapshot %s: %w", m.Path, err)
 	}
 	defer st.Cleanup()
-	for _, w := range st.Warnings {
+	for _, w := range slices.Concat(st.Warnings, st.Notes) {
 		e.warnf("%s", w)
 	}
 	var out []MakeCurrentResult
