@@ -43,13 +43,9 @@ bw_files() { # <profile> : the files of Bitwarden's data
 write_files() { # <profile> <mark>
   local f; for f in $(bw_files $1); do mkdir -p "$1/$(dirname $f)"; echo "$2 $(basename $f)" > "$1/$f"; done
 }
-sign_in() { # <profile> <mark> : Bitwarden writes its own data
-  write_files $1 $2
-  row $1 "$BW" "$2"
-}
-own_bytes() { # <profile> <mark of the files> [mark of the row]
+sign_in() { write_files $1 $2; } # <profile> <mark> : Bitwarden writes its own data
+own_bytes() { # <profile> <mark>
   local f; for f in $(bw_files $1); do [ "$(cat "$1/$f" 2>/dev/null)" = "$2 $(basename $f)" ] || { echo "$f: $(cat "$1/$f" 2>&1)"; return 1; }; done
-  [ "$(row $1 "$BW")" = "${3:-$2}" ] || { echo "row: $(row $1 "$BW")"; return 1; }
 }
 data_state() { # <profile> : what of Bitwarden is there (names only)
   local u f out=""; u=$(uuid_of $1 "$BW")
@@ -67,13 +63,13 @@ show() { grep -E 'conflict|warn|error|restored|committed|up' | sc | head -${1:-4
 no_conflicts() { n conflicts | grep -q '^no conflicts' && o conflicts | grep -q '^no conflicts'; }
 
 # checks after every round: own bytes, nothing lost, no conflicts, and quiet syncs commit nothing
-own_check() { # <label> <profile> <mark> [row mark]
+own_check() { # <label> <profile> <mark>
   local why
-  if why=$(own_bytes $2 $3 ${4-}); then ok "$1"; else bad "$1"; echo "$why" | sc | sed 's/^/      /'; fi
+  if why=$(own_bytes $2 $3); then ok "$1"; else bad "$1"; echo "$why" | sc | sed 's/^/      /'; fi
 }
 round_checks() { # <label>
   own_check "$1: the updated computer keeps its own data" $PN $NM
-  own_check "$1: the other computer keeps its own data" $PO $OM $OR
+  own_check "$1: the other computer keeps its own data" $PO $OM
   check "$1: no conflicts" no_conflicts
   n sync >/dev/null 2>&1; o sync >/dev/null 2>&1; n sync >/dev/null 2>&1
   local h; h=$(heads)
@@ -96,7 +92,7 @@ pair() {
   cp $PA/extensions/ublock@raymondhill.net.xpi "$PA/extensions/$BW.xpi"
   cp $PA/extensions/ublock@raymondhill.net.xpi "$PA/extensions/$OTHER.xpi"
   cat > $PA/extensions.json <<J
-{"schemaVersion":37,"addons":[{"id":"$BW","location":"app-profile","version":"1.0","active":true,"path":"$PA/extensions/$BW.xpi"},{"id":"$OTHER","location":"app-profile","version":"1.0","active":true,"path":"$PA/extensions/$OTHER.xpi"}]}
+{"schemaVersion":37,"addons":[{"id":"$BW","defaultLocale":{"name":"Bitwarden"},"location":"app-profile","version":"1.0","active":true,"path":"$PA/extensions/$BW.xpi"},{"id":"$OTHER","location":"app-profile","version":"1.0","active":true,"path":"$PA/extensions/$OTHER.xpi"}]}
 J
   mkdir -p "$PA/storage/default/moz-extension+++$OT$CTX/idb"
   echo 'OTHER-1' > "$PA/storage/default/moz-extension+++$OT$CTX/$DB"
@@ -109,7 +105,7 @@ J
   sign_in $PN SIGN-N; FOXSYNC_HOME=$HN $OLD sync >/dev/null; FOXSYNC_HOME=$HO $OLD sync >/dev/null
   sign_in $PO SIGN-O; FOXSYNC_HOME=$HO $OLD sync >/dev/null; FOXSYNC_HOME=$HN $OLD sync >/dev/null
   sign_in $PN SIGN-N
-  NM=SIGN-N OM=SIGN-O OR=SIGN-O # OR: O's row in the database all add-ons share
+  NM=SIGN-N OM=SIGN-O
   V0=$(head_of)
 }
 
@@ -152,7 +148,7 @@ rounds() { # <label>
   local h; h=$(heads)
   NM=WRITE-N; sign_in $PN $NM; n sync | show; o sync | show
   check "$1: N's password manager writes commit nothing" test "$(heads)" = "$h"
-  OM=WRITE-O OR=WRITE-O; sign_in $PO $OM; o sync | show; n sync | show
+  OM=WRITE-O; sign_in $PO $OM; o sync | show; n sync | show
   round_checks "$1 after password manager writes"
   # an old version again, from the updated computer
   n make-current $LID --layer common --snapshot $V0 --yes | show
@@ -201,20 +197,51 @@ uninstall $PO $HO $OLD; n sync | show
 check "the add-on is gone from N" test ! -e "$PN/extensions/$BW.xpi"
 check "N keeps its own data" own_bytes $PN $NM
 
-echo "##### the limit: the database all add-ons share is one file to the old agent"
-# O has an unsynced row of its own and N changed another add-on's row: the old agent can only take one file or the other,
-# and keeps the other in a conflict. Either way O's row is one of O's own, never N's. (Between two old agents N's can arrive.)
-pair shared n; BIN_N=$NEW BIN_O=$OLD
-row $PO "$BW" UNSYNCED-O
-set_pref $PN test.offline one; row $PN "$OTHER" shared-off; n sync | show; o sync | show 8
-check "shared database: O's row stays one of its own (newer, or as last synced), never N's" bash -c "case '$(row $PO "$BW")' in UNSYNCED-O|SIGN-O) ;; *) exit 1;; esac"
-check "shared database: the other version is kept in a conflict" bash -c "FOXSYNC_HOME=$HO $OLD conflicts | grep -q storage-sync-v2.sqlite"
-check "shared database: N's row is untouched" test "$(row $PN "$BW")" = SIGN-N
-pair sharedold n; BIN_N=$OLD BIN_O=$OLD
-row $PO "$BW" UNSYNCED-O
-set_pref $PN test.offline one; row $PN "$OTHER" shared-off; n sync | show; o sync | show 8
-# which of the two files an old agent keeps depends on their times: for comparison only, nothing to assert
-echo "  two old agents (today): O's row afterwards: $(row $PO "$BW")"
+echo "##### the older computer runs as a daemon with its file index, the browser opening and closing"
+pair daemon n; BIN_N=$NEW BIN_O=$OLD
+DLOG=$SCR/daemon.log
+FOXSYNC_HOME=$HO $OLD daemon --tick 1s --push-every 2s --poll-every 1s 2> $DLOG & DPID=$!
+wait_for 20 grep -q "engine ready" $DLOG
+for i in 1 2 3; do
+  sleep 1000 & BPID=$!; ln -s "127.0.0.1:+$BPID" $PO/lock
+  OM=DAEMON-$i; sign_in $PO $OM; set_pref $PO test.do d$i # the browser runs: the daemon pushes, with its index
+  wait_for 30 bash -c "FOXSYNC_HOME=$HN $NEW sync >/dev/null 2>&1; grep -q '\"test.do\", \"d$i\"' $PN/prefs.js"
+  check "daemon round $i: the older daemon has its file index" bash -c "[ -n \"\$(find $HO -path '*/index/*.json')\" ]"
+  set_pref $PN test.dn e$i; echo "OTHER-d$i" > "$(other_file $PN)"; n sync | show
+  kill $BPID; wait $BPID 2>/dev/null; rm -f $PO/lock
+  wait_for 30 grep -q "\"test.dn\", \"e$i\"" $PO/prefs.js
+  check "daemon round $i: O applied N's change" grep -q "\"test.dn\", \"e$i\"" $PO/prefs.js
+  own_check "daemon round $i: O keeps its own data" $PO $OM
+  own_check "daemon round $i: N keeps its own data" $PN $NM
+done
+n make-current $LID --layer common --snapshot $V0 --yes | show
+wait_for 30 bash -c "! grep -q test.dn $PO/prefs.js"
+check "daemon: make current reached O" bash -c "! grep -q test.dn $PO/prefs.js"
+own_check "daemon: make current: O keeps its own data" $PO $OM
+sleep 4; n sync >/dev/null 2>&1; h=$(heads); sleep 5; n sync >/dev/null 2>&1
+check "daemon: everything is quiet afterwards" test "$(heads)" = "$h"
+check "daemon: no conflicts" no_conflicts
+kill -TERM $DPID; wait $DPID 2>/dev/null
+
+echo "##### a Waterfox copy on the updated computer, then unlinking"
+pair waterfox n; BIN_N=$NEW BIN_O=$OLD
+offline waterfox
+n variant create "Main profile" --family waterfox --root $HN/.waterfox > $SCR/variant.out 2>&1; sc < $SCR/variant.out
+check "Waterfox copy: says to sign in, by name" grep -q "Bitwarden: sign in on this computer" $SCR/variant.out
+WP=$(dirname "$(find $HN/.waterfox -name prefs.js | head -1)")
+check "Waterfox copy: the add-on arrived" test -e "$WP/extensions/$BW.xpi"
+check "Waterfox copy: without its data" bash -c "! grep -rqE 'SIGN-|SETUP-' '$WP'"
+WU=$(uuid_of $WP "$BW" 2>/dev/null) || { WU=cccccccc-1111-4111-8111-cccccccccccc; set_pref $WP extensions.webextensions.uuids "{\\\"$BW\\\":\\\"$WU\\\"}"; }
+sign_in $WP SIGN-W; n sync | show; o sync | show
+own_check "Waterfox copy: keeps its own data" $WP SIGN-W
+own_check "Waterfox copy: Firefox on N keeps its own data" $PN $NM
+own_check "Waterfox copy: O keeps its own data" $PO $OM
+h=$(heads); n unlink "$PN" | show; n unlink "$WP" | show
+check "unlink commits nothing" test "$(heads)" = "$h"
+own_check "unlink: N's Firefox data stays" $PN $NM
+own_check "unlink: N's Waterfox data stays" $WP SIGN-W
+o sync | show
+own_check "unlink: O keeps its own data" $PO $OM
 
 echo "##### both computers updated"
 pair newnew n; BIN_N=$NEW BIN_O=$NEW
