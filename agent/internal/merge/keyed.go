@@ -73,6 +73,9 @@ func (m *merger) mergeContainers(b, l, r []byte) ([]byte, error) {
 		}
 		lastMax = max(lastMax, d.Ceiling())
 	}
+	for _, d := range docs {
+		delete(d.top, "lastUserContextId") // the highest one, above: not a thing to decide or to report
+	}
 	top := m.mergeRawMap("containers.json", base.top, local.top, remote.top, m.keyedOpts(false))
 	top["lastUserContextId"], _ = json.Marshal(lastMax)
 	merged := m.mergeRawMap("containers.json", idents[0], idents[1], idents[2], m.keyedOpts(true))
