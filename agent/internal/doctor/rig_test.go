@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"filippo.io/age"
 
 	"foxsync/internal/crypt"
+	"foxsync/internal/engine"
 	"foxsync/internal/paths"
 	"foxsync/internal/platform"
 	"foxsync/internal/policy"
@@ -63,13 +65,16 @@ type rig struct {
 	// intercept answers a request itself (true) instead of the fake server; dateSkew moves the server's clock
 	intercept func(w http.ResponseWriter, q *http.Request) bool
 	dateSkew  time.Duration
+	// history is the commits the server took, per profile/layer, newest first
+	history map[string][]map[string]any
+	ncommit int
 }
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	dir := t.TempDir()
 	r := &rig{t: t, dir: dir, home: filepath.Join(dir, "home"), pid: ulid(1), keyID: ulid(2),
-		heads: map[string]string{}, snaps: map[string]map[string]any{}, blobs: map[string][]byte{},
+		heads: map[string]string{}, history: map[string][]map[string]any{}, snaps: map[string]map[string]any{}, blobs: map[string][]byte{},
 		locks: map[string]platform.LockState{"daemon.lock": platform.LockHeld, "tray.lock": platform.LockFree}, inUse: map[string]bool{}}
 	r.st = &state.State{Env: paths.Env{Home: r.home, ConfigDir: filepath.Join(dir, "cfg"), DataDir: filepath.Join(dir, "data")}}
 	for _, d := range []string{r.home, r.st.Env.ConfigDir, r.st.Env.DataDir} {
@@ -159,9 +164,64 @@ func (r *rig) serve(w http.ResponseWriter, q *http.Request) {
 	case p == "/api/me":
 		j(200, map[string]any{"device": map[string]any{"id": ulid(9), "name": "DESKTOP"},
 			"account": map[string]any{"id": ulid(8), "name": "Home", "has_key": true, "key_ids": []string{r.keyID}, "primary_key_id": r.keyID}, "keys": []any{}})
+	case p == "/api/blobs/check":
+		var in struct {
+			IDs []string `json:"ids"`
+		}
+		_ = json.NewDecoder(q.Body).Decode(&in)
+		missing := []string{}
+		for _, id := range in.IDs {
+			if _, ok := r.blobs[id]; !ok {
+				missing = append(missing, id)
+			}
+		}
+		j(200, map[string]any{"missing": missing})
+	case strings.HasPrefix(p, "/api/blobs/") && q.Method == "PUT":
+		b, _ := io.ReadAll(q.Body)
+		r.blobs[strings.TrimPrefix(p, "/api/blobs/")] = b
+		j(201, map[string]any{})
+	case strings.HasSuffix(p, "/commits"):
+		var in struct {
+			Base         *string `json:"base"`
+			ManifestBlob string  `json:"manifest_blob"`
+			Size         int64   `json:"size"`
+		}
+		_ = json.NewDecoder(q.Body).Decode(&in)
+		part := strings.Split(p, "/") // /api/profiles/{pid}/layers/{layer}/commits
+		pid, layer := part[3], part[5]
+		head := ""
+		if h := r.history[pid+"/"+layer]; len(h) > 0 {
+			head = h[0]["id"].(string)
+		}
+		if in.Base != nil && *in.Base != head || in.Base == nil && head != "" {
+			j(409, map[string]any{"error": "conflict", "head": head})
+			return
+		}
+		r.ncommit++
+		id := ulid(1000 + r.ncommit)
+		sn := map[string]any{"id": id, "profile_id": pid, "layer": layer, "parent_id": in.Base, "device_id": ulid(9),
+			"created_at": time.Now().UnixMilli(), "size": in.Size, "manifest_blob": in.ManifestBlob}
+		r.snaps[id] = sn
+		r.history[pid+"/"+layer] = append([]map[string]any{sn}, r.history[pid+"/"+layer]...)
+		r.setHead(pid, layer, id)
+		j(201, map[string]any{"id": id})
+	case strings.HasSuffix(p, "/head"):
+		part := strings.Split(p, "/")
+		var head any
+		if h := r.history[part[3]+"/"+part[5]]; len(h) > 0 {
+			head = h[0]["id"]
+		}
+		j(200, map[string]any{"head": head})
+	case p == "/api/devices/me/variants", p == "/api/bases":
+		j(200, map[string]any{})
 	case p == "/api/profiles":
 		j(200, map[string]any{"profiles": r.profiles})
 	case strings.HasPrefix(p, "/api/profiles/") && strings.HasSuffix(p, "/snapshots"):
+		if r.listing == nil {
+			part := strings.Split(p, "/")
+			j(200, map[string]any{"snapshots": append([]map[string]any{}, r.history[part[3]+"/"+part[5]]...)})
+			return
+		}
 		j(200, map[string]any{"snapshots": r.listing})
 	case strings.HasPrefix(p, "/api/snapshots/"):
 		sn, ok := r.snaps[strings.TrimPrefix(p, "/api/snapshots/")]
@@ -179,6 +239,25 @@ func (r *rig) serve(w http.ResponseWriter, q *http.Request) {
 		_, _ = w.Write(b)
 	default:
 		j(404, map[string]any{"error": "not_found"})
+	}
+}
+
+// setHead records a layer's head in the profile list. r.mu is held.
+func (r *rig) setHead(pid, layer, id string) {
+	if pid == r.pid {
+		r.heads[layer] = id
+	}
+	for _, p := range r.profiles {
+		if p["id"] == pid {
+			heads, _ := p["heads"].(map[string]any)
+			next := map[string]any{layer: id}
+			for l, h := range heads {
+				if l != layer {
+					next[l] = h
+				}
+			}
+			p["heads"] = next
+		}
 	}
 }
 
@@ -240,17 +319,36 @@ func (r *rig) mapping(browser, folder string) state.Mapping {
 	return state.Mapping{Path: p, Family: browser, LogicalID: r.pid, LogicalName: "Work"}
 }
 
-// healthy: Work linked in Firefox, both layers in sync, nothing in conflict.
+// healthy: Work linked in Firefox, really uploaded, nothing in conflict.
 func (r *rig) healthy() state.Mapping {
+	r.t.Helper()
 	m := r.mapping("firefox", "abc.work")
 	r.computer(m)
-	for i, l := range []string{"common", "firefox"} {
-		sid := r.publish(l, i+1, nil, nil)
-		if err := r.st.SetBase(m.Key(), l, sid); err != nil {
-			r.t.Fatal(err)
-		}
-	}
+	r.sync(m)
+	r.mu.Lock()
+	r.reqs = nil // what the setup sent is not doctor's
+	r.mu.Unlock()
 	return m
+}
+
+// engine is foxsync itself on this computer, as the command line and the background sync open it.
+func (r *rig) engine() *engine.Engine {
+	r.t.Helper()
+	e, err := engine.Open(testCtx(), r.st, io.Discard, io.Discard)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return e
+}
+
+// sync is one real sync of the copy: upload, download, apply when the browser is closed.
+func (r *rig) sync(m state.Mapping) engine.SyncOutcome {
+	r.t.Helper()
+	o := r.engine().SyncProfile(testCtx(), m)
+	if o.Err != nil || o.Conflict != nil {
+		r.t.Fatalf("sync: %v %v", o.Err, o.Conflict)
+	}
+	return o
 }
 
 func write(t *testing.T, p, s string) {

@@ -5,12 +5,10 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
-	"foxsync/internal/api"
 	"foxsync/internal/discover"
 	"foxsync/internal/state"
 	"foxsync/internal/textsafe"
@@ -22,23 +20,7 @@ import (
 type logLine struct {
 	at                          time.Time
 	level, msg, profile, family string
-	network                     bool // the request got no answer, or a 5xx one
-	status, round, version      string
-	installed                   string
-}
-
-// A request of Go's HTTP client that got no answer reads `Get "https://...": reason`; one the server failed to serve
-// reads "server returned 5xx".
-var networkErr = regexp.MustCompile(`(Get|Post|Put|Patch|Delete|Head) "https?://|server returned 5[0-9][0-9]`)
-
-// lastFinalSync is when the background sync last began the sync that follows closing the browser.
-func lastFinalSync(lines []logLine, m state.Mapping) (at time.Time) {
-	for _, l := range lines {
-		if l.msg == "browser exited; final sync" && l.profile == m.LogicalID && (l.family == "" || l.family == m.Family) && l.at.After(at) {
-			at = l.at
-		}
-	}
-	return at
+	version                     string
 }
 
 // Warnings that only say a profile legitimately waits, or how it was set up: no problem to report.
@@ -108,59 +90,24 @@ func parseLogLine(s string) (l logLine, ok bool) {
 	if family == "" {
 		family = kv["linked_as"]
 	}
-	return logLine{at: at, level: kv["level"], msg: kv["msg"], profile: kv["profile"], family: family, network: networkErr.MatchString(kv["err"]),
-		status: kv["status"], round: kv["round"], version: kv["version"], installed: kv["installed"]}, true
+	return logLine{at: at, level: kv["level"], msg: kv["msg"], profile: kv["profile"], family: family, version: kv["version"]}, true
 }
 
-// problem is one unrecovered warning or error.
-type problem struct {
-	at  time.Time
-	msg string
+// isProblem: a warning or error of the last 24 hours.
+func isProblem(l logLine, now time.Time) bool {
+	return (l.level == "warn" || l.level == "error") && !isWaiting(l.msg) && l.at.After(now.Add(-24*time.Hour))
 }
 
-// profileProblems are the warnings and errors of the last 24 hours about one linked profile that nothing in the table
-// (ends.go) ended. good are the recorded successes of this copy.
-func profileProblems(lines []logLine, m state.Mapping, variants int, since time.Time, good []success) []problem {
-	ok := append(successes(lines), good...)
-	var out []problem
-	for i, p := range lines {
-		if p.profile != m.LogicalID || (p.family != "" && p.family != m.Family) || !p.at.After(since) {
-			continue
-		}
-		if (p.level != "warn" && p.level != "error") || isWaiting(p.msg) {
-			continue
-		}
-		f := failureOf(i, p)
-		f.family = m.Family // judged for this copy: a line without a browser counts for each until that one gets through
-		if !ended(f, ok, variants) {
-			out = append(out, problem{p.at, shortMsg(p.msg)})
+// lastProblem says what the background sync last complained about for this profile copy ("" = nothing lately), to
+// explain a state that is not fine. A line that names no browser counts for each.
+func lastProblem(lines []logLine, m state.Mapping, now time.Time) string {
+	for i := len(lines) - 1; i >= 0; i-- {
+		l := lines[i]
+		if l.profile == m.LogicalID && (l.family == "" || l.family == m.Family) && isProblem(l, now) {
+			return " The last problem the background sync logged for it, " + ago(now.Sub(l.at)) + " ago: \"" + shortMsg(l.msg) + "\"."
 		}
 	}
-	return out
-}
-
-// generalProblems are those that name no linked profile. A failure of a profile that is not linked (any more) is not
-// one of this computer's.
-func generalProblems(lines []logLine, mappings []state.Mapping, since time.Time, good []success) []problem {
-	linked := map[string]bool{}
-	for _, m := range mappings {
-		linked[m.LogicalID] = true
-	}
-	ok := append(successes(lines), good...)
-	var out []problem
-	for i, p := range lines {
-		if linked[p.profile] || !p.at.After(since) || (p.level != "warn" && p.level != "error") || isWaiting(p.msg) {
-			continue
-		}
-		f := failureOf(i, p)
-		if ofCopy(f.kind) && api.ValidULID(f.profile) {
-			continue
-		}
-		if !ended(f, ok, 1) {
-			out = append(out, problem{p.at, shortMsg(p.msg)})
-		}
-	}
-	return out
+	return ""
 }
 
 func shortMsg(s string) string {

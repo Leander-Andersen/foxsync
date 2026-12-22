@@ -243,82 +243,6 @@ func TestVersionAgainstTheServersTarget(t *testing.T) {
 	r.want(r.run(), "server.update_signature", Fail)
 }
 
-// Layers that are legitimately waiting are not failures; they say what they wait for.
-func TestLayerStates(t *testing.T) {
-	r := newRig(t)
-	m := r.healthy()
-	// behind: the server has two newer versions of the shared layer than this computer's base
-	oldBase, _ := r.st.Base(m.Key(), "common")
-	n1 := r.publish("common", 11, nil, nil)
-	n2 := r.publish("common", 12, nil, nil)
-	r.list(time.Now().Add(-time.Minute), n2, n1, oldBase)
-	layer := func(rep *Report, what string) *Result {
-		for _, x := range find(rep, "sync.layer") {
-			if strings.Contains(x.Subject, what) {
-				return x
-			}
-		}
-		t.Fatalf("no sync.layer for %s\n%s", what, dump(rep))
-		return nil
-	}
-	x := layer(r.run(), "shared")
-	if x.Status != Pass || !strings.Contains(x.Message, "2 newer versions") || !strings.Contains(x.Message, "background sync applies") {
-		t.Fatalf("behind, browser closed: %+v", x)
-	}
-	r.inUse[m.Path] = true
-	x = layer(r.run(), "shared")
-	if x.Status != Pass || !strings.Contains(x.Message, "Waiting for Firefox to close") {
-		t.Fatalf("behind, browser open: %+v", x)
-	}
-	r.inUse[m.Path] = false
-	r.locks["daemon.lock"] = platform.LockFree
-	x = layer(r.run(), "shared")
-	if x.Status != Warn {
-		t.Fatalf("behind and nothing running to catch up: %+v", x)
-	}
-	r.locks["daemon.lock"] = platform.LockHeld
-
-	// merge pending: a merge was uploaded and waits for the browser to close
-	if err := r.st.SetFolded(m.Key(), "common", state.Folded{Base: oldBase, Snapshot: n2, BlobID: strings.Repeat("b", 64), Sealed: []byte("x")}); err != nil {
-		t.Fatal(err)
-	}
-	r.inUse[m.Path] = true
-	x = layer(r.run(), "shared")
-	if x.Status != Pass || !strings.Contains(x.Message, "already merged") {
-		t.Fatalf("merge pending, browser open: %+v", x)
-	}
-	r.inUse[m.Path] = false
-	old := time.Now().Add(-3 * time.Hour)
-	if err := os.Chtimes(filepath.Join(r.st.Env.DataDir, "folded", firstFile(t, filepath.Join(r.st.Env.DataDir, "folded"))), old, old); err != nil {
-		t.Fatal(err)
-	}
-	x = layer(r.run(), "shared")
-	if x.Status != Warn || !strings.Contains(x.Message, "still has not been written") {
-		t.Fatalf("merge pending for hours with the browser closed: %+v", x)
-	}
-	r.st.DropFolded(m.Key(), "common")
-
-	// ahead: nothing uploaded from this computer yet
-	r.mu.Lock()
-	delete(r.heads, "common")
-	r.profiles[0]["heads"] = map[string]any{"firefox": r.heads["firefox"]}
-	r.mu.Unlock()
-	if err := os.Remove(filepath.Join(r.st.Env.DataDir, "bases.json")); err != nil {
-		t.Fatal(err)
-	}
-	_ = r.st.SetBase(m.Key(), "firefox", r.heads["firefox"])
-	x = layer(r.run(), "shared")
-	if x.Status != Pass || !strings.Contains(x.Message, "Nothing has been uploaded") {
-		t.Fatalf("not uploaded yet: %+v", x)
-	}
-	// the server lost the history this computer synced from
-	_ = r.st.SetBase(m.Key(), "common", ulid(555))
-	x = layer(r.run(), "shared")
-	if x.Status != Warn {
-		t.Fatalf("server without data for a layer this computer synced: %+v", x)
-	}
-}
-
 func firstFile(t *testing.T, dir string) string {
 	es, err := os.ReadDir(dir)
 	if err != nil || len(es) == 0 {
@@ -396,32 +320,6 @@ func TestLoginSaysSoWhenTheRefreshLockIsBusy(t *testing.T) {
 		if q == "POST /api/token" {
 			t.Fatal("must not spend the refresh token while another program holds the lock")
 		}
-	}
-}
-
-func TestPausedAndRecentErrors(t *testing.T) {
-	r := newRig(t)
-	r.healthy()
-	if err := r.st.SetUserPaused(true); err != nil {
-		t.Fatal(err)
-	}
-	r.want(r.run(), "server.paused", Warn)
-	_ = r.st.SetUserPaused(false)
-	_ = r.st.SetTime("sync", "device", time.Now().Add(-2*time.Hour).UnixMilli())
-	now := time.Now().UTC().Format(time.RFC3339)
-	old := time.Now().Add(-30 * time.Hour).UTC().Format(time.RFC3339)
-	recovered := time.Now().Add(-3 * time.Hour).UTC().Format(time.RFC3339) // got over later
-	write(t, filepath.Join(r.st.Env.DataDir, "daemon.log"),
-		"ts="+old+` level=warn msg="old problem"`+"\n"+
-			"ts="+recovered+` level=warn msg="key refresh failed"`+"\n"+
-			"ts="+recovered+` level=info msg="key refresh works again"`+"\n"+
-			"ts="+now+` level=warn msg="push failed" profile="X" err="SECRET-ERR"`+"\n"+
-			"ts="+now+` level=warn msg="push failed" profile="X"`+"\n"+
-			"ts="+now+" level=info msg=\"fine\"\n")
-	rep := r.run()
-	x := r.want(rep, "sync.recent_errors", Warn)
-	if !strings.Contains(x.Message, "1 kind(s)") || !strings.Contains(x.Message, "push failed") || !strings.Contains(x.Message, "x2") || strings.Contains(x.Message+dump(rep), "SECRET-ERR") || strings.Contains(x.Message, "old problem") || strings.Contains(x.Message, "key refresh") {
-		t.Fatalf("%+v", x)
 	}
 }
 

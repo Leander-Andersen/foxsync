@@ -48,49 +48,6 @@ func (r *rig) secondProfile(first state.Mapping) state.Mapping {
 	return m
 }
 
-// Finding 1: one profile that syncs must not hide another that never does.
-func TestAWorkingProfileDoesNotHideAFailingOne(t *testing.T) {
-	r := newRig(t)
-	work := r.healthy()
-	shop := r.secondProfile(work)
-	r.behind(work, time.Now().Add(-21*24*time.Hour))
-	var lines []string
-	for i := 40; i > 0; i-- {
-		at := time.Now().Add(-time.Duration(i) * 30 * time.Minute)
-		lines = append(lines, logLineAt(at, "warn", "sync failed", "profile", work.LogicalID, "family", "firefox"),
-			logLineAt(at.Add(time.Minute), "info", "synced", "profile", shop.LogicalID, "family", "firefox"))
-	}
-	r.log(lines...)
-	rep := r.run()
-	x := r.want(rep, "sync.recent_errors", Warn)
-	if !strings.Contains(x.Message, "Work (Firefox)") || strings.Contains(x.Message, "Shop") {
-		t.Fatalf("%+v", x)
-	}
-	if l := r.layerOf(rep, "Work", "shared"); l.Status != Warn {
-		t.Fatalf("%+v", l)
-	}
-	if rep.ExitCode == 0 {
-		t.Fatal("not everything is fine")
-	}
-}
-
-func TestBehindHasAnAgeLimit(t *testing.T) {
-	r := newRig(t)
-	m := r.healthy()
-	r.behind(m, time.Now().Add(-10*time.Minute))
-	if l := r.layerOf(r.run(), "Work", "shared"); l.Status != Pass {
-		t.Fatalf("behind for minutes: %+v", l)
-	}
-	r.list(time.Now().Add(-3*time.Hour), r.heads["common"], mustBase(t, r, m, "common"))
-	if l := r.layerOf(r.run(), "Work", "shared"); l.Status != Warn || !strings.Contains(l.Message, "behind for 3 hours") {
-		t.Fatalf("behind for hours with the browser closed: %+v", l)
-	}
-	r.inUse[m.Path] = true
-	if l := r.layerOf(r.run(), "Work", "shared"); l.Status != Pass {
-		t.Fatalf("an open browser legitimately waits: %+v", l)
-	}
-}
-
 func mustBase(t *testing.T, r *rig, m state.Mapping, layer string) string {
 	t.Helper()
 	b, err := r.st.Base(m.Key(), layer)
@@ -98,49 +55,6 @@ func mustBase(t *testing.T, r *rig, m state.Mapping, layer string) string {
 		t.Fatal(err)
 	}
 	return b
-}
-
-// A failure is history only after a later success of the same profile in the same browser.
-func TestWhatGetsAProfileOverAFailure(t *testing.T) {
-	r := newRig(t)
-	m := r.healthy()
-	wf := r.mapping("waterfox", "ghi.work")
-	r.computer(m, wf)
-	for _, l := range []string{"common", "waterfox"} {
-		_ = r.st.SetBase(wf.Key(), l, r.publish(l, 60+len(l), nil, nil))
-	}
-	_ = r.st.SetBase(m.Key(), "common", r.heads["common"])
-	at := time.Now().Add(-time.Hour)
-	fail := logLineAt(at, "warn", "sync failed", "profile", r.pid, "family", "waterfox")
-	// the other browser's success proves nothing about this one, and neither does a line that names no browser
-	r.log(fail, logLineAt(at.Add(time.Minute), "info", "synced", "profile", r.pid, "family", "firefox"),
-		logLineAt(at.Add(2*time.Minute), "info", "synced", "profile", r.pid))
-	r.want(r.run(), "sync.recent_errors", Warn)
-	r.log(fail, logLineAt(at.Add(time.Minute), "info", "syncing again after a problem", "profile", r.pid, "family", "waterfox", "round", "sync"))
-	r.want(r.run(), "sync.recent_errors", Pass)
-}
-
-// Uploads that fail while the base equals the head: "newest version" alone would be a false PASS.
-func TestFailingUploadsShowOnTheLayer(t *testing.T) {
-	r := newRig(t)
-	m := r.healthy()
-	r.log(logLineAt(time.Now().Add(-time.Minute), "warn", "push failed", "profile", m.LogicalID, "family", "firefox"))
-	rep := r.run()
-	if l := r.layerOf(rep, "Work", "shared"); l.Status != Warn || !strings.Contains(l.Message, "failed") {
-		t.Fatalf("%+v", l)
-	}
-}
-
-// The whole log is read: a busy profile must not push another one's errors out of sight.
-func TestManyLogLinesDoNotHideAnError(t *testing.T) {
-	r := newRig(t)
-	m := r.healthy()
-	lines := []string{logLineAt(time.Now().Add(-time.Hour), "warn", "push failed", "profile", m.LogicalID, "family", "firefox")}
-	for i := 0; i < 1000; i++ {
-		lines = append(lines, logLineAt(time.Now().Add(-time.Minute), "info", "browser running", "profile", ulid(5)))
-	}
-	r.log(lines...)
-	r.want(r.run(), "sync.recent_errors", Warn)
 }
 
 // Finding 4: every head is read, however many there are.
@@ -181,29 +95,6 @@ func TestConflictsOfAMissingProfileAreNotAPass(t *testing.T) {
 			t.Errorf("%+v", x)
 		}
 	}
-}
-
-// Finding 5: a usage limit and files that were left out.
-func TestQuotaAndSkippedFiles(t *testing.T) {
-	r := newRig(t)
-	m := r.healthy()
-	r.want(r.run(), "sync.quota", Pass)
-	r.want(r.run(), "sync.skipped_files", Pass)
-	for _, q := range []string{"storage_bytes", "commits_per_day", "snapshot_rows"} {
-		if err := r.st.SaveQuotaNote(&state.QuotaNote{Quota: q, Message: "Limit reached.", RetryAt: time.Now().Add(time.Minute).UnixMilli(), At: time.Now().UnixMilli()}); err != nil {
-			t.Fatal(err)
-		}
-		rep := r.run()
-		r.want(rep, "sync.quota", Fail)
-		if rep.ExitCode != 2 {
-			t.Fatalf("exit %d", rep.ExitCode)
-		}
-	}
-	_ = r.st.SaveQuotaNote(nil)
-	if _, err := r.st.SetSkipped(m.Key(), "firefox", []string{"skipped prefs.js: cannot be read"}); err != nil {
-		t.Fatal(err)
-	}
-	r.want(r.run(), "sync.skipped_files", Warn)
 }
 
 // Finding 6: the program the background sync runs.
@@ -324,7 +215,7 @@ func TestDamagedLocalState(t *testing.T) {
 		"bases cut short":     {"bases.json", `{"01M`, "sync.layer"},
 		"bases, state files":  {"bases.json", `{"01M`, "sync.state_files"},
 		"times":               {"times.json", `nope`, "sync.state_files"},
-		"skipped":             {"skipped.json", `[`, "sync.skipped_files"},
+		"skipped":             {"skipped.json", `[`, "sync.state_files"},
 		"guard":               {"guard.json", `[`, "sync.state_files"},
 		"sync settings":       {"sync-settings.json", `{`, "sync.state_files"},
 		"quota note":          {"quota-note.json", `{`, "sync.quota"},
@@ -401,8 +292,8 @@ func TestSyncHeldByTheOtherBrowser(t *testing.T) {
 	}
 	rep := r.run()
 	r.want(rep, "sync.held", Warn)
-	if l := r.layerOf(rep, "Work", "shared"); l.Status != Warn {
-		t.Fatalf("%+v", l)
+	if l := find(rep, "sync.layer"); len(l) != 0 {
+		t.Fatalf("a held profile is not judged layer by layer: %+v", l[0])
 	}
 }
 
@@ -529,40 +420,6 @@ func TestFirstTransferWaitingForTheBrowser(t *testing.T) {
 	r.want(r.run(), "sync.first_transfer", Pass)
 	r.locks["daemon.lock"] = platform.LockFree
 	r.want(r.run(), "sync.first_transfer", Warn)
-}
-
-// Finding 13: a computer that was off or asleep gets a moment after it started or woke.
-func TestGraceAfterBootOrSleep(t *testing.T) {
-	ago := func(d time.Duration) time.Time { return time.Now().Add(-d) }
-	four := 4 * 24 * time.Hour
-	r := newRig(t)
-	m := r.healthy()
-	_ = r.st.SetTime("sync", "device", ago(four).UnixMilli())
-	r.behind(m, ago(three))
-	r.log(logLineAt(ago(four), "info", "synced", "profile", r.pid, "family", "firefox"))
-	r.want(r.run(), "sync.last_success", Fail)
-
-	r.env.BootTime = func() time.Time { return ago(2 * time.Minute) }
-	rep := r.run()
-	r.want(rep, "sync.last_success", Pass)
-	if l := r.layerOf(rep, "Work", "shared"); l.Status != Pass {
-		t.Fatalf("it could not apply while it was off: %+v", l)
-	}
-	r.env.BootTime = func() time.Time { return ago(time.Hour) }
-	r.want(r.run(), "sync.last_success", Fail) // the grace is over
-
-	r.env.BootTime = func() time.Time { return time.Time{} }
-	r.log(logLineAt(ago(four), "info", "synced"), logLineAt(ago(time.Minute), "info", "resumed after a pause", "after", "96h0m0s"))
-	r.want(r.run(), "sync.last_success", Pass)
-	r.log(logLineAt(ago(four), "info", "synced"), logLineAt(ago(time.Minute), "info", "daemon started"))
-	r.want(r.run(), "sync.last_success", Pass)
-	// a program that keeps starting again leaves no silence: no grace
-	r.log(logLineAt(ago(2*time.Minute), "info", "daemon started"), logLineAt(ago(time.Minute), "info", "daemon started"))
-	r.want(r.run(), "sync.last_success", Fail)
-	// trouble since it woke: no grace
-	r.log(logLineAt(ago(four), "info", "synced"), logLineAt(ago(2*time.Minute), "info", "resumed after a pause"),
-		logLineAt(ago(time.Minute), "warn", "cannot open engine"))
-	r.want(r.run(), "sync.last_success", Fail)
 }
 
 const three = 3 * 24 * time.Hour

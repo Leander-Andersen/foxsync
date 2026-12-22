@@ -14,6 +14,7 @@ import (
 
 	"foxsync/internal/api"
 	"foxsync/internal/crypt"
+	"foxsync/internal/engine"
 	"foxsync/internal/policy"
 	"foxsync/internal/release"
 	"foxsync/internal/state"
@@ -32,6 +33,7 @@ type session struct {
 	assess   *release.Assessment
 	assessE  error
 	fetch    *fetchLog
+	policy   *policy.Policy // the rules a comparison uses: the server's when they verify, else the cached or built-in ones
 }
 
 // fetchLog watches the update check's two requests: a failure to get an answer must not read as a bad update, and only
@@ -217,6 +219,12 @@ func (r *run) checkServer(ctx context.Context) (*session, *state.Config) {
 	s.unauth = &struct{}{}
 	r.pass("server.reachable", GServer, "", "The server "+base.Host+" answers.")
 	r.checkPolicy(body, sig)
+	s.policy = engine.TrustedPolicy(e.St)
+	if pub, err := e.ReleaseKey(); err == nil {
+		if p, err := policy.VerifySigned(pub, body, sig, s.policy.Version); err == nil {
+			s.policy = p
+		}
+	}
 
 	// login + account. The first authenticated call signs in, which has its own limits: the short one must not end it
 	cctx, cancel = context.WithTimeout(ctx, httpc.Timeout+e.CallTimeout)

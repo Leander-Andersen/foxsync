@@ -253,7 +253,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 	snapshot.AgentVersion = version // a file index written by another version is ignored
 	restoreChannel(st)
 	if cmd == "doctor" { // read-only: it opens no engine (engine.Open refreshes keys, writes notes and unlinks deleted profiles)
-		return cmdDoctor(ctx, st, rest, out)
+		return cmdDoctor(ctx, st, rest, out, errw)
 	}
 	switch cmd {
 	case "update":

@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"crypto/ed25519"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -71,6 +72,12 @@ type Env struct {
 	ExchangeAttempt time.Duration
 	// RetryPause is the wait before the sign-in is sent again (default 4 s).
 	RetryPause time.Duration
+	// CompareTimeout bounds the comparison of one profile folder (default 60 s).
+	CompareTimeout time.Duration
+	// Progress receives a line before each comparison, which can take a while (nil: silent).
+	Progress io.Writer
+	// TempDir is where the temporary copies go ("" = the system's).
+	TempDir string
 	// EmbeddedPolicyVersion is the version of the policy built into this program.
 	EmbeddedPolicyVersion func() int
 }
@@ -89,6 +96,9 @@ func (e *Env) fill() {
 		if p, err := os.Executable(); err == nil {
 			e.Exe = p
 		}
+	}
+	if e.CompareTimeout <= 0 {
+		e.CompareTimeout = 60 * time.Second
 	}
 	if e.CallTimeout <= 0 {
 		e.CallTimeout = 20 * time.Second
