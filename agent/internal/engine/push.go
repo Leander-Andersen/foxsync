@@ -520,7 +520,28 @@ func orNone(s string) string {
 	return s
 }
 
+// manifestSum is the fingerprint of a manifest's content. File times are left out: a file that a restore wrote differently
+// from the snapshot (bookmarks put into places.sqlite) keeps its own time (Stabilise only knows the snapshot's content),
+// and a browser that merely opened and closed it would make the whole layer look changed.
 func manifestSum(raw []byte) string {
+	if m, err := snapshot.ParseManifest(raw); err == nil {
+		for p, f := range m.Files {
+			f.MTime = 0
+			m.Files[p] = f
+		}
+		for _, r := range m.Extensions {
+			if r.XPI != nil {
+				r.XPI.MTime = 0
+			}
+			for k, f := range r.Storage {
+				f.MTime = 0
+				r.Storage[k] = f
+			}
+		}
+		if b, err := m.Marshal(); err == nil {
+			raw = b
+		}
+	}
 	h := sha256.Sum256(snapshot.Canonical(raw))
 	return hex.EncodeToString(h[:])
 }
