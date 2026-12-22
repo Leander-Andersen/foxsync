@@ -48,8 +48,7 @@ func (s *engStore) Get(id string) ([]byte, error) {
 		}
 	}
 	b, err := s.e.blob(s.ctx, id)
-	var ae *api.APIError
-	if err != nil && s.err == nil && !(errors.As(err, &ae) && ae.Status == 404) {
+	if err != nil && s.err == nil && !snapshotUnreadable(err) { // damaged or gone for good must not stop this layer forever
 		s.err = err
 	}
 	return b, err

@@ -197,31 +197,38 @@ uninstall $PO $HO $OLD; n sync | show
 check "the add-on is gone from N" test ! -e "$PN/extensions/$BW.xpi"
 check "N keeps its own data" own_bytes $PN $NM
 
-echo "##### the older computer runs as a daemon with its file index, the browser opening and closing"
-pair daemon n; BIN_N=$NEW BIN_O=$OLD
+# With the older agent running there are conflicts on storage-sync-v2.sqlite, the ones v0.11.0-b.5 also makes on its own
+# (opening the browser counts as changing the database); the server's minimum version keeps it from uploading. Two
+# updated computers must have none.
+daemon_rounds() { # <label> <binary of the computer that runs the daemon>
+echo "##### $1: a daemon with its file index, the browser opening and closing"
+pair "$1" n; BIN_N=$NEW BIN_O=$2
 DLOG=$SCR/daemon.log
-FOXSYNC_HOME=$HO $OLD daemon --tick 1s --push-every 2s --poll-every 1s 2> $DLOG & DPID=$!
+FOXSYNC_HOME=$HO $2 daemon --tick 1s --push-every 2s --poll-every 1s 2> $DLOG & DPID=$!
 wait_for 20 grep -q "engine ready" $DLOG
 for i in 1 2 3; do
   sleep 1000 & BPID=$!; ln -s "127.0.0.1:+$BPID" $PO/lock
   OM=DAEMON-$i; sign_in $PO $OM; set_pref $PO test.do d$i # the browser runs: the daemon pushes, with its index
   wait_for 30 bash -c "FOXSYNC_HOME=$HN $NEW sync >/dev/null 2>&1; grep -q '\"test.do\", \"d$i\"' $PN/prefs.js"
-  check "daemon round $i: the older daemon has its file index" bash -c "[ -n \"\$(find $HO -path '*/index/*.json')\" ]"
+  check "$1 round $i: the daemon has its file index" wait_for 10 bash -c "[ -n \"\$(find $HO -path '*/index/*.json')\" ]"
   set_pref $PN test.dn e$i; echo "OTHER-d$i" > "$(other_file $PN)"; n sync | show
   kill $BPID; wait $BPID 2>/dev/null; rm -f $PO/lock
   wait_for 30 grep -q "\"test.dn\", \"e$i\"" $PO/prefs.js
-  check "daemon round $i: O applied N's change" grep -q "\"test.dn\", \"e$i\"" $PO/prefs.js
-  own_check "daemon round $i: O keeps its own data" $PO $OM
-  own_check "daemon round $i: N keeps its own data" $PN $NM
+  check "$1 round $i: O applied N's change" grep -q "\"test.dn\", \"e$i\"" $PO/prefs.js
+  own_check "$1 round $i: O keeps its own data" $PO $OM
+  own_check "$1 round $i: N keeps its own data" $PN $NM
 done
 n make-current $LID --layer common --snapshot $V0 --yes | show
 wait_for 30 bash -c "! grep -q test.dn $PO/prefs.js"
-check "daemon: make current reached O" bash -c "! grep -q test.dn $PO/prefs.js"
-own_check "daemon: make current: O keeps its own data" $PO $OM
+check "$1: make current reached O" bash -c "! grep -q test.dn $PO/prefs.js"
+own_check "$1: make current: O keeps its own data" $PO $OM
 sleep 4; n sync >/dev/null 2>&1; h=$(heads); sleep 5; n sync >/dev/null 2>&1
-check "daemon: everything is quiet afterwards" test "$(heads)" = "$h"
-check "daemon: no conflicts" no_conflicts
+check "$1: everything is quiet afterwards" test "$(heads)" = "$h"
+[ "$2" = "$OLD" ] || check "$1: no conflicts" no_conflicts
 kill -TERM $DPID; wait $DPID 2>/dev/null
+}
+daemon_rounds daemon "$OLD"
+daemon_rounds daemon-new "$NEW"
 
 echo "##### a Waterfox copy on the updated computer, then unlinking"
 pair waterfox n; BIN_N=$NEW BIN_O=$OLD

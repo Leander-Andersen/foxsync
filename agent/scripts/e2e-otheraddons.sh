@@ -67,6 +67,10 @@ snap() { # <step> : what both computers hold, what the heads say, what is in con
   # places.sqlite is merged by both layers' histories and carries the time of that merge: its hashes differ between any
   # two runs, so they are not compared
   awk '/"places.sqlite": \{/{p=1} p&&/sha256:/{sub(/sha256:[0-9a-f]+/,"sha256:*")} p&&/^  *\}/{p=0} 1' $out.man > $out.man.tmp && mv $out.man.tmp $out.man
+  # Meant to differ from v0.11.0-b.5: a real database is stored in a byte-stable form (same rows, compared by "rows" in
+  # the .disk file) and permissions never count as a change, so an unchanged file keeps the mode it had.
+  sed -i -E 's/("mode": )[0-9]+/\1"*"/' $out.man
+  awk '/storage-sync-v2\.sqlite"/{p=1} p&&/sha256:/{sub(/sha256:[0-9a-f]+/,"sha256:*");p=0} 1' $out.man > $out.man.tmp && mv $out.man.tmp $out.man
 }
 
 scenario() { # <run name> <binary>
