@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Containers made on two computers stay two containers, and each computer keeps its cookies, localStorage, IndexedDB,
-# cache and service workers in them (DESIGN section 68). Two real Firefox profiles; Firefox gives both new containers the same number.
+# cache and service workers in them, under its own numbers and without a byte of them changing (DESIGN section 68).
+# Two real Firefox profiles; Firefox gives both new containers the same number.
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/e2e-lib.sh"
 H="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -44,6 +45,23 @@ sys.exit(bool(bad))
 PY
   then ok "$label"; else bad "$label"; echo "      $out" | cut -c1-600; fi
 }
+# data <profile>: a hash of the cookie rows and of every file of website storage
+data() { python3 -I - "$1" <<'PY'
+import hashlib, os, shutil, sqlite3, sys, tempfile
+p, h, t = sys.argv[1], hashlib.sha256(), tempfile.mkdtemp()
+for f in ("cookies.sqlite", "cookies.sqlite-wal"):
+    if os.path.exists(os.path.join(p, f)): shutil.copy(os.path.join(p, f), t)
+db = sqlite3.connect(os.path.join(t, "cookies.sqlite"))
+h.update(repr(db.execute("select originAttributes,host,name,value from moz_cookies order by 1,2,3").fetchall()).encode())
+db.close(); shutil.rmtree(t)
+for root, dirs, files in os.walk(os.path.join(p, "storage", "default")):
+    dirs[:] = sorted(d for d in dirs if not d.startswith("moz-extension"))
+    for f in sorted(files):
+        h.update(os.path.relpath(os.path.join(root, f), p).encode())
+        h.update(open(os.path.join(root, f), "rb").read())
+print(h.hexdigest())
+PY
+}
 num() { python3 -I -c 'import json,sys;print(json.loads(sys.argv[1])[sys.argv[2]]["id"])' "$1" "$2"; }
 
 echo "##### 1. two computers with one synced profile"
@@ -61,13 +79,17 @@ b link xyz789.default --to $LID | sc; b sync | sc
 echo "##### 2. offline, A makes Work and B makes Shop; both sync with the browser closed"
 oa=$(ff $PA make Work Work); ob=$(ff $PB make Shop Shop)
 check "Firefox gave both the same number" test "$(num "$oa" Work)" = "$(num "$ob" Shop)"
-a sync | sc; b sync 2>&1 | tee $SCR/b.out | sc; a sync | sc
-check "B says that a container was renumbered" grep -q "got the number the other computers use" $SCR/b.out
+da=$(data $PA); db=$(data $PB)
+a sync | sc; b sync 2>&1 | tee $SCR/b.out | sc; a sync | sc; b sync | sc
+check "B says that the containers are told apart" grep -q "told apart from another computer" $SCR/b.out
+check "A: cookies and site storage are byte for byte as before the sync" test "$(data $PA)" = "$da"
+check "B: cookies and site storage are byte for byte as before the sync" test "$(data $PB)" = "$db"
+shop=$(num "$ob" Shop)
 ob=$(ff $PB); has "B: its data is in Shop and nowhere else" "$ob" Shop
+check "B: Shop kept its number" test "$(num "$ob" Shop)" = "$shop"
+check "B: and its private file system still works" test "$(python3 -I -c 'import json,sys;print(json.loads(sys.argv[1])["Shop"]["opfs"])' "$ob")" = Shop
 oa=$(ff $PA); has "A: its data is in Work and nowhere else" "$oa" Work
-check "both have Work and Shop under the same numbers" test "$(num "$oa" Work),$(num "$oa" Shop)" = "$(num "$ob" Work),$(num "$ob" Shop)"
 ob=$(ff $PB put Shop Shop); has "B: the website can still save in Shop" "$ob" Shop
-check "B: and its private file system works again" test "$(python3 -I -c 'import json,sys;print(json.loads(sys.argv[1])["Shop"]["opfs"])' "$ob")" = Shop
 
 echo "##### 3. A makes Bank and B makes Food; B's browser stays open while both sync"
 a sync | sc; b sync | sc
@@ -76,14 +98,15 @@ mkdir -p $SCR/hold
 python3 -I $H/firefox-containers.py hold "$FIREFOX" $PB $FPORT $SCR/hold make Food Food > $SCR/hold.out & HOLD=$!
 for i in $(seq 1 600); do [ -f $SCR/hold/ready ] && break; kill -0 $HOLD 2>/dev/null || break; sleep 0.1; done
 check "B's browser is open with Food in it" test -f $SCR/hold/ready
-a sync | sc; b sync 2>&1 | tee $SCR/open1.out | sc; a sync | sc; b sync | sc
-check "B: nothing is moved while the browser is open" bash -c "! grep -q 'got the number' $SCR/open1.out"
+a sync | sc; b sync | sc; a sync | sc; b sync | sc
 touch $SCR/hold/stop; wait $HOLD; HOLD=
-b sync 2>&1 | tee $SCR/closed.out | sc; a sync | sc
-check "B moves once the browser is closed" grep -q "got the number the other computers use" $SCR/closed.out
+da=$(data $PA); db=$(data $PB)
+b sync | sc; a sync | sc; b sync | sc
+check "A: cookies and site storage are unchanged" test "$(data $PA)" = "$da"
+check "B: cookies and site storage are unchanged" test "$(data $PB)" = "$db"
 ob=$(ff $PB); has "B: its data is in Shop and Food and nowhere else" "$ob" Shop Food
 oa=$(ff $PA); has "A: its data is in Work and Bank and nowhere else" "$oa" Work Bank
-check "both have the four containers under the same numbers" test "$(num "$oa" Work),$(num "$oa" Shop),$(num "$oa" Bank),$(num "$oa" Food)" = "$(num "$ob" Work),$(num "$ob" Shop),$(num "$ob" Bank),$(num "$ob" Food)"
+check "A and B list the same containers" test "$(python3 -I -c 'import json,sys;print(sorted(json.loads(sys.argv[1])))' "$oa")" = "$(python3 -I -c 'import json,sys;print(sorted(json.loads(sys.argv[1])))' "$ob")"
 b sync | sc; a sync | sc
 check "A: no conflicts" bash -c "FOXSYNC_HOME=$HOMEA $FS conflicts | grep -q '^no conflicts'"
 check "B: no conflicts" bash -c "FOXSYNC_HOME=$HOMEB $FS conflicts | grep -q '^no conflicts'"

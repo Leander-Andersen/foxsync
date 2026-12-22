@@ -186,12 +186,23 @@ export function problems(ov: Overview, awaitingKeyIds?: Set<string>, now = Date.
         href: `#/profile/${l.logical_id}`,
         action: "Open profile",
       });
-    if (l.skipped && l.skipped.length > 0)
+    // lines starting "containers: " are about add-ons and container numbers, not about a file
+    const unread = l.skipped?.filter((w) => !w.startsWith("containers: ")) ?? [];
+    if (unread.length > 0)
       out.push({
         id: `s:${l.path}`,
         level: "warn",
         title: `Some files of "${pn}" could not be read`,
-        detail: `${l.skipped.join("; ")}. The rest of the profile still syncs and the previous version of each file is kept.`,
+        detail: `${unread.join("; ")}. The rest of the profile still syncs and the previous version of each file is kept.`,
+        href: `#/profile/${l.logical_id}`,
+        action: "Open profile",
+      });
+    if (l.skipped?.some((w) => w.startsWith("containers: ")))
+      out.push({
+        id: `c:${l.path}`,
+        level: "info",
+        title: `Containers of "${pn}": check add-on site assignments`,
+        detail: "Site assignments of add-ons may open in another container on this computer.",
         href: `#/profile/${l.logical_id}`,
         action: "Open profile",
       });
