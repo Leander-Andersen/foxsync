@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -93,6 +94,11 @@ func (e *Engine) pushProfile(ctx context.Context, m state.Mapping) ([]LayerResul
 	if err := e.St.MkdirData(e.St.TmpDir()); err != nil {
 		return nil, err
 	}
+	if live, _ := inUse(m.Path); !live && !e.readOnly {
+		if err := e.finishContainerMove(m); err != nil {
+			return nil, err
+		}
+	}
 	// PF-1: with a file index from the last successful push, a stat walk can prove that nothing
 	// changed (no staging at all) or at least let unchanged files skip copying and hashing.
 	idx := e.loadIndex(m)
@@ -170,8 +176,12 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	if err != nil {
 		return res, err
 	}
+	translated := e.loadContainers(m).Map
 	if err := e.settlePending(ctx, m, l.Name, base, head); err != nil {
 		return res, err
+	}
+	if !maps.Equal(translated, e.loadContainers(m).Map) {
+		return res, errStaleIndex // what was staged still has the old container numbers
 	}
 	if base, err = e.St.Base(m.Key(), l.Name); err != nil {
 		return res, err
@@ -319,8 +329,11 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 			}
 			noBaseOK = noBaseOK || own
 		}
+		var renumber map[int64]int64
+		done := false
 		mid, merr := e.Merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: base, RemoteHead: remote, Local: man, Refs: refs, LostBase: noBaseOK, BaseM: mergeOn,
-			Committing: func(manID string) { e.notePending(m, l.Name, storedBase, manID, raw) }})
+			Committing: func(manID string) { e.notePending(m, l.Name, storedBase, manID, raw) },
+			Renumbered: func(r map[int64]int64) { renumber, done = r, true }})
 		if merr != nil {
 			if !errors.Is(merr, ErrConflict) {
 				return res, merr
@@ -333,6 +346,16 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 		// is on disk (RestoreProfile in PushProfile), otherwise the unmerged local files
 		// would later look like a change on top of the merge and undo it.
 		_ = e.St.SetPulled(m.Key(), l.Name, mid)
+		if done {
+			// from here on this computer's containers carry the synced numbers, also in what was just merged
+			if err := e.noteContainers(ctx, m, man, renumber); err != nil {
+				return res, err
+			}
+			var err error
+			if raw, err = man.Marshal(); err != nil {
+				return res, err
+			}
+		}
 		e.saveFolded(m, l.Name, storedBase, mid, raw)
 		e.dropPending(m, l.Name)
 		// what was released is in the history now: that is what this copy stands on until the apply
@@ -494,6 +517,9 @@ func DeferredOf(res []LayerResult) []string {
 // uses the same device id (DESIGN 56).
 func (e *Engine) adoptIdentical(ctx context.Context, m state.Mapping, l layerSpec, remote string, raw []byte, local *snapshot.Manifest) (LayerResult, bool, error) {
 	res := LayerResult{Layer: l.Name, Head: remote}
+	if _, has := local.Files[containersFile]; has && len(e.loadContainers(m).Map) > 0 {
+		return res, false, nil // the data has not moved yet: go the way that ends in a restore (DESIGN section 68)
+	}
 	_, rraw, rm, err := e.LoadHeadManifest(ctx, m.LogicalID, l.Name, remote)
 	if err != nil {
 		if _, ok := IsRollback(err); ok {
@@ -669,8 +695,23 @@ func (e *Engine) stage(m state.Mapping, idx *snapshot.FileIndex) (*snapshot.Stag
 	if isChromium(m) {
 		return snapshot.StageChromium(m.Path, dir, e.Pol, opts)
 	}
+	if snapshot.ContainerMovePending(m.Path) {
+		return nil, errors.New("a renumbering of containers was interrupted; close the browser so it can be finished")
+	}
+	rec := e.loadContainers(m)
+	if len(rec.Map) > 0 {
+		idx = withoutContainers(idx) // the index knows the file as it was translated last time
+	}
 	opts.Platform, opts.Index = e.PlatformVersions(), idx
-	return snapshot.StageWith(m.Path, dir, e.Pol, opts)
+	st, err := snapshot.StageWith(m.Path, dir, e.Pol, opts)
+	if err != nil {
+		return nil, err
+	}
+	if err := e.translateStaged(m, st, rec); err != nil {
+		st.Cleanup()
+		return nil, err
+	}
+	return st, nil
 }
 
 // isChromium says whether a linked profile belongs to the Chromium family (DESIGN section 53).

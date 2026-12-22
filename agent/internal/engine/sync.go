@@ -262,6 +262,11 @@ func (e *Engine) syncProfile(ctx context.Context, m state.Mapping) SyncOutcome {
 	}
 	defer unlock()
 	if live, _ := inUse(m.Path); !live && !isChromium(m) {
+		if err := e.finishContainerMove(m); err != nil {
+			out.Err = err
+			return out
+		}
+		e.moveContainersNow(m)
 		n, warns := snapshot.RepairExtStorage(m.Path) // left by versions up to 0.11.0-b.6 (DESIGN section 63)
 		for _, w := range warns {
 			e.warnf("%s", w)

@@ -122,6 +122,7 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 		// its old base and would otherwise commit an identical snapshot every interval, each one forcing the others to
 		// restore and back up.
 		if nothingToCommit(raw, rraw, res.New) && !merge.HealsLists(res.Manifest, remoteM) {
+			c.renumbered(res.Renumber)
 			return remote, nil
 		}
 		// the head's password manager entries, not this computer's or the base's: the head is what every agent compares with
@@ -147,6 +148,7 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 		id, err := e.API.Commit(ctx, c.ProfileID, c.Layer, req)
 		if err == nil {
 			e.noteCommitted(c.ProfileID, c.Layer, res.Manifest)
+			c.renumbered(res.Renumber)
 			return id, nil
 		}
 		var ae *api.APIError
@@ -198,4 +200,10 @@ func (e *Engine) uploadMerged(ctx context.Context, res *merge.Result, raw []byte
 // so it is committed even when the content is the head's.
 func nothingToCommit(raw, remoteRaw []byte, fresh []snapshot.ConflictEntry) bool {
 	return len(fresh) == 0 && string(snapshot.Canonical(raw)) == string(snapshot.Canonical(remoteRaw))
+}
+
+func (c Conflict) renumbered(r map[int64]int64) {
+	if c.Renumbered != nil {
+		c.Renumbered(r)
+	}
 }

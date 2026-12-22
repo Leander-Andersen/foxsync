@@ -268,10 +268,14 @@ type Result struct {
 	Notes    []string // things the merge could not do fully, to be logged (a keyword that clashed)
 	Manifest *snapshot.Manifest
 	NewBlobs map[string][]byte // id -> plaintext, to be uploaded before the commit
+	// Renumber: containers of the local side that got another number, local -> in Manifest (DESIGN section 68). The
+	// computer's cookies and site data still are under the local number.
+	Renumber map[int64]int64
 	New      []snapshot.ConflictEntry
 }
 
 type merger struct {
+	renumber           map[int64]int64
 	o                  Options
 	newBlob            map[string][]byte
 	out                []snapshot.ConflictEntry
@@ -370,7 +374,7 @@ func Merge(base, local, remote *snapshot.Manifest, o Options) (*Result, error) {
 	}
 	out.Decided = mergeDecidedLists(base.Decided, remote.Decided, local.Decided)
 	out.Conflicts = DropDecided(mergeConflictLists(base.Conflicts, remote.Conflicts, local.Conflicts, m.out, o.Now, o.RemoteServerAt), out.Decided)
-	return &Result{Manifest: out, NewBlobs: m.newBlob, New: m.out, Notes: m.notes}, nil
+	return &Result{Manifest: out, NewBlobs: m.newBlob, New: m.out, Notes: m.notes, Renumber: m.renumber}, nil
 }
 
 const (

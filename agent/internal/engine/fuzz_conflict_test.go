@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1297,5 +1298,239 @@ func TestFuzzConflicts(t *testing.T) {
 	}
 	if bad > 0 {
 		t.Fatalf("%d of %d seeds failed", bad, n)
+	}
+}
+
+// ---- containers made on several computers (DESIGN section 68) ----
+
+// ctDisk is a container file as the test reads it; tag is a field the merge carries along, so a container stays
+// recognisable through renames and renumbering.
+type ctDisk struct {
+	Last       int64 `json:"lastUserContextId"`
+	Version    int   `json:"version"`
+	Identities []struct {
+		ID   int64  `json:"userContextId"`
+		Name string `json:"name"`
+		Tag  string `json:"tag"`
+	} `json:"identities"`
+}
+
+func ctRead(t *testing.T, d *fzDev) (doc ctDisk, raw map[string]any) {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(d.m.Path, "containers.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	_ = json.Unmarshal(b, &raw)
+	return doc, raw
+}
+
+func ctWrite(t *testing.T, d *fzDev, raw map[string]any) {
+	b, _ := json.Marshal(raw)
+	if err := os.WriteFile(filepath.Join(d.m.Path, "containers.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func ctCookies(t *testing.T, d *fzDev, q string, args ...any) (out map[string]string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", fsutil.SQLiteURI(filepath.Join(d.m.Path, "cookies.sqlite"), nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if q != "" {
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := db.Query(`SELECT originAttributes || ' ' || name, value FROM moz_cookies`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	out = map[string]string{}
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			t.Fatal(err)
+		}
+		out[k] = v
+	}
+	return out
+}
+
+// TestFuzzContainers: computers make and rename containers, log in in them, open and close their browsers, sync and
+// lose their records in a random order. A cookie is tagged with its container and must always be under its number.
+func TestFuzzContainers(t *testing.T) {
+	t.Parallel()
+	from, n := fzEnv("FOXSYNC_FUZZ_SEED", 1), fzEnv("FOXSYNC_FUZZ_CONTAINER_SEEDS", 12)
+	if os.Getenv("FOXSYNC_FUZZ_SEED") != "" {
+		n = 1
+	}
+	for seed := from; seed < from+n; seed++ {
+		t.Run(strconv.Itoa(seed), func(t *testing.T) {
+			t.Parallel()
+			fzContainers(t, int64(seed))
+		})
+	}
+}
+
+func fzContainers(t *testing.T, seed int64) {
+	ctx := context.Background()
+	mk, _ := crypt.NewMasterKey()
+	keys, err := crypt.DeriveKeys(mk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner := (&memServer{heads: map[string]string{}, snaps: map[string]map[string]any{}, blobs: map[string][]byte{}}).handler(t)
+	var drop atomic.Bool // the answer to the next commit is lost
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		if strings.HasSuffix(req.URL.Path, "/commits") && drop.Load() {
+			rec := httptest.NewRecorder()
+			inner.ServeHTTP(rec, req)
+			if rec.Code == 201 {
+				drop.Store(false)
+				rw.WriteHeader(400)
+				_, _ = rw.Write([]byte(`{"error":"injected"}`))
+				return
+			}
+			rw.WriteHeader(rec.Code)
+			_, _ = rw.Write(rec.Body.Bytes())
+			return
+		}
+		inner.ServeHTTP(rw, req)
+	}))
+	t.Cleanup(srv.Close)
+	var d [3]*fzDev
+	made := map[string]bool{}
+	start := `{"version":5,"lastUserContextId":1,"identities":[{"userContextId":1,"name":"Home","tag":"home"}]}`
+	for i := range d {
+		e, m := newDevice(t, srv, keys, fzDev2Name(i))
+		d[i] = &fzDev{e: e, m: m}
+		if err := os.WriteFile(filepath.Join(m.Path, "containers.json"), []byte(start), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ctCookies(t, d[i], `CREATE TABLE moz_cookies (id INTEGER PRIMARY KEY, originAttributes TEXT, name TEXT, value TEXT, UNIQUE (originAttributes, name))`)
+		writePrefs(t, m, `user_pref("a.b", "c");`)
+		if i == 0 {
+			if o := e.SyncProfile(ctx, m); o.Err != nil {
+				t.Fatal(o.Err)
+			}
+		} else if _, err := e.RestoreProfile(ctx, m, RestoreOpts{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := rand.New(rand.NewSource(seed))
+	var history []string
+	serial := 0
+	forgot := false // after that a container renamed meanwhile cannot be known again: it is there twice, data intact
+	check := func() {
+		t.Helper()
+		for i, x := range d {
+			doc, _ := ctRead(t, x)
+			at := map[string]string{}
+			for _, c := range doc.Identities {
+				at[fmt.Sprintf("^userContextId=%d", c.ID)] = c.Tag
+			}
+			for k, tag := range ctCookies(t, x, "") {
+				n, _, _ := strings.Cut(k, " ")
+				if at[n] != tag {
+					t.Fatalf("computer %s: the data of %s is under %s, which is %q\n%s", fzDev2Name(i), tag, n, at[n], strings.Join(history, "\n"))
+				}
+			}
+		}
+	}
+	sync := func(x *fzDev) {
+		t.Helper()
+		if o := x.e.SyncProfile(ctx, x.m); o.Err != nil || o.Conflict != nil {
+			t.Fatalf("sync: %v %v\n%s", o.Err, o.Conflict, strings.Join(history, "\n"))
+		}
+	}
+	login := func(x *fzDev, id int64, tag string) {
+		serial++
+		ctCookies(t, x, `INSERT INTO moz_cookies (originAttributes, name, value) VALUES (?,?,?)`, fmt.Sprintf("^userContextId=%d", id), fmt.Sprint("c", serial), tag)
+	}
+	for step := range 50 {
+		i := r.Intn(3)
+		x := d[i]
+		op := []string{"make", "make", "rename", "login", "sync", "sync", "sync", "sync", "open", "close", "forget", "lostanswer"}[r.Intn(12)]
+		history = append(history, fmt.Sprintf("%d %s %s", step, fzDev2Name(i), op))
+		doc, raw := ctRead(t, x)
+		ids := raw["identities"].([]any)
+		switch op {
+		case "make": // as Firefox does it: the next number after the last one this profile used
+			serial++
+			tag := fmt.Sprint("t", serial)
+			raw["identities"] = append(ids, map[string]any{"userContextId": doc.Last + 1, "name": "n" + tag, "tag": tag})
+			raw["lastUserContextId"] = doc.Last + 1
+			ctWrite(t, x, raw)
+			login(x, doc.Last+1, tag)
+			made[tag] = true
+		case "rename":
+			c := ids[r.Intn(len(ids))].(map[string]any)
+			serial++
+			c["name"] = fmt.Sprint("r", serial)
+			ctWrite(t, x, raw)
+		case "login":
+			c := doc.Identities[r.Intn(len(doc.Identities))]
+			login(x, c.ID, c.Tag)
+		case "sync":
+			sync(x)
+		case "lostanswer": // a sync whose commit is stored but never answered
+			drop.Store(true)
+			_ = x.e.SyncProfile(ctx, x.m)
+			drop.Store(false)
+		case "open":
+			if !x.open {
+				x.release, x.open = holdProfileOpen(t, x.m.Path), true
+			}
+		case "close":
+			if x.open {
+				x.release()
+				x.open = false
+			}
+		case "forget": // the records of merges made with the browser open are lost
+			forgot = true
+			x.e.St.DropFoldedAll(x.m.Key())
+		}
+		check()
+	}
+	for _, x := range d {
+		if x.open {
+			x.release()
+		}
+	}
+	for range 3 {
+		for _, x := range d {
+			sync(x)
+			check()
+		}
+	}
+	var first string
+	for i, x := range d {
+		doc, _ := ctRead(t, x)
+		var have []string
+		seen := map[string]int{}
+		for _, c := range doc.Identities {
+			have = append(have, fmt.Sprintf("%d:%s:%s", c.ID, c.Tag, c.Name))
+			seen[c.Tag]++
+		}
+		if i == 0 {
+			first = strings.Join(have, " ")
+		} else if got := strings.Join(have, " "); got != first {
+			t.Errorf("computer %s ends with %s, A with %s", fzDev2Name(i), got, first)
+		}
+		for tag := range made {
+			if seen[tag] == 0 || seen[tag] != 1 && !forgot {
+				t.Errorf("computer %s: container %s is there %d times: %v", fzDev2Name(i), tag, seen[tag], have)
+			}
+		}
+	}
+	if t.Failed() {
+		t.Log(strings.Join(history, "\n"))
 	}
 }

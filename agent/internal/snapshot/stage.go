@@ -293,6 +293,9 @@ func walk(profileDir string, pol *policy.Policy, backup bool, fn func(rel string
 		}
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
+			if rel == ContainerMoveDir {
+				return filepath.SkipDir // foxsync's own, half-built files (DESIGN section 68)
+			}
 			if uuid, ok := extOriginUUID(rel); ok && !backup {
 				if secret == nil {
 					secret = passwordManagerUUIDs(profileDir)
@@ -585,6 +588,32 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 	}
 	ok = true
 	return s, nil
+}
+
+// Rewrite replaces the staged content of rel by what fn makes of it; fn returning nil leaves it as it is. Such a
+// file is never taken from the file index again: its staged content is not the file's.
+func (s *Staged) Rewrite(rel string, fn func([]byte) ([]byte, error)) error {
+	f := s.Files[rel]
+	if f == nil || f.readPath() == "" {
+		return nil
+	}
+	b, err := os.ReadFile(f.readPath())
+	if err != nil {
+		return err
+	}
+	out, err := fn(b)
+	if err != nil || out == nil {
+		return err
+	}
+	p := filepath.Join(s.Dir, "rewritten-"+strings.ReplaceAll(rel, "/", "-"))
+	if err := os.WriteFile(p, out, 0o600); err != nil {
+		return err
+	}
+	f.StagePath, f.SrcPath, f.Size, f.Reused, f.Plain = p, "", int64(len(out)), false, false
+	if r := s.rec[rel]; r != nil {
+		r.Unsafe = true
+	}
+	return nil
 }
 
 // readPath is where the file's bytes can be read now: the staged copy, or the live source of a

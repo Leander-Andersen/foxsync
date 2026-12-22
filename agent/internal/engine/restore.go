@@ -118,6 +118,9 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	if in, why := inUse(m.Path); in {
 		return nil, &ErrInUse{Why: why}
 	}
+	if err := e.finishContainerMove(m); err != nil {
+		return nil, err
+	}
 	// The file index describes the files as they are now. It is dropped (the files change under it), but this restore
 	// still uses it: files whose stat signature still matches need not be copied and hashed again (PF-8).
 	idx := e.loadIndex(m)
@@ -138,6 +141,14 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	if err != nil {
 		return nil, fmt.Errorf("backup failed, nothing was changed: %w", err)
 	}
+	// containers that change their number take their cookies and site data along before containers.json is written
+	containers := e.moveContainersForRestore(ctx, m, layers[policy.Common], backup)
+	if containers.failed != "" {
+		if unstageable == nil {
+			unstageable = map[string]string{}
+		}
+		unstageable[containersFile] = containers.failed
+	}
 	materialise := snapshot.Materialise
 	if isChromium(m) {
 		materialise = snapshot.MaterialiseChromium
@@ -148,6 +159,9 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 		Unchanged: unchangedOnDisk(m.Path, idx), Unstageable: unstageable,
 	})
 	if err != nil {
+		return nil, fmt.Errorf("restore failed part-way (backup: %s): %w", backup, err)
+	}
+	if err := containers.keepLocal(m.Path); err != nil {
 		return nil, fmt.Errorf("restore failed part-way (backup: %s): %w", backup, err)
 	}
 	for _, f := range res.Kept {
@@ -197,6 +211,12 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 		}
 		_ = e.St.SetPulled(m.Key(), layer, base)
 	}
+	if _, ok := layers[policy.Common]; ok && containers.failed == "" && !isChromium(m) {
+		e.St.DropFolded(m.Key(), containersRecord) // the profile and the server use the same numbers now
+	}
+	if len(containers.kept) > 0 {
+		delete(fingerprint, policy.Common) // this computer has containers the snapshot lacks: the next push sends them
+	}
 	e.recordApplied(ctx, m, fingerprint, layers, pre, idx)
 	_ = e.St.SetTime("apply", m.Key(), time.Now().UnixMilli())
 	return &RestoreResult{Backup: backup, Applied: applied, Apply: res}, nil
@@ -212,7 +232,7 @@ func (e *Engine) backupProfile(m state.Mapping) (string, error) {
 	if err := fsutil.MkdirPrivate(e.St.BackupDir()); err != nil {
 		return "", err
 	}
-	name := fmt.Sprintf("%s-%s-%s.tar.gz", m.LogicalID, unsafeName.ReplaceAllString(filepath.Base(m.Path), "_"), time.Now().UTC().Format("20060102T150405Z"))
+	name := backupName(m) + ".tar.gz"
 	final := filepath.Join(e.St.BackupDir(), name)
 	f, err := os.OpenFile(final+".part", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -285,21 +305,28 @@ func (e *Engine) backupProfile(m state.Mapping) (string, error) {
 	return final, nil
 }
 
-// rotateBackups keeps the newest n backups of this logical profile (only our own tarballs).
+func backupName(m state.Mapping) string {
+	return fmt.Sprintf("%s-%s-%s", m.LogicalID, unsafeName.ReplaceAllString(filepath.Base(m.Path), "_"), time.Now().UTC().Format("20060102T150405Z"))
+}
+
+// rotateBackups keeps the newest n backups of this logical profile (only our own tarballs, and as many folders with the
+// files a renumbering of containers moved, DESIGN section 68).
 func (e *Engine) rotateBackups(pid string, n int) {
 	ents, err := os.ReadDir(e.St.BackupDir())
 	if err != nil {
 		return
 	}
-	var mine []string
-	for _, de := range ents {
-		if strings.HasPrefix(de.Name(), pid+"-") && strings.HasSuffix(de.Name(), ".tar.gz") {
-			mine = append(mine, de.Name())
+	for _, suffix := range []string{".tar.gz", containersArchive} {
+		var mine []string
+		for _, de := range ents {
+			if strings.HasPrefix(de.Name(), pid+"-") && strings.HasSuffix(de.Name(), suffix) {
+				mine = append(mine, de.Name())
+			}
 		}
-	}
-	sort.Strings(mine)
-	for i := 0; i < len(mine)-n; i++ {
-		_ = os.Remove(filepath.Join(e.St.BackupDir(), mine[i]))
+		sort.Strings(mine)
+		for i := 0; i < len(mine)-n; i++ {
+			_ = os.RemoveAll(filepath.Join(e.St.BackupDir(), mine[i]))
+		}
 	}
 }
 

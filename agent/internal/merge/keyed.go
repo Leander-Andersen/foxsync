@@ -3,7 +3,6 @@ package merge
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"foxsync/internal/chromium"
 	"os"
 	"path/filepath"
@@ -46,51 +45,34 @@ func compact(v json.RawMessage) string {
 
 // containers.json: {"version":N,"lastUserContextId":N,"identities":[{"userContextId":N,...}]}
 func (m *merger) mergeContainers(b, l, r []byte) ([]byte, error) {
-	var docs [3]jobj
-	var idents [3]jobj
+	var docs [3]*ContainerDoc
 	for i, src := range [][]byte{b, l, r} {
-		o, err := parseObj(src)
+		d, err := ParseContainers(src)
 		if err != nil {
 			return nil, err
 		}
-		docs[i] = o
+		docs[i] = d
+	}
+	base, local, remote := docs[0], docs[1], docs[2]
+	known := map[int64]bool{}
+	for _, id := range base.Numbers() {
+		known[id] = true
+	}
+	// a number that is not in the base does not say that both sides mean the same container
+	ren := SameContainers(known, base.Ceiling(), local, remote)
+	local.Renumber(ren)
+	var idents [3]jobj
+	var lastMax int64 // derived counter: never lower than any side's
+	for i, d := range docs {
 		idents[i] = jobj{}
-		if raw, ok := o["identities"]; ok {
-			var arr []json.RawMessage
-			if err := json.Unmarshal(raw, &arr); err != nil {
-				return nil, err
-			}
-			for _, e := range arr {
-				var h struct {
-					ID *int64 `json:"userContextId"`
-				}
-				if json.Unmarshal(e, &h) != nil || h.ID == nil {
-					return nil, fmt.Errorf("identity without userContextId")
-				}
-				idents[i][strconv.FormatInt(*h.ID, 10)] = e
-			}
+		for id, e := range d.ids {
+			idents[i][strconv.FormatInt(id, 10)] = e
 		}
-		delete(o, "identities")
-	}
-	top := m.mergeRawMap("containers.json", docs[0], docs[1], docs[2], m.keyedOpts(false))
-	// derived counters: never lower than any side's
-	var lastMax int64
-	for _, d := range docs[1:] {
-		var n int64
-		if json.Unmarshal(d["lastUserContextId"], &n) == nil && n > lastMax {
-			lastMax = n
+		if i > 0 {
+			lastMax = max(lastMax, d.Ceiling())
 		}
 	}
-	for id := range idents[1] {
-		if n, _ := strconv.ParseInt(id, 10, 64); n > lastMax && n < 4294967295 {
-			lastMax = n
-		}
-	}
-	for id := range idents[2] {
-		if n, _ := strconv.ParseInt(id, 10, 64); n > lastMax && n < 4294967295 {
-			lastMax = n
-		}
-	}
+	top := m.mergeRawMap("containers.json", base.top, local.top, remote.top, m.keyedOpts(false))
 	top["lastUserContextId"], _ = json.Marshal(lastMax)
 	merged := m.mergeRawMap("containers.json", idents[0], idents[1], idents[2], m.keyedOpts(true))
 	ids := keysOf(merged)
@@ -104,7 +86,11 @@ func (m *merger) mergeContainers(b, l, r []byte) ([]byte, error) {
 		arr = append(arr, merged[id])
 	}
 	top["identities"], _ = json.Marshal(arr)
-	return json.Marshal(top)
+	out, err := json.Marshal(top)
+	if err == nil && len(ren) > 0 {
+		m.renumber = ren
+	}
+	return out, err
 }
 
 // handlers.json: {"defaultHandlersVersion":{..},"mimeTypes":{type:{..}},"schemes":{scheme:{..}}}
