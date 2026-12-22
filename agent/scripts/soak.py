@@ -26,7 +26,7 @@ async function opfs(set){const d=await navigator.storage.getDirectory();if(set){
  try{return await (await (await d.getFileHandle('f')).getFile()).text()}catch(e){if(e.name==='NotFoundError')return null;throw e}}
 const H={
  async local(v){if(v)await browser.storage.local.set({state:v});return (await browser.storage.local.get('state')).state||null},
- async idb(v){const d=await db();if(v){const t=d.transaction('s','readwrite');t.objectStore('s').put({...v,blob:new Blob([v.rev.repeat(120000)])},'state');await new Promise((ok,no)=>{t.oncomplete=ok;t.onerror=()=>no(t.error)})}
+ async idb(v){const d=await db();if(v){const t=d.transaction('s','readwrite');t.objectStore('s').put({...v,blob:new Blob([v.rev.repeat(120000)])},'state');await new Promise((ok,no)=>{t.oncomplete=ok;t.onabort=()=>no(t.error||'aborted');t.onerror=(e)=>no(e.target.error||t.error||'error without a reason')})}
   const r=await rq(d.transaction('s').objectStore('s').get('state'));d.close();if(!r)return null;const x=await r.blob.text();return {rev:r.rev,keys:r.keys,blobok:x===r.rev.repeat(120000)}},
  async ls(v){if(v)localStorage.setItem('state',JSON.stringify(v));return JSON.parse(localStorage.getItem('state'))},
  async opfs(v){return opfs(v)},
@@ -42,7 +42,7 @@ PAGE = b"<!doctype html><title>soak</title><p>soak"
 SITE = """const [v,done]=arguments;(async()=>{const o={};const w=window;
 const rq=q=>new Promise((ok,no)=>{q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});
 try{if(v)w.localStorage.setItem('k',v);else w.localStorage.setItem('p','1');o.ls=w.localStorage.getItem('k')}catch(e){o.lsErr=String(e)}
-try{const q=w.indexedDB.open('site',1);q.onupgradeneeded=()=>q.result.createObjectStore('s');const d=await rq(q);if(v){const t=d.transaction('s','readwrite');t.objectStore('s').put(new Blob([v.repeat(100000)]),'b');await new Promise((ok,no)=>{t.oncomplete=ok;t.onerror=()=>no(t.error)})}
+try{const q=w.indexedDB.open('site',1);q.onupgradeneeded=()=>q.result.createObjectStore('s');const d=await rq(q);if(v){const t=d.transaction('s','readwrite');t.objectStore('s').put(new Blob([v.repeat(100000)]),'b');await new Promise((ok,no)=>{t.oncomplete=ok;t.onabort=()=>no(t.error||'aborted');t.onerror=(e)=>no(e.target.error||t.error||'error without a reason')})}
 const b=await rq(d.transaction('s').objectStore('s').get('b'));d.close();if(b){const x=await b.text();const tk=x.slice(0,b.size/100000);o.idb=x===tk.repeat(100000)?tk:'BADBLOB'}else o.idb=null}catch(e){o.idbErr=String(e)}
 try{const c=await w.caches.open('c');if(v)await c.put('/c',new w.Response(v));const r=await c.match('/c');o.cache=r?await r.text():null}catch(e){o.cacheErr=String(e)}
 done(o)})();"""
