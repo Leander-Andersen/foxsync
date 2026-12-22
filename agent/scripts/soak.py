@@ -880,7 +880,7 @@ def main():
         print("  %dx seed %s: %s" % (len(g), ",".join(str(s) for s, _ in g[:3]), g[0][1][:300]))
     notes = {}
     for seed, n in results_soft:
-        notes.setdefault(signature(n), []).append((seed, n))
+        notes.setdefault((known(n), signature(n)), []).append((seed, n))  # an unknown note is never hidden behind a known one
     for g in sorted(notes.values(), key=len, reverse=True):
         print("  %s %dx seed %s: %s" % ("known" if known(g[0][1]) else "NEW", len(g), ",".join(str(s) for s, _ in g[:3]), g[0][1][:250]))
     new = [n for _, n in results_soft if not known(n)]
