@@ -281,20 +281,27 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return cmdKey(ctx, st, rest, out)
 	case "install-service", "uninstall-service":
 		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
-		method := fs.String("method", "", "systemd|cron|autostart|task (default: first that works; task on Windows)")
+		method := fs.String("method", "", service.Methods()+" (default: first that works)")
 		dry := fs.Bool("dry-run", false, "show what would be done")
 		if _, err := parse(fs, rest); err != nil {
 			return err
 		}
 		if cmd == "uninstall-service" {
+			// marked first: stopping takes a moment, and the tray must not put the service back meanwhile
+			had := service.OptOut(st.Env, "service")
+			if !*dry {
+				_ = service.SetOptOut(st.Env, "service", true)
+			}
 			done, err := service.Uninstall(st.Env, service.Options{DryRun: *dry})
+			if err != nil && !*dry && !had {
+				_ = service.SetOptOut(st.Env, "service", false)
+			}
 			if dd, derr := desktop.Remove(st.Env, *dry); derr == nil {
 				done = append(done, dd...)
 			} else if err == nil {
 				err = derr
 			}
 			if !*dry && err == nil { // removed on purpose: foxsync must not put them back by itself
-				_ = service.SetOptOut(st.Env, "service", true)
 				_ = service.SetOptOut(st.Env, "desktop", true)
 			}
 			for _, d := range done {
@@ -1245,9 +1252,14 @@ func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, p
 		return err
 	}
 	defer unlock()
+	if service.StopRequested(st.Env) {
+		return nil // being stopped: a program that just restarted itself leaves too
+	}
 	// which process holds the lock: foxsync doctor on Windows cannot ask the system for that (best effort)
 	_ = fsutil.WriteFileAtomic(st.DataPath("daemon.pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
 	o := daemon.Options{Log: errw, Tick: tick, Version: version, NotifyAt: daemonNotifyAt(st)}
+	o.StopRequested = func() bool { return service.StopRequested(st.Env) }
+	o.StopSoft = service.StopSoft
 	// a binary installed by hand (foxsync update, the GUI, the tray, --rollback) is picked up within a tick
 	o.Restart = func(log func(string, ...any)) { restartSelf(st, log) }
 	o.BinaryReplaced = func() bool { return release.Replaced(exePath) }

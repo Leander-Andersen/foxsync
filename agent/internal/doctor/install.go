@@ -269,6 +269,18 @@ func (r *run) checkRunning(id, lock, what string, enrolled bool) {
 	switch state {
 	case platform.LockHeld:
 		r.bg = bgRunning
+		// Windows: removing the task does not end what it started (an older uninstall-service left it running)
+		if on, off := e.Autostart(); id == "install.background_sync" && e.GOOS == "windows" && on == "" && off == "" {
+			who := ""
+			if b, err := os.ReadFile(filepath.Join(e.St.Env.DataDir, "daemon.pid")); err == nil {
+				if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && pid > 0 {
+					who = " (process " + strconv.Itoa(pid) + ")"
+				}
+			}
+			r.warn(id, GInstall, "", what+" is running"+who+" although no service is installed that starts it.",
+				"To stop it: foxsync uninstall-service. To have it start when you sign in: foxsync install-service")
+			return
+		}
 		r.pass(id, GInstall, "", what+" is running.")
 	case platform.LockFree:
 		r.bg = bgStopped

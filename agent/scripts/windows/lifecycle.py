@@ -293,14 +293,40 @@ def main():
               and sha(GUI) == sha(v1["foxsyncw-windows-amd64.exe"]), o)
         doctor("after rollback")
 
-        print("== uninstall", flush=True)
+        print("== uninstall after a self-update", flush=True)
+        # the daemon that restarts itself after an update is no longer the task's: ending the task would not reach it
+        publish("0.90.1", v2, state)
+        old = [d[0] for d in daemons()]
+        rc, o = sh([EXE, "update"])
+        check("update again, daemon running", rc == 0 and version() == "0.90.1", o)
+        check("the update message has no Linux words", not re.search(r"cron|autostart|systemd|daemon", o, re.I), o)
+        check("the daemon restarted itself", bool(until(90, lambda: daemons() and not any(d[0] in old for d in daemons()))), running())
+        sh(["schtasks", "/End", "/TN", "foxsync"])
+        time.sleep(3)
         had = [d[0] for d in daemons()]
+        check("the restarted daemon is outside the task (/End does not reach it)", len(had) == 1, running())
+        log = DIR + r"\daemon.log"
+        began = time.time()
         rc, o = sh([EXE, "uninstall-service"])
         print("    " + o.strip().replace("\n", "\n    "), flush=True)
-        check("uninstall-service", rc == 0, o)
+        note("uninstall-service took %.1fs" % (time.time() - began))
+        check("uninstall-service", rc == 0 and "stopped the background sync" in o, o)
+        check("uninstall output has no Linux words", not re.search(r"cron|autostart|systemd|daemon", o, re.I), o)
         check("task removed", task_xml() is None)
         check("Run key removed", reg(RUNKEY, "foxsync tray") is None)
         check("uninstall-service stops the running daemon", not daemons(), "still running: %s (before: %s)" % (daemons(), had))
+        tail = open(log, errors="replace").read().splitlines()[-3:]
+        check("it left in an orderly way, not ended", any("asked to" in l for l in tail), tail)
+        rc, o = sh([EXE, "install-service"])
+        print("    " + o.strip().replace("\n", "\n    "), flush=True)
+        check("install-service without a desktop sign-in does not say started", "and started" not in o and "next sign-in" in o, o)
+        sh([EXE, "uninstall-service"])
+        subprocess.Popen([GUI, "daemon"], env=ENV)
+        until(20, daemons)
+        rc, o = doctor("with a daemon and no service")
+        check("doctor names a background sync without a service", "no service is installed" in o, o)
+        rc, o = sh([EXE, "uninstall-service"])
+        check("uninstall-service stops it although there was no task", "stopped the background sync" in o and not daemons(), o)
         rc, o = doctor("after uninstall")
         left = [x for x, there in (
             ("program folder: " + ", ".join(sorted(os.listdir(DIR))) if os.path.exists(DIR) else "", os.path.exists(DIR)),

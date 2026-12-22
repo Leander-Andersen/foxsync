@@ -15,8 +15,9 @@ func TestFailedTaskRegistrationLeavesNoMarker(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("FOXSYNC_HOME", "") // a "real system": the (fake) Task Scheduler is called
 	env := paths.Env{Home: home, DataDir: filepath.Join(home, "data")}
-	old := schtasks
-	defer func() { schtasks = old }()
+	old, wait := schtasks, startWait
+	defer func() { schtasks, startWait = old, wait }()
+	startWait = 0 // nothing ever starts here
 
 	var xmlArg string
 	schtasks = func(args ...string) ([]byte, error) {
