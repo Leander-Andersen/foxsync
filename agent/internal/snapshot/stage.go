@@ -312,6 +312,9 @@ func walk(profileDir string, pol *policy.Policy, backup bool, fn func(rel string
 			return nil // symlinks (lock), sockets, ...
 		}
 		res := classify(rel)
+		if backup && strings.HasPrefix(rel, dnrDir) && strings.HasSuffix(rel, dnrExt) {
+			res = policy.Result{Target: policy.Native} // synced under the add-on's id (dnr.go): kept before a restore writes over it
+		}
 		if res.Target == policy.Exclude {
 			return nil
 		}
@@ -577,6 +580,9 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 	s.assembleExts(extFiles, uuids, pol, opts)
 	s.mapDeferredExt(uuids)
 	s.dropBrokenUnits(profileDir, uuids)
+	if err := s.stageRules(profileDir, uuids); err != nil {
+		return nil, err
+	}
 	if f, has := s.Files["places.sqlite"]; has && f.Reused {
 		s.Bookmarks = opts.Index.Bookmarks
 	} else if has {
@@ -757,7 +763,7 @@ func (s *Staged) CarryDeferred(man, base *Manifest, target string) {
 	}
 	// files that stopped syncing (DESIGN section 63) stay in the snapshot: absent, they are a deletion for older versions
 	for rel, e := range base.Files {
-		if policy.BrowserOwnFile(rel) {
+		if _, have := man.Files[rel]; !have && policy.BrowserOwnFile(rel) {
 			man.Files[rel] = e
 		}
 	}
