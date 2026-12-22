@@ -167,11 +167,14 @@ func (m *merger) bookmarks(b, l, r *places.Tree) *places.Tree {
 				m.conflictAt("bookmark", g, "remote", nil, rn.Modified/1_000_000, lt/1_000_000)
 			}
 		}
-		// a node only one side has, against a newer tombstone of the other side: deleted
-		if bok == false && pick == "l" && !rok && rtok && rt > ln.Modified && !root {
+		// a node only one side has, against a newer tombstone of the other side: deleted. A tombstone the base already
+		// had is no news: the node was put back after that deletion (the edit won a conflict, "use this computer's copy",
+		// a restore), however old its own date is.
+		bt := b.Tombstones[g]
+		if !bok && pick == "l" && !rok && rtok && rt > max(ln.Modified, bt) && !root {
 			continue
 		}
-		if bok == false && pick == "r" && !lok && ltok && lt > rn.Modified && !root {
+		if !bok && pick == "r" && !lok && ltok && lt > max(rn.Modified, bt) && !root {
 			continue
 		}
 		n := ln
