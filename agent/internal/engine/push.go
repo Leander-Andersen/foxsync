@@ -406,6 +406,9 @@ func (e *Engine) carryBase(m state.Mapping, st *snapshot.Staged, l layerSpec, ma
 			man.Bookmarks = baseM.Bookmarks
 		}
 	}
+	if man.Fam == "" { // Chromium prefs have their own rules
+		man.SkipPref = func(name string) bool { return e.Pol.ClassifyPref(name) == policy.Exclude }
+	}
 	st.CarryDeferred(man, baseM, l.Target)
 	snapshot.CarryUnstorable(man, baseM)
 }

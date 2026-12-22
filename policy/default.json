@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "auto_update": true,
   "retention": {
     "keep_all_days": 30,
@@ -462,6 +462,36 @@
       "match": "pref:services.settings.clock_skew_seconds",
       "target": "exclude",
       "comment": "Remote Settings measured clock difference to the server, device-local"
+    },
+    {
+      "match": "pref:services.settings.*.last_check",
+      "target": "exclude",
+      "comment": "when each Remote Settings collection was last polled, rewritten by the browser on every poll"
+    },
+    {
+      "match": "pref:extensions.getAddons.cache.lastUpdate",
+      "target": "exclude",
+      "comment": "when the add-on metadata cache was last refreshed"
+    },
+    {
+      "match": "pref:browser.region.update.updated",
+      "target": "exclude",
+      "comment": "when the region was last looked up"
+    },
+    {
+      "match": "pref:browser.contextual-services.contextId.timestamp-in-seconds",
+      "target": "exclude",
+      "comment": "when the browser last made its contextual-services id"
+    },
+    {
+      "match": "pref:captchadetection.lastSubmission",
+      "target": "exclude",
+      "comment": "when captcha statistics were last sent"
+    },
+    {
+      "match": "pref:browser.startup.couldRestoreSession.count",
+      "target": "exclude",
+      "comment": "counter of starts on which restoring the session was possible"
     },
     {
       "match": "pref:places.database.lastMaintenance",

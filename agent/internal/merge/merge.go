@@ -353,7 +353,20 @@ func Merge(base, local, remote *snapshot.Manifest, o Options) (*Result, error) {
 	if out.Layer == "" {
 		out.Layer = local.Layer
 	}
-	out.Prefs = m.prefs(base.Prefs, local.Prefs, remote.Prefs)
+	// prefs that are not synced take no part: nothing to merge, nothing to record, gone from the result
+	synced := func(p map[string]any) map[string]any {
+		if local.SkipPref == nil {
+			return p
+		}
+		out := map[string]any{}
+		for k, v := range p {
+			if !local.SkipPref(k) {
+				out[k] = v
+			}
+		}
+		return out
+	}
+	out.Prefs = m.prefs(synced(base.Prefs), synced(local.Prefs), synced(remote.Prefs))
 	out.Bookmarks = m.bookmarks(base.Bookmarks, local.Bookmarks, remote.Bookmarks)
 	out.Extensions = m.extensions(base.Extensions, local.Extensions, remote.Extensions)
 	out.ExtSchema = max(local.ExtSchema, remote.ExtSchema)
@@ -369,7 +382,7 @@ func Merge(base, local, remote *snapshot.Manifest, o Options) (*Result, error) {
 		return nil, err
 	}
 	out.Decided = mergeDecidedLists(base.Decided, remote.Decided, local.Decided)
-	out.Conflicts = DropDecided(mergeConflictLists(base.Conflicts, remote.Conflicts, local.Conflicts, m.out, o.Now, o.RemoteServerAt), out.Decided)
+	out.Conflicts = dropSkipped(DropDecided(mergeConflictLists(base.Conflicts, remote.Conflicts, local.Conflicts, m.out, o.Now, o.RemoteServerAt), out.Decided), local.SkipPref)
 	return &Result{Manifest: out, NewBlobs: m.newBlob, New: m.out, Notes: m.notes}, nil
 }
 

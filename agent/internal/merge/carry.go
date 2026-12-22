@@ -14,7 +14,7 @@ func Carry(man, base *snapshot.Manifest, now int64) {
 	}
 	man.Decided = append([]snapshot.ConflictEntry(nil), base.Decided...)
 	// a fast-forward push also heals an old head: entries the owner decided and twins do not stay open
-	man.Conflicts = DropDecided(base.Conflicts, base.Decided)
+	man.Conflicts = dropSkipped(DropDecided(base.Conflicts, base.Decided), man.SkipPref)
 	if man.Bookmarks == nil {
 		return
 	}
@@ -43,4 +43,18 @@ func Carry(man, base *snapshot.Manifest, now int64) {
 	t := *man.Bookmarks
 	t.Tombstones = tomb
 	man.Bookmarks = &t
+}
+
+// dropSkipped leaves out the entries about prefs that are not synced any more.
+func dropSkipped(l []snapshot.ConflictEntry, skip func(string) bool) []snapshot.ConflictEntry {
+	if skip == nil {
+		return l
+	}
+	var out []snapshot.ConflictEntry
+	for _, c := range l {
+		if c.Kind != "pref" || !skip(c.Key) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
