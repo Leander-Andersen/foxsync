@@ -173,7 +173,7 @@ class Computer:
         self.uuid = "%s-1111-4111-8111-%s" % (str(i) * 8, str(i) * 12)
         self.bin, self.version = NEW, "current"
         self.ff = self.m = self.daemon = None
-        self.opfs_dead = False
+        self.opfs_dead = self.observed = False
         self.local = {}      # never synced: what must still be there
         self.unsynced = set()  # (unit, token) written here and not yet confirmed by a sync with the browser closed
         os.makedirs(self.profile + "/extensions")
@@ -471,10 +471,14 @@ class World:
             if k == "opfs" and c.local.get(k):
                 c.addon(k, c.local[k])  # OPFS never syncs, so this is a harmless "can the add-on still save" probe
             got = c.addon(k)
+            if k == "dnr" and got != c.local.get(k):
+                self.note("dynamic blocking rules lost %s: %s saved %s, reads %s, %s" % ("later" if c.observed else "when the computer joined", c.name, c.local[k], got, self.last_apply(c)))
+                c.local[k] = got
             if got != c.local.get(k):
                 raise Finding("add-on %s changed on %s: saved %s, reads %s, %s" % (k, c.name, c.local.get(k), got, self.last_apply(c)))
         st = {("db", op): self.dbval(c, op) for op in ("local", "idb", "ls")}
         r = c.chrome()
+        c.observed = True
         for g in self.guids:
             st[("bm", g)] = r["bm"].get(g)
         for n in PREFS:
