@@ -131,3 +131,25 @@ func TestRealConflictsAreStillRecorded(t *testing.T) {
 		}
 	}
 }
+
+// Content that is damaged for good must not stop this layer's pushes forever; only a failure that may pass does.
+func TestDamagedContentDoesNotStopAMerge(t *testing.T) {
+	s := newStickRig(t)
+	if err := s.a.SyncProfile(s.ctx, s.ma).Err; err != nil {
+		t.Fatal(err)
+	}
+	dropCache(t, s.a)
+	id := s.headBlob()
+	good := s.ms.blobs[id]
+	s.ms.blobs[id] = []byte("damaged")
+	st := &engStore{ctx: s.ctx, e: s.a}
+	if _, err := st.Get(id); err == nil || st.err != nil {
+		t.Errorf("damaged: err=%v, stops the push: %v", err, st.err)
+	}
+	s.ms.blobs[id] = good
+	stop := s.failPath("/api/blobs/"+id, 0, transientFaults["server error"])
+	defer stop()
+	if _, err := st.Get(id); err == nil || st.err == nil {
+		t.Errorf("server error: err=%v, stops the push: %v", err, st.err)
+	}
+}

@@ -246,9 +246,27 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 		return res, err
 	}
 
+	// Password manager entries of the snapshot this one is committed on travel along unchanged (DESIGN section 61). man
+	// and raw stay without them: they are what is compared and merged.
+	parentM := baseM
+	if folded != nil {
+		// unreadable (nil): the commit cannot succeed, the head has moved on; it merges below
+		if parentM, err = e.loadParent(ctx, m.LogicalID, l.Name, base); err != nil {
+			return res, err
+		}
+	}
+	up, err := e.carryFrozen(ctx, man, parentM)
+	if err != nil {
+		return res, err
+	}
+	upRaw, err := up.Marshal()
+	if err != nil {
+		return res, err
+	}
+
 	// Upload the blobs the server lacks. This is also done when the commit is about to lose a
 	// race: a later merge can reuse them.
-	manID := e.Keys.BlobID(raw)
+	manID := e.Keys.BlobID(upRaw)
 	ids := make([]string, 0, len(refs)+1)
 	for _, r := range refs {
 		ids = append(ids, r.ID)
@@ -262,7 +280,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 		return res, err
 	}
 	if missing[manID] {
-		ct, err := e.sealManifest(raw)
+		ct, err := e.sealManifest(upRaw)
 		if err != nil {
 			return res, err
 		}
@@ -272,7 +290,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 		e.cacheBlob(manID, ct) // the next round's LoadManifest(base) finds it locally (PF-13)
 	}
 
-	req := api.CommitReq{ManifestBlob: manID, Size: man.Size(), Blobs: append(man.Blobs(), manID)}
+	req := api.CommitReq{ManifestBlob: manID, Size: up.Size(), Blobs: append(up.Blobs(), manID)}
 	if base != "" {
 		req.Base = &base
 	}

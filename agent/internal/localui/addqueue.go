@@ -31,6 +31,8 @@ type addItem struct {
 	// Line is the latest progress line of a running job.
 	Line  string `json:"line"`
 	Error string `json:"error,omitempty"`
+	// Notes: what is left for the person to do after a finished add (add-ons to sign in to).
+	Notes []string `json:"notes,omitempty"`
 }
 
 type addQueue struct {
@@ -87,7 +89,7 @@ func (q *addQueue) retry(id int) bool {
 	defer q.mu.Unlock()
 	for _, i := range q.items {
 		if i.ID == id && i.State == qFailed {
-			i.State, i.Line, i.Error = qWaiting, "", ""
+			i.State, i.Line, i.Error, i.Notes = qWaiting, "", "", nil
 			return true
 		}
 	}
@@ -187,7 +189,11 @@ func (s *Server) runAdd(it *addItem) error {
 		return err
 	}
 	s.addq.update(it, func(i *addItem) { i.Line = "Creating the " + i.Family + " variant" })
-	_, err = s.createVariant(ctx, e, it.LogicalID, it.Family)
+	out, err := s.createVariant(ctx, e, it.LogicalID, it.Family)
+	if err == nil {
+		notes, _ := out["sign_in"].([]string)
+		s.addq.update(it, func(i *addItem) { i.Notes = notes })
+	}
 	return err
 }
 
@@ -201,7 +207,7 @@ func (s *Server) createVariant(ctx context.Context, e *engine.Engine, logicalID,
 		return nil, err
 	}
 	_ = e.ReportVariants(ctx)
-	return map[string]any{"created": res.Created, "path": res.Mapping.Path, "warnings": res.Warnings}, nil
+	return map[string]any{"created": res.Created, "path": res.Mapping.Path, "warnings": res.Warnings, "sign_in": res.SignIn}, nil
 }
 
 func (s *Server) queueRoutes(mux *http.ServeMux) {

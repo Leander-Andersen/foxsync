@@ -433,14 +433,17 @@ function LinkDialog({ p, onClose }: { p: LocalProfile; onClose: () => void }) {
     );
     if (r) {
       await refresh();
+      const signIn = ((r.sign_in as string[] | null) ?? []).map((n) => ` ${n}.`).join("");
       toast(
-        empty
+        (empty
           ? `${p.name} was filled from the synced profile and linked.`
           : r.transfer_pending
             ? `Linked ${p.name}. foxsync joins the synced profile by itself as soon as ${familyName(p.family)} is closed.`
             : r.transferred
               ? `Linked ${p.name} and ${r.transferred === "merge" ? "merged it with" : "replaced it by"} the synced profile (a backup was taken first).`
-              : `Linked ${p.name}. Use Sync now on its page to upload it.`,
+              : `Linked ${p.name}. Use Sync now on its page to upload it.`) + signIn,
+        false,
+        signIn !== "",
       );
       onClose();
       go("/profile/" + r.logical_id);

@@ -18,6 +18,7 @@ export interface QItem {
   /** the latest progress line of a running job */
   line: string;
   error?: string;
+  notes?: string[];
 }
 
 let items: QItem[] = [];
@@ -30,7 +31,7 @@ const emit = () => subs.forEach((f) => f());
 
 export const isActive = (i: QItem) => i.state === "waiting" || i.state === "working";
 
-const fromDto = (d: QueueItemDto): QItem => ({ id: d.id, logicalId: d.logical_id, name: d.name, family: d.family, state: d.state, line: d.line, error: d.error });
+const fromDto = (d: QueueItemDto): QItem => ({ id: d.id, logicalId: d.logical_id, name: d.name, family: d.family, state: d.state, line: d.line, error: d.error, notes: d.notes });
 
 /** Reads the agent's queue, tells the user what finished since the last read, and keeps polling while work is left. */
 export async function syncQueue(): Promise<void> {

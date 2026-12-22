@@ -13,6 +13,7 @@ import (
 	"foxsync/internal/discover"
 	"foxsync/internal/fsutil"
 	"foxsync/internal/platform"
+	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
 )
 
@@ -388,6 +389,7 @@ func (e *Engine) CopyIntoNewProfile(ctx context.Context, sel, family, name, root
 	}
 	res.Restore = rr
 	res.Warnings = append(res.Warnings, rr.Apply.Warnings...)
+	res.Warnings = append(res.Warnings, snapshot.SignInNotices(dir)...)
 	res.Warnings = append(res.Warnings, "registered in profiles.ini"+groupNote(root)+"; this copy is not linked and never syncs")
 	res.Warnings = withRunningNote(res.Warnings, root, family)
 	return res, nil

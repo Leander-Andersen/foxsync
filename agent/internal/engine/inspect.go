@@ -196,13 +196,21 @@ func (e *Engine) printExcludedExt(profileDir string, sizes []ExtSize) {
 	}
 	var total int64
 	for _, x := range ex {
-		total += x.Bytes
+		if !x.PasswordManager {
+			total += x.Bytes
+		}
 	}
-	e.printf("  skipped (cache): %s on this device, not synced (the extension rebuilds it)\n", humanBytes(total))
+	if total > 0 {
+		e.printf("  skipped (cache): %s on this device, not synced (the extension rebuilds it)\n", humanBytes(total))
+	}
 	for _, x := range ex {
 		name := names[x.ID]
 		if name == "" {
 			name = x.ID
+		}
+		if x.PasswordManager {
+			e.printf("  ext   %-40s %-28.28s skipped (password manager data) %9s in %d file(s)\n", x.ID, name, humanBytes(x.Bytes), x.Files)
+			continue
 		}
 		e.printf("  ext   %-40s %-28.28s skipped (cache) %9s in %d file(s): %s\n", x.ID, name, humanBytes(x.Bytes), x.Files, strings.Join(x.Databases, ", "))
 	}

@@ -15,14 +15,15 @@ const extStoragePrefix = "storage/default/moz-extension+++"
 // splitExtStorageRel splits "storage/default/moz-extension+++<uuid>[^attrs]/<below>" into the
 // UUID and the path below the origin directory. ok is false for any other path.
 func splitExtStorageRel(rel string) (uuid, below string, ok bool) {
-	if !strings.HasPrefix(rel, extStoragePrefix) {
+	// without letter case: on Windows "Storage/..." is the same folder, and the guard of a restore must see it
+	if len(rel) < len(extStoragePrefix) || !strings.EqualFold(rel[:len(extStoragePrefix)], extStoragePrefix) {
 		return "", "", false
 	}
-	dir, below, found := strings.Cut(strings.TrimPrefix(rel, "storage/default/"), "/")
+	dir, below, found := strings.Cut(rel[len("storage/default/"):], "/")
 	if !found || below == "" {
 		return "", "", false
 	}
-	uuid, _, _ = strings.Cut(strings.TrimPrefix(dir, "moz-extension+++"), "^")
+	uuid, _, _ = strings.Cut(dir[len("moz-extension+++"):], "^")
 	return strings.ToLower(uuid), below, true
 }
 
@@ -56,12 +57,14 @@ type ExcludedExt struct {
 	Databases []string // names of the excluded IndexedDB databases
 	Files     int
 	Bytes     int64
+	// PasswordManager: the whole storage is left out, not just a cache (DESIGN section 61); Databases is empty.
+	PasswordManager bool
 }
 
 // ExcludedExtStorage scans the profile for extension storage that the policy's extidb rules skip,
 // grouped by extension id, largest first. It only reads directory metadata.
 func ExcludedExtStorage(profileDir string, pol *policy.Policy) []ExcludedExt {
-	if pol == nil || !pol.HasExtDBRules() {
+	if pol == nil {
 		return nil
 	}
 	u2id := uuidToIDMap(LocalUUIDs(profileDir))
@@ -89,15 +92,16 @@ func ExcludedExtStorage(profileDir string, pol *policy.Policy) []ExcludedExt {
 				return nil
 			}
 			rel := filepath.ToSlash(r)
-			rule := extStorageExcluded(pol, u2id, rel)
-			if rule == nil {
-				return nil
-			}
 			uuid, _, _ := splitExtStorageRel(rel)
 			id := u2id[uuid]
+			secret := policy.IsPasswordManager(id)
+			rule := extStorageExcluded(pol, u2id, rel)
+			if rule == nil && !secret {
+				return nil
+			}
 			x := byID[id]
 			if x == nil {
-				x = &ExcludedExt{ID: id}
+				x = &ExcludedExt{ID: id, PasswordManager: secret}
 				byID[id] = x
 				dbs[id] = map[string]bool{}
 			}
@@ -105,7 +109,9 @@ func ExcludedExtStorage(profileDir string, pol *policy.Policy) []ExcludedExt {
 				x.Bytes += fi.Size()
 			}
 			x.Files++
-			dbs[id][rule.DBName()] = true
+			if !secret {
+				dbs[id][rule.DBName()] = true
+			}
 			return nil
 		})
 	}

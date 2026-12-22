@@ -33,8 +33,8 @@ type MakeCurrentResult struct {
 }
 
 // commitOver commits a stamped manifest on top of the current head of (lid, layer), retrying once if another device
-// committed in between. The head's manifest is only read for its conflict lists (prepare gets it, nil when it cannot be
-// read: it may be the very snapshot this device refuses). prepare runs again on every attempt with the head that attempt
+// committed in between. The head's manifest is read for its conflict lists (prepare gets it, nil when it is damaged or
+// is the very snapshot this device refuses). prepare runs again on every attempt with the head that attempt
 // commits on, so a decision made at the same moment is not overwritten with the lists of an older head.
 func (e *Engine) commitOver(ctx context.Context, lid, layer string, man *snapshot.Manifest, refs []snapshot.ChunkRef, prepare func(head *snapshot.Manifest)) (id, replaced string, err error) {
 	for attempt := 0; attempt < 3; attempt++ {
@@ -42,21 +42,38 @@ func (e *Engine) commitOver(ctx context.Context, lid, layer string, man *snapsho
 		if err != nil {
 			return "", "", err
 		}
-		if prepare != nil {
-			var hm *snapshot.Manifest
-			if head != "" {
-				if _, _, m, herr := e.LoadHeadManifest(ctx, lid, layer, head); herr == nil {
-					hm = m
+		// The head gives the conflict lists and the password manager entries. A head that cannot be read because of what
+		// it is (gone, damaged) or that this device refuses (rollback) must not block "Make current", the way out of such
+		// a state. A head that only could not be fetched does.
+		var listed, parentM *snapshot.Manifest
+		if head != "" {
+			_, _, hm, herr := e.LoadHeadManifest(ctx, lid, layer, head)
+			_, refused := IsRollback(herr)
+			switch {
+			case herr == nil:
+				listed, parentM = hm, hm
+			case refused || snapshotUnreadable(herr):
+				if parentM, err = e.loadParent(ctx, lid, layer, head); err != nil {
+					return "", "", err
 				}
+			default:
+				return "", "", notRead(herr)
 			}
-			prepare(hm)
 		}
-		if err := e.dropUnavailableLosers(ctx, man); err != nil {
+		if prepare != nil {
+			prepare(listed)
+		}
+		// password manager entries: always the current head's, whatever version is being made current (DESIGN section 61)
+		up, err := e.carryFrozen(ctx, man, parentM)
+		if err != nil {
 			return "", "", err
 		}
-		blobs := man.Blobs() // after prepare: the lists it put in decide what the commit declares
-		e.stamp(man, lid, layer, head)
-		raw, err := man.Marshal()
+		if err := e.dropUnavailableLosers(ctx, up); err != nil {
+			return "", "", err
+		}
+		blobs := up.Blobs() // after prepare: the lists it put in decide what the commit declares
+		e.stamp(up, lid, layer, head)
+		raw, err := up.Marshal()
 		if err != nil {
 			return "", "", err
 		}
@@ -84,7 +101,7 @@ func (e *Engine) commitOver(ctx context.Context, lid, layer string, man *snapsho
 			}
 			e.cacheBlob(manID, ct)
 		}
-		req := api.CommitReq{ManifestBlob: manID, Size: man.Size(), Blobs: ids}
+		req := api.CommitReq{ManifestBlob: manID, Size: up.Size(), Blobs: ids}
 		if head != "" {
 			h := head
 			req.Base = &h
@@ -97,7 +114,7 @@ func (e *Engine) commitOver(ctx context.Context, lid, layer string, man *snapsho
 		if err != nil {
 			return "", "", err
 		}
-		e.noteCommitted(lid, layer, man)
+		e.noteCommitted(lid, layer, up)
 		return id, head, nil
 	}
 	return "", "", errors.New("other computers kept committing to this profile; try again in a moment")
@@ -173,8 +190,9 @@ func (e *Engine) useLocalLayer(ctx context.Context, m state.Mapping, st *snapsho
 	}
 	var baseM *snapshot.Manifest
 	if base != "" {
-		if _, _, bm, err := e.LoadManifest(ctx, m.LogicalID, l.Name, base); err == nil {
-			baseM = bm
+		// without the base, deferred files and bookmarks would be missing from the commit: only a proven loss goes on
+		if baseM, err = e.loadParent(ctx, m.LogicalID, l.Name, base); err != nil {
+			return res, err
 		}
 	}
 	man, refs, err := snapshot.BuildLayer(st, l.Name, l.Target, e.Keys)

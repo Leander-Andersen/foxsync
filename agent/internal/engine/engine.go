@@ -301,7 +301,7 @@ func (e *Engine) blob(ctx context.Context, id string) ([]byte, error) {
 	}
 	pt, err := e.Keys.OpenBlob(id, ct)
 	if err != nil {
-		return nil, fmt.Errorf("blob %s: %w", id[:8], err)
+		return nil, &unreadableError{fmt.Errorf("blob %s: %w", id[:8], err)}
 	}
 	if e.readOnly {
 		return pt, nil

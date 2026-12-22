@@ -271,3 +271,4 @@ edit retention.
 - The GUI could only be opened in the default browser, which is hard when that browser has to be closed. FIXED in 0.11.0: tray "Copy link to foxsync" and `foxsync gui --copy` put a one-time link on the clipboard.
 
 - Resolved conflicts ("Keep current", "Use other side", even after "Restart the browser now") came back on the next sync when a computer's browser was open. FIXED: the computer remembers the manifest it already merged (folded base) and resolved entries stay as hidden decisions (DESIGN 55).
+- Password manager add-ons (Bitwarden) had their stored data synced between computers, one computer's sign-in replacing another's (popup stuck loading). FIXED: the add-on syncs, its data never does; sign in once per computer (DESIGN 61).

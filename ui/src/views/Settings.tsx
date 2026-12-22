@@ -11,6 +11,7 @@ const NEVER = [
   ["Cookies and sessions", "cookies.sqlite, open tabs and windows (sessionstore)"],
   ["Form history and autofill", "formhistory.sqlite, autofill profiles"],
   ["Firefox Account and Sync data", "signedInUser.json and the account preferences"],
+  ["Data of add-ons you sign in to", "Password managers (Bitwarden, 1Password, LastPass, Proton Pass, KeePassXC-Browser and others), authenticators, crypto wallets and VPNs: the add-on syncs, its own storage (sign-in, keys, vault) does not. What an add-on keeps in storage.sync still syncs"],
   ["Website storage and caches", "everything under storage/ except extension storage, cache folders"],
   ["Lock files and database journals", "lock, .parentlock, *-wal, *-shm"],
 ];
@@ -155,7 +156,7 @@ export function Settings({ status }: { status: LocalStatus | null }) {
           </header>
           <div class="card pad">
             <p>
-              <strong>Passwords, cookies and sessions are never synced.</strong> Use a password manager for logins. Everything that is synced is encrypted on your computer before upload; the server never sees plain content.
+              <strong>The browser's saved passwords, cookies and sessions are never synced.</strong> Use a password manager for logins: its add-on is synced without its data, so sign in to it once on each computer. The same goes for known authenticator, crypto wallet and VPN add-ons; set up a wallet or authenticator on each computer yourself. Other add-ons keep their data when they sync, including any sign-in they hold. Everything that is synced is encrypted on your computer before upload; the server never sees plain content.
             </p>
             <ul class="small">
               {NEVER.map(([a, b]) => (

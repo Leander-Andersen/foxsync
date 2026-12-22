@@ -787,13 +787,21 @@ func swapIn(man *snapshot.Manifest, c snapshot.ConflictEntry) error {
 
 // commitManifest uploads a manifest (every chunk it references already is on the server) and commits it on top of parent.
 func (e *Engine) commitManifest(ctx context.Context, lid, layer, parent string, man *snapshot.Manifest) (string, error) {
-	e.stamp(man, lid, layer, parent, man.Gen) // man was read from parent: its generation is the parent's
-	raw, err := man.Marshal()
+	_, _, parentM, err := e.LoadManifest(ctx, lid, layer, parent)
+	if err != nil {
+		return "", err
+	}
+	up, err := e.carryFrozen(ctx, man, parentM)
+	if err != nil {
+		return "", err
+	}
+	e.stamp(up, lid, layer, parent, man.Gen) // man was read from parent: its generation is the parent's
+	raw, err := up.Marshal()
 	if err != nil {
 		return "", err
 	}
 	manID := e.Keys.BlobID(raw)
-	missing, err := e.API.BlobsMissing(ctx, append(man.Blobs(), manID))
+	missing, err := e.API.BlobsMissing(ctx, append(up.Blobs(), manID))
 	if err != nil {
 		return "", err
 	}
@@ -811,9 +819,9 @@ func (e *Engine) commitManifest(ctx context.Context, lid, layer, parent string, 
 			return "", err
 		}
 	}
-	id, err := e.API.Commit(ctx, lid, layer, api.CommitReq{Base: &parent, ManifestBlob: manID, Size: man.Size(), Blobs: append(man.Blobs(), manID)})
+	id, err := e.API.Commit(ctx, lid, layer, api.CommitReq{Base: &parent, ManifestBlob: manID, Size: up.Size(), Blobs: append(up.Blobs(), manID)})
 	if err == nil {
-		e.noteCommitted(lid, layer, man)
+		e.noteCommitted(lid, layer, up)
 	}
 	return id, err
 }

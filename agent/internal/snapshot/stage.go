@@ -258,7 +258,25 @@ func Copies(profileDir string, pol *policy.Policy) func(rel string, size int64) 
 
 // Walk lists the profile's regular files (slash paths) that the policy does not exclude,
 // pruning excluded directories. Symlinks are never followed or synced.
+//
+// The data of password managers is never listed (DESIGN section 61): stage, the file index and the removal of files a
+// snapshot does not have go through here.
 func Walk(profileDir string, pol *policy.Policy, fn func(rel string, abs string, fi fs.FileInfo, res policy.Result) error) error {
+	return walk(profileDir, pol, false, fn)
+}
+
+// WalkBackup is Walk with the password managers' data: what the local copy taken before a restore holds. Never use it
+// for anything that is uploaded.
+func WalkBackup(profileDir string, pol *policy.Policy, fn func(rel string, abs string, fi fs.FileInfo, res policy.Result) error) error {
+	return walk(profileDir, pol, true, fn)
+}
+
+func walk(profileDir string, pol *policy.Policy, backup bool, fn func(rel string, abs string, fi fs.FileInfo, res policy.Result) error) error {
+	classify := pol.ClassifyFile
+	if backup {
+		classify = pol.ClassifyForBackup
+	}
+	var secret map[string]bool // lower-case UUIDs of the password managers, read when the first storage folder shows up
 	return filepath.WalkDir(profileDir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
@@ -275,6 +293,14 @@ func Walk(profileDir string, pol *policy.Policy, fn func(rel string, abs string,
 		}
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
+			if uuid, ok := extOriginUUID(rel); ok && !backup {
+				if secret == nil {
+					secret = passwordManagerUUIDs(profileDir)
+				}
+				if secret[uuid] {
+					return filepath.SkipDir
+				}
+			}
 			if pol.PruneDir(rel) {
 				return filepath.SkipDir
 			}
@@ -283,7 +309,7 @@ func Walk(profileDir string, pol *policy.Policy, fn func(rel string, abs string,
 		if !d.Type().IsRegular() {
 			return nil // symlinks (lock), sockets, ...
 		}
-		res := pol.ClassifyFile(rel)
+		res := classify(rel)
 		if res.Target == policy.Exclude {
 			return nil
 		}
@@ -667,7 +693,9 @@ func (s *Staged) assembleExts(files map[string]*StagedFile, uuids map[string]str
 		if attrs != "" {
 			attrs = "^" + attrs
 		}
-		if ext := s.Exts[uuidToID[uuid]]; ext != nil {
+		// Only storage whose owner is known goes into a record; a UUID that prefs.js does not name is not synced, and a
+		// password manager's never is (the id decides here: prefs.js may have changed since the walk read it).
+		if ext := s.Exts[uuidToID[uuid]]; ext != nil && !policy.IsPasswordManager(uuidToID[uuid]) {
 			ext.Storage[attrs+"|"+parts[1]] = f
 		}
 	}
@@ -692,7 +720,7 @@ func (s *Staged) mapDeferredExt(uuids map[string]string) {
 		if attrs != "" {
 			attrs = "^" + attrs
 		}
-		if id := uuidToID[uuid]; id != "" {
+		if id := uuidToID[uuid]; id != "" && !policy.IsPasswordManager(id) {
 			if s.deferredExt == nil {
 				s.deferredExt = map[string][]string{}
 			}
