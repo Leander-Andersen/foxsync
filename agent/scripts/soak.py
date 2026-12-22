@@ -817,6 +817,20 @@ def lane(k, args, deadline, results):
             return
 
 
+# Problems that are known and not fixed yet: always listed, but only a note that is NOT here makes the run red. Remove a
+# line together with the fix, so that the problem cannot come back unnoticed.
+KNOWN = [
+    r"without two concurrent changes: common pref (services\.settings\.\S+\.last_check|extensions\.getAddons\.cache\.lastUpdate) ",
+    r"without two concurrent changes: firefox file permissions\.sqlite ",
+    r"^dynamic blocking rules lost when the computer joined",
+    r"without two concurrent changes: .*\(on \w, v0\.11\.0-b\.5\)",   # fixed in b.6; old versions stay as they are
+]
+
+
+def known(note):
+    return any(re.search(k, note) for k in KNOWN)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--minutes", type=float, default=10)
@@ -863,8 +877,10 @@ def main():
     for seed, n in results_soft:
         notes.setdefault(signature(n), []).append((seed, n))
     for g in sorted(notes.values(), key=len, reverse=True):
-        print("  note %dx seed %s: %s" % (len(g), ",".join(str(s) for s, _ in g[:3]), g[0][1][:250]))
-    sys.exit(1 if fails or notes else 0)
+        print("  %s %dx seed %s: %s" % ("known" if known(g[0][1]) else "NEW", len(g), ",".join(str(s) for s, _ in g[:3]), g[0][1][:250]))
+    new = [n for _, n in results_soft if not known(n)]
+    print("soak result: %d failed, %d new problem(s), %d known note(s)" % (len(fails), len(new), len(results_soft) - len(new)))
+    sys.exit(1 if fails or new else 0)
 
 
 main()

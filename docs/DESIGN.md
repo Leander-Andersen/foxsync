@@ -3279,5 +3279,14 @@ a time. The browser is asked after every start: can everything still save and re
 anything synced lost without a listed conflict, is there a conflict without two concurrent changes; settle rounds also
 check agreement, quiet uploads and `doctor`. `--seed S` replays one world (timing of daemon and kills can differ).
 `--versions v0.11.0-b.6 --no-upgrade` finds the add-on UUID bug of section 63 in about a minute. Failures (FAIL ends the
-world, NOTE does not) are saved under `$FOXSYNC_SOAK_DIR/failures` with profiles, logs and `actions.log`.
+world, NOTE does not; notes in `KNOWN` are listed but do not make the run red) are saved under `$FOXSYNC_SOAK_DIR/failures` with profiles, logs and `actions.log`.
 Not covered: Chromium, Waterfox, history, logins/cookies, a second add-on, add-on removal/update, releases/self-update.
+
+## 67. One command for all checks (agent/scripts/check.py)
+
+`python3 -I agent/scripts/check.py` runs formatting, vet, the Windows build, the GUI files, the Worker and all Go tests side by
+side, then 160 random sync histories: about a minute on 40 cores. The packages whose tests mostly wait (engine, doctor,
+localui) are built once and spread over several processes; the number of tests that ran must equal the number listed, so
+a crash cannot hide tests. `--e2e "<names>"` adds scenarios, `--full` all of them and 640 histories, `--release` also the
+soak test (section 66). The stages run one after the other because the scenarios have deadlines. A green run deletes its
+work directory; a failed one keeps it. `docs/MAP.md` says where things are.

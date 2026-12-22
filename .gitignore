@@ -6,3 +6,4 @@ node_modules
 *.log
 ui/dist/
 ui/node_modules/
+__pycache__/
