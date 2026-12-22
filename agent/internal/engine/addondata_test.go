@@ -236,3 +236,33 @@ func TestRulesAloneAreAChange(t *testing.T) {
 		t.Fatal("not uploaded")
 	}
 }
+
+// B had A's first rules, went back to 0.11.0-b.7 and up again: b.7 carried A's second rules without writing them. The
+// first ones on B's disk are no newer change.
+func TestRulesAfterARollback(t *testing.T) {
+	r := newAddonRig(t)
+	wrPW(t, r.ma.Path, r.rules("A"), rulesText("one"))
+	r.sync("A")
+	r.sync("B")
+	had, err := r.b.St.HadRules(r.mb.Key(), "common")
+	if err != nil || len(had) != 1 {
+		t.Fatalf("B's record: %v %v", had, err)
+	}
+	wrPW(t, r.ma.Path, r.rules("A"), rulesText("two"))
+	r.sync("A")
+	r.sync("B")
+	// what b.7 leaves behind: the base names "two", the record and the file are those of "one"
+	if err := r.b.St.SetHadRules(r.mb.Key(), "common", had); err != nil {
+		t.Fatal(err)
+	}
+	wrPW(t, r.mb.Path, r.rules("B"), rulesText("one"))
+	old := time.Now().Add(-48 * time.Hour)
+	_ = os.Chtimes(r.path("B", r.rules("B")), old, old)
+	r.sync("B")
+	r.sync("A")
+	for dev, m := range map[string]string{"A": r.ma.Path, "B": r.mb.Path} {
+		if got := rdPW(m, r.rules(dev)); got != rulesText("two") {
+			t.Errorf("%s holds %q", dev, got)
+		}
+	}
+}

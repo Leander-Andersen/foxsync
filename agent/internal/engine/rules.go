@@ -2,7 +2,6 @@ package engine
 
 import (
 	"encoding/json"
-	"slices"
 
 	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
@@ -14,13 +13,25 @@ import (
 
 // noteRules records the rules of this profile's staged files that man holds as well: this copy has really had them.
 func (e *Engine) noteRules(m state.Mapping, layer string, st *snapshot.Staged, local, man *snapshot.Manifest) {
+	had, err := e.St.HadRules(m.Key(), layer)
+	if had == nil {
+		had = map[string]json.RawMessage{}
+	}
+	changed := false
 	for rel := range local.Files {
 		key := "f:" + rel
-		if _, ok := snapshot.RulesID(rel); ok && st.Files[rel] != nil && snapshot.SamePart(key, local.Part(key), man.Part(key)) {
-			if err := e.St.AddHadRules(m.Key(), layer, rel); err != nil {
-				e.warnf("cannot remember which blocking rules %s has: %v", m.Path, err)
-			}
+		if _, ok := snapshot.RulesID(rel); !ok || st.Files[rel] == nil || !snapshot.SamePart(key, local.Part(key), man.Part(key)) {
+			continue
 		}
+		if part := man.Part(key); had[rel] == nil || !snapshot.SamePart(key, had[rel], part) {
+			had[rel], changed = part, true
+		}
+	}
+	if changed {
+		err = e.St.SetHadRules(m.Key(), layer, had)
+	}
+	if err != nil {
+		e.warnf("cannot remember which blocking rules %s has: %v", m.Path, err)
 	}
 }
 
@@ -33,7 +44,10 @@ func (e *Engine) unreceivedRules(m state.Mapping, st *snapshot.Staged, layer str
 	}
 	for rel := range baseM.Files {
 		key := "f:" + rel
-		if _, ok := snapshot.RulesID(rel); !ok || st.Files[rel] == nil || slices.Contains(known, rel) {
+		if _, ok := snapshot.RulesID(rel); !ok || st.Files[rel] == nil {
+			continue
+		}
+		if known[rel] != nil && snapshot.SamePart(key, known[rel], baseM.Part(key)) {
 			continue
 		}
 		if _, ok := had.parts[key]; ok || snapshot.SamePart(key, man.Part(key), baseM.Part(key)) {

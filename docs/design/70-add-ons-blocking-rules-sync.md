@@ -13,7 +13,7 @@ under other computers' names, which Firefox never reads. b.7 stopped syncing the
   that an add-on has no rules and does not read the file. When either fails, nothing is written, the apply says so and the
   entry counts as never received (section 60), so a later apply tries again.
 - **Never received**: a computer on b.7 has the entry in its base without ever having written the file. Each copy records
-  which rules it really had (uploaded from here or written here). An entry of the base that is not in that record is no
+  which rules it really had, with their content (uploaded from here or written here). An entry of the base that is not in that record is no
   base for this computer's own file: the newest file wins, with a listed conflict. A computer without the file keeps the
   entry (no deletion) and gets the rules at its next pull.
 - **Joining** takes the synced profile's rules; this computer's are in the restore backup. A computer with rules of which
