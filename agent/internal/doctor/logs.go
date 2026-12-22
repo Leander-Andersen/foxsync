@@ -6,11 +6,11 @@ import (
 	"io/fs"
 	"os"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"foxsync/internal/api"
 	"foxsync/internal/discover"
 	"foxsync/internal/state"
 	"foxsync/internal/textsafe"
@@ -22,67 +22,14 @@ import (
 type logLine struct {
 	at                          time.Time
 	level, msg, profile, family string
-	network                     bool // the error is that of a request that did not get through
+	network                     bool // the request got no answer, or a 5xx one
+	status, round, version      string
+	installed                   string
 }
 
-// Lines that report a round that went through (matched as the start of the message, but "synced" only as a whole).
-var successPrefixes = []string{"pushed while running", "applied remote changes", "first transfer finished",
-	"synced bookmarks added to the profile", "syncing again after a problem", "first round since the start went through"}
-
-// A request of Go's HTTP client that got no answer reads `Get "https://...": reason`.
-var networkErr = regexp.MustCompile(`(Get|Post|Put|Patch|Delete|Head) "https?://`)
-
-// Lines that end particular problems of a profile (or of the computer), whatever else happens.
-var recoveries = []struct{ line, problem string }{
-	{"encryption key available", "profile skipped: this device does not have its encryption key"},
-	{"native files restored", "linked profile was last opened by the other browser"},
-	{"native files restored", "could not restore native files"},
-	{"cross-browser flag cleared", "linked profile was last opened by the other browser"},
-	{"cross-browser flag cleared", "could not restore native files"},
-	{"the account is enabled again", "the account of this device is disabled"},
-}
-
-const readAgain = "file can be read again and is synced: "
-
-func recovers(s, p logLine) bool {
-	if f, ok := strings.CutPrefix(s.msg, readAgain); ok {
-		return strings.HasPrefix(p.msg, "skipped "+f+":")
-	}
-	for _, r := range recoveries {
-		if strings.HasPrefix(s.msg, r.line) && strings.HasPrefix(p.msg, r.problem) {
-			return true
-		}
-	}
-	return false
-}
-
-// goodTimes are the recorded last good rounds of one profile copy (state.NoteGood), in unix milliseconds.
-type goodTimes struct{ push, sync, poll int64 }
-
-func goodOf(st *state.State, m state.Mapping) goodTimes {
-	return goodTimes{st.Time("goodpush", m.Key()), st.Time("goodsync", m.Key()), st.Time("goodpoll", m.Key())}
-}
-
-// covers: a later good round of a kind that does what failed. A poll only proves that asking the server works, an upload
-// round says nothing about bringing changes in.
-func (g goodTimes) covers(p logLine) bool {
-	var t int64
-	switch {
-	case p.msg == "poll failed" || p.msg == "key lookup failed":
-		t = max(g.push, g.sync, g.poll)
-	case p.msg == "push failed" || p.msg == "push (conflict) failed":
-		t = max(g.push, g.sync)
-	case p.msg == "sync failed" || p.msg == "sync (conflict) failed" || p.msg == "first transfer failed" || p.msg == "bookmark apply failed":
-		t = g.sync
-	default:
-		for _, r := range recoveries[:5] {
-			if strings.HasPrefix(p.msg, r.problem) {
-				t = g.sync
-			}
-		}
-	}
-	return t/1000 > p.at.Unix() // the log has whole seconds
-}
+// A request of Go's HTTP client that got no answer reads `Get "https://...": reason`; one the server failed to serve
+// reads "server returned 5xx".
+var networkErr = regexp.MustCompile(`(Get|Post|Put|Patch|Delete|Head) "https?://|server returned 5[0-9][0-9]`)
 
 // lastFinalSync is when the background sync last began the sync that follows closing the browser.
 func lastFinalSync(lines []logLine, m state.Mapping) (at time.Time) {
@@ -97,18 +44,6 @@ func lastFinalSync(lines []logLine, m state.Mapping) (at time.Time) {
 // Warnings that only say a profile legitimately waits, or how it was set up: no problem to report.
 var waitingMsgs = []string{"profile was never synced and waits for the browser to close",
 	"profile was linked without a recorded choice for the first transfer"}
-
-func isSuccess(msg string) bool {
-	if msg == "synced" {
-		return true
-	}
-	for _, s := range successPrefixes {
-		if strings.HasPrefix(msg, s) {
-			return true
-		}
-	}
-	return false
-}
 
 func isWaiting(msg string) bool {
 	for _, s := range waitingMsgs {
@@ -169,7 +104,12 @@ func parseLogLine(s string) (l logLine, ok bool) {
 	if err != nil {
 		return l, false // a torn line
 	}
-	return logLine{at: at, level: kv["level"], msg: kv["msg"], profile: kv["profile"], family: kv["family"], network: networkErr.MatchString(kv["err"])}, true
+	family := kv["family"]
+	if family == "" {
+		family = kv["linked_as"]
+	}
+	return logLine{at: at, level: kv["level"], msg: kv["msg"], profile: kv["profile"], family: family, network: networkErr.MatchString(kv["err"]),
+		status: kv["status"], round: kv["round"], version: kv["version"], installed: kv["installed"]}, true
 }
 
 // problem is one unrecovered warning or error.
@@ -178,21 +118,10 @@ type problem struct {
 	msg string
 }
 
-// sameProfile: does the success line s prove that the problem line p of the same synced profile was got over? A problem
-// of one browser's copy is not got over by the other browser's success. variants is how many copies are linked here.
-func sameProfile(p, s logLine, variants int) bool {
-	if p.profile != s.profile {
-		return false
-	}
-	if p.family == "" || p.family == s.family {
-		return true
-	}
-	return s.family == "" && variants <= 1 // an older background sync does not name the browser on its success lines
-}
-
-// profileProblems are the warnings and errors of the last 24 hours about one linked profile that no later success line
-// of the same profile got over.
-func profileProblems(lines []logLine, m state.Mapping, variants int, since time.Time, good goodTimes) []problem {
+// profileProblems are the warnings and errors of the last 24 hours about one linked profile that nothing in the table
+// (ends.go) ended. good are the recorded successes of this copy.
+func profileProblems(lines []logLine, m state.Mapping, variants int, since time.Time, good []success) []problem {
+	ok := append(successes(lines), good...)
 	var out []problem
 	for i, p := range lines {
 		if p.profile != m.LogicalID || (p.family != "" && p.family != m.Family) || !p.at.After(since) {
@@ -201,36 +130,35 @@ func profileProblems(lines []logLine, m state.Mapping, variants int, since time.
 		if (p.level != "warn" && p.level != "error") || isWaiting(p.msg) {
 			continue
 		}
-		over := good.covers(p)
-		for _, s := range lines[i+1:] {
-			if (isSuccess(s.msg) || recovers(s, p)) && sameProfile(p, s, variants) {
-				over = true
-				break
-			}
-		}
-		if !over {
+		f := failureOf(i, p)
+		f.family = m.Family // judged for this copy: a line without a browser counts for each until that one gets through
+		if !ended(f, ok, variants) {
 			out = append(out, problem{p.at, shortMsg(p.msg)})
 		}
 	}
 	return out
 }
 
-// generalProblems are those that name no linked profile: history after a later good sync of anything.
-// A request that did not get through is over once the server was reached again (contact), whoever reached it.
-func generalProblems(lines []logLine, mappings []state.Mapping, since, contact time.Time) []problem {
+// generalProblems are those that name no linked profile. A failure of a profile that is not linked (any more) is not
+// one of this computer's.
+func generalProblems(lines []logLine, mappings []state.Mapping, since time.Time, good []success) []problem {
 	linked := map[string]bool{}
 	for _, m := range mappings {
 		linked[m.LogicalID] = true
 	}
+	ok := append(successes(lines), good...)
 	var out []problem
 	for i, p := range lines {
 		if linked[p.profile] || !p.at.After(since) || (p.level != "warn" && p.level != "error") || isWaiting(p.msg) {
 			continue
 		}
-		if p.network && contact.Unix() > p.at.Unix() || slices.ContainsFunc(lines[i+1:], func(s logLine) bool { return s.profile == p.profile && recovers(s, p) }) {
+		f := failureOf(i, p)
+		if ofCopy(f.kind) && api.ValidULID(f.profile) {
 			continue
 		}
-		out = append(out, problem{p.at, shortMsg(p.msg)})
+		if !ended(f, ok, 1) {
+			out = append(out, problem{p.at, shortMsg(p.msg)})
+		}
 	}
 	return out
 }

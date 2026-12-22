@@ -94,6 +94,19 @@ doc $HOMEA
 show
 check "...and doctor is content again: exit 0, both layers and the log" bash -c "[ $DRC -eq 0 ] && [ \"$(st sync.layer)\" = 'PASS PASS' ] && [ \"$(st sync.recent_errors)\" = PASS ]"
 
+echo "##### a drop between two polls (the poll keeps its production spacing)"
+kill -TERM $DPID; wait $DPID 2>/dev/null
+FOXSYNC_TEST_KEYS_MS=1000 $FS daemon --tick 1s --poll-every 10m 2> $SCR/daemonA-slow.log & DPID=$!
+wait_for 15 grep -q "engine ready" $SCR/daemonA-slow.log
+sleep 3
+bash $H/e2e-worker.sh stop >/dev/null 2>&1
+check "the settings check and the key refresh fail while the server is away" wait_for 30 bash -c "grep -q 'sync settings check failed' $SCR/daemonA-slow.log && grep -q 'key refresh failed' $SCR/daemonA-slow.log"
+rel_worker
+check "both say when they work again" wait_for 30 bash -c "grep -q 'sync settings check works again' $SCR/daemonA-slow.log && grep -q 'key refresh works again' $SCR/daemonA-slow.log"
+doc $HOMEA
+show
+check "...no poll was involved, and doctor is content: exit 0, no logged problem" bash -c "! grep -q 'poll failed' $SCR/daemonA-slow.log && [ $DRC -eq 0 ] && [ \"$(st sync.recent_errors)\" = PASS ]"
+
 echo "##### the background sync stops"
 kill -TERM $DPID; wait $DPID 2>/dev/null
 doc $HOMEA

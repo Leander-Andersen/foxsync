@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -73,7 +74,7 @@ func (r *run) checkSync(ctx context.Context, cfg *state.Config, maps []state.Map
 	for _, m := range maps {
 		if g, ok := guard[m.Path]; ok && !g.Restored {
 			sr.stuck[m.Key()] = "syncing of this profile is on hold, because the other browser opened it"
-		} else if len(profileProblems(sr.lines, m, variants[m.LogicalID], e.Now().Add(-24*time.Hour), goodOf(r.env.St, m))) > 0 {
+		} else if len(profileProblems(sr.lines, m, variants[m.LogicalID], e.Now().Add(-24*time.Hour), recorded(r.env.St, m, r.env.Now()))) > 0 {
 			sr.stuck[m.Key()] = "the last attempts to sync this profile failed, so changes made here may not be uploaded"
 		}
 	}
@@ -130,7 +131,7 @@ func (r *run) checkSync(ctx context.Context, cfg *state.Config, maps []state.Map
 		}
 	}
 	r.checkSkipped(maps)
-	r.checkQuota()
+	r.checkQuota(sr, maps, variants)
 	r.checkLastSuccess(sr, maps)
 	r.checkRecentErrors(sr, cfg, maps, variants, o)
 }
@@ -168,27 +169,50 @@ func (r *run) checkSkipped(maps []state.Mapping) {
 }
 
 // checkQuota: a usage limit of the account stops uploads (agent_too_old is install.too_old).
-func (r *run) checkQuota() {
+func (r *run) checkQuota(sr *syncRun, maps []state.Mapping, variants map[string]int) {
 	const id = "sync.quota"
 	e := r.env
+	none := func() { r.pass(id, GSync, "", "No usage limit of the account is recorded as reached.") }
 	n, err := e.St.RawQuotaNote()
 	switch {
 	case err != nil:
 		r.unchecked(id, GSync, "", "the note about refused uploads cannot be read ("+short(err)+").")
-	case n != nil && n.Quota != "agent_too_old" && e.Now().Sub(time.UnixMilli(n.At)) <= quotaNoteMax:
-		msg := textsafe.Clean(n.Message)
-		if msg == "" || len(msg) > 400 {
-			msg = "A usage limit of this account was reached."
-		}
-		if e.Now().Before(time.UnixMilli(n.RetryAt).Add(quotaSlack)) {
-			r.fail(id, GSync, "", "Uploads are refused: "+msg, "Free space or wait, as the message says, then run: foxsync sync")
-			break
-		}
-		// the background sync would have asked again by now and written a new note if it had been refused again
-		r.warn(id, GSync, "", "A usage limit was reached "+ago(e.Now().Sub(time.UnixMilli(n.At)))+" ago; whether it still applies is not known: "+msg, "Run: foxsync sync, and read what it says.")
-	default:
-		r.pass(id, GSync, "", "No usage limit of the account is recorded as reached.")
+		return
+	case n == nil || n.Quota == "agent_too_old" || e.Now().Sub(time.UnixMilli(n.At)) > quotaNoteMax:
+		none()
+		return
 	}
+	// the copies that were refused and have not got through since (a note of an older version names none)
+	var refused []string
+	for _, m := range maps {
+		if !slices.Contains(n.Copies, m.Key()) {
+			continue
+		}
+		f := failure{kind: fQuota, at: time.UnixMilli(n.At), line: -1, profile: m.LogicalID, family: m.Family}
+		ok := recorded(e.St, m, e.Now())
+		for _, s := range successes(sr.lines) {
+			s.line = -1 // the note is not a line of the log: compare by time
+			ok = append(ok, s)
+		}
+		if !ended(f, ok, variants[m.LogicalID]) {
+			refused = append(refused, familyTitle(m))
+		}
+	}
+	if len(n.Copies) > 0 && len(refused) == 0 {
+		none()
+		return
+	}
+	sub := strings.Join(refused, ", ")
+	msg := textsafe.Clean(n.Message)
+	if msg == "" || len(msg) > 400 {
+		msg = "A usage limit of this account was reached."
+	}
+	if e.Now().Before(time.UnixMilli(n.RetryAt).Add(quotaSlack)) {
+		r.fail(id, GSync, sub, "Uploads are refused: "+msg, "Free space or wait, as the message says, then run: foxsync sync")
+		return
+	}
+	// the background sync would have asked again by now and written a new note if it had been refused again
+	r.warn(id, GSync, sub, "A usage limit was reached "+ago(e.Now().Sub(time.UnixMilli(n.At)))+" ago; whether it still applies is not known: "+msg, "Run: foxsync sync, and read what it says.")
 }
 
 // A note about a refusal is current until a while after the time of the next attempt.
@@ -386,10 +410,6 @@ func (r *run) checkRecentErrors(sr *syncRun, cfg *state.Config, maps []state.Map
 		return
 	}
 	day := e.Now().Add(-24 * time.Hour)
-	general := day
-	if t := e.St.Time("sync", "device"); t > 0 && time.UnixMilli(t).After(day) {
-		general = time.UnixMilli(t)
-	}
 	seen := map[string]int{}
 	var order []string
 	add := func(prefix string, ps []problem) {
@@ -401,13 +421,16 @@ func (r *run) checkRecentErrors(sr *syncRun, cfg *state.Config, maps []state.Map
 			seen[k]++
 		}
 	}
-	contact := e.St.Time("check", "device")
+	var good []success
+	if at := time.UnixMilli(e.St.Time("check", "device")); !at.After(e.Now()) {
+		good = append(good, success{kind: okContact, at: at, line: -1})
+	}
 	for _, m := range maps {
-		g := goodOf(e.St, m)
-		contact = max(contact, g.push, g.sync, g.poll)
+		g := recorded(e.St, m, e.Now())
+		good = append(good, g...)
 		add(familyTitle(m)+": ", profileProblems(sr.lines, m, variants[m.LogicalID], day, g))
 	}
-	add("", generalProblems(sr.lines, cfg.Mappings, general, time.UnixMilli(contact)))
+	add("", generalProblems(sr.lines, cfg.Mappings, day, good))
 	if len(order) == 0 {
 		r.pass(id, GSync, "", "The background sync logged no problem that it has not got over.")
 		return

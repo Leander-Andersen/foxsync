@@ -218,8 +218,8 @@ func (r *run) checkServer(ctx context.Context) (*session, *state.Config) {
 	r.pass("server.reachable", GServer, "", "The server "+base.Host+" answers.")
 	r.checkPolicy(body, sig)
 
-	// login + account
-	cctx, cancel = call()
+	// login + account. The first authenticated call signs in, which has its own limits: the short one must not end it
+	cctx, cancel = context.WithTimeout(ctx, httpc.Timeout+e.CallTimeout)
 	me, merr := s.client.Me(cctx)
 	cancel()
 	switch {
@@ -239,7 +239,7 @@ func (r *run) checkServer(ctx context.Context) (*session, *state.Config) {
 			"Free disk space now. If syncing then reports a sign-in error, set the computer up again: foxsync enroll --server "+cfg.Server)
 		r.unchecked("server.account", GServer, "", "the login failed.")
 	case errors.Is(merr, errExchangeLost):
-		r.fail("server.login", GServer, "", "The sign-in request reached the network but no complete answer came back, twice. This computer's login may be lost.",
+		r.fail("server.login", GServer, "", "The sign-in request reached the network but no complete answer came back. This computer's login may be lost.",
 			"Do not run foxsync doctor again right away. If syncing reports a sign-in error, set the computer up again: foxsync enroll --server "+cfg.Server)
 		r.unchecked("server.account", GServer, "", "the login failed.")
 	case api.IsAccountDisabled(merr):

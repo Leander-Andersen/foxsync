@@ -166,7 +166,21 @@ func (r *run) checkInstall(cfg *state.Config) {
 			"Run: foxsync install-service")
 	}
 
+	if running == "" && e.GOOS == "windows" && r.bg == bgRunning {
+		running = startedVersion(e.St) // the program cannot be asked here; its own log says what it is
+	}
 	r.checkTooOld(running)
+}
+
+// startedVersion is the version in the background sync's newest "daemon started" line.
+func startedVersion(st *state.State) (v string) {
+	lines, _, _ := readLog(st)
+	for _, l := range lines {
+		if l.msg == "daemon started" {
+			v = l.version
+		}
+	}
+	return v
 }
 
 // checkRunningProgram compares the program the background sync runs with this one (only where the system says who holds

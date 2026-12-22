@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptrace"
 	"os"
@@ -41,7 +42,7 @@ const (
 )
 
 // exchangeOnce is the transport of doctor's client. Only POST /api/token is treated differently: a lost answer is
-// asked for again after a short pause, and after that the token is never sent again in this run.
+// asked for again after a short pause (not after a timeout), and after that the token is never sent again in this run.
 type exchangeOnce struct {
 	base    http.RoundTripper
 	attempt time.Duration
@@ -66,6 +67,11 @@ func (x *exchangeOnce) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err == nil {
 		return resp, nil
 	}
+	if sent && timedOut(err) {
+		// the first request may still be on its way: arriving after a second one it would take back that one's token
+		x.lost = true
+		return nil, fmt.Errorf("%w (%v)", errExchangeLost, err)
+	}
 	pause, within := x.pause, x.within
 	if within <= 0 {
 		within = retryWithin
@@ -87,6 +93,11 @@ func (x *exchangeOnce) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	x.lost = true
 	return nil, fmt.Errorf("%w (%v)", errExchangeLost, err)
+}
+
+func timedOut(err error) bool {
+	var ne net.Error
+	return errors.Is(err, context.DeadlineExceeded) || errors.As(err, &ne) && ne.Timeout()
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) bool {

@@ -242,7 +242,7 @@ func TestALinkedProfilesLineIsNotCountedTwice(t *testing.T) {
 	m := r.healthy()
 	at := time.Now().Add(-time.Minute)
 	_ = r.st.SetTime("sync", "device", at.Add(-time.Hour).UnixMilli())
-	r.log(logLineAt(at, "warn", "sync failed", "profile", m.LogicalID), logLineAt(at, "info", "synced", "profile", m.LogicalID))
+	r.log(logLineAt(at, "warn", "sync failed", "profile", m.LogicalID), logLineAt(at, "info", "applied remote changes", "profile", m.LogicalID))
 	r.want(r.run(), "sync.recent_errors", Pass)
 }
 

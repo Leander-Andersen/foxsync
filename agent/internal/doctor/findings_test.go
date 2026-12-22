@@ -116,7 +116,7 @@ func TestWhatGetsAProfileOverAFailure(t *testing.T) {
 	r.log(fail, logLineAt(at.Add(time.Minute), "info", "synced", "profile", r.pid, "family", "firefox"),
 		logLineAt(at.Add(2*time.Minute), "info", "synced", "profile", r.pid))
 	r.want(r.run(), "sync.recent_errors", Warn)
-	r.log(fail, logLineAt(at.Add(time.Minute), "info", "syncing again after a problem", "profile", r.pid, "family", "waterfox"))
+	r.log(fail, logLineAt(at.Add(time.Minute), "info", "syncing again after a problem", "profile", r.pid, "family", "waterfox", "round", "sync"))
 	r.want(r.run(), "sync.recent_errors", Pass)
 }
 
