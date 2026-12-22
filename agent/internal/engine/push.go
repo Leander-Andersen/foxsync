@@ -406,28 +406,11 @@ func (e *Engine) carryBase(m state.Mapping, st *snapshot.Staged, l layerSpec, ma
 			man.Bookmarks = baseM.Bookmarks
 		}
 	}
-	e.carryExcludedPrefs(man, baseM)
+	if man.Fam == "" { // Chromium prefs have their own rules
+		man.SkipPref = func(name string) bool { return e.Pol.ClassifyPref(name) == policy.Exclude }
+	}
 	st.CarryDeferred(man, baseM, l.Target)
 	snapshot.CarryUnstorable(man, baseM)
-}
-
-// carryExcludedPrefs keeps the prefs the base lists although the policy excludes them by now, with the base's value.
-// Dropping them would commit a version for nothing, read as a deletion on a computer whose older agent still syncs them
-// (it would remove its own value, or meet its own change with a conflict). The value is never written here: apply skips
-// excluded prefs. Account and session prefs are never carried.
-func (e *Engine) carryExcludedPrefs(man, base *snapshot.Manifest) {
-	if base == nil || man.Fam != "" {
-		return // Chromium prefs have their own rules
-	}
-	for name, v := range base.Prefs {
-		if policy.HardExcludedPref(name) || e.Pol.ClassifyPref(name) != policy.Exclude {
-			continue
-		}
-		if man.Prefs == nil {
-			man.Prefs = map[string]any{}
-		}
-		man.Prefs[name] = v
-	}
 }
 
 // SkippedOf merges the "skipped <file>: cannot be read (...)" warnings of all layer results (sorted, unique).

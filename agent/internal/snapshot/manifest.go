@@ -125,6 +125,9 @@ type Manifest struct {
 	// (DESIGN section 53).
 	Fam    string `json:"fam,omitempty"`
 	frozen frozen // password manager entries this agent only passes on
+	// SkipPref, set on a manifest staged here, names the prefs this computer's policy does not sync: a push or merge
+	// with it drops them and the conflict entries about them (DESIGN section 69). Never serialised.
+	SkipPref func(name string) bool `json:"-"`
 }
 
 var extIDRE = regexp.MustCompile(`^[A-Za-z0-9@._{}+=-]{1,200}$`)
