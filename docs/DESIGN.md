@@ -3134,6 +3134,12 @@ collecting unreferenced blobs, or rewriting history on a client; neither is buil
 `scripts/e2e-pwmanager.sh` (old v0.11.0-b.5 and new agents mixed); `scripts/e2e-otheraddons.sh` (other add-ons: manifests
 and results identical to v0.11.0-b.5).
 
+**The list.** It started with nine password managers and covers add-ons a person signs in to: password managers,
+authenticators, crypto wallets, sign-in helpers and VPNs with an account. Every id was read from addons.mozilla.org, not
+guessed; a wrong id would silently stop an ordinary add-on's data, so a test names popular ones that must keep syncing.
+An authenticator's codes and a wallet's keys therefore exist only on the computer where they were set up, as they did
+before foxsync. The code and this section say "password manager" for the whole list.
+
 ## 62. Sign out, and the hold button for sensitive actions
 
 The web app has a "Sign out" button: under the signed-in email in the sidebar, in the top bar on narrow screens, and on
