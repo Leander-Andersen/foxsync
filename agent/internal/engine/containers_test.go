@@ -383,3 +383,43 @@ func mustPush(t *testing.T, d *fzDev) []LayerResult {
 	}
 	return res
 }
+
+// What one computer keeps under a container's number arrives under the other computer's number for it, and back.
+func TestContainersNumbersTranslatedBothWays(t *testing.T) {
+	w := ctTwo(t)
+	perms := func(i int) string { return filepath.Join(w.d[i].m.Path, "permissions.sqlite") }
+	places := func(i int) string { return filepath.Join(w.d[i].m.Path, "places.sqlite") }
+	ctExec(t, perms(0), `CREATE TABLE moz_perms (id INTEGER PRIMARY KEY, origin TEXT, type TEXT)`,
+		`INSERT INTO moz_perms (origin,type) VALUES ('https://example.org^userContextId=6','first')`)
+	writePlaces(t, w.d[0].m, true)
+	ctExec(t, places(0), `CREATE TABLE moz_historyvisits (id INTEGER PRIMARY KEY, userContextId INTEGER)`,
+		`INSERT INTO moz_historyvisits (userContextId) VALUES (6)`)
+	w.sync(0)
+	if _, err := w.d[1].e.FirstTransfer(context.Background(), w.d[1].m, state.TransferAdopt); err != nil {
+		t.Fatal(err)
+	}
+	doc, _ := ctRead(t, w.d[1])
+	shop := int64(0)
+	for _, c := range doc.Identities {
+		if c.Name == "Shop" {
+			shop = c.ID
+		}
+	}
+	if shop == 6 || shop == 0 {
+		t.Fatalf("B: %s", w.names(1))
+	}
+	want := fmt.Sprintf("https://example.org^userContextId=%d first", shop)
+	if got := ctExec(t, perms(1), `SELECT origin || ' ' || type FROM moz_perms`); !slices.Equal(got, []string{want}) {
+		t.Errorf("permissions on B: %q, want %q", got, want)
+	}
+	if got := ctExec(t, places(1), `SELECT userContextId FROM moz_historyvisits`); !slices.Equal(got, []string{fmt.Sprint(shop)}) {
+		t.Errorf("visits on B: %q, Shop is %d", got, shop)
+	}
+	w.sync(1, 0, 1)
+	ctExec(t, perms(1), fmt.Sprintf(`INSERT INTO moz_perms (origin,type) VALUES ('https://example.org^userContextId=%d','second')`, shop))
+	w.sync(1, 0)
+	got := ctExec(t, perms(0), `SELECT origin || ' ' || type FROM moz_perms`)
+	if !slices.Equal(got, []string{"https://example.org^userContextId=6 first", "https://example.org^userContextId=6 second"}) {
+		t.Errorf("permissions on A: %q", got)
+	}
+}
