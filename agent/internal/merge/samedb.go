@@ -15,6 +15,9 @@ import (
 // holds, and that is no change to decide about.
 func (m *merger) threeWayFile(path string, bv snapshot.FileEntry, bok bool, lv snapshot.FileEntry, lok bool, rv snapshot.FileEntry, rok bool) string {
 	eqLR, eqLB, eqRB := lok && rok && sameFile(lv, rv), lok && bok && sameFile(lv, bv), rok && bok && sameFile(rv, bv)
+	if lok && rok && snapshot.IsOriginMetaKey(path) {
+		return "r" // access times and flags only; every computer keeps its own (DESIGN section 63)
+	}
 	w := threeWay(bok, lok, rok, eqLR, eqLB, eqRB)
 	if w != "c" || path == "places.sqlite" || path == "History" { // those two are merged row by row anyway
 		return w
@@ -50,8 +53,8 @@ func (m *merger) canonDB(e snapshot.FileEntry, ok bool) []byte {
 	}
 	defer os.RemoveAll(dir)
 	src, dst := filepath.Join(dir, "a"), filepath.Join(dir, "b")
-	if os.WriteFile(src, raw, 0o600) != nil || places.Backup(src, dst) != nil {
-		return nil
+	if os.WriteFile(src, raw, 0o600) != nil || places.Backup(src, dst) != nil || snapshot.NeutraliseOrigin(dst) != nil {
+		return nil // (older agents stored the UUID of the computer that wrote it)
 	}
 	out, err := os.ReadFile(dst)
 	if err != nil {

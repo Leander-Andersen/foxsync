@@ -385,6 +385,10 @@ func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error)
 			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 				return nil, err
 			}
+			if isOriginMeta(rel) && metaIsFor(dst, u) {
+				written[dst] = true // this profile's own is right, and holds its own access times
+				continue
+			}
 			if err := writeEntry(in, dst, rel, r.Storage[k], policy.Result{}); err != nil {
 				return nil, fmt.Errorf("extension %s storage: %w", id, err)
 			}
@@ -394,7 +398,7 @@ func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error)
 		// files of this extension's storage that the snapshot does not have go away
 		for _, d := range storageDirs(in.ProfileDir, u) {
 			_ = filepath.WalkDir(d, func(p string, de fs.DirEntry, err error) error {
-				if err == nil && de.Type().IsRegular() && !written[p] {
+				if err == nil && de.Type().IsRegular() && !written[p] && !isOriginMeta(de.Name()) { // (Firefox's own note about the folder stays with it)
 					if pr, rerr := filepath.Rel(in.ProfileDir, p); rerr == nil && extStorageExcluded(in.Pol, map[string]string{strings.ToLower(u): id}, filepath.ToSlash(pr)) != nil {
 						return nil // excluded caches are local-only: keep them, never treat their absence from the snapshot as a deletion
 					}
@@ -406,6 +410,9 @@ func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error)
 			})
 		}
 	}
+
+	_, warns := RepairExtStorage(in.ProfileDir) // the files just written carry another computer's UUID, or the neutral one
+	res.Warnings = append(res.Warnings, warns...)
 
 	// extensions.json: local entries
 	ejPath := filepath.Join(in.ProfileDir, "extensions.json")

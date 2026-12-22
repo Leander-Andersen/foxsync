@@ -671,3 +671,43 @@ func SeedEmpty(src, dst string) error {
 	ok = true
 	return nil
 }
+
+// Origins of a browser storage database (IndexedDB "idb/*.sqlite", localStorage "ls/data.sqlite"): the table "database"
+// names the site or extension that the file belongs to, and the browser refuses the file when that is not its folder's.
+
+// Origin reads it without touching the file or anything next to it. "" when there is none.
+func Origin(path string) string {
+	for _, extra := range []string{"&immutable=1", ""} { // a fresh database can still have everything in its -wal
+		db, err := sql.Open("sqlite", dsn(path, true)+extra)
+		if err != nil {
+			return ""
+		}
+		var o sql.NullString
+		err = db.QueryRow(`SELECT origin FROM database LIMIT 1`).Scan(&o)
+		db.Close()
+		if err == nil {
+			return o.String
+		}
+		if _, serr := os.Stat(path + "-wal"); serr != nil {
+			return ""
+		}
+	}
+	return ""
+}
+
+// SetOrigin replaces old by repl in the origin of a database nobody has open.
+func SetOrigin(path, old, repl string) error {
+	db, err := sql.Open("sqlite", dsn(path, false))
+	if err != nil {
+		return err
+	}
+	db.SetMaxOpenConns(1)
+	_, err = db.Exec(`UPDATE database SET origin = replace(origin, ?, ?)`, old, repl)
+	if cerr := db.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// CanonHeader is what Backup does last; for a staged copy that was changed afterwards.
+func CanonHeader(path string) error { return canonHeader(path) }
