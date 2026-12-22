@@ -99,4 +99,4 @@ body, _, end = out.rpartition("== check ended with exit ")
 print(body.strip())
 print("total %.0fs" % (time.time() - T0))
 code = end.split()[0]
-sys.exit(0 if code == "0" else 1 if "FAILED" in body else 2)
+sys.exit(0 if code == "0" else 1 if "FAILED" in body or "== lifecycle:" in body else 2)
