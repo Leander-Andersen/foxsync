@@ -16,6 +16,7 @@ import (
 // transfer. The head is made only of this device's commits, but the local profile has no base: everything it lacks must
 // not be read as a deletion (the head is never the merge base).
 func TestOwnHistoryNoBaseMergeKeepsHeadValues(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	mk, _ := crypt.NewMasterKey()
 	keys, _ := crypt.DeriveKeys(mk)
@@ -48,6 +49,7 @@ func TestOwnHistoryNoBaseMergeKeepsHeadValues(t *testing.T) {
 // A lost base on a computer with a long history of its own commits (more than 16) still merges, without AllowNoBase; a head
 // with a foreign commit anywhere in its history does not (it stays a conflict for the first-transfer choice).
 func TestOwnHistoryLongerThanSixteenCommits(t *testing.T) {
+	t.Parallel()
 	for _, foreign := range []bool{false, true} {
 		ctx := context.Background()
 		mk, _ := crypt.NewMasterKey()
@@ -89,6 +91,7 @@ func TestOwnHistoryLongerThanSixteenCommits(t *testing.T) {
 
 // A repeated 409 on an unchanged head must not walk the history again: one lookup per new snapshot at most.
 func TestOwnHistoryAnswerIsRemembered(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	mk, _ := crypt.NewMasterKey()
 	keys, _ := crypt.DeriveKeys(mk)

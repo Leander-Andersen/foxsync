@@ -9,6 +9,7 @@ import (
 // The resolving computer's base is its own plain push; its browser is open. The next push 409s on its own resolve commit,
 // ownChain says "all mine", adoptOwn commits the local manifest (old conflict list, old values) over the resolution.
 func TestPushAfterOwnResolveMergesInsteadOfAdopting(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"keep_current", "keep_other"} {
 		t.Run(action, func(t *testing.T) {
 			r := newStickRig(t)
@@ -53,6 +54,7 @@ func TestPushAfterOwnResolveMergesInsteadOfAdopting(t *testing.T) {
 // One computer, two local copies of one synced profile (Firefox and Waterfox variants). Both push the common layer
 // with the same device id: ownChain treats the other copy's push as "mine" and adoptOwn overwrites it unmerged.
 func TestTwoVariantsOfOneDeviceMergeTheCommonLayer(t *testing.T) {
+	t.Parallel()
 	r := newStickRig(t)
 	mw := r.ma
 	mw.Path = r.ma.Path + "-wf"
@@ -90,6 +92,7 @@ func TestTwoVariantsOfOneDeviceMergeTheCommonLayer(t *testing.T) {
 // "Make current" of an old version, then the same computer's next push (local change, base = the replaced head):
 // adoptOwn commits the local state over the make-current commit unmerged.
 func TestMakeCurrentIsNotUndoneByTheOwnNextPush(t *testing.T) {
+	t.Parallel()
 	r := newStickRig(t)
 	s1 := r.head()
 	setK(t, r.ma, "from-A", 100*time.Second)
@@ -118,6 +121,7 @@ func TestMakeCurrentIsNotUndoneByTheOwnNextPush(t *testing.T) {
 // "Make current" of a version that listed a conflict the owner resolved later brings it back as open (lists copied from
 // the old snapshot, decided markers of the head dropped).
 func TestMakeCurrentKeepsDecisionsOfTheHead(t *testing.T) {
+	t.Parallel()
 	r := newStickRig(t)
 	setK(t, r.ma, "from-A", 100*time.Second)
 	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
@@ -140,6 +144,7 @@ func TestMakeCurrentKeepsDecisionsOfTheHead(t *testing.T) {
 // A look push commits over the head (changed_at["look"], the head's decided list); the same computer's next push, with
 // its base still behind that commit, must merge with it and not put its own older state on top.
 func TestLookPushIsNotUndoneByTheOwnNextPush(t *testing.T) {
+	t.Parallel()
 	r := newStickRig(t)
 	setK(t, r.ma, "from-A", 100*time.Second)
 	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
@@ -185,6 +190,7 @@ func TestLookPushIsNotUndoneByTheOwnNextPush(t *testing.T) {
 // conflict: the push merges on the head (nothing of another computer is in it) and the local state wins what it
 // changed, but it is a merge, not a commit over the head.
 func TestLostStateWithOwnHeadMergesOnTheHead(t *testing.T) {
+	t.Parallel()
 	r := newStickRig(t)
 	writePrefs(t, r.ma, `"k", "orig"`, `"shared.pref", "1"`)
 	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {

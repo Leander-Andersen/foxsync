@@ -9,6 +9,7 @@ import (
 )
 
 func TestManifestFamilyMustMatchTheMapping(t *testing.T) {
+	t.Parallel()
 	gecko := &snapshot.Manifest{V: 2, Layer: "common"}
 	chrome := &snapshot.Manifest{V: 3, Fam: snapshot.FamChromium, Layer: "common"}
 	cases := []struct {

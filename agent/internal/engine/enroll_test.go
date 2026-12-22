@@ -7,6 +7,7 @@ import (
 )
 
 func TestParseRecoveryBothFormats(t *testing.T) {
+	t.Parallel()
 	mk, _ := crypt.NewMasterKey()
 	id, _ := crypt.NewKeyID()
 	newFmt, err := crypt.EncodeRecoveryKey(id, mk)
@@ -27,6 +28,7 @@ func TestParseRecoveryBothFormats(t *testing.T) {
 }
 
 func TestNeedKeyErrorMessage(t *testing.T) {
+	t.Parallel()
 	e := &NeedKeyError{NeedKey{ProfileID: "P", Name: "work", KeyID: "K"}}
 	if nk, ok := IsNeedKey(e); !ok || nk.KeyID != "K" {
 		t.Fatal("IsNeedKey")

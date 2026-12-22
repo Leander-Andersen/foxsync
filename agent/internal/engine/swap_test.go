@@ -8,6 +8,7 @@ import (
 )
 
 func TestSwappableAndSwapInForExtensions(t *testing.T) {
+	t.Parallel()
 	file := func(id string) snapshot.FileEntry { return snapshot.FileEntry{Size: 3, Chunks: []string{id}} }
 	man := &snapshot.Manifest{Extensions: map[string]*snapshot.ExtRecord{
 		"a@x": {Entry: map[string]json.RawMessage{"userDisabled": json.RawMessage("true"), "version": json.RawMessage(`"2"`)}, Storage: map[string]snapshot.FileEntry{"|storage.js": file("new")}},

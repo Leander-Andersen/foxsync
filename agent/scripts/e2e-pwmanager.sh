@@ -9,10 +9,9 @@ set -u
 source "$(dirname "${BASH_SOURCE[0]}")/e2e-lib.sh"
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 cd /
-rm -rf $SCR && mkdir -p $SCR/oldsrc
+rm -rf $SCR && mkdir -p $SCR
 OLDREV=${FOXSYNC_PWM_OLDREV:-v0.11.0-b.5}
-git -C "$REPO" archive "$OLDREV" agent | tar -x -C $SCR/oldsrc || { echo "cannot read $OLDREV"; exit 1; }
-(cd $SCR/oldsrc/agent && CGO_ENABLED=0 go build -o $SCR/foxsync-old ./cmd/foxsync) || { echo "cannot build the old agent"; exit 1; }
+old_agent "$OLDREV" $SCR/foxsync-old || { echo "cannot build the old agent"; exit 1; }
 OLD=$SCR/foxsync-old NEW=$FS
 
 BW='{446900e4-71c2-419f-a6a7-df9c091e268b}'
@@ -171,12 +170,22 @@ PY
   FOXSYNC_HOME=$2 $3 sync | show
 }
 
+# E2E_PART runs one independent part (each makes its own accounts and computers); no value runs all of them. e2e-all
+# runs the parts side by side as e2e-pwmanager:<part>.
+P=${E2E_PART:-}
+part() { [ -z "$P" ] || [ "$P" = "$1" ]; }
+case "$P" in ''|combo1|combo2|combo3|oldremoves|daemon|daemonnew|newnew) ;; *) echo "unknown E2E_PART $P"; exit 2;; esac
+
+case "$P" in ''|combo*) # the comparison the combinations need
 echo "##### old + old: today's behaviour when the add-on is removed (the comparison for the rest)"
 pair base n; BIN_N=$OLD BIN_O=$OLD
 uninstall $PN $HN $OLD; o sync | show
 BASE_UNINSTALL=$(data_state $PO); echo "  the other computer afterwards (xpi db ls metadata old-folder): $BASE_UNINSTALL"
 
+;; esac
+nr=0
 for combo in "new-A old-B n synced" "new-B old-A o synced" "new-A old-B-unsynced n unsynced"; do
+  nr=$((nr+1)); part combo$nr || continue
   set -- $combo
   echo "##### updated computer $1, computer that was off $2"
   pair "$1$2" $3; BIN_N=$NEW BIN_O=$OLD
@@ -190,12 +199,14 @@ for combo in "new-A old-B n synced" "new-B old-A o synced" "new-A old-B-unsynced
   check "$1/$2: N's own data stays" own_bytes $PN $NM
 done
 
+if part oldremoves; then
 echo "##### the old computer removes the add-on: the updated one keeps its data"
 pair oldremoves n; BIN_N=$NEW BIN_O=$OLD
 offline oldremoves
 uninstall $PO $HO $OLD; n sync | show
 check "the add-on is gone from N" test ! -e "$PN/extensions/$BW.xpi"
 check "N keeps its own data" own_bytes $PN $NM
+fi
 
 # With the older agent running there are conflicts on storage-sync-v2.sqlite, the ones v0.11.0-b.5 also makes on its own
 # (opening the browser counts as changing the database); the server's minimum version keeps it from uploading. Two
@@ -227,9 +238,11 @@ check "$1: everything is quiet afterwards" test "$(heads)" = "$h"
 [ "$2" = "$OLD" ] || check "$1: no conflicts" no_conflicts
 kill -TERM $DPID; wait $DPID 2>/dev/null
 }
-daemon_rounds daemon "$OLD"
-daemon_rounds daemon-new "$NEW"
+! part daemon || daemon_rounds daemon "$OLD"
+! part daemonnew || daemon_rounds daemon-new "$NEW"
 
+# (the Waterfox copy runs in the same part as "oldremoves": both are short)
+if part oldremoves; then
 echo "##### a Waterfox copy on the updated computer, then unlinking"
 pair waterfox n; BIN_N=$NEW BIN_O=$OLD
 offline waterfox
@@ -250,6 +263,9 @@ own_check "unlink: N's Waterfox data stays" $WP SIGN-W
 o sync | show
 own_check "unlink: O keeps its own data" $PO $OM
 
+fi
+
+if part newnew; then
 echo "##### both computers updated"
 pair newnew n; BIN_N=$NEW BIN_O=$NEW
 offline newnew
@@ -258,4 +274,5 @@ rounds "new+new"
 uninstall $PN $HN $NEW; o sync | show
 check "new+new: removing the add-on removes it on the other computer" test ! -e "$PO/extensions/$BW.xpi"
 check "new+new: and leaves that computer's data" test "$(data_state $PO)" = 01111
+fi
 finish

@@ -8,6 +8,7 @@ import (
 )
 
 func TestPurgeTrash(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	trash := filepath.Join(root, "trash")
 	outside := filepath.Join(root, "outside") // must survive: reached only through links

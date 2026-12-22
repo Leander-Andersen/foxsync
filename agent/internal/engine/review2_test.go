@@ -27,6 +27,7 @@ func changeTimesFixture(t *testing.T) (*Engine, state.Mapping, string) {
 // The exact scenario of the review: the merge decided nothing new but the head lacks nothing either is a skip; a
 // genuinely new losing value is an entry and must be committed even when the content equals the head.
 func TestNothingToCommit(t *testing.T) {
+	t.Parallel()
 	man := &snapshot.Manifest{V: 2, Layer: "common", Prefs: map[string]any{"p": int64(7)}}
 	raw, _ := man.Marshal()
 	same := append([]byte(nil), raw...)
@@ -41,6 +42,7 @@ func TestNothingToCommit(t *testing.T) {
 
 // A value keeps its date through the computer's later, unrelated pushes: the base carries it.
 func TestChangeTimesAreCarriedForwardWhileTheValueStaysTheSame(t *testing.T) {
+	t.Parallel()
 	e, m, _ := changeTimesFixture(t)
 	at := time.Now().Unix() - 5000
 	base := &snapshot.Manifest{
@@ -67,6 +69,7 @@ func TestChangeTimesAreCarriedForwardWhileTheValueStaysTheSame(t *testing.T) {
 
 // An add-on is dated by its settings: another mtime, its stored data or the dates every computer writes are no change.
 func TestAddOnDateFollowsItsSettingsOnly(t *testing.T) {
+	t.Parallel()
 	e, m, _ := changeTimesFixture(t)
 	rec := func(update string, mtime int64, active string) *snapshot.ExtRecord {
 		return &snapshot.ExtRecord{
@@ -86,6 +89,7 @@ func TestAddOnDateFollowsItsSettingsOnly(t *testing.T) {
 }
 
 func TestChangeTimesFileGoesWithTheLink(t *testing.T) {
+	t.Parallel()
 	e, m, _ := changeTimesFixture(t)
 	base := &snapshot.Manifest{Prefs: map[string]any{"p": int64(1)}}
 	e.changeTimes(m, "common", &snapshot.Manifest{Prefs: map[string]any{"p": int64(2)}}, base)

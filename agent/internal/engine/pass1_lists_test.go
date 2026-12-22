@@ -51,6 +51,7 @@ func headOpenCount(t *testing.T, r *stickRig) int {
 // The page and the badge hide an entry whose decision is in the same manifest, so a head an old agent re-opened stops
 // showing "Needs you" without any commit.
 func TestReopenedHeadHiddenInListAndBadge(t *testing.T) {
+	t.Parallel()
 	r := reopenedHead(t)
 	if n := headOpenCount(t, r); n != 1 {
 		t.Fatalf("setup: head lists %d open", n)
@@ -66,6 +67,7 @@ func TestReopenedHeadHiddenInListAndBadge(t *testing.T) {
 
 // A plain fast-forward push (no 409) drops decided entries from the open list it carries.
 func TestFastForwardPushHealsReopenedHead(t *testing.T) {
+	t.Parallel()
 	r := reopenedHead(t)
 	if _, err := r.a.PullProfile(r.ctx, r.ma); err != nil {
 		t.Fatal(err)
@@ -85,6 +87,7 @@ func TestFastForwardPushHealsReopenedHead(t *testing.T) {
 
 // An old-agent head lists the same conflict twice (Kept and At differ). Resolving the one shown closes the twin too.
 func TestResolveClosesTwinEntries(t *testing.T) {
+	t.Parallel()
 	r := newStickRig(t)
 	setK(t, r.ma, "from-A", 100*time.Second)
 	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
@@ -125,6 +128,7 @@ func TestResolveClosesTwinEntries(t *testing.T) {
 
 // adoptIdentical judges decisions like the merge does (same identity, and a local decision the head lacks).
 func TestAdoptIdenticalUsesMergeListIdentity(t *testing.T) {
+	t.Parallel()
 	r := newStickRig(t)
 	setK(t, r.ma, "from-A", 100*time.Second)
 	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {

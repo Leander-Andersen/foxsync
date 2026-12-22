@@ -9,6 +9,7 @@ import (
 )
 
 func TestSummaryStatesBothDirections(t *testing.T) {
+	t.Parallel()
 	m := state.Mapping{Family: "waterfox"}
 	un := []LayerResult{{Layer: "common", Status: StUnchanged}, {Layer: "waterfox", Status: StUnchanged}}
 	if s := (SyncOutcome{Mapping: m, Pushed: un}).Summary(); s.Uploaded != "nothing changed" || s.Downloaded != "nothing new" || s.Kind != "nothing" {

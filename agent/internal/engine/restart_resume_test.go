@@ -11,6 +11,7 @@ import (
 // resuming_after_os_restart=true; the second makes it restore the tabs only when Windows restarts it, so a start by
 // foxsync only offered "Open previous tabs?". setResumeOnce must remove it even though the first flag is already set.
 func TestSetResumeOnceClearsTheOSRestartFlag(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	pp := filepath.Join(dir, "prefs.js")
 	os.WriteFile(pp, []byte(`user_pref("browser.sessionstore.resume_session_once", true);

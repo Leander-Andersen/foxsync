@@ -17,6 +17,7 @@ import (
 // A computer the server refuses commits from (426 agent_too_old, DESIGN section 58) still receives the layers it has no
 // local changes in: reads and pulls carry on for them, the refusal is reported after.
 func TestTooOldComputerStillRestoresLayersWithoutLocalChanges(t *testing.T) {
+	t.Parallel()
 	mk, _ := crypt.NewMasterKey()
 	keys, _ := crypt.DeriveKeys(mk)
 	ms := &memServer{heads: map[string]string{}, snaps: map[string]map[string]any{}, blobs: map[string][]byte{}}

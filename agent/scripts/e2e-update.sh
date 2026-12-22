@@ -58,8 +58,10 @@ openssl pkeyutl -sign -rawin -inkey $SCR/sign.pem -in $SCR/dist/agent/manifest.j
 # (RELEASE_PUBKEY, the bare base64 body of the PEM) and to serve the policy signature made with it (POLICY_SIG) by
 # restarting the scratch worker, keeping its state
 rel_worker || { echo "worker restart failed"; exit 1; }
-r2put() { (cd "$AGENT/../worker" && npx wrangler r2 object put "foxsync-blobs/$1" --file "$2" --content-type "$3" --local --persist-to "$FOXSYNC_E2E_WRANGLER_STATE" >$SCR/r2put.log 2>&1); }
-r2put agent/0.1.1/foxsync-linux-$ARCH $SCR/dist/agent/0.1.1/foxsync-linux-$ARCH application/octet-stream && r2put agent/manifest.json.sig $SCR/dist/agent/manifest.json.sig text/plain && r2put agent/manifest.json $SCR/dist/agent/manifest.json application/json || { echo "R2 upload failed"; cat $SCR/r2put.log; exit 1; }
+node "$H/r2put.mjs" "$AGENT/../worker" "$FOXSYNC_E2E_WRANGLER_STATE" \
+  agent/0.1.1/foxsync-linux-$ARCH $SCR/dist/agent/0.1.1/foxsync-linux-$ARCH application/octet-stream \
+  agent/manifest.json.sig $SCR/dist/agent/manifest.json.sig text/plain agent/manifest.json $SCR/dist/agent/manifest.json application/json \
+  >$SCR/r2put.log 2>&1 || { echo "R2 upload failed"; cat $SCR/r2put.log; exit 1; }
 check "the scratch worker serves the signed manifest" bash -c "curl -fsS $SERVER/agent/manifest.json | grep -q '\"version\":\"0.1.1\"'"
 
 echo "##### a loopback proxy that can show this device a server policy with auto_update=false"

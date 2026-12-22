@@ -31,8 +31,6 @@ rel_build() { # <version> <out> [agent dir]
   (cd "$dir" && CGO_ENABLED=0 go build -overlay "$ov" -trimpath -ldflags "-X main.version=$1 -X main.commit=e2e -X foxsync/internal/release.compiledFloor=${REL_FLOOR:-}" -o "$2" ./cmd/foxsync)
 }
 
-rel_r2put() { (cd "$AGENT/../worker" && npx wrangler r2 object put "foxsync-blobs/$1" --file "$2" --content-type "$3" --local --persist-to "$FOXSYNC_E2E_WRANGLER_STATE" >"$RELD/r2put.log" 2>&1); }
-
 rel_publish() { # <version> <binary> [min_version] [legacy]
   local v=$1 bin=$2 min=${3:-} legacy=${4:-0} d="$RELD/dist/agent/$1" min_json=""
   mkdir -p "$d"; cp "$bin" "$d/foxsync-linux-$RARCH"
@@ -44,16 +42,15 @@ rel_publish() { # <version> <binary> [min_version] [legacy]
     "$v" "$RARCH" "$(sha256sum "$bin" | cut -d' ' -f1)" "$(stat -c %s "$bin")" "$wsha" "$wsize" "$wsha" "$wsize" "$min_json" > "$d/manifest.json"
   openssl pkeyutl -sign -rawin -inkey "$RELD/sign.pem" -in "$d/manifest.json" -out "$RELD/sig.bin" && openssl base64 -A -in "$RELD/sig.bin" > "$d/manifest.json.sig"; echo >> "$d/manifest.json.sig"
   bash "$H/linux-manifest.sh" "$d" "$RELD/sign.pem" "$RELD/pub.pem" >/dev/null || { echo "linux-manifest.sh failed for $v"; return 1; }
-  rel_r2put "agent/$v/foxsync-linux-$RARCH" "$d/foxsync-linux-$RARCH" application/octet-stream \
-    && rel_r2put "agent/$v/manifest.json.sig" "$d/manifest.json.sig" text/plain \
-    && rel_r2put "agent/$v/manifest.json" "$d/manifest.json" application/json || { echo "R2 upload of $v failed"; cat "$RELD/r2put.log"; return 1; }
+  local puts=("agent/$v/foxsync-linux-$RARCH" "$d/foxsync-linux-$RARCH" application/octet-stream
+    "agent/$v/manifest.json.sig" "$d/manifest.json.sig" text/plain "agent/$v/manifest.json" "$d/manifest.json" application/json)
   if [ "${REL_NO_LINUX_MANIFEST:-0}" != 1 ]; then
-    rel_r2put "agent/$v/manifest-linux.json.sig" "$d/manifest-linux.json.sig" text/plain \
-      && rel_r2put "agent/$v/manifest-linux.json" "$d/manifest-linux.json" application/json || { echo "R2 upload of the Linux-only manifest of $v failed"; return 1; }
+    puts+=("agent/$v/manifest-linux.json.sig" "$d/manifest-linux.json.sig" text/plain "agent/$v/manifest-linux.json" "$d/manifest-linux.json" application/json)
   fi
   if [ "$legacy" = 1 ]; then # as release.sh does: the legacy manifest is the Linux-only one
-    rel_r2put agent/manifest.json.sig "$d/manifest-linux.json.sig" text/plain && rel_r2put agent/manifest.json "$d/manifest-linux.json" application/json || { echo "R2 upload of the legacy manifest failed"; return 1; }
+    puts+=(agent/manifest.json.sig "$d/manifest-linux.json.sig" text/plain agent/manifest.json "$d/manifest-linux.json" application/json)
   fi
+  node "$H/r2put.mjs" "$AGENT/../worker" "$FOXSYNC_E2E_WRANGLER_STATE" "${puts[@]}" >"$RELD/r2put.log" 2>&1 || { echo "R2 upload of $v failed"; cat "$RELD/r2put.log"; return 1; }
 }
 
 rel_policy_sig() {

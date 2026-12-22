@@ -7,6 +7,7 @@ import (
 )
 
 func TestResolveLocalIgnoresCaseOnlyAsFallback(t *testing.T) {
+	t.Parallel()
 	ps := []discover.Profile{
 		{Path: "/h/.waterfox/a.User", Name: "User", Family: "waterfox"},
 		{Path: "/h/.mozilla/firefox/b.Work", Name: "Work", Family: "firefox"},

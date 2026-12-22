@@ -104,6 +104,7 @@ func diskK(t *testing.T, m state.Mapping) string {
 // Another computer resolves a conflict while B's browser is open. B keeps staging its old losing value every round; the
 // resolved conflict must not come back, and once the browser closes B takes the resolved value.
 func TestResolvedConflictStaysResolvedWhileOtherBrowserOpen(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, action string
 		noFold       bool          // forget the folded base: only the hidden decision protects
@@ -177,6 +178,7 @@ func TestResolvedConflictStaysResolvedWhileOtherBrowserOpen(t *testing.T) {
 // "Restart the browser" on the computer that resolved: it resolves while its own browser is open, the browser closes,
 // the sync must take the resolved value instead of merging its stale one again.
 func TestResolvedOnOwnOpenBrowserStaysResolvedAfterClose(t *testing.T) {
+	t.Parallel()
 	r := newStickRig(t)
 	setK(t, r.ma, "from-A", 100*time.Second)
 	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {

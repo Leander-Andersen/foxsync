@@ -9,6 +9,7 @@ import (
 // The change-time state is lost between a resolution and the next merge (reinstall, relink). The browser keeps
 // rewriting prefs.js, so the stale value would be dated "now" and beat the older resolution.
 func TestLostChangeTimesDoNotLetStaleValueBeatDecision(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"keep_current", "keep_other"} {
 		t.Run(action, func(t *testing.T) {
 			r := newStickRig(t)

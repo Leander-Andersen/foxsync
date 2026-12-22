@@ -10,10 +10,9 @@ source "$(dirname "${BASH_SOURCE[0]}")/e2e-lib.sh"
 AGENT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 command -v go >/dev/null || export PATH="$HOME/.local/go/bin:$PATH"
 cd /
-rm -rf $SCR && mkdir -p $SCR/oldsrc
+rm -rf $SCR && mkdir -p $SCR
 OLDREV=${FOXSYNC_PWM_OLDREV:-v0.11.0-b.5}
-git -C "$AGENT/.." archive "$OLDREV" agent | tar -x -C $SCR/oldsrc || { echo "cannot read $OLDREV"; exit 1; }
-(cd $SCR/oldsrc/agent && CGO_ENABLED=0 go build -o $SCR/foxsync-old ./cmd/foxsync) || { echo "cannot build the old agent"; exit 1; }
+old_agent "$OLDREV" $SCR/foxsync-old || { echo "cannot build the old agent"; exit 1; }
 NEW=$FS
 ORD='other@example.org' UBO='uBlock0@raymondhill.net'
 CTX='^userContextId=4294967295'

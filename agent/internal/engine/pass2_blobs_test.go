@@ -102,6 +102,7 @@ func (r *stickRig) putLists(t *testing.T, open, decided []snapshot.ConflictEntry
 // Use local over a head that lists an open file loser: the commit declares the loser's chunk (the list the commit carries
 // is the head's, so the blob list must be built after it is put in), or the server drops it as dead.
 func TestUseLocalDeclaresTheHeadsOpenLoserBlobs(t *testing.T) {
+	t.Parallel()
 	r := newCaptureRig(t)
 	loser := r.fileLoser(t, "user.js", true, false)
 	r.putLists(t, []snapshot.ConflictEntry{loser}, nil)
@@ -121,6 +122,7 @@ func TestUseLocalDeclaresTheHeadsOpenLoserBlobs(t *testing.T) {
 
 // Make current of an old snapshot over a head that lists an open file loser declares that loser, not the old snapshot's.
 func TestMakeCurrentDeclaresTheHeadsOpenLoserBlobs(t *testing.T) {
+	t.Parallel()
 	r := newCaptureRig(t)
 	old := r.head()
 	loser := r.fileLoser(t, "user.js", true, false)
@@ -137,6 +139,7 @@ func TestMakeCurrentDeclaresTheHeadsOpenLoserBlobs(t *testing.T) {
 // A decided file loser never pins content: a head that lists one whose chunk is gone still commits, still pulls, and later
 // commits do not declare it.
 func TestDecidedLoserWithMissingBlobDoesNotBreakTheLayer(t *testing.T) {
+	t.Parallel()
 	r := newCaptureRig(t)
 	gone := r.fileLoser(t, "user.js", false, true)
 	r.putLists(t, nil, []snapshot.ConflictEntry{gone})
@@ -159,6 +162,7 @@ func TestDecidedLoserWithMissingBlobDoesNotBreakTheLayer(t *testing.T) {
 
 // An open loser whose content the server dropped is removed from the list when make current commits over the head.
 func TestMakeCurrentDropsOpenLoserWhoseBlobIsGone(t *testing.T) {
+	t.Parallel()
 	r := newCaptureRig(t)
 	old := r.head()
 	gone := r.fileLoser(t, "user.js", true, false)
@@ -175,6 +179,7 @@ func TestMakeCurrentDropsOpenLoserWhoseBlobIsGone(t *testing.T) {
 
 // A merge cleans twins out of the head's open list (one commit), and a second run commits nothing.
 func TestMergeCleansTwinsInTheHeadOnce(t *testing.T) {
+	t.Parallel()
 	r := newStickRig(t)
 	setK(t, r.ma, "from-A", 100*time.Second)
 	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {

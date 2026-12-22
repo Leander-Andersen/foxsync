@@ -8,6 +8,7 @@ import (
 // A head that lists a decided conflict as open again (an older agent wrote it) must be healed by the next merge even
 // when the merged content equals the head: the entry is closed in a new commit, and a second run commits nothing.
 func TestMergeHealsReopenedDecidedEntryInHead(t *testing.T) {
+	t.Parallel()
 	r := newStickRig(t)
 	setK(t, r.ma, "from-A", 100*time.Second)
 	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {

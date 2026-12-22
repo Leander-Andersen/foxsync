@@ -57,6 +57,7 @@ func TestEnsureSwitcherReRegistersOnlyFoxsyncMadeFolders(t *testing.T) {
 
 // A pending key share keeps only the device id and the confirmed public key, and lapses after seven days.
 func TestPendingShareExpires(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	st := &state.State{Env: paths.Env{Home: home, ConfigDir: filepath.Join(home, "cfg"), DataDir: filepath.Join(home, "data")}}
 	if err := os.MkdirAll(st.Env.DataDir, 0o700); err != nil {
