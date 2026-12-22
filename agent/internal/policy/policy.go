@@ -369,6 +369,11 @@ var hardBase = []*regexp.Regexp{
 	regexp.MustCompile(`^sessionCheckpoints\.json$`),
 	regexp.MustCompile(`^autofill-?profiles\.json$`),
 	regexp.MustCompile(`^signedInUser\.json$`),
+	regexp.MustCompile(`^autofill\.db`),            // Firefox 162: addresses and cards
+	regexp.MustCompile(`^lockstore\.keys\.sqlite`), // key store
+	regexp.MustCompile(`^synced-tabs\.db`),         // session data of other devices
+	regexp.MustCompile(`^credentialstate\.sqlite`),
+	regexp.MustCompile(`^networkGeolocationCache\.json$`),
 	regexp.MustCompile(`^webappsstore\.sqlite`),
 	regexp.MustCompile(`^(lock|\.parentlock|parent\.lock)$`),
 }
@@ -422,6 +427,13 @@ func BrowserOwnFile(rel string) bool {
 // HardExcludedDirOnly: directories that can be pruned outright (never contain syncable files).
 func HardExcludedDirOnly(rel string) bool {
 	return rel == "sessionstore-backups"
+}
+
+// SeedPref: which migrations the profile's settings have been through. The snapshot carries the value of whoever
+// committed it, it is never compared or merged, and only a profile that has none takes it: without it Firefox takes a
+// joining profile for a new one and never converts the older settings (DESIGN section 72).
+func SeedPref(name string) bool {
+	return name == "browser.migration.version" || name == "pdfjs.migrationVersion"
 }
 
 // HardExcludedPref lists prefs that carry account/session state.

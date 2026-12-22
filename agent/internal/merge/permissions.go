@@ -12,7 +12,10 @@ import (
 	"foxsync/internal/snapshot"
 )
 
-const permissionsDB = "permissions.sqlite"
+const (
+	permissionsDB = "permissions.sqlite"
+	permDeny      = 2 // nsIPermissionManager.DENY_ACTION
+)
 
 // permFile writes a permissions.sqlite entry into dir and returns its path ("" when it cannot be read).
 func (m *merger) permFile(dir, name string, e snapshot.FileEntry) string {
@@ -75,6 +78,24 @@ func (m *merger) permissions(bv snapshot.FileEntry, bok bool, lv, rv snapshot.Fi
 			return none, false
 		}
 	}
+	// a side that lost every row at once is a damaged file, not a person removing them
+	for _, side := range []map[places.PermKey]places.Perm{l, r} {
+		if places.Restore(side, b, nil) {
+			m.notes = append(m.notes, "site permissions: one computer's file held none at all, so it was taken for damaged and the last synced ones are kept")
+		}
+	}
+	// No clock is believed beyond the moment its change can have been made (section 50.4), and the output says so too.
+	clamped := false
+	clamp := func(side map[places.PermKey]places.Perm, limit func(int64) int64) {
+		for k, p := range side {
+			if s := p.Modified / 1000; limit(s) < s {
+				p.Modified = limit(s) * 1000
+				side[k], clamped = p, true
+			}
+		}
+	}
+	clamp(l, m.clampL)
+	clamp(r, m.clampR)
 	keys := map[places.PermKey]bool{}
 	for _, side := range []map[places.PermKey]places.Perm{b, l, r} {
 		for k := range side {
@@ -102,7 +123,14 @@ func (m *merger) permissions(bv snapshot.FileEntry, bok bool, lv, rv snapshot.Fi
 		case same(q, inR, bp, inB):
 			local = true
 		default:
-			local = inL && (!inR || p.Modified > q.Modified)
+			switch {
+			case !inL || !inR:
+				local = inL // a changed permission beats a removed one
+			case (!bok || p.Modified == q.Modified) && (p.Permission == permDeny) != (q.Permission == permDeny):
+				local = p.Permission == permDeny // nothing to order them by: the block wins
+			default:
+				local = p.Modified > q.Modified
+			}
 			at := p.Modified
 			if !local {
 				at = q.Modified
@@ -129,9 +157,9 @@ func (m *merger) permissions(bv snapshot.FileEntry, bok bool, lv, rv snapshot.Fi
 	}
 	var res snapshot.FileEntry
 	switch {
-	case equal(r):
+	case equal(r) && !clamped:
 		res = rv
-	case equal(l):
+	case equal(l) && !clamped:
 		res = lv
 	default:
 		if !places.WritePerms(rp, out) || places.Backup(rp, filepath.Join(dir, "o")) != nil {

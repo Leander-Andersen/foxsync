@@ -64,8 +64,11 @@ func (e *Engine) equalRows(ctx context.Context, f *snapshot.StagedFile, base sna
 		return false
 	}
 	if f.Permissions {
-		if same, ok := places.SamePerms(src, f.StagePath); ok {
-			return same
+		was, ok1 := places.ReadPerms(src)
+		is, ok2 := places.ReadPerms(f.StagePath)
+		if ok1 && ok2 {
+			places.Restore(is, was, f.Timed)
+			return places.EqualPerms(is, was)
 		}
 	}
 	if places.BackupOwn(src, dst) != nil {

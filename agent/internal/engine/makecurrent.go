@@ -197,6 +197,7 @@ func (e *Engine) useLocalLayer(ctx context.Context, m state.Mapping, st *snapsho
 			return res, err
 		}
 	}
+	e.permissionsOnBase(ctx, st, l, baseM)
 	man, refs, err := snapshot.BuildLayer(st, l.Name, l.Target, e.Keys)
 	if err != nil {
 		return res, err

@@ -63,7 +63,7 @@ func (e *Engine) setReceived(m state.Mapping, layer string, parts map[string]jso
 
 // noteApplied updates the records after an apply of applied, before the bases move: what was written is received, what
 // was kept stays as it was before (the earlier record, else the base of the layer).
-func (e *Engine) noteApplied(ctx context.Context, m state.Mapping, applied map[string]string, layers map[string]*snapshot.Manifest, kept []string) error {
+func (e *Engine) noteApplied(ctx context.Context, m state.Mapping, applied map[string]string, layers map[string]*snapshot.Manifest, kept, unsynced []string) error {
 	uuids := snapshot.LocalUUIDs(m.Path)
 	for _, l := range layersOf(m) {
 		if _, ok := applied[l.Name]; !ok {
@@ -73,7 +73,7 @@ func (e *Engine) noteApplied(ctx context.Context, m state.Mapping, applied map[s
 		if err != nil {
 			return err
 		}
-		if had.empty() && len(kept) == 0 {
+		if had.empty() && len(kept) == 0 && len(unsynced) == 0 {
 			continue
 		}
 		var old *snapshot.Manifest
@@ -97,6 +97,13 @@ func (e *Engine) noteApplied(ctx context.Context, m state.Mapping, applied map[s
 				v = old.Part(key)
 			}
 			parts[key] = v
+		}
+		// A file that is not synced was not received, whatever the base listed: should a later policy name it, its
+		// absence here is no deletion (DESIGN section 72).
+		for _, rel := range unsynced {
+			if _, ok := layers[l.Target].Files[rel]; ok {
+				parts["f:"+rel] = snapshot.NoEntry
+			}
 		}
 		if err := e.setReceived(m, l.Name, parts); err != nil {
 			return fmt.Errorf("remember what was not received: %w", err)

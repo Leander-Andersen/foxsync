@@ -2,6 +2,10 @@ package places
 
 import (
 	"database/sql"
+	"errors"
+	"io/fs"
+	"maps"
+	"os"
 	"slices"
 	"strings"
 )
@@ -70,50 +74,86 @@ func SamePerms(a, b string) (same, ok bool) {
 	if !ok1 || !ok2 {
 		return false, false
 	}
-	if len(x) != len(y) {
-		return false, true
-	}
-	for k, p := range x {
-		if q, has := y[k]; !has || q.Permission != p.Permission {
-			return false, true
-		}
-	}
-	return true, true
+	return EqualPerms(x, y), true
 }
 
-// StripOwnPerms removes this computer's own rows from a staged copy and reports whether it had any.
-func StripOwnPerms(path string) bool {
+// StripOwnPerms removes from a staged copy this computer's own rows and the last visit times (moz_origin_interactions,
+// rewritten in use). changed says whether there was anything to remove; timed names the site permissions that have only
+// a timed or session row here: Firefox turns the permanent row into that one, so they are not gone.
+func StripOwnPerms(path string) (changed bool, timed []PermKey) {
 	db, ok := openPerms(path, false)
 	if !ok {
-		return false
+		return false, nil
 	}
 	defer db.Close()
-	var n int
-	if db.QueryRow(`SELECT count(*) FROM moz_perms WHERE `+ownPerm).Scan(&n) != nil || n == 0 {
-		return false
+	rows, err := db.Query(`SELECT origin, type FROM moz_perms WHERE expireType != 0 AND origin NOT LIKE 'moz-extension://%'`)
+	if err != nil {
+		return false, nil
 	}
-	if _, err := db.Exec(`DELETE FROM moz_perms WHERE ` + ownPerm); err != nil {
-		return false
+	for rows.Next() {
+		var k PermKey
+		if rows.Scan(&k.Origin, &k.Type) == nil {
+			timed = append(timed, k)
+		}
 	}
-	_, _ = db.Exec(`DELETE FROM moz_origin_interactions WHERE origin LIKE 'moz-extension://%'`) // not every version has it
-	return true
+	rows.Close()
+	res, err := db.Exec(`DELETE FROM moz_perms WHERE ` + ownPerm)
+	if err != nil {
+		return false, nil
+	}
+	n, _ := res.RowsAffected()
+	if res, err := db.Exec(`DELETE FROM moz_origin_interactions`); err == nil { // not every version has it
+		m, _ := res.RowsAffected()
+		n += m
+	}
+	return n > 0, timed
+}
+
+// DamagedRows: with more site permissions than this before, having none at all is a damaged file (Firefox replaces one
+// by an empty one), not a person removing them.
+const DamagedRows = 3
+
+// Restore gives have the rows of base that are not really gone: all of them when the file looks damaged, else those a
+// timed row stands over. damaged says which it was.
+func Restore(have, base map[PermKey]Perm, timed []PermKey) (damaged bool) {
+	if len(have) == 0 && len(timed) == 0 && len(base) > DamagedRows {
+		maps.Copy(have, base)
+		return true
+	}
+	for _, k := range timed {
+		if p, ok := base[k]; ok {
+			if _, has := have[k]; !has {
+				have[k] = p
+			}
+		}
+	}
+	return false
+}
+
+// EqualPerms says whether two sets of synced permissions say the same.
+func EqualPerms(a, b map[PermKey]Perm) bool {
+	return maps.EqualFunc(a, b, func(x, y Perm) bool { return x.Permission == y.Permission })
 }
 
 const permCols = `origin, type, permission, expireType, expireTime, modificationTime`
 
 // KeepOwnPerms gives next, which is about to replace cur, the rows of cur that are this computer's own, in place of any
-// that came with next.
+// that came with next, and cur's visit times. A timed row does not come back over a permanent one of next: Firefox would
+// answer with the timed one, and a block would not work.
 func KeepOwnPerms(cur, next string) error {
-	old, ok := openPerms(cur, true)
-	if !ok {
-		return nil
-	}
-	defer old.Close()
 	db, ok := openPerms(next, false)
 	if !ok {
 		return nil
 	}
 	defer db.Close()
+	if _, err := os.Stat(cur); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	old, ok := openPerms(cur, true)
+	if !ok {
+		return errors.New("the file in the profile cannot be read")
+	}
+	defer old.Close()
 	rows, err := old.Query(`SELECT ` + permCols + ` FROM moz_perms WHERE ` + ownPerm)
 	if err != nil {
 		return err
@@ -132,12 +172,31 @@ func KeepOwnPerms(cur, next string) error {
 		if err := rows.Scan(&v[0], &v[1], &v[2], &v[3], &v[4], &v[5]); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO moz_perms (`+permCols+`) VALUES (?,?,?,?,?,?)`, v...); err != nil {
+		if _, err := tx.Exec(`INSERT INTO moz_perms (`+permCols+`) SELECT ?1,?2,?3,?4,?5,?6
+			WHERE ?1 LIKE 'moz-extension://%' OR NOT EXISTS (SELECT 1 FROM moz_perms WHERE origin = ?1 AND type = ?2 AND expireType = 0)`, v...); err != nil {
 			return err
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return err
+	}
+	// the visit times are this computer's own and are in no snapshot
+	visits, err := old.Query(`SELECT origin, lastInteractionTime FROM moz_origin_interactions`)
+	if err != nil {
+		return tx.Commit() // not every version has the table
+	}
+	defer visits.Close()
+	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS moz_origin_interactions (origin TEXT PRIMARY KEY,lastInteractionTime INTEGER)`); err != nil {
+		return err
+	}
+	for visits.Next() {
+		var o, at any
+		if err := visits.Scan(&o, &at); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO moz_origin_interactions VALUES (?,?)`, o, at); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

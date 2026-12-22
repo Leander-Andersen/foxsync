@@ -168,7 +168,7 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	// fast-forward, never a 409). No "applied" fingerprint is recorded for those layers, so the
 	// profile reads as locally changed relative to the head.
 	// before any base moves: what was kept is still only as new as the base it had
-	if err := e.noteApplied(ctx, m, applied, layers, res.KeptPaths); err != nil {
+	if err := e.noteApplied(ctx, m, applied, layers, res.KeptPaths, res.Unreceived); err != nil {
 		return nil, fmt.Errorf("restored, but %w", err)
 	}
 	fingerprint := map[string]string{}

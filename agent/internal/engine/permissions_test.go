@@ -2,8 +2,11 @@ package engine
 
 import (
 	"database/sql"
+	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	_ "modernc.org/sqlite"
 
@@ -73,5 +76,120 @@ func TestPermissionsMergeRowByRow(t *testing.T) {
 		if !c.Auto {
 			t.Fatalf("needs the owner: %+v", c)
 		}
+	}
+}
+
+const visits = `CREATE TABLE IF NOT EXISTS moz_origin_interactions (origin TEXT PRIMARY KEY,lastInteractionTime INTEGER)`
+
+// Visit times and dates alone are no change: no commit.
+func TestPermissionTimesMakeNoCommit(t *testing.T) {
+	t.Parallel()
+	r := newStickRig(t)
+	permDB(t, r.ma, visits, perm("https://a.example", "geo", "1", "0", "100"), `INSERT INTO moz_origin_interactions VALUES('https://a.example',1)`)
+	joined(t, r)
+	head := nativeHead(r)
+	for i := range 3 {
+		permDB(t, r.ma, visits, fmt.Sprintf(`UPDATE moz_perms SET modificationTime=%d`, 500+i), fmt.Sprintf(`INSERT OR REPLACE INTO moz_origin_interactions VALUES('https://a.example',%d)`, 1000+i))
+		permDB(t, r.mb, visits, fmt.Sprintf(`INSERT OR REPLACE INTO moz_origin_interactions VALUES('https://a.example',%d)`, 2000+i))
+		syncBoth(t, r)
+	}
+	if nativeHead(r) != head {
+		t.Fatal("committed")
+	}
+}
+
+// Firefox turns a permanent block into the timed allow given over it. That is no removal, and the allow does not come
+// back over a block.
+func TestTimedRowNeverBeatsABlock(t *testing.T) {
+	t.Parallel()
+	r := newStickRig(t)
+	permDB(t, r.ma, perm("https://a.example", "camera", "2", "0", "100"), perm("https://z.example", "geo", "1", "0", "100"))
+	joined(t, r)
+	const both = "https://a.example/camera=2 https://z.example/geo=1"
+	permDB(t, r.ma, `UPDATE moz_perms SET permission=1,expireType=2,expireTime=99999999999999,modificationTime=500 WHERE type='camera'`)
+	permDB(t, r.ma, perm("https://n.example", "geo", "1", "0", "600")) // something to commit
+	syncBoth(t, r)
+	syncBoth(t, r)
+	if got := perms(t, r.mb); got != "https://a.example/camera=2 https://n.example/geo=1 https://z.example/geo=1" {
+		t.Fatal("the block went from the other computer:", got)
+	}
+	permDB(t, r.mb, perm("https://m.example", "geo", "1", "0", "700"))
+	syncBoth(t, r)
+	syncBoth(t, r)
+	var n int
+	if err := permDB(t, r.ma).QueryRow(`SELECT count(*) FROM moz_perms WHERE type='camera'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("A has %d camera rows (%v): %s (%s)", n, err, perms(t, r.ma), both)
+	}
+}
+
+// A clock that is ahead does not win for ever.
+func TestPermissionTimesAreClamped(t *testing.T) {
+	t.Parallel()
+	r := newStickRig(t)
+	permDB(t, r.ma, perm("https://a.example", "camera", "3", "0", "100"))
+	joined(t, r)
+	permDB(t, r.ma, fmt.Sprintf(`UPDATE moz_perms SET permission=1,modificationTime=%d`, time.Now().UnixMilli()+86400000*3650))
+	syncOne(t, r, r.a, r.ma)
+	permDB(t, r.mb, fmt.Sprintf(`UPDATE moz_perms SET permission=2,modificationTime=%d`, time.Now().UnixMilli()+1500))
+	syncBoth(t, r)
+	syncBoth(t, r)
+	for _, m := range []state.Mapping{r.ma, r.mb} {
+		if got := perms(t, m); got != "https://a.example/camera=2" {
+			t.Fatal(got)
+		}
+	}
+}
+
+// "Use other side" changes the permission in question and no other site.
+func TestSwapPermissionLeavesOtherSites(t *testing.T) {
+	t.Parallel()
+	r := newStickRig(t)
+	permDB(t, r.ma, perm("https://a.example", "camera", "2", "0", "100"))
+	joined(t, r)
+	permDB(t, r.mb, `UPDATE moz_perms SET permission=3,modificationTime=200`, perm("https://onlyB.example", "camera", "2", "0", "200"))
+	permDB(t, r.ma, `UPDATE moz_perms SET permission=1,modificationTime=300`, perm("https://onlyA.example", "camera", "2", "0", "300"))
+	syncBoth(t, r)
+	syncBoth(t, r)
+	cv := r.open(t, r.b)
+	if len(cv) != 1 {
+		t.Fatalf("setup: %+v", cv)
+	}
+	before := perms(t, r.mb)
+	if _, err := r.b.ResolveConflicts(r.ctx, r.ma.LogicalID, "firefox", nativeHead(r), map[string]string{cv[0].ID: "keep_other"}); err != nil {
+		t.Fatal(err)
+	}
+	const others = " https://onlyA.example/camera=2 https://onlyB.example/camera=2"
+	after := perms(t, r.mb)
+	if after == before || after != "https://a.example/camera=1"+others && after != "https://a.example/camera=3"+others {
+		t.Fatalf("before %s\nafter %s", before, after)
+	}
+}
+
+// Firefox replaces a damaged permissions.sqlite by an empty one: that removes nobody's blocks.
+func TestEmptiedPermissionsKeepTheOthers(t *testing.T) {
+	t.Parallel()
+	for _, both := range []bool{false, true} {
+		t.Run(fmt.Sprint("merge=", both), func(t *testing.T) {
+			r := newStickRig(t)
+			var rows []string
+			for _, s := range []string{"a", "b", "c", "d"} {
+				rows = append(rows, perm("https://"+s+".example", "camera", "2", "0", "100"))
+			}
+			permDB(t, r.ma, rows...)
+			joined(t, r)
+			if err := os.Remove(filepath.Join(r.mb.Path, "permissions.sqlite")); err != nil {
+				t.Fatal(err)
+			}
+			permDB(t, r.mb)
+			if both {
+				permDB(t, r.ma, perm("https://e.example", "camera", "2", "0", "200"))
+			}
+			syncBoth(t, r)
+			syncBoth(t, r)
+			var n int
+			if err := permDB(t, r.ma).QueryRow(`SELECT count(*) FROM moz_perms`).Scan(&n); err != nil || n < 4 {
+				t.Fatalf("A keeps %d blocks (%v)", n, err)
+			}
+		})
 	}
 }

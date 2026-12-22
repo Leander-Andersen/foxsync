@@ -429,6 +429,41 @@
       "target": "native"
     },
     {
+      "match": "file:autofill.db*",
+      "target": "exclude",
+      "comment": "addresses and cards"
+    },
+    {
+      "match": "file:lockstore.keys.sqlite*",
+      "target": "exclude",
+      "comment": "key store"
+    },
+    {
+      "match": "file:synced-tabs.db*",
+      "target": "exclude",
+      "comment": "tabs of other devices"
+    },
+    {
+      "match": "file:networkGeolocationCache.json",
+      "target": "exclude",
+      "comment": "where this computer is"
+    },
+    {
+      "match": "file:ExperimentDataStore.json",
+      "target": "exclude",
+      "comment": "experiments"
+    },
+    {
+      "match": "file:remote-settings/**",
+      "target": "exclude",
+      "comment": "remote-settings data (Firefox 162), downloaded again"
+    },
+    {
+      "match": "file:extensions/staged/**",
+      "target": "exclude",
+      "comment": "an add-on update waiting to be installed"
+    },
+    {
       "match": "file:addons.json",
       "target": "exclude",
       "comment": "add-on store details, downloaded again"
@@ -507,6 +542,11 @@
       "match": "file:**/.foxsync-tmp-*",
       "target": "exclude",
       "comment": "foxsync's own half-written file"
+    },
+    {
+      "match": "file:wallpaper/**",
+      "target": "native",
+      "comment": "the person's own New Tab wallpapers, named by a setting that syncs"
     },
     {
       "match": "file:storage-sync-v2.sqlite",
@@ -759,7 +799,7 @@
     {
       "match": "pref:browser.migration.version",
       "target": "exclude",
-      "comment": "which migrations this profile has been through"
+      "comment": "handed on to a profile without one, never merged (in code)"
     },
     {
       "match": "pref:network.cookie.CHIPS.lastMigrateDatabase",

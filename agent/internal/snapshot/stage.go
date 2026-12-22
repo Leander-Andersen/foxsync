@@ -42,6 +42,7 @@ type StagedFile struct {
 	Handler   string
 	// Permissions: permissions.sqlite, compared by its rows (DESIGN section 73).
 	Permissions bool
+	Timed       []places.PermKey // its permissions that have only a timed row here
 
 	// Index reuse (PF-1). Reused: nothing was copied; Chunks are the chunk ids remembered from the
 	// last successful push (StagePath is empty). SrcPath is the live source file when the staged
@@ -136,7 +137,6 @@ func oneLineReason(err error) string {
 
 // Staged is a consistent, private copy of everything syncable in a profile.
 type Staged struct {
-	pol       *policy.Policy
 	Fam       string // "" = Firefox family, FamChromium (DESIGN section 53)
 	Dir       string
 	Files     map[string]*StagedFile
@@ -366,7 +366,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 	if err != nil {
 		return nil, err
 	}
-	s := &Staged{pol: pol, Dir: dir, Files: map[string]*StagedFile{}, Exts: map[string]*StagedExt{}, Prefs: map[string]prefs.Map{policy.Common: {}, policy.Native: {}},
+	s := &Staged{Dir: dir, Files: map[string]*StagedFile{}, Exts: map[string]*StagedExt{}, Prefs: map[string]prefs.Map{policy.Common: {}, policy.Native: {}},
 		rec: map[string]*IndexEntry{}, byRel: map[string]*StagedFile{}}
 	t0 := time.Now()
 	ok := false
@@ -420,7 +420,11 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 				_ = json.Unmarshal([]byte(raw), &uuids)
 			}
 			for name, v := range m {
-				switch pol.ClassifyPref(name) {
+				target := pol.ClassifyPref(name)
+				if policy.SeedPref(name) {
+					target = policy.Common
+				}
+				switch target {
 				case policy.Common:
 					s.Prefs[policy.Common][name] = v
 				case policy.Native:
@@ -547,7 +551,12 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 			}
 			plain = true
 		}
-		if rel == "permissions.sqlite" && places.StripOwnPerms(dst) {
+		var timed []places.PermKey
+		stripped := false
+		if rel == "permissions.sqlite" {
+			stripped, timed = places.StripOwnPerms(dst)
+		}
+		if stripped {
 			// this computer's own rows are not synced; the copy gets its canonical form again
 			canon := dst + ".canon"
 			if err := places.Backup(dst, canon); err != nil {
@@ -573,7 +582,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 		} else if sig2, ok := sigOf(fi2); !ok || sig2 != sig {
 			rec.Unsafe = true
 		}
-		sf := &StagedFile{StagePath: dst, Mode: mode, MTime: fi.ModTime().Unix(), Size: st.Size(), Target: res.Target, Handler: res.Handler, Plain: plain, Permissions: rel == "permissions.sqlite"}
+		sf := &StagedFile{StagePath: dst, Mode: mode, MTime: fi.ModTime().Unix(), Size: st.Size(), Target: res.Target, Handler: res.Handler, Plain: plain, Permissions: rel == "permissions.sqlite", Timed: timed}
 		s.byRel[rel] = sf
 		if divertToExt(rel, res) {
 			extFiles[rel] = sf // becomes part of an ExtRecord below
@@ -757,11 +766,10 @@ func (s *Staged) mapDeferredExt(uuids map[string]string) {
 	}
 }
 
-// Unsynced says that the policy leaves this file out, although nothing forbids it: an older version may have put it
-// into a snapshot. It stays there as it is, and is never applied (DESIGN section 72). Absent, it is a deletion for
-// older versions that still sync it.
+// Unsynced says that the policy leaves this file out. An older version may have put it into a snapshot: it is not
+// listed any more, never applied, and the copy on this computer stays (DESIGN section 72).
 func Unsynced(pol *policy.Policy, rel string) bool {
-	return pol != nil && !policy.HardExcluded(rel) && pol.ClassifyFile(rel).Target == policy.Exclude
+	return pol != nil && !policy.BrowserOwnFile(rel) && !policy.PasswordManagerPath(rel) && pol.ClassifyFile(rel).Target == policy.Exclude
 }
 
 // CarryDeferred makes the layer manifest man keep, for every file the browser held locked during
@@ -775,7 +783,7 @@ func (s *Staged) CarryDeferred(man, base *Manifest, target string) {
 	}
 	// files that stopped syncing (DESIGN section 63) stay in the snapshot: absent, they are a deletion for older versions
 	for rel, e := range base.Files {
-		if policy.BrowserOwnFile(rel) || (man.Fam == "" && Unsynced(s.pol, rel)) {
+		if policy.BrowserOwnFile(rel) {
 			man.Files[rel] = e
 		}
 	}

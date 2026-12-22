@@ -368,6 +368,7 @@ func Merge(base, local, remote *snapshot.Manifest, o Options) (*Result, error) {
 		return out
 	}
 	out.Prefs = m.prefs(synced(base.Prefs), synced(local.Prefs), synced(remote.Prefs))
+	seedPrefs(out, local, remote)
 	out.Bookmarks = m.bookmarks(base.Bookmarks, local.Bookmarks, remote.Bookmarks)
 	out.Extensions = m.extensions(base.Extensions, local.Extensions, remote.Extensions)
 	out.ExtSchema = max(local.ExtSchema, remote.ExtSchema)
@@ -781,10 +782,7 @@ func (m *merger) files(b, l, r map[string]snapshot.FileEntry) (map[string]snapsh
 		bv, bok := b[k]
 		lv, lok := l[k]
 		rv, rok := r[k]
-		if m.skipFile != nil && m.skipFile(k) { // not synced: nothing to decide, the head's entry stays for older versions
-			if rok {
-				out[k] = rv
-			}
+		if m.skipFile != nil && m.skipFile(k) { // not synced: nothing to decide, and not listed any more
 			continue
 		}
 		switch m.threeWayFile(k, bv, bok, lv, lok, rv, rok) {

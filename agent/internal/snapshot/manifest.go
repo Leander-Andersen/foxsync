@@ -25,6 +25,7 @@ import (
 
 	"foxsync/internal/fsutil"
 	"foxsync/internal/places"
+	"foxsync/internal/policy"
 	"foxsync/internal/prefs"
 )
 
@@ -420,6 +421,11 @@ func Canonical(raw []byte) []byte {
 	}
 	m.V, m.ProfileID, m.Parent, m.Gen, m.CreatedAt = VersionFor(m.Fam), "", "", 0, 0
 	m.Conflicts, m.Decided = nil, nil
+	for name := range m.Prefs {
+		if policy.SeedPref(name) {
+			delete(m.Prefs, name)
+		}
+	}
 	m.ChangedAt = nil
 	if m.Bookmarks != nil && m.Bookmarks.Tombstones != nil {
 		t := *m.Bookmarks
