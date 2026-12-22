@@ -8,11 +8,13 @@ import (
 	"flag"
 	"fmt"
 	"foxsync/internal/clipboard"
+	"foxsync/internal/fsutil"
 	"io"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -168,6 +170,11 @@ usage: foxsync <command> [flags]
                                       version as an explicit roll back; lists the published versions and the
                                       computers by version
   devices [--json]                    the account's computers with the version each runs and when it was seen
+  doctor [--json] [--profile <profile>]
+                                      is foxsync on this computer syncing correctly? Checks the installation, the
+                                      server and account, the linked profiles, the sync state of every layer and the
+                                      conflicts, and says what to do about each problem. Changes nothing. Exit status:
+                                      0 everything fine, 1 warnings only, 2 something is wrong
   version                            version and commit
 
 exit status: 0 ok, 1 error, 2 usage, 3 conflict (remote head moved; nothing changed locally)
@@ -245,6 +252,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 	}
 	snapshot.AgentVersion = version // a file index written by another version is ignored
 	restoreChannel(st)
+	if cmd == "doctor" { // read-only: it opens no engine (engine.Open refreshes keys, writes notes and unlinks deleted profiles)
+		return cmdDoctor(ctx, st, rest, out, errw)
+	}
 	switch cmd {
 	case "update":
 		return cmdUpdate(ctx, st, rest, out, errw)
@@ -979,6 +989,9 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 		case "push":
 			res, err := e.PushProfile(ctx, m)
 			printPush(out, res)
+			if err == nil {
+				e.NoteRound(m)
+			}
 			if err != nil {
 				var ce *engine.ConflictError
 				if errors.As(err, &ce) {
@@ -1232,6 +1245,8 @@ func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, p
 		return err
 	}
 	defer unlock()
+	// which process holds the lock: foxsync doctor on Windows cannot ask the system for that (best effort)
+	_ = fsutil.WriteFileAtomic(st.DataPath("daemon.pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
 	o := daemon.Options{Log: errw, Tick: tick, Version: version, NotifyAt: daemonNotifyAt(st)}
 	// a binary installed by hand (foxsync update, the GUI, the tray, --rollback) is picked up within a tick
 	o.Restart = func(log func(string, ...any)) { restartSelf(st, log) }

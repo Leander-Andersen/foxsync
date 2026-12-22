@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -111,9 +112,10 @@ type Daemon struct {
 	lastKeyErr     string
 	disabledUntil  time.Time // account disabled: no work until then
 	disabledLogged bool
-	quotaUntil     time.Time // 0.8.0: a quota refusal holds all work until then
-	quotaMsg       string    // the refusal last logged (log once per change)
-	tooOldUntil    time.Time // 426 agent_too_old: uploads rest until then (cleared by a push that went through)
+	quotaUntil     time.Time    // 0.8.0: a quota refusal holds all work until then
+	quotaMsg       string       // the refusal last logged (log once per change)
+	wallNow        func() int64 // the wall clock in unix nanoseconds; replaced in tests
+	tooOldUntil    time.Time    // 426 agent_too_old: uploads rest until then (cleared by a push that went through)
 	tooOldLogged   bool
 	updateNow      bool // set by setTooOld: the next maybeUpdate checks for an update regardless of the daily stamp
 
@@ -234,12 +236,17 @@ func (d *Daemon) Run(ctx context.Context) error {
 			d.maybeUpdate(ctx, e)
 		}
 	wait:
+		before := d.wall() // the wall clock: the monotonic one stands still while the computer sleeps
 		select {
 		case <-ctx.Done():
 			d.log("info", "daemon stopping (signal)")
 			return nil
 		case <-tick.C:
 		case <-wake:
+		}
+		if asleep := time.Duration(d.wall() - before); asleep >= resumeGap {
+			// foxsync doctor gives a computer that just woke up time for its first round
+			d.log("info", resumedMsg, "after", asleep.Round(time.Minute))
 		}
 		if !tick.Stop() {
 			select {
@@ -250,6 +257,19 @@ func (d *Daemon) Run(ctx context.Context) error {
 		tick.Reset(d.tickEvery(ino.ok()))
 	}
 }
+
+func (d *Daemon) wall() int64 {
+	if d.wallNow != nil {
+		return d.wallNow()
+	}
+	return time.Now().UnixNano()
+}
+
+// A wait that took this long, far longer than any tick, means the computer was asleep or the program was suspended.
+const (
+	resumeGap  = 10 * time.Minute
+	resumedMsg = "resumed after a pause"
+)
 
 // IdleTick is the loop period when inotify reports lock and compatibility.ini changes (PF-11): the
 // timer then only drives the polling intervals, so waking every 5 s buys nothing.
@@ -598,11 +618,18 @@ func quotaWait(ae *api.APIError) time.Duration {
 
 // setQuota handles 429 quota_exceeded: one clear log line per change, a note for the tray and the local GUI, and no
 // more attempts until quotaWait has passed (the server is not hammered).
-func (d *Daemon) setQuota(ae *api.APIError) {
+func (d *Daemon) setQuota(m state.Mapping, ae *api.APIError) {
 	wait := quotaWait(ae)
 	d.quotaUntil = time.Now().Add(wait)
 	msg := ae.QuotaMessage()
-	_ = d.St.SaveQuotaNote(&state.QuotaNote{Quota: ae.Quota, Limit: ae.Limit, Used: ae.Used, Message: msg, At: time.Now().UnixMilli(), RetryAt: d.quotaUntil.UnixMilli()})
+	note := &state.QuotaNote{Quota: ae.Quota, Limit: ae.Limit, Used: ae.Used, Message: msg, At: time.Now().UnixMilli(), RetryAt: d.quotaUntil.UnixMilli()}
+	if old, err := d.St.RawQuotaNote(); err == nil && old != nil {
+		note.Copies = old.Copies
+	}
+	if !slices.Contains(note.Copies, m.Key()) {
+		note.Copies = append(note.Copies, m.Key())
+	}
+	_ = d.St.SaveQuotaNote(note)
 	if msg != d.quotaMsg {
 		d.quotaMsg = msg
 		d.log("warn", "sync failed: "+msg, "retry_in", wait.Round(time.Second))
@@ -635,25 +662,48 @@ func (d *Daemon) setTooOld(err error) {
 	d.dirty = true
 }
 
-// clearQuota runs after a push or sync that went through: the note for the tray and the GUI goes away. quotaMsg is kept
-// so the same refusal coming back is not announced (log line, notification) again and again. The too-old state is only
-// cleared when something was really committed (committed): another profile's push with nothing to upload proves nothing
-// about the server's floor, and clearing on it would announce "update needed" again every retry. A new version starts a
-// new process, which starts without the state.
-func (d *Daemon) clearQuota(committed bool) {
-	changed := false
-	if !d.quotaUntil.IsZero() {
-		d.quotaUntil, changed = time.Time{}, true
-	}
+// clearQuota runs after a push or sync of a copy that went through. It ends the holds, and takes that copy out of the
+// note for the tray and the GUI unless something of it is still waiting. A usage limit refused particular copies, so
+// another copy getting through proves nothing about them. quotaMsg is kept so the same refusal coming back is not
+// announced again. The too-old state is only cleared when something was really committed: a push with nothing to
+// upload proves nothing about the server's floor. A new version starts a new process, without the state.
+func (d *Daemon) clearQuota(m state.Mapping, res []engine.LayerResult) {
+	committed := committedAny(res)
+	d.quotaUntil = time.Time{}
 	if committed && !d.tooOldUntil.IsZero() {
-		d.tooOldUntil, d.tooOldLogged, changed = time.Time{}, false, true
+		d.tooOldUntil, d.tooOldLogged = time.Time{}, false
 	}
-	if changed && d.tooOldUntil.IsZero() {
+	n, err := d.St.RawQuotaNote()
+	if err != nil || n == nil {
+		return
+	}
+	if n.Quota == "agent_too_old" || len(n.Copies) == 0 { // a note of an older version names no copy
+		if committed && d.tooOldUntil.IsZero() {
+			_ = d.St.SaveQuotaNote(nil)
+		}
+		return
+	}
+	if len(engine.DeferredOf(res)) > 0 {
+		// something of this copy is still waiting, perhaps the very file that was refused
+		if committed && !n.Passed {
+			n.Passed, n.Message = true, "A usage limit was reached earlier; what it refused may still be waiting."
+			_ = d.St.SaveQuotaNote(n)
+		}
+		return
+	}
+	left := slices.DeleteFunc(slices.Clone(n.Copies), func(k string) bool {
+		return k == m.Key() || d.eng != nil && d.eng.Cfg != nil && !slices.ContainsFunc(d.eng.Cfg.Mappings, func(x state.Mapping) bool { return x.Key() == k })
+	})
+	switch {
+	case len(left) == len(n.Copies):
+	case len(left) == 0:
 		_ = d.St.SaveQuotaNote(nil)
+	default:
+		n.Copies = left
+		_ = d.St.SaveQuotaNote(n)
 	}
 }
 
-// committedAny says whether a push or sync result holds a layer that went to the server (pushed or merged).
 func committedAny(res []engine.LayerResult) bool {
 	for _, r := range res {
 		if r.Status == engine.StPushed || r.Status == engine.StMerged {
@@ -664,6 +714,9 @@ func committedAny(res []engine.LayerResult) bool {
 }
 
 func (d *Daemon) fail(w *watch, m state.Mapping, what string, err error) {
+	if errors.Is(err, context.Canceled) {
+		return // the program is being stopped; nothing failed
+	}
 	if api.IsAccountDisabled(err) {
 		d.setDisabled(err)
 		return
@@ -674,7 +727,7 @@ func (d *Daemon) fail(w *watch, m state.Mapping, what string, err error) {
 		return
 	}
 	if ae, ok := api.AsQuota(err); ok {
-		d.setQuota(ae)
+		d.setQuota(m, ae)
 		w.nextTry = d.quotaUntil
 		return
 	}
@@ -909,8 +962,8 @@ func (d *Daemon) push(ctx context.Context, e *engine.Engine, m state.Mapping, w 
 		d.fail(w, m, "push", err)
 	default:
 		d.ok(w)
-		d.clearQuota(committedAny(res))
-		e.NotePushed()
+		d.clearQuota(m, res)
+		e.NotePushed(m)
 		d.logResults("pushed while running", m, res)
 		d.checkWaiting(ctx, e, m, w)
 	}
@@ -932,10 +985,13 @@ func (d *Daemon) sync(ctx context.Context, e *engine.Engine, m state.Mapping, w 
 		d.fail(w, m, "sync (conflict)", o.Conflict)
 	default:
 		d.ok(w)
-		d.clearQuota(committedAny(o.Pushed))
+		d.clearQuota(m, o.Pushed)
 		d.logResults("synced", m, o.Pushed)
 		if o.Applied != nil {
 			d.log("info", "applied remote changes", "profile", m.LogicalID, "layers", len(o.Applied.Applied))
+			if a := o.Applied.Apply; a != nil && len(a.Kept) > 0 {
+				d.log("warn", "files kept as they are, the synced version was not written over them", "profile", m.LogicalID, "files", strings.Join(a.Kept, "; "))
+			}
 		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 
 // Swapping puts back only the parts both sides changed: the rest of the merged value stays.
 func TestSwapPutsBackOnlyTheConflictingParts(t *testing.T) {
+	t.Parallel()
 	mk := func() *snapshot.Manifest {
 		return &snapshot.Manifest{
 			Bookmarks: &places.Tree{Nodes: map[string]places.Node{"bm__________": {Parent: "toolbar_____", Type: places.TypeBookmark, Title: "R", URL: "https://merged-from-l.example/"}}},
@@ -46,6 +47,7 @@ func TestSwapPutsBackOnlyTheConflictingParts(t *testing.T) {
 
 // What another computer merged is judged by this computer's own rules.
 func TestEntryAutoFollowsThisComputersRules(t *testing.T) {
+	t.Parallel()
 	c := snapshot.ConflictEntry{Kind: "pref", Key: "k", Rule: "pref", Auto: true}
 	if !entryAuto(c, nil) {
 		t.Fatal("default: auto")

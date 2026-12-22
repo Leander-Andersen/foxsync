@@ -25,6 +25,7 @@ func oldAgentRewrite(t *testing.T, r *stickRig, strip func(man *snapshot.Manifes
 }
 
 func TestOldAgentRewriteDoesNotReopenResolvedEntry(t *testing.T) {
+	t.Parallel()
 	strips := map[string]func(man *snapshot.Manifest){
 		"drops-decided": func(man *snapshot.Manifest) { man.Decided = nil },
 		"drops-rule-and-parts": func(man *snapshot.Manifest) {

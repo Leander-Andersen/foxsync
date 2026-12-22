@@ -33,6 +33,9 @@ type ApplyInput struct {
 	// (decrypting and rewriting every chunk) is skipped. Never asked for prefs.js, SQLite files or the extensions
 	// handler's files, which are always rewritten.
 	Unchanged func(rel string, e FileEntry) bool
+	// Unstageable (optional): the files the last staging could not take, with why (Staged.Unstageable). They and every
+	// file over the size limit stay exactly as they are: neither overwritten nor removed.
+	Unstageable map[string]string
 }
 
 type ApplyResult struct {
@@ -42,13 +45,57 @@ type ApplyResult struct {
 	// BookmarksPending: the applied common layer has bookmarks that could not be written (the profile has no
 	// places.sqlite yet, or it could not be changed). The caller records it and retries once the browser ran.
 	BookmarksPending bool
-	Warnings         []string
+	// Kept names the local files that were left as they are (each also has a warning).
+	Kept      []string
+	KeptPaths []string // the same, paths only
+	Warnings  []string
+}
+
+// keeper decides which local files an apply leaves alone: those whose content no snapshot holds.
+type keeper struct {
+	in   ApplyInput
+	res  *ApplyResult
+	seen map[string]bool
+}
+
+// kept says whether the local file rel must stay as it is, and says so once.
+func (k *keeper) kept(rel string) bool {
+	if k.seen[rel] {
+		return true
+	}
+	fi, err := os.Lstat(filepath.Join(k.in.ProfileDir, filepath.FromSlash(rel)))
+	if err != nil || !fi.Mode().IsRegular() {
+		for _, side := range []string{"-wal", "-shm", "-journal"} {
+			if db, ok := strings.CutSuffix(rel, side); ok && policy.IsSQLiteName(db) && k.kept(db) {
+				return true
+			}
+		}
+		return false
+	}
+	why := k.in.Unstageable[rel]
+	if fi.Size() > maxFileSize() {
+		why = tooLarge()
+	}
+	if why == "" {
+		for _, side := range []string{"-wal", "-shm", "-journal"} {
+			if db, ok := strings.CutSuffix(rel, side); ok && policy.IsSQLiteName(db) && k.kept(db) {
+				return true
+			}
+		}
+		return false
+	}
+	k.seen[rel] = true
+	k.res.Kept = append(k.res.Kept, rel+" ("+why+")")
+	k.res.KeptPaths = append(k.res.KeptPaths, rel)
+	k.res.Warnings = append(k.res.Warnings, "kept "+rel+" as it is on this computer ("+why+"): the synced version was not written over it")
+	return true
 }
 
 // Materialise writes the layers into the profile directory. The caller has checked that the
 // browser is closed and has made a backup. Everything is validated before the first write.
 func Materialise(in ApplyInput) (*ApplyResult, error) {
 	res := &ApplyResult{}
+	k := &keeper{in: in, res: res, seen: map[string]bool{}}
 	type job struct {
 		rel   string
 		entry FileEntry
@@ -66,6 +113,9 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 				continue
 			}
 			r := in.Pol.ClassifyFile(rel)
+			if r.Target == policy.Exclude && policy.BrowserOwnFile(rel) {
+				continue
+			}
 			if r.Target == policy.Exclude {
 				res.Warnings = append(res.Warnings, "ignored excluded path in snapshot: "+rel)
 				continue
@@ -99,6 +149,9 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 			res.Skipped++
 			continue
 		}
+		if k.kept(j.rel) {
+			continue
+		}
 		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 			return nil, err
 		}
@@ -108,7 +161,7 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 		res.Written++
 	}
 	// 1b. extensions: XPIs, storage (UUID remap), extensions.json entries
-	extUUIDs, err := materialiseExts(in, res)
+	extUUIDs, err := materialiseExts(in, k)
 	if err != nil {
 		return nil, err
 	}
@@ -132,6 +185,9 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 		if _, inSnap := owner[rel]; inSnap || rel == "prefs.js" || rel == "places.sqlite" || ownerFold[strings.ToLower(rel)] {
 			return nil
 		}
+		if k.kept(rel) {
+			return nil
+		}
 		if err := os.Remove(abs); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
@@ -142,8 +198,10 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 		return nil, err
 	}
 	// 3. prefs.js
-	if err := writePrefs(in, res, extUUIDs); err != nil {
-		return nil, err
+	if !k.kept("prefs.js") {
+		if err := writePrefs(in, res, extUUIDs); err != nil {
+			return nil, err
+		}
 	}
 	// 4. bookmarks
 	if m := in.Layers[policy.Common]; m != nil && m.Bookmarks != nil {
@@ -312,10 +370,12 @@ func storageDirs(profileDir, uuid string) []string {
 
 // materialiseExts writes the extension records of the applied layers. It returns the updated
 // id -> UUID map when it changed (to be stored in prefs.js), else nil.
-func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error) {
-	if legacyExtFiles(in) {
+func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
+	// an extension list that stays as it is cannot take or lose entries, so no extension is touched
+	if legacyExtFiles(in) || k.kept("extensions.json") {
 		return nil, nil
 	}
+	res := k.res
 	desired := map[string]*ExtRecord{}
 	anyLayer := false
 	var schema int
@@ -338,8 +398,13 @@ func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error)
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
+	keptExt := map[string]bool{} // the package stays, so the whole extension stays as it is
 	for _, id := range ids {
 		r := desired[id]
+		if k.kept("extensions/" + id + ".xpi") {
+			keptExt[id] = true
+			continue
+		}
 		if r.XPI != nil {
 			dst, err := fsutil.ResolveUnder(in.ProfileDir, "extensions/"+id+".xpi")
 			if err != nil {
@@ -359,6 +424,11 @@ func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error)
 		}
 		u := uuids[id]
 		if !uuidRE.MatchString(u) {
+			if k.kept("prefs.js") {
+				// no new storage id can be recorded, so this extension's storage was not received
+				res.KeptPaths = append(res.KeptPaths, "extensions/"+id+".xpi")
+				continue
+			}
 			u = newUUID() // the UUID is per profile: look up the local one or allocate
 			uuids[id] = u
 			changed = true
@@ -369,12 +439,15 @@ func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error)
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
-		for _, k := range keys {
-			attrs, rel, err := SplitStorageKey(k)
+		for _, key := range keys {
+			attrs, rel, err := SplitStorageKey(key)
 			if err != nil {
 				return nil, err
 			}
 			full := "storage/default/moz-extension+++" + u + attrs + "/" + rel
+			if policy.LocalExtStorage(rel) {
+				continue // an older snapshot: this computer's own stays
+			}
 			if in.Pol.ExtDBRule(id, rel) != nil {
 				continue // PF-3: a cache the policy excludes (an older snapshot may still carry it); the extension rebuilds it
 			}
@@ -382,10 +455,18 @@ func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error)
 			if err != nil {
 				return nil, err
 			}
+			if k.kept(full) {
+				written[dst] = true
+				continue
+			}
 			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 				return nil, err
 			}
-			if err := writeEntry(in, dst, rel, r.Storage[k], policy.Result{}); err != nil {
+			if isOriginMeta(rel) && metaIsFor(dst, u) {
+				written[dst] = true // this profile's own is right, and holds its own access times
+				continue
+			}
+			if err := writeEntry(in, dst, rel, r.Storage[key], policy.Result{}); err != nil {
 				return nil, fmt.Errorf("extension %s storage: %w", id, err)
 			}
 			written[dst] = true
@@ -394,9 +475,14 @@ func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error)
 		// files of this extension's storage that the snapshot does not have go away
 		for _, d := range storageDirs(in.ProfileDir, u) {
 			_ = filepath.WalkDir(d, func(p string, de fs.DirEntry, err error) error {
-				if err == nil && de.Type().IsRegular() && !written[p] {
-					if pr, rerr := filepath.Rel(in.ProfileDir, p); rerr == nil && extStorageExcluded(in.Pol, map[string]string{strings.ToLower(u): id}, filepath.ToSlash(pr)) != nil {
-						return nil // excluded caches are local-only: keep them, never treat their absence from the snapshot as a deletion
+				if err == nil && de.Type().IsRegular() && !written[p] && !isOriginMeta(de.Name()) && !isLocalExtStorage(d, p) { // (Firefox's own note about the folder stays with it)
+					if pr, rerr := filepath.Rel(in.ProfileDir, p); rerr == nil {
+						if extStorageExcluded(in.Pol, map[string]string{strings.ToLower(u): id}, filepath.ToSlash(pr)) != nil {
+							return nil // excluded caches are local-only: keep them, never treat their absence from the snapshot as a deletion
+						}
+						if k.kept(filepath.ToSlash(pr)) {
+							return nil
+						}
 					}
 					if os.Remove(p) == nil {
 						res.Deleted++
@@ -406,6 +492,9 @@ func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error)
 			})
 		}
 	}
+
+	_, warns := RepairExtStorage(in.ProfileDir) // the files just written carry another computer's UUID, or the neutral one
+	res.Warnings = append(res.Warnings, warns...)
 
 	// extensions.json: local entries
 	ejPath := filepath.Join(in.ProfileDir, "extensions.json")
@@ -420,12 +509,18 @@ func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error)
 	}
 	var kept []map[string]json.RawMessage
 	removed := false
+	local := map[string]bool{} // kept extensions that already have their local entry
 	for _, a := range addons {
 		var id, loc string
 		_ = json.Unmarshal(a["id"], &id)
 		_ = json.Unmarshal(a["location"], &loc)
 		if loc != "app-profile" || id == "" {
 			kept = append(kept, a) // built-in / system: device-local
+			continue
+		}
+		if keptExt[id] {
+			local[id] = true
+			kept = append(kept, a) // the entry of the package that stays
 			continue
 		}
 		if _, ok := desired[id]; ok {
@@ -440,6 +535,10 @@ func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error)
 			kept = append(kept, a)
 			continue
 		}
+		if k.kept("extensions/" + id + ".xpi") {
+			kept = append(kept, a) // removed elsewhere, but this package exists nowhere else
+			continue
+		}
 		if _, ok := in.Layers[ExtTarget(in.Pol, id, xpi, in.Platform)]; !ok {
 			kept = append(kept, a) // belongs to a layer that is not being applied
 			continue
@@ -448,7 +547,7 @@ func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error)
 		// the data of a removed password manager stays: it is this computer's only copy of its sign-in
 		if u := uuids[id]; u != "" && !policy.IsPasswordManager(id) {
 			for _, d := range storageDirs(in.ProfileDir, u) {
-				_ = os.RemoveAll(d)
+				removeStorage(k, d)
 			}
 		}
 		removed = true
@@ -456,7 +555,7 @@ func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error)
 	}
 	addedAny := false
 	for _, id := range ids {
-		if desired[id].Entry == nil {
+		if desired[id].Entry == nil || local[id] {
 			continue
 		}
 		e := map[string]json.RawMessage{}
@@ -486,6 +585,25 @@ func materialiseExts(in ApplyInput, res *ApplyResult) (map[string]string, error)
 		return uuids, nil
 	}
 	return nil, nil
+}
+
+// removeStorage removes the storage folder of a removed extension, but not the files in it that stay.
+func removeStorage(k *keeper, dir string) {
+	stays := false
+	_ = filepath.WalkDir(dir, func(p string, de fs.DirEntry, err error) error {
+		if err != nil || !de.Type().IsRegular() {
+			return nil
+		}
+		if rel, rerr := filepath.Rel(k.in.ProfileDir, p); rerr == nil && k.kept(filepath.ToSlash(rel)) {
+			stays = true
+		} else {
+			_ = os.Remove(p)
+		}
+		return nil
+	})
+	if !stays {
+		_ = os.RemoveAll(dir)
+	}
 }
 
 // caseInsensitiveFS: Windows treats README and readme as one file. A snapshot made on Linux can hold both.

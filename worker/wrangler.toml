@@ -14,6 +14,13 @@ type = "Text"
 globs = ["**/*.pem", "**/*.sig"]
 fallthrough = true
 
+# agent/scripts/doctor.sh and doctor.ps1 (the field check) are bundled as text and served as /doctor.sh and /doctor.ps1;
+# see src/doctor.ts.
+[[rules]]
+type = "Text"
+globs = ["**/scripts/doctor.sh", "**/scripts/doctor.ps1"]
+fallthrough = true
+
 # migrations/*.sql are bundled as text; src/schema.ts applies them itself (see docs/DEPLOY.md).
 [[rules]]
 type = "Text"

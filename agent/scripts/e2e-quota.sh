@@ -20,6 +20,8 @@ mkprofile $HOMEA .mozilla/firefox aaa111.default
 E2E_USER=$USER_A enroll_with_approval $HOMEA device-Q1 > $SCR/enrollA.out 2>&1 || { cat $SCR/enrollA.out; exit 1; }
 export FOXSYNC_HOME=$HOMEA
 $FS link aaa111.default --new "Quota profile" >/dev/null && $FS push >/dev/null
+mkprofile $HOMEA .mozilla/firefox ccc333.idle     # a second profile that never has anything to upload
+$FS link ccc333.idle --new "Idle profile" >/dev/null && $FS push >/dev/null
 check "first push worked" bash -c "FOXSYNC_HOME=$HOMEA $FS status --changes | grep -q 'no local changes'"
 USED=$(app_api $USER_A GET /app/api/overview | json_get account.usage.storage_bytes_used)
 check "the account shows stored bytes and the 20 GB default limit" bash -c "[ $USED -gt 0 ] && [ \$(curl -sS -H 'X-Dev-Email: $USER_A' $SERVER/app/api/overview | python3 -I -c 'import json,sys;print(json.load(sys.stdin)[\"account\"][\"usage\"][\"storage_bytes_limit\"])') = 21474836480 ]"
@@ -40,12 +42,17 @@ echo "##### 3. the daemon logs the refusal once and leaves a note"
 FOXSYNC_HOME=$HOMEA $FS daemon --tick 1s --poll-every 1s > $SCR/daemon.log 2>&1 & DPID=$!
 wait_for 20 grep -q "Storage quota reached" $SCR/daemon.log; sleep 4; kill -TERM $DPID; wait $DPID 2>/dev/null
 check "the daemon logged the quota message exactly once" test "$(grep -c 'Storage quota reached' $SCR/daemon.log)" = 1
+# the other profile has nothing to upload; the refused one is not tried for 30 minutes
 check "a note for the tray and the local GUI exists" test -s $HOMEA/.local/share/foxsync/quota-note.json
+quota_status() { FOXSYNC_HOME=$HOMEA $FS doctor --json 2>/dev/null | python3 -I -c 'import json,sys
+print(" ".join(x["status"]+" "+x.get("subject","") for x in json.load(sys.stdin)["results"] if x["id"]=="sync.quota"))'; }
+check "foxsync doctor still says the refused profile's uploads are refused" bash -c "$(declare -f quota_status); HOMEA=$HOMEA FS=$FS; quota_status | grep -q '^FAIL Quota profile'"
 check "foxsync status says syncing is paused by a limit" bash -c "FOXSYNC_HOME=$HOMEA $FS status 2>&1 | grep -q 'PAUSED BY A LIMIT: Storage quota reached'"
 
 echo "##### 4. raising the limit lets the push through and clears the note"
 app_api $USER_A PUT "/app/api/admin/accounts/$ACC/quota" '{"quota_bytes":null}' | sc
 check "push works again" bash -c "FOXSYNC_HOME=$HOMEA $FS push >/dev/null 2>&1"
+check "...and doctor no longer reports the refusal" bash -c "$(declare -f quota_status); HOMEA=$HOMEA FS=$FS; quota_status | grep -q '^PASS'"
 check "the audit log records the limit changes" bash -c "app_api() { curl -sS -H 'X-Dev-Email: $ADMIN_EMAIL' $SERVER/app/api/admin/audit; }; app_api | grep -q 'account.quota'"
 
 echo "##### 5. enrollment approval preview"

@@ -2,11 +2,13 @@ package snapshot
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -20,13 +22,16 @@ import (
 	"foxsync/internal/places"
 	"foxsync/internal/policy"
 	"foxsync/internal/prefs"
+	"foxsync/internal/testknob"
 )
 
 const (
 	// ProfileToken replaces the absolute profile path inside extensions.json.
 	ProfileToken = "${FOXSYNC_PROFILE}"
-	maxFileSize  = 512 << 20
 )
+
+// maxFileSize is the largest file that syncs. Tests lower it instead of writing half a gigabyte.
+func maxFileSize() int64 { return testknob.Bytes("FOXSYNC_TEST_MAX_FILE_BYTES", 512<<20) }
 
 type StagedFile struct {
 	StagePath string // consistent copy under the stage dir
@@ -64,6 +69,11 @@ type StageOpts struct {
 	// wait is then deferred instead of failing the snapshot (see Staged.Deferred). When false a
 	// locked file is a real error.
 	Live bool
+	// ReadOnly never opens a database of the profile with SQLite (that writes its -shm and can create a -wal): the
+	// files are copied and the copy is opened. foxsync doctor uses it.
+	ReadOnly bool
+	// Ctx, when set, ends the staging between two files.
+	Ctx context.Context
 	// LiveWait is the total time a live stage may spend waiting for locked databases (default
 	// LiveBusyTotal); each locked file waits at most LiveBusyEach.
 	LiveWait time.Duration
@@ -88,6 +98,8 @@ type DeferredFile struct {
 	Rel    string // slash path in the profile
 	Target string // policy layer target of the file
 	Reason string // "" = the browser held it locked; else why it cannot be read
+	// TooLarge: left out for its size, not because anything is wrong with it.
+	TooLarge bool
 }
 
 // srcError marks a failure to read a file's source (as opposed to writing our own staging copy).
@@ -130,6 +142,8 @@ type Staged struct {
 	Prefs     map[string]prefs.Map // layer target ("common"|"native") -> prefs
 	Bookmarks *places.Tree
 	Warnings  []string
+	// Notes: what is not synced by its nature, not because something is wrong (an unpacked extension).
+	Notes []string
 	// Deferred lists files left out of this snapshot because the browser held them locked
 	// (live stage only), sorted by path.
 	Deferred []DeferredFile
@@ -139,6 +153,47 @@ type Staged struct {
 	rec     map[string]*IndexEntry
 	byRel   map[string]*StagedFile
 	skipped bool // a file was skipped (too large): never "complete"
+	// What could not be read into records and so must be taken from the base (CarryDeferred): settings of an
+	// unparsable statement, the list of extensions, or one listed extension without its file.
+	keepPrefs, keepExts bool
+	keepExt             map[string]bool
+}
+
+// skip leaves a file out although it is there, and says why. It travels like an unreadable file: the base entry is
+// carried, so it is never mistaken for a deletion.
+func (s *Staged) skip(rel, target, reason string) {
+	s.skipped = true
+	s.Deferred = append(s.Deferred, DeferredFile{Rel: rel, Target: target, Reason: reason})
+}
+
+func (s *Staged) skipTooLarge(rel, target string) {
+	s.skip(rel, target, tooLarge())
+	s.Deferred[len(s.Deferred)-1].TooLarge = true
+}
+
+func tooLarge() string { return fmt.Sprintf("larger than %d MiB", maxFileSize()>>20) }
+
+// TooLargeFor returns the files of the layer that are over the size limit.
+func (s *Staged) TooLargeFor(target string) []string {
+	var out []string
+	for _, d := range s.Deferred {
+		if d.Target == target && d.TooLarge {
+			out = append(out, d.Rel)
+		}
+	}
+	return out
+}
+
+// Unstageable is every file that is there but could not be staged (too large, unreadable), with why. Applying a
+// snapshot must leave them alone: what they hold is nowhere else (ApplyInput.Unstageable).
+func (s *Staged) Unstageable() map[string]string {
+	out := map[string]string{}
+	for _, d := range s.Deferred {
+		if d.Reason != "" {
+			out[d.Rel] = d.Reason
+		}
+	}
+	return out
 }
 
 // DeferredPaths returns the paths deferred because the browser held them locked (profile-relative,
@@ -164,13 +219,22 @@ func (s *Staged) DeferredFor(target string) []string {
 	return out
 }
 
-// SkippedFor returns one warning line per file of the layer that could not be read or backed up and
-// was left out of this snapshot (its previous version is kept), e.g. "skipped suggest.sqlite: cannot be read (...)".
-func (s *Staged) SkippedFor(target string) []string {
+// SkippedFor returns one warning line per file of the layer that was left out of this snapshot (its previous version
+// is kept), e.g. "skipped suggest.sqlite: cannot be read (...)" or "skipped big.db: too large to sync (...)".
+func (s *Staged) SkippedFor(target string) []string { return s.skippedFor(target, true) }
+
+// UnreadableFor is SkippedFor without the files that are only too large.
+func (s *Staged) UnreadableFor(target string) []string { return s.skippedFor(target, false) }
+
+func (s *Staged) skippedFor(target string, tooLargeToo bool) []string {
 	var out []string
 	for _, d := range s.Deferred {
-		if d.Target == target && d.Reason != "" {
-			out = append(out, fmt.Sprintf("skipped %s: cannot be read (%s)", d.Rel, d.Reason))
+		if d.Target == target && d.Reason != "" && (tooLargeToo || !d.TooLarge) {
+			what := "cannot be read"
+			if d.TooLarge {
+				what = "too large to sync"
+			}
+			out = append(out, fmt.Sprintf("skipped %s: %s (%s)", d.Rel, what, d.Reason))
 		}
 	}
 	return out
@@ -179,6 +243,18 @@ func (s *Staged) SkippedFor(target string) []string {
 func (s *Staged) Cleanup() { _ = os.RemoveAll(s.Dir) }
 
 func (s *Staged) warn(f string, a ...any) { s.Warnings = append(s.Warnings, fmt.Sprintf(f, a...)) }
+
+// Copies returns a filter for the files of a walk: whether staging copies this one (not one over the size limit, and
+// not an extension cache the policy leaves out).
+func Copies(profileDir string, pol *policy.Policy) func(rel string, size int64) bool {
+	var cacheUUIDs map[string]string
+	if pol.HasExtDBRules() {
+		cacheUUIDs = uuidToIDMap(LocalUUIDs(profileDir))
+	}
+	return func(rel string, size int64) bool {
+		return size <= maxFileSize() && (len(cacheUUIDs) == 0 || extStorageExcluded(pol, cacheUUIDs, rel) == nil)
+	}
+}
 
 // Walk lists the profile's regular files (slash paths) that the policy does not exclude,
 // pruning excluded directories. Symlinks are never followed or synced.
@@ -311,12 +387,14 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 		cacheUUIDs = uuidToIDMap(LocalUUIDs(profileDir))
 	}
 	err = Walk(profileDir, pol, func(rel, abs string, fi fs.FileInfo, res policy.Result) error {
+		if err := opts.ended(); err != nil {
+			return err
+		}
 		if len(cacheUUIDs) > 0 && extStorageExcluded(pol, cacheUUIDs, rel) != nil {
 			return nil
 		}
-		if fi.Size() > maxFileSize {
-			s.warn("skipping %s: larger than %d MiB", rel, maxFileSize>>20)
-			s.skipped = true
+		if fi.Size() > maxFileSize() {
+			s.skipTooLarge(rel, res.Target)
 			return nil
 		}
 		sig, sigOK := sigOf(fi)
@@ -332,6 +410,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 				return err
 			}
 			if skipped > 0 {
+				s.keepPrefs = true
 				s.warn("prefs.js: %d statement(s) could not be parsed and were ignored", skipped)
 			}
 			if raw, ok := m["extensions.webextensions.uuids"].(string); ok {
@@ -349,6 +428,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 		}
 		mode := fi.Mode().Perm()
 		isDB := policy.IsSQLiteName(rel)
+		_, below, extStorage := splitExtStorageRel(rel)
 		if isDB && hasSideFiles(abs) {
 			rec.Unsafe = true
 		}
@@ -401,8 +481,30 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 					}
 					break
 				}
+				if opts.ReadOnly {
+					held, err := backupFromCopy(abs, dst, false)
+					if err != nil {
+						return fail(err)
+					}
+					if held {
+						s.Deferred = append(s.Deferred, DeferredFile{Rel: rel, Target: res.Target})
+						return nil
+					}
+					break
+				}
 				if err := places.Backup(abs, dst); err != nil {
 					return fail(err)
+				}
+				break
+			}
+			if opts.ReadOnly {
+				held, err := backupFromCopy(abs, dst, true)
+				if err != nil {
+					return fail(err)
+				}
+				if held {
+					s.Deferred = append(s.Deferred, DeferredFile{Rel: rel, Target: res.Target})
+					return nil
 				}
 				break
 			}
@@ -428,11 +530,24 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 			if err := os.WriteFile(dst, b, 0o600); err != nil {
 				return err
 			}
+		case extStorage && isOriginMeta(below):
+			b, err := os.ReadFile(abs)
+			if err != nil {
+				return fail(srcError{err})
+			}
+			if err := os.WriteFile(dst, neutraliseMeta(b), 0o600); err != nil {
+				return err
+			}
 		default:
 			if err := copyFile(abs, dst); err != nil {
 				return fail(err)
 			}
 			plain = true
+		}
+		if extStorage && isDB && !plain {
+			if err := NeutraliseOrigin(dst); err != nil {
+				return fail(err)
+			}
 		}
 		st, err := os.Stat(dst)
 		if err != nil {
@@ -519,10 +634,20 @@ func ExtTarget(pol *policy.Policy, id, xpiPath string, platform map[string]strin
 func (s *Staged) assembleExts(files map[string]*StagedFile, uuids map[string]string, pol *policy.Policy, opts StageOpts) {
 	ej := files["extensions.json"]
 	if ej == nil {
+		// Either it was left out (too large, unreadable), which CarryDeferred sees, or it is not there. A list that is
+		// missing while packages are installed says nothing about what was removed, so the base's extensions are kept.
+		for rel := range files {
+			if strings.HasPrefix(rel, "extensions/") && strings.HasSuffix(rel, ".xpi") {
+				s.keepExts = true
+				s.warn("extensions.json is missing; extensions are not synced this round")
+				break
+			}
+		}
 		return
 	}
 	b, err := os.ReadFile(ej.StagePath)
 	if err != nil {
+		s.keepExts = true
 		s.warn("extensions.json: %v", err)
 		return
 	}
@@ -531,6 +656,7 @@ func (s *Staged) assembleExts(files map[string]*StagedFile, uuids map[string]str
 		Addons []map[string]json.RawMessage `json:"addons"`
 	}
 	if err := json.Unmarshal(b, &doc); err != nil {
+		s.keepExts = true
 		s.warn("extensions.json could not be parsed; extensions are not synced this round")
 		return
 	}
@@ -550,7 +676,11 @@ func (s *Staged) assembleExts(files map[string]*StagedFile, uuids map[string]str
 		}
 		xpi := files["extensions/"+id+".xpi"]
 		if xpi == nil {
-			s.warn("extension %s has no extensions/%s.xpi (unpacked or sideloaded); not synced", id, id)
+			if s.keepExt == nil {
+				s.keepExt = map[string]bool{}
+			}
+			s.keepExt[id] = true // it is installed: what was synced of it stays
+			s.Notes = append(s.Notes, fmt.Sprintf("extension %s has no extensions/%s.xpi (unpacked or sideloaded); not synced", id, id))
 			continue
 		}
 		ent := map[string]json.RawMessage{}
@@ -619,8 +749,57 @@ func (s *Staged) mapDeferredExt(uuids map[string]string) {
 // neither an add nor a delete, and a later push (once the lock is gone) adds it. An absent path is
 // otherwise a deletion, which is why the base entry must be carried and never dropped.
 func (s *Staged) CarryDeferred(man, base *Manifest, target string) {
-	if base == nil || len(s.Deferred) == 0 {
+	if base == nil {
 		return
+	}
+	// files that stopped syncing (DESIGN section 63) stay in the snapshot: absent, they are a deletion for older versions
+	for rel, e := range base.Files {
+		if policy.BrowserOwnFile(rel) {
+			man.Files[rel] = e
+		}
+	}
+	for id, brec := range base.Extensions {
+		rec := man.Extensions[id]
+		if rec == nil {
+			continue
+		}
+		for k, e := range brec.Storage {
+			if _, below, _ := strings.Cut(k, "|"); policy.LocalExtStorage(below) {
+				if rec.Storage == nil {
+					rec.Storage = map[string]FileEntry{}
+				}
+				rec.Storage[k] = e
+			}
+		}
+	}
+	keepPrefs, keepExts := s.keepPrefs, s.keepExts
+	for _, d := range s.Deferred {
+		switch d.Rel {
+		case "prefs.js", "Preferences": // settings of both layers come from this one file
+			keepPrefs = true
+		case "extensions.json":
+			keepExts = true
+		case "Bookmarks", "places.sqlite": // the bookmarks are read from this file
+			if target == policy.Common && man.Bookmarks == nil {
+				man.Bookmarks = base.Bookmarks
+			}
+		}
+	}
+	if keepPrefs && len(base.Prefs) > 0 {
+		all := maps.Clone(base.Prefs)
+		maps.Copy(all, man.Prefs) // what could be read wins
+		man.Prefs = all
+	}
+	for id, rec := range base.Extensions {
+		if (keepExts || s.keepExt[id]) && man.Extensions[id] == nil {
+			if man.Extensions == nil {
+				man.Extensions = map[string]*ExtRecord{}
+			}
+			man.Extensions[id] = rec
+			if man.ExtSchema == 0 {
+				man.ExtSchema = base.ExtSchema
+			}
+		}
 	}
 	for _, d := range s.Deferred {
 		if d.Target != target {

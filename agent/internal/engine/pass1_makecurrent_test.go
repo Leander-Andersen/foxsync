@@ -15,6 +15,7 @@ import (
 // Make current retries on a 409 against the NEW head: a decision another computer made at the same moment must not be
 // overwritten with the lists of the head read first (the entry would come back as open).
 func TestMakeCurrentRetryKeepsDecisionMadeMeanwhile(t *testing.T) {
+	t.Parallel()
 	mk, _ := crypt.NewMasterKey()
 	keys, _ := crypt.DeriveKeys(mk)
 	ms := &memServer{heads: map[string]string{}, snaps: map[string]map[string]any{}, blobs: map[string][]byte{}}

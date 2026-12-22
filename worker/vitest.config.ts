@@ -6,12 +6,12 @@ import { defineConfig } from "vitest/config";
 // the assets directory must exist even when the GUI has not been built
 mkdirSync(path.join(import.meta.dirname, "../ui/dist"), { recursive: true });
 
-// wrangler bundles *.pem as text (wrangler.toml [[rules]]); mirror that for vite
+// wrangler bundles *.pem and the doctor scripts as text (wrangler.toml [[rules]]); mirror that for vite
 const pemAsText = {
   name: "pem-as-text",
   enforce: "pre" as const,
   load(id: string) {
-    if (id.endsWith(".pem") || id.endsWith(".sig")) return `export default ${JSON.stringify(readFileSync(id, "utf8"))};`;
+    if (id.endsWith(".pem") || id.endsWith(".sig") || /\/scripts\/doctor\.(sh|ps1)$/.test(id)) return `export default ${JSON.stringify(readFileSync(id, "utf8"))};`;
     return undefined;
   },
 };

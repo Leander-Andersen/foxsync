@@ -58,4 +58,20 @@ check "...and plain status no longer lists it" bash -c "! grep -q skipped $SCR/s
 export FOXSYNC_HOME=$HOMEB; $FS sync >/dev/null
 check "B received the repaired file" bash -c "[ \"\$(python3 -I -c \"import sqlite3,sys;print(sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True).execute('select v from t').fetchone()[0])\" $PB/content-prefs.sqlite)\" = v2 ]"
 export FOXSYNC_HOME=$HOMEA
+echo "##### a file over the size limit is kept when B's version arrives, and A receives it once it shrinks again"
+export FOXSYNC_TEST_MAX_FILE_BYTES=$((20 << 20))
+mkdir -p $PA/chrome; echo "one" > $PA/chrome/userChrome.css
+$FS sync >/dev/null
+export FOXSYNC_HOME=$HOMEB; $FS sync >/dev/null
+export FOXSYNC_HOME=$HOMEA; truncate -s 21M $PA/chrome/userChrome.css; $FS sync >/dev/null
+export FOXSYNC_HOME=$HOMEB; echo "two" > $PB/chrome/userChrome.css; $FS sync >/dev/null
+export FOXSYNC_HOME=$HOMEA; $FS sync > $SCR/kept.out 2>&1; sc < $SCR/kept.out
+check "A keeps its large file" test "$(stat -c %s $PA/chrome/userChrome.css)" -eq $((21 << 20))
+echo "one" > $PA/chrome/userChrome.css
+$FS sync | sc
+check "A receives B's version once the file can be synced" grep -qx two $PA/chrome/userChrome.css
+export FOXSYNC_HOME=$HOMEB; $FS sync >/dev/null
+check "...and B's version was not overwritten" grep -qx two $PB/chrome/userChrome.css
+export FOXSYNC_HOME=$HOMEA
+unset FOXSYNC_TEST_MAX_FILE_BYTES
 finish

@@ -122,7 +122,18 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	// still uses it: files whose stat signature still matches need not be copied and hashed again (PF-8).
 	idx := e.loadIndex(m)
 	e.St.DropIndex(m.Key())
-	pre := e.unchangedLayers(ctx, m, applied, idx)
+	// what cannot be staged now is in no snapshot and no backup-free place: the apply must leave it alone
+	var before *snapshot.Staged
+	var unstageable map[string]string
+	if err := e.St.MkdirData(e.St.TmpDir()); err == nil {
+		if before, err = e.stage(m, idx); err != nil {
+			e.warnf("could not look at %s before the restore, so only files over the size limit are left alone: %v", m.Path, err)
+		} else {
+			defer before.Cleanup()
+			unstageable = before.Unstageable()
+		}
+	}
+	pre := e.unchangedLayers(ctx, m, applied, before)
 	backup, err := e.backupProfile(m)
 	if err != nil {
 		return nil, fmt.Errorf("backup failed, nothing was changed: %w", err)
@@ -134,10 +145,13 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	res, err := materialise(snapshot.ApplyInput{
 		ProfileDir: m.Path, Pol: e.Pol, Layers: layers, Platform: e.PlatformVersions(),
 		Blob:      func(id string) ([]byte, error) { return e.blob(ctx, id) },
-		Unchanged: unchangedOnDisk(m.Path, idx),
+		Unchanged: unchangedOnDisk(m.Path, idx), Unstageable: unstageable,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("restore failed part-way (backup: %s): %w", backup, err)
+	}
+	for _, f := range res.Kept {
+		e.warnf("%s: kept %s as it is, the synced version was not written over it", m.Path, f)
 	}
 	if cm := layers[policy.Common]; cm != nil && !isChromium(m) {
 		e.applyLook(m, cm.Look) // theme now, picker row now or once the browser is closed (section 45)
@@ -153,6 +167,10 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	// current remote head, so the next push commits the old content on top of the head (a normal
 	// fast-forward, never a 409). No "applied" fingerprint is recorded for those layers, so the
 	// profile reads as locally changed relative to the head.
+	// before any base moves: what was kept is still only as new as the base it had
+	if err := e.noteApplied(ctx, m, applied, layers, res.KeptPaths); err != nil {
+		return nil, fmt.Errorf("restored, but %w", err)
+	}
 	fingerprint := map[string]string{}
 	for layer, sid := range applied {
 		base := sid
@@ -288,9 +306,11 @@ func (e *Engine) rotateBackups(pid string, n int) {
 // unchangedLayers finds the layers a restore does NOT apply but whose local state currently
 // equals their base. Applying bookmarks rewrites places.sqlite, which lives in the native layer,
 // so those layers' fingerprints must be refreshed afterwards or they would look user-modified.
-func (e *Engine) unchangedLayers(ctx context.Context, m state.Mapping, applied map[string]string, idx *snapshot.FileIndex) map[string]string {
+func (e *Engine) unchangedLayers(ctx context.Context, m state.Mapping, applied map[string]string, st *snapshot.Staged) map[string]string {
 	out := map[string]string{}
-	var st *snapshot.Staged
+	if st == nil {
+		return out
+	}
 	for _, l := range layersOf(m) {
 		if _, ok := applied[l.Name]; ok {
 			continue
@@ -298,16 +318,6 @@ func (e *Engine) unchangedLayers(ctx context.Context, m state.Mapping, applied m
 		base, _ := e.St.Base(m.Key(), l.Name)
 		if base == "" {
 			continue
-		}
-		if st == nil {
-			if e.St.MkdirData(e.St.TmpDir()) != nil {
-				return out
-			}
-			var err error
-			if st, err = e.stage(m, idx); err != nil {
-				return out
-			}
-			defer st.Cleanup()
 		}
 		if changed, err := e.localChanged(ctx, m, st, l, base); err == nil && !changed {
 			out[l.Name] = base
@@ -341,6 +351,7 @@ func (e *Engine) recordApplied(ctx context.Context, m state.Mapping, applied map
 		if err != nil {
 			continue
 		}
+		st.CarryDeferred(man, stab, l.Target) // what the apply left alone counts as the snapshot's, as in a push
 		e.withLook(m, man, stab, l.Target)
 		man.Stabilise(stab)
 		raw, err := man.Marshal()

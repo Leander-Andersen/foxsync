@@ -81,7 +81,7 @@ the Worker decides what they may do.
    login methods or email domains you trust; anyone who passes becomes a sign-up request that an admin
    still has to approve. Do not add a Bypass policy to this application.
 3. Application 2 (so a wildcard or catch-all Access app cannot swallow the public paths), name
-   `foxsync-public`, self-hosted, destinations on `foxsync.isame12.no` with paths `/install.sh`, `/install.ps1`, `/policy`,
+   `foxsync-public`, self-hosted, destinations on `foxsync.isame12.no` with paths `/install.sh`, `/install.ps1`, `/doctor.sh`, `/doctor.ps1`, `/policy`,
    `/agent/*` and `/api/*`. Policy: action **Bypass**, include **Everyone**. These are reached by the
    installer and by devices, which authenticate with bearer tokens (devices) or are public signed content.
 4. Save. Open application 1 and copy two values:

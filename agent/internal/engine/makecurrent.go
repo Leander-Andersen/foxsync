@@ -2,14 +2,16 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
 	"foxsync/internal/api"
 	"foxsync/internal/merge"
-	"foxsync/internal/policy"
 	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
 )
@@ -164,7 +166,7 @@ func (e *Engine) UseLocal(ctx context.Context, sel string) ([]MakeCurrentResult,
 		return nil, fmt.Errorf("snapshot %s: %w", m.Path, err)
 	}
 	defer st.Cleanup()
-	for _, w := range st.Warnings {
+	for _, w := range slices.Concat(st.Warnings, st.Notes) {
 		e.warnf("%s", w)
 	}
 	var out []MakeCurrentResult
@@ -199,15 +201,7 @@ func (e *Engine) useLocalLayer(ctx context.Context, m state.Mapping, st *snapsho
 	if err != nil {
 		return res, err
 	}
-	if l.Target == policy.Common && e.freshMapping(m).BookmarksPending {
-		// the browser's default bookmarks are not this profile's bookmarks: keep the last synced set
-		man.Bookmarks = nil
-		if baseM != nil {
-			man.Bookmarks = baseM.Bookmarks
-		}
-	}
-	st.CarryDeferred(man, baseM, l.Target)
-	snapshot.CarryUnstorable(man, baseM)
+	e.carryBase(m, st, l, man, baseM)
 	merge.Carry(man, baseM, time.Now().Unix())
 	e.withLook(m, man, baseM, l.Target)
 	man.Stabilise(baseM)
@@ -228,6 +222,13 @@ func (e *Engine) useLocalLayer(ctx context.Context, m state.Mapping, st *snapsho
 	}
 	_ = e.St.SetApplied(m.Key(), l.Name, id, manifestSum(raw))
 	_ = e.St.SetPulled(m.Key(), l.Name, id)
+	// what could be staged is now the current version; only what is still out was not received
+	if had, err := e.received(m, l.Name); err == nil && !had.empty() {
+		maps.DeleteFunc(had.parts, func(key string, _ json.RawMessage) bool { return !st.StillOut(key) })
+		if err := e.setReceived(m, l.Name, had.parts); err != nil {
+			return res, err
+		}
+	}
 	res.Snapshot, res.Replaced = id, replaced
 	return res, nil
 }

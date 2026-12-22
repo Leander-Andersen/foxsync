@@ -9,6 +9,7 @@ import (
 )
 
 func TestSwapInPrefFileBookmark(t *testing.T) {
+	t.Parallel()
 	man := &snapshot.Manifest{
 		Prefs:     map[string]any{"a": "kept", "gone": "x"},
 		Files:     map[string]snapshot.FileEntry{"user.js": {Size: 1, Chunks: []string{"c1"}}},
@@ -40,6 +41,7 @@ func TestSwapInPrefFileBookmark(t *testing.T) {
 }
 
 func TestConflictIDStableAndDistinct(t *testing.T) {
+	t.Parallel()
 	a := snapshot.ConflictEntry{Kind: "pref", Key: "k", Kept: "local", Other: json.RawMessage(`1`), At: 5}
 	b := a
 	b.Other = json.RawMessage(`2`)
@@ -49,6 +51,7 @@ func TestConflictIDStableAndDistinct(t *testing.T) {
 }
 
 func TestIsText(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]bool{"": true, "plain\nüñí text": true, "a\x00b": false, "\xff\xfe": false} {
 		if isText([]byte(in)) != want {
 			t.Errorf("isText(%q) = %v", in, !want)
@@ -57,6 +60,7 @@ func TestIsText(t *testing.T) {
 }
 
 func TestFileViewCarriesMtimeAndContentID(t *testing.T) {
+	t.Parallel()
 	v := fileView(snapshot.FileEntry{Size: 21, MTime: 1700000000, Chunks: []string{"0123456789abcdef0123"}})
 	if v.MTime != 1700000000 || v.ContentID != "0123456789ab" || v.Size != 21 || v.Body != nil {
 		t.Fatalf("%+v", v)

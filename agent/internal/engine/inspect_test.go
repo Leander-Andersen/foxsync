@@ -8,6 +8,7 @@ import (
 )
 
 func TestExtSizesHeaviestFirst(t *testing.T) {
+	t.Parallel()
 	man := &snapshot.Manifest{Extensions: map[string]*snapshot.ExtRecord{
 		"small@x": {Entry: map[string]json.RawMessage{"defaultLocale": json.RawMessage(`{"name":"Small One"}`)}, XPI: &snapshot.FileEntry{Size: 100}},
 		"big@x": {

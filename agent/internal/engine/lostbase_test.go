@@ -198,6 +198,7 @@ func writePrefs(t *testing.T, m state.Mapping, lines ...string) {
 // advance). Every push used to fail forever with "load base ...: 404 snapshot_not_found". Now the push merges this
 // computer's and the server's data like a first transfer (both kept, a backup first), and the next round is quiet.
 func TestLostBaseKeepsBothAndConverges(t *testing.T) {
+	// not parallel: the "lost base" note is logged once per process for a snapshot id, and test ids repeat
 	ctx := context.Background()
 	mk, _ := crypt.NewMasterKey()
 	keys, err := crypt.DeriveKeys(mk)
@@ -285,6 +286,7 @@ func TestLostBaseKeepsBothAndConverges(t *testing.T) {
 
 // Only a missing BASE snapshot triggers the recovery: any other failure stays a failure.
 func TestLostBaseOnlyFor404SnapshotNotFound(t *testing.T) {
+	t.Parallel()
 	if !IsLostBase(&api.APIError{Status: 404, Code: "snapshot_not_found"}) {
 		t.Fatal("404 snapshot_not_found is the lost-base signal")
 	}

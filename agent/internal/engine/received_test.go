@@ -1,0 +1,385 @@
+package engine
+
+import (
+	"bytes"
+	"context"
+	"maps"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"foxsync/internal/chromium"
+	"foxsync/internal/crypt"
+	"foxsync/internal/places"
+	"foxsync/internal/snapshot"
+)
+
+func (w *fzWorld) item(name string) fzItem { return fzItemNamed(name) }
+
+// bothFindable: after A and B changed the same thing, one value is current and the other is listed with it.
+func (w *fzWorld) bothFindable(it fzItem, x, y string) {
+	w.t.Helper()
+	head, err := w.d[0].e.API.Head(w.ctx, w.d[0].m.LogicalID, it.layer)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	_, _, man, err := w.d[0].e.LoadManifest(w.ctx, w.d[0].m.LogicalID, it.layer, head)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	cur := w.manVals(man)[it.name]
+	for _, c := range man.Conflicts {
+		if e := fzEntryItem(c); e != nil && e.name == it.name {
+			o := w.other(&it, c)
+			if (cur == x && o == y) || (cur == y && o == x) {
+				return
+			}
+			w.t.Errorf("conflict holds %q and %q, want %q and %q", cur, o, x, y)
+			return
+		}
+	}
+	w.t.Errorf("%s is %q and no conflict lists the other of %q and %q", it.name, cur, x, y)
+}
+
+// A file that was kept was never received. When it can be synced again the computer still stands on what it had.
+func TestAKeptFileThatSyncsAgain(t *testing.T) {
+	for _, item := range []string{"note-all", "css-all", "pref-all", "addonfile-all", "db-all"} {
+		for _, mode := range []string{"equal", "only the other changed", "both changed", "deleted here", "while open", "both changed while open", "record damaged"} {
+			t.Run(item+"/"+mode, func(t *testing.T) {
+				if mode == "deleted here" && (item == "pref-all" || item == "db-all") {
+					return
+				}
+				w := keptWorld(t)
+				a, b := w.d[0], w.d[1]
+				it := w.item(item)
+				big := it.disk()
+				if it.kind == "pref" {
+					big = "prefs.js"
+				}
+				p := filepath.Join(a.m.Path, filepath.FromSlash(big))
+				had, err := os.ReadFile(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				outgrow(t, p)
+				w.round(a)
+				w.write(b, it, "w7")
+				w.write(b, w.item("css-a"), "w6") // the other layer or file moves too
+				w.round(b)
+				w.wantKept(w.round(a), big)
+				shrink := func(b []byte) {
+					for _, side := range []string{"-wal", "-shm"} {
+						_ = os.Remove(p + side)
+					}
+					w.put(a, big, b)
+				}
+				want := "w7"
+				var closeBrowser func()
+				switch mode {
+				case "equal":
+					now, err := os.ReadFile(filepath.Join(b.m.Path, filepath.FromSlash(big)))
+					if err != nil {
+						t.Fatal(err)
+					}
+					shrink(now)
+				case "only the other changed":
+					shrink(had)
+				case "both changed":
+					shrink(had)
+					w.write(a, it, "w9")
+				case "deleted here":
+					if err := os.Remove(p); err != nil {
+						t.Fatal(err)
+					}
+				case "while open", "both changed while open":
+					shrink(had)
+					if mode != "while open" {
+						w.now = w.now.Add(time.Minute) // the newer of the two changes: it wins the first merge
+						w.write(a, it, "w9")
+					}
+					closeBrowser = holdProfileOpen(t, a.m.Path)
+				case "record damaged":
+					shrink(had)
+					for _, layer := range []string{"common", "firefox"} {
+						if v, _ := a.e.St.Received(a.m.Key(), layer); v != "" {
+							if err := a.e.St.SetReceived(a.m.Key(), layer, "broken"); err != nil {
+								t.Fatal(err)
+							}
+						}
+					}
+				}
+				if strings.HasSuffix(mode, "while open") {
+					for range 2 {
+						if _, err := a.e.PushProfile(w.ctx, a.m); err != nil {
+							t.Fatal(err)
+						}
+					}
+					w.round(b) // the other computer takes the merged state and goes on from it
+					w.now = w.now.Add(time.Minute)
+					w.write(b, it, "w8")
+					w.round(b)
+					want = "w8"
+					closeBrowser()
+					if mode != "while open" { // the record alone must do, without the remembered merged state
+						a.e.St.DropFoldedAll(a.m.Key())
+					}
+				}
+				w.round(a)
+				w.round(b)
+				w.round(a)
+				if mode == "both changed while open" {
+					// the other computer went on from the merged state: nothing to decide between its value and this one's
+					head, _ := a.e.API.Head(w.ctx, a.m.LogicalID, it.layer)
+					_, _, man, err := a.e.LoadManifest(w.ctx, a.m.LogicalID, it.layer, head)
+					if err != nil {
+						t.Fatal(err)
+					}
+					n := 0
+					for _, c := range man.Conflicts {
+						if e := fzEntryItem(c); e != nil && e.name == item {
+							n++
+						}
+					}
+					if n != 1 { // the one between w7 and w9
+						t.Errorf("%d conflicts listed: %+v", n, man.Conflicts)
+					}
+				}
+				switch {
+				case mode == "both changed":
+					w.bothFindable(it, "w7", "w9")
+				case mode == "deleted here":
+					if got := w.read(b)[item]; got != "w7" {
+						t.Errorf("the newer version was removed: %q", got)
+					}
+				case mode == "record damaged": // what the computer had is unknown: keep both
+					w.bothFindable(it, "w7", "w0")
+				default:
+					for i, d := range w.d[:2] {
+						if got := w.read(d)[item]; got != want {
+							t.Errorf("computer %d has %q, want %q", i, got, want)
+						}
+					}
+				}
+				if got := w.read(a)["css-a"]; got != "w6" {
+					t.Errorf("css-a = %q", got)
+				}
+				for _, r := range w.round(a).Pushed {
+					if r.Status != StUnchanged {
+						t.Errorf("not settled: %s %s", r.Layer, r.Status)
+					}
+				}
+				for _, layer := range []string{"common", "firefox"} {
+					if v, _ := a.e.St.Received(a.m.Key(), layer); v != "" && mode != "both changed" && mode != "deleted here" {
+						t.Errorf("the record of %s stayed", layer)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A new file that never synced here, and one the other computer made at the same path.
+func TestAKeptFileNeverHad(t *testing.T) {
+	for _, mode := range []string{"changed", "deleted"} {
+		t.Run(mode, func(t *testing.T) {
+			w := keptWorld(t)
+			a, b := w.d[0], w.d[1]
+			p := filepath.Join(a.m.Path, "notes", "new.txt")
+			outgrow(t, p)
+			w.put(b, "notes/new.txt", []byte("content w7\n"))
+			w.round(b)
+			w.wantKept(w.round(a), "notes/new.txt")
+			if mode == "changed" {
+				w.put(a, "notes/new.txt", []byte("content w9\n"))
+			} else if err := os.Remove(p); err != nil {
+				t.Fatal(err)
+			}
+			w.round(a)
+			w.round(b)
+			w.round(a)
+			got, err := os.ReadFile(filepath.Join(b.m.Path, "notes", "new.txt"))
+			if err != nil {
+				t.Fatal("removed everywhere: ", err)
+			}
+			if mode == "deleted" {
+				if now, _ := os.ReadFile(p); !bytes.Equal(now, got) || tok(got) != "w7" {
+					t.Fatalf("not received: %q %q", now, got)
+				}
+				return
+			}
+			head, _ := a.e.API.Head(w.ctx, a.m.LogicalID, "firefox")
+			_, _, man, err := a.e.LoadManifest(w.ctx, a.m.LogicalID, "firefox", head)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.ContainsFunc(man.Conflicts, func(c snapshot.ConflictEntry) bool { return c.Key == "notes/new.txt" }) {
+				t.Fatalf("no conflict: %+v", man.Conflicts)
+			}
+		})
+	}
+}
+
+// A kept extension package: the whole extension stays, and nothing of it is taken for removed afterwards.
+func TestAKeptExtensionThatSyncsAgain(t *testing.T) {
+	for _, big := range []string{"extensions/" + fzExt + ".xpi", "extensions.json", "prefs.js"} {
+		t.Run(big, func(t *testing.T) {
+			w := keptWorld(t)
+			a, b := w.d[0], w.d[1]
+			p := filepath.Join(a.m.Path, filepath.FromSlash(big))
+			had, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			outgrow(t, p)
+			w.round(a)
+			w.write(b, w.item("addon-all"), "w7")
+			w.write(b, w.item("addonfile-all"), "w8")
+			w.put(b, fzUdir+"added.json", []byte("content w5\n"))
+			w.round(b)
+			w.round(a)
+			w.put(a, big, had)
+			w.round(a)
+			w.round(b)
+			w.round(a)
+			for i, d := range w.d[:2] {
+				got := w.read(d)
+				if got["addon-all"] != "w7" || got["addonfile-all"] != "w8" {
+					t.Errorf("computer %d: %q %q", i, got["addon-all"], got["addonfile-all"])
+				}
+				if _, err := os.Stat(filepath.Join(d.m.Path, filepath.FromSlash(fzUdir+"added.json"))); err != nil {
+					t.Errorf("computer %d: the added file is gone", i)
+				}
+			}
+		})
+	}
+}
+
+// Chromium's Bookmarks file, kept: bookmarks this computer never saw are not taken for deleted.
+func TestAKeptChromiumBookmarksFileIsMerged(t *testing.T) {
+	t.Setenv("FOXSYNC_TEST", "1")
+	t.Setenv("FOXSYNC_TEST_MAX_FILE_BYTES", strconv.Itoa(keptLimit))
+	ms := &memServer{heads: map[string]string{}, snaps: map[string]map[string]any{}, blobs: map[string][]byte{}}
+	srv := httptest.NewServer(ms.handler(t))
+	t.Cleanup(srv.Close)
+	mk, _ := crypt.NewMasterKey()
+	keys, err := crypt.DeriveKeys(mk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &fzWorld{t: t, ctx: context.Background()}
+	var d [2]*fzDev
+	for i := range d {
+		e, m := newDevice(t, srv, keys, string(rune('A'+i)))
+		m.Family = "chrome"
+		e.Cfg.Mappings[0] = m
+		d[i] = &fzDev{e: e, m: m}
+	}
+	a, b := d[0], d[1]
+	path := func(d *fzDev) string { return filepath.Join(d.m.Path, "Bookmarks") }
+	add := func(d *fzDev, guid, title string) {
+		tree := &places.Tree{Nodes: map[string]places.Node{}}
+		old, err := os.ReadFile(path(d))
+		if err == nil {
+			if tree, err = chromium.DecodeBookmarks(bytes.TrimRight(old, " ")); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			seed, err := os.ReadFile("../chromium/testdata/Bookmarks.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tree, err = chromium.DecodeBookmarks(seed); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var parent string
+		for _, n := range tree.Nodes {
+			if n.URL != "" {
+				parent = n.Parent
+			}
+		}
+		if guid != "" {
+			tree.Nodes[guid] = places.Node{Parent: parent, Type: places.TypeBookmark, Index: len(tree.Nodes), Title: title, URL: "https://example.org/" + title, Added: 1000000, Modified: 1000000}
+		}
+		out, err := chromium.EncodeBookmarks(tree, old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path(d), out, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	titles := func(d *fzDev) []string {
+		raw, err := os.ReadFile(path(d))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tree, err := chromium.DecodeBookmarks(bytes.TrimRight(raw, " "))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]bool{}
+		for _, n := range tree.Nodes {
+			if strings.HasPrefix(n.Title, "new-") {
+				out[n.Title] = true
+			}
+		}
+		return slices.Sorted(maps.Keys(out))
+	}
+	add(a, "", "")
+	w.round(a)
+	if _, err := b.e.RestoreProfile(w.ctx, b.m, RestoreOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	w.round(b)
+	had, _ := os.ReadFile(path(a))
+	// white space keeps it a valid file
+	if err := os.WriteFile(path(a), append(slices.Clone(had), bytes.Repeat([]byte(" "), keptLimit)...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.round(a)
+	add(b, "aaaaaaaa-0000-4000-8000-000000000001", "new-theirs")
+	w.round(b)
+	w.wantKept(w.round(a), "Bookmarks")
+	if err := os.WriteFile(path(a), had, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	add(a, "aaaaaaaa-0000-4000-8000-000000000002", "new-mine")
+	w.round(a)
+	w.round(b)
+	w.round(a)
+	for i, x := range d {
+		if got := titles(x); !slices.Equal(got, []string{"new-mine", "new-theirs"}) {
+			t.Errorf("computer %d has %v", i, got)
+		}
+	}
+}
+
+// "Use this computer's copy" makes what can be staged the current version: nothing of it is left to receive.
+func TestUsingThisComputersCopyEndsTheRecord(t *testing.T) {
+	w := keptWorld(t)
+	a := w.d[0]
+	p := filepath.Join(a.m.Path, "chrome", "all.css")
+	had, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := w.d[1]
+	outgrow(t, p)
+	w.round(a)
+	w.write(b, w.item("css-all"), "w7")
+	w.round(b)
+	w.wantKept(w.round(a), "chrome/all.css")
+	w.put(a, "chrome/all.css", had)
+	if _, err := a.e.UseLocal(w.ctx, a.m.Path); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := a.e.St.Received(a.m.Key(), "common"); v != "" {
+		t.Fatal("the record stayed")
+	}
+}

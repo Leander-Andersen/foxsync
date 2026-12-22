@@ -77,7 +77,7 @@ func (e *Engine) loadManifest(ctx context.Context, lid, layer, sid string, head 
 			return nil, nil, nil, &RollbackError{ProfileID: lid, Layer: layer, Got: m.Gen, Seen: seen}
 		}
 	}
-	if m.V >= 2 {
+	if m.V >= 2 && !e.readOnly {
 		if err := e.St.NoteGen(lid, layer, m.Gen); err != nil {
 			return nil, nil, nil, err
 		}

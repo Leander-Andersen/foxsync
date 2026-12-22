@@ -9,6 +9,7 @@ import (
 
 	"foxsync/internal/api"
 	"foxsync/internal/discover"
+	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
 )
 
@@ -222,20 +223,30 @@ func (e *Engine) SyncProfile(ctx context.Context, m state.Mapping) SyncOutcome {
 // NotePushed records a successful push of the daemon while the browser runs: that cycle talked to the server and
 // ended without an error or conflict, so it moves both times (else "Synced hh:mm" stays at the time the browser was
 // opened, for as long as it stays open).
-func (e *Engine) NotePushed() {
-	e.noteSync(SyncOutcome{})
+func (e *Engine) NotePushed(m state.Mapping) {
+	e.noteSync(SyncOutcome{Mapping: m})
+}
+
+// NoteRound records that a push of this profile copy went through (the command line and the app). Like the time that
+// noteSync records per copy, only doctor reads it: how long something of the copy has been waiting.
+func (e *Engine) NoteRound(m state.Mapping) {
+	_ = e.St.SetTime("sync", m.Key(), time.Now().UnixMilli())
 }
 
 // noteSync records when this device last talked to the server ("check") and last finished a sync cycle
 // without an error or conflict ("sync"); the GUI, the tray and the server's per-device "last synced" use them.
 func (e *Engine) noteSync(o SyncOutcome) {
-	now := time.Now().UnixMilli()
-	if o.Err == nil {
-		_ = e.St.SetTime("check", "device", now)
-		if o.Conflict == nil {
-			_ = e.St.SetTime("sync", "device", now)
+	if o.Err != nil {
+		return
+	}
+	names := []string{"check/device"}
+	if o.Conflict == nil {
+		names = append(names, "sync/device")
+		if o.Mapping.Path != "" {
+			names = append(names, "sync/"+o.Mapping.Key())
 		}
 	}
+	_ = e.St.SetTimes(time.Now().UnixMilli(), names...)
 }
 
 func (e *Engine) syncProfile(ctx context.Context, m state.Mapping) SyncOutcome {
@@ -250,6 +261,15 @@ func (e *Engine) syncProfile(ctx context.Context, m state.Mapping) SyncOutcome {
 		return out
 	}
 	defer unlock()
+	if live, _ := inUse(m.Path); !live && !isChromium(m) {
+		n, warns := snapshot.RepairExtStorage(m.Path) // left by versions up to 0.11.0-b.6 (DESIGN section 63)
+		for _, w := range warns {
+			e.warnf("%s", w)
+		}
+		if n > 0 {
+			e.warnf("repaired the storage of %d add-on folder(s): they named another computer's add-on, which can stop websites and add-ons from saving data", n)
+		}
+	}
 	res, err := e.PushProfile(ctx, m)
 	out.Pushed = res
 	var ce *ConflictError

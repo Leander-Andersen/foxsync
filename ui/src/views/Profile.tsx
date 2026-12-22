@@ -686,7 +686,8 @@ function RestoreDialog({ p, layer, s, onClose }: { p: ProfileInfo; layer: Layer;
   const run = async () => {
     const r = await a.run((onP) => local().job("profiles/" + p.id + "/restore", { path: chosen, snapshot: s.id, confirm: s.id }, (j: JobState) => onP(j.progress)));
     if (r) {
-      toast(`Restored. Backup saved as ${r.backup}.`);
+      const kept = (r.kept as string[] | null) ?? [];
+      toast(`Restored. Backup saved as ${r.backup}.` + (kept.length ? ` Not replaced, kept as on this computer: ${kept.join(", ")}.` : ""));
       refresh();
       onClose();
     }

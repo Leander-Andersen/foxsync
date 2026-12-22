@@ -3,11 +3,18 @@ package engine
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 	"time"
 
 	"foxsync/internal/api"
 )
+
+// The pauses between the attempts of one upload are seconds in production; the tests keep the attempts, not the waiting.
+func TestMain(m *testing.M) {
+	BlobRetryDelays = []time.Duration{time.Millisecond, 2 * time.Millisecond, 4 * time.Millisecond}
+	os.Exit(m.Run())
+}
 
 func TestRetryTransient(t *testing.T) {
 	old := BlobRetryDelays

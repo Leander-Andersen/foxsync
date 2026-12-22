@@ -56,7 +56,14 @@ d=json.load(sys.stdin)
 assert d['target']['version']=='0.2.0' and d['target']['source']=='default'
 assert [a['version'] for a in d['available']]==['0.3.0-b.2','0.3.0-b.1','0.2.0','0.1.5','0.1.0'], d['available']
 assert any(c['version']=='0.2.0' for c in d['devices_by_version'])"; }
+audit_has() { target_api GET '/app/api/admin/audit?limit=100' | grep -q "$1"; }
 audit_ok() { app_api $ADMIN_EMAIL GET '/app/api/admin/audit?limit=50' | grep -q update_target; }
+
+# E2E_PART=target|channels|oldagent runs one section after the shared setup (e2e-all runs them side by side as
+# e2e-target:<part>); no value runs all of them.
+P=${E2E_PART:-}
+part() { [ -z "$P" ] || [ "$P" = "$1" ]; }
+case "$P" in ''|target|channels|oldagent) ;; *) echo "unknown E2E_PART $P"; exit 2;; esac
 
 echo "##### throwaway key, signed releases, a worker that trusts the key"
 rel_init || exit 1
@@ -90,6 +97,7 @@ Uc status > $SCR/st.out 2>&1
 check "foxsync status: version, server target and state" bash -c "grep -q '^version: *0.2.0' $SCR/st.out && grep -q '^server target: *0.2.0' $SCR/st.out && grep -q 'update state: *up to date' $SCR/st.out"
 check "the admin view lists the published versions and the computers by version" admin_view_ok
 
+if part target; then
 echo "##### target set to a test build: the computer follows (CLI), then the next one (web app API)"
 Uc update-target --set 0.3.0-b.1 > $SCR/set1.out 2>&1; sed 's/^/    /' $SCR/set1.out
 check "update-target --set is accepted (an administrator's computer)" grep -q 'locked: every computer follows 0.3.0-b.1, whatever its channel' $SCR/set1.out
@@ -138,6 +146,9 @@ check "a manual update with --allow-downgrade is refused below the floor too" ba
 Uc status > $SCR/st3.out 2>&1
 target_api DELETE /app/api/admin/update-target >/dev/null
 
+fi
+
+if part channels; then
 echo "##### channels: the SERVER's channel moves the computers, no administrator lock involved (DESIGN section 49.7)"
 lock_none() { target_api GET /app/api/admin/update-target | python3 -I -c "
 import json,sys
@@ -145,7 +156,6 @@ d=json.load(sys.stdin); assert d['stored'] is None and d['target']['source']=='d
 admin_channels_ok() { target_api GET /app/api/admin/update-target | python3 -I -c "
 import json,sys
 d=json.load(sys.stdin); assert d['channels']=={'main':'0.2.0','beta':'0.3.0-b.2'}, d['channels']; assert d['server_channel']=='main', d['server_channel']"; }
-audit_has() { target_api GET '/app/api/admin/audit?limit=100' | grep -q "$1"; }
 check "the admin view shows main = 0.2.0, beta = 0.3.0-b.2 and the server following main" admin_channels_ok
 check "no lock is set" lock_none
 # the computer stands on 0.3.0-b.2; put it on 0.1.5 with a lock so that the channel has something to catch up to
@@ -203,6 +213,9 @@ assert a['update_channel'] is None, a['update_channel']" "$ADMIN_EMAIL"; }
 check "a settings save with update_channel saves the rest and ignores the channel" user_channel_ignored
 target_api PUT /app/api/settings '{"poll_every_min":null}' >/dev/null
 
+fi
+
+if part target; then
 echo "##### the server policy is signed: a changed policy is rejected, the cached signed one stays"
 stopd
 check "the signed policy and its signature are cached" bash -c "test -s $D/policy.json && test -s $D/policy.json.sig"
@@ -241,6 +254,10 @@ set_server $SERVER
 Uc status > $SCR/st6.out 2>&1
 check "with the real server again the policy is accepted and the note is cleared" test ! -e $D/policy.json.rejected
 
+fi
+
+if part oldagent; then
+stopd
 echo "##### an agent from the previous source tree (user-agent foxsync-agent/0) follows the target too"
 OLDSRC=$SCR/oldsrc; mkdir -p $OLDSRC
 OLD_REF=${E2E_OLD_REF:-v0.10.9}  # the last release before version reporting
@@ -291,6 +308,9 @@ Uc update --check > $SCR/chs.out 2>&1
 check "update --check: main (server) again" grep -q 'update channel: main (server)' $SCR/chs.out
 check "the audit log records who changed the target" audit_ok
 
+fi
+
+if part channels; then
 echo "##### release.sh and sign-policy.sh guard rails"
 P0=$SCR/pol0.json; P1=$SCR/pol1.json; P2=$SCR/pol2.json
 python3 -I -c "
@@ -303,4 +323,5 @@ check "sign-policy signs an unchanged policy" sp $P0 $P0
 check "sign-policy refuses a changed policy whose version did not change" bash -c "! bash $H/sign-policy.sh $P1 $SCR/rel/sign.pem $SCR/rel/pub.pem $SCR/pol.sig $P0 2>&1 | grep -q signed; bash $H/sign-policy.sh $P1 $SCR/rel/sign.pem $SCR/rel/pub.pem $SCR/pol.sig $P0 2>&1 | grep -q 'did not'"
 check "sign-policy signs a changed policy with a bumped version" sp $P2 $P0
 check "release.sh refuses to release without a floor when no previous release tag exists" bash -c "FOXSYNC_RELEASE_TAGS=' ' bash $H/release.sh 0.11.0 2>&1 | grep -q 'no previous plain release'"
+fi
 finish

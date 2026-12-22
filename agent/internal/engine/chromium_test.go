@@ -21,6 +21,7 @@ func readLS(t *testing.T, root string) map[string]any {
 }
 
 func TestReserveChromiumProfileMovesTheBrowsersCounter(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	ls := `{"os_crypt":{"encrypted_key":"K"},"profile":{"info_cache":{"Default":{"name":"Work"},"Profile 3":{"name":"Gone"}},"profiles_created":4,"profiles_order":["Default","Profile 3"]}}`
 	if err := os.WriteFile(filepath.Join(root, "Local State"), []byte(ls), 0o600); err != nil {
@@ -64,6 +65,7 @@ func TestReserveChromiumProfileMovesTheBrowsersCounter(t *testing.T) {
 }
 
 func TestReserveChromiumProfileWithoutACounter(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	os.WriteFile(filepath.Join(root, "Local State"), []byte(`{"profile":{"info_cache":{"Default":{"name":"A"}}}}`), 0o600)
 	os.MkdirAll(filepath.Join(root, "Profile 1"), 0o700)

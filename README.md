@@ -33,7 +33,27 @@ It verifies the same signed manifest, installs to `%LOCALAPPDATA%\foxsync`, regi
 the agent at logon and opens the GUI. The program is not code-signed (see docs/DESIGN.md section 52).
 
 Useful commands: `foxsync status`, `foxsync profiles`, `foxsync sync`, `foxsync update --check`,
-`foxsync version`.
+`foxsync doctor`, `foxsync version`.
+
+## Is it syncing correctly?
+
+`foxsync doctor` checks this computer and says, in plain words, what is wrong and what to do about it: the installation,
+the server and account, the linked profiles and browsers, the sync state of every part of every profile, and the
+conflicts. It changes nothing. Exit status 0: everything is fine, 1: warnings only, 2: something is wrong.
+`foxsync doctor --json` prints the same as machine-readable JSON (schema in docs/DESIGN.md section 60);
+`--profile <name>` looks at one profile.
+
+For help with a computer where foxsync does not behave, one line also looks at what the program cannot see itself (every
+copy of foxsync on PATH, what is running and how it was started, what starts it at login, the installed browsers) and
+writes a report file to paste:
+
+```sh
+curl -fsSL https://foxsync.isame12.no/doctor.sh | sh
+```
+
+```powershell
+irm https://foxsync.isame12.no/doctor.ps1 | iex
+```
 
 ## GUI
 

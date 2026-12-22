@@ -99,9 +99,9 @@ type fzOp struct {
 func (o fzOp) String() string {
 	d := string(rune('A' + o.Dev))
 	switch o.Kind {
-	case "edit", "delete":
+	case "edit", "delete", "grow":
 		return fmt.Sprintf("%d:%s %s %s", o.ID, d, o.Kind, fzItems[o.Arg].name)
-	case "sync", "open", "close", "restart", "uselocal", "lostanswer", "touch":
+	case "sync", "open", "close", "restart", "uselocal", "lostanswer", "touch", "shrink":
 		return fmt.Sprintf("%d:%s %s", o.ID, d, o.Kind)
 	case "midedit":
 		return fmt.Sprintf("%d:%s sync, editing %s meanwhile", o.ID, d, fzItems[o.Arg].name)
@@ -144,14 +144,25 @@ func fzOps(seed int64, steps int) []fzOp {
 	if r.Intn(2) == 0 {
 		kinds = append(kinds, "touch")
 	}
+	if r.Intn(2) == 0 {
+		kinds = append(kinds, "grow", "grow", "shrink", "shrink")
+	}
 	var ops []fzOp
 	for i := 0; i < steps; i++ {
 		o := fzOp{ID: i + 1, Kind: kinds[r.Intn(len(kinds))], Dev: dev(), Arg: r.Intn(1 << 16), Arg2: r.Intn(1 << 16)}
 		switch o.Kind {
+		case "grow":
+			var can []int
+			for k, it := range fzItems {
+				if (it.owner == -1 || it.owner == o.Dev) && (it.kind == "file" || it.kind == "addon-file") {
+					can = append(can, k)
+				}
+			}
+			o.Arg = can[r.Intn(len(can))]
 		case "edit", "delete", "midedit":
 			var can []int
 			for k, it := range fzItems {
-				if (it.owner == -1 || it.owner == o.Dev) && (o.Kind != "delete" || it.kind == "file" || it.kind == "pref") {
+				if (it.owner == -1 || it.owner == o.Dev) && (o.Kind != "delete" || it.kind == "file" || it.kind == "pref" || it.kind == "bookmark") {
 					can = append(can, k)
 				}
 			}
@@ -233,6 +244,7 @@ type fzDev struct {
 	noise   bool               // ... or only rewritten with the same content
 	locked  bool               // the running browser holds db-a exclusively: it is not sent before the browser closes
 	owed    bool               // db-a was written while locked
+	grown   map[string]int64   // files grown over the size limit -> their size before
 }
 
 type fzWorld struct {
@@ -253,6 +265,7 @@ type fzWorld struct {
 	bad    []string
 	log    func(f string, a ...any)
 	now    time.Time
+	mode   os.FileMode
 	mans   map[string]*snapshot.Manifest
 	last   map[string]string         // computer -> what its newest snapshot changed
 	evAt   map[string]map[string]int // snapshot -> item -> event it holds
@@ -299,13 +312,16 @@ func (w *fzWorld) flag(cat, f string, a ...any) {
 
 func fzDev2Name(i int) string { return string(rune('A' + i)) }
 
-func newFzWorld(t *testing.T) *fzWorld {
+func newFzWorld(t *testing.T) *fzWorld { return newFzWorldMode(t, fzMode) }
+
+// newFzWorldMode: a world whose browsers write files with these permissions.
+func newFzWorldMode(t *testing.T, mode os.FileMode) *fzWorld {
 	mk, _ := crypt.NewMasterKey()
 	keys, err := crypt.DeriveKeys(mk)
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &fzWorld{t: t, ctx: context.Background(), ms: &memServer{heads: map[string]string{}, snaps: map[string]map[string]any{}, blobs: map[string][]byte{}},
+	w := &fzWorld{mode: mode, t: t, ctx: context.Background(), ms: &memServer{heads: map[string]string{}, snaps: map[string]map[string]any{}, blobs: map[string][]byte{}},
 		g: fzGraph{map[string][]fzEvent{}}, head: map[string]int{}, blobs: map[string]string{}, log: func(string, ...any) {}, now: time.Now().Add(-10 * time.Hour), mans: map[string]*snapshot.Manifest{}, last: map[string]string{}, evAt: map[string]map[string]int{}}
 	inner := w.ms.handler(t)
 	w.srv = httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
@@ -423,14 +439,26 @@ func (w *fzWorld) put(d *fzDev, rel string, b []byte) {
 	p := filepath.Join(d.m.Path, rel)
 	_ = os.MkdirAll(filepath.Dir(p), 0o755)
 	mode := os.FileMode(0o644)
-	if fzMode != 0 {
-		mode = fzMode
+	if w.mode != 0 {
+		mode = w.mode
 	}
 	if err := os.WriteFile(p, b, mode); err != nil {
 		w.t.Fatal(err)
 	}
 	_ = os.Chmod(p, mode)
 	_ = os.Chtimes(p, w.now, w.now)
+}
+
+// fzBookmarkDate: the date a bookmark edit gets. FOXSYNC_FUZZ_DATES=real takes the wall clock, old a date years before
+// every deletion's tombstone (still increasing); the default is the test clock.
+func fzBookmarkDate(now time.Time) int64 {
+	switch os.Getenv("FOXSYNC_FUZZ_DATES") {
+	case "real":
+		return time.Now().UnixMicro()
+	case "old":
+		return now.UnixMicro() - 1_700_000_000_000_000
+	}
+	return now.UnixMicro()
 }
 
 func fzPerm(m uint32) os.FileMode { return os.FileMode(m) }
@@ -497,7 +525,11 @@ func (w *fzWorld) write(d *fzDev, it fzItem, val string) {
 		re := regexp.MustCompile(`"` + it.path + `":"[^"]*"`)
 		w.put(d, "extensions.json", re.ReplaceAll(b, []byte(`"`+it.path+`":"`+val+`"`)))
 	case "bookmark":
-		w.sqlExec(d, "places.sqlite", fmt.Sprintf(`UPDATE moz_bookmarks SET title='%s', lastModified=%d WHERE guid='%s'`, val, w.now.UnixMicro(), it.path))
+		if val == fzGone {
+			w.sqlExec(d, "places.sqlite", fmt.Sprintf(`DELETE FROM moz_bookmarks WHERE guid='%s'`, it.path))
+			return
+		}
+		w.sqlExec(d, "places.sqlite", fmt.Sprintf(`UPDATE moz_bookmarks SET title='%s', lastModified=%d WHERE guid='%s'`, val, fzBookmarkDate(w.now), it.path))
 	case "db", "addon-db":
 		w.sqlExec(d, it.disk(), `UPDATE t SET v='`+val+`' WHERE id=1`)
 	}
@@ -505,10 +537,12 @@ func (w *fzWorld) write(d *fzDev, it fzItem, val string) {
 
 func (w *fzWorld) edit(i int, it fzItem, val string) {
 	d := w.d[i]
-	if val == fzGone && w.g.ev[it.name][d.at[it.name]].val == fzGone {
+	// a deleted bookmark cannot be edited: there is nothing left to click on
+	if w.g.ev[it.name][d.at[it.name]].val == fzGone && (val == fzGone || it.kind == "bookmark") {
 		return
 	}
 	w.write(d, it, val)
+	delete(d.grown, it.disk()) // the browser wrote or removed it itself
 	d.at[it.name] = w.g.add(it.name, val, fzDev2Name(i), d.at[it.name])
 	d.dirty = true
 	d.owed = d.owed || (d.locked && it.name == "db-a")
@@ -850,6 +884,34 @@ func (w *fzWorld) step(op fzOp) {
 		}
 	}
 	switch op.Kind {
+	case "grow": // the file outgrows the size limit: it is not synced, and nothing may overwrite or remove it
+		rel := fzItems[op.Arg].disk()
+		p := filepath.Join(d.m.Path, rel)
+		if fi, err := os.Stat(p); err == nil && fi.Size() <= keptLimit {
+			if d.grown == nil {
+				d.grown = map[string]int64{}
+			}
+			d.grown[rel] = fi.Size()
+			if err := os.Truncate(p, keptLimit+4096); err != nil {
+				w.t.Fatal(err)
+			}
+			_ = os.Chtimes(p, fi.ModTime(), fi.ModTime())
+		}
+	case "shrink":
+		for rel, size := range d.grown {
+			p := filepath.Join(d.m.Path, rel)
+			fi, err := os.Stat(p)
+			if err == nil && fi.Size() > keptLimit {
+				if err := os.Truncate(p, size); err != nil {
+					w.t.Fatal(err)
+				}
+				_ = os.Chtimes(p, fi.ModTime(), fi.ModTime())
+				d.dirty = true // what it holds may not have gone up yet
+			} else if err != nil {
+				w.flag("lost", "%s: the file that was too large on %s is gone", rel, fzDev2Name(op.Dev))
+			}
+			delete(d.grown, rel)
+		}
 	case "edit":
 		w.edit(op.Dev, fzItems[op.Arg], fmt.Sprintf("w%d", op.ID))
 	case "delete":
@@ -949,7 +1011,7 @@ func (w *fzWorld) step(op fzOp) {
 		d.dirty = true
 		vals := w.read(d)
 		for _, it := range fzItems {
-			if it.layer != layer {
+			if fi, err := os.Stat(filepath.Join(d.m.Path, it.disk())); it.layer != layer || (err == nil && fi.Size() > keptLimit) {
 				continue
 			}
 			evs := w.g.withVal(it.name, vals[it.name])
@@ -1037,6 +1099,7 @@ func (w *fzWorld) finish() {
 	}
 	for i := range w.d {
 		do("close", i)
+		do("shrink", i)
 	}
 	for r := 0; r < 3; r++ {
 		for i := range w.d {
@@ -1168,6 +1231,7 @@ func fzEnv(name string, def int) int {
 }
 
 func TestFuzzConflicts(t *testing.T) {
+	t.Parallel()
 	steps := fzEnv("FOXSYNC_FUZZ_STEPS", 60)
 	from, n := fzEnv("FOXSYNC_FUZZ_FROM", 1), fzEnv("FOXSYNC_FUZZ_SEEDS", 0)
 	if s := fzEnv("FOXSYNC_FUZZ_SEED", 0); s > 0 {
@@ -1175,6 +1239,18 @@ func TestFuzzConflicts(t *testing.T) {
 	}
 	if n == 0 {
 		t.Skip("set FOXSYNC_FUZZ_SEEDS=<n> or FOXSYNC_FUZZ_SEED=<seed>")
+	}
+	// files can grow over the size limit, shortened here (t.Setenv does not go with parallel seeds)
+	for k, v := range map[string]string{"FOXSYNC_TEST": "1", "FOXSYNC_TEST_MAX_FILE_BYTES": strconv.Itoa(keptLimit)} {
+		old, had := os.LookupEnv(k)
+		_ = os.Setenv(k, v)
+		defer func() {
+			if had {
+				_ = os.Setenv(k, old)
+			} else {
+				_ = os.Unsetenv(k)
+			}
+		}()
 	}
 	var mu sync.Mutex
 	bySig := map[string][]string{}

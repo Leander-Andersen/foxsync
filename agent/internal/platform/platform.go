@@ -47,3 +47,12 @@ func WaitForParentAtStart() {
 	WaitForReExecParent(os.Getenv, PidAlive, time.Sleep, 20*time.Second)
 	_ = os.Unsetenv(ReExecParentEnv)
 }
+
+// LockState is the answer of ProbeLock.
+type LockState int
+
+const (
+	LockUnknown LockState = iota // this system cannot tell without taking the lock
+	LockFree                     // nobody holds the lock (or the lock file does not exist)
+	LockHeld                     // another process holds the lock
+)

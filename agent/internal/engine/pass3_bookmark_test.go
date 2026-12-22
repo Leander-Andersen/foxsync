@@ -31,6 +31,7 @@ func headHasShop(t *testing.T, r *stickRig) bool {
 
 // Bookmark delete-vs-change, owner keeps the deletion; the stale computer's node differs only in position/modified.
 func TestBookmarkDeleteDecisionSurvivesPositionShift(t *testing.T) {
+	t.Parallel()
 	for _, shift := range []bool{false, true} {
 		r := newStickRig(t)
 		writePlaces(t, r.ma, true)

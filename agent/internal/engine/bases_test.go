@@ -10,6 +10,7 @@ import (
 )
 
 func TestCollectBases(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	st := &state.State{Env: paths.Env{Home: dir, ConfigDir: filepath.Join(dir, "cfg"), DataDir: filepath.Join(dir, "data")}}
 	const pid = "01HZZZZZZZZZZZZZZZZZZZZZZZ"

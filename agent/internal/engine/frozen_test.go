@@ -146,6 +146,7 @@ func TestBaseThatCannotBeFetchedStopsUseLocal(t *testing.T) {
 }
 
 func TestUnreadableBaseListIsNotNeverSynced(t *testing.T) {
+	t.Parallel()
 	s := newStickRig(t)
 	if err := os.WriteFile(filepath.Join(s.a.St.Env.DataDir, "bases.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
@@ -156,6 +157,7 @@ func TestUnreadableBaseListIsNotNeverSynced(t *testing.T) {
 }
 
 func TestPendingBookmarksWaitWhenTheHeadCannotBeFetched(t *testing.T) {
+	t.Parallel()
 	s := newStickRig(t)
 	writePlaces(t, s.ma, true)
 	head := s.head()
@@ -427,6 +429,7 @@ func TestFirstTransferSaysWhereToSignIn(t *testing.T) {
 
 // A head in a format of a later foxsync is not damaged: no way of committing may replace it.
 func TestNewerFormatIsNeverReplaced(t *testing.T) {
+	t.Parallel()
 	s := newStickRig(t)
 	if err := s.a.SyncProfile(s.ctx, s.ma).Err; err != nil {
 		t.Fatal(err)
@@ -465,6 +468,7 @@ func TestNewerFormatIsNeverReplaced(t *testing.T) {
 }
 
 func TestOnlyTheServersOwn404ProvesThatDataIsGone(t *testing.T) {
+	t.Parallel()
 	for code, want := range map[string]bool{"snapshot_not_found": true, "blob_not_found": true, "not_found": false, "": false} {
 		if got := snapshotUnreadable(&api.APIError{Status: 404, Code: code}); got != want {
 			t.Errorf("404 %q: %v", code, got)

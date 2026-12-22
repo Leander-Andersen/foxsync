@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -117,7 +118,7 @@ func (e *Engine) pushStaged(ctx context.Context, m state.Mapping, idx *snapshot.
 		return nil, fmt.Errorf("snapshot %s: %w", m.Path, err)
 	}
 	defer st.Cleanup()
-	for _, w := range st.Warnings {
+	for _, w := range slices.Concat(st.Warnings, st.Notes) {
 		e.warnf("%s", w)
 	}
 	var results []LayerResult
@@ -202,32 +203,33 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	if err != nil {
 		return res, err
 	}
-	if l.Target == policy.Common && e.freshMapping(m).BookmarksPending {
-		// The synced bookmarks never made it into this profile, so its places.sqlite is a tree foxsync did not
-		// write (a browser's fresh default set). Bookmarks stay exactly as in the base: no change is derived from
-		// it, and nothing is tombstoned (merge.Carry sees every base bookmark as still present).
-		man.Bookmarks = nil
-		if baseM != nil {
-			man.Bookmarks = baseM.Bookmarks
-		}
-	}
-	st.CarryDeferred(man, baseM, l.Target)
-	snapshot.CarryUnstorable(man, baseM)
+	e.carryBase(m, st, l, man, baseM)
 	res.Deferred = st.DeferredFor(l.Target)
 	res.Skipped = st.SkippedFor(l.Target)
 	// remembered per profile and layer: plain `status` and the GUI show it, the daemon logs only changes
 	res.SkippedBefore, _ = e.St.SetSkipped(m.Key(), l.Name, res.Skipped)
 	res.Files, res.Bytes = len(man.Files), man.Size()
-	merge.Carry(man, baseM, time.Now().Unix())
-	e.withLook(m, man, baseM, l.Target)
-	man.Stabilise(baseM)
-	man.ChangedAt = e.changeTimes(m, l.Name, man, baseM) // after Stabilise: mtimes that did not change are not changes
+	// Files that were never received (an apply kept the local one) have an older base of their own: such a push is
+	// never a fast-forward, it goes through the merge (DESIGN section 60).
+	eff, had, released, err := e.mergeBase(m, st, l, man, baseM, folded == nil)
+	if err != nil {
+		return res, err
+	}
+	forced := eff != nil && head != ""
+	cmpM := baseM
+	if forced {
+		cmpM = eff
+	}
+	merge.Carry(man, cmpM, time.Now().Unix())
+	e.withLook(m, man, cmpM, l.Target)
+	man.Stabilise(cmpM)
+	man.ChangedAt = e.changeTimes(m, l.Name, man, cmpM) // after Stabilise: mtimes that did not change are not changes
 	raw, err := man.Marshal()
 	if err != nil {
 		return res, err
 	}
 	switch {
-	case baseM != nil && e.sameAsBase(m, l.Name, base, raw, baseRaw, folded != nil):
+	case !forced && baseM != nil && e.sameAsBase(m, l.Name, base, raw, baseRaw, folded != nil):
 		// no local change since base
 		if head != "" && head != base {
 			res.Status = StBehind
@@ -299,6 +301,58 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 		e.cacheBlob(manID, ct) // the next round's LoadManifest(base) finds it locally (PF-13)
 	}
 
+	// merged merges man into the remote head and commits the result.
+	merged := func(remote string) (LayerResult, error) {
+		mergeOn := folded
+		if forced {
+			mergeOn = eff
+		}
+		// This computer has no base at all. When the head is made only of its own commits the merge may go ahead
+		// without one (a lost base), keeping both sides: values only one side has are kept, differing ones become
+		// listed conflicts. The head is never used as the base: that would read everything the local profile lacks as
+		// a deletion and let the local differences win silently.
+		noBaseOK := lostBase
+		if base == "" && remote != "" {
+			own, oerr := e.ownHistory(ctx, remote)
+			if oerr != nil {
+				return res, oerr
+			}
+			noBaseOK = noBaseOK || own
+		}
+		mid, merr := e.Merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: base, RemoteHead: remote, Local: man, Refs: refs, LostBase: noBaseOK, BaseM: mergeOn,
+			Committing: func(manID string) { e.notePending(m, l.Name, storedBase, manID, raw) }})
+		if merr != nil {
+			if !errors.Is(merr, ErrConflict) {
+				return res, merr
+			}
+			res.Status = StConflict
+			res.Detail = "409: remote head is " + remote + ", our base is " + orNone(base)
+			return res, nil
+		}
+		// The merged snapshot is on the server. The base only advances once the merged state
+		// is on disk (RestoreProfile in PushProfile), otherwise the unmerged local files
+		// would later look like a change on top of the merge and undo it.
+		_ = e.St.SetPulled(m.Key(), l.Name, mid)
+		e.saveFolded(m, l.Name, storedBase, mid, raw)
+		e.dropPending(m, l.Name)
+		// what was released is in the history now: that is what this copy stands on until the apply
+		if len(released) > 0 {
+			for _, key := range released {
+				had.parts[key] = man.Part(key)
+			}
+			if err := e.setReceived(m, l.Name, had.parts); err != nil {
+				return res, err
+			}
+		}
+		res.Status = StMerged
+		res.Snapshot, res.Head = mid, mid
+		res.Detail = "merged with remote head " + remote
+		return res, nil
+	}
+	if forced {
+		return merged(head)
+	}
+
 	req := api.CommitReq{ManifestBlob: manID, Size: up.Size(), Blobs: append(up.Blobs(), manID)}
 	if base != "" {
 		req.Base = &base
@@ -323,38 +377,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 					return r, nil
 				}
 			}
-			// This computer has no base at all. When the head is made only of its own commits the merge may go ahead
-			// without one (a lost base), keeping both sides: values only one side has are kept, differing ones become
-			// listed conflicts. The head is never used as the base: that would read everything the local profile lacks as
-			// a deletion and let the local differences win silently.
-			noBaseOK := lostBase
-			if base == "" && remote != "" {
-				own, oerr := e.ownHistory(ctx, remote)
-				if oerr != nil {
-					return res, oerr
-				}
-				noBaseOK = noBaseOK || own
-			}
-			mid, merr := e.Merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: base, RemoteHead: remote, Local: man, Refs: refs, LostBase: noBaseOK, BaseM: folded,
-				Committing: func(manID string) { e.notePending(m, l.Name, storedBase, manID, raw) }})
-			if merr != nil {
-				if !errors.Is(merr, ErrConflict) {
-					return res, merr
-				}
-				res.Status = StConflict
-				res.Detail = "409: remote head is " + remote + ", our base is " + orNone(base)
-				return res, nil
-			}
-			// The merged snapshot is on the server. The base only advances once the merged state
-			// is on disk (RestoreProfile in PushProfile), otherwise the unmerged local files
-			// would later look like a change on top of the merge and undo it.
-			_ = e.St.SetPulled(m.Key(), l.Name, mid)
-			e.saveFolded(m, l.Name, storedBase, mid, raw)
-			e.dropPending(m, l.Name)
-			res.Status = StMerged
-			res.Snapshot, res.Head = mid, mid
-			res.Detail = "merged with remote head " + remote
-			return res, nil
+			return merged(remote)
 		} else {
 			return res, err
 		}
@@ -369,6 +392,22 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	res.Snapshot = id
 	res.Head = id
 	return res, nil
+}
+
+// carryBase fills man with what comes from the base instead of the profile. A push, "use this computer's copy" and
+// the comparison (status --changes, doctor) prepare their manifest with it alike.
+func (e *Engine) carryBase(m state.Mapping, st *snapshot.Staged, l layerSpec, man, baseM *snapshot.Manifest) {
+	if l.Target == policy.Common && e.freshMapping(m).BookmarksPending {
+		// The synced bookmarks never made it into this profile, so its places.sqlite is a tree foxsync did not
+		// write (a browser's fresh default set). Bookmarks stay exactly as in the base: no change is derived from
+		// it, and nothing is tombstoned (merge.Carry sees every base bookmark as still present).
+		man.Bookmarks = nil
+		if baseM != nil {
+			man.Bookmarks = baseM.Bookmarks
+		}
+	}
+	st.CarryDeferred(man, baseM, l.Target)
+	snapshot.CarryUnstorable(man, baseM)
 }
 
 // SkippedOf merges the "skipped <file>: cannot be read (...)" warnings of all layer results (sorted, unique).
@@ -399,8 +438,10 @@ func (e *Engine) SkippedRecorded(m state.Mapping) []string {
 // skippedFile extracts the path from a "skipped <path>: cannot be read (...)" warning.
 func skippedFile(w string) string {
 	w = strings.TrimPrefix(w, "skipped ")
-	if i := strings.Index(w, ": cannot be read"); i >= 0 {
-		return w[:i]
+	for _, mark := range []string{": cannot be read", ": too large to sync"} {
+		if i := strings.Index(w, mark); i >= 0 {
+			return w[:i]
+		}
 	}
 	return w
 }
@@ -620,10 +661,16 @@ func (e *Engine) applyMerged(ctx context.Context, m state.Mapping, results []Lay
 // stage snapshots a profile with the platform versions this device knows about.
 func (e *Engine) stage(m state.Mapping, idx *snapshot.FileIndex) (*snapshot.Staged, error) {
 	live, _ := inUse(m.Path)
-	if isChromium(m) {
-		return snapshot.StageChromium(m.Path, e.St.TmpDir(), e.Pol, snapshot.StageOpts{Live: live})
+	dir := e.St.TmpDir()
+	if e.readOnly {
+		dir = e.tmp
 	}
-	return snapshot.StageWith(m.Path, e.St.TmpDir(), e.Pol, snapshot.StageOpts{Platform: e.PlatformVersions(), Live: live, Index: idx})
+	opts := snapshot.StageOpts{Live: live, ReadOnly: e.readOnly, Ctx: e.stageCtx}
+	if isChromium(m) {
+		return snapshot.StageChromium(m.Path, dir, e.Pol, opts)
+	}
+	opts.Platform, opts.Index = e.PlatformVersions(), idx
+	return snapshot.StageWith(m.Path, dir, e.Pol, opts)
 }
 
 // isChromium says whether a linked profile belongs to the Chromium family (DESIGN section 53).

@@ -9,6 +9,7 @@ import (
 // Delete-vs-change: A deletes k, B (open) changed k. The owner picks "Use other side" (the deletion). B, whose folded
 // state is gone, merges again: "a deletion never beats a modification" brings k back and re-opens the conflict.
 func TestDeleteVsChangeDecisionSurvivesLostFoldedState(t *testing.T) {
+	t.Parallel()
 	for _, drop := range []bool{false, true} {
 		r := newStickRig(t)
 		writePrefs(t, r.ma, `"shared.pref", "1"`)
@@ -51,6 +52,7 @@ func TestDeleteVsChangeDecisionSurvivesLostFoldedState(t *testing.T) {
 // Make current that brings back a value the owner had decided to delete is a new decision: the old decision must not
 // stay, or a stale computer's deletion of the value would win silently afterwards.
 func TestMakeCurrentRestoringADecidedLoserDropsTheDecision(t *testing.T) {
+	t.Parallel()
 	r := newStickRig(t)
 	writePrefs(t, r.ma, `"shared.pref", "1"`)
 	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
@@ -89,6 +91,7 @@ func TestMakeCurrentRestoringADecidedLoserDropsTheDecision(t *testing.T) {
 
 // Make current that brings back the value an open entry lists as its loser leaves nothing to choose: the entry goes.
 func TestMakeCurrentRestoringAnOpenLoserClosesTheEntry(t *testing.T) {
+	t.Parallel()
 	r := newStickRig(t)
 	setK(t, r.ma, "from-A", 200*time.Second)
 	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
@@ -117,6 +120,7 @@ func TestMakeCurrentRestoringAnOpenLoserClosesTheEntry(t *testing.T) {
 
 // An old-agent twin that only a decision hid reappears when make current drops that decision: it must go with it.
 func TestMakeCurrentRestoringDoesNotReopenAHiddenTwin(t *testing.T) {
+	t.Parallel()
 	r := reopenedHead(t) // decided loser, re-opened twin in the open list
 	_, _, man, _ := r.a.LoadHeadManifest(r.ctx, r.ma.LogicalID, "common", r.head())
 	loser := man.Decided[0]

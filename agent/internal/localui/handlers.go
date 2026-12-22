@@ -526,7 +526,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 			return nil, err
 		}
 		_ = e.ReportVariants(ctx)
-		return map[string]any{"path": m.Path, "backup": filepath.Base(rr.Backup), "layer": snap.Layer}, nil
+		return map[string]any{"path": m.Path, "backup": filepath.Base(rr.Backup), "layer": snap.Layer, "kept": rr.Apply.Kept}, nil
 	})
 	type resolveIn struct {
 		Layer    string            `json:"layer"`
@@ -809,6 +809,11 @@ func (s *Server) runSync(ctx context.Context, e *engine.Engine, ms []state.Mappi
 			mo.Deferred = engine.DeferredOf(o.Pushed)
 			mo.Warnings = engine.SkippedOf(o.Pushed)
 			mo.Applied = o.Applied != nil
+			if o.Applied != nil && o.Applied.Apply != nil {
+				for _, f := range o.Applied.Apply.Kept {
+					mo.Warnings = append(mo.Warnings, "kept as it is on this computer: "+f)
+				}
+			}
 			mo.Note = o.Note
 			sum := o.Summary()
 			mo.Uploaded, mo.Downloaded, mo.Kind = sum.Uploaded, sum.Downloaded, sum.Kind
@@ -819,6 +824,9 @@ func (s *Server) runSync(ctx context.Context, e *engine.Engine, ms []state.Mappi
 			}
 		case "push":
 			res, err := e.PushProfile(ctx, m)
+			if err == nil {
+				e.NoteRound(m)
+			}
 			mo.Deferred = engine.DeferredOf(res)
 			mo.Warnings = engine.SkippedOf(res)
 			for _, r := range res {
