@@ -100,7 +100,7 @@ func TestContainerIdentity(t *testing.T) {
 		{"two news on both", []string{"1:Home"}, []string{"1:Home", "6:Work", "7:Bank"}, []string{"1:Home", "6:Shop", "7:Food"}, "1:Home 6:Shop 7:Food 8:Work 9:Bank", map[int64]int64{6: 8, 7: 9}},
 		{"6 is not 60", nil, []string{"6:Work", "60:Bank"}, []string{"6:Shop", "60:Bank"}, "6:Shop 60:Bank 61:Work", map[int64]int64{6: 61}},
 		{"reserved numbers stay", nil, []string{reserved, "6:Work"}, []string{"4294967295:other", "6:Shop"}, "6:Shop 7:Work 4294967295:other", map[int64]int64{6: 7}},
-		{"two of one name locally", nil, []string{"6:Work", "7:Work"}, []string{"8:Work"}, "6:Work 7:Work 8:Work", nil},
+		{"two of one name locally", nil, []string{"6:Work", "7:Work"}, []string{"8:Work"}, "8:Work 9:Work 10:Work", map[int64]int64{6: 9, 7: 10}},
 		{"made again after a deletion elsewhere", []string{"6:Old"}, []string{"6:Old", "7:Work"}, []string{"7:Shop"}, "7:Shop 8:Work", map[int64]int64{7: 8}},
 	} {
 		base := ""

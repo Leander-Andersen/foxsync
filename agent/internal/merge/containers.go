@@ -139,8 +139,10 @@ func SameContainers(known map[int64]bool, floor int64, local, remote *ContainerD
 		}
 	}
 	next := max(floor, local.Ceiling(), remote.Ceiling())
+	// a number the history has used can still mean the old container on another computer, so no new one takes it
+	used := max(floor, remote.Ceiling())
 	for _, id := range local.Numbers() {
-		if _, clash := remote.ids[id]; clash && isNew(id) && !paired[id] {
+		if _, clash := remote.ids[id]; isNew(id) && !paired[id] && (clash || id <= used && id > lastDefault) {
 			next++
 			out[id] = next
 		}

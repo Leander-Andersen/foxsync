@@ -271,7 +271,14 @@ func (e *Engine) MakeCurrent(ctx context.Context, lid, layer, sid string) (*Make
 	if err != nil {
 		return nil, fmt.Errorf("load snapshot %s: %w", sid, err)
 	}
-	id, replaced, err := e.commitOver(ctx, lid, layer, src, nil, func(hm *snapshot.Manifest) { keepHeadDecisions(hm, src) })
+	var cerr error
+	id, replaced, err := e.commitOver(ctx, lid, layer, src, nil, func(hm *snapshot.Manifest) {
+		keepHeadDecisions(hm, src)
+		cerr = e.keepCeiling(ctx, hm, src)
+	})
+	if cerr != nil && err == nil {
+		e.warnf("the container numbers of the replaced version could not be kept: %v", cerr)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -86,6 +86,17 @@ func (n *NumberMap) Local(synced int64, free func(int64) bool) int64 {
 	return l
 }
 
+// Reserve keeps the synced number for a container the profile does not have: one made here under it gets another.
+func (n *NumberMap) Reserve(synced int64, listed bool) {
+	if _, mapped := n.Map[synced]; mapped || !listed {
+		return
+	}
+	if _, taken := n.localOf(synced); !taken {
+		n.seen(synced)
+		n.set(synced, n.fresh())
+	}
+}
+
 // Renumbered takes over a merge's renumbering (synced number -> synced number) of this computer's containers.
 func (n *NumberMap) Renumbered(ren map[int64]int64) {
 	moves, targets := map[int64]int64{}, map[int64]bool{}

@@ -195,16 +195,24 @@ func (e *Engine) recoverContainers(ctx context.Context, m state.Mapping) error {
 	rec.Above(remote.Ceiling())
 	rec.Renumbered(merge.SameContainers(nil, 0, local, remote))
 	local.Translate(rec.Synced)
-	alone := false
-	for _, id := range local.Numbers() {
-		alone = alone || !remote.Has(id)
-	}
+	// what the profile lacks may be a deletion or never have arrived: nothing says which, so it comes back
 	for _, id := range remote.Numbers() {
-		if alone && !local.Has(id) {
+		if !local.Has(id) {
 			rec.Hold = append(rec.Hold, remote.Entry(id))
 		}
 	}
 	return e.addHeld(m, rec)
+}
+
+func (c containerState) held() (*merge.ContainerDoc, error) {
+	d, err := merge.ParseContainers([]byte(`{}`))
+	if err != nil {
+		return nil, err
+	}
+	for _, h := range c.Hold {
+		d.Add(h)
+	}
+	return d, nil
 }
 
 // addHeld saves rec, and writes the containers it holds into the profile when the browser is closed: only additions.
@@ -213,12 +221,9 @@ func (e *Engine) addHeld(m state.Mapping, rec containerState) error {
 	if in, _ := inUse(m.Path); in || disk == nil || len(rec.Hold) == 0 {
 		return e.saveContainers(m, rec)
 	}
-	held, err := merge.ParseContainers([]byte(`{}`))
+	held, err := rec.held()
 	if err != nil {
 		return err
-	}
-	for _, h := range rec.Hold {
-		held.Add(h)
 	}
 	rec.Above(disk.Ceiling())
 	data, last := snapshot.NumbersWithData(m.Path, e.St.TmpDir()), disk.Ceiling()
@@ -253,6 +258,16 @@ func (e *Engine) translateStaged(m state.Mapping, st *snapshot.Staged, rec conta
 	before := maps.Clone(rec.Map)
 	if doc != nil {
 		rec.Above(doc.Ceiling())
+		if len(rec.Hold) > 0 {
+			held, err := rec.held()
+			if err != nil {
+				return err
+			}
+			for _, id := range held.Numbers() {
+				rec.Above(id)
+				rec.Reserve(id, doc.Has(id))
+			}
+		}
 		changed := doc.Translate(rec.Synced)
 		for _, h := range rec.Hold {
 			doc.Add(h)
@@ -318,8 +333,12 @@ func (e *Engine) noteCommittedContainers(ctx context.Context, m state.Mapping, s
 	}
 	rec, _ := e.loadContainers(m)
 	rec.Above(theirs.Ceiling())
+	held, err := rec.held()
+	if err != nil {
+		return
+	}
 	for _, id := range mine.Numbers() {
-		if theirs.Has(id) {
+		if theirs.Has(id) && !held.Has(id) {
 			rec.Known = append(rec.Known, id)
 		}
 	}
@@ -419,9 +438,17 @@ func (e *Engine) applyContainers(ctx context.Context, m state.Mapping, layers ma
 		return !data[n]
 	}
 	toLocal := func(n int64) int64 { return rec.Local(n, free) }
-	var write []byte
+	var write, whole []byte // the translated file, when it differs; what the profile gets
 	if remote != nil {
 		rec.Above(remote.Ceiling())
+		// an older version is being applied: no number the current one used is given out again
+		now, err := e.headContainers(ctx, m)
+		if err != nil {
+			return out, err
+		}
+		if now != nil {
+			rec.Above(now.Ceiling())
+		}
 		var kept []json.RawMessage
 		if disk != nil {
 			base, err := e.baseContainers(ctx, m)
@@ -437,6 +464,20 @@ func (e *Engine) applyContainers(ctx context.Context, m state.Mapping, layers ma
 				mine = diskContainers(m.Path)
 				mine.Translate(rec.Synced)
 			}
+			// what is kept here goes on top of the current version, not of the one being applied: the same rule there
+			if now != nil {
+				onHead := map[int64]int64{}
+				for from, to := range merge.SameContainers(known, floor, mine, now) {
+					if !remote.Has(from) && !known[from] {
+						onHead[from] = to
+					}
+				}
+				if len(onHead) > 0 {
+					rec.Renumbered(onHead)
+					mine = diskContainers(m.Path)
+					mine.Translate(rec.Synced)
+				}
+			}
 			for _, id := range mine.Numbers() {
 				if !remote.Has(id) && !known[id] {
 					kept = append(kept, mine.Entry(id))
@@ -451,8 +492,11 @@ func (e *Engine) applyContainers(ctx context.Context, m state.Mapping, layers ma
 			remote.Add(k)
 		}
 		changed := remote.Translate(toLocal) || len(kept) > 0
-		if remote.Raise(last) || changed {
+		if remote.Raise(max(last, rec.Top)) || changed {
 			write = remote.Marshal()
+			whole = write
+		} else if whole, err = e.entryContent(ctx, common.Files[containersFile]); err != nil {
+			return out, err
 		}
 	}
 	if len(rec.Map) > 0 {
@@ -465,8 +509,8 @@ func (e *Engine) applyContainers(ctx context.Context, m state.Mapping, layers ma
 	if err := e.saveContainers(m, rec); err != nil {
 		return out, err
 	}
-	if write != nil && out.keep[containersFile] == "" {
-		if err := fsutil.WriteFileAtomic(filepath.Join(m.Path, containersFile), write, 0o600); err != nil {
+	if whole != nil && out.keep[containersFile] == "" {
+		if err := fsutil.WriteFileAtomic(filepath.Join(m.Path, containersFile), whole, 0o600); err != nil {
 			return out, err
 		}
 	}
@@ -547,4 +591,50 @@ func (e *Engine) translateIncoming(ctx context.Context, m state.Mapping, out *co
 			out.layer(target).Extensions[id] = &rec
 		}
 	}
+}
+
+// keepCeiling makes a version that replaces the head keep the head's lastUserContextId: a number that was used once is
+// not given out again, or a computer that still has its container would take the new one for it.
+func (e *Engine) keepCeiling(ctx context.Context, head, man *snapshot.Manifest) error {
+	was, err := e.manifestContainers(ctx, head)
+	if err != nil || was == nil {
+		return err
+	}
+	doc, err := e.manifestContainers(ctx, man)
+	if err != nil || doc == nil || !doc.Raise(was.Ceiling()) {
+		return err
+	}
+	b := doc.Marshal()
+	id := e.Keys.BlobID(b)
+	ct, err := e.Keys.SealBlob(b)
+	if err != nil {
+		return err
+	}
+	if err := e.putBlobRetry(ctx, id, ct); err != nil {
+		return err
+	}
+	e.cacheBlob(id, ct)
+	fe := man.Files[containersFile]
+	fe.Size, fe.Chunks = int64(len(b)), []string{id}
+	man.Files[containersFile] = fe
+	return nil
+}
+
+// reusedNumbers is the identity rule between the staged containers and the version they are committed on.
+func (e *Engine) reusedNumbers(ctx context.Context, m state.Mapping, st *snapshot.Staged, baseM *snapshot.Manifest) (map[int64]int64, error) {
+	b, err := st.Read(containersFile)
+	if err != nil || b == nil {
+		return nil, err
+	}
+	local, err := merge.ParseContainers(b)
+	if err != nil {
+		return nil, nil
+	}
+	base, err := e.manifestContainers(ctx, baseM)
+	if err != nil || base == nil {
+		return nil, err
+	}
+	rec, _ := e.loadContainers(m)
+	known, floor := rec.knownContainers(base)
+	return merge.SameContainers(known, floor, local, base), nil
 }

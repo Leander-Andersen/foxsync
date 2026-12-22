@@ -235,6 +235,17 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	if err != nil {
 		return res, err
 	}
+	// without a merge nobody else looks: a container new here must not take a number the history has used
+	if l.Target == policy.Common && !forced && baseM != nil && head == base && !isChromium(m) {
+		if ren, err := e.reusedNumbers(ctx, m, st, baseM); err != nil {
+			return res, err
+		} else if len(ren) > 0 {
+			if err := e.takeRenumbering(m, ren); err != nil {
+				return res, err
+			}
+			return res, errStaleIndex
+		}
+	}
 	switch {
 	case !forced && baseM != nil && e.sameAsBase(m, l.Name, base, raw, baseRaw, folded != nil):
 		// no local change since base
