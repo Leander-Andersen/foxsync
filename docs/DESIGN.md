@@ -3246,3 +3246,11 @@ computer they came from. Effect, reproduced with Firefox 153: that add-on cannot
 - `e2e-addonstorage.sh` runs a real Firefox with a real add-on: break with b.6, repair, both directions, a new computer.
 
 **Rule from this:** a synced file kind counts as working when the real browser has used it after a sync, not when the bytes arrived.
+
+## 64. A bookmark that was put back is not deleted again by an old tombstone
+
+A tombstone deletes a bookmark that only one side of a merge has (and the base lacks) when the deletion is newer
+than the bookmark. A tombstone the base already had is excluded: whatever holds the bookmark after that base put it
+back on purpose (the edit won a delete-against-change conflict, "use this computer's copy", a restore), although its
+own date can be older than the deletion. Before this, the computer that had deleted it carried the tombstone into its
+next commit and deleted the kept bookmark later without a trace, or raised a false conflict against the next edit.

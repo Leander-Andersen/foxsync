@@ -162,7 +162,7 @@ func fzOps(seed int64, steps int) []fzOp {
 		case "edit", "delete", "midedit":
 			var can []int
 			for k, it := range fzItems {
-				if (it.owner == -1 || it.owner == o.Dev) && (o.Kind != "delete" || it.kind == "file" || it.kind == "pref") {
+				if (it.owner == -1 || it.owner == o.Dev) && (o.Kind != "delete" || it.kind == "file" || it.kind == "pref" || it.kind == "bookmark") {
 					can = append(can, k)
 				}
 			}
@@ -445,6 +445,18 @@ func (w *fzWorld) put(d *fzDev, rel string, b []byte) {
 	_ = os.Chtimes(p, w.now, w.now)
 }
 
+// fzBookmarkDate: the date a bookmark edit gets. FOXSYNC_FUZZ_DATES=real takes the wall clock, old a date years before
+// every deletion's tombstone (still increasing); the default is the test clock.
+func fzBookmarkDate(now time.Time) int64 {
+	switch os.Getenv("FOXSYNC_FUZZ_DATES") {
+	case "real":
+		return time.Now().UnixMicro()
+	case "old":
+		return now.UnixMicro() - 1_700_000_000_000_000
+	}
+	return now.UnixMicro()
+}
+
 func fzPerm(m uint32) os.FileMode { return os.FileMode(m) }
 
 // fzMode: the permissions a browser gives the files it writes. 0664 is what a login with umask 002 gives.
@@ -509,7 +521,11 @@ func (w *fzWorld) write(d *fzDev, it fzItem, val string) {
 		re := regexp.MustCompile(`"` + it.path + `":"[^"]*"`)
 		w.put(d, "extensions.json", re.ReplaceAll(b, []byte(`"`+it.path+`":"`+val+`"`)))
 	case "bookmark":
-		w.sqlExec(d, "places.sqlite", fmt.Sprintf(`UPDATE moz_bookmarks SET title='%s', lastModified=%d WHERE guid='%s'`, val, w.now.UnixMicro(), it.path))
+		if val == fzGone {
+			w.sqlExec(d, "places.sqlite", fmt.Sprintf(`DELETE FROM moz_bookmarks WHERE guid='%s'`, it.path))
+			return
+		}
+		w.sqlExec(d, "places.sqlite", fmt.Sprintf(`UPDATE moz_bookmarks SET title='%s', lastModified=%d WHERE guid='%s'`, val, fzBookmarkDate(w.now), it.path))
 	case "db", "addon-db":
 		w.sqlExec(d, it.disk(), `UPDATE t SET v='`+val+`' WHERE id=1`)
 	}
@@ -517,7 +533,8 @@ func (w *fzWorld) write(d *fzDev, it fzItem, val string) {
 
 func (w *fzWorld) edit(i int, it fzItem, val string) {
 	d := w.d[i]
-	if val == fzGone && w.g.ev[it.name][d.at[it.name]].val == fzGone {
+	// a deleted bookmark cannot be edited: there is nothing left to click on
+	if w.g.ev[it.name][d.at[it.name]].val == fzGone && (val == fzGone || it.kind == "bookmark") {
 		return
 	}
 	w.write(d, it, val)
