@@ -3183,6 +3183,12 @@ computer they came from. Effect, reproduced with Firefox 153: that add-on cannot
   row comparison of the merge (`canonDB`) neutralises both sides, so a base written by an older version gives no conflict.
 - `.metadata-v2` also holds access times and flags. A profile keeps its own when that is right; in snapshots the first one
   stays, it is never a change, a conflict or a deletion.
+- **Data that only fits its own profile never syncs** (in code, `policy.LocalExtStorage`, `browserOwnFile`): an add-on's OPFS
+  (`fs/`, ids computed from the UUID), `serviceworker.txt`, `extension-dnr/` (named by UUID), `activity-stream.*.json` (rewritten
+  on every start, a false conflict for two computers that only opened Firefox), `breach-alerts.db`, `broadcast-listeners.json`.
+- **An add-on's database and its blob files are one unit** (`merge.storageUnits`; also `ls/`, `cache/`). When both computers changed
+  it, one side wins as a whole and the other's files are kept as the losers. File by file, one computer's database ended up
+  with the other's blobs.
 - `e2e-addonstorage.sh` runs a real Firefox with a real add-on: break with b.6, repair, both directions, a new computer.
 
 **Rule from this:** a synced file kind counts as working when the real browser has used it after a sync, not when the bytes arrived.

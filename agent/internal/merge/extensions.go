@@ -2,6 +2,7 @@ package merge
 
 import (
 	"encoding/json"
+	"strings"
 
 	"foxsync/internal/snapshot"
 )
@@ -99,7 +100,12 @@ func (m *merger) extRecord(id string, b, l, r *snapshot.ExtRecord) *snapshot.Ext
 		out.Entry = entry
 	}
 	st := map[string]snapshot.FileEntry{}
+	units := m.storageUnits(id, b, l, r)
 	for _, k := range keysOf(b.Storage, l.Storage, r.Storage) {
+		if side := units[k]; side != "" {
+			m.takeSide(id, k, side, l, r, st)
+			continue
+		}
 		bv, bok := b.Storage[k]
 		lv, lok := l.Storage[k]
 		rv, rok := r.Storage[k]
@@ -132,6 +138,101 @@ func (m *merger) extRecord(id string, b, l, r *snapshot.ExtRecord) *snapshot.Ext
 		out.Storage = st
 	}
 	return out
+}
+
+// storageUnit names the files that are only valid together: an IndexedDB database and its blob files, the Cache storage, the
+// localStorage. "" for a file that stands alone.
+func storageUnit(k string) string {
+	attrs, rel, _ := strings.Cut(k, "|")
+	top, rest, _ := strings.Cut(rel, "/")
+	switch top {
+	case "cache", "ls":
+		return attrs + "|" + top
+	case "idb":
+		name, _, _ := strings.Cut(rest, "/")
+		return attrs + "|idb/" + strings.TrimSuffix(strings.TrimSuffix(name, ".sqlite"), ".files")
+	}
+	return ""
+}
+
+// storageUnits finds the units that both sides changed and decides each as a whole: file by file, one computer's database
+// ended up with the other's blob files (DESIGN section 63). It returns the side ("local", "remote") per key of those units.
+func (m *merger) storageUnits(id string, b, l, r *snapshot.ExtRecord) map[string]string {
+	type unit struct {
+		keys         []string
+		local, other bool
+		lAt, rAt     int64
+		lost         bool
+	}
+	us := map[string]*unit{}
+	for _, k := range keysOf(b.Storage, l.Storage, r.Storage) {
+		name := storageUnit(k)
+		if name == "" {
+			continue
+		}
+		u := us[name]
+		if u == nil {
+			u = &unit{}
+			us[name] = u
+		}
+		u.keys = append(u.keys, k)
+		bv, bok := b.Storage[k]
+		lv, lok := l.Storage[k]
+		rv, rok := r.Storage[k]
+		if lok == rok && (!lok || sameFile(lv, rv)) {
+			continue
+		}
+		lch := lok != bok || lok && !sameFile(lv, bv)
+		rch := rok != bok || rok && !sameFile(rv, bv)
+		if lch && rch { // the rows decide, as for a database that stands alone
+			switch m.threeWayFile(k, bv, bok, lv, lok, rv, rok) {
+			case "l":
+				rch = false
+			case "r":
+				lch = false
+			}
+		}
+		if lch {
+			u.local, u.lAt = true, max(u.lAt, m.clampL(lv.MTime))
+			u.lost = u.lost || lok && m.lostBefore("extension-file", id+"/"+k, lv, m.clampL(lv.MTime))
+		}
+		if rch {
+			u.other, u.rAt = true, max(u.rAt, m.clampR(rv.MTime))
+		}
+	}
+	out := map[string]string{}
+	for _, u := range us {
+		if len(u.keys) < 2 || !u.local || !u.other {
+			continue
+		}
+		side := "remote"
+		if !u.lost && u.lAt > u.rAt {
+			side = "local"
+		}
+		for _, k := range u.keys {
+			out[k] = side
+		}
+	}
+	return out
+}
+
+// takeSide puts one side's version of a storage file into st and records the other's when it differs.
+func (m *merger) takeSide(id, k, side string, l, r *snapshot.ExtRecord, st map[string]snapshot.FileEntry) {
+	lv, lok := l.Storage[k]
+	rv, rok := r.Storage[k]
+	win, wok, lose, xok := rv, rok, lv, lok
+	if side == "local" {
+		win, wok, lose, xok = lv, lok, rv, rok
+	}
+	if wok {
+		st[k] = win
+	}
+	switch {
+	case wok && xok && !sameFile(win, lose):
+		m.conflictAt("extension-file", id+"/"+k, side, lose, win.MTime, lose.MTime)
+	case !wok && xok:
+		m.conflictAt("extension-file", id+"/"+k, side, lose, 0, lose.MTime)
+	}
 }
 
 var _ = json.Marshal

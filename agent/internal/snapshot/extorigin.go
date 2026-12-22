@@ -9,6 +9,7 @@ import (
 
 	"foxsync/internal/fsutil"
 	"foxsync/internal/places"
+	"foxsync/internal/policy"
 )
 
 // An extension's storage names its owner inside the files too, by the per-profile UUID: in .metadata-v2 and in the
@@ -25,6 +26,12 @@ var extURLRE = regexp.MustCompile(extScheme + `([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0
 
 // isOriginMeta: Firefox's description of a storage folder. It also holds access times and flags that change on their own.
 func isOriginMeta(below string) bool { return strings.EqualFold(below, ".metadata-v2") }
+
+// isLocalExtStorage says whether p, a file below the storage folder dir, never syncs (policy.LocalExtStorage).
+func isLocalExtStorage(dir, p string) bool {
+	rel, err := filepath.Rel(dir, p)
+	return err == nil && policy.LocalExtStorage(filepath.ToSlash(rel))
+}
 
 // IsOriginMetaKey is isOriginMeta for a key of ExtRecord.Storage.
 func IsOriginMetaKey(k string) bool {
