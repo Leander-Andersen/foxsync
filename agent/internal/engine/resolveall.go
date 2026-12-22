@@ -1,0 +1,92 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"slices"
+)
+
+// resolveRounds bounds how often ResolveAll goes over the layers again when another computer keeps committing.
+const resolveRounds = 4
+
+type LayerResolved struct {
+	Layer string
+	ResolveResult
+}
+
+type ResolveAllResult struct {
+	Layers []LayerResolved // one per commit
+	Left   []ConflictView  // picked, but still listed
+	New    []ConflictView  // appeared while resolving and needs the owner; never picked, so not touched
+}
+
+// ResolveAll resolves picks (conflict id -> action) over every layer they are in. seen is the list the picks were made
+// from. Resolving a layer first pushes this computer's closed copies, which moves the heads of the other layers (and
+// another computer may commit at any time), so each layer is read again right before it is resolved. An entry's id
+// covers the losing value, so an entry with the same id is the same conflict. The error is the first one that was not
+// just a moved head; the result is valid with it.
+func (e *Engine) ResolveAll(ctx context.Context, lid string, seen []ConflictView, picks map[string]string) (*ResolveAllResult, error) {
+	res := &ResolveAllResult{}
+	var layers []string
+	known, failed := map[string]bool{}, map[string]bool{}
+	for _, c := range seen {
+		known[c.ID] = true
+		if picks[c.ID] != "" && !slices.Contains(layers, c.Layer) {
+			layers = append(layers, c.Layer)
+		}
+	}
+	slices.SortStableFunc(layers, func(a, b string) int {
+		return slices.Index(e.allLayers(), a) - slices.Index(e.allLayers(), b)
+	})
+	var firstErr error
+	for round := 0; round < resolveRounds; round++ {
+		tried := false
+		for _, layer := range layers {
+			if failed[layer] {
+				continue
+			}
+			list, err := e.Conflicts(ctx, lid)
+			if err != nil {
+				return res, err
+			}
+			now := map[string]string{}
+			head := ""
+			for _, c := range list {
+				if c.Layer == layer && picks[c.ID] != "" {
+					now[c.ID], head = picks[c.ID], c.Snapshot
+				}
+			}
+			if len(now) == 0 {
+				continue
+			}
+			tried = true
+			r, err := e.ResolveConflicts(ctx, lid, layer, head, now)
+			if r != nil {
+				res.Layers = append(res.Layers, LayerResolved{layer, *r})
+			}
+			var stale *StaleError
+			if err != nil && !errors.As(err, &stale) {
+				failed[layer] = true // the same again would fail the same way; the other layers are still done
+				if firstErr == nil {
+					firstErr = err
+				}
+			}
+		}
+		if !tried {
+			break
+		}
+	}
+	list, err := e.Conflicts(ctx, lid)
+	if err != nil {
+		return res, errors.Join(firstErr, err)
+	}
+	for _, c := range list {
+		switch {
+		case picks[c.ID] != "":
+			res.Left = append(res.Left, c)
+		case !known[c.ID] && !c.Auto:
+			res.New = append(res.New, c)
+		}
+	}
+	return res, firstErr
+}

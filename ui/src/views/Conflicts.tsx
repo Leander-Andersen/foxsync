@@ -236,12 +236,21 @@ function LocalConflicts() {
               return local().job("profiles/" + pid + "/conflicts/resolve", body, (j: JobState) => onP([...msgs, `${name}…`, ...j.progress]));
             };
             onP([...msgs, `${name}…`]);
-            const r = await resolveWithRetry(
-              list,
-              resolve,
-              async () => ((await local().conflicts()).find((x) => x.profile_id === pid)?.conflicts ?? []).filter((c) => c.layer === first.layer),
-              (e) => e instanceof ApiError && e.code === "stale",
-            );
+            const isStale = (e: unknown) => e instanceof ApiError && e.code === "stale";
+            let r;
+            try {
+              r = await resolveWithRetry(
+                list,
+                resolve,
+                async () => ((await local().conflicts()).find((x) => x.profile_id === pid)?.conflicts ?? []).filter((c) => c.layer === first.layer),
+                isStale,
+              );
+            } catch (e) {
+              if (!isStale(e)) throw e;
+              // the head kept moving: the other layers are still done; these picks stay, and are named
+              msgs.push(`${name}, ${familyName(first.layer)}: not resolved, it kept changing: ${list.map((c) => c.key).join(", ")}`);
+              continue;
+            }
             if (r === null) {
               for (const c of list) left.delete(pickKey(pid, c.id)); // resolved meanwhile
               continue;

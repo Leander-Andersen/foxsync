@@ -532,7 +532,7 @@ func (e *Engine) ResolveConflicts(ctx context.Context, lid, layer, headEcho stri
 		id, err := e.commitManifest(ctx, lid, layer, head, man)
 		if err != nil {
 			var ae *api.APIError
-			if errors.As(err, &ae) && ae.Status == 409 && attempt < 2 {
+			if errors.As(err, &ae) && ae.Status == 409 {
 				continue
 			}
 			return nil, err
