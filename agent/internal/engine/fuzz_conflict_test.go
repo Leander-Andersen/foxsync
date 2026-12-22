@@ -231,6 +231,8 @@ type fzDev struct {
 	at      map[string]int     // item -> event on this disk
 	dirty   bool               // something was written since the last good sync
 	noise   bool               // ... or only rewritten with the same content
+	locked  bool               // the running browser holds db-a exclusively: it is not sent before the browser closes
+	owed    bool               // db-a was written while locked
 }
 
 type fzWorld struct {
@@ -252,7 +254,8 @@ type fzWorld struct {
 	log    func(f string, a ...any)
 	now    time.Time
 	mans   map[string]*snapshot.Manifest
-	last   string // what the newest snapshot changed
+	last   map[string]string         // computer -> what its newest snapshot changed
+	evAt   map[string]map[string]int // snapshot -> item -> event it holds
 }
 
 // fzDiff names what differs between two manifests of a layer.
@@ -303,7 +306,7 @@ func newFzWorld(t *testing.T) *fzWorld {
 		t.Fatal(err)
 	}
 	w := &fzWorld{t: t, ctx: context.Background(), ms: &memServer{heads: map[string]string{}, snaps: map[string]map[string]any{}, blobs: map[string][]byte{}},
-		g: fzGraph{map[string][]fzEvent{}}, head: map[string]int{}, blobs: map[string]string{}, log: func(string, ...any) {}, now: time.Now().Add(-10 * time.Hour), mans: map[string]*snapshot.Manifest{}}
+		g: fzGraph{map[string][]fzEvent{}}, head: map[string]int{}, blobs: map[string]string{}, log: func(string, ...any) {}, now: time.Now().Add(-10 * time.Hour), mans: map[string]*snapshot.Manifest{}, last: map[string]string{}, evAt: map[string]map[string]int{}}
 	inner := w.ms.handler(t)
 	w.srv = httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		dev := deviceOfBearer(r.Header.Get("authorization"))
@@ -319,9 +322,6 @@ func newFzWorld(t *testing.T) *fzWorld {
 			h, w.before = w.before, nil
 		}
 		drop := commit && w.drop == dev
-		if drop {
-			w.drop = ""
-		}
 		w.hookMu.Unlock()
 		if fail {
 			rw.WriteHeader(400)
@@ -332,9 +332,18 @@ func newFzWorld(t *testing.T) *fzWorld {
 			h(dev)
 		}
 		if drop {
-			inner.ServeHTTP(httptest.NewRecorder(), r)
-			rw.WriteHeader(400)
-			_, _ = rw.Write([]byte(`{"error":"injected"}`))
+			rec := httptest.NewRecorder()
+			inner.ServeHTTP(rec, r)
+			if rec.Code == 201 { // stored: this is the answer that gets lost (a 409 before it arrives)
+				w.hookMu.Lock()
+				w.drop = ""
+				w.hookMu.Unlock()
+				rw.WriteHeader(400)
+				_, _ = rw.Write([]byte(`{"error":"injected"}`))
+				return
+			}
+			rw.WriteHeader(rec.Code)
+			_, _ = rw.Write(rec.Body.Bytes())
 			return
 		}
 		inner.ServeHTTP(rw, r)
@@ -424,6 +433,8 @@ func (w *fzWorld) put(d *fzDev, rel string, b []byte) {
 	_ = os.Chtimes(p, w.now, w.now)
 }
 
+func fzPerm(m uint32) os.FileMode { return os.FileMode(m) }
+
 // fzMode: the permissions a browser gives the files it writes. 0664 is what a login with umask 002 gives.
 var fzMode = func() os.FileMode {
 	n, _ := strconv.ParseUint(os.Getenv("FOXSYNC_FUZZ_MODE"), 8, 32)
@@ -500,6 +511,7 @@ func (w *fzWorld) edit(i int, it fzItem, val string) {
 	w.write(d, it, val)
 	d.at[it.name] = w.g.add(it.name, val, fzDev2Name(i), d.at[it.name])
 	d.dirty = true
+	d.owed = d.owed || (d.locked && it.name == "db-a")
 }
 
 var fzTok = regexp.MustCompile(`\bw\d+\b`)
@@ -667,7 +679,7 @@ func fzEntryKey(c snapshot.ConflictEntry) string { return merge.EntryKey(c) }
 
 // examine walks the snapshots committed since the last call and judges the conflicts they add. owner says the values
 // were put there on purpose by an owner action of that computer (make current, use local, resolve).
-func (w *fzWorld) examine(op fzOp, owner bool) (commits map[string]int) {
+func (w *fzWorld) examine(op fzOp, owner bool, src ...string) (commits map[string]int) {
 	commits = map[string]int{}
 	w.ms.mu.Lock()
 	n := w.ms.n
@@ -690,7 +702,7 @@ func (w *fzWorld) examine(op fzOp, owner bool) (commits map[string]int) {
 		dev := sn["device_id"].(string)
 		commits[dev]++
 		if p, ok := sn["parent_id"].(string); ok && w.mans[p] != nil {
-			w.last = fzDiff(w.mans[p], man)
+			w.last[dev] = fzDiff(w.mans[p], man)
 		}
 		had := map[string]bool{}
 		if p, ok := sn["parent_id"].(string); ok && w.mans[p] != nil {
@@ -712,7 +724,11 @@ func (w *fzWorld) examine(op fzOp, owner bool) (commits map[string]int) {
 				continue
 			}
 			if ownerCommit {
-				w.head[name] = w.g.add(name, v, dev+" owner", evs[0], w.head[name])
+				from := evs[0]
+				if len(src) > 0 {
+					from = w.evAt[src[0]][name] // the version that was made current
+				}
+				w.head[name] = w.g.add(name, v, dev+" owner", from, w.head[name])
 				continue
 			}
 			w.head[name] = evs[0]
@@ -721,6 +737,10 @@ func (w *fzWorld) examine(op fzOp, owner bool) (commits map[string]int) {
 					w.head[name] = x
 				}
 			}
+		}
+		w.evAt[id] = map[string]int{}
+		for name := range vals {
+			w.evAt[id][name] = w.head[name]
 		}
 		if owner && op.Kind == "resolve" {
 			continue // a resolve only moves entries
@@ -802,7 +822,7 @@ func (w *fzWorld) step(op fzOp) {
 	injected := false
 	sync := func(i int) {
 		x := w.d[i]
-		x.dirty, x.noise = false, false
+		x.dirty, x.noise = x.owed, false
 		ok, err := w.daemon(i)
 		if !ok {
 			x.dirty, x.noise = before[i].dirty || x.dirty, before[i].noise || x.noise
@@ -818,9 +838,9 @@ func (w *fzWorld) step(op fzOp) {
 		for _, i := range devs {
 			if c[fzDev2Name(i)] > 0 && !before[i].dirty && !injected {
 				if before[i].noise {
-					w.flag("noise-commit", "%s committed %d in step %s after rewrites of unchanged content only: %s", fzDev2Name(i), c[fzDev2Name(i)], op, w.last)
+					w.flag("noise-commit", "%s committed %d in step %s after rewrites of unchanged content only: %s", fzDev2Name(i), c[fzDev2Name(i)], op, w.last[fzDev2Name(i)])
 				} else {
-					w.flag("idle-commit", "%s committed %d in step %s although nothing was written: %s", fzDev2Name(i), c[fzDev2Name(i)], op, w.last)
+					w.flag("idle-commit", "%s committed %d in step %s although nothing was written: %s", fzDev2Name(i), c[fzDev2Name(i)], op, w.last[fzDev2Name(i)])
 				}
 			}
 			w.refresh(i, true)
@@ -844,6 +864,7 @@ func (w *fzWorld) step(op fzOp) {
 			q := `PRAGMA journal_mode=WAL; `
 			if op.Arg == 0 && it.name == "db-a" {
 				q = `PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT;`
+				d.locked = true
 			}
 			if _, err := db.Exec(q); err != nil {
 				w.t.Fatal(err)
@@ -864,6 +885,8 @@ func (w *fzWorld) step(op fzOp) {
 		d.release()
 		w.put(d, "prefs.js", []byte(prefsText(w.t, d.m))) // written again on every exit
 		d.open, d.noise = false, true
+		d.dirty = d.dirty || d.owed
+		d.locked, d.owed = false, false
 	case "touch": // the browser writes to its databases without changing what they hold
 		d.noise = true
 		for _, it := range fzItems {
@@ -932,7 +955,7 @@ func (w *fzWorld) step(op fzOp) {
 				continue
 			}
 			if w.g.ev[it.name][w.head[it.name]].val != vals[it.name] {
-				d.at[it.name] = w.g.add(it.name, vals[it.name], fzDev2Name(op.Dev)+" restore", evs[0], w.head[it.name], d.at[it.name])
+				d.at[it.name] = w.g.add(it.name, vals[it.name], fzDev2Name(op.Dev)+" restore", w.evAt[id][it.name], w.head[it.name], d.at[it.name])
 			} else {
 				d.at[it.name] = w.head[it.name]
 			}
@@ -946,7 +969,7 @@ func (w *fzWorld) step(op fzOp) {
 		if _, err := d.e.MakeCurrent(w.ctx, d.m.LogicalID, layer, id); err != nil {
 			w.flag("refused", "step %s: %v", op, err)
 		}
-		w.examine(op, true)
+		w.examine(op, true, id)
 	case "uselocal":
 		if _, err := d.e.UseLocal(w.ctx, d.m.Path); err != nil {
 			w.flag("refused", "step %s: %v", op, err)
@@ -1037,19 +1060,6 @@ func (w *fzWorld) finish() {
 	}
 	for _, it := range fzItems {
 		know := w.g.ancestors(it.name, w.g.withVal(it.name, v0[it.name])...)
-		// going back to a value the final writer had seen leaves nothing to decide (a three-way merge sees no change),
-		// and whatever that step replaced is replaced knowingly
-		seen := map[string]bool{}
-		for x := range know {
-			seen[w.g.ev[it.name][x].val] = true
-		}
-		for x, e := range w.g.ev[it.name] {
-			if seen[e.val] {
-				for y := range w.g.ancestors(it.name, x) {
-					know[y] = true
-				}
-			}
-		}
 		listed := map[string]bool{} // the head lists the value as a loser (a second loss of the same value is not listed twice)
 		if man := w.mans[w.ms.heads[w.d[0].m.LogicalID+"/"+it.layer]]; man != nil {
 			for _, c := range append(append([]snapshot.ConflictEntry(nil), man.Conflicts...), man.Decided...) {
@@ -1058,8 +1068,21 @@ func (w *fzWorld) finish() {
 				}
 			}
 		}
+		// going back to a value the final writer had seen leaves nothing to decide (a three-way merge sees no change),
+		// and whatever that step replaced is replaced knowingly
+		seen := map[string]bool{}
+		for x := range know {
+			seen[w.g.ev[it.name][x].val] = true
+		}
 		for x, e := range w.g.ev[it.name] {
-			if !know[x] && !listed[e.val] {
+			if seen[e.val] || listed[e.val] {
+				for y := range w.g.ancestors(it.name, x) {
+					know[y] = true
+				}
+			}
+		}
+		for x, e := range w.g.ev[it.name] {
+			if !know[x] {
 				w.flag("lost "+it.kind, "%s: final value %s, but write %d (%s by %s) was made without it being known or recorded; history %s", it.name, v0[it.name], x, e.val, e.by, w.history(it.name))
 				break
 			}
