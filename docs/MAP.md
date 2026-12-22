@@ -42,3 +42,4 @@ is the index of all sections. It grew by release: a later section wins over an e
 `python3 -I agent/scripts/check.py` runs everything quick in about a minute (`--help` for more). Scenarios are
 `agent/scripts/e2e-*.sh`; random histories `engine/fuzz_conflict_test.go`; real Firefox `scripts/e2e-addonstorage.sh` and
 `scripts/soak.sh`. A new kind of synced file counts as working when a real browser has used it after a sync.
+On a real Windows computer: `scripts/check-windows.py` (section 71).

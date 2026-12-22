@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"foxsync/internal/crypt"
+	"foxsync/internal/discover"
 	"foxsync/internal/fsutil"
 	"foxsync/internal/merge"
 	"foxsync/internal/prefs"
@@ -373,6 +374,8 @@ func newFzWorldMode(t *testing.T, mode os.FileMode) *fzWorld {
 		root := filepath.Join(e.St.Env.Home, ".mozilla", "firefox") // "use this computer's copy" looks the profile up
 		_ = os.MkdirAll(root, 0o700)
 		_ = os.WriteFile(filepath.Join(root, "profiles.ini"), []byte("[Profile0]\nName=Work\nIsRelative=0\nPath="+m.Path+"\n"), 0o600)
+		// named as an extra root too: on Windows the browser's own folder is elsewhere
+		e.Cfg.ExtraRoots = append(e.Cfg.ExtraRoots, discover.Root{Path: root, Family: "firefox"})
 		w.d[i] = &fzDev{e: e, m: m, dbs: map[string]*sql.DB{}, at: map[string]int{}}
 		for _, it := range fzItems {
 			w.d[i].at[it.name] = 0
