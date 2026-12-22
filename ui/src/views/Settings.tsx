@@ -11,7 +11,7 @@ const NEVER = [
   ["Cookies and sessions", "cookies.sqlite, open tabs and windows (sessionstore)"],
   ["Form history and autofill", "formhistory.sqlite, autofill profiles"],
   ["Firefox Account and Sync data", "signedInUser.json and the account preferences"],
-  ["Data of add-ons you sign in to", "Password managers (Bitwarden, 1Password, LastPass, Proton Pass, KeePassXC-Browser and others), authenticators, crypto wallets and VPNs: the add-on syncs, its sign-in, keys and vault do not"],
+  ["Data of add-ons you sign in to", "Password managers (Bitwarden, 1Password, LastPass, Proton Pass, KeePassXC-Browser and others), authenticators, crypto wallets and VPNs: the add-on syncs, its own storage (sign-in, keys, vault) does not. What an add-on keeps in storage.sync still syncs"],
   ["Website storage and caches", "everything under storage/ except extension storage, cache folders"],
   ["Lock files and database journals", "lock, .parentlock, *-wal, *-shm"],
 ];

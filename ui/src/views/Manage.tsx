@@ -223,7 +223,8 @@ export function LinkExistingDialog({ p, onClose }: { p: ProfileInfo; onClose: ()
     const r = await a.run((onP) => local().job("link", { path: chosen, to: p.id }, (j: JobState) => onP(j.progress)));
     if (r) {
       await refresh();
-      toast(free.find((x) => x.path === chosen)?.empty ? "Linked, and filled from the synced profile." : "Linked. Use Sync now to bring the two together.");
+      const signIn = ((r.sign_in as string[] | null) ?? []).map((n) => ` ${n}.`).join("");
+      toast((free.find((x) => x.path === chosen)?.empty ? "Linked, and filled from the synced profile." : "Linked. Use Sync now to bring the two together.") + signIn, false, signIn !== "");
       onClose();
     }
   };
