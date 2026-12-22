@@ -125,6 +125,9 @@ def build(v):
     return out
 
 
+published = []
+
+
 def publish(v, files, state, wrong_sha=None, tamper=False):
     """Signed manifest (per version and 'latest') and programs into the scratch R2."""
     d = "%s\\%s" % (RUN, v)
@@ -143,6 +146,9 @@ def publish(v, files, state, wrong_sha=None, tamper=False):
         puts += [base + "manifest.json", man, "application/json", base + "manifest.json.sig", man + ".sig", "text/plain"]
     rc, o = sh([NODE, REPO + r"\agent\scripts\r2put.mjs", WORKER, state, *puts], cwd=WORKER)
     assert rc == 0, o
+    if published and published[-1] != v:
+        time.sleep(31)   # the Worker keeps the list of releases for 30 s (worker/src/target.ts)
+    published.append(v)
 
 
 def install():
@@ -194,11 +200,17 @@ def main():
         print("== installer", flush=True)
         publish("0.90.0", v1, state, tamper=True)
         rc, o = install()
-        check("install.ps1 stops on a bad signature", "INVALID" in o and not os.path.exists(EXE), o)
+        check("a badly signed release is not served, install.ps1 stops", "refusing to install" in o and not os.path.exists(EXE), o)
         publish("0.90.0", v1, state, wrong_sha="foxsyncw-windows-amd64.exe")
         rc, o = install()
         check("install.ps1 stops on a wrong checksum, nothing installed", "checksum mismatch" in o and not os.path.exists(EXE), o)
         publish("0.90.0", v1, state)
+        # the installer's own signature check: the served script with another key in it
+        rc, o = sh([OPENSSL, "genpkey", "-algorithm", "ed25519", "-out", RUN + r"\other.pem"])
+        rc, o = sh([OPENSSL, "pkey", "-in", RUN + r"\other.pem", "-pubout"])
+        other = "".join(l for l in o.split() if not l.startswith("-") and l not in ("BEGIN", "PUBLIC", "KEY-----", "END"))
+        rc, o = ps("$s = (irm %s/install.ps1); $s -replace '%s', '%s' | iex" % (SERVER, re.escape(pub), other), 300)
+        check("install.ps1 stops when the signature does not match its key", "INVALID" in o and not os.path.exists(EXE), o)
         rc, o = install()
         print("    " + o.strip().replace("\n", "\n    "), flush=True)
         check("install.ps1 installs both programs", version() == "0.90.0" and os.path.exists(GUI), o)
@@ -276,7 +288,6 @@ def main():
         rc, o = sh([EXE, "update"])
         check("a broken second download changes neither program",
               rc != 0 and sha(EXE) == sha(v2["foxsync-windows-amd64.exe"]) and sha(GUI) == sha(v2["foxsyncw-windows-amd64.exe"]), o)
-        publish("0.90.1", v2, state)
         rc, o = sh([EXE, "update", "--rollback"])
         check("update --rollback restores both programs", rc == 0 and version() == "0.90.0"
               and sha(GUI) == sha(v1["foxsyncw-windows-amd64.exe"]), o)
