@@ -737,20 +737,13 @@ func (m *merger) look(b, l, r *snapshot.Look) *snapshot.Look {
 
 // ---- files ----
 
-func sameFile(a, b snapshot.FileEntry) bool {
-	if a.Mode != b.Mode || a.Size != b.Size || len(a.Chunks) != len(b.Chunks) {
-		return false
-	}
-	for i := range a.Chunks {
-		if a.Chunks[i] != b.Chunks[i] {
-			return false
-		}
-	}
-	return true
-}
+// sameFile: the same content. Permissions never count as a change (snapshot.SameContent says why).
+func sameFile(a, b snapshot.FileEntry) bool { return snapshot.SameContent(a, b) }
 
-// laterMTime: two entries with identical content keep the newer mtime (order independent).
+// laterMTime: two entries with identical content keep the newer mtime (order independent) and
+// the remote side's permissions (b), so a mode alone never makes a commit.
 func laterMTime(a, b snapshot.FileEntry) snapshot.FileEntry {
+	a.Mode = b.Mode
 	a.MTime = max(a.MTime, b.MTime)
 	return a
 }
