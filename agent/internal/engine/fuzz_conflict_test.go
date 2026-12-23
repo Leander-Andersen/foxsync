@@ -1506,12 +1506,39 @@ func fzContainers(t *testing.T, seed int64) {
 	stripped := false // an older version that merged two containers by number and lost the ids: the list can lose one
 	var versions []string
 	lid := d[0].m.LogicalID
+	// what a computer's own older version did to a login: under another name, or without a list entry
+	mixed, lost := map[string]bool{}, map[string]bool{}
+	// containers an older version itself merged into one by number, in the newest version or on its own computer
+	joined := map[string]bool{}
+	listed := func(x *fzDev) map[string]string {
+		out := map[string]string{}
+		if doc, raw := ctRead(t, x); raw != nil {
+			for _, c := range doc.Identities {
+				out[fmt.Sprint("own ", c.ID)] = of[c.Name]
+			}
+		}
+		if h := ms.heads[lid+"/common"]; h != "" {
+			_, _, man, err := x.e.LoadHeadManifest(ctx, lid, "common", h)
+			if err != nil {
+				t.Fatal(err)
+			}
+			head, err := x.e.manifestContainers(ctx, man)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if head != nil {
+				for _, n := range head.Numbers() {
+					var c struct{ Name string }
+					_ = json.Unmarshal(head.Entry(n), &c)
+					out[fmt.Sprint("head ", n)] = of[c.Name]
+				}
+			}
+		}
+		return out
+	}
 	check := func() {
 		t.Helper()
 		for i, x := range d {
-			if x.e.plainContainers {
-				continue // the old version merges by number: its own computer is not protected
-			}
 			doc, _ := ctRead(t, x)
 			at := map[string]string{}
 			for _, c := range doc.Identities {
@@ -1522,8 +1549,19 @@ func fzContainers(t *testing.T, seed int64) {
 			}
 			for k, tag := range ctCookies(t, x, "") {
 				n, _, _ := strings.Cut(k, " ")
-				// a cookie without a container is left of a deleted one: no later container may get its number
-				if now, listed := at[n]; now != tag && (listed || !removed && !stripped && !deleted[tag]) {
+				now, listed := at[n]
+				key := fmt.Sprint(i, k)
+				if x.e.plainContainers { // the old version merges by number: its own computer is not protected
+					if !listed {
+						lost[key] = true
+					} else if now != tag {
+						mixed[key] = true
+					}
+					continue
+				}
+				// never under another container's name; without a list entry only after a deletion, a replaced version or
+				// an older version that lost the ids (the data stays, and no later container may get its number)
+				if now != tag && !mixed[key] && !lost[key] && !joined[tag] && !joined[now] && (listed || !removed && !stripped && !deleted[tag]) {
 					t.Fatalf("computer %s: the data of %s is under %s, which is %q\n%s", fzDev2Name(i), tag, n, at[n], strings.Join(history, "\n"))
 				}
 			}
@@ -1558,29 +1596,24 @@ func fzContainers(t *testing.T, seed int64) {
 			updateAt[i] = r.Intn(12)
 		}
 	}
-	updating := 0
 	for step := range 60 {
-		updating = 0
 		for i, x := range d {
-			if b7 && !(i == 2 && old) {
-				if step >= updateAt[i] {
-					x.e.plainContainers = false
-				} else {
-					updating++
-				}
+			if b7 && !(i == 2 && old) && step >= updateAt[i] {
+				x.e.plainContainers = false
 			}
 		}
 		i := r.Intn(4)
 		x := d[i]
 		op := []string{"make", "make", "rename", "login", "sync", "sync", "sync", "sync", "open", "close", "forget", "lostanswer", "uselocal", "restoreold", "failrestore", "delete", "strip", "damage", "startover", "startduring", "status"}[r.Intn(21)]
-		if op == "make" && updating > 0 {
-			op = "sync" // containers made on both sides of an update are merged by number, as before it
-		}
 		history = append(history, fmt.Sprintf("%d %s %s", step, fzDev2Name(i), op))
 		doc, raw := ctRead(t, x)
 		ids := raw["identities"].([]any)
 		if len(ids) == 0 && (op == "rename" || op == "login" || op == "delete") {
 			continue
+		}
+		var was map[string]string
+		if x.e.plainContainers {
+			was = listed(x)
 		}
 		switch op {
 		case "make": // as Firefox does it: the next number after the last one this profile used
@@ -1682,6 +1715,16 @@ func fzContainers(t *testing.T, seed int64) {
 			if err := os.WriteFile(filepath.Join(x.m.Path, "containers.json"), []byte(`{"version":5,"lastUserContextId":5,"identities":[{"userContextId":1,"name":"Home","tag":"home"}]}`), 0o600); err != nil {
 				t.Fatal(err)
 			}
+			for k := range r.Intn(3) { // the owner makes containers again before foxsync looks
+				serial++
+				tag := fmt.Sprint("t", serial)
+				_, raw := ctRead(t, x)
+				raw["identities"] = append(raw["identities"].([]any), map[string]any{"userContextId": 6 + k, "name": "n" + tag, "tag": tag})
+				raw["lastUserContextId"] = 6 + k
+				ctWrite(t, x, raw)
+				login(x, int64(6+k), tag)
+				made[tag], of["n"+tag] = true, tag
+			}
 			untouched(x, func() { sync(x) })
 		case "startduring": // the browser starts while a snapshot is being applied
 			if !x.open {
@@ -1711,6 +1754,15 @@ func fzContainers(t *testing.T, seed int64) {
 		case "forget": // the records of merges made with the browser open are lost
 			forgot = true
 			x.e.St.DropFoldedAll(x.m.Key())
+		}
+		if was != nil && op != "delete" && op != "rename" {
+			now := listed(x)
+			for k, tag := range was {
+				if now[k] != tag {
+					joined[tag], joined[now[k]] = true, true
+				}
+			}
+			delete(joined, "") // nothing in that place
 		}
 		check()
 	}
@@ -1751,7 +1803,7 @@ func fzContainers(t *testing.T, seed int64) {
 		for tag := range made {
 			// one too many only when nothing can tell: a lost record, an old version or the update from one (no record yet),
 			// together with a rename, a deletion elsewhere or a replaced version
-			if seen[tag] == 0 && !removed && !stripped && !deleted[tag] && !old || seen[tag] > 1 && !(forgot && (renamed[tag] || removed || deleted[tag]) || (old || b7) && (renamed[tag] || removed || forgot)) {
+			if seen[tag] == 0 && !removed && !stripped && !deleted[tag] && !joined[tag] && !old || seen[tag] > 1 && !(forgot && (renamed[tag] || removed || deleted[tag]) || (old || b7) && (renamed[tag] || removed || forgot)) {
 				t.Errorf("computer %s: container %s is there %d times (forgot %v removed %v renamed %v old %v): %v", fzDev2Name(i), tag, seen[tag], forgot, removed, renamed[tag], old, have)
 			}
 		}
