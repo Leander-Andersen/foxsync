@@ -492,6 +492,7 @@ class World:
             self.proxy.cut(False)
             self.look_for_old_mix()
             c.bin, c.version = NEW, "current"
+            c.clean = False  # an update may commit once: files brought to the new version's form
             self.sync(c)
             c.start()
             try:
@@ -810,6 +811,7 @@ class World:
                 x.clean = False
                 self.look_for_old_mix()
                 x.bin, x.version = NEW, "current"
+                x.clean = False  # an update may commit once: files brought to the new version's form
                 self.log("  upgraded " + x.name)
 
     def close(self):
