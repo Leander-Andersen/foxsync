@@ -43,30 +43,24 @@ func SuffixNumbers(s string, f func(int64) int64) string {
 
 // HasNumberedFiles says whether the synced file rel can hold container numbers.
 func HasNumberedFiles(rel string) bool {
-	return rel == "permissions.sqlite" || rel == "places.sqlite" || rel == "cert_override.txt"
+	return rel == "permissions.sqlite" || rel == "places.sqlite"
 }
 
 // TranslateFile gives the content of a synced file (rel as HasNumberedFiles, or the path below an add-on's storage
 // folder) other container numbers. nil: nothing changes. tmp is a private folder for the work copy.
 func TranslateFile(rel string, content []byte, tmp string, f func(int64) int64) ([]byte, error) {
 	switch {
-	case rel == "cert_override.txt":
-		lines := strings.Split(string(content), "\n")
-		changed := false
-		for i, l := range lines {
-			head, rest, ok := strings.Cut(l, "\t")
-			if n := SuffixNumbers(head, f); ok && n != head {
-				lines[i], changed = n+"\t"+rest, true
-			}
-		}
-		if !changed {
-			return nil, nil
-		}
-		return []byte(strings.Join(lines, "\n")), nil
 	case rel == ".metadata-v2":
 		return translateMeta(content, f)
 	case rel == "permissions.sqlite":
-		return translateDB(content, tmp, func(db *sql.DB) (bool, error) { return translateColumn(db, "moz_perms", "origin", f) })
+		return translateDB(content, tmp, func(db *sql.DB) (bool, error) {
+			changed, err := translateColumn(db, "moz_perms", "origin", f)
+			if ok, cerr := hasColumn(db, "moz_origin_interactions", "origin"); err != nil || cerr != nil || !ok {
+				return changed, errors.Join(err, cerr)
+			}
+			more, err := translateColumn(db, "moz_origin_interactions", "origin", f)
+			return changed || more, err
+		})
 	case rel == "places.sqlite":
 		return translateDB(content, tmp, func(db *sql.DB) (bool, error) { return translateVisits(db, f) })
 	case strings.HasPrefix(rel, "idb/") && strings.HasSuffix(rel, ".sqlite"), rel == "ls/data.sqlite":
