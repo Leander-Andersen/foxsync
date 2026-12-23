@@ -15,12 +15,12 @@ func TestInstanceLockOutlastsAShortHold(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.AfterFunc(200*time.Millisecond, hold)
-	unlock, err := s.InstanceLock("daemon.lock", 10*time.Second)
+	unlock, err := s.InstanceLock("daemon.lock", 10*time.Second, nil)
 	if err != nil {
 		t.Fatal("gave up:", err)
 	}
 	defer unlock()
-	if _, err := s.InstanceLock("daemon.lock", 100*time.Millisecond); !errors.Is(err, ErrLocked) {
+	if _, err := s.InstanceLock("daemon.lock", 100*time.Millisecond, nil); !errors.Is(err, ErrLocked) {
 		t.Fatal("held, but:", err)
 	}
 }

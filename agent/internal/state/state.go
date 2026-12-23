@@ -400,9 +400,12 @@ const InstanceWait = 5 * time.Second
 // InstanceLock takes the lock of a program that may run only once. Held once does not mean that another one runs:
 // Windows frees the locks of a process a moment after it ended (up to 25 ms seen), and the tray, the GUI and the
 // installer take daemon.lock for an instant to see whether it is free. A background sync that restarted itself after an
-// update and gave up at the first try was gone (DESIGN section 71).
-func (s *State) InstanceLock(name string, wait time.Duration) (func(), error) {
+// update and gave up at the first try was gone (DESIGN section 71). stop (nil = never) ends the wait with ErrLocked.
+func (s *State) InstanceLock(name string, wait time.Duration, stop func() bool) (func(), error) {
 	for end := time.Now().Add(wait); ; time.Sleep(50 * time.Millisecond) {
+		if stop != nil && stop() {
+			return nil, ErrLocked
+		}
 		unlock, err := s.TryLock(name)
 		if !errors.Is(err, ErrLocked) || !time.Now().Before(end) {
 			return unlock, err

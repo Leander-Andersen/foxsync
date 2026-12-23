@@ -124,7 +124,7 @@ func Run(ctx context.Context, o Options) error {
 	if o.WatcherWait == 0 {
 		o.WatcherWait = 45 * time.Second
 	}
-	unlock, err := o.St.InstanceLock("tray.lock", state.InstanceWait)
+	unlock, err := o.St.InstanceLock("tray.lock", state.InstanceWait, nil)
 	if err != nil {
 		if errors.Is(err, state.ErrLocked) {
 			return nil // already running
