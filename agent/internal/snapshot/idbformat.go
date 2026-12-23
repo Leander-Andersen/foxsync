@@ -273,7 +273,7 @@ func scanIDB(db *sql.DB, file func(id string) string) (f IDBFormat, rows []idbRo
 // OlderIDB brings a copy of an add-on's IndexedDB database, never one a browser uses, to the older form: layout 26 and
 // value headers without a version. file names the copy of the value file with that id ("" when there is none; nil leaves
 // all files). Only version bits change, in every value that is understood. A database of a newer layout or value version
-// is not touched at all.
+// is not touched at all, and a damaged one of layout 27 is an error: it can be neither read in full nor brought back.
 func OlderIDB(path string, file func(id string) string) (changed bool, f IDBFormat, err error) {
 	db, err := sql.Open("sqlite", fsutil.SQLiteURI(path, url.Values{}))
 	if err != nil {
@@ -282,6 +282,9 @@ func OlderIDB(path string, file func(id string) string) (changed bool, f IDBForm
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	f, rows, files := scanIDB(db, file)
+	if f.broken && f.Layout == idbLayoutNew {
+		return false, f, errors.New("the database is damaged") // as it is, an older browser cannot open it at all
+	}
 	if f.broken || f.Newer() || f.Layout < idbLayoutOld {
 		return false, f, nil
 	}
