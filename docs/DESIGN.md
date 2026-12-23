@@ -81,3 +81,4 @@ free number, its own file and a line here.
 - 71: [The same checks on a Windows computer (agent/scripts/check-windows.py)](design/71-the-same-checks-on-a-windows-computer.md)
 - 72: [Only named files sync](design/72-only-named-files-sync.md)
 - 73: [Site permissions are merged row by row](design/73-permissions-row-by-row.md)
+- 74: [localStorage usage and rewritten databases are no change](design/74-no-cause-localstorage.md)

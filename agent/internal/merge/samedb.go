@@ -30,6 +30,12 @@ func (m *merger) threeWayFile(path string, bv snapshot.FileEntry, bok bool, lv s
 	return threeWay(bok, lok, rok, false, same(l, b), same(r, b))
 }
 
+// sameDB reports whether two entries are databases holding the same rows.
+func (m *merger) sameDB(a, b snapshot.FileEntry) bool {
+	x := m.canonDB(a, true)
+	return x != nil && bytes.Equal(x, m.canonDB(b, true))
+}
+
 // canonDB returns a database in the canonical form of places.Backup: equal rows give equal bytes. nil when the entry is
 // not a SQLite database or cannot be read (it then only equals itself byte for byte, the check made before).
 func (m *merger) canonDB(e snapshot.FileEntry, ok bool) []byte {

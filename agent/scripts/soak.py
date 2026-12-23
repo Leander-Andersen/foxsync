@@ -176,6 +176,7 @@ class Computer:
         self.ff = self.m = self.daemon = None
         self.opfs_dead = False
         self.local = {}      # never synced: what must still be there
+        self.clean = False   # synced with the browser closed and not touched since
         self.unsynced = set()  # (unit, token) written here and not yet confirmed by a sync with the browser closed
         os.makedirs(self.profile + "/extensions")
         shutil.copy(w.xpi, self.profile + "/extensions/%s.xpi" % ADDON)
@@ -214,6 +215,7 @@ class Computer:
     def start(self):
         if self.ff:
             return
+        self.clean = False
         portfile = self.profile + "/MarionetteActivePort"
         if os.path.exists(portfile):
             os.remove(portfile)
@@ -380,7 +382,7 @@ class World:
         old = None
         if self.args.versions:
             old = self.rng.choice(self.args.versions)
-        elif self.rng.random() < 0.3:
+        elif not self.args.current and self.rng.random() < 0.3:
             old = self.rng.choice(OLDVERSIONS)
         self.rollout = bool(old) and not self.args.no_upgrade
         for c in self.computers:
@@ -530,6 +532,10 @@ class World:
     def sync(self, c, quiet=False):
         closed = not c.ff
         rc, out = c.agent("sync")
+        ups = sum(int(x) for x in re.findall(r"(\d+) uploaded", out))
+        if c.clean and closed and not c.daemon and c.version == "current" and ups:
+            self.note("commit without a cause on %s: %s" % (c.name, " ".join(re.findall(r"uploaded: (.*)", out))))
+        c.clean = rc == 0 and closed and not c.daemon and not self.proxy.down
         if closed:
             self.applied_by[c.name] = c.version
         self.applies[c.name] = "a sync by %s with the browser %s" % (c.version, "closed" if closed else "open")
@@ -691,6 +697,7 @@ class World:
             if c.daemon:
                 c.stop_daemon(hard=pick < 0.3)
             else:
+                c.clean = False
                 c.daemon = subprocess.Popen([c.bin, "daemon", "--tick", "1s", "--push-every", "3s", "--poll-every", "2s"], env=c.env(),
                                             stdout=open(c.home + "/daemon.log", "a"), stderr=subprocess.STDOUT)
                 time.sleep(2 + pick * 4)
@@ -699,6 +706,7 @@ class World:
         elif a == "kill":
             if pick < 0.5:
                 c.stop()
+            c.clean = False
             p = subprocess.Popen([c.bin, "sync"], env=c.env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             time.sleep(0.02 + sub / 1000 * 0.8)
             p.kill(); p.wait()
@@ -707,6 +715,7 @@ class World:
             c.stop(); c.stop_daemon()
             if not self.proxy.down:
                 c.agent("restore")
+                c.clean = False
                 self.applies[c.name] = "a restore by " + c.version
                 c.unsynced.clear()
         elif a == "current":
@@ -714,6 +723,7 @@ class World:
                 rc, out = c.agent("history", "p%s.default" % c.name.lower())
                 ids = [m.group(0) for l in out.splitlines() if "common" in l for m in [re.search(r"01[0-9A-Z]{24}", l)] if m]
                 if ids:
+                    c.clean = False
                     rc, out = c.agent("make-current", self.lid, "--layer", "common", "--snapshot", ids[sub % len(ids)], "--yes")
                     if rc == 0:  # an older version was asked for: nothing written so far is owed any more
                         for u in self.written:
@@ -722,6 +732,7 @@ class World:
                         self.ct = []
         elif a == "resolve":
             if not self.proxy.down and self.note_conflicts(c):
+                c.clean = False
                 rc, out = c.agent("conflicts", "resolve", self.lid, "--keep", "other" if pick < 0.5 else "current", "--all", "--yes")
                 if rc and "nothing" not in out:
                     raise Finding("conflicts resolve fails (%s): %s" % (c.version, out.strip()[-200:]))
@@ -733,6 +744,7 @@ class World:
             if old:
                 x = r.choice(old)
                 x.stop_daemon()
+                x.clean = False
                 x.bin, x.version = NEW, "current"
                 self.log("  upgraded " + x.name)
 
@@ -858,6 +870,7 @@ def main():
     p.add_argument("--worlds", type=int, default=max(1, (os.cpu_count() or 3) // 3))
     p.add_argument("--seed", type=int, help="replay one world")
     p.add_argument("--versions", type=lambda s: s.split(","), help="every world starts on one of these tags")
+    p.add_argument("--current", action="store_true", help="every world starts on the current version")
     p.add_argument("--no-upgrade", action="store_true", help="old versions are never updated")
     p.add_argument("--steps", type=int, default=150, help="actions per world before it is replaced")
     p.add_argument("--out", default=ROOT + "/failures")
