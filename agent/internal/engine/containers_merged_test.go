@@ -126,3 +126,64 @@ func TestContainersOwnNamedInEnglishKeepsTheName(t *testing.T) {
 		}
 	}
 }
+
+// ctMergedByNumber: A is updated and has Bank at number 6; the older version on B put its Shop on that by number.
+func ctMergedByNumber(t *testing.T) *ctWorld {
+	w := newCtWorld(t, 2)
+	w.old(true)
+	w.put(0, ffESR(5, ""))
+	w.css(0, "x{}")
+	w.sync(0)
+	w.put(1, ffESR(5, ""))
+	w.restore(1, "")
+	w.sync(1)
+	ctAdd(w, 0, "Bank")
+	w.d[0].e.plainContainers = false
+	w.sync(0)
+	time.Sleep(20 * time.Millisecond)
+	ctAdd(w, 1, "Shop")
+	w.sync(1, 0)
+	w.css(0, "more{}")
+	w.sync(0, 0)
+	return w
+}
+
+// The version B last synced is gone from the server, so nothing shows that its number held two containers: the unknown
+// name is a container of its own then, not a rename of A's Bank.
+func TestContainersRenameAfterAMergeByNumberWithoutItsBase(t *testing.T) {
+	w := ctMergedByNumber(t)
+	time.Sleep(20 * time.Millisecond)
+	w.reset(1, strings.Replace(w.list(1), `"name":"Shop"`, `"name":"Vault"`, 1))
+	ctCookies(t, w.d[1], `UPDATE moz_cookies SET name='Vault', value='Vault'`)
+	base, _ := w.d[1].e.St.Base(w.d[1].m.Key(), "common")
+	delete(w.srv.snaps, base)
+	w.d[1].e.plainContainers = false
+	w.sync(1, 0)
+	w.settled()
+	ctOwn(w, "end")
+}
+
+// B has the second container under a number of its own too: what it calls Vault now is a third one.
+func TestContainersRenameAfterAMergeByNumberBesideTheSecondOne(t *testing.T) {
+	for _, pull := range []bool{false, true} {
+		w := ctMergedByNumber(t)
+		w.sync(1) // 6 Bank, 7 Shop on both
+		w.login(0, 7, "Shop")
+		ctCookies(t, w.d[1], `DELETE FROM moz_cookies`)
+		w.login(1, 6, "Bank")
+		w.login(1, 7, "Shop")
+		time.Sleep(20 * time.Millisecond)
+		w.reset(1, strings.Replace(w.list(1), `"name":"Bank"`, `"name":"Shop"`, 1))
+		w.sync(1)
+		if pull {
+			w.sync(0)
+		}
+		time.Sleep(20 * time.Millisecond)
+		w.reset(1, strings.Replace(w.list(1), `"name":"Shop"`, `"name":"Vault"`, 1))
+		ctCookies(t, w.d[1], `UPDATE moz_cookies SET name='Vault', value='Vault' WHERE originAttributes='^userContextId=6'`)
+		w.d[1].e.plainContainers = false
+		w.sync(1, 0)
+		w.settled()
+		ctOwn(w, "end")
+	}
+}
