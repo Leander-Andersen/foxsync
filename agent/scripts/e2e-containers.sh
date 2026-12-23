@@ -20,6 +20,7 @@ user_pref("privacy.userContext.enabled", true);
 user_pref("permissions.isolateBy.userContext", true);
 user_pref("remote.prefs.recommended", false);
 user_pref("browser.startup.page", 0);
+user_pref("termsofuse.bypassNotification", true);
 P
 }
 ff() { python3 -I $H/firefox-containers.py run "$FIREFOX" "$1" $FPORT "${@:2}"; }
