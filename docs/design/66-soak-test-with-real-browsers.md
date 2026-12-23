@@ -13,5 +13,6 @@ world, NOTE does not; notes in `KNOWN` are listed but do not make the run red) a
 Not covered: Chromium, Waterfox, history, logins/cookies, a second add-on, add-on removal/update, releases/self-update.
 
 **Several Firefox versions.** `FOXSYNC_FIREFOX_BIN=<esr>:<new>` gives the computers of a world different versions in turn.
-A plain release Firefox does not load the unsigned test add-on; use Mozilla's add-on developer build of the release
-(`gecko.v2.mozilla-release.latest.firefox.linux64-add-on-devel`).
+`agent/scripts/get-firefox.sh` downloads the newest release as Mozilla's add-on developer build (the plain release does not
+load the unsigned test add-on). `check.py --release` always tests with it: people update at different times, and a new
+Firefox can store data in a form an older one refuses.

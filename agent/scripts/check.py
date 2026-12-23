@@ -5,7 +5,8 @@
                                                         types and tests, all Go tests, 160 random sync histories
   python3 -I agent/scripts/check.py --e2e "e2e-merge"   quick, then these end-to-end scenarios
   python3 -I agent/scripts/check.py --full              quick with 640 random histories, then every scenario
-  python3 -I agent/scripts/check.py --release           --full, then 10 minutes of the soak test with real browsers
+  python3 -I agent/scripts/check.py --release           --full, the browser scenarios again on the newest Firefox,
+                                                        then 10 minutes of the soak test with both versions mixed
                                                         (--soak-minutes N for another length)
 
 The stages run one after the other on purpose: the end-to-end scenarios have deadlines and must not compete with the
@@ -35,6 +36,12 @@ env["PATH"] = os.path.expanduser("~/.local/go/bin") + ":" + env["PATH"]
 OUT = tempfile.mkdtemp(prefix="foxsync-check-")
 os.mkdir(OUT + "/tmp")
 failed, T0 = [], time.time()
+
+
+# the scenarios that start a real Firefox
+BROWSER_SCENARIOS = " ".join(sorted(f[:-3] for f in os.listdir(os.path.join(AGENT, "scripts"))
+                                    if re.fullmatch(r"e2e-(?!lib|all).*\.sh", f)
+                                    and re.search(r"ff_run|FIREFOX", open(os.path.join(AGENT, "scripts", f)).read())))
 
 
 def run(name, cmd, cwd=ROOT, extra=None, tmp=True):
@@ -127,16 +134,17 @@ def go_rest():
     report("go other packages", rc == 0 and bool(pk), t, f"{out.count(chr(10) + 'ok') + out.startswith('ok')} packages", go_failures(out))
 
 
-def e2e(names):
-    t, d = time.time(), OUT + "/e2e"
-    rc, out = run("e2e", ["bash", "scripts/e2e-all.sh"], AGENT,
-                  {"FOXSYNC_E2E_DIR": d, "FOXSYNC_E2E_PORT_BASE": str(a.port_base), **({"SCENARIOS": names} if names else {})}, tmp=False)
+def e2e(names, title="end to end", firefox=""):
+    t, d = time.time(), OUT + "/e2e" + ("-new" if firefox else "")
+    rc, out = run(title, ["bash", "scripts/e2e-all.sh"], AGENT,
+                  {"FOXSYNC_E2E_DIR": d, "FOXSYNC_E2E_PORT_BASE": str(a.port_base), **({"SCENARIOS": names} if names else {}),
+                   **({"FOXSYNC_FIREFOX_BIN": firefox} if firefox else {})}, tmp=False)
     detail = []
     for s in re.findall(r"^(\S+) +FAILED", out, re.M):
         log = open(f"{d}/logs/{s}.log", errors="replace").read().split("\n") if os.path.exists(f"{d}/logs/{s}.log") else []
         detail += [f"{s}: {d}/logs/{s}.log"] + ([l for l in log if re.match(r" *FAIL:", l)] or log[-6:])[:6]
     n = len(re.findall(r"^e2e\S* +ok", out, re.M))
-    report("end to end", rc == 0 and "ALL GREEN" in out and n > 0, t, f"{n} scenarios ok", detail or out.split("\n")[-10:])
+    report(title, rc == 0 and "ALL GREEN" in out and n > 0, t, f"{n} scenarios ok", detail or out.split("\n")[-10:])
 
 
 print(f"logs: {OUT}", flush=True)
@@ -158,7 +166,15 @@ if not failed and (a.full or a.e2e):
     e2e("" if a.full else a.e2e)
 if not failed and a.release:
     t = time.time()
-    rc, out = run("soak", ["bash", "scripts/soak.sh", "--minutes", str(a.soak_minutes), "--out", OUT + "/soak"], AGENT, tmp=False)
+    rc, out = run("newest Firefox", ["bash", "scripts/get-firefox.sh"], AGENT)
+    new = out.strip().split("\n")[-1]
+    report("newest Firefox", rc == 0, t, new, out.strip().split("\n"))
+    if rc == 0:
+        e2e(BROWSER_SCENARIOS, "newest Firefox e2e", new)
+if not failed and a.release:
+    t = time.time()
+    rc, out = run("soak", ["bash", "scripts/soak.sh", "--minutes", str(a.soak_minutes), "--out", OUT + "/soak"], AGENT,
+                  {"FOXSYNC_FIREFOX_BIN": env.get("FOXSYNC_FIREFOX_BIN", "/usr/lib/firefox-esr/firefox-esr") + ":" + new}, tmp=False)
     report("soak test", rc == 0, t, (re.findall(r"^soak result: (.*)$", out, re.M) or [""])[-1], out.strip().split("\n")[-20:])
 
 print(f"\n{'ALL GREEN' if not failed else 'FAILED: ' + ', '.join(failed)} in {time.time() - T0:.0f}s")
