@@ -14,6 +14,7 @@ import (
 
 	"foxsync/internal/crypt"
 	"foxsync/internal/fsutil"
+	"foxsync/internal/merge"
 	"foxsync/internal/state"
 )
 
@@ -51,7 +52,18 @@ func newCtWorld(t *testing.T, n int) *ctWorld {
 	return w
 }
 
+// put writes the list as the browser does: its counter never goes down.
 func (w *ctWorld) put(i int, doc string) {
+	if old := diskContainers(w.d[i].m.Path); old != nil {
+		if d, err := merge.ParseContainers([]byte(doc)); err == nil && d.Raise(old.Ceiling()) {
+			doc = string(d.Marshal())
+		}
+	}
+	w.reset(i, doc)
+}
+
+// reset writes the list as it is: a browser that started over, or a file put there.
+func (w *ctWorld) reset(i int, doc string) {
 	if err := os.WriteFile(filepath.Join(w.d[i].m.Path, "containers.json"), []byte(doc), 0o600); err != nil {
 		w.t.Fatal(err)
 	}

@@ -288,7 +288,6 @@ func (e *Engine) identifyContainers(ctx context.Context, m state.Mapping) error 
 	if !over && ref == nil && base == nil {
 		return nil
 	}
-	was := rec.Last
 	rec.forget()
 	rec.Above(disk.Ceiling())
 	rec.Last = disk.Ceiling()
@@ -298,14 +297,28 @@ func (e *Engine) identifyContainers(ctx context.Context, m state.Mapping) error 
 			match(&rec, disk, d)
 		}
 	}
-	if err := e.saveContainers(m, rec); err != nil || !over || e.memRec != nil || e.readOnly {
-		return err
-	}
-	// with the browser closed, its counter goes back up so that the old numbers are not given out
-	if in, _ := inUse(m.Path); in || !disk.Raise(was) {
+	return e.saveContainers(m, rec)
+}
+
+// leaveGap raises the browser's counter far above the numbers in use (merge.ListGap), so that a list it starts over is
+// noticed and a number that has data is not given out. Only with the browser closed, and before the profile is looked
+// at: the counter is taken out again when staging, so this is no change to send.
+func (e *Engine) leaveGap(m state.Mapping) error {
+	if isChromium(m) || e.plainContainers || e.Keys == nil || e.readOnly {
 		return nil
 	}
-	err = e.writeList(m, &rec, disk)
+	disk := diskContainers(m.Path)
+	if in, _ := inUse(m.Path); in || disk == nil || disk.Ceiling() >= merge.ListGap {
+		return nil
+	}
+	rec, _ := e.loadContainers(m)
+	rec.Above(disk.Ceiling())
+	for n := range snapshot.NumbersWithData(m.Path, e.St.TmpDir()) {
+		if !merge.Reserved(n) {
+			disk.Raise(n)
+		}
+	}
+	err := e.writeList(m, &rec, disk)
 	if errors.As(err, new(*ErrInUse)) {
 		return nil
 	}
@@ -320,10 +333,12 @@ func (e *Engine) writeList(m state.Mapping, rec *containerState, doc *merge.Cont
 	}
 	path := filepath.Join(m.Path, containersFile)
 	old, readErr := os.ReadFile(path)
+	had := diskContainers(m.Path)
+	doc.Raise(merge.ListGap)
 	// what did not get into the file stands for nothing here: the browser gives such a number to a container of its own
 	undo := func() error {
 		for _, l := range now {
-			if s := rec.Slots[l]; s != nil && !s.In {
+			if s := rec.Slots[l]; s != nil && !s.In && (had == nil || !had.Has(l)) {
 				rec.Above(l)
 				rec.Above(s.Synced)
 				delete(rec.Slots, l)
@@ -374,6 +389,7 @@ func (e *Engine) translateStaged(m state.Mapping, st *snapshot.Staged, rec conta
 	if doc != nil {
 		rec.Above(doc.Ceiling())
 		rec.Last = doc.Ceiling()
+		doc.Unfloor()
 		ids := map[int64]string{}
 		for _, n := range doc.Numbers() {
 			ids[n] = rec.idOf(n, doc)
@@ -448,7 +464,14 @@ func stagedContainers(st *snapshot.Staged) *merge.ContainerDoc {
 // staging.
 func (e *Engine) alignContainers(ctx context.Context, m state.Mapping, st *snapshot.Staged, baseM *snapshot.Manifest, alone bool) error {
 	doc := stagedContainers(st)
-	if doc == nil || e.plainContainers {
+	if e.plainContainers {
+		return nil
+	}
+	if doc == nil {
+		// gone at the first sync after the update, when no record says it was there: no deletion
+		if _, had := baseM.Files[containersFile]; had && st.Files[containersFile] == nil && diskContainers(m.Path) == nil {
+			st.LeaveOut(containersFile, policy.Common, "it is missing")
+		}
 		return nil
 	}
 	rec, _ := e.loadContainers(m)
@@ -659,10 +682,11 @@ func (e *Engine) applyContainers(ctx context.Context, m state.Mapping, layers ma
 		return !data[n]
 	}
 	var doc *merge.ContainerDoc
+	synced := "" // the version this computer had synced before
 	if common != nil {
 		var base *snapshot.Manifest
-		if sid, _ := e.St.Base(m.Key(), policy.Common); sid != "" {
-			if _, _, base, err = e.LoadManifest(ctx, m.LogicalID, policy.Common, sid); err != nil && !IsLostBase(err) {
+		if synced, _ = e.St.Base(m.Key(), policy.Common); synced != "" {
+			if _, _, base, err = e.LoadManifest(ctx, m.LogicalID, policy.Common, synced); err != nil && !IsLostBase(err) {
 				return out, err
 			}
 		}
@@ -711,6 +735,16 @@ func (e *Engine) applyContainers(ctx context.Context, m state.Mapping, layers ma
 		if disk != nil {
 			for _, n := range disk.Numbers() {
 				if _, there := doc.Find(rec.idOf(n, disk)); !there && !rec.Slots[n].In {
+					// a computer that only now takes the synced version gets no untouched container of Firefox's
+					// that the version does not have, unless there is something in it
+					if synced == "" && disk.DefaultID(n) != "" {
+						if data == nil {
+							data = snapshot.NumbersWithData(m.Path, e.St.TmpDir())
+						}
+						if !data[n] {
+							continue
+						}
+					}
 					kept = append(kept, disk.Entry(n))
 				}
 			}
@@ -735,7 +769,7 @@ func (e *Engine) applyContainers(ctx context.Context, m state.Mapping, layers ma
 		for _, k := range kept {
 			final.Add(k)
 		}
-		final.Raise(max(last, rec.Top))
+		final.Raise(max(last, rec.Top, merge.ListGap))
 		if disk != nil {
 			final.KeepVersion(disk)
 		}

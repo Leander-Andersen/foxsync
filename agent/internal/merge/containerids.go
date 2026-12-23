@@ -290,7 +290,7 @@ type Record struct {
 
 // Above makes sure fresh numbers are above n.
 func (r *Record) Above(n int64) {
-	if !Reserved(n) && n > r.Top {
+	if !Reserved(n) && n != ListGap && n > r.Top {
 		r.Top = n
 	}
 }

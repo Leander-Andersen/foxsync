@@ -38,13 +38,22 @@ way. Computers that already hold the same containers, also two with equal names,
 synced one stays and the file is listed as skipped. A damaged one inside a snapshot is never applied.
 
 **A list started over.** Firefox gives up on a file it cannot read, clears all container data and counts from 5 again.
-The record remembers `lastUserContextId`; when the file's is lower, the numbers above 4 stand for nothing any more,
-containers are matched by name, what is missing is no deletion, and the counter is raised again while the browser is
-closed. It goes unnoticed only when the new list has already counted past the old value before foxsync looks.
+Whenever foxsync writes the list it raises `lastUserContextId` to at least 1000 (`merge.ListGap`), and a computer whose
+list it has not written yet gets that one write before its next push, with the browser closed. The counter is also
+raised above every number that has data. The record remembers the value; when the file's is lower, the numbers above 4
+stand for nothing any more, containers are matched by name, and what is missing is no deletion. The gap is taken out
+again when staging, so it never travels and is no change. It goes unnoticed when the browser has not been closed during
+a sync since foxsync came, or has made about a thousand containers since.
+
+**A computer that only now takes the synced version** gets no untouched container of Firefox's that the version lacks,
+unless it holds data there.
 
 **Writing the list.** The record is saved first, then the file, then what is now in it is marked. A browser that started
 meanwhile gets the old file back and the apply stops; numbers that did not get into the file are dropped again. The
 file's `version` is never raised. Comparing (`status --changes`, doctor) matches in memory and saves nothing.
+
+**Release note:** sync all computers once before updating; b.7's own merge by number may otherwise rename a container on
+a computer still on b.7.
 
 **A computer still on an older version.** It carries both fields along (checked in a real Firefox: an unknown field in
 `containers.json` survives loading, saving, renaming and removing containers). It still merges by number, so it can put

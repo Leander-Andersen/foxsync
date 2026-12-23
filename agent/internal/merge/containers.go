@@ -78,6 +78,23 @@ func (d *ContainerDoc) KeepVersion(old *ContainerDoc) {
 	}
 }
 
+// ListGap is what foxsync raises a browser's lastUserContextId to when it writes the list: a browser that starts its
+// list over counts from 5 again and is noticed as long as it has not made that many containers. It is no number of a
+// container, so it never travels in a snapshot (Unfloor).
+const ListGap = 1000
+
+// Unfloor takes ListGap back out of the counter: it becomes the highest number listed.
+func (d *ContainerDoc) Unfloor() {
+	if d.Last() != ListGap {
+		return
+	}
+	var top int64
+	for _, n := range d.Numbers() {
+		top = max(top, n)
+	}
+	d.top["lastUserContextId"] = json.RawMessage(strconv.FormatInt(top, 10))
+}
+
 // Numbers are the container numbers of the file, without Firefox's reserved ones.
 func (d *ContainerDoc) Numbers() []int64 {
 	var out []int64

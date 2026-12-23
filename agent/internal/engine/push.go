@@ -126,6 +126,9 @@ func (e *Engine) pushProfile(ctx context.Context, m state.Mapping) ([]LayerResul
 	if err := e.identifyContainers(ctx, m); err != nil {
 		return nil, err
 	}
+	if err := e.leaveGap(m); err != nil {
+		return nil, err
+	}
 	files, err := snapshot.TakeSeen(m.Path, e.Pol, isChromium(m))
 	if err != nil {
 		return nil, fmt.Errorf("snapshot %s: %w", m.Path, err)
