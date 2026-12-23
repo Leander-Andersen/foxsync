@@ -81,7 +81,7 @@ func encodeDoc(doc map[string]any) []byte {
 	return bytes.TrimSuffix(out.Bytes(), []byte("\n"))
 }
 
-// canon is the document without the owned fields, keys in order: equal results differ in owned fields at most.
+// canon is the document without the owned fields and those that are off or empty, keys in order: equal results differ in owned fields at most.
 func (d ownedDoc) canon(b []byte) []byte {
 	doc, holder := d.parse(b)
 	if doc == nil {
@@ -89,6 +89,11 @@ func (d ownedDoc) canon(b []byte) []byte {
 	}
 	for name := range d.fields {
 		delete(holder, name)
+	}
+	for name, v := range holder { // written at some point after the start; the browser reads a missing one the same way
+		if v == nil || v == false || v == "" {
+			delete(holder, name)
+		}
 	}
 	return encodeDoc(doc)
 }
@@ -204,10 +209,13 @@ func toMozLz4(b []byte) []byte {
 }
 
 // OwnedFile says whether the file holds fields the browser owns.
-func OwnedFile(rel string) bool { _, ok := ownedFiles[rel]; return ok }
+func OwnedFile(rel string) bool { _, ok := ownedFiles[rel]; return ok || rel == scriptStore }
 
 // OwnedCanon is what of such a file is compared; nil when it cannot be read.
 func OwnedCanon(rel string, b []byte) []byte {
+	if rel == scriptStore && !olderAgent() {
+		return canonScripts(b)
+	}
 	d, ok := ownedFiles[rel]
 	js, read := unMozLz4(b)
 	if !ok || !read || olderAgent() {
@@ -218,6 +226,9 @@ func OwnedCanon(rel string, b []byte) []byte {
 
 // keepOwnFile is the incoming file with this profile's owned fields.
 func keepOwnFile(rel string, own, incoming []byte) []byte {
+	if rel == scriptStore {
+		return keepOwnScripts(own, incoming)
+	}
 	mine, ok1 := unMozLz4(own)
 	theirs, ok2 := unMozLz4(incoming)
 	if !ok1 || !ok2 {

@@ -14,6 +14,14 @@ of 0 left out (`places/schemas.go`).
 - `search.json.mozlz4`, in `metaData`: `locale`, `region`, `channel`, `experiment`, `distroID`, `appDefaultEngineId`
   (Firefox compares and rewrites these at start), and the two default engine hashes, which are bound to the profile.
 
+- `extension-store/data.safe.bin`, the content scripts add-ons registered: the entries of `webcompat@mozilla.org`, the
+  add-on with site fixes that comes with the browser. ESR 153 and 162 have different lists and each writes its own at
+  start. The entries of other add-ons sync. The file is a small binary one (`snapshot/ownedscripts.go`); a form that is
+  not understood to its last byte is compared and written as it is.
+
+In the two JSON documents a field that is `false` or empty counts as absent: Firefox adds `useSavedOrder: false` only once its
+search service has started, so a browser closed early leaves the file without it.
+
 A difference in them alone is no change: it is not uploaded (the last synced value stays in the snapshot) and is no
 conflict. An apply takes the synced value and keeps this profile's own fields: its `currentVersion`, because a browser
 given a lower number runs its migrations again and puts back buttons the user removed; the larger `newElementCount`, so
