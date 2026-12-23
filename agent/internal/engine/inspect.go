@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -136,7 +137,7 @@ func (e *Engine) Inspect(ctx context.Context, ms []state.Mapping, snapshot strin
 		sort.Strings(paths)
 		for _, p := range paths {
 			f := man.Files[p]
-			e.printf("  file  %-45s %9d B  mode %04o  %d chunk(s)\n", p, f.Size, f.Mode, len(f.Chunks))
+			e.printf("  file  %-45s %9d B  mode %04o  %d chunk(s)  content %.12s\n", p, f.Size, f.Mode, len(f.Chunks), fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(f.Chunks, " ")))))
 		}
 		var names []string
 		for n := range man.Prefs {

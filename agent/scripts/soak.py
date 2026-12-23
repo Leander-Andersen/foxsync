@@ -562,12 +562,30 @@ class World:
             return k in key
         return "containers.json" in key
 
+    def bases(self, c):
+        try:
+            b = json.load(open(c.home + "/.local/share/foxsync/bases.json"))
+        except (OSError, ValueError):
+            return {}
+        return {k.rsplit("/", 1)[1]: v for k, v in b.items() if re.fullmatch(r"[^|]+/(common|firefox)", k)}
+
+    def changed(self, c, before):
+        """What differs between the snapshots a computer was on before and after a sync."""
+        names = set()
+        for layer, new in self.bases(c).items():
+            old = before.get(layer)
+            if old and old != new:
+                x, y = ({l for l in c.agent("inspect", self.lid, "--snapshot", s)[1].splitlines() if l.startswith("  ")} for s in (old, new))
+                names |= {l.split()[1] for l in x ^ y}
+        return ", ".join(sorted(re.sub(r"[0-9a-f]{8}-[0-9a-f-]{27}", "..", n) for n in names)[:6]) or "same content"
+
     def sync(self, c, quiet=False):
         closed = not c.ff
+        before = self.bases(c)
         rc, out = c.agent("sync")
         ups = sum(int(x) for x in re.findall(r"(\d+) uploaded", out))
         if c.clean and closed and not c.daemon and c.version == "current" and ups:
-            self.note("commit without a cause on %s: %s" % (c.name, " ".join(re.findall(r"uploaded: (.*)", out))))
+            self.note("commit without a cause on %s: %s (%s)" % (c.name, " ".join(re.findall(r"uploaded: (.*)", out)), self.changed(c, before)))
         c.clean = rc == 0 and closed and not c.daemon and not self.proxy.down
         if closed:
             self.applied_by[c.name] = c.version
