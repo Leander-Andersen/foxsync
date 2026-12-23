@@ -964,6 +964,15 @@ func (c *Client) SyncConfig(ctx context.Context) (*SyncConfig, error) {
 	return &out, nil
 }
 
+// RequestSync asks every computer of the account to sync at its next poll and returns the request's stamp.
+func (c *Client) RequestSync(ctx context.Context) (int64, error) {
+	var out struct {
+		At int64 `json:"sync_requested_at"`
+	}
+	_, err := c.jsonCall(ctx, "POST", "/api/sync-request", map[string]any{}, &out, 201)
+	return out.At, err
+}
+
 // PutSettings changes account settings. A field left out of the map is kept; JSON null resets it.
 func (c *Client) PutSettings(ctx context.Context, patch map[string]any) error {
 	_, err := c.jsonCall(ctx, "PUT", "/api/settings", patch, nil, 200)

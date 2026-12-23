@@ -506,6 +506,9 @@ func (d *Daemon) engine(ctx context.Context) *engine.Engine {
 		return nil
 	}
 	if d.eng != nil && time.Since(d.engineAt) < time.Hour {
+		if d.eng.AdoptNewerPolicy() {
+			d.log("info", "newer sync rules taken over", "version", d.eng.Pol.Version)
+		}
 		return d.eng
 	}
 	open := d.Opt.OpenEngine
@@ -1204,7 +1207,8 @@ func (d *Daemon) maybeSyncConfig(ctx context.Context, e *engine.Engine) {
 		return
 	}
 	_ = d.St.SetTime("syncreq", "device", at) // handled once per request, also when some profile fails
-	d.log("info", "sync requested from the web app; syncing every linked profile", "requested_at", at)
+	d.log("info", "sync requested from the web app or another computer; syncing every linked profile", "requested_at", at)
+	e.RefreshPolicy(ctx)
 	n := 0
 	for _, m := range e.Cfg.Mappings {
 		if ctx.Err() != nil {

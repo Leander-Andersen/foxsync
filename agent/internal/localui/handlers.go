@@ -64,6 +64,7 @@ func (s *Server) engine(ctx context.Context) (*engine.Engine, error) {
 			cfg, _ = s.St.LoadConfig()
 		}
 	}
+	s.eng.e.AdoptNewerPolicy()
 	c := *s.eng.e
 	c.Cfg = cfg
 	return &c, nil
@@ -787,6 +788,7 @@ type syncMapOut struct {
 
 // runSync runs sync / push / pull over the mappings and returns one result per profile plus the first error.
 func (s *Server) runSync(ctx context.Context, e *engine.Engine, ms []state.Mapping, action string, p progress) ([]syncMapOut, error, error) {
+	e.RefreshPolicy(ctx)
 	var out []syncMapOut
 	var firstErr error
 	for _, m := range ms {

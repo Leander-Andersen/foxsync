@@ -71,6 +71,7 @@ type Engine struct {
 	Keys            *crypt.Keys // keys of ONE profile; only set on the copy returned by scoped()
 	ks              *keyState   // the account keyring as this device sees it
 	Pol             *policy.Policy
+	polSeen         time.Time // the stored rules AdoptNewerPolicy looked at last
 	Merger          Merger
 	Out             io.Writer
 	Err             io.Writer
@@ -146,6 +147,28 @@ func (e *Engine) loadPolicy(ctx context.Context) *policy.Policy {
 		return cached
 	}
 	return policy.Embedded()
+}
+
+// RefreshPolicy asks the server for the rules now. A sync the owner asked for does this first, so it never runs on rules
+// that are up to an hour old.
+func (e *Engine) RefreshPolicy(ctx context.Context) { e.Pol = e.loadPolicy(ctx) }
+
+// AdoptNewerPolicy takes over newer signed rules that another foxsync program on this computer fetched (every
+// command-line run does), without a network request. It reports whether the rules changed.
+func (e *Engine) AdoptNewerPolicy() bool {
+	fi, err := os.Stat(e.St.PolicyCache() + ".sig") // written after the rules themselves
+	if err != nil || fi.ModTime().Equal(e.polSeen) {
+		return false
+	}
+	p := TrustedPolicy(e.St)
+	if p.Version <= e.Pol.Version {
+		if p.Version == e.Pol.Version {
+			e.polSeen = fi.ModTime()
+		}
+		return false
+	}
+	e.Pol, e.polSeen = p, fi.ModTime()
+	return true
 }
 
 // embeddedVersion is the version of the policy compiled into this build (tests swap it).

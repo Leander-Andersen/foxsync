@@ -27,6 +27,20 @@ describe("sync request, sync settings and last-synced", () => {
     expect((await call("/app/api/sync-request", { method: "POST", token: d.access, json: {} })).status).toBeGreaterThanOrEqual(401);
   });
 
+  it("a computer asks the others of its own account to sync (foxsync sync --all-computers)", async () => {
+    const email = freshEmail("srd");
+    const a = await enrollDevice("pc-a", email);
+    const b = await enrollDevice("pc-b", email);
+    const other = await enrollDevice("pc-c", freshEmail("srd"));
+    expect((await call("/api/sync-request", { method: "POST", json: {} })).status).toBe(401);
+    const r = await call("/api/sync-request", { method: "POST", token: a.access, json: {} });
+    expect(r.status).toBe(201);
+    const at = (await jsonOf(r)).sync_requested_at;
+    expect((await jsonOf(await call("/api/sync-config", { token: b.access }))).sync_requested_at).toBe(at);
+    expect((await jsonOf(await call("/api/sync-config", { token: other.access }))).sync_requested_at).toBeNull();
+    expect((await call("/api/sync-request", { method: "POST", token: b.access, json: {} })).status).toBe(429);
+  });
+
   it("devices report their last sync; the overview shows it with the committing device", async () => {
     const email = freshEmail("ls");
     const d = await enrollDevice("main-pc", email);
