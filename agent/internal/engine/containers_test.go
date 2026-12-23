@@ -434,6 +434,7 @@ func TestContainersNumbersTranslatedBothWays(t *testing.T) {
 		t.Errorf("visits on B: %q, Shop is %d", got, shop)
 	}
 	w.sync(1, 0, 1)
+	w.settled() // under other numbers, what nobody changed is still what was synced
 	ctExec(t, perms(1), fmt.Sprintf(`INSERT INTO moz_perms (origin,type) VALUES ('https://example.org^userContextId=%d','second')`, shop))
 	w.sync(1, 0)
 	got := ctExec(t, perms(0), `SELECT origin || ' ' || type FROM moz_perms`)
