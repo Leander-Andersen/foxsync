@@ -46,7 +46,7 @@ func TestTooOldComputerStillRestoresLayersWithoutLocalChanges(t *testing.T) {
 	}
 	writePrefs(t, ma, `"k", "orig"`)
 	put(ma.Path, `{"v":1}`)
-	if _, err := a.pushStaged(ctx, ma, nil); err != nil {
+	if _, err := a.pushStaged(ctx, ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	writePrefs(t, mb, `"k", "orig"`)
@@ -59,7 +59,7 @@ func TestTooOldComputerStillRestoresLayersWithoutLocalChanges(t *testing.T) {
 		_ = b.St.SetBase(mb.Key(), l.Name, s)
 	}
 	put(ma.Path, `{"v":2}`) // the native layer moves on another computer
-	if _, err := a.pushStaged(ctx, ma, nil); err != nil {
+	if _, err := a.pushStaged(ctx, ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	writePrefs(t, mb, `"k", "changed-here"`) // the common layer has a local change B cannot upload

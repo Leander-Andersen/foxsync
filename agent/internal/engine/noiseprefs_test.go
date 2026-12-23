@@ -47,7 +47,7 @@ func timerRig(t *testing.T) (r *stickRig, cur *policy.Policy, write func(m state
 		writePrefs(t, m, `"k", "`+k+`"`, `"shared.pref", "1"`, `"`+pollPref+`", `+timer)
 	}
 	write(r.ma, "orig", "100")
-	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	s, _ := r.a.St.Base(r.ma.Key(), "common")
@@ -109,7 +109,7 @@ func TestExcludedTimerChangedElsewhereIsNoConflict(t *testing.T) {
 	t.Parallel()
 	r, cur, write := timerRig(t)
 	write(r.mb, "orig", "300")
-	if _, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil {
+	if _, err := r.b.pushStaged(r.ctx, r.mb, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	r.a.Pol = cur
@@ -129,7 +129,7 @@ func TestEntriesAboutExcludedPrefsAreDropped(t *testing.T) {
 		t.Run(path, func(t *testing.T) {
 			r, cur, write := timerRig(t)
 			write(r.ma, "orig", "200")
-			if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+			if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			write(r.mb, "orig", "300")

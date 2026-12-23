@@ -1,0 +1,114 @@
+package engine
+
+import (
+	"database/sql"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"foxsync/internal/fsutil"
+	"foxsync/internal/state"
+)
+
+// onRequest runs do once, at the first request whose method and path match.
+func (r *stickRig) onRequest(method, part string, do func()) {
+	done := false
+	r.ms.fail = func(_ http.ResponseWriter, q *http.Request) bool {
+		if !done && q.Method == method && strings.Contains(q.URL.Path, part) {
+			done = true
+			do()
+		}
+		return false
+	}
+}
+
+// The browser saves something after the push has read the profile and before the apply writes to it: the apply must not
+// write over it, neither when it only takes the other computer's version nor when it merges (DESIGN section 75).
+func TestApplyLeavesWhatWasWrittenAfterReading(t *testing.T) {
+	for _, merge := range []bool{false, true} {
+		r := newStickRig(t)
+		syncBoth(t, r)
+		joined(t, r)
+		setK(t, r.ma, "from A", time.Minute)
+		if out := r.a.SyncProfile(r.ctx, r.ma); out.Err != nil || out.Conflict != nil {
+			t.Fatal(out.Err, out.Conflict)
+		}
+		if merge {
+			writePrefs(t, r.mb, `"k", "orig"`, `"shared.pref", "1"`, `"b.pref", "1"`)
+		}
+		wrote := false
+		r.onRequest("GET", "/blobs/", func() { // the push has read the profile; the other computer's version is on its way
+			wrote = true
+			writePrefs(t, r.mb, `"k", "orig"`, `"shared.pref", "just closed"`)
+		})
+		out := r.b.SyncProfile(r.ctx, r.mb)
+		r.ms.fail = nil
+		if out.Err != nil || out.Conflict != nil || !wrote {
+			t.Fatalf("merge %v: %v %v, written meanwhile %v", merge, out.Err, out.Conflict, wrote)
+		}
+		if p := prefsText(t, r.mb); !strings.Contains(p, "just closed") || !strings.Contains(p, "from A") {
+			t.Fatalf("merge %v: B's last change or A's change is gone:\n%s", merge, p)
+		}
+		syncBoth(t, r)
+		if p := prefsText(t, r.ma); !strings.Contains(p, "just closed") {
+			t.Fatalf("merge %v: B's last change never reached A:\n%s", merge, p)
+		}
+	}
+}
+
+// The browser holds a database locked while the push reads the profile, and closes before the apply: that database was
+// not read at all, so the apply waits for a round that has read it.
+func TestApplyLeavesWhatTheBrowserHeldLocked(t *testing.T) {
+	r := newStickRig(t)
+	open := func(m state.Mapping) *sql.DB {
+		d, err := sql.Open("sqlite", fsutil.SQLiteURI(filepath.Join(m.Path, "x.sqlite"), nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.SetMaxOpenConns(1)
+		return d
+	}
+	run := func(d *sql.DB, q string) {
+		t.Helper()
+		if _, err := d.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := open(r.ma)
+	run(d, "create table t(v); insert into t values('old')")
+	d.Close()
+	syncBoth(t, r)
+	joined(t, r)
+	setK(t, r.ma, "from A", time.Minute)
+	if d = open(r.ma); true { // A changes another row of nothing B has: the file is newer on the server
+		run(d, "create table other(v)")
+		d.Close()
+	}
+	if out := r.a.SyncProfile(r.ctx, r.ma); out.Err != nil || out.Conflict != nil {
+		t.Fatal(out.Err, out.Conflict)
+	}
+
+	release := holdProfileOpen(t, r.mb.Path)
+	d = open(r.mb)
+	run(d, "pragma locking_mode=exclusive; begin exclusive; update t set v='typed on B'; commit")
+	closed := false
+	r.onRequest("GET", "/blobs/", func() { closed = true; d.Close(); release() })
+	out := r.b.SyncProfile(r.ctx, r.mb)
+	r.ms.fail = nil
+	if out.Err != nil || !closed {
+		t.Fatalf("%v, closed meanwhile %v", out.Err, closed)
+	}
+	syncBoth(t, r)
+	d = open(r.mb)
+	defer d.Close()
+	var v string
+	if err := d.QueryRow("select v from t").Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	listed := len(r.open(t, r.b))
+	if v != "typed on B" && listed == 0 {
+		t.Fatalf("B has %q, and no conflict says so", v)
+	}
+}

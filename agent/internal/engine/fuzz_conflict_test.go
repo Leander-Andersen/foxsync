@@ -108,6 +108,8 @@ func (o fzOp) String() string {
 		return fmt.Sprintf("%d:%s sync, editing %s meanwhile", o.ID, d, fzItems[o.Arg].name)
 	case "race":
 		return fmt.Sprintf("%d:%s sync, %c gets in first", o.ID, d, 'A'+o.Arg)
+	case "midclose":
+		return fmt.Sprintf("%d:%s sync, editing %s and closing the browser at request %d", o.ID, d, fzItems[o.Arg].name, 1+o.Arg2%12)
 	}
 	return fmt.Sprintf("%d:%s %s(%d,%d)", o.ID, d, o.Kind, o.Arg, o.Arg2)
 }
@@ -136,6 +138,9 @@ func fzOps(seed int64, steps int) []fzOp {
 	if r.Intn(3) == 0 {
 		kinds = append(kinds, "lostanswer", "fail")
 	}
+	if r.Intn(2) == 0 {
+		kinds = append(kinds, "midclose", "midclose")
+	}
 	if r.Intn(3) == 0 {
 		kinds = append(kinds, "restore", "makecurrent", "uselocal")
 	}
@@ -160,7 +165,7 @@ func fzOps(seed int64, steps int) []fzOp {
 				}
 			}
 			o.Arg = can[r.Intn(len(can))]
-		case "edit", "delete", "midedit":
+		case "edit", "delete", "midedit", "midclose":
 			var can []int
 			for k, it := range fzItems {
 				if (it.owner == -1 || it.owner == o.Dev) && (o.Kind != "delete" || it.kind == "file" || it.kind == "pref" || it.kind == "bookmark") {
@@ -249,27 +254,31 @@ type fzDev struct {
 }
 
 type fzWorld struct {
-	t      *testing.T
-	ctx    context.Context
-	ms     *memServer
-	srv    *httptest.Server
-	d      [3]*fzDev
-	g      fzGraph
-	head   map[string]int // item -> event the server's head holds
-	seenN  int            // snapshots already examined
-	blobs  map[string]string
-	hookMu sync.Mutex
-	before func(dev string) // once, before a commit is answered
-	drop   string           // device whose next commit answer is lost
-	failIn int              // device failDev's n-th request from now fails
-	failD  string
-	bad    []string
-	log    func(f string, a ...any)
-	now    time.Time
-	mode   os.FileMode
-	mans   map[string]*snapshot.Manifest
-	last   map[string]string         // computer -> what its newest snapshot changed
-	evAt   map[string]map[string]int // snapshot -> item -> event it holds
+	t        *testing.T
+	ctx      context.Context
+	ms       *memServer
+	srv      *httptest.Server
+	d        [3]*fzDev
+	g        fzGraph
+	head     map[string]int // item -> event the server's head holds
+	seenN    int            // snapshots already examined
+	blobs    map[string]string
+	hookMu   sync.Mutex
+	before   func(dev string) // once, before a commit is answered
+	during   func()           // once, at the duringIn-th request of duringD
+	duringIn int
+	duringD  string
+	cli      bool   // the next sync of an open browser is the command, not the background push
+	drop     string // device whose next commit answer is lost
+	failIn   int    // device failDev's n-th request from now fails
+	failD    string
+	bad      []string
+	log      func(f string, a ...any)
+	now      time.Time
+	mode     os.FileMode
+	mans     map[string]*snapshot.Manifest
+	last     map[string]string         // computer -> what its newest snapshot changed
+	evAt     map[string]map[string]int // snapshot -> item -> event it holds
 }
 
 // fzDiff names what differs between two manifests of a layer.
@@ -337,6 +346,12 @@ func newFzWorldMode(t *testing.T, mode os.FileMode) *fzWorld {
 		var h func(string)
 		if commit && w.before != nil {
 			h, w.before = w.before, nil
+		}
+		if w.during != nil && dev == w.duringD {
+			if w.duringIn--; w.duringIn <= 0 {
+				f := w.during
+				w.during, h = nil, func(string) { f() }
+			}
 		}
 		drop := commit && w.drop == dev
 		w.hookMu.Unlock()
@@ -840,7 +855,7 @@ func (w *fzWorld) refresh(i int, good bool) {
 func (w *fzWorld) daemon(i int) (bool, error) {
 	d := w.d[i]
 	var err error
-	if d.open {
+	if d.open && !w.cli {
 		_, err = d.e.PushProfile(w.ctx, d.m)
 	} else {
 		o := d.e.SyncProfile(w.ctx, d.m)
@@ -883,8 +898,22 @@ func (w *fzWorld) step(op fzOp) {
 					w.flag("idle-commit", "%s committed %d in step %s although nothing was written: %s", fzDev2Name(i), c[fzDev2Name(i)], op, w.last[fzDev2Name(i)])
 				}
 			}
-			w.refresh(i, true)
+			w.refresh(i, op.Kind != "midclose")
 		}
+	}
+	closeIt := func() {
+		for _, db := range d.dbs {
+			_ = db.Close()
+		}
+		for rel := range d.dbs {
+			_ = os.Chtimes(filepath.Join(d.m.Path, rel), w.now, w.now)
+		}
+		d.dbs = map[string]*sql.DB{}
+		w.put(d, "prefs.js", []byte(prefsText(w.t, d.m))) // written again on every exit
+		d.release()
+		d.open, d.noise = false, true
+		d.dirty = d.dirty || d.owed
+		d.locked, d.owed = false, false
 	}
 	switch op.Kind {
 	case "grow": // the file outgrows the size limit: it is not synced, and nothing may overwrite or remove it
@@ -943,18 +972,7 @@ func (w *fzWorld) step(op fzOp) {
 		if !d.open {
 			return
 		}
-		for _, db := range d.dbs {
-			_ = db.Close()
-		}
-		for rel := range d.dbs {
-			_ = os.Chtimes(filepath.Join(d.m.Path, rel), w.now, w.now)
-		}
-		d.dbs = map[string]*sql.DB{}
-		d.release()
-		w.put(d, "prefs.js", []byte(prefsText(w.t, d.m))) // written again on every exit
-		d.open, d.noise = false, true
-		d.dirty = d.dirty || d.owed
-		d.locked, d.owed = false, false
+		closeIt()
 	case "touch": // the browser writes to its databases without changing what they hold
 		d.noise = true
 		for _, it := range fzItems {
@@ -977,6 +995,22 @@ func (w *fzWorld) step(op fzOp) {
 		}
 		sync(op.Dev)
 		w.before = nil
+		judge(op.Dev)
+	case "midclose": // the owner saves something and closes the browser while a sync is running
+		if d.open {
+			w.hookMu.Lock()
+			w.duringD, w.duringIn, w.cli = fzDev2Name(op.Dev), 1+op.Arg2%12, op.Arg2&(1<<12) != 0
+			w.during = func() {
+				w.edit(op.Dev, fzItems[op.Arg], fmt.Sprintf("w%d", op.ID))
+				closeIt()
+			}
+			w.hookMu.Unlock()
+			injected = true
+		}
+		sync(op.Dev)
+		w.hookMu.Lock()
+		w.during, w.cli = nil, false
+		w.hookMu.Unlock()
 		judge(op.Dev)
 	case "lostanswer":
 		w.drop, injected = fzDev2Name(op.Dev), true

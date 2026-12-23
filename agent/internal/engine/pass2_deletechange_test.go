@@ -13,12 +13,12 @@ func TestDeleteVsChangeDecisionSurvivesLostFoldedState(t *testing.T) {
 	for _, drop := range []bool{false, true} {
 		r := newStickRig(t)
 		writePrefs(t, r.ma, `"shared.pref", "1"`)
-		if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+		if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		setK(t, r.mb, "from-B", 50*time.Second)
 		release := holdProfileOpen(t, r.mb.Path)
-		if res, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil || res[0].Status != StMerged {
+		if res, err := r.b.pushStaged(r.ctx, r.mb, nil, nil); err != nil || res[0].Status != StMerged {
 			t.Fatalf("want a merge, got %+v %v", res, err)
 		}
 		t.Logf("head k after merge: %q", r.headPref(t))
@@ -55,13 +55,13 @@ func TestMakeCurrentRestoringADecidedLoserDropsTheDecision(t *testing.T) {
 	t.Parallel()
 	r := newStickRig(t)
 	writePrefs(t, r.ma, `"shared.pref", "1"`)
-	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	setK(t, r.mb, "from-B", 50*time.Second)
 	release := holdProfileOpen(t, r.mb.Path)
 	defer release()
-	if res, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil || res[0].Status != StMerged {
+	if res, err := r.b.pushStaged(r.ctx, r.mb, nil, nil); err != nil || res[0].Status != StMerged {
 		t.Fatalf("want a merge, got %+v %v", res, err)
 	}
 	withValue := r.head() // k = from-B, the conflict open
@@ -94,14 +94,14 @@ func TestMakeCurrentRestoringAnOpenLoserClosesTheEntry(t *testing.T) {
 	t.Parallel()
 	r := newStickRig(t)
 	setK(t, r.ma, "from-A", 200*time.Second)
-	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	withA := r.head()
 	setK(t, r.mb, "from-B", 100*time.Second)
 	release := holdProfileOpen(t, r.mb.Path)
 	defer release()
-	if res, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil || res[0].Status != StMerged {
+	if res, err := r.b.pushStaged(r.ctx, r.mb, nil, nil); err != nil || res[0].Status != StMerged {
 		t.Fatalf("want a merge, got %+v %v", res, err)
 	}
 	if got := r.headPref(t); got != "from-B" || len(r.open(t, r.a)) != 1 {

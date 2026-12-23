@@ -35,7 +35,7 @@ func TestBookmarkDeleteDecisionSurvivesPositionShift(t *testing.T) {
 	for _, shift := range []bool{false, true} {
 		r := newStickRig(t)
 		writePlaces(t, r.ma, true)
-		if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+		if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		writePlaces(t, r.mb, true)
@@ -44,12 +44,12 @@ func TestBookmarkDeleteDecisionSurvivesPositionShift(t *testing.T) {
 			_ = r.b.St.SetBase(r.mb.Key(), l.Name, s)
 		}
 		bmExec(t, r.ma, `DELETE FROM moz_bookmarks WHERE guid='bmShop000001'`)
-		if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+		if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		bmExec(t, r.mb, `UPDATE moz_bookmarks SET title='Shop B', lastModified=5000000000 WHERE guid='bmShop000001'`)
 		release := holdProfileOpen(t, r.mb.Path)
-		res, err := r.b.pushStaged(r.ctx, r.mb, nil)
+		res, err := r.b.pushStaged(r.ctx, r.mb, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

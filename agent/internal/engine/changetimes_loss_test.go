@@ -19,13 +19,13 @@ func TestLostChangeTimesDoNotLetStaleValueBeatDecision(t *testing.T) {
 				aAge, bAge = 200*time.Second, 100*time.Second
 			}
 			setK(t, r.ma, "from-A", aAge)
-			if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+			if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			setK(t, r.mb, "from-B", bAge)
 			release := holdProfileOpen(t, r.mb.Path)
 			defer release()
-			if res, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil || res[0].Status != StMerged {
+			if res, err := r.b.pushStaged(r.ctx, r.mb, nil, nil); err != nil || res[0].Status != StMerged {
 				t.Fatalf("want a merge, got %+v %v", res, err)
 			}
 			r.b.St.DropFoldedAll(r.mb.Key())

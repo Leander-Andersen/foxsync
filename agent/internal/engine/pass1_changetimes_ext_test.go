@@ -40,7 +40,7 @@ func TestLostChangeTimesDoNotLetStaleExtensionSettingBeatDecision(t *testing.T) 
 	r := newStickRig(t)
 	writeAddon(t, r.ma, false)
 	setFoo(t, r.ma, "base", 1000*time.Second)
-	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	writeAddon(t, r.mb, false)
@@ -51,14 +51,14 @@ func TestLostChangeTimesDoNotLetStaleExtensionSettingBeatDecision(t *testing.T) 
 		}
 	}
 	setFoo(t, r.ma, "fromA", 100*time.Second)
-	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	setFoo(t, r.mb, "fromB", 200*time.Second)
 	p := filepath.Join(r.mb.Path, "extensions.json")
 	release := holdProfileOpen(t, r.mb.Path)
 	defer release()
-	res, err := r.b.pushStaged(r.ctx, r.mb, nil)
+	res, err := r.b.pushStaged(r.ctx, r.mb, nil, nil)
 	t.Logf("B push %v %v", res[0].Status, err)
 	cv := r.open(t, r.a)
 	if len(cv) != 1 {
