@@ -459,3 +459,6 @@ func (r *Record) Renumbered(ren map[int64]int64) {
 		}
 	}
 }
+
+// SecondID is the id split gives the container it makes of the name at n.
+func (d *ContainerDoc) SecondID(n int64) string { return weakID(n, d.name(n)) }

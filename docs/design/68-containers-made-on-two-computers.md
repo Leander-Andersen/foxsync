@@ -82,6 +82,16 @@ Firefox's own, its `l10nId`) back and the new name becomes a container of its ow
 moved above number 4 too. A rename made on
 such a computer so ends as the old name plus one empty container. Its own computer is not protected.
 
+**A rename between the merge by number and the update.** When the version a computer last synced already held, under
+one number, the id of one container with the name of another, its container there is the second one, whatever it is
+called when the computer is updated, and also when the synced version no longer lists that one.
+
+**For the release notes: look before you delete a double.** A rename made on a computer still on the older version, and synced
+by it before its update, looks like a merge by number. After the update there is the old name and the new name. Only on
+the computer that renamed is the old one empty: on every other computer the logins are under the **old** name and the
+new name is the empty one. Deleting the old name, there or on the renaming computer, puts those logins out of reach on
+the other computers (the data stays on disk, without a container in the list).
+
 **One container too many** is possible, and only after a lost record, with an older version in the group, or on the
 first run after the update, together with a rename, a deletion elsewhere or a replaced version. No data ends up under another container's name. An older version merges by number and can drop a container from the
 list; if the ids are lost there before a new version has seen them, its data stays on disk without a list entry.
@@ -102,6 +112,6 @@ its snapshot number is 4 or lower keeps only the `l10nId`; Firefox 162 then show
 
 `siteAssociations` holds local numbers and is not translated: foxsync never changes a number the computer already uses.
 
-Tests: `merge/containers_test.go`, `engine/containers_162_test.go`, `engine/containers_update_test.go`, `merge/containerheal_test.go`, `engine/containers_test.go`, `engine/containers_review_test.go`, `TestFuzzContainers` (odd seeds
+Tests: `merge/containers_test.go`, `engine/containers_162_test.go`, `engine/containers_update_test.go`, `merge/containerheal_test.go`, `engine/containers_merged_test.go`, `engine/containers_random_test.go` (random updates), `engine/containers_test.go`, `engine/containers_review_test.go`, `TestFuzzContainers` (odd seeds
 have one computer that behaves like an older version, half start as such versions and update one by one; each computer
 runs Firefox 162 or an older one, and one is upgraded half way) and `scripts/e2e-containers.sh` (real Firefox).
