@@ -141,7 +141,7 @@ func (e *Engine) statusProfile(ctx context.Context, m state.Mapping, checkChange
 			return nil, err
 		}
 		ls.Base, _ = e.St.Base(m.Key(), l.Name)
-		ls.Waits = e.Waits(m, l.Name, ls.Base, ls.Head)
+		ls.Waits = e.Waits(ctx, m, l.Name, ls.Base, ls.Head)
 		ls.Skipped = e.St.Skipped(m.Key(), l.Name) // as recorded by the last push; --changes below re-checks live
 		ls.Pulled, _ = e.St.Pulled(m.Key(), l.Name)
 		if st != nil {
