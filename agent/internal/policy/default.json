@@ -644,6 +644,16 @@
       "comment": "counter of starts on which restoring the session was possible"
     },
     {
+      "match": "pref:privacy.sanitize.pending",
+      "target": "exclude",
+      "comment": "clearing data that this browser has not finished yet"
+    },
+    {
+      "match": "pref:extensions.dnr.lastStoreUpdateTag.*",
+      "target": "exclude",
+      "comment": "marks this computer's stored blocking rules, by its own add-on id"
+    },
+    {
       "match": "pref:places.database.lastMaintenance",
       "target": "exclude",
       "comment": "timestamp of the last places.sqlite maintenance run"

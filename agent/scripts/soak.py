@@ -734,7 +734,9 @@ class World:
             if not self.proxy.down and self.note_conflicts(c):
                 c.clean = False
                 rc, out = c.agent("conflicts", "resolve", self.lid, "--keep", "other" if pick < 0.5 else "current", "--all", "--yes")
-                if rc and "nothing" not in out:
+                # a value that changed after it was shown is left alone and said so: that is right, not a failure
+                stale = re.search(r"\d+ conflict\(s\) changed meanwhile", out) and "not resolved:" not in out
+                if rc and "nothing" not in out and not stale:
                     raise Finding("conflicts resolve fails (%s): %s" % (c.version, out.strip()[-200:]))
                 self.concurrent |= set(self.written)
         elif a == "settle":
