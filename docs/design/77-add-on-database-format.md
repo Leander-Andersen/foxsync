@@ -14,6 +14,11 @@ the kind it had. Blobs are never touched.
   layout back to 27; the staged form is still the same, so that is no change.
 - **Apply** translates what it is about to write, since snapshots made before hold the newer form. A database and its
   files are written together.
+- **Repair on the disk** (`snapshot/idbdisk.go`): agents up to 0.11.0-b.7 wrote the newer form into the profiles of older
+  browsers. Comparing sees no difference there, so no apply would ever replace it. Each sync with the browser closed
+  therefore translates an add-on's layout 27 database in place, if the browser's own databases
+  (`storage/permanent/chrome`) are all of layout 26 and there is at least one. The work is done on copies; the large
+  values go into place first and the database last, so a run that was cut off is taken up again.
 - **Comparing** (`merge/samedb.go`, `engine/samerows.go`) uses the older form on both sides: the same data in either
   format is no change and no conflict, and no upload is made only because of the form. A snapshot can still hold the
   newer form (an older agent made it). The next push that happens anyway sends this computer's copy in the older form
