@@ -12,7 +12,7 @@ computer, because the stray file synced on.
 - `foxsync conflicts resolve` leaves an entry whose value in use is no longer the one it showed. For a unit that
   counts for all its entries: when one of them changed, none is swapped, and each is reported as changed meanwhile.
 - Entries written by older agents have no `unit` and swap file by file as before. An older agent that re-writes the
-  list drops the field. A merge by a newer agent that still has it in its own copy of the entry puts it back.
+  list drops the field.
 - Stray files that are already in a profile stay: foxsync does not judge stored data. Firefox removes the one in its
   way when the save fails.
 
