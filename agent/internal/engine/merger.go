@@ -111,6 +111,7 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 		if len(res.Renumber) > 0 {
 			return "", &renumberedError{res.Renumber}
 		}
+		addListed(res, c.Listed)
 		gens := []int64{remoteM.Gen}
 		if baseM != nil {
 			gens = append(gens, baseM.Gen)

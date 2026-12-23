@@ -54,6 +54,8 @@ type ApplyResult struct {
 	Kept      []string
 	KeptPaths []string // the same, paths only
 	Warnings  []string
+	// Held are the add-on databases that were not written; the caller remembers and warns.
+	Held []HeldUnit
 }
 
 // keeper decides which local files an apply leaves alone: those whose content no snapshot holds.
@@ -536,17 +538,13 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 			if err != nil {
 				return nil, fmt.Errorf("extension %s storage: %w", id, err)
 			}
-			if !isHeld {
+			if isHeld == nil {
 				res.Written += len(parts)
 				continue
 			}
 			held[unit] = true
-			for _, p := range parts {
-				res.KeptPaths = append(res.KeptPaths, "storage/default/moz-extension+++"+u+strings.Replace(p.key, "|", "/", 1))
-			}
-		}
-		if len(held) > 0 {
-			res.Warnings = append(res.Warnings, "the data of the add-on "+addonName(id, r)+" was written by a newer browser than this one; this computer keeps its own until the browser is updated")
+			isHeld.ID, isHeld.Name, isHeld.Unit = id, addonName(id, r), unit
+			res.Held = append(res.Held, *isHeld)
 		}
 		// files of this extension's storage that the snapshot does not have go away
 		for _, d := range storageDirs(in.ProfileDir, u) {
@@ -565,7 +563,6 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 								attrs = "^" + attrs
 							}
 							if held[StorageUnit(attrs+"|"+filepath.ToSlash(below))] {
-								res.KeptPaths = append(res.KeptPaths, filepath.ToSlash(pr))
 								return nil
 							}
 						}

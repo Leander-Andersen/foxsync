@@ -254,7 +254,11 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 			return res, err
 		}
 	}
-	man, refs, err := e.buildOnBase(ctx, st, l, baseM)
+	man, refs, asStaged, err := e.buildOnBase(ctx, st, l, baseM)
+	if err != nil {
+		return res, err
+	}
+	release, listed, err := e.checkHeld(ctx, m, st, l, head, base, man, baseM)
 	if err != nil {
 		return res, err
 	}
@@ -273,9 +277,9 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	if err != nil {
 		return res, err
 	}
-	forced := eff != nil && head != ""
+	forced := (eff != nil || release) && head != ""
 	cmpM := baseM
-	if forced {
+	if forced && eff != nil {
 		cmpM = eff
 	}
 	merge.Carry(man, cmpM, time.Now().Unix())
@@ -304,6 +308,11 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 		}
 		return res, nil
 	}
+
+	// Something goes up: databases the base holds in the newer format go in the form every browser reads (section 77).
+	// What is held stays the base's.
+	asStaged()
+	e.carryHeld(m, l, man, baseM)
 
 	// version 2 identity: this profile and layer, the parent it is committed on and a generation above everything seen
 	var parentGens []int64
@@ -364,7 +373,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	// merged merges man into the remote head and commits the result.
 	merged := func(remote string) (LayerResult, error) {
 		mergeOn := folded
-		if forced {
+		if forced && eff != nil {
 			mergeOn = eff
 		}
 		// This computer has no base at all. When the head is made only of its own commits the merge may go ahead
@@ -379,7 +388,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 			}
 			noBaseOK = noBaseOK || own
 		}
-		mid, merr := e.Merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: base, RemoteHead: remote, Local: man, Refs: refs, LostBase: noBaseOK, BaseM: mergeOn,
+		mid, merr := e.Merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: base, RemoteHead: remote, Local: man, Refs: refs, LostBase: noBaseOK, BaseM: mergeOn, Listed: listed,
 			Committing: func(manID string) { e.notePending(m, l.Name, storedBase, manID, raw) },
 			Committed:  func(res *snapshot.Manifest) { e.noteCommittedContainers(ctx, m, res) }})
 		if merr != nil {
@@ -483,6 +492,7 @@ func (e *Engine) carryBase(m state.Mapping, st *snapshot.Staged, l layerSpec, ma
 		man.SkipPref = func(name string) bool { return e.Pol.ClassifyPref(name) == policy.Exclude }
 		man.SkipFile = func(rel string) bool { return snapshot.Unsynced(e.Pol, rel) }
 	}
+	e.carryHeld(m, l, man, baseM)
 	st.CarryDeferred(man, baseM, l.Target)
 	snapshot.CarryUnstorable(man, baseM)
 }

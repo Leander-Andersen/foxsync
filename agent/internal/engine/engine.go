@@ -42,6 +42,8 @@ type Conflict struct {
 	BaseM *snapshot.Manifest
 	// Committed is told the merged manifest once the server holds it (DESIGN section 68).
 	Committed func(*snapshot.Manifest)
+	// Listed are conflict entries the merged result carries besides its own (a held database, DESIGN section 77).
+	Listed []snapshot.ConflictEntry
 	// Committing, when set, is told the manifest blob of a merge right before it is committed (see pendingcommit.go).
 	Committing func(manifestBlob string)
 }

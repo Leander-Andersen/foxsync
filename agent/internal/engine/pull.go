@@ -164,7 +164,7 @@ func (e *Engine) localChanged(ctx context.Context, m state.Mapping, st *snapshot
 // localDiff is localChanged with the two manifests it compared (bm is nil when there is nothing to compare with).
 func (e *Engine) localDiff(ctx context.Context, m state.Mapping, st *snapshot.Staged, l layerSpec, base string) (man, bm *snapshot.Manifest, changed bool, err error) {
 	build := func(bm *snapshot.Manifest) error {
-		man, _, err = e.buildOnBase(ctx, st, l, bm)
+		man, _, _, err = e.buildOnBase(ctx, st, l, bm)
 		return err
 	}
 	if base == "" {

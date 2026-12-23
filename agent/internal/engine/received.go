@@ -63,7 +63,8 @@ func (e *Engine) setReceived(m state.Mapping, layer string, parts map[string]jso
 
 // noteApplied updates the records after an apply of applied, before the bases move: what was written is received, what
 // was kept stays as it was before (the earlier record, else the base of the layer).
-func (e *Engine) noteApplied(ctx context.Context, m state.Mapping, applied map[string]string, layers map[string]*snapshot.Manifest, kept, unsynced []string) error {
+func (e *Engine) noteApplied(ctx context.Context, m state.Mapping, applied map[string]string, layers map[string]*snapshot.Manifest, res *snapshot.ApplyResult) error {
+	kept, unsynced := res.KeptPaths, res.Unreceived
 	uuids := snapshot.LocalUUIDs(m.Path)
 	for _, l := range layersOf(m) {
 		if _, ok := applied[l.Name]; !ok {
@@ -73,11 +74,12 @@ func (e *Engine) noteApplied(ctx context.Context, m state.Mapping, applied map[s
 		if err != nil {
 			return err
 		}
-		if had.empty() && len(kept) == 0 && len(unsynced) == 0 {
+		held := layers[l.Target] != nil && l.Target == policy.Common && len(res.Held) > 0
+		if had.empty() && len(kept) == 0 && len(unsynced) == 0 && !held {
 			continue
 		}
 		var old *snapshot.Manifest
-		if base, _ := e.St.Base(m.Key(), l.Name); base != "" && len(kept) > 0 {
+		if base, _ := e.St.Base(m.Key(), l.Name); base != "" && (len(kept) > 0 || held) {
 			if old, _ = e.loadFolded(m, l.Name, base); old == nil {
 				// a base that cannot be loaded leaves old nil: "had nothing", which can only end in keeping both
 				if _, _, old, err = e.LoadManifest(ctx, m.LogicalID, l.Name, base); err != nil {
@@ -104,6 +106,9 @@ func (e *Engine) noteApplied(ctx context.Context, m state.Mapping, applied map[s
 			if _, ok := layers[l.Target].Files[rel]; ok {
 				parts["f:"+rel] = snapshot.NoEntry
 			}
+		}
+		if l.Target == policy.Common {
+			e.noteHeld(had, parts, old, layers[l.Target], res)
 		}
 		if err := e.setReceived(m, l.Name, parts); err != nil {
 			return fmt.Errorf("remember what was not received: %w", err)
@@ -132,6 +137,9 @@ func (e *Engine) mergeBase(m state.Mapping, st *snapshot.Staged, l layerSpec, ma
 	use := map[string]json.RawMessage{}
 	dropped := false
 	for key, v := range had.parts {
+		if strings.HasPrefix(key, heldPrefix) {
+			continue
+		}
 		if st.StillOut(key) || (key == "bookmarks" && l.Target == policy.Common && e.freshMapping(m).BookmarksPending) {
 			continue
 		}

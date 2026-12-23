@@ -218,10 +218,18 @@ func (e *Engine) useLocalLayer(ctx context.Context, m state.Mapping, st *snapsho
 			return res, err
 		}
 	}
-	man, refs, err := e.buildOnBase(ctx, st, l, baseM)
+	man, refs, asStaged, err := e.buildOnBase(ctx, st, l, baseM)
 	if err != nil {
 		return res, err
 	}
+	// "use this computer's copy" is about what is here, held databases too
+	if had, err := e.received(m, l.Name); err == nil && len(heldOf(had)) > 0 {
+		putHeld(had.parts, nil)
+		if err := e.setReceived(m, l.Name, had.parts); err != nil {
+			return res, err
+		}
+	}
+	asStaged()
 	e.carryBase(m, st, l, man, baseM)
 	merge.Carry(man, baseM, time.Now().Unix())
 	e.withLook(m, man, baseM, l.Target)
