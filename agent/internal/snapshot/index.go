@@ -67,6 +67,8 @@ type IndexEntry struct {
 	Plain bool `json:"plain,omitempty"`
 	// Unsafe: never trust this entry (racy mtime, SQLite side files, signature changed while staging).
 	Unsafe bool `json:"unsafe,omitempty"`
+	// NoReuse: what was staged is not the file's own content; the signature still says whether it changed.
+	NoReuse bool `json:"noReuse,omitempty"`
 }
 
 // LayerNote is what the last successful push said about one layer.
@@ -185,6 +187,15 @@ func IndexUnchanged(profileDir string, pol *policy.Policy, idx *FileIndex) bool 
 	return err == nil && seen == len(idx.Files)
 }
 
+// CopyAgain keeps the index from standing in for f the next time: it was compared by its rows, which takes a copy.
+func (s *Staged) CopyAgain(f *StagedFile) {
+	for rel, x := range s.byRel {
+		if r := s.rec[rel]; x == f && r != nil {
+			r.NoReuse = true
+		}
+	}
+}
+
 // Index returns the index of this stage; the caller fills Layers and Env. Chunk ids are known
 // only after BuildLayer ran for every layer.
 func (s *Staged) Index(env string) *FileIndex {
@@ -193,7 +204,7 @@ func (s *Staged) Index(env string) *FileIndex {
 	idx.Bookmarks = s.Bookmarks
 	for rel, r := range s.rec {
 		e := *r
-		if sf := s.byRel[rel]; sf != nil && sf.Chunks != nil && !e.Unsafe {
+		if sf := s.byRel[rel]; sf != nil && sf.Chunks != nil && !e.Unsafe && !e.NoReuse {
 			e.Hashed, e.StagedSize, e.Chunks, e.Lens, e.Plain = true, sf.Size, sf.Chunks, sf.Lens, sf.Plain
 		} else {
 			e.Hashed, e.StagedSize, e.Chunks, e.Lens, e.Plain = false, 0, nil, nil, false

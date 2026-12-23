@@ -31,6 +31,7 @@ func (e *Engine) sameRows(ctx context.Context, st *snapshot.Staged, man, bm *sna
 	for rel, a := range man.Files {
 		if b, ok := bm.Files[rel]; ok && !slices.Equal(a.Chunks, b.Chunks) && e.equalRows(ctx, st.Files[rel], b) {
 			man.Files[rel] = b
+			st.CopyAgain(st.Files[rel])
 		}
 	}
 	for id, x := range man.Extensions {
@@ -41,6 +42,7 @@ func (e *Engine) sameRows(ctx context.Context, st *snapshot.Staged, man, bm *sna
 		for k, a := range x.Storage {
 			if b, ok := y.Storage[k]; ok && !slices.Equal(a.Chunks, b.Chunks) && e.equalRows(ctx, staged.Storage[k], b) {
 				x.Storage[k] = b
+				st.CopyAgain(staged.Storage[k])
 			}
 		}
 	}

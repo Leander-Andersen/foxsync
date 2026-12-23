@@ -6,3 +6,8 @@ uploaded either (`Stabilise`). Within an add-on's storage unit (section 63) a da
 bytes only (vacuumed, or stored by an older version) is unchanged on that side too: the rows decide, also when only one
 side's bytes differ. Before, such a rewrite on one computer plus a new usage number on another became a conflict
 nobody had caused.
+
+The file index (PF-1) remembers what this computer's own file hashed to, not that its rows equal the base. So a database
+that was found equal by its rows is not taken from the index the next time (`NoReuse`, `Staged.CopyAgain`): comparing rows
+takes a copy. Before, such a database was "unchanged" in one sync and "changed" in the next one that found some other file
+touched, and the layer was merged or pushed although nobody had changed anything.
