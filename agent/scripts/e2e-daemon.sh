@@ -25,7 +25,7 @@ echo "##### start the daemon on A (push every 2s while open, poll every 1s)"
 PATH=$SCR/bin:$PATH $FS daemon --tick 1s --push-every 2s --poll-every 1s 2> $LOG & DPID=$!
 wait_for 15 grep -q "engine ready" $LOG
 FOXSYNC_HOME=$HOMEA $FS daemon --tick 1s 2> $SCR/second.log & SPID=$!; wait $SPID; src=$?
-check "a second daemon exits immediately (single instance) with 0" test $src -eq 0
+check "a second daemon exits by itself (single instance) with 0" test $src -eq 0
 check "...and says so" grep -q "another daemon is running" $SCR/second.log
 
 echo "##### the browser 'starts' on A; the user edits while it runs"

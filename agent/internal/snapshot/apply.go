@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 
@@ -52,6 +54,8 @@ type ApplyResult struct {
 	Kept      []string
 	KeptPaths []string // the same, paths only
 	Warnings  []string
+	// Held are the add-on databases that were not written; the caller remembers and warns.
+	Held []HeldUnit
 }
 
 // keeper decides which local files an apply leaves alone: those whose content no snapshot holds.
@@ -146,6 +150,7 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 		}
 		jobs = kept
 	}
+	sort.Slice(jobs, func(i, j int) bool { return jobs[i].rel < jobs[j].rel }) // a failed apply fails the same way again
 	// 1. files
 	for _, j := range jobs {
 		dst, err := fsutil.ResolveUnder(in.ProfileDir, j.rel)
@@ -273,6 +278,17 @@ func writeEntry(in ApplyInput, dst, rel string, e FileEntry, r policy.Result) er
 			return err
 		}
 	}
+	if OwnedFile(rel) { // DESIGN section 78
+		if own, err := os.ReadFile(dst); err == nil {
+			b, err := os.ReadFile(tmpName)
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(tmpName, keepOwnFile(rel, own, b), 0o600); err != nil {
+				return err
+			}
+		}
+	}
 	if err := os.Chmod(tmpName, ClampFileMode(e.Mode)); err != nil {
 		return err
 	}
@@ -300,8 +316,9 @@ func writePrefs(in ApplyInput, res *ApplyResult, uuids map[string]string) error 
 	path := filepath.Join(in.ProfileDir, "prefs.js")
 	merged := prefs.Map{}
 	mode := fs.FileMode(0o600)
+	var old prefs.Map
 	if b, err := os.ReadFile(path); err == nil {
-		old, _, _ := prefs.Parse(b)
+		old, _, _ = prefs.Parse(b)
 		for name, v := range old {
 			t := in.Pol.ClassifyPref(name)
 			if _, applied := in.Layers[t]; t == policy.Exclude || !applied {
@@ -323,6 +340,9 @@ func writePrefs(in ApplyInput, res *ApplyResult, uuids map[string]string) error 
 			t := in.Pol.ClassifyPref(name)
 			if t == policy.Exclude {
 				continue
+			}
+			if own, has := old[name]; has {
+				v = keepOwnPref(name, own, v)
 			}
 			merged[name] = v
 		}
@@ -473,6 +493,7 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
+		databases := map[string][]idbPart{} // unit -> files, written together (idbunit.go)
 		for _, key := range keys {
 			attrs, rel, err := SplitStorageKey(key)
 			if err != nil {
@@ -500,11 +521,31 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 				written[dst] = true // this profile's own is right, and holds its own access times
 				continue
 			}
+			if unit := StorageUnit(key); strings.Contains(unit, "|idb/") {
+				databases[unit] = append(databases[unit], idbPart{key, full, dst, r.Storage[key]})
+				written[dst] = true
+				continue
+			}
 			if err := writeEntry(in, dst, rel, r.Storage[key], policy.Result{}); err != nil {
 				return nil, fmt.Errorf("extension %s storage: %w", id, err)
 			}
 			written[dst] = true
 			res.Written++
+		}
+		held := map[string]bool{} // databases in a newer form: they stay as they are, not received (DESIGN section 77)
+		for _, unit := range slices.Sorted(maps.Keys(databases)) {
+			parts := databases[unit]
+			isHeld, err := writeIDB(in, parts)
+			if err != nil {
+				return nil, fmt.Errorf("extension %s storage: %w", id, err)
+			}
+			if isHeld == nil {
+				res.Written += len(parts)
+				continue
+			}
+			held[unit] = true
+			isHeld.ID, isHeld.Name, isHeld.Unit = id, addonName(id, r), unit
+			res.Held = append(res.Held, *isHeld)
 		}
 		// files of this extension's storage that the snapshot does not have go away
 		for _, d := range storageDirs(in.ProfileDir, u) {
@@ -516,6 +557,15 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 						}
 						if k.kept(filepath.ToSlash(pr)) {
 							return nil
+						}
+						if below, err := filepath.Rel(d, p); err == nil {
+							_, attrs, _ := strings.Cut(filepath.Base(d), "^")
+							if attrs != "" {
+								attrs = "^" + attrs
+							}
+							if held[StorageUnit(attrs+"|"+filepath.ToSlash(below))] {
+								return nil
+							}
 						}
 					}
 					if os.Remove(p) == nil {

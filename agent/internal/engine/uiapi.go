@@ -403,11 +403,15 @@ func (e *Engine) Conflicts(ctx context.Context, lid string) ([]ConflictView, err
 		if err != nil {
 			return nil, err
 		}
-		for _, c := range merge.DropDecided(man.Conflicts, man.Decided) { // an entry the owner decided stays hidden, whatever an old agent re-opened; twins count once
+		broken, _ := e.oldUnits(ctx, layer, man, func(string) bool { return true }) // a failed download: resolving looks again
+		for _, c := range merge.DropDecided(man.Conflicts, man.Decided) {           // an entry the owner decided stays hidden, whatever an old agent re-opened; twins count once
 			if c.Decided() {
 				continue // a decision of the owner, kept only to remember the loser (DESIGN section 55)
 			}
 			cv := conflictView(layer, head, man, c, rules)
+			if broken[cv.ID] {
+				cv.CanSwap, cv.Note = false, incompleteOther
+			}
 			if c.Kind == "file" {
 				if cur, ok := man.Files[c.Key]; ok {
 					cv.Current = e.withBody(ctx, cv.Current, cur)
@@ -498,7 +502,11 @@ func (e *Engine) resolveConflicts(ctx context.Context, lid, layer, headEcho stri
 			return nil, err
 		}
 		picks := unitPicks(layer, man.Conflicts, picks) // a storage unit is decided as a whole
-		var stay map[string]bool                        // parts of a unit of which another part is not what was shown
+		broken, err := e.oldUnits(ctx, layer, man, func(id string) bool { return picks[id] == "keep_other" })
+		if err != nil {
+			return nil, err
+		}
+		var stay map[string]bool // parts of a unit of which another part is not what was shown
 		if shown != nil {
 			stay = movedUnits(layer, man.Conflicts, picks, func(c snapshot.ConflictEntry) bool { return currentHash(man, c) != shown[conflictID(layer, c)] })
 		}
@@ -531,6 +539,9 @@ func (e *Engine) resolveConflicts(ctx context.Context, lid, layer, headEcho stri
 			if action == "keep_other" {
 				if !swappable(c) {
 					return nil, fmt.Errorf("%s conflicts cannot be swapped from here; keep the current value instead", c.Kind)
+				}
+				if broken[conflictID(layer, c)] {
+					return nil, fmt.Errorf("%s: %s", c.Key, incompleteOther)
 				}
 				prev, hasPrev = currentValue(man, c)
 				swap := func() error { return swapIn(man, c) }

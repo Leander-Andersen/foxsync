@@ -3,7 +3,6 @@ package merge
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"foxsync/internal/chromium"
 	"os"
 	"path/filepath"
@@ -46,51 +45,49 @@ func compact(v json.RawMessage) string {
 
 // containers.json: {"version":N,"lastUserContextId":N,"identities":[{"userContextId":N,...}]}
 func (m *merger) mergeContainers(b, l, r []byte) ([]byte, error) {
-	var docs [3]jobj
-	var idents [3]jobj
+	var docs [3]*ContainerDoc
 	for i, src := range [][]byte{b, l, r} {
-		o, err := parseObj(src)
+		d, err := ParseContainers(src)
 		if err != nil {
 			return nil, err
 		}
-		docs[i] = o
+		docs[i] = d
+	}
+	base, local, remote := docs[0], docs[1], docs[2]
+	// by id: after this a number means one container in all three, so the entries are merged by number
+	ren := map[int64]int64{}
+	if !m.o.PlainContainers {
+		for _, d := range docs { // one form: an older version sends what its own Firefox wrote
+			d.Canonical()
+			d.Label()
+		}
+		base.Identify(nil, true)
+		local.Identify(base, true)
+		remote.Identify(base, true)
+		Settle(base, local, remote)
+		top := max(base.Ceiling(), local.Ceiling(), remote.Ceiling(), lastDefault+1)
+		fresh := func() int64 { top++; return top }
+		ren = Align(local, remote, base, fresh)
+		local.Renumber(ren)
+		local.Label()
+		base.follow(local, remote)
+		for _, d := range docs {
+			d.Stamp(false)
+		}
+	}
+	var idents [3]jobj
+	var lastMax int64 // derived counter: never lower than any side's
+	for i, d := range docs {
 		idents[i] = jobj{}
-		if raw, ok := o["identities"]; ok {
-			var arr []json.RawMessage
-			if err := json.Unmarshal(raw, &arr); err != nil {
-				return nil, err
-			}
-			for _, e := range arr {
-				var h struct {
-					ID *int64 `json:"userContextId"`
-				}
-				if json.Unmarshal(e, &h) != nil || h.ID == nil {
-					return nil, fmt.Errorf("identity without userContextId")
-				}
-				idents[i][strconv.FormatInt(*h.ID, 10)] = e
-			}
+		for id, e := range d.ids {
+			idents[i][strconv.FormatInt(id, 10)] = e
 		}
-		delete(o, "identities")
+		lastMax = max(lastMax, d.Ceiling())
 	}
-	top := m.mergeRawMap("containers.json", docs[0], docs[1], docs[2], m.keyedOpts(false))
-	// derived counters: never lower than any side's
-	var lastMax int64
-	for _, d := range docs[1:] {
-		var n int64
-		if json.Unmarshal(d["lastUserContextId"], &n) == nil && n > lastMax {
-			lastMax = n
-		}
+	for _, d := range docs {
+		delete(d.top, "lastUserContextId") // the highest one, above: not a thing to decide or to report
 	}
-	for id := range idents[1] {
-		if n, _ := strconv.ParseInt(id, 10, 64); n > lastMax && n < 4294967295 {
-			lastMax = n
-		}
-	}
-	for id := range idents[2] {
-		if n, _ := strconv.ParseInt(id, 10, 64); n > lastMax && n < 4294967295 {
-			lastMax = n
-		}
-	}
+	top := m.mergeRawMap("containers.json", base.top, local.top, remote.top, m.keyedOpts(false))
 	top["lastUserContextId"], _ = json.Marshal(lastMax)
 	merged := m.mergeRawMap("containers.json", idents[0], idents[1], idents[2], m.keyedOpts(true))
 	ids := keysOf(merged)
@@ -103,8 +100,19 @@ func (m *merger) mergeContainers(b, l, r []byte) ([]byte, error) {
 	for _, id := range ids {
 		arr = append(arr, merged[id])
 	}
+	if !m.o.PlainContainers {
+		for i, e := range arr {
+			one := &ContainerDoc{ids: map[int64]json.RawMessage{1: e}}
+			one.Stamp(true)
+			arr[i] = one.ids[1]
+		}
+	}
 	top["identities"], _ = json.Marshal(arr)
-	return json.Marshal(top)
+	out, err := json.Marshal(top)
+	if err == nil && len(ren) > 0 {
+		m.renumber = ren
+	}
+	return out, err
 }
 
 // handlers.json: {"defaultHandlersVersion":{..},"mimeTypes":{type:{..}},"schemes":{scheme:{..}}}
@@ -165,6 +173,18 @@ func (m *merger) keyedFile(path, kind string, bv snapshot.FileEntry, bok bool, l
 	rb, err2 := m.readFile(rv)
 	if err1 != nil || err2 != nil {
 		return snapshot.FileEntry{}, false
+	}
+	if kind == "containers.json" && !m.o.PlainContainers {
+		// a damaged side never replaces a good one
+		if _, err := ReadContainers(lb); err != nil {
+			return rv, true
+		}
+		if _, err := ReadContainers(rb); err != nil {
+			return lv, true
+		}
+		if _, err := ReadContainers(bb); err != nil {
+			bb = nil
+		}
 	}
 	var out []byte
 	m.kAt = [2]int64{lv.MTime, rv.MTime}

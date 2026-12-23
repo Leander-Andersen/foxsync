@@ -344,7 +344,9 @@ func (r *run) layerState(ctx context.Context, s *session, sr *syncRun, m state.M
 	if n := len(local.Skipped); n > 0 {
 		left += " " + itoaN(n) + " file(s) cannot be read and were not checked."
 	}
-	behind := head != base
+	folded, merged := e.St.Folded(m.Key(), layer)
+	merged = merged && folded.Base == base
+	behind := head != base || merged && head != "" // on an unchanged head too (DESIGN section 60)
 	if !local.Changed && !behind {
 		switch {
 		case len(local.Skipped) > 0 || (left != "" && !inUse):
@@ -364,9 +366,8 @@ func (r *run) layerState(ctx context.Context, s *session, sr *syncRun, m state.M
 		what = append(what, "changes made here are waiting to go up")
 	}
 	if behind {
-		folded, ok := e.St.Folded(m.Key(), layer)
 		switch {
-		case ok && folded.Base == base:
+		case merged:
 			what = append(what, "a merge that was uploaded is waiting to be written here")
 		default:
 			relation, err := r.relation(ctx, s, m, layer, base)

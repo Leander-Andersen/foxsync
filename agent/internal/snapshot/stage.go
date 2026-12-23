@@ -170,6 +170,12 @@ func (s *Staged) skip(rel, target, reason string) {
 	s.Deferred = append(s.Deferred, DeferredFile{Rel: rel, Target: target, Reason: reason})
 }
 
+// LeaveOut takes rel out of the snapshot, so that the synced version stays, and says why.
+func (s *Staged) LeaveOut(rel, target, reason string) {
+	delete(s.Files, rel)
+	s.skip(rel, target, reason)
+}
+
 func (s *Staged) skipTooLarge(rel, target string) {
 	s.skip(rel, target, tooLarge())
 	s.Deferred[len(s.Deferred)-1].TooLarge = true
@@ -600,6 +606,9 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 		return nil, err
 	}
 	sort.Slice(s.Deferred, func(i, j int) bool { return s.Deferred[i].Rel < s.Deferred[j].Rel })
+	if err := s.olderStorage(profileDir, extFiles); err != nil {
+		return nil, err
+	}
 	s.assembleExts(extFiles, uuids, pol, opts)
 	s.mapDeferredExt(uuids)
 	if err := s.stageRules(profileDir, uuids); err != nil {
@@ -616,6 +625,32 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 	}
 	ok = true
 	return s, nil
+}
+
+// Rewrite replaces the staged content of rel by what fn makes of it; fn returning nil leaves it as it is. Such a
+// file is never taken from the file index again: its staged content is not the file's.
+func (s *Staged) Rewrite(rel string, fn func([]byte) ([]byte, error)) error {
+	f := s.Files[rel]
+	if f == nil || f.readPath() == "" {
+		return nil
+	}
+	b, err := os.ReadFile(f.readPath())
+	if err != nil {
+		return err
+	}
+	out, err := fn(b)
+	if err != nil || out == nil {
+		return err
+	}
+	p := filepath.Join(s.Dir, "rewritten-"+strings.ReplaceAll(rel, "/", "-"))
+	if err := os.WriteFile(p, out, 0o600); err != nil {
+		return err
+	}
+	f.StagePath, f.SrcPath, f.Size, f.Reused, f.Plain = p, "", int64(len(out)), false, false
+	if r := s.rec[rel]; r != nil {
+		r.NoReuse = true
+	}
+	return nil
 }
 
 // readPath is where the file's bytes can be read now: the staged copy, or the live source of a

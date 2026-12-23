@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"sync"
 
@@ -74,4 +75,22 @@ func (e *Engine) loadFolded(m state.Mapping, layer, base string) (*snapshot.Mani
 		return fail(err.Error())
 	}
 	return man, raw
+}
+
+// Waits says whether something of layer is still to be written into this profile: the head is another snapshot than the
+// base, or it is the base and a merge that added nothing to it was not applied yet (DESIGN section 60).
+func (e *Engine) Waits(ctx context.Context, m state.Mapping, layer, base, head string) bool {
+	if head == "" || head != base {
+		return head != ""
+	}
+	if _, there := e.St.Folded(m.Key(), layer); !there {
+		return false
+	}
+	// opened, not only looked for: a sync ignores a record that does not open, and would be asked for again forever
+	s, err := e.scoped(ctx, m.LogicalID)
+	if err != nil {
+		return false
+	}
+	folded, _ := s.loadFolded(m, layer, base)
+	return folded != nil
 }

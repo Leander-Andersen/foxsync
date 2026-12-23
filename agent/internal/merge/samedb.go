@@ -43,7 +43,11 @@ func (m *merger) canonDB(e snapshot.FileEntry, ok bool) []byte {
 		return nil
 	}
 	first, err := m.o.Store.Get(e.Chunks[0])
-	if err != nil || !bytes.HasPrefix(first, []byte("SQLite format 3\x00")) {
+	if err != nil {
+		return nil
+	}
+	value := bytes.HasPrefix(first, []byte("\xff\x06\x00\x00sNaPpY")) // a large IndexedDB value in a file of its own
+	if !value && !bytes.HasPrefix(first, []byte("SQLite format 3\x00")) {
 		return nil
 	}
 	raw, err := m.readFile(e)
@@ -59,8 +63,21 @@ func (m *merger) canonDB(e snapshot.FileEntry, ok bool) []byte {
 	}
 	defer os.RemoveAll(dir)
 	src, dst := filepath.Join(dir, "a"), filepath.Join(dir, "b")
-	if os.WriteFile(src, raw, 0o600) != nil || places.Backup(src, dst) != nil || snapshot.NeutraliseOrigin(dst) != nil {
-		return nil // (older agents stored the UUID of the computer that wrote it)
+	if os.WriteFile(src, raw, 0o600) != nil {
+		return nil
+	}
+	if value { // compared in the older form (DESIGN section 77)
+		if _, err := snapshot.OlderValueFile(src); err != nil {
+			return nil
+		}
+		dst = src
+	} else {
+		if places.Backup(src, dst) != nil || snapshot.NeutraliseOrigin(dst) != nil {
+			return nil // (older agents stored the UUID of the computer that wrote it)
+		}
+		if _, _, err := snapshot.OlderIDB(dst, nil); err != nil {
+			return nil
+		}
 	}
 	out, err := os.ReadFile(dst)
 	if err != nil {

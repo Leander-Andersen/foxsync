@@ -155,6 +155,9 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	if err := e.mayApply(m, o.seen); err != nil {
 		return nil, err
 	}
+	if err := e.identifyContainers(ctx, m); err != nil {
+		return nil, err
+	}
 	// The file index describes the files as they are now. It is dropped (the files change under it), but this restore
 	// still uses it: files whose stat signature still matches need not be copied and hashed again (PF-8).
 	idx := e.loadIndex(m)
@@ -170,6 +173,23 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 			unstageable = before.Unstageable()
 		}
 	}
+	// everything the end needs from the server, before the first write
+	olds, err := e.basesBefore(ctx, m, applied)
+	if err != nil {
+		return nil, err
+	}
+	var common *snapshot.Manifest // what this computer's containers were last synced with
+	if layers[policy.Common] != nil {
+		if common, err = e.syncedBefore(ctx, m, policy.Common); err != nil {
+			return nil, err
+		}
+	}
+	heads := map[string]string{} // of the layers that get an older version
+	for layer := range override {
+		if heads[layer], err = e.API.Head(ctx, m.LogicalID, layer); err != nil {
+			return nil, fmt.Errorf("could not read the remote head, nothing was changed: %w", err)
+		}
+	}
 	pre := e.unchangedLayers(ctx, m, applied, before)
 	backup, err := e.backupProfile(m)
 	if err != nil {
@@ -183,6 +203,17 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 		_ = os.Remove(backup) // nothing was changed, so this copy says nothing the profile does not
 		return nil, err
 	}
+	// the snapshot in this profile's own container numbers; cookies and site data stay where they are
+	containers, err := e.applyContainers(ctx, m, layers, common)
+	if err != nil {
+		return nil, fmt.Errorf("restore failed part-way (backup: %s): %w", backup, err)
+	}
+	for rel, why := range containers.keep {
+		if unstageable == nil {
+			unstageable = map[string]string{}
+		}
+		unstageable[rel] = why
+	}
 	// only now: a refused apply must not have pushed an older copy out
 	e.rotateBackups(m.LogicalID, keptBackups)
 	materialise := snapshot.Materialise
@@ -190,8 +221,13 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 		materialise = snapshot.MaterialiseChromium
 	}
 	res, err := materialise(snapshot.ApplyInput{
-		ProfileDir: m.Path, Pol: e.Pol, Layers: layers, Platform: e.PlatformVersions(),
-		Blob:      func(id string) ([]byte, error) { return e.blob(ctx, id) },
+		ProfileDir: m.Path, Pol: e.Pol, Layers: containers.layers, Platform: e.PlatformVersions(),
+		Blob: func(id string) ([]byte, error) {
+			if b, ok := containers.blobs[id]; ok {
+				return b, nil
+			}
+			return e.blob(ctx, id)
+		},
 		Unchanged: unchangedOnDisk(m.Path, idx), Unstageable: unstageable,
 	})
 	if err != nil {
@@ -223,17 +259,14 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	// fast-forward, never a 409). No "applied" fingerprint is recorded for those layers, so the
 	// profile reads as locally changed relative to the head.
 	// before any base moves: what was kept is still only as new as the base it had
-	if err := e.noteApplied(ctx, m, applied, layers, res.KeptPaths, res.Unreceived); err != nil {
+	if err := e.noteApplied(m, applied, layers, olds, res); err != nil {
 		return nil, fmt.Errorf("restored, but %w", err)
 	}
 	fingerprint := map[string]string{}
 	for layer, sid := range applied {
 		base := sid
 		if override[layer] != "" {
-			head, err := e.API.Head(ctx, m.LogicalID, layer)
-			if err != nil {
-				return nil, fmt.Errorf("restored, but could not read the remote head to set the base: %w", err)
-			}
+			head := heads[layer]
 			if head != "" {
 				base = head
 			}
@@ -251,6 +284,9 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 			return nil, err
 		}
 		_ = e.St.SetPulled(m.Key(), layer, base)
+	}
+	if containers.kept > 0 {
+		delete(fingerprint, policy.Common) // this computer has containers the snapshot lacks: the next push sends them
 	}
 	e.recordApplied(ctx, m, fingerprint, layers, pre, idx, left)
 	_ = e.St.SetTime("apply", m.Key(), time.Now().UnixMilli())
@@ -420,13 +456,14 @@ func (e *Engine) recordApplied(ctx context.Context, m state.Mapping, applied map
 		} else {
 			continue
 		}
-		man, _, err := e.buildOnBase(ctx, st, l, stab)
+		man, _, _, err := e.buildOnBase(ctx, st, l, stab)
 		if err != nil {
 			continue
 		}
 		if ok {
 			e.noteRules(m, l.Name, st, man, stab)
 		}
+		e.carryHeld(m, l, man, stab)
 		st.CarryDeferred(man, stab, l.Target) // what the apply left alone counts as the snapshot's, as in a push
 		e.withLook(m, man, stab, l.Target)
 		man.Stabilise(stab)

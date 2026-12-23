@@ -66,6 +66,7 @@ type LayerStatus struct {
 	Base    string
 	Head    string
 	Pulled  string
+	Waits   bool  // something is still to be written into this profile (Engine.Waits)
 	Changed *bool // local changes since base (only with --changes)
 	// Deferred: files a running browser holds locked right now (only with --changes); they keep
 	// their base entry and are sent when the browser closes.
@@ -86,6 +87,13 @@ type ProfileStatus struct {
 
 func (e *Engine) StatusProfile(ctx context.Context, m state.Mapping, checkChanges bool) (*ProfileStatus, error) {
 	return e.statusProfile(ctx, m, checkChanges)
+}
+
+// comparing is e for looking at what a push would send: containers are matched first, in memory only.
+func (e *Engine) comparing(ctx context.Context, m state.Mapping) (*Engine, error) {
+	c := *e
+	c.memRec = new([]byte)
+	return &c, c.identifyContainers(ctx, m)
 }
 
 func (e *Engine) statusProfile(ctx context.Context, m state.Mapping, checkChanges bool) (*ProfileStatus, error) {
@@ -113,7 +121,14 @@ func (e *Engine) statusProfile(ctx context.Context, m state.Mapping, checkChange
 		if err := e.St.MkdirData(e.St.TmpDir()); err != nil {
 			return nil, err
 		}
-		var err error
+		ctx, unlock, err := e.lockProfile(ctx, m)
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+		if e, err = e.comparing(ctx, m); err != nil {
+			return nil, err
+		}
 		if st, err = e.stage(m, nil); err != nil {
 			return nil, err
 		}
@@ -126,6 +141,7 @@ func (e *Engine) statusProfile(ctx context.Context, m state.Mapping, checkChange
 			return nil, err
 		}
 		ls.Base, _ = e.St.Base(m.Key(), l.Name)
+		ls.Waits = e.Waits(ctx, m, l.Name, ls.Base, ls.Head)
 		ls.Skipped = e.St.Skipped(m.Key(), l.Name) // as recorded by the last push; --changes below re-checks live
 		ls.Pulled, _ = e.St.Pulled(m.Key(), l.Name)
 		if st != nil {
@@ -150,7 +166,7 @@ func (e *Engine) localChanged(ctx context.Context, m state.Mapping, st *snapshot
 // localDiff is localChanged with the two manifests it compared (bm is nil when there is nothing to compare with).
 func (e *Engine) localDiff(ctx context.Context, m state.Mapping, st *snapshot.Staged, l layerSpec, base string) (man, bm *snapshot.Manifest, changed bool, err error) {
 	build := func(bm *snapshot.Manifest) error {
-		man, _, err = e.buildOnBase(ctx, st, l, bm)
+		man, _, _, err = e.buildOnBase(ctx, st, l, bm)
 		return err
 	}
 	if base == "" {

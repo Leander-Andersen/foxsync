@@ -26,8 +26,11 @@ const rq=(q)=>new Promise((ok,no)=>{q.onsuccess=()=>ok(q.result);q.onerror=()=>n
 async function db(){const q=indexedDB.open('v',1);q.onupgradeneeded=()=>q.result.createObjectStore('s');return rq(q)}
 async function opfs(set){const d=await navigator.storage.getDirectory();if(set){const h=await d.getFileHandle('f',{create:true});const w=await h.createWritable();await w.write(set);await w.close()}
  try{return await (await (await d.getFileHandle('f')).getFile()).text()}catch(e){if(e.name==='NotFoundError')return null;throw e}}
+// a value too large for the database itself (its own file in idb/N.files), and one that does not compress
+function noise(s){let h=1;for(const c of s)h=(h*31+c.charCodeAt(0))|0;h=h||1;const a=new Uint8Array(1500000);for(let i=0;i<a.length;i++){h^=h<<13;h^=h>>>17;h^=h<<5;a[i]=33+((h>>>0)%90)}return new TextDecoder().decode(a)}
 const H={
- async local(v){if(v)await browser.storage.local.set({state:v});return (await browser.storage.local.get('state')).state||null},
+ async local(v){if(v){await browser.storage.local.set({state:v});if(/[05]$/.test(v.rev))await browser.storage.local.set({big:{rev:v.rev,data:noise(v.rev)}})}
+  const g=await browser.storage.local.get(['state','big']);if(g.big&&g.big.data!==noise(g.big.rev))throw new Error('the large value is damaged');return g.state||null},
  async idb(v){const d=await db();if(v){const t=d.transaction('s','readwrite');t.objectStore('s').put({...v,blob:new Blob([v.rev.repeat(120000)])},'state');await new Promise((ok,no)=>{t.oncomplete=ok;t.onabort=()=>no(t.error||'aborted');t.onerror=(e)=>no(e.target.error||t.error||'error without a reason')})}
   const r=await rq(d.transaction('s').objectStore('s').get('state'));d.close();if(!r)return null;const x=await r.blob.text();return {rev:r.rev,keys:r.keys,blobok:x===r.rev.repeat(120000)}},
  async ls(v){if(v)localStorage.setItem('state',JSON.stringify(v));return JSON.parse(localStorage.getItem('state'))},
@@ -489,6 +492,7 @@ class World:
             self.proxy.cut(False)
             self.look_for_old_mix()
             c.bin, c.version = NEW, "current"
+            c.clean = False  # an update may commit once: files brought to the new version's form
             self.sync(c)
             c.start()
             try:
@@ -807,6 +811,7 @@ class World:
                 x.clean = False
                 self.look_for_old_mix()
                 x.bin, x.version = NEW, "current"
+                x.clean = False  # an update may commit once: files brought to the new version's form
                 self.log("  upgraded " + x.name)
 
     def close(self):

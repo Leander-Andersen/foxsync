@@ -290,15 +290,14 @@ func TestResolveCarriesFrozenEntries(t *testing.T) {
 	}
 }
 
-// With a folded merge (browser open) the commit goes on the stored base, so the entries come from that snapshot, not
-// from the folded manifest, which has none. The head is put back to the base, as a server restored from a backup would.
-func TestFoldedBaseCommitCarriesFrozenEntries(t *testing.T) {
+// While a merge waits for the browser to close, the server goes back to the version this computer has as its base (restored
+// from a backup). Nothing is committed on it: the sync says so, and choosing this computer's version is the way out.
+func TestAHeadThatWentBackIsRefusedWhileAMergeWaits(t *testing.T) {
 	r := newOldRig(t)
 	s := r.stick
 	r.sync(s.a, s.ma)
 	r.sync(s.b, s.mb)
 	release := holdProfileOpen(t, s.mb.Path)
-	defer release()
 	base, _ := s.b.St.Base(s.mb.Key(), "common")
 	setPWPref(t, s.ma, "from-a")
 	r.sync(s.a, s.ma)
@@ -310,13 +309,25 @@ func TestFoldedBaseCommitCarriesFrozenEntries(t *testing.T) {
 	want := r.frozen(base)
 	s.ms.heads[s.mb.LogicalID+"/common"] = base
 	wrPW(t, s.mb.Path, "chrome/userChrome.css", "/* B again */")
-	r.sync(s.b, s.mb)
+	for range 2 {
+		if _, refused := IsRollback(s.b.SyncProfile(s.ctx, s.mb).Err); !refused || s.head() != base {
+			t.Fatalf("refused %v, committed %v", refused, s.head() != base)
+		}
+	}
+	release()
+	if _, err := s.b.UseLocal(s.ctx, s.mb.LogicalID); err != nil {
+		t.Fatal(err)
+	}
 	if s.head() == base {
 		t.Fatal("nothing was committed")
 	}
 	if got := r.frozen(s.head()); got != want {
 		t.Errorf("entries changed:\n got  %s\n want %s", got, want)
 	}
+	if b, _ := os.ReadFile(filepath.Join(s.mb.Path, "chrome/userChrome.css")); string(b) != "/* B again */" {
+		t.Errorf("this computer's change: %q", b)
+	}
+	r.sync(s.b, s.mb)
 }
 
 // A computer whose base is gone from the server merges like a first transfer: the head's entries are carried, its own

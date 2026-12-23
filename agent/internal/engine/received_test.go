@@ -383,3 +383,268 @@ func TestUsingThisComputersCopyEndsTheRecord(t *testing.T) {
 		t.Fatal("the record stayed")
 	}
 }
+
+// Each request of a sync that applies something fails once, with a file that is kept (too large just then). Afterwards the
+// other computer changes everything again: what arrived here is never taken for a change made here, and the change of the
+// kept file is no conflict with a version it always had.
+func TestAFailedRequestWhileApplying(t *testing.T) {
+	all := func(w *fzWorld, v string) {
+		w.now = w.now.Add(time.Minute)
+		for _, it := range fzItems {
+			if it.name != "note-b" {
+				w.write(w.d[0], it, v)
+			}
+		}
+		w.round(w.d[0])
+	}
+	eachRequest(t, 30, func(t *testing.T, n int) {
+		w := newFzWorld(t)
+		a, b := w.d[0], w.d[1]
+		it := w.item("note-b")
+		p := filepath.Join(b.m.Path, filepath.FromSlash(it.disk()))
+		had, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		outgrow(t, p)
+		all(w, "w5")
+		w.failIn, w.failD = n, "B"
+		b.e.SyncProfile(w.ctx, b.m)
+		if w.failIn > 0 { // the sync needs fewer requests than that
+			if n <= 10 {
+				t.Fatalf("only %d requests: does this still test an apply?", n-1)
+			}
+			return
+		}
+		all(w, "w6")
+		w.put(b, it.disk(), had)
+		w.write(b, it, "w9")
+		w.round(b)
+		w.round(a)
+		w.round(b)
+		for i, d := range w.d[:2] {
+			for name, got := range w.read(d) {
+				if want := map[bool]string{true: "w9", false: "w6"}[name == it.name]; got != want {
+					t.Errorf("request %d failed: computer %d has %s %q, want %q", n, i, name, got, want)
+				}
+			}
+		}
+		w.noConflicts()
+	})
+}
+
+// Going back to an old version while a newer one is not here yet: it works, or nothing was changed. (It ended after the
+// files were written, and the next round undid it.)
+func TestAFailedRequestWhileGoingBack(t *testing.T) {
+	eachRequest(t, 20, func(t *testing.T, n int) {
+		w := newFzWorld(t)
+		a, b := w.d[0], w.d[1]
+		it := w.item("note-all")
+		old, err := a.e.API.Head(w.ctx, a.m.LogicalID, it.layer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.write(a, it, "w4")
+		w.round(a)
+		w.round(b)
+		w.write(a, it, "w5")
+		w.round(a)
+		w.failIn, w.failD = n, "B"
+		_, err = b.e.RestoreProfile(w.ctx, b.m, RestoreOpts{Snapshot: old})
+		if w.failIn > 0 {
+			if err != nil || n <= 5 {
+				t.Fatalf("%d requests: %v", n-1, err)
+			}
+			return
+		}
+		want, now := "w0", w.read(b)[it.name]
+		if err != nil {
+			if want = "w5"; now != "w4" { // nothing changed: the next round brings the newest version
+				t.Errorf("request %d failed (%v), and the file is %q", n, err, now)
+			}
+		}
+		w.round(b)
+		w.round(a)
+		for i, d := range w.d[:2] {
+			if got := w.read(d)[it.name]; got != want {
+				t.Errorf("request %d failed (%v): computer %d has %q, want %q", n, err, i, got, want)
+			}
+		}
+	})
+}
+
+// eachRequest runs f for the failure of request 1 to most, side by side.
+func eachRequest(t *testing.T, most int, f func(t *testing.T, n int)) {
+	t.Setenv("FOXSYNC_TEST", "1")
+	t.Setenv("FOXSYNC_TEST_MAX_FILE_BYTES", strconv.Itoa(keptLimit))
+	for n := 1; n <= most; n++ {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			t.Parallel()
+			f(t, n)
+		})
+	}
+}
+
+func (w *fzWorld) noConflicts() {
+	w.t.Helper()
+	a := w.d[0]
+	for _, layer := range []string{"common", "firefox"} {
+		head, err := a.e.API.Head(w.ctx, a.m.LogicalID, layer)
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		_, _, man, err := a.e.LoadManifest(w.ctx, a.m.LogicalID, layer, head)
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		for _, c := range man.Conflicts {
+			w.t.Errorf("conflict %s %s, though only one computer changed it", c.Kind, c.Key)
+		}
+	}
+}
+
+// The change of a file that had been kept is stored, but the answer is lost: the next change here follows on it.
+func TestAKeptFileAndALostAnswer(t *testing.T) {
+	for _, item := range []string{"addonfile-b", "note-b"} {
+		w := keptWorld(t)
+		a, b := w.d[0], w.d[1]
+		it := w.item(item)
+		p := filepath.Join(b.m.Path, filepath.FromSlash(it.disk()))
+		had, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		outgrow(t, p)
+		w.write(a, w.item("bookmark-all"), "w1")
+		w.write(a, w.item("note-all"), "w1")
+		w.round(a)
+		w.wantKept(w.round(b), it.disk())
+		w.put(b, it.disk(), had)
+		w.write(b, it, "w2")
+		w.drop = "B"
+		b.e.SyncProfile(w.ctx, b.m)
+		if w.drop != "" {
+			t.Fatal("no commit was stored")
+		}
+		w.write(b, it, "w3")
+		w.round(b)
+		w.round(a)
+		if got := w.read(a)[item]; got != "w3" {
+			t.Errorf("%s is %q on the other computer", item, got)
+		}
+		w.noConflicts()
+	}
+}
+
+// A file that was kept is deleted on the other computer. It is small again here while the browser is open: the merge has
+// nothing to add to the head, and what the head has must still come, however this computer goes on.
+func TestAMergeThatAddsNothingIsStillApplied(t *testing.T) {
+	for _, mode := range []string{"closed later", "a quiet round between", "saved before it closes"} {
+		t.Run(mode, func(t *testing.T) {
+			w := keptWorld(t)
+			a, b := w.d[0], w.d[1]
+			it := w.item("note-all")
+			p := filepath.Join(b.m.Path, filepath.FromSlash(it.disk()))
+			had, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			outgrow(t, p)
+			w.write(a, it, fzGone)
+			w.round(a)
+			w.wantKept(w.round(b), it.disk())
+			w.write(b, w.item("bookmark-c"), "w1") // its places.sqlite is the head's then: nothing else is left to send
+			w.round(b)
+			w.put(b, it.disk(), had)
+			head, _ := b.e.API.Head(w.ctx, b.m.LogicalID, it.layer)
+			closeBrowser := holdProfileOpen(t, b.m.Path)
+			w.round(b)
+			if now, _ := b.e.API.Head(w.ctx, b.m.LogicalID, it.layer); now != head {
+				t.Fatal("something was sent: this does not test a merge that adds nothing")
+			}
+			ps, err := b.e.StatusProfile(w.ctx, b.m, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, l := range ps.Layers {
+				if l.Waits != (l.Layer == it.layer) {
+					t.Errorf("status: %s waits %v", l.Layer, l.Waits)
+				}
+			}
+			open := *b.e
+			open.Keys = nil // the daemon's engine: only a scoped copy has a profile's keys
+			for _, v := range open.BuildVariantReports(w.ctx) {
+				if !v.PendingRemote {
+					t.Error("the server is told that nothing waits")
+				}
+			}
+			switch mode {
+			case "a quiet round between": // the second of them does not even read the files (index.go)
+				time.Sleep(2100 * time.Millisecond) // a file written just now is always read again
+				w.round(b)
+				if _, ok := b.e.fastUnchanged(w.ctx, b.m, b.e.loadIndex(b.m)); !ok {
+					t.Fatal("the files are read again: this does not test the shortcut")
+				}
+				w.round(b)
+			case "saved before it closes":
+				w.write(b, w.item("note-c"), "w3")
+				w.round(b)
+				w.round(a)
+			}
+			closeBrowser()
+			w.round(b)
+			w.round(a)
+			for i, d := range w.d[:2] {
+				if got := w.read(d)[it.name]; got != fzGone {
+					t.Errorf("computer %d has the deleted file again: %q", i, got)
+				}
+			}
+			for _, r := range w.round(b).Pushed {
+				if r.Status != StUnchanged {
+					t.Errorf("not settled: %s %s", r.Layer, r.Status)
+				}
+			}
+			w.noConflicts()
+		})
+	}
+}
+
+// The version this computer last synced is damaged on the server, or its content is gone: the synced version can still be
+// taken, and no failed try leaves a backup.
+func TestADamagedBaseDoesNotBlockTheSyncedVersion(t *testing.T) {
+	for _, layer := range []string{"common", "firefox"} {
+		for _, mode := range []string{"damaged", "gone"} {
+			t.Run(layer+" "+mode, func(t *testing.T) {
+				w := keptWorld(t)
+				a, b := w.d[0], w.d[1]
+				base, _ := b.e.St.Base(b.m.Key(), layer)
+				s, err := b.e.API.GetSnapshot(w.ctx, base)
+				if err != nil {
+					t.Fatal(err)
+				}
+				w.write(a, w.item("css-a"), "w5")
+				w.write(a, w.item("note-a"), "w5")
+				w.round(a)
+				w.ms.mu.Lock()
+				if mode == "gone" {
+					delete(w.ms.blobs, s.ManifestBlob)
+				} else {
+					c := slices.Clone(w.ms.blobs[s.ManifestBlob])
+					c[len(c)/2] ^= 1
+					w.ms.blobs[s.ManifestBlob] = c
+				}
+				w.ms.mu.Unlock()
+				dropCache(t, b.e)
+				if _, err := b.e.RestoreProfile(w.ctx, b.m, RestoreOpts{}); err != nil {
+					t.Fatal(err)
+				}
+				if got := w.read(b); got["css-a"] != "w5" || got["note-a"] != "w5" {
+					t.Errorf("css %q, note %q", got["css-a"], got["note-a"])
+				}
+				if o := b.e.SyncProfile(w.ctx, b.m); o.Err != nil {
+					t.Error(o.Err)
+				}
+			})
+		}
+	}
+}

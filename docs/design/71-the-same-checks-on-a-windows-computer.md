@@ -18,3 +18,12 @@ The test computer needs OpenSSH with PowerShell as its shell, Firefox, Waterfox 
 `scripts/windows/install-tools.ps1` installs (it includes the Visual C++ Redistributable, without which the Worker
 runtime crashes). Not covered: the tray, toasts, browser restart, and whatever needs a user logged on at the desktop
 (the logon task itself starts only then; the lifecycle test runs a copy of it with another logon type).
+
+## The lock after a restart
+
+A program that restarts itself after an update takes its lock (`daemon.lock`, `tray.lock`) only once the old process has
+ended. On Windows that is not enough: the system frees the locks of an ended process a moment later. Measured on Server
+2025 under load, 287 of 2400 hand-overs still found the lock held, for up to 25 ms. The background sync tried once, took
+that for "another one runs" and left without a word; it was then gone until the tray looked (every 5 minutes) or the next
+sign-in. `State.InstanceLock` therefore tries for 5 seconds. It also outlasts the programs that take the lock for an
+instant to see whether it is free (the tray, the GUI, `service.Ensure`).

@@ -1075,6 +1075,8 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 			for _, l := range s.Layers {
 				line := fmt.Sprintf("  %-9s base=%s head=%s pulled=%s", l.Layer, dash(l.Base), dash(l.Head), dash(l.Pulled))
 				switch {
+				case l.Base == l.Head && l.Waits:
+					line += "  [a merge waits to be written here]"
 				case l.Base == l.Head && l.Head != "":
 					line += "  [in sync]"
 				case l.Head != "" && l.Base != l.Head:
@@ -1244,7 +1246,8 @@ func (b bestEffort) Write(p []byte) (int, error) {
 }
 
 func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, pushEvery, pollEvery time.Duration, errw io.Writer) error {
-	unlock, err := st.TryLock("daemon.lock")
+	// asked at every try: whoever stops the background sync takes a free lock for "stopped" and withdraws the request
+	unlock, err := st.InstanceLock("daemon.lock", state.InstanceWait, func() bool { return service.StopRequested(st.Env) })
 	if err != nil {
 		if errors.Is(err, state.ErrLocked) {
 			fmt.Fprintln(errw, `ts=`+time.Now().UTC().Format(time.RFC3339)+` level=info msg="another daemon is running; exiting"`)
