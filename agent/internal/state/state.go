@@ -394,6 +394,22 @@ func (s *State) flock(name string, wait bool) (func(), error) {
 // TryLock is used to keep two sync runs (or a daemon and a CLI) from racing.
 func (s *State) TryLock(name string) (func(), error) { return s.flock(name, false) }
 
+// InstanceWait is how long a program that may run only once waits for its lock.
+const InstanceWait = 5 * time.Second
+
+// InstanceLock takes the lock of a program that may run only once. Held once does not mean that another one runs: the
+// tray, the GUI and the installer take daemon.lock for an instant to see whether it is free, and Windows frees the locks
+// of a process a moment after it counts as ended. A background sync that restarted itself after an update and gave up at
+// the first try was gone until the next sign-in.
+func (s *State) InstanceLock(name string, wait time.Duration) (func(), error) {
+	for end := time.Now().Add(wait); ; time.Sleep(50 * time.Millisecond) {
+		unlock, err := s.TryLock(name)
+		if !errors.Is(err, ErrLocked) || !time.Now().Before(end) {
+			return unlock, err
+		}
+	}
+}
+
 // ---- per (profile, layer) maps ----
 
 type kv map[string]string

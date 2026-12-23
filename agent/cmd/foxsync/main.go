@@ -1244,7 +1244,7 @@ func (b bestEffort) Write(p []byte) (int, error) {
 }
 
 func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, pushEvery, pollEvery time.Duration, errw io.Writer) error {
-	unlock, err := st.TryLock("daemon.lock")
+	unlock, err := st.InstanceLock("daemon.lock", state.InstanceWait)
 	if err != nil {
 		if errors.Is(err, state.ErrLocked) {
 			fmt.Fprintln(errw, `ts=`+time.Now().UTC().Format(time.RFC3339)+` level=info msg="another daemon is running; exiting"`)
