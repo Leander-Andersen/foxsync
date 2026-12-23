@@ -17,6 +17,7 @@ prof() { cat > "$1/prefs.js" <<'P'
 user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("datareporting.policy.dataSubmissionEnabled", false);
 user_pref("privacy.userContext.enabled", true);
+user_pref("permissions.isolateBy.userContext", true);
 user_pref("remote.prefs.recommended", false);
 user_pref("browser.startup.page", 0);
 P
@@ -107,6 +108,16 @@ check "B: cookies and site storage are unchanged" test "$(data $PB)" = "$db"
 ob=$(ff $PB); has "B: its data is in Shop and Food and nowhere else" "$ob" Shop Food
 oa=$(ff $PA); has "A: its data is in Work and Bank and nowhere else" "$oa" Work Bank
 check "A and B list the same containers" test "$(python3 -I -c 'import json,sys;print(sorted(json.loads(sys.argv[1])))' "$oa")" = "$(python3 -I -c 'import json,sys;print(sorted(json.loads(sys.argv[1])))' "$ob")"
+
+echo "##### 4. B allows the website something in Shop; A has Shop under another number"
+b sync | sc; a sync | sc; b sync | sc
+ob=$(ff $PB mark Shop -); b sync | sc; a sync | sc
+oa=$(ff $PA)
+check "A and B number Shop differently" test "$(num "$oa" Shop)" != "$(num "$ob" Shop)"
+perms() { python3 -I -c 'import json,sys;print(sorted(n for n,d in json.loads(sys.argv[1]).items() if d["perm"]))' "$1"; }
+check "B: the permission is in Shop only" test "$(perms "$ob")" = "['Shop']"
+check "A: the permission is in Shop only" test "$(perms "$oa")" = "['Shop']"
+echo "      $(perms "$ob") $(perms "$oa")"
 b sync | sc; a sync | sc
 check "A: no conflicts" bash -c "FOXSYNC_HOME=$HOMEA $FS conflicts | grep -q '^no conflicts'"
 check "B: no conflicts" bash -c "FOXSYNC_HOME=$HOMEB $FS conflicts | grep -q '^no conflicts'"

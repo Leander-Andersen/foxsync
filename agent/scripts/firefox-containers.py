@@ -2,11 +2,12 @@
 """Containers in a REAL Firefox (headless, scratch profile). Used by e2e-containers.sh (DESIGN section 68).
 
   firefox-containers.py serve <port>                              the test website, until killed
-  firefox-containers.py run <firefox> <profile> <port> [make <name> <value> | put <name> <value>]...
+  firefox-containers.py run <firefox> <profile> <port> [make <name> <value> | put <name> <value> | mark <name> -]...
   firefox-containers.py hold <firefox> <profile> <port> <dir> [...]   the same, then stay open until <dir>/stop exists
                                                                   (<dir>/ready is written when the browser is up)
 Prints one JSON line: {"<container name>": {"id": n, "cookie": v, "ls": v, "idb": v, "cache": v, "opfs": v, "sw": n}}, the
-container "" being no container; "ids" of a container are its number in containers.json."""
+container "" being no container; "ids" of a container are its number in containers.json. mark gives the website a
+permission in the container; "perm" says whether a container has that permission."""
 import http.server, json, os, shutil, signal, subprocess, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -33,6 +34,10 @@ MAKE = """const [name,done]=arguments;const {ContextualIdentityService:C}=Chrome
 if(name)C.create(name,'fingerprint','blue');done(C.getPublicIdentities().filter(i=>i.name).map(i=>[i.name,i.userContextId]))"""
 OPEN = """const [url,id,done]=arguments;const t=gBrowser.addTab(url,{userContextId:id,triggeringPrincipal:Services.scriptSecurityManager.getSystemPrincipal()});
 gBrowser.selectedTab=t;done(true)"""
+PERM = """const [url,id,set,done]=arguments;const S=Services.scriptSecurityManager;
+const p=S.createContentPrincipal(Services.io.newURI(url),{userContextId:id});
+if(set)Services.perms.addFromPrincipal(p,'desktop-notification',Services.perms.ALLOW_ACTION);
+done(Services.perms.testExactPermissionFromPrincipal(p,'desktop-notification')===Services.perms.ALLOW_ACTION)"""
 CALL = """const [op,v,done]=arguments;const w=window.wrappedJSObject||window;
 (async()=>{for(let i=0;i<100&&!w.get;i++)await new Promise(r=>setTimeout(r,100));return await w[op](v)})().then(r=>done(JSON.stringify(r===undefined?null:r)),e=>done(JSON.stringify({err:String(e)})))"""
 
@@ -112,11 +117,15 @@ def browser(firefox, profile, port, actions, hold=None):
         m.cmd("WebDriver:SetTimeouts", {"script": 30000})
         for op, name, value in actions:
             ids = dict(m.js("chrome", MAKE, name if op == "make" else None))
-            in_container(m, url, ids[name], "put", value)
+            if op == "mark":
+                m.js("chrome", PERM, url, ids[name], True)
+            else:
+                in_container(m, url, ids[name], "put", value)
         ids = dict(m.js("chrome", MAKE, None))
         out = {}
         for name, ctx in [("", 0)] + sorted(ids.items()):
-            out[name] = dict(in_container(m, url, ctx, "get"), id=ctx)
+            got = in_container(m, url, ctx, "get")
+            out[name] = dict(got, id=ctx, perm=m.js("chrome", PERM, url, ctx, False))
         print(json.dumps(out, sort_keys=True), flush=True)
         if hold:
             open(os.path.join(hold, "ready"), "w").close()
