@@ -81,8 +81,11 @@ func (e *Engine) noteApplied(ctx context.Context, m state.Mapping, applied map[s
 		var old *snapshot.Manifest
 		if base, _ := e.St.Base(m.Key(), l.Name); base != "" && (len(kept) > 0 || held) {
 			if old, _ = e.loadFolded(m, l.Name, base); old == nil {
-				// a base that cannot be loaded leaves old nil: "had nothing", which can only end in keeping both
-				if _, _, old, err = e.LoadManifest(ctx, m.LogicalID, l.Name, base); err != nil {
+				// A base that is gone for good leaves old nil: "had nothing", which can only end in keeping both. A failed
+				// request does not: the base stays where it is, and the next round finds the head's content here already.
+				if _, _, old, err = e.LoadManifest(ctx, m.LogicalID, l.Name, base); err != nil && !snapshotUnreadable(err) {
+					return fmt.Errorf("the last synced snapshot of %s cannot be loaded: %w", l.Name, err)
+				} else if err != nil {
 					e.warnf("the last synced snapshot of %s cannot be loaded: %v", l.Name, err)
 					old = nil
 				}

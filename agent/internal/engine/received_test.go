@@ -383,3 +383,49 @@ func TestUsingThisComputersCopyEndsTheRecord(t *testing.T) {
 		t.Fatal("the record stayed")
 	}
 }
+
+// A request that fails while a version is applied over a file that is kept (soon after, that file is small again and
+// changed here): what this computer had is still known, so its change is no conflict with a version it always had.
+func TestAKeptFileAndAFailedRequest(t *testing.T) {
+	for n := 1; ; n++ {
+		w := keptWorld(t)
+		a, b := w.d[0], w.d[1]
+		it := w.item("note-b")
+		p := filepath.Join(b.m.Path, filepath.FromSlash(it.disk()))
+		had, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		outgrow(t, p)
+		w.write(a, w.item("note-all"), "w5")
+		w.round(a)
+		w.failIn, w.failD = n, "B"
+		b.e.SyncProfile(w.ctx, b.m)
+		if w.failIn > 0 { // the sync needs fewer requests than that
+			if n < 10 {
+				t.Fatalf("only %d requests: does this still test an apply?", n-1)
+			}
+			return
+		}
+		w.put(b, it.disk(), had)
+		w.write(b, it, "w9")
+		w.round(b)
+		w.round(a)
+		if got := w.read(a)[it.name]; got != "w9" {
+			t.Errorf("request %d failed: the other computer has %q", n, got)
+		}
+		for _, layer := range []string{"common", "firefox"} {
+			head, err := a.e.API.Head(w.ctx, a.m.LogicalID, layer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, man, err := a.e.LoadManifest(w.ctx, a.m.LogicalID, layer, head)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, c := range man.Conflicts {
+				t.Errorf("request %d failed: conflict %s %s, though only one computer changed it", n, c.Kind, c.Key)
+			}
+		}
+	}
+}
