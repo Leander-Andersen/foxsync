@@ -332,6 +332,10 @@ func TestContainersListStartsOverUnderAnEditedDefault(t *testing.T) {
 	w.settled()
 	w.reset(0, ffESR(5, ""))
 	w.sync(0, 1, 0, 1)
+	// at home under its own number it stays Firefox's own, in the person's language: no name is written for it
+	if doc, _ := ctRead(t, w.d[1]); slices.ContainsFunc(doc.Identities, func(c ctEntry) bool { return c.ID == 4 && c.Name != "" }) {
+		t.Errorf("computer B: %s", w.list(1))
+	}
 	for i := range w.d {
 		if l := w.list(i); !strings.Contains(l, `"Rad"`) || !strings.Contains(l, `"Shop"`) || !strings.Contains(l, "user-context-shopping") {
 			t.Errorf("computer %s: %s", fzDev2Name(i), l)

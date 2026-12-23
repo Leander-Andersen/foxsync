@@ -1347,14 +1347,16 @@ func TestFuzzConflicts(t *testing.T) {
 // ctDisk is a container file as the test reads it; tag is a field the merge carries along, so a container stays
 // recognisable through renames and renumbering.
 type ctDisk struct {
-	Last       int64 `json:"lastUserContextId"`
-	Version    int   `json:"version"`
-	Identities []struct {
-		ID   int64  `json:"userContextId"`
-		Name string `json:"name"`
-		Tag  string `json:"tag"`
-		L10n string `json:"l10nId"`
-	} `json:"identities"`
+	Last       int64     `json:"lastUserContextId"`
+	Version    int       `json:"version"`
+	Identities []ctEntry `json:"identities"`
+}
+
+type ctEntry struct {
+	ID   int64  `json:"userContextId"`
+	Name string `json:"name"`
+	Tag  string `json:"tag"`
+	L10n string `json:"l10nId"`
 }
 
 func ctRead(t *testing.T, d *fzDev) (doc ctDisk, raw map[string]any) {
@@ -1413,6 +1415,7 @@ func TestFuzzContainers(t *testing.T) {
 	if os.Getenv("FOXSYNC_FUZZ_SEED") != "" {
 		n = 1
 	}
+	from = fzEnv("FOXSYNC_FUZZ_CONTAINER_FROM", from) // a range that does not start at 1
 	for seed := from; seed < from+n; seed++ {
 		t.Run(strconv.Itoa(seed), func(t *testing.T) {
 			t.Parallel()
@@ -1512,7 +1515,7 @@ func fzContainers(t *testing.T, seed int64) {
 	var history []string
 	serial := 0
 	// what every name ever given stands for: names are unique, so they say which data belongs under them
-	of := map[string]string{"Home": "home", "nt-1": "t-1", "nt-2": "t-2", "d1": "d1", "d2": "d2", "d3": "d3", "d4": "d4"}
+	of := map[string]string{"Home": "home", "nt-1": "t-1", "nt-2": "t-2", "d1": "d1", "d2": "d2", "d3": "d3", "d4": "d4", "Personal": "d1", "Work": "d2", "Banking": "d3", "Shopping": "d4"}
 	// called is what a container is known by here: Firefox's own unedited ones have no name
 	called := func(id int64, name, l10n string) string {
 		if name != "" {
@@ -1638,6 +1641,73 @@ func fzContainers(t *testing.T, seed int64) {
 	login := func(x *fzDev, id int64, tag string) {
 		serial++
 		ctCookies(t, x, `INSERT INTO moz_cookies (originAttributes, name, value) VALUES (?,?,?)`, fmt.Sprintf("^userContextId=%d", id), fmt.Sprint("c", serial), tag)
+	}
+	// note records what a step of an older version did (was: listed before it; nil: not an older version)
+	note := func(x *fzDev, was map[string]string) {
+		if was == nil {
+			return
+		}
+		now := listed(x)
+		for _, side := range []string{"own ", "head "} {
+			still := map[string]bool{}
+			for k, tag := range now {
+				if strings.HasPrefix(k, side) {
+					still[tag] = true
+				}
+			}
+			for k, tag := range was {
+				if !strings.HasPrefix(k, side) || still[tag] {
+					continue
+				}
+				gone[tag] = true
+				if now[k] != "" && now[k] != tag {
+					pair[[2]string{tag, now[k]}] = true
+				}
+			}
+		}
+	}
+	// often, what a normal update from such a version looks like: two computers have each made a container of their own,
+	// and are updated one after the other
+	if b7 && pick.Intn(3) > 0 {
+		order := pick.Perm(3)
+		first, second := order[0], order[1]
+		add := func(k int) {
+			x := d[k]
+			doc, raw := ctRead(t, x)
+			serial++
+			tag := fmt.Sprint("t", serial)
+			made[tag], of["n"+tag] = true, tag
+			raw["identities"] = append(raw["identities"].([]any), map[string]any{"userContextId": doc.Last + 1, "name": "n" + tag, "tag": tag})
+			raw["lastUserContextId"] = doc.Last + 1
+			asFirefox(k, raw)
+			ctWrite(t, x, raw)
+			login(x, doc.Last+1, tag)
+		}
+		step := func(k int) {
+			var was map[string]string
+			if d[k].e.plainContainers {
+				was = listed(d[k])
+			}
+			untouched(d[k], func() { sync(d[k]) })
+			note(d[k], was)
+			check()
+		}
+		add(first)
+		add(second)
+		history = append(history, fmt.Sprintf("start: %s and %s each make one, %s is updated first", fzDev2Name(first), fzDev2Name(second), fzDev2Name(first)))
+		if !(first == 2 && old) {
+			d[first].e.plainContainers = false
+		}
+		step(first)
+		if pick.Intn(2) == 0 {
+			step(second)
+			step(first)
+		}
+		if !(second == 2 && old) {
+			d[second].e.plainContainers = false
+		}
+		step(second)
+		step(first)
 	}
 	var updateAt [4]int
 	if b7 {
@@ -1818,25 +1888,8 @@ func fzContainers(t *testing.T, seed int64) {
 			forgot = true
 			x.e.St.DropFoldedAll(x.m.Key())
 		}
-		if was != nil && op != "delete" && op != "rename" {
-			now := listed(x)
-			for _, side := range []string{"own ", "head "} {
-				still := map[string]bool{}
-				for k, tag := range now {
-					if strings.HasPrefix(k, side) {
-						still[tag] = true
-					}
-				}
-				for k, tag := range was {
-					if !strings.HasPrefix(k, side) || still[tag] {
-						continue
-					}
-					gone[tag] = true
-					if now[k] != "" && now[k] != tag {
-						pair[[2]string{tag, now[k]}] = true
-					}
-				}
-			}
+		if op != "delete" && op != "rename" {
+			note(x, was)
 		}
 		for j, y := range d {
 			if y.open {
@@ -1892,8 +1945,12 @@ func fzContainers(t *testing.T, seed int64) {
 	for i, x := range d {
 		doc, _ := ctRead(t, x)
 		var have []string
+		english := map[string]bool{"Personal": true, "Work": true, "Banking": true, "Shopping": true}
 		seen := map[string]int{}
 		for _, c := range doc.Identities {
+			if english[c.Name] {
+				c.Name = "" // Firefox's own, named where it has a number above 4
+			}
 			have = append(have, c.Name) // every computer has its own numbers
 			seen[of[called(c.ID, c.Name, c.L10n)]]++
 		}
@@ -1906,7 +1963,12 @@ func fzContainers(t *testing.T, seed int64) {
 		for tag := range made {
 			// one too many only when nothing can tell: a lost record, an old version or the update from one (no record yet),
 			// together with a rename, a deletion elsewhere or a replaced version
-			if seen[tag] == 0 && !removed && !stripped && !deleted[tag] && !gone[tag] && !old || seen[tag] > 1 && !(forgot && (renamed[tag] || removed || deleted[tag]) || (old || b7) && (renamed[tag] || removed || forgot)) {
+			// an older version that stays in the group and puts this one's name on another by number leaves a second one
+			over := false
+			for p := range pair {
+				over = over || old && p[1] == tag
+			}
+			if seen[tag] == 0 && !removed && !stripped && !deleted[tag] && !gone[tag] && !old || seen[tag] > 1 && !(over && seen[tag] == 2) && !(forgot && (renamed[tag] || removed || deleted[tag]) || (old || b7) && (renamed[tag] || removed || forgot)) {
 				t.Errorf("computer %s: container %s is there %d times (forgot %v removed %v renamed %v old %v): %v", fzDev2Name(i), tag, seen[tag], forgot, removed, renamed[tag], old, have)
 			}
 		}
