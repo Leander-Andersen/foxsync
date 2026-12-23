@@ -299,12 +299,12 @@ func (e *Engine) syncOnce(ctx context.Context, m state.Mapping) SyncOutcome {
 	defer unlock()
 	if live, _ := inUse(m.Path); !live && !isChromium(m) {
 		snapshot.RemoveLeftovers(m.Path)
-		n, warns := snapshot.RepairExtStorage(m.Path) // left by versions up to 0.11.0-b.6 (DESIGN section 63)
+		n, warns := snapshot.RepairExtStorage(m.Path) // left by versions up to 0.11.0-b.7 (DESIGN sections 63 and 77)
 		for _, w := range warns {
 			e.warnf("%s", w)
 		}
 		if n > 0 {
-			e.warnf("repaired the storage of %d add-on folder(s): they named another computer's add-on, which can stop websites and add-ons from saving data", n)
+			e.warnf("repaired the storage of %d add-on folder(s): they named another computer's add-on or were written by a newer browser, which can stop websites and add-ons from reading or saving data", n)
 		}
 	}
 	res, err := e.PushProfile(ctx, m)

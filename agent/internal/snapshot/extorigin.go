@@ -74,7 +74,8 @@ func metaIsFor(path, uuid string) bool {
 	return err == nil && strings.EqualFold(originUUID(b), uuid)
 }
 
-// RepairExtStorage makes the files in every extension storage folder name the UUID of that folder. The browser must be
+// RepairExtStorage makes the files in every extension storage folder name the UUID of that folder, and brings databases
+// that a newer browser wrote to the form this profile's browser can open (DESIGN section 77). The browser must be
 // closed. Folders that are right are only read. It returns how many folders it changed; a file that cannot be changed is
 // reported and does not stop the others.
 func RepairExtStorage(profileDir string) (repaired int, warnings []string) {
@@ -83,6 +84,7 @@ func RepairExtStorage(profileDir string) (repaired int, warnings []string) {
 	if err != nil {
 		return 0, nil
 	}
+	older := writesOlderIDB(profileDir)
 	for _, de := range ents {
 		rest, ok := strings.CutPrefix(de.Name(), "moz-extension+++")
 		if !ok || !de.IsDir() {
@@ -109,6 +111,13 @@ func RepairExtStorage(profileDir string) (repaired int, warnings []string) {
 						continue
 					}
 					changed = true
+				}
+				if older && sub == "idb" && headerLayout(p) == idbLayoutNew {
+					ok, err := olderOnDisk(profileDir, p)
+					if err != nil {
+						fail(p, err)
+					}
+					changed = changed || ok
 				}
 			}
 		}
