@@ -156,7 +156,11 @@ func Readable(profileDir string, f IDBFormat) bool {
 		var h [4]byte // user_version, in the file header
 		if r, err := os.Open(p); err == nil {
 			if _, err := r.ReadAt(h[:], 60); err == nil || err == io.EOF {
-				layout = layout || int(binary.BigEndian.Uint32(h[:])>>4) >= f.Layout
+				have := int(binary.BigEndian.Uint32(h[:]) >> 4)
+				layout = layout || have >= f.Layout
+				// the values of a layout this agent does not know are not read, but its browser is later than any that
+				// writes an earlier layout, whatever version that one wrote
+				version = version || have > max(f.Layout, idbLayoutNew)
 			}
 			r.Close()
 		}

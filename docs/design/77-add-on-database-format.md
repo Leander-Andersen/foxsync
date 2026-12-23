@@ -20,6 +20,9 @@ the kind it had. Blobs are never touched.
   instead of keeping that entry, so agents that do not translate can read it again, and comparing stops costing a
   translation every round. Large value files are compared piece by piece.
 
+A database of layout 27 with a damaged page cannot be read in full, so it counts as one that cannot be translated: it is
+left out of the snapshot with a warning, and where an older agent uploaded it, it replaces nothing.
+
 Every value that is understood is translated; one that is not (damaged, no header) stays as it is, and the browser fails
 on that value alone. Only the header differs, with one exception: for `ImageData` the body differs too (Firefox 162
 writes 88 bytes where older ones expect 80), so an older browser cannot read such a value, nor `getAll` a store that
@@ -29,7 +32,8 @@ base's copy is carried) and the rest of the profile syncs.
 ## Held databases
 
 **A newer form** (layout above 27 or value version above 9) is synced as it is. It is written only into a profile whose
-browser can read it: one of its own databases already has that layout and value version. Which Gecko version a future
+browser can read it: one of its own databases already has that layout and value version. A database of its own in
+a later layout than foxsync knows proves the version too: that browser is later than every writer of an earlier layout. Which Gecko version a future
 format needs cannot be known in advance, so the databases of the profile are the only evidence. After an update this can
 take until the browser has written a value in the new form; until then the database stays held.
 

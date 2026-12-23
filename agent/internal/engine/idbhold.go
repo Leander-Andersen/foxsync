@@ -236,13 +236,21 @@ func (e *Engine) idbFormat(ctx context.Context, unit string, files map[string]sn
 	if err := fetch(db, files[unit+".sqlite"]); err != nil {
 		return f, fmt.Errorf("read a synced add-on database: %w", err)
 	}
+	var missed error
 	_, f, err = snapshot.OlderIDB(db, func(n string) string {
 		entry, ok := files[unit+".files/"+n]
-		if p := filepath.Join(dir, "value"); ok && fetch(p, entry) == nil {
-			return p
+		if !ok || missed != nil {
+			return ""
 		}
-		return ""
+		p := filepath.Join(dir, "value")
+		if missed = fetch(p, entry); missed != nil {
+			return ""
+		}
+		return p
 	})
+	if missed != nil { // its format may be the newer one: decide when it can be read
+		return f, fmt.Errorf("read a value of a synced add-on database: %w", missed)
+	}
 	if err != nil {
 		return snapshot.IDBFormat{}, nil // not translatable here: the apply decides
 	}
