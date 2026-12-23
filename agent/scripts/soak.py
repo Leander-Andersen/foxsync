@@ -573,7 +573,8 @@ class World:
                 bad = []
             if bad and bad[0]["id"].startswith("server."):  # once more: the proxy was just brought back
                 rc, out = c.agent("doctor", "--json")
-                bad = [x for x in json.loads(out[out.index("{"):out.rindex("}") + 1])["results"] if x["status"] == "FAIL" and not x["id"].startswith("install.")]
+                bad = [x for x in json.loads(out[out.index("{"):out.rindex("}") + 1])["results"] if x["status"] == "FAIL" and not x["id"].startswith("install.")
+                       and not (POLICY_UNSIGNED and x["id"] == "server.policy_signature")]
             c.start()
             try:
                 states[c.name] = self.observe(c)
@@ -774,6 +775,14 @@ class Web(http.server.BaseHTTPRequestHandler):
         self.send_response(200); self.send_header("content-type", "text/html"); self.end_headers(); self.wfile.write(PAGE)
 
 
+def policy_unsigned():
+    """The policy of this tree was changed after it was last signed; the release signs it (release.sh)."""
+    when = [subprocess.run(["git", "log", "-1", "--format=%ct", "--", f], cwd=os.path.join(REPO, "policy"), capture_output=True, text=True).stdout.strip()
+            for f in ("default.json", "default.json.sig")]
+    return all(when) and int(when[0]) > int(when[1])
+
+
+POLICY_UNSIGNED = policy_unsigned()
 SEEN = {}
 results_soft = []
 
@@ -895,4 +904,5 @@ def main():
     sys.exit(1 if fails or new else 0)
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -52,8 +52,7 @@ func TestPermissionsMergeRowByRow(t *testing.T) {
 	t.Parallel()
 	r := newStickRig(t)
 	permDB(t, r.ma, perm("https://a.example", "geo", "1", "0", "100"), perm("moz-extension://"+testUUIDA, "storage", "1", "0", "100"))
-	syncBoth(t, r) // B takes A's
-	syncBoth(t, r)
+	joined(t, r) // B takes A's
 	permDB(t, r.mb, `DELETE FROM moz_perms`, perm("https://a.example", "geo", "1", "0", "100"), perm("moz-extension://"+testUUIDB, "storage", "1", "0", "200"), perm("https://s.example", "popup", "1", "2", "200"))
 	permDB(t, r.ma, perm("moz-extension://"+testUUIDA, "idb", "1", "0", "300"))
 	syncBoth(t, r)
