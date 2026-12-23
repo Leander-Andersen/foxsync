@@ -40,6 +40,8 @@ type Options struct {
 	// Rules: rule kind -> "auto" | "ask" (RuleKinds; absent = the kind's default). A kind set to "ask" is merged the
 	// same way (the profile keeps working) but its conflict entries need the owner instead of being auto-resolved.
 	Rules map[string]string
+	// PlainContainers merges containers.json by number, as versions before container ids did (tests of them).
+	PlainContainers bool
 	// When the local and the remote changes were made, if the manifests do not say (Manifest.ChangedAt): LocalAts per
 	// rule kind, else LocalAt, else Now; RemoteAt (the commit time of the remote head) for the remote side. "Newest
 	// wins" compares them; at an equal second the larger value wins, so every computer picks the same one.
@@ -268,10 +270,14 @@ type Result struct {
 	Notes    []string // things the merge could not do fully, to be logged (a keyword that clashed)
 	Manifest *snapshot.Manifest
 	NewBlobs map[string][]byte // id -> plaintext, to be uploaded before the commit
+	// Renumber: containers of the local side that got another number, local -> in Manifest (DESIGN section 68). The
+	// computer's cookies and site data still are under the local number.
+	Renumber map[int64]int64
 	New      []snapshot.ConflictEntry
 }
 
 type merger struct {
+	renumber           map[int64]int64
 	skipFile           func(string) bool
 	o                  Options
 	newBlob            map[string][]byte
@@ -385,7 +391,7 @@ func Merge(base, local, remote *snapshot.Manifest, o Options) (*Result, error) {
 	}
 	out.Decided = mergeDecidedLists(base.Decided, remote.Decided, local.Decided)
 	out.Conflicts = dropSkipped(DropDecided(mergeConflictLists(base.Conflicts, remote.Conflicts, local.Conflicts, m.out, o.Now, o.RemoteServerAt), out.Decided), local)
-	return &Result{Manifest: out, NewBlobs: m.newBlob, New: m.out, Notes: m.notes}, nil
+	return &Result{Manifest: out, NewBlobs: m.newBlob, New: m.out, Notes: m.notes, Renumber: m.renumber}, nil
 }
 
 const (

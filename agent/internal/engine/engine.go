@@ -40,6 +40,8 @@ type Conflict struct {
 	// BaseM, when set, is the merge base instead of the manifest of Base: the local manifest an earlier merge already
 	// folded into the history (DESIGN section 55). Base stays the real snapshot id (merge_parent).
 	BaseM *snapshot.Manifest
+	// Committed is told the merged manifest once the server holds it (DESIGN section 68).
+	Committed func(*snapshot.Manifest)
 	// Committing, when set, is told the manifest blob of a merge right before it is committed (see pendingcommit.go).
 	Committing func(manifestBlob string)
 }
@@ -59,15 +61,17 @@ type NoMerge struct{}
 func (NoMerge) Resolve(context.Context, *Engine, Conflict) (string, error) { return "", ErrConflict }
 
 type Engine struct {
-	St     *state.State
-	Cfg    *state.Config
-	API    *api.Client
-	Keys   *crypt.Keys // keys of ONE profile; only set on the copy returned by scoped()
-	ks     *keyState   // the account keyring as this device sees it
-	Pol    *policy.Policy
-	Merger Merger
-	Out    io.Writer
-	Err    io.Writer
+	plainContainers bool    // tests: behave like a version before container ids
+	memRec          *[]byte // set while comparing: the record of the containers is kept here, not on disk
+	St              *state.State
+	Cfg             *state.Config
+	API             *api.Client
+	Keys            *crypt.Keys // keys of ONE profile; only set on the copy returned by scoped()
+	ks              *keyState   // the account keyring as this device sees it
+	Pol             *policy.Policy
+	Merger          Merger
+	Out             io.Writer
+	Err             io.Writer
 	// readOnly is set on the engine NewReadOnly returns: nothing is written under the data folder or into a profile,
 	// and staging goes to tmp. stageCtx ends a long staging early.
 	readOnly bool

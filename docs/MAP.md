@@ -22,6 +22,7 @@ is the index of all sections. It grew by release: a later section wins over an e
 |---|---|---|
 | what syncs and what never does | `policy/default.json` (then `go generate ./internal/policy`), `internal/policy` | 6, 35, 61, 63, 72 |
 | add-ons and their data | `snapshot/extorigin.go`, `snapshot/idbformat.go`, `snapshot/idbunit.go`, `merge/extensions.go`, `merge/samedb.go`, `policy/passwordmanagers.go` | 57, 61, 63, 77 |
+| containers and their numbers | `merge/{keyed,containers,containerids}.go`, `engine/containers.go`, `snapshot/containernum.go` | 68 |
 | bookmarks | `internal/places`, `merge/bookmarks.go` | 37, 59, 64 |
 | conflicts, deciding and remembering | `merge/`, `engine/{conflictrules,folded,merger,uiapi}.go`, `ui/src/views/Conflicts.tsx` | 46, 50, 55-58, 73 |
 | finding browsers and profiles, Profile Groups | `internal/discover`, `engine/manage.go` | 13, 23, 27 |

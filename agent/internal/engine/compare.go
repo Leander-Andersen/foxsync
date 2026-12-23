@@ -30,7 +30,11 @@ type LocalState struct {
 func (e *Engine) CompareProfile(ctx context.Context, m state.Mapping, keys *crypt.Keys) (layers map[string]LocalState, warnings, notes []string, err error) {
 	c := *e
 	c.Keys, c.stageCtx = keys, ctx
-	st, err := c.stage(m, nil)
+	cmp, err := c.comparing(ctx, m)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	st, err := cmp.stage(m, nil)
 	if err != nil {
 		return nil, nil, nil, err
 	}

@@ -155,6 +155,9 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	if err := e.mayApply(m, o.seen); err != nil {
 		return nil, err
 	}
+	if err := e.identifyContainers(ctx, m); err != nil {
+		return nil, err
+	}
 	// The file index describes the files as they are now. It is dropped (the files change under it), but this restore
 	// still uses it: files whose stat signature still matches need not be copied and hashed again (PF-8).
 	idx := e.loadIndex(m)
@@ -183,6 +186,17 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 		_ = os.Remove(backup) // nothing was changed, so this copy says nothing the profile does not
 		return nil, err
 	}
+	// the snapshot in this profile's own container numbers; cookies and site data stay where they are
+	containers, err := e.applyContainers(ctx, m, layers)
+	if err != nil {
+		return nil, fmt.Errorf("restore failed part-way (backup: %s): %w", backup, err)
+	}
+	for rel, why := range containers.keep {
+		if unstageable == nil {
+			unstageable = map[string]string{}
+		}
+		unstageable[rel] = why
+	}
 	// only now: a refused apply must not have pushed an older copy out
 	e.rotateBackups(m.LogicalID, keptBackups)
 	materialise := snapshot.Materialise
@@ -190,8 +204,13 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 		materialise = snapshot.MaterialiseChromium
 	}
 	res, err := materialise(snapshot.ApplyInput{
-		ProfileDir: m.Path, Pol: e.Pol, Layers: layers, Platform: e.PlatformVersions(),
-		Blob:      func(id string) ([]byte, error) { return e.blob(ctx, id) },
+		ProfileDir: m.Path, Pol: e.Pol, Layers: containers.layers, Platform: e.PlatformVersions(),
+		Blob: func(id string) ([]byte, error) {
+			if b, ok := containers.blobs[id]; ok {
+				return b, nil
+			}
+			return e.blob(ctx, id)
+		},
 		Unchanged: unchangedOnDisk(m.Path, idx), Unstageable: unstageable,
 	})
 	if err != nil {
@@ -251,6 +270,9 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 			return nil, err
 		}
 		_ = e.St.SetPulled(m.Key(), layer, base)
+	}
+	if containers.kept > 0 {
+		delete(fingerprint, policy.Common) // this computer has containers the snapshot lacks: the next push sends them
 	}
 	e.recordApplied(ctx, m, fingerprint, layers, pre, idx, left)
 	_ = e.St.SetTime("apply", m.Key(), time.Now().UnixMilli())

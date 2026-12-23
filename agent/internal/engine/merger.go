@@ -95,7 +95,7 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 		if sn, serr := e.API.GetSnapshot(ctx, remote); serr == nil {
 			serverAt = sn.CreatedAt / 1000
 		}
-		res, err := merge.Merge(baseM, c.Local, remoteM, merge.Options{Store: st, Now: time.Now().Unix(), MaxChunk: crypt.ChunkSize, TmpDir: e.St.TmpDir(), Rules: rules, RemoteAt: remoteM.CreatedAt, RemoteServerAt: serverAt, ServerNow: api.ServerNow()})
+		res, err := merge.Merge(baseM, c.Local, remoteM, merge.Options{Store: st, Now: time.Now().Unix(), MaxChunk: crypt.ChunkSize, TmpDir: e.St.TmpDir(), Rules: rules, RemoteAt: remoteM.CreatedAt, RemoteServerAt: serverAt, ServerNow: api.ServerNow(), PlainContainers: e.plainContainers})
 		if err != nil {
 			return "", fmt.Errorf("merge: %w", err)
 		}
@@ -107,6 +107,9 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 		}
 		for _, n := range res.Notes {
 			e.warnf("merge: %s", n)
+		}
+		if len(res.Renumber) > 0 {
+			return "", &renumberedError{res.Renumber}
 		}
 		gens := []int64{remoteM.Gen}
 		if baseM != nil {
@@ -122,6 +125,7 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 		// its old base and would otherwise commit an identical snapshot every interval, each one forcing the others to
 		// restore and back up.
 		if nothingToCommit(raw, rraw, res.New) && !merge.HealsLists(res.Manifest, remoteM) {
+			c.committed(res.Manifest)
 			return remote, nil
 		}
 		// the head's password manager entries, not this computer's or the base's: the head is what every agent compares with
@@ -147,6 +151,7 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 		id, err := e.API.Commit(ctx, c.ProfileID, c.Layer, req)
 		if err == nil {
 			e.noteCommitted(c.ProfileID, c.Layer, res.Manifest)
+			c.committed(res.Manifest)
 			return id, nil
 		}
 		var ae *api.APIError
@@ -198,4 +203,10 @@ func (e *Engine) uploadMerged(ctx context.Context, res *merge.Result, raw []byte
 // so it is committed even when the content is the head's.
 func nothingToCommit(raw, remoteRaw []byte, fresh []snapshot.ConflictEntry) bool {
 	return len(fresh) == 0 && string(snapshot.Canonical(raw)) == string(snapshot.Canonical(remoteRaw))
+}
+
+func (c Conflict) committed(man *snapshot.Manifest) {
+	if c.Committed != nil {
+		c.Committed(man)
+	}
 }

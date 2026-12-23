@@ -123,6 +123,12 @@ func (e *Engine) pushProfile(ctx context.Context, m state.Mapping) ([]LayerResul
 	if err := e.St.MkdirData(e.St.TmpDir()); err != nil {
 		return nil, err
 	}
+	if err := e.identifyContainers(ctx, m); err != nil {
+		return nil, err
+	}
+	if err := e.leaveGap(m); err != nil {
+		return nil, err
+	}
 	files, err := snapshot.TakeSeen(m.Path, e.Pol, isChromium(m))
 	if err != nil {
 		return nil, fmt.Errorf("snapshot %s: %w", m.Path, err)
@@ -143,8 +149,12 @@ func (e *Engine) pushProfile(ctx context.Context, m state.Mapping) ([]LayerResul
 	res, err := e.pushStaged(ctx, m, idx, seen)
 	if err != nil {
 		e.St.DropIndex(m.Key()) // any doubt: the next round starts from scratch
-		if errors.Is(err, errStaleIndex) {
-			return e.pushStaged(ctx, m, nil, seen)
+		// after a renumbering or an addition of containers, which this push wrote itself; the head can move again between the rounds
+		for i := 0; i < 4 && errors.Is(err, errStaleIndex); i++ {
+			if files, terr := snapshot.TakeSeen(m.Path, e.Pol, isChromium(m)); terr == nil {
+				seen = &seenProfile{files: files}
+			}
+			res, err = e.pushStaged(ctx, m, nil, seen)
 		}
 	}
 	return res, err
@@ -239,6 +249,11 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 			lostBase, base, baseRaw, baseM = true, "", nil, nil
 		}
 	}
+	if l.Target == policy.Common && baseM != nil {
+		if err := e.alignContainers(ctx, m, st, baseM, head == base && folded == nil); err != nil {
+			return res, err
+		}
+	}
 	man, refs, err := e.buildOnBase(ctx, st, l, baseM)
 	if err != nil {
 		return res, err
@@ -246,6 +261,9 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	e.carryBase(m, st, l, man, baseM)
 	res.Deferred = st.DeferredFor(l.Target)
 	res.Skipped = st.SkippedFor(l.Target)
+	if l.Target == policy.Common && !isChromium(m) {
+		res.Skipped = append(res.Skipped, e.containerNotice(m)...)
+	}
 	// remembered per profile and layer: plain `status` and the GUI show it, the daemon logs only changes
 	res.SkippedBefore, _ = e.St.SetSkipped(m.Key(), l.Name, res.Skipped)
 	res.Files, res.Bytes = len(man.Files), man.Size()
@@ -362,8 +380,16 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 			noBaseOK = noBaseOK || own
 		}
 		mid, merr := e.Merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: base, RemoteHead: remote, Local: man, Refs: refs, LostBase: noBaseOK, BaseM: mergeOn,
-			Committing: func(manID string) { e.notePending(m, l.Name, storedBase, manID, raw) }})
+			Committing: func(manID string) { e.notePending(m, l.Name, storedBase, manID, raw) },
+			Committed:  func(res *snapshot.Manifest) { e.noteCommittedContainers(ctx, m, res) }})
 		if merr != nil {
+			var re *renumberedError
+			if errors.As(merr, &re) {
+				if err := e.takeRenumbering(m, re.ren); err != nil {
+					return res, err
+				}
+				return res, errStaleIndex
+			}
 			if !errors.Is(merr, ErrConflict) {
 				return res, merr
 			}
@@ -427,6 +453,9 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	}
 	e.noteCommitted(m.LogicalID, l.Name, man)
 	e.noteRules(m, l.Name, st, man, man)
+	if l.Target == policy.Common {
+		e.noteCommittedContainers(ctx, m, man)
+	}
 	if err := e.St.SetBase(m.Key(), l.Name, id); err != nil {
 		return res, err
 	}
@@ -511,7 +540,7 @@ func SkippedChanges(res []LayerResult) (fresh, recovered []string) {
 			}
 		}
 		for _, w := range r.SkippedBefore {
-			if f := skippedFile(w); !now[f] {
+			if f := skippedFile(w); !now[f] && !isContainerNotice(f) {
 				recovered = append(recovered, f)
 			}
 		}
@@ -724,8 +753,20 @@ func (e *Engine) stage(m state.Mapping, idx *snapshot.FileIndex) (*snapshot.Stag
 	if isChromium(m) {
 		return snapshot.StageChromium(m.Path, dir, e.Pol, opts)
 	}
+	rec, _ := e.loadContainers(m)
+	if rec.differs() {
+		idx = idx.Numbered() // the index knows these files as they were translated last time
+	}
 	opts.Platform, opts.Index = e.PlatformVersions(), idx
-	return snapshot.StageWith(m.Path, dir, e.Pol, opts)
+	st, err := snapshot.StageWith(m.Path, dir, e.Pol, opts)
+	if err != nil {
+		return nil, err
+	}
+	if err := e.translateStaged(m, st, rec); err != nil {
+		st.Cleanup()
+		return nil, err
+	}
+	return st, nil
 }
 
 // isChromium says whether a linked profile belongs to the Chromium family (DESIGN section 53).
