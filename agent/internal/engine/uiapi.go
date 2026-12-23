@@ -404,7 +404,7 @@ func (e *Engine) Conflicts(ctx context.Context, lid string) ([]ConflictView, err
 			return nil, err
 		}
 		broken, _ := e.oldUnits(ctx, layer, man, func(string) bool { return true }) // a failed download: resolving looks again
-		for _, c := range merge.DropDecided(man.Conflicts, man.Decided) { // an entry the owner decided stays hidden, whatever an old agent re-opened; twins count once
+		for _, c := range merge.DropDecided(man.Conflicts, man.Decided) {           // an entry the owner decided stays hidden, whatever an old agent re-opened; twins count once
 			if c.Decided() {
 				continue // a decision of the owner, kept only to remember the loser (DESIGN section 55)
 			}
