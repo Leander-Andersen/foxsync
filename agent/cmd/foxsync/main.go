@@ -1244,7 +1244,8 @@ func (b bestEffort) Write(p []byte) (int, error) {
 }
 
 func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, pushEvery, pollEvery time.Duration, errw io.Writer) error {
-	unlock, err := st.InstanceLock("daemon.lock", state.InstanceWait)
+	// asked at every try: whoever stops the background sync takes a free lock for "stopped" and withdraws the request
+	unlock, err := st.InstanceLock("daemon.lock", state.InstanceWait, func() bool { return service.StopRequested(st.Env) })
 	if err != nil {
 		if errors.Is(err, state.ErrLocked) {
 			fmt.Fprintln(errw, `ts=`+time.Now().UTC().Format(time.RFC3339)+` level=info msg="another daemon is running; exiting"`)

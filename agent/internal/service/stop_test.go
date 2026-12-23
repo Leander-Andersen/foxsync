@@ -165,3 +165,39 @@ func TestWindowsMessagesHaveNoLinuxWords(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A start that still waits for the lock of the one being stopped leaves too, it does not take over from it.
+func TestStopWhileAStartWaits(t *testing.T) {
+	for i := 14; i < 22; i++ { // it frees the lock just between two looks of the one who stops
+		env := fakeWindows(t)
+		st := &state.State{Env: env}
+		old, err := st.TryLock("daemon.lock")
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() { // the old one leaves when asked, a moment later
+			for !StopRequested(env) {
+				time.Sleep(5 * time.Millisecond)
+			}
+			time.Sleep(time.Duration(200+i*11) * time.Millisecond)
+			old()
+		}()
+		ran := make(chan bool, 1)
+		go func() { // the first lines of the background sync
+			unlock, err := st.InstanceLock("daemon.lock", state.InstanceWait, func() bool { return StopRequested(env) })
+			if err != nil {
+				ran <- false
+				return
+			}
+			ran <- !StopRequested(env)
+			unlock()
+		}()
+		time.Sleep(20 * time.Millisecond)
+		if stopped, err := StopBackground(env, "x"); err != nil || !stopped {
+			t.Fatal(stopped, err)
+		}
+		if <-ran {
+			t.Fatalf("try %d: stopped, and the waiting one runs", i)
+		}
+	}
+}
