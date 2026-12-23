@@ -13,3 +13,7 @@ computer, because the stray file synced on.
   list drops the field.
 - Stray files that are already in a profile stay: foxsync does not judge stored data. Firefox removes the one in its
   way when the save fails.
+
+The same rule holds for a push while the browser runs: when a unit's database is locked and therefore taken from the
+base, its other files are taken from the base too (left out when the base has none). Before, the old database was
+committed beside the blob files of the moment.

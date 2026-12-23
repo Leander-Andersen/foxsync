@@ -152,7 +152,7 @@ func (m *merger) keepUnits(id string, sides map[string]string, added []snapshot.
 	for _, databases := range []bool{true, false} {
 		for i := range added {
 			k, ok := strings.CutPrefix(added[i].Key, id+"/")
-			side, unit := sides[k], StorageUnit(k)
+			side, unit := sides[k], snapshot.StorageUnit(k)
 			if !ok || side == "" || added[i].Kind != "extension-file" || done[unit] || databases && !strings.HasSuffix(k, ".sqlite") {
 				continue
 			}
@@ -162,7 +162,7 @@ func (m *merger) keepUnits(id string, sides map[string]string, added []snapshot.
 				loser = r
 			}
 			for key, f := range loser.Storage {
-				if StorageUnit(key) == unit {
+				if snapshot.StorageUnit(key) == unit {
 					if added[i].Unit == nil {
 						added[i].Unit = map[string]snapshot.FileEntry{}
 					}
@@ -171,21 +171,6 @@ func (m *merger) keepUnits(id string, sides map[string]string, added []snapshot.
 			}
 		}
 	}
-}
-
-// StorageUnit names the files that are only valid together: an IndexedDB database and its blob files, the Cache storage, the
-// localStorage. "" for a file that stands alone.
-func StorageUnit(k string) string {
-	attrs, rel, _ := strings.Cut(k, "|")
-	top, rest, _ := strings.Cut(rel, "/")
-	switch top {
-	case "cache", "ls":
-		return attrs + "|" + top
-	case "idb":
-		name, _, _ := strings.Cut(rest, "/")
-		return attrs + "|idb/" + strings.TrimSuffix(strings.TrimSuffix(name, ".sqlite"), ".files")
-	}
-	return ""
 }
 
 // storageUnits finds the units that both sides changed and decides each as a whole: file by file, one computer's database
@@ -199,7 +184,7 @@ func (m *merger) storageUnits(id string, b, l, r *snapshot.ExtRecord) map[string
 	}
 	us := map[string]*unit{}
 	for _, k := range keysOf(b.Storage, l.Storage, r.Storage) {
-		name := StorageUnit(k)
+		name := snapshot.StorageUnit(k)
 		if name == "" {
 			continue
 		}

@@ -757,6 +757,7 @@ func (s *Staged) mapDeferredExt(uuids map[string]string) {
 // neither an add nor a delete, and a later push (once the lock is gone) adds it. An absent path is
 // otherwise a deletion, which is why the base entry must be carried and never dropped.
 func (s *Staged) CarryDeferred(man, base *Manifest, target string) {
+	s.carryDeferredUnits(man, base)
 	if base == nil {
 		return
 	}
@@ -822,20 +823,6 @@ func (s *Staged) CarryDeferred(man, base *Manifest, target string) {
 		}
 		if be, ok := base.Files[d.Rel]; ok {
 			man.Files[d.Rel] = be
-		}
-	}
-	for id, keys := range s.deferredExt {
-		rec, brec := man.Extensions[id], base.Extensions[id]
-		if rec == nil || brec == nil {
-			continue
-		}
-		for _, k := range keys {
-			if be, ok := brec.Storage[k]; ok {
-				if rec.Storage == nil {
-					rec.Storage = map[string]FileEntry{}
-				}
-				rec.Storage[k] = be
-			}
 		}
 	}
 }

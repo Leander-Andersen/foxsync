@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"foxsync/internal/merge"
 	"foxsync/internal/snapshot"
 )
 
@@ -18,7 +17,7 @@ func unitOf(c snapshot.ConflictEntry) (id, unit string) {
 		return "", ""
 	}
 	id, rel, _ := strings.Cut(c.Key, "/")
-	return id, merge.StorageUnit(rel)
+	return id, snapshot.StorageUnit(rel)
 }
 
 // unitPicks extends the picks to every entry the same merge recorded for a picked entry's unit.
@@ -63,7 +62,7 @@ func swapUnits(man *snapshot.Manifest, decided []snapshot.ConflictEntry) {
 		nr := *rec
 		nr.Storage = map[string]snapshot.FileEntry{}
 		for k, f := range rec.Storage {
-			if merge.StorageUnit(k) != key[1] {
+			if snapshot.StorageUnit(k) != key[1] {
 				nr.Storage[k] = f
 			}
 		}
