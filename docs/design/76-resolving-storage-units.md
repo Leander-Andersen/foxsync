@@ -19,3 +19,7 @@ computer, because the stray file synced on.
 The same rule holds for a push while the browser runs: when a unit's database is locked and therefore taken from the
 base, its other files are taken from the base too (left out when the base has none). Before, the old database was
 committed beside the blob files of the moment.
+
+An agent from before this section drops `unit` when it carries an entry. It is not put back from another copy of the
+entry: the server may have removed those files meanwhile, and a commit that names a missing file is refused (422) every
+time. "Use the other side" then still swaps every listed file, but may leave one that only the replaced side had.
