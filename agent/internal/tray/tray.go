@@ -162,30 +162,37 @@ func (r *runner) status() Status {
 	return Compute(r.o.St, time.Now(), sy, lf)
 }
 
+// addItem adds a menu entry that keeps one click while the tray is busy; systray itself drops a click nobody waits for.
+func addItem(title, tooltip string) *systray.MenuItem {
+	m := systray.AddMenuItem(title, tooltip)
+	m.ClickedCh = make(chan struct{}, 1)
+	return m
+}
+
 func (r *runner) onReady() {
 	systray.SetTitle("foxsync")
 	systray.SetOnTapped(r.openGUI)
-	line := systray.AddMenuItem("foxsync", "")
+	line := addItem("foxsync", "")
 	line.Disable()
 	systray.AddSeparator()
-	open := systray.AddMenuItem("Open foxsync", "Open the foxsync window in your browser")
-	copyLink := systray.AddMenuItem("Copy link to foxsync", "Copy a one-time address of the foxsync window, to open it in another browser")
-	syncNow := systray.AddMenuItem("Sync now", "Sync every linked profile now")
-	pause := systray.AddMenuItem("Pause syncing", "Stop background syncing until resumed")
-	install := systray.AddMenuItem("Update available", "Install the new foxsync version")
+	open := addItem("Open foxsync", "Open the foxsync window in your browser")
+	copyLink := addItem("Copy link to foxsync", "Copy a one-time address of the foxsync window, to open it in another browser")
+	syncNow := addItem("Sync now", "Sync every linked profile now")
+	pause := addItem("Pause syncing", "Stop background syncing until resumed")
+	install := addItem("Update available", "Install the new foxsync version")
 	install.Hide()
-	review := systray.AddMenuItem("A synced profile was deleted — review", "A synced profile was deleted from the server; open foxsync to keep or trash its local copy")
+	review := addItem("A synced profile was deleted — review", "A synced profile was deleted from the server; open foxsync to keep or trash its local copy")
 	review.Hide()
-	keyReview := systray.AddMenuItem("An unconfirmed key was offered — review", "The server offered an encryption key this computer does not trust; open foxsync to compare its check code")
+	keyReview := addItem("An unconfirmed key was offered — review", "The server offered an encryption key this computer does not trust; open foxsync to compare its check code")
 	keyReview.Hide()
 	// computers waiting for this computer's key (a few slots; the GUI lists them all)
 	var shares [3]*systray.MenuItem
 	for i := range shares {
-		shares[i] = systray.AddMenuItem("Share key…", "Open foxsync's Devices page to share the encryption key")
+		shares[i] = addItem("Share key…", "Open foxsync's Devices page to share the encryption key")
 		shares[i].Hide()
 	}
 	systray.AddSeparator()
-	quit := systray.AddMenuItem("Quit tray", "Remove this icon (syncing keeps running)")
+	quit := addItem("Quit tray", "Remove this icon (syncing keeps running)")
 
 	var lastKind, lastLine, lastPause, lastOffer, lastWaiting string
 	reviewShown, keyReviewShown := false, false
