@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 
@@ -473,6 +475,7 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
+		databases := map[string][]idbPart{} // unit -> files, written together (idbunit.go)
 		for _, key := range keys {
 			attrs, rel, err := SplitStorageKey(key)
 			if err != nil {
@@ -500,11 +503,35 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 				written[dst] = true // this profile's own is right, and holds its own access times
 				continue
 			}
+			if unit := StorageUnit(key); strings.Contains(unit, "|idb/") {
+				databases[unit] = append(databases[unit], idbPart{key, full, dst, r.Storage[key]})
+				written[dst] = true
+				continue
+			}
 			if err := writeEntry(in, dst, rel, r.Storage[key], policy.Result{}); err != nil {
 				return nil, fmt.Errorf("extension %s storage: %w", id, err)
 			}
 			written[dst] = true
 			res.Written++
+		}
+		held := map[string]bool{} // databases in a newer form: they stay as they are, not received (DESIGN section 77)
+		for _, unit := range slices.Sorted(maps.Keys(databases)) {
+			parts := databases[unit]
+			isHeld, err := writeIDB(in, parts)
+			if err != nil {
+				return nil, fmt.Errorf("extension %s storage: %w", id, err)
+			}
+			if !isHeld {
+				res.Written += len(parts)
+				continue
+			}
+			held[unit] = true
+			for _, p := range parts {
+				res.KeptPaths = append(res.KeptPaths, "storage/default/moz-extension+++"+u+strings.Replace(p.key, "|", "/", 1))
+			}
+		}
+		if len(held) > 0 {
+			res.Warnings = append(res.Warnings, "the data of the add-on "+addonName(id, r)+" was written by a newer browser than this one; this computer keeps its own until the browser is updated")
 		}
 		// files of this extension's storage that the snapshot does not have go away
 		for _, d := range storageDirs(in.ProfileDir, u) {
@@ -516,6 +543,16 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 						}
 						if k.kept(filepath.ToSlash(pr)) {
 							return nil
+						}
+						if below, err := filepath.Rel(d, p); err == nil {
+							_, attrs, _ := strings.Cut(filepath.Base(d), "^")
+							if attrs != "" {
+								attrs = "^" + attrs
+							}
+							if held[StorageUnit(attrs+"|"+filepath.ToSlash(below))] {
+								res.KeptPaths = append(res.KeptPaths, filepath.ToSlash(pr))
+								return nil
+							}
 						}
 					}
 					if os.Remove(p) == nil {

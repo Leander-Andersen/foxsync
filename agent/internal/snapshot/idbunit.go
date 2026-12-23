@@ -1,0 +1,237 @@
+package snapshot
+
+import (
+	"database/sql"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"foxsync/internal/extcompat"
+	"foxsync/internal/fsutil"
+	"foxsync/internal/policy"
+	"foxsync/internal/testknob"
+)
+
+// addonIDB splits the path of a file of an add-on's IndexedDB: the database it belongs to and, for a file of its .files
+// folder, the file id ("" for the database itself). ok is false for anything else.
+func addonIDB(rel string) (db, id string, ok bool) {
+	_, below, isExt := splitExtStorageRel(rel)
+	rest, isIDB := strings.CutPrefix(below, "idb/")
+	if !isExt || !isIDB {
+		return "", "", false
+	}
+	name, file, nested := strings.Cut(rest, "/")
+	if !nested {
+		return rel, "", strings.HasSuffix(name, ".sqlite")
+	}
+	dir, isFiles := strings.CutSuffix(name, ".files")
+	if !isFiles || !isFileID(file) {
+		return "", "", false
+	}
+	return strings.TrimSuffix(rel, name+"/"+file) + dir + ".sqlite", file, true
+}
+
+// olderStorage brings the staged copies of the add-ons' databases to the older form (idbformat.go). A database the
+// index stands in for was brought there when it was staged; its value files are only looked at again when one of them
+// was copied anew.
+func (s *Staged) olderStorage(profileDir string, files map[string]*StagedFile) error {
+	if testknob.On() && os.Getenv("FOXSYNC_TEST_IDB_AS_IS") == "1" {
+		return nil // stands in for an older agent, which uploads what the browser wrote
+	}
+	units := map[string]map[string]*StagedFile{}
+	for rel, f := range files {
+		if db, id, ok := addonIDB(rel); ok && f.StagePath != "" {
+			if units[db] == nil {
+				units[db] = map[string]*StagedFile{}
+			}
+			units[db][id] = f
+		}
+	}
+	for dbRel, staged := range units {
+		get := func(id string) string {
+			if f := staged[id]; f != nil {
+				return f.StagePath
+			}
+			return ""
+		}
+		var changed []*StagedFile
+		if db := staged[""]; db != nil {
+			before := sizesAndTimes(staged)
+			ok, _, err := OlderIDB(db.StagePath, get)
+			if err != nil {
+				return fmt.Errorf("bring %s to the older database format: %w", dbRel, err)
+			}
+			if ok {
+				after := sizesAndTimes(staged)
+				for id, f := range staged {
+					if id == "" || after[id] != before[id] {
+						changed = append(changed, f)
+					}
+				}
+			}
+		} else if values := liveValues(filepath.Join(profileDir, filepath.FromSlash(dbRel))); values != nil {
+			for id, f := range staged {
+				if values[id] {
+					ok, err := OlderValueFile(f.StagePath)
+					if err != nil {
+						return err
+					}
+					if ok {
+						changed = append(changed, f)
+					}
+				}
+			}
+		}
+		for _, f := range changed {
+			fi, err := os.Stat(f.StagePath)
+			if err != nil {
+				return err
+			}
+			f.Size, f.Plain = fi.Size(), false
+		}
+	}
+	return nil
+}
+
+func sizesAndTimes(m map[string]*StagedFile) map[string]string {
+	out := map[string]string{}
+	for id, f := range m {
+		if fi, err := os.Stat(f.StagePath); err == nil {
+			out[id] = fmt.Sprint(fi.Size(), fi.ModTime().UnixNano())
+		}
+	}
+	return out
+}
+
+func readOnlyDB(path string) (*sql.DB, error) {
+	return sql.Open("sqlite", fsutil.SQLiteURI(path, url.Values{"mode": {"ro"}, "immutable": {"1"}}))
+}
+
+// liveValues are the ids of the value files a database in the profile lists.
+func liveValues(path string) map[string]bool {
+	db, err := readOnlyDB(path)
+	if err != nil {
+		return nil
+	}
+	defer db.Close()
+	q, err := db.Query(`SELECT data, file_ids FROM object_data WHERE typeof(data)='integer'`)
+	if err != nil {
+		return nil
+	}
+	defer q.Close()
+	out := map[string]bool{}
+	for q.Next() {
+		var data int64
+		var ids sql.NullString
+		if q.Scan(&data, &ids) == nil {
+			if id, ok := externalValue(data, ids.String); ok {
+				out[id] = true
+			}
+		}
+	}
+	return out
+}
+
+// canRead says whether the browser of the profile reads a database in a form foxsync does not know: one of its own
+// databases has that layout (and value version) already, or, for what Firefox 161 writes, it last ran as 161 or later.
+func canRead(profileDir string, f IDBFormat) bool {
+	if f.Layout <= idbLayoutNew && f.Version <= cloneVersion {
+		major, _, _ := strings.Cut(extcompat.PlatformVersion(profileDir), ".")
+		if n, _ := strconv.Atoi(major); n >= 161 {
+			return true
+		}
+	}
+	dbs, _ := filepath.Glob(filepath.Join(profileDir, "storage", "*", "*", "idb", "*.sqlite"))
+	layout, version := false, f.Version <= cloneVersion
+	for _, p := range dbs {
+		var h [4]byte // user_version, in the file header
+		if r, err := os.Open(p); err == nil {
+			if _, err := r.ReadAt(h[:], 60); err == nil || err == io.EOF {
+				layout = layout || int(binary.BigEndian.Uint32(h[:])>>4) >= f.Layout
+			}
+			r.Close()
+		}
+		if !version {
+			if db, err := readOnlyDB(p); err == nil {
+				have, _, _ := scanIDB(db, nil)
+				version = have.Version >= f.Version
+				db.Close()
+			}
+		}
+	}
+	return layout && version
+}
+
+type idbPart struct {
+	key, rel, dst string
+	entry         FileEntry
+}
+
+// writeIDB writes one database and its files: all of them into a folder of their own first, brought to the older form
+// there, then moved into place. held: the database is in a form the browser of this profile may not read; nothing of it
+// was written.
+func writeIDB(in ApplyInput, parts []idbPart) (held bool, err error) {
+	tmp, err := os.MkdirTemp(in.ProfileDir, ".foxsync-tmp-")
+	if err != nil {
+		return false, err
+	}
+	defer os.RemoveAll(tmp)
+	at := make([]string, len(parts))
+	ids := map[string]string{}
+	db := ""
+	for i, p := range parts {
+		at[i] = filepath.Join(tmp, strconv.Itoa(i))
+		if err := writeEntry(in, at[i], p.rel, p.entry, policy.Result{}); err != nil {
+			return false, err
+		}
+		if _, id, ok := addonIDB(p.rel); ok && id != "" {
+			ids[id] = at[i]
+		} else if ok {
+			db = at[i]
+		}
+	}
+	if db != "" {
+		mt, _ := os.Stat(db)
+		_, f, err := OlderIDB(db, func(id string) string { return ids[id] })
+		if err != nil {
+			return false, err
+		}
+		if f.newer() && !canRead(in.ProfileDir, f) {
+			return true, nil
+		}
+		if mt != nil {
+			_ = os.Chtimes(db, mt.ModTime(), mt.ModTime())
+		}
+	}
+	for i, p := range parts {
+		if policy.IsSQLiteName(p.rel) {
+			for _, side := range []string{"-wal", "-shm", "-journal"} {
+				_ = os.Remove(p.dst + side)
+			}
+		}
+		if err := os.Chtimes(at[i], timeUnix(p.entry.MTime), timeUnix(p.entry.MTime)); err != nil {
+			return false, err
+		}
+		if err := fsutil.Rename(at[i], p.dst); err != nil {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
+// addonName is what the add-on calls itself, for a warning.
+func addonName(id string, r *ExtRecord) string {
+	var l struct {
+		Name string `json:"name"`
+	}
+	if json.Unmarshal(r.Entry["defaultLocale"], &l) == nil && l.Name != "" {
+		return l.Name
+	}
+	return id
+}
