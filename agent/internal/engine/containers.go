@@ -10,7 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 
 	"foxsync/internal/fsutil"
 	"foxsync/internal/merge"
@@ -47,7 +49,8 @@ func (c containerState) startedOver(disk *merge.ContainerDoc) bool {
 // and what is missing is no deletion.
 func (c *containerState) forget() {
 	for l, s := range c.Slots {
-		if l < 0 || l > 4 {
+		// Firefox's own are what they were; a number 1-4 that held an edited container holds Firefox's own again
+		if l < 1 || l > 4 || s.ID != "default-"+strconv.FormatInt(l, 10) {
 			c.Above(l)
 			c.Above(s.Synced)
 			delete(c.Slots, l)
@@ -149,6 +152,7 @@ func (e *Engine) manifestContainers(ctx context.Context, man *snapshot.Manifest)
 	if err != nil {
 		return nil, nil // damaged: never applied
 	}
+	d.Canonical()
 	return d, nil
 }
 
@@ -318,12 +322,17 @@ func (e *Engine) leaveGap(m state.Mapping) error {
 			disk.Raise(n)
 		}
 	}
-	err := e.writeList(m, &rec, disk)
-	if errors.As(err, new(*ErrInUse)) {
-		return nil
+	// without the gap a list started over may go unnoticed, but the sync itself needs no write here
+	if err := e.writeList(m, &rec, disk); err != nil && !errors.As(err, new(*ErrInUse)) {
+		if _, said := gapWarned.LoadOrStore(m.Path, true); !said {
+			e.warnf("%s: the list of containers could not be written: %v", m.Path, err)
+		}
 	}
-	return err
+	return nil
 }
+
+// gapWarned: the profiles leaveGap has complained about since the program started.
+var gapWarned sync.Map
 
 // writeList writes the profile's containers.json and keeps the record in step: the record first, with nothing in it
 // marked as "was here" that is not in the file yet. A browser that started meanwhile gets the old file back.
@@ -334,6 +343,9 @@ func (e *Engine) writeList(m state.Mapping, rec *containerState, doc *merge.Cont
 	path := filepath.Join(m.Path, containersFile)
 	old, readErr := os.ReadFile(path)
 	had := diskContainers(m.Path)
+	if had != nil && had != doc {
+		doc.LocalForm(had)
+	}
 	doc.Raise(merge.ListGap)
 	// what did not get into the file stands for nothing here: the browser gives such a number to a container of its own
 	undo := func() error {
@@ -390,6 +402,7 @@ func (e *Engine) translateStaged(m state.Mapping, st *snapshot.Staged, rec conta
 		rec.Above(doc.Ceiling())
 		rec.Last = doc.Ceiling()
 		doc.Unfloor()
+		doc.Canonical()
 		ids := map[int64]string{}
 		for _, n := range doc.Numbers() {
 			ids[n] = rec.idOf(n, doc)
@@ -469,7 +482,8 @@ func (e *Engine) alignContainers(ctx context.Context, m state.Mapping, st *snaps
 	}
 	if doc == nil {
 		// gone at the first sync after the update, when no record says it was there: no deletion
-		if _, had := baseM.Files[containersFile]; had && st.Files[containersFile] == nil && diskContainers(m.Path) == nil {
+		_, err := os.Lstat(filepath.Join(m.Path, containersFile)) // a damaged one has its line already
+		if _, had := baseM.Files[containersFile]; had && st.Files[containersFile] == nil && errors.Is(err, fs.ErrNotExist) {
 			st.LeaveOut(containersFile, policy.Common, "it is missing")
 		}
 		return nil
@@ -771,7 +785,7 @@ func (e *Engine) applyContainers(ctx context.Context, m state.Mapping, layers ma
 		}
 		final.Raise(max(last, rec.Top, merge.ListGap))
 		if disk != nil {
-			final.KeepVersion(disk)
+			final.LocalForm(disk)
 		}
 		whole = final
 	}

@@ -1353,6 +1353,7 @@ type ctDisk struct {
 		ID   int64  `json:"userContextId"`
 		Name string `json:"name"`
 		Tag  string `json:"tag"`
+		L10n string `json:"l10nId"`
 	} `json:"identities"`
 }
 
@@ -1455,11 +1456,23 @@ func fzContainers(t *testing.T, seed int64) {
 	}))
 	t.Cleanup(srv.Close)
 	var d [4]*fzDev // the last one is a second profile of computer A, bound to the same synced profile
-	made := map[string]bool{}
-	start := `{"version":5,"lastUserContextId":5,"identities":[{"userContextId":1,"name":"Home","tag":"home"}]}`
+	// some computers run Firefox 162, the others an older one; one of those is upgraded half way
+	pick := rand.New(rand.NewSource(seed + 1<<40))
+	is162 := [3]bool{pick.Intn(2) == 0, pick.Intn(2) == 0, pick.Intn(2) == 0}
+	upgraded := pick.Intn(3)
+	firefox := func(i int) bool { return is162[i%3] } // d[3] is computer A's second profile
+	made := map[string]bool{"d1": true, "d2": true, "d3": true, "d4": true, "home": true}
+	more := []string{`{"userContextId":6,"name":"Home","tag":"home"}`}
 	if b7 {
-		start = `{"version":5,"lastUserContextId":7,"identities":[{"userContextId":1,"name":"Home","tag":"home"},{"userContextId":6,"name":"nt-1","tag":"t-1"},{"userContextId":7,"name":"nt-2","tag":"t-2"}]}`
+		more = append(more, `{"userContextId":7,"name":"nt-1","tag":"t-1"}`, `{"userContextId":8,"name":"nt-2","tag":"t-2"}`)
 		made["t-1"], made["t-2"] = true, true
+	}
+	list := func(last int, new162 bool, more ...string) string {
+		extra := strings.Join(append([]string{""}, more...), ",")
+		if new162 {
+			return ffList(9, last, `{"userContextId":1},{"userContextId":2},{"userContextId":3},{"userContextId":4}`+extra, "", nil)
+		}
+		return ffList(5, last, `{"userContextId":1,"l10nId":"user-context-personal"},{"userContextId":2,"l10nId":"user-context-work"},{"userContextId":3,"l10nId":"user-context-banking"},{"userContextId":4,"l10nId":"user-context-shopping"}`+extra, "", nil)
 	}
 	for i := range d {
 		var e *Engine
@@ -1473,7 +1486,7 @@ func fzContainers(t *testing.T, seed int64) {
 		}
 		d[i] = &fzDev{e: e, m: m}
 		e.plainContainers = i == 2 && old || b7
-		if err := os.WriteFile(filepath.Join(m.Path, "containers.json"), []byte(start), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(m.Path, "containers.json"), []byte(list(5+len(more), firefox(i), more...)), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		ctCookies(t, d[i], `CREATE TABLE moz_cookies (id INTEGER PRIMARY KEY, originAttributes TEXT, name TEXT, value TEXT, UNIQUE (originAttributes, name))`)
@@ -1492,14 +1505,46 @@ func fzContainers(t *testing.T, seed int64) {
 			t.Fatal(err)
 		}
 		if b7 {
-			ctCookies(t, d[i], `INSERT INTO moz_cookies (originAttributes, name, value) VALUES ('^userContextId=6','a','t-1'), ('^userContextId=7','b','t-2')`)
+			ctCookies(t, d[i], `INSERT INTO moz_cookies (originAttributes, name, value) VALUES ('^userContextId=7','a','t-1'), ('^userContextId=8','b','t-2')`)
 		}
 	}
 	r := rand.New(rand.NewSource(seed))
 	var history []string
 	serial := 0
 	// what every name ever given stands for: names are unique, so they say which data belongs under them
-	of := map[string]string{"Home": "home", "nt-1": "t-1", "nt-2": "t-2"}
+	of := map[string]string{"Home": "home", "nt-1": "t-1", "nt-2": "t-2", "d1": "d1", "d2": "d2", "d3": "d3", "d4": "d4"}
+	// called is what a container is known by here: Firefox's own unedited ones have no name
+	called := func(id int64, name, l10n string) string {
+		if name != "" {
+			return name
+		}
+		for n, x := range []string{"personal", "work", "banking", "shopping"} {
+			if l10n == "user-context-"+x { // one that moved to another number
+				return fmt.Sprint("d", n+1)
+			}
+		}
+		if id <= 4 {
+			return fmt.Sprint("d", id)
+		}
+		return ""
+	}
+	entryName := func(c map[string]any) string {
+		n, _ := c["name"].(string)
+		l, _ := c["l10nId"].(string)
+		return called(int64(c["userContextId"].(float64)), n, l)
+	}
+	// asFirefox is how computer i's Firefox writes its list: 162 has no l10nId on its own containers
+	asFirefox := func(i int, raw map[string]any) {
+		if !firefox(i) {
+			return
+		}
+		raw["version"] = 9
+		for _, x := range raw["identities"].([]any) {
+			if c := x.(map[string]any); c["name"] == nil && c["userContextId"].(float64) <= 4 {
+				delete(c, "l10nId")
+			}
+		}
+	}
 	renamed, deleted := map[string]bool{}, map[string]bool{}
 	forgot := false   // after that a container renamed meanwhile cannot be known again: it is there twice, data intact
 	removed := false  // the owner put another version over the current one: containers can be gone
@@ -1508,13 +1553,14 @@ func fzContainers(t *testing.T, seed int64) {
 	lid := d[0].m.LogicalID
 	// what a computer's own older version did to a login: under another name, or without a list entry
 	mixed, lost := map[string]bool{}, map[string]bool{}
-	// containers an older version itself merged into one by number, in the newest version or on its own computer
-	joined := map[string]bool{}
+	// what a step of an older version itself did, in its own list or in the newest version: the container that stood
+	// where another one stands now (pair), and the ones it removed (gone)
+	pair, gone := map[[2]string]bool{}, map[string]bool{}
 	listed := func(x *fzDev) map[string]string {
 		out := map[string]string{}
 		if doc, raw := ctRead(t, x); raw != nil {
 			for _, c := range doc.Identities {
-				out[fmt.Sprint("own ", c.ID)] = of[c.Name]
+				out[fmt.Sprint("own ", c.ID)] = of[called(c.ID, c.Name, c.L10n)]
 			}
 		}
 		if h := ms.heads[lid+"/common"]; h != "" {
@@ -1528,9 +1574,12 @@ func fzContainers(t *testing.T, seed int64) {
 			}
 			if head != nil {
 				for _, n := range head.Numbers() {
-					var c struct{ Name string }
+					var c struct {
+						Name string
+						L10n string `json:"l10nId"`
+					}
 					_ = json.Unmarshal(head.Entry(n), &c)
-					out[fmt.Sprint("head ", n)] = of[c.Name]
+					out[fmt.Sprint("head ", n)] = of[called(n, c.Name, c.L10n)]
 				}
 			}
 		}
@@ -1542,7 +1591,7 @@ func fzContainers(t *testing.T, seed int64) {
 			doc, _ := ctRead(t, x)
 			at := map[string]string{}
 			for _, c := range doc.Identities {
-				at[fmt.Sprintf("^userContextId=%d", c.ID)] = of[c.Name]
+				at[fmt.Sprintf("^userContextId=%d", c.ID)] = of[called(c.ID, c.Name, c.L10n)]
 				if b, _ := os.ReadFile(filepath.Join(x.m.Path, "containers.json")); bytes.Contains(b, []byte("foxsync")) && !old && !b7 {
 					t.Fatalf("computer %s: the browser's file has foxsync's fields\n%s", fzDev2Name(i), strings.Join(history, "\n"))
 				}
@@ -1561,7 +1610,7 @@ func fzContainers(t *testing.T, seed int64) {
 				}
 				// never under another container's name; without a list entry only after a deletion, a replaced version or
 				// an older version that lost the ids (the data stays, and no later container may get its number)
-				if now != tag && !mixed[key] && !lost[key] && !joined[tag] && !joined[now] && (listed || !removed && !stripped && !deleted[tag]) {
+				if now != tag && !mixed[key] && !lost[key] && !(listed && pair[[2]string{tag, now}] || !listed && gone[tag]) && (listed || !removed && !stripped && !deleted[tag]) {
 					t.Fatalf("computer %s: the data of %s is under %s, which is %q\n%s", fzDev2Name(i), tag, n, at[n], strings.Join(history, "\n"))
 				}
 			}
@@ -1606,6 +1655,16 @@ func fzContainers(t *testing.T, seed int64) {
 		x := d[i]
 		op := []string{"make", "make", "rename", "login", "sync", "sync", "sync", "sync", "open", "close", "forget", "lostanswer", "uselocal", "restoreold", "failrestore", "delete", "strip", "damage", "startover", "startduring", "status"}[r.Intn(21)]
 		history = append(history, fmt.Sprintf("%d %s %s", step, fzDev2Name(i), op))
+		if step >= 30 && !is162[upgraded] && i%3 == upgraded && !d[upgraded].open && (upgraded != 0 || !d[3].open) {
+			is162[upgraded] = true
+			for _, k := range []int{upgraded, 3} {
+				if k%3 == upgraded {
+					_, raw := ctRead(t, d[k])
+					asFirefox(k, raw)
+					ctWrite(t, d[k], raw)
+				}
+			}
+		}
 		doc, raw := ctRead(t, x)
 		ids := raw["identities"].([]any)
 		if len(ids) == 0 && (op == "rename" || op == "login" || op == "delete") {
@@ -1622,6 +1681,7 @@ func fzContainers(t *testing.T, seed int64) {
 			doc.Last = max(doc.Last, 5)
 			raw["identities"] = append(ids, map[string]any{"userContextId": doc.Last + 1, "name": "n" + tag, "tag": tag})
 			raw["lastUserContextId"] = doc.Last + 1
+			asFirefox(i, raw)
 			ctWrite(t, x, raw)
 			login(x, doc.Last+1, tag)
 			made[tag] = true
@@ -1629,17 +1689,18 @@ func fzContainers(t *testing.T, seed int64) {
 		case "rename":
 			c := ids[r.Intn(len(ids))].(map[string]any)
 			serial++
-			tag := of[fmt.Sprint(c["name"])]
+			tag := of[entryName(c)]
 			c["name"] = fmt.Sprint("r", serial)
+			delete(c, "l10nId")
 			of[fmt.Sprint("r", serial)], renamed[tag] = tag, true
 			ctWrite(t, x, raw)
 		case "login":
 			c := doc.Identities[r.Intn(len(doc.Identities))]
-			login(x, c.ID, of[c.Name])
+			login(x, c.ID, of[called(c.ID, c.Name, c.L10n)])
 		case "delete": // as Firefox does it: with its data
 			if k := r.Intn(len(ids)); r.Intn(2) == 0 && len(ids) > 1 {
 				c := ids[k].(map[string]any)
-				deleted[of[fmt.Sprint(c["name"])]] = true
+				deleted[of[entryName(c)]] = true
 				ctCookies(t, x, `DELETE FROM moz_cookies WHERE originAttributes=?`, fmt.Sprintf("^userContextId=%d", int64(c["userContextId"].(float64))))
 				raw["identities"] = append(ids[:k:k], ids[k+1:]...)
 				ctWrite(t, x, raw)
@@ -1712,7 +1773,7 @@ func fzContainers(t *testing.T, seed int64) {
 				untouched(x, func() { sync(x) })
 			}
 			ctCookies(t, x, `DELETE FROM moz_cookies`) // Firefox clears the data of every container with it
-			if err := os.WriteFile(filepath.Join(x.m.Path, "containers.json"), []byte(`{"version":5,"lastUserContextId":5,"identities":[{"userContextId":1,"name":"Home","tag":"home"}]}`), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(x.m.Path, "containers.json"), []byte(list(5, firefox(i))), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			for k := range r.Intn(3) { // the owner makes containers again before foxsync looks
@@ -1721,6 +1782,8 @@ func fzContainers(t *testing.T, seed int64) {
 				_, raw := ctRead(t, x)
 				raw["identities"] = append(raw["identities"].([]any), map[string]any{"userContextId": 6 + k, "name": "n" + tag, "tag": tag})
 				raw["lastUserContextId"] = 6 + k
+				ctWrite(t, x, raw)
+				asFirefox(i, raw)
 				ctWrite(t, x, raw)
 				login(x, int64(6+k), tag)
 				made[tag], of["n"+tag] = true, tag
@@ -1757,12 +1820,52 @@ func fzContainers(t *testing.T, seed int64) {
 		}
 		if was != nil && op != "delete" && op != "rename" {
 			now := listed(x)
-			for k, tag := range was {
-				if now[k] != tag {
-					joined[tag], joined[now[k]] = true, true
+			for _, side := range []string{"own ", "head "} {
+				still := map[string]bool{}
+				for k, tag := range now {
+					if strings.HasPrefix(k, side) {
+						still[tag] = true
+					}
+				}
+				for k, tag := range was {
+					if !strings.HasPrefix(k, side) || still[tag] {
+						continue
+					}
+					gone[tag] = true
+					if now[k] != "" && now[k] != tag {
+						pair[[2]string{tag, now[k]}] = true
+					}
 				}
 			}
-			delete(joined, "") // nothing in that place
+		}
+		for j, y := range d {
+			if y.open {
+				continue
+			}
+			if y.e.plainContainers { // its Firefox runs now and then and writes its own form
+				if firefox(j) {
+					_, raw := ctRead(t, y)
+					asFirefox(j, raw)
+					ctWrite(t, y, raw)
+				}
+				continue
+			}
+			if b7 {
+				continue
+			}
+			// an updated computer's list stays in the form its Firefox knows, until that Firefox is upgraded
+			want := 5
+			if firefox(j) {
+				want = 9
+			}
+			doc, raw := ctRead(t, y)
+			for _, x := range raw["identities"].([]any) {
+				c := x.(map[string]any)
+				_, l10n := c["l10nId"]
+				if doc.Version != want || c["name"] == nil && c["userContextId"].(float64) <= 4 && l10n == firefox(j) {
+					t.Fatalf("computer %s: version %d, %v, Firefox 162: %v\n%s", fzDev2Name(j), doc.Version, c, firefox(j), strings.Join(history, "\n"))
+				}
+			}
 		}
 		check()
 	}
@@ -1792,7 +1895,7 @@ func fzContainers(t *testing.T, seed int64) {
 		seen := map[string]int{}
 		for _, c := range doc.Identities {
 			have = append(have, c.Name) // every computer has its own numbers
-			seen[of[c.Name]]++
+			seen[of[called(c.ID, c.Name, c.L10n)]]++
 		}
 		slices.Sort(have)
 		if i == 0 {
@@ -1803,7 +1906,7 @@ func fzContainers(t *testing.T, seed int64) {
 		for tag := range made {
 			// one too many only when nothing can tell: a lost record, an old version or the update from one (no record yet),
 			// together with a rename, a deletion elsewhere or a replaced version
-			if seen[tag] == 0 && !removed && !stripped && !deleted[tag] && !joined[tag] && !old || seen[tag] > 1 && !(forgot && (renamed[tag] || removed || deleted[tag]) || (old || b7) && (renamed[tag] || removed || forgot)) {
+			if seen[tag] == 0 && !removed && !stripped && !deleted[tag] && !gone[tag] && !old || seen[tag] > 1 && !(forgot && (renamed[tag] || removed || deleted[tag]) || (old || b7) && (renamed[tag] || removed || forgot)) {
 				t.Errorf("computer %s: container %s is there %d times (forgot %v removed %v renamed %v old %v): %v", fzDev2Name(i), tag, seen[tag], forgot, removed, renamed[tag], old, have)
 			}
 		}

@@ -31,15 +31,10 @@ func NewContainerID() string {
 	return hex.EncodeToString(b[:])
 }
 
-// DefaultID is the id of the container with number n when it is one of Firefox's own (1-4) and unedited (it still has
-// its l10nId), the same on every computer; "" otherwise. An edited one is a container like any other.
+// DefaultID is the id of the container with number n when it is one of Firefox's own (1-4) and unedited (it has no
+// name: an edit gives it one), the same on every computer; "" otherwise. An edited one is a container like any other.
 func (d *ContainerDoc) DefaultID(n int64) string {
-	var h struct {
-		A string `json:"l10nId"`
-		B string `json:"l10nID"`
-	}
-	_ = json.Unmarshal(d.ids[n], &h)
-	if n < 1 || n > lastDefault || h.A+h.B == "" {
+	if noName, _ := d.bare(n); n < 1 || n > lastDefault || d.ids[n] == nil || !noName {
 		return ""
 	}
 	return "default-" + strconv.FormatInt(n, 10)

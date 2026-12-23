@@ -8,7 +8,8 @@ one computer showed "Shop" on top of the logins of "Work". Cookies never sync, s
 `foxsyncId` of the entry in `containers.json`, next to `foxsyncName`, the name it had then. The browser's own file never
 gets them. Same id: same container; another id: another container, whatever number, name or icon say.
 
-**Firefox's own containers 1-4** have a fixed id while they are unedited (they still have their `l10nId`). An edited one
+**Firefox's own containers 1-4** have a fixed id while they are unedited (they have no name: up to Firefox 161 and
+ESR 153 they have an `l10nId`, Firefox 162 writes neither). An edited one
 is a container like any other and is matched by number and name: at a first link "Jobb" here and "Banken" there under
 number 2 become two containers, equal names stay one.
 
@@ -34,6 +35,16 @@ with what this computer last synced and then with the newest snapshot: by number
 every computer, and an id somebody else gave that container wins over it. A lost or unreadable record is rebuilt the same
 way. Computers that already hold the same containers, also two with equal names, see no change at the update.
 
+**Two forms of the list** (Firefox 162 writes `version` 9, its own containers without `l10nId`, and
+`siteAssociations`). Snapshots have one form: `version` at most 5, unedited 1-4 with their `l10nId`, no
+`siteAssociations` (`Canonical`). Each computer writes the form its own file has (`LocalForm`), so foxsync never raises a
+`version` or writes a form that computer's Firefox has not written itself. Before a merge both sides are brought to the
+snapshot form, so a difference of form alone is no change and two computers cannot answer each other for ever.
+
+**`siteAssociations`** (which site opens in which container) is not synced. Every computer keeps its own through an
+apply, a change of it alone is no change, and the key in a snapshot of an older version is ignored. Other keys foxsync
+does not know are synced as before, key by key.
+
 **A damaged list** (empty, not JSON, no `identities`, missing although containers are recorded) is never synced: the
 synced one stays and the file is listed as skipped. A damaged one inside a snapshot is never applied.
 
@@ -52,6 +63,9 @@ unless it holds data there.
 meanwhile gets the old file back and the apply stops; numbers that did not get into the file are dropped again. The
 file's `version` is never raised. Comparing (`status --changes`, doctor) matches in memory and saves nothing.
 
+A list that cannot be written for that first gap is warned about once, and the sync goes on. A damaged list is reported
+once.
+
 **Release note:** sync all computers once before updating; b.7's own merge by number may otherwise rename a container on
 a computer still on b.7.
 
@@ -69,5 +83,10 @@ list; if the ids are lost there before a new version has seen them, its data sta
 which foxsync cannot translate. When numbers differ and such an add-on is enabled, one line appears in the problem
 list of the GUI and CLI.
 
-Tests: `merge/containers_test.go`, `engine/containers_test.go`, `engine/containers_review_test.go`, `TestFuzzContainers` (odd seeds
-have one computer that behaves like an older version, half start as such versions and update one by one) and `scripts/e2e-containers.sh` (real Firefox).
+Limits with Firefox 162: a container of Firefox's own that had to take another number than 1-4 on a computer keeps its
+`l10nId` there; whether 162 still shows its label then is not checked. `siteAssociations` holds local numbers and is not
+translated: foxsync never changes a number the computer already uses.
+
+Tests: `merge/containers_test.go`, `engine/containers_162_test.go`, `engine/containers_test.go`, `engine/containers_review_test.go`, `TestFuzzContainers` (odd seeds
+have one computer that behaves like an older version, half start as such versions and update one by one; each computer
+runs Firefox 162 or an older one, and one is upgraded half way) and `scripts/e2e-containers.sh` (real Firefox).

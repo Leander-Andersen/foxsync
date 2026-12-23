@@ -69,12 +69,77 @@ func ReadContainers(src []byte) (*ContainerDoc, error) {
 	return ParseContainers(src)
 }
 
-// KeepVersion keeps old's file version when it is lower: a browser clears everything when it meets a version it does
-// not know.
-func (d *ContainerDoc) KeepVersion(old *ContainerDoc) {
-	var a, b int64
-	if json.Unmarshal(old.top["version"], &a) == nil && json.Unmarshal(d.top["version"], &b) == nil && a < b {
-		d.top["version"] = old.top["version"]
+// snapshotVersion is the newest file version a snapshot's list claims: every Firefox reads it (a newer one brings it
+// up to date itself), while an older one clears everything when it meets a version it does not know.
+const snapshotVersion = 5
+
+// sitesKey holds Firefox's "open this site in that container", by the numbers of this computer. It never syncs.
+const sitesKey = "siteAssociations"
+
+var defaultL10n = [...]string{1: "user-context-personal", 2: "user-context-work", 3: "user-context-banking", 4: "user-context-shopping"}
+
+// bare says whether entry n has no name, and whether it has no l10nId either (Firefox 162's own containers).
+func (d *ContainerDoc) bare(n int64) (noName, noL10n bool) {
+	var h struct {
+		Name string `json:"name"`
+		A    string `json:"l10nId"`
+		B    string `json:"l10nID"`
+	}
+	_ = json.Unmarshal(d.ids[n], &h)
+	return h.Name == "", h.A+h.B == ""
+}
+
+func (d *ContainerDoc) edit(n int64, f func(jobj)) {
+	if o, err := parseObj(d.ids[n]); err == nil && d.ids[n] != nil {
+		f(o)
+		d.ids[n], _ = json.Marshal(o)
+	}
+}
+
+// Canonical turns a browser's list into the form of a snapshot, the same whatever Firefox wrote it: Firefox's own
+// containers carry their l10nId, the version is one every Firefox reads, and no site associations.
+func (d *ContainerDoc) Canonical() {
+	for _, n := range d.Numbers() {
+		noName, noL10n := d.bare(n)
+		d.edit(n, func(o jobj) {
+			if n <= lastDefault && noName && noL10n {
+				o["l10nId"], _ = json.Marshal(defaultL10n[n])
+			}
+		})
+	}
+	var v int64
+	if json.Unmarshal(d.top["version"], &v) == nil && v > snapshotVersion {
+		d.top["version"] = json.RawMessage(strconv.Itoa(snapshotVersion))
+	}
+	delete(d.top, sitesKey)
+}
+
+// LocalForm turns d into what the browser that wrote old knows: its file version, its form of its own containers and
+// its own site associations.
+func (d *ContainerDoc) LocalForm(old *ContainerDoc) {
+	var v int64
+	_ = json.Unmarshal(old.top["version"], &v)
+	plain := v > snapshotVersion // no l10nId: what its own unedited containers look like says it best
+	for _, n := range old.Numbers() {
+		if noName, noL10n := old.bare(n); n <= lastDefault && noName {
+			plain = noL10n
+			break
+		}
+	}
+	for _, n := range d.Numbers() {
+		if noName, _ := d.bare(n); plain && n <= lastDefault && noName {
+			d.edit(n, func(o jobj) {
+				delete(o, "l10nId")
+				delete(o, "l10nID")
+			})
+		}
+	}
+	for _, k := range []string{"version", sitesKey} {
+		if old.top[k] != nil {
+			d.top[k] = old.top[k]
+		} else {
+			delete(d.top, k)
+		}
 	}
 }
 
