@@ -18,7 +18,9 @@ the kind it had. Blobs are never touched.
   browsers. Comparing sees no difference there, so no apply would ever replace it. Each sync with the browser closed
   therefore translates an add-on's layout 27 database in place, if the browser's own databases
   (`storage/permanent/chrome`) are all of layout 26 and there is at least one. The work is done on copies; the large
-  values go into place first and the database last, so a run that was cut off is taken up again.
+  values go into place first and the database last, so a run that was cut off is taken up again. A browser that started
+  meanwhile keeps its files (an updated one can open the database although its own are still of layout 26), and the
+  repaired files keep their old times, so a repair never counts as the newest change.
 - **Comparing** (`merge/samedb.go`, `engine/samerows.go`) uses the older form on both sides: the same data in either
   format is no change and no conflict, and no upload is made only because of the form. A snapshot can still hold the
   newer form (an older agent made it). The next push that happens anyway sends this computer's copy in the older form
