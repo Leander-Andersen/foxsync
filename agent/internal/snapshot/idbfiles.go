@@ -36,7 +36,7 @@ func isFileID(name string) bool {
 
 // listedFiles are the file ids the database at path lists. What has a write-ahead log or a journal is copied to a
 // temporary folder first, so nothing in the profile changes. ok is false when nothing can be said: unreadable, or not an
-// IndexedDB schema known here (Firefox 25 and 26).
+// IndexedDB schema known here (Firefox 25 to 27).
 func listedFiles(path string) (ids map[string]bool, ok bool) {
 	open := path
 	q := url.Values{"mode": {"ro"}, "immutable": {"1"}}
@@ -63,7 +63,7 @@ func listedFiles(path string) (ids map[string]bool, ok bool) {
 	}
 	defer db.Close()
 	var version int
-	if db.QueryRow(`PRAGMA user_version`).Scan(&version) != nil || (version>>4 != 25 && version>>4 != 26) {
+	if db.QueryRow(`PRAGMA user_version`).Scan(&version) != nil || (version>>4 < 25 || version>>4 > idbLayoutNew) {
 		return nil, false
 	}
 	rows, err := db.Query(`SELECT CAST(id AS TEXT) FROM file`)

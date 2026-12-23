@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"foxsync/internal/places"
 	"foxsync/internal/snapshot"
@@ -39,10 +40,21 @@ func (e *Engine) sameRows(ctx context.Context, st *snapshot.Staged, man, bm *sna
 		if y == nil || staged == nil {
 			continue
 		}
-		for k, a := range x.Storage {
-			if b, ok := y.Storage[k]; ok && !slices.Equal(a.Chunks, b.Chunks) && e.equalRows(ctx, staged.Storage[k], b) {
-				x.Storage[k] = b
-				st.CopyAgain(staged.Storage[k])
+		// databases first: a large value's file only takes the base's entry along with its database, so that one
+		// snapshot never holds a database in the older format beside a value in the newer one (DESIGN section 77)
+		for _, databases := range []bool{true, false} {
+			for k, a := range x.Storage {
+				if strings.HasSuffix(k, ".sqlite") != databases {
+					continue
+				}
+				if unit := snapshot.StorageUnit(k); !databases && strings.Contains(unit, "|idb/") &&
+					!slices.Equal(x.Storage[unit+".sqlite"].Chunks, y.Storage[unit+".sqlite"].Chunks) {
+					continue
+				}
+				if b, ok := y.Storage[k]; ok && !slices.Equal(a.Chunks, b.Chunks) && e.equalRows(ctx, staged.Storage[k], b) {
+					x.Storage[k] = b
+					st.CopyAgain(staged.Storage[k])
+				}
 			}
 		}
 	}
@@ -51,7 +63,7 @@ func (e *Engine) sameRows(ctx context.Context, st *snapshot.Staged, man, bm *sna
 // equalRows says whether the staged database holds the same rows as the base's entry. false also when that cannot be
 // found out.
 func (e *Engine) equalRows(ctx context.Context, f *snapshot.StagedFile, base snapshot.FileEntry) bool {
-	if f == nil || f.StagePath == "" || !isDatabase(f.StagePath) {
+	if f == nil || f.StagePath == "" || !isDatabase(f.StagePath) && !isFramed(f.StagePath) {
 		return false
 	}
 	dir, err := os.MkdirTemp(filepath.Dir(f.StagePath), "rows-") // goes with the staged copy
@@ -74,7 +86,18 @@ func (e *Engine) equalRows(ctx context.Context, f *snapshot.StagedFile, base sna
 			return false
 		}
 	}
-	if out.Close() != nil || !isDatabase(src) {
+	if out.Close() != nil {
+		return false
+	}
+	if isFramed(f.StagePath) { // a large IndexedDB value: the same one in the newer format is no change
+		if _, err := snapshot.OlderValueFile(src); err != nil {
+			return false
+		}
+		was, err1 := os.ReadFile(src)
+		is, err2 := os.ReadFile(f.StagePath)
+		return err1 == nil && err2 == nil && bytes.Equal(was, is)
+	}
+	if !isDatabase(src) {
 		return false
 	}
 	if f.Permissions {
@@ -85,6 +108,9 @@ func (e *Engine) equalRows(ctx context.Context, f *snapshot.StagedFile, base sna
 			return places.EqualPerms(is, was)
 		}
 	}
+	if _, _, err := snapshot.OlderIDB(src, nil); err != nil {
+		return false
+	}
 	if places.BackupOwn(src, dst) != nil {
 		return false
 	}
@@ -93,13 +119,18 @@ func (e *Engine) equalRows(ctx context.Context, f *snapshot.StagedFile, base sna
 	return err1 == nil && err2 == nil && bytes.Equal(was, is)
 }
 
-func isDatabase(path string) bool {
+func isDatabase(path string) bool { return startsWith(path, "SQLite format 3\x00") }
+
+// isFramed: a snappy framed stream, as a large IndexedDB value is stored.
+func isFramed(path string) bool { return startsWith(path, "\xff\x06\x00\x00sNaPpY") }
+
+func startsWith(path, magic string) bool {
 	f, err := os.Open(path)
 	if err != nil {
 		return false
 	}
 	defer f.Close()
-	b := make([]byte, 16)
+	b := make([]byte, len(magic))
 	_, err = io.ReadFull(f, b)
-	return err == nil && string(b) == "SQLite format 3\x00"
+	return err == nil && string(b) == magic
 }

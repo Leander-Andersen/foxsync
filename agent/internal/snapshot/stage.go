@@ -600,6 +600,9 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 		return nil, err
 	}
 	sort.Slice(s.Deferred, func(i, j int) bool { return s.Deferred[i].Rel < s.Deferred[j].Rel })
+	if err := s.olderStorage(profileDir, extFiles); err != nil {
+		return nil, err
+	}
 	s.assembleExts(extFiles, uuids, pol, opts)
 	s.mapDeferredExt(uuids)
 	if err := s.stageRules(profileDir, uuids); err != nil {
