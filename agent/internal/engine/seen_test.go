@@ -243,3 +243,26 @@ func TestPendingBookmarksWaitForWhatWasSavedDuringTheirPush(t *testing.T) {
 		t.Fatalf("B's disk has k = %q", got)
 	}
 }
+
+// Something is saved right after an apply, before the profile is fingerprinted as applied: it must still count as a
+// change of this computer and be sent.
+func TestWriteRightAfterAnApplyIsSent(t *testing.T) {
+	t.Parallel()
+	r := newStickRig(t)
+	putFile(t, r.ma, "native-a.dat", "old")
+	joined(t, r)
+	putFile(t, r.ma, "native-a.dat", "new from A")
+	syncOne(t, r, r.a, r.ma)
+	if _, err := r.b.RestoreProfile(r.ctx, r.mb, RestoreOpts{written: func() { putFile(t, r.mb, "native-a.dat", "typed on B") }}); err != nil {
+		t.Fatal(err)
+	}
+	syncOne(t, r, r.b, r.mb)
+	syncOne(t, r, r.a, r.ma)
+	got, err := os.ReadFile(filepath.Join(r.ma.Path, "native-a.dat"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "typed on B" {
+		t.Fatalf("A has %q: what B saved was never sent", got)
+	}
+}

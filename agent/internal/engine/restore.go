@@ -43,6 +43,8 @@ type RestoreOpts struct {
 	seen *seenProfile
 	// backedUp: tests only; runs between the backup and the second look at the profile.
 	backedUp func()
+	// written: tests only; runs right after the picture of what foxsync left behind.
+	written func()
 }
 
 // ErrChanged is returned when the browser wrote to the profile after a sync had read it: applying now would write over
@@ -210,6 +212,9 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	if now, err := snapshot.TakeSeen(m.Path, e.Pol, isChromium(m)); err == nil {
 		left = &seenProfile{files: now}
 	}
+	if o.written != nil {
+		o.written()
+	}
 	for _, f := range res.Kept {
 		e.warnf("%s: kept %s as it is, the synced version was not written over it", m.Path, f)
 	}
@@ -247,7 +252,7 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 		}
 		_ = e.St.SetPulled(m.Key(), layer, base)
 	}
-	e.recordApplied(ctx, m, fingerprint, layers, pre, idx)
+	e.recordApplied(ctx, m, fingerprint, layers, pre, idx, left)
 	_ = e.St.SetTime("apply", m.Key(), time.Now().UnixMilli())
 	return &RestoreResult{Backup: backup, Applied: applied, Apply: res, seen: left}, nil
 }
@@ -390,8 +395,10 @@ func (e *Engine) unchangedLayers(ctx context.Context, m state.Mapping, applied m
 	return out
 }
 
-// recordApplied fingerprints the local state right after a restore (see state.Applied).
-func (e *Engine) recordApplied(ctx context.Context, m state.Mapping, applied map[string]string, layers map[string]*snapshot.Manifest, pre map[string]string, idx *snapshot.FileIndex) {
+// recordApplied fingerprints the local state right after a restore (see state.Applied). left is the profile as the
+// restore left it: when it is another one by the time it was read for the fingerprint, somebody saved something in
+// between, and no fingerprint is kept, or that would count as synced and never be sent (DESIGN section 75).
+func (e *Engine) recordApplied(ctx context.Context, m state.Mapping, applied map[string]string, layers map[string]*snapshot.Manifest, pre map[string]string, idx *snapshot.FileIndex, left *seenProfile) {
 	if err := e.St.MkdirData(e.St.TmpDir()); err != nil {
 		return
 	}
@@ -401,6 +408,8 @@ func (e *Engine) recordApplied(ctx context.Context, m state.Mapping, applied map
 		return
 	}
 	defer st.Cleanup()
+	type print struct{ layer, snapshot, sum string }
+	var prints []print
 	for _, l := range layersOf(m) {
 		sid, ok := applied[l.Name]
 		var stab *snapshot.Manifest
@@ -425,7 +434,15 @@ func (e *Engine) recordApplied(ctx context.Context, m state.Mapping, applied map
 		if err != nil {
 			continue
 		}
-		_ = e.St.SetApplied(m.Key(), l.Name, sid, manifestSum(raw))
+		prints = append(prints, print{l.Name, sid, manifestSum(raw)})
+	}
+	now, err := snapshot.TakeSeen(m.Path, e.Pol, isChromium(m))
+	untouched := err == nil && left != nil && left.files.Changed(now) == ""
+	for _, p := range prints {
+		if !untouched {
+			p.snapshot, p.sum = "", ""
+		}
+		_ = e.St.SetApplied(m.Key(), p.layer, p.snapshot, p.sum)
 	}
 }
 

@@ -21,6 +21,10 @@ does it. A merge that is on the server but not on the disk is the case section 5
 Each apply keeps its own backup: a second one in the same second gets `_02` in its name instead of replacing the first.
 A refused apply removes only that backup of its own, and older ones are rotated out only after the second look.
 
+After an apply the profile is fingerprinted as equal to the synced version (`recordApplied`). When it differs by then
+from that picture, somebody saved something in between: no fingerprint is kept, so the next push compares with the
+synced version itself and sends what was saved.
+
 Bookmarks that still wait for `places.sqlite` are written by a restore of the common layer. It comes after a push of
 its own, which sends what the browser saved since the sync read the profile, and it gets that push's picture.
 
