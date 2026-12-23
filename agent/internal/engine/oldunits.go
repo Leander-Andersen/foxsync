@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"foxsync/internal/api"
 	"foxsync/internal/snapshot"
@@ -41,12 +42,13 @@ func (e *Engine) oldUnits(ctx context.Context, layer string, man *snapshot.Manif
 			continue
 		}
 		files := unitOfMan(man, g.id, g.unit)
-		db, wanted := -1, false
+		db, wanted, named := -1, false, map[string]bool{}
 		for _, i := range entries {
 			c := man.Conflicts[i]
 			wanted = wanted || picked(conflictID(layer, c))
 			_, key, _ := strings.Cut(c.Key, "/")
 			f, ok := c.OtherFile()
+			named[key] = true
 			if !ok {
 				delete(files, key)
 				continue
@@ -56,7 +58,16 @@ func (e *Engine) oldUnits(ctx context.Context, layer string, man *snapshot.Manif
 				db = i
 			}
 		}
-		if db < 0 || !wanted {
+		if !wanted {
+			continue
+		}
+		refuse := func() {
+			for _, i := range entries {
+				broken[conflictID(layer, man.Conflicts[i])] = true
+			}
+		}
+		if db < 0 { // a blob without its database: that one was decided by itself
+			refuse()
 			continue
 		}
 		ids, known, err := e.listedBlobs(ctx, files[g.unit+".sqlite"])
@@ -66,28 +77,53 @@ func (e *Engine) oldUnits(ctx context.Context, layer string, man *snapshot.Manif
 			return nil, err
 		}
 		if !gone && !known {
-			continue // a form that is not known: file by file, as before
+			for k := range files {
+				if strings.HasPrefix(k, g.unit+".files/") { // which of them it needs cannot be told
+					refuse()
+					break
+				}
+			}
+			continue
 		}
 		unit, whole := map[string]snapshot.FileEntry{g.unit + ".sqlite": files[g.unit+".sqlite"]}, !gone
 		for id := range ids {
 			k := g.unit + ".files/" + id
 			f, ok := files[k]
-			whole = whole && ok
+			// one no entry names is the same on both sides, unless it was stored after the merge: an add-on that starts over
+			// counts its blobs from 1 again
+			whole = whole && ok && (named[k] || f.MTime <= g.at)
 			unit[k] = f
 		}
 		if whole {
 			man.Conflicts[db].Unit = unit
 			continue
 		}
-		for _, i := range entries {
-			broken[conflictID(layer, man.Conflicts[i])] = true
-		}
+		refuse()
 	}
 	return broken, nil
 }
 
+// knownIDs remembers which files a database names, by its chunks (their ids stand for the content): the list of conflicts
+// is asked for again and again, and a database can be large.
+var knownIDs = struct {
+	sync.Mutex
+	m map[string]listedIDs
+}{m: map[string]listedIDs{}}
+
+type listedIDs struct {
+	ids map[string]bool
+	ok  bool
+}
+
 // listedBlobs reads which files a synced IndexedDB database names. ok is false when it cannot be told.
 func (e *Engine) listedBlobs(ctx context.Context, f snapshot.FileEntry) (ids map[string]bool, ok bool, err error) {
+	key := strings.Join(f.Chunks, " ")
+	knownIDs.Lock()
+	l, have := knownIDs.m[key]
+	knownIDs.Unlock()
+	if have {
+		return l.ids, l.ok, nil
+	}
 	dir, err := os.MkdirTemp("", "foxsync-unit-")
 	if err != nil {
 		return nil, false, err
@@ -112,5 +148,11 @@ func (e *Engine) listedBlobs(ctx context.Context, f snapshot.FileEntry) (ids map
 		return nil, false, err
 	}
 	ids, ok = snapshot.ListedFiles(path)
+	knownIDs.Lock()
+	if len(knownIDs.m) >= 256 {
+		clear(knownIDs.m)
+	}
+	knownIDs.m[key] = listedIDs{ids, ok}
+	knownIDs.Unlock()
 	return ids, ok, nil
 }
