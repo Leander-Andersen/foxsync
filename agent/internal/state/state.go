@@ -397,10 +397,10 @@ func (s *State) TryLock(name string) (func(), error) { return s.flock(name, fals
 // InstanceWait is how long a program that may run only once waits for its lock.
 const InstanceWait = 5 * time.Second
 
-// InstanceLock takes the lock of a program that may run only once. Held once does not mean that another one runs: the
-// tray, the GUI and the installer take daemon.lock for an instant to see whether it is free, and Windows frees the locks
-// of a process a moment after it counts as ended. A background sync that restarted itself after an update and gave up at
-// the first try was gone until the next sign-in.
+// InstanceLock takes the lock of a program that may run only once. Held once does not mean that another one runs:
+// Windows frees the locks of a process a moment after it ended (up to 25 ms seen), and the tray, the GUI and the
+// installer take daemon.lock for an instant to see whether it is free. A background sync that restarted itself after an
+// update and gave up at the first try was gone (DESIGN section 71).
 func (s *State) InstanceLock(name string, wait time.Duration) (func(), error) {
 	for end := time.Now().Add(wait); ; time.Sleep(50 * time.Millisecond) {
 		unlock, err := s.TryLock(name)
