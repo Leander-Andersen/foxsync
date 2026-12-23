@@ -7,7 +7,7 @@ write, and each token knows which tokens it was written on top of. After a settl
 every token that was synced must be an ancestor of the value in use, unless a listed conflict names the unit.
 Data that never syncs (website data, add-on OPFS) must stay exactly as that computer left it. Add-on dynamic rules
 sync; worlds that start on an old version leave them alone, since those versions cannot carry them."""
-import argparse, http.server, json, os, random, re, shutil, signal, socket, subprocess, sys, threading, time, traceback, urllib.request, zipfile
+import argparse, glob, sqlite3, tempfile, http.server, json, os, random, re, shutil, signal, socket, subprocess, sys, threading, time, traceback, urllib.request, zipfile
 
 H = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(H, "..", ".."))
@@ -73,6 +73,28 @@ class Finding(Exception):
 
 def free_port():
     s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
+
+
+def mixed_pair(profile):
+    """Whether an add-on database of a closed profile lists other blob files than are on disk."""
+    for db in glob.glob(glob.escape(profile) + "/storage/default/moz-extension*/idb/*.sqlite"):
+        d = tempfile.mkdtemp()
+        try:
+            for end in ("", "-wal"):
+                if os.path.exists(db + end):
+                    shutil.copy(db + end, d + "/db" + end)
+            con = sqlite3.connect(d + "/db")
+            listed = {str(r[0]) for r in con.execute("SELECT id FROM file")}
+            con.close()
+            files = db[:-len(".sqlite")] + ".files"
+            have = {n for n in os.listdir(files) if n.isdigit()} if os.path.isdir(files) else set()
+            if listed != have:
+                return True
+        except (OSError, sqlite3.Error):
+            pass
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+    return False
 
 
 class Marionette:
@@ -201,6 +223,8 @@ class Computer:
         self.w.trace("$ %s[%s] foxsync %s -> %d\n%s" % (self.name, self.version, " ".join(args), r.returncode, out))
         if "panic:" in out or "fatal error:" in out:
             raise Finding("agent crashed (%s %s): %s" % (self.version, args[0], out[out.find("panic"):][:200]))
+        if self.version != "current":
+            self.w.look_for_old_mix()
         return r.returncode, out
 
     # ---- browser ----
@@ -385,6 +409,7 @@ class World:
         elif not self.args.current and self.rng.random() < 0.3:
             old = self.rng.choice(OLDVERSIONS)
         self.rollout = bool(old) and not self.args.no_upgrade
+        self.old_mix = False
         for c in self.computers:
             if old:
                 c.bin, c.version = old_agent(old), old
@@ -455,6 +480,7 @@ class World:
             self.log("  known old-version damage on %s; updating it, the new version must repair it" % c.name)
             c.stop_daemon(); c.stop()
             self.proxy.cut(False)
+            self.look_for_old_mix()
             c.bin, c.version = NEW, "current"
             self.sync(c)
             c.start()
@@ -511,6 +537,13 @@ class World:
                 self.note("conflict without two concurrent changes: %s %s %s (on %s, %s)" % (layer, kind, key.strip(), c.name, c.version))
             self.seen_cids.add(cid)
         return found
+
+    def look_for_old_mix(self):
+        """A database and its blob files from different computers, made while an old version still ran, stays: by
+        decision nothing repairs it, and a failure to save that follows from it is a known one."""
+        if not self.old_mix and any(not c.ff and mixed_pair(c.profile) for c in self.computers):
+            self.old_mix = True
+            self.log("  an add-on database and its files are mixed while an old version is still in use")
 
     def note(self, what):
         self.log("NOTE " + what)
@@ -740,6 +773,7 @@ class World:
                 x = r.choice(old)
                 x.stop_daemon()
                 x.clean = False
+                self.look_for_old_mix()
                 x.bin, x.version = NEW, "current"
                 self.log("  upgraded " + x.name)
 
@@ -803,6 +837,9 @@ def lane(k, args, deadline, results):
                 w.settle()
         except Finding as e:
             reason = str(e)
+            if getattr(w, "old_mix", False) and ("add-on idb" in reason or "IndexedDB" in reason):
+                w.note("add-on database and files mixed by b.5/b.6 before the update, not repaired: " + reason)
+                reason = None
         except Exception as e:
             reason = "HARNESS %s: %s" % (type(e).__name__, str(e)[:200])
             w.log(traceback.format_exc())
@@ -840,6 +877,7 @@ def lane(k, args, deadline, results):
 KNOWN = [
     r"without two concurrent changes: common pref (services\.settings\.\S+\.last_check|extensions\.getAddons\.cache\.lastUpdate) ",
     r"without two concurrent changes: firefox file permissions\.sqlite ",
+    r"^add-on database and files mixed by b\.5/b\.6 before the update",
     r"without two concurrent changes: .*\(on \w, v0\.11\.0-b\.5\)",   # fixed in b.6; old versions stay as they are
 ]
 
