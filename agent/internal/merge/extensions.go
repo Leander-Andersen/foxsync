@@ -102,6 +102,7 @@ func (m *merger) extRecord(id string, b, l, r *snapshot.ExtRecord) *snapshot.Ext
 	}
 	st := map[string]snapshot.FileEntry{}
 	units := m.storageUnits(id, b, l, r)
+	first := len(m.out)
 	for _, k := range keysOf(b.Storage, l.Storage, r.Storage) {
 		if side := units[k]; side != "" {
 			m.takeSide(id, k, side, l, r, st)
@@ -135,6 +136,7 @@ func (m *merger) extRecord(id string, b, l, r *snapshot.ExtRecord) *snapshot.Ext
 			}
 		}
 	}
+	m.keepUnits(id, units, m.out[first:], l, r)
 	if len(st) > 0 {
 		out.Storage = st
 	}
@@ -143,9 +145,37 @@ func (m *merger) extRecord(id string, b, l, r *snapshot.ExtRecord) *snapshot.Ext
 
 func isLSUsage(k string) bool { return strings.HasSuffix(k, "|ls/usage") }
 
-// storageUnit names the files that are only valid together: an IndexedDB database and its blob files, the Cache storage, the
+// keepUnits puts the losing side's whole unit on one of the entries a unit's merge recorded (the database's when there
+// is one), so that a later "use the other side" swaps the unit and not just the files that differed.
+func (m *merger) keepUnits(id string, sides map[string]string, added []snapshot.ConflictEntry, l, r *snapshot.ExtRecord) {
+	done := map[string]bool{}
+	for _, databases := range []bool{true, false} {
+		for i := range added {
+			k, ok := strings.CutPrefix(added[i].Key, id+"/")
+			side, unit := sides[k], StorageUnit(k)
+			if !ok || side == "" || added[i].Kind != "extension-file" || done[unit] || databases && !strings.HasSuffix(k, ".sqlite") {
+				continue
+			}
+			done[unit] = true
+			loser := l
+			if side == "local" {
+				loser = r
+			}
+			for key, f := range loser.Storage {
+				if StorageUnit(key) == unit {
+					if added[i].Unit == nil {
+						added[i].Unit = map[string]snapshot.FileEntry{}
+					}
+					added[i].Unit[key] = f
+				}
+			}
+		}
+	}
+}
+
+// StorageUnit names the files that are only valid together: an IndexedDB database and its blob files, the Cache storage, the
 // localStorage. "" for a file that stands alone.
-func storageUnit(k string) string {
+func StorageUnit(k string) string {
 	attrs, rel, _ := strings.Cut(k, "|")
 	top, rest, _ := strings.Cut(rel, "/")
 	switch top {
@@ -169,7 +199,7 @@ func (m *merger) storageUnits(id string, b, l, r *snapshot.ExtRecord) map[string
 	}
 	us := map[string]*unit{}
 	for _, k := range keysOf(b.Storage, l.Storage, r.Storage) {
-		name := storageUnit(k)
+		name := StorageUnit(k)
 		if name == "" {
 			continue
 		}

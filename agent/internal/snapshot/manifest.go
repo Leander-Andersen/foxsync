@@ -85,6 +85,10 @@ type ConflictEntry struct {
 	// Parts: the parts of the value both sides changed (a bookmark: parent, title, url, type; a look: icon, theme).
 	// Swapping puts back only these from Other; empty = the whole value.
 	Parts []string `json:"parts,omitempty"`
+	// Unit: the other side's whole storage unit (an IndexedDB database with its blob files; the Cache storage; the
+	// localStorage), by storage path. Swapping replaces the unit with exactly these: swapping only the files that
+	// differed left the winner's extra blobs beside the other database. One entry per unit of a merge carries it.
+	Unit map[string]FileEntry `json:"unit,omitempty"`
 	// Resolved (unix seconds) marks a decision the owner made ("Keep current" / "Use other side"): the entry moves to
 	// Manifest.Decided, so a computer that still holds the losing value cannot record the same conflict again
 	// (DESIGN section 55). ResolvedAction is "keep_current" or "keep_other"; ResolvedBy the device id.
@@ -340,6 +344,18 @@ func (c ConflictEntry) OtherFile() (FileEntry, bool) {
 	return FileEntry{}, false
 }
 
+// OtherFiles lists every file content an entry keeps for a swap: the losing file and the losing storage unit.
+func (c ConflictEntry) OtherFiles() []FileEntry {
+	var out []FileEntry
+	if f, ok := c.OtherFile(); ok {
+		out = append(out, f)
+	}
+	for _, f := range c.Unit {
+		out = append(out, f)
+	}
+	return out
+}
+
 // Blobs lists every content blob id the manifest references, including the chunks kept alive by
 // open file conflict entries (not the manifest blob itself, not decided entries).
 func (m *Manifest) Blobs() []string {
@@ -360,7 +376,7 @@ func (m *Manifest) Blobs() []string {
 	// again), not its content, so it never pins chunks: decisions do not expire and would otherwise keep every loser forever,
 	// and a chunk the server has dropped meanwhile would make every later commit of the layer fail.
 	for _, c := range m.Conflicts {
-		if f, ok := c.OtherFile(); ok {
+		for _, f := range c.OtherFiles() {
 			add(f)
 		}
 	}
