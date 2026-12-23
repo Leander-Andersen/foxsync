@@ -48,6 +48,11 @@ func TestOwnedSearchFields(t *testing.T) {
 	if a == nil || !bytes.Equal(a, b) || bytes.Equal(a, OwnedCanon(rel, doc("esr", "other", "h1", "false"))) {
 		t.Fatal("comparison")
 	}
+	// a browser closed soon after its start has not written the field yet: off, empty and absent are the same
+	short := toMozLz4([]byte(strings.Replace(string(mustMozLz4(t, doc("esr", "g", "h1", "false"))), `,"useSavedOrder":false`, "", 1)))
+	if !bytes.Equal(a, OwnedCanon(rel, short)) || bytes.Equal(a, OwnedCanon(rel, doc("esr", "g", "h1", "true"))) || !bytes.Equal(OwnedCanon(rel, doc("esr", "", "", "false")), OwnedCanon(rel, toMozLz4([]byte(`{"version":14,"engines":[{"name":"`+strings.Repeat("e", 600)+`"}],"metaData":{}}`)))) {
+		t.Fatal("a field that is off or empty is a difference")
+	}
 	// this profile keeps its channel, and its hash while the engine is the same
 	got, _ := unMozLz4(keepOwnFile(rel, doc("esr", "g", "mine", "false"), doc("default", "g", "theirs", "true")))
 	want, _ := unMozLz4(doc("esr", "g", "mine", "true"))
@@ -58,4 +63,13 @@ func TestOwnedSearchFields(t *testing.T) {
 	if !bytes.Contains(got, []byte(`"theirs"`)) {
 		t.Fatal("another engine comes with its own hash", string(got))
 	}
+}
+
+func mustMozLz4(t *testing.T, b []byte) []byte {
+	t.Helper()
+	js, ok := unMozLz4(b)
+	if !ok {
+		t.Fatal("not mozLz4")
+	}
+	return js
 }

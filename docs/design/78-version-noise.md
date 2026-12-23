@@ -14,6 +14,9 @@ of 0 left out (`places/schemas.go`).
 - `search.json.mozlz4`, in `metaData`: `locale`, `region`, `channel`, `experiment`, `distroID`, `appDefaultEngineId`
   (Firefox compares and rewrites these at start), and the two default engine hashes, which are bound to the profile.
 
+In both documents a field that is `false` or empty counts as absent: Firefox adds `useSavedOrder: false` only once its
+search service has started, so a browser closed early leaves the file without it.
+
 A difference in them alone is no change: it is not uploaded (the last synced value stays in the snapshot) and is no
 conflict. An apply takes the synced value and keeps this profile's own fields: its `currentVersion`, because a browser
 given a lower number runs its migrations again and puts back buttons the user removed; the larger `newElementCount`, so

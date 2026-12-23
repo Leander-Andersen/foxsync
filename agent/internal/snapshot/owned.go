@@ -81,7 +81,7 @@ func encodeDoc(doc map[string]any) []byte {
 	return bytes.TrimSuffix(out.Bytes(), []byte("\n"))
 }
 
-// canon is the document without the owned fields, keys in order: equal results differ in owned fields at most.
+// canon is the document without the owned fields and those that are off or empty, keys in order: equal results differ in owned fields at most.
 func (d ownedDoc) canon(b []byte) []byte {
 	doc, holder := d.parse(b)
 	if doc == nil {
@@ -89,6 +89,11 @@ func (d ownedDoc) canon(b []byte) []byte {
 	}
 	for name := range d.fields {
 		delete(holder, name)
+	}
+	for name, v := range holder { // written at some point after the start; the browser reads a missing one the same way
+		if v == nil || v == false || v == "" {
+			delete(holder, name)
+		}
 	}
 	return encodeDoc(doc)
 }
