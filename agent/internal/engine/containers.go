@@ -205,8 +205,9 @@ func (e *Engine) identified(ctx context.Context, man, base *snapshot.Manifest) (
 }
 
 // match gives the profile's containers that have no id the one of the same container in ref: same number and name, or
-// the only one of that name on both sides.
-func match(rec *containerState, disk, ref *merge.ContainerDoc) {
+// the only one of that name on both sides. renames: a name nobody has is a rename made here; only what this computer last
+// synced can say so.
+func match(rec *containerState, disk, ref *merge.ContainerDoc, renames bool) {
 	if disk == nil || ref == nil {
 		return
 	}
@@ -256,7 +257,7 @@ func match(rec *containerState, disk, ref *merge.ContainerDoc) {
 	// a name that differs from the one noted with the id is another container's when some computer has that name (above);
 	// one nobody has is a rename made here, and the container stays the same one
 	for _, n := range disk.Numbers() {
-		if at, there := ref.Find(disk.ID(n)); there && open(n) && !taken(disk.ID(n)) && disk.Renamed(n) &&
+		if at, there := ref.Find(disk.ID(n)); renames && there && open(n) && !taken(disk.ID(n)) && disk.Renamed(n) &&
 			!slices.ContainsFunc(ref.Numbers(), func(o int64) bool { return disk.SameName(n, ref, o) }) {
 			take(n, at)
 		}
@@ -317,6 +318,9 @@ func (e *Engine) identifyContainers(ctx context.Context, m state.Mapping) error 
 		rec.Above(d.Ceiling())
 	}
 	for n, id := range second {
+		if slices.ContainsFunc(disk.Numbers(), func(o int64) bool { return o != n && disk.ID(o) == id }) {
+			id = merge.NewContainerID() // that one is here too, under a number of its own: this is a third one
+		}
 		rec.At(n).ID = id
 		for _, d := range slices.Backward(docs) { // the newest version's number for it
 			if at, there := d.Find(id); there {
@@ -326,7 +330,7 @@ func (e *Engine) identifyContainers(ctx context.Context, m state.Mapping) error 
 		}
 	}
 	for _, d := range docs {
-		match(&rec, disk, d)
+		match(&rec, disk, d, base != nil)
 	}
 	return e.saveContainers(m, rec)
 }
@@ -749,7 +753,7 @@ func (e *Engine) applyContainers(ctx context.Context, m state.Mapping, layers ma
 			doc.Adopt(rec.asSynced(disk))
 		}
 		if !hadRecord || len(rec.Slots) == 0 {
-			match(&rec, disk, doc)
+			match(&rec, disk, doc, false)
 		}
 		// containers this computer knows take their synced number first, then the new ones find a place
 		for _, n := range doc.Numbers() {
