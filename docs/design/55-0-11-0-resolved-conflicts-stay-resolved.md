@@ -31,6 +31,11 @@ While the record exists and the real base is still the one it was made against, 
 The record is cleared in `State.SetBase` (so after every push, restore, adoption, make-current and the lost-base recovery) and whenever the
 mapping is removed (unlink, delete of the profile, a deleted-on-server notice, a failed variant). Reading never deletes: a record made against another base, or one that cannot be read or opened, is only ignored (old behaviour, one log line), because `status --changes` reads it without the profile lock. A merge against a lost base (the stored base snapshot was removed by retention) is folded too, against the base id the device still stores, so a computer with an open browser does not redo the keep-both merge every round. "Use this computer's copy" (make current) takes the conflict lists from the head it commits over, not from the older base.
 
+A computer that never synced the layer records L too, as made against "none". This is for a first transfer (merge) whose
+merged state could not be written (DESIGN section 75): the retry merges with L as its base, so what was saved since is a
+change on top of L. The merged head is never that base: everything it has from the other computers would read as deleted
+here.
+
 What L means per use (`baseM` of `pushLayer`):
 | Use | Base used | Why |
 |---|---|---|

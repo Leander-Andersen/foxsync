@@ -218,17 +218,15 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	if base, err = e.St.Base(m.Key(), l.Name); err != nil {
 		return res, err
 	}
-	var baseRaw []byte
 	var baseM *snapshot.Manifest
 	lostBase := false
 	storedBase := base // the id the device keeps as its base (base itself is cleared on the lost-base path)
 	// A merge of this computer's manifest into the history that could not be written to the disk (browser open) left the
 	// base where it was but remembered the manifest it folded in (DESIGN section 55): it is the comparison and merge base.
-	var folded *snapshot.Manifest
-	if base != "" {
-		folded, baseRaw = e.loadFolded(m, l.Name, base)
-		baseM = folded
-	}
+	// A first transfer has no base yet and is remembered the same way, as made against "none": its retry merges on
+	// what this computer had sent, or it would take what was saved since for no newer than what it sent itself.
+	folded, baseRaw := e.loadFolded(m, l.Name, orNone(base))
+	baseM = folded
 	if base != "" && folded == nil {
 		if _, baseRaw, baseM, err = e.LoadManifest(ctx, m.LogicalID, l.Name, base); err != nil {
 			if !IsLostBase(err) {
@@ -302,7 +300,9 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	// Password manager entries of the snapshot this one is committed on travel along unchanged (DESIGN section 61). man
 	// and raw stay without them: they are what is compared and merged.
 	parentM := baseM
-	if folded != nil {
+	if folded != nil && base == "" {
+		parentM = nil // never synced: there is no parent to take them from
+	} else if folded != nil {
 		// unreadable (nil): the commit cannot succeed, the head has moved on; it merges below
 		if parentM, err = e.loadParent(ctx, m.LogicalID, l.Name, base); err != nil {
 			return res, err
@@ -375,7 +375,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 		// is on disk (RestoreProfile in PushProfile), otherwise the unmerged local files
 		// would later look like a change on top of the merge and undo it.
 		_ = e.St.SetPulled(m.Key(), l.Name, mid)
-		e.saveFolded(m, l.Name, storedBase, mid, raw)
+		e.saveFolded(m, l.Name, orNone(storedBase), mid, raw)
 		e.dropPending(m, l.Name)
 		e.noteRules(m, l.Name, st, man, man)
 		// what was released is in the history now: that is what this copy stands on until the apply

@@ -266,3 +266,41 @@ func TestWriteRightAfterAnApplyIsSent(t *testing.T) {
 		t.Fatalf("A has %q: what B saved was never sent", got)
 	}
 }
+
+// A first transfer (merge) is interrupted by a save after its merge was committed. The retry merges on what this
+// computer had sent, so what was saved since is newer than that, not a second value of the same age.
+func TestFirstTransferRetryKeepsWhatWasSavedSince(t *testing.T) {
+	t.Parallel()
+	r := newStickRig(t)
+	syncOne(t, r, r.a, r.ma)
+	if err := r.b.St.SetBase(r.mb.Key(), "common", ""); err != nil {
+		t.Fatal(err)
+	}
+	writePrefs(t, r.mb, `"k", "B's own"`, `"b.only", "1"`)
+	wrote := false
+	r.onRequest("POST", "/commits", func() {
+		wrote = true
+		writePrefs(t, r.mb, `"k", "B's own"`, `"b.only", "changed when closing"`)
+	})
+	_, err := r.b.FirstTransfer(r.ctx, r.mb, state.TransferMerge)
+	r.ms.fail = nil
+	var ch *ErrChanged
+	if !wrote || !errors.As(err, &ch) {
+		t.Fatalf("set-up: written %v, first try %v", wrote, err)
+	}
+	if _, err := r.b.FirstTransfer(r.ctx, r.mb, state.TransferMerge); err != nil {
+		t.Fatal(err)
+	}
+	syncOne(t, r, r.a, r.ma)
+	for dev, m := range map[string]state.Mapping{"A": r.ma, "B": r.mb} {
+		p := prefsText(t, m)
+		if !strings.Contains(p, `"b.only", "changed when closing"`) || !strings.Contains(p, "shared.pref") {
+			t.Errorf("%s:\n%s", dev, p)
+		}
+	}
+	for _, c := range r.open(t, r.b) {
+		if c.Key == "b.only" {
+			t.Errorf("listed as two values: %+v", c)
+		}
+	}
+}
