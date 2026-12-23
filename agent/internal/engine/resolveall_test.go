@@ -25,7 +25,7 @@ func twoLayerRig(t *testing.T) *stickRig {
 		}
 	}
 	writeXul(r.ma.Path, `{"a":"0"}`, 300*time.Second)
-	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	f1, _ := r.a.St.Base(r.ma.Key(), "firefox")
@@ -33,12 +33,12 @@ func twoLayerRig(t *testing.T) *stickRig {
 	_ = r.b.St.SetBase(r.mb.Key(), "firefox", f1)
 	setK(t, r.ma, "from-A", 100*time.Second)
 	writeXul(r.ma.Path, `{"a":"A"}`, 100*time.Second)
-	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	setK(t, r.mb, "from-B", 200*time.Second)
 	writeXul(r.mb.Path, `{"a":"B"}`, 200*time.Second)
-	if _, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil {
+	if _, err := r.b.pushStaged(r.ctx, r.mb, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if out := r.a.SyncProfile(r.ctx, r.ma); out.Err != nil {
@@ -97,7 +97,7 @@ func TestResolveAllWhileTheHeadKeepsMoving(t *testing.T) {
 				picks[c.ID] = "keep_current"
 			}
 			// the local change is pushed before commits start to be refused
-			if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+			if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			refused := 0
@@ -177,7 +177,7 @@ func TestResolveAllKeepsTheFirstError(t *testing.T) {
 	t.Parallel()
 	r := twoLayerRig(t)
 	cs := r.open(t, r.a)
-	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	broken := false

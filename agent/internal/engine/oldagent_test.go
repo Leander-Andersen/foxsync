@@ -43,13 +43,13 @@ func TestOldAgentRewriteDoesNotReopenResolvedEntry(t *testing.T) {
 				t.Run(fmt.Sprintf("%s/%s/%s", name, action, base), func(t *testing.T) {
 					r := newStickRig(t)
 					setK(t, r.ma, "from-A", 100*time.Second)
-					if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+					if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 						t.Fatal(err)
 					}
 					setK(t, r.mb, "from-B", 200*time.Second)
 					release := holdProfileOpen(t, r.mb.Path)
 					defer release()
-					if res, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil || res[0].Status != StMerged {
+					if res, err := r.b.pushStaged(r.ctx, r.mb, nil, nil); err != nil || res[0].Status != StMerged {
 						t.Fatalf("want a merge, got %+v %v", res, err)
 					}
 					if base == mxOwnPlain {
@@ -59,7 +59,7 @@ func TestOldAgentRewriteDoesNotReopenResolvedEntry(t *testing.T) {
 						}
 						release = holdProfileOpen(t, r.mb.Path)
 						keepKSet(t, r.mb, "x0")
-						if res, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil || res[0].Status != StPushed {
+						if res, err := r.b.pushStaged(r.ctx, r.mb, nil, nil); err != nil || res[0].Status != StPushed {
 							t.Fatalf("want a plain push, got %+v %v", res, err)
 						}
 					}

@@ -481,10 +481,13 @@ func (e *Engine) resolveConflicts(ctx context.Context, lid, layer, headEcho stri
 		}
 	}
 	// bring local edits of the closed variants into the head first, so applying the new head cannot lose them
+	seen := map[string]*seenProfile{}
 	for _, m := range closed {
-		if _, err := e.PushProfile(ctx, m); err != nil {
+		pushed, err := e.PushProfile(ctx, m)
+		if err != nil {
 			return nil, fmt.Errorf("could not sync %s before resolving: %w", e.localName(m), err)
 		}
+		seen[m.Path] = e.seenAfter(m, pushed)
 	}
 	for attempt := 0; attempt < 3; attempt++ {
 		if head, err = e.API.Head(ctx, lid, layer); err != nil {
@@ -562,9 +565,10 @@ func (e *Engine) resolveConflicts(ctx context.Context, lid, layer, headEcho stri
 			res.Queued = append(res.Queued, e.localName(m))
 		}
 		for _, m := range closed {
-			if _, err := e.RestoreProfile(ctx, m, RestoreOpts{Layers: []string{layer}}); err != nil {
+			if _, err := e.RestoreProfile(ctx, m, RestoreOpts{Layers: []string{layer}, seen: seen[m.Path]}); err != nil {
 				var iu *ErrInUse
-				if errors.As(err, &iu) { // opened meanwhile
+				var ch *ErrChanged
+				if errors.As(err, &iu) || errors.As(err, &ch) { // opened meanwhile
 					res.Queued = append(res.Queued, e.localName(m))
 					continue
 				}

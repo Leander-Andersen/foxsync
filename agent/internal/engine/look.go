@@ -173,9 +173,11 @@ func (e *Engine) PushLook(ctx context.Context, m state.Mapping) (*PushLookResult
 		return nil, errors.New("this copy's look cannot be read")
 	}
 	// bring this copy's own edits (the look included) and the other computers' changes together first
-	if _, err := e.PushProfile(ctx, m); err != nil {
+	pushed, err := e.PushProfile(ctx, m)
+	if err != nil {
 		return nil, fmt.Errorf("could not sync %s first: %w", e.localName(m), err)
 	}
+	seen := e.seenAfter(m, pushed)
 	res := &PushLookResult{}
 	for attempt := 0; attempt < 3; attempt++ {
 		head, err := e.API.Head(ctx, m.LogicalID, "common")
@@ -223,7 +225,12 @@ func (e *Engine) PushLook(ctx context.Context, m state.Mapping) (*PushLookResult
 			res.Queued = true
 			return res, nil
 		}
-		if _, err := e.RestoreProfile(ctx, m, RestoreOpts{Layers: []string{"common"}}); err != nil {
+		if _, err := e.RestoreProfile(ctx, m, RestoreOpts{Layers: []string{"common"}, seen: seen}); err != nil {
+			var ch *ErrChanged
+			if errors.As(err, &ch) {
+				res.Queued = true
+				return res, nil
+			}
 			return res, fmt.Errorf("pushed, but applying it to %s failed: %w", e.localName(m), err)
 		}
 		res.Applied = true

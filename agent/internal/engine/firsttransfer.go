@@ -139,7 +139,7 @@ func (e *Engine) FirstTransfer(ctx context.Context, m state.Mapping, intent stri
 			}
 			// a layer that is empty locally is not pushed (so it has no base): take the synced one
 			if rest, err := e.layersLackingBase(ctx, m, 0); err == nil && len(rest) > 0 {
-				rr, err := e.RestoreProfile(ctx, m, RestoreOpts{Layers: rest})
+				rr, err := e.RestoreProfile(ctx, m, RestoreOpts{Layers: rest, seen: seenOf(res.Pushed)})
 				if err != nil {
 					return res, err
 				}

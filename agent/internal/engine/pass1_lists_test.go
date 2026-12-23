@@ -14,12 +14,12 @@ func reopenedHead(t *testing.T) *stickRig {
 	t.Helper()
 	r := newStickRig(t)
 	setK(t, r.ma, "from-A", 100*time.Second)
-	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	setK(t, r.mb, "from-B", 200*time.Second)
 	release := holdProfileOpen(t, r.mb.Path)
-	if res, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil || res[0].Status != StMerged {
+	if res, err := r.b.pushStaged(r.ctx, r.mb, nil, nil); err != nil || res[0].Status != StMerged {
 		t.Fatalf("want a merge, got %+v %v", res, err)
 	}
 	release()
@@ -76,7 +76,7 @@ func TestFastForwardPushHealsReopenedHead(t *testing.T) {
 		t.Fatal(err)
 	}
 	writePrefs(t, r.ma, `"k", "`+diskK(t, r.ma)+`"`, `"shared.pref", "2"`)
-	res, err := r.a.pushStaged(r.ctx, r.ma, nil)
+	res, err := r.a.pushStaged(r.ctx, r.ma, nil, nil)
 	if err != nil || res[0].Status != StPushed {
 		t.Fatalf("want a plain push, got %+v %v", res, err)
 	}
@@ -90,12 +90,12 @@ func TestResolveClosesTwinEntries(t *testing.T) {
 	t.Parallel()
 	r := newStickRig(t)
 	setK(t, r.ma, "from-A", 100*time.Second)
-	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	setK(t, r.mb, "from-B", 200*time.Second)
 	release := holdProfileOpen(t, r.mb.Path)
-	if res, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil || res[0].Status != StMerged {
+	if res, err := r.b.pushStaged(r.ctx, r.mb, nil, nil); err != nil || res[0].Status != StMerged {
 		t.Fatalf("want a merge, got %+v %v", res, err)
 	}
 	release()
@@ -131,7 +131,7 @@ func TestAdoptIdenticalUsesMergeListIdentity(t *testing.T) {
 	t.Parallel()
 	r := newStickRig(t)
 	setK(t, r.ma, "from-A", 100*time.Second)
-	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	l := layersOf(r.ma)[0]

@@ -48,6 +48,35 @@ type LayerResult struct {
 	// SkippedBefore: the warnings recorded by the previous push (tells new, unchanged and recovered files apart).
 	SkippedBefore []string
 	Applied       *RestoreResult // merged layers: the merged state was applied locally
+	seen          *seenProfile
+	postponed     bool // merged, but the profile changed after it was read: not applied
+}
+
+// seenProfile is what a push read of the profile; an apply that follows it checks that nothing was written since.
+type seenProfile struct {
+	files  *snapshot.Seen
+	locked []string // not read at all, because the browser held them
+}
+
+// seenAfter is seenOf for an apply that comes after more than the push: what foxsync itself applied in the push is no
+// change by the browser.
+func (e *Engine) seenAfter(m state.Mapping, res []LayerResult) *seenProfile {
+	s := seenOf(res)
+	if s != nil && slices.ContainsFunc(res, func(r LayerResult) bool { return r.Applied != nil }) {
+		if now, err := snapshot.TakeSeen(m.Path, e.Pol, isChromium(m)); err == nil {
+			return &seenProfile{files: now}
+		}
+	}
+	return s
+}
+
+func seenOf(res []LayerResult) *seenProfile {
+	for _, r := range res {
+		if r.seen != nil {
+			return r.seen
+		}
+	}
+	return nil
 }
 
 // ConflictError is returned (after all layers were tried) when any layer conflicted.
@@ -93,6 +122,11 @@ func (e *Engine) pushProfile(ctx context.Context, m state.Mapping) ([]LayerResul
 	if err := e.St.MkdirData(e.St.TmpDir()); err != nil {
 		return nil, err
 	}
+	files, err := snapshot.TakeSeen(m.Path, e.Pol, isChromium(m))
+	if err != nil {
+		return nil, fmt.Errorf("snapshot %s: %w", m.Path, err)
+	}
+	seen := &seenProfile{files: files}
 	// PF-1: with a file index from the last successful push, a stat walk can prove that nothing
 	// changed (no staging at all) or at least let unchanged files skip copying and hashing.
 	idx := e.loadIndex(m)
@@ -100,19 +134,22 @@ func (e *Engine) pushProfile(ctx context.Context, m state.Mapping) ([]LayerResul
 		if testknob.On() && e.Err != nil { // lets the e2e scripts prove the shortcut was taken
 			fmt.Fprintln(e.Err, "file index: nothing changed (stat check), staging skipped")
 		}
+		for i := range res {
+			res[i].seen = seen
+		}
 		return res, nil
 	}
-	res, err := e.pushStaged(ctx, m, idx)
+	res, err := e.pushStaged(ctx, m, idx, seen)
 	if err != nil {
 		e.St.DropIndex(m.Key()) // any doubt: the next round starts from scratch
 		if errors.Is(err, errStaleIndex) {
-			return e.pushStaged(ctx, m, nil)
+			return e.pushStaged(ctx, m, nil, seen)
 		}
 	}
 	return res, err
 }
 
-func (e *Engine) pushStaged(ctx context.Context, m state.Mapping, idx *snapshot.FileIndex) ([]LayerResult, error) {
+func (e *Engine) pushStaged(ctx context.Context, m state.Mapping, idx *snapshot.FileIndex, seen *seenProfile) ([]LayerResult, error) {
 	st, err := e.stage(m, idx)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot %s: %w", m.Path, err)
@@ -120,6 +157,9 @@ func (e *Engine) pushStaged(ctx context.Context, m state.Mapping, idx *snapshot.
 	defer st.Cleanup()
 	for _, w := range slices.Concat(st.Warnings, st.Notes) {
 		e.warnf("%s", w)
+	}
+	if seen != nil {
+		seen.locked = st.DeferredPaths()
 	}
 	var results []LayerResult
 	var conflicts []LayerResult
@@ -137,6 +177,7 @@ func (e *Engine) pushStaged(ctx context.Context, m state.Mapping, idx *snapshot.
 			}
 			return results, fmt.Errorf("layer %s: %w", l.Name, err)
 		}
+		r.seen = seen
 		results = append(results, r)
 		if r.Status == StConflict {
 			conflicts = append(conflicts, r)
@@ -652,11 +693,18 @@ func (e *Engine) applyMerged(ctx context.Context, m state.Mapping, results []Lay
 		}
 		return
 	}
-	rr, err := e.RestoreProfile(ctx, m, RestoreOpts{Layers: layers})
+	rr, err := e.RestoreProfile(ctx, m, RestoreOpts{Layers: layers, seen: seenOf(results)})
 	if err != nil {
+		var ch *ErrChanged
+		moved := errors.As(err, &ch)
 		for i := range results {
 			if results[i].Status == StMerged {
-				results[i].Detail += "; applying failed: " + err.Error()
+				results[i].postponed = moved
+				if moved {
+					results[i].Detail += "; not applied locally yet: " + err.Error()
+				} else {
+					results[i].Detail += "; applying failed: " + err.Error()
+				}
 			}
 		}
 		return

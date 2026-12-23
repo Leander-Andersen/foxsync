@@ -77,7 +77,7 @@ func runMatrixPref(t *testing.T, action string, base mxBase, resolverOpen bool, 
 	r := newStickRig(t)
 	// A (the other computer) is the newer edit, so its value wins the merge; B (the resolver) lost
 	setK(t, r.ma, "from-A", 100*time.Second)
-	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	setK(t, r.mb, "from-B", 200*time.Second)
@@ -93,7 +93,7 @@ func runMatrixPref(t *testing.T, action string, base mxBase, resolverOpen bool, 
 	if base == mxFolded {
 		releaseB = holdProfileOpen(t, r.mb.Path)
 	}
-	if res, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil || res[0].Status != StMerged {
+	if res, err := r.b.pushStaged(r.ctx, r.mb, nil, nil); err != nil || res[0].Status != StMerged {
 		t.Fatalf("want a merge, got %+v %v", res, err)
 	}
 	if base != mxFolded {
@@ -105,7 +105,7 @@ func runMatrixPref(t *testing.T, action string, base mxBase, resolverOpen bool, 
 	case mxOwnPlain: // B opens its browser, changes something unrelated: plain push listing the entry
 		releaseB = holdProfileOpen(t, r.mb.Path)
 		keepKSet(t, r.mb, "x0")
-		if res, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil || res[0].Status != StPushed {
+		if res, err := r.b.pushStaged(r.ctx, r.mb, nil, nil); err != nil || res[0].Status != StPushed {
 			t.Fatalf("want a plain push, got %+v %v", res, err)
 		}
 	case mxOther: // A syncs the merge, pushes an unrelated change on top; B pulls it (closed), then opens
@@ -113,7 +113,7 @@ func runMatrixPref(t *testing.T, action string, base mxBase, resolverOpen bool, 
 			t.Fatal(out.Err)
 		}
 		keepKSetPref(t, r.ma, "other.a", "from-A-edit")
-		if res, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil || res[0].Status != StPushed {
+		if res, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil || res[0].Status != StPushed {
 			t.Fatalf("want A's plain push, got %+v %v", res, err)
 		}
 		if out := r.b.SyncProfile(r.ctx, r.mb); out.Err != nil {

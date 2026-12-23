@@ -82,3 +82,4 @@ free number, its own file and a line here.
 - 72: [Only named files sync](design/72-only-named-files-sync.md)
 - 73: [Site permissions are merged row by row](design/73-permissions-row-by-row.md)
 - 74: [localStorage usage and rewritten databases are no change](design/74-no-cause-localstorage.md)
+- 75: [An apply writes only over what was read](design/75-an-apply-writes-only-over-what-was-read.md)
