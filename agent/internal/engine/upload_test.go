@@ -8,12 +8,21 @@ import (
 	"time"
 
 	"foxsync/internal/api"
+	"foxsync/internal/discover"
 )
 
 // The pauses between the attempts of one upload are seconds in production; the tests keep the attempts, not the waiting.
+// The lock files of the browser's profile list go to a folder of their own, not to whichever test's data folder was opened last.
 func TestMain(m *testing.M) {
 	BlobRetryDelays = []time.Duration{time.Millisecond, 2 * time.Millisecond, 4 * time.Millisecond}
-	os.Exit(m.Run())
+	dir, err := os.MkdirTemp("", "foxsync-locks-")
+	if err != nil {
+		panic(err)
+	}
+	discover.PinLockDir(dir)
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
 }
 
 func TestRetryTransient(t *testing.T) {
