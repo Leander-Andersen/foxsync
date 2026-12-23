@@ -34,10 +34,10 @@ func isFileID(name string) bool {
 	return name != "" && len(name) < 19 && strings.Trim(name, "0123456789") == ""
 }
 
-// listedFiles are the file ids the database at path lists. What has a write-ahead log or a journal is copied to a
+// ListedFiles are the file ids the database at path lists. What has a write-ahead log or a journal is copied to a
 // temporary folder first, so nothing in the profile changes. ok is false when nothing can be said: unreadable, or not an
 // IndexedDB schema known here (Firefox 25 to 27).
-func listedFiles(path string) (ids map[string]bool, ok bool) {
+func ListedFiles(path string) (ids map[string]bool, ok bool) {
 	open := path
 	q := url.Values{"mode": {"ro"}, "immutable": {"1"}}
 	for _, side := range []string{"-wal", "-journal"} {
@@ -85,7 +85,7 @@ func listedFiles(path string) (ids map[string]bool, ok bool) {
 // inspectIDB compares the database at path with its blob folder. ok is false when nothing can be said. A file of any
 // size counts as there, and one Firefox has a note about (journals/) is one it is about to remove: both are healthy.
 func inspectIDB(path string) (p IDBProblem, ok bool) {
-	listed, ok := listedFiles(path)
+	listed, ok := ListedFiles(path)
 	if !ok {
 		return p, false
 	}
