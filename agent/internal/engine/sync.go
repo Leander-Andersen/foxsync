@@ -206,6 +206,9 @@ type SyncOutcome struct {
 	Note     string
 	Conflict *ConflictError
 	Err      error
+	// tooOld: the server refuses this version's commits (DESIGN section 58); it stays the round's error whatever else
+	// happened.
+	tooOld error
 }
 
 // SyncProfile pushes, then pulls; the remote changes are applied only when the profile is not
@@ -266,7 +269,7 @@ func (e *Engine) syncProfile(ctx context.Context, m state.Mapping) SyncOutcome {
 			continue
 		}
 		if ch != nil {
-			out.Err, out.Note = nil, "remote changes downloaded, not applied yet: "+ch.Error()+"; the next sync applies them"
+			out.Err, out.Note = out.tooOld, "remote changes downloaded, not applied yet: "+ch.Error()+"; the next sync applies them"
 		}
 		for i, r := range out.Pushed { // what an earlier try sent is still what this sync did
 			for _, s := range slices.Backward(sent) {
@@ -316,6 +319,7 @@ func (e *Engine) syncOnce(ctx context.Context, m state.Mapping) SyncOutcome {
 	var tooOld error
 	if err != nil && api.IsAgentTooOld(err) {
 		tooOld, err = err, nil
+		out.tooOld = tooOld
 	}
 	if err != nil {
 		out.Err = err

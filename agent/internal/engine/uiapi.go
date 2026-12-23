@@ -498,7 +498,7 @@ func (e *Engine) resolveConflicts(ctx context.Context, lid, layer, headEcho stri
 			return nil, err
 		}
 		picks := unitPicks(layer, man.Conflicts, picks) // a storage unit is decided as a whole
-		var stay map[string]bool // parts of a unit of which another part is not what was shown
+		var stay map[string]bool                        // parts of a unit of which another part is not what was shown
 		if shown != nil {
 			stay = movedUnits(layer, man.Conflicts, picks, func(c snapshot.ConflictEntry) bool { return currentHash(man, c) != shown[conflictID(layer, c)] })
 		}

@@ -17,6 +17,7 @@ are no change, and what the browser saves while the next layer is downloaded is 
 
 `syncProfile` then does the round again, up to three times, as long as the browser stays closed. After that the next sync
 does it. A merge that is on the server but not on the disk is the case section 55 already handles.
+A refusal of this version's commits (section 58) stays the error of the round, also when the apply is left for later.
 
 Each apply keeps its own backup: a second one in the same second gets `_02` in its name instead of replacing the first.
 A refused apply removes only that backup of its own, and older ones are rotated out only after the second look.
