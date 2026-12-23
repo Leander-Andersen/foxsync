@@ -9,6 +9,8 @@ id (`moz-extension://<uuid>`), there are permissions that end with the session o
 - Firefox turns a permanent permission into the timed one given over it. A timed row over a permission the base holds
   therefore means "unchanged", never removed; and it is not put back over a permanent row that arrives, so that an allow
   for a while cannot undo a block.
+  That holds only while the timed row is there. When the time ends Firefox removes it, foxsync reads that as removed,
+  and the permanent permission under it (a block, say) is then removed on the other computers too.
 - The other rows are compared and merged by origin and type, the origin whole (with `^userContextId=N`). Different sites
   combine. Only the same permission changed differently on both is a conflict: the newest `modificationTime` wins, each
   held to the moment its change can have been made (section 50.4). Without a base, or on a tie, a block wins. A changed

@@ -177,7 +177,7 @@ func (e *Engine) PushLook(ctx context.Context, m state.Mapping) (*PushLookResult
 	if err != nil {
 		return nil, fmt.Errorf("could not sync %s first: %w", e.localName(m), err)
 	}
-	seen := e.seenAfter(m, pushed)
+	seen := e.seenAfter(pushed)
 	res := &PushLookResult{}
 	for attempt := 0; attempt < 3; attempt++ {
 		head, err := e.API.Head(ctx, m.LogicalID, "common")

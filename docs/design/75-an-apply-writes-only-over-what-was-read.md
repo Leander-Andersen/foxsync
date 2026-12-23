@@ -11,8 +11,23 @@ inode of every synced file, with `-wal` and `-journal`), and hands it to the app
 because the backup in between can take seconds. It also checks again that no browser has started. If anything differs,
 or a database was locked while it was read, nothing is written and the apply returns `ErrChanged`.
 
+Where a second apply follows in the same round (one layer merged, another only behind), its picture is the one
+`RestoreProfile` takes right after its own last write and returns in its result (`seenAfter`). So foxsync's own writes
+are no change, and what the browser saves while the next layer is downloaded is one.
+
 `syncProfile` then does the round again, up to three times, as long as the browser stays closed. After that the next sync
 does it. A merge that is on the server but not on the disk is the case section 55 already handles.
+A refusal of this version's commits (section 58) stays the error of the round, also when the apply is left for later.
+
+Each apply keeps its own backup: a second one in the same second gets `_02` in its name instead of replacing the first.
+A refused apply removes only that backup of its own, and older ones are rotated out only after the second look.
+
+After an apply the profile is fingerprinted as equal to the synced version (`recordApplied`). When it differs by then
+from that picture, somebody saved something in between: no fingerprint is kept, so the next push compares with the
+synced version itself and sends what was saved.
+
+Bookmarks that still wait for `places.sqlite` are written by a restore of the common layer. It comes after a push of
+its own, which sends what the browser saved since the sync read the profile, and it gets that push's picture.
 
 An apply the owner asked for (`foxsync restore`, an older version, a first transfer that takes the synced copy) has no
 picture: it replaces what is there on purpose, after a backup.

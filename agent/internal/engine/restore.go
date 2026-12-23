@@ -41,6 +41,10 @@ type RestoreOpts struct {
 	// seen: what the push before this apply read. The apply is refused (ErrChanged) when the profile is no longer that.
 	// nil = the owner asked for the synced version, whatever is on the disk.
 	seen *seenProfile
+	// backedUp: tests only; runs between the backup and the second look at the profile.
+	backedUp func()
+	// written: tests only; runs right after the picture of what foxsync left behind.
+	written func()
 }
 
 // ErrChanged is returned when the browser wrote to the profile after a sync had read it: applying now would write over
@@ -76,6 +80,8 @@ type RestoreResult struct {
 	Backup  string
 	Applied map[string]string // layer -> snapshot id
 	Apply   *snapshot.ApplyResult
+	// seen: the profile as foxsync left it, taken right after its own last write; nil when it could not be taken.
+	seen *seenProfile
 }
 
 // RestoreProfile makes the local profile match the remote head (or a chosen snapshot):
@@ -169,11 +175,16 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	if err != nil {
 		return nil, fmt.Errorf("backup failed, nothing was changed: %w", err)
 	}
+	if o.backedUp != nil {
+		o.backedUp()
+	}
 	// again right before touching anything: the copy above can take seconds
 	if err := e.mayApply(m, o.seen); err != nil {
-		_ = os.Remove(backup) // nothing was changed, and it would push an older copy out
+		_ = os.Remove(backup) // nothing was changed, so this copy says nothing the profile does not
 		return nil, err
 	}
+	// only now: a refused apply must not have pushed an older copy out
+	e.rotateBackups(m.LogicalID, keptBackups)
 	materialise := snapshot.Materialise
 	if isChromium(m) {
 		materialise = snapshot.MaterialiseChromium
@@ -186,9 +197,6 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	if err != nil {
 		return nil, fmt.Errorf("restore failed part-way (backup: %s): %w", backup, err)
 	}
-	for _, f := range res.Kept {
-		e.warnf("%s: kept %s as it is, the synced version was not written over it", m.Path, f)
-	}
 	if cm := layers[policy.Common]; cm != nil && !isChromium(m) {
 		e.applyLook(m, cm.Look) // theme now, picker row now or once the browser is closed (section 45)
 	}
@@ -198,6 +206,17 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	}
 	if _, ok := layers[policy.Common]; !ok && !isChromium(m) && writesPlaces(layers) {
 		e.reapplyBookmarks(ctx, m)
+	}
+	// foxsync's last write is done: whatever differs from this picture later was written by somebody else
+	var left *seenProfile
+	if now, err := snapshot.TakeSeen(m.Path, e.Pol, isChromium(m)); err == nil {
+		left = &seenProfile{files: now}
+	}
+	if o.written != nil {
+		o.written()
+	}
+	for _, f := range res.Kept {
+		e.warnf("%s: kept %s as it is, the synced version was not written over it", m.Path, f)
 	}
 	// Restoring an OLD snapshot is a revert: the profile now holds old content, and the base is the
 	// current remote head, so the next push commits the old content on top of the head (a normal
@@ -233,9 +252,9 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 		}
 		_ = e.St.SetPulled(m.Key(), layer, base)
 	}
-	e.recordApplied(ctx, m, fingerprint, layers, pre, idx)
+	e.recordApplied(ctx, m, fingerprint, layers, pre, idx, left)
 	_ = e.St.SetTime("apply", m.Key(), time.Now().UnixMilli())
-	return &RestoreResult{Backup: backup, Applied: applied, Apply: res}, nil
+	return &RestoreResult{Backup: backup, Applied: applied, Apply: res, seen: left}, nil
 }
 
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
@@ -249,7 +268,7 @@ func (e *Engine) backupProfile(m state.Mapping) (string, error) {
 		return "", err
 	}
 	name := fmt.Sprintf("%s-%s-%s.tar.gz", m.LogicalID, unsafeName.ReplaceAllString(filepath.Base(m.Path), "_"), time.Now().UTC().Format("20060102T150405Z"))
-	final := filepath.Join(e.St.BackupDir(), name)
+	final := freeBackupName(filepath.Join(e.St.BackupDir(), name))
 	f, err := os.OpenFile(final+".part", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return "", err
@@ -317,8 +336,22 @@ func (e *Engine) backupProfile(m state.Mapping) (string, error) {
 		return "", err
 	}
 	ok = true
-	e.rotateBackups(m.LogicalID, 20)
 	return final, nil
+}
+
+// keptBackups is how many backups of a logical profile rotateBackups leaves.
+const keptBackups = 20
+
+// freeBackupName is path, or path with _02, _03, ... before .tar.gz when a backup was already made in this second: one
+// apply must not replace the copy of another. "_" sorts after ".", so the names still sort by time.
+func freeBackupName(path string) string {
+	stem := strings.TrimSuffix(path, ".tar.gz")
+	for i := 2; ; i++ {
+		if _, err := os.Lstat(path); err != nil {
+			return path
+		}
+		path = fmt.Sprintf("%s_%02d.tar.gz", stem, i)
+	}
 }
 
 // rotateBackups keeps the newest n backups of this logical profile (only our own tarballs).
@@ -362,8 +395,10 @@ func (e *Engine) unchangedLayers(ctx context.Context, m state.Mapping, applied m
 	return out
 }
 
-// recordApplied fingerprints the local state right after a restore (see state.Applied).
-func (e *Engine) recordApplied(ctx context.Context, m state.Mapping, applied map[string]string, layers map[string]*snapshot.Manifest, pre map[string]string, idx *snapshot.FileIndex) {
+// recordApplied fingerprints the local state right after a restore (see state.Applied). left is the profile as the
+// restore left it: when it is another one by the time it was read for the fingerprint, somebody saved something in
+// between, and no fingerprint is kept, or that would count as synced and never be sent (DESIGN section 75).
+func (e *Engine) recordApplied(ctx context.Context, m state.Mapping, applied map[string]string, layers map[string]*snapshot.Manifest, pre map[string]string, idx *snapshot.FileIndex, left *seenProfile) {
 	if err := e.St.MkdirData(e.St.TmpDir()); err != nil {
 		return
 	}
@@ -373,6 +408,8 @@ func (e *Engine) recordApplied(ctx context.Context, m state.Mapping, applied map
 		return
 	}
 	defer st.Cleanup()
+	type print struct{ layer, snapshot, sum string }
+	var prints []print
 	for _, l := range layersOf(m) {
 		sid, ok := applied[l.Name]
 		var stab *snapshot.Manifest
@@ -397,7 +434,15 @@ func (e *Engine) recordApplied(ctx context.Context, m state.Mapping, applied map
 		if err != nil {
 			continue
 		}
-		_ = e.St.SetApplied(m.Key(), l.Name, sid, manifestSum(raw))
+		prints = append(prints, print{l.Name, sid, manifestSum(raw)})
+	}
+	now, err := snapshot.TakeSeen(m.Path, e.Pol, isChromium(m))
+	untouched := err == nil && left != nil && left.files.Changed(now) == ""
+	for _, p := range prints {
+		if !untouched {
+			p.snapshot, p.sum = "", ""
+		}
+		_ = e.St.SetApplied(m.Key(), p.layer, p.snapshot, p.sum)
 	}
 }
 
