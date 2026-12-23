@@ -176,3 +176,41 @@ func TestSecondApplyLeavesWhatWasWrittenDuringTheDownload(t *testing.T) {
 		t.Fatalf("B has %q, and no conflict says so", got)
 	}
 }
+
+// The synced bookmarks still wait. The browser is open while the sync reads the profile, and closes (saving a setting)
+// before they are written: the restore that writes them must not undo that setting (DESIGN section 75).
+func TestPendingBookmarksLeaveWhatWasSavedAtClose(t *testing.T) {
+	t.Parallel()
+	r := newStickRig(t)
+	writePlaces(t, r.ma, true)
+	syncBoth(t, r)
+	joined(t, r)
+	writePlaces(t, r.mb, false)
+	r.mb.BookmarksPending = true
+	if err := r.b.updateCfg(func(c *state.Config) error { c.SetMapping(r.mb); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	writePrefs(t, r.mb, `"k", "orig"`, `"shared.pref", "1"`, `"b.pref", "1"`)
+	release := holdProfileOpen(t, r.mb.Path)
+	closed := false
+	r.onRequest("POST", "/commits", func() {
+		closed = true
+		writePrefs(t, r.mb, `"k", "saved when closing"`, `"shared.pref", "1"`, `"b.pref", "1"`)
+		release()
+	})
+	out := r.b.SyncProfile(r.ctx, r.mb)
+	r.ms.fail = nil
+	if out.Err != nil || !closed {
+		t.Fatalf("%v, closed meanwhile %v", out.Err, closed)
+	}
+	if got := diskK(t, r.mb); got != "saved when closing" {
+		t.Fatalf("B's disk has k = %q after the sync (%s)", got, out.Note)
+	}
+	if r.b.freshMapping(r.mb).BookmarksPending {
+		t.Errorf("the bookmarks still wait: %s", out.Note)
+	}
+	syncBoth(t, r)
+	if got := diskK(t, r.ma); got != "saved when closing" {
+		t.Errorf("the setting never reached A: %q", got)
+	}
+}
