@@ -11,8 +11,11 @@ computer, because the stray file synced on.
   unit with exactly the recorded files (the latest merge's, when several are decided at once).
 - `foxsync conflicts resolve` leaves an entry whose value in use is no longer the one it showed. For a unit that
   counts for all its entries: when one of them changed, none is swapped, and each is reported as changed meanwhile.
-- Entries written by older agents have no `unit` and swap file by file as before. An older agent that re-writes the
-  list drops the field.
+- Entries written by agents up to 0.11.0-b.7 have no `unit` (`engine/oldunits.go`), and one that re-writes the list
+  drops it. Such an entry names only the files that differed at the time. Which blob files the other side needs is then
+  read from its database: with all of them there (recorded, or still in use), the unit is swapped as a whole; with one
+  missing, the entry cannot be swapped, the list says why, and "keep current" clears it. Swapping it file by file left a
+  database without its blob, and the add-on could neither read nor save (found by the soak test).
 - Stray files that are already in a profile stay: foxsync does not judge stored data. Firefox removes the one in its
   way when the save fails.
 

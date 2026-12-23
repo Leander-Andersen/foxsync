@@ -80,7 +80,9 @@ func cmdConflicts(ctx context.Context, e *engine.Engine, args []string, in io.Re
 				if c.Auto && c.Rule != "" {
 					fmt.Fprintf(out, "      rule (%s): %s\n", c.RuleKind, c.Rule)
 				}
-				if !c.CanSwap {
+				if !c.CanSwap && c.Kind == "extension-file" && c.Note != "" {
+					fmt.Fprintf(out, "      (%s)\n", c.Note)
+				} else if !c.CanSwap {
 					fmt.Fprintf(out, "      (the other side cannot be put back from here; keep current to clear it)\n")
 				}
 			}
