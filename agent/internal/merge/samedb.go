@@ -22,12 +22,18 @@ func (m *merger) threeWayFile(path string, bv snapshot.FileEntry, bok bool, lv s
 	if w != "c" || path == "places.sqlite" || path == "History" { // those two are merged row by row anyway
 		return w
 	}
-	b, l, r := m.canonDB(bv, bok), m.canonDB(lv, lok), m.canonDB(rv, rok)
+	b, l, r := m.canonFor(path, bv, bok), m.canonFor(path, lv, lok), m.canonFor(path, rv, rok)
 	same := func(x, y []byte) bool { return x != nil && bytes.Equal(x, y) }
 	if same(l, r) {
 		return "r"
 	}
 	return threeWay(bok, lok, rok, false, same(l, b), same(r, b))
+}
+
+// sameDB reports whether two entries are databases holding the same rows.
+func (m *merger) sameDB(a, b snapshot.FileEntry) bool {
+	x := m.canonDB(a, true)
+	return x != nil && bytes.Equal(x, m.canonDB(b, true))
 }
 
 // canonDB returns a database in the canonical form of places.Backup: equal rows give equal bytes. nil when the entry is

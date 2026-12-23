@@ -60,7 +60,7 @@ func newCaptureRig(t *testing.T) *captureRig {
 	cr.a, cr.ma = newDevice(t, srv, keys, "A")
 	cr.b, cr.mb = newDevice(t, srv, keys, "B")
 	writePrefs(t, cr.ma, `"k", "orig"`)
-	if _, err := cr.a.pushStaged(cr.ctx, cr.ma, nil); err != nil {
+	if _, err := cr.a.pushStaged(cr.ctx, cr.ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	return cr
@@ -148,7 +148,7 @@ func TestDecidedLoserWithMissingBlobDoesNotBreakTheLayer(t *testing.T) {
 		t.Fatalf("pull: %v", err)
 	}
 	writePrefs(t, r.ma, `"k", "changed"`)
-	res, err := r.a.pushStaged(r.ctx, r.ma, nil)
+	res, err := r.a.pushStaged(r.ctx, r.ma, nil, nil)
 	if err != nil || (res[0].Status != StPushed && res[0].Status != StMerged) {
 		t.Fatalf("push: %+v %v", res, err)
 	}
@@ -182,13 +182,13 @@ func TestMergeCleansTwinsInTheHeadOnce(t *testing.T) {
 	t.Parallel()
 	r := newStickRig(t)
 	setK(t, r.ma, "from-A", 100*time.Second)
-	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	setK(t, r.mb, "from-B", 200*time.Second)
 	release := holdProfileOpen(t, r.mb.Path)
 	defer release()
-	if res, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil || res[0].Status != StMerged {
+	if res, err := r.b.pushStaged(r.ctx, r.mb, nil, nil); err != nil || res[0].Status != StMerged {
 		t.Fatalf("want a merge, got %+v %v", res, err)
 	}
 	_, _, man, _ := r.a.LoadHeadManifest(r.ctx, r.ma.LogicalID, "common", r.head())

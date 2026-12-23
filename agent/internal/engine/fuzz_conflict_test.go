@@ -5,12 +5,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
@@ -23,6 +25,7 @@ import (
 	"time"
 
 	"foxsync/internal/crypt"
+	"foxsync/internal/discover"
 	"foxsync/internal/fsutil"
 	"foxsync/internal/merge"
 	"foxsync/internal/prefs"
@@ -110,6 +113,8 @@ func (o fzOp) String() string {
 		return fmt.Sprintf("%d:%s sync, editing %s meanwhile", o.ID, d, fzItems[o.Arg].name)
 	case "race":
 		return fmt.Sprintf("%d:%s sync, %c gets in first", o.ID, d, 'A'+o.Arg)
+	case "midclose":
+		return fmt.Sprintf("%d:%s sync, editing %s and closing the browser at request %d", o.ID, d, fzItems[o.Arg].name, 1+o.Arg2%12)
 	}
 	return fmt.Sprintf("%d:%s %s(%d,%d)", o.ID, d, o.Kind, o.Arg, o.Arg2)
 }
@@ -138,6 +143,9 @@ func fzOps(seed int64, steps int) []fzOp {
 	if r.Intn(3) == 0 {
 		kinds = append(kinds, "lostanswer", "fail")
 	}
+	if r.Intn(2) == 0 {
+		kinds = append(kinds, "midclose", "midclose")
+	}
 	if r.Intn(3) == 0 {
 		kinds = append(kinds, "restore", "makecurrent", "uselocal")
 	}
@@ -162,7 +170,7 @@ func fzOps(seed int64, steps int) []fzOp {
 				}
 			}
 			o.Arg = can[r.Intn(len(can))]
-		case "edit", "delete", "midedit":
+		case "edit", "delete", "midedit", "midclose":
 			var can []int
 			for k, it := range fzItems {
 				if (it.owner == -1 || it.owner == o.Dev) && (o.Kind != "delete" || it.kind == "file" || it.kind == "pref" || it.kind == "bookmark") {
@@ -251,27 +259,31 @@ type fzDev struct {
 }
 
 type fzWorld struct {
-	t      *testing.T
-	ctx    context.Context
-	ms     *memServer
-	srv    *httptest.Server
-	d      [3]*fzDev
-	g      fzGraph
-	head   map[string]int // item -> event the server's head holds
-	seenN  int            // snapshots already examined
-	blobs  map[string]string
-	hookMu sync.Mutex
-	before func(dev string) // once, before a commit is answered
-	drop   string           // device whose next commit answer is lost
-	failIn int              // device failDev's n-th request from now fails
-	failD  string
-	bad    []string
-	log    func(f string, a ...any)
-	now    time.Time
-	mode   os.FileMode
-	mans   map[string]*snapshot.Manifest
-	last   map[string]string         // computer -> what its newest snapshot changed
-	evAt   map[string]map[string]int // snapshot -> item -> event it holds
+	t        *testing.T
+	ctx      context.Context
+	ms       *memServer
+	srv      *httptest.Server
+	d        [3]*fzDev
+	g        fzGraph
+	head     map[string]int // item -> event the server's head holds
+	seenN    int            // snapshots already examined
+	blobs    map[string]string
+	hookMu   sync.Mutex
+	before   func(dev string) // once, before a commit is answered
+	during   func()           // once, at the duringIn-th request of duringD
+	duringIn int
+	duringD  string
+	cli      bool   // the next sync of an open browser is the command, not the background push
+	drop     string // device whose next commit answer is lost
+	failIn   int    // device failDev's n-th request from now fails
+	failD    string
+	bad      []string
+	log      func(f string, a ...any)
+	now      time.Time
+	mode     os.FileMode
+	mans     map[string]*snapshot.Manifest
+	last     map[string]string         // computer -> what its newest snapshot changed
+	evAt     map[string]map[string]int // snapshot -> item -> event it holds
 }
 
 // fzDiff names what differs between two manifests of a layer.
@@ -340,6 +352,12 @@ func newFzWorldMode(t *testing.T, mode os.FileMode) *fzWorld {
 		if commit && w.before != nil {
 			h, w.before = w.before, nil
 		}
+		if w.during != nil && dev == w.duringD {
+			if w.duringIn--; w.duringIn <= 0 {
+				f := w.during
+				w.during, h = nil, func(string) { f() }
+			}
+		}
 		drop := commit && w.drop == dev
 		w.hookMu.Unlock()
 		if fail {
@@ -376,6 +394,8 @@ func newFzWorldMode(t *testing.T, mode os.FileMode) *fzWorld {
 		root := filepath.Join(e.St.Env.Home, ".mozilla", "firefox") // "use this computer's copy" looks the profile up
 		_ = os.MkdirAll(root, 0o700)
 		_ = os.WriteFile(filepath.Join(root, "profiles.ini"), []byte("[Profile0]\nName=Work\nIsRelative=0\nPath="+m.Path+"\n"), 0o600)
+		// named as an extra root too: on Windows the browser's own folder is elsewhere
+		e.Cfg.ExtraRoots = append(e.Cfg.ExtraRoots, discover.Root{Path: root, Family: "firefox"})
 		w.d[i] = &fzDev{e: e, m: m, dbs: map[string]*sql.DB{}, at: map[string]int{}}
 		for _, it := range fzItems {
 			w.d[i].at[it.name] = 0
@@ -840,7 +860,7 @@ func (w *fzWorld) refresh(i int, good bool) {
 func (w *fzWorld) daemon(i int) (bool, error) {
 	d := w.d[i]
 	var err error
-	if d.open {
+	if d.open && !w.cli {
 		_, err = d.e.PushProfile(w.ctx, d.m)
 	} else {
 		o := d.e.SyncProfile(w.ctx, d.m)
@@ -883,8 +903,22 @@ func (w *fzWorld) step(op fzOp) {
 					w.flag("idle-commit", "%s committed %d in step %s although nothing was written: %s", fzDev2Name(i), c[fzDev2Name(i)], op, w.last[fzDev2Name(i)])
 				}
 			}
-			w.refresh(i, true)
+			w.refresh(i, op.Kind != "midclose")
 		}
+	}
+	closeIt := func() {
+		for _, db := range d.dbs {
+			_ = db.Close()
+		}
+		for rel := range d.dbs {
+			_ = os.Chtimes(filepath.Join(d.m.Path, rel), w.now, w.now)
+		}
+		d.dbs = map[string]*sql.DB{}
+		w.put(d, "prefs.js", []byte(prefsText(w.t, d.m))) // written again on every exit
+		d.release()
+		d.open, d.noise = false, true
+		d.dirty = d.dirty || d.owed
+		d.locked, d.owed = false, false
 	}
 	switch op.Kind {
 	case "grow": // the file outgrows the size limit: it is not synced, and nothing may overwrite or remove it
@@ -943,18 +977,7 @@ func (w *fzWorld) step(op fzOp) {
 		if !d.open {
 			return
 		}
-		for _, db := range d.dbs {
-			_ = db.Close()
-		}
-		for rel := range d.dbs {
-			_ = os.Chtimes(filepath.Join(d.m.Path, rel), w.now, w.now)
-		}
-		d.dbs = map[string]*sql.DB{}
-		d.release()
-		w.put(d, "prefs.js", []byte(prefsText(w.t, d.m))) // written again on every exit
-		d.open, d.noise = false, true
-		d.dirty = d.dirty || d.owed
-		d.locked, d.owed = false, false
+		closeIt()
 	case "touch": // the browser writes to its databases without changing what they hold
 		d.noise = true
 		for _, it := range fzItems {
@@ -977,6 +1000,22 @@ func (w *fzWorld) step(op fzOp) {
 		}
 		sync(op.Dev)
 		w.before = nil
+		judge(op.Dev)
+	case "midclose": // the owner saves something and closes the browser while a sync is running
+		if d.open {
+			w.hookMu.Lock()
+			w.duringD, w.duringIn, w.cli = fzDev2Name(op.Dev), 1+op.Arg2%12, op.Arg2&(1<<12) != 0
+			w.during = func() {
+				w.edit(op.Dev, fzItems[op.Arg], fmt.Sprintf("w%d", op.ID))
+				closeIt()
+			}
+			w.hookMu.Unlock()
+			injected = true
+		}
+		sync(op.Dev)
+		w.hookMu.Lock()
+		w.during, w.cli = nil, false
+		w.hookMu.Unlock()
 		judge(op.Dev)
 	case "lostanswer":
 		w.drop, injected = fzDev2Name(op.Dev), true
@@ -1383,6 +1422,7 @@ func TestFuzzContainers(t *testing.T) {
 
 func fzContainers(t *testing.T, seed int64) {
 	old := seed%2 == 1 // computer C runs a version without container ids
+	b7 := seed%4 >= 2  // everything was linked and synced by such a version, and the computers update one by one
 	ctx := context.Background()
 	mk, _ := crypt.NewMasterKey()
 	keys, err := crypt.DeriveKeys(mk)
@@ -1391,6 +1431,8 @@ func fzContainers(t *testing.T, seed int64) {
 	}
 	ms := &memServer{heads: map[string]string{}, snaps: map[string]map[string]any{}, blobs: map[string][]byte{}}
 	inner := ms.handler(t)
+	var startAfter atomic.Int64 // the browser of starting starts at this request of the apply
+	var starting func()
 	var drop atomic.Bool // the answer to the next commit is lost
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
 		if strings.HasSuffix(req.URL.Path, "/commits") && drop.Load() {
@@ -1406,12 +1448,19 @@ func fzContainers(t *testing.T, seed int64) {
 			_, _ = rw.Write(rec.Body.Bytes())
 			return
 		}
+		if startAfter.Add(-1) == 0 {
+			starting()
+		}
 		inner.ServeHTTP(rw, req)
 	}))
 	t.Cleanup(srv.Close)
 	var d [4]*fzDev // the last one is a second profile of computer A, bound to the same synced profile
 	made := map[string]bool{}
 	start := `{"version":5,"lastUserContextId":5,"identities":[{"userContextId":1,"name":"Home","tag":"home"}]}`
+	if b7 {
+		start = `{"version":5,"lastUserContextId":7,"identities":[{"userContextId":1,"name":"Home","tag":"home"},{"userContextId":6,"name":"nt-1","tag":"t-1"},{"userContextId":7,"name":"nt-2","tag":"t-2"}]}`
+		made["t-1"], made["t-2"] = true, true
+	}
 	for i := range d {
 		var e *Engine
 		var m state.Mapping
@@ -1423,7 +1472,7 @@ func fzContainers(t *testing.T, seed int64) {
 			e.Cfg.Mappings = append(e.Cfg.Mappings, m)
 		}
 		d[i] = &fzDev{e: e, m: m}
-		e.plainContainers = i == 2 && old
+		e.plainContainers = i == 2 && old || b7
 		if err := os.WriteFile(filepath.Join(m.Path, "containers.json"), []byte(start), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -1442,15 +1491,19 @@ func fzContainers(t *testing.T, seed int64) {
 		} else if _, err := e.RestoreProfile(ctx, m, RestoreOpts{}); err != nil {
 			t.Fatal(err)
 		}
+		if b7 {
+			ctCookies(t, d[i], `INSERT INTO moz_cookies (originAttributes, name, value) VALUES ('^userContextId=6','a','t-1'), ('^userContextId=7','b','t-2')`)
+		}
 	}
 	r := rand.New(rand.NewSource(seed))
 	var history []string
 	serial := 0
 	// what every name ever given stands for: names are unique, so they say which data belongs under them
-	of := map[string]string{"Home": "home"}
+	of := map[string]string{"Home": "home", "nt-1": "t-1", "nt-2": "t-2"}
 	renamed, deleted := map[string]bool{}, map[string]bool{}
-	forgot := false  // after that a container renamed meanwhile cannot be known again: it is there twice, data intact
-	removed := false // the owner put another version over the current one: containers can be gone
+	forgot := false   // after that a container renamed meanwhile cannot be known again: it is there twice, data intact
+	removed := false  // the owner put another version over the current one: containers can be gone
+	stripped := false // an older version that merged two containers by number and lost the ids: the list can lose one
 	var versions []string
 	lid := d[0].m.LogicalID
 	check := func() {
@@ -1463,14 +1516,14 @@ func fzContainers(t *testing.T, seed int64) {
 			at := map[string]string{}
 			for _, c := range doc.Identities {
 				at[fmt.Sprintf("^userContextId=%d", c.ID)] = of[c.Name]
-				if b, _ := os.ReadFile(filepath.Join(x.m.Path, "containers.json")); bytes.Contains(b, []byte("foxsync")) && !old {
+				if b, _ := os.ReadFile(filepath.Join(x.m.Path, "containers.json")); bytes.Contains(b, []byte("foxsync")) && !old && !b7 {
 					t.Fatalf("computer %s: the browser's file has foxsync's fields\n%s", fzDev2Name(i), strings.Join(history, "\n"))
 				}
 			}
 			for k, tag := range ctCookies(t, x, "") {
 				n, _, _ := strings.Cut(k, " ")
 				// a cookie without a container is left of a deleted one: no later container may get its number
-				if now, listed := at[n]; now != tag && (listed || !removed && !deleted[tag]) {
+				if now, listed := at[n]; now != tag && (listed || !removed && !stripped && !deleted[tag]) {
 					t.Fatalf("computer %s: the data of %s is under %s, which is %q\n%s", fzDev2Name(i), tag, n, at[n], strings.Join(history, "\n"))
 				}
 			}
@@ -1499,10 +1552,30 @@ func fzContainers(t *testing.T, seed int64) {
 		serial++
 		ctCookies(t, x, `INSERT INTO moz_cookies (originAttributes, name, value) VALUES (?,?,?)`, fmt.Sprintf("^userContextId=%d", id), fmt.Sprint("c", serial), tag)
 	}
+	var updateAt [4]int
+	if b7 {
+		for i := range updateAt {
+			updateAt[i] = r.Intn(12)
+		}
+	}
+	updating := 0
 	for step := range 60 {
+		updating = 0
+		for i, x := range d {
+			if b7 && !(i == 2 && old) {
+				if step >= updateAt[i] {
+					x.e.plainContainers = false
+				} else {
+					updating++
+				}
+			}
+		}
 		i := r.Intn(4)
 		x := d[i]
-		op := []string{"make", "make", "rename", "login", "sync", "sync", "sync", "sync", "open", "close", "forget", "lostanswer", "uselocal", "restoreold", "failrestore", "delete", "strip"}[r.Intn(17)]
+		op := []string{"make", "make", "rename", "login", "sync", "sync", "sync", "sync", "open", "close", "forget", "lostanswer", "uselocal", "restoreold", "failrestore", "delete", "strip", "damage", "startover", "startduring", "status"}[r.Intn(21)]
+		if op == "make" && updating > 0 {
+			op = "sync" // containers made on both sides of an update are merged by number, as before it
+		}
 		history = append(history, fmt.Sprintf("%d %s %s", step, fzDev2Name(i), op))
 		doc, raw := ctRead(t, x)
 		ids := raw["identities"].([]any)
@@ -1540,6 +1613,7 @@ func fzContainers(t *testing.T, seed int64) {
 			}
 		case "strip": // the old version's computer loses foxsync's fields
 			if x.e.plainContainers && !x.open {
+				stripped = true
 				for _, c := range ids {
 					delete(c.(map[string]any), "foxsyncId")
 					delete(c.(map[string]any), "foxsyncName")
@@ -1592,6 +1666,48 @@ func fzContainers(t *testing.T, seed int64) {
 				x.release()
 				x.open = false
 			}
+		case "damage", "startover": // containers.json is damaged or emptied; Firefox then starts its list over
+			if x.e.plainContainers || x.open {
+				break
+			}
+			untouched(x, func() { sync(x) }) // the daemon had seen the last change
+			if op == "damage" {
+				bad := []string{"", "<<garbage", `{"version":5,"identities":[{"userContextId":1,"na`, `{"version":5,"identities":null}`}[r.Intn(4)]
+				if err := os.WriteFile(filepath.Join(x.m.Path, "containers.json"), []byte(bad), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				untouched(x, func() { sync(x) })
+			}
+			ctCookies(t, x, `DELETE FROM moz_cookies`) // Firefox clears the data of every container with it
+			if err := os.WriteFile(filepath.Join(x.m.Path, "containers.json"), []byte(`{"version":5,"lastUserContextId":5,"identities":[{"userContextId":1,"name":"Home","tag":"home"}]}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			untouched(x, func() { sync(x) })
+		case "startduring": // the browser starts while a snapshot is being applied
+			if !x.open {
+				var release func()
+				starting = func() { release = holdProfileOpen(t, x.m.Path) }
+				startAfter.Store(int64(1 + r.Intn(12)))
+				untouched(x, func() {
+					if _, err := x.e.RestoreProfile(ctx, x.m, RestoreOpts{}); err != nil && !errors.As(err, new(*ErrInUse)) {
+						t.Fatalf("apply: %v\n%s", err, strings.Join(history, "\n"))
+					}
+				})
+				startAfter.Store(0)
+				if release != nil {
+					x.release, x.open = release, true
+				}
+			}
+		case "status": // status --changes, at any time
+			untouched(x, func() {
+				was, _ := x.e.St.Folded(x.m.Key(), containersRecord)
+				if _, err := x.e.StatusProfile(ctx, x.m, true); err != nil {
+					t.Fatalf("status: %v\n%s", err, strings.Join(history, "\n"))
+				}
+				if now, _ := x.e.St.Folded(x.m.Key(), containersRecord); !reflect.DeepEqual(was, now) {
+					t.Fatalf("status changed the records\n%s", strings.Join(history, "\n"))
+				}
+			})
 		case "forget": // the records of merges made with the browser open are lost
 			forgot = true
 			x.e.St.DropFoldedAll(x.m.Key())
@@ -1633,9 +1749,9 @@ func fzContainers(t *testing.T, seed int64) {
 			t.Errorf("computer %s ends with %s, A with %s", fzDev2Name(i), got, first)
 		}
 		for tag := range made {
-			// one too many only when nothing can tell: a lost record or an old version, together with a rename, a deletion
-			// elsewhere or a replaced version
-			if seen[tag] == 0 && !removed && !deleted[tag] && !old || seen[tag] > 1 && !(forgot && (renamed[tag] || removed || deleted[tag]) || old && (renamed[tag] || removed || forgot)) {
+			// one too many only when nothing can tell: a lost record, an old version or the update from one (no record yet),
+			// together with a rename, a deletion elsewhere or a replaced version
+			if seen[tag] == 0 && !removed && !stripped && !deleted[tag] && !old || seen[tag] > 1 && !(forgot && (renamed[tag] || removed || deleted[tag]) || (old || b7) && (renamed[tag] || removed || forgot)) {
 				t.Errorf("computer %s: container %s is there %d times (forgot %v removed %v renamed %v old %v): %v", fzDev2Name(i), tag, seen[tag], forgot, removed, renamed[tag], old, have)
 			}
 		}

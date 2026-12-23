@@ -50,8 +50,8 @@ func TestClassification(t *testing.T) {
 		"extensions/{uuid}.xpi": {Common, "extensions"},
 		"extensions.json":       {Common, "extensions"},
 		"storage/default/moz-extension+++abc-def/idb/x": {Common, "extension-storage"},
-		"some-unknown-file.bin":                         {Native, ""},
-		"nested/unknown/file":                           {Native, ""},
+		"some-unknown-file.bin":                         {Exclude, ""},
+		"nested/unknown/file":                           {Exclude, ""},
 		"favicons.sqlite":                               {Exclude, ""},
 		"compatibility.ini":                             {Exclude, ""},
 		"containers.json":                               {Common, "keyed-json"},
@@ -89,7 +89,7 @@ func TestFirstMatchWins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for f, want := range map[string]string{"a/b.txt": Native, "a/c.txt": Exclude, "z.txt": Common, "dir/z.txt": Native, "x.log": Exclude, "d/e/x.log": Exclude} {
+	for f, want := range map[string]string{"a/b.txt": Native, "a/c.txt": Exclude, "z.txt": Common, "dir/z.txt": Exclude, "x.log": Exclude, "d/e/x.log": Exclude} {
 		if got := p.ClassifyFile(f).Target; got != want {
 			t.Errorf("%q: got %q want %q", f, got, want)
 		}
@@ -184,6 +184,9 @@ func TestNoiseExclusionsCaseInsensitive(t *testing.T) {
 		"browser.safebrowsing.provider.google.lastUpdateTime", "services.settings.last_update_seconds",
 		"services.settings.last_etag", "services.settings.clock_skew_seconds", "places.database.lastMaintenance",
 		"privacy.purge_trackers.last_purge", "browser.sessionstore.upgradeBackup.latestBuildID",
+		"services.settings.main.cfr.last_check", "services.settings.blocklists.gfx.last_check", "extensions.getAddons.cache.lastUpdate",
+		"browser.region.update.updated", "privacy.sanitize.pending", "extensions.dnr.lastStoreUpdateTag.11111111-1111-4111-8111-111111111111", "browser.contextual-services.contextId.timestamp-in-seconds",
+		"captchadetection.lastSubmission", "browser.startup.couldRestoreSession.count",
 	} {
 		if got := p.ClassifyPref(n); got != Exclude {
 			t.Errorf("pref %q: got %q, want exclude", n, got)

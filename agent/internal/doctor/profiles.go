@@ -4,9 +4,12 @@ import (
 	"context"
 	"os"
 	"sort"
+	"strings"
 
 	"foxsync/internal/api"
 	"foxsync/internal/discover"
+	"foxsync/internal/engine"
+	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
 	"foxsync/internal/textsafe"
 )
@@ -66,6 +69,8 @@ func (r *run) checkProfiles(ctx context.Context, cfg *state.Config, maps []state
 		r.pass("profiles.folder_exists", GProfiles, "", "Every linked profile folder exists.")
 	}
 
+	r.checkUnknownFiles(maps)
+
 	// every synced profile in every installed browser of the families in use
 	installed := e.Installed()
 	families := map[string]bool{} // gecko / chromium
@@ -124,6 +129,29 @@ func (r *run) checkProfiles(ctx context.Context, cfg *state.Config, maps []state
 			return
 		}
 		r.pass("profiles.linked_everywhere", GProfiles, "", "Every synced profile is linked in every browser found installed that you use with foxsync.")
+	}
+}
+
+// checkUnknownFiles names the files no rule of the policy covers (DESIGN section 72). Information only.
+func (r *run) checkUnknownFiles(maps []state.Mapping) {
+	pol := engine.TrustedPolicy(r.env.St)
+	for _, m := range maps {
+		if discover.FamilyOf(m.Family) == discover.FamilyChromium {
+			continue
+		}
+		files := snapshot.Unnamed(m.Path, pol)
+		if len(files) == 0 {
+			continue
+		}
+		list := files
+		if len(list) > 20 {
+			list = list[:20]
+		}
+		msg := itoaN(len(files)) + " file(s) in this profile are unknown to foxsync and are not synced: " + textsafe.Clean(strings.Join(list, ", "))
+		if len(files) > len(list) {
+			msg += ", ..."
+		}
+		r.pass("profiles.unknown_files", GProfiles, nameOf(m)+" ("+browserTitle(m.Family)+")", msg)
 	}
 }
 

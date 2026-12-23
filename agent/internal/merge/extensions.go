@@ -2,6 +2,7 @@ package merge
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"foxsync/internal/snapshot"
@@ -140,6 +141,8 @@ func (m *merger) extRecord(id string, b, l, r *snapshot.ExtRecord) *snapshot.Ext
 	return out
 }
 
+func isLSUsage(k string) bool { return strings.HasSuffix(k, "|ls/usage") }
+
 // storageUnit names the files that are only valid together: an IndexedDB database and its blob files, the Cache storage, the
 // localStorage. "" for a file that stands alone.
 func storageUnit(k string) string {
@@ -176,6 +179,9 @@ func (m *merger) storageUnits(id string, b, l, r *snapshot.ExtRecord) map[string
 			us[name] = u
 		}
 		u.keys = append(u.keys, k)
+		if isLSUsage(k) {
+			continue // a number Firefox works out from data.sqlite and rewrites by itself: it follows that file
+		}
 		bv, bok := b.Storage[k]
 		lv, lok := l.Storage[k]
 		rv, rok := r.Storage[k]
@@ -184,6 +190,13 @@ func (m *merger) storageUnits(id string, b, l, r *snapshot.ExtRecord) map[string
 		}
 		lch := lok != bok || lok && !sameFile(lv, bv)
 		rch := rok != bok || rok && !sameFile(rv, bv)
+		// a database that was only rewritten (vacuumed, stored by another version) was not changed by that side
+		if lch && bok && lok && m.sameDB(bv, lv) {
+			lch = false
+		}
+		if rch && bok && rok && m.sameDB(bv, rv) {
+			rch = false
+		}
 		if lch && rch { // the rows decide, as for a database that stands alone
 			switch m.threeWayFile(k, bv, bok, lv, lok, rv, rok) {
 			case "l":
@@ -201,8 +214,21 @@ func (m *merger) storageUnits(id string, b, l, r *snapshot.ExtRecord) map[string
 		}
 	}
 	out := map[string]string{}
-	for _, u := range us {
+	for name, u := range us {
 		if len(u.keys) < 2 || !u.local || !u.other {
+			data, usage := name+"/data.sqlite", name+"/usage"
+			if !slices.Contains(u.keys, data) || !slices.Contains(u.keys, usage) {
+				continue
+			}
+			bv, bok := b.Storage[data]
+			lv, lok := l.Storage[data]
+			rv, rok := r.Storage[data]
+			switch m.threeWayFile(data, bv, bok, lv, lok, rv, rok) {
+			case "l":
+				out[usage] = "local"
+			case "r":
+				out[usage] = "remote"
+			}
 			continue
 		}
 		side := "remote"
@@ -228,6 +254,7 @@ func (m *merger) takeSide(id, k, side string, l, r *snapshot.ExtRecord, st map[s
 		st[k] = win
 	}
 	switch {
+	case isLSUsage(k) || wok && xok && m.sameDB(win, lose): // nothing anybody could choose between
 	case wok && xok && !sameFile(win, lose):
 		m.conflictAt("extension-file", id+"/"+k, side, lose, win.MTime, lose.MTime)
 	case !wok && xok:

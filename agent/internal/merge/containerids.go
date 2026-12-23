@@ -31,9 +31,15 @@ func NewContainerID() string {
 	return hex.EncodeToString(b[:])
 }
 
-// DefaultID is the id of Firefox's own container number n (1-4), the same on every computer; "" for other numbers.
-func DefaultID(n int64) string {
-	if n < 1 || n > lastDefault {
+// DefaultID is the id of the container with number n when it is one of Firefox's own (1-4) and unedited (it still has
+// its l10nId), the same on every computer; "" otherwise. An edited one is a container like any other.
+func (d *ContainerDoc) DefaultID(n int64) string {
+	var h struct {
+		A string `json:"l10nId"`
+		B string `json:"l10nID"`
+	}
+	_ = json.Unmarshal(d.ids[n], &h)
+	if n < 1 || n > lastDefault || h.A+h.B == "" {
 		return ""
 	}
 	return "default-" + strconv.FormatInt(n, 10)
@@ -163,18 +169,18 @@ func (d *ContainerDoc) Identify(base *ContainerDoc, heal bool) {
 	for _, n := range d.Numbers() {
 		id, noted, name := d.ID(n), d.named(n), d.name(n)
 		switch {
-		case id != "" && noted != "" && noted != name && heal && id != DefaultID(n) && strings.HasPrefix(noted, "n:"):
+		case id != "" && noted != "" && noted != name && heal && strings.HasPrefix(noted, "n:"):
 			d.split(n, id, strings.TrimPrefix(noted, "n:"), fresh)
 		case id == "":
 			covered := ""
-			if id = DefaultID(n); id == "" && base != nil && base.Has(n) {
-				if was := base.ID(n); d.SameName(n, base, n) {
+			if id = d.DefaultID(n); id == "" && base != nil && base.Has(n) {
+				if was := base.ID(n); n <= lastDefault || d.SameName(n, base, n) { // 1-4 are never given out again
 					id = was
 				} else if !used[was] {
 					covered = was
 				}
 			}
-			if id == "" || used[id] && id != DefaultID(n) {
+			if id == "" || used[id] && id != d.DefaultID(n) {
 				id = weakID(n, name)
 			}
 			used[id] = true

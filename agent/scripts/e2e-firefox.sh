@@ -93,6 +93,8 @@ grep -iE "places|sqlite|corrupt|schema" $SCR/ff.log | head -5 | cut -c1-200
 echo "##### 5. A syncs the merged state and Firefox starts on A too"
 export FOXSYNC_HOME=$HOMEA; $FS sync | sc
 ff_run $PA 12 about:blank && ok "Firefox started on A after applying the merge"
+# a file a real browser makes that no rule of the policy names would silently not sync: name it in policy/default.json
+for h in $HOMEA $HOMEB; do FOXSYNC_HOME=$h $FS doctor --json > $SCR/doctor.json; grep -o '"[^"]*unknown to foxsync[^"]*"' $SCR/doctor.json; check "every file the browser made is named by the policy ($(basename $h))" bash -c "grep -q '\"results\"' $SCR/doctor.json && ! grep -q profiles.unknown_files $SCR/doctor.json"; done
 check "A: no corrupt places, A now has the merged bookmarks" bash -c "! ls $PA | grep -q corrupt && diff <(bm_user $PA/places.sqlite) $SCR/B-bm.txt"
 echo "PRAGMA user_version: places.sqlite=$V1 favicons.sqlite=$F1"
 finish

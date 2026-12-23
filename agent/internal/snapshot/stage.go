@@ -40,6 +40,9 @@ type StagedFile struct {
 	Size      int64
 	Target    string // policy.Common | policy.Native
 	Handler   string
+	// Permissions: permissions.sqlite, compared by its rows (DESIGN section 73).
+	Permissions bool
+	Timed       []places.PermKey // its permissions that have only a timed row here
 
 	// Index reuse (PF-1). Reused: nothing was copied; Chunks are the chunk ids remembered from the
 	// last successful push (StagePath is empty). SrcPath is the live source file when the staged
@@ -138,6 +141,7 @@ type Staged struct {
 	Dir       string
 	Files     map[string]*StagedFile
 	Exts      map[string]*StagedExt
+	started   time.Time // when the staging began
 	ExtSchema int
 	Prefs     map[string]prefs.Map // layer target ("common"|"native") -> prefs
 	Bookmarks *places.Tree
@@ -164,6 +168,12 @@ type Staged struct {
 func (s *Staged) skip(rel, target, reason string) {
 	s.skipped = true
 	s.Deferred = append(s.Deferred, DeferredFile{Rel: rel, Target: target, Reason: reason})
+}
+
+// LeaveOut takes rel out of the snapshot, so that the synced version stays, and says why.
+func (s *Staged) LeaveOut(rel, target, reason string) {
+	delete(s.Files, rel)
+	s.skip(rel, target, reason)
 }
 
 func (s *Staged) skipTooLarge(rel, target string) {
@@ -310,6 +320,9 @@ func walk(profileDir string, pol *policy.Policy, backup bool, fn func(rel string
 			return nil // symlinks (lock), sockets, ...
 		}
 		res := classify(rel)
+		if backup && strings.HasPrefix(rel, dnrDir) && strings.HasSuffix(rel, dnrExt) {
+			res = policy.Result{Target: policy.Native} // synced under the add-on's id (dnr.go): kept before a restore writes over it
+		}
 		if res.Target == policy.Exclude {
 			return nil
 		}
@@ -366,6 +379,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 	s := &Staged{Dir: dir, Files: map[string]*StagedFile{}, Exts: map[string]*StagedExt{}, Prefs: map[string]prefs.Map{policy.Common: {}, policy.Native: {}},
 		rec: map[string]*IndexEntry{}, byRel: map[string]*StagedFile{}}
 	t0 := time.Now()
+	s.started = t0
 	ok := false
 	defer func() {
 		if !ok {
@@ -417,7 +431,11 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 				_ = json.Unmarshal([]byte(raw), &uuids)
 			}
 			for name, v := range m {
-				switch pol.ClassifyPref(name) {
+				target := pol.ClassifyPref(name)
+				if policy.SeedPref(name) {
+					target = policy.Common
+				}
+				switch target {
 				case policy.Common:
 					s.Prefs[policy.Common][name] = v
 				case policy.Native:
@@ -544,6 +562,22 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 			}
 			plain = true
 		}
+		var timed []places.PermKey
+		stripped := false
+		if rel == "permissions.sqlite" {
+			stripped, timed = places.StripOwnPerms(dst)
+		}
+		if stripped {
+			// this computer's own rows are not synced; the copy gets its canonical form again
+			canon := dst + ".canon"
+			if err := places.Backup(dst, canon); err != nil {
+				return fail(err)
+			}
+			if err := os.Rename(canon, dst); err != nil {
+				return err
+			}
+			plain = false
+		}
 		if extStorage && isDB && !plain {
 			if err := NeutraliseOrigin(dst); err != nil {
 				return fail(err)
@@ -559,7 +593,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 		} else if sig2, ok := sigOf(fi2); !ok || sig2 != sig {
 			rec.Unsafe = true
 		}
-		sf := &StagedFile{StagePath: dst, Mode: mode, MTime: fi.ModTime().Unix(), Size: st.Size(), Target: res.Target, Handler: res.Handler, Plain: plain}
+		sf := &StagedFile{StagePath: dst, Mode: mode, MTime: fi.ModTime().Unix(), Size: st.Size(), Target: res.Target, Handler: res.Handler, Plain: plain, Permissions: rel == "permissions.sqlite", Timed: timed}
 		s.byRel[rel] = sf
 		if divertToExt(rel, res) {
 			extFiles[rel] = sf // becomes part of an ExtRecord below
@@ -574,6 +608,9 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 	sort.Slice(s.Deferred, func(i, j int) bool { return s.Deferred[i].Rel < s.Deferred[j].Rel })
 	s.assembleExts(extFiles, uuids, pol, opts)
 	s.mapDeferredExt(uuids)
+	if err := s.stageRules(profileDir, uuids); err != nil {
+		return nil, err
+	}
 	if f, has := s.Files["places.sqlite"]; has && f.Reused {
 		s.Bookmarks = opts.Index.Bookmarks
 	} else if has {
@@ -608,7 +645,7 @@ func (s *Staged) Rewrite(rel string, fn func([]byte) ([]byte, error)) error {
 	}
 	f.StagePath, f.SrcPath, f.Size, f.Reused, f.Plain = p, "", int64(len(out)), false, false
 	if r := s.rec[rel]; r != nil {
-		r.Unsafe = true
+		r.NoReuse = true
 	}
 	return nil
 }
@@ -769,6 +806,12 @@ func (s *Staged) mapDeferredExt(uuids map[string]string) {
 	}
 }
 
+// Unsynced says that the policy leaves this file out. An older version may have put it into a snapshot: it is not
+// listed any more, never applied, and the copy on this computer stays (DESIGN section 72).
+func Unsynced(pol *policy.Policy, rel string) bool {
+	return pol != nil && !policy.BrowserOwnFile(rel) && !policy.PasswordManagerPath(rel) && pol.ClassifyFile(rel).Target == policy.Exclude
+}
+
 // CarryDeferred makes the layer manifest man keep, for every file the browser held locked during
 // the live snapshot, the entry of the base snapshot unchanged (same chunk ids, nothing re-uploads).
 // A deferred file the base does not have is simply absent: no base entry means other devices see
@@ -780,7 +823,7 @@ func (s *Staged) CarryDeferred(man, base *Manifest, target string) {
 	}
 	// files that stopped syncing (DESIGN section 63) stay in the snapshot: absent, they are a deletion for older versions
 	for rel, e := range base.Files {
-		if policy.BrowserOwnFile(rel) {
+		if policy.BrowserOwnFile(rel) && !strings.HasPrefix(rel, dnrDir) {
 			man.Files[rel] = e
 		}
 	}
@@ -827,6 +870,7 @@ func (s *Staged) CarryDeferred(man, base *Manifest, target string) {
 			}
 		}
 	}
+	s.carryRules(man, base)
 	for _, d := range s.Deferred {
 		if d.Target != target {
 			continue

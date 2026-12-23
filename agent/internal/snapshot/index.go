@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -66,6 +67,8 @@ type IndexEntry struct {
 	Plain bool `json:"plain,omitempty"`
 	// Unsafe: never trust this entry (racy mtime, SQLite side files, signature changed while staging).
 	Unsafe bool `json:"unsafe,omitempty"`
+	// NoReuse: what was staged is not the file's own content; the signature still says whether it changed.
+	NoReuse bool `json:"noReuse,omitempty"`
 }
 
 // LayerNote is what the last successful push said about one layer.
@@ -168,6 +171,19 @@ func IndexUnchanged(profileDir string, pol *policy.Policy, idx *FileIndex) bool 
 		seen++
 		return nil
 	})
+	// the add-ons' blocking rules are synced but not walked (dnr.go)
+	rules, _ := os.ReadDir(filepath.Join(profileDir, "extension-dnr"))
+	for _, de := range rules {
+		fi, ferr := de.Info()
+		if ferr != nil || !fi.Mode().IsRegular() || !strings.HasSuffix(de.Name(), dnrExt) {
+			continue
+		}
+		e, ok := idx.Files[dnrDir+de.Name()]
+		if sig, sok := sigOf(fi); !ok || !sok || e.Unsafe || sig != e.Sig {
+			return false
+		}
+		seen++
+	}
 	return err == nil && seen == len(idx.Files)
 }
 
@@ -179,7 +195,7 @@ func (s *Staged) Index(env string) *FileIndex {
 	idx.Bookmarks = s.Bookmarks
 	for rel, r := range s.rec {
 		e := *r
-		if sf := s.byRel[rel]; sf != nil && sf.Chunks != nil && !e.Unsafe {
+		if sf := s.byRel[rel]; sf != nil && sf.Chunks != nil && !e.Unsafe && !e.NoReuse {
 			e.Hashed, e.StagedSize, e.Chunks, e.Lens, e.Plain = true, sf.Size, sf.Chunks, sf.Lens, sf.Plain
 		} else {
 			e.Hashed, e.StagedSize, e.Chunks, e.Lens, e.Plain = false, 0, nil, nil, false

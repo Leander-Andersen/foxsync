@@ -218,7 +218,7 @@ func (e *Engine) useLocalLayer(ctx context.Context, m state.Mapping, st *snapsho
 			return res, err
 		}
 	}
-	man, refs, err := snapshot.BuildLayer(st, l.Name, l.Target, e.Keys)
+	man, refs, err := e.buildOnBase(ctx, st, l, baseM)
 	if err != nil {
 		return res, err
 	}
@@ -241,6 +241,7 @@ func (e *Engine) useLocalLayer(ctx context.Context, m state.Mapping, st *snapsho
 	if err := e.St.SetBase(m.Key(), l.Name, id); err != nil {
 		return res, err
 	}
+	e.noteRules(m, l.Name, st, man, man)
 	_ = e.St.SetApplied(m.Key(), l.Name, id, manifestSum(raw))
 	_ = e.St.SetPulled(m.Key(), l.Name, id)
 	// what could be staged is now the current version; only what is still out was not received

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Random soak test with REAL browsers (DESIGN section 66). Builds the agent from this tree and runs soak.py.
-#   bash scripts/soak.sh [--minutes N] [--worlds N] [--seed S] [--versions tag,..] [--no-upgrade] [--steps N]
+#   bash scripts/soak.sh [--minutes N] [--worlds N] [--seed S] [--versions tag,..] [--no-upgrade] [--current] [--steps N]
 # Work directory: $FOXSYNC_SOAK_DIR (default /tmp/foxsync-soak-<uid>); ports from $FOXSYNC_SOAK_PORT_BASE (24000).
 set -eu
 H="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

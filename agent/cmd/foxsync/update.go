@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"time"
@@ -246,6 +247,8 @@ func restartNote(st *state.State, out io.Writer) {
 		fmt.Fprintf(out, "could not restart the service: %v\n", err)
 	case ok:
 		fmt.Fprintln(out, "restarted the foxsync systemd user service")
+	case runtime.GOOS == "windows":
+		fmt.Fprintln(out, "the background sync notices the new version within a few seconds and restarts itself (so does the tray icon)")
 	default:
 		fmt.Fprintln(out, "a background daemon started by cron or autostart notices the new file within a few seconds and restarts itself (the tray does the same)")
 	}

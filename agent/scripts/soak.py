@@ -5,7 +5,8 @@ real Firefox profiles (driven through Marionette, a local web page and a small a
 Truth: every synced thing ("unit": an add-on database, a bookmark, a pref, a container) carries a unique token per
 write, and each token knows which tokens it was written on top of. After a settle round every computer must agree, and
 every token that was synced must be an ancestor of the value in use, unless a listed conflict names the unit.
-Data that never syncs (website data, add-on OPFS and dynamic rules) must stay exactly as that computer left it."""
+Data that never syncs (website data, add-on OPFS) must stay exactly as that computer left it. Add-on dynamic rules
+sync; worlds that start on an old version leave them alone, since those versions cannot carry them."""
 import argparse, http.server, json, os, random, re, shutil, signal, socket, subprocess, sys, threading, time, traceback, urllib.request, zipfile
 
 H = os.path.dirname(os.path.abspath(__file__))
@@ -173,8 +174,9 @@ class Computer:
         self.uuid = "%s-1111-4111-8111-%s" % (str(i) * 8, str(i) * 12)
         self.bin, self.version = NEW, "current"
         self.ff = self.m = self.daemon = None
-        self.opfs_dead = self.observed = False
+        self.opfs_dead = False
         self.local = {}      # never synced: what must still be there
+        self.clean = False   # synced with the browser closed and not touched since
         self.unsynced = set()  # (unit, token) written here and not yet confirmed by a sync with the browser closed
         os.makedirs(self.profile + "/extensions")
         shutil.copy(w.xpi, self.profile + "/extensions/%s.xpi" % ADDON)
@@ -213,6 +215,7 @@ class Computer:
     def start(self):
         if self.ff:
             return
+        self.clean = False
         portfile = self.profile + "/MarionetteActivePort"
         if os.path.exists(portfile):
             os.remove(portfile)
@@ -379,7 +382,7 @@ class World:
         old = None
         if self.args.versions:
             old = self.rng.choice(self.args.versions)
-        elif self.rng.random() < 0.3:
+        elif not self.args.current and self.rng.random() < 0.3:
             old = self.rng.choice(OLDVERSIONS)
         self.rollout = bool(old) and not self.args.no_upgrade
         for c in self.computers:
@@ -389,6 +392,11 @@ class World:
         for c in self.computers:
             c.start()
             self.local_write(c)
+            if not self.rollout:
+                t = self.token()
+                c.addon("dnr", t)  # B's and C's are replaced by the synced profile's when they join
+                if c.name == "A":
+                    self.write(c, ("db", "dnr"), None, t)
             if c.name == "A":
                 for op in ("local", "idb", "ls"):
                     t = self.token()
@@ -427,6 +435,8 @@ class World:
 
     def dbval(self, c, op):
         v = c.addon(op)
+        if op == "dnr":
+            return v
         if v is None:
             return None
         rev = v["rev"]
@@ -465,20 +475,14 @@ class World:
         for k in ("ls", "idb", "cache"):
             if s.get(k) != c.local.get(k):
                 raise Finding("website %s data changed on %s: saved %s, reads %s, %s" % (k, c.name, c.local.get(k), s.get(k), self.last_apply(c)))
-        for k in ("opfs", "dnr"):
-            if k == "opfs" and c.opfs_dead:
-                continue
-            if k == "opfs" and c.local.get(k):
-                c.addon(k, c.local[k])  # OPFS never syncs, so this is a harmless "can the add-on still save" probe
-            got = c.addon(k)
-            if k == "dnr" and got != c.local.get(k):
-                self.note("dynamic blocking rules lost %s: %s saved %s, reads %s, %s" % ("later" if c.observed else "when the computer joined", c.name, c.local[k], got, self.last_apply(c)))
-                c.local[k] = got
-            if got != c.local.get(k):
-                raise Finding("add-on %s changed on %s: saved %s, reads %s, %s" % (k, c.name, c.local.get(k), got, self.last_apply(c)))
-        st = {("db", op): self.dbval(c, op) for op in ("local", "idb", "ls")}
+        if not c.opfs_dead:
+            if c.local.get("opfs"):
+                c.addon("opfs", c.local["opfs"])  # OPFS never syncs, so this is a harmless "can the add-on still save" probe
+            got = c.addon("opfs")
+            if got != c.local.get("opfs"):
+                raise Finding("add-on opfs changed on %s: saved %s, reads %s, %s" % (c.name, c.local.get("opfs"), got, self.last_apply(c)))
+        st = {("db", op): self.dbval(c, op) for op in ("local", "idb", "ls") + (() if self.rollout else ("dnr",))}
         r = c.chrome()
-        c.observed = True
         for g in self.guids:
             st[("bm", g)] = r["bm"].get(g)
         for n in PREFS:
@@ -488,10 +492,10 @@ class World:
 
     def local_write(self, c):
         t = self.token()
-        c.site(t); c.addon("dnr", t)
+        c.site(t)
         if not c.opfs_dead:
             c.addon("opfs", t); c.local["opfs"] = t
-        for k in ("ls", "idb", "cache", "dnr"):
+        for k in ("ls", "idb", "cache"):
             c.local[k] = t
 
     # ---- foxsync ----
@@ -518,7 +522,7 @@ class World:
             if "moz-extension" not in key and ADDON not in key:
                 return False
             local = "4294967295" in key
-            return {"ls": "|ls/" in key, "local": local and "|idb/" in key, "idb": not local and "|idb/" in key}[k]
+            return {"dnr": "extension-dnr/" in key, "ls": "|ls/" in key, "local": local and "|idb/" in key, "idb": not local and "|idb/" in key}[k]
         if t == "bm":
             return k in key or "bookmark" in kind
         if t == "pref":
@@ -528,6 +532,10 @@ class World:
     def sync(self, c, quiet=False):
         closed = not c.ff
         rc, out = c.agent("sync")
+        ups = sum(int(x) for x in re.findall(r"(\d+) uploaded", out))
+        if c.clean and closed and not c.daemon and c.version == "current" and ups:
+            self.note("commit without a cause on %s: %s" % (c.name, " ".join(re.findall(r"uploaded: (.*)", out))))
+        c.clean = rc == 0 and closed and not c.daemon and not self.proxy.down
         if closed:
             self.applied_by[c.name] = c.version
         self.applies[c.name] = "a sync by %s with the browser %s" % (c.version, "closed" if closed else "open")
@@ -560,14 +568,19 @@ class World:
             if c.version == "current":
                 rc, out = c.agent("doctor", "--json")
                 try:
-                    bad = [x for x in json.loads(out[out.index("{"):out.rindex("}") + 1])["results"] if x["status"] == "FAIL" and not x["id"].startswith("install.")]  # no service is installed here
+                    results = json.loads(out[out.index("{"):out.rindex("}") + 1])["results"]
+                    bad = [x for x in results if x["status"] == "FAIL" and not x["id"].startswith("install.")]  # no service is installed here
+                    for x in results:
+                        if x["id"] == "profiles.unknown_files":  # a new browser file: name it in policy/default.json
+                            self.note("unknown browser file: " + x["message"].split(": ", 1)[1])
                 except ValueError:
                     raise Finding("doctor gives no report: " + out[:200])
             else:
                 bad = []
             if bad and bad[0]["id"].startswith("server."):  # once more: the proxy was just brought back
                 rc, out = c.agent("doctor", "--json")
-                bad = [x for x in json.loads(out[out.index("{"):out.rindex("}") + 1])["results"] if x["status"] == "FAIL" and not x["id"].startswith("install.")]
+                bad = [x for x in json.loads(out[out.index("{"):out.rindex("}") + 1])["results"] if x["status"] == "FAIL" and not x["id"].startswith("install.")
+                       and not (POLICY_UNSIGNED and x["id"] == "server.policy_signature")]
             c.start()
             try:
                 states[c.name] = self.observe(c)
@@ -621,7 +634,7 @@ class World:
         elif a == "local":
             self.local_write(c)
         elif a == "db":
-            op = ("local", "idb", "ls")[sub % 3]
+            op = ("local", "idb", "ls", "dnr")[sub % (3 if self.rollout else 4)]
             cur = self.dbval(c, op)
             keys = dict(self.content.get(cur, {}))
             k = "k%d" % (sub // 3 % 4)
@@ -630,7 +643,11 @@ class World:
                 del keys[k]
             else:
                 keys[k] = tok
-            c.addon(op, {"rev": tok, "keys": keys})
+            if op == "dnr":
+                keys = None
+                c.addon(op, tok)
+            else:
+                c.addon(op, {"rev": tok, "keys": keys})
             self.write(c, ("db", op), cur, tok, keys)
             if self.dbval(c, op) != tok:
                 c.broken("add-on %s did not keep what it saved" % op)
@@ -680,6 +697,7 @@ class World:
             if c.daemon:
                 c.stop_daemon(hard=pick < 0.3)
             else:
+                c.clean = False
                 c.daemon = subprocess.Popen([c.bin, "daemon", "--tick", "1s", "--push-every", "3s", "--poll-every", "2s"], env=c.env(),
                                             stdout=open(c.home + "/daemon.log", "a"), stderr=subprocess.STDOUT)
                 time.sleep(2 + pick * 4)
@@ -688,6 +706,7 @@ class World:
         elif a == "kill":
             if pick < 0.5:
                 c.stop()
+            c.clean = False
             p = subprocess.Popen([c.bin, "sync"], env=c.env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             time.sleep(0.02 + sub / 1000 * 0.8)
             p.kill(); p.wait()
@@ -696,6 +715,7 @@ class World:
             c.stop(); c.stop_daemon()
             if not self.proxy.down:
                 c.agent("restore")
+                c.clean = False
                 self.applies[c.name] = "a restore by " + c.version
                 c.unsynced.clear()
         elif a == "current":
@@ -703,6 +723,7 @@ class World:
                 rc, out = c.agent("history", "p%s.default" % c.name.lower())
                 ids = [m.group(0) for l in out.splitlines() if "common" in l for m in [re.search(r"01[0-9A-Z]{24}", l)] if m]
                 if ids:
+                    c.clean = False
                     rc, out = c.agent("make-current", self.lid, "--layer", "common", "--snapshot", ids[sub % len(ids)], "--yes")
                     if rc == 0:  # an older version was asked for: nothing written so far is owed any more
                         for u in self.written:
@@ -711,8 +732,11 @@ class World:
                         self.ct = []
         elif a == "resolve":
             if not self.proxy.down and self.note_conflicts(c):
+                c.clean = False
                 rc, out = c.agent("conflicts", "resolve", self.lid, "--keep", "other" if pick < 0.5 else "current", "--all", "--yes")
-                if rc and "nothing" not in out:
+                # a value that changed after it was shown is left alone and said so: that is right, not a failure
+                stale = re.search(r"\d+ conflict\(s\) changed meanwhile", out) and "not resolved:" not in out
+                if rc and "nothing" not in out and not stale:
                     raise Finding("conflicts resolve fails (%s): %s" % (c.version, out.strip()[-200:]))
                 self.concurrent |= set(self.written)
         elif a == "settle":
@@ -722,6 +746,7 @@ class World:
             if old:
                 x = r.choice(old)
                 x.stop_daemon()
+                x.clean = False
                 x.bin, x.version = NEW, "current"
                 self.log("  upgraded " + x.name)
 
@@ -748,6 +773,9 @@ def old_agent(rev):
             os.makedirs(d + "/src", exist_ok=True)
             a = subprocess.Popen(["git", "-C", REPO, "archive", rev, "agent"], stdout=subprocess.PIPE)
             subprocess.run(["tar", "-x", "-C", d + "/src"], stdin=a.stdout, check=True)
+            # The release order of DESIGN section 72: the server serves the new signed policy before a new agent commits, so
+            # an older agent runs with it. The local Worker's copy is unsigned, so it is built in here.
+            shutil.copy(REPO + "/agent/internal/policy/default.json", d + "/src/agent/internal/policy/default.json")
             go = shutil.which("go") or os.path.expanduser("~/.local/go/bin/go")
             subprocess.run([go, "build", "-o", out, "./cmd/foxsync"], cwd=d + "/src/agent", env=dict(os.environ, CGO_ENABLED="0"), check=True)
     return out
@@ -761,6 +789,14 @@ class Web(http.server.BaseHTTPRequestHandler):
         self.send_response(200); self.send_header("content-type", "text/html"); self.end_headers(); self.wfile.write(PAGE)
 
 
+def policy_unsigned():
+    """The policy of this tree was changed after it was last signed; the release signs it (release.sh)."""
+    when = [subprocess.run(["git", "log", "-1", "--format=%ct", "--", f], cwd=os.path.join(REPO, "policy"), capture_output=True, text=True).stdout.strip()
+            for f in ("default.json", "default.json.sig")]
+    return all(when) and int(when[0]) > int(when[1])
+
+
+POLICY_UNSIGNED = policy_unsigned()
 SEEN = {}
 results_soft = []
 
@@ -820,9 +856,8 @@ def lane(k, args, deadline, results):
 # Problems that are known and not fixed yet: always listed, but only a note that is NOT here makes the run red. Remove a
 # line together with the fix, so that the problem cannot come back unnoticed.
 KNOWN = [
-    r"without two concurrent changes: common pref (services\.settings\.\S+\.last_check|extensions\.getAddons\.cache\.lastUpdate) ",
-    r"without two concurrent changes: firefox file permissions\.sqlite ",
-    r"^dynamic blocking rules lost when the computer joined",
+    r"without two concurrent changes: firefox file permissions\.sqlite .*\(on \w, v0\.11\.0-b\.6\)",   # old versions stay as they are
+    r"without two concurrent changes: common pref browser\.startup\.couldRestoreSession\.count \(on \w, v0\.11\.0-b\.6\)",
     r"without two concurrent changes: .*\(on \w, v0\.11\.0-b\.5\)",   # fixed in b.6; old versions stay as they are
 ]
 
@@ -837,6 +872,7 @@ def main():
     p.add_argument("--worlds", type=int, default=max(1, (os.cpu_count() or 3) // 3))
     p.add_argument("--seed", type=int, help="replay one world")
     p.add_argument("--versions", type=lambda s: s.split(","), help="every world starts on one of these tags")
+    p.add_argument("--current", action="store_true", help="every world starts on the current version")
     p.add_argument("--no-upgrade", action="store_true", help="old versions are never updated")
     p.add_argument("--steps", type=int, default=150, help="actions per world before it is replaced")
     p.add_argument("--out", default=ROOT + "/failures")
@@ -875,7 +911,7 @@ def main():
         print("  %dx seed %s: %s" % (len(g), ",".join(str(s) for s, _ in g[:3]), g[0][1][:300]))
     notes = {}
     for seed, n in results_soft:
-        notes.setdefault(signature(n), []).append((seed, n))
+        notes.setdefault((known(n), signature(n)), []).append((seed, n))  # an unknown note is never hidden behind a known one
     for g in sorted(notes.values(), key=len, reverse=True):
         print("  %s %dx seed %s: %s" % ("known" if known(g[0][1]) else "NEW", len(g), ",".join(str(s) for s, _ in g[:3]), g[0][1][:250]))
     new = [n for _, n in results_soft if not known(n)]

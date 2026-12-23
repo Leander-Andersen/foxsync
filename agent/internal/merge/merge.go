@@ -278,6 +278,7 @@ type Result struct {
 
 type merger struct {
 	renumber           map[int64]int64
+	skipFile           func(string) bool
 	o                  Options
 	newBlob            map[string][]byte
 	out                []snapshot.ConflictEntry
@@ -347,7 +348,7 @@ func Merge(base, local, remote *snapshot.Manifest, o Options) (*Result, error) {
 	if local.Fam != remote.Fam {
 		return nil, fmt.Errorf("the synced layer belongs to the other browser family (Firefox and Chromium profiles cannot be merged); nothing was changed")
 	}
-	m := &merger{o: o, newBlob: map[string][]byte{}, lAts: local.ChangedAt, rAts: remote.ChangedAt, rConf: remote.Conflicts, rDec: remote.Decided, noBase: noBase, lCreated: local.CreatedAt, rCreated: remote.CreatedAt, fam: local.Fam}
+	m := &merger{o: o, newBlob: map[string][]byte{}, lAts: local.ChangedAt, rAts: remote.ChangedAt, rConf: remote.Conflicts, rDec: remote.Decided, noBase: noBase, lCreated: local.CreatedAt, rCreated: remote.CreatedAt, fam: local.Fam, skipFile: local.SkipFile}
 	// the writer stamps the merged manifest (version 2 identity) before it is committed
 	out := &snapshot.Manifest{V: remote.V, Layer: remote.Layer, Files: map[string]snapshot.FileEntry{}, Fam: remote.Fam}
 	if out.Fam == "" {
@@ -359,7 +360,21 @@ func Merge(base, local, remote *snapshot.Manifest, o Options) (*Result, error) {
 	if out.Layer == "" {
 		out.Layer = local.Layer
 	}
-	out.Prefs = m.prefs(base.Prefs, local.Prefs, remote.Prefs)
+	// prefs that are not synced take no part: nothing to merge, nothing to record, gone from the result
+	synced := func(p map[string]any) map[string]any {
+		if local.SkipPref == nil {
+			return p
+		}
+		out := map[string]any{}
+		for k, v := range p {
+			if !local.SkipPref(k) {
+				out[k] = v
+			}
+		}
+		return out
+	}
+	out.Prefs = m.prefs(synced(base.Prefs), synced(local.Prefs), synced(remote.Prefs))
+	seedPrefs(out, local, remote)
 	out.Bookmarks = m.bookmarks(base.Bookmarks, local.Bookmarks, remote.Bookmarks)
 	out.Extensions = m.extensions(base.Extensions, local.Extensions, remote.Extensions)
 	out.ExtSchema = max(local.ExtSchema, remote.ExtSchema)
@@ -375,7 +390,7 @@ func Merge(base, local, remote *snapshot.Manifest, o Options) (*Result, error) {
 		return nil, err
 	}
 	out.Decided = mergeDecidedLists(base.Decided, remote.Decided, local.Decided)
-	out.Conflicts = DropDecided(mergeConflictLists(base.Conflicts, remote.Conflicts, local.Conflicts, m.out, o.Now, o.RemoteServerAt), out.Decided)
+	out.Conflicts = dropSkipped(DropDecided(mergeConflictLists(base.Conflicts, remote.Conflicts, local.Conflicts, m.out, o.Now, o.RemoteServerAt), out.Decided), local)
 	return &Result{Manifest: out, NewBlobs: m.newBlob, New: m.out, Notes: m.notes, Renumber: m.renumber}, nil
 }
 
@@ -773,6 +788,9 @@ func (m *merger) files(b, l, r map[string]snapshot.FileEntry) (map[string]snapsh
 		bv, bok := b[k]
 		lv, lok := l[k]
 		rv, rok := r[k]
+		if m.skipFile != nil && m.skipFile(k) { // not synced: nothing to decide, and not listed any more
+			continue
+		}
 		switch m.threeWayFile(k, bv, bok, lv, lok, rv, rok) {
 		case "l":
 			out[k] = lv
@@ -807,6 +825,11 @@ func (m *merger) fileConflict(k string, bv snapshot.FileEntry, bok bool, lv snap
 	case rok && !lok:
 		m.conflict("file", k, "remote", nil)
 		return rv, nil
+	}
+	if k == permissionsDB {
+		if e, ok := m.permissions(bv, bok, lv, rv); ok {
+			return e, nil
+		}
 	}
 	if k == "places.sqlite" {
 		if e, ok := m.history(k, lv, rv); ok {

@@ -61,7 +61,8 @@ type NoMerge struct{}
 func (NoMerge) Resolve(context.Context, *Engine, Conflict) (string, error) { return "", ErrConflict }
 
 type Engine struct {
-	plainContainers bool // tests: behave like a version before container ids
+	plainContainers bool    // tests: behave like a version before container ids
+	memRec          *[]byte // set while comparing: the record of the containers is kept here, not on disk
 	St              *state.State
 	Cfg             *state.Config
 	API             *api.Client

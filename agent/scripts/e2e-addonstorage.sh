@@ -45,7 +45,13 @@ FOXSYNC_HOME=$HOMEB enroll_with_approval $HOMEB machine-B > $SCR/enrollB.out 2>&
 PC=$SCR/machC/.mozilla/firefox/xyz789.default; mkdir -p $PC; prof $PC cccccccc-3333-4333-8333-cccccccccccc; ff $PC $FPORT >/dev/null
 cp $HOMEB/.mozilla/firefox/profiles.ini $SCR/machC/.mozilla/firefox/
 enroll_with_approval $SCR/machC machine-C > $SCR/enrollC.out 2>&1 || { cat $SCR/enrollC.out; exit 1; }
+PD=$SCR/machD/.mozilla/firefox/xyz789.default; mkdir -p $PD; prof $PD dddddddd-4444-4444-8444-dddddddddddd
+cp $HOMEB/.mozilla/firefox/profiles.ini $SCR/machD/.mozilla/firefox/
+enroll_with_approval $SCR/machD machine-D > $SCR/enrollD.out 2>&1 || { cat $SCR/enrollD.out; exit 1; }
 unset FOXSYNC_RECOVERY_KEY
+rules() { # <label> <profile> <expected blocking rule> [rule to save]
+  local r; r=$(ff "$2" $FPORT "dnr:${4:-}"); if [[ "$r" == *"\"rules\": \"$3\""* ]]; then ok "$1"; else bad "$1"; echo "      $r" | cut -c1-300; fi
+}
 OLD=$SCR/foxsync-old
 a $OLD link default-release --new "Main profile" | sc; a $OLD sync | sc
 LID=$(python3 -I -c "import json;print(json.load(open('$HOMEA/.config/foxsync/config.json'))['mappings'][0]['logical_id'])")
@@ -67,11 +73,19 @@ a $FS sync | sc; b $FS sync | sc
 works "B: works, and has A's newer value" $PB '"from-A2"'
 
 echo "##### 4. a new computer that only ever ran the new version"
+rules "A: saves a blocking rule" $PA rules-from-A rules-from-A
+a $FS sync | sc
+rules "C: has a rule of its own before it joins" $PC rules-of-C rules-of-C
 c() { FOXSYNC_HOME=$SCR/machC "$@"; }
 c $FS link xyz789.default --to $LID | sc; c $FS sync | sc
 works "C: works, and has A's value" $PC '"from-A2"'
 c $FS sync | sc
 check "C: no conflicts" bash -c "FOXSYNC_HOME=$SCR/machC $FS conflicts | grep -q '^no conflicts'"
+rules "C: after the join it has the synced profile's rule" $PC rules-from-A
+rules "C: saves another rule" $PC rules-from-C rules-from-C
+c $FS sync | sc; a $FS sync | sc; b $FS sync | sc
+rules "A: has C's rule" $PA rules-from-C
+rules "B: has C's rule" $PB rules-from-C
 
 echo "##### 5. opening and closing Firefox makes no conflict and settles"
 b $FS sync | sc; a $FS sync | sc; b $FS sync | sc
@@ -81,4 +95,23 @@ check "B: no conflicts" bash -c "FOXSYNC_HOME=$HOMEB $FS conflicts | grep -q '^n
 a $FS sync >/dev/null; b $FS sync >/dev/null
 check "a quiet sync on A uploads nothing" bash -c "FOXSYNC_HOME=$HOMEA $FS sync | grep -q ' 0 uploaded'"
 check "a quiet sync on B uploads nothing" bash -c "FOXSYNC_HOME=$HOMEB $FS sync | grep -q ' 0 uploaded'"
+
+echo "##### 6. blocking rules: a computer updated from 0.11.0-b.7, which carried them without writing them"
+mkdir -p $SCR/b7src
+git -C "$REPO" archive v0.11.0-b.7 agent | tar -x -C $SCR/b7src && (cd $SCR/b7src/agent && CGO_ENABLED=0 go build -o $SCR/foxsync-b7 ./cmd/foxsync) || { echo "cannot build v0.11.0-b.7"; exit 1; }
+d() { FOXSYNC_HOME=$SCR/machD "$@"; }
+rules "D: has a rule of its own" $PD rules-of-D rules-of-D
+sleep 1
+rules "A: saves a newer rule" $PA newer-rules-A newer-rules-A
+a $FS sync | sc
+d $SCR/foxsync-b7 link xyz789.default --to $LID | sc; d $SCR/foxsync-b7 sync | sc
+rules "D on b.7: still has its own rule" $PD rules-of-D
+d $SCR/foxsync-b7 sync | sc
+d $FS sync | sc; a $FS sync | sc
+rules "D updated: has the newer rule" $PD newer-rules-A
+rules "A: its rule was not replaced by D's old one" $PA newer-rules-A
+check "D lists the two rule sets as one conflict" bash -c "FOXSYNC_HOME=$SCR/machD $FS conflicts | grep -q 'extension-dnr/$ID'"
+rules "D: saves a rule" $PD rules-from-D rules-from-D
+d $FS sync | sc; a $FS sync | sc
+rules "A: has D's rule" $PA rules-from-D
 finish

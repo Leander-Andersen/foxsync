@@ -36,6 +36,7 @@ type ApplyInput struct {
 	// Unstageable (optional): the files the last staging could not take, with why (Staged.Unstageable). They and every
 	// file over the size limit stay exactly as they are: neither overwritten nor removed.
 	Unstageable map[string]string
+	warn        func(string)
 }
 
 type ApplyResult struct {
@@ -45,6 +46,8 @@ type ApplyResult struct {
 	// BookmarksPending: the applied common layer has bookmarks that could not be written (the profile has no
 	// places.sqlite yet, or it could not be changed). The caller records it and retries once the browser ran.
 	BookmarksPending bool
+	// Unreceived: files the snapshot lists and the policy leaves out (DESIGN section 72).
+	Unreceived []string
 	// Kept names the local files that were left as they are (each also has a warning).
 	Kept      []string
 	KeptPaths []string // the same, paths only
@@ -95,6 +98,7 @@ func (k *keeper) kept(rel string) bool {
 // browser is closed and has made a backup. Everything is validated before the first write.
 func Materialise(in ApplyInput) (*ApplyResult, error) {
 	res := &ApplyResult{}
+	in.warn = func(s string) { res.Warnings = append(res.Warnings, s) }
 	k := &keeper{in: in, res: res, seen: map[string]bool{}}
 	type job struct {
 		rel   string
@@ -115,6 +119,9 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 			r := in.Pol.ClassifyFile(rel)
 			if r.Target == policy.Exclude && policy.BrowserOwnFile(rel) {
 				continue
+			}
+			if r.Target == policy.Exclude && !policy.HardExcluded(rel) {
+				res.Unreceived = append(res.Unreceived, rel) // not synced: this computer's own stays
 			}
 			if r.Target == policy.Exclude {
 				res.Warnings = append(res.Warnings, "ignored excluded path in snapshot: "+rel)
@@ -273,6 +280,11 @@ func writeEntry(in ApplyInput, dst, rel string, e FileEntry, r policy.Result) er
 	if err := os.Chtimes(tmpName, mt, mt); err != nil {
 		return err
 	}
+	if rel == "permissions.sqlite" {
+		if err := places.KeepOwnPerms(dst, tmpName); err != nil && in.warn != nil { // DESIGN section 73
+			in.warn("this computer's own site permissions (add-on pages, timed ones) could not be kept: " + err.Error())
+		}
+	}
 	if policy.IsSQLiteName(rel) {
 		for _, side := range []string{"-wal", "-shm", "-journal"} {
 			_ = os.Remove(dst + side)
@@ -302,6 +314,12 @@ func writePrefs(in ApplyInput, res *ApplyResult, uuids map[string]string) error 
 	}
 	for _, m := range in.Layers {
 		for name, v := range m.Prefs {
+			if _, has := merged[name]; policy.SeedPref(name) {
+				if !has {
+					merged[name] = v // only a profile without one takes it (DESIGN section 72)
+				}
+				continue
+			}
 			t := in.Pol.ClassifyPref(name)
 			if t == policy.Exclude {
 				continue
@@ -418,8 +436,16 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 			}
 			res.Written++
 		}
+		var rules FileEntry
+		hasRules := false
+		for _, m := range in.Layers {
+			// the layer that holds the add-on's record decides
+			if e, ok := m.Files[dnrRel(id)]; ok && ValidExtID(id) && m.Extensions[id] != nil {
+				rules, hasRules = e, true
+			}
+		}
 		// a record without storage files leaves the local storage folder completely alone
-		if len(r.Storage) == 0 || policy.IsPasswordManager(id) {
+		if len(r.Storage) == 0 && !hasRules || policy.IsPasswordManager(id) {
 			continue
 		}
 		u := uuids[id]
@@ -432,6 +458,14 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 			u = newUUID() // the UUID is per profile: look up the local one or allocate
 			uuids[id] = u
 			changed = true
+		}
+		if hasRules {
+			if err := applyRules(in, k, id, rules, u); err != nil {
+				return nil, fmt.Errorf("extension %s rules: %w", id, err)
+			}
+		}
+		if len(r.Storage) == 0 {
+			continue
 		}
 		written := map[string]bool{}
 		keys := make([]string, 0, len(r.Storage))
@@ -548,6 +582,10 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 		if u := uuids[id]; u != "" && !policy.IsPasswordManager(id) {
 			for _, d := range storageDirs(in.ProfileDir, u) {
 				removeStorage(k, d)
+			}
+			// its blocking rules leave with it (they are in the backup)
+			if uuidRE.MatchString(u) && !k.kept(dnrRel(u)) {
+				_ = os.Remove(filepath.Join(in.ProfileDir, filepath.FromSlash(dnrRel(u))))
 			}
 		}
 		removed = true

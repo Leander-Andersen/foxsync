@@ -280,7 +280,7 @@ func (p *Policy) first(kind, s string) (*Rule, int) {
 }
 
 // ClassifyFile classifies a profile-relative slash path. Hard exclusions win over the policy;
-// files no rule matches are native.
+// files no rule matches are not synced.
 func (p *Policy) ClassifyFile(rel string) Result {
 	if PasswordManagerPath(rel) {
 		return Result{Target: Exclude}
@@ -297,7 +297,17 @@ func (p *Policy) ClassifyForBackup(rel string) Result {
 	if r, _ := p.first("file", rel); r != nil {
 		return Result{Target: r.Target, Handler: r.Handler}
 	}
-	return Result{Target: Native}
+	return Result{Target: Exclude}
+}
+
+// Named says whether something says what a profile file is: a hard exclusion or a file rule other than the catch-all
+// "file:**". What is not named is not synced, and doctor lists it so that new browser files are noticed (section 72).
+func (p *Policy) Named(rel string) bool {
+	if HardExcluded(rel) {
+		return true
+	}
+	r, _ := p.first("file", rel)
+	return r != nil && r.glob != "**"
 }
 
 // ClassifyPref returns the layer for a pref name (first matching pref: rule, default common).
@@ -359,6 +369,11 @@ var hardBase = []*regexp.Regexp{
 	regexp.MustCompile(`^sessionCheckpoints\.json$`),
 	regexp.MustCompile(`^autofill-?profiles\.json$`),
 	regexp.MustCompile(`^signedInUser\.json$`),
+	regexp.MustCompile(`^autofill\.db`),            // Firefox 162: addresses and cards
+	regexp.MustCompile(`^lockstore\.keys\.sqlite`), // key store
+	regexp.MustCompile(`^synced-tabs\.db`),         // session data of other devices
+	regexp.MustCompile(`^credentialstate\.sqlite`),
+	regexp.MustCompile(`^networkGeolocationCache\.json$`),
 	regexp.MustCompile(`^webappsstore\.sqlite`),
 	regexp.MustCompile(`^(lock|\.parentlock|parent\.lock)$`),
 }
@@ -412,6 +427,13 @@ func BrowserOwnFile(rel string) bool {
 // HardExcludedDirOnly: directories that can be pruned outright (never contain syncable files).
 func HardExcludedDirOnly(rel string) bool {
 	return rel == "sessionstore-backups"
+}
+
+// SeedPref: which migrations the profile's settings have been through. The snapshot carries the value of whoever
+// committed it, it is never compared or merged, and only a profile that has none takes it: without it Firefox takes a
+// joining profile for a new one and never converts the older settings (DESIGN section 72).
+func SeedPref(name string) bool {
+	return name == "browser.migration.version" || name == "pdfjs.migrationVersion"
 }
 
 // HardExcludedPref lists prefs that carry account/session state.

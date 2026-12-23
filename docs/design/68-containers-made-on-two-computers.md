@@ -6,8 +6,11 @@ one computer showed "Shop" on top of the logins of "Work". Cookies never sync, s
 
 **Every container has a permanent id.** foxsync makes it once (`merge.NewContainerID`). In snapshots it is the field
 `foxsyncId` of the entry in `containers.json`, next to `foxsyncName`, the name it had then. The browser's own file never
-gets them. Same id: same container; another id: another container, whatever number, name or icon say. Firefox's own
-containers 1-4 have fixed ids.
+gets them. Same id: same container; another id: another container, whatever number, name or icon say.
+
+**Firefox's own containers 1-4** have a fixed id while they are unedited (they still have their `l10nId`). An edited one
+is a container like any other and is matched by number and name: at a first link "Jobb" here and "Banken" there under
+number 2 become two containers, equal names stay one.
 
 **Numbers belong to the computer**, like an add-on's UUID (section 63). foxsync never changes cookies, site storage,
 sessions or `storage.sqlite`. Each linked profile keeps a record, sealed in the state directory like the folded base
@@ -26,10 +29,22 @@ else it gets a fresh one. `containers.json` is written in one write, before ever
 the snapshot lacks and the history never had, so a restore that fails half-way loses none. A container this computer
 pushed on top of, but never had, is added to it while the browser is closed, else carried along in pushes.
 
-**Entries without an id** were written by b.7 or older, or are being linked for the first time. They are matched once:
-by number and name, else by a name only one has on each side. The id is then made up from number and name, the same on
+**Entries without an id** were written by b.7 or older, or are being linked for the first time. They are matched once,
+with what this computer last synced and then with the newest snapshot: by number and name, else by a name only one has on each side. The id is then made up from number and name, the same on
 every computer, and an id somebody else gave that container wins over it. A lost or unreadable record is rebuilt the same
-way.
+way. Computers that already hold the same containers, also two with equal names, see no change at the update.
+
+**A damaged list** (empty, not JSON, no `identities`, missing although containers are recorded) is never synced: the
+synced one stays and the file is listed as skipped. A damaged one inside a snapshot is never applied.
+
+**A list started over.** Firefox gives up on a file it cannot read, clears all container data and counts from 5 again.
+The record remembers `lastUserContextId`; when the file's is lower, the numbers above 4 stand for nothing any more,
+containers are matched by name, what is missing is no deletion, and the counter is raised again while the browser is
+closed. It goes unnoticed only when the new list has already counted past the old value before foxsync looks.
+
+**Writing the list.** The record is saved first, then the file, then what is now in it is marked. A browser that started
+meanwhile gets the old file back and the apply stops; numbers that did not get into the file are dropped again. The
+file's `version` is never raised. Comparing (`status --changes`, doctor) matches in memory and saves nothing.
 
 **A computer still on an older version.** It carries both fields along (checked in a real Firefox: an unknown field in
 `containers.json` survives loading, saving, renaming and removing containers). It still merges by number, so it can put
@@ -37,12 +52,13 @@ its own container's name on top of another one's id. A name that differs from `f
 containers: the one with the id gets its old name back and the new name becomes a container of its own. A rename made on
 such a computer so ends as the old name plus one empty container. Its own computer is not protected.
 
-**One container too many** is possible, and only after a lost record or with an older version in the group, together
-with a rename, a deletion elsewhere or a replaced version. No data ends up under another container's name.
+**One container too many** is possible, and only after a lost record, with an older version in the group, or on the
+first run after the update, together with a rename, a deletion elsewhere or a replaced version. No data ends up under another container's name. An older version merges by number and can drop a container from the
+list; if the ids are lost there before a new version has seen them, its data stays on disk without a list entry.
 
 **Add-ons** that manage containers (Multi-Account Containers) keep site assignments by number in their own storage,
 which foxsync cannot translate. When numbers differ and such an add-on is enabled, one line appears in the problem
 list of the GUI and CLI.
 
-Tests: `merge/containers_test.go`, `engine/containers_test.go`, `TestFuzzContainers` (odd seeds have one computer that
-behaves like an older version) and `scripts/e2e-containers.sh` (real Firefox).
+Tests: `merge/containers_test.go`, `engine/containers_test.go`, `engine/containers_review_test.go`, `TestFuzzContainers` (odd seeds
+have one computer that behaves like an older version, half start as such versions and update one by one) and `scripts/e2e-containers.sh` (real Firefox).

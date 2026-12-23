@@ -208,7 +208,7 @@ func seedKindRig(t *testing.T, kc kindCase) (*stickRig, string) {
 	r := newStickRig(t)
 	if kc.prep != nil {
 		kc.prep(t, r.ma)
-		if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+		if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		kc.prep(t, r.mb)
@@ -269,12 +269,12 @@ func runMatrixKind(t *testing.T, kc kindCase, action string, base mxBase, resolv
 	case mxOwnPlain: // B opens its browser, changes something unrelated: its plain push lists the entry
 		releaseB = holdProfileOpen(t, r.mb.Path)
 		keepKSet(t, r.mb, "x0")
-		if res, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil || res[0].Status != StPushed {
+		if res, err := r.b.pushStaged(r.ctx, r.mb, nil, nil); err != nil || res[0].Status != StPushed {
 			t.Fatalf("want a plain push, got %+v %v", res, err)
 		}
 	case mxOther: // A pushes an unrelated change on top; B pulls it while closed, then opens
 		keepKSetPref(t, r.ma, "other.a", "from-A-edit")
-		if res, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil || res[0].Status != StPushed {
+		if res, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil || res[0].Status != StPushed {
 			t.Fatalf("want A's plain push, got %+v %v", res, err)
 		}
 		if out := r.b.SyncProfile(r.ctx, r.mb); out.Err != nil {

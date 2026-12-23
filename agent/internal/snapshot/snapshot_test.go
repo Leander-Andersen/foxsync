@@ -73,7 +73,7 @@ user_pref("a.number", 12);
 	wr(t, dir, "user.js", "user_pref(\"x\", 1);\n", 0o644)
 	wr(t, dir, "chrome/userChrome.css", "#nav-bar { color: red }\n", 0o644)
 	wr(t, dir, "xulstore.json", "{}", 0o600)
-	wr(t, dir, "unknown.bin", "native by default", 0o600)
+	wr(t, dir, "persdict.dat", "native by default", 0o600)
 	wr(t, dir, "extensions.json", `{"schemaVersion":37,"addons":[{"id":"a@b","location":"app-profile","version":"1.0","active":true,"path":"`+jsonPath(filepath.Join(dir, "extensions", "a@b.xpi"))+`"},{"id":"old@b","location":"app-profile","version":"1","active":true,"path":"`+jsonPath(filepath.Join(dir, "extensions", "old@b.xpi"))+`"},{"id":"newtab@mozilla.org","location":"app-builtin-addons","version":"1"}]}`, 0o644)
 	wr(t, dir, "extensions/a@b.xpi", xpiBytes(t, `{"browser_specific_settings":{"gecko":{"strict_min_version":"100.0"}}}`), 0o644)
 	wr(t, dir, "extensions/old@b.xpi", xpiBytes(t, `{"browser_specific_settings":{"gecko":{"strict_max_version":"100.*"}}}`), 0o644)
@@ -157,7 +157,7 @@ func TestStageClassifyAndRoundTrip(t *testing.T) {
 	if common.Extensions["newtab@mozilla.org"] != nil || native.Extensions["newtab@mozilla.org"] != nil {
 		t.Error("builtin add-on synced")
 	}
-	for _, want := range []string{"xulstore.json", "unknown.bin", "places.sqlite"} {
+	for _, want := range []string{"xulstore.json", "persdict.dat", "places.sqlite"} {
 		if _, ok := native.Files[want]; !ok {
 			t.Errorf("native missing %s", want)
 		}

@@ -156,10 +156,7 @@ func cmdConflictsResolve(ctx context.Context, e *engine.Engine, args []string, i
 	if *keep == "other" {
 		action = "keep_other"
 	}
-	// one commit per layer: each layer has its own history
-	byLayer := map[string]map[string]string{}
-	snap := map[string]string{}
-	n := 0
+	picks := map[string]string{}
 	for _, c := range cs {
 		if !want[c.ID] && !(*all && !c.Auto) && !(*allAuto && c.Auto) {
 			continue
@@ -172,12 +169,7 @@ func cmdConflictsResolve(ctx context.Context, e *engine.Engine, args []string, i
 			}
 			continue // --all --keep other: leave these for the owner
 		}
-		if byLayer[c.Layer] == nil {
-			byLayer[c.Layer] = map[string]string{}
-		}
-		byLayer[c.Layer][c.ID] = a
-		snap[c.Layer] = c.Snapshot
-		n++
+		picks[c.ID] = a
 	}
 	if len(want) > 0 {
 		var ids []string
@@ -187,6 +179,7 @@ func cmdConflictsResolve(ctx context.Context, e *engine.Engine, args []string, i
 		sort.Strings(ids)
 		return fmt.Errorf("no such conflict in %s: %s (run: foxsync conflicts %q)", p.Name, strings.Join(ids, ", "), p.Name)
 	}
+	n := len(picks)
 	if n == 0 {
 		fmt.Fprintln(out, "nothing to resolve")
 		return nil
@@ -198,23 +191,37 @@ func cmdConflictsResolve(ctx context.Context, e *engine.Engine, args []string, i
 	if err := confirmTyped(in, out, *yes, fmt.Sprintf("Resolve %d conflict(s) of %s: %s?", n, p.Name, what), "this changes the synced profile on every computer"); err != nil {
 		return err
 	}
-	layers := make([]string, 0, len(byLayer))
-	for l := range byLayer {
-		layers = append(layers, l)
-	}
-	sort.Strings(layers)
-	for _, l := range layers {
-		r, err := e.ResolveConflicts(ctx, p.ID, l, snap[l], byLayer[l])
-		if err != nil {
-			return fmt.Errorf("layer %s: %w", l, err)
-		}
-		fmt.Fprintf(out, "%-8s %d resolved (new snapshot %s)\n", l, r.Resolved, r.Snapshot)
+	res, err := e.ResolveAll(ctx, p.ID, cs, picks)
+	for _, r := range res.Layers {
+		fmt.Fprintf(out, "%-8s %d resolved (new snapshot %s)\n", r.Layer, r.Resolved, r.Snapshot)
 		if len(r.AppliedTo) > 0 {
 			fmt.Fprintf(out, "         applied to %s\n", strings.Join(r.AppliedTo, ", "))
 		}
 		if len(r.Queued) > 0 {
 			fmt.Fprintf(out, "         open now, applied when closed: %s\n", strings.Join(r.Queued, ", "))
 		}
+	}
+	name := func(c engine.ConflictView) string { return fmt.Sprintf("%s %s %s (%s)", c.Layer, c.Kind, c.Key, c.ID) }
+	for _, c := range res.Left {
+		fmt.Fprintf(out, "not resolved: %s\n", name(c))
+	}
+	for _, c := range res.Changed {
+		fmt.Fprintf(out, "changed meanwhile, look again: %s\n", name(c))
+	}
+	if res.Elsewhere > 0 {
+		fmt.Fprintf(out, "%d already resolved elsewhere\n", res.Elsewhere)
+	}
+	for _, c := range res.New {
+		fmt.Fprintf(out, "new since you asked, left for you: %s\n", name(c))
+	}
+	if err != nil {
+		return err
+	}
+	if len(res.Left) > 0 {
+		return fmt.Errorf("%d conflict(s) could not be resolved because the synced profile kept changing; run the command again", len(res.Left))
+	}
+	if len(res.Changed) > 0 {
+		return fmt.Errorf("%d conflict(s) changed meanwhile and were not resolved; look again with: foxsync conflicts %q", len(res.Changed), p.Name)
 	}
 	return nil
 }

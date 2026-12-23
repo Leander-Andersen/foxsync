@@ -271,6 +271,11 @@ func (s *Staged) TranslateNumbers(f func(int64) int64) {
 		}
 		return set(sf, name, out)
 	}
+	for _, sf := range s.Files {
+		for i := range sf.Timed { // rows that stay on this computer are compared by origin too
+			sf.Timed[i].Origin = SuffixNumbers(sf.Timed[i].Origin, f)
+		}
+	}
 	for rel, sf := range s.Files {
 		if !HasNumberedFiles(rel) {
 			continue
@@ -300,7 +305,7 @@ func (s *Staged) TranslateNumbers(f func(int64) int64) {
 	}
 	for rel, r := range s.rec {
 		if HasNumberedFiles(rel) || userContextRE.MatchString(rel) {
-			r.Unsafe = true
+			r.NoReuse = true
 		}
 	}
 }

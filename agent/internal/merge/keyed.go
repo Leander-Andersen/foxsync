@@ -169,6 +169,18 @@ func (m *merger) keyedFile(path, kind string, bv snapshot.FileEntry, bok bool, l
 	if err1 != nil || err2 != nil {
 		return snapshot.FileEntry{}, false
 	}
+	if kind == "containers.json" && !m.o.PlainContainers {
+		// a damaged side never replaces a good one
+		if _, err := ReadContainers(lb); err != nil {
+			return rv, true
+		}
+		if _, err := ReadContainers(rb); err != nil {
+			return lv, true
+		}
+		if _, err := ReadContainers(bb); err != nil {
+			bb = nil
+		}
+	}
 	var out []byte
 	m.kAt = [2]int64{lv.MTime, rv.MTime}
 	saved := len(m.out)

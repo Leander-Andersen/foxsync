@@ -88,6 +88,13 @@ func (e *Engine) StatusProfile(ctx context.Context, m state.Mapping, checkChange
 	return e.statusProfile(ctx, m, checkChanges)
 }
 
+// comparing is e for looking at what a push would send: containers are matched first, in memory only.
+func (e *Engine) comparing(ctx context.Context, m state.Mapping) (*Engine, error) {
+	c := *e
+	c.memRec = new([]byte)
+	return &c, c.identifyContainers(ctx, m)
+}
+
 func (e *Engine) statusProfile(ctx context.Context, m state.Mapping, checkChanges bool) (*ProfileStatus, error) {
 	ps := &ProfileStatus{Mapping: m}
 	if err := e.CheckKey(ctx, m.LogicalID); err != nil {
@@ -113,7 +120,14 @@ func (e *Engine) statusProfile(ctx context.Context, m state.Mapping, checkChange
 		if err := e.St.MkdirData(e.St.TmpDir()); err != nil {
 			return nil, err
 		}
-		var err error
+		ctx, unlock, err := e.lockProfile(ctx, m)
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+		if e, err = e.comparing(ctx, m); err != nil {
+			return nil, err
+		}
 		if st, err = e.stage(m, nil); err != nil {
 			return nil, err
 		}
@@ -149,11 +163,14 @@ func (e *Engine) localChanged(ctx context.Context, m state.Mapping, st *snapshot
 
 // localDiff is localChanged with the two manifests it compared (bm is nil when there is nothing to compare with).
 func (e *Engine) localDiff(ctx context.Context, m state.Mapping, st *snapshot.Staged, l layerSpec, base string) (man, bm *snapshot.Manifest, changed bool, err error) {
-	man, _, err = snapshot.BuildLayer(st, l.Name, l.Target, e.Keys)
-	if err != nil {
-		return nil, nil, false, err
+	build := func(bm *snapshot.Manifest) error {
+		man, _, err = e.buildOnBase(ctx, st, l, bm)
+		return err
 	}
 	if base == "" {
+		if err := build(nil); err != nil {
+			return nil, nil, false, err
+		}
 		e.carryBase(m, st, l, man, nil)
 		return man, nil, len(man.Files) > 0 || len(man.Prefs) > 0 || man.Bookmarks != nil, nil
 	}
@@ -163,14 +180,17 @@ func (e *Engine) localDiff(ctx context.Context, m state.Mapping, st *snapshot.St
 		var err error
 		if _, raw, bm, err = e.LoadManifest(ctx, m.LogicalID, l.Name, base); err != nil {
 			if IsLostBase(err) {
-				return man, nil, true, nil // nothing to compare with: treat the local data as changed, the next push merges it
+				err = build(nil)
+				return man, nil, true, err // nothing to compare with: treat the local data as changed, the next push merges it
 			}
 			return nil, nil, false, err
 		}
 	}
+	if err := build(bm); err != nil {
+		return nil, nil, false, err
+	}
 	e.carryBase(m, st, l, man, bm)
 	e.withLook(m, man, bm, l.Target)
-	e.sameRows(ctx, st, man, bm)
 	man.Stabilise(bm)
 	now, err := man.Marshal()
 	if err != nil {

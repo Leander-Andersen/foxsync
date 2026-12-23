@@ -63,7 +63,7 @@ func (e *Engine) setReceived(m state.Mapping, layer string, parts map[string]jso
 
 // noteApplied updates the records after an apply of applied, before the bases move: what was written is received, what
 // was kept stays as it was before (the earlier record, else the base of the layer).
-func (e *Engine) noteApplied(ctx context.Context, m state.Mapping, applied map[string]string, layers map[string]*snapshot.Manifest, kept []string) error {
+func (e *Engine) noteApplied(ctx context.Context, m state.Mapping, applied map[string]string, layers map[string]*snapshot.Manifest, kept, unsynced []string) error {
 	uuids := snapshot.LocalUUIDs(m.Path)
 	for _, l := range layersOf(m) {
 		if _, ok := applied[l.Name]; !ok {
@@ -73,7 +73,7 @@ func (e *Engine) noteApplied(ctx context.Context, m state.Mapping, applied map[s
 		if err != nil {
 			return err
 		}
-		if had.empty() && len(kept) == 0 {
+		if had.empty() && len(kept) == 0 && len(unsynced) == 0 {
 			continue
 		}
 		var old *snapshot.Manifest
@@ -98,6 +98,13 @@ func (e *Engine) noteApplied(ctx context.Context, m state.Mapping, applied map[s
 			}
 			parts[key] = v
 		}
+		// A file that is not synced was not received, whatever the base listed: should a later policy name it, its
+		// absence here is no deletion (DESIGN section 72).
+		for _, rel := range unsynced {
+			if _, ok := layers[l.Target].Files[rel]; ok {
+				parts["f:"+rel] = snapshot.NoEntry
+			}
+		}
 		if err := e.setReceived(m, l.Name, parts); err != nil {
 			return fmt.Errorf("remember what was not received: %w", err)
 		}
@@ -110,6 +117,12 @@ func (e *Engine) noteApplied(ctx context.Context, m state.Mapping, applied map[s
 // manifest, baseM the ordinary base. settle: baseM is the stored base, so a key that equals it has been received.
 func (e *Engine) mergeBase(m state.Mapping, st *snapshot.Staged, l layerSpec, man, baseM *snapshot.Manifest, settle bool) (eff *snapshot.Manifest, had receivedParts, released []string, err error) {
 	had, err = e.received(m, l.Name)
+	if err == nil && baseM != nil {
+		e.noteRules(m, l.Name, st, man, baseM)
+		if !had.unknown {
+			e.unreceivedRules(m, st, l.Name, man, baseM, &had)
+		}
+	}
 	if err != nil || had.empty() || baseM == nil {
 		return nil, had, nil, err
 	}

@@ -24,11 +24,11 @@ func TestResolvedEntryIsNotInTheListAnOldAgentRewrites(t *testing.T) {
 	t.Parallel()
 	r := newStickRig(t)
 	setK(t, r.ma, "from-A", 100*time.Second)
-	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	setK(t, r.mb, "from-B", 200*time.Second)
-	if res, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil || res[0].Status != StMerged {
+	if res, err := r.b.pushStaged(r.ctx, r.mb, nil, nil); err != nil || res[0].Status != StMerged {
 		t.Fatalf("want a merge, got %+v %v", res, err)
 	}
 	r.resolve(t, r.a, "keep_current")
@@ -72,14 +72,14 @@ func TestLostBaseWithOpenBrowserIsFolded(t *testing.T) {
 	a, ma := newDevice(t, srv, keys, "A")
 	b, mb := newDevice(t, srv, keys, "B")
 	writePrefs(t, ma, `"shared.pref", "1"`)
-	if _, err := a.pushStaged(ctx, ma, nil); err != nil {
+	if _, err := a.pushStaged(ctx, ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	s1, _ := a.St.Base(ma.Key(), "common")
 	writePrefs(t, mb, `"shared.pref", "1"`)
 	_ = b.St.SetBase(mb.Key(), "common", s1)
 	writePrefs(t, mb, `"shared.pref", "1"`, `"b.only", "from-B"`)
-	if _, err := b.pushStaged(ctx, mb, nil); err != nil {
+	if _, err := b.pushStaged(ctx, mb, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	writePrefs(t, ma, `"shared.pref", "1"`, `"a.only", "from-A"`)
@@ -89,7 +89,7 @@ func TestLostBaseWithOpenBrowserIsFolded(t *testing.T) {
 	release := holdProfileOpen(t, ma.Path)
 	defer release()
 
-	res, err := a.pushStaged(ctx, ma, nil)
+	res, err := a.pushStaged(ctx, ma, nil, nil)
 	if err != nil || len(res) == 0 || res[0].Status != StMerged {
 		t.Fatalf("want a merge against the lost base, got %+v %v", res, err)
 	}
@@ -99,7 +99,7 @@ func TestLostBaseWithOpenBrowserIsFolded(t *testing.T) {
 	a.Err.(*bytes.Buffer).Reset()
 	head := ms.heads[ma.LogicalID+"/common"]
 	for i := 0; i < 2; i++ {
-		res, err := a.pushStaged(ctx, ma, nil)
+		res, err := a.pushStaged(ctx, ma, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -136,13 +136,13 @@ func TestPrefChangedAfterTheFoldIsPushed(t *testing.T) {
 	t.Parallel()
 	r := newStickRig(t)
 	setK(t, r.ma, "from-A", 100*time.Second)
-	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	setK(t, r.mb, "from-B", 200*time.Second)
 	release := holdProfileOpen(t, r.mb.Path)
 	defer release()
-	if res, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil || res[0].Status != StMerged {
+	if res, err := r.b.pushStaged(r.ctx, r.mb, nil, nil); err != nil || res[0].Status != StMerged {
 		t.Fatalf("want a merge, got %+v %v", res, err)
 	}
 	if _, ok := r.b.St.Folded(r.mb.Key(), "common"); !ok {
@@ -201,7 +201,7 @@ func TestBookmarkDeletedAfterTheFoldIsDeletedRemotely(t *testing.T) {
 	// both computers hold the same bookmark; it is in the base
 	writePlaces(t, r.ma, true)
 	setK(t, r.ma, "orig", 0)
-	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	s1, _ := r.a.St.Base(r.ma.Key(), "common")
@@ -214,13 +214,13 @@ func TestBookmarkDeletedAfterTheFoldIsDeletedRemotely(t *testing.T) {
 	}
 	// A and B both change k; B's browser is open: B merges and folds
 	setK(t, r.ma, "from-A", 100*time.Second)
-	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	setK(t, r.mb, "from-B", 200*time.Second)
 	release := holdProfileOpen(t, r.mb.Path)
 	defer release()
-	if res, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil || res[0].Status != StMerged {
+	if res, err := r.b.pushStaged(r.ctx, r.mb, nil, nil); err != nil || res[0].Status != StMerged {
 		t.Fatalf("want a merge, got %+v %v", res, err)
 	}
 	if _, ok := r.b.St.Folded(r.mb.Key(), "common"); !ok {
@@ -261,13 +261,13 @@ func TestLoadFoldedDoesNotDeleteAStaleRecord(t *testing.T) {
 	t.Parallel()
 	r := newStickRig(t)
 	setK(t, r.ma, "from-A", 100*time.Second)
-	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	setK(t, r.mb, "from-B", 200*time.Second)
 	release := holdProfileOpen(t, r.mb.Path)
 	defer release()
-	if _, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil {
+	if _, err := r.b.pushStaged(r.ctx, r.mb, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if man, _ := r.b.loadFolded(r.mb, "common", "01M0000000000000000000000Z"); man != nil {
@@ -283,13 +283,13 @@ func TestFoldedRecordIsBoundToItsBaseLayerAndProfile(t *testing.T) {
 	t.Parallel()
 	r := newStickRig(t)
 	setK(t, r.ma, "from-A", 100*time.Second)
-	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	setK(t, r.mb, "from-B", 200*time.Second)
 	release := holdProfileOpen(t, r.mb.Path)
 	defer release()
-	if _, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil {
+	if _, err := r.b.pushStaged(r.ctx, r.mb, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	f, ok := r.b.St.Folded(r.mb.Key(), "common")
@@ -340,12 +340,12 @@ func TestUseLocalKeepsResolvedConflictsResolved(t *testing.T) {
 	t.Parallel()
 	r := newStickRig(t)
 	setK(t, r.ma, "from-A", 100*time.Second)
-	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	setK(t, r.mb, "from-B", 200*time.Second)
 	// B's browser is closed: it merges, applies the merge and its base is the head that lists the conflict as open
-	if res, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil || res[0].Status != StMerged {
+	if res, err := r.b.pushStaged(r.ctx, r.mb, nil, nil); err != nil || res[0].Status != StMerged {
 		t.Fatalf("want a merge, got %+v %v", res, err)
 	}
 	if out := r.b.syncProfile(r.ctx, r.mb); out.Err != nil {

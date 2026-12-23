@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -249,7 +250,39 @@ func (e *Engine) noteSync(o SyncOutcome) {
 	_ = e.St.SetTimes(time.Now().UnixMilli(), names...)
 }
 
+// syncProfile syncs one profile. When the browser wrote to it after it was read, nothing was applied and the round is
+// done again (DESIGN section 75); after three times the next sync does it.
 func (e *Engine) syncProfile(ctx context.Context, m state.Mapping) SyncOutcome {
+	var sent []LayerResult
+	for try := 1; ; try++ {
+		out := e.syncOnce(ctx, m)
+		var ch *ErrChanged
+		again := errors.As(out.Err, &ch)
+		for _, r := range out.Pushed {
+			again = again || r.postponed
+		}
+		if live, _ := inUse(m.Path); again && !live && try < 3 && ctx.Err() == nil {
+			sent = append(sent, out.Pushed...)
+			continue
+		}
+		if ch != nil {
+			out.Err, out.Note = nil, "remote changes downloaded, not applied yet: "+ch.Error()+"; the next sync applies them"
+		}
+		for i, r := range out.Pushed { // what an earlier try sent is still what this sync did
+			for _, s := range slices.Backward(sent) {
+				if s.Layer == r.Layer && s.Snapshot != "" && r.Snapshot == "" && r.Status != StConflict {
+					s.postponed = false
+					s.Detail, _, _ = strings.Cut(s.Detail, "; not applied")
+					out.Pushed[i] = s
+					break
+				}
+			}
+		}
+		return out
+	}
+}
+
+func (e *Engine) syncOnce(ctx context.Context, m state.Mapping) SyncOutcome {
 	out := SyncOutcome{Mapping: m}
 	if !dirExists(m.Path) {
 		out.Err = fmt.Errorf("profile directory %s does not exist", m.Path)
@@ -307,7 +340,7 @@ func (e *Engine) syncProfile(ctx context.Context, m state.Mapping) SyncOutcome {
 		out.Note = "remote changes downloaded (" + strings.Join(behind, ", ") + "); not applied while the profile is in use (" + why + ")"
 		return out
 	}
-	rr, err := e.RestoreProfile(ctx, m, RestoreOpts{Layers: behind})
+	rr, err := e.RestoreProfile(ctx, m, RestoreOpts{Layers: behind, seen: seenOf(res)})
 	if err != nil {
 		out.Err = err
 		return out

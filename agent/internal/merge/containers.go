@@ -55,6 +55,29 @@ func ParseContainers(src []byte) (*ContainerDoc, error) {
 	return d, nil
 }
 
+// ReadContainers is ParseContainers for a whole file of a browser or a snapshot: one that is empty or has no list of
+// identities is damaged. Firefox always lists its own containers.
+func ReadContainers(src []byte) (*ContainerDoc, error) {
+	o, err := parseObj(src)
+	if err != nil {
+		return nil, err
+	}
+	var arr []json.RawMessage
+	if json.Unmarshal(o["identities"], &arr) != nil || arr == nil {
+		return nil, fmt.Errorf("no list of containers")
+	}
+	return ParseContainers(src)
+}
+
+// KeepVersion keeps old's file version when it is lower: a browser clears everything when it meets a version it does
+// not know.
+func (d *ContainerDoc) KeepVersion(old *ContainerDoc) {
+	var a, b int64
+	if json.Unmarshal(old.top["version"], &a) == nil && json.Unmarshal(d.top["version"], &b) == nil && a < b {
+		d.top["version"] = old.top["version"]
+	}
+}
+
 // Numbers are the container numbers of the file, without Firefox's reserved ones.
 func (d *ContainerDoc) Numbers() []int64 {
 	var out []int64
