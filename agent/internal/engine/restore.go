@@ -354,7 +354,7 @@ func (e *Engine) backupProfile(m state.Mapping) (string, error) {
 	if err := f.Close(); err != nil {
 		return "", err
 	}
-	if err := os.Rename(final+".part", final); err != nil {
+	if err := fsutil.Rename(final+".part", final); err != nil {
 		return "", err
 	}
 	ok = true

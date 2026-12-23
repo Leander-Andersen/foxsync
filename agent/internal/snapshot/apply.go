@@ -290,7 +290,7 @@ func writeEntry(in ApplyInput, dst, rel string, e FileEntry, r policy.Result) er
 			_ = os.Remove(dst + side)
 		}
 	}
-	return os.Rename(tmpName, dst)
+	return fsutil.Rename(tmpName, dst)
 }
 
 func writePrefs(in ApplyInput, res *ApplyResult, uuids map[string]string) error {

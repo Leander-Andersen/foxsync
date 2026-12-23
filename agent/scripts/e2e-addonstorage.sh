@@ -11,7 +11,8 @@ rm -rf $SCR && mkdir -p $HOMEA $HOMEB $SCR/oldsrc $PA $PB
 [ -x "$FIREFOX" ] || { echo "no firefox at $FIREFOX"; exit 1; }
 OLDREV=${FOXSYNC_OLDREV:-v0.11.0-b.6}
 git -C "$REPO" archive "$OLDREV" agent | tar -x -C $SCR/oldsrc && (cd $SCR/oldsrc/agent && CGO_ENABLED=0 go build -o $SCR/foxsync-old ./cmd/foxsync) || { echo "cannot build $OLDREV"; exit 1; }
-FPORT=$((${FOXSYNC_E2E_PORT:-8787} + 5000)); ID=storage-test@example.org
+# below 32768: from there on the system hands ports to other programs
+FPORT=$((${FOXSYNC_E2E_PORT:-8787} + 500)); ID=storage-test@example.org
 python3 -I $H/firefox-storage.py addon $SCR/addon.xpi $FPORT
 prof() { # <profile> <uuid>
   mkdir -p "$1/extensions"; cp $SCR/addon.xpi "$1/extensions/$ID.xpi"

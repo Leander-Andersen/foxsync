@@ -494,7 +494,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 						plain = true // e.g. a collation only the browser has: the raw bytes are the best there is
 						break
 					}
-					if err := os.Rename(canon, dst); err != nil {
+					if err := fsutil.Rename(canon, dst); err != nil {
 						return err
 					}
 					break
@@ -573,7 +573,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 			if err := places.Backup(dst, canon); err != nil {
 				return fail(err)
 			}
-			if err := os.Rename(canon, dst); err != nil {
+			if err := fsutil.Rename(canon, dst); err != nil {
 				return err
 			}
 			plain = false

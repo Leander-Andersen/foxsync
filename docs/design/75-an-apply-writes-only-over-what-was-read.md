@@ -34,3 +34,7 @@ picture: it replaces what is there on purpose, after a backup.
 
 `TestApplyLeaves*` and the step `midclose` of the random test (the owner saves something and closes the browser at a
 random request of a running sync) cover it.
+
+On Windows a file that another program has open cannot be replaced, and a virus scanner opens files right after they are
+written. `fsutil.Rename` therefore tries again for up to 2 seconds while the answer is "in use"; before, one such moment
+stopped an apply half-way.

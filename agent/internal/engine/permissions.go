@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"foxsync/internal/fsutil"
 	"foxsync/internal/places"
 	"foxsync/internal/snapshot"
 )
@@ -53,7 +54,7 @@ func (e *Engine) permissionsOnBase(ctx context.Context, st *snapshot.Staged, l l
 		e.warnf("permissions.sqlite in the profile holds no site permission at all: taken for damaged, the synced ones are kept")
 	}
 	if places.EqualPerms(is, was) {
-		if os.Rename(base, f.StagePath) != nil {
+		if fsutil.Rename(base, f.StagePath) != nil {
 			return
 		}
 	} else {
@@ -62,7 +63,7 @@ func (e *Engine) permissionsOnBase(ctx context.Context, st *snapshot.Staged, l l
 			return
 		}
 		canon := f.StagePath + ".restored"
-		if !places.WritePerms(f.StagePath, is) || places.Backup(f.StagePath, canon) != nil || os.Rename(canon, f.StagePath) != nil {
+		if !places.WritePerms(f.StagePath, is) || places.Backup(f.StagePath, canon) != nil || fsutil.Rename(canon, f.StagePath) != nil {
 			return
 		}
 	}
