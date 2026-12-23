@@ -1075,6 +1075,8 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 			for _, l := range s.Layers {
 				line := fmt.Sprintf("  %-9s base=%s head=%s pulled=%s", l.Layer, dash(l.Base), dash(l.Head), dash(l.Pulled))
 				switch {
+				case l.Base == l.Head && l.Waits:
+					line += "  [a merge waits to be written here]"
 				case l.Base == l.Head && l.Head != "":
 					line += "  [in sync]"
 				case l.Head != "" && l.Base != l.Head:

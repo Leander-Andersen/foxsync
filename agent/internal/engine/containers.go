@@ -699,7 +699,7 @@ type containerApply struct {
 
 // applyContainers translates the snapshot being applied into the profile's numbers and writes containers.json, in one
 // write, before anything else: a restore that fails later loses no container of this computer.
-func (e *Engine) applyContainers(ctx context.Context, m state.Mapping, layers map[string]*snapshot.Manifest) (out containerApply, err error) {
+func (e *Engine) applyContainers(ctx context.Context, m state.Mapping, layers map[string]*snapshot.Manifest, base *snapshot.Manifest) (out containerApply, err error) {
 	out = containerApply{layers: layers, blobs: map[string][]byte{}, keep: map[string]string{}}
 	if isChromium(m) || e.plainContainers {
 		return out, nil
@@ -731,12 +731,7 @@ func (e *Engine) applyContainers(ctx context.Context, m state.Mapping, layers ma
 	var doc *merge.ContainerDoc
 	synced := "" // the version this computer had synced before
 	if common != nil {
-		var base *snapshot.Manifest
-		if synced, _ = e.St.Base(m.Key(), policy.Common); synced != "" {
-			if _, _, base, err = e.LoadManifest(ctx, m.LogicalID, policy.Common, synced); err != nil && !IsLostBase(err) {
-				return out, err
-			}
-		}
+		synced, _ = e.St.Base(m.Key(), policy.Common)
 		if doc, err = e.identified(ctx, common, base); err != nil {
 			return out, err
 		}

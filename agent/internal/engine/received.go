@@ -75,17 +75,33 @@ func (e *Engine) basesBefore(ctx context.Context, m state.Mapping, applied map[s
 		old, _ := e.loadFolded(m, l.Name, base)
 		if old == nil {
 			var err error
-			var newer *snapshot.NewerFormatError
-			if _, _, old, err = e.LoadManifest(ctx, m.LogicalID, l.Name, base); err != nil {
-				if !snapshotUnreadable(err) && !errors.As(err, &newer) {
-					return nil, fmt.Errorf("the last synced snapshot of %s cannot be loaded, nothing was changed: %w", l.Name, err)
-				}
-				continue
+			if old, err = e.syncedBefore(ctx, m, l.Name); err != nil {
+				return nil, err
 			}
 		}
-		olds[l.Name] = old
+		if old != nil {
+			olds[l.Name] = old
+		}
 	}
 	return olds, nil
+}
+
+// syncedBefore loads the snapshot layer was last synced with, for an apply that replaces it. Nil: there is none, or it can
+// never be read here.
+func (e *Engine) syncedBefore(ctx context.Context, m state.Mapping, layer string) (*snapshot.Manifest, error) {
+	base, _ := e.St.Base(m.Key(), layer)
+	if base == "" {
+		return nil, nil
+	}
+	_, _, man, err := e.LoadManifest(ctx, m.LogicalID, layer, base)
+	if err == nil {
+		return man, nil
+	}
+	var newer *snapshot.NewerFormatError
+	if snapshotUnreadable(err) || errors.As(err, &newer) {
+		return nil, nil
+	}
+	return nil, fmt.Errorf("the last synced snapshot of %s cannot be loaded, nothing was changed: %w", layer, err)
 }
 
 // noteApplied updates the records after an apply of applied, before the bases move: what was written is received, what

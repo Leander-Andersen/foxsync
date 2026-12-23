@@ -279,22 +279,14 @@ func TestContainersBrowserStartsAfterTheBackup(t *testing.T) {
 	w.sync(0)
 	b := w.d[1]
 	was := w.list(1)
-	before, _ := os.ReadDir(b.e.St.BackupDir())
 	var release func()
-	w.srv.fail = func(http.ResponseWriter, *http.Request) bool {
-		if now, _ := os.ReadDir(b.e.St.BackupDir()); release == nil && len(now) > len(before) {
-			release = holdProfileOpen(t, b.m.Path)
-		}
-		return false
+	_, err := b.e.RestoreProfile(context.Background(), b.m, RestoreOpts{backedUp: func() { release = holdProfileOpen(t, b.m.Path) }})
+	if release == nil {
+		t.Fatal("no backup was made")
 	}
-	_, err := b.e.RestoreProfile(context.Background(), b.m, RestoreOpts{})
-	if release != nil {
-		defer release()
-		if err == nil || w.list(1) != was {
-			t.Fatalf("err %v, list %s", err, w.list(1))
-		}
-	} else {
-		t.Fatal("no request after the backup")
+	defer release()
+	if err == nil || w.list(1) != was {
+		t.Fatalf("err %v, list %s", err, w.list(1))
 	}
 }
 
