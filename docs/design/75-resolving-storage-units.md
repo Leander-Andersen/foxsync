@@ -1,4 +1,4 @@
-## 72. "Use the other side" swaps a whole storage unit
+## 75. "Use the other side" swaps a whole storage unit
 
 A merge decides an add-on's storage unit (section 63) as a whole, but it listed only the files that differed and that the
 loser had. Swapping those brought the other database back and left the winner's extra blob files beside it. Firefox
