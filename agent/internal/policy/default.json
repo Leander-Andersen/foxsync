@@ -594,7 +594,7 @@
       "comment": "timestamps"
     },
     {
-      "match": "pref:browser.safebrowsing.provider.*.nextupdatetime",
+      "match": "pref:browser.safebrowsing.provider.*.nextupdatetime*",
       "target": "exclude",
       "comment": "timestamp of the next Safe Browsing list fetch (device-local timer; the matching lastupdatetime is covered by the case-insensitive *.lastUpdateTime* rule)"
     },
