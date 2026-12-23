@@ -118,7 +118,7 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	if in, why := inUse(m.Path); in {
 		return nil, &ErrInUse{Why: why}
 	}
-	if err := e.recoverContainers(ctx, m); err != nil {
+	if err := e.identifyContainers(ctx, m); err != nil {
 		return nil, err
 	}
 	// The file index describes the files as they are now. It is dropped (the files change under it), but this restore

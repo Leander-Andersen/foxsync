@@ -34,13 +34,17 @@ func TestContainersMadeOnTwoComputersStayApart(t *testing.T) {
 	}
 }
 
-// ctDoc builds a containers.json from "number:name" pairs.
+// ctDoc builds a containers.json from "number:name" or "number:name/id" entries.
 func ctDoc(pairs ...string) string {
 	var ids []string
 	last := int64(0)
 	for _, p := range pairs {
 		n, name, _ := strings.Cut(p, ":")
-		ids = append(ids, `{"userContextId":`+n+`,"name":"`+name+`","color":"red","icon":"x","public":true}`)
+		name, id, has := strings.Cut(name, "/")
+		if has {
+			id = `,"foxsyncId":"` + id + `"`
+		}
+		ids = append(ids, `{"userContextId":`+n+`,"name":"`+name+`","color":"red","icon":"x","public":true`+id+`}`)
 		if v, _ := strconv.ParseInt(n, 10, 64); v > last && v < 4294967000 {
 			last = v
 		}
@@ -91,17 +95,15 @@ func TestContainerIdentity(t *testing.T) {
 		want                string
 		ren                 map[int64]int64
 	}{
-		{"rename stays a rename", []string{"6:Work"}, []string{"6:Job"}, []string{"6:Work"}, "6:Job", nil},
-		{"same new name, same number", nil, []string{"6:Work"}, []string{"6:Work"}, "6:Work", nil},
-		{"same new name, other number", nil, []string{"6:Work"}, []string{"7:Work"}, "7:Work", map[int64]int64{6: 7}},
-		{"different names", nil, []string{"6:Work"}, []string{"6:Shop"}, "6:Shop 7:Work", map[int64]int64{6: 7}},
-		{"swap", nil, []string{"6:Work", "7:Shop"}, []string{"6:Shop", "7:Work"}, "6:Shop 7:Work", map[int64]int64{6: 7, 7: 6}},
-		{"chain", nil, []string{"6:Work", "7:Bank"}, []string{"6:Shop", "7:Work"}, "6:Shop 7:Work 8:Bank", map[int64]int64{6: 7, 7: 8}},
-		{"two news on both", []string{"1:Home"}, []string{"1:Home", "6:Work", "7:Bank"}, []string{"1:Home", "6:Shop", "7:Food"}, "1:Home 6:Shop 7:Food 8:Work 9:Bank", map[int64]int64{6: 8, 7: 9}},
-		{"6 is not 60", nil, []string{"6:Work", "60:Bank"}, []string{"6:Shop", "60:Bank"}, "6:Shop 60:Bank 61:Work", map[int64]int64{6: 61}},
-		{"reserved numbers stay", nil, []string{reserved, "6:Work"}, []string{"4294967295:other", "6:Shop"}, "6:Shop 7:Work 4294967295:other", map[int64]int64{6: 7}},
-		{"two of one name locally", nil, []string{"6:Work", "7:Work"}, []string{"8:Work"}, "8:Work 9:Work 10:Work", map[int64]int64{6: 9, 7: 10}},
-		{"made again after a deletion elsewhere", []string{"6:Old"}, []string{"6:Old", "7:Work"}, []string{"7:Shop"}, "7:Shop 8:Work", map[int64]int64{7: 8}},
+		{"rename stays a rename", []string{"6:Work/a"}, []string{"6:Job/a"}, []string{"6:Work/a"}, "6:Job", nil},
+		{"one container, other numbers", nil, []string{"6:Work/a"}, []string{"7:Work/a"}, "7:Work", map[int64]int64{6: 7}},
+		{"two of one name", nil, []string{"6:Work/a"}, []string{"6:Work/b"}, "6:Work 7:Work", map[int64]int64{6: 7}},
+		{"different containers", nil, []string{"6:Work/a"}, []string{"6:Shop/b"}, "6:Shop 7:Work", map[int64]int64{6: 7}},
+		{"swap", nil, []string{"6:Work/a", "7:Shop/b"}, []string{"6:Shop/b", "7:Work/a"}, "6:Shop 7:Work", map[int64]int64{6: 7, 7: 6}},
+		{"two news on both", []string{"1:Home"}, []string{"1:Home", "6:Work/a", "7:Bank/b"}, []string{"1:Home", "6:Shop/c", "7:Food/d"}, "1:Home 6:Shop 7:Food 8:Work 9:Bank", map[int64]int64{6: 8, 7: 9}},
+		{"reserved numbers stay", nil, []string{reserved, "6:Work/a"}, []string{"4294967295:hidden", "6:Shop/b"}, "6:Shop 7:Work 4294967295:hidden", map[int64]int64{6: 7}},
+		{"made again after a deletion elsewhere", []string{"6:Old/a"}, []string{"6:Old/a", "7:Work/b"}, []string{"7:Shop/c"}, "7:Shop 8:Work", map[int64]int64{7: 8}},
+		{"an older version's, never stamped", []string{"6:Work"}, []string{"6:Work"}, []string{"6:Job"}, "6:Job", nil},
 	} {
 		base := ""
 		if c.base != nil {
@@ -117,48 +119,49 @@ func TestContainerIdentity(t *testing.T) {
 	}
 }
 
-// The map is one-to-one in both directions: a number that is taken in the other column gets a fresh one.
-func TestNumberMap(t *testing.T) {
-	var n NumberMap
-	n.Above(7)
-	n.Renumbered(map[int64]int64{6: 8})
-	if !maps.Equal(n.Map, map[int64]int64{6: 8}) {
-		t.Fatal(n.Map)
+// The record is one-to-one in both directions: a number that is taken in the other column gets a fresh one.
+func TestContainerRecord(t *testing.T) {
+	var r Record
+	r.Above(7)
+	r.Renumbered(map[int64]int64{6: 8})
+	if r.Synced(6) != 8 {
+		t.Fatal(r.Slots)
 	}
-	if got := n.Synced(8); got == 8 || got == 6 || n.Synced(8) != got {
+	if got := r.Synced(8); got == 8 || got == 6 || r.Synced(8) != got {
 		t.Fatalf("a container made here under 8 is synced as %d", got)
 	}
 	unused := func(int64) bool { return true }
-	if got := n.Local(6, unused); got == 6 || n.Synced(got) != 6 {
-		t.Fatalf("the synced 6 is %d here: %v", got, n.Map)
+	if got := r.Local(6, unused); got == 6 || r.Synced(got) != 6 {
+		t.Fatalf("the synced 6 is %d here", got)
 	}
-	if got := n.Local(20, unused); got != 20 {
+	if got := r.Local(20, unused); got != 20 {
 		t.Fatalf("a number never used here: %d", got)
 	}
-	if got := n.Local(21, func(int64) bool { return false }); got <= 21 {
+	if got := r.Local(21, func(int64) bool { return false }); got <= 21 {
 		t.Fatalf("a number with data of something else: %d", got)
 	}
 	seen := map[int64]bool{}
-	for _, s := range n.Map {
-		if seen[s] {
-			t.Fatalf("not one-to-one: %v", n.Map)
+	for _, s := range r.Slots {
+		if seen[s.Synced] {
+			t.Fatalf("not one-to-one: %d twice", s.Synced)
 		}
-		seen[s] = true
+		seen[s.Synced] = true
 	}
 	const hidden = 4294967295
-	if n.Synced(hidden) != hidden || n.Local(hidden, unused) != hidden {
+	if r.Synced(hidden) != hidden || r.Local(hidden, unused) != hidden {
 		t.Fatal("a reserved number is translated")
 	}
 }
 
-// An edited default container is the same one as the default on the other computer (numbers 1-4).
-func TestContainersEditedDefault(t *testing.T) {
-	local := `{"version":5,"lastUserContextId":5,"identities":[{"userContextId":1,"name":"Me","color":"red"}]}`
-	remote := `{"version":5,"lastUserContextId":5,"identities":[{"userContextId":1,"l10nId":"user-context-personal","color":"blue"}]}`
-	l, _ := ParseContainers([]byte(local))
-	r, _ := ParseContainers([]byte(remote))
-	if ren := SameContainers(nil, 0, l, r); len(ren) != 0 {
-		t.Fatalf("the edited default is doubled: %v", ren)
+// An older version merges by number: a name it changes under an id is a second container, and the first keeps its name.
+func TestContainersNameChangedByAnOlderVersion(t *testing.T) {
+	d, _ := ParseContainers([]byte(ctDoc("6:Shop")))
+	d.SetID(6, "abc")
+	s := strings.Replace(string(d.Marshal()), `"name":"Shop"`, `"name":"Work"`, 1)
+	d, _ = ParseContainers([]byte(s))
+	d.Identify(nil, true)
+	if d.ID(6) != "abc" || d.name(6) != "n:Shop" || d.name(7) != "n:Work" || !Weak(d.ID(7)) {
+		t.Fatalf("%s", d.Marshal())
 	}
 }
 
@@ -185,7 +188,7 @@ func TestContainersConverge(t *testing.T) {
 			d, _ := ParseContainers([]byte(disk[i]))
 			n := max(d.Ceiling(), 5) + 1
 			made++
-			d.ids[n] = []byte(fmt.Sprintf(`{"userContextId":%d,"name":"c%d"}`, n, made))
+			d.ids[n] = []byte(fmt.Sprintf(`{"userContextId":%d,"name":"c%d","foxsyncId":"i%d"}`, n, made, made))
 			d.order = append(d.order, n)
 			disk[i] = string(d.Marshal())
 		}
@@ -202,5 +205,13 @@ func TestContainersConverge(t *testing.T) {
 				t.Fatalf("seed %d: container c%d is there %d times: %s", seed, n, c, ctList(t, head))
 			}
 		}
+	}
+}
+
+// An older version dropped the ids: the made-up one gives way to the one a computer gave, and it stays one container.
+func TestContainersMadeUpIDGivesWay(t *testing.T) {
+	got, _ := ctMerge(t, newStore(), "", ctDoc("6:Work"), ctDoc("6:Work/a"))
+	if l := ctList(t, got); l != "6:Work" || !strings.Contains(got, `"foxsyncId":"a"`) {
+		t.Errorf("got %s: %s", l, got)
 	}
 }

@@ -162,7 +162,7 @@ func (e *Engine) UseLocal(ctx context.Context, sel string) ([]MakeCurrentResult,
 	if err := e.St.MkdirData(e.St.TmpDir()); err != nil {
 		return nil, err
 	}
-	if err := e.recoverContainers(ctx, m); err != nil {
+	if err := e.identifyContainers(ctx, m); err != nil {
 		return nil, err
 	}
 	st, err := e.stage(m, nil)
@@ -170,7 +170,7 @@ func (e *Engine) UseLocal(ctx context.Context, sel string) ([]MakeCurrentResult,
 		return nil, fmt.Errorf("snapshot %s: %w", m.Path, err)
 	}
 	defer func() { st.Cleanup() }()
-	if again, err := e.identifyContainers(ctx, m, st); err != nil {
+	if again, err := e.alignToHead(ctx, m, st); err != nil {
 		return nil, err
 	} else if again {
 		next, err := e.stage(m, nil)
@@ -194,7 +194,7 @@ func (e *Engine) UseLocal(ctx context.Context, sel string) ([]MakeCurrentResult,
 	for _, r := range out {
 		if r.Layer == policy.Common {
 			if _, _, man, err := e.LoadManifest(ctx, m.LogicalID, r.Layer, r.Snapshot); err == nil {
-				e.noteCommittedContainers(ctx, m, st, man)
+				e.noteCommittedContainers(ctx, m, man)
 			}
 		}
 	}

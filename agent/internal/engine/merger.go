@@ -95,7 +95,7 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 		if sn, serr := e.API.GetSnapshot(ctx, remote); serr == nil {
 			serverAt = sn.CreatedAt / 1000
 		}
-		res, err := merge.Merge(baseM, c.Local, remoteM, merge.Options{Store: st, Now: time.Now().Unix(), MaxChunk: crypt.ChunkSize, TmpDir: e.St.TmpDir(), Rules: rules, RemoteAt: remoteM.CreatedAt, RemoteServerAt: serverAt, ServerNow: api.ServerNow(), KnownContainers: c.KnownContainers})
+		res, err := merge.Merge(baseM, c.Local, remoteM, merge.Options{Store: st, Now: time.Now().Unix(), MaxChunk: crypt.ChunkSize, TmpDir: e.St.TmpDir(), Rules: rules, RemoteAt: remoteM.CreatedAt, RemoteServerAt: serverAt, ServerNow: api.ServerNow(), PlainContainers: e.plainContainers})
 		if err != nil {
 			return "", fmt.Errorf("merge: %w", err)
 		}

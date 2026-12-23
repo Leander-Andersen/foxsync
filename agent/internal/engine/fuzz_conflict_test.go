@@ -1382,6 +1382,7 @@ func TestFuzzContainers(t *testing.T) {
 }
 
 func fzContainers(t *testing.T, seed int64) {
+	old := seed%2 == 1 // computer C runs a version without container ids
 	ctx := context.Background()
 	mk, _ := crypt.NewMasterKey()
 	keys, err := crypt.DeriveKeys(mk)
@@ -1422,6 +1423,7 @@ func fzContainers(t *testing.T, seed int64) {
 			e.Cfg.Mappings = append(e.Cfg.Mappings, m)
 		}
 		d[i] = &fzDev{e: e, m: m}
+		e.plainContainers = i == 2 && old
 		if err := os.WriteFile(filepath.Join(m.Path, "containers.json"), []byte(start), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -1444,6 +1446,9 @@ func fzContainers(t *testing.T, seed int64) {
 	r := rand.New(rand.NewSource(seed))
 	var history []string
 	serial := 0
+	// what every name ever given stands for: names are unique, so they say which data belongs under them
+	of := map[string]string{"Home": "home"}
+	renamed, deleted := map[string]bool{}, map[string]bool{}
 	forgot := false  // after that a container renamed meanwhile cannot be known again: it is there twice, data intact
 	removed := false // the owner put another version over the current one: containers can be gone
 	var versions []string
@@ -1451,14 +1456,21 @@ func fzContainers(t *testing.T, seed int64) {
 	check := func() {
 		t.Helper()
 		for i, x := range d {
+			if x.e.plainContainers {
+				continue // the old version merges by number: its own computer is not protected
+			}
 			doc, _ := ctRead(t, x)
 			at := map[string]string{}
 			for _, c := range doc.Identities {
-				at[fmt.Sprintf("^userContextId=%d", c.ID)] = c.Tag
+				at[fmt.Sprintf("^userContextId=%d", c.ID)] = of[c.Name]
+				if b, _ := os.ReadFile(filepath.Join(x.m.Path, "containers.json")); bytes.Contains(b, []byte("foxsync")) && !old {
+					t.Fatalf("computer %s: the browser's file has foxsync's fields\n%s", fzDev2Name(i), strings.Join(history, "\n"))
+				}
 			}
 			for k, tag := range ctCookies(t, x, "") {
 				n, _, _ := strings.Cut(k, " ")
-				if now, listed := at[n]; now != tag && (listed || !removed) {
+				// a cookie without a container is left of a deleted one: no later container may get its number
+				if now, listed := at[n]; now != tag && (listed || !removed && !deleted[tag]) {
 					t.Fatalf("computer %s: the data of %s is under %s, which is %q\n%s", fzDev2Name(i), tag, n, at[n], strings.Join(history, "\n"))
 				}
 			}
@@ -1490,10 +1502,13 @@ func fzContainers(t *testing.T, seed int64) {
 	for step := range 60 {
 		i := r.Intn(4)
 		x := d[i]
-		op := []string{"make", "make", "rename", "login", "sync", "sync", "sync", "sync", "open", "close", "forget", "lostanswer", "uselocal", "restoreold", "failrestore"}[r.Intn(15)]
+		op := []string{"make", "make", "rename", "login", "sync", "sync", "sync", "sync", "open", "close", "forget", "lostanswer", "uselocal", "restoreold", "failrestore", "delete", "strip"}[r.Intn(17)]
 		history = append(history, fmt.Sprintf("%d %s %s", step, fzDev2Name(i), op))
 		doc, raw := ctRead(t, x)
 		ids := raw["identities"].([]any)
+		if len(ids) == 0 && (op == "rename" || op == "login" || op == "delete") {
+			continue
+		}
 		switch op {
 		case "make": // as Firefox does it: the next number after the last one this profile used
 			serial++
@@ -1504,14 +1519,33 @@ func fzContainers(t *testing.T, seed int64) {
 			ctWrite(t, x, raw)
 			login(x, doc.Last+1, tag)
 			made[tag] = true
+			of["n"+tag] = tag
 		case "rename":
 			c := ids[r.Intn(len(ids))].(map[string]any)
 			serial++
+			tag := of[fmt.Sprint(c["name"])]
 			c["name"] = fmt.Sprint("r", serial)
+			of[fmt.Sprint("r", serial)], renamed[tag] = tag, true
 			ctWrite(t, x, raw)
 		case "login":
 			c := doc.Identities[r.Intn(len(doc.Identities))]
-			login(x, c.ID, c.Tag)
+			login(x, c.ID, of[c.Name])
+		case "delete": // as Firefox does it: with its data
+			if k := r.Intn(len(ids)); r.Intn(2) == 0 && len(ids) > 1 {
+				c := ids[k].(map[string]any)
+				deleted[of[fmt.Sprint(c["name"])]] = true
+				ctCookies(t, x, `DELETE FROM moz_cookies WHERE originAttributes=?`, fmt.Sprintf("^userContextId=%d", int64(c["userContextId"].(float64))))
+				raw["identities"] = append(ids[:k:k], ids[k+1:]...)
+				ctWrite(t, x, raw)
+			}
+		case "strip": // the old version's computer loses foxsync's fields
+			if x.e.plainContainers && !x.open {
+				for _, c := range ids {
+					delete(c.(map[string]any), "foxsyncId")
+					delete(c.(map[string]any), "foxsyncName")
+				}
+				ctWrite(t, x, raw)
+			}
 		case "sync":
 			untouched(x, func() { sync(x) })
 		case "lostanswer": // a sync whose commit is stored but never answered
@@ -1589,8 +1623,8 @@ func fzContainers(t *testing.T, seed int64) {
 		var have []string
 		seen := map[string]int{}
 		for _, c := range doc.Identities {
-			have = append(have, fmt.Sprintf("%s:%s", c.Tag, c.Name)) // every computer has its own numbers
-			seen[c.Tag]++
+			have = append(have, c.Name) // every computer has its own numbers
+			seen[of[c.Name]]++
 		}
 		slices.Sort(have)
 		if i == 0 {
@@ -1599,8 +1633,10 @@ func fzContainers(t *testing.T, seed int64) {
 			t.Errorf("computer %s ends with %s, A with %s", fzDev2Name(i), got, first)
 		}
 		for tag := range made {
-			if seen[tag] == 0 && !removed || seen[tag] > 1 && !forgot {
-				t.Errorf("computer %s: container %s is there %d times: %v", fzDev2Name(i), tag, seen[tag], have)
+			// one too many only when nothing can tell: a lost record or an old version, together with a rename, a deletion
+			// elsewhere or a replaced version
+			if seen[tag] == 0 && !removed && !deleted[tag] && !old || seen[tag] > 1 && !(forgot && (renamed[tag] || removed || deleted[tag]) || old && (renamed[tag] || removed || forgot)) {
+				t.Errorf("computer %s: container %s is there %d times (forgot %v removed %v renamed %v old %v): %v", fzDev2Name(i), tag, seen[tag], forgot, removed, renamed[tag], old, have)
 			}
 		}
 	}

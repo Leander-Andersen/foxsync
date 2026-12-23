@@ -1,7 +1,8 @@
 package merge
 
 // Which entries of containers.json are the same container (DESIGN section 68). Firefox numbers containers on every
-// computer by itself, so two computers that each make one give both the same number.
+// computer by itself, so foxsync gives each one a permanent id: a field of the entry in snapshots, never in the
+// browser's own file. Numbers are only where a container sits in one profile or one snapshot.
 
 import (
 	"encoding/json"
@@ -106,50 +107,6 @@ func (d *ContainerDoc) name(id int64) string {
 	return ""
 }
 
-// SameContainers says which local numbers must change so that a number means one container on both sides: known are the
-// numbers both sides got from their common history (the base), floor the highest number that history used. The result
-// is local number -> synced number, one-to-one, without the numbers that stay. The remote side always keeps its own.
-func SameContainers(known map[int64]bool, floor int64, local, remote *ContainerDoc) map[int64]int64 {
-	out := map[int64]int64{}
-	isNew := func(id int64) bool { return id < reservedContext && !known[id] }
-	paired := map[int64]bool{} // local numbers that have their partner
-	taken := map[int64]bool{}  // remote numbers that have their partner
-	for _, id := range local.Numbers() {
-		// numbers up to 4 are Firefox's default containers on every computer, also when one side edited its copy
-		if _, ok := remote.ids[id]; ok && isNew(id) && (id <= lastDefault || local.name(id) == remote.name(id)) {
-			paired[id], taken[id] = true, true
-		}
-	}
-	byName := func(d *ContainerDoc, done map[int64]bool) map[string][]int64 {
-		m := map[string][]int64{}
-		for _, id := range d.Numbers() {
-			if n := d.name(id); n != "" && isNew(id) && !done[id] {
-				m[n] = append(m[n], id)
-			}
-		}
-		return m
-	}
-	rs := byName(remote, taken)
-	for n, ls := range byName(local, paired) {
-		if len(ls) == 1 && len(rs[n]) == 1 {
-			paired[ls[0]] = true
-			if ls[0] != rs[n][0] {
-				out[ls[0]] = rs[n][0]
-			}
-		}
-	}
-	next := max(floor, local.Ceiling(), remote.Ceiling())
-	// a number the history has used can still mean the old container on another computer, so no new one takes it
-	used := max(floor, remote.Ceiling())
-	for _, id := range local.Numbers() {
-		if _, clash := remote.ids[id]; isNew(id) && !paired[id] && (clash || id <= used && id > lastDefault) {
-			next++
-			out[id] = next
-		}
-	}
-	return out
-}
-
 // Renumber rewrites the numbers of the containers by m, all at once. It reports whether any container changed.
 func (d *ContainerDoc) Renumber(m map[int64]int64) bool {
 	ids := map[int64]json.RawMessage{}
@@ -183,19 +140,12 @@ func (d *ContainerDoc) Renumber(m map[int64]int64) bool {
 	return true
 }
 
-// Take adds the container that has number id in from (which may replace one).
-func (d *ContainerDoc) Take(from *ContainerDoc, id int64) {
-	if _, ok := d.ids[id]; !ok {
-		d.order = append(d.order, id)
-	}
-	d.ids[id] = from.ids[id]
-}
-
 // Has says whether the file has a container with this number.
 func (d *ContainerDoc) Has(id int64) bool { _, ok := d.ids[id]; return ok }
 
 // Marshal writes the file; lastUserContextId never stays below a number in use.
 func (d *ContainerDoc) Marshal() []byte {
+	slices.Sort(d.order)
 	arr := make([]json.RawMessage, 0, len(d.order))
 	for _, id := range d.order {
 		arr = append(arr, d.ids[id])
@@ -221,6 +171,30 @@ func (d *ContainerDoc) Translate(f func(int64) int64) bool {
 
 // Entry is the container with number id, nil when there is none.
 func (d *ContainerDoc) Entry(id int64) json.RawMessage { return d.ids[id] }
+
+// EntryAs is the browser's form of the container with number n under the number to: without foxsync's fields.
+func (d *ContainerDoc) EntryAs(n, to int64) json.RawMessage {
+	o, err := parseObj(d.ids[n])
+	if err != nil {
+		return nil
+	}
+	delete(o, IDField)
+	delete(o, nameField)
+	o["userContextId"] = json.RawMessage(strconv.FormatInt(to, 10))
+	b, _ := json.Marshal(o)
+	return b
+}
+
+// EntryAt is the entry of number n as it is, under the number to.
+func (d *ContainerDoc) EntryAt(n, to int64) json.RawMessage {
+	o, err := parseObj(d.ids[n])
+	if err != nil {
+		return nil
+	}
+	o["userContextId"] = json.RawMessage(strconv.FormatInt(to, 10))
+	b, _ := json.Marshal(o)
+	return b
+}
 
 // Add puts an entry in, unless its number is taken.
 func (d *ContainerDoc) Add(e json.RawMessage) {
@@ -248,9 +222,4 @@ func (d *ContainerDoc) Raise(n int64) bool {
 	}
 	d.top["lastUserContextId"] = json.RawMessage(strconv.FormatInt(n, 10))
 	return true
-}
-
-// Named says whether id has the same identity (name or l10n id) as container other of o.
-func (d *ContainerDoc) Named(id int64, o *ContainerDoc, other int64) bool {
-	return d.name(id) != "" && d.name(id) == o.name(other)
 }

@@ -93,7 +93,7 @@ func (e *Engine) pushProfile(ctx context.Context, m state.Mapping) ([]LayerResul
 	if err := e.St.MkdirData(e.St.TmpDir()); err != nil {
 		return nil, err
 	}
-	if err := e.recoverContainers(ctx, m); err != nil {
+	if err := e.identifyContainers(ctx, m); err != nil {
 		return nil, err
 	}
 	// PF-1: with a file index from the last successful push, a stat walk can prove that nothing
@@ -203,6 +203,11 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 			lostBase, base, baseRaw, baseM = true, "", nil, nil
 		}
 	}
+	if l.Target == policy.Common && baseM != nil {
+		if err := e.alignContainers(ctx, m, st, baseM, head == base && folded == nil); err != nil {
+			return res, err
+		}
+	}
 	man, refs, err := snapshot.BuildLayer(st, l.Name, l.Target, e.Keys)
 	if err != nil {
 		return res, err
@@ -234,17 +239,6 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	raw, err := man.Marshal()
 	if err != nil {
 		return res, err
-	}
-	// without a merge nobody else looks: a container new here must not take a number the history has used
-	if l.Target == policy.Common && !forced && baseM != nil && head == base && !isChromium(m) {
-		if ren, err := e.reusedNumbers(ctx, m, st, baseM); err != nil {
-			return res, err
-		} else if len(ren) > 0 {
-			if err := e.takeRenumbering(m, ren); err != nil {
-				return res, err
-			}
-			return res, errStaleIndex
-		}
 	}
 	switch {
 	case !forced && baseM != nil && e.sameAsBase(m, l.Name, base, raw, baseRaw, folded != nil):
@@ -337,11 +331,9 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 			}
 			noBaseOK = noBaseOK || own
 		}
-		rec, _ := e.loadContainers(m)
 		mid, merr := e.Merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: base, RemoteHead: remote, Local: man, Refs: refs, LostBase: noBaseOK, BaseM: mergeOn,
-			Committing:      func(manID string) { e.notePending(m, l.Name, storedBase, manID, raw) },
-			KnownContainers: rec.known(),
-			Committed:       func(res *snapshot.Manifest) { e.noteCommittedContainers(ctx, m, st, res) }})
+			Committing: func(manID string) { e.notePending(m, l.Name, storedBase, manID, raw) },
+			Committed:  func(res *snapshot.Manifest) { e.noteCommittedContainers(ctx, m, res) }})
 		if merr != nil {
 			var re *renumberedError
 			if errors.As(merr, &re) {
@@ -412,7 +404,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	}
 	e.noteCommitted(m.LogicalID, l.Name, man)
 	if l.Target == policy.Common {
-		e.noteCommittedContainers(ctx, m, st, man)
+		e.noteCommittedContainers(ctx, m, man)
 	}
 	if err := e.St.SetBase(m.Key(), l.Name, id); err != nil {
 		return res, err
@@ -701,7 +693,7 @@ func (e *Engine) stage(m state.Mapping, idx *snapshot.FileIndex) (*snapshot.Stag
 		return snapshot.StageChromium(m.Path, dir, e.Pol, opts)
 	}
 	rec, _ := e.loadContainers(m)
-	if len(rec.Map) > 0 {
+	if rec.differs() {
 		idx = idx.Numbered() // the index knows these files as they were translated last time
 	}
 	opts.Platform, opts.Index = e.PlatformVersions(), idx

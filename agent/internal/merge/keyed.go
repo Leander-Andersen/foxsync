@@ -54,16 +54,22 @@ func (m *merger) mergeContainers(b, l, r []byte) ([]byte, error) {
 		docs[i] = d
 	}
 	base, local, remote := docs[0], docs[1], docs[2]
-	known := map[int64]bool{}
-	for _, id := range base.Numbers() {
-		known[id] = true
+	// by id: after this a number means one container in all three, so the entries are merged by number
+	ren := map[int64]int64{}
+	if !m.o.PlainContainers {
+		base.Identify(nil, true)
+		local.Identify(base, true)
+		remote.Identify(base, true)
+		Settle(base, local, remote)
+		top := max(base.Ceiling(), local.Ceiling(), remote.Ceiling(), lastDefault+1)
+		fresh := func() int64 { top++; return top }
+		ren = Align(local, remote, base, fresh)
+		local.Renumber(ren)
+		base.follow(local, remote)
+		for _, d := range docs {
+			d.Stamp(false)
+		}
 	}
-	for id := range m.o.KnownContainers {
-		known[id] = true
-	}
-	// a number that is not in the base does not say that both sides mean the same container
-	ren := SameContainers(known, base.Ceiling(), local, remote)
-	local.Renumber(ren)
 	var idents [3]jobj
 	var lastMax int64 // derived counter: never lower than any side's
 	for i, d := range docs {
@@ -88,6 +94,13 @@ func (m *merger) mergeContainers(b, l, r []byte) ([]byte, error) {
 	arr := make([]json.RawMessage, 0, len(ids))
 	for _, id := range ids {
 		arr = append(arr, merged[id])
+	}
+	if !m.o.PlainContainers {
+		for i, e := range arr {
+			one := &ContainerDoc{ids: map[int64]json.RawMessage{1: e}}
+			one.Stamp(true)
+			arr[i] = one.ids[1]
+		}
 	}
 	top["identities"], _ = json.Marshal(arr)
 	out, err := json.Marshal(top)

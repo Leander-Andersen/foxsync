@@ -318,7 +318,8 @@ func TestContainersNumbersInOtherFiles(t *testing.T) {
 	for i, n := range []string{"Shop", "Work"} {
 		p := w.d[i].m.Path
 		ctExec(t, filepath.Join(p, "permissions.sqlite"), `CREATE TABLE moz_perms (id INTEGER PRIMARY KEY, origin TEXT, type TEXT)`,
-			`INSERT INTO moz_perms (origin,type) VALUES ('https://example.org^userContextId=6','`+n+`')`)
+			`INSERT INTO moz_perms (origin,type) VALUES ('https://example.org^userContextId=6','`+n+`')`,
+			`CREATE TABLE moz_origin_interactions (origin TEXT PRIMARY KEY)`, `INSERT INTO moz_origin_interactions VALUES ('https://example.org^userContextId=6')`)
 		dir := filepath.Join(p, "storage", "default", "moz-extension+++"+uid+"^userContextId=6")
 		_ = os.MkdirAll(filepath.Join(dir, "idb"), 0o700)
 		_ = os.WriteFile(filepath.Join(dir, ".metadata-v2"), meta("^userContextId=6"), 0o600)
@@ -342,6 +343,11 @@ func TestContainersNumbersInOtherFiles(t *testing.T) {
 			num[c.Name] = c.ID
 		}
 		got := ctExec(t, filepath.Join(p, "permissions.sqlite"), `SELECT origin || ' ' || type FROM moz_perms`)
+		for _, o := range ctExec(t, filepath.Join(p, "permissions.sqlite"), `SELECT origin FROM moz_origin_interactions`) {
+			if len(got) > 0 && !slices.ContainsFunc(got, func(g string) bool { return strings.HasPrefix(g, o+" ") }) {
+				t.Errorf("interaction of %s is not under its container: %v", o, got)
+			}
+		}
 		want := []string{
 			fmt.Sprintf("https://example.org^userContextId=%d Shop", num["Shop"]),
 			fmt.Sprintf("https://example.org^userContextId=%d Work", num["Work"])}
@@ -421,5 +427,29 @@ func TestContainersNumbersTranslatedBothWays(t *testing.T) {
 	got := ctExec(t, perms(0), `SELECT origin || ' ' || type FROM moz_perms`)
 	if !slices.Equal(got, []string{"https://example.org^userContextId=6 first", "https://example.org^userContextId=6 second"}) {
 		t.Errorf("permissions on A: %q", got)
+	}
+}
+
+// "Make current" puts an old version on top; the number of the last container ever made stays.
+func TestContainersMakeCurrentKeepsTheCounter(t *testing.T) {
+	w := newCtWorld(t, 1)
+	w.put(0, ctDocOf(6, "6:Work"))
+	w.sync(0)
+	old := w.head()
+	w.put(0, ctDocOf(7, "6:Work", "7:Bank"))
+	w.sync(0)
+	if _, err := w.d[0].e.MakeCurrent(context.Background(), w.d[0].m.LogicalID, "common", old); err != nil {
+		t.Fatal(err)
+	}
+	if w.head() == old {
+		t.Fatal("nothing was put on top")
+	}
+	w.sync(0, 0)
+	doc, _ := ctRead(t, w.d[0])
+	if doc.Last < 7 {
+		t.Errorf("lastUserContextId %d: the next container would open with Bank's logins", doc.Last)
+	}
+	if got := w.names(0); got != "6:Work" {
+		t.Errorf("containers %s", got)
 	}
 }
