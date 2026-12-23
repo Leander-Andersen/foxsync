@@ -26,3 +26,7 @@ committed beside the blob files of the moment.
 An agent from before this section drops `unit` when it carries an entry. It is not put back from another copy of the
 entry: the server may have removed those files meanwhile, and a commit that names a missing file is refused (422) every
 time. "Use the other side" then still swaps every listed file, but may leave one that only the replaced side had.
+
+A blob that no entry names counts as the other side's only when it was stored before the merge: an add-on that makes its
+database anew counts its blobs from 1 again. An entry for a blob alone (its database was decided by itself) and one of a
+database whose form is not known and that has blobs cannot be used either.

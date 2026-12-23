@@ -52,7 +52,10 @@ func olderOnDisk(profileDir, path string) (changed bool, err error) {
 	if _, err := os.Stat(path + "-journal"); err == nil {
 		return false, nil // a write that was cut off: the browser settles it first
 	}
-	if err := foldWAL(path); err != nil {
+	if live, _ := discover.InUse(profileDir); live { // it may have come while another database was worked on
+		return false, nil
+	}
+	if came, err := foldWAL(profileDir, path); err != nil || came {
 		return false, err
 	}
 	tmp, err := os.MkdirTemp(profileDir, ".foxsync-tmp-") // RemoveLeftovers knows it
@@ -152,34 +155,41 @@ func settle(c, original string) error {
 }
 
 // foldWAL writes what waits in the database's log into the database and ends the log, so that the file can be replaced.
-func foldWAL(path string) error {
+// came says that a browser was started meanwhile: the log is then the browser's, and taking it away would lose its saves.
+func foldWAL(profileDir, path string) (came bool, err error) {
 	if fi, err := os.Stat(path + "-wal"); err == nil && fi.Size() > 0 {
 		saved := fi.ModTime() // the newest save is the log's
 		db, err := sql.Open("sqlite", fsutil.SQLiteURI(path, url.Values{}))
 		if err != nil {
-			return err
+			return false, err
 		}
 		db.SetMaxOpenConns(1)
 		_, err = db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
 		if cerr := db.Close(); err == nil {
 			err = cerr
 		}
+		if live, _ := discover.InUse(profileDir); live {
+			return true, nil
+		}
 		if err != nil {
-			return err
+			return false, err
 		}
 		if fi, err := os.Stat(path + "-wal"); err == nil && fi.Size() > 0 {
-			return errors.New("its log could not be written back")
+			return false, errors.New("its log could not be written back")
 		}
 		if err := os.Chtimes(path, saved, saved); err != nil {
-			return err
+			return false, err
 		}
 	}
 	for _, side := range []string{"-wal", "-shm"} {
+		if live, _ := discover.InUse(profileDir); live {
+			return true, nil
+		}
 		if err := os.Remove(path + side); err != nil && !os.IsNotExist(err) {
-			return err
+			return false, err
 		}
 	}
-	return nil
+	return false, nil
 }
 
 func copyPlain(src, dst string) error {

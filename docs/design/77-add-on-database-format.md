@@ -58,3 +58,6 @@ While a database is **held** (`engine/idbhold.go`), its storage unit counts as n
 - "Use this computer's copy" (section 43) ends the hold: it is about what is on this computer.
 
 A folder `.foxsync-tmp-*` left in a profile by a restore that was cut off is removed by the next sync.
+
+The repair looks for a browser before each database and before it takes a log away, not only before the renames: with two
+databases, a browser that started during the first already saves into the log of the second.

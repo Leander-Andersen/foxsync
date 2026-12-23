@@ -141,6 +141,51 @@ func TestRepairLeavesABrowserThatStartedMeanwhile(t *testing.T) {
 	}
 }
 
+// The same with two databases, the browser started during the first: the log of the second is the browser's by then.
+func TestRepairStopsAtTheNextDatabase(t *testing.T) {
+	prof := t.TempDir()
+	browserDB(t, prof, "a.sqlite", "416")
+	one := makeIDB(t, prof, 27, 9, nil)
+	two := filepath.Join(filepath.Dir(one), "2.sqlite")
+	b, _ := os.ReadFile(one)
+	if err := os.WriteFile(two, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.CopyFS(filepath.Join(filepath.Dir(one), "2.files"), os.DirFS(filepath.Join(filepath.Dir(one), "1.files"))); err != nil {
+		t.Fatal(err)
+	}
+	var br *sql.DB
+	save := func(id int) {
+		if _, err := br.Exec(`INSERT INTO file VALUES (?,1)`, id); err != nil {
+			t.Error("the browser cannot save:", err)
+		}
+	}
+	repairReady = func() {
+		if br != nil {
+			return
+		}
+		holdProfileOpen(t, prof)
+		br, _ = sql.Open("sqlite", two)
+		br.SetMaxOpenConns(1)
+		if _, err := br.Exec(`PRAGMA journal_mode=WAL`); err != nil {
+			t.Error(err)
+		}
+		save(99)
+	}
+	defer func() { repairReady = nil }()
+	if n, warns := RepairExtStorage(prof); n != 0 || len(warns) != 0 {
+		t.Error(n, warns)
+	}
+	save(100)
+	again, _ := sql.Open("sqlite", two) // what the disk holds, as after a crash of the browser
+	defer again.Close()
+	n := 0
+	if err := again.QueryRow(`SELECT count(*) FROM file WHERE id>=99`).Scan(&n); err != nil || n != 2 {
+		t.Errorf("%d of 2 saves are left (%v)", n, err)
+	}
+	br.Close()
+}
+
 // The repaired files are as old as before: a repair is no newer change than what another computer saved.
 func TestRepairKeepsTheTimes(t *testing.T) {
 	prof := t.TempDir()
