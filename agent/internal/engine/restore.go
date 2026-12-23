@@ -76,6 +76,8 @@ type RestoreResult struct {
 	Backup  string
 	Applied map[string]string // layer -> snapshot id
 	Apply   *snapshot.ApplyResult
+	// seen: the profile as foxsync left it, taken right after its own last write; nil when it could not be taken.
+	seen *seenProfile
 }
 
 // RestoreProfile makes the local profile match the remote head (or a chosen snapshot):
@@ -186,9 +188,6 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	if err != nil {
 		return nil, fmt.Errorf("restore failed part-way (backup: %s): %w", backup, err)
 	}
-	for _, f := range res.Kept {
-		e.warnf("%s: kept %s as it is, the synced version was not written over it", m.Path, f)
-	}
 	if cm := layers[policy.Common]; cm != nil && !isChromium(m) {
 		e.applyLook(m, cm.Look) // theme now, picker row now or once the browser is closed (section 45)
 	}
@@ -198,6 +197,14 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	}
 	if _, ok := layers[policy.Common]; !ok && !isChromium(m) && writesPlaces(layers) {
 		e.reapplyBookmarks(ctx, m)
+	}
+	// foxsync's last write is done: whatever differs from this picture later was written by somebody else
+	var left *seenProfile
+	if now, err := snapshot.TakeSeen(m.Path, e.Pol, isChromium(m)); err == nil {
+		left = &seenProfile{files: now}
+	}
+	for _, f := range res.Kept {
+		e.warnf("%s: kept %s as it is, the synced version was not written over it", m.Path, f)
 	}
 	// Restoring an OLD snapshot is a revert: the profile now holds old content, and the base is the
 	// current remote head, so the next push commits the old content on top of the head (a normal
@@ -235,7 +242,7 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	}
 	e.recordApplied(ctx, m, fingerprint, layers, pre, idx)
 	_ = e.St.SetTime("apply", m.Key(), time.Now().UnixMilli())
-	return &RestoreResult{Backup: backup, Applied: applied, Apply: res}, nil
+	return &RestoreResult{Backup: backup, Applied: applied, Apply: res, seen: left}, nil
 }
 
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)

@@ -141,3 +141,38 @@ func TestOwnWritesAreNoChange(t *testing.T) {
 		t.Fatal("A's changes did not arrive")
 	}
 }
+
+// One layer is merged and applied, the next is only behind. The browser runs while that next layer is downloaded, so
+// after foxsync's own first write: what it saves then must not be written over (DESIGN section 75).
+func TestSecondApplyLeavesWhatWasWrittenDuringTheDownload(t *testing.T) {
+	t.Parallel()
+	r := newStickRig(t)
+	putFile(t, r.ma, "native-a.dat", "old")
+	syncBoth(t, r)
+	joined(t, r)
+	setK(t, r.ma, "from A", time.Minute)
+	putFile(t, r.ma, "native-a.dat", "new from A")
+	syncOne(t, r, r.a, r.ma)
+	writePrefs(t, r.mb, `"k", "orig"`, `"shared.pref", "1"`, `"b.pref", "1"`)
+	wrote := false
+	r.ms.fail = func(_ http.ResponseWriter, q *http.Request) bool {
+		if !wrote && q.Method == "GET" && strings.Contains(q.URL.Path, "/blobs/") && strings.Contains(prefsText(t, r.mb), "from A") {
+			wrote = true
+			putFile(t, r.mb, "native-a.dat", "typed on B")
+		}
+		return false
+	}
+	out := r.b.SyncProfile(r.ctx, r.mb)
+	r.ms.fail = nil
+	if out.Err != nil || !wrote {
+		t.Fatal(out.Err, wrote)
+	}
+	syncBoth(t, r)
+	got, err := os.ReadFile(filepath.Join(r.mb.Path, "native-a.dat"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "typed on B" && len(r.open(t, r.b)) == 0 {
+		t.Fatalf("B has %q, and no conflict says so", got)
+	}
+}

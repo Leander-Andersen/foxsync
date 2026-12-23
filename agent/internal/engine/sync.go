@@ -340,7 +340,7 @@ func (e *Engine) syncOnce(ctx context.Context, m state.Mapping) SyncOutcome {
 		out.Note = "remote changes downloaded (" + strings.Join(behind, ", ") + "); not applied while the profile is in use (" + why + ")"
 		return out
 	}
-	rr, err := e.RestoreProfile(ctx, m, RestoreOpts{Layers: behind, seen: e.seenAfter(m, res)})
+	rr, err := e.RestoreProfile(ctx, m, RestoreOpts{Layers: behind, seen: e.seenAfter(res)})
 	if err != nil {
 		out.Err = err
 		return out

@@ -487,7 +487,7 @@ func (e *Engine) resolveConflicts(ctx context.Context, lid, layer, headEcho stri
 		if err != nil {
 			return nil, fmt.Errorf("could not sync %s before resolving: %w", e.localName(m), err)
 		}
-		seen[m.Path] = e.seenAfter(m, pushed)
+		seen[m.Path] = e.seenAfter(pushed)
 	}
 	for attempt := 0; attempt < 3; attempt++ {
 		if head, err = e.API.Head(ctx, lid, layer); err != nil {

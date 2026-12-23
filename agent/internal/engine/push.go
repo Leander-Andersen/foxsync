@@ -59,15 +59,16 @@ type seenProfile struct {
 }
 
 // seenAfter is seenOf for an apply that comes after more than the push: what foxsync itself applied in the push is no
-// change by the browser.
-func (e *Engine) seenAfter(m state.Mapping, res []LayerResult) *seenProfile {
-	s := seenOf(res)
-	if s != nil && slices.ContainsFunc(res, func(r LayerResult) bool { return r.Applied != nil }) {
-		if now, err := snapshot.TakeSeen(m.Path, e.Pol, isChromium(m)); err == nil {
-			return &seenProfile{files: now}
+// change by the browser. The picture is the one that apply took right after its own last write, not one taken now:
+// the browser may have run since (while the next layer was downloaded). Without it the push's picture stays, and the
+// next apply is refused.
+func (e *Engine) seenAfter(res []LayerResult) *seenProfile {
+	for _, r := range res {
+		if r.Applied != nil && r.Applied.seen != nil {
+			return r.Applied.seen
 		}
 	}
-	return s
+	return seenOf(res)
 }
 
 func seenOf(res []LayerResult) *seenProfile {

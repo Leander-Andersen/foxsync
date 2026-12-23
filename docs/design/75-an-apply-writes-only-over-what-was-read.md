@@ -11,6 +11,10 @@ inode of every synced file, with `-wal` and `-journal`), and hands it to the app
 because the backup in between can take seconds. It also checks again that no browser has started. If anything differs,
 or a database was locked while it was read, nothing is written and the apply returns `ErrChanged`.
 
+Where a second apply follows in the same round (one layer merged, another only behind), its picture is the one
+`RestoreProfile` takes right after its own last write and returns in its result (`seenAfter`). So foxsync's own writes
+are no change, and what the browser saves while the next layer is downloaded is one.
+
 `syncProfile` then does the round again, up to three times, as long as the browser stays closed. After that the next sync
 does it. A merge that is on the server but not on the disk is the case section 55 already handles.
 
