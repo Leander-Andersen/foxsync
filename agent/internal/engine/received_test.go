@@ -571,7 +571,9 @@ func TestAMergeThatAddsNothingIsStillApplied(t *testing.T) {
 					t.Errorf("status: %s waits %v", l.Layer, l.Waits)
 				}
 			}
-			for _, v := range b.e.BuildVariantReports(w.ctx) {
+			open := *b.e
+			open.Keys = nil // the daemon's engine: only a scoped copy has a profile's keys
+			for _, v := range open.BuildVariantReports(w.ctx) {
 				if !v.PendingRemote {
 					t.Error("the server is told that nothing waits")
 				}

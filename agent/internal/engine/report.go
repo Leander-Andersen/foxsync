@@ -76,7 +76,7 @@ func (e *Engine) BuildVariantReports(ctx context.Context) []api.VariantReport {
 			}
 			heads[l.Name] = head
 			base, _ := e.St.Base(m.Key(), l.Name)
-			if e.Waits(m, l.Name, base, head) {
+			if e.Waits(ctx, m, l.Name, base, head) {
 				r.PendingRemote = true
 			}
 		}
