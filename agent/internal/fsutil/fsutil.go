@@ -71,7 +71,7 @@ func WriteFileAtomic(name string, data []byte, mode fs.FileMode) error {
 		cleanup()
 		return err
 	}
-	if err := os.Rename(tmpName, name); err != nil {
+	if err := Rename(tmpName, name); err != nil {
 		cleanup()
 		return err
 	}
@@ -105,7 +105,7 @@ func CopyFileAtomic(src, dst string, mode fs.FileMode) error {
 		_ = os.Remove(tmpName)
 		return err
 	}
-	if err := os.Rename(tmpName, dst); err != nil {
+	if err := Rename(tmpName, dst); err != nil {
 		_ = os.Remove(tmpName)
 		return err
 	}

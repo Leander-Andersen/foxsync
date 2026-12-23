@@ -336,7 +336,7 @@ func writeChromeHistory(in ApplyInput, dst, rel string, e FileEntry, res *ApplyR
 	for _, side := range []string{"-journal", "-wal", "-shm"} {
 		_ = os.Remove(dst + side)
 	}
-	if err := os.Rename(tmp, dst); err != nil {
+	if err := fsutil.Rename(tmp, dst); err != nil {
 		return err
 	}
 	res.Written++

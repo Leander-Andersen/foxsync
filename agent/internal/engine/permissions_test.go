@@ -15,14 +15,20 @@ import (
 
 const testUUIDA, testUUIDB = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
 
-// permDB runs statements on a computer's permissions.sqlite, making it first.
-func permDB(t *testing.T, m state.Mapping, stmts ...string) *sql.DB {
+// permDB runs statements on a computer's permissions.sqlite, making it first, and closes it again: Windows does not
+// let foxsync replace a file that is open.
+func permDB(t *testing.T, m state.Mapping, stmts ...string) {
+	t.Helper()
+	withPermDB(t, m, func(*sql.DB) {}, stmts...)
+}
+
+func withPermDB(t *testing.T, m state.Mapping, use func(*sql.DB), stmts ...string) {
 	t.Helper()
 	db, err := sql.Open("sqlite", filepath.Join(m.Path, "permissions.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
+	defer db.Close()
 	for _, s := range append([]string{
 		`CREATE TABLE IF NOT EXISTS moz_perms (id INTEGER PRIMARY KEY,origin TEXT,type TEXT,permission INTEGER,expireType INTEGER,expireTime INTEGER,modificationTime INTEGER)`,
 		`PRAGMA user_version=13`}, stmts...) {
@@ -30,7 +36,15 @@ func permDB(t *testing.T, m state.Mapping, stmts ...string) *sql.DB {
 			t.Fatal(err)
 		}
 	}
-	return db
+	use(db)
+}
+
+// permScan reads the one value of a query.
+func permScan(t *testing.T, m state.Mapping, q string, to any) error {
+	t.Helper()
+	var err error
+	withPermDB(t, m, func(db *sql.DB) { err = db.QueryRow(q).Scan(to) })
+	return err
 }
 
 func perm(origin, typ, val, expire, at string) string {
@@ -40,7 +54,7 @@ func perm(origin, typ, val, expire, at string) string {
 func perms(t *testing.T, m state.Mapping) string {
 	t.Helper()
 	var s string
-	if err := permDB(t, m).QueryRow(`SELECT group_concat(x, ' ') FROM (SELECT origin||'/'||type||'='||permission x FROM moz_perms ORDER BY 1)`).Scan(&s); err != nil {
+	if err := permScan(t, m, `SELECT group_concat(x, ' ') FROM (SELECT origin||'/'||type||'='||permission x FROM moz_perms ORDER BY 1)`, &s); err != nil {
 		t.Fatal(err)
 	}
 	return s
@@ -116,7 +130,7 @@ func TestTimedRowNeverBeatsABlock(t *testing.T) {
 	syncBoth(t, r)
 	syncBoth(t, r)
 	var n int
-	if err := permDB(t, r.ma).QueryRow(`SELECT count(*) FROM moz_perms WHERE type='camera'`).Scan(&n); err != nil || n != 1 {
+	if err := permScan(t, r.ma, `SELECT count(*) FROM moz_perms WHERE type='camera'`, &n); err != nil || n != 1 {
 		t.Fatalf("A has %d camera rows (%v): %s (%s)", n, err, perms(t, r.ma), both)
 	}
 }
@@ -186,7 +200,7 @@ func TestEmptiedPermissionsKeepTheOthers(t *testing.T) {
 			syncBoth(t, r)
 			syncBoth(t, r)
 			var n int
-			if err := permDB(t, r.ma).QueryRow(`SELECT count(*) FROM moz_perms`).Scan(&n); err != nil || n < 4 {
+			if err := permScan(t, r.ma, `SELECT count(*) FROM moz_perms`, &n); err != nil || n < 4 {
 				t.Fatalf("A keeps %d blocks (%v)", n, err)
 			}
 		})
