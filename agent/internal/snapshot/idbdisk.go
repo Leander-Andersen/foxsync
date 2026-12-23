@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"foxsync/internal/discover"
 	"foxsync/internal/fsutil"
 )
 
@@ -45,8 +46,12 @@ func writesOlderIDB(profileDir string) bool {
 
 // olderOnDisk brings an add-on's database in a profile to the older form, for a browser that cannot open it as it is
 // (DESIGN section 77). The browser must be closed. The work is done on copies; the database itself goes into place last,
-// so a run that is cut off leaves one that is taken up again.
+// so a run that is cut off leaves one that is taken up again. A browser that was started meanwhile keeps its files: an
+// updated one, whose own databases are still in the old layout, does open this one, and may be writing to it.
 func olderOnDisk(profileDir, path string) (changed bool, err error) {
+	if _, err := os.Stat(path + "-journal"); err == nil {
+		return false, nil // a write that was cut off: the browser settles it first
+	}
 	if err := foldWAL(path); err != nil {
 		return false, err
 	}
@@ -55,6 +60,10 @@ func olderOnDisk(profileDir, path string) (changed bool, err error) {
 		return false, err
 	}
 	defer os.RemoveAll(tmp)
+	before, err := os.Stat(path)
+	if err != nil {
+		return false, err
+	}
 	files := strings.TrimSuffix(path, ".sqlite") + ".files"
 	values := map[string]string{} // copy -> the file it replaces
 	var missed error
@@ -81,17 +90,71 @@ func olderOnDisk(profileDir, path string) (changed bool, err error) {
 	if err != nil || !changed {
 		return false, err
 	}
+	values[db] = path
+	for c, p := range values { // on the disk, and as old as what they replace: nothing was changed by anybody
+		if err := settle(c, p); err != nil {
+			return false, err
+		}
+	}
+	delete(values, db)
+	if repairReady != nil {
+		repairReady()
+	}
 	for c, p := range values {
+		if browserCame(profileDir, path, before) {
+			return false, nil // the values that went already are read by every browser
+		}
 		if err := fsutil.Rename(c, p); err != nil {
 			return false, err
 		}
 	}
+	if browserCame(profileDir, path, before) {
+		return false, nil
+	}
 	return true, fsutil.Rename(db, path)
+}
+
+// repairReady is for tests only; it runs when the copies are ready and nothing is replaced yet.
+var repairReady func()
+
+// browserCame says whether a browser uses the profile now, or touched the database since it was copied.
+func browserCame(profileDir, path string, before os.FileInfo) bool {
+	if live, _ := discover.InUse(profileDir); live {
+		return true
+	}
+	for _, side := range []string{"-wal", "-journal"} {
+		if _, err := os.Lstat(path + side); err == nil {
+			return true
+		}
+	}
+	now, err := os.Stat(path)
+	return err != nil || now.Size() != before.Size() || !now.ModTime().Equal(before.ModTime())
+}
+
+// settle writes the copy through to the disk and gives it the times of the original.
+func settle(c, original string) error {
+	fi, err := os.Stat(original)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(c, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	err = f.Sync()
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Chtimes(c, fi.ModTime(), fi.ModTime())
 }
 
 // foldWAL writes what waits in the database's log into the database and ends the log, so that the file can be replaced.
 func foldWAL(path string) error {
 	if fi, err := os.Stat(path + "-wal"); err == nil && fi.Size() > 0 {
+		saved := fi.ModTime() // the newest save is the log's
 		db, err := sql.Open("sqlite", fsutil.SQLiteURI(path, url.Values{}))
 		if err != nil {
 			return err
@@ -106,6 +169,9 @@ func foldWAL(path string) error {
 		}
 		if fi, err := os.Stat(path + "-wal"); err == nil && fi.Size() > 0 {
 			return errors.New("its log could not be written back")
+		}
+		if err := os.Chtimes(path, saved, saved); err != nil {
+			return err
 		}
 	}
 	for _, side := range []string{"-wal", "-shm"} {

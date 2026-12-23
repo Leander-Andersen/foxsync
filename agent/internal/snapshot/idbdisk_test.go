@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // browserDB is a database the browser keeps for itself: its layout says what the browser writes.
@@ -99,5 +100,64 @@ func TestNewerDatabaseOnDiskWithALog(t *testing.T) {
 	n := 0
 	if err := d.QueryRow(`SELECT count(*) FROM file WHERE id=77`).Scan(&n); err != nil || n != 1 || formOf(t, db) != [3]int{26, 0, 0} {
 		t.Fatal(n, err, formOf(t, db))
+	}
+}
+
+// A Firefox that was just updated opens the database although its own are still in the old layout. When it is started
+// while the repair works, its files stay: a new database under its log would be a damaged one.
+func TestRepairLeavesABrowserThatStartedMeanwhile(t *testing.T) {
+	prof := t.TempDir()
+	browserDB(t, prof, "a.sqlite", "416")
+	db := makeIDB(t, prof, 27, 9, nil)
+	var br *sql.DB
+	repairReady = func() {
+		br, _ = sql.Open("sqlite", db)
+		br.SetMaxOpenConns(1)
+		if _, err := br.Exec(`PRAGMA journal_mode=WAL; INSERT INTO file VALUES (99,1)`); err != nil {
+			t.Error(err)
+		}
+	}
+	defer func() { repairReady = nil }()
+	if n, warns := RepairExtStorage(prof); n != 0 || len(warns) != 0 {
+		t.Fatal(n, warns)
+	}
+	if _, err := br.Exec(`INSERT INTO file VALUES (100,1)`); err != nil {
+		t.Fatal(err)
+	}
+	br.Close()
+	repairReady = nil
+	d, _ := sql.Open("sqlite", db)
+	n, ok := 0, ""
+	if err := d.QueryRow(`SELECT count(*) FROM file WHERE id>=99`).Scan(&n); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+	_ = d.QueryRow(`PRAGMA integrity_check`).Scan(&ok)
+	d.Close()
+	if ok != "ok" || formOf(t, db) != [3]int{27, 9, 9} {
+		t.Fatal(ok, formOf(t, db))
+	}
+	if n, _ := RepairExtStorage(prof); n != 1 || formOf(t, db) != [3]int{26, 0, 0} { // the next round, browser closed
+		t.Fatal(n, formOf(t, db))
+	}
+}
+
+// The repaired files are as old as before: a repair is no newer change than what another computer saved.
+func TestRepairKeepsTheTimes(t *testing.T) {
+	prof := t.TempDir()
+	browserDB(t, prof, "a.sqlite", "416")
+	db := makeIDB(t, prof, 27, 9, nil)
+	old := time.Unix(1_700_000_000, 0)
+	for _, p := range []string{db, fileFor(db)("2")} {
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, warns := RepairExtStorage(prof); n != 1 || len(warns) != 0 {
+		t.Fatal(n, warns)
+	}
+	for _, p := range []string{db, fileFor(db)("2")} {
+		if fi, err := os.Stat(p); err != nil || !fi.ModTime().Equal(old) {
+			t.Error(p, fi.ModTime(), err)
+		}
 	}
 }
