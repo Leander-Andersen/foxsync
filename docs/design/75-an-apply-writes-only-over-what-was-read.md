@@ -18,6 +18,9 @@ are no change, and what the browser saves while the next layer is downloaded is 
 `syncProfile` then does the round again, up to three times, as long as the browser stays closed. After that the next sync
 does it. A merge that is on the server but not on the disk is the case section 55 already handles.
 
+Each apply keeps its own backup: a second one in the same second gets `_02` in its name instead of replacing the first.
+A refused apply removes only that backup of its own, and older ones are rotated out only after the second look.
+
 An apply the owner asked for (`foxsync restore`, an older version, a first transfer that takes the synced copy) has no
 picture: it replaces what is there on purpose, after a backup.
 

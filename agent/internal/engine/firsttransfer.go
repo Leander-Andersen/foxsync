@@ -131,6 +131,7 @@ func (e *Engine) FirstTransfer(ctx context.Context, m state.Mapping, intent stri
 			if res.Backup, err = e.backupProfile(m); err != nil {
 				return nil, fmt.Errorf("backup failed, nothing was changed: %w", err)
 			}
+			e.rotateBackups(m.LogicalID, keptBackups)
 			me := *e
 			me.Merger = &ThreeWay{AllowNoBase: true, Attempts: 8, Sleep: time.Sleep}
 			res.Pushed, err = me.PushProfile(ctx, m)

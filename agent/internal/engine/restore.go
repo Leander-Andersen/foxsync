@@ -41,6 +41,8 @@ type RestoreOpts struct {
 	// seen: what the push before this apply read. The apply is refused (ErrChanged) when the profile is no longer that.
 	// nil = the owner asked for the synced version, whatever is on the disk.
 	seen *seenProfile
+	// backedUp: tests only; runs between the backup and the second look at the profile.
+	backedUp func()
 }
 
 // ErrChanged is returned when the browser wrote to the profile after a sync had read it: applying now would write over
@@ -171,11 +173,16 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	if err != nil {
 		return nil, fmt.Errorf("backup failed, nothing was changed: %w", err)
 	}
+	if o.backedUp != nil {
+		o.backedUp()
+	}
 	// again right before touching anything: the copy above can take seconds
 	if err := e.mayApply(m, o.seen); err != nil {
-		_ = os.Remove(backup) // nothing was changed, and it would push an older copy out
+		_ = os.Remove(backup) // nothing was changed, so this copy says nothing the profile does not
 		return nil, err
 	}
+	// only now: a refused apply must not have pushed an older copy out
+	e.rotateBackups(m.LogicalID, keptBackups)
 	materialise := snapshot.Materialise
 	if isChromium(m) {
 		materialise = snapshot.MaterialiseChromium
@@ -256,7 +263,7 @@ func (e *Engine) backupProfile(m state.Mapping) (string, error) {
 		return "", err
 	}
 	name := fmt.Sprintf("%s-%s-%s.tar.gz", m.LogicalID, unsafeName.ReplaceAllString(filepath.Base(m.Path), "_"), time.Now().UTC().Format("20060102T150405Z"))
-	final := filepath.Join(e.St.BackupDir(), name)
+	final := freeBackupName(filepath.Join(e.St.BackupDir(), name))
 	f, err := os.OpenFile(final+".part", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return "", err
@@ -324,8 +331,22 @@ func (e *Engine) backupProfile(m state.Mapping) (string, error) {
 		return "", err
 	}
 	ok = true
-	e.rotateBackups(m.LogicalID, 20)
 	return final, nil
+}
+
+// keptBackups is how many backups of a logical profile rotateBackups leaves.
+const keptBackups = 20
+
+// freeBackupName is path, or path with _02, _03, ... before .tar.gz when a backup was already made in this second: one
+// apply must not replace the copy of another. "_" sorts after ".", so the names still sort by time.
+func freeBackupName(path string) string {
+	stem := strings.TrimSuffix(path, ".tar.gz")
+	for i := 2; ; i++ {
+		if _, err := os.Lstat(path); err != nil {
+			return path
+		}
+		path = fmt.Sprintf("%s_%02d.tar.gz", stem, i)
+	}
 }
 
 // rotateBackups keeps the newest n backups of this logical profile (only our own tarballs).
