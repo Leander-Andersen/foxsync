@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "auto_update": true,
   "retention": {
     "keep_all_days": 30,
@@ -421,12 +421,162 @@
       "target": "native"
     },
     {
-      "match": "file:permissions.sqlite*",
+      "match": "file:permissions.sqlite",
       "target": "native"
     },
     {
-      "match": "file:content-prefs.sqlite*",
+      "match": "file:content-prefs.sqlite",
       "target": "native"
+    },
+    {
+      "match": "file:autofill.db*",
+      "target": "exclude",
+      "comment": "addresses and cards"
+    },
+    {
+      "match": "file:lockstore.keys.sqlite*",
+      "target": "exclude",
+      "comment": "key store"
+    },
+    {
+      "match": "file:synced-tabs.db*",
+      "target": "exclude",
+      "comment": "tabs of other devices"
+    },
+    {
+      "match": "file:networkGeolocationCache.json",
+      "target": "exclude",
+      "comment": "where this computer is"
+    },
+    {
+      "match": "file:ExperimentDataStore.json",
+      "target": "exclude",
+      "comment": "experiments"
+    },
+    {
+      "match": "file:remote-settings/**",
+      "target": "exclude",
+      "comment": "remote-settings data (Firefox 162), downloaded again"
+    },
+    {
+      "match": "file:extensions/staged/**",
+      "target": "exclude",
+      "comment": "an add-on update waiting to be installed"
+    },
+    {
+      "match": "file:addons.json",
+      "target": "exclude",
+      "comment": "add-on store details, downloaded again"
+    },
+    {
+      "match": "file:cert_override.txt",
+      "target": "exclude",
+      "comment": "certificate exceptions stay with the computer that trusted them"
+    },
+    {
+      "match": "file:ClientAuthRememberList.*",
+      "target": "exclude",
+      "comment": "which certificate to present, this computer's certificates"
+    },
+    {
+      "match": "file:SecurityPreloadState.*",
+      "target": "exclude",
+      "comment": "regenerated"
+    },
+    {
+      "match": "file:credentialstate.sqlite*",
+      "target": "exclude",
+      "comment": "session data"
+    },
+    {
+      "match": "file:kinto.sqlite*",
+      "target": "exclude",
+      "comment": "downloaded data"
+    },
+    {
+      "match": "file:enumerate_devices.txt",
+      "target": "exclude",
+      "comment": "ids of this computer's devices"
+    },
+    {
+      "match": "file:targeting.snapshot.json",
+      "target": "exclude",
+      "comment": "telemetry"
+    },
+    {
+      "match": "file:ShutdownDuration.json",
+      "target": "exclude",
+      "comment": "telemetry"
+    },
+    {
+      "match": "file:notificationstore.json",
+      "target": "exclude",
+      "comment": "website notifications"
+    },
+    {
+      "match": "file:pluginreg.dat",
+      "target": "exclude",
+      "comment": "plugins of this computer"
+    },
+    {
+      "match": "file:.startup-incomplete",
+      "target": "exclude",
+      "comment": "start marker"
+    },
+    {
+      "match": "file:**/*.corrupt",
+      "target": "exclude",
+      "comment": "a damaged database the browser set aside"
+    },
+    {
+      "match": "file:MarionetteActivePort",
+      "target": "exclude",
+      "comment": "browser automation"
+    },
+    {
+      "match": "file:WebDriverBiDiServer.json",
+      "target": "exclude",
+      "comment": "browser automation"
+    },
+    {
+      "match": "file:**/.foxsync-tmp-*",
+      "target": "exclude",
+      "comment": "foxsync's own half-written file"
+    },
+    {
+      "match": "file:wallpaper/**",
+      "target": "native",
+      "comment": "the person's own New Tab wallpapers, named by a setting that syncs"
+    },
+    {
+      "match": "file:storage-sync-v2.sqlite",
+      "target": "native",
+      "comment": "what add-ons keep in storage.sync"
+    },
+    {
+      "match": "file:storage-sync.sqlite",
+      "target": "native",
+      "comment": "the same before Firefox 79"
+    },
+    {
+      "match": "file:extension-store/**",
+      "target": "native",
+      "comment": "add-ons' registered scripts"
+    },
+    {
+      "match": "file:extension-store-menus/**",
+      "target": "native",
+      "comment": "add-ons' context menus"
+    },
+    {
+      "match": "file:persdict.dat",
+      "target": "native",
+      "comment": "words the person added to the spell checker"
+    },
+    {
+      "match": "file:customKeys.json",
+      "target": "native",
+      "comment": "the person's keyboard shortcuts"
     },
     {
       "match": "pref:browser.bookmarks.addedImportButton",
@@ -462,6 +612,46 @@
       "match": "pref:services.settings.clock_skew_seconds",
       "target": "exclude",
       "comment": "Remote Settings measured clock difference to the server, device-local"
+    },
+    {
+      "match": "pref:services.settings.*.last_check",
+      "target": "exclude",
+      "comment": "when each Remote Settings collection was last polled, rewritten by the browser on every poll"
+    },
+    {
+      "match": "pref:extensions.getAddons.cache.lastUpdate",
+      "target": "exclude",
+      "comment": "when the add-on metadata cache was last refreshed"
+    },
+    {
+      "match": "pref:browser.region.update.updated",
+      "target": "exclude",
+      "comment": "when the region was last looked up"
+    },
+    {
+      "match": "pref:browser.contextual-services.contextId.timestamp-in-seconds",
+      "target": "exclude",
+      "comment": "when the browser last made its contextual-services id"
+    },
+    {
+      "match": "pref:captchadetection.lastSubmission",
+      "target": "exclude",
+      "comment": "when captcha statistics were last sent"
+    },
+    {
+      "match": "pref:browser.startup.couldRestoreSession.count",
+      "target": "exclude",
+      "comment": "counter of starts on which restoring the session was possible"
+    },
+    {
+      "match": "pref:privacy.sanitize.pending",
+      "target": "exclude",
+      "comment": "clearing data that this browser has not finished yet"
+    },
+    {
+      "match": "pref:extensions.dnr.lastStoreUpdateTag.*",
+      "target": "exclude",
+      "comment": "marks this computer's stored blocking rules, by its own add-on id"
     },
     {
       "match": "pref:places.database.lastMaintenance",
@@ -617,6 +807,46 @@
       "target": "exclude"
     },
     {
+      "match": "pref:browser.migration.version",
+      "target": "exclude",
+      "comment": "handed on to a profile without one, never merged (in code)"
+    },
+    {
+      "match": "pref:network.cookie.CHIPS.lastMigrateDatabase",
+      "target": "exclude",
+      "comment": "migration state of this profile's cookie database"
+    },
+    {
+      "match": "pref:pdfjs.migrationVersion",
+      "target": "exclude",
+      "comment": "migration state of this profile"
+    },
+    {
+      "match": "pref:nimbus.migrations.*",
+      "target": "exclude",
+      "comment": "migration state of this profile"
+    },
+    {
+      "match": "pref:nimbus.profileId",
+      "target": "exclude",
+      "comment": "telemetry id of this profile"
+    },
+    {
+      "match": "pref:*.impressionId",
+      "target": "exclude",
+      "comment": "telemetry id of this profile"
+    },
+    {
+      "match": "pref:browser.cache.disk.parent_directory",
+      "target": "exclude",
+      "comment": "path on this computer"
+    },
+    {
+      "match": "pref:browser.open.lastDir",
+      "target": "exclude",
+      "comment": "path on this computer"
+    },
+    {
       "match": "pref:waterfox.*",
       "target": "native",
       "comment": "Waterfox-only"
@@ -632,8 +862,8 @@
     },
     {
       "match": "file:**",
-      "target": "native",
-      "comment": "unclassified files that are not excluded"
+      "target": "exclude",
+      "comment": "unknown files: only a file a rule above names syncs"
     }
   ],
   "chromium_rules": [

@@ -1,0 +1,21 @@
+## 75. An apply writes only over what was read
+
+A sync reads the profile, talks to the server, and then writes the result to the profile. It used to check only that the
+browser is closed when it writes. A browser that was open while the profile was read and closed a moment later had
+saved things nobody had read (and held databases locked that were not read at all), and the apply wrote the older synced
+version over them. No conflict said so; only the local backup had the lost version.
+
+`PushProfile` therefore takes a picture of the profile right before it reads it (`snapshot.TakeSeen`: size, times and
+inode of every synced file, with `-wal` and `-journal`), and hands it to the apply (`RestoreOpts.seen`).
+`Engine.mayApply` compares it with the disk twice: before the work starts, and again right before the first write,
+because the backup in between can take seconds. It also checks again that no browser has started. If anything differs,
+or a database was locked while it was read, nothing is written and the apply returns `ErrChanged`.
+
+`syncProfile` then does the round again, up to three times, as long as the browser stays closed. After that the next sync
+does it. A merge that is on the server but not on the disk is the case section 55 already handles.
+
+An apply the owner asked for (`foxsync restore`, an older version, a first transfer that takes the synced copy) has no
+picture: it replaces what is there on purpose, after a backup.
+
+`TestApplyLeaves*` and the step `midclose` of the random test (the owner saves something and closes the browser at a
+random request of a running sync) cover it.

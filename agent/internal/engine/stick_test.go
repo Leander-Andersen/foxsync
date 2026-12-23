@@ -35,7 +35,7 @@ func newStickRig(t *testing.T) *stickRig {
 	r.a, r.ma = newDevice(t, srv, keys, "A")
 	r.b, r.mb = newDevice(t, srv, keys, "B")
 	writePrefs(t, r.ma, `"k", "orig"`, `"shared.pref", "1"`)
-	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	s1, _ := r.a.St.Base(r.ma.Key(), "common")
@@ -119,13 +119,13 @@ func TestResolvedConflictStaysResolvedWhileOtherBrowserOpen(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newStickRig(t)
 			setK(t, r.ma, "from-A", tc.aAge)
-			if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+			if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			setK(t, r.mb, "from-B", tc.bAge)
 			release := holdProfileOpen(t, r.mb.Path)
 			defer release()
-			res, err := r.b.pushStaged(r.ctx, r.mb, nil)
+			res, err := r.b.pushStaged(r.ctx, r.mb, nil, nil)
 			if err != nil || res[0].Status != StMerged {
 				t.Fatalf("want a merge, got %+v %v", res, err)
 			}
@@ -181,13 +181,13 @@ func TestResolvedOnOwnOpenBrowserStaysResolvedAfterClose(t *testing.T) {
 	t.Parallel()
 	r := newStickRig(t)
 	setK(t, r.ma, "from-A", 100*time.Second)
-	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	setK(t, r.mb, "from-B", 200*time.Second)
 	release := holdProfileOpen(t, r.mb.Path)
 	defer release()
-	if res, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil || res[0].Status != StMerged {
+	if res, err := r.b.pushStaged(r.ctx, r.mb, nil, nil); err != nil || res[0].Status != StMerged {
 		t.Fatalf("want a merge, got %+v %v", res, err)
 	}
 	r.resolve(t, r.b, "keep_current")

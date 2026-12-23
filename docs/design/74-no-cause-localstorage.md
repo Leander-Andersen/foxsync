@@ -1,4 +1,4 @@
-## 71. localStorage usage and rewritten databases are no change
+## 74. localStorage usage and rewritten databases are no change
 
 `ls/usage` is a number Firefox works out from `ls/data.sqlite` and rewrites by itself. It never makes a side "changed",
 never gets a conflict entry and always goes with the side whose `data.sqlite` is used; with unchanged data it is not

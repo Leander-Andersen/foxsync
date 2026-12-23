@@ -9,7 +9,7 @@ import (
 )
 
 // The files of a storage unit are only valid together, so "use the other side" for one of them is a decision about all of
-// them (DESIGN section 75).
+// them (DESIGN section 76).
 
 // unitOf names the storage unit a conflict entry belongs to, "" for any other entry.
 func unitOf(c snapshot.ConflictEntry) (id, unit string) {

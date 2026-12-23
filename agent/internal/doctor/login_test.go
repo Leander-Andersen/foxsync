@@ -91,10 +91,11 @@ func TestDataFolderThatCannotBeWrittenKeepsTheToken(t *testing.T) {
 	r.healthy()
 	r.rotate = true
 	shown := r.tokenServer(func(int, http.ResponseWriter) bool { return false })
-	if err := os.Chmod(r.st.Env.DataDir, 0o500); err != nil {
+	allow, err := denyWrite(r.st.Env.DataDir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.Chmod(r.st.Env.DataDir, 0o700)
+	defer allow()
 	rep := r.run()
 	x := r.want(rep, "server.login", Fail)
 	if !strings.Contains(x.Message, "cannot be written") || rep.ExitCode != 2 {
@@ -116,11 +117,21 @@ func TestASaveThatFailsAfterTheExchange(t *testing.T) {
 			r.rotate = true
 			r.env.SaveRetry = 2 * time.Second
 			dir := r.st.Env.DataDir
-			defer os.Chmod(dir, 0o700)
+			var allow func()
+			defer func() {
+				if allow != nil {
+					allow()
+				}
+			}()
 			shown := r.tokenServer(func(int, http.ResponseWriter) bool {
-				_ = os.Chmod(dir, 0o500) // the disk turns unwritable while the server rotates
+				a, err := denyWrite(dir) // the disk turns unwritable while the server rotates
+				if err != nil {
+					t.Error(err)
+					return false
+				}
+				allow = a
 				if recovers {
-					time.AfterFunc(500*time.Millisecond, func() { _ = os.Chmod(dir, 0o700) })
+					time.AfterFunc(500*time.Millisecond, a)
 				}
 				return false
 			})

@@ -155,6 +155,20 @@ func Install(env paths.Env, exe string, o Options) (*Result, error) {
 		}
 	}
 	res := &Result{Method: method}
+	// Windows: another method replaces what was there, and the program that the old one started is stopped
+	if prev := InstalledMethod(env); goos == "windows" && prev != "" && prev != method && !o.DryRun {
+		done, err := removeAll(env, false)
+		if err == nil {
+			var stopped bool
+			if stopped, err = StopBackground(env, exe); stopped {
+				done = append(done, "stopped the background sync")
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+		res.Detail = append(res.Detail, done...)
+	}
 	switch method {
 	case Systemd:
 		p := unitPath(env)
@@ -219,7 +233,10 @@ func Install(env paths.Env, exe string, o Options) (*Result, error) {
 			return res, nil
 		}
 		if err := startTask(); err != nil {
-			res.Detail = append(res.Detail, "registered; could not start it now ("+err.Error()+"); it starts at the next logon")
+			res.Detail = append(res.Detail, "registered; could not start it now ("+err.Error()+"); it starts at your next sign-in")
+		} else if !waitRunning(env) {
+			// schtasks reports success although nothing runs when the user is not signed in at the desktop
+			res.Detail = append(res.Detail, "registered the task; the background sync is not running yet: it starts at your next sign-in")
 		} else {
 			res.Detail = append(res.Detail, "registered and started the task")
 		}
@@ -236,13 +253,46 @@ func Install(env paths.Env, exe string, o Options) (*Result, error) {
 			return nil, err
 		}
 	default:
-		return nil, fmt.Errorf("unknown method %q (systemd|cron|autostart|task)", method)
+		return nil, fmt.Errorf("unknown method %q (%s)", method, Methods())
 	}
 	return res, nil
 }
 
-// Uninstall removes whatever Install may have created.
+// Methods is what --method accepts, as the user of this system is told.
+func Methods() string {
+	if goos == "windows" {
+		return "task"
+	}
+	return "systemd|cron|autostart|task"
+}
+
+// Uninstall removes whatever Install may have created. On Windows it also stops the running background sync (on Linux
+// the user service stops with its unit).
 func Uninstall(env paths.Env, o Options) ([]string, error) {
+	done, err := removeAll(env, o.DryRun)
+	if err != nil || goos != "windows" {
+		return done, err
+	}
+	if o.DryRun {
+		if running(env) {
+			done = append(done, "would stop the background sync")
+		}
+		return done, nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return done, err
+	}
+	stopped, err := StopBackground(env, exe)
+	if stopped {
+		done = append(done, "stopped the background sync")
+	}
+	return done, err
+}
+
+// removeAll removes the entries that start foxsync.
+func removeAll(env paths.Env, dry bool) ([]string, error) {
+	o := Options{DryRun: dry}
 	var done []string
 	if p := unitPath(env); fileExists(p) {
 		if realSystem() && !o.DryRun {

@@ -102,7 +102,7 @@ func TestIndexReusesUnchangedFiles(t *testing.T) {
 		t.Fatal("untouched profile reported as changed")
 	}
 	r2 := round(t, dir, idx)
-	for _, rel := range []string{"user.js", "chrome/userChrome.css", "xulstore.json", "unknown.bin"} {
+	for _, rel := range []string{"user.js", "chrome/userChrome.css", "xulstore.json", "persdict.dat"} {
 		if !r2.reusedFn(rel) {
 			t.Errorf("%s was not reused", rel)
 		}
@@ -191,7 +191,7 @@ func TestIndexDistrustsSQLiteSideFilesAndNewFiles(t *testing.T) {
 		t.Fatal("ctime change must be noticed")
 	}
 	dir, idx, _ = indexProfile(t)
-	wr(t, dir, "user-new.js", "x", 0o644)
+	wr(t, dir, "chrome/new.css", "x", 0o644)
 	if IndexUnchanged(dir, policy.Embedded(), idx) {
 		t.Fatal("a new file must be noticed")
 	}

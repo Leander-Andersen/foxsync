@@ -189,3 +189,13 @@ What the first run on a real machine found and changed (docs/windows-test-plan.m
 - **Not changed, noted:** the file index never reuses files on Windows (`sig_other.go` has no fingerprint), so every push
   reads the whole profile; a fingerprint from the file ID and the change time would make pushes cheaper.
 
+
+### 52.8 Stopping the background sync
+
+`schtasks /Delete` does not end the program the task started, and after a self-update that program runs outside the task.
+`uninstall-service` (and a change to another start method) therefore asks it to exit through `daemon.stop` in the data
+folder: an idle program leaves at once, profile work in hand gets 30 s to finish and is then cancelled as on a signal.
+When it still holds `daemon.lock` after 50 s it is ended, but only if the process in `daemon.pid` is this user's and runs
+this program (or a renamed copy of it). `foxsync doctor` warns about a background sync that runs although nothing is
+installed that starts it. "started" is only said when the lock is held within 10 s: `schtasks /Run` also succeeds when
+the user is not signed in at the desktop and nothing starts.

@@ -337,6 +337,8 @@ export interface Conflict {
   other: ValueView;
   can_swap: boolean;
   note?: string;
+  /** fingerprint of the whole value in use, to notice that it changed since it was shown */
+  current_hash?: string;
   /** decided by the rule of its kind: nothing needs the owner, it is listed so it can be looked at and swapped */
   auto?: boolean;
   rule_kind?: string;

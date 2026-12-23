@@ -14,12 +14,12 @@ func TestPushAfterOwnResolveMergesInsteadOfAdopting(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			r := newStickRig(t)
 			setK(t, r.ma, "from-A", 100*time.Second)
-			if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+			if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			setK(t, r.mb, "from-B", 200*time.Second)
 			// B closed: merges and applies; its base is the merge M listing the conflict
-			if res, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil || res[0].Status != StMerged {
+			if res, err := r.b.pushStaged(r.ctx, r.mb, nil, nil); err != nil || res[0].Status != StMerged {
 				t.Fatalf("want merge, got %+v %v", res, err)
 			}
 			if out := r.b.syncProfile(r.ctx, r.mb); out.Err != nil {
@@ -29,14 +29,14 @@ func TestPushAfterOwnResolveMergesInsteadOfAdopting(t *testing.T) {
 			release := holdProfileOpen(t, r.mb.Path)
 			defer release()
 			writePrefs(t, r.mb, `"k", "from-A"`, `"shared.pref", "1"`, `"other", "x1"`)
-			if res, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil || res[0].Status != StPushed {
+			if res, err := r.b.pushStaged(r.ctx, r.mb, nil, nil); err != nil || res[0].Status != StPushed {
 				t.Fatalf("want plain push, got %+v %v", res, err)
 			}
 			r.resolve(t, r.b, action) // owner resolves on B, browser open
 			want := r.headPref(t)
 			// another unrelated change while still open, then the daemon's push
 			writePrefs(t, r.mb, `"k", "from-A"`, `"shared.pref", "1"`, `"other", "x2"`)
-			res, err := r.b.pushStaged(r.ctx, r.mb, nil)
+			res, err := r.b.pushStaged(r.ctx, r.mb, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -68,14 +68,14 @@ func TestTwoVariantsOfOneDeviceMergeTheCommonLayer(t *testing.T) {
 	_ = r.a.St.SetBase(mw.Key(), "common", s1)
 	// the Waterfox copy changes a pref and pushes
 	writePrefs(t, mw, `"k", "orig"`, `"shared.pref", "1"`, `"from.waterfox", "yes"`)
-	if res, err := r.a.pushStaged(r.ctx, mw, nil); err != nil {
+	if res, err := r.a.pushStaged(r.ctx, mw, nil, nil); err != nil {
 		t.Fatal(err)
 	} else {
 		t.Logf("waterfox: %s", res[0].Status)
 	}
 	// the Firefox copy (base still s1) changes another pref and pushes
 	writePrefs(t, r.ma, `"k", "orig"`, `"shared.pref", "1"`, `"from.firefox", "yes"`)
-	res, err := r.a.pushStaged(r.ctx, r.ma, nil)
+	res, err := r.a.pushStaged(r.ctx, r.ma, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestMakeCurrentIsNotUndoneByTheOwnNextPush(t *testing.T) {
 	r := newStickRig(t)
 	s1 := r.head()
 	setK(t, r.ma, "from-A", 100*time.Second)
-	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.a.MakeCurrent(r.ctx, r.ma.LogicalID, "common", s1); err != nil {
@@ -108,7 +108,7 @@ func TestMakeCurrentIsNotUndoneByTheOwnNextPush(t *testing.T) {
 	release := holdProfileOpen(t, r.ma.Path)
 	defer release()
 	writePrefs(t, r.ma, `"k", "from-A"`, `"shared.pref", "1"`, `"other", "x"`)
-	res, err := r.a.pushStaged(r.ctx, r.ma, nil)
+	res, err := r.a.pushStaged(r.ctx, r.ma, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,11 +124,11 @@ func TestMakeCurrentKeepsDecisionsOfTheHead(t *testing.T) {
 	t.Parallel()
 	r := newStickRig(t)
 	setK(t, r.ma, "from-A", 100*time.Second)
-	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	setK(t, r.mb, "from-B", 200*time.Second)
-	if _, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil {
+	if _, err := r.b.pushStaged(r.ctx, r.mb, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	m := r.head()
@@ -147,11 +147,11 @@ func TestLookPushIsNotUndoneByTheOwnNextPush(t *testing.T) {
 	t.Parallel()
 	r := newStickRig(t)
 	setK(t, r.ma, "from-A", 100*time.Second)
-	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	setK(t, r.mb, "from-B", 200*time.Second)
-	if res, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil || res[0].Status != StMerged {
+	if res, err := r.b.pushStaged(r.ctx, r.mb, nil, nil); err != nil || res[0].Status != StMerged {
 		t.Fatalf("want a merge, got %+v %v", res, err)
 	}
 	if out := r.b.SyncProfile(r.ctx, r.mb); out.Err != nil {
@@ -160,7 +160,7 @@ func TestLookPushIsNotUndoneByTheOwnNextPush(t *testing.T) {
 	release := holdProfileOpen(t, r.mb.Path)
 	defer release()
 	keepKSet(t, r.mb, "x0")
-	if res, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil || res[0].Status != StPushed {
+	if res, err := r.b.pushStaged(r.ctx, r.mb, nil, nil); err != nil || res[0].Status != StPushed {
 		t.Fatalf("want a plain push, got %+v %v", res, err)
 	}
 	r.resolve(t, r.b, "keep_current")
@@ -171,7 +171,7 @@ func TestLookPushIsNotUndoneByTheOwnNextPush(t *testing.T) {
 		t.Fatal(err)
 	}
 	keepKSet(t, r.mb, "x1")
-	if _, err := r.b.pushStaged(r.ctx, r.mb, nil); err != nil {
+	if _, err := r.b.pushStaged(r.ctx, r.mb, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	man := headMan(t, r)
@@ -193,12 +193,12 @@ func TestLostStateWithOwnHeadMergesOnTheHead(t *testing.T) {
 	t.Parallel()
 	r := newStickRig(t)
 	writePrefs(t, r.ma, `"k", "orig"`, `"shared.pref", "1"`)
-	if _, err := r.a.pushStaged(r.ctx, r.ma, nil); err != nil {
+	if _, err := r.a.pushStaged(r.ctx, r.ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	_ = r.a.St.SetBase(r.ma.Key(), "common", "") // the state is lost
 	writePrefs(t, r.ma, `"k", "orig"`, `"shared.pref", "1"`, `"edit.after.loss", "yes"`)
-	res, err := r.a.pushStaged(r.ctx, r.ma, nil)
+	res, err := r.a.pushStaged(r.ctx, r.ma, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

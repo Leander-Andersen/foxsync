@@ -18,7 +18,6 @@ import (
 	"foxsync/internal/api"
 	"foxsync/internal/crypt"
 	"foxsync/internal/paths"
-	"foxsync/internal/policy"
 	"foxsync/internal/state"
 )
 
@@ -172,7 +171,7 @@ func newDevice(t *testing.T, srv *httptest.Server, keys *crypt.Keys, name string
 	ks := newKeyState()
 	ks.held["01M99KEY00000000000000000A"] = keys
 	e := &Engine{St: st, Cfg: cfg, ks: ks, API: api.New(base, &memRefresh{tok: "fsr_" + deviceTokenSuffix(name)}), Keys: keys,
-		Pol: policy.Embedded(), Merger: &ThreeWay{Attempts: 3, Sleep: func(time.Duration) {}}, Out: io.Discard, Err: &bytes.Buffer{}}
+		Pol: testPolicy(), Merger: &ThreeWay{Attempts: 3, Sleep: func(time.Duration) {}}, Out: io.Discard, Err: &bytes.Buffer{}}
 	return e, m
 }
 
@@ -214,7 +213,7 @@ func TestLostBaseKeepsBothAndConverges(t *testing.T) {
 
 	// A pushes the first snapshot
 	writePrefs(t, ma, `"shared.pref", "1"`)
-	if _, err := a.pushStaged(ctx, ma, nil); err != nil {
+	if _, err := a.pushStaged(ctx, ma, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	s1, _ := a.St.Base(ma.Key(), "common")
@@ -225,7 +224,7 @@ func TestLostBaseKeepsBothAndConverges(t *testing.T) {
 	writePrefs(t, mb, `"shared.pref", "1"`)
 	_ = b.St.SetBase(mb.Key(), "common", s1)
 	writePrefs(t, mb, `"shared.pref", "1"`, `"b.only", "from-B"`)
-	if _, err := b.pushStaged(ctx, mb, nil); err != nil {
+	if _, err := b.pushStaged(ctx, mb, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	s2, _ := b.St.Base(mb.Key(), "common")
@@ -238,7 +237,7 @@ func TestLostBaseKeepsBothAndConverges(t *testing.T) {
 	delete(ms.snaps, s1)
 	ms.mu.Unlock()
 
-	res, err := a.pushStaged(ctx, ma, nil)
+	res, err := a.pushStaged(ctx, ma, nil, nil)
 	if err != nil {
 		t.Fatalf("a lost base must not fail the push: %v", err)
 	}
@@ -268,7 +267,7 @@ func TestLostBaseKeepsBothAndConverges(t *testing.T) {
 	}
 	// the next rounds are quiet: no error, no new commit, no new recovery
 	for i := 0; i < 2; i++ {
-		if _, err := a.pushStaged(ctx, ma, nil); err != nil {
+		if _, err := a.pushStaged(ctx, ma, nil, nil); err != nil {
 			t.Fatalf("round %d after the recovery: %v", i+2, err)
 		}
 		if h := ms.heads[ma.LogicalID+"/common"]; h != head {
@@ -276,7 +275,7 @@ func TestLostBaseKeepsBothAndConverges(t *testing.T) {
 		}
 	}
 	// B picks the merge up and ends with the same data; nothing was deleted on either side
-	if _, err := b.pushStaged(ctx, mb, nil); err != nil {
+	if _, err := b.pushStaged(ctx, mb, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(prefsText(t, mb), "from-B") {

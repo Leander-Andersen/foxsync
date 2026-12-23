@@ -26,12 +26,12 @@ func TestOwnHistoryNoBaseMergeKeepsHeadValues(t *testing.T) {
 	a1, m1 := newDevice(t, srv, keys, "A")
 	a2, m2 := newDevice(t, srv, keys, "A")
 	writePrefs(t, m1, `"k1", "x"`, `"k2", "y"`)
-	if _, err := a1.pushStaged(ctx, m1, nil); err != nil {
+	if _, err := a1.pushStaged(ctx, m1, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	writePrefs(t, m2, `"k3", "z"`)
 	a2.Merger = &ThreeWay{AllowNoBase: true, Attempts: 3, Sleep: func(time.Duration) {}}
-	if _, err := a2.pushStaged(ctx, m2, nil); err != nil {
+	if _, err := a2.pushStaged(ctx, m2, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	h := ms.heads[m1.LogicalID+"/common"]
@@ -66,18 +66,18 @@ func TestOwnHistoryLongerThanSixteenCommits(t *testing.T) {
 			}
 			writePrefs(t, m, `"k1", "x`+string(rune('a'+i))+`"`, `"k2", "y"`)
 			if foreign && i == 0 {
-				if _, err := e.pushStaged(ctx, m, nil); err != nil {
+				if _, err := e.pushStaged(ctx, m, nil, nil); err != nil {
 					t.Fatal(err)
 				}
 				_ = a1.St.SetBase(m1.Key(), "common", ms.heads[m1.LogicalID+"/common"])
 				continue
 			}
-			if _, err := e.pushStaged(ctx, m, nil); err != nil {
+			if _, err := e.pushStaged(ctx, m, nil, nil); err != nil {
 				t.Fatal(err)
 			}
 		}
 		writePrefs(t, m2, `"k3", "z"`)
-		res, err := a2.pushStaged(ctx, m2, nil)
+		res, err := a2.pushStaged(ctx, m2, nil, nil)
 		if foreign {
 			if err == nil {
 				t.Errorf("foreign history: want a conflict, got %+v", res)
@@ -109,7 +109,7 @@ func TestOwnHistoryAnswerIsRemembered(t *testing.T) {
 	a2, _ := newDevice(t, srv, keys, "A")
 	for i := 0; i < 30; i++ {
 		writePrefs(t, m1, `"k1", "x`+string(rune('a'+i%26))+string(rune('a'+i/26))+`"`)
-		if _, err := a1.pushStaged(ctx, m1, nil); err != nil {
+		if _, err := a1.pushStaged(ctx, m1, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -125,7 +125,7 @@ func TestOwnHistoryAnswerIsRemembered(t *testing.T) {
 	}
 	before := gets.Load()
 	writePrefs(t, m1, `"k1", "newest"`)
-	if _, err := a1.pushStaged(ctx, m1, nil); err != nil {
+	if _, err := a1.pushStaged(ctx, m1, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if own, _ := a2.ownHistory(ctx, ms.heads[m1.LogicalID+"/common"]); !own {

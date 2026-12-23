@@ -92,7 +92,7 @@ func TestChromiumClassification(t *testing.T) {
 		}
 	}
 	// the Firefox rules are untouched by the new list
-	if p.ClassifyFile("Bookmarks").Target != Native || p.ClassifyPref("bookmark_bar.show_on_all_tabs") != Common {
+	if p.ClassifyFile("Bookmarks").Target != Exclude || p.ClassifyPref("bookmark_bar.show_on_all_tabs") != Common {
 		t.Error("the Firefox classification changed")
 	}
 }

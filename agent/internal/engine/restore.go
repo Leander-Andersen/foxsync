@@ -38,6 +38,38 @@ func (e *ErrInUse) Error() string {
 type RestoreOpts struct {
 	Snapshot string   // restore this snapshot (its layer) instead of the head
 	Layers   []string // limit to these layers; empty = both
+	// seen: what the push before this apply read. The apply is refused (ErrChanged) when the profile is no longer that.
+	// nil = the owner asked for the synced version, whatever is on the disk.
+	seen *seenProfile
+}
+
+// ErrChanged is returned when the browser wrote to the profile after a sync had read it: applying now would write over
+// data that is in no snapshot. The next round reads it first.
+type ErrChanged struct{ File string }
+
+func (e *ErrChanged) Error() string {
+	return "the profile changed while it was being synced (" + e.File + ")"
+}
+
+// mayApply says whether the profile can be written now: closed, and still what the push read.
+func (e *Engine) mayApply(m state.Mapping, seen *seenProfile) error {
+	if in, why := inUse(m.Path); in {
+		return &ErrInUse{Why: why}
+	}
+	if seen == nil {
+		return nil
+	}
+	if len(seen.locked) > 0 {
+		return &ErrChanged{File: seen.locked[0]}
+	}
+	now, err := snapshot.TakeSeen(m.Path, e.Pol, isChromium(m))
+	if err != nil {
+		return err
+	}
+	if f := seen.files.Changed(now); f != "" {
+		return &ErrChanged{File: f}
+	}
+	return nil
 }
 
 type RestoreResult struct {
@@ -114,9 +146,8 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	if len(layers) == 0 {
 		return nil, errors.New("nothing to restore: the selected layers have no snapshots")
 	}
-	// re-check right before touching anything
-	if in, why := inUse(m.Path); in {
-		return nil, &ErrInUse{Why: why}
+	if err := e.mayApply(m, o.seen); err != nil {
+		return nil, err
 	}
 	// The file index describes the files as they are now. It is dropped (the files change under it), but this restore
 	// still uses it: files whose stat signature still matches need not be copied and hashed again (PF-8).
@@ -137,6 +168,11 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	backup, err := e.backupProfile(m)
 	if err != nil {
 		return nil, fmt.Errorf("backup failed, nothing was changed: %w", err)
+	}
+	// again right before touching anything: the copy above can take seconds
+	if err := e.mayApply(m, o.seen); err != nil {
+		_ = os.Remove(backup) // nothing was changed, and it would push an older copy out
+		return nil, err
 	}
 	materialise := snapshot.Materialise
 	if isChromium(m) {
@@ -168,7 +204,7 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	// fast-forward, never a 409). No "applied" fingerprint is recorded for those layers, so the
 	// profile reads as locally changed relative to the head.
 	// before any base moves: what was kept is still only as new as the base it had
-	if err := e.noteApplied(ctx, m, applied, layers, res.KeptPaths); err != nil {
+	if err := e.noteApplied(ctx, m, applied, layers, res.KeptPaths, res.Unreceived); err != nil {
 		return nil, fmt.Errorf("restored, but %w", err)
 	}
 	fingerprint := map[string]string{}
@@ -347,7 +383,7 @@ func (e *Engine) recordApplied(ctx context.Context, m state.Mapping, applied map
 		} else {
 			continue
 		}
-		man, _, err := snapshot.BuildLayer(st, l.Name, l.Target, e.Keys)
+		man, _, err := e.buildOnBase(ctx, st, l, stab)
 		if err != nil {
 			continue
 		}
