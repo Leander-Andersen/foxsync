@@ -328,7 +328,7 @@ func (e *Engine) dropUnavailableLosers(ctx context.Context, man *snapshot.Manife
 	}
 	var ids []string
 	for _, c := range man.Conflicts {
-		if f, ok := c.OtherFile(); ok {
+		for _, f := range c.OtherFiles() {
 			for _, id := range f.Chunks {
 				if !content[id] {
 					ids = append(ids, id)
@@ -349,7 +349,7 @@ func (e *Engine) dropUnavailableLosers(ctx context.Context, man *snapshot.Manife
 	var keep []snapshot.ConflictEntry
 	for _, c := range man.Conflicts {
 		drop := false
-		if f, ok := c.OtherFile(); ok {
+		for _, f := range c.OtherFiles() {
 			for _, id := range f.Chunks {
 				if missing[id] && !content[id] {
 					drop = true

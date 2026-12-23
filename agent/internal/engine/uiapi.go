@@ -497,6 +497,7 @@ func (e *Engine) resolveConflicts(ctx context.Context, lid, layer, headEcho stri
 		if err != nil {
 			return nil, err
 		}
+		picks := unitPicks(layer, man.Conflicts, picks) // a storage unit is decided as a whole
 		var keep, decided []snapshot.ConflictEntry
 		n := 0
 		now := time.Now().Unix()
@@ -550,6 +551,7 @@ func (e *Engine) resolveConflicts(ctx context.Context, lid, layer, headEcho stri
 		if n == 0 {
 			return nil, &StaleError{Msg: "those conflicts are already resolved"}
 		}
+		swapUnits(man, decided)
 		man.Decided = merge.UnionDecided(man.Decided, decided)
 		man.Conflicts = merge.DropDecided(keep, man.Decided)
 		id, err := e.commitManifest(ctx, lid, layer, head, man)

@@ -250,7 +250,7 @@ func (s *Staged) StillOut(key string) bool {
 		return ext(key[2:])
 	case strings.HasPrefix(key, "s:"):
 		id, k := splitStorage(key)
-		return ext(id) || slices.Contains(s.deferredExt[id], k)
+		return ext(id) || inUnit(s.deferredExt[id], k)
 	}
 	return false
 }

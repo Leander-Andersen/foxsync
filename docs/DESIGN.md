@@ -84,3 +84,4 @@ free number, its own file and a line here.
 - 73: [Site permissions are merged row by row](design/73-permissions-row-by-row.md)
 - 74: [localStorage usage and rewritten databases are no change](design/74-no-cause-localstorage.md)
 - 75: [An apply writes only over what was read](design/75-an-apply-writes-only-over-what-was-read.md)
+- 76: ["Use the other side" swaps a whole storage unit](design/76-resolving-storage-units.md)
