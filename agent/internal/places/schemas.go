@@ -1,6 +1,8 @@
 package places
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"slices"
@@ -22,9 +24,9 @@ func SameAcrossSchemas(a, b string) bool {
 	return err1 == nil && err2 == nil && slices.Equal(x, y)
 }
 
-// rowsByName lists every row of every table with its columns by name, sorted. A userContextId of 0 (the default) is
+// rowsByName lists a hash of every row of every table with its columns by name, sorted (a history can hold a million rows). A userContextId of 0 (the default) is
 // left out, as a database without the column means the same.
-func rowsByName(path string) ([]string, error) {
+func rowsByName(path string) ([][16]byte, error) {
 	db, err := sql.Open("sqlite", dsn(path, true))
 	if err != nil {
 		return nil, err
@@ -44,7 +46,7 @@ func rowsByName(path string) ([]string, error) {
 		tables = append(tables, n)
 	}
 	rows.Close()
-	var out []string
+	var out [][16]byte
 	for _, t := range tables {
 		r, err := db.Query(`SELECT * FROM "` + strings.ReplaceAll(t, `"`, `""`) + `"`)
 		if err != nil {
@@ -73,7 +75,8 @@ func rowsByName(path string) ([]string, error) {
 				cells = append(cells, fmt.Sprintf("%s=%T:%q", c, vals[i], fmt.Sprint(vals[i])))
 			}
 			slices.Sort(cells)
-			out = append(out, t+" "+strings.Join(cells, " "))
+			h := sha256.Sum256([]byte(t + " " + strings.Join(cells, " ")))
+			out = append(out, [16]byte(h[:16]))
 		}
 		err = r.Err()
 		r.Close()
@@ -81,6 +84,6 @@ func rowsByName(path string) ([]string, error) {
 			return nil, err
 		}
 	}
-	slices.Sort(out)
+	slices.SortFunc(out, func(a, b [16]byte) int { return bytes.Compare(a[:], b[:]) })
 	return out, nil
 }
