@@ -3,8 +3,10 @@
 package platform
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -89,5 +91,27 @@ func TestProbeLockSeesAHeldLockWithoutTakingIt(t *testing.T) {
 	defer h2.Close()
 	if err := LockFile(h2, false); err != nil {
 		t.Fatalf("the probe left the lock taken: %v", err)
+	}
+}
+
+// The list can miss a line while other locks come and go: one look without the lock does not make it free.
+func TestProbeLockLooksAgain(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "x.lock")
+	if err := os.WriteFile(f, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fi, _ := os.Stat(f)
+	st := fi.Sys().(*syscall.Stat_t)
+	line := fmt.Sprintf("1: FLOCK  ADVISORY  WRITE 1234 %02x:%02x:%d 0 EOF\n", devMajor(uint64(st.Dev)), devMinor(uint64(st.Dev)), st.Ino)
+	looks, real := 0, readProcLocks
+	defer func() { readProcLocks = real }()
+	readProcLocks = func() ([]byte, error) {
+		if looks++; looks <= 2 {
+			return []byte("2: POSIX  ADVISORY  READ  77 08:01:999 0 EOF\n"), nil
+		}
+		return []byte(line), nil
+	}
+	if got := ProbeLock(f); got != LockHeld {
+		t.Fatalf("the lock is held: %v", got)
 	}
 }
