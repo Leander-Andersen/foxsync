@@ -923,6 +923,11 @@ def known(note):
     return any(re.search(k, note) for k in KNOWN)
 
 
+def free_gb():
+    with open("/proc/meminfo") as f:
+        return next(int(l.split()[1]) for l in f if l.startswith("MemAvailable")) / 1048576
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--minutes", type=float, default=10)
@@ -936,6 +941,8 @@ def main():
     args = p.parse_args()
     if args.seed is not None:
         args.worlds = 1
+    if free_gb() < 2 * args.worlds:  # three browsers and a Worker each; short of memory, every timeout is a false alarm
+        sys.exit("soak: %d worlds need about %d GB of free memory, there are %.0f: use fewer worlds or clear /tmp if it is kept in memory" % (args.worlds, 2 * args.worlds, free_gb()))
     args.base = random.SystemRandom().randrange(1, 10**6) * 1000
     os.makedirs(args.out, exist_ok=True)
     tpl = ROOT + "/template"
