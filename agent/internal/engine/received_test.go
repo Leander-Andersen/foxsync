@@ -384,11 +384,21 @@ func TestUsingThisComputersCopyEndsTheRecord(t *testing.T) {
 	}
 }
 
-// A request that fails while a version is applied over a file that is kept (soon after, that file is small again and
-// changed here): what this computer had is still known, so its change is no conflict with a version it always had.
-func TestAKeptFileAndAFailedRequest(t *testing.T) {
-	for n := 1; ; n++ {
-		w := keptWorld(t)
+// Each request of a sync that applies something fails once, with a file that is kept (too large just then). Afterwards the
+// other computer changes everything again: what arrived here is never taken for a change made here, and the change of the
+// kept file is no conflict with a version it always had.
+func TestAFailedRequestWhileApplying(t *testing.T) {
+	all := func(w *fzWorld, v string) {
+		w.now = w.now.Add(time.Minute)
+		for _, it := range fzItems {
+			if it.name != "note-b" {
+				w.write(w.d[0], it, v)
+			}
+		}
+		w.round(w.d[0])
+	}
+	eachRequest(t, 30, func(t *testing.T, n int) {
+		w := newFzWorld(t)
 		a, b := w.d[0], w.d[1]
 		it := w.item("note-b")
 		p := filepath.Join(b.m.Path, filepath.FromSlash(it.disk()))
@@ -397,22 +407,27 @@ func TestAKeptFileAndAFailedRequest(t *testing.T) {
 			t.Fatal(err)
 		}
 		outgrow(t, p)
-		w.write(a, w.item("note-all"), "w5")
-		w.round(a)
+		all(w, "w5")
 		w.failIn, w.failD = n, "B"
 		b.e.SyncProfile(w.ctx, b.m)
 		if w.failIn > 0 { // the sync needs fewer requests than that
-			if n < 10 {
+			if n <= 10 {
 				t.Fatalf("only %d requests: does this still test an apply?", n-1)
 			}
 			return
 		}
+		all(w, "w6")
 		w.put(b, it.disk(), had)
 		w.write(b, it, "w9")
 		w.round(b)
 		w.round(a)
-		if got := w.read(a)[it.name]; got != "w9" {
-			t.Errorf("request %d failed: the other computer has %q", n, got)
+		w.round(b)
+		for i, d := range w.d[:2] {
+			for name, got := range w.read(d) {
+				if want := map[bool]string{true: "w9", false: "w6"}[name == it.name]; got != want {
+					t.Errorf("request %d failed: computer %d has %s %q, want %q", n, i, name, got, want)
+				}
+			}
 		}
 		for _, layer := range []string{"common", "firefox"} {
 			head, err := a.e.API.Head(w.ctx, a.m.LogicalID, layer)
@@ -427,5 +442,57 @@ func TestAKeptFileAndAFailedRequest(t *testing.T) {
 				t.Errorf("request %d failed: conflict %s %s, though only one computer changed it", n, c.Kind, c.Key)
 			}
 		}
+	})
+}
+
+// Going back to an old version while a newer one is not here yet: it works, or nothing was changed. (It ended after the
+// files were written, and the next round undid it.)
+func TestAFailedRequestWhileGoingBack(t *testing.T) {
+	eachRequest(t, 20, func(t *testing.T, n int) {
+		w := newFzWorld(t)
+		a, b := w.d[0], w.d[1]
+		it := w.item("note-all")
+		old, err := a.e.API.Head(w.ctx, a.m.LogicalID, it.layer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.write(a, it, "w4")
+		w.round(a)
+		w.round(b)
+		w.write(a, it, "w5")
+		w.round(a)
+		w.failIn, w.failD = n, "B"
+		_, err = b.e.RestoreProfile(w.ctx, b.m, RestoreOpts{Snapshot: old})
+		if w.failIn > 0 {
+			if err != nil || n <= 5 {
+				t.Fatalf("%d requests: %v", n-1, err)
+			}
+			return
+		}
+		want, now := "w0", w.read(b)[it.name]
+		if err != nil {
+			if want = "w5"; now != "w4" { // nothing changed: the next round brings the newest version
+				t.Errorf("request %d failed (%v), and the file is %q", n, err, now)
+			}
+		}
+		w.round(b)
+		w.round(a)
+		for i, d := range w.d[:2] {
+			if got := w.read(d)[it.name]; got != want {
+				t.Errorf("request %d failed (%v): computer %d has %q, want %q", n, err, i, got, want)
+			}
+		}
+	})
+}
+
+// eachRequest runs f for the failure of request 1 to most, side by side.
+func eachRequest(t *testing.T, most int, f func(t *testing.T, n int)) {
+	t.Setenv("FOXSYNC_TEST", "1")
+	t.Setenv("FOXSYNC_TEST_MAX_FILE_BYTES", strconv.Itoa(keptLimit))
+	for n := 1; n <= most; n++ {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			t.Parallel()
+			f(t, n)
+		})
 	}
 }

@@ -173,6 +173,17 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 			unstageable = before.Unstageable()
 		}
 	}
+	// everything the end needs from the server, before the first write
+	olds, err := e.basesBefore(ctx, m, applied)
+	if err != nil {
+		return nil, err
+	}
+	heads := map[string]string{} // of the layers that get an older version
+	for layer := range override {
+		if heads[layer], err = e.API.Head(ctx, m.LogicalID, layer); err != nil {
+			return nil, fmt.Errorf("could not read the remote head, nothing was changed: %w", err)
+		}
+	}
 	pre := e.unchangedLayers(ctx, m, applied, before)
 	backup, err := e.backupProfile(m)
 	if err != nil {
@@ -242,17 +253,14 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	// fast-forward, never a 409). No "applied" fingerprint is recorded for those layers, so the
 	// profile reads as locally changed relative to the head.
 	// before any base moves: what was kept is still only as new as the base it had
-	if err := e.noteApplied(ctx, m, applied, layers, res); err != nil {
+	if err := e.noteApplied(m, applied, layers, olds, res); err != nil {
 		return nil, fmt.Errorf("restored, but %w", err)
 	}
 	fingerprint := map[string]string{}
 	for layer, sid := range applied {
 		base := sid
 		if override[layer] != "" {
-			head, err := e.API.Head(ctx, m.LogicalID, layer)
-			if err != nil {
-				return nil, fmt.Errorf("restored, but could not read the remote head to set the base: %w", err)
-			}
+			head := heads[layer]
 			if head != "" {
 				base = head
 			}
