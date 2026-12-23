@@ -659,7 +659,7 @@ func (m *merger) prefs(b, l, r map[string]any) map[string]any {
 		bv, bok := b[k]
 		lv, lok := l[k]
 		rv, rok := r[k]
-		switch threeWay(bok, lok, rok, jsonEq(lv, rv), jsonEq(lv, bv), jsonEq(rv, bv)) {
+		switch threeWay(bok, lok, rok, snapshot.SamePref(k, lv, rv), snapshot.SamePref(k, lv, bv), snapshot.SamePref(k, rv, bv)) {
 		case "l":
 			out[k] = lv
 		case "r":

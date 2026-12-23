@@ -29,7 +29,17 @@ func (e *Engine) buildOnBase(ctx context.Context, st *snapshot.Staged, l layerSp
 // in one canonical form, but a base uploaded by 0.11.0-b.5 or older can hold the raw file: the same rows, other bytes,
 // and no change to report (status --changes, doctor).
 func (e *Engine) sameRows(ctx context.Context, st *snapshot.Staged, man, bm *snapshot.Manifest) {
+	for name, v := range man.Prefs { // a setting that differs in what the browser writes itself only (DESIGN section 78)
+		if b, ok := bm.Prefs[name]; ok && snapshot.SamePref(name, v, b) {
+			man.Prefs[name] = b
+		}
+	}
 	for rel, a := range man.Files {
+		if b, ok := bm.Files[rel]; ok && snapshot.OwnedFile(rel) && !slices.Equal(a.Chunks, b.Chunks) && e.sameOwned(ctx, rel, st.Files[rel], b) {
+			man.Files[rel] = b
+			st.CopyAgain(st.Files[rel])
+			continue
+		}
 		if b, ok := bm.Files[rel]; ok && !slices.Equal(a.Chunks, b.Chunks) && e.equalRows(ctx, st.Files[rel], b) {
 			man.Files[rel] = b
 			st.CopyAgain(st.Files[rel])
@@ -58,6 +68,31 @@ func (e *Engine) sameRows(ctx context.Context, st *snapshot.Staged, man, bm *sna
 			}
 		}
 	}
+}
+
+// sameOwned says whether the file differs from the base's entry in fields the browser owns only.
+func (e *Engine) sameOwned(ctx context.Context, rel string, f *snapshot.StagedFile, base snapshot.FileEntry) bool {
+	if f == nil {
+		return false
+	}
+	path := f.StagePath
+	if path == "" {
+		path = f.SrcPath
+	}
+	is, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	var was []byte
+	for _, id := range base.Chunks {
+		b, err := e.blob(ctx, id)
+		if err != nil {
+			return false
+		}
+		was = append(was, b...)
+	}
+	c := snapshot.OwnedCanon(rel, is)
+	return c != nil && bytes.Equal(c, snapshot.OwnedCanon(rel, was))
 }
 
 // equalRows says whether the staged database holds the same rows as the base's entry. false also when that cannot be
@@ -110,6 +145,9 @@ func (e *Engine) equalRows(ctx context.Context, f *snapshot.StagedFile, base sna
 	}
 	if _, _, err := snapshot.OlderIDB(src, nil); err != nil {
 		return false
+	}
+	if places.SameAcrossSchemas(src, f.StagePath) {
+		return true // opened or merged by a browser of another version (DESIGN section 78)
 	}
 	if places.BackupOwn(src, dst) != nil {
 		return false

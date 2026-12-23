@@ -275,6 +275,17 @@ func writeEntry(in ApplyInput, dst, rel string, e FileEntry, r policy.Result) er
 			return err
 		}
 	}
+	if OwnedFile(rel) { // DESIGN section 78
+		if own, err := os.ReadFile(dst); err == nil {
+			b, err := os.ReadFile(tmpName)
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(tmpName, keepOwnFile(rel, own, b), 0o600); err != nil {
+				return err
+			}
+		}
+	}
 	if err := os.Chmod(tmpName, ClampFileMode(e.Mode)); err != nil {
 		return err
 	}
@@ -302,8 +313,9 @@ func writePrefs(in ApplyInput, res *ApplyResult, uuids map[string]string) error 
 	path := filepath.Join(in.ProfileDir, "prefs.js")
 	merged := prefs.Map{}
 	mode := fs.FileMode(0o600)
+	var old prefs.Map
 	if b, err := os.ReadFile(path); err == nil {
-		old, _, _ := prefs.Parse(b)
+		old, _, _ = prefs.Parse(b)
 		for name, v := range old {
 			t := in.Pol.ClassifyPref(name)
 			if _, applied := in.Layers[t]; t == policy.Exclude || !applied {
@@ -325,6 +337,9 @@ func writePrefs(in ApplyInput, res *ApplyResult, uuids map[string]string) error 
 			t := in.Pol.ClassifyPref(name)
 			if t == policy.Exclude {
 				continue
+			}
+			if own, has := old[name]; has {
+				v = keepOwnPref(name, own, v)
 			}
 			merged[name] = v
 		}

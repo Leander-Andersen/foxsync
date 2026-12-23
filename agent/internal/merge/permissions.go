@@ -53,6 +53,13 @@ func (m *merger) canonFor(path string, e snapshot.FileEntry, ok bool) []byte {
 			}
 		}
 	}
+	if ok && snapshot.OwnedFile(path) { // compared without the fields the browser owns (DESIGN section 78)
+		b, err := m.readFile(e)
+		if err != nil {
+			return nil
+		}
+		return snapshot.OwnedCanon(path, b)
+	}
 	return m.canonDB(e, ok)
 }
 

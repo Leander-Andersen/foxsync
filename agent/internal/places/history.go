@@ -21,8 +21,9 @@ type HistoryStats struct {
 // come from the winner untouched (bookmarks are merged separately, per guid), except that the address bar's input
 // history (moz_inputhistory) and keywords (moz_keywords) of the loser are added too.
 //
-// Both databases must carry the same PRAGMA user_version and it must be in KnownSchemas;
-// otherwise ErrUnknownSchema (or a mismatch error) is returned and the caller falls back to
+// Both databases must carry a PRAGMA user_version that is in KnownSchemas (not necessarily the same one: only columns
+// both sides have are copied, and out keeps the winner's schema); otherwise ErrUnknownSchema is returned and the
+// caller falls back to
 // "later file wins" plus a conflict record. out must not exist. Inputs are only read.
 func MergeHistory(winner, loser, out string) (HistoryStats, error) {
 	var st HistoryStats
@@ -34,11 +35,8 @@ func MergeHistory(winner, loser, out string) (HistoryStats, error) {
 	if err != nil {
 		return st, err
 	}
-	if wv != lv {
-		return st, fmt.Errorf("history schemas differ (%d vs %d)", wv, lv)
-	}
-	if !KnownSchemas[wv] {
-		return st, fmt.Errorf("%w (user_version=%d)", ErrUnknownSchema, wv)
+	if !KnownSchemas[wv] || !KnownSchemas[lv] {
+		return st, fmt.Errorf("%w (user_version=%d and %d)", ErrUnknownSchema, wv, lv)
 	}
 	if err := Backup(winner, out); err != nil {
 		return st, err
@@ -161,7 +159,7 @@ func MergeHistory(winner, loser, out string) (HistoryStats, error) {
 
 	// 2. visits
 	vcols := []string{"visit_date"}
-	for _, c := range []string{"visit_type", "session", "source"} {
+	for _, c := range []string{"visit_type", "session", "source", "userContextId"} {
 		if wvv[c] && lvv[c] {
 			vcols = append(vcols, c)
 		}
