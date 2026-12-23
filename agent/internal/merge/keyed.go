@@ -180,21 +180,6 @@ func (m *merger) keyedFile(path, kind string, bv snapshot.FileEntry, bok bool, l
 		if _, err := ReadContainers(bb); err != nil {
 			bb = nil
 		}
-		canon := func(src []byte) []byte {
-			d, err := ReadContainers(src)
-			if err != nil {
-				return src
-			}
-			d.Canonical()
-			for _, n := range d.Numbers() {
-				d.edit(n, func(jobj) {})
-			}
-			return d.Marshal()
-		}
-		lb, rb = canon(lb), canon(rb)
-		if bb != nil {
-			bb = canon(bb)
-		}
 	}
 	var out []byte
 	m.kAt = [2]int64{lv.MTime, rv.MTime}

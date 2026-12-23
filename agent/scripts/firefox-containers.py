@@ -30,7 +30,7 @@ window.get=async()=>{const o={sw:(await navigator.serviceWorker.getRegistrations
  return o};
 </script>"""
 
-MAKE = """const [name,done]=arguments;const {ContextualIdentityService:C}=ChromeUtils.importESModule('resource://gre/modules/ContextualIdentityService.sys.mjs');
+MAKE = """const [name,done]=arguments;let C;try{C=ChromeUtils.importESModule('resource://gre/modules/ContextualIdentityService.sys.mjs').ContextualIdentityService}catch(e){C=ChromeUtils.importESModule('moz-src:///toolkit/components/contextualidentity/ContextualIdentityService.sys.mjs').ContextualIdentityService}
 if(name)C.create(name,'fingerprint','blue');done(C.getPublicIdentities().filter(i=>i.name).map(i=>[i.name,i.userContextId]))"""
 OPEN = """const [url,id,done]=arguments;const t=gBrowser.addTab(url,{userContextId:id,triggeringPrincipal:Services.scriptSecurityManager.getSystemPrincipal()});
 gBrowser.selectedTab=t;done(true)"""
@@ -103,7 +103,7 @@ def browser(firefox, profile, port, actions, hold=None):
     if os.path.exists(portfile):
         os.remove(portfile)
     home = tempfile.mkdtemp(prefix="ffhome-")
-    env = dict(os.environ, HOME=home, XDG_CACHE_HOME=home + "/c", MOZ_HEADLESS="1", MOZ_DISABLE_AUTO_SAFE_MODE="1")
+    env = dict(os.environ, HOME=home, XDG_CACHE_HOME=home + "/c", MOZ_HEADLESS="1", MOZ_DISABLE_AUTO_SAFE_MODE="1", MOZ_REMOTE_ALLOW_SYSTEM_ACCESS="1")
     env.pop("DISPLAY", None)
     env.pop("WAYLAND_DISPLAY", None)
     p = subprocess.Popen([firefox, "--headless", "--no-remote", "--marionette", "--remote-allow-system-access", "--profile", profile,
