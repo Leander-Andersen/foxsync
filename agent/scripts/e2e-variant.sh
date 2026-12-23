@@ -112,7 +112,7 @@ check "no places.sqlite.corrupt*, user_version still $V, quick_check ok" bash -c
 bm_user $FP/places.sqlite > $SCR/var-bm2.txt
 check "bookmarks survived Firefox (same guids)" diff $SCR/var-bm.txt $SCR/var-bm2.txt
 check "prefs and userChrome still there after Firefox ran; waterfox.* still absent" bash -c "grep -q home.example $FP/prefs.js && grep -q nav-bar $FP/chrome/userChrome.css && ! grep -q waterfox $FP/prefs.js"
-check "Firefox wrote its own compatibility.ini (Firefox install)" grep -q "firefox" $FP/compatibility.ini
+check "Firefox wrote its own compatibility.ini (Firefox install)" bash -c "D=\$(sed -n s/^LastPlatformDir=//p $FP/compatibility.ini); grep -q ^Name=Firefox \"\$D/application.ini\""
 check "second open of an existing variant does not create another" bash -c "FOXSYNC_BROWSER_ARGS=--headless $FS open 'Real profile' --browser firefox --dry-run | grep -vq created"
 echo "##### 5. push the variant: its own native layer"
 $FS push | sc
