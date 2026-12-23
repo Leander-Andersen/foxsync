@@ -417,6 +417,9 @@ func mergeConflictLists(base, remote, local, fresh []snapshot.ConflictEntry, now
 			if c.Auto && !out[i].Auto { // an older agent carried the entry without the new fields
 				out[i].Auto, out[i].Rule, out[i].KeptAt, out[i].OtherAt = c.Auto, c.Rule, c.KeptAt, c.OtherAt
 			}
+			if out[i].Unit == nil { // likewise the other side's storage unit (DESIGN section 76)
+				out[i].Unit = c.Unit
+			}
 			return
 		}
 		seen[k] = len(out)

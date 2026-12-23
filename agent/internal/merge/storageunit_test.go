@@ -40,3 +40,16 @@ func TestAddonDatabaseAndItsBlobsStayTogether(t *testing.T) {
 		}
 	}
 }
+
+// An older agent writes the list again without the entry's storage unit. This computer's own copy still has it, and the
+// merge keeps it, so "use the other side" still swaps the whole unit.
+func TestMergeKeepsTheStorageUnitAnOlderAgentDropped(t *testing.T) {
+	t.Parallel()
+	mine := snapshot.ConflictEntry{Kind: "extension-file", Key: "addon@example.org/idb/1.sqlite", At: 100, Unit: map[string]snapshot.FileEntry{"idb/1.files/2": {Size: 1}}}
+	theirs := mine
+	theirs.Unit = nil
+	got := mergeConflictLists([]snapshot.ConflictEntry{mine}, []snapshot.ConflictEntry{theirs}, []snapshot.ConflictEntry{mine}, nil, 200, 200)
+	if len(got) != 1 || len(got[0].Unit) != 1 {
+		t.Fatalf("got %+v", got)
+	}
+}
