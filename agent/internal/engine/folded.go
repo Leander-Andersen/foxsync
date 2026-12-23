@@ -25,7 +25,8 @@ type foldedEnvelope struct {
 	Manifest json.RawMessage `json:"manifest"`
 }
 
-// saveFolded records L (raw = its marshalled, stamped manifest) as folded into snap, against the real base.
+// saveFolded records L (raw = its marshalled, stamped manifest) as folded into snap, against the real base
+// (orNone for a layer that has none yet).
 func (e *Engine) saveFolded(m state.Mapping, layer, base, snap string, raw []byte) {
 	if base == "" || e.Keys == nil {
 		return

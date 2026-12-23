@@ -187,6 +187,15 @@ func IndexUnchanged(profileDir string, pol *policy.Policy, idx *FileIndex) bool 
 	return err == nil && seen == len(idx.Files)
 }
 
+// CopyAgain keeps the index from standing in for f the next time: it was compared by its rows, which takes a copy.
+func (s *Staged) CopyAgain(f *StagedFile) {
+	for rel, x := range s.byRel {
+		if r := s.rec[rel]; x == f && r != nil {
+			r.NoReuse = true
+		}
+	}
+}
+
 // Index returns the index of this stage; the caller fills Layers and Env. Chunk ids are known
 // only after BuildLayer ran for every layer.
 func (s *Staged) Index(env string) *FileIndex {

@@ -237,6 +237,7 @@ func TestLostBaseKeepsBothAndConverges(t *testing.T) {
 	delete(ms.snaps, s1)
 	ms.mu.Unlock()
 
+	lostBaseSeen.Clear() // logged once per process; the test may run more than once
 	res, err := a.pushStaged(ctx, ma, nil, nil)
 	if err != nil {
 		t.Fatalf("a lost base must not fail the push: %v", err)

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"database/sql"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -139,5 +140,167 @@ func TestOwnWritesAreNoChange(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(r.mb.Path, "native-a.dat")); string(b) != "new" || !strings.Contains(prefsText(t, r.mb), "from A") {
 		t.Fatal("A's changes did not arrive")
+	}
+}
+
+// One layer is merged and applied, the next is only behind. The browser runs while that next layer is downloaded, so
+// after foxsync's own first write: what it saves then must not be written over (DESIGN section 75).
+func TestSecondApplyLeavesWhatWasWrittenDuringTheDownload(t *testing.T) {
+	t.Parallel()
+	r := newStickRig(t)
+	putFile(t, r.ma, "native-a.dat", "old")
+	syncBoth(t, r)
+	joined(t, r)
+	setK(t, r.ma, "from A", time.Minute)
+	putFile(t, r.ma, "native-a.dat", "new from A")
+	syncOne(t, r, r.a, r.ma)
+	writePrefs(t, r.mb, `"k", "orig"`, `"shared.pref", "1"`, `"b.pref", "1"`)
+	wrote := false
+	r.ms.fail = func(_ http.ResponseWriter, q *http.Request) bool {
+		if !wrote && q.Method == "GET" && strings.Contains(q.URL.Path, "/blobs/") && strings.Contains(prefsText(t, r.mb), "from A") {
+			wrote = true
+			putFile(t, r.mb, "native-a.dat", "typed on B")
+		}
+		return false
+	}
+	out := r.b.SyncProfile(r.ctx, r.mb)
+	r.ms.fail = nil
+	if out.Err != nil || !wrote {
+		t.Fatal(out.Err, wrote)
+	}
+	syncBoth(t, r)
+	got, err := os.ReadFile(filepath.Join(r.mb.Path, "native-a.dat"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "typed on B" && len(r.open(t, r.b)) == 0 {
+		t.Fatalf("B has %q, and no conflict says so", got)
+	}
+}
+
+// The synced bookmarks still wait. The browser is open while the sync reads the profile, and closes (saving a setting)
+// before they are written: the restore that writes them must not undo that setting (DESIGN section 75).
+func TestPendingBookmarksLeaveWhatWasSavedAtClose(t *testing.T) {
+	t.Parallel()
+	r := newStickRig(t)
+	writePlaces(t, r.ma, true)
+	syncBoth(t, r)
+	joined(t, r)
+	writePlaces(t, r.mb, false)
+	r.mb.BookmarksPending = true
+	if err := r.b.updateCfg(func(c *state.Config) error { c.SetMapping(r.mb); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	writePrefs(t, r.mb, `"k", "orig"`, `"shared.pref", "1"`, `"b.pref", "1"`)
+	release := holdProfileOpen(t, r.mb.Path)
+	closed := false
+	r.onRequest("POST", "/commits", func() {
+		closed = true
+		writePrefs(t, r.mb, `"k", "saved when closing"`, `"shared.pref", "1"`, `"b.pref", "1"`)
+		release()
+	})
+	out := r.b.SyncProfile(r.ctx, r.mb)
+	r.ms.fail = nil
+	if out.Err != nil || !closed {
+		t.Fatalf("%v, closed meanwhile %v", out.Err, closed)
+	}
+	if got := diskK(t, r.mb); got != "saved when closing" {
+		t.Fatalf("B's disk has k = %q after the sync (%s)", got, out.Note)
+	}
+	if r.b.freshMapping(r.mb).BookmarksPending {
+		t.Errorf("the bookmarks still wait: %s", out.Note)
+	}
+	syncBoth(t, r)
+	if got := diskK(t, r.ma); got != "saved when closing" {
+		t.Errorf("the setting never reached A: %q", got)
+	}
+}
+
+// The same, saved while that push of its own is under way: the restore has its picture and waits for the next round.
+func TestPendingBookmarksWaitForWhatWasSavedDuringTheirPush(t *testing.T) {
+	t.Parallel()
+	r := newStickRig(t)
+	writePlaces(t, r.ma, true)
+	syncBoth(t, r)
+	joined(t, r)
+	writePlaces(t, r.mb, false)
+	r.mb.BookmarksPending = true
+	if err := r.b.updateCfg(func(c *state.Config) error { c.SetMapping(r.mb); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	wrote := false
+	r.onRequest("POST", "/blobs/check", func() {
+		wrote = true
+		writePrefs(t, r.mb, `"k", "saved meanwhile"`, `"shared.pref", "1"`, `"b.pref", "0"`)
+	})
+	err := r.b.applyPendingBookmarks(r.ctx, r.mb)
+	r.ms.fail = nil
+	var ch *ErrChanged
+	if !wrote || !errors.As(err, &ch) {
+		t.Fatalf("written meanwhile %v, want the restore refused: %v", wrote, err)
+	}
+	if got := diskK(t, r.mb); got != "saved meanwhile" {
+		t.Fatalf("B's disk has k = %q", got)
+	}
+}
+
+// Something is saved right after an apply, before the profile is fingerprinted as applied: it must still count as a
+// change of this computer and be sent.
+func TestWriteRightAfterAnApplyIsSent(t *testing.T) {
+	t.Parallel()
+	r := newStickRig(t)
+	putFile(t, r.ma, "native-a.dat", "old")
+	joined(t, r)
+	putFile(t, r.ma, "native-a.dat", "new from A")
+	syncOne(t, r, r.a, r.ma)
+	if _, err := r.b.RestoreProfile(r.ctx, r.mb, RestoreOpts{written: func() { putFile(t, r.mb, "native-a.dat", "typed on B") }}); err != nil {
+		t.Fatal(err)
+	}
+	syncOne(t, r, r.b, r.mb)
+	syncOne(t, r, r.a, r.ma)
+	got, err := os.ReadFile(filepath.Join(r.ma.Path, "native-a.dat"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "typed on B" {
+		t.Fatalf("A has %q: what B saved was never sent", got)
+	}
+}
+
+// A first transfer (merge) is interrupted by a save after its merge was committed. The retry merges on what this
+// computer had sent, so what was saved since is newer than that, not a second value of the same age.
+func TestFirstTransferRetryKeepsWhatWasSavedSince(t *testing.T) {
+	t.Parallel()
+	r := newStickRig(t)
+	syncOne(t, r, r.a, r.ma)
+	if err := r.b.St.SetBase(r.mb.Key(), "common", ""); err != nil {
+		t.Fatal(err)
+	}
+	writePrefs(t, r.mb, `"k", "B's own"`, `"b.only", "1"`)
+	wrote := false
+	r.onRequest("POST", "/commits", func() {
+		wrote = true
+		writePrefs(t, r.mb, `"k", "B's own"`, `"b.only", "changed when closing"`)
+	})
+	_, err := r.b.FirstTransfer(r.ctx, r.mb, state.TransferMerge)
+	r.ms.fail = nil
+	var ch *ErrChanged
+	if !wrote || !errors.As(err, &ch) {
+		t.Fatalf("set-up: written %v, first try %v", wrote, err)
+	}
+	if _, err := r.b.FirstTransfer(r.ctx, r.mb, state.TransferMerge); err != nil {
+		t.Fatal(err)
+	}
+	syncOne(t, r, r.a, r.ma)
+	for dev, m := range map[string]state.Mapping{"A": r.ma, "B": r.mb} {
+		p := prefsText(t, m)
+		if !strings.Contains(p, `"b.only", "changed when closing"`) || !strings.Contains(p, "shared.pref") {
+			t.Errorf("%s:\n%s", dev, p)
+		}
+	}
+	for _, c := range r.open(t, r.b) {
+		if c.Key == "b.only" {
+			t.Errorf("listed as two values: %+v", c)
+		}
 	}
 }

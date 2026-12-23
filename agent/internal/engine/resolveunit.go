@@ -20,6 +20,30 @@ func unitOf(c snapshot.ConflictEntry) (id, unit string) {
 	return id, snapshot.StorageUnit(rel)
 }
 
+// movedUnits lists the picked entries that belong to a storage unit of which at least one picked entry is no longer
+// what was shown (moved). Swapping only the others would leave one database beside the other side's files, so all of
+// them are left.
+func movedUnits(layer string, conflicts []snapshot.ConflictEntry, picks map[string]string, moved func(snapshot.ConflictEntry) bool) map[string]bool {
+	type group struct {
+		id, unit string
+		at       int64
+	}
+	bad := map[group]bool{}
+	for _, c := range conflicts {
+		if id, unit := unitOf(c); unit != "" && picks[conflictID(layer, c)] != "" && moved(c) {
+			bad[group{id, unit, c.At}] = true
+		}
+	}
+	out := map[string]bool{}
+	for _, c := range conflicts {
+		id, unit := unitOf(c)
+		if unit != "" && picks[conflictID(layer, c)] != "" && bad[group{id, unit, c.At}] {
+			out[conflictID(layer, c)] = true
+		}
+	}
+	return out
+}
+
 // unitPicks extends the picks to every entry the same merge recorded for a picked entry's unit.
 func unitPicks(layer string, conflicts []snapshot.ConflictEntry, picks map[string]string) map[string]string {
 	type group struct {

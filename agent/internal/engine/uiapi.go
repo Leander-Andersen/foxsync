@@ -487,7 +487,7 @@ func (e *Engine) resolveConflicts(ctx context.Context, lid, layer, headEcho stri
 		if err != nil {
 			return nil, fmt.Errorf("could not sync %s before resolving: %w", e.localName(m), err)
 		}
-		seen[m.Path] = e.seenAfter(m, pushed)
+		seen[m.Path] = e.seenAfter(pushed)
 	}
 	for attempt := 0; attempt < 3; attempt++ {
 		if head, err = e.API.Head(ctx, lid, layer); err != nil {
@@ -498,6 +498,10 @@ func (e *Engine) resolveConflicts(ctx context.Context, lid, layer, headEcho stri
 			return nil, err
 		}
 		picks := unitPicks(layer, man.Conflicts, picks) // a storage unit is decided as a whole
+		var stay map[string]bool                        // parts of a unit of which another part is not what was shown
+		if shown != nil {
+			stay = movedUnits(layer, man.Conflicts, picks, func(c snapshot.ConflictEntry) bool { return currentHash(man, c) != shown[conflictID(layer, c)] })
+		}
 		var keep, decided []snapshot.ConflictEntry
 		n := 0
 		now := time.Now().Unix()
@@ -511,7 +515,7 @@ func (e *Engine) resolveConflicts(ctx context.Context, lid, layer, headEcho stri
 		var ids []string
 		for _, c := range man.Conflicts {
 			action, ok := picks[conflictID(layer, c)]
-			if ok && shown != nil && currentHash(man, c) != shown[conflictID(layer, c)] {
+			if ok && shown != nil && (stay[conflictID(layer, c)] || currentHash(man, c) != shown[conflictID(layer, c)]) {
 				keep = append(keep, c)
 				continue
 			}

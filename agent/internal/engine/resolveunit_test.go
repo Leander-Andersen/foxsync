@@ -56,3 +56,40 @@ func TestUsingTheOtherSideSwapsTheWholeStorageUnit(t *testing.T) {
 		}
 	}
 }
+
+// "Resolve all" after the add-on saved its database again: its blob file is still what was shown. Swapping that alone
+// would leave the new database beside the other side's blob, so the whole unit is left, and each entry said once.
+func TestResolveAllLeavesTheWholeUnitWhenOnePartChanged(t *testing.T) {
+	t.Parallel()
+	r := newAddonRig(t)
+	blob := func(dev string) string { return filepath.Dir(r.db(dev)) + "/1.files/1" }
+	wrPW(t, r.path("A", ""), blob("A"), "blob of A")
+	r.save("A", "saved-on-A", 1)
+	time.Sleep(1100 * time.Millisecond) // B's is the newer one
+	wrPW(t, r.path("B", ""), blob("B"), "blob of B")
+	r.save("B", "saved-on-B", 1)
+	r.sync("A")
+	r.sync("B")
+	cv, err := r.b.Conflicts(r.ctx, r.mb.LogicalID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	picks := map[string]string{}
+	for _, c := range cv {
+		picks[c.ID] = "keep_other"
+	}
+	if len(cv) < 2 {
+		t.Fatalf("set-up: want the database and the blob file listed, got %+v", cv)
+	}
+	r.save("B", "saved-later-on-B", 1)
+	res, err := r.b.ResolveAll(r.ctx, r.mb.LogicalID, cv, picks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Layers) != 0 || len(res.Changed) != len(cv) || len(res.Left) != 0 || res.Elsewhere != 0 {
+		t.Errorf("%d commits, changed %d, not resolved %d, elsewhere %d; want all %d entries changed and nothing else", len(res.Layers), len(res.Changed), len(res.Left), res.Elsewhere, len(cv))
+	}
+	if got := rdPW(r.path("B", ""), blob("B")); r.saved("B") != "saved-later-on-B" || got != "blob of B" {
+		t.Errorf("B holds %q with blob %q", r.saved("B"), got)
+	}
+}
