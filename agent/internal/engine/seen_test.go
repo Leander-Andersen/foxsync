@@ -3,6 +3,7 @@ package engine
 import (
 	"database/sql"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -110,5 +111,33 @@ func TestApplyLeavesWhatTheBrowserHeldLocked(t *testing.T) {
 	listed := len(r.open(t, r.b))
 	if v != "typed on B" && listed == 0 {
 		t.Fatalf("B has %q, and no conflict says so", v)
+	}
+}
+
+// One layer is merged and applied, the other is only behind: the second apply must not take the first one's writes for
+// the browser's, so one round is enough and one backup per apply is made.
+func TestOwnWritesAreNoChange(t *testing.T) {
+	r := newStickRig(t)
+	native := func(v string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(r.ma.Path, "native-a.dat"), []byte(v), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	native("old")
+	syncBoth(t, r)
+	joined(t, r)
+	setK(t, r.ma, "from A", time.Minute)
+	native("new")
+	if out := r.a.SyncProfile(r.ctx, r.ma); out.Err != nil || out.Conflict != nil {
+		t.Fatal(out.Err, out.Conflict)
+	}
+	writePrefs(t, r.mb, `"k", "orig"`, `"shared.pref", "1"`, `"b.pref", "1"`)
+	out := r.b.syncOnce(r.ctx, r.mb)
+	if out.Err != nil || out.Conflict != nil || out.Applied == nil {
+		t.Fatalf("one round was not enough: %v %v, applied %v", out.Err, out.Conflict, out.Applied)
+	}
+	if b, _ := os.ReadFile(filepath.Join(r.mb.Path, "native-a.dat")); string(b) != "new" || !strings.Contains(prefsText(t, r.mb), "from A") {
+		t.Fatal("A's changes did not arrive")
 	}
 }
