@@ -150,6 +150,7 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 		}
 		jobs = kept
 	}
+	sort.Slice(jobs, func(i, j int) bool { return jobs[i].rel < jobs[j].rel }) // a failed apply fails the same way again
 	// 1. files
 	for _, j := range jobs {
 		dst, err := fsutil.ResolveUnder(in.ProfileDir, j.rel)

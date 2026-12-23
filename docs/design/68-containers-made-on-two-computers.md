@@ -30,6 +30,11 @@ else it gets a fresh one. `containers.json` is written in one write, before ever
 the snapshot lacks and the history never had, so a restore that fails half-way loses none. A container this computer
 pushed on top of, but never had, is added to it while the browser is closed, else carried along in pushes.
 
+**An id is believed only with its name.** An older version merges by number and can put its own container's name on top
+of another one's id. In a file of such a version, an id whose noted name differs from the name (unedited 1-4 excepted:
+those numbers are never given out again) is matched by name first. When no synced container has that name it is a
+rename made on this computer, and the container and its data stay the same one.
+
 **Entries without an id** were written by b.7 or older, or are being linked for the first time. They are matched once,
 with what this computer last synced and then with the newest snapshot: by number and name, else by a name only one has on each side. The id is then made up from number and name, the same on
 every computer, and an id somebody else gave that container wins over it. A lost or unreadable record is rebuilt the same
@@ -72,7 +77,9 @@ a computer still on b.7.
 **A computer still on an older version.** It carries both fields along (checked in a real Firefox: an unknown field in
 `containers.json` survives loading, saving, renaming and removing containers). It still merges by number, so it can put
 its own container's name on top of another one's id. A name that differs from `foxsyncName` is therefore read as two
-containers: the one with the id gets its old name back and the new name becomes a container of its own. A rename made on
+containers: the one with the id gets its old name (or, for one of
+Firefox's own, its `l10nId`) back and the new name becomes a container of its own. This holds for Firefox's own that
+moved above number 4 too. A rename made on
 such a computer so ends as the old name plus one empty container. Its own computer is not protected.
 
 **One container too many** is possible, and only after a lost record, with an older version in the group, or on the
@@ -83,10 +90,18 @@ list; if the ids are lost there before a new version has seen them, its data sta
 which foxsync cannot translate. When numbers differ and such an add-on is enabled, one line appears in the problem
 list of the GUI and CLI.
 
-Limits with Firefox 162: a container of Firefox's own that had to take another number than 1-4 on a computer keeps its
-`l10nId` there; whether 162 still shows its label then is not checked. `siteAssociations` holds local numbers and is not
-translated: foxsync never changes a number the computer already uses.
+**Firefox's own above number 4.** Firefox 162 shows no label for an `l10nId` there and removes it when it updates an
+older list, so such a container gets a real name as soon as its number in the snapshot is above 4: "Personal", "Work",
+"Banking" or "Shopping", in English for every language (foxsync does not know the browser's translations). A computer
+that has it under its own number 1-4 keeps it unnamed, in its own language. One that sits above 4 on a computer while
+its snapshot number is 4 or lower keeps only the `l10nId`; Firefox 162 then shows no name there.
 
-Tests: `merge/containers_test.go`, `engine/containers_162_test.go`, `engine/containers_test.go`, `engine/containers_review_test.go`, `TestFuzzContainers` (odd seeds
+**A container that another computer deleted** takes its site associations with it, as Firefox does.
+
+**Every restore writes files in path order**, so one that fails half-way fails the same way again.
+
+`siteAssociations` holds local numbers and is not translated: foxsync never changes a number the computer already uses.
+
+Tests: `merge/containers_test.go`, `engine/containers_162_test.go`, `engine/containers_update_test.go`, `merge/containerheal_test.go`, `engine/containers_test.go`, `engine/containers_review_test.go`, `TestFuzzContainers` (odd seeds
 have one computer that behaves like an older version, half start as such versions and update one by one; each computer
 runs Firefox 162 or an older one, and one is upgraded half way) and `scripts/e2e-containers.sh` (real Firefox).

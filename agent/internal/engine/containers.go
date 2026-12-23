@@ -153,6 +153,7 @@ func (e *Engine) manifestContainers(ctx context.Context, man *snapshot.Manifest)
 		return nil, nil // damaged: never applied
 	}
 	d.Canonical()
+	d.Label()
 	return d, nil
 }
 
@@ -221,7 +222,7 @@ func match(rec *containerState, disk, ref *merge.ContainerDoc) {
 	}
 	// a file an older version wrote may carry ids: that says which container the number is
 	for _, n := range disk.Numbers() {
-		if at, there := ref.Find(disk.ID(n)); there && open(n) && !taken(disk.ID(n)) {
+		if at, there := ref.Find(disk.ID(n)); there && open(n) && !taken(disk.ID(n)) && !disk.Renamed(n) {
 			take(n, at)
 		}
 	}
@@ -250,6 +251,14 @@ func match(rec *containerState, disk, ref *merge.ContainerDoc) {
 		}
 		if len(there) == 1 && len(here) == 1 {
 			take(n, there[0])
+		}
+	}
+	// a name that differs from the one noted with the id is another container's when some computer has that name (above);
+	// one nobody has is a rename made here, and the container stays the same one
+	for _, n := range disk.Numbers() {
+		if at, there := ref.Find(disk.ID(n)); there && open(n) && !taken(disk.ID(n)) && disk.Renamed(n) &&
+			!slices.ContainsFunc(ref.Numbers(), func(o int64) bool { return disk.SameName(n, ref, o) }) {
+			take(n, at)
 		}
 	}
 }
@@ -411,6 +420,8 @@ func (e *Engine) translateStaged(m state.Mapping, st *snapshot.Staged, rec conta
 			doc.SetID(n, id)
 		}
 		doc.Translate(rec.Synced)
+		doc.Label()
+		doc.Stamp(true)
 		doc.Raise(rec.Top) // a number another computer used is not given out again
 		if err := st.Rewrite(containersFile, func([]byte) ([]byte, error) { return doc.Marshal(), nil }); err != nil {
 			return err

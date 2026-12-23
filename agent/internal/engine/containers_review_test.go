@@ -445,3 +445,24 @@ func (w *ctWorld) headList() string {
 	}
 	return string(doc.Marshal())
 }
+
+// The same change made on two computers at different times is one snapshot: a file's time alone is nothing to commit.
+func TestSameChangeAtAnotherTimeIsNotCommittedAgain(t *testing.T) {
+	w := newCtWorld(t, 2)
+	w.css(0, "x{}")
+	w.sync(0)
+	w.restore(1, "")
+	w.sync(1, 0, 1)
+	for i, age := range []time.Duration{time.Hour, time.Minute} {
+		w.css(i, "y{}")
+		at := time.Now().Add(-age)
+		if err := os.Chtimes(filepath.Join(w.d[i].m.Path, "chrome", "userChrome.css"), at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n := w.srv.n
+	w.sync(0, 1, 0, 1)
+	if w.srv.n != n+1 {
+		t.Errorf("%d commits for one change", w.srv.n-n)
+	}
+}

@@ -112,6 +112,8 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 			return "", &renumberedError{res.Renumber}
 		}
 		addListed(res, c.Listed)
+		// what the head holds too keeps the head's file times, as in a push: a time alone is nothing to commit
+		res.Manifest.Stabilise(remoteM)
 		gens := []int64{remoteM.Gen}
 		if baseM != nil {
 			gens = append(gens, baseM.Gen)

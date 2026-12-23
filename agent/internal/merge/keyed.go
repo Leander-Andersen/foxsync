@@ -57,6 +57,10 @@ func (m *merger) mergeContainers(b, l, r []byte) ([]byte, error) {
 	// by id: after this a number means one container in all three, so the entries are merged by number
 	ren := map[int64]int64{}
 	if !m.o.PlainContainers {
+		for _, d := range docs { // one form: an older version sends what its own Firefox wrote
+			d.Canonical()
+			d.Label()
+		}
 		base.Identify(nil, true)
 		local.Identify(base, true)
 		remote.Identify(base, true)
@@ -65,6 +69,7 @@ func (m *merger) mergeContainers(b, l, r []byte) ([]byte, error) {
 		fresh := func() int64 { top++; return top }
 		ren = Align(local, remote, base, fresh)
 		local.Renumber(ren)
+		local.Label()
 		base.follow(local, remote)
 		for _, d := range docs {
 			d.Stamp(false)

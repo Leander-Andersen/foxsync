@@ -164,8 +164,8 @@ func (d *ContainerDoc) Identify(base *ContainerDoc, heal bool) {
 	for _, n := range d.Numbers() {
 		id, noted, name := d.ID(n), d.named(n), d.name(n)
 		switch {
-		case id != "" && noted != "" && noted != name && heal && strings.HasPrefix(noted, "n:"):
-			d.split(n, id, strings.TrimPrefix(noted, "n:"), fresh)
+		case heal && id != "" && !Reserved(n) && d.Renamed(n):
+			d.split(n, id, noted, fresh)
 		case id == "":
 			covered := ""
 			if id = d.DefaultID(n); id == "" && base != nil && base.Has(n) {
@@ -206,11 +206,24 @@ func (d *ContainerDoc) split(n int64, id, old string, fresh func() int64) {
 	d.Add(b)
 	d.SetID(to, weakID(n, newName))
 	o["userContextId"] = json.RawMessage(strconv.FormatInt(n, 10))
-	o["name"], _ = json.Marshal(old)
+	delete(o, "name")
 	delete(o, "l10nId")
 	delete(o, "l10nID")
+	if l10n, own := strings.CutPrefix(old, "l:"); own {
+		o["l10nId"], _ = json.Marshal(l10n)
+	} else {
+		o["name"], _ = json.Marshal(strings.TrimPrefix(old, "n:"))
+	}
 	d.ids[n], _ = json.Marshal(o)
 	d.SetID(n, id)
+	d.Label()
+}
+
+// Renamed says whether the name differs from the one noted with the id in a way that can mean two containers: an older
+// version merges by number. 1-4 are never given out again, so a new name on an unedited one of those is a real rename.
+func (d *ContainerDoc) Renamed(n int64) bool {
+	noted := d.named(n)
+	return noted != "" && noted != d.name(n) && (n > lastDefault || strings.HasPrefix(noted, "n:"))
 }
 
 // follow gives the containers of an older version the number they have now, so that only real changes count. One that

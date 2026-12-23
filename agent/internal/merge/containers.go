@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // reservedContext: Firefox numbers its hidden containers from 4294967295 downwards. They are never renumbered.
@@ -114,6 +115,37 @@ func (d *ContainerDoc) Canonical() {
 	delete(d.top, sitesKey)
 }
 
+// defaultNames is what Firefox's own containers are called once they need a name of their own, in every language.
+var defaultNames = map[string]string{
+	"user-context-personal": "Personal", "user-context-work": "Work",
+	"user-context-banking": "Banking", "user-context-shopping": "Shopping",
+}
+
+// Label gives one of Firefox's own containers that sits above 4 a real name: Firefox 162 shows nothing for an l10nId
+// there, and takes it out when it brings an older list up to date. d must have the numbers of a snapshot.
+func (d *ContainerDoc) Label() {
+	for _, n := range d.Numbers() {
+		if noName, _ := d.bare(n); n <= lastDefault || !noName {
+			continue
+		}
+		noted := d.named(n)
+		own := d.name(n)
+		l10n, ok := strings.CutPrefix(own, "l:")
+		name := defaultNames[l10n]
+		if !ok || name == "" {
+			continue
+		}
+		d.edit(n, func(o jobj) {
+			o["name"], _ = json.Marshal(name)
+			delete(o, "l10nId")
+			delete(o, "l10nID")
+			if noted == own {
+				o[nameField], _ = json.Marshal("n:" + name)
+			}
+		})
+	}
+}
+
 // LocalForm turns d into what the browser that wrote old knows: its file version, its form of its own containers and
 // its own site associations.
 func (d *ContainerDoc) LocalForm(old *ContainerDoc) {
@@ -125,6 +157,16 @@ func (d *ContainerDoc) LocalForm(old *ContainerDoc) {
 			plain = noL10n
 			break
 		}
+	}
+	// one that was named for its number in the snapshot is Firefox's own again where this computer has it at home
+	for _, n := range d.Numbers() {
+		if noName, _ := old.bare(n); n > lastDefault || !noName || d.name(n) != "n:"+defaultNames[defaultL10n[n]] {
+			continue
+		}
+		d.edit(n, func(o jobj) {
+			delete(o, "name")
+			o["l10nId"], _ = json.Marshal(defaultL10n[n])
+		})
 	}
 	for _, n := range d.Numbers() {
 		if noName, _ := d.bare(n); plain && n <= lastDefault && noName {
@@ -140,6 +182,24 @@ func (d *ContainerDoc) LocalForm(old *ContainerDoc) {
 		} else {
 			delete(d.top, k)
 		}
+	}
+	// as the browser does when it deletes a container: no site stays tied to one that is gone
+	var sites map[string]json.RawMessage
+	if json.Unmarshal(d.top[sitesKey], &sites) != nil {
+		return
+	}
+	dropped := false
+	for host, raw := range sites {
+		var to struct {
+			N int64 `json:"userContextId"`
+		}
+		if json.Unmarshal(raw, &to) == nil && old.ids[to.N] != nil && d.ids[to.N] == nil {
+			delete(sites, host)
+			dropped = true
+		}
+	}
+	if dropped {
+		d.top[sitesKey], _ = json.Marshal(sites)
 	}
 }
 
