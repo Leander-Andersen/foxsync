@@ -293,7 +293,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	switch {
 	case !forced && baseM != nil && !merge.ListsSkipped(baseM, man) && e.sameAsBase(m, l.Name, base, raw, baseRaw, folded != nil):
 		// no local change since base
-		if head != "" && head != base {
+		if head != "" && (head != base || folded != nil) { // folded with the base as the head: see below
 			res.Status = StBehind
 			res.Detail = "remote has a newer snapshot"
 		} else {
@@ -308,6 +308,10 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 		}
 		return res, nil
 	}
+
+	// A merge that had nothing to add to the head left the base as it was, and this disk without what the head has: a plain
+	// commit on that base would undo it (remove a file that is only missing here, bring back one deleted elsewhere).
+	forced = forced || folded != nil && head != "" && head == base
 
 	// Something goes up: databases the base holds in the newer format go in the form every browser reads (section 77).
 	// What is held stays the base's.

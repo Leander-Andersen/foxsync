@@ -2,7 +2,9 @@ package engine
 
 import (
 	"context"
+	"strings"
 
+	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
 )
 
@@ -45,6 +47,9 @@ func (e *Engine) settlePending(ctx context.Context, m state.Mapping, layer, base
 			return err // not known yet: ask again next time rather than guess
 		}
 		if s.ManifestBlob == rec.Snapshot {
+			if err := e.settleReceived(ctx, m, layer, base, man); err != nil {
+				return err
+			}
 			if e.Keys.BlobID(raw) == rec.Snapshot { // a plain push: the snapshot is this computer's own state
 				if err := e.St.SetBase(m.Key(), layer, cur); err != nil {
 					return err
@@ -62,4 +67,28 @@ func (e *Engine) settlePending(ctx context.Context, m state.Mapping, layer, base
 	}
 	e.dropPending(m, layer)
 	return nil
+}
+
+// settleReceived does for the record of what was never received (DESIGN section 60) what the answer would have done: what
+// this computer's side of the commit (man) held differently from its base is in the history now.
+func (e *Engine) settleReceived(ctx context.Context, m state.Mapping, layer, base string, man *snapshot.Manifest) error {
+	had, err := e.received(m, layer)
+	if err != nil || len(had.parts) == 0 {
+		return err
+	}
+	baseM, _ := e.loadFolded(m, layer, orNone(base))
+	if baseM == nil && base != "" {
+		if _, _, baseM, err = e.LoadManifest(ctx, m.LogicalID, layer, base); err != nil {
+			if snapshotUnreadable(err) {
+				return nil
+			}
+			return err
+		}
+	}
+	for key := range had.parts {
+		if !strings.HasPrefix(key, heldPrefix) && !snapshot.SamePart(key, man.Part(key), baseM.Part(key)) {
+			had.parts[key] = man.Part(key)
+		}
+	}
+	return e.setReceived(m, layer, had.parts)
 }

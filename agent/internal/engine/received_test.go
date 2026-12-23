@@ -429,19 +429,7 @@ func TestAFailedRequestWhileApplying(t *testing.T) {
 				}
 			}
 		}
-		for _, layer := range []string{"common", "firefox"} {
-			head, err := a.e.API.Head(w.ctx, a.m.LogicalID, layer)
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, _, man, err := a.e.LoadManifest(w.ctx, a.m.LogicalID, layer, head)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, c := range man.Conflicts {
-				t.Errorf("request %d failed: conflict %s %s, though only one computer changed it", n, c.Kind, c.Key)
-			}
-		}
+		w.noConflicts()
 	})
 }
 
@@ -493,6 +481,114 @@ func eachRequest(t *testing.T, most int, f func(t *testing.T, n int)) {
 		t.Run(strconv.Itoa(n), func(t *testing.T) {
 			t.Parallel()
 			f(t, n)
+		})
+	}
+}
+
+func (w *fzWorld) noConflicts() {
+	w.t.Helper()
+	a := w.d[0]
+	for _, layer := range []string{"common", "firefox"} {
+		head, err := a.e.API.Head(w.ctx, a.m.LogicalID, layer)
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		_, _, man, err := a.e.LoadManifest(w.ctx, a.m.LogicalID, layer, head)
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		for _, c := range man.Conflicts {
+			w.t.Errorf("conflict %s %s, though only one computer changed it", c.Kind, c.Key)
+		}
+	}
+}
+
+// The change of a file that had been kept is stored, but the answer is lost: the next change here follows on it.
+func TestAKeptFileAndALostAnswer(t *testing.T) {
+	for _, item := range []string{"addonfile-b", "note-b"} {
+		w := keptWorld(t)
+		a, b := w.d[0], w.d[1]
+		it := w.item(item)
+		p := filepath.Join(b.m.Path, filepath.FromSlash(it.disk()))
+		had, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		outgrow(t, p)
+		w.write(a, w.item("bookmark-all"), "w1")
+		w.write(a, w.item("note-all"), "w1")
+		w.round(a)
+		w.wantKept(w.round(b), it.disk())
+		w.put(b, it.disk(), had)
+		w.write(b, it, "w2")
+		w.drop = "B"
+		b.e.SyncProfile(w.ctx, b.m)
+		if w.drop != "" {
+			t.Fatal("no commit was stored")
+		}
+		w.write(b, it, "w3")
+		w.round(b)
+		w.round(a)
+		if got := w.read(a)[item]; got != "w3" {
+			t.Errorf("%s is %q on the other computer", item, got)
+		}
+		w.noConflicts()
+	}
+}
+
+// A file that was kept is deleted on the other computer. It is small again here while the browser is open: the merge has
+// nothing to add to the head, and what the head has must still come, however this computer goes on.
+func TestAMergeThatAddsNothingIsStillApplied(t *testing.T) {
+	for _, mode := range []string{"closed later", "a quiet round between", "saved before it closes"} {
+		t.Run(mode, func(t *testing.T) {
+			w := keptWorld(t)
+			a, b := w.d[0], w.d[1]
+			it := w.item("note-all")
+			p := filepath.Join(b.m.Path, filepath.FromSlash(it.disk()))
+			had, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			outgrow(t, p)
+			w.write(a, it, fzGone)
+			w.round(a)
+			w.wantKept(w.round(b), it.disk())
+			w.write(b, w.item("bookmark-c"), "w1") // its places.sqlite is the head's then: nothing else is left to send
+			w.round(b)
+			w.put(b, it.disk(), had)
+			head, _ := b.e.API.Head(w.ctx, b.m.LogicalID, it.layer)
+			closeBrowser := holdProfileOpen(t, b.m.Path)
+			w.round(b)
+			if now, _ := b.e.API.Head(w.ctx, b.m.LogicalID, it.layer); now != head {
+				t.Fatal("something was sent: this does not test a merge that adds nothing")
+			}
+			switch mode {
+			case "a quiet round between": // the second of them does not even read the files (index.go)
+				time.Sleep(2100 * time.Millisecond) // a file written just now is always read again
+				w.round(b)
+				if _, ok := b.e.fastUnchanged(w.ctx, b.m, b.e.loadIndex(b.m)); !ok {
+					t.Fatal("the files are read again: this does not test the shortcut")
+				}
+				w.round(b)
+			case "saved before it closes":
+				w.write(b, w.item("note-c"), "w3")
+				w.round(b)
+				w.round(a)
+			}
+			closeBrowser()
+			w.round(b)
+			w.round(a)
+			for i, d := range w.d[:2] {
+				if got := w.read(d)[it.name]; got != fzGone {
+					t.Errorf("computer %d has the deleted file again: %q", i, got)
+				}
+			}
+			for _, r := range w.round(b).Pushed {
+				if r.Status != StUnchanged {
+					t.Errorf("not settled: %s %s", r.Layer, r.Status)
+				}
+			}
+			w.noConflicts()
 		})
 	}
 }

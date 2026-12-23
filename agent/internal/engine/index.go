@@ -84,6 +84,12 @@ func (e *Engine) fastUnchanged(ctx context.Context, m state.Mapping, idx *snapsh
 		case head != "" && head != note.Base:
 			r.Status = StBehind
 			r.Detail = "remote has a newer snapshot"
+		case head != "":
+			// a merge that had nothing to add to the head and is not on this disk yet (see pushLayer)
+			if folded, _ := e.loadFolded(m, l.Name, note.Base); folded != nil {
+				r.Status = StBehind
+				r.Detail = "remote has a newer snapshot"
+			}
 		}
 		out = append(out, r)
 	}
