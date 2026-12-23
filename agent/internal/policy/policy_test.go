@@ -181,6 +181,7 @@ func TestNoiseExclusionsCaseInsensitive(t *testing.T) {
 	p := Embedded()
 	for _, n := range []string{
 		"browser.safebrowsing.provider.google4.lastupdatetime", "browser.safebrowsing.provider.mozilla.nextupdatetime",
+		"browser.safebrowsing.provider.google5.nextupdatetime.goog-downloadwhite-proto",
 		"browser.safebrowsing.provider.google.lastUpdateTime", "services.settings.last_update_seconds",
 		"services.settings.last_etag", "services.settings.clock_skew_seconds", "places.database.lastMaintenance",
 		"privacy.purge_trackers.last_purge", "browser.sessionstore.upgradeBackup.latestBuildID",

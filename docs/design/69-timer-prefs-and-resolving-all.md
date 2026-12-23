@@ -2,7 +2,8 @@
 
 **Timer prefs.** Excluded from sync (policy 4): `services.settings.*.last_check`, `extensions.getAddons.cache.lastUpdate`,
 `browser.region.update.updated`, `browser.contextual-services.contextId.timestamp-in-seconds`,
-`captchadetection.lastSubmission`, `browser.startup.couldRestoreSession.count`. The browser writes them by itself, so two
+`captchadetection.lastSubmission`, `browser.startup.couldRestoreSession.count`, and the Safe Browsing `nextupdatetime`
+prefs that Firefox 162 keeps per list. The browser writes them by itself, so two
 computers always differ.
 
 A synced profile that still lists an excluded pref loses it with the next push of an updated computer: one commit per

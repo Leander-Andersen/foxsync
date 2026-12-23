@@ -13,7 +13,8 @@ H = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(H, "..", ".."))
 ROOT = os.path.abspath(os.environ.get("FOXSYNC_SOAK_DIR", "/tmp/foxsync-soak-%d" % os.getuid()))
 BASE = int(os.environ.get("FOXSYNC_SOAK_PORT_BASE", "24000"))
-FIREFOX = os.environ.get("FOXSYNC_FIREFOX_BIN", "/usr/local/bin/firefox-esr")
+# one Firefox, or several separated by ":" (the computers take turns: people have different versions)
+FIREFOX = os.environ.get("FOXSYNC_FIREFOX_BIN", "/usr/local/bin/firefox-esr").split(":")
 NEW = os.path.join(ROOT, "bin", "foxsync")
 ADDON = "soak@example.org"
 OLDVERSIONS = ["v0.11.0-b.5", "v0.11.0-b.6"]
@@ -53,7 +54,9 @@ const f=e=>{if(e.data&&e.data.soakr===id){window.removeEventListener('message',f
 if(!document.documentElement.dataset.soak)return done({err:'add-on not running'});window.postMessage({soak:msg,id},'*')})();
 setTimeout(()=>done({err:'add-on did not answer'}),15000);"""
 CHROME = """const [op,a,done]=arguments;(async()=>{
-const {ContextualIdentityService:C}=ChromeUtils.importESModule('resource://gre/modules/ContextualIdentityService.sys.mjs');
+const CI='ContextualIdentityService.sys.mjs';let M;try{M=ChromeUtils.importESModule('resource://gre/modules/'+CI)}
+catch(e){M=ChromeUtils.importESModule('moz-src:///toolkit/components/contextualidentity/'+CI)}  /* moved after ESR 153 */
+const C=M.ContextualIdentityService;
 const B=PlacesUtils.bookmarks,P=Services.prefs;
 if(op==='bm_add')await B.insert({parentGuid:B.unfiledGuid,guid:a.guid,title:a.v,url:'https://example.org/'+a.guid});
 if(op==='bm_set')await B.update({guid:a.guid,title:a.v});
@@ -195,6 +198,7 @@ class Computer:
         self.profile = os.path.join(self.home, ".mozilla/firefox/p%s.default" % name.lower())
         self.uuid = "%s-1111-4111-8111-%s" % (str(i) * 8, str(i) * 12)
         self.bin, self.version = NEW, "current"
+        self.firefox = FIREFOX[(i + w.lane) % len(FIREFOX)]
         self.ff = self.m = self.daemon = None
         self.opfs_dead = False
         self.local = {}      # never synced: what must still be there
@@ -244,9 +248,12 @@ class Computer:
         if os.path.exists(portfile):
             os.remove(portfile)
         self.reset_port()
-        env = dict(self.env(), MOZ_HEADLESS="1", MOZ_DISABLE_AUTO_SAFE_MODE="1", HOME=self.w.dir + "/ffhome-" + self.name)
+        # the port as an environment setting too: a daemon may write another computer's prefs.js, with a port that is
+        # taken, between the line above and Firefox reading it, and then Firefox quits at once (code 0)
+        env = dict(self.env(), MOZ_HEADLESS="1", MOZ_REMOTE_ALLOW_SYSTEM_ACCESS="1", MOZ_MARIONETTE_PREF_STATE_ACROSS_RESTARTS='{"marionette.port":0}',
+                   MOZ_DISABLE_AUTO_SAFE_MODE="1", HOME=self.w.dir + "/ffhome-" + self.name)
         os.makedirs(env["HOME"], exist_ok=True)
-        self.ff = subprocess.Popen([FIREFOX, "--headless", "--no-remote", "--marionette", "--remote-allow-system-access",
+        self.ff = subprocess.Popen([self.firefox, "--headless", "--no-remote", "--marionette", "--remote-allow-system-access",
                                     "--profile", self.profile, "about:blank"], env=env, stdout=open(self.home + "/firefox.log", "a"),
                                    stderr=subprocess.STDOUT, start_new_session=True)
         for _ in range(600):

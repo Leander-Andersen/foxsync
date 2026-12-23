@@ -12,3 +12,6 @@ check agreement, quiet uploads and `doctor`. `--seed S` replays one world (timin
 world, NOTE does not; notes in `KNOWN` are listed but do not make the run red) are saved under `$FOXSYNC_SOAK_DIR/failures` with profiles, logs and `actions.log`.
 Not covered: Chromium, Waterfox, history, logins/cookies, a second add-on, add-on removal/update, releases/self-update.
 
+**Several Firefox versions.** `FOXSYNC_FIREFOX_BIN=<esr>:<new>` gives the computers of a world different versions in turn.
+A plain release Firefox does not load the unsigned test add-on; use Mozilla's add-on developer build of the release
+(`gecko.v2.mozilla-release.latest.firefox.linux64-add-on-devel`).
