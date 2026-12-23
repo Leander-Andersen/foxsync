@@ -2,6 +2,7 @@ package engine
 
 import (
 	"database/sql"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -212,5 +213,33 @@ func TestPendingBookmarksLeaveWhatWasSavedAtClose(t *testing.T) {
 	syncBoth(t, r)
 	if got := diskK(t, r.ma); got != "saved when closing" {
 		t.Errorf("the setting never reached A: %q", got)
+	}
+}
+
+// The same, saved while that push of its own is under way: the restore has its picture and waits for the next round.
+func TestPendingBookmarksWaitForWhatWasSavedDuringTheirPush(t *testing.T) {
+	t.Parallel()
+	r := newStickRig(t)
+	writePlaces(t, r.ma, true)
+	syncBoth(t, r)
+	joined(t, r)
+	writePlaces(t, r.mb, false)
+	r.mb.BookmarksPending = true
+	if err := r.b.updateCfg(func(c *state.Config) error { c.SetMapping(r.mb); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	wrote := false
+	r.onRequest("POST", "/blobs/check", func() {
+		wrote = true
+		writePrefs(t, r.mb, `"k", "saved meanwhile"`, `"shared.pref", "1"`, `"b.pref", "0"`)
+	})
+	err := r.b.applyPendingBookmarks(r.ctx, r.mb)
+	r.ms.fail = nil
+	var ch *ErrChanged
+	if !wrote || !errors.As(err, &ch) {
+		t.Fatalf("written meanwhile %v, want the restore refused: %v", wrote, err)
+	}
+	if got := diskK(t, r.mb); got != "saved meanwhile" {
+		t.Fatalf("B's disk has k = %q", got)
 	}
 }
