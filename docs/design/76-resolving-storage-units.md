@@ -9,6 +9,8 @@ computer, because the stray file synced on.
   by storage path. Its chunks are kept alive like those of the entry's own loser.
 - A pick on any entry of a unit applies to all entries the same merge recorded for it, and `keep_other` replaces the
   unit with exactly the recorded files (the latest merge's, when several are decided at once).
+- `foxsync conflicts resolve` leaves an entry whose value in use is no longer the one it showed. For a unit that
+  counts for all its entries: when one of them changed, none is swapped, and each is reported as changed meanwhile.
 - Entries written by older agents have no `unit` and swap file by file as before. An older agent that re-writes the
   list drops the field.
 - Stray files that are already in a profile stay: foxsync does not judge stored data. Firefox removes the one in its
