@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 
-	"foxsync/internal/extcompat"
 	"foxsync/internal/fsutil"
 	"foxsync/internal/policy"
 	"foxsync/internal/testknob"
@@ -41,6 +40,7 @@ func addonIDB(rel string) (db, id string, ok bool) {
 // index stands in for was brought there when it was staged; its value files are only looked at again when one of them
 // was copied anew.
 func (s *Staged) olderStorage(profileDir string, files map[string]*StagedFile) error {
+	rels := map[string]string{} // staged file -> its path, per database below
 	if testknob.On() && os.Getenv("FOXSYNC_TEST_IDB_AS_IS") == "1" {
 		return nil // stands in for an older agent, which uploads what the browser wrote
 	}
@@ -51,6 +51,7 @@ func (s *Staged) olderStorage(profileDir string, files map[string]*StagedFile) e
 				units[db] = map[string]*StagedFile{}
 			}
 			units[db][id] = f
+			rels[db+"\x00"+id] = rel
 		}
 	}
 	for dbRel, staged := range units {
@@ -65,7 +66,12 @@ func (s *Staged) olderStorage(profileDir string, files map[string]*StagedFile) e
 			before := sizesAndTimes(staged)
 			ok, _, err := OlderIDB(db.StagePath, get)
 			if err != nil {
-				return fmt.Errorf("bring %s to the older database format: %w", dbRel, err)
+				// the copy may be half translated: nothing of the database goes into this snapshot, the base's is carried
+				s.skip(dbRel, db.Target, "could not be brought to the older database format: "+oneLineReason(err))
+				for id := range staged {
+					delete(files, rels[dbRel+"\x00"+id])
+				}
+				continue
 			}
 			if ok {
 				after := sizesAndTimes(staged)
@@ -138,14 +144,11 @@ func liveValues(path string) map[string]bool {
 	return out
 }
 
-// canRead says whether the browser of the profile reads a database in a form foxsync does not know: one of its own
-// databases has that layout (and value version) already, or, for what Firefox 161 writes, it last ran as 161 or later.
-func canRead(profileDir string, f IDBFormat) bool {
-	if f.Layout <= idbLayoutNew && f.Version <= cloneVersion {
-		major, _, _ := strings.Cut(extcompat.PlatformVersion(profileDir), ".")
-		if n, _ := strconv.Atoi(major); n >= 161 {
-			return true
-		}
+// Readable says whether the browser of the profile reads a database in the form f: every known form, and a newer one
+// when one of its own databases has that layout (and value version) already.
+func Readable(profileDir string, f IDBFormat) bool {
+	if !f.Newer() {
+		return true
 	}
 	dbs, _ := filepath.Glob(filepath.Join(profileDir, "storage", "*", "*", "idb", "*.sqlite"))
 	layout, version := false, f.Version <= cloneVersion
@@ -168,18 +171,26 @@ func canRead(profileDir string, f IDBFormat) bool {
 	return layout && version
 }
 
+// HeldUnit is a database an apply did not write: the profile keeps its own (DESIGN section 77).
+type HeldUnit struct {
+	ID, Name string // the add-on
+	Unit     string // StorageUnit of its storage keys
+	Format   IDBFormat
+	Failed   bool // it could not be brought to the older form
+}
+
 type idbPart struct {
 	key, rel, dst string
 	entry         FileEntry
 }
 
 // writeIDB writes one database and its files: all of them into a folder of their own first, brought to the older form
-// there, then moved into place. held: the database is in a form the browser of this profile may not read; nothing of it
-// was written.
-func writeIDB(in ApplyInput, parts []idbPart) (held bool, err error) {
+// there, then moved into place. held (not nil): the database is in a form the browser of this profile may not read, or
+// could not be translated; nothing of it was written.
+func writeIDB(in ApplyInput, parts []idbPart) (held *HeldUnit, err error) {
 	tmp, err := os.MkdirTemp(in.ProfileDir, ".foxsync-tmp-")
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	defer os.RemoveAll(tmp)
 	at := make([]string, len(parts))
@@ -188,7 +199,7 @@ func writeIDB(in ApplyInput, parts []idbPart) (held bool, err error) {
 	for i, p := range parts {
 		at[i] = filepath.Join(tmp, strconv.Itoa(i))
 		if err := writeEntry(in, at[i], p.rel, p.entry, policy.Result{}); err != nil {
-			return false, err
+			return nil, err
 		}
 		if _, id, ok := addonIDB(p.rel); ok && id != "" {
 			ids[id] = at[i]
@@ -200,10 +211,13 @@ func writeIDB(in ApplyInput, parts []idbPart) (held bool, err error) {
 		mt, _ := os.Stat(db)
 		_, f, err := OlderIDB(db, func(id string) string { return ids[id] })
 		if err != nil {
-			return false, err
+			if in.warn != nil {
+				in.warn("could not bring " + parts[0].rel + " to the older database format: " + oneLineReason(err))
+			}
+			return &HeldUnit{Failed: true}, nil
 		}
-		if f.newer() && !canRead(in.ProfileDir, f) {
-			return true, nil
+		if !Readable(in.ProfileDir, f) {
+			return &HeldUnit{Format: f}, nil
 		}
 		if mt != nil {
 			_ = os.Chtimes(db, mt.ModTime(), mt.ModTime())
@@ -216,13 +230,24 @@ func writeIDB(in ApplyInput, parts []idbPart) (held bool, err error) {
 			}
 		}
 		if err := os.Chtimes(at[i], timeUnix(p.entry.MTime), timeUnix(p.entry.MTime)); err != nil {
-			return false, err
+			return nil, err
 		}
 		if err := fsutil.Rename(at[i], p.dst); err != nil {
-			return false, err
+			return nil, err
 		}
 	}
-	return false, nil
+	return nil, nil
+}
+
+// RemoveLeftovers removes the folders a restore that was cut off (crash, power) left in a profile. The browser must be
+// closed and the profile locked: a restore under way uses such a folder.
+func RemoveLeftovers(profileDir string) {
+	ents, _ := os.ReadDir(profileDir)
+	for _, de := range ents {
+		if de.IsDir() && strings.HasPrefix(de.Name(), ".foxsync-tmp-") {
+			_ = os.RemoveAll(filepath.Join(profileDir, de.Name()))
+		}
+	}
 }
 
 // addonName is what the add-on calls itself, for a warning.

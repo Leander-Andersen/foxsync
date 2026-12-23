@@ -177,8 +177,6 @@ func TestOlderIDBLeavesWhatItDoesNotKnow(t *testing.T) {
 	}{
 		"a newer layout":        {28, 9, nil, true},
 		"a newer value version": {27, 10, nil, true},
-		"a damaged value":       {27, 9, []byte("\xff\xff\xff"), true},
-		"no header":             {26, 9, snappy.Encode(nil, []byte("something else")), false},
 	} {
 		db := makeIDB(t, t.TempDir(), c.layout, c.version, c.small)
 		before, _ := os.ReadFile(db)
@@ -186,8 +184,28 @@ func TestOlderIDBLeavesWhatItDoesNotKnow(t *testing.T) {
 		changed, f, err := OlderIDB(db, fileFor(db))
 		after, _ := os.ReadFile(db)
 		bigAfter, _ := os.ReadFile(fileFor(db)("2"))
-		if changed || err != nil || !bytes.Equal(before, after) || !bytes.Equal(big, bigAfter) || f.newer() != c.newer {
-			t.Error(name, changed, err, f, f.newer())
+		if changed || err != nil || !bytes.Equal(before, after) || !bytes.Equal(big, bigAfter) || f.Newer() != c.newer {
+			t.Error(name, changed, err, f, f.Newer())
+		}
+	}
+}
+
+// A value that is not understood stays as it is and holds nothing back: everything else is translated.
+func TestOlderIDBTranslatesAroundAValueItDoesNotKnow(t *testing.T) {
+	for name, small := range map[string][]byte{"damaged": []byte("\xff\xff\xff"), "no header": snappy.Encode(nil, []byte("something else"))} {
+		db := makeIDB(t, t.TempDir(), 27, 9, small)
+		changed, f, err := OlderIDB(db, fileFor(db))
+		d, oerr := sql.Open("sqlite", db)
+		if oerr != nil {
+			t.Fatal(oerr)
+		}
+		var uv int
+		var data []byte
+		_ = d.QueryRow(`PRAGMA user_version`).Scan(&uv)
+		_ = d.QueryRow(`SELECT data FROM object_data WHERE key=x'01'`).Scan(&data)
+		d.Close()
+		if !changed || err != nil || f.Newer() || uv>>4 != 26 || !bytes.Equal(data, small) || !bytes.Equal(unframed(t, fileFor(db)("2")), cloneValue(0, 200000)) {
+			t.Error(name, changed, err, f, uv>>4)
 		}
 	}
 }
@@ -242,7 +260,7 @@ func TestDatabaseUnitIsStagedAndWrittenInTheOlderForm(t *testing.T) {
 		parts = append(parts, idbPart{key: rel(p), rel: rel(p), dst: to, entry: FileEntry{Chunks: []string{p}, Size: int64(len(b)), Mode: 0o600}})
 	}
 	held, err := writeIDB(ApplyInput{ProfileDir: dst, Blob: func(id string) ([]byte, error) { return chunks[id], nil }}, parts)
-	if held || err != nil {
+	if held != nil || err != nil {
 		t.Fatal(held, err)
 	}
 	if got := formOf(t, parts[0].dst); got != [3]int{26, 0, 0} {

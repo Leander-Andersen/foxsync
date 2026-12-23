@@ -33,14 +33,16 @@ const (
 
 // IDBFormat says what an IndexedDB database is written in.
 type IDBFormat struct {
-	Layout  int // user_version >> 4
-	Version int // the highest structured clone version in a value header (0: the older form)
-	Unknown bool
+	Layout  int  // user_version >> 4
+	Version int  // the highest structured clone version in a value header (0: the older form)
+	Unknown bool // some value has no header foxsync knows; it is left as it is
+	broken  bool // the values cannot be read at all
 }
 
-// newer: an older browser may not be able to read it, and foxsync cannot bring it to the older form.
-func (f IDBFormat) newer() bool {
-	return f.Layout > idbLayoutNew || f.Version > cloneVersion || f.Unknown && f.Layout == idbLayoutNew
+// Newer: an older browser may not be able to read it, and foxsync cannot bring it to the older form. A single value
+// that is not understood is no reason: the browser fails on that one value only.
+func (f IDBFormat) Newer() bool {
+	return f.Layout > idbLayoutNew || f.Version > cloneVersion
 }
 
 // cloneHeader reads the first 8 bytes of a value: a little-endian uint32 (scope in the low half, version in the high
@@ -210,7 +212,7 @@ func externalValue(data int64, fileIDs string) (string, bool) {
 func scanIDB(db *sql.DB, file func(id string) string) (f IDBFormat, rows []idbRow, files []string) {
 	var uv int
 	if db.QueryRow(`PRAGMA user_version`).Scan(&uv) != nil {
-		return IDBFormat{Unknown: true}, nil, nil
+		return IDBFormat{Unknown: true, broken: true}, nil, nil
 	}
 	f.Layout = uv >> 4
 	if f.Layout < idbLayoutOld || f.Layout > idbLayoutNew {
@@ -218,7 +220,7 @@ func scanIDB(db *sql.DB, file func(id string) string) (f IDBFormat, rows []idbRo
 	}
 	q, err := db.Query(`SELECT object_store_id, key, data, file_ids FROM object_data`)
 	if err != nil {
-		f.Unknown = true
+		f.Unknown, f.broken = true, true
 		return f, nil, nil
 	}
 	defer q.Close()
@@ -227,7 +229,7 @@ func scanIDB(db *sql.DB, file func(id string) string) (f IDBFormat, rows []idbRo
 		var data any
 		var ids sql.NullString
 		if q.Scan(&row.store, &row.key, &data, &ids) != nil {
-			f.Unknown = true
+			f.Unknown, f.broken = true, true
 			break
 		}
 		version, ok := 0, false
@@ -263,14 +265,15 @@ func scanIDB(db *sql.DB, file func(id string) string) (f IDBFormat, rows []idbRo
 		}
 	}
 	if q.Err() != nil {
-		f.Unknown = true
+		f.Unknown, f.broken = true, true
 	}
 	return f, rows, files
 }
 
 // OlderIDB brings a copy of an add-on's IndexedDB database, never one a browser uses, to the older form: layout 26 and
 // value headers without a version. file names the copy of the value file with that id ("" when there is none; nil leaves
-// all files). Only version bits change. A database with anything it does not recognise is not touched at all.
+// all files). Only version bits change, in every value that is understood. A database of a newer layout or value version
+// is not touched at all.
 func OlderIDB(path string, file func(id string) string) (changed bool, f IDBFormat, err error) {
 	db, err := sql.Open("sqlite", fsutil.SQLiteURI(path, url.Values{}))
 	if err != nil {
@@ -279,7 +282,7 @@ func OlderIDB(path string, file func(id string) string) (changed bool, f IDBForm
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	f, rows, files := scanIDB(db, file)
-	if f.Unknown || f.newer() || f.Layout < idbLayoutOld {
+	if f.broken || f.Newer() || f.Layout < idbLayoutOld {
 		return false, f, nil
 	}
 	for _, p := range files {

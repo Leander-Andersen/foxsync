@@ -69,6 +69,14 @@ func (e *Engine) fastUnchanged(ctx context.Context, m state.Mapping, idx *snapsh
 		if err != nil {
 			return nil, false // let the normal path report the error
 		}
+		// a held database: a new head, or a browser that reads it now, needs a look (section 77)
+		if had, err := e.received(m, l.Name); err == nil {
+			for _, h := range heldOf(had) {
+				if head != note.Base || h.readable(m.Path) {
+					return nil, false
+				}
+			}
+		}
 		r := LayerResult{Layer: l.Name, Head: head, Files: note.Files, Bytes: note.Bytes, Status: StUnchanged}
 		switch {
 		case note.Base == "":
