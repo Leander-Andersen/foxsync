@@ -66,6 +66,7 @@ type LayerStatus struct {
 	Base    string
 	Head    string
 	Pulled  string
+	Waits   bool  // something is still to be written into this profile (Engine.Waits)
 	Changed *bool // local changes since base (only with --changes)
 	// Deferred: files a running browser holds locked right now (only with --changes); they keep
 	// their base entry and are sent when the browser closes.
@@ -140,6 +141,7 @@ func (e *Engine) statusProfile(ctx context.Context, m state.Mapping, checkChange
 			return nil, err
 		}
 		ls.Base, _ = e.St.Base(m.Key(), l.Name)
+		ls.Waits = e.Waits(m, l.Name, ls.Base, ls.Head)
 		ls.Skipped = e.St.Skipped(m.Key(), l.Name) // as recorded by the last push; --changes below re-checks live
 		ls.Pulled, _ = e.St.Pulled(m.Key(), l.Name)
 		if st != nil {

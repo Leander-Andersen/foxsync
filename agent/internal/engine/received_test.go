@@ -562,6 +562,20 @@ func TestAMergeThatAddsNothingIsStillApplied(t *testing.T) {
 			if now, _ := b.e.API.Head(w.ctx, b.m.LogicalID, it.layer); now != head {
 				t.Fatal("something was sent: this does not test a merge that adds nothing")
 			}
+			ps, err := b.e.StatusProfile(w.ctx, b.m, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, l := range ps.Layers {
+				if l.Waits != (l.Layer == it.layer) {
+					t.Errorf("status: %s waits %v", l.Layer, l.Waits)
+				}
+			}
+			for _, v := range b.e.BuildVariantReports(w.ctx) {
+				if !v.PendingRemote {
+					t.Error("the server is told that nothing waits")
+				}
+			}
 			switch mode {
 			case "a quiet round between": // the second of them does not even read the files (index.go)
 				time.Sleep(2100 * time.Millisecond) // a file written just now is always read again
@@ -590,5 +604,45 @@ func TestAMergeThatAddsNothingIsStillApplied(t *testing.T) {
 			}
 			w.noConflicts()
 		})
+	}
+}
+
+// The version this computer last synced is damaged on the server, or its content is gone: the synced version can still be
+// taken, and no failed try leaves a backup.
+func TestADamagedBaseDoesNotBlockTheSyncedVersion(t *testing.T) {
+	for _, layer := range []string{"common", "firefox"} {
+		for _, mode := range []string{"damaged", "gone"} {
+			t.Run(layer+" "+mode, func(t *testing.T) {
+				w := keptWorld(t)
+				a, b := w.d[0], w.d[1]
+				base, _ := b.e.St.Base(b.m.Key(), layer)
+				s, err := b.e.API.GetSnapshot(w.ctx, base)
+				if err != nil {
+					t.Fatal(err)
+				}
+				w.write(a, w.item("css-a"), "w5")
+				w.write(a, w.item("note-a"), "w5")
+				w.round(a)
+				w.ms.mu.Lock()
+				if mode == "gone" {
+					delete(w.ms.blobs, s.ManifestBlob)
+				} else {
+					c := slices.Clone(w.ms.blobs[s.ManifestBlob])
+					c[len(c)/2] ^= 1
+					w.ms.blobs[s.ManifestBlob] = c
+				}
+				w.ms.mu.Unlock()
+				dropCache(t, b.e)
+				if _, err := b.e.RestoreProfile(w.ctx, b.m, RestoreOpts{}); err != nil {
+					t.Fatal(err)
+				}
+				if got := w.read(b); got["css-a"] != "w5" || got["note-a"] != "w5" {
+					t.Errorf("css %q, note %q", got["css-a"], got["note-a"])
+				}
+				if o := b.e.SyncProfile(w.ctx, b.m); o.Err != nil {
+					t.Error(o.Err)
+				}
+			})
+		}
 	}
 }

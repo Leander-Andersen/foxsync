@@ -178,6 +178,12 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	if err != nil {
 		return nil, err
 	}
+	var common *snapshot.Manifest // what this computer's containers were last synced with
+	if layers[policy.Common] != nil {
+		if common, err = e.syncedBefore(ctx, m, policy.Common); err != nil {
+			return nil, err
+		}
+	}
 	heads := map[string]string{} // of the layers that get an older version
 	for layer := range override {
 		if heads[layer], err = e.API.Head(ctx, m.LogicalID, layer); err != nil {
@@ -198,7 +204,7 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 		return nil, err
 	}
 	// the snapshot in this profile's own container numbers; cookies and site data stay where they are
-	containers, err := e.applyContainers(ctx, m, layers)
+	containers, err := e.applyContainers(ctx, m, layers, common)
 	if err != nil {
 		return nil, fmt.Errorf("restore failed part-way (backup: %s): %w", backup, err)
 	}

@@ -914,7 +914,7 @@ func (d *Daemon) headsMoved(ctx context.Context, e *engine.Engine, m state.Mappi
 			return false, err
 		}
 		base, _ := e.St.Base(m.Key(), l)
-		if head != "" && head != base {
+		if e.Waits(m, l, base, head) {
 			moved = true
 		}
 	}
@@ -1087,7 +1087,7 @@ func (d *Daemon) checkWaiting(ctx context.Context, e *engine.Engine, m state.Map
 			return
 		}
 		base, _ := e.St.Base(m.Key(), l)
-		if head != "" && head != base {
+		if e.Waits(m, l, base, head) {
 			key = append(key, l+":"+head)
 		}
 	}

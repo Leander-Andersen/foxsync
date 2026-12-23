@@ -259,6 +259,21 @@ func TestAMergeThatWasNotWrittenIsWaiting(t *testing.T) {
 	}
 }
 
+// A merge that had nothing to add leaves the server's version as it was; it is still to be written here.
+func TestAMergeOnAnUnchangedHeadIsWaiting(t *testing.T) {
+	r := newRig(t)
+	m := r.healthy()
+	base, _ := r.st.Base(m.Key(), "common")
+	if err := r.st.SetFolded(m.Key(), "common", state.Folded{Base: base, Snapshot: base, BlobID: strings.Repeat("b", 64), Sealed: []byte("x")}); err != nil {
+		t.Fatal(err)
+	}
+	r.browser(m, true)
+	rep := r.run()
+	if got, msgs := layers(rep); got != Pass || !strings.Contains(msgs, "merge that was uploaded is waiting") {
+		t.Fatalf("%s\n%s", got, dump(rep))
+	}
+}
+
 // Finding B: a sync failed when the browser closed, the browser is open again and everything has gone through.
 func TestAnOldFailureWithNothingWaitingPasses(t *testing.T) {
 	r := newRig(t)

@@ -75,3 +75,13 @@ func (e *Engine) loadFolded(m state.Mapping, layer, base string) (*snapshot.Mani
 	}
 	return man, raw
 }
+
+// Waits says whether something of layer is still to be written into this profile: the head is another snapshot than the
+// base, or it is the base and a merge that added nothing to it was not applied yet (DESIGN section 60).
+func (e *Engine) Waits(m state.Mapping, layer, base, head string) bool {
+	if head == "" || head != base {
+		return head != ""
+	}
+	folded, _ := e.loadFolded(m, layer, base)
+	return folded != nil
+}
