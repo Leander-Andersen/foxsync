@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -61,9 +62,35 @@ func (e *Engine) setReceived(m state.Mapping, layer string, parts map[string]jso
 	return e.St.SetReceived(m.Key(), layer, e.Keys.BlobID(pt)+":"+base64.StdEncoding.EncodeToString(ct))
 }
 
+// basesBefore loads what each layer of an apply stood on. It is asked for before the first write: when that request failed
+// afterwards, the new files were on the disk with the old base, and read as changes made here. A base that is gone for good
+// is left out: "had nothing", which can only end in keeping both.
+func (e *Engine) basesBefore(ctx context.Context, m state.Mapping, applied map[string]string) (map[string]*snapshot.Manifest, error) {
+	olds := map[string]*snapshot.Manifest{}
+	for _, l := range layersOf(m) {
+		base, _ := e.St.Base(m.Key(), l.Name)
+		if _, ok := applied[l.Name]; !ok || base == "" {
+			continue
+		}
+		old, _ := e.loadFolded(m, l.Name, base)
+		if old == nil {
+			var err error
+			var newer *snapshot.NewerFormatError
+			if _, _, old, err = e.LoadManifest(ctx, m.LogicalID, l.Name, base); err != nil {
+				if !snapshotUnreadable(err) && !errors.As(err, &newer) {
+					return nil, fmt.Errorf("the last synced snapshot of %s cannot be loaded, nothing was changed: %w", l.Name, err)
+				}
+				continue
+			}
+		}
+		olds[l.Name] = old
+	}
+	return olds, nil
+}
+
 // noteApplied updates the records after an apply of applied, before the bases move: what was written is received, what
-// was kept stays as it was before (the earlier record, else the base of the layer).
-func (e *Engine) noteApplied(ctx context.Context, m state.Mapping, applied map[string]string, layers map[string]*snapshot.Manifest, res *snapshot.ApplyResult) error {
+// was kept stays as it was before (the earlier record, else the base of the layer, from olds).
+func (e *Engine) noteApplied(m state.Mapping, applied map[string]string, layers, olds map[string]*snapshot.Manifest, res *snapshot.ApplyResult) error {
 	kept, unsynced := res.KeptPaths, res.Unreceived
 	uuids := snapshot.LocalUUIDs(m.Path)
 	for _, l := range layersOf(m) {
@@ -78,19 +105,7 @@ func (e *Engine) noteApplied(ctx context.Context, m state.Mapping, applied map[s
 		if had.empty() && len(kept) == 0 && len(unsynced) == 0 && !held {
 			continue
 		}
-		var old *snapshot.Manifest
-		if base, _ := e.St.Base(m.Key(), l.Name); base != "" && (len(kept) > 0 || held) {
-			if old, _ = e.loadFolded(m, l.Name, base); old == nil {
-				// A base that is gone for good leaves old nil: "had nothing", which can only end in keeping both. A failed
-				// request does not: the base stays where it is, and the next round finds the head's content here already.
-				if _, _, old, err = e.LoadManifest(ctx, m.LogicalID, l.Name, base); err != nil && !snapshotUnreadable(err) {
-					return fmt.Errorf("the last synced snapshot of %s cannot be loaded: %w", l.Name, err)
-				} else if err != nil {
-					e.warnf("the last synced snapshot of %s cannot be loaded: %v", l.Name, err)
-					old = nil
-				}
-			}
-		}
+		old := olds[l.Name]
 		parts := map[string]json.RawMessage{}
 		for _, key := range snapshot.KeptKeys(kept, uuids, old, layers[l.Target], had.parts) {
 			v, ok := had.parts[key]
