@@ -23,6 +23,21 @@ func TestOwnedPref(t *testing.T) {
 	}
 }
 
+// What a second start adds to the bookkeeping lists is no change; an apply keeps what this profile had noted.
+func TestOwnedToolbarBookkeeping(t *testing.T) {
+	const name = "browser.uiCustomization.state"
+	a := `{"placements":{},"seen":["developer-button"],"dirtyAreaCache":["nav-bar"]}`
+	b := `{"placements":{},"seen":["developer-button"],"dirtyAreaCache":["nav-bar","TabsToolbar"]}`
+	if !SamePref(name, a, b) {
+		t.Fatal("comparison")
+	}
+	in := `{"placements":{"nav-bar":[]},"seen":["ai-window-toggle"],"dirtyAreaCache":["nav-bar"]}`
+	got := keepOwnPref(name, b, in).(string)
+	if got != `{"dirtyAreaCache":["nav-bar","TabsToolbar"],"placements":{"nav-bar":[]},"seen":["ai-window-toggle","developer-button"]}` {
+		t.Fatal(got)
+	}
+}
+
 func TestOwnedSearchFields(t *testing.T) {
 	doc := func(channel, engine, hash, saved string) []byte {
 		return toMozLz4([]byte(`{"version":14,"engines":[{"name":"` + strings.Repeat("e", 600) + `"}],"metaData":{"channel":"` + channel +

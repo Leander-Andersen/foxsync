@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"os"
+	"slices"
 
 	"foxsync/internal/testknob"
 )
@@ -18,6 +19,7 @@ type ownRule int
 const (
 	keepOwn   ownRule = iota // this profile's own stays
 	keepMore                 // the larger number stays (a counter that names things must not go back)
+	keepBoth                 // a list the browser notes things in: this profile's entries are added to the incoming ones
 	ownHashOf                // a hash bound to the profile folder: not compared; own stays while the value it signs does
 )
 
@@ -37,6 +39,9 @@ var (
 			// a browser given a lower version runs its migrations again and puts back buttons the user removed
 			"currentVersion":  {rule: keepOwn},
 			"newElementCount": {rule: keepMore}, // numbers the spacers
+			// which new buttons were introduced (forgotten ones are added again) and which areas were ever touched
+			"seen":           {rule: keepBoth},
+			"dirtyAreaCache": {rule: keepBoth},
 		}},
 	}
 	ownedFiles = map[string]ownedDoc{
@@ -111,6 +116,19 @@ func (d ownedDoc) keep(own, incoming []byte) ([]byte, bool) {
 			if x <= y {
 				continue
 			}
+		case keepBoth:
+			a, _ := mine.([]any)
+			b, isList := theirs.([]any)
+			n := len(b)
+			for _, x := range a {
+				if !slices.ContainsFunc(b, func(y any) bool { return jsonSame(x, y) }) {
+					b = append(b, x)
+				}
+			}
+			if there && (!isList || len(b) == n) {
+				continue
+			}
+			mine = b
 		case ownHashOf:
 			if !jsonSame(have[f.of], want[f.of]) {
 				continue

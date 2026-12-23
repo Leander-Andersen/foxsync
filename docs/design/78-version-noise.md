@@ -10,14 +10,14 @@ of 0 left out (`places/schemas.go`).
 
 **Fields the browser owns** (`snapshot/owned.go`):
 
-- the setting `browser.uiCustomization.state`: `currentVersion` and `newElementCount`;
+- the setting `browser.uiCustomization.state`: `currentVersion`, `newElementCount`, `seen` and `dirtyAreaCache`;
 - `search.json.mozlz4`, in `metaData`: `locale`, `region`, `channel`, `experiment`, `distroID`, `appDefaultEngineId`
   (Firefox compares and rewrites these at start), and the two default engine hashes, which are bound to the profile.
 
 A difference in them alone is no change: it is not uploaded (the last synced value stays in the snapshot) and is no
 conflict. An apply takes the synced value and keeps this profile's own fields: its `currentVersion`, because a browser
 given a lower number runs its migrations again and puts back buttons the user removed; the larger `newElementCount`, so
-new spacers get unused names; and its hash while the default engine stays the same. A hash that comes with another
+new spacers get unused names; both lists together, because a button missing from `seen` is added again; and its hash while the default engine stays the same. A hash that comes with another
 engine is not valid in this profile, as before: the browser then uses its own default.
 
 Older agents upload such differences; this is taken in once and not answered.
