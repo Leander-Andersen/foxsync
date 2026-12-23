@@ -36,12 +36,22 @@ func probe(file string) (LockState, int) {
 	if !ok {
 		return LockUnknown, 0
 	}
-	b, err := os.ReadFile("/proc/locks")
-	if err != nil {
-		return LockUnknown, 0
+	// The kernel hands the list out in pieces and finds its place again by counting lines: when other locks go away between
+	// two pieces, a line is skipped (4 of 600 tries on a busy computer). So "free" is only believed after several looks.
+	for range 5 {
+		b, err := readProcLocks()
+		if err != nil {
+			return LockUnknown, 0
+		}
+		got, pid := parseProcLocks(string(b), uint64(st.Dev), uint64(st.Ino), func(pid int) bool { return holdsOpen(pid, fi) })
+		if got != LockFree {
+			return got, pid
+		}
 	}
-	return parseProcLocks(string(b), uint64(st.Dev), uint64(st.Ino), func(pid int) bool { return holdsOpen(pid, fi) })
+	return LockFree, 0
 }
+
+var readProcLocks = func() ([]byte, error) { return os.ReadFile("/proc/locks") } // replaced in tests
 
 // holdsOpen says whether the process has this very file open. false also when its descriptors cannot be read.
 func holdsOpen(pid int, want os.FileInfo) bool {
