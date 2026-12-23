@@ -148,7 +148,7 @@ func (d *ContainerDoc) Label() {
 
 // LocalForm turns d into what the browser that wrote old knows: its file version, its form of its own containers and
 // its own site associations.
-func (d *ContainerDoc) LocalForm(old *ContainerDoc) {
+func (d *ContainerDoc) LocalForm(old *ContainerDoc, synced func(int64) int64) {
 	var v int64
 	_ = json.Unmarshal(old.top["version"], &v)
 	plain := v > snapshotVersion // no l10nId: what its own unedited containers look like says it best
@@ -160,7 +160,7 @@ func (d *ContainerDoc) LocalForm(old *ContainerDoc) {
 	}
 	// one that was named for its number in the snapshot is Firefox's own again where this computer has it at home
 	for _, n := range d.Numbers() {
-		if noName, _ := old.bare(n); n > lastDefault || !noName || d.name(n) != "n:"+defaultNames[defaultL10n[n]] {
+		if noName, _ := old.bare(n); n > lastDefault || synced(n) <= lastDefault || !noName || d.name(n) != "n:"+defaultNames[defaultL10n[n]] {
 			continue
 		}
 		d.edit(n, func(o jobj) {

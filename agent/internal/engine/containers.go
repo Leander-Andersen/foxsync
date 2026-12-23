@@ -289,12 +289,20 @@ func (e *Engine) identifyContainers(ctx context.Context, m state.Mapping) error 
 			return err
 		}
 	}
+	// numbers that already held two containers in one when this computer last synced: it has the second one there,
+	// whatever it is called by now, also when the synced version no longer lists that one
+	second := map[int64]string{}
 	var base *merge.ContainerDoc // what this computer last synced, the nearest thing to what its numbers mean
 	if !over {
 		if base, err = e.baseContainers(ctx, m); err != nil {
 			return err
 		}
 		if base != nil {
+			for _, n := range base.Numbers() {
+				if base.Renamed(n) && disk.Renamed(n) && disk.ID(n) == base.ID(n) {
+					second[n] = base.SecondID(n)
+				}
+			}
 			base.Identify(nil, true)
 		}
 	}
@@ -304,11 +312,21 @@ func (e *Engine) identifyContainers(ctx context.Context, m state.Mapping) error 
 	rec.forget()
 	rec.Above(disk.Ceiling())
 	rec.Last = disk.Ceiling()
-	for _, d := range []*merge.ContainerDoc{base, ref} {
-		if d != nil {
-			rec.Above(d.Ceiling())
-			match(&rec, disk, d)
+	docs := slices.DeleteFunc([]*merge.ContainerDoc{base, ref}, func(d *merge.ContainerDoc) bool { return d == nil })
+	for _, d := range docs {
+		rec.Above(d.Ceiling())
+	}
+	for n, id := range second {
+		rec.At(n).ID = id
+		for _, d := range slices.Backward(docs) { // the newest version's number for it
+			if at, there := d.Find(id); there {
+				rec.SetSynced(n, at)
+				break
+			}
 		}
+	}
+	for _, d := range docs {
+		match(&rec, disk, d)
 	}
 	return e.saveContainers(m, rec)
 }
@@ -353,7 +371,7 @@ func (e *Engine) writeList(m state.Mapping, rec *containerState, doc *merge.Cont
 	old, readErr := os.ReadFile(path)
 	had := diskContainers(m.Path)
 	if had != nil && had != doc {
-		doc.LocalForm(had)
+		doc.LocalForm(had, rec.Synced)
 	}
 	doc.Raise(merge.ListGap)
 	// what did not get into the file stands for nothing here: the browser gives such a number to a container of its own
@@ -796,7 +814,7 @@ func (e *Engine) applyContainers(ctx context.Context, m state.Mapping, layers ma
 		}
 		final.Raise(max(last, rec.Top, merge.ListGap))
 		if disk != nil {
-			final.LocalForm(disk)
+			final.LocalForm(disk, rec.Synced)
 		}
 		whole = final
 	}

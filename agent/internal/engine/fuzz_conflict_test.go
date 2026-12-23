@@ -1948,10 +1948,11 @@ func fzContainers(t *testing.T, seed int64) {
 		english := map[string]bool{"Personal": true, "Work": true, "Banking": true, "Shopping": true}
 		seen := map[string]int{}
 		for _, c := range doc.Identities {
-			if english[c.Name] {
-				c.Name = "" // Firefox's own, named where it has a number above 4
+			show := c.Name // every computer has its own numbers
+			if english[c.Name] || c.Name == "" {
+				show = "own " + of[called(c.ID, c.Name, c.L10n)] // which of Firefox's four it is
 			}
-			have = append(have, c.Name) // every computer has its own numbers
+			have = append(have, show)
 			seen[of[called(c.ID, c.Name, c.L10n)]]++
 		}
 		slices.Sort(have)
