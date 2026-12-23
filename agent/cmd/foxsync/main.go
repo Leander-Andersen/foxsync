@@ -83,8 +83,10 @@ usage: foxsync <command> [flags]
   pull [profile]                      download the remote head (does not apply it)
   restore [profile] [--snapshot id]   apply remote state (profile must be closed)
   status [profile] [--changes]
-  sync [profile | --all]              push, then pull/apply when safe; always says what went up and what
-                                      came down; without a profile every linked profile is synced
+  sync [profile | --all | --all-computers]
+                                      push, then pull/apply when safe; always says what went up and what
+                                      came down; without a profile every linked profile is synced.
+                                      --all-computers: then also ask your other computers to sync now
   inspect <profile> [--snapshot id]   list what a snapshot contains (paths, pref names, no values)
   profile create --family firefox|waterfox|chromium|chrome|brave|vivaldi|edge --name <name> [--root <dir>]
                                       a new, empty browser profile (registered in profiles.ini)
@@ -482,6 +484,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		changes := fs.Bool("changes", false, "status: also check for local changes (takes a snapshot)")
 		mergeNoBase := fs.Bool("merge", false, "push/sync: also merge a profile that never synced this layer")
 		all := fs.Bool("all", false, "sync: every linked profile (this is already the default without a profile argument)")
+		everywhere := fs.Bool("all-computers", false, "sync: every linked profile here, then ask your other computers to sync now")
 		pos, err := parse(fs, rest)
 		if err != nil {
 			return err
@@ -495,6 +498,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		}
 		if *all && sel != "" {
 			return usageErr("--all and a profile name exclude each other")
+		}
+		if *everywhere && (cmd != "sync" || sel != "") {
+			return usageErr("--all-computers is for `foxsync sync` without a profile name")
 		}
 		if cmd == "status" {
 			if ident, err := st.DeviceIdentity(); err == nil {
@@ -518,6 +524,11 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 			return err
 		}
 		err = runOnMappings(ctx, e, cmd, ms, sel != "", *changes, out, errw)
+		if *everywhere { // after the sync here, so the others get what it uploaded
+			if rerr := askAllComputers(ctx, e, out); rerr != nil {
+				err = errors.Join(err, rerr)
+			}
+		}
 		printNotices(out, st)
 		return err
 	case "restore":
@@ -956,6 +967,24 @@ func yn(b bool) string {
 		return "yes"
 	}
 	return "no"
+}
+
+// askAllComputers is `foxsync sync --all-computers`: the web app's "Ask my computers to sync" from the command line.
+func askAllComputers(ctx context.Context, e *engine.Engine, out io.Writer) error {
+	at, err := e.API.RequestSync(ctx)
+	var ae *api.APIError
+	switch {
+	case errors.As(err, &ae) && ae.Status == 429:
+		fmt.Fprintln(out, "your other computers were asked to sync a moment ago; try again in 20 seconds")
+		return nil
+	case errors.As(err, &ae) && ae.Status == 404:
+		return errors.New("this server cannot ask other computers to sync yet; it needs an update")
+	case err != nil:
+		return fmt.Errorf("could not ask your other computers to sync: %w", err)
+	}
+	_ = e.St.SetTime("syncreq", "device", at) // this computer just synced: its own background service has nothing to do
+	fmt.Fprintln(out, "asked your other computers to sync: running ones start within about a minute, the others once they are on")
+	return nil
 }
 
 func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state.Mapping, explicit, changes bool, out, errw io.Writer) error {

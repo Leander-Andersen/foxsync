@@ -28,6 +28,10 @@ b.7 reads the policy when it builds its engine: every command-line run; the back
 (of time the computer was awake: the clock it uses stops in sleep); the local app at most every 30 minutes. Restarting
 the service reads it at once.
 
+From b.8 on there is no such wait. Every sync the owner asks for (`foxsync sync`, "Sync now", "Ask my computers to sync")
+fetches the rules first (`Engine.RefreshPolicy`), and the background service and the local app take over newer signed
+rules another foxsync program on the computer stored, at their next round (`Engine.AdoptNewerPolicy`).
+
 **What is left.** A b.7 that still has policy 3 when it applies a new head (it could not fetch the policy, or it is
 within that hour) deletes its copy of a file that stopped syncing. The file is in the backup taken just before that
 apply, on that computer, until 20 later backups push it out.

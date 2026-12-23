@@ -57,15 +57,26 @@ AT=$(echo "$R" | json_get sync_requested_at)
 check "the Worker stored the request time" test -n "$AT"
 wait_for 30 grep -q 'request test' $PB/user.js
 check "B's daemon synced because of the request (change arrived)" grep -q 'request test' $PB/user.js
-check "...and logged why" grep -q 'sync requested from the web app' $LOGB
+check "...and logged why" grep -q 'sync requested from the web app or another computer' $LOGB
 wait_for 15 bash -c "app_api() { curl -sS -X \"\$2\" -H 'X-Dev-Email: $ADMIN_EMAIL' -H 'Content-Type: application/json' -H 'Origin: $SERVER' \"$SERVER\$3\"; }; app_api x GET /app/api/overview | python3 -I -c 'import json,sys;d=json.load(sys.stdin);b=[x for x in d[\"devices\"] if x[\"name\"]==\"machine-B\"][0];sys.exit(0 if (b[\"last_sync_at\"] or 0)>=$AT else 1)'"
 OV=$(app_api $ADMIN_EMAIL GET /app/api/overview)
 check "the web overview shows machine-B's last sync at or after the request" bash -c "echo '$OV' | python3 -I -c 'import json,sys;d=json.load(sys.stdin);b=[x for x in d[\"devices\"] if x[\"name\"]==\"machine-B\"][0];sys.exit(0 if b[\"last_sync_at\"]>=$AT else 1)'"
 check "the account carries the request stamp" bash -c "echo '$OV' | python3 -I -c 'import json,sys;d=json.load(sys.stdin);sys.exit(0 if d[\"account\"][\"sync_requested_at\"]==$AT else 1)'"
-n=$(grep -c 'sync requested from the web app' $LOGB); sleep 2
-check "a request is handled once, not on every poll" test "$(grep -c 'sync requested from the web app' $LOGB)" = "$n"
+n=$(grep -c 'sync requested from the web app or another computer' $LOGB); sleep 2
+check "a request is handled once, not on every poll" test "$(grep -c 'sync requested from the web app or another computer' $LOGB)" = "$n"
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-Dev-Email: $ADMIN_EMAIL" -H 'Content-Type: application/json' -H "Origin: $SERVER" $SERVER/app/api/sync-request --data '{}')
 check "asking again straight away is rate limited (429)" test "$code" = 429
+
+echo "##### the same from the command line: sync --all-computers"
+A sync --all-computers > $SCR/ac0.out 2>&1; rc=$?
+check "straight after another request: says so, not an error" bash -c "test $rc -eq 0 && grep -q 'asked to sync a moment ago' $SCR/ac0.out"
+check "not together with a profile name" bash -c "! FOXSYNC_HOME=$HOMEA $FS sync Work --all-computers >/dev/null 2>&1"
+sleep 20
+echo '// edited on A for the command' >> $PA/user.js
+A sync --all-computers > $SCR/ac1.out 2>&1; rc=$?; sed 's/^/    /' $SCR/ac1.out
+check "it syncs here and asks the others" bash -c "test $rc -eq 0 && grep -Eq '^    uploaded: common' $SCR/ac1.out && grep -q '^asked your other computers to sync' $SCR/ac1.out"
+wait_for 30 grep -q 'for the command' $PB/user.js
+check "B's daemon synced because of it (change arrived)" grep -q 'for the command' $PB/user.js
 
 echo "##### account sync settings managed from the web app"
 B settings > $SCR/set0.out 2>&1; sed 's/^/    /' $SCR/set0.out

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"foxsync/internal/api"
 	"foxsync/internal/paths"
@@ -154,5 +155,43 @@ func TestOlderCachedPolicyNeverBeatsTheBuiltInOne(t *testing.T) {
 	os.Remove(st.PolicyCache() + ".sig") // an unsigned cache is never trusted
 	if got := TrustedPolicy(st); got.Retention.KeepAllDays == 13 {
 		t.Fatal("TrustedPolicy trusted an unsigned cache")
+	}
+}
+
+// Rules another foxsync program on this computer fetched are taken over from disk; an owner's sync asks the server.
+func TestNewerRulesAreTakenOverWithoutARestart(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	orig, emb := policyKey, policy.Embedded().Version
+	policyKey = func() (ed25519.PublicKey, error) { return pub, nil }
+	t.Cleanup(func() { policyKey = orig })
+	body := policyWithVersion(t, emb+1, 12)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("x-foxsync-policy-sig", base64.StdEncoding.EncodeToString(ed25519.Sign(priv, body)))
+		w.Write(body)
+	}))
+	defer srv.Close()
+	base, _ := api.ParseServer(srv.URL)
+	dir := t.TempDir()
+	st := &state.State{Env: paths.Env{Home: dir, ConfigDir: filepath.Join(dir, "cfg"), DataDir: filepath.Join(dir, "data")}}
+	open := func() *Engine { return &Engine{St: st, API: api.New(base, nil), Err: &bytes.Buffer{}} }
+	service, cli := open(), open()
+	service.RefreshPolicy(context.Background())
+	if service.AdoptNewerPolicy() || service.Pol.Version != emb+1 {
+		t.Fatalf("version %d; the service's own rules counted as newer", service.Pol.Version)
+	}
+	body = policyWithVersion(t, emb+2, 13)
+	cli.RefreshPolicy(context.Background())
+	if !service.AdoptNewerPolicy() || service.Pol.Version != emb+2 {
+		t.Fatalf("the newer rules were not taken over (version %d)", service.Pol.Version)
+	}
+	if service.AdoptNewerPolicy() {
+		t.Fatal("taken over twice")
+	}
+	// changed on disk without a valid signature: the rules in use stay
+	os.WriteFile(st.PolicyCache(), policyWithVersion(t, emb+9, 14), 0o600)
+	later := time.Now().Add(time.Hour)
+	os.Chtimes(st.PolicyCache()+".sig", later, later)
+	if service.AdoptNewerPolicy() || service.Pol.Version != emb+2 {
+		t.Fatalf("unsigned rules were taken over (version %d)", service.Pol.Version)
 	}
 }

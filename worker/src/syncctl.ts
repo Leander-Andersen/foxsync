@@ -94,7 +94,11 @@ export const userPutSettings = (req: Request, env: Env, u: UserCtx, accountId: s
 export const devicePutSettings = (req: Request, env: Env, dev: DeviceCtx) => applySettings(req, env, dev.accountId, "device:" + dev.id);
 
 /** Browser POST /app/api/sync-request: every daemon of the account syncs on its next poll. Rate limited. */
-export async function userSyncRequest(env: Env, u: UserCtx, accountId: string): Promise<Response> {
+export const userSyncRequest = (env: Env, u: UserCtx, accountId: string) => requestSync(env, accountId, u.email);
+/** Device POST /api/sync-request: the same from `foxsync sync --all-computers`. */
+export const deviceSyncRequest = (env: Env, dev: DeviceCtx) => requestSync(env, dev.accountId, "device:" + dev.id);
+
+async function requestSync(env: Env, accountId: string, actor: string): Promise<Response> {
   const now = Date.now();
   const r = await env.DB.prepare(
     "UPDATE accounts SET sync_requested_at = ?1 WHERE id = ?2 AND (sync_requested_at IS NULL OR sync_requested_at <= ?3)",
@@ -106,6 +110,6 @@ export async function userSyncRequest(env: Env, u: UserCtx, accountId: string): 
     const wait = Math.max(1, Math.ceil(((cur.sync_requested_at ?? now) + REQUEST_GAP_MS - now) / 1000));
     throw new HttpError(429, "sync_request_too_soon", { retry_after: wait, sync_requested_at: cur.sync_requested_at });
   }
-  await auditStmt(env, u.email, "account.sync_request", accountId).run();
+  await auditStmt(env, actor, "account.sync_request", accountId).run();
   return json({ sync_requested_at: now }, 201);
 }
