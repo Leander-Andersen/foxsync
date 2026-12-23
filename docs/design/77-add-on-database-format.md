@@ -15,13 +15,35 @@ the kind it had. Blobs are never touched.
 - **Apply** translates what it is about to write, since snapshots made before hold the newer form. A database and its
   files are written together.
 - **Comparing** (`merge/samedb.go`, `engine/samerows.go`) uses the older form on both sides: the same data in either
-  format is no change and no conflict. A large value's file takes the base's entry only together with its database.
+  format is no change and no conflict, and no upload is made only because of the form. A snapshot can still hold the
+  newer form (an older agent made it). The next push that happens anyway sends this computer's copy in the older form
+  instead of keeping that entry, so agents that do not translate can read it again, and comparing stops costing a
+  translation every round. Large value files are compared piece by piece.
 
-**A form foxsync does not know** (layout above 27, value version above 9, or a value of a layout 27 database that
-cannot be read) is synced as it is. It is written only into a profile whose browser can read it: one of its own
-databases already has that layout and value version, or, for layout 27, it last ran as Gecko 161 or later. Otherwise
-the database stays as it is, counts as not received (section 60), is not sent over the newer one, and one warning names
-the add-on. Which Gecko version a future format needs cannot be known in advance, so there the databases of the profile
-are the only evidence.
+Every value that is understood is translated; one that is not (damaged, no header) stays as it is, and the browser fails
+on that value alone. Only the header differs, with one exception: for `ImageData` the body differs too (Firefox 162
+writes 88 bytes where older ones expect 80), so an older browser cannot read such a value, nor `getAll` a store that
+holds one. A database that cannot be translated because of an error is left out of that snapshot with a warning (the
+base's copy is carried) and the rest of the profile syncs.
 
-A database with a value without the known header is not translated at all.
+## Held databases
+
+**A newer form** (layout above 27 or value version above 9) is synced as it is. It is written only into a profile whose
+browser can read it: one of its own databases already has that layout and value version. Which Gecko version a future
+format needs cannot be known in advance, so the databases of the profile are the only evidence. After an update this can
+take until the browser has written a value in the new form; until then the database stays held.
+
+While a database is **held** (`engine/idbhold.go`), its storage unit counts as not staged:
+
+- A push carries the base's entries, whatever the disk holds, so nothing is sent over the synced data, not even the
+  first defaults of a fresh add-on after a join. This is asked before a merge, not only when writing.
+- A round without a change does nothing at all: no merge, apply, backup or warning. One warning is given when the hold
+  starts.
+- What is remembered (beside what was not received): the format, the held database's chunks, and the unit as this
+  computer last really had it.
+- It is released when the synced database changes to a readable one, or the browser can read it, and the profile is
+  closed. The synced version is written. What was saved here meanwhile becomes one listed conflict, with the synced data
+  in use and the local copy as the other side; if the local database did not change, there is no conflict.
+- "Use this computer's copy" (section 43) ends the hold: it is about what is on this computer.
+
+A folder `.foxsync-tmp-*` left in a profile by a restore that was cut off is removed by the next sync.
