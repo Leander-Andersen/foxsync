@@ -7,7 +7,8 @@ read both.
 
 So foxsync always passes on the older form (`snapshot/idbformat.go`): the version bits set to 0 and the layout to 26.
 Nothing else in a value changes. A large value is a snappy framed file in `<database>.files/`, named by `file_ids`; only
-its first chunk is rewritten. Blobs are never touched.
+its first chunk is rewritten. Firefox's chunk checksums leave out the final inversion of CRC32C; the rewritten chunk keeps
+the kind it had. Blobs are never touched.
 
 - **Staging** translates foxsync's own copy, never the profile. A newer Firefox that opens a synced database sets the
   layout back to 27; the staged form is still the same, so that is no change.

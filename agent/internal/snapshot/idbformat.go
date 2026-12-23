@@ -78,13 +78,18 @@ func olderBlock(src, plain []byte) []byte {
 
 var castagnoli = crc32.MakeTable(crc32.Castagnoli)
 
-func maskedCRC(b []byte) uint32 {
+// maskedCRC is the checksum of a chunk. Firefox leaves out CRC32C's final inversion (mozilla); the format has it.
+func maskedCRC(b []byte, mozilla bool) uint32 {
 	c := crc32.Checksum(b, castagnoli)
+	if mozilla {
+		c = ^c
+	}
 	return (c>>15 | c<<17) + 0xa282ead8
 }
 
-// firstChunk reads a snappy framed stream up to its first data chunk. before holds the chunks ahead of it.
-func firstChunk(r io.Reader) (before, block, plain []byte, typ byte, err error) {
+// firstChunk reads a snappy framed stream up to its first data chunk. before holds the chunks ahead of it, mozilla says
+// which checksum it carries.
+func firstChunk(r io.Reader) (before, block, plain []byte, typ byte, mozilla bool, err error) {
 	bad := errors.New("not a snappy framed value")
 	for {
 		var h [4]byte
@@ -93,7 +98,7 @@ func firstChunk(r io.Reader) (before, block, plain []byte, typ byte, err error) 
 		}
 		n := int(h[1]) | int(h[2])<<8 | int(h[3])<<16
 		if n > maxFramedChunk || len(before) > maxFramedChunk {
-			return nil, nil, nil, 0, bad
+			return nil, nil, nil, 0, false, bad
 		}
 		body := make([]byte, n)
 		if _, err = io.ReadFull(r, body); err != nil {
@@ -104,18 +109,19 @@ func firstChunk(r io.Reader) (before, block, plain []byte, typ byte, err error) 
 			continue
 		}
 		if n < 4 {
-			return nil, nil, nil, 0, bad
+			return nil, nil, nil, 0, false, bad
 		}
 		typ, block, plain = h[0], body[4:], body[4:]
 		if typ == 0 {
 			if l, lerr := snappy.DecodedLen(block); lerr != nil || l > maxFramedChunk {
-				return nil, nil, nil, 0, bad
+				return nil, nil, nil, 0, false, bad
 			}
 			if plain, err = snappy.Decode(nil, block); err != nil {
 				return
 			}
 		}
-		if maskedCRC(plain) != binary.LittleEndian.Uint32(body) {
+		have := binary.LittleEndian.Uint32(body)
+		if mozilla = have == maskedCRC(plain, true); !mozilla && have != maskedCRC(plain, false) {
 			err = bad
 		}
 		return
@@ -129,7 +135,7 @@ func valueVersion(path string) (version int, ok bool) {
 		return 0, false
 	}
 	defer f.Close()
-	_, _, plain, _, err := firstChunk(bufio.NewReader(f))
+	_, _, plain, _, _, err := firstChunk(bufio.NewReader(f))
 	if err != nil {
 		return 0, false
 	}
@@ -148,7 +154,7 @@ func OlderValueFile(path string) (changed bool, err error) {
 	}
 	defer in.Close()
 	r := bufio.NewReader(in)
-	before, block, plain, typ, err := firstChunk(r)
+	before, block, plain, typ, mozilla, err := firstChunk(r)
 	if err != nil {
 		return false, err
 	}
@@ -163,7 +169,7 @@ func OlderValueFile(path string) (changed bool, err error) {
 		plain = block
 	}
 	head := binary.LittleEndian.AppendUint32(before, uint32(typ)|uint32(len(block)+4)<<8)
-	head = binary.LittleEndian.AppendUint32(head, maskedCRC(plain))
+	head = binary.LittleEndian.AppendUint32(head, maskedCRC(plain, mozilla))
 	out, err := os.OpenFile(path+".older", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return false, err

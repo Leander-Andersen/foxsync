@@ -3,6 +3,7 @@ package snapshot
 import (
 	"bytes"
 	"database/sql"
+	"encoding/binary"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -22,26 +23,45 @@ func cloneValue(version byte, size int) []byte {
 	return b
 }
 
+// framed is a value file as Firefox writes it: chunks of 64 KiB, checksums without CRC32C's final inversion.
 func framed(plain []byte) []byte {
-	var out bytes.Buffer
-	w := snappy.NewBufferedWriter(&out)
-	_, _ = w.Write(plain)
-	_ = w.Close()
-	return out.Bytes()
+	out := []byte(framedMagic)
+	for len(plain) > 0 {
+		part := plain[:min(len(plain), 1<<16)]
+		plain = plain[len(part):]
+		block := snappy.Encode(nil, part)
+		out = binary.LittleEndian.AppendUint32(out, uint32(len(block)+4)<<8)
+		out = binary.LittleEndian.AppendUint32(out, maskedCRC(part, true))
+		out = append(out, block...)
+	}
+	return out
 }
 
 func unframed(t *testing.T, path string) []byte {
 	t.Helper()
-	f, err := os.Open(path)
-	if err != nil {
+	b, err := os.ReadFile(path)
+	if err != nil || !bytes.HasPrefix(b, []byte(framedMagic)) {
 		t.Fatal(err)
 	}
-	defer f.Close()
-	var out bytes.Buffer
-	if _, err := out.ReadFrom(snappy.NewReader(f)); err != nil {
-		t.Fatal(err) // the reader checks every chunk's CRC
+	var out []byte
+	for b = b[len(framedMagic):]; len(b) > 0; {
+		n := int(binary.LittleEndian.Uint32(b) >> 8)
+		plain, err := snappy.Decode(nil, b[8:4+n])
+		if err != nil || b[0] != 0 || binary.LittleEndian.Uint32(b[4:]) != maskedCRC(plain, true) {
+			t.Fatal("damaged chunk", err)
+		}
+		out, b = append(out, plain...), b[4+n:]
 	}
-	return out.Bytes()
+	return out
+}
+
+// The checksum is the one of files Firefox wrote.
+func TestMaskedCRC(t *testing.T) {
+	// CRC32C of "123456789" is 0xe3069283; Firefox leaves out the final inversion
+	unmask := func(m uint32) uint32 { c := m - 0xa282ead8; return c<<15 | c>>17 }
+	if a, b := unmask(maskedCRC([]byte("123456789"), false)), unmask(maskedCRC([]byte("123456789"), true)); a != 0xe3069283 || b != ^uint32(0xe3069283) {
+		t.Fatalf("%x %x", a, b)
+	}
 }
 
 // makeIDB writes a database as Firefox lays it out, with a small value, a large one in file 2 and a blob in file 1.
