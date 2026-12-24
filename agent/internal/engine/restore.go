@@ -2,7 +2,6 @@ package engine
 
 import (
 	"archive/tar"
-	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -309,13 +308,15 @@ func (e *Engine) backupProfile(m state.Mapping) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	gz := newPackWriter(f)
 	ok := false
 	defer func() {
 		if !ok {
+			_ = gz.Close() // after an error: stops its writer
+			_ = f.Close()
 			_ = os.Remove(final + ".part")
 		}
 	}()
-	gz := gzip.NewWriter(f)
 	tw := tar.NewWriter(gz)
 	add := func(rel, abs string, fi fs.FileInfo) error {
 		hdr, err := tar.FileInfoHeader(fi, "")

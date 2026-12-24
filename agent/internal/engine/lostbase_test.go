@@ -3,6 +3,8 @@ package engine
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -32,6 +34,39 @@ type memServer struct {
 	fail func(w http.ResponseWriter, r *http.Request) bool
 	// strict refuses a commit that names a blob the server does not have, like the Worker (422 blob_not_owned)
 	strict bool
+	// bundles: the server knows many blobs in one request (0.12.0)
+	bundles bool
+}
+
+// bundle answers the two bundle routes.
+func (s *memServer) bundle(w http.ResponseWriter, p string, body []byte) {
+	if p == "/api/blobs/get" {
+		var in struct{ IDs []string }
+		json.Unmarshal(body, &in)
+		for _, id := range in.IDs {
+			h, _ := hex.DecodeString(id)
+			w.Write(h)
+			b, ok := s.blobs[id]
+			n := uint32(len(b))
+			if !ok {
+				n = 0xFFFFFFFF
+			}
+			w.Write(binary.BigEndian.AppendUint32(nil, n))
+			w.Write(b)
+		}
+		return
+	}
+	type result struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+	}
+	var out []result
+	for len(body) >= 36 {
+		id, n := hex.EncodeToString(body[:32]), binary.BigEndian.Uint32(body[32:])
+		s.blobs[id] = body[36 : 36+n]
+		out, body = append(out, result{id, "stored"}), body[36+n:]
+	}
+	json.NewEncoder(w).Encode(map[string]any{"results": out})
 }
 
 func (s *memServer) newID() string {
@@ -102,6 +137,8 @@ func (s *memServer) handler(t *testing.T) http.Handler {
 				}
 			}
 			j(200, map[string]any{"missing": miss})
+		case s.bundles && (p == "/api/blobs/get" || p == "/api/blobs/put"):
+			s.bundle(w, p, body)
 		case strings.HasPrefix(p, "/api/blobs/") && r.Method == "PUT":
 			s.blobs[strings.TrimPrefix(p, "/api/blobs/")] = body
 			j(201, map[string]any{})

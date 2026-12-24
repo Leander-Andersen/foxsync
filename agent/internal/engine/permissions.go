@@ -17,13 +17,9 @@ const permissionsDB = "permissions.sqlite"
 
 // entryFile writes the content of a manifest entry to path.
 func (e *Engine) entryFile(ctx context.Context, f snapshot.FileEntry, path string) error {
-	var all []byte
-	for _, id := range f.Chunks {
-		b, err := e.blob(ctx, id)
-		if err != nil {
-			return err
-		}
-		all = append(all, b...)
+	all, err := e.entryContent(ctx, f)
+	if err != nil {
+		return err
 	}
 	return os.WriteFile(path, all, 0o600)
 }

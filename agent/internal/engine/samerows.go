@@ -92,16 +92,12 @@ func (e *Engine) sameOwned(ctx context.Context, rel string, f *snapshot.StagedFi
 	if err != nil {
 		return false
 	}
-	var was []byte
-	for _, id := range base.Chunks {
-		b, err := e.blob(ctx, id)
-		if err != nil {
-			return false
-		}
-		was = append(was, b...)
+	var was bytes.Buffer
+	if e.writeBase(ctx, f, base, &was) != nil {
+		return false
 	}
 	c := snapshot.OwnedCanon(rel, is)
-	return c != nil && bytes.Equal(c, snapshot.OwnedCanon(rel, was))
+	return c != nil && bytes.Equal(c, snapshot.OwnedCanon(rel, was.Bytes()))
 }
 
 // equalRows says whether the staged database holds the same rows as the base's entry. false also when that cannot be
@@ -126,15 +122,9 @@ func (e *Engine) compareRows(ctx context.Context, f *snapshot.StagedFile, base s
 	if err != nil {
 		return false, false
 	}
-	for _, id := range base.Chunks {
-		b, err := e.blob(ctx, id)
-		if err == nil {
-			_, err = out.Write(b)
-		}
-		if err != nil {
-			out.Close()
-			return false, false
-		}
+	if err := e.writeBase(ctx, f, base, out); err != nil {
+		out.Close()
+		return false, false
 	}
 	if out.Close() != nil {
 		return false, false

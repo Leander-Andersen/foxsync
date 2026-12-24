@@ -89,6 +89,9 @@ var encoders = sync.Pool{New: func() any {
 	return enc
 }}
 
+// SealedPrefix is how every sealed blob starts.
+const SealedPrefix = "age-encryption.org/"
+
 // SealBlob returns age(zstd(plaintext)) encrypted to the account recipient.
 func (k *Keys) SealBlob(plaintext []byte) ([]byte, error) {
 	enc := encoders.Get().(*zstd.Encoder)

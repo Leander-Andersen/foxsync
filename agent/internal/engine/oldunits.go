@@ -135,14 +135,8 @@ func (e *Engine) listedBlobs(ctx context.Context, f snapshot.FileEntry) (ids map
 		return nil, false, err
 	}
 	defer out.Close()
-	for _, id := range f.Chunks {
-		b, err := e.blob(ctx, id)
-		if err != nil {
-			return nil, false, err
-		}
-		if _, err := out.Write(b); err != nil {
-			return nil, false, err
-		}
+	if err := e.writeEntry(ctx, f, out); err != nil {
+		return nil, false, err
 	}
 	if err := out.Close(); err != nil {
 		return nil, false, err

@@ -334,16 +334,9 @@ func (e *Engine) seedPlacesFromLayer(ctx context.Context, lid, other, dir string
 	if err != nil {
 		return err
 	}
-	for _, c := range f.Chunks {
-		b, err := e.blob(ctx, c)
-		if err != nil {
-			out.Close()
-			return err
-		}
-		if _, err := out.Write(b); err != nil {
-			out.Close()
-			return err
-		}
+	if err := e.writeEntry(ctx, f, out); err != nil {
+		out.Close()
+		return err
 	}
 	if err := out.Close(); err != nil {
 		return err

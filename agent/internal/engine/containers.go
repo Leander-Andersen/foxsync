@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -158,15 +159,11 @@ func (e *Engine) manifestContainers(ctx context.Context, man *snapshot.Manifest)
 }
 
 func (e *Engine) entryContent(ctx context.Context, fe snapshot.FileEntry) ([]byte, error) {
-	var out []byte
-	for _, id := range fe.Chunks {
-		b, err := e.blob(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, b...)
+	var out bytes.Buffer
+	if err := e.writeEntry(ctx, fe, &out); err != nil {
+		return nil, err
 	}
-	return out, nil
+	return out.Bytes(), nil
 }
 
 // baseContainers are the containers of the snapshot this computer last synced the common layer from.

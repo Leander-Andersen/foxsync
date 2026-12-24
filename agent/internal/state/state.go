@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -427,6 +428,10 @@ func legacyKey(k string) string {
 	return k
 }
 
+// rebuilt are the maps that only save work or are shown: written without waiting for the disk, and one that a power cut
+// damaged counts as empty and fills again.
+var rebuilt = map[string]bool{"applied.json": true, "skipped.json": true, "times.json": true}
+
 func (s *State) loadKV(name string) (kv, error) {
 	b, err := os.ReadFile(s.dataPath(name))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -437,6 +442,9 @@ func (s *State) loadKV(name string) (kv, error) {
 	}
 	m := kv{}
 	if err := json.Unmarshal(b, &m); err != nil {
+		if rebuilt[name] {
+			return kv{}, nil
+		}
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 	return m, nil
@@ -444,7 +452,13 @@ func (s *State) loadKV(name string) (kv, error) {
 
 func (s *State) saveKV(name string, m kv) error {
 	b, _ := json.MarshalIndent(m, "", "  ")
-	return s.writeSecret(name, append(b, '\n'))
+	if !rebuilt[name] {
+		return s.writeSecret(name, append(b, '\n'))
+	}
+	if err := s.ensure(); err != nil {
+		return err
+	}
+	return fsutil.WriteFileCache(s.dataPath(name), append(b, '\n'), 0o600)
 }
 
 // updateKV is a read-modify-write of one of the small json maps under a blocking lock, so two
@@ -460,7 +474,11 @@ func (s *State) updateKV(name string, fn func(kv)) error {
 	if err != nil {
 		return err
 	}
+	was := maps.Clone(m)
 	fn(m)
+	if maps.Equal(was, m) {
+		return nil // nothing new: every write waits for the disk
+	}
 	return s.saveKV(name, m)
 }
 

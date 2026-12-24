@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"foxsync/internal/api"
@@ -336,7 +335,7 @@ func (e *Engine) blob(ctx context.Context, id string) ([]byte, error) {
 		return pt, nil
 	}
 	if err := fsutil.MkdirPrivate(e.St.BlobCacheDir()); err == nil {
-		_ = fsutil.WriteFileAtomic(e.cachePath(id), ct, 0o600)
+		_ = fsutil.WriteFileCache(e.cachePath(id), ct, 0o600)
 	}
 	return pt, nil
 }
@@ -359,7 +358,7 @@ func (e *Engine) fetchLayer(ctx context.Context, lid, layer, sid string, head bo
 			continue
 		}
 		seen[id] = true
-		if _, err := os.Stat(e.cachePath(id)); err == nil {
+		if e.cached(id) {
 			e.touchCache(id)
 			continue
 		}
@@ -371,53 +370,90 @@ func (e *Engine) fetchLayer(ctx context.Context, lid, layer, sid string, head bo
 	return m, len(todo), nil
 }
 
-// DownloadWorkers is how many chunks fetchLayer downloads at once (8 crashed the local wrangler dev server in e2e).
-// One at a time made the first transfer of a
-// 100 MB profile take a minute or more: every ~256 KiB chunk is its own request through the Worker.
-var DownloadWorkers = 4
+// cached says whether the cache holds the chunk. A file a power cut left empty or full of zeros does not count: the
+// cache is written without waiting for the disk.
+func (e *Engine) cached(id string) bool {
+	f, err := os.Open(e.cachePath(id))
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	b := make([]byte, len(crypt.SealedPrefix))
+	_, err = io.ReadFull(f, b)
+	return err == nil && string(b) == crypt.SealedPrefix
+}
 
-// fetchBlobs downloads (verifies and caches) the given chunks, DownloadWorkers at a time. The first real error wins.
-func (e *Engine) fetchBlobs(ctx context.Context, ids []string) error {
-	if len(ids) == 0 {
-		return nil
+// prefetch downloads what the cache lacks of ids, several at a time, for a caller that then reads them one by one. A
+// failure is not reported: the caller meets it at the chunk that is missing.
+func (e *Engine) prefetch(ctx context.Context, ids []string) {
+	if e.readOnly || e.Keys == nil {
+		return // nothing is cached there
 	}
-	parent := ctx
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	jobs := make(chan string)
-	var mu sync.Mutex
-	var first error
-	var wg sync.WaitGroup
-	for w := 0; w < max(1, min(DownloadWorkers, len(ids))); w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for id := range jobs {
-				if _, err := e.blob(ctx, id); err != nil {
-					mu.Lock()
-					if first == nil || (errors.Is(first, context.Canceled) && !errors.Is(err, context.Canceled)) {
-						first = err
-					}
-					mu.Unlock()
-					cancel()
-				}
-			}
-		}()
-	}
-feed:
+	var todo []string
+	seen := map[string]bool{}
 	for _, id := range ids {
-		select {
-		case jobs <- id:
-		case <-ctx.Done():
-			break feed
+		if !seen[id] && api.ValidBlobID(id) && !e.cached(id) {
+			todo = append(todo, id)
+		}
+		seen[id] = true
+	}
+	if len(todo) > 1 {
+		_ = e.fetchBlobs(ctx, todo)
+	}
+}
+
+// writeEntry writes the content of a manifest entry to w.
+func (e *Engine) writeEntry(ctx context.Context, f snapshot.FileEntry, w io.Writer) error {
+	e.prefetch(ctx, f.Chunks)
+	for _, id := range f.Chunks {
+		b, err := e.blob(ctx, id)
+		if err != nil {
+			return err
+		}
+		if _, err := w.Write(b); err != nil {
+			return err
 		}
 	}
-	close(jobs)
-	wg.Wait()
-	if first == nil {
-		return parent.Err() // stopped from outside before every chunk was fetched
+	return nil
+}
+
+// writeBase is writeEntry for an entry that is about to be compared with the staged file f: what both have in common is
+// read from f. A changed database differs from its base in a few chunks, and a computer that sent the base itself has
+// none of it in the cache, so every change used to download the whole database first (DESIGN section 79).
+func (e *Engine) writeBase(ctx context.Context, f *snapshot.StagedFile, base snapshot.FileEntry, w io.Writer) error {
+	here := map[string]snapshot.ChunkRef{}
+	if f != nil && f.StagePath != "" && len(f.Lens) == len(f.Chunks) {
+		var off int64
+		for i, id := range f.Chunks {
+			here[id] = snapshot.ChunkRef{ID: id, Path: f.StagePath, Off: off, Len: f.Lens[i]}
+			off += int64(f.Lens[i])
+		}
 	}
-	return first
+	var far []string
+	for _, id := range base.Chunks {
+		if _, ok := here[id]; !ok {
+			far = append(far, id)
+		}
+	}
+	e.prefetch(ctx, far)
+	for _, id := range base.Chunks {
+		var b []byte
+		var err error
+		if r, ok := here[id]; ok {
+			if b, err = r.Read(); err != nil || e.Keys.BlobID(b) != id {
+				b, err = e.blob(ctx, id)
+			}
+		} else {
+			b, err = e.blob(ctx, id)
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := w.Write(b); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // touchCache marks a cached blob as used now (at most once a day per blob), so pruneCache's age
@@ -434,7 +470,7 @@ func (e *Engine) touchCache(id string) {
 // round does not download what it uploaded itself.
 func (e *Engine) cacheBlob(id string, ct []byte) {
 	if err := fsutil.MkdirPrivate(e.St.BlobCacheDir()); err == nil {
-		_ = fsutil.WriteFileAtomic(e.cachePath(id), ct, 0o600)
+		_ = fsutil.WriteFileCache(e.cachePath(id), ct, 0o600)
 	}
 }
 

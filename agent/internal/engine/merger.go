@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"slices"
 	"time"
 
 	"foxsync/internal/api"
@@ -95,6 +96,7 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 		if sn, serr := e.API.GetSnapshot(ctx, remote); serr == nil {
 			serverAt = sn.CreatedAt / 1000
 		}
+		e.prefetch(ctx, mergeNeeds(baseM, c.Local, remoteM, refs))
 		res, err := merge.Merge(baseM, c.Local, remoteM, merge.Options{Store: st, Now: time.Now().Unix(), MaxChunk: crypt.ChunkSize, TmpDir: e.St.TmpDir(), Rules: rules, RemoteAt: remoteM.CreatedAt, RemoteServerAt: serverAt, ServerNow: api.ServerNow(), PlainContainers: e.plainContainers})
 		if err != nil {
 			return "", fmt.Errorf("merge: %w", err)
@@ -168,6 +170,43 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 	return "", fmt.Errorf("remote head kept moving; gave up after %d merge attempts (try again later)", attempts)
 }
 
+// entriesOf are the files of a manifest by a name that is the same in every manifest.
+func entriesOf(m *snapshot.Manifest) map[string]snapshot.FileEntry {
+	out := map[string]snapshot.FileEntry{}
+	if m == nil {
+		return out
+	}
+	for rel, f := range m.Files {
+		out[rel] = f
+	}
+	for id, x := range m.Extensions {
+		for k, f := range x.Storage {
+			out[id+"\x00"+k] = f
+		}
+	}
+	return out
+}
+
+// mergeNeeds are the chunks a merge may have to read: of the files that all three sides hold differently, what this
+// computer does not have at hand.
+func mergeNeeds(base, local, remote *snapshot.Manifest, refs map[string]snapshot.ChunkRef) []string {
+	l, r := entriesOf(local), entriesOf(remote)
+	b := entriesOf(base)
+	var out []string
+	for rel, x := range r {
+		y, ok := l[rel]
+		if !ok || slices.Equal(x.Chunks, y.Chunks) || slices.Equal(x.Chunks, b[rel].Chunks) || slices.Equal(y.Chunks, b[rel].Chunks) {
+			continue
+		}
+		for _, id := range slices.Concat(x.Chunks, b[rel].Chunks) {
+			if _, here := refs[id]; !here {
+				out = append(out, id)
+			}
+		}
+	}
+	return out
+}
+
 // uploadMerged uploads the new blobs a merge created plus the merged manifest.
 func (e *Engine) uploadMerged(ctx context.Context, res *merge.Result, raw []byte) error {
 	manID := e.Keys.BlobID(raw)
@@ -179,17 +218,18 @@ func (e *Engine) uploadMerged(ctx context.Context, res *merge.Result, raw []byte
 	if err != nil {
 		return err
 	}
-	for id, pt := range res.NewBlobs {
-		if !missing[id] {
-			continue
+	var fresh []string
+	for id := range res.NewBlobs {
+		if missing[id] {
+			fresh = append(fresh, id)
 		}
-		ct, err := e.Keys.SealBlob(pt)
-		if err != nil {
-			return err
-		}
-		if err := e.putBlobRetry(ctx, id, ct); err != nil {
-			return err
-		}
+	}
+	slices.Sort(fresh)
+	if err := e.uploadBundles(ctx, len(fresh), func(i int) ([]api.Blob, error) {
+		ct, err := e.Keys.SealBlob(res.NewBlobs[fresh[i]])
+		return []api.Blob{{ID: fresh[i], Data: ct}}, err
+	}); err != nil {
+		return err
 	}
 	if missing[manID] {
 		ct, err := e.sealManifest(raw)

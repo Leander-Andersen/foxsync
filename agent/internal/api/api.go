@@ -191,9 +191,10 @@ type Client struct {
 	HTTP  *http.Client
 	Store RefreshStore
 
-	mu       sync.Mutex
-	access   string
-	accessAt time.Time // expiry
+	mu        sync.Mutex
+	access    string
+	accessAt  time.Time // expiry
+	noBundles time.Time // the server did not know bundles: not asked again before this
 }
 
 func New(base *url.URL, store RefreshStore) *Client {
@@ -658,26 +659,6 @@ func (c *Client) Head(ctx context.Context, pid, layer string) (string, error) {
 		return "", errors.New("malformed head id from server")
 	}
 	return *out.Head, nil
-}
-
-func (c *Client) BlobsMissing(ctx context.Context, ids []string) (map[string]bool, error) {
-	missing := map[string]bool{}
-	for i := 0; i < len(ids); i += 1000 {
-		end := min(i+1000, len(ids))
-		var out struct {
-			Missing []string `json:"missing"`
-		}
-		if _, err := c.jsonCall(ctx, "POST", "/api/blobs/check", map[string]any{"ids": ids[i:end]}, &out, 200); err != nil {
-			return nil, err
-		}
-		for _, m := range out.Missing {
-			if !hex64RE.MatchString(m) {
-				return nil, errors.New("malformed blob id from server")
-			}
-			missing[m] = true
-		}
-	}
-	return missing, nil
 }
 
 func (c *Client) PutBlob(ctx context.Context, id string, data []byte) error {

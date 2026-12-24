@@ -45,6 +45,16 @@ func TightenFile(name string) error {
 // WriteFileAtomic writes data to a temp file in the same directory, fsyncs it and renames it over
 // name. The file ends up with the given mode.
 func WriteFileAtomic(name string, data []byte, mode fs.FileMode) error {
+	return writeFile(name, data, mode, true)
+}
+
+// WriteFileCache is WriteFileAtomic without waiting for the disk: after a power cut the file can be empty or damaged.
+// Only for content that is checked when it is read and can be fetched again.
+func WriteFileCache(name string, data []byte, mode fs.FileMode) error {
+	return writeFile(name, data, mode, false)
+}
+
+func writeFile(name string, data []byte, mode fs.FileMode, durable bool) error {
 	dir := filepath.Dir(name)
 	tmp, err := os.CreateTemp(dir, ".tmp-"+filepath.Base(name)+"-*")
 	if err != nil {
@@ -62,10 +72,12 @@ func WriteFileAtomic(name string, data []byte, mode fs.FileMode) error {
 		cleanup()
 		return err
 	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		cleanup()
-		return err
+	if durable {
+		if err := tmp.Sync(); err != nil {
+			_ = tmp.Close()
+			cleanup()
+			return err
+		}
 	}
 	if err := tmp.Close(); err != nil {
 		cleanup()
@@ -75,8 +87,23 @@ func WriteFileAtomic(name string, data []byte, mode fs.FileMode) error {
 		cleanup()
 		return err
 	}
-	syncDir(dir)
+	if durable {
+		syncDir(dir)
+	}
 	return nil
+}
+
+// Flush waits until the content of a file is on the disk.
+func Flush(name string) error {
+	f, err := os.OpenFile(name, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // CopyFileAtomic copies src to dst atomically with the given mode.

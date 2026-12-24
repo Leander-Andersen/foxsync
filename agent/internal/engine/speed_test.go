@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"fmt"
+	"io"
 	mrand "math/rand"
 	"net/http"
 	"net/http/httptest"
@@ -67,6 +69,18 @@ func (l *speedLog) wrap(h http.Handler, delay time.Duration) http.Handler {
 		p, d := r.URL.Path, delay
 		kind := "other"
 		switch {
+		case p == "/api/blobs/get" || p == "/api/blobs/put":
+			// storage of six pieces at a time
+			b, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(b))
+			n := bytes.Count(b, []byte(`","`)) + 1
+			if kind = "bundle GET"; p == "/api/blobs/put" {
+				kind, n = "bundle PUT", 0
+				for c := b; len(c) >= 36; n++ {
+					c = c[36+binary.BigEndian.Uint32(c[32:]):]
+				}
+			}
+			d += time.Duration((n+5)/6) * delay / 2
 		case strings.HasPrefix(p, "/api/blobs/") && p != "/api/blobs/check":
 			if kind = "piece " + r.Method; r.Method == "PUT" {
 				d *= 2
@@ -160,13 +174,15 @@ func TestSpeed(t *testing.T) {
 	ctx := context.Background()
 	mk, _ := crypt.NewMasterKey()
 	keys, _ := crypt.DeriveKeys(mk)
-	mem := &memServer{heads: map[string]string{}, snaps: map[string]map[string]any{}, blobs: map[string][]byte{}}
+	mem := &memServer{heads: map[string]string{}, snaps: map[string]map[string]any{}, blobs: map[string][]byte{}, bundles: os.Getenv("FOXSYNC_SPEED_OLD") == ""}
 	l := &speedLog{kinds: map[string]*speedKind{}}
 	srv := httptest.NewServer(l.wrap(mem.handler(t), time.Duration(ms)*time.Millisecond))
 	defer srv.Close()
 	a, ma := newDevice(t, srv, keys, "A")
 	b, mb := newDevice(t, srv, keys, "B")
 	speedProfile(t, ma.Path)
+	defer func(n int) { localTransfers = n }(localTransfers)
+	localTransfers = MaxTransfers / 2 // the test server stands for a far one
 	run := func(what string, f func() error) {
 		l.mu.Lock()
 		clear(l.kinds)
@@ -180,7 +196,7 @@ func TestSpeed(t *testing.T) {
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		line := fmt.Sprintf("%-34s %6.2f s  own work %5.2f s", what, total.Seconds(), (total - l.all.busy).Seconds())
-		for _, k := range []string{"piece PUT", "piece GET", "head", "other"} {
+		for _, k := range []string{"piece PUT", "piece GET", "bundle PUT", "bundle GET", "head", "other"} {
 			if v := l.kinds[k]; v != nil {
 				line += fmt.Sprintf(" | %s %d, %.1f MB, %.2f s", k, v.n, float64(v.bytes)/1e6, v.busy.Seconds())
 			}

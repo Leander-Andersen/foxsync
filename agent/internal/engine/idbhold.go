@@ -221,14 +221,8 @@ func (e *Engine) idbFormat(ctx context.Context, unit string, files map[string]sn
 			return err
 		}
 		defer out.Close()
-		for _, id := range entry.Chunks {
-			b, err := e.blob(ctx, id)
-			if err != nil {
-				return err
-			}
-			if _, err := out.Write(b); err != nil {
-				return err
-			}
+		if err := e.writeEntry(ctx, entry, out); err != nil {
+			return err
 		}
 		return out.Close()
 	}

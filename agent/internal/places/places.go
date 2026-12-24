@@ -111,8 +111,12 @@ func dsnWait(path string, ro bool, wait time.Duration) string {
 	return fsutil.SQLiteURI(path, q)
 }
 
+// noFlush: VACUUM INTO flushes its result as the source connection would.
+const noFlush = "&_pragma=synchronous(0)"
+
 // Backup makes a consistent copy of a (possibly live, WAL-mode) SQLite DB with VACUUM INTO.
-// dst must not exist.
+// dst must not exist. The copy is a working file: it is not flushed to the disk (one flush per database was most of the
+// time of a sync, DESIGN section 79); whoever puts it in place of a user's file flushes it first.
 func Backup(src, dst string) error { return BackupWait(src, dst, 10*time.Second) }
 
 // ErrBusy marks a backup that failed because another connection holds the database locked (a
@@ -139,7 +143,7 @@ func BackupWait(src, dst string, wait time.Duration) (err error) {
 			_ = os.Remove(dst)
 		}
 	}()
-	db, err := sql.Open("sqlite", dsnWait(src, true, wait))
+	db, err := sql.Open("sqlite", dsnWait(src, true, wait)+noFlush)
 	if err != nil {
 		return err
 	}
@@ -179,7 +183,7 @@ func canonHeader(dst string) error {
 
 // BackupOwn is Backup of a private copy, which may need its journal replayed first (so it is opened for writing).
 func BackupOwn(src, dst string) error {
-	db, err := sql.Open("sqlite", dsn(src, false))
+	db, err := sql.Open("sqlite", dsn(src, false)+noFlush)
 	if err != nil {
 		return err
 	}
@@ -391,6 +395,9 @@ func Apply(path string, t *Tree) (ApplyResult, error) {
 		err = cerr
 	}
 	if err != nil {
+		return ApplyResult{}, err
+	}
+	if err := fsutil.Flush(work); err != nil {
 		return ApplyResult{}, err
 	}
 	_ = os.Remove(path + "-wal")
