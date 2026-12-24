@@ -139,13 +139,15 @@ const (
 )
 
 // settled says whether the file at path is another one than the one that was read (was). A file written this very
-// moment may still be half written, so it is looked at again a little later.
+// moment may still be half written, so it is looked at again a little later. One that became empty just now is never
+// settled: a program that writes a file empties it first, and on a busy computer the rest can take its time.
 func settled(path string, was fs.FileInfo) (now fs.FileInfo, changed bool) {
 	fi, err := os.Lstat(path)
 	if err != nil {
 		return nil, false // gone, or not to be looked at: what was read is the last there was
 	}
-	if d := time.Since(fi.ModTime()); d >= 0 && d < steadyWait {
+	emptied := func() bool { return fi.Size() == 0 && racy(fi, time.Now()) }
+	if d := time.Since(fi.ModTime()); d >= 0 && d < steadyWait || emptied() {
 		time.Sleep(steadyWait)
 		if fi, err = os.Lstat(path); err != nil {
 			return nil, false
@@ -153,7 +155,7 @@ func settled(path string, was fs.FileInfo) (now fs.FileInfo, changed bool) {
 	}
 	a, _ := sigOf(was) // empty where the system has none (Windows): size and time are compared then
 	b, _ := sigOf(fi)
-	return fi, fi.Mode().IsRegular() && (a != b || was.Size() != fi.Size() || !was.ModTime().Equal(fi.ModTime()))
+	return fi, fi.Mode().IsRegular() && (a != b || was.Size() != fi.Size() || !was.ModTime().Equal(fi.ModTime()) || emptied())
 }
 
 // errBeingWritten: the file changed during every try to read it. Half of what is being written is no version of it.

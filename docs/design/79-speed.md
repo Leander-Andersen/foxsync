@@ -34,7 +34,13 @@ seconds; a head that moved meanwhile is met by the commit, which names its paren
 
 **A file that is being written** (`snapshot/stage.go`, `settled`). A copy taken between the emptying and the writing of a
 file is empty, and would go out as a deletion. A plain file that changed during its copy, or was written within the last
-20 ms, is copied again, five times at most. Databases are read in one transaction and need none of this.
+20 ms, is copied again, five times at most; then it waits for the next round like an unreadable file (settings and
+bookmarks stop the round instead). A file that became empty within the last 2 s is never taken: its writer may only be
+slow. Databases are read in one transaction and need none of this.
+
+**What changed on Windows** (`snapshot/sig_windows.go`). The file index needs a fingerprint that a changed file cannot keep:
+volume, file number, size, and both the time of the last write and that of the last change of any kind. Windows may note
+these only when the writer closes the file, so a database counts as changed while the browser runs.
 
 **Orphans.** A bundle is written as it arrives, so a broken upload can leave objects no row knows. The GC lists a part of the
 bucket on every run and removes blob objects older than a day without a row (`worker/src/gc.ts`). An upload over such an

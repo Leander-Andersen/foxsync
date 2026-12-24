@@ -127,3 +127,26 @@ func TestRestoredFilesAreOnTheDiskWhenItReturns(t *testing.T) {
 		t.Fatalf("flushed %v", flushed)
 	}
 }
+
+// A file emptied a moment ago is about to be written: it waits, however long the writer takes. An old empty file is one.
+func TestAJustEmptiedFileWaits(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, "chrome/a.css", "")
+	old := put(t, dir, "chrome/b.css", "")
+	hour := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(old, hour, hour); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Stage(dir, t.TempDir(), policy.Embedded())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Cleanup()
+	if len(st.Deferred) != 1 || st.Deferred[0].Rel != "chrome/a.css" || st.Files["chrome/a.css"] != nil || st.Files["chrome/b.css"] == nil {
+		t.Fatalf("deferred %+v, files %v", st.Deferred, st.Files)
+	}
+	put(t, dir, "prefs.js", "")
+	if _, err := Stage(dir, t.TempDir(), policy.Embedded()); err == nil {
+		t.Fatal("empty settings were taken: every setting would count as removed")
+	}
+}
