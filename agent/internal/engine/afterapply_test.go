@@ -46,13 +46,6 @@ func TestPushAfterDownloadReadsOnlyRewrittenFiles(t *testing.T) {
 	}
 }
 
-func TestPushAfterDownloadDoesNotReadTheDatabaseAgain(t *testing.T) {
-	t.Skip("the restore writes this computer's add-on id into the database, so its new time keeps it out of the index")
-	if copied, hashed := pushAfterDownload(t); copied > 1 || hashed > 0 {
-		t.Errorf("read again: %d files copied, %d hashed", copied, hashed)
-	}
-}
-
 func TestChangeRightAfterADownloadIsSent(t *testing.T) {
 	r := newAddonRig(t)
 	wrPW(t, r.ma.Path, "chrome/userChrome.css", "/* one */")

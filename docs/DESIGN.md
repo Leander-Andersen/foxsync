@@ -87,3 +87,4 @@ free number, its own file and a line here.
 - 76: ["Use the other side" swaps a whole storage unit](design/76-resolving-storage-units.md)
 - 77: [Add-on databases sync in the older IndexedDB format](design/77-add-on-database-format.md)
 - 78: [What a browser of another version writes by itself is no change](design/78-version-noise.md)
+- 79: [Speed: a sync fills the line and the processor](design/79-speed.md)

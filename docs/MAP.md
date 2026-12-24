@@ -9,7 +9,7 @@ is the index of all sections. It grew by release: a later section wins over an e
 2. Is the browser open? With it closed, `snapshot.RepairExtStorage` runs first (`extorigin.go`, section 63).
 3. `engine.PushProfile` (`push.go`): `snapshot.StageWith` (`stage.go`) copies what `policy.ClassifyFile`, `ClassifyPref` and
    `ClassifyExt` allow into two manifests: the common layer (all browsers) and the browser's own layer.
-4. Upload: `upload.go` with `cdc` (chunks) and `crypt` (encryption); then a commit against the head the computer knows.
+4. Upload: `transfer.go` (bundles, several at once) with `cdc` (chunks) and `crypt` (encryption); then a commit against the head the computer knows.
 5. The head moved? `ThreeWay.Resolve` (`merger.go`) runs `merge.Merge` on base, local and remote. What has no rule
    (`merge/rules.go`, `engine/conflictrules.go`, section 50) becomes a conflict entry; `ResolveConflicts` (`uiapi.go`) settles it.
 6. `engine.PullProfile` and `RestoreProfile` (`pull.go`, `restore.go`): with the browser closed, back up and
@@ -26,6 +26,7 @@ is the index of all sections. It grew by release: a later section wins over an e
 | bookmarks | `internal/places`, `merge/bookmarks.go` | 37, 59, 64 |
 | conflicts, deciding and remembering | `merge/`, `snapshot/owned.go`, `engine/{conflictrules,folded,merger,uiapi}.go`, `ui/src/views/Conflicts.tsx` | 46, 50, 55-58, 73, 78 |
 | finding browsers and profiles, Profile Groups | `internal/discover`, `engine/manage.go` | 13, 23, 27 |
+| speed: transfers, cores, cache | `api/bundle.go`, `engine/{transfer,pack,heads}.go`, `snapshot/cores.go`, `worker/src/bundle.ts` | 79 |
 | first sync of a computer or profile | `engine/{firsttransfer,setup,enroll}.go` | 37, 44 |
 | keys, encryption, sign-in | `internal/crypt`, `engine/{keyring,keytrust,manifestauth}.go`, `worker/src/{keys,auth,enroll}.ts` | 5, 31 |
 | updates, channel, minimum version | `internal/release`, `worker/src/{target,agent}.ts` | 49, 56, 58 |

@@ -1,0 +1,47 @@
+# 79. Speed: a sync fills the line and the processor
+
+A sync of a 125 MB profile took 20 s on any line: one request per chunk, one thing after another. The goal is a line of
+1 Gbit/s that is full, and a small change that costs little more than its round trips.
+
+**Bundles.** `POST /api/blobs/get` (`{"ids": [...]}`, 1-64) streams the blobs in the order asked for;
+`POST /api/blobs/put` takes up to 64 (16 MiB in all) and answers `{"results": [{"id", "status"}]}` with `stored`,
+`existed` or `refused`. A frame is 32 bytes of id, a 4 byte big-endian length and the bytes; length 0xFFFFFFFF means "not
+here". Ownership, quota and the rule that stored bytes are never overwritten are those of the single routes, which stay.
+What a bundle refuses, or does not bring, goes through the single route: its answer says why. A server without bundles
+(404/405) is remembered for an hour (`api/bundle.go`, `worker/src/bundle.ts`).
+
+**How many at once** (`engine/transfer.go`, `pace`). Eight bundles to begin with; the number doubles while that moves over
+15 % more bytes per second (32 at most) and is halved after a failure. From four bundles on, each has a TCP connection of
+its own (`Client.Wide`): a shared HTTP/2 connection is one TCP stream. A server on this computer gets four.
+
+**Nothing is fetched that is here.** A changed database is compared with its last synced version: the chunks both share are
+read from the staged copy (`writeBase`). The snapshots looked up are remembered for the length of one sync.
+
+**Nothing waits for the disk that can be made again** (`fsutil.WriteFileCache`). The chunk cache, working copies and the
+records state.go calls `rebuilt` are written without a flush. A power cut can leave them empty or damaged: the cache is
+verified on every read, the records then count as empty. What says what was synced (bases, generations, pins), the backup
+and the written `places.sqlite` are flushed as before.
+
+**Several cores** (`snapshot/cores.go`): copying, hashing, opening chunks and compressing the backup, on half of the cores
+and eight at most. New files are put together side by side but replaced one by one in the order of their names, so an
+apply that fails stops at the same place each time.
+
+**After an apply** the state of the files is kept as the next push's index, so that push reads only what changed since. It
+never answers "nothing changed" by itself: the layers are compared.
+
+**Heads** of all layers are asked for together while the profile is being read. An answer is used once and for three
+seconds; a head that moved meanwhile is met by the commit, which names its parent.
+
+**Orphans.** A bundle is written as it arrives, so a broken upload can leave objects no row knows. The GC lists a part of the
+bucket on every run and removes blob objects older than a day without a row (`worker/src/gc.ts`). An upload over such an
+object registers a row first, which keeps the sweep away.
+
+**Measuring:** `FOXSYNC_SPEED=80 go test ./internal/engine -run 'TestSpeed$' -v` (80 ms per request);
+`FOXSYNC_SPEED_WHERE=9` adds where the time goes, `FOXSYNC_SPEED_OLD=1` is a server without bundles.
+
+| 125 MB profile, 80 ms per request | before | now |
+|---|---|---|
+| first upload | 22.6 s | 2.7 s |
+| first download | 19.7 s | 4.0 s |
+| small change, sending | 20.1 s | 2.1 s |
+| small change, receiving | 8.6 s | 2.9 s |
