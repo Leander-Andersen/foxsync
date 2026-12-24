@@ -130,6 +130,72 @@ func skippableFile(rel string, res policy.Result, err error) bool {
 	return false
 }
 
+// steadyTries is how often a file that is being written is read again, steadyWait how long a write may take.
+const (
+	steadyTries = 5
+	steadyWait  = 20 * time.Millisecond
+)
+
+// settled says whether the file at path is another one than the one that was read (was). A file written this very
+// moment may still be half written, so it is looked at again a little later. One that became empty just now is never
+// settled: a program that writes a file empties it first, and on a busy computer the rest can take its time.
+func settled(path string, was fs.FileInfo) (now fs.FileInfo, changed bool) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return nil, false // gone, or not to be looked at: what was read is the last there was
+	}
+	emptied := func() bool { return fi.Size() == 0 && racy(fi, time.Now()) }
+	if d := time.Since(fi.ModTime()); d >= 0 && d < steadyWait || emptied() {
+		time.Sleep(steadyWait)
+		if fi, err = os.Lstat(path); err != nil {
+			return nil, false
+		}
+	}
+	a, _ := sigOf(was) // empty where the system has none (Windows): size and time are compared then
+	b, _ := sigOf(fi)
+	return fi, fi.Mode().IsRegular() && (a != b || was.Size() != fi.Size() || !was.ModTime().Equal(fi.ModTime()) || emptied())
+}
+
+// errBeingWritten: the file changed during every try to read it. Half of what is being written is no version of it.
+var errBeingWritten = errors.New("it is being written")
+
+// readSteady reads a small file that may be written at the same time. One that does not stay the same is an error: the
+// settings and bookmarks in it must never be taken half, so the round fails and the next one reads it again.
+func readSteady(path string) ([]byte, error) {
+	for try := 1; ; try++ {
+		was, serr := os.Lstat(path)
+		b, err := os.ReadFile(path)
+		if err != nil || serr != nil {
+			return b, err
+		}
+		if _, changed := settled(path, was); !changed {
+			return b, nil
+		}
+		if try == steadyTries {
+			return nil, fmt.Errorf("%s: %w", filepath.Base(path), errBeingWritten)
+		}
+	}
+}
+
+// copySteady is copyFile for a file that may be written at the same time; fi is the file as it was before. It returns
+// what the file was when the copy that stayed was taken. A file that never stays the same is a source error.
+func copySteady(src, dst string, fi fs.FileInfo) (fs.FileInfo, error) {
+	for try := 1; ; try++ {
+		if err := copyFile(src, dst); err != nil {
+			return fi, err
+		}
+		now, changed := settled(src, fi)
+		if !changed {
+			return fi, nil
+		}
+		_ = os.Remove(dst)
+		if try == steadyTries {
+			return fi, srcError{errBeingWritten}
+		}
+		fi = now
+	}
+}
+
 // oneLineReason keeps a warning on a single line.
 func oneLineReason(err error) string {
 	return strings.Join(strings.Fields(err.Error()), " ")
@@ -415,7 +481,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 		rec := &IndexEntry{Sig: sig, Unsafe: !sigOK || racy(fi, t0)}
 		s.rec[rel] = rec
 		if res.Handler == "prefs" && rel == "prefs.js" {
-			b, err := os.ReadFile(abs)
+			b, err := readSteady(abs)
 			if err != nil {
 				return err
 			}
@@ -540,7 +606,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 				return nil
 			}
 		case res.Handler == "extensions" && strings.HasSuffix(rel, ".json"):
-			b, err := os.ReadFile(abs)
+			b, err := readSteady(abs)
 			if err != nil {
 				return fail(srcError{err})
 			}
@@ -549,7 +615,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 				return err
 			}
 		case extStorage && isOriginMeta(below):
-			b, err := os.ReadFile(abs)
+			b, err := readSteady(abs)
 			if err != nil {
 				return fail(srcError{err})
 			}
@@ -557,10 +623,10 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 				return err
 			}
 		default:
-			if err := copyFile(abs, dst); err != nil {
+			if fi, err = copySteady(abs, dst, fi); err != nil {
 				return fail(err)
 			}
-			plain = true
+			mode, plain = fi.Mode().Perm(), true
 		}
 		var timed []places.PermKey
 		stripped := false
