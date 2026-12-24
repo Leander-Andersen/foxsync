@@ -336,7 +336,9 @@ func newFzWorldMode(t *testing.T, mode os.FileMode) *fzWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &fzWorld{mode: mode, t: t, ctx: context.Background(), ms: &memServer{heads: map[string]string{}, snaps: map[string]map[string]any{}, blobs: map[string][]byte{}},
+	// every other history meets a server that knows bundles (DESIGN section 79)
+	seed, _ := strconv.Atoi(filepath.Base(strings.TrimSuffix(t.Name(), "/run")))
+	w := &fzWorld{mode: mode, t: t, ctx: context.Background(), ms: &memServer{heads: map[string]string{}, snaps: map[string]map[string]any{}, blobs: map[string][]byte{}, bundles: seed%2 == 0},
 		g: fzGraph{map[string][]fzEvent{}}, head: map[string]int{}, blobs: map[string]string{}, log: func(string, ...any) {}, now: time.Now().Add(-10 * time.Hour), mans: map[string]*snapshot.Manifest{}, last: map[string]string{}, evAt: map[string]map[string]int{}}
 	inner := w.ms.handler(t)
 	w.srv = httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
