@@ -387,6 +387,9 @@ func HardExcluded(rel string) bool {
 
 // hardExcludedFile is HardExcluded without the password manager data.
 func hardExcludedFile(rel string) bool {
+	if TempName(rel) {
+		return true
+	}
 	base := path.Base(rel)
 	for _, re := range hardBase {
 		if re.MatchString(base) {
@@ -422,6 +425,15 @@ func BrowserOwnFile(rel string) bool {
 		return true
 	}
 	return strings.HasPrefix(rel, "extension-dnr/") || strings.HasPrefix(rel, "activity-stream.") && strings.HasSuffix(rel, ".json")
+}
+
+// TempPrefix starts the names of the files and folders a restore puts new content together in. A restore that was cut
+// off leaves them behind; they never belong to a profile.
+const TempPrefix = ".foxsync-tmp-"
+
+// TempName says whether the slash path rel is such a file or lies in such a folder.
+func TempName(rel string) bool {
+	return strings.HasPrefix(rel, TempPrefix) || strings.Contains(rel, "/"+TempPrefix)
 }
 
 // HardExcludedDirOnly: directories that can be pruned outright (never contain syncable files).

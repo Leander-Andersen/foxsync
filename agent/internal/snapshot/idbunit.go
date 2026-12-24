@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"foxsync/internal/fsutil"
 	"foxsync/internal/policy"
@@ -243,15 +245,40 @@ func writeIDB(in ApplyInput, parts []idbPart) (held *HeldUnit, err error) {
 	return nil, nil
 }
 
-// RemoveLeftovers removes the folders a restore that was cut off (crash, power) left in a profile. The browser must be
-// closed and the profile locked: a restore under way uses such a folder.
+// leftoverAge is how old a temporary file has to be before it is taken for one a cut off restore left.
+const leftoverAge = time.Hour
+
+// RemoveLeftovers removes what a restore that was cut off (crash, power) left in a profile: its folders, and its
+// temporary files next to the files they were to replace. The browser must be closed and the profile locked: a restore
+// under way uses them.
 func RemoveLeftovers(profileDir string) {
 	ents, _ := os.ReadDir(profileDir)
 	for _, de := range ents {
-		if de.IsDir() && strings.HasPrefix(de.Name(), ".foxsync-tmp-") {
+		if de.IsDir() && strings.HasPrefix(de.Name(), policy.TempPrefix) {
 			_ = os.RemoveAll(filepath.Join(profileDir, de.Name()))
 		}
 	}
+	_ = filepath.WalkDir(profileDir, func(p string, de fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if de.IsDir() {
+			rel, _ := filepath.Rel(profileDir, p)
+			rel = filepath.ToSlash(rel)
+			// caches and the storage of websites: large, and no restore writes there
+			if rel == "cache2" || rel == "startupCache" || strings.HasPrefix(rel, "storage/") && rel != "storage/default" &&
+				!strings.HasPrefix(rel, "storage/default/moz-extension+++") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if de.Type().IsRegular() && strings.HasPrefix(de.Name(), policy.TempPrefix) {
+			if fi, err := de.Info(); err == nil && time.Since(fi.ModTime()) > leftoverAge {
+				_ = os.Remove(p)
+			}
+		}
+		return nil
+	})
 }
 
 // addonName is what the add-on calls itself, for a warning.

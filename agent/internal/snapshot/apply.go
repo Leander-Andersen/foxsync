@@ -265,7 +265,7 @@ func writeEntry(in ApplyInput, dst, rel string, e FileEntry, r policy.Result) er
 
 // prepareEntry writes the content of the entry to a temporary file next to dst and returns its name.
 func prepareEntry(in ApplyInput, dst string, e FileEntry) (name string, err error) {
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".foxsync-tmp-")
+	tmp, err := os.CreateTemp(filepath.Dir(dst), policy.TempPrefix)
 	if err != nil {
 		return "", err
 	}
@@ -526,7 +526,7 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 				return nil, err
 			}
 			full := "storage/default/moz-extension+++" + u + attrs + "/" + rel
-			if policy.LocalExtStorage(rel) {
+			if policy.LocalExtStorage(rel) || policy.TempName(rel) {
 				continue // an older snapshot: this computer's own stays
 			}
 			if in.Pol.ExtDBRule(id, rel) != nil {
@@ -576,7 +576,7 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 		// files of this extension's storage that the snapshot does not have go away
 		for _, d := range storageDirs(in.ProfileDir, u) {
 			_ = filepath.WalkDir(d, func(p string, de fs.DirEntry, err error) error {
-				if err == nil && de.Type().IsRegular() && !written[p] && !isOriginMeta(de.Name()) && !isLocalExtStorage(d, p) { // (Firefox's own note about the folder stays with it)
+				if err == nil && de.Type().IsRegular() && !written[p] && !isOriginMeta(de.Name()) && !policy.TempName(de.Name()) && !isLocalExtStorage(d, p) { // (Firefox's own note about the folder stays with it)
 					if pr, rerr := filepath.Rel(in.ProfileDir, p); rerr == nil {
 						if extStorageExcluded(in.Pol, map[string]string{strings.ToLower(u): id}, filepath.ToSlash(pr)) != nil {
 							return nil // excluded caches are local-only: keep them, never treat their absence from the snapshot as a deletion

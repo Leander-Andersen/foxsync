@@ -197,6 +197,9 @@ func hardChromiumName(n string) bool {
 // Sync Data, lock files and database side files. A policy cannot include them.
 func HardExcludedChromium(rel string) bool {
 	rel = strings.TrimPrefix(rel, "./")
+	if TempName(rel) {
+		return true
+	}
 	for _, el := range strings.Split(rel, "/") { // every element, not only the first: a secret in a folder of an allowed name
 		if hardChromiumName(el) {
 			return true
