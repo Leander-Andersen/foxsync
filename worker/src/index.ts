@@ -3,6 +3,7 @@ import policySig from "../../policy/default.json.sig";
 import { verifyAccess } from "./access";
 import * as Adm from "./admin";
 import { publishedVersion, serveAgent } from "./agent";
+import * as B from "./bundle";
 import { authDevice, requireAccount, requireAdminUser, resolveUser, type AccountInfo, type DeviceCtx, type UserCtx } from "./auth";
 import { adminListEnrollments, enrollPoll, enrollStart, tokenExchange, userDecide, userPreview } from "./enroll";
 import { runCron } from "./gc";
@@ -99,6 +100,9 @@ add("GET", "/api/devices/awaiting-key", "device", (c) => O.awaitingKey(c.env, c.
 add("GET", "/api/overview", "device", (c) => O.overview(c.env, c.dev.accountId, false, c.dev.agentVersion ?? null));
 add("GET", "/api/snapshots/:sid", "device", (c) => P.getSnapshot(c.env, c.dev.accountId, c.p.sid!));
 add("POST", "/api/blobs/check", "device", (c) => P.blobsCheck(c.req, c.env, c.dev.accountId));
+// many blobs per request (frames, see bundle.ts)
+add("POST", "/api/blobs/get", "device", (c) => B.bundleGet(c.req, c.env, c.dev.accountId));
+add("POST", "/api/blobs/put", "device", (c) => B.bundlePut(c.req, c.env, c.dev.accountId));
 add("PUT", "/api/blobs/:id", "device", (c) => P.blobPut(c.req, c.env, c.dev.accountId, c.p.id!));
 add("GET", "/api/blobs/:id", "device", (c) => P.blobGet(c.env, c.dev.accountId, c.p.id!));
 // the CLI's way to the update control (the web app's admin routes below); devices of an administrator's account only
