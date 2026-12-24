@@ -41,14 +41,14 @@ func (e *Engine) pullProfile(ctx context.Context, m state.Mapping) ([]PullResult
 		}
 		r := PullResult{Layer: l.Name, Head: head}
 		if head != "" {
-			pm, n, err := e.fetchLayer(ctx, m.LogicalID, l.Name, head, true)
+			head, pm, n, err := e.fetchHead(ctx, m.LogicalID, l.Name, head)
 			if err != nil {
 				return out, fmt.Errorf("layer %s: %w", l.Name, err)
 			}
 			if err := checkManifestFamily(m, pm, l.Name); err != nil {
 				return out, err
 			}
-			r.Blobs = n
+			r.Head, r.Blobs = head, n
 			if err := e.St.SetPulled(m.Key(), l.Name, head); err != nil {
 				return out, err
 			}

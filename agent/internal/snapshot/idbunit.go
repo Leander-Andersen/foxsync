@@ -204,7 +204,9 @@ func writeIDB(in ApplyInput, parts []idbPart) (held *HeldUnit, err error) {
 	db := ""
 	for i, p := range parts {
 		at[i] = filepath.Join(tmp, strconv.Itoa(i))
-		if err := writeEntry(in, at[i], p.rel, p.entry, policy.Result{}); err != nil {
+		own := in
+		own.written = nil // flushed below, before it is moved
+		if err := writeEntry(own, at[i], p.rel, p.entry, policy.Result{}); err != nil {
 			return nil, err
 		}
 		if _, id, ok := addonIDB(p.rel); ok && id != "" {
@@ -236,6 +238,9 @@ func writeIDB(in ApplyInput, parts []idbPart) (held *HeldUnit, err error) {
 			}
 		}
 		if err := os.Chtimes(at[i], timeUnix(p.entry.MTime), timeUnix(p.entry.MTime)); err != nil {
+			return nil, err
+		}
+		if err := flushFile(at[i]); err != nil { // the old database goes now: the new one must be on the disk
 			return nil, err
 		}
 		if err := fsutil.Rename(at[i], p.dst); err != nil {

@@ -85,6 +85,20 @@ func (e *Engine) loadManifest(ctx context.Context, lid, layer, sid string, head 
 	return s, raw, m, nil
 }
 
+// fetchHead is fetchLayer of the head the server named. An answer of headsAhead can be seconds old, and another copy on
+// this computer may have seen a newer one since: before the server is said to offer an older snapshot it is asked once
+// more, and that answer is judged.
+func (e *Engine) fetchHead(ctx context.Context, lid, layer, head string) (string, *snapshot.Manifest, int, error) {
+	m, n, err := e.fetchLayer(ctx, lid, layer, head, true)
+	if _, old := IsRollback(err); old {
+		if now, herr := e.API.Head(ctx, lid, layer); herr == nil && now != "" && now != head {
+			head = now
+			m, n, err = e.fetchLayer(ctx, lid, layer, head, true)
+		}
+	}
+	return head, m, n, err
+}
+
 // stamp gives a manifest about to be committed its version 2 identity: this profile and layer, its parent snapshot and a
 // generation above its parents' and above anything this device has seen for the layer.
 func (e *Engine) stamp(man *snapshot.Manifest, lid, layer, parent string, parentGens ...int64) {

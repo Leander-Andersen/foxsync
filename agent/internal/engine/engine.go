@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"foxsync/internal/api"
@@ -309,12 +310,25 @@ func (e *Engine) blob(ctx context.Context, id string) ([]byte, error) {
 	if e.Keys == nil {
 		return nil, errors.New("internal error: no profile key in scope")
 	}
+	return e.blobWith(ctx, id, e.Keys.OpenBlob)
+}
+
+// opened holds the cache files this process has seen whole. The cache is not flushed, so one from before a power cut can
+// have a good start and no end, and only opening it shows that.
+var opened sync.Map
+
+// blobWith is blob with the way to open it.
+func (e *Engine) blobWith(ctx context.Context, id string, open func(id string, ct []byte) ([]byte, error)) ([]byte, error) {
+	if e.Keys == nil {
+		return nil, errors.New("internal error: no profile key in scope")
+	}
 	if !api.ValidBlobID(id) {
 		return nil, errors.New("invalid blob id")
 	}
 	if ct, err := os.ReadFile(e.cachePath(id)); err == nil {
-		if pt, err := e.Keys.OpenBlob(id, ct); err == nil {
+		if pt, err := open(id, ct); err == nil {
 			if !e.readOnly {
+				opened.Store(e.cachePath(id), true)
 				e.touchCache(id)
 			}
 			return pt, nil
@@ -327,7 +341,7 @@ func (e *Engine) blob(ctx context.Context, id string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("download blob %s: %w", id[:8], err)
 	}
-	pt, err := e.Keys.OpenBlob(id, ct)
+	pt, err := open(id, ct)
 	if err != nil {
 		return nil, &unreadableError{fmt.Errorf("blob %s: %w", id[:8], err)}
 	}
@@ -335,7 +349,9 @@ func (e *Engine) blob(ctx context.Context, id string) ([]byte, error) {
 		return pt, nil
 	}
 	if err := fsutil.MkdirPrivate(e.St.BlobCacheDir()); err == nil {
-		_ = fsutil.WriteFileCache(e.cachePath(id), ct, 0o600)
+		if fsutil.WriteFileCache(e.cachePath(id), ct, 0o600) == nil {
+			opened.Store(e.cachePath(id), true)
+		}
 	}
 	return pt, nil
 }
@@ -351,7 +367,7 @@ func (e *Engine) fetchLayer(ctx context.Context, lid, layer, sid string, head bo
 	if err != nil {
 		return nil, 0, err
 	}
-	var todo []string
+	var todo, unseen []string
 	seen := map[string]bool{}
 	for _, id := range m.Blobs() {
 		if seen[id] {
@@ -360,11 +376,18 @@ func (e *Engine) fetchLayer(ctx context.Context, lid, layer, sid string, head bo
 		seen[id] = true
 		if e.cached(id) {
 			e.touchCache(id)
+			if _, ok := opened.Load(e.cachePath(id)); !ok {
+				unseen = append(unseen, id)
+			}
 			continue
 		}
 		todo = append(todo, id)
 	}
 	if err := e.fetchBlobs(ctx, todo); err != nil {
+		return nil, 0, err
+	}
+	// a damaged one is fetched again here, before a restore has written anything
+	if err := snapshot.EachBlob(unseen, func(id string) ([]byte, error) { return e.blob(ctx, id) }, func([]byte) error { return nil }); err != nil {
 		return nil, 0, err
 	}
 	return m, len(todo), nil

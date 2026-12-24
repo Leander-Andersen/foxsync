@@ -39,6 +39,7 @@ type ApplyInput struct {
 	// file over the size limit stay exactly as they are: neither overwritten nor removed.
 	Unstageable map[string]string
 	warn        func(string)
+	written     *[]string // files put in place that are not on the disk yet
 }
 
 type ApplyResult struct {
@@ -103,6 +104,7 @@ func (k *keeper) kept(rel string) bool {
 func Materialise(in ApplyInput) (*ApplyResult, error) {
 	res := &ApplyResult{}
 	in.warn = func(s string) { res.Warnings = append(res.Warnings, s) }
+	in.written = new([]string)
 	k := &keeper{in: in, res: res, seen: map[string]bool{}}
 	type job struct {
 		rel   string
@@ -242,7 +244,22 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 			res.Bookmarks = &r
 		}
 	}
-	return res, nil
+	return res, flushWritten(in)
+}
+
+var flushFile = fsutil.Flush // tests watch it
+
+// flushWritten waits until the restored files are on the disk, before the caller saves that they are what was synced:
+// after a power cut an empty one would look like the owner's own change and be sent.
+func flushWritten(in ApplyInput) error {
+	paths := *in.written
+	return inOrder(len(paths), func(i int) (struct{}, error) {
+		err := flushFile(paths[i])
+		if errors.Is(err, fs.ErrNotExist) {
+			err = nil // removed again by the same apply
+		}
+		return struct{}{}, err
+	}, func(int, struct{}) error { return nil }, nil)
 }
 
 // ClampFileMode turns the mode a manifest asks for into one that is safe to apply: owner
@@ -332,7 +349,13 @@ func finishEntry(in ApplyInput, tmpName, dst, rel string, e FileEntry, r policy.
 			_ = os.Remove(dst + side)
 		}
 	}
-	return fsutil.Rename(tmpName, dst)
+	if err := fsutil.Rename(tmpName, dst); err != nil {
+		return err
+	}
+	if in.written != nil {
+		*in.written = append(*in.written, dst)
+	}
+	return nil
 }
 
 func writePrefs(in ApplyInput, res *ApplyResult, uuids map[string]string) error {

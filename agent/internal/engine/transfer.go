@@ -163,12 +163,16 @@ func (e *Engine) fetchBlobs(ctx context.Context, ids []string) error {
 		have := map[string]bool{}
 		if len(part) > 1 && e.API.Bundles() {
 			err := e.API.GetBundle(ctx, h, part, func(id string, ct []byte) error {
-				if _, err := e.Keys.OpenBlob(id, ct); err != nil {
+				if _, err := e.openLimited(id, ct); err != nil {
 					return nil // asked for again below, on its own: that says what is wrong with it
 				}
 				have[id] = true
 				bytes += int64(len(ct))
-				return fsutil.WriteFileCache(e.cachePath(id), ct, 0o600)
+				if err := fsutil.WriteFileCache(e.cachePath(id), ct, 0o600); err != nil {
+					return err
+				}
+				opened.Store(e.cachePath(id), true)
+				return nil
 			})
 			if err != nil && tooMuch(ctx, err) {
 				p.strain()
@@ -181,7 +185,7 @@ func (e *Engine) fetchBlobs(ctx context.Context, ids []string) error {
 			if ctx.Err() != nil {
 				return bytes, ctx.Err()
 			}
-			b, err := e.blob(ctx, id)
+			b, err := e.blobWith(ctx, id, e.openLimited)
 			if err != nil {
 				return bytes, err
 			}
@@ -189,6 +193,12 @@ func (e *Engine) fetchBlobs(ctx context.Context, ids []string) error {
 		}
 		return bytes, nil
 	})
+}
+
+// openLimited is OpenBlob for downloads, many of which arrive at the same time.
+func (e *Engine) openLimited(id string, ct []byte) ([]byte, error) {
+	defer snapshot.Opening()()
+	return e.Keys.OpenBlob(id, ct)
 }
 
 // uploadRefs seals and uploads every chunk in refs the server reports missing. The manifest is

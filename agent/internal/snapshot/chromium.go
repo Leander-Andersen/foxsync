@@ -175,7 +175,7 @@ func StageChromium(profileDir, stageRoot string, pol *policy.Policy, opts StageO
 					return nil
 				}
 			}
-		} else if err := copyFile(abs, dst); err != nil {
+		} else if fi, err = copySteady(abs, dst, fi); err != nil {
 			return fail(err)
 		}
 		st, err := os.Stat(dst)
@@ -222,6 +222,7 @@ func (s *Staged) stageChromePrefs(abs string, pol *policy.Policy) error {
 // Everything is validated before the first write. Files and settings the policy does not sync are never touched.
 func MaterialiseChromium(in ApplyInput) (*ApplyResult, error) {
 	res := &ApplyResult{}
+	in.written = new([]string)
 	k := &keeper{in: in, res: res, seen: map[string]bool{}}
 	type job struct {
 		rel   string
@@ -315,7 +316,7 @@ func MaterialiseChromium(in ApplyInput) (*ApplyResult, error) {
 			return nil, err
 		}
 	}
-	return res, nil
+	return res, flushWritten(in)
 }
 
 // writeChromeHistory replaces the History database with the snapshot's, unless this browser cannot read it: a database
@@ -324,7 +325,9 @@ func writeChromeHistory(in ApplyInput, dst, rel string, e FileEntry, res *ApplyR
 	tmp := dst + ".foxsync-new"
 	_ = os.Remove(tmp)
 	defer os.Remove(tmp)
-	if err := writeEntry(in, tmp, rel, e, policy.Result{}); err != nil {
+	own := in
+	own.written = nil // flushed below, before it is moved
+	if err := writeEntry(own, tmp, rel, e, policy.Result{}); err != nil {
 		return err
 	}
 	if _, comp, err := chromium.HistoryVersion(tmp); err == nil {
@@ -335,6 +338,9 @@ func writeChromeHistory(in ApplyInput, dst, rel string, e FileEntry, res *ApplyR
 	}
 	for _, side := range []string{"-journal", "-wal", "-shm"} {
 		_ = os.Remove(dst + side)
+	}
+	if err := flushFile(tmp); err != nil {
+		return err
 	}
 	if err := fsutil.Rename(tmp, dst); err != nil {
 		return err

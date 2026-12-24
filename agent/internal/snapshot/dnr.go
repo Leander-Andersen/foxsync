@@ -63,7 +63,7 @@ func (s *Staged) stageRules(profileDir string, uuids map[string]string) error {
 			continue // none here: the base's entry is carried (CarryDeferred)
 		}
 		dst := filepath.Join(s.Dir, "rules-"+strconv.Itoa(i))
-		if err := copyFile(src, dst); err != nil {
+		if fi, err = copySteady(src, dst, fi); err != nil {
 			s.Deferred = append(s.Deferred, DeferredFile{Rel: dnrRel(id), Target: s.Exts[id].Target, Reason: oneLineReason(err)})
 			continue
 		}

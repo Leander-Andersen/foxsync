@@ -118,6 +118,12 @@ func hashAll(files map[string]*StagedFile, keys *crypt.Keys) error {
 // opening limits the blobs being opened at the same time in the whole process.
 var opening = make(chan struct{}, cores())
 
+// Opening waits for its turn to open a blob and returns what ends it. One blob can unpack to 128 MiB.
+func Opening() (done func()) {
+	opening <- struct{}{}
+	return func() { <-opening }
+}
+
 // EachBlob hands the blobs to use in order and reads ahead: opening one (decrypt, decompress, check) takes longer than
 // writing it.
 func EachBlob(ids []string, read func(id string) ([]byte, error), use func([]byte) error) error {

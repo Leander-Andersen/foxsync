@@ -139,7 +139,13 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 		if sid == "" {
 			continue // empty layer: nothing to apply, local files of that layer stay
 		}
-		man, _, err := e.fetchLayer(ctx, m.LogicalID, l.Name, sid, override[l.Name] == "") // a snapshot the owner chose may be older than the head
+		var man *snapshot.Manifest
+		var err error
+		if override[l.Name] == "" {
+			sid, man, _, err = e.fetchHead(ctx, m.LogicalID, l.Name, sid)
+		} else {
+			man, _, err = e.fetchLayer(ctx, m.LogicalID, l.Name, sid, false) // a snapshot the owner chose may be older than the head
+		}
 		if err != nil {
 			return nil, fmt.Errorf("layer %s: %w", l.Name, err)
 		}
@@ -448,13 +454,16 @@ func (e *Engine) recordApplied(ctx context.Context, m state.Mapping, applied map
 	defer st.Cleanup()
 	type print struct{ layer, snapshot, sum string }
 	var prints []print
+	blind := false // a layer whose manifest could not be read: the index would lack its marks
 	for _, l := range layersOf(m) {
 		sid, ok := applied[l.Name]
 		var stab *snapshot.Manifest
 		if ok {
 			stab = layers[l.Target]
 		} else if sid, ok = pre[l.Name]; ok {
-			_, _, stab, _ = e.LoadManifest(ctx, m.LogicalID, l.Name, sid)
+			var err error
+			_, _, stab, err = e.LoadManifest(ctx, m.LogicalID, l.Name, sid)
+			blind = blind || err != nil
 		} else {
 			continue
 		}
@@ -487,7 +496,7 @@ func (e *Engine) recordApplied(ctx context.Context, m state.Mapping, applied map
 		}
 		_ = e.St.SetApplied(m.Key(), p.layer, p.snapshot, p.sum)
 	}
-	if untouched && !isChromium(m) && len(prints) == len(layersOf(m)) {
+	if untouched && !blind && !isChromium(m) && len(prints) == len(layersOf(m)) {
 		_ = snapshot.SaveIndex(e.St.IndexPath(m.Key()), index) // without one the next push reads everything
 	}
 }

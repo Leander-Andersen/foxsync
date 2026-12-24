@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -155,17 +156,43 @@ func settled(path string, was fs.FileInfo) (now fs.FileInfo, changed bool) {
 	return fi, fi.Mode().IsRegular() && (a != b || was.Size() != fi.Size() || !was.ModTime().Equal(fi.ModTime()))
 }
 
-// readSteady reads a small file that may be written at the same time.
+// errBeingWritten: the file changed during every try to read it. Half of what is being written is no version of it.
+var errBeingWritten = errors.New("it is being written")
+
+// readSteady reads a small file that may be written at the same time. One that does not stay the same is an error: the
+// settings and bookmarks in it must never be taken half, so the round fails and the next one reads it again.
 func readSteady(path string) ([]byte, error) {
 	for try := 1; ; try++ {
 		was, serr := os.Lstat(path)
 		b, err := os.ReadFile(path)
-		if err != nil || serr != nil || try == steadyTries {
+		if err != nil || serr != nil {
 			return b, err
 		}
 		if _, changed := settled(path, was); !changed {
 			return b, nil
 		}
+		if try == steadyTries {
+			return nil, fmt.Errorf("%s: %w", filepath.Base(path), errBeingWritten)
+		}
+	}
+}
+
+// copySteady is copyFile for a file that may be written at the same time; fi is the file as it was before. It returns
+// what the file was when the copy that stayed was taken. A file that never stays the same is a source error.
+func copySteady(src, dst string, fi fs.FileInfo) (fs.FileInfo, error) {
+	for try := 1; ; try++ {
+		if err := copyFile(src, dst); err != nil {
+			return fi, err
+		}
+		now, changed := settled(src, fi)
+		if !changed {
+			return fi, nil
+		}
+		_ = os.Remove(dst)
+		if try == steadyTries {
+			return fi, srcError{errBeingWritten}
+		}
+		fi = now
 	}
 }
 
@@ -670,12 +697,29 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 					return err
 				}
 				now, changed := settled(abs, fi)
-				if !changed || try == steadyTries {
+				if !changed {
 					return nil
 				}
 				// Half of what the browser is writing is no version of the file, and an empty copy would be sent as "gone"
-				// (DESIGN section 79): once more, from what is there now.
+				// (DESIGN section 79): once more, from what is there now. Nothing of this try stays.
 				_ = os.Remove(dst)
+				mu.Lock()
+				delete(s.byRel, rel)
+				delete(s.Files, rel)
+				delete(extFiles, rel)
+				s.Deferred = slices.DeleteFunc(s.Deferred, func(d DeferredFile) bool { return d.Rel == rel })
+				mu.Unlock()
+				if try == steadyTries {
+					// left out like an unreadable file: the base's entry is carried, and the next round reads it again
+					rec.Unsafe = true
+					if !skippableFile(rel, res, srcError{errBeingWritten}) {
+						return fmt.Errorf("%s: %w", rel, errBeingWritten)
+					}
+					mu.Lock()
+					defer mu.Unlock()
+					s.Deferred = append(s.Deferred, DeferredFile{Rel: rel, Target: res.Target, Reason: errBeingWritten.Error()})
+					return nil
+				}
 				fi = now
 				sig, _ = sigOf(fi)
 				rec.Sig, rec.Unsafe = sig, true
