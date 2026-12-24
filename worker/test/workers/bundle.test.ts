@@ -133,7 +133,7 @@ describe("blob bundles", () => {
     const [a, b] = [blob(50), blob(50)];
     await env.BLOBS.put(keyOf(a.id), bytes(50));
     await env.BLOBS.put(keyOf(b.id), b.data);
-    expect(await statuses(dev, [a, b])).toEqual(["stored", "existed"]);
+    expect(await statuses(dev, [a, b])).toEqual(["stored", "stored"]);
     expect(await stored(a.id)).toBe(await sum(a.data));
   });
 
@@ -164,7 +164,7 @@ describe("blob bundles", () => {
     expect([await owns(acc), await used(acc), await rowOf(a.id), await rowOf(b.id)]).toEqual([1, 600, null, null]);
     // only what fits was written to R2
     expect(await env.BLOBS.head(keyOf(b.id))).toBeNull();
-    expect(await statuses(dev, [have, a])).toEqual(["existed", "existed"]);
+    expect(await statuses(dev, [have, a])).toEqual(["existed", "stored"]);
     expect(await used(acc)).toBe(900);
     // full: a re-send of owned blobs still works
     const c = blob(100);

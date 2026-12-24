@@ -2,7 +2,7 @@
  * Many blobs per request, for the device API. A frame is 32 bytes of blob id, a 4 byte big-endian length and that many
  * bytes. Ownership, claiming, the GC mark and the quota follow blobPut / blobGet (profiles.ts).
  */
-import { bytesEqual } from "./profiles";
+import { bytesEqual, reserveBlob } from "./profiles";
 import { quotaExceeded, storageRoom, storageStmt, type StorageRow } from "./quota";
 import { HEX64_RE, MAX_BLOB_BYTES, MAX_BUNDLE_BLOBS, MAX_BUNDLE_BYTES, bad, blobKey, json, readJson } from "./util";
 
@@ -117,6 +117,24 @@ interface Sent {
 }
 
 export async function bundlePut(req: Request, env: Env, accountId: string): Promise<Response> {
+  const reserved: string[] = [];
+  try {
+    return await storeBundle(req, env, accountId, reserved);
+  } finally {
+    // Rows reserved for orphans that nobody came to own (a refused or broken bundle) are taken back: left in place, the
+    // id could not be uploaded with other bytes until the GC collected it. The object is new, so the sweep leaves it.
+    if (reserved.length) {
+      await env.DB.prepare(
+        `DELETE FROM blobs WHERE deleting = 0 AND id IN (SELECT value FROM json_each(?1))
+           AND NOT EXISTS (SELECT 1 FROM blob_owners o WHERE o.blob_id = blobs.id)`,
+      )
+        .bind(JSON.stringify(reserved))
+        .run();
+    }
+  }
+}
+
+async function storeBundle(req: Request, env: Env, accountId: string, reserved: string[]): Promise<Response> {
   // The body is written to R2 as it arrives, before it is known which blobs the account owns already. New objects are
   // by definition not owned, so they may never add up to more than the room left: else refused requests could fill R2.
   const before = storageRoom(await storageStmt(env, accountId).first<StorageRow>());
@@ -130,13 +148,16 @@ export async function bundlePut(req: Request, env: Env, accountId: string): Prom
     // Never overwrite a registered blob: atomic create-if-absent in R2.
     if ((await env.BLOBS.put(key, data, { onlyIf: { etagDoesNotMatch: "*" } })) !== null) return "created";
     creating -= size;
+    // An object with no blobs row is garbage of a request that never registered it: the fresh ciphertext replaces it.
+    // The row comes first: with it in place the orphan sweep (gc.ts) cannot remove what is written here.
+    if (await reserveBlob(env, id, size, Date.now())) {
+      reserved.push(id);
+      creating += size;
+      await env.BLOBS.put(key, data);
+      return "created";
+    }
     const obj = await env.BLOBS.get(key);
-    if (obj && bytesEqual(new Uint8Array(await obj.arrayBuffer()), data)) return "same";
-    // An object with no blobs row is garbage of a run that died between its steps: the fresh ciphertext replaces it.
-    if (await env.DB.prepare("SELECT 1 AS x FROM blobs WHERE id = ?1").bind(id).first()) return "other";
-    creating += size;
-    await env.BLOBS.put(key, data);
-    return "created";
+    return obj && bytesEqual(new Uint8Array(await obj.arrayBuffer()), data) ? "same" : "other";
   };
 
   const sent: Sent[] = [];
@@ -191,7 +212,7 @@ export async function bundlePut(req: Request, env: Env, accountId: string): Prom
     if (!st.owned) {
       // other bytes: not a claim; skipped: there is no object of ours
       if (s.object === "other" || s.object === "skipped") continue;
-      // no row but an object that was already there: the GC may have removed both since it was compared
+      // no row but an object that was already there: the GC removed both since it was compared
       if (s.object === "same" && !known && !(await env.BLOBS.head(blobKey(s.id)))) continue;
     }
     register.push({ id: s.id, size: s.size, known: known ? 1 : 0 });

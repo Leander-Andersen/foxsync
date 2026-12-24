@@ -257,6 +257,14 @@ export function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   return diff === 0;
 }
 
+/** A blobs row without an owner, only where there is none. True when this call added it. */
+export async function reserveBlob(env: Env, id: string, size: number, now: number): Promise<boolean> {
+  const r = await env.DB.prepare("INSERT INTO blobs (id, size, created_at, last_seen_at) VALUES (?1, ?2, ?3, ?3) ON CONFLICT (id) DO NOTHING")
+    .bind(id, size, now)
+    .run();
+  return r.meta.changes === 1;
+}
+
 export async function blobPut(req: Request, env: Env, accountId: string, id: string): Promise<Response> {
   if (!HEX64_RE.test(id)) bad("invalid_blob_id");
   const data = await readBody(req, MAX_BLOB_BYTES);
@@ -273,10 +281,12 @@ export async function blobPut(req: Request, env: Env, accountId: string, id: str
   let put = await env.BLOBS.put(key, data, { onlyIf: { etagDoesNotMatch: "*" } });
   const now = Date.now();
   if (put === null && !row0) {
-    // An object with no blobs row (the GC marks the row first and removes it last, so this is not a GC in progress):
-    // garbage left by a run that died between its steps. Nobody owns it, so the fresh ciphertext replaces it.
-    put = await env.BLOBS.put(key, data);
-  } else if (put === null) {
+    // An object with no blobs row is garbage of a request that never registered it: the fresh ciphertext replaces it.
+    // The row comes first: with it in place the orphan sweep (gc.ts) cannot remove what is written here.
+    if (await reserveBlob(env, id, data.byteLength, now)) put = await env.BLOBS.put(key, data);
+    else if ((await env.DB.prepare("SELECT deleting FROM blobs WHERE id = ?1").bind(id).first<{ deleting: number }>())?.deleting === 1) throw busy();
+  }
+  if (put === null) {
     // The object exists and is registered. Its owner may re-send it freely. Anyone else may only "claim" it by sending
     // the identical bytes (age ciphertext is randomised, so that proves they hold the object), otherwise a
     // known id would be enough to gain read access to somebody else's blob.
