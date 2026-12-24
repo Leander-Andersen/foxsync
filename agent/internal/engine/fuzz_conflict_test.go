@@ -198,6 +198,13 @@ type fzEvent struct {
 	by      string
 }
 
+// fzLink: the write "from" is not lost when the write "to" is known (see noChange). It does not order the two writes,
+// so it has no say in whether a conflict is a false one.
+type fzLink struct {
+	item     string
+	from, to int
+}
+
 type fzGraph struct{ ev map[string][]fzEvent } // item -> events, event 0 is the start value
 
 func (g *fzGraph) add(item, val, by string, parents ...int) int {
@@ -284,6 +291,7 @@ type fzWorld struct {
 	mans     map[string]*snapshot.Manifest
 	last     map[string]string         // computer -> what its newest snapshot changed
 	evAt     map[string]map[string]int // snapshot -> item -> event it holds
+	covered  []fzLink
 }
 
 // fzDiff names what differs between two manifests of a layer.
@@ -857,9 +865,47 @@ func (w *fzWorld) refresh(i int, good bool) {
 	}
 }
 
+// noChange finds the writes on a computer that the coming sync cannot see as a change, and returns what to add to the
+// graph when it succeeds. A three-way merge compares values, not the steps that led to them (DESIGN section 50: "a value
+// back at the base is forgotten"). Without this an owner going back to an earlier version looked like a lost write.
+func (w *fzWorld) noChange(i int) func() {
+	d := w.d[i]
+	var links []fzLink
+	disk := w.read(d)
+	for _, it := range fzItems {
+		base, err := d.e.St.Base(d.m.Key(), it.layer)
+		if _, grown := d.grown[it.disk()]; grown || err != nil || w.evAt[base] == nil {
+			continue
+		}
+		n, x, h, b := it.name, d.at[it.name], w.head[it.name], w.evAt[base][it.name]
+		v, hv, bv := disk[n], w.g.ev[n][h].val, w.g.ev[n][b].val
+		if w.g.ev[n][x].val != v || !w.g.ancestors(n, x)[b] { // only writes made on top of what was synced
+			continue
+		}
+		var from, to int
+		switch {
+		case v == hv: // the head already holds the same: the two are one change
+			from, to = x, h
+		case v == bv: // changed and changed back since the last sync
+			from, to = x, b
+		case hv == bv: // the head went away and came back: this computer's change goes on top of it
+			from, to = h, x
+		default:
+			continue
+		}
+		if from != to {
+			links = append(links, fzLink{n, from, to})
+		}
+	}
+	return func() {
+		w.covered = append(w.covered, links...)
+	}
+}
+
 func (w *fzWorld) daemon(i int) (bool, error) {
 	d := w.d[i]
 	var err error
+	seen := w.noChange(i)
 	if d.open && !w.cli {
 		_, err = d.e.PushProfile(w.ctx, d.m)
 	} else {
@@ -868,6 +914,9 @@ func (w *fzWorld) daemon(i int) (bool, error) {
 		if err == nil && o.Conflict != nil {
 			err = o.Conflict
 		}
+	}
+	if err == nil {
+		seen()
 	}
 	return err == nil, err
 }
@@ -1186,6 +1235,17 @@ func (w *fzWorld) finish() {
 			if seen[e.val] || listed[e.val] {
 				for y := range w.g.ancestors(it.name, x) {
 					know[y] = true
+				}
+			}
+		}
+		for more := true; more; {
+			more = false
+			for _, l := range w.covered {
+				if l.item == it.name && know[l.to] && !know[l.from] {
+					for y := range w.g.ancestors(it.name, l.from) {
+						know[y] = true
+					}
+					more = true
 				}
 			}
 		}
