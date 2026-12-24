@@ -69,6 +69,13 @@ func (s *memServer) bundle(w http.ResponseWriter, p string, body []byte) {
 	json.NewEncoder(w).Encode(map[string]any{"results": out})
 }
 
+// setFail sets what may answer a request instead of the server; nil ends that.
+func (s *memServer) setFail(f func(http.ResponseWriter, *http.Request) bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.fail = f
+}
+
 func (s *memServer) newID() string {
 	s.n++
 	const alpha = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"

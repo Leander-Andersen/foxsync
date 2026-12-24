@@ -39,13 +39,13 @@ func TestCutCacheFileIsNoticedBeforeARestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	opened.Delete(p) // a new process
-	r.ms.fail = func(w http.ResponseWriter, q *http.Request) bool {
+	r.ms.setFail(func(w http.ResponseWriter, q *http.Request) bool {
 		if strings.HasSuffix(q.URL.Path, id) {
 			w.WriteHeader(404)
 			return true
 		}
 		return false
-	}
+	})
 	if _, _, err := r.b.fetchLayer(r.ctx, r.mb.LogicalID, "common", r.head(), true); err == nil {
 		t.Fatal("the cut file counted as downloaded")
 	}

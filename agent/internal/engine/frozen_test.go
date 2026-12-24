@@ -45,7 +45,7 @@ var transientFaults = map[string]func(w http.ResponseWriter){
 
 // failPath makes every request whose path contains part fail; n > 0 limits it to the first n.
 func (s *stickRig) failPath(part string, n int, fault func(w http.ResponseWriter)) (stop func()) {
-	s.ms.fail = func(w http.ResponseWriter, r *http.Request) bool {
+	s.ms.setFail(func(w http.ResponseWriter, r *http.Request) bool {
 		if !strings.Contains(r.URL.Path, part) {
 			return false
 		}
@@ -56,8 +56,8 @@ func (s *stickRig) failPath(part string, n int, fault func(w http.ResponseWriter
 		}
 		fault(w)
 		return true
-	}
-	return func() { s.ms.fail = nil }
+	})
+	return func() { s.ms.setFail(nil) }
 }
 
 func TestHeadThatCannotBeFetchedStopsTheCommit(t *testing.T) {

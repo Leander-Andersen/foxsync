@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -65,9 +66,12 @@ func tooOldRig(t *testing.T) (context.Context, *Engine, state.Mapping, *atomic.B
 	ms := &memServer{heads: map[string]string{}, snaps: map[string]map[string]any{}, blobs: map[string][]byte{}}
 	inner := ms.handler(t)
 	refuse, before := &atomic.Bool{}, &atomic.Value{}
+	var one sync.Mutex // requests come side by side
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if f, ok := before.Load().(func(*http.Request)); ok {
+			one.Lock()
 			f(r)
+			one.Unlock()
 		}
 		if refuse.Load() && r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/commits") {
 			w.WriteHeader(426)

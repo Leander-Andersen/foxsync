@@ -101,7 +101,7 @@ func TestResolveAllWhileTheHeadKeepsMoving(t *testing.T) {
 				t.Fatal(err)
 			}
 			refused := 0
-			r.ms.fail = func(w http.ResponseWriter, req *http.Request) bool {
+			r.ms.setFail(func(w http.ResponseWriter, req *http.Request) bool {
 				if req.Method != http.MethodPost || !strings.Contains(req.URL.Path, "/layers/common/") || refused >= tc.refuse {
 					return false
 				}
@@ -109,7 +109,7 @@ func TestResolveAllWhileTheHeadKeepsMoving(t *testing.T) {
 				w.WriteHeader(http.StatusConflict)
 				_, _ = w.Write([]byte(`{"error":{"code":"head_moved","message":"moved"}}`))
 				return true
-			}
+			})
 			res, err := r.a.ResolveAll(r.ctx, r.ma.LogicalID, cs, picks)
 			if err != nil {
 				t.Fatal(err)
@@ -181,7 +181,7 @@ func TestResolveAllKeepsTheFirstError(t *testing.T) {
 		t.Fatal(err)
 	}
 	broken := false
-	r.ms.fail = func(w http.ResponseWriter, req *http.Request) bool {
+	r.ms.setFail(func(w http.ResponseWriter, req *http.Request) bool {
 		commit := req.Method == http.MethodPost && strings.Contains(req.URL.Path, "/layers/common/")
 		if !commit && !broken {
 			return false
@@ -197,7 +197,7 @@ func TestResolveAllKeepsTheFirstError(t *testing.T) {
 		w.WriteHeader(code)
 		_, _ = w.Write([]byte(`{"error":{"code":"no","message":"` + msg + `"}}`))
 		return true
-	}
+	})
 	_, err := r.a.ResolveAll(r.ctx, r.ma.LogicalID, cs, picksOf(cs, "keep_current"))
 	if err == nil || !strings.Contains(err.Error(), "400") {
 		t.Fatalf("%v", err)

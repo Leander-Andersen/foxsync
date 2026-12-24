@@ -17,13 +17,13 @@ import (
 // onRequest runs do once, at the first request whose method and path match.
 func (r *stickRig) onRequest(method, part string, do func()) {
 	done := false
-	r.ms.fail = func(_ http.ResponseWriter, q *http.Request) bool {
+	r.ms.setFail(func(_ http.ResponseWriter, q *http.Request) bool {
 		if !done && q.Method == method && strings.Contains(q.URL.Path, part) {
 			done = true
 			do()
 		}
 		return false
-	}
+	})
 }
 
 // The browser saves something after the push has read the profile and before the apply writes to it: the apply must not
@@ -46,7 +46,7 @@ func TestApplyLeavesWhatWasWrittenAfterReading(t *testing.T) {
 			writePrefs(t, r.mb, `"k", "orig"`, `"shared.pref", "just closed"`)
 		})
 		out := r.b.SyncProfile(r.ctx, r.mb)
-		r.ms.fail = nil
+		r.ms.setFail(nil)
 		if out.Err != nil || out.Conflict != nil || !wrote {
 			t.Fatalf("merge %v: %v %v, written meanwhile %v", merge, out.Err, out.Conflict, wrote)
 		}
@@ -98,7 +98,7 @@ func TestApplyLeavesWhatTheBrowserHeldLocked(t *testing.T) {
 	closed := false
 	r.onRequest("GET", "/blobs/", func() { closed = true; d.Close(); release() })
 	out := r.b.SyncProfile(r.ctx, r.mb)
-	r.ms.fail = nil
+	r.ms.setFail(nil)
 	if out.Err != nil || !closed {
 		t.Fatalf("%v, closed meanwhile %v", out.Err, closed)
 	}
@@ -156,15 +156,15 @@ func TestSecondApplyLeavesWhatWasWrittenDuringTheDownload(t *testing.T) {
 	syncOne(t, r, r.a, r.ma)
 	writePrefs(t, r.mb, `"k", "orig"`, `"shared.pref", "1"`, `"b.pref", "1"`)
 	wrote := false
-	r.ms.fail = func(_ http.ResponseWriter, q *http.Request) bool {
+	r.ms.setFail(func(_ http.ResponseWriter, q *http.Request) bool {
 		if !wrote && q.Method == "GET" && strings.Contains(q.URL.Path, "/blobs/") && strings.Contains(prefsText(t, r.mb), "from A") {
 			wrote = true
 			putFile(t, r.mb, "native-a.dat", "typed on B")
 		}
 		return false
-	}
+	})
 	out := r.b.SyncProfile(r.ctx, r.mb)
-	r.ms.fail = nil
+	r.ms.setFail(nil)
 	if out.Err != nil || !wrote {
 		t.Fatal(out.Err, wrote)
 	}
@@ -200,7 +200,7 @@ func TestPendingBookmarksLeaveWhatWasSavedAtClose(t *testing.T) {
 		release()
 	})
 	out := r.b.SyncProfile(r.ctx, r.mb)
-	r.ms.fail = nil
+	r.ms.setFail(nil)
 	if out.Err != nil || !closed {
 		t.Fatalf("%v, closed meanwhile %v", out.Err, closed)
 	}
@@ -234,7 +234,7 @@ func TestPendingBookmarksWaitForWhatWasSavedDuringTheirPush(t *testing.T) {
 		writePrefs(t, r.mb, `"k", "saved meanwhile"`, `"shared.pref", "1"`, `"b.pref", "0"`)
 	})
 	err := r.b.applyPendingBookmarks(r.ctx, r.mb)
-	r.ms.fail = nil
+	r.ms.setFail(nil)
 	var ch *ErrChanged
 	if !wrote || !errors.As(err, &ch) {
 		t.Fatalf("written meanwhile %v, want the restore refused: %v", wrote, err)
@@ -283,7 +283,7 @@ func TestFirstTransferRetryKeepsWhatWasSavedSince(t *testing.T) {
 		writePrefs(t, r.mb, `"k", "B's own"`, `"b.only", "changed when closing"`)
 	})
 	_, err := r.b.FirstTransfer(r.ctx, r.mb, state.TransferMerge)
-	r.ms.fail = nil
+	r.ms.setFail(nil)
 	var ch *ErrChanged
 	if !wrote || !errors.As(err, &ch) {
 		t.Fatalf("set-up: written %v, first try %v", wrote, err)

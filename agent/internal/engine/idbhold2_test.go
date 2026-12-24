@@ -54,7 +54,7 @@ func TestAFailedDownloadDoesNotDecideAHold(t *testing.T) {
 			time.Sleep(1100 * time.Millisecond)
 			r.saveValue("B", "older save of B", 0)
 			n := 0
-			r.ms.fail = func(w http.ResponseWriter, q *http.Request) bool {
+			r.ms.setFail(func(w http.ResponseWriter, q *http.Request) bool {
 				if q.Method != "GET" || !strings.Contains(q.URL.Path, "/blobs/") {
 					return false
 				}
@@ -63,9 +63,9 @@ func TestAFailedDownloadDoesNotDecideAHold(t *testing.T) {
 				}
 				w.WriteHeader(404)
 				return true
-			}
+			})
 			r.b.SyncProfile(r.ctx, r.mb) // may fail
-			r.ms.fail = nil
+			r.ms.setFail(nil)
 			r.sync("B")
 			r.sync("A")
 			if _, _, val := r.value("A"); val != "newer" {
