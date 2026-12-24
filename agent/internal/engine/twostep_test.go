@@ -98,7 +98,7 @@ func TestSameRowsStayNoChangeWithTheIndex(t *testing.T) {
 	}
 	st.Files[db].Size = int64(len(raw))
 	for _, l := range layersOf(r.ma) {
-		if _, err := r.a.pushLayer(r.ctx, r.ma, st, l); err != nil {
+		if _, err := r.a.pushLayer(r.ctx, r.ma, st, l, r.a.headsAhead(r.ctx, r.ma)); err != nil {
 			t.Fatal(err)
 		}
 	}

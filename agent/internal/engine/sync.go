@@ -297,6 +297,7 @@ func (e *Engine) syncOnce(ctx context.Context, m state.Mapping) SyncOutcome {
 		return out
 	}
 	defer unlock()
+	ctx = withSnapshotMemo(ctx)
 	if live, _ := inUse(m.Path); !live && !isChromium(m) {
 		snapshot.RemoveLeftovers(m.Path)
 		n, warns := snapshot.RepairExtStorage(m.Path) // left by versions up to 0.11.0-b.7 (DESIGN sections 63 and 77)

@@ -3,10 +3,13 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"time"
 
+	"foxsync/internal/api"
 	"foxsync/internal/merge"
 	"foxsync/internal/snapshot"
+	"foxsync/internal/state"
 )
 
 // HeadMaxAge is how old the heads of the last profile list (RefreshKeys, once a minute in the daemon)
@@ -23,6 +26,74 @@ func (e *Engine) cachedHead(pid, layer string, maxAge time.Duration) (string, bo
 	}
 	h, ok := e.ks.heads[pid][layer]
 	return h, ok
+}
+
+// headsAhead asks for the heads of all layers of a profile at the same time and at once, while the caller still does
+// something else. The function it returns gives each answer out once and only while it is fresh; after that, and after
+// an error, it asks again. A head that moved meanwhile is met by the commit, which names its parent.
+func (e *Engine) headsAhead(ctx context.Context, m state.Mapping) func(layer string) (string, error) {
+	type answer struct {
+		head string
+		err  error
+		at   time.Time
+	}
+	asked := map[string]chan answer{}
+	for _, l := range layersOf(m) {
+		c := make(chan answer, 1)
+		asked[l.Name] = c
+		go func() {
+			at := time.Now()
+			head, err := e.API.Head(ctx, m.LogicalID, l.Name)
+			c <- answer{head, err, at}
+		}()
+	}
+	return func(layer string) (string, error) {
+		if c := asked[layer]; c != nil {
+			delete(asked, layer)
+			if a := <-c; a.err == nil && time.Since(a.at) < headFresh {
+				return a.head, nil
+			}
+		}
+		return e.API.Head(ctx, m.LogicalID, layer)
+	}
+}
+
+const headFresh = 3 * time.Second
+
+// snapshotMemo remembers the snapshots looked up during one sync: a snapshot never changes, and a sync asks for the
+// same few several times.
+type snapshotMemo struct {
+	mu sync.Mutex
+	m  map[string]api.Snapshot
+}
+
+type snapshotMemoKey struct{}
+
+func withSnapshotMemo(ctx context.Context) context.Context {
+	if ctx.Value(snapshotMemoKey{}) != nil {
+		return ctx
+	}
+	return context.WithValue(ctx, snapshotMemoKey{}, &snapshotMemo{m: map[string]api.Snapshot{}})
+}
+
+func (e *Engine) getSnapshot(ctx context.Context, sid string) (*api.Snapshot, error) {
+	memo, _ := ctx.Value(snapshotMemoKey{}).(*snapshotMemo)
+	if memo == nil {
+		return e.API.GetSnapshot(ctx, sid)
+	}
+	memo.mu.Lock()
+	s, ok := memo.m[sid]
+	memo.mu.Unlock()
+	if ok {
+		return &s, nil
+	}
+	got, err := e.API.GetSnapshot(ctx, sid)
+	if err == nil {
+		memo.mu.Lock()
+		memo.m[sid] = *got
+		memo.mu.Unlock()
+	}
+	return got, err
 }
 
 // HeadCached is API.Head for polling: it uses the heads the periodic profile list already

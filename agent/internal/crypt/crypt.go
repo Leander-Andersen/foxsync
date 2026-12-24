@@ -89,6 +89,15 @@ var encoders = sync.Pool{New: func() any {
 	return enc
 }}
 
+// decoders is the same for opening blobs; what a blob may grow to is limited.
+var decoders = sync.Pool{New: func() any {
+	dec, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(MaxManifestSize))
+	if err != nil {
+		panic("zstd decoder: " + err.Error())
+	}
+	return dec
+}}
+
 // SealedPrefix is how every sealed blob starts.
 const SealedPrefix = "age-encryption.org/"
 
@@ -119,12 +128,13 @@ func (k *Keys) OpenBlob(wantID string, ct []byte) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decrypt blob: %w", err)
 	}
-	zr, err := zstd.NewReader(r, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(MaxManifestSize))
-	if err != nil {
-		return nil, err
+	z := bytes.NewBuffer(make([]byte, 0, len(ct)))
+	if _, err := z.ReadFrom(r); err != nil {
+		return nil, fmt.Errorf("decrypt blob: %w", err)
 	}
-	defer zr.Close()
-	pt, err := io.ReadAll(io.LimitReader(zr, MaxManifestSize+1))
+	dec := decoders.Get().(*zstd.Decoder)
+	pt, err := dec.DecodeAll(z.Bytes(), nil)
+	decoders.Put(dec)
 	if err != nil {
 		return nil, fmt.Errorf("decompress blob: %w", err)
 	}

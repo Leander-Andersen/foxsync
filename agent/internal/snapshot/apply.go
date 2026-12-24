@@ -151,7 +151,8 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 		jobs = kept
 	}
 	sort.Slice(jobs, func(i, j int) bool { return jobs[i].rel < jobs[j].rel }) // a failed apply fails the same way again
-	// 1. files
+	// 1. files: the new content is put together side by side, the files are replaced one by one in the order of the names
+	todo, dsts := jobs[:0], []string{}
 	for _, j := range jobs {
 		dst, err := fsutil.ResolveUnder(in.ProfileDir, j.rel)
 		if err != nil {
@@ -164,13 +165,26 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 		if k.kept(j.rel) {
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-			return nil, err
+		todo, dsts = append(todo, j), append(dsts, dst)
+	}
+	err := inOrder(len(todo), func(i int) (string, error) {
+		if err := os.MkdirAll(filepath.Dir(dsts[i]), 0o700); err != nil {
+			return "", err
 		}
-		if err := writeEntry(in, dst, j.rel, j.entry, j.res); err != nil {
-			return nil, fmt.Errorf("restore %s: %w", j.rel, err)
+		tmp, err := prepareEntry(in, dsts[i], todo[i].entry)
+		if err != nil {
+			err = fmt.Errorf("restore %s: %w", todo[i].rel, err)
+		}
+		return tmp, err
+	}, func(i int, tmp string) error {
+		if err := finishEntry(in, tmp, dsts[i], todo[i].rel, todo[i].entry, todo[i].res); err != nil {
+			return fmt.Errorf("restore %s: %w", todo[i].rel, err)
 		}
 		res.Written++
+		return nil
+	}, func(tmp string) { _ = os.Remove(tmp) })
+	if err != nil {
+		return nil, err
 	}
 	// 1b. extensions: XPIs, storage (UUID remap), extensions.json entries
 	extUUIDs, err := materialiseExts(in, k)
@@ -242,32 +256,44 @@ func ClampFileMode(m uint32) fs.FileMode {
 }
 
 func writeEntry(in ApplyInput, dst, rel string, e FileEntry, r policy.Result) error {
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".foxsync-tmp-")
+	tmp, err := prepareEntry(in, dst, e)
 	if err != nil {
 		return err
 	}
-	tmpName := tmp.Name()
-	defer func() { _ = os.Remove(tmpName) }()
-	var total int64
-	for _, id := range e.Chunks {
-		b, err := in.Blob(id)
+	return finishEntry(in, tmp, dst, rel, e, r)
+}
+
+// prepareEntry writes the content of the entry to a temporary file next to dst and returns its name.
+func prepareEntry(in ApplyInput, dst string, e FileEntry) (name string, err error) {
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".foxsync-tmp-")
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		if cerr := tmp.Close(); err == nil {
+			err = cerr
+		}
 		if err != nil {
-			tmp.Close()
-			return err
+			_ = os.Remove(tmp.Name())
 		}
+	}()
+	var total int64
+	if err := EachBlob(e.Chunks, in.Blob, func(b []byte) error {
 		total += int64(len(b))
-		if _, err := tmp.Write(b); err != nil {
-			tmp.Close()
-			return err
-		}
+		_, err := tmp.Write(b)
+		return err
+	}); err != nil {
+		return "", err
 	}
 	if total != e.Size {
-		tmp.Close()
-		return fmt.Errorf("size mismatch (%d != %d)", total, e.Size)
+		return "", fmt.Errorf("size mismatch (%d != %d)", total, e.Size)
 	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
+	return tmp.Name(), nil
+}
+
+// finishEntry puts the prepared file in the place of dst, with what this computer keeps of its own.
+func finishEntry(in ApplyInput, tmpName, dst, rel string, e FileEntry, r policy.Result) error {
+	defer func() { _ = os.Remove(tmpName) }()
 	if r.Handler == "extensions" && strings.HasSuffix(rel, ".json") {
 		b, err := os.ReadFile(tmpName)
 		if err != nil {

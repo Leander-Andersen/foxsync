@@ -7,11 +7,14 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"maps"
 	mrand "math/rand"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -188,11 +191,13 @@ func TestSpeed(t *testing.T) {
 		clear(l.kinds)
 		l.all = speedKind{}
 		l.mu.Unlock()
+		stop := watchWork()
 		t0 := time.Now()
 		if err := f(); err != nil {
 			t.Fatalf("%s: %v", what, err)
 		}
 		total := time.Since(t0)
+		defer func() { t.Log(stop()) }()
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		line := fmt.Sprintf("%-34s %6.2f s  own work %5.2f s", what, total.Seconds(), (total - l.all.busy).Seconds())
@@ -218,4 +223,50 @@ func TestSpeed(t *testing.T) {
 		}
 		return o.Err
 	})
+}
+
+// watchWork says where the sync itself (not its helpers) spends the time: it looks at the test's goroutine every few
+// milliseconds. FOXSYNC_SPEED_WHERE is the number of calls to show of each place, counted from the sync.
+func watchWork() func() string {
+	depth, _ := strconv.Atoi(os.Getenv("FOXSYNC_SPEED_WHERE"))
+	if depth == 0 {
+		return func() string { return "" }
+	}
+	end, done := make(chan struct{}), make(chan struct{})
+	seen, total := map[string]int{}, 0
+	go func() {
+		defer close(done)
+		buf := make([]byte, 4<<20)
+		for {
+			select {
+			case <-end:
+				return
+			case <-time.After(4 * time.Millisecond):
+			}
+			for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+				if !strings.Contains(g, "engine.TestSpeed(") {
+					continue
+				}
+				var calls []string
+				for _, line := range strings.Split(g, "\n") {
+					if i := strings.LastIndex(line, "("); i > 0 && strings.HasPrefix(line, "foxsync/internal/") && !strings.Contains(line, "TestSpeed") {
+						calls = append(calls, strings.TrimPrefix(line[:i], "foxsync/internal/"))
+					}
+				}
+				slices.Reverse(calls)
+				seen[strings.Join(calls[:min(depth, len(calls))], " > ")]++
+				total++
+			}
+		}
+	}()
+	return func() string {
+		close(end)
+		<-done
+		keys := slices.SortedFunc(maps.Keys(seen), func(a, b string) int { return seen[b] - seen[a] })
+		out := ""
+		for _, k := range keys[:min(14, len(keys))] {
+			out += fmt.Sprintf("\n   %3d%%  %s", seen[k]*100/total, strings.ReplaceAll(k, "engine.(*Engine).", ""))
+		}
+		return out
+	}
 }

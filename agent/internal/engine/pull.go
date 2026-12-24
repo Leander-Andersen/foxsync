@@ -33,8 +33,9 @@ func (e *Engine) pullProfile(ctx context.Context, m state.Mapping) ([]PullResult
 		return nil, kerr
 	}
 	var out []PullResult
+	heads := e.headsAhead(ctx, m)
 	for _, l := range layersOf(m) {
-		head, err := e.API.Head(ctx, m.LogicalID, l.Name)
+		head, err := heads(l.Name)
 		if err != nil {
 			return out, err
 		}

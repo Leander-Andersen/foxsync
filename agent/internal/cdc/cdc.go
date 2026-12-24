@@ -65,17 +65,17 @@ func Cut(b []byte) int {
 		norm = n
 	}
 	var fp uint64
-	i := MinSize
-	for ; i < norm; i++ {
-		fp = (fp << 1) + gear[b[i]]
+	const i = MinSize
+	for k, c := range b[i:norm] {
+		fp = (fp << 1) + gear[c]
 		if fp&maskS == 0 {
-			return i + 1
+			return i + k + 1
 		}
 	}
-	for ; i < n; i++ {
-		fp = (fp << 1) + gear[b[i]]
+	for k, c := range b[norm:n] {
+		fp = (fp << 1) + gear[c]
 		if fp&maskL == 0 {
-			return i + 1
+			return norm + k + 1
 		}
 	}
 	return n

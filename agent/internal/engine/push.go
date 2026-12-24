@@ -161,6 +161,7 @@ func (e *Engine) pushProfile(ctx context.Context, m state.Mapping) ([]LayerResul
 }
 
 func (e *Engine) pushStaged(ctx context.Context, m state.Mapping, idx *snapshot.FileIndex, seen *seenProfile) ([]LayerResult, error) {
+	heads := e.headsAhead(ctx, m)
 	st, err := e.stage(m, idx)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot %s: %w", m.Path, err)
@@ -176,7 +177,7 @@ func (e *Engine) pushStaged(ctx context.Context, m state.Mapping, idx *snapshot.
 	var conflicts []LayerResult
 	var tooOld error
 	for _, l := range layersOf(m) {
-		r, err := e.pushLayer(ctx, m, st, l)
+		r, err := e.pushLayer(ctx, m, st, l, heads)
 		if err != nil {
 			if api.IsAgentTooOld(err) {
 				// the server refuses this version's commits: the other layers are still looked at, so one without local changes
@@ -211,9 +212,9 @@ func (e *Engine) pushStaged(ctx context.Context, m state.Mapping, idx *snapshot.
 	return results, nil
 }
 
-func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.Staged, l layerSpec) (LayerResult, error) {
+func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.Staged, l layerSpec, heads func(string) (string, error)) (LayerResult, error) {
 	res := LayerResult{Layer: l.Name}
-	head, err := e.API.Head(ctx, m.LogicalID, l.Name)
+	head, err := heads(l.Name)
 	if err != nil {
 		return res, err
 	}
@@ -360,18 +361,28 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	if err != nil {
 		return res, err
 	}
-	if err := e.uploadRefs(ctx, refs, missing); err != nil {
-		return res, err
-	}
-	if missing[manID] {
+	manifest := make(chan error, 1) // it goes up beside the blobs; the commit waits for both
+	go func() {
+		if !missing[manID] {
+			manifest <- nil
+			return
+		}
 		ct, err := e.sealManifest(upRaw)
-		if err != nil {
-			return res, err
+		if err == nil {
+			if err = e.putBlobRetry(ctx, manID, ct); err != nil {
+				err = fmt.Errorf("upload manifest: %w", err)
+			} else {
+				e.cacheBlob(manID, ct) // the next round's LoadManifest(base) finds it locally (PF-13)
+			}
 		}
-		if err := e.putBlobRetry(ctx, manID, ct); err != nil {
-			return res, fmt.Errorf("upload manifest: %w", err)
-		}
-		e.cacheBlob(manID, ct) // the next round's LoadManifest(base) finds it locally (PF-13)
+		manifest <- err
+	}()
+	err = e.uploadRefs(ctx, refs, missing)
+	if merr := <-manifest; err == nil {
+		err = merr
+	}
+	if err != nil {
+		return res, err
 	}
 
 	// merged merges man into the remote head and commits the result.

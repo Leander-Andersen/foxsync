@@ -124,6 +124,7 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	}
 	layers := map[string]*snapshot.Manifest{}
 	applied := map[string]string{}
+	head := e.headsAhead(ctx, m)
 	for _, l := range layersOf(m) {
 		if len(want) > 0 && !want[l.Name] {
 			continue
@@ -131,7 +132,7 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 		sid := override[l.Name]
 		if sid == "" {
 			var err error
-			if sid, err = e.API.Head(ctx, m.LogicalID, l.Name); err != nil {
+			if sid, err = head(l.Name); err != nil {
 				return nil, err
 			}
 		}
@@ -474,6 +475,10 @@ func (e *Engine) recordApplied(ctx context.Context, m state.Mapping, applied map
 		}
 		prints = append(prints, print{l.Name, sid, manifestSum(raw)})
 	}
+	// The files as they are now are the next push's index: it need not read what was just written. Its verdict "nothing
+	// changed" stays with the push, which compares the layers themselves (Complete is false).
+	index := st.Index(e.indexEnv(m))
+	index.Complete = false
 	now, err := snapshot.TakeSeen(m.Path, e.Pol, isChromium(m))
 	untouched := err == nil && left != nil && left.files.Changed(now) == ""
 	for _, p := range prints {
@@ -481,6 +486,9 @@ func (e *Engine) recordApplied(ctx context.Context, m state.Mapping, applied map
 			p.snapshot, p.sum = "", ""
 		}
 		_ = e.St.SetApplied(m.Key(), p.layer, p.snapshot, p.sum)
+	}
+	if untouched && !isChromium(m) && len(prints) == len(layersOf(m)) {
+		_ = snapshot.SaveIndex(e.St.IndexPath(m.Key()), index) // without one the next push reads everything
 	}
 }
 

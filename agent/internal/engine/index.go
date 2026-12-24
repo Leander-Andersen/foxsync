@@ -63,9 +63,10 @@ func (e *Engine) fastUnchanged(ctx context.Context, m state.Mapping, idx *snapsh
 		return nil, false
 	}
 	var out []LayerResult
+	heads := e.headsAhead(ctx, m)
 	for _, l := range layersOf(m) {
 		note := idx.Layers[l.Name]
-		head, err := e.API.Head(ctx, m.LogicalID, l.Name)
+		head, err := heads(l.Name)
 		if err != nil {
 			return nil, false // let the normal path report the error
 		}

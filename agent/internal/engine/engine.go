@@ -405,16 +405,10 @@ func (e *Engine) prefetch(ctx context.Context, ids []string) {
 // writeEntry writes the content of a manifest entry to w.
 func (e *Engine) writeEntry(ctx context.Context, f snapshot.FileEntry, w io.Writer) error {
 	e.prefetch(ctx, f.Chunks)
-	for _, id := range f.Chunks {
-		b, err := e.blob(ctx, id)
-		if err != nil {
-			return err
-		}
-		if _, err := w.Write(b); err != nil {
-			return err
-		}
-	}
-	return nil
+	return snapshot.EachBlob(f.Chunks, func(id string) ([]byte, error) { return e.blob(ctx, id) }, func(b []byte) error {
+		_, err := w.Write(b)
+		return err
+	})
 }
 
 // writeBase is writeEntry for an entry that is about to be compared with the staged file f: what both have in common is
@@ -436,24 +430,17 @@ func (e *Engine) writeBase(ctx context.Context, f *snapshot.StagedFile, base sna
 		}
 	}
 	e.prefetch(ctx, far)
-	for _, id := range base.Chunks {
-		var b []byte
-		var err error
+	return snapshot.EachBlob(base.Chunks, func(id string) ([]byte, error) {
 		if r, ok := here[id]; ok {
-			if b, err = r.Read(); err != nil || e.Keys.BlobID(b) != id {
-				b, err = e.blob(ctx, id)
+			if b, err := r.Read(); err == nil && e.Keys.BlobID(b) == id {
+				return b, nil
 			}
-		} else {
-			b, err = e.blob(ctx, id)
 		}
-		if err != nil {
-			return err
-		}
-		if _, err := w.Write(b); err != nil {
-			return err
-		}
-	}
-	return nil
+		return e.blob(ctx, id)
+	}, func(b []byte) error {
+		_, err := w.Write(b)
+		return err
+	})
 }
 
 // touchCache marks a cached blob as used now (at most once a day per blob), so pruneCache's age

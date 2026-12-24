@@ -53,7 +53,7 @@ func (e *Engine) LoadHeadManifest(ctx context.Context, lid, layer, sid string) (
 }
 
 func (e *Engine) loadManifest(ctx context.Context, lid, layer, sid string, head bool) (*api.Snapshot, []byte, *snapshot.Manifest, error) {
-	s, err := e.API.GetSnapshot(ctx, sid)
+	s, err := e.getSnapshot(ctx, sid)
 	if err != nil {
 		return nil, nil, nil, err
 	}

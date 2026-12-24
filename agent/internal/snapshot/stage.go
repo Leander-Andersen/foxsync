@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"foxsync/internal/cdc"
@@ -388,6 +389,8 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 	}()
 
 	n := 0
+	g := newGroup()   // the copies run side by side
+	var mu sync.Mutex // of s.Files, s.byRel, s.Deferred, extFiles and waitLeft
 	waitLeft := opts.LiveWait
 	if waitLeft <= 0 {
 		waitLeft = LiveBusyTotal
@@ -408,6 +411,8 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 			return nil
 		}
 		if fi.Size() > maxFileSize() {
+			mu.Lock()
+			defer mu.Unlock()
 			s.skipTooLarge(rel, res.Target)
 			return nil
 		}
@@ -458,6 +463,8 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 			if e.Plain {
 				sf.SrcPath = abs
 			}
+			mu.Lock()
+			defer mu.Unlock()
 			s.byRel[rel] = sf
 			if divertToExt(rel, res) {
 				extFiles[rel] = sf
@@ -468,140 +475,159 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 		}
 		n++
 		dst := filepath.Join(dir, fmt.Sprintf("f%06d", n))
-		plain := false
-		Stats.Copied.Add(1)
-		// One unreadable file must not fail the whole profile: leave it out (the base entry is carried,
-		// like a locked file) and report it. Errors that make the snapshot untrustworthy stay fatal.
-		fail := func(err error) error {
-			if !skippableFile(rel, res, err) {
-				return err
+		g.do(func() error {
+			plain := false
+			Stats.Copied.Add(1)
+			// One unreadable file must not fail the whole profile: leave it out (the base entry is carried,
+			// like a locked file) and report it. Errors that make the snapshot untrustworthy stay fatal.
+			fail := func(err error) error {
+				if !skippableFile(rel, res, err) {
+					return err
+				}
+				_ = os.Remove(dst)
+				mu.Lock()
+				defer mu.Unlock()
+				delete(s.byRel, rel)
+				s.Deferred = append(s.Deferred, DeferredFile{Rel: rel, Target: res.Target, Reason: oneLineReason(err)})
+				return nil
 			}
-			_ = os.Remove(dst)
-			delete(s.byRel, rel)
-			s.Deferred = append(s.Deferred, DeferredFile{Rel: rel, Target: res.Target, Reason: oneLineReason(err)})
-			return nil
-		}
-		switch {
-		case isDB && isSQLiteFile(abs):
-			if !opts.Live {
-				// PF-14: with the browser closed and no -wal/-journal/-shm the main file is
-				// self-consistent; the profile itself is only read once, by a raw copy. The copy is then written in the same
-				// canonical form a live backup has: a raw copy differs from it, and from itself after the browser
-				// merely opened the file, which made unchanged databases look changed on every computer.
-				if sigOK && !hasSideFiles(abs) && rawCopyClosedDB(abs, dst, sig) {
-					canon := dst + ".canon"
-					if err := places.Backup(dst, canon); err != nil {
-						plain = true // e.g. a collation only the browser has: the raw bytes are the best there is
+			hold := func() {
+				mu.Lock()
+				defer mu.Unlock()
+				s.Deferred = append(s.Deferred, DeferredFile{Rel: rel, Target: res.Target})
+			}
+			switch {
+			case isDB && isSQLiteFile(abs):
+				if !opts.Live {
+					// PF-14: with the browser closed and no -wal/-journal/-shm the main file is
+					// self-consistent; the profile itself is only read once, by a raw copy. The copy is then written in the same
+					// canonical form a live backup has: a raw copy differs from it, and from itself after the browser
+					// merely opened the file, which made unchanged databases look changed on every computer.
+					if sigOK && !hasSideFiles(abs) && rawCopyClosedDB(abs, dst, sig) {
+						canon := dst + ".canon"
+						if err := places.Backup(dst, canon); err != nil {
+							plain = true // e.g. a collation only the browser has: the raw bytes are the best there is
+							break
+						}
+						if err := fsutil.Rename(canon, dst); err != nil {
+							return err
+						}
 						break
 					}
-					if err := fsutil.Rename(canon, dst); err != nil {
-						return err
+					if opts.ReadOnly {
+						held, err := backupFromCopy(abs, dst, false)
+						if err != nil {
+							return fail(err)
+						}
+						if held {
+							hold()
+							return nil
+						}
+						break
+					}
+					if err := places.Backup(abs, dst); err != nil {
+						return fail(err)
 					}
 					break
 				}
 				if opts.ReadOnly {
-					held, err := backupFromCopy(abs, dst, false)
+					held, err := backupFromCopy(abs, dst, true)
 					if err != nil {
 						return fail(err)
 					}
 					if held {
-						s.Deferred = append(s.Deferred, DeferredFile{Rel: rel, Target: res.Target})
+						hold()
 						return nil
 					}
 					break
 				}
-				if err := places.Backup(abs, dst); err != nil {
-					return fail(err)
-				}
-				break
-			}
-			if opts.ReadOnly {
-				held, err := backupFromCopy(abs, dst, true)
+				mu.Lock()
+				wait := min(LiveBusyEach, waitLeft)
+				mu.Unlock()
+				t0 := time.Now()
+				err := places.BackupWait(abs, dst, wait)
 				if err != nil {
-					return fail(err)
-				}
-				if held {
-					s.Deferred = append(s.Deferred, DeferredFile{Rel: rel, Target: res.Target})
+					if !places.IsBusy(err) {
+						return fail(err)
+					}
+					// The browser holds this database locked (exclusive locking mode). Never copy it raw:
+					// leave it out; the manifest keeps the base snapshot's entry.
+					mu.Lock()
+					waitLeft = max(0, waitLeft-time.Since(t0))
+					mu.Unlock()
+					hold()
 					return nil
 				}
-				break
-			}
-			wait := min(LiveBusyEach, waitLeft)
-			t0 := time.Now()
-			err := places.BackupWait(abs, dst, wait)
-			if err != nil {
-				if !places.IsBusy(err) {
+			case res.Handler == "extensions" && strings.HasSuffix(rel, ".json"):
+				b, err := os.ReadFile(abs)
+				if err != nil {
+					return fail(srcError{err})
+				}
+				b = tokenisePaths(b, profileDir)
+				if err := os.WriteFile(dst, b, 0o600); err != nil {
+					return err
+				}
+			case extStorage && isOriginMeta(below):
+				b, err := os.ReadFile(abs)
+				if err != nil {
+					return fail(srcError{err})
+				}
+				if err := os.WriteFile(dst, neutraliseMeta(b), 0o600); err != nil {
+					return err
+				}
+			default:
+				if err := copyFile(abs, dst); err != nil {
 					return fail(err)
 				}
-				// The browser holds this database locked (exclusive locking mode). Never copy it raw:
-				// leave it out; the manifest keeps the base snapshot's entry.
-				waitLeft = max(0, waitLeft-time.Since(t0))
-				s.Deferred = append(s.Deferred, DeferredFile{Rel: rel, Target: res.Target})
+				plain = true
+			}
+			var timed []places.PermKey
+			stripped := false
+			if rel == "permissions.sqlite" {
+				stripped, timed = places.StripOwnPerms(dst)
+			}
+			if stripped {
+				// this computer's own rows are not synced; the copy gets its canonical form again
+				canon := dst + ".canon"
+				if err := places.Backup(dst, canon); err != nil {
+					return fail(err)
+				}
+				if err := fsutil.Rename(canon, dst); err != nil {
+					return err
+				}
+				plain = false
+			}
+			if extStorage && isDB && !plain {
+				if err := NeutraliseOrigin(dst); err != nil {
+					return fail(err)
+				}
+			}
+			st, err := os.Stat(dst)
+			if err != nil {
+				return err
+			}
+			// A file that changed while it was being staged is not trusted next time.
+			if fi2, err := os.Lstat(abs); err != nil {
+				rec.Unsafe = true
+			} else if sig2, ok := sigOf(fi2); !ok || sig2 != sig {
+				rec.Unsafe = true
+			}
+			sf := &StagedFile{StagePath: dst, Mode: mode, MTime: fi.ModTime().Unix(), Size: st.Size(), Target: res.Target, Handler: res.Handler, Plain: plain, Permissions: rel == "permissions.sqlite", Timed: timed}
+			mu.Lock()
+			defer mu.Unlock()
+			s.byRel[rel] = sf
+			if divertToExt(rel, res) {
+				extFiles[rel] = sf // becomes part of an ExtRecord below
 				return nil
 			}
-		case res.Handler == "extensions" && strings.HasSuffix(rel, ".json"):
-			b, err := os.ReadFile(abs)
-			if err != nil {
-				return fail(srcError{err})
-			}
-			b = tokenisePaths(b, profileDir)
-			if err := os.WriteFile(dst, b, 0o600); err != nil {
-				return err
-			}
-		case extStorage && isOriginMeta(below):
-			b, err := os.ReadFile(abs)
-			if err != nil {
-				return fail(srcError{err})
-			}
-			if err := os.WriteFile(dst, neutraliseMeta(b), 0o600); err != nil {
-				return err
-			}
-		default:
-			if err := copyFile(abs, dst); err != nil {
-				return fail(err)
-			}
-			plain = true
-		}
-		var timed []places.PermKey
-		stripped := false
-		if rel == "permissions.sqlite" {
-			stripped, timed = places.StripOwnPerms(dst)
-		}
-		if stripped {
-			// this computer's own rows are not synced; the copy gets its canonical form again
-			canon := dst + ".canon"
-			if err := places.Backup(dst, canon); err != nil {
-				return fail(err)
-			}
-			if err := fsutil.Rename(canon, dst); err != nil {
-				return err
-			}
-			plain = false
-		}
-		if extStorage && isDB && !plain {
-			if err := NeutraliseOrigin(dst); err != nil {
-				return fail(err)
-			}
-		}
-		st, err := os.Stat(dst)
-		if err != nil {
-			return err
-		}
-		// A file that changed while it was being staged is not trusted next time.
-		if fi2, err := os.Lstat(abs); err != nil {
-			rec.Unsafe = true
-		} else if sig2, ok := sigOf(fi2); !ok || sig2 != sig {
-			rec.Unsafe = true
-		}
-		sf := &StagedFile{StagePath: dst, Mode: mode, MTime: fi.ModTime().Unix(), Size: st.Size(), Target: res.Target, Handler: res.Handler, Plain: plain, Permissions: rel == "permissions.sqlite", Timed: timed}
-		s.byRel[rel] = sf
-		if divertToExt(rel, res) {
-			extFiles[rel] = sf // becomes part of an ExtRecord below
+			s.Files[rel] = sf
 			return nil
-		}
-		s.Files[rel] = sf
-		return nil
+		})
+		return g.failed()
 	})
+	if werr := g.wait(); err == nil {
+		err = werr
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1008,7 +1034,6 @@ func BuildLayer(s *Staged, layer, target string, keys *crypt.Keys) (*Manifest, [
 	}
 	var refs []ChunkRef
 	seen := map[string]bool{}
-	var buf []byte
 	chunk := func(rel string, f *StagedFile) (FileEntry, error) {
 		if f.Reused {
 			entry := FileEntry{Mode: uint32(f.Mode), MTime: f.MTime, Size: f.Size, Chunks: append([]string{}, f.Chunks...)}
@@ -1032,42 +1057,38 @@ func BuildLayer(s *Staged, layer, target string, keys *crypt.Keys) (*Manifest, [
 			}
 			return entry, nil
 		}
-		Stats.Hashed.Add(1)
-		fh, err := os.Open(f.StagePath)
-		if err != nil {
-			return FileEntry{}, err
-		}
-		defer fh.Close()
-		entry := FileEntry{Mode: uint32(f.Mode), MTime: f.MTime, Size: f.Size, Chunks: []string{}}
-		// Content-defined chunks (PF-6). One buffer for the whole layer (PF-2): a fresh 16 MiB
-		// buffer per file would cost gigabytes of zeroing per push on profiles with many files.
-		ck := cdc.New(fh, f.Size, buf)
+		entry := FileEntry{Mode: uint32(f.Mode), MTime: f.MTime, Size: f.Size, Chunks: append([]string{}, f.Chunks...)}
 		var off int64
-		var lens []int
-		for {
-			b, err := ck.Next()
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			if err != nil {
-				return FileEntry{}, err
-			}
-			id := keys.BlobID(b)
-			entry.Chunks = append(entry.Chunks, id)
-			lens = append(lens, len(b))
+		for i, id := range f.Chunks {
 			if !seen[id] {
 				seen[id] = true
-				refs = append(refs, ChunkRef{ID: id, Path: f.StagePath, Off: off, Len: len(b)})
+				refs = append(refs, ChunkRef{ID: id, Path: f.StagePath, Off: off, Len: f.Lens[i]})
 			}
-			off += int64(len(b))
+			off += int64(f.Lens[i])
 		}
-		buf = ck.Buffer()
-		if off != f.Size {
-			return FileEntry{}, fmt.Errorf("staged size mismatch for %s", rel)
-		}
-		f.Lens = lens
-		f.Chunks = entry.Chunks
 		return entry, nil
+	}
+	fresh := map[string]*StagedFile{}
+	add := func(rel string, f *StagedFile) {
+		if f != nil && !f.Reused {
+			fresh[rel] = f
+		}
+	}
+	for rel, f := range s.Files {
+		if f.Target == target {
+			add(rel, f)
+		}
+	}
+	for id, x := range s.Exts {
+		if x.Target == target {
+			add(id+".xpi", x.XPI)
+			for k, f := range x.Storage {
+				add(id+"/"+k, f)
+			}
+		}
+	}
+	if err := hashAll(fresh, keys); err != nil {
+		return nil, nil, err
 	}
 	for rel, f := range s.Files {
 		if f.Target != target {
