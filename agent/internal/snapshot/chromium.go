@@ -125,7 +125,7 @@ func StageChromium(profileDir, stageRoot string, pol *policy.Policy, opts StageO
 		case rel == "Preferences": // whatever the policy says, never as a raw file (its protection section is the browser's own)
 			return s.stageChromePrefs(abs, pol)
 		case rel == "Bookmarks":
-			b, err := os.ReadFile(abs)
+			b, err := readSteady(abs)
 			if err != nil {
 				return err
 			}
@@ -195,7 +195,7 @@ func StageChromium(profileDir, stageRoot string, pol *policy.Policy, opts StageO
 
 // stageChromePrefs splits the Preferences file into single settings, per layer, without the MAC-protected ones.
 func (s *Staged) stageChromePrefs(abs string, pol *policy.Policy) error {
-	b, err := os.ReadFile(abs)
+	b, err := readSteady(abs)
 	if err != nil {
 		return err
 	}

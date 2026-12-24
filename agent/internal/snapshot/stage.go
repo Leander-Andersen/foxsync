@@ -131,6 +131,44 @@ func skippableFile(rel string, res policy.Result, err error) bool {
 	return false
 }
 
+// steadyTries is how often a file that is being written is read again, steadyWait how long a write may take.
+const (
+	steadyTries = 5
+	steadyWait  = 20 * time.Millisecond
+)
+
+// settled says whether the file at path is another one than the one that was read (was). A file written this very
+// moment may still be half written, so it is looked at again a little later.
+func settled(path string, was fs.FileInfo) (now fs.FileInfo, changed bool) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return nil, false // gone, or not to be looked at: what was read is the last there was
+	}
+	if d := time.Since(fi.ModTime()); d >= 0 && d < steadyWait {
+		time.Sleep(steadyWait)
+		if fi, err = os.Lstat(path); err != nil {
+			return nil, false
+		}
+	}
+	a, _ := sigOf(was) // empty where the system has none (Windows): size and time are compared then
+	b, _ := sigOf(fi)
+	return fi, fi.Mode().IsRegular() && (a != b || was.Size() != fi.Size() || !was.ModTime().Equal(fi.ModTime()))
+}
+
+// readSteady reads a small file that may be written at the same time.
+func readSteady(path string) ([]byte, error) {
+	for try := 1; ; try++ {
+		was, serr := os.Lstat(path)
+		b, err := os.ReadFile(path)
+		if err != nil || serr != nil || try == steadyTries {
+			return b, err
+		}
+		if _, changed := settled(path, was); !changed {
+			return b, nil
+		}
+	}
+}
+
 // oneLineReason keeps a warning on a single line.
 func oneLineReason(err error) string {
 	return strings.Join(strings.Fields(err.Error()), " ")
@@ -420,7 +458,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 		rec := &IndexEntry{Sig: sig, Unsafe: !sigOK || racy(fi, t0)}
 		s.rec[rel] = rec
 		if res.Handler == "prefs" && rel == "prefs.js" {
-			b, err := os.ReadFile(abs)
+			b, err := readSteady(abs)
 			if err != nil {
 				return err
 			}
@@ -475,7 +513,8 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 		}
 		n++
 		dst := filepath.Join(dir, fmt.Sprintf("f%06d", n))
-		g.do(func() error {
+		inOne := false // a database is read in one transaction
+		copyIt := func() error {
 			plain := false
 			Stats.Copied.Add(1)
 			// One unreadable file must not fail the whole profile: leave it out (the base entry is carried,
@@ -498,6 +537,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 			}
 			switch {
 			case isDB && isSQLiteFile(abs):
+				inOne = true
 				if !opts.Live {
 					// PF-14: with the browser closed and no -wal/-journal/-shm the main file is
 					// self-consistent; the profile itself is only read once, by a raw copy. The copy is then written in the same
@@ -612,7 +652,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 			} else if sig2, ok := sigOf(fi2); !ok || sig2 != sig {
 				rec.Unsafe = true
 			}
-			sf := &StagedFile{StagePath: dst, Mode: mode, MTime: fi.ModTime().Unix(), Size: st.Size(), Target: res.Target, Handler: res.Handler, Plain: plain, Permissions: rel == "permissions.sqlite", Timed: timed}
+			sf := &StagedFile{StagePath: dst, Mode: fi.Mode().Perm(), MTime: fi.ModTime().Unix(), Size: st.Size(), Target: res.Target, Handler: res.Handler, Plain: plain, Permissions: rel == "permissions.sqlite", Timed: timed}
 			mu.Lock()
 			defer mu.Unlock()
 			s.byRel[rel] = sf
@@ -622,6 +662,24 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 			}
 			s.Files[rel] = sf
 			return nil
+		}
+		g.do(func() error {
+			for try := 1; ; try++ {
+				err := copyIt()
+				if err != nil || inOne {
+					return err
+				}
+				now, changed := settled(abs, fi)
+				if !changed || try == steadyTries {
+					return nil
+				}
+				// Half of what the browser is writing is no version of the file, and an empty copy would be sent as "gone"
+				// (DESIGN section 79): once more, from what is there now.
+				_ = os.Remove(dst)
+				fi = now
+				sig, _ = sigOf(fi)
+				rec.Sig, rec.Unsafe = sig, true
+			}
 		})
 		return g.failed()
 	})

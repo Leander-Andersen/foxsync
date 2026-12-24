@@ -32,6 +32,10 @@ never answers "nothing changed" by itself: the layers are compared.
 **Heads** of all layers are asked for together while the profile is being read. An answer is used once and for three
 seconds; a head that moved meanwhile is met by the commit, which names its parent.
 
+**A file that is being written** (`snapshot/stage.go`, `settled`). A copy taken between the emptying and the writing of a
+file is empty, and would go out as a deletion. A plain file that changed during its copy, or was written within the last
+20 ms, is copied again, five times at most. Databases are read in one transaction and need none of this.
+
 **Orphans.** A bundle is written as it arrives, so a broken upload can leave objects no row knows. The GC lists a part of the
 bucket on every run and removes blob objects older than a day without a row (`worker/src/gc.ts`). An upload over such an
 object registers a row first, which keeps the sweep away.

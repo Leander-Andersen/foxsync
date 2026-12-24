@@ -778,6 +778,7 @@ func (w *fzWorld) examine(op fzOp, owner bool, src ...string) (commits map[strin
 			evs := w.g.withVal(name, v)
 			if len(evs) == 0 {
 				w.flag("refused", "%s holds %s, which nobody wrote", name, v)
+				w.log("snapshot %s of %s changed %s", id, dev, w.last[dev])
 				continue
 			}
 			if ownerCommit {
@@ -1304,7 +1305,7 @@ func TestFuzzConflicts(t *testing.T) {
 				sem <- struct{}{}
 				defer func() { <-sem }()
 				ops := fzOps(int64(seed), steps)
-				bad := fzRun(t, ops, false)
+				bad := fzRun(t, ops, os.Getenv("FOXSYNC_FUZZ_VERBOSE") != "")
 				if bad == "" {
 					return
 				}
