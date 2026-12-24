@@ -62,7 +62,8 @@ func (r addonRig) quiet() {
 
 func (r addonRig) warnings() string {
 	if s, ok := r.b.Err.(interface{ String() string }); ok {
-		return s.String()
+		// the shortcut of a quiet round says so in tests
+		return strings.ReplaceAll(s.String(), "file index: nothing changed (stat check), staging skipped\n", "")
 	}
 	return ""
 }

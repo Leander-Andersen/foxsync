@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -580,6 +581,9 @@ func TestAMergeThatAddsNothingIsStillApplied(t *testing.T) {
 			}
 			switch mode {
 			case "a quiet round between": // the second of them does not even read the files (index.go)
+				if runtime.GOOS == "windows" {
+					t.Skip("there the databases are read in every round while the browser runs (snapshot/sig_windows.go)")
+				}
 				time.Sleep(2100 * time.Millisecond) // a file written just now is always read again
 				w.round(b)
 				if _, ok := b.e.fastUnchanged(w.ctx, b.m, b.e.loadIndex(b.m)); !ok {
