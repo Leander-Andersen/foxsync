@@ -257,66 +257,128 @@ export function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   return diff === 0;
 }
 
-/** A blobs row without an owner, only where there is none. True when this call added it. */
-export async function reserveBlob(env: Env, id: string, size: number, now: number): Promise<boolean> {
-  const r = await env.DB.prepare("INSERT INTO blobs (id, size, created_at, last_seen_at) VALUES (?1, ?2, ?3, ?3) ON CONFLICT (id) DO NOTHING")
-    .bind(id, size, now)
+/** SQL: the blobs row `b` has an owner or a snapshot names it. Only a row without either may be replaced. */
+export const heldSql = (b: string) =>
+  `(EXISTS (SELECT 1 FROM blob_owners o WHERE o.blob_id = ${b}.id)
+    OR EXISTS (SELECT 1 FROM snapshot_blobs sb WHERE sb.blob_id = ${b}.id AND sb.dead = 0)
+    OR EXISTS (SELECT 1 FROM snapshots s WHERE s.manifest_blob = ${b}.id))`;
+
+/**
+ * The created_at an upload puts on a row it inserts or takes. Somewhat random, so that two uploads of the same moment
+ * differ: only the last one to take a row may become the owner of its object.
+ */
+export const uploadToken = (now: number) => now - Math.floor(Math.random() * 60_000);
+
+/**
+ * Take a blob nobody holds, before looking at or writing its object: add its row, or move an abandoned row to `token`.
+ * With the row in place the orphan sweep (gc.ts) leaves the object alone. False: the blob is held or being deleted.
+ */
+export async function takeBlob(env: Env, id: string, size: number, token: number, now: number): Promise<boolean> {
+  const r = await env.DB.prepare(
+    `INSERT INTO blobs (id, size, created_at, last_seen_at) VALUES (?1, ?2, ?3, ?4)
+     ON CONFLICT (id) DO UPDATE SET size = excluded.size, created_at = excluded.created_at, last_seen_at = excluded.last_seen_at
+       WHERE blobs.deleting = 0 AND NOT ${heldSql("blobs")}`,
+  )
+    .bind(id, size, token, now)
     .run();
   return r.meta.changes === 1;
 }
+
+// WS-11: the GC is deleting this blob right now (it marks the row first). Nobody may start to own it until that is over.
+const blobBusy = () => new HttpError(503, "blob_busy", { retry_after: 5 });
 
 export async function blobPut(req: Request, env: Env, accountId: string, id: string): Promise<Response> {
   if (!HEX64_RE.test(id)) bad("invalid_blob_id");
   const data = await readBody(req, MAX_BLOB_BYTES);
   if (data.byteLength === 0) bad("empty_blob");
+  // once more when another upload of the same id got in between, then the client is told to come back
+  const res = (await storeBlob(env, accountId, id, data)) ?? (await storeBlob(env, accountId, id, data));
+  if (!res) throw blobBusy();
+  return res;
+}
+
+/** One try of blobPut; null when another upload of this id got in between. */
+async function storeBlob(env: Env, accountId: string, id: string, data: Uint8Array): Promise<Response | null> {
   const key = blobKey(id);
-  // WS-11: the GC is deleting this blob right now (it marks the row first). Nobody may start to own it until that is over.
-  const busy = () => new HttpError(503, "blob_busy", { retry_after: 5 });
-  const row0 = await env.DB.prepare("SELECT deleting FROM blobs WHERE id = ?1").bind(id).first<{ deleting: number }>();
-  if (row0?.deleting === 1) throw busy();
+  const row0 = await env.DB.prepare(`SELECT deleting, ${heldSql("blobs")} AS held FROM blobs WHERE id = ?1`)
+    .bind(id)
+    .first<{ deleting: number; held: number }>();
+  if (row0?.deleting === 1) throw blobBusy();
   // Storage quota (0.8.0): a blob the account already owns is a free re-send; anything else must fit.
   const ownedAlready = (await env.DB.prepare("SELECT 1 AS x FROM blob_owners WHERE account_id = ?1 AND blob_id = ?2").bind(accountId, id).first()) !== null;
   await checkStorage(env, accountId, data.byteLength, ownedAlready);
-  // Never overwrite a registered blob: atomic create-if-absent in R2, idempotent for the client.
-  let put = await env.BLOBS.put(key, data, { onlyIf: { etagDoesNotMatch: "*" } });
   const now = Date.now();
-  if (put === null && !row0) {
-    // An object with no blobs row is garbage of a request that never registered it: the fresh ciphertext replaces it.
-    // The row comes first: with it in place the orphan sweep (gc.ts) cannot remove what is written here.
-    if (await reserveBlob(env, id, data.byteLength, now)) put = await env.BLOBS.put(key, data);
-    else if ((await env.DB.prepare("SELECT deleting FROM blobs WHERE id = ?1").bind(id).first<{ deleting: number }>())?.deleting === 1) throw busy();
+  const token = uploadToken(now);
+  const create = () => env.BLOBS.put(key, data, { onlyIf: { etagDoesNotMatch: "*" } });
+  // A row that nothing holds is what an interrupted upload left: it is taken over.
+  let took = false;
+  if (row0 && !row0.held) {
+    took = await takeBlob(env, id, data.byteLength, token, now);
+    if (!took) return null;
   }
-  if (put === null) {
-    // The object exists and is registered. Its owner may re-send it freely. Anyone else may only "claim" it by sending
-    // the identical bytes (age ciphertext is randomised, so that proves they hold the object), otherwise a
-    // known id would be enough to gain read access to somebody else's blob.
-    const owner = await env.DB.prepare("SELECT 1 AS x FROM blob_owners WHERE account_id = ?1 AND blob_id = ?2")
-      .bind(accountId, id)
-      .first();
-    if (!owner) {
-      const obj = await env.BLOBS.get(key);
-      if (!obj) throw new HttpError(409, "blob_conflict");
-      const stored = new Uint8Array(await obj.arrayBuffer());
-      if (!bytesEqual(stored, data)) throw new HttpError(409, "blob_conflict");
+  let put: R2Object | null;
+  try {
+    // Never overwrite a registered blob: atomic create-if-absent in R2, idempotent for the client.
+    put = await create();
+    // An object with no blobs row is garbage of a request that never registered it.
+    if (put === null && !row0) {
+      took = await takeBlob(env, id, data.byteLength, token, now);
+      if (!took && (await env.DB.prepare("SELECT deleting FROM blobs WHERE id = ?1").bind(id).first<{ deleting: number }>())?.deleting === 1) throw blobBusy();
     }
+    if (put === null && took) {
+      // Nobody's object: the fresh ciphertext replaces it, but only the one that was looked at.
+      const seen = await env.BLOBS.head(key);
+      put = seen ? await env.BLOBS.put(key, data, { onlyIf: { etagMatches: seen.etag } }) : await create();
+      if (put === null) return null;
+    } else if (put === null) {
+      // The object exists and is registered. Its owner may re-send it freely. Anyone else may only "claim" it by sending
+      // the identical bytes (age ciphertext is randomised, so that proves they hold the object), otherwise a
+      // known id would be enough to gain read access to somebody else's blob.
+      const owner = await env.DB.prepare("SELECT 1 AS x FROM blob_owners WHERE account_id = ?1 AND blob_id = ?2")
+        .bind(accountId, id)
+        .first();
+      if (!owner) {
+        const obj = await env.BLOBS.get(key);
+        if (!obj) throw new HttpError(409, "blob_conflict");
+        const stored = new Uint8Array(await obj.arrayBuffer());
+        if (!bytesEqual(stored, data)) throw new HttpError(409, "blob_conflict");
+      }
+    }
+  } catch (e) {
+    // the row taken for this upload is given back; if that fails too, the next upload takes it over
+    if (took) {
+      await env.DB.prepare(`DELETE FROM blobs WHERE id = ?1 AND created_at = ?2 AND deleting = 0 AND NOT ${heldSql("blobs")}`)
+        .bind(id, token)
+        .run()
+        .catch(() => {});
+    }
+    throw e;
   }
   const size = put === null ? data.byteLength : put.size;
+  // A row this upload inserted or took must still be its own: else another upload may have replaced the object.
+  const needsToken = took || (!row0 && put !== null);
   // Both writes are conditional on the row not being marked by the GC meanwhile (the GC marks inside its own batch).
   await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO blobs (id, size, created_at, last_seen_at) VALUES (?1, ?2, ?3, ?3)
+      `INSERT INTO blobs (id, size, created_at, last_seen_at) VALUES (?1, ?2, ?3, ?4)
        ON CONFLICT (id) DO UPDATE SET last_seen_at = excluded.last_seen_at WHERE blobs.deleting = 0`,
-    ).bind(id, size, now),
+    ).bind(id, size, token, now),
     // the account may have been merged away meanwhile: then there is nobody to own it
     env.DB.prepare(
       `INSERT OR IGNORE INTO blob_owners (account_id, blob_id)
-       SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ?1) AND EXISTS (SELECT 1 FROM blobs WHERE id = ?2 AND deleting = 0)`,
-    ).bind(accountId, id),
+       SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ?1)
+          AND EXISTS (SELECT 1 FROM blobs WHERE id = ?2 AND deleting = 0 AND (?3 = 0 OR created_at = ?4))`,
+    ).bind(accountId, id, needsToken ? 1 : 0, token),
     // running storage counter: only when the ownership row above was really added (changes() is that insert's)
     env.DB.prepare("UPDATE accounts SET used_bytes = used_bytes + ?1 WHERE id = ?2 AND changes() = 1").bind(size, accountId),
   ]);
-  const row1 = await env.DB.prepare("SELECT deleting FROM blobs WHERE id = ?1").bind(id).first<{ deleting: number }>();
-  if (row1?.deleting === 1) throw busy();
+  const row1 = await env.DB.prepare(
+    "SELECT deleting, EXISTS (SELECT 1 FROM blob_owners o WHERE o.account_id = ?2 AND o.blob_id = ?1) AS mine FROM blobs WHERE id = ?1",
+  )
+    .bind(id, accountId)
+    .first<{ deleting: number; mine: number }>();
+  if (row1?.deleting === 1) throw blobBusy();
+  if (needsToken && !row1?.mine) return null;
   return json({ id, existed: put === null }, put === null ? 200 : 201);
 }
 

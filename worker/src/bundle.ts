@@ -2,7 +2,7 @@
  * Many blobs per request, for the device API. A frame is 32 bytes of blob id, a 4 byte big-endian length and that many
  * bytes. Ownership, claiming, the GC mark and the quota follow blobPut / blobGet (profiles.ts).
  */
-import { bytesEqual, reserveBlob } from "./profiles";
+import { bytesEqual, heldSql, takeBlob, uploadToken } from "./profiles";
 import { quotaExceeded, storageRoom, storageStmt, type StorageRow } from "./quota";
 import { HEX64_RE, MAX_BLOB_BYTES, MAX_BUNDLE_BLOBS, MAX_BUNDLE_BYTES, bad, blobKey, json, readJson } from "./util";
 
@@ -114,50 +114,45 @@ interface Sent {
   size: number;
   /** created: this request wrote the object. same: it was there with these bytes. other: there with other bytes. skipped: not written, no room. */
   object: "created" | "same" | "other" | "skipped";
+  /** nothing held the blob: this request took its row (profiles.ts takeBlob) */
+  took: boolean;
 }
+
+/** How often the GC has removed blob rows (gc.ts). */
+const gcCountStmt = (env: Env) => env.DB.prepare("SELECT value FROM gc_state WHERE name = 'blob_deletes'");
+const gcCount = (r: D1Result) => (r.results[0] as { value: number } | undefined)?.value ?? 0;
 
 export async function bundlePut(req: Request, env: Env, accountId: string): Promise<Response> {
-  const reserved: string[] = [];
-  try {
-    return await storeBundle(req, env, accountId, reserved);
-  } finally {
-    // Rows reserved for orphans that nobody came to own (a refused or broken bundle) are taken back: left in place, the
-    // id could not be uploaded with other bytes until the GC collected it. The object is new, so the sweep leaves it.
-    if (reserved.length) {
-      await env.DB.prepare(
-        `DELETE FROM blobs WHERE deleting = 0 AND id IN (SELECT value FROM json_each(?1))
-           AND NOT EXISTS (SELECT 1 FROM blob_owners o WHERE o.blob_id = blobs.id)`,
-      )
-        .bind(JSON.stringify(reserved))
-        .run();
-    }
-  }
-}
-
-async function storeBundle(req: Request, env: Env, accountId: string, reserved: string[]): Promise<Response> {
   // The body is written to R2 as it arrives, before it is known which blobs the account owns already. New objects are
   // by definition not owned, so they may never add up to more than the room left: else refused requests could fill R2.
-  const before = storageRoom(await storageStmt(env, accountId).first<StorageRow>());
+  const [first, gcBefore] = await env.DB.batch([storageStmt(env, accountId), gcCountStmt(env)]);
+  const before = storageRoom(first!.results[0] as StorageRow | undefined);
   let creating = 0;
+  const token = uploadToken(Date.now());
 
-  const store = async (id: string, data: Uint8Array): Promise<Sent["object"]> => {
-    const key = blobKey(id);
+  const store = async (s: Sent, data: Uint8Array): Promise<void> => {
+    const key = blobKey(s.id);
     const size = data.byteLength;
-    if (before && before.used + creating + size > before.limit) return "skipped";
+    if (before && before.used + creating + size > before.limit) return;
     creating += size;
     // Never overwrite a registered blob: atomic create-if-absent in R2.
-    if ((await env.BLOBS.put(key, data, { onlyIf: { etagDoesNotMatch: "*" } })) !== null) return "created";
-    creating -= size;
-    // An object with no blobs row is garbage of a request that never registered it: the fresh ciphertext replaces it.
-    // The row comes first: with it in place the orphan sweep (gc.ts) cannot remove what is written here.
-    if (await reserveBlob(env, id, size, Date.now())) {
-      reserved.push(id);
-      creating += size;
-      await env.BLOBS.put(key, data);
-      return "created";
+    if ((await env.BLOBS.put(key, data, { onlyIf: { etagDoesNotMatch: "*" } })) !== null) {
+      s.object = "created";
+      return;
     }
-    const obj = await env.BLOBS.get(key);
-    return obj && bytesEqual(new Uint8Array(await obj.arrayBuffer()), data) ? "same" : "other";
+    creating -= size;
+    // Nobody's object is garbage of a request that never registered it: the fresh ciphertext replaces it, but only the
+    // one that was looked at.
+    s.took = await takeBlob(env, s.id, size, token, Date.now());
+    if (!s.took) {
+      const obj = await env.BLOBS.get(key);
+      s.object = obj && bytesEqual(new Uint8Array(await obj.arrayBuffer()), data) ? "same" : "other";
+      return;
+    }
+    creating += size;
+    const seen = await env.BLOBS.head(key);
+    const onlyIf = seen ? { etagMatches: seen.etag } : { etagDoesNotMatch: "*" };
+    s.object = (await env.BLOBS.put(key, data, { onlyIf })) !== null ? "created" : "other";
   };
 
   const sent: Sent[] = [];
@@ -165,78 +160,105 @@ async function storeBundle(req: Request, env: Env, accountId: string, reserved: 
   let failed: { error: unknown } | null = null;
   try {
     for await (const { id, data } of readFrames(req)) {
-      const s: Sent = { id, size: data.byteLength, object: "skipped" };
+      const s: Sent = { id, size: data.byteLength, object: "skipped", took: false };
       sent.push(s);
-      const task: Promise<void> = store(id, data)
-        .then((o) => void (s.object = o))
+      const task: Promise<void> = store(s, data)
         .catch((error) => void (failed ??= { error }))
         .finally(() => running.delete(task));
       running.add(task);
       if (running.size >= R2_PARALLEL) await Promise.race(running);
       if (failed) break;
     }
+  } catch (error) {
+    failed ??= { error };
   } finally {
     await Promise.all(running);
   }
-  if (failed) throw (failed as { error: unknown }).error;
+  if (failed) {
+    // What was written is registered all the same: the quota counts it and the GC removes it in the ordinary way.
+    const written = sent.filter((s) => s.object === "created");
+    if (written.length) await register(env, accountId, written, token, gcCount(gcBefore!), true).catch(() => {});
+    throw (failed as { error: unknown }).error;
+  }
+  const registered = await register(env, accountId, sent, token, gcCount(gcBefore!), false);
+  return json({
+    results: sent.map((s) => ({ id: s.id, status: !registered.has(s.id) ? "refused" : s.object === "created" ? "stored" : "existed" })),
+  });
+}
 
+/**
+ * Row, owner and used_bytes for the blobs of `sent` the account may own; returns their ids. Over the storage quota only
+ * what this request wrote is registered (`broken`: the same, the request has failed already) and the answer is 429.
+ */
+async function register(env: Env, accountId: string, sent: Sent[], token: number, gcBefore: number, broken: boolean): Promise<Set<string>> {
   const now = Date.now();
   const ids = JSON.stringify(sent.map((s) => s.id));
   const sameIds = JSON.stringify(sent.filter((s) => s.object === "same" || s.object === "created").map((s) => s.id));
-  const [, rows, account] = await env.DB.batch([
+  const [, rows, account, gcNow] = await env.DB.batch([
     // keeps the GC away from them until the write below
     env.DB.prepare(
       `UPDATE blobs SET last_seen_at = ?1 WHERE deleting = 0 AND id IN (SELECT value FROM json_each(?2))
          AND (id IN (SELECT value FROM json_each(?3)) OR EXISTS (SELECT 1 FROM blob_owners o WHERE o.account_id = ?4 AND o.blob_id = blobs.id))`,
     ).bind(now, ids, sameIds, accountId),
     env.DB.prepare(
-      `SELECT j.value AS id, b.deleting AS deleting,
+      `SELECT j.value AS id, b.deleting AS deleting, ${heldSql("b")} AS held,
               EXISTS (SELECT 1 FROM blob_owners o WHERE o.account_id = ?2 AND o.blob_id = j.value) AS owned
          FROM json_each(?1) j LEFT JOIN blobs b ON b.id = j.value`,
     ).bind(ids, accountId),
     storageStmt(env, accountId),
+    gcCountStmt(env),
   ]);
-  const state = new Map((rows!.results as { id: string; deleting: number | null; owned: number }[]).map((r) => [r.id, r]));
+  const state = new Map((rows!.results as { id: string; deleting: number | null; owned: number; held: number }[]).map((r) => [r.id, r]));
+  // the GC removed rows while this request ran: an object written over a marked row may have gone with it
+  const gcRan = gcCount(gcNow!) !== gcBefore;
 
-  // Storage quota: owned blobs are free, everything else must fit together, or nothing of the bundle is registered.
+  // Storage quota: owned blobs are free, everything else must fit together.
   const room = storageRoom(account!.results[0] as StorageRow | undefined);
   const added = sent.reduce((n, s) => n + (state.get(s.id)!.owned ? 0 : s.size), 0);
-  if (room && added > 0 && room.used + added > room.limit) throw quotaExceeded("storage_bytes", room.limit, room.used);
+  const over = !broken && room && added > 0 && room.used + added > room.limit ? quotaExceeded("storage_bytes", room.limit, room.used) : null;
 
-  /** `known` = had a blobs row when read: such a row is never inserted again, so a GC that finished meanwhile wins. */
-  const register: { id: string; size: number; known: number }[] = [];
+  /**
+   * `known` = had a blobs row when read: such a row is never inserted again, so a GC that finished meanwhile wins.
+   * `mine` = the row must carry this request's token: else another upload may have replaced the object.
+   */
+  const entries: { id: string; size: number; known: number; mine: number }[] = [];
   for (const s of sent) {
     const st = state.get(s.id)!;
     const known = st.deleting !== null;
-    if (st.deleting === 1) continue;
+    if (st.deleting === 1 || (over && s.object !== "created")) continue;
+    let mine = 0;
     if (!st.owned) {
       // other bytes: not a claim; skipped: there is no object of ours
       if (s.object === "other" || s.object === "skipped") continue;
-      // no row but an object that was already there: the GC removed both since it was compared
-      if (s.object === "same" && !known && !(await env.BLOBS.head(blobKey(s.id)))) continue;
+      mine = s.took || !known ? 1 : 0;
+      // a row that was neither inserted nor taken here: only the identical bytes of a held blob claim it
+      if (known && !s.took && (s.object === "created" || !st.held)) continue;
+      // no row, but the GC may have removed it together with the object
+      if (!known && (s.object === "same" || gcRan) && !(await env.BLOBS.head(blobKey(s.id)))) continue;
     }
-    register.push({ id: s.id, size: s.size, known: known ? 1 : 0 });
+    entries.push({ id: s.id, size: s.size, known: known ? 1 : 0, mine });
   }
 
   const registered = new Set<string>();
-  if (register.length > 0) {
-    const list = JSON.stringify(register);
+  if (entries.length > 0) {
+    const list = JSON.stringify(entries);
     const listed = "SELECT json_extract(value, '$.id') FROM json_each(?1)";
     // rows this account does not own yet, and may
     const newlyOwned = `b.id IN (${listed}) AND b.deleting = 0
+       AND (b.created_at = ?3 OR b.id IN (${listed} WHERE json_extract(value, '$.mine') = 0))
        AND EXISTS (SELECT 1 FROM accounts WHERE id = ?2)
        AND NOT EXISTS (SELECT 1 FROM blob_owners o WHERE o.account_id = ?2 AND o.blob_id = b.id)`;
     const res = await env.DB.batch([
       env.DB.prepare(
         `INSERT INTO blobs (id, size, created_at, last_seen_at)
-         SELECT json_extract(value, '$.id'), json_extract(value, '$.size'), ?2, ?2 FROM json_each(?1) WHERE json_extract(value, '$.known') = 0
+         SELECT json_extract(value, '$.id'), json_extract(value, '$.size'), ?2, ?3 FROM json_each(?1) WHERE json_extract(value, '$.known') = 0
          ON CONFLICT (id) DO UPDATE SET last_seen_at = excluded.last_seen_at WHERE blobs.deleting = 0`,
-      ).bind(list, now),
+      ).bind(list, token, now),
       // the counter first: the sum of exactly the rows the next statement adds (one batch is one transaction)
       env.DB.prepare(
         `UPDATE accounts SET used_bytes = used_bytes + COALESCE((SELECT SUM(b.size) FROM blobs b WHERE ${newlyOwned}), 0) WHERE id = ?2`,
-      ).bind(list, accountId),
-      env.DB.prepare(`INSERT INTO blob_owners (account_id, blob_id) SELECT ?2, b.id FROM blobs b WHERE ${newlyOwned}`).bind(list, accountId),
+      ).bind(list, accountId, token),
+      env.DB.prepare(`INSERT INTO blob_owners (account_id, blob_id) SELECT ?2, b.id FROM blobs b WHERE ${newlyOwned}`).bind(list, accountId, token),
       // the re-check, in the same transaction: not marked by the GC, and really owned
       env.DB.prepare(
         `SELECT b.id AS id FROM blobs b JOIN blob_owners o ON o.blob_id = b.id AND o.account_id = ?2
@@ -245,7 +267,6 @@ async function storeBundle(req: Request, env: Env, accountId: string, reserved: 
     ]);
     for (const r of res[3]!.results as { id: string }[]) registered.add(r.id);
   }
-  return json({
-    results: sent.map((s) => ({ id: s.id, status: !registered.has(s.id) ? "refused" : s.object === "created" ? "stored" : "existed" })),
-  });
+  if (over) throw over;
+  return registered;
 }

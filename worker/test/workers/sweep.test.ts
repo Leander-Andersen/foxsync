@@ -204,7 +204,8 @@ describe("bundle routes under failure", () => {
   });
 
   // the GC runs right before the bundle's n-th D1 batch: before it reads the rows, and between that and registering
-  for (const batch of [0, 1]) {
+  // (D1 batch 0 is the one before the body is read)
+  for (const batch of [1, 2]) {
     it(`put: the GC removing a blob before D1 batch ${batch} refuses it, and a resend stores it`, async () => {
       const id = randHex();
       const data = bytes();

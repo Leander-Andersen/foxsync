@@ -149,7 +149,11 @@ export async function gcBlobs(env: Env, now: number, hooks: GcHooks = {}): Promi
     if (ids.length === 0) return;
     await env.BLOBS.delete(ids.map((id) => blobKey(id)));
     if (hooks.afterR2Delete) await hooks.afterR2Delete();
-    await env.DB.prepare("DELETE FROM blobs WHERE deleting = 1 AND id IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(ids)).run();
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM blobs WHERE deleting = 1 AND id IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(ids)),
+      // tells a bundle under way that rows were removed (bundle.ts)
+      env.DB.prepare("INSERT INTO gc_state (name, value) VALUES ('blob_deletes', 1) ON CONFLICT (name) DO UPDATE SET value = value + 1"),
+    ]);
   };
   // leftovers of an earlier run that stopped between the steps (size 0 marks are the orphan sweep's, below)
   for (let i = 0; i < 100; i++) {

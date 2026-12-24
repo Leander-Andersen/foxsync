@@ -153,7 +153,7 @@ describe("blob bundles", () => {
     expect(await statuses(dev, [a])).toEqual(["stored"]);
   });
 
-  it("quota: owned blobs are free, the rest must fit together, a refusal registers nothing", async () => {
+  it("quota: owned blobs are free, the rest must fit together, a refusal keeps what was written", async () => {
     const { dev, acc } = await account(1000);
     const have = blob(600);
     await statuses(dev, [have]);
@@ -161,10 +161,10 @@ describe("blob bundles", () => {
     const r = await put(dev, bundle([have, a, b]));
     expect(r.status).toBe(429);
     expect(await jsonOf(r)).toEqual({ error: "quota_exceeded", quota: "storage_bytes", limit: 1000, used: 600 });
-    expect([await owns(acc), await used(acc), await rowOf(a.id), await rowOf(b.id)]).toEqual([1, 600, null, null]);
-    // only what fits was written to R2
+    // only what fits was written to R2, and that is counted
+    expect([await owns(acc), await used(acc), await rowOf(b.id)]).toEqual([2, 900, null]);
     expect(await env.BLOBS.head(keyOf(b.id))).toBeNull();
-    expect(await statuses(dev, [have, a])).toEqual(["existed", "stored"]);
+    expect(await statuses(dev, [have, a])).toEqual(["existed", "existed"]);
     expect(await used(acc)).toBe(900);
     // full: a re-send of owned blobs still works
     const c = blob(100);
@@ -186,7 +186,8 @@ describe("blob bundles", () => {
     const { dev, acc } = await account();
     const [shared, x, y] = [blob(1000), blob(10), blob(1)];
     const res = await Promise.all([statuses(dev, [shared, x]), statuses(dev, [y, shared]), statuses(dev, [shared, x, y])]);
-    for (const s of res.flat()) expect(["stored", "existed"]).toContain(s);
+    // a bundle that another one got in between of is refused for that blob: the agent then uses the single route
+    for (const s of res.flat()) expect(["stored", "existed", "refused"]).toContain(s);
     expect(await used(acc)).toBe(1011);
     await statuses(dev, [shared, x, y, blob(5)]);
     await putBlob(dev, shared.data, shared.id);
@@ -194,7 +195,7 @@ describe("blob bundles", () => {
     expect(await owns(acc)).toBe(4);
   });
 
-  it("malformed bundles of each kind register nothing", async () => {
+  it("malformed bundles of each kind: what was written is counted, and the GC removes it", async () => {
     const { dev, acc } = await account();
     const a = blob(20);
     const good = bundle([a]);
@@ -214,9 +215,11 @@ describe("blob bundles", () => {
       const r = await put(dev, body);
       expect([r.status, (await jsonOf(r)).error], name).toEqual([400, "invalid_bundle"]);
     }
-    expect([await owns(acc), await used(acc), await rowOf(a.id), await rowOf(b.id)]).toEqual([0, 0, null, null]);
-    // what a refused request left in R2 does not get in the way
-    expect(await statuses(dev, [{ id: a.id, data: bytes(20) }])).toEqual(["stored"]);
+    // a, the b of "duplicate" and the 64 whole frames of "65 blobs"
+    expect([await owns(acc), await used(acc)]).toEqual([66, 104]);
+    expect(await statuses(dev, [{ id: a.id, data: bytes(20) }])).toEqual(["existed"]);
+    await gcBlobs(env as any, Date.now() + 2 * 24 * 3600 * 1000);
+    expect([await owns(acc), await rowOf(a.id), await env.BLOBS.head(keyOf(a.id))]).toEqual([0, null, null]);
   });
 
   it("takes 64 blobs", async () => {
