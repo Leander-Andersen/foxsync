@@ -481,7 +481,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 			s.skipTooLarge(rel, res.Target)
 			return nil
 		}
-		sig, sigOK := sigOf(fi)
+		sig, sigOK := fileSig(abs, fi)
 		rec := &IndexEntry{Sig: sig, Unsafe: !sigOK || racy(fi, t0)}
 		s.rec[rel] = rec
 		if res.Handler == "prefs" && rel == "prefs.js" {
@@ -517,7 +517,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 		mode := fi.Mode().Perm()
 		isDB := policy.IsSQLiteName(rel)
 		_, below, extStorage := splitExtStorageRel(rel)
-		if isDB && hasSideFiles(abs) {
+		if isDB && (lateTimes && opts.Live || hasSideFiles(abs)) {
 			rec.Unsafe = true
 		}
 		if e, ok := opts.Index.reusable(rel, res, sig, rec.Unsafe); ok {
@@ -676,7 +676,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 			// A file that changed while it was being staged is not trusted next time.
 			if fi2, err := os.Lstat(abs); err != nil {
 				rec.Unsafe = true
-			} else if sig2, ok := sigOf(fi2); !ok || sig2 != sig {
+			} else if sig2, ok := fileSig(abs, fi2); !ok || sig2 != sig {
 				rec.Unsafe = true
 			}
 			sf := &StagedFile{StagePath: dst, Mode: fi.Mode().Perm(), MTime: fi.ModTime().Unix(), Size: st.Size(), Target: res.Target, Handler: res.Handler, Plain: plain, Permissions: rel == "permissions.sqlite", Timed: timed}
@@ -721,7 +721,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 					return nil
 				}
 				fi = now
-				sig, _ = sigOf(fi)
+				sig, _ = fileSig(abs, fi)
 				rec.Sig, rec.Unsafe = sig, true
 			}
 		})
@@ -1044,7 +1044,7 @@ func sigOf2(abs string) (FileSig, bool) {
 	if err != nil {
 		return FileSig{}, false
 	}
-	return sigOf(fi)
+	return fileSig(abs, fi)
 }
 
 // reusable says whether the index lets rel skip copying and hashing.

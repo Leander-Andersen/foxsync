@@ -519,7 +519,7 @@ func unchangedOnDisk(profile string, idx *snapshot.FileIndex) func(string, snaps
 			}
 		}
 		sig, ok := snapshot.SigOfPath(filepath.Join(profile, rel))
-		return ok && sig == ie.Sig && sig.Size == fe.Size && fs.FileMode(sig.Mode).Perm() == snapshot.ClampFileMode(fe.Mode)
+		return ok && sig == ie.Sig && sig.Size == fe.Size && snapshot.SameMode(sig, snapshot.ClampFileMode(fe.Mode))
 	}
 }
 

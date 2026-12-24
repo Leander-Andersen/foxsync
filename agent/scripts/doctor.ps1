@@ -159,6 +159,13 @@ function Invoke-FoxsyncDoctor {
     if (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue) {
         try {
             $t = Get-ScheduledTask -TaskName 'foxsync' -ErrorAction Stop
+            # the task of another Windows user starts nothing here
+            $me = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+            $owner = [string]$t.Principal.UserId
+            if ($owner -and $owner -ine $me.Name -and $owner -ine ($me.Name -split '\\')[-1] -and $owner -ine $me.User.Value) {
+                Write-FoxLine '  the scheduled task "foxsync" belongs to another Windows user.'
+                throw 'not ours'
+            }
             Write-FoxLine ('  scheduled task "foxsync": ' + $t.State)
             foreach ($a in $t.Actions) {
                 Write-FoxLine ('      runs: ' + (Hide-FoxSecret (([string]$a.Execute + ' ' + [string]$a.Arguments).Trim())))

@@ -25,7 +25,7 @@ func keepWriting(t *testing.T, paths ...string) {
 			select {
 			case <-stop:
 				return
-			case <-time.After(time.Millisecond):
+			default: // without a pause: a short sleep takes 15 ms on Windows
 			}
 			for _, p := range paths {
 				now := time.Now()

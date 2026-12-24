@@ -44,7 +44,7 @@ func (s *Staged) stageRules(profileDir string, uuids map[string]string) error {
 	ents, _ := os.ReadDir(filepath.Join(profileDir, "extension-dnr"))
 	for _, de := range ents {
 		if fi, err := de.Info(); err == nil && fi.Mode().IsRegular() && strings.HasSuffix(de.Name(), dnrExt) {
-			sig, ok := sigOf(fi)
+			sig, ok := fileSig(filepath.Join(profileDir, "extension-dnr", de.Name()), fi)
 			s.rec[dnrDir+de.Name()] = &IndexEntry{Sig: sig, Unsafe: !ok || racy(fi, s.started)}
 		}
 	}

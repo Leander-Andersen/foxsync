@@ -24,7 +24,7 @@ import (
 //
 // The index is only ever an accelerator. Every doubt means the full path: a missing or unreadable
 // index, a different agent version, policy, key or platform set, a signature that cannot be taken
-// (non-Linux), a file modified within RacyWindow of being staged, a SQLite database that has a
+// (some file systems), a file modified within RacyWindow of being staged, a SQLite database that has a
 // -wal/-journal/-shm side file, or a deferred (locked) file.
 
 // IndexVersion is the on-disk format; bump it to invalidate every index.
@@ -150,8 +150,8 @@ var errChanged = errors.New("profile changed")
 
 // IndexUnchanged reports whether a complete index still describes the profile exactly: the same
 // set of syncable files, every signature equal, nothing racy or unsafe, no SQLite side files.
-// It only stats; nothing is read, copied or hashed.
-func IndexUnchanged(profileDir string, pol *policy.Policy, idx *FileIndex) bool {
+// It only stats; nothing is read, copied or hashed. live = the browser has the profile open.
+func IndexUnchanged(profileDir string, pol *policy.Policy, idx *FileIndex, live bool) bool {
 	if idx == nil || !idx.Complete {
 		return false
 	}
@@ -161,11 +161,11 @@ func IndexUnchanged(profileDir string, pol *policy.Policy, idx *FileIndex) bool 
 		if !ok || e.Unsafe {
 			return errChanged
 		}
-		sig, ok := sigOf(fi)
+		sig, ok := fileSig(abs, fi)
 		if !ok || sig != e.Sig {
 			return errChanged
 		}
-		if policy.IsSQLiteName(rel) && hasSideFiles(abs) {
+		if policy.IsSQLiteName(rel) && (lateTimes && live || hasSideFiles(abs)) {
 			return errChanged
 		}
 		seen++
@@ -179,7 +179,7 @@ func IndexUnchanged(profileDir string, pol *policy.Policy, idx *FileIndex) bool 
 			continue
 		}
 		e, ok := idx.Files[dnrDir+de.Name()]
-		if sig, sok := sigOf(fi); !ok || !sok || e.Unsafe || sig != e.Sig {
+		if sig, sok := fileSig(filepath.Join(profileDir, "extension-dnr", de.Name()), fi); !ok || !sok || e.Unsafe || sig != e.Sig {
 			return false
 		}
 		seen++

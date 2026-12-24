@@ -124,7 +124,7 @@ func BenchmarkPushRoundIndexed(b *testing.B) {
 	b.Run("nothing-changed", func(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
-			if !IndexUnchanged(perfProfile, pol, idx) {
+			if !IndexUnchanged(perfProfile, pol, idx, false) {
 				b.Fatal("expected unchanged (is the synthetic profile quiet?)")
 			}
 		}

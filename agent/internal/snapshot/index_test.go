@@ -65,15 +65,14 @@ func canon(t *testing.T, m *Manifest) string {
 	return string(Canonical(b))
 }
 
-// needFileSig skips a test of the file index fast path on a system without a file fingerprint (Windows: sigOf
-// reports none by design, so nothing is reused and the index is never complete).
+// needFileSig skips a test of the file index fast path on a system without a file fingerprint.
 func needFileSig(t *testing.T) {
 	t.Helper()
-	fi, err := os.Lstat(t.TempDir())
-	if err != nil {
+	p := filepath.Join(t.TempDir(), "x")
+	if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := sigOf(fi); !ok {
+	if _, ok := SigOfPath(p); !ok {
 		t.Skip("no file fingerprint on this system (by design): nothing is reused")
 	}
 }
@@ -98,7 +97,7 @@ func TestIndexReusesUnchangedFiles(t *testing.T) {
 	if !idx.Complete {
 		t.Fatalf("index should be complete (warnings %v)", r1.st.Warnings)
 	}
-	if !IndexUnchanged(dir, policy.Embedded(), idx) {
+	if !IndexUnchanged(dir, policy.Embedded(), idx, false) {
 		t.Fatal("untouched profile reported as changed")
 	}
 	r2 := round(t, dir, idx)
@@ -127,7 +126,7 @@ func TestIndexDetectsSameSizeChange(t *testing.T) {
 	}
 	later := time.Now().Add(-30 * time.Minute)
 	_ = os.Chtimes(p, later, later)
-	if IndexUnchanged(dir, policy.Embedded(), idx) {
+	if IndexUnchanged(dir, policy.Embedded(), idx, false) {
 		t.Fatal("same-size change not detected by the stat walk")
 	}
 	r2 := round(t, dir, idx)
@@ -151,7 +150,7 @@ func TestIndexDetectsSameMtimeChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = os.Chtimes(p, fi.ModTime(), fi.ModTime()) // different size, identical mtime
-	if IndexUnchanged(dir, policy.Embedded(), idx) {
+	if IndexUnchanged(dir, policy.Embedded(), idx, false) {
 		t.Fatal("different size with the same mtime not detected")
 	}
 	if r := round(t, dir, idx); r.reusedFn("user.js") {
@@ -168,7 +167,7 @@ func TestIndexDetectsSameMtimeChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = os.Chtimes(p, fi.ModTime(), fi.ModTime())
-	if IndexUnchanged(dir, policy.Embedded(), idx) {
+	if IndexUnchanged(dir, policy.Embedded(), idx, false) {
 		t.Fatal("same size and mtime (different ctime) not detected")
 	}
 }
@@ -176,28 +175,28 @@ func TestIndexDetectsSameMtimeChanges(t *testing.T) {
 func TestIndexDistrustsSQLiteSideFilesAndNewFiles(t *testing.T) {
 	needFileSig(t)
 	dir, idx, _ := indexProfile(t)
-	if !IndexUnchanged(dir, policy.Embedded(), idx) {
+	if !IndexUnchanged(dir, policy.Embedded(), idx, false) {
 		t.Fatal("precondition")
 	}
 	if err := os.WriteFile(filepath.Join(dir, "places.sqlite-wal"), []byte("w"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if IndexUnchanged(dir, policy.Embedded(), idx) {
+	if IndexUnchanged(dir, policy.Embedded(), idx, false) {
 		t.Fatal("a -wal file next to a database must force the full path")
 	}
 	_ = os.Remove(filepath.Join(dir, "places.sqlite-wal"))
 	ageProfile(t, dir) // places.sqlite untouched, but ctime moved by Chtimes: index no longer matches
-	if IndexUnchanged(dir, policy.Embedded(), idx) {
+	if IndexUnchanged(dir, policy.Embedded(), idx, false) {
 		t.Fatal("ctime change must be noticed")
 	}
 	dir, idx, _ = indexProfile(t)
 	wr(t, dir, "chrome/new.css", "x", 0o644)
-	if IndexUnchanged(dir, policy.Embedded(), idx) {
+	if IndexUnchanged(dir, policy.Embedded(), idx, false) {
 		t.Fatal("a new file must be noticed")
 	}
 	dir, idx, _ = indexProfile(t)
 	_ = os.Remove(filepath.Join(dir, "user.js"))
-	if IndexUnchanged(dir, policy.Embedded(), idx) {
+	if IndexUnchanged(dir, policy.Embedded(), idx, false) {
 		t.Fatal("a removed file must be noticed")
 	}
 }
@@ -207,7 +206,7 @@ func TestIndexRacyFilesAreNotTrusted(t *testing.T) {
 	_ = os.Remove(filepath.Join(dir, "places.sqlite-wal"))
 	r := round(t, dir, nil) // files were written just now: within the racy window
 	idx := r.st.Index(IndexEnv("test"))
-	if IndexUnchanged(dir, policy.Embedded(), idx) {
+	if IndexUnchanged(dir, policy.Embedded(), idx, false) {
 		t.Fatal("freshly written files must not yield a 'nothing changed' verdict")
 	}
 	if r2 := round(t, dir, idx); r2.reusedFn("user.js") {

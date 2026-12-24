@@ -59,7 +59,8 @@ func (e *Engine) fastUnchanged(ctx context.Context, m state.Mapping, idx *snapsh
 			return nil, false
 		}
 	}
-	if !snapshot.IndexUnchanged(m.Path, e.Pol, idx) {
+	live, _ := inUse(m.Path)
+	if !snapshot.IndexUnchanged(m.Path, e.Pol, idx, live) {
 		return nil, false
 	}
 	var out []LayerResult

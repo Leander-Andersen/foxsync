@@ -65,11 +65,7 @@ func TestBuildLayerContentDefinedChunks(t *testing.T) {
 		t.Fatal("index did not load")
 	}
 	r2 := round(t, dir, idx)
-	fi, err := os.Lstat(filepath.Join(dir, "chrome", "big.bin"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := sigOf(fi); ok && !r2.reusedFn("chrome/big.bin") { // no file fingerprint (Windows): nothing is reused, by design
+	if _, ok := SigOfPath(filepath.Join(dir, "chrome", "big.bin")); ok && !r2.reusedFn("chrome/big.bin") { // no file fingerprint: nothing is reused, by design
 		t.Fatal("big file not reused")
 	}
 	if canon(t, r1.common) != canon(t, r2.common) {

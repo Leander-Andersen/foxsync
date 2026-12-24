@@ -20,7 +20,7 @@ type Seen struct{ files map[string]string }
 func TakeSeen(profileDir string, pol *policy.Policy, chromium bool) (*Seen, error) {
 	s := &Seen{files: map[string]string{}}
 	add := func(rel string, fi fs.FileInfo) {
-		sig, _ := sigOf(fi) // no inode and ctime outside Linux: size and time remain
+		sig, _ := sigOf(fi) // nothing outside Linux: size and time remain
 		s.files[rel] = fmt.Sprint(fi.Size(), fi.ModTime().UnixNano(), sig)
 	}
 	walk := Walk
