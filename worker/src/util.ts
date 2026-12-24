@@ -12,6 +12,9 @@ export const MAX_JSON_BYTES = 64 * 1024;
 export const MAX_COMMIT_BYTES = 8 * 1024 * 1024;
 export const MAX_COMMIT_BLOBS = 100_000;
 export const MAX_CHECK_IDS = 1000;
+/** The bundle routes (many blobs per request). */
+export const MAX_BUNDLE_BLOBS = 64;
+export const MAX_BUNDLE_BYTES = 16 * 1024 * 1024;
 
 export class HttpError extends Error {
   constructor(

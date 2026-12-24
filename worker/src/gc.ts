@@ -27,6 +27,7 @@ export interface GcStats {
   blobsDeleted: number;
   orphanRefsDeleted: number;
   snapshotsConverted: number;
+  orphanObjectsDeleted: number;
 }
 
 /**
@@ -150,9 +151,9 @@ export async function gcBlobs(env: Env, now: number, hooks: GcHooks = {}): Promi
     if (hooks.afterR2Delete) await hooks.afterR2Delete();
     await env.DB.prepare("DELETE FROM blobs WHERE deleting = 1 AND id IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(ids)).run();
   };
-  // leftovers of an earlier run that stopped between the steps
+  // leftovers of an earlier run that stopped between the steps (size 0 marks are the orphan sweep's, below)
   for (let i = 0; i < 100; i++) {
-    const { results } = await env.DB.prepare("SELECT id FROM blobs WHERE deleting = 1 LIMIT 500").all<{ id: string }>();
+    const { results } = await env.DB.prepare("SELECT id FROM blobs WHERE deleting = 1 AND size > 0 LIMIT 500").all<{ id: string }>();
     if (results.length === 0) break;
     await finish(results.map((r) => r.id));
     total += results.length;
@@ -182,6 +183,89 @@ export async function gcBlobs(env: Env, now: number, hooks: GcHooks = {}): Promi
   return total;
 }
 
+const SWEEP_PREFIX = "blobs/";
+const SWEEP_KEY_RE = /^blobs\/([0-9a-f]{2})\/(\1[0-9a-f]{62})$/;
+/** Orphans one run removes at most (each costs an R2 head). */
+const SWEEP_MAX = 500;
+
+/**
+ * Delete the listed marked objects and their mark rows. `seen` = upload time in the listing (absent: a mark an earlier run
+ * left behind). Only an object that is still that old one is deleted; otherwise just the mark goes.
+ *
+ * Why this order is safe: uploads answer 503 / refused while the mark exists, before and in their write batch. They only
+ * overwrite a rowless object after adding a row themselves, which makes the mark impossible. They can create the object
+ * only while it is absent: so never between a head that found it and the delete, and no delete is sent without that head.
+ */
+async function removeOrphans(env: Env, ids: string[], cut: number, seen?: Map<string, number>): Promise<number> {
+  if (ids.length === 0) return 0;
+  const gone: string[] = [];
+  for (let i = 0; i < ids.length; i += 6) {
+    await Promise.all(
+      ids.slice(i, i + 6).map(async (id) => {
+        const at = (await env.BLOBS.head(blobKey(id)))?.uploaded.getTime();
+        if (at !== undefined && at < cut && (!seen || seen.get(id) === at)) gone.push(blobKey(id));
+      }),
+    );
+  }
+  if (gone.length) await env.BLOBS.delete(gone);
+  await env.DB.prepare("DELETE FROM blobs WHERE deleting = 1 AND size = 0 AND id IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(ids)).run();
+  return gone.length;
+}
+
+/**
+ * R2 objects under the blob prefix with no blobs row (aborted or refused uploads, a crash), older than a day. gcBlobs
+ * cannot see them. Each run lists a bounded part of the bucket and continues where the last one stopped. A candidate gets
+ * a row marked `deleting`, of size 0 (no real blob is empty) so that only this sweep finishes it: with its head check.
+ */
+export async function sweepOrphans(env: Env, now: number, { pageSize = 1000, maxPages = 5 } = {}): Promise<number> {
+  const cut = now - GC_GRACE_MS;
+  const left = await env.DB.prepare(`SELECT id FROM blobs WHERE deleting = 1 AND size = 0 LIMIT ${SWEEP_MAX}`).all<{ id: string }>();
+  let total = await removeOrphans(env, left.results.map((r) => r.id), cut);
+
+  // The place is the first 13 hex digits of the last id looked at, as a number (gc_state.value is an integer).
+  const from = (await env.DB.prepare("SELECT value FROM gc_state WHERE name = 'orphan_sweep_at'").first<{ value: number }>())?.value ?? 0;
+  let at = from;
+  let startAfter = from ? blobKey(from.toString(16).padStart(13, "0")) : undefined;
+  let budget = SWEEP_MAX;
+  for (let page = 0; page < maxPages && budget > 0; page++) {
+    const list = await env.BLOBS.list({ prefix: SWEEP_PREFIX, limit: pageSize, startAfter });
+    const seen = new Map<string, number>();
+    let last: string | undefined;
+    for (const o of list.objects) {
+      const id = SWEEP_KEY_RE.exec(o.key)?.[2];
+      if (!id) continue;
+      last = id;
+      if (o.uploaded.getTime() < cut) seen.set(id, o.uploaded.getTime());
+    }
+    let marked: string[] = [];
+    if (seen.size) {
+      const res = await env.DB.prepare(
+        `INSERT INTO blobs (id, size, created_at, last_seen_at, deleting)
+         SELECT value, 0, ?2, ?2, 1 FROM json_each(?1) WHERE NOT EXISTS (SELECT 1 FROM blobs b WHERE b.id = value) ORDER BY value LIMIT ?3
+         ON CONFLICT (id) DO NOTHING RETURNING id`,
+      )
+        .bind(JSON.stringify([...seen.keys()]), now, budget)
+        .all<{ id: string }>();
+      marked = res.results.map((r) => r.id);
+    }
+    total += await removeOrphans(env, marked, cut, seen);
+    // out of budget: the rest of this page is for the next run
+    const full = marked.length === budget;
+    budget -= marked.length;
+    if (full) last = marked.sort()[marked.length - 1];
+    else if (!list.truncated) {
+      at = 0; // the end: start over
+      break;
+    }
+    if (last) at = parseInt(last.slice(0, 13), 16);
+    startAfter = list.objects[list.objects.length - 1]?.key;
+  }
+  // never stand still, even if more ids than one run can look at begin alike
+  if (at !== 0 && at <= from) at = from + 1;
+  await env.DB.prepare("INSERT OR REPLACE INTO gc_state (name, value) VALUES ('orphan_sweep_at', ?1)").bind(at).run();
+  return total;
+}
+
 /** Ownership rows whose blob is gone or whose account no longer exists (merged away). Skips fresh rows' blobs via the join. */
 export async function cleanupOwners(env: Env): Promise<void> {
   await env.DB.batch([
@@ -208,7 +292,8 @@ export async function runCron(env: Env, now = Date.now()): Promise<GcStats> {
   await backfillProfileRefs(env);
   const blobsDeleted = await gcBlobs(env, now);
   await cleanupOwners(env);
+  const orphanObjectsDeleted = await sweepOrphans(env, now);
   const oldReleaseFiles = await pruneOldReleases(env, now);
-  console.log(JSON.stringify({ event: "cron", snapshotsConverted, snapshotsPruned, orphanRefsDeleted, blobsDeleted, oldReleaseFiles }));
-  return { snapshotsPruned, blobsDeleted, orphanRefsDeleted, snapshotsConverted };
+  console.log(JSON.stringify({ event: "cron", snapshotsConverted, snapshotsPruned, orphanRefsDeleted, blobsDeleted, orphanObjectsDeleted, oldReleaseFiles }));
+  return { snapshotsPruned, blobsDeleted, orphanRefsDeleted, snapshotsConverted, orphanObjectsDeleted };
 }

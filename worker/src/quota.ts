@@ -77,12 +77,24 @@ export async function getUsage(env: Env, accountId: string, now = Date.now()): P
  */
 export async function checkStorage(env: Env, accountId: string, addBytes: number, alreadyOwned: boolean): Promise<void> {
   if (alreadyOwned) return;
-  const a = await env.DB.prepare(`SELECT used_bytes, quota_bytes, ${DEFAULT_LIMIT_SQL} AS default_bytes FROM accounts WHERE id = ?1`)
-    .bind(accountId)
-    .first<{ used_bytes: number; quota_bytes: number | null; default_bytes: number | null }>();
-  if (!a) return; // account merged away: the later ownership insert is a no-op anyway
-  const limit = a.quota_bytes ?? a.default_bytes ?? DEFAULT_QUOTA_BYTES;
-  if (a.used_bytes + addBytes > limit) throw quotaExceeded("storage_bytes", limit, a.used_bytes);
+  const room = storageRoom(await storageStmt(env, accountId).first<StorageRow>());
+  if (!room) return; // account merged away: the later ownership insert is a no-op anyway
+  if (room.used + addBytes > room.limit) throw quotaExceeded("storage_bytes", room.limit, room.used);
+}
+
+export interface StorageRow {
+  used_bytes: number;
+  quota_bytes: number | null;
+  default_bytes: number | null;
+}
+
+export function storageStmt(env: Env, accountId: string): D1PreparedStatement {
+  return env.DB.prepare(`SELECT used_bytes, quota_bytes, ${DEFAULT_LIMIT_SQL} AS default_bytes FROM accounts WHERE id = ?1`).bind(accountId);
+}
+
+/** Bytes used and the effective limit; null when there is no such account. */
+export function storageRoom(a: StorageRow | null | undefined): { used: number; limit: number } | null {
+  return a ? { used: a.used_bytes, limit: a.quota_bytes ?? a.default_bytes ?? DEFAULT_QUOTA_BYTES } : null;
 }
 
 /** Commit gate: refuses when today's commit counter of the account reached the daily limit. */
