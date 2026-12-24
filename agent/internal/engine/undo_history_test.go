@@ -40,3 +40,19 @@ func TestGoingBackIsNoConflict(t *testing.T) {
 		})
 	}
 }
+
+// B deletes a file and has not synced when A answers an older conflict with "deleted", then writes the file anew. A
+// never saw B's deletion, so B's sync is right to record it against the new content.
+func TestUnsyncedDeletionAgainstNewContent(t *testing.T) {
+	t.Setenv("FOXSYNC_TEST", "1")
+	t.Setenv("FOXSYNC_TEST_MAX_FILE_BYTES", strconv.Itoa(keptLimit))
+	op := func(id int, kind string, dev, arg, arg2 int) fzOp {
+		return fzOp{ID: id, Kind: kind, Dev: dev, Arg: arg, Arg2: arg2}
+	}
+	if bad := fzRun(t, []fzOp{
+		op(13, "edit", 1, 2, 0), op(16, "delete", 0, 2, 0), op(24, "sync", 1, 0, 0), op(26, "sync", 0, 0, 0),
+		op(28, "delete", 1, 2, 0), op(45, "resolve", 0, 55394, 41339), op(50, "edit", 0, 2, 0),
+	}, false); bad != "" {
+		t.Fatal(bad)
+	}
+}

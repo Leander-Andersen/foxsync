@@ -792,11 +792,20 @@ func (w *fzWorld) examine(op fzOp, owner bool, src ...string) (commits map[strin
 				continue
 			}
 			if ownerCommit {
-				from := evs[0]
+				// the newest write of this value that the owner's computer can know of: in the head's history or
+				// on its own disk. Another computer's write that was never synced may hold the same value.
+				from, at := evs[0], w.d[di].at[name]
+				canKnow := w.g.ancestors(name, w.head[name], at)
+				for _, x := range evs {
+					if canKnow[x] {
+						from = x
+						break
+					}
+				}
 				if len(src) > 0 {
 					from = w.evAt[src[0]][name] // the version that was made current
 				}
-				if at := w.d[di].at[name]; op.Kind == "uselocal" && w.g.ev[name][at].val == v {
+				if op.Kind == "uselocal" && w.g.ev[name][at].val == v {
 					from = at
 				}
 				w.head[name] = w.g.add(name, v, dev+" owner", from, w.head[name])
