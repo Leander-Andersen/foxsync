@@ -39,3 +39,21 @@ func TestATaskTakenByAnotherAccountIsSaid(t *testing.T) {
 		t.Fatalf("%+v", x)
 	}
 }
+
+// A task that starts a program which was moved or removed does not start anything.
+func TestATaskOfAMissingProgramIsSaid(t *testing.T) {
+	r := newRig(t)
+	r.healthy()
+	r.env.GOOS = "windows"
+	t.Setenv("FOXSYNC_HOME", "")
+	write(t, filepath.Join(r.st.Env.DataDir, "task.xml"), "")
+	exe := filepath.Join(t.TempDir(), "R&D", "foxsyncw.exe")
+	r.env.Autostart = func() (string, string) {
+		return autostartState(r.st.Env, "windows", func() (string, error) { return service.TaskXML(exe, "me"), nil })
+	}
+	if x := r.want(r.run(), "install.autostart", Warn); !strings.Contains(x.Message, "not there") || !strings.Contains(x.Message, "R&D") {
+		t.Fatalf("%+v", x)
+	}
+	write(t, exe, "")
+	r.want(r.run(), "install.autostart", Pass)
+}

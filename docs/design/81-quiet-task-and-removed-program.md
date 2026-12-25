@@ -9,4 +9,6 @@ and deleted a scheduled task by itself. The timing fits; it is not proof.
   and says how to put it back: `foxsync update`, then `foxsync install-service` and `foxsync install-desktop`.
 - `foxsync update` (and the update view of the app) treats a missing `foxsyncw.exe` as a broken install, also without the
   `foxsync.pair` marker that a fresh install does not have, and downloads both programs from the signed manifest. The
-  background sync does this by itself only when the marker is there, as before.
+  background sync never does: only the user puts back what an antivirus program removed.
+- A program that moved is registered again by `foxsync install-service` only. Until then doctor says that the task starts
+  a program that is not there.

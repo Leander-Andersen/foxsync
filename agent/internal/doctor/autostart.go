@@ -2,13 +2,17 @@ package doctor
 
 import (
 	"errors"
+	"html"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"foxsync/internal/paths"
 	"foxsync/internal/service"
 )
+
+var taskCommand = regexp.MustCompile(`(?s)<Command>(.*?)</Command>`)
 
 // autostartState says what starts the background sync at login: on is an entry that is switched on, off describes one
 // that exists and is switched off. service.InstalledMethod only looks whether the files exist, which is not enough.
@@ -28,6 +32,11 @@ func autostartState(env paths.Env, goos string, taskQuery func() (string, error)
 			return "", "the scheduled task is not registered, or cannot be read"
 		case strings.Contains(strings.ToLower(xml), "<enabled>false</enabled>"):
 			return "", "the scheduled task is disabled"
+		}
+		if m := taskCommand.FindStringSubmatch(xml); m != nil {
+			if p := strings.Trim(strings.TrimSpace(html.UnescapeString(m[1])), `"`); !fileThere(p) {
+				return "", "the scheduled task starts a program that is not there (" + p + ")"
+			}
 		}
 		return method, ""
 	}

@@ -183,6 +183,10 @@ func TestAssessReportsABrokenPairAsAnInstall(t *testing.T) {
 	}
 	os.WriteFile(marker, []byte("0.0.2\n"), 0o644)
 	os.Remove(filepath.Join(dir, "foxsyncw.exe"))
+	if a, err = u.Assess(m); err != nil || a.Action != ActUpToDate {
+		t.Fatalf("the background sync must leave a removed program alone, got %+v %v", a, err)
+	}
+	u.Restore = true
 	if a, err = u.Assess(m); err != nil || !a.Installs() {
 		t.Fatalf("window-less program missing: must install, got %+v %v", a, err)
 	}
