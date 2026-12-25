@@ -264,10 +264,6 @@ func (e *Engine) applyPendingBookmarks(ctx context.Context, m state.Mapping) err
 // nothing the synced set lacks: then the head's bookmarks simply apply. When either side cannot be read it is an error,
 // never "nothing was added".
 func (e *Engine) mergedPendingBookmarks(ctx context.Context, m state.Mapping, head string) (*places.Tree, error) {
-	local, err := places.Extract(filepath.Join(m.Path, "places.sqlite"))
-	if err != nil || local == nil {
-		return nil, err
-	}
 	se, err := e.scoped(ctx, m.LogicalID)
 	if err != nil {
 		return nil, err
@@ -276,13 +272,38 @@ func (e *Engine) mergedPendingBookmarks(ctx context.Context, m state.Mapping, he
 	if err != nil || man.Bookmarks == nil {
 		return nil, err
 	}
-	res, err := merge.Merge(nil, &snapshot.Manifest{Layer: "common", Bookmarks: local}, &snapshot.Manifest{Layer: "common", Bookmarks: man.Bookmarks}, merge.Options{Now: time.Now().Unix(), TmpDir: e.St.TmpDir()})
+	return e.unionBookmarks(m, man.Bookmarks)
+}
+
+// withOwnBookmarks is t, and while the synced bookmarks still wait to be written into the profile also what its own
+// places.sqlite holds: that was never sent, and the file is about to be replaced.
+func (e *Engine) withOwnBookmarks(m state.Mapping, t *places.Tree) (*places.Tree, error) {
+	if t == nil || !e.freshMapping(m).BookmarksPending {
+		return t, nil
+	}
+	if _, err := os.Stat(filepath.Join(m.Path, "places.sqlite")); err != nil {
+		return t, nil
+	}
+	u, err := e.unionBookmarks(m, t)
+	if u == nil {
+		u = t
+	}
+	return u, err
+}
+
+// unionBookmarks: nil when the profile's places.sqlite has nothing that synced lacks.
+func (e *Engine) unionBookmarks(m state.Mapping, synced *places.Tree) (*places.Tree, error) {
+	local, err := places.Extract(filepath.Join(m.Path, "places.sqlite"))
+	if err != nil || local == nil {
+		return nil, err
+	}
+	res, err := merge.Merge(nil, &snapshot.Manifest{Layer: "common", Bookmarks: local}, &snapshot.Manifest{Layer: "common", Bookmarks: synced}, merge.Options{Now: time.Now().Unix(), TmpDir: e.St.TmpDir()})
 	if err != nil || res.Manifest.Bookmarks == nil {
 		return nil, err
 	}
 	b, _ := local.Counts()
-	hb, _ := man.Bookmarks.Counts()
-	if len(res.Manifest.Bookmarks.Nodes) <= len(man.Bookmarks.Nodes) && b <= hb {
+	hb, _ := synced.Counts()
+	if len(res.Manifest.Bookmarks.Nodes) <= len(synced.Nodes) && b <= hb {
 		return nil, nil
 	}
 	return res.Manifest.Bookmarks, nil

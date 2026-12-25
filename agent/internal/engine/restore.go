@@ -196,6 +196,17 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 			return nil, fmt.Errorf("could not read the remote head, nothing was changed: %w", err)
 		}
 	}
+	var own *places.Tree // the bookmarks to write when the layers do not say them (all)
+	if cm := layers[policy.Common]; isChromium(m) {
+	} else if cm != nil {
+		own = cm.Bookmarks
+	} else if writesPlaces(layers) {
+		own = e.baseBookmarks(ctx, m)
+	}
+	synced := own
+	if own, err = e.withOwnBookmarks(m, own); err != nil {
+		return nil, fmt.Errorf("the bookmarks added in %s meanwhile could not be read, so nothing was changed: %w", m.Path, err)
+	}
 	pre := e.unchangedLayers(ctx, m, applied, before)
 	backup, err := e.backupProfile(m)
 	if err != nil {
@@ -226,10 +237,6 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	if isChromium(m) {
 		materialise = snapshot.MaterialiseChromium
 	}
-	var own *places.Tree // for a places.sqlite that comes without the common layer
-	if _, ok := layers[policy.Common]; !ok && !isChromium(m) && writesPlaces(layers) {
-		own = e.baseBookmarks(ctx, m)
-	}
 	res, err := materialise(snapshot.ApplyInput{
 		Bookmarks: own, BookmarksLate: func() { e.setBookmarksPending(m, true) },
 		ProfileDir: m.Path, Pol: e.Pol, Layers: containers.layers, Platform: e.PlatformVersions(),
@@ -251,7 +258,7 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 		// bookmarks that could not be written must not be taken for "deleted" by the next push (see pushLayer)
 		e.setBookmarksPending(m, res.BookmarksPending)
 	}
-	if own != nil && res.BookmarksPending {
+	if layers[policy.Common] == nil && own != nil && res.BookmarksPending {
 		e.setBookmarksPending(m, true)
 	}
 	// foxsync's last write is done: whatever differs from this picture later was written by somebody else
@@ -298,6 +305,10 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	}
 	if containers.kept > 0 {
 		delete(fingerprint, policy.Common) // this computer has containers the snapshot lacks: the next push sends them
+	}
+	if own != synced {
+		delete(fingerprint, policy.Common) // the same for bookmarks
+		delete(pre, policy.Common)
 	}
 	e.recordApplied(ctx, m, fingerprint, layers, pre, idx, left)
 	_ = e.St.SetTime("apply", m.Key(), time.Now().UnixMilli())

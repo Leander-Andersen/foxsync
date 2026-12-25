@@ -35,7 +35,11 @@ func recount(q querier) (int64, error) {
 	if want == "" {
 		return 0, nil
 	}
-	r, err := q.Exec(`UPDATE moz_places SET foreign_count = ` + want + ` WHERE foreign_count <> ` + want)
+	pages := `SELECT fk FROM moz_bookmarks WHERE fk IS NOT NULL`
+	if want == refs {
+		pages += ` UNION SELECT place_id FROM moz_keywords`
+	}
+	r, err := q.Exec(`UPDATE moz_places SET foreign_count = ` + want + ` WHERE (foreign_count <> 0 OR id IN (` + pages + `)) AND foreign_count <> ` + want)
 	if err != nil {
 		return 0, fmt.Errorf("count the bookmarks of the pages: %w", err)
 	}
@@ -78,6 +82,11 @@ func countedLow(path string) (n int64, err error) {
 	if want == "" {
 		return 0, nil
 	}
-	err = db.QueryRow(`SELECT COUNT(*) FROM moz_places WHERE foreign_count < ` + want).Scan(&n)
+	// asked from the side of the bookmarks: only a page with one can be counted too low, and a history can hold 500 000 pages
+	pages := `SELECT fk FROM moz_bookmarks WHERE fk IS NOT NULL`
+	if want == refs {
+		pages += ` UNION SELECT place_id FROM moz_keywords`
+	}
+	err = db.QueryRow(`SELECT COUNT(*) FROM moz_places WHERE id IN (` + pages + `) AND foreign_count < ` + want).Scan(&n)
 	return n, err
 }
