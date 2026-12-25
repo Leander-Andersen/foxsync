@@ -50,9 +50,9 @@ a test server, and the dev signing key for that server (never the release key). 
 
 ## 5. Background task
 
-- `foxsync install-service`: prints `method: task`. `schtasks /Query /TN foxsync /V /FO LIST` shows Run As User = this user,
+- `foxsync install-service`: prints `method: task`. `schtasks /Query /TN foxsync-<SID> /V /FO LIST` shows Run As User = this user,
   Logon trigger, `foxsync.exe daemon`. It must not have asked for elevation.
-- `schtasks /Run /TN foxsync` starts the daemon (`Get-Process foxsync`, `foxsync status` shows a heartbeat). A second
+- `schtasks /Run /TN foxsync-<SID>` starts the daemon (`Get-Process foxsync`, `foxsync status` shows a heartbeat). A second
   `/Run` starts no second daemon.
 - Log off and on (or reboot): the daemon is back without anything typed; no console window stays open.
 - Move the exe to another folder and run `foxsync status`/the tray: the task is re-registered with the new path.
@@ -88,7 +88,7 @@ watch the daemon follow it.
 
 - `Get-ChildItem $env:LOCALAPPDATA\foxsync` shows `foxsync.exe` and `foxsyncw.exe` (two different files, both listed in the
   manifest). Starting `foxsyncw.exe tray` shows no console window; `foxsync.exe version` in a terminal prints.
-- The task action (`schtasks /Query /TN foxsync /XML`), the Run key and the Start Menu shortcut all name `foxsyncw.exe`.
+- The task action (`schtasks /Query /TN foxsync-<SID> /XML`), the Run key and the Start Menu shortcut all name `foxsyncw.exe`.
 - Update twice (b.2, then b.3): both files change together, both `.prev` files exist, `foxsync update --rollback` restores both.
   Break the second download (wrong sha256 on the server) and check neither program changed.
 
@@ -106,7 +106,7 @@ watch the daemon follow it.
 - **Task registration failure.** Make `schtasks /Create` fail (run the install as a user without the right to create tasks, or
   rename the XML to something invalid) and check `%LOCALAPPDATA%\foxsync\task.xml` was not written and the next `foxsync
   status` run tries again.
-- **Task user.** `schtasks /Query /TN foxsync /XML` shows the SID of the user, also on a Microsoft account.
+- **Task user.** `schtasks /Query /TN foxsync-<SID> /XML` shows the SID of the user, also on a Microsoft account.
 - **GUI server ownership.** With the GUI open, stop it, start a different program on the same port (for example
   `python -m http.server <port> --bind 127.0.0.1` as the same user, then as another user), and run `foxsync gui`: the tray and
   the CLI must not hand the token to it; they start a new server.

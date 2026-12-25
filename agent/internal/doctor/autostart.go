@@ -1,15 +1,11 @@
 package doctor
 
 import (
-	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"foxsync/internal/paths"
-	"foxsync/internal/platform"
 	"foxsync/internal/service"
 )
 
@@ -79,14 +75,4 @@ func desktopOff(text string) bool {
 		}
 	}
 	return false
-}
-
-// queryTask asks Windows for the task as XML. It only reads.
-func queryTask() (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "schtasks", "/Query", "/TN", "foxsync", "/XML")
-	platform.NoWindow(cmd)
-	b, err := cmd.Output()
-	return strings.ReplaceAll(string(b), "\x00", ""), err // UTF-16 comes through as ASCII with NULs
 }

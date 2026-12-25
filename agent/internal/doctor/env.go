@@ -172,7 +172,7 @@ func (e *Env) fill() {
 		e.SaveRetry = 5 * time.Second
 	}
 	if e.Autostart == nil {
-		e.Autostart = func() (string, string) { return autostartState(e.St.Env, e.GOOS, queryTask) }
+		e.Autostart = func() (string, string) { return autostartState(e.St.Env, e.GOOS, service.QueryTask) }
 	}
 	if e.OptedOut == nil {
 		e.OptedOut = func() bool { return service.OptOut(e.St.Env, "service") }
