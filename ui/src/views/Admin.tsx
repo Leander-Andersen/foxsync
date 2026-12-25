@@ -1,5 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
-import { absTime, bytes, plural } from "../format";
+import { absTime, bytes, plural, ENROLL_CODE_MINUTES, OPEN_APP } from "../format";
 import { quotaBytes } from "../errors";
 import { fingerprint } from "../fingerprint";
 import { go, remote, toast, useAsync } from "../store";
@@ -496,7 +496,7 @@ function AccountDetail({ id }: { id: string }) {
             q.reload();
           }}
         >
-          <p class="small">Its tokens stop working immediately. Files on that computer stay. It has to enroll from scratch to be used again.</p>
+          <p class="small">Its tokens stop working immediately. Files on that computer stay. To use it again, {OPEN_APP} on it, press Connect this computer again and approve it.</p>
         </ConfirmDialog>
       )}
       {dlg === "merge" && <MergeDialog target={a} onClose={() => setDlg(null)} onDone={() => q.reload()} />}
@@ -646,7 +646,7 @@ function Signups() {
                     )}
                   </td>
                   <td>
-                    {s.status === "pending" && (
+                    {(s.status === "pending" || s.status === "denied") && (
                       <div class="row" style="gap:var(--s2)">
                         <button class="btn sm primary" onClick={() => setDlg({ kind: "new", s })}>
                           Approve as new account…
@@ -654,9 +654,11 @@ function Signups() {
                         <button class="btn sm" onClick={() => setDlg({ kind: "attach", s })}>
                           Attach to existing…
                         </button>
-                        <button class="btn sm danger" disabled={act.busy} onClick={() => deny(s)}>
-                          Deny
-                        </button>
+                        {s.status === "pending" && (
+                          <button class="btn sm danger" disabled={act.busy} onClick={() => deny(s)}>
+                            Deny
+                          </button>
+                        )}
                       </div>
                     )}
                   </td>
@@ -860,7 +862,7 @@ function Codes() {
       {q.loading && !q.data && <Loading what="Loading…" />}
       {q.data && q.data.length === 0 && (
         <Empty title="Nobody is waiting">
-          <p>Codes appear when a computer runs foxsync enroll. They expire after 15 minutes.</p>
+          <p>Codes appear when someone sets up foxsync on a new computer. They expire after {ENROLL_CODE_MINUTES} minutes.</p>
         </Empty>
       )}
       {q.data && q.data.length > 0 && (

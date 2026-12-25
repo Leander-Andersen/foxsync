@@ -47,12 +47,13 @@ export function SignupPanel({ session, reload }: { session: Session; reload: () 
         <div class="card pad stack" style="max-width:560px">
           {session.signup === "denied" && (
             <Banner level="warn" title="Your last request was denied">
-              You can ask again 24 hours after the decision.
+              You can ask again 24 hours after the decision. If an administrator approves it after all, you get in at once: <button class="btn sm" onClick={reload}>Check again</button>
             </Banner>
           )}
           <p>
             foxsync keeps your Firefox and Waterfox profiles in sync, end-to-end encrypted. This email has no account yet. Ask the administrators to create one for you, or to attach this email to an existing account.
           </p>
+          <p class="muted small">If you used foxsync before and a computer of yours still syncs, tell the administrator, so that this email is attached to that account again instead of getting a new one.</p>
           <div>
             <button class="btn primary" disabled={a.busy} onClick={ask}>
               {a.busy && <Spinner />} {session.signup === "denied" ? "Request access again" : "Request access"}
