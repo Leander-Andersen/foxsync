@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "auto_update": true,
   "retention": {
     "keep_all_days": 30,
@@ -662,6 +662,16 @@
       "match": "pref:privacy.purge_trackers.last_purge",
       "target": "exclude",
       "comment": "timestamp of the last tracker-cookie purge"
+    },
+    {
+      "match": "pref:privacy.purge_trackers.date_in_cookie_database",
+      "target": "exclude",
+      "comment": "a timer's note about this computer's cookie database, written while the browser sits idle"
+    },
+    {
+      "match": "pref:browser.crashReports.cleanupCheck.lastDate",
+      "target": "exclude",
+      "comment": "when this computer last tidied its crash reports, written while the browser sits idle"
     },
     {
       "match": "pref:browser.sessionstore.resume_session_once",

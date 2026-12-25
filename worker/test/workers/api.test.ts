@@ -457,7 +457,7 @@ describe("public routes", () => {
 
   it("/policy serves the bundled policy", async () => {
     const p = await jsonOf(await call("/policy"));
-    expect(p.version).toBe(4);
+    expect(p.version).toBe(5);
     expect(Array.isArray(p.rules)).toBe(true);
     expect(p.retention.keep_all_days).toBe(30);
   });

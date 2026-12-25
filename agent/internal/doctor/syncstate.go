@@ -390,6 +390,8 @@ func (r *run) layerState(ctx context.Context, s *session, sr *syncRun, m state.M
 		r.noRound(id, sub, unrecorded+" "+msg, lastProblem(sr.lines, m, e.Now()))
 	case late:
 		r.warn(id, GSync, sub, msg+" No push or sync of this profile has gone through for "+ago(waited)+"."+lastProblem(sr.lines, m, e.Now()), "Run: foxsync sync, and read what it says.")
+	case inUse && slices.ContainsFunc(e.St.SelfChanges(m.Key(), layer), func(c state.SelfChange) bool { return c.Until != 0 }):
+		r.pass(id, GSync, sub, msg+" Something that keeps changing by itself is uploaded less often: foxsync status says what and when. It goes at once when "+browser+" closes.")
 	case inUse && !local.Changed:
 		r.pass(id, GSync, sub, msg+" That is done when "+browser+" closes.")
 	case inUse && behind:

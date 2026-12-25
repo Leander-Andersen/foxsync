@@ -2,7 +2,8 @@
 // while the browser runs, does a final merge+push and then applies remote changes when it exits,
 // polls the server while the browser is closed, and guards against the other browser family
 // opening a linked profile. Logs are structured key=value lines holding ids, counts and statuses,
-// never profile content, paths of files or pref values.
+// never profile content or pref values; of what was uploaded they hold the names only (files, settings, add-on ids;
+// DESIGN section 80).
 package daemon
 
 import (
@@ -1014,7 +1015,7 @@ func (d *Daemon) resolveBookmarks(ctx context.Context, e *engine.Engine, m state
 }
 
 func (d *Daemon) push(ctx context.Context, e *engine.Engine, m state.Mapping, w *watch) {
-	res, err := e.PushProfile(ctx, m)
+	res, err := e.PushProfile(engine.Background(ctx), m)
 	w.lastPush = time.Now()
 	d.dirty = true
 	var ce *engine.ConflictError
@@ -1026,7 +1027,11 @@ func (d *Daemon) push(ctx context.Context, e *engine.Engine, m state.Mapping, w 
 	default:
 		d.ok(w)
 		d.clearQuota(m, res)
-		e.NotePushed(m)
+		if engine.Waiting(res) {
+			e.NoteRound(m) // the round went through, but the computer is not in sync
+		} else {
+			e.NotePushed(m)
+		}
 		d.logResults("pushed while running", m, res)
 		d.checkWaiting(ctx, e, m, w)
 	}
@@ -1075,7 +1080,15 @@ func (d *Daemon) logResults(msg string, m state.Mapping, res []engine.LayerResul
 		if r.Status == engine.StUnchanged {
 			continue
 		}
-		d.log("info", msg, "profile", m.LogicalID, "layer", r.Layer, "status", r.Status, "snapshot", r.Snapshot)
+		kv := []any{"profile", m.LogicalID, "layer", r.Layer, "status", r.Status, "snapshot", r.Snapshot}
+		switch r.Status {
+		case engine.StPushed, engine.StMerged:
+			d.log("info", msg, append(kv, "changed", engine.ChangeList(r.Changed, 200))...)
+		case engine.StWaiting:
+			d.log("info", "a change that keeps making itself waits", append(kv, "waits", engine.ChangeList(r.Changed, 200))...)
+		default:
+			d.log("info", msg, kv...)
+		}
 	}
 }
 

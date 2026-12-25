@@ -88,3 +88,4 @@ free number, its own file and a line here.
 - 77: [Add-on databases sync in the older IndexedDB format](design/77-add-on-database-format.md)
 - 78: [What a browser of another version writes by itself is no change](design/78-version-noise.md)
 - 79: [Speed: a sync fills the line and the processor](design/79-speed.md)
+- 80: [An upload says what changed, and what changes by itself is uploaded less often](design/80-say-what-changed-and-wait.md)
