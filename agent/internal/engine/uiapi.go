@@ -24,6 +24,7 @@ import (
 	"foxsync/internal/prefs"
 	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
+	"foxsync/internal/textsafe"
 )
 
 // ---- local profile view ----
@@ -201,7 +202,7 @@ func prefText(v any) string {
 	b, _ := json.Marshal(v)
 	s := string(b)
 	if len(s) > 400 {
-		s = s[:400] + "…"
+		s = textsafe.Cut(s, 400) + "…"
 	}
 	return s
 }
@@ -349,7 +350,7 @@ func conflictView(layer, snap string, man *snapshot.Manifest, c snapshot.Conflic
 		if !null {
 			s := string(c.Other)
 			if len(s) > 300 {
-				s = s[:300] + "…"
+				s = textsafe.Cut(s, 300) + "…"
 			}
 			v.Other = ValueView{Present: true, Text: s}
 			if f, ok := c.OtherFile(); ok {

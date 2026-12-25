@@ -43,3 +43,22 @@ func TestWriter(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestCut(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		max  int
+		want string
+	}{
+		{"abc", 3, "abc"},
+		{"abcd", 3, "abc"},
+		{"aé", 2, "a"},
+		{"ab🦊", 5, "ab"},
+		{"ab🦊c", 6, "ab🦊"},
+		{"é", 0, ""},
+	} {
+		if got := Cut(c.in, c.max); got != c.want {
+			t.Errorf("Cut(%q, %d) = %q, want %q", c.in, c.max, got, c.want)
+		}
+	}
+}

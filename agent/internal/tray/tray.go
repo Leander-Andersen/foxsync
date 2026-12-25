@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"foxsync/internal/clipboard"
+	"foxsync/internal/textsafe"
 	_ "image/png" // fyne.io/systray decodes the PNG icons with image.Decode
 	"io"
 	"os"
@@ -405,7 +406,7 @@ func oneLine(s string) string {
 	l := strings.Split(strings.TrimSpace(s), "\n")
 	s = strings.TrimSpace(l[len(l)-1])
 	if len(s) > 240 {
-		s = s[:240] + "…"
+		s = textsafe.Cut(s, 240) + "…"
 	}
 	return s
 }
@@ -623,7 +624,7 @@ func Report(stdout, stderr string, err error, now time.Time) (title, body string
 		msg = err.Error()
 	}
 	if len(msg) > 240 {
-		msg = msg[:240] + "…"
+		msg = textsafe.Cut(msg, 240) + "…"
 	}
 	return "foxsync: sync did not finish", msg
 }

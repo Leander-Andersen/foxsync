@@ -9,6 +9,7 @@ import (
 
 	"foxsync/internal/api"
 	"foxsync/internal/engine"
+	"foxsync/internal/textsafe"
 )
 
 // The "Add <profile> to <browser>" queue (CLI: foxsync variant create, run once per profile). It lives here, in the
@@ -230,7 +231,7 @@ func (s *Server) queueRoutes(mux *http.ServeMux) {
 			return
 		}
 		if len(in.Name) > 200 {
-			in.Name = in.Name[:200]
+			in.Name = textsafe.Cut(in.Name, 200)
 		}
 		if _, err := s.engine(r.Context()); err != nil {
 			s.fail(w, err)
