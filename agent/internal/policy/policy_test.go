@@ -188,6 +188,7 @@ func TestNoiseExclusionsCaseInsensitive(t *testing.T) {
 		"services.settings.main.cfr.last_check", "services.settings.blocklists.gfx.last_check", "extensions.getAddons.cache.lastUpdate",
 		"browser.region.update.updated", "privacy.sanitize.pending", "extensions.dnr.lastStoreUpdateTag.11111111-1111-4111-8111-111111111111", "browser.contextual-services.contextId.timestamp-in-seconds",
 		"captchadetection.lastSubmission", "browser.startup.couldRestoreSession.count",
+		"privacy.purge_trackers.date_in_cookie_database", "browser.crashReports.cleanupCheck.lastDate",
 	} {
 		if got := p.ClassifyPref(n); got != Exclude {
 			t.Errorf("pref %q: got %q, want exclude", n, got)
