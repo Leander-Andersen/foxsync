@@ -24,3 +24,21 @@ Account page shows what is known locally, and Uninstall offers **Show recovery k
 in that one answer only: not in the address, a log or a request to the server.
 
 Tests: `ui/tests/deadends-pages.mjs`, run by `scripts/e2e-deadends-pages.sh`.
+
+### The smaller ones
+
+- **Paused** (this computer, or the whole account) is a banner on the overview with **Resume**: this computer only in its
+  own app (`POST /local-api/resume`, the CLI's `foxsync resume`), the account there and on the website. No green "in
+  sync" line while either holds.
+- **Deleted and restored.** The computer reports its links again as soon as it unlinks, so nothing calls the folder in
+  sync. When the profile is live again the notice offers **Link again**: the ordinary link with "merge", so nothing
+  changed since is overwritten. Before the computer has noticed a delete, the overview says so instead of showing the
+  beginner's steps.
+- **A denied sign-up** can be approved after all; the audit line says it had been denied. The 24 hours only hold back
+  asking again.
+- **Words.** What a person can click comes first, the command in brackets. Links to the website are built from the
+  configured server and only http(s). Two computers with one name show their key fingerprint. A full storage says to
+  delete profiles **and** choose Delete now, since only removal frees storage. The code lifetime without an `expires_at`
+  is one constant (`ENROLL_CODE_MINUTES`).
+
+Tests: `ui/tests/deadends-small.mjs`, run by `scripts/e2e-deadends-small.sh`; `worker/test/workers/signupdenied.test.ts`.

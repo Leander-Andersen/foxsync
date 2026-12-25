@@ -48,6 +48,8 @@ export interface VariantInfo {
 export interface DeviceInfo {
   id: string;
   name: string;
+  /** the computer's public key (absent from an older server) */
+  pubkey?: string;
   created_at: number;
   last_seen_at: number | null;
   /** when this device last finished a sync cycle (its own report) */
@@ -148,6 +150,11 @@ export interface Overview {
   enrollments: Enrollment[];
   /** local mode only: the linked profiles of this computer */
   local?: LocalMapping[];
+  /** local mode only: this computer is paused; the account pause as this computer last heard of it */
+  paused?: boolean;
+  account_paused?: boolean;
+  /** local mode only: deleted synced profiles this computer unlinked (DESIGN section 24) */
+  notices?: DeletedNotice[];
 }
 
 export interface Snapshot {

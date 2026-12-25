@@ -1,6 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
-import { fingerprint } from "../format";
-import { backend, go, isAdmin, refresh, remote, toast, useAsync } from "../store";
+import { ENROLL_CODE_MINUTES, OPEN_APP, fingerprint, webAppUrl } from "../format";
+import { backend, go, isAdmin, isLocal, local, refresh, remote, toast, useAsync } from "../store";
 import type { EnrollPreview } from "../types";
 import { Banner, CommandBox, ErrorBox, PageHead, Spinner, Time, useAction } from "../ui";
 
@@ -25,6 +25,9 @@ export function Enroll({ code: initial }: { code: string }) {
   const a = useAction();
   const [result, setResult] = useState<null | { approved: boolean; name: string }>(null);
   const [pv, setPv] = useState<Preview>({ state: "idle" });
+  // the computer's own page has no approving: it links to the website of its server
+  const st = useAsync(async () => (isLocal() ? local().status() : null), []);
+  const webEnroll = webAppUrl(st.data?.server, "/enroll");
   const norm = code.toUpperCase().replace(/[^A-Z0-9]/g, "");
   const pretty = norm.length === 8 ? norm.slice(0, 4) + "-" + norm.slice(4) : code.toUpperCase();
   useEffect(() => {
@@ -55,7 +58,14 @@ export function Enroll({ code: initial }: { code: string }) {
       <>
         <PageHead title="Approve a device" />
         <Banner level="info" title="Approve devices in the web app">
-          Approving needs your Cloudflare Access login. Open <code>/app/#/enroll</code> on your foxsync server.
+          Approving needs your Cloudflare Access login.{" "}
+          {webEnroll ? (
+            <a href={webEnroll} target="_blank" rel="noopener">
+              Approve a device in the web app
+            </a>
+          ) : (
+            "Open Devices in the web app."
+          )}
         </Banner>
       </>
     );
@@ -79,10 +89,10 @@ export function Enroll({ code: initial }: { code: string }) {
         <Banner level={result.approved ? "ok" : "info"} title={result.approved ? `${result.name} can now finish enrolling` : "That enrollment was refused"}>
           {result.approved ? (
             <>
-              It is now part of your account. Its terminal continues by itself within a few seconds. If your account already has data, that device also needs the encryption key: it asks for the recovery key, or you share the key from a computer that is already unlocked (<code>foxsync ui</code> → Devices → Share key).
+              It is now part of your account. The setup page on that computer continues by itself within a few seconds. If your account already has data, that computer also needs the encryption key: it asks for the recovery key, or you share the key from a computer that is already unlocked ({OPEN_APP} there, then <a href="#/devices">Devices</a>, Share key).
             </>
           ) : (
-            "It cannot join. It can start over with foxsync enroll."
+            "It cannot join. To try again, press Get a new code on that computer (command: foxsync enroll)."
           )}
         </Banner>
         <p style="margin-top:16px">
@@ -97,7 +107,7 @@ export function Enroll({ code: initial }: { code: string }) {
     );
   return (
     <>
-      <PageHead title="Approve a new device" crumbs={[{ label: "Devices", href: "#/devices" }, { label: "Approve a device" }]} sub="Type the code shown on the new computer's setup screen (or printed by foxsync enroll)." />
+      <PageHead title="Approve a new device" crumbs={[{ label: "Devices", href: "#/devices" }, { label: "Approve a device" }]} sub="Type the code shown on the new computer's setup page (command: foxsync enroll prints it)." />
       <div class="card pad stack" style="max-width:560px">
         <label class="field">
           Code
@@ -113,7 +123,7 @@ export function Enroll({ code: initial }: { code: string }) {
             aria-describedby="code-hint"
           />
           <div class="hint" id="code-hint">
-            Eight letters and digits, like ABCD-2345. It is valid for 15 minutes.
+            Eight letters and digits, like ABCD-2345. It is valid for {ENROLL_CODE_MINUTES} minutes.
           </div>
         </label>
         {pv.state === "loading" && (
@@ -148,7 +158,7 @@ export function Enroll({ code: initial }: { code: string }) {
         )}
         {pv.state === "none" && (
           <Banner level="warn" title="No pending device has that code">
-            It may have expired (15 minutes), been approved already, or be mistyped. Run foxsync enroll again if needed.
+            It may have expired ({ENROLL_CODE_MINUTES} minutes), been approved already, or be mistyped. The setup page on that computer shows a new code by itself or with Get a new code.
           </Banner>
         )}
         {pv.state === "error" && <ErrorBox error={pv.error} what="Could not look up that code" />}
@@ -170,7 +180,7 @@ export function Enroll({ code: initial }: { code: string }) {
           </header>
           {list.length === 0 ? (
             <p class="muted">
-              Nothing is waiting. On the new computer, run:
+              Nothing is waiting. A code appears on the setup page of a new computer once foxsync is installed on it (<a href="#/devices">Devices</a> has the install command). On a computer without a screen, run:
               <CommandBox cmd={`foxsync enroll --server ${location.origin}`} what="enroll command" />
             </p>
           ) : (

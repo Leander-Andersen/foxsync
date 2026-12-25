@@ -314,7 +314,7 @@ func setupKeys(ctx context.Context, st *state.State, client *api.Client, ident *
 		// printed before the local save can fail, once
 		fmt.Fprintf(o.Out, "\n==================== RECOVERY KEY ====================\n%s\n=======================================================\n", rec)
 		fmt.Fprintf(o.Out, "Key id: %s\n", keyID)
-		fmt.Fprintln(o.Out, "Write this down and keep it safe. It is shown only once and is the only way to")
+		fmt.Fprintln(o.Out, "Write this down and keep it safe. You can show it again on a computer that has it (Account page, or: foxsync recovery-key).")
 		fmt.Fprintln(o.Out, "unlock your data on a new device or after losing every enrolled device.")
 		if _, err := st.AddTrustedKey(keyID, mk, state.TrustCreated, ""); err != nil {
 			return err

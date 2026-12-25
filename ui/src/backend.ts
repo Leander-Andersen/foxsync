@@ -28,7 +28,6 @@ import type {
   Enrollment,
   Overview,
   DeleteProfileResult,
-  DeletedNotice,
   Family,
   PurgeTrashResult,
   RestoreTrashResult,
@@ -256,7 +255,8 @@ export interface LocalBackend extends Backend {
   createProfile(family: string, name: string, root?: string, onProgress?: (j: JobState) => void): Promise<NewProfileResult>;
   copyProfile(logicalId: string, family: string, name: string, root?: string, onProgress?: (j: JobState) => void): Promise<NewProfileResult>;
   deleteProfile(path: string, confirm: string, onProgress?: (j: JobState) => void, alsoServer?: boolean): Promise<DeleteProfileResult>;
-  notices(): Promise<DeletedNotice[]>;
+  /** end this computer's own pause (CLI: foxsync resume) */
+  resume(): Promise<void>;
   /** "Keep as a normal profile" */
   dismissNotice(id: string): Promise<void>;
   /** "Move to trash" (refused while the browser runs) */
@@ -446,8 +446,8 @@ export function makeLocal(): LocalBackend {
     canRead: true,
     async overview() {
       // /keys refreshes the keyring from the server first, so a key shared a moment ago shows up at once
-      const [r, k] = await Promise.all([g<{ remote: Overview; local?: LocalMapping[] | null; keys?: KeyReport | null; checked_at?: number; last_sync_at?: number }>("overview"), g<KeyReport>("keys").catch(() => null)]);
-      return { ...r.remote, enrollments: [], local: r.local ?? [], keys: k ?? r.keys ?? null, checked_at: r.checked_at, last_sync_at: r.last_sync_at };
+      const [r, k, st] = await Promise.all([g<{ remote: Overview; local?: LocalMapping[] | null; keys?: KeyReport | null; checked_at?: number; last_sync_at?: number }>("overview"), g<KeyReport>("keys").catch(() => null), g<LocalStatus>("status").catch(() => null)]);
+      return { ...r.remote, paused: !!st?.paused, account_paused: !!st?.account_paused, notices: st?.notices ?? [], enrollments: [], local: r.local ?? [], keys: k ?? r.keys ?? null, checked_at: r.checked_at, last_sync_at: r.last_sync_at };
     },
     settings: () => g<SyncSettings>("settings"),
     setSettings: (patch) => {
@@ -463,7 +463,7 @@ export function makeLocal(): LocalBackend {
     createProfile: (family, name, root, onProgress) => job<NewProfileResult>("profiles/create", { family, name, root: root ?? "" }, onProgress),
     copyProfile: (logicalId, family, name, root, onProgress) => job<NewProfileResult>("profiles/copy", { logical_id: logicalId, family, name, root: root ?? "" }, onProgress),
     deleteProfile: (path, confirm, onProgress, alsoServer) => job<DeleteProfileResult>("profiles/delete", { path, confirm, also_server: !!alsoServer }, onProgress),
-    notices: async () => (await g<{ notices: DeletedNotice[] }>("notices")).notices,
+    resume: async () => void (await job("resume", {})),
     dismissNotice: async (id) => void (await job("notices/dismiss", { id })),
     trashNotice: (id) => job<{ name: string; trash: string }>("notices/trash", { id }),
     unlink: (path) => job("unlink", { path }),

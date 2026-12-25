@@ -1,7 +1,7 @@
 import { useState } from "preact/hooks";
 import { liveDevices, variantRows } from "../derive";
 import { diffLines, hunks, splitLines } from "../diff";
-import { absTime, bytes, familyName, plural } from "../format";
+import { absTime, bytes, familyName, plural, OPEN_APP } from "../format";
 import { ApiError } from "../backend";
 import { resolveWithRetry } from "../resolveRetry";
 import { backend, isLocal, local, refresh, toast, useAsync, useOverview } from "../store";
@@ -27,7 +27,7 @@ function RemoteConflicts() {
   return (
     <>
       <Banner level="info" title="The web app only sees counts">
-        Conflict values (preferences, bookmark titles, file names) are encrypted. To review and resolve them, run <code>foxsync ui</code> on one of your computers and open Conflicts there.
+        Conflict values (preferences, bookmark titles, file names) are encrypted. To review and resolve them, {OPEN_APP} on one of your computers and open Conflicts there.
       </Banner>
       <section class="block">
         {rows.length === 0 ? (

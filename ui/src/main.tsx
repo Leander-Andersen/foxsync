@@ -61,7 +61,7 @@ function watchServer(loaded: string | null | undefined) {
       }
     } catch {
       // an update takes the server away for a second or two; only a longer gap is worth a message
-      if (++misses >= 4) note("foxsync was updated or stopped. Open it again from the tray menu or with: foxsync gui");
+      if (++misses >= 4) note("foxsync was updated or stopped. Open it again from the application menu (Start menu on Windows) or the tray icon (command: foxsync gui)");
     }
   };
   setInterval(() => {
