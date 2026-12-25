@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { absTime, bytes, clock, clockSec, plural, shortId } from "../format";
 import { parseLog } from "../logparse";
-import { backend, isAdmin, isLocal, local, toast, useAsync, useOverview } from "../store";
+import { backend, isAdmin, isLocal, local, refresh, toast, useAsync, useOverview } from "../store";
 import type { DeviceAutoUpdate, LocalStatus, SetupState, UpdateInfo, Usage } from "../types";
 import type { SyncSettings } from "../types";
 import { Banner, Chip, CopyButton, ErrorBox, Loading, PageHead, Pill, RefreshBar, Spinner, useAction } from "../ui";
@@ -23,6 +23,15 @@ function BackgroundSync({ status }: { status: LocalStatus }) {
   const a = useAction();
   const [done, setDone] = useState(false);
   const off = !!status.service_optout && !done;
+  // the overview is read again after Resume; the status this page was given is from when the app opened
+  const { data: ov } = useOverview();
+  const paused = ov?.paused ?? status.paused;
+  const resume = async () => {
+    if ((await a.run(async () => (await local().resume(), true))) !== undefined) {
+      toast("Syncing is on again.");
+      await refresh();
+    }
+  };
   const enable = async () => {
     if ((await a.run(() => local().enableBackgroundSync())) !== undefined) {
       setDone(true);
@@ -32,8 +41,17 @@ function BackgroundSync({ status }: { status: LocalStatus }) {
   return (
     <>
       {status.daemon_running ? <Pill level="ok">Running</Pill> : <Pill level="warn">Not running</Pill>}
-      {!status.daemon_running && !off && (
-        <span class="muted small"> {status.paused ? "Syncing is paused on this computer; resume it from the tray menu, or with: foxsync resume." : "foxsync starts background sync by itself within a few minutes."} (Technical users: foxsync install-service installs it as a service by hand.)</span>
+      {paused && (
+        <div class="small" style="margin-top:var(--s2)" data-testid="paused-settings">
+          Syncing is paused on this computer (command to go on: <code>foxsync resume</code>).{" "}
+          <button class="btn sm primary" disabled={a.busy} onClick={resume}>
+            Resume
+          </button>
+          {a.error && <ErrorBox error={a.error} what="Could not resume" />}
+        </div>
+      )}
+      {!status.daemon_running && !off && !paused && (
+        <span class="muted small"> foxsync starts background sync by itself within a few minutes. (Technical users: foxsync install-service installs it as a service by hand.)</span>
       )}
       {off && (
         <span class="small">
