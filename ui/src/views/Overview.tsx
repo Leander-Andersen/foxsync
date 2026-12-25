@@ -5,6 +5,7 @@ import { clock, clockSec, plural } from "../format";
 import { Banner, Chip, Empty, HealthMark, IconChevron, PageHead, Pill, RefreshBar, Spinner, StatusLine, Time, useAction } from "../ui";
 import { GettingStarted } from "./GettingStarted";
 import { DeletedProfiles } from "./DeletedProfiles";
+import { PausedBanners, isPaused } from "./Paused";
 import { EnterKeyHint } from "./RecoveryKey";
 import { backend, isLocal, local, refresh, remote, toast, useAsync, useOverview, useReport } from "../store";
 import { SyncReportView, runSyncJob } from "../syncrun";
@@ -36,6 +37,13 @@ export function Overview({ problems }: { problems: Problem[] }) {
   const bad = problems.filter((p) => p.level === "bad").length;
   const rows = profiles.map((p) => ({ p, rows: variantRows(ov, p.id) }));
   const calm = calmLine(rows.map((x) => x.rows));
+  const paused = isPaused(ov);
+  // no "everything is in sync" while nothing moves, or while a deleted profile's folder waits for a decision here
+  const quiet = paused || !!ov.notices?.length;
+  // a folder here whose synced profile is deleted but restored is not linked: its card must not read "in sync"
+  const unlinked = new Set((ov.notices ?? []).map((n) => n.logical_id).filter((id) => !(ov.local ?? []).some((m) => m.logical_id === id)));
+  // the minute between a delete on the server and this computer noticing: not the beginner's "nothing to sync yet"
+  const catchingUp = profiles.length === 0 && (ov.local ?? []).length > 0;
   const shown = sortProfiles(
     rows.filter(({ p, rows: r }) => (!q || p.name.toLowerCase().includes(q.toLowerCase())) && (!only || health(r, p).level !== "ok")),
     sort,
@@ -68,7 +76,8 @@ export function Overview({ problems }: { problems: Problem[] }) {
           <SyncReportView r={allReport} title="Sync all" />
         </div>
       )}
-      {!isLocal() && <AskStatus ov={ov} allClear={problems.length === 0 && profiles.length > 0} />}
+      <PausedBanners ov={ov} />
+      {!isLocal() && <AskStatus ov={ov} allClear={!quiet && problems.length === 0 && profiles.length > 0} />}
 
       {isLocal() && <UpdateBanner />}
       {isLocal() && <QuotaBanner />}
@@ -85,7 +94,7 @@ export function Overview({ problems }: { problems: Problem[] }) {
         </div>
       )}
       {problems.length === 0 ? (
-        profiles.length === 0 ? null : isLocal() || !ov.account?.sync_requested_at ? (
+        profiles.length === 0 || quiet ? null : isLocal() || !ov.account?.sync_requested_at ? (
           <StatusLine title={calm.title}>{calm.text}</StatusLine>
         ) : null // the web app merges this into the "you asked your computers to sync" line below the header
       ) : (
@@ -136,7 +145,13 @@ export function Overview({ problems }: { problems: Problem[] }) {
         {profiles.length === 0 ? (
           <>
             <DeletedProfiles ov={ov} />
-            <GettingStarted what="profiles" />
+            {catchingUp ? (
+              <Empty title="A synced profile of this computer was deleted">
+                <p>foxsync unlinks it here by itself, within a minute. The browser profile on this computer stays as it is.</p>
+              </Empty>
+            ) : (
+              <GettingStarted what="profiles" />
+            )}
           </>
         ) : shown.length === 0 ? (
           <Empty title="No profile matches">
@@ -145,7 +160,7 @@ export function Overview({ problems }: { problems: Problem[] }) {
         ) : (
           <div class="stack">
             {shown.map(({ p, rows: r }) => (
-              <ProfileCard key={p.id} p={p} rows={r} ov={ov} />
+              <ProfileCard key={p.id} p={p} rows={r} ov={ov} unlinked={unlinked.has(p.id)} />
             ))}
           </div>
         )}
@@ -282,8 +297,8 @@ export function VariantState({ r, summary }: { r: VRow; summary?: string }) {
   );
 }
 
-function ProfileCard({ p, rows, ov }: { p: ProfileInfo; rows: VRow[]; ov: Ov }) {
-  const h = health(rows, p);
+function ProfileCard({ p, rows, ov, unlinked }: { p: ProfileInfo; rows: VRow[]; ov: Ov; unlinked: boolean }) {
+  const h = unlinked ? NOT_LINKED : health(rows, p);
   const fams = new Set<string>();
   rows.forEach((r) => fams.add(r.v.family));
   LAYERS.forEach((l) => l !== "common" && p.layers[l]?.head && fams.add(l));
@@ -317,7 +332,7 @@ function ProfileCard({ p, rows, ov }: { p: ProfileInfo; rows: VRow[]; ov: Ov }) 
       <div class="vrows">
         {rows.length === 0 ? (
           <div class="vrow muted" style="display:block">
-            No device reports this profile yet. {backend.mode === "remote" ? "Devices report after their next sync." : "Run Sync now on the profile page."}
+            {unlinked ? "The folder on this computer is not linked to it any more. Press Link again above." : <>No device reports this profile yet. {backend.mode === "remote" ? "Devices report after their next sync." : "Run Sync now on the profile page."}</>}
           </div>
         ) : (
           rows.map((r) => (
@@ -360,6 +375,8 @@ function ProfileCard({ p, rows, ov }: { p: ProfileInfo; rows: VRow[]; ov: Ov }) 
     </article>
   );
 }
+
+const NOT_LINKED = { level: "warn" as const, label: "Not linked on this computer", tip: "This profile was deleted and restored. The folder here is not linked to it any more: press Link again above." };
 
 /** "Add all to this computer": every synced profile missing in Firefox or Waterfox here, queued in one go (queue.ts). */
 function AddAll({ ov }: { ov: Ov }) {

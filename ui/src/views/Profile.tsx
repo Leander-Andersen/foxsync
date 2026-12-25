@@ -1,7 +1,7 @@
 import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { variantRows, health, lastSync, type VRow } from "../derive";
-import { absTime, bytes, clock, familyName, plural, shortId } from "../format";
+import { absTime, bytes, clock, familyName, plural, shortId, OPEN_APP } from "../format";
 import { backend, go, isLocal, local, refresh, remote, toast, useAsync, useOverview, useReport, useRoute } from "../store";
 import type { BookmarkNode, Family, JobState, Layer, LayerContent, LocalMapping, ProfileInfo, Snapshot } from "../types";
 import { LAYERS, familiesOf } from "../types";
@@ -78,7 +78,8 @@ export function Profile({ id }: { id: string }) {
     );
   const rows = variantRows(ov, p.id);
   const need = ov.keys?.needs.find((n) => n.profile_id === p.id);
-  const h = health(rows, p);
+  const notLinked = !!ov.notices?.some((n) => n.logical_id === p.id) && !(ov.local ?? []).some((m) => m.logical_id === p.id);
+  const h = notLinked ? { level: "warn" as const, label: "Not linked on this computer", tip: "This profile was deleted and restored. Press Link again above." } : health(rows, p);
   return (
     <>
       <PageHead title={p.name} crumbs={[{ label: "Overview", href: "#/" }, { label: p.name }]} sub={<>Created {absTime(p.created_at).slice(0, 10)}. Id <code>{p.id}</code></>}>
@@ -731,7 +732,7 @@ function RemoteContentNote() {
         <h2>Contents</h2>
       </header>
       <Banner level="info" title="The web app cannot read profile content">
-        Everything is end-to-end encrypted, so the server (and this page) only sees ids, sizes and times. To inspect preferences, bookmarks and extensions, run <code>foxsync ui</code> on one of your computers.
+        Everything is end-to-end encrypted, so the server (and this page) only sees ids, sizes and times. To inspect preferences, bookmarks and extensions, {OPEN_APP} on one of your computers.
       </Banner>
     </section>
   );
