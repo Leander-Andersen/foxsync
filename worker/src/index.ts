@@ -12,6 +12,7 @@ import { ensureSchema } from "./schema";
 import { installScript, releasePubkeyFor } from "./install";
 import { doctorPowerShell, doctorShell } from "./doctor";
 import { installPowerShell } from "./installps";
+import { JOBS_CRON, runJobs } from "./jobs";
 import * as K from "./keys";
 import { register as accountRoutes } from "./routes/accounts";
 import { register as auditRoutes } from "./routes/audit";
@@ -279,8 +280,11 @@ export default {
     }
   },
 
-  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+  // Two crons (wrangler.toml): the ten-minute one runs the jobs only. Everything else, the daily cron and a run without a
+  // cron text (started by hand, or a test), does the nightly work.
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(ensureSchema(env).then(async () => {
+      if (controller.cron === JOBS_CRON) return runJobs(env);
       await step("reconcileQuotas", () => reconcileQuotas(env), undefined); // before pruning: the admin numbers start from the true counts
       await step("runCron", () => runCron(env), null);
       await step("reconcileQuotas", () => reconcileQuotas(env), undefined); // after the GC pass: corrects accounts.used_bytes (0.8.0 storage quota)
