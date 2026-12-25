@@ -1,6 +1,7 @@
 package doctor
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +22,8 @@ func autostartState(env paths.Env, goos string, taskQuery func() (string, error)
 		}
 		xml, err := taskQuery()
 		switch {
+		case errors.Is(err, service.ErrTaskTaken):
+			return "", "the scheduled task \"foxsync\" now belongs to another account on this computer, so this account has none"
 		case err != nil:
 			return "", "the scheduled task is not registered, or cannot be read"
 		case strings.Contains(strings.ToLower(xml), "<enabled>false</enabled>"):
