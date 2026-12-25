@@ -4,7 +4,7 @@ import { local, useAsync } from "../store";
 import { enqueueAdd } from "../queue";
 import type { Family, LocalProfile, SetupItem, SetupItemResult, SetupState } from "../types";
 import { FAMILIES, GECKO_FAMILIES, familiesOf } from "../types";
-import { Banner, Chip, CopyButton, ErrorBox, IconCheck, IconFox, Loading, Pill, ProgressLines, Spinner, useAction } from "../ui";
+import { Banner, Chip, CopyButton, ErrorBox, HoldButton, IconCheck, IconFox, Loading, Pill, ProgressLines, Spinner, useAction } from "../ui";
 import { KeyOfferForm } from "./KeyConfirm";
 
 /**
@@ -18,6 +18,7 @@ function stepIndex(stage: string): number {
   switch (stage) {
     case "server":
     case "enroll":
+    case "account":
       return 0;
     case "key":
     case "recovery":
@@ -62,7 +63,8 @@ export function Setup({ onFinished }: { onFinished: () => void }) {
   if (err && !st) return <ErrorBox error={err} retry={load} what="Could not load the setup" />;
   if (!st) return <Loading what="Preparing the setup…" />;
   if (st.stage === "profiles") sawProfiles.current = true;
-  const stage = done ? "done" : sawProfiles.current ? "profiles" : st.stage;
+  // a new approval or a key that is missing comes before whatever was shown last
+  const stage = st.stage === "enroll" || st.stage === "account" || st.stage === "key" ? st.stage : done ? "done" : sawProfiles.current ? "profiles" : st.stage;
   const idx = stepIndex(stage);
   let body;
   switch (stage) {
@@ -71,6 +73,9 @@ export function Setup({ onFinished }: { onFinished: () => void }) {
       break;
     case "enroll":
       body = <EnrollStep st={st} reload={load} />;
+      break;
+    case "account":
+      body = <AccountStep st={st} reload={load} />;
       break;
     case "key":
       body = <KeyStep st={st} reload={load} />;
@@ -109,12 +114,18 @@ export function Setup({ onFinished }: { onFinished: () => void }) {
 
 // ---- 1. connect ----
 
-function ServerStep({ st, reload }: { st: SetupState; reload: () => Promise<void> }) {
-  const [server, setServer] = useState(st.server || "");
+function ServerStep({ st, reload, onBack }: { st: SetupState; reload: () => Promise<void>; onBack?: () => void }) {
+  const ob = st.onboarding;
+  const [server, setServer] = useState(st.server || ob.server || "");
   const a = useAction();
+  const asking = ob.state === "idle" && !!ob.server;
   const go = async () => {
-    await a.run(() => local().setupStart(server.trim()));
+    const ok = await a.run(async () => {
+      await local().setupStart(server.trim());
+      return true;
+    });
     await reload();
+    if (ok) onBack?.();
   };
   return (
     <>
@@ -122,20 +133,122 @@ function ServerStep({ st, reload }: { st: SetupState; reload: () => Promise<void
       <p>Enter the address you were given, for example <code>https://foxsync.example.com</code>.</p>
       <label class="field">
         Server address
-        <input class="input mono" value={server} autofocus spellcheck={false} placeholder="https://foxsync.example.com" onInput={(e) => setServer((e.target as HTMLInputElement).value)} />
+        <input
+          class="input mono"
+          value={server}
+          autofocus
+          spellcheck={false}
+          placeholder="https://foxsync.example.com"
+          onInput={(e) => setServer((e.target as HTMLInputElement).value)}
+          onKeyDown={(e) => e.key === "Enter" && server.trim() && !a.busy && go()}
+        />
       </label>
       {a.error && <ErrorBox error={a.error} what="Could not use that address" />}
+      {!onBack && ob.state === "error" && <Banner level="bad" title={ob.message ?? "Could not reach the server."} />}
+      {asking && !onBack && <Loading what={`Asking ${ob.server}…`} />}
       <div class="row">
         <button class="btn primary big" disabled={a.busy || !server.trim()} onClick={go}>
           {a.busy && <Spinner />} Continue
+        </button>
+        {onBack && (
+          <button class="btn" onClick={onBack}>
+            Back
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** The server no longer accepts this computer while it is being set up: the same way back as on the overview. */
+function Removed({ reload }: { reload: () => Promise<void> }) {
+  const a = useAction();
+  const again = async () => {
+    await a.run(() => local().setupAgain());
+    await reload();
+  };
+  return (
+    <>
+      <h2>This computer was removed from your account</h2>
+      <Banner level="bad" title="The server no longer accepts it">
+        Connect it again and approve it like a new computer. Nothing on this computer was deleted.
+      </Banner>
+      {a.error && <ErrorBox error={a.error} what="Could not get an approval code" />}
+      <div class="row">
+        <button class="btn primary big" data-testid="connect-again" disabled={a.busy} onClick={again}>
+          {a.busy && <Spinner />} Connect this computer again
         </button>
       </div>
     </>
   );
 }
 
+// ---- another account approved (design 91) ----
+
+function AccountStep({ st, reload }: { st: SetupState; reload: () => Promise<void> }) {
+  const ob = st.onboarding;
+  const started = useRef(false);
+  const a = useAction();
+  const call = async (f: () => Promise<void>) => {
+    await a.run(f);
+    await reload();
+  };
+  useEffect(() => {
+    if ((ob.state === "idle" || ob.state === "error") && !started.current) {
+      started.current = true;
+      void call(() => local().setupStart());
+    }
+  }, [ob.state]);
+  if (ob.state === "revoked") return <Removed reload={reload} />;
+  if (ob.state === "error")
+    return (
+      <>
+        <h2>Could not check the account</h2>
+        <Banner level="bad" title={ob.message ?? "Error"}>
+          Nothing syncs until this is done. Your data is not affected.
+        </Banner>
+        <div class="row">
+          <button class="btn primary" onClick={() => call(() => local().setupStart())}>
+            Try again
+          </button>
+        </div>
+      </>
+    );
+  if (ob.state !== "other_account") return <Loading what="Checking which account approved this computer…" />;
+  const now = ob.account || "this account";
+  return (
+    <>
+      <h2>Another account approved this computer</h2>
+      <Banner level="warn" title={`Approved by the account "${now}"`}>
+        The profiles linked on this computer belong to {ob.old_account ? `the account "${ob.old_account}"` : "another account"}. Nothing syncs until you choose.
+      </Banner>
+      {a.error && <ErrorBox error={a.error} />}
+      <div class="choices">
+        <section class="choice">
+          <h3>Use the right account</h3>
+          <p class="muted small">
+            Get a new code and approve it while signed in to {ob.old_account ? `"${ob.old_account}"` : "the account of these profiles"}. The other account still lists this computer: remove it there under Devices.
+          </p>
+          <div class="row">
+            <button class="btn primary" data-testid="account-again" disabled={a.busy} onClick={() => call(() => local().setupAgain())}>
+              Connect again
+            </button>
+          </div>
+        </section>
+        <section class="choice">
+          <h3>Go on with "{now}"</h3>
+          <p class="muted small">The profiles of the other account are unlinked from this computer. Their browser data stays here untouched, and they stay in that account.</p>
+          <div class="row">
+            <HoldButton label={`Unlink and go on with "${now}"`} busyLabel="Unlinking…" onDone={() => void call(() => local().setupUseAccount())} />
+          </div>
+        </section>
+      </div>
+    </>
+  );
+}
+
 /** Only http(s) links to the configured server are rendered as links. */
-function safeApproveUrl(url: string | undefined, server: string): string | null {
+export function safeApproveUrl(url: string | undefined, server: string): string | null {
   if (!url) return null;
   try {
     const u = new URL(url);
@@ -151,6 +264,7 @@ function EnrollStep({ st, reload }: { st: SetupState; reload: () => Promise<void
   const ob = st.onboarding;
   const started = useRef(false);
   const a = useAction();
+  const [changing, setChanging] = useState(false); // the address field, while the computer is not enrolled
   const start = async () => {
     await a.run(() => local().setupStart());
     await reload();
@@ -170,7 +284,16 @@ function EnrollStep({ st, reload }: { st: SetupState; reload: () => Promise<void
     }
     if (ob.state === "waiting_approval") renewed.current = false;
   }, [ob.state]);
-  const link = safeApproveUrl(ob.approve_url, st.server);
+  const link = safeApproveUrl(ob.approve_url, ob.server || st.server);
+  if (changing) return <ServerStep st={st} reload={reload} onBack={() => setChanging(false)} />;
+  const otherAddress = !st.enrolled && (
+    <p class="small">
+      Server: <code>{ob.server || st.server}</code>{" "}
+      <button class="btn sm" data-testid="change-address" onClick={() => setChanging(true)}>
+        Change the server address
+      </button>
+    </p>
+  );
   if (ob.state === "denied" || ob.state === "expired" || ob.state === "error")
     return (
       <>
@@ -184,13 +307,15 @@ function EnrollStep({ st, reload }: { st: SetupState; reload: () => Promise<void
             Get a new code
           </button>
         </div>
+        {otherAddress}
       </>
     );
   if (ob.state !== "waiting_approval")
     return (
       <>
         <h2>Connecting to your server…</h2>
-        <Loading what={`Asking ${st.server || "the server"} for an approval code…`} />
+        <Loading what={`Asking ${ob.server || st.server || "the server"} for an approval code…`} />
+        {otherAddress}
       </>
     );
   return (
@@ -221,6 +346,7 @@ function EnrollStep({ st, reload }: { st: SetupState; reload: () => Promise<void
           This computer's key fingerprint: <code>{ob.fingerprint}</code>
         </p>
       )}
+      {otherAddress}
     </>
   );
 }
@@ -249,6 +375,11 @@ function KeyStep({ st, reload }: { st: SetupState; reload: () => Promise<void> }
     });
     if (ok) await reload();
   };
+  const again = async () => {
+    await a.run(() => local().setupAgain());
+    await reload();
+  };
+  if (ob.state === "revoked") return <Removed reload={reload} />;
   if (ob.state === "error")
     return (
       <>
@@ -268,6 +399,16 @@ function KeyStep({ st, reload }: { st: SetupState; reload: () => Promise<void> }
       <h2>Unlock your encrypted profiles on this computer</h2>
       <p>
         Your profiles are encrypted before they leave your computers, and the server cannot read them. This computer needs your account key. Choose how to get it.
+      </p>
+      <p data-testid="approved-by">
+        {ob.account ? (
+          <>
+            Approved by the account <strong>{ob.account}</strong>.{" "}
+          </>
+        ) : null}
+        <button class="btn sm" data-testid="wrong-account" disabled={a.busy} onClick={again}>
+          Wrong account? Connect again
+        </button>
       </p>
       <div class="choices">
         <section class="choice" aria-labelledby="choice-rk" data-testid="choice-recovery">

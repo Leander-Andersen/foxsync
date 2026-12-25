@@ -61,6 +61,11 @@ type Config struct {
 	// these are listed in the browser's profile list again by themselves when they drop out of it; any other
 	// linked folder may have been removed on purpose (DESIGN section 27).
 	OwnedDirs []string `json:"owned_dirs,omitempty"`
+	// AccountID and AccountName are the account the linked profiles belong to. AccountCheck is set by a new approval
+	// while profiles are linked: nothing syncs until the approving account was compared with it (DESIGN section 91).
+	AccountID    string `json:"account_id,omitempty"`
+	AccountName  string `json:"account_name,omitempty"`
+	AccountCheck bool   `json:"account_check,omitempty"`
 }
 
 // MarkOwned records that foxsync made or registered the profile folder dir.
@@ -373,6 +378,29 @@ func (r *RefreshStore) Save(token string) error {
 }
 
 func (r *RefreshStore) Lock() (func(), error) { return r.s.flock("refresh.lock", true) }
+
+// RefreshStoreFor is RefreshStore for a client of one server: once this computer's login belongs to another address,
+// that client can no longer read it, so a login is never sent to a server it was not made for.
+func (s *State) RefreshStoreFor(server string) *BoundStore {
+	return &BoundStore{RefreshStore{s}, server}
+}
+
+// BoundStore is a RefreshStore that only reads the login while it belongs to Server.
+type BoundStore struct {
+	RefreshStore
+	Server string
+}
+
+func (r *BoundStore) Load() (string, error) {
+	c, err := r.s.LoadConfig()
+	if err != nil {
+		return "", err
+	}
+	if c.Server != r.Server {
+		return "", errors.New("this computer's login belongs to another server address now")
+	}
+	return r.RefreshStore.Load()
+}
 
 // Flock takes an exclusive advisory lock on a file in the data dir. When wait is false and the
 // lock is held, it returns ErrLocked.

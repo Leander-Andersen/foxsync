@@ -29,6 +29,7 @@ is the index of all sections. It grew by release: a later section wins over an e
 | speed: transfers, cores, cache | `api/bundle.go`, `engine/{transfer,pack,heads}.go`, `snapshot/cores.go`, `worker/src/bundle.ts` | 79 |
 | first sync of a computer or profile | `engine/{firsttransfer,setup,enroll}.go` | 37, 44 |
 | keys, encryption, sign-in | `internal/crypt`, `engine/{keyring,keytrust,manifestauth}.go`, `worker/src/{keys,auth,enroll}.ts` | 5, 31 |
+| connecting a computer: address, account, key step | `engine/{setup,account}.go`, `localui/setup.go`, `ui/src/views/Setup.tsx` | 18, 88, 91 |
 | updates, channel, minimum version | `internal/release`, `worker/src/{target,agent}.ts` | 49, 56, 58 |
 | background sync and tray | `internal/{daemon,service,tray,desktop,notify}` | 17, 36, 52, 90 |
 | uninstall | `internal/uninstall`, `desktop/install_windows.go`, `cmd/foxsync/uninstall.go`, `localui/uninstall.go`, `ui/src/views/Uninstall.tsx` | 89 |
