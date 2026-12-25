@@ -76,3 +76,19 @@ layer and profile; removing a mapping forgets its records; make-current keeps re
 `merge/decided_test.go` (stale loser recognised, never resurrected as open, expiry, own cap, `Carry`, old-struct round trip, partial bookmark loser compared on its parts).
 They fail without the fix. e2e: `e2e-merge2` section 10 through the CLI with a fake lock.
 
+
+### 55.7 A later deletion is a new question
+
+An entry whose loser is a deletion stores `null`, so all of them for one key looked alike: after the owner kept the value
+once, a later deletion of the same setting, file, bookmark, add-on or add-on file that lost to an edit was taken for the
+answered one and dropped without an entry.
+
+A decided `null` entry now covers a deletion only when that deletion can have been made before the answer:
+- the other side (the head) lacks the value: the head has the answer, so it was deleted since. Always new;
+- this computer deleted it: new when its base has seen the answer, which is `base.gen >= resolved_gen` (the generation of
+  the snapshot that carries the decision, set by the resolve). Entries answered by older versions have none; then
+  `base.created_at > resolved`.
+A new one is recorded with `nth` (0, 1, 2 ...), which is part of its identity (`EntryKey`), so the decided list does not
+drop it. An entry that is still open for the key stands for every further deletion: one question at a time.
+Older agents ignore both fields and may drop them on a push; to them all deletions of a key are one, as before.
+Tests: `engine/redelete_test.go`, `merge/redelete_test.go`.
