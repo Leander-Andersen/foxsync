@@ -364,7 +364,7 @@ export function Settings({ status }: { status: LocalStatus | null }) {
               </dl>
             </div>
           </section>
-          <DeviceUpdates />
+          <DeviceUpdates info={upd.data} />
           <TrashRetention />
           <SyncLog />
           <section class="block" aria-label="Uninstall foxsync">
@@ -546,16 +546,24 @@ function ScheduleForm({ s, savedAt, onSaved }: { s: SyncSettings; savedAt: numbe
   );
 }
 
+/** Whether the output of an install says that a program changed (`foxsync update` also answers "up to date"). */
+const installed = (out: string[]) => out.some((l) => /^(updated |repaired:)|is already installed on disk/.test(l));
+
 const DEVICE_LABEL: Record<DeviceAutoUpdate, string> = { account: "Use the account setting", always: "Always install automatically", never: "Never install automatically" };
 
 /** Local GUI: this computer's own override of "install updates automatically", the effective value and a waiting update. */
-function DeviceUpdates() {
+function DeviceUpdates({ info }: { info: UpdateInfo | null }) {
   const st = useAsync(() => backend.settings(), []);
+  const now = useAsync(() => local().status(), []);
   const a = useAction();
   const i = useAction();
   const [out, setOut] = useState<string[] | null>(null);
   const eff = st.data?.auto_update_effective;
   const pending = st.data?.update_pending;
+  // Install is offered wherever another text sends the person here for it: a release the background sync noted, the
+  // server refusing this version ("must update first"), or the target shown above waiting for the person.
+  const tooOld = now.data?.quota?.quota === "agent_too_old";
+  const version = pending?.version ?? (info?.status === "waiting" ? info.target : undefined);
   const setMode = async (mode: DeviceAutoUpdate) => {
     const r = await a.run(() => local().setDeviceAutoUpdate(mode));
     if (r) {
@@ -602,9 +610,9 @@ function DeviceUpdates() {
             </div>
           )}
           {eff.policy_off && <div class="muted small">The server owner switched automatic updates off for everyone; this overrides every setting.</div>}
-          {pending ? (
+          {pending || tooOld || info?.status === "waiting" ? (
             <div class="row" data-testid="update-pending">
-              <Pill level="warn">Update available</Pill> <span class="mono">{pending.version}</span>
+              <Pill level="warn">{tooOld ? "Update needed" : "Update available"}</Pill> {version && <span class="mono">{version}</span>}
               <button class="btn primary" data-testid="install-update" disabled={i.busy} onClick={install}>
                 {i.busy && <Spinner label="Installing" />} Install
               </button>
@@ -619,7 +627,7 @@ function DeviceUpdates() {
                   {l}
                 </div>
               ))}
-              <div class="muted">Close and reopen foxsync windows to use the new version.</div>
+              {installed(out) && <div class="muted">Close and reopen foxsync windows to use the new version.</div>}
             </div>
           )}
           {i.error && <ErrorBox error={i.error} what="Could not install the update" />}
@@ -686,7 +694,7 @@ export function UpdateBanner() {
   if (!p && !out) return null;
   return (
     <div style="margin-bottom:12px" data-testid="update-banner">
-      <Banner level="info" title={out ? "foxsync was updated" : `Update available: ${p!.version}`}>
+      <Banner level="info" title={out ? (installed(out) ? "foxsync was updated" : "Nothing was installed") : `Update available: ${p!.version}`}>
         {out ? (
           out.join(" ")
         ) : (
