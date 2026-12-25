@@ -14,7 +14,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -37,6 +36,7 @@ import (
 	"foxsync/internal/textsafe"
 	"foxsync/internal/tray"
 	"foxsync/internal/uiassets"
+	"foxsync/internal/uninstall"
 )
 
 var version = "0.2.0-dev"
@@ -70,6 +70,11 @@ usage: foxsync <command> [flags]
   install-desktop [--dry-run]         application-menu entry "foxsync" (opens the GUI), its icons and the tray
                                       autostart entry, in your home directory
   uninstall-desktop [--dry-run]
+  uninstall [--forget] [--yes] [--dry-run]
+                                      remove foxsync from this computer: background sync, tray, menu entries and the
+                                      program. Browser profiles stay as they are. The settings and the encryption
+                                      key stay too, for a later install; --forget also removes this computer from
+                                      the account and deletes them, with foxsync's backups and trash
   profiles [--json]                   local profiles and their logical mapping
   link <local-profile> (--new <name> | --to <logical-id> [--adopt | --merge] | --unlink)
                                       a never-used profile can only follow an existing one (--to): it is filled
@@ -259,6 +264,8 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return cmdDoctor(ctx, st, rest, out, errw)
 	}
 	switch cmd {
+	case "uninstall":
+		return cmdUninstall(ctx, st, rest, in, out)
 	case "update":
 		return cmdUpdate(ctx, st, rest, out, errw)
 	case "enroll":
@@ -1318,10 +1325,8 @@ func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, p
 	// which process holds the lock: foxsync doctor on Windows cannot ask the system for that (best effort)
 	_ = fsutil.WriteFileAtomic(st.DataPath("daemon.pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
 	o := daemon.Options{Log: errw, Tick: tick, Version: version, NotifyAt: daemonNotifyAt(st)}
-	if runtime.GOOS == "windows" { // elsewhere a signal does it
-		o.StopRequested = func() bool { return service.StopRequested(st.Env) }
-		o.StopSoft = service.StopSoft
-	}
+	o.StopRequested = func() bool { return service.StopRequested(st.Env) }
+	o.StopSoft = service.StopSoft
 	// a binary installed by hand (foxsync update, the GUI, the tray, --rollback) is picked up within a tick
 	o.Restart = func(log func(string, ...any)) { restartSelf(st, log) }
 	o.BinaryReplaced = func() bool { return release.Replaced(exePath) }
@@ -1365,6 +1370,9 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 	opts.EnsureDaemon = func() { ensureDaemon(st, errw) }
 	opts.EnsureDesktop = func() { ensureDesktop(st, errw) }
 	opts.EnableService = func() error { return enableService(st) }
+	opts.Uninstall = func(ctx context.Context, forget bool, log func(string)) (any, error) {
+		return uninstall.Run(ctx, st, uninstall.Options{Exe: exePath, Forget: forget, Log: log})
+	}
 	var srv *localui.Server
 	var err error
 	if *resume {
@@ -1417,7 +1425,15 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 			fmt.Fprintln(errw, "no way to open a browser here; open the address above in your browser")
 		}
 	}
-	return srv.Run(ctx)
+	err = srv.Run(ctx)
+	if srv.Forgotten() {
+		// what this process itself kept open or wrote while the page showed the result (Windows cannot delete an open file)
+		_ = os.Stdout.Close()
+		_ = os.Stderr.Close()
+		_ = uninstall.RemoveOwnDir(st.Env.DataDir)
+		_ = uninstall.RemoveOwnDir(st.Env.ConfigDir)
+	}
+	return err
 }
 
 // handOverUI starts the replacement GUI server (the program file on disk, now the new version) on the port and

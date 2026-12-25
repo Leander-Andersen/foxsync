@@ -62,6 +62,18 @@ describe("sync request, sync settings and last-synced", () => {
     expect(ov.account.sync_settings).toEqual({ push_every_min: null, poll_every_min: null, paused: false, auto_update: null });
   });
 
+  it("a computer removes itself from the account: its login ends at once, the others stay", async () => {
+    const email = freshEmail("lv");
+    const [d, other] = [await enrollDevice("pc", email), await enrollDevice("laptop", email)];
+    expect((await call("/api/devices/me", { method: "DELETE" })).status).toBe(401);
+    expect((await call("/api/devices/me", { method: "DELETE", token: d.access })).status).toBe(200);
+    expect((await call("/api/me", { token: d.access })).status).toBe(401);
+    expect((await call("/api/me", { token: other.access })).status).toBe(200);
+    const ov = await jsonOf(await call("/app/api/overview", { as: email }));
+    expect(ov.devices.find((x: any) => x.id === d.deviceId)?.revoked_at ?? 1).toBeGreaterThan(0);
+    expect(ov.devices.find((x: any) => x.id === other.deviceId).revoked_at).toBeNull();
+  });
+
   it("account sync settings: bounds, partial updates, null resets, device and browser agree", async () => {
     const email = freshEmail("st");
     const d = await enrollDevice("pc", email);

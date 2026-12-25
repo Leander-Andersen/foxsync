@@ -2,7 +2,7 @@ import { QueuePanel } from "./queuepanel";
 import { useEffect, useState } from "preact/hooks";
 import type { LocalBackend } from "./backend";
 import { attentionCount, liveDevices, missingKeys, problems, tabTitle } from "./derive";
-import { Banner, ErrorBox, IconAlert, IconDevices, IconFolder, IconFox, IconGear, IconHome, IconMerge, IconUser, Loading, SignOut, Spinner, Toasts, useAction } from "./ui";
+import { PageHead, Banner, ErrorBox, IconAlert, IconDevices, IconFolder, IconFox, IconGear, IconHome, IconMerge, IconUser, Loading, SignOut, Spinner, Toasts, useAction } from "./ui";
 import { backend, isLocal, local, remote, refresh, setSession, startPolling, useAsync, useOverview, useRoute } from "./store";
 import { familyName } from "./format";
 import type { LocalStatus, Session, UiConfig } from "./types";
@@ -21,6 +21,7 @@ import { Overview } from "./views/Overview";
 import { Profile } from "./views/Profile";
 import { Settings } from "./views/Settings";
 import { Setup } from "./views/Setup";
+import { Uninstall } from "./views/Uninstall";
 
 export function App({ config }: { config: UiConfig }) {
   if (config.mode === "local") return <LocalGate config={config} />;
@@ -60,6 +61,7 @@ function RemoteGate({ config }: { config: UiConfig }) {
 
 /** Local mode: a device that is not fully set up gets the first-run walkthrough (views/Setup.tsx). */
 function LocalGate({ config }: { config: UiConfig }) {
+  const route = useRoute();
   const st = useAsync(() => local().status(), []);
   // once the walkthrough has been shown it stays up until the owner leaves it, also after the status changed
   const [wizard, setWizard] = useState(false);
@@ -80,6 +82,16 @@ function LocalGate({ config }: { config: UiConfig }) {
       </div>
     );
   const s = st.data!;
+  if (route.parts[0] === "uninstall") // also for a computer that was never set up (Windows Settings > Apps opens this)
+    return (
+      <div class="main">
+        <PageHead title="Uninstall foxsync" />
+        <Uninstall />
+        <p style="margin-top:var(--s5)">
+          <a href="#/settings">Keep foxsync</a>
+        </p>
+      </div>
+    );
   if (!left && (wizard || s.stage))
     return (
       <div class="main">

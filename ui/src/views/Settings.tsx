@@ -5,6 +5,7 @@ import { backend, isAdmin, isLocal, local, toast, useAsync, useOverview } from "
 import type { DeviceAutoUpdate, LocalStatus, UpdateInfo, Usage } from "../types";
 import type { SyncSettings } from "../types";
 import { Banner, Chip, ErrorBox, Loading, PageHead, Pill, RefreshBar, Spinner, useAction } from "../ui";
+import { Uninstall } from "./Uninstall";
 
 const NEVER = [
   ["Passwords and saved logins", "logins.json, logins.db, key4.db, cert9.db"],
@@ -227,6 +228,12 @@ export function Settings({ status }: { status: LocalStatus | null }) {
           <DeviceUpdates />
           <TrashRetention />
           <SyncLog />
+          <section class="block" aria-label="Uninstall foxsync">
+            <header>
+              <h3>Uninstall foxsync</h3>
+            </header>
+            <Uninstall />
+          </section>
         </section>
       ) : (
         <p class="muted small" style="margin-top:var(--s5)">
@@ -435,7 +442,7 @@ function DeviceUpdates() {
       {eff && (
         <div class="card pad stack" data-testid="device-updates">
           <label class="field">
-            On this computer
+            On this computer{" "}
             <select class="input" style="max-width:20em" value={eff.device} disabled={a.busy} onChange={(e) => setMode((e.target as HTMLSelectElement).value as DeviceAutoUpdate)} data-testid="device-auto-update" aria-label="Automatic updates on this computer">
               {(Object.keys(DEVICE_LABEL) as DeviceAutoUpdate[]).map((m) => (
                 <option key={m} value={m}>
@@ -449,8 +456,7 @@ function DeviceUpdates() {
           </label>
           {ch && (
             <div class="field">
-              Update channel
-              <span data-testid="channel-now">{ch.text}</span>
+              Update channel: <span data-testid="channel-now">{ch.text}</span>
               <span class="hint">
                 The server decides which release channel the computers follow (an administrator can set another for one account, to test). Switching from beta to main never downgrades; the computer stays on its build until main passes it.
               </span>

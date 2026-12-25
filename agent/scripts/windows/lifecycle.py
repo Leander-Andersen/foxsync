@@ -248,6 +248,10 @@ def cleanup(worker, before_path):
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as k:
         if before_path is not None:
             winreg.SetValueEx(k, "Path", 0, before_path[1], before_path[0])
+    try:
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall\foxsync")
+    except OSError:
+        pass
     time.sleep(2)
     shutil.rmtree(DIR, ignore_errors=True)
     shutil.rmtree(DATA, ignore_errors=True)
