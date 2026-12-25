@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -378,8 +379,19 @@ func (r *RefreshStore) Save(token string) error {
 
 func (r *RefreshStore) Lock() (func(), error) { return r.s.flock("refresh.lock", true) }
 
-// HeldKeyIDs are the keys of this computer's keyring, by id only (see api.Client.Me).
-func (r *RefreshStore) HeldKeyIDs() []string { return r.s.KeyIDs() }
+// HeldKeyIDs are the keys of this computer's keyring, by id only, newest first (see api.Client.Me). ok false: the
+// keyring cannot be read, so nothing is known about it.
+func (r *RefreshStore) HeldKeyIDs() (ids []string, ok bool) {
+	ring, err := r.s.Keyring()
+	if err != nil {
+		return nil, false
+	}
+	for id := range ring {
+		ids = append(ids, id)
+	}
+	slices.SortFunc(ids, func(a, b string) int { return strings.Compare(b, a) })
+	return ids, true
+}
 
 // RefreshStoreFor is RefreshStore for a client of one server: once this computer's login belongs to another address,
 // that client can no longer read it, so a login is never sent to a server it was not made for.

@@ -546,14 +546,21 @@ type Me struct {
 	Keys []WrappedKey `json:"keys"`
 }
 
+// maxHeld is how many key ids one request names (the server's limit).
+const maxHeld = 100
+
 func (c *Client) Me(ctx context.Context) (*Me, error) {
 	var m Me
-	// The ids of the keys held here go along. They are a sign that the key is not lost, whatever else this computer has
-	// or has not told the server, so that "start over" refuses (DESIGN section 93). No key material.
+	// The ids of the keys held here go along, an empty list too: the server takes a computer that never said for one that
+	// may have any key, and "start over" refuses (DESIGN section 93). No key material.
 	path := "/api/me"
-	if h, ok := c.Store.(interface{ HeldKeyIDs() []string }); ok {
-		if ids := h.HeldKeyIDs(); len(ids) > 0 && len(ids) <= 20 {
-			path += "?held=" + url.QueryEscape(strings.Join(ids, ","))
+	if h, ok := c.Store.(interface{ HeldKeyIDs() ([]string, bool) }); ok {
+		if ids, known := h.HeldKeyIDs(); known {
+			more := ""
+			if len(ids) > maxHeld {
+				ids, more = ids[:maxHeld], "&more=1"
+			}
+			path += "?held=" + url.QueryEscape(strings.Join(ids, ",")) + more
 		}
 	}
 	if _, err := c.jsonCall(ctx, "GET", path, nil, &m, 200); err != nil {

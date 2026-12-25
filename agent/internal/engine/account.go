@@ -216,6 +216,18 @@ func wantsKey(st *state.State, su *state.Setup) bool {
 	return len(su.WantKeys) > 0 && !holdsAny(st, su.WantKeys)
 }
 
+// needKeyStep sends a computer that holds only keys its account no longer lists (the owner started over) to the key
+// step, where it makes the new first key or waits for it.
+func needKeyStep(st *state.State, me *api.Me) {
+	if !st.HasKeys() || holdsAny(st, me.Account.KeyIDs) {
+		return
+	}
+	want := append([]string{noKey}, me.Account.KeyIDs...)
+	if su, err := st.LoadSetup(); err == nil && !slices.Equal(su.WantKeys, want) {
+		_, _ = st.UpdateSetup(func(s *state.Setup) { s.WantKeys = want })
+	}
+}
+
 // haveKey reports that this computer can go on: it holds a key that the account lists. Keys the account no longer lists
 // (the owner started over with a new one, or another account approved this computer) do not count. While a check is
 // noted in state.Setup.WantKeys, SetupStage follows the same list.

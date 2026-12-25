@@ -192,6 +192,7 @@ func (e *Engine) RefreshKeys(ctx context.Context) (*KeyReport, error) {
 	}
 	// keys held locally that the server has no copy for (recovery key installs): register them, best effort
 	registered, issues := e.registerHeldKeys(ctx, me, ident)
+	needKeyStep(e.St, me)
 	// let the other devices verify the keys this one holds (best effort)
 	uploadEndorsements(ctx, e.St, e.API, me, e.warnf)
 	onServer := []string{}
