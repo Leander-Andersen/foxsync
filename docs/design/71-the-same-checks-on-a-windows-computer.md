@@ -14,6 +14,11 @@ signed by a throwaway key, the scheduled task, an update while the daemon runs, 
 real registry, PATH and Task Scheduler of the account it runs under, refuses to start when that account already has
 foxsync, and removes what it made. Use an account that is only for testing.
 
+`--update-from <ref> [--update-to <ref>]` installs that older version with install.ps1, lets its background sync update
+itself to this branch and then reads Defender's event log for five minutes (`scripts/windows/update.py`). It fails on any
+finding, and also when Defender is off or has exclusions. Run it before every release, from the last released version:
+0.12.0-b.2 passed every other check and Defender removed it seconds after its first real update.
+
 The test computer needs OpenSSH with PowerShell as its shell, Firefox, Waterfox and what
 `scripts/windows/install-tools.ps1` installs (it includes the Visual C++ Redistributable, without which the Worker
 runtime crashes). Not covered: the tray, toasts, browser restart, and whatever needs a user logged on at the desktop

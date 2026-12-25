@@ -119,13 +119,16 @@ def sign(data_path, sig_path):
     return b
 
 
-def build(v):
+def build(v, agent=AGENT):
     out = {}
+    overlay = "%s\\overlay-%s.json" % (RUN, v)
+    with open(overlay, "w") as f:   # the throwaway key instead of the real one
+        json.dump({"Replace": {agent + r"\internal\release\pubkey.pem": RUN + r"\pub.pem"}}, f)
     for name, flags in (("foxsync-windows-amd64.exe", ""), ("foxsyncw-windows-amd64.exe", " -H=windowsgui")):
         out[name] = "%s\\%s\\%s" % (RUN, v, name)
-        rc, o = sh(["go", "build", "-overlay", RUN + r"\overlay.json", "-trimpath", "-ldflags",
+        rc, o = sh(["go", "build", "-overlay", overlay, "-trimpath", "-ldflags",
                     "-X main.version=%s -X main.commit=e2e%s" % (v, flags), "-o", out[name], "./cmd/foxsync"],
-                   cwd=AGENT, timeout=600, env=dict(ENV, CGO_ENABLED="0"))
+                   cwd=agent, timeout=600, env=dict(ENV, CGO_ENABLED="0"))
         assert rc == 0, o
     return out
 
@@ -160,45 +163,104 @@ def install():
     return ps("irm %s/install.ps1 | iex" % SERVER, 300)
 
 
-def main():
-    before_path = reg("Environment", "Path")
+def account_is_free():
     present = [x for x, there in (("folder " + DIR, os.path.exists(DIR)), ("folder " + DATA, os.path.exists(DATA)),
                                   ("Run key", reg(RUNKEY, "foxsync tray")), ("task", task_xml()), ("old task", task_xml("foxsync"))) if there]
-    if present:
-        check("this account has no foxsync yet", False, present)
-        return
+    return not present or check("this account has no foxsync yet", False, present)
+
+
+def new_key():
     os.makedirs(RUN)
+    rc, o = sh([OPENSSL, "genpkey", "-algorithm", "ed25519", "-out", RUN + r"\sign.pem"])
+    assert rc == 0, o
+    rc, o = sh([OPENSSL, "pkey", "-in", RUN + r"\sign.pem", "-pubout", "-out", RUN + r"\pub.pem"])
+    assert rc == 0, o
+
+
+def start_worker():
+    """(process, its state folder, the public key it hands out); check up() before use."""
+    with open(RUN + r"\policy.canonical", "wb") as f:
+        f.write(subprocess.check_output([NODE, "-e", 'process.stdout.write(JSON.stringify(JSON.parse(require("fs")'
+                                         '.readFileSync(process.argv[1],"utf8"))))', REPO + r"\policy\default.json"]))
+    policy_sig = sign(RUN + r"\policy.canonical", RUN + r"\policy.sig")
+    pub = "".join(l.strip() for l in open(RUN + r"\pub.pem") if not l.startswith("-"))
+    state = RUN + r"\wstate"
+    os.makedirs(state + r"\v3\do\foxsync-ProfileDO")
+    os.makedirs(REPO + r"\ui\dist", exist_ok=True)
+    wlog = open(RUN + r"\wrangler.log", "w")
+    sh([NODE, WRANGLER, "d1", "migrations", "apply", "DB", "--local", "--persist-to", state], cwd=WORKER)
+    worker = subprocess.Popen(
+        [NODE, WRANGLER, "dev", "--port", str(PORT), "--inspector-port", str(PORT + 100), "--ip", "127.0.0.1",
+         "--persist-to", state, "--local-upstream", "127.0.0.1:%d" % PORT, "--var", "DEV_BYPASS_ACCESS:true",
+         "--var", "DEV_BYPASS_LOCAL_ONLY:this-is-a-local-dev-server", "--var", "ACCESS_AUD:",
+         "--var", "BOOTSTRAP_ADMINS:dev@localhost", "--var", "RELEASE_PUBKEY:" + pub, "--var", "POLICY_SIG:" + policy_sig],
+        cwd=WORKER, env=ENV, stdout=wlog, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+    return worker, state, pub
+
+
+def up():
+    try:
+        return urllib.request.urlopen(SERVER + "/policy", timeout=2).read()
+    except Exception:
+        return None
+
+
+def enrol():
+    log = RUN + r"\enroll.log"
+    with open(log, "w") as f:
+        p = subprocess.Popen([EXE, "enroll", "--server", SERVER, "--name", "DESKTOP", "--poll-interval", "1s"],
+                             env=ENV, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+    code = until(30, lambda: re.search(r"code:\s+([A-Z0-9-]+)", open(log, errors="replace").read()))
+    if code:
+        for a, b in (("/app/api/signup", {}), ("/app/api/admin/signups/dev@localhost/approve", {"name": "Alice"})):
+            try:
+                api("POST", a, b)
+            except Exception:
+                pass
+        api("POST", "/app/api/enrollments/approve", {"user_code": code.group(1)})
+    check("enrol", p.wait(90) == 0, open(log, errors="replace").read())
+
+
+def start_task(name):
+    """The installed task needs a user at the desktop: the same definition with a logon type that does not."""
+    return ps("$p = New-ScheduledTaskPrincipal -UserId \"$env:COMPUTERNAME\\$env:USERNAME\" -LogonType S4U; "
+              "Set-ScheduledTask -TaskName {0} -Principal $p | Out-Null; Start-ScheduledTask -TaskName {0}".format(name))
+
+
+def cleanup(worker, before_path):
+    print("== cleanup", flush=True)
+    for name in (task_name(), "foxsync"):   # account_is_free: neither was there before this run
+        ps("Unregister-ScheduledTask -TaskName %s -Confirm:$false -ErrorAction SilentlyContinue" % name)
+    for p in running():
+        sh(["taskkill", "/F", "/PID", p[0]])
+    if worker:
+        sh(["taskkill", "/T", "/F", "/PID", str(worker.pid)])
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUNKEY, 0, winreg.KEY_SET_VALUE) as k:
+            winreg.DeleteValue(k, "foxsync tray")
+    except OSError:
+        pass
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as k:
+        if before_path is not None:
+            winreg.SetValueEx(k, "Path", 0, before_path[1], before_path[0])
+    time.sleep(2)
+    shutil.rmtree(DIR, ignore_errors=True)
+    shutil.rmtree(DATA, ignore_errors=True)
+    if os.path.exists(LNK):
+        os.remove(LNK)
+    check("cleaned up: nothing of the test is left on the account", not any(
+        (os.path.exists(DIR), os.path.exists(DATA), os.path.exists(LNK), reg(RUNKEY, "foxsync tray"), task_xml(), running())))
+
+
+def main():
+    before_path = reg("Environment", "Path")
+    if not account_is_free():
+        return
     worker = None
     try:
-        rc, o = sh([OPENSSL, "genpkey", "-algorithm", "ed25519", "-out", RUN + r"\sign.pem"])
-        assert rc == 0, o
-        rc, o = sh([OPENSSL, "pkey", "-in", RUN + r"\sign.pem", "-pubout", "-out", RUN + r"\pub.pem"])
-        assert rc == 0, o
-        with open(RUN + r"\overlay.json", "w") as f:
-            json.dump({"Replace": {AGENT + r"\internal\release\pubkey.pem": RUN + r"\pub.pem"}}, f)
+        new_key()
         v1, v2, v3, v4 = (build("0.90.%d" % n) for n in range(4))
-        with open(RUN + r"\policy.canonical", "wb") as f:
-            f.write(subprocess.check_output([NODE, "-e", 'process.stdout.write(JSON.stringify(JSON.parse(require("fs")'
-                                             '.readFileSync(process.argv[1],"utf8"))))', REPO + r"\policy\default.json"]))
-        policy_sig = sign(RUN + r"\policy.canonical", RUN + r"\policy.sig")
-        pub = "".join(l.strip() for l in open(RUN + r"\pub.pem") if not l.startswith("-"))
-        state = RUN + r"\wstate"
-        os.makedirs(state + r"\v3\do\foxsync-ProfileDO")
-        os.makedirs(REPO + r"\ui\dist", exist_ok=True)
-        wlog = open(RUN + r"\wrangler.log", "w")
-        sh([NODE, WRANGLER, "d1", "migrations", "apply", "DB", "--local", "--persist-to", state], cwd=WORKER)
-        worker = subprocess.Popen(
-            [NODE, WRANGLER, "dev", "--port", str(PORT), "--inspector-port", str(PORT + 100), "--ip", "127.0.0.1",
-             "--persist-to", state, "--local-upstream", "127.0.0.1:%d" % PORT, "--var", "DEV_BYPASS_ACCESS:true",
-             "--var", "DEV_BYPASS_LOCAL_ONLY:this-is-a-local-dev-server", "--var", "ACCESS_AUD:",
-             "--var", "BOOTSTRAP_ADMINS:dev@localhost", "--var", "RELEASE_PUBKEY:" + pub, "--var", "POLICY_SIG:" + policy_sig],
-            cwd=WORKER, env=ENV, stdout=wlog, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
-
-        def up():
-            try:
-                return urllib.request.urlopen(SERVER + "/policy", timeout=2).read()
-            except Exception:
-                return None
+        worker, state, pub = start_worker()
         if not check("local Worker up", until(90, up) is not None):
             return
 
@@ -232,19 +294,7 @@ def main():
         doctor("after install")
 
         print("== enrol", flush=True)
-        log = RUN + r"\enroll.log"
-        with open(log, "w") as f:
-            p = subprocess.Popen([EXE, "enroll", "--server", SERVER, "--name", "DESKTOP", "--poll-interval", "1s"],
-                                 env=ENV, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
-        code = until(30, lambda: re.search(r"code:\s+([A-Z0-9-]+)", open(log, errors="replace").read()))
-        if code:
-            for a, b in (("/app/api/signup", {}), ("/app/api/admin/signups/dev@localhost/approve", {"name": "Alice"})):
-                try:
-                    api("POST", a, b)
-                except Exception:
-                    pass
-            api("POST", "/app/api/enrollments/approve", {"user_code": code.group(1)})
-        check("enrol", p.wait(90) == 0, open(log, errors="replace").read())
+        enrol()
         token = next((d + r"\refresh_token" for d in (DIR, DATA) if os.path.exists(d + r"\refresh_token")), None)
         if check("token file found", token is not None):
             rc, o = sh(["icacls", token])
@@ -260,9 +310,7 @@ def main():
              % (rc, "started" if got else "NOT started"))
         rc, o = sh([EXE, "install-service"])
         note("install-service says: " + " | ".join(l.strip() for l in o.splitlines()))
-        # the same task definition with a logon type that needs no desktop, to run the daemon under Task Scheduler
-        rc, o = ps("$p = New-ScheduledTaskPrincipal -UserId \"$env:COMPUTERNAME\\$env:USERNAME\" -LogonType S4U; "
-                   "Set-ScheduledTask -TaskName {0} -Principal $p | Out-Null; Start-ScheduledTask -TaskName {0}".format(task_name()))
+        rc, o = start_task(task_name())
         first = until(30, daemons)
         check("the task starts the daemon (test copy of the task with S4U logon)", len(first) == 1, o + str(running()))
         sh(["schtasks", "/Run", "/TN", task_name()])
@@ -343,34 +391,19 @@ def main():
         for x in left:
             note("left behind: " + x)
     finally:
-        print("== cleanup", flush=True)
-        ps("Unregister-ScheduledTask -TaskName %s -Confirm:$false -ErrorAction SilentlyContinue" % task_name())
-        for p in running():
-            sh(["taskkill", "/F", "/PID", p[0]])
-        if worker:
-            sh(["taskkill", "/T", "/F", "/PID", str(worker.pid)])
-        try:
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUNKEY, 0, winreg.KEY_SET_VALUE) as k:
-                winreg.DeleteValue(k, "foxsync tray")
-        except OSError:
-            pass
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as k:
-            if before_path is not None:
-                winreg.SetValueEx(k, "Path", 0, before_path[1], before_path[0])
-        time.sleep(2)
-        shutil.rmtree(DIR, ignore_errors=True)
-        shutil.rmtree(DATA, ignore_errors=True)
-        if os.path.exists(LNK):
-            os.remove(LNK)
-        check("cleaned up: nothing of the test is left on the account", not any(
-            (os.path.exists(DIR), os.path.exists(DATA), os.path.exists(LNK), reg(RUNKEY, "foxsync tray"), task_xml(), running())))
+        cleanup(worker, before_path)
 
 
-try:
-    main()
-except Exception:
-    import traceback
-    traceback.print_exc()
-    results.append(False)
-print("== lifecycle: %d passed, %d failed, run dir %s" % (sum(results), len(results) - sum(results), RUN))
-sys.exit(0 if results and all(results) else 1)
+def finish(what, run):
+    try:
+        run()
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        results.append(False)
+    print("== lifecycle: %s%d passed, %d failed, run dir %s" % (what, sum(results), len(results) - sum(results), RUN))
+    sys.exit(0 if results and all(results) else 1)
+
+
+if __name__ == "__main__":
+    finish("", main)
