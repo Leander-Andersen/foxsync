@@ -226,7 +226,12 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	if isChromium(m) {
 		materialise = snapshot.MaterialiseChromium
 	}
+	var own *places.Tree // for a places.sqlite that comes without the common layer
+	if _, ok := layers[policy.Common]; !ok && !isChromium(m) && writesPlaces(layers) {
+		own = e.baseBookmarks(ctx, m)
+	}
 	res, err := materialise(snapshot.ApplyInput{
+		Bookmarks: own, BookmarksLate: func() { e.setBookmarksPending(m, true) },
 		ProfileDir: m.Path, Pol: e.Pol, Layers: containers.layers, Platform: e.PlatformVersions(),
 		Blob: func(id string) ([]byte, error) {
 			if b, ok := containers.blobs[id]; ok {
@@ -246,8 +251,8 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 		// bookmarks that could not be written must not be taken for "deleted" by the next push (see pushLayer)
 		e.setBookmarksPending(m, res.BookmarksPending)
 	}
-	if _, ok := layers[policy.Common]; !ok && !isChromium(m) && writesPlaces(layers) {
-		e.reapplyBookmarks(ctx, m)
+	if own != nil && res.BookmarksPending {
+		e.setBookmarksPending(m, true)
 	}
 	// foxsync's last write is done: whatever differs from this picture later was written by somebody else
 	var left *seenProfile
@@ -533,29 +538,27 @@ func writesPlaces(layers map[string]*snapshot.Manifest) bool {
 	return false
 }
 
-// reapplyBookmarks writes the bookmarks of the common layer this computer is on (its folded merge, else its base) into
-// places.sqlite again. A restore of only the browser's own layer replaces places.sqlite with the copy another computer
-// uploaded, and that copy's bookmarks can be older than the common layer: a bookmark merged or resolved since would be
-// undone on disk, and the next push would send the old bookmark back up (DESIGN section 59).
-func (e *Engine) reapplyBookmarks(ctx context.Context, m state.Mapping) {
+// baseBookmarks are the bookmarks of the common layer this computer is on (its folded merge, else its base). A restore of
+// only the browser's own layer replaces places.sqlite with the copy another computer uploaded, and that copy's bookmarks
+// can be older than the common layer: a bookmark merged or resolved since would be undone on disk, and the next push
+// would send the old bookmark back up (DESIGN section 59). Nil when there are none; when they cannot be read, the profile
+// is marked as waiting for them.
+func (e *Engine) baseBookmarks(ctx context.Context, m state.Mapping) *places.Tree {
 	base, _ := e.St.Base(m.Key(), "common")
 	if base == "" {
-		return
+		return nil
 	}
 	man, _ := e.loadFolded(m, "common", base)
 	if man == nil {
 		var err error
 		if _, _, man, err = e.LoadManifest(ctx, m.LogicalID, "common", base); err != nil {
-			e.warnf("bookmarks of %s not re-applied after the restore: %v", m.Path, err)
+			e.warnf("bookmarks of %s could not be read before the restore: %v", m.Path, err)
 			e.setBookmarksPending(m, true)
-			return
+			return nil
 		}
 	}
-	if man == nil || man.Bookmarks == nil {
-		return
+	if man == nil {
+		return nil
 	}
-	if _, err := places.Apply(filepath.Join(m.Path, "places.sqlite"), man.Bookmarks); err != nil {
-		e.warnf("bookmarks of %s not re-applied after the restore: %v", m.Path, err)
-		e.setBookmarksPending(m, true)
-	}
+	return man.Bookmarks
 }

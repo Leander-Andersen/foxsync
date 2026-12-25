@@ -38,8 +38,28 @@ type ApplyInput struct {
 	// Unstageable (optional): the files the last staging could not take, with why (Staged.Unstageable). They and every
 	// file over the size limit stay exactly as they are: neither overwritten nor removed.
 	Unstageable map[string]string
-	warn        func(string)
-	written     *[]string // files put in place that are not on the disk yet
+	// Bookmarks (optional): what a places.sqlite that this apply writes must hold when Layers has no bookmarks of its own.
+	Bookmarks *places.Tree
+	// BookmarksLate (optional) is called right before a places.sqlite is replaced by one that could not take the bookmarks:
+	// from then on the file must not be read as "the owner deleted them", whatever happens next.
+	BookmarksLate func()
+	placed        *placed
+	warn          func(string)
+	written       *[]string // files put in place that are not on the disk yet
+}
+
+// placed is what became of the bookmarks when places.sqlite was put in place.
+type placed struct {
+	res *places.ApplyResult
+	err error
+}
+
+// bookmarks are those a places.sqlite of this apply must hold.
+func (in ApplyInput) bookmarks() *places.Tree {
+	if m := in.Layers[policy.Common]; m != nil && m.Bookmarks != nil {
+		return m.Bookmarks
+	}
+	return in.Bookmarks
 }
 
 type ApplyResult struct {
@@ -104,7 +124,7 @@ func (k *keeper) kept(rel string) bool {
 func Materialise(in ApplyInput) (*ApplyResult, error) {
 	res := &ApplyResult{}
 	in.warn = func(s string) { res.Warnings = append(res.Warnings, s) }
-	in.written = new([]string)
+	in.written, in.placed = new([]string), new(placed)
 	k := &keeper{in: in, res: res, seen: map[string]bool{}}
 	type job struct {
 		rel   string
@@ -231,8 +251,10 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 			return nil, err
 		}
 	}
-	// 4. bookmarks
-	if m := in.Layers[policy.Common]; m != nil && m.Bookmarks != nil {
+	// 4. bookmarks: in a places.sqlite that was just written they are in already
+	if m := in.Layers[policy.Common]; in.placed.res != nil {
+		res.Bookmarks = in.placed.res
+	} else if m != nil && m.Bookmarks != nil {
 		dbPath := filepath.Join(in.ProfileDir, "places.sqlite")
 		if _, err := os.Stat(dbPath); err != nil {
 			res.BookmarksPending = true
@@ -243,6 +265,9 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 		} else {
 			res.Bookmarks = &r
 		}
+	} else if in.placed.err != nil {
+		res.BookmarksPending = true
+		res.Warnings = append(res.Warnings, "bookmarks not applied yet, foxsync retries when the browser is closed: "+in.placed.err.Error())
 	}
 	return res, flushWritten(in)
 }
@@ -338,6 +363,20 @@ func finishEntry(in ApplyInput, tmpName, dst, rel string, e FileEntry, r policy.
 	mt := timeUnix(e.MTime)
 	if err := os.Chtimes(tmpName, mt, mt); err != nil {
 		return err
+	}
+	if rel == "places.sqlite" && in.placed != nil {
+		// the bookmarks go in before the file takes the old one's place (DESIGN section 82): an apply that stops half-way
+		// must not leave a file without them, which the next push would read as deletions
+		if t := in.bookmarks(); t != nil {
+			r, err := places.Apply(tmpName, t)
+			if err == nil {
+				in.placed.res = &r
+			} else if in.placed.err = err; in.BookmarksLate != nil {
+				in.BookmarksLate()
+			}
+		} else if _, err := places.RepairCounts(tmpName); err != nil && in.warn != nil {
+			in.warn("the bookmark counts of places.sqlite could not be checked: " + err.Error())
+		}
 	}
 	if rel == "permissions.sqlite" {
 		if err := places.KeepOwnPerms(dst, tmpName); err != nil && in.warn != nil { // DESIGN section 73
