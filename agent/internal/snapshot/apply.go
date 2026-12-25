@@ -1,6 +1,7 @@
 package snapshot
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -38,6 +39,8 @@ type ApplyInput struct {
 	// Unstageable (optional): the files the last staging could not take, with why (Staged.Unstageable). They and every
 	// file over the size limit stay exactly as they are: neither overwritten nor removed.
 	Unstageable map[string]string
+	// Same (optional): what needs no writing, because the profile holds it already.
+	Same *Same
 	// Bookmarks (optional): what places.sqlite must hold after this apply, instead of the bookmarks in Layers.
 	Bookmarks *places.Tree
 	// BookmarksLate (optional) is called right before a places.sqlite is replaced by one that could not take the bookmarks:
@@ -187,6 +190,10 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 		if k.kept(j.rel) {
 			continue
 		}
+		if in.Same.file(j.rel) {
+			res.Skipped++
+			continue
+		}
 		todo, dsts = append(todo, j), append(dsts, dst)
 	}
 	err := inOrder(len(todo), func(i int) (string, error) {
@@ -254,6 +261,8 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 	// 4. bookmarks: in a places.sqlite that was just written they are in already
 	if m := in.Layers[policy.Common]; in.placed.res != nil {
 		res.Bookmarks = in.placed.res
+	} else if m != nil && m.Bookmarks != nil && in.Same != nil && in.Same.Bookmarks {
+		res.Bookmarks = &places.ApplyResult{}
 	} else if m != nil && m.Bookmarks != nil {
 		dbPath := filepath.Join(in.ProfileDir, "places.sqlite")
 		if _, err := os.Stat(dbPath); err != nil {
@@ -444,7 +453,14 @@ func writePrefs(in ApplyInput, res *ApplyResult, uuids map[string]string) error 
 			merged["extensions.webextensions.uuids"] = string(b)
 		}
 	}
-	return fsutil.WriteFileAtomic(path, prefs.Serialise(merged), mode)
+	return writeIfOther(path, prefs.Serialise(merged), mode)
+}
+
+func writeIfOther(path string, b []byte, mode fs.FileMode) error {
+	if have, err := os.ReadFile(path); err == nil && bytes.Equal(have, b) {
+		return nil
+	}
+	return fsutil.WriteFileAtomic(path, b, mode)
 }
 
 // legacyExtFiles: a layer written by the phase-2 agent carries extensions.json as a plain file.
@@ -535,7 +551,9 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 			keptExt[id] = true
 			continue
 		}
-		if r.XPI != nil {
+		if xpi := "extensions/" + id + ".xpi"; r.XPI != nil && in.Same.file(xpi) {
+			res.Skipped++
+		} else if r.XPI != nil {
 			dst, err := fsutil.ResolveUnder(in.ProfileDir, "extensions/"+id+".xpi")
 			if err != nil {
 				return nil, err
@@ -606,6 +624,11 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 				written[dst] = true
 				continue
 			}
+			if in.Same.file(full) {
+				written[dst] = true
+				res.Skipped++
+				continue
+			}
 			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 				return nil, err
 			}
@@ -647,8 +670,8 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 						if extStorageExcluded(in.Pol, map[string]string{strings.ToLower(u): id}, filepath.ToSlash(pr)) != nil {
 							return nil // excluded caches are local-only: keep them, never treat their absence from the snapshot as a deletion
 						}
-						if k.kept(filepath.ToSlash(pr)) {
-							return nil
+						if in.Same.file(filepath.ToSlash(pr)) || k.kept(filepath.ToSlash(pr)) {
+							return nil // (the log of a database that stays is part of it)
 						}
 						if below, err := filepath.Rel(d, p); err == nil {
 							_, attrs, _ := strings.Cut(filepath.Base(d), "^")
@@ -759,7 +782,7 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := fsutil.WriteFileAtomic(ejPath, b, 0o644); err != nil {
+		if err := writeIfOther(ejPath, b, 0o644); err != nil {
 			return nil, err
 		}
 	}

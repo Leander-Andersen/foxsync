@@ -94,3 +94,4 @@ free number, its own file and a line here.
 - 83: [Lost answers, and a cleanup that stays within bounds](design/83-lost-answers-and-cleanup.md)
 - 84: [The base is the one that was synced](design/84-the-base-is-the-one-that-was-synced.md)
 - 86: [A history that started over](design/86-a-history-that-started-over.md)
+- 87: [Only what differs is written](design/87-only-what-differs.md)

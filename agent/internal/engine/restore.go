@@ -207,8 +207,17 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	if own, err = e.withOwnBookmarks(m, own); err != nil {
 		return nil, fmt.Errorf("the bookmarks added in %s meanwhile could not be read, so nothing was changed: %w", m.Path, err)
 	}
+	have := e.haveNow(m, o, before, applied)
 	pre := e.unchangedLayers(ctx, m, applied, before)
-	backup, err := e.backupProfile(m)
+	same := func(layers map[string]*snapshot.Manifest) *snapshot.Same {
+		if have == nil {
+			return nil
+		}
+		return snapshot.SameFiles(m.Path, layers, have, own)
+	}
+	_, withCommon := layers[policy.Common]
+	untouched := same(layers)
+	backup, err := e.backupProfile(m, func(rel string) bool { return !untouched.LeftAlone(rel, withCommon) })
 	if err != nil {
 		return nil, fmt.Errorf("backup failed, nothing was changed: %w", err)
 	}
@@ -237,7 +246,12 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	if isChromium(m) {
 		materialise = snapshot.MaterialiseChromium
 	}
+	alone := same(containers.layers)
+	if err := e.backupRest(m, untouched, alone, withCommon); err != nil {
+		return nil, fmt.Errorf("backup failed, nothing was changed but the list of containers: %w", err)
+	}
 	res, err := materialise(snapshot.ApplyInput{
+		Same:      alone,
 		Bookmarks: own, BookmarksLate: func() { e.setBookmarksPending(m, true) },
 		ProfileDir: m.Path, Pol: e.Pol, Layers: containers.layers, Platform: e.PlatformVersions(),
 		Blob: func(id string) ([]byte, error) {
@@ -262,9 +276,9 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 		e.setBookmarksPending(m, true)
 	}
 	// foxsync's last write is done: whatever differs from this picture later was written by somebody else
-	var left *seenProfile
+	var leftBehind *seenProfile
 	if now, err := snapshot.TakeSeen(m.Path, e.Pol, isChromium(m)); err == nil {
-		left = &seenProfile{files: now}
+		leftBehind = &seenProfile{files: now}
 	}
 	if o.written != nil {
 		o.written()
@@ -310,9 +324,9 @@ func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 		delete(fingerprint, policy.Common) // the same for bookmarks
 		delete(pre, policy.Common)
 	}
-	e.recordApplied(ctx, m, fingerprint, layers, pre, idx, left)
+	e.recordApplied(ctx, m, fingerprint, layers, pre, idx, leftBehind)
 	_ = e.St.SetTime("apply", m.Key(), time.Now().UnixMilli())
-	return &RestoreResult{Backup: backup, Applied: applied, Apply: res, seen: left}, nil
+	return &RestoreResult{Backup: backup, Applied: applied, Apply: res, seen: leftBehind}, nil
 }
 
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
@@ -321,7 +335,8 @@ var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 // files, plus SQLite side files) under the state dir. Credentials and other excluded files are
 // not included, because restore never touches them. The data of password managers is included
 // (DESIGN section 61): the copy stays here, readable by this user only, and is never uploaded.
-func (e *Engine) backupProfile(m state.Mapping) (string, error) {
+// want (nil = all) picks the files: an apply does not copy what it leaves alone (section 87).
+func (e *Engine) backupProfile(m state.Mapping, want func(rel string) bool) (string, error) {
 	if err := fsutil.MkdirPrivate(e.St.BackupDir()); err != nil {
 		return "", err
 	}
@@ -363,6 +378,9 @@ func (e *Engine) backupProfile(m state.Mapping) (string, error) {
 		walk = snapshot.WalkChromium
 	}
 	err = walk(m.Path, e.Pol, func(rel, abs string, fi fs.FileInfo, r policy.Result) error {
+		if want != nil && !want(rel) {
+			return nil
+		}
 		if err := add(rel, abs, fi); err != nil {
 			return err
 		}

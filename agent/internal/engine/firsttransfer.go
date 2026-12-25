@@ -128,7 +128,7 @@ func (e *Engine) FirstTransfer(ctx context.Context, m state.Mapping, intent stri
 			}
 			res.Restore, res.Backup = rr, rr.Backup
 		default:
-			if res.Backup, err = e.backupProfile(m); err != nil {
+			if res.Backup, err = e.backupProfile(m, nil); err != nil {
 				return nil, fmt.Errorf("backup failed, nothing was changed: %w", err)
 			}
 			e.rotateBackups(m.LogicalID, keptBackups)

@@ -28,7 +28,7 @@ func TestBackupsOfOneSecondKeepTheirOwnNames(t *testing.T) {
 	r := newStickRig(t)
 	var made []string
 	for range 12 { // several in the same second, whenever that second starts
-		p, err := r.b.backupProfile(r.mb)
+		p, err := r.b.backupProfile(r.mb, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

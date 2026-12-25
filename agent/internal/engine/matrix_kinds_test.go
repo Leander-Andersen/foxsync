@@ -325,11 +325,14 @@ func runMatrixKind(t *testing.T, kc kindCase, action string, base mxBase, resolv
 		_ = r.b.SyncProfile(r.ctx, r.mb)
 		_ = r.a.SyncProfile(r.ctx, r.ma)
 	}
-	before := r.head()
-	_ = r.b.SyncProfile(r.ctx, r.mb)
-	_ = r.a.SyncProfile(r.ctx, r.ma)
+	before, was := r.head(), headMan(t, r)
+	ob := r.b.SyncProfile(r.ctx, r.mb)
+	mid := r.head()
+	oa := r.a.SyncProfile(r.ctx, r.ma)
 	if after := r.head(); after != before {
-		t.Fatalf("quiet round committed %s (head was %s)", after, before)
+		x, _ := was.Marshal()
+		y, _ := headMan(t, r).Marshal()
+		t.Fatalf("quiet round committed %s (head was %s, %s after B)\nB: %v %s\nA: %v %s\nbefore: %s\nafter:  %s", after, before, mid, ob.Err, ob.Note, oa.Err, oa.Note, x, y)
 	}
 	if releaseB != nil {
 		releaseB()
