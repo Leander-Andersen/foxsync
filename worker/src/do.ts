@@ -107,6 +107,8 @@ export class ProfileDO extends DurableObject<Env> {
       // stale base would otherwise be accepted and fork the newer head away.
       const head = await this.syncHead(input.profileId, input.layer);
       if (input.base !== head) return { status: "conflict", head };
+      // removed for good since the request was let in (purge.ts): write nothing for it
+      if (!(await this.env.DB.prepare("SELECT 1 AS x FROM profiles WHERE id = ?1").bind(input.profileId).first())) return { status: "conflict", head: null };
       if (!(await this.env.BLOBS.head(blobKey(input.manifestBlob)))) return { status: "manifest_missing" };
 
       const id = ulid();
@@ -167,6 +169,13 @@ export class ProfileDO extends DurableObject<Env> {
         this.writeHead(input.layer, id);
       });
       return { status: "ok", id };
+    });
+  }
+
+  /** The profile was removed for good (purge.ts): forget its heads and blob ids, after any commit under way. */
+  forget(): Promise<void> {
+    return this.serial(async () => {
+      for (const t of ["heads", "cur", "cur_for"]) this.ctx.storage.sql.exec(`DELETE FROM ${t}`);
     });
   }
 

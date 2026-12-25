@@ -54,7 +54,7 @@ export function Profile({ id }: { id: string }) {
     return (
       <Empty title={`"${gone.name}" was deleted`}>
         <p data-testid="deleted-state">
-          Deleted {absTime(gone.deleted_at!)}. It is hidden from every device and no longer syncs; the server still keeps its data{backend.canAdmin ? ", so you can undo this" : ""}. Computers that had it linked have unlinked their local copy and kept it; undoing does not link them again.
+          Deleted {absTime(gone.deleted_at!)}. It is hidden from every device and no longer syncs. The server keeps its data for 30 days{backend.canAdmin ? ", so you can undo this until then" : ""}; then it is removed for good (the day is shown under Deleted profiles on the <a href="#/">overview</a>). Computers that had it linked have unlinked their local copy and kept it; undoing does not link them again.
         </p>
         {backend.canAdmin && (
           <p>

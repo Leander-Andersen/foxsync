@@ -18,6 +18,8 @@ import * as K from "./keys";
 import * as T from "./target";
 import * as O from "./overview";
 import * as P from "./profiles";
+import * as Purge from "./purge";
+import * as Over from "./startover";
 import * as S from "./syncctl";
 import * as U from "./users";
 import { APP_CSP, HttpError, PLAIN_CSP, json, readJson, step } from "./util";
@@ -44,6 +46,8 @@ interface Ctx {
   url: URL;
   p: Params;
   dev: DeviceCtx;
+  /** to go on working after the answer */
+  ctx?: ExecutionContext;
   user: UserCtx;
   acc: AccountInfo;
 }
@@ -72,14 +76,14 @@ add("POST", "/api/enroll/poll", "public", (c) => enrollPoll(c.req, c.env));
 add("POST", "/api/token", "public", (c) => tokenExchange(c.req, c.env));
 
 // ---- device (bearer token; everything inside the device's account) ----
-add("GET", "/api/me", "device", (c) => K.me(c.env, c.dev));
+add("GET", "/api/me", "device", (c) => K.me(c.env, c.dev, c.ctx, c.url.searchParams.get("held")));
 add("POST", "/api/keys", "device", (c) => K.createFirstKey(c.req, c.env, c.dev));
 add("POST", "/api/keys/:kid/verifier", "device", (c) => K.setKeyVerifier(c.req, c.env, c.dev, c.p.kid!));
 add("POST", "/api/keys/:kid/endorsements", "device", (c) => K.putEndorsement(c.req, c.env, c.dev, c.p.kid!));
 add("POST", "/api/keys/:kid/self", "device", (c) => K.selfRegisterKey(c.req, c.env, c.dev, c.p.kid!));
 add("POST", "/api/devices/:did/keys", "device", (c) => K.shareKey(c.req, c.env, c.dev, c.p.did!));
 add("GET", "/api/profiles", "device", (c) => P.listProfiles(c.env, c.dev.accountId, false, c.dev.agentVersion ?? null));
-add("GET", "/api/profiles/deleted", "device", (c) => P.listDeletedProfiles(c.env, c.dev.accountId));
+add("GET", "/api/profiles/deleted", "device", (c) => Purge.deletedForDevice(c.env, c.dev.accountId));
 add("POST", "/api/profiles", "device", (c) => P.createProfile(c.req, c.env, c.dev));
 add("PATCH", "/api/profiles/:pid", "device", (c) => P.renameProfile(c.req, c.env, c.dev.accountId, c.p.pid!));
 add("GET", "/api/profiles/:pid/layers/:layer/head", "device", (c) => P.getHead(c.env, c.dev.accountId, c.p.pid!, c.p.layer!));
@@ -146,6 +150,12 @@ add("POST", "/app/api/enrollments/preview", "user", async (c) =>
 add("POST", "/app/api/enrollments/deny", "user", async (c) =>
   userDecide(c.env, c.acc.id, c.user.email, userCode(await readJson(c.req)), false),
 );
+
+// ---- browser, own account: removing for good and starting over (DESIGN section 93) ----
+add("GET", "/app/api/deleted-profiles", "user", (c) => Purge.deletedWithDates(c.env, c.acc.id));
+add("DELETE", "/app/api/profiles/:pid", "user", (c) => Purge.deleteNow(c.env, c.acc.id, c.p.pid!, c.user.email));
+add("GET", "/app/api/start-over", "user", (c) => Over.startOverStatus(c.env, c.acc.id));
+add("POST", "/app/api/start-over", "user", (c) => Over.startOver(c.req, c.env, c.acc.id, c.user.email));
 
 // ---- browser, global admin ----
 const A = "/app/api/admin";
@@ -284,7 +294,7 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
   if (r.scope !== "public" && r.scope !== "device") throw new HttpError(404, "not_found");
   let dev = null as unknown as DeviceCtx;
   if (r.scope === "device") dev = await authDevice(req, env, ctx);
-  const res = await r.handler({ req, env, url, p, dev, user: null as unknown as UserCtx, acc: null as unknown as AccountInfo });
+  const res = await r.handler({ req, env, url, p, dev, ctx, user: null as unknown as UserCtx, acc: null as unknown as AccountInfo });
   // every device response says which version the administrator wants this computer to run (DESIGN section 49)
   return r.scope === "device" ? T.withTargetHeaders(env, res, undefined, T.deviceChannel(dev.updateChannel, req.headers.get("user-agent")), true) : res;
 }

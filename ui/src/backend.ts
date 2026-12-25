@@ -120,7 +120,7 @@ function token(): string {
   }
 }
 
-async function http<T>(method: string, url: string, body?: unknown, auth = false): Promise<T> {
+export async function http<T>(method: string, url: string, body?: unknown, auth = false): Promise<T> {
   const headers: Record<string, string> = {};
   // the Worker wants a JSON content type on every mutation, also bodyless POST/DELETE
   if (body !== undefined || method !== "GET") headers["content-type"] = "application/json";
@@ -252,7 +252,7 @@ export interface LocalBackend extends Backend {
   awaiting(): Promise<AwaitingDevice[]>;
   keys(): Promise<KeyReport>;
   /** synced profiles deleted on the server (read only; undo is done on the website) */
-  deletedProfiles(): Promise<{ id: string; name: string; deleted_at: number }[]>;
+  deletedProfiles(): Promise<{ id: string; name: string; deleted_at: number; remove_at?: number }[]>;
   /** POST (never GET); the answer is the only copy of the keys on the wire and is never cached or logged */
   recoveryKeys(keyId?: string): Promise<RecoveryKeyInfo[]>;
   log(): Promise<string[]>;
@@ -519,7 +519,7 @@ export function makeLocal(): LocalBackend {
       return (await g<{ devices: AwaitingDevice[] }>("devices/awaiting")).devices;
     },
     keys: () => g<KeyReport>("keys"),
-    deletedProfiles: async () => (await g<{ profiles: { id: string; name: string; deleted_at: number }[] }>("deleted-profiles")).profiles,
+    deletedProfiles: async () => (await g<{ profiles: { id: string; name: string; deleted_at: number; remove_at?: number }[] }>("deleted-profiles")).profiles,
     async recoveryKeys(keyId) {
       return (await p<{ keys: RecoveryKeyInfo[] }>("recovery-key", { key_id: keyId ?? "" })).keys;
     },

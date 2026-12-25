@@ -148,7 +148,7 @@ export function problems(ov: Overview, awaitingKeyIds?: Set<string>, now = Date.
         level: "warn",
         title: none ? `${d.name} is approved but has no encryption key yet` : `${d.name} is missing ${miss.length} of the account's ${(ov.account?.key_ids.length ?? 0) === 1 ? "1 encryption key" : (ov.account?.key_ids.length ?? 0) + " encryption keys"}`,
         detail: none
-          ? "It cannot read or upload anything until an already unlocked device shares the key, or you enter the recovery key in the foxsync app on it (Account, Enter recovery key)."
+          ? "It cannot read or upload anything until an already unlocked device shares the key, or you enter the recovery key in the foxsync app on it (Account, Enter recovery key). If it synced this account before, look for Keys waiting for a check on the Account page."
           : "Profiles encrypted with the missing key are skipped on this device until an unlocked device shares it.",
         href: "#/devices",
         action: "Devices",

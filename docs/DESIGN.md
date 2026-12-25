@@ -101,3 +101,4 @@ free number, its own file and a line here.
 - 90: [Notifications on Windows](design/90-windows-notifications.md)
 - 91: [Connecting without dead ends](design/91-connecting-without-dead-ends.md)
 - 92: [Ways back that the pages offer](design/92-pages-without-dead-ends.md)
+- 93: [Deleted profiles are removed for good, and starting over with a new key](design/93-deleted-for-good-and-a-new-key.md)

@@ -539,6 +539,7 @@ func (o *Onboarding) keys(ctx context.Context, server string) error {
 		rememberAccount(o.St, me)
 		o.set(func(i *OnboardInfo) { i.Account = textsafe.Clean(me.Account.Name) })
 		if haveKey(o.St, me) {
+			registerRing(ctx, o.St, client, pub, me)
 			o.set(func(i *OnboardInfo) { i.State, i.Message, i.Fingerprint = "done", "", fp })
 			return nil
 		}

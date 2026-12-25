@@ -420,6 +420,9 @@ ul.plain { list-style: none; padding: 0; margin: 0; }
 a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .how { margin: 0; padding-left: var(--s5); display: grid; gap: var(--s2); }
 .check { gap: 8px; align-items: center; }
+.newkey { margin-top: var(--s5); }
+.newkey summary { margin-bottom: var(--s3); cursor: pointer; }
+.newkey .check { display: flex; flex-wrap: wrap; }
 .plist { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s3); }
 .plist li { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: var(--surface); }
 .plist li.on { border-color: var(--accent); }

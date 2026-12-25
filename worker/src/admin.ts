@@ -1,4 +1,5 @@
 import { bootstrapAdmins, revokeDevice, type UserCtx } from "./auth";
+import { DUE_AT_SQL } from "./purge";
 import { recomputeAccountStmt } from "./quota";
 import { MIN_LIMIT_BYTES } from "./retention";
 import { loadDefaults } from "./retentionConfig";
@@ -44,7 +45,7 @@ export async function getAccount(env: Env, id: string): Promise<Response> {
     env.DB.prepare(
       "SELECT id, name, created_at, last_seen_at, revoked_at FROM devices WHERE account_id = ?1 ORDER BY created_at DESC LIMIT 500",
     ).bind(id),
-    env.DB.prepare("SELECT id, name, key_id, created_at, deleted_at FROM profiles WHERE account_id = ?1 ORDER BY created_at LIMIT 1000").bind(id),
+    env.DB.prepare(`SELECT id, name, key_id, created_at, deleted_at, ${DUE_AT_SQL} AS remove_at FROM profiles WHERE account_id = ?1 ORDER BY created_at LIMIT 1000`).bind(id),
     env.DB.prepare("SELECT key_id, created_at, verifier_source FROM account_keys WHERE account_id = ?1 ORDER BY key_id").bind(id),
   ]);
   return json({ ...acc, quota_default_bytes: (await loadDefaults(env)).limit_bytes, identities: ids?.results, devices: devs?.results, profiles: profs?.results, keys: keys?.results });
@@ -231,6 +232,10 @@ export async function mergeAccounts(req: Request, env: Env, actor: UserCtx, targ
   const db = env.DB;
   await guardedBatch(env, [
     guard(env, "(SELECT COUNT(*) FROM accounts WHERE id IN (?1, ?2)) = 2", target, source),
+    // a start over under way (startover.ts) finishes first
+    guard(env, "NOT EXISTS (SELECT 1 FROM key_resets WHERE account_id IN (?1, ?2))", target, source),
+    // computers of the source still have to hear of its removed profiles
+    env.DB.prepare("UPDATE removed_profiles SET account_id = ?1 WHERE account_id = ?2").bind(target, source),
     // name clashes get a suffix (the moved profile, not the existing one)
     db
       .prepare(

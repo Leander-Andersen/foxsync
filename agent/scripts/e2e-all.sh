@@ -42,7 +42,7 @@ case "$JOBS" in ''|*[!0-9]*|0) echo "FOXSYNC_E2E_JOBS must be a positive number"
 # longest first, so a slow scenario never starts last and holds up the end
 QUICKSET="e2e e2e-accounts e2e-wizard"
 # e2e-idle (9 minutes of waiting) runs with check.py --release only
-FULL="e2e-target:target e2e-target:channels e2e-target:oldagent e2e-gui e2e-update-settings e2e-update-tray e2e-chunking e2e-otheraddons e2e-pwmanager:combo1 e2e-pwmanager:combo2 e2e-pwmanager:combo3 e2e-pwmanager:oldremoves e2e-pwmanager:daemon e2e-pwmanager:daemonnew e2e-pwmanager:newnew e2e-guimanage e2e-firefox e2e-addonstorage e2e-bookmarkexpiry e2e-containers e2e-chromium e2e-delete e2e-variant e2e-addopen e2e-wizard e2e-deadends e2e-merge2 e2e-firstsync e2e-tray e2e-manage e2e-recovery e2e-feedback e2e-deferred e2e-accounts e2e-daemon e2e-concurrent e2e-prompt e2e-trash e2e-keypin e2e-merge e2e-settingscopy e2e-deletegui e2e-deadends-pages e2e-deadends-small e2e-leftovers e2e-look e2e e2e-quota e2e-makecurrent e2e-resolveopen e2e-extcache e2e-wiped e2e-skipped e2e-rollback e2e-doctor e2e-windows"
+FULL="e2e-target:target e2e-target:channels e2e-target:oldagent e2e-gui e2e-update-settings e2e-update-tray e2e-chunking e2e-otheraddons e2e-pwmanager:combo1 e2e-pwmanager:combo2 e2e-pwmanager:combo3 e2e-pwmanager:oldremoves e2e-pwmanager:daemon e2e-pwmanager:daemonnew e2e-pwmanager:newnew e2e-guimanage e2e-firefox e2e-addonstorage e2e-bookmarkexpiry e2e-containers e2e-chromium e2e-delete e2e-variant e2e-addopen e2e-wizard e2e-deadends e2e-merge2 e2e-firstsync e2e-tray e2e-manage e2e-recovery e2e-feedback e2e-deferred e2e-accounts e2e-daemon e2e-concurrent e2e-prompt e2e-trash e2e-keypin e2e-merge e2e-settingscopy e2e-deletegui e2e-deadends-pages e2e-deadends-small e2e-leftovers e2e-look e2e e2e-quota e2e-makecurrent e2e-resolveopen e2e-extcache e2e-wiped e2e-startover e2e-skipped e2e-rollback e2e-doctor e2e-windows"
 if [ -n "${SCENARIOS:-}" ]; then LIST=$SCENARIOS; elif [ $QUICK = 1 ]; then LIST=$QUICKSET; else LIST=$FULL; fi
 for s in $LIST; do [ -f "$H/${s%%:*}.sh" ] || { echo "no such scenario: $s" >&2; exit 2; }; done
 n=0; for s in $LIST; do n=$((n+1)); done
@@ -59,7 +59,7 @@ case " $LIST " in *" e2e-tray "*)
   fi ;;
 esac
 # the wizard needs the built GUI (only one lane builds it, before the lanes start)
-case " $LIST " in *" e2e-wizard "*|*" e2e-guimanage "*|*" e2e-deletegui "*|*" e2e-settingscopy "*|*" e2e-deadends-pages "*|*" e2e-deadends "*|*" e2e-deadends-small "*|*" e2e-leftovers "*)
+case " $LIST " in *" e2e-wizard "*|*" e2e-guimanage "*|*" e2e-deletegui "*|*" e2e-settingscopy "*|*" e2e-deadends-pages "*|*" e2e-deadends "*|*" e2e-deadends-small "*|*" e2e-leftovers "*|*" e2e-startover "*)
   [ -f "$H/../../ui/dist/index.html" ] || (cd "$H/../../ui" && npm run build >/dev/null) || { echo "cannot build the GUI" >&2; exit 1; } ;;
 esac
 

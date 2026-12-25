@@ -182,6 +182,12 @@ func persistEnrollment(st *state.State, cfg *state.Config, server, name string, 
 	cfg.Server = server
 	cfg.DeviceID = res.DeviceID
 	cfg.DeviceName = name
+	// keys from before: the key step stays until one of them is seen to be a key of this account
+	if st.HasKeys() {
+		if _, err := st.UpdateSetup(func(s *state.Setup) { s.WantKeys = []string{noKey} }); err != nil {
+			return err
+		}
+	}
 	_, err = st.UpdateConfig(func(c *state.Config) error {
 		c.Server, c.DeviceID, c.DeviceName = server, res.DeviceID, name
 		c.AccountCheck = len(c.Mappings) > 0 // another account may have approved
@@ -329,7 +335,8 @@ func setupKeys(ctx context.Context, st *state.State, client *api.Client, ident *
 	if err != nil {
 		return err
 	}
-	if n > 0 || haveKey(st, me) {
+	if haveKey(st, me) || n > 0 {
+		registerRing(ctx, st, client, pub, me)
 		return nil
 	}
 	if !me.Account.HasKey {
@@ -337,7 +344,14 @@ func setupKeys(ctx context.Context, st *state.State, client *api.Client, ident *
 	}
 
 	if o.Interactive && o.In != nil {
-		return promptForKey(ctx, st, client, ident, me, o)
+		err := promptForKey(ctx, st, client, ident, me, o)
+		if !errors.Is(err, errStartedOver) {
+			return err
+		}
+		if me, err = client.Me(ctx); err != nil {
+			return err
+		}
+		return setupKeys(ctx, st, client, ident, me, nil, o)
 	}
 	told := ""
 	if len(pending) > 0 {
@@ -373,7 +387,10 @@ func setupKeys(ctx context.Context, st *state.State, client *api.Client, ident *
 			}
 			continue
 		}
-		if m != nil && haveKey(st, m) { // confirmed meanwhile with `foxsync key confirm` in another terminal
+		if !m.Account.HasKey { // the owner started over with a new key while this computer waited (DESIGN section 93)
+			return setupKeys(ctx, st, client, ident, m, nil, o)
+		}
+		if haveKey(st, m) { // confirmed meanwhile with `foxsync key confirm` in another terminal
 			return nil
 		}
 		if len(m.Keys) > 0 {
