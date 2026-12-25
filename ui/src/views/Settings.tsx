@@ -442,7 +442,7 @@ function DeviceUpdates() {
       {eff && (
         <div class="card pad stack" data-testid="device-updates">
           <label class="field">
-            On this computer
+            On this computer{" "}
             <select class="input" style="max-width:20em" value={eff.device} disabled={a.busy} onChange={(e) => setMode((e.target as HTMLSelectElement).value as DeviceAutoUpdate)} data-testid="device-auto-update" aria-label="Automatic updates on this computer">
               {(Object.keys(DEVICE_LABEL) as DeviceAutoUpdate[]).map((m) => (
                 <option key={m} value={m}>
@@ -456,8 +456,7 @@ function DeviceUpdates() {
           </label>
           {ch && (
             <div class="field">
-              Update channel
-              <span data-testid="channel-now">{ch.text}</span>
+              Update channel: <span data-testid="channel-now">{ch.text}</span>
               <span class="hint">
                 The server decides which release channel the computers follow (an administrator can set another for one account, to test). Switching from beta to main never downgrades; the computer stays on its build until main passes it.
               </span>
