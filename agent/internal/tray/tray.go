@@ -379,6 +379,7 @@ func (r *runner) installUpdate() {
 			nctx, ncancel := context.WithTimeout(context.Background(), 3*time.Second)
 			_, _ = notify.Send(nctx, "foxsync: updated", "The new version is installed.", 6*time.Second)
 			ncancel()
+			notify.Settle() // on Windows the notification would end with this process
 			if RestartSelf != nil {
 				RestartSelf(r.o.Exe)
 			}

@@ -64,7 +64,8 @@ a test server, and the dev signing key for that server (never the release key). 
 - Log in: the tray icon appears (Run key `foxsync tray`; `reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Run`).
   Icons change with state (ok, syncing, paused). Menu: Open foxsync, Sync now, Pause/Resume, Quit.
 - "Open foxsync" opens the GUI in the default browser (not necessarily Firefox). Start Menu entry "foxsync" does the same.
-- Trigger a notification (a conflict or a new device waiting): a toast appears; the text with `& < > "` shows correctly.
+- Trigger a notification ("Sync now" in the tray): it appears with foxsync's name and icon; the text with `& < > "`
+  shows correctly; the extra icon in the notification area is gone within 30 s.
 - Check a console window does not flash for long at login (known rough edge: a short flash is possible).
 
 ## 7. Installer
@@ -130,7 +131,7 @@ watch the daemon follow it.
 - Whether Restart Manager lists the Firefox main process for `parent.lock` (`foxsync restart` reports the pid).
 - Whether Task Scheduler's job object kills a daemon that re-executes itself after an update.
 - Any message that shows a forward-slash path or `/proc`, `systemd`, `xdg-open`.
-- Antivirus or SmartScreen reactions to the exe and to the PowerShell toast.
+- Antivirus or SmartScreen reactions to the exe.
 
 ## Results of run 1 (Windows 11 VM, December 2026, branch fix/windows-run1)
 
