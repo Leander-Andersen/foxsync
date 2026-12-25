@@ -20,6 +20,11 @@ import m0020 from "../migrations/0020_update_channel.sql";
 import m0021 from "../migrations/0021_server_channel.sql";
 import m0022 from "../migrations/0022_purge_and_new_key.sql";
 import m0023 from "../migrations/0023_purge_fixes.sql";
+import m0024 from "../migrations/0024_backup_groups.sql";
+import m0025 from "../migrations/0025_device_hardware.sql";
+import m0026 from "../migrations/0026_account_deletion.sql";
+import m0027 from "../migrations/0027_mail_invites.sql";
+import m0028 from "../migrations/0028_audit_index.sql";
 import { splitSql } from "./sqlsplit";
 
 /**
@@ -57,6 +62,11 @@ export const MIGRATIONS: Migration[] = [
   { name: "0021_server_channel.sql", sql: m0021 },
   { name: "0022_purge_and_new_key.sql", sql: m0022 },
   { name: "0023_purge_fixes.sql", sql: m0023 },
+  { name: "0024_backup_groups.sql", sql: m0024 },
+  { name: "0025_device_hardware.sql", sql: m0025 },
+  { name: "0026_account_deletion.sql", sql: m0026 },
+  { name: "0027_mail_invites.sql", sql: m0027 },
+  { name: "0028_audit_index.sql", sql: m0028 },
 ];
 
 export function statementsOf(m: Migration): string[] {
