@@ -48,6 +48,7 @@ type LayerResult struct {
 	// SkippedBefore: the warnings recorded by the previous push (tells new, unchanged and recovered files apart).
 	SkippedBefore []string
 	Applied       *RestoreResult // merged layers: the merged state was applied locally
+	Changed       []string       // committing rounds: the names of what differs, never values
 	seen          *seenProfile
 	postponed     bool // merged, but the profile changed after it was read: not applied
 }
@@ -312,6 +313,8 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	// A merge that had nothing to add to the head left the base as it was, and this disk without what the head has: a plain
 	// commit on that base would undo it (remove a file that is only missing here, bring back one deleted elsewhere).
 	forced = forced || folded != nil && head != "" && head == base
+
+	res.Changed, _ = changes(cmpM, man)
 
 	// Something goes up: databases the base holds in the newer format go in the form every browser reads (section 77).
 	// What is held stays the base's.

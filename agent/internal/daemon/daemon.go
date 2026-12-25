@@ -2,7 +2,8 @@
 // while the browser runs, does a final merge+push and then applies remote changes when it exits,
 // polls the server while the browser is closed, and guards against the other browser family
 // opening a linked profile. Logs are structured key=value lines holding ids, counts and statuses,
-// never profile content, paths of files or pref values.
+// never profile content or
+// pref values; of what was uploaded they hold the names only (files, settings, add-on ids; DESIGN section 80).
 package daemon
 
 import (
@@ -1075,7 +1076,13 @@ func (d *Daemon) logResults(msg string, m state.Mapping, res []engine.LayerResul
 		if r.Status == engine.StUnchanged {
 			continue
 		}
-		d.log("info", msg, "profile", m.LogicalID, "layer", r.Layer, "status", r.Status, "snapshot", r.Snapshot)
+		kv := []any{"profile", m.LogicalID, "layer", r.Layer, "status", r.Status, "snapshot", r.Snapshot}
+		switch r.Status {
+		case engine.StPushed, engine.StMerged:
+			d.log("info", msg, append(kv, "changed", engine.ChangeList(r.Changed, 200))...)
+		default:
+			d.log("info", msg, kv...)
+		}
 	}
 }
 

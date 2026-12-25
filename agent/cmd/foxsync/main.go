@@ -1117,6 +1117,9 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 					line += map[bool]string{true: "  [local changes]", false: "  [no local changes]"}[*l.Changed]
 				}
 				fmt.Fprintln(out, line)
+				if len(l.Changes) > 0 {
+					fmt.Fprintf(out, "            changed here: %s\n", engine.ChangeList(l.Changes, 0))
+				}
 				if len(l.Deferred) > 0 {
 					fmt.Fprintf(out, "            deferred (browser holds a lock; sent when the browser closes): %s\n", strings.Join(l.Deferred, ", "))
 				}
@@ -1234,6 +1237,9 @@ func printPush(out io.Writer, res []engine.LayerResult) {
 			if r.Applied != nil {
 				fmt.Fprintf(out, "            merged state applied locally; backup %s\n", r.Applied.Backup)
 			}
+		}
+		if (r.Status == engine.StPushed || r.Status == engine.StMerged) && len(r.Changed) > 0 {
+			fmt.Fprintf(out, "            changed: %s\n", engine.ChangeList(r.Changed, 0))
 		}
 	}
 }
