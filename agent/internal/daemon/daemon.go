@@ -546,6 +546,7 @@ func (d *Daemon) engine(ctx context.Context) *engine.Engine {
 			d.setDisabled(err)
 			return nil
 		}
+		d.noteLogin(err)
 		if d.eng != nil {
 			return d.eng // keep the old engine, policy refresh failed
 		}
@@ -617,6 +618,13 @@ func (d *Daemon) setDisabled(err error) {
 	}
 }
 
+// noteLogin tells the tray whether the server still accepts this computer. Other errors say nothing about that.
+func (d *Daemon) noteLogin(err error) {
+	if err == nil || api.IsRejected(err) {
+		_ = d.St.SetRejected(err != nil)
+	}
+}
+
 func (d *Daemon) clearDisabled() {
 	if d.disabledLogged {
 		d.disabledLogged = false
@@ -637,6 +645,7 @@ func (d *Daemon) refreshKeys(ctx context.Context, e *engine.Engine) {
 			d.setDisabled(err)
 			return
 		}
+		d.noteLogin(err)
 		if s := err.Error(); s != d.lastKeyErr {
 			d.lastKeyErr = s
 			d.log("warn", "key refresh failed", "err", err)
@@ -644,6 +653,7 @@ func (d *Daemon) refreshKeys(ctx context.Context, e *engine.Engine) {
 		return
 	}
 	d.lastKeyErr = ""
+	d.noteLogin(nil)
 	d.clearDisabled()
 	if n := e.ReconcileDeleted(ctx); n > 0 {
 		d.dirty = true

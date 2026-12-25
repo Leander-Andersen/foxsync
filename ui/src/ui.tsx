@@ -157,25 +157,43 @@ export function Time({ ms, prefix }: { ms: number | null | undefined; prefix?: s
   );
 }
 
-/** A small button that copies `text` to the clipboard and shows "Copied" for a moment. */
-export function CopyButton({ text, label = "Copy", what }: { text: string; label?: string; what?: string }) {
+/** Puts text on the clipboard. A content blocker can switch the modern call off, so the older one is tried as well. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const t = document.createElement("textarea");
+    t.value = text;
+    t.setAttribute("readonly", "");
+    t.style.cssText = "position:fixed;opacity:0";
+    const had = document.activeElement as HTMLElement | null;
+    (had?.closest("dialog") ?? document.body).appendChild(t);
+    t.select();
+    try {
+      return document.execCommand("copy");
+    } catch {
+      return false;
+    } finally {
+      t.remove();
+      had?.focus();
+    }
+  }
+}
+
+/** A button that copies `text` to the clipboard and says "Copied" for a moment, or that it did not work. */
+export function CopyButton({ text, label = "Copy", what, size = " sm" }: { text: string; label?: string; what?: string; size?: "" | " sm" }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
   const copy = async () => {
-    let ok = false;
-    try {
-      await navigator.clipboard.writeText(text);
-      ok = true;
-    } catch {
-      /* clipboard blocked: the text stays selectable next to the button */
-    }
+    const ok = await copyText(text);
     setState(ok ? "copied" : "failed");
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => setState("idle"), 2500);
   };
   return (
-    <button type="button" class={"btn sm copybtn" + (state === "copied" ? " done" : "")} onClick={copy} aria-label={what ? `${label} ${what}` : label} data-testid="copy-btn">
+    <button type="button" class={"btn" + size + " copybtn" + (state === "copied" ? " done" : "")} onClick={copy} aria-label={what ? `${label} ${what}` : label} data-testid="copy-btn">
       {state === "copied" ? <IconCheck /> : null}
       <span aria-live="polite">{state === "copied" ? "Copied" : state === "failed" ? "Copy failed, select it by hand" : label}</span>
     </button>

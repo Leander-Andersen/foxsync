@@ -92,5 +92,6 @@ free number, its own file and a line here.
 - 84: [The base is the one that was synced](design/84-the-base-is-the-one-that-was-synced.md)
 - 85: [Links in a profile, the crontab, and swapped bookmarks](design/85-links-and-repairs.md)
 - 86: [A history that started over](design/86-a-history-that-started-over.md)
+- 88: [A revoked computer comes back](design/88-a-revoked-computer-comes-back.md)
 - 13a: [Decisions added during phases 4–5](design/13a-decisions-added-during-phases-4-5.md)
 - 13b: [Profile groups in discovery (2026-12)](design/13b-profile-groups-in-discovery.md)
