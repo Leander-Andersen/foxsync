@@ -48,6 +48,8 @@ export interface VariantInfo {
 export interface DeviceInfo {
   id: string;
   name: string;
+  /** the computer's public key (absent from an older server) */
+  pubkey?: string;
   created_at: number;
   last_seen_at: number | null;
   /** when this device last finished a sync cycle (its own report) */
@@ -148,6 +150,11 @@ export interface Overview {
   enrollments: Enrollment[];
   /** local mode only: the linked profiles of this computer */
   local?: LocalMapping[];
+  /** local mode only: this computer is paused; the account pause as this computer last heard of it */
+  paused?: boolean;
+  account_paused?: boolean;
+  /** local mode only: deleted synced profiles this computer unlinked (DESIGN section 24) */
+  notices?: DeletedNotice[];
 }
 
 export interface Snapshot {
@@ -232,9 +239,16 @@ export interface LocalStatus {
   linked: number;
   policy: { version: number; excluded: { match: string; why: string }[]; retention: { keep_all_days: number; keep_daily_days: number } };
 }
-export type SetupStage = "" | "server" | "enroll" | "key" | "recovery" | "profiles";
+export type SetupStage = "" | "server" | "enroll" | "key" | "recovery" | "profiles" | "account";
 export interface OnboardInfo {
-  state: "idle" | "waiting_approval" | "denied" | "expired" | "key_wait" | "done" | "error";
+  state: "idle" | "waiting_approval" | "denied" | "expired" | "key_wait" | "done" | "error" | "revoked" | "other_account";
+  /** the address of this attempt */
+  server?: string;
+  /** this attempt moves a set-up computer to another address */
+  changing?: boolean;
+  /** the account that approved this computer, and for other_account the one its linked profiles belong to */
+  account?: string;
+  old_account?: string;
   user_code?: string;
   approve_url?: string;
   expires_at?: number;
@@ -247,6 +261,7 @@ export interface OnboardInfo {
 export interface SetupState {
   stage: SetupStage;
   server: string;
+  enrolled: boolean;
   device_name: string;
   onboarding: OnboardInfo;
   recovery_key?: string;

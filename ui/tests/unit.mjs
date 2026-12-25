@@ -126,6 +126,8 @@ t("problems: a linked profile waiting for its first transfer, and bookmarks pend
 t("friendlyError words the admin and sign-up errors", () => {
   assert.match(friendlyError(409, "last_identity"), /at least one email/);
   assert.match(friendlyError(409, "last_admin"), /last administrator/);
+  assert.match(friendlyError(400, "invalid_quota_bytes"), /from 100 MiB to 1 PB/);
+  assert.match(friendlyError(404, "no_pending_enrollment"), /last 10 minutes/);
   assert.match(friendlyError(409, "bootstrap_admin"), /server configuration/);
   assert.match(friendlyError(409, "conflict_retry"), /try again/i);
   assert.match(friendlyError(403, "forbidden"), /administrators/);
@@ -136,7 +138,7 @@ t("friendlyError words the admin and sign-up errors", () => {
 t("friendlyError words the quota refusals like the agent does", () => {
   assert.equal(
     friendlyError(429, "quota_exceeded", { quota: "storage_bytes", limit: 20 * 1024 ** 3, used: Math.floor(19.9 * 1024 ** 3) }),
-    "Storage quota reached: 19.9 GB of 20 GB. Delete old profiles or ask the administrator.",
+    "Storage is full (19.9 GB of 20 GB). Delete profiles you no longer need and choose Delete now in the list of deleted profiles, or ask your administrator for more.",
   );
   assert.match(friendlyError(429, "quota_exceeded", { quota: "commits_per_day", limit: 2000, used: 2000, retry_after: 7200 }), /2000 syncs today.*in 2 hours/);
   assert.match(friendlyError(429, "quota_exceeded", {}), /usage limit/);
@@ -210,9 +212,9 @@ t("overview calm line: 'in sync' only when no computer has changes waiting", () 
     return { resolved: cs.length };
   };
   const r = await resolveWithRetry([c("a", "old"), c("b", "old")], run, async () => [c("a", "new"), c("b", "new"), c("z", "new")], (e) => e === stale);
-  assert.deepEqual(r, { resolved: 2 });
+  assert.deepEqual(r, { result: { resolved: 2 }, changed: [] });
   assert.deepEqual(calls, [["old", ["a", "b"]], ["new", ["a", "b"]]]);
-  assert.equal(await resolveWithRetry([c("a", "old")], run, async () => [], (e) => e === stale), null); // resolved elsewhere
+  assert.deepEqual(await resolveWithRetry([c("a", "old")], run, async () => [], (e) => e === stale), { result: null, changed: [] }); // resolved elsewhere
   await assert.rejects(() => resolveWithRetry([c("a", "old")], async () => { throw new Error("boom"); }, async () => [], (e) => e === stale), /boom/);
   await assert.rejects(() => resolveWithRetry([c("a", "old")], run, async () => [c("a", "old")], (e) => e === stale), /stale/); // a second stale answer is an error
   n++;

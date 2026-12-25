@@ -28,7 +28,6 @@ import type {
   Enrollment,
   Overview,
   DeleteProfileResult,
-  DeletedNotice,
   Family,
   PurgeTrashResult,
   RestoreTrashResult,
@@ -246,6 +245,8 @@ export interface LocalBackend extends Backend {
   content(pid: string, layer: string, snapshot?: string): Promise<LayerContent>;
   awaiting(): Promise<AwaitingDevice[]>;
   keys(): Promise<KeyReport>;
+  /** synced profiles deleted on the server (read only; undo is done on the website) */
+  deletedProfiles(): Promise<{ id: string; name: string; deleted_at: number }[]>;
   /** POST (never GET); the answer is the only copy of the keys on the wire and is never cached or logged */
   recoveryKeys(keyId?: string): Promise<RecoveryKeyInfo[]>;
   log(): Promise<string[]>;
@@ -254,7 +255,8 @@ export interface LocalBackend extends Backend {
   createProfile(family: string, name: string, root?: string, onProgress?: (j: JobState) => void): Promise<NewProfileResult>;
   copyProfile(logicalId: string, family: string, name: string, root?: string, onProgress?: (j: JobState) => void): Promise<NewProfileResult>;
   deleteProfile(path: string, confirm: string, onProgress?: (j: JobState) => void, alsoServer?: boolean): Promise<DeleteProfileResult>;
-  notices(): Promise<DeletedNotice[]>;
+  /** end this computer's own pause (CLI: foxsync resume) */
+  resume(): Promise<void>;
   /** "Keep as a normal profile" */
   dismissNotice(id: string): Promise<void>;
   /** "Move to trash" (refused while the browser runs) */
@@ -272,6 +274,11 @@ export interface LocalBackend extends Backend {
   setupStart(server?: string, name?: string): Promise<void>;
   /** a computer the server no longer accepts (revoked): a new approval code; its profiles and keys stay */
   setupAgain(): Promise<void>;
+  /** a set-up computer moves to the server's new address (approved there like a new one); cancel drops it */
+  setupChange(server: string): Promise<void>;
+  setupCancel(): Promise<void>;
+  /** go on with the account that approved this computer: the other account's profiles are unlinked here */
+  setupUseAccount(): Promise<void>;
   /** removes foxsync from this computer; forget: also this computer's place in the account, its settings and keys */
   uninstall(forget: boolean): Promise<UninstallResult>;
   /** ends the local server (after an uninstall) */
@@ -439,8 +446,8 @@ export function makeLocal(): LocalBackend {
     canRead: true,
     async overview() {
       // /keys refreshes the keyring from the server first, so a key shared a moment ago shows up at once
-      const [r, k] = await Promise.all([g<{ remote: Overview; local?: LocalMapping[] | null; keys?: KeyReport | null; checked_at?: number; last_sync_at?: number }>("overview"), g<KeyReport>("keys").catch(() => null)]);
-      return { ...r.remote, enrollments: [], local: r.local ?? [], keys: k ?? r.keys ?? null, checked_at: r.checked_at, last_sync_at: r.last_sync_at };
+      const [r, k, st] = await Promise.all([g<{ remote: Overview; local?: LocalMapping[] | null; keys?: KeyReport | null; checked_at?: number; last_sync_at?: number }>("overview"), g<KeyReport>("keys").catch(() => null), g<LocalStatus>("status").catch(() => null)]);
+      return { ...r.remote, paused: !!st?.paused, account_paused: !!st?.account_paused, notices: st?.notices ?? [], enrollments: [], local: r.local ?? [], keys: k ?? r.keys ?? null, checked_at: r.checked_at, last_sync_at: r.last_sync_at };
     },
     settings: () => g<SyncSettings>("settings"),
     setSettings: (patch) => {
@@ -456,7 +463,7 @@ export function makeLocal(): LocalBackend {
     createProfile: (family, name, root, onProgress) => job<NewProfileResult>("profiles/create", { family, name, root: root ?? "" }, onProgress),
     copyProfile: (logicalId, family, name, root, onProgress) => job<NewProfileResult>("profiles/copy", { logical_id: logicalId, family, name, root: root ?? "" }, onProgress),
     deleteProfile: (path, confirm, onProgress, alsoServer) => job<DeleteProfileResult>("profiles/delete", { path, confirm, also_server: !!alsoServer }, onProgress),
-    notices: async () => (await g<{ notices: DeletedNotice[] }>("notices")).notices,
+    resume: async () => void (await job("resume", {})),
     dismissNotice: async (id) => void (await job("notices/dismiss", { id })),
     trashNotice: (id) => job<{ name: string; trash: string }>("notices/trash", { id }),
     unlink: (path) => job("unlink", { path }),
@@ -506,6 +513,7 @@ export function makeLocal(): LocalBackend {
       return (await g<{ devices: AwaitingDevice[] }>("devices/awaiting")).devices;
     },
     keys: () => g<KeyReport>("keys"),
+    deletedProfiles: async () => (await g<{ profiles: { id: string; name: string; deleted_at: number }[] }>("deleted-profiles")).profiles,
     async recoveryKeys(keyId) {
       return (await p<{ keys: RecoveryKeyInfo[] }>("recovery-key", { key_id: keyId ?? "" })).keys;
     },
@@ -519,6 +527,15 @@ export function makeLocal(): LocalBackend {
     },
     async setupAgain() {
       await p("setup/again", {});
+    },
+    async setupChange(server) {
+      await p("setup/change-server", { server });
+    },
+    async setupCancel() {
+      await p("setup/cancel", {});
+    },
+    async setupUseAccount() {
+      await p("setup/use-account", {});
     },
     uninstall: (forget) => job<UninstallResult>("uninstall", { forget }),
     async shutdown() {

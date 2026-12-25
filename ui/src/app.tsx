@@ -4,7 +4,7 @@ import type { LocalBackend } from "./backend";
 import { attentionCount, liveDevices, missingKeys, problems, tabTitle } from "./derive";
 import { PageHead, Banner, ErrorBox, IconAlert, IconDevices, IconFolder, IconFox, IconGear, IconHome, IconMerge, IconUser, Loading, SignOut, Spinner, Toasts, useAction } from "./ui";
 import { backend, isLocal, local, remote, refresh, setSession, startPolling, useAsync, useOverview, useRoute } from "./store";
-import { familyName } from "./format";
+import { familyName, OPEN_APP } from "./format";
 import type { LocalStatus, Session, UiConfig } from "./types";
 import { Account } from "./views/Account";
 import { Admin } from "./views/Admin";
@@ -119,7 +119,7 @@ function LocalGate({ config }: { config: UiConfig }) {
 function Rejected({ onAgain }: { onAgain: () => void }) {
   const a = useAction();
   return (
-    <Banner level="bad" title="This computer was removed from your account">
+    <Banner level="bad" title="This computer was removed, or was off for more than half a year">
       <p>
         The server no longer accepts it, so nothing syncs here. Connect it again and approve it like a new computer. The profiles linked here, their data and the encryption key stay.
       </p>
@@ -280,7 +280,11 @@ function Shell({ config, status, session, noAccount, reloadSession, onAgain }: {
               <Rejected onAgain={onAgain!} />
             </div>
           )}
-          {!rejected && !noAccount && ov.error && !ov.data && <Banner level="bad" title="Could not load the overview">{ov.error.message}</Banner>}
+          {!rejected && !noAccount && ov.error && !ov.data && (
+            <div style="margin-bottom:12px">
+              <Banner level="bad" title="Could not load the overview">{ov.error.message}</Banner>
+            </div>
+          )}
           {!rejected && !noAccount && ov.error && ov.data && (
             <div style="margin-bottom:12px">
               <Banner level="warn" title="Showing the last data we had">
@@ -291,7 +295,7 @@ function Shell({ config, status, session, noAccount, reloadSession, onAgain }: {
           {isLocal() && <QueuePanel />}
           {!noAccount && isLocal() && <KeyOffers />}
           {!noAccount && isLocal() && <DeletedNotices />}
-          {!noAccount && ov.loading && !ov.data ? <Loading what="Loading profiles and devices…" /> : view}
+          {!noAccount && ov.loading && !ov.data && cur !== "account" ? <Loading what="Loading profiles and devices…" /> : view}
         </main>
       </div>
       <Toasts />
@@ -312,7 +316,7 @@ function NotHere() {
     <div class="empty card">
       <h3>Nothing here</h3>
       <p>
-        That page does not exist{isLocal() ? "" : ", or it is only available in the local app (run foxsync ui on one of your computers)"}. <a href="#/">Back to the overview</a>.
+        That page does not exist{isLocal() ? "" : ", or it is only available in the local app (" + OPEN_APP + " on one of your computers)"}. <a href="#/">Back to the overview</a>.
       </p>
     </div>
   );

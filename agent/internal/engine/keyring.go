@@ -177,6 +177,8 @@ func (e *Engine) RefreshKeys(ctx context.Context) (*KeyReport, error) {
 	if err != nil {
 		return nil, err
 	}
+	// an administrator may merge accounts while this computer stays connected; a new approval is compared elsewhere
+	rememberAccount(e.St, me)
 	ident, err := e.St.DeviceIdentity()
 	if err != nil {
 		return nil, err

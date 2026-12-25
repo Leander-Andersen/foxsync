@@ -1,10 +1,11 @@
 import { useState } from "preact/hooks";
-import { STALE_DAYS, missingKeys } from "../derive";
+import { STALE_DAYS, liveDevices, missingKeys } from "../derive";
 import { fingerprintMatches } from "../fingerprint";
-import { plural } from "../format";
+import { ENROLL_CODE_MINUTES, OPEN_APP, absTime, fingerprint, plural, webAppUrl } from "../format";
 import { backend, isAdmin, isLocal, local, refresh, remote, toast, useAsync, useOverview } from "../store";
 import { KeyId } from "./Account";
-import type { AwaitingDevice, DeviceInfo, ShareResult } from "../types";
+import { EnterKeyHint } from "./RecoveryKey";
+import type { AwaitingDevice, DeviceInfo, Overview, ShareResult } from "../types";
 import { clock } from "../format";
 import { Banner, ConfirmDialog, ErrorBox, IconChevron, InstallCommands, PageHead, Pill, RefreshBar, Time } from "../ui";
 import { GettingStarted } from "./GettingStarted";
@@ -44,7 +45,7 @@ export function Devices() {
           </header>
           <div class="card pad">
             <p>
-              Install foxsync on the new computer with this command. It opens a setup page that shows a code. Type that code here to add the computer to this account. Codes are valid for 15 minutes.
+              Install foxsync on the new computer with this command. It opens a setup page that shows a code. Type that code here to add the computer to this account. Codes are valid for {ENROLL_CODE_MINUTES} minutes.
             </p>
             <InstallCommands origin={location.origin} />
             <p class="row">
@@ -62,7 +63,14 @@ export function Devices() {
       ) : (
         <Banner level="info" title="Approving and revoking happen in the web app">
           For safety these need your Cloudflare Access login, so they are not offered on this computer. Open{" "}
-          {server ? <code>{server}/app/#/devices</code> : "the web app"} to approve a new computer or to revoke one.
+          {webAppUrl(server, "/devices") ? (
+            <a href={webAppUrl(server, "/devices")!} target="_blank" rel="noopener">
+              Devices in the web app
+            </a>
+          ) : (
+            "Devices in the web app"
+          )}{" "}
+          to approve a new computer or to revoke one.
         </Banner>
       )}
 
@@ -91,12 +99,18 @@ export function Devices() {
                     </div>
                   </div>
                   <span class="right row">
-                    {isLocal() ? (
+                    {isLocal() && d.id === st.data?.device_id ? (
+                      <span class="muted small">
+                        This computer: <EnterKeyHint />.
+                      </span>
+                    ) : isLocal() ? (
                       <button class="btn primary" disabled={!w} onClick={() => w && setWrapping(w)} title={w ? undefined : "The server does not list this device as waiting"}>
                         Share key…
                       </button>
                     ) : (
-                      <span class="muted small">Run <code>foxsync ui</code> on an unlocked computer, or enter the recovery key on {d.name}.</span>
+                      <span class="muted small">
+                        Open foxsync on an unlocked computer and share the key under Devices, or open foxsync on {d.name}, go to Account and choose Enter recovery key.
+                      </span>
                     )}
                   </span>
                 </div>
@@ -180,6 +194,7 @@ export function Devices() {
                           <strong>{d.name}</strong>
                         </a>
                         <div class="muted small">added <Time ms={d.created_at} /></div>
+                        {twinMark(ov, d) && <div class="muted small">fingerprint <code data-testid="device-fingerprint">{twinMark(ov, d)}</code></div>}
                       </td>
                       <td data-label="Last seen">
                         <Time ms={d.last_seen_at} />
@@ -259,6 +274,8 @@ export function Devices() {
 }
 
 export function RevokeDialog({ d, onClose, onDone }: { d: DeviceInfo; onClose: () => void; onDone?: () => void }) {
+  const { data: ov } = useOverview();
+  const twin = twinMark(ov, d);
   return (
     <ConfirmDialog
       title={`Revoke "${d.name}"?`}
@@ -272,14 +289,24 @@ export function RevokeDialog({ d, onClose, onDone }: { d: DeviceInfo; onClose: (
         onDone?.();
       }}
     >
+      {twin && (
+        <p data-testid="revoke-fingerprint">
+          Several computers are called {d.name}. This one has the key fingerprint <code>{twin}</code> (on the computer: <code>foxsync status</code>), added {absTime(d.created_at)}.
+        </p>
+      )}
       <ul class="small">
         <li>Its access and refresh tokens stop working immediately. It can no longer upload or download.</li>
         <li>Files already on that computer stay where they are. Its profiles are not deleted.</li>
-        <li>To use it again it has to enroll from scratch and be approved again.</li>
+        <li>To use it again, {OPEN_APP} on it, press Connect this computer again and approve it. Its profiles and keys stay on it.</li>
         <li>The master encryption key is not rotated. If the computer was lost or stolen, treat your synced data as exposed to whoever has its disk.</li>
       </ul>
     </ConfirmDialog>
   );
+}
+
+/** The key fingerprint of a computer whose name another computer of the account also has, else null. */
+function twinMark(ov: Overview | null, d: DeviceInfo): string | null {
+  return d.pubkey && ov && liveDevices(ov).filter((x) => x.name === d.name).length > 1 ? fingerprint(d.pubkey) : null;
 }
 
 const shortKey = (k: string) => k.slice(-8);

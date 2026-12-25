@@ -240,6 +240,13 @@ func (s *Server) manageRoutes(mux *http.ServeMux) {
 		}
 		return s.settingsView(ctx, e)
 	})
+	// end this computer's own pause (the CLI's `foxsync resume`)
+	post(s, mux, "/local-api/resume", "resume", func(ctx context.Context, e *engine.Engine, r *http.Request, in struct{}, p progress) (any, error) {
+		if err := e.St.SetUserPaused(false); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+	})
 	// this computer's own override of "install updates automatically" (stored locally, never sent to the server)
 	type deviceAutoIn struct {
 		Mode string `json:"mode"` // account | always | never

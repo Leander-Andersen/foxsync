@@ -158,7 +158,8 @@ export async function approveSignup(req: Request, env: Env, actor: UserCtx, rawE
   let accountId: string | null = null;
   if (body.account_id !== undefined && body.account_id !== null) accountId = parseUlid(body.account_id as string, "invalid_account_id");
   const sr = await env.DB.prepare("SELECT status FROM signup_requests WHERE email = ?1").bind(email).first<{ status: string }>();
-  if (!sr || sr.status !== "pending") throw new HttpError(404, "no_pending_signup");
+  // a denied request can be approved after all (a mistake), at once: the 24 hours only hold back asking again
+  if (!sr || (sr.status !== "pending" && sr.status !== "denied")) throw new HttpError(404, "no_pending_signup");
   if (await env.DB.prepare("SELECT 1 AS x FROM identities WHERE email = ?1").bind(email).first()) throw new HttpError(409, "identity_exists");
   const now = Date.now();
   let target = accountId;
@@ -168,7 +169,7 @@ export async function approveSignup(req: Request, env: Env, actor: UserCtx, rawE
     stmts.push(
       guard(
         env,
-        `EXISTS (SELECT 1 FROM signup_requests WHERE email = ?1 AND status = 'pending')
+        `EXISTS (SELECT 1 FROM signup_requests WHERE email = ?1 AND status IN ('pending', 'denied'))
          AND NOT EXISTS (SELECT 1 FROM identities WHERE email = ?1) AND EXISTS (SELECT 1 FROM accounts WHERE id = ?2)`,
         email,
         accountId,
@@ -178,14 +179,14 @@ export async function approveSignup(req: Request, env: Env, actor: UserCtx, rawE
     const name = body.name === undefined ? email : validName(body.name, 64);
     target = ulid(now);
     stmts.push(
-      guard(env, "EXISTS (SELECT 1 FROM signup_requests WHERE email = ?1 AND status = 'pending') AND NOT EXISTS (SELECT 1 FROM identities WHERE email = ?1)", email),
+      guard(env, "EXISTS (SELECT 1 FROM signup_requests WHERE email = ?1 AND status IN ('pending', 'denied')) AND NOT EXISTS (SELECT 1 FROM identities WHERE email = ?1)", email),
       env.DB.prepare("INSERT INTO accounts (id, name, created_at) VALUES (?1, ?2, ?3)").bind(target, name, now),
     );
   }
   stmts.push(
     env.DB.prepare("INSERT INTO identities (email, sub, account_id, created_at) VALUES (?1, NULL, ?2, ?3)").bind(email, target, now),
     env.DB.prepare("UPDATE signup_requests SET status = 'approved', decided_at = ?2, decided_by = ?3 WHERE email = ?1").bind(email, now, actor.email),
-    auditStmt(env, actor.email, "signup.approve", email, { account_id: target, new_account: accountId === null }),
+    auditStmt(env, actor.email, "signup.approve", email, { account_id: target, new_account: accountId === null, was_denied: sr.status === "denied" }),
   );
   await guardedBatch(env, stmts);
   return json({ ok: true, account_id: target }, 201);

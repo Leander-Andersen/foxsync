@@ -10,7 +10,7 @@ func TestQuotaError(t *testing.T) {
 	if got, ok := AsQuota(ae); !ok || got.Quota != "storage_bytes" {
 		t.Fatalf("not recognised: %+v", ae)
 	}
-	want := "Storage quota reached: 19.9 GB of 20 GB. Delete old profiles or ask the administrator."
+	want := "Storage is full (19.9 GB of 20 GB). Delete profiles you no longer need and choose Delete now in the list of deleted profiles, or ask your administrator for more."
 	if ae.Error() != want {
 		t.Errorf("message %q", ae.Error())
 	}

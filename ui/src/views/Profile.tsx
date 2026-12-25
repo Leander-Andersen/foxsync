@@ -1,7 +1,7 @@
 import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { variantRows, health, lastSync, type VRow } from "../derive";
-import { absTime, bytes, clock, familyName, plural, shortId } from "../format";
+import { absTime, bytes, clock, familyName, plural, shortId, OPEN_APP } from "../format";
 import { backend, go, isLocal, local, refresh, remote, toast, useAsync, useOverview, useReport, useRoute } from "../store";
 import type { BookmarkNode, Family, JobState, Layer, LayerContent, LocalMapping, ProfileInfo, Snapshot } from "../types";
 import { LAYERS, familiesOf } from "../types";
@@ -25,6 +25,8 @@ import {
 } from "../ui";
 import { VariantState } from "./Overview";
 import { isActive, useQueue, useQueueFinished } from "../queue";
+import { undoDelete } from "./DeletedProfiles";
+import { EnterKeyHint } from "./RecoveryKey";
 import { AddToBrowserDialog, CopyDialog, LinkExistingDialog, UnlinkDialog } from "./Manage";
 import { SyncReportView, runSyncJob } from "../syncrun";
 
@@ -55,19 +57,7 @@ export function Profile({ id }: { id: string }) {
         </p>
         {backend.canAdmin && (
           <p>
-            <button
-              class="btn primary"
-              data-testid="undo-delete"
-              onClick={async () => {
-                try {
-                  await remote().undeleteProfile(gone.id);
-                  await refresh();
-                  toast(`"${gone.name}" is back.`);
-                } catch (e) {
-                  toast((e as Error).message, true);
-                }
-              }}
-            >
+            <button class="btn primary" data-testid="undo-delete" onClick={() => void undoDelete(gone.id, gone.name)}>
               Undo delete
             </button>{" "}
             <a href="#/">Back to all profiles</a>
@@ -88,7 +78,8 @@ export function Profile({ id }: { id: string }) {
     );
   const rows = variantRows(ov, p.id);
   const need = ov.keys?.needs.find((n) => n.profile_id === p.id);
-  const h = health(rows, p);
+  const notLinked = !!ov.notices?.some((n) => n.logical_id === p.id) && !(ov.local ?? []).some((m) => m.logical_id === p.id);
+  const h = notLinked ? { level: "warn" as const, label: "Not linked on this computer", tip: "This profile was deleted and restored. Press Link again above." } : health(rows, p);
   return (
     <>
       <PageHead title={p.name} crumbs={[{ label: "Overview", href: "#/" }, { label: p.name }]} sub={<>Created {absTime(p.created_at).slice(0, 10)}. Id <code>{p.id}</code></>}>
@@ -117,7 +108,7 @@ export function Profile({ id }: { id: string }) {
           onConfirm={async () => {
             await remote().deleteProfile(p.id);
             await refresh();
-            toast(`"${p.name}" was deleted. You can undo this from its page.`);
+            toast(`"${p.name}" was deleted. It is listed under Deleted profiles on the overview.`, false, true, { label: "Undo", run: () => void undoDelete(p.id, p.name) });
             go(`/profile/${p.id}`);
           }}
         >
@@ -134,7 +125,7 @@ export function Profile({ id }: { id: string }) {
 
       {need && (
         <Banner level="warn" title="This computer does not have this profile's encryption key">
-          The profile is encrypted with key <code>{need.key_id.slice(-8)}</code>. Syncing, restoring and reading it are skipped here until the key is shared from a device that has it (Devices, Share key) or you run <code>foxsync unlock --recovery-key -</code>.
+          The profile is encrypted with key <code>{need.key_id.slice(-8)}</code>. Syncing, restoring and reading it are skipped here until the key is shared from a device that has it (Devices, Share key), or with its recovery key: <EnterKeyHint />.
         </Banner>
       )}
       {isLocal() && !need && <LocalActions p={p} />}
@@ -741,7 +732,7 @@ function RemoteContentNote() {
         <h2>Contents</h2>
       </header>
       <Banner level="info" title="The web app cannot read profile content">
-        Everything is end-to-end encrypted, so the server (and this page) only sees ids, sizes and times. To inspect preferences, bookmarks and extensions, run <code>foxsync ui</code> on one of your computers.
+        Everything is end-to-end encrypted, so the server (and this page) only sees ids, sizes and times. To inspect preferences, bookmarks and extensions, {OPEN_APP} on one of your computers.
       </Banner>
     </section>
   );

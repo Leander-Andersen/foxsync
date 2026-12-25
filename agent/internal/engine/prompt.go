@@ -144,9 +144,12 @@ func waitForShare(ctx context.Context, st *state.State, client *api.Client, iden
 				if api.IsAccountDisabled(err) {
 					return false, err
 				}
+				if api.IsRejected(err) {
+					return false, errRemoved
+				}
 				continue
 			}
-			if st.HasKeys() { // confirmed with `foxsync key confirm` in another terminal
+			if haveKey(st, m) { // confirmed with `foxsync key confirm` in another terminal
 				return false, nil
 			}
 			if len(m.Keys) > 0 {

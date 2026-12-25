@@ -807,34 +807,95 @@ func cmdEnroll(ctx context.Context, st *state.State, args []string, in io.Reader
 	if *server == "" {
 		return usageErr("enroll needs --server <origin>")
 	}
-	if *ifNeeded {
-		if cfg, err := st.LoadConfig(); err == nil && cfg.DeviceID != "" && !*force {
-			fmt.Fprintf(out, "This computer is already enrolled as device %s.\n", cfg.DeviceID)
-			return nil
+	f, _ := in.(*os.File)
+	terminal := f != nil && isTTY(f)
+	if cerr == nil && cur.DeviceID != "" && !*force {
+		done, again, err := enrolledAlready(ctx, st, cur, *server, *ifNeeded, terminal, in, out)
+		if done || err != nil {
+			return err
+		}
+		if again {
+			*force = true
+			if *name == "" {
+				*name = cur.DeviceName
+			}
 		}
 	}
 	key := firstNonEmpty(*rk, os.Getenv("FOXSYNC_RECOVERY_KEY"))
 	if *first {
 		fmt.Fprintln(errw, "note: --first-device is ignored; the server tells whether the account already has a key")
 	}
-	if cerr == nil && cur.DeviceID != "" && !*force {
-		// a revoked computer is connected again without --force; its profiles and keys stay
-		if b, err := api.ParseServer(*server); err == nil && b.String() == cur.Server {
-			if rejected, err := engine.LoginRejected(ctx, st); err == nil && rejected {
-				fmt.Fprintln(out, "The server no longer accepts this computer (it was revoked), so it is connected again. Its profiles and keys stay.")
-				*force = true
-				if *name == "" {
-					*name = cur.DeviceName
-				}
-			}
-		}
-	}
-	f, _ := in.(*os.File)
 	return engine.Enroll(ctx, st, engine.EnrollOpts{
 		Server: *server, Name: *name, RecoveryKey: key, FirstDevice: *first, Force: *force,
 		WaitKey: *wait, PollEvery: *poll, In: in, Out: out, Err: errw,
-		Interactive: f != nil && isTTY(f),
+		Interactive: terminal,
 	})
+}
+
+// enrolledAlready decides what `foxsync enroll` does on a computer that is set up: nothing (done), a new approval
+// (again), or go on to the usual refusal. A new approval never sends the stored login to another address.
+func enrolledAlready(ctx context.Context, st *state.State, cur *state.Config, server string, ifNeeded, terminal bool, in io.Reader, out io.Writer) (done, again bool, err error) {
+	base, perr := api.ParseServer(server)
+	if perr != nil {
+		return false, false, engine.AddressError(server)
+	}
+	ask := func(q string) string {
+		fmt.Fprint(out, q)
+		// byte by byte: what follows stays for the key prompt, which needs the terminal itself to hide the key
+		var l []byte
+		for b := make([]byte, 1); len(l) < 100; {
+			if n, err := in.Read(b); n == 0 || err != nil || b[0] == '\n' {
+				break
+			}
+			l = append(l, b[0])
+		}
+		return strings.ToLower(strings.TrimSpace(string(l)))
+	}
+	if base.String() != cur.Server {
+		fmt.Fprintf(out, "This computer is set up with %s, not %s.\n", cur.Server, base.String())
+		if terminal && ask("Move it to the new address? It is approved there like a new computer; profiles and keys stay. [y/N] ") == "y" {
+			return false, true, nil
+		}
+		fmt.Fprintf(out, "The address was not changed. To change it, run: foxsync enroll --server %s\n", base.String())
+		return true, false, nil
+	}
+	// a revoked computer is connected again without --force; its profiles and keys stay
+	if rejected, err := engine.LoginRejected(ctx, st); err == nil && rejected {
+		fmt.Fprintln(out, "The server no longer accepts this computer (it was revoked), so it is connected again. Its profiles and keys stay.")
+		return false, true, nil
+	}
+	if cur.AccountCheck {
+		var other *engine.OtherAccountError
+		switch err := engine.CheckAccount(ctx, st); {
+		case err == nil:
+		case !errors.As(err, &other):
+			return false, false, err
+		default:
+			fmt.Fprintln(out, other.Error())
+			if !terminal {
+				return false, false, errors.New("nothing was changed; run foxsync enroll in a terminal to choose")
+			}
+			switch ask("\n  [1] Connect again, and approve it in the right account\n  [2] Go on with the account \"" + other.Account + "\": the profiles of the other account are unlinked here; browser data stays\nType 1 or 2 (anything else leaves it as it is): ") {
+			case "1":
+				return false, true, nil
+			case "2":
+				if err := engine.UseThisAccount(ctx, st); err != nil {
+					return false, false, err
+				}
+				if err := engine.SetUpKeys(ctx, st, engine.EnrollOpts{In: in, Out: out, Err: out, Interactive: true}); err != nil {
+					return false, false, err
+				}
+				fmt.Fprintln(out, "Done. Link your profiles with: foxsync link")
+				return true, false, nil
+			}
+			return true, false, nil
+		}
+	}
+	if ifNeeded {
+		fmt.Fprintf(out, "This computer is already enrolled as device %s.\n", cur.DeviceID)
+		return true, false, nil
+	}
+	return false, false, nil
 }
 
 // cmdKey handles `foxsync key confirm|pending|codes`. None of them needs a working key, so none opens the engine.
@@ -1604,6 +1665,7 @@ func cmdGUI(ctx context.Context, st *state.State, args []string, out, errw io.Wr
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
+	route := ""
 	if *server != "" {
 		base, err := api.ParseServer(*server)
 		if err != nil {
@@ -1612,6 +1674,10 @@ func cmdGUI(ctx context.Context, st *state.State, args []string, out, errw io.Wr
 		cfg, err := st.LoadConfig()
 		if err != nil {
 			return err
+		}
+		if cfg.DeviceID != "" && cfg.Server != base.String() {
+			route = "/settings" // where the address is changed
+			fmt.Fprintf(out, "This computer is set up with %s, not %s. The address was not changed.\nTo change it: in foxsync, Settings, Change address (or run: foxsync enroll --server %s).\n", cfg.Server, base.String(), base.String())
 		}
 		if cfg.DeviceID == "" && cfg.Server != base.String() {
 			srv := base.String()
@@ -1629,7 +1695,7 @@ func cmdGUI(ctx context.Context, st *state.State, args []string, out, errw io.Wr
 		return err
 	}
 	if *copyLink {
-		url, err := localui.LaunchURLLong(ctx, st, "")
+		url, err := localui.LaunchURLLong(ctx, st, route)
 		if err != nil {
 			return err
 		}
@@ -1641,7 +1707,7 @@ func cmdGUI(ctx context.Context, st *state.State, args []string, out, errw io.Wr
 		}
 		return nil
 	}
-	url, err := localui.LaunchURL(ctx, st, "")
+	url, err := localui.LaunchURL(ctx, st, route)
 	if err != nil {
 		return err
 	}

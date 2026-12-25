@@ -1,8 +1,11 @@
+/** How long an approval code lasts (worker/src/enroll.ts ENROLL_TTL_MS), for the pages that have no expires_at. */
+export const ENROLL_CODE_MINUTES = 10;
+
 /** Human wording for server error codes (pure, unit tested). `extra` is the rest of the JSON error body. */
 const KNOWN: Record<string, string> = {
   profile_not_found: "That profile does not exist (or was deleted).",
   device_not_found: "That device does not exist.",
-  no_pending_enrollment: "No pending enrollment has that code. It may have expired (they last 15 minutes), been approved already, or been typed wrongly.",
+  no_pending_enrollment: `No pending enrollment has that code. It may have expired (they last ${ENROLL_CODE_MINUTES} minutes), been approved already, or been typed wrongly.`,
   invalid_user_code: "That is not a valid code. Codes look like ABCD-2345.",
   unknown_snapshot: "That version no longer exists.",
   cross_site_blocked: "The request was blocked because it did not come from this page.",
@@ -28,7 +31,7 @@ const KNOWN: Record<string, string> = {
   invalid_push_every_min: "Upload interval: choose a whole number of minutes from 1 to 240.",
   invalid_poll_every_min: "Check interval: choose a whole number of minutes from 1 to 60.",
   too_many_wrong_codes: "Too many wrong codes in a short time. Wait ten minutes and try again.",
-  invalid_quota_bytes: "Enter a size between 0 and 1 PB, or clear the field to use the default.",
+  invalid_quota_bytes: "Enter a size from 100 MiB to 1 PB, or clear the field to use the default.",
   quota_below_100_mib: "The limit cannot be smaller than 100 MiB: the next cleanup would remove all older versions of this account.",
   account_has_no_key: "The account has no encryption key yet. Enroll the first device first.",
 };
@@ -51,14 +54,14 @@ export function quotaMessage(extra?: Record<string, unknown>): string {
   const n = (k: string) => (typeof extra?.[k] === "number" ? (extra[k] as number) : 0);
   switch (extra?.quota) {
     case "storage_bytes":
-      return `Storage quota reached: ${quotaBytes(n("used"))} of ${quotaBytes(n("limit"))}. Delete old profiles or ask the administrator.`;
+      return `Storage is full (${quotaBytes(n("used"))} of ${quotaBytes(n("limit"))}). Delete profiles you no longer need and choose Delete now in the list of deleted profiles, or ask your administrator for more.`;
     case "commits_per_day": {
       const s = n("retry_after");
       const wait = s >= 5400 ? `${Math.round(s / 3600)} hours` : s >= 90 ? `${Math.round(s / 60)} minutes` : "a minute";
       return `Daily sync limit reached: ${n("limit")} syncs today.${s > 0 ? ` It resets at midnight UTC (in ${wait}).` : ""}`;
     }
     case "snapshot_rows":
-      return "Snapshot limit reached for this account. Delete old profiles or ask the administrator.";
+      return "Snapshot limit reached for this account. Delete profiles you no longer need and choose Delete now in the list of deleted profiles, or ask your administrator for more.";
   }
   return "A usage limit of this account was reached. Ask the administrator.";
 }

@@ -82,7 +82,10 @@ func mapErr(err error) (int, apiError) {
 	var ce *engine.ConflictError
 	var stale *engine.StaleError
 	var ae *api.APIError
+	var other *engine.OtherAccountError
 	switch {
+	case errors.As(err, &other):
+		return 409, apiError{"other_account", oneLine(other.Error())}
 	case errors.Is(err, errNotEnrolled):
 		return 412, apiError{"not_enrolled", "This device is not set up yet. Open foxsync and follow the setup steps (the command-line equivalent is `foxsync enroll --server <origin>`)."}
 	case errors.Is(err, errLocked):
@@ -293,6 +296,13 @@ func (s *Server) routes(mux *http.ServeMux) {
 	// the keyring as this device sees it, refreshed from the server on each call
 	s.get(mux, "/local-api/keys", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
 		return e.RefreshKeys(ctx)
+	})
+	s.get(mux, "/local-api/deleted-profiles", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
+		ps, err := e.API.ListDeletedProfiles(ctx)
+		if ps == nil {
+			ps = []api.DeletedProfile{}
+		}
+		return map[string]any{"profiles": ps}, err
 	})
 	s.get(mux, "/local-api/devices/awaiting", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
 		d, err := e.API.AwaitingKey(ctx)
