@@ -27,10 +27,10 @@ var RuleKinds = []RuleKind{
 	{"bookmark", "Bookmarks", "Different bookmarks, and different parts of one bookmark, combine. The same bookmark (same id) changed on both: the newest title and address win. Two bookmarks added independently are two bookmarks, even for the same page. A bookmark changed on one computer and deleted on the other is kept, so a deleted bookmark can come back.", ModeAuto},
 	{"look", "Profile look (icon and theme)", "The icon and the theme combine; if both computers changed the same one, the newest change wins.", ModeAuto},
 	{"extension", "Add-ons and their settings", "Each add-on setting is decided on its own: the newest change wins. A newer add-on file brings its own version. An add-on removed on one computer and changed on the other is kept, so an add-on you uninstalled can come back.", ModeAuto},
-	{"extension-data", "Add-on data (what an add-on stores)", "Both computers changed the same add-on data. One copy has to be dropped, so you decide.", ModeAsk},
+	{"extension-data", "Add-on data (what an add-on stores)", "The newest copy wins, on all computers. The last three other copies are kept for up to 90 days, and you can switch to one.", ModeAuto},
 	{"keyed-json", "Containers and file handlers", "Each container and each handler is decided on its own; the newest change wins.", ModeAuto},
 	{"file", "Other files", "The newest file wins.", ModeAuto},
-	{"database", "Database files (.sqlite, .db)", "Both computers changed the same database. One copy has to be dropped, so you decide.", ModeAsk},
+	{"database", "Database files (.sqlite, .db)", "The newest copy wins, on all computers. The last three other copies are kept for up to 90 days, and you can switch to one.", ModeAuto},
 }
 
 // RuleKindOf maps a conflict entry to its rule kind ("" = none, such as the history union).

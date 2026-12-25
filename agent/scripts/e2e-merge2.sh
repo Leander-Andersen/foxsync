@@ -113,7 +113,7 @@ check "still the newest value meanwhile" grep -q '"ask.pref", "B-ask"' $PB/prefs
 $FS conflicts resolve "Main profile" --keep current --all --yes >/dev/null
 check "resolved by hand, none left" bash -c "clean $HOMEB"
 $FS conflicts rules pref auto >/dev/null
-check "databases and add-on data default to ask" bash -c "FOXSYNC_HOME=$HOMEB $FS conflicts rules | grep -E '^(database|extension-data) +ask'  | wc -l | grep -q 2"
+check "databases and add-on data are decided by themselves too" bash -c "FOXSYNC_HOME=$HOMEB $FS conflicts rules | grep -E '^(database|extension-data) +auto'  | wc -l | grep -q 2"
 
 echo "##### 7. 'look push': this computer's look wins even over a newer one"
 A; $FS sync >/dev/null; B; $FS sync >/dev/null
