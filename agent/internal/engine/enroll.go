@@ -357,6 +357,9 @@ func setupKeys(ctx context.Context, st *state.State, client *api.Client, ident *
 			}
 			continue
 		}
+		if !m.Account.HasKey { // the owner started over with a new key while this computer waited (DESIGN section 93)
+			return setupKeys(ctx, st, client, ident, m, nil, o)
+		}
 		if st.HasKeys() { // confirmed meanwhile with `foxsync key confirm` in another terminal
 			return nil
 		}

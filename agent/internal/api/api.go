@@ -613,6 +613,9 @@ type DeletedProfile struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	DeletedAt int64  `json:"deleted_at"` // unix ms
+	// Gone: removed for good (DESIGN section 93). No name, nothing to bring back; listed so that a computer that still
+	// has it linked learns of the delete. Leave these out of any list a person sees.
+	Gone bool `json:"gone,omitempty"`
 }
 
 // ListDeletedProfiles lists the account's soft deleted profiles (read only; only the signed-in user can delete or undo).
