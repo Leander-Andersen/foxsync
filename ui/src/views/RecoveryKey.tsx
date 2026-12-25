@@ -11,20 +11,20 @@ export function EnterKeyHint() {
   return isLocal() ? <a href="#/account?enter=key">Enter recovery key</a> : <>open foxsync on that computer, go to Account and choose Enter recovery key</>;
 }
 
-/** The field and checks of the walkthrough's key step (views/Setup.tsx has its own copy). */
-function RecoveryKeyField({ onDone }: { onDone: () => void }) {
+/** The recovery key field with its checks: the walkthrough's key step and the Account page. */
+export function RecoveryKeyField({ onDone, focus }: { onDone: () => void; focus?: boolean }) {
   const [rk, setRk] = useState("");
   const a = useAction();
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => input.current?.focus(), []);
+  useEffect(() => {
+    if (focus) input.current?.focus();
+  }, []);
   const unlock = async () => {
     const ok = await a.run(async () => {
       await local().setupUnlock(rk.trim());
       return true;
     });
     if (ok) {
-      setRk("");
-      toast("Recovery key accepted. This computer has that key now.");
       onDone();
     }
   };
@@ -46,7 +46,7 @@ function RecoveryKeyField({ onDone }: { onDone: () => void }) {
       </label>
       <p class="muted small">Dashes, spaces and capital letters do not matter.</p>
       {a.error && <ErrorBox error={a.error} what="That recovery key did not work" />}
-      <div class="row" style="margin-top:var(--s3)">
+      <div class="row">
         <button class="btn primary" disabled={a.busy || !rk.trim()} onClick={unlock}>
           {a.busy && <Spinner />} Unlock
         </button>
@@ -70,7 +70,9 @@ export function EnterRecoveryKey({ onDone }: { onDone: () => void }) {
       <h3 style="margin-top:0">Add a key with its recovery key</h3>
       {open ? (
         <RecoveryKeyField
+          focus
           onDone={() => {
+            toast("Recovery key accepted. This computer has that key now.");
             setOpen(false);
             onDone();
           }}
