@@ -7,7 +7,7 @@
 - Test fixtures and examples use made-up names only (Work, Shop, Admin desk, Alice, DESKTOP); real profile, folder and
   computer names never go into the repository.
 - The detailed security and performance review notes of 2026-12-03 are kept by the maintainer, outside the repository;
-  `painpoints.md` keeps the IDs and the status of every finding.
+  `painpoints.md` (deleted later) kept the IDs and the status of every finding.
 - `NOTICE` and `third_party/` carry the SIL OFL 1.1 of the bundled IBM Plex fonts. The README says that
   `foxsync.isame12.no` is the maintainer's server and that self-hosters need their own release signing key.
 
