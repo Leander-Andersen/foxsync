@@ -151,7 +151,7 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 		if c.Committing != nil {
 			c.Committing(manID)
 		}
-		id, err := e.API.Commit(ctx, c.ProfileID, c.Layer, req)
+		id, err := e.commit(ctx, c.ProfileID, c.Layer, req)
 		if err == nil {
 			e.noteCommitted(c.ProfileID, c.Layer, res.Manifest)
 			c.committed(res.Manifest)

@@ -109,7 +109,7 @@ func (e *Engine) commitOver(ctx context.Context, lid, layer string, man *snapsho
 			h := head
 			req.Base = &h
 		}
-		id, err := e.API.Commit(ctx, lid, layer, req)
+		id, err := e.commit(ctx, lid, layer, req)
 		var ae *api.APIError
 		if errors.As(err, &ae) && ae.Status == 409 {
 			continue // someone committed meanwhile: go on top of the new head

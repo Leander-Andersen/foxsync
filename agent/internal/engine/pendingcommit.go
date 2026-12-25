@@ -50,6 +50,7 @@ func (e *Engine) settlePending(ctx context.Context, m state.Mapping, layer, base
 			if err := e.settleReceived(ctx, m, layer, base, man); err != nil {
 				return err
 			}
+			e.St.NoteManifest(cur, s.ManifestBlob)
 			if e.Keys.BlobID(raw) == rec.Snapshot { // a plain push: the snapshot is this computer's own state
 				if err := e.St.SetBase(m.Key(), layer, cur); err != nil {
 					return err

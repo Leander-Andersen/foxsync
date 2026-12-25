@@ -462,7 +462,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 		req.Base = &base
 	}
 	e.notePending(m, l.Name, base, manID, raw)
-	id, err := e.API.Commit(ctx, m.LogicalID, l.Name, req)
+	id, err := e.commit(ctx, m.LogicalID, l.Name, req)
 	if err != nil {
 		var ae *api.APIError
 		if errors.As(err, &ae) && ae.Status == 409 {
