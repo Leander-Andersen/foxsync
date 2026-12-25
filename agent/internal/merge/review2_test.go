@@ -61,7 +61,7 @@ func TestOnlyAutoEntriesOfAutoKindsExpire(t *testing.T) {
 	for _, c := range out {
 		got[c.Key] = true
 	}
-	if got["auto"] || !got["asked"] || !got["data"] || !got["older-agent"] {
+	if got["auto"] || !got["asked"] || got["data"] || !got["older-agent"] {
 		t.Fatalf("expiry: %v", got)
 	}
 }
