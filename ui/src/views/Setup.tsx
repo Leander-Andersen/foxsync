@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { familyName } from "../format";
+import { ENROLL_CODE_MINUTES, familyName } from "../format";
 import { local, useAsync } from "../store";
 import { enqueueAdd } from "../queue";
 import type { Family, LocalProfile, SetupItem, SetupItemResult, SetupState } from "../types";
@@ -339,7 +339,7 @@ function EnrollStep({ st, reload }: { st: SetupState; reload: () => Promise<void
         <CopyButton text={ob.user_code ?? ""} label="Copy code" size="" />
       </div>
       <p class="muted small">
-        <Spinner /> Waiting for approval. This page continues by itself. The code is valid for 15 minutes.
+        <Spinner /> Waiting for approval. This page continues by itself. The code is valid for {ENROLL_CODE_MINUTES} minutes.
       </p>
       {ob.fingerprint && (
         <p class="muted small">
