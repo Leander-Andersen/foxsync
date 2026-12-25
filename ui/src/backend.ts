@@ -120,7 +120,7 @@ function token(): string {
   }
 }
 
-async function http<T>(method: string, url: string, body?: unknown, auth = false): Promise<T> {
+export async function http<T>(method: string, url: string, body?: unknown, auth = false): Promise<T> {
   const headers: Record<string, string> = {};
   // the Worker wants a JSON content type on every mutation, also bodyless POST/DELETE
   if (body !== undefined || method !== "GET") headers["content-type"] = "application/json";
