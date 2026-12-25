@@ -96,3 +96,4 @@ free number, its own file and a line here.
 - 85: [Links in a profile, the crontab, and swapped bookmarks](design/85-links-and-repairs.md)
 - 86: [A history that started over](design/86-a-history-that-started-over.md)
 - 87: [Only what differs is written](design/87-only-what-differs.md)
+- 88: [A revoked computer comes back](design/88-a-revoked-computer-comes-back.md)

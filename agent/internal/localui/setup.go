@@ -28,6 +28,9 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 			s.fail(w, err)
 			return
 		}
+		if s.onb.Again() {
+			stage = engine.StageEnroll
+		}
 		// a stale "done" must not hide a device that lost its key meanwhile: the stage wins
 		out := map[string]any{
 			"stage":       stage,
@@ -57,6 +60,22 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 		}
 		if err := s.onb.Start(in.Server, in.Name); err != nil {
 			s.fail(w, bad("%v", err))
+			return
+		}
+		writeJSON(w, 202, map[string]any{"ok": true})
+	})
+	// a computer the server no longer accepts (revoked) gets a new approval code; its profiles and keys stay
+	mux.HandleFunc("POST /local-api/setup/again", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{}
+		if err := readBody(r, &in); err != nil {
+			s.fail(w, bad("%v", err))
+			return
+		}
+		if err := s.onb.StartAgain(r.Context()); err != nil {
+			if errors.Is(err, engine.ErrStillAccepted) {
+				err = bad("%v", err)
+			}
+			s.fail(w, err)
 			return
 		}
 		writeJSON(w, 202, map[string]any{"ok": true})

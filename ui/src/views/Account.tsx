@@ -4,7 +4,7 @@ import { quotaBytes } from "../errors";
 import { bytes, plural, shortId } from "../format";
 import { isLocal, local, refresh, remote, session, setSession, toast, useAsync, useOverview } from "../store";
 import type { DeviceInfo, Overview, PendingVerifier, RecoveryKeyInfo, Usage } from "../types";
-import { Banner, ConfirmDialog, Dialog, ErrorBox, Loading, PageHead, Pill, Spinner, useAction } from "../ui";
+import { CopyButton, Banner, ConfirmDialog, Dialog, ErrorBox, Loading, PageHead, Pill, Spinner, useAction } from "../ui";
 
 export const KeyId = ({ id }: { id: string }) => (
   <code title={id} class="keyid">
@@ -303,12 +303,10 @@ function RenameAccount({ current, onClose }: { current: string; onClose: () => v
 function ShowRecoveryKey() {
   const [step, setStep] = useState<"closed" | "confirm" | "shown">("closed");
   const [keys, setKeys] = useState<RecoveryKeyInfo[]>([]);
-  const [copied, setCopied] = useState("");
   const a = useAction();
   const hide = () => {
     setStep("closed");
     setKeys([]);
-    setCopied("");
   };
   const reveal = async () => {
     const r = await a.run(() => local().recoveryKeys());
@@ -365,19 +363,7 @@ function ShowRecoveryKey() {
                 {k.key}
               </div>
               <div class="row" style="margin-top:var(--s2)">
-                <button
-                  class="btn"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(k.key);
-                      setCopied(k.key_id);
-                    } catch {
-                      /* select and copy by hand */
-                    }
-                  }}
-                >
-                  {copied === k.key_id ? "Copied" : "Copy"}
-                </button>
+                <CopyButton text={k.key} size="" />
               </div>
             </div>
           ))}

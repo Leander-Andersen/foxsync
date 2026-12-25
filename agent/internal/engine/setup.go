@@ -86,6 +86,7 @@ type Onboarding struct {
 	info   OnboardInfo
 	cancel context.CancelFunc
 	done   chan struct{}
+	again  bool // connect a computer again whose login the server no longer accepts (StartAgain)
 }
 
 func NewOnboarding(st *state.State) *Onboarding {
@@ -127,6 +128,54 @@ func (o *Onboarding) running() bool {
 	default:
 		return true
 	}
+}
+
+// ErrStillAccepted: the server still knows this computer, so there is nothing to connect again.
+var ErrStillAccepted = errors.New("the server still accepts this computer, so it does not need to be connected again")
+
+// LoginRejected asks the server whether it still accepts this computer's login. An error means that it could not be
+// asked, which says nothing about the login.
+func LoginRejected(ctx context.Context, st *state.State) (bool, error) {
+	cfg, err := st.LoadConfig()
+	if err != nil {
+		return false, err
+	}
+	base, err := api.ParseServer(cfg.Server)
+	if err != nil {
+		return false, err
+	}
+	_, err = api.New(base, st.RefreshStore()).Me(ctx)
+	if api.IsRejected(err) {
+		return true, nil
+	}
+	return false, err
+}
+
+// StartAgain connects a computer again that was revoked: a new approval code, a new device identity and login. The
+// linked profiles, the encryption keys and the settings of this computer stay. Nothing on disk changes before the
+// new approval, and it refuses while the server still accepts the present login.
+func (o *Onboarding) StartAgain(ctx context.Context) error {
+	if o.running() {
+		return nil
+	}
+	rejected, err := LoginRejected(ctx, o.St)
+	if err != nil {
+		return err
+	}
+	if !rejected {
+		return ErrStillAccepted
+	}
+	o.mu.Lock()
+	o.again = true
+	o.mu.Unlock()
+	return o.Start("", "")
+}
+
+// Again reports that StartAgain was called and the new approval has not come yet.
+func (o *Onboarding) Again() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.again
 }
 
 var nameRE = regexp.MustCompile(`^[^\x00-\x1f\x7f]{1,100}$`)
@@ -197,10 +246,16 @@ func (o *Onboarding) run(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	if cfg.DeviceID == "" {
+	if again := o.Again(); cfg.DeviceID == "" || again {
+		if name == "" && again {
+			name = cfg.DeviceName
+		}
 		if err := o.enroll(ctx, cfg, base.String(), name); err != nil {
 			return err
 		}
+		o.mu.Lock()
+		o.again = false
+		o.mu.Unlock()
 	}
 	return o.keys(ctx, base.String())
 }

@@ -2,8 +2,8 @@ import { QueuePanel } from "./queuepanel";
 import { useEffect, useState } from "preact/hooks";
 import type { LocalBackend } from "./backend";
 import { attentionCount, liveDevices, missingKeys, problems, tabTitle } from "./derive";
-import { Banner, IconAlert, IconDevices, IconFolder, IconFox, IconGear, IconHome, IconMerge, IconUser, Loading, SignOut, Toasts } from "./ui";
-import { backend, isLocal, local, remote, setSession, startPolling, useAsync, useOverview, useRoute } from "./store";
+import { Banner, ErrorBox, IconAlert, IconDevices, IconFolder, IconFox, IconGear, IconHome, IconMerge, IconUser, Loading, SignOut, Spinner, Toasts, useAction } from "./ui";
+import { backend, isLocal, local, remote, refresh, setSession, startPolling, useAsync, useOverview, useRoute } from "./store";
 import { familyName } from "./format";
 import type { LocalStatus, Session, UiConfig } from "./types";
 import { Account } from "./views/Account";
@@ -94,15 +94,45 @@ function LocalGate({ config }: { config: UiConfig }) {
             setLeft(true);
             setWizard(false);
             st.reload();
+            if (left || !s.stage) void refresh(); // connected again: do not wait for the next poll
           }}
         />
         <Toasts />
       </div>
     );
-  return <Shell config={config} status={s} />;
+  return <Shell config={config} status={s} onAgain={() => setWizard(true)} />;
 }
 
-function Shell({ config, status, session, noAccount, reloadSession }: { config: UiConfig; status: LocalStatus | null; session?: Session; noAccount?: boolean; reloadSession?: () => void }) {
+/** The server no longer accepts this computer (revoked): one button gets a new approval code. */
+function Rejected({ onAgain }: { onAgain: () => void }) {
+  const a = useAction();
+  return (
+    <Banner level="bad" title="This computer was removed from your account">
+      <p>
+        The server no longer accepts it, so nothing syncs here. Connect it again and approve it like a new computer. The profiles linked here, their data and the encryption key stay.
+      </p>
+      {a.error && <ErrorBox error={a.error} what="Could not get an approval code" />}
+      <p style="margin-top:12px">
+        <button
+          class="btn primary"
+          data-testid="connect-again"
+          disabled={a.busy}
+          onClick={async () => {
+            const ok = await a.run(async () => {
+              await local().setupAgain();
+              return true;
+            });
+            if (ok) onAgain();
+          }}
+        >
+          {a.busy && <Spinner />} Connect this computer again
+        </button>
+      </p>
+    </Banner>
+  );
+}
+
+function Shell({ config, status, session, noAccount, reloadSession, onAgain }: { config: UiConfig; status: LocalStatus | null; session?: Session; noAccount?: boolean; reloadSession?: () => void; onAgain?: () => void }) {
   const route = useRoute();
   const ov = useOverview();
   // linked profiles that dropped out of the browser's profile list (this computer only): foxsync lists the ones it made
@@ -126,6 +156,7 @@ function Shell({ config, status, session, noAccount, reloadSession }: { config: 
   const conflictCount = ov.data ? liveDevices(ov.data).reduce((n, d) => n + d.variants.reduce((m, v) => m + (v.conflicts > 0 ? 1 : 0), 0), 0) : 0;
   const devBadge = ov.data ? ov.data.enrollments.length + liveDevices(ov.data).filter((d) => missingKeys(ov.data!, d).length > 0).length : 0;
   const cur = route.parts[0] ?? "";
+  const rejected = !!onAgain && (ov.error as { code?: string } | null)?.code === "server_rejected";
   const NavLink = (p: { href: string; id: string; label: string; icon: any; badge?: number }) => (
     <a href={p.href} aria-current={cur === p.id ? "page" : undefined}>
       <p.icon />
@@ -232,8 +263,13 @@ function Shell({ config, status, session, noAccount, reloadSession }: { config: 
           {session && <SignOut class="sm" />}
         </div>
         <main class="main" id="main">
-          {!noAccount && ov.error && !ov.data && <Banner level="bad" title="Could not load the overview">{ov.error.message}</Banner>}
-          {!noAccount && ov.error && ov.data && (
+          {rejected && (
+            <div style="margin-bottom:12px">
+              <Rejected onAgain={onAgain!} />
+            </div>
+          )}
+          {!rejected && !noAccount && ov.error && !ov.data && <Banner level="bad" title="Could not load the overview">{ov.error.message}</Banner>}
+          {!rejected && !noAccount && ov.error && ov.data && (
             <div style="margin-bottom:12px">
               <Banner level="warn" title="Showing the last data we had">
                 The latest refresh failed: {ov.error.message}

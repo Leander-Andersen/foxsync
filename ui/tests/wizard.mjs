@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { spawn, spawnSync } from "node:child_process";
 import { chromium } from "playwright";
 import { launch } from "./launch.mjs";
 
@@ -65,6 +66,15 @@ await step("the walkthrough is shown on a fresh device, and the approve code wit
   const href = await p1.getByTestId("approve-link").getAttribute("href");
   await snap(p1, "d1-1-approve-code");
   p1.code = code;
+  // a content blocker that switches the clipboard off: the older way still copies, and a real failure is said
+  await p1.evaluate(() => { navigator.clipboard.real = navigator.clipboard.writeText; navigator.clipboard.writeText = () => Promise.reject(new Error("blocked")); });
+  await p1.getByRole("button", { name: "Copy code" }).click();
+  await p1.getByText("Copied", { exact: true }).waitFor();
+  if ((await p1.evaluate(() => navigator.clipboard.readText())) !== code) throw new Error("the code is not on the clipboard");
+  await p1.evaluate(() => { document.execCommand = () => false; });
+  await p1.getByRole("button", { name: "Copy code" }).click();
+  await p1.getByText("Copy failed, select it by hand").waitFor();
+  await p1.evaluate(() => { delete document.execCommand; delete navigator.clipboard.writeText; });
   return /^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code) && href === `${SERVER}/app/#/enroll?code=${code}`;
 });
 await step("clicking the link opens the web approval page with the code filled in; Approve completes the enrollment", async () => {
@@ -201,8 +211,7 @@ await step("device 2 offers both ways to unlock side by side: recovery key and a
   return /^[A-Z2-7]{4}(-[A-Z2-7]{4}){3}$/.test(fp);
 });
 await step("device 1's GUI shows a banner that a device waits for a key, with a Share key button", async () => {
-  await p1.goto(await launch(URL1)); // only the hash differs: reload to run the overview again
-  await p1.reload();
+  await p1.goto(await launch(URL1)); // only the hash differs: the page reloads by itself
   await p1.getByTestId("key-request").waitFor({ timeout: 25_000 });
   await snap(p1, "d1-7-key-request-banner");
   return true;
@@ -375,6 +384,86 @@ await step("a synced profile with nothing linked here: Add to Waterfox on its pa
   if (!wg) throw new Error("Work group not linked in Waterfox");
   return fs.readFileSync(path.join(wg.path, "prefs.js"), "utf8").includes("waterfox.ui.theme");
 });
+
+console.log("##### device 5 is revoked: the page offers the way back, and its profiles stay linked");
+const cfg5 = () => JSON.parse(fs.readFileSync(path.join(HOME5, ".config/foxsync/config.json"), "utf8"));
+const run5 = (...a) => spawnSync(need("WIZ_FS"), a, { env: { ...process.env, FOXSYNC_HOME: HOME5 }, encoding: "utf8", timeout: 60_000 });
+const revoke5 = async () => {
+  const r = await fetch(`${SERVER}/app/api/devices/${cfg5().device_id}`, { method: "DELETE", headers: { "X-Dev-Email": USER, "Content-Type": "application/json", Origin: SERVER } });
+  if (!r.ok) throw new Error("revoke: HTTP " + r.status);
+};
+await step("a one-time link pasted into a tab that already shows foxsync signs that tab in", async () => {
+  const tab = await newPage();
+  await tab.goto(new URL(URL5).origin + "/"); // no code: this tab cannot talk to foxsync
+  await tab.getByText("Cannot talk to foxsync").waitFor();
+  await tab.evaluate((u) => { location.href = u; }, await launch(URL5)); // same page, other fragment: what a paste does
+  await tab.getByRole("link", { name: "Overview" }).waitFor({ timeout: 10_000 });
+  return true;
+});
+const before5 = cfg5();
+const dlog = fs.openSync(path.join(HOME5, "daemon5.log"), "w");
+const daemon5 = spawn(need("WIZ_FS"), ["daemon", "--tick", "1s", "--poll-every", "1s"], { env: { ...process.env, FOXSYNC_HOME: HOME5, FOXSYNC_TEST_RETRY_MS: "500", FOXSYNC_TEST_KEYS_MS: "1000" }, stdio: ["ignore", dlog, dlog] });
+const daemonSays = async (t) => {
+  for (let i = 0; i < 60; i++) {
+    if (fs.readFileSync(path.join(HOME5, "daemon5.log"), "utf8").includes(t)) return true;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error("daemon log lacks: " + t);
+};
+await step("revoked: the overview says so and has the button; the new code works like the first one", async () => {
+  await daemonSays("engine ready");
+  await revoke5();
+  const note = path.join(HOME5, ".local/share/foxsync/rejected.json"); // what the tray reads
+  for (let i = 0; i < 60 && !fs.existsSync(note); i++) await new Promise((r) => setTimeout(r, 500));
+  if (!fs.existsSync(note)) throw new Error("the background sync did not note that this computer was removed");
+  await p5.reload();
+  await p5.getByText("This computer was removed from your account").waitFor();
+  await snap(p5, "d5-4-revoked");
+  await p5.getByTestId("connect-again").click();
+  await p5.getByTestId("approve-code").waitFor();
+  await snap(p5, "d5-5-connect-again-code");
+  if (cfg5().device_id !== before5.device_id) throw new Error("the configuration changed before the approval");
+  if ((await approve((await p5.getByTestId("approve-code").innerText()).trim())) !== 200) throw new Error("approve failed");
+  await p5.getByRole("heading", { name: "You're all set" }).waitFor();
+  await p5.getByRole("button", { name: "Open foxsync" }).click();
+  await p5.getByRole("link", { name: "Overview" }).first().click();
+  await p5.locator("article", { hasText: "Wiz main" }).waitFor({ timeout: 10_000 });
+  await p5.getByText("This computer was removed from your account").waitFor({ state: "detached" });
+  return true;
+});
+await step("connected again: a new device with the same profiles and keys, which syncs; the background sync goes on by itself", async () => {
+  const now = cfg5();
+  if (now.device_id === before5.device_id) throw new Error("same device id");
+  if (now.device_name !== before5.device_name) throw new Error("the name changed: " + now.device_name);
+  if (JSON.stringify(now.mappings.map((m) => [m.path, m.logical_id])) !== JSON.stringify(before5.mappings.map((m) => [m.path, m.logical_id]))) throw new Error("the linked profiles changed");
+  await daemonSays("this computer was connected again");
+  const r = run5("sync");
+  if (r.status !== 0) throw new Error("sync: " + r.stdout + r.stderr);
+  return true;
+});
+await step("a computer that is accepted cannot be connected again by mistake", async () => {
+  const id = cfg5().device_id;
+  const r = run5("enroll");
+  return r.status !== 0 && /already enrolled/.test(r.stderr + r.stdout) && cfg5().device_id === id;
+});
+await step("revoked again: `foxsync enroll` without any option connects it again", async () => {
+  const id = cfg5().device_id;
+  await revoke5();
+  const p = spawn(need("WIZ_FS"), ["enroll"], { env: { ...process.env, FOXSYNC_HOME: HOME5 }, stdio: ["ignore", "pipe", "pipe"] });
+  let out = "";
+  p.stdout.on("data", (d) => (out += d));
+  p.stderr.on("data", (d) => (out += d));
+  const done = new Promise((r) => p.on("exit", r));
+  for (let i = 0; i < 40 && !/enter the code:\s+\S+/.test(out); i++) await new Promise((r) => setTimeout(r, 250));
+  const m = /enter the code:\s+(\S+)/.exec(out);
+  if (!m) throw new Error("no code: " + out);
+  if ((await approve(m[1])) !== 200) throw new Error("approve failed");
+  if ((await done) !== 0) throw new Error(out);
+  const s = run5("sync");
+  if (s.status !== 0) throw new Error("sync: " + s.stdout + s.stderr);
+  return cfg5().device_id !== id && cfg5().mappings.length === before5.mappings.length;
+});
+daemon5.kill("SIGTERM");
 
 for (const [n, p] of [["device 1", p1], ["device 2", p2], ["device 3", p3], ["device 5", p5]]) if (p.errors.length) bad(n + " page errors", new Error(p.errors.join(" | ")));
 for (const c of ctxs) await c.close();

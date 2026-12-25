@@ -151,6 +151,13 @@ func IsCode(err error, status int, code string) bool {
 	return errors.As(err, &ae) && ae.Status == status && ae.Code == code
 }
 
+// ErrTokenReuse: the server saw an old refresh token again and revoked this device.
+var ErrTokenReuse = errors.New("the server revoked this device (refresh token reuse); connect this computer again: foxsync enroll")
+
+// IsRejected reports that the server no longer accepts this computer's login: it was revoked or removed from the
+// account. Only a new approval helps.
+func IsRejected(err error) bool { return errors.Is(err, ErrTokenReuse) || IsStatus(err, 401) }
+
 func IsStatus(err error, status int) bool {
 	var ae *APIError
 	return errors.As(err, &ae) && ae.Status == status
@@ -313,7 +320,7 @@ func (c *Client) accessToken(ctx context.Context, force bool, stale string) (str
 	if status != 200 {
 		ae := parseErr(status, data)
 		if ae.Code == "token_reuse_detected" {
-			return "", errors.New("the server revoked this device (refresh token reuse); re-enroll with foxsync enroll")
+			return "", ErrTokenReuse
 		}
 		return "", ae
 	}

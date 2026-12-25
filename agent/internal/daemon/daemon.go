@@ -113,8 +113,9 @@ type Daemon struct {
 	ws  map[string]*watch
 	eng *engine.Engine
 	// engineAt is when the engine was built (policy refresh)
-	engineAt time.Time
-	notReady bool
+	engineAt  time.Time
+	engDevice string // the device d.eng was opened for
+	notReady  bool
 
 	keysAt         time.Time // last key refresh from the server
 	lastKeyErr     string
@@ -506,6 +507,12 @@ func (d *Daemon) engine(ctx context.Context) *engine.Engine {
 	if d.localHold() {
 		return nil
 	}
+	if d.eng != nil { // connected again (revoked, then approved): the old identity is no use any more
+		if cfg, err := d.St.LoadConfig(); err == nil && cfg.DeviceID != "" && cfg.DeviceID != d.engDevice {
+			d.log("info", "this computer was connected again", "device", cfg.DeviceID)
+			d.eng = nil
+		}
+	}
 	if d.eng != nil && time.Since(d.engineAt) < time.Hour {
 		if d.eng.AdoptNewerPolicy() {
 			d.log("info", "newer sync rules taken over", "version", d.eng.Pol.Version)
@@ -539,6 +546,7 @@ func (d *Daemon) engine(ctx context.Context) *engine.Engine {
 			d.setDisabled(err)
 			return nil
 		}
+		d.noteLogin(err)
 		if d.eng != nil {
 			return d.eng // keep the old engine, policy refresh failed
 		}
@@ -550,7 +558,7 @@ func (d *Daemon) engine(ctx context.Context) *engine.Engine {
 		return nil
 	}
 	d.notReady = false
-	d.eng, d.engineAt = e, time.Now()
+	d.eng, d.engineAt, d.engDevice = e, time.Now(), e.Cfg.DeviceID
 	d.log("info", "engine ready", "device", e.Cfg.DeviceID)
 	return e
 }
@@ -610,6 +618,13 @@ func (d *Daemon) setDisabled(err error) {
 	}
 }
 
+// noteLogin tells the tray whether the server still accepts this computer. Other errors say nothing about that.
+func (d *Daemon) noteLogin(err error) {
+	if err == nil || api.IsRejected(err) {
+		_ = d.St.SetRejected(err != nil)
+	}
+}
+
 func (d *Daemon) clearDisabled() {
 	if d.disabledLogged {
 		d.disabledLogged = false
@@ -630,6 +645,7 @@ func (d *Daemon) refreshKeys(ctx context.Context, e *engine.Engine) {
 			d.setDisabled(err)
 			return
 		}
+		d.noteLogin(err)
 		if s := err.Error(); s != d.lastKeyErr {
 			d.lastKeyErr = s
 			d.log("warn", "key refresh failed", "err", err)
@@ -637,6 +653,7 @@ func (d *Daemon) refreshKeys(ctx context.Context, e *engine.Engine) {
 		return
 	}
 	d.lastKeyErr = ""
+	d.noteLogin(nil)
 	d.clearDisabled()
 	if n := e.ReconcileDeleted(ctx); n > 0 {
 		d.dirty = true

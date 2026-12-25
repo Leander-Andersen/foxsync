@@ -793,6 +793,10 @@ func cmdEnroll(ctx context.Context, st *state.State, args []string, in io.Reader
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
+	cur, cerr := st.LoadConfig()
+	if *server == "" && cerr == nil {
+		*server = cur.Server
+	}
 	if *server == "" {
 		return usageErr("enroll needs --server <origin>")
 	}
@@ -805,6 +809,18 @@ func cmdEnroll(ctx context.Context, st *state.State, args []string, in io.Reader
 	key := firstNonEmpty(*rk, os.Getenv("FOXSYNC_RECOVERY_KEY"))
 	if *first {
 		fmt.Fprintln(errw, "note: --first-device is ignored; the server tells whether the account already has a key")
+	}
+	if cerr == nil && cur.DeviceID != "" && !*force {
+		// a revoked computer is connected again without --force; its profiles and keys stay
+		if b, err := api.ParseServer(*server); err == nil && b.String() == cur.Server {
+			if rejected, err := engine.LoginRejected(ctx, st); err == nil && rejected {
+				fmt.Fprintln(out, "The server no longer accepts this computer (it was revoked), so it is connected again. Its profiles and keys stay.")
+				*force = true
+				if *name == "" {
+					*name = cur.DeviceName
+				}
+			}
+		}
 	}
 	f, _ := in.(*os.File)
 	return engine.Enroll(ctx, st, engine.EnrollOpts{

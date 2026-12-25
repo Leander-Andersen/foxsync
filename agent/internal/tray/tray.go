@@ -282,6 +282,15 @@ func (r *runner) onReady() {
 			lastWaiting = wkey
 		}
 		r.notifyWaiting(waiting)
+		if r.o.St.TakeRejectedNotice() {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				if _, err := notify.Send(ctx, "foxsync: this computer was removed from the account", "Nothing syncs here any more. Open foxsync to connect it again; its profiles stay.", 15*time.Second); err != nil {
+					fmt.Fprintf(r.o.Log, "tray: no desktop notification: %v\n", err)
+				}
+			}()
+		}
 		if s.Kind == KindSyncing || s.Kind == KindSetup {
 			syncNow.Disable()
 		} else {

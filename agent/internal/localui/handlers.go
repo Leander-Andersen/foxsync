@@ -32,6 +32,7 @@ type engineCache struct {
 	e      *engine.Engine
 	at     time.Time
 	keysAt time.Time // last key refresh from /api/me
+	id     string    // the device it was opened for: another one after this computer was connected again
 }
 
 // engine returns an Engine with a fresh copy of the config (the daemon and the CLI change it too).
@@ -48,12 +49,12 @@ func (s *Server) engine(ctx context.Context) (*engine.Engine, error) {
 	}
 	s.eng.mu.Lock()
 	defer s.eng.mu.Unlock()
-	if s.eng.e == nil || time.Since(s.eng.at) > 30*time.Minute || s.eng.e.Cfg.Server != cfg.Server {
+	if s.eng.e == nil || time.Since(s.eng.at) > 30*time.Minute || s.eng.e.Cfg.Server != cfg.Server || s.eng.id != cfg.DeviceID {
 		e, err := engine.Open(ctx, s.St, io_discard{}, io_discard{})
 		if err != nil {
 			return nil, err
 		}
-		s.eng.e, s.eng.at, s.eng.keysAt = e, time.Now(), time.Now()
+		s.eng.e, s.eng.at, s.eng.keysAt, s.eng.id = e, time.Now(), time.Now(), cfg.DeviceID
 	} else if time.Since(s.eng.keysAt) > 30*time.Second {
 		// keys shared to this device since the last request become usable without a restart
 		s.eng.keysAt = time.Now()
@@ -107,10 +108,10 @@ func mapErr(err error) (int, apiError) {
 		return 409, apiError{"stale", stale.Msg}
 	case errors.Is(err, launch.ErrNoBrowser):
 		return 424, apiError{"browser_missing", err.Error()}
+	case api.IsRejected(err):
+		return 502, apiError{"server_rejected", "The server no longer accepts this computer: it was revoked or removed from the account. Connect it again on the overview page (command line: `foxsync enroll`). Its profiles and keys stay."}
 	case errors.As(err, &ae):
 		switch {
-		case ae.Status == 401:
-			return 502, apiError{"server_rejected", "The server no longer accepts this device (revoked or not approved). Enroll again."}
 		case ae.Status == 404:
 			return 404, apiError{"not_found", "The server does not know that item (" + ae.Code + ")."}
 		case ae.Status == 409:
