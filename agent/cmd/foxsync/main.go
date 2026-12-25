@@ -1371,7 +1371,7 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 	opts.EnsureDesktop = func() { ensureDesktop(st, errw) }
 	opts.EnableService = func() error { return enableService(st) }
 	opts.Uninstall = func(ctx context.Context, forget bool, log func(string)) (any, error) {
-		return uninstall.Run(ctx, st, uninstall.Options{Exe: exePath, Forget: forget, Log: log})
+		return uninstall.Run(ctx, st, uninstall.Options{Exe: exePath, Forget: forget, OwnLog: "ui.log", Log: log})
 	}
 	var srv *localui.Server
 	var err error
