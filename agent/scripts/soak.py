@@ -596,7 +596,9 @@ class World:
         rc, out = c.agent("sync")
         ups = sum(int(x) for x in re.findall(r"(\d+) uploaded", out))
         if c.clean and closed and not c.daemon and c.version == "current" and ups:
-            self.note("commit without a cause on %s: %s (%s)" % (c.name, " ".join(re.findall(r"uploaded: (.*)", out)), self.changed(c, before)))
+            old = sorted({x.version for x in self.computers} - {"current"})
+            self.note("commit without a cause on %s: %s (%s)%s" % (c.name, " ".join(re.findall(r"uploaded: (.*)", out)), self.changed(c, before),
+                                                                   " beside " + ", ".join(old) if old else ""))
         c.clean = rc == 0 and closed and not c.daemon and not self.proxy.down
         if closed:
             self.applied_by[c.name] = c.version
@@ -930,7 +932,11 @@ KNOWN = [
     r"without two concurrent changes: firefox file permissions\.sqlite .*\(on \w, v0\.11\.0-b\.[67]\)",   # old versions stay as they are
     r"without two concurrent changes: firefox file places\.sqlite \(on \w, v0\.11\.0-b\.[67]\)",   # histories of two Firefox versions merge since b.8
     r"without two concurrent changes: common pref browser\.startup\.couldRestoreSession\.count \(on \w, v0\.11\.0-b\.6\)",
-    r"without two concurrent changes: common pref browser\.uiCustomization\.state \(on \w, v0\.11\.0-b\.6\)",   # fixed after b.6
+    r"without two concurrent changes: common pref browser\.uiCustomization\.state \(on \w, v0\.11\.0-b\.[67]\)",   # fixed in b.8
+    r"without two concurrent changes: firefox file search\.json\.mozlz4 \(on \w, v0\.11\.0-b\.[67]\)",   # fixed in b.8
+    r"without two concurrent changes: common extension-file \S+\|idb/\S+\.sqlite \(on \w, v0\.11\.0-b\.7\)",   # fixed in b.8
+    # b.6/b.7 drop the labels of the containers when they merge; the next upload puts them back, once
+    r"^commit without a cause on \w: common \(containers\.json\) beside .*v0\.11\.0-b\.[67]",
     r"without two concurrent changes: .*\(on \w, v0\.11\.0-b\.5\)",   # fixed in b.6; old versions stay as they are
 ]
 
