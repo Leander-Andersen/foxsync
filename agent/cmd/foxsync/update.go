@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"foxsync/internal/api"
+	"foxsync/internal/desktop"
 	"foxsync/internal/engine"
 	"foxsync/internal/localui"
 	"foxsync/internal/platform"
@@ -193,6 +194,9 @@ func cmdUpdate(ctx context.Context, st *state.State, args []string, out, errw io
 	switch a.Action {
 	case release.ActUpToDate:
 		fmt.Fprintln(out, "up to date")
+		if !*check {
+			repairStart(st, out)
+		}
 		return nil
 	case release.ActRefused:
 		_, text := targetStatus(a, true)
@@ -236,8 +240,40 @@ func cmdUpdate(ctx context.Context, st *state.State, args []string, out, errw io
 		fmt.Fprintf(out, "updated %s -> %s (previous binary kept as %s; undo with: foxsync update --rollback)\n", res.From, res.To, res.Prev)
 	}
 	localui.Retire(st) // a running GUI server would keep serving the old version
+	repairStart(st, out)
 	restartNote(st, out)
 	return nil
+}
+
+// repairStart puts back what starts foxsync at login (the scheduled task, the tray's entry) when something removed it,
+// and starts the background sync when it does not run. Only for commands the user runs; what the owner removed with
+// foxsync stays removed.
+func repairStart(st *state.State, out io.Writer) {
+	if autoRepairOff() {
+		return
+	}
+	done, err := service.Repair(st, exePath)
+	if err != nil {
+		fmt.Fprintf(out, "%v\n", err)
+	}
+	for _, d := range done {
+		fmt.Fprintln(out, "repaired:", d)
+	}
+	if cfg, err := st.LoadConfig(); err != nil || cfg.DeviceID == "" {
+		return
+	}
+	entries, err := desktop.Ensure(st.Env, exePath, service.OptOut(st.Env, "desktop"))
+	if err != nil {
+		fmt.Fprintf(out, "could not put the login entry back: %v\n", err)
+	}
+	for _, d := range entries {
+		fmt.Fprintln(out, "repaired:", d)
+	}
+	if a, err := service.Ensure(st, exePath, io.Discard); err != nil {
+		fmt.Fprintf(out, "could not start the background sync: %v\n", err)
+	} else if a == service.ActionInstalled || a == service.ActionStartedUnit || a == service.ActionStartedProc {
+		fmt.Fprintln(out, "the background sync was not running; started it")
+	}
 }
 
 // restartNote restarts the systemd user service when that is the install method.

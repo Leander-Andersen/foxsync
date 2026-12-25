@@ -128,6 +128,19 @@ def main():
         check("both programs are still there", os.path.exists(L.EXE) and os.path.exists(L.GUI), os.listdir(L.DIR) if os.path.exists(L.DIR) else "no folder")
         check("the background sync still runs", len(L.daemons()) == 1, L.running())
         check("the task is still there", any(L.task_xml(t) for t in (L.task_name(), "foxsync")))
+        # something took the task and the login entry (as Defender did once): the user's own `foxsync update` is enough
+        since = int(time.time())
+        for name in (L.task_name(), "foxsync"):
+            L.sh(["schtasks", "/Delete", "/TN", name, "/F"])
+        L.sh(["reg", "delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "foxsync tray", "/f"])
+        rc, o = L.sh([L.EXE, "update"])
+        note("foxsync update: " + " | ".join(o.split("\n")))
+        check("foxsync update puts the task back", rc == 0 and bool(L.task_xml(L.task_name())), o)
+        check("foxsync update puts the login entry back", "foxsyncw" in str(L.reg(r"Software\Microsoft\Windows\CurrentVersion\Run", "foxsync tray")), o)
+        t = time.time()
+        while time.time() - t < 90 and not found(since):
+            time.sleep(5)
+        check("Defender found nothing after the repair", not found(since), " / ".join(h[:200] for h in found(since)))
         log = L.DIR + r"\daemon.log"
         if os.path.exists(log):
             for l in open(log, encoding="utf-8", errors="replace").read().splitlines()[-25:]:
