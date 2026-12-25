@@ -6,8 +6,14 @@ import { profileStub } from "../../src/profiles";
 import { claimProfile, deleteNow, finishProfile, KEEP_DELETED_MS, purgeDue } from "../../src/purge";
 import { advanceStartOver, beginStartOver } from "../../src/startover";
 import { blobKey, ulid } from "../../src/util";
-import { ADMIN, WRAPPED, call, enrollDevice, ensureAccount, ensureKey, freshEmail, jsonOf, newProfile, randHex, type Dev } from "./helpers";
+import { ADMIN, WRAPPED, call, enrollDevice as enrollOnly, ensureAccount, ensureKey, freshEmail, jsonOf, newProfile, randHex, type Dev } from "./helpers";
 
+/** Connected as the real program does it: it asks for the account at once and names the keys it holds (none yet). */
+const enrollDevice: typeof enrollOnly = async (...args) => {
+  const d = await enrollOnly(...args);
+  expect((await call("/api/me?held=", { token: d.access })).status).toBe(200);
+  return d;
+};
 const q = (sql: string, ...v: unknown[]) => env.DB.prepare(sql).bind(...v);
 const count = async (sql: string, ...v: unknown[]) => (await q(sql, ...v).first<{ n: number }>())!.n;
 const DAY = 24 * 3600 * 1000;
@@ -340,6 +346,9 @@ describe("start over with a new key", () => {
     const keptKid = (await meOf(b.dev)).keys[0].key_id as string;
     await q("UPDATE accounts SET primary_key_id = ?1 WHERE id = ?2", lostKid, b.acc).run();
     await revoke(b.email, a.dev.deviceId);
+    // after a merge a computer's word about its keys counts again once it has said it anew
+    expect((await status(b.email)).can_start).toBe(false);
+    expect((await call(`/api/me?held=${keptKid}`, { token: b.dev.access })).status).toBe(200);
     const s = await status(b.email);
     expect(s).toMatchObject({ can_start: true, deletes: ["Old account"], keeps: ["Current"] });
     await age();

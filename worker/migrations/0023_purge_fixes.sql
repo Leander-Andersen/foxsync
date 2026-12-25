@@ -11,6 +11,14 @@ ALTER TABLE removed_profiles ADD COLUMN key_id TEXT;
 -- Held by the request that moves a start over on from a waiting computer's poll.
 ALTER TABLE key_resets ADD COLUMN moving_until INTEGER;
 
+-- When a computer last said which keys it holds (GET /api/me?held=), and whether it holds more than it could list.
+-- NULL: never, so its program may be one that cannot say. 0: said before the accounts were merged.
+ALTER TABLE devices ADD COLUMN keys_reported_at INTEGER;
+ALTER TABLE devices ADD COLUMN keys_reported_more INTEGER NOT NULL DEFAULT 0;
+
+-- The check value a copy a computer registered itself was proven against: what an administrator's reset takes back.
+ALTER TABLE device_keys ADD COLUMN proof_hash TEXT;
+
 -- A computer that showed it uses a key. Kept when what showed it goes: an upload that retention folds away, a folder that
 -- was unlinked, a proposal for the check value that was removed.
 CREATE TABLE key_signs (

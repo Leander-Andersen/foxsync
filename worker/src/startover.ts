@@ -1,8 +1,8 @@
 // "Start over with a new key" (DESIGN section 93): the recovery key is lost and no computer has the key any more. What
 // the lost key protects is deleted for good, then a computer can make a new first key.
 //
-// When in doubt it refuses: any sign that a connected computer used the key blocks it, and every connected computer
-// without a sign must be confirmed by the person as not having it.
+// When in doubt it refuses: any sign that a connected computer used the key blocks it, so does a connected computer whose
+// program has not said which keys it holds, and every one without a sign must be confirmed by the person.
 //
 // One batch begins it: from then on the profiles, snapshots and keys are gone for every route, the row in key_resets
 // refuses a new first key, and key_reset_blobs lists the blobs still to be taken from the account. Everything after that
@@ -19,6 +19,8 @@ const CRON_STEPS = 200;
 /** One poll of a waiting computer: a few steps, and not again for a few seconds. */
 const POLL_STEPS = 4;
 const POLL_LEASE_MS = 5000;
+/** How old a computer's word about its keys may be. */
+export const REPORT_MAX_AGE_MS = 30 * 24 * 3600_000;
 /** An upload of a computer that has another key of the account may still be on its way to a commit. */
 const UPLOAD_MS = 3600_000;
 
@@ -38,6 +40,9 @@ const trace = (k: string) => `(EXISTS (SELECT 1 FROM device_keys dk WHERE dk.dev
        OR EXISTS (SELECT 1 FROM device_variants w WHERE w.profile_id = p.id AND w.device_id = d.id)))
   OR EXISTS (SELECT 1 FROM audit_log a WHERE a.actor_email = 'device:' || d.id AND a.action IN ('key.self_register', 'key.self_denied') AND a.target = ${k}.key_id))`;
 
+/** SQL: computer d has not said which keys it holds, not lately, or not all of them (`since` = oldest report that counts). */
+const silent = (since: string) => `(d.keys_reported_at IS NULL OR d.keys_reported_at < ${since} OR d.keys_reported_more != 0)`;
+
 /** SQL: computer d has key k. A sync that succeeded, with nothing telling with which key, counts for every key. */
 const HOLDS = `(${trace("k")} OR (d.last_sync_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM account_keys o WHERE o.account_id = d.account_id AND ${trace("o")})))`;
 
@@ -53,6 +58,8 @@ interface Plan {
   holders: Computer[];
   /** every connected computer: with a lost key, each must be confirmed as not having it */
   connected: (Computer & { last_seen_at: number | null; has_other_key: boolean })[];
+  /** connected computers that cannot be counted as without a lost key: never said, not lately, or not all keys */
+  unknown: (Computer & { why: "never" | "old" | "more" })[];
   /** removed computers that had a lost key */
   removed: (Computer & { revoked_at: number })[];
 }
@@ -65,7 +72,7 @@ async function plan(env: Env, accountId: string): Promise<Plan> {
          JOIN devices d ON d.account_id = k.account_id AND d.revoked_at IS NULL
         WHERE k.account_id = ?1 AND ${HOLDS} ORDER BY d.name, d.id`,
     ).bind(accountId),
-    env.DB.prepare("SELECT id, name, last_seen_at FROM devices WHERE account_id = ?1 AND revoked_at IS NULL ORDER BY name, id LIMIT 500").bind(accountId),
+    env.DB.prepare("SELECT id, name, last_seen_at, keys_reported_at, keys_reported_more FROM devices WHERE account_id = ?1 AND revoked_at IS NULL ORDER BY name, id LIMIT 500").bind(accountId),
   ]);
   const keys = (k!.results as { key_id: string }[]).map((r) => r.key_id);
   const rows = h!.results as { key_id: string; id: string; name: string }[];
@@ -73,7 +80,14 @@ async function plan(env: Env, accountId: string): Promise<Plan> {
   const lost = keys.filter((x) => !held.has(x));
   const holders = [...new Map(rows.map((r) => [r.id, { id: r.id, name: r.name }])).values()];
   const has = new Set(holders.map((x) => x.id));
-  const connected = (c!.results as { id: string; name: string; last_seen_at: number | null }[]).map((d) => ({ ...d, has_other_key: has.has(d.id) }));
+  const rowsOf = c!.results as { id: string; name: string; last_seen_at: number | null; keys_reported_at: number | null; keys_reported_more: number }[];
+  const connected = rowsOf.map((d) => ({ id: d.id, name: d.name, last_seen_at: d.last_seen_at, has_other_key: has.has(d.id) }));
+  const since = Date.now() - REPORT_MAX_AGE_MS;
+  const unknown: Plan["unknown"] = [];
+  for (const d of lost.length ? rowsOf : []) {
+    const why = d.keys_reported_at === null ? "never" : d.keys_reported_at < since ? "old" : d.keys_reported_more ? "more" : null;
+    if (why) unknown.push({ id: d.id, name: d.name, why });
+  }
   let removed: Plan["removed"] = [];
   if (lost.length) {
     removed = (
@@ -87,7 +101,7 @@ async function plan(env: Env, accountId: string): Promise<Plan> {
         .all<{ id: string; name: string; revoked_at: number }>()
     ).results;
   }
-  return { keys, lost, holders, connected, removed };
+  return { keys, lost, holders, connected, unknown, removed };
 }
 
 const running = async (env: Env, accountId: string) =>
@@ -108,9 +122,10 @@ export async function startOverStatus(env: Env, accountId: string): Promise<Resp
     running: await running(env, accountId),
     account_name: acc?.name ?? "",
     has_key: p.keys.length > 0,
-    can_start: p.lost.length > 0,
+    can_start: p.lost.length > 0 && p.unknown.length === 0,
     holders: p.holders,
-    confirm: p.lost.length > 0 ? p.connected : [],
+    unknown: p.unknown,
+    confirm: p.lost.length > 0 && p.unknown.length === 0 ? p.connected : [],
     removed: p.removed,
     deletes: p.lost.length > 0 ? results.filter((r) => r.lost).map((r) => r.name) : [],
     keeps: results.filter((r) => !r.lost).map((r) => r.name),
@@ -123,6 +138,7 @@ export async function beginStartOver(env: Env, accountId: string, actorEmail: st
   const p = await plan(env, accountId);
   if (p.keys.length === 0) throw new HttpError(409, "nothing_to_start_over");
   if (p.lost.length === 0) throw new HttpError(409, "key_not_lost", { computers: p.holders.map((h) => h.name) });
+  if (p.unknown.length) throw new HttpError(409, "computers_cannot_say", { computers: p.unknown.map((d) => d.name) });
   // the person said of exactly these computers that they do not have the key
   const said = new Set(withoutKey);
   const unconfirmed = p.connected.filter((d) => !said.has(d.id));
@@ -143,11 +159,13 @@ export async function beginStartOver(env: Env, accountId: string, actorEmail: st
        AND NOT EXISTS (SELECT 1 FROM account_keys k JOIN devices d ON d.account_id = k.account_id AND d.revoked_at IS NULL
                         WHERE k.account_id = ?1 AND k.key_id IN (SELECT value FROM json_each(?2)) AND ${HOLDS})
        AND (SELECT COUNT(*) FROM devices WHERE account_id = ?1 AND revoked_at IS NULL) = json_array_length(?4)
-       AND NOT EXISTS (SELECT 1 FROM devices WHERE account_id = ?1 AND revoked_at IS NULL AND id NOT IN (SELECT value FROM json_each(?4)))`,
+       AND NOT EXISTS (SELECT 1 FROM devices WHERE account_id = ?1 AND revoked_at IS NULL AND id NOT IN (SELECT value FROM json_each(?4)))
+       AND NOT EXISTS (SELECT 1 FROM devices d WHERE d.account_id = ?1 AND d.revoked_at IS NULL AND ${silent("?5")})`,
       accountId,
       lost,
       p.keys.length,
       confirmed,
+      now - REPORT_MAX_AGE_MS,
     ),
     env.DB.prepare("INSERT INTO key_resets (account_id, started_at, actor, full) VALUES (?1, ?2, ?3, ?4)").bind(accountId, now, actorEmail, full),
     full
@@ -236,7 +254,10 @@ export async function advanceStartOver(env: Env, accountId: string, budget: Budg
   if (!reset) return true;
   // 1. the snapshot rows of the removed profiles, so that they name no blob any more
   const { results: pending } = await env.DB.prepare("SELECT id FROM removed_profiles WHERE account_id = ?1 AND done = 0").bind(accountId).all<{ id: string }>();
-  for (const { id } of pending) if (!(await finishProfile(env, id, budget))) return false;
+  for (const { id } of pending) {
+    if (budget.steps <= 0 || !(await finishProfile(env, id, budget))) return false;
+    budget.steps--; // one without versions costs calls too
+  }
   // 2. the blobs
   let after = "";
   for (;;) {
