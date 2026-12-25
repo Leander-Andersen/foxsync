@@ -296,12 +296,17 @@ export function planAccount(snaps: ModelSnap[], events: ModelEvent[], rules: Rul
     else if (m >= 0 && m < prunable.length) bucket[m]! += sizes[b]!;
     if (inHead[b]) headBytes += sizes[b]!;
   }
+  // The limit step plans against what the snapshots reference, not against used_bytes: uploads that were never committed
+  // are counted there until the GC drops them after a day, and removing history cannot free them.
+  let referenced = 0;
+  for (let b = 0; b < sizes.length; b++) if (maxRank[b]! !== -2) referenced += sizes[b]!;
+  const kept = referenced - freedByRetention;
   freedByRetention = Math.min(freedByRetention, usedBytes);
   const used1 = usedBytes - freedByRetention;
   let k = 0;
   let freedByLimit = 0;
-  if (limitBytes !== null && used1 > limitBytes) {
-    while (k < prunable.length && used1 - freedByLimit > limitBytes) {
+  if (limitBytes !== null && kept > limitBytes) {
+    while (k < prunable.length && kept - freedByLimit > limitBytes) {
       freedByLimit += bucket[k]!;
       k++;
     }

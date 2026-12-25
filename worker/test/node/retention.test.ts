@@ -255,3 +255,19 @@ describe("growth and projection helpers", () => {
     expect(fullBy(0, 5 * 365, 1, now)).not.toBeNull();
   });
 });
+
+describe("uploads that were never committed", () => {
+  it("do not make the storage limit remove history", () => {
+    const snaps: ModelSnap[] = [];
+    const events: ModelEvent[] = [];
+    for (let i = 0; i < 5; i++) {
+      snaps.push({ id: "s" + i, profile_id: "p", layer: "common", created_at: i * 1000, ref_parent: i ? "s" + (i - 1) : null, ref_base: i ? 0 : 1, manifest_blob: "m" + i, manifest_size: 1, head: i === 4 });
+      events.push({ snapshot_id: "s" + i, blob_id: "b" + i, dead: 0, size: 10 });
+      if (i) events.push({ snapshot_id: "s" + i, blob_id: "b" + (i - 1), dead: 1, size: 0 });
+    }
+    // 55 bytes are referenced and 50 more wait for the GC; the limit is 60
+    expect(planAccount(snaps, events, OFF, 60, 105).limitRemove).toEqual([]);
+    // over the limit by what is referenced: the oldest go, and only as many as that needs
+    expect(planAccount(snaps, events, OFF, 40, 105).limitRemove).toEqual(["s0", "s1"]);
+  });
+});
