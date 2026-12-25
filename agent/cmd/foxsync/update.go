@@ -164,6 +164,7 @@ func cmdUpdate(ctx context.Context, st *state.State, args []string, out, errw io
 		}
 		return nil
 	}
+	u.Restore = true // the user asked: put a removed window-less program back
 	m, err := u.Fetch(ctx)
 	if err != nil {
 		if errors.Is(err, release.ErrPlaceholderKey) {
@@ -230,7 +231,7 @@ func cmdUpdate(ctx context.Context, st *state.State, args []string, out, errw io
 	if res.OnDisk {
 		fmt.Fprintf(out, "%s is already installed on disk\n", res.To)
 	} else if a.Repair {
-		fmt.Fprintf(out, "repaired: both programs are %s again (an earlier update or roll back was not complete)\n", res.To)
+		fmt.Fprintf(out, "repaired: both programs are %s again (a program was missing, or an earlier update or roll back was not complete)\n", res.To)
 	} else {
 		fmt.Fprintf(out, "updated %s -> %s (previous binary kept as %s; undo with: foxsync update --rollback)\n", res.From, res.To, res.Prev)
 	}
@@ -326,6 +327,7 @@ func updateInfo(ctx context.Context, st *state.State) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	u.Restore = true // the GUI offers the same repair as foxsync update
 	info := map[string]any{"dev": release.IsDev(version), "signing_configured": true}
 	m, err := u.Fetch(ctx)
 	if err != nil {

@@ -195,6 +195,32 @@ func TestAssessReportsABrokenPairAsAnInstall(t *testing.T) {
 	}
 }
 
+// A fresh install has no pair marker. When an antivirus program removed foxsyncw.exe, foxsync update (Restore) puts it
+// back although foxsync.exe is at the target version; the background sync (no Restore) leaves it.
+func TestUpdatePutsARemovedWindowlessProgramBackWithoutAMarker(t *testing.T) {
+	u, f, dir := winSetup(t)
+	u.Server = serveWindows(t, f, mz("new-console"), mz("new-gui"), false)
+	u.Current = "0.0.2"
+	m, err := u.Fetch(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	gui := filepath.Join(dir, "foxsyncw.exe")
+	if err := os.Remove(gui); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := u.Assess(m); err != nil || a.Action != ActUpToDate {
+		t.Fatalf("the background sync: %+v %v", a, err)
+	}
+	u.Restore = true
+	if a, err := u.Assess(m); err != nil || !a.Installs() || !a.Repair {
+		t.Fatalf("asked by the user: %+v %v", a, err)
+	}
+	if res, err := u.Apply(context.Background(), m, false); err != nil || !res.Updated || content(t, gui) != string(mz("new-gui")) {
+		t.Fatalf("not put back: %+v %v", res, err)
+	}
+}
+
 // A repair that does not hold (the marker cannot be written, or antivirus takes foxsyncw.exe away again) must be an
 // error, not "updated": the daemon restarts after an update and would otherwise repair, restart and repair forever.
 func TestRepairThatDoesNotHoldIsAnError(t *testing.T) {

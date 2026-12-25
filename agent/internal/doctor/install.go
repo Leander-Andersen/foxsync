@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -127,6 +128,8 @@ func (r *run) checkInstall(cfg *state.Config) {
 		}
 	}
 
+	r.checkBackgroundProgram()
+
 	if cfg == nil {
 		why := "foxsync's settings file cannot be read."
 		for _, id := range []string{"install.background_sync", "install.autostart"} {
@@ -170,6 +173,26 @@ func (r *run) checkInstall(cfg *state.Config) {
 		running = startedVersion(e.St) // the program cannot be asked here; its own log says what it is
 	}
 	r.checkTooOld(running)
+}
+
+// checkBackgroundProgram: on Windows the logon task, the tray and the Start menu start the window-less program next to
+// foxsync.exe. An antivirus program that removes it usually leaves foxsync.exe, which then has to say so.
+func (r *run) checkBackgroundProgram() {
+	const id = "install.background_program"
+	e := r.env
+	if e.GOOS != "windows" || !strings.EqualFold(filepath.Base(platform.ConsoleExeFor(e.Exe)), "foxsync.exe") {
+		return
+	}
+	p := platform.GUIPath(e.Exe)
+	switch _, err := os.Stat(p); {
+	case err == nil:
+		r.pass(id, GInstall, "", "The program that runs in the background ("+platform.GUIName+") is there.")
+	case errors.Is(err, os.ErrNotExist):
+		r.fail(id, GInstall, "", "The program that runs in the background is missing ("+p+"). An antivirus program may have removed it.",
+			"Look at the protection history of your antivirus program. To put it back: run foxsync update, then foxsync install-service and foxsync install-desktop (if it stays missing, run the installer again).")
+	default:
+		r.unchecked(id, GInstall, "", "the program that runs in the background cannot be looked at ("+short(err)+").")
+	}
 }
 
 // startedVersion is the version in the background sync's newest "daemon started" line.
