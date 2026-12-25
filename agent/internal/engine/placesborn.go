@@ -52,7 +52,7 @@ func (e *Engine) placesStartedOver(ctx context.Context, m state.Mapping, st *sna
 		_, over = man.Files["places.sqlite"]
 	} else if born == "" {
 		return nil
-	} else if s, err := e.getSnapshot(ctx, base); err == nil {
+	} else if s, err := e.API.GetSnapshot(ctx, base); err == nil {
 		// one that foxsync put there, from another computer, is older than the snapshot it came in
 		over = st.Bookmarks.Nodes["root________"].Added/1000 > s.CreatedAt
 	} else if !IsLostBase(err) {

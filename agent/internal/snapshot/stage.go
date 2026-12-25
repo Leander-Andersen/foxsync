@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -553,8 +554,6 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 		if len(cacheUUIDs) > 0 && extStorageExcluded(pol, cacheUUIDs, rel) != nil {
 			return nil
 		}
-		mu.Lock()
-		defer mu.Unlock()
 		return s.skipLink(rel, target)
 	}
 	err = walk(profileDir, pol, false, link, func(rel, abs string, fi fs.FileInfo, res policy.Result) error {
