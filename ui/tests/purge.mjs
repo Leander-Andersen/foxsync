@@ -1,10 +1,12 @@
 // The pages of DESIGN section 93 on the real website against a local Worker. Driven by agent/scripts/e2e-startover.sh:
-// PG_PHASE = deletenow | held | accept | startover. PG_HELD: computers the page must name as having the key;
+// PG_PHASE = deletenow | held | accept | silent | startover | keystep | pause.
+// keystep opens the local app (PG_LOCAL: its session address) and expects a new recovery key, another than PG_OLD_KEY. PG_SILENT: computers that cannot say. PG_HELD: computers the page must name as having the key;
 // PG_REMOVED: removed computers it must list; PG_TICK: computers to tick. All comma separated.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
+import { launch } from "./launch.mjs";
 
 const need = (k) => process.env[k] ?? (console.error("missing env " + k), process.exit(2));
 const list = (k) => (process.env[k] ?? "").split(",").filter(Boolean);
@@ -91,6 +93,41 @@ if (PHASE === "accept") {
   await step("holding Accept takes its value", async () => {
     await hold(box.getByRole("button", { name: "Accept" }), 3400);
     await box.waitFor({ state: "detached" });
+  });
+}
+if (PHASE === "silent") {
+  await open();
+  await step("not offered while a computer cannot say which keys it has, and why", async () => {
+    const t = await page.getByTestId("new-key-silent").innerText();
+    return list("PG_SILENT").every((n) => t.includes(n + " runs an older foxsync that cannot say whether it has the key")) && (await button.count()) === 0;
+  });
+  await shot(TAG);
+}
+if (PHASE === "keystep") {
+  await page.goto(await launch(need("PG_LOCAL"), "/"));
+  await step("opening foxsync there leads to a new recovery key", async () => {
+    const box = page.getByTestId("recovery-key");
+    await box.waitFor();
+    const k = (await box.innerText()).trim();
+    return k.startsWith("fsrk1") && k !== need("PG_OLD_KEY");
+  });
+  await shot("key-step-new-key");
+}
+if (PHASE === "pause") {
+  // a start over that cannot move (the server holds a file): the server's answers are stood in for
+  let posts = 0;
+  await page.route("**/app/api/start-over", (route) => {
+    const post = route.request().method() === "POST";
+    if (post) posts++;
+    const body = post ? { ok: true, running: true } : { running: true, account_name: "x", has_key: true, can_start: false, holders: [], unknown: [], confirm: [], removed: [], deletes: [], keeps: [] };
+    return route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+  });
+  await page.goto(SERVER + "/app/#/account");
+  await page.getByTestId("new-key-working").waitFor();
+  await step("the page pauses longer and longer between its requests", async () => {
+    await page.waitForTimeout(6000);
+    console.log("    requests in 6 s: " + posts);
+    return posts >= 2 && posts <= 6;
   });
 }
 if (PHASE === "startover") {

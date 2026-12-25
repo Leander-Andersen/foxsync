@@ -18,6 +18,7 @@ cleanup() {
   f=$HOMEA/.local/share/foxsync/ui-session.json
   [ -s $f ] && kill -TERM "$(python3 -I -c "import json;print(json.load(open('$f'))['pid'])")" 2>/dev/null
   [ -n "${APID:-}" ] && kill -TERM $APID 2>/dev/null
+  [ -n "${CPID:-}" ] && kill -TERM $CPID 2>/dev/null
 }
 trap cleanup EXIT
 # page <phase> [VAR=value ...]
@@ -124,6 +125,19 @@ CODE=$(grep -o 'code:  [A-Z0-9-]*' $SCR/enrollA3.out | awk '{print $2}')
 app_api $ADMIN_EMAIL POST /app/api/enrollments/approve "{\"user_code\":\"$CODE\"}" >/dev/null
 check "A waits for the key" wait_for 20 grep -q "Waiting up to" $SCR/enrollA3.out
 
+echo "##### a computer with an older foxsync cannot say which keys it has"
+old_agent v0.12.0-b.5 $SCR/foxsync-old || { echo "cannot build the old agent"; exit 1; }
+mkdir -p $SCR/machC
+FOXSYNC_HOME=$SCR/machC $SCR/foxsync-old enroll --server $SERVER --name machine-C --poll-interval 1s > $SCR/enrollC.out 2>&1 < /dev/null &
+CPID=$!
+wait_for 20 grep -q 'code:  ' $SCR/enrollC.out
+CODE=$(grep -o 'code:  [A-Z0-9-]*' $SCR/enrollC.out | awk '{print $2}')
+app_api $ADMIN_EMAIL POST /app/api/enrollments/approve "{\"user_code\":\"$CODE\"}" >/dev/null
+check "C waits for the key" wait_for 20 grep -q "Waiting up to" $SCR/enrollC.out
+page silent PG_SILENT=machine-C PG_TAG=older-program
+kill -TERM $CPID 2>/dev/null; wait $CPID 2>/dev/null; CPID=
+revoke $SCR/machC
+
 echo "##### start over on the website"
 page startover PG_REMOVED=machine-A,machine-B PG_TICK=machine-A PG_TAG=start-over
 wait $APID; ARC=$?; APID=
@@ -195,6 +209,19 @@ check "it is another key again" test "$(stage recovery_key)" != "$NEW_KEY" -a -n
 GONE=$(local_api GET deleted-profiles); echo "local deleted-profiles: $GONE"
 check "there are tombstones" test "$(db d1 "select count(*) from removed_profiles")" != 0
 check "the local app lists no profile that is removed for good" python3 -I -c 'import json,sys; sys.exit(0 if json.loads(sys.argv[1])["profiles"]==[] else 1)' "$GONE"
+echo "##### A stays connected while its key goes (as after a start over it was ticked for): it gets to the key step by itself"
+THIRD=$(stage recovery_key); K3=$(stage key_id)
+local_api POST setup/recovery-confirm '{}' >/dev/null; local_api POST setup/finish '{}' >/dev/null
+W="$(cd "$H/../../worker" && pwd)"
+(cd "$W" && node_modules/.bin/wrangler d1 execute DB --local --persist-to "$FOXSYNC_E2E_WRANGLER_STATE" --command "delete from device_keys where key_id='$K3'; delete from account_keys where key_id='$K3'; update accounts set primary_key_id=null where id='$ACC'") >$SCR/d1.out 2>&1 || { cat $SCR/d1.out; bad "could not take the key away in the local database"; }
+local_api GET keys >/dev/null   # what the open app asks; background sync does the same every minute
+check "A is in the key step" is_stage key
+page keystep PG_LOCAL="$(session_url $HOMEA)" PG_OLD_KEY="$THIRD"
+check "A made the next key without being removed and connected again" test "$(stage stage)" = recovery -a "$(stage recovery_key)" != "$THIRD"
+
+echo "##### the page does not ask without a pause while the server cannot go on"
+page pause
+
 export FOXSYNC_HOME=$O
 check "the other account still syncs" bash -c "$FS push >$SCR/pushO.out 2>&1 && $FS pull >>$SCR/pushO.out 2>&1"
 finish

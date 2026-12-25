@@ -15,10 +15,19 @@ export function NewKey() {
 
 const list = (names: string[]) => names.join(", ");
 
+const cannotSay = {
+  never: "runs an older foxsync that cannot say whether it has the key. Open foxsync there and let it update, or remove it if it no longer works.",
+  old: "has not said lately whether it has the key. Open foxsync there, or remove it if it no longer works.",
+  more: "holds more keys than it can report, so it cannot say whether it has the lost one. Show the recovery key there, or remove it.",
+};
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 function message(e: unknown): string {
   const x = e as ApiError;
   if (x.code === "name_mismatch") return "That is not the name of this account. Nothing was deleted.";
   if (x.code === "key_not_lost") return `${list((x.extra?.computers as string[]) ?? [])} has the key, so it is not lost. Nothing was deleted.`;
+  if (x.code === "computers_cannot_say") return `${list((x.extra?.computers as string[]) ?? [])} cannot say whether it has the key. Nothing was deleted.`;
   if (x.code === "conflict_retry") return "Something about the account changed meanwhile. Nothing was deleted; check the list and try again.";
   if (x.code === "computers_not_confirmed") return `The computers of this account changed meanwhile. Nothing was deleted; check the list and tick again.`;
   if (x.code === "nothing_to_start_over") return "There is no key to replace any more.";
@@ -40,7 +49,11 @@ function Web() {
     setError(null);
     try {
       let r = await purgeApi.startOver(name, without);
-      while (r.running) r = await purgeApi.startOver();
+      // a growing pause: a file the server cannot remove just now is waited for, not asked about without end
+      for (let wait = 500; r.running; wait = Math.min(wait * 2, 8000)) {
+        await sleep(wait);
+        r = await purgeApi.startOver();
+      }
       setDone({ kept });
       await refresh();
     } catch (e) {
@@ -97,7 +110,7 @@ function Web() {
     <details class="block newkey" data-testid="new-key" open={!!error}>
       <summary>Lost your recovery key?</summary>
       <div class="card pad stack">
-        {s.can_start ? <Offer s={s} key={attempt} onStart={(name, without) => void run(s.holders.length > 0, name, without)} /> : <NotLost s={s} />}
+        {s.unknown.length > 0 ? <CannotSay s={s} /> : s.can_start ? <Offer s={s} key={attempt} onStart={(name, without) => void run(s.holders.length > 0, name, without)} /> : <NotLost s={s} />}
         {error && (
           <div role="alert">
             <Banner level="bad" title="Not started">
@@ -122,6 +135,24 @@ function NotLost({ s }: { s: StartOverStatus }) {
       </p>
       <p>
         Only if {one ? "that computer no longer works" : "those computers no longer work"}, remove {one ? "it" : "them"} on <a href="#/devices">Devices</a> first, then come back here. {LOST_BY_REMOVING}
+      </p>
+    </>
+  );
+}
+
+function CannotSay({ s }: { s: StartOverStatus }) {
+  return (
+    <>
+      <p>Not yet: before anything is deleted, every computer of this account has to have said which keys it holds.</p>
+      <ul data-testid="new-key-silent">
+        {s.unknown.map((c) => (
+          <li key={c.id}>
+            <strong>{c.name}</strong> {cannotSay[c.why]}
+          </li>
+        ))}
+      </ul>
+      <p>
+        Computers are removed on <a href="#/devices">Devices</a>. {LOST_BY_REMOVING}
       </p>
     </>
   );
@@ -157,12 +188,12 @@ function Offer({ s, onStart }: { s: StartOverStatus; onStart: (name: string, wit
       )}
       {s.confirm.length > 0 && (
         <fieldset class="stack" data-testid="new-key-confirm">
-          <legend>Tick each computer to confirm that it does not have the lost key. If you can show the recovery key on one of them, stop here.</legend>
+          <legend>foxsync on these computers reported no sign of the lost key. Tick each one to confirm. If you can show the recovery key on one of them, stop here.</legend>
           {s.confirm.map((c) => (
             <label key={c.id} class="check">
               <input type="checkbox" checked={ticked.includes(c.id)} onChange={(e) => setTicked((e.target as HTMLInputElement).checked ? [...ticked, c.id] : ticked.filter((x) => x !== c.id))} />
               <span>
-                <strong>{c.name}</strong> {c.has_other_key ? "has another key, not the lost one" : "is waiting for a key"}
+                <strong>{c.name}</strong> {c.has_other_key ? "has another key; no sign of the lost one" : "no sign of the lost key"}
                 <span class="muted small"> {c.last_seen_at ? `(last seen ${absTime(c.last_seen_at)})` : "(never seen)"}</span>
               </span>
             </label>

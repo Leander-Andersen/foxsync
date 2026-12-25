@@ -17,6 +17,8 @@ export interface StartOverStatus {
   holders: { id: string; name: string }[];
   /** when a key is lost: every connected computer, each to be confirmed as not having it */
   confirm: { id: string; name: string; last_seen_at: number | null; has_other_key: boolean }[];
+  /** connected computers that cannot say whether they have the lost key; nothing starts while there is one */
+  unknown: { id: string; name: string; why: "never" | "old" | "more" }[];
   /** removed computers that had a lost key */
   removed: { id: string; name: string; revoked_at: number }[];
   /** synced profiles only the lost key protects, the deleted ones included */
