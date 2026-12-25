@@ -332,7 +332,7 @@ await step("rules panel: the pref rule is set to ask here; switching it to 'Deci
   }
   const t = cli(["conflicts", "rules"]);
   await shot(local, "conflict-rules");
-  return /^pref\s+auto/m.test(t) && /^extension-data\s+ask/m.test(t) && /^database\s+ask/m.test(t) && /^file\s+ask/m.test(t) && (await noHScroll(local));
+  return /^pref\s+auto/m.test(t) && /^extension-data\s+auto/m.test(t) && /^database\s+auto/m.test(t) && /^file\s+ask/m.test(t) && (await noHScroll(local));
 });
 await step("two computers change the same pref: it lands in 'Resolved automatically' (newest wins), 'Needs you' stays empty", async () => {
   sh(E.GUI_HOMEA, ["sync"]);

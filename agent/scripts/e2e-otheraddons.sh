@@ -79,6 +79,8 @@ scenario() { # <run name> <binary>
   PA=$HOMEA/.mozilla/firefox/abc123.default-release; PB=$HOMEB/.mozilla/firefox/xyz789.default
   mkdir -p $HOMEA $HOMEB
   FS=$BIN two_machines || { echo "setup failed"; exit 1; }
+  # b.5 asks about these two kinds by default, later versions decide them: the same rule for both runs
+  for k in extension-data database; do A conflicts rules $k ask >/dev/null; B conflicts rules $k ask >/dev/null; done
   sed -i '/^user_pref("extensions.webextensions.uuids",/d' $PA/prefs.js
   echo "user_pref(\"extensions.webextensions.uuids\", \"{\\\"$ORD\\\":\\\"$UA\\\",\\\"$UBO\\\":\\\"$UU\\\"}\");" >> $PA/prefs.js
   sed -i '/^user_pref("extensions.webextensions.uuids",/d' $PB/prefs.js # fixed on both, so two runs compare
