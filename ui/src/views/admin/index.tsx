@@ -1,0 +1,167 @@
+import { useEffect } from "preact/hooks";
+import { go } from "../../store";
+import { Empty } from "../../ui";
+import { UpdateControl } from "../UpdateControl";
+import { AccountDetail } from "./AccountDetail";
+import { Accounts } from "./Accounts";
+import { Admins } from "./Admins";
+import { Audit } from "./Audit";
+import { Codes } from "./Codes";
+import { Devices } from "./Devices";
+import { Invites } from "./Invites";
+import { Mail } from "./Mail";
+import { Signups } from "./Signups";
+import { Default } from "./backup/Default";
+import { Groups } from "./backup/Groups";
+import { Profiles } from "./backup/Profiles";
+
+interface Item {
+  /** the address below #/admin/ */
+  page: string;
+  label: string;
+  /** not built yet: the address works, the menu does not list it */
+  hidden?: boolean;
+}
+
+/** The menu in its four groups. A group without a listed page has no heading. */
+const MENU: { heading: string; items: Item[] }[] = [
+  {
+    heading: "People",
+    items: [
+      { page: "accounts", label: "Accounts" },
+      { page: "invites", label: "Invitations", hidden: true },
+      { page: "signups", label: "Sign-up requests" },
+      { page: "admins", label: "Admins" },
+    ],
+  },
+  {
+    heading: "Computers",
+    items: [
+      { page: "devices", label: "Devices", hidden: true },
+      { page: "enrollments", label: "Pending codes" },
+      { page: "updates", label: "Updates" },
+    ],
+  },
+  {
+    heading: "Backup",
+    items: [
+      { page: "backup/profiles", label: "Profiles", hidden: true },
+      { page: "backup/groups", label: "Groups", hidden: true },
+      { page: "backup/default", label: "Default settings" },
+    ],
+  },
+  {
+    heading: "Server",
+    items: [
+      { page: "mail", label: "Mail", hidden: true },
+      { page: "audit", label: "Audit log" },
+    ],
+  },
+];
+
+const SHOWN = MENU.map((g) => ({ heading: g.heading, items: g.items.filter((i) => !i.hidden) })).filter((g) => g.items.length > 0);
+
+/** `#/admin`, `#/admin/backup` and the address from before 0.13 (`retention`) mean a page of their own. */
+function pageOf(parts: string[]): string {
+  const p = parts[1] ?? "accounts";
+  if (p === "retention") return "backup/default";
+  if (p === "backup") return "backup/" + (parts[2] ?? "default");
+  return p;
+}
+
+export function Admin({ parts }: { parts: string[] }) {
+  const page = pageOf(parts);
+  const old = parts[1] === "retention";
+  useEffect(() => {
+    if (old) location.replace("#/admin/backup/default");
+  }, [old]);
+  return (
+    <div class="admin">
+      <AdminNav page={page} />
+      <div class="admin-page">
+        <View page={page} id={parts[2]} />
+      </div>
+    </div>
+  );
+}
+
+/** A list on the left; on narrow screens one select (styles/admin.css shows one of the two). */
+function AdminNav({ page }: { page: string }) {
+  const listed = SHOWN.some((g) => g.items.some((i) => i.page === page));
+  return (
+    <>
+      <nav class="admin-nav" aria-label="Administration">
+        {SHOWN.map((g) => (
+          <div key={g.heading}>
+            <p class="admin-nav-head">{g.heading}</p>
+            <ul>
+              {g.items.map((i) => (
+                <li key={i.page}>
+                  <a href={"#/admin/" + i.page} aria-current={page === i.page ? "page" : undefined}>
+                    {i.label}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </nav>
+      <label class="field admin-pick">
+        Section
+        <select class="input" value={listed ? page : ""} onChange={(e) => go("/admin/" + (e.target as HTMLSelectElement).value)}>
+          {!listed && (
+            <option value="" disabled>
+              Choose a section…
+            </option>
+          )}
+          {SHOWN.map((g) => (
+            <optgroup key={g.heading} label={g.heading}>
+              {g.items.map((i) => (
+                <option key={i.page} value={i.page}>
+                  {i.label}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+      </label>
+    </>
+  );
+}
+
+function View({ page, id }: { page: string; id: string | undefined }) {
+  switch (page) {
+    case "accounts":
+      return id ? <AccountDetail id={id} /> : <Accounts />;
+    case "invites":
+      return <Invites />;
+    case "signups":
+      return <Signups />;
+    case "admins":
+      return <Admins />;
+    case "devices":
+      return <Devices />;
+    case "enrollments":
+      return <Codes />;
+    case "updates":
+      return <UpdateControl />;
+    case "backup/profiles":
+      return <Profiles />;
+    case "backup/groups":
+      return <Groups />;
+    case "backup/default":
+      return <Default />;
+    case "mail":
+      return <Mail />;
+    case "audit":
+      return <Audit />;
+    default:
+      return (
+        <Empty title="Nothing here">
+          <p>
+            <a href="#/admin">Back to the admin section</a>
+          </p>
+        </Empty>
+      );
+  }
+}

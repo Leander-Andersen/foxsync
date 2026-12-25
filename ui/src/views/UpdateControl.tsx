@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
 import { remote, toast, useAsync } from "../store";
-import type { UpdateChannel, UpdateTargetState } from "../types";
+import type { UpdateTargetState } from "../adminapi/devices";
+import type { UpdateChannel } from "../types";
 import { Banner, ConfirmDialog, ErrorBox, Loading, PageHead, Pill, RefreshBar, useAction } from "../ui";
 
 const adm = () => remote().admin;
