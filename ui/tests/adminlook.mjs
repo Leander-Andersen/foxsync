@@ -75,6 +75,7 @@ for (const width of [360, 768, 1280]) {
     await page.goto(SERVER + "/app/#/admin/" + hash);
     await page.locator(".admin-page h1").first().waitFor();
     await page.waitForLoadState("networkidle");
+    await page.waitForFunction(() => !document.querySelector(".admin-page .loading")); // the data, not the wait for it
   };
   for (const [hash, heading, table] of PAGES) {
     const name = hash.startsWith("accounts/") ? "account" : hash.replace("/", "-");
