@@ -28,13 +28,17 @@ def defender():
     return json.loads(out)
 
 
-def found(since):
-    """What Defender detected or did since then, from its event log (1006-1008, 1015-1019, 1116-1119)."""
+FINDINGS = "1006,1007,1008,1015,1016,1017,1018,1019,1116,1117,1118,1119"
+CLOUD_RULE = "2010"   # the cloud judged something new on this computer and sent a rule for it
+
+
+def found(since, ids=FINDINGS):
+    """What Defender detected or did since then, from its event log."""
     rc, out = L.ps("Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; "
                    "StartTime = [DateTimeOffset]::FromUnixTimeSeconds(%d).LocalDateTime; "
-                   "Id = 1006,1007,1008,1015,1016,1017,1018,1019,1116,1117,1118,1119 } -ErrorAction SilentlyContinue | "
+                   "Id = %s } -ErrorAction SilentlyContinue | "
                    "Sort-Object TimeCreated | ForEach-Object { '{0} {1} {2}' -f $_.TimeCreated.ToUniversalTime().ToString('HH:mm:ss'), "
-                   "$_.Id, ($_.Message -replace '\\s+', ' ') }" % since)
+                   "$_.Id, ($_.Message -replace '\\s+', ' ') }" % (since, ids))
     return [l for l in out.splitlines() if l.strip()]
 
 
@@ -104,6 +108,7 @@ def main():
         check("Defender found nothing before the update", not found(began), found(began))
         # the background sync looks for a new version when it starts
         publish_release(v2, new, NEW, state) if real else L.publish(v2, new, state)
+        started = int(time.time())
         L.start_task(task)
         first = L.until(20, L.daemons)
         check("the task starts the background sync", bool(first), L.running())
@@ -118,6 +123,8 @@ def main():
         for h in hits:
             print("    " + h[:900], flush=True)
         check("Defender found nothing in %d s after the update" % (time.time() - t), not hits, "%d events" % len(hits))
+        rules = found(started, CLOUD_RULE)
+        check("Defender's cloud sent no new rule either", not rules, " / ".join(r[:60] for r in rules))
         check("both programs are still there", os.path.exists(L.EXE) and os.path.exists(L.GUI), os.listdir(L.DIR) if os.path.exists(L.DIR) else "no folder")
         check("the background sync still runs", len(L.daemons()) == 1, L.running())
         check("the task is still there", any(L.task_xml(t) for t in (L.task_name(), "foxsync")))

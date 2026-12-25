@@ -2,7 +2,13 @@
 
 Right after an automatic update on Windows, an antivirus program flagged the freshly started background sync and removed
 `foxsyncw.exe`, its task, the tray's Run key and the Start Menu link. The new version had, for the first time, registered
-and deleted a scheduled task by itself. The timing fits; it is not proof.
+and deleted a scheduled task by itself. Repeated on a test computer with `check-windows.py --update-from` (section 71):
+
+- the published file was by then blocked on sight, before it ran: the verdict sticks to the file, so that build is lost;
+- the same code built again was not blocked, but two seconds after it moved its task Defender's cloud sent a new rule, as
+  it had two seconds before the detection. The code without the move caused no rule and no finding.
+
+So the move is the likely trigger. An unsigned program stays at the mercy of such verdicts; signing is the real remedy.
 
 - The background sync and the tray no longer register, change or delete an installed task (section 52.9).
 - `foxsync doctor` (Windows) FAILs `install.background_program` when `foxsyncw.exe` is missing next to `foxsync.exe`,
