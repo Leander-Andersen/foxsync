@@ -8,6 +8,8 @@ import { parseLog, parseLogLine } from "../src/logparse.ts";
 import { friendlyError } from "../src/errors.ts";
 import { resolveWithRetry } from "../src/resolveRetry.ts";
 import { cutText } from "../src/cut.ts";
+import { createList, pickRows } from "../src/listcore.ts";
+import { parseHash, setQuery } from "../src/store.ts";
 
 let n = 0;
 const t = (name, fn) => (fn(), n++, console.log("  ok: " + name));
@@ -227,6 +229,84 @@ t("cutText never splits an emoji or an accented letter", () => {
   assert.equal(cutText("e\u0301x", 1), "e\u0301");
   assert.equal(cutText("\u{1F468}\u200D\u{1F469}z", 1), "\u{1F468}\u200D\u{1F469}");
   assert.equal(cutText("short", 80), "short");
+});
+
+// list.tsx: a fake server whose answers the test releases by hand
+{
+  const asked = [];
+  const fake = (params, cursor) => new Promise((ok, fail) => asked.push({ params, cursor, ok, fail }));
+  const page = (rows, next = null, total = rows.length) => ({ rows, next_cursor: next, total });
+  const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+  let s;
+  const list = createList(fake, (x) => (s = x), 30);
+
+  list.set({ q: "" });
+  assert.equal(asked.length, 1, "the first load does not wait");
+  assert.deepEqual([s.rows, s.loading], [null, true]);
+  asked[0].ok(page(["a", "b"], "c2", 5));
+  await tick();
+  assert.deepEqual([s.rows, s.total, s.next, s.loading], [["a", "b"], 5, "c2", false]);
+
+  list.more();
+  list.more(); // a second press while loading asks nothing
+  assert.equal(asked.length, 2);
+  assert.equal(asked[1].cursor, "c2");
+  asked[1].ok(page(["c"], "c3", 5));
+  await tick();
+  assert.deepEqual(s.rows, ["a", "b", "c"]);
+
+  list.more(); // still on its way when the typing starts
+  list.set({ q: "a" });
+  list.set({ q: "an" });
+  assert.equal(asked.length, 3, "typing waits");
+  assert.deepEqual([s.rows, s.loading], [["a", "b", "c"], true], "rows stay while reloading");
+  list.more(); // the old cursor does not belong to the new text
+  asked[2].ok(page(["late"], null, 1));
+  await tick(60);
+  assert.equal(asked.length, 4, "one request after the pause");
+  assert.deepEqual([asked[3].params, asked[3].cursor], [{ q: "an" }, null]);
+  assert.deepEqual(s.rows, ["a", "b", "c"], "the late answer is dropped");
+
+  list.set({ q: "ann" }); // the answer for "an" arrives after that of "ann"
+  await tick(60);
+  asked[4].ok(page(["ann"]));
+  await tick();
+  asked[3].ok(page(["andy", "ann"]));
+  await tick();
+  assert.deepEqual([s.rows, s.loading], [["ann"], false]);
+
+  list.reload();
+  asked[5].fail(new Error("offline"));
+  await tick();
+  assert.deepEqual([s.rows, s.loading, s.error.message], [["ann"], false, "offline"]);
+  list.reload();
+  list.dispose();
+  asked[6].ok(page(["gone"]));
+  await tick();
+  assert.deepEqual(s.rows, ["ann"]);
+  n++;
+  console.log("  ok: a list waits for typing, drops late answers, keeps rows and pages with more()");
+}
+
+t("the account picker lists at most ten, without the excluded", () => {
+  const rows = Array.from({ length: 14 }, (_, i) => ({ id: String(i) }));
+  assert.deepEqual(pickRows(rows, ["0", "3"], 10).map((r) => r.id), ["1", "2", "4", "5", "6", "7", "8", "9", "10", "11"]);
+});
+
+t("search text and filters live in the address", () => {
+  const had = globalThis.location;
+  globalThis.location = { hash: "#/admin/accounts", replace(h) { this.hash = h; } };
+  try {
+    setQuery({ q: "ann & bo?", state: "disabled" });
+    let r = parseHash();
+    assert.deepEqual([r.path, r.parts, r.query.get("q"), r.query.get("state")], ["/admin/accounts", ["admin", "accounts"], "ann & bo?", "disabled"]);
+    setQuery({ q: "", state: null });
+    assert.equal(location.hash, "#/admin/accounts");
+    location.hash = "#/enroll?code=A?B";
+    assert.equal(parseHash().query.get("code"), "A?B");
+  } finally {
+    globalThis.location = had;
+  }
 });
 
 console.log(`${n} unit tests passed`);

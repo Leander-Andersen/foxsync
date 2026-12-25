@@ -1,3 +1,4 @@
+import type { PageResult } from "../listcore.ts";
 import type { UpdateChannel } from "../types";
 import { A, enc, type Call } from "./http";
 
@@ -49,6 +50,8 @@ export interface AdminEntry {
 
 export interface AccountsApi {
   accounts(): Promise<AdminAccountRow[]>;
+  /** searched and paged (0.13 design 1.2); an older server ignores the search and answers with every account */
+  accountsPage(o: { q: string; limit: number; cursor: string | null }): Promise<PageResult<AdminAccountRow>>;
   account(id: string): Promise<AdminAccount>;
   setDisabled(id: string, disabled: boolean): Promise<void>;
   attachEmail(id: string, email: string): Promise<void>;
@@ -70,6 +73,13 @@ export function accountsApi({ get, http }: Call): AccountsApi {
   return {
     async accounts() {
       return (await get<{ accounts: AdminAccountRow[] }>(A + "accounts")).accounts;
+    },
+    async accountsPage({ q, limit, cursor }) {
+      const u = new URLSearchParams({ limit: String(limit) });
+      if (q) u.set("q", q);
+      if (cursor) u.set("cursor", cursor);
+      const r = await get<{ accounts: AdminAccountRow[]; next_cursor?: string | null; total?: number }>(A + "accounts?" + u);
+      return { rows: r.accounts, next_cursor: r.next_cursor ?? null, total: r.total ?? r.accounts.length };
     },
     account: (id) => get<AdminAccount>(A + `accounts/${enc(id)}`),
     async setDisabled(id, disabled) {
