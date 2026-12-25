@@ -8,21 +8,21 @@ import { HoldButton, Spinner } from "../ui";
  * For the row of a deleted profile: when it is removed for good, and "Delete now" (DESIGN section 93). Website only: a
  * computer's login cannot delete.
  */
-export function RemoveForGood({ id, name, onDone }: { id: string; name: string; onDone?: () => void }) {
+export function RemoveForGood({ id, name, removeAt, onDone }: { id: string; name: string; removeAt?: number; onDone?: () => void }) {
   if (isLocal()) return null;
-  return <Remove id={id} name={name} onDone={onDone} />;
+  return <Remove id={id} name={name} removeAt={removeAt} onDone={onDone} />;
 }
 
-function Remove({ id, name, onDone }: { id: string; name: string; onDone?: () => void }) {
-  const q = useAsync(() => purgeApi.deletedProfiles(), [id]);
+function Remove({ id, name, removeAt, onDone }: { id: string; name: string; removeAt?: number; onDone?: () => void }) {
+  const q = useAsync(async () => (removeAt === undefined ? purgeApi.deletedProfiles() : null), [id]);
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const at = q.data?.find((p) => p.id === id)?.remove_at;
+  const at = removeAt ?? q.data?.find((p) => p.id === id)?.remove_at;
   const remove = async () => {
     setBusy(true);
     try {
       while (!(await purgeApi.deleteNow(id)).done);
-      toast(`"${name}" was removed for good.`);
+      toast(`"${name}" was removed for good. Its files disappear from the server within two days.`);
       await refresh();
       onDone?.();
     } catch (e) {

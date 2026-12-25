@@ -59,7 +59,7 @@ case " $LIST " in *" e2e-tray "*)
   fi ;;
 esac
 # the wizard needs the built GUI (only one lane builds it, before the lanes start)
-case " $LIST " in *" e2e-wizard "*|*" e2e-guimanage "*|*" e2e-deletegui "*|*" e2e-settingscopy "*|*" e2e-deadends-pages "*|*" e2e-deadends "*|*" e2e-deadends-small "*)
+case " $LIST " in *" e2e-wizard "*|*" e2e-startover "*|*" e2e-guimanage "*|*" e2e-deletegui "*|*" e2e-settingscopy "*|*" e2e-deadends-pages "*|*" e2e-deadends "*|*" e2e-deadends-small "*)
   [ -f "$H/../../ui/dist/index.html" ] || (cd "$H/../../ui" && npm run build >/dev/null) || { echo "cannot build the GUI" >&2; exit 1; } ;;
 esac
 

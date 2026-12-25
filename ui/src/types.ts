@@ -429,8 +429,10 @@ export interface PendingVerifier {
   key_id: string;
   hash_prefix: string;
   votes: number;
-  devices: { device_id: string; device_name: string }[];
+  devices: { device_id: string; device_name: string; fingerprint?: string }[];
   disagree: boolean;
+  /** none of these computers has a copy on the server: only the owner can vouch for the value */
+  unregistered?: boolean;
   created_at: number;
 }
 export interface JobState {
@@ -489,7 +491,7 @@ export interface AdminAccount {
   quota_default_bytes?: number;
   identities: { email: string; created_at: number; last_login_at: number | null }[];
   devices: { id: string; name: string; created_at: number; last_seen_at: number | null; revoked_at: number | null; agent_version?: string | null }[];
-  profiles: { id: string; name: string; key_id: string | null; created_at: number; deleted_at: number | null }[];
+  profiles: { id: string; name: string; key_id: string | null; created_at: number; deleted_at: number | null; /** a deleted one: when it is removed for good */ remove_at?: number | null }[];
   keys: { key_id: string; created_at: number; /** how the check value was set: null = at creation; only 'votes' and 'accept' can be reset */ verifier_source?: "votes" | "accept" | null }[];
 }
 export interface SignupRequest {

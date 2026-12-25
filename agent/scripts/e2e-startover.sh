@@ -1,23 +1,29 @@
 #!/usr/bin/env bash
-# DESIGN section 93 with the real program. A synced profile is removed with "Delete now" while its computer is away,
-# which then unlinks and keeps its files. Then the recovery key counts as lost: refused while a computer has the key;
-# after that computer is revoked, "Start over with a new key" deletes the server copy, a computer waiting on the command
-# line makes a new first key, the revoked one connects again and unlinks, and a second start over lets the walkthrough of
-# the local page make the next key. Another account is untouched throughout.
+# DESIGN section 93 with the real program and the real website. A synced profile is removed with "Delete now" while its
+# computer is away, which then unlinks and keeps its files. Then the key: start over is refused while a computer has it,
+# also one that only ever received; that one's check value can be accepted on the website. The only computer, revoked and
+# connected again, still has the key and blocks. Once its keys are gone it is waiting for one, is ticked, and "Start over
+# with a new key" deletes the server copy, after which it makes the new key. A computer that only holds keys the account no
+# longer lists is in the key step and makes the next one. Another account is untouched throughout.
 set -u
 H="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 UI="$(cd "$H/../../ui" && pwd)"
 source "$H/e2e-lib.sh"
 cd /
 rm -rf "$SCR" && mkdir -p $HOMEA $HOMEB $SCR/machC $SCR/machD $SCR/other $SCR/shots
-C=$SCR/machC D=$SCR/machD O=$SCR/other
-(cd "$UI" && npx vite build tests/purge-harness --config "$UI/vite.config.ts" --base ./ --outDir "$SCR/harness" --emptyOutDir) > $SCR/vite.log 2>&1 || { cat $SCR/vite.log; exit 1; }
+B=$SCR/machB2 O=$SCR/other
+mkdir -p $B
+[ -f "$UI/dist/index.html" ] || (cd "$UI" && npm run build >/dev/null) || exit 1
 cleanup() {
-  f=$D/.local/share/foxsync/ui-session.json
+  f=$HOMEA/.local/share/foxsync/ui-session.json
   [ -s $f ] && kill -TERM "$(python3 -I -c "import json;print(json.load(open('$f'))['pid'])")" 2>/dev/null
+  [ -n "${APID:-}" ] && kill -TERM $APID 2>/dev/null
 }
 trap cleanup EXIT
-page() { PG_SERVER=$SERVER PG_DIST=$SCR/harness PG_SHOTS=$SCR/shots PG_PHASE=$1 PG_ACCOUNT=$ACCOUNT node "$UI/tests/purge.mjs" 2>&1; local rc=$?; [ $rc = 0 ] || bad "the page ($1)"; }
+# page <phase> [VAR=value ...]
+page() { local p=$1; shift; env PG_SERVER=$SERVER PG_SHOTS=$SCR/shots PG_PHASE=$p PG_ACCOUNT="$ACCOUNT" "$@" node "$UI/tests/purge.mjs" 2>&1; local rc=$?; [ $rc = 0 ] || bad "the page ($p $*)"; }
+dev_id() { python3 -I -c "import json;print(json.load(open('$1/.config/foxsync/config.json'))['device_id'])"; }
+revoke() { app_api $ADMIN_EMAIL DELETE /app/api/devices/$(dev_id $1) >/dev/null; }
 # the local worker's database and bucket, read only
 db() { python3 -I - "$FOXSYNC_E2E_WRANGLER_STATE" "$1" "$2" <<'PY'
 import glob, sqlite3, sys
@@ -72,31 +78,57 @@ check "A's browser files are as they were" test "$BEFORE" = "$(sums $HOMEA/.mozi
 $FS push >/dev/null 2>&1 || true
 check "it was not uploaded again" test "$(profile_names)" = "Work"
 
-echo "##### the recovery key is lost: refused while A has the key"
-page held
+KID=$(db d1 "select key_id from account_keys where account_id='$ACC'")
+registered() { db d1 "select count(*) from device_keys where device_id='$(dev_id $1)' and key_id='$2'"; }
 
-echo "##### A is revoked; computer C waits for a key on the command line"
-DEV_A=$(python3 -I -c "import json;print(json.load(open('$HOMEA/.config/foxsync/config.json'))['device_id'])")
-app_api $ADMIN_EMAIL DELETE /app/api/devices/$DEV_A >/dev/null
-export FOXSYNC_HOME=$C
-mkprofile $C .mozilla/firefox ccc333.default
-$FS enroll --server $SERVER --name machine-C --poll-interval 1s > $SCR/enrollC.out 2>&1 < /dev/null &
-CPID=$!
-wait_for 20 grep -q 'code:  ' $SCR/enrollC.out
-CODE=$(grep -o 'code:  [A-Z0-9-]*' $SCR/enrollC.out | awk '{print $2}')
-app_api $ADMIN_EMAIL POST /app/api/enrollments/approve "{\"user_code\":\"$CODE\"}" >/dev/null
-check "C waits for the key" wait_for 20 grep -q "Waiting up to" $SCR/enrollC.out
+echo "##### a key from before check values; computer B unlocks with the recovery key and only ever receives"
+app_api $ADMIN_EMAIL POST /app/api/admin/accounts/$ACC/keys/$KID/verifier/reset '{"force":true}' >/dev/null
+export FOXSYNC_HOME=$B
+mkprofile $B .mozilla/firefox bbb222.default
+enroll_with_approval $B machine-B --recovery-key "$OLD_KEY" > $SCR/enrollB.out 2>&1 || { sc < $SCR/enrollB.out; bad "B enrolls"; }
+$FS link bbb222.default --to Work > $SCR/linkB.out 2>&1; $FS pull >> $SCR/linkB.out 2>&1
+check "B received Work" grep -q "extra\|example.org" $B/.mozilla/firefox/bbb222.default/prefs.js
+check "B has no copy of the key on the server" test "$(registered $B $KID)" = 0
+page held PG_HELD=machine-A,machine-B PG_TAG=key-held
+revoke $HOMEA
+page held PG_HELD=machine-B PG_TAG=held-received-only
+check "B still works" bash -c "$FS pull >$SCR/pullB.out 2>&1"
+
+echo "##### B proposes the check value, the owner accepts it on the website"
+$FS sync > $SCR/syncB.out 2>&1 || true
+page accept
+$FS sync > $SCR/syncB2.out 2>&1 || true
+check "B's copy of the key is on the server now" test "$(registered $B $KID)" = 1
+revoke $B
+
+echo "##### the only computer, revoked and connected again, still has the key"
+export FOXSYNC_HOME=$HOMEA
+enroll_with_approval $HOMEA machine-A > $SCR/enrollA2.out 2>&1 || { sc < $SCR/enrollA2.out; bad "A connects again"; }
+check "A registered its copy while connecting" test "$(registered $HOMEA $KID)" = 1
+page held PG_HELD=machine-A PG_TAG=held-connected-again
+
+echo "##### now the key is really lost: A connected once more without it, and waits"
+revoke $HOMEA
+RING=$(find $HOMEA -name keyring.json -path '*foxsync*')
+mv "$RING" $SCR/lost-keyring.json
 OLD_BLOBS=$(db d1 "select blob_id from blob_owners where account_id='$ACC'")
 check "the account has stored blobs before" test -n "$OLD_BLOBS"
 THEIRS=$(db d1 "select blob_id from blob_owners where account_id='$OTHER_ACC' order by 1")
+: > $SCR/enrollA3.out
+$FS enroll --server $SERVER --name machine-A --poll-interval 1s > $SCR/enrollA3.out 2>&1 < /dev/null &
+APID=$!
+wait_for 20 grep -q 'code:  ' $SCR/enrollA3.out
+CODE=$(grep -o 'code:  [A-Z0-9-]*' $SCR/enrollA3.out | awk '{print $2}')
+app_api $ADMIN_EMAIL POST /app/api/enrollments/approve "{\"user_code\":\"$CODE\"}" >/dev/null
+check "A waits for the key" wait_for 20 grep -q "Waiting up to" $SCR/enrollA3.out
 
 echo "##### start over on the website"
-page startover
-wait $CPID; CRC=$?
-sc < $SCR/enrollC.out
-check "C finished its enrollment" test $CRC = 0
-NEW_KEY=$(recovery_of $SCR/enrollC.out)
-check "C made a new recovery key" test -n "$NEW_KEY" -a "$NEW_KEY" != "$OLD_KEY"
+page startover PG_REMOVED=machine-A,machine-B PG_TICK=machine-A PG_TAG=start-over
+wait $APID; ARC=$?; APID=
+sc < $SCR/enrollA3.out
+check "A finished its enrollment" test $ARC = 0
+NEW_KEY=$(recovery_of $SCR/enrollA3.out)
+check "A made a new recovery key" test -n "$NEW_KEY" -a "$NEW_KEY" != "$OLD_KEY"
 QS=$(printf "'%s'," $OLD_BLOBS); QS=${QS%,}
 check "no old blob row is left" test "$(db d1 "select count(*) from blobs where id in ($QS)")" = 0
 check "no old blob owner is left" test "$(db d1 "select count(*) from blob_owners where blob_id in ($QS)")" = 0
@@ -106,41 +138,55 @@ check "no old object is left in the bucket" bash -c 'for b in $1; do case "$2" i
 check "the other account's objects are there" bash -c 'for b in $1; do case "$2" in *"$b"*) ;; *) exit 1;; esac; done' _ "$THEIRS" "$KEYS"
 check "the other account's blobs are its own still" test "$(db d1 "select blob_id from blob_owners where account_id='$OTHER_ACC' order by 1")" = "$THEIRS"
 check "no profile is left" test -z "$(profile_names)"
-$FS link ccc333.default --new "Fresh" >/dev/null 2>&1
-check "C uploads with the new key" bash -c "$FS push >$SCR/pushC.out 2>&1"
 
-echo "##### A, off since before, connects again: it unlinks Work and keeps its files"
-export FOXSYNC_HOME=$HOMEA
+echo "##### A unlinks Work, keeps its files and uploads with the new key"
 BEFORE=$(sums $HOMEA/.mozilla/firefox/abc123.default-release)
-enroll_with_approval $HOMEA machine-A > $SCR/enrollA2.out 2>&1 || { sc < $SCR/enrollA2.out; bad "A connects again"; }
-$FS sync > $SCR/syncA2.out 2>&1 || true; sc < $SCR/syncA2.out
+$FS sync > $SCR/syncA3.out 2>&1 || true; sc < $SCR/syncA3.out
 $FS notices > $SCR/notices.out 2>&1
 check "A was told that Work was deleted" grep -q '"Work" was deleted from the server' $SCR/notices.out
 check "A has no link left" bash -c "! grep -q '\"logical_id\"' '$HOMEA/.config/foxsync/config.json'"
 check "A's browser files are as they were" test "$BEFORE" = "$(sums $HOMEA/.mozilla/firefox/abc123.default-release)"
-# it holds the lost key still, and has not been given the new one: a new profile must ask for that, not use the old one
-$FS link abc123.default-release --new "Again" > $SCR/again.out 2>&1; AGAIN=$?
-sc < $SCR/again.out
-check "A cannot make a profile with the key that is gone, and is told to get the new one" bash -c "[ $AGAIN != 0 ] && grep -q 'which this device does not have' $SCR/again.out"
-check "only C's new profile is on the server" test "$(profile_names)" = "Fresh"
+$FS link abc123.default-release --new "Fresh" >/dev/null 2>&1
+check "A uploads with the new key" bash -c "$FS push >$SCR/pushA.out 2>&1"
 
-echo "##### a second start over: the walkthrough of the local page makes the key"
-for id in $(app_api $ADMIN_EMAIL GET /app/api/devices | python3 -I -c 'import json,sys;print(" ".join(d["id"] for d in json.load(sys.stdin)["devices"] if not d["revoked_at"]))'); do
-  app_api $ADMIN_EMAIL DELETE /app/api/devices/$id >/dev/null
-done
-mkprofile $D .mozilla/firefox ddd444.default
-FOXSYNC_HOME=$D $FS gui --server $SERVER --no-open >$D/gui.out 2>$D/gui.err < /dev/null &
-wait_for 20 test -s $D/.local/share/foxsync/ui-session.json
-URL=$(session_url $D); BASE=${URL%%#*}; TOKEN=${URL##*t=}
+echo "##### B, holding only the old key, connects again: it waits for the new one instead of saying all is set"
+export FOXSYNC_HOME=$B
+: > $SCR/enrollB2.out
+$FS enroll --server $SERVER --name machine-B --poll-interval 1s > $SCR/enrollB2.out 2>&1 < /dev/null &
+APID=$!
+wait_for 20 grep -q 'code:  ' $SCR/enrollB2.out
+CODE=$(grep -o 'code:  [A-Z0-9-]*' $SCR/enrollB2.out | awk '{print $2}')
+app_api $ADMIN_EMAIL POST /app/api/enrollments/approve "{\"user_code\":\"$CODE\"}" >/dev/null
+check "B is in the key step" wait_for 20 grep -q "Waiting up to" $SCR/enrollB2.out
+kill -TERM $APID 2>/dev/null; wait $APID 2>/dev/null; APID=
+$FS link bbb222.default --new "Again" > $SCR/again.out 2>&1; AGAIN=$?
+sc < $SCR/again.out
+check "B cannot make a profile with the key that is gone, and is told to get the new one" bash -c "[ $AGAIN != 0 ] && grep -q 'which this device does not have' $SCR/again.out"
+check "only A's new profile is on the server" test "$(profile_names)" = "Fresh"
+
+echo "##### a second start over with nobody connected; A, holding only unlisted keys, is the only computer and makes the key"
+revoke $B
+export FOXSYNC_HOME=$HOMEA
+mv "$SCR/lost-keyring.json" $SCR/lost-keyring.kept
+python3 -I - "$SCR/lost-keyring.kept" "$RING" <<'PY'
+import json, sys
+# A's keyring gets the first, lost key back beside the new one: both are unlisted after the second start over
+old, cur = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))
+cur["keys"] += [k for k in old["keys"] if k["key_id"] not in [c["key_id"] for c in cur["keys"]]]
+json.dump(cur, open(sys.argv[2], "w"))
+PY
+revoke $HOMEA
+app_api $ADMIN_EMAIL POST /app/api/start-over "{\"account_name\":\"$ACCOUNT\",\"without_key\":[]}" > $SCR/over2.json; echo
+check "the second start over is done at once" grep -q '"running":false' $SCR/over2.json
+$FS gui --server $SERVER --no-open >$SCR/gui.out 2>$SCR/gui.err < /dev/null &
+wait_for 20 test -s $HOMEA/.local/share/foxsync/ui-session.json
+URL=$(session_url $HOMEA); BASE=${URL%%#*}; TOKEN=${URL##*t=}
 local_api() { curl -sS -X "$1" -H "authorization: Bearer $TOKEN" -H "content-type: application/json" ${3:+--data "$3"} "${BASE%/}/local-api/$2"; }
-local_api POST setup/start "{\"server\":\"$SERVER\",\"name\":\"machine-D\"}" >/dev/null
 stage() { local_api GET setup | json_get "$1" 2>/dev/null; }
+local_api POST setup/again '{}' >/dev/null
 wait_for 20 bash -c "curl -sS -H 'authorization: Bearer $TOKEN' '${BASE%/}/local-api/setup' | grep -q user_code"
 app_api $ADMIN_EMAIL POST /app/api/enrollments/approve "{\"user_code\":\"$(stage onboarding.user_code)\"}" >/dev/null
 is_stage() { [ "$(stage stage)" = "$1" ]; }
-check "the walkthrough is at the key step" wait_for 20 is_stage key
-app_api $ADMIN_EMAIL POST /app/api/start-over "{\"account_name\":\"$ACCOUNT\"}" > $SCR/over2.json; echo
-check "the second start over is done at once" grep -q '"running":false' $SCR/over2.json
 check "the walkthrough goes on to showing a new recovery key" wait_for 30 is_stage recovery
 check "it is another key again" test "$(stage recovery_key)" != "$NEW_KEY" -a -n "$(stage recovery_key)"
 export FOXSYNC_HOME=$O

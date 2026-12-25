@@ -1,12 +1,14 @@
-// The website's two components of DESIGN section 93 against a real Worker, on the harness page (tests/purge-harness).
-// Driven by agent/scripts/e2e-startover.sh: PG_PHASE = deletenow | held | startover.
+// The pages of DESIGN section 93 on the real website against a local Worker. Driven by agent/scripts/e2e-startover.sh:
+// PG_PHASE = deletenow | held | accept | startover. PG_HELD: computers the page must name as having the key;
+// PG_REMOVED: removed computers it must list; PG_TICK: computers to tick. All comma separated.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
 
 const need = (k) => process.env[k] ?? (console.error("missing env " + k), process.exit(2));
-const SERVER = need("PG_SERVER"), DIST = need("PG_DIST"), PHASE = need("PG_PHASE"), SHOTS = need("PG_SHOTS");
+const list = (k) => (process.env[k] ?? "").split(",").filter(Boolean);
+const SERVER = need("PG_SERVER"), PHASE = need("PG_PHASE"), SHOTS = need("PG_SHOTS"), TAG = process.env.PG_TAG ?? PHASE;
 
 let fail = 0;
 const ok = (m) => console.log("  PASS: " + m);
@@ -18,23 +20,14 @@ function findChromium() {
   return path.join(base, dirs[0], "chrome-headless-shell-linux64", "chrome-headless-shell");
 }
 const browser = await chromium.launch({ executablePath: findChromium(), args: ["--no-sandbox"] });
-const page = await browser.newPage({ viewport: { width: 900, height: 900 } });
+const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 page.setDefaultTimeout(30_000);
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
 page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-// the harness is served under /app/ with the Worker's policy for pages; api/... goes to the Worker itself
-const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'";
-await page.route(
-  (u) => u.pathname === "/app/harness.html" || (u.pathname.startsWith("/app/assets/") && fs.existsSync(path.join(DIST, u.pathname.slice(5)))),
-  (route) => {
-    const p = new URL(route.request().url()).pathname;
-    const file = p === "/app/harness.html" ? "index.html" : p.slice(5);
-    const type = file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" : "text/html";
-    return route.fulfill({ body: fs.readFileSync(path.join(DIST, file)), headers: { "content-type": type, "content-security-policy": CSP } });
-  },
-);
+
 async function hold(button, ms) {
+  await button.scrollIntoViewIfNeeded();
   await button.hover();
   await page.mouse.down();
   await page.waitForTimeout(ms);
@@ -46,16 +39,30 @@ async function step(name, fn) {
     else ok(name);
   } catch (e) {
     bad(name, e);
-    await page.screenshot({ path: path.join(SHOTS, `fail-${PHASE}.png`), fullPage: true }).catch(() => {});
+    await page.screenshot({ path: path.join(SHOTS, `fail-${TAG}.png`), fullPage: true }).catch(() => {});
   }
 }
-const shot = (n) => page.screenshot({ path: path.join(SHOTS, n + ".png"), fullPage: true });
-await page.goto(SERVER + "/app/harness.html");
+/** Desktop and phone width; on the phone nothing may be wider than the screen. */
+async function shot(n) {
+  await page.screenshot({ path: path.join(SHOTS, n + ".png"), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(SHOTS, n + "-phone.png"), fullPage: true });
+  await step(`${n}: fits a phone`, async () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await page.setViewportSize({ width: 1280, height: 900 });
+}
+const section = page.getByTestId("new-key");
+const open = async () => {
+  await page.goto(SERVER + "/app/#/account");
+  await page.getByText("Lost your recovery key?").click();
+};
+const button = page.getByRole("button", { name: "Delete and start over" });
 
 if (PHASE === "deletenow") {
+  await page.goto(SERVER + "/app/#/");
   const row = page.getByTestId("deleted-row").filter({ hasText: "Extra" });
-  await step("the deleted profile shows the day it is removed", () => row.getByText(/Removed for good on/).waitFor());
-  await shot("deleted-row");
+  await step("the overview shows the day the deleted profile is removed", () => row.getByText(/Removed for good on/).waitFor());
+  await shot("deleted-profiles");
   await step("letting go early removes nothing", async () => {
     await hold(row.getByRole("button", { name: "Delete now" }), 800);
     await page.waitForTimeout(500);
@@ -63,36 +70,51 @@ if (PHASE === "deletenow") {
   });
   await step("holding Delete now removes it", async () => {
     await hold(row.getByRole("button", { name: "Delete now" }), 3400);
-    await page.getByText('"Extra" was removed for good.').waitFor();
+    await page.getByText(/"Extra" was removed for good\. Its files disappear .* within two days/).waitFor();
     await row.waitFor({ state: "detached" });
   });
 }
 if (PHASE === "held") {
-  await step("with a computer that has the key it is refused, and the computer is named", async () => {
-    await page.getByText("Lost your recovery key?").click();
-    await page.getByTestId("new-key-held").getByText(/machine-A/).waitFor();
-    return (await page.getByRole("button", { name: "Delete and start over" }).count()) === 0;
+  await open();
+  await step("refused: the computers with a sign of the key are named", async () => {
+    const t = await page.getByTestId("new-key-held").innerText();
+    return list("PG_HELD").every((n) => t.includes(n)) && (await button.count()) === 0;
   });
-  await shot("key-held");
+  await step("it says what removing a computer costs", () => section.getByText(/Removing a computer stops its syncing/).waitFor());
+  await shot(TAG);
+}
+if (PHASE === "accept") {
+  await page.goto(SERVER + "/app/#/account");
+  const box = page.getByTestId("pending-verifiers");
+  await step("the computer without a copy is listed with a warning", () => box.getByText("Only you can vouch for this one").waitFor());
+  await shot("accept-check-value");
+  await step("holding Accept takes its value", async () => {
+    await hold(box.getByRole("button", { name: "Accept" }), 3400);
+    await box.waitFor({ state: "detached" });
+  });
 }
 if (PHASE === "startover") {
-  const button = page.getByRole("button", { name: "Delete and start over" });
+  await open();
   await step("it says what is deleted for ever", async () => {
-    await page.getByText("Lost your recovery key?").click();
-    await page.getByText("The synced copy on the server is deleted for ever.").waitFor();
+    await section.getByText("The synced copy on the server is deleted for ever.").waitFor();
     await page.getByTestId("new-key-deletes").getByText(/Work/).waitFor();
   });
-  await step("the button is off until the account name is typed", async () => {
-    if (!(await button.isDisabled())) return false;
-    await page.getByTestId("new-key").locator("input").fill(need("PG_ACCOUNT"));
-    await shot("start-over");
+  await step("the removed computers that had the key are listed first", async () => {
+    const t = await page.getByTestId("new-key-removed").innerText();
+    return list("PG_REMOVED").every((n) => t.includes(n));
+  });
+  await step("the button is off until each computer is ticked and the account name typed", async () => {
+    await section.locator("input.input").fill(need("PG_ACCOUNT"));
+    if (list("PG_TICK").length && !(await button.isDisabled())) return false;
+    for (const n of list("PG_TICK")) await section.locator("label.check").filter({ hasText: n }).locator("input").check();
     return !(await button.isDisabled());
   });
+  await shot(TAG);
   await step("holding it deletes and says what comes next", async () => {
     await hold(button, 3400);
     await page.getByTestId("new-key-done").getByText(/makes a new recovery key/).waitFor();
-    await shot("start-over-done");
   });
+  await shot(TAG + "-done");
 }
 await step("no error in the page", async () => {
   if (errors.length) console.log("    " + errors.join(" | "));

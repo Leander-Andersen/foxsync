@@ -13,8 +13,12 @@ export interface StartOverStatus {
   account_name: string;
   has_key: boolean;
   can_start: boolean;
-  /** computers that have a key of the account */
+  /** connected computers that have a key of the account */
   holders: { id: string; name: string }[];
+  /** when a key is lost: every connected computer, each to be confirmed as not having it */
+  confirm: { id: string; name: string; last_seen_at: number | null; has_other_key: boolean }[];
+  /** removed computers that had a lost key */
+  removed: { id: string; name: string; revoked_at: number }[];
   /** synced profiles only the lost key protects, the deleted ones included */
   deletes: string[];
   keeps: string[];
@@ -25,6 +29,10 @@ export const purgeApi = {
   /** done false: there is more to remove, call again */
   deleteNow: (pid: string) => http<{ done: boolean }>("DELETE", `api/profiles/${encodeURIComponent(pid)}`),
   startOverStatus: () => http<StartOverStatus>("GET", "api/start-over"),
-  /** with the account's name it starts; without, it goes on with the one under way. running true: call again */
-  startOver: (accountName?: string) => http<{ running: boolean }>("POST", "api/start-over", accountName === undefined ? {} : { account_name: accountName }),
+  /**
+   * With the account's name and the ticked computers it starts; without, it goes on with the one under way.
+   * running true: call again.
+   */
+  startOver: (accountName?: string, withoutKey?: string[]) =>
+    http<{ running: boolean }>("POST", "api/start-over", accountName === undefined ? {} : { account_name: accountName, without_key: withoutKey ?? [] }),
 };

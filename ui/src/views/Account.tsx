@@ -4,8 +4,9 @@ import { quotaBytes } from "../errors";
 import { bytes, plural, shortId } from "../format";
 import { isLocal, local, refresh, remote, session, setSession, toast, useAsync, useOverview } from "../store";
 import type { DeviceInfo, Overview, PendingVerifier, Usage } from "../types";
+import { NewKey } from "./NewKey";
 import { EnterKeyHint, EnterRecoveryKey, ShowRecoveryKey } from "./RecoveryKey";
-import { Banner, ConfirmDialog, Dialog, ErrorBox, Loading, PageHead, Pill, Spinner, useAction } from "../ui";
+import { Banner, ConfirmDialog, Dialog, ErrorBox, HoldButton, Loading, PageHead, Pill, Spinner, useAction } from "../ui";
 
 export const KeyId = ({ id }: { id: string }) => (
   <code title={id} class="keyid">
@@ -163,6 +164,7 @@ export function Account() {
       </section>
 
       {!isLocal() && <PendingVerifiers />}
+      <NewKey />
 
       {renaming && <RenameAccount current={name} onClose={() => setRenaming(false)} />}
     </>
@@ -243,7 +245,7 @@ function PendingVerifiers() {
     <section class="block" aria-label="Keys waiting for a check" data-testid="pending-verifiers">
       <header>
         <h2>Keys waiting for a check</h2>
-        <span class="sub">Old keys have no check value yet. A second device that holds the key sets it by itself; if you trust one device, accept its value here.</span>
+        <span class="sub">Old keys have no check value yet. A second computer that has the key sets it by itself; if you trust one computer, accept its value here.</span>
       </header>
       {a.error && <ErrorBox error={a.error} />}
       <div class="card pad stack">
@@ -254,13 +256,23 @@ function PendingVerifiers() {
                 Different devices proposed different check values. Accept one only if you know which device holds the right key.
               </Banner>
             )}
+            {v.unregistered && (
+              <Banner level="warn" title="Only you can vouch for this one">
+                The server has no copy of this key for any of these computers. Accept only if you know that the computer has synced this account with this key before. A wrong value locks the real key out until an administrator resets it.
+              </Banner>
+            )}
             <div class="row">
               <span>
-                Key <KeyId id={v.key_id} />, value <code>{v.hash_prefix}</code>, proposed by <strong>{v.devices.map((d) => d.device_name).join(", ")}</strong> ({plural(v.votes, "device")})
+                Key <KeyId id={v.key_id} />, value <code>{v.hash_prefix}</code>, proposed by <strong>{v.devices.map((d) => d.device_name).join(", ")}</strong> ({plural(v.votes, "computer")})
+                {v.unregistered && <span class="muted small"> fingerprint {v.devices.map((d) => d.fingerprint).join(", ")}</span>}
               </span>
-              <button class="btn sm" disabled={a.busy} onClick={() => (v.disagree ? setSure(v) : accept(v))}>
-                {a.busy && <Spinner />} Accept
-              </button>
+              {v.unregistered ? (
+                <HoldButton key={v.hash_prefix + String(a.busy)} label="Accept" class="sm" title="Hold for 3 seconds to accept this value" onDone={() => void accept(v)} />
+              ) : (
+                <button class="btn sm" disabled={a.busy} onClick={() => (v.disagree ? setSure(v) : accept(v))}>
+                  {a.busy && <Spinner />} Accept
+                </button>
+              )}
             </div>
           </div>
         ))}
