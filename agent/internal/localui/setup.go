@@ -145,10 +145,13 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 			if errors.As(err, &re) {
 				writeErr(w, http.StatusBadRequest, "bad_recovery_key", engine.FriendlyRecoveryError(err))
 			} else {
-				s.fail(w, bad("%v", err))
+				s.fail(w, err) // server away, refused: the same plain words as everywhere else
 			}
 			return
 		}
+		s.eng.mu.Lock()
+		s.eng.e = nil // reopen with the new key on the next request
+		s.eng.mu.Unlock()
 		writeJSON(w, 200, map[string]any{"ok": true})
 	})
 	// The owner typed the check code the sharing computer shows: trust the key the server offered with that code.
@@ -195,14 +198,9 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 			s.fail(w, bad("invalid key id"))
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-		defer cancel()
-		e, err := s.engine(ctx)
-		if err != nil {
-			s.fail(w, err)
-			return
-		}
-		keys, err := engine.RecoveryKeys(s.St, e.KeyStatus().Primary, in.KeyID)
+		// From this computer's keyring, as `foxsync recovery-key` does: it works when the server is away or refuses
+		// this computer, which is when the key may be about to be deleted. The server only says which key is primary.
+		keys, err := engine.RecoveryKeys(s.St, s.primaryKeyID(r.Context()), in.KeyID)
 		if err != nil {
 			s.fail(w, bad("%v", err))
 			return
@@ -253,4 +251,23 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 		res := e.SetupLinkAndSync(ctx, in.Items, func(m string) { p(m) })
 		return map[string]any{"items": res}, nil
 	})
+}
+
+// primaryKeyID asks the server which key is the account's primary one; "" when it cannot say.
+func (s *Server) primaryKeyID(ctx context.Context) string {
+	cfg, err := s.St.LoadConfig()
+	if err != nil || cfg.Server == "" || cfg.DeviceID == "" {
+		return ""
+	}
+	base, err := api.ParseServer(cfg.Server)
+	if err != nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	me, err := api.New(base, s.St.RefreshStore()).Me(ctx)
+	if err != nil || me.Account.PrimaryKeyID == nil {
+		return ""
+	}
+	return *me.Account.PrimaryKeyID
 }

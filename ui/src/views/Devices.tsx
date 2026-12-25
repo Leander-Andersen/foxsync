@@ -4,6 +4,7 @@ import { fingerprintMatches } from "../fingerprint";
 import { plural } from "../format";
 import { backend, isAdmin, isLocal, local, refresh, remote, toast, useAsync, useOverview } from "../store";
 import { KeyId } from "./Account";
+import { EnterKeyHint } from "./RecoveryKey";
 import type { AwaitingDevice, DeviceInfo, ShareResult } from "../types";
 import { clock } from "../format";
 import { Banner, ConfirmDialog, ErrorBox, IconChevron, InstallCommands, PageHead, Pill, RefreshBar, Time } from "../ui";
@@ -91,12 +92,18 @@ export function Devices() {
                     </div>
                   </div>
                   <span class="right row">
-                    {isLocal() ? (
+                    {isLocal() && d.id === st.data?.device_id ? (
+                      <span class="muted small">
+                        This computer: <EnterKeyHint />.
+                      </span>
+                    ) : isLocal() ? (
                       <button class="btn primary" disabled={!w} onClick={() => w && setWrapping(w)} title={w ? undefined : "The server does not list this device as waiting"}>
                         Share key…
                       </button>
                     ) : (
-                      <span class="muted small">Run <code>foxsync ui</code> on an unlocked computer, or enter the recovery key on {d.name}.</span>
+                      <span class="muted small">
+                        Open foxsync on an unlocked computer and share the key under Devices, or open foxsync on {d.name}, go to Account and choose Enter recovery key.
+                      </span>
                     )}
                   </span>
                 </div>

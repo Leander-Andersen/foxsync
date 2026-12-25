@@ -148,7 +148,7 @@ export function problems(ov: Overview, awaitingKeyIds?: Set<string>, now = Date.
         level: "warn",
         title: none ? `${d.name} is approved but has no encryption key yet` : `${d.name} is missing ${miss.length} of the account's ${(ov.account?.key_ids.length ?? 0) === 1 ? "1 encryption key" : (ov.account?.key_ids.length ?? 0) + " encryption keys"}`,
         detail: none
-          ? "It cannot read or upload anything until an already unlocked device shares the key (or you enter the recovery key on it)."
+          ? "It cannot read or upload anything until an already unlocked device shares the key, or you enter the recovery key in the foxsync app on it (Account, Enter recovery key)."
           : "Profiles encrypted with the missing key are skipped on this device until an unlocked device shares it.",
         href: "#/devices",
         action: "Devices",
@@ -214,8 +214,8 @@ export function problems(ov: Overview, awaitingKeyIds?: Set<string>, now = Date.
       level: "warn",
       title: `${needs.length === 1 ? "1 profile needs" : needs.length + " profiles need"} a key this computer does not have`,
       detail: `${needs.map((n) => n.name).join(", ")}. They are skipped here until an unlocked device shares the key (Devices, Share key) or you enter its recovery key.`,
-      href: "#/account",
-      action: "Keys",
+      href: "#/account?enter=key",
+      action: "Enter recovery key",
     });
   for (const e of ov.enrollments) out.push(enrollProblem(e));
   const rank = { bad: 0, warn: 1, info: 2 } as const;

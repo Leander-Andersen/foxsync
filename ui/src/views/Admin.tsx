@@ -402,6 +402,21 @@ function AccountDetail({ id }: { id: string }) {
                   ))
               )}
             </dd>
+            {a.profiles.some((p) => p.deleted_at) && (
+              <>
+                <dt>Deleted profiles</dt>
+                <dd data-testid="admin-deleted">
+                  {a.profiles
+                    .filter((p) => p.deleted_at)
+                    .map((p) => (
+                      <div key={p.id}>
+                        {p.name} <span class="muted small">deleted <Time ms={p.deleted_at} /></span>
+                      </div>
+                    ))}
+                  <div class="muted small">Kept on the server with no end date. The account's own people bring one back with Undo delete on their overview.</div>
+                </dd>
+              </>
+            )}
             <dt>Keys</dt>
             <dd>
               {a.keys.length === 0 ? (
