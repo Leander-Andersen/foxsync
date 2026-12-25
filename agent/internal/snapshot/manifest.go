@@ -56,6 +56,16 @@ type FileEntry struct {
 	Chunks []string `json:"chunks"`
 }
 
+// MarshalJSON writes the chunks of an empty file always as [], never as null: an entry can come by either way, and the
+// text of a manifest decides whether anything changed.
+func (e FileEntry) MarshalJSON() ([]byte, error) {
+	type plain FileEntry
+	if e.Chunks == nil {
+		e.Chunks = []string{}
+	}
+	return json.Marshal(plain(e))
+}
+
 // ExtRecord is one extension, keyed by extension id in Manifest.Extensions.
 type ExtRecord struct {
 	// Entry is the add-on object of extensions.json (the profile path is a ${FOXSYNC_PROFILE} token).
