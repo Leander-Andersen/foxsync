@@ -472,7 +472,7 @@ const install5 = () => {
   fs.copyFileSync(need("WIZ_FS"), EXE5);
   fs.chmodSync(EXE5, 0o755);
 };
-const prefs5 = () => fs.readFileSync(path.join(HOME5, ".mozilla/firefox/new1.default/prefs.js"), "utf8");
+const prefs5 = () => [".mozilla", ".waterfox"].flatMap((d) => fs.readdirSync(path.join(HOME5, d), { recursive: true }).map((f) => [d, f, fs.statSync(path.join(HOME5, d, f)).size].join(" "))).sort().join("\n"); // every browser file
 await step("foxsync uninstall: the program, the background sync and the page go; settings and profiles stay, and a new install goes on", async () => {
   install5();
   const [had, prefs] = [cfg5(), prefs5()];
@@ -482,6 +482,9 @@ await step("foxsync uninstall: the program, the background sync and the page go;
   if (daemon5.exitCode !== 0) throw new Error("the background sync still runs: " + r.stdout);
   if (fs.existsSync(EXE5)) throw new Error("the program is still there: " + r.stdout);
   if (await fetch(new URL(p5.url()).origin + "/ui-config.json").catch(() => null)) throw new Error("the page server still runs");
+  const bar = p5.locator("#server-gone"); // the open page says so, on top and readable
+  await bar.waitFor({ timeout: 60_000 });
+  if ((await bar.evaluate((e) => getComputedStyle(e).position)) !== "fixed") throw new Error("the bar has no style");
   if (JSON.stringify(cfg5()) !== JSON.stringify(had) || prefs5() !== prefs) throw new Error("settings or profile changed");
   install5();
   const s = own5("sync");
@@ -494,7 +497,7 @@ await step("uninstall in the app: hold the button; the account no longer has thi
   const id = cfg5().device_id;
   await p5.goto(g.stdout.split("\n")[0].trim());
   await p5.reload();
-  await p5.getByRole("link", { name: "Settings" }).first().click();
+  await p5.getByRole("link", { name: "Settings", exact: true }).click();
   await p5.getByTestId("uninstall").scrollIntoViewIfNeeded();
   await p5.getByLabel(/Also remove this computer/).check();
   await snap(p5, "d5-6-uninstall");

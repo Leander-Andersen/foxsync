@@ -71,6 +71,43 @@ def publish_release(v, files, folder, state):
     time.sleep(31)   # the Worker keeps the list of releases for 30 s
 
 
+APPS = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\foxsync"
+
+
+def apps(name):
+    return (L.reg(APPS, name) or [None])[0]
+
+
+def uninstall(v):
+    """foxsync uninstall, as Windows Settings > Apps knows it: settings stay, then --forget takes them too."""
+    if not check("Windows Settings > Apps lists foxsync", apps("DisplayVersion") == v, apps("DisplayVersion")):
+        return
+    since = int(time.time())
+    check("its Uninstall opens foxsync's page", str(apps("UninstallString")).endswith('foxsyncw.exe" uninstall --window'))
+    check("its icon is there", os.path.exists(str(apps("DisplayIcon"))))
+    for forget in (False, True):
+        how = "uninstall --forget" if forget else "uninstall"
+        rc, o = L.sh([L.EXE, "uninstall", "--yes"] + (["--forget"] if forget else []))
+        note("foxsync %s: %s" % (how, " | ".join(o.split("\n"))))
+        check(how + " works", rc == 0 and "note:" not in o, o)
+        left = [n for n in (os.listdir(L.DIR) if os.path.exists(L.DIR) else []) if n.lower().startswith("foxsync")]
+        check(how + ": no program is left or runs", not left and not L.running(), (left, L.running()))
+        check(how + ": task, login entry, Apps entry and shortcut are gone", not L.task_xml(L.task_name()) and not L.reg(L.RUNKEY, "foxsync tray")
+              and not apps("DisplayName") and not os.path.exists(L.LNK))
+        check(how + ": the folder is out of the PATH", L.DIR.lower() not in str(L.reg("Environment", "Path")).lower(), L.reg("Environment", "Path"))
+        if forget:
+            check("uninstall --forget: settings and keys are gone", not os.path.exists(L.DIR) and not os.path.exists(L.DATA), (os.path.exists(L.DIR), os.path.exists(L.DATA)))
+        else:
+            check("uninstall: settings stay", os.path.exists(L.DATA) or os.path.exists(L.DIR))
+            rc, o = L.install()
+            rc, o2 = L.sh([L.EXE, "sync"])
+            check("a new install after it goes on: still enrolled", L.version() == v and rc == 0, o + o2)
+    t = time.time()
+    while time.time() - t < 90 and not found(since):
+        time.sleep(5)
+    check("Defender found nothing during the uninstalls", not found(since), " / ".join(h[:200] for h in found(since)))
+
+
 def main():
     real = os.path.isdir(OLD)
     before_path, began, worker = L.reg("Environment", "Path"), int(time.time()), None
@@ -166,6 +203,7 @@ def main():
         time.sleep(30 if found(since) else 0)
         check("Defender found nothing in %d s after the new install" % (time.time() - t), not found(since), " / ".join(h[:200] for h in found(since)))
         check("both programs and the task are there", os.path.exists(L.EXE) and os.path.exists(L.GUI) and bool(L.task_xml(L.task_name())))
+        uninstall(v2)
         log = L.DIR + r"\daemon.log"
         if os.path.exists(log):
             for l in open(log, encoding="utf-8", errors="replace").read().splitlines()[-25:]:

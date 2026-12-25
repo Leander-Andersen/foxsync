@@ -43,7 +43,7 @@ function watchServer(loaded: string | null | undefined) {
       el = document.createElement("div");
       el.id = "server-gone";
       el.setAttribute("role", "alert");
-      el.setAttribute("style", "position:fixed;left:0;right:0;top:0;z-index:99;padding:10px 16px;background:#7a4b00;color:#fff;text-align:center;font:600 14px system-ui");
+      el.style.cssText = "position:fixed;left:0;right:0;top:0;z-index:99;padding:10px 16px;background:#7a4b00;color:#fff;text-align:center;font:600 14px system-ui"; // a style attribute is refused by the page\'s own content security policy
       document.body.appendChild(el);
     }
     el.textContent = text;

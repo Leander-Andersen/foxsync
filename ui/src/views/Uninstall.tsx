@@ -56,8 +56,7 @@ export function Uninstall() {
     <div class="card pad" data-testid="uninstall">
       <p>Removes the program, the background sync and the tray icon from this computer. Your browser profiles stay exactly as they are, and what is synced stays on the server.</p>
       <label style="display:block;margin-top:12px">
-        <input type="checkbox" checked={forget} disabled={a.busy} onChange={(e) => setForget((e.target as HTMLInputElement).checked)} />
-        <span>Also remove this computer from my account and delete its foxsync settings, encryption key, backups and trash</span>
+        <input type="checkbox" checked={forget} disabled={a.busy} onChange={(e) => setForget((e.target as HTMLInputElement).checked)} /> Also remove this computer from my account and delete its foxsync settings, encryption key, backups and trash
       </label>
       {forget && !ov.loading && others?.length === 0 && (
         <Banner level="bad" title="Save your recovery key first">
