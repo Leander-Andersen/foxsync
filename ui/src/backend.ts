@@ -274,6 +274,11 @@ export interface LocalBackend extends Backend {
   setupStart(server?: string, name?: string): Promise<void>;
   /** a computer the server no longer accepts (revoked): a new approval code; its profiles and keys stay */
   setupAgain(): Promise<void>;
+  /** a set-up computer moves to the server's new address (approved there like a new one); cancel drops it */
+  setupChange(server: string): Promise<void>;
+  setupCancel(): Promise<void>;
+  /** go on with the account that approved this computer: the other account's profiles are unlinked here */
+  setupUseAccount(): Promise<void>;
   /** removes foxsync from this computer; forget: also this computer's place in the account, its settings and keys */
   uninstall(forget: boolean): Promise<UninstallResult>;
   /** ends the local server (after an uninstall) */
@@ -522,6 +527,15 @@ export function makeLocal(): LocalBackend {
     },
     async setupAgain() {
       await p("setup/again", {});
+    },
+    async setupChange(server) {
+      await p("setup/change-server", { server });
+    },
+    async setupCancel() {
+      await p("setup/cancel", {});
+    },
+    async setupUseAccount() {
+      await p("setup/use-account", {});
     },
     uninstall: (forget) => job<UninstallResult>("uninstall", { forget }),
     async shutdown() {

@@ -18,6 +18,7 @@ import (
 
 func (s *Server) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /local-api/setup", func(w http.ResponseWriter, r *http.Request) {
+		s.onb.Follow()
 		stage, err := engine.SetupStage(s.St)
 		if err != nil {
 			s.fail(w, err)
@@ -36,6 +37,7 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 			"stage":       stage,
 			"server":      cfg.Server,
 			"device_name": cfg.DeviceName,
+			"enrolled":    cfg.DeviceID != "",
 			"onboarding":  s.onb.Info(),
 		}
 		if stage == engine.StageRecovery {
@@ -81,6 +83,50 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 		writeJSON(w, 202, map[string]any{"ok": true})
 	})
 	type empty struct{}
+	// a set-up computer moves to the server's new address: a new approval there, the stored login is not sent
+	type changeIn struct {
+		Server string `json:"server"`
+	}
+	mux.HandleFunc("POST /local-api/setup/change-server", func(w http.ResponseWriter, r *http.Request) {
+		var in changeIn
+		if err := readBody(r, &in); err != nil || len(in.Server) > 300 {
+			s.fail(w, bad("invalid request"))
+			return
+		}
+		if err := s.onb.ChangeServer(in.Server); err != nil {
+			s.fail(w, bad("%v", err))
+			return
+		}
+		writeJSON(w, 202, map[string]any{"ok": true})
+	})
+	mux.HandleFunc("POST /local-api/setup/cancel", func(w http.ResponseWriter, r *http.Request) {
+		var in empty
+		if err := readBody(r, &in); err != nil {
+			s.fail(w, bad("%v", err))
+			return
+		}
+		s.onb.Cancel()
+		writeJSON(w, 200, map[string]any{"ok": true})
+	})
+	// go on with the account that approved this computer: the profiles of the other one are unlinked here
+	mux.HandleFunc("POST /local-api/setup/use-account", func(w http.ResponseWriter, r *http.Request) {
+		var in empty
+		if err := readBody(r, &in); err != nil {
+			s.fail(w, bad("%v", err))
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+		defer cancel()
+		s.onb.Cancel()
+		if err := engine.UseThisAccount(ctx, s.St); err != nil {
+			s.fail(w, err)
+			return
+		}
+		s.eng.mu.Lock()
+		s.eng.e = nil
+		s.eng.mu.Unlock()
+		writeJSON(w, 200, map[string]any{"ok": true})
+	})
 	mux.HandleFunc("POST /local-api/setup/recovery-confirm", func(w http.ResponseWriter, r *http.Request) {
 		var in empty
 		if err := readBody(r, &in); err != nil {

@@ -99,4 +99,5 @@ free number, its own file and a line here.
 - 88: [A revoked computer comes back](design/88-a-revoked-computer-comes-back.md)
 - 89: [Uninstall](design/89-uninstall.md)
 - 90: [Notifications on Windows](design/90-windows-notifications.md)
+- 91: [Connecting without dead ends](design/91-connecting-without-dead-ends.md)
 - 92: [Ways back that the pages offer](design/92-pages-without-dead-ends.md)
