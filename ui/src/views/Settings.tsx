@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { absTime, bytes, clock, clockSec, plural, shortId } from "../format";
+import { OPEN_APP, absTime, bytes, clock, clockSec, plural, shortId } from "../format";
 import { parseLog } from "../logparse";
 import { backend, isAdmin, isLocal, local, refresh, toast, useAsync, useOverview } from "../store";
 import type { DeviceAutoUpdate, LocalStatus, SetupState, UpdateInfo, Usage } from "../types";
@@ -376,7 +376,7 @@ export function Settings({ status }: { status: LocalStatus | null }) {
         </section>
       ) : (
         <p class="muted small" style="margin-top:var(--s5)">
-          Settings that belong to one computer (automatic updates there, the trash, background sync and its log) are in the app on that computer: run <code>foxsync ui</code>.
+          Settings that belong to one computer (automatic updates there, the trash, background sync and its log) are in the app on that computer, and syncing that was paused there is resumed there: {OPEN_APP}.
         </p>
       )}
     </>
