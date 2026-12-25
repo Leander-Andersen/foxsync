@@ -28,8 +28,8 @@ export async function claimProfile(env: Env, pid: string, actor: string, now: nu
   const due = dueBy === undefined ? "" : ` AND ${DUE_AT_SQL} <= ${Math.floor(dueBy)}`;
   const [ins] = await env.DB.batch([
     env.DB.prepare(
-      `INSERT OR IGNORE INTO removed_profiles (id, account_id, deleted_at, removed_at)
-       SELECT id, COALESCE(account_id, ''), deleted_at, ?2 FROM profiles WHERE id = ?1 AND deleted_at IS NOT NULL${due}`,
+      `INSERT OR IGNORE INTO removed_profiles (id, account_id, deleted_at, removed_at, key_id)
+       SELECT id, COALESCE(account_id, ''), deleted_at, ?2, key_id FROM profiles WHERE id = ?1 AND deleted_at IS NOT NULL${due}`,
     ).bind(pid, now),
     env.DB.prepare(
       `INSERT INTO audit_log (id, at, actor_email, action, target, detail)
@@ -115,16 +115,16 @@ export async function deletedWithDates(env: Env, accountId: string): Promise<Res
 }
 
 /**
- * GET /api/profiles/deleted (device): the deleted profiles, and the tombstones of removed ones ("gone": nothing to
- * restore), so that a computer that was off for months still learns that its profile was deleted.
+ * GET /api/profiles/deleted (device): the deleted profiles with the day each is removed, and the tombstones of removed
+ * ones ("gone": nothing to restore), so that a computer that was off for months still learns that its profile was deleted.
  */
 export async function deletedForDevice(env: Env, accountId: string): Promise<Response> {
   const { results } = await env.DB.prepare(
-    `SELECT id, name, deleted_at, 0 AS gone FROM profiles WHERE account_id = ?1 AND deleted_at IS NOT NULL
-     UNION ALL SELECT id, '', deleted_at, 1 FROM removed_profiles WHERE account_id = ?1
+    `SELECT id, name, deleted_at, ${DUE_AT_SQL} AS remove_at, 0 AS gone FROM profiles WHERE account_id = ?1 AND deleted_at IS NOT NULL
+     UNION ALL SELECT id, '', deleted_at, 0, 1 FROM removed_profiles WHERE account_id = ?1
      ORDER BY gone, deleted_at DESC LIMIT 5000`,
   )
     .bind(accountId)
-    .all<{ id: string; name: string; deleted_at: number; gone: number }>();
-  return json({ profiles: results.map(({ gone, ...p }) => (gone ? { ...p, gone: true } : p)) });
+    .all<{ id: string; name: string; deleted_at: number; remove_at: number; gone: number }>();
+  return json({ profiles: results.map(({ gone, remove_at, ...p }) => (gone ? { ...p, gone: true } : { ...p, remove_at })) });
 }

@@ -4,7 +4,7 @@ import { pruneSnapshots } from "./prune";
 import { purgeDue } from "./purge";
 import { resumeStartOvers } from "./startover";
 import { STMTS_PER_BATCH } from "./limits";
-import { blobKey, step } from "./util";
+import { blobKey, step, ulid } from "./util";
 
 export { foldAndDelete, pruneSnapshots };
 
@@ -127,13 +127,30 @@ export interface GcHooks {
   afterR2Delete?: () => Promise<void>;
 }
 
-/** Steps 2 and 3 of gcBlobs for blobs marked `deleting`: the R2 objects, then their rows. Safe to repeat. */
+/** How long one finisher owns a mark. Far longer than the one R2 call it is for. */
+export const FINISH_LEASE_MS = 15 * 60_000;
+
+/**
+ * Steps 2 and 3 of gcBlobs for blobs marked `deleting`: the R2 objects, then their rows. Safe to repeat.
+ * Only one finisher at a time: each takes the mark in D1 first and deletes only what it got. Without that, a second one
+ * could delete the object again after the first removed the row and the same bytes were uploaded anew.
+ */
 export async function finishBlobs(env: Env, ids: string[], hooks: GcHooks = {}): Promise<void> {
   if (ids.length === 0) return;
-  await env.BLOBS.delete(ids.map((id) => blobKey(id)));
+  const run = ulid();
+  const now = Date.now();
+  const taken = await env.DB.prepare(
+    `UPDATE blobs SET finisher = ?1, finish_until = ?2 WHERE deleting = 1 AND size > 0 AND id IN (SELECT value FROM json_each(?3))
+       AND (finisher IS NULL OR finish_until < ?4) RETURNING id`,
+  )
+    .bind(run, now + FINISH_LEASE_MS, JSON.stringify(ids), now)
+    .all<{ id: string }>();
+  const mine = taken.results.map((r) => r.id);
+  if (mine.length === 0) return;
+  await env.BLOBS.delete(mine.map((id) => blobKey(id)));
   if (hooks.afterR2Delete) await hooks.afterR2Delete();
   await env.DB.batch([
-    env.DB.prepare("DELETE FROM blobs WHERE deleting = 1 AND id IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(ids)),
+    env.DB.prepare("DELETE FROM blobs WHERE deleting = 1 AND finisher = ?1 AND id IN (SELECT value FROM json_each(?2))").bind(run, JSON.stringify(mine)),
     // tells a bundle under way that rows were removed (bundle.ts)
     env.DB.prepare("INSERT INTO gc_state (name, value) VALUES ('blob_deletes', 1) ON CONFLICT (name) DO UPDATE SET value = value + 1"),
   ]);
@@ -143,7 +160,9 @@ export async function finishBlobs(env: Env, ids: string[], hooks: GcHooks = {}):
 export async function finishMarked(env: Env, hooks: GcHooks = {}): Promise<number> {
   let total = 0;
   for (let i = 0; i < 100; i++) {
-    const { results } = await env.DB.prepare("SELECT id FROM blobs WHERE deleting = 1 AND size > 0 LIMIT 500").all<{ id: string }>();
+    const { results } = await env.DB.prepare("SELECT id FROM blobs WHERE deleting = 1 AND size > 0 AND (finisher IS NULL OR finish_until < ?1) LIMIT 500")
+      .bind(Date.now())
+      .all<{ id: string }>();
     if (results.length === 0) break;
     await finishBlobs(env, results.map((r) => r.id), hooks);
     total += results.length;
@@ -300,6 +319,7 @@ export async function cleanupOwners(env: Env): Promise<void> {
     env.DB.prepare("DELETE FROM removed_profiles WHERE account_id NOT IN (SELECT id FROM accounts)"),
     env.DB.prepare("DELETE FROM key_resets WHERE account_id NOT IN (SELECT id FROM accounts)"),
     env.DB.prepare("DELETE FROM key_reset_blobs WHERE account_id NOT IN (SELECT id FROM accounts)"),
+    env.DB.prepare("DELETE FROM key_signs WHERE key_id NOT IN (SELECT key_id FROM account_keys)"),
   ]);
 }
 

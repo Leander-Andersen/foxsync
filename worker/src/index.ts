@@ -46,6 +46,8 @@ interface Ctx {
   url: URL;
   p: Params;
   dev: DeviceCtx;
+  /** to go on working after the answer */
+  ctx?: ExecutionContext;
   user: UserCtx;
   acc: AccountInfo;
 }
@@ -74,7 +76,7 @@ add("POST", "/api/enroll/poll", "public", (c) => enrollPoll(c.req, c.env));
 add("POST", "/api/token", "public", (c) => tokenExchange(c.req, c.env));
 
 // ---- device (bearer token; everything inside the device's account) ----
-add("GET", "/api/me", "device", (c) => K.me(c.env, c.dev));
+add("GET", "/api/me", "device", (c) => K.me(c.env, c.dev, c.ctx));
 add("POST", "/api/keys", "device", (c) => K.createFirstKey(c.req, c.env, c.dev));
 add("POST", "/api/keys/:kid/verifier", "device", (c) => K.setKeyVerifier(c.req, c.env, c.dev, c.p.kid!));
 add("POST", "/api/keys/:kid/endorsements", "device", (c) => K.putEndorsement(c.req, c.env, c.dev, c.p.kid!));
@@ -292,7 +294,7 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
   if (r.scope !== "public" && r.scope !== "device") throw new HttpError(404, "not_found");
   let dev = null as unknown as DeviceCtx;
   if (r.scope === "device") dev = await authDevice(req, env, ctx);
-  const res = await r.handler({ req, env, url, p, dev, user: null as unknown as UserCtx, acc: null as unknown as AccountInfo });
+  const res = await r.handler({ req, env, url, p, dev, ctx, user: null as unknown as UserCtx, acc: null as unknown as AccountInfo });
   // every device response says which version the administrator wants this computer to run (DESIGN section 49)
   return r.scope === "device" ? T.withTargetHeaders(env, res, undefined, T.deviceChannel(dev.updateChannel, req.headers.get("user-agent")), true) : res;
 }

@@ -194,7 +194,10 @@ describe("a deleted profile", () => {
 });
 
 const status = async (email: string) => jsonOf(await call("/app/api/start-over", { as: email }));
-const start = (email: string, name: string) => call("/app/api/start-over", { method: "POST", as: email, json: { account_name: name } });
+/** Every connected computer, as the person confirms each on the page. */
+const connected = async (acc: string) => (await q("SELECT id FROM devices WHERE account_id = ?1 AND revoked_at IS NULL", acc).all<{ id: string }>()).results.map((r) => r.id);
+const start = async (email: string, name: string) =>
+  call("/app/api/start-over", { method: "POST", as: email, json: { account_name: name, without_key: await connected(await ensureAccount(email)) } });
 const revoke = (email: string, did: string) => call(`/app/api/devices/${did}`, { method: "DELETE", as: email });
 const firstKey = (dev: Dev) => call("/api/keys", { method: "POST", token: dev.access, json: { key_id: ulid(), wrapped: WRAPPED, verifier_hash: randHex() } });
 const meOf = async (dev: Dev) => jsonOf(await call("/api/me", { token: dev.access }));
@@ -294,7 +297,7 @@ describe("start over with a new key", () => {
 
   it("goes on after every interruption and takes no key before it is done", async () => {
     const x = await lost();
-    await beginStartOver(env as any, x.acc, x.email);
+    await beginStartOver(env as any, x.acc, x.email, await connected(x.acc));
     let rounds = 0;
     for (;;) {
       expect((await status(x.email)).running).toBe(true);
@@ -311,7 +314,7 @@ describe("start over with a new key", () => {
 
   it("is finished by the daily job when nobody keeps the page open, also after a half-done delete", async () => {
     const x = await lost();
-    await beginStartOver(env as any, x.acc, x.email);
+    await beginStartOver(env as any, x.acc, x.email, await connected(x.acc));
     // interrupted between marking the blobs and deleting the objects
     const broken = new Proxy(env as any, {
       get: (t, k) => (k === "BLOBS" ? new Proxy(t.BLOBS, { get: (b, m) => (m === "delete" ? async () => Promise.reject(new Error("r2 away")) : Reflect.get(b, m).bind(b)) }) : Reflect.get(t, k)),
@@ -319,6 +322,8 @@ describe("start over with a new key", () => {
     await expect(advanceStartOver(broken, x.acc)).rejects.toThrow("r2 away");
     expect((await status(x.email)).running).toBe(true);
     expect((await firstKey(x.waiting)).status).toBe(409);
+    // the daily job comes a day later: the broken run's hold on the marks has passed
+    await q("UPDATE blobs SET finish_until = 0").run();
     await runCron(env as any);
     expect((await status(x.email)).running).toBe(false);
     await nothingLeft(x);
@@ -338,7 +343,7 @@ describe("start over with a new key", () => {
     const s = await status(b.email);
     expect(s).toMatchObject({ can_start: true, deletes: ["Old account"], keeps: ["Current"] });
     await age();
-    await beginStartOver(env as any, b.acc, b.email);
+    await beginStartOver(env as any, b.acc, b.email, await connected(b.acc));
     const c = await account();
     expect((await call(`/app/api/admin/accounts/${c.acc}/merge`, { method: "POST", as: ADMIN, json: { source: b.acc } })).status).toBe(409);
     const inFlight = await put(b.dev); // an upload of the computer that has the other key

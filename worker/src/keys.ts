@@ -1,5 +1,15 @@
 import type { DeviceCtx } from "./auth";
-import { HEX64_RE, HttpError, auditStmt, bad, ctEqual, guard, guardedBatch, json, parseUlid, readJson, ulid } from "./util";
+import { fingerprint } from "./enroll";
+import { moveStartOver } from "./startover";
+import { HEX64_RE, HttpError, auditStmt, bad, ctEqual, guard, guardedBatch, json, parseUlid, readJson, step, ulid } from "./util";
+
+/** SQL: no computer of account `acc` that is still connected has a wrapped copy of key `kid`. */
+const noCopy = (kid: string, acc: string) =>
+  `NOT EXISTS (SELECT 1 FROM device_keys c JOIN devices x ON x.id = c.device_id WHERE c.key_id = ${kid} AND x.account_id = ${acc} AND x.revoked_at IS NULL)`;
+/** SQL: the computer of vote `v` has a wrapped copy of the key it voted on. */
+const VOTER_HAS_COPY = "EXISTS (SELECT 1 FROM device_keys c WHERE c.device_id = v.device_id AND c.key_id = v.key_id)";
+/** A vote goes away, what it showed about its computer stays (DESIGN section 93). */
+const keepSigns = (env: Env, kid: string) => env.DB.prepare("INSERT OR IGNORE INTO key_signs (key_id, device_id) SELECT key_id, device_id FROM key_verifier_votes WHERE key_id = ?1").bind(kid);
 
 /** age ciphertext, binary-as-base64 or armored: printable ASCII + newlines only. */
 export function validWrapped(w: unknown): string {
@@ -8,7 +18,7 @@ export function validWrapped(w: unknown): string {
 }
 
 /** GET /api/me: device, account and the wrapped keys this device holds. */
-export async function me(env: Env, dev: DeviceCtx): Promise<Response> {
+export async function me(env: Env, dev: DeviceCtx, ctx?: ExecutionContext): Promise<Response> {
   const [d, a, keys, all, ends, reset] = await env.DB.batch([
     env.DB.prepare("SELECT id, name, pubkey, created_at FROM devices WHERE id = ?1").bind(dev.id),
     env.DB.prepare("SELECT id, name, primary_key_id FROM accounts WHERE id = ?1").bind(dev.accountId),
@@ -24,6 +34,8 @@ export async function me(env: Env, dev: DeviceCtx): Promise<Response> {
   const device = d?.results[0] as { id: string; name: string; pubkey: string; created_at: number } | undefined;
   const acc = a?.results[0] as { id: string; name: string; primary_key_id: string | null } | undefined;
   if (!device || !acc) throw new HttpError(401, "unauthorized");
+  // a computer that waits for the new key moves the start over on, after its answer
+  if (reset?.results.length && ctx) ctx.waitUntil(step(`start over of account ${dev.accountId}`, () => moveStartOver(env, dev.accountId), undefined));
   return json({
     device,
     account: {
@@ -125,29 +137,32 @@ export async function shareKey(req: Request, env: Env, dev: DeviceCtx, did: stri
 }
 
 /**
- * POST /api/keys/:kid/verifier {verifier_hash}: a device that already holds the key (it has a device_keys row)
- * proposes the key's verifier hash. It exists for keys made before 0.5.1, which have no verifier (WS-13).
+ * POST /api/keys/:kid/verifier {verifier_hash}: a device that holds the key proposes the key's verifier hash. It exists
+ * for keys made before 0.5.1, which have no verifier (WS-13).
  *
- * The first device no longer wins: a proposal is only a vote. The hash becomes the key's verifier when two different
- * devices of the account propose the same value, or when the account's owner accepts one proposal in the browser
- * (acceptKeyVerifier). Until then /self answers key_verifier_missing, as for any key without a verifier. A device that
- * proposes a wrong value only holds its own vote. Old agents keep working: they post once, get 200 and stop (the key
- * leaves their unverified list once they have voted).
+ * A proposal is only a vote. The hash becomes the key's verifier when two different devices of the account with a wrapped
+ * copy propose the same value, or when the account's owner accepts one proposal in the browser (acceptKeyVerifier). Until
+ * then /self answers key_verifier_missing. A device that proposes a wrong value only holds its own vote.
+ *
+ * A device without a wrapped copy may propose too, but only while no connected computer has one, and its vote never
+ * counts towards the two: only the owner can make it the verifier. Without that, a key whose only holder was connected
+ * again could never be checked. Such a proposal neither replaces nor blocks another one.
  */
 export async function setKeyVerifier(req: Request, env: Env, dev: DeviceCtx, kid: string): Promise<Response> {
   parseUlid(kid, "invalid_key_id");
   const body = await readJson(req, 4 * 1024);
   const h = optVerifierHash(body.verifier_hash);
   if (h === null) bad("invalid_verifier");
-  const holds = await env.DB.prepare(
-    `SELECT k.verifier_hash AS h FROM device_keys dk JOIN account_keys k ON k.key_id = dk.key_id
-      WHERE dk.device_id = ?1 AND dk.key_id = ?2 AND k.account_id = ?3`,
+  const k = await env.DB.prepare(
+    `SELECT k.verifier_hash AS h, EXISTS (SELECT 1 FROM device_keys dk WHERE dk.device_id = ?1 AND dk.key_id = k.key_id) AS held,
+            ${noCopy("k.key_id", "k.account_id")} AS nobody
+       FROM account_keys k WHERE k.key_id = ?2 AND k.account_id = ?3`,
   )
     .bind(dev.id, kid, dev.accountId)
-    .first<{ h: string | null }>();
-  if (!holds) throw new HttpError(403, "key_not_held");
-  if (holds.h !== null) {
-    if (!ctEqual(holds.h, h)) throw new HttpError(409, "key_verifier_conflict");
+    .first<{ h: string | null; held: number; nobody: number }>();
+  if (!k || (!k.held && (k.h !== null || !k.nobody))) throw new HttpError(403, "key_not_held");
+  if (k.h !== null) {
+    if (!ctEqual(k.h, h)) throw new HttpError(409, "key_verifier_conflict");
     return json({ ok: true, unchanged: true });
   }
   await env.DB.prepare(
@@ -156,17 +171,18 @@ export async function setKeyVerifier(req: Request, env: Env, dev: DeviceCtx, kid
   )
     .bind(kid, dev.id, h, Date.now())
     .run();
+  if (!k.held) return json({ ok: true, pending: true });
   // two different, still active devices of this account agree: the value is the verifier
   const agree = await env.DB.prepare(
     `SELECT COUNT(*) AS n FROM key_verifier_votes v JOIN devices d ON d.id = v.device_id
-      WHERE v.key_id = ?1 AND v.hash = ?2 AND d.account_id = ?3 AND d.revoked_at IS NULL`,
+      WHERE v.key_id = ?1 AND v.hash = ?2 AND d.account_id = ?3 AND d.revoked_at IS NULL AND ${VOTER_HAS_COPY}`,
   )
     .bind(kid, h, dev.accountId)
     .first<{ n: number }>();
   if ((agree?.n ?? 0) >= 2) {
     const voters = await env.DB.prepare(
       `SELECT v.device_id AS id FROM key_verifier_votes v JOIN devices d ON d.id = v.device_id
-        WHERE v.key_id = ?1 AND v.hash = ?2 AND d.account_id = ?3 AND d.revoked_at IS NULL ORDER BY v.device_id LIMIT 10`,
+        WHERE v.key_id = ?1 AND v.hash = ?2 AND d.account_id = ?3 AND d.revoked_at IS NULL AND ${VOTER_HAS_COPY} ORDER BY v.device_id LIMIT 10`,
     )
       .bind(kid, h, dev.accountId)
       .all<{ id: string }>();
@@ -179,6 +195,7 @@ export async function setKeyVerifier(req: Request, env: Env, dev: DeviceCtx, kid
       env.DB.prepare(
         "INSERT INTO audit_log (id, at, actor_email, action, target, detail) SELECT ?1, ?2, ?3, 'key.verifier_promoted', ?4, ?5 WHERE changes() = 1",
       ).bind(ulid(now), now, "device:" + dev.id, kid, JSON.stringify({ account: dev.accountId, devices: voters.results.map((r) => r.id), hash_prefix: h.slice(0, 8) })),
+      keepSigns(env, kid),
       env.DB.prepare("DELETE FROM key_verifier_votes WHERE key_id = ?1 AND (SELECT verifier_hash FROM account_keys WHERE key_id = ?1) IS NOT NULL").bind(kid),
     ]);
     const cur = await env.DB.prepare("SELECT verifier_hash AS h FROM account_keys WHERE key_id = ?1 AND account_id = ?2").bind(kid, dev.accountId).first<{ h: string | null }>();
@@ -192,29 +209,33 @@ export async function setKeyVerifier(req: Request, env: Env, dev: DeviceCtx, kid
  * GET /app/api/keys/pending-verifiers: proposals waiting for a second device or for the owner (own account), grouped by
  * (key, value). `hash_prefix` is the first 8 hex characters of the proposed value so the owner can see whether two
  * proposals are the same; `votes` counts the devices behind it. Several groups for one key mean the devices disagree.
+ * `unregistered`: none of the group's computers has a copy on the server, so only the owner's word backs the value.
  */
 export async function listPendingVerifiers(env: Env, accountId: string): Promise<Response> {
   const { results } = await env.DB.prepare(
-    `SELECT v.key_id AS key_id, v.hash AS hash, v.device_id AS device_id, d.name AS device_name, v.created_at AS created_at
+    `SELECT v.key_id AS key_id, v.hash AS hash, v.device_id AS device_id, d.name AS device_name, d.pubkey AS pubkey,
+            v.created_at AS created_at, ${VOTER_HAS_COPY} AS has_copy
        FROM key_verifier_votes v JOIN devices d ON d.id = v.device_id
        JOIN account_keys k ON k.key_id = v.key_id
       WHERE k.account_id = ?1 AND d.account_id = ?1 AND d.revoked_at IS NULL AND k.verifier_hash IS NULL
+        AND (${VOTER_HAS_COPY} OR ${noCopy("v.key_id", "?1")})
       ORDER BY v.key_id, v.hash, v.created_at LIMIT 500`,
   )
     .bind(accountId)
-    .all<{ key_id: string; hash: string; device_id: string; device_name: string; created_at: number }>();
-  const groups = new Map<string, { key_id: string; hash_prefix: string; votes: number; devices: { device_id: string; device_name: string }[]; created_at: number }>();
+    .all<{ key_id: string; hash: string; device_id: string; device_name: string; pubkey: string; created_at: number; has_copy: number }>();
+  const groups = new Map<string, { key_id: string; hash_prefix: string; votes: number; devices: { device_id: string; device_name: string; fingerprint: string }[]; created_at: number; unregistered: boolean }>();
   const perKey = new Map<string, number>();
   for (const r of results) {
     const g = r.key_id + "/" + r.hash;
     let x = groups.get(g);
     if (!x) {
-      x = { key_id: r.key_id, hash_prefix: r.hash.slice(0, 8), votes: 0, devices: [], created_at: r.created_at };
+      x = { key_id: r.key_id, hash_prefix: r.hash.slice(0, 8), votes: 0, devices: [], created_at: r.created_at, unregistered: true };
       groups.set(g, x);
       perKey.set(r.key_id, (perKey.get(r.key_id) ?? 0) + 1);
     }
     x.votes++;
-    x.devices.push({ device_id: r.device_id, device_name: r.device_name });
+    if (r.has_copy) x.unregistered = false;
+    x.devices.push({ device_id: r.device_id, device_name: r.device_name, fingerprint: await fingerprint(r.pubkey) });
   }
   return json({ pending: [...groups.values()].map((x) => ({ ...x, disagree: (perKey.get(x.key_id) ?? 0) > 1 })) });
 }
@@ -230,19 +251,14 @@ export async function acceptKeyVerifier(req: Request, env: Env, actorEmail: stri
   const did = parseUlid(body.device_id as string, "invalid_device_id");
   const prefix = typeof body.hash_prefix === "string" && /^[0-9a-f]{1,64}$/.test(body.hash_prefix) ? body.hash_prefix : null;
   if (body.hash_prefix !== undefined && prefix === null) bad("invalid_hash_prefix");
-  const vote = await env.DB.prepare(
-    `SELECT v.hash AS hash FROM key_verifier_votes v JOIN devices d ON d.id = v.device_id JOIN account_keys k ON k.key_id = v.key_id
-      WHERE v.key_id = ?1 AND v.device_id = ?2 AND d.account_id = ?3 AND d.revoked_at IS NULL AND k.account_id = ?3 AND k.verifier_hash IS NULL`,
-  )
-    .bind(kid, did, accountId)
-    .first<{ hash: string }>();
+  const usable = `d.account_id = ?3 AND d.revoked_at IS NULL AND k.account_id = ?3 AND k.verifier_hash IS NULL AND (${VOTER_HAS_COPY} OR ${noCopy("v.key_id", "?3")})`;
+  const from = "key_verifier_votes v JOIN devices d ON d.id = v.device_id JOIN account_keys k ON k.key_id = v.key_id WHERE v.key_id = ?1 AND v.device_id = ?2";
+  const vote = await env.DB.prepare(`SELECT v.hash AS hash FROM ${from} AND ${usable}`).bind(kid, did, accountId).first<{ hash: string }>();
   if (!vote || (prefix !== null && !vote.hash.startsWith(prefix))) throw new HttpError(404, "no_pending_verifier");
-  const cond = `EXISTS (SELECT 1 FROM key_verifier_votes v JOIN devices d ON d.id = v.device_id JOIN account_keys k ON k.key_id = v.key_id
-              WHERE v.key_id = ?1 AND v.device_id = ?2 AND v.hash = ?4 AND d.account_id = ?3 AND d.revoked_at IS NULL
-                AND k.account_id = ?3 AND k.verifier_hash IS NULL)`;
   await guardedBatch(env, [
-    guard(env, cond, kid, did, accountId, vote.hash),
+    guard(env, `EXISTS (SELECT 1 FROM ${from} AND v.hash = ?4 AND ${usable})`, kid, did, accountId, vote.hash),
     env.DB.prepare("UPDATE account_keys SET verifier_hash = ?1, verifier_source = 'accept' WHERE key_id = ?2 AND account_id = ?3 AND verifier_hash IS NULL").bind(vote.hash, kid, accountId),
+    keepSigns(env, kid),
     env.DB.prepare("DELETE FROM key_verifier_votes WHERE key_id = ?1").bind(kid),
     auditStmt(env, actorEmail, "key.verifier_accept", kid, { account: accountId, device: did, hash_prefix: vote.hash.slice(0, 8) }),
   ]);
@@ -266,6 +282,7 @@ export async function resetKeyVerifier(req: Request, env: Env, actorEmail: strin
   if (k.h !== null && k.src === null && !force) throw new HttpError(409, "verifier_from_creation");
   await env.DB.batch([
     env.DB.prepare("UPDATE account_keys SET verifier_hash = NULL, verifier_source = NULL WHERE key_id = ?1 AND account_id = ?2").bind(kid, accountId),
+    keepSigns(env, kid),
     env.DB.prepare("DELETE FROM key_verifier_votes WHERE key_id = ?1").bind(kid),
     auditStmt(env, actorEmail, "key.verifier_reset", kid, { account: accountId, forced: force && k.src === null && k.h !== null }),
   ]);
