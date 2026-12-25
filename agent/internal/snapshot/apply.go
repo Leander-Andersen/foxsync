@@ -89,9 +89,26 @@ type keeper struct {
 	seen map[string]bool
 }
 
+// linked says whether rel is a link or lies behind one, and reports it once as not received: nothing is written or
+// removed through a link.
+func (k *keeper) linked(rel string) bool {
+	at := fsutil.LinkAt(k.in.ProfileDir, rel)
+	if at == "" {
+		return false
+	}
+	if !k.seen[rel] {
+		k.seen[rel] = true
+		why := at + " is a link, which foxsync does not follow"
+		k.res.Kept = append(k.res.Kept, rel+" ("+why+")")
+		k.res.KeptPaths = append(k.res.KeptPaths, rel)
+		k.res.Warnings = append(k.res.Warnings, "not received on this computer: "+rel+" ("+why+")")
+	}
+	return true
+}
+
 // kept says whether the local file rel must stay as it is, and says so once.
 func (k *keeper) kept(rel string) bool {
-	if k.seen[rel] {
+	if k.linked(rel) || k.seen[rel] {
 		return true
 	}
 	fi, err := os.Lstat(filepath.Join(k.in.ProfileDir, filepath.FromSlash(rel)))
@@ -179,6 +196,9 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 	// 1. files: the new content is put together side by side, the files are replaced one by one in the order of the names
 	todo, dsts := jobs[:0], []string{}
 	for _, j := range jobs {
+		if k.linked(j.rel) {
+			continue
+		}
 		dst, err := fsutil.ResolveUnder(in.ProfileDir, j.rel)
 		if err != nil {
 			return nil, err
@@ -265,7 +285,9 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 		res.Bookmarks = &places.ApplyResult{}
 	} else if m != nil && m.Bookmarks != nil {
 		dbPath := filepath.Join(in.ProfileDir, "places.sqlite")
-		if _, err := os.Stat(dbPath); err != nil {
+		if k.linked("places.sqlite") {
+			res.BookmarksPending = true
+		} else if _, err := os.Stat(dbPath); err != nil {
 			res.BookmarksPending = true
 			res.Warnings = append(res.Warnings, "bookmarks are added after the browser has started once (this profile has no places.sqlite yet)")
 		} else if r, err := places.Apply(dbPath, in.bookmarks()); err != nil {
@@ -498,6 +520,9 @@ func newUUID() string {
 }
 
 func storageDirs(profileDir, uuid string) []string {
+	if fsutil.LinkAt(profileDir, "storage/default") != "" {
+		return nil // what is behind a link is never removed
+	}
 	base := filepath.Join(profileDir, "storage", "default")
 	ents, err := os.ReadDir(base)
 	if err != nil {
@@ -545,10 +570,12 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 	}
 	sort.Strings(ids)
 	keptExt := map[string]bool{} // the package stays, so the whole extension stays as it is
+	behind := map[string]bool{}  // and these have a link for a package: no entry is added for one that is not there
 	for _, id := range ids {
 		r := desired[id]
 		if k.kept("extensions/" + id + ".xpi") {
 			keptExt[id] = true
+			behind[id] = k.linked("extensions/" + id + ".xpi")
 			continue
 		}
 		if xpi := "extensions/" + id + ".xpi"; r.XPI != nil && in.Same.file(xpi) {
@@ -604,17 +631,33 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 		}
 		sort.Strings(keys)
 		databases := map[string][]idbPart{} // unit -> files, written together (idbunit.go)
-		for _, key := range keys {
+		behindUnit := map[string]bool{}     // a database with a part behind a link stays whole as it is
+		path := func(key string) (full, rel string, err error) {
 			attrs, rel, err := SplitStorageKey(key)
+			return "storage/default/moz-extension+++" + u + attrs + "/" + rel, rel, err
+		}
+		for _, key := range keys {
+			if full, _, err := path(key); err == nil && strings.Contains(StorageUnit(key), "|idb/") && fsutil.LinkAt(in.ProfileDir, full) != "" {
+				behindUnit[StorageUnit(key)] = true
+			}
+		}
+		for _, key := range keys {
+			full, rel, err := path(key)
 			if err != nil {
 				return nil, err
 			}
-			full := "storage/default/moz-extension+++" + u + attrs + "/" + rel
 			if policy.LocalExtStorage(rel) || policy.TempName(rel) {
 				continue // an older snapshot: this computer's own stays
 			}
 			if in.Pol.ExtDBRule(id, rel) != nil {
 				continue // PF-3: a cache the policy excludes (an older snapshot may still carry it); the extension rebuilds it
+			}
+			if k.linked(full) {
+				continue
+			}
+			if behindUnit[StorageUnit(key)] {
+				k.res.KeptPaths = append(k.res.KeptPaths, full)
+				continue
 			}
 			dst, err := fsutil.ResolveUnder(in.ProfileDir, full)
 			if err != nil {
@@ -647,7 +690,7 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 			written[dst] = true
 			res.Written++
 		}
-		held := map[string]bool{} // databases in a newer form: they stay as they are, not received (DESIGN section 77)
+		held := maps.Clone(behindUnit) // and databases in a newer form: they stay as they are, not received (DESIGN section 77)
 		for _, unit := range slices.Sorted(maps.Keys(databases)) {
 			parts := databases[unit]
 			isHeld, err := writeIDB(in, parts)
@@ -760,7 +803,7 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 	}
 	addedAny := false
 	for _, id := range ids {
-		if desired[id].Entry == nil || local[id] {
+		if desired[id].Entry == nil || local[id] || behind[id] {
 			continue
 		}
 		e := map[string]json.RawMessage{}
@@ -796,7 +839,11 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 func removeStorage(k *keeper, dir string) {
 	stays := false
 	_ = filepath.WalkDir(dir, func(p string, de fs.DirEntry, err error) error {
-		if err != nil || !de.Type().IsRegular() {
+		if err != nil || de.IsDir() {
+			return nil
+		}
+		if !de.Type().IsRegular() {
+			stays = true // a link is the owner's, and so is the folder that holds it
 			return nil
 		}
 		if rel, rerr := filepath.Rel(k.in.ProfileDir, p); rerr == nil && k.kept(filepath.ToSlash(rel)) {

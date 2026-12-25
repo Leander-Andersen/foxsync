@@ -81,7 +81,7 @@ func metaIsFor(path, uuid string) bool {
 func RepairExtStorage(profileDir string) (repaired int, warnings []string) {
 	base := filepath.Join(profileDir, "storage", "default")
 	ents, err := os.ReadDir(base)
-	if err != nil {
+	if err != nil || fsutil.LinkAt(profileDir, "storage/default") != "" { // nothing is repaired through a link
 		return 0, nil
 	}
 	older := writesOlderIDB(profileDir)
@@ -99,6 +99,9 @@ func RepairExtStorage(profileDir string) (repaired int, warnings []string) {
 			warnings = append(warnings, "the storage of an add-on could not be repaired ("+filepath.Base(p)+"): "+oneLineReason(err))
 		}
 		for _, sub := range []string{"idb", "ls"} {
+			if fsutil.LinkAt(profileDir, "storage/default/"+de.Name()+"/"+sub) != "" {
+				continue
+			}
 			files, _ := os.ReadDir(filepath.Join(dir, sub))
 			for _, f := range files {
 				p := filepath.Join(dir, sub, f.Name())

@@ -223,14 +223,31 @@ func ResolveUnder(root, rel string) (string, error) {
 	if _, err := SafeRel(rel); err != nil {
 		return "", err
 	}
+	at, err := linkAt(root, rel)
+	if err != nil {
+		return "", err
+	}
+	if at != "" {
+		return "", fmt.Errorf("refusing to follow symlink at %q", at)
+	}
+	return filepath.Join(append([]string{root}, strings.Split(rel, "/")...)...), nil
+}
+
+// LinkAt is the leading part of rel, below root, that is a link (or anything else that is neither a file nor a folder);
+// "" when there is none, or nothing to look at.
+func LinkAt(root, rel string) string {
+	at, _ := linkAt(root, rel)
+	return at
+}
+
+func linkAt(root, rel string) (string, error) {
 	cur := root
 	parts := strings.Split(rel, "/")
 	for i, part := range parts {
 		cur = filepath.Join(cur, part)
 		fi, err := os.Lstat(cur)
 		if errors.Is(err, fs.ErrNotExist) {
-			// the rest does not exist yet; nothing to follow
-			return filepath.Join(append([]string{root}, parts...)...), nil
+			return "", nil // the rest does not exist yet; nothing to follow
 		}
 		if err != nil {
 			return "", err
@@ -238,8 +255,8 @@ func ResolveUnder(root, rel string) (string, error) {
 		// a symlink, and on Windows a junction or any other reparse point (Go reports those as irregular), would let a
 		// write land outside root; devices and pipes are never part of a profile
 		if fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular|fs.ModeDevice|fs.ModeNamedPipe|fs.ModeSocket) != 0 {
-			return "", fmt.Errorf("refusing to follow symlink at %q", strings.Join(parts[:i+1], "/"))
+			return strings.Join(parts[:i+1], "/"), nil
 		}
 	}
-	return cur, nil
+	return "", nil
 }

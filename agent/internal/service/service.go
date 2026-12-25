@@ -76,6 +76,29 @@ func cronUsable() bool {
 	return errors.As(err, &ee) && ee.ExitCode() == 1 // "no crontab for user"
 }
 
+// readCrontab is the user's table, from stdout alone: what crontab says on stderr is no job. It is "" only when crontab
+// says there is none. After any other failure nothing may be written, or every other job would be gone.
+func readCrontab() (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "crontab", "-l")
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	var out, said bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &said
+	err := cmd.Run()
+	if err == nil {
+		return out.String(), nil
+	}
+	var ee *exec.ExitError
+	msg := strings.TrimSpace(said.String())
+	// cron says "no crontab for alice", BusyBox "can't open 'alice': No such file or directory"
+	none := strings.Contains(msg, "no crontab for ") || strings.Contains(msg, "can't open ") && strings.HasSuffix(msg, ": No such file or directory")
+	if ctx.Err() == nil && errors.As(err, &ee) && none {
+		return "", nil
+	}
+	return "", fmt.Errorf("the crontab could not be read, so it was not changed: %v: %s", err, msg)
+}
+
 func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 func checkExe(exe string) error {
@@ -199,10 +222,9 @@ func Install(env paths.Env, exe string, o Options) (*Result, error) {
 			res.Detail = append(res.Detail, "(dry run) would add to the user crontab:\n"+block)
 			return res, nil
 		}
-		out, err := run("crontab", "-l")
-		cur := ""
-		if err == nil {
-			cur = string(out)
+		cur, err := readCrontab()
+		if err != nil {
+			return nil, err
 		}
 		next := stripBlock(cur)
 		if next != "" {
@@ -325,9 +347,13 @@ func removeAll(env paths.Env, dry bool) ([]string, error) {
 		done = append(done, "removed "+p)
 	}
 	if realSystem() && cronUsable() {
-		if out, err := run("crontab", "-l"); err == nil && strings.Contains(string(out), cronBegin) {
+		cur, err := readCrontab()
+		if err != nil {
+			return done, err
+		}
+		if strings.Contains(cur, cronBegin) {
 			if !o.DryRun {
-				next := stripBlock(string(out))
+				next := stripBlock(cur)
 				if next != "" {
 					next += "\n"
 				}

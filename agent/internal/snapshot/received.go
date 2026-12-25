@@ -234,7 +234,7 @@ func KeptKeys(kept []string, uuids map[string]string, old, applied *Manifest, ha
 // StillOut says whether what a key stands for is still not staged, so nothing is known about it yet.
 func (s *Staged) StillOut(key string) bool {
 	out := func(rels ...string) bool {
-		return slices.ContainsFunc(s.Deferred, func(d DeferredFile) bool { return slices.Contains(rels, d.Rel) })
+		return slices.ContainsFunc(rels, s.linked) || slices.ContainsFunc(s.Deferred, func(d DeferredFile) bool { return slices.Contains(rels, d.Rel) })
 	}
 	ext := func(id string) bool {
 		return s.keepExts || s.keepExt[id] || out("extensions.json", "extensions/"+id+".xpi")
@@ -250,7 +250,7 @@ func (s *Staged) StillOut(key string) bool {
 		return ext(key[2:])
 	case strings.HasPrefix(key, "s:"):
 		id, k := splitStorage(key)
-		return ext(id) || inUnit(s.deferredExt[id], k)
+		return ext(id) || inUnit(s.deferredExt[id], k) || s.linked(s.storagePath(id, k))
 	}
 	return false
 }
