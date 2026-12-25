@@ -7,3 +7,5 @@ node_modules
 ui/dist/
 ui/node_modules/
 __pycache__/
+# written by cmd/foxsync/gen for one release build (release.sh), deleted afterwards
+agent/cmd/foxsync/*.syso

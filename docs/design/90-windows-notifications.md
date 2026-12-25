@@ -10,7 +10,10 @@ Windows 10 and 11 show such a balloon as a normal notification.
 - `Send` returns when Windows has taken the notification. The icon is removed when Windows reports a timeout or a click,
   and after 30 s at the latest (longer if the caller asks): removing it earlier takes the notification with it.
 - The name Windows shows above the notification is the program's file description, so both exes carry a version
-  resource saying "foxsync" (`cmd/foxsync/rsrc_windows_amd64.syso`, written by `go generate ./cmd/foxsync`).
+  resource saying "foxsync", with the release's version as text and as x.y.z.N (N of `-b.N`, else 0). `release.sh`
+  writes it (`go run ./cmd/foxsync/gen <version>`) before the Windows builds and deletes it afterwards; it is not in
+  git, and a build without it only lacks the name and version. `FileVersion` must be there, or .NET (PowerShell's
+  `VersionInfo`) shows no strings at all. Test: `cmd/foxsync/gen/main_test.go`.
 - A notification ends with its process. The tray calls `notify.Settle` (up to 5 s) before it restarts after an update.
 - Title and text are cut to 63 and 255 UTF-16 units, on a whole character, with an ellipsis.
 - Without a taskbar (service, SSH login) `Send` returns an error at once.
