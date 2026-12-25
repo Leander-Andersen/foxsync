@@ -2,8 +2,9 @@
 
 Three places where the right action existed and no page led to it.
 
-**A deleted synced profile** (section 24). Nothing removes one: there is no end date for undo, and its data keeps
-counting towards storage. Retention thins its older versions like those of any profile.
+**A deleted synced profile** (section 24). It can be brought back until it is removed for good, 30 days after the
+delete or at once with Delete now (section 93). Until then its data counts towards storage, and retention thins its
+older versions like those of any profile.
 
 - The overview lists **Deleted profiles** under the profiles, only when there is one. With nothing but deleted profiles
   the list stands above the beginner's steps.

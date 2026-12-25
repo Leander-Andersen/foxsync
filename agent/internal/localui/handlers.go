@@ -304,10 +304,14 @@ func (s *Server) routes(mux *http.ServeMux) {
 	})
 	s.get(mux, "/local-api/deleted-profiles", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
 		ps, err := e.API.ListDeletedProfiles(ctx)
-		if ps == nil {
-			ps = []api.DeletedProfile{}
+		// removed for good: nothing to show or bring back (DESIGN section 93)
+		live := []api.DeletedProfile{}
+		for _, p := range ps {
+			if !p.Gone {
+				live = append(live, p)
+			}
 		}
-		return map[string]any{"profiles": ps}, err
+		return map[string]any{"profiles": live}, err
 	})
 	s.get(mux, "/local-api/devices/awaiting", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
 		d, err := e.API.AwaitingKey(ctx)

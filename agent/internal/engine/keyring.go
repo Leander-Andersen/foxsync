@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -191,6 +192,7 @@ func (e *Engine) RefreshKeys(ctx context.Context) (*KeyReport, error) {
 	}
 	// keys held locally that the server has no copy for (recovery key installs): register them, best effort
 	registered, issues := e.registerHeldKeys(ctx, me, ident)
+	needKeyStep(e.St, me)
 	// let the other devices verify the keys this one holds (best effort)
 	uploadEndorsements(ctx, e.St, e.API, me, e.warnf)
 	onServer := []string{}
@@ -259,7 +261,7 @@ func (e *Engine) adoptPrimary(me *api.Me) {
 		}
 		e.ks.primary = server
 	default:
-		if _, ok := e.ks.held[stored]; ok && stored != "" {
+		if _, ok := e.ks.held[stored]; ok && stored != "" && slices.Contains(me.Account.KeyIDs, stored) {
 			e.ks.primary = stored
 			e.ks.primaryNote = fmt.Sprintf("the server named key %s as the account's primary key, but this device does not trust it; new profiles keep using %s", server, stored)
 			e.warnf("%s", e.ks.primaryNote)

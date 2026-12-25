@@ -27,6 +27,10 @@ function optTime(v: unknown, code: string): number | null {
 }
 
 /** Device route PUT /api/devices/me/variants: replaces the device's reported variants (metadata only). */
+/** A reported folder or base of a profile is a sign of its key, kept after the report changes (DESIGN section 93). */
+const signStmt = (env: Env, table: "device_variants" | "device_bases", deviceId: string) =>
+  env.DB.prepare(`INSERT OR IGNORE INTO key_signs (key_id, device_id) SELECT p.key_id, ?1 FROM ${table} r JOIN profiles p ON p.id = r.profile_id WHERE r.device_id = ?1 AND p.key_id IS NOT NULL`).bind(deviceId);
+
 export async function putVariants(req: Request, env: Env, dev: DeviceCtx): Promise<Response> {
   let list: unknown;
   const ct = req.headers.get("content-type") ?? "";
@@ -81,6 +85,7 @@ export async function putVariants(req: Request, env: Env, dev: DeviceCtx): Promi
       ).bind(dev.id, pid, v.family, name, push, apply, pending ? 1 : 0, inUse ? 1 : 0, guard, conflicts, now),
     );
   }
+  stmts.push(signStmt(env, "device_variants", dev.id));
   await env.DB.batch(stmts);
   return json({ ok: true, count: accepted });
 }
@@ -132,9 +137,10 @@ export async function putBases(req: Request, env: Env, dev: DeviceCtx): Promise<
       ).bind(dev.id, e.pid, e.layer, e.sid, now, dev.accountId),
     );
   }
+  stmts.push(signStmt(env, "device_bases", dev.id));
   const res = await env.DB.batch(stmts);
   let stored = 0;
-  for (let i = 1; i < res.length; i++) stored += res[i]!.meta.changes ?? 0;
+  for (let i = 1; i < res.length - 1; i++) stored += res[i]!.meta.changes ?? 0;
   return json({ ok: true, count: stored });
 }
 

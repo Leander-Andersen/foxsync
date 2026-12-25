@@ -547,9 +547,24 @@ type Me struct {
 	Keys []WrappedKey `json:"keys"`
 }
 
+// maxHeld is how many key ids one request names (the server's limit).
+const maxHeld = 100
+
 func (c *Client) Me(ctx context.Context) (*Me, error) {
 	var m Me
-	if _, err := c.jsonCall(ctx, "GET", "/api/me", nil, &m, 200); err != nil {
+	// The ids of the keys held here go along, an empty list too: the server takes a computer that never said for one that
+	// may have any key, and "start over" refuses (DESIGN section 93). No key material.
+	path := "/api/me"
+	if h, ok := c.Store.(interface{ HeldKeyIDs() ([]string, bool) }); ok {
+		if ids, known := h.HeldKeyIDs(); known {
+			more := ""
+			if len(ids) > maxHeld {
+				ids, more = ids[:maxHeld], "&more=1"
+			}
+			path += "?held=" + url.QueryEscape(strings.Join(ids, ",")) + more
+		}
+	}
+	if _, err := c.jsonCall(ctx, "GET", path, nil, &m, 200); err != nil {
 		return nil, err
 	}
 	if !ulidRE.MatchString(m.Device.ID) {
@@ -614,6 +629,11 @@ type DeletedProfile struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	DeletedAt int64  `json:"deleted_at"` // unix ms
+	// Gone: removed for good (DESIGN section 93). No name, nothing to bring back; listed so that a computer that still
+	// has it linked learns of the delete. Leave these out of any list a person sees.
+	Gone bool `json:"gone,omitempty"`
+	// RemoveAt: when the server removes it for good (unix ms; 0 from an older server).
+	RemoveAt int64 `json:"remove_at,omitempty"`
 }
 
 // ListDeletedProfiles lists the account's soft deleted profiles (read only; only the signed-in user can delete or undo).

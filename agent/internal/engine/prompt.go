@@ -106,6 +106,9 @@ func askRecoveryKey(ctx context.Context, st *state.State, client *api.Client, pu
 	}
 }
 
+// errStartedOver ends the wait at the prompt: the account has no key any more.
+var errStartedOver = errors.New("the account started over with a new key")
+
 // waitForShare polls for a key another computer shares. switched is true when the user typed 1 to enter a
 // recovery key instead; otherwise the key arrived (err nil) or waiting ended (err set).
 func waitForShare(ctx context.Context, st *state.State, client *api.Client, ident *age.X25519Identity, fp string, o EnrollOpts, lines <-chan string) (switched bool, err error) {
@@ -148,6 +151,9 @@ func waitForShare(ctx context.Context, st *state.State, client *api.Client, iden
 					return false, errRemoved
 				}
 				continue
+			}
+			if !m.Account.HasKey { // the owner started over with a new key: this computer makes it (DESIGN section 93)
+				return false, errStartedOver
 			}
 			if haveKey(st, m) { // confirmed with `foxsync key confirm` in another terminal
 				return false, nil
