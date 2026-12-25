@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # A bookmark that arrived by sync survives Firefox's own removal of unused pages, which runs every few minutes, also when an
-# earlier version left the page counted as unused (DESIGN section 82). Two real Firefox profiles.
+# earlier version left the page counted as unused (DESIGN section 82). And a damaged places.sqlite, which Firefox replaces by
+# an empty one, takes nothing away anywhere (section 86). Two real Firefox profiles.
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/e2e-lib.sh"
 H="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -43,4 +44,18 @@ check "B: the bookmark survives" sees "$out" E2Eshop00001
 b sync | sc; a sync | sc; b sync | sc
 check "A: and nobody deleted it here" sees "$(ff $PA expire)" E2Eshop00001
 check "A: no conflicts" bash -c "FOXSYNC_HOME=$HOMEA $FS conflicts | grep -q '^no conflicts'"
+
+echo "##### 4. Firefox finds A's database damaged and starts an empty one"
+visits() { sqlite "$1" "select count(*) from moz_places where url in ('https://a.example.org/','https://onlyb.example.org/') and visit_count>0"; }
+check "both computers have the history of both" test "$(visits $PA)$(visits $PB)" = "[(2,)][(2,)]"
+rm -f $PA/places.sqlite-wal $PA/places.sqlite-shm; head -c 200000 /dev/urandom > $PA/places.sqlite
+out=$(ff $PA visit https://since.example.org/)
+check "Firefox set it aside" test -f $PA/places.sqlite.corrupt
+check "...and its new one lacks the bookmark" bash -c "! echo '$out' | grep -q E2Eshop00001"
+a sync > $SCR/over.out 2>&1; sc < $SCR/over.out
+check "A says what happened" grep -q "started a new history" $SCR/over.out
+b sync | sc; a sync | sc
+check "B kept its bookmark" sees "$(ff $PB expire)" E2Eshop00001
+check "A has it again" sees "$(ff $PA expire)" E2Eshop00001
+check "the history is back on A and still on B" test "$(visits $PA)$(visits $PB)" = "[(2,)][(2,)]"
 finish

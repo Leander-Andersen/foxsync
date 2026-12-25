@@ -3,6 +3,7 @@
 
   firefox-bookmarks.py <firefox> <profile> add <guid> <url>     bookmark a page the browser never visited
   firefox-bookmarks.py <firefox> <profile> visit <url>          add a visit to the history
+  firefox-bookmarks.py <firefox> <profile> backup               Firefox's daily backup of the bookmarks, now
   firefox-bookmarks.py <firefox> <profile> expire               Firefox's own removal of unused pages, now
 Always prints the guids of the bookmarks that begin with E2E, one per line, as the browser sees them.
 """
@@ -16,6 +17,7 @@ HEAD = ("const args=[...arguments],done=args.pop();const {PlacesUtils}=ChromeUti
         "(async()=>{")
 TAIL = "})().then(r=>done(r),e=>done('ERR '+e))"
 JS = {
+    "backup": "const {PlacesBackups}=ChromeUtils.importESModule('resource://gre/modules/PlacesBackups.sys.mjs');await PlacesBackups.create(0,true);",
     "add": "await PlacesUtils.bookmarks.insert({guid:args[0],parentGuid:'unfiled_____',url:args[1],title:args[0]});",
     "visit": "await PlacesUtils.history.insert({url:args[0],visits:[{date:new Date()}]});",
     # what the browser does by itself every three minutes: frecencies first, then the pages nothing points at
