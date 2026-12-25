@@ -2,8 +2,8 @@
 // while the browser runs, does a final merge+push and then applies remote changes when it exits,
 // polls the server while the browser is closed, and guards against the other browser family
 // opening a linked profile. Logs are structured key=value lines holding ids, counts and statuses,
-// never profile content or
-// pref values; of what was uploaded they hold the names only (files, settings, add-on ids; DESIGN section 80).
+// never profile content or pref values; of what was uploaded they hold the names only (files, settings, add-on ids;
+// DESIGN section 80).
 package daemon
 
 import (
