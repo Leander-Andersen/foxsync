@@ -6,6 +6,8 @@ const ENROLL_TTL_MS = 10 * 60 * 1000;
 export const REFRESH_RETRY_MS = 24 * 3600 * 1000;
 /** refresh_tokens.grace_used of a successor that a retry replaced before anyone used it (child_hash = the replacement). */
 const REPLACED = 2;
+/** A consumed enrollment hands out its token again this long, while that token is unused: the answer may not have arrived. */
+export const ENROLL_REDELIVER_MS = 60 * 1000;
 const POLL_INTERVAL_S = 5;
 const ACCESS_TTL_S = 15 * 60;
 const REFRESH_TTL_MS = 180 * 24 * 3600 * 1000;
@@ -165,23 +167,58 @@ export async function enrollPoll(req: Request, env: Env): Promise<Response> {
   if (!row) throw new HttpError(404, "unknown_device_code");
 
   if (row.status === "denied") throw new HttpError(403, "denied");
-  if (row.status === "consumed") throw new HttpError(410, "already_consumed");
   if (row.status === "pending") {
     if (row.expires_at <= now) throw new HttpError(410, "expired");
     throw new HttpError(428, "authorization_pending", { interval: POLL_INTERVAL_S });
   }
-  // approved: atomically claim the one-time delivery of the refresh token
-  const claim = await env.DB.prepare(
-    "UPDATE enrollments SET status = 'consumed' WHERE device_code_hash = ?1 AND status = 'approved'",
-  )
-    .bind(hash)
-    .run();
-  if ((claim.meta.changes ?? 0) !== 1) throw new HttpError(410, "already_consumed");
   const refresh = randomToken("fsr_");
-  await env.DB.prepare("INSERT INTO refresh_tokens (token_hash, device_id, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)")
-    .bind(await sha256hex(refresh), row.device_id, now, now + REFRESH_TTL_MS)
-    .run();
-  return json({ device_id: row.device_id, refresh_token: refresh }, 200, { "cache-control": "no-store" });
+  const rh = await sha256hex(refresh);
+  const deliver = () => json({ device_id: row.device_id, refresh_token: refresh }, 200, { "cache-control": "no-store" });
+  if (row.status === "approved") {
+    // atomically claim the delivery: the token is stored and the enrollment consumed in one batch
+    const [ins] = await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO refresh_tokens (token_hash, device_id, created_at, expires_at)
+         SELECT ?1, device_id, ?2, ?3 FROM enrollments WHERE device_code_hash = ?4 AND status = 'approved'`,
+      ).bind(rh, now, now + REFRESH_TTL_MS, hash),
+      env.DB.prepare("UPDATE enrollments SET status = 'consumed' WHERE device_code_hash = ?1 AND status = 'approved'").bind(hash),
+    ]);
+    if ((ins?.meta.changes ?? 0) === 1) return deliver();
+  }
+  // Delivered before. Whoever holds the device code (the same proof as the first time) gets a new token for a minute,
+  // while the device never used the one it got; that one is replaced, so there is still only one.
+  const unused = await env.DB.prepare(
+    `SELECT t.token_hash AS token_hash FROM refresh_tokens t WHERE t.device_id = ?1 AND t.used_at IS NULL AND t.created_at > ?2
+        AND NOT EXISTS (SELECT 1 FROM refresh_tokens u WHERE u.device_id = ?1 AND u.used_at IS NOT NULL AND u.grace_used != ${REPLACED})`,
+  )
+    .bind(row.device_id, now - ENROLL_REDELIVER_MS)
+    .first<{ token_hash: string }>();
+  if (unused) {
+    const [ins] = await env.DB.batch([
+      // created_at is kept: asking again does not extend the minute
+      env.DB.prepare(
+        `INSERT INTO refresh_tokens (token_hash, device_id, created_at, expires_at)
+         SELECT ?1, device_id, created_at, expires_at FROM refresh_tokens WHERE token_hash = ?2 AND used_at IS NULL`,
+      ).bind(rh, unused.token_hash),
+      ...replaceStmts(env, rh, unused.token_hash, now),
+    ]);
+    if ((ins?.meta.changes ?? 0) === 1) return deliver();
+  }
+  throw new HttpError(410, "already_consumed");
+}
+
+/** `lost` was never used and `rh` (inserted earlier in the same batch) takes its place: kept, but no longer live. */
+function replaceStmts(env: Env, rh: string, lost: string, now: number): D1PreparedStatement[] {
+  const issued = "EXISTS (SELECT 1 FROM refresh_tokens WHERE token_hash = ?1)";
+  return [
+    // earlier replaced ones follow the newest
+    env.DB.prepare(`UPDATE refresh_tokens SET child_hash = ?1 WHERE child_hash = ?2 AND grace_used = ${REPLACED} AND ${issued}`).bind(rh, lost),
+    env.DB.prepare(`UPDATE refresh_tokens SET used_at = ?3, grace_used = ${REPLACED}, child_hash = ?1 WHERE token_hash = ?2 AND ${issued}`).bind(
+      rh,
+      lost,
+      now,
+    ),
+  ];
 }
 
 interface RefreshRow {
@@ -218,11 +255,7 @@ async function issueTokens(env: Env, deviceId: string, now: number, parent: stri
       ? [env.DB.prepare(`UPDATE refresh_tokens SET used_at = ?3, child_hash = ?1 WHERE token_hash = ?2 AND ${issued}`).bind(rh, parent, now)]
       : [
           env.DB.prepare(`UPDATE refresh_tokens SET child_hash = ?1 WHERE token_hash = ?2 AND ${issued}`).bind(rh, parent),
-          // earlier replaced ones follow the newest; then the lost one is kept as replaced (it is no longer live)
-          env.DB.prepare(`UPDATE refresh_tokens SET child_hash = ?1 WHERE child_hash = ?2 AND grace_used = ${REPLACED} AND ${issued}`).bind(rh, lost),
-          env.DB.prepare(
-            `UPDATE refresh_tokens SET used_at = ?3, grace_used = ${REPLACED}, child_hash = ?1 WHERE token_hash = ?2 AND ${issued}`,
-          ).bind(rh, lost, now),
+          ...replaceStmts(env, rh, lost, now),
         ];
   const [ins] = await env.DB.batch([
     insert,

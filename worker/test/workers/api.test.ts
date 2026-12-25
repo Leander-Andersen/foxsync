@@ -35,11 +35,10 @@ describe("enrollment + tokens", () => {
     expect(polled.status).toBe(200);
     const p = await jsonOf(polled);
     expect(p.device_id).toMatch(ULID_RE);
-    // delivered exactly once
+    const tok = await jsonOf(await call("/api/token", { method: "POST", json: { refresh_token: p.refresh_token } }));
+    // delivered exactly once, as soon as the token was used
     const again = await call("/api/enroll/poll", { method: "POST", json: { device_code: start.device_code } });
     expect(again.status).toBe(410);
-
-    const tok = await jsonOf(await call("/api/token", { method: "POST", json: { refresh_token: p.refresh_token } }));
     expect(tok.expires_in).toBe(900);
     const me = await jsonOf(await call("/api/me", { token: tok.access_token }));
     expect(me.device.id).toBe(p.device_id);
