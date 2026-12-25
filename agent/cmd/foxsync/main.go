@@ -1,6 +1,8 @@
 // Command foxsync is the foxsync agent CLI.
 package main
 
+//go:generate go run ./gen
+
 import (
 	"context"
 	"encoding/json"
