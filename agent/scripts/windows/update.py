@@ -1,0 +1,152 @@
+"""A real update from an older version with Microsoft Defender watching. Run by check-windows.py --update-from <commit>.
+
+  python -I update.py <old> <new>
+
+Each is a commit (built here with a throwaway key) or a folder with the files of a signed release (used as they are;
+Defender also judges the very file, so only this says something about a release).
+
+Installs the old version the way a user does, lets its background sync update itself from a local Worker, waits, and
+reads what Defender found since the start. Defender is never changed: when it is off, or has exclusions that cover the
+program folder, the run fails, because it would prove nothing. Uses this account's real Task Scheduler, registry and
+folders like lifecycle.py, which holds the shared parts, and removes what it made.
+"""
+import importlib.util, json, os, sys, time
+
+_spec = importlib.util.spec_from_file_location("lifecycle", os.path.join(os.path.dirname(os.path.abspath(__file__)), "lifecycle.py"))
+L = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(L)
+check, note = L.check, L.note
+OLD, NEW = sys.argv[1], sys.argv[2]
+WATCH = 300   # seconds after the update; the detection this test exists for came within 30
+
+
+def defender():
+    rc, out = L.ps("$s = Get-MpComputerStatus; $p = Get-MpPreference; @{ on = ($s.AMServiceEnabled -and $s.RealTimeProtectionEnabled "
+                   "-and $s.BehaviorMonitorEnabled); mode = [string]$s.AMRunningMode; signatures = $s.AntivirusSignatureVersion; "
+                   "cloud = $p.MAPSReporting; exclusions = @(@($p.ExclusionPath) + @($p.ExclusionProcess) + @($p.ExclusionExtension) "
+                   "| Where-Object { $_ }) } | ConvertTo-Json -Compress")
+    return json.loads(out)
+
+
+FINDINGS = "1006,1007,1008,1015,1016,1017,1018,1019,1116,1117,1118,1119"
+CLOUD_RULE = "2010"   # the cloud judged something new on this computer and sent a rule for it
+
+
+def found(since, ids=FINDINGS):
+    """What Defender detected or did since then, from its event log."""
+    rc, out = L.ps("Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; "
+                   "StartTime = [DateTimeOffset]::FromUnixTimeSeconds(%d).LocalDateTime; "
+                   "Id = %s } -ErrorAction SilentlyContinue | "
+                   "Sort-Object TimeCreated | ForEach-Object { '{0} {1} {2}' -f $_.TimeCreated.ToUniversalTime().ToString('HH:mm:ss'), "
+                   "$_.Id, ($_.Message -replace '\\s+', ' ') }" % (since, ids))
+    return [l for l in out.splitlines() if l.strip()]
+
+
+def source(name, commit):
+    """That commit's code in a folder of this run."""
+    d = L.RUN + "\\src-" + name
+    rc, o = L.sh([r"C:\Program Files\Git\cmd\git.exe", "-c", "core.autocrlf=false", "-c", "core.longpaths=true", "clone", "-q",
+                  "--no-checkout", L.REPO, d])
+    assert rc == 0, o
+    rc, o = L.sh([r"C:\Program Files\Git\cmd\git.exe", "-C", d, "-c", "core.autocrlf=false", "checkout", "-q", "--detach", commit])
+    assert rc == 0, o
+    return d + r"\agent"
+
+
+def release(folder):
+    """(version, {name: path}) of a signed release's folder."""
+    with open(folder + r"\manifest.json", encoding="utf-8") as f:
+        v = json.load(f)["version"]
+    return v, {n: folder + "\\" + n for n in ("foxsync-windows-amd64.exe", "foxsyncw-windows-amd64.exe")}
+
+
+def publish_release(v, files, folder, state):
+    puts = []
+    for n, p in files.items():
+        puts += ["agent/%s/%s" % (v, n), p, "application/octet-stream"]
+    man = folder + r"\manifest.json"
+    puts += ["agent/%s/manifest.json" % v, man, "application/json", "agent/%s/manifest.json.sig" % v, man + ".sig", "text/plain"]
+    rc, o = L.sh([L.NODE, L.REPO + r"\agent\scripts\r2put.mjs", L.WORKER, state, *puts], cwd=L.WORKER)
+    assert rc == 0, o
+    time.sleep(31)   # the Worker keeps the list of releases for 30 s
+
+
+def main():
+    real = os.path.isdir(OLD)
+    before_path, began, worker = L.reg("Environment", "Path"), int(time.time()), None
+    d = defender()
+    note("Defender: %s" % json.dumps(d))
+    if not check("Defender is on, without exclusions", d["on"] and d["mode"] == "Normal" and not d["exclusions"], d):
+        return
+    if not L.account_is_free():
+        return
+    try:
+        L.new_key()
+        if real:
+            (v1, old), (v2, new) = release(OLD), release(NEW)
+        else:
+            v1, v2 = "0.90.0", "0.90.1"
+            old, new = L.build(v1, source("old", OLD)), L.build(v2, source("new", NEW))
+        note("%s -> %s (%s)" % (v1, v2, "release files" if real else "built here"))
+        worker, state, _ = L.start_worker(test_key=not real)
+        if not check("local Worker up", L.until(90, L.up) is not None):
+            return
+        if real:
+            L.signup()
+            L.api("PUT", "/app/api/admin/update-channel", {"channel": "beta"})
+            publish_release(v1, old, OLD, state)
+        else:
+            L.publish(v1, old, state)
+        rc, o = L.install()
+        if not check("the old version is installed", L.version() == v1 and os.path.exists(L.GUI), o):
+            return
+        L.enrol()
+        task = next((t for t in (L.task_name(), "foxsync") if L.task_xml(t)), None)
+        if not check("the old version has its task", task is not None):
+            return
+        note("task of the old version: " + ("one per account" if task != "foxsync" else "foxsync"))
+        check("Defender found nothing before the update", not found(began), found(began))
+        # the background sync looks for a new version when it starts
+        publish_release(v2, new, NEW, state) if real else L.publish(v2, new, state)
+        started = int(time.time())
+        L.start_task(task)
+        first = L.until(20, L.daemons)
+        check("the task starts the background sync", bool(first), L.running())
+        updated = L.until(120, lambda: L.version() == v2)
+        t = time.time()
+        check("the background sync updated itself", bool(updated), L.version())
+        check("the new background sync runs", bool(L.until(60, lambda: [p for p in L.daemons() if p[0] not in [q[0] for q in first]])), L.running())
+        while time.time() - t < WATCH and not found(began):
+            time.sleep(5)
+        time.sleep(30 if found(began) else 0)   # Defender removes things some seconds after it reports
+        hits = found(began)
+        for h in hits:
+            print("    " + h[:900], flush=True)
+        check("Defender found nothing in %d s after the update" % (time.time() - t), not hits, "%d events" % len(hits))
+        rules = found(started, CLOUD_RULE)
+        check("Defender's cloud sent no new rule either", not rules, " / ".join(r[:60] for r in rules))
+        check("both programs are still there", os.path.exists(L.EXE) and os.path.exists(L.GUI), os.listdir(L.DIR) if os.path.exists(L.DIR) else "no folder")
+        check("the background sync still runs", len(L.daemons()) == 1, L.running())
+        check("the task is still there", any(L.task_xml(t) for t in (L.task_name(), "foxsync")))
+        # something took the task and the login entry (as Defender did once): the user's own `foxsync update` is enough
+        since = int(time.time())
+        for name in (L.task_name(), "foxsync"):
+            L.sh(["schtasks", "/Delete", "/TN", name, "/F"])
+        L.sh(["reg", "delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "foxsync tray", "/f"])
+        rc, o = L.sh([L.EXE, "update"])
+        note("foxsync update: " + " | ".join(o.split("\n")))
+        check("foxsync update puts the task back", rc == 0 and bool(L.task_xml(L.task_name())), o)
+        check("foxsync update puts the login entry back", "foxsyncw" in str(L.reg(r"Software\Microsoft\Windows\CurrentVersion\Run", "foxsync tray")), o)
+        t = time.time()
+        while time.time() - t < 90 and not found(since):
+            time.sleep(5)
+        check("Defender found nothing after the repair", not found(since), " / ".join(h[:200] for h in found(since)))
+        log = L.DIR + r"\daemon.log"
+        if os.path.exists(log):
+            for l in open(log, encoding="utf-8", errors="replace").read().splitlines()[-25:]:
+                print("    " + l[:220], flush=True)
+    finally:
+        L.cleanup(worker, before_path)
+
+
+L.finish("update, ", main)

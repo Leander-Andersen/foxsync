@@ -18,3 +18,11 @@ there is none (cron and BusyBox wording); after any other failure nothing is wri
 
 **Swapped bookmarks** ("Use other side"): after all picks the tree is repaired as after a merge. What a removed folder
 still holds, or a bookmark whose folder is gone, goes to "Other bookmarks"; folders moved into each other are untangled.
+
+## The task and the login entry come back with `foxsync update`
+
+When something removed the scheduled task or the tray's login entry (section 81), `foxsync update` puts them back, also
+when the version is already the newest (`service.Repair`, `repairStart` in `cmd/foxsync/update.go`), and starts the
+background sync. The background sync itself still never registers a task: it only runs what is there. What the owner
+removed with `uninstall-service` or `uninstall-desktop` stays removed, and nothing is registered when Task Scheduler does
+not answer. The Start menu link is made by the installer only; running the install line again brings it back.
