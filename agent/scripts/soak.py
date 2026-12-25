@@ -17,7 +17,7 @@ BASE = int(os.environ.get("FOXSYNC_SOAK_PORT_BASE", "24000"))
 FIREFOX = os.environ.get("FOXSYNC_FIREFOX_BIN", "/usr/local/bin/firefox-esr").split(":")
 NEW = os.path.join(ROOT, "bin", "foxsync")
 ADDON = "soak@example.org"
-OLDVERSIONS = ["v0.11.0-b.5", "v0.11.0-b.6"]
+OLDVERSIONS = ["v0.11.0-b.7", "v0.11.0-b.8"]   # what computers run today; --versions for older ones
 ADMIN = "dev@localhost"
 STOP = threading.Event()
 
@@ -927,6 +927,7 @@ KNOWN = [
     r"without two concurrent changes: common extension-file \S+\|idb/\S+\.sqlite \(on \w, v0\.11\.0-b\.6\)",
     r"without two concurrent changes: firefox file permissions\.sqlite .*\(on \w, v0\.11\.0-b\.6\)",   # old versions stay as they are
     r"without two concurrent changes: common pref browser\.startup\.couldRestoreSession\.count \(on \w, v0\.11\.0-b\.6\)",
+    r"without two concurrent changes: common pref browser\.uiCustomization\.state \(on \w, v0\.11\.0-b\.6\)",   # fixed after b.6
     r"without two concurrent changes: .*\(on \w, v0\.11\.0-b\.5\)",   # fixed in b.6; old versions stay as they are
 ]
 
