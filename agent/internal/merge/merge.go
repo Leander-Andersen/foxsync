@@ -436,9 +436,12 @@ func Merge(base, local, remote *snapshot.Manifest, o Options) (*Result, error) {
 
 const (
 	maxConflicts = 500
-	// Auto-resolved entries are history: they expire after autoKeepSeconds and at most maxAuto are kept (the losing
-	// value of a file is only kept as long as its entry is).
+	// Auto-resolved entries are history: they expire after autoKeepSeconds (the losing value of a file is only kept as
+	// long as its entry is).
 	autoKeepSeconds = 90 * 24 * 3600
+	// Of a database or an add-on's stored data only the losers of the newest maxCopies merges are kept: a busy add-on
+	// loses a copy with every merge, and each holds the whole file on the server.
+	maxCopies = 3
 )
 
 // mergeConflictLists accumulates the recorded conflicts of both sides plus the new entries, three-way like the data:
@@ -497,6 +500,7 @@ func mergeConflictLists(base, remote, local, fresh []snapshot.ConflictEntry, now
 		}
 		out = kept
 	}
+	out = newestCopies(out, freshKeys)
 	// the overall cap drops the oldest entries, never one of this merge (a first transfer can make more than the cap)
 	for i := 0; len(out) > maxConflicts && i < len(out); {
 		if freshKeys[key(out[i])] {
@@ -504,6 +508,43 @@ func mergeConflictLists(base, remote, local, fresh []snapshot.ConflictEntry, now
 			continue
 		}
 		out = append(out[:i], out[i+1:]...)
+	}
+	return out
+}
+
+// newestCopies drops the auto-resolved losers of databases and add-on data that are older than the newest maxCopies
+// merges recorded for the same thing. The files of one storage unit count as one: they are swapped together. l is
+// sorted by At; entries in fresh count but always stay.
+func newestCopies(l []snapshot.ConflictEntry, fresh map[string]bool) []snapshot.ConflictEntry {
+	merges := map[string][]int64{} // newest first
+	drop := map[int]bool{}
+	for i := len(l) - 1; i >= 0; i-- {
+		c := l[i]
+		if c.Rule != "extension-data" && c.Rule != "database" || !expirable(c) {
+			continue
+		}
+		thing := c.Kind + "|" + c.Key
+		if id, k, ok := strings.Cut(c.Key, "/"); ok && c.Kind == "extension-file" {
+			if u := snapshot.StorageUnit(k); u != "" {
+				thing = c.Kind + "|" + id + "/" + u
+			}
+		}
+		if ats := merges[thing]; len(ats) == 0 || ats[len(ats)-1] != c.At {
+			if len(ats) >= maxCopies {
+				drop[i] = !fresh[EntryKey(c)]
+				continue
+			}
+			merges[thing] = append(ats, c.At)
+		}
+	}
+	if len(drop) == 0 {
+		return l
+	}
+	out := l[:0:0]
+	for i, c := range l {
+		if !drop[i] {
+			out = append(out, c)
+		}
 	}
 	return out
 }

@@ -307,12 +307,12 @@ func TestExtensionNoiseAndFollowTheNewerFile(t *testing.T) {
 		return r
 	}
 	res = runAt(t, s, mk(st("base", 1)), mk(st("local", 5)), mk(st("remote", 6)), Options{})
-	if len(res.New) != 1 || res.New[0].Kind != "extension-file" || res.New[0].Auto {
+	if len(res.New) != 1 || res.New[0].Kind != "extension-file" || !res.New[0].Auto {
 		t.Fatalf("add-on data: %+v", res.New)
 	}
-	res = runAt(t, s, mk(st("base", 1)), mk(st("local", 5)), mk(st("remote", 6)), Options{Rules: map[string]string{"extension-data": "auto"}})
-	if len(res.New) != 1 || !res.New[0].Auto {
-		t.Fatalf("add-on data set to auto: %+v", res.New)
+	res = runAt(t, s, mk(st("base", 1)), mk(st("local", 5)), mk(st("remote", 6)), Options{Rules: map[string]string{"extension-data": "ask"}})
+	if len(res.New) != 1 || res.New[0].Auto {
+		t.Fatalf("add-on data set to ask: %+v", res.New)
 	}
 }
 
@@ -345,7 +345,7 @@ func TestOpaqueFilesAndDatabases(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		auto bool
-	}{{"chrome/userChrome.css", true}, {"formhistory.sqlite", false}} {
+	}{{"chrome/userChrome.css", true}, {"formhistory.sqlite", true}} {
 		res := runAt(t, s, mk(tc.name, "base", 1), mk(tc.name, "local", 5), mk(tc.name, "remote", 9), Options{})
 		got, _ := s.Get(res.Manifest.Files[tc.name].Chunks[0])
 		if string(got) != "remote" || len(res.New) != 1 || res.New[0].Auto != tc.auto {

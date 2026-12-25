@@ -46,14 +46,18 @@ lose data stay manual.
 | bookmark | auto | newest bookmark wins the parts both changed; edit beats delete (a deleted bookmark can come back). Two bookmarks added independently stay two, even for the same page |
 | look | auto | newest change wins the group both changed |
 | extension | auto | newest change wins per field; a newer add-on file brings its version; edit beats removal (an uninstalled add-on can come back) |
-| extension-data | ask | one copy of the add-on's own data would be dropped |
+| extension-data | auto (0.12.0; was ask) | newest copy wins. Add-ons write their data all the time, so asking meant asking after every day of use on two computers |
 | keyed-json | auto | newest file wins the field |
 | file | auto | newest file wins; edit beats removal |
-| database | ask | `.sqlite`, `.db`: one copy would be dropped |
+| database | auto (0.12.0; was ask) | `.sqlite`, `.db`: newest copy wins |
 
 "ask" still keeps the same value in use meanwhile (the profile keeps working) but the entry stays under "Needs you".
 The mode is per computer (the computer that merges decides): `conflict-rules.json` in the data directory, shown and set
 in Conflicts ("How conflicts are decided") and with `foxsync conflicts rules [<kind> auto|ask]`.
+
+Of databases and add-on data only the losers of the newest three merges per thing are kept (`newestCopies`; the files of
+one storage unit count as one thing): nobody clears these entries by hand any more, and each holds a whole file on the
+server.
 
 ### 50.4 "Newest", change times and ties
 
