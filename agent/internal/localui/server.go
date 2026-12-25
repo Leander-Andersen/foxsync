@@ -57,6 +57,8 @@ type Options struct {
 	// EnableService (nil = not available) does what `foxsync install-service` does and starts the background sync;
 	// it also clears the owner's "removed on purpose" mark. Behind the Settings page's "Turn background sync back on".
 	EnableService func() error
+	// Uninstall (nil = not available) removes foxsync from this computer, like `foxsync uninstall`.
+	Uninstall func(ctx context.Context, forget bool, log func(string)) (any, error)
 	// OpenEngine builds the engine (default engine.Open); replaced in tests.
 }
 
@@ -69,6 +71,10 @@ type Server struct {
 	srv     *http.Server
 	mu      sync.Mutex
 	lastReq time.Time
+
+	removing  bool // an uninstall runs or is done: this server starts nothing again
+	removed   bool // it is done: only its result is served, until the page says goodbye
+	forgotten bool // it also deleted the settings and keys
 
 	launch launchCodes
 	eng    engineCache
@@ -183,7 +189,10 @@ loop:
 			s.mu.Lock()
 			idle := time.Since(s.lastReq)
 			s.mu.Unlock()
-			if s.Opt.BinaryReplaced != nil && s.Opt.BinaryReplaced() {
+			s.mu.Lock()
+			removing := s.removing
+			s.mu.Unlock()
+			if !removing && s.Opt.BinaryReplaced != nil && s.Opt.BinaryReplaced() {
 				if s.replacedSince.IsZero() {
 					s.replacedSince = time.Now()
 				}
@@ -268,6 +277,7 @@ func (s *Server) handler() http.Handler {
 		writeJSON(w, 200, map[string]any{"ok": true})
 	})
 	mux.HandleFunc("POST /local-api/launch", s.launchHandler)
+	mux.HandleFunc("POST /local-api/uninstall", s.uninstall)
 	mux.Handle("GET /", static)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -306,6 +316,10 @@ func (s *Server) handler() http.Handler {
 				r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 			}
 			s.touch()
+			if s.gone() && r.URL.Path != "/local-api/shutdown" && !strings.HasPrefix(r.URL.Path, "/local-api/jobs/") {
+				writeErr(w, 410, "removed", "foxsync was removed from this computer.")
+				return
+			}
 		} else if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return

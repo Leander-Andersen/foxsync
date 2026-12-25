@@ -161,6 +161,11 @@ export interface Backend {
   setSettings(patch: Record<string, unknown>): Promise<SyncSettings>;
 }
 
+export interface UninstallResult {
+  done: string[];
+  notes: string[];
+}
+
 export interface AdminApi {
   accounts(): Promise<AdminAccountRow[]>;
   account(id: string): Promise<AdminAccount>;
@@ -267,6 +272,10 @@ export interface LocalBackend extends Backend {
   setupStart(server?: string, name?: string): Promise<void>;
   /** a computer the server no longer accepts (revoked): a new approval code; its profiles and keys stay */
   setupAgain(): Promise<void>;
+  /** removes foxsync from this computer; forget: also this computer's place in the account, its settings and keys */
+  uninstall(forget: boolean): Promise<UninstallResult>;
+  /** ends the local server (after an uninstall) */
+  shutdown(): Promise<void>;
   setupConfirmRecovery(): Promise<void>;
   setupUnlock(recoveryKey: string): Promise<void>;
   /** trust the key the server offered whose check code was typed (the code the sharing computer shows) */
@@ -510,6 +519,10 @@ export function makeLocal(): LocalBackend {
     },
     async setupAgain() {
       await p("setup/again", {});
+    },
+    uninstall: (forget) => job<UninstallResult>("uninstall", { forget }),
+    async shutdown() {
+      await p("shutdown", {});
     },
     async setupConfirmRecovery() {
       await p("setup/recovery-confirm", {});

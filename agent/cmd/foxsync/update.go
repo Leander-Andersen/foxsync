@@ -46,7 +46,7 @@ func versionLine() string {
 
 // exePath is the resolved path of this binary, taken at start: after a self-update the original
 // path is replaced and /proc/self/exe would read "(deleted)".
-func init() { localui.ExpectVersion = version; api.SetAgentVersion(version) }
+func init() { localui.ExpectVersion = version; api.SetAgentVersion(version); desktop.Version = version }
 
 // restoreChannel gives this process the channel the server last announced (stored with the target note), so its
 // manifest fetch echoes it before the first device answer arrives (DESIGN section 49.7).
