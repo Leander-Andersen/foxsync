@@ -1,10 +1,91 @@
-import { useState } from "preact/hooks";
-import { local } from "../store";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { isLocal, local, toast, useRoute } from "../store";
 import type { RecoveryKeyInfo } from "../types";
 import { Banner, CopyButton, ErrorBox, Spinner, useAction } from "../ui";
 import { KeyId } from "./Account";
 
-// Showing a recovery key (DESIGN section 92). Local app only: the website never shows a key.
+// Entering and showing a recovery key (DESIGN section 92). Local app only: the website never takes or shows a key.
+
+/** Where a recovery key is entered: a link in the app, the way there in words on the website. */
+export function EnterKeyHint() {
+  return isLocal() ? <a href="#/account?enter=key">Enter recovery key</a> : <>open foxsync on that computer, go to Account and choose Enter recovery key</>;
+}
+
+/** The field and checks of the walkthrough's key step (views/Setup.tsx has its own copy). */
+function RecoveryKeyField({ onDone }: { onDone: () => void }) {
+  const [rk, setRk] = useState("");
+  const a = useAction();
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => input.current?.focus(), []);
+  const unlock = async () => {
+    const ok = await a.run(async () => {
+      await local().setupUnlock(rk.trim());
+      return true;
+    });
+    if (ok) {
+      setRk("");
+      toast("Recovery key accepted. This computer has that key now.");
+      onDone();
+    }
+  };
+  return (
+    <>
+      <label class="field">
+        Recovery key (starts with fsrk1)
+        <input
+          ref={input}
+          class="input mono"
+          value={rk}
+          spellcheck={false}
+          autocomplete="off"
+          placeholder="fsrk1…"
+          data-testid="recovery-input"
+          onInput={(e) => setRk((e.target as HTMLInputElement).value)}
+          onKeyDown={(e) => e.key === "Enter" && rk.trim() && !a.busy && unlock()}
+        />
+      </label>
+      <p class="muted small">Dashes, spaces and capital letters do not matter.</p>
+      {a.error && <ErrorBox error={a.error} what="That recovery key did not work" />}
+      <div class="row" style="margin-top:var(--s3)">
+        <button class="btn primary" disabled={a.busy || !rk.trim()} onClick={unlock}>
+          {a.busy && <Spinner />} Unlock
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** Account page: enter a recovery key on a computer that is already set up. "?enter=key" opens the field. */
+export function EnterRecoveryKey({ onDone }: { onDone: () => void }) {
+  const asked = useRoute().query.get("enter") === "key";
+  const [open, setOpen] = useState(asked);
+  const card = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!asked) return;
+    setOpen(true);
+    card.current?.scrollIntoView({ block: "center" });
+  }, [asked]);
+  return (
+    <div class="card pad" style="margin-top:12px" data-testid="enter-recovery" ref={card}>
+      <h3 style="margin-top:0">Add a key with its recovery key</h3>
+      {open ? (
+        <RecoveryKeyField
+          onDone={() => {
+            setOpen(false);
+            onDone();
+          }}
+        />
+      ) : (
+        <>
+          <p class="muted">Is a profile locked here, and you saved the recovery key for it? Enter it on this computer.</p>
+          <button class="btn" onClick={() => setOpen(true)}>
+            Enter recovery key
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
 
 /** Local mode only: the remote web app never has a key. Confirm, then show the keys with Copy / Save / Hide. */
 export function ShowRecoveryKey() {

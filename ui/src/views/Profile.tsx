@@ -26,6 +26,7 @@ import {
 import { VariantState } from "./Overview";
 import { isActive, useQueue, useQueueFinished } from "../queue";
 import { undoDelete } from "./DeletedProfiles";
+import { EnterKeyHint } from "./RecoveryKey";
 import { AddToBrowserDialog, CopyDialog, LinkExistingDialog, UnlinkDialog } from "./Manage";
 import { SyncReportView, runSyncJob } from "../syncrun";
 
@@ -123,7 +124,7 @@ export function Profile({ id }: { id: string }) {
 
       {need && (
         <Banner level="warn" title="This computer does not have this profile's encryption key">
-          The profile is encrypted with key <code>{need.key_id.slice(-8)}</code>. Syncing, restoring and reading it are skipped here until the key is shared from a device that has it (Devices, Share key) or you run <code>foxsync unlock --recovery-key -</code>.
+          The profile is encrypted with key <code>{need.key_id.slice(-8)}</code>. Syncing, restoring and reading it are skipped here until the key is shared from a device that has it (Devices, Share key), or with its recovery key: <EnterKeyHint />.
         </Banner>
       )}
       {isLocal() && !need && <LocalActions p={p} />}
