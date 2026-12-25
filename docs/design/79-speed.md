@@ -54,7 +54,7 @@ is registered all the same, so that the quota counts it and the GC removes it.
 
 | 125 MB profile, 80 ms per request | before | now |
 |---|---|---|
-| first upload | 22.6 s | 2.7 s |
-| first download | 19.7 s | 4.0 s |
-| small change, sending | 20.1 s | 2.1 s |
-| small change, receiving | 8.6 s | 2.9 s |
+| first upload | 22.6 s | 2.2 s |
+| first download | 19.7 s | 3.3 s |
+| small change, sending | 20.1 s | 1.8 s |
+| small change, receiving | 8.6 s | 2.5 s |
