@@ -38,7 +38,7 @@ type ApplyInput struct {
 	// Unstageable (optional): the files the last staging could not take, with why (Staged.Unstageable). They and every
 	// file over the size limit stay exactly as they are: neither overwritten nor removed.
 	Unstageable map[string]string
-	// Bookmarks (optional): what a places.sqlite that this apply writes must hold when Layers has no bookmarks of its own.
+	// Bookmarks (optional): what places.sqlite must hold after this apply, instead of the bookmarks in Layers.
 	Bookmarks *places.Tree
 	// BookmarksLate (optional) is called right before a places.sqlite is replaced by one that could not take the bookmarks:
 	// from then on the file must not be read as "the owner deleted them", whatever happens next.
@@ -55,7 +55,7 @@ type placed struct {
 
 // bookmarks are those a places.sqlite of this apply must hold.
 func (in ApplyInput) bookmarks() *places.Tree {
-	if m := in.Layers[policy.Common]; m != nil && m.Bookmarks != nil {
+	if m := in.Layers[policy.Common]; in.Bookmarks == nil && m != nil {
 		return m.Bookmarks
 	}
 	return in.Bookmarks
@@ -244,7 +244,7 @@ func Materialise(in ApplyInput) (*ApplyResult, error) {
 		if _, err := os.Stat(dbPath); err != nil {
 			res.BookmarksPending = true
 			res.Warnings = append(res.Warnings, "bookmarks are added after the browser has started once (this profile has no places.sqlite yet)")
-		} else if r, err := places.Apply(dbPath, m.Bookmarks); err != nil {
+		} else if r, err := places.Apply(dbPath, in.bookmarks()); err != nil {
 			res.BookmarksPending = true
 			res.Warnings = append(res.Warnings, "bookmarks not applied yet, foxsync retries when the browser is closed: "+err.Error())
 		} else {

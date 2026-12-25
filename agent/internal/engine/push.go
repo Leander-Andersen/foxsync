@@ -182,6 +182,9 @@ func (e *Engine) pushStaged(ctx context.Context, m state.Mapping, idx *snapshot.
 	if seen != nil {
 		seen.locked = st.DeferredPaths()
 	}
+	if err := e.placesStartedOver(ctx, m, st); err != nil {
+		return nil, err
+	}
 	var results []LayerResult
 	var conflicts []LayerResult
 	var tooOld error
