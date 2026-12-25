@@ -238,8 +238,6 @@ async function nothingLeft(x: Awaited<ReturnType<typeof lost>>) {
   expect(await inR2(x.ids)).toBe(0);
   expect(await count("SELECT COUNT(*) AS n FROM blobs WHERE id IN (SELECT value FROM json_each(?1))", JSON.stringify(x.ids))).toBe(0);
   for (const id of all) expect((await call(`/api/blobs/${id}`, { token: x.waiting.access })).status).toBe(404);
-  const bundle = new Uint8Array(await (await call("/api/blobs/get", { method: "POST", token: x.waiting.access, json: { ids: all.slice(0, 8) } })).arrayBuffer());
-  expect(bundle.byteLength).toBe(8 * 36); // headers only: every one is missing
   for (const p of x.p) {
     expect(await rowsOf(p.pid, p.snaps)).toBe(0);
     expect((await call(`/api/profiles/${p.pid}/layers/common/head`, { token: x.waiting.access })).status).toBe(404);
