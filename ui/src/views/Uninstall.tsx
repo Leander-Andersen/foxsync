@@ -4,6 +4,7 @@ import { liveDevices, missingKeys } from "../derive";
 import { local, useAsync } from "../store";
 import type { UninstallResult } from "../backend";
 import { Banner, ErrorBox, HoldButton, Spinner, useAction } from "../ui";
+import { ShowRecoveryKey } from "./RecoveryKey";
 
 /** Set once foxsync is removed: the page then no longer looks for its server (main.tsx). */
 export const farewell = { said: false };
@@ -60,7 +61,7 @@ export function Uninstall() {
       </label>
       {forget && !ov.loading && others?.length === 0 && (
         <Banner level="bad" title="Save your recovery key first">
-          No other computer has your encryption key. Without the recovery key nobody can read your synced data again. You find it under <a href="#/account">Account</a>.
+          No other computer has your encryption key. Without the recovery key nobody can read your synced data again. Show it below and save it first.
         </Banner>
       )}
       {forget && !ov.loading && !others && st.data?.enrolled && (
@@ -68,6 +69,7 @@ export function Uninstall() {
           foxsync could not check whether another computer has your encryption key. If none has it, you need the recovery key to read your synced data again.
         </Banner>
       )}
+      {forget && !!st.data?.key_ids?.length && <ShowRecoveryKey />}
       {a.error && <ErrorBox error={a.error} what="foxsync was not removed" />}
       <p style="margin-top:12px">
         {a.busy ? (

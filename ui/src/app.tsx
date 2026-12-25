@@ -280,7 +280,11 @@ function Shell({ config, status, session, noAccount, reloadSession, onAgain }: {
               <Rejected onAgain={onAgain!} />
             </div>
           )}
-          {!rejected && !noAccount && ov.error && !ov.data && <Banner level="bad" title="Could not load the overview">{ov.error.message}</Banner>}
+          {!rejected && !noAccount && ov.error && !ov.data && (
+            <div style="margin-bottom:12px">
+              <Banner level="bad" title="Could not load the overview">{ov.error.message}</Banner>
+            </div>
+          )}
           {!rejected && !noAccount && ov.error && ov.data && (
             <div style="margin-bottom:12px">
               <Banner level="warn" title="Showing the last data we had">
@@ -291,7 +295,7 @@ function Shell({ config, status, session, noAccount, reloadSession, onAgain }: {
           {isLocal() && <QueuePanel />}
           {!noAccount && isLocal() && <KeyOffers />}
           {!noAccount && isLocal() && <DeletedNotices />}
-          {!noAccount && ov.loading && !ov.data ? <Loading what="Loading profiles and devices…" /> : view}
+          {!noAccount && ov.loading && !ov.data && cur !== "account" ? <Loading what="Loading profiles and devices…" /> : view}
         </main>
       </div>
       <Toasts />
