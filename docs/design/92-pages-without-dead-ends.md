@@ -42,3 +42,14 @@ Tests: `ui/tests/deadends-pages.mjs`, run by `scripts/e2e-deadends-pages.sh`.
   is one constant (`ENROLL_CODE_MINUTES`).
 
 Tests: `ui/tests/deadends-small.mjs`, run by `scripts/e2e-deadends-small.sh`; `worker/test/workers/signupdenied.test.ts`.
+
+### Left over, done after
+
+- "Connect again" from the key or account step can be left (**Go back**, `setup/cancel`) while the earlier approval
+  works (`can_go_back`). A paused computer has **Resume** on its Settings page too.
+- Settings shows **Install** whenever another text sends the person there for it: a noted release, a refused upload
+  ("must update first"), or a target that waits for the person.
+- A page left open after the program ended, or after the website's sign-in ran out, says how to get a working one. A
+  certificate that is not valid at the computer's date names the clock.
+
+Tests: `ui/tests/leftovers.mjs`, run by `scripts/e2e-leftovers.sh`; `localui/clock_test.go`.
