@@ -2,6 +2,7 @@ package localui
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -126,6 +127,10 @@ func mapErr(err error) (int, apiError) {
 		return 404, apiError{"profile_deleted", oneLine(err.Error())}
 	case errors.Is(err, errBadInput):
 		return 400, apiError{"bad_request", err.Error()}
+	}
+	var cert x509.CertificateInvalidError
+	if errors.As(err, &cert) && cert.Reason == x509.Expired { // "expired or not yet valid": often the computer's own clock
+		return 502, apiError{"clock", "The server's certificate is not valid at this computer's date and time. Check that the date and time of this computer are right (turn on automatic time), then try again."}
 	}
 	var ne interface{ Timeout() bool }
 	if errors.As(err, &ne) || strings.Contains(err.Error(), "connection refused") || strings.Contains(err.Error(), "no such host") {
