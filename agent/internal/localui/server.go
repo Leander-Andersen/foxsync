@@ -297,7 +297,7 @@ func (s *Server) handler() http.Handler {
 		}
 		if strings.HasPrefix(r.URL.Path, "/local-api/") {
 			if !s.tokenOK(r) {
-				writeErr(w, 401, "unauthorized", "Missing or wrong access token. Open foxsync again from the tray menu or with: foxsync gui")
+				writeErr(w, 401, "unauthorized", "Missing or wrong access token. Open foxsync again from the application menu (Start menu on Windows) or the tray icon (command: foxsync gui)")
 				return
 			}
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {

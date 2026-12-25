@@ -417,7 +417,7 @@ await step("revoked: the overview says so and has the button; the new code works
   for (let i = 0; i < 60 && !fs.existsSync(note); i++) await new Promise((r) => setTimeout(r, 500));
   if (!fs.existsSync(note)) throw new Error("the background sync did not note that this computer was removed");
   await p5.reload();
-  await p5.getByText("This computer was removed from your account").waitFor();
+  await p5.getByText("This computer was removed, or was off for more than half a year").waitFor();
   await snap(p5, "d5-4-revoked");
   await p5.getByTestId("connect-again").click();
   await p5.getByTestId("approve-code").waitFor();
@@ -428,7 +428,7 @@ await step("revoked: the overview says so and has the button; the new code works
   await p5.getByRole("button", { name: "Open foxsync" }).click();
   await p5.getByRole("link", { name: "Overview" }).first().click();
   await p5.locator("article", { hasText: "Wiz main" }).waitFor({ timeout: 10_000 });
-  await p5.getByText("This computer was removed from your account").waitFor({ state: "detached" });
+  await p5.getByText("This computer was removed, or was off for more than half a year").waitFor({ state: "detached" });
   return true;
 });
 await step("connected again: a new device with the same profiles and keys, which syncs; the background sync goes on by itself", async () => {
@@ -517,7 +517,7 @@ await step("uninstall in the app: hold the button; the account no longer has thi
   await p5.waitForTimeout(1000);
   if (left().length) throw new Error("written again: " + left());
   if (prefs5() !== prefs) throw new Error("the profile changed");
-  if (await p5.getByText("Open it again from the tray menu").count()) throw new Error("the page complains that its server is gone");
+  if (await p5.getByText("Open it again from").count()) throw new Error("the page complains that its server is gone");
   const ov = await api("/app/api/overview");
   const d = ov.devices.find((x) => x.id === id);
   if (d && !d.revoked_at) throw new Error("the account still has this computer");

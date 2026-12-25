@@ -134,7 +134,7 @@ func (s *Server) exchange(w http.ResponseWriter, r *http.Request) bool {
 		Code string `json:"code"`
 	}
 	if err := readBody(r, &req); err != nil || len(req.Code) != 32 || !s.takeLaunchCode(req.Code) {
-		writeErr(w, 401, "bad_code", "This link was already used or has expired. Open foxsync again from the tray menu or with: foxsync gui")
+		writeErr(w, 401, "bad_code", "This link was already used or has expired. Open foxsync again from the application menu (Start menu on Windows) or the tray icon (command: foxsync gui)")
 		return true
 	}
 	s.touch()

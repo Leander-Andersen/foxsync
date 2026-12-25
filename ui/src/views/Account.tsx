@@ -22,7 +22,7 @@ export function QuotaBanner() {
     <div style="margin-bottom:12px" data-testid="quota-banner">
       {q.quota === "agent_too_old" ? (
         <Banner level="warn" title="Update needed">
-          {q.message} foxsync is checking for an update; you can also run "foxsync update".
+          {q.message} foxsync is checking for an update; you can also install it under <a href="#/settings">Settings</a> (command: foxsync update).
         </Banner>
       ) : (
         <Banner level="warn" title="Syncing is paused by a usage limit">

@@ -55,3 +55,19 @@ export function clockSec(ms: number | null | undefined): string {
   const d = new Date(ms);
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 }
+
+export { ENROLL_CODE_MINUTES } from "./errors";
+
+/** What to do on a computer to get its foxsync page: the thing one can click first, the command after it. */
+export const OPEN_APP = "open foxsync from the application menu (Start menu on Windows) or the tray icon (command: foxsync gui)";
+
+/** A page of the website of the configured server, or null when the address is not an http(s) one. */
+export function webAppUrl(server: string | undefined, route: string): string | null {
+  try {
+    const u = new URL(server ?? "");
+    if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+    return u.origin + u.pathname.replace(/\/+$/, "") + "/app/#" + route;
+  } catch {
+    return null;
+  }
+}

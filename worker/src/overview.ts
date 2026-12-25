@@ -176,7 +176,7 @@ export async function overview(env: Env, accountId: string, full: boolean, agent
   )
     .bind(accountId),
     env.DB.prepare(
-    `SELECT id, name, created_at, last_seen_at, last_sync_at, revoked_at, agent_version, agent_version_at FROM devices
+    `SELECT id, name, pubkey, created_at, last_seen_at, last_sync_at, revoked_at, agent_version, agent_version_at FROM devices
       WHERE account_id = ?1 ${full ? "" : "AND revoked_at IS NULL"} ORDER BY created_at DESC LIMIT 500`,
   )
     .bind(accountId),
@@ -315,6 +315,7 @@ export async function overview(env: Env, accountId: string, full: boolean, agent
       return {
         id: d.id,
         name: d.name,
+        pubkey: d.pubkey,
         created_at: d.created_at,
         last_seen_at: d.last_seen_at,
         last_sync_at: d.last_sync_at,
