@@ -66,6 +66,15 @@ await step("the walkthrough is shown on a fresh device, and the approve code wit
   const href = await p1.getByTestId("approve-link").getAttribute("href");
   await snap(p1, "d1-1-approve-code");
   p1.code = code;
+  // a content blocker that switches the clipboard off: the older way still copies, and a real failure is said
+  await p1.evaluate(() => { navigator.clipboard.real = navigator.clipboard.writeText; navigator.clipboard.writeText = () => Promise.reject(new Error("blocked")); });
+  await p1.getByRole("button", { name: "Copy code" }).click();
+  await p1.getByText("Copied", { exact: true }).waitFor();
+  if ((await p1.evaluate(() => navigator.clipboard.readText())) !== code) throw new Error("the code is not on the clipboard");
+  await p1.evaluate(() => { document.execCommand = () => false; });
+  await p1.getByRole("button", { name: "Copy code" }).click();
+  await p1.getByText("Copy failed, select it by hand").waitFor();
+  await p1.evaluate(() => { delete document.execCommand; delete navigator.clipboard.writeText; });
   return /^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code) && href === `${SERVER}/app/#/enroll?code=${code}`;
 });
 await step("clicking the link opens the web approval page with the code filled in; Approve completes the enrollment", async () => {
@@ -393,7 +402,7 @@ await step("a one-time link pasted into a tab that already shows foxsync signs t
 });
 const before5 = cfg5();
 const dlog = fs.openSync(path.join(HOME5, "daemon5.log"), "w");
-const daemon5 = spawn(need("WIZ_FS"), ["daemon", "--tick", "1s", "--poll-every", "1s"], { env: { ...process.env, FOXSYNC_HOME: HOME5, FOXSYNC_TEST_RETRY_MS: "500" }, stdio: ["ignore", dlog, dlog] });
+const daemon5 = spawn(need("WIZ_FS"), ["daemon", "--tick", "1s", "--poll-every", "1s"], { env: { ...process.env, FOXSYNC_HOME: HOME5, FOXSYNC_TEST_RETRY_MS: "500", FOXSYNC_TEST_KEYS_MS: "1000" }, stdio: ["ignore", dlog, dlog] });
 const daemonSays = async (t) => {
   for (let i = 0; i < 60; i++) {
     if (fs.readFileSync(path.join(HOME5, "daemon5.log"), "utf8").includes(t)) return true;
@@ -404,6 +413,9 @@ const daemonSays = async (t) => {
 await step("revoked: the overview says so and has the button; the new code works like the first one", async () => {
   await daemonSays("engine ready");
   await revoke5();
+  const note = path.join(HOME5, ".local/share/foxsync/rejected.json"); // what the tray reads
+  for (let i = 0; i < 60 && !fs.existsSync(note); i++) await new Promise((r) => setTimeout(r, 500));
+  if (!fs.existsSync(note)) throw new Error("the background sync did not note that this computer was removed");
   await p5.reload();
   await p5.getByText("This computer was removed from your account").waitFor();
   await snap(p5, "d5-4-revoked");

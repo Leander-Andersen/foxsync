@@ -4,7 +4,7 @@ import { local, useAsync } from "../store";
 import { enqueueAdd } from "../queue";
 import type { Family, LocalProfile, SetupItem, SetupItemResult, SetupState } from "../types";
 import { FAMILIES, GECKO_FAMILIES, familiesOf } from "../types";
-import { Banner, Chip, ErrorBox, IconCheck, IconFox, Loading, Pill, ProgressLines, Spinner, useAction } from "../ui";
+import { Banner, Chip, CopyButton, ErrorBox, IconCheck, IconFox, Loading, Pill, ProgressLines, Spinner, useAction } from "../ui";
 import { KeyOfferForm } from "./KeyConfirm";
 
 /**
@@ -171,7 +171,6 @@ function EnrollStep({ st, reload }: { st: SetupState; reload: () => Promise<void
     if (ob.state === "waiting_approval") renewed.current = false;
   }, [ob.state]);
   const link = safeApproveUrl(ob.approve_url, st.server);
-  const [copied, setCopied] = useState(false);
   if (ob.state === "denied" || ob.state === "expired" || ob.state === "error")
     return (
       <>
@@ -212,19 +211,7 @@ function EnrollStep({ st, reload }: { st: SetupState; reload: () => Promise<void
         ) : (
           <span class="muted">Open the approval page of your server and enter the code.</span>
         )}
-        <button
-          class="btn"
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(ob.user_code ?? "");
-              setCopied(true);
-            } catch {
-              /* no clipboard permission: the code is on screen */
-            }
-          }}
-        >
-          {copied ? "Copied" : "Copy code"}
-        </button>
+        <CopyButton text={ob.user_code ?? ""} label="Copy code" size="" />
       </div>
       <p class="muted small">
         <Spinner /> Waiting for approval. This page continues by itself. The code is valid for 15 minutes.
@@ -338,7 +325,6 @@ function KeyStep({ st, reload }: { st: SetupState; reload: () => Promise<void> }
 
 function RecoveryStep({ st, reload }: { st: SetupState; reload: () => Promise<void> }) {
   const [ack, setAck] = useState(false);
-  const [copied, setCopied] = useState(false);
   const a = useAction();
   const key = st.recovery_key ?? "";
   const save = () => {
@@ -364,19 +350,7 @@ function RecoveryStep({ st, reload }: { st: SetupState; reload: () => Promise<vo
         {key}
       </div>
       <div class="row">
-        <button
-          class="btn"
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(key);
-              setCopied(true);
-            } catch {
-              /* select and copy by hand */
-            }
-          }}
-        >
-          {copied ? "Copied" : "Copy"}
-        </button>
+        <CopyButton text={key} size="" />
         <button class="btn" onClick={save}>
           Save as a file
         </button>
