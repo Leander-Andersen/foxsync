@@ -247,7 +247,7 @@ async function serveApp(c: { req: Request; env: Env; url: URL }): Promise<Respon
   return c.env.ASSETS.fetch(new Request(u, { method: c.req.method, headers: c.req.headers }));
 }
 
-async function route(req: Request, env: Env): Promise<Response> {
+async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname;
 
@@ -282,7 +282,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (!r) throw new HttpError(pathExists ? 405 : 404, pathExists ? "method_not_allowed" : "not_found");
   if (r.scope !== "public" && r.scope !== "device") throw new HttpError(404, "not_found");
   let dev = null as unknown as DeviceCtx;
-  if (r.scope === "device") dev = await authDevice(req, env);
+  if (r.scope === "device") dev = await authDevice(req, env, ctx);
   const res = await r.handler({ req, env, url, p, dev, user: null as unknown as UserCtx, acc: null as unknown as AccountInfo });
   // every device response says which version the administrator wants this computer to run (DESIGN section 49)
   return r.scope === "device" ? T.withTargetHeaders(env, res, undefined, T.deviceChannel(dev.updateChannel, req.headers.get("user-agent")), true) : res;
@@ -303,11 +303,11 @@ function finish(res: Response, isApi: boolean, pathname = ""): Response {
 }
 
 export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async fetch(req: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const pn = new URL(req.url).pathname;
     const isApi = pn.startsWith("/api/") || pn.startsWith("/app/api/");
     try {
-      return finish(await route(req, env), isApi, pn);
+      return finish(await route(req, env, ctx), isApi, pn);
     } catch (e) {
       if (e instanceof HttpError) {
         const headers: Record<string, string> = {};

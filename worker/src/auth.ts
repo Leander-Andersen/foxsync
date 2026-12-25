@@ -17,28 +17,40 @@ export interface DeviceCtx {
   updateChannel?: "main" | "beta" | null;
 }
 
-export async function authDevice(req: Request, env: Env): Promise<DeviceCtx> {
+export async function authDevice(req: Request, env: Env, ctx?: Pick<ExecutionContext, "waitUntil">): Promise<DeviceCtx> {
   const m = /^Bearer (fsa_[A-Za-z0-9_-]{43})$/.exec(req.headers.get("authorization") ?? "");
   if (!m) throw new HttpError(401, "unauthorized");
   const hash = await sha256hex(m[1]!);
   const row = await env.DB.prepare(
-    `SELECT t.token_hash AS token_hash, d.id AS id, d.name AS name, d.account_id AS account_id, a.disabled_at AS disabled_at, a.update_channel AS update_channel
+    `SELECT t.token_hash AS token_hash, d.id AS id, d.name AS name, d.account_id AS account_id, a.disabled_at AS disabled_at, a.update_channel AS update_channel,
+            d.last_seen_at AS last_seen_at, d.agent_version AS agent_version, d.agent_version_at AS agent_version_at
        FROM access_tokens t
        JOIN devices d ON d.id = t.device_id
        LEFT JOIN accounts a ON a.id = d.account_id
       WHERE t.token_hash = ?1 AND t.expires_at > ?2 AND d.revoked_at IS NULL`,
   )
     .bind(hash, Date.now())
-    .first<{ token_hash: string; id: string; name: string; account_id: string | null; disabled_at: number | null; update_channel: string | null }>();
+    .first<{ token_hash: string; id: string; name: string; account_id: string | null; disabled_at: number | null; update_channel: string | null; last_seen_at: number | null; agent_version: string | null; agent_version_at: number | null }>();
   if (!row || !ctEqual(row.token_hash, hash) || !row.account_id) throw new HttpError(401, "unauthorized");
   if (row.disabled_at !== null) throw new HttpError(403, "account_disabled");
-  // last_seen_at, written at most once a minute per device (the WHERE clause makes it a no-op otherwise)
+  // last_seen_at and the version, written at most once a minute per device and after the answer: the request does not
+  // wait for them. A changed version is written at once, since it decides what this computer is told to run.
   const now = Date.now();
-  await env.DB.prepare("UPDATE devices SET last_seen_at = ?1 WHERE id = ?2 AND (last_seen_at IS NULL OR last_seen_at < ?3)")
-    .bind(now, row.id, now - LAST_SEEN_THROTTLE_MS)
-    .run();
-  await recordAgentVersion(env, row.id, req.headers.get("user-agent"), now);
-  return { id: row.id, name: row.name, accountId: row.account_id, agentVersion: versionFromUserAgent(req.headers.get("user-agent")), updateChannel: row.update_channel === "main" || row.update_channel === "beta" ? row.update_channel : null };
+  const ua = req.headers.get("user-agent");
+  const version = versionFromUserAgent(ua);
+  const changed = version !== null && version !== row.agent_version;
+  const stale = (at: number | null) => at === null || at < now - LAST_SEEN_THROTTLE_MS;
+  if (changed || stale(row.last_seen_at) || (version !== null && stale(row.agent_version_at))) {
+    const write = async () => {
+      await env.DB.prepare("UPDATE devices SET last_seen_at = ?1 WHERE id = ?2 AND (last_seen_at IS NULL OR last_seen_at < ?3)")
+        .bind(now, row.id, now - LAST_SEEN_THROTTLE_MS)
+        .run();
+      await recordAgentVersion(env, row.id, ua, now);
+    };
+    if (changed || !ctx) await write();
+    else ctx.waitUntil(write().catch((e) => console.error("last_seen write failed", e instanceof Error ? e.name : typeof e)));
+  }
+  return { id: row.id, name: row.name, accountId: row.account_id, agentVersion: version, updateChannel: row.update_channel === "main" || row.update_channel === "beta" ? row.update_channel : null };
 }
 
 /**
