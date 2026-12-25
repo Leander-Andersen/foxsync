@@ -58,6 +58,12 @@ func (s *Staged) stageRules(profileDir string, uuids map[string]string) error {
 			continue
 		}
 		src := filepath.Join(profileDir, filepath.FromSlash(dnrRel(uuids[id])))
+		if fsutil.LinkAt(profileDir, dnrRel(uuids[id])) != "" {
+			if err := s.skipLink(dnrRel(id), s.Exts[id].Target); err != nil {
+				return err
+			}
+			continue
+		}
 		fi, err := os.Lstat(src)
 		if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxRulesFile {
 			continue // none here: the base's entry is carried (CarryDeferred)

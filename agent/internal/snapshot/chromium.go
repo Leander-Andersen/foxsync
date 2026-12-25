@@ -23,14 +23,19 @@ import (
 
 // WalkChromium lists the regular files of a Chromium profile folder that the Chromium rules do not exclude.
 func WalkChromium(profileDir string, pol *policy.Policy, fn func(rel string, abs string, fi fs.FileInfo, res policy.Result) error) error {
-	return filepath.WalkDir(profileDir, func(p string, d fs.DirEntry, err error) error {
+	return walkChromium(profileDir, pol, nil, fn)
+}
+
+func walkChromium(profileDir string, pol *policy.Policy, link func(rel, target string) error, fn func(rel string, abs string, fi fs.FileInfo, res policy.Result) error) error {
+	root := walkRoot(profileDir)
+	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				return nil
 			}
 			return err
 		}
-		if p == profileDir {
+		if p == root {
 			return nil
 		}
 		rel, err := filepath.Rel(profileDir, p)
@@ -45,6 +50,9 @@ func WalkChromium(profileDir string, pol *policy.Policy, fn func(rel string, abs
 			return nil
 		}
 		if !d.Type().IsRegular() {
+			if r := pol.ClassifyChromiumFile(rel); link != nil && r.Target != policy.Exclude {
+				return link(rel, r.Target) // never followed
+			}
 			return nil
 		}
 		res := pol.ClassifyChromiumFile(rel)
@@ -109,7 +117,7 @@ func StageChromium(profileDir, stageRoot string, pol *policy.Policy, opts StageO
 		waitLeft = LiveBusyTotal
 	}
 	n := 0
-	err = WalkChromium(profileDir, pol, func(rel, abs string, fi fs.FileInfo, res policy.Result) error {
+	err = walkChromium(profileDir, pol, s.skipLink, func(rel, abs string, fi fs.FileInfo, res policy.Result) error {
 		if err := opts.ended(); err != nil {
 			return err
 		}
