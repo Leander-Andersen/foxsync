@@ -61,7 +61,7 @@ db.executescript("""
 CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url LONGVARCHAR, title LONGVARCHAR, rev_host LONGVARCHAR, visit_count INTEGER DEFAULT 0, hidden INTEGER DEFAULT 0 NOT NULL, typed INTEGER DEFAULT 0 NOT NULL, frecency INTEGER DEFAULT -1 NOT NULL, last_visit_date INTEGER, guid TEXT, foreign_count INTEGER DEFAULT 0 NOT NULL, url_hash INTEGER DEFAULT 0 NOT NULL);
 CREATE TABLE moz_bookmarks (id INTEGER PRIMARY KEY, type INTEGER, fk INTEGER, parent INTEGER, position INTEGER, title LONGVARCHAR, keyword_id INTEGER, folder_type TEXT, dateAdded INTEGER, lastModified INTEGER, guid TEXT, syncStatus INTEGER DEFAULT 0 NOT NULL, syncChangeCounter INTEGER DEFAULT 1 NOT NULL);
 INSERT INTO moz_bookmarks (id,type,parent,position,guid) VALUES (1,2,0,0,'root________'),(2,2,1,0,'menu________'),(3,2,1,1,'toolbar_____'),(4,2,1,2,'unfiled_____'),(5,2,1,3,'mobile______');
-INSERT INTO moz_places (id,url,title,guid,visit_count) VALUES (1,'https://example.org/','Example','AAAAAAAAAAAA',3),(2,'https://waterfox.net/','Waterfox','BBBBBBBBBBBB',1);
+INSERT INTO moz_places (id,url,title,guid,visit_count,foreign_count) VALUES (1,'https://example.org/','Example','AAAAAAAAAAAA',3,1),(2,'https://waterfox.net/','Waterfox','BBBBBBBBBBBB',1,1);
 INSERT INTO moz_bookmarks (type,fk,parent,position,title,dateAdded,lastModified,guid) VALUES (1,1,3,0,'Example',1000,2000,'bmExample001'),(1,2,3,1,'Waterfox',1000,3000,'bmWaterfox01');
 CREATE TABLE moz_historyvisits (id INTEGER PRIMARY KEY, from_visit INTEGER, place_id INTEGER, visit_date INTEGER, visit_type INTEGER, session INTEGER, source INTEGER DEFAULT 0 NOT NULL);
 INSERT INTO moz_historyvisits (place_id, visit_date, visit_type) VALUES (1, 1000, 1), (1, 2000, 1), (2, 3000, 1);
