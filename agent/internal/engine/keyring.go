@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -257,7 +258,7 @@ func (e *Engine) adoptPrimary(me *api.Me) {
 		}
 		e.ks.primary = server
 	default:
-		if _, ok := e.ks.held[stored]; ok && stored != "" {
+		if _, ok := e.ks.held[stored]; ok && stored != "" && slices.Contains(me.Account.KeyIDs, stored) {
 			e.ks.primary = stored
 			e.ks.primaryNote = fmt.Sprintf("the server named key %s as the account's primary key, but this device does not trust it; new profiles keep using %s", server, stored)
 			e.warnf("%s", e.ks.primaryNote)
