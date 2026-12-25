@@ -229,6 +229,50 @@ describe("WS-9: refresh-token retry and reuse", () => {
   });
 });
 
+describe("lost answer to the last enrollment step", () => {
+  const approved = async () => {
+    await ensureAccount(USER);
+    const start = await jsonOf(await call("/api/enroll/start", { method: "POST", json: { name: "laptop", pubkey: PUBKEY } }));
+    expect((await call("/app/api/enrollments/approve", { method: "POST", as: USER, json: { user_code: start.user_code } })).status).toBe(200);
+    return start.device_code as string;
+  };
+  const poll = (dc: string) => call("/api/enroll/poll", { method: "POST", json: { device_code: dc } });
+  const exchange = (rt: string) => call("/api/token", { method: "POST", json: { refresh_token: rt } });
+  const age = async (deviceId: string, ms: number) => bind("UPDATE refresh_tokens SET created_at = created_at - ?1 WHERE device_id = ?2", ms, deviceId).run();
+
+  it("is delivered again while unused, and only one token works", async () => {
+    const dc = await approved();
+    const first = await jsonOf(await poll(dc));
+    const again = await poll(dc);
+    expect(again.status).toBe(200);
+    const second = await jsonOf(again);
+    expect(second.device_id).toBe(first.device_id);
+    expect(second.refresh_token).not.toBe(first.refresh_token);
+    expect((await exchange(first.refresh_token)).status).toBe(401);
+    expect((await exchange(second.refresh_token)).status).toBe(200);
+    expect((await poll(dc)).status).toBe(410); // used: no more
+    expect((await poll("fsd_" + "A".repeat(43))).status).toBe(404); // without the device code: nothing
+  });
+
+  it("not after a minute, and asking again does not extend it", async () => {
+    const dc = await approved();
+    const first = await jsonOf(await poll(dc));
+    await age(first.device_id, 50_000);
+    expect((await poll(dc)).status).toBe(200);
+    await age(first.device_id, 11_000);
+    expect((await poll(dc)).status).toBe(410);
+  });
+
+  it("two polls at once are both answered and leave one live token", async () => {
+    const dc = await approved();
+    const rs = await Promise.all([poll(dc), poll(dc)]);
+    expect(rs.map((r) => r.status)).toEqual([200, 200]);
+    const id = (await jsonOf(rs[0]!)).device_id;
+    const n = await bind("SELECT COUNT(*) AS n FROM refresh_tokens WHERE device_id = ?1 AND used_at IS NULL", id).first<{ n: number }>();
+    expect(n?.n).toBe(1);
+  });
+});
+
 describe("WS-4 / WS-10: enrollment start rate limits and the salted IP hash", () => {
   it("groups IPv6 by /64 (and /48), IPv4 by address (and /24)", () => {
     expect(ipBuckets("203.0.113.7")).toEqual({ fine: "203.0.113.7", coarse: "203.0.113.0/24" });
