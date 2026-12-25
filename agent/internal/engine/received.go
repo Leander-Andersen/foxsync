@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
+	"foxsync/internal/fsutil"
 	"foxsync/internal/policy"
 	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
@@ -107,7 +109,7 @@ func (e *Engine) syncedBefore(ctx context.Context, m state.Mapping, layer string
 // noteApplied updates the records after an apply of applied, before the bases move: what was written is received, what
 // was kept stays as it was before (the earlier record, else the base of the layer, from olds).
 func (e *Engine) noteApplied(m state.Mapping, applied map[string]string, layers, olds map[string]*snapshot.Manifest, res *snapshot.ApplyResult) error {
-	kept, unsynced := res.KeptPaths, res.Unreceived
+	unsynced := res.Unreceived
 	uuids := snapshot.LocalUUIDs(m.Path)
 	for _, l := range layersOf(m) {
 		if _, ok := applied[l.Name]; !ok {
@@ -118,10 +120,11 @@ func (e *Engine) noteApplied(m state.Mapping, applied map[string]string, layers,
 			return err
 		}
 		held := layers[l.Target] != nil && l.Target == policy.Common && len(res.Held) > 0
+		old := olds[l.Name]
+		kept := append(slices.Clip(res.KeptPaths), removedBehindLinks(m.Path, uuids, old, layers[l.Target])...)
 		if had.empty() && len(kept) == 0 && len(unsynced) == 0 && !held {
 			continue
 		}
-		old := olds[l.Name]
 		parts := map[string]json.RawMessage{}
 		for _, key := range snapshot.KeptKeys(kept, uuids, old, layers[l.Target], had.parts) {
 			v, ok := had.parts[key]
@@ -149,6 +152,39 @@ func (e *Engine) noteApplied(m state.Mapping, applied map[string]string, layers,
 		}
 	}
 	return nil
+}
+
+// removedBehindLinks are the paths the applied snapshot no longer has but that lie behind a link here, so nothing was
+// removed: not received either, or a real folder there again would bring them back.
+func removedBehindLinks(profile string, uuids map[string]string, old, applied *snapshot.Manifest) []string {
+	if old == nil || applied == nil {
+		return nil
+	}
+	var out []string
+	gone := func(rel string) {
+		if fsutil.LinkAt(profile, rel) != "" {
+			out = append(out, rel)
+		}
+	}
+	for rel := range old.Files {
+		if _, ok := applied.Files[rel]; !ok {
+			gone(rel)
+		}
+	}
+	for id, r := range old.Extensions {
+		now := applied.Extensions[id]
+		if now == nil {
+			gone("extensions/" + id + ".xpi")
+			continue
+		}
+		for k := range r.Storage {
+			if _, ok := now.Storage[k]; !ok {
+				attrs, rel, _ := strings.Cut(k, "|")
+				gone("storage/default/moz-extension+++" + uuids[id] + attrs + "/" + rel)
+			}
+		}
+	}
+	return out
 }
 
 // mergeBase is the base a push of this layer has to merge on because of what was never received, nil when the ordinary

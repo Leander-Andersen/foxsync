@@ -368,6 +368,9 @@ var gapWarned sync.Map
 // writeList writes the profile's containers.json and keeps the record in step: the record first, with nothing in it
 // marked as "was here" that is not in the file yet. A browser that started meanwhile gets the old file back.
 func (e *Engine) writeList(m state.Mapping, rec *containerState, doc *merge.ContainerDoc, now ...int64) error {
+	if fsutil.LinkAt(m.Path, containersFile) != "" {
+		return nil // a link stays the owner's, and nothing is written through it
+	}
 	if err := e.saveContainers(m, *rec); err != nil {
 		return err
 	}

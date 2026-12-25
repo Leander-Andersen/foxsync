@@ -261,6 +261,9 @@ func MaterialiseChromium(in ApplyInput) (*ApplyResult, error) {
 		}
 	}
 	for _, j := range jobs {
+		if k.linked(j.rel) {
+			continue
+		}
 		dst, err := fsutil.ResolveUnder(in.ProfileDir, j.rel)
 		if err != nil {
 			return nil, err

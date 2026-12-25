@@ -104,6 +104,10 @@ func (s *Staged) carryRules(man, base *Manifest) {
 // later apply tries again.
 func applyRules(in ApplyInput, k *keeper, id string, e FileEntry, uuid string) error {
 	rel := dnrRel(uuid)
+	if k.linked(rel) {
+		k.res.KeptPaths = append(k.res.KeptPaths, dnrRel(id))
+		return nil
+	}
 	dst, err := fsutil.ResolveUnder(in.ProfileDir, rel)
 	if err != nil {
 		return err
