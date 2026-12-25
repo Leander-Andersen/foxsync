@@ -2,7 +2,7 @@ import { pruneOldReleases } from "./agent";
 import { foldAndDelete, recountProfiles } from "./fold";
 import { pruneSnapshots } from "./prune";
 import { STMTS_PER_BATCH } from "./limits";
-import { blobKey } from "./util";
+import { blobKey, step } from "./util";
 
 export { foldAndDelete, pruneSnapshots };
 
@@ -200,15 +200,16 @@ export async function cleanupAuth(env: Env, now: number): Promise<void> {
   ]);
 }
 
+/** The daily jobs. Each stands alone and is safe to repeat, so a failing one does not hold back the rest (a count of 0 then). */
 export async function runCron(env: Env, now = Date.now()): Promise<GcStats> {
-  await cleanupAuth(env, now);
-  const snapshotsConverted = await convertLegacySnapshots(env);
-  const snapshotsPruned = await pruneSnapshots(env, now);
-  const orphanRefsDeleted = await deleteOrphanRefs(env, now);
-  await backfillProfileRefs(env);
-  const blobsDeleted = await gcBlobs(env, now);
-  await cleanupOwners(env);
-  const oldReleaseFiles = await pruneOldReleases(env, now);
+  await step("cleanupAuth", () => cleanupAuth(env, now), undefined);
+  const snapshotsConverted = await step("convertLegacySnapshots", () => convertLegacySnapshots(env), 0);
+  const snapshotsPruned = await step("pruneSnapshots", () => pruneSnapshots(env, now), 0);
+  const orphanRefsDeleted = await step("deleteOrphanRefs", () => deleteOrphanRefs(env, now), 0);
+  await step("backfillProfileRefs", () => backfillProfileRefs(env), undefined);
+  const blobsDeleted = await step("gcBlobs", () => gcBlobs(env, now), 0);
+  await step("cleanupOwners", () => cleanupOwners(env), undefined);
+  const oldReleaseFiles = await step("pruneOldReleases", () => pruneOldReleases(env, now), 0);
   console.log(JSON.stringify({ event: "cron", snapshotsConverted, snapshotsPruned, orphanRefsDeleted, blobsDeleted, oldReleaseFiles }));
   return { snapshotsPruned, blobsDeleted, orphanRefsDeleted, snapshotsConverted };
 }
