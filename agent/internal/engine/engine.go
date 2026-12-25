@@ -101,9 +101,15 @@ func Open(ctx context.Context, st *state.State, out, errw io.Writer) (*Engine, e
 	if err != nil {
 		return nil, err
 	}
-	e := &Engine{St: st, Cfg: cfg, API: api.New(base, st.RefreshStore()), ks: newKeyState(), Merger: NewThreeWay(), Out: out, Err: errw}
+	e := &Engine{St: st, Cfg: cfg, API: api.New(base, st.RefreshStoreFor(cfg.Server)), ks: newKeyState(), Merger: NewThreeWay(), Out: out, Err: errw}
 	if err := e.loadLocalKeys(); err != nil {
 		return nil, err
+	}
+	// approved anew and not compared yet: nothing runs before the account is known to be the right one
+	if cfg.AccountCheck {
+		if err := e.checkAccountNow(ctx); err != nil {
+			return nil, err
+		}
 	}
 	if _, err := e.RefreshKeys(ctx); err != nil && api.IsAccountDisabled(err) {
 		return nil, err

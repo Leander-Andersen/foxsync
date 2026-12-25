@@ -1,10 +1,11 @@
-import { useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { absTime, bytes, clock, clockSec, plural, shortId } from "../format";
 import { parseLog } from "../logparse";
 import { backend, isAdmin, isLocal, local, toast, useAsync, useOverview } from "../store";
-import type { DeviceAutoUpdate, LocalStatus, UpdateInfo, Usage } from "../types";
+import type { DeviceAutoUpdate, LocalStatus, SetupState, UpdateInfo, Usage } from "../types";
 import type { SyncSettings } from "../types";
-import { Banner, Chip, ErrorBox, Loading, PageHead, Pill, RefreshBar, Spinner, useAction } from "../ui";
+import { Banner, Chip, CopyButton, ErrorBox, Loading, PageHead, Pill, RefreshBar, Spinner, useAction } from "../ui";
+import { safeApproveUrl } from "./Setup";
 import { Uninstall } from "./Uninstall";
 
 const NEVER = [
@@ -63,6 +64,125 @@ function retentionText(u: Usage | undefined): string | null {
   const keep = parts.length ? "keep " + parts.join(", ") : "keep everything (no rules)";
   const limit = u.storage_bytes_limit > 0 ? `; storage limit ${bytes(u.storage_bytes_limit).replace(".0 ", " ")}` : "";
   return `History: ${keep}${limit}.`;
+}
+
+/** The server got a new address (design 91): approved there like a new computer, nothing changes before that. */
+function ChangeAddress({ current }: { current: string }) {
+  const [st, setSt] = useState<SetupState | null>(null);
+  const [open, setOpen] = useState(false);
+  const [server, setServer] = useState("");
+  const a = useAction();
+  const waiting = useRef(false);
+  const load = async () => {
+    try {
+      setSt(await local().setup());
+    } catch {
+      /* the next poll asks again */
+    }
+  };
+  const ob = st?.onboarding;
+  const running = !!ob?.changing;
+  useEffect(() => {
+    void load();
+  }, []);
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => void load(), 1500);
+    return () => clearInterval(t);
+  }, [running]);
+  useEffect(() => {
+    if (running) waiting.current = true;
+    // approved: everything on the page is about the new address, and another account is asked about first
+    else if (waiting.current && ob && ["done", "key_wait", "other_account", "revoked"].includes(ob.state)) window.location.reload();
+  }, [running, ob?.state]);
+  const call = async (f: () => Promise<void>) => {
+    await a.run(f);
+    await load();
+  };
+  const submit = () => server.trim() && call(() => local().setupChange(server.trim()));
+  const cancel = () => {
+    waiting.current = false;
+    setOpen(false);
+    void call(() => local().setupCancel());
+  };
+  const twice = (
+    <p class="muted small">
+      If the new address is the same server and account, this computer is then listed twice under <a href="#/devices">Devices</a>: remove the old entry there.
+    </p>
+  );
+  if (!open && !running)
+    return (
+      <p style="margin-top:var(--s3)">
+        <button class="btn" data-testid="change-server" onClick={() => setOpen(true)}>
+          Change address…
+        </button>
+      </p>
+    );
+  const link = safeApproveUrl(ob?.approve_url, ob?.server ?? "");
+  const form = !running || ob?.state === "error";
+  return (
+    <div class="stack" style="margin-top:var(--s4)" data-testid="change-server-panel">
+      {form ? (
+        <>
+          <p>
+            Use this when your server moved. foxsync checks that a foxsync server answers at the new address, then you approve this computer there. Profiles, settings and the encryption key stay, and nothing changes before the approval.
+          </p>
+          <label class="field">
+            New server address
+            <input class="input mono" value={server} spellcheck={false} placeholder="https://foxsync.example.com" onInput={(e) => setServer((e.target as HTMLInputElement).value)} onKeyDown={(e) => e.key === "Enter" && submit()} />
+          </label>
+          {ob?.changing && ob.state === "error" && <Banner level="bad" title={ob.message ?? "Could not reach the server."}>The address was not changed.</Banner>}
+          {twice}
+          <div class="row">
+            <button class="btn primary" disabled={a.busy || !server.trim()} onClick={submit}>
+              {a.busy && <Spinner />} Continue
+            </button>
+            <button class="btn" onClick={cancel}>
+              Keep {current}
+            </button>
+          </div>
+        </>
+      ) : ob?.state === "waiting_approval" ? (
+        <>
+          <p>
+            Approve this computer at <code>{ob.server}</code>. Check that the code there matches this one.
+          </p>
+          <div class="bigcode" data-testid="approve-code">
+            {ob.user_code}
+          </div>
+          <div class="row">
+            {link && (
+              <a class="btn primary" href={link} target="_blank" rel="noopener noreferrer" data-testid="approve-link">
+                Open the approval page
+              </a>
+            )}
+            <CopyButton text={ob.user_code ?? ""} label="Copy code" size="" />
+            <button class="btn" onClick={cancel}>
+              Keep {current}
+            </button>
+          </div>
+          {twice}
+        </>
+      ) : ob?.state === "denied" || ob?.state === "expired" ? (
+        <>
+          <Banner level="warn" title={ob.message ?? "The request was not approved."}>
+            The address was not changed.
+          </Banner>
+          <div class="row">
+            <button class="btn primary" disabled={a.busy} onClick={() => call(() => local().setupStart())}>
+              Get a new code
+            </button>
+            <button class="btn" onClick={cancel}>
+              Keep {current}
+            </button>
+          </div>
+        </>
+      ) : (
+        <Loading what={`Asking ${ob?.server ?? "the new address"}…`} />
+      )}
+      {a.error && <ErrorBox error={a.error} what="Could not use that address" />}
+    </div>
+  );
 }
 
 export function Settings({ status }: { status: LocalStatus | null }) {
@@ -147,6 +267,7 @@ export function Settings({ status }: { status: LocalStatus | null }) {
                 {upd.data?.dev && <div class="small muted">This is a development build; it does not self-update.</div>}
               </dd>
             </dl>
+            {isLocal() && <ChangeAddress current={status?.server ?? ""} />}
           </div>
         </section>
 

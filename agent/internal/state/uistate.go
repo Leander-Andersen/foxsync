@@ -50,6 +50,9 @@ type Setup struct {
 	// Done is set when the owner leaves the walkthrough ("Finish"); a device that already has linked
 	// profiles never shows it.
 	Done bool `json:"done,omitempty"`
+	// WantKeys: this computer went on with another account (DESIGN section 91), and these are that account's keys: it
+	// is not set up until it holds one of them, although its keyring is not empty.
+	WantKeys []string `json:"want_keys,omitempty"`
 }
 
 const setupFile = "setup.json"

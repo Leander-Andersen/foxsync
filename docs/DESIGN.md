@@ -97,5 +97,6 @@ free number, its own file and a line here.
 - 90: [Notifications on Windows](design/90-windows-notifications.md)
 - 92: [Ways back that the pages offer](design/92-pages-without-dead-ends.md)
 - 93: [Deleted profiles are removed for good, and starting over with a new key](design/93-deleted-for-good-and-a-new-key.md)
+- 91: [Connecting without dead ends](design/91-connecting-without-dead-ends.md)
 - 13a: [Decisions added during phases 4–5](design/13a-decisions-added-during-phases-4-5.md)
 - 13b: [Profile groups in discovery (2026-12)](design/13b-profile-groups-in-discovery.md)
