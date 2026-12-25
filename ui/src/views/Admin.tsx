@@ -410,10 +410,10 @@ function AccountDetail({ id }: { id: string }) {
                     .filter((p) => p.deleted_at)
                     .map((p) => (
                       <div key={p.id}>
-                        {p.name} <span class="muted small">deleted <Time ms={p.deleted_at} /></span>
+                        {p.name} <span class="muted small">deleted <Time ms={p.deleted_at} />{p.remove_at ? `, removed for good on ${absTime(p.remove_at)}` : ""}</span>
                       </div>
                     ))}
-                  <div class="muted small">Kept on the server with no end date. The account's own people bring one back with Undo delete on their overview.</div>
+                  <div class="muted small">Kept for 30 days, then removed for good. Until then the account's own people bring one back with Undo delete on their overview, or remove it at once with Delete now there.</div>
                 </dd>
               </>
             )}

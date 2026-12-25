@@ -1,9 +1,12 @@
 import { absTime } from "../format";
+import { purgeApi } from "../purgeApi";
 import { isLocal, local, refresh, remote, toast, useAsync } from "../store";
 import type { Overview } from "../types";
+import { RemoveForGood } from "./RemoveDeleted";
 
-// Deleted synced profiles and the way back (DESIGN section 92). The server never removes a deleted profile, so undo has
-// no end date. Undoing needs the signed-in person: the local app leads to the profile's page on the website.
+// Deleted synced profiles and the way back (DESIGN sections 92 and 93). A deleted profile can be brought back until the
+// day the server removes it for good. Undoing needs the signed-in person: the local app leads to the profile's page on
+// the website.
 
 export async function undoDelete(id: string, name: string): Promise<void> {
   try {
@@ -18,14 +21,19 @@ export async function undoDelete(id: string, name: string): Promise<void> {
 export function DeletedProfiles({ ov }: { ov: Overview }) {
   // a computer is not told about deleted profiles in its overview; it has a list of its own
   const mine = useAsync(async () => (isLocal() ? { list: await local().deletedProfiles(), server: (await local().status()).server } : null), [ov.checked_at]);
-  const list = isLocal() ? (mine.data?.list ?? []) : ov.profiles.filter((p) => p.deleted_at).map((p) => ({ id: p.id, name: p.name, deleted_at: p.deleted_at! }));
+  const web = ov.profiles.filter((p) => p.deleted_at);
+  // the website's overview has no removal dates: they come from their own list
+  const dates = useAsync(async () => (isLocal() || web.length === 0 ? null : purgeApi.deletedProfiles()), [ov.checked_at, web.map((p) => p.id).join()]);
+  const list: { id: string; name: string; deleted_at: number; remove_at?: number }[] = isLocal()
+    ? (mine.data?.list ?? [])
+    : web.map((p) => ({ id: p.id, name: p.name, deleted_at: p.deleted_at!, remove_at: dates.data?.find((x) => x.id === p.id)?.remove_at }));
   if (list.length === 0) return null;
   const sorted = [...list].sort((a, b) => b.deleted_at - a.deleted_at);
   return (
     <section class="block" style="margin-bottom:var(--s5)" aria-label="Deleted profiles" data-testid="deleted-profiles">
       <header>
         <h2>Deleted profiles</h2>
-        <span class="sub">No longer synced, still kept on the server</span>
+        <span class="sub">No longer synced, kept until the day shown</span>
       </header>
       <div class="card pad stack">
         {sorted.map((p) => (
@@ -33,23 +41,27 @@ export function DeletedProfiles({ ov }: { ov: Overview }) {
             <div>
               <strong>{p.name}</strong>
               <div class="muted small">Deleted {absTime(p.deleted_at)}</div>
+              {isLocal() && !!p.remove_at && <div class="muted small">Removed for good on {absTime(p.remove_at)}</div>}
             </div>
-            <span class="right">
+            <span class="right row" style="flex-wrap:wrap;align-items:flex-end">
               {isLocal() ? (
                 <a class="btn" href={`${mine.data!.server}/app/#/profile/${p.id}`} target="_blank" rel="noopener">
                   Undo delete on the website
                 </a>
               ) : (
-                <button class="btn" onClick={() => void undoDelete(p.id, p.name)}>
-                  Undo delete
-                </button>
+                <>
+                  <button class="btn" onClick={() => void undoDelete(p.id, p.name)}>
+                    Undo delete
+                  </button>
+                  {p.remove_at !== undefined && <RemoveForGood id={p.id} name={p.name} removeAt={p.remove_at} />}
+                </>
               )}
             </span>
           </div>
         ))}
         <p class="muted small">
-          There is no date after which this cannot be undone: the server does not remove a deleted profile, and its data keeps counting towards your storage. Older versions are thinned out as for any profile. Undoing does not link computers again.
-          {isLocal() && " Only you can undo it, signed in on the website; a computer cannot."}
+          A deleted profile is kept for 30 days and counts towards your storage until then. After the day shown it is removed for good and cannot be brought back. Delete now removes it at once; its files disappear from the server within two days. Undoing does not link computers again.
+          {isLocal() && " Only you can undo it or remove it, signed in on the website; a computer cannot."}
         </p>
       </div>
     </section>
