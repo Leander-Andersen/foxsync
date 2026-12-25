@@ -20,11 +20,10 @@ import (
 // administrator. The task definition is XML (the only way to set restart and battery behaviour) given to
 // schtasks.exe; the XML text that was registered is kept in the data dir, so a moved program is noticed. Task names are
 // shared by the whole computer, so each account's task carries its SID (section 52.9).
-const (
-	Task = "task"
-	// legacyTaskName is the one name every account used before; only a task of this account is ever touched
-	legacyTaskName = "foxsync"
-)
+const Task = "task"
+
+// legacyTaskName is the one name every account used before; only a task of this account is ever touched. Replaced in tests.
+var legacyTaskName = "foxsync"
 
 // currentSID is replaced in tests.
 var currentSID = platform.CurrentUserSID
