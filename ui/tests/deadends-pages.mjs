@@ -84,7 +84,7 @@ await step("the overview lists deleted profiles, also after a reload", async () 
   await deleteProfile("Shop");
   await open("#/");
   await web.reload();
-  await see(web, '[data-testid="deleted-profiles"]');
+  await web.getByTestId("deleted-profiles").getByText("Removed for good on").first().waitFor(); // the dates come after the list
   const t = await web.getByTestId("deleted-profiles").innerText();
   await shot(web, "web-overview-one-deleted");
   return t.includes("Shop") && /kept for 30 days/i.test(t) && /Removed for good on/i.test(t);
