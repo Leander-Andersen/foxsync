@@ -57,6 +57,11 @@ func (e *Engine) loadManifest(ctx context.Context, lid, layer, sid string, head 
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	if want, err := e.St.ManifestOf(sid); err != nil {
+		return nil, nil, nil, err
+	} else if want != "" && want != s.ManifestBlob {
+		return nil, nil, nil, fmt.Errorf("the server offered another manifest for snapshot %s than the one this computer synced. It was refused, nothing was changed", sid)
+	}
 	raw, err := e.blob(ctx, s.ManifestBlob)
 	if err != nil {
 		return nil, nil, nil, err
@@ -82,7 +87,17 @@ func (e *Engine) loadManifest(ctx context.Context, lid, layer, sid string, head 
 			return nil, nil, nil, err
 		}
 	}
+	e.St.NoteManifest(sid, s.ManifestBlob)
 	return s, raw, m, nil
+}
+
+// commit sends a snapshot and remembers which manifest its id stands for.
+func (e *Engine) commit(ctx context.Context, lid, layer string, req api.CommitReq) (string, error) {
+	id, err := e.API.Commit(ctx, lid, layer, req)
+	if err == nil {
+		e.St.NoteManifest(id, req.ManifestBlob)
+	}
+	return id, err
 }
 
 // fetchHead is fetchLayer of the head the server named. An answer of headsAhead can be seconds old, and another copy on

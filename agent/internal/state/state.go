@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"filippo.io/age"
@@ -108,7 +109,10 @@ func (c *Config) SetMapping(m Mapping) {
 	c.Mappings = append(c.Mappings, m)
 }
 
-type State struct{ Env paths.Env }
+type State struct {
+	Env       paths.Env
+	manifests sync.Map // snapshot id -> its manifest (manifestof.go)
+}
 
 func Open() (*State, error) {
 	env, err := paths.Resolve()
@@ -520,7 +524,10 @@ func (s *State) Base(pid, layer string) (string, error) {
 
 func (s *State) SetBase(pid, layer, sid string) error {
 	s.DropFolded(pid, layer) // a real base replaces whatever was folded against the old one (DESIGN section 55)
-	return s.updateKV("bases.json", func(m kv) { m[key(pid, layer)] = sid })
+	return s.updateKV("bases.json", func(m kv) {
+		m[key(pid, layer)] = sid
+		s.setManifest(m, key(pid, layer), sid)
+	})
 }
 
 // Pulled is the remote head snapshot that has been downloaded (not applied) for (profile, layer).

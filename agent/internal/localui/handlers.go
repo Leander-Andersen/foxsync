@@ -339,7 +339,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 		}
 		out := []group{}
 		for _, p := range ps {
-			if p.Heads["common"] == nil && p.Heads["firefox"] == nil && p.Heads["waterfox"] == nil {
+			if !hasHead(p.Heads) {
 				continue
 			}
 			c, err := e.Conflicts(ctx, p.ID)
@@ -647,7 +647,15 @@ func (s *Server) routes(mux *http.ServeMux) {
 	})
 }
 
-func validLayer(l string) bool  { return l == "common" || l == "firefox" || l == "waterfox" }
+func validLayer(l string) bool { return l == policy.Common || validFamily(l) }
+func hasHead(heads map[string]*string) bool {
+	for _, h := range heads {
+		if h != nil {
+			return true
+		}
+	}
+	return false
+}
 func validFamily(f string) bool { return discover.FamilyOf(f) != "" }
 
 // mustBeDiscovered: paths from the GUI must be a profile this machine's profiles.ini files list.
