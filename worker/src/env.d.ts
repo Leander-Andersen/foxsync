@@ -20,6 +20,8 @@ declare namespace Cloudflare {
     IP_HASH_SALT?: string;
     /** Secret (wrangler secret put BOOTSTRAP_ADMINS): comma separated admin emails. Never in wrangler.toml. */
     BOOTSTRAP_ADMINS?: string;
+    /** Secret (wrangler secret put SETTINGS_KEY): 32 random bytes in base64, for stored secrets (secretbox.ts). Optional. */
+    SETTINGS_KEY?: string;
   }
 }
 type Env = Cloudflare.Env;
