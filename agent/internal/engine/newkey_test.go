@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -148,12 +150,13 @@ func TestPromptNoticesStartOver(t *testing.T) {
 	}
 }
 
-// Every question about the account names the keys held here, by id, so that the server does not take them for lost.
+// Every question about the account names the keys held here, by id, an empty list too, and says when there are more
+// than fit: the server takes a computer that does not say for one that may have any key.
 func TestMeNamesHeldKeys(t *testing.T) {
-	var got string
+	var query url.Values
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/me" {
-			got = r.URL.Query().Get("held")
+			query = r.URL.Query()
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "fsa_" + strings.Repeat("a", 43), "refresh_token": "fsr_" + strings.Repeat("b", 43), "expires_in": 900,
 			"device": map[string]any{"id": "01BBBBBBBBBBBBBBBBBBBBBBB1"}, "account": map[string]any{}})
@@ -164,7 +167,6 @@ func TestMeNamesHeldKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, _ := oldKey(t, st)
 	if err := st.RefreshStore().Save("fsr_" + strings.Repeat("c", 43)); err != nil {
 		t.Fatal(err)
 	}
@@ -172,11 +174,77 @@ func TestMeNamesHeldKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := api.New(base, st.RefreshStore()).Me(context.Background()); err != nil {
+	ask := func() {
+		if _, err := api.New(base, st.RefreshStore()).Me(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask()
+	if !query.Has("held") || query.Get("held") != "" || query.Has("more") {
+		t.Fatalf("with no key: %v", query)
+	}
+	var newest string
+	for i := 0; i <= 100; i++ {
+		newest, _ = oldKey(t, st)
+		if i == 0 {
+			ask()
+			if query.Get("held") != newest || query.Has("more") {
+				t.Fatalf("with one key: %v", query)
+			}
+		}
+	}
+	ask()
+	got := strings.Split(query.Get("held"), ",")
+	if len(got) != 100 || !query.Has("more") {
+		t.Fatalf("with 101 keys: %d named, more=%v", len(got), query.Has("more"))
+	}
+	ids := st.KeyIDs()
+	if got[0] != ids[len(ids)-1] || slices.Contains(got, ids[0]) {
+		t.Fatalf("not the newest first: %s", got[0])
+	}
+}
+
+// A computer that stays connected and holds only a key the account no longer lists gets to the key step by itself.
+func TestRefreshKeysSendsToKeyStep(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "fsa_" + strings.Repeat("a", 43), "refresh_token": "fsr_" + strings.Repeat("b", 43), "expires_in": 900,
+			"device": map[string]any{"id": "01BBBBBBBBBBBBBBBBBBBBBBB1"}, "account": map[string]any{"id": "01AAAAAAAAAAAAAAAAAAAAAAA1", "has_key": false}})
+	}))
+	defer srv.Close()
+	t.Setenv("FOXSYNC_HOME", t.TempDir())
+	st, err := state.Open()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got != id {
-		t.Fatalf("held %q, want %q", got, id)
+	ident, err := crypt.GenerateDeviceIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveDeviceIdentity(ident); err != nil {
+		t.Fatal(err)
+	}
+	oldKey(t, st)
+	if err := st.RefreshStore().Save("fsr_" + strings.Repeat("c", 43)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpdateConfig(func(c *state.Config) error {
+		c.Server, c.DeviceID = srv.URL, "01BBBBBBBBBBBBBBBBBBBBBBB1"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if stage, _ := SetupStage(st); stage == StageKey {
+		t.Fatal("in the key step before it asked")
+	}
+	e, err := Open(context.Background(), st, io.Discard, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.RefreshKeys(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if stage, _ := SetupStage(st); stage != StageKey {
+		t.Fatalf("stage %q, want the key step", stage)
 	}
 }
 
