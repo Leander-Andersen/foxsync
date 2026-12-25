@@ -76,7 +76,7 @@ const AgentTooOldMessage = "This computer must update before it can sync changes
 func (e *APIError) QuotaMessage() string {
 	switch e.Quota {
 	case "storage_bytes":
-		return fmt.Sprintf("Storage quota reached: %s of %s. Delete old profiles or ask the administrator.", FormatBytes(e.Used), FormatBytes(e.Limit))
+		return fmt.Sprintf("Storage is full (%s of %s). Delete profiles you no longer need and choose Delete now in the list of deleted profiles, or ask your administrator for more.", FormatBytes(e.Used), FormatBytes(e.Limit))
 	case "commits_per_day":
 		s := fmt.Sprintf("Daily sync limit reached: %d syncs today.", e.Limit)
 		if e.RetryAfter > 0 {
@@ -84,7 +84,7 @@ func (e *APIError) QuotaMessage() string {
 		}
 		return s
 	case "snapshot_rows":
-		return "Snapshot limit reached for this account. Delete old profiles or ask the administrator."
+		return "Snapshot limit reached for this account. Delete profiles you no longer need and choose Delete now in the list of deleted profiles, or ask your administrator for more."
 	}
 	return "A usage limit of this account was reached. Ask the administrator."
 }
