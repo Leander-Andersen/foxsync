@@ -5,6 +5,7 @@ import { clock, clockSec, plural } from "../format";
 import { Banner, Chip, Empty, HealthMark, IconChevron, PageHead, Pill, RefreshBar, Spinner, StatusLine, Time, useAction } from "../ui";
 import { GettingStarted } from "./GettingStarted";
 import { DeletedProfiles } from "./DeletedProfiles";
+import { EnterKeyHint } from "./RecoveryKey";
 import { backend, isLocal, local, refresh, remote, toast, useAsync, useOverview, useReport } from "../store";
 import { SyncReportView, runSyncJob } from "../syncrun";
 import { enqueueAdd, isActive, useQueue } from "../queue";
@@ -310,7 +311,7 @@ function ProfileCard({ p, rows, ov }: { p: ProfileInfo; rows: VRow[]; ov: Ov }) 
       </header>
       {need && (
         <p class="needkey-note small" role="note">
-          <strong>Locked on this computer.</strong> This profile is encrypted with key <code>{need.key_id.slice(-8)}</code>, which this computer does not have, so it is skipped here. Share the key from a device that has it (Devices, Share key) or run <code>foxsync unlock --recovery-key -</code>.
+          <strong>Locked on this computer.</strong> This profile is encrypted with key <code>{need.key_id.slice(-8)}</code>, which this computer does not have, so it is skipped here. Share the key from a device that has it (Devices, Share key), or with its recovery key: <EnterKeyHint />.
         </p>
       )}
       <div class="vrows">

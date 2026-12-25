@@ -145,10 +145,13 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 			if errors.As(err, &re) {
 				writeErr(w, http.StatusBadRequest, "bad_recovery_key", engine.FriendlyRecoveryError(err))
 			} else {
-				s.fail(w, bad("%v", err))
+				s.fail(w, err) // server away, refused: the same plain words as everywhere else
 			}
 			return
 		}
+		s.eng.mu.Lock()
+		s.eng.e = nil // reopen with the new key on the next request
+		s.eng.mu.Unlock()
 		writeJSON(w, 200, map[string]any{"ok": true})
 	})
 	// The owner typed the check code the sharing computer shows: trust the key the server offered with that code.

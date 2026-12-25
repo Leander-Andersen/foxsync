@@ -4,7 +4,7 @@ import { quotaBytes } from "../errors";
 import { bytes, plural, shortId } from "../format";
 import { isLocal, local, refresh, remote, session, setSession, toast, useAsync, useOverview } from "../store";
 import type { DeviceInfo, Overview, PendingVerifier, Usage } from "../types";
-import { ShowRecoveryKey } from "./RecoveryKey";
+import { EnterKeyHint, EnterRecoveryKey, ShowRecoveryKey } from "./RecoveryKey";
 import { Banner, ConfirmDialog, Dialog, ErrorBox, Loading, PageHead, Pill, Spinner, useAction } from "../ui";
 
 export const KeyId = ({ id }: { id: string }) => (
@@ -145,11 +145,20 @@ export function Account() {
         {isLocal() && keys.data && keys.data.needs.length > 0 && (
           <div style="margin-bottom:12px">
             <Banner level="warn" title={`${plural(keys.data.needs.length, "profile")} on this account need${keys.data.needs.length === 1 ? "s" : ""} a key this computer does not have`}>
-              {keys.data.needs.map((n) => n.name).join(", ")}. Share the key from a device that has it (Devices, Share key) or run <code>foxsync unlock --recovery-key -</code> here.
+              {keys.data.needs.map((n) => n.name).join(", ")}. Share the key from a device that has it (Devices, Share key), or with its recovery key: <EnterKeyHint />.
             </Banner>
           </div>
         )}
         <KeyTable ov={ov} live={live} held={keys.data?.held} />
+        {isLocal() && (
+          <EnterRecoveryKey
+            onDone={() => {
+              keys.reload();
+              st.reload();
+              void refresh();
+            }}
+          />
+        )}
         {!!st.data?.key_ids?.length && <ShowRecoveryKey />}
       </section>
 
