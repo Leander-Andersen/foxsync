@@ -105,6 +105,8 @@ type DeferredFile struct {
 	Reason string // "" = the browser held it locked; else why it cannot be read
 	// TooLarge: left out for its size, not because anything is wrong with it.
 	TooLarge bool
+	// Link: a link (or a junction) stands there, a file or a whole folder: what is below it is left out too.
+	Link bool
 }
 
 // srcError marks a failure to read a file's source (as opposed to writing our own staging copy).
@@ -229,6 +231,7 @@ type Staged struct {
 	// unparsable statement, the list of extensions, or one listed extension without its file.
 	keepPrefs, keepExts bool
 	keepExt             map[string]bool
+	uuids               map[string]string // extension id -> profile-local uuid
 }
 
 // skip leaves a file out although it is there, and says why. It travels like an unreadable file: the base entry is
@@ -260,6 +263,72 @@ func (s *Staged) TooLargeFor(target string) []string {
 		}
 	}
 	return out
+}
+
+const linkReason = "it is a link, which foxsync does not follow; the synced version is kept"
+
+// skipLink leaves out what a link stands for. Following it would upload, and later write, files outside the profile. The
+// settings and bookmarks cannot be left out: a round without them would read as their removal, so it fails.
+func (s *Staged) skipLink(rel, target string) error {
+	switch rel {
+	case "prefs.js", "places.sqlite", "Preferences", "Bookmarks":
+		return fmt.Errorf("%s is a link, which foxsync does not follow: this profile is not synced until the file itself is in the profile again", rel)
+	}
+	s.skip(rel, target, linkReason)
+	s.Deferred[len(s.Deferred)-1].Link = true
+	return nil
+}
+
+// linked says whether rel is left out because a link stands there or above it.
+func (s *Staged) linked(rel string) bool {
+	return slices.ContainsFunc(s.Deferred, func(d DeferredFile) bool { return d.Link && (rel == d.Rel || strings.HasPrefix(rel, d.Rel+"/")) })
+}
+
+// storagePath is the profile path of one storage file of an add-on's record.
+func (s *Staged) storagePath(id, key string) string {
+	attrs, rel, _ := strings.Cut(key, "|")
+	return "storage/default/moz-extension+++" + s.uuids[id] + attrs + "/" + rel
+}
+
+// carryLinked keeps every entry of the base that lies at or below a link, like that of a file that cannot be read. A
+// storage unit with a part behind one is taken from the base as a whole.
+func (s *Staged) carryLinked(man, base *Manifest) {
+	if !slices.ContainsFunc(s.Deferred, func(d DeferredFile) bool { return d.Link }) {
+		return
+	}
+	for rel, e := range base.Files {
+		if s.linked(rel) {
+			man.Files[rel] = e
+		}
+	}
+	for id, brec := range base.Extensions {
+		rec := man.Extensions[id]
+		if rec == nil {
+			if s.linked("extensions/" + id + ".xpi") {
+				if man.Extensions == nil {
+					man.Extensions = map[string]*ExtRecord{}
+				}
+				man.Extensions[id] = brec
+				man.ExtSchema = max(man.ExtSchema, base.ExtSchema)
+			}
+			continue
+		}
+		units := map[string]bool{}
+		for k := range brec.Storage {
+			if u := StorageUnit(k); u != "" && s.linked(s.storagePath(id, k)) {
+				units[u] = true
+			}
+		}
+		maps.DeleteFunc(rec.Storage, func(k string, _ FileEntry) bool { return units[StorageUnit(k)] })
+		for k, e := range brec.Storage {
+			if units[StorageUnit(k)] || s.linked(s.storagePath(id, k)) {
+				if rec.Storage == nil {
+					rec.Storage = map[string]FileEntry{}
+				}
+				rec.Storage[k] = e
+			}
+		}
+	}
 }
 
 // Unstageable is every file that is there but could not be staged (too large, unreadable), with why. Applying a
@@ -309,7 +378,9 @@ func (s *Staged) skippedFor(target string, tooLargeToo bool) []string {
 	for _, d := range s.Deferred {
 		if d.Target == target && d.Reason != "" && (tooLargeToo || !d.TooLarge) {
 			what := "cannot be read"
-			if d.TooLarge {
+			if d.Link {
+				what = "not synced"
+			} else if d.TooLarge {
 				what = "too large to sync"
 			}
 			out = append(out, fmt.Sprintf("skipped %s: %s (%s)", d.Rel, what, d.Reason))
@@ -340,29 +411,37 @@ func Copies(profileDir string, pol *policy.Policy) func(rel string, size int64) 
 // The data of password managers is never listed (DESIGN section 61): stage, the file index and the removal of files a
 // snapshot does not have go through here.
 func Walk(profileDir string, pol *policy.Policy, fn func(rel string, abs string, fi fs.FileInfo, res policy.Result) error) error {
-	return walk(profileDir, pol, false, fn)
+	return walk(profileDir, pol, false, nil, fn)
 }
 
 // WalkBackup is Walk with the password managers' data: what the local copy taken before a restore holds. Never use it
 // for anything that is uploaded.
 func WalkBackup(profileDir string, pol *policy.Policy, fn func(rel string, abs string, fi fs.FileInfo, res policy.Result) error) error {
-	return walk(profileDir, pol, true, fn)
+	return walk(profileDir, pol, true, nil, fn)
 }
 
-func walk(profileDir string, pol *policy.Policy, backup bool, fn func(rel string, abs string, fi fs.FileInfo, res policy.Result) error) error {
+// walkRoot is the profile folder as a walk starts it: the folder itself may be a link to where the owner keeps it, and
+// with the separator it is walked (a walk of the bare link would find nothing: every file "removed").
+func walkRoot(profileDir string) string {
+	return filepath.Clean(profileDir) + string(filepath.Separator)
+}
+
+// link (optional) is told of every link (or socket and the like) that stands where something could be synced.
+func walk(profileDir string, pol *policy.Policy, backup bool, link func(rel, target string) error, fn func(rel string, abs string, fi fs.FileInfo, res policy.Result) error) error {
 	classify := pol.ClassifyFile
 	if backup {
 		classify = pol.ClassifyForBackup
 	}
 	var secret map[string]bool // lower-case UUIDs of the password managers, read when the first storage folder shows up
-	return filepath.WalkDir(profileDir, func(p string, d fs.DirEntry, err error) error {
+	root := walkRoot(profileDir)
+	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				return nil // vanished while walking (browser running)
 			}
 			return err
 		}
-		if p == profileDir {
+		if p == root {
 			return nil
 		}
 		rel, err := filepath.Rel(profileDir, p)
@@ -385,7 +464,11 @@ func walk(profileDir string, pol *policy.Policy, backup bool, fn func(rel string
 			return nil
 		}
 		if !d.Type().IsRegular() {
-			return nil // symlinks (lock), sockets, ...
+			// never followed: symlinks (lock), junctions, sockets, ...
+			if target := pol.Reach(rel); link != nil && target != policy.Exclude {
+				return link(rel, target)
+			}
+			return nil
 		}
 		res := classify(rel)
 		if backup && strings.HasPrefix(rel, dnrDir) && strings.HasSuffix(rel, dnrExt) {
@@ -470,7 +553,15 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 	if pol.HasExtDBRules() {
 		cacheUUIDs = uuidToIDMap(LocalUUIDs(profileDir))
 	}
-	err = Walk(profileDir, pol, func(rel, abs string, fi fs.FileInfo, res policy.Result) error {
+	link := func(rel, target string) error {
+		if len(cacheUUIDs) > 0 && extStorageExcluded(pol, cacheUUIDs, rel) != nil {
+			return nil
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return s.skipLink(rel, target)
+	}
+	err = walk(profileDir, pol, false, link, func(rel, abs string, fi fs.FileInfo, res policy.Result) error {
 		if err := opts.ended(); err != nil {
 			return err
 		}
@@ -739,6 +830,7 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 	if err := s.olderStorage(profileDir, extFiles); err != nil {
 		return nil, err
 	}
+	s.uuids = uuids
 	s.assembleExts(extFiles, uuids, pol, opts)
 	s.mapDeferredExt(uuids)
 	if err := s.stageRules(profileDir, uuids); err != nil {
@@ -829,7 +921,7 @@ func ExtTarget(pol *policy.Policy, id, xpiPath string, platform map[string]strin
 
 func (s *Staged) assembleExts(files map[string]*StagedFile, uuids map[string]string, pol *policy.Policy, opts StageOpts) {
 	ej := files["extensions.json"]
-	if ej == nil {
+	if ej == nil && !s.linked("extensions.json") {
 		// Either it was left out (too large, unreadable), which CarryDeferred sees, or it is not there. A list that is
 		// missing while packages are installed says nothing about what was removed, so the base's extensions are kept.
 		for rel := range files {
@@ -839,6 +931,10 @@ func (s *Staged) assembleExts(files map[string]*StagedFile, uuids map[string]str
 				break
 			}
 		}
+		return
+	}
+	if ej == nil {
+		s.keepExts = true // a link: listed as left out
 		return
 	}
 	b, err := os.ReadFile(ej.StagePath)
@@ -1005,6 +1101,7 @@ func (s *Staged) CarryDeferred(man, base *Manifest, target string) {
 		}
 	}
 	s.carryRules(man, base)
+	s.carryLinked(man, base)
 	for _, d := range s.Deferred {
 		if d.Target != target {
 			continue
