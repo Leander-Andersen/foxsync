@@ -279,6 +279,8 @@ label.field > .input { margin-top: var(--s1); font-weight: 400; }
 table.t { width: 100%; border-collapse: collapse; }
 table.t th, table.t td { text-align: left; padding: var(--cell-y) var(--cell-x); border-top: 1px solid var(--border); vertical-align: top; }
 table.t thead th { border-top: 0; font-size: var(--fs-xs); letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); font-weight: 500; background: var(--surface-2); }
+/* a head is one line: the body's overflow-wrap: anywhere would break "Devices" into "Device/s"; long cells still wrap */
+table.t th { white-space: nowrap; overflow-wrap: normal; }
 table.t td.k { font-family: var(--mono); font-size: var(--fs-sm); }
 table.t td.nm { font-weight: 500; }
 /* further copies of the same synced profile: no divider, quieter name */
