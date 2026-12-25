@@ -548,7 +548,15 @@ type Me struct {
 
 func (c *Client) Me(ctx context.Context) (*Me, error) {
 	var m Me
-	if _, err := c.jsonCall(ctx, "GET", "/api/me", nil, &m, 200); err != nil {
+	// The ids of the keys held here go along. They are a sign that the key is not lost, whatever else this computer has
+	// or has not told the server, so that "start over" refuses (DESIGN section 93). No key material.
+	path := "/api/me"
+	if h, ok := c.Store.(interface{ HeldKeyIDs() []string }); ok {
+		if ids := h.HeldKeyIDs(); len(ids) > 0 && len(ids) <= 20 {
+			path += "?held=" + url.QueryEscape(strings.Join(ids, ","))
+		}
+	}
+	if _, err := c.jsonCall(ctx, "GET", path, nil, &m, 200); err != nil {
 		return nil, err
 	}
 	if !ulidRE.MatchString(m.Device.ID) {

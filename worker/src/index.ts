@@ -75,7 +75,7 @@ add("POST", "/api/enroll/poll", "public", (c) => enrollPoll(c.req, c.env));
 add("POST", "/api/token", "public", (c) => tokenExchange(c.req, c.env));
 
 // ---- device (bearer token; everything inside the device's account) ----
-add("GET", "/api/me", "device", (c) => K.me(c.env, c.dev, c.ctx));
+add("GET", "/api/me", "device", (c) => K.me(c.env, c.dev, c.ctx, c.url.searchParams.get("held")));
 add("POST", "/api/keys", "device", (c) => K.createFirstKey(c.req, c.env, c.dev));
 add("POST", "/api/keys/:kid/verifier", "device", (c) => K.setKeyVerifier(c.req, c.env, c.dev, c.p.kid!));
 add("POST", "/api/keys/:kid/endorsements", "device", (c) => K.putEndorsement(c.req, c.env, c.dev, c.p.kid!));
