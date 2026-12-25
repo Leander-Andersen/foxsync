@@ -129,7 +129,13 @@ export async function http<T>(method: string, url: string, body?: unknown, auth 
   try {
     res = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), cache: "no-store", credentials: "same-origin" });
   } catch {
-    throw new ApiError("offline", "Cannot reach " + (auth ? "foxsync on this computer" : "the server") + ". Is it still running?");
+    // a page left open: the local program may have ended, or the sign-in in front of the website may have run out
+    throw new ApiError(
+      "offline",
+      auth
+        ? "Cannot reach foxsync on this computer. Open it again from the application menu (Start menu on Windows) or the tray icon, and use the new window."
+        : "Cannot reach the server. Check your connection, then reload the page (that also signs you in again).",
+    );
   }
   const text = await res.text();
   let data: any = null;
