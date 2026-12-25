@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """One command for every check, side by side, with a short result (DESIGN section 67).
 
-  python3 -I agent/scripts/check.py                     quick: formatting, vet, Windows build, GUI files, Worker
-                                                        types and tests, all Go tests, 160 random sync histories
+  python3 -I agent/scripts/check.py                     quick: formatting, vet, Windows build, GUI files, GUI unit
+                                                        tests, Worker types and tests, all Go tests, 160 random sync histories
   python3 -I agent/scripts/check.py --e2e "e2e-merge"   quick, then these end-to-end scenarios
   python3 -I agent/scripts/check.py --full              quick with 640 random histories, then every scenario
   python3 -I agent/scripts/check.py --release           --full, the browser scenarios again on the newest Firefox,
@@ -155,6 +155,8 @@ with ThreadPoolExecutor(12) as p:
         p.submit(simple, "go vet", ["go", "vet", "./..."], AGENT),
         p.submit(simple, "Windows build", ["bash", "scripts/check-windows-build.sh"], AGENT),
         p.submit(simple, "GUI files", ["bash", "scripts/check-uiassets.sh"], AGENT),
+        p.submit(simple, "GUI unit tests", ["node", "--experimental-strip-types", "tests/unit.mjs"], os.path.join(ROOT, "ui"),
+                 lambda o: " unit tests passed" in o, lambda o: (re.findall(r"^(\d+) unit tests passed", o, re.M) or [""])[-1] + " tests"),
         p.submit(simple, "Worker types", ["node_modules/.bin/tsc", "--noEmit"], WORKER),
         p.submit(simple, "Worker tests", ["node_modules/.bin/vitest", "run"], WORKER, lambda o: " passed" in o,
                  lambda o: " ".join(re.sub(r"\x1b\[[0-9;]*m", "", (re.findall(r"^.*Tests .*$", o, re.M) or [""])[-1]).split())),
