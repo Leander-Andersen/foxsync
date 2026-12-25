@@ -141,6 +141,24 @@ def main():
         while time.time() - t < 90 and not found(since):
             time.sleep(5)
         check("Defender found nothing after the repair", not found(since), " / ".join(h[:200] for h in found(since)))
+        # a new install of the new version, over what an uninstall leaves
+        since = int(time.time())
+        L.sh([L.EXE, "uninstall-service"])
+        L.sh([L.EXE, "uninstall-desktop"])
+        L.until(30, lambda: not L.daemons())
+        for f in (L.EXE, L.GUI):
+            if os.path.exists(f):
+                os.remove(f)
+        rc, o = L.install()
+        check("the new version installs again", L.version() == v2 and os.path.exists(L.GUI), o)
+        rc, o = L.sh([L.EXE, "install-service"])
+        check("the background sync runs after the new install", rc == 0 and bool(L.until(60, L.daemons)), o)
+        t = time.time()
+        while time.time() - t < WATCH / 2 and not found(since):
+            time.sleep(5)
+        time.sleep(30 if found(since) else 0)
+        check("Defender found nothing in %d s after the new install" % (time.time() - t), not found(since), " / ".join(h[:200] for h in found(since)))
+        check("both programs and the task are there", os.path.exists(L.EXE) and os.path.exists(L.GUI) and bool(L.task_xml(L.task_name())))
         log = L.DIR + r"\daemon.log"
         if os.path.exists(log):
             for l in open(log, encoding="utf-8", errors="replace").read().splitlines()[-25:]:
