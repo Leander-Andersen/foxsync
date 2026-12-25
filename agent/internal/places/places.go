@@ -529,6 +529,9 @@ func applyTx(db *sql.DB, t *Tree) (res ApplyResult, err error) {
 		}
 		res.Deleted++
 	}
+	if _, err = recount(tx); err != nil {
+		return res, err
+	}
 	err = tx.Commit()
 	return res, err
 }

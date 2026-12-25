@@ -317,12 +317,12 @@ func MergeHistory(winner, loser, out string) (HistoryStats, error) {
 					st.Clashes = append(st.Clashes, fmt.Sprintf("keyword %q of the other computer was not copied: the same keyword or page already has another keyword here", x.word))
 					continue
 				}
-				// Firefox counts a keyword in its page's foreign_count (no trigger does it in the file): the page must not
-				// look unreferenced to the browser's expiry
-				_, _ = tx.Exec(`UPDATE main.moz_places SET foreign_count = foreign_count + 1 WHERE id = ?`, wid)
 				st.Keywords++
 			}
 		}
+	}
+	if _, err := recount(tx); err != nil {
+		return st, err
 	}
 	if err := tx.Commit(); err != nil {
 		return st, err
