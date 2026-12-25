@@ -616,6 +616,8 @@ type DeletedProfile struct {
 	// Gone: removed for good (DESIGN section 93). No name, nothing to bring back; listed so that a computer that still
 	// has it linked learns of the delete. Leave these out of any list a person sees.
 	Gone bool `json:"gone,omitempty"`
+	// RemoveAt: when the server removes it for good (unix ms; 0 from an older server).
+	RemoveAt int64 `json:"remove_at,omitempty"`
 }
 
 // ListDeletedProfiles lists the account's soft deleted profiles (read only; only the signed-in user can delete or undo).
