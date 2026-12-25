@@ -53,8 +53,13 @@ def reg(path, name):
         return None
 
 
-def task_xml():
-    rc, out = sh(["schtasks", "/Query", "/TN", "foxsync", "/XML"])
+def task_name():
+    """This account's task: "foxsync-" and its SID."""
+    return "foxsync-" + sh(["whoami", "/user", "/fo", "csv", "/nh"])[1].strip().split(",")[-1].strip('"')
+
+
+def task_xml(name=None):
+    rc, out = sh(["schtasks", "/Query", "/TN", name or task_name(), "/XML"])
     return out if rc == 0 else None
 
 
@@ -158,7 +163,7 @@ def install():
 def main():
     before_path = reg("Environment", "Path")
     present = [x for x, there in (("folder " + DIR, os.path.exists(DIR)), ("folder " + DATA, os.path.exists(DATA)),
-                                  ("Run key", reg(RUNKEY, "foxsync tray")), ("task", task_xml())) if there]
+                                  ("Run key", reg(RUNKEY, "foxsync tray")), ("task", task_xml()), ("old task", task_xml("foxsync"))) if there]
     if present:
         check("this account has no foxsync yet", False, present)
         return
@@ -249,7 +254,7 @@ def main():
                   not re.search(r";;;(WD|BU|AU)\)", sddl), sddl)
 
         print("== background service (scheduled task)", flush=True)
-        rc, o = sh(["schtasks", "/Run", "/TN", "foxsync"])
+        rc, o = sh(["schtasks", "/Run", "/TN", task_name()])
         got = until(8, daemons)
         note("task as installed (InteractiveToken), account not logged on at a desktop: schtasks /Run exit %d, daemon %s"
              % (rc, "started" if got else "NOT started"))
@@ -257,15 +262,15 @@ def main():
         note("install-service says: " + " | ".join(l.strip() for l in o.splitlines()))
         # the same task definition with a logon type that needs no desktop, to run the daemon under Task Scheduler
         rc, o = ps("$p = New-ScheduledTaskPrincipal -UserId \"$env:COMPUTERNAME\\$env:USERNAME\" -LogonType S4U; "
-                   "Set-ScheduledTask -TaskName foxsync -Principal $p | Out-Null; Start-ScheduledTask -TaskName foxsync")
+                   "Set-ScheduledTask -TaskName {0} -Principal $p | Out-Null; Start-ScheduledTask -TaskName {0}".format(task_name()))
         first = until(30, daemons)
         check("the task starts the daemon (test copy of the task with S4U logon)", len(first) == 1, o + str(running()))
-        sh(["schtasks", "/Run", "/TN", "foxsync"])
+        sh(["schtasks", "/Run", "/TN", task_name()])
         time.sleep(5)
         check("a second /Run starts no second daemon", len(daemons()) == 1, running())
-        sh(["schtasks", "/End", "/TN", "foxsync"])
+        sh(["schtasks", "/End", "/TN", task_name()])
         check("/End stops the daemon", until(30, lambda: not daemons()), running())
-        sh(["schtasks", "/Run", "/TN", "foxsync"])
+        sh(["schtasks", "/Run", "/TN", task_name()])
         check("the task starts it again", len(until(30, daemons)) == 1, running())
         doctor("with the service running")
 
@@ -301,7 +306,7 @@ def main():
         check("update again, daemon running", rc == 0 and version() == "0.90.3", o)
         check("the update message has no Linux words", not re.search(r"cron|autostart|systemd|daemon", o, re.I), o)
         check("the daemon restarted itself", bool(until(90, lambda: daemons() and not any(d[0] in old for d in daemons()))), running())
-        sh(["schtasks", "/End", "/TN", "foxsync"])
+        sh(["schtasks", "/End", "/TN", task_name()])
         time.sleep(3)
         had = [d[0] for d in daemons()]
         check("the restarted daemon is outside the task (/End does not reach it)", len(had) == 1, running())
@@ -339,7 +344,7 @@ def main():
             note("left behind: " + x)
     finally:
         print("== cleanup", flush=True)
-        ps("Unregister-ScheduledTask -TaskName foxsync -Confirm:$false -ErrorAction SilentlyContinue")
+        ps("Unregister-ScheduledTask -TaskName %s -Confirm:$false -ErrorAction SilentlyContinue" % task_name())
         for p in running():
             sh(["taskkill", "/F", "/PID", p[0]])
         if worker:

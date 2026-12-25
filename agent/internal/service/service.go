@@ -220,7 +220,7 @@ func Install(env paths.Env, exe string, o Options) (*Result, error) {
 		}
 		res.Detail = append(res.Detail, "crontab entries installed (@reboot + 30 minute watchdog)")
 	case Task:
-		res.Detail = append(res.Detail, "scheduled task: "+taskName+" (starts at logon, this user only)")
+		res.Detail = append(res.Detail, "scheduled task: "+TaskName()+" (starts at logon, this user only)")
 		if o.DryRun {
 			res.Detail = append(res.Detail, "(dry run) would register the task with schtasks /Create /XML and run it")
 			return res, nil
@@ -231,6 +231,9 @@ func Install(env paths.Env, exe string, o Options) (*Result, error) {
 		if !realSystem() {
 			res.Detail = append(res.Detail, "FOXSYNC_HOME is set: task definition written but Task Scheduler not invoked")
 			return res, nil
+		}
+		if err := removeLegacyTask(); err != nil {
+			res.Detail = append(res.Detail, "the old task "+legacyTaskName+" could not be removed yet ("+err.Error()+")")
 		}
 		if err := startTask(); err != nil {
 			res.Detail = append(res.Detail, "registered; could not start it now ("+err.Error()+"); it starts at your next sign-in")
