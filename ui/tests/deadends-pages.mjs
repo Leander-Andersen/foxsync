@@ -87,7 +87,7 @@ await step("the overview lists deleted profiles, also after a reload", async () 
   await see(web, '[data-testid="deleted-profiles"]');
   const t = await web.getByTestId("deleted-profiles").innerText();
   await shot(web, "web-overview-one-deleted");
-  return t.includes("Shop") && /no date after which/i.test(t);
+  return t.includes("Shop") && /kept for 30 days/i.test(t) && /Removed for good on/i.test(t);
 });
 await step("the local page lists them too and leads to where undo is done", async () => {
   await openLocal(local, A, "/");

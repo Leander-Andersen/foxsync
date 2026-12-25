@@ -27,11 +27,16 @@ type KeyIssue struct {
 
 const keyRegRetry = 10 * time.Minute // between attempts for one key within one process
 
-// msgNoVerifier is the way out for a key from before the check value existed: every step it names exists.
-func msgNoVerifier(client *api.Client) string {
-	return "the server cannot check this key yet. Accept this computer's check value on the Account page of the web app (" +
-		strings.TrimRight(client.Base.String(), "/") + "/app/#/account, under Keys waiting for a check), or share the key from a computer that already has it, " +
-		"or enter the recovery key on the computer that needs it; this computer retries by itself"
+// msgNoVerifier is the way out for a key from before the check value existed: every step it names exists. proposed
+// says that the server took this computer's own proposal, so the owner can accept that one.
+func msgNoVerifier(client *api.Client, proposed bool) string {
+	page := "the Account page of the web app (" + strings.TrimRight(client.Base.String(), "/") + "/app/#/account, under Keys waiting for a check)"
+	if proposed {
+		return "the server cannot check this key yet. Accept this computer's check value on " + page +
+			", or share the key from a computer that already has it, or enter the recovery key on the computer that needs it; this computer retries by itself"
+	}
+	return "the server cannot check this key yet. Open foxsync on computers that already sync this account (each records the check on its " +
+		"next sync; the account owner can also accept it on " + page + "), or share the key from one of them; this computer retries by itself"
 }
 
 // registerKey makes the server hold this device's own copy of key kid (installed locally from a recovery key),
@@ -73,10 +78,9 @@ func registerKey(ctx context.Context, client *api.Client, pub string, me *api.Me
 	if unverified {
 		// Propose the check value from here: when no connected computer has a copy, the account's owner can accept it
 		// (DESIGN section 93). Otherwise, and on an older server, this is refused and nothing changes.
-		if h, err := crypt.KeyVerifierHash(verifier); err == nil {
-			_ = client.SetKeyVerifier(ctx, kid, h)
-		}
-		return fail("key_verifier_missing", msgNoVerifier(client))
+		h, err := crypt.KeyVerifierHash(verifier)
+		proposed := err == nil && client.SetKeyVerifier(ctx, kid, h) == nil
+		return fail("key_verifier_missing", msgNoVerifier(client, proposed))
 	}
 	w, err := crypt.WrapMasterKey(mk, pub)
 	if err != nil {
@@ -88,7 +92,7 @@ func registerKey(ctx context.Context, client *api.Client, pub string, me *api.Me
 	case api.IsCode(err, 409, "key_already_held"):
 		return false, nil // raced with a share or an earlier attempt: the server has a copy now
 	case api.IsCode(err, 409, "key_verifier_missing"):
-		return fail("key_verifier_missing", msgNoVerifier(client))
+		return fail("key_verifier_missing", msgNoVerifier(client, false))
 	case api.IsCode(err, 403, "key_verifier_mismatch"):
 		return fail("key_verifier_mismatch", "the server refused the proof for this key: the recovery key installed here is not the one that belongs to key "+kid)
 	case api.IsCode(err, 429, "rate_limited"):
