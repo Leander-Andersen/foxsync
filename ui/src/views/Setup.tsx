@@ -379,7 +379,8 @@ function KeyStep({ st, reload }: { st: SetupState; reload: () => Promise<void> }
     await reload();
   };
   useEffect(() => {
-    if ((ob.state === "idle" || ob.state === "error") && !started.current) {
+    // "done" too: a walkthrough that ended earlier in this run, and the key has been replaced since
+    if ((ob.state === "idle" || ob.state === "error" || ob.state === "done") && !started.current) {
       started.current = true;
       void start();
     }
