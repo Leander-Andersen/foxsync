@@ -1,20 +1,25 @@
 import policy from "../../policy/default.json";
 import policySig from "../../policy/default.json.sig";
 import { verifyAccess } from "./access";
-import * as Adm from "./admin";
 import { publishedVersion, serveAgent } from "./agent";
 import * as B from "./bundle";
 import { authDevice, requireAccount, requireAdminUser, resolveUser, type AccountInfo, type DeviceCtx, type UserCtx } from "./auth";
-import { adminListEnrollments, enrollPoll, enrollStart, tokenExchange, userDecide, userPreview } from "./enroll";
+import { enrollPoll, enrollStart, tokenExchange, userDecide, userPreview } from "./enroll";
 import { runCron } from "./gc";
 import { reconcileQuotas } from "./quota";
-import * as R from "./retentionAdmin";
 import { backfillUsageDaily, recordUsageDaily } from "./usageDaily";
 import { ensureSchema } from "./schema";
 import { installScript, releasePubkeyFor } from "./install";
 import { doctorPowerShell, doctorShell } from "./doctor";
 import { installPowerShell } from "./installps";
 import * as K from "./keys";
+import { register as accountRoutes } from "./routes/accounts";
+import { register as auditRoutes } from "./routes/audit";
+import { register as backupRoutes } from "./routes/backup";
+import { register as deviceRoutes } from "./routes/devices";
+import { register as inviteRoutes } from "./routes/invites";
+import { register as mailRoutes } from "./routes/mail";
+import type { Add, Params, Route } from "./routes/types";
 import * as T from "./target";
 import * as O from "./overview";
 import * as P from "./profiles";
@@ -26,36 +31,10 @@ import { APP_CSP, HttpError, PLAIN_CSP, json, readJson, step } from "./util";
 
 export { ProfileDO } from "./do";
 
-type Params = Record<string, string>;
-/**
- * public:  no auth (rate limited or signed content)
- * device:  bearer token -> device -> account
- * session: Access JWT, any identity (also people without an account)
- * user:    Access JWT + an enabled account
- * admin:   Access JWT + global admin
- */
-interface Route {
-  method: string;
-  parts: string[];
-  scope: "public" | "device" | "session" | "user" | "admin";
-  handler: (c: Ctx) => Promise<Response>;
-}
-interface Ctx {
-  req: Request;
-  env: Env;
-  url: URL;
-  p: Params;
-  dev: DeviceCtx;
-  /** to go on working after the answer */
-  ctx?: ExecutionContext;
-  user: UserCtx;
-  acc: AccountInfo;
-}
-
 const routes: Route[] = [];
-function add(method: string, pattern: string, scope: Route["scope"], handler: Route["handler"]) {
+const add: Add = (method, pattern, scope, handler) => {
   routes.push({ method, parts: pattern.split("/").slice(1), scope, handler });
-}
+};
 
 // ---- public ----
 add("GET", "/install.sh", "public", async (c) => installScript(c.req.url, releasePubkeyFor(c.env)));
@@ -110,14 +89,6 @@ add("POST", "/api/blobs/get", "device", (c) => B.bundleGet(c.req, c.env, c.dev.a
 add("POST", "/api/blobs/put", "device", (c) => B.bundlePut(c.req, c.env, c.dev.accountId));
 add("PUT", "/api/blobs/:id", "device", (c) => P.blobPut(c.req, c.env, c.dev.accountId, c.p.id!));
 add("GET", "/api/blobs/:id", "device", (c) => P.blobGet(c.env, c.dev.accountId, c.p.id!));
-// the CLI's way to the update control (the web app's admin routes below); devices of an administrator's account only
-add("GET", "/api/admin/update-target", "device", async (c) => {
-  await T.requireAdminDevice(c.env, c.dev);
-  return T.getTargetOverview(c.env);
-});
-add("PUT", "/api/admin/update-target", "device", async (c) => T.putTarget(c.req, c.env, "device:" + (await T.requireAdminDevice(c.env, c.dev))));
-add("DELETE", "/api/admin/update-target", "device", async (c) => T.clearTarget(c.env, "device:" + (await T.requireAdminDevice(c.env, c.dev))));
-add("PUT", "/api/admin/update-channel", "device", async (c) => T.putServerChannel(c.req, c.env, "device:" + (await T.requireAdminDevice(c.env, c.dev))));
 
 // ---- browser, any Access identity ----
 add("GET", "/app/api/session", "session", async (c) => U.session(c.user));
@@ -157,36 +128,13 @@ add("DELETE", "/app/api/profiles/:pid", "user", (c) => Purge.deleteNow(c.env, c.
 add("GET", "/app/api/start-over", "user", (c) => Over.startOverStatus(c.env, c.acc.id));
 add("POST", "/app/api/start-over", "user", (c) => Over.startOver(c.req, c.env, c.acc.id, c.user.email));
 
-// ---- browser, global admin ----
-const A = "/app/api/admin";
-add("GET", `${A}/accounts`, "admin", (c) => Adm.listAccounts(c.env));
-add("GET", `${A}/accounts/:id`, "admin", (c) => Adm.getAccount(c.env, c.p.id!));
-add("POST", `${A}/accounts/:id/disable`, "admin", (c) => Adm.setDisabled(c.env, c.user, c.p.id!, true));
-add("POST", `${A}/accounts/:id/enable`, "admin", (c) => Adm.setDisabled(c.env, c.user, c.p.id!, false));
-add("POST", `${A}/accounts/:id/identities`, "admin", (c) => Adm.attachIdentity(c.req, c.env, c.user, c.p.id!));
-add("DELETE", `${A}/accounts/:id/identities/:email`, "admin", (c) => Adm.detachIdentity(c.env, c.user, c.p.id!, c.p.email!));
-add("PUT", `${A}/accounts/:id/quota`, "admin", (c) => Adm.setQuota(c.req, c.env, c.user, c.p.id!));
-add("POST", `${A}/accounts/:id/cleanup`, "admin", (c) => R.cleanupAccount(c.env, c.user, c.p.id!));
-add("POST", `${A}/accounts/:id/keys/:kid/verifier/reset`, "admin", (c) => K.resetKeyVerifier(c.req, c.env, c.user.email, c.p.id!, c.p.kid!));
-add("GET", `${A}/retention`, "admin", (c) => R.getRetention(c.env));
-add("PUT", `${A}/retention`, "admin", (c) => R.putRetention(c.req, c.env, c.user));
-add("POST", `${A}/retention/preview`, "admin", (c) => R.previewRetention(c.req, c.env));
-add("POST", `${A}/accounts/:id/merge`, "admin", (c) => Adm.mergeAccounts(c.req, c.env, c.user, c.p.id!));
-add("GET", `${A}/signups`, "admin", (c) => Adm.listSignups(c.env, c.url));
-add("POST", `${A}/signups/:email/approve`, "admin", (c) => Adm.approveSignup(c.req, c.env, c.user, c.p.email!));
-add("POST", `${A}/signups/:email/deny`, "admin", (c) => Adm.denySignup(c.env, c.user, c.p.email!));
-add("GET", `${A}/admins`, "admin", (c) => Adm.listAdmins(c.env));
-add("POST", `${A}/admins`, "admin", (c) => Adm.addAdmin(c.req, c.env, c.user));
-add("DELETE", `${A}/admins/:email`, "admin", (c) => Adm.removeAdmin(c.env, c.user, c.p.email!));
-add("GET", `${A}/enrollments`, "admin", (c) => adminListEnrollments(c.env));
-add("DELETE", `${A}/devices/:did`, "admin", (c) => Adm.adminRevokeDevice(c.env, c.user, c.p.did!));
-add("GET", `${A}/update-target`, "admin", (c) => T.getTargetOverview(c.env));
-add("PUT", `${A}/update-target`, "admin", (c) => T.putTarget(c.req, c.env, c.user.email));
-add("DELETE", `${A}/update-target`, "admin", (c) => T.clearTarget(c.env, c.user.email));
-add("PUT", `${A}/update-channel`, "admin", (c) => T.putServerChannel(c.req, c.env, c.user.email));
-add("PUT", `${A}/min-main-version`, "admin", (c) => T.putMinMain(c.req, c.env, c.user.email));
-add("PUT", `${A}/accounts/:id/update-channel`, "admin", (c) => Adm.setAccountChannel(c.req, c.env, c.user, c.p.id!));
-add("GET", `${A}/audit`, "admin", (c) => Adm.auditPage(c.env, c.url));
+// ---- administration: the website (/app/api/admin/...) and the CLI (/api/admin/..., administrators' computers only) ----
+accountRoutes(add);
+backupRoutes(add);
+deviceRoutes(add);
+auditRoutes(add);
+mailRoutes(add);
+inviteRoutes(add);
 
 function userCode(body: Record<string, unknown>): string {
   if (typeof body.user_code !== "string") throw new HttpError(400, "invalid_user_code");
