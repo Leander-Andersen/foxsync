@@ -148,6 +148,38 @@ func TestPromptNoticesStartOver(t *testing.T) {
 	}
 }
 
+// Every question about the account names the keys held here, by id, so that the server does not take them for lost.
+func TestMeNamesHeldKeys(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/me" {
+			got = r.URL.Query().Get("held")
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "fsa_" + strings.Repeat("a", 43), "refresh_token": "fsr_" + strings.Repeat("b", 43), "expires_in": 900,
+			"device": map[string]any{"id": "01BBBBBBBBBBBBBBBBBBBBBBB1"}, "account": map[string]any{}})
+	}))
+	defer srv.Close()
+	t.Setenv("FOXSYNC_HOME", t.TempDir())
+	st, err := state.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := oldKey(t, st)
+	if err := st.RefreshStore().Save("fsr_" + strings.Repeat("c", 43)); err != nil {
+		t.Fatal(err)
+	}
+	base, err := api.ParseServer(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := api.New(base, st.RefreshStore()).Me(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got != id {
+		t.Fatalf("held %q, want %q", got, id)
+	}
+}
+
 // A key without a check value and no copy on the server: the computer proposes one for the owner to accept.
 func TestProposesCheckValueWithoutCopy(t *testing.T) {
 	var kid string

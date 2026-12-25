@@ -379,6 +379,9 @@ func (r *RefreshStore) Save(token string) error {
 
 func (r *RefreshStore) Lock() (func(), error) { return r.s.flock("refresh.lock", true) }
 
+// HeldKeyIDs are the keys of this computer's keyring, by id only (see api.Client.Me).
+func (r *RefreshStore) HeldKeyIDs() []string { return r.s.KeyIDs() }
+
 // RefreshStoreFor is RefreshStore for a client of one server: once this computer's login belongs to another address,
 // that client can no longer read it, so a login is never sent to a server it was not made for.
 func (s *State) RefreshStoreFor(server string) *BoundStore {

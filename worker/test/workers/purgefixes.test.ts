@@ -100,6 +100,14 @@ describe("P1: any sign of the key on a connected computer blocks", () => {
     await refusedFor(x.email, "unlinked");
   });
 
+  it("a computer that only says which keys it holds", async () => {
+    const x = await oldAccount();
+    const b = await enrollDevice("cli-only", x.email);
+    expect((await call(`/api/me?held=${x.kid},nonsense,${ulid()}`, { token: b.access })).status).toBe(200);
+    await revoke(x.email, x.a.deviceId);
+    await refusedFor(x.email, "cli-only");
+  });
+
   it("a computer whose proposal for the check value was removed", async () => {
     const x = await oldAccount();
     const b = await enrollDevice("proposer", x.email);

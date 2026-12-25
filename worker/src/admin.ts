@@ -1,4 +1,5 @@
 import { bootstrapAdmins, revokeDevice, type UserCtx } from "./auth";
+import { DUE_AT_SQL } from "./purge";
 import { recomputeAccountStmt } from "./quota";
 import { MIN_LIMIT_BYTES } from "./retention";
 import { loadDefaults } from "./retentionConfig";
@@ -44,7 +45,7 @@ export async function getAccount(env: Env, id: string): Promise<Response> {
     env.DB.prepare(
       "SELECT id, name, created_at, last_seen_at, revoked_at FROM devices WHERE account_id = ?1 ORDER BY created_at DESC LIMIT 500",
     ).bind(id),
-    env.DB.prepare("SELECT id, name, key_id, created_at, deleted_at FROM profiles WHERE account_id = ?1 ORDER BY created_at LIMIT 1000").bind(id),
+    env.DB.prepare(`SELECT id, name, key_id, created_at, deleted_at, ${DUE_AT_SQL} AS remove_at FROM profiles WHERE account_id = ?1 ORDER BY created_at LIMIT 1000`).bind(id),
     env.DB.prepare("SELECT key_id, created_at, verifier_source FROM account_keys WHERE account_id = ?1 ORDER BY key_id").bind(id),
   ]);
   return json({ ...acc, quota_default_bytes: (await loadDefaults(env)).limit_bytes, identities: ids?.results, devices: devs?.results, profiles: profs?.results, keys: keys?.results });

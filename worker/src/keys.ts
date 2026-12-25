@@ -1,7 +1,7 @@
 import type { DeviceCtx } from "./auth";
 import { fingerprint } from "./enroll";
 import { moveStartOver } from "./startover";
-import { HEX64_RE, HttpError, auditStmt, bad, ctEqual, guard, guardedBatch, json, parseUlid, readJson, step, ulid } from "./util";
+import { HEX64_RE, ULID_RE, HttpError, auditStmt, bad, ctEqual, guard, guardedBatch, json, parseUlid, readJson, step, ulid } from "./util";
 
 /** SQL: no computer of account `acc` that is still connected has a wrapped copy of key `kid`. */
 const noCopy = (kid: string, acc: string) =>
@@ -18,7 +18,13 @@ export function validWrapped(w: unknown): string {
 }
 
 /** GET /api/me: device, account and the wrapped keys this device holds. */
-export async function me(env: Env, dev: DeviceCtx, ctx?: ExecutionContext): Promise<Response> {
+export async function me(env: Env, dev: DeviceCtx, ctx?: ExecutionContext, held?: string | null): Promise<Response> {
+  // the ids of the keys the computer says it holds: a claim that only ever makes "start over" refuse (DESIGN section 93)
+  const ids = (held ?? "").split(",").filter((x) => ULID_RE.test(x)).slice(0, 20);
+  if (ids.length)
+    await env.DB.prepare("INSERT OR IGNORE INTO key_signs (key_id, device_id) SELECT key_id, ?2 FROM account_keys WHERE account_id = ?1 AND key_id IN (SELECT value FROM json_each(?3))")
+      .bind(dev.accountId, dev.id, JSON.stringify(ids))
+      .run();
   const [d, a, keys, all, ends, reset] = await env.DB.batch([
     env.DB.prepare("SELECT id, name, pubkey, created_at FROM devices WHERE id = ?1").bind(dev.id),
     env.DB.prepare("SELECT id, name, primary_key_id FROM accounts WHERE id = ?1").bind(dev.accountId),

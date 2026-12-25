@@ -13,7 +13,7 @@ const STEPS = 20;
 
 /** When the 30 days of a profile deleted before this version began (migration 0022). */
 const FLOOR_SQL = "COALESCE((SELECT CAST(value AS INTEGER) FROM server_settings WHERE key = 'purge_floor'), 0)";
-const DUE_AT_SQL = `MAX(deleted_at, ${FLOOR_SQL}) + ${KEEP_DELETED_MS}`;
+export const DUE_AT_SQL = `MAX(deleted_at, ${FLOOR_SQL}) + ${KEEP_DELETED_MS}`;
 
 export interface Budget {
   steps: number;
