@@ -113,8 +113,9 @@ type Daemon struct {
 	ws  map[string]*watch
 	eng *engine.Engine
 	// engineAt is when the engine was built (policy refresh)
-	engineAt time.Time
-	notReady bool
+	engineAt  time.Time
+	engDevice string // the device d.eng was opened for
+	notReady  bool
 
 	keysAt         time.Time // last key refresh from the server
 	lastKeyErr     string
@@ -506,6 +507,12 @@ func (d *Daemon) engine(ctx context.Context) *engine.Engine {
 	if d.localHold() {
 		return nil
 	}
+	if d.eng != nil { // connected again (revoked, then approved): the old identity is no use any more
+		if cfg, err := d.St.LoadConfig(); err == nil && cfg.DeviceID != "" && cfg.DeviceID != d.engDevice {
+			d.log("info", "this computer was connected again", "device", cfg.DeviceID)
+			d.eng = nil
+		}
+	}
 	if d.eng != nil && time.Since(d.engineAt) < time.Hour {
 		if d.eng.AdoptNewerPolicy() {
 			d.log("info", "newer sync rules taken over", "version", d.eng.Pol.Version)
@@ -550,7 +557,7 @@ func (d *Daemon) engine(ctx context.Context) *engine.Engine {
 		return nil
 	}
 	d.notReady = false
-	d.eng, d.engineAt = e, time.Now()
+	d.eng, d.engineAt, d.engDevice = e, time.Now(), e.Cfg.DeviceID
 	d.log("info", "engine ready", "device", e.Cfg.DeviceID)
 	return e
 }

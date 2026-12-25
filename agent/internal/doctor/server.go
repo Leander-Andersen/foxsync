@@ -180,7 +180,7 @@ func (r *run) checkServer(ctx context.Context) (*session, *state.Config) {
 		return nil, cfg
 	}
 	if what := loginFiles(e.St); what != "" {
-		r.fail("server.enrolled", GServer, "", "This computer's login files are "+what+", so it cannot sign in to the server.", "Set it up again: foxsync enroll --server "+cfg.Server)
+		r.fail("server.enrolled", GServer, "", "This computer's login files are "+what+", so it cannot sign in to the server.", "Connect it again: open foxsync and press \"Connect this computer again\", or run: foxsync enroll. Its profiles and keys stay.")
 		r.skipServer("this computer's login files are " + what + ".")
 		return nil, cfg
 	}
@@ -253,8 +253,8 @@ func (r *run) checkServer(ctx context.Context) (*session, *state.Config) {
 	case api.IsAccountDisabled(merr):
 		r.pass("server.login", GServer, "", "The server recognises this computer.")
 		r.fail("server.account", GServer, "", "The account is switched off by an administrator, so nothing syncs.", "Ask the administrator of the server to turn the account on again.")
-	case api.IsStatus(merr, 401) || strings.Contains(merr.Error(), "revoked"):
-		r.fail("server.login", GServer, "", "The server no longer accepts this computer's login (it was removed from the account, or its login was revoked).", "Set it up again: foxsync enroll --server "+cfg.Server)
+	case api.IsRejected(merr):
+		r.fail("server.login", GServer, "", "The server no longer accepts this computer's login (it was removed from the account, or its login was revoked).", "Connect it again: open foxsync and press \"Connect this computer again\", or run: foxsync enroll. Its profiles and keys stay.")
 		r.unchecked("server.account", GServer, "", "the login failed.")
 	default:
 		r.unchecked("server.login", GServer, "", "the login could not be tried ("+short(merr)+").")
