@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,8 +19,9 @@ import (
 // Task is the Windows method (DESIGN section 52): a Task Scheduler task that starts `foxsync daemon` when the
 // user logs on. It is registered for the current user only and runs with that user's normal rights, so it needs no
 // administrator. The task definition is XML (the only way to set restart and battery behaviour) given to
-// schtasks.exe; the XML text that was registered is kept in the data dir, so a moved program is noticed. Task names are
-// shared by the whole computer, so each account's task carries its SID (section 52.9).
+// schtasks.exe; the XML text that was registered is kept in the data dir, as the sign that a task was installed. Task names
+// are shared by the whole computer, so each account's task carries its SID (section 52.9). Only a command of the user
+// registers, changes or deletes a task: the background sync and the tray only read and run an installed one.
 const Task = "task"
 
 // legacyTaskName is the one name every account used before; only a task of this account is ever touched. Replaced in tests.
@@ -153,7 +155,6 @@ func queryTask(name string) (string, error) {
 
 var (
 	principalUser = regexp.MustCompile(`(?s)<Principals>.*?<UserId>(.*?)</UserId>`)
-	taskDisabled  = regexp.MustCompile(`(?s)<Settings>.*<Enabled>\s*false\s*</Enabled>.*</Settings>`)
 )
 
 // ownTask says whether a task definition runs as this account. Any doubt says no.
@@ -182,20 +183,28 @@ func legacyTask() (string, bool) {
 	return xml, true
 }
 
-// QueryTask reads the definition of the task that starts this account's background sync: its own, or the old one
-// while that has not been moved yet. It changes nothing.
+// ErrTaskTaken: this account has no task because another account's install took over the shared name.
+var ErrTaskTaken = errors.New("the shared scheduled task belongs to another account")
+
+// QueryTask reads the definition of the task that starts this account's background sync: its own, or the old shared
+// name while `foxsync install-service` has not been run since. It changes nothing.
 func QueryTask() (string, error) {
 	xml, err := queryTask(TaskName())
 	if err != nil {
 		if old, ok := legacyTask(); ok {
 			return old, nil
 		}
+		if goos == "windows" && realSystem() {
+			if other, oerr := queryTask(legacyTaskName); oerr == nil && !ownTask(other) {
+				return "", ErrTaskTaken
+			}
+		}
 	}
 	return xml, err
 }
 
-// removeLegacyTask deletes the old task, but only once this account's own task is there. Deleting a task does not end
-// the program it started, so the background sync may do this from inside the old task.
+// removeLegacyTask deletes the old task, but only once this account's own task is there (part of install-service).
+// Deleting a task does not end the program it started.
 func removeLegacyTask() error {
 	if _, ok := legacyTask(); !ok {
 		return nil
@@ -205,60 +214,6 @@ func removeLegacyTask() error {
 	}
 	out, err := schtasks("/Delete", "/TN", legacyTaskName, "/F")
 	return wrapOut(err, out)
-}
-
-// MoveTask gives an installed task its per-account name: it registers this account's task when that is missing (also
-// after another account took the shared name), then removes the old one if it is ours. It never starts or ends
-// anything, and a step that fails leaves the old task as it was. Without an installed task it does nothing.
-func MoveTask(env paths.Env, exe string) (bool, error) {
-	if goos != "windows" || !realSystem() || !fileExists(taskMarkerPath(env)) {
-		return false, nil
-	}
-	old, haveOld := legacyTask()
-	_, err := queryTask(TaskName())
-	missing := err != nil
-	if missing {
-		if err := checkExe(exe); err != nil {
-			return false, err
-		}
-		if err := registerTask(env, exe); err != nil {
-			return false, err
-		}
-		xml, err := queryTask(TaskName())
-		if err != nil || !ownTask(xml) {
-			return false, fmt.Errorf("the scheduled task %s was registered but cannot be confirmed", TaskName())
-		}
-		// switched off by the user: the new one is too
-		if haveOld && taskDisabled.MatchString(old) {
-			if out, err := schtasks("/Change", "/TN", TaskName(), "/DISABLE"); err != nil {
-				_, _ = schtasks("/Delete", "/TN", TaskName(), "/F")
-				return false, wrapOut(err, out)
-			}
-		}
-	}
-	if haveOld {
-		if err := removeLegacyTask(); err != nil {
-			return false, err
-		}
-	}
-	return missing || haveOld, nil
-}
-
-// RefreshTask moves the task to its per-account name and re-registers it when the program moved since it was
-// registered. It never starts anything.
-func RefreshTask(env paths.Env, exe string) (bool, error) {
-	moved, err := MoveTask(env, exe)
-	if err != nil {
-		return false, err
-	}
-	cur, err := os.ReadFile(taskMarkerPath(env))
-	if err != nil || string(cur) == string(utf16LE(TaskXML(platform.BackgroundExe(exe), taskUser()))) {
-		return moved, nil
-	}
-	if err := checkExe(exe); err != nil {
-		return false, err
-	}
-	return true, registerTask(env, exe)
 }
 
 // removeTask deletes the task and its marker; it reports what it did.
@@ -285,7 +240,7 @@ func removeTask(env paths.Env, dry bool) ([]string, error) {
 func startTask() error {
 	out, err := schtasks("/Run", "/TN", TaskName())
 	if err != nil {
-		if _, ok := legacyTask(); ok { // not moved yet
+		if _, ok := legacyTask(); ok { // still under the old name
 			out, err = schtasks("/Run", "/TN", legacyTaskName)
 		}
 	}

@@ -132,7 +132,7 @@ exists the script should read it from the same place the agent does.
 
 - Go, on Linux: `platform` (alive, lock, held-file probe, detach), `discover` (Windows roots, a profiles.ini with backslash
   paths and an install section, Linux roots unchanged), `paths.baseDirs` for both OSes, `fsutil.WindowsUnsafeName`,
-  `service` (task XML is well formed, per user, least privilege; UTF-16; install, refresh and uninstall under
+  `service` (task XML is well formed, per user, least privilege; UTF-16; install and uninstall under
   `FOXSYNC_HOME` never call `schtasks`), `daemon` (notify buffer parser, watched names), `launch` (install folders and
   lookup), `desktop` (PNG in ICO), `notify` (toast script encoding).
 - Worker: install.ps1 rendering, PowerShell syntax parse and the Ed25519 verifier (skipped when `pwsh` or OpenSSL 3 is
@@ -206,12 +206,13 @@ Task names are shared by the whole computer. With the one name `foxsync`, a seco
 account's task or was refused, and the first account silently stopped syncing. The task is now `foxsync-<SID>`: a SID
 is unique and stays when the account is renamed.
 
-`MoveTask` moves an installed task (the `task.xml` marker is there). It runs when the background sync starts (also the
-program an update re-executes inside the old task) and before the task is refreshed by `Ensure`; `install-service` does
-the same steps. Order: register `foxsync-<SID>`, read it back, and only then delete `foxsync`. There is always a task,
-and deleting one does not end the program it started, so the running background sync is not touched and none is started
-(a second one would leave at once, on `daemon.lock`). When a step fails the old task stays, is still started and read by
-`foxsync doctor`, and the next start tries again. A task the user disabled is disabled under the new name too.
+Only a command of the user (`foxsync install-service`, or "Turn background sync back on" in the app) registers,
+changes or deletes a task. The background sync and the tray never do while one is installed: they read it and run it.
+An account whose task still has the old name keeps it (it is started, read by `foxsync doctor` and removed by
+`uninstall-service` under either name) until `install-service` registers `foxsync-<SID>`, reads it back and only then
+deletes `foxsync`. A moved program is re-registered by the same command; until then the background sync is started
+directly. (0.12 betas moved the task when the background sync started; an antivirus program blocked a freshly updated,
+unsigned program that did that.)
 
-`foxsync` is only ever deleted, run or reported when its principal is this account (SID, or `DOMAIN\name`). A marker
-without a task of this account's own, which is what the replaced account has, registers one.
+`foxsync` is only ever deleted, run or reported when its principal is this account (SID, or `DOMAIN\name`). An account
+whose shared task was taken over by another account has none: `foxsync doctor` says so and names `install-service`.

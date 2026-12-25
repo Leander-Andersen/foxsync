@@ -37,6 +37,9 @@ type Updater struct {
 	// Before runs ahead of the manifest fetch (nil: nothing). The commands use it to ask the server one authenticated
 	// question first, so that the channel the server announces (it may have changed) is echoed on the manifest fetch.
 	Before func(ctx context.Context)
+	// Restore: a user asked (foxsync update, the GUI), so a missing window-less program is put back. The background sync
+	// leaves it false.
+	Restore bool
 }
 
 // floor is the floor in force: the remembered one (u.Floor) and the one compiled into this build, whichever is higher.
@@ -174,7 +177,7 @@ func (u *Updater) Assess(m *Manifest) (*Assessment, error) {
 }
 
 // pairBroken: on Windows, the two programs are not a complete install of version (an interrupted update or a rollback
-// left the marker at something else, or the window-less program is missing next to a marker).
+// left the marker at something else, or, with Restore, the window-less program is missing).
 func (u *Updater) pairBroken(version string) bool {
 	if companionOf(u.fileName()) == "" {
 		return false
@@ -187,8 +190,8 @@ func (u *Updater) pairBroken(version string) bool {
 	if pairMarkerDiffers(dir, version) {
 		return true
 	}
-	if _, err := os.Stat(filepath.Join(dir, pairMarkerName)); err != nil {
-		return false // no marker: a program copied by hand, not a pair foxsync installed
+	if !u.Restore {
+		return false // only the user puts back what an antivirus program may have removed
 	}
 	_, err = os.Stat(filepath.Join(dir, platform.GUIName))
 	return errors.Is(err, os.ErrNotExist)

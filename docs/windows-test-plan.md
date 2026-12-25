@@ -55,7 +55,8 @@ a test server, and the dev signing key for that server (never the release key). 
 - `schtasks /Run /TN foxsync-<SID>` starts the daemon (`Get-Process foxsync`, `foxsync status` shows a heartbeat). A second
   `/Run` starts no second daemon.
 - Log off and on (or reboot): the daemon is back without anything typed; no console window stays open.
-- Move the exe to another folder and run `foxsync status`/the tray: the task is re-registered with the new path.
+- Move the exe to another folder and run `foxsync status`/the tray: the task is left as it is (the background sync is started
+  directly). `foxsync install-service` then registers the new path.
 - `foxsync uninstall-service`: the task and `task.xml` are gone.
 
 ## 6. Tray, toast, GUI

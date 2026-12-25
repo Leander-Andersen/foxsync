@@ -92,35 +92,72 @@ func TestEachAccountHasItsOwnTaskName(t *testing.T) {
 	}
 }
 
-func TestTheOldTaskMovesToThisAccountsName(t *testing.T) {
+// ensured is Ensure on an enrolled computer; it returns how often a daemon was started directly.
+func ensured(t *testing.T, env paths.Env, exe string) int {
+	t.Helper()
+	st := &state.State{Env: env}
+	if err := st.SaveConfig(&state.Config{Server: "https://example.org", DeviceID: "d"}); err != nil {
+		t.Fatal(err)
+	}
+	started := 0
+	startProcess = func(paths.Env, string) error { started++; return nil }
+	if _, err := Ensure(st, exe, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	return started
+}
+
+// The background sync and the tray only run an installed task: they never move, re-register or delete it.
+func TestEnsureLeavesAnInstalledTaskAsItIs(t *testing.T) {
+	env, _, f := installedBefore(t, aliceSID)
+	old := f.tasks[legacyTaskName]
+	moved := filepath.Join(env.Home, "moved", "foxsync.exe") // another path than the registered one
+	if err := os.MkdirAll(filepath.Dir(moved), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(moved, nil, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	marker, _ := os.ReadFile(taskMarkerPath(env))
+	ensured(t, env, moved)
+	if now, _ := os.ReadFile(taskMarkerPath(env)); len(f.tasks) != 1 || f.tasks[legacyTaskName] != old || string(now) != string(marker) {
+		t.Fatal("the task was changed", f.tasks)
+	}
+	if len(f.ran) != 1 || f.ran[0] != legacyTaskName {
+		t.Fatal("the old task is not started", f.ran)
+	}
+}
+
+// A task of this account without its marker (a cleared data folder) is installed: nothing is registered over it.
+func TestEnsureDoesNotRegisterOverATaskWithoutItsMarker(t *testing.T) {
 	env, exe, f := installedBefore(t, aliceSID)
-	if moved, err := MoveTask(env, exe); err != nil || !moved {
-		t.Fatal(moved, err)
+	if err := os.WriteFile(exe, nil, 0o700); err != nil {
+		t.Fatal(err)
 	}
-	if len(f.tasks) != 1 || f.tasks[TaskName()] == "" || len(f.ran) != 0 {
+	if err := os.Remove(taskMarkerPath(env)); err != nil {
+		t.Fatal(err)
+	}
+	old := f.tasks[legacyTaskName]
+	ensured(t, env, exe)
+	if len(f.tasks) != 1 || f.tasks[legacyTaskName] != old || len(f.ran) != 1 {
 		t.Fatal(f.tasks, f.ran)
-	}
-	if moved, err := MoveTask(env, exe); err != nil || moved {
-		t.Fatal("moved twice", moved, err)
 	}
 }
 
 func TestAnotherAccountsTaskIsNeverTouched(t *testing.T) {
 	env, exe, f := installedBefore(t, bobSID) // Bob's install replaced Alice's task
 	bobs := f.tasks[legacyTaskName]
-	st := &state.State{Env: env}
-	if err := st.SaveConfig(&state.Config{Server: "https://example.org", DeviceID: "d"}); err != nil {
+	if n := ensured(t, env, exe); n != 1 || len(f.tasks) != 1 || len(f.ran) != 0 {
+		t.Fatal("Ensure registers no task, it starts the program", n, f.tasks, f.ran)
+	}
+	if _, err := QueryTask(); !errors.Is(err, ErrTaskTaken) {
 		t.Fatal(err)
 	}
-	startProcess = func(paths.Env, string) error { return nil }
-	if _, err := Ensure(st, exe, io.Discard); err != nil {
+	if _, err := Install(env, exe, Options{Method: Task}); err != nil { // foxsync install-service
 		t.Fatal(err)
 	}
-	if f.tasks[TaskName()] == "" || len(f.ran) != 1 || f.ran[0] != TaskName() {
-		t.Fatal("Alice did not get a task of her own", f.tasks, f.ran)
-	}
-	if _, err := Install(env, exe, Options{Method: Task}); err != nil {
-		t.Fatal(err)
+	if f.tasks[TaskName()] == "" || f.tasks[legacyTaskName] != bobs {
+		t.Fatal(f.tasks)
 	}
 	if _, err := Uninstall(env, Options{}); err != nil {
 		t.Fatal(err)
@@ -130,13 +167,10 @@ func TestAnotherAccountsTaskIsNeverTouched(t *testing.T) {
 	}
 }
 
-func TestAFailedMoveLeavesTheOldTaskWorking(t *testing.T) {
+func TestAFailedInstallLeavesTheOldTaskWorking(t *testing.T) {
 	env, exe, f := installedBefore(t, aliceSID)
 	old := f.tasks[legacyTaskName]
 	f.failCreate = true
-	if _, err := MoveTask(env, exe); err == nil {
-		t.Fatal("no error")
-	}
 	if _, err := Install(env, exe, Options{Method: Task}); err == nil {
 		t.Fatal("no error")
 	}
@@ -162,16 +196,5 @@ func TestInstallAndUninstallRemoveTheOwnOldTask(t *testing.T) {
 	f.tasks[legacyTaskName] = TaskXML(exe, aliceSID)
 	if _, err := Uninstall(env, Options{}); err != nil || len(f.tasks) != 0 {
 		t.Fatal(err, f.tasks)
-	}
-}
-
-func TestASwitchedOffTaskStaysSwitchedOff(t *testing.T) {
-	env, exe, f := installedBefore(t, aliceSID)
-	f.tasks[legacyTaskName] = strings.Replace(f.tasks[legacyTaskName], "<Hidden>", "<Enabled>false</Enabled><Hidden>", 1)
-	if _, err := MoveTask(env, exe); err != nil {
-		t.Fatal(err)
-	}
-	if len(f.tasks) != 1 || !taskDisabled.MatchString(f.tasks[TaskName()]) || !strings.Contains(f.tasks[TaskName()], "<Enabled>false</Enabled>") {
-		t.Fatal(f.tasks)
 	}
 }
