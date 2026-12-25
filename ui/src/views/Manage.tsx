@@ -318,7 +318,7 @@ export function DeleteLocalDialog({ lp, onClose, onDone }: { lp: LocalProfile; o
     >
       <div class="stack">
         <p>
-          This removes the {familyName(lp.family)} profile <strong>{lp.name}</strong> from the browser's profile list and moves its folder to foxsync's trash. Nothing is erased: you can move the folder back by hand.
+          This removes the {familyName(lp.family)} profile <strong>{lp.name}</strong> from the browser's profile list and moves its folder to foxsync's trash. Nothing is erased: <strong>Restore</strong> under Trash on <a href="#/local">This computer</a> brings it back.
         </p>
         <p class="small">
           Folder: <code>{lp.path}</code>
