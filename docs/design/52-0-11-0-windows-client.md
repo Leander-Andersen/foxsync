@@ -21,7 +21,7 @@ environment as a parameter, so it is unit-tested on Linux.
 | Which process to close | `engine.browserPID` | lock symlink pid, checked against `/proc/<pid>/fd` | Restart Manager (`RmGetList`) names the processes that hold `parent.lock`; only an image called firefox or waterfox is asked to close |
 | Closing a browser | `engine/restart.go` | SIGTERM | `WM_CLOSE` to its windows; never `TerminateProcess`; same wait, same "did not close" error |
 | File watching | `daemon/watch_*.go` | inotify | one blocking `ReadDirectoryChangesW` loop per profile folder (name changes, writes, attributes); the buffer parser is shared and tested |
-| Background service | `service/task.go` | systemd user unit, cron, autostart | method `task`: a Task Scheduler task `foxsync` for the current user, logon trigger, least privilege (no administrator), no time limit, restart on failure, one instance. Defined as XML (UTF-16, as `schtasks /XML` wants) kept in the data dir as `task.xml`; a moved program re-registers it. Under `FOXSYNC_HOME` the XML is written but `schtasks` is never run |
+| Background service | `service/task.go` | systemd user unit, cron, autostart | method `task`: a Task Scheduler task `foxsync-<SID>` for the current user (52.9), logon trigger, least privilege (no administrator), no time limit, restart on failure, one instance. Defined as XML (UTF-16, as `schtasks /XML` wants) kept in the data dir as `task.xml`; a moved program re-registers it. Under `FOXSYNC_HOME` the XML is written but `schtasks` is never run |
 | Tray | `tray`, `desktop` | StatusNotifier | fyne systray's Windows backend; icons are the same PNGs wrapped in an `.ico` container; the tray starts at login from `HKCU\...\Run` ("foxsync tray"), written by `install-desktop` |
 | Notifications | `notify` | org.freedesktop.Notifications | toast through a hidden `powershell.exe` using PowerShell's own application id (no shortcut registration); the text travels in environment variables, never in the script |
 | Open the GUI | `localui.OpenCommand` | `xdg-open` | `rundll32 url.dll,FileProtocolHandler` |
@@ -199,3 +199,19 @@ When it still holds `daemon.lock` after 50 s it is ended, but only if the proces
 this program (or a renamed copy of it). `foxsync doctor` warns about a background sync that runs although nothing is
 installed that starts it. "started" is only said when the lock is held within 10 s: `schtasks /Run` also succeeds when
 the user is not signed in at the desktop and nothing starts.
+
+### 52.9 One task per account
+
+Task names are shared by the whole computer. With the one name `foxsync`, a second account's install replaced the first
+account's task or was refused, and the first account silently stopped syncing. The task is now `foxsync-<SID>`: a SID
+is unique and stays when the account is renamed.
+
+`MoveTask` moves an installed task (the `task.xml` marker is there). It runs when the background sync starts (also the
+program an update re-executes inside the old task) and before the task is refreshed by `Ensure`; `install-service` does
+the same steps. Order: register `foxsync-<SID>`, read it back, and only then delete `foxsync`. There is always a task,
+and deleting one does not end the program it started, so the running background sync is not touched and none is started
+(a second one would leave at once, on `daemon.lock`). When a step fails the old task stays, is still started and read by
+`foxsync doctor`, and the next start tries again. A task the user disabled is disabled under the new name too.
+
+`foxsync` is only ever deleted, run or reported when its principal is this account (SID, or `DOMAIN\name`). A marker
+without a task of this account's own, which is what the replaced account has, registers one.

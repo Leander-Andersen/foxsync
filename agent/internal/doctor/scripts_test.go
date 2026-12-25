@@ -322,6 +322,13 @@ func TestFieldPowerShellWindowsChecks(t *testing.T) {
 			t.Errorf("exit %d\n%s", code, out)
 		}
 	})
+	t.Run("the old task of another account", func(t *testing.T) {
+		f := newFieldRig(t)
+		f.answers(0, ok...)
+		bobs := "function global:Get-ScheduledTask { param($TaskName) [pscustomobject]@{State='Disabled'; Principal=[pscustomobject]@{UserId='Bob'}; Actions=@()} }\n"
+		out, _ := run(f, cim(f.bin+"/foxsyncw")+bobs)
+		hasNot(t, out, "scheduled task \"")
+	})
 	t.Run("task disabled", func(t *testing.T) {
 		f := newFieldRig(t)
 		f.answers(0, ok...)

@@ -157,23 +157,29 @@ function Invoke-FoxsyncDoctor {
     $switchedOff = $false
     $taskRuns = @()
     if (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue) {
-        try {
-            $t = Get-ScheduledTask -TaskName 'foxsync' -ErrorAction Stop
-            # the task of another Windows user starts nothing here
-            $owner = [string]$t.Principal.UserId
-            $me = $null
-            if ($owner) { try { $me = [System.Security.Principal.WindowsIdentity]::GetCurrent() } catch { } }
-            if ($me -and $owner -ine $me.Name -and $owner -ine ($me.Name -split '\\')[-1] -and $owner -ine $me.User.Value) {
-                Write-FoxLine '  the scheduled task "foxsync" belongs to another Windows user.'
-                throw 'not ours'
-            }
-            Write-FoxLine ('  scheduled task "foxsync": ' + $t.State)
+        # each account has its own task; "foxsync" is the old shared name, listed only when it is this account's
+        $sid = ''
+        try { $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value } catch { }
+        $taskName = 'foxsync'
+        $t = $null
+        if ($sid) {
+            try { $t = Get-ScheduledTask -TaskName ('foxsync-' + $sid) -ErrorAction Stop; $taskName = 'foxsync-' + $sid } catch { }
+        }
+        if (-not $t) {
+            try {
+                $old = Get-ScheduledTask -TaskName 'foxsync' -ErrorAction Stop
+                $who = [string]$old.Principal.UserId
+                if (-not $who -or @($sid, $env:USERNAME, "$env:USERDOMAIN\$env:USERNAME") -contains $who) { $t = $old }
+            } catch { }
+        }
+        if ($t) {
+            Write-FoxLine ('  scheduled task "' + $taskName + '": ' + $t.State)
             foreach ($a in $t.Actions) {
                 Write-FoxLine ('      runs: ' + (Hide-FoxSecret (([string]$a.Execute + ' ' + [string]$a.Arguments).Trim())))
                 if ($a.Execute) { $taskRuns += ([string]$a.Execute).Trim('"') }
             }
             if ([string]$t.State -eq 'Disabled') { $switchedOff = $true } else { $starts++ }
-        } catch { }
+        }
     }
     try {
         $run = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction Stop
@@ -185,7 +191,7 @@ function Invoke-FoxsyncDoctor {
         }
     } catch { }
     if ($switchedOff) {
-        Write-FoxLine '  WARN  the scheduled task "foxsync" is disabled, so the background sync does not start with it. To fix: foxsync install-service'
+        Write-FoxLine ('  WARN  the scheduled task "' + $taskName + '" is disabled, so the background sync does not start with it. To fix: foxsync install-service')
         Add-FoxLevel 1
     } elseif ($starts -eq 0) {
         Write-FoxLine '  nothing found that starts foxsync; the check below says whether that is what you want.'

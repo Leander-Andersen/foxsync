@@ -1306,6 +1306,12 @@ func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, p
 		defer lf.Close()
 		o.Log = daemonLogWriter(errw, lf)
 	}
+	// Windows: an update arrives here as a new program, still inside the old task (section 52.9)
+	if moved, err := service.MoveTask(st.Env, exePath); err != nil {
+		fmt.Fprintf(o.Log, "ts=%s level=warn msg=\"could not move the scheduled task\" err=%q\n", time.Now().UTC().Format(time.RFC3339), err)
+	} else if moved {
+		fmt.Fprintf(o.Log, "ts=%s level=info msg=\"moved the scheduled task\" task=%q\n", time.Now().UTC().Format(time.RFC3339), service.TaskName())
+	}
 	if interval > 0 {
 		o.PushEvery = time.Duration(interval) * time.Minute
 	}
