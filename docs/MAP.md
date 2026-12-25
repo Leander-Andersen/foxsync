@@ -37,6 +37,7 @@ is the index of all sections. It grew by release: a later section wins over an e
 | Chromium family | `internal/chromium`, `snapshot/chromium.go`, `policy/chromium.go` | 53 |
 | doctor | `internal/doctor`, `scripts/doctor.sh`, `doctor.ps1` | 60 |
 | GUI (local and web are one program) | `ui/src/views`, `ui/src/backend.ts`; local API `internal/localui/handlers.go` | 25, 62 |
+| the overview: profile cards and their states | `ui/src/views/Overview.tsx`, `ui/src/derive.ts`, `ui/src/styles/overview.css` | 94 |
 | server routes | `worker/src/index.ts` lists all; `do.ts` holds each profile's head | 8, 14 |
 | storage limits, retention, cleanup | `worker/src/{quota,retention,gc,prune,fold}.ts` | 32-34 |
 | removing deleted profiles, start over with a new key | `worker/src/{purge,startover}.ts`, `ui/src/views/{RemoveDeleted,NewKey}.tsx` | 93 |
