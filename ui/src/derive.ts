@@ -228,7 +228,7 @@ function enrollProblem(e: Enrollment): Problem {
     id: `e:${e.user_code}`,
     level: "warn",
     title: `${e.name} wants to join (code ${e.user_code})`,
-    detail: "Compare the code with the one shown in that computer's terminal, then approve or deny.",
+    detail: "Compare the code with the one on that computer's setup page, then approve or deny.",
     href: `#/enroll?code=${encodeURIComponent(e.user_code)}`,
     action: "Review",
   };

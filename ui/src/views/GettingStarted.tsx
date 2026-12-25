@@ -1,3 +1,4 @@
+import { ENROLL_CODE_MINUTES } from "../format";
 import type { ComponentChildren } from "preact";
 import { backend, isLocal } from "../store";
 import { InstallCommands } from "../ui";
@@ -71,7 +72,7 @@ export function GettingStarted({ what }: { what: "profiles" | "devices" }) {
                 ) : undefined
               }
             >
-              Type the code from its setup page. Codes are valid for 15 minutes.
+              Type the code from its setup page. Codes are valid for {ENROLL_CODE_MINUTES} minutes.
             </Step>
             <Step
               n={3}
