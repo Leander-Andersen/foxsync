@@ -216,15 +216,15 @@ func wantsKey(st *state.State, su *state.Setup) bool {
 	return len(su.WantKeys) > 0 && !holdsAny(st, su.WantKeys)
 }
 
-// haveKey reports that this computer can go on: it holds a key, and after a change of account one of that account.
+// haveKey reports that this computer can go on: it holds a key that the account lists. Keys the account no longer lists
+// (the owner started over with a new one, or another account approved this computer) do not count. While a check is
+// noted in state.Setup.WantKeys, SetupStage follows the same list.
 func haveKey(st *state.State, me *api.Me) bool {
-	su, err := st.LoadSetup()
-	if err != nil || len(su.WantKeys) == 0 {
-		return st.HasKeys()
-	}
-	want := append([]string{noKey}, me.Account.KeyIDs...)
-	if !slices.Equal(su.WantKeys, want) {
-		_, _ = st.UpdateSetup(func(s *state.Setup) { s.WantKeys = want })
+	if su, err := st.LoadSetup(); err == nil && len(su.WantKeys) > 0 {
+		want := append([]string{noKey}, me.Account.KeyIDs...)
+		if !slices.Equal(su.WantKeys, want) {
+			_, _ = st.UpdateSetup(func(s *state.Setup) { s.WantKeys = want })
+		}
 	}
 	return holdsAny(st, me.Account.KeyIDs)
 }
