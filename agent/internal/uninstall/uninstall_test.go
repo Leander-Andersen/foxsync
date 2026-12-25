@@ -113,6 +113,21 @@ func TestUninstallForgetRevoked(t *testing.T) {
 	}
 }
 
+func TestOnlyLeft(t *testing.T) {
+	d := t.TempDir()
+	if onlyLeft(d, "ui.log") {
+		t.Fatal("empty folder")
+	}
+	_ = os.WriteFile(filepath.Join(d, "ui.log"), nil, 0o600)
+	if !onlyLeft(d, "ui.log") || onlyLeft(d, "") {
+		t.Fatal("only the log is left")
+	}
+	_ = os.WriteFile(filepath.Join(d, "keyring.json"), nil, 0o600)
+	if onlyLeft(d, "ui.log") {
+		t.Fatal("a key is left and nobody is told")
+	}
+}
+
 func TestProgramFilesOnWindows(t *testing.T) {
 	for n, want := range map[string]bool{"foxsync.exe": true, "FoxsyncW.exe": true, "foxsyncw.exe.prev": true, "foxsync.exe.old-7": true,
 		"foxsync.pair": true, "foxsync.ico": true, "config.json": false, "daemon.log": false, "foxsync.exe.config": false} {
