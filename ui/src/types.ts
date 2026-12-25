@@ -263,6 +263,8 @@ export interface SetupState {
   server: string;
   enrolled: boolean;
   device_name: string;
+  /** a new approval was asked for and the earlier one still works */
+  can_go_back?: boolean;
   onboarding: OnboardInfo;
   recovery_key?: string;
   key_id?: string;

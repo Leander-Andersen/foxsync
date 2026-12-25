@@ -29,7 +29,10 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 			s.fail(w, err)
 			return
 		}
+		// a new approval asked for from the key or account step can be dropped while the earlier one still works
+		goBack := false
 		if s.onb.Again() {
+			goBack = (stage == engine.StageKey || stage == engine.StageAccount) && !s.St.Rejected()
 			stage = engine.StageEnroll
 		}
 		// a stale "done" must not hide a device that lost its key meanwhile: the stage wins
@@ -39,6 +42,7 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 			"device_name": cfg.DeviceName,
 			"enrolled":    cfg.DeviceID != "",
 			"onboarding":  s.onb.Info(),
+			"can_go_back": goBack,
 		}
 		if stage == engine.StageRecovery {
 			key, kid, err := engine.PendingRecoveryKey(s.St)
