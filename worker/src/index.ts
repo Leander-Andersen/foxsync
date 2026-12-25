@@ -18,6 +18,8 @@ import * as K from "./keys";
 import * as T from "./target";
 import * as O from "./overview";
 import * as P from "./profiles";
+import * as Purge from "./purge";
+import * as Over from "./startover";
 import * as S from "./syncctl";
 import * as U from "./users";
 import { APP_CSP, HttpError, PLAIN_CSP, json, readJson, step } from "./util";
@@ -79,7 +81,7 @@ add("POST", "/api/keys/:kid/endorsements", "device", (c) => K.putEndorsement(c.r
 add("POST", "/api/keys/:kid/self", "device", (c) => K.selfRegisterKey(c.req, c.env, c.dev, c.p.kid!));
 add("POST", "/api/devices/:did/keys", "device", (c) => K.shareKey(c.req, c.env, c.dev, c.p.did!));
 add("GET", "/api/profiles", "device", (c) => P.listProfiles(c.env, c.dev.accountId, false, c.dev.agentVersion ?? null));
-add("GET", "/api/profiles/deleted", "device", (c) => P.listDeletedProfiles(c.env, c.dev.accountId));
+add("GET", "/api/profiles/deleted", "device", (c) => Purge.deletedForDevice(c.env, c.dev.accountId));
 add("POST", "/api/profiles", "device", (c) => P.createProfile(c.req, c.env, c.dev));
 add("PATCH", "/api/profiles/:pid", "device", (c) => P.renameProfile(c.req, c.env, c.dev.accountId, c.p.pid!));
 add("GET", "/api/profiles/:pid/layers/:layer/head", "device", (c) => P.getHead(c.env, c.dev.accountId, c.p.pid!, c.p.layer!));
@@ -146,6 +148,12 @@ add("POST", "/app/api/enrollments/preview", "user", async (c) =>
 add("POST", "/app/api/enrollments/deny", "user", async (c) =>
   userDecide(c.env, c.acc.id, c.user.email, userCode(await readJson(c.req)), false),
 );
+
+// ---- browser, own account: removing for good and starting over (DESIGN section 93) ----
+add("GET", "/app/api/deleted-profiles", "user", (c) => Purge.deletedWithDates(c.env, c.acc.id));
+add("DELETE", "/app/api/profiles/:pid", "user", (c) => Purge.deleteNow(c.env, c.acc.id, c.p.pid!, c.user.email));
+add("GET", "/app/api/start-over", "user", (c) => Over.startOverStatus(c.env, c.acc.id));
+add("POST", "/app/api/start-over", "user", (c) => Over.startOver(c.req, c.env, c.acc.id, c.user.email));
 
 // ---- browser, global admin ----
 const A = "/app/api/admin";

@@ -18,6 +18,7 @@ import m0018 from "../migrations/0018_chromium_family.sql";
 import m0019 from "../migrations/0019_device_bases.sql";
 import m0020 from "../migrations/0020_update_channel.sql";
 import m0021 from "../migrations/0021_server_channel.sql";
+import m0022 from "../migrations/0022_purge_and_new_key.sql";
 import { splitSql } from "./sqlsplit";
 
 /**
@@ -53,6 +54,7 @@ export const MIGRATIONS: Migration[] = [
   { name: "0019_device_bases.sql", sql: m0019 },
   { name: "0020_update_channel.sql", sql: m0020 },
   { name: "0021_server_channel.sql", sql: m0021 },
+  { name: "0022_purge_and_new_key.sql", sql: m0022 },
 ];
 
 export function statementsOf(m: Migration): string[] {

@@ -230,6 +230,10 @@ export async function mergeAccounts(req: Request, env: Env, actor: UserCtx, targ
   const db = env.DB;
   await guardedBatch(env, [
     guard(env, "(SELECT COUNT(*) FROM accounts WHERE id IN (?1, ?2)) = 2", target, source),
+    // a start over under way (startover.ts) finishes first
+    guard(env, "NOT EXISTS (SELECT 1 FROM key_resets WHERE account_id IN (?1, ?2))", target, source),
+    // computers of the source still have to hear of its removed profiles
+    env.DB.prepare("UPDATE removed_profiles SET account_id = ?1 WHERE account_id = ?2").bind(target, source),
     // name clashes get a suffix (the moved profile, not the existing one)
     db
       .prepare(
