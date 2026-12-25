@@ -48,7 +48,8 @@ type LayerResult struct {
 	// SkippedBefore: the warnings recorded by the previous push (tells new, unchanged and recovered files apart).
 	SkippedBefore []string
 	Applied       *RestoreResult // merged layers: the merged state was applied locally
-	Changed       []string       // committing rounds: the names of what differs, never values
+	Changed       []string       // committing and waiting rounds: the names of what differs, never values
+	self          bool           // Changed holds only what may wait (section 80)
 	seen          *seenProfile
 	postponed     bool // merged, but the profile changed after it was read: not applied
 }
@@ -158,7 +159,15 @@ func (e *Engine) pushProfile(ctx context.Context, m state.Mapping) ([]LayerResul
 			res, err = e.pushStaged(ctx, m, nil, seen)
 		}
 	}
-	return res, err
+	if err != nil {
+		return res, err
+	}
+	return e.withOthers(ctx, m, res, func(ctx context.Context) ([]LayerResult, error) {
+		if files, terr := snapshot.TakeSeen(m.Path, e.Pol, isChromium(m)); terr == nil {
+			seen = &seenProfile{files: files}
+		}
+		return e.pushStaged(ctx, m, nil, seen)
+	})
 }
 
 func (e *Engine) pushStaged(ctx context.Context, m state.Mapping, idx *snapshot.FileIndex, seen *seenProfile) ([]LayerResult, error) {
@@ -300,6 +309,9 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 		} else {
 			res.Status = StUnchanged
 		}
+		if len(res.Deferred) == 0 { // a file the browser holds right now may be the one that waits
+			e.nothingWaits(m, l.Name)
+		}
 		return res, nil
 	case base == "" && len(man.Files) == 0 && len(man.Prefs) == 0 && man.Bookmarks == nil:
 		res.Status = StUnchanged
@@ -314,7 +326,13 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	// commit on that base would undo it (remove a file that is only missing here, bring back one deleted elsewhere).
 	forced = forced || folded != nil && head != "" && head == base
 
-	res.Changed, _ = changes(cmpM, man)
+	names, self := changes(cmpM, man)
+	self = self && !release && len(listed) == 0 && !lostBase
+	res.Changed, res.self = names, self
+	if e.holdSelfChange(ctx, m, l.Name, names, self) {
+		res.Status = StWaiting
+		return res, nil
+	}
 
 	// Something goes up: databases the base holds in the newer format go in the form every browser reads (section 77).
 	// What is held stays the base's.
@@ -429,6 +447,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 				return res, err
 			}
 		}
+		e.sentSelfChange(m, l.Name, res.Changed, res.self)
 		res.Status = StMerged
 		res.Snapshot, res.Head = mid, mid
 		res.Detail = "merged with remote head " + remote
@@ -477,6 +496,7 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	}
 	_ = e.St.SetApplied(m.Key(), l.Name, id, manifestSum(raw))
 	e.dropPending(m, l.Name)
+	e.sentSelfChange(m, l.Name, res.Changed, res.self)
 	res.Status = StPushed
 	res.Snapshot = id
 	res.Head = id

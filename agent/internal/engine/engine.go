@@ -77,6 +77,7 @@ type Engine struct {
 	Err             io.Writer
 	// readOnly is set on the engine NewReadOnly returns: nothing is written under the data folder or into a profile,
 	// and staging goes to tmp. stageCtx ends a long staging early.
+	now      func() time.Time // tests; nil: time.Now
 	readOnly bool
 	tmp      string
 	stageCtx context.Context

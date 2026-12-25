@@ -1104,6 +1104,8 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 			for _, l := range s.Layers {
 				line := fmt.Sprintf("  %-9s base=%s head=%s pulled=%s", l.Layer, dash(l.Base), dash(l.Head), dash(l.Pulled))
 				switch {
+				case l.Waiting != "":
+					line += "  [a change waits]"
 				case l.Base == l.Head && l.Waits:
 					line += "  [a merge waits to be written here]"
 				case l.Base == l.Head && l.Head != "":
@@ -1119,6 +1121,9 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 				fmt.Fprintln(out, line)
 				if len(l.Changes) > 0 {
 					fmt.Fprintf(out, "            changed here: %s\n", engine.ChangeList(l.Changes, 0))
+				}
+				if l.Waiting != "" {
+					fmt.Fprintf(out, "            %s\n", l.Waiting)
 				}
 				if len(l.Deferred) > 0 {
 					fmt.Fprintf(out, "            deferred (browser holds a lock; sent when the browser closes): %s\n", strings.Join(l.Deferred, ", "))

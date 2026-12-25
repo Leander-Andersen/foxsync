@@ -1015,7 +1015,7 @@ func (d *Daemon) resolveBookmarks(ctx context.Context, e *engine.Engine, m state
 }
 
 func (d *Daemon) push(ctx context.Context, e *engine.Engine, m state.Mapping, w *watch) {
-	res, err := e.PushProfile(ctx, m)
+	res, err := e.PushProfile(engine.Background(ctx), m)
 	w.lastPush = time.Now()
 	d.dirty = true
 	var ce *engine.ConflictError
@@ -1027,7 +1027,11 @@ func (d *Daemon) push(ctx context.Context, e *engine.Engine, m state.Mapping, w 
 	default:
 		d.ok(w)
 		d.clearQuota(m, res)
-		e.NotePushed(m)
+		if engine.Waiting(res) {
+			e.NoteRound(m) // the round went through, but the computer is not in sync
+		} else {
+			e.NotePushed(m)
+		}
 		d.logResults("pushed while running", m, res)
 		d.checkWaiting(ctx, e, m, w)
 	}
@@ -1080,6 +1084,8 @@ func (d *Daemon) logResults(msg string, m state.Mapping, res []engine.LayerResul
 		switch r.Status {
 		case engine.StPushed, engine.StMerged:
 			d.log("info", msg, append(kv, "changed", engine.ChangeList(r.Changed, 200))...)
+		case engine.StWaiting:
+			d.log("info", "a change that keeps making itself waits", append(kv, "waits", engine.ChangeList(r.Changed, 200))...)
 		default:
 			d.log("info", msg, kv...)
 		}
