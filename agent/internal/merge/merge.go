@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"foxsync/internal/places"
@@ -287,6 +288,7 @@ type merger struct {
 	rDec               []snapshot.ConflictEntry // the remote head's decided entries
 	lCreated, rCreated int64
 	noBase             bool
+	baseGen, baseAt    int64 // generation and time of the base
 	notes              []string
 	kAt                [2]int64 // file times of the keyed-JSON file being merged (local, remote)
 	lAts               map[string]int64
@@ -305,12 +307,20 @@ func (m *merger) conflictAt(kind, key, kept string, other any, keptAt, otherAt i
 // conflictParts is conflictAt for a value of which only some parts were in conflict.
 func (m *merger) conflictParts(kind, key, kept string, other any, keptAt, otherAt int64, parts []string) {
 	b, _ := json.Marshal(other)
-	for _, c := range m.listed() { // the remote head already lists exactly this loser: nothing new to record
-		if c.Kind == kind && c.Key == key && sameLoser(c, json.RawMessage(b)) {
+	nth := 0
+	if string(b) == "null" {
+		var listed bool
+		if nth, listed = m.deletion(kind, key, kept); listed {
 			return
 		}
+	} else {
+		for _, c := range m.listed() { // the remote head already lists exactly this loser: nothing new to record
+			if c.Kind == kind && c.Key == key && sameLoser(c, json.RawMessage(b)) {
+				return
+			}
+		}
 	}
-	e := snapshot.ConflictEntry{Kind: kind, Key: key, Kept: kept, Other: b, At: m.o.Now, KeptAt: keptAt, OtherAt: otherAt, Parts: parts}
+	e := snapshot.ConflictEntry{Kind: kind, Key: key, Kept: kept, Other: b, At: m.o.Now, KeptAt: keptAt, OtherAt: otherAt, Parts: parts, Nth: nth}
 	if rk := RuleKindOf(kind, key); rk != "" {
 		// Rule names the rule kind; Auto only says what the merging computer's mode was. Who counts the entry as
 		// "needs you" is decided when it is read, from the reading computer's own rules.
@@ -318,6 +328,36 @@ func (m *merger) conflictParts(kind, key, kept string, other any, keptAt, otherA
 		e.Auto = Mode(m.o.Rules, rk) == ModeAuto
 	}
 	m.out = append(m.out, e)
+}
+
+// deletion says whether a deletion that lost is listed already, and else which one of this key it is. Deletions have
+// no value to tell them apart. One that is still open is the same question. One the owner answered is the same deletion
+// only when it can have been made before the answer: a later one is new (DESIGN section 55.7).
+func (m *merger) deletion(kind, key, kept string) (nth int, listed bool) {
+	same := func(c snapshot.ConflictEntry) bool {
+		return c.Kind == kind && c.Key == key && compact(c.Other) == "null"
+	}
+	answered := map[string]bool{}
+	for _, c := range m.rDec {
+		if !same(c) {
+			continue
+		}
+		answered[EntryKey(c)] = true
+		// kept "local": the head is what lacks it, and the head has the answer, so it was deleted since. Kept
+		// "remote": this computer deleted it, since the answer only if its base has the answer (an entry an older
+		// version answered has no generation: by the clock then).
+		later := kept == "local" || (c.ResolvedGen > 0 && m.baseGen >= c.ResolvedGen) || (c.ResolvedGen == 0 && m.baseAt > c.Resolved)
+		if !later {
+			return 0, true
+		}
+		nth = max(nth, c.Nth+1)
+	}
+	for _, c := range m.rConf {
+		if same(c) && !answered[EntryKey(c)] {
+			return 0, true
+		}
+	}
+	return nth, false
 }
 
 // decide picks the winner of two different values by change time and records the loser. Returns true when local wins.
@@ -348,7 +388,7 @@ func Merge(base, local, remote *snapshot.Manifest, o Options) (*Result, error) {
 	if local.Fam != remote.Fam {
 		return nil, fmt.Errorf("the synced layer belongs to the other browser family (Firefox and Chromium profiles cannot be merged); nothing was changed")
 	}
-	m := &merger{o: o, newBlob: map[string][]byte{}, lAts: local.ChangedAt, rAts: remote.ChangedAt, rConf: remote.Conflicts, rDec: remote.Decided, noBase: noBase, lCreated: local.CreatedAt, rCreated: remote.CreatedAt, fam: local.Fam, skipFile: local.SkipFile}
+	m := &merger{o: o, newBlob: map[string][]byte{}, lAts: local.ChangedAt, rAts: remote.ChangedAt, rConf: remote.Conflicts, rDec: remote.Decided, noBase: noBase, baseGen: base.Gen, baseAt: base.CreatedAt, lCreated: local.CreatedAt, rCreated: remote.CreatedAt, fam: local.Fam, skipFile: local.SkipFile}
 	// the writer stamps the merged manifest (version 2 identity) before it is committed
 	out := &snapshot.Manifest{V: remote.V, Layer: remote.Layer, Files: map[string]snapshot.FileEntry{}, Fam: remote.Fam}
 	if out.Fam == "" {
@@ -488,6 +528,9 @@ func bmIdentityOK(other []byte) bool {
 
 // loserID is the canonical text of the loser of an entry.
 func loserID(c snapshot.ConflictEntry) string {
+	if c.Nth > 0 && compact(c.Other) == "null" {
+		return "null#" + strconv.Itoa(c.Nth)
+	}
 	if len(c.Parts) > 0 {
 		if id, ok := partsID(c.Kind, c.Parts, c.Other); ok {
 			return id

@@ -96,6 +96,11 @@ type ConflictEntry struct {
 	Resolved       int64  `json:"resolved,omitempty"`
 	ResolvedAction string `json:"resolved_action,omitempty"`
 	ResolvedBy     string `json:"resolved_by,omitempty"`
+	// ResolvedGen is the generation of the snapshot that carries the decision: a base of that generation or later has
+	// seen it. Nth tells the deletions of one key apart, which have no value to do it (DESIGN section 55.7): 0 is the
+	// first one. Older agents drop both and treat every deletion of a key as the same one, as they did before.
+	ResolvedGen int64 `json:"resolved_gen,omitempty"`
+	Nth         int   `json:"nth,omitempty"`
 }
 
 // Decided says the owner already resolved this entry; it only remembers the losing value.

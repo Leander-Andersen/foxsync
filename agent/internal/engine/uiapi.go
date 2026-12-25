@@ -560,6 +560,7 @@ func (e *Engine) resolveConflicts(ctx context.Context, lid, layer, headEcho stri
 				c.Other, c.KeptAt, c.OtherAt = prev, c.OtherAt, c.KeptAt
 			}
 			c.Resolved, c.ResolvedAction, c.ResolvedBy = now, action, e.Cfg.DeviceID
+			c.ResolvedGen = man.Gen + 1 // the commit below is at least this
 			decided = append(decided, c)
 			n++
 		}
