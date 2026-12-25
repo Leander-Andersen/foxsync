@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { USER, call, enrollDevice, jsonOf, newProfile, putBlob, type Dev } from "./helpers";
+import worker from "../../src/index";
+import { ORIGIN, USER, baseEnv, call, enrollDevice, jsonOf, newProfile, putBlob, type Dev } from "./helpers";
 
 async function commit(d: Dev, pid: string, layer: string, base: string | null, extra: Record<string, unknown> = {}) {
   const manifest = await putBlob(d);
@@ -148,5 +149,33 @@ describe("snapshot history", () => {
     const dev = await jsonOf(await call(`/api/profiles/${pid}/layers/common/snapshots?limit=1`, { token: a.access }));
     expect(dev.snapshots[0].manifest_blob).toMatch(/^[0-9a-f]{64}$/); // the agent needs it
     expect(dev.snapshots[0].device_name).toBe("alpha");
+  });
+});
+
+describe("what a request writes about its computer", () => {
+  const row = (id: string) =>
+    env.DB.prepare("SELECT last_seen_at AS seen, agent_version AS version FROM devices WHERE id = ?1").bind(id).first<{ seen: number; version: string | null }>();
+  it("nothing while fresh, in the background once a minute old, at once when the version changed", async () => {
+    const d = await enrollDevice();
+    const background: Promise<unknown>[] = [];
+    const me = async (version: string) => {
+      const headers = { authorization: `Bearer ${d.access}`, "user-agent": `foxsync-agent/${version}` };
+      const r = await worker.fetch(new Request(ORIGIN + "/api/me", { headers }), baseEnv(), { waitUntil: (p) => void background.push(p) } as ExecutionContext);
+      expect(r.status).toBe(200);
+    };
+    await me("1.0.0"); // new version: written before the answer
+    expect(background).toHaveLength(0);
+    expect((await row(d.deviceId))!.version).toBe("1.0.0");
+    await me("1.0.0"); // fresh: nothing to write
+    expect(background).toHaveLength(0);
+    const old = Date.now() - 61_000;
+    await env.DB.prepare("UPDATE devices SET last_seen_at = ?1 WHERE id = ?2").bind(old, d.deviceId).run();
+    await me("1.0.0");
+    expect(background).toHaveLength(1);
+    await Promise.all(background);
+    expect((await row(d.deviceId))!.seen).toBeGreaterThan(old);
+    await me("1.0.1");
+    expect(background).toHaveLength(1);
+    expect((await row(d.deviceId))!.version).toBe("1.0.1");
   });
 });

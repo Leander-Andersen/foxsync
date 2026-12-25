@@ -35,11 +35,10 @@ describe("enrollment + tokens", () => {
     expect(polled.status).toBe(200);
     const p = await jsonOf(polled);
     expect(p.device_id).toMatch(ULID_RE);
-    // delivered exactly once
+    const tok = await jsonOf(await call("/api/token", { method: "POST", json: { refresh_token: p.refresh_token } }));
+    // delivered exactly once, as soon as the token was used
     const again = await call("/api/enroll/poll", { method: "POST", json: { device_code: start.device_code } });
     expect(again.status).toBe(410);
-
-    const tok = await jsonOf(await call("/api/token", { method: "POST", json: { refresh_token: p.refresh_token } }));
     expect(tok.expires_in).toBe(900);
     const me = await jsonOf(await call("/api/me", { token: tok.access_token }));
     expect(me.device.id).toBe(p.device_id);
@@ -89,9 +88,9 @@ describe("enrollment + tokens", () => {
     expect(t2.refresh_token).not.toBe(r1);
     expect((await call("/api/me", { token: t2.access_token })).status).toBe(200);
 
-    // past the grace window a rotated token is stolen-token reuse
+    // past the retry window a rotated token is stolen-token reuse
     await env.DB.prepare("UPDATE refresh_tokens SET used_at = ?1 WHERE token_hash = ?2")
-      .bind(Date.now() - 120_000, await sha256hex(r1))
+      .bind(Date.now() - 25 * 3600_000, await sha256hex(r1))
       .run();
     const reuse = await call("/api/token", { method: "POST", json: { refresh_token: r1 } });
     expect(reuse.status).toBe(401);

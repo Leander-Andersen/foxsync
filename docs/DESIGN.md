@@ -91,4 +91,5 @@ free number, its own file and a line here.
 - 80: [An upload says what changed, and what changes by itself is uploaded less often](design/80-say-what-changed-and-wait.md)
 - 81: [The scheduled task stays as it is, and a removed foxsyncw.exe comes back](design/81-quiet-task-and-removed-program.md)
 - 82: [Bookmarks the browser threw away](design/82-bookmarks-the-browser-threw-away.md)
+- 83: [Lost answers, and a cleanup that stays within bounds](design/83-lost-answers-and-cleanup.md)
 - 84: [The base is the one that was synced](design/84-the-base-is-the-one-that-was-synced.md)

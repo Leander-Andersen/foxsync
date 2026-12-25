@@ -61,7 +61,8 @@ async function account(limit: number | null = null): Promise<{ dev: Dev; acc: st
   const email = freshEmail("bundle");
   const dev = await enrollDevice("d", email);
   const acc = (await jsonOf(await call("/app/api/session", { as: email }))).account.id as string;
-  if (limit !== null) expect((await call(`/app/api/admin/accounts/${acc}/quota`, { method: "PUT", as: ADMIN, json: { quota_bytes: limit } })).status).toBe(200);
+  // tiny limits go straight to the table: the admin route refuses them
+  if (limit !== null) await env.DB.prepare("UPDATE accounts SET quota_bytes = ?1 WHERE id = ?2").bind(limit, acc).run();
   return { dev, acc };
 }
 const used = async (acc: string) => (await env.DB.prepare("SELECT used_bytes AS n FROM accounts WHERE id = ?1").bind(acc).first<{ n: number }>())!.n;
