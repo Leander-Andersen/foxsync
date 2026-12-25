@@ -29,6 +29,7 @@ const KNOWN: Record<string, string> = {
   invalid_poll_every_min: "Check interval: choose a whole number of minutes from 1 to 60.",
   too_many_wrong_codes: "Too many wrong codes in a short time. Wait ten minutes and try again.",
   invalid_quota_bytes: "Enter a size between 0 and 1 PB, or clear the field to use the default.",
+  quota_below_100_mib: "The limit cannot be smaller than 100 MiB: the next cleanup would remove all older versions of this account.",
   account_has_no_key: "The account has no encryption key yet. Enroll the first device first.",
 };
 

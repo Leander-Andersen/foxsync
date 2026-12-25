@@ -29,7 +29,9 @@ $FS status 2>&1 | sc | tee $SCR/status1.out >/dev/null
 check "foxsync status prints the usage line" grep -q '^usage: storage .* of 20 GB, [0-9]* of 2000 syncs today' $SCR/status1.out
 
 echo "##### 2. a tiny limit: the next push is refused in plain words"
-app_api $USER_A PUT "/app/api/admin/accounts/$ACC/quota" "{\"quota_bytes\":$((USED + 1))}" | sc
+# the admin route takes nothing under 100 MiB, so the tiny limit goes straight into the local test database
+(cd "$(dirname "${BASH_SOURCE[0]}")/../../worker" && npx wrangler d1 execute foxsync --local --persist-to "$FOXSYNC_E2E_WRANGLER_STATE" \
+  --command "UPDATE accounts SET quota_bytes = $((USED + 1)) WHERE id = '$ACC'") > $SCR/tiny-quota.out 2>&1 || cat $SCR/tiny-quota.out
 head -c 200000 /dev/urandom | base64 > $HOMEA/.mozilla/firefox/aaa111.default/user.js
 $FS push > $SCR/push-refused.out 2>&1; rc=$?
 cat $SCR/push-refused.out | sc
