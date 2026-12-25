@@ -286,6 +286,20 @@ function EnrollStep({ st, reload }: { st: SetupState; reload: () => Promise<void
     if (ob.state === "waiting_approval") renewed.current = false;
   }, [ob.state]);
   const link = safeApproveUrl(ob.approve_url, ob.server || st.server);
+  // "Connect again" was chosen and is not wanted after all (denied, expired, or a change of mind)
+  const goBack = st.can_go_back && (
+    <button
+      class="btn"
+      data-testid="go-back"
+      disabled={a.busy}
+      onClick={async () => {
+        await a.run(() => local().setupCancel());
+        await reload();
+      }}
+    >
+      Go back
+    </button>
+  );
   if (changing) return <ServerStep st={st} reload={reload} onBack={() => setChanging(false)} />;
   const otherAddress = !st.enrolled && (
     <p class="small">
@@ -307,6 +321,7 @@ function EnrollStep({ st, reload }: { st: SetupState; reload: () => Promise<void
           <button class="btn primary big" disabled={a.busy} onClick={start}>
             Get a new code
           </button>
+          {goBack}
         </div>
         {otherAddress}
       </>
@@ -338,6 +353,7 @@ function EnrollStep({ st, reload }: { st: SetupState; reload: () => Promise<void
           <span class="muted">Open the approval page of your server and enter the code.</span>
         )}
         <CopyButton text={ob.user_code ?? ""} label="Copy code" size="" />
+        {goBack}
       </div>
       <p class="muted small">
         <Spinner /> Waiting for approval. This page continues by itself. The code is valid for {ENROLL_CODE_MINUTES} minutes.
