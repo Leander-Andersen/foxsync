@@ -16,8 +16,6 @@ CREATE TABLE moz_bookmarks (id INTEGER PRIMARY KEY, type INTEGER, fk INTEGER DEF
   position INTEGER, title LONGVARCHAR, keyword_id INTEGER, folder_type TEXT, dateAdded INTEGER, lastModified INTEGER,
   guid TEXT, syncStatus INTEGER DEFAULT 0 NOT NULL, syncChangeCounter INTEGER DEFAULT 1 NOT NULL);
 CREATE UNIQUE INDEX moz_bookmarks_guid_uniqueindex ON moz_bookmarks (guid);
-CREATE TRIGGER moz_bookmarks_fc_ins AFTER INSERT ON moz_bookmarks WHEN NEW.fk NOT NULL
- BEGIN UPDATE moz_places SET foreign_count = foreign_count + 1 WHERE id = NEW.fk; END;
 INSERT INTO moz_bookmarks (id,type,parent,position,guid,dateAdded,lastModified) VALUES
  (1,2,0,0,'root________',1,1),(2,2,1,0,'menu________',1,1),(3,2,1,1,'toolbar_____',1,1),(4,2,1,2,'unfiled_____',1,1),(5,2,1,3,'mobile______',1,1);
 `

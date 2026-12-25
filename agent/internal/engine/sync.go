@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"foxsync/internal/api"
 	"foxsync/internal/discover"
+	"foxsync/internal/places"
 	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
 )
@@ -285,6 +288,20 @@ func (e *Engine) syncProfile(ctx context.Context, m state.Mapping) SyncOutcome {
 	}
 }
 
+// repairBookmarkCounts keeps the browser from throwing away bookmarks that an earlier version wrote (DESIGN section 82).
+func (e *Engine) repairBookmarkCounts(m state.Mapping) {
+	p := filepath.Join(m.Path, "places.sqlite")
+	if _, err := os.Stat(p); err != nil {
+		return
+	}
+	switch n, err := places.RepairCounts(p); {
+	case err != nil:
+		e.warnf("the bookmark counts of %s could not be checked: %v", m.Path, err)
+	case n > 0:
+		e.warnf("repaired %s: %d bookmarked page(s) were marked as unused, which can make the browser delete the bookmark", m.Path, n)
+	}
+}
+
 func (e *Engine) syncOnce(ctx context.Context, m state.Mapping) SyncOutcome {
 	out := SyncOutcome{Mapping: m}
 	if !dirExists(m.Path) {
@@ -300,6 +317,7 @@ func (e *Engine) syncOnce(ctx context.Context, m state.Mapping) SyncOutcome {
 	ctx = withSnapshotMemo(ctx)
 	if live, _ := inUse(m.Path); !live && !isChromium(m) {
 		snapshot.RemoveLeftovers(m.Path)
+		e.repairBookmarkCounts(m)
 		n, warns := snapshot.RepairExtStorage(m.Path) // left by versions up to 0.11.0-b.7 (DESIGN sections 63 and 77)
 		for _, w := range warns {
 			e.warnf("%s", w)

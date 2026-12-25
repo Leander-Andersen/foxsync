@@ -90,3 +90,4 @@ free number, its own file and a line here.
 - 79: [Speed: a sync fills the line and the processor](design/79-speed.md)
 - 80: [An upload says what changed, and what changes by itself is uploaded less often](design/80-say-what-changed-and-wait.md)
 - 81: [The scheduled task stays as it is, and a removed foxsyncw.exe comes back](design/81-quiet-task-and-removed-program.md)
+- 82: [Bookmarks the browser threw away](design/82-bookmarks-the-browser-threw-away.md)
