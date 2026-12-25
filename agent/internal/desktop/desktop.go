@@ -15,6 +15,9 @@ import (
 	"foxsync/internal/paths"
 )
 
+// Version is the running program's version, shown in Windows Settings > Apps (set by main).
+var Version string
+
 //go:embed icons/*.png icons/foxsync.svg
 var iconFS embed.FS
 
@@ -104,7 +107,11 @@ func Install(env paths.Env, exe string, dry bool) ([]string, error) {
 		return nil, err
 	}
 	if runtime.GOOS == "windows" {
-		return installLogin(env, exe, dry)
+		done, err := installLogin(env, exe, dry)
+		if err == nil && !dry {
+			err = ensureApps(exe)
+		}
+		return done, err
 	}
 	var done []string
 	write := func(p string, data []byte) error {
@@ -144,6 +151,9 @@ func Ensure(env paths.Env, exe string, optedOut bool) ([]string, error) {
 		return nil, nil
 	}
 	if runtime.GOOS == "windows" {
+		if err := ensureApps(exe); err != nil { // an update changes the version shown there
+			return nil, err
+		}
 		if loginEntryExists(env) {
 			return nil, nil
 		}

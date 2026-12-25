@@ -972,6 +972,12 @@ func (c *Client) SyncConfig(ctx context.Context) (*SyncConfig, error) {
 }
 
 // RequestSync asks every computer of the account to sync at its next poll and returns the request's stamp.
+// Leave removes this computer from the account: the server revokes its own login.
+func (c *Client) Leave(ctx context.Context) error {
+	_, err := c.jsonCall(ctx, "DELETE", "/api/devices/me", nil, nil, 200)
+	return err
+}
+
 func (c *Client) RequestSync(ctx context.Context) (int64, error) {
 	var out struct {
 		At int64 `json:"sync_requested_at"`

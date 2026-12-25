@@ -320,6 +320,10 @@ func (r *runner) onReady() {
 		for {
 			select {
 			case <-tk.C:
+				if stopRequested(r.o.St) {
+					systray.Quit()
+					return
+				}
 				r.checkBinary()
 				r.maybeEnsure()
 			case <-open.ClickedCh:

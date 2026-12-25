@@ -2,6 +2,7 @@ import { render } from "preact";
 import { App } from "./app";
 import { adoptToken, keepAlive, loadConfig, makeLocal, makeRemote } from "./backend";
 import { setBackend } from "./store";
+import { farewell } from "./views/Uninstall";
 import "@fontsource/ibm-plex-sans/latin-400.css";
 import "@fontsource/ibm-plex-sans/latin-500.css";
 import "@fontsource/ibm-plex-sans/latin-600.css";
@@ -49,6 +50,7 @@ function watchServer(loaded: string | null | undefined) {
   };
   // PF-12: a hidden tab does not poll; it checks once when it becomes visible again.
   const check = async () => {
+    if (farewell.said) return;
     try {
       const r = await fetch("ui-config.json", { cache: "no-store" });
       const c = (await r.json()) as { version?: string };

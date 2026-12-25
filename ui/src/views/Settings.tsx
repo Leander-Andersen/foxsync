@@ -5,6 +5,7 @@ import { backend, isAdmin, isLocal, local, toast, useAsync, useOverview } from "
 import type { DeviceAutoUpdate, LocalStatus, UpdateInfo, Usage } from "../types";
 import type { SyncSettings } from "../types";
 import { Banner, Chip, ErrorBox, Loading, PageHead, Pill, RefreshBar, Spinner, useAction } from "../ui";
+import { Uninstall } from "./Uninstall";
 
 const NEVER = [
   ["Passwords and saved logins", "logins.json, logins.db, key4.db, cert9.db"],
@@ -227,6 +228,12 @@ export function Settings({ status }: { status: LocalStatus | null }) {
           <DeviceUpdates />
           <TrashRetention />
           <SyncLog />
+          <section class="block" aria-label="Uninstall foxsync">
+            <header>
+              <h3>Uninstall foxsync</h3>
+            </header>
+            <Uninstall />
+          </section>
         </section>
       ) : (
         <p class="muted small" style="margin-top:var(--s5)">

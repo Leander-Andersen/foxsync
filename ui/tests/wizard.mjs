@@ -463,7 +463,64 @@ await step("revoked again: `foxsync enroll` without any option connects it again
   if (s.status !== 0) throw new Error("sync: " + s.stdout + s.stderr);
   return cfg5().device_id !== id && cfg5().mappings.length === before5.mappings.length;
 });
-daemon5.kill("SIGTERM");
+
+// uninstall (design 89), with the program in the computer's own folder, as the installer puts it
+const EXE5 = path.join(HOME5, ".local/bin/foxsync");
+const own5 = (...args) => spawnSync(EXE5, args, { env: { ...process.env, FOXSYNC_HOME: HOME5 }, encoding: "utf8" });
+const install5 = () => {
+  fs.mkdirSync(path.dirname(EXE5), { recursive: true });
+  fs.copyFileSync(need("WIZ_FS"), EXE5);
+  fs.chmodSync(EXE5, 0o755);
+};
+const prefs5 = () => fs.readFileSync(path.join(HOME5, ".mozilla/firefox/new1.default/prefs.js"), "utf8");
+await step("foxsync uninstall: the program, the background sync and the page go; settings and profiles stay, and a new install goes on", async () => {
+  install5();
+  const [had, prefs] = [cfg5(), prefs5()];
+  const r = own5("uninstall", "--yes");
+  if (r.status !== 0) throw new Error(r.stdout + r.stderr);
+  for (let i = 0; i < 40 && daemon5.exitCode === null; i++) await new Promise((r) => setTimeout(r, 100));
+  if (daemon5.exitCode !== 0) throw new Error("the background sync still runs: " + r.stdout);
+  if (fs.existsSync(EXE5)) throw new Error("the program is still there: " + r.stdout);
+  if (await fetch(new URL(p5.url()).origin + "/ui-config.json").catch(() => null)) throw new Error("the page server still runs");
+  if (JSON.stringify(cfg5()) !== JSON.stringify(had) || prefs5() !== prefs) throw new Error("settings or profile changed");
+  install5();
+  const s = own5("sync");
+  if (s.status !== 0) throw new Error("sync after the new install: " + s.stdout + s.stderr);
+  return true;
+});
+await step("uninstall in the app: hold the button; the account no longer has this computer and only the profiles are left", async () => {
+  const g = own5("gui", "--no-open");
+  const prefs = prefs5();
+  const id = cfg5().device_id;
+  await p5.goto(g.stdout.split("\n")[0].trim());
+  await p5.reload();
+  await p5.getByRole("link", { name: "Settings" }).first().click();
+  await p5.getByTestId("uninstall").scrollIntoViewIfNeeded();
+  await p5.getByLabel(/Also remove this computer/).check();
+  await snap(p5, "d5-6-uninstall");
+  const b = p5.getByRole("button", { name: "Uninstall foxsync" });
+  await b.click(); // a plain click does nothing
+  if (!fs.existsSync(EXE5)) throw new Error("removed by a click");
+  await b.hover();
+  await p5.mouse.down();
+  await p5.waitForTimeout(3300);
+  await p5.mouse.up();
+  await p5.getByTestId("uninstalled").waitFor({ timeout: 40_000 });
+  await snap(p5, "d5-7-uninstalled");
+  if (await p5.getByText("Please look at this").count()) throw new Error("notes: " + (await p5.getByTestId("uninstalled").innerText()));
+  const left = () => [EXE5, path.join(HOME5, ".local/share/foxsync"), path.join(HOME5, ".config/foxsync")].filter((f) => fs.existsSync(f));
+  for (let i = 0; i < 40 && (left().length || (await fetch(new URL(p5.url()).origin + "/ui-config.json").catch(() => null))); i++) await new Promise((r) => setTimeout(r, 250));
+  if (left().length) throw new Error("still there: " + left());
+  await p5.waitForTimeout(1000);
+  if (left().length) throw new Error("written again: " + left());
+  if (prefs5() !== prefs) throw new Error("the profile changed");
+  if (await p5.getByText("Open it again from the tray menu").count()) throw new Error("the page complains that its server is gone");
+  const ov = await api("/app/api/overview");
+  const d = ov.devices.find((x) => x.id === id);
+  if (d && !d.revoked_at) throw new Error("the account still has this computer");
+  return true;
+});
+if (daemon5.exitCode === null) daemon5.kill("SIGTERM");
 
 for (const [n, p] of [["device 1", p1], ["device 2", p2], ["device 3", p3], ["device 5", p5]]) if (p.errors.length) bad(n + " page errors", new Error(p.errors.join(" | ")));
 for (const c of ctxs) await c.close();

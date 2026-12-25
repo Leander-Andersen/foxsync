@@ -1,4 +1,4 @@
-import { revokeDevice, type UserCtx } from "./auth";
+import { revokeDevice, type DeviceCtx, type UserCtx } from "./auth";
 import { HttpError, auditStmt, json, parseUlid, readJson, validName } from "./util";
 
 const SIGNUP_MAX_OPEN = 50;
@@ -67,6 +67,12 @@ export async function listDevices(env: Env, accountId: string): Promise<Response
     .bind(accountId)
     .all();
   return json({ devices: results });
+}
+
+/** DELETE /api/devices/me: a computer removes itself from its account (foxsync uninstall --forget). */
+export async function leave(env: Env, dev: DeviceCtx): Promise<Response> {
+  if (await revokeDevice(env, dev.id, dev.accountId)) await auditStmt(env, "device:" + dev.id, "device.leave", dev.id, { account_id: dev.accountId }).run();
+  return json({ ok: true });
 }
 
 /** DELETE /app/api/devices/:did (own account only; a foreign id is a 404). */
