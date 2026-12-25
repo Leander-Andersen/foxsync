@@ -219,6 +219,29 @@ await step("a name from the address is cut between characters, not through an em
   const text = await site.locator("body").innerText();
   expect(text.includes("a\u{1F98A}") && !text.includes("\u{1F98A}z"), "cut: " + text.slice(text.indexOf("aaaa"), text.indexOf("aaaa") + 90));
 });
+console.log("##### dead ends: an update that is needed, a page whose program ended");
+const settingsPage = await open("work", "/settings");
+await step("the server wants a newer version: Settings has the Install the overview points to", async () => {
+  await settingsPage.getByTestId("device-updates").waitFor();
+  expect((await settingsPage.getByTestId("install-update").count()) === 0, "Install with nothing to install");
+  const st = await (await fetch(`${sessions.work.split("/#")[0]}/local-api/status`, { headers: { authorization: "Bearer " + sessions.work.split("#t=")[1] } })).json();
+  const note = { quota: "agent_too_old", agent_version: st.version, message: "This computer must update before it can sync changes.", at: Date.now(), retry_at: Date.now() + 600_000 };
+  fs.writeFileSync(path.join(home("work"), ".local/share/foxsync/quota-note.json"), JSON.stringify(note), { mode: 0o600 });
+  await settingsPage.reload();
+  await settingsPage.getByTestId("update-pending").getByText("Update needed").waitFor();
+  await settingsPage.getByTestId("install-update").waitFor();
+  fs.rmSync(path.join(home("work"), ".local/share/foxsync/quota-note.json"));
+});
+await step("a page left open after foxsync ended says how to open it again", async () => {
+  const s = await open("work");
+  await s.getByRole("link", { name: "Settings", exact: true }).first().waitFor();
+  const pid = JSON.parse(fs.readFileSync(path.join(home("work"), ".local/share/foxsync/ui-session.json"), "utf8")).pid;
+  process.kill(pid, "SIGTERM"); // the server this run started
+  await sleep(1000);
+  await s.getByRole("button", { name: /Refresh/ }).first().click();
+  await s.getByText("Open it again from the application menu").first().waitFor();
+});
+
 for (const p of pages.filter((p) => p.errors)) if (p.errors.length) await step("page errors", async () => expect(false, p.errors.join(" | ")));
 for (const p of procs) if (p.exitCode === null) p.kill("SIGTERM");
 await browser.close();
