@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"foxsync/internal/crypt"
 	"foxsync/internal/paths"
@@ -159,5 +160,16 @@ func TestComputeWaitingToJoin(t *testing.T) {
 	s := Compute(st, time.Now(), false, false)
 	if s.Kind != KindAttention || !strings.Contains(s.Line, "Waterfox to close to join") {
 		t.Fatalf("got %+v", s)
+	}
+}
+
+// Text shortened for a notification must not end in half a character.
+func TestShortenedTextKeepsWholeCharacters(t *testing.T) {
+	long := strings.Repeat("a", 239) + strings.Repeat("é", 20)
+	_, body := Report("", long, errors.New("exit status 1"), time.Now())
+	for _, s := range []string{oneLine(long), body} {
+		if !utf8.ValidString(s) || s != strings.Repeat("a", 239)+"…" {
+			t.Errorf("cut badly: %q", s)
+		}
 	}
 }

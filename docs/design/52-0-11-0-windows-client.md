@@ -23,7 +23,7 @@ environment as a parameter, so it is unit-tested on Linux.
 | File watching | `daemon/watch_*.go` | inotify | one blocking `ReadDirectoryChangesW` loop per profile folder (name changes, writes, attributes); the buffer parser is shared and tested |
 | Background service | `service/task.go` | systemd user unit, cron, autostart | method `task`: a Task Scheduler task `foxsync-<SID>` for the current user (52.9), logon trigger, least privilege (no administrator), no time limit, restart on failure, one instance. Defined as XML (UTF-16, as `schtasks /XML` wants) kept in the data dir as `task.xml`; a moved program re-registers it. Under `FOXSYNC_HOME` the XML is written but `schtasks` is never run |
 | Tray | `tray`, `desktop` | StatusNotifier | fyne systray's Windows backend; icons are the same PNGs wrapped in an `.ico` container; the tray starts at login from `HKCU\...\Run` ("foxsync tray"), written by `install-desktop` |
-| Notifications | `notify` | org.freedesktop.Notifications | toast through a hidden `powershell.exe` using PowerShell's own application id (no shortcut registration); the text travels in environment variables, never in the script |
+| Notifications | `notify` | org.freedesktop.Notifications | `Shell_NotifyIconW` from a temporary icon (section 90) |
 | Open the GUI | `localui.OpenCommand` | `xdg-open` | `rundll32 url.dll,FileProtocolHandler` |
 | Launch the browser | `launch.findPlatform` | PATH, snap, Flatpak | `App Paths\firefox.exe` / `waterfox.exe` in HKCU then HKLM (64 and 32 bit), then `Program Files\Mozilla Firefox`, `Program Files\Waterfox`, `%LOCALAPPDATA%\...` |
 | Console window | `platform.BackgroundExe`, `HideConsole` | no-op | background starts use the second release file `foxsyncw.exe` (section 52.3); `daemon` and `tray` also free a console that only they own |
@@ -123,8 +123,7 @@ exists the script should read it from the same place the agent does.
   task runs as the current token's SID (not `DOMAIN\name` from the environment).
 - **Smaller:** one `EnumWindows` callback for the whole process (callbacks are never freed); a directory watcher whose
   loop ended is forgotten and set up again by the next `Watch`, and only its own loop closes its handle (after
-  `CancelIoEx`); `ImageName` grows its buffer for long paths; the toast uses the system PowerShell by absolute path;
-  `COM1`..`COM3` and `LPT1`..`LPT3` written with superscript digits are refused; `ResolveUnder` refuses every component that
+  `CancelIoEx`); `ImageName` grows its buffer for long paths; `COM1`..`COM3` and `LPT1`..`LPT3` written with superscript digits are refused; `ResolveUnder` refuses every component that
   is not a plain file or folder (junctions are reported as irregular); a snapshot with two paths that differ only by
   capitals keeps the first in path order on Windows, warns about the other and never overwrites silently.
 
@@ -134,7 +133,7 @@ exists the script should read it from the same place the agent does.
   paths and an install section, Linux roots unchanged), `paths.baseDirs` for both OSes, `fsutil.WindowsUnsafeName`,
   `service` (task XML is well formed, per user, least privilege; UTF-16; install and uninstall under
   `FOXSYNC_HOME` never call `schtasks`), `daemon` (notify buffer parser, watched names), `launch` (install folders and
-  lookup), `desktop` (PNG in ICO), `notify` (toast script encoding).
+  lookup), `desktop` (PNG in ICO), `notify` (notification text and structure).
 - Worker: install.ps1 rendering, PowerShell syntax parse and the Ed25519 verifier (skipped when `pwsh` or OpenSSL 3 is
   missing).
 - `agent/scripts/check-windows-build.sh`: `go build` and `go vet ./...` (tests included) for windows/amd64, then links the

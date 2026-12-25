@@ -18,6 +18,7 @@ import (
 	"foxsync/internal/policy"
 	"foxsync/internal/release"
 	"foxsync/internal/state"
+	"foxsync/internal/textsafe"
 )
 
 // session is what the server checks learned, handed to the checks that need the server. A nil field means "could not".
@@ -119,7 +120,7 @@ func (s *session) updateAnswer(err error) updateAnswer {
 func short(err error) string {
 	s := strings.Join(strings.Fields(err.Error()), " ")
 	if len(s) > 140 {
-		s = s[:140] + "..."
+		s = textsafe.Cut(s, 140) + "..."
 	}
 	return s
 }

@@ -39,6 +39,19 @@ func Clean(s string) string {
 	return b.String()
 }
 
+// Cut returns the start of s: at most max bytes, ending on a whole character. For text shortened for people; the
+// caller adds its own ellipsis.
+func Cut(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	n := max
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
 // Markup makes s plain text for a notification body that the desktop may parse as markup.
 func Markup(s string) string {
 	s = Clean(s)

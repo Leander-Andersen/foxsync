@@ -164,7 +164,7 @@ func (d *Daemon) log(level, msg string, kv ...any) {
 	for i := 0; i+1 < len(kv); i += 2 {
 		v := fmt.Sprint(kv[i+1])
 		if len(v) > 200 {
-			v = v[:200]
+			v = textsafe.Cut(v, 200)
 		}
 		fmt.Fprintf(&sb, " %v=%q", kv[i], v)
 	}
