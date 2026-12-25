@@ -32,7 +32,9 @@ type Options struct {
 	DryRun bool
 	// StopPage ends the local page server when it is another process (nil = nothing to end).
 	StopPage func()
-	Log      func(string)
+	// OwnLog is the file this process writes to and deletes itself when it ends (the local page server on Windows).
+	OwnLog string
+	Log    func(string)
 }
 
 // Result: Notes are the things the owner has to know or do; the uninstall itself went through.
@@ -110,7 +112,7 @@ func Run(ctx context.Context, st *state.State, o Options) (*Result, error) {
 	done(d...)
 	removeProgram(st.Env, exe, o.DryRun, done, note)
 	if o.Forget {
-		removeData(st.Env, o.DryRun, done, note)
+		removeData(st.Env, o.OwnLog, o.DryRun, done, note)
 	}
 	return r, nil
 }
@@ -220,19 +222,25 @@ func inside(dir, p string) bool {
 }
 
 // removeData deletes foxsync's own two folders.
-func removeData(env paths.Env, dry bool, done func(...string), note func(string, ...any)) {
+func removeData(env paths.Env, ownLog string, dry bool, done func(...string), note func(string, ...any)) {
 	for _, d := range []string{env.DataDir, env.ConfigDir} {
 		if _, err := os.Lstat(d); err != nil {
 			continue
 		}
 		if !dry {
-			if err := RemoveOwnDir(d); err != nil {
+			if err := RemoveOwnDir(d); err != nil && !onlyLeft(d, ownLog) {
 				note("Some files in %s could not be removed: %v", d, err)
 				continue
 			}
 		}
 		done("removed " + d)
 	}
+}
+
+// onlyLeft says that name is the only thing in dir.
+func onlyLeft(dir, name string) bool {
+	ents, err := os.ReadDir(dir)
+	return err == nil && name != "" && len(ents) == 1 && ents[0].Name() == name
 }
 
 // RemoveOwnDir deletes one of foxsync's own folders. It never follows a link and only accepts the name foxsync uses.
