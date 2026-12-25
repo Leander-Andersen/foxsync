@@ -500,6 +500,17 @@ export function Toasts() {
       {ts.map((t) => (
         <div key={t.id} class={"toast" + (t.error ? " error" : "")} role={t.error ? "alert" : "status"}>
           <span class="tx">{t.text}</span>
+          {t.action && (
+            <button
+              class="btn sm"
+              onClick={() => {
+                dismissToast(t.id);
+                t.action!.run();
+              }}
+            >
+              {t.action.label}
+            </button>
+          )}
           <button class="x" onClick={() => dismissToast(t.id)} aria-label="Dismiss message" title="Dismiss">
             ×
           </button>

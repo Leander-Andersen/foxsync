@@ -25,6 +25,7 @@ import {
 } from "../ui";
 import { VariantState } from "./Overview";
 import { isActive, useQueue, useQueueFinished } from "../queue";
+import { undoDelete } from "./DeletedProfiles";
 import { AddToBrowserDialog, CopyDialog, LinkExistingDialog, UnlinkDialog } from "./Manage";
 import { SyncReportView, runSyncJob } from "../syncrun";
 
@@ -55,19 +56,7 @@ export function Profile({ id }: { id: string }) {
         </p>
         {backend.canAdmin && (
           <p>
-            <button
-              class="btn primary"
-              data-testid="undo-delete"
-              onClick={async () => {
-                try {
-                  await remote().undeleteProfile(gone.id);
-                  await refresh();
-                  toast(`"${gone.name}" is back.`);
-                } catch (e) {
-                  toast((e as Error).message, true);
-                }
-              }}
-            >
+            <button class="btn primary" data-testid="undo-delete" onClick={() => void undoDelete(gone.id, gone.name)}>
               Undo delete
             </button>{" "}
             <a href="#/">Back to all profiles</a>
@@ -117,7 +106,7 @@ export function Profile({ id }: { id: string }) {
           onConfirm={async () => {
             await remote().deleteProfile(p.id);
             await refresh();
-            toast(`"${p.name}" was deleted. You can undo this from its page.`);
+            toast(`"${p.name}" was deleted. It is listed under Deleted profiles on the overview.`, false, true, { label: "Undo", run: () => void undoDelete(p.id, p.name) });
             go(`/profile/${p.id}`);
           }}
         >
