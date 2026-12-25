@@ -294,6 +294,13 @@ func (s *Server) routes(mux *http.ServeMux) {
 	s.get(mux, "/local-api/keys", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
 		return e.RefreshKeys(ctx)
 	})
+	s.get(mux, "/local-api/deleted-profiles", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
+		ps, err := e.API.ListDeletedProfiles(ctx)
+		if ps == nil {
+			ps = []api.DeletedProfile{}
+		}
+		return map[string]any{"profiles": ps}, err
+	})
 	s.get(mux, "/local-api/devices/awaiting", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
 		d, err := e.API.AwaitingKey(ctx)
 		if d == nil {

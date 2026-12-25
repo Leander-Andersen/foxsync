@@ -4,6 +4,7 @@ import { calmLine, health, liveDevices, sortProfiles, stateInfo, variantRows, la
 import { clock, clockSec, plural } from "../format";
 import { Banner, Chip, Empty, HealthMark, IconChevron, PageHead, Pill, RefreshBar, Spinner, StatusLine, Time, useAction } from "../ui";
 import { GettingStarted } from "./GettingStarted";
+import { DeletedProfiles } from "./DeletedProfiles";
 import { backend, isLocal, local, refresh, remote, toast, useAsync, useOverview, useReport } from "../store";
 import { SyncReportView, runSyncJob } from "../syncrun";
 import { enqueueAdd, isActive, useQueue } from "../queue";
@@ -130,8 +131,12 @@ export function Overview({ problems }: { problems: Problem[] }) {
             </label>
           </div>
         )}
+        {/* with nothing but deleted profiles the way back comes first, not the beginner's steps alone */}
         {profiles.length === 0 ? (
-          <GettingStarted what="profiles" />
+          <>
+            <DeletedProfiles ov={ov} />
+            <GettingStarted what="profiles" />
+          </>
         ) : shown.length === 0 ? (
           <Empty title="No profile matches">
             <p>Clear the search or the filter to see all {profiles.length} profiles.</p>
@@ -144,6 +149,7 @@ export function Overview({ problems }: { problems: Problem[] }) {
           </div>
         )}
       </section>
+      {profiles.length > 0 && <DeletedProfiles ov={ov} />}
     </>
   );
 }
