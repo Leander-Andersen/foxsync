@@ -33,6 +33,12 @@ func TrayIcon(kind string) []byte {
 	return b
 }
 
+// AppIcon is foxsync's own icon as a PNG.
+func AppIcon() []byte {
+	b, _ := iconFS.ReadFile("icons/foxsync-48.png")
+	return b
+}
+
 // dataHome is the XDG data home (the parent of foxsync's own data dir).
 func dataHome(env paths.Env) string { return filepath.Dir(env.DataDir) }
 

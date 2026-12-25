@@ -98,3 +98,4 @@ free number, its own file and a line here.
 - 87: [Only what differs is written](design/87-only-what-differs.md)
 - 88: [A revoked computer comes back](design/88-a-revoked-computer-comes-back.md)
 - 89: [Uninstall](design/89-uninstall.md)
+- 90: [Notifications on Windows](design/90-windows-notifications.md)
