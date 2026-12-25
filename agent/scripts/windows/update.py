@@ -158,6 +158,7 @@ def main():
         rc, o = L.install()
         check("the new version installs again", L.version() == v2 and os.path.exists(L.GUI), o)
         rc, o = L.sh([L.EXE, "install-service"])
+        L.start_task(L.task_name())   # this account has no desktop session, which the installed task needs
         check("the background sync runs after the new install", rc == 0 and bool(L.until(60, L.daemons)), o)
         t = time.time()
         while time.time() - t < WATCH / 2 and not found(since):
