@@ -1,6 +1,6 @@
 """A real update from an older version with Microsoft Defender watching. Run by check-windows.py --update-from <commit>.
 
-  python -I update.py <old> <new>
+  python -I update.py <old> <new>     (the same release twice: only installs it, without an update)
 
 Each is a commit (built here with a throwaway key) or a folder with the files of a signed release (used as they are;
 Defender also judges the very file, so only this says something about a release).
@@ -105,24 +105,30 @@ def main():
         if not check("the old version has its task", task is not None):
             return
         note("task of the old version: " + ("one per account" if task != "foxsync" else "foxsync"))
-        check("Defender found nothing before the update", not found(began), found(began))
-        # the background sync looks for a new version when it starts
-        publish_release(v2, new, NEW, state) if real else L.publish(v2, new, state)
-        started = int(time.time())
-        L.start_task(task)
-        first = L.until(20, L.daemons)
-        check("the task starts the background sync", bool(first), L.running())
-        updated = L.until(120, lambda: L.version() == v2)
-        t = time.time()
-        check("the background sync updated itself", bool(updated), L.version())
-        check("the new background sync runs", bool(L.until(60, lambda: [p for p in L.daemons() if p[0] not in [q[0] for q in first]])), L.running())
+        check("Defender found nothing while installing", not found(began), found(began))
+        if v1 == v2:
+            started = int(time.time())
+            L.start_task(task)
+            check("the task starts the background sync", bool(L.until(20, L.daemons)), L.running())
+            t = time.time()
+        else:
+            # the background sync looks for a new version when it starts
+            publish_release(v2, new, NEW, state) if real else L.publish(v2, new, state)
+            started = int(time.time())
+            L.start_task(task)
+            first = L.until(20, L.daemons)
+            check("the task starts the background sync", bool(first), L.running())
+            updated = L.until(120, lambda: L.version() == v2)
+            t = time.time()
+            check("the background sync updated itself", bool(updated), L.version())
+            check("the new background sync runs", bool(L.until(60, lambda: [p for p in L.daemons() if p[0] not in [q[0] for q in first]])), L.running())
         while time.time() - t < WATCH and not found(began):
             time.sleep(5)
         time.sleep(30 if found(began) else 0)   # Defender removes things some seconds after it reports
         hits = found(began)
         for h in hits:
             print("    " + h[:900], flush=True)
-        check("Defender found nothing in %d s after the update" % (time.time() - t), not hits, "%d events" % len(hits))
+        check("Defender found nothing in the next %d s" % (time.time() - t), not hits, "%d events" % len(hits))
         rules = found(started, CLOUD_RULE)
         check("Defender's cloud sent no new rule either", not rules, " / ".join(r[:60] for r in rules))
         check("both programs are still there", os.path.exists(L.EXE) and os.path.exists(L.GUI), os.listdir(L.DIR) if os.path.exists(L.DIR) else "no folder")
