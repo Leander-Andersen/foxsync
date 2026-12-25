@@ -245,6 +245,8 @@ export async function mergeAccounts(req: Request, env: Env, actor: UserCtx, targ
       )
       .bind(target, source),
     db.prepare("UPDATE profiles SET account_id = ?1 WHERE account_id = ?2").bind(target, source),
+    // what a computer said about its keys was said of its old account
+    db.prepare("UPDATE devices SET keys_reported_at = 0 WHERE account_id IN (?1, ?2) AND keys_reported_at IS NOT NULL").bind(target, source),
     db.prepare("UPDATE devices SET account_id = ?1 WHERE account_id = ?2").bind(target, source),
     db.prepare("UPDATE identities SET account_id = ?1 WHERE account_id = ?2").bind(target, source),
     db.prepare("UPDATE account_keys SET account_id = ?1 WHERE account_id = ?2").bind(target, source),

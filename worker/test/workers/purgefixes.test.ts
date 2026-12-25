@@ -7,8 +7,14 @@ import worker from "../../src/index";
 import { claimProfile, finishProfile } from "../../src/purge";
 import { advanceStartOver } from "../../src/startover";
 import { blobKey, ulid } from "../../src/util";
-import { ADMIN, ORIGIN, WRAPPED, baseEnv, call, enrollDevice, ensureAccount, ensureKey, freshEmail, jsonOf, newProfile, randHex, type Dev } from "./helpers";
+import { ADMIN, ORIGIN, WRAPPED, baseEnv, call, enrollDevice as enrollOnly, ensureAccount, ensureKey, freshEmail, jsonOf, newProfile, randHex, type Dev } from "./helpers";
 
+/** Connected as the real program does it: it asks for the account at once and names the keys it holds (none yet). */
+const enrollDevice: typeof enrollOnly = async (...args) => {
+  const d = await enrollOnly(...args);
+  expect((await call("/api/me?held=", { token: d.access })).status).toBe(200);
+  return d;
+};
 const q = (sql: string, ...v: unknown[]) => env.DB.prepare(sql).bind(...v);
 const count = async (sql: string, ...v: unknown[]) => (await q(sql, ...v).first<{ n: number }>())!.n;
 const put = async (dev: Dev, id = randHex(), data = crypto.getRandomValues(new Uint8Array(64))) => {
@@ -384,5 +390,94 @@ describe("P3 to P7", () => {
     expect((await start(x.email)).status).toBe(200);
     expect(await lines()).toBe(before);
     expect(await count("SELECT COUNT(*) AS n FROM audit_log WHERE detail LIKE '%Secret project%' OR (target = ?1 AND detail LIKE '%Work%')", x.pid)).toBe(0);
+  });
+});
+
+const silentFor = async (email: string, name: string) => {
+  const s = await status(email);
+  expect(s.can_start).toBe(false);
+  expect(s.unknown.map((c: { name: string }) => c.name)).toEqual([name]);
+  const r = await start(email);
+  expect(r.status).toBe(409);
+  expect(await jsonOf(r)).toMatchObject({ error: "computers_cannot_say", computers: [name] });
+};
+const me = (dev: Dev, query: string) => call(`/api/me${query}`, { token: dev.access });
+
+describe("second round", () => {
+  it("R2-1: a computer whose program never said which keys it holds blocks, ticked or not", async () => {
+    const x = await lost();
+    const b = await enrollOnly("older", x.email);
+    expect((await me(b, "")).status).toBe(200);
+    await silentFor(x.email, "older");
+    expect((await me(b, "?held=")).status).toBe(200);
+    expect((await status(x.email)).can_start).toBe(true);
+    await q("UPDATE devices SET keys_reported_at = ?1 WHERE id = ?2", Date.now() - 31 * 24 * 3600_000, b.deviceId).run();
+    await silentFor(x.email, "older");
+    expect((await me(b, "?held=")).status).toBe(200);
+    expect((await start(x.email)).status).toBe(200);
+  });
+
+  it("R2-1: checked inside the batch that starts it", async () => {
+    const x = await lost();
+    const b = await enrollDevice("goes-quiet", x.email);
+    const e = before("INSERT INTO key_resets", async () => void (await q("UPDATE devices SET keys_reported_at = NULL WHERE id = ?1", b.deviceId).run()));
+    expect((await start(x.email, undefined, e)).status).toBe(409);
+    expect(await count("SELECT COUNT(*) AS n FROM profiles WHERE id = ?1", x.pid)).toBe(1);
+  });
+
+  it("R2-1: what was said before the accounts were merged does not count", async () => {
+    const x = await lost();
+    const other = freshEmail("merged");
+    const b = await enrollDevice("came-along", other);
+    const source = await ensureAccount(other);
+    expect((await call(`/app/api/admin/accounts/${x.acc}/merge`, { method: "POST", as: ADMIN, json: { source } })).status).toBe(200);
+    await silentFor(x.email, "came-along");
+    expect((await me(b, "?held=")).status).toBe(200);
+    expect((await status(x.email)).can_start).toBe(true);
+  });
+
+  it("R2-1: a refused registration of a key without a check value is a sign", async () => {
+    const x = await oldAccount();
+    const b = await enrollDevice("tried", x.email);
+    expect((await call(`/api/keys/${x.kid}/self`, { method: "POST", token: b.access, json: { wrapped: WRAPPED, verifier: hex() } })).status).toBe(409);
+    await revoke(x.email, x.a.deviceId);
+    await refusedFor(x.email, "tried");
+  });
+
+  it("R2-2: after a reset of a wrong accepted value, the right computer registers", async () => {
+    const x = await lost();
+    const bad = await enrollDevice("wrong", x.email);
+    const good = await enrollDevice("right", x.email);
+    const self = async (d: Dev, v: string) => (await call(`/api/keys/${x.kid}/self`, { method: "POST", token: d.access, json: { wrapped: WRAPPED, verifier: v } })).status;
+    const hashOf = async (v: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(v.match(/../g)!.map((h) => parseInt(h, 16)))))].map((n) => n.toString(16).padStart(2, "0")).join("");
+    const wrong = hex(), real = hex();
+    expect((await propose(bad, x.kid, await hashOf(wrong))).status).toBe(200);
+    expect((await accept(x.email, x.kid, bad.deviceId)).status).toBe(200);
+    expect(await self(bad, wrong)).toBe(201);
+    expect(await self(good, real)).toBe(403);
+    expect((await call(`/app/api/admin/accounts/${x.acc}/keys/${x.kid}/verifier/reset`, { method: "POST", as: ADMIN, json: { force: true } })).status).toBe(200);
+    expect(await count("SELECT COUNT(*) AS n FROM device_keys WHERE device_id = ?1", bad.deviceId)).toBe(0);
+    expect((await propose(good, x.kid, await hashOf(real))).status).toBe(200);
+    expect((await accept(x.email, x.kid, good.deviceId)).status).toBe(200);
+    expect(await self(good, real)).toBe(201);
+  });
+
+  it("R2-5: a computer with more keys than it can name blocks", async () => {
+    const x = await lost();
+    const b = await enrollDevice("many-keys", x.email);
+    expect((await me(b, `?held=${ulid()}&more=1`)).status).toBe(200);
+    await silentFor(x.email, "many-keys");
+    // and more than the server takes is "more" too
+    expect((await me(b, "?held=")).status).toBe(200);
+    expect((await me(b, "?held=" + Array.from({ length: 101 }, () => ulid()).join(","))).status).toBe(200);
+    await silentFor(x.email, "many-keys");
+  });
+
+  it("R2-6: removed profiles without a version count against a poll's steps", async () => {
+    const x = await lost();
+    for (let i = 0; i < 12; i++) await q("INSERT INTO removed_profiles (id, account_id, deleted_at, removed_at) VALUES (?1, ?2, 1, 1)", ulid(), x.acc).run();
+    await q("INSERT INTO key_resets (account_id, started_at, actor, full) VALUES (?1, 1, 'x', 0)", x.acc).run();
+    expect(await advanceStartOver(env, x.acc, { steps: 4 })).toBe(false);
+    expect(await count("SELECT COUNT(*) AS n FROM removed_profiles WHERE account_id = ?1 AND done = 0", x.acc)).toBe(8);
   });
 });

@@ -18,13 +18,26 @@ export function validWrapped(w: unknown): string {
 }
 
 /** GET /api/me: device, account and the wrapped keys this device holds. */
-export async function me(env: Env, dev: DeviceCtx, ctx?: ExecutionContext, held?: string | null): Promise<Response> {
-  // the ids of the keys the computer says it holds: a claim that only ever makes "start over" refuse (DESIGN section 93)
-  const ids = (held ?? "").split(",").filter((x) => ULID_RE.test(x)).slice(0, 20);
-  if (ids.length)
-    await env.DB.prepare("INSERT OR IGNORE INTO key_signs (key_id, device_id) SELECT key_id, ?2 FROM account_keys WHERE account_id = ?1 AND key_id IN (SELECT value FROM json_each(?3))")
-      .bind(dev.accountId, dev.id, JSON.stringify(ids))
-      .run();
+/** How many key ids one request may name; the computer sends the newest and says when there are more. */
+export const MAX_HELD = 100;
+
+export async function me(env: Env, dev: DeviceCtx, ctx?: ExecutionContext, held?: string | null, more = false): Promise<Response> {
+  // The computer says which keys it holds (none: an empty list; `more`: not all fit). A claim that only ever makes
+  // "start over" refuse; that it said anything at all is what lets the server count it as answered (DESIGN section 93).
+  if (held !== null && held !== undefined) {
+    const all = held.split(",").filter((x) => ULID_RE.test(x));
+    const ids = all.slice(0, MAX_HELD);
+    const now = Date.now();
+    await env.DB.batch([
+      env.DB.prepare("INSERT OR IGNORE INTO key_signs (key_id, device_id) SELECT key_id, ?2 FROM account_keys WHERE account_id = ?1 AND key_id IN (SELECT value FROM json_each(?3))").bind(dev.accountId, dev.id, JSON.stringify(ids)),
+      env.DB.prepare("UPDATE devices SET keys_reported_at = ?1, keys_reported_more = ?2 WHERE id = ?3 AND (keys_reported_at IS NULL OR keys_reported_at < ?4 OR keys_reported_more != ?2)").bind(
+        now,
+        more || all.length > MAX_HELD ? 1 : 0,
+        dev.id,
+        now - 3600_000,
+      ),
+    ]);
+  }
   const [d, a, keys, all, ends, reset] = await env.DB.batch([
     env.DB.prepare("SELECT id, name, pubkey, created_at FROM devices WHERE id = ?1").bind(dev.id),
     env.DB.prepare("SELECT id, name, primary_key_id FROM accounts WHERE id = ?1").bind(dev.accountId),
@@ -154,6 +167,8 @@ export async function shareKey(req: Request, env: Env, dev: DeviceCtx, did: stri
  * counts towards the two: only the owner can make it the verifier. Without that, a key whose only holder was connected
  * again could never be checked. Such a proposal neither replaces nor blocks another one.
  */
+const keepSign = (env: Env, kid: string, deviceId: string) => env.DB.prepare("INSERT OR IGNORE INTO key_signs (key_id, device_id) VALUES (?1, ?2)").bind(kid, deviceId).run();
+
 export async function setKeyVerifier(req: Request, env: Env, dev: DeviceCtx, kid: string): Promise<Response> {
   parseUlid(kid, "invalid_key_id");
   const body = await readJson(req, 4 * 1024);
@@ -166,6 +181,8 @@ export async function setKeyVerifier(req: Request, env: Env, dev: DeviceCtx, kid
   )
     .bind(dev.id, kid, dev.accountId)
     .first<{ h: string | null; held: number; nobody: number }>();
+  // whoever can name the value of a key has it, whether or not the proposal is taken
+  if (k) await keepSign(env, kid, dev.id);
   if (!k || (!k.held && (k.h !== null || !k.nobody))) throw new HttpError(403, "key_not_held");
   if (k.h !== null) {
     if (!ctEqual(k.h, h)) throw new HttpError(409, "key_verifier_conflict");
@@ -287,6 +304,8 @@ export async function resetKeyVerifier(req: Request, env: Env, actorEmail: strin
   if (!k) throw new HttpError(404, "key_not_found");
   if (k.h !== null && k.src === null && !force) throw new HttpError(409, "verifier_from_creation");
   await env.DB.batch([
+    // copies computers registered by proving the value that is now called wrong
+    env.DB.prepare("DELETE FROM device_keys WHERE key_id = ?1 AND proof_hash = (SELECT verifier_hash FROM account_keys WHERE key_id = ?1 AND account_id = ?2)").bind(kid, accountId),
     env.DB.prepare("UPDATE account_keys SET verifier_hash = NULL, verifier_source = NULL WHERE key_id = ?1 AND account_id = ?2").bind(kid, accountId),
     keepSigns(env, kid),
     env.DB.prepare("DELETE FROM key_verifier_votes WHERE key_id = ?1").bind(kid),
@@ -312,7 +331,10 @@ export async function selfRegisterKey(req: Request, env: Env, dev: DeviceCtx, ki
   if (!key) throw new HttpError(404, "key_not_found");
   const have = await env.DB.prepare("SELECT 1 AS x FROM device_keys WHERE device_id = ?1 AND key_id = ?2").bind(dev.id, kid).first();
   if (have) throw new HttpError(409, "key_already_held");
-  if (key.h === null) throw new HttpError(409, "key_verifier_missing");
+  if (key.h === null) {
+    await keepSign(env, kid, dev.id);
+    throw new HttpError(409, "key_verifier_missing");
+  }
 
   const actor = "device:" + dev.id;
   const now = Date.now();
@@ -326,12 +348,12 @@ export async function selfRegisterKey(req: Request, env: Env, dev: DeviceCtx, ki
     throw new HttpError(403, "key_verifier_mismatch");
   }
   const r = await env.DB.prepare(
-    `INSERT INTO device_keys (device_id, key_id, wrapped)
-     SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM devices WHERE id = ?1 AND account_id = ?4 AND revoked_at IS NULL)
+    `INSERT INTO device_keys (device_id, key_id, wrapped, proof_hash)
+     SELECT ?1, ?2, ?3, ?5 WHERE EXISTS (SELECT 1 FROM devices WHERE id = ?1 AND account_id = ?4 AND revoked_at IS NULL)
        AND EXISTS (SELECT 1 FROM account_keys WHERE key_id = ?2 AND account_id = ?4)
      ON CONFLICT (device_id, key_id) DO NOTHING`,
   )
-    .bind(dev.id, kid, wrapped, dev.accountId)
+    .bind(dev.id, kid, wrapped, dev.accountId, key.h)
     .run();
   if ((r.meta.changes ?? 0) !== 1) throw new HttpError(409, "key_already_held");
   await auditStmt(env, actor, "key.self_register", kid, { account: dev.accountId }).run();
