@@ -395,6 +395,12 @@ func updateInfo(ctx context.Context, st *state.State) (map[string]any, error) {
 	code, text := targetStatus(a, autoInstallOn(st))
 	info["latest"], info["target"], info["rollback"], info["floor"] = a.Target, a.Target, a.Rollback, a.Floor
 	info["newer"], info["unsupported"], info["min_version"], info["published_at"] = a.Action == release.ActUpdate, unsupported, a.MinVersion, a.PublishedAt
+	switch { // this answer is for a page: what can be clicked there comes before the command
+	case code == "waiting":
+		text = "waiting for you: use Install under Updates below (command: foxsync update)"
+	case code == "refused":
+		text += ". An administrator has to choose a newer version under Admin, Update control"
+	}
 	info["action"], info["status"], info["status_text"] = string(a.Action), code, text
 	info["channel_text"] = channelLine(st)
 	return info, nil

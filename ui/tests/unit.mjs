@@ -7,6 +7,7 @@ import { attentionCount, calmLine, missingKeys, problems, sortProfiles, stateInf
 import { parseLog, parseLogLine } from "../src/logparse.ts";
 import { friendlyError } from "../src/errors.ts";
 import { resolveWithRetry } from "../src/resolveRetry.ts";
+import { cutText } from "../src/cut.ts";
 
 let n = 0;
 const t = (name, fn) => (fn(), n++, console.log("  ok: " + name));
@@ -220,5 +221,12 @@ t("overview calm line: 'in sync' only when no computer has changes waiting", () 
   n++;
   console.log("  ok: a stale resolve is retried once on the re-read snapshot");
 }
+
+t("cutText never splits an emoji or an accented letter", () => {
+  assert.equal(cutText("ab\u{1F98A}cd", 3), "ab\u{1F98A}");
+  assert.equal(cutText("e\u0301x", 1), "e\u0301");
+  assert.equal(cutText("\u{1F468}\u200D\u{1F469}z", 1), "\u{1F468}\u200D\u{1F469}");
+  assert.equal(cutText("short", 80), "short");
+});
 
 console.log(`${n} unit tests passed`);

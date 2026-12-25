@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { familyName } from "../format";
+import { ENROLL_CODE_MINUTES, familyName } from "../format";
 import { local, useAsync } from "../store";
 import { enqueueAdd } from "../queue";
 import type { Family, LocalProfile, SetupItem, SetupItemResult, SetupState } from "../types";
 import { FAMILIES, GECKO_FAMILIES, familiesOf } from "../types";
 import { Banner, Chip, CopyButton, ErrorBox, HoldButton, IconCheck, IconFox, Loading, Pill, ProgressLines, Spinner, useAction } from "../ui";
 import { KeyOfferForm } from "./KeyConfirm";
+import { RecoveryKeyField } from "./RecoveryKey";
 
 /**
  * First-run walkthrough of the local app. It replaces the terminal steps (foxsync enroll, the recovery key
@@ -285,6 +286,20 @@ function EnrollStep({ st, reload }: { st: SetupState; reload: () => Promise<void
     if (ob.state === "waiting_approval") renewed.current = false;
   }, [ob.state]);
   const link = safeApproveUrl(ob.approve_url, ob.server || st.server);
+  // "Connect again" was chosen and is not wanted after all (denied, expired, or a change of mind)
+  const goBack = st.can_go_back && (
+    <button
+      class="btn"
+      data-testid="go-back"
+      disabled={a.busy}
+      onClick={async () => {
+        await a.run(() => local().setupCancel());
+        await reload();
+      }}
+    >
+      Go back
+    </button>
+  );
   if (changing) return <ServerStep st={st} reload={reload} onBack={() => setChanging(false)} />;
   const otherAddress = !st.enrolled && (
     <p class="small">
@@ -306,6 +321,7 @@ function EnrollStep({ st, reload }: { st: SetupState; reload: () => Promise<void
           <button class="btn primary big" disabled={a.busy} onClick={start}>
             Get a new code
           </button>
+          {goBack}
         </div>
         {otherAddress}
       </>
@@ -337,9 +353,10 @@ function EnrollStep({ st, reload }: { st: SetupState; reload: () => Promise<void
           <span class="muted">Open the approval page of your server and enter the code.</span>
         )}
         <CopyButton text={ob.user_code ?? ""} label="Copy code" size="" />
+        {goBack}
       </div>
       <p class="muted small">
-        <Spinner /> Waiting for approval. This page continues by itself. The code is valid for 15 minutes.
+        <Spinner /> Waiting for approval. This page continues by itself. The code is valid for {ENROLL_CODE_MINUTES} minutes.
       </p>
       {ob.fingerprint && (
         <p class="muted small">
@@ -357,7 +374,6 @@ function KeyStep({ st, reload }: { st: SetupState; reload: () => Promise<void> }
   const ob = st.onboarding;
   const started = useRef(false);
   const a = useAction();
-  const [rk, setRk] = useState("");
   const start = async () => {
     await a.run(() => local().setupStart());
     await reload();
@@ -368,13 +384,6 @@ function KeyStep({ st, reload }: { st: SetupState; reload: () => Promise<void> }
       void start();
     }
   }, [ob.state]);
-  const unlock = async () => {
-    const ok = await a.run(async () => {
-      await local().setupUnlock(rk.trim());
-      return true;
-    });
-    if (ok) await reload();
-  };
   const again = async () => {
     await a.run(() => local().setupAgain());
     await reload();
@@ -410,30 +419,12 @@ function KeyStep({ st, reload }: { st: SetupState; reload: () => Promise<void> }
           Wrong account? Connect again
         </button>
       </p>
+      {a.error && <ErrorBox error={a.error} what="Could not get an approval code" />}
       <div class="choices">
         <section class="choice" aria-labelledby="choice-rk" data-testid="choice-recovery">
           <h3 id="choice-rk">Unlock with recovery key</h3>
           <p class="muted small">Use the recovery key you saved when you set up your first computer.</p>
-          <label class="field">
-            Recovery key (starts with fsrk1)
-            <input
-              class="input mono"
-              value={rk}
-              spellcheck={false}
-              autocomplete="off"
-              placeholder="fsrk1…"
-              data-testid="recovery-input"
-              onInput={(e) => setRk((e.target as HTMLInputElement).value)}
-              onKeyDown={(e) => e.key === "Enter" && rk.trim() && !a.busy && unlock()}
-            />
-          </label>
-          <p class="muted small">Dashes, spaces and capital letters do not matter.</p>
-          {a.error && <ErrorBox error={a.error} what="That recovery key did not work" />}
-          <div class="row">
-            <button class="btn primary" disabled={a.busy || !rk.trim()} onClick={unlock}>
-              {a.busy && <Spinner />} Unlock
-            </button>
-          </div>
+          <RecoveryKeyField onDone={() => void reload()} />
         </section>
         <section class="choice" aria-labelledby="choice-share" data-testid="choice-share">
           <h3 id="choice-share">Get it from another computer</h3>

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { absTime, bytes, clock, clockSec, plural, shortId } from "../format";
+import { OPEN_APP, absTime, bytes, clock, clockSec, plural, shortId } from "../format";
 import { parseLog } from "../logparse";
-import { backend, isAdmin, isLocal, local, toast, useAsync, useOverview } from "../store";
+import { backend, isAdmin, isLocal, local, refresh, toast, useAsync, useOverview } from "../store";
 import type { DeviceAutoUpdate, LocalStatus, SetupState, UpdateInfo, Usage } from "../types";
 import type { SyncSettings } from "../types";
 import { Banner, Chip, CopyButton, ErrorBox, Loading, PageHead, Pill, RefreshBar, Spinner, useAction } from "../ui";
@@ -23,6 +23,15 @@ function BackgroundSync({ status }: { status: LocalStatus }) {
   const a = useAction();
   const [done, setDone] = useState(false);
   const off = !!status.service_optout && !done;
+  // the overview is read again after Resume; the status this page was given is from when the app opened
+  const { data: ov } = useOverview();
+  const paused = ov?.paused ?? status.paused;
+  const resume = async () => {
+    if ((await a.run(async () => (await local().resume(), true))) !== undefined) {
+      toast("Syncing is on again.");
+      await refresh();
+    }
+  };
   const enable = async () => {
     if ((await a.run(() => local().enableBackgroundSync())) !== undefined) {
       setDone(true);
@@ -32,8 +41,17 @@ function BackgroundSync({ status }: { status: LocalStatus }) {
   return (
     <>
       {status.daemon_running ? <Pill level="ok">Running</Pill> : <Pill level="warn">Not running</Pill>}
-      {!status.daemon_running && !off && (
-        <span class="muted small"> {status.paused ? "Syncing is paused on this computer; resume it from the tray menu, or with: foxsync resume." : "foxsync starts background sync by itself within a few minutes."} (Technical users: foxsync install-service installs it as a service by hand.)</span>
+      {paused && (
+        <div class="small" style="margin-top:var(--s2)" data-testid="paused-settings">
+          Syncing is paused on this computer (command to go on: <code>foxsync resume</code>).{" "}
+          <button class="btn sm primary" disabled={a.busy} onClick={resume}>
+            Resume
+          </button>
+          {a.error && <ErrorBox error={a.error} what="Could not resume" />}
+        </div>
+      )}
+      {!status.daemon_running && !off && !paused && (
+        <span class="muted small"> foxsync starts background sync by itself within a few minutes. (Technical users: foxsync install-service installs it as a service by hand.)</span>
       )}
       {off && (
         <span class="small">
@@ -258,7 +276,7 @@ export function Settings({ status }: { status: LocalStatus | null }) {
                     ) : status && !upd.data.error ? (
                       <Pill level="ok" title="This computer runs the newest published release.">Up to date</Pill>
                     ) : null}
-                    {upd.data.newer && <div class="small muted">Run <code>foxsync update</code>{isLocal() ? ", or use Install under Updates below" : ""}. The background service installs updates itself unless automatic updates are switched off (in the sync schedule above) or the server policy forbids it.</div>}
+                    {upd.data.newer && <div class="small muted" data-testid="update-hint">{isLocal() ? "Use Install under Updates below once it is offered there" : "Each computer can install it from its own foxsync page, under Settings"} (command: <code>foxsync update</code>). The background service installs updates itself unless automatic updates are switched off (in the sync schedule above) or the server policy forbids it.</div>}
                   </>
                 )}
                 {upd.data?.error && <span class="muted small">{upd.data.error}</span>}
@@ -346,7 +364,7 @@ export function Settings({ status }: { status: LocalStatus | null }) {
               </dl>
             </div>
           </section>
-          <DeviceUpdates />
+          <DeviceUpdates info={upd.data} />
           <TrashRetention />
           <SyncLog />
           <section class="block" aria-label="Uninstall foxsync">
@@ -358,7 +376,7 @@ export function Settings({ status }: { status: LocalStatus | null }) {
         </section>
       ) : (
         <p class="muted small" style="margin-top:var(--s5)">
-          Settings that belong to one computer (automatic updates there, the trash, background sync and its log) are in the app on that computer: run <code>foxsync ui</code>.
+          Settings that belong to one computer (automatic updates there, the trash, background sync and its log) are in the app on that computer, and syncing that was paused there is resumed there: {OPEN_APP}.
         </p>
       )}
     </>
@@ -528,16 +546,24 @@ function ScheduleForm({ s, savedAt, onSaved }: { s: SyncSettings; savedAt: numbe
   );
 }
 
+/** Whether the output of an install says that a program changed (`foxsync update` also answers "up to date"). */
+const installed = (out: string[]) => out.some((l) => /^(updated |repaired:)|is already installed on disk/.test(l));
+
 const DEVICE_LABEL: Record<DeviceAutoUpdate, string> = { account: "Use the account setting", always: "Always install automatically", never: "Never install automatically" };
 
 /** Local GUI: this computer's own override of "install updates automatically", the effective value and a waiting update. */
-function DeviceUpdates() {
+function DeviceUpdates({ info }: { info: UpdateInfo | null }) {
   const st = useAsync(() => backend.settings(), []);
+  const now = useAsync(() => local().status(), []);
   const a = useAction();
   const i = useAction();
   const [out, setOut] = useState<string[] | null>(null);
   const eff = st.data?.auto_update_effective;
   const pending = st.data?.update_pending;
+  // Install is offered wherever another text sends the person here for it: a release the background sync noted, the
+  // server refusing this version ("must update first"), or the target shown above waiting for the person.
+  const tooOld = now.data?.quota?.quota === "agent_too_old";
+  const version = pending?.version ?? (info?.status === "waiting" ? info.target : undefined);
   const setMode = async (mode: DeviceAutoUpdate) => {
     const r = await a.run(() => local().setDeviceAutoUpdate(mode));
     if (r) {
@@ -584,9 +610,9 @@ function DeviceUpdates() {
             </div>
           )}
           {eff.policy_off && <div class="muted small">The server owner switched automatic updates off for everyone; this overrides every setting.</div>}
-          {pending ? (
+          {pending || tooOld || info?.status === "waiting" ? (
             <div class="row" data-testid="update-pending">
-              <Pill level="warn">Update available</Pill> <span class="mono">{pending.version}</span>
+              <Pill level="warn">{tooOld ? "Update needed" : "Update available"}</Pill> {version && <span class="mono">{version}</span>}
               <button class="btn primary" data-testid="install-update" disabled={i.busy} onClick={install}>
                 {i.busy && <Spinner label="Installing" />} Install
               </button>
@@ -601,7 +627,7 @@ function DeviceUpdates() {
                   {l}
                 </div>
               ))}
-              <div class="muted">Close and reopen foxsync windows to use the new version.</div>
+              {installed(out) && <div class="muted">Close and reopen foxsync windows to use the new version.</div>}
             </div>
           )}
           {i.error && <ErrorBox error={i.error} what="Could not install the update" />}
@@ -668,7 +694,7 @@ export function UpdateBanner() {
   if (!p && !out) return null;
   return (
     <div style="margin-bottom:12px" data-testid="update-banner">
-      <Banner level="info" title={out ? "foxsync was updated" : `Update available: ${p!.version}`}>
+      <Banner level="info" title={out ? (installed(out) ? "foxsync was updated" : "Nothing was installed") : `Update available: ${p!.version}`}>
         {out ? (
           out.join(" ")
         ) : (
