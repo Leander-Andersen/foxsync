@@ -305,7 +305,9 @@ func writeEntry(in ApplyInput, dst, rel string, e FileEntry, r policy.Result) er
 		}
 	}
 	if OwnedFile(rel) { // DESIGN section 78
-		if own, err := os.ReadFile(dst); err == nil {
+		if own, err := fsutil.ReadIfThere(dst); err != nil {
+			return err
+		} else if own != nil {
 			b, err := os.ReadFile(tmpName)
 			if err != nil {
 				return err
@@ -357,7 +359,9 @@ func writePrefs(in ApplyInput, res *ApplyResult, uuids map[string]string) error 
 	merged := prefs.Map{}
 	mode := fs.FileMode(0o600)
 	var old prefs.Map
-	if b, err := os.ReadFile(path); err == nil {
+	if b, err := fsutil.ReadIfThere(path); err != nil {
+		return err
+	} else if b != nil {
 		old, _, _ = prefs.Parse(b)
 		for name, v := range old {
 			t := in.Pol.ClassifyPref(name)
@@ -624,7 +628,9 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 	ejPath := filepath.Join(in.ProfileDir, "extensions.json")
 	doc := map[string]json.RawMessage{}
 	var addons []map[string]json.RawMessage
-	if b, err := os.ReadFile(ejPath); err == nil {
+	if b, err := fsutil.ReadIfThere(ejPath); err != nil {
+		return nil, err
+	} else if b != nil {
 		if json.Unmarshal(b, &doc) == nil {
 			_ = json.Unmarshal(doc["addons"], &addons)
 		} else {

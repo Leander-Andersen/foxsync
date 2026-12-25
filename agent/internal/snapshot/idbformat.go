@@ -224,6 +224,7 @@ func scanIDB(db *sql.DB, file func(id string) string) (f IDBFormat, rows []idbRo
 		return f, nil, nil
 	}
 	defer q.Close()
+	var buf []byte // one for all values: only their first bytes are looked at
 	for q.Next() {
 		var row idbRow
 		var data any
@@ -235,8 +236,11 @@ func scanIDB(db *sql.DB, file func(id string) string) (f IDBFormat, rows []idbRo
 		version, ok := 0, false
 		switch d := data.(type) {
 		case []byte:
-			if l, err := snappy.DecodedLen(d); err == nil && l < 1<<28 {
-				if plain, err := snappy.Decode(nil, d); err == nil {
+			if l, err := snappy.DecodedLen(d); err == nil && l < 1<<28 && l <= 22*len(d) { // more no packed value holds: 3 bytes stand for 64 at most
+				if l > len(buf) {
+					buf = make([]byte, l)
+				}
+				if plain, err := snappy.Decode(buf, d); err == nil {
 					version, ok = cloneHeader(plain)
 				}
 			}
