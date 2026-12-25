@@ -227,3 +227,13 @@ export function agentKnowsChromium(version: string | null | undefined): boolean 
   const major = Number(m[1]), minor = Number(m[2]);
   return major > 0 || minor >= 11;
 }
+
+/** One step of a scheduled job: a failure is logged and the steps after it still run. */
+export async function step<T>(name: string, fn: () => Promise<T>, failed: T): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    console.error(`cron step ${name} failed`, e instanceof Error ? e.name + ": " + e.message.slice(0, 200) : typeof e);
+    return failed;
+  }
+}

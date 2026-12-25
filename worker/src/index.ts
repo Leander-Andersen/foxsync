@@ -20,7 +20,7 @@ import * as O from "./overview";
 import * as P from "./profiles";
 import * as S from "./syncctl";
 import * as U from "./users";
-import { APP_CSP, HttpError, PLAIN_CSP, json, readJson } from "./util";
+import { APP_CSP, HttpError, PLAIN_CSP, json, readJson, step } from "./util";
 
 export { ProfileDO } from "./do";
 
@@ -322,11 +322,11 @@ export default {
 
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(ensureSchema(env).then(async () => {
-      await reconcileQuotas(env); // before pruning: the storage-limit step plans against the true byte counts
-      await runCron(env);
-      await reconcileQuotas(env); // after the GC pass: corrects accounts.used_bytes (0.8.0 storage quota)
-      await backfillUsageDaily(env, Date.now()); // once
-      await recordUsageDaily(env, Date.now()); // today's point of the usage graph (0.9.0)
+      await step("reconcileQuotas", () => reconcileQuotas(env), undefined); // before pruning: the admin numbers start from the true counts
+      await step("runCron", () => runCron(env), null);
+      await step("reconcileQuotas", () => reconcileQuotas(env), undefined); // after the GC pass: corrects accounts.used_bytes (0.8.0 storage quota)
+      await step("backfillUsageDaily", () => backfillUsageDaily(env, Date.now()), 0); // once
+      await step("recordUsageDaily", () => recordUsageDaily(env, Date.now()), undefined); // today's point of the usage graph (0.9.0)
     }));
   },
 } satisfies ExportedHandler<Env>;
