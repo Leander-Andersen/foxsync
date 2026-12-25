@@ -91,6 +91,7 @@ func (e *Engine) fastUnchanged(ctx context.Context, m state.Mapping, idx *snapsh
 				r.Detail = "remote has a newer snapshot"
 			}
 		}
+		e.nothingWaits(m, l.Name)
 		out = append(out, r)
 	}
 	return out, true
@@ -101,6 +102,9 @@ func (e *Engine) fastUnchanged(ctx context.Context, m state.Mapping, idx *snapsh
 func (e *Engine) recordIndex(m state.Mapping, st *snapshot.Staged, results []LayerResult) {
 	if isChromium(m) {
 		return
+	}
+	if Waiting(results) {
+		return // what waits differs from the base: the last index stays, so that unchanged files are still not read
 	}
 	for _, r := range results {
 		if r.Status != StPushed && r.Status != StUnchanged && r.Status != StBehind {

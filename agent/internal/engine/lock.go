@@ -54,6 +54,7 @@ func (e *Engine) forgetMappingState(ms []state.Mapping) {
 	for _, m := range ms {
 		e.St.DropChangeTimes(m.Key())
 		e.St.DropFoldedAll(m.Key())
+		e.St.DropSelfChangeAll(m.Key())
 	}
 }
 

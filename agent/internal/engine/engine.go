@@ -75,6 +75,7 @@ type Engine struct {
 	Merger          Merger
 	Out             io.Writer
 	Err             io.Writer
+	now             func() time.Time // tests; nil: time.Now
 	// readOnly is set on the engine NewReadOnly returns: nothing is written under the data folder or into a profile,
 	// and staging goes to tmp. stageCtx ends a long staging early.
 	readOnly bool
