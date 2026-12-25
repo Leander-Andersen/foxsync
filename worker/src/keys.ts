@@ -9,7 +9,7 @@ export function validWrapped(w: unknown): string {
 
 /** GET /api/me: device, account and the wrapped keys this device holds. */
 export async function me(env: Env, dev: DeviceCtx): Promise<Response> {
-  const [d, a, keys, all, ends] = await env.DB.batch([
+  const [d, a, keys, all, ends, reset] = await env.DB.batch([
     env.DB.prepare("SELECT id, name, pubkey, created_at FROM devices WHERE id = ?1").bind(dev.id),
     env.DB.prepare("SELECT id, name, primary_key_id FROM accounts WHERE id = ?1").bind(dev.accountId),
     env.DB.prepare("SELECT key_id, wrapped FROM device_keys WHERE device_id = ?1 ORDER BY key_id").bind(dev.id),
@@ -19,6 +19,7 @@ export async function me(env: Env, dev: DeviceCtx): Promise<Response> {
          FROM account_keys WHERE account_id = ?1 ORDER BY key_id`,
     ).bind(dev.accountId, dev.id),
     env.DB.prepare("SELECT key_id, endorsed_by, endorsement FROM key_endorsements WHERE account_id = ?1 ORDER BY key_id, endorsed_by LIMIT 500").bind(dev.accountId),
+    env.DB.prepare("SELECT 1 AS x FROM key_resets WHERE account_id = ?1").bind(dev.accountId),
   ]);
   const device = d?.results[0] as { id: string; name: string; pubkey: string; created_at: number } | undefined;
   const acc = a?.results[0] as { id: string; name: string; primary_key_id: string | null } | undefined;
@@ -29,7 +30,8 @@ export async function me(env: Env, dev: DeviceCtx): Promise<Response> {
       id: acc.id,
       name: acc.name,
       primary_key_id: acc.primary_key_id,
-      has_key: acc.primary_key_id !== null,
+      // while a start over runs (DESIGN section 93) a waiting computer keeps waiting instead of making a key
+      has_key: acc.primary_key_id !== null || (reset?.results.length ?? 0) > 0,
       key_ids: (all?.results ?? []).map((r) => (r as { key_id: string }).key_id),
       // keys with no verifier recorded yet that this device has not proposed one for (POST /api/keys/:kid/verifier)
       unverified_key_ids: (all?.results ?? []).filter((r) => (r as { no_verifier: number }).no_verifier === 1 && (r as { voted: number }).voted === 0).map((r) => (r as { key_id: string }).key_id),
@@ -74,7 +76,8 @@ export async function createFirstKey(req: Request, env: Env, dev: DeviceCtx): Pr
       env.DB.prepare(
         `INSERT INTO account_keys (key_id, account_id, created_at, created_by_device, verifier_hash)
          SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (SELECT 1 FROM account_keys WHERE account_id = ?2)
-           AND EXISTS (SELECT 1 FROM devices WHERE id = ?4 AND account_id = ?2 AND revoked_at IS NULL)`,
+           AND EXISTS (SELECT 1 FROM devices WHERE id = ?4 AND account_id = ?2 AND revoked_at IS NULL)
+           AND NOT EXISTS (SELECT 1 FROM key_resets WHERE account_id = ?2)`,
       ).bind(keyId, dev.accountId, now, dev.id, verifierHash),
       env.DB.prepare(
         `INSERT INTO device_keys (device_id, key_id, wrapped)

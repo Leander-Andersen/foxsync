@@ -1,6 +1,8 @@
 import { pruneOldReleases } from "./agent";
 import { foldAndDelete, recountProfiles } from "./fold";
 import { pruneSnapshots } from "./prune";
+import { purgeDue } from "./purge";
+import { resumeStartOvers } from "./startover";
 import { STMTS_PER_BATCH } from "./limits";
 import { blobKey, step } from "./util";
 
@@ -124,6 +126,26 @@ export interface GcHooks {
   afterR2Delete?: () => Promise<void>;
 }
 
+/** Steps 2 and 3 of gcBlobs for blobs marked `deleting`: the R2 objects, then their rows. Safe to repeat. */
+export async function finishBlobs(env: Env, ids: string[], hooks: GcHooks = {}): Promise<void> {
+  if (ids.length === 0) return;
+  await env.BLOBS.delete(ids.map((id) => blobKey(id)));
+  if (hooks.afterR2Delete) await hooks.afterR2Delete();
+  await env.DB.prepare("DELETE FROM blobs WHERE deleting = 1 AND id IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(ids)).run();
+}
+
+/** Finish every mark an interrupted run left. Returns how many. */
+export async function finishMarked(env: Env, hooks: GcHooks = {}): Promise<number> {
+  let total = 0;
+  for (let i = 0; i < 100; i++) {
+    const { results } = await env.DB.prepare("SELECT id FROM blobs WHERE deleting = 1 LIMIT 500").all<{ id: string }>();
+    if (results.length === 0) break;
+    await finishBlobs(env, results.map((r) => r.id), hooks);
+    total += results.length;
+  }
+  return total;
+}
+
 // A blob is dead when nothing retained references it and nobody touched it for a day. One definition, used by both
 // statements of the marking batch, so they agree inside the batch's transaction.
 const DEAD_BLOB = `b.deleting = 0 AND b.created_at < ?1 AND b.last_seen_at < ?1
@@ -141,27 +163,25 @@ const DEAD_BLOB = `b.deleting = 0 AND b.created_at < ?1 AND b.last_seen_at < ?1
  *  3. Only then the blobs rows still marked `deleting` are removed. A crash between the steps leaves rows marked
  *     `deleting`: the next run finishes them first.
  */
-export async function gcBlobs(env: Env, now: number, hooks: GcHooks = {}): Promise<number> {
+export async function gcBlobs(env: Env, now: number, hooks: GcHooks = {}, only?: string[]): Promise<number> {
   const cutoff = now - GC_GRACE_MS;
-  let total = 0;
-  const finish = async (ids: string[]) => {
-    if (ids.length === 0) return;
-    await env.BLOBS.delete(ids.map((id) => blobKey(id)));
-    if (hooks.afterR2Delete) await hooks.afterR2Delete();
-    await env.DB.prepare("DELETE FROM blobs WHERE deleting = 1 AND id IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(ids)).run();
-  };
   // leftovers of an earlier run that stopped between the steps
-  for (let i = 0; i < 100; i++) {
-    const { results } = await env.DB.prepare("SELECT id FROM blobs WHERE deleting = 1 LIMIT 500").all<{ id: string }>();
-    if (results.length === 0) break;
-    await finish(results.map((r) => r.id));
-    total += results.length;
-  }
-  for (let i = 0; i < 100; i++) {
-    const { results: cand } = await env.DB.prepare(`SELECT b.id AS id FROM blobs b WHERE ${DEAD_BLOB} ORDER BY b.id LIMIT 500`)
-      .bind(cutoff)
-      .all<{ id: string }>();
-    if (cand.length === 0) break;
+  let total = only ? 0 : await finishMarked(env, hooks);
+  const finish = (ids: string[]) => finishBlobs(env, ids, hooks);
+  // `only` (a removed profile's blobs, DESIGN section 93): the same rules, looked at 500 of those ids at a time
+  let from = 0;
+  for (let i = 0; only ? from < only.length : i < 100; i++) {
+    const { results: cand } = only
+      ? await env.DB.prepare(`SELECT b.id AS id FROM blobs b WHERE b.id IN (SELECT value FROM json_each(?2)) AND ${DEAD_BLOB}`)
+          .bind(cutoff, JSON.stringify(only.slice(from, (from += 500))))
+          .all<{ id: string }>()
+      : await env.DB.prepare(`SELECT b.id AS id FROM blobs b WHERE ${DEAD_BLOB} ORDER BY b.id LIMIT 500`)
+          .bind(cutoff)
+          .all<{ id: string }>();
+    if (cand.length === 0) {
+      if (only) continue;
+      break;
+    }
     const ids = JSON.stringify(cand.map((r) => r.id));
     const [, marked] = await env.DB.batch([
       env.DB.prepare(
@@ -177,7 +197,7 @@ export async function gcBlobs(env: Env, now: number, hooks: GcHooks = {}): Promi
     await finish(gone);
     // QUOTA HOOK: used_bytes -= size (the blob_owners rows deleted above named the accounts)
     total += gone.length;
-    if (gone.length === 0 || cand.length < 500) break; // nothing changed (candidates touched meanwhile) or last page
+    if (!only && (gone.length === 0 || cand.length < 500)) break; // nothing changed (candidates touched meanwhile) or last page
   }
   return total;
 }
@@ -189,6 +209,9 @@ export async function cleanupOwners(env: Env): Promise<void> {
     env.DB.prepare("DELETE FROM blob_owners WHERE account_id NOT IN (SELECT id FROM accounts)"),
     env.DB.prepare("DELETE FROM account_retention WHERE account_id NOT IN (SELECT id FROM accounts)"),
     env.DB.prepare("DELETE FROM usage_daily WHERE account_id NOT IN (SELECT id FROM accounts)"),
+    env.DB.prepare("DELETE FROM removed_profiles WHERE account_id NOT IN (SELECT id FROM accounts)"),
+    env.DB.prepare("DELETE FROM key_resets WHERE account_id NOT IN (SELECT id FROM accounts)"),
+    env.DB.prepare("DELETE FROM key_reset_blobs WHERE account_id NOT IN (SELECT id FROM accounts)"),
   ]);
 }
 
@@ -204,6 +227,9 @@ export async function cleanupAuth(env: Env, now: number): Promise<void> {
 export async function runCron(env: Env, now = Date.now()): Promise<GcStats> {
   await step("cleanupAuth", () => cleanupAuth(env, now), undefined);
   const snapshotsConverted = await step("convertLegacySnapshots", () => convertLegacySnapshots(env), 0);
+  // start overs and removals that were interrupted, then the profiles deleted 30 days ago (DESIGN section 93)
+  await step("resumeStartOvers", () => resumeStartOvers(env), undefined);
+  await step("purgeDeleted", () => purgeDue(env, now), 0);
   const snapshotsPruned = await step("pruneSnapshots", () => pruneSnapshots(env, now), 0);
   const orphanRefsDeleted = await step("deleteOrphanRefs", () => deleteOrphanRefs(env, now), 0);
   await step("backfillProfileRefs", () => backfillProfileRefs(env), undefined);
