@@ -10,7 +10,7 @@ reads what Defender found since the start. Defender is never changed: when it is
 program folder, the run fails, because it would prove nothing. Uses this account's real Task Scheduler, registry and
 folders like lifecycle.py, which holds the shared parts, and removes what it made.
 """
-import importlib.util, json, os, sys, time
+import importlib.util, json, os, sys, time, urllib.request
 
 _spec = importlib.util.spec_from_file_location("lifecycle", os.path.join(os.path.dirname(os.path.abspath(__file__)), "lifecycle.py"))
 L = importlib.util.module_from_spec(_spec)
