@@ -150,7 +150,8 @@ describe("broken bundles", () => {
     const email = freshEmail("broken");
     const dev = await enrollDevice("d", email);
     const acc = (await jsonOf(await call("/app/api/session", { as: email }))).account.id as string;
-    expect((await call(`/app/api/admin/accounts/${acc}/quota`, { method: "PUT", as: ADMIN, json: { quota_bytes: limit } })).status).toBe(200);
+    // tiny limits go straight to the table: the admin route refuses them
+    await env.DB.prepare("UPDATE accounts SET quota_bytes = ?1 WHERE id = ?2").bind(limit, acc).run();
     const used = async () => (await env.DB.prepare("SELECT used_bytes AS n FROM accounts WHERE id = ?1").bind(acc).first<{ n: number }>())!.n;
     return { dev, used };
   }
