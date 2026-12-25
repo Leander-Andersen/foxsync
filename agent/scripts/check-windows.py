@@ -16,7 +16,7 @@ The test computer: Windows with OpenSSH (PowerShell as its shell), Firefox and W
 scripts/windows/install-tools.ps1 installs. Use a machine or account that holds nothing of value: the checks write
 only under C:\\foxsync-test.
 """
-import argparse, os, subprocess, sys, tempfile, time
+import argparse, json, os, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -27,7 +27,8 @@ ap.add_argument("--ssh-config", required=True, help="ssh configuration file that
 ap.add_argument("--host", required=True, help="host alias of the Windows test computer")
 ap.add_argument("--minutes", type=int, default=20, help="give up waiting after this long (default 20)")
 ap.add_argument("--lifecycle", action="store_true", help="test install, service, update and uninstall instead")
-ap.add_argument("--update-from", metavar="REF", help="test instead that this older version updates itself with Microsoft Defender watching")
+ap.add_argument("--update-from", metavar="REF", help="test instead that this older version updates itself with Microsoft Defender watching; "
+                "a commit, or the folder of a signed release (dist/agent, where manifest.json is)")
 ap.add_argument("--update-to", metavar="REF", default="HEAD", help="the version it updates to (default HEAD)")
 a = ap.parse_args()
 T0 = time.time()
@@ -59,9 +60,9 @@ def remote(script, check=True):
     return p.stdout
 
 
-def copy(files):
+def copy(files, sub=""):
     for attempt in (1, 2):
-        p = subprocess.run(["scp", "-q", "-F", a.ssh_config, *files, "%s:%s/" % (a.host, REMOTE.replace("\\", "/"))],
+        p = subprocess.run(["scp", "-q", "-F", a.ssh_config, *files, "%s:%s%s/" % (a.host, REMOTE.replace("\\", "/"), sub)],
                            capture_output=True, text=True)
         if not p.returncode:
             return
@@ -85,10 +86,20 @@ with tempfile.TemporaryDirectory() as tmp:
     if busy == "Running":
         die("another check is running on that computer")
     copy([bundle] + [os.path.join(HERE, "windows", f) for f in ("detach.ps1", "run.py", "e2e.py", "lifecycle.py", "update.py")])
+    if a.update_from and os.path.isdir(a.update_from):
+        for name, d in (("old", a.update_from), ("new", a.update_to)):
+            v = json.load(open(os.path.join(d, "manifest.json")))["version"]
+            remote("New-Item -ItemType Directory -Force %s\\%s | Out-Null" % (REMOTE, name))
+            copy([os.path.join(d, "manifest.json"), os.path.join(d, "manifest.json.sig")] +
+                 [os.path.join(d, v, f) for f in ("foxsync-windows-amd64.exe", "foxsyncw-windows-amd64.exe")], "/" + name)
 
 # run.py is started by a small script so that detach.ps1 can stay general
 mode = "--lifecycle" if a.lifecycle else ""
-if a.update_from:
+if a.update_from and os.path.isdir(a.update_from):
+    if not os.path.isdir(a.update_to):
+        die("--update-to must be the folder of a signed release too")
+    mode = r"--update %s\old %s\new" % (REMOTE, REMOTE)
+elif a.update_from:
     commits = [local("git", "rev-parse", r + "^{commit}") for r in (a.update_from, a.update_to)]
     for c in commits:
         local("git", "merge-base", "--is-ancestor", c, "HEAD")   # the bundle holds this branch only

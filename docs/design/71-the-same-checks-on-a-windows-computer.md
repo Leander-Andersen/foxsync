@@ -16,8 +16,9 @@ foxsync, and removes what it made. Use an account that is only for testing.
 
 `--update-from <ref> [--update-to <ref>]` installs that older version with install.ps1, lets its background sync update
 itself to this branch and then reads Defender's event log for five minutes (`scripts/windows/update.py`). It fails on any
-finding, and also when Defender is off or has exclusions. Run it before every release, from the last released version:
-0.12.0-b.2 passed every other check and Defender removed it seconds after its first real update.
+finding, and also when Defender is off or has exclusions. Both can also be the folder of a signed release
+(`agent/dist/agent`): then the very files that would be published are tested, against the committed key. Run it before every release, from the last released version:
+0.12.0-b.2 passed every other check and Defender removed it seconds after a real update.
 
 The test computer needs OpenSSH with PowerShell as its shell, Firefox, Waterfox and what
 `scripts/windows/install-tools.ps1` installs (it includes the Visual C++ Redistributable, without which the Worker

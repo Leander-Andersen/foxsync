@@ -1,6 +1,9 @@
 """A real update from an older version with Microsoft Defender watching. Run by check-windows.py --update-from <commit>.
 
-  python -I update.py <old commit> <new commit>
+  python -I update.py <old> <new>
+
+Each is a commit (built here with a throwaway key) or a folder with the files of a signed release (used as they are;
+Defender also judges the very file, so only this says something about a release).
 
 Installs the old version the way a user does, lets its background sync update itself from a local Worker, waits, and
 reads what Defender found since the start. Defender is never changed: when it is off, or has exclusions that cover the
@@ -46,7 +49,26 @@ def source(name, commit):
     return d + r"\agent"
 
 
+def release(folder):
+    """(version, {name: path}) of a signed release's folder."""
+    with open(folder + r"\manifest.json", encoding="utf-8") as f:
+        v = json.load(f)["version"]
+    return v, {n: folder + "\\" + n for n in ("foxsync-windows-amd64.exe", "foxsyncw-windows-amd64.exe")}
+
+
+def publish_release(v, files, folder, state):
+    puts = []
+    for n, p in files.items():
+        puts += ["agent/%s/%s" % (v, n), p, "application/octet-stream"]
+    man = folder + r"\manifest.json"
+    puts += ["agent/%s/manifest.json" % v, man, "application/json", "agent/%s/manifest.json.sig" % v, man + ".sig", "text/plain"]
+    rc, o = L.sh([L.NODE, L.REPO + r"\agent\scripts\r2put.mjs", L.WORKER, state, *puts], cwd=L.WORKER)
+    assert rc == 0, o
+    time.sleep(31)   # the Worker keeps the list of releases for 30 s
+
+
 def main():
+    real = os.path.isdir(OLD)
     before_path, began, worker = L.reg("Environment", "Path"), int(time.time()), None
     d = defender()
     note("Defender: %s" % json.dumps(d))
@@ -56,13 +78,23 @@ def main():
         return
     try:
         L.new_key()
-        old, new = L.build("0.90.0", source("old", OLD)), L.build("0.90.1", source("new", NEW))
-        worker, state, _ = L.start_worker()
+        if real:
+            (v1, old), (v2, new) = release(OLD), release(NEW)
+        else:
+            v1, v2 = "0.90.0", "0.90.1"
+            old, new = L.build(v1, source("old", OLD)), L.build(v2, source("new", NEW))
+        note("%s -> %s (%s)" % (v1, v2, "release files" if real else "built here"))
+        worker, state, _ = L.start_worker(test_key=not real)
         if not check("local Worker up", L.until(90, L.up) is not None):
             return
-        L.publish("0.90.0", old, state)
+        if real:
+            L.signup()
+            L.api("PUT", "/app/api/admin/update-channel", {"channel": "beta"})
+            publish_release(v1, old, OLD, state)
+        else:
+            L.publish(v1, old, state)
         rc, o = L.install()
-        if not check("the old version is installed", L.version() == "0.90.0" and os.path.exists(L.GUI), o):
+        if not check("the old version is installed", L.version() == v1 and os.path.exists(L.GUI), o):
             return
         L.enrol()
         task = next((t for t in (L.task_name(), "foxsync") if L.task_xml(t)), None)
@@ -70,11 +102,12 @@ def main():
             return
         note("task of the old version: " + ("one per account" if task != "foxsync" else "foxsync"))
         check("Defender found nothing before the update", not found(began), found(began))
-        L.publish("0.90.1", new, state)   # the background sync looks for a new version when it starts
+        # the background sync looks for a new version when it starts
+        publish_release(v2, new, NEW, state) if real else L.publish(v2, new, state)
         L.start_task(task)
         first = L.until(20, L.daemons)
         check("the task starts the background sync", bool(first), L.running())
-        updated = L.until(120, lambda: L.version() == "0.90.1")
+        updated = L.until(120, lambda: L.version() == v2)
         t = time.time()
         check("the background sync updated itself", bool(updated), L.version())
         check("the new background sync runs", bool(L.until(60, lambda: [p for p in L.daemons() if p[0] not in [q[0] for q in first]])), L.running())

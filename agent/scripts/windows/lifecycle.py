@@ -177,8 +177,8 @@ def new_key():
     assert rc == 0, o
 
 
-def start_worker():
-    """(process, its state folder, the public key it hands out); check up() before use."""
+def start_worker(test_key=True):
+    """test_key=False: the committed release key and policy signature, for real release files. (process, its state folder, the public key it hands out); check up() before use."""
     with open(RUN + r"\policy.canonical", "wb") as f:
         f.write(subprocess.check_output([NODE, "-e", 'process.stdout.write(JSON.stringify(JSON.parse(require("fs")'
                                          '.readFileSync(process.argv[1],"utf8"))))', REPO + r"\policy\default.json"]))
@@ -193,7 +193,8 @@ def start_worker():
         [NODE, WRANGLER, "dev", "--port", str(PORT), "--inspector-port", str(PORT + 100), "--ip", "127.0.0.1",
          "--persist-to", state, "--local-upstream", "127.0.0.1:%d" % PORT, "--var", "DEV_BYPASS_ACCESS:true",
          "--var", "DEV_BYPASS_LOCAL_ONLY:this-is-a-local-dev-server", "--var", "ACCESS_AUD:",
-         "--var", "BOOTSTRAP_ADMINS:dev@localhost", "--var", "RELEASE_PUBKEY:" + pub, "--var", "POLICY_SIG:" + policy_sig],
+         "--var", "BOOTSTRAP_ADMINS:dev@localhost",
+         *(["--var", "RELEASE_PUBKEY:" + pub, "--var", "POLICY_SIG:" + policy_sig] if test_key else [])],
         cwd=WORKER, env=ENV, stdout=wlog, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
     return worker, state, pub
 
@@ -205,6 +206,14 @@ def up():
         return None
 
 
+def signup():
+    for a, b in (("/app/api/signup", {}), ("/app/api/admin/signups/dev@localhost/approve", {"name": "Alice"})):
+        try:
+            api("POST", a, b)
+        except Exception:
+            pass   # already signed up
+
+
 def enrol():
     log = RUN + r"\enroll.log"
     with open(log, "w") as f:
@@ -212,11 +221,7 @@ def enrol():
                              env=ENV, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
     code = until(30, lambda: re.search(r"code:\s+([A-Z0-9-]+)", open(log, errors="replace").read()))
     if code:
-        for a, b in (("/app/api/signup", {}), ("/app/api/admin/signups/dev@localhost/approve", {"name": "Alice"})):
-            try:
-                api("POST", a, b)
-            except Exception:
-                pass
+        signup()
         api("POST", "/app/api/enrollments/approve", {"user_code": code.group(1)})
     check("enrol", p.wait(90) == 0, open(log, errors="replace").read())
 
