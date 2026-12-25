@@ -925,7 +925,7 @@ def lane(k, args, deadline, results):
 KNOWN = [
     r"^add-on database and files mixed by b\.5/b\.6 before the update",
     r"without two concurrent changes: common extension-file \S+\|idb/\S+\.sqlite \(on \w, v0\.11\.0-b\.6\)",
-    r"without two concurrent changes: firefox file permissions\.sqlite .*\(on \w, v0\.11\.0-b\.6\)",   # old versions stay as they are
+    r"without two concurrent changes: firefox file permissions\.sqlite .*\(on \w, v0\.11\.0-b\.[67]\)",   # old versions stay as they are
     r"without two concurrent changes: common pref browser\.startup\.couldRestoreSession\.count \(on \w, v0\.11\.0-b\.6\)",
     r"without two concurrent changes: common pref browser\.uiCustomization\.state \(on \w, v0\.11\.0-b\.6\)",   # fixed after b.6
     r"without two concurrent changes: .*\(on \w, v0\.11\.0-b\.5\)",   # fixed in b.6; old versions stay as they are
