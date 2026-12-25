@@ -53,6 +53,14 @@ printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' ||
 VRE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
 { [ -z "$MINFLAG" ] || [ "$MINFLAG" = none ] || printf '%s' "$MINFLAG" | grep -Eq "$VRE"; } || die "bad --min-version / MIN_VERSION"
 
+# what computers will run is exactly a commit, never replaces an earlier version, and has no known hole that it reaches
+if [ "$MODE" = remote ] && [ "$PRINTMIN" = 0 ]; then
+  [ -z "$(git -C "$REPO" status --porcelain)" ] || die "there are changes that are not committed"
+  tagged="$(git -C "$REPO" rev-parse -q --verify "refs/tags/v$VERSION^{commit}" || true)"
+  [ -z "$tagged" ] || [ "$tagged" = "$(git -C "$REPO" rev-parse HEAD)" ] || die "v$VERSION was released from another commit; take a new version"
+  (cd "$AGENT" && go run golang.org/x/vuln/cmd/govulncheck@latest ./cmd/foxsync) || die "govulncheck found a known hole (or could not run)"
+fi
+
 # the previous plain release: the highest plain tag vX.Y.Z strictly below this version's X.Y.Z
 # (FOXSYNC_RELEASE_TAGS, one tag per line, replaces the git tags; for tests)
 prev_plain() {

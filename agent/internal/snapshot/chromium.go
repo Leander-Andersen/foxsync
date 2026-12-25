@@ -300,7 +300,10 @@ func MaterialiseChromium(in ApplyInput) (*ApplyResult, error) {
 	// the Bookmarks file is rewritten whole, so one that stays gets no bookmarks
 	if m := in.Layers[policy.Common]; m != nil && m.Bookmarks != nil && !k.kept("Bookmarks") {
 		path := filepath.Join(in.ProfileDir, "Bookmarks")
-		local, _ := os.ReadFile(path)
+		local, err := fsutil.ReadIfThere(path)
+		if err != nil {
+			return nil, err
+		}
 		if err := m.Bookmarks.ValidateChromium(); err != nil {
 			return nil, err
 		}
@@ -359,7 +362,9 @@ func writeChromePrefs(in ApplyInput, res *ApplyResult) error {
 	path := filepath.Join(in.ProfileDir, "Preferences")
 	doc := map[string]any{}
 	mode := fs.FileMode(0o600)
-	if b, err := os.ReadFile(path); err == nil {
+	if b, err := fsutil.ReadIfThere(path); err != nil {
+		return err
+	} else if b != nil {
 		d, perr := chromium.ParsePrefs(b)
 		if perr != nil {
 			return fmt.Errorf("the profile's Preferences cannot be read, not changed: %w", perr)
