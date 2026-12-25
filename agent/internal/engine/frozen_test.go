@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -458,7 +459,10 @@ func TestNewerFormatIsNeverReplaced(t *testing.T) {
 	}
 	id := s.a.Keys.BlobID(raw)
 	s.ms.blobs[id] = ct
-	s.ms.snaps[head]["manifest_blob"] = id
+	next := maps.Clone(s.ms.snaps[head]) // a later foxsync on another computer sent it, on top of what this one has
+	head = "01M0000000000000000000000Z"
+	next["id"], next["manifest_blob"], next["parent_id"] = head, id, s.head()
+	s.ms.snaps[head], s.ms.heads[s.ma.LogicalID+"/common"] = next, head
 	dropCache(t, s.a)
 	setPWPref(t, s.ma, "third")
 	tries := map[string]func() error{

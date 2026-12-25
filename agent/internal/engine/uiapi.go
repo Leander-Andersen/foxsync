@@ -892,7 +892,7 @@ func (e *Engine) commitManifest(ctx context.Context, lid, layer, parent string, 
 			return "", err
 		}
 	}
-	id, err := e.API.Commit(ctx, lid, layer, api.CommitReq{Base: &parent, ManifestBlob: manID, Size: up.Size(), Blobs: append(up.Blobs(), manID)})
+	id, err := e.commit(ctx, lid, layer, api.CommitReq{Base: &parent, ManifestBlob: manID, Size: up.Size(), Blobs: append(up.Blobs(), manID)})
 	if err == nil {
 		e.noteCommitted(lid, layer, up)
 	}
