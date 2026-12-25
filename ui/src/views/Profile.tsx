@@ -2,6 +2,7 @@ import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { variantRows, health, lastSync, type VRow } from "../derive";
 import { absTime, bytes, clock, familyName, plural, shortId, OPEN_APP } from "../format";
+import { cutText } from "../cut";
 import { backend, go, isLocal, local, refresh, remote, toast, useAsync, useOverview, useReport, useRoute } from "../store";
 import type { BookmarkNode, Family, JobState, Layer, LayerContent, LocalMapping, ProfileInfo, Snapshot } from "../types";
 import { LAYERS, familiesOf } from "../types";
@@ -39,7 +40,7 @@ export function Profile({ id }: { id: string }) {
   // "#/profile/<id>?delete=1&from=<computer>": the local app sent the owner here to confirm a delete (DESIGN section 24).
   // The dialog opens ready, but nothing is deleted before the typed name and the explicit click.
   const route = useRoute();
-  const askedBy = route.query.get("delete") === "1" ? (route.query.get("from") ?? "").slice(0, 80) || "a computer of yours" : null;
+  const askedBy = route.query.get("delete") === "1" ? cutText(route.query.get("from") ?? "", 80) || "a computer of yours" : null;
   const askedFor = useRef("");
   useEffect(() => {
     const key = askedBy === null ? "" : route.path + "?" + route.query.toString();
