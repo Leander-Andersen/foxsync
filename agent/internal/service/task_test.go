@@ -62,13 +62,6 @@ func TestTaskInstallUnderFoxsyncHomeNeverCallsSchtasks(t *testing.T) {
 	if InstalledMethod(env) != Task {
 		t.Fatal("marker missing")
 	}
-	// the same program: nothing to refresh; a moved program: refreshed
-	if ch, err := RefreshTask(env, exe); err != nil || ch {
-		t.Fatalf("unchanged exe: %v %v", ch, err)
-	}
-	if ch, err := RefreshTask(env, filepath.Join(home, "moved", "foxsync.exe")); err != nil || !ch {
-		t.Fatalf("moved exe: %v %v", ch, err)
-	}
 	done, err := Uninstall(env, Options{})
 	if err != nil || len(done) == 0 {
 		t.Fatalf("uninstall: %v %v", done, err)

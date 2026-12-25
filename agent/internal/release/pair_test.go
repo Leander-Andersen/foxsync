@@ -183,6 +183,10 @@ func TestAssessReportsABrokenPairAsAnInstall(t *testing.T) {
 	}
 	os.WriteFile(marker, []byte("0.0.2\n"), 0o644)
 	os.Remove(filepath.Join(dir, "foxsyncw.exe"))
+	if a, err = u.Assess(m); err != nil || a.Action != ActUpToDate {
+		t.Fatalf("the background sync must leave a removed program alone, got %+v %v", a, err)
+	}
+	u.Restore = true
 	if a, err = u.Assess(m); err != nil || !a.Installs() {
 		t.Fatalf("window-less program missing: must install, got %+v %v", a, err)
 	}
@@ -192,6 +196,32 @@ func TestAssessReportsABrokenPairAsAnInstall(t *testing.T) {
 	}
 	if a, err = u.Assess(m); err != nil || a.Action != ActUpToDate {
 		t.Fatalf("repaired: up to date again, got %+v %v", a, err)
+	}
+}
+
+// A fresh install has no pair marker. When an antivirus program removed foxsyncw.exe, foxsync update (Restore) puts it
+// back although foxsync.exe is at the target version; the background sync (no Restore) leaves it.
+func TestUpdatePutsARemovedWindowlessProgramBackWithoutAMarker(t *testing.T) {
+	u, f, dir := winSetup(t)
+	u.Server = serveWindows(t, f, mz("new-console"), mz("new-gui"), false)
+	u.Current = "0.0.2"
+	m, err := u.Fetch(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	gui := filepath.Join(dir, "foxsyncw.exe")
+	if err := os.Remove(gui); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := u.Assess(m); err != nil || a.Action != ActUpToDate {
+		t.Fatalf("the background sync: %+v %v", a, err)
+	}
+	u.Restore = true
+	if a, err := u.Assess(m); err != nil || !a.Installs() || !a.Repair {
+		t.Fatalf("asked by the user: %+v %v", a, err)
+	}
+	if res, err := u.Apply(context.Background(), m, false); err != nil || !res.Updated || content(t, gui) != string(mz("new-gui")) {
+		t.Fatalf("not put back: %+v %v", res, err)
 	}
 }
 
