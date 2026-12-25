@@ -88,7 +88,13 @@ case "$(cd "$(dirname "$KEY")" && pwd -P)/" in "$REPO"/*) die "the signing key m
 command -v go >/dev/null || die "go not found"
 if [ "$SKIPUI" = 0 ]; then make -C "$AGENT" ui; fi
 rm -rf "$AGENT/bin/foxsync-linux-"* "$AGENT/bin/foxsync-windows-amd64.exe" "$AGENT/bin/foxsyncw-windows-amd64.exe"
+# the Windows programs' version resource (DESIGN section 90): for this version only, so it is removed again, also after
+# an error, and no later build picks it up
+SYSO="$AGENT/cmd/foxsync/rsrc_windows_amd64.syso"
+trap 'rm -f "$SYSO"' EXIT
+(cd "$AGENT" && go run ./cmd/foxsync/gen "$VERSION") || die "could not write the Windows version resource"
 make -C "$AGENT" cross VERSION="$VERSION" MIN_FLOOR="$MIN_VERSION"   # the floor is compiled into the binaries too
+rm -f "$SYSO"
 
 OUT="$DIST/agent"
 rm -rf "$OUT"; mkdir -p "$OUT/$VERSION"
