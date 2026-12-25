@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { fingerprint, fingerprintMatches, sha256 } from "../src/fingerprint.ts";
 import { diffLines, hunks, splitLines } from "../src/diff.ts";
-import { attentionCount, calmLine, missingKeys, problems, sortProfiles, stateInfo, tabTitle, variantState } from "../src/derive.ts";
+import { attentionCount, calmLine, cardStates, worstState, missingKeys, problems, sortProfiles, stateInfo, tabTitle, variantState } from "../src/derive.ts";
 import { parseLog, parseLogLine } from "../src/logparse.ts";
 import { friendlyError } from "../src/errors.ts";
 import { resolveWithRetry } from "../src/resolveRetry.ts";
@@ -221,6 +221,34 @@ t("overview calm line: 'in sync' only when no computer has changes waiting", () 
   n++;
   console.log("  ok: a stale resolve is retried once on the re-read snapshot");
 }
+
+t("worstState: the worst over all computers, for every pair of states", () => {
+  const p = { id: "p", name: "Work", layers: { common: { head: "h" } } };
+  const now = 100 * 86_400_000;
+  const dev = (id, seen = now) => ({ id, name: id, last_seen_at: seen });
+  const v = { conflicts: { conflicts: 1 }, guard: { guard: { flagged: true } }, pending: { pending_remote: true }, never: { last_push_at: null }, open: { in_use: true }, synced: {} };
+  const row = (state, id) => ({ device: dev(id), v: { conflicts: 0, guard: null, pending_remote: false, in_use: false, last_push_at: 1, ...v[state === "conflict" ? "conflicts" : state] }, state });
+  const rank = ["conflict", "guard", "pending", "never", "open", "synced"];
+  const want = { conflict: "Conflict on", guard: "Opened in the wrong browser", pending: "Changes waiting to apply", never: "A computer has not uploaded yet", open: "In sync", synced: "In sync" };
+  for (const a of rank)
+    for (const b of rank) {
+      const worst = rank[Math.min(rank.indexOf(a), rank.indexOf(b))];
+      const got = worstState([row(a, "d1"), row(b, "d2")], p, { now }).label;
+      assert.ok(got.startsWith(want[worst]), `${a}+${b}: ${got}`);
+    }
+  assert.equal(worstState([row("conflict", "d1"), row("conflict", "d2")], p, { now }).label, "Conflict on 2 computers");
+  // "locked" beats "in sync", and a conflict beats "locked" while both are said
+  assert.equal(worstState([row("synced", "d1")], p, { locked: true, now }).label, "Locked here");
+  assert.deepEqual(cardStates([row("conflict", "d1")], p, { locked: true, now }).map((h) => h.label), ["Conflict on 1 computer", "Locked here"]);
+  assert.equal(worstState([row("synced", "d1")], p, { paused: "account", now }).label, "Paused");
+  assert.equal(worstState([row("synced", "d1")], p, { paused: "here", now }).label, "Paused on this computer");
+  assert.equal(worstState([row("synced", "d1")], p, { unlinked: true, now }).label, "Not linked on this computer");
+  const old = { ...row("synced", "d1"), device: dev("d1", now - 21 * 86_400_000) };
+  assert.equal(worstState([old, row("synced", "d2")], p, { now }).label, "A computer not seen for 21 days");
+  // no computers
+  assert.equal(worstState([], p, { now }).label, "No computer reports it");
+  assert.equal(worstState([], { id: "p", name: "Work", layers: { common: { head: null } } }, { now }).label, "Nothing uploaded yet");
+});
 
 t("cutText never splits an emoji or an accented letter", () => {
   assert.equal(cutText("ab\u{1F98A}cd", 3), "ab\u{1F98A}");

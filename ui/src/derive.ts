@@ -96,6 +96,69 @@ export function health(rows: VRow[], p: ProfileInfo): Health {
   return { level: "ok", label: "In sync", tip: "Every computer that has this profile has uploaded and applied the latest changes." };
 }
 
+/** What the overview knows about a profile beyond its rows. */
+export interface CardContext {
+  /** this computer does not have the profile's key */
+  locked?: boolean;
+  /** the folder here is not linked to the restored profile */
+  unlinked?: boolean;
+  /** syncing is paused: on this computer, or for the whole account */
+  paused?: "here" | "account" | null;
+  now?: number;
+}
+
+const onComputers = (n: number) => `on ${n} computer${n === 1 ? "" : "s"}`;
+const computersIn = (rows: VRow[], state: VState) => new Set(rows.filter((r) => r.state === state).map((r) => r.device.id)).size;
+
+/** Whole days since a computer was last seen, when that is long enough to be worth saying. */
+export function staleDays(d: DeviceInfo, now = Date.now()): number | null {
+  return d.last_seen_at && now - d.last_seen_at > STALE_DAYS * DAY ? Math.floor((now - d.last_seen_at) / DAY) : null;
+}
+
+/**
+ * Everything a closed profile card has to say, worst first. Never empty: "In sync" only when nothing else holds.
+ * Built on health(); adds what is not a property of the computers' reports alone.
+ */
+export function cardStates(rows: VRow[], p: ProfileInfo, ctx: CardContext = {}): Health[] {
+  const bad: Health[] = [];
+  const warn: Health[] = [];
+  const conflicts = computersIn(rows, "conflict");
+  if (conflicts) bad.push({ level: "bad", label: `Conflict ${onComputers(conflicts)}`, tip: "Both sides changed the same thing. Open Conflicts to choose." });
+  const wrong = computersIn(rows, "guard");
+  if (wrong) bad.push({ level: "bad", label: `Opened in the wrong browser ${onComputers(wrong)}`, tip: "A computer opened this profile in the other browser than the one it is linked to." });
+  if (ctx.locked) warn.push({ level: "warn", label: "Locked here", tip: "This computer does not have the key of this profile, so it is skipped here." });
+  if (ctx.unlinked) warn.push({ level: "warn", label: "Not linked on this computer", tip: "This profile was deleted and restored. The folder here is not linked to it any more: press Link again above." });
+  if (ctx.paused)
+    warn.push({
+      level: "warn",
+      label: ctx.paused === "here" ? "Paused on this computer" : "Paused",
+      tip: ctx.paused === "here" ? "Nothing is uploaded or downloaded on this computer until you resume." : "Syncing is paused for the whole account.",
+    });
+  const stale = new Map<string, number>();
+  for (const r of rows) {
+    const days = staleDays(r.device, ctx.now);
+    if (days !== null) stale.set(r.device.id, days);
+  }
+  if (stale.size) {
+    const days = Math.max(...stale.values());
+    warn.push({
+      level: "warn",
+      label: stale.size === 1 ? `A computer not seen for ${days} days` : `${stale.size} computers not seen for up to ${days} days`,
+      tip: "Changes made there since then are not on the server.",
+    });
+  }
+  const h = health(rows, p);
+  // conflicts and the wrong browser are counted above
+  if (h.level === "warn" && !ctx.unlinked) warn.push(h);
+  const out = [...bad, ...warn];
+  return out.length ? out : [{ level: "ok", label: "In sync", tip: "Every computer that has this profile has uploaded and applied the latest changes." }];
+}
+
+/** The one worst state over all computers of a profile. */
+export function worstState(rows: VRow[], p: ProfileInfo, ctx: CardContext = {}): Health {
+  return cardStates(rows, p, ctx)[0]!;
+}
+
 export interface Problem {
   id: string;
   level: "bad" | "warn" | "info";
@@ -253,11 +316,11 @@ export function lastSync(rows: VRow[]): number | null {
 export type SortKey = "name" | "sync" | "status";
 const LEVEL_RANK = { bad: 0, warn: 1, ok: 2 } as const;
 /** Name: A to Z. Last sync: newest first, never last. Status: problems first, then by name. */
-export function sortProfiles<T extends { p: ProfileInfo; rows: VRow[] }>(list: T[], by: SortKey): T[] {
+export function sortProfiles<T extends { p: ProfileInfo; rows: VRow[]; level?: Level }>(list: T[], by: SortKey): T[] {
   const byName = (a: T, b: T) => a.p.name.localeCompare(b.p.name, undefined, { sensitivity: "base" });
   const out = [...list];
   if (by === "sync") out.sort((a, b) => (lastSync(b.rows) ?? 0) - (lastSync(a.rows) ?? 0) || byName(a, b));
-  else if (by === "status") out.sort((a, b) => LEVEL_RANK[health(a.rows, a.p).level] - LEVEL_RANK[health(b.rows, b.p).level] || byName(a, b));
+  else if (by === "status") out.sort((a, b) => LEVEL_RANK[a.level ?? health(a.rows, a.p).level] - LEVEL_RANK[b.level ?? health(b.rows, b.p).level] || byName(a, b));
   else out.sort(byName);
   return out;
 }
