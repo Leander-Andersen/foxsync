@@ -373,6 +373,8 @@ export async function commit(req: Request, env: Env, dev: DeviceCtx, pid: string
   // Everything a snapshot references must be a blob of this account.
   if ((await notOwned(env, dev.accountId, [manifest])) > 0) throw new HttpError(422, "manifest_blob_missing");
   if ((await notOwned(env, dev.accountId, [...new Set(blobs as string[])])) > 0) throw new HttpError(422, "blob_not_owned");
+  // an upload is a use of the profile's key: remembered after retention has folded the version away (DESIGN section 93)
+  await env.DB.prepare("INSERT OR IGNORE INTO key_signs (key_id, device_id) SELECT key_id, ?2 FROM profiles WHERE id = ?1 AND key_id IS NOT NULL").bind(pid, dev.id).run();
   const res: CommitResult = await profileStub(env, pid).commit({
     profileId: pid,
     layer,

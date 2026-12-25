@@ -45,6 +45,8 @@ interface Ctx {
   url: URL;
   p: Params;
   dev: DeviceCtx;
+  /** to go on working after the answer */
+  ctx?: ExecutionContext;
   user: UserCtx;
   acc: AccountInfo;
 }
@@ -73,7 +75,7 @@ add("POST", "/api/enroll/poll", "public", (c) => enrollPoll(c.req, c.env));
 add("POST", "/api/token", "public", (c) => tokenExchange(c.req, c.env));
 
 // ---- device (bearer token; everything inside the device's account) ----
-add("GET", "/api/me", "device", (c) => K.me(c.env, c.dev));
+add("GET", "/api/me", "device", (c) => K.me(c.env, c.dev, c.ctx));
 add("POST", "/api/keys", "device", (c) => K.createFirstKey(c.req, c.env, c.dev));
 add("POST", "/api/keys/:kid/verifier", "device", (c) => K.setKeyVerifier(c.req, c.env, c.dev, c.p.kid!));
 add("POST", "/api/keys/:kid/endorsements", "device", (c) => K.putEndorsement(c.req, c.env, c.dev, c.p.kid!));
@@ -252,7 +254,7 @@ async function serveApp(c: { req: Request; env: Env; url: URL }): Promise<Respon
   return c.env.ASSETS.fetch(new Request(u, { method: c.req.method, headers: c.req.headers }));
 }
 
-async function route(req: Request, env: Env): Promise<Response> {
+async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname;
 
@@ -288,7 +290,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (r.scope !== "public" && r.scope !== "device") throw new HttpError(404, "not_found");
   let dev = null as unknown as DeviceCtx;
   if (r.scope === "device") dev = await authDevice(req, env);
-  const res = await r.handler({ req, env, url, p, dev, user: null as unknown as UserCtx, acc: null as unknown as AccountInfo });
+  const res = await r.handler({ req, env, url, p, dev, ctx, user: null as unknown as UserCtx, acc: null as unknown as AccountInfo });
   // every device response says which version the administrator wants this computer to run (DESIGN section 49)
   return r.scope === "device" ? T.withTargetHeaders(env, res, undefined, T.deviceChannel(dev.updateChannel, req.headers.get("user-agent")), true) : res;
 }
@@ -308,11 +310,11 @@ function finish(res: Response, isApi: boolean, pathname = ""): Response {
 }
 
 export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async fetch(req: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const pn = new URL(req.url).pathname;
     const isApi = pn.startsWith("/api/") || pn.startsWith("/app/api/");
     try {
-      return finish(await route(req, env), isApi, pn);
+      return finish(await route(req, env, ctx), isApi, pn);
     } catch (e) {
       if (e instanceof HttpError) {
         const headers: Record<string, string> = {};
