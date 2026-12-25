@@ -33,14 +33,15 @@ function Web() {
   const [done, setDone] = useState<{ kept: boolean } | null>(null);
   const [attempt, setAttempt] = useState(0);
 
-  const run = async (name?: string, without?: string[]) => {
+  // `kept`: another key of the account stays. Told from before the deletion: a waiting computer can have made the new
+  // key by the time the page looks again.
+  const run = async (kept: boolean, name?: string, without?: string[]) => {
     setWorking(true);
     setError(null);
     try {
       let r = await purgeApi.startOver(name, without);
       while (r.running) r = await purgeApi.startOver();
-      const after = await purgeApi.startOverStatus();
-      setDone({ kept: after.has_key });
+      setDone({ kept });
       await refresh();
     } catch (e) {
       setError(message(e));
@@ -52,12 +53,12 @@ function Web() {
   };
   // a start over that was interrupted (page closed, connection lost) goes on by itself
   useEffect(() => {
-    if (q.data?.running && !working && !done && !error) void run();
+    if (q.data?.running && !working && !done && !error) void run(q.data.has_key);
   }, [q.data?.running]);
 
   if (done) {
     return (
-      <div data-testid="new-key-done">
+      <div class="newkey" data-testid="new-key-done">
         <Banner level="ok" title="The old synced data is deleted">
           {done.kept ? (
             "Profiles under your other key are as they were."
@@ -73,12 +74,12 @@ function Web() {
   const s = q.data;
   if (working || s?.running) {
     return (
-      <div data-testid="new-key-working">
+      <div class="newkey" data-testid="new-key-working">
         <Banner level="info" title="Deleting the old synced data">
           {error ? (
             <>
               {error}{" "}
-              <button class="btn sm" onClick={() => void run()}>
+              <button class="btn sm" onClick={() => void run(!!s?.has_key)}>
                 Continue
               </button>
             </>
@@ -93,10 +94,10 @@ function Web() {
   }
   if (!s || !s.has_key) return null;
   return (
-    <details class="block" data-testid="new-key" open={!!error}>
+    <details class="block newkey" data-testid="new-key" open={!!error}>
       <summary>Lost your recovery key?</summary>
       <div class="card pad stack">
-        {s.can_start ? <Offer s={s} key={attempt} onStart={(name, without) => void run(name, without)} /> : <NotLost s={s} />}
+        {s.can_start ? <Offer s={s} key={attempt} onStart={(name, without) => void run(s.holders.length > 0, name, without)} /> : <NotLost s={s} />}
         {error && (
           <div role="alert">
             <Banner level="bad" title="Not started">
