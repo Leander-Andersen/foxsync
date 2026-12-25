@@ -1,5 +1,6 @@
 import { bootstrapAdmins, revokeDevice, type UserCtx } from "./auth";
 import { recomputeAccountStmt } from "./quota";
+import { MIN_LIMIT_BYTES } from "./retention";
 import { loadDefaults } from "./retentionConfig";
 import { HttpError, auditStmt, bad, guard, guardedBatch, json, normalizeEmail, parseUlid, readJson, ulid, validName } from "./util";
 
@@ -88,6 +89,8 @@ export async function setQuota(req: Request, env: Env, actor: UserCtx, id: strin
   if (q !== null && (typeof q !== "number" || !Number.isSafeInteger(q) || q < 0 || q > 2 ** 50)) bad("invalid_quota_bytes");
   const prev = await env.DB.prepare("SELECT quota_bytes FROM accounts WHERE id = ?1").bind(id).first<{ quota_bytes: number | null }>();
   if (!prev) throw new HttpError(404, "account_not_found");
+  // as for the default limit: a tiny one would make the next cleanup remove all older versions of the account
+  if (q !== null && q < MIN_LIMIT_BYTES) throw new HttpError(400, "quota_below_100_mib", { min_bytes: MIN_LIMIT_BYTES });
   await env.DB.batch([
     env.DB.prepare("UPDATE accounts SET quota_bytes = ?1 WHERE id = ?2").bind(q, id),
     auditStmt(env, actor.email, "account.quota", id, { quota_bytes: q, previous: prev.quota_bytes }),
