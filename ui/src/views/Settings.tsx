@@ -276,7 +276,7 @@ export function Settings({ status }: { status: LocalStatus | null }) {
                     ) : status && !upd.data.error ? (
                       <Pill level="ok" title="This computer runs the newest published release.">Up to date</Pill>
                     ) : null}
-                    {upd.data.newer && <div class="small muted">Run <code>foxsync update</code>{isLocal() ? ", or use Install under Updates below" : ""}. The background service installs updates itself unless automatic updates are switched off (in the sync schedule above) or the server policy forbids it.</div>}
+                    {upd.data.newer && <div class="small muted" data-testid="update-hint">{isLocal() ? "Use Install under Updates below once it is offered there" : "Each computer can install it from its own foxsync page, under Settings"} (command: <code>foxsync update</code>). The background service installs updates itself unless automatic updates are switched off (in the sync schedule above) or the server policy forbids it.</div>}
                   </>
                 )}
                 {upd.data?.error && <span class="muted small">{upd.data.error}</span>}
