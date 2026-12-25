@@ -113,6 +113,15 @@ func TestUninstallForgetRevoked(t *testing.T) {
 	}
 }
 
+func TestProgramFilesOnWindows(t *testing.T) {
+	for n, want := range map[string]bool{"foxsync.exe": true, "FoxsyncW.exe": true, "foxsyncw.exe.prev": true, "foxsync.exe.old-7": true,
+		"foxsync.pair": true, "foxsync.ico": true, "config.json": false, "daemon.log": false, "foxsync.exe.config": false} {
+		if programFile(n, "foxsync.exe") != want {
+			t.Errorf("%s: want %v", n, want)
+		}
+	}
+}
+
 func TestUninstallLeavesOtherPrograms(t *testing.T) {
 	st, bin, _ := setup(t, "http://127.0.0.1:1")
 	outside := filepath.Join(t.TempDir(), "foxsync")

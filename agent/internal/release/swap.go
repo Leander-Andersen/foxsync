@@ -115,7 +115,10 @@ func cleanOld(dir string) {
 // together: the version after a complete update, "updating" while one is in progress (so a crash leaves it behind), and
 // "rolled back" after a rollback. A missing marker (a fresh install) is fine; a marker that is not the target version
 // makes Apply reinstall both files from the manifest.
-const pairMarkerName = "foxsync.pair"
+const pairMarkerName = PairMarker
+
+// PairMarker is that file's name, for the uninstall.
+const PairMarker = "foxsync.pair"
 
 func writePairMarker(dir, v string) {
 	_ = os.WriteFile(filepath.Join(dir, pairMarkerName), []byte(v+"\n"), 0o644)

@@ -19,6 +19,7 @@ import (
 	"foxsync/internal/desktop"
 	"foxsync/internal/paths"
 	"foxsync/internal/platform"
+	"foxsync/internal/release"
 	"foxsync/internal/service"
 	"foxsync/internal/state"
 	"foxsync/internal/tray"
@@ -178,7 +179,7 @@ func programFile(name, base string) bool {
 	}
 	bases := []string{base}
 	if strings.HasSuffix(base, ".exe") {
-		bases = append(bases, platform.GUIName, "foxsync.ico")
+		bases = append(bases, platform.GUIName, "foxsync.ico", release.PairMarker)
 	}
 	for _, b := range bases {
 		if n == b || n == b+".prev" || n == b+".new" || strings.HasPrefix(n, b+".old-") {
