@@ -265,6 +265,8 @@ export interface LocalBackend extends Backend {
   // first-run walkthrough (the same steps as foxsync enroll / unlock / link / push)
   setup(): Promise<SetupState>;
   setupStart(server?: string, name?: string): Promise<void>;
+  /** a computer the server no longer accepts (revoked): a new approval code; its profiles and keys stay */
+  setupAgain(): Promise<void>;
   setupConfirmRecovery(): Promise<void>;
   setupUnlock(recoveryKey: string): Promise<void>;
   /** trust the key the server offered whose check code was typed (the code the sharing computer shows) */
@@ -505,6 +507,9 @@ export function makeLocal(): LocalBackend {
     setup: () => g<SetupState>("setup"),
     async setupStart(server, name) {
       await p("setup/start", { server: server ?? "", name: name ?? "" });
+    },
+    async setupAgain() {
+      await p("setup/again", {});
     },
     async setupConfirmRecovery() {
       await p("setup/recovery-confirm", {});

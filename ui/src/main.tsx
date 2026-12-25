@@ -10,6 +10,10 @@ import "./styles.css";
 
 async function boot() {
   const root = document.getElementById("app")!;
+  // a one-time link pasted into a tab that already shows foxsync only changes the fragment: the browser loads nothing
+  addEventListener("hashchange", () => {
+    if (/[#&]c=[0-9a-f]{32}/.test(location.hash)) location.reload();
+  });
   await adoptToken();
   let cfg;
   try {
