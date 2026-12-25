@@ -53,6 +53,7 @@ unset E2E_USER
 
 echo "##### computer A: two synced profiles, Work and Extra"
 mkprofile $HOMEA .mozilla/firefox abc123.default-release
+echo 'user_pref("browser.startup.homepage", "https://work-of-a.example.org/");' >> $HOMEA/.mozilla/firefox/abc123.default-release/prefs.js
 mkdir -p $HOMEA/.mozilla/firefox/ext222.extra
 echo 'user_pref("browser.startup.homepage", "https://extra.example.org/");' > $HOMEA/.mozilla/firefox/ext222.extra/prefs.js
 printf '\n[Profile1]\nName=extra\nIsRelative=1\nPath=ext222.extra\n' >> $HOMEA/.mozilla/firefox/profiles.ini
@@ -62,6 +63,7 @@ OLD_KEY=$(recovery_of $SCR/enrollA.out)
 $FS link default-release --new "Work" >/dev/null && $FS link ext222.extra --new "Extra" >/dev/null && $FS push >/dev/null
 ACC=$(app_api $ADMIN_EMAIL GET /app/api/session | json_get account.id)
 ACCOUNT=$(app_api $ADMIN_EMAIL GET /app/api/session | json_get account.name)
+WORK=$(python3 -I -c "import json;print([m for m in json.load(open('$HOMEA/.config/foxsync/config.json'))['mappings'] if m['logical_name']=='Work'][0]['logical_id'])")
 EXTRA=$(python3 -I -c "import json;print([m for m in json.load(open('$HOMEA/.config/foxsync/config.json'))['mappings'] if m['logical_name']=='Extra'][0]['logical_id'])")
 check "both profiles are on the server" test "$(profile_names)" = "Extra Work"
 
@@ -86,8 +88,8 @@ app_api $ADMIN_EMAIL POST /app/api/admin/accounts/$ACC/keys/$KID/verifier/reset 
 export FOXSYNC_HOME=$B
 mkprofile $B .mozilla/firefox bbb222.default
 enroll_with_approval $B machine-B --recovery-key "$OLD_KEY" > $SCR/enrollB.out 2>&1 || { sc < $SCR/enrollB.out; bad "B enrolls"; }
-$FS link bbb222.default --to Work > $SCR/linkB.out 2>&1; $FS pull >> $SCR/linkB.out 2>&1
-check "B received Work" grep -q "extra\|example.org" $B/.mozilla/firefox/bbb222.default/prefs.js
+$FS link bbb222.default --to $WORK > $SCR/linkB.out 2>&1; $FS pull >> $SCR/linkB.out 2>&1
+check "B received Work" grep -q "work-of-a" $B/.mozilla/firefox/bbb222.default/prefs.js
 check "B has no copy of the key on the server" test "$(registered $B $KID)" = 0
 page held PG_HELD=machine-A,machine-B PG_TAG=key-held
 revoke $HOMEA
@@ -159,6 +161,7 @@ CODE=$(grep -o 'code:  [A-Z0-9-]*' $SCR/enrollB2.out | awk '{print $2}')
 app_api $ADMIN_EMAIL POST /app/api/enrollments/approve "{\"user_code\":\"$CODE\"}" >/dev/null
 check "B is in the key step" wait_for 20 grep -q "Waiting up to" $SCR/enrollB2.out
 kill -TERM $APID 2>/dev/null; wait $APID 2>/dev/null; APID=
+$FS link --unlink $WORK >/dev/null 2>&1 || true
 $FS link bbb222.default --new "Again" > $SCR/again.out 2>&1; AGAIN=$?
 sc < $SCR/again.out
 check "B cannot make a profile with the key that is gone, and is told to get the new one" bash -c "[ $AGAIN != 0 ] && grep -q 'which this device does not have' $SCR/again.out"
@@ -189,6 +192,9 @@ app_api $ADMIN_EMAIL POST /app/api/enrollments/approve "{\"user_code\":\"$(stage
 is_stage() { [ "$(stage stage)" = "$1" ]; }
 check "the walkthrough goes on to showing a new recovery key" wait_for 30 is_stage recovery
 check "it is another key again" test "$(stage recovery_key)" != "$NEW_KEY" -a -n "$(stage recovery_key)"
+GONE=$(local_api GET deleted-profiles); echo "local deleted-profiles: $GONE"
+check "there are tombstones" test "$(db d1 "select count(*) from removed_profiles")" != 0
+check "the local app lists no profile that is removed for good" python3 -I -c 'import json,sys; sys.exit(0 if json.loads(sys.argv[1])["profiles"]==[] else 1)' "$GONE"
 export FOXSYNC_HOME=$O
 check "the other account still syncs" bash -c "$FS push >$SCR/pushO.out 2>&1 && $FS pull >>$SCR/pushO.out 2>&1"
 finish
