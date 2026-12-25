@@ -132,7 +132,9 @@ func ActivateTheme(dir, id string) (changed bool, err error) {
 	pp := filepath.Join(dir, "prefs.js")
 	m := prefs.Map{}
 	mode := fs.FileMode(0o600)
-	if b, err := os.ReadFile(pp); err == nil {
+	if b, err := fsutil.ReadIfThere(pp); err != nil {
+		return changed, err
+	} else if b != nil {
 		m, _, _ = prefs.Parse(b)
 		if fi, err := os.Stat(pp); err == nil {
 			mode = fi.Mode().Perm()

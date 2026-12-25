@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -566,6 +567,10 @@ func (e *Engine) resolveConflicts(ctx context.Context, lid, layer, headEcho stri
 		}
 		if n == 0 {
 			return nil, &StaleError{Msg: "those conflicts are already resolved"}
+		}
+		if man.Bookmarks != nil && slices.ContainsFunc(decided, func(c snapshot.ConflictEntry) bool { return c.Kind == "bookmark" }) {
+			// only after every pick: one swap may remove a folder another one fills, or two may move folders into each other
+			merge.FixTree(man.Bookmarks)
 		}
 		swapUnits(man, decided)
 		man.Decided = merge.UnionDecided(man.Decided, decided)

@@ -300,6 +300,29 @@ func (p *Policy) ClassifyForBackup(rel string) Result {
 	return Result{Target: Exclude}
 }
 
+// Reach is the layer of what a link at rel may stand for: the file of that name, or files below a folder of that name;
+// Exclude when the policy syncs neither.
+func (p *Policy) Reach(rel string) string {
+	if r := p.ClassifyFile(rel); r.Target != Exclude {
+		return r.Target
+	}
+	if PasswordManagerPath(rel) || p.PruneDir(rel) {
+		return Exclude
+	}
+	d := strings.ToLower(rel) + "/"
+	for i := range p.Rules {
+		e := &p.Rules[i]
+		if e.kind != "file" || e.Target == Exclude {
+			continue
+		}
+		lp := strings.ToLower(literalPrefix(e.glob))
+		if strings.HasPrefix(lp, d) || lp != "" && strings.HasSuffix(e.glob, "**") && strings.HasPrefix(d, lp) {
+			return e.Target
+		}
+	}
+	return Exclude
+}
+
 // Named says whether something says what a profile file is: a hard exclusion or a file rule other than the catch-all
 // "file:**". What is not named is not synced, and doctor lists it so that new browser files are noticed (section 72).
 func (p *Policy) Named(rel string) bool {

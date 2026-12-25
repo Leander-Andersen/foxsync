@@ -230,6 +230,9 @@ func (m *merger) bookmarks(b, l, r *places.Tree) *places.Tree {
 	return out
 }
 
+// FixTree repairs a tree after single bookmarks were swapped in it, the way a merge does.
+func FixTree(t *places.Tree) { fixTree(t) }
+
 // fixTree repairs what independent per-guid merging can break: children of a deleted folder
 // (moved to unfiled), parents that are not folders, cycles, and gaps/duplicates in positions.
 func fixTree(t *places.Tree) {

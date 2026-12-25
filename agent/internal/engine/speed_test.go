@@ -223,6 +223,12 @@ func TestSpeed(t *testing.T) {
 		}
 		return o.Err
 	})
+	time.Sleep(2100 * time.Millisecond)
+	if err := os.WriteFile(filepath.Join(ma.Path, "chrome", "userChrome.css"), []byte("/* one line */"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run("one line, sending", func() error { return a.SyncProfile(ctx, ma).Err })
+	run("one line, receiving", func() error { return b.SyncProfile(ctx, mb).Err })
 }
 
 // watchWork says where the sync itself (not its helpers) spends the time: it looks at the test's goroutine every few

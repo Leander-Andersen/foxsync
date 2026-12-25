@@ -12,6 +12,7 @@ import (
 
 	"foxsync/internal/api"
 	"foxsync/internal/discover"
+	"foxsync/internal/fsutil"
 	"foxsync/internal/places"
 	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
@@ -291,7 +292,7 @@ func (e *Engine) syncProfile(ctx context.Context, m state.Mapping) SyncOutcome {
 // repairBookmarkCounts keeps the browser from throwing away bookmarks that an earlier version wrote (DESIGN section 82).
 func (e *Engine) repairBookmarkCounts(m state.Mapping) {
 	p := filepath.Join(m.Path, "places.sqlite")
-	if _, err := os.Stat(p); err != nil {
+	if _, err := os.Stat(p); err != nil || fsutil.LinkAt(m.Path, "places.sqlite") != "" {
 		return
 	}
 	switch n, err := places.RepairCounts(p); {

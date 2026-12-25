@@ -18,6 +18,7 @@ var windowsPaths = runtime.GOOS == "windows"
 // tokenisePaths replaces the profile folder dir inside the JSON document b with ProfileToken.
 func tokenisePaths(b []byte, dir string) []byte {
 	if !windowsPaths {
+		b = bytes.ReplaceAll(b, []byte("file://"+uriPath(dir)), []byte("file://"+ProfileToken)) // a space is %20 there
 		return bytes.ReplaceAll(b, []byte(dir), []byte(ProfileToken))
 	}
 	// the URI as Firefox writes it (spaces as %20) and, to be safe, unescaped
@@ -35,6 +36,7 @@ func tokenisePaths(b []byte, dir string) []byte {
 // untokenisePaths is the inverse: ProfileToken back to the local folder dir, in the form each place needs.
 func untokenisePaths(b []byte, dir string) []byte {
 	if !windowsPaths {
+		b = bytes.ReplaceAll(b, []byte("file://"+ProfileToken), []byte("file://"+uriPath(dir)))
 		return bytes.ReplaceAll(b, []byte(ProfileToken), []byte(dir))
 	}
 	b = bytes.ReplaceAll(b, []byte("file://"+ProfileToken), []byte("file://"+winURIPath(dir)))
@@ -48,8 +50,11 @@ func untokenisePaths(b []byte, dir string) []byte {
 
 // winURIPath: C:\Users\Alice Smith -> /C:/Users/Alice%20Smith (the path part of the file URI Firefox writes).
 func winURIPath(dir string) string {
-	return (&url.URL{Path: "/" + strings.ReplaceAll(dir, `\`, "/")}).EscapedPath()
+	return uriPath("/" + strings.ReplaceAll(dir, `\`, "/"))
 }
+
+// uriPath is a path as Firefox writes it in a file URI.
+func uriPath(p string) string { return (&url.URL{Path: p}).EscapedPath() }
 
 // jsonEscape returns s as it appears inside a JSON string (without the quotes).
 func jsonEscape(s string) string {
