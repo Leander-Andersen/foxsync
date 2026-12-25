@@ -20,6 +20,7 @@ import (
 	"foxsync/internal/policy"
 	"foxsync/internal/service"
 	"foxsync/internal/state"
+	"foxsync/internal/textsafe"
 )
 
 var (
@@ -153,7 +154,7 @@ func needKey(err error) *engine.NeedKeyError {
 func oneLine(s string) string {
 	s = strings.ReplaceAll(s, "\n", " ")
 	if len(s) > 400 {
-		s = s[:400] + "…"
+		s = textsafe.Cut(s, 400) + "…"
 	}
 	return s
 }

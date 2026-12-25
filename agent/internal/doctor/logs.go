@@ -113,7 +113,7 @@ func lastProblem(lines []logLine, m state.Mapping, now time.Time) string {
 func shortMsg(s string) string {
 	s = textsafe.Clean(s)
 	if len(s) > 100 {
-		s = s[:100] + "..."
+		s = textsafe.Cut(s, 100) + "..."
 	}
 	return s
 }

@@ -523,7 +523,7 @@ func matchLegacyKey(ctx context.Context, client *api.Client, profiles []api.Prof
 func sanitize(err error) string {
 	s := err.Error()
 	if len(s) > 200 {
-		s = s[:200]
+		s = textsafe.Cut(s, 200)
 	}
 	return s
 }
