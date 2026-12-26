@@ -55,6 +55,10 @@ curl -fsSL https://foxsync.isame12.no/doctor.sh | sh
 irm https://foxsync.isame12.no/doctor.ps1 | iex
 ```
 
+## Diagnostics
+
+If your server has it, foxsync asks once whether it may tell the server's administrator when something fails: which step, an error code from a fixed list, how often, the foxsync and system version, and rounded numbers such as how long it took. It never sends error messages, names, folders, addresses, sites or keys, and sends nothing before you say yes. Change your answer in Settings or with `foxsync diagnostics on|off`; saying no deletes what was sent, and everything is deleted after 14 days anyway. `foxsync diagnostics show` shows exactly what left your computer.
+
 ## GUI
 
 - Web app, `https://foxsync.isame12.no/app/` (behind Cloudflare Access): devices, history,

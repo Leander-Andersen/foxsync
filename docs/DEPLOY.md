@@ -254,6 +254,14 @@ The temporary developer diagnostics channel of 0.3.3 is gone from the agent and 
 `0013_drop_diag.sql` drops its table on the first request after the deploy. Agents older than 0.10.9 still try to send
 once per run: the Worker answers 404 and those agents stop sending until they restart (no errors are shown).
 
+## Diagnostics (optional)
+
+The module of [section 101](design/101-diagnostics.md) has its own database. Without it nothing is asked, shown or sent.
+
+1. `npx wrangler d1 create foxsync-diag --jurisdiction eu` (in `worker/`).
+2. In `worker/wrangler.toml`, uncomment the `DIAG_DB` block and put the printed id in it.
+3. Deploy. The Worker makes its tables itself; Admin, Diagnostics then has the switch for the whole server.
+
 ## Appendix: local check without touching Cloudflare
 
 `cd agent && FOXSYNC_E2E_DIR=<scratch> FOXSYNC_BIN=$PWD/bin/foxsync bash scripts/e2e-all.sh [--quick]` runs
