@@ -218,7 +218,7 @@ export async function beginStartOver(env: Env, accountId: string, actorEmail: st
  * A blob leaves the list only when its object is dealt with, so only this account's own marks are ever finished here.
  * Returns how many left the list; fewer than given: another finisher has them just now.
  */
-export async function releaseBlobs(env: Env, accountId: string, ids: string[]): Promise<number> {
+export async function releaseBlobs(env: Env, accountId: string, ids: string[], giveBack = false): Promise<number> {
   const list = JSON.stringify(ids);
   // some snapshot (of the profiles `join` allows) names the blob in `col`
   const named = (col: string, join = "") =>
@@ -235,7 +235,7 @@ export async function releaseBlobs(env: Env, accountId: string, ids: string[]): 
     ).bind(list),
     env.DB.prepare(unfinished).bind(list),
   ]);
-  await finishBlobs(env, (marked!.results as { id: string }[]).map((r) => r.id));
+  await finishBlobs(env, (marked!.results as { id: string }[]).map((r) => r.id), {}, giveBack);
   const r = await env.DB.prepare(`DELETE FROM key_reset_blobs WHERE account_id = ?2 AND blob_id IN (SELECT value FROM json_each(?1)) AND blob_id NOT IN (${unfinished})`)
     .bind(list, accountId)
     .run();
