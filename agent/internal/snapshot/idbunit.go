@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/json"
-	"fmt"
 	"io"
 	"io/fs"
 	"net/url"
@@ -65,8 +64,8 @@ func (s *Staged) olderStorage(profileDir string, files map[string]*StagedFile) e
 		}
 		var changed []*StagedFile
 		if db := staged[""]; db != nil {
-			before := sizesAndTimes(staged)
-			ok, _, err := OlderIDB(db.StagePath, get)
+			rewritten := map[string]bool{}
+			ok, _, err := olderIDB(db.StagePath, get, func(p string) { rewritten[p] = true })
 			if err != nil {
 				// the copy may be half translated: nothing of the database goes into this snapshot, the base's is carried
 				s.skip(dbRel, db.Target, "could not be brought to the older database format: "+oneLineReason(err))
@@ -76,9 +75,8 @@ func (s *Staged) olderStorage(profileDir string, files map[string]*StagedFile) e
 				continue
 			}
 			if ok {
-				after := sizesAndTimes(staged)
 				for id, f := range staged {
-					if id == "" || after[id] != before[id] {
+					if id == "" || rewritten[f.StagePath] {
 						changed = append(changed, f)
 					}
 				}
@@ -105,16 +103,6 @@ func (s *Staged) olderStorage(profileDir string, files map[string]*StagedFile) e
 		}
 	}
 	return nil
-}
-
-func sizesAndTimes(m map[string]*StagedFile) map[string]string {
-	out := map[string]string{}
-	for id, f := range m {
-		if fi, err := os.Stat(f.StagePath); err == nil {
-			out[id] = fmt.Sprint(fi.Size(), fi.ModTime().UnixNano())
-		}
-	}
-	return out
 }
 
 func readOnlyDB(path string) (*sql.DB, error) {
