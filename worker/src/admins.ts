@@ -1,6 +1,6 @@
 // Who is a global administrator: the list, add, remove.
 import { bootstrapAdmins, type UserCtx } from "./auth";
-import { HttpError, json, normalizeEmail, readJson, ulid } from "./util";
+import { HttpError, auditIfChangedStmt, json, normalizeEmail, readJson } from "./util";
 
 type Row = Record<string, unknown>;
 
@@ -21,9 +21,7 @@ export async function addAdmin(req: Request, env: Env, actor: UserCtx): Promise<
   const now = Date.now();
   const [r] = await env.DB.batch([
     env.DB.prepare("INSERT OR IGNORE INTO admins (email, added_by, added_at) VALUES (?1, ?2, ?3)").bind(email, actor.email, now),
-    env.DB.prepare(
-      "INSERT INTO audit_log (id, at, actor_email, action, target, detail) SELECT ?1, ?2, ?3, 'admin.add', ?4, NULL WHERE changes() = 1",
-    ).bind(ulid(now), now, actor.email, email),
+    auditIfChangedStmt(env, actor.email, "admin.add", email),
   ]);
   return json({ ok: true, added: (r?.meta.changes ?? 0) === 1 }, (r?.meta.changes ?? 0) === 1 ? 201 : 200);
 }
@@ -35,9 +33,7 @@ export async function removeAdmin(env: Env, actor: UserCtx, rawEmail: string): P
   // Atomic last-admin rule: without a bootstrap admin the last DB admin stays.
   const [r] = await env.DB.batch([
     env.DB.prepare("DELETE FROM admins WHERE email = ?1 AND (?2 = 1 OR (SELECT COUNT(*) FROM admins) > 1)").bind(email, boot.size > 0 ? 1 : 0),
-    env.DB.prepare(
-      "INSERT INTO audit_log (id, at, actor_email, action, target, detail) SELECT ?1, ?2, ?3, 'admin.remove', ?4, NULL WHERE changes() = 1",
-    ).bind(ulid(), Date.now(), actor.email, email),
+    auditIfChangedStmt(env, actor.email, "admin.remove", email),
   ]);
   if ((r?.meta.changes ?? 0) === 1) return json({ ok: true });
   const exists = await env.DB.prepare("SELECT 1 AS x FROM admins WHERE email = ?1").bind(email).first();

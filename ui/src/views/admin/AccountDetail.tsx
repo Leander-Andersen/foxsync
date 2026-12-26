@@ -5,9 +5,11 @@ import { Email } from "../../email";
 import { remote, toast, useAsync } from "../../store";
 import type { AdminAccount } from "../../adminapi/accounts";
 import type { UpdateChannel } from "../../types";
-import { ConfirmDialog, Crumbs, ErrorBox, Loading, PageHead, Pill, Time, useAction } from "../../ui";
+import { Banner, ConfirmDialog, Crumbs, ErrorBox, Loading, PageHead, Pill, Time, useAction } from "../../ui";
 import { KeyId } from "../Account";
+import { AccountState } from "./Accounts";
 import { MergeDialog } from "./Merge";
+import { DeleteAccount } from "./Deletion";
 
 const adm = () => remote().admin;
 
@@ -151,8 +153,11 @@ export function AccountDetail({ id }: { id: string }) {
   return (
     <>
       <PageHead title={a.name} crumbs={[{ label: "Admin", href: "#/admin" }, { label: "Accounts", href: "#/admin/accounts" }, { label: a.name }]} sub={<>Created {absTime(a.created_at).slice(0, 10)}. Id <code>{a.id}</code></>}>
-        {disabled ? <Pill level="bad">Disabled</Pill> : <span class="muted small">Active</span>}
-        {disabled ? (
+        <AccountState a={a} />
+        <a class="btn" href={`#/admin/audit?account=${a.id}&range=all`}>
+          Activity
+        </a>
+        {a.deleting_at ? null : disabled ? (
           <button class="btn" onClick={toggle} disabled={act.busy}>
             Enable account
           </button>
@@ -161,11 +166,23 @@ export function AccountDetail({ id }: { id: string }) {
             Disable account…
           </button>
         )}
-        <button class="btn" onClick={() => setDlg("merge")}>
-          Merge another account into this one…
-        </button>
+        {!a.deleting_at && (
+          <button class="btn" onClick={() => setDlg("merge")}>
+            Merge another account into this one…
+          </button>
+        )}
       </PageHead>
       {act.error && <ErrorBox error={act.error} what="That did not work" />}
+      {a.deleting_at && (
+        <Banner level="warn" title="This account is being deleted">
+          Nothing can be added to it. It disappears from the list when the deletion is done.
+        </Banner>
+      )}
+      {a.backup_group && (
+        <p class="small muted">
+          Backup group: <strong>{a.backup_group.name}</strong>
+        </p>
+      )}
 
       <section class="block" aria-label="Emails">
         <header>
@@ -302,6 +319,8 @@ export function AccountDetail({ id }: { id: string }) {
           </dl>
         </div>
       </section>
+
+      <DeleteAccount accountId={a.id} />
 
       {resetKey && (
         <ConfirmDialog

@@ -5,7 +5,8 @@ CREATE TABLE mail_settings (
   id INTEGER PRIMARY KEY CHECK (id = 1), host TEXT NOT NULL, port INTEGER NOT NULL CHECK (port IN (465, 587)),
   username TEXT NOT NULL, password_box TEXT NOT NULL, from_name TEXT NOT NULL, from_address TEXT NOT NULL,
   per_minute INTEGER NOT NULL DEFAULT 20, per_day INTEGER NOT NULL DEFAULT 500,
-  last_test_at INTEGER, last_test_error TEXT, updated_at INTEGER NOT NULL, updated_by TEXT
+  last_test_at INTEGER, last_test_error TEXT, updated_at INTEGER NOT NULL, updated_by TEXT,
+  per_hour INTEGER NOT NULL DEFAULT 200, lease_until INTEGER, queue_error TEXT
 );
 CREATE TABLE invites (
   email TEXT PRIMARY KEY, alias TEXT, name TEXT,

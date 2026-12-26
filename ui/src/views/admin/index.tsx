@@ -15,6 +15,7 @@ import { Signups } from "./Signups";
 import { Default } from "./backup/Default";
 import { Groups } from "./backup/Groups";
 import { Profiles } from "./backup/Profiles";
+import { useWaitingSignups } from "./waiting";
 
 interface Item {
   /** the address below #/admin/ */
@@ -54,7 +55,7 @@ const MENU: { heading: string; items: Item[] }[] = [
   {
     heading: "Server",
     items: [
-      { page: "mail", label: "Mail", hidden: true },
+      { page: "mail", label: "Mail" },
       { page: "audit", label: "Audit log" },
     ],
   },
@@ -89,6 +90,8 @@ export function Admin({ parts }: { parts: string[] }) {
 /** A list on the left; on narrow screens one select (styles/admin.css shows one of the two). */
 function AdminNav({ page }: { page: string }) {
   const listed = SHOWN.some((g) => g.items.some((i) => i.page === page));
+  const waiting = useWaitingSignups(page);
+  const count = (p: string) => (p === "signups" ? waiting : 0);
   return (
     <>
       <nav class="admin-nav" aria-label="Administration">
@@ -100,6 +103,11 @@ function AdminNav({ page }: { page: string }) {
                 <li key={i.page}>
                   <a href={"#/admin/" + i.page} aria-current={page === i.page ? "page" : undefined}>
                     {i.label}
+                    {count(i.page) > 0 && (
+                      <span class="badge" aria-label={`, ${count(i.page)} waiting`}>
+                        {count(i.page)}
+                      </span>
+                    )}
                   </a>
                 </li>
               ))}
@@ -120,6 +128,7 @@ function AdminNav({ page }: { page: string }) {
               {g.items.map((i) => (
                 <option key={i.page} value={i.page}>
                   {i.label}
+                  {count(i.page) > 0 ? ` (${count(i.page)} waiting)` : ""}
                 </option>
               ))}
             </optgroup>

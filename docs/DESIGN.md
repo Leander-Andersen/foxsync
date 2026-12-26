@@ -104,3 +104,5 @@ free number, its own file and a line here.
 - 93: [Deleted profiles are removed for good, and starting over with a new key](design/93-deleted-for-good-and-a-new-key.md)
 - 94: [Overview: closed profile cards](design/94-overview-cards.md)
 - 95: [Deleting an account completely](design/95-delete-account.md)
+- 96: [Accounts, sign-up requests and the audit log with many people](design/96-accounts-and-audit-log.md)
+- 98: [Mail (SMTP)](design/98-mail.md)

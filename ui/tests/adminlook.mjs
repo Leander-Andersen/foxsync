@@ -49,7 +49,7 @@ const PAGES = [
   ["backup/groups", "Backup groups", null],
   ["mail", "Mail", null],
 ];
-const LISTED = ["Accounts", "Sign-up requests", "Admins", "Pending codes", "Updates", "Default settings", "Audit log"];
+const LISTED = ["Accounts", "Sign-up requests", "Admins", "Pending codes", "Updates", "Default settings", "Mail", "Audit log"];
 
 /** Table heads that take more than one line, words of buttons broken apart, and whether the page scrolls sideways. */
 const layout = (page) =>
@@ -85,7 +85,7 @@ const layout = (page) =>
     for (const cell of document.querySelectorAll(".admin-page td, .admin-page li")) {
       const walk = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
       for (let t = walk.nextNode(); t; t = walk.nextNode()) {
-        if (t.parentElement.closest(".muted.wrapany")) continue;
+        if (t.parentElement.closest(".muted.wrapany, .rawdetail")) continue;
         const b = t.parentElement.closest("div, td, li");
         if (b !== block) chars.push({ c: " " });
         block = b;
@@ -135,13 +135,13 @@ for (const width of [360, 768, 1280]) {
     const pick = page.getByRole("combobox", { name: "Section" });
     if (width < 880) {
       if (await nav.isVisible()) return "the list is shown beside the select";
-      const names = await pick.locator("option").allInnerTexts();
+      const names = (await pick.locator("option").allInnerTexts()).map((x) => x.replace(/ \(\d+ waiting\)$/, ""));
       if (names.join() !== LISTED.join()) return "the select lists " + names.join(", ");
       if ((await pick.boundingBox()).height < 44) return "the select is lower than 44 px";
       await pick.selectOption("audit");
     } else {
       if (await pick.isVisible()) return "the select is shown beside the list";
-      const names = await nav.getByRole("link").allInnerTexts();
+      const names = (await nav.getByRole("link").allInnerTexts()).map((x) => x.replace(/\s*\d+$/, ""));
       if (names.join() !== LISTED.join()) return "the list has " + names.join(", ");
       await nav.getByRole("link", { name: "Audit log" }).click();
     }

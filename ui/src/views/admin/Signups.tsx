@@ -1,18 +1,27 @@
 import { useState } from "preact/hooks";
 import { Email } from "../../email";
-import { remote, toast, useAsync } from "../../store";
-import type { AdminAccountRow, SignupRequest } from "../../adminapi/accounts";
+import { AccountPicker, ListFoot, SearchBox, useList } from "../../list";
+import { remote, toast } from "../../store";
+import type { AdminAccountRow, SignupRequest, SignupStatus } from "../../adminapi/accounts";
 import { Dialog, Empty, ErrorBox, Loading, PageHead, Pill, Spinner, Time, useAction } from "../../ui";
+import { once, useFilters } from "./filters";
+import { recountSignups } from "./waiting";
 
 const adm = () => remote().admin;
+const PAGE = 50;
+const STATUSES: [SignupStatus, string][] = [["pending", "Pending"], ["approved", "Approved"], ["denied", "Denied"], ["all", "All"]];
 
-type SFilter = "pending" | "approved" | "denied" | "all";
 export function Signups() {
-  const [f, setF] = useState<SFilter>("pending");
-  const q = useAsync(() => adm().signups(f), [f]);
-  const accounts = useAsync(() => adm().accounts(), []);
+  const [filters, setF] = useFilters(["q", "status"] as const);
+  const status = (STATUSES.some(([v]) => v === filters.status) ? filters.status : "pending") as SignupStatus;
+  const list = useList<{ q: string; status: SignupStatus }, SignupRequest>((p, cursor) => adm().signupsPage({ ...p, q: p.q.trim(), limit: PAGE, cursor }), { q: filters.q, status });
+  const rows = list.rows && once(list.rows, (s) => s.email);
   const [dlg, setDlg] = useState<null | { kind: "new" | "attach"; s: SignupRequest }>(null);
   const act = useAction();
+  const changed = () => {
+    list.reload();
+    recountSignups();
+  };
   const deny = async (s: SignupRequest) => {
     const ok = await act.run(async () => {
       await adm().denySignup(s.email);
@@ -20,96 +29,104 @@ export function Signups() {
     });
     if (ok) {
       toast(`${s.email} denied.`);
-      q.reload();
+      changed();
     }
   };
   return (
     <>
-      <PageHead title="Sign-up requests" sub="People who passed the login but have no account yet.">
-        <label class="row small">
+      <PageHead title="Sign-up requests" sub="People who passed the login but have no account yet." />
+      <div class="filters">
+        <SearchBox label="Search email" value={filters.q} onInput={(q) => setF({ q })} />
+        <label>
           Show
-          <select class="input" aria-label="Filter requests" value={f} onChange={(e) => setF((e.target as HTMLSelectElement).value as SFilter)}>
-            <option value="pending">Pending</option>
-            <option value="approved">Approved</option>
-            <option value="denied">Denied</option>
-            <option value="all">All</option>
+          <select class="input" aria-label="Filter requests" value={status} onChange={(e) => setF({ status: (e.target as HTMLSelectElement).value })}>
+            {STATUSES.map(([v, l]) => (
+              <option key={v} value={v}>
+                {l}
+              </option>
+            ))}
           </select>
         </label>
-      </PageHead>
-      {q.error && <ErrorBox error={q.error} retry={q.reload} />}
-      {act.error && <ErrorBox error={act.error} what="That did not work" />}
-      {q.loading && !q.data && <Loading what="Loading requests…" />}
-      {q.data && q.data.length === 0 && (
-        <Empty title={f === "pending" ? "No pending requests" : "Nothing to show"}>
-          <p>New requests appear here when someone signs in without an account and asks for access.</p>
+      </div>
+      {list.error && <ErrorBox error={list.error} retry={list.reload} what="The requests could not be loaded" />}
+      {act.error && <ErrorBox error={act.error} what="That did not work. Try again." />}
+      {!rows && !list.error && <Loading what="Loading requests…" />}
+      {rows && rows.length === 0 && !list.loading && !list.error && (
+        <Empty title={filters.q ? "No request matches" : status === "pending" ? "No pending requests" : "Nothing to show"}>
+          <p>{filters.q ? "Try part of the address, or clear the search." : "New requests appear here when someone signs in without an account and asks for access."}</p>
         </Empty>
       )}
-      {q.data && q.data.length > 0 && (
-        <div class="card scroll-x">
-          <table class="t stackable" aria-label="Sign-up requests">
-            <thead>
-              <tr>
-                <th class="col-mail">Email</th>
-                <th>Asked</th>
-                <th>Status</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {q.data.map((s) => (
-                <tr key={s.email}>
-                  <td data-label="Email">
-                    <strong>
-                      <Email value={s.email} />
-                    </strong>
-                  </td>
-                  <td data-label="Asked">
-                    <Time ms={s.created_at} />
-                  </td>
-                  <td data-label="Status">
-                    <Pill level={s.status === "pending" ? "warn" : s.status === "approved" ? "ok" : "bad"}>{s.status}</Pill>
-                    {s.decided_by && (
-                      <div class="muted small">
-                        by <Email value={s.decided_by} /> <Time ms={s.decided_at} />
-                      </div>
-                    )}
-                  </td>
-                  <td>
-                    {(s.status === "pending" || s.status === "denied") && (
-                      <div class="row" style="gap:var(--s2)">
-                        <button class="btn sm primary" onClick={() => setDlg({ kind: "new", s })}>
-                          Approve as new account…
-                        </button>
-                        <button class="btn sm" onClick={() => setDlg({ kind: "attach", s })}>
-                          Attach to existing…
-                        </button>
-                        {s.status === "pending" && (
-                          <button class="btn sm danger" disabled={act.busy} onClick={() => deny(s)}>
-                            Deny
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </td>
+      {rows && rows.length > 0 && (
+        <>
+          <div class="card wide">
+            <table class="t" aria-label="Sign-up requests">
+              <thead>
+                <tr>
+                  <th>Email</th>
+                  {/* every waiting request is "pending": the column would say nothing */}
+                  {status !== "pending" && <th>Status</th>}
+                  <th />
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {rows.map((s) => (
+                  <tr key={s.email}>
+                    <td data-label="Email">
+                      <strong>
+                        <Email value={s.email} />
+                      </strong>
+                      <div class="muted small">
+                        asked <Time ms={s.created_at} />
+                      </div>
+                    </td>
+                    {status !== "pending" && (
+                    <td data-label="Status">
+                      <Pill level={s.status === "pending" ? "warn" : s.status === "approved" ? "ok" : "bad"}>{s.status}</Pill>
+                      {s.decided_by && (
+                        <div class="muted small">
+                          by <Email value={s.decided_by} /> <Time ms={s.decided_at} />
+                        </div>
+                      )}
+                    </td>
+                    )}
+                    <td class="actions-cell">
+                      {(s.status === "pending" || s.status === "denied") && (
+                        <div class="row" style="gap:var(--s2)">
+                          <button class="btn sm primary" onClick={() => setDlg({ kind: "new", s })}>
+                            Approve as new account…
+                          </button>
+                          <button class="btn sm" onClick={() => setDlg({ kind: "attach", s })}>
+                            Attach to existing…
+                          </button>
+                          {s.status === "pending" && (
+                            <button class="btn sm danger" disabled={act.busy} onClick={() => deny(s)}>
+                              Deny
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <ListFoot shown={rows.length} total={list.total} size={PAGE} busy={list.loading} onMore={list.next ? list.more : undefined} />
+        </>
       )}
-      {dlg && <ApproveDialog kind={dlg.kind} s={dlg.s} accounts={accounts.data ?? []} onClose={() => setDlg(null)} onDone={q.reload} />}
+      {dlg && <ApproveDialog kind={dlg.kind} s={dlg.s} onClose={() => setDlg(null)} onDone={changed} />}
     </>
   );
 }
 
-function ApproveDialog({ kind, s, accounts, onClose, onDone }: { kind: "new" | "attach"; s: SignupRequest; accounts: AdminAccountRow[]; onClose: () => void; onDone: () => void }) {
+function ApproveDialog({ kind, s, onClose, onDone }: { kind: "new" | "attach"; s: SignupRequest; onClose: () => void; onDone: () => void }) {
   const [name, setName] = useState("");
-  const [acc, setAcc] = useState("");
+  const [acc, setAcc] = useState<AdminAccountRow | null>(null);
   const a = useAction();
-  const ok = kind === "new" || acc !== "";
+  const ok = kind === "new" || acc !== null;
   const run = async () => {
     const done = await a.run(async () => {
-      await adm().approveSignup(s.email, kind === "new" ? (name.trim() ? { name: name.trim() } : {}) : { account_id: acc });
+      await adm().approveSignup(s.email, kind === "new" ? (name.trim() ? { name: name.trim() } : {}) : { account_id: acc!.id });
       return true;
     });
     if (done) {
@@ -142,17 +159,18 @@ function ApproveDialog({ kind, s, accounts, onClose, onDone }: { kind: "new" | "
           </label>
         ) : (
           <>
-            <label class="field">
-              Account
-              <select class="input" value={acc} onChange={(e) => setAcc((e.target as HTMLSelectElement).value)}>
-                <option value="">Choose an account…</option>
-                {accounts.map((x) => (
-                  <option key={x.id} value={x.id}>
-                    {x.name} ({x.identities.join(", ") || "no emails"})
-                  </option>
-                ))}
-              </select>
-            </label>
+            {acc ? (
+              <p class="picked">
+                <span>
+                  Account: <strong>{acc.name}</strong> <span class="muted small wrapany">{acc.identities.join(", ")}</span>
+                </span>
+                <button type="button" class="btn sm" onClick={() => setAcc(null)}>
+                  Choose another
+                </button>
+              </p>
+            ) : (
+              <AccountPicker onPick={setAcc} />
+            )}
             <p class="muted small">This email will sign in to that account and see everything in it.</p>
           </>
         )}

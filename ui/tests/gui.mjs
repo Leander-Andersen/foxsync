@@ -627,6 +627,11 @@ const fresh = async (page, hash) => {
   await page.reload();
 };
 const PHONE = { viewport: { width: 390, height: 844 } };
+// the account picker (list.tsx): search by name, then take the one found
+const pickAccount = async (dlg, name) => {
+  await dlg.getByLabel("Find an account").fill(name);
+  await dlg.locator(".picker-results button", { hasText: name }).click();
+};
 const hasLink = async (page, name) => (await page.getByRole("link", { name, exact: true }).count()) > 0;
 const fileFp = (home) => {
   const log = fs.readFileSync(path.join(home, "enroll.log"), "utf8") || "";
@@ -736,7 +741,7 @@ await step("admin attaches frank to the existing account 'Carol Home' (picker)",
   const dlg = remote.getByRole("dialog");
   const attach = dlg.getByRole("button", { name: "Attach email" });
   if (!(await attach.isDisabled())) throw new Error("Attach must be disabled until an account is chosen");
-  await dlg.getByLabel("Account").selectOption({ label: "Carol Home (carol@example.org)" });
+  await pickAccount(dlg, "Carol Home");
   await attach.click();
   await row.waitFor({ state: "detached" });
   const c = await api("/app/api/session", "carol@example.org"), f = await api("/app/api/session", "frank@example.org");
@@ -749,8 +754,9 @@ await step("admin accounts list: name, emails, devices, profiles, size, last see
   const tbl = remote.getByRole("table", { name: "Accounts" });
   await tbl.getByRole("link", { name: "Carol Home" }).waitFor();
   const t = (await tbl.innerText()).replace(/\s+/g, " ");
-  for (const h of ["account", "emails", "devices", "profiles", "size", "last seen", "state"]) if (!t.toLowerCase().includes(h)) throw new Error("no column " + h);
-  if (!t.includes("carol@example.org") || !t.includes("frank@example.org") || !t.includes("Erin") || !t.includes("Bob") || !t.includes("Active")) throw new Error(t.slice(0, 500));
+  // the list shows the first address and "+1"; the others are in its tooltip
+  for (const h of ["name / email", "computers", "profiles", "storage", "last seen", "state"]) if (!t.toLowerCase().includes(h)) throw new Error("no column " + h);
+  if (!t.includes("carol@example.org") || (await tbl.locator('[title*="frank@example.org"]').count()) === 0 || !t.includes("Erin") || !t.includes("Bob") || !t.includes("Active")) throw new Error(t.slice(0, 500));
   await shot(remote, "admin-accounts-desktop");
   const ph = await as("dev@localhost", PHONE);
   await ph.goto(REMOTE + "#/admin/accounts");
@@ -765,7 +771,7 @@ await step("merge dialog: names both accounts, explains the key consequence, nee
     await page.getByRole("heading", { name: "Carol Home", level: 1 }).waitFor();
     await page.getByRole("button", { name: /Merge another account into this one/ }).click();
     const dlg = page.getByRole("dialog");
-    await dlg.getByLabel(/Account to merge from/).selectOption({ label: "Erin (erin@example.org)" });
+    await pickAccount(dlg, "Erin");
     return dlg;
   };
   const dlg = await open(remote);
@@ -794,7 +800,7 @@ await step("merge Erin INTO Carol Home: erin's email now belongs to Carol Home a
   if (await dlg.count()) throw new Error("dialog should be closed");
   await remote.getByRole("button", { name: /Merge another account into this one/ }).click();
   const d = remote.getByRole("dialog");
-  await d.getByLabel(/Account to merge from/).selectOption({ label: "Erin (erin@example.org)" });
+  await pickAccount(d, "Erin");
   await d.getByLabel(/Type .*Erin.* to confirm/).fill("Erin");
   await d.getByRole("button", { name: "Merge accounts" }).click();
   await remote.getByText('"Erin" was merged into "Carol Home".').waitFor();
@@ -875,7 +881,7 @@ await step("audit log: newest first, shows the merge, the admin changes and the 
   await tbl.waitFor();
   const t = (await tbl.innerText()).replace(/\s+/g, " ");
   const first = (await tbl.locator("tbody tr").first().innerText()).replace(/\s+/g, " ");
-  return ["account.merge", "admin.add", "admin.remove", "account.disable", "account.enable"].every((a) => t.includes(a)) && first.includes("admin.remove");
+  return ["Accounts merged", "Administrator added", "Administrator removed", "Account disabled", "Account enabled"].every((a) => t.includes(a)) && first.includes("Administrator removed");
 });
 
 // ---- the merge the local app has to live with: Bob's account (own key, device F) is merged into this account
@@ -885,7 +891,7 @@ await step("admin merges Bob into the main account; Bob's profile and key move o
   await remote.getByRole("link", { name: "dev@localhost", exact: true }).click();
   await remote.getByRole("button", { name: /Merge another account into this one/ }).click();
   const d = remote.getByRole("dialog");
-  await d.getByLabel(/Account to merge from/).selectOption({ label: "Bob (bob@example.org)" });
+  await pickAccount(d, "Bob");
   await d.getByLabel(/Type .*Bob.* to confirm/).fill("Bob");
   await d.getByRole("button", { name: "Merge accounts" }).click();
   await remote.getByText('"Bob" was merged into "dev@localhost".').waitFor();
