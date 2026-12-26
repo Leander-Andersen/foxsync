@@ -3,7 +3,8 @@ import type { UserCtx } from "./auth";
 import { DUE_AT_SQL } from "./purge";
 import { recomputeAccountStmt } from "./quota";
 import { MIN_LIMIT_BYTES } from "./retention";
-import { loadDefaults } from "./retentionConfig";
+import { inheritedLimit } from "./retentionConfig";
+import { HOLD_MS, holdStmt } from "./backupGroups";
 import { HttpError, auditStmt, bad, guard, guardedBatch, json, normalizeEmail, parseUlid, readJson, ulid } from "./util";
 
 type Row = Record<string, unknown>;
@@ -49,7 +50,7 @@ export async function getAccount(env: Env, id: string): Promise<Response> {
     env.DB.prepare(`SELECT id, name, key_id, created_at, deleted_at, ${DUE_AT_SQL} AS remove_at FROM profiles WHERE account_id = ?1 ORDER BY created_at LIMIT 1000`).bind(id),
     env.DB.prepare("SELECT key_id, created_at, verifier_source FROM account_keys WHERE account_id = ?1 ORDER BY key_id").bind(id),
   ]);
-  return json({ ...acc, quota_default_bytes: (await loadDefaults(env)).limit_bytes, identities: ids?.results, devices: devs?.results, profiles: profs?.results, keys: keys?.results });
+  return json({ ...acc, quota_default_bytes: await inheritedLimit(env, id), identities: ids?.results, devices: devs?.results, profiles: profs?.results, keys: keys?.results });
 }
 
 /** PUT /app/api/admin/accounts/:id/update-channel {channel: main | beta | null}: the per-account override for testing (null = follow the server). */
@@ -93,11 +94,14 @@ export async function setQuota(req: Request, env: Env, actor: UserCtx, id: strin
   if (!prev) throw new HttpError(404, "account_not_found");
   // as for the default limit: a tiny one would make the next cleanup remove all older versions of the account
   if (q !== null && q < MIN_LIMIT_BYTES) throw new HttpError(400, "quota_below_100_mib", { min_bytes: MIN_LIMIT_BYTES });
+  const inherited = await inheritedLimit(env, id);
   await env.DB.batch([
     env.DB.prepare("UPDATE accounts SET quota_bytes = ?1 WHERE id = ?2").bind(q, id),
+    // a smaller limit deletes old versions: not before tomorrow (DESIGN section 97)
+    ...((q ?? inherited) < (prev.quota_bytes ?? inherited) ? [holdStmt(env, [id], Date.now() + HOLD_MS)] : []),
     auditStmt(env, actor.email, "account.quota", id, { quota_bytes: q, previous: prev.quota_bytes }),
   ]);
-  return json({ ok: true, quota_bytes: q, effective_bytes: q ?? (await loadDefaults(env)).limit_bytes });
+  return json({ ok: true, quota_bytes: q, effective_bytes: q ?? inherited });
 }
 
 // ---- identities ----
@@ -191,6 +195,8 @@ export async function mergeAccounts(req: Request, env: Env, actor: UserCtx, targ
       )
       .bind(target, source),
     db.prepare("DELETE FROM accounts WHERE id = ?1").bind(source),
+    // the moved profiles now follow the target's backup settings, which may keep less: a day before anything is pruned
+    ...(counts.profiles > 0 ? [holdStmt(env, [target], Date.now() + HOLD_MS)] : []),
     recomputeAccountStmt(env, target), // the target now owns the source's blobs too
     auditStmt(env, actor.email, "account.merge", target, { source, ...counts }),
   ]);

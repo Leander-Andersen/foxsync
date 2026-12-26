@@ -59,7 +59,10 @@ const asAdmin = { as: ADMIN };
 async function setDefault(rules: Partial<typeof OFF> = {}, limit = 20 * GIB) {
   const r = await call("/app/api/admin/retention", { method: "PUT", ...asAdmin, json: { default: { ...OFF, ...rules, limit_bytes: limit } } });
   expect(r.status).toBe(200);
+  await endWait();
 }
+// these tests look at what the run prunes once the day's wait after a tightening is over (backupgroups.test.ts has the wait)
+const endWait = () => q("UPDATE accounts SET prune_hold_until = NULL").run();
 const resetDefault = () => q("DELETE FROM retention_settings").run();
 
 describe("migration 0012", () => {
@@ -185,6 +188,8 @@ describe("pruning by the rules", () => {
       ...asAdmin,
       json: { default: { ...OFF, keep_last: 10, limit_bytes: 20 * GIB }, overrides: { [s.acc]: { keep_last: 2 } } },
     });
+    // these tests look at what the run prunes once the day's wait after a tightening is over (backupgroups.test.ts has the wait)
+    await endWait();
     // a rollback makes an old snapshot the head: it must survive although keep-last 2 would drop it
     expect((await profileStub(env as any, s.pid).setHead(s.pid, "common", s.snaps[1]!)).status).toBe("ok");
     await runCron(env as any, s.now);

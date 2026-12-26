@@ -315,6 +315,8 @@ export async function cleanupOwners(env: Env): Promise<void> {
     env.DB.prepare("DELETE FROM blob_owners WHERE blob_id NOT IN (SELECT id FROM blobs)"),
     env.DB.prepare("DELETE FROM blob_owners WHERE account_id NOT IN (SELECT id FROM accounts)"),
     env.DB.prepare("DELETE FROM account_retention WHERE account_id NOT IN (SELECT id FROM accounts)"),
+    env.DB.prepare("DELETE FROM backup_group_profiles WHERE profile_id NOT IN (SELECT id FROM profiles)"),
+    env.DB.prepare("DELETE FROM backup_changes WHERE until < ?1").bind(Date.now() - 7 * DAY),
     env.DB.prepare("DELETE FROM usage_daily WHERE account_id NOT IN (SELECT id FROM accounts)"),
     env.DB.prepare("DELETE FROM removed_profiles WHERE account_id NOT IN (SELECT id FROM accounts)"),
     env.DB.prepare("DELETE FROM key_resets WHERE account_id NOT IN (SELECT id FROM accounts)"),

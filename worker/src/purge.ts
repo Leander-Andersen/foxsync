@@ -37,6 +37,7 @@ export async function claimProfile(env: Env, pid: string, actor: string, now: nu
         WHERE id = ?4 AND changes() = 1`,
     ).bind(ulid(now), now, actor, pid),
     env.DB.prepare("DELETE FROM profiles WHERE id = ?1 AND EXISTS (SELECT 1 FROM removed_profiles WHERE id = ?1)").bind(pid),
+    env.DB.prepare("DELETE FROM backup_group_profiles WHERE profile_id = ?1 AND EXISTS (SELECT 1 FROM removed_profiles WHERE id = ?1)").bind(pid),
   ]);
   return (ins?.meta.changes ?? 0) === 1;
 }

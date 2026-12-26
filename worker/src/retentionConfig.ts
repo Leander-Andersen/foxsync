@@ -8,6 +8,7 @@ import {
   type RuleKey,
   type Rules,
 } from "./retention";
+import { limitFor, rulesFor, type RawRules, type Settings } from "./retentionSettings";
 import { bad, parseUlid } from "./util";
 
 /** Environment default: the rules plus the storage limit every account without an override gets. */
@@ -44,16 +45,6 @@ export async function loadDefaults(env: Env): Promise<Policy & { stored: boolean
   };
 }
 
-/** Merge an override over the defaults. `quota` is accounts.quota_bytes. */
-export function effective(def: Policy, rules: Partial<Record<RuleKey, number | null>> | null | undefined, quota: number | null | undefined): Policy {
-  const out = { ...def.rules };
-  for (const k of RULE_KEYS) {
-    const v = rules?.[k];
-    if (typeof v === "number") out[k] = v;
-  }
-  return { rules: out, limit_bytes: quota ?? def.limit_bytes };
-}
-
 /** Every account's stored rule override, by account id. */
 export async function loadRuleOverrides(env: Env): Promise<Map<string, RuleOverride>> {
   const { results } = await env.DB.prepare(
@@ -62,21 +53,92 @@ export async function loadRuleOverrides(env: Env): Promise<Map<string, RuleOverr
   return new Map(results.map((r) => [r.account_id, Object.fromEntries(RULE_KEYS.map((k) => [k, r[k] ?? null])) as RuleOverride]));
 }
 
-/** The policy one account is subject to now (for the device-facing usage answer). */
-export async function effectiveFor(env: Env, accountId: string): Promise<Policy & { rules_overridden: boolean; limit_overridden: boolean }> {
-  const [def, ov, acc] = await Promise.all([
-    loadDefaults(env),
-    env.DB.prepare("SELECT keep_last, keep_hourly, keep_daily, keep_weekly, keep_monthly, keep_yearly FROM account_retention WHERE account_id = ?1")
-      .bind(accountId)
-      .first<RuleOverride>(),
-    env.DB.prepare("SELECT quota_bytes FROM accounts WHERE id = ?1").bind(accountId).first<{ quota_bytes: number | null }>(),
-  ]);
-  const p = effective(def, ov, acc?.quota_bytes);
+// ---- the settings as prune.ts, the preview and the changes see them (retentionSettings.ts) ----
+
+export interface AccountMeta {
+  name: string;
+  used_bytes: number;
+  /** being deleted, or starting over with a new key: nothing of it is pruned meanwhile */
+  frozen: boolean;
+}
+export interface Loaded {
+  settings: Settings;
+  meta: Map<string, AccountMeta>;
+}
+
+/** The statements that read the settings of one account, or of all (null); `parseSettings` takes their results. */
+export function settingsStmts(env: Env, accountId: string | null): D1PreparedStatement[] {
+  const mine = (col: string) => (accountId === null ? "?1 IS NULL" : `${col} = ?1`);
+  const q = (sql: string) => env.DB.prepare(sql).bind(accountId);
+  return [
+    env.DB.prepare(`SELECT ${RULE_KEYS.join(", ")}, storage_limit_bytes FROM retention_settings WHERE id = 1`),
+    env.DB.prepare(`SELECT id, name, ${RULE_KEYS.join(", ")}, storage_limit_bytes, updated_at FROM backup_groups`),
+    q(`SELECT id, name, used_bytes, quota_bytes, backup_group_id, prune_hold_until,
+              (deleting_at IS NOT NULL OR EXISTS (SELECT 1 FROM key_resets k WHERE k.account_id = accounts.id)) AS frozen
+         FROM accounts WHERE ${mine("id")}`),
+    q(`SELECT account_id, ${RULE_KEYS.join(", ")} FROM account_retention WHERE ${mine("account_id")}`),
+    q(`SELECT g.profile_id AS profile_id, g.group_id AS group_id, p.account_id AS account_id
+         FROM backup_group_profiles g JOIN profiles p ON p.id = g.profile_id WHERE ${mine("p.account_id")}`),
+  ];
+}
+/** How many statements settingsStmts returns. */
+export const SETTINGS_STMTS = 5;
+
+const rawRules = (r: Record<string, unknown>): RawRules => Object.fromEntries(RULE_KEYS.map((k) => [k, r[k] ?? null])) as RawRules;
+
+export function parseSettings(results: D1Result[]): Loaded {
+  const [d, g, a, o, p] = results.map((r) => r.results as Record<string, unknown>[]);
+  const def = d![0];
+  const own = new Map(o!.map((r) => [r.account_id as string, rawRules(r)]));
   return {
-    ...p,
-    rules_overridden: !!ov && RULE_KEYS.some((k) => ov[k] !== null && ov[k] !== undefined),
-    limit_overridden: acc?.quota_bytes != null,
+    settings: {
+      def: def ? { rules: rawRules(def), limit: def.storage_limit_bytes ?? null } : null,
+      groups: new Map(
+        g!.map((r) => [r.id as string, { name: r.name as string, rules: rawRules(r), limit: r.storage_limit_bytes ?? null, updated_at: r.updated_at as number }]),
+      ),
+      accounts: new Map(
+        a!.map((r) => [
+          r.id as string,
+          {
+            group: (r.backup_group_id as string | null) ?? null,
+            quota: r.quota_bytes ?? null,
+            own: own.get(r.id as string) ?? null,
+            hold_until: (r.prune_hold_until as number | null) ?? null,
+          },
+        ]),
+      ),
+      profiles: new Map(p!.map((r) => [r.profile_id as string, { group: r.group_id as string, account: (r.account_id as string | null) ?? "" }])),
+    },
+    meta: new Map(a!.map((r) => [r.id as string, { name: r.name as string, used_bytes: r.used_bytes as number, frozen: !!r.frozen }])),
   };
+}
+
+export async function loadSettings(env: Env, accountId: string | null): Promise<Loaded> {
+  return parseSettings(await env.DB.batch(settingsStmts(env, accountId)));
+}
+
+/**
+ * The policy one account is subject to now (for the device-facing usage answer): what its profiles without a group of
+ * their own get.
+ */
+export async function effectiveFor(env: Env, accountId: string): Promise<Policy & { rules_overridden: boolean; limit_overridden: boolean }> {
+  const { settings } = await loadSettings(env, accountId);
+  const r = rulesFor(settings, accountId, null);
+  const a = settings.accounts.get(accountId);
+  return {
+    rules: r.rules,
+    limit_bytes: limitFor(settings, accountId).limit ?? BUILTIN_LIMIT_BYTES,
+    rules_overridden: RULE_KEYS.some((k) => r.rule_sources[k] === "own"),
+    limit_overridden: a?.quota != null,
+  };
+}
+
+/** The limit an account gets when it has no value of its own (its group's, the default's, the built-in one). */
+export async function inheritedLimit(env: Env, accountId: string): Promise<number> {
+  const { settings } = await loadSettings(env, accountId);
+  const a = settings.accounts.get(accountId);
+  if (a) a.quota = null;
+  return limitFor(settings, accountId).limit ?? BUILTIN_LIMIT_BYTES;
 }
 
 // ---- validation (input from the administrator) ----

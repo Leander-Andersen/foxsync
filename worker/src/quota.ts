@@ -38,6 +38,10 @@ export function secondsToUtcMidnight(now: number): number {
 
 /** SQL: the administrator-set environment default limit (NULL while none is stored). */
 const DEFAULT_LIMIT_SQL = "(SELECT storage_limit_bytes FROM retention_settings WHERE id = 1)";
+/** SQL: the limit of the backup group of the account row being read (NULL while it has no group or the group none). */
+const GROUP_LIMIT_SQL = "(SELECT g.storage_limit_bytes FROM backup_groups g WHERE g.id = accounts.backup_group_id)";
+/** The columns the limit is made of, in a SELECT FROM accounts; limitOf() reads them. Every gate uses both. */
+const LIMIT_COLUMNS = `used_bytes, quota_bytes, ${GROUP_LIMIT_SQL} AS group_bytes, ${DEFAULT_LIMIT_SQL} AS default_bytes`;
 
 export interface Usage {
   storage_bytes_used: number;
@@ -54,15 +58,15 @@ export interface Usage {
 /** One account's current usage against its limits (two indexed single-row reads). */
 export async function getUsage(env: Env, accountId: string, now = Date.now()): Promise<Usage> {
   const [a, c] = await env.DB.batch([
-    env.DB.prepare(`SELECT used_bytes, quota_bytes, ${DEFAULT_LIMIT_SQL} AS default_bytes FROM accounts WHERE id = ?1`).bind(accountId),
+    env.DB.prepare(`SELECT ${LIMIT_COLUMNS} FROM accounts WHERE id = ?1`).bind(accountId),
     env.DB.prepare("SELECT n FROM commit_counts WHERE account_id = ?1 AND day = ?2").bind(accountId, utcDay(now)),
   ]);
-  const acc = a?.results[0] as { used_bytes: number; quota_bytes: number | null; default_bytes: number | null } | undefined;
+  const acc = a?.results[0] as StorageRow | undefined;
   const cnt = c?.results[0] as { n: number } | undefined;
   const pol = await effectiveFor(env, accountId);
   return {
     storage_bytes_used: acc?.used_bytes ?? 0,
-    storage_bytes_limit: acc?.quota_bytes ?? acc?.default_bytes ?? DEFAULT_QUOTA_BYTES,
+    storage_bytes_limit: acc ? limitOf(acc) : DEFAULT_QUOTA_BYTES,
     storage_bytes_overridden: acc?.quota_bytes != null,
     commits_today: cnt?.n ?? 0,
     commits_per_day_limit: DEFAULT_QUOTA_COMMITS_PER_DAY,
@@ -85,16 +89,20 @@ export async function checkStorage(env: Env, accountId: string, addBytes: number
 export interface StorageRow {
   used_bytes: number;
   quota_bytes: number | null;
+  group_bytes: number | null;
   default_bytes: number | null;
 }
 
+/** The account's own limit, its group's, the server default's, the built-in one: the first that is set. */
+const limitOf = (a: StorageRow): number => a.quota_bytes ?? a.group_bytes ?? a.default_bytes ?? DEFAULT_QUOTA_BYTES;
+
 export function storageStmt(env: Env, accountId: string): D1PreparedStatement {
-  return env.DB.prepare(`SELECT used_bytes, quota_bytes, ${DEFAULT_LIMIT_SQL} AS default_bytes FROM accounts WHERE id = ?1`).bind(accountId);
+  return env.DB.prepare(`SELECT ${LIMIT_COLUMNS} FROM accounts WHERE id = ?1`).bind(accountId);
 }
 
 /** Bytes used and the effective limit; null when there is no such account. */
 export function storageRoom(a: StorageRow | null | undefined): { used: number; limit: number } | null {
-  return a ? { used: a.used_bytes, limit: a.quota_bytes ?? a.default_bytes ?? DEFAULT_QUOTA_BYTES } : null;
+  return a ? { used: a.used_bytes, limit: limitOf(a) } : null;
 }
 
 /** Commit gate: refuses when today's commit counter of the account reached the daily limit. */
