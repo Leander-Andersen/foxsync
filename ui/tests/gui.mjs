@@ -61,6 +61,11 @@ async function newPage(opts = {}) {
   pages.push(ctx);
   return page;
 }
+// the overview's cards start closed: what their computers say is read after opening them
+const openCard = async (card) => {
+  const b = card.locator("button.ptoggle");
+  if ((await b.getAttribute("aria-expanded")) === "false") await b.click();
+};
 const noHScroll = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
 async function shot(page, name) {
   await page.screenshot({ path: path.join(SHOTS, name + ".png"), fullPage: true });
@@ -89,7 +94,8 @@ await step("a launch code works once: the same address in a fresh tab does not l
   return stored === null;
 });
 await step("overview shows both profiles with devices machine-A and machine-B", async () => {
-  await local.locator('article[aria-label="Main profile"]').waitFor();
+  await openCard(local.locator('article[aria-label="Main profile"]'));
+  await openCard(local.locator('article[aria-label="Waterfox work"]'));
   const t = await text(local);
   return t.includes("Waterfox work") && t.includes("machine-A") && t.includes("machine-B");
 });
@@ -127,7 +133,8 @@ const remote = await newPage();
 await step("overview renders the seeded multi-device state", async () => {
   await remote.goto(REMOTE);
   await remote.getByRole("heading", { name: "Profiles", level: 1 }).waitFor();
-  await remote.locator('article[aria-label="Main profile"]').waitFor();
+  await openCard(remote.locator('article[aria-label="Main profile"]'));
+  await openCard(remote.locator('article[aria-label="Waterfox work"]'));
   const t = await text(remote);
   return t.includes("Waterfox work") && t.includes("machine-A") && t.includes("machine-B") && t.includes("machine-C is approved but has no encryption key");
 });
@@ -917,12 +924,14 @@ await step("local overview: Bob's profile is greyed with an explanation, and its
   const card = local.locator('article[aria-label="Bob profile"]');
   await card.waitFor();
   const cls = await card.getAttribute("class");
+  const closed = (await card.innerText()).replace(/\s+/g, " "); // said without opening the card
+  await openCard(card);
   const t = (await card.innerText()).replace(/\s+/g, " ");
   await shot(local, "local-locked-profile");
   await card.getByRole("link", { name: "Bob profile" }).click();
   await local.getByRole("heading", { name: "Bob profile", level: 1 }).waitFor();
   await local.getByText("does not have this profile's encryption key").waitFor();
-  return cls.includes("needkey") && t.includes("Locked on this computer") && (await local.getByRole("button", { name: "Sync now" }).count()) === 0;
+  return cls.includes("needkey") && closed.includes("Locked here") && t.includes("Locked on this computer") && (await local.getByRole("button", { name: "Sync now" }).count()) === 0;
 });
 const shareDlg = async (name) => {
   await local.evaluate(() => (location.hash = "#/devices"));
@@ -968,9 +977,9 @@ await step("machine-F (which holds Bob's key) shares it to B; the locked profile
   await local.evaluate(() => (location.hash = "#/"));
   await local.reload();
   const card = local.locator('article[aria-label="Bob profile"]');
-  await card.waitFor();
+  await openCard(card);
   const t = (await card.innerText()).replace(/\s+/g, " ");
-  return !(await card.getAttribute("class")).includes("needkey") && !t.includes("Locked on this computer");
+  return !(await card.getAttribute("class")).includes("needkey") && !t.includes("Locked on this computer") && !t.includes("Locked here");
 });
 await step("local Account page afterwards: this computer has both keys, no warning", async () => {
   await local.evaluate(() => (location.hash = "#/account"));

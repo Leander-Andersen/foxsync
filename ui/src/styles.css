@@ -264,9 +264,6 @@ label.field > .input { margin-top: var(--s1); font-weight: 400; }
 .problems .t { font-weight: 500; }
 
 .pcard { padding: 0; overflow: hidden; }
-.pcard header { display: flex; align-items: center; gap: var(--s2) var(--s3); padding: var(--s3) var(--s4); flex-wrap: wrap; }
-.pcard header h3 a { color: var(--text); text-decoration: none; font-size: var(--fs-lg); }
-.pcard header h3 a:hover { text-decoration: underline; }
 .pcard .vrows { border-top: 1px solid var(--border); }
 .vrow { display: grid; grid-template-columns: 112px minmax(0, 1.2fr) minmax(0, 1.6fr); gap: var(--s1) var(--s3); padding: var(--s2) var(--s4); align-items: center; border-top: 1px solid var(--border); }
 .vrow:first-child { border-top: 0; }
@@ -501,7 +498,6 @@ tr.clickable:hover > td { background: var(--surface-2); }
 table.t td.chev-cell { width: 1%; padding-left: 0; vertical-align: middle; }
 table.t td.act-cell { vertical-align: middle; }
 table.t.rows td { vertical-align: middle; }
-.pcard header .chev { margin-left: 2px; }
 .cgroup.clickable > header { position: relative; cursor: pointer; }
 .cgroup.clickable > header:hover { background: var(--surface-2); }
 .cgroup.clickable:hover { border-color: var(--border); }
@@ -575,8 +571,6 @@ table.t.rows td { vertical-align: middle; }
   .page-head .actions > .refreshbar { flex: 1 1 0; flex-wrap: wrap; align-items: flex-start; }
   .page-head .actions > .refreshbar > .btn { flex: 1 1 auto; justify-content: center; text-align: center; }
   .refreshbar .stamp { flex-basis: 100%; }
-  .pcard header .pstatus { margin-left: 0; order: 5; flex-basis: 100%; }
-  .pcard header .chev { margin-left: auto; }
 }
 
 /* add-to-browser queue (local app): a compact list at the top of every page */

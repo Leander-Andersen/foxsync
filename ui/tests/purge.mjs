@@ -63,6 +63,7 @@ const button = page.getByRole("button", { name: "Delete and start over" });
 if (PHASE === "deletenow") {
   await page.goto(SERVER + "/app/#/");
   const row = page.getByTestId("deleted-row").filter({ hasText: "Extra" });
+  await page.getByTestId("deleted-summary").click();
   await step("the overview shows the day the deleted profile is removed", () => row.getByText(/Removed for good on/).waitFor());
   await shot("deleted-profiles");
   await step("letting go early removes nothing", async () => {
