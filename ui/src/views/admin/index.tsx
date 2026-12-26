@@ -79,7 +79,8 @@ export function Admin({ parts }: { parts: string[] }) {
   }, [old]);
   return (
     <div class="admin">
-      <AdminNav page={page} />
+      {/* the deletions belong to Accounts */}
+      <AdminNav page={page === "deletions" ? "accounts" : page} />
       <div class="admin-page">
         <View page={page} id={parts[2]} />
       </div>
