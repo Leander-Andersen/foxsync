@@ -72,19 +72,20 @@ const a = await newPage();
 await a.goto(await launch(URL_A));
 await a.getByRole("heading", { name: "Profiles" }).waitFor();
 const card = a.locator('article[aria-label="Main profile"]');
-await step("overview: a profile card shows a pointer cursor and a chevron, and darkens its border on hover", async () => {
+await step("overview: the card's line shows a pointer and its arrow, and a click on free space opens and closes it", async () => {
   await card.waitFor();
-  const cursor = await card.evaluate((el) => getComputedStyle(el).cursor);
-  const chev = await card.locator("svg.chev").count();
-  const before = await card.evaluate((el) => getComputedStyle(el).borderTopColor);
-  await card.hover();
-  await a.waitForTimeout(250);
-  const after = await card.evaluate((el) => getComputedStyle(el).borderTopColor);
-  await snap(a, "overview-hover");
-  return cursor === "pointer" && chev === 1 && before !== after;
+  const line = card.locator("header.pline");
+  const cursor = await line.evaluate((el) => getComputedStyle(el).cursor);
+  const arrow = card.locator("button.ptoggle");
+  await clickSpot(a, card.locator(".pmeta"), 0.02);
+  const opened = (await arrow.getAttribute("aria-expanded")) === "true";
+  await snap(a, "overview-open");
+  await clickSpot(a, card.locator(".pmeta"), 0.02);
+  return cursor === "pointer" && opened && (await arrow.getAttribute("aria-expanded")) === "false";
 });
-await step("overview: clicking the card's footer (not the name) opens the profile, with a breadcrumb back", async () => {
-  await clickSpot(a, card.locator("footer"), 0.9);
+await step("overview: Open profile in the open card opens the profile, with a breadcrumb back", async () => {
+  await card.locator("button.ptoggle").click();
+  await card.getByRole("link", { name: "Open profile" }).click();
   await waitHash(a, /^#\/profile\//);
   await a.getByRole("heading", { name: "Main profile", level: 1 }).waitFor();
   return (await crumbText(a)) === "Overview / Main profile";
@@ -102,13 +103,13 @@ await step("the 'Overview' breadcrumb goes back up", async () => {
   await a.getByRole("heading", { name: "Profiles", level: 1 }).waitFor();
   return true;
 });
-await step("keyboard: Tab reaches the card, the focus ring is on the whole card, Enter opens it", async () => {
+await step("keyboard: Tab reaches the profile's name with a focus ring, Enter opens it", async () => {
   let ring = false;
   for (let i = 0; i < 40; i++) {
     await a.keyboard.press("Tab");
     const info = await a.evaluate(() => {
       const el = document.activeElement;
-      return { name: el?.textContent?.trim(), ring: !!el?.closest(".clickable") && getComputedStyle(el.closest(".clickable")).outlineStyle !== "none" && el.matches(":focus-visible") };
+      return { name: el?.textContent?.trim(), ring: !!el?.closest(".pline") && getComputedStyle(el).outlineStyle !== "none" && el.matches(":focus-visible") };
     });
     if (info.name === "Main profile" && info.ring) {
       ring = true;
@@ -209,9 +210,9 @@ console.log("##### web GUI");
 const w = await newPage({ extraHTTPHeaders: { "X-Dev-Email": USER } });
 await w.goto(SERVER + "/app/");
 await w.getByRole("heading", { name: "Profiles", level: 1 }).waitFor();
-await step("web overview: clicking the card opens the profile with the same breadcrumb", async () => {
+await step("web overview: the profile's name opens the profile with the same breadcrumb", async () => {
   await snap(w, "web-overview");
-  await clickSpot(w, w.locator('article[aria-label="Main profile"] footer'), 0.9);
+  await w.locator('article[aria-label="Main profile"] h3 a').click();
   await waitHash(w, /^#\/profile\//);
   await w.getByRole("heading", { name: "Main profile", level: 1 }).waitFor();
   await snap(w, "web-profile");

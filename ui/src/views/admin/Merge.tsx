@@ -1,0 +1,81 @@
+import { useState } from "preact/hooks";
+import { plural } from "../../format";
+import { AccountPicker } from "../../list";
+import { remote, toast } from "../../store";
+import type { AdminAccount, AdminAccountRow } from "../../adminapi/accounts";
+import { Banner, Dialog, ErrorBox, Spinner, useAction } from "../../ui";
+
+const adm = () => remote().admin;
+
+export function MergeDialog({ target, onClose, onDone }: { target: AdminAccount; onClose: () => void; onDone: () => void }) {
+  const [src, setSrc] = useState<AdminAccountRow | null>(null);
+  const [typed, setTyped] = useState("");
+  const a = useAction();
+  const ok = !!src && typed.trim() === src.name;
+  const run = async () => {
+    if (!src) return;
+    const done = await a.run(async () => {
+      await adm().merge(target.id, src.id);
+      return true;
+    });
+    if (done) {
+      toast(`"${src.name}" was merged into "${target.name}".`);
+      onDone();
+      onClose();
+    }
+  };
+  return (
+    <Dialog
+      title={`Merge into "${target.name}"`}
+      label="Merge accounts"
+      onClose={() => !a.busy && onClose()}
+      footer={
+        <>
+          <button class="btn" onClick={onClose} disabled={a.busy}>
+            Cancel
+          </button>
+          <button class="btn danger solid" disabled={!ok || a.busy} onClick={run}>
+            {a.busy && <Spinner />} Merge accounts
+          </button>
+        </>
+      }
+    >
+      <div class="stack">
+        {src ? (
+          <p class="picked">
+            <span>
+              Account to merge from (it is removed): <strong>{src.name}</strong>
+            </span>
+            <button type="button" class="btn sm" onClick={() => (setSrc(null), setTyped(""))}>
+              Choose another
+            </button>
+          </p>
+        ) : (
+          <>
+            <p class="small">Choose the account to merge from. It is removed afterwards.</p>
+            <AccountPicker exclude={[target.id]} onPick={(x) => (setSrc(x), setTyped(""))} />
+          </>
+        )}
+        {src && (
+          <>
+            <Banner level="warn" title={`"${src.name}" will be merged INTO "${target.name}"`}>
+              All {plural(src.identities.length, "email")}, {plural(src.device_count, "device")} and {plural(src.profile_count, "profile")} of <strong>{src.name}</strong> move to <strong>{target.name}</strong>, together with its encryption keys. <strong>{src.name}</strong> is then deleted. This cannot be undone.
+            </Banner>
+            <ul class="small">
+              <li>
+                The two accounts use different encryption keys. Afterwards the devices of <strong>{target.name}</strong> lack the keys of <strong>{src.name}</strong>, and the other way round, so every device will need keys shared before it can read all profiles. Do that from Devices, Share key, on a computer that has them.
+              </li>
+              <li>Until then a device skips profiles it cannot decrypt. Nothing is lost.</li>
+              <li>A profile whose name already exists in {target.name} gets the suffix " (merged)". {target.name}'s primary key stays primary.</li>
+            </ul>
+            <label class="field">
+              Type <code>{src.name}</code> to confirm
+              <input class="input" value={typed} autocomplete="off" spellcheck={false} onInput={(e) => setTyped((e.target as HTMLInputElement).value)} />
+            </label>
+          </>
+        )}
+        {a.error && <ErrorBox error={a.error} what="The merge did not happen" />}
+      </div>
+    </Dialog>
+  );
+}

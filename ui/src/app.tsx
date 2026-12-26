@@ -7,7 +7,7 @@ import { backend, isLocal, local, remote, refresh, setSession, startPolling, use
 import { familyName, OPEN_APP } from "./format";
 import type { LocalStatus, Session, UiConfig } from "./types";
 import { Account } from "./views/Account";
-import { Admin } from "./views/Admin";
+import { Admin } from "./views/admin/index";
 import { SignupPanel, SignupScreen } from "./views/Signup";
 import { Conflicts } from "./views/Conflicts";
 import { SettingsCopy } from "./views/SettingsCopy";

@@ -1,12 +1,4 @@
 import type {
-  AdminAccount,
-  AdminAccountRow,
-  AdminEntry,
-  CleanupResult,
-  RetentionConfig,
-  RetentionDraft,
-  RetentionPreview,
-  AuditPage,
   AwaitingDevice,
   EnrollPreview,
   Conflict,
@@ -25,7 +17,6 @@ import type {
   QueueItemDto,
   SetupItemResult,
   SetupState,
-  Enrollment,
   Overview,
   DeleteProfileResult,
   Family,
@@ -36,13 +27,13 @@ import type {
   Session,
   DeviceAutoUpdate,
   SyncSettings,
-  SignupRequest,
   UiConfig,
   UpdateInfo,
-  UpdateTargetState,
-  UpdateChannel,
 } from "./types";
 import { friendlyError } from "./errors";
+import { adminApi, type AdminApi } from "./adminapi";
+
+export type { AdminApi };
 
 /** An error with a message a person can act on. */
 export class ApiError extends Error {
@@ -171,43 +162,6 @@ export interface UninstallResult {
   notes: string[];
 }
 
-export interface AdminApi {
-  accounts(): Promise<AdminAccountRow[]>;
-  account(id: string): Promise<AdminAccount>;
-  setDisabled(id: string, disabled: boolean): Promise<void>;
-  attachEmail(id: string, email: string): Promise<void>;
-  detachEmail(id: string, email: string): Promise<void>;
-  merge(target: string, source: string): Promise<void>;
-  /** storage limit override in bytes; null = back to the default */
-  setQuota(id: string, bytes: number | null): Promise<void>;
-  /** per-account update channel for testing; null = follow the server */
-  setAccountChannel(id: string, channel: UpdateChannel | null): Promise<void>;
-  /** the channel every computer follows */
-  setServerChannel(channel: UpdateChannel): Promise<void>;
-  /** the oldest published release the main channel may sync with (null: one release behind the newest) */
-  setMinMainVersion(version: string | null): Promise<void>;
-  /** clear a key's check value and every pending proposal; its devices propose again (WS-13) */
-  resetVerifier(id: string, keyId: string): Promise<void>;
-  signups(status: "pending" | "approved" | "denied" | "all"): Promise<SignupRequest[]>;
-  approveSignup(email: string, opts: { account_id?: string; name?: string }): Promise<void>;
-  denySignup(email: string): Promise<void>;
-  admins(): Promise<AdminEntry[]>;
-  addAdmin(email: string): Promise<void>;
-  removeAdmin(email: string): Promise<void>;
-  enrollments(): Promise<Enrollment[]>;
-  revokeDevice(id: string): Promise<void>;
-  audit(before?: string): Promise<AuditPage>;
-  retention(): Promise<RetentionConfig>;
-  /** read-only: what the draft policy would do if applied now */
-  previewRetention(draft: RetentionDraft): Promise<RetentionPreview>;
-  saveRetention(draft: RetentionDraft): Promise<void>;
-  updateTarget(): Promise<UpdateTargetState>;
-  /** version null = back to the default (the newest plain release); rollback marks an explicit roll back */
-  setUpdateTarget(version: string | null, rollback?: boolean): Promise<void>;
-  /** prune (rules, then the storage limit) and collect blobs for one account now, using the stored policy */
-  cleanup(id: string): Promise<CleanupResult>;
-}
-
 export interface RemoteBackend extends Backend {
   mode: "remote";
   admin: AdminApi;
@@ -311,77 +265,7 @@ export interface LocalBackend extends Backend {
 export function makeRemote(): RemoteBackend {
   const get = <T,>(u: string) => http<T>("GET", u);
   const enc = encodeURIComponent;
-  // relative to <origin>/app/ : api/... is the user API, api/admin/... the admin API
-  const A = "api/admin/";
-  const admin: AdminApi = {
-    async accounts() {
-      return (await get<{ accounts: AdminAccountRow[] }>(A + "accounts")).accounts;
-    },
-    account: (id) => get<AdminAccount>(A + `accounts/${enc(id)}`),
-    async setDisabled(id, disabled) {
-      await http("POST", A + `accounts/${enc(id)}/${disabled ? "disable" : "enable"}`);
-    },
-    async attachEmail(id, email) {
-      await http("POST", A + `accounts/${enc(id)}/identities`, { email });
-    },
-    async detachEmail(id, email) {
-      await http("DELETE", A + `accounts/${enc(id)}/identities/${enc(email)}`);
-    },
-    async resetVerifier(id, keyId) {
-      await http("POST", A + `accounts/${enc(id)}/keys/${enc(keyId)}/verifier/reset`, {});
-    },
-    async setQuota(id, bytes) {
-      await http("PUT", A + `accounts/${enc(id)}/quota`, { quota_bytes: bytes });
-    },
-    async setAccountChannel(id, channel) {
-      await http("PUT", A + `accounts/${enc(id)}/update-channel`, { channel });
-    },
-    async setServerChannel(channel) {
-      await http("PUT", A + "update-channel", { channel });
-    },
-    async setMinMainVersion(version) {
-      await http("PUT", A + "min-main-version", { version });
-    },
-    async merge(target, source) {
-      await http("POST", A + `accounts/${enc(target)}/merge`, { source });
-    },
-    async signups(status) {
-      return (await get<{ signups: SignupRequest[] }>(A + "signups?status=" + status)).signups;
-    },
-    async approveSignup(email, opts) {
-      await http("POST", A + `signups/${enc(email)}/approve`, opts);
-    },
-    async denySignup(email) {
-      await http("POST", A + `signups/${enc(email)}/deny`);
-    },
-    async admins() {
-      return (await get<{ admins: AdminEntry[] }>(A + "admins")).admins;
-    },
-    async addAdmin(email) {
-      await http("POST", A + "admins", { email });
-    },
-    async removeAdmin(email) {
-      await http("DELETE", A + `admins/${enc(email)}`);
-    },
-    async enrollments() {
-      return (await get<{ enrollments: Enrollment[] }>(A + "enrollments")).enrollments;
-    },
-    async revokeDevice(id) {
-      await http("DELETE", A + `devices/${enc(id)}`);
-    },
-    audit: (before) => get<AuditPage>(A + "audit?limit=50" + (before ? "&before=" + enc(before) : "")),
-    retention: () => get<RetentionConfig>(A + "retention"),
-    previewRetention: (draft) => http<RetentionPreview>("POST", A + "retention/preview", draft),
-    async saveRetention(draft) {
-      await http("PUT", A + "retention", draft);
-    },
-    cleanup: (id) => http<CleanupResult>("POST", A + `accounts/${enc(id)}/cleanup`, {}),
-    updateTarget: () => get<UpdateTargetState>(A + "update-target"),
-    async setUpdateTarget(version, rollback) {
-      if (version === null) await http("DELETE", A + "update-target");
-      else await http("PUT", A + "update-target", { version, rollback: !!rollback });
-    },
-  };
+  const admin = adminApi({ get, http });
   return {
     mode: "remote",
     canAdmin: true,

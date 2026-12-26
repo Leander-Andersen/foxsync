@@ -62,6 +62,11 @@ const openLocal = async (p, url, route) => {
 };
 
 console.log("##### deleted profiles can be brought back");
+// the list is behind a closed line ("1 deleted profile") unless there is nothing else on the page
+async function openDeleted(page) {
+  const box = page.getByTestId("deleted-profiles").locator("details");
+  if ((await box.getAttribute("open")) === null) await box.locator("summary").click();
+}
 async function deleteProfile(name) {
   await open("#/");
   await web.getByRole("link", { name, exact: true }).click();
@@ -85,6 +90,9 @@ await step("the overview lists deleted profiles, also after a reload", async () 
   await open("#/");
   await web.reload();
   await see(web, '[data-testid="deleted-profiles"]');
+  if ((await web.getByTestId("deleted-row").isVisible()) || (await web.getByTestId("deleted-summary").innerText()) !== "1 deleted profile") return false;
+  await openDeleted(web);
+  await web.getByTestId("deleted-profiles").getByText("Removed for good on").first().waitFor(); // the dates come after the list
   const t = await web.getByTestId("deleted-profiles").innerText();
   await shot(web, "web-overview-one-deleted");
   return t.includes("Shop") && /kept for 30 days/i.test(t) && /Removed for good on/i.test(t);
@@ -92,6 +100,7 @@ await step("the overview lists deleted profiles, also after a reload", async () 
 await step("the local page lists them too and leads to where undo is done", async () => {
   await openLocal(local, A, "/");
   await see(local, '[data-testid="deleted-profiles"]');
+  await openDeleted(local);
   const href = await local.getByTestId("deleted-profiles").getByRole("link", { name: /Undo delete/ }).getAttribute("href");
   await shot(local, "local-overview-one-deleted");
   return href.startsWith(SERVER + "/app/#/profile/");
@@ -103,7 +112,7 @@ await step("with only deleted profiles the list is there next to the three steps
   await web.reload();
   await see(web, '[data-testid="deleted-profiles"]');
   await shot(web, "web-overview-all-deleted");
-  return (await web.getByTestId("deleted-row").count()) === 2;
+  return (await web.getByTestId("deleted-row").count()) === 2 && (await web.getByTestId("deleted-row").first().isVisible());
 });
 await step("an administrator sees them in the account's details", async () => {
   await open("#/admin/accounts/" + (await account("dev@localhost")).id);
@@ -115,6 +124,7 @@ await step("an administrator sees them in the account's details", async () => {
 await step("Undo delete in the list brings a profile back", async () => {
   for (const n of ["Work", "Shop"]) {
     await open("#/");
+    await openDeleted(web);
     await web.getByTestId("deleted-row").filter({ hasText: n }).getByRole("button", { name: "Undo delete" }).click();
     await web.getByRole("link", { name: n, exact: true }).waitFor();
   }
@@ -146,13 +156,14 @@ await step("after a merge the locked profile links to the field, and the second 
   await openLocal(local, A, "/");
   await local.locator(".pcard.needkey").waitFor();
   await shot(local, "local-overview-locked");
+  await local.locator(".pcard.needkey button.ptoggle").click();
   await local.locator(".pcard.needkey").getByRole("link", { name: "Enter recovery key" }).click();
   await see(local, '[data-testid="enter-recovery"] [data-testid="recovery-input"]');
   await openLocal(local, A, "/");
   await local.locator(".problems").getByRole("link", { name: "Enter recovery key" }).click();
   await see(local, '[data-testid="recovery-input"]');
   await openLocal(local, A, "/");
-  await local.locator(".pcard.needkey a.stretch").click();
+  await local.locator(".pcard.needkey h3 a").click();
   await local.locator(".banner").getByRole("link", { name: "Enter recovery key" }).click();
   await enterKey(KEY_B);
   await local.getByText(/Recovery key accepted/).waitFor();

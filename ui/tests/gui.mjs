@@ -61,6 +61,11 @@ async function newPage(opts = {}) {
   pages.push(ctx);
   return page;
 }
+// the overview's cards start closed: what their computers say is read after opening them
+const openCard = async (card) => {
+  const b = card.locator("button.ptoggle");
+  if ((await b.getAttribute("aria-expanded")) === "false") await b.click();
+};
 const noHScroll = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
 async function shot(page, name) {
   await page.screenshot({ path: path.join(SHOTS, name + ".png"), fullPage: true });
@@ -89,7 +94,8 @@ await step("a launch code works once: the same address in a fresh tab does not l
   return stored === null;
 });
 await step("overview shows both profiles with devices machine-A and machine-B", async () => {
-  await local.locator('article[aria-label="Main profile"]').waitFor();
+  await openCard(local.locator('article[aria-label="Main profile"]'));
+  await openCard(local.locator('article[aria-label="Waterfox work"]'));
   const t = await text(local);
   return t.includes("Waterfox work") && t.includes("machine-A") && t.includes("machine-B");
 });
@@ -127,7 +133,8 @@ const remote = await newPage();
 await step("overview renders the seeded multi-device state", async () => {
   await remote.goto(REMOTE);
   await remote.getByRole("heading", { name: "Profiles", level: 1 }).waitFor();
-  await remote.locator('article[aria-label="Main profile"]').waitFor();
+  await openCard(remote.locator('article[aria-label="Main profile"]'));
+  await openCard(remote.locator('article[aria-label="Waterfox work"]'));
   const t = await text(remote);
   return t.includes("Waterfox work") && t.includes("machine-A") && t.includes("machine-B") && t.includes("machine-C is approved but has no encryption key");
 });
@@ -620,6 +627,11 @@ const fresh = async (page, hash) => {
   await page.reload();
 };
 const PHONE = { viewport: { width: 390, height: 844 } };
+// the account picker (list.tsx): search by name, then take the one found
+const pickAccount = async (dlg, name) => {
+  await dlg.getByLabel("Find an account").fill(name);
+  await dlg.locator(".picker-results button", { hasText: name }).click();
+};
 const hasLink = async (page, name) => (await page.getByRole("link", { name, exact: true }).count()) > 0;
 const fileFp = (home) => {
   const log = fs.readFileSync(path.join(home, "enroll.log"), "utf8") || "";
@@ -729,7 +741,7 @@ await step("admin attaches frank to the existing account 'Carol Home' (picker)",
   const dlg = remote.getByRole("dialog");
   const attach = dlg.getByRole("button", { name: "Attach email" });
   if (!(await attach.isDisabled())) throw new Error("Attach must be disabled until an account is chosen");
-  await dlg.getByLabel("Account").selectOption({ label: "Carol Home (carol@example.org)" });
+  await pickAccount(dlg, "Carol Home");
   await attach.click();
   await row.waitFor({ state: "detached" });
   const c = await api("/app/api/session", "carol@example.org"), f = await api("/app/api/session", "frank@example.org");
@@ -742,8 +754,9 @@ await step("admin accounts list: name, emails, devices, profiles, size, last see
   const tbl = remote.getByRole("table", { name: "Accounts" });
   await tbl.getByRole("link", { name: "Carol Home" }).waitFor();
   const t = (await tbl.innerText()).replace(/\s+/g, " ");
-  for (const h of ["account", "emails", "devices", "profiles", "size", "last seen", "state"]) if (!t.toLowerCase().includes(h)) throw new Error("no column " + h);
-  if (!t.includes("carol@example.org") || !t.includes("frank@example.org") || !t.includes("Erin") || !t.includes("Bob") || !t.includes("Active")) throw new Error(t.slice(0, 500));
+  // the list shows the first address and "+1"; the others are in its tooltip
+  for (const h of ["name / email", "computers", "profiles", "storage", "last seen", "state"]) if (!t.toLowerCase().includes(h)) throw new Error("no column " + h);
+  if (!t.includes("carol@example.org") || (await tbl.locator('[title*="frank@example.org"]').count()) === 0 || !t.includes("Erin") || !t.includes("Bob") || !t.includes("Active")) throw new Error(t.slice(0, 500));
   await shot(remote, "admin-accounts-desktop");
   const ph = await as("dev@localhost", PHONE);
   await ph.goto(REMOTE + "#/admin/accounts");
@@ -758,7 +771,7 @@ await step("merge dialog: names both accounts, explains the key consequence, nee
     await page.getByRole("heading", { name: "Carol Home", level: 1 }).waitFor();
     await page.getByRole("button", { name: /Merge another account into this one/ }).click();
     const dlg = page.getByRole("dialog");
-    await dlg.getByLabel(/Account to merge from/).selectOption({ label: "Erin (erin@example.org)" });
+    await pickAccount(dlg, "Erin");
     return dlg;
   };
   const dlg = await open(remote);
@@ -787,7 +800,7 @@ await step("merge Erin INTO Carol Home: erin's email now belongs to Carol Home a
   if (await dlg.count()) throw new Error("dialog should be closed");
   await remote.getByRole("button", { name: /Merge another account into this one/ }).click();
   const d = remote.getByRole("dialog");
-  await d.getByLabel(/Account to merge from/).selectOption({ label: "Erin (erin@example.org)" });
+  await pickAccount(d, "Erin");
   await d.getByLabel(/Type .*Erin.* to confirm/).fill("Erin");
   await d.getByRole("button", { name: "Merge accounts" }).click();
   await remote.getByText('"Erin" was merged into "Carol Home".').waitFor();
@@ -868,7 +881,7 @@ await step("audit log: newest first, shows the merge, the admin changes and the 
   await tbl.waitFor();
   const t = (await tbl.innerText()).replace(/\s+/g, " ");
   const first = (await tbl.locator("tbody tr").first().innerText()).replace(/\s+/g, " ");
-  return ["account.merge", "admin.add", "admin.remove", "account.disable", "account.enable"].every((a) => t.includes(a)) && first.includes("admin.remove");
+  return ["Accounts merged", "Administrator added", "Administrator removed", "Account disabled", "Account enabled"].every((a) => t.includes(a)) && first.includes("Administrator removed");
 });
 
 // ---- the merge the local app has to live with: Bob's account (own key, device F) is merged into this account
@@ -878,7 +891,7 @@ await step("admin merges Bob into the main account; Bob's profile and key move o
   await remote.getByRole("link", { name: "dev@localhost", exact: true }).click();
   await remote.getByRole("button", { name: /Merge another account into this one/ }).click();
   const d = remote.getByRole("dialog");
-  await d.getByLabel(/Account to merge from/).selectOption({ label: "Bob (bob@example.org)" });
+  await pickAccount(d, "Bob");
   await d.getByLabel(/Type .*Bob.* to confirm/).fill("Bob");
   await d.getByRole("button", { name: "Merge accounts" }).click();
   await remote.getByText('"Bob" was merged into "dev@localhost".').waitFor();
@@ -917,12 +930,14 @@ await step("local overview: Bob's profile is greyed with an explanation, and its
   const card = local.locator('article[aria-label="Bob profile"]');
   await card.waitFor();
   const cls = await card.getAttribute("class");
+  const closed = (await card.innerText()).replace(/\s+/g, " "); // said without opening the card
+  await openCard(card);
   const t = (await card.innerText()).replace(/\s+/g, " ");
   await shot(local, "local-locked-profile");
   await card.getByRole("link", { name: "Bob profile" }).click();
   await local.getByRole("heading", { name: "Bob profile", level: 1 }).waitFor();
   await local.getByText("does not have this profile's encryption key").waitFor();
-  return cls.includes("needkey") && t.includes("Locked on this computer") && (await local.getByRole("button", { name: "Sync now" }).count()) === 0;
+  return cls.includes("needkey") && closed.includes("Locked here") && t.includes("Locked on this computer") && (await local.getByRole("button", { name: "Sync now" }).count()) === 0;
 });
 const shareDlg = async (name) => {
   await local.evaluate(() => (location.hash = "#/devices"));
@@ -968,9 +983,9 @@ await step("machine-F (which holds Bob's key) shares it to B; the locked profile
   await local.evaluate(() => (location.hash = "#/"));
   await local.reload();
   const card = local.locator('article[aria-label="Bob profile"]');
-  await card.waitFor();
+  await openCard(card);
   const t = (await card.innerText()).replace(/\s+/g, " ");
-  return !(await card.getAttribute("class")).includes("needkey") && !t.includes("Locked on this computer");
+  return !(await card.getAttribute("class")).includes("needkey") && !t.includes("Locked on this computer") && !t.includes("Locked here");
 });
 await step("local Account page afterwards: this computer has both keys, no warning", async () => {
   await local.evaluate(() => (location.hash = "#/account"));

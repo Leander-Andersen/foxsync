@@ -1,0 +1,83 @@
+/* Admin section: the menu (1.4 of the 0.13 design) and the list parts of list.tsx. */
+.admin { display: grid; grid-template-columns: 172px minmax(0, 1fr); gap: var(--s5); align-items: start; }
+.admin-nav { display: flex; flex-direction: column; gap: var(--s4); }
+.admin-nav-head { margin: 0 0 var(--s1); padding: 0 var(--s3); color: var(--muted); font-size: var(--fs-sm); font-weight: 600; }
+.admin-nav ul { list-style: none; margin: 0; padding: 0; }
+.admin-nav a { display: block; white-space: nowrap; padding: var(--s1) var(--s3); border-radius: 6px; color: var(--text); text-decoration: none; }
+.admin-nav a:hover { background: var(--surface-2); }
+.admin-nav a[aria-current="page"] { background: var(--accent-soft); font-weight: 500; box-shadow: inset 3px 0 0 var(--accent); }
+label.field.admin-pick { display: none; }
+@media (max-width: 879px) {
+  .admin { display: block; }
+  .admin-nav { display: none; }
+  label.field.admin-pick { display: block; max-width: 24em; margin-bottom: var(--s4); }
+  .admin-pick > .input { min-height: 44px; }
+}
+
+/* addresses stay readable: their column gets room before the audit log's details and ids */
+@media (min-width: 641px) { .admin table.t th.col-mail { width: 14rem; } }
+/* cells break between words; only what says so (.wrapany: ids, the log's details) breaks anywhere */
+.admin table.t td { overflow-wrap: break-word; }
+.admin table.t td time { white-space: nowrap; }
+
+/* search field, "50 of 312" foot and account picker */
+.searchbox .row { flex-wrap: nowrap; margin-top: var(--s1); }
+.searchbox .input { flex: 1; min-width: 0; font-weight: 400; }
+.searchbox .input::-webkit-search-cancel-button { display: none; }
+.listfoot { margin-top: var(--s3); }
+.picker-results { list-style: none; margin: var(--s2) 0 0; padding: 0; }
+.picker-results button { width: 100%; justify-content: flex-start; flex-wrap: wrap; text-align: left; white-space: normal; }
+.picker-results button > * { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.picker-results li + li { margin-top: var(--s1); }
+@media (max-width: 640px) {
+  .searchbox .input, .searchbox .btn, .listfoot .btn, .picker-results .btn { min-height: 44px; }
+}
+
+/* filters above a list: the search takes what is left, the others what they need */
+.filters { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: flex-end; margin-bottom: var(--s3); }
+.filters .searchbox { flex: 2 1 16em; min-width: 0; }
+.filters > label { display: block; flex: 1 1 9em; max-width: 18em; font-weight: 500; }
+.filters > label > .input { display: block; margin-top: var(--s1); font-weight: 400; }
+.filtermore { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: flex-start; margin-bottom: var(--s3); }
+.filtermore > p { margin: 0; }
+.actionfilter > summary { cursor: pointer; padding: var(--s2) var(--s3); border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface); }
+.actionfilter[open] { flex-basis: 100%; }
+.actionfilter > .picker { margin-top: var(--s3); max-width: 32em; }
+.actiongroups { display: grid; grid-template-columns: repeat(auto-fill, minmax(15em, 1fr)); gap: var(--s3); margin-top: var(--s2); }
+.actiongroups fieldset { border: 1px solid var(--border); border-radius: var(--radius); margin: 0; min-width: 0; }
+.actiongroups legend { font-weight: 600; }
+.actiongroups label { display: flex; gap: var(--s2); align-items: baseline; padding: 2px 0; }
+.picked { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s3); align-items: center; }
+
+/* names that filter the log look like links */
+.linklike { appearance: none; border: 0; background: none; padding: 0; font: inherit; color: var(--accent); text-align: left; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.rawdetail { margin: var(--s2) 0 0; font-family: var(--mono); font-size: var(--fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; max-width: 28em; }
+.admin-nav .badge { display: inline-block; margin-left: var(--s1); }
+
+/* name and address share one column, and it gets all the room the others do not need, so an address stays whole */
+@container (min-width: 760px) {
+  .admin table.t.accounts th, .admin table.t.accounts td { padding-inline: var(--s2); white-space: nowrap; }
+  .admin table.t.accounts td.acc-name { width: 100%; white-space: normal; }
+  .admin table.t.accounts .of { display: block; }
+}
+/* a line's buttons stay side by side; the address and date columns wrap instead */
+.admin table.t td.actions-cell > .row { flex-wrap: nowrap; }
+@container (max-width: 759px) { .admin table.t td.actions-cell > .row { flex-wrap: wrap; } }
+
+/* wide tables become cards when their own column is narrow (the two menus take room, so the window width says little) */
+.admin-page { container-type: inline-size; min-width: 0; }
+@container (max-width: 759px) {
+  .admin .wide table.t, .admin .wide table.t tbody { display: block; }
+  .admin .wide table.t thead { display: none; }
+  .admin .wide table.t tr { display: block; position: relative; border-top: 1px solid var(--border); padding: var(--s2) 0; }
+  .admin .wide table.t tr:first-child { border-top: 0; }
+  .admin .wide table.t tr.clickable { padding-right: 34px; }
+  .admin .wide table.t td { display: block; width: auto; border: 0; padding: 2px var(--s3); }
+  .admin .wide table.t td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); font-size: var(--fs-sm); }
+  .admin .wide table.t td.acc-name::before { content: none; }
+  .admin .wide table.t td.chev-cell { position: absolute; right: 0; top: 50%; transform: translateY(-50%); padding: 0 var(--s3); }
+}
+@media (max-width: 640px) {
+  .filters > label, .filters .searchbox { flex-basis: 100%; max-width: none; }
+  .filters .input, .actionfilter > summary { min-height: 44px; }
+}
