@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"foxsync/internal/diag"
@@ -11,20 +12,29 @@ import (
 
 // diagFailed records a failure outside a profile's steps (those record themselves, in the engine).
 func (d *Daemon) diagFailed(step diag.Step, err error) {
-	if err == nil || context.Canceled == err {
+	if err == nil || errors.Is(err, context.Canceled) {
 		return
 	}
 	diag.For(d.St).Record(diag.Obs{Step: step, Code: diag.Classify(err)})
 }
 
-// diagSend sends what waits. It runs between two rounds, never inside a sync, does nothing most of the time (see
-// diag.Recorder.Flush) and gives the server ten seconds.
+// diagSend sends what waits. It is called between two rounds and does nothing most of the time (see
+// diag.Recorder.Flush). The request runs beside the background sync, one at a time, so a server that does not answer it
+// holds nothing up; it gets ten seconds. Run and an update wait for it (diagWait): a login token renewed for the request
+// must be saved (api.accessToken does that).
 func (d *Daemon) diagSend(ctx context.Context) {
-	if d.eng == nil || ctx.Err() != nil || d.localHold() {
+	r := diag.For(d.St)
+	r.Watch()
+	if d.eng == nil || ctx.Err() != nil || d.localHold() || !d.diagBusy.CompareAndSwap(false, true) {
 		return
 	}
-	// not cut short by a stop: a login token renewed for this request must be saved (api.accessToken does that)
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	diag.For(d.St).Flush(ctx, d.eng.API)
+	client := d.eng.API
+	d.diagWait.Add(1)
+	go func() {
+		defer d.diagWait.Done()
+		defer d.diagBusy.Store(false)
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		r.Flush(ctx, client)
+	}()
 }

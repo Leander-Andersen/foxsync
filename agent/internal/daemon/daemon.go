@@ -110,6 +110,9 @@ type Daemon struct {
 
 	busy atomic.Bool // profile work or an update is in hand
 
+	diagBusy atomic.Bool // a diagnostics request is under way
+	diagWait sync.WaitGroup
+
 	mu  sync.Mutex // serialises log writes
 	ws  map[string]*watch
 	eng *engine.Engine
@@ -233,6 +236,7 @@ func closed(c <-chan struct{}) bool {
 
 // Run loops until ctx is cancelled (SIGTERM). The caller holds the single-instance lock.
 func (d *Daemon) Run(ctx context.Context) error {
+	defer d.diagWait.Wait() // runs after cancel
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stopping := d.watchStop(ctx, cancel)
@@ -368,6 +372,7 @@ func (d *Daemon) checkBinary() {
 	}
 	d.restartAt = time.Now()
 	d.log("info", "the foxsync program file was replaced (manual update or reinstall); restarting to run the new version", "running", d.Opt.Version)
+	d.diagWait.Wait()
 	d.Opt.Restart(func(msg string, kv ...any) { d.log("info", msg, kv...) })
 }
 
@@ -549,7 +554,9 @@ func (d *Daemon) engine(ctx context.Context) *engine.Engine {
 			return nil
 		}
 		d.noteLogin(err)
-		d.diagFailed(diag.StepStart, err)
+		if !api.IsRejected(err) { // a refused login is recorded as that, once
+			d.diagFailed(diag.StepStart, err)
+		}
 		if d.eng != nil {
 			return d.eng // keep the old engine, policy refresh failed
 		}
@@ -1372,6 +1379,7 @@ func (d *Daemon) maybeUpdate(ctx context.Context, e *engine.Engine) {
 		_ = d.St.SetPendingUpdate(nil)
 		d.log("info", "agent updated; restarting", "detail", detail, "from", d.Opt.Version)
 		if d.Opt.Restart != nil {
+			d.diagWait.Wait()
 			d.Opt.Restart(func(msg string, kv ...any) { d.log("info", msg, kv...) })
 		}
 	default:
