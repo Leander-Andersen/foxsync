@@ -3,6 +3,7 @@ import { useEffect, useState } from "preact/hooks";
 import type { Deletion, DeletionPreview, DeletionStep, Refusal } from "../../adminapi/deletion";
 import { ApiError } from "../../backend";
 import { Email } from "../../email";
+import { friendlyError } from "../../errors";
 import { absTime, bytes, plural } from "../../format";
 import { go, remote, useAsync } from "../../store";
 import { Banner, CopyButton, Empty, ErrorBox, HoldButton, IconCheck, Loading, PageHead, Pill, Spinner, Time } from "../../ui";
@@ -98,12 +99,14 @@ function Confirm({ accountId, preview: p, reload, onCancel }: { accountId: strin
   // a new button after a failed try
   const [tries, setTries] = useState(0);
   const ok = matches(p, typed);
+  const former = p.former_addresses ?? [];
+  const every = [...p.addresses, ...former];
   const remove = async () => {
     setBusy(true);
     setError(null);
     try {
       const { deletion_id } = await adm().deleteAccount(accountId, typed.trim());
-      deletedHere.set(deletion_id, p.addresses);
+      deletedHere.set(deletion_id, every);
       go("/admin/deletions/" + deletion_id);
     } catch (e) {
       setBusy(false);
@@ -133,6 +136,18 @@ function Confirm({ accountId, preview: p, reload, onCancel }: { accountId: strin
               </ul>
             )}
           </li>
+          {former.length > 0 && (
+            <li data-testid="former-addresses">
+              What stands under {former.length === 1 ? "an earlier address" : "earlier addresses"}, administrator rights included. Check that {former.length === 1 ? "it was" : "they were"} really this person's:
+              <ul class="plain">
+                {former.map((a) => (
+                  <li key={a}>
+                    <Email value={a} />
+                  </li>
+                ))}
+              </ul>
+            </li>
+          )}
           <li>{plural(p.devices, "computer")}</li>
           <li>{plural(p.profiles, "synced profile")}, deleted ones included</li>
           <li>
@@ -154,7 +169,7 @@ function Confirm({ accountId, preview: p, reload, onCancel }: { accountId: strin
           <li>A file that another account holds too stays with that account.</li>
         </ul>
       </div>
-      <LoginList addresses={p.addresses} />
+      <LoginList addresses={every} />
       <label class="field">
         {p.confirm_with === "email" ? "Type one of its email addresses to confirm" : "Type the account name to confirm"}
         <input class="input mono" value={typed} autocomplete="off" spellcheck={false} disabled={busy} onInput={(e) => setTyped((e.target as HTMLInputElement).value)} />
@@ -193,6 +208,12 @@ function LoginList({ addresses }: { addresses: string[] }) {
 }
 
 // ---- progress ----
+
+const MergedAway = () => (
+  <Banner level="warn" title="Part of this account was merged into another one">
+    What moved there was not deleted. Find that account under <a href="#/admin/accounts">Accounts</a> and delete those profiles there.
+  </Banner>
+);
 
 const STEPS: { steps: DeletionStep[]; label: string; counted?: string }[] = [
   { steps: ["profiles"], label: "Profiles and their versions", counted: "profiles" },
@@ -267,6 +288,7 @@ function Progress({ id }: { id: string }) {
             <Pill level="ok">Done</Pill> Deleted on {absTime(d.finished_at)}.
           </p>
           <p>Removed: {summary(d)}.</p>
+          {d.merged_away && <MergedAway />}
           <LoginList addresses={addresses} />
         </div>
       )}
@@ -277,7 +299,8 @@ function Progress({ id }: { id: string }) {
               <div>
                 <div class="t">It stopped at “{stepLabel(d.step)}”</div>
                 <div class="d">
-                  The server had an error{d.error_code && d.error_code !== "internal" ? ` (${d.error_code})` : ""}. The account stays locked. The server tries again by itself every 10 minutes.
+                  {d.error_code && d.error_code !== "internal" ? friendlyError(500, d.error_code) : "The server had an error."} The account stays locked. The server tries again by itself
+                  {d.retry_at && d.retry_at > Date.now() ? <>, next after {absTime(d.retry_at)}</> : null}.
                 </div>
                 <p style="margin-top:8px">
                   <button class="btn" onClick={retry}>
@@ -287,6 +310,7 @@ function Progress({ id }: { id: string }) {
               </div>
             </div>
           )}
+          {d.merged_away && <MergedAway />}
           <div class="card pad">
             <ol class="deletion-steps">
               <li class="done">
@@ -319,6 +343,7 @@ function Progress({ id }: { id: string }) {
           ) : (
             <p class="muted">You can close this page. The server continues every 10 minutes.</p>
           )}
+          {d.step !== "blobs" && !!d.files_waiting && <p>{plural(d.files_waiting, "backup file")} still to be removed from the storage. The deletion is done only when they are gone.</p>}
           {!!d.list_pending && <p>{plural(d.list_pending, "address", "addresses")} that foxsync put on the login list still to be taken off.</p>}
           <LoginList addresses={addresses} />
         </div>

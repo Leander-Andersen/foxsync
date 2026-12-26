@@ -7,6 +7,8 @@ export interface DeletionPreview {
   name: string;
   emails: number;
   addresses: string[];
+  /** addresses it had earlier: what stands under them goes too */
+  former_addresses?: string[];
   /** what has to be typed: one of the addresses, or the name of an account without one */
   confirm_with: "email" | "name";
   devices: number;
@@ -27,6 +29,12 @@ export interface Deletion {
   done: number;
   of: number;
   error_code: string | null;
+  /** when the server tries a failed one again */
+  retry_at?: number | null;
+  /** backup files not yet gone from the storage */
+  files_waiting?: number;
+  /** an older server merged the account into another one meanwhile */
+  merged_away?: boolean;
   requested_at: number;
   finished_at: number | null;
   /** the second round does not start before this */

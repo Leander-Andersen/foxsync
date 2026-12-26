@@ -123,6 +123,13 @@ await both("09-delete-refused-by-the-server", "accounts/" + alex, async (p) => {
   await sees(p, "not one of this account's addresses");
 });
 
+await both("20-form-earlier-address", "accounts/" + alex, async (p) => {
+  await openForm(p);
+  await sees(p, "really this person's");
+  await sees(p, "alex.before@example.org");
+  await sees(p, "Copy the addresses");
+}, answer("/deletion-preview", { ...preview, former_addresses: ["alex.before@example.org"] }));
+
 // the real thing, by keyboard only, at 360 px
 const [narrow, wide] = [pages[0][1], pages[1][1]];
 let id = "";
@@ -153,13 +160,17 @@ await both("13-accounts-with-one-not-finished", "accounts", (p) => p.getByRole("
 const real = await api("deletions/" + id);
 const running = { ...real, step: "blobs", done: 1240, of: 8000, waits_until: null, list_pending: 2, counts: { emails: 2, devices: 3, profiles: 2, versions: 214, bytes: 1288490188 }, name: "Kari Example" };
 await both("14-progress-files", "deletions/" + id, (p) => sees(p, "1,240 of 8,000 files"), answer("/deletions/", running));
-const failed = { ...running, state: "failed", step: "profiles", done: 1, of: 2, error_code: "internal" };
+const failed = { ...running, state: "failed", step: "profiles", done: 1, of: 2, error_code: "storage_unavailable", retry_at: Date.now() + 3600_000, files_waiting: 40 };
 await both("15-progress-failed", "deletions/" + id, async (p) => {
   await sees(p, "It stopped at");
+  await sees(p, "The file storage did not answer.");
+  await sees(p, "next after");
+  await sees(p, "40 backup files still to be removed");
   await p.getByRole("button", { name: "Try again now" }).waitFor();
 }, answer("/deletions/", failed));
 const done = { ...running, state: "done", step: "sweep", name: null, list_pending: null, finished_at: Date.now() };
 await both("16-progress-done", "deletions/" + id, (p) => sees(p, "Removed: 2 email addresses, 3 computers"), answer("/deletions/", done));
+await both("16b-progress-merged-away", "deletions/" + id, (p) => sees(p, "merged into another one"), answer("/deletions/", { ...done, merged_away: true }));
 await both("17-progress-not-found", "deletions/nothing", (p) => sees(p, "no such deletion"), answer("/deletions/", { error: "deletion_not_found" }, 404));
 await both("18-list", "deletions", (p) => sees(p, "Not finished"));
 await both("19-list-all-kinds", "deletions", (p) => sees(p, "Finished"), answer("/admin/deletions", { deletions: [running, { ...failed, id: "b" }, { ...done, id: "c" }] }));
