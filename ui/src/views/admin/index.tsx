@@ -53,7 +53,7 @@ const MENU: { heading: string; items: Item[] }[] = [
   {
     heading: "Server",
     items: [
-      { page: "mail", label: "Mail", hidden: true },
+      { page: "mail", label: "Mail" },
       { page: "audit", label: "Audit log" },
     ],
   },

@@ -1,0 +1,23 @@
+/* Admin, Mail. */
+.mail-note { margin-bottom: var(--s3); max-width: 40rem; }
+.mail-note .cmdbox { margin-top: var(--s2); }
+.mail-note .d p { margin: var(--s2) 0 0; }
+.mail-form, .mail-state, .mail-help, .admin section[aria-label="Remove"] .card { max-width: 40rem; }
+.mail-form fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.mail-form .mail-port { margin-bottom: var(--s3); }
+.mail-port legend { font-weight: 500; padding: 0; margin-bottom: var(--s1); }
+.mail-port label { display: flex; gap: var(--s2); align-items: baseline; padding: var(--s1) 0; }
+.mail-form .mail-actions { margin-top: var(--s3); }
+.mail-state { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--s2) var(--s4); margin: 0; }
+.mail-state dt { color: var(--muted); }
+.mail-state dd { margin: 0; }
+.mail-help h3 { margin: var(--s4) 0 var(--s1); font-size: inherit; }
+.mail-help h3:first-child { margin-top: 0; }
+.mail-help p { margin: 0; }
+@media (max-width: 640px) {
+  .mail-form .input, .mail-form .btn, .mail-note .btn { min-height: 44px; }
+  .mail-port label { min-height: 44px; align-items: center; }
+  .mail-state { grid-template-columns: 1fr; gap: 0; }
+  .mail-state dd { margin-bottom: var(--s2); }
+}
+.mail-form label.field > .input.compact { display: block; }
