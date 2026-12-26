@@ -1,5 +1,6 @@
 import { bytes } from "../../format";
 import { Email } from "../../email";
+import { DeletionsLink } from "./Deletion";
 import { remote, useAsync } from "../../store";
 import type { AdminAccountRow } from "../../adminapi/accounts";
 import { Empty, ErrorBox, IconChevron, Loading, PageHead, Pill, Spinner, Time } from "../../ui";
@@ -25,6 +26,7 @@ export function Accounts() {
   return (
     <>
       <PageHead title="Accounts" sub="Every account on this server. Metadata only: contents are end-to-end encrypted.">
+        <DeletionsLink />
         <button class="btn" onClick={q.reload} disabled={q.loading}>
           {q.loading && <Spinner label="Refreshing" />} Refresh
         </button>
