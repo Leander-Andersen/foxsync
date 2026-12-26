@@ -40,6 +40,7 @@ is the index of all sections. It grew by release: a later section wins over an e
 | server routes | `worker/src/index.ts`, administration in `worker/src/routes/*.ts`; `do.ts` holds each profile's head | 8, 14 |
 | administration (server, CLI) | `worker/src/{accountsAdmin,signups,admins,devicesAdmin,audit}.ts`; `cmd/foxsync/admin*.go` | 14 |
 | lists, stored secrets, background jobs (0.13) | `worker/src/{paging,secretbox,jobs}.ts` | |
+| deleting an account completely; a new table needs its line in `TABLES` | `worker/src/accountDelete.ts`, `routes/deletion.ts` | 95 |
 | storage limits, retention, cleanup | `worker/src/{quota,retention,gc,prune,fold}.ts` | 32-34 |
 | removing deleted profiles, start over with a new key | `worker/src/{purge,startover}.ts`, `ui/src/views/{RemoveDeleted,NewKey}.tsx` | 93 |
 | database | `worker/migrations` (applied by the Worker itself) | 15 |
