@@ -135,14 +135,27 @@ async function deletesMore(env: Env, l: Loaded, after: Settings, cmp: Comparison
   return null;
 }
 
-/** What the nightly run would delete for one account once `after` is saved, and how much of that it would keep now. */
-async function countAccount(env: Env, l: Loaded, after: Settings, id: string): Promise<{ versions: number; new_versions: number; bytes: number }> {
+/**
+ * What the nightly run would delete for one account once `after` is saved (`versions`, `bytes`), and how much of that it
+ * would keep as things are (`new_*`): the numbers a person is asked about.
+ */
+async function countAccount(env: Env, l: Loaded, after: Settings, id: string) {
   const data = await loadData(env, id);
   const frozen = l.meta.get(id)?.frozen ?? false;
-  const now = new Set(planned(planOne(data, l.settings, id, frozen)));
+  const before = planOne(data, l.settings, id, frozen);
+  const now = new Set(planned(before));
   const then = planOne(data, after, id, frozen);
   const ids = planned(then);
-  return { versions: ids.length, new_versions: ids.filter((x) => !now.has(x)).length, bytes: then.usedBytes - then.projectedBytes };
+  const added = ids.filter((x) => !now.has(x));
+  const profileOf = new Map(data.snaps.map((s) => [s.id, s.profile_id]));
+  const freed = then.usedBytes - then.projectedBytes;
+  return {
+    versions: ids.length,
+    new_versions: added.length,
+    bytes: freed,
+    new_profiles: new Set(added.map((x) => profileOf.get(x)!)).size,
+    new_bytes: Math.max(0, freed - (before.usedBytes - before.projectedBytes)),
+  };
 }
 
 export interface SaveOptions {
@@ -570,10 +583,10 @@ export async function listMembers(env: Env, url: URL, rawId: string): Promise<Re
 export async function searchAccounts(env: Env, url: URL): Promise<Response> {
   const binds: unknown[] = [];
   const cond = searchCond(parsePage(url, { max: 200, dflt: 50 }).q, ["a.name"], "a.id", binds);
-  const r = await paged(env, url, `SELECT a.id AS id, a.name AS name, a.backup_group_id AS group_id, ${foldSql("a.name")} AS k FROM accounts a`, cond, binds, { type: "string" });
+  const r = await paged(env, url, `SELECT a.id AS id, a.name AS name, a.backup_group_id AS group_id, EXISTS (SELECT 1 FROM account_retention o WHERE o.account_id = a.id) AS own_values, ${foldSql("a.name")} AS k FROM accounts a`, cond, binds, { type: "string" });
   const emails = await emailsOf(env, r.rows.map((x) => x.id as string));
   return json({
-    accounts: r.rows.map((x) => ({ id: x.id, name: x.name, emails: emails.get(x.id as string) ?? [], group_id: x.group_id })),
+    accounts: r.rows.map((x) => ({ id: x.id, name: x.name, emails: emails.get(x.id as string) ?? [], group_id: x.group_id, own_values: !!x.own_values })),
     next_cursor: r.next_cursor,
     total: r.total,
   });
@@ -605,6 +618,21 @@ function profileJson(s: Settings, r: Record<string, unknown>, emails: Map<string
   };
 }
 
+/** The bytes each profile's versions refer to (a blob counts once per profile). */
+async function sizesOf(env: Env, profileIds: string[]): Promise<Map<string, number>> {
+  const mine = "SELECT value FROM json_each(?1)";
+  const { results } = await env.DB.prepare(
+    `SELECT x.profile_id AS id, COALESCE(SUM(b.size), 0) AS n FROM (
+       SELECT s.profile_id AS profile_id, e.blob_id AS blob_id FROM snapshots s JOIN snapshot_blobs e ON e.snapshot_id = s.id AND e.dead = 0
+        WHERE s.profile_id IN (${mine})
+       UNION SELECT profile_id, manifest_blob FROM snapshots WHERE profile_id IN (${mine})
+     ) x JOIN blobs b ON b.id = x.blob_id GROUP BY x.profile_id`,
+  )
+    .bind(JSON.stringify(profileIds))
+    .all<{ id: string; n: number }>();
+  return new Map(results.map((r) => [r.id, r.n]));
+}
+
 export async function listProfiles(env: Env, url: URL): Promise<Response> {
   const sort = url.searchParams.get("sort") ?? "name";
   const keys: Record<string, string> = {
@@ -622,7 +650,8 @@ export async function listProfiles(env: Env, url: URL): Promise<Response> {
   else if (filter) cond.push(`COALESCE(m.group_id, a.backup_group_id) = ?${binds.push(parseUlid(filter))}`);
   const r = await paged(env, url, PROFILE_SELECT(keys[sort]!), cond, binds, { type: sort === "last" ? "number" : "string", desc: sort === "last" });
   const [{ settings }, emails] = await Promise.all([loadSettings(env, null), emailsOf(env, r.rows.map((x) => x.account_id as string))]);
-  return json({ profiles: r.rows.map((x) => profileJson(settings, x, emails)), next_cursor: r.next_cursor, total: r.total });
+  const sizes = await sizesOf(env, r.rows.map((x) => x.id as string));
+  return json({ profiles: r.rows.map((x) => ({ ...profileJson(settings, x, emails), bytes: sizes.get(x.id as string) ?? 0 })), next_cursor: r.next_cursor, total: r.total });
 }
 
 export async function getProfile(env: Env, rawId: string): Promise<Response> {

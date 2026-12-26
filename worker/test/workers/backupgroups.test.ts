@@ -90,7 +90,8 @@ describe("a change that deletes more", () => {
     const first = await ok(`${B}/preview`, "POST", { change });
     expect(first).toMatchObject({ affected: [s.acc], tightens: true });
     const pv = await ok(`${B}/preview`, "POST", { change, accounts: [s.acc] });
-    expect(pv.accounts).toEqual([expect.objectContaining({ id: s.acc, versions: 4, new_versions: 4 })]);
+    expect(pv.accounts).toEqual([expect.objectContaining({ id: s.acc, versions: 4, new_versions: 4, new_profiles: 1 })]);
+    expect(pv.accounts[0].new_bytes).toBeGreaterThan(4000);
 
     const refused = await no(409, "would_delete", `${B}/groups/${g.id}/members`, "POST", { add_profiles: [s.pid] });
     expect(refused).toMatchObject({ accounts: 1, reason: "lower" });
@@ -326,6 +327,7 @@ describe("lists", () => {
     const p1 = await ok(`${B}/profiles?q=${mail}&limit=1`);
     expect(p1).toMatchObject({ total: 2, profiles: [{ name: "Alpaca", source: "builtin", group: null, versions: 1 }] });
     const p2 = await ok(`${B}/profiles?q=${mail}&limit=1&cursor=${p1.next_cursor}`);
+    expect(p2.profiles[0].bytes).toBeGreaterThan(2000);
     expect(p2).toMatchObject({ next_cursor: null, profiles: [{ name: "Zebra", source: "profile_group", group: { id: g.id }, versions: 2 }] });
     for (const sort of ["owner", "last"]) expect((await ok(`${B}/profiles?q=${mail}&sort=${sort}&limit=1`)).profiles).toHaveLength(1);
     expect((await ok(`${B}/profiles?q=${mail}&group=${g.id}`)).total).toBe(1);
