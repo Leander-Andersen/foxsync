@@ -141,7 +141,7 @@ for (const width of [360, 768, 1280]) {
       await pick.selectOption("audit");
     } else {
       if (await pick.isVisible()) return "the select is shown beside the list";
-      const names = (await nav.getByRole("link").allInnerTexts()).map((x) => x.replace(/\s+\d+$/, ""));
+      const names = (await nav.getByRole("link").allInnerTexts()).map((x) => x.replace(/\s*\d+$/, ""));
       if (names.join() !== LISTED.join()) return "the list has " + names.join(", ");
       await nav.getByRole("link", { name: "Audit log" }).click();
     }
