@@ -38,11 +38,36 @@ func diagCode(err error) diag.Code {
 	return diag.Classify(err)
 }
 
-// diagDone records how a step of one profile ended, when it is worth telling: it failed, it was slow, or files had to
-// be left out.
-func (e *Engine) diagDone(step diag.Step, m state.Mapping, start time.Time, err error, res []LayerResult) {
-	// stopped by the person, or another foxsync program has the profile: nothing went wrong
-	if e.readOnly || errors.Is(err, context.Canceled) || errors.Is(err, state.ErrLocked) {
+// diagHold collects what the steps inside a first transfer report, so that one failure is one event: a first transfer
+// that fails is reported as that and not as its push or apply too.
+type diagHold struct{ seen []diag.Obs }
+
+type diagHoldKey struct{}
+
+// diagFirstTransfer runs a first transfer and reports it.
+func (e *Engine) diagFirstTransfer(ctx context.Context, m state.Mapping, run func(context.Context) (*TransferResult, error)) (*TransferResult, error) {
+	start := time.Now()
+	hold := &diagHold{}
+	res, err := run(context.WithValue(ctx, diagHoldKey{}, hold))
+	rec := diag.For(e.St)
+	for _, o := range hold.seen {
+		// a failure the transfer got over (merged but not applied, say) counts; one that ended it is reported below
+		if err == nil || o.Code == diag.CodeFileUnreadable {
+			rec.Record(o)
+		}
+	}
+	// a first transfer takes as long as the profile is large: never "slow"
+	e.diagDone(ctx, diag.StepFirstTransfer, m, start, err, nil, true)
+	return res, err
+}
+
+// diagDone records how a step of one profile ended, when it is worth telling: it failed, it was slow (unless mayTake),
+// or files had to be left out.
+func (e *Engine) diagDone(ctx context.Context, step diag.Step, m state.Mapping, start time.Time, err error, res []LayerResult, mayTake bool) {
+	// stopped by the person, another foxsync program has the profile, or the browser is open and it waits for that:
+	// nothing went wrong
+	var inUse *ErrInUse
+	if e.readOnly || errors.Is(err, context.Canceled) || errors.Is(err, state.ErrLocked) || errors.As(err, &inUse) {
 		return
 	}
 	o := diag.Obs{Step: step, Browser: diag.ParseBrowser(m.Family), Duration: time.Since(start)}
@@ -56,23 +81,27 @@ func (e *Engine) diagDone(step diag.Step, m state.Mapping, start time.Time, err 
 			}
 		}
 	}
-	rec := diag.For(e.St)
+	record := diag.For(e.St).Record
+	if hold, inside := ctx.Value(diagHoldKey{}).(*diagHold); inside {
+		record = func(o diag.Obs) { hold.seen = append(hold.seen, o) }
+		mayTake = true
+	}
 	if unreadable > 0 {
 		u := o
 		u.Code, u.Count = diag.CodeFileUnreadable, unreadable
-		rec.Record(u)
+		record(u)
 	}
 	switch {
 	case err != nil:
 		o.Code = diagCode(err)
 	case slices.ContainsFunc(res, func(r LayerResult) bool { return r.Status == StConflict }):
 		o.Code = diag.CodeConflict
-	case o.Duration >= slowStep():
+	case !mayTake && o.Duration >= slowStep():
 		o.Code = diag.CodeSlow
 	default:
 		return
 	}
-	rec.Record(o)
+	record(o)
 }
 
 // diagConflicts records how many new conflicts of each kind a merge left for the person, and nothing else of them.

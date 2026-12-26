@@ -22,7 +22,7 @@ type PullResult struct {
 func (e *Engine) PullProfile(ctx context.Context, m state.Mapping) ([]PullResult, error) {
 	start := time.Now()
 	res, err := e.pullProfile(ctx, m)
-	e.diagDone(diag.StepPull, m, start, err, nil)
+	e.diagDone(ctx, diag.StepPull, m, start, err, nil, false)
 	return res, err
 }
 

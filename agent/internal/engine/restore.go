@@ -89,7 +89,7 @@ type RestoreResult struct {
 func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreOpts) (*RestoreResult, error) {
 	start := time.Now()
 	res, err := e.restoreProfile(ctx, m, o)
-	e.diagDone(diag.StepApply, m, start, err, nil)
+	e.diagDone(ctx, diag.StepApply, m, start, err, nil, false)
 	return res, err
 }
 

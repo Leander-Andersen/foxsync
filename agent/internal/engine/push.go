@@ -108,8 +108,10 @@ func joinComma(p []string) string {
 // PushProfile snapshots the local profile and commits every changed layer.
 func (e *Engine) PushProfile(ctx context.Context, m state.Mapping) ([]LayerResult, error) {
 	start := time.Now()
+	base, berr := e.St.Base(m.Key(), "common")
 	res, err := e.pushProfile(ctx, m)
-	e.diagDone(diag.StepPush, m, start, err, res)
+	// a first upload takes as long as the profile is large
+	e.diagDone(ctx, diag.StepPush, m, start, err, res, berr == nil && base == "")
 	return res, err
 }
 
