@@ -1,4 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
+import { DiagAdmin } from "./Diagnostics";
 import { absTime, bytes, plural, ENROLL_CODE_MINUTES, OPEN_APP } from "../format";
 import { quotaBytes } from "../errors";
 import { fingerprint } from "../fingerprint";
@@ -19,6 +20,7 @@ const TABS: [string, string][] = [
   ["admins", "Admins"],
   ["enrollments", "Pending codes"],
   ["audit", "Audit log"],
+  ["diagnostics", "Diagnostics"],
 ];
 
 export function Admin({ parts }: { parts: string[] }) {
@@ -45,6 +47,9 @@ export function Admin({ parts }: { parts: string[] }) {
       break;
     case "audit":
       view = <Audit />;
+      break;
+    case "diagnostics":
+      view = <DiagAdmin />;
       break;
     default:
       view = (

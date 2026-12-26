@@ -5,6 +5,7 @@ import { enqueueAdd } from "../queue";
 import type { Family, LocalProfile, SetupItem, SetupItemResult, SetupState } from "../types";
 import { FAMILIES, GECKO_FAMILIES, familiesOf } from "../types";
 import { Banner, Chip, CopyButton, ErrorBox, HoldButton, IconCheck, IconFox, Loading, Pill, ProgressLines, Spinner, useAction } from "../ui";
+import { DiagGate } from "./Diagnostics";
 import { KeyOfferForm } from "./KeyConfirm";
 import { RecoveryKeyField } from "./RecoveryKey";
 
@@ -90,6 +91,8 @@ export function Setup({ onFinished }: { onFinished: () => void }) {
     default:
       body = <DoneStep onFinished={onFinished} />;
   }
+  // asked once, when the computer is connected and unlocked, before the profiles (DESIGN section 101)
+  body = <DiagGate on={stage === "profiles" || stage === "done"}>{body}</DiagGate>;
   return (
     <div class="wizard">
       <div class="wizard-head">
