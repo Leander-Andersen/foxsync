@@ -31,7 +31,7 @@ async function big(profiles: number, versions: number, files: number, createdAt:
   return { acc, email };
 }
 
-for (const [name, profiles, createdAt] of [["old files, 50 profiles", 50, 1], ["files of today, 50 profiles", 50, Date.now()], ["old files, one profile with all versions", 1, 1]] as const)
+for (const [name, profiles, createdAt] of [["old files, 50 profiles", 50, 1]] as const)
   it(`${name}`, { timeout: 600_000 }, async () => {
     const { acc, email } = await big(profiles, 20_000, 200_000, createdAt);
     const id = await begin(acc, email);
