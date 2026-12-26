@@ -90,6 +90,25 @@ type fake struct {
 	during   func()
 }
 
+// answer is what the server says: a tag of the account and a mark of the answer always come with a choice.
+func (f *fake) answer() *api.DiagState {
+	s := f.state
+	if s.Account == "" {
+		s.Account = "a"
+	}
+	if s.Choice != "" && s.Answered == 0 {
+		s.Answered = 1
+	}
+	return &s
+}
+
+// say is an answer given elsewhere (the website): a new mark when it differs.
+func (f *fake) say(choice string) {
+	if f.state.Choice != choice {
+		f.state.Choice, f.state.Answered = choice, f.answer().Answered+1
+	}
+}
+
 func (f *fake) DiagState(context.Context) (*api.DiagState, error) {
 	f.asked++
 	if f.down {
@@ -98,16 +117,18 @@ func (f *fake) DiagState(context.Context) (*api.DiagState, error) {
 	if f.gone {
 		return nil, &api.APIError{Status: 404, Code: "not_found"}
 	}
-	s := f.state
-	return &s, nil
+	return f.answer(), nil
 }
 func (f *fake) DiagChoice(ctx context.Context, on bool) (*api.DiagState, error) {
-	f.state.Choice = map[bool]string{true: Yes, false: No}[on]
+	f.say(map[bool]string{true: Yes, false: No}[on])
 	return f.DiagState(ctx)
 }
-func (f *fake) DiagSend(_ context.Context, events []json.RawMessage) error {
+func (f *fake) DiagSend(_ context.Context, answered int64, events []json.RawMessage) error {
 	if f.down {
 		return errors.New("unreachable")
+	}
+	if a := f.answer(); a.Choice != Yes || a.Answered != answered {
+		return &api.APIError{Status: 409, Code: "diag_off"}
 	}
 	for _, e := range events {
 		f.received = append(f.received, string(e))
@@ -176,7 +197,7 @@ func TestSendRepeatsSwitchOffAndOldServer(t *testing.T) {
 	if sent := r.Sent(); len(sent) != 1 || string(sent[0]) != f.received[0] {
 		t.Errorf("the record of what was sent differs: %s", sent)
 	}
-	if q := readJSON[[]Event](r.path("queue.json")); len(q) != 1 || q[0].Count != 1 {
+	if q := r.queue(r.cache()).Events; len(q) != 1 || q[0].Count != 1 {
 		t.Errorf("the repeat during the send stays: %+v", q)
 	}
 	// the next one waits a few minutes
@@ -185,7 +206,7 @@ func TestSendRepeatsSwitchOffAndOldServer(t *testing.T) {
 		t.Error("sent twice within the interval")
 	}
 	// switched off elsewhere (the website): nothing more goes out, and what waited is dropped
-	f.state.Choice = No
+	f.say(No)
 	*now = now.Add(time.Hour)
 	r.Flush(ctx, f)
 	if len(f.received) != 1 || r.Queued() != 0 || r.Active() {

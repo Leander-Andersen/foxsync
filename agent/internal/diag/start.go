@@ -3,11 +3,13 @@ package diag
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"sync"
 
 	"foxsync/internal/platform"
 	"foxsync/internal/state"
@@ -18,14 +20,10 @@ import (
 // wrote), a program file that differs although the version does not, and on Windows the window-less program missing
 // (antivirus programs remove it). It returns a function to call when the run ends.
 func (r *Recorder) Started() func() {
-	crashed := false
 	p := r.path("crash.log")
-	if fi, err := os.Stat(p); err == nil && fi.Size() > 0 {
-		crashed = true
-	}
-	// switched off: nothing is looked at, and an old crash is not kept for later
-	if r.Active() {
-		if crashed {
+	// switched off: nothing is looked at, and a crash from before the yes that holds now is not reported
+	if c := r.cache(); c.active() {
+		if fi, err := os.Stat(p); err == nil && fi.Size() > 0 && fi.ModTime().UnixMilli() >= c.Since {
 			r.Record(Obs{Step: StepStart, Code: CodeCrashed})
 		}
 		if exe, err := os.Executable(); err == nil {
@@ -37,16 +35,55 @@ func (r *Recorder) Started() func() {
 			}
 		}
 	}
-	if unlock, err := r.lock(); err == nil {
-		unlock() // the folder exists
+	r.stopWatching()
+	r.Watch()
+	return r.stopWatching
+}
+
+// The yes under which the runtime writes a crash into crash.log ("": it does not).
+var (
+	watchMu sync.Mutex
+	watched string
+)
+
+// Watch keeps a copy of a crash trace in crash.log while there is a yes, and only then. The background sync calls it
+// between rounds: it follows an answer given while it runs.
+func (r *Recorder) Watch() {
+	watchMu.Lock()
+	defer watchMu.Unlock()
+	yes := ""
+	if c := r.cache(); c.active() {
+		yes = fmt.Sprint(r.path(""), c.Account, c.Answered)
+	}
+	p := r.path("crash.log")
+	if yes == "" {
+		if watched != "" {
+			_ = debug.SetCrashOutput(nil, debug.CrashOptions{})
+			watched = ""
+		}
+		_ = os.Remove(p)
+		return
+	}
+	if yes == watched {
+		return
 	}
 	f, err := os.OpenFile(p, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
-		return func() {}
+		return
 	}
 	defer f.Close() // the runtime keeps its own handle
-	_ = debug.SetCrashOutput(f, debug.CrashOptions{})
-	return func() { _ = debug.SetCrashOutput(nil, debug.CrashOptions{}) }
+	if debug.SetCrashOutput(f, debug.CrashOptions{}) == nil {
+		watched = yes
+	}
+}
+
+func (r *Recorder) stopWatching() {
+	watchMu.Lock()
+	defer watchMu.Unlock()
+	if watched != "" {
+		_ = debug.SetCrashOutput(nil, debug.CrashOptions{})
+		watched = ""
+	}
 }
 
 func (r *Recorder) checkProgram(exe, version string) {
@@ -60,8 +97,8 @@ func (r *Recorder) checkProgram(exe, version string) {
 		return
 	}
 	sum := hex.EncodeToString(h.Sum(nil))
-	c := r.cache()
-	if c.ProgramVersion == version && c.ProgramSum != "" && c.ProgramSum != sum {
+	file := filepath.Base(exe)
+	if was, seen := r.cache().Programs[file]; seen && was.Version == version && was.Sum != sum {
 		r.Record(Obs{Step: StepStart, Code: CodeProgramChanged})
 	}
 	unlock, err := r.lock()
@@ -69,7 +106,13 @@ func (r *Recorder) checkProgram(exe, version string) {
 		return
 	}
 	defer unlock()
-	c = r.cache()
-	c.ProgramVersion, c.ProgramSum = version, sum
-	r.write("state.json", c)
+	c := r.cache()
+	if !c.active() {
+		return
+	}
+	if c.Programs == nil {
+		c.Programs = map[string]program{}
+	}
+	c.Programs[file] = program{Version: version, Sum: sum}
+	_ = r.write("state.json", c)
 }

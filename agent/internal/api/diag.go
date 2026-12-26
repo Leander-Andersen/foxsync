@@ -12,6 +12,8 @@ type DiagState struct {
 	ServerOn bool   `json:"server_on"`
 	Choice   string `json:"choice"` // "on", "off" or "" / null
 	Account  string `json:"account"`
+	// Answered marks the answer: a new one each time the answer changes, the same while it is only repeated.
+	Answered int64 `json:"answered"`
 }
 
 func (c *Client) DiagState(ctx context.Context) (*DiagState, error) {
@@ -31,7 +33,8 @@ func (c *Client) DiagChoice(ctx context.Context, on bool) (*DiagState, error) {
 }
 
 // DiagSend takes the events already in their wire form (package diag): what is kept as "sent" is what was sent.
-func (c *Client) DiagSend(ctx context.Context, events []json.RawMessage) error {
-	_, err := c.jsonCall(ctx, "POST", "/api/diag/events", map[string]any{"events": events}, nil, 200)
+// answered is the yes they were collected under; the server refuses any other.
+func (c *Client) DiagSend(ctx context.Context, answered int64, events []json.RawMessage) error {
+	_, err := c.jsonCall(ctx, "POST", "/api/diag/events", map[string]any{"answered": answered, "events": events}, nil, 200)
 	return err
 }

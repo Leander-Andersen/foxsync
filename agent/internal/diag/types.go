@@ -221,6 +221,9 @@ type Event struct {
 	Files      uint64    `json:"files,omitempty"`
 	Bytes      uint64    `json:"bytes,omitempty"`
 	MemoryMB   uint32    `json:"memory_mb,omitempty"`
+	// ID lets the server drop a report it already has. A random number and the count, hashed: it says nothing about
+	// the person or the computer.
+	ID uint64 `json:"id,omitempty"`
 }
 
 // round keeps two leading digits: sizes and counts say how big, not which.
