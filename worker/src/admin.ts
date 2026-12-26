@@ -1,5 +1,7 @@
 import { bootstrapAdmins, revokeDevice, type UserCtx } from "./auth";
+import { DUE_AT_SQL } from "./purge";
 import { recomputeAccountStmt } from "./quota";
+import { MIN_LIMIT_BYTES } from "./retention";
 import { loadDefaults } from "./retentionConfig";
 import { HttpError, auditStmt, bad, guard, guardedBatch, json, normalizeEmail, parseUlid, readJson, ulid, validName } from "./util";
 
@@ -22,7 +24,7 @@ function parseList(v: unknown): string[] {
 
 export async function listAccounts(env: Env): Promise<Response> {
   const { results } = await env.DB.prepare(
-    `SELECT a.id AS id, a.name AS name, a.primary_key_id AS primary_key_id, a.disabled_at AS disabled_at, a.created_at AS created_at, a.quota_bytes AS quota_bytes, a.used_bytes AS used_bytes,
+    `SELECT a.id AS id, a.name AS name, a.primary_key_id AS primary_key_id, a.disabled_at AS disabled_at, a.created_at AS created_at, a.quota_bytes AS quota_bytes, a.used_bytes AS used_bytes, a.update_channel AS update_channel,
             (SELECT json_group_array(i.email) FROM identities i WHERE i.account_id = a.id) AS identities,
             (SELECT COUNT(*) FROM devices d WHERE d.account_id = a.id AND d.revoked_at IS NULL) AS device_count,
             (SELECT COUNT(*) FROM profiles p WHERE p.account_id = a.id AND p.deleted_at IS NULL) AS profile_count,
@@ -36,17 +38,32 @@ export async function listAccounts(env: Env): Promise<Response> {
 /** Metadata of one account (names, sizes, last-seen). Never contents. */
 export async function getAccount(env: Env, id: string): Promise<Response> {
   parseUlid(id);
-  const acc = await env.DB.prepare("SELECT id, name, primary_key_id, disabled_at, created_at, quota_bytes, used_bytes FROM accounts WHERE id = ?1").bind(id).first<Row>();
+  const acc = await env.DB.prepare("SELECT id, name, primary_key_id, disabled_at, created_at, quota_bytes, used_bytes, update_channel FROM accounts WHERE id = ?1").bind(id).first<Row>();
   if (!acc) throw new HttpError(404, "account_not_found");
   const [ids, devs, profs, keys] = await env.DB.batch([
     env.DB.prepare("SELECT email, created_at, last_login_at FROM identities WHERE account_id = ?1 ORDER BY created_at").bind(id),
     env.DB.prepare(
       "SELECT id, name, created_at, last_seen_at, revoked_at FROM devices WHERE account_id = ?1 ORDER BY created_at DESC LIMIT 500",
     ).bind(id),
-    env.DB.prepare("SELECT id, name, key_id, created_at, deleted_at FROM profiles WHERE account_id = ?1 ORDER BY created_at LIMIT 1000").bind(id),
-    env.DB.prepare("SELECT key_id, created_at FROM account_keys WHERE account_id = ?1 ORDER BY key_id").bind(id),
+    env.DB.prepare(`SELECT id, name, key_id, created_at, deleted_at, ${DUE_AT_SQL} AS remove_at FROM profiles WHERE account_id = ?1 ORDER BY created_at LIMIT 1000`).bind(id),
+    env.DB.prepare("SELECT key_id, created_at, verifier_source FROM account_keys WHERE account_id = ?1 ORDER BY key_id").bind(id),
   ]);
   return json({ ...acc, quota_default_bytes: (await loadDefaults(env)).limit_bytes, identities: ids?.results, devices: devs?.results, profiles: profs?.results, keys: keys?.results });
+}
+
+/** PUT /app/api/admin/accounts/:id/update-channel {channel: main | beta | null}: the per-account override for testing (null = follow the server). */
+export async function setAccountChannel(req: Request, env: Env, actor: UserCtx, id: string): Promise<Response> {
+  parseUlid(id);
+  const body = await readJson(req);
+  const ch = body.channel;
+  if (ch !== null && ch !== "main" && ch !== "beta") throw new HttpError(400, "invalid_channel");
+  const cur = await env.DB.prepare("SELECT update_channel FROM accounts WHERE id = ?1").bind(id).first<{ update_channel: string | null }>();
+  if (!cur) throw new HttpError(404, "account_not_found");
+  await env.DB.batch([
+    env.DB.prepare("UPDATE accounts SET update_channel = ?1 WHERE id = ?2").bind(ch, id),
+    auditStmt(env, actor.email, "account.update_channel", id, { from: cur.update_channel, to: ch }),
+  ]);
+  return json({ ok: true, channel: ch });
 }
 
 export async function setDisabled(env: Env, actor: UserCtx, id: string, disabled: boolean): Promise<Response> {
@@ -73,6 +90,8 @@ export async function setQuota(req: Request, env: Env, actor: UserCtx, id: strin
   if (q !== null && (typeof q !== "number" || !Number.isSafeInteger(q) || q < 0 || q > 2 ** 50)) bad("invalid_quota_bytes");
   const prev = await env.DB.prepare("SELECT quota_bytes FROM accounts WHERE id = ?1").bind(id).first<{ quota_bytes: number | null }>();
   if (!prev) throw new HttpError(404, "account_not_found");
+  // as for the default limit: a tiny one would make the next cleanup remove all older versions of the account
+  if (q !== null && q < MIN_LIMIT_BYTES) throw new HttpError(400, "quota_below_100_mib", { min_bytes: MIN_LIMIT_BYTES });
   await env.DB.batch([
     env.DB.prepare("UPDATE accounts SET quota_bytes = ?1 WHERE id = ?2").bind(q, id),
     auditStmt(env, actor.email, "account.quota", id, { quota_bytes: q, previous: prev.quota_bytes }),
@@ -140,7 +159,8 @@ export async function approveSignup(req: Request, env: Env, actor: UserCtx, rawE
   let accountId: string | null = null;
   if (body.account_id !== undefined && body.account_id !== null) accountId = parseUlid(body.account_id as string, "invalid_account_id");
   const sr = await env.DB.prepare("SELECT status FROM signup_requests WHERE email = ?1").bind(email).first<{ status: string }>();
-  if (!sr || sr.status !== "pending") throw new HttpError(404, "no_pending_signup");
+  // a denied request can be approved after all (a mistake), at once: the 24 hours only hold back asking again
+  if (!sr || (sr.status !== "pending" && sr.status !== "denied")) throw new HttpError(404, "no_pending_signup");
   if (await env.DB.prepare("SELECT 1 AS x FROM identities WHERE email = ?1").bind(email).first()) throw new HttpError(409, "identity_exists");
   const now = Date.now();
   let target = accountId;
@@ -150,7 +170,7 @@ export async function approveSignup(req: Request, env: Env, actor: UserCtx, rawE
     stmts.push(
       guard(
         env,
-        `EXISTS (SELECT 1 FROM signup_requests WHERE email = ?1 AND status = 'pending')
+        `EXISTS (SELECT 1 FROM signup_requests WHERE email = ?1 AND status IN ('pending', 'denied'))
          AND NOT EXISTS (SELECT 1 FROM identities WHERE email = ?1) AND EXISTS (SELECT 1 FROM accounts WHERE id = ?2)`,
         email,
         accountId,
@@ -160,14 +180,14 @@ export async function approveSignup(req: Request, env: Env, actor: UserCtx, rawE
     const name = body.name === undefined ? email : validName(body.name, 64);
     target = ulid(now);
     stmts.push(
-      guard(env, "EXISTS (SELECT 1 FROM signup_requests WHERE email = ?1 AND status = 'pending') AND NOT EXISTS (SELECT 1 FROM identities WHERE email = ?1)", email),
+      guard(env, "EXISTS (SELECT 1 FROM signup_requests WHERE email = ?1 AND status IN ('pending', 'denied')) AND NOT EXISTS (SELECT 1 FROM identities WHERE email = ?1)", email),
       env.DB.prepare("INSERT INTO accounts (id, name, created_at) VALUES (?1, ?2, ?3)").bind(target, name, now),
     );
   }
   stmts.push(
     env.DB.prepare("INSERT INTO identities (email, sub, account_id, created_at) VALUES (?1, NULL, ?2, ?3)").bind(email, target, now),
     env.DB.prepare("UPDATE signup_requests SET status = 'approved', decided_at = ?2, decided_by = ?3 WHERE email = ?1").bind(email, now, actor.email),
-    auditStmt(env, actor.email, "signup.approve", email, { account_id: target, new_account: accountId === null }),
+    auditStmt(env, actor.email, "signup.approve", email, { account_id: target, new_account: accountId === null, was_denied: sr.status === "denied" }),
   );
   await guardedBatch(env, stmts);
   return json({ ok: true, account_id: target }, 201);
@@ -212,6 +232,10 @@ export async function mergeAccounts(req: Request, env: Env, actor: UserCtx, targ
   const db = env.DB;
   await guardedBatch(env, [
     guard(env, "(SELECT COUNT(*) FROM accounts WHERE id IN (?1, ?2)) = 2", target, source),
+    // a start over under way (startover.ts) finishes first
+    guard(env, "NOT EXISTS (SELECT 1 FROM key_resets WHERE account_id IN (?1, ?2))", target, source),
+    // computers of the source still have to hear of its removed profiles
+    env.DB.prepare("UPDATE removed_profiles SET account_id = ?1 WHERE account_id = ?2").bind(target, source),
     // name clashes get a suffix (the moved profile, not the existing one)
     db
       .prepare(
@@ -221,6 +245,8 @@ export async function mergeAccounts(req: Request, env: Env, actor: UserCtx, targ
       )
       .bind(target, source),
     db.prepare("UPDATE profiles SET account_id = ?1 WHERE account_id = ?2").bind(target, source),
+    // what a computer said about its keys was said of its old account
+    db.prepare("UPDATE devices SET keys_reported_at = 0 WHERE account_id IN (?1, ?2) AND keys_reported_at IS NOT NULL").bind(target, source),
     db.prepare("UPDATE devices SET account_id = ?1 WHERE account_id = ?2").bind(target, source),
     db.prepare("UPDATE identities SET account_id = ?1 WHERE account_id = ?2").bind(target, source),
     db.prepare("UPDATE account_keys SET account_id = ?1 WHERE account_id = ?2").bind(target, source),

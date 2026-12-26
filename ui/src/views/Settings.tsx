@@ -1,16 +1,19 @@
-import { useState } from "preact/hooks";
-import { absTime, bytes, clock, clockSec, plural, shortId } from "../format";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { OPEN_APP, absTime, bytes, clock, clockSec, plural, shortId } from "../format";
 import { parseLog } from "../logparse";
-import { backend, isAdmin, isLocal, local, toast, useAsync, useOverview } from "../store";
-import type { DeviceAutoUpdate, LocalStatus, UpdateInfo, Usage } from "../types";
+import { backend, isAdmin, isLocal, local, refresh, toast, useAsync, useOverview } from "../store";
+import type { DeviceAutoUpdate, LocalStatus, SetupState, UpdateInfo, Usage } from "../types";
 import type { SyncSettings } from "../types";
-import { Banner, Chip, ErrorBox, Loading, PageHead, Pill, RefreshBar, Spinner, useAction } from "../ui";
+import { Banner, Chip, CopyButton, ErrorBox, Loading, PageHead, Pill, RefreshBar, Spinner, useAction } from "../ui";
+import { safeApproveUrl } from "./Setup";
+import { Uninstall } from "./Uninstall";
 
 const NEVER = [
   ["Passwords and saved logins", "logins.json, logins.db, key4.db, cert9.db"],
   ["Cookies and sessions", "cookies.sqlite, open tabs and windows (sessionstore)"],
   ["Form history and autofill", "formhistory.sqlite, autofill profiles"],
   ["Firefox Account and Sync data", "signedInUser.json and the account preferences"],
+  ["Data of add-ons you sign in to", "Password managers (Bitwarden, 1Password, LastPass, Proton Pass, KeePassXC-Browser and others), authenticators, crypto wallets and VPNs: the add-on syncs, its own storage (sign-in, keys, vault) does not. What an add-on keeps in storage.sync still syncs"],
   ["Website storage and caches", "everything under storage/ except extension storage, cache folders"],
   ["Lock files and database journals", "lock, .parentlock, *-wal, *-shm"],
 ];
@@ -20,6 +23,15 @@ function BackgroundSync({ status }: { status: LocalStatus }) {
   const a = useAction();
   const [done, setDone] = useState(false);
   const off = !!status.service_optout && !done;
+  // the overview is read again after Resume; the status this page was given is from when the app opened
+  const { data: ov } = useOverview();
+  const paused = ov?.paused ?? status.paused;
+  const resume = async () => {
+    if ((await a.run(async () => (await local().resume(), true))) !== undefined) {
+      toast("Syncing is on again.");
+      await refresh();
+    }
+  };
   const enable = async () => {
     if ((await a.run(() => local().enableBackgroundSync())) !== undefined) {
       setDone(true);
@@ -29,8 +41,17 @@ function BackgroundSync({ status }: { status: LocalStatus }) {
   return (
     <>
       {status.daemon_running ? <Pill level="ok">Running</Pill> : <Pill level="warn">Not running</Pill>}
-      {!status.daemon_running && !off && (
-        <span class="muted small"> {status.paused ? "Syncing is paused on this computer; resume it from the tray menu, or with: foxsync resume." : "foxsync starts background sync by itself within a few minutes."} (Technical users: foxsync install-service installs it as a service by hand.)</span>
+      {paused && (
+        <div class="small" style="margin-top:var(--s2)" data-testid="paused-settings">
+          Syncing is paused on this computer (command to go on: <code>foxsync resume</code>).{" "}
+          <button class="btn sm primary" disabled={a.busy} onClick={resume}>
+            Resume
+          </button>
+          {a.error && <ErrorBox error={a.error} what="Could not resume" />}
+        </div>
+      )}
+      {!status.daemon_running && !off && !paused && (
+        <span class="muted small"> foxsync starts background sync by itself within a few minutes. (Technical users: foxsync install-service installs it as a service by hand.)</span>
       )}
       {off && (
         <span class="small">
@@ -61,6 +82,125 @@ function retentionText(u: Usage | undefined): string | null {
   const keep = parts.length ? "keep " + parts.join(", ") : "keep everything (no rules)";
   const limit = u.storage_bytes_limit > 0 ? `; storage limit ${bytes(u.storage_bytes_limit).replace(".0 ", " ")}` : "";
   return `History: ${keep}${limit}.`;
+}
+
+/** The server got a new address (design 91): approved there like a new computer, nothing changes before that. */
+function ChangeAddress({ current }: { current: string }) {
+  const [st, setSt] = useState<SetupState | null>(null);
+  const [open, setOpen] = useState(false);
+  const [server, setServer] = useState("");
+  const a = useAction();
+  const waiting = useRef(false);
+  const load = async () => {
+    try {
+      setSt(await local().setup());
+    } catch {
+      /* the next poll asks again */
+    }
+  };
+  const ob = st?.onboarding;
+  const running = !!ob?.changing;
+  useEffect(() => {
+    void load();
+  }, []);
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => void load(), 1500);
+    return () => clearInterval(t);
+  }, [running]);
+  useEffect(() => {
+    if (running) waiting.current = true;
+    // approved: everything on the page is about the new address, and another account is asked about first
+    else if (waiting.current && ob && ["done", "key_wait", "other_account", "revoked"].includes(ob.state)) window.location.reload();
+  }, [running, ob?.state]);
+  const call = async (f: () => Promise<void>) => {
+    await a.run(f);
+    await load();
+  };
+  const submit = () => server.trim() && call(() => local().setupChange(server.trim()));
+  const cancel = () => {
+    waiting.current = false;
+    setOpen(false);
+    void call(() => local().setupCancel());
+  };
+  const twice = (
+    <p class="muted small">
+      If the new address is the same server and account, this computer is then listed twice under <a href="#/devices">Devices</a>: remove the old entry there.
+    </p>
+  );
+  if (!open && !running)
+    return (
+      <p style="margin-top:var(--s3)">
+        <button class="btn" data-testid="change-server" onClick={() => setOpen(true)}>
+          Change address…
+        </button>
+      </p>
+    );
+  const link = safeApproveUrl(ob?.approve_url, ob?.server ?? "");
+  const form = !running || ob?.state === "error";
+  return (
+    <div class="stack" style="margin-top:var(--s4)" data-testid="change-server-panel">
+      {form ? (
+        <>
+          <p>
+            Use this when your server moved. foxsync checks that a foxsync server answers at the new address, then you approve this computer there. Profiles, settings and the encryption key stay, and nothing changes before the approval.
+          </p>
+          <label class="field">
+            New server address
+            <input class="input mono" value={server} spellcheck={false} placeholder="https://foxsync.example.com" onInput={(e) => setServer((e.target as HTMLInputElement).value)} onKeyDown={(e) => e.key === "Enter" && submit()} />
+          </label>
+          {ob?.changing && ob.state === "error" && <Banner level="bad" title={ob.message ?? "Could not reach the server."}>The address was not changed.</Banner>}
+          {twice}
+          <div class="row">
+            <button class="btn primary" disabled={a.busy || !server.trim()} onClick={submit}>
+              {a.busy && <Spinner />} Continue
+            </button>
+            <button class="btn" onClick={cancel}>
+              Keep {current}
+            </button>
+          </div>
+        </>
+      ) : ob?.state === "waiting_approval" ? (
+        <>
+          <p>
+            Approve this computer at <code>{ob.server}</code>. Check that the code there matches this one.
+          </p>
+          <div class="bigcode" data-testid="approve-code">
+            {ob.user_code}
+          </div>
+          <div class="row">
+            {link && (
+              <a class="btn primary" href={link} target="_blank" rel="noopener noreferrer" data-testid="approve-link">
+                Open the approval page
+              </a>
+            )}
+            <CopyButton text={ob.user_code ?? ""} label="Copy code" size="" />
+            <button class="btn" onClick={cancel}>
+              Keep {current}
+            </button>
+          </div>
+          {twice}
+        </>
+      ) : ob?.state === "denied" || ob?.state === "expired" ? (
+        <>
+          <Banner level="warn" title={ob.message ?? "The request was not approved."}>
+            The address was not changed.
+          </Banner>
+          <div class="row">
+            <button class="btn primary" disabled={a.busy} onClick={() => call(() => local().setupStart())}>
+              Get a new code
+            </button>
+            <button class="btn" onClick={cancel}>
+              Keep {current}
+            </button>
+          </div>
+        </>
+      ) : (
+        <Loading what={`Asking ${ob?.server ?? "the new address"}…`} />
+      )}
+      {a.error && <ErrorBox error={a.error} what="Could not use that address" />}
+    </div>
+  );
 }
 
 export function Settings({ status }: { status: LocalStatus | null }) {
@@ -101,6 +241,27 @@ export function Settings({ status }: { status: LocalStatus | null }) {
               <dd>{backend.mode === "local" ? "Local app on this computer (can read your profile content)" : "Web app behind Cloudflare Access (sees metadata only)"}</dd>
               <dt>Server</dt>
               <dd class="mono">{status?.server || location.origin}</dd>
+              {upd.data?.target && (
+                <>
+                  <dt>This computer</dt>
+                  <dd class="mono" data-testid="this-version">{upd.data.current}</dd>
+                  {upd.data.channel_text && (
+                    <>
+                      <dt>Update channel</dt>
+                      <dd data-testid="update-channel">{upd.data.channel_text}</dd>
+                    </>
+                  )}
+                  <dt>Server target</dt>
+                  <dd data-testid="server-target">
+                    <span class="mono">{upd.data.target}</span>
+                    {upd.data.rollback ? <span class="muted small"> (the administrator asks for a roll back)</span> : null}
+                  </dd>
+                  <dt>Status</dt>
+                  <dd data-testid="update-status">
+                    <Pill level={upd.data.status === "up_to_date" ? "ok" : upd.data.status === "refused" ? "bad" : "warn"}>{upd.data.status_text}</Pill>
+                  </dd>
+                </>
+              )}
               <dt>Latest on the server</dt>
               <dd>
                 {upd.loading && <Loading what="Checking…" />}
@@ -115,7 +276,7 @@ export function Settings({ status }: { status: LocalStatus | null }) {
                     ) : status && !upd.data.error ? (
                       <Pill level="ok" title="This computer runs the newest published release.">Up to date</Pill>
                     ) : null}
-                    {upd.data.newer && <div class="small muted">Run <code>foxsync update</code>{isLocal() ? ", or use Install under Updates below" : ""}. The background service installs updates itself unless automatic updates are switched off (in the sync schedule above) or the server policy forbids it.</div>}
+                    {upd.data.newer && <div class="small muted" data-testid="update-hint">{isLocal() ? "Use Install under Updates below once it is offered there" : "Each computer can install it from its own foxsync page, under Settings"} (command: <code>foxsync update</code>). The background service installs updates itself unless automatic updates are switched off (in the sync schedule above) or the server policy forbids it.</div>}
                   </>
                 )}
                 {upd.data?.error && <span class="muted small">{upd.data.error}</span>}
@@ -124,6 +285,7 @@ export function Settings({ status }: { status: LocalStatus | null }) {
                 {upd.data?.dev && <div class="small muted">This is a development build; it does not self-update.</div>}
               </dd>
             </dl>
+            {isLocal() && <ChangeAddress current={status?.server ?? ""} />}
           </div>
         </section>
 
@@ -134,7 +296,7 @@ export function Settings({ status }: { status: LocalStatus | null }) {
           </header>
           <div class="card pad">
             <p>
-              <strong>Passwords, cookies and sessions are never synced.</strong> Use a password manager for logins. Everything that is synced is encrypted on your computer before upload; the server never sees plain content.
+              <strong>The browser's saved passwords, cookies and sessions are never synced.</strong> Use a password manager for logins: its add-on is synced without its data, so sign in to it once on each computer. The same goes for known authenticator, crypto wallet and VPN add-ons; set up a wallet or authenticator on each computer yourself. Other add-ons keep their data when they sync, including any sign-in they hold. Everything that is synced is encrypted on your computer before upload; the server never sees plain content.
             </p>
             <ul class="small">
               {NEVER.map(([a, b]) => (
@@ -202,13 +364,19 @@ export function Settings({ status }: { status: LocalStatus | null }) {
               </dl>
             </div>
           </section>
-          <DeviceUpdates />
+          <DeviceUpdates info={upd.data} />
           <TrashRetention />
           <SyncLog />
+          <section class="block" aria-label="Uninstall foxsync">
+            <header>
+              <h3>Uninstall foxsync</h3>
+            </header>
+            <Uninstall />
+          </section>
         </section>
       ) : (
         <p class="muted small" style="margin-top:var(--s5)">
-          Settings that belong to one computer (automatic updates there, the trash, background sync and its log) are in the app on that computer: run <code>foxsync ui</code>.
+          Settings that belong to one computer (automatic updates there, the trash, background sync and its log) are in the app on that computer, and syncing that was paused there is resumed there: {OPEN_APP}.
         </p>
       )}
     </>
@@ -378,16 +546,24 @@ function ScheduleForm({ s, savedAt, onSaved }: { s: SyncSettings; savedAt: numbe
   );
 }
 
+/** Whether the output of an install says that a program changed (`foxsync update` also answers "up to date"). */
+const installed = (out: string[]) => out.some((l) => /^(updated |repaired:)|is already installed on disk/.test(l));
+
 const DEVICE_LABEL: Record<DeviceAutoUpdate, string> = { account: "Use the account setting", always: "Always install automatically", never: "Never install automatically" };
 
 /** Local GUI: this computer's own override of "install updates automatically", the effective value and a waiting update. */
-function DeviceUpdates() {
+function DeviceUpdates({ info }: { info: UpdateInfo | null }) {
   const st = useAsync(() => backend.settings(), []);
+  const now = useAsync(() => local().status(), []);
   const a = useAction();
   const i = useAction();
   const [out, setOut] = useState<string[] | null>(null);
   const eff = st.data?.auto_update_effective;
   const pending = st.data?.update_pending;
+  // Install is offered wherever another text sends the person here for it: a release the background sync noted, the
+  // server refusing this version ("must update first"), or the target shown above waiting for the person.
+  const tooOld = now.data?.quota?.quota === "agent_too_old";
+  const version = pending?.version ?? (info?.status === "waiting" ? info.target : undefined);
   const setMode = async (mode: DeviceAutoUpdate) => {
     const r = await a.run(() => local().setDeviceAutoUpdate(mode));
     if (r) {
@@ -395,6 +571,7 @@ function DeviceUpdates() {
       st.reload();
     }
   };
+  const ch = st.data?.update_channel_effective;
   const install = async () => {
     const r = await i.run(() => local().installUpdate());
     if (r) {
@@ -412,7 +589,7 @@ function DeviceUpdates() {
       {eff && (
         <div class="card pad stack" data-testid="device-updates">
           <label class="field">
-            On this computer
+            On this computer{" "}
             <select class="input" style="max-width:20em" value={eff.device} disabled={a.busy} onChange={(e) => setMode((e.target as HTMLSelectElement).value as DeviceAutoUpdate)} data-testid="device-auto-update" aria-label="Automatic updates on this computer">
               {(Object.keys(DEVICE_LABEL) as DeviceAutoUpdate[]).map((m) => (
                 <option key={m} value={m}>
@@ -424,10 +601,18 @@ function DeviceUpdates() {
               A work computer may need different behaviour than the rest of the account. Kept on this computer only. Now: updates are installed {eff.on ? "automatically" : "only when you choose"}, set by {srcText(eff.source)}.
             </span>
           </label>
+          {ch && (
+            <div class="field">
+              Update channel: <span data-testid="channel-now">{ch.text}</span>
+              <span class="hint">
+                The server decides which release channel the computers follow (an administrator can set another for one account, to test). Switching from beta to main never downgrades; the computer stays on its build until main passes it.
+              </span>
+            </div>
+          )}
           {eff.policy_off && <div class="muted small">The server owner switched automatic updates off for everyone; this overrides every setting.</div>}
-          {pending ? (
+          {pending || tooOld || info?.status === "waiting" ? (
             <div class="row" data-testid="update-pending">
-              <Pill level="warn">Update available</Pill> <span class="mono">{pending.version}</span>
+              <Pill level="warn">{tooOld ? "Update needed" : "Update available"}</Pill> {version && <span class="mono">{version}</span>}
               <button class="btn primary" data-testid="install-update" disabled={i.busy} onClick={install}>
                 {i.busy && <Spinner label="Installing" />} Install
               </button>
@@ -442,7 +627,7 @@ function DeviceUpdates() {
                   {l}
                 </div>
               ))}
-              <div class="muted">Close and reopen foxsync windows to use the new version.</div>
+              {installed(out) && <div class="muted">Close and reopen foxsync windows to use the new version.</div>}
             </div>
           )}
           {i.error && <ErrorBox error={i.error} what="Could not install the update" />}
@@ -509,7 +694,7 @@ export function UpdateBanner() {
   if (!p && !out) return null;
   return (
     <div style="margin-bottom:12px" data-testid="update-banner">
-      <Banner level="info" title={out ? "foxsync was updated" : `Update available: ${p!.version}`}>
+      <Banner level="info" title={out ? (installed(out) ? "foxsync was updated" : "Nothing was installed") : `Update available: ${p!.version}`}>
         {out ? (
           out.join(" ")
         ) : (

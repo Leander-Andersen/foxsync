@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { familyName } from "../format";
+import { ENROLL_CODE_MINUTES, familyName } from "../format";
 import { local, useAsync } from "../store";
-import type { Family, JobState, LocalProfile, SetupItem, SetupItemResult, SetupState } from "../types";
-import { Banner, Chip, ErrorBox, IconCheck, IconFox, Loading, Pill, ProgressLines, Spinner, useAction } from "../ui";
+import { enqueueAdd } from "../queue";
+import type { Family, LocalProfile, SetupItem, SetupItemResult, SetupState } from "../types";
+import { FAMILIES, GECKO_FAMILIES, familiesOf } from "../types";
+import { Banner, Chip, CopyButton, ErrorBox, HoldButton, IconCheck, IconFox, Loading, Pill, ProgressLines, Spinner, useAction } from "../ui";
 import { KeyOfferForm } from "./KeyConfirm";
+import { RecoveryKeyField } from "./RecoveryKey";
 
 /**
  * First-run walkthrough of the local app. It replaces the terminal steps (foxsync enroll, the recovery key
@@ -16,6 +19,7 @@ function stepIndex(stage: string): number {
   switch (stage) {
     case "server":
     case "enroll":
+    case "account":
       return 0;
     case "key":
     case "recovery":
@@ -60,7 +64,8 @@ export function Setup({ onFinished }: { onFinished: () => void }) {
   if (err && !st) return <ErrorBox error={err} retry={load} what="Could not load the setup" />;
   if (!st) return <Loading what="Preparing the setup…" />;
   if (st.stage === "profiles") sawProfiles.current = true;
-  const stage = done ? "done" : sawProfiles.current ? "profiles" : st.stage;
+  // a new approval or a key that is missing comes before whatever was shown last
+  const stage = st.stage === "enroll" || st.stage === "account" || st.stage === "key" ? st.stage : done ? "done" : sawProfiles.current ? "profiles" : st.stage;
   const idx = stepIndex(stage);
   let body;
   switch (stage) {
@@ -69,6 +74,9 @@ export function Setup({ onFinished }: { onFinished: () => void }) {
       break;
     case "enroll":
       body = <EnrollStep st={st} reload={load} />;
+      break;
+    case "account":
+      body = <AccountStep st={st} reload={load} />;
       break;
     case "key":
       body = <KeyStep st={st} reload={load} />;
@@ -107,12 +115,18 @@ export function Setup({ onFinished }: { onFinished: () => void }) {
 
 // ---- 1. connect ----
 
-function ServerStep({ st, reload }: { st: SetupState; reload: () => Promise<void> }) {
-  const [server, setServer] = useState(st.server || "");
+function ServerStep({ st, reload, onBack }: { st: SetupState; reload: () => Promise<void>; onBack?: () => void }) {
+  const ob = st.onboarding;
+  const [server, setServer] = useState(st.server || ob.server || "");
   const a = useAction();
+  const asking = ob.state === "idle" && !!ob.server;
   const go = async () => {
-    await a.run(() => local().setupStart(server.trim()));
+    const ok = await a.run(async () => {
+      await local().setupStart(server.trim());
+      return true;
+    });
     await reload();
+    if (ok) onBack?.();
   };
   return (
     <>
@@ -120,20 +134,122 @@ function ServerStep({ st, reload }: { st: SetupState; reload: () => Promise<void
       <p>Enter the address you were given, for example <code>https://foxsync.example.com</code>.</p>
       <label class="field">
         Server address
-        <input class="input mono" value={server} autofocus spellcheck={false} placeholder="https://foxsync.example.com" onInput={(e) => setServer((e.target as HTMLInputElement).value)} />
+        <input
+          class="input mono"
+          value={server}
+          autofocus
+          spellcheck={false}
+          placeholder="https://foxsync.example.com"
+          onInput={(e) => setServer((e.target as HTMLInputElement).value)}
+          onKeyDown={(e) => e.key === "Enter" && server.trim() && !a.busy && go()}
+        />
       </label>
       {a.error && <ErrorBox error={a.error} what="Could not use that address" />}
+      {!onBack && ob.state === "error" && <Banner level="bad" title={ob.message ?? "Could not reach the server."} />}
+      {asking && !onBack && <Loading what={`Asking ${ob.server}…`} />}
       <div class="row">
         <button class="btn primary big" disabled={a.busy || !server.trim()} onClick={go}>
           {a.busy && <Spinner />} Continue
+        </button>
+        {onBack && (
+          <button class="btn" onClick={onBack}>
+            Back
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** The server no longer accepts this computer while it is being set up: the same way back as on the overview. */
+function Removed({ reload }: { reload: () => Promise<void> }) {
+  const a = useAction();
+  const again = async () => {
+    await a.run(() => local().setupAgain());
+    await reload();
+  };
+  return (
+    <>
+      <h2>This computer was removed from your account</h2>
+      <Banner level="bad" title="The server no longer accepts it">
+        Connect it again and approve it like a new computer. Nothing on this computer was deleted.
+      </Banner>
+      {a.error && <ErrorBox error={a.error} what="Could not get an approval code" />}
+      <div class="row">
+        <button class="btn primary big" data-testid="connect-again" disabled={a.busy} onClick={again}>
+          {a.busy && <Spinner />} Connect this computer again
         </button>
       </div>
     </>
   );
 }
 
+// ---- another account approved (design 91) ----
+
+function AccountStep({ st, reload }: { st: SetupState; reload: () => Promise<void> }) {
+  const ob = st.onboarding;
+  const started = useRef(false);
+  const a = useAction();
+  const call = async (f: () => Promise<void>) => {
+    await a.run(f);
+    await reload();
+  };
+  useEffect(() => {
+    if ((ob.state === "idle" || ob.state === "error") && !started.current) {
+      started.current = true;
+      void call(() => local().setupStart());
+    }
+  }, [ob.state]);
+  if (ob.state === "revoked") return <Removed reload={reload} />;
+  if (ob.state === "error")
+    return (
+      <>
+        <h2>Could not check the account</h2>
+        <Banner level="bad" title={ob.message ?? "Error"}>
+          Nothing syncs until this is done. Your data is not affected.
+        </Banner>
+        <div class="row">
+          <button class="btn primary" onClick={() => call(() => local().setupStart())}>
+            Try again
+          </button>
+        </div>
+      </>
+    );
+  if (ob.state !== "other_account") return <Loading what="Checking which account approved this computer…" />;
+  const now = ob.account || "this account";
+  return (
+    <>
+      <h2>Another account approved this computer</h2>
+      <Banner level="warn" title={`Approved by the account "${now}"`}>
+        The profiles linked on this computer belong to {ob.old_account ? `the account "${ob.old_account}"` : "another account"}. Nothing syncs until you choose.
+      </Banner>
+      {a.error && <ErrorBox error={a.error} />}
+      <div class="choices">
+        <section class="choice">
+          <h3>Use the right account</h3>
+          <p class="muted small">
+            Get a new code and approve it while signed in to {ob.old_account ? `"${ob.old_account}"` : "the account of these profiles"}. The other account still lists this computer: remove it there under Devices.
+          </p>
+          <div class="row">
+            <button class="btn primary" data-testid="account-again" disabled={a.busy} onClick={() => call(() => local().setupAgain())}>
+              Connect again
+            </button>
+          </div>
+        </section>
+        <section class="choice">
+          <h3>Go on with "{now}"</h3>
+          <p class="muted small">The profiles of the other account are unlinked from this computer. Their browser data stays here untouched, and they stay in that account.</p>
+          <div class="row">
+            <HoldButton label={`Unlink and go on with "${now}"`} busyLabel="Unlinking…" onDone={() => void call(() => local().setupUseAccount())} />
+          </div>
+        </section>
+      </div>
+    </>
+  );
+}
+
 /** Only http(s) links to the configured server are rendered as links. */
-function safeApproveUrl(url: string | undefined, server: string): string | null {
+export function safeApproveUrl(url: string | undefined, server: string): string | null {
   if (!url) return null;
   try {
     const u = new URL(url);
@@ -149,6 +265,7 @@ function EnrollStep({ st, reload }: { st: SetupState; reload: () => Promise<void
   const ob = st.onboarding;
   const started = useRef(false);
   const a = useAction();
+  const [changing, setChanging] = useState(false); // the address field, while the computer is not enrolled
   const start = async () => {
     await a.run(() => local().setupStart());
     await reload();
@@ -168,8 +285,30 @@ function EnrollStep({ st, reload }: { st: SetupState; reload: () => Promise<void
     }
     if (ob.state === "waiting_approval") renewed.current = false;
   }, [ob.state]);
-  const link = safeApproveUrl(ob.approve_url, st.server);
-  const [copied, setCopied] = useState(false);
+  const link = safeApproveUrl(ob.approve_url, ob.server || st.server);
+  // "Connect again" was chosen and is not wanted after all (denied, expired, or a change of mind)
+  const goBack = st.can_go_back && (
+    <button
+      class="btn"
+      data-testid="go-back"
+      disabled={a.busy}
+      onClick={async () => {
+        await a.run(() => local().setupCancel());
+        await reload();
+      }}
+    >
+      Go back
+    </button>
+  );
+  if (changing) return <ServerStep st={st} reload={reload} onBack={() => setChanging(false)} />;
+  const otherAddress = !st.enrolled && (
+    <p class="small">
+      Server: <code>{ob.server || st.server}</code>{" "}
+      <button class="btn sm" data-testid="change-address" onClick={() => setChanging(true)}>
+        Change the server address
+      </button>
+    </p>
+  );
   if (ob.state === "denied" || ob.state === "expired" || ob.state === "error")
     return (
       <>
@@ -182,14 +321,17 @@ function EnrollStep({ st, reload }: { st: SetupState; reload: () => Promise<void
           <button class="btn primary big" disabled={a.busy} onClick={start}>
             Get a new code
           </button>
+          {goBack}
         </div>
+        {otherAddress}
       </>
     );
   if (ob.state !== "waiting_approval")
     return (
       <>
         <h2>Connecting to your server…</h2>
-        <Loading what={`Asking ${st.server || "the server"} for an approval code…`} />
+        <Loading what={`Asking ${ob.server || st.server || "the server"} for an approval code…`} />
+        {otherAddress}
       </>
     );
   return (
@@ -210,28 +352,18 @@ function EnrollStep({ st, reload }: { st: SetupState; reload: () => Promise<void
         ) : (
           <span class="muted">Open the approval page of your server and enter the code.</span>
         )}
-        <button
-          class="btn"
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(ob.user_code ?? "");
-              setCopied(true);
-            } catch {
-              /* no clipboard permission: the code is on screen */
-            }
-          }}
-        >
-          {copied ? "Copied" : "Copy code"}
-        </button>
+        <CopyButton text={ob.user_code ?? ""} label="Copy code" size="" />
+        {goBack}
       </div>
       <p class="muted small">
-        <Spinner /> Waiting for approval. This page continues by itself. The code is valid for 15 minutes.
+        <Spinner /> Waiting for approval. This page continues by itself. The code is valid for {ENROLL_CODE_MINUTES} minutes.
       </p>
       {ob.fingerprint && (
         <p class="muted small">
           This computer's key fingerprint: <code>{ob.fingerprint}</code>
         </p>
       )}
+      {otherAddress}
     </>
   );
 }
@@ -242,24 +374,22 @@ function KeyStep({ st, reload }: { st: SetupState; reload: () => Promise<void> }
   const ob = st.onboarding;
   const started = useRef(false);
   const a = useAction();
-  const [rk, setRk] = useState("");
   const start = async () => {
     await a.run(() => local().setupStart());
     await reload();
   };
   useEffect(() => {
-    if ((ob.state === "idle" || ob.state === "error") && !started.current) {
+    // "done" too: a walkthrough that ended earlier in this run, and the key has been replaced since
+    if ((ob.state === "idle" || ob.state === "error" || ob.state === "done") && !started.current) {
       started.current = true;
       void start();
     }
   }, [ob.state]);
-  const unlock = async () => {
-    const ok = await a.run(async () => {
-      await local().setupUnlock(rk.trim());
-      return true;
-    });
-    if (ok) await reload();
+  const again = async () => {
+    await a.run(() => local().setupAgain());
+    await reload();
   };
+  if (ob.state === "revoked") return <Removed reload={reload} />;
   if (ob.state === "error")
     return (
       <>
@@ -280,30 +410,22 @@ function KeyStep({ st, reload }: { st: SetupState; reload: () => Promise<void> }
       <p>
         Your profiles are encrypted before they leave your computers, and the server cannot read them. This computer needs your account key. Choose how to get it.
       </p>
+      <p data-testid="approved-by">
+        {ob.account ? (
+          <>
+            Approved by the account <strong>{ob.account}</strong>.{" "}
+          </>
+        ) : null}
+        <button class="btn sm" data-testid="wrong-account" disabled={a.busy} onClick={again}>
+          Wrong account? Connect again
+        </button>
+      </p>
+      {a.error && <ErrorBox error={a.error} what="Could not get an approval code" />}
       <div class="choices">
         <section class="choice" aria-labelledby="choice-rk" data-testid="choice-recovery">
           <h3 id="choice-rk">Unlock with recovery key</h3>
           <p class="muted small">Use the recovery key you saved when you set up your first computer.</p>
-          <label class="field">
-            Recovery key (starts with fsrk1)
-            <input
-              class="input mono"
-              value={rk}
-              spellcheck={false}
-              autocomplete="off"
-              placeholder="fsrk1…"
-              data-testid="recovery-input"
-              onInput={(e) => setRk((e.target as HTMLInputElement).value)}
-              onKeyDown={(e) => e.key === "Enter" && rk.trim() && !a.busy && unlock()}
-            />
-          </label>
-          <p class="muted small">Dashes, spaces and capital letters do not matter.</p>
-          {a.error && <ErrorBox error={a.error} what="That recovery key did not work" />}
-          <div class="row">
-            <button class="btn primary" disabled={a.busy || !rk.trim()} onClick={unlock}>
-              {a.busy && <Spinner />} Unlock
-            </button>
-          </div>
+          <RecoveryKeyField onDone={() => void reload()} />
         </section>
         <section class="choice" aria-labelledby="choice-share" data-testid="choice-share">
           <h3 id="choice-share">Get it from another computer</h3>
@@ -336,7 +458,6 @@ function KeyStep({ st, reload }: { st: SetupState; reload: () => Promise<void> }
 
 function RecoveryStep({ st, reload }: { st: SetupState; reload: () => Promise<void> }) {
   const [ack, setAck] = useState(false);
-  const [copied, setCopied] = useState(false);
   const a = useAction();
   const key = st.recovery_key ?? "";
   const save = () => {
@@ -362,19 +483,7 @@ function RecoveryStep({ st, reload }: { st: SetupState; reload: () => Promise<vo
         {key}
       </div>
       <div class="row">
-        <button
-          class="btn"
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(key);
-              setCopied(true);
-            } catch {
-              /* select and copy by hand */
-            }
-          }}
-        >
-          {copied ? "Copied" : "Copy"}
-        </button>
+        <CopyButton text={key} size="" />
         <button class="btn" onClick={save}>
           Save as a file
         </button>
@@ -403,14 +512,6 @@ interface Row {
   to: string;
 }
 
-interface AddResult {
-  key: string;
-  name: string;
-  family: Family;
-  ok: boolean;
-  detail: string;
-}
-
 function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<void>; onStarted: () => void; onSkip: () => void }) {
   const lp = useAsync(() => local().localProfiles(), []);
   const remote = useAsync(() => local().setupRemoteProfiles(), []);
@@ -419,12 +520,12 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
   const [adds, setAdds] = useState<Record<string, boolean> | null>(null);
   const a = useAction();
   const [results, setResults] = useState<SetupItemResult[] | null>(null);
-  const [addResults, setAddResults] = useState<AddResult[] | null>(null);
+  const [queuedAdds, setQueuedAdds] = useState(0);
   useEffect(() => {
     if (!lp.data || remote.loading || adds) return;
     // a new computer of an account: offer every synced profile in each browser installed here (both when none is found)
-    const fams = (["firefox", "waterfox"] as const).filter((f) => lp.data!.some((p) => p.family === f));
-    const want = fams.length ? fams : (["firefox", "waterfox"] as const);
+    const fams = FAMILIES.filter((f) => lp.data!.some((p) => p.family === f));
+    const want = fams.length ? fams : GECKO_FAMILIES;
     const linked = new Set(lp.data.filter((p) => p.logical_id).map((p) => p.logical_id + "/" + p.family));
     // ticked by default only when this computer has no profile with data of its own (a fresh computer, or only new empty
     // profiles): otherwise the owner is more likely to join one of those
@@ -449,7 +550,7 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
   }, [lp.data, remote.loading]);
   if ((lp.loading && !lp.data) || remote.loading || !rows || !adds) {
     if (lp.error) return <ErrorBox error={lp.error} retry={lp.reload} what="Could not list your browser profiles" />;
-    return <Loading what="Looking for Firefox and Waterfox profiles…" />;
+    return <Loading what="Looking for browser profiles…" />;
   }
   const upd = (i: number, f: Partial<Row>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...f } : r)));
   const chosen = rows.filter((r) => r.on);
@@ -457,41 +558,35 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
   const addKeys = Object.keys(adds).filter((k) => adds[k]);
   const valid = (chosen.length > 0 || addKeys.length > 0) && chosen.every((r) => (r.mode === "new" ? r.name.trim().length > 0 : !!r.to));
   const nameOf = (id: string) => remoteList.find((x) => x.id === id)?.name ?? id;
-  const run = async (only?: SetupItemResult[], onlyAdds?: AddResult[]) => {
-    const retry = !!(only || onlyAdds);
+  const run = async (only?: SetupItemResult[]) => {
+    const retry = !!only;
     const failed = new Set((only ?? []).map((x) => x.path));
     const items: SetupItem[] = chosen
       .filter((r) => !retry || failed.has(r.p.path))
       .map((r) => (r.mode === "new" ? { path: r.p.path, mode: "new", name: r.name.trim() } : { path: r.p.path, mode: "existing", to: r.to }));
     // a local profile that joins a synced profile already brings it to that browser
     const joined = new Set(chosen.filter((r) => r.mode === "existing").map((r) => r.to + "/" + r.p.family));
-    const todo = (retry ? (onlyAdds ?? []).map((x) => x.key) : addKeys).filter((k) => !joined.has(k));
+    const todo = (retry ? [] : addKeys).filter((k) => !joined.has(k));
     const res = await a.run(async (onP) => {
       // 1. profiles already on this computer (link + first sync)
       const linked = items.length ? (await local().setupSync(items, (j) => onP(j.progress))).items : [];
-      // 2. synced profiles brought here: a new, linked profile in each chosen browser, filled from the server
-      const added: AddResult[] = [];
+      // 2. synced profiles brought here: a new, linked profile in each chosen browser, filled from the server. These
+      // go to the agent's queue and run in the background, so the walkthrough does not wait for them: the list above
+      // shows each one's progress, and a failed one can be tried again there.
       for (const k of todo) {
         const [id, family] = k.split("/") as [string, Family];
-        onP([`Adding "${nameOf(id)}" to ${familyName(family)}…`]);
-        try {
-          const r = await local().job<{ path: string; warnings?: string[] }>("variant", { logical_id: id, family }, (j: JobState) => onP(j.progress));
-          added.push({ key: k, name: nameOf(id), family, ok: true, detail: r.path });
-        } catch (e: any) {
-          added.push({ key: k, name: nameOf(id), family, ok: false, detail: String(e?.message ?? e) });
-        }
+        enqueueAdd(id, nameOf(id), family);
       }
-      return { linked, added };
+      return { linked };
     });
     if (res) {
       setResults(res.linked);
-      setAddResults(res.added);
+      setQueuedAdds(todo.length);
       await reload();
-      if (res.linked.every((x) => x.ok) && res.added.every((x) => x.ok)) onStarted();
+      if (res.linked.every((x) => x.ok)) onStarted();
     }
   };
   const failedItems = (results ?? []).filter((x) => !x.ok);
-  const failedAdds = (addResults ?? []).filter((x) => !x.ok);
   return (
     <>
       <h2>Choose what to sync</h2>
@@ -500,14 +595,14 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
           <h3>Your synced profiles</h3>
           <p>
             These are synced from your other computers. Each one you tick is created here as a new profile in that browser, filled with everything foxsync syncs, and kept in sync from now on. Passwords, logins and
-            cookies are never synced, so you sign in to sites again.
+            cookies are never synced, so you sign in to sites again, and once to your password manager add-on.
           </p>
           <ul class="plist" data-testid="setup-remote">
             {remoteList.map((x) => (
-              <li key={x.id} class={["firefox", "waterfox"].some((f) => adds[x.id + "/" + f]) ? "on" : ""}>
+              <li key={x.id} class={FAMILIES.some((f) => adds[x.id + "/" + f]) ? "on" : ""}>
                 <strong>{x.name}</strong>
                 <div class="row opts">
-                  {(["firefox", "waterfox"] as const).map((f) => {
+                  {familiesOf(x).map((f) => {
                     const k = x.id + "/" + f;
                     const here = !(k in adds) && lp.data!.some((p) => p.logical_id === x.id && p.family === f);
                     return (
@@ -534,13 +629,13 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
       <p>
         {remoteList.length > 0
           ? "Tick a profile here only to keep its own data: as a new synced profile, or merged into one of the synced profiles above (its files are then replaced by the synced copy)."
-          : "Pick the browser profiles on this computer that foxsync should keep in sync. Profile groups appear under their group name. Passwords, logins and cookies are never uploaded."}
+          : "Pick the browser profiles on this computer that foxsync should keep in sync. Profile groups appear under their group name. Saved passwords and cookies are never uploaded, nor is a password manager add-on's data: sign in to it once on each computer."}
       </p>
       {rows.length === 0 && remoteList.length > 0 ? (
         <p class="muted small">No other profiles with data were found here.</p>
       ) : rows.length === 0 ? (
         <Banner level="info" title="No browser profiles found">
-          foxsync looked for Firefox (including Flatpak and Snap) and Waterfox. Start the browser once so it creates a profile, then rescan.
+          foxsync looked for Firefox (including Flatpak and Snap), Waterfox, Chromium, Chrome, Brave, Vivaldi and Edge. Start the browser once so it creates a profile, then rescan.
           <div style="margin-top:8px">
             <button class="btn" onClick={() => (setRows(null), lp.reload())}>
               Rescan
@@ -587,14 +682,10 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
       )}
       <ProgressLines lines={a.progress} />
       {a.error && <ErrorBox error={a.error} what="Could not start syncing" />}
-      {addResults && addResults.length > 0 && (
-        <div class="stack">
-          {addResults.map((x) => (
-            <Banner key={x.key} level={x.ok ? "ok" : "bad"} title={`${x.name} in ${familyName(x.family)}: ${x.ok ? "added" : "not added"}`}>
-              {x.ok ? <code>{x.detail}</code> : x.detail}
-            </Banner>
-          ))}
-        </div>
+      {queuedAdds > 0 && (
+        <p class="muted small" data-testid="setup-queued">
+          {queuedAdds === 1 ? "1 profile is being added" : `${queuedAdds} profiles are being added`} in the background. You can carry on; the list at the top shows how far each one is.
+        </p>
       )}
       {results && (
         <div class="stack">
@@ -606,9 +697,9 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
         </div>
       )}
       <div class="row">
-        {failedItems.length > 0 || failedAdds.length > 0 ? (
+        {failedItems.length > 0 ? (
           <>
-            <button class="btn primary big" disabled={a.busy} onClick={() => run(failedItems, failedAdds)}>
+            <button class="btn primary big" disabled={a.busy} onClick={() => run(failedItems)}>
               {a.busy && <Spinner />} Try the failed ones again
             </button>
             <button class="btn" disabled={a.busy} onClick={onStarted}>

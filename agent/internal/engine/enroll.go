@@ -79,7 +79,7 @@ func Enroll(ctx context.Context, st *state.State, o EnrollOpts) error {
 	if err != nil {
 		return err
 	}
-	client := api.New(base, st.RefreshStore())
+	client := api.New(base, st.RefreshStoreFor(base.String())) // the old login cannot be read for a new address
 	var res *api.EnrollResult
 	// An expired code is renewed by itself at a terminal (up to enrollRenewals times): approving still needs a
 	// person, so nothing is weakened, but nobody has to run enroll again.
@@ -105,6 +105,9 @@ func Enroll(ctx context.Context, st *state.State, o EnrollOpts) error {
 	if err != nil {
 		return err
 	}
+	if err := checkAccount(ctx, st, client, me); err != nil {
+		return err
+	}
 	return setupKeys(ctx, st, client, ident, me, recovered, o)
 }
 
@@ -118,7 +121,7 @@ var errEnrollExpired = errors.New("the enrollment code expired")
 func enrollOnce(ctx context.Context, client *api.Client, name string, ident *age.X25519Identity, o EnrollOpts) (*api.EnrollResult, error) {
 	start, err := client.StartEnroll(ctx, name, ident.Recipient().String())
 	if err != nil {
-		return nil, fmt.Errorf("start enrollment: %w", err)
+		return nil, &ReachError{client.Base.String(), err}
 	}
 	fmt.Fprintf(o.Out, "\nTo approve this device, open:\n  %s\nand enter the code:  %s\n(or open %s?code=%s)\n(the code expires in %d minutes)\n\nKey fingerprint: %s\n(compare this when sharing the key: the GUI on your other device asks you to type it)\n\nWaiting for approval...\n", textsafe.Clean(start.VerifyURL), textsafe.Clean(start.UserCode), textsafe.Clean(start.VerifyURL), url.QueryEscape(start.UserCode), start.ExpiresIn/60, crypt.Fingerprint(ident.Recipient().String()))
 
@@ -163,17 +166,31 @@ func enrollOnce(ctx context.Context, client *api.Client, name string, ident *age
 // persistEnrollment stores the device identity, the refresh token (delivered exactly once, so first)
 // and the config. Shared by the CLI and the GUI walkthrough.
 func persistEnrollment(st *state.State, cfg *state.Config, server, name string, ident *age.X25519Identity, res *api.EnrollResult) error {
+	// under the refresh lock: no other process reads the new login before the config says which server it is for
+	store := st.RefreshStore()
+	unlock, err := store.Lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if err := st.SaveDeviceIdentity(ident); err != nil {
 		return err
 	}
-	if err := st.RefreshStore().Save(res.RefreshToken); err != nil {
+	if err := store.Save(res.RefreshToken); err != nil {
 		return err
 	}
 	cfg.Server = server
 	cfg.DeviceID = res.DeviceID
 	cfg.DeviceName = name
-	_, err := st.UpdateConfig(func(c *state.Config) error {
+	// keys from before: the key step stays until one of them is seen to be a key of this account
+	if st.HasKeys() {
+		if _, err := st.UpdateSetup(func(s *state.Setup) { s.WantKeys = []string{noKey} }); err != nil {
+			return err
+		}
+	}
+	_, err = st.UpdateConfig(func(c *state.Config) error {
 		c.Server, c.DeviceID, c.DeviceName = server, res.DeviceID, name
+		c.AccountCheck = len(c.Mappings) > 0 // another account may have approved
 		return nil
 	})
 	return err
@@ -303,11 +320,12 @@ func setupKeys(ctx context.Context, st *state.State, client *api.Client, ident *
 		// printed before the local save can fail, once
 		fmt.Fprintf(o.Out, "\n==================== RECOVERY KEY ====================\n%s\n=======================================================\n", rec)
 		fmt.Fprintf(o.Out, "Key id: %s\n", keyID)
-		fmt.Fprintln(o.Out, "Write this down and keep it safe. It is shown only once and is the only way to")
-		fmt.Fprintln(o.Out, "unlock your data on a new device or after losing every enrolled device.")
+		fmt.Fprintln(o.Out, "Write this down and keep it safe: it is the only way back when every computer of the account is lost.")
+		fmt.Fprintln(o.Out, "A computer that has the key can show it again (Account page, or: foxsync recovery-key).")
 		if _, err := st.AddTrustedKey(keyID, mk, state.TrustCreated, ""); err != nil {
 			return err
 		}
+		gotKey(st, keyID)
 		fmt.Fprintln(o.Out, "\nEncryption key created and wrapped for this device.")
 		return nil
 	}
@@ -317,7 +335,8 @@ func setupKeys(ctx context.Context, st *state.State, client *api.Client, ident *
 	if err != nil {
 		return err
 	}
-	if n > 0 || st.HasKeys() {
+	if haveKey(st, me) || n > 0 {
+		registerRing(ctx, st, client, pub, me)
 		return nil
 	}
 	if !me.Account.HasKey {
@@ -325,7 +344,14 @@ func setupKeys(ctx context.Context, st *state.State, client *api.Client, ident *
 	}
 
 	if o.Interactive && o.In != nil {
-		return promptForKey(ctx, st, client, ident, me, o)
+		err := promptForKey(ctx, st, client, ident, me, o)
+		if !errors.Is(err, errStartedOver) {
+			return err
+		}
+		if me, err = client.Me(ctx); err != nil {
+			return err
+		}
+		return setupKeys(ctx, st, client, ident, me, nil, o)
 	}
 	told := ""
 	if len(pending) > 0 {
@@ -333,6 +359,7 @@ func setupKeys(ctx context.Context, st *state.State, client *api.Client, ident *
 		printPending(o, pending)
 	}
 	fmt.Fprintf(o.Out, "\nThis account already has data, encrypted with %d key(s) this device does not have yet.\n", len(me.Account.KeyIDs))
+	fmt.Fprintf(o.Out, "This computer was approved by the account %q. Wrong account? Stop here (Ctrl+C) and run: foxsync enroll --force\n", textsafe.Clean(me.Account.Name))
 	fmt.Fprintf(o.Out, "Device key fingerprint: %s\n", crypt.Fingerprint(pub))
 	fmt.Fprintln(o.Out, "To unlock it on this device either:")
 	fmt.Fprintln(o.Out, "  - on a device that already has the keys run `foxsync ui`, open Devices and choose \"Share key\" for this")
@@ -355,9 +382,15 @@ func setupKeys(ctx context.Context, st *state.State, client *api.Client, ident *
 			if api.IsAccountDisabled(err) {
 				return err
 			}
+			if api.IsRejected(err) {
+				return errRemoved
+			}
 			continue
 		}
-		if st.HasKeys() { // confirmed meanwhile with `foxsync key confirm` in another terminal
+		if !m.Account.HasKey { // the owner started over with a new key while this computer waited (DESIGN section 93)
+			return setupKeys(ctx, st, client, ident, m, nil, o)
+		}
+		if haveKey(st, m) { // confirmed meanwhile with `foxsync key confirm` in another terminal
 			return nil
 		}
 		if len(m.Keys) > 0 {
@@ -366,7 +399,7 @@ func setupKeys(ctx context.Context, st *state.State, client *api.Client, ident *
 			if err != nil {
 				return err
 			}
-			if n > 0 || st.HasKeys() {
+			if n > 0 || haveKey(st, m) {
 				return nil
 			}
 			if k := pendingIDs(pending); len(pending) > 0 && k != told {
@@ -418,6 +451,7 @@ func installRecovered(ctx context.Context, st *state.State, client *api.Client, 
 	if _, err := st.AddTrustedKey(keyID, rk.mk, state.TrustRecovery, ""); err != nil {
 		return err
 	}
+	gotKey(st, keyID)
 	fmt.Fprintf(o.Out, "Key %s installed from the recovery key.\n", keyID)
 	// The server has no wrapped copy of it for this device yet: register one now (best effort; the daemon and
 	// `foxsync status` retry later), so the web app shows the key and this device can share it onward.
@@ -523,7 +557,7 @@ func matchLegacyKey(ctx context.Context, client *api.Client, profiles []api.Prof
 func sanitize(err error) string {
 	s := err.Error()
 	if len(s) > 200 {
-		s = s[:200]
+		s = textsafe.Cut(s, 200)
 	}
 	return s
 }

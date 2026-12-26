@@ -6,12 +6,12 @@ import { defineConfig } from "vitest/config";
 // the assets directory must exist even when the GUI has not been built
 mkdirSync(path.join(import.meta.dirname, "../ui/dist"), { recursive: true });
 
-// wrangler bundles *.pem as text (wrangler.toml [[rules]]); mirror that for vite
+// wrangler bundles *.pem and the doctor scripts as text (wrangler.toml [[rules]]); mirror that for vite
 const pemAsText = {
   name: "pem-as-text",
   enforce: "pre" as const,
   load(id: string) {
-    if (id.endsWith(".pem")) return `export default ${JSON.stringify(readFileSync(id, "utf8"))};`;
+    if (id.endsWith(".pem") || id.endsWith(".sig") || /\/scripts\/doctor\.(sh|ps1)$/.test(id)) return `export default ${JSON.stringify(readFileSync(id, "utf8"))};`;
     return undefined;
   },
 };
@@ -40,6 +40,9 @@ export default defineConfig({
                 bindings: {
                   TEST_MIGRATIONS: migrations,
                   DEV_BYPASS_ACCESS: "true",
+                  DEV_BYPASS_LOCAL_ONLY: "this-is-a-local-dev-server",
+                  // wrangler.toml carries the production AUD; the dev bypass is refused while one is set
+                  ACCESS_AUD: "",
                   // example.org only: never a real address
                   BOOTSTRAP_ADMINS: "boot@example.org, Boot2@Example.org",
                 },

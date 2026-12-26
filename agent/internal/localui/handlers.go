@@ -2,6 +2,7 @@ package localui
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"foxsync/internal/policy"
 	"foxsync/internal/service"
 	"foxsync/internal/state"
+	"foxsync/internal/textsafe"
 )
 
 var (
@@ -32,6 +34,7 @@ type engineCache struct {
 	e      *engine.Engine
 	at     time.Time
 	keysAt time.Time // last key refresh from /api/me
+	id     string    // the device it was opened for: another one after this computer was connected again
 }
 
 // engine returns an Engine with a fresh copy of the config (the daemon and the CLI change it too).
@@ -48,12 +51,12 @@ func (s *Server) engine(ctx context.Context) (*engine.Engine, error) {
 	}
 	s.eng.mu.Lock()
 	defer s.eng.mu.Unlock()
-	if s.eng.e == nil || time.Since(s.eng.at) > 30*time.Minute || s.eng.e.Cfg.Server != cfg.Server {
+	if s.eng.e == nil || time.Since(s.eng.at) > 30*time.Minute || s.eng.e.Cfg.Server != cfg.Server || s.eng.id != cfg.DeviceID {
 		e, err := engine.Open(ctx, s.St, io_discard{}, io_discard{})
 		if err != nil {
 			return nil, err
 		}
-		s.eng.e, s.eng.at, s.eng.keysAt = e, time.Now(), time.Now()
+		s.eng.e, s.eng.at, s.eng.keysAt, s.eng.id = e, time.Now(), time.Now(), cfg.DeviceID
 	} else if time.Since(s.eng.keysAt) > 30*time.Second {
 		// keys shared to this device since the last request become usable without a restart
 		s.eng.keysAt = time.Now()
@@ -64,6 +67,7 @@ func (s *Server) engine(ctx context.Context) (*engine.Engine, error) {
 			cfg, _ = s.St.LoadConfig()
 		}
 	}
+	s.eng.e.AdoptNewerPolicy()
 	c := *s.eng.e
 	c.Cfg = cfg
 	return &c, nil
@@ -79,11 +83,16 @@ func mapErr(err error) (int, apiError) {
 	var ce *engine.ConflictError
 	var stale *engine.StaleError
 	var ae *api.APIError
+	var other *engine.OtherAccountError
 	switch {
+	case errors.As(err, &other):
+		return 409, apiError{"other_account", oneLine(other.Error())}
 	case errors.Is(err, errNotEnrolled):
 		return 412, apiError{"not_enrolled", "This device is not set up yet. Open foxsync and follow the setup steps (the command-line equivalent is `foxsync enroll --server <origin>`)."}
 	case errors.Is(err, errLocked):
 		return 423, apiError{"locked", "This device has no encryption key yet, so it cannot read profile content. Finish the setup: approve the key from another device of your account, or enter your recovery key (command line: `foxsync unlock`)."}
+	case api.IsAgentTooOld(err):
+		return 426, apiError{"agent_too_old", api.AgentTooOldMessage}
 	case api.IsAccountDisabled(err):
 		return 403, apiError{"account_disabled", "This account was disabled by an administrator. Nothing syncs until it is enabled again."}
 	case keyPin(err) != nil:
@@ -104,10 +113,10 @@ func mapErr(err error) (int, apiError) {
 		return 409, apiError{"stale", stale.Msg}
 	case errors.Is(err, launch.ErrNoBrowser):
 		return 424, apiError{"browser_missing", err.Error()}
+	case api.IsRejected(err):
+		return 502, apiError{"server_rejected", "The server no longer accepts this computer: it was revoked or removed from the account. Connect it again on the overview page (command line: `foxsync enroll`). Its profiles and keys stay."}
 	case errors.As(err, &ae):
 		switch {
-		case ae.Status == 401:
-			return 502, apiError{"server_rejected", "The server no longer accepts this device (revoked or not approved). Enroll again."}
 		case ae.Status == 404:
 			return 404, apiError{"not_found", "The server does not know that item (" + ae.Code + ")."}
 		case ae.Status == 409:
@@ -118,6 +127,10 @@ func mapErr(err error) (int, apiError) {
 		return 404, apiError{"profile_deleted", oneLine(err.Error())}
 	case errors.Is(err, errBadInput):
 		return 400, apiError{"bad_request", err.Error()}
+	}
+	var cert x509.CertificateInvalidError
+	if errors.As(err, &cert) && cert.Reason == x509.Expired { // "expired or not yet valid": often the computer's own clock
+		return 502, apiError{"clock", "The server's certificate is not valid at this computer's date and time. Check that the date and time of this computer are right (turn on automatic time), then try again."}
 	}
 	var ne interface{ Timeout() bool }
 	if errors.As(err, &ne) || strings.Contains(err.Error(), "connection refused") || strings.Contains(err.Error(), "no such host") {
@@ -149,7 +162,7 @@ func needKey(err error) *engine.NeedKeyError {
 func oneLine(s string) string {
 	s = strings.ReplaceAll(s, "\n", " ")
 	if len(s) > 400 {
-		s = s[:400] + "…"
+		s = textsafe.Cut(s, 400) + "…"
 	}
 	return s
 }
@@ -228,6 +241,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 
 	s.setupRoutes(mux)
 	s.manageRoutes(mux)
+	s.queueRoutes(mux)
 	s.settingsCopyRoutes(mux)
 	s.get(mux, "/local-api/local-profiles", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
 		ps, err := e.LocalProfileList()
@@ -288,6 +302,17 @@ func (s *Server) routes(mux *http.ServeMux) {
 	s.get(mux, "/local-api/keys", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
 		return e.RefreshKeys(ctx)
 	})
+	s.get(mux, "/local-api/deleted-profiles", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
+		ps, err := e.API.ListDeletedProfiles(ctx)
+		// removed for good: nothing to show or bring back (DESIGN section 93)
+		live := []api.DeletedProfile{}
+		for _, p := range ps {
+			if !p.Gone {
+				live = append(live, p)
+			}
+		}
+		return map[string]any{"profiles": live}, err
+	})
 	s.get(mux, "/local-api/devices/awaiting", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
 		d, err := e.API.AwaitingKey(ctx)
 		if d == nil {
@@ -335,7 +360,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 		}
 		out := []group{}
 		for _, p := range ps {
-			if p.Heads["common"] == nil && p.Heads["firefox"] == nil && p.Heads["waterfox"] == nil {
+			if !hasHead(p.Heads) {
 				continue
 			}
 			c, err := e.Conflicts(ctx, p.ID)
@@ -384,11 +409,13 @@ func (s *Server) routes(mux *http.ServeMux) {
 		}
 		if lr.Transfer != nil {
 			out["transferred"] = lr.Transfer.Intent
+			out["sign_in"] = lr.Transfer.SignIn
 		}
 		if j := lr.Join; j != nil {
 			out["filled"] = true
 			out["had_layer"] = j.HadLayer
 			out["warnings"] = j.Variant.Warnings
+			out["sign_in"] = j.Variant.SignIn
 		}
 		return out, nil
 	})
@@ -408,16 +435,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 		Family    string `json:"family"`
 	}
 	post(s, mux, "/local-api/variant", "variant", func(ctx context.Context, e *engine.Engine, r *http.Request, in variantIn, p progress) (any, error) {
-		if !api.ValidULID(in.LogicalID) || !validFamily(in.Family) {
-			return nil, bad("invalid profile or browser")
-		}
 		p("Creating the " + in.Family + " variant")
-		res, err := e.CreateVariant(ctx, in.LogicalID, in.Family, "")
-		if err != nil {
-			return nil, err
-		}
-		_ = e.ReportVariants(ctx)
-		return map[string]any{"created": res.Created, "path": res.Mapping.Path, "warnings": res.Warnings}, nil
+		return s.createVariant(ctx, e, in.LogicalID, in.Family)
 	})
 	post(s, mux, "/local-api/open", "open", func(ctx context.Context, e *engine.Engine, r *http.Request, in variantIn, p progress) (any, error) {
 		if !api.ValidULID(in.LogicalID) || !validFamily(in.Family) {
@@ -529,7 +548,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 			return nil, err
 		}
 		_ = e.ReportVariants(ctx)
-		return map[string]any{"path": m.Path, "backup": filepath.Base(rr.Backup), "layer": snap.Layer}, nil
+		return map[string]any{"path": m.Path, "backup": filepath.Base(rr.Backup), "layer": snap.Layer, "kept": rr.Apply.Kept}, nil
 	})
 	type resolveIn struct {
 		Layer    string            `json:"layer"`
@@ -552,6 +571,47 @@ func (s *Server) routes(mux *http.ServeMux) {
 		}
 		p(fmt.Sprintf("Resolving %d conflict(s)", len(picks)))
 		res, err := e.ResolveConflicts(ctx, lid, in.Layer, in.Snapshot, picks)
+		if err != nil {
+			return nil, err
+		}
+		_ = e.ReportVariants(ctx)
+		return res, nil
+	})
+	// How real conflicts are decided per kind on this computer (DESIGN section 50).
+	s.get(mux, "/local-api/conflict-rules", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
+		return map[string]any{"rules": e.ConflictRules()}, nil
+	})
+	type ruleIn struct {
+		Kind string `json:"kind"`
+		Mode string `json:"mode"` // auto | ask
+	}
+	post(s, mux, "/local-api/conflict-rules", "conflict-rules", func(ctx context.Context, e *engine.Engine, r *http.Request, in ruleIn, p progress) (any, error) {
+		if err := e.SetConflictRule(in.Kind, in.Mode); err != nil {
+			return nil, bad(err.Error())
+		}
+		return map[string]any{"rules": e.ConflictRules()}, nil
+	})
+	type lookPushIn struct {
+		Family string `json:"family"` // which copy's look: "" = the only linked copy
+	}
+	// Push this computer's look of a profile to every computer (the explicit action; a normal sync already publishes a
+	// look only this computer changed).
+	post(s, mux, "/local-api/profiles/{lid}/look/push", "look-push", func(ctx context.Context, e *engine.Engine, r *http.Request, in lookPushIn, p progress) (any, error) {
+		all, err := s.mappingsFor(e, r.PathValue("lid"), "")
+		if err != nil {
+			return nil, err
+		}
+		var ms []state.Mapping
+		for _, m := range all {
+			if in.Family == "" || m.Family == in.Family {
+				ms = append(ms, m)
+			}
+		}
+		if len(ms) != 1 {
+			return nil, bad("this profile has more than one copy on this computer; choose the browser")
+		}
+		p("Pushing the look of " + filepath.Base(ms[0].Path))
+		res, err := e.PushLook(ctx, ms[0])
 		if err != nil {
 			return nil, err
 		}
@@ -608,8 +668,16 @@ func (s *Server) routes(mux *http.ServeMux) {
 	})
 }
 
-func validLayer(l string) bool  { return l == "common" || l == "firefox" || l == "waterfox" }
-func validFamily(f string) bool { return f == "firefox" || f == "waterfox" }
+func validLayer(l string) bool { return l == policy.Common || validFamily(l) }
+func hasHead(heads map[string]*string) bool {
+	for _, h := range heads {
+		if h != nil {
+			return true
+		}
+	}
+	return false
+}
+func validFamily(f string) bool { return discover.FamilyOf(f) != "" }
 
 // mustBeDiscovered: paths from the GUI must be a profile this machine's profiles.ini files list.
 func (s *Server) mustBeDiscovered(e *engine.Engine, path string) error {
@@ -622,7 +690,7 @@ func (s *Server) mustBeDiscovered(e *engine.Engine, path string) error {
 			return nil
 		}
 	}
-	return bad("that is not a profile listed by Firefox or Waterfox on this computer")
+	return bad("that is not a browser profile foxsync found on this computer")
 }
 
 // mappingsFor: the local variants of a logical profile, or just the one at path.
@@ -749,6 +817,7 @@ type syncMapOut struct {
 
 // runSync runs sync / push / pull over the mappings and returns one result per profile plus the first error.
 func (s *Server) runSync(ctx context.Context, e *engine.Engine, ms []state.Mapping, action string, p progress) ([]syncMapOut, error, error) {
+	e.RefreshPolicy(ctx)
 	var out []syncMapOut
 	var firstErr error
 	for _, m := range ms {
@@ -771,6 +840,11 @@ func (s *Server) runSync(ctx context.Context, e *engine.Engine, ms []state.Mappi
 			mo.Deferred = engine.DeferredOf(o.Pushed)
 			mo.Warnings = engine.SkippedOf(o.Pushed)
 			mo.Applied = o.Applied != nil
+			if o.Applied != nil && o.Applied.Apply != nil {
+				for _, f := range o.Applied.Apply.Kept {
+					mo.Warnings = append(mo.Warnings, "kept as it is on this computer: "+f)
+				}
+			}
 			mo.Note = o.Note
 			sum := o.Summary()
 			mo.Uploaded, mo.Downloaded, mo.Kind = sum.Uploaded, sum.Downloaded, sum.Kind
@@ -781,6 +855,9 @@ func (s *Server) runSync(ctx context.Context, e *engine.Engine, ms []state.Mappi
 			}
 		case "push":
 			res, err := e.PushProfile(ctx, m)
+			if err == nil {
+				e.NoteRound(m)
+			}
 			mo.Deferred = engine.DeferredOf(res)
 			mo.Warnings = engine.SkippedOf(res)
 			for _, r := range res {

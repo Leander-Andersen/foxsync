@@ -7,12 +7,16 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"runtime/debug"
 	"strings"
-	"syscall"
 	"time"
 
+	"foxsync/internal/api"
+	"foxsync/internal/desktop"
+	"foxsync/internal/engine"
 	"foxsync/internal/localui"
+	"foxsync/internal/platform"
 	"foxsync/internal/release"
 	"foxsync/internal/service"
 	"foxsync/internal/state"
@@ -42,7 +46,15 @@ func versionLine() string {
 
 // exePath is the resolved path of this binary, taken at start: after a self-update the original
 // path is replaced and /proc/self/exe would read "(deleted)".
-func init() { localui.ExpectVersion = version }
+func init() { localui.ExpectVersion = version; api.SetAgentVersion(version); desktop.Version = version }
+
+// restoreChannel gives this process the channel the server last announced (stored with the target note), so its
+// manifest fetch echoes it before the first device answer arrives (DESIGN section 49.7).
+func restoreChannel(st *state.State) {
+	if n := st.LoadTargetNote(); n != nil && state.ValidChannel(n.Channel) {
+		api.SetSeenChannel(n.Channel, n.ChannelSource)
+	}
+}
 
 var exePath = func() string {
 	p, err := os.Executable()
@@ -63,7 +75,69 @@ func updaterFor(st *state.State, server string) (*release.Updater, error) {
 	if server == "" {
 		return nil, errors.New("this computer is not enrolled; pass --server <origin>")
 	}
-	return &release.Updater{Server: server, Current: version, Exe: exePath}, nil
+	u := &release.Updater{Server: server, Current: version, Exe: exePath, Floor: st.UpdateFloor, RaiseFloor: st.RaiseUpdateFloor}
+	u.Before = func(ctx context.Context) { learnChannel(ctx, st, server) }
+	return u, nil
+}
+
+// learnChannel asks the server one authenticated question so that the channel it announces for this computer (the
+// server's, or the one an administrator set for the account) is known before the unauthenticated manifest fetch.
+// Best effort: a computer that is offline or not enrolled just fetches the manifest without the header.
+func learnChannel(ctx context.Context, st *state.State, server string) {
+	cfg, err := st.LoadConfig()
+	if err != nil || cfg.Server == "" || cfg.DeviceID == "" || cfg.Server != server {
+		return
+	}
+	base, err := api.ParseServer(cfg.Server)
+	if err != nil {
+		return
+	}
+	cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	_, _ = api.New(base, st.RefreshStore()).Me(cctx)
+}
+
+// rollbackAutoNote follows a local rollback while updates install automatically: computers follow the server's target
+// (DESIGN section 49), so the background sync installs that version again at its next check, within a minute.
+const rollbackAutoNote = "note: this computer installs updates automatically, so the background sync puts the server's version back within a minute; to stay on this version run: foxsync settings --device-auto-update never"
+
+// autoInstallOn is the effective "install updates automatically" (server policy > this computer > account > on),
+// read from the cached policy, for the status lines.
+func autoInstallOn(st *state.State) bool {
+	return st.EffectiveAutoUpdate(engine.TrustedPolicy(st).AutoUpdateEnabled()).On
+}
+
+// targetStatus is the plain-language state of this computer against the server's target.
+func targetStatus(a *release.Assessment, autoOn bool) (code, text string) {
+	switch a.Action {
+	case release.ActUpToDate:
+		return "up_to_date", "up to date"
+	case release.ActUpdate, release.ActRollback:
+		if a.Repair {
+			if autoOn {
+				return "updating", "repairing the install of " + a.Target
+			}
+			return "waiting", "waiting for you: run foxsync update to repair the install of " + a.Target
+		}
+		if autoOn {
+			return "updating", "updating to " + a.Target
+		}
+		return "waiting", "waiting for you: run foxsync update to install " + a.Target
+	case release.ActStayOlder:
+		return "older", "server target is older: not downgrading"
+	case release.ActRefused:
+		return "refused", "refused: the server target is below the oldest version this computer accepts (" + a.Floor + ")"
+	}
+	return string(a.Action), string(a.Action)
+}
+
+// noteAssessment records the last look at the server's target (GUI, tray and status read it).
+func noteAssessment(st *state.State, a *release.Assessment) {
+	ch := api.SeenChannel()
+	_ = st.SaveTargetNote(state.TargetNote{Target: a.Target, Rollback: a.Rollback, Action: string(a.Action), Floor: a.Floor, Locked: a.Locked, CheckedAt: time.Now().UnixMilli(), Channel: ch.Name, ChannelSource: ch.Source})
+	if a.Action != release.ActUpdate {
+		_ = st.SetPendingUpdate(nil)
+	}
 }
 
 func cmdUpdate(ctx context.Context, st *state.State, args []string, out, errw io.Writer) error {
@@ -86,8 +160,12 @@ func cmdUpdate(ctx context.Context, st *state.State, args []string, out, errw io
 		}
 		fmt.Fprintf(out, "rolled back: %s is the previous version again\n", p)
 		restartNote(st, out)
+		if autoInstallOn(st) {
+			fmt.Fprintln(out, rollbackAutoNote)
+		}
 		return nil
 	}
+	u.Restore = true // the user asked: put a removed window-less program back
 	m, err := u.Fetch(ctx)
 	if err != nil {
 		if errors.Is(err, release.ErrPlaceholderKey) {
@@ -95,46 +173,107 @@ func cmdUpdate(ctx context.Context, st *state.State, args []string, out, errw io
 		}
 		return err
 	}
-	stt, err := u.Compare(m)
+	a, err := u.Assess(m)
 	if err != nil {
 		return err
 	}
-	noteUpdateState(st, stt)
-	fmt.Fprintf(out, "installed: %s\nlatest:    %s", version, stt.Latest)
-	if stt.PublishedAt != "" {
-		fmt.Fprintf(out, " (published %s)", stt.PublishedAt)
+	noteAssessment(st, a)
+	if a.Action == release.ActUpdate {
+		_ = st.RecordUpdate(a.Target, time.Now().UnixMilli())
+	}
+	fmt.Fprintf(out, "installed: %s\nupdate channel: %s\nserver target: %s", version, channelLine(st), a.Target)
+	if a.PublishedAt != "" {
+		fmt.Fprintf(out, " (published %s)", a.PublishedAt)
 	}
 	fmt.Fprintln(out)
-	if stt.Unsupported {
-		fmt.Fprintf(out, "this version is older than the minimum supported release (%s); please update\n", stt.MinVersion)
+	if a.MinVersion != "" {
+		if c, err := release.Compare(version, a.MinVersion); err == nil && c < 0 {
+			fmt.Fprintf(out, "this version is older than the minimum supported release (%s); please update\n", a.MinVersion)
+		}
 	}
-	switch {
-	case !stt.Newer && !stt.Older:
+	switch a.Action {
+	case release.ActUpToDate:
 		fmt.Fprintln(out, "up to date")
+		if !*check {
+			repairStart(st, out)
+		}
 		return nil
-	case stt.Older && !*allowDown:
-		fmt.Fprintln(out, "the published release is older than the installed one; not downgrading (use --allow-downgrade)")
+	case release.ActRefused:
+		_, text := targetStatus(a, true)
+		fmt.Fprintln(out, text)
+		return release.ErrBelowFloor
+	case release.ActStayOlder:
+		fmt.Fprintln(out, "server target is older than the installed version: not downgrading")
+		if *allowDown && !*check {
+			break // the user asked for it explicitly; the signed floor still holds
+		}
 		if *check {
 			return nil
 		}
 		return release.ErrDowngrade
-	case *check:
-		fmt.Fprintf(out, "update available: run foxsync update\n")
-		return nil
+	case release.ActRollback:
+		if *check {
+			fmt.Fprintf(out, "the server asks for an older version (roll back to %s): run foxsync update\n", a.Target)
+			return nil
+		}
+		fmt.Fprintf(out, "the administrator chose a roll back to %s\n", a.Target)
+	default:
+		if *check && a.Repair {
+			fmt.Fprintf(out, "the two programs are not a complete install of %s: run foxsync update to repair it\n", a.Target)
+			return nil
+		}
+		if *check {
+			fmt.Fprintf(out, "update available: run foxsync update\n")
+			return nil
+		}
 	}
-	res, err := u.Apply(ctx, m, *allowDown)
+	res, err := u.Apply(ctx, m, a.Action == release.ActRollback || *allowDown)
 	if err != nil {
 		return err
 	}
 	_ = st.SetPendingUpdate(nil) // installed: the "update available" offer is gone (also for a still-running GUI or tray)
 	if res.OnDisk {
 		fmt.Fprintf(out, "%s is already installed on disk\n", res.To)
+	} else if a.Repair {
+		fmt.Fprintf(out, "repaired: both programs are %s again (a program was missing, or an earlier update or roll back was not complete)\n", res.To)
 	} else {
 		fmt.Fprintf(out, "updated %s -> %s (previous binary kept as %s; undo with: foxsync update --rollback)\n", res.From, res.To, res.Prev)
 	}
 	localui.Retire(st) // a running GUI server would keep serving the old version
+	repairStart(st, out)
 	restartNote(st, out)
 	return nil
+}
+
+// repairStart puts back what starts foxsync at login (the scheduled task, the tray's entry) when something removed it,
+// and starts the background sync when it does not run. Only for commands the user runs; what the owner removed with
+// foxsync stays removed.
+func repairStart(st *state.State, out io.Writer) {
+	if autoRepairOff() {
+		return
+	}
+	done, err := service.Repair(st, exePath)
+	if err != nil {
+		fmt.Fprintf(out, "%v\n", err)
+	}
+	for _, d := range done {
+		fmt.Fprintln(out, "repaired:", d)
+	}
+	if cfg, err := st.LoadConfig(); err != nil || cfg.DeviceID == "" {
+		return
+	}
+	entries, err := desktop.Ensure(st.Env, exePath, service.OptOut(st.Env, "desktop"))
+	if err != nil {
+		fmt.Fprintf(out, "could not put the login entry back: %v\n", err)
+	}
+	for _, d := range entries {
+		fmt.Fprintln(out, "repaired:", d)
+	}
+	if a, err := service.Ensure(st, exePath, io.Discard); err != nil {
+		fmt.Fprintf(out, "could not start the background sync: %v\n", err)
+	} else if a == service.ActionInstalled || a == service.ActionStartedUnit || a == service.ActionStartedProc {
+		fmt.Fprintln(out, "the background sync was not running; started it")
+	}
 }
 
 // restartNote restarts the systemd user service when that is the install method.
@@ -145,6 +284,8 @@ func restartNote(st *state.State, out io.Writer) {
 		fmt.Fprintf(out, "could not restart the service: %v\n", err)
 	case ok:
 		fmt.Fprintln(out, "restarted the foxsync systemd user service")
+	case runtime.GOOS == "windows":
+		fmt.Fprintln(out, "the background sync notices the new version within a few seconds and restarts itself (so does the tray icon)")
 	default:
 		fmt.Fprintln(out, "a background daemon started by cron or autostart notices the new file within a few seconds and restarts itself (the tray does the same)")
 	}
@@ -165,21 +306,12 @@ func restartSelf(st *state.State, log func(msg string, kv ...any)) {
 		return
 	}
 	log("re-executing the new binary")
-	if err := syscall.Exec(exePath, os.Args, os.Environ()); err != nil {
+	if err := platform.ReExec(exePath, os.Args, os.Environ()); err != nil {
 		log("re-exec failed; keeping the old process until the next restart", "err", err)
 	}
 }
 
-// noteUpdateState records (or clears) the "update available" note after a manual look at the release.
-func noteUpdateState(st *state.State, stt *release.Status) {
-	if stt.Newer {
-		_ = st.RecordUpdate(stt.Latest, time.Now().UnixMilli())
-	} else {
-		_ = st.SetPendingUpdate(nil)
-	}
-}
-
-// daemonCheckUpdate only looks: the latest published version and whether it is newer than this binary
+// daemonCheckUpdate only looks: the version the server wants and whether installing it would be an update
 // (used while automatic installs are off).
 func daemonCheckUpdate(ctx context.Context, st *state.State) (string, bool, error) {
 	u, err := updaterFor(st, "")
@@ -190,15 +322,17 @@ func daemonCheckUpdate(ctx context.Context, st *state.State) (string, bool, erro
 	if err != nil {
 		return "", false, err
 	}
-	stt, err := u.Compare(m)
+	a, err := u.Assess(m)
 	if err != nil {
 		return "", false, err
 	}
-	return stt.Latest, stt.Newer, nil
+	noteAssessment(st, a)
+	return a.Target, a.Action == release.ActUpdate, nil
 }
 
-// daemonAutoUpdate is the daemon's daily check. It never downgrades. It returns whether the binary
-// on disk was replaced.
+// daemonAutoUpdate is the daemon's check. It installs exactly the version the server announced: never a newer one it
+// found itself, never an older one unless the administrator marked an explicit roll back (and then never below the
+// signed floor). It returns whether the binary on disk was replaced.
 func daemonAutoUpdate(ctx context.Context, st *state.State) (bool, string, error) {
 	u, err := updaterFor(st, "")
 	if err != nil {
@@ -208,17 +342,15 @@ func daemonAutoUpdate(ctx context.Context, st *state.State) (bool, string, error
 	if err != nil {
 		return false, "", err
 	}
-	stt, err := u.Compare(m)
+	a, err := u.Assess(m)
 	if err != nil {
 		return false, "", err
 	}
-	if stt.Unsupported {
-		return false, "", fmt.Errorf("this version is older than the minimum supported release %s", stt.MinVersion)
+	noteAssessment(st, a)
+	if !a.Installs() {
+		return false, a.Summary(), nil
 	}
-	if !stt.Newer {
-		return false, "up to date (" + stt.Latest + ")", nil
-	}
-	res, err := u.Apply(ctx, m, false)
+	res, err := u.Apply(ctx, m, a.Action == release.ActRollback)
 	if err != nil {
 		return false, "", err
 	}
@@ -231,6 +363,7 @@ func updateInfo(ctx context.Context, st *state.State) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	u.Restore = true // the GUI offers the same repair as foxsync update
 	info := map[string]any{"dev": release.IsDev(version), "signing_configured": true}
 	m, err := u.Fetch(ctx)
 	if err != nil {
@@ -239,13 +372,36 @@ func updateInfo(ctx context.Context, st *state.State) (map[string]any, error) {
 			info["error"] = err.Error()
 			return info, nil
 		}
+		if errors.Is(err, release.ErrBelowFloor) {
+			info["floor"] = release.EffectiveFloor(st.UpdateFloor())
+			info["status"], info["status_text"] = "refused", "refused: the server target is below the oldest version this computer accepts ("+release.EffectiveFloor(st.UpdateFloor())+")"
+		}
 		return nil, err
 	}
-	stt, err := u.Compare(m)
+	a, err := u.Assess(m)
 	if err != nil {
 		return nil, err
 	}
-	noteUpdateState(st, stt)
-	info["latest"], info["newer"], info["unsupported"], info["min_version"], info["published_at"] = stt.Latest, stt.Newer, stt.Unsupported, stt.MinVersion, stt.PublishedAt
+	noteAssessment(st, a)
+	if a.Action == release.ActUpdate {
+		_ = st.RecordUpdate(a.Target, time.Now().UnixMilli())
+	}
+	unsupported := false
+	if m.MinVersion != "" {
+		if c, err := release.Compare(version, m.MinVersion); err == nil && c < 0 {
+			unsupported = true
+		}
+	}
+	code, text := targetStatus(a, autoInstallOn(st))
+	info["latest"], info["target"], info["rollback"], info["floor"] = a.Target, a.Target, a.Rollback, a.Floor
+	info["newer"], info["unsupported"], info["min_version"], info["published_at"] = a.Action == release.ActUpdate, unsupported, a.MinVersion, a.PublishedAt
+	switch { // this answer is for a page: what can be clicked there comes before the command
+	case code == "waiting":
+		text = "waiting for you: use Install under Updates below (command: foxsync update)"
+	case code == "refused":
+		text += ". An administrator has to choose a newer version under Admin, Update control"
+	}
+	info["action"], info["status"], info["status_text"] = string(a.Action), code, text
+	info["channel_text"] = channelLine(st)
 	return info, nil
 }

@@ -4,6 +4,7 @@ package discover
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -39,8 +40,42 @@ type Profile struct {
 
 // DefaultRoots lists the well-known roots relative to home, plus extras from config.
 func DefaultRoots(home string, extra []Root) []Root {
+	roots := rootsFor(runtime.GOOS, home, appDataDir(home))
+	for _, e := range extra {
+		if e.Path != "" && (e.Family == Firefox || e.Family == Waterfox) {
+			roots = append(roots, Root{filepath.Clean(e.Path), e.Family})
+		}
+	}
+	return roots
+}
+
+// appDataDir is the Windows roaming application data folder (%APPDATA%). Under FOXSYNC_HOME (tests, second-machine
+// simulations) it lives inside that home so the real folder is never touched.
+func appDataDir(home string) string {
+	if os.Getenv("FOXSYNC_HOME") == "" {
+		if v := os.Getenv("APPDATA"); filepath.IsAbs(v) {
+			return v
+		}
+	}
+	return filepath.Join(home, "AppData", "Roaming")
+}
+
+// rootsFor lists the profile roots of one operating system. It takes the OS name so both lists are tested on Linux.
+//
+// Windows: Firefox keeps profiles.ini in %APPDATA%\Mozilla\Firefox. Waterfox follows the same vendor\name layout,
+// %APPDATA%\Waterfox\Waterfox in the current documentation; the older %APPDATA%\Waterfox is listed too (a root with
+// no profiles.ini yields nothing, so a wrong guess costs nothing).
+func rootsFor(goos, home, appData string) []Root {
 	j := func(p ...string) string { return filepath.Join(append([]string{home}, p...)...) }
-	roots := []Root{
+	if goos == "windows" {
+		a := func(p ...string) string { return filepath.Join(append([]string{appData}, p...)...) }
+		return []Root{
+			{a("Mozilla", "Firefox"), Firefox},
+			{a("Waterfox", "Waterfox"), Waterfox},
+			{a("Waterfox"), Waterfox},
+		}
+	}
+	return []Root{
 		{j(".mozilla", "firefox"), Firefox},
 		{j(".config", "mozilla", "firefox"), Firefox},
 		{j(".var", "app", "org.mozilla.firefox", ".mozilla", "firefox"), Firefox},
@@ -48,12 +83,6 @@ func DefaultRoots(home string, extra []Root) []Root {
 		{j(".waterfox"), Waterfox},
 		{j(".var", "app", "net.waterfox.waterfox", ".waterfox"), Waterfox},
 	}
-	for _, e := range extra {
-		if e.Path != "" && (e.Family == Firefox || e.Family == Waterfox) {
-			roots = append(roots, Root{filepath.Clean(e.Path), e.Family})
-		}
-	}
-	return roots
 }
 
 // Discover reads every root's profiles.ini and installs.ini. Results are deduplicated by profile
@@ -71,9 +100,18 @@ func Discover(home string, extra []Root) ([]Profile, error) {
 			out = append(out, p)
 		}
 	}
+	for _, r := range ChromiumRoots(home, extra) {
+		for _, p := range readChromiumRoot(r) {
+			if seen[p.Path] {
+				continue
+			}
+			seen[p.Path] = true
+			out = append(out, p)
+		}
+	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Family != out[j].Family {
-			return out[i].Family < out[j].Family
+			return browserRank(out[i].Family) < browserRank(out[j].Family)
 		}
 		// profile-group members first (by store, then the store's own order), then classic ones by name
 		if (out[i].Group != "") != (out[j].Group != "") {
@@ -88,6 +126,22 @@ func Discover(home string, extra []Root) ([]Profile, error) {
 		return out[i].Name < out[j].Name
 	})
 	return out, nil
+}
+
+// browserRank orders the browsers in listings: Firefox, Waterfox, then the Chromium family.
+func browserRank(b string) int {
+	switch b {
+	case Firefox:
+		return 0
+	case Waterfox:
+		return 1
+	}
+	for i, c := range ChromiumBrowsers {
+		if c == b {
+			return 2 + i
+		}
+	}
+	return 100
 }
 
 func resolve(root, p string, isRelative bool) string {

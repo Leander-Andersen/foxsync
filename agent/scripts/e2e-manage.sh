@@ -162,10 +162,10 @@ check "after link-fill and syncs the storeID is still in prefs.js next to the sy
 $FS restore "$GA" >/dev/null 2>&1
 check "the synced storeID of another browser never overwrites it (policy excludes toolkit.profiles.*)" bash -c "grep -c 'toolkit.profiles.storeID' $GA/prefs.js | grep -q '^1\$'"
 sleep 1000 & BPID=$!; ln -s "127.0.0.1:+$BPID" $FFROOT/abc123.default-release/lock
-$FS profile create --family firefox --name "Refused" >$SCR/ref1.out 2>&1; rc=$?
-check "create refused while Firefox runs another profile of the root, with the close-first message" bash -c "[ $rc -ne 0 ] && grep -q 'Close Firefox first: it rewrites its profile list when it exits' $SCR/ref1.out && ! store_rows | grep -q Refused && ! grep -q 'Name=Refused' $FFROOT/profiles.ini"
-$FS profile copy "Main profile" --family firefox --name "Refused2" >$SCR/ref2.out 2>&1; check "copy refused likewise" grep -q 'Close Firefox first' $SCR/ref2.out
-$FS profile delete "$GA" --yes >$SCR/ref3.out 2>&1; check "delete refused likewise (folder and row kept)" bash -c "grep -q 'Close Firefox first' $SCR/ref3.out && [ -d $GA ] && store_rows | grep -q 'Grp A'"
+$FS profile create --family firefox --name "AddedOpen" >$SCR/ref1.out 2>&1; rc=$?
+check "create works while Firefox runs another profile of the root (0.11.0: adds only append), with a restart note" bash -c "[ $rc -eq 0 ] && grep -q 'may need a restart of Firefox' $SCR/ref1.out && store_rows | grep -q AddedOpen"
+$FS profile copy "Main profile" --family firefox --name "AddedOpen2" >$SCR/ref2.out 2>&1; check "copy works likewise" bash -c "grep -q 'may need a restart of Firefox' $SCR/ref2.out && store_rows | grep -q AddedOpen2"
+$FS profile delete "$GA" --yes >$SCR/ref3.out 2>&1; check "delete is still refused (folder and row kept)" bash -c "grep -q 'Close Firefox first' $SCR/ref3.out && [ -d $GA ] && store_rows | grep -q 'Grp A'"
 kill $BPID; wait $BPID 2>/dev/null; rm -f $FFROOT/abc123.default-release/lock
 echo "-- deleting a middle profile keeps the later ones readable (contiguous [ProfileN])"
 $FS profile delete "$GB" --yes 2>&1 | tee $SCR/delgb.out | sc

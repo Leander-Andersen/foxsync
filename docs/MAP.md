@@ -1,0 +1,49 @@
+# Where things are
+
+Read this first; open only the design sections it names. Section 63 is the file `docs/design/63-*.md`; `docs/DESIGN.md`
+is the index of all sections. It grew by release: a later section wins over an earlier one.
+
+## One sync, from start to end (agent/internal)
+
+1. `daemon` (`Daemon.Run`) or the CLI (`cmd/foxsync`) or the local GUI (`localui`) calls `engine.SyncProfile` (`sync.go`).
+2. Is the browser open? With it closed, `snapshot.RepairExtStorage` runs first (`extorigin.go`, section 63).
+3. `engine.PushProfile` (`push.go`): `snapshot.StageWith` (`stage.go`) copies what `policy.ClassifyFile`, `ClassifyPref` and
+   `ClassifyExt` allow into two manifests: the common layer (all browsers) and the browser's own layer.
+4. Upload: `upload.go` with `cdc` (chunks) and `crypt` (encryption); then a commit against the head the computer knows.
+5. The head moved? `ThreeWay.Resolve` (`merger.go`) runs `merge.Merge` on base, local and remote. What has no rule
+   (`merge/rules.go`, `engine/conflictrules.go`, section 50) becomes a conflict entry; `ResolveConflicts` (`uiapi.go`) settles it.
+6. `engine.PullProfile` and `RestoreProfile` (`pull.go`, `restore.go`): with the browser closed, back up and
+   `snapshot/apply.go` writes the files.
+7. `state` keeps base, bindings and conflicts; `daemon` retries and reports.
+
+## I want to change ...
+
+| What | Where | DESIGN section |
+|---|---|---|
+| what syncs and what never does | `policy/default.json` (then `go generate ./internal/policy`), `internal/policy` | 6, 35, 61, 63, 72 |
+| add-ons and their data | `snapshot/extorigin.go`, `snapshot/idbformat.go`, `snapshot/idbunit.go`, `merge/extensions.go`, `merge/samedb.go`, `policy/passwordmanagers.go` | 57, 61, 63, 77 |
+| containers and their numbers | `merge/{keyed,containers,containerids}.go`, `engine/containers.go`, `snapshot/containernum.go` | 68 |
+| bookmarks | `internal/places`, `merge/bookmarks.go` | 37, 59, 64 |
+| conflicts, deciding and remembering | `merge/`, `snapshot/owned.go`, `engine/{conflictrules,folded,merger,uiapi}.go`, `ui/src/views/Conflicts.tsx` | 46, 50, 55-58, 73, 78 |
+| finding browsers and profiles, Profile Groups | `internal/discover`, `engine/manage.go` | 13, 23, 27 |
+| first sync of a computer or profile | `engine/{firsttransfer,setup,enroll}.go` | 37, 44 |
+| keys, encryption, sign-in | `internal/crypt`, `engine/{keyring,keytrust,manifestauth}.go`, `worker/src/{keys,auth,enroll}.ts` | 5, 31 |
+| connecting a computer: address, account, key step | `engine/{setup,account}.go`, `localui/setup.go`, `ui/src/views/Setup.tsx` | 18, 88, 91 |
+| updates, channel, minimum version | `internal/release`, `worker/src/{target,agent}.ts` | 49, 56, 58 |
+| background sync and tray | `internal/{daemon,service,tray,desktop,notify}` | 17, 36, 52, 90 |
+| uninstall | `internal/uninstall`, `desktop/install_windows.go`, `cmd/foxsync/uninstall.go`, `localui/uninstall.go`, `ui/src/views/Uninstall.tsx` | 89 |
+| Windows | `internal/platform`, `*_windows.go`, `worker/src/installps.ts` | 52 |
+| Chromium family | `internal/chromium`, `snapshot/chromium.go`, `policy/chromium.go` | 53 |
+| doctor | `internal/doctor`, `scripts/doctor.sh`, `doctor.ps1` | 60 |
+| GUI (local and web are one program) | `ui/src/views`, `ui/src/backend.ts`; local API `internal/localui/handlers.go` | 25, 62 |
+| server routes | `worker/src/index.ts` lists all; `do.ts` holds each profile's head | 8, 14 |
+| storage limits, retention, cleanup | `worker/src/{quota,retention,gc,prune,fold}.ts` | 32-34 |
+| removing deleted profiles, start over with a new key | `worker/src/{purge,startover}.ts`, `ui/src/views/{RemoveDeleted,NewKey}.tsx` | 93 |
+| database | `worker/migrations` (applied by the Worker itself) | 15 |
+
+## Checks
+
+`python3 -I agent/scripts/check.py` runs everything quick in about a minute (`--help` for more). Scenarios are
+`agent/scripts/e2e-*.sh`; random histories `engine/fuzz_conflict_test.go`; real Firefox `scripts/e2e-addonstorage.sh` and
+`scripts/soak.sh`. A new kind of synced file counts as working when a real browser has used it after a sync.
+On a real Windows computer: `scripts/check-windows.py` (section 71).

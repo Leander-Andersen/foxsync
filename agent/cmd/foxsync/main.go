@@ -7,17 +7,18 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"foxsync/internal/clipboard"
+	"foxsync/internal/fsutil"
 	"io"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
-
-	"golang.org/x/sys/unix"
 
 	"foxsync/internal/api"
 	"foxsync/internal/crypt"
@@ -26,6 +27,7 @@ import (
 	"foxsync/internal/discover"
 	"foxsync/internal/engine"
 	"foxsync/internal/localui"
+	"foxsync/internal/platform"
 	"foxsync/internal/release"
 	"foxsync/internal/service"
 	"foxsync/internal/snapshot"
@@ -34,6 +36,7 @@ import (
 	"foxsync/internal/textsafe"
 	"foxsync/internal/tray"
 	"foxsync/internal/uiassets"
+	"foxsync/internal/uninstall"
 )
 
 var version = "0.2.0-dev"
@@ -62,11 +65,16 @@ usage: foxsync <command> [flags]
                                       with their check codes
   key codes                           the check codes of the keys this device holds (compare them when
                                       sharing a key)
-  install-service [--method systemd|cron|autostart] [--dry-run]
+  install-service [--method systemd|cron|autostart|task] [--dry-run]
   uninstall-service                   also removes the application-menu entry, icons and tray autostart
   install-desktop [--dry-run]         application-menu entry "foxsync" (opens the GUI), its icons and the tray
                                       autostart entry, in your home directory
   uninstall-desktop [--dry-run]
+  uninstall [--forget] [--yes] [--dry-run]
+                                      remove foxsync from this computer: background sync, tray, menu entries and the
+                                      program. Browser profiles stay as they are. The settings and the encryption
+                                      key stay too, for a later install; --forget also removes this computer from
+                                      the account and deletes them, with foxsync's backups and trash
   profiles [--json]                   local profiles and their logical mapping
   link <local-profile> (--new <name> | --to <logical-id> [--adopt | --merge] | --unlink)
                                       a never-used profile can only follow an existing one (--to): it is filled
@@ -80,12 +88,14 @@ usage: foxsync <command> [flags]
   pull [profile]                      download the remote head (does not apply it)
   restore [profile] [--snapshot id]   apply remote state (profile must be closed)
   status [profile] [--changes]
-  sync [profile | --all]              push, then pull/apply when safe; always says what went up and what
-                                      came down; without a profile every linked profile is synced
+  sync [profile | --all | --all-computers]
+                                      push, then pull/apply when safe; always says what went up and what
+                                      came down; without a profile every linked profile is synced.
+                                      --all-computers: then also ask your other computers to sync now
   inspect <profile> [--snapshot id]   list what a snapshot contains (paths, pref names, no values)
-  profile create --family firefox|waterfox --name <name> [--root <dir>]
+  profile create --family firefox|waterfox|chromium|chrome|brave|vivaldi|edge --name <name> [--root <dir>]
                                       a new, empty browser profile (registered in profiles.ini)
-  profile copy <synced-profile> --family firefox|waterfox --name <name> [--root <dir>]
+  profile copy <synced-profile> --family firefox|waterfox|chromium|chrome|brave|vivaldi|edge --name <name> [--root <dir>]
                                       one-time, unlinked copy of a synced profile into a new local profile
   profile delete <local-profile> --yes [--name <exact name>] [--also-server] [--no-open]
                                       move a local profile's folder to foxsync's trash (never removed), take it
@@ -113,10 +123,16 @@ usage: foxsync <command> [flags]
   make-current <synced-profile-id> --layer common|firefox|waterfox --snapshot <id> [--yes]
                                       make an older version current again: committed as a new version, so every
                                       computer accepts and applies it (the web app cannot do this)
-  conflicts [<profile>]               list conflicts: the value kept and the other side's, with ids
-  conflicts resolve <profile> --keep current|other (--all | <id>...) [--yes]
+  conflicts [<profile>]               list what needs you and what was resolved automatically (the value kept,
+                                      the other side's, and the rule), with ids
+  conflicts resolve <profile> --keep current|other (--all | --all-auto | <id>...) [--yes]
                                       keep the value in use, or use the other side on every computer; either way
-                                      the conflict leaves the list (the replaced value stays in the history)
+                                      the entry leaves the list (the replaced value stays in the history).
+                                      --all: everything that needs you, --all-auto: everything resolved automatically
+  conflicts rules [<kind> auto|ask]   show how real conflicts are decided per kind, or set one: auto (the rule
+                                      decides, the entry is listed as resolved automatically) or ask (waits for you)
+  look push <profile> [--yes]         make this computer's look (icon, theme) the look of the synced profile on
+                                      every computer, whatever the other computers changed meanwhile
   settings-copy --from <profile> --to <profile>[,<profile>...] [--only layout,theme,prefs,search,containers,extensions] [--dry-run] [--yes]
   settings-copy --from <profile> --new <name> [--browser firefox|waterfox] [--only ...] [--dry-run]
                                       copy layout, theme, general settings, search engines and containers (and, with
@@ -124,7 +140,7 @@ usage: foxsync <command> [flags]
                                       a new one. Never bookmarks, history, logins, cookies, sessions, site data or ids.
                                       Both browsers must be closed; replaced files are saved first. --dry-run lists
                                       exactly what would change; changing existing profiles needs --yes
-  variant create <logical-profile> --family firefox|waterfox [--root <dir>]
+  variant create <logical-profile> --family firefox|waterfox|chromium|chrome|brave|vivaldi|edge [--root <dir>]
                                       create the other browser's linked variant of a profile
   open <logical-profile> --browser firefox|waterfox [--dry-run]
                                       open a profile in a browser (creates the variant if needed)
@@ -137,9 +153,11 @@ usage: foxsync <command> [flags]
   ui [--port N] [--no-open] [--idle minutes]
                                       the profile manager GUI on 127.0.0.1 (random port, access token in the
                                       printed address); exits after 60 idle minutes
-  gui [--server <origin>] [--no-open]
+  gui [--server <origin>] [--no-open] [--copy]
                                       open the GUI (reuses a running one); on a new device it starts the
-                                      first-run walkthrough, --server records the address to enrol at
+                                      first-run walkthrough, --server records the address to enrol at;
+                                      --copy copies a one-time address (5 minutes) to the clipboard, to paste
+                                      into another browser
   tray [--wait 45s]                   the status icon (system tray): status, open, sync now, pause/resume;
                                       exits quietly when there is no tray
   settings [--push-every N|default] [--poll-every N|default] [--paused true|false]
@@ -149,9 +167,23 @@ usage: foxsync <command> [flags]
                                       check intervals and where each value comes from; flags change them
   pause | resume                      stop / restart background syncing (the daemon keeps running)
   update [--check] [--allow-downgrade] [--rollback] [--server <origin>]
-                                      check for / install a signed release (verified with the key built into
-                                      this binary); the previous binary is kept for --rollback
-  version                             version and commit
+                                      install the version the server wants this computer to run (a signed release,
+                                      verified with the key built into this binary); --check only looks. The
+                                      previous binary is kept for --rollback. Never goes below the signed floor
+  update-target [--channel main|beta] [--set <version> [--rollback]] [--clear] [--json]
+                                      administrators: --channel sets the server channel every computer follows;
+                                      shows the two channels (main = newest plain release, beta =
+                                      newest release or test build) and the lock: --set locks every computer to
+                                      one version, --clear removes the lock; --rollback marks an older locked
+                                      version as an explicit roll back; lists the published versions and the
+                                      computers by version
+  devices [--json]                    the account's computers with the version each runs and when it was seen
+  doctor [--json] [--profile <profile>]
+                                      is foxsync on this computer syncing correctly? Checks the installation, the
+                                      server and account, the linked profiles, the sync state of every layer and the
+                                      conflicts, and says what to do about each problem. Changes nothing. Exit status:
+                                      0 everything fine, 1 warnings only, 2 something is wrong
+  version                            version and commit
 
 exit status: 0 ok, 1 error, 2 usage, 3 conflict (remote head moved; nothing changed locally)
 `
@@ -164,6 +196,11 @@ type exitError struct {
 func (e *exitError) Error() string { return e.msg }
 
 func main() {
+	state.RunningVersion = version
+	platform.WaitForParentAtStart() // a Windows re-exec: let the old process finish exiting (and release its locks) first
+	if len(os.Args) > 1 && (os.Args[1] == "daemon" || os.Args[1] == "tray") {
+		platform.HideConsole() // started by Task Scheduler or the Run key on Windows: no console window to keep open
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	err := run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 	stop()
@@ -222,7 +259,13 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return err
 	}
 	snapshot.AgentVersion = version // a file index written by another version is ignored
+	restoreChannel(st)
+	if cmd == "doctor" { // read-only: it opens no engine (engine.Open refreshes keys, writes notes and unlinks deleted profiles)
+		return cmdDoctor(ctx, st, rest, out, errw)
+	}
 	switch cmd {
+	case "uninstall":
+		return cmdUninstall(ctx, st, rest, in, out)
 	case "update":
 		return cmdUpdate(ctx, st, rest, out, errw)
 	case "enroll":
@@ -248,20 +291,27 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return cmdKey(ctx, st, rest, out)
 	case "install-service", "uninstall-service":
 		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
-		method := fs.String("method", "", "systemd|cron|autostart (default: first that works)")
+		method := fs.String("method", "", service.Methods()+" (default: first that works)")
 		dry := fs.Bool("dry-run", false, "show what would be done")
 		if _, err := parse(fs, rest); err != nil {
 			return err
 		}
 		if cmd == "uninstall-service" {
+			// marked first: stopping takes a moment, and the tray must not put the service back meanwhile
+			had := service.OptOut(st.Env, "service")
+			if !*dry {
+				_ = service.SetOptOut(st.Env, "service", true)
+			}
 			done, err := service.Uninstall(st.Env, service.Options{DryRun: *dry})
+			if err != nil && !*dry && !had {
+				_ = service.SetOptOut(st.Env, "service", false)
+			}
 			if dd, derr := desktop.Remove(st.Env, *dry); derr == nil {
 				done = append(done, dd...)
 			} else if err == nil {
 				err = derr
 			}
 			if !*dry && err == nil { // removed on purpose: foxsync must not put them back by itself
-				_ = service.SetOptOut(st.Env, "service", true)
 				_ = service.SetOptOut(st.Env, "desktop", true)
 			}
 			for _, d := range done {
@@ -431,6 +481,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 			fmt.Fprintf(out, "  the synced profile already has data; foxsync joins it by itself once the browser is closed and this computer has the profile's key (%s, backup first)\n", m.FirstTransfer)
 		case lr.Transfer != nil:
 			fmt.Fprintf(out, "  first transfer (%s) done; backup: %s\n", lr.Transfer.Intent, lr.Transfer.Backup)
+			for _, w := range lr.Transfer.SignIn {
+				fmt.Fprintf(out, "  warning: %s\n", w)
+			}
 		}
 		return nil
 	case "push", "pull", "sync", "status":
@@ -438,6 +491,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		changes := fs.Bool("changes", false, "status: also check for local changes (takes a snapshot)")
 		mergeNoBase := fs.Bool("merge", false, "push/sync: also merge a profile that never synced this layer")
 		all := fs.Bool("all", false, "sync: every linked profile (this is already the default without a profile argument)")
+		everywhere := fs.Bool("all-computers", false, "sync: every linked profile here, then ask your other computers to sync now")
 		pos, err := parse(fs, rest)
 		if err != nil {
 			return err
@@ -452,6 +506,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		if *all && sel != "" {
 			return usageErr("--all and a profile name exclude each other")
 		}
+		if *everywhere && (cmd != "sync" || sel != "") {
+			return usageErr("--all-computers is for `foxsync sync` without a profile name")
+		}
 		if cmd == "status" {
 			if ident, err := st.DeviceIdentity(); err == nil {
 				cfg, _ := st.LoadConfig()
@@ -459,6 +516,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 			}
 			printKeyStatus(ctx, e, out, errw)
 			printUsage(ctx, e, st, out)
+			printUpdateState(out, st)
 			printPendingUpdate(out, st)
 		}
 		if *mergeNoBase {
@@ -473,6 +531,11 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 			return err
 		}
 		err = runOnMappings(ctx, e, cmd, ms, sel != "", *changes, out, errw)
+		if *everywhere { // after the sync here, so the others get what it uploaded
+			if rerr := askAllComputers(ctx, e, out); rerr != nil {
+				err = errors.Join(err, rerr)
+			}
+		}
 		printNotices(out, st)
 		return err
 	case "restore":
@@ -520,6 +583,10 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return firstErr
 	case "settings":
 		return cmdSettings(ctx, e, rest, out, errw)
+	case "devices":
+		return cmdDevices(ctx, e, rest, out)
+	case "update-target":
+		return cmdUpdateTarget(ctx, e, rest, out)
 	case "share-key":
 		fs := flag.NewFlagSet("share-key", flag.ContinueOnError)
 		fp := fs.String("fingerprint", "", "the fingerprint printed on the other device (enroll / status)")
@@ -556,14 +623,16 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return cmdMakeCurrent(ctx, e, rest, in, out)
 	case "conflicts":
 		return cmdConflicts(ctx, e, rest, in, out)
+	case "look":
+		return cmdLook(ctx, e, rest, in, out)
 	case "settings-copy":
 		return cmdSettingsCopy(ctx, e, rest, out)
 	case "variant":
 		if len(rest) == 0 || rest[0] != "create" {
-			return usageErr("usage: foxsync variant create <logical-profile> --family firefox|waterfox [--root <dir>]")
+			return usageErr("usage: foxsync variant create <logical-profile> --family firefox|waterfox|chromium|chrome|brave|vivaldi|edge [--root <dir>]")
 		}
 		fs := flag.NewFlagSet("variant create", flag.ContinueOnError)
-		fam := fs.String("family", "", "firefox or waterfox")
+		fam := fs.String("family", "", "firefox, waterfox, chromium, chrome, brave, vivaldi or edge")
 		root := fs.String("root", "", "profile root to create the profile in (default: the family's root with a profiles.ini)")
 		pos, err := parse(fs, rest[1:])
 		if err != nil {
@@ -575,7 +644,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		r, err := e.CreateVariant(ctx, pos[0], *fam, *root)
 		if r != nil {
 			if r.Created {
-				fmt.Fprintf(out, "created %s variant of %q at %s (registered in %s/profiles.ini)\n", r.Mapping.Family, r.Mapping.LogicalName, r.Mapping.Path, r.Root)
+				fmt.Fprintf(out, "created %s variant of %q at %s (%s)\n", r.Mapping.Family, r.Mapping.LogicalName, r.Mapping.Path, regDesc(r.Mapping.Family, r.Root))
 				if r.Restore != nil {
 					printRestore(out, r.Mapping, r.Restore)
 				}
@@ -628,7 +697,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return nil
 	case "open":
 		fs := flag.NewFlagSet("open", flag.ContinueOnError)
-		br := fs.String("browser", "", "firefox or waterfox")
+		br := fs.String("browser", "", "firefox, waterfox, chromium, chrome, brave, vivaldi or edge")
 		dry := fs.Bool("dry-run", false, "print the command instead of starting the browser")
 		extra := fs.String("browser-args", os.Getenv("FOXSYNC_BROWSER_ARGS"), "extra arguments for the browser (space separated)")
 		pos, err := parse(fs, rest)
@@ -715,8 +784,7 @@ func bufioLine(r io.Reader) (string, error) {
 }
 
 func isTTY(f *os.File) bool {
-	_, err := unix.IoctlGetTermios(int(f.Fd()), unix.TCGETS)
-	return err == nil
+	return platform.IsTerminal(f)
 }
 
 func cmdEnroll(ctx context.Context, st *state.State, args []string, in io.Reader, out, errw io.Writer) error {
@@ -732,25 +800,102 @@ func cmdEnroll(ctx context.Context, st *state.State, args []string, in io.Reader
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
+	cur, cerr := st.LoadConfig()
+	if *server == "" && cerr == nil {
+		*server = cur.Server
+	}
 	if *server == "" {
 		return usageErr("enroll needs --server <origin>")
 	}
-	if *ifNeeded {
-		if cfg, err := st.LoadConfig(); err == nil && cfg.DeviceID != "" && !*force {
-			fmt.Fprintf(out, "This computer is already enrolled as device %s.\n", cfg.DeviceID)
-			return nil
+	f, _ := in.(*os.File)
+	terminal := f != nil && isTTY(f)
+	if cerr == nil && cur.DeviceID != "" && !*force {
+		done, again, err := enrolledAlready(ctx, st, cur, *server, *ifNeeded, terminal, in, out)
+		if done || err != nil {
+			return err
+		}
+		if again {
+			*force = true
+			if *name == "" {
+				*name = cur.DeviceName
+			}
 		}
 	}
 	key := firstNonEmpty(*rk, os.Getenv("FOXSYNC_RECOVERY_KEY"))
 	if *first {
 		fmt.Fprintln(errw, "note: --first-device is ignored; the server tells whether the account already has a key")
 	}
-	f, _ := in.(*os.File)
 	return engine.Enroll(ctx, st, engine.EnrollOpts{
 		Server: *server, Name: *name, RecoveryKey: key, FirstDevice: *first, Force: *force,
 		WaitKey: *wait, PollEvery: *poll, In: in, Out: out, Err: errw,
-		Interactive: f != nil && isTTY(f),
+		Interactive: terminal,
 	})
+}
+
+// enrolledAlready decides what `foxsync enroll` does on a computer that is set up: nothing (done), a new approval
+// (again), or go on to the usual refusal. A new approval never sends the stored login to another address.
+func enrolledAlready(ctx context.Context, st *state.State, cur *state.Config, server string, ifNeeded, terminal bool, in io.Reader, out io.Writer) (done, again bool, err error) {
+	base, perr := api.ParseServer(server)
+	if perr != nil {
+		return false, false, engine.AddressError(server)
+	}
+	ask := func(q string) string {
+		fmt.Fprint(out, q)
+		// byte by byte: what follows stays for the key prompt, which needs the terminal itself to hide the key
+		var l []byte
+		for b := make([]byte, 1); len(l) < 100; {
+			if n, err := in.Read(b); n == 0 || err != nil || b[0] == '\n' {
+				break
+			}
+			l = append(l, b[0])
+		}
+		return strings.ToLower(strings.TrimSpace(string(l)))
+	}
+	if base.String() != cur.Server {
+		fmt.Fprintf(out, "This computer is set up with %s, not %s.\n", cur.Server, base.String())
+		if terminal && ask("Move it to the new address? It is approved there like a new computer; profiles and keys stay. [y/N] ") == "y" {
+			return false, true, nil
+		}
+		fmt.Fprintf(out, "The address was not changed. To change it, run: foxsync enroll --server %s\n", base.String())
+		return true, false, nil
+	}
+	// a revoked computer is connected again without --force; its profiles and keys stay
+	if rejected, err := engine.LoginRejected(ctx, st); err == nil && rejected {
+		fmt.Fprintln(out, "The server no longer accepts this computer (it was revoked), so it is connected again. Its profiles and keys stay.")
+		return false, true, nil
+	}
+	if cur.AccountCheck {
+		var other *engine.OtherAccountError
+		switch err := engine.CheckAccount(ctx, st); {
+		case err == nil:
+		case !errors.As(err, &other):
+			return false, false, err
+		default:
+			fmt.Fprintln(out, other.Error())
+			if !terminal {
+				return false, false, errors.New("nothing was changed; run foxsync enroll in a terminal to choose")
+			}
+			switch ask("\n  [1] Connect again, and approve it in the right account\n  [2] Go on with the account \"" + other.Account + "\": the profiles of the other account are unlinked here; browser data stays\nType 1 or 2 (anything else leaves it as it is): ") {
+			case "1":
+				return false, true, nil
+			case "2":
+				if err := engine.UseThisAccount(ctx, st); err != nil {
+					return false, false, err
+				}
+				if err := engine.SetUpKeys(ctx, st, engine.EnrollOpts{In: in, Out: out, Err: out, Interactive: true}); err != nil {
+					return false, false, err
+				}
+				fmt.Fprintln(out, "Done. Link your profiles with: foxsync link")
+				return true, false, nil
+			}
+			return true, false, nil
+		}
+	}
+	if ifNeeded {
+		fmt.Fprintf(out, "This computer is already enrolled as device %s.\n", cur.DeviceID)
+		return true, false, nil
+	}
+	return false, false, nil
 }
 
 // cmdKey handles `foxsync key confirm|pending|codes`. None of them needs a working key, so none opens the engine.
@@ -878,7 +1023,7 @@ func cmdProfiles(st *state.State, args []string, out io.Writer) error {
 		return enc.Encode(rows)
 	}
 	if len(rows) == 0 {
-		fmt.Fprintln(out, "no Firefox or Waterfox profiles found")
+		fmt.Fprintln(out, "no browser profiles found (Firefox, Waterfox, Chromium, Chrome, Brave, Vivaldi, Edge)")
 		return nil
 	}
 	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
@@ -906,6 +1051,24 @@ func yn(b bool) string {
 		return "yes"
 	}
 	return "no"
+}
+
+// askAllComputers is `foxsync sync --all-computers`: the web app's "Ask my computers to sync" from the command line.
+func askAllComputers(ctx context.Context, e *engine.Engine, out io.Writer) error {
+	at, err := e.API.RequestSync(ctx)
+	var ae *api.APIError
+	switch {
+	case errors.As(err, &ae) && ae.Status == 429:
+		fmt.Fprintln(out, "your other computers were asked to sync a moment ago; try again in 20 seconds")
+		return nil
+	case errors.As(err, &ae) && ae.Status == 404:
+		return errors.New("this server cannot ask other computers to sync yet; it needs an update")
+	case err != nil:
+		return fmt.Errorf("could not ask your other computers to sync: %w", err)
+	}
+	_ = e.St.SetTime("syncreq", "device", at) // this computer just synced: its own background service has nothing to do
+	fmt.Fprintln(out, "asked your other computers to sync: running ones start within about a minute, the others once they are on")
+	return nil
 }
 
 func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state.Mapping, explicit, changes bool, out, errw io.Writer) error {
@@ -947,6 +1110,9 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 		case "push":
 			res, err := e.PushProfile(ctx, m)
 			printPush(out, res)
+			if err == nil {
+				e.NoteRound(m)
+			}
 			if err != nil {
 				var ce *engine.ConflictError
 				if errors.As(err, &ce) {
@@ -1022,6 +1188,10 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 			for _, l := range s.Layers {
 				line := fmt.Sprintf("  %-9s base=%s head=%s pulled=%s", l.Layer, dash(l.Base), dash(l.Head), dash(l.Pulled))
 				switch {
+				case l.Waiting != "":
+					line += "  [a change waits]"
+				case l.Base == l.Head && l.Waits:
+					line += "  [a merge waits to be written here]"
 				case l.Base == l.Head && l.Head != "":
 					line += "  [in sync]"
 				case l.Head != "" && l.Base != l.Head:
@@ -1033,6 +1203,12 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 					line += map[bool]string{true: "  [local changes]", false: "  [no local changes]"}[*l.Changed]
 				}
 				fmt.Fprintln(out, line)
+				if len(l.Changes) > 0 {
+					fmt.Fprintf(out, "            changed here: %s\n", engine.ChangeList(l.Changes, 0))
+				}
+				if l.Waiting != "" {
+					fmt.Fprintf(out, "            %s\n", l.Waiting)
+				}
 				if len(l.Deferred) > 0 {
 					fmt.Fprintf(out, "            deferred (browser holds a lock; sent when the browser closes): %s\n", strings.Join(l.Deferred, ", "))
 				}
@@ -1151,6 +1327,9 @@ func printPush(out io.Writer, res []engine.LayerResult) {
 				fmt.Fprintf(out, "            merged state applied locally; backup %s\n", r.Applied.Backup)
 			}
 		}
+		if (r.Status == engine.StPushed || r.Status == engine.StMerged) && len(r.Changed) > 0 {
+			fmt.Fprintf(out, "            changed: %s\n", engine.ChangeList(r.Changed, 0))
+		}
 	}
 }
 
@@ -1177,8 +1356,22 @@ func printRestore(out io.Writer, m state.Mapping, r *engine.RestoreResult) {
 	}
 }
 
+// daemonLogWriter writes each daemon log line to the log file and, as far as it works, to stderr. A daemon started by
+// Task Scheduler or the Run key on Windows (foxsyncw.exe, or foxsync.exe after HideConsole) has no usable stderr, and
+// io.MultiWriter stops at the first writer that fails: with stderr first, daemon.log stayed empty there.
+func daemonLogWriter(errw, file io.Writer) io.Writer { return io.MultiWriter(file, bestEffort{errw}) }
+
+// bestEffort writes to w and ignores its errors.
+type bestEffort struct{ w io.Writer }
+
+func (b bestEffort) Write(p []byte) (int, error) {
+	_, _ = b.w.Write(p)
+	return len(p), nil
+}
+
 func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, pushEvery, pollEvery time.Duration, errw io.Writer) error {
-	unlock, err := st.TryLock("daemon.lock")
+	// asked at every try: whoever stops the background sync takes a free lock for "stopped" and withdraws the request
+	unlock, err := st.InstanceLock("daemon.lock", state.InstanceWait, func() bool { return service.StopRequested(st.Env) })
 	if err != nil {
 		if errors.Is(err, state.ErrLocked) {
 			fmt.Fprintln(errw, `ts=`+time.Now().UTC().Format(time.RFC3339)+` level=info msg="another daemon is running; exiting"`)
@@ -1187,7 +1380,14 @@ func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, p
 		return err
 	}
 	defer unlock()
+	if service.StopRequested(st.Env) {
+		return nil // being stopped: a program that just restarted itself leaves too
+	}
+	// which process holds the lock: foxsync doctor on Windows cannot ask the system for that (best effort)
+	_ = fsutil.WriteFileAtomic(st.DataPath("daemon.pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
 	o := daemon.Options{Log: errw, Tick: tick, Version: version, NotifyAt: daemonNotifyAt(st)}
+	o.StopRequested = func() bool { return service.StopRequested(st.Env) }
+	o.StopSoft = service.StopSoft
 	// a binary installed by hand (foxsync update, the GUI, the tray, --rollback) is picked up within a tick
 	o.Restart = func(log func(string, ...any)) { restartSelf(st, log) }
 	o.BinaryReplaced = func() bool { return release.Replaced(exePath) }
@@ -1197,7 +1397,7 @@ func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, p
 	}
 	if lf, err := st.DaemonLog(); err == nil { // the GUI shows the tail of this file
 		defer lf.Close()
-		o.Log = io.MultiWriter(errw, lf)
+		o.Log = daemonLogWriter(errw, lf)
 	}
 	if interval > 0 {
 		o.PushEvery = time.Duration(interval) * time.Minute
@@ -1231,6 +1431,9 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 	opts.EnsureDaemon = func() { ensureDaemon(st, errw) }
 	opts.EnsureDesktop = func() { ensureDesktop(st, errw) }
 	opts.EnableService = func() error { return enableService(st) }
+	opts.Uninstall = func(ctx context.Context, forget bool, log func(string)) (any, error) {
+		return uninstall.Run(ctx, st, uninstall.Options{Exe: exePath, Forget: forget, OwnLog: "ui.log", Log: log})
+	}
 	var srv *localui.Server
 	var err error
 	if *resume {
@@ -1272,19 +1475,26 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 	if !*noOpen && localui.NoBrowser() {
 		fmt.Fprintln(errw, "FOXSYNC_NO_BROWSER is set; open the address above in your browser")
 	} else if !*noOpen && !*resume {
-		if p, err := exec.LookPath("xdg-open"); err == nil {
-			c := exec.Command(p, launch)
+		if c, err := localui.OpenCommand(launch); err == nil {
 			c.Stdin, c.Stdout, c.Stderr = nil, nil, nil
 			if c.Start() == nil {
 				go func() { _ = c.Wait() }()
 			} else {
-				fmt.Fprintln(errw, "could not start xdg-open; open the address above in your browser")
+				fmt.Fprintln(errw, "could not open a browser; open the address above in your browser")
 			}
 		} else {
-			fmt.Fprintln(errw, "xdg-open not found; open the address above in your browser")
+			fmt.Fprintln(errw, "no way to open a browser here; open the address above in your browser")
 		}
 	}
-	return srv.Run(ctx)
+	err = srv.Run(ctx)
+	if srv.Forgotten() {
+		// what this process itself kept open or wrote while the page showed the result (Windows cannot delete an open file)
+		_ = os.Stdout.Close()
+		_ = os.Stderr.Close()
+		_ = uninstall.RemoveOwnDir(st.Env.DataDir)
+		_ = uninstall.RemoveOwnDir(st.Env.ConfigDir)
+	}
+	return err
 }
 
 // handOverUI starts the replacement GUI server (the program file on disk, now the new version) on the port and
@@ -1301,7 +1511,7 @@ func handOverUI(st *state.State, idle int) error {
 		cmd.Stderr = lf
 		defer lf.Close()
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	platform.Detach(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -1451,9 +1661,11 @@ func cmdGUI(ctx context.Context, st *state.State, args []string, out, errw io.Wr
 	fs := flag.NewFlagSet("gui", flag.ContinueOnError)
 	server := fs.String("server", "", "server origin to enrol at (only used while this device is not enrolled)")
 	noOpen := fs.Bool("no-open", false, "print the address instead of opening a browser")
+	copyLink := fs.Bool("copy", false, "copy a one-time address (valid 5 minutes) to the clipboard instead of opening a browser, to paste into another browser")
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
+	route := ""
 	if *server != "" {
 		base, err := api.ParseServer(*server)
 		if err != nil {
@@ -1462,6 +1674,10 @@ func cmdGUI(ctx context.Context, st *state.State, args []string, out, errw io.Wr
 		cfg, err := st.LoadConfig()
 		if err != nil {
 			return err
+		}
+		if cfg.DeviceID != "" && cfg.Server != base.String() {
+			route = "/settings" // where the address is changed
+			fmt.Fprintf(out, "This computer is set up with %s, not %s. The address was not changed.\nTo change it: in foxsync, Settings, Change address (or run: foxsync enroll --server %s).\n", cfg.Server, base.String(), base.String())
 		}
 		if cfg.DeviceID == "" && cfg.Server != base.String() {
 			srv := base.String()
@@ -1478,7 +1694,20 @@ func cmdGUI(ctx context.Context, st *state.State, args []string, out, errw io.Wr
 	if _, err := localui.EnsureServer(ctx, st, exe); err != nil {
 		return err
 	}
-	url, err := localui.LaunchURL(ctx, st, "")
+	if *copyLink {
+		url, err := localui.LaunchURLLong(ctx, st, route)
+		if err != nil {
+			return err
+		}
+		if cerr := clipboard.Copy(url); cerr != nil {
+			fmt.Fprintf(errw, "could not copy to the clipboard (%v); open this address in a browser on this computer:\n", cerr)
+			fmt.Fprintln(out, url)
+		} else {
+			fmt.Fprintln(out, "Link copied: paste it into any browser on this computer. It works once, within 5 minutes.")
+		}
+		return nil
+	}
+	url, err := localui.LaunchURL(ctx, st, route)
 	if err != nil {
 		return err
 	}
@@ -1615,6 +1844,7 @@ func cmdSettings(ctx context.Context, e *engine.Engine, args []string, out, errw
 	fmt.Fprintf(out, "check for changes:               every %d min  (%s)\n", po.Minutes, po.Source)
 	fmt.Fprintf(out, "all syncing paused (account):    %s\n", yn(set.Paused))
 	printAutoUpdate(out, e.St, e.Pol.AutoUpdateEnabled())
+	printChannel(out, e.St)
 	if n := e.St.TrashDays(); n > 0 {
 		fmt.Fprintf(out, "trash (this computer):           removed after %d days\n", n)
 	} else {
@@ -1637,7 +1867,7 @@ func cmdProfile(ctx context.Context, e *engine.Engine, args []string, in io.Read
 	}
 	sub, rest := args[0], args[1:]
 	fs := flag.NewFlagSet("profile "+sub, flag.ContinueOnError)
-	fam := fs.String("family", "", "firefox or waterfox")
+	fam := fs.String("family", "", "firefox, waterfox, chromium, chrome, brave, vivaldi or edge")
 	name := fs.String("name", "", "name of the new profile (delete: the exact name of the profile, as a second check)")
 	root := fs.String("root", "", "a profile folder of that browser (default: the one with a profiles.ini)")
 	yes := fs.Bool("yes", false, "delete: really do it")
@@ -1650,20 +1880,20 @@ func cmdProfile(ctx context.Context, e *engine.Engine, args []string, in io.Read
 	switch sub {
 	case "create":
 		if len(pos) != 0 || *fam == "" || *name == "" {
-			return usageErr("usage: foxsync profile create --family firefox|waterfox --name <name> [--root <dir>]")
+			return usageErr("usage: foxsync profile create --family firefox|waterfox|chromium|chrome|brave|vivaldi|edge --name <name> [--root <dir>]")
 		}
 		r, err := e.CreateEmptyProfile(*fam, *name, *root)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "created empty %s profile %q at %s (registered in %s/profiles.ini)\n", r.Family, r.Name, r.Path, r.Root)
+		fmt.Fprintf(out, "created empty %s profile %q at %s (%s)\n", r.Family, r.Name, r.Path, regDesc(r.Family, r.Root))
 		for _, w := range r.Warnings {
 			fmt.Fprintf(out, "  note: %s\n", w)
 		}
 		return nil
 	case "copy":
 		if len(pos) != 1 || *fam == "" || *name == "" {
-			return usageErr("usage: foxsync profile copy <synced-profile> --family firefox|waterfox --name <name> [--root <dir>]")
+			return usageErr("usage: foxsync profile copy <synced-profile> --family firefox|waterfox|chromium|chrome|brave|vivaldi|edge --name <name> [--root <dir>]")
 		}
 		r, err := e.CopyIntoNewProfile(ctx, pos[0], *fam, *name, *root)
 		if r != nil && r.Path != "" {
@@ -1811,6 +2041,15 @@ func printAutoUpdate(out io.Writer, st *state.State, policyAllows bool) {
 	printPendingUpdate(out, st)
 }
 
+// printChannel prints the update channel this computer was told, with who decided it (the server's channel
+// or, for testing, the administrator's choice for this account).
+func printChannel(out io.Writer, st *state.State) {
+	fmt.Fprintf(out, "update channel:                  %s\n", st.ChannelText())
+}
+
+// channelLine is the channel in one phrase for the update output, with the lock when the server announced one.
+func channelLine(st *state.State) string { return st.ChannelText() }
+
 // printPendingUpdate says so when the daemon found a newer release that is not installed.
 func printPendingUpdate(out io.Writer, st *state.State) {
 	if p := st.LoadPendingUpdate(version); p != nil {
@@ -1822,7 +2061,11 @@ func printPendingUpdate(out io.Writer, st *state.State) {
 // refused by a quota. Best effort: no line when the server is unreachable or too old to send it.
 func printUsage(ctx context.Context, e *engine.Engine, st *state.State, out io.Writer) {
 	if n := st.QuotaNote(time.Now(), 25*time.Hour); n != nil {
-		fmt.Fprintf(out, "PAUSED BY A LIMIT: %s\n", textsafe.Clean(n.Message))
+		if n.Quota == "agent_too_old" {
+			fmt.Fprintf(out, "UPDATE NEEDED: %s Run: foxsync update\n", textsafe.Clean(n.Message))
+		} else {
+			fmt.Fprintf(out, "PAUSED BY A LIMIT: %s\n", textsafe.Clean(n.Message))
+		}
 	}
 	octx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -1920,4 +2163,12 @@ func cmdTrash(ctx context.Context, e *engine.Engine, args []string, in io.Reader
 		return nil
 	}
 	return usageErr("usage: foxsync trash list | restore <entry-or-name> | purge <entry-or-name>|--all [--yes]")
+}
+
+// regDesc names where a new profile is listed: profiles.ini of a Firefox-family root, Local State of a Chromium one.
+func regDesc(browser, root string) string {
+	if discover.IsChromium(browser) {
+		return "listed in " + root + "/Local State"
+	}
+	return "registered in " + root + "/profiles.ini"
 }

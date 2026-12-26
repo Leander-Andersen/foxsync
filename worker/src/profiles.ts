@@ -1,14 +1,19 @@
+import { devBypassEnabled } from "./access";
 import type { DeviceCtx } from "./auth";
 import type { CommitResult } from "./do";
+import { requireCommitFloor } from "./target";
 import { checkCommits, checkStorage, countCommit, quotaExceeded } from "./quota";
 import {
   HEX64_RE,
+  agentKnowsChromium,
+  layerFitsFamily,
   HttpError,
   LAYERS,
   MAX_BLOB_BYTES,
   MAX_CHECK_IDS,
   MAX_COMMIT_BLOBS,
   MAX_COMMIT_BYTES,
+  PROFILE_FAMILIES,
   auditStmt,
   bad,
   blobKey,
@@ -23,6 +28,7 @@ import {
   validName,
 } from "./util";
 
+
 export function profileStub(env: Env, pid: string) {
   let ns: DurableObjectNamespace<import("./do").ProfileDO>;
   try {
@@ -30,7 +36,7 @@ export function profileStub(env: Env, pid: string) {
   } catch (e) {
     // Local workerd (wrangler dev / vitest) does not implement jurisdictions. Only tolerate that in
     // dev mode; in production a failure here must never fall back to an unrestricted namespace.
-    if (env.DEV_BYPASS_ACCESS !== "true") throw e;
+    if (!devBypassEnabled(env)) throw e;
     ns = env.PROFILE_DO;
   }
   return ns.get(ns.idFromName(pid));
@@ -48,13 +54,20 @@ async function requireProfile(env: Env, accountId: string, pid: string, allowDel
 
 // ---- profiles ----
 
-export async function listProfiles(env: Env, accountId: string, includeDeleted = false): Promise<Response> {
+/** Every layer with no head yet (the shape of `heads` in the profile list). */
+function emptyHeads(): Record<string, string | null> {
+  const m: Record<string, string | null> = {};
+  for (const l of LAYERS) m[l] = null;
+  return m;
+}
+
+export async function listProfiles(env: Env, accountId: string, includeDeleted = false, agentVersion?: string | null): Promise<Response> {
   const { results: profs } = await env.DB.prepare(
-    `SELECT id, name, key_id, created_at, deleted_at FROM profiles
+    `SELECT id, name, key_id, created_at, deleted_at, family FROM profiles
       WHERE account_id = ?1 ${includeDeleted ? "" : "AND deleted_at IS NULL"} ORDER BY created_at LIMIT 1000`,
   )
     .bind(accountId)
-    .all<{ id: string; name: string; key_id: string | null; created_at: number; deleted_at: number | null }>();
+    .all<{ id: string; name: string; key_id: string | null; created_at: number; deleted_at: number | null; family: string | null }>();
   const { results: heads } = await env.DB.prepare(
     `SELECT h.profile_id AS profile_id, h.layer AS layer, h.snapshot_id AS snapshot_id
        FROM layer_heads h JOIN profiles p ON p.id = h.profile_id WHERE p.account_id = ?1 LIMIT 5000`,
@@ -63,14 +76,17 @@ export async function listProfiles(env: Env, accountId: string, includeDeleted =
     .all<{ profile_id: string; layer: string; snapshot_id: string }>();
   const byProfile = new Map<string, Record<string, string | null>>();
   for (const h of heads) {
-    const m = byProfile.get(h.profile_id) ?? { common: null, firefox: null, waterfox: null };
+    const m = byProfile.get(h.profile_id) ?? emptyHeads();
     m[h.layer] = h.snapshot_id;
     byProfile.set(h.profile_id, m);
   }
+  // a device that does not know the Chromium family does not see those profiles (agentVersion undefined = the web app)
+  const visible = agentVersion === undefined ? profs : profs.filter((p) => p.family !== "chromium" || agentKnowsChromium(agentVersion));
   return json({
-    profiles: profs.map((p) => ({
+    profiles: visible.map((p) => ({
       ...(includeDeleted ? p : { id: p.id, name: p.name, key_id: p.key_id, created_at: p.created_at }),
-      heads: byProfile.get(p.id) ?? { common: null, firefox: null, waterfox: null },
+      family: p.family ?? "gecko",
+      heads: byProfile.get(p.id) ?? emptyHeads(),
     })),
   });
 }
@@ -99,23 +115,28 @@ export async function createProfile(req: Request, env: Env, dev: DeviceCtx): Pro
     .first<{ primary_key_id: string | null }>();
   keyId ??= acc?.primary_key_id ?? null;
   if (!keyId) throw new HttpError(409, "account_has_no_key");
+  let family: string | null = null; // NULL = the Firefox family ("gecko")
+  if (body.family !== undefined && body.family !== null) {
+    if (typeof body.family !== "string" || !(PROFILE_FAMILIES as readonly string[]).includes(body.family)) bad("invalid_family");
+    if (body.family !== "gecko") family = body.family;
+  }
   const id = ulid();
   const now = Date.now();
   // The account is taken from the device row at write time and must still match the one authenticated with
   // (an account merge in between fails closed), and the key must belong to that account.
   const r = await env.DB.prepare(
-    `INSERT INTO profiles (id, name, created_at, created_by, account_id, key_id)
-     SELECT ?1, ?2, ?3, d.id, d.account_id, ?5 FROM devices d
+    `INSERT INTO profiles (id, name, created_at, created_by, account_id, key_id, family)
+     SELECT ?1, ?2, ?3, d.id, d.account_id, ?5, ?7 FROM devices d
       WHERE d.id = ?4 AND d.account_id = ?6 AND d.revoked_at IS NULL
         AND EXISTS (SELECT 1 FROM account_keys k WHERE k.key_id = ?5 AND k.account_id = ?6)`,
   )
-    .bind(id, name, now, dev.id, keyId, dev.accountId)
+    .bind(id, name, now, dev.id, keyId, dev.accountId, family)
     .run();
   if ((r.meta.changes ?? 0) !== 1) {
     if (body.key_id !== undefined && body.key_id !== null) throw new HttpError(400, "unknown_key_id");
     throw new HttpError(409, "conflict_retry");
   }
-  return json({ id, name, key_id: keyId, created_at: now }, 201);
+  return json({ id, name, key_id: keyId, created_at: now, family: family ?? "gecko" }, 201);
 }
 
 export async function renameProfile(req: Request, env: Env, accountId: string, pid: string): Promise<Response> {
@@ -177,19 +198,30 @@ export async function getHead(env: Env, accountId: string, pid: string, layerRaw
   parseUlid(pid);
   const layer = parseLayer(layerRaw);
   await requireProfile(env, accountId, pid);
-  const head = await profileStub(env, pid).head(layer);
-  return json({ head });
+  // PF-5: read the D1 mirror, not the Durable Object. The DO writes layer_heads (in the same batch as the snapshot row)
+  // before it moves its own head and always inside its serial chain, so D1 is never behind the DO; a reader can see a
+  // new head a few ms before the committing device gets its answer, which is harmless (the snapshot is complete).
+  // Writers still compare-and-swap in the DO (do.ts), which also repairs its head from D1 if a crash left it behind.
+  const row = await env.DB.prepare("SELECT snapshot_id FROM layer_heads WHERE profile_id = ?1 AND layer = ?2").bind(pid, layer).first<{ snapshot_id: string }>();
+  return json({ head: row?.snapshot_id ?? null });
 }
 
-// Admin escape hatch only: devices refuse a head older than one they have seen (DESIGN 31), so the GUI makes a version
-// current from a device instead (DESIGN 43). Every use is audited.
+/** The value ALLOW_HEAD_MOVE must have for the head route to work: only the local test setups set it (never wrangler.toml). */
+export const HEAD_MOVE_CONFIRM = "this-is-a-local-test-server";
+
+// Moving a head back to an older snapshot brings that snapshot's old conflict lists back, and devices refuse a head older
+// than one they have seen (DESIGN 31), so a version is made current from a device instead (DESIGN 43). The route is
+// gone (410) everywhere except the local test servers that use it to simulate a hostile or old server.
 export async function userSetHead(req: Request, env: Env, accountId: string, pid: string, layerRaw: string, actorEmail: string): Promise<Response> {
+  if (env.ALLOW_HEAD_MOVE !== HEAD_MOVE_CONFIRM || !devBypassEnabled(env)) {
+    throw new HttpError(410, "gone", { message: "Moving a head is no longer possible; make a version current from a computer (foxsync make-current)." });
+  }
   parseUlid(pid);
   const layer = parseLayer(layerRaw);
   const body = await readJson(req);
   const sid = parseUlid(body.snapshot as string, "invalid_snapshot");
   await requireProfile(env, accountId, pid);
-  const before = await profileStub(env, pid).head(layer);
+  const before = (await env.DB.prepare("SELECT snapshot_id FROM layer_heads WHERE profile_id = ?1 AND layer = ?2").bind(pid, layer).first<{ snapshot_id: string }>())?.snapshot_id ?? null;
   const r = await profileStub(env, pid).setHead(pid, layer, sid);
   if (r.status !== "ok") throw new HttpError(404, "unknown_snapshot");
   await auditStmt(env, actorEmail, "profile.set_head", pid, { layer, snapshot: sid, previous: before ?? null }).run();
@@ -230,14 +262,22 @@ export async function blobPut(req: Request, env: Env, accountId: string, id: str
   const data = await readBody(req, MAX_BLOB_BYTES);
   if (data.byteLength === 0) bad("empty_blob");
   const key = blobKey(id);
+  // WS-11: the GC is deleting this blob right now (it marks the row first). Nobody may start to own it until that is over.
+  const busy = () => new HttpError(503, "blob_busy", { retry_after: 5 });
+  const row0 = await env.DB.prepare("SELECT deleting FROM blobs WHERE id = ?1").bind(id).first<{ deleting: number }>();
+  if (row0?.deleting === 1) throw busy();
   // Storage quota (0.8.0): a blob the account already owns is a free re-send; anything else must fit.
   const ownedAlready = (await env.DB.prepare("SELECT 1 AS x FROM blob_owners WHERE account_id = ?1 AND blob_id = ?2").bind(accountId, id).first()) !== null;
   await checkStorage(env, accountId, data.byteLength, ownedAlready);
-  // Never overwrite: atomic create-if-absent in R2, idempotent for the client.
-  const put = await env.BLOBS.put(key, data, { onlyIf: { etagDoesNotMatch: "*" } });
+  // Never overwrite a registered blob: atomic create-if-absent in R2, idempotent for the client.
+  let put = await env.BLOBS.put(key, data, { onlyIf: { etagDoesNotMatch: "*" } });
   const now = Date.now();
-  if (put === null) {
-    // The object exists already. Its owner may re-send it freely. Anyone else may only "claim" it by sending
+  if (put === null && !row0) {
+    // An object with no blobs row (the GC marks the row first and removes it last, so this is not a GC in progress):
+    // garbage left by a run that died between its steps. Nobody owns it, so the fresh ciphertext replaces it.
+    put = await env.BLOBS.put(key, data);
+  } else if (put === null) {
+    // The object exists and is registered. Its owner may re-send it freely. Anyone else may only "claim" it by sending
     // the identical bytes (age ciphertext is randomised, so that proves they hold the object), otherwise a
     // known id would be enough to gain read access to somebody else's blob.
     const owner = await env.DB.prepare("SELECT 1 AS x FROM blob_owners WHERE account_id = ?1 AND blob_id = ?2")
@@ -251,18 +291,22 @@ export async function blobPut(req: Request, env: Env, accountId: string, id: str
     }
   }
   const size = put === null ? data.byteLength : put.size;
+  // Both writes are conditional on the row not being marked by the GC meanwhile (the GC marks inside its own batch).
   await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO blobs (id, size, created_at, last_seen_at) VALUES (?1, ?2, ?3, ?3)
-       ON CONFLICT (id) DO UPDATE SET last_seen_at = excluded.last_seen_at`,
+       ON CONFLICT (id) DO UPDATE SET last_seen_at = excluded.last_seen_at WHERE blobs.deleting = 0`,
     ).bind(id, size, now),
     // the account may have been merged away meanwhile: then there is nobody to own it
     env.DB.prepare(
-      "INSERT OR IGNORE INTO blob_owners (account_id, blob_id) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ?1)",
+      `INSERT OR IGNORE INTO blob_owners (account_id, blob_id)
+       SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ?1) AND EXISTS (SELECT 1 FROM blobs WHERE id = ?2 AND deleting = 0)`,
     ).bind(accountId, id),
     // running storage counter: only when the ownership row above was really added (changes() is that insert's)
     env.DB.prepare("UPDATE accounts SET used_bytes = used_bytes + ?1 WHERE id = ?2 AND changes() = 1").bind(size, accountId),
   ]);
+  const row1 = await env.DB.prepare("SELECT deleting FROM blobs WHERE id = ?1").bind(id).first<{ deleting: number }>();
+  if (row1?.deleting === 1) throw busy();
   return json({ id, existed: put === null }, put === null ? 200 : 201);
 }
 
@@ -302,6 +346,7 @@ async function notOwned(env: Env, accountId: string, ids: string[]): Promise<num
 // ---- commits / snapshots ----
 
 export async function commit(req: Request, env: Env, dev: DeviceCtx, pid: string, layerRaw: string): Promise<Response> {
+  await requireCommitFloor(env, dev, req.headers.get("user-agent"));
   parseUlid(pid);
   const layer = parseLayer(layerRaw);
   const body = await readJson(req, MAX_COMMIT_BYTES);
@@ -321,10 +366,15 @@ export async function commit(req: Request, env: Env, dev: DeviceCtx, pid: string
   for (const b of blobs) if (typeof b !== "string" || !HEX64_RE.test(b)) bad("invalid_blobs");
 
   await requireProfile(env, dev.accountId, pid);
+  const fam = (await env.DB.prepare("SELECT family FROM profiles WHERE id = ?1").bind(pid).first<{ family: string | null }>())?.family ?? null;
+  if (fam === "chromium" && !agentKnowsChromium(dev.agentVersion)) throw new HttpError(403, "agent_too_old_for_profile");
+  if (!layerFitsFamily(layer, fam)) bad("layer_not_for_profile_family");
   await checkCommits(env, dev.accountId); // 0.8.0 daily commit quota
   // Everything a snapshot references must be a blob of this account.
   if ((await notOwned(env, dev.accountId, [manifest])) > 0) throw new HttpError(422, "manifest_blob_missing");
   if ((await notOwned(env, dev.accountId, [...new Set(blobs as string[])])) > 0) throw new HttpError(422, "blob_not_owned");
+  // an upload is a use of the profile's key: remembered after retention has folded the version away (DESIGN section 93)
+  await env.DB.prepare("INSERT OR IGNORE INTO key_signs (key_id, device_id) SELECT key_id, ?2 FROM profiles WHERE id = ?1 AND key_id IS NOT NULL").bind(pid, dev.id).run();
   const res: CommitResult = await profileStub(env, pid).commit({
     profileId: pid,
     layer,

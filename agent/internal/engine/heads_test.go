@@ -8,6 +8,7 @@ import (
 )
 
 func TestCachedHeadFromProfileList(t *testing.T) {
+	t.Parallel()
 	e := &Engine{ks: newKeyState()}
 	id := "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 	h := "01ARZ3NDEKTSV4RRFFQ69G5FAW"

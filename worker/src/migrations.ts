@@ -11,6 +11,15 @@ import m0011 from "../migrations/0011_snapshot_refs.sql";
 import m0010 from "../migrations/0010_quotas.sql";
 import m0012 from "../migrations/0012_retention.sql";
 import m0013 from "../migrations/0013_drop_diag.sql";
+import m0014 from "../migrations/0014_update_target.sql";
+import m0016 from "../migrations/0016_key_verifier_votes.sql";
+import m0017 from "../migrations/0017_gc_deleting_verifier_source.sql";
+import m0018 from "../migrations/0018_chromium_family.sql";
+import m0019 from "../migrations/0019_device_bases.sql";
+import m0020 from "../migrations/0020_update_channel.sql";
+import m0021 from "../migrations/0021_server_channel.sql";
+import m0022 from "../migrations/0022_purge_and_new_key.sql";
+import m0023 from "../migrations/0023_purge_fixes.sql";
 import { splitSql } from "./sqlsplit";
 
 /**
@@ -39,6 +48,15 @@ export const MIGRATIONS: Migration[] = [
   { name: "0011_snapshot_refs.sql", sql: m0011 },
   { name: "0012_retention.sql", sql: m0012 },
   { name: "0013_drop_diag.sql", sql: m0013 },
+  { name: "0014_update_target.sql", sql: m0014 },
+  { name: "0016_key_verifier_votes.sql", sql: m0016 },
+  { name: "0017_gc_deleting_verifier_source.sql", sql: m0017 },
+  { name: "0018_chromium_family.sql", sql: m0018 },
+  { name: "0019_device_bases.sql", sql: m0019 },
+  { name: "0020_update_channel.sql", sql: m0020 },
+  { name: "0021_server_channel.sql", sql: m0021 },
+  { name: "0022_purge_and_new_key.sql", sql: m0022 },
+  { name: "0023_purge_fixes.sql", sql: m0023 },
 ];
 
 export function statementsOf(m: Migration): string[] {

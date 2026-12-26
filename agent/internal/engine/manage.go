@@ -7,12 +7,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"foxsync/internal/api"
 	"foxsync/internal/discover"
 	"foxsync/internal/fsutil"
+	"foxsync/internal/platform"
+	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
 )
 
@@ -71,6 +72,24 @@ func rootGuard(root, family string) error {
 		return fmt.Errorf("Close %s first: it rewrites its profile list when it exits (%s is in use)", familyTitle(family), filepath.Base(p))
 	}
 	return nil
+}
+
+// runningNote is the extra warning of an add made while a browser of the family runs in the root: it may only show
+// the new profile after a restart ("" = nothing runs there).
+func runningNote(root, family string) string {
+	if _, busy := discover.RootInUse(root); !busy {
+		return ""
+	}
+	t := familyTitle(family)
+	return t + " is running: the new profile may need a restart of " + t + " to show up"
+}
+
+// withRunningNote appends runningNote to warnings when it applies.
+func withRunningNote(w []string, root, family string) []string {
+	if n := runningNote(root, family); n != "" {
+		return append(w, n)
+	}
+	return w
 }
 
 // registerEverywhere lists the profile folder where the browser looks: in the root's Profile Groups store
@@ -135,8 +154,9 @@ type UnregisteredFlag struct {
 //     is returned in flagged instead, because the user may have removed it in the browser's profile manager on
 //     purpose. A copy of profiles.ini is kept before a re-register.
 //
-// A root whose browser is running is skipped (its profile list is rewritten when it exits) and retried on a later
-// call. Profiles that are not synced are never touched.
+// Re-registering only adds an entry, so it also happens while the browser runs (unless that very folder is in
+// use); adding a profiles.ini-only profile to the switcher removes an entry and waits for the browser to close
+// (skipped and retried on a later call). Profiles that are not synced are never touched.
 func (e *Engine) EnsureSwitcher() (fixed []SwitcherFix, flagged []UnregisteredFlag, errs []error) {
 	if len(e.Cfg.Mappings) == 0 {
 		return nil, nil, nil
@@ -161,7 +181,7 @@ func (e *Engine) EnsureSwitcher() (fixed []SwitcherFix, flagged []UnregisteredFl
 				flagged = append(flagged, UnregisteredFlag{Name: p.Name, Family: p.Family, Path: p.Path, Logical: logical})
 				continue
 			}
-			if _, busy := discover.RootInUse(p.Root); busy {
+			if in, _ := discover.InUse(p.Path); in { // only adds an entry: a browser elsewhere in the root does not matter
 				continue
 			}
 			bak := ""
@@ -227,12 +247,10 @@ func EnsurePickersIn(home string, extraRoots []discover.Root) (fixed []PickerFix
 	return fixed, errs
 }
 
-// newProfileDir creates a profile folder in root and registers it in profiles.ini and the group store (refused
-// while a browser of that family runs in the root, or when the name is taken).
+// newProfileDir creates a profile folder in root and registers it in profiles.ini and the group store. It only
+// ADDS, so it works while a browser of that family runs in the root (DESIGN section 54); refused when the name is
+// taken.
 func (e *Engine) newProfileDir(root, family, name string) (dir string, err error) {
-	if err := rootGuard(root, family); err != nil {
-		return "", err
-	}
 	dirName := randDirPrefix() + "." + strings.Trim(unsafeDir.ReplaceAllString(name, "-"), "-.")
 	if len(dirName) > 60 {
 		dirName = dirName[:60]
@@ -267,6 +285,9 @@ func (e *Engine) CreateEmptyProfile(family, name, rootOverride string) (*NewProf
 	if err != nil {
 		return nil, err
 	}
+	if discover.IsChromium(family) {
+		return e.createChromiumEmpty(family, name, rootOverride)
+	}
 	root, err := e.KnownRoot(family, rootOverride)
 	if err != nil {
 		return nil, err
@@ -276,7 +297,7 @@ func (e *Engine) CreateEmptyProfile(family, name, rootOverride string) (*NewProf
 		return nil, err
 	}
 	return &NewProfileResult{Family: family, Name: name, Path: dir, Root: root,
-		Warnings: []string{"registered in profiles.ini" + groupNote(root)}}, nil
+		Warnings: withRunningNote([]string{"registered in profiles.ini" + groupNote(root)}, root, family)}, nil
 }
 
 // resolveLogical finds a synced profile by id or exact name on the server.
@@ -317,6 +338,9 @@ func (e *Engine) CopyIntoNewProfile(ctx context.Context, sel, family, name, root
 	name, err := validProfileName(name)
 	if err != nil {
 		return nil, err
+	}
+	if discover.IsChromium(family) {
+		return nil, errors.New("one-off copies into a new Chromium-family profile are not available yet; add the synced profile to the browser instead")
 	}
 	if family != discover.Firefox && family != discover.Waterfox {
 		return nil, errors.New("the browser must be firefox or waterfox")
@@ -365,7 +389,9 @@ func (e *Engine) CopyIntoNewProfile(ctx context.Context, sel, family, name, root
 	}
 	res.Restore = rr
 	res.Warnings = append(res.Warnings, rr.Apply.Warnings...)
+	res.Warnings = append(res.Warnings, snapshot.SignInNotices(dir)...)
 	res.Warnings = append(res.Warnings, "registered in profiles.ini"+groupNote(root)+"; this copy is not linked and never syncs")
+	res.Warnings = withRunningNote(res.Warnings, root, family)
 	return res, nil
 }
 
@@ -432,7 +458,7 @@ func (e *Engine) DeleteLocalProfile(sel, confirmName string, checkName bool) (*D
 		dest = fmt.Sprintf("%s-%d", filepath.Join(e.St.TrashDir(), stamp+"-"+p.Family+"-"+filepath.Base(clean)), i)
 	}
 	if err := os.Rename(clean, dest); err != nil {
-		if errors.Is(err, syscall.EXDEV) {
+		if platform.IsCrossDevice(err) {
 			return nil, fmt.Errorf("cannot move %s into %s (different file systems); move or delete the folder by hand", clean, e.St.TrashDir())
 		}
 		return nil, err
@@ -478,12 +504,14 @@ func (e *Engine) DeleteLocalProfile(sel, confirmName string, checkName bool) (*D
 	})
 	if m := e.Cfg.Mapping(clean); m != nil {
 		res.Unlinked, res.LogicalID = m.LogicalName, m.LogicalID
+		var dropped []state.Mapping
 		if err := e.updateCfg(func(c *state.Config) error {
-			dropMappingsWhere(c, func(x state.Mapping) bool { return x.Path == clean })
+			dropped = dropMappingsWhere(c, func(x state.Mapping) bool { return x.Path == clean })
 			return nil
 		}); err != nil {
 			return res, fmt.Errorf("the profile was moved to the trash, but removing its link failed: %w", err)
 		}
+		e.forgetMappingState(dropped)
 	}
 	return res, nil
 }

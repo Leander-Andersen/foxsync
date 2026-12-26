@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 5,
   "auto_update": true,
   "retention": {
     "keep_all_days": 30,
@@ -421,12 +421,162 @@
       "target": "native"
     },
     {
-      "match": "file:permissions.sqlite*",
+      "match": "file:permissions.sqlite",
       "target": "native"
     },
     {
-      "match": "file:content-prefs.sqlite*",
+      "match": "file:content-prefs.sqlite",
       "target": "native"
+    },
+    {
+      "match": "file:autofill.db*",
+      "target": "exclude",
+      "comment": "addresses and cards"
+    },
+    {
+      "match": "file:lockstore.keys.sqlite*",
+      "target": "exclude",
+      "comment": "key store"
+    },
+    {
+      "match": "file:synced-tabs.db*",
+      "target": "exclude",
+      "comment": "tabs of other devices"
+    },
+    {
+      "match": "file:networkGeolocationCache.json",
+      "target": "exclude",
+      "comment": "where this computer is"
+    },
+    {
+      "match": "file:ExperimentDataStore.json",
+      "target": "exclude",
+      "comment": "experiments"
+    },
+    {
+      "match": "file:remote-settings/**",
+      "target": "exclude",
+      "comment": "remote-settings data (Firefox 162), downloaded again"
+    },
+    {
+      "match": "file:extensions/staged/**",
+      "target": "exclude",
+      "comment": "an add-on update waiting to be installed"
+    },
+    {
+      "match": "file:addons.json",
+      "target": "exclude",
+      "comment": "add-on store details, downloaded again"
+    },
+    {
+      "match": "file:cert_override.txt",
+      "target": "exclude",
+      "comment": "certificate exceptions stay with the computer that trusted them"
+    },
+    {
+      "match": "file:ClientAuthRememberList.*",
+      "target": "exclude",
+      "comment": "which certificate to present, this computer's certificates"
+    },
+    {
+      "match": "file:SecurityPreloadState.*",
+      "target": "exclude",
+      "comment": "regenerated"
+    },
+    {
+      "match": "file:credentialstate.sqlite*",
+      "target": "exclude",
+      "comment": "session data"
+    },
+    {
+      "match": "file:kinto.sqlite*",
+      "target": "exclude",
+      "comment": "downloaded data"
+    },
+    {
+      "match": "file:enumerate_devices.txt",
+      "target": "exclude",
+      "comment": "ids of this computer's devices"
+    },
+    {
+      "match": "file:targeting.snapshot.json",
+      "target": "exclude",
+      "comment": "telemetry"
+    },
+    {
+      "match": "file:ShutdownDuration.json",
+      "target": "exclude",
+      "comment": "telemetry"
+    },
+    {
+      "match": "file:notificationstore.json",
+      "target": "exclude",
+      "comment": "website notifications"
+    },
+    {
+      "match": "file:pluginreg.dat",
+      "target": "exclude",
+      "comment": "plugins of this computer"
+    },
+    {
+      "match": "file:.startup-incomplete",
+      "target": "exclude",
+      "comment": "start marker"
+    },
+    {
+      "match": "file:**/*.corrupt",
+      "target": "exclude",
+      "comment": "a damaged database the browser set aside"
+    },
+    {
+      "match": "file:MarionetteActivePort",
+      "target": "exclude",
+      "comment": "browser automation"
+    },
+    {
+      "match": "file:WebDriverBiDiServer.json",
+      "target": "exclude",
+      "comment": "browser automation"
+    },
+    {
+      "match": "file:**/.foxsync-tmp-*",
+      "target": "exclude",
+      "comment": "foxsync's own half-written file"
+    },
+    {
+      "match": "file:wallpaper/**",
+      "target": "native",
+      "comment": "the person's own New Tab wallpapers, named by a setting that syncs"
+    },
+    {
+      "match": "file:storage-sync-v2.sqlite",
+      "target": "native",
+      "comment": "what add-ons keep in storage.sync"
+    },
+    {
+      "match": "file:storage-sync.sqlite",
+      "target": "native",
+      "comment": "the same before Firefox 79"
+    },
+    {
+      "match": "file:extension-store/**",
+      "target": "native",
+      "comment": "add-ons' registered scripts"
+    },
+    {
+      "match": "file:extension-store-menus/**",
+      "target": "native",
+      "comment": "add-ons' context menus"
+    },
+    {
+      "match": "file:persdict.dat",
+      "target": "native",
+      "comment": "words the person added to the spell checker"
+    },
+    {
+      "match": "file:customKeys.json",
+      "target": "native",
+      "comment": "the person's keyboard shortcuts"
     },
     {
       "match": "pref:browser.bookmarks.addedImportButton",
@@ -444,7 +594,7 @@
       "comment": "timestamps"
     },
     {
-      "match": "pref:browser.safebrowsing.provider.*.nextupdatetime",
+      "match": "pref:browser.safebrowsing.provider.*.nextupdatetime*",
       "target": "exclude",
       "comment": "timestamp of the next Safe Browsing list fetch (device-local timer; the matching lastupdatetime is covered by the case-insensitive *.lastUpdateTime* rule)"
     },
@@ -464,6 +614,46 @@
       "comment": "Remote Settings measured clock difference to the server, device-local"
     },
     {
+      "match": "pref:services.settings.*.last_check",
+      "target": "exclude",
+      "comment": "when each Remote Settings collection was last polled, rewritten by the browser on every poll"
+    },
+    {
+      "match": "pref:extensions.getAddons.cache.lastUpdate",
+      "target": "exclude",
+      "comment": "when the add-on metadata cache was last refreshed"
+    },
+    {
+      "match": "pref:browser.region.update.updated",
+      "target": "exclude",
+      "comment": "when the region was last looked up"
+    },
+    {
+      "match": "pref:browser.contextual-services.contextId.timestamp-in-seconds",
+      "target": "exclude",
+      "comment": "when the browser last made its contextual-services id"
+    },
+    {
+      "match": "pref:captchadetection.lastSubmission",
+      "target": "exclude",
+      "comment": "when captcha statistics were last sent"
+    },
+    {
+      "match": "pref:browser.startup.couldRestoreSession.count",
+      "target": "exclude",
+      "comment": "counter of starts on which restoring the session was possible"
+    },
+    {
+      "match": "pref:privacy.sanitize.pending",
+      "target": "exclude",
+      "comment": "clearing data that this browser has not finished yet"
+    },
+    {
+      "match": "pref:extensions.dnr.lastStoreUpdateTag.*",
+      "target": "exclude",
+      "comment": "marks this computer's stored blocking rules, by its own add-on id"
+    },
+    {
       "match": "pref:places.database.lastMaintenance",
       "target": "exclude",
       "comment": "timestamp of the last places.sqlite maintenance run"
@@ -472,6 +662,26 @@
       "match": "pref:privacy.purge_trackers.last_purge",
       "target": "exclude",
       "comment": "timestamp of the last tracker-cookie purge"
+    },
+    {
+      "match": "pref:privacy.purge_trackers.date_in_cookie_database",
+      "target": "exclude",
+      "comment": "a timer's note about this computer's cookie database, written while the browser sits idle"
+    },
+    {
+      "match": "pref:browser.crashReports.cleanupCheck.lastDate",
+      "target": "exclude",
+      "comment": "when this computer last tidied its crash reports, written while the browser sits idle"
+    },
+    {
+      "match": "pref:browser.sessionstore.resume_session_once",
+      "target": "exclude",
+      "comment": "set by foxsync's restart so the next start restores the tabs once; device-local (applying a snapshot must not drop it, and it must never reach another computer)"
+    },
+    {
+      "match": "pref:browser.sessionstore.resuming_after_os_restart",
+      "target": "exclude",
+      "comment": "Windows: set when the system (or foxsync's restart through Restart Manager) closed the browser; device-local"
     },
     {
       "match": "pref:browser.sessionstore.upgradeBackup.latestBuildID",
@@ -607,6 +817,46 @@
       "target": "exclude"
     },
     {
+      "match": "pref:browser.migration.version",
+      "target": "exclude",
+      "comment": "handed on to a profile without one, never merged (in code)"
+    },
+    {
+      "match": "pref:network.cookie.CHIPS.lastMigrateDatabase",
+      "target": "exclude",
+      "comment": "migration state of this profile's cookie database"
+    },
+    {
+      "match": "pref:pdfjs.migrationVersion",
+      "target": "exclude",
+      "comment": "migration state of this profile"
+    },
+    {
+      "match": "pref:nimbus.migrations.*",
+      "target": "exclude",
+      "comment": "migration state of this profile"
+    },
+    {
+      "match": "pref:nimbus.profileId",
+      "target": "exclude",
+      "comment": "telemetry id of this profile"
+    },
+    {
+      "match": "pref:*.impressionId",
+      "target": "exclude",
+      "comment": "telemetry id of this profile"
+    },
+    {
+      "match": "pref:browser.cache.disk.parent_directory",
+      "target": "exclude",
+      "comment": "path on this computer"
+    },
+    {
+      "match": "pref:browser.open.lastDir",
+      "target": "exclude",
+      "comment": "path on this computer"
+    },
+    {
       "match": "pref:waterfox.*",
       "target": "native",
       "comment": "Waterfox-only"
@@ -622,8 +872,151 @@
     },
     {
       "match": "file:**",
+      "target": "exclude",
+      "comment": "unknown files: only a file a rule above names syncs"
+    }
+  ],
+  "chromium_rules": [
+    {
+      "match": "file:Bookmarks",
+      "target": "common",
+      "handler": "chromebookmarks",
+      "comment": "read into a tree by node guid, merged like the Firefox bookmarks, written back with the checksum Chromium validates"
+    },
+    {
+      "match": "file:Preferences",
+      "target": "common",
+      "handler": "chromeprefs",
+      "comment": "split into single settings; the pref: rules below decide which ones travel and in which layer"
+    },
+    {
+      "match": "file:History",
       "target": "native",
-      "comment": "unclassified files that are not excluded"
+      "handler": "chromehistory",
+      "comment": "visits of the browser itself; a union of both sides' visits when two computers changed it"
+    },
+    {
+      "match": "file:Custom Dictionary.txt",
+      "target": "common",
+      "comment": "words added to the spell checker"
+    },
+    {
+      "match": "file:Extensions/**",
+      "target": "exclude",
+      "comment": "extensions are registered in Secure Preferences, which is never synced (a MAC protects it): the files alone would be inert; not synced yet"
+    },
+    {
+      "match": "file:**",
+      "target": "exclude",
+      "comment": "everything else is the browser's own, regenerated, or bound to this computer"
+    },
+    {
+      "match": "pref:bookmark_bar.*",
+      "target": "common"
+    },
+    {
+      "match": "pref:browser.theme.*",
+      "target": "common",
+      "comment": "colours and colour scheme of the browser"
+    },
+    {
+      "match": "pref:browser.custom_chrome_frame",
+      "target": "common"
+    },
+    {
+      "match": "pref:browser.clear_data.*",
+      "target": "common"
+    },
+    {
+      "match": "pref:webkit.webprefs.*",
+      "target": "common",
+      "comment": "fonts, font sizes, default encoding"
+    },
+    {
+      "match": "pref:spellcheck.dictionaries",
+      "target": "common"
+    },
+    {
+      "match": "pref:browser.enable_spellchecking",
+      "target": "common"
+    },
+    {
+      "match": "pref:translate.enabled",
+      "target": "common"
+    },
+    {
+      "match": "pref:translate_blocked_languages",
+      "target": "common"
+    },
+    {
+      "match": "pref:search.suggest_enabled",
+      "target": "common"
+    },
+    {
+      "match": "pref:alternate_error_pages.enabled",
+      "target": "common"
+    },
+    {
+      "match": "pref:net.network_prediction_options",
+      "target": "common"
+    },
+    {
+      "match": "pref:safebrowsing.enabled",
+      "target": "common"
+    },
+    {
+      "match": "pref:safebrowsing.enhanced",
+      "target": "common"
+    },
+    {
+      "match": "pref:enable_do_not_track",
+      "target": "common"
+    },
+    {
+      "match": "pref:profile.default_content_setting_values.*",
+      "target": "common",
+      "comment": "the default allow/block of each kind of site permission"
+    },
+    {
+      "match": "pref:profile.cookie_controls_mode",
+      "target": "common"
+    },
+    {
+      "match": "pref:profile.block_third_party_cookies",
+      "target": "common"
+    },
+    {
+      "match": "pref:profile.password_manager_enabled",
+      "target": "common",
+      "comment": "only the on/off switch; no passwords"
+    },
+    {
+      "match": "pref:credentials_enable_service",
+      "target": "common",
+      "comment": "only the on/off switch; no passwords"
+    },
+    {
+      "match": "pref:credentials_enable_autosignin",
+      "target": "common"
+    },
+    {
+      "match": "pref:autofill.profile_enabled",
+      "target": "common",
+      "comment": "only the on/off switch; no autofill data"
+    },
+    {
+      "match": "pref:autofill.credit_card_enabled",
+      "target": "common",
+      "comment": "only the on/off switch; no cards"
+    },
+    {
+      "match": "pref:download.prompt_for_download",
+      "target": "common"
+    },
+    {
+      "match": "pref:*",
+      "target": "exclude",
+      "comment": "everything else is volatile, tied to this computer, or protected by a MAC"
     }
   ]
 }

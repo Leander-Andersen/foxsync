@@ -26,13 +26,23 @@ import (
 // LaunchTTL is how long a launch code works.
 var LaunchTTL = 60 * time.Second
 
+// LaunchCopyTTL is how long a code asked for with ?ttl=long works: the link of "Copy link to foxsync" is pasted
+// into another browser by hand, which takes longer than the automatic open. The client only picks between the two
+// fixed lifetimes; it can never name a duration.
+var LaunchCopyTTL = 5 * time.Minute
+
 type launchCodes struct {
 	mu sync.Mutex
 	m  map[string]time.Time
+	// order lists the codes in the order they were made (it may hold codes already used or expired), so that the
+	// cap evicts the oldest one.
+	order []string
 }
 
 // NewLaunchCode makes a one-time launch code (128 random bits, valid for LaunchTTL).
-func (s *Server) NewLaunchCode() string {
+func (s *Server) NewLaunchCode() string { return s.newLaunchCode(LaunchTTL) }
+
+func (s *Server) newLaunchCode(ttl time.Duration) string {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
 		panic(err) // no randomness: nothing safe to do
@@ -49,13 +59,22 @@ func (s *Server) NewLaunchCode() string {
 			delete(s.launch.m, c)
 		}
 	}
-	if len(s.launch.m) >= 64 { // never grow without bound
-		for c := range s.launch.m {
-			delete(s.launch.m, c)
-			break
-		}
+	for len(s.launch.m) >= 64 && len(s.launch.order) > 0 { // never grow without bound: the oldest code goes
+		c := s.launch.order[0]
+		s.launch.order = s.launch.order[1:]
+		delete(s.launch.m, c)
 	}
-	s.launch.m[code] = now.Add(LaunchTTL)
+	if len(s.launch.order) > 256 { // forget the codes that are gone
+		live := s.launch.order[:0:0]
+		for _, c := range s.launch.order {
+			if _, ok := s.launch.m[c]; ok {
+				live = append(live, c)
+			}
+		}
+		s.launch.order = live
+	}
+	s.launch.m[code] = now.Add(ttl)
+	s.launch.order = append(s.launch.order, code)
 	return code
 }
 
@@ -83,7 +102,11 @@ func (s *Server) LaunchURL(route string) string {
 
 // launch is POST /local-api/launch (bearer token): a fresh launch code for `foxsync gui`, the tray, ...
 func (s *Server) launchHandler(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"code": s.NewLaunchCode()})
+	ttl := LaunchTTL
+	if r.URL.Query().Get("ttl") == "long" {
+		ttl = LaunchCopyTTL
+	}
+	writeJSON(w, 200, map[string]any{"code": s.newLaunchCode(ttl)})
 }
 
 // exchange is POST /local-api/exchange {code}: the page trades its launch code for the session token. It
@@ -111,7 +134,7 @@ func (s *Server) exchange(w http.ResponseWriter, r *http.Request) bool {
 		Code string `json:"code"`
 	}
 	if err := readBody(r, &req); err != nil || len(req.Code) != 32 || !s.takeLaunchCode(req.Code) {
-		writeErr(w, 401, "bad_code", "This link was already used or has expired. Open foxsync again from the tray menu or with: foxsync gui")
+		writeErr(w, 401, "bad_code", "This link was already used or has expired. Open foxsync again from the application menu (Start menu on Windows) or the tray icon (command: foxsync gui)")
 		return true
 	}
 	s.touch()
@@ -122,6 +145,15 @@ func (s *Server) exchange(w http.ResponseWriter, r *http.Request) bool {
 // LaunchURL asks the running GUI server of this user (see EnsureServer) for a fresh one-time address and
 // returns it. route may be "". It never falls back to an address with the session token in it.
 func LaunchURL(ctx context.Context, st *state.State, route string) (string, error) {
+	return launchURL(ctx, st, route, false)
+}
+
+// LaunchURLLong is LaunchURL with the longer code lifetime (LaunchCopyTTL), for a link that is copied and pasted.
+func LaunchURLLong(ctx context.Context, st *state.State, route string) (string, error) {
+	return launchURL(ctx, st, route, true)
+}
+
+func launchURL(ctx context.Context, st *state.State, route string, long bool) (string, error) {
 	sess, err := st.LoadUISession()
 	if err != nil {
 		return "", err
@@ -130,7 +162,11 @@ func LaunchURL(ctx context.Context, st *state.State, route string) (string, erro
 	if err != nil || u.Host == "" {
 		return "", errors.New("bad session address")
 	}
-	resp, err := sessionCall(sess, "POST", "/local-api/launch", 5*time.Second)
+	path := "/local-api/launch"
+	if long {
+		path += "?ttl=long"
+	}
+	resp, err := sessionCall(sess, "POST", path, 5*time.Second)
 	if err != nil {
 		return "", err
 	}

@@ -40,9 +40,12 @@ func (e *Engine) pullProfile(ctx context.Context, m state.Mapping) ([]PullResult
 		}
 		r := PullResult{Layer: l.Name, Head: head}
 		if head != "" {
-			_, n, err := e.fetchLayer(ctx, m.LogicalID, l.Name, head, true)
+			pm, n, err := e.fetchLayer(ctx, m.LogicalID, l.Name, head, true)
 			if err != nil {
 				return out, fmt.Errorf("layer %s: %w", l.Name, err)
+			}
+			if err := checkManifestFamily(m, pm, l.Name); err != nil {
+				return out, err
 			}
 			r.Blobs = n
 			if err := e.St.SetPulled(m.Key(), l.Name, head); err != nil {
@@ -63,7 +66,11 @@ type LayerStatus struct {
 	Base    string
 	Head    string
 	Pulled  string
+	Waits   bool  // something is still to be written into this profile (Engine.Waits)
 	Changed *bool // local changes since base (only with --changes)
+	// Changes: the names of what differs here (only with --changes). Waiting: what a background sync holds back.
+	Changes []string
+	Waiting string
 	// Deferred: files a running browser holds locked right now (only with --changes); they keep
 	// their base entry and are sent when the browser closes.
 	Deferred []string
@@ -83,6 +90,13 @@ type ProfileStatus struct {
 
 func (e *Engine) StatusProfile(ctx context.Context, m state.Mapping, checkChanges bool) (*ProfileStatus, error) {
 	return e.statusProfile(ctx, m, checkChanges)
+}
+
+// comparing is e for looking at what a push would send: containers are matched first, in memory only.
+func (e *Engine) comparing(ctx context.Context, m state.Mapping) (*Engine, error) {
+	c := *e
+	c.memRec = new([]byte)
+	return &c, c.identifyContainers(ctx, m)
 }
 
 func (e *Engine) statusProfile(ctx context.Context, m state.Mapping, checkChanges bool) (*ProfileStatus, error) {
@@ -110,8 +124,15 @@ func (e *Engine) statusProfile(ctx context.Context, m state.Mapping, checkChange
 		if err := e.St.MkdirData(e.St.TmpDir()); err != nil {
 			return nil, err
 		}
-		var err error
-		if st, err = e.stage(m.Path, nil); err != nil {
+		ctx, unlock, err := e.lockProfile(ctx, m)
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+		if e, err = e.comparing(ctx, m); err != nil {
+			return nil, err
+		}
+		if st, err = e.stage(m, nil); err != nil {
 			return nil, err
 		}
 		defer st.Cleanup()
@@ -123,10 +144,14 @@ func (e *Engine) statusProfile(ctx context.Context, m state.Mapping, checkChange
 			return nil, err
 		}
 		ls.Base, _ = e.St.Base(m.Key(), l.Name)
+		ls.Waits = e.Waits(ctx, m, l.Name, ls.Base, ls.Head)
 		ls.Skipped = e.St.Skipped(m.Key(), l.Name) // as recorded by the last push; --changes below re-checks live
 		ls.Pulled, _ = e.St.Pulled(m.Key(), l.Name)
 		if st != nil {
-			changed, err := e.localChanged(ctx, m, st, l, ls.Base)
+			man, bm, changed, err := e.localDiff(ctx, m, st, l, ls.Base)
+			if err == nil && changed && bm != nil {
+				ls.Changes, _ = changes(bm, man)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -134,29 +159,51 @@ func (e *Engine) statusProfile(ctx context.Context, m state.Mapping, checkChange
 			ls.Deferred = st.DeferredFor(l.Target)
 			ls.Skipped = st.SkippedFor(l.Target)
 		}
+		ls.Waiting = e.WaitingNote(m, l.Name)
 		ps.Layers = append(ps.Layers, ls)
 	}
 	return ps, nil
 }
 
 func (e *Engine) localChanged(ctx context.Context, m state.Mapping, st *snapshot.Staged, l layerSpec, base string) (bool, error) {
-	man, _, err := snapshot.BuildLayer(st, l.Name, l.Target, e.Keys)
-	if err != nil {
-		return false, err
+	_, _, changed, err := e.localDiff(ctx, m, st, l, base)
+	return changed, err
+}
+
+// localDiff is localChanged with the two manifests it compared (bm is nil when there is nothing to compare with).
+func (e *Engine) localDiff(ctx context.Context, m state.Mapping, st *snapshot.Staged, l layerSpec, base string) (man, bm *snapshot.Manifest, changed bool, err error) {
+	build := func(bm *snapshot.Manifest) error {
+		man, _, _, err = e.buildOnBase(ctx, st, l, bm)
+		return err
 	}
 	if base == "" {
-		return len(man.Files) > 0 || len(man.Prefs) > 0 || man.Bookmarks != nil, nil
+		if err := build(nil); err != nil {
+			return nil, nil, false, err
+		}
+		e.carryBase(m, st, l, man, nil)
+		return man, nil, len(man.Files) > 0 || len(man.Prefs) > 0 || man.Bookmarks != nil, nil
 	}
-	_, raw, bm, err := e.LoadManifest(ctx, m.LogicalID, l.Name, base)
-	if err != nil {
-		return false, err
+	bm, raw := e.loadFolded(m, l.Name, base)
+	folded := bm != nil
+	if !folded {
+		var err error
+		if _, raw, bm, err = e.LoadManifest(ctx, m.LogicalID, l.Name, base); err != nil {
+			if IsLostBase(err) {
+				err = build(nil)
+				return man, nil, true, err // nothing to compare with: treat the local data as changed, the next push merges it
+			}
+			return nil, nil, false, err
+		}
 	}
-	st.CarryDeferred(man, bm, l.Target)
+	if err := build(bm); err != nil {
+		return nil, nil, false, err
+	}
+	e.carryBase(m, st, l, man, bm)
 	e.withLook(m, man, bm, l.Target)
 	man.Stabilise(bm)
 	now, err := man.Marshal()
 	if err != nil {
-		return false, err
+		return nil, nil, false, err
 	}
-	return !e.sameAsBase(m, l.Name, base, now, raw), nil
+	return man, bm, !e.sameAsBase(m, l.Name, base, now, raw, folded), nil
 }

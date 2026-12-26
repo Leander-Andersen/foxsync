@@ -23,6 +23,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"foxsync/internal/fsutil"
 )
 
 // Bookmark types as stored by Places.
@@ -67,9 +69,14 @@ type Tree struct {
 // Firefox started on both, no corrupt or recreated places.sqlite). Against 86 it adds
 // moz_historyvisits.userContextId (INTEGER NOT NULL DEFAULT 0; copied as is by the history merge, which only uses
 // columns both sides have) and reorders the moz_origins UNIQUE (host, prefix).
+//
+// Verified: 89 = places.sqlite of Firefox 162.0 (official Mozilla tarball, checked on 2026-12-14 with
+// scripts/e2e-firefox.sh and FOXSYNC_FIREFOX_BIN, same checks as 88). Its schema (tables, columns, indexes, triggers)
+// is identical to 88; only the version stamp moved. Found on Windows, where Firefox 162 kept bookmarks waiting.
 var KnownSchemas = map[int]bool{
 	86: true,
 	88: true,
+	89: true,
 }
 
 // WaterfoxSchemasVerified: user_version values the lead verified on a real Waterfox
@@ -96,14 +103,12 @@ var ErrUnknownSchema = errors.New("places.sqlite schema version is not in the kn
 func dsn(path string, ro bool) string { return dsnWait(path, ro, 10*time.Second) }
 
 func dsnWait(path string, ro bool, wait time.Duration) string {
-	u := url.URL{Scheme: "file", Path: path}
 	q := url.Values{}
 	if ro {
 		q.Set("mode", "ro")
 	}
 	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", wait.Milliseconds()))
-	u.RawQuery = q.Encode()
-	return u.String()
+	return fsutil.SQLiteURI(path, q)
 }
 
 // Backup makes a consistent copy of a (possibly live, WAL-mode) SQLite DB with VACUUM INTO.
@@ -146,7 +151,45 @@ func BackupWait(src, dst string, wait time.Duration) (err error) {
 		}
 		return fmt.Errorf("sqlite backup of %s: %w", filepath.Base(src), err)
 	}
-	return nil
+	return canonHeader(dst)
+}
+
+// canonHeader sets the bookkeeping fields of a freshly vacuumed database file to fixed values: the change counter, the
+// schema cookie (VACUUM raises it by one every time), the version-valid-for number, the version of the SQLite library
+// that wrote it, and the journal mode mark (browsers choose the mode when they open the file). Two backups of databases that hold the same rows are then the same bytes, so a browser that only opened,
+// checkpointed or rewrote a database does not make it look changed. Nobody has dst open, so no cache depends on them.
+func canonHeader(dst string) error {
+	f, err := os.OpenFile(dst, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	one := []byte{0, 0, 0, 1}
+	for _, off := range []int64{24, 40, 92, 96} {
+		if _, err := f.WriteAt(one, off); err != nil {
+			f.Close()
+			return err
+		}
+	}
+	if _, err := f.WriteAt([]byte{1, 1}, 18); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// BackupOwn is Backup of a private copy, which may need its journal replayed first (so it is opened for writing).
+func BackupOwn(src, dst string) error {
+	db, err := sql.Open("sqlite", dsn(src, false))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec("VACUUM INTO ?", dst); err != nil {
+		_ = os.Remove(dst)
+		return fmt.Errorf("sqlite backup of %s: %w", filepath.Base(src), err)
+	}
+	return canonHeader(dst)
 }
 
 // UserVersion returns PRAGMA user_version.
@@ -240,10 +283,39 @@ func (t *Tree) Counts() (int, int) {
 	return b, f
 }
 
+// ValidUUIDGuid says whether g has the shape of a UUID. The node ids of Chromium bookmarks are UUIDs (36 characters: hex and dashes).
+func ValidUUIDGuid(g string) bool {
+	if len(g) != 36 {
+		return false
+	}
+	for i := 0; i < len(g); i++ {
+		c := g[i]
+		switch {
+		case c >= '0' && c <= '9', c >= 'a' && c <= 'f', c >= 'A' && c <= 'F':
+		case c == '-' && (i == 8 || i == 13 || i == 18 || i == 23):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // Validate checks a tree received from a manifest before it is written anywhere.
-func (t *Tree) Validate() error {
+//
+// A tree of the Firefox family has 12-character Places guids only; ValidateChromium is the same check for a Chromium
+// bookmark tree, whose nodes have UUIDs (the permanent folders keep the 12-character Places root names).
+func (t *Tree) Validate() error { return t.validate(false) }
+
+// ValidateChromium is Validate for a Chromium-family tree: UUID node guids.
+func (t *Tree) ValidateChromium() error { return t.validate(true) }
+
+func (t *Tree) validate(chromium bool) error {
 	for g, n := range t.Nodes {
-		if len(g) != 12 || strings.ContainsAny(g, "'\"\\ \x00") {
+		shapeOK := len(g) == 12 && !chromium
+		if chromium {
+			shapeOK = ValidUUIDGuid(g) || (RootGUIDs[g] && len(g) == 12)
+		}
+		if !shapeOK || strings.ContainsAny(g, "'\"\\ \x00") {
 			return fmt.Errorf("bad bookmark guid %q", g)
 		}
 		if n.Type < 1 || n.Type > 3 {
@@ -457,6 +529,9 @@ func applyTx(db *sql.DB, t *Tree) (res ApplyResult, err error) {
 		}
 		res.Deleted++
 	}
+	if _, err = recount(tx); err != nil {
+		return res, err
+	}
 	err = tx.Commit()
 	return res, err
 }
@@ -614,3 +689,43 @@ func SeedEmpty(src, dst string) error {
 	ok = true
 	return nil
 }
+
+// Origins of a browser storage database (IndexedDB "idb/*.sqlite", localStorage "ls/data.sqlite"): the table "database"
+// names the site or extension that the file belongs to, and the browser refuses the file when that is not its folder's.
+
+// Origin reads it without touching the file or anything next to it. "" when there is none.
+func Origin(path string) string {
+	for _, extra := range []string{"&immutable=1", ""} { // a fresh database can still have everything in its -wal
+		db, err := sql.Open("sqlite", dsn(path, true)+extra)
+		if err != nil {
+			return ""
+		}
+		var o sql.NullString
+		err = db.QueryRow(`SELECT origin FROM database LIMIT 1`).Scan(&o)
+		db.Close()
+		if err == nil {
+			return o.String
+		}
+		if _, serr := os.Stat(path + "-wal"); serr != nil {
+			return ""
+		}
+	}
+	return ""
+}
+
+// SetOrigin replaces old by repl in the origin of a database nobody has open.
+func SetOrigin(path, old, repl string) error {
+	db, err := sql.Open("sqlite", dsn(path, false))
+	if err != nil {
+		return err
+	}
+	db.SetMaxOpenConns(1)
+	_, err = db.Exec(`UPDATE database SET origin = replace(origin, ?, ?)`, old, repl)
+	if cerr := db.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// CanonHeader is what Backup does last; for a staged copy that was changed afterwards.
+func CanonHeader(path string) error { return canonHeader(path) }

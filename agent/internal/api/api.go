@@ -19,19 +19,20 @@ import (
 )
 
 var (
-	ulidRE    = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{26}$`)
-	hex64RE   = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	accessRE  = regexp.MustCompile(`^fsa_[A-Za-z0-9_-]{43}$`)
-	refreshRE = regexp.MustCompile(`^fsr_[A-Za-z0-9_-]{43}$`)
-	deviceRE  = regexp.MustCompile(`^fsd_[A-Za-z0-9_-]{43}$`)
-	userCode  = regexp.MustCompile(`^[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$`)
+	ulidRE       = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{26}$`)
+	hex64RE      = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	accessRE     = regexp.MustCompile(`^fsa_[A-Za-z0-9_-]{43}$`)
+	refreshRE    = regexp.MustCompile(`^fsr_[A-Za-z0-9_-]{43}$`)
+	deviceRE     = regexp.MustCompile(`^fsd_[A-Za-z0-9_-]{43}$`)
+	minVersionRE = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]{1,32})?$`)
+	userCode     = regexp.MustCompile(`^[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$`)
 )
 
 func ValidULID(s string) bool   { return ulidRE.MatchString(s) }
 func ValidBlobID(s string) bool { return hex64RE.MatchString(s) }
 
 // Layers known to the server.
-var Layers = []string{"common", "firefox", "waterfox"}
+var Layers = []string{"common", "firefox", "waterfox", "chromium", "chrome", "brave", "vivaldi", "edge"}
 
 // APIError is a non-2xx answer from the server.
 type APIError struct {
@@ -39,6 +40,9 @@ type APIError struct {
 	Code   string
 	Head   *string // set on 409 commit conflicts
 	Retry  int     // interval hint on 428
+
+	// 426 agent_too_old: the oldest agent version the server accepts uploads from (DESIGN section 58).
+	MinVersion string
 
 	// 429 quota_exceeded (0.8.0): which limit, its size, how much is used, and (per-day commit limit) seconds until it resets.
 	Quota      string
@@ -51,6 +55,8 @@ func (e *APIError) Error() string {
 	switch e.Code {
 	case "quota_exceeded":
 		return e.QuotaMessage()
+	case "agent_too_old":
+		return AgentTooOldMessage
 	case "account_disabled":
 		return "the account of this device is disabled by an administrator (server returned 403 account_disabled)"
 	case "blob_conflict":
@@ -63,11 +69,14 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("server returned %d %s", e.Status, e.Code)
 }
 
+// AgentTooOldMessage is the plain-language text for a 426 agent_too_old answer (the daemon, the tray, the GUI and the CLI all say it).
+const AgentTooOldMessage = "This computer must update before it can sync changes."
+
 // QuotaMessage is the plain-language text for a quota_exceeded answer.
 func (e *APIError) QuotaMessage() string {
 	switch e.Quota {
 	case "storage_bytes":
-		return fmt.Sprintf("Storage quota reached: %s of %s. Delete old profiles or ask the administrator.", FormatBytes(e.Used), FormatBytes(e.Limit))
+		return fmt.Sprintf("Storage is full (%s of %s). Delete profiles you no longer need and choose Delete now in the list of deleted profiles, or ask your administrator for more.", FormatBytes(e.Used), FormatBytes(e.Limit))
 	case "commits_per_day":
 		s := fmt.Sprintf("Daily sync limit reached: %d syncs today.", e.Limit)
 		if e.RetryAfter > 0 {
@@ -75,7 +84,7 @@ func (e *APIError) QuotaMessage() string {
 		}
 		return s
 	case "snapshot_rows":
-		return "Snapshot limit reached for this account. Delete old profiles or ask the administrator."
+		return "Snapshot limit reached for this account. Delete profiles you no longer need and choose Delete now in the list of deleted profiles, or ask your administrator for more."
 	}
 	return "A usage limit of this account was reached. Ask the administrator."
 }
@@ -118,6 +127,9 @@ func FormatWait(sec int) string {
 	return "a minute"
 }
 
+// tokenExchangeTimeout bounds POST /api/token independently of the caller's context (see refresh).
+var tokenExchangeTimeout = 60 * time.Second
+
 // IsAccountDisabled reports a 403 account_disabled from any device route or /api/token. The caller
 // must stop and say so; retrying cannot help until an administrator enables the account again.
 func IsAccountDisabled(err error) bool {
@@ -125,11 +137,26 @@ func IsAccountDisabled(err error) bool {
 	return errors.As(err, &ae) && ae.Status == 403 && ae.Code == "account_disabled"
 }
 
+// IsAgentTooOld reports a 426 agent_too_old answer to an upload: the server wants a newer agent for commits (reads
+// still work). The caller checks for an update at once and stops retrying the upload until it ran.
+// It is not an account problem, so IsAccountDisabled is false for it.
+func IsAgentTooOld(err error) bool {
+	var ae *APIError
+	return errors.As(err, &ae) && ae.Status == 426 && ae.Code == "agent_too_old"
+}
+
 // IsCode reports an APIError with this status and code.
 func IsCode(err error, status int, code string) bool {
 	var ae *APIError
 	return errors.As(err, &ae) && ae.Status == status && ae.Code == code
 }
+
+// ErrTokenReuse: the server saw an old refresh token again and revoked this device.
+var ErrTokenReuse = errors.New("the server revoked this device (refresh token reuse); connect this computer again: foxsync enroll")
+
+// IsRejected reports that the server no longer accepts this computer's login: it was revoked or removed from the
+// account. Only a new approval helps.
+func IsRejected(err error) bool { return errors.Is(err, ErrTokenReuse) || IsStatus(err, 401) }
 
 func IsStatus(err error, status int) bool {
 	var ae *APIError
@@ -204,12 +231,14 @@ func (c *Client) raw(ctx context.Context, method, p string, body []byte, ctype, 
 	if bearer != "" {
 		req.Header.Set("authorization", "Bearer "+bearer)
 	}
-	req.Header.Set("user-agent", "foxsync-agent/0")
+	SetClientHeaders(req)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
+	noteTarget(resp.Header)
+	noteDate(resp.Header)
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResp+1))
 	if err != nil {
 		return resp.StatusCode, nil, err
@@ -230,11 +259,16 @@ func parseErr(status int, data []byte) *APIError {
 		Limit      int64  `json:"limit"`
 		Used       int64  `json:"used"`
 		RetryAfter int    `json:"retry_after"`
+
+		MinVersion string `json:"min_version"`
 	}
 	_ = json.Unmarshal(data, &e)
 	ae := &APIError{Status: status, Code: e.Error, Retry: e.Interval}
 	if e.Error == "quota_exceeded" && len(e.Quota) <= 32 {
 		ae.Quota, ae.Limit, ae.Used, ae.RetryAfter = e.Quota, e.Limit, e.Used, e.RetryAfter
+	}
+	if e.Error == "agent_too_old" && len(e.MinVersion) <= 48 && minVersionRE.MatchString(e.MinVersion) {
+		ae.MinVersion = e.MinVersion
 	}
 	if ae.Code == "" || len(ae.Code) > 64 {
 		ae.Code = "error"
@@ -273,14 +307,19 @@ func (c *Client) accessToken(ctx context.Context, force bool, stale string) (str
 		return "", errors.New("stored refresh token is malformed")
 	}
 	body, _ := json.Marshal(map[string]string{"refresh_token": rt})
-	status, data, err := c.raw(ctx, "POST", "/api/token", body, "application/json", "", 1<<16)
+	// The exchange spends the stored refresh token on the server. If the caller's context ended after the server rotated
+	// it but before the new one reached disk, the next refresh would reuse a spent token and the server would revoke the
+	// device. So the exchange is not cut short by the caller (a short status timeout, Ctrl-C): it has its own limit.
+	tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tokenExchangeTimeout)
+	defer cancel()
+	status, data, err := c.raw(tctx, "POST", "/api/token", body, "application/json", "", 1<<16)
 	if err != nil {
 		return "", err
 	}
 	if status != 200 {
 		ae := parseErr(status, data)
 		if ae.Code == "token_reuse_detected" {
-			return "", errors.New("the server revoked this device (refresh token reuse); re-enroll with foxsync enroll")
+			return "", ErrTokenReuse
 		}
 		return "", ae
 	}
@@ -381,14 +420,38 @@ func (c *Client) jsonCall(ctx context.Context, method, p string, in any, out any
 // ---- public ----
 
 func (c *Client) Policy(ctx context.Context) ([]byte, error) {
-	status, data, err := c.raw(ctx, "GET", "/policy", nil, "", "", 1<<20)
+	b, _, err := c.PolicySigned(ctx)
+	return b, err
+}
+
+// PolicySigned is GET /policy: the exact body and the detached release-key signature the server sent along
+// (x-foxsync-policy-sig, base64; "" when it sent none).
+func (c *Client) PolicySigned(ctx context.Context) ([]byte, string, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", c.endpoint("/policy"), nil)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	if status != 200 {
-		return nil, parseErr(status, data)
+	SetClientHeaders(req)
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, "", err
 	}
-	return data, nil
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20+1))
+	if err != nil {
+		return nil, "", err
+	}
+	if len(data) > 1<<20 {
+		return nil, "", errors.New("response too large")
+	}
+	if resp.StatusCode != 200 {
+		return nil, "", parseErr(resp.StatusCode, data)
+	}
+	sig := strings.TrimSpace(resp.Header.Get("x-foxsync-policy-sig"))
+	if len(sig) > 256 {
+		sig = ""
+	}
+	return data, sig, nil
 }
 
 type EnrollStart struct {
@@ -483,9 +546,24 @@ type Me struct {
 	Keys []WrappedKey `json:"keys"`
 }
 
+// maxHeld is how many key ids one request names (the server's limit).
+const maxHeld = 100
+
 func (c *Client) Me(ctx context.Context) (*Me, error) {
 	var m Me
-	if _, err := c.jsonCall(ctx, "GET", "/api/me", nil, &m, 200); err != nil {
+	// The ids of the keys held here go along, an empty list too: the server takes a computer that never said for one that
+	// may have any key, and "start over" refuses (DESIGN section 93). No key material.
+	path := "/api/me"
+	if h, ok := c.Store.(interface{ HeldKeyIDs() ([]string, bool) }); ok {
+		if ids, known := h.HeldKeyIDs(); known {
+			more := ""
+			if len(ids) > maxHeld {
+				ids, more = ids[:maxHeld], "&more=1"
+			}
+			path += "?held=" + url.QueryEscape(strings.Join(ids, ",")) + more
+		}
+	}
+	if _, err := c.jsonCall(ctx, "GET", path, nil, &m, 200); err != nil {
 		return nil, err
 	}
 	if !ulidRE.MatchString(m.Device.ID) {
@@ -512,6 +590,22 @@ type Profile struct {
 	Name  string             `json:"name"`
 	Heads map[string]*string `json:"heads"`
 	KeyID string             `json:"key_id"`
+	// Family: "gecko" (Firefox, Waterfox) or "chromium"; an older server sends none (= gecko).
+	Family string `json:"family,omitempty"`
+}
+
+// FamilyOf is the browser family of the profile: what the server says, else what its layers say (an older server sends
+// no family). A profile that has no browser layer yet counts as the Firefox family.
+func (p Profile) FamilyOf() string {
+	if p.Family == "chromium" {
+		return "chromium"
+	}
+	for _, b := range []string{"chromium", "chrome", "brave", "vivaldi", "edge"} {
+		if h := p.Heads[b]; h != nil && *h != "" {
+			return "chromium"
+		}
+	}
+	return "gecko"
 }
 
 func (c *Client) ListProfiles(ctx context.Context) ([]Profile, error) {
@@ -534,6 +628,11 @@ type DeletedProfile struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	DeletedAt int64  `json:"deleted_at"` // unix ms
+	// Gone: removed for good (DESIGN section 93). No name, nothing to bring back; listed so that a computer that still
+	// has it linked learns of the delete. Leave these out of any list a person sees.
+	Gone bool `json:"gone,omitempty"`
+	// RemoveAt: when the server removes it for good (unix ms; 0 from an older server).
+	RemoveAt int64 `json:"remove_at,omitempty"`
 }
 
 // ListDeletedProfiles lists the account's soft deleted profiles (read only; only the signed-in user can delete or undo).
@@ -554,9 +653,12 @@ func (c *Client) ListDeletedProfiles(ctx context.Context) ([]DeletedProfile, err
 }
 
 // CreateProfile makes a logical profile. keyID "" uses the account's primary key (the server's default).
-func (c *Client) CreateProfile(ctx context.Context, name, keyID string) (*Profile, error) {
+func (c *Client) CreateProfile(ctx context.Context, name, keyID, family string) (*Profile, error) {
 	var p Profile
 	body := map[string]string{"name": name}
+	if family == "chromium" {
+		body["family"] = family
+	}
 	if keyID != "" {
 		body["key_id"] = keyID
 	}
@@ -797,6 +899,29 @@ func (c *Client) PutVariants(ctx context.Context, v []VariantReport) error {
 	return err
 }
 
+// BaseReport is one snapshot this computer holds as the base of a layer of a profile.
+type BaseReport struct {
+	ProfileID  string `json:"profile_id"`
+	Layer      string `json:"layer"`
+	SnapshotID string `json:"snapshot_id"`
+}
+
+// MaxBaseReports is the most entries the server takes in one PutBases.
+const MaxBaseReports = 500
+
+// PutBases replaces the set of bases this computer reports; the server's retention never prunes them. An older
+// server answers 404 or 405 (see IsBasesUnsupported).
+func (c *Client) PutBases(ctx context.Context, b []BaseReport) error {
+	if b == nil {
+		b = []BaseReport{}
+	}
+	_, err := c.jsonCall(ctx, "PUT", "/api/bases", map[string]any{"bases": b}, nil, 200)
+	return err
+}
+
+// IsBasesUnsupported reports that the server does not know PUT /api/bases (an older server).
+func IsBasesUnsupported(err error) bool { return IsStatus(err, 404) || IsStatus(err, 405) }
+
 // Overview is the metadata overview (profiles with layer heads, devices with reported variants).
 // The raw JSON is passed through to the GUI untouched.
 func (c *Client) Overview(ctx context.Context) (json.RawMessage, error) {
@@ -864,6 +989,21 @@ func (c *Client) SyncConfig(ctx context.Context) (*SyncConfig, error) {
 		return nil, err
 	}
 	return &out, nil
+}
+
+// RequestSync asks every computer of the account to sync at its next poll and returns the request's stamp.
+// Leave removes this computer from the account: the server revokes its own login.
+func (c *Client) Leave(ctx context.Context) error {
+	_, err := c.jsonCall(ctx, "DELETE", "/api/devices/me", nil, nil, 200)
+	return err
+}
+
+func (c *Client) RequestSync(ctx context.Context) (int64, error) {
+	var out struct {
+		At int64 `json:"sync_requested_at"`
+	}
+	_, err := c.jsonCall(ctx, "POST", "/api/sync-request", map[string]any{}, &out, 201)
+	return out.At, err
 }
 
 // PutSettings changes account settings. A field left out of the map is kept; JSON null resets it.

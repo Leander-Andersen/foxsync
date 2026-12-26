@@ -402,3 +402,28 @@ func TestParseCategories(t *testing.T) {
 		t.Error("unknown category accepted")
 	}
 }
+
+// Copying settings with the add-ons takes a password manager's XPI and none of its data (DESIGN section 61).
+func TestPasswordManagerDataIsNotCopied(t *testing.T) {
+	src, tgt, bk := fixture(t)
+	const id = "keepassxc-browser@keepassxc.org"
+	write(t, src, "extensions/"+id+".xpi", "PK-fake-xpi")
+	write(t, src, "extensions.json", `{"addons":[{"id":"`+id+`","type":"extension","active":true,"location":"app-profile"}]}`)
+	secrets := []string{
+		"storage/default/moz-extension+++aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa/idb/a.sqlite",
+		"browser-extension-data/" + id + "/storage.js", "storage-sync-v2.sqlite",
+	}
+	for _, rel := range secrets {
+		write(t, src, rel, "SECRET")
+	}
+	write(t, tgt, "browser-extension-data/"+id+"/storage.js", "MINE")
+	if _, err := Run(Profile{Path: src, Family: "firefox"}, []Profile{{Path: tgt, Family: "firefox"}}, opts(bk, false, allCats()...)); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(tgt, "extensions/"+id+".xpi") {
+		t.Error("the add-on was not copied")
+	}
+	if exists(tgt, "storage") || exists(tgt, "storage-sync-v2.sqlite") || read(t, tgt, "browser-extension-data/"+id+"/storage.js") != "MINE" {
+		t.Error("add-on data was copied")
+	}
+}

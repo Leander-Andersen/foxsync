@@ -12,9 +12,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
-	"syscall"
+	"sync"
 	"time"
 
 	"filippo.io/age"
@@ -23,6 +24,7 @@ import (
 	"foxsync/internal/discover"
 	"foxsync/internal/fsutil"
 	"foxsync/internal/paths"
+	"foxsync/internal/platform"
 )
 
 type Mapping struct {
@@ -59,6 +61,11 @@ type Config struct {
 	// these are listed in the browser's profile list again by themselves when they drop out of it; any other
 	// linked folder may have been removed on purpose (DESIGN section 27).
 	OwnedDirs []string `json:"owned_dirs,omitempty"`
+	// AccountID and AccountName are the account the linked profiles belong to. AccountCheck is set by a new approval
+	// while profiles are linked: nothing syncs until the approving account was compared with it (DESIGN section 91).
+	AccountID    string `json:"account_id,omitempty"`
+	AccountName  string `json:"account_name,omitempty"`
+	AccountCheck bool   `json:"account_check,omitempty"`
 }
 
 // MarkOwned records that foxsync made or registered the profile folder dir.
@@ -107,7 +114,10 @@ func (c *Config) SetMapping(m Mapping) {
 	c.Mappings = append(c.Mappings, m)
 }
 
-type State struct{ Env paths.Env }
+type State struct {
+	Env       paths.Env
+	manifests sync.Map // snapshot id -> its manifest (manifestof.go)
+}
 
 func Open() (*State, error) {
 	env, err := paths.Resolve()
@@ -369,6 +379,43 @@ func (r *RefreshStore) Save(token string) error {
 
 func (r *RefreshStore) Lock() (func(), error) { return r.s.flock("refresh.lock", true) }
 
+// HeldKeyIDs are the keys of this computer's keyring, by id only, newest first (see api.Client.Me). ok false: the
+// keyring cannot be read, so nothing is known about it.
+func (r *RefreshStore) HeldKeyIDs() (ids []string, ok bool) {
+	ring, err := r.s.Keyring()
+	if err != nil {
+		return nil, false
+	}
+	for id := range ring {
+		ids = append(ids, id)
+	}
+	slices.SortFunc(ids, func(a, b string) int { return strings.Compare(b, a) })
+	return ids, true
+}
+
+// RefreshStoreFor is RefreshStore for a client of one server: once this computer's login belongs to another address,
+// that client can no longer read it, so a login is never sent to a server it was not made for.
+func (s *State) RefreshStoreFor(server string) *BoundStore {
+	return &BoundStore{RefreshStore{s}, server}
+}
+
+// BoundStore is a RefreshStore that only reads the login while it belongs to Server.
+type BoundStore struct {
+	RefreshStore
+	Server string
+}
+
+func (r *BoundStore) Load() (string, error) {
+	c, err := r.s.LoadConfig()
+	if err != nil {
+		return "", err
+	}
+	if c.Server != r.Server {
+		return "", errors.New("this computer's login belongs to another server address now")
+	}
+	return r.RefreshStore.Load()
+}
+
 // Flock takes an exclusive advisory lock on a file in the data dir. When wait is false and the
 // lock is held, it returns ErrLocked.
 var ErrLocked = errors.New("locked by another foxsync process")
@@ -381,22 +428,37 @@ func (s *State) flock(name string, wait bool) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	how := syscall.LOCK_EX
-	if !wait {
-		how |= syscall.LOCK_NB
-	}
-	if err := syscall.Flock(int(f.Fd()), how); err != nil {
+	if err := platform.LockFile(f, wait); err != nil {
 		f.Close()
-		if err == syscall.EWOULDBLOCK {
+		if errors.Is(err, platform.ErrWouldBlock) {
 			return nil, ErrLocked
 		}
 		return nil, err
 	}
-	return func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, nil
+	return func() { platform.UnlockFile(f); f.Close() }, nil
 }
 
 // TryLock is used to keep two sync runs (or a daemon and a CLI) from racing.
 func (s *State) TryLock(name string) (func(), error) { return s.flock(name, false) }
+
+// InstanceWait is how long a program that may run only once waits for its lock.
+const InstanceWait = 5 * time.Second
+
+// InstanceLock takes the lock of a program that may run only once. Held once does not mean that another one runs:
+// Windows frees the locks of a process a moment after it ended (up to 25 ms seen), and the tray, the GUI and the
+// installer take daemon.lock for an instant to see whether it is free. A background sync that restarted itself after an
+// update and gave up at the first try was gone (DESIGN section 71). stop (nil = never) ends the wait with ErrLocked.
+func (s *State) InstanceLock(name string, wait time.Duration, stop func() bool) (func(), error) {
+	for end := time.Now().Add(wait); ; time.Sleep(50 * time.Millisecond) {
+		if stop != nil && stop() {
+			return nil, ErrLocked
+		}
+		unlock, err := s.TryLock(name)
+		if !errors.Is(err, ErrLocked) || !time.Now().Before(end) {
+			return unlock, err
+		}
+	}
+}
 
 // ---- per (profile, layer) maps ----
 
@@ -486,7 +548,11 @@ func (s *State) Base(pid, layer string) (string, error) {
 }
 
 func (s *State) SetBase(pid, layer, sid string) error {
-	return s.updateKV("bases.json", func(m kv) { m[key(pid, layer)] = sid })
+	s.DropFolded(pid, layer) // a real base replaces whatever was folded against the old one (DESIGN section 55)
+	return s.updateKV("bases.json", func(m kv) {
+		m[key(pid, layer)] = sid
+		s.setManifest(m, key(pid, layer), sid)
+	})
 }
 
 // Pulled is the remote head snapshot that has been downloaded (not applied) for (profile, layer).
@@ -621,6 +687,15 @@ func (s *State) Time(kind, mappingKey string) int64 {
 
 func (s *State) SetTime(kind, mappingKey string, ms int64) error {
 	return s.updateKV("times.json", func(m kv) { m[kind+"/"+mappingKey] = fmt.Sprint(ms) })
+}
+
+// SetTimes records the same time under several "kind/key" names in one write.
+func (s *State) SetTimes(ms int64, names ...string) error {
+	return s.updateKV("times.json", func(m kv) {
+		for _, n := range names {
+			m[n] = fmt.Sprint(ms)
+		}
+	})
 }
 
 // ---- daemon log (content-free key=value lines) ----

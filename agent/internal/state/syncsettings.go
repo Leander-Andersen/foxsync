@@ -34,6 +34,9 @@ func (s *State) LoadSyncSettings() SyncSettingsCache {
 }
 
 func (s *State) SaveSyncSettings(v SyncSettingsCache) error {
+	if s.AccountPaused() && !v.Paused {
+		_ = s.SetTime("resume", "device", time.Now().UnixMilli())
+	}
 	b, _ := json.Marshal(v)
 	return s.writeSecret(syncSettingsFile, append(b, '\n'))
 }

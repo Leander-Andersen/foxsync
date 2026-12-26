@@ -8,7 +8,9 @@ Cloudflare Worker, with a profile manager. Linux-first.
 - `policy/`: what gets synced, and to which layer
 - `docs/DESIGN.md`: design
 
-Passwords, cookies and sessions are never synced.
+The browser's saved passwords, cookies and sessions are never synced. Password managers, authenticators,
+crypto wallets and VPN add-ons are synced without their data, so you sign in to them once on each computer.
+Settings an add-on keeps in the browser's own sync storage (`storage.sync`) still sync.
 
 ## Install
 
@@ -21,8 +23,37 @@ POSIX sh, no root. It downloads the static agent to `~/.local/bin/foxsync`, veri
 and a key fingerprint; approve the code in the web app. The agent then runs as a systemd user
 service (or cron / autostart) and keeps itself up to date from signed releases (`foxsync update`).
 
+On Windows (64-bit), in PowerShell, per user and without administrator rights:
+
+```powershell
+irm https://foxsync.isame12.no/install.ps1 | iex
+```
+
+It verifies the same signed manifest, installs to `%LOCALAPPDATA%\foxsync`, registers a Task Scheduler task that starts
+the agent at logon and opens the GUI. The program is not code-signed (see docs/DESIGN.md section 52).
+
 Useful commands: `foxsync status`, `foxsync profiles`, `foxsync sync`, `foxsync update --check`,
-`foxsync version`.
+`foxsync doctor`, `foxsync version`.
+
+## Is it syncing correctly?
+
+`foxsync doctor` checks this computer and says, in plain words, what is wrong and what to do about it: the installation,
+the server and account, the linked profiles and browsers, the sync state of every part of every profile, and the
+conflicts. It changes nothing. Exit status 0: everything is fine, 1: warnings only, 2: something is wrong.
+`foxsync doctor --json` prints the same as machine-readable JSON (schema in docs/DESIGN.md section 60);
+`--profile <name>` looks at one profile.
+
+For help with a computer where foxsync does not behave, one line also looks at what the program cannot see itself (every
+copy of foxsync on PATH, what is running and how it was started, what starts it at login, the installed browsers) and
+writes a report file to paste:
+
+```sh
+curl -fsSL https://foxsync.isame12.no/doctor.sh | sh
+```
+
+```powershell
+irm https://foxsync.isame12.no/doctor.ps1 | iex
+```
 
 ## GUI
 
@@ -42,4 +73,18 @@ domain and generate your own release signing key (`agent/scripts/gen-signing-key
 `agent/internal/release/pubkey.pem` is the maintainer's public key, so agents built from this repository only accept
 updates signed by the maintainer until you replace it with yours and build your own release.
 
-Licensed under the Apache License 2.0. See [LICENSE](LICENSE).
+## License
+
+foxsync is source available, not open source. It is licensed under the
+[PolyForm Noncommercial License 1.0.0](LICENSE): you may use, change and share it for any noncommercial purpose, and
+every copy you pass on must include the license and the `Required Notice:` lines in [NOTICE](NOTICE). Commercial use
+needs a separate license from the copyright holder, Leander Thormodsrud Andersen: write to
+[support@andersen-it.no](mailto:support@andersen-it.no). This summary is not the license; the text in
+[LICENSE](LICENSE) is what applies.
+
+Versions up to and including v0.11.0-b.5 were published under the Apache License 2.0 and stay available under it.
+Bundled third-party components keep their own licenses, see [NOTICE](NOTICE).
+
+## Contributing
+
+Bug reports and suggestions are welcome as GitHub issues. Code contributions (pull requests) are not accepted for now.

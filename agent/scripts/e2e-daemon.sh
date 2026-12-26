@@ -25,17 +25,21 @@ echo "##### start the daemon on A (push every 2s while open, poll every 1s)"
 PATH=$SCR/bin:$PATH $FS daemon --tick 1s --push-every 2s --poll-every 1s 2> $LOG & DPID=$!
 wait_for 15 grep -q "engine ready" $LOG
 FOXSYNC_HOME=$HOMEA $FS daemon --tick 1s 2> $SCR/second.log & SPID=$!; wait $SPID; src=$?
-check "a second daemon exits immediately (single instance) with 0" test $src -eq 0
+check "a second daemon exits by itself (single instance) with 0" test $src -eq 0
 check "...and says so" grep -q "another daemon is running" $SCR/second.log
 
 echo "##### the browser 'starts' on A; the user edits while it runs"
 sleep 1000 & BPID=$!
+TIMES=$(find $HOMEA -name times.json | head -1)
+synct() { python3 -I -c 'import json,sys;print(int(json.load(open(sys.argv[1])).get("sync/device","0")))' "$TIMES"; }
+T0=$(synct)
 ln -s "127.0.0.1:+$BPID" $PA/lock
 wait_for 15 grep -q "browser running" $LOG
 setpref $PA/prefs.js browser.startup.homepage '"https://edited-while-open.example/"'
 wait_for 30 grep -q 'msg="pushed while running"' $LOG
 check "daemon noticed the browser running" grep -q "browser running" $LOG
 check "daemon pushed while the browser runs (online-backup snapshot)" grep -q 'msg="pushed while running"' $LOG
+check "...and that push moved the last-synced time (the tray's \"Synced hh:mm\")" test "$(synct)" -gt "$T0"
 export FOXSYNC_HOME=$HOMEB; wait_for 30 bash -c "$FS sync >/dev/null 2>&1; grep -q edited-while-open $PB/prefs.js"
 check "B received the edit made while A's browser was open" grep -q 'edited-while-open' $PB/prefs.js
 echo "##### B changes something while A's browser is still open: noticed, notified, NOT applied"

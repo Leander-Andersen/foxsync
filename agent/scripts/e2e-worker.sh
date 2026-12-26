@@ -13,15 +13,23 @@ set -eu
 D=${FOXSYNC_E2E_DIR:?set FOXSYNC_E2E_DIR}
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../worker" && pwd)"
 PORT=${FOXSYNC_E2E_PORT:-8799}
+# wrangler's own binary: going through npx costs seconds on every call
+WR="$W/node_modules/.bin/wrangler"
+export WRANGLER_SEND_METRICS=false
 tree() { local p=$1 c; for c in $(pgrep -P "$p" 2>/dev/null); do tree "$c"; done; echo "$p"; }
 case "${1:-}" in
 start|resume)
   bash "$0" stop >"${D}/stop.log" 2>&1 || true
   if [ "$1" = start ]; then   # resume keeps the previous state (for looking at a finished scenario)
-    rm -rf "$D/wstate"; mkdir -p "$D/wstate/v3/do/foxsync-ProfileDO"   # workerd does not create the DO dir itself
-    (cd "$W" && npx wrangler d1 migrations apply DB --local --persist-to "$D/wstate" >/dev/null 2>&1)
+    rm -rf "$D/wstate"
+    if [ -n "${FOXSYNC_E2E_TEMPLATE:-}" ] && [ -d "$FOXSYNC_E2E_TEMPLATE" ]; then
+      cp -a "$FOXSYNC_E2E_TEMPLATE" "$D/wstate"   # a migrated, empty state made once per run (e2e-all.sh)
+    else
+      mkdir -p "$D/wstate/v3/do/foxsync-ProfileDO"   # workerd does not create the DO dir itself
+      (cd "$W" && "$WR" d1 migrations apply DB --local --persist-to "$D/wstate" >/dev/null 2>&1)
+    fi
   fi
-  (cd "$W" && nohup npx wrangler dev --port "$PORT" --inspector-port "$((PORT+100))" --ip 127.0.0.1 --persist-to "$D/wstate" --local-upstream 127.0.0.1:$PORT --var DEV_BYPASS_ACCESS:true --var BOOTSTRAP_ADMINS:dev@localhost ${FOXSYNC_E2E_EXTRA_VARS:-} >"$D/wrangler.log" 2>&1 </dev/null &
+  (cd "$W" && nohup "$WR" dev --port "$PORT" --inspector-port "$((PORT+100))" --ip 127.0.0.1 --persist-to "$D/wstate" --local-upstream 127.0.0.1:$PORT --var DEV_BYPASS_ACCESS:true --var DEV_BYPASS_LOCAL_ONLY:this-is-a-local-dev-server --var ACCESS_AUD: --var BOOTSTRAP_ADMINS:dev@localhost --var ALLOW_HEAD_MOVE:this-is-a-local-test-server ${FOXSYNC_E2E_EXTRA_VARS:-} >"$D/wrangler.log" 2>&1 </dev/null &
    echo $! >"$D/wrangler.pid") >/dev/null 2>&1
   for i in $(seq 1 150); do   # several workers starting at once (parallel e2e lanes) can take a while
     if curl -fsS "http://127.0.0.1:$PORT/policy" >/dev/null 2>&1; then

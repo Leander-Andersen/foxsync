@@ -8,6 +8,7 @@ import (
 )
 
 func TestPurgeTrash(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	trash := filepath.Join(root, "trash")
 	outside := filepath.Join(root, "outside") // must survive: reached only through links
@@ -33,14 +34,10 @@ func TestPurgeTrash(t *testing.T) {
 		_ = os.WriteFile(filepath.Join(trash, e+trashMetaSuffix), []byte("{}"), 0o600)
 	}
 	// a link inside an old entry that points outside the trash: RemoveAll must not follow it
-	if err := os.Symlink(outside, filepath.Join(trash, old, "link")); err != nil {
-		t.Fatal(err)
-	}
+	trySymlink(t, outside, filepath.Join(trash, old, "link"))
 	// an old-looking symlink entry in the trash: left alone, not followed
 	linkEntry := stamp(90*day) + "-firefox-linked"
-	if err := os.Symlink(outside, filepath.Join(trash, linkEntry)); err != nil {
-		t.Fatal(err)
-	}
+	haveLinkEntry := trySymlink(t, outside, filepath.Join(trash, linkEntry))
 	// no valid stamp: never touched however old it may be
 	odd := "notes-from-me"
 	if err := os.MkdirAll(filepath.Join(trash, odd), 0o700); err != nil {
@@ -67,7 +64,11 @@ func TestPurgeTrash(t *testing.T) {
 			t.Errorf("%s (or its sidecar) is still there", e)
 		}
 	}
-	for _, e := range []string{young, young + trashMetaSuffix, linkEntry, odd, stamp(90*day) + "-firefox-file"} {
+	stay := []string{young, young + trashMetaSuffix, odd, stamp(90*day) + "-firefox-file"}
+	if haveLinkEntry {
+		stay = append(stay, linkEntry)
+	}
+	for _, e := range stay {
 		if !exists(filepath.Join(trash, e)) {
 			t.Errorf("%s was removed but must stay", e)
 		}
@@ -78,11 +79,10 @@ func TestPurgeTrash(t *testing.T) {
 
 	// the trash directory itself being a link: nothing happens
 	link := filepath.Join(root, "trashlink")
-	if err := os.Symlink(trash, link); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := PurgeTrash(link, time.Nanosecond, now); len(got) != 0 {
-		t.Fatalf("followed the trash link: %v", got)
+	if trySymlink(t, trash, link) {
+		if got, _ := PurgeTrash(link, time.Nanosecond, now); len(got) != 0 {
+			t.Fatalf("followed the trash link: %v", got)
+		}
 	}
 	if got, err := PurgeTrash(filepath.Join(root, "missing"), day, now); err != nil || len(got) != 0 {
 		t.Fatalf("missing trash: %v %v", got, err)

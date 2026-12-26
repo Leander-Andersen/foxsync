@@ -55,6 +55,7 @@ func fakeProfilesServer(t *testing.T, deleted ...string) *api.Client {
 // A profile created a moment ago is missing from the list the daemon fetched seconds before. It must never be
 // taken for deleted (0.9.0 unlinked brand-new profiles this way): only the server's deleted list says "deleted".
 func TestNewProfileNotTakenForDeleted(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	st := &state.State{Env: paths.Env{Home: dir, ConfigDir: filepath.Join(dir, "cfg"), DataDir: filepath.Join(dir, "data")}}
 	prof := filepath.Join(dir, "p1")
@@ -76,6 +77,7 @@ func TestNewProfileNotTakenForDeleted(t *testing.T) {
 // A mapping whose logical profile was deleted on the server is reported (not an abort), unlinked on the spot,
 // and recorded as a notice; the local profile folder stays untouched.
 func TestDeletedLogicalProfile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	st := &state.State{Env: paths.Env{Home: dir, ConfigDir: filepath.Join(dir, "cfg"), DataDir: filepath.Join(dir, "data")}}
 	prof := filepath.Join(dir, "p1")

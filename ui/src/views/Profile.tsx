@@ -1,10 +1,11 @@
 import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { variantRows, health, lastSync, type VRow } from "../derive";
-import { absTime, bytes, clock, familyName, plural, shortId } from "../format";
+import { absTime, bytes, clock, familyName, plural, shortId, OPEN_APP } from "../format";
+import { cutText } from "../cut";
 import { backend, go, isLocal, local, refresh, remote, toast, useAsync, useOverview, useReport, useRoute } from "../store";
 import type { BookmarkNode, Family, JobState, Layer, LayerContent, LocalMapping, ProfileInfo, Snapshot } from "../types";
-import { LAYERS } from "../types";
+import { LAYERS, familiesOf } from "../types";
 import {
   Banner,
   Chip,
@@ -25,6 +26,8 @@ import {
 } from "../ui";
 import { VariantState } from "./Overview";
 import { isActive, useQueue, useQueueFinished } from "../queue";
+import { undoDelete } from "./DeletedProfiles";
+import { EnterKeyHint } from "./RecoveryKey";
 import { AddToBrowserDialog, CopyDialog, LinkExistingDialog, UnlinkDialog } from "./Manage";
 import { SyncReportView, runSyncJob } from "../syncrun";
 
@@ -37,7 +40,7 @@ export function Profile({ id }: { id: string }) {
   // "#/profile/<id>?delete=1&from=<computer>": the local app sent the owner here to confirm a delete (DESIGN section 24).
   // The dialog opens ready, but nothing is deleted before the typed name and the explicit click.
   const route = useRoute();
-  const askedBy = route.query.get("delete") === "1" ? (route.query.get("from") ?? "").slice(0, 80) || "a computer of yours" : null;
+  const askedBy = route.query.get("delete") === "1" ? cutText(route.query.get("from") ?? "", 80) || "a computer of yours" : null;
   const askedFor = useRef("");
   useEffect(() => {
     const key = askedBy === null ? "" : route.path + "?" + route.query.toString();
@@ -51,23 +54,11 @@ export function Profile({ id }: { id: string }) {
     return (
       <Empty title={`"${gone.name}" was deleted`}>
         <p data-testid="deleted-state">
-          Deleted {absTime(gone.deleted_at!)}. It is hidden from every device and no longer syncs; the server still keeps its data{backend.canAdmin ? ", so you can undo this" : ""}. Computers that had it linked have unlinked their local copy and kept it; undoing does not link them again.
+          Deleted {absTime(gone.deleted_at!)}. It is hidden from every device and no longer syncs. The server keeps its data for 30 days{backend.canAdmin ? ", so you can undo this until then" : ""}; then it is removed for good (the day is shown under Deleted profiles on the <a href="#/">overview</a>). Computers that had it linked have unlinked their local copy and kept it; undoing does not link them again.
         </p>
         {backend.canAdmin && (
           <p>
-            <button
-              class="btn primary"
-              data-testid="undo-delete"
-              onClick={async () => {
-                try {
-                  await remote().undeleteProfile(gone.id);
-                  await refresh();
-                  toast(`"${gone.name}" is back.`);
-                } catch (e) {
-                  toast((e as Error).message, true);
-                }
-              }}
-            >
+            <button class="btn primary" data-testid="undo-delete" onClick={() => void undoDelete(gone.id, gone.name)}>
               Undo delete
             </button>{" "}
             <a href="#/">Back to all profiles</a>
@@ -88,7 +79,8 @@ export function Profile({ id }: { id: string }) {
     );
   const rows = variantRows(ov, p.id);
   const need = ov.keys?.needs.find((n) => n.profile_id === p.id);
-  const h = health(rows, p);
+  const notLinked = !!ov.notices?.some((n) => n.logical_id === p.id) && !(ov.local ?? []).some((m) => m.logical_id === p.id);
+  const h = notLinked ? { level: "warn" as const, label: "Not linked on this computer", tip: "This profile was deleted and restored. Press Link again above." } : health(rows, p);
   return (
     <>
       <PageHead title={p.name} crumbs={[{ label: "Overview", href: "#/" }, { label: p.name }]} sub={<>Created {absTime(p.created_at).slice(0, 10)}. Id <code>{p.id}</code></>}>
@@ -117,7 +109,7 @@ export function Profile({ id }: { id: string }) {
           onConfirm={async () => {
             await remote().deleteProfile(p.id);
             await refresh();
-            toast(`"${p.name}" was deleted. You can undo this from its page.`);
+            toast(`"${p.name}" was deleted. It is listed under Deleted profiles on the overview.`, false, true, { label: "Undo", run: () => void undoDelete(p.id, p.name) });
             go(`/profile/${p.id}`);
           }}
         >
@@ -134,7 +126,7 @@ export function Profile({ id }: { id: string }) {
 
       {need && (
         <Banner level="warn" title="This computer does not have this profile's encryption key">
-          The profile is encrypted with key <code>{need.key_id.slice(-8)}</code>. Syncing, restoring and reading it are skipped here until the key is shared from a device that has it (Devices, Share key) or you run <code>foxsync unlock --recovery-key -</code>.
+          The profile is encrypted with key <code>{need.key_id.slice(-8)}</code>. Syncing, restoring and reading it are skipped here until the key is shared from a device that has it (Devices, Share key), or with its recovery key: <EnterKeyHint />.
         </Banner>
       )}
       {isLocal() && !need && <LocalActions p={p} />}
@@ -191,12 +183,13 @@ function LocalActions({ p }: { p: ProfileInfo }) {
   const qdone = useQueueFinished();
   const maps = useAsync(() => local().localOverviewExtras(), [p.id, qdone]);
   const mine: LocalMapping[] = (maps.data?.local ?? []).filter((m) => m.logical_id === p.id);
-  const [open, setOpen] = useState<null | "firefox" | "waterfox">(null);
-  const [add, setAdd] = useState<null | "firefox" | "waterfox">(null);
+  const [open, setOpen] = useState<null | Family>(null);
+  const [add, setAdd] = useState<null | Family>(null);
   const [copy, setCopy] = useState(false);
   const [linkEx, setLinkEx] = useState(false);
   const [unlink, setUnlink] = useState<LocalMapping | null>(null);
   const [useLoc, setUseLoc] = useState<LocalMapping | null>(null);
+  const [pushLook, setPushLook] = useState<LocalMapping | null>(null);
   const queue = useQueue();
   const queued = (f: Family) => queue.find((i) => i.logicalId === p.id && i.family === f && isActive(i)) ?? null;
   const sync = useAction();
@@ -216,7 +209,7 @@ function LocalActions({ p }: { p: ProfileInfo }) {
           <button class="btn primary" data-testid="sync-now" onClick={runSync} disabled={sync.busy || mine.length === 0}>
             {sync.busy && <Spinner label="Syncing" />} Sync now
           </button>
-          {(["firefox", "waterfox"] as const).map((f) => {
+          {familiesOf(p).map((f) => {
             const has = mine.find((m) => m.family === f);
             return has ? (
               <button key={f} class="btn" onClick={() => setOpen(f)} aria-label={`Open in ${familyName(f)}`}>
@@ -253,6 +246,9 @@ function LocalActions({ p }: { p: ProfileInfo }) {
                   {m.guard?.flagged && <Pill level="bad">Opened with wrong browser</Pill>}
                 </span>
                 <span class="row">
+                  <button class="btn sm ghost" data-testid="push-look" onClick={() => setPushLook(m)} title="Make this copy's icon and theme the look of this profile on every computer">
+                    Push this look…
+                  </button>
                   <button class="btn sm ghost" data-testid="use-local" onClick={() => setUseLoc(m)} title="Make this computer's copy the current version on the server">
                     Use this copy…
                   </button>
@@ -281,6 +277,26 @@ function LocalActions({ p }: { p: ProfileInfo }) {
       {add && <AddToBrowserDialog p={p} family={add} onClose={() => (setAdd(null), maps.reload())} />}
       {copy && <CopyDialog p={p} onClose={() => setCopy(false)} />}
       {linkEx && <LinkExistingDialog p={p} onClose={() => (setLinkEx(false), maps.reload())} />}
+      {pushLook && (
+        <ConfirmDialog
+          title="Push this look to every computer"
+          confirmLabel="Push this look"
+          onClose={() => setPushLook(null)}
+          onConfirm={async () => {
+            const r = await local().pushLook(p.id, pushLook.family);
+            await refresh();
+            toast(r.already ? "The synced look already is this one" : `The look of ${p.name} is pushed. Every computer applies it on its next sync.`);
+          }}
+        >
+          <p>
+            The icon, the picker colours and the theme of the {familyName(pushLook.family)} profile <strong>{pushLook.local_name}</strong> become the look of <strong>{p.name}</strong> on every computer, even if another computer changed its look meanwhile.
+          </p>
+          <ul class="small">
+            <li>Nothing else is changed. The look that is replaced stays in the history.</li>
+            <li>Without this, a look that only this computer changed travels on its own; use this to settle a disagreement in your favour.</li>
+          </ul>
+        </ConfirmDialog>
+      )}
       {useLoc && (
         <ConfirmDialog
           title="Use this computer's copy"
@@ -308,10 +324,10 @@ function LocalActions({ p }: { p: ProfileInfo }) {
   );
 }
 
-function OpenDialog({ p, family, exists, onClose }: { p: ProfileInfo; family: "firefox" | "waterfox"; exists: boolean; onClose: () => void }) {
+function OpenDialog({ p, family, exists, onClose }: { p: ProfileInfo; family: Family; exists: boolean; onClose: () => void }) {
   const a = useAction();
   const [done, setDone] = useState<any>(null);
-  const other = family === "firefox" ? "Waterfox" : "Firefox";
+  const other = family === "firefox" ? "Waterfox" : family === "waterfox" ? "Firefox" : "other";
   const run = async () => {
     const r = await a.run((onP) => local().job("open", { logical_id: p.id, family }, (j: JobState) => onP(j.progress)));
     if (r) {
@@ -376,9 +392,14 @@ function OpenDialog({ p, family, exists, onClose }: { p: ProfileInfo; family: "f
 // ---------- layers ----------
 function LayersPanel({ p }: { p: ProfileInfo }) {
   const what: Record<Layer, string> = {
-    common: "Shared by both browsers",
+    common: "Shared by the browsers of this profile",
     firefox: "Firefox only",
     waterfox: "Waterfox only",
+    chromium: "Chromium only",
+    chrome: "Chrome only",
+    brave: "Brave only",
+    vivaldi: "Vivaldi only",
+    edge: "Edge only",
   };
   return (
     <section class="block" aria-label="Layers">
@@ -657,7 +678,8 @@ function RestoreDialog({ p, layer, s, onClose }: { p: ProfileInfo; layer: Layer;
   const run = async () => {
     const r = await a.run((onP) => local().job("profiles/" + p.id + "/restore", { path: chosen, snapshot: s.id, confirm: s.id }, (j: JobState) => onP(j.progress)));
     if (r) {
-      toast(`Restored. Backup saved as ${r.backup}.`);
+      const kept = (r.kept as string[] | null) ?? [];
+      toast(`Restored. Backup saved as ${r.backup}.` + (kept.length ? ` Not replaced, kept as on this computer: ${kept.join(", ")}.` : ""));
       refresh();
       onClose();
     }
@@ -711,7 +733,7 @@ function RemoteContentNote() {
         <h2>Contents</h2>
       </header>
       <Banner level="info" title="The web app cannot read profile content">
-        Everything is end-to-end encrypted, so the server (and this page) only sees ids, sizes and times. To inspect preferences, bookmarks and extensions, run <code>foxsync ui</code> on one of your computers.
+        Everything is end-to-end encrypted, so the server (and this page) only sees ids, sizes and times. To inspect preferences, bookmarks and extensions, {OPEN_APP} on one of your computers.
       </Banner>
     </section>
   );

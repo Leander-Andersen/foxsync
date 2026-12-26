@@ -10,11 +10,12 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
+	"foxsync/internal/platform"
 	"foxsync/internal/state"
 )
 
@@ -98,7 +99,7 @@ func stopServer(sess *state.UISession) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	if Alive(sess) && sess.PID > 1 && sess.PID != os.Getpid() {
-		_ = syscall.Kill(sess.PID, syscall.SIGTERM)
+		_ = platform.RequestClose(sess.PID)
 		for i := 0; i < 30 && Alive(sess); i++ {
 			time.Sleep(100 * time.Millisecond)
 		}
@@ -155,7 +156,7 @@ func EnsureServer(ctx context.Context, st *state.State, exe string, extraArgs ..
 		resume = true
 		stopServer(sess) // it runs another version than this program: replace it, on the same port and session
 	}
-	if !strings.HasPrefix(exe, "/") {
+	if !filepath.IsAbs(exe) { // not a "/" prefix: C:\... on Windows (the tray could not open the GUI there)
 		return "", errors.New("need the absolute path of the foxsync binary")
 	}
 	args := []string{"ui", "--no-open"}
@@ -170,7 +171,7 @@ func EnsureServer(ctx context.Context, st *state.State, exe string, extraArgs ..
 		cmd.Stderr = lf
 		defer lf.Close()
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	platform.Detach(cmd)
 	if err := cmd.Start(); err != nil {
 		return "", fmt.Errorf("start the GUI server: %w", err)
 	}
@@ -201,7 +202,7 @@ func HasDisplay() bool {
 	if NoBrowser() {
 		return false
 	}
-	return os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
+	return hasDisplay()
 }
 
 // OpenBrowser opens url with xdg-open, detached. It returns false (and does nothing) without a display
@@ -210,11 +211,10 @@ func OpenBrowser(target string) bool {
 	if NoBrowser() || !HasDisplay() {
 		return false
 	}
-	p, err := exec.LookPath("xdg-open")
+	c, err := OpenCommand(target)
 	if err != nil {
 		return false
 	}
-	c := exec.Command(p, target)
 	c.Stdin, c.Stdout, c.Stderr = nil, nil, nil
 	if c.Start() != nil {
 		return false

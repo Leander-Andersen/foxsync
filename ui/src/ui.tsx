@@ -157,25 +157,43 @@ export function Time({ ms, prefix }: { ms: number | null | undefined; prefix?: s
   );
 }
 
-/** A small button that copies `text` to the clipboard and shows "Copied" for a moment. */
-export function CopyButton({ text, label = "Copy", what }: { text: string; label?: string; what?: string }) {
+/** Puts text on the clipboard. A content blocker can switch the modern call off, so the older one is tried as well. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const t = document.createElement("textarea");
+    t.value = text;
+    t.setAttribute("readonly", "");
+    t.style.cssText = "position:fixed;opacity:0";
+    const had = document.activeElement as HTMLElement | null;
+    (had?.closest("dialog") ?? document.body).appendChild(t);
+    t.select();
+    try {
+      return document.execCommand("copy");
+    } catch {
+      return false;
+    } finally {
+      t.remove();
+      had?.focus();
+    }
+  }
+}
+
+/** A button that copies `text` to the clipboard and says "Copied" for a moment, or that it did not work. */
+export function CopyButton({ text, label = "Copy", what, size = " sm" }: { text: string; label?: string; what?: string; size?: "" | " sm" }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
   const copy = async () => {
-    let ok = false;
-    try {
-      await navigator.clipboard.writeText(text);
-      ok = true;
-    } catch {
-      /* clipboard blocked: the text stays selectable next to the button */
-    }
+    const ok = await copyText(text);
     setState(ok ? "copied" : "failed");
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => setState("idle"), 2500);
   };
   return (
-    <button type="button" class={"btn sm copybtn" + (state === "copied" ? " done" : "")} onClick={copy} aria-label={what ? `${label} ${what}` : label} data-testid="copy-btn">
+    <button type="button" class={"btn" + size + " copybtn" + (state === "copied" ? " done" : "")} onClick={copy} aria-label={what ? `${label} ${what}` : label} data-testid="copy-btn">
       {state === "copied" ? <IconCheck /> : null}
       <span aria-live="polite">{state === "copied" ? "Copied" : state === "failed" ? "Copy failed, select it by hand" : label}</span>
     </button>
@@ -188,6 +206,51 @@ export function CommandBox({ cmd, what = "command" }: { cmd: string; what?: stri
     <div class="cmdbox" data-testid="cmdbox">
       <code>{cmd}</code>
       <CopyButton text={cmd} what={"the " + what} />
+    </div>
+  );
+}
+
+export type InstallOS = "linux" | "windows";
+
+/** The system the browser runs on, for the install tab to start on (the page is often opened on the new computer). */
+export function guessOS(ua: string = typeof navigator === "undefined" ? "" : navigator.userAgent): InstallOS {
+  return /Windows/i.test(ua) ? "windows" : "linux";
+}
+
+/** The install command for Linux or Windows, with a switch between the two. */
+export function InstallCommands({ origin, initial }: { origin: string; initial?: InstallOS }) {
+  const [os, setOS] = useState<InstallOS>(initial ?? guessOS());
+  return (
+    <div class="install" data-testid="install">
+      <div class="tabs" role="tablist" aria-label="System of the new computer">
+        {(
+          [
+            ["linux", "Linux"],
+            ["windows", "Windows"],
+          ] as [InstallOS, string][]
+        ).map(([k, label]) => (
+          <button key={k} role="tab" aria-selected={os === k} data-testid={"install-" + k} onClick={() => setOS(k)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {os === "linux" ? (
+        <>
+          <p class="small">In a terminal:</p>
+          <CommandBox cmd={`curl -fsSL ${origin}/install.sh | sh`} what="install command" />
+        </>
+      ) : (
+        <>
+          <p class="small">
+            In PowerShell (open the Start menu and type <strong>PowerShell</strong>; administrator rights are not needed):
+          </p>
+          <CommandBox cmd={`irm ${origin}/install.ps1 | iex`} what="install command" />
+          <p class="small muted">
+            Installs foxsync for your Windows user (Windows 10 or 11, 64-bit), starts it when you sign in and adds a Start
+            menu shortcut. foxsync is not code-signed yet, so Windows may name the publisher as unknown.
+          </p>
+        </>
+      )}
     </div>
   );
 }
@@ -333,6 +396,103 @@ export function ConfirmDialog(p: ConfirmProps) {
   );
 }
 
+/** How long a HoldButton must be held. */
+export const HOLD_MS = 3000;
+
+/**
+ * The button for sensitive actions: outlined red, and it acts only after being held for 3 seconds while it fills from the
+ * left. Letting go, leaving the button or losing focus cancels. Works with mouse, touch, and Space or Enter held down.
+ * Assistive technology cannot hold: its click (no pointer or key before it) asks for a second one instead.
+ */
+export function HoldButton({ label, busyLabel, onDone, class: cls = "", title }: { label: string; busyLabel?: string; onDone: () => void; class?: string; title?: string }) {
+  const [state, setState] = useState<"idle" | "holding" | "done">("idle");
+  const [hint, setHint] = useState("");
+  const timer = useRef<number | undefined>(undefined);
+  const armed = useRef(0); // when an assistive click asked for the second one
+  const physical = useRef(false); // the coming click belongs to a pointer or key press
+  const stop = () => {
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+  };
+  useEffect(() => stop, []);
+  const finish = () => {
+    stop();
+    setHint("");
+    setState("done");
+    onDone();
+  };
+  const start = () => {
+    if (state !== "idle" || timer.current !== undefined) return;
+    physical.current = true;
+    setHint("");
+    setState("holding");
+    timer.current = window.setTimeout(finish, HOLD_MS);
+  };
+  const cancel = () => {
+    if (timer.current === undefined) return;
+    stop();
+    setState("idle");
+    setHint("Hold for 3 seconds");
+    window.setTimeout(() => (physical.current = false), 50); // its click, if any, comes right after the release
+  };
+  const click = () => {
+    if (physical.current) {
+      physical.current = false;
+      return;
+    }
+    if (state !== "idle") return;
+    if (Date.now() - armed.current < 10_000) return finish();
+    armed.current = Date.now();
+    setHint("Press again to confirm");
+  };
+  const isKey = (e: KeyboardEvent) => e.key === " " || e.key === "Enter";
+  const text = state === "done" ? (busyLabel ?? label) : label;
+  return (
+    <span class="holdwrap">
+      <button
+        type="button"
+        class={`btn hold ${state} ${cls}`}
+        style={{ "--hold": `${HOLD_MS}ms` } as any}
+        title={title ?? "Hold for 3 seconds"}
+        disabled={state === "done"}
+        onPointerDown={(e: PointerEvent) => {
+          if (e.isPrimary && e.button === 0) start();
+        }}
+        onPointerUp={cancel}
+        onPointerLeave={cancel}
+        onPointerCancel={cancel}
+        onKeyDown={(e: KeyboardEvent) => {
+          if (!isKey(e)) return;
+          e.preventDefault();
+          if (!e.repeat) start();
+        }}
+        onKeyUp={(e: KeyboardEvent) => {
+          if (!isKey(e)) return;
+          e.preventDefault();
+          cancel();
+          physical.current = false;
+        }}
+        onBlur={cancel}
+        onContextMenu={(e: Event) => e.preventDefault()}
+        onClick={click}
+      >
+        <span>{text}</span>
+        <span class="hold-fill" aria-hidden="true">
+          {text}
+        </span>
+      </button>
+      <span class="hold-hint" role="status">
+        {hint}
+      </span>
+    </span>
+  );
+}
+
+/** Ends the Cloudflare Access session of this browser (web app only; the local app has no sign-in). */
+export function SignOut({ class: cls }: { class?: string }) {
+  return <HoldButton label="Sign out" busyLabel="Signing out…" class={cls} title="Hold for 3 seconds to sign out" onDone={() => window.location.assign("/cdn-cgi/access/logout")} />;
+}
+
 export function Toasts() {
   const ts = useToasts();
   return (
@@ -340,6 +500,17 @@ export function Toasts() {
       {ts.map((t) => (
         <div key={t.id} class={"toast" + (t.error ? " error" : "")} role={t.error ? "alert" : "status"}>
           <span class="tx">{t.text}</span>
+          {t.action && (
+            <button
+              class="btn sm"
+              onClick={() => {
+                dismissToast(t.id);
+                t.action!.run();
+              }}
+            >
+              {t.action.label}
+            </button>
+          )}
           <button class="x" onClick={() => dismissToast(t.id)} aria-label="Dismiss message" title="Dismiss">
             ×
           </button>

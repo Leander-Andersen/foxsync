@@ -5,13 +5,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"foxsync/internal/clipboard"
+	"foxsync/internal/textsafe"
 	_ "image/png" // fyne.io/systray decodes the PNG icons with image.Decode
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"fyne.io/systray"
@@ -20,6 +22,7 @@ import (
 	"foxsync/internal/desktop"
 	"foxsync/internal/localui"
 	"foxsync/internal/notify"
+	"foxsync/internal/platform"
 	"foxsync/internal/release"
 	"foxsync/internal/state"
 	"foxsync/internal/testknob"
@@ -51,6 +54,9 @@ var ErrNoTray = errors.New("no StatusNotifierWatcher on the session bus")
 
 // HasWatcher waits up to wait for the watcher to exist on the session bus. It never starts a bus.
 func HasWatcher(ctx context.Context, wait time.Duration) (bool, error) {
+	if runtime.GOOS == "windows" {
+		return true, nil // the notification area always exists; no StatusNotifier involved
+	}
 	if os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "" {
 		// godbus would try to autolaunch a bus; only use the standard per-user socket
 		if rd := os.Getenv("XDG_RUNTIME_DIR"); rd == "" {
@@ -119,7 +125,7 @@ func Run(ctx context.Context, o Options) error {
 	if o.WatcherWait == 0 {
 		o.WatcherWait = 45 * time.Second
 	}
-	unlock, err := o.St.TryLock("tray.lock")
+	unlock, err := o.St.InstanceLock("tray.lock", state.InstanceWait, nil)
 	if err != nil {
 		if errors.Is(err, state.ErrLocked) {
 			return nil // already running
@@ -157,29 +163,37 @@ func (r *runner) status() Status {
 	return Compute(r.o.St, time.Now(), sy, lf)
 }
 
+// addItem adds a menu entry that keeps one click while the tray is busy; systray itself drops a click nobody waits for.
+func addItem(title, tooltip string) *systray.MenuItem {
+	m := systray.AddMenuItem(title, tooltip)
+	m.ClickedCh = make(chan struct{}, 1)
+	return m
+}
+
 func (r *runner) onReady() {
 	systray.SetTitle("foxsync")
 	systray.SetOnTapped(r.openGUI)
-	line := systray.AddMenuItem("foxsync", "")
+	line := addItem("foxsync", "")
 	line.Disable()
 	systray.AddSeparator()
-	open := systray.AddMenuItem("Open foxsync", "Open the foxsync window in your browser")
-	syncNow := systray.AddMenuItem("Sync now", "Sync every linked profile now")
-	pause := systray.AddMenuItem("Pause syncing", "Stop background syncing until resumed")
-	install := systray.AddMenuItem("Update available", "Install the new foxsync version")
+	open := addItem("Open foxsync", "Open the foxsync window in your browser")
+	copyLink := addItem("Copy link to foxsync", "Copy a one-time address of the foxsync window, to open it in another browser")
+	syncNow := addItem("Sync now", "Sync every linked profile now")
+	pause := addItem("Pause syncing", "Stop background syncing until resumed")
+	install := addItem("Update available", "Install the new foxsync version")
 	install.Hide()
-	review := systray.AddMenuItem("A synced profile was deleted — review", "A synced profile was deleted from the server; open foxsync to keep or trash its local copy")
+	review := addItem("A synced profile was deleted — review", "A synced profile was deleted from the server; open foxsync to keep or trash its local copy")
 	review.Hide()
-	keyReview := systray.AddMenuItem("An unconfirmed key was offered — review", "The server offered an encryption key this computer does not trust; open foxsync to compare its check code")
+	keyReview := addItem("An unconfirmed key was offered — review", "The server offered an encryption key this computer does not trust; open foxsync to compare its check code")
 	keyReview.Hide()
 	// computers waiting for this computer's key (a few slots; the GUI lists them all)
 	var shares [3]*systray.MenuItem
 	for i := range shares {
-		shares[i] = systray.AddMenuItem("Share key…", "Open foxsync's Devices page to share the encryption key")
+		shares[i] = addItem("Share key…", "Open foxsync's Devices page to share the encryption key")
 		shares[i].Hide()
 	}
 	systray.AddSeparator()
-	quit := systray.AddMenuItem("Quit tray", "Remove this icon (syncing keeps running)")
+	quit := addItem("Quit tray", "Remove this icon (syncing keeps running)")
 
 	var lastKind, lastLine, lastPause, lastOffer, lastWaiting string
 	reviewShown, keyReviewShown := false, false
@@ -269,6 +283,15 @@ func (r *runner) onReady() {
 			lastWaiting = wkey
 		}
 		r.notifyWaiting(waiting)
+		if r.o.St.TakeRejectedNotice() {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				if _, err := notify.Send(ctx, "foxsync: this computer was removed from the account", "Nothing syncs here any more. Open foxsync to connect it again; its profiles stay.", 15*time.Second); err != nil {
+					fmt.Fprintf(r.o.Log, "tray: no desktop notification: %v\n", err)
+				}
+			}()
+		}
 		if s.Kind == KindSyncing || s.Kind == KindSetup {
 			syncNow.Disable()
 		} else {
@@ -298,10 +321,16 @@ func (r *runner) onReady() {
 		for {
 			select {
 			case <-tk.C:
+				if stopRequested(r.o.St) {
+					systray.Quit()
+					return
+				}
 				r.checkBinary()
 				r.maybeEnsure()
 			case <-open.ClickedCh:
 				r.openGUI()
+			case <-copyLink.ClickedCh:
+				r.copyGUILink()
 			case <-syncNow.ClickedCh:
 				r.syncNow()
 			case <-install.ClickedCh:
@@ -342,6 +371,7 @@ func (r *runner) installUpdate() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, r.o.Exe, "update")
+		platform.NoWindow(cmd)
 		var so, se bytes.Buffer
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, &so, &se
 		err := cmd.Run()
@@ -350,6 +380,7 @@ func (r *runner) installUpdate() {
 			nctx, ncancel := context.WithTimeout(context.Background(), 3*time.Second)
 			_, _ = notify.Send(nctx, "foxsync: updated", "The new version is installed.", 6*time.Second)
 			ncancel()
+			notify.Settle() // on Windows the notification would end with this process
 			if RestartSelf != nil {
 				RestartSelf(r.o.Exe)
 			}
@@ -375,7 +406,7 @@ func oneLine(s string) string {
 	l := strings.Split(strings.TrimSpace(s), "\n")
 	s = strings.TrimSpace(l[len(l)-1])
 	if len(s) > 240 {
-		s = s[:240] + "…"
+		s = textsafe.Cut(s, 240) + "…"
 	}
 	return s
 }
@@ -437,7 +468,7 @@ func (r *runner) relaunch() {
 	}
 	cmd := exec.Command(r.o.Exe, "tray")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	platform.Detach(cmd)
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintf(r.o.Log, "tray: could not restart itself (%v); quit the tray and start it again\n", err)
 		if u, lerr := r.o.St.TryLock("tray.lock"); lerr == nil {
@@ -507,6 +538,33 @@ func (r *runner) openGUIAt(route string) {
 	}()
 }
 
+// copyGUILink is openGUIAt without the browser: it copies a one-time address valid for five minutes to the
+// clipboard, to paste into another browser, and says so in a notification (with the address itself when copying
+// is impossible).
+func (r *runner) copyGUILink() {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if _, err := localui.EnsureServer(ctx, r.o.St, r.o.Exe); err != nil {
+			fmt.Fprintf(r.o.Log, "tray: cannot start the GUI: %v\n", err)
+			return
+		}
+		url, err := localui.LaunchURLLong(ctx, r.o.St, "")
+		if err != nil {
+			fmt.Fprintf(r.o.Log, "tray: cannot start the GUI: %v\n", err)
+			return
+		}
+		body := "Link copied: paste it into any browser on this computer. It works once, within 5 minutes."
+		if err := clipboard.Copy(url); err != nil {
+			fmt.Fprintf(r.o.Log, "tray: could not copy the link: %v\n", err)
+			body = "The link could not be copied. Open this address in any browser on this computer; it works once, within 5 minutes: " + url
+		}
+		nctx, ncancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer ncancel()
+		_, _ = notify.Send(nctx, "foxsync", body, 10*time.Second)
+	}()
+}
+
 // syncNow runs `foxsync sync` (every linked profile, exactly the CLI command) in the background. While it runs
 // the icon shows "Syncing…"; afterwards the status line says "Synced hh:mm" (or the error) and a desktop
 // notification reports the result. Only this user-triggered sync notifies, never the daemon's own cycles.
@@ -522,6 +580,7 @@ func (r *runner) syncNow() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, r.o.Exe, "sync")
+		platform.NoWindow(cmd) // on Windows a console window would flash for the whole sync
 		var so, se bytes.Buffer
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, &so, &se
 		err := cmd.Run()
@@ -565,7 +624,7 @@ func Report(stdout, stderr string, err error, now time.Time) (title, body string
 		msg = err.Error()
 	}
 	if len(msg) > 240 {
-		msg = msg[:240] + "…"
+		msg = textsafe.Cut(msg, 240) + "…"
 	}
 	return "foxsync: sync did not finish", msg
 }

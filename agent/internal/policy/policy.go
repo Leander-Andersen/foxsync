@@ -67,6 +67,10 @@ type Policy struct {
 	// `foxsync update` still works). Absent = true.
 	AutoUpdate *bool  `json:"auto_update,omitempty"`
 	Rules      []Rule `json:"rules"`
+	// ChromiumRules classify the files and settings of Chromium-family profiles (DESIGN section 53). A separate list,
+	// so that the Firefox rules and their order are untouched and 0.10.x agents (which ignore unknown fields) keep
+	// reading the policy. Rule kinds are "file" and "pref"; what no rule matches is excluded.
+	ChromiumRules []Rule `json:"chromium_rules,omitempty"`
 }
 
 // AutoUpdateEnabled reports whether the daemon may self-update (default true).
@@ -104,6 +108,9 @@ func Parse(b []byte) (*Policy, error) {
 	}
 	if len(p.Rules) == 0 || len(p.Rules) > 5000 {
 		return nil, errors.New("policy: bad rule count")
+	}
+	if err := p.compileChromium(); err != nil {
+		return nil, err
 	}
 	for i := range p.Rules {
 		r := &p.Rules[i]
@@ -273,15 +280,57 @@ func (p *Policy) first(kind, s string) (*Rule, int) {
 }
 
 // ClassifyFile classifies a profile-relative slash path. Hard exclusions win over the policy;
-// files no rule matches are native.
+// files no rule matches are not synced.
 func (p *Policy) ClassifyFile(rel string) Result {
-	if HardExcluded(rel) {
+	if PasswordManagerPath(rel) {
+		return Result{Target: Exclude}
+	}
+	return p.ClassifyForBackup(rel)
+}
+
+// ClassifyForBackup is ClassifyFile without the exclusion of password manager data (section 61): the copy taken before
+// a restore stays on this computer, so it holds that data too. Never use it for anything that is uploaded.
+func (p *Policy) ClassifyForBackup(rel string) Result {
+	if hardExcludedFile(rel) {
 		return Result{Target: Exclude}
 	}
 	if r, _ := p.first("file", rel); r != nil {
 		return Result{Target: r.Target, Handler: r.Handler}
 	}
-	return Result{Target: Native}
+	return Result{Target: Exclude}
+}
+
+// Reach is the layer of what a link at rel may stand for: the file of that name, or files below a folder of that name;
+// Exclude when the policy syncs neither.
+func (p *Policy) Reach(rel string) string {
+	if r := p.ClassifyFile(rel); r.Target != Exclude {
+		return r.Target
+	}
+	if PasswordManagerPath(rel) || p.PruneDir(rel) {
+		return Exclude
+	}
+	d := strings.ToLower(rel) + "/"
+	for i := range p.Rules {
+		e := &p.Rules[i]
+		if e.kind != "file" || e.Target == Exclude {
+			continue
+		}
+		lp := strings.ToLower(literalPrefix(e.glob))
+		if strings.HasPrefix(lp, d) || lp != "" && strings.HasSuffix(e.glob, "**") && strings.HasPrefix(d, lp) {
+			return e.Target
+		}
+	}
+	return Exclude
+}
+
+// Named says whether something says what a profile file is: a hard exclusion or a file rule other than the catch-all
+// "file:**". What is not named is not synced, and doctor lists it so that new browser files are noticed (section 72).
+func (p *Policy) Named(rel string) bool {
+	if HardExcluded(rel) {
+		return true
+	}
+	r, _ := p.first("file", rel)
+	return r != nil && r.glob != "**"
 }
 
 // ClassifyPref returns the layer for a pref name (first matching pref: rule, default common).
@@ -343,14 +392,27 @@ var hardBase = []*regexp.Regexp{
 	regexp.MustCompile(`^sessionCheckpoints\.json$`),
 	regexp.MustCompile(`^autofill-?profiles\.json$`),
 	regexp.MustCompile(`^signedInUser\.json$`),
+	regexp.MustCompile(`^autofill\.db`),            // Firefox 162: addresses and cards
+	regexp.MustCompile(`^lockstore\.keys\.sqlite`), // key store
+	regexp.MustCompile(`^synced-tabs\.db`),         // session data of other devices
+	regexp.MustCompile(`^credentialstate\.sqlite`),
+	regexp.MustCompile(`^networkGeolocationCache\.json$`),
 	regexp.MustCompile(`^webappsstore\.sqlite`),
 	regexp.MustCompile(`^(lock|\.parentlock|parent\.lock)$`),
 }
 
 // HardExcluded enforces DESIGN section 1: credentials, session data, website storage (except
-// extension storage), lock files and SQLite WAL/SHM side files are never synced, no matter
-// what the policy says.
+// extension storage), password manager data (section 61), lock files and SQLite WAL/SHM side
+// files are never synced, no matter what the policy says.
 func HardExcluded(rel string) bool {
+	return PasswordManagerPath(rel) || hardExcludedFile(rel)
+}
+
+// hardExcludedFile is HardExcluded without the password manager data.
+func hardExcludedFile(rel string) bool {
+	if TempName(rel) {
+		return true
+	}
 	base := path.Base(rel)
 	for _, re := range hardBase {
 		if re.MatchString(base) {
@@ -368,16 +430,45 @@ func HardExcluded(rel string) bool {
 		// only extension storage may be synced: storage/default/moz-extension+++<uuid>/...
 		parts := strings.Split(rel, "/")
 		if len(parts) >= 4 && parts[1] == "default" && strings.HasPrefix(parts[2], "moz-extension+++") {
-			return false
+			return LocalExtStorage(strings.Join(parts[3:], "/"))
 		}
 		return true
 	}
-	return false
+	return BrowserOwnFile(rel)
+}
+
+// LocalExtStorage: the add-on's private file system (OPFS). Its ids are computed from the add-on's UUID of this profile, so
+// a copy is unreadable on any other computer and kills the one that was there (DESIGN section 63).
+func LocalExtStorage(below string) bool { return strings.HasPrefix(below, "fs/") }
+
+// BrowserOwnFile: caches and registrations that only fit the profile that made them (DESIGN section 63).
+func BrowserOwnFile(rel string) bool {
+	switch rel {
+	case "serviceworker.txt", "breach-alerts.db", "broadcast-listeners.json":
+		return true
+	}
+	return strings.HasPrefix(rel, "extension-dnr/") || strings.HasPrefix(rel, "activity-stream.") && strings.HasSuffix(rel, ".json")
+}
+
+// TempPrefix starts the names of the files and folders a restore puts new content together in. A restore that was cut
+// off leaves them behind; they never belong to a profile.
+const TempPrefix = ".foxsync-tmp-"
+
+// TempName says whether the slash path rel is such a file or lies in such a folder.
+func TempName(rel string) bool {
+	return strings.HasPrefix(rel, TempPrefix) || strings.Contains(rel, "/"+TempPrefix)
 }
 
 // HardExcludedDirOnly: directories that can be pruned outright (never contain syncable files).
 func HardExcludedDirOnly(rel string) bool {
 	return rel == "sessionstore-backups"
+}
+
+// SeedPref: which migrations the profile's settings have been through. The snapshot carries the value of whoever
+// committed it, it is never compared or merged, and only a profile that has none takes it: without it Firefox takes a
+// joining profile for a new one and never converts the older settings (DESIGN section 72).
+func SeedPref(name string) bool {
+	return name == "browser.migration.version" || name == "pdfjs.migrationVersion"
 }
 
 // HardExcludedPref lists prefs that carry account/session state.

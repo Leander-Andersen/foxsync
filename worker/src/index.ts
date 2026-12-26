@@ -1,4 +1,5 @@
 import policy from "../../policy/default.json";
+import policySig from "../../policy/default.json.sig";
 import { verifyAccess } from "./access";
 import * as Adm from "./admin";
 import { publishedVersion, serveAgent } from "./agent";
@@ -10,12 +11,17 @@ import * as R from "./retentionAdmin";
 import { backfillUsageDaily, recordUsageDaily } from "./usageDaily";
 import { ensureSchema } from "./schema";
 import { installScript, releasePubkeyFor } from "./install";
+import { doctorPowerShell, doctorShell } from "./doctor";
+import { installPowerShell } from "./installps";
 import * as K from "./keys";
+import * as T from "./target";
 import * as O from "./overview";
 import * as P from "./profiles";
+import * as Purge from "./purge";
+import * as Over from "./startover";
 import * as S from "./syncctl";
 import * as U from "./users";
-import { APP_CSP, HttpError, PLAIN_CSP, json, readJson } from "./util";
+import { APP_CSP, HttpError, PLAIN_CSP, json, readJson, step } from "./util";
 
 export { ProfileDO } from "./do";
 
@@ -39,6 +45,8 @@ interface Ctx {
   url: URL;
   p: Params;
   dev: DeviceCtx;
+  /** to go on working after the answer */
+  ctx?: ExecutionContext;
   user: UserCtx;
   acc: AccountInfo;
 }
@@ -50,20 +58,31 @@ function add(method: string, pattern: string, scope: Route["scope"], handler: Ro
 
 // ---- public ----
 add("GET", "/install.sh", "public", async (c) => installScript(c.req.url, releasePubkeyFor(c.env)));
-add("GET", "/policy", "public", async () => json(policy, 200, { "cache-control": "public, max-age=300" }));
+add("GET", "/install.ps1", "public", async (c) => installPowerShell(c.req.url, releasePubkeyFor(c.env)));
+add("GET", "/doctor.sh", "public", async () => doctorShell());
+add("GET", "/doctor.ps1", "public", async () => doctorPowerShell());
+// The policy is signed with the release key: the body is exactly JSON.stringify(policy/default.json) and the detached
+// signature over those bytes (policy/default.json.sig, written by agent/scripts/release.sh) rides in a header, so old
+// agents still parse the same body. POLICY_SIG (a Worker variable) replaces the file for the local e2e runs.
+add("GET", "/policy", "public", async (c) => {
+  const sig = (c.env.POLICY_SIG ?? policySig).trim();
+  const h: Record<string, string> = { "cache-control": "public, max-age=300" };
+  if (/^[A-Za-z0-9+/=]{80,120}$/.test(sig)) h["x-foxsync-policy-sig"] = sig;
+  return json(policy, 200, h);
+});
 add("POST", "/api/enroll/start", "public", (c) => enrollStart(c.req, c.env));
 add("POST", "/api/enroll/poll", "public", (c) => enrollPoll(c.req, c.env));
 add("POST", "/api/token", "public", (c) => tokenExchange(c.req, c.env));
 
 // ---- device (bearer token; everything inside the device's account) ----
-add("GET", "/api/me", "device", (c) => K.me(c.env, c.dev));
+add("GET", "/api/me", "device", (c) => K.me(c.env, c.dev, c.ctx, c.url.searchParams.get("held"), c.url.searchParams.has("more")));
 add("POST", "/api/keys", "device", (c) => K.createFirstKey(c.req, c.env, c.dev));
 add("POST", "/api/keys/:kid/verifier", "device", (c) => K.setKeyVerifier(c.req, c.env, c.dev, c.p.kid!));
 add("POST", "/api/keys/:kid/endorsements", "device", (c) => K.putEndorsement(c.req, c.env, c.dev, c.p.kid!));
 add("POST", "/api/keys/:kid/self", "device", (c) => K.selfRegisterKey(c.req, c.env, c.dev, c.p.kid!));
 add("POST", "/api/devices/:did/keys", "device", (c) => K.shareKey(c.req, c.env, c.dev, c.p.did!));
-add("GET", "/api/profiles", "device", (c) => P.listProfiles(c.env, c.dev.accountId));
-add("GET", "/api/profiles/deleted", "device", (c) => P.listDeletedProfiles(c.env, c.dev.accountId));
+add("GET", "/api/profiles", "device", (c) => P.listProfiles(c.env, c.dev.accountId, false, c.dev.agentVersion ?? null));
+add("GET", "/api/profiles/deleted", "device", (c) => Purge.deletedForDevice(c.env, c.dev.accountId));
 add("POST", "/api/profiles", "device", (c) => P.createProfile(c.req, c.env, c.dev));
 add("PATCH", "/api/profiles/:pid", "device", (c) => P.renameProfile(c.req, c.env, c.dev.accountId, c.p.pid!));
 add("GET", "/api/profiles/:pid/layers/:layer/head", "device", (c) => P.getHead(c.env, c.dev.accountId, c.p.pid!, c.p.layer!));
@@ -73,17 +92,28 @@ add("POST", "/api/profiles/:pid/layers/:layer/commits", "device", (c) =>
 add("GET", "/api/profiles/:pid/layers/:layer/snapshots", "device", (c) =>
   O.snapshotPage(c.env, c.dev.accountId, c.p.pid!, c.p.layer!, c.url, true),
 );
+add("DELETE", "/api/devices/me", "device", (c) => U.leave(c.env, c.dev));
 add("PUT", "/api/devices/me/variants", "device", (c) => O.putVariants(c.req, c.env, c.dev));
+add("PUT", "/api/bases", "device", (c) => O.putBases(c.req, c.env, c.dev));
 add("GET", "/api/sync-config", "device", (c) => S.deviceConfig(c.env, c.dev));
+add("POST", "/api/sync-request", "device", (c) => S.deviceSyncRequest(c.env, c.dev));
 add("POST", "/api/devices/me/synced", "device", (c) => S.deviceSynced(c.req, c.env, c.dev));
 add("GET", "/api/settings", "device", (c) => S.getSettings(c.env, c.dev.accountId));
 add("PUT", "/api/settings", "device", (c) => S.devicePutSettings(c.req, c.env, c.dev));
 add("GET", "/api/devices/awaiting-key", "device", (c) => O.awaitingKey(c.env, c.dev));
-add("GET", "/api/overview", "device", (c) => O.overview(c.env, c.dev.accountId, false));
+add("GET", "/api/overview", "device", (c) => O.overview(c.env, c.dev.accountId, false, c.dev.agentVersion ?? null));
 add("GET", "/api/snapshots/:sid", "device", (c) => P.getSnapshot(c.env, c.dev.accountId, c.p.sid!));
 add("POST", "/api/blobs/check", "device", (c) => P.blobsCheck(c.req, c.env, c.dev.accountId));
 add("PUT", "/api/blobs/:id", "device", (c) => P.blobPut(c.req, c.env, c.dev.accountId, c.p.id!));
 add("GET", "/api/blobs/:id", "device", (c) => P.blobGet(c.env, c.dev.accountId, c.p.id!));
+// the CLI's way to the update control (the web app's admin routes below); devices of an administrator's account only
+add("GET", "/api/admin/update-target", "device", async (c) => {
+  await T.requireAdminDevice(c.env, c.dev);
+  return T.getTargetOverview(c.env);
+});
+add("PUT", "/api/admin/update-target", "device", async (c) => T.putTarget(c.req, c.env, "device:" + (await T.requireAdminDevice(c.env, c.dev))));
+add("DELETE", "/api/admin/update-target", "device", async (c) => T.clearTarget(c.env, "device:" + (await T.requireAdminDevice(c.env, c.dev))));
+add("PUT", "/api/admin/update-channel", "device", async (c) => T.putServerChannel(c.req, c.env, "device:" + (await T.requireAdminDevice(c.env, c.dev))));
 
 // ---- browser, any Access identity ----
 add("GET", "/app/api/session", "session", async (c) => U.session(c.user));
@@ -103,6 +133,8 @@ add("GET", "/app/api/profiles/:pid/layers/:layer/snapshots", "user", (c) =>
 add("POST", "/app/api/profiles/:pid/layers/:layer/head", "user", (c) =>
   P.userSetHead(c.req, c.env, c.acc.id, c.p.pid!, c.p.layer!, c.user.email),
 );
+add("GET", "/app/api/keys/pending-verifiers", "user", (c) => K.listPendingVerifiers(c.env, c.acc.id));
+add("POST", "/app/api/keys/:kid/verifier/accept", "user", (c) => K.acceptKeyVerifier(c.req, c.env, c.user.email, c.acc.id, c.p.kid!));
 add("GET", "/app/api/devices", "user", (c) => U.listDevices(c.env, c.acc.id));
 add("DELETE", "/app/api/devices/:did", "user", (c) => U.revokeOwnDevice(c.env, c.user, c.acc.id, c.p.did!));
 add("POST", "/app/api/enrollments/approve", "user", async (c) =>
@@ -115,6 +147,12 @@ add("POST", "/app/api/enrollments/deny", "user", async (c) =>
   userDecide(c.env, c.acc.id, c.user.email, userCode(await readJson(c.req)), false),
 );
 
+// ---- browser, own account: removing for good and starting over (DESIGN section 93) ----
+add("GET", "/app/api/deleted-profiles", "user", (c) => Purge.deletedWithDates(c.env, c.acc.id));
+add("DELETE", "/app/api/profiles/:pid", "user", (c) => Purge.deleteNow(c.env, c.acc.id, c.p.pid!, c.user.email));
+add("GET", "/app/api/start-over", "user", (c) => Over.startOverStatus(c.env, c.acc.id));
+add("POST", "/app/api/start-over", "user", (c) => Over.startOver(c.req, c.env, c.acc.id, c.user.email));
+
 // ---- browser, global admin ----
 const A = "/app/api/admin";
 add("GET", `${A}/accounts`, "admin", (c) => Adm.listAccounts(c.env));
@@ -125,6 +163,7 @@ add("POST", `${A}/accounts/:id/identities`, "admin", (c) => Adm.attachIdentity(c
 add("DELETE", `${A}/accounts/:id/identities/:email`, "admin", (c) => Adm.detachIdentity(c.env, c.user, c.p.id!, c.p.email!));
 add("PUT", `${A}/accounts/:id/quota`, "admin", (c) => Adm.setQuota(c.req, c.env, c.user, c.p.id!));
 add("POST", `${A}/accounts/:id/cleanup`, "admin", (c) => R.cleanupAccount(c.env, c.user, c.p.id!));
+add("POST", `${A}/accounts/:id/keys/:kid/verifier/reset`, "admin", (c) => K.resetKeyVerifier(c.req, c.env, c.user.email, c.p.id!, c.p.kid!));
 add("GET", `${A}/retention`, "admin", (c) => R.getRetention(c.env));
 add("PUT", `${A}/retention`, "admin", (c) => R.putRetention(c.req, c.env, c.user));
 add("POST", `${A}/retention/preview`, "admin", (c) => R.previewRetention(c.req, c.env));
@@ -137,6 +176,12 @@ add("POST", `${A}/admins`, "admin", (c) => Adm.addAdmin(c.req, c.env, c.user));
 add("DELETE", `${A}/admins/:email`, "admin", (c) => Adm.removeAdmin(c.env, c.user, c.p.email!));
 add("GET", `${A}/enrollments`, "admin", (c) => adminListEnrollments(c.env));
 add("DELETE", `${A}/devices/:did`, "admin", (c) => Adm.adminRevokeDevice(c.env, c.user, c.p.did!));
+add("GET", `${A}/update-target`, "admin", (c) => T.getTargetOverview(c.env));
+add("PUT", `${A}/update-target`, "admin", (c) => T.putTarget(c.req, c.env, c.user.email));
+add("DELETE", `${A}/update-target`, "admin", (c) => T.clearTarget(c.env, c.user.email));
+add("PUT", `${A}/update-channel`, "admin", (c) => T.putServerChannel(c.req, c.env, c.user.email));
+add("PUT", `${A}/min-main-version`, "admin", (c) => T.putMinMain(c.req, c.env, c.user.email));
+add("PUT", `${A}/accounts/:id/update-channel`, "admin", (c) => Adm.setAccountChannel(c.req, c.env, c.user, c.p.id!));
 add("GET", `${A}/audit`, "admin", (c) => Adm.auditPage(c.env, c.url));
 
 function userCode(body: Record<string, unknown>): string {
@@ -193,14 +238,23 @@ async function serveApp(c: { req: Request; env: Env; url: URL }): Promise<Respon
   const rest = c.url.pathname.slice("/app".length);
   if (rest === "") return Response.redirect(`${c.url.origin}/app/`, 308);
   if (rest === "/ui-config.json") {
-    return json({ mode: "remote", origin: c.url.origin, version: await publishedVersion(c.env) }, 200, { "cache-control": "no-store" });
+    // what the computers are given (sidebar): the main and beta versions, or the administrator's lock
+    let rel: { main: string | null; beta: string | null; locked: string | null; server_channel?: string } = { main: null, beta: null, locked: null };
+    try {
+      await ensureSchema(c.env);
+      const t = await T.effectiveTarget(c.env);
+      rel = { main: t.main_version, beta: t.beta_version, server_channel: t.server_channel, locked: t.source === "set" ? t.version : null };
+    } catch {
+      /* no D1: the sidebar shows the published release only */
+    }
+    return json({ mode: "remote", origin: c.url.origin, version: await publishedVersion(c.env), ...rel }, 200, { "cache-control": "no-store" });
   }
   const u = new URL(c.url);
   u.pathname = rest;
   return c.env.ASSETS.fetch(new Request(u, { method: c.req.method, headers: c.req.headers }));
 }
 
-async function route(req: Request, env: Env): Promise<Response> {
+async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname;
 
@@ -214,11 +268,11 @@ async function route(req: Request, env: Env): Promise<Response> {
   }
   if (path.startsWith("/agent/")) {
     if (req.method !== "GET") throw new HttpError(405, "method_not_allowed");
-    return serveAgent(env, path);
+    return serveAgent(env, path, req.headers.get("user-agent"), T.manifestChannel(req.headers.get("x-foxsync-channel"), req.headers.get("user-agent")));
   }
   if (path === "/") return Response.redirect(`${url.origin}/app/`, 302);
-  // everything below may touch D1 (only the static install script and the policy do not)
-  if (path !== "/install.sh" && path !== "/policy") await ensureSchema(env);
+  // everything below may touch D1 (only the static install and doctor scripts and the policy do not)
+  if (path !== "/install.sh" && path !== "/install.ps1" && path !== "/doctor.sh" && path !== "/doctor.ps1" && path !== "/policy") await ensureSchema(env);
 
   const { route: r, p, pathExists } = matchRoute(req.method, path);
   const browser = path.startsWith("/app/api/");
@@ -236,11 +290,16 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (r.scope !== "public" && r.scope !== "device") throw new HttpError(404, "not_found");
   let dev = null as unknown as DeviceCtx;
   if (r.scope === "device") dev = await authDevice(req, env);
-  return r.handler({ req, env, url, p, dev, user: null as unknown as UserCtx, acc: null as unknown as AccountInfo });
+  const res = await r.handler({ req, env, url, p, dev, ctx, user: null as unknown as UserCtx, acc: null as unknown as AccountInfo });
+  // every device response says which version the administrator wants this computer to run (DESIGN section 49)
+  return r.scope === "device" ? T.withTargetHeaders(env, res, undefined, T.deviceChannel(dev.updateChannel, req.headers.get("user-agent")), true) : res;
 }
 
 function finish(res: Response, isApi: boolean, pathname = ""): Response {
   const out = new Response(res.body, res);
+  // Cloudflare's edge always adds a Date header; the local dev server (workerd) does not. The agents compare it with their own
+  // clock (foxsync doctor), so the answer carries one either way.
+  if (!out.headers.has("date")) out.headers.set("date", new Date().toUTCString());
   out.headers.set("x-content-type-options", "nosniff");
   out.headers.set("referrer-policy", "no-referrer");
   out.headers.set("x-frame-options", "DENY");
@@ -251,11 +310,11 @@ function finish(res: Response, isApi: boolean, pathname = ""): Response {
 }
 
 export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async fetch(req: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const pn = new URL(req.url).pathname;
     const isApi = pn.startsWith("/api/") || pn.startsWith("/app/api/");
     try {
-      return finish(await route(req, env), isApi, pn);
+      return finish(await route(req, env, ctx), isApi, pn);
     } catch (e) {
       if (e instanceof HttpError) {
         const headers: Record<string, string> = {};
@@ -270,11 +329,11 @@ export default {
 
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(ensureSchema(env).then(async () => {
-      await reconcileQuotas(env); // before pruning: the storage-limit step plans against the true byte counts
-      await runCron(env);
-      await reconcileQuotas(env); // after the GC pass: corrects accounts.used_bytes (0.8.0 storage quota)
-      await backfillUsageDaily(env, Date.now()); // once
-      await recordUsageDaily(env, Date.now()); // today's point of the usage graph (0.9.0)
+      await step("reconcileQuotas", () => reconcileQuotas(env), undefined); // before pruning: the admin numbers start from the true counts
+      await step("runCron", () => runCron(env), null);
+      await step("reconcileQuotas", () => reconcileQuotas(env), undefined); // after the GC pass: corrects accounts.used_bytes (0.8.0 storage quota)
+      await step("backfillUsageDaily", () => backfillUsageDaily(env, Date.now()), 0); // once
+      await step("recordUsageDaily", () => recordUsageDaily(env, Date.now()), undefined); // today's point of the usage graph (0.9.0)
     }));
   },
 } satisfies ExportedHandler<Env>;

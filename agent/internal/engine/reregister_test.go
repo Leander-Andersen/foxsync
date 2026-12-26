@@ -15,7 +15,7 @@ import (
 // (Config.OwnedDirs); a foreign one is only reported.
 func TestEnsureSwitcherReRegistersOnlyFoxsyncMadeFolders(t *testing.T) {
 	home := t.TempDir()
-	root := filepath.Join(home, ".mozilla", "firefox")
+	root := ffRoot(t, home)
 	mine := filepath.Join(root, "abcd1234.Mine")
 	foreign := filepath.Join(root, "efgh5678.Foreign")
 	for _, d := range []string{mine, foreign} {
@@ -57,6 +57,7 @@ func TestEnsureSwitcherReRegistersOnlyFoxsyncMadeFolders(t *testing.T) {
 
 // A pending key share keeps only the device id and the confirmed public key, and lapses after seven days.
 func TestPendingShareExpires(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	st := &state.State{Env: paths.Env{Home: home, ConfigDir: filepath.Join(home, "cfg"), DataDir: filepath.Join(home, "data")}}
 	if err := os.MkdirAll(st.Env.DataDir, 0o700); err != nil {

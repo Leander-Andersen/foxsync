@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import worker from "../../src/index";
 import pubkeyFile from "../../../agent/internal/release/pubkey.pem";
 import { pruneSnapshots } from "../../src/gc";
+import { profileStub } from "../../src/profiles";
 import { BUILTIN_RULES, selectKeep } from "../../src/retention";
 import { resetPublishedVersion } from "../../src/agent";
 import { installScript, releasePubkey } from "../../src/install";
@@ -34,11 +35,10 @@ describe("enrollment + tokens", () => {
     expect(polled.status).toBe(200);
     const p = await jsonOf(polled);
     expect(p.device_id).toMatch(ULID_RE);
-    // delivered exactly once
+    const tok = await jsonOf(await call("/api/token", { method: "POST", json: { refresh_token: p.refresh_token } }));
+    // delivered exactly once, as soon as the token was used
     const again = await call("/api/enroll/poll", { method: "POST", json: { device_code: start.device_code } });
     expect(again.status).toBe(410);
-
-    const tok = await jsonOf(await call("/api/token", { method: "POST", json: { refresh_token: p.refresh_token } }));
     expect(tok.expires_in).toBe(900);
     const me = await jsonOf(await call("/api/me", { token: tok.access_token }));
     expect(me.device.id).toBe(p.device_id);
@@ -88,9 +88,9 @@ describe("enrollment + tokens", () => {
     expect(t2.refresh_token).not.toBe(r1);
     expect((await call("/api/me", { token: t2.access_token })).status).toBe(200);
 
-    // past the grace window a rotated token is stolen-token reuse
+    // past the retry window a rotated token is stolen-token reuse
     await env.DB.prepare("UPDATE refresh_tokens SET used_at = ?1 WHERE token_hash = ?2")
-      .bind(Date.now() - 120_000, await sha256hex(r1))
+      .bind(Date.now() - 25 * 3600_000, await sha256hex(r1))
       .run();
     const reuse = await call("/api/token", { method: "POST", json: { refresh_token: r1 } });
     expect(reuse.status).toBe(401);
@@ -198,7 +198,8 @@ describe("profiles, commits, rollback", () => {
     const pid = await newProfile(d, "Work");
     expect(pid).toMatch(ULID_RE);
     const list = await jsonOf(await call("/api/profiles", { token: d.access }));
-    expect(list.profiles.find((p: any) => p.id === pid).heads).toEqual({ common: null, firefox: null, waterfox: null });
+    expect(list.profiles.find((p: any) => p.id === pid).heads).toEqual({ common: null, firefox: null, waterfox: null, chromium: null, chrome: null, brave: null, vivaldi: null, edge: null });
+    expect(list.profiles.find((p: any) => p.id === pid).family).toBe("gecko");
     expect((await call(`/api/profiles/${pid}`, { method: "PATCH", token: d.access, json: { name: "Home" } })).status).toBe(200);
     expect((await call("/api/profiles", { method: "POST", token: d.access, json: { name: "bad\u0000name" } })).status).toBe(400);
     expect((await call("/api/profiles/not-a-ulid", { method: "PATCH", token: d.access, json: { name: "x" } })).status).toBe(400);
@@ -308,24 +309,28 @@ describe("profiles, commits, rollback", () => {
     expect(n?.n).toBe(1);
   });
 
-  it("rollback via admin sets head to an existing snapshot of that layer only", async () => {
+  it("the web head route is gone (410) and moves nothing; the Durable Object still refuses foreign snapshots", async () => {
     const d = await enrollDevice();
     const pid = await newProfile(d);
     const s1 = (await jsonOf((await commit(d, pid, "common", null)).res)).id;
     const s2 = (await jsonOf((await commit(d, pid, "common", s1)).res)).id;
     const f1 = (await jsonOf((await commit(d, pid, "firefox", null)).res)).id;
 
-    const rb = await call(`/app/api/profiles/${pid}/layers/common/head`, { method: "POST", as: USER, json: { snapshot: s1 } });
-    expect(rb.status).toBe(200);
+    // it brought an old snapshot's old conflict lists back: refused whatever the body says
+    for (const snapshot of [s1, f1, "0".repeat(26), "bad"]) {
+      const rb = await call(`/app/api/profiles/${pid}/layers/common/head`, { method: "POST", as: USER, json: { snapshot } });
+      expect(rb.status).toBe(410);
+      expect((await jsonOf(rb)).error).toBe("gone");
+    }
+    expect((await jsonOf(await call(`/api/profiles/${pid}/layers/common/head`, { token: d.access }))).head).toBe(s2);
+
+    // the Durable Object's own setHead (what the tests use to simulate an old server) takes an existing snapshot of that layer only
+    const stub = profileStub(baseEnv(), pid);
+    expect((await stub.setHead(pid, "common", s1)).status).toBe("ok");
     expect((await jsonOf(await call(`/api/profiles/${pid}/layers/common/head`, { token: d.access }))).head).toBe(s1);
-    // the next commit must now be based on s1
     expect((await commit(d, pid, "common", s2)).res.status).toBe(409);
     expect((await commit(d, pid, "common", s1)).res.status).toBe(201);
-
-    // snapshot from another layer / nonexistent are refused
-    expect((await call(`/app/api/profiles/${pid}/layers/common/head`, { method: "POST", as: USER, json: { snapshot: f1 } })).status).toBe(404);
-    expect((await call(`/app/api/profiles/${pid}/layers/common/head`, { method: "POST", as: USER, json: { snapshot: "0".repeat(26) } })).status).toBe(404);
-    expect((await call(`/app/api/profiles/${pid}/layers/common/head`, { method: "POST", as: USER, json: { snapshot: "bad" } })).status).toBe(400);
+    expect((await stub.setHead(pid, "common", f1)).status).not.toBe("ok");
   });
 });
 
@@ -451,7 +456,7 @@ describe("public routes", () => {
 
   it("/policy serves the bundled policy", async () => {
     const p = await jsonOf(await call("/policy"));
-    expect(p.version).toBe(1);
+    expect(p.version).toBe(5);
     expect(Array.isArray(p.rules)).toBe(true);
     expect(p.retention.keep_all_days).toBe(30);
   });

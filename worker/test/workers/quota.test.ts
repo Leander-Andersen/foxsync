@@ -15,6 +15,8 @@ async function usedBytes(id: string): Promise<number> {
 async function setQuota(id: string, bytes: number | null) {
   return call(`/app/api/admin/accounts/${id}/quota`, { method: "PUT", as: ADMIN, json: { quota_bytes: bytes } });
 }
+/** A limit of a few bytes, written to the table: the admin route refuses anything under 100 MiB. */
+const tinyQuota = (id: string, bytes: number) => q("UPDATE accounts SET quota_bytes = ?1 WHERE id = ?2", bytes, id).run();
 async function putRaw(token: string, size: number) {
   return call(`/api/blobs/${randHex()}`, { method: "PUT", token, body: crypto.getRandomValues(new Uint8Array(size)) });
 }
@@ -24,7 +26,7 @@ describe("WS-2: storage quota", () => {
     const email = freshEmail("quota");
     const dev = await enrollDevice("d", email);
     const acc = await accountOf(email);
-    expect((await setQuota(acc, 1000)).status).toBe(200);
+    await tinyQuota(acc, 1000);
     const id = await putBlob(dev, new Uint8Array(400));
     expect(await usedBytes(acc)).toBe(400);
     // re-sending the same blob is free
@@ -49,7 +51,7 @@ describe("WS-2: storage quota", () => {
     const ov = await jsonOf(await call("/app/api/overview", { as: email }));
     expect(ov.account.usage).toMatchObject({ storage_bytes_used: 0, storage_bytes_limit: DEFAULT_QUOTA_BYTES, storage_bytes_overridden: false, commits_today: 0 });
     expect(DEFAULT_QUOTA_BYTES).toBe(20 * 1024 ** 3);
-    await setQuota(acc, 10);
+    await tinyQuota(acc, 10);
     expect((await putRaw(dev.access, 50)).status).toBe(429);
     expect((await setQuota(acc, null)).status).toBe(200);
     expect((await putRaw(dev.access, 50)).status).toBe(201);
@@ -65,7 +67,7 @@ describe("WS-2: storage quota", () => {
     const a = await accountOf(mine);
     const b = await accountOf(other);
     const today = utcDay(Date.now());
-    await setQuota(a, 10_000);
+    await tinyQuota(a, 10_000);
     await q("UPDATE accounts SET used_bytes = 4000 WHERE id = ?1", a).run();
     for (let i = 0; i < 5; i++) {
       await q("INSERT OR REPLACE INTO usage_daily (account_id, day, used_bytes, snapshot_count) VALUES (?1, ?2, ?3, 1)", a, today - 4 + i, 2000 + i * 500).run();
@@ -117,16 +119,22 @@ describe("WS-2: storage quota", () => {
     }
     expect((await call(`/app/api/admin/accounts/${acc}/quota`, { method: "PUT", as: email, json: { quota_bytes: 5 } })).status).toBe(403);
     expect((await call(`/app/api/admin/accounts/01ARZ3NDEKTSV4RRFFQ69G5FAV/quota`, { method: "PUT", as: ADMIN, json: { quota_bytes: 5 } })).status).toBe(404);
-    expect((await setQuota(acc, 123456)).status).toBe(200);
+    for (const tiny of [0, 5, 100 * 1024 * 1024 - 1]) {
+      const r = await setQuota(acc, tiny);
+      expect([r.status, (await jsonOf(r)).error], String(tiny)).toEqual([400, "quota_below_100_mib"]);
+    }
+    expect((await setQuota(acc, 100 * 1024 * 1024)).status).toBe(200);
+    expect((await setQuota(acc, null)).status).toBe(200);
+    expect((await setQuota(acc, 123456789)).status).toBe(200);
     const one = await jsonOf(await call(`/app/api/admin/accounts/${acc}`, { as: ADMIN }));
-    expect(one.quota_bytes).toBe(123456);
+    expect(one.quota_bytes).toBe(123456789);
     expect(one.quota_default_bytes).toBe(DEFAULT_QUOTA_BYTES);
     const list = await jsonOf(await call("/app/api/admin/accounts", { as: ADMIN }));
-    expect(list.accounts.find((x: any) => x.id === acc)).toMatchObject({ quota_bytes: 123456, used_bytes: 0 });
+    expect(list.accounts.find((x: any) => x.id === acc)).toMatchObject({ quota_bytes: 123456789, used_bytes: 0 });
     const audit = await jsonOf(await call("/app/api/admin/audit?limit=20", { as: ADMIN }));
     const e = audit.entries.find((x: any) => x.action === "account.quota" && x.target === acc);
     expect(e.actor_email).toBe(ADMIN);
-    expect(e.detail).toEqual({ quota_bytes: 123456, previous: null });
+    expect(e.detail).toEqual({ quota_bytes: 123456789, previous: null });
   });
 });
 

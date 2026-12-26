@@ -11,6 +11,7 @@ import type {
   EnrollPreview,
   Conflict,
   ConflictGroup,
+  ConflictRule,
   HistoryPage,
   JobState,
   KeyReport,
@@ -20,12 +21,13 @@ import type {
   LocalProfile,
   LocalStatus,
   SetupItem,
+  PendingVerifier,
+  QueueItemDto,
   SetupItemResult,
   SetupState,
   Enrollment,
   Overview,
   DeleteProfileResult,
-  DeletedNotice,
   Family,
   PurgeTrashResult,
   RestoreTrashResult,
@@ -37,6 +39,8 @@ import type {
   SignupRequest,
   UiConfig,
   UpdateInfo,
+  UpdateTargetState,
+  UpdateChannel,
 } from "./types";
 import { friendlyError } from "./errors";
 
@@ -116,7 +120,7 @@ function token(): string {
   }
 }
 
-async function http<T>(method: string, url: string, body?: unknown, auth = false): Promise<T> {
+export async function http<T>(method: string, url: string, body?: unknown, auth = false): Promise<T> {
   const headers: Record<string, string> = {};
   // the Worker wants a JSON content type on every mutation, also bodyless POST/DELETE
   if (body !== undefined || method !== "GET") headers["content-type"] = "application/json";
@@ -125,7 +129,13 @@ async function http<T>(method: string, url: string, body?: unknown, auth = false
   try {
     res = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), cache: "no-store", credentials: "same-origin" });
   } catch {
-    throw new ApiError("offline", "Cannot reach " + (auth ? "foxsync on this computer" : "the server") + ". Is it still running?");
+    // a page left open: the local program may have ended, or the sign-in in front of the website may have run out
+    throw new ApiError(
+      "offline",
+      auth
+        ? "Cannot reach foxsync on this computer. Open it again from the application menu (Start menu on Windows) or the tray icon, and use the new window."
+        : "Cannot reach the server. Check your connection, then reload the page (that also signs you in again).",
+    );
   }
   const text = await res.text();
   let data: any = null;
@@ -156,6 +166,11 @@ export interface Backend {
   setSettings(patch: Record<string, unknown>): Promise<SyncSettings>;
 }
 
+export interface UninstallResult {
+  done: string[];
+  notes: string[];
+}
+
 export interface AdminApi {
   accounts(): Promise<AdminAccountRow[]>;
   account(id: string): Promise<AdminAccount>;
@@ -165,6 +180,14 @@ export interface AdminApi {
   merge(target: string, source: string): Promise<void>;
   /** storage limit override in bytes; null = back to the default */
   setQuota(id: string, bytes: number | null): Promise<void>;
+  /** per-account update channel for testing; null = follow the server */
+  setAccountChannel(id: string, channel: UpdateChannel | null): Promise<void>;
+  /** the channel every computer follows */
+  setServerChannel(channel: UpdateChannel): Promise<void>;
+  /** the oldest published release the main channel may sync with (null: one release behind the newest) */
+  setMinMainVersion(version: string | null): Promise<void>;
+  /** clear a key's check value and every pending proposal; its devices propose again (WS-13) */
+  resetVerifier(id: string, keyId: string): Promise<void>;
   signups(status: "pending" | "approved" | "denied" | "all"): Promise<SignupRequest[]>;
   approveSignup(email: string, opts: { account_id?: string; name?: string }): Promise<void>;
   denySignup(email: string): Promise<void>;
@@ -178,6 +201,9 @@ export interface AdminApi {
   /** read-only: what the draft policy would do if applied now */
   previewRetention(draft: RetentionDraft): Promise<RetentionPreview>;
   saveRetention(draft: RetentionDraft): Promise<void>;
+  updateTarget(): Promise<UpdateTargetState>;
+  /** version null = back to the default (the newest plain release); rollback marks an explicit roll back */
+  setUpdateTarget(version: string | null, rollback?: boolean): Promise<void>;
   /** prune (rules, then the storage limit) and collect blobs for one account now, using the stored policy */
   cleanup(id: string): Promise<CleanupResult>;
 }
@@ -188,6 +214,9 @@ export interface RemoteBackend extends Backend {
   session(): Promise<Session>;
   signup(): Promise<void>;
   renameAccount(name: string): Promise<void>;
+  /** keys from before 0.5.1 whose check value a device proposed but no second device agreed to yet (WS-13) */
+  pendingVerifiers(): Promise<PendingVerifier[]>;
+  acceptVerifier(keyId: string, deviceId: string, hashPrefix: string): Promise<void>;
   /** what is behind a pending code (name, time, country, key fingerprint); never consumes it */
   previewEnrollment(code: string): Promise<EnrollPreview>;
   approve(code: string): Promise<void>;
@@ -196,7 +225,6 @@ export interface RemoteBackend extends Backend {
   deleteProfile(pid: string): Promise<void>;
   /** undo a delete (the server keeps a deleted profile; only the signed-in user can do this) */
   undeleteProfile(pid: string): Promise<void>;
-  setHead(pid: string, layer: string, snapshot: string): Promise<void>;
   /** "Ask my computers to sync": every daemon of the account syncs on its next poll. Returns the server time of the request. */
   requestSync(): Promise<number>;
 }
@@ -216,18 +244,25 @@ export interface LocalBackend extends Backend {
   localOverviewExtras(): Promise<{ local: LocalMapping[]; device_id: string }>;
   conflicts(): Promise<ConflictGroup[]>;
   profileConflicts(pid: string): Promise<Conflict[]>;
+  conflictRules(): Promise<ConflictRule[]>;
+  setConflictRule(kind: string, mode: "auto" | "ask"): Promise<ConflictRule[]>;
+  /** make this computer's look of a profile the look on every computer */
+  pushLook(logicalId: string, family?: string, onProgress?: (j: JobState) => void): Promise<{ snapshot: string; already?: boolean; applied: boolean; queued?: boolean }>;
   content(pid: string, layer: string, snapshot?: string): Promise<LayerContent>;
   awaiting(): Promise<AwaitingDevice[]>;
   keys(): Promise<KeyReport>;
+  /** synced profiles deleted on the server (read only; undo is done on the website) */
+  deletedProfiles(): Promise<{ id: string; name: string; deleted_at: number; remove_at?: number }[]>;
   /** POST (never GET); the answer is the only copy of the keys on the wire and is never cached or logged */
   recoveryKeys(keyId?: string): Promise<RecoveryKeyInfo[]>;
   log(): Promise<string[]>;
   // profile management (every action also exists in the CLI, see DESIGN section 20)
-  profileRoots(): Promise<{ firefox: string[]; waterfox: string[] }>;
+  profileRoots(): Promise<Record<Family, string[]>>;
   createProfile(family: string, name: string, root?: string, onProgress?: (j: JobState) => void): Promise<NewProfileResult>;
   copyProfile(logicalId: string, family: string, name: string, root?: string, onProgress?: (j: JobState) => void): Promise<NewProfileResult>;
   deleteProfile(path: string, confirm: string, onProgress?: (j: JobState) => void, alsoServer?: boolean): Promise<DeleteProfileResult>;
-  notices(): Promise<DeletedNotice[]>;
+  /** end this computer's own pause (CLI: foxsync resume) */
+  resume(): Promise<void>;
   /** "Keep as a normal profile" */
   dismissNotice(id: string): Promise<void>;
   /** "Move to trash" (refused while the browser runs) */
@@ -243,6 +278,17 @@ export interface LocalBackend extends Backend {
   // first-run walkthrough (the same steps as foxsync enroll / unlock / link / push)
   setup(): Promise<SetupState>;
   setupStart(server?: string, name?: string): Promise<void>;
+  /** a computer the server no longer accepts (revoked): a new approval code; its profiles and keys stay */
+  setupAgain(): Promise<void>;
+  /** a set-up computer moves to the server's new address (approved there like a new one); cancel drops it */
+  setupChange(server: string): Promise<void>;
+  setupCancel(): Promise<void>;
+  /** go on with the account that approved this computer: the other account's profiles are unlinked here */
+  setupUseAccount(): Promise<void>;
+  /** removes foxsync from this computer; forget: also this computer's place in the account, its settings and keys */
+  uninstall(forget: boolean): Promise<UninstallResult>;
+  /** ends the local server (after an uninstall) */
+  shutdown(): Promise<void>;
   setupConfirmRecovery(): Promise<void>;
   setupUnlock(recoveryKey: string): Promise<void>;
   /** trust the key the server offered whose check code was typed (the code the sharing computer shows) */
@@ -250,8 +296,14 @@ export interface LocalBackend extends Backend {
   setupFinish(): Promise<void>;
   /** same as `foxsync install-service`: installs the automatic background service and starts it */
   enableBackgroundSync(): Promise<void>;
-  setupRemoteProfiles(): Promise<{ id: string; name: string }[]>;
+  setupRemoteProfiles(): Promise<{ id: string; name: string; family?: string }[]>;
   setupSync(items: SetupItem[], onProgress?: (j: JobState) => void): Promise<{ items: SetupItemResult[] }>;
+  /** the agent-side "Add to browser" queue (survives a page reload; CLI: foxsync variant create) */
+  queueList(): Promise<{ items: QueueItemDto[]; finished: number }>;
+  queueAdd(logicalId: string, name: string, family: Family): Promise<{ queued: boolean }>;
+  queueRetry(id: number): Promise<void>;
+  queueRemove(id: number): Promise<void>;
+  queueClear(): Promise<void>;
   /** start a job and follow it; resolves with the job's result */
   job<T = any>(path: string, body: unknown, onProgress?: (j: JobState) => void): Promise<T>;
 }
@@ -275,8 +327,20 @@ export function makeRemote(): RemoteBackend {
     async detachEmail(id, email) {
       await http("DELETE", A + `accounts/${enc(id)}/identities/${enc(email)}`);
     },
+    async resetVerifier(id, keyId) {
+      await http("POST", A + `accounts/${enc(id)}/keys/${enc(keyId)}/verifier/reset`, {});
+    },
     async setQuota(id, bytes) {
       await http("PUT", A + `accounts/${enc(id)}/quota`, { quota_bytes: bytes });
+    },
+    async setAccountChannel(id, channel) {
+      await http("PUT", A + `accounts/${enc(id)}/update-channel`, { channel });
+    },
+    async setServerChannel(channel) {
+      await http("PUT", A + "update-channel", { channel });
+    },
+    async setMinMainVersion(version) {
+      await http("PUT", A + "min-main-version", { version });
     },
     async merge(target, source) {
       await http("POST", A + `accounts/${enc(target)}/merge`, { source });
@@ -312,6 +376,11 @@ export function makeRemote(): RemoteBackend {
       await http("PUT", A + "retention", draft);
     },
     cleanup: (id) => http<CleanupResult>("POST", A + `accounts/${enc(id)}/cleanup`, {}),
+    updateTarget: () => get<UpdateTargetState>(A + "update-target"),
+    async setUpdateTarget(version, rollback) {
+      if (version === null) await http("DELETE", A + "update-target");
+      else await http("PUT", A + "update-target", { version, rollback: !!rollback });
+    },
   };
   return {
     mode: "remote",
@@ -324,6 +393,12 @@ export function makeRemote(): RemoteBackend {
     },
     async renameAccount(name) {
       await http("PATCH", "api/account", { name });
+    },
+    async pendingVerifiers() {
+      return (await get<{ pending: PendingVerifier[] }>("api/keys/pending-verifiers")).pending;
+    },
+    async acceptVerifier(keyId, deviceId, hashPrefix) {
+      await http("POST", `api/keys/${enc(keyId)}/verifier/accept`, { device_id: deviceId, hash_prefix: hashPrefix });
     },
     async overview() {
       const o = await get<Overview>("api/overview");
@@ -349,9 +424,6 @@ export function makeRemote(): RemoteBackend {
     },
     async undeleteProfile(pid) {
       await http("PATCH", `api/profiles/${pid}`, { deleted: false });
-    },
-    async setHead(pid, layer, snapshot) {
-      await http("POST", `api/profiles/${pid}/layers/${layer}/head`, { snapshot });
     },
     async requestSync() {
       return (await http<{ sync_requested_at: number }>("POST", "api/sync-request")).sync_requested_at;
@@ -380,8 +452,8 @@ export function makeLocal(): LocalBackend {
     canRead: true,
     async overview() {
       // /keys refreshes the keyring from the server first, so a key shared a moment ago shows up at once
-      const [r, k] = await Promise.all([g<{ remote: Overview; local?: LocalMapping[] | null; keys?: KeyReport | null; checked_at?: number; last_sync_at?: number }>("overview"), g<KeyReport>("keys").catch(() => null)]);
-      return { ...r.remote, enrollments: [], local: r.local ?? [], keys: k ?? r.keys ?? null, checked_at: r.checked_at, last_sync_at: r.last_sync_at };
+      const [r, k, st] = await Promise.all([g<{ remote: Overview; local?: LocalMapping[] | null; keys?: KeyReport | null; checked_at?: number; last_sync_at?: number }>("overview"), g<KeyReport>("keys").catch(() => null), g<LocalStatus>("status").catch(() => null)]);
+      return { ...r.remote, paused: !!st?.paused, account_paused: !!st?.account_paused, notices: st?.notices ?? [], enrollments: [], local: r.local ?? [], keys: k ?? r.keys ?? null, checked_at: r.checked_at, last_sync_at: r.last_sync_at };
     },
     settings: () => g<SyncSettings>("settings"),
     setSettings: (patch) => {
@@ -393,11 +465,11 @@ export function makeLocal(): LocalBackend {
       }
       return job<SyncSettings>("settings", body);
     },
-    profileRoots: () => g<{ firefox: string[]; waterfox: string[] }>("profile-roots"),
+    profileRoots: () => g<Record<Family, string[]>>("profile-roots"),
     createProfile: (family, name, root, onProgress) => job<NewProfileResult>("profiles/create", { family, name, root: root ?? "" }, onProgress),
     copyProfile: (logicalId, family, name, root, onProgress) => job<NewProfileResult>("profiles/copy", { logical_id: logicalId, family, name, root: root ?? "" }, onProgress),
     deleteProfile: (path, confirm, onProgress, alsoServer) => job<DeleteProfileResult>("profiles/delete", { path, confirm, also_server: !!alsoServer }, onProgress),
-    notices: async () => (await g<{ notices: DeletedNotice[] }>("notices")).notices,
+    resume: async () => void (await job("resume", {})),
     dismissNotice: async (id) => void (await job("notices/dismiss", { id })),
     trashNotice: (id) => job<{ name: string; trash: string }>("notices/trash", { id }),
     unlink: (path) => job("unlink", { path }),
@@ -431,6 +503,13 @@ export function makeLocal(): LocalBackend {
     async conflicts() {
       return (await g<{ groups: ConflictGroup[] }>("conflicts")).groups;
     },
+    async conflictRules() {
+      return (await g<{ rules: ConflictRule[] }>("conflict-rules")).rules;
+    },
+    async setConflictRule(kind: string, mode: "auto" | "ask") {
+      return (await job<{ rules: ConflictRule[] }>("conflict-rules", { kind, mode })).rules;
+    },
+    pushLook: (logicalId, family, onProgress) => job("profiles/" + logicalId + "/look/push", { family: family ?? "" }, onProgress),
     async profileConflicts(pid: string) {
       return (await g<{ conflicts: Conflict[] }>(`profiles/${pid}/conflicts`)).conflicts;
     },
@@ -440,6 +519,7 @@ export function makeLocal(): LocalBackend {
       return (await g<{ devices: AwaitingDevice[] }>("devices/awaiting")).devices;
     },
     keys: () => g<KeyReport>("keys"),
+    deletedProfiles: async () => (await g<{ profiles: { id: string; name: string; deleted_at: number; remove_at?: number }[] }>("deleted-profiles")).profiles,
     async recoveryKeys(keyId) {
       return (await p<{ keys: RecoveryKeyInfo[] }>("recovery-key", { key_id: keyId ?? "" })).keys;
     },
@@ -450,6 +530,22 @@ export function makeLocal(): LocalBackend {
     setup: () => g<SetupState>("setup"),
     async setupStart(server, name) {
       await p("setup/start", { server: server ?? "", name: name ?? "" });
+    },
+    async setupAgain() {
+      await p("setup/again", {});
+    },
+    async setupChange(server) {
+      await p("setup/change-server", { server });
+    },
+    async setupCancel() {
+      await p("setup/cancel", {});
+    },
+    async setupUseAccount() {
+      await p("setup/use-account", {});
+    },
+    uninstall: (forget) => job<UninstallResult>("uninstall", { forget }),
+    async shutdown() {
+      await p("shutdown", {});
     },
     async setupConfirmRecovery() {
       await p("setup/recovery-confirm", {});
@@ -465,9 +561,14 @@ export function makeLocal(): LocalBackend {
       await p("service/enable", {});
     },
     async setupRemoteProfiles() {
-      return (await g<{ profiles: { id: string; name: string }[] }>("setup/remote-profiles")).profiles;
+      return (await g<{ profiles: { id: string; name: string; family?: string }[] }>("setup/remote-profiles")).profiles;
     },
     setupSync: (items, onProgress) => job("setup/sync", { items }, onProgress),
+    queueList: () => g("queue"),
+    queueAdd: (logical_id, name, family) => p("queue", { logical_id, name, family }),
+    queueRetry: async (id) => void (await p(`queue/${id}/retry`, {})),
+    queueRemove: async (id) => void (await p(`queue/${id}/remove`, {})),
+    queueClear: async () => void (await p("queue/clear", {})),
   };
 }
 

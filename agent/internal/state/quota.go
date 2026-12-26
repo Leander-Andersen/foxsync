@@ -17,7 +17,18 @@ type QuotaNote struct {
 	Message string `json:"message"` // plain-language text, as printed by the CLI
 	At      int64  `json:"at"`      // unix ms of the refusal
 	RetryAt int64  `json:"retry_at"`
+	// AgentVersion is the version that was refused (agent_too_old): after an update the note is stale and is ignored
+	AgentVersion string `json:"agent_version,omitempty"`
+	// Copies are the profile copies (Mapping.Key) that were refused and have not got through since. Empty in notes of
+	// older versions.
+	Copies []string `json:"copies,omitempty"`
+	// Passed: something was committed since the refusal, so what it refused only may still be waiting.
+	Passed bool `json:"passed,omitempty"`
 }
+
+// RunningVersion is the version of the program that reads the note (set by main). A "too old" note written by another
+// version is not shown: the computer has been updated since.
+var RunningVersion string
 
 const quotaFile = "quota-note.json"
 
@@ -42,6 +53,9 @@ func (s *State) QuotaNote(now time.Time, maxAge time.Duration) *QuotaNote {
 	}
 	var n QuotaNote
 	if json.Unmarshal(b, &n) != nil || len(n.Message) > 400 || now.Sub(time.UnixMilli(n.At)) > maxAge {
+		return nil
+	}
+	if n.Quota == "agent_too_old" && RunningVersion != "" && n.AgentVersion != RunningVersion {
 		return nil
 	}
 	return &n

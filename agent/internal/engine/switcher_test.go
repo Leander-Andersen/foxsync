@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -16,7 +15,7 @@ import (
 // switcher by itself; an unsynced one is left alone; a running browser defers the repair.
 func TestEnsureSwitcherFixesOnlySyncedProfiles(t *testing.T) {
 	home := t.TempDir()
-	root := filepath.Join(home, ".mozilla", "firefox")
+	root := ffRoot(t, home)
 	for _, d := range []string{"u3uffnqd.default-release", "5ebs9x6k.User", "7abcdefg.Other", "Profile Groups"} {
 		if err := os.MkdirAll(filepath.Join(root, d), 0o700); err != nil {
 			t.Fatal(err)
@@ -48,14 +47,11 @@ func TestEnsureSwitcherFixesOnlySyncedProfiles(t *testing.T) {
 	e := &Engine{St: st, Cfg: &state.Config{Mappings: []state.Mapping{{Path: user, Family: "firefox", LogicalID: "01HZZZZZZZZZZZZZZZZZZZZZZZ", LogicalName: "User"}}}}
 
 	// browser running: nothing happens yet
-	lock := filepath.Join(root, "u3uffnqd.default-release", "lock")
-	if err := os.Symlink("127.0.0.1:+"+strconv.Itoa(os.Getpid()), lock); err != nil {
-		t.Fatal(err)
-	}
+	release := holdProfileOpen(t, filepath.Join(root, "u3uffnqd.default-release"))
 	if fixed, _, errs := e.EnsureSwitcher(); len(fixed) != 0 || len(errs) != 0 {
 		t.Fatalf("while running: fixed=%v errs=%v", fixed, errs)
 	}
-	os.Remove(lock)
+	release()
 
 	fixed, _, errs := e.EnsureSwitcher()
 	if len(errs) != 0 || len(fixed) != 1 || fixed[0].Name != "User" {

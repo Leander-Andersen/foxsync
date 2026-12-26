@@ -76,7 +76,7 @@ func TestExtDBRuleParse(t *testing.T) {
 	}
 	// an extidb rule never classifies files, prefs or extensions
 	p, _ := Parse([]byte(`{"version":1,"retention":{"keep_all_days":1,"keep_daily_days":1},"rules":[{"match":"extidb:*/Db","target":"exclude"}]}`))
-	if p.ClassifyExt("a@b").Target != Common || p.ClassifyFile("x").Target != Native {
+	if p.ClassifyExt("a@b").Target != Common || p.ClassifyFile("x").Target != Exclude {
 		t.Error("extidb rule leaked into other kinds")
 	}
 }

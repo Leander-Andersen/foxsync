@@ -33,14 +33,29 @@ func (e *Engine) updateCfg(fn func(*state.Config) error) error {
 }
 
 // dropMappingsWhere removes every mapping for which match is true.
-func dropMappingsWhere(c *state.Config, match func(state.Mapping) bool) {
+// The removed mappings are returned so the per-mapping device state can be forgotten too (forgetMappingState).
+func dropMappingsWhere(c *state.Config, match func(state.Mapping) bool) []state.Mapping {
 	kept := c.Mappings[:0:0]
+	var dropped []state.Mapping
 	for _, m := range c.Mappings {
 		if !match(m) {
 			kept = append(kept, m)
+		} else {
+			dropped = append(dropped, m)
 		}
 	}
 	c.Mappings = kept
+	return dropped
+}
+
+// forgetMappingState removes what the device keeps per mapping once the mapping is gone: the folded records (DESIGN
+// section 55) and the change times.
+func (e *Engine) forgetMappingState(ms []state.Mapping) {
+	for _, m := range ms {
+		e.St.DropChangeTimes(m.Key())
+		e.St.DropFoldedAll(m.Key())
+		e.St.DropSelfChangeAll(m.Key())
+	}
 }
 
 // ProfileLockWait is how long a push/pull/restore waits for another foxsync process (typically the

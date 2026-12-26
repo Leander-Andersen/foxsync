@@ -9,8 +9,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
-	"syscall"
 )
 
 // MkdirPrivate creates dir (and parents) with mode 0700. If dir already exists, is a real
@@ -42,11 +42,6 @@ func TightenFile(name string) error {
 	return nil
 }
 
-func ownedByMe(fi fs.FileInfo) bool {
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	return !ok || int(st.Uid) == os.Getuid()
-}
-
 // WriteFileAtomic writes data to a temp file in the same directory, fsyncs it and renames it over
 // name. The file ends up with the given mode.
 func WriteFileAtomic(name string, data []byte, mode fs.FileMode) error {
@@ -76,7 +71,7 @@ func WriteFileAtomic(name string, data []byte, mode fs.FileMode) error {
 		cleanup()
 		return err
 	}
-	if err := os.Rename(tmpName, name); err != nil {
+	if err := Rename(tmpName, name); err != nil {
 		cleanup()
 		return err
 	}
@@ -110,7 +105,7 @@ func CopyFileAtomic(src, dst string, mode fs.FileMode) error {
 		_ = os.Remove(tmpName)
 		return err
 	}
-	if err := os.Rename(tmpName, dst); err != nil {
+	if err := Rename(tmpName, dst); err != nil {
 		_ = os.Remove(tmpName)
 		return err
 	}
@@ -125,8 +120,26 @@ func syncDir(dir string) {
 }
 
 // SafeRel validates a manifest-supplied relative slash path: no absolute paths, no "..", no
-// empty or "." elements, no NUL, no backslashes. It returns the cleaned path.
+// empty or "." elements, no NUL, no backslashes, and on Windows no component Windows cannot store (see
+// WindowsUnsafeName). It returns the cleaned path. Use it before writing a path to disk.
 func SafeRel(p string) (string, error) {
+	if _, err := SafeRelPortable(p); err != nil {
+		return "", err
+	}
+	if runtime.GOOS == "windows" {
+		for _, part := range strings.Split(p, "/") {
+			if WindowsUnsafeName(part) {
+				return "", fmt.Errorf("path %q cannot be written on Windows", p)
+			}
+		}
+	}
+	return p, nil
+}
+
+// SafeRelPortable is SafeRel without the Windows name rule: the checks that make a path unsafe on every system. A
+// manifest is validated with it, so a file another computer may hold (chrome/a:b.css made on Linux) does not make
+// the whole snapshot unreadable on Windows; the Windows rule is applied where files are written.
+func SafeRelPortable(p string) (string, error) {
 	if p == "" || strings.ContainsAny(p, "\x00\\") || strings.HasPrefix(p, "/") {
 		return "", fmt.Errorf("unsafe path %q", p)
 	}
@@ -141,27 +154,82 @@ func SafeRel(p string) (string, error) {
 	return p, nil
 }
 
+var windowsReserved = map[string]bool{"CON": true, "PRN": true, "AUX": true, "NUL": true, "CONIN$": true, "CONOUT$": true}
+
+// WindowsUnsafeName reports whether one path component cannot be created as a normal file on Windows:
+// characters it forbids (which include ":", the NTFS alternate data stream separator), a trailing dot or
+// space, or a reserved device name (CON, NUL, COM1, LPT1 ..., with or without an extension). It is OS-neutral so
+// it is tested on Linux; SafeRel applies it only when running on Windows.
+func WindowsUnsafeName(part string) bool {
+	if part == "" || strings.ContainsAny(part, `<>:"|?*`) {
+		return true
+	}
+	for _, r := range part {
+		if r < 0x20 {
+			return true
+		}
+	}
+	if last := part[len(part)-1]; last == '.' || last == ' ' {
+		return true
+	}
+	stem := part
+	if i := strings.IndexByte(stem, '.'); i >= 0 {
+		stem = stem[:i]
+	}
+	stem = strings.ToUpper(strings.TrimRight(stem, " "))
+	if windowsReserved[stem] {
+		return true
+	}
+	// COM1-COM9 and LPT1-LPT9, also with the superscript digits (COM¹, COM², COM³) that Windows treats as devices too
+	if len(stem) >= 4 && (strings.HasPrefix(stem, "COM") || strings.HasPrefix(stem, "LPT")) {
+		switch rest := stem[3:]; rest {
+		case "1", "2", "3", "4", "5", "6", "7", "8", "9", "\u00b9", "\u00b2", "\u00b3":
+			return true
+		}
+	}
+	return false
+}
+
 // ResolveUnder joins root and rel and verifies that no existing component of the result is a
 // symlink (so a write cannot be redirected outside root).
 func ResolveUnder(root, rel string) (string, error) {
 	if _, err := SafeRel(rel); err != nil {
 		return "", err
 	}
+	at, err := linkAt(root, rel)
+	if err != nil {
+		return "", err
+	}
+	if at != "" {
+		return "", fmt.Errorf("refusing to follow symlink at %q", at)
+	}
+	return filepath.Join(append([]string{root}, strings.Split(rel, "/")...)...), nil
+}
+
+// LinkAt is the leading part of rel, below root, that is a link (or anything else that is neither a file nor a folder);
+// "" when there is none, or nothing to look at.
+func LinkAt(root, rel string) string {
+	at, _ := linkAt(root, rel)
+	return at
+}
+
+func linkAt(root, rel string) (string, error) {
 	cur := root
 	parts := strings.Split(rel, "/")
 	for i, part := range parts {
 		cur = filepath.Join(cur, part)
 		fi, err := os.Lstat(cur)
 		if errors.Is(err, fs.ErrNotExist) {
-			// the rest does not exist yet; nothing to follow
-			return filepath.Join(append([]string{root}, parts...)...), nil
+			return "", nil // the rest does not exist yet; nothing to follow
 		}
 		if err != nil {
 			return "", err
 		}
-		if fi.Mode()&fs.ModeSymlink != 0 {
-			return "", fmt.Errorf("refusing to follow symlink at %q", strings.Join(parts[:i+1], "/"))
+		// a symlink, and on Windows a junction or any other reparse point (Go reports those as irregular), would let a
+		// write land outside root; devices and pipes are never part of a profile
+		if fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular|fs.ModeDevice|fs.ModeNamedPipe|fs.ModeSocket) != 0 {
+			return strings.Join(parts[:i+1], "/"), nil
 		}
 	}
-	return cur, nil
+	return "", nil
 }

@@ -32,6 +32,16 @@ func RootInUse(root string) (string, bool) {
 	return "", false
 }
 
+// addTargetBusy is the guard of operations that only ADD a profile folder and its list entries: a running browser
+// of the root does not drop such entries (DESIGN section 54), so only the target folder itself must not be in use.
+func addTargetBusy(root, relPath string) error {
+	dir := filepath.Join(root, relPath)
+	if in, why := InUse(dir); in {
+		return fmt.Errorf("the profile folder %s is in use (%s)", filepath.Base(dir), why)
+	}
+	return nil
+}
+
 // RenumberProfiles makes the [ProfileN] sections of a profiles.ini contiguous from 0 in file order. Firefox's
 // profile service reads Profile0, Profile1, ... and stops at the first missing index, so a gap hides every
 // later profile. Only the section headers change; everything else is kept byte for byte.
@@ -65,9 +75,9 @@ var ErrNotListed = errors.New("not listed in profiles.ini")
 
 // RegisterProfile adds a new [ProfileN] section (Name, IsRelative=1, Path) to root/profiles.ini
 // and returns the section's index. Everything already in the file (unknown keys, [Install...],
-// [General], comments, ordering) is kept byte for byte; the write is atomic. It refuses when any
-// profile of the root is in use (a running browser rewrites profiles.ini on exit and would drop
-// the entry) or when the name is taken.
+// [General], comments, ordering) is kept byte for byte; the write is atomic. Adding is allowed while a
+// browser runs in the root (it keeps the entry: DESIGN section 54); it refuses when the new folder itself
+// is in use, when the name is taken, or when a running browser would need the existing sections renumbered.
 func registerProfile(root, name, relPath string) (int, error) {
 	if name == "" || strings.ContainsAny(name, "\r\n\x00") {
 		return 0, errors.New("invalid profile name")
@@ -75,8 +85,8 @@ func registerProfile(root, name, relPath string) (int, error) {
 	if relPath == "" || strings.ContainsAny(relPath, "\r\n\x00\\") || filepath.IsAbs(relPath) || strings.Contains(relPath, "..") {
 		return 0, errors.New("invalid profile path")
 	}
-	if p, busy := RootInUse(root); busy {
-		return 0, fmt.Errorf("a profile in %s is in use (%s); close the browser first", root, filepath.Base(p))
+	if err := addTargetBusy(root, relPath); err != nil {
+		return 0, err
 	}
 	file := filepath.Join(root, "profiles.ini")
 	data, err := os.ReadFile(file)
@@ -96,7 +106,14 @@ func registerProfile(root, name, relPath string) (int, error) {
 			return 0, fmt.Errorf("a profile named %q already exists in %s", name, root)
 		}
 	}
-	data = RenumberProfiles(data) // a gap would hide the new (and every later) profile from the browser
+	if renum := RenumberProfiles(data); string(renum) != string(data) {
+		// a gap would hide the new (and every later) profile from the browser; rewriting existing sections is not
+		// an add, so it waits until the browser is closed
+		if p, busy := RootInUse(root); busy {
+			return 0, fmt.Errorf("profiles.ini of %s has gaps in its numbering and must be renumbered first, which needs the browser closed (%s is in use): %w", root, filepath.Base(p), ErrRootBusy)
+		}
+		data = renum
+	}
 	next := 0
 	for _, m := range profileSecRE.FindAllSubmatch(data, -1) {
 		if n, _ := strconv.Atoi(string(m[1])); n >= next {

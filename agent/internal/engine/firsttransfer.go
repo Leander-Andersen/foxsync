@@ -56,7 +56,11 @@ func (e *Engine) NeedsFirstTransfer(ctx context.Context, m state.Mapping, maxAge
 func (e *Engine) layersLackingBase(ctx context.Context, m state.Mapping, maxAge time.Duration) ([]string, error) {
 	var out []string
 	for _, l := range layersOf(m) {
-		if base, _ := e.St.Base(m.Key(), l.Name); base != "" {
+		base, err := e.St.Base(m.Key(), l.Name)
+		if err != nil {
+			return nil, err // not "never synced": that would let a first transfer replace the local files
+		}
+		if base != "" {
 			continue
 		}
 		head, err := e.HeadCached(ctx, m.LogicalID, l.Name, maxAge)
@@ -81,6 +85,7 @@ type TransferResult struct {
 	Backup  string // tarball of the local files taken before anything changed
 	Restore *RestoreResult
 	Pushed  []LayerResult // merge: what was committed or merged
+	SignIn  []string      // add-ons that start without data here (DESIGN section 61)
 }
 
 // FirstTransfer does the one-time first exchange of a linked profile with a synced profile that already has data:
@@ -126,6 +131,7 @@ func (e *Engine) FirstTransfer(ctx context.Context, m state.Mapping, intent stri
 			if res.Backup, err = e.backupProfile(m); err != nil {
 				return nil, fmt.Errorf("backup failed, nothing was changed: %w", err)
 			}
+			e.rotateBackups(m.LogicalID, keptBackups)
 			me := *e
 			me.Merger = &ThreeWay{AllowNoBase: true, Attempts: 8, Sleep: time.Sleep}
 			res.Pushed, err = me.PushProfile(ctx, m)
@@ -134,7 +140,7 @@ func (e *Engine) FirstTransfer(ctx context.Context, m state.Mapping, intent stri
 			}
 			// a layer that is empty locally is not pushed (so it has no base): take the synced one
 			if rest, err := e.layersLackingBase(ctx, m, 0); err == nil && len(rest) > 0 {
-				rr, err := e.RestoreProfile(ctx, m, RestoreOpts{Layers: rest})
+				rr, err := e.RestoreProfile(ctx, m, RestoreOpts{Layers: rest, seen: e.seenAfter(res.Pushed)})
 				if err != nil {
 					return res, err
 				}
@@ -146,6 +152,7 @@ func (e *Engine) FirstTransfer(ctx context.Context, m state.Mapping, intent stri
 		} else if len(left) > 0 {
 			return res, fmt.Errorf("the first transfer did not finish (layers without a base: %v)", left)
 		}
+		res.SignIn = snapshot.SignInNotices(m.Path)
 	}
 	e.changeMapping(m.Path, func(x *state.Mapping) { x.FirstTransfer = "" })
 	return res, nil
@@ -185,8 +192,8 @@ func (e *Engine) ResolveBookmarksPending(ctx context.Context, m state.Mapping) (
 }
 
 // applyPendingBookmarks writes the common layer's bookmarks into a profile flagged BookmarksPending, when its
-// places.sqlite exists and the browser is closed. The common layer is restored on top of its own head (which has just
-// been synced, so nothing local is lost): RestoreProfile backs the profile up first, applies the bookmarks and
+// places.sqlite exists and the browser is closed. The common layer is restored on top of its own head (the profile is
+// pushed right before, so nothing local is lost): RestoreProfile backs the profile up first, applies the bookmarks and
 // clears the flag. Nil when nothing is pending or it is not possible yet; an error when it did not work.
 func (e *Engine) applyPendingBookmarks(ctx context.Context, m state.Mapping) error {
 	m = e.freshMapping(m)
@@ -212,16 +219,32 @@ func (e *Engine) applyPendingBookmarks(ctx context.Context, m state.Mapping) err
 		e.setBookmarksPending(m, false)
 		return nil
 	}
+	moved := errors.New("the synced profile changed meanwhile; the bookmarks are added in the next round")
 	if base, _ := e.St.Base(m.Key(), "common"); base != head {
-		return errors.New("the synced profile changed meanwhile; the bookmarks are added in the next round")
+		return moved
 	}
 	dbPath := filepath.Join(m.Path, "places.sqlite")
 	if ver, err := places.UserVersion(dbPath); err != nil || !places.KnownSchemas[ver] {
 		// not a database foxsync can write to: say so without a backup and restore on every retry
 		return fmt.Errorf("places.sqlite has a schema foxsync does not know yet; the synced bookmarks wait (user_version %d)", ver)
 	}
-	merged := e.mergedPendingBookmarks(ctx, m, head)
-	if _, err := e.RestoreProfile(ctx, m, RestoreOpts{Layers: []string{"common"}}); err != nil {
+	// The caller's sync read the profile a while ago, and the browser may have run since: push again, so that what it
+	// saved is sent first and the restore below gets a picture to compare with (DESIGN section 75).
+	sent, err := e.PushProfile(ctx, m)
+	if err != nil {
+		return err
+	}
+	if head, err = e.API.Head(ctx, m.LogicalID, "common"); err != nil {
+		return err
+	}
+	if base, _ := e.St.Base(m.Key(), "common"); base != head {
+		return moved
+	}
+	merged, err := e.mergedPendingBookmarks(ctx, m, head)
+	if err != nil {
+		return fmt.Errorf("the bookmarks added in this profile meanwhile could not be read, so the synced ones wait: %w", err)
+	}
+	if _, err := e.RestoreProfile(ctx, m, RestoreOpts{Layers: []string{"common"}, seen: e.seenAfter(sent)}); err != nil {
 		return err // backed up first; the head's bookmarks replace the browser's own set
 	}
 	if e.freshMapping(m).BookmarksPending {
@@ -238,28 +261,50 @@ func (e *Engine) applyPendingBookmarks(ctx context.Context, m state.Mapping) err
 
 // mergedPendingBookmarks is the union of the synced bookmarks (head of the common layer) and the bookmarks the profile's
 // own places.sqlite holds now, by the same three-way merge a push uses with an empty base. Nil when the profile has
-// nothing the synced set lacks (or anything could not be read): then the head's bookmarks simply apply.
-func (e *Engine) mergedPendingBookmarks(ctx context.Context, m state.Mapping, head string) *places.Tree {
-	local, err := places.Extract(filepath.Join(m.Path, "places.sqlite"))
-	if err != nil || local == nil {
-		return nil
-	}
+// nothing the synced set lacks: then the head's bookmarks simply apply. When either side cannot be read it is an error,
+// never "nothing was added".
+func (e *Engine) mergedPendingBookmarks(ctx context.Context, m state.Mapping, head string) (*places.Tree, error) {
 	se, err := e.scoped(ctx, m.LogicalID)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	_, _, man, err := se.LoadHeadManifest(ctx, m.LogicalID, "common", head)
 	if err != nil || man.Bookmarks == nil {
-		return nil
+		return nil, err
 	}
-	res, err := merge.Merge(nil, &snapshot.Manifest{Layer: "common", Bookmarks: local}, &snapshot.Manifest{Layer: "common", Bookmarks: man.Bookmarks}, merge.Options{Now: time.Now().Unix(), TmpDir: e.St.TmpDir()})
+	return e.unionBookmarks(m, man.Bookmarks)
+}
+
+// withOwnBookmarks is t, and while the synced bookmarks still wait to be written into the profile also what its own
+// places.sqlite holds: that was never sent, and the file is about to be replaced.
+func (e *Engine) withOwnBookmarks(m state.Mapping, t *places.Tree) (*places.Tree, error) {
+	if t == nil || !e.freshMapping(m).BookmarksPending {
+		return t, nil
+	}
+	if _, err := os.Stat(filepath.Join(m.Path, "places.sqlite")); err != nil {
+		return t, nil
+	}
+	u, err := e.unionBookmarks(m, t)
+	if u == nil {
+		u = t
+	}
+	return u, err
+}
+
+// unionBookmarks: nil when the profile's places.sqlite has nothing that synced lacks.
+func (e *Engine) unionBookmarks(m state.Mapping, synced *places.Tree) (*places.Tree, error) {
+	local, err := places.Extract(filepath.Join(m.Path, "places.sqlite"))
+	if err != nil || local == nil {
+		return nil, err
+	}
+	res, err := merge.Merge(nil, &snapshot.Manifest{Layer: "common", Bookmarks: local}, &snapshot.Manifest{Layer: "common", Bookmarks: synced}, merge.Options{Now: time.Now().Unix(), TmpDir: e.St.TmpDir()})
 	if err != nil || res.Manifest.Bookmarks == nil {
-		return nil
+		return nil, err
 	}
 	b, _ := local.Counts()
-	hb, _ := man.Bookmarks.Counts()
-	if len(res.Manifest.Bookmarks.Nodes) <= len(man.Bookmarks.Nodes) && b <= hb {
-		return nil
+	hb, _ := synced.Counts()
+	if len(res.Manifest.Bookmarks.Nodes) <= len(synced.Nodes) && b <= hb {
+		return nil, nil
 	}
-	return res.Manifest.Bookmarks
+	return res.Manifest.Bookmarks, nil
 }

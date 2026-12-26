@@ -32,6 +32,21 @@
           "comment": { "type": "string" }
         }
       }
+    },
+    "chromium_rules": {
+      "type": "array",
+      "description": "Rules of the Chromium family (Chromium, Chrome, Brave, Vivaldi, Edge); ordered, the first matching rule wins; what no rule matches is not synced. Older agents ignore this list.",
+      "items": {
+        "type": "object",
+        "required": ["match", "target"],
+        "additionalProperties": false,
+        "properties": {
+          "match": { "type": "string", "pattern": "^(pref|file):.+$" },
+          "target": { "enum": ["common", "native", "exclude"] },
+          "handler": { "enum": ["chromeprefs", "chromebookmarks", "chromehistory"] },
+          "comment": { "type": "string" }
+        }
+      }
     }
   }
 }

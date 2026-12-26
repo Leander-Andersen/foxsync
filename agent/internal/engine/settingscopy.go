@@ -65,17 +65,10 @@ func (e *Engine) CopySettings(ctx context.Context, rq SettingsCopyReq) (*Setting
 			return nil, err
 		}
 		if fam != discover.Firefox && fam != discover.Waterfox {
-			return nil, errors.New("the browser must be firefox or waterfox")
+			return nil, errors.New("the browser must be firefox or waterfox (settings are not copied between Chromium-family browsers yet)")
 		}
 		t := settingscopy.Profile{Path: "(new profile) " + name, Family: fam, New: true}
 		if !rq.DryRun {
-			root, err := e.KnownRoot(fam, "")
-			if err != nil {
-				return nil, err
-			}
-			if err := rootGuard(root, fam); err != nil {
-				return nil, err
-			}
 			if _, err := settingscopy.Run(src, []settingscopy.Profile{t}, settingscopy.Options{Categories: cats, DryRun: true}); err != nil {
 				return nil, err // refused (incompatible, ...) before anything was created
 			}

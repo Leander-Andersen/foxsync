@@ -1,14 +1,14 @@
 import { useEffect, useState } from "preact/hooks";
 import { familyName } from "./format";
 import { local, refresh, toast } from "./store";
-import type { Family, JobState } from "./types";
+import type { Family, QueueItemDto } from "./types";
 
-// A client-side queue for "Add <profile> to <browser>" (CLI: foxsync variant create). The jobs write the same
-// profiles.ini / Profile Groups store, so they run one after another, in the order they were queued. The queue
-// lives in the page: a reload forgets the waiting items (the agent has no list-jobs endpoint), but a job that
-// is already running goes on in the agent.
+// "Add <profile> to <browser>" (CLI: foxsync variant create). The queue lives in the agent (localui/addqueue.go), not
+// in this page: a reload, or a second window, shows the same list with the same progress. The page keeps a copy,
+// shows a new item at once and polls the agent while anything is waiting or running. The jobs write the same
+// profiles.ini / Profile Groups store, so the agent runs them one after another, in the order they were queued.
 
-export type QState = "waiting" | "working" | "done" | "failed";
+export type QState = QueueItemDto["state"];
 export interface QItem {
   id: number;
   logicalId: string;
@@ -18,37 +18,68 @@ export interface QItem {
   /** the latest progress line of a running job */
   line: string;
   error?: string;
+  notes?: string[];
 }
 
 let items: QItem[] = [];
-let seq = 0;
 let finished = 0;
-let running = false;
+let loaded = false;
+let timer: ReturnType<typeof setTimeout> | null = null;
+let tmpId = 0;
 const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
-const upd = (id: number, patch: Partial<QItem>) => {
-  items = items.map((i) => (i.id === id ? { ...i, ...patch } : i));
-  emit();
-};
 
 export const isActive = (i: QItem) => i.state === "waiting" || i.state === "working";
 
-/** Queues the add and starts the worker. Returns false when the same profile + browser is already queued or running. */
+const fromDto = (d: QueueItemDto): QItem => ({ id: d.id, logicalId: d.logical_id, name: d.name, family: d.family, state: d.state, line: d.line, error: d.error, notes: d.notes });
+
+/** Reads the agent's queue, tells the user what finished since the last read, and keeps polling while work is left. */
+export async function syncQueue(): Promise<void> {
+  if (timer) clearTimeout(timer);
+  timer = null;
+  try {
+    const r = await local().queueList();
+    const next = r.items.map(fromDto);
+    const before = new Map(items.map((i) => [i.id, i.state]));
+    // no toasts for what was already finished when the page loaded
+    if (loaded) {
+      for (const i of next) {
+        const was = before.get(i.id);
+        if (was && (was === "waiting" || was === "working")) {
+          if (i.state === "done") toast(`"${i.name}" now exists in ${familyName(i.family)} too.`);
+          else if (i.state === "failed") toast(`Could not add "${i.name}" to ${familyName(i.family)}: ${i.error ?? ""}`, true);
+        }
+      }
+    }
+    const moved = loaded && r.finished !== finished;
+    items = next;
+    finished = r.finished;
+    loaded = true;
+    emit();
+    if (moved) await refresh(); // a job ended: the local lists change
+  } catch {
+    // the agent may be restarting: try again below
+  }
+  if (items.some(isActive)) timer = setTimeout(() => void syncQueue(), 600);
+}
+
+/** Queues the add and starts it. Returns false when the same profile + browser is already queued or running. */
 export function enqueueAdd(logicalId: string, name: string, family: Family): boolean {
   if (items.some((i) => i.logicalId === logicalId && i.family === family && isActive(i))) return false;
-  // a failed or finished earlier try for the same pair is replaced by the new one
-  items = items.filter((i) => !(i.logicalId === logicalId && i.family === family));
-  items = [...items, { id: ++seq, logicalId, name, family, state: "waiting", line: "" }];
+  // shown at once; the next read from the agent replaces it with the real entry
+  items = [...items.filter((i) => !(i.logicalId === logicalId && i.family === family)), { id: --tmpId, logicalId, name, family, state: "waiting", line: "" }];
   emit();
-  void pump();
+  void local()
+    .queueAdd(logicalId, name, family)
+    .catch((e: any) => toast(`Could not queue "${name}": ${String(e?.message ?? e)}`, true))
+    .finally(() => void syncQueue());
   return true;
 }
 
 export function retryItem(id: number): void {
   const i = items.find((x) => x.id === id);
   if (!i || i.state !== "failed") return;
-  upd(id, { state: "waiting", line: "", error: undefined });
-  void pump();
+  void local().queueRetry(id).finally(() => void syncQueue());
 }
 
 /** Cancels an item that has not started; removes a finished or failed one from the list. A running one stays. */
@@ -57,39 +88,13 @@ export function removeItem(id: number): void {
   if (!i || i.state === "working") return;
   items = items.filter((x) => x.id !== id);
   emit();
+  void local().queueRemove(id).finally(() => void syncQueue());
 }
 
 export function clearFinished(): void {
   items = items.filter(isActive);
   emit();
-}
-
-async function pump(): Promise<void> {
-  if (running) return;
-  running = true;
-  try {
-    for (;;) {
-      const next = items.find((i) => i.state === "waiting");
-      if (!next) break;
-      upd(next.id, { state: "working", line: "Starting…" });
-      try {
-        await local().job("variant", { logical_id: next.logicalId, family: next.family }, (j: JobState) => {
-          const l = j.progress[j.progress.length - 1];
-          if (l) upd(next.id, { line: l });
-        });
-        upd(next.id, { state: "done", line: "" });
-        toast(`"${next.name}" now exists in ${familyName(next.family)} too.`);
-      } catch (e: any) {
-        upd(next.id, { state: "failed", line: "", error: String(e?.message ?? e) });
-        toast(`Could not add "${next.name}" to ${familyName(next.family)}: ${String(e?.message ?? e)}`, true);
-      }
-      finished++;
-      emit();
-      await refresh();
-    }
-  } finally {
-    running = false;
-  }
+  void local().queueClear().finally(() => void syncQueue());
 }
 
 function useSub(): void {

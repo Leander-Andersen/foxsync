@@ -54,7 +54,8 @@ async function run(opts: { pubkey: string; openssl: "none" | "old" }) {
   }
 }
 
-describe("install.sh fails closed", () => {
+// install.sh is the Linux installer and runs under /bin/sh, which Windows does not have
+describe.skipIf(process.platform === "win32")("install.sh fails closed", () => {
   it("refuses with a clear message when openssl is too old to verify the signature", async () => {
     const r = await run({ pubkey: PEM, openssl: "old" });
     expect(r.status).not.toBe(0);

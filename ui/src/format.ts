@@ -33,7 +33,8 @@ export function bytes(n: number | null | undefined): string {
 }
 
 export const shortId = (id: string | null | undefined) => (id ? id.slice(-8) : "-");
-export const familyName = (f: string) => (f === "firefox" ? "Firefox" : f === "waterfox" ? "Waterfox" : f === "common" ? "Common" : f);
+const FAMILY_NAMES: Record<string, string> = { firefox: "Firefox", waterfox: "Waterfox", chromium: "Chromium", chrome: "Chrome", brave: "Brave", vivaldi: "Vivaldi", edge: "Edge", common: "Common" };
+export const familyName = (f: string) => FAMILY_NAMES[f] ?? f;
 export const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
 export { fingerprint } from "./fingerprint";
@@ -53,4 +54,20 @@ export function clockSec(ms: number | null | undefined): string {
   if (!ms) return "never";
   const d = new Date(ms);
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
+
+export { ENROLL_CODE_MINUTES } from "./errors";
+
+/** What to do on a computer to get its foxsync page: the thing one can click first, the command after it. */
+export const OPEN_APP = "open foxsync from the application menu (Start menu on Windows) or the tray icon (command: foxsync gui)";
+
+/** A page of the website of the configured server, or null when the address is not an http(s) one. */
+export function webAppUrl(server: string | undefined, route: string): string | null {
+  try {
+    const u = new URL(server ?? "");
+    if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+    return u.origin + u.pathname.replace(/\/+$/, "") + "/app/#" + route;
+  } catch {
+    return null;
+  }
 }

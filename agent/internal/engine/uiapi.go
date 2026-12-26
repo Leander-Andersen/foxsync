@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -17,11 +18,13 @@ import (
 
 	"foxsync/internal/api"
 	"foxsync/internal/discover"
+	"foxsync/internal/merge"
 	"foxsync/internal/places"
 	"foxsync/internal/policy"
 	"foxsync/internal/prefs"
 	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
+	"foxsync/internal/textsafe"
 )
 
 // ---- local profile view ----
@@ -177,6 +180,16 @@ type ConflictView struct {
 	Other    ValueView `json:"other"`
 	CanSwap  bool      `json:"can_swap"`
 	Note     string    `json:"note,omitempty"`
+	// Auto: decided by the rule of its kind (RuleKind, Rule), nothing needs the owner; listed so it can be looked at
+	// and swapped. KeptAt/OtherAt: when the kept and the other value were changed (unix seconds, 0 = unknown).
+	Auto     bool   `json:"auto"`
+	RuleKind string `json:"rule_kind,omitempty"`
+	Rule     string `json:"rule,omitempty"`
+	KeptAt   int64  `json:"kept_at,omitempty"`
+	OtherAt  int64  `json:"other_at,omitempty"`
+	// CurrentHash is a fingerprint of the whole value in use (Current.Text is cut short): an entry whose value in use
+	// changed since it was shown is not resolved by "resolve all".
+	CurrentHash string `json:"current_hash,omitempty"`
 }
 
 func conflictID(layer string, c snapshot.ConflictEntry) string {
@@ -189,7 +202,7 @@ func prefText(v any) string {
 	b, _ := json.Marshal(v)
 	s := string(b)
 	if len(s) > 400 {
-		s = s[:400] + "…"
+		s = textsafe.Cut(s, 400) + "…"
 	}
 	return s
 }
@@ -235,13 +248,38 @@ func nodeView(n places.Node) ValueView {
 	return ValueView{Present: true, Title: t, URL: n.URL}
 }
 
-// swappable kinds: the value can be swapped by writing a manifest entry.
-func swappable(kind string) bool {
-	return kind == "pref" || kind == "file" || kind == "bookmark" || kind == "look"
+// swappable entries: the value can be swapped by writing a manifest entry. Not swappable: the history union (nothing
+// was dropped), containers and handlers (inside a file), and the add-on file itself (its settings follow it).
+func swappable(c snapshot.ConflictEntry) bool {
+	switch c.Kind {
+	case "pref", "file", "bookmark", "look", "extension":
+		return true
+	case "extension-file":
+		return !strings.HasSuffix(c.Key, ".xpi")
+	}
+	return false
 }
 
-func conflictView(layer, snap string, man *snapshot.Manifest, c snapshot.ConflictEntry) ConflictView {
-	v := ConflictView{ID: conflictID(layer, c), Layer: layer, Snapshot: snap, Kind: c.Kind, Key: c.Key, Kept: c.Kept, At: c.At, CanSwap: swappable(c.Kind)}
+// entryAuto says whether this computer treats the entry as resolved automatically: it names a rule kind (an entry
+// of an older agent does not, it needs the owner) and this computer's own mode for that kind is "auto". The merging
+// computer's mode does not decide it: "always ask me" here must hold for what another computer merged.
+func entryAuto(c snapshot.ConflictEntry, rules map[string]string) bool {
+	switch c.Rule {
+	case "":
+		return false
+	}
+	return merge.Mode(rules, c.Rule) == merge.ModeAuto
+}
+
+func conflictView(layer, snap string, man *snapshot.Manifest, c snapshot.ConflictEntry, rules map[string]string) ConflictView {
+	v := ConflictView{ID: conflictID(layer, c), Layer: layer, Snapshot: snap, Kind: c.Kind, Key: c.Key, Kept: c.Kept, At: c.At, CanSwap: swappable(c),
+		Auto: entryAuto(c, rules), KeptAt: c.KeptAt, OtherAt: c.OtherAt, CurrentHash: currentHash(man, c)}
+	if rk := merge.RuleKindOf(c.Kind, c.Key); rk != "" {
+		v.RuleKind = rk
+		if v.Auto {
+			v.Rule = merge.RuleText(rk)
+		}
+	}
 	null := len(c.Other) == 0 || string(c.Other) == "null"
 	switch c.Kind {
 	case "pref":
@@ -285,11 +323,34 @@ func conflictView(layer, snap string, man *snapshot.Manifest, c snapshot.Conflic
 				v.Other = nodeView(n)
 			}
 		}
+	case "extension":
+		id, field, isField := splitExtKey(c.Key)
+		if rec := man.Extensions[id]; rec != nil {
+			if !isField {
+				v.Current = ValueView{Present: true, Text: id}
+			} else if raw, ok := rec.Entry[field]; ok {
+				v.Current = ValueView{Present: true, Text: prefText(json.RawMessage(raw))}
+			}
+		}
+		if !null {
+			v.Other = ValueView{Present: true, Text: prefText(json.RawMessage(c.Other))}
+		}
+		v.Note = "Add-on " + id
+		if isField {
+			v.Note += ", setting " + field
+		}
+	case "extension-file":
+		if cur, ok := extFile(man, c.Key); ok {
+			v.Current = fileView(cur)
+		}
+		if f, ok := c.OtherFile(); ok {
+			v.Other = fileView(f)
+		}
 	default:
 		if !null {
 			s := string(c.Other)
 			if len(s) > 300 {
-				s = s[:300] + "…"
+				s = textsafe.Cut(s, 300) + "…"
 			}
 			v.Other = ValueView{Present: true, Text: s}
 			if f, ok := c.OtherFile(); ok {
@@ -316,7 +377,9 @@ func (e *Engine) logicalLayers(lid string) []string {
 }
 
 // AllLayers: every layer name, in display order.
-func (e *Engine) allLayers() []string { return []string{"common", "firefox", "waterfox"} }
+func (e *Engine) allLayers() []string {
+	return append([]string{"common", discover.Firefox, discover.Waterfox}, discover.ChromiumBrowsers...)
+}
 
 // Conflicts returns every recorded conflict of a logical profile, with decrypted values.
 func (e *Engine) Conflicts(ctx context.Context, lid string) ([]ConflictView, error) {
@@ -325,7 +388,12 @@ func (e *Engine) Conflicts(ctx context.Context, lid string) ([]ConflictView, err
 		return nil, kerr
 	}
 	out := []ConflictView{}
-	for _, layer := range e.allLayers() {
+	rules := e.St.LoadConflictRules()
+	layers := e.allLayers()[:3]
+	if e.ProfileFamily(ctx, lid) == discover.FamilyChromium {
+		layers = append([]string{"common"}, discover.ChromiumBrowsers...)
+	}
+	for _, layer := range layers {
 		head, err := e.API.Head(ctx, lid, layer)
 		if err != nil {
 			return nil, err
@@ -337,8 +405,15 @@ func (e *Engine) Conflicts(ctx context.Context, lid string) ([]ConflictView, err
 		if err != nil {
 			return nil, err
 		}
-		for _, c := range man.Conflicts {
-			cv := conflictView(layer, head, man, c)
+		broken, _ := e.oldUnits(ctx, layer, man, func(string) bool { return true }) // a failed download: resolving looks again
+		for _, c := range merge.DropDecided(man.Conflicts, man.Decided) {           // an entry the owner decided stays hidden, whatever an old agent re-opened; twins count once
+			if c.Decided() {
+				continue // a decision of the owner, kept only to remember the loser (DESIGN section 55)
+			}
+			cv := conflictView(layer, head, man, c, rules)
+			if broken[cv.ID] {
+				cv.CanSwap, cv.Note = false, incompleteOther
+			}
 			if c.Kind == "file" {
 				if cur, ok := man.Files[c.Key]; ok {
 					cv.Current = e.withBody(ctx, cv.Current, cur)
@@ -359,6 +434,7 @@ type ResolveResult struct {
 	Snapshot  string   `json:"snapshot"`
 	AppliedTo []string `json:"applied_to"` // local profiles updated now
 	Queued    []string `json:"queued"`     // local profiles in use: they take the change when closed
+	ids       []string // the conflict ids this commit decided
 }
 
 // ResolveConflicts resolves conflicts of one layer, each with its own action (picks: conflict id -> action). "keep_other"
@@ -368,6 +444,12 @@ type ResolveResult struct {
 // closed. Variants that are open take it when their browser closes (the daemon's normal flow).
 // headEcho must be the snapshot the conflicts were read from.
 func (e *Engine) ResolveConflicts(ctx context.Context, lid, layer, headEcho string, picks map[string]string) (*ResolveResult, error) {
+	return e.resolveConflicts(ctx, lid, layer, headEcho, picks, nil)
+}
+
+// resolveConflicts: with shown (conflict id -> CurrentHash as listed), an entry whose value in use is another one by now
+// is left as it is.
+func (e *Engine) resolveConflicts(ctx context.Context, lid, layer, headEcho string, picks, shown map[string]string) (*ResolveResult, error) {
 	e, kerr := e.scoped(ctx, lid)
 	if kerr != nil {
 		return nil, kerr
@@ -375,7 +457,7 @@ func (e *Engine) ResolveConflicts(ctx context.Context, lid, layer, headEcho stri
 	if !api.ValidULID(lid) || !api.ValidULID(headEcho) {
 		return nil, errors.New("invalid ids")
 	}
-	if layer != "common" && layer != discover.Firefox && layer != discover.Waterfox {
+	if layer != "common" && discover.FamilyOf(layer) == "" {
 		return nil, errors.New("invalid layer")
 	}
 	for _, action := range picks {
@@ -405,10 +487,13 @@ func (e *Engine) ResolveConflicts(ctx context.Context, lid, layer, headEcho stri
 		}
 	}
 	// bring local edits of the closed variants into the head first, so applying the new head cannot lose them
+	seen := map[string]*seenProfile{}
 	for _, m := range closed {
-		if _, err := e.PushProfile(ctx, m); err != nil {
+		pushed, err := e.PushProfile(ctx, m)
+		if err != nil {
 			return nil, fmt.Errorf("could not sync %s before resolving: %w", e.localName(m), err)
 		}
+		seen[m.Path] = e.seenAfter(pushed)
 	}
 	for attempt := 0; attempt < 3; attempt++ {
 		if head, err = e.API.Head(ctx, lid, layer); err != nil {
@@ -418,44 +503,96 @@ func (e *Engine) ResolveConflicts(ctx context.Context, lid, layer, headEcho stri
 		if err != nil {
 			return nil, err
 		}
-		var keep []snapshot.ConflictEntry
+		picks := unitPicks(layer, man.Conflicts, picks) // a storage unit is decided as a whole
+		broken, err := e.oldUnits(ctx, layer, man, func(id string) bool { return picks[id] == "keep_other" })
+		if err != nil {
+			return nil, err
+		}
+		var stay map[string]bool // parts of a unit of which another part is not what was shown
+		if shown != nil {
+			stay = movedUnits(layer, man.Conflicts, picks, func(c snapshot.ConflictEntry) bool { return currentHash(man, c) != shown[conflictID(layer, c)] })
+		}
+		var keep, decided []snapshot.ConflictEntry
 		n := 0
+		now := time.Now().Unix()
+		// twins of a picked entry (an old agent records the same loser again with Kept or At different) go with it
+		picked := map[string]bool{}
+		for _, c := range man.Conflicts {
+			if _, ok := picks[conflictID(layer, c)]; ok {
+				picked[merge.EntryKey(c)] = true
+			}
+		}
+		var ids []string
 		for _, c := range man.Conflicts {
 			action, ok := picks[conflictID(layer, c)]
-			if !ok {
+			if ok && shown != nil && (stay[conflictID(layer, c)] || currentHash(man, c) != shown[conflictID(layer, c)]) {
 				keep = append(keep, c)
 				continue
 			}
+			if !ok {
+				if !picked[merge.EntryKey(c)] {
+					keep = append(keep, c)
+				}
+				continue
+			}
+			ids = append(ids, conflictID(layer, c)) // before a swap changes what the id covers
+			var prev json.RawMessage
+			var hasPrev bool
 			if action == "keep_other" {
-				if !swappable(c.Kind) {
+				if !swappable(c) {
 					return nil, fmt.Errorf("%s conflicts cannot be swapped from here; keep the current value instead", c.Kind)
 				}
-				if err := swapIn(man, c); err != nil {
+				if broken[conflictID(layer, c)] {
+					return nil, fmt.Errorf("%s: %s", c.Key, incompleteOther)
+				}
+				prev, hasPrev = currentValue(man, c)
+				swap := func() error { return swapIn(man, c) }
+				if c.Kind == "file" && c.Key == permissionsDB && len(c.Parts) > 0 { // only the rows in question
+					swap = func() error { return e.swapPermissions(ctx, man, c) }
+				}
+				if err := swap(); err != nil {
 					return nil, err
 				}
+				stampSwapped(man, c)
 			}
+			// The entry moves to the manifest's decided list (DESIGN section 55): a computer that still holds the value that lost
+			// must not be able to record the same conflict again. After a swap the loser is the value that was in use.
+			if hasPrev {
+				c.Kept = map[string]string{"local": "remote", "remote": "local"}[c.Kept]
+				c.Other, c.KeptAt, c.OtherAt = prev, c.OtherAt, c.KeptAt
+			}
+			c.Resolved, c.ResolvedAction, c.ResolvedBy = now, action, e.Cfg.DeviceID
+			c.ResolvedGen = man.Gen + 1 // the commit below is at least this
+			decided = append(decided, c)
 			n++
 		}
 		if n == 0 {
 			return nil, &StaleError{Msg: "those conflicts are already resolved"}
 		}
-		man.Conflicts = keep
+		if man.Bookmarks != nil && slices.ContainsFunc(decided, func(c snapshot.ConflictEntry) bool { return c.Kind == "bookmark" }) {
+			// only after every pick: one swap may remove a folder another one fills, or two may move folders into each other
+			merge.FixTree(man.Bookmarks)
+		}
+		swapUnits(man, decided)
+		man.Decided = merge.UnionDecided(man.Decided, decided)
+		man.Conflicts = merge.DropDecided(keep, man.Decided)
 		id, err := e.commitManifest(ctx, lid, layer, head, man)
 		if err != nil {
 			var ae *api.APIError
-			if errors.As(err, &ae) && ae.Status == 409 && attempt < 2 {
+			if errors.As(err, &ae) && ae.Status == 409 {
 				continue
 			}
 			return nil, err
 		}
-		res := &ResolveResult{Resolved: n, Snapshot: id, AppliedTo: []string{}, Queued: []string{}}
+		res := &ResolveResult{Resolved: n, Snapshot: id, AppliedTo: []string{}, Queued: []string{}, ids: ids}
 		for _, m := range open {
 			res.Queued = append(res.Queued, e.localName(m))
 		}
 		for _, m := range closed {
-			if _, err := e.RestoreProfile(ctx, m, RestoreOpts{Layers: []string{layer}}); err != nil {
+			if _, err := e.RestoreProfile(ctx, m, RestoreOpts{Layers: []string{layer}, seen: seen[m.Path]}); err != nil {
 				var iu *ErrInUse
-				if errors.As(err, &iu) { // opened meanwhile
+				var ch *ErrChanged
+				if errors.As(err, &iu) || errors.As(err, &ch) { // opened meanwhile
 					res.Queued = append(res.Queued, e.localName(m))
 					continue
 				}
@@ -466,6 +603,96 @@ func (e *Engine) ResolveConflicts(ctx context.Context, lid, layer, headEcho stri
 		return res, nil
 	}
 	return nil, &StaleError{Msg: "the remote head kept moving; try again"}
+}
+
+// currentValue is the value the merged manifest holds for a conflict's key, in the same encoding the entry's Other uses
+// ("null" = absent), taken before a swap replaces it. ok is false for kinds where it cannot be told from here: the
+// hidden decision then keeps the original loser.
+func currentValue(man *snapshot.Manifest, c snapshot.ConflictEntry) (json.RawMessage, bool) {
+	enc := func(v any) (json.RawMessage, bool) {
+		b, err := json.Marshal(v)
+		return b, err == nil
+	}
+	switch c.Kind {
+	case "pref":
+		v, ok := man.Prefs[c.Key]
+		if !ok {
+			return json.RawMessage("null"), true
+		}
+		return enc(v)
+	case "look":
+		if man.Look == nil {
+			return json.RawMessage("null"), true
+		}
+		return enc(man.Look)
+	case "bookmark":
+		if man.Bookmarks == nil {
+			return json.RawMessage("null"), true
+		}
+		n, ok := man.Bookmarks.Nodes[c.Key]
+		if !ok {
+			return json.RawMessage("null"), true
+		}
+		return enc(n)
+	case "file":
+		f, ok := man.Files[c.Key]
+		if !ok {
+			return json.RawMessage("null"), true
+		}
+		return enc(f)
+	case "extension":
+		id, field, isField := splitExtKey(c.Key)
+		rec := man.Extensions[id]
+		if rec == nil {
+			return json.RawMessage("null"), true
+		}
+		if !isField {
+			return enc(rec)
+		}
+		v, ok := rec.Entry[field]
+		if !ok {
+			return json.RawMessage("null"), true
+		}
+		return append(json.RawMessage(nil), v...), true
+	case "extension-file":
+		f, ok := extFile(man, c.Key)
+		if !ok {
+			return json.RawMessage("null"), true
+		}
+		return enc(f)
+	}
+	return nil, false
+}
+
+// currentHash fingerprints the value in use. Times a sync touches by itself are left out, and of a whole add-on only
+// its registration counts, not its data.
+func currentHash(man *snapshot.Manifest, c snapshot.ConflictEntry) string {
+	raw, ok := currentValue(man, c)
+	if !ok {
+		return ""
+	}
+	if string(raw) != "null" {
+		switch c.Kind {
+		case "file", "extension-file":
+			var f snapshot.FileEntry
+			if json.Unmarshal(raw, &f) == nil {
+				f.MTime = 0
+				raw, _ = json.Marshal(f)
+			}
+		case "bookmark":
+			var n places.Node
+			if json.Unmarshal(raw, &n) == nil {
+				n.Modified = 0
+				raw, _ = json.Marshal(n)
+			}
+		case "extension":
+			if id, _, isField := splitExtKey(c.Key); !isField && man.Extensions[id] != nil {
+				raw, _ = json.Marshal(man.Extensions[id].Entry)
+			}
+		}
+	}
+	h := sha256.Sum256(raw)
+	return hex.EncodeToString(h[:8])
 }
 
 // StaleError: the user's view is out of date (HTTP 409 in the GUI).
@@ -487,6 +714,21 @@ func swapIn(man *snapshot.Manifest, c snapshot.ConflictEntry) error {
 		if err := o.Validate(); err != nil {
 			return err
 		}
+		if man.Look != nil && len(c.Parts) > 0 { // only the group both sides changed; the other half stays as merged
+			n := man.Look.Copy()
+			for _, p := range c.Parts {
+				switch p {
+				case "icon":
+					n.Avatar, n.AvatarData = o.Avatar, o.AvatarData
+				case "theme":
+					n.ThemeID, n.ThemeFg, n.ThemeBg, n.From = o.ThemeID, o.ThemeFg, o.ThemeBg, o.From
+				}
+			}
+			if len(n.AvatarData) == 0 {
+				n.AvatarData = nil
+			}
+			o = *n
+		}
 		man.Look = &o
 	case "pref":
 		if null {
@@ -505,6 +747,56 @@ func swapIn(man *snapshot.Manifest, c snapshot.ConflictEntry) error {
 			man.Prefs = map[string]any{}
 		}
 		man.Prefs[c.Key] = nv
+	case "extension":
+		id, field, isField := splitExtKey(c.Key)
+		rec := man.Extensions[id]
+		switch {
+		case !isField && null: // the add-on was removed on the other side
+			delete(man.Extensions, id)
+		case !isField:
+			return errors.New("that add-on cannot be swapped from here")
+		case rec == nil:
+			return errors.New("that add-on is no longer in the profile")
+		case null:
+			nr := *rec
+			nr.Entry = map[string]json.RawMessage{}
+			for k, v := range rec.Entry {
+				if k != field {
+					nr.Entry[k] = v
+				}
+			}
+			man.Extensions[id] = &nr
+		default:
+			nr := *rec
+			nr.Entry = map[string]json.RawMessage{}
+			for k, v := range rec.Entry {
+				nr.Entry[k] = v
+			}
+			nr.Entry[field] = append(json.RawMessage(nil), c.Other...)
+			man.Extensions[id] = &nr
+		}
+	case "extension-file":
+		id, rest, ok := strings.Cut(c.Key, "/")
+		rec := man.Extensions[id]
+		if !ok || rec == nil {
+			return errors.New("that add-on is no longer in the profile")
+		}
+		nr := *rec
+		nr.Storage = map[string]snapshot.FileEntry{}
+		for k, v := range rec.Storage {
+			nr.Storage[k] = v
+		}
+		if null {
+			delete(nr.Storage, rest)
+		} else {
+			f, ok := c.OtherFile()
+			if !ok {
+				return errors.New("the other version of that file is no longer available")
+			}
+			f.MTime = time.Now().Unix() // a swapped file is the newest version of it
+			nr.Storage[rest] = f
+		}
+		man.Extensions[id] = &nr
 	case "file":
 		if null {
 			delete(man.Files, c.Key)
@@ -514,6 +806,7 @@ func swapIn(man *snapshot.Manifest, c snapshot.ConflictEntry) error {
 		if !ok {
 			return errors.New("the other version of that file is no longer available")
 		}
+		f.MTime = time.Now().Unix()
 		man.Files[c.Key] = f
 	case "bookmark":
 		if man.Bookmarks == nil {
@@ -539,6 +832,21 @@ func swapIn(man *snapshot.Manifest, c snapshot.ConflictEntry) error {
 			if err := json.Unmarshal(c.Other, &n); err != nil {
 				return err
 			}
+			if cur, ok := man.Bookmarks.Nodes[c.Key]; ok && len(c.Parts) > 0 { // only the parts both sides changed
+				for _, p := range c.Parts {
+					switch p {
+					case "parent":
+						cur.Parent = n.Parent
+					case "title":
+						cur.Title = n.Title
+					case "url":
+						cur.URL = n.URL
+					case "type":
+						cur.Type = n.Type
+					}
+				}
+				n = cur
+			}
 			n.Modified = time.Now().UnixMicro()
 			t.Nodes[c.Key] = n
 			if _, ok := t.Tombstones[c.Key]; ok {
@@ -558,13 +866,21 @@ func swapIn(man *snapshot.Manifest, c snapshot.ConflictEntry) error {
 
 // commitManifest uploads a manifest (every chunk it references already is on the server) and commits it on top of parent.
 func (e *Engine) commitManifest(ctx context.Context, lid, layer, parent string, man *snapshot.Manifest) (string, error) {
-	e.stamp(man, lid, layer, parent, man.Gen) // man was read from parent: its generation is the parent's
-	raw, err := man.Marshal()
+	_, _, parentM, err := e.LoadManifest(ctx, lid, layer, parent)
+	if err != nil {
+		return "", err
+	}
+	up, err := e.carryFrozen(ctx, man, parentM)
+	if err != nil {
+		return "", err
+	}
+	e.stamp(up, lid, layer, parent, man.Gen) // man was read from parent: its generation is the parent's
+	raw, err := up.Marshal()
 	if err != nil {
 		return "", err
 	}
 	manID := e.Keys.BlobID(raw)
-	missing, err := e.API.BlobsMissing(ctx, append(man.Blobs(), manID))
+	missing, err := e.API.BlobsMissing(ctx, append(up.Blobs(), manID))
 	if err != nil {
 		return "", err
 	}
@@ -574,7 +890,7 @@ func (e *Engine) commitManifest(ctx context.Context, lid, layer, parent string, 
 				return "", errors.New("a file the new version needs is missing on the server")
 			}
 		}
-		ct, err := e.Keys.SealBlob(raw)
+		ct, err := e.sealManifest(raw)
 		if err != nil {
 			return "", err
 		}
@@ -582,9 +898,9 @@ func (e *Engine) commitManifest(ctx context.Context, lid, layer, parent string, 
 			return "", err
 		}
 	}
-	id, err := e.API.Commit(ctx, lid, layer, api.CommitReq{Base: &parent, ManifestBlob: manID, Size: man.Size(), Blobs: append(man.Blobs(), manID)})
+	id, err := e.commit(ctx, lid, layer, api.CommitReq{Base: &parent, ManifestBlob: manID, Size: up.Size(), Blobs: append(up.Blobs(), manID)})
 	if err == nil {
-		e.noteCommitted(lid, layer, man)
+		e.noteCommitted(lid, layer, up)
 	}
 	return id, err
 }
@@ -744,4 +1060,55 @@ func (e *Engine) Content(ctx context.Context, lid, layer, snap string) (*LayerCo
 		c.Files = append(c.Files, FileRow{Path: p, Size: man.Files[p].Size})
 	}
 	return c, nil
+}
+
+// splitExtKey: "extension:<id>#<field>" (one setting of an add-on) or "<id>" (the add-on itself).
+func splitExtKey(key string) (id, field string, isField bool) {
+	if rest, ok := strings.CutPrefix(key, "extension:"); ok {
+		id, field, _ = strings.Cut(rest, "#")
+		return id, field, true
+	}
+	return key, "", false
+}
+
+// extFile finds the file entry an "extension-file" conflict key points at (id/<storage key>).
+func extFile(man *snapshot.Manifest, key string) (snapshot.FileEntry, bool) {
+	id, rest, ok := strings.Cut(key, "/")
+	if !ok {
+		if strings.HasSuffix(key, ".xpi") {
+			if r := man.Extensions[strings.TrimSuffix(key, ".xpi")]; r != nil && r.XPI != nil {
+				return *r.XPI, true
+			}
+		}
+		return snapshot.FileEntry{}, false
+	}
+	if r := man.Extensions[id]; r != nil {
+		f, ok := r.Storage[rest]
+		return f, ok
+	}
+	return snapshot.FileEntry{}, false
+}
+
+// stampSwapped dates a swapped value as the newest change, so that a computer that still merges against an older base
+// does not put the replaced value back.
+func stampSwapped(man *snapshot.Manifest, c snapshot.ConflictEntry) {
+	var key string
+	switch c.Kind {
+	case "pref":
+		key = "pref:" + c.Key
+	case "extension":
+		id, _, _ := splitExtKey(c.Key)
+		key = "extension:" + id
+	case "extension-file":
+		id, _, _ := strings.Cut(c.Key, "/")
+		key = "extension:" + id
+	case "look":
+		key = "look"
+	default:
+		return
+	}
+	if man.ChangedAt == nil {
+		man.ChangedAt = map[string]int64{}
+	}
+	man.ChangedAt[key] = time.Now().Unix()
 }

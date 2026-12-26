@@ -5,13 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"strings"
 	"time"
 
 	"filippo.io/age"
-	"golang.org/x/sys/unix"
 
 	"foxsync/internal/api"
 	"foxsync/internal/crypt"
@@ -109,6 +106,9 @@ func askRecoveryKey(ctx context.Context, st *state.State, client *api.Client, pu
 	}
 }
 
+// errStartedOver ends the wait at the prompt: the account has no key any more.
+var errStartedOver = errors.New("the account started over with a new key")
+
 // waitForShare polls for a key another computer shares. switched is true when the user typed 1 to enter a
 // recovery key instead; otherwise the key arrived (err nil) or waiting ended (err set).
 func waitForShare(ctx context.Context, st *state.State, client *api.Client, ident *age.X25519Identity, fp string, o EnrollOpts, lines <-chan string) (switched bool, err error) {
@@ -147,9 +147,15 @@ func waitForShare(ctx context.Context, st *state.State, client *api.Client, iden
 				if api.IsAccountDisabled(err) {
 					return false, err
 				}
+				if api.IsRejected(err) {
+					return false, errRemoved
+				}
 				continue
 			}
-			if st.HasKeys() { // confirmed with `foxsync key confirm` in another terminal
+			if !m.Account.HasKey { // the owner started over with a new key: this computer makes it (DESIGN section 93)
+				return false, errStartedOver
+			}
+			if haveKey(st, m) { // confirmed with `foxsync key confirm` in another terminal
 				return false, nil
 			}
 			if len(m.Keys) > 0 {
@@ -166,23 +172,4 @@ func waitForShare(ctx context.Context, st *state.State, client *api.Client, iden
 		}
 	}
 	return false, errors.New("this device is enrolled but has no encryption key yet; share one from another device or run: foxsync unlock --recovery-key <key>")
-}
-
-// hideInput turns terminal echo off on r (when it is a terminal) and returns the function that restores it.
-func hideInput(r io.Reader) func() {
-	f, ok := r.(*os.File)
-	if !ok {
-		return func() {}
-	}
-	fd := int(f.Fd())
-	old, err := unix.IoctlGetTermios(fd, unix.TCGETS)
-	if err != nil {
-		return func() {}
-	}
-	nt := *old
-	nt.Lflag &^= unix.ECHO
-	if unix.IoctlSetTermios(fd, unix.TCSETS, &nt) != nil {
-		return func() {}
-	}
-	return func() { _ = unix.IoctlSetTermios(fd, unix.TCSETS, old) }
 }

@@ -20,7 +20,11 @@ import (
 func (s *Server) manageRoutes(mux *http.ServeMux) {
 	// the roots a new profile can go to, per browser
 	s.get(mux, "/local-api/profile-roots", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
-		return map[string]any{"firefox": nz(e.ProfileRoots(discover.Firefox)), "waterfox": nz(e.ProfileRoots(discover.Waterfox))}, nil
+		out := map[string]any{"firefox": nz(e.ProfileRoots(discover.Firefox)), "waterfox": nz(e.ProfileRoots(discover.Waterfox))}
+		for _, b := range discover.ChromiumBrowsers {
+			out[b] = nz(e.ChromiumRoots(b))
+		}
+		return out, nil
 	})
 	type createIn struct {
 		Family string `json:"family"`
@@ -29,7 +33,7 @@ func (s *Server) manageRoutes(mux *http.ServeMux) {
 	}
 	post(s, mux, "/local-api/profiles/create", "profile-create", func(ctx context.Context, e *engine.Engine, r *http.Request, in createIn, p progress) (any, error) {
 		if !validFamily(in.Family) {
-			return nil, bad("choose Firefox or Waterfox")
+			return nil, bad("choose a browser")
 		}
 		p("Creating an empty " + in.Family + " profile")
 		res, err := e.CreateEmptyProfile(in.Family, in.Name, in.Root)
@@ -236,6 +240,13 @@ func (s *Server) manageRoutes(mux *http.ServeMux) {
 		}
 		return s.settingsView(ctx, e)
 	})
+	// end this computer's own pause (the CLI's `foxsync resume`)
+	post(s, mux, "/local-api/resume", "resume", func(ctx context.Context, e *engine.Engine, r *http.Request, in struct{}, p progress) (any, error) {
+		if err := e.St.SetUserPaused(false); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+	})
 	// this computer's own override of "install updates automatically" (stored locally, never sent to the server)
 	type deviceAutoIn struct {
 		Mode string `json:"mode"` // account | always | never
@@ -314,6 +325,19 @@ func (s *Server) mustBeLinkedHere(e *engine.Engine, path string) error {
 	return nil
 }
 
+// channelView is the effective update channel with its source, plus the administrator's lock when the last look at the
+// server's target found one.
+func (s *Server) channelView() map[string]any {
+	out := map[string]any{"name": "", "source": "", "locked": false, "text": s.St.ChannelText()}
+	if n := s.St.LoadTargetNote(); n != nil {
+		out["name"], out["source"] = n.Channel, n.ChannelSource
+		if n.Locked {
+			out["locked"], out["locked_to"] = true, n.Target
+		}
+	}
+	return out
+}
+
 // settingsView: the account's settings (fresh from the server, else the last known copy) and the effective
 // intervals with their source.
 func (s *Server) settingsView(ctx context.Context, e *engine.Engine) (any, error) {
@@ -330,7 +354,8 @@ func (s *Server) settingsView(ctx context.Context, e *engine.Engine) (any, error
 	push, poll := s.St.EffectiveIntervals(e.Cfg, 0, 0)
 	return map[string]any{
 		"push_every_min": cur.PushEveryMin, "poll_every_min": cur.PollEveryMin, "paused": cur.Paused, "auto_update": cur.AutoUpdate,
-		"auto_update_effective": s.St.EffectiveAutoUpdate(e.Pol.AutoUpdateEnabled()), "update_pending": s.pendingUpdate(),
+		"auto_update_effective":    s.St.EffectiveAutoUpdate(e.Pol.AutoUpdateEnabled()),
+		"update_channel_effective": s.channelView(), "update_pending": s.pendingUpdate(),
 		"effective_push": push, "effective_poll": poll, "trash_days": s.St.TrashDays(),
 		"fetched_at": cur.FetchedAt, "offline": offline,
 		"bounds":   map[string][]int{"push_every_min": {1, 240}, "poll_every_min": {1, 60}},

@@ -6,20 +6,32 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"syscall"
+
+	"foxsync/internal/platform"
 )
 
 var (
 	lockDirMu sync.Mutex
 	lockDir   string
+	lockPin   bool
 )
 
 // SetLockDir sets where the per-root lock files live (foxsync's private data dir). Empty means no
 // cross-process locking (unit tests).
 func SetLockDir(d string) {
 	lockDirMu.Lock()
-	lockDir = d
-	lockDirMu.Unlock()
+	defer lockDirMu.Unlock()
+	if !lockPin {
+		lockDir = d
+	}
+}
+
+// PinLockDir fixes the folder for the rest of the process. For tests that open many data folders side by side: without
+// it one test puts its lock file into the folder another test is just removing.
+func PinLockDir(d string) {
+	lockDirMu.Lock()
+	defer lockDirMu.Unlock()
+	lockDir, lockPin = d, true
 }
 
 func getLockDir() string {
@@ -44,11 +56,11 @@ func lockRoot(root string) func() {
 	if err != nil {
 		return func() {}
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+	if err := platform.LockFile(f, true); err != nil {
 		f.Close()
 		return func() {}
 	}
-	return func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }
+	return func() { platform.UnlockFile(f); f.Close() }
 }
 
 // RegisterProfile: see registerProfile. Runs under the root's lock.

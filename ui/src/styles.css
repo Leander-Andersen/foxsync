@@ -175,6 +175,19 @@ section.block > header .sub { color: var(--muted); font-size: var(--fs-sm); }
 .btn.ghost:hover:not(:disabled) { background: var(--surface-2); color: var(--text); border-color: var(--border); }
 .btn.ghost.danger:hover:not(:disabled), .btn.ghost.danger:focus-visible:not(:disabled) { color: var(--bad); border-color: var(--bad); background: var(--bad-bg); }
 .btn svg { width: 16px; height: 16px; }
+/* sensitive actions: held for 3 seconds (HoldButton) while solid red runs in from the left, over the outlined label */
+.btn.hold { position: relative; overflow: hidden; justify-content: center; color: var(--bad); border-color: var(--bad); touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.btn.hold:hover:not(:disabled) { border-color: var(--bad); background: var(--bad-bg); }
+.btn.hold:disabled { color: var(--bad); border-color: var(--bad); }
+.btn.hold .hold-fill {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: var(--bad); color: var(--surface);
+  clip-path: inset(0 100% 0 0); transition: clip-path 0.2s ease-out; pointer-events: none;
+}
+.btn.hold.holding .hold-fill { clip-path: inset(0); transition: clip-path var(--hold) linear; }
+.btn.hold.done .hold-fill { clip-path: inset(0); transition: none; }
+.holdwrap { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--s1) var(--s2); }
+.hold-hint { font-size: var(--fs-sm); color: var(--muted); }
+.hold-hint:empty { display: none; }
 .input, select.input {
   font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border-strong); border-radius: 6px;
   padding: var(--s2) var(--s3); min-height: 36px; width: 100%;
@@ -384,6 +397,7 @@ ul.plain { list-style: none; padding: 0; margin: 0; }
 @media (max-width: 640px) { dialog { max-width: calc(100vw - 16px); } }
 .pcard.needkey { opacity: 0.72; border-style: dashed; }
 .pcard.needkey a { color: var(--muted); }
+.pcard.needkey .needkey-note a { color: var(--accent); }
 .needkey-note { margin: 0; padding: 8px 14px; background: var(--warn-bg); color: var(--text); }
 
 /* ---- first-run walkthrough (views/Setup.tsx) ---- */
@@ -406,6 +420,9 @@ ul.plain { list-style: none; padding: 0; margin: 0; }
 a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .how { margin: 0; padding-left: var(--s5); display: grid; gap: var(--s2); }
 .check { gap: 8px; align-items: center; }
+.newkey { margin-top: var(--s5); }
+.newkey summary { margin-bottom: var(--s3); cursor: pointer; }
+.newkey .check { display: flex; flex-wrap: wrap; }
 .plist { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s3); }
 .plist li { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: var(--surface); }
 .plist li.on { border-color: var(--accent); }

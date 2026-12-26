@@ -69,3 +69,45 @@ func TestLaunchEndpointNeedsTheToken(t *testing.T) {
 		t.Fatalf("launch: %d %q", resp.StatusCode, body)
 	}
 }
+
+// ?ttl=long asks for the longer lifetime of a copied link; the code is still one-time and the endpoint needs the token.
+func TestLaunchLongCodeOutlivesShortOne(t *testing.T) {
+	srv, stop := start(t, 0)
+	defer stop()
+	oldS, oldL := LaunchTTL, LaunchCopyTTL
+	LaunchTTL, LaunchCopyTTL = 50*time.Millisecond, 10*time.Minute
+	defer func() { LaunchTTL, LaunchCopyTTL = oldS, oldL }()
+	hdr := map[string]string{"Authorization": "Bearer " + srv.Token, "Content-Type": "application/json"}
+	get := func(path string) string {
+		_, body := do(t, srv, "POST", path, hdr, "{}")
+		m := regexp.MustCompile(`"code":"([0-9a-f]{32})"`).FindStringSubmatch(body)
+		if m == nil {
+			t.Fatalf("no code: %q", body)
+		}
+		return m[1]
+	}
+	short, long := get("/local-api/launch"), get("/local-api/launch?ttl=long")
+	time.Sleep(120 * time.Millisecond)
+	if srv.takeLaunchCode(short) {
+		t.Fatal("short code must have expired")
+	}
+	if !srv.takeLaunchCode(long) || srv.takeLaunchCode(long) {
+		t.Fatal("long code must work exactly once")
+	}
+}
+
+// At the cap the OLDEST code is evicted, not an arbitrary one.
+func TestLaunchCodeCapEvictsTheOldest(t *testing.T) {
+	srv, stop := start(t, 0)
+	defer stop()
+	var codes []string
+	for i := 0; i < 70; i++ {
+		codes = append(codes, srv.NewLaunchCode())
+	}
+	for i, c := range codes {
+		got := srv.takeLaunchCode(c)
+		if want := i >= 70-64; got != want {
+			t.Fatalf("code %d: usable=%v, want %v", i, got, want)
+		}
+	}
+}

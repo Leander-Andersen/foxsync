@@ -1,8 +1,8 @@
 package tray
 
 import (
+	"foxsync/internal/platform"
 	"os"
-	"syscall"
 )
 
 func init() {
@@ -10,6 +10,6 @@ func init() {
 		if exe == "" {
 			return
 		}
-		_ = syscall.Exec(exe, os.Args, os.Environ())
+		_ = platform.ReExec(exe, os.Args, os.Environ())
 	}
 }

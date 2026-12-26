@@ -64,6 +64,7 @@ export FOXSYNC_RECOVERY_KEY=$(grep -o 'fsrk1[a-z0-9-]*' $SCR/enrollA.out)
 enroll_with_approval $HOMEB machine-B > $SCR/enrollB.out 2>&1 || { cat $SCR/enrollB.out; exit 1; }
 unset FOXSYNC_RECOVERY_KEY
 export FOXSYNC_HOME=$HOMEB
+$FS conflicts rules look ask >/dev/null   # this scenario tests the manual path (the default decides a look by the newest change)
 $FS link $FF --to $LID --merge 2>&1 | sc
 $FS sync --all 2>&1 | sc
 $FS inspect Main > $SCR/inspB.out 2>&1; sc < $SCR/inspB.out | grep -E "look|conflict"

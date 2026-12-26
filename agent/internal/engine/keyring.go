@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -30,6 +31,9 @@ type keyState struct {
 	// need no per-layer request; conflicts memoises the (immutable) conflict count of a head manifest.
 	heads     map[string]map[string]string
 	conflicts map[string]int
+	// ownHist remembers per snapshot id whether its whole history was written by this device (snapshots never change), so a
+	// push that keeps meeting the same unchanged head does not walk the history every round.
+	ownHist map[string]bool
 
 	pending     []PendingKey // keys the server offered that this device does not trust (DESIGN section 31)
 	primaryNote string       // set when the server's primary key id was not adopted, or changed to another trusted key
@@ -173,6 +177,8 @@ func (e *Engine) RefreshKeys(ctx context.Context) (*KeyReport, error) {
 	if err != nil {
 		return nil, err
 	}
+	// an administrator may merge accounts while this computer stays connected; a new approval is compared elsewhere
+	rememberAccount(e.St, me)
 	ident, err := e.St.DeviceIdentity()
 	if err != nil {
 		return nil, err
@@ -186,6 +192,7 @@ func (e *Engine) RefreshKeys(ctx context.Context) (*KeyReport, error) {
 	}
 	// keys held locally that the server has no copy for (recovery key installs): register them, best effort
 	registered, issues := e.registerHeldKeys(ctx, me, ident)
+	needKeyStep(e.St, me)
 	// let the other devices verify the keys this one holds (best effort)
 	uploadEndorsements(ctx, e.St, e.API, me, e.warnf)
 	onServer := []string{}
@@ -254,7 +261,7 @@ func (e *Engine) adoptPrimary(me *api.Me) {
 		}
 		e.ks.primary = server
 	default:
-		if _, ok := e.ks.held[stored]; ok && stored != "" {
+		if _, ok := e.ks.held[stored]; ok && stored != "" && slices.Contains(me.Account.KeyIDs, stored) {
 			e.ks.primary = stored
 			e.ks.primaryNote = fmt.Sprintf("the server named key %s as the account's primary key, but this device does not trust it; new profiles keep using %s", server, stored)
 			e.warnf("%s", e.ks.primaryNote)

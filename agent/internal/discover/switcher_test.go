@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -199,7 +198,7 @@ func TestAddToSwitcherRepairsIniOnlyProfiles(t *testing.T) {
 		t.Fatal("default entry was removed")
 	}
 	// refuses while the browser runs (profile lock held by this very process)
-	os.Symlink("127.0.0.1:+"+strconv.Itoa(os.Getpid()), filepath.Join(root, "5dv0jcks.Admin-desk", "lock"))
+	holdProfileOpen(t, filepath.Join(root, "5dv0jcks.Admin-desk"))
 	if _, err := AddToSwitcher(root, filepath.Join(root, "5dv0jcks.Admin-desk"), "r3"); err == nil || !strings.Contains(err.Error(), "in use") {
 		t.Fatalf("running browser: %v", err)
 	}

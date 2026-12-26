@@ -1,12 +1,13 @@
 import { useEffect, useState } from "preact/hooks";
-import { absTime, bytes, plural } from "../format";
+import { absTime, bytes, plural, ENROLL_CODE_MINUTES, OPEN_APP } from "../format";
 import { quotaBytes } from "../errors";
 import { fingerprint } from "../fingerprint";
 import { go, remote, toast, useAsync } from "../store";
-import type { AdminAccount, AdminAccountRow, AdminEntry, AuditEntry, Enrollment, SignupRequest } from "../types";
+import type { AdminAccount, AdminAccountRow, AdminEntry, AuditEntry, Enrollment, SignupRequest, UpdateChannel } from "../types";
 import { Banner, Crumbs, ConfirmDialog, Dialog, Empty, ErrorBox, IconChevron, Loading, PageHead, Pill, Spinner, Time, useAction } from "../ui";
 import { KeyId } from "./Account";
 import { Retention } from "./Retention";
+import { UpdateControl } from "./UpdateControl";
 
 const adm = () => remote().admin;
 
@@ -14,6 +15,7 @@ const TABS: [string, string][] = [
   ["accounts", "Accounts"],
   ["signups", "Sign-up requests"],
   ["retention", "Backup retention"],
+  ["updates", "Updates"],
   ["admins", "Admins"],
   ["enrollments", "Pending codes"],
   ["audit", "Audit log"],
@@ -31,6 +33,9 @@ export function Admin({ parts }: { parts: string[] }) {
       break;
     case "retention":
       view = <Retention />;
+      break;
+    case "updates":
+      view = <UpdateControl />;
       break;
     case "admins":
       view = <Admins />;
@@ -102,6 +107,7 @@ function AccountsList() {
                 <th>Profiles</th>
                 <th>Size</th>
                 <th>Last seen</th>
+                <th>Channel</th>
                 <th>State</th>
                 <th />
               </tr>
@@ -122,6 +128,9 @@ function AccountsList() {
                   <td data-label="Size">{bytes(a.bytes)}</td>
                   <td data-label="Last seen">
                     <Time ms={a.last_seen_at} />
+                  </td>
+                  <td data-label="Channel" data-testid="account-channel-cell">
+                    {a.update_channel ? <Pill level="info">{a.update_channel}</Pill> : <span class="muted small">server</span>}
                   </td>
                   <td data-label="State">{a.disabled_at ? <Pill level="bad">Disabled</Pill> : <span class="muted small">Active</span>}</td>
                   <td class="chev-cell">
@@ -190,11 +199,56 @@ function QuotaEditor({ a, onSaved }: { a: AdminAccount; onSaved: () => void }) {
   );
 }
 
+/** Per-account update channel for testing: main, beta, or follow the server (administrators only). */
+function ChannelEditor({ a, onSaved }: { a: AdminAccount; onSaved: () => void }) {
+  const cur = a.update_channel ?? null;
+  const [pick, setPick] = useState<string>(cur ?? "");
+  const act = useAction();
+  const save = async (c: UpdateChannel | null) => {
+    const ok = await act.run(async () => {
+      await adm().setAccountChannel(a.id, c);
+      return true;
+    });
+    if (ok) {
+      toast(c === null ? "This account follows the server's channel." : `This account now follows the ${c} channel.`);
+      onSaved();
+    }
+  };
+  return (
+    <section class="block" aria-label="Update channel" data-testid="channel-editor">
+      <header>
+        <h2>Update channel</h2>
+        <span class="sub">For testing a build on one account</span>
+      </header>
+      <div class="card pad">
+        <p data-testid="account-channel-now">
+          {cur === null ? "Follows the server's channel (set under Updates)." : `Set for this account by the administrator: ${cur}.`}
+        </p>
+        <div class="row" style="margin-top:var(--s3)">
+          <label class="sr" for="account-channel">
+            Update channel of this account
+          </label>
+          <select id="account-channel" class="input" style="max-width:24em" value={pick} onChange={(e) => setPick((e.target as HTMLSelectElement).value)} data-testid="account-channel-pick">
+            <option value="">Server default</option>
+            <option value="main">Main: the newest release</option>
+            <option value="beta">Beta: the newest release or test build</option>
+          </select>
+          <button class="btn primary" disabled={act.busy || pick === (cur ?? "")} onClick={() => save(pick === "" ? null : (pick as UpdateChannel))} data-testid="account-channel-save">
+            Save channel
+          </button>
+        </div>
+        {act.error && <ErrorBox error={act.error} what="Could not save the channel" />}
+      </div>
+    </section>
+  );
+}
+
 function AccountDetail({ id }: { id: string }) {
   const q = useAsync(() => adm().account(id), [id]);
   const [dlg, setDlg] = useState<null | "merge" | "disable">(null);
   const [revoke, setRevoke] = useState<AdminAccount["devices"][number] | null>(null);
   const [detach, setDetach] = useState<string | null>(null);
+  const [resetKey, setResetKey] = useState<string | null>(null);
   const [email, setEmail] = useState("");
   const act = useAction();
   if (q.error && !q.data)
@@ -280,6 +334,7 @@ function AccountDetail({ id }: { id: string }) {
       </section>
 
       <QuotaEditor a={a} onSaved={q.reload} />
+      <ChannelEditor a={a} onSaved={q.reload} />
 
       <section class="block" aria-label="Devices">
         <header>
@@ -347,6 +402,21 @@ function AccountDetail({ id }: { id: string }) {
                   ))
               )}
             </dd>
+            {a.profiles.some((p) => p.deleted_at) && (
+              <>
+                <dt>Deleted profiles</dt>
+                <dd data-testid="admin-deleted">
+                  {a.profiles
+                    .filter((p) => p.deleted_at)
+                    .map((p) => (
+                      <div key={p.id}>
+                        {p.name} <span class="muted small">deleted <Time ms={p.deleted_at} />{p.remove_at ? `, removed for good on ${absTime(p.remove_at)}` : ""}</span>
+                      </div>
+                    ))}
+                  <div class="muted small">Kept for 30 days, then removed for good. Until then the account's own people bring one back with Undo delete on their overview, or remove it at once with Delete now there.</div>
+                </dd>
+              </>
+            )}
             <dt>Keys</dt>
             <dd>
               {a.keys.length === 0 ? (
@@ -355,6 +425,11 @@ function AccountDetail({ id }: { id: string }) {
                 a.keys.map((k) => (
                   <span key={k.key_id}>
                     <KeyId id={k.key_id} /> {a.primary_key_id === k.key_id && <Pill level="info">Primary</Pill>}{" "}
+                    {k.verifier_source && (
+                    <button class="btn sm ghost" data-testid="reset-verifier" title="Clear this key's check value and pending proposals; its devices propose it again" onClick={() => setResetKey(k.key_id)}>
+                      Reset check value
+                    </button>
+                    )}{" "}
                   </span>
                 ))
               )}
@@ -362,6 +437,22 @@ function AccountDetail({ id }: { id: string }) {
           </dl>
         </div>
       </section>
+
+      {resetKey && (
+        <ConfirmDialog
+          title="Reset this key's check value?"
+          confirmLabel="Reset"
+          onClose={() => setResetKey(null)}
+          onConfirm={async () => {
+            await adm().resetVerifier(a.id, resetKey);
+            setResetKey(null);
+            toast("Check value reset. The devices that hold the key propose it again.");
+            q.reload();
+          }}
+        >
+          Recovery-key installs of this key wait until two devices that hold it agree on a new value, or the account owner accepts one.
+        </ConfirmDialog>
+      )}
 
       {dlg === "disable" && (
         <ConfirmDialog
@@ -405,7 +496,7 @@ function AccountDetail({ id }: { id: string }) {
             q.reload();
           }}
         >
-          <p class="small">Its tokens stop working immediately. Files on that computer stay. It has to enroll from scratch to be used again.</p>
+          <p class="small">Its tokens stop working immediately. Files on that computer stay. To use it again, {OPEN_APP} on it, press Connect this computer again and approve it.</p>
         </ConfirmDialog>
       )}
       {dlg === "merge" && <MergeDialog target={a} onClose={() => setDlg(null)} onDone={() => q.reload()} />}
@@ -555,7 +646,7 @@ function Signups() {
                     )}
                   </td>
                   <td>
-                    {s.status === "pending" && (
+                    {(s.status === "pending" || s.status === "denied") && (
                       <div class="row" style="gap:var(--s2)">
                         <button class="btn sm primary" onClick={() => setDlg({ kind: "new", s })}>
                           Approve as new account…
@@ -563,9 +654,11 @@ function Signups() {
                         <button class="btn sm" onClick={() => setDlg({ kind: "attach", s })}>
                           Attach to existing…
                         </button>
-                        <button class="btn sm danger" disabled={act.busy} onClick={() => deny(s)}>
-                          Deny
-                        </button>
+                        {s.status === "pending" && (
+                          <button class="btn sm danger" disabled={act.busy} onClick={() => deny(s)}>
+                            Deny
+                          </button>
+                        )}
                       </div>
                     )}
                   </td>
@@ -769,7 +862,7 @@ function Codes() {
       {q.loading && !q.data && <Loading what="Loading…" />}
       {q.data && q.data.length === 0 && (
         <Empty title="Nobody is waiting">
-          <p>Codes appear when a computer runs foxsync enroll. They expire after 15 minutes.</p>
+          <p>Codes appear when someone sets up foxsync on a new computer. They expire after {ENROLL_CODE_MINUTES} minutes.</p>
         </Empty>
       )}
       {q.data && q.data.length > 0 && (

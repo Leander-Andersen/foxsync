@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -32,9 +34,18 @@ func StoreOf(root string) string {
 	return ids[0]
 }
 
-// backupStore copies the store (and its -wal when present) next to it as <file>.foxsync-bak-<stamp>.
+// backupStore saves the store next to it as <file>.foxsync-bak-<stamp>. The preferred way is VACUUM INTO: SQLite
+// writes one consistent database file, even while the browser has the store open and may checkpoint its -wal at any
+// moment (copying the main file and the -wal as two separate reads can pair a checkpointed main file with a stale
+// -wal). Only when that fails (a locked or damaged store) the files are copied as before, the main file and its -wal
+// when present, and the log line says so.
 func backupStore(file, stamp string) (string, error) {
 	bak := file + ".foxsync-bak-" + stamp
+	verr := vacuumInto(file, bak)
+	if verr == nil {
+		slog.Info("Profile Groups store backed up", "store", file, "backup", bak, "method", "VACUUM INTO (one consistent file)")
+		return bak, nil
+	}
 	b, err := os.ReadFile(file)
 	if err != nil {
 		return "", err
@@ -47,11 +58,41 @@ func backupStore(file, stamp string) (string, error) {
 			return "", err
 		}
 	}
+	slog.Warn("Profile Groups store backed up by copying the files (VACUUM INTO failed)", "store", file, "backup", bak, "err", verr)
 	return bak, nil
 }
 
+// vacuumInto writes a consistent copy of the database to dst (through a temporary name, so a failure leaves no
+// half-written backup).
+func vacuumInto(file, dst string) error {
+	if _, err := os.Stat(file); err != nil {
+		return err
+	}
+	tmp := dst + ".tmp"
+	_ = os.Remove(tmp)
+	db, err := openStore(file)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if _, err := db.Exec("VACUUM INTO '" + strings.ReplaceAll(tmp, "'", "''") + "'"); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Chmod(tmp, 0o600); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	_ = os.Remove(dst)
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
 func openStore(file string) (*sql.DB, error) {
-	return sql.Open("sqlite", "file:"+file+"?_pragma=busy_timeout(3000)")
+	return sql.Open("sqlite", fsutil.SQLiteURI(file, url.Values{"_pragma": {"busy_timeout(3000)"}}))
 }
 
 var storeDefaults = map[string]any{
@@ -164,7 +205,8 @@ func unusedAvatar(db *sql.DB) string {
 // RegisterNew lists a new profile folder where the browser looks for it. A root with a Profile Groups store
 // gets a store row and the folder's toolkit.profiles.storeID pref and NO profiles.ini entry (like Firefox's own
 // non-launcher members, DESIGN section 27); a root without a store gets the classic profiles.ini entry.
-// Refuses while a browser of the root runs or when the name is taken. The stamp names the store backup.
+// Allowed while a browser of the root runs (it only adds; DESIGN section 54): refuses when the folder itself is in
+// use or when the name is taken. The stamp names the store backup.
 func registerNew(root, name, relPath, stamp string) error {
 	if StoreOf(root) == "" {
 		_, err := registerProfile(root, name, relPath)
@@ -173,8 +215,8 @@ func registerNew(root, name, relPath, stamp string) error {
 	if name == "" || strings.ContainsAny(name, "\r\n\x00") {
 		return errors.New("invalid profile name")
 	}
-	if p, busy := RootInUse(root); busy {
-		return fmt.Errorf("a profile in %s is in use (%s); close the browser first", root, filepath.Base(p))
+	if err := addTargetBusy(root, relPath); err != nil {
+		return err
 	}
 	for _, p := range readRoot(Root{Path: root}) {
 		if p.Name == name {

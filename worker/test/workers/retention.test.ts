@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { fullSetOf } from "../../src/do";
 import { runCron } from "../../src/gc";
 import { MIGRATIONS } from "../../src/migrations";
+import { profileStub } from "../../src/profiles";
 import { reconcileQuotas } from "../../src/quota";
 import { backfillUsageDaily, recordUsageDaily } from "../../src/usageDaily";
 import { ADMIN, call, enrollDevice, ensureAccount, freshEmail, jsonOf, newProfile, putBlob, type Dev } from "./helpers";
@@ -185,7 +186,7 @@ describe("pruning by the rules", () => {
       json: { default: { ...OFF, keep_last: 10, limit_bytes: 20 * GIB }, overrides: { [s.acc]: { keep_last: 2 } } },
     });
     // a rollback makes an old snapshot the head: it must survive although keep-last 2 would drop it
-    expect((await call(`/app/api/profiles/${s.pid}/layers/common/head`, { method: "POST", as: s.email, json: { snapshot: s.snaps[1] } })).status).toBe(200);
+    expect((await profileStub(env as any, s.pid).setHead(s.pid, "common", s.snaps[1]!)).status).toBe("ok");
     await runCron(env as any, s.now);
     expect(await left(s.pid)).toEqual([s.snaps[1], s.snaps[4], s.snaps[5]]);
     await reconcileQuotas(env as any, s.now);

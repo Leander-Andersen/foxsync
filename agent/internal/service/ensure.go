@@ -8,10 +8,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"foxsync/internal/fsutil"
 	"foxsync/internal/paths"
+	"foxsync/internal/platform"
 	"foxsync/internal/state"
 )
 
@@ -53,6 +53,8 @@ func SetOptOut(env paths.Env, kind string, on bool) error {
 // system (never under FOXSYNC_HOME).
 func InstalledMethod(env paths.Env) string {
 	switch {
+	case fileExists(taskMarkerPath(env)):
+		return Task
 	case fileExists(unitPath(env)):
 		return Systemd
 	case fileExists(desktopPath(env)):
@@ -110,7 +112,7 @@ func startDetached(env paths.Env, exe string) error {
 		cmd.Stderr = lf
 		defer lf.Close()
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	platform.Detach(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -125,6 +127,8 @@ func startDetached(env paths.Env, exe string) error {
 //   - the daemon holds daemon.lock: nothing to do (idempotent; a duplicate start would only exit)
 //   - this device is not enrolled, or the owner paused this computer: nothing to do
 //   - a systemd unit is installed: refresh it if it differs, then `systemctl --user start` it
+//   - a scheduled task is installed: run it, as it is: Ensure never registers, changes or deletes an installed task
+//     (the program moved, the old shared name, another account took it): that is `foxsync install-service`
 //   - no scheduler entry exists (and the owner did not remove it on purpose): install the automatic one (once; the
 //     entry then exists), and start a detached daemon when that method does not start one itself
 //   - otherwise (cron / autostart entry that cannot be started on demand, or FOXSYNC_HOME): start a detached daemon
@@ -155,7 +159,14 @@ func Ensure(st *state.State, exe string, log io.Writer) (string, error) {
 	if err := checkExe(exe); err != nil {
 		return "", err
 	}
-	switch InstalledMethod(st.Env) {
+	method := InstalledMethod(st.Env)
+	// a task of this account without its marker (a cleared data folder) is installed too: never register over it
+	if method == "" && !OptOut(st.Env, "service") && goos == "windows" && realSystem() {
+		if _, err := QueryTask(); err == nil {
+			method = Task
+		}
+	}
+	switch method {
 	case Systemd:
 		if _, err := RefreshUnit(st.Env, exe); err != nil {
 			fmt.Fprintf(log, "service: could not refresh the systemd unit: %v\n", err)
@@ -168,17 +179,32 @@ func Ensure(st *state.State, exe string, log io.Writer) (string, error) {
 				fmt.Fprintf(log, "service: could not start foxsync.service (%v); starting the daemon directly\n", err)
 			}
 		}
+	case Task:
+		if realSystem() {
+			if err := startTask(); err != nil {
+				fmt.Fprintf(log, "service: could not start the scheduled task (%v); starting it directly\n", err)
+			} else if waitRunning(st.Env) {
+				fmt.Fprintln(log, "service: background sync was not running; started the scheduled task")
+				return ActionStartedUnit, nil
+			} else {
+				fmt.Fprintln(log, "service: the scheduled task did not start the background sync; starting it directly")
+			}
+		}
 	case "":
 		if OptOut(st.Env, "service") {
 			return ActionOptedOut, nil
 		}
 		r, err := Install(st.Env, exe, Options{})
 		if err != nil {
-			fmt.Fprintf(log, "service: could not install the background service (%v); starting the daemon directly\n", err)
+			what := "the daemon"
+			if goos == "windows" {
+				what = "it"
+			}
+			fmt.Fprintf(log, "service: could not install the background service (%v); starting %s directly\n", err, what)
 		} else {
 			fmt.Fprintf(log, "service: background sync was not running and no service was installed; installed one (%s)\n", r.Method)
-			if r.Method == Systemd && realSystem() {
-				return ActionInstalled, nil // enable --now started it
+			if realSystem() && (r.Method == Systemd || r.Method == Task && waitRunning(st.Env)) {
+				return ActionInstalled, nil // enable --now / the task run started it
 			}
 		}
 	}

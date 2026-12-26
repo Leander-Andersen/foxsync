@@ -330,19 +330,23 @@ describe("key self-registration (recovery-key devices)", () => {
     expect((await jsonOf(r)).error).toBe("key_already_held");
   });
 
-  it("the verifier is backfilled once by a holder: same value ok, other value 409, non-holder 403", async () => {
+  it("a lone proposal is only a vote: a second device agreeing makes it the verifier (WS-13)", async () => {
     const { a, b, keyId } = await setup(false);
     const h = await sha(VER);
     const url = `/api/keys/${keyId}/verifier`;
-    expect((await call(url, { method: "POST", token: b.access, json: { verifier_hash: h } })).status).toBe(403);
+    expect((await call(url, { method: "POST", token: b.access, json: { verifier_hash: h } })).status).toBe(403); // does not hold it
     expect((await call(url, { method: "POST", token: a.access, json: { verifier_hash: "nope" } })).status).toBe(400);
-    expect((await call(url, { method: "POST", token: a.access, json: { verifier_hash: h } })).status).toBe(200);
+    const first = await jsonOf(await call(url, { method: "POST", token: a.access, json: { verifier_hash: h } }));
+    expect(first.pending).toBe(true);
+    // the proposer stops being asked, but the key still has no verifier: b cannot register yet
     expect((await jsonOf(await call("/api/me", { token: a.access }))).account.unverified_key_ids).toEqual([]);
+    expect((await self(b, keyId, VER)).status).toBe(409);
+    // a second device that holds the key agrees
+    expect((await call(`/api/devices/${b.deviceId}/keys`, { method: "POST", token: a.access, json: { key_id: keyId, wrapped: WRAPPED } })).status).toBe(200);
+    expect((await jsonOf(await call(url, { method: "POST", token: b.access, json: { verifier_hash: h } }))).pending).toBeUndefined();
     const again = await jsonOf(await call(url, { method: "POST", token: a.access, json: { verifier_hash: h } }));
     expect(again.unchanged).toBe(true);
     expect((await call(url, { method: "POST", token: a.access, json: { verifier_hash: "00".repeat(32) } })).status).toBe(409);
-    // after the backfill b can register with the matching verifier
-    expect((await self(b, keyId, VER)).status).toBe(201);
   });
 
   it("a key made without a verifier_hash is refused when it is malformed", async () => {
@@ -427,9 +431,11 @@ describe("isolation between accounts", () => {
     expect((await call(`/app/api/profiles/${B.pid}`, { method: "PATCH", as, json: { name: "x" } })).status).toBe(404);
     expect((await call(`/app/api/profiles/${B.pid}`, { method: "PATCH", as, json: { deleted: true } })).status).toBe(404);
     expect((await call(`/app/api/profiles/${B.pid}/layers/common/snapshots`, { as })).status).toBe(404);
-    expect((await call(`/app/api/profiles/${B.pid}/layers/common/head`, { method: "POST", as, json: { snapshot: B.snap } })).status).toBe(404);
     // a foreign snapshot id on my own profile is unknown, and a foreign `before` cursor reveals nothing
-    expect((await call(`/app/api/profiles/${A.pid}/layers/common/head`, { method: "POST", as, json: { snapshot: B.snap } })).status).toBe(404);
+    // the head route is gone (410) for everybody: it brought old conflict lists back
+    const gone = await call(`/app/api/profiles/${A.pid}/layers/common/head`, { method: "POST", as, json: { snapshot: A.snap } });
+    expect(gone.status).toBe(410);
+    expect((await jsonOf(gone)).error).toBe("gone");
     const page = await jsonOf(await call(`/app/api/profiles/${A.pid}/layers/common/snapshots?before=${B.snap}`, { as }));
     expect(page.snapshots).toEqual([]); // a foreign cursor is unknown: empty page, no ordering leaked
     expect((await call(`/app/api/devices/${B.dev.deviceId}`, { method: "DELETE", as })).status).toBe(404);

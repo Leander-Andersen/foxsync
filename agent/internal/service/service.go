@@ -11,11 +11,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
 	"foxsync/internal/fsutil"
 	"foxsync/internal/paths"
+	"foxsync/internal/platform"
 )
 
 const (
@@ -49,7 +51,9 @@ func realSystem() bool { return os.Getenv("FOXSYNC_HOME") == "" }
 func run(name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return exec.CommandContext(ctx, name, args...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, name, args...)
+	platform.NoWindow(cmd) // schtasks from the tray or the GUI server: no console window flashing
+	return cmd.CombinedOutput()
 }
 
 func systemdUsable() bool {
@@ -70,6 +74,29 @@ func cronUsable() bool {
 	}
 	var ee *exec.ExitError
 	return errors.As(err, &ee) && ee.ExitCode() == 1 // "no crontab for user"
+}
+
+// readCrontab is the user's table, from stdout alone: what crontab says on stderr is no job. It is "" only when crontab
+// says there is none. After any other failure nothing may be written, or every other job would be gone.
+func readCrontab() (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "crontab", "-l")
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	var out, said bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &said
+	err := cmd.Run()
+	if err == nil {
+		return out.String(), nil
+	}
+	var ee *exec.ExitError
+	msg := strings.TrimSpace(said.String())
+	// cron says "no crontab for alice", BusyBox "can't open 'alice': No such file or directory"
+	none := strings.Contains(msg, "no crontab for ") || strings.Contains(msg, "can't open ") && strings.HasSuffix(msg, ": No such file or directory")
+	if ctx.Err() == nil && errors.As(err, &ee) && none {
+		return "", nil
+	}
+	return "", fmt.Errorf("the crontab could not be read, so it was not changed: %v: %s", err, msg)
 }
 
 func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
@@ -140,6 +167,8 @@ func Install(env paths.Env, exe string, o Options) (*Result, error) {
 	method := o.Method
 	if method == "" {
 		switch {
+		case runtime.GOOS == "windows":
+			method = Task
 		case realSystem() && systemdUsable():
 			method = Systemd
 		case realSystem() && cronUsable():
@@ -149,6 +178,20 @@ func Install(env paths.Env, exe string, o Options) (*Result, error) {
 		}
 	}
 	res := &Result{Method: method}
+	// Windows: another method replaces what was there, and the program that the old one started is stopped
+	if prev := InstalledMethod(env); goos == "windows" && prev != "" && prev != method && !o.DryRun {
+		done, err := removeAll(env, false)
+		if err == nil {
+			var stopped bool
+			if stopped, err = StopBackground(env, exe); stopped {
+				done = append(done, "stopped the background sync")
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+		res.Detail = append(res.Detail, done...)
+	}
 	switch method {
 	case Systemd:
 		p := unitPath(env)
@@ -179,10 +222,9 @@ func Install(env paths.Env, exe string, o Options) (*Result, error) {
 			res.Detail = append(res.Detail, "(dry run) would add to the user crontab:\n"+block)
 			return res, nil
 		}
-		out, err := run("crontab", "-l")
-		cur := ""
-		if err == nil {
-			cur = string(out)
+		cur, err := readCrontab()
+		if err != nil {
+			return nil, err
 		}
 		next := stripBlock(cur)
 		if next != "" {
@@ -199,6 +241,30 @@ func Install(env paths.Env, exe string, o Options) (*Result, error) {
 			return nil, fmt.Errorf("crontab: %v: %s", err, bytes.TrimSpace(b))
 		}
 		res.Detail = append(res.Detail, "crontab entries installed (@reboot + 30 minute watchdog)")
+	case Task:
+		res.Detail = append(res.Detail, "scheduled task: "+TaskName()+" (starts at logon, this user only)")
+		if o.DryRun {
+			res.Detail = append(res.Detail, "(dry run) would register the task with schtasks /Create /XML and run it")
+			return res, nil
+		}
+		if err := registerTask(env, exe); err != nil {
+			return nil, err
+		}
+		if !realSystem() {
+			res.Detail = append(res.Detail, "FOXSYNC_HOME is set: task definition written but Task Scheduler not invoked")
+			return res, nil
+		}
+		if err := removeLegacyTask(); err != nil {
+			res.Detail = append(res.Detail, "the old task "+legacyTaskName+" could not be removed yet ("+err.Error()+")")
+		}
+		if err := startTask(); err != nil {
+			res.Detail = append(res.Detail, "registered; could not start it now ("+err.Error()+"); it starts at your next sign-in")
+		} else if !waitRunning(env) {
+			// schtasks reports success although nothing runs when the user is not signed in at the desktop
+			res.Detail = append(res.Detail, "registered the task; the background sync is not running yet: it starts at your next sign-in")
+		} else {
+			res.Detail = append(res.Detail, "registered and started the task")
+		}
 	case Autostart:
 		p := desktopPath(env)
 		res.Detail = append(res.Detail, "autostart entry: "+p)
@@ -212,13 +278,46 @@ func Install(env paths.Env, exe string, o Options) (*Result, error) {
 			return nil, err
 		}
 	default:
-		return nil, fmt.Errorf("unknown method %q (systemd|cron|autostart)", method)
+		return nil, fmt.Errorf("unknown method %q (%s)", method, Methods())
 	}
 	return res, nil
 }
 
-// Uninstall removes whatever Install may have created.
+// Methods is what --method accepts, as the user of this system is told.
+func Methods() string {
+	if goos == "windows" {
+		return "task"
+	}
+	return "systemd|cron|autostart|task"
+}
+
+// Uninstall removes whatever Install may have created. On Windows it also stops the running background sync (on Linux
+// the user service stops with its unit).
 func Uninstall(env paths.Env, o Options) ([]string, error) {
+	done, err := removeAll(env, o.DryRun)
+	if err != nil || goos != "windows" {
+		return done, err
+	}
+	if o.DryRun {
+		if running(env) {
+			done = append(done, "would stop the background sync")
+		}
+		return done, nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return done, err
+	}
+	stopped, err := StopBackground(env, exe)
+	if stopped {
+		done = append(done, "stopped the background sync")
+	}
+	return done, err
+}
+
+// removeAll removes the entries that start foxsync.
+func removeAll(env paths.Env, dry bool) ([]string, error) {
+	o := Options{DryRun: dry}
 	var done []string
 	if p := unitPath(env); fileExists(p) {
 		if realSystem() && !o.DryRun {
@@ -234,6 +333,11 @@ func Uninstall(env paths.Env, o Options) ([]string, error) {
 		}
 		done = append(done, "removed "+p)
 	}
+	if d, err := removeTask(env, o.DryRun); err != nil {
+		return done, err
+	} else {
+		done = append(done, d...)
+	}
 	if p := desktopPath(env); fileExists(p) {
 		if !o.DryRun {
 			if err := os.Remove(p); err != nil {
@@ -243,9 +347,13 @@ func Uninstall(env paths.Env, o Options) ([]string, error) {
 		done = append(done, "removed "+p)
 	}
 	if realSystem() && cronUsable() {
-		if out, err := run("crontab", "-l"); err == nil && strings.Contains(string(out), cronBegin) {
+		cur, err := readCrontab()
+		if err != nil {
+			return done, err
+		}
+		if strings.Contains(cur, cronBegin) {
 			if !o.DryRun {
-				next := stripBlock(string(out))
+				next := stripBlock(cur)
 				if next != "" {
 					next += "\n"
 				}

@@ -16,6 +16,7 @@ import (
 	"foxsync/internal/fsutil"
 	"foxsync/internal/launch"
 	"foxsync/internal/places"
+	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
 )
 
@@ -132,6 +133,7 @@ type VariantResult struct {
 	Root     string
 	Restore  *RestoreResult
 	Warnings []string
+	SignIn   []string // add-ons that start without data here (DESIGN section 61); also part of Warnings
 }
 
 // CreateVariant creates the <family> variant of a logical profile on this machine (DESIGN section 3,
@@ -139,8 +141,8 @@ type VariantResult struct {
 // filled from the common layer (and the family's native layer if it already exists on the server),
 // with an otherwise empty native layer, and linked. If the variant already exists it is returned.
 func (e *Engine) CreateVariant(ctx context.Context, sel, family, rootOverride string) (*VariantResult, error) {
-	if family != discover.Firefox && family != discover.Waterfox {
-		return nil, errors.New("--family must be firefox or waterfox")
+	if discover.FamilyOf(family) == "" {
+		return nil, errors.New("--family must be firefox, waterfox, chromium, chrome, brave, vivaldi or edge")
 	}
 	maps, err := e.LogicalMappings(sel)
 	if err != nil || len(maps) == 0 {
@@ -160,6 +162,12 @@ func (e *Engine) CreateVariant(ctx context.Context, sel, family, rootOverride st
 			return &VariantResult{Mapping: m}, nil
 		}
 	}
+	if discover.IsChromium(family) {
+		return e.createChromiumVariant(ctx, maps, family, rootOverride)
+	}
+	if err := e.checkSameFamily(ctx, maps[0].LogicalID, family); err != nil {
+		return nil, err
+	}
 	src := maps[0]
 	seedFrom := src.Family
 	if seedFrom == "" {
@@ -174,6 +182,7 @@ func (e *Engine) CreateVariant(ctx context.Context, sel, family, rootOverride st
 		return nil, err
 	}
 	res := &VariantResult{Created: true, Root: root}
+	res.Warnings = withRunningNote(res.Warnings, root, family)
 	m := state.Mapping{Path: filepath.Clean(dir), Family: family, LogicalID: src.LogicalID, LogicalName: src.LogicalName}
 	if err := e.fillVariant(ctx, m, seedFrom, res); err != nil {
 		return res, err
@@ -206,6 +215,8 @@ func (e *Engine) fillVariant(ctx context.Context, m state.Mapping, seedFrom stri
 	}
 	res.Restore = rr
 	res.Warnings = append(res.Warnings, rr.Apply.Warnings...)
+	res.SignIn = snapshot.SignInNotices(m.Path)
+	res.Warnings = append(res.Warnings, res.SignIn...)
 	return nil
 }
 
@@ -222,8 +233,16 @@ func (e *Engine) JoinEmpty(ctx context.Context, m state.Mapping) (*JoinResult, e
 	if in, why := inUse(m.Path); in {
 		return nil, &ErrInUse{Why: why}
 	}
-	if err := rootGuard(filepath.Dir(m.Path), m.Family); err != nil {
-		return nil, err
+	if isChromium(m) {
+		vr := &VariantResult{}
+		jr := &JoinResult{Variant: vr}
+		if err := e.fillChromium(ctx, m, vr); err != nil {
+			if vr.Restore == nil {
+				e.dropMapping(m.Path)
+			}
+			return jr, err
+		}
+		return jr, nil
 	}
 	own, err := e.API.Head(ctx, m.LogicalID, m.Family)
 	if err != nil {
@@ -250,10 +269,13 @@ func (e *Engine) JoinEmpty(ctx context.Context, m state.Mapping) (*JoinResult, e
 }
 
 func (e *Engine) dropMapping(path string) {
-	_ = e.updateCfg(func(c *state.Config) error {
-		dropMappingsWhere(c, func(x state.Mapping) bool { return x.Path == path })
+	var dropped []state.Mapping
+	if e.updateCfg(func(c *state.Config) error {
+		dropped = dropMappingsWhere(c, func(x state.Mapping) bool { return x.Path == path })
 		return nil
-	})
+	}) == nil {
+		e.forgetMappingState(dropped)
+	}
 }
 
 // seedPlacesAny seeds dir's places.sqlite from the first family's native layer that can provide one: first, then the

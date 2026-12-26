@@ -139,6 +139,8 @@ export interface Toast {
   id: number;
   text: string;
   error: boolean;
+  /** a button next to the text; pressing it also closes the message */
+  action?: { label: string; run: () => void };
 }
 let toasts: Toast[] = [];
 let tid = 0;
@@ -155,17 +157,19 @@ export function dismissToast(id: number): void {
   notify();
 }
 /** Successes fade after a few seconds; errors stay until dismissed. An identical message already on screen is not stacked again (its timer restarts); at most three show at once. */
-export function toast(text: string, error = false): void {
+/** sticky: a message that is shown once and asks for something stays until it is dismissed (errors always do). */
+export function toast(text: string, error = false, sticky = error, action?: Toast["action"]): void {
   const same = toasts.find((x) => x.text === text && x.error === error);
   if (same) {
     clearTimeout(timers.get(same.id));
-    if (!error) timers.set(same.id, setTimeout(() => dismissToast(same.id), 4500));
+    same.action = action;
+    if (!sticky) timers.set(same.id, setTimeout(() => dismissToast(same.id), 4500));
     return;
   }
-  const t = { id: ++tid, text, error };
+  const t = { id: ++tid, text, error, action };
   toasts = [...toasts, t];
   while (toasts.length > MAX_TOASTS) dismissToast(toasts[0]!.id); // oldest goes first
-  if (!error) timers.set(t.id, setTimeout(() => dismissToast(t.id), 4500));
+  if (!sticky) timers.set(t.id, setTimeout(() => dismissToast(t.id), 4500));
   notify();
 }
 export function useToasts(): Toast[] {

@@ -3,8 +3,10 @@ import { missingKeys } from "../derive";
 import { quotaBytes } from "../errors";
 import { bytes, plural, shortId } from "../format";
 import { isLocal, local, refresh, remote, session, setSession, toast, useAsync, useOverview } from "../store";
-import type { DeviceInfo, Overview, RecoveryKeyInfo, Usage } from "../types";
-import { Banner, Dialog, ErrorBox, Loading, PageHead, Pill, Spinner, useAction } from "../ui";
+import type { DeviceInfo, Overview, PendingVerifier, Usage } from "../types";
+import { NewKey } from "./NewKey";
+import { EnterKeyHint, EnterRecoveryKey, ShowRecoveryKey } from "./RecoveryKey";
+import { Banner, ConfirmDialog, Dialog, ErrorBox, HoldButton, Loading, PageHead, Pill, Spinner, useAction } from "../ui";
 
 export const KeyId = ({ id }: { id: string }) => (
   <code title={id} class="keyid">
@@ -19,9 +21,15 @@ export function QuotaBanner() {
   if (!q) return null;
   return (
     <div style="margin-bottom:12px" data-testid="quota-banner">
-      <Banner level="warn" title="Syncing is paused by a usage limit">
-        {q.message} foxsync tries again by itself.
-      </Banner>
+      {q.quota === "agent_too_old" ? (
+        <Banner level="warn" title="Update needed">
+          {q.message} foxsync is checking for an update; you can also install it under <a href="#/settings">Settings</a> (command: foxsync update).
+        </Banner>
+      ) : (
+        <Banner level="warn" title="Syncing is paused by a usage limit">
+          {q.message} foxsync tries again by itself.
+        </Banner>
+      )}
     </div>
   );
 }
@@ -82,7 +90,9 @@ export function Account() {
   const { data: ov } = useOverview();
   const [renaming, setRenaming] = useState(false);
   const keys = useAsync(async () => (isLocal() ? local().keys() : null), []);
-  if (!ov) return null;
+  // what this computer holds itself: known without the server (DESIGN section 92)
+  const st = useAsync(async () => (isLocal() ? local().status() : null), []);
+  if (!ov) return <AccountWithoutServer />;
   const acc = ov.account;
   const s = session();
   const live = ov.devices.filter((d) => !d.revoked_at);
@@ -136,16 +146,151 @@ export function Account() {
         {isLocal() && keys.data && keys.data.needs.length > 0 && (
           <div style="margin-bottom:12px">
             <Banner level="warn" title={`${plural(keys.data.needs.length, "profile")} on this account need${keys.data.needs.length === 1 ? "s" : ""} a key this computer does not have`}>
-              {keys.data.needs.map((n) => n.name).join(", ")}. Share the key from a device that has it (Devices, Share key) or run <code>foxsync unlock --recovery-key -</code> here.
+              {keys.data.needs.map((n) => n.name).join(", ")}. Share the key from a device that has it (Devices, Share key), or with its recovery key: <EnterKeyHint />.
             </Banner>
           </div>
         )}
         <KeyTable ov={ov} live={live} held={keys.data?.held} />
-        {isLocal() && keys.data && keys.data.held.length > 0 && <ShowRecoveryKey />}
+        {isLocal() && (
+          <EnterRecoveryKey
+            onDone={() => {
+              keys.reload();
+              st.reload();
+              void refresh();
+            }}
+          />
+        )}
+        {!!st.data?.key_ids?.length && <ShowRecoveryKey />}
       </section>
+
+      {!isLocal() && <PendingVerifiers />}
+      <NewKey />
 
       {renaming && <RenameAccount current={name} onClose={() => setRenaming(false)} />}
     </>
+  );
+}
+
+/**
+ * The overview could not be loaded (server away, computer revoked, account disabled): what is known here, and in the local
+ * app the recovery key, which comes from this computer's own keyring.
+ */
+function AccountWithoutServer() {
+  const { error } = useOverview();
+  const st = useAsync(async () => (isLocal() ? local().status() : null), []);
+  const s = session();
+  return (
+    <>
+      <PageHead title="Account" sub={isLocal() ? "What this computer knows by itself." : "The account you are signed in to."} />
+      {!error && <Loading what="Loading the account from the server…" />}
+      <div class="card pad" data-testid="account-local">
+        <dl class="kv">
+          {s && (
+            <>
+              <dt>Account name</dt>
+              <dd>{s.account?.name ?? "none"}</dd>
+              <dt>Signed in as</dt>
+              <dd>{s.email}</dd>
+            </>
+          )}
+          {st.data && (
+            <>
+              <dt>This computer</dt>
+              <dd>{st.data.device_name || "not set up"}</dd>
+              <dt>Server</dt>
+              <dd class="wrapany">
+                {st.data.server ? (
+                  <a href={st.data.server + "/app/"} target="_blank" rel="noopener">
+                    {st.data.server}
+                  </a>
+                ) : (
+                  "not set"
+                )}
+              </dd>
+              <dt>Linked profiles here</dt>
+              <dd>{st.data.linked}</dd>
+              <dt>Keys on this computer</dt>
+              <dd>
+                {st.data.key_ids?.length
+                  ? st.data.key_ids.map((k) => (
+                      <span key={k}>
+                        <KeyId id={k} />{" "}
+                      </span>
+                    ))
+                  : "none"}
+              </dd>
+            </>
+          )}
+        </dl>
+      </div>
+      {!!st.data?.key_ids?.length && <ShowRecoveryKey />}
+    </>
+  );
+}
+
+/** Keys from before 0.5.1 whose check value no second device has confirmed yet (WS-13): the owner can accept one. */
+function PendingVerifiers() {
+  const q = useAsync(() => remote().pendingVerifiers(), []);
+  const a = useAction();
+  const [sure, setSure] = useState<PendingVerifier | null>(null);
+  if (!q.data || q.data.length === 0) return null;
+  const accept = async (v: PendingVerifier) => {
+    await a.run(async () => {
+      await remote().acceptVerifier(v.key_id, v.devices[0]!.device_id, v.hash_prefix);
+      toast("Check value accepted.");
+      q.reload();
+    });
+  };
+  return (
+    <section class="block" aria-label="Keys waiting for a check" data-testid="pending-verifiers">
+      <header>
+        <h2>Keys waiting for a check</h2>
+        <span class="sub">Old keys have no check value yet. A second computer that has the key sets it by itself; if you trust one computer, accept its value here.</span>
+      </header>
+      {a.error && <ErrorBox error={a.error} />}
+      <div class="card pad stack">
+        {q.data.map((v) => (
+          <div key={v.key_id + v.hash_prefix} class="stack">
+            {v.disagree && (
+              <Banner level="warn" title="The devices disagree about this key">
+                Different devices proposed different check values. Accept one only if you know which device holds the right key.
+              </Banner>
+            )}
+            {v.unregistered && (
+              <Banner level="warn" title="Only you can vouch for this one">
+                The server has no copy of this key for any of these computers. Accept only if you know that the computer has synced this account with this key before. A wrong value locks the real key out until an administrator resets it.
+              </Banner>
+            )}
+            <div class="row">
+              <span>
+                Key <KeyId id={v.key_id} />, value <code>{v.hash_prefix}</code>, proposed by <strong>{v.devices.map((d) => d.device_name).join(", ")}</strong> ({plural(v.votes, "computer")})
+                {v.unregistered && <span class="muted small"> fingerprint {v.devices.map((d) => d.fingerprint).join(", ")}</span>}
+              </span>
+              {v.unregistered ? (
+                <HoldButton key={v.hash_prefix + String(a.busy)} label="Accept" class="sm" title="Hold for 3 seconds to accept this value" onDone={() => void accept(v)} />
+              ) : (
+                <button class="btn sm" disabled={a.busy} onClick={() => (v.disagree ? setSure(v) : accept(v))}>
+                  {a.busy && <Spinner />} Accept
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+      {sure && (
+        <ConfirmDialog
+          title="Accept this value although the devices disagree?"
+          confirmLabel="Accept this value"
+          danger
+          onClose={() => setSure(null)}
+          onConfirm={async () => {
+            await accept(sure);
+          }}
+        >
+          Other devices proposed a different value for this key. Accepting <code>{sure.hash_prefix}</code> decides it for the account.
+        </ConfirmDialog>
+      )}
+    </section>
   );
 }
 
@@ -232,101 +377,5 @@ function RenameAccount({ current, onClose }: { current: string; onClose: () => v
       </label>
       {a.error && <ErrorBox error={a.error} />}
     </Dialog>
-  );
-}
-
-/** Local mode only: the remote web app never has a key. Confirm, then show the keys with Copy / Save / Hide. */
-function ShowRecoveryKey() {
-  const [step, setStep] = useState<"closed" | "confirm" | "shown">("closed");
-  const [keys, setKeys] = useState<RecoveryKeyInfo[]>([]);
-  const [copied, setCopied] = useState("");
-  const a = useAction();
-  const hide = () => {
-    setStep("closed");
-    setKeys([]);
-    setCopied("");
-  };
-  const reveal = async () => {
-    const r = await a.run(() => local().recoveryKeys());
-    if (r) {
-      setKeys(r);
-      setStep("shown");
-    }
-  };
-  const save = () => {
-    const text = keys.map((k) => `${k.primary ? "Primary key" : "Key"} ${k.key_id}\n${k.key}\n`).join("\n");
-    const blob = new Blob(["foxsync recovery key\n\n" + text + "\nKeep this file somewhere safe and private (a password manager). Anyone with it and access to your account data can read your synced browser data.\n"], { type: "text/plain" });
-    const url = URL.createObjectURL(blob);
-    const el = document.createElement("a");
-    el.href = url;
-    el.download = "foxsync-recovery-key.txt";
-    el.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-  return (
-    <div class="card pad" style="margin-top:12px" data-testid="show-recovery">
-      <h3 style="margin-top:0">Recovery key</h3>
-      {step === "closed" && (
-        <>
-          <p class="muted">Lost your recovery key? This computer still holds the encryption key, so it can show it again.</p>
-          <button class="btn" onClick={() => setStep("confirm")}>
-            Show recovery key
-          </button>
-        </>
-      )}
-      {step === "confirm" && (
-        <>
-          <Banner level="warn" title="Anyone with this key and access to your account data can read your profiles">
-            Treat it like a master password and store it in a password manager. Make sure nobody is looking at your screen.
-          </Banner>
-          {a.error && <ErrorBox error={a.error} />}
-          <div class="row" style="margin-top:var(--s3)">
-            <button class="btn" onClick={hide} disabled={a.busy}>
-              Cancel
-            </button>
-            <button class="btn primary" onClick={reveal} disabled={a.busy}>
-              {a.busy && <Spinner />} I understand, show the key
-            </button>
-          </div>
-        </>
-      )}
-      {step === "shown" && (
-        <>
-          {keys.map((k) => (
-            <div key={k.key_id} style="margin-bottom:12px">
-              <div class="muted small">
-                {k.primary ? "Primary key" : "Key"} <KeyId id={k.key_id} />
-              </div>
-              <div class="keybox mono" data-testid="shown-recovery-key" aria-label={`Recovery key ${k.key_id}`}>
-                {k.key}
-              </div>
-              <div class="row" style="margin-top:var(--s2)">
-                <button
-                  class="btn"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(k.key);
-                      setCopied(k.key_id);
-                    } catch {
-                      /* select and copy by hand */
-                    }
-                  }}
-                >
-                  {copied === k.key_id ? "Copied" : "Copy"}
-                </button>
-              </div>
-            </div>
-          ))}
-          <div class="row">
-            <button class="btn" onClick={save}>
-              Save as a file
-            </button>
-            <button class="btn primary" onClick={hide}>
-              Hide
-            </button>
-          </div>
-        </>
-      )}
-    </div>
   );
 }

@@ -2,7 +2,8 @@
 // while the browser runs, does a final merge+push and then applies remote changes when it exits,
 // polls the server while the browser is closed, and guards against the other browser family
 // opening a linked profile. Logs are structured key=value lines holding ids, counts and statuses,
-// never profile content, paths of files or pref values.
+// never profile content or pref values; of what was uploaded they hold the names only (files, settings, add-on ids;
+// DESIGN section 80).
 package daemon
 
 import (
@@ -15,8 +16,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"foxsync/internal/api"
@@ -64,6 +67,10 @@ type Options struct {
 	// between two units of work; when true the daemon calls Restart, so a daemon that systemd does not manage
 	// (cron / autostart) picks up a manually installed version too.
 	BinaryReplaced func() bool
+	// StopRequested (nil = never) says whether the daemon was asked to exit (uninstall-service on Windows, where no
+	// signal reaches it); StopSoft is how long the work in hand may take to finish then.
+	StopRequested func() bool
+	StopSoft      time.Duration
 }
 
 func (o *Options) defaults() {
@@ -100,19 +107,26 @@ type Daemon struct {
 	St  *state.State
 	Opt Options
 
+	busy atomic.Bool // profile work or an update is in hand
+
 	mu  sync.Mutex // serialises log writes
 	ws  map[string]*watch
 	eng *engine.Engine
 	// engineAt is when the engine was built (policy refresh)
-	engineAt time.Time
-	notReady bool
+	engineAt  time.Time
+	engDevice string // the device d.eng was opened for
+	notReady  bool
 
 	keysAt         time.Time // last key refresh from the server
 	lastKeyErr     string
 	disabledUntil  time.Time // account disabled: no work until then
 	disabledLogged bool
-	quotaUntil     time.Time // 0.8.0: a quota refusal holds all work until then
-	quotaMsg       string    // the refusal last logged (log once per change)
+	quotaUntil     time.Time    // 0.8.0: a quota refusal holds all work until then
+	quotaMsg       string       // the refusal last logged (log once per change)
+	wallNow        func() int64 // the wall clock in unix nanoseconds; replaced in tests
+	tooOldUntil    time.Time    // 426 agent_too_old: uploads rest until then (cleared by a push that went through)
+	tooOldLogged   bool
+	updateNow      bool // set by setTooOld: the next maybeUpdate checks for an update regardless of the daily stamp
 
 	pushEvery, pollEvery time.Duration // effective intervals (flag > web setting > config > default)
 	cfgAt                time.Time     // last sync-config fetch
@@ -132,9 +146,11 @@ type Daemon struct {
 	autoSeen        bool // autoPrev is valid
 	autoPrev        bool // the effective "install updates automatically" at the last look
 	pendingLogged   string
+	targetKey       string    // the server's update target (and roll back flag) at the last look: a change triggers a check at once
 	exeStamp        string    // size+mtime of this program's file at start: a change means it was replaced (updated)
 	dirty           bool      // something changed since the last variant report
 	reportedAt      time.Time // last variant report
+	bases           basesReporter
 }
 
 func New(st *state.State, o Options) *Daemon {
@@ -148,7 +164,7 @@ func (d *Daemon) log(level, msg string, kv ...any) {
 	for i := 0; i+1 < len(kv); i += 2 {
 		v := fmt.Sprint(kv[i+1])
 		if len(v) > 200 {
-			v = v[:200]
+			v = textsafe.Cut(v, 200)
 		}
 		fmt.Fprintf(&sb, " %v=%q", kv[i], v)
 	}
@@ -179,22 +195,64 @@ func (d *Daemon) notifyAt(summary, body, route string) {
 	d.notify(summary, body)
 }
 
+// watchStop ends Run when StopRequested: at once while nothing is in hand, else after the work in hand, which is
+// cancelled when it takes longer than StopSoft. The returned channel closes on the request.
+func (d *Daemon) watchStop(ctx context.Context, cancel context.CancelFunc) <-chan struct{} {
+	stopping := make(chan struct{})
+	if d.Opt.StopRequested == nil {
+		return stopping
+	}
+	go func() {
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for !d.Opt.StopRequested() {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+		close(stopping)
+		for end := time.Now().Add(d.Opt.StopSoft); d.busy.Load() && time.Now().Before(end) && ctx.Err() == nil; {
+			<-t.C
+		}
+		cancel()
+	}()
+	return stopping
+}
+
+func closed(c <-chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
+}
+
 // Run loops until ctx is cancelled (SIGTERM). The caller holds the single-instance lock.
 func (d *Daemon) Run(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stopping := d.watchStop(ctx, cancel)
 	d.pushEvery, d.pollEvery = state.DefaultPushEvery, state.DefaultPollEvery
 	d.applyIntervals(nil)
 	d.log("info", "daemon started", "version", d.Opt.Version, "push_every", d.pushEvery, "poll_every", d.pollEvery, "tick", d.Opt.Tick)
 	wake := make(chan struct{}, 1)
-	ino := newInotify(wake)
+	ino := newWatcher(wake)
 	defer ino.Close()
 	if ino.ok() {
-		d.log("info", "watching profile locks with inotify")
+		d.log("info", "watching profile locks with "+watcherName)
 	} else {
-		d.log("info", "inotify unavailable; polling the in-use state", "tick", d.Opt.Tick)
+		d.log("info", watcherName+" unavailable; polling the in-use state", "tick", d.Opt.Tick)
 	}
 	tick := time.NewTimer(d.tickEvery(ino.ok()))
 	defer tick.Stop()
 	for {
+		if closed(stopping) {
+			d.log("info", "daemon stopping (asked to)")
+			return nil
+		}
 		d.checkBinary()
 		d.maybeTrashPurge()
 		d.maybePickers() // local repair of the browsers' profile lists: also while paused, offline or not enrolled
@@ -213,8 +271,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 				paths = append(paths, m.Path)
 			}
 			ino.Watch(paths)
+			d.busy.Store(true) // profile work: a stop request lets it finish
 			for _, m := range e.Cfg.Mappings {
-				if ctx.Err() != nil {
+				if ctx.Err() != nil || closed(stopping) {
 					break
 				}
 				d.handle(ctx, e, m)
@@ -223,17 +282,33 @@ func (d *Daemon) Run(ctx context.Context) error {
 			for _, name := range e.WritePendingLooks() {
 				d.log("info", "profile picker icon and colours updated", "profile", name)
 			}
+			d.busy.Store(false)
 			d.maybeReport(ctx, e)
+			d.maybeReportBases(ctx, e)
 			d.maybeAwaiting(ctx, e)
-			d.maybeUpdate(ctx, e)
+			if !closed(stopping) {
+				d.busy.Store(true) // an update swaps the programs
+				d.maybeUpdate(ctx, e)
+				d.busy.Store(false)
+			}
 		}
 	wait:
+		before := d.wall() // the wall clock: the monotonic one stands still while the computer sleeps
 		select {
+		case <-stopping:
+			continue
 		case <-ctx.Done():
+			if closed(stopping) {
+				continue
+			}
 			d.log("info", "daemon stopping (signal)")
 			return nil
 		case <-tick.C:
 		case <-wake:
+		}
+		if asleep := time.Duration(d.wall() - before); asleep >= resumeGap {
+			// foxsync doctor gives a computer that just woke up time for its first round
+			d.log("info", resumedMsg, "after", asleep.Round(time.Minute))
 		}
 		if !tick.Stop() {
 			select {
@@ -244,6 +319,19 @@ func (d *Daemon) Run(ctx context.Context) error {
 		tick.Reset(d.tickEvery(ino.ok()))
 	}
 }
+
+func (d *Daemon) wall() int64 {
+	if d.wallNow != nil {
+		return d.wallNow()
+	}
+	return time.Now().UnixNano()
+}
+
+// A wait that took this long, far longer than any tick, means the computer was asleep or the program was suspended.
+const (
+	resumeGap  = 10 * time.Minute
+	resumedMsg = "resumed after a pause"
+)
 
 // IdleTick is the loop period when inotify reports lock and compatibility.ini changes (PF-11): the
 // timer then only drives the polling intervals, so waking every 5 s buys nothing.
@@ -419,7 +507,16 @@ func (d *Daemon) engine(ctx context.Context) *engine.Engine {
 	if d.localHold() {
 		return nil
 	}
+	if d.eng != nil { // connected again (revoked, then approved): the old identity is no use any more
+		if cfg, err := d.St.LoadConfig(); err == nil && cfg.DeviceID != "" && cfg.DeviceID != d.engDevice {
+			d.log("info", "this computer was connected again", "device", cfg.DeviceID)
+			d.eng = nil
+		}
+	}
 	if d.eng != nil && time.Since(d.engineAt) < time.Hour {
+		if d.eng.AdoptNewerPolicy() {
+			d.log("info", "newer sync rules taken over", "version", d.eng.Pol.Version)
+		}
 		return d.eng
 	}
 	open := d.Opt.OpenEngine
@@ -449,6 +546,7 @@ func (d *Daemon) engine(ctx context.Context) *engine.Engine {
 			d.setDisabled(err)
 			return nil
 		}
+		d.noteLogin(err)
 		if d.eng != nil {
 			return d.eng // keep the old engine, policy refresh failed
 		}
@@ -460,7 +558,7 @@ func (d *Daemon) engine(ctx context.Context) *engine.Engine {
 		return nil
 	}
 	d.notReady = false
-	d.eng, d.engineAt = e, time.Now()
+	d.eng, d.engineAt, d.engDevice = e, time.Now(), e.Cfg.DeviceID
 	d.log("info", "engine ready", "device", e.Cfg.DeviceID)
 	return e
 }
@@ -480,6 +578,18 @@ func (d *Daemon) maybeReport(ctx context.Context, e *engine.Engine) {
 			return
 		}
 		d.log("warn", "variant report failed", "err", err)
+	}
+}
+
+// maybeReportBases tells the server which snapshots this computer holds as bases (once per round, only when they
+// changed or every hour). An older server without the route is skipped quietly.
+func (d *Daemon) maybeReportBases(ctx context.Context, e *engine.Engine) {
+	if err := d.bases.maybe(ctx, time.Now(), e.CollectBases, e.ReportBases); err != nil {
+		if api.IsAccountDisabled(err) {
+			d.setDisabled(err)
+			return
+		}
+		d.log("warn", "base report failed", "err", err)
 	}
 }
 
@@ -508,6 +618,13 @@ func (d *Daemon) setDisabled(err error) {
 	}
 }
 
+// noteLogin tells the tray whether the server still accepts this computer. Other errors say nothing about that.
+func (d *Daemon) noteLogin(err error) {
+	if err == nil || api.IsRejected(err) {
+		_ = d.St.SetRejected(err != nil)
+	}
+}
+
 func (d *Daemon) clearDisabled() {
 	if d.disabledLogged {
 		d.disabledLogged = false
@@ -528,6 +645,7 @@ func (d *Daemon) refreshKeys(ctx context.Context, e *engine.Engine) {
 			d.setDisabled(err)
 			return
 		}
+		d.noteLogin(err)
 		if s := err.Error(); s != d.lastKeyErr {
 			d.lastKeyErr = s
 			d.log("warn", "key refresh failed", "err", err)
@@ -535,6 +653,7 @@ func (d *Daemon) refreshKeys(ctx context.Context, e *engine.Engine) {
 		return
 	}
 	d.lastKeyErr = ""
+	d.noteLogin(nil)
 	d.clearDisabled()
 	if n := e.ReconcileDeleted(ctx); n > 0 {
 		d.dirty = true
@@ -580,11 +699,18 @@ func quotaWait(ae *api.APIError) time.Duration {
 
 // setQuota handles 429 quota_exceeded: one clear log line per change, a note for the tray and the local GUI, and no
 // more attempts until quotaWait has passed (the server is not hammered).
-func (d *Daemon) setQuota(ae *api.APIError) {
+func (d *Daemon) setQuota(m state.Mapping, ae *api.APIError) {
 	wait := quotaWait(ae)
 	d.quotaUntil = time.Now().Add(wait)
 	msg := ae.QuotaMessage()
-	_ = d.St.SaveQuotaNote(&state.QuotaNote{Quota: ae.Quota, Limit: ae.Limit, Used: ae.Used, Message: msg, At: time.Now().UnixMilli(), RetryAt: d.quotaUntil.UnixMilli()})
+	note := &state.QuotaNote{Quota: ae.Quota, Limit: ae.Limit, Used: ae.Used, Message: msg, At: time.Now().UnixMilli(), RetryAt: d.quotaUntil.UnixMilli()}
+	if old, err := d.St.RawQuotaNote(); err == nil && old != nil {
+		note.Copies = old.Copies
+	}
+	if !slices.Contains(note.Copies, m.Key()) {
+		note.Copies = append(note.Copies, m.Key())
+	}
+	_ = d.St.SaveQuotaNote(note)
 	if msg != d.quotaMsg {
 		d.quotaMsg = msg
 		d.log("warn", "sync failed: "+msg, "retry_in", wait.Round(time.Second))
@@ -593,22 +719,96 @@ func (d *Daemon) setQuota(ae *api.APIError) {
 	d.dirty = true
 }
 
-// clearQuota runs after a push or sync that went through: the note for the tray and the GUI goes away. quotaMsg is kept
-// so the same refusal coming back is not announced (log line, notification) again and again.
-func (d *Daemon) clearQuota() {
-	if !d.quotaUntil.IsZero() {
-		d.quotaUntil = time.Time{}
+// tooOldWait is how long uploads rest after a 426 agent_too_old (the e2e scripts shorten it).
+func tooOldWait() time.Duration { return testknob.Millis("FOXSYNC_TEST_TOOOLD_MS", 10*time.Minute) }
+
+// setTooOld handles 426 agent_too_old (DESIGN section 58): the server refuses uploads from this version. One log line,
+// a note for the tray, the GUI and the CLI, an update check at the next look (maybeUpdate), and no upload attempts
+// for tooOldWait, so the server is not hammered and the log does not fill up. Reads and pulls carry on.
+func (d *Daemon) setTooOld(err error) {
+	d.tooOldUntil = time.Now().Add(tooOldWait())
+	d.updateNow = true
+	msg := api.AgentTooOldMessage
+	if !d.tooOldLogged {
+		d.tooOldLogged = true
+		line := "uploads refused: this version is too old; checking for an update"
+		var ae *api.APIError
+		if errors.As(err, &ae) && ae.MinVersion != "" {
+			line = "uploads refused: this version is too old; the server needs " + ae.MinVersion + " or newer; checking for an update"
+		}
+		d.log("warn", line, "installed", d.Opt.Version)
+		d.notify("foxsync: update needed", msg)
+	}
+	_ = d.St.SaveQuotaNote(&state.QuotaNote{Quota: "agent_too_old", AgentVersion: d.Opt.Version, Message: msg, At: time.Now().UnixMilli(), RetryAt: d.tooOldUntil.UnixMilli()})
+	d.dirty = true
+}
+
+// clearQuota runs after a push or sync of a copy that went through. It ends the holds, and takes that copy out of the
+// note for the tray and the GUI unless something of it is still waiting. A usage limit refused particular copies, so
+// another copy getting through proves nothing about them. quotaMsg is kept so the same refusal coming back is not
+// announced again. The too-old state is only cleared when something was really committed: a push with nothing to
+// upload proves nothing about the server's floor. A new version starts a new process, without the state.
+func (d *Daemon) clearQuota(m state.Mapping, res []engine.LayerResult) {
+	committed := committedAny(res)
+	d.quotaUntil = time.Time{}
+	if committed && !d.tooOldUntil.IsZero() {
+		d.tooOldUntil, d.tooOldLogged = time.Time{}, false
+	}
+	n, err := d.St.RawQuotaNote()
+	if err != nil || n == nil {
+		return
+	}
+	if n.Quota == "agent_too_old" || len(n.Copies) == 0 { // a note of an older version names no copy
+		if committed && d.tooOldUntil.IsZero() {
+			_ = d.St.SaveQuotaNote(nil)
+		}
+		return
+	}
+	if len(engine.DeferredOf(res)) > 0 {
+		// something of this copy is still waiting, perhaps the very file that was refused
+		if committed && !n.Passed {
+			n.Passed, n.Message = true, "A usage limit was reached earlier; what it refused may still be waiting."
+			_ = d.St.SaveQuotaNote(n)
+		}
+		return
+	}
+	left := slices.DeleteFunc(slices.Clone(n.Copies), func(k string) bool {
+		return k == m.Key() || d.eng != nil && d.eng.Cfg != nil && !slices.ContainsFunc(d.eng.Cfg.Mappings, func(x state.Mapping) bool { return x.Key() == k })
+	})
+	switch {
+	case len(left) == len(n.Copies):
+	case len(left) == 0:
 		_ = d.St.SaveQuotaNote(nil)
+	default:
+		n.Copies = left
+		_ = d.St.SaveQuotaNote(n)
 	}
 }
 
+func committedAny(res []engine.LayerResult) bool {
+	for _, r := range res {
+		if r.Status == engine.StPushed || r.Status == engine.StMerged {
+			return true
+		}
+	}
+	return false
+}
+
 func (d *Daemon) fail(w *watch, m state.Mapping, what string, err error) {
+	if errors.Is(err, context.Canceled) {
+		return // the program is being stopped; nothing failed
+	}
 	if api.IsAccountDisabled(err) {
 		d.setDisabled(err)
 		return
 	}
+	if api.IsAgentTooOld(err) {
+		d.setTooOld(err)
+		w.nextTry = d.tooOldUntil
+		return
+	}
 	if ae, ok := api.AsQuota(err); ok {
-		d.setQuota(ae)
+		d.setQuota(m, ae)
 		w.nextTry = d.quotaUntil
 		return
 	}
@@ -735,7 +935,7 @@ func (d *Daemon) headsMoved(ctx context.Context, e *engine.Engine, m state.Mappi
 			return false, err
 		}
 		base, _ := e.St.Base(m.Key(), l)
-		if head != "" && head != base {
+		if e.Waits(ctx, m, l, base, head) {
 			moved = true
 		}
 	}
@@ -795,6 +995,10 @@ func (d *Daemon) firstTransfer(ctx context.Context, e *engine.Engine, m state.Ma
 	d.ok(w)
 	w.warnedUnsynced = false
 	d.log("info", "first transfer finished; a backup was taken first", "profile", m.LogicalID, "intent", tr.Intent, "backup", filepath.Base(tr.Backup))
+	if len(tr.SignIn) > 0 {
+		d.log("warn", "add-ons that start without data on this computer: "+strings.Join(tr.SignIn, "; "), "profile", m.LogicalID)
+		d.notifyAt("foxsync: sign in to add-ons", strings.Join(tr.SignIn, "\n"), "/profile/"+m.LogicalID)
+	}
 	return true
 }
 
@@ -828,7 +1032,7 @@ func (d *Daemon) resolveBookmarks(ctx context.Context, e *engine.Engine, m state
 }
 
 func (d *Daemon) push(ctx context.Context, e *engine.Engine, m state.Mapping, w *watch) {
-	res, err := e.PushProfile(ctx, m)
+	res, err := e.PushProfile(engine.Background(ctx), m)
 	w.lastPush = time.Now()
 	d.dirty = true
 	var ce *engine.ConflictError
@@ -839,7 +1043,12 @@ func (d *Daemon) push(ctx context.Context, e *engine.Engine, m state.Mapping, w 
 		d.fail(w, m, "push", err)
 	default:
 		d.ok(w)
-		d.clearQuota()
+		d.clearQuota(m, res)
+		if engine.Waiting(res) {
+			e.NoteRound(m) // the round went through, but the computer is not in sync
+		} else {
+			e.NotePushed(m)
+		}
 		d.logResults("pushed while running", m, res)
 		d.checkWaiting(ctx, e, m, w)
 	}
@@ -861,10 +1070,13 @@ func (d *Daemon) sync(ctx context.Context, e *engine.Engine, m state.Mapping, w 
 		d.fail(w, m, "sync (conflict)", o.Conflict)
 	default:
 		d.ok(w)
-		d.clearQuota()
+		d.clearQuota(m, o.Pushed)
 		d.logResults("synced", m, o.Pushed)
 		if o.Applied != nil {
 			d.log("info", "applied remote changes", "profile", m.LogicalID, "layers", len(o.Applied.Applied))
+			if a := o.Applied.Apply; a != nil && len(a.Kept) > 0 {
+				d.log("warn", "files kept as they are, the synced version was not written over them", "profile", m.LogicalID, "files", strings.Join(a.Kept, "; "))
+			}
 		}
 	}
 }
@@ -885,7 +1097,15 @@ func (d *Daemon) logResults(msg string, m state.Mapping, res []engine.LayerResul
 		if r.Status == engine.StUnchanged {
 			continue
 		}
-		d.log("info", msg, "profile", m.LogicalID, "layer", r.Layer, "status", r.Status, "snapshot", r.Snapshot)
+		kv := []any{"profile", m.LogicalID, "layer", r.Layer, "status", r.Status, "snapshot", r.Snapshot}
+		switch r.Status {
+		case engine.StPushed, engine.StMerged:
+			d.log("info", msg, append(kv, "changed", engine.ChangeList(r.Changed, 200))...)
+		case engine.StWaiting:
+			d.log("info", "a change that keeps making itself waits", append(kv, "waits", engine.ChangeList(r.Changed, 200))...)
+		default:
+			d.log("info", msg, kv...)
+		}
 	}
 }
 
@@ -900,7 +1120,7 @@ func (d *Daemon) checkWaiting(ctx context.Context, e *engine.Engine, m state.Map
 			return
 		}
 		base, _ := e.St.Base(m.Key(), l)
-		if head != "" && head != base {
+		if e.Waits(ctx, m, l, base, head) {
 			key = append(key, l+":"+head)
 		}
 	}
@@ -1017,7 +1237,8 @@ func (d *Daemon) maybeSyncConfig(ctx context.Context, e *engine.Engine) {
 		return
 	}
 	_ = d.St.SetTime("syncreq", "device", at) // handled once per request, also when some profile fails
-	d.log("info", "sync requested from the web app; syncing every linked profile", "requested_at", at)
+	d.log("info", "sync requested from the web app or another computer; syncing every linked profile", "requested_at", at)
+	e.RefreshPolicy(ctx)
 	n := 0
 	for _, m := range e.Cfg.Mappings {
 		if ctx.Err() != nil {
@@ -1045,8 +1266,15 @@ func (d *Daemon) maybeSyncConfig(ctx context.Context, e *engine.Engine) {
 	}
 }
 
-func eqInt(a, b *int) bool   { return (a == nil && b == nil) || (a != nil && b != nil && *a == *b) }
-func eqBool(a, b *bool) bool { return (a == nil && b == nil) || (a != nil && b != nil && *a == *b) }
+func eqInt(a, b *int) bool    { return (a == nil && b == nil) || (a != nil && b != nil && *a == *b) }
+func eqBool(a, b *bool) bool  { return (a == nil && b == nil) || (a != nil && b != nil && *a == *b) }
+func eqStr(a, b *string) bool { return (a == nil && b == nil) || (a != nil && b != nil && *a == *b) }
+func strStr(a *string) string {
+	if a == nil {
+		return "default"
+	}
+	return *a
+}
 func boolStr(a *bool) string {
 	if a == nil {
 		return "default"
@@ -1058,6 +1286,19 @@ func intStr(a *int) string {
 		return "default"
 	}
 	return fmt.Sprint(*a)
+}
+
+// targetKeyOf is what the daemon compares to notice a new announcement: the version, a roll back, and a lock (a lock or its
+// removal at the same version changes nothing to install, but status and the GUI must say it, so it is looked at again).
+func targetKeyOf(t api.Target) string {
+	key := t.Version
+	if t.Rollback {
+		key += "!"
+	}
+	if t.Locked {
+		key += "L"
+	}
+	return key
 }
 
 func (d *Daemon) updateStamp() string { return filepath.Join(d.St.Env.DataDir, "update-check") }
@@ -1082,8 +1323,18 @@ func (d *Daemon) maybeUpdate(ctx context.Context, e *engine.Engine) {
 			due = false
 		}
 	}
+	if d.updateNow {
+		d.updateNow, due = false, true
+	}
 	if !due && turnedOn && d.St.LoadPendingUpdate(d.Opt.Version) != nil {
 		due = true
+	}
+	// the server names the version the computers run (DESIGN section 49): when that changes, look now, not tomorrow
+	if t := api.SeenTarget(); t != nil {
+		if key := targetKeyOf(*t); key != d.targetKey {
+			d.targetKey = key
+			due = true
+		}
 	}
 	if !due {
 		return

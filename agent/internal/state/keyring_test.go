@@ -3,6 +3,7 @@ package state
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -53,7 +54,7 @@ func TestLegacyMasterKeyMigratesToKeyring(t *testing.T) {
 		t.Fatal(got)
 	}
 	fi, _ := os.Stat(filepath.Join(s.Env.DataDir, "keyring.json"))
-	if fi.Mode().Perm() != 0o600 {
+	if fi.Mode().Perm() != 0o600 && runtime.GOOS != "windows" { // Windows has no mode bits; the user profile ACL protects the file
 		t.Fatalf("keyring mode %v", fi.Mode())
 	}
 }

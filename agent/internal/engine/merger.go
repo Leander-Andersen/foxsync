@@ -37,6 +37,7 @@ type engStore struct {
 	ctx  context.Context
 	e    *Engine
 	refs map[string]snapshot.ChunkRef
+	err  error // the first content that could not be fetched for a reason that may pass (network, server error)
 }
 
 func (s *engStore) ID(pt []byte) string { return s.e.Keys.BlobID(pt) }
@@ -46,11 +47,15 @@ func (s *engStore) Get(id string) ([]byte, error) {
 			return b, nil
 		}
 	}
-	return s.e.blob(s.ctx, id)
+	b, err := s.e.blob(s.ctx, id)
+	if err != nil && s.err == nil && !snapshotUnreadable(err) { // damaged or gone for good must not stop this layer forever
+		s.err = err
+	}
+	return b, err
 }
 
 func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, error) {
-	if (c.Base == "" && !t.AllowNoBase) || c.RemoteHead == "" {
+	if (c.Base == "" && !t.AllowNoBase && !c.LostBase) || c.RemoteHead == "" {
 		return "", ErrConflict
 	}
 	attempts := t.Attempts
@@ -67,22 +72,48 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 	}
 	st := &engStore{ctx: ctx, e: e, refs: refs}
 	var baseM *snapshot.Manifest
-	if c.Base != "" {
+	if c.BaseM != nil {
+		baseM = c.BaseM
+	} else if c.Base != "" {
 		var err error
 		if _, _, baseM, err = e.LoadManifest(ctx, c.ProfileID, c.Layer, c.Base); err != nil {
-			return "", fmt.Errorf("load base: %w", err)
+			if !IsLostBase(err) {
+				return "", fmt.Errorf("load base: %w", err)
+			}
+			e.noteLostBase(c.ProfileID, c.Layer, c.Base)
+			baseM, c.Base = nil, "" // keep both sides, like a first transfer
 		}
 	}
 	remote := c.RemoteHead
+	rules := e.St.LoadConflictRules()
 	for i := 0; i < attempts; i++ {
 		_, rraw, remoteM, err := e.LoadHeadManifest(ctx, c.ProfileID, c.Layer, remote)
 		if err != nil {
 			return "", fmt.Errorf("load remote head: %w", err)
 		}
-		res, err := merge.Merge(baseM, c.Local, remoteM, merge.Options{Store: st, Now: time.Now().Unix(), MaxChunk: crypt.ChunkSize, TmpDir: e.St.TmpDir()})
+		var serverAt int64 // when the server created the remote head: the latest any change of that side can be dated
+		if sn, serr := e.API.GetSnapshot(ctx, remote); serr == nil {
+			serverAt = sn.CreatedAt / 1000
+		}
+		res, err := merge.Merge(baseM, c.Local, remoteM, merge.Options{Store: st, Now: time.Now().Unix(), MaxChunk: crypt.ChunkSize, TmpDir: e.St.TmpDir(), Rules: rules, RemoteAt: remoteM.CreatedAt, RemoteServerAt: serverAt, ServerNow: api.ServerNow(), PlainContainers: e.plainContainers})
 		if err != nil {
 			return "", fmt.Errorf("merge: %w", err)
 		}
+		if st.err != nil {
+			// The merge falls back to "one whole file wins" when it cannot read a file it merges by content (containers,
+			// handlers, history). That is right for content that is gone, but a failed download would make up a conflict and
+			// drop one side's entries: try the whole push again later instead.
+			return "", fmt.Errorf("merge: read content: %w", st.err)
+		}
+		for _, n := range res.Notes {
+			e.warnf("merge: %s", n)
+		}
+		if len(res.Renumber) > 0 {
+			return "", &renumberedError{res.Renumber}
+		}
+		addListed(res, c.Listed)
+		// what the head holds too keeps the head's file times, as in a push: a time alone is nothing to commit
+		res.Manifest.Stabilise(remoteM)
 		gens := []int64{remoteM.Gen}
 		if baseM != nil {
 			gens = append(gens, baseM.Gen)
@@ -92,21 +123,38 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 		if err != nil {
 			return "", err
 		}
-		if string(snapshot.Canonical(raw)) == string(snapshot.Canonical(rraw)) && len(res.New) == 0 {
-			return remote, nil // the remote head already contains everything: nothing to commit
+		// The remote head already has everything (the local changes lost, or were nothing new) and lists every decision
+		// this merge made: committing would only stamp the same content again. A computer whose browser stays open keeps
+		// its old base and would otherwise commit an identical snapshot every interval, each one forcing the others to
+		// restore and back up.
+		if nothingToCommit(raw, rraw, res.New) && !merge.HealsLists(res.Manifest, remoteM) {
+			c.committed(res.Manifest)
+			return remote, nil
+		}
+		// the head's password manager entries, not this computer's or the base's: the head is what every agent compares with
+		up, err := e.carryFrozen(ctx, res.Manifest, remoteM)
+		if err != nil {
+			return "", err
+		}
+		if raw, err = up.Marshal(); err != nil {
+			return "", err
 		}
 		if err := e.uploadMerged(ctx, res, raw); err != nil {
 			return "", err
 		}
 		manID := e.Keys.BlobID(raw)
-		req := api.CommitReq{Base: &remote, ManifestBlob: manID, Size: res.Manifest.Size(), Blobs: append(res.Manifest.Blobs(), manID)}
+		req := api.CommitReq{Base: &remote, ManifestBlob: manID, Size: up.Size(), Blobs: append(up.Blobs(), manID)}
 		if c.Base != "" {
 			b := c.Base
 			req.MergeParent = &b
 		}
-		id, err := e.API.Commit(ctx, c.ProfileID, c.Layer, req)
+		if c.Committing != nil {
+			c.Committing(manID)
+		}
+		id, err := e.commit(ctx, c.ProfileID, c.Layer, req)
 		if err == nil {
 			e.noteCommitted(c.ProfileID, c.Layer, res.Manifest)
+			c.committed(res.Manifest)
 			return id, nil
 		}
 		var ae *api.APIError
@@ -144,11 +192,24 @@ func (e *Engine) uploadMerged(ctx context.Context, res *merge.Result, raw []byte
 		}
 	}
 	if missing[manID] {
-		ct, err := e.Keys.SealBlob(raw)
+		ct, err := e.sealManifest(raw)
 		if err != nil {
 			return err
 		}
 		return e.putBlobRetry(ctx, manID, ct)
 	}
 	return nil
+}
+
+// nothingToCommit: the merged content equals the remote head and the merge recorded nothing new (a decision that is
+// only a repeat of one the head lists is already suppressed by the merge). A genuinely new losing value is an entry,
+// so it is committed even when the content is the head's.
+func nothingToCommit(raw, remoteRaw []byte, fresh []snapshot.ConflictEntry) bool {
+	return len(fresh) == 0 && string(snapshot.Canonical(raw)) == string(snapshot.Canonical(remoteRaw))
+}
+
+func (c Conflict) committed(man *snapshot.Manifest) {
+	if c.Committed != nil {
+		c.Committed(man)
+	}
 }

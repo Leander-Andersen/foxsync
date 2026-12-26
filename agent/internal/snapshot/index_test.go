@@ -65,6 +65,19 @@ func canon(t *testing.T, m *Manifest) string {
 	return string(Canonical(b))
 }
 
+// needFileSig skips a test of the file index fast path on a system without a file fingerprint (Windows: sigOf
+// reports none by design, so nothing is reused and the index is never complete).
+func needFileSig(t *testing.T) {
+	t.Helper()
+	fi, err := os.Lstat(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := sigOf(fi); !ok {
+		t.Skip("no file fingerprint on this system (by design): nothing is reused")
+	}
+}
+
 func indexProfile(t *testing.T) (string, *FileIndex, roundResult) {
 	dir := fakeProfile(t)
 	_ = os.Remove(filepath.Join(dir, "places.sqlite-wal")) // a closed browser has none
@@ -77,6 +90,7 @@ func indexProfile(t *testing.T) (string, *FileIndex, roundResult) {
 // A second round on an untouched profile copies and hashes only what is always processed
 // (extensions.json, places.sqlite), reuses the rest and builds identical manifests.
 func TestIndexReusesUnchangedFiles(t *testing.T) {
+	needFileSig(t)
 	dir, idx, r1 := indexProfile(t)
 	if r1.hashed == 0 || r1.copied == 0 {
 		t.Fatalf("first round did no work? copied=%d hashed=%d", r1.copied, r1.hashed)
@@ -88,7 +102,7 @@ func TestIndexReusesUnchangedFiles(t *testing.T) {
 		t.Fatal("untouched profile reported as changed")
 	}
 	r2 := round(t, dir, idx)
-	for _, rel := range []string{"user.js", "chrome/userChrome.css", "xulstore.json", "unknown.bin"} {
+	for _, rel := range []string{"user.js", "chrome/userChrome.css", "xulstore.json", "persdict.dat"} {
 		if !r2.reusedFn(rel) {
 			t.Errorf("%s was not reused", rel)
 		}
@@ -103,6 +117,7 @@ func TestIndexReusesUnchangedFiles(t *testing.T) {
 
 // A one-byte change in a same-size file with a changed mtime must be seen.
 func TestIndexDetectsSameSizeChange(t *testing.T) {
+	needFileSig(t)
 	dir, idx, r1 := indexProfile(t)
 	p := filepath.Join(dir, "chrome", "userChrome.css")
 	b, _ := os.ReadFile(p)
@@ -159,6 +174,7 @@ func TestIndexDetectsSameMtimeChanges(t *testing.T) {
 }
 
 func TestIndexDistrustsSQLiteSideFilesAndNewFiles(t *testing.T) {
+	needFileSig(t)
 	dir, idx, _ := indexProfile(t)
 	if !IndexUnchanged(dir, policy.Embedded(), idx) {
 		t.Fatal("precondition")
@@ -175,7 +191,7 @@ func TestIndexDistrustsSQLiteSideFilesAndNewFiles(t *testing.T) {
 		t.Fatal("ctime change must be noticed")
 	}
 	dir, idx, _ = indexProfile(t)
-	wr(t, dir, "user-new.js", "x", 0o644)
+	wr(t, dir, "chrome/new.css", "x", 0o644)
 	if IndexUnchanged(dir, policy.Embedded(), idx) {
 		t.Fatal("a new file must be noticed")
 	}
@@ -219,26 +235,23 @@ func TestIndexSaveLoadAndEnv(t *testing.T) {
 	}
 }
 
-// PF-14: a closed database without side files is raw-copied (byte-identical); with a side file it
-// goes through VACUUM INTO.
-func TestClosedSQLiteRawCopy(t *testing.T) {
+// A closed database without side files and the same database staged live give the same bytes, so a browser that only
+// opened it makes no commit; the copy is not the live file's bytes, so it is not flagged plain.
+func TestClosedSQLiteStagedCanonically(t *testing.T) {
+	needFileSig(t)
 	dir := fakeProfile(t)
 	_ = os.Remove(filepath.Join(dir, "places.sqlite-wal"))
 	r := round(t, dir, nil)
-	src, _ := os.ReadFile(filepath.Join(dir, "places.sqlite"))
-	got, _ := os.ReadFile(r.st.Files["places.sqlite"].StagePath)
-	if string(src) != string(got) {
-		t.Error("closed database was not raw-copied")
-	}
-	if !r.st.Files["places.sqlite"].Plain {
-		t.Error("raw copy must be flagged plain")
+	closed, _ := os.ReadFile(r.st.Files["places.sqlite"].StagePath)
+	if r.st.Files["places.sqlite"].Plain {
+		t.Error("a canonical copy must not be flagged plain")
 	}
 	if r.st.Bookmarks == nil {
 		t.Error("bookmarks must still be extracted")
 	}
 	wr(t, dir, "places.sqlite-wal", "", 0o600)
 	r = round(t, dir, nil)
-	if r.st.Files["places.sqlite"].Plain {
-		t.Error("a database with a -wal file must be VACUUMed, not copied")
+	if live, _ := os.ReadFile(r.st.Files["places.sqlite"].StagePath); string(live) != string(closed) {
+		t.Error("the same database staged closed and with a -wal file gives different bytes")
 	}
 }

@@ -21,17 +21,17 @@ func TestQuotaRefusalHoldsWorkAndLeavesANote(t *testing.T) {
 		t.Fatal("a quota refusal is not an ordinary failure with its own doubling backoff")
 	}
 	n := d.St.QuotaNote(time.Now(), time.Hour)
-	if n == nil || !strings.HasPrefix(n.Message, "Storage quota reached: 19.9 GB of 20 GB.") {
+	if n == nil || !strings.HasPrefix(n.Message, "Storage is full (19.9 GB of 20 GB).") {
 		t.Fatalf("note: %+v", n)
 	}
-	if strings.Count(log.String(), "Storage quota reached") != 1 {
+	if strings.Count(log.String(), "Storage is full") != 1 {
 		t.Fatalf("one log line expected: %s", log)
 	}
 	d.fail(w, state.Mapping{LogicalID: "p"}, "push", ae) // the same refusal again: no second log line
-	if strings.Count(log.String(), "Storage quota reached") != 1 {
+	if strings.Count(log.String(), "Storage is full") != 1 {
 		t.Fatalf("logged twice: %s", log)
 	}
-	d.clearQuota()
+	d.clearQuota(state.Mapping{LogicalID: "p"}, nil)
 	if d.St.QuotaNote(time.Now(), time.Hour) != nil || !d.quotaUntil.IsZero() {
 		t.Fatal("a successful sync must clear the note")
 	}

@@ -50,7 +50,7 @@ export function SettingsCopy() {
   const pv = useAction();
   const ap = useAction();
 
-  if (lp.loading && !lp.data) return <Loading what="Looking for Firefox and Waterfox profiles…" />;
+  if (lp.loading && !lp.data) return <Loading what="Looking for browser profiles…" />;
   if (lp.error) return <ErrorBox error={lp.error} retry={lp.reload} what="Could not list local profiles" />;
   const ps = (lp.data ?? []).filter((p) => p.exists && !p.unregistered);
   const src = ps.find((p) => p.path === from);

@@ -8,11 +8,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"foxsync/internal/fsutil"
 	"foxsync/internal/paths"
 )
+
+// Version is the running program's version, shown in Windows Settings > Apps (set by main).
+var Version string
 
 //go:embed icons/*.png icons/foxsync.svg
 var iconFS embed.FS
@@ -23,6 +27,15 @@ func TrayIcon(kind string) []byte {
 	if err != nil {
 		b, _ = iconFS.ReadFile("icons/tray-attention.png")
 	}
+	if runtime.GOOS == "windows" {
+		return PNGToICO(b) // the Windows tray only takes .ico
+	}
+	return b
+}
+
+// AppIcon is foxsync's own icon as a PNG.
+func AppIcon() []byte {
+	b, _ := iconFS.ReadFile("icons/foxsync-48.png")
 	return b
 }
 
@@ -99,6 +112,13 @@ func Install(env paths.Env, exe string, dry bool) ([]string, error) {
 	if err := checkExe(exe); err != nil {
 		return nil, err
 	}
+	if runtime.GOOS == "windows" {
+		done, err := installLogin(env, exe, dry)
+		if err == nil && !dry {
+			err = ensureApps(exe)
+		}
+		return done, err
+	}
 	var done []string
 	write := func(p string, data []byte) error {
 		done = append(done, p)
@@ -136,6 +156,15 @@ func Ensure(env paths.Env, exe string, optedOut bool) ([]string, error) {
 	if optedOut {
 		return nil, nil
 	}
+	if runtime.GOOS == "windows" {
+		if err := ensureApps(exe); err != nil { // an update changes the version shown there
+			return nil, err
+		}
+		if loginEntryExists(env) {
+			return nil, nil
+		}
+		return Install(env, exe, false)
+	}
 	if _, err := os.Lstat(appEntryPath(env)); err == nil {
 		return nil, nil
 	}
@@ -144,6 +173,9 @@ func Ensure(env paths.Env, exe string, optedOut bool) ([]string, error) {
 
 // Remove deletes every file Install wrote (and only those). It returns what it removed.
 func Remove(env paths.Env, dry bool) ([]string, error) {
+	if runtime.GOOS == "windows" {
+		return removeLogin(env, dry)
+	}
 	var done []string
 	targets := []string{appEntryPath(env), trayAutostartPath(env)}
 	for _, f := range iconFiles(env) {

@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { fingerprint, fingerprintMatches, sha256 } from "../src/fingerprint.ts";
 import { diffLines, hunks, splitLines } from "../src/diff.ts";
-import { attentionCount, missingKeys, problems, sortProfiles, stateInfo, tabTitle, variantState } from "../src/derive.ts";
+import { attentionCount, calmLine, missingKeys, problems, sortProfiles, stateInfo, tabTitle, variantState } from "../src/derive.ts";
 import { parseLog, parseLogLine } from "../src/logparse.ts";
 import { friendlyError } from "../src/errors.ts";
+import { resolveWithRetry } from "../src/resolveRetry.ts";
+import { cutText } from "../src/cut.ts";
 
 let n = 0;
 const t = (name, fn) => (fn(), n++, console.log("  ok: " + name));
@@ -125,6 +127,8 @@ t("problems: a linked profile waiting for its first transfer, and bookmarks pend
 t("friendlyError words the admin and sign-up errors", () => {
   assert.match(friendlyError(409, "last_identity"), /at least one email/);
   assert.match(friendlyError(409, "last_admin"), /last administrator/);
+  assert.match(friendlyError(400, "invalid_quota_bytes"), /from 100 MiB to 1 PB/);
+  assert.match(friendlyError(404, "no_pending_enrollment"), /last 10 minutes/);
   assert.match(friendlyError(409, "bootstrap_admin"), /server configuration/);
   assert.match(friendlyError(409, "conflict_retry"), /try again/i);
   assert.match(friendlyError(403, "forbidden"), /administrators/);
@@ -135,7 +139,7 @@ t("friendlyError words the admin and sign-up errors", () => {
 t("friendlyError words the quota refusals like the agent does", () => {
   assert.equal(
     friendlyError(429, "quota_exceeded", { quota: "storage_bytes", limit: 20 * 1024 ** 3, used: Math.floor(19.9 * 1024 ** 3) }),
-    "Storage quota reached: 19.9 GB of 20 GB. Delete old profiles or ask the administrator.",
+    "Storage is full (19.9 GB of 20 GB). Delete profiles you no longer need and choose Delete now in the list of deleted profiles, or ask your administrator for more.",
   );
   assert.match(friendlyError(429, "quota_exceeded", { quota: "commits_per_day", limit: 2000, used: 2000, retry_after: 7200 }), /2000 syncs today.*in 2 hours/);
   assert.match(friendlyError(429, "quota_exceeded", {}), /usage limit/);
@@ -189,4 +193,40 @@ t("sync log lines become table rows; problems are warn and error", () => {
   assert.equal(rows.length, 2);
   assert.equal(rows[0].raw, b.raw); // newest first
 });
+
+t("overview calm line: 'in sync' only when no computer has changes waiting", () => {
+  const row = (state) => ({ device: {}, v: {}, state });
+  assert.equal(calmLine([[row("synced"), row("open")]]).title, "Everything is in sync.");
+  const w = calmLine([[row("synced")], [row("open"), row("pending")]]);
+  assert.equal(w.title, "No conflicts.");
+  assert.ok(!w.text.includes("nothing waiting"));
+});
+
+// the first layer's resolve moves the second layer's head: the pick is retried once on the fresh snapshot
+{
+  const c = (id, snapshot) => ({ id, snapshot });
+  const stale = new Error("stale");
+  const calls = [];
+  const run = async (snap, cs) => {
+    calls.push([snap, cs.map((x) => x.id)]);
+    if (snap === "old") throw stale;
+    return { resolved: cs.length };
+  };
+  const r = await resolveWithRetry([c("a", "old"), c("b", "old")], run, async () => [c("a", "new"), c("b", "new"), c("z", "new")], (e) => e === stale);
+  assert.deepEqual(r, { result: { resolved: 2 }, changed: [] });
+  assert.deepEqual(calls, [["old", ["a", "b"]], ["new", ["a", "b"]]]);
+  assert.deepEqual(await resolveWithRetry([c("a", "old")], run, async () => [], (e) => e === stale), { result: null, changed: [] }); // resolved elsewhere
+  await assert.rejects(() => resolveWithRetry([c("a", "old")], async () => { throw new Error("boom"); }, async () => [], (e) => e === stale), /boom/);
+  await assert.rejects(() => resolveWithRetry([c("a", "old")], run, async () => [c("a", "old")], (e) => e === stale), /stale/); // a second stale answer is an error
+  n++;
+  console.log("  ok: a stale resolve is retried once on the re-read snapshot");
+}
+
+t("cutText never splits an emoji or an accented letter", () => {
+  assert.equal(cutText("ab\u{1F98A}cd", 3), "ab\u{1F98A}");
+  assert.equal(cutText("e\u0301x", 1), "e\u0301");
+  assert.equal(cutText("\u{1F468}\u200D\u{1F469}z", 1), "\u{1F468}\u200D\u{1F469}");
+  assert.equal(cutText("short", 80), "short");
+});
+
 console.log(`${n} unit tests passed`);

@@ -57,6 +57,8 @@ type Options struct {
 	// EnableService (nil = not available) does what `foxsync install-service` does and starts the background sync;
 	// it also clears the owner's "removed on purpose" mark. Behind the Settings page's "Turn background sync back on".
 	EnableService func() error
+	// Uninstall (nil = not available) removes foxsync from this computer, like `foxsync uninstall`.
+	Uninstall func(ctx context.Context, forget bool, log func(string)) (any, error)
 	// OpenEngine builds the engine (default engine.Open); replaced in tests.
 }
 
@@ -70,11 +72,17 @@ type Server struct {
 	mu      sync.Mutex
 	lastReq time.Time
 
+	removing  bool // an uninstall runs or is done: this server starts nothing again
+	removed   bool // it is done: only its result is served, until the page says goodbye
+	forgotten bool // it also deleted the settings and keys
+
 	launch launchCodes
 	eng    engineCache
 	onb    *engine.Onboarding
 	jobs   *jobStore
-	opMu   sync.Mutex // one mutating operation at a time
+	addq   addQueue             // the "Add to browser" queue (addqueue.go)
+	addRun func(*addItem) error // test seam: replaces the engine call of one queued add
+	opMu   sync.Mutex           // one mutating operation at a time
 
 	updMu         sync.Mutex
 	updCache      map[string]any
@@ -181,11 +189,14 @@ loop:
 			s.mu.Lock()
 			idle := time.Since(s.lastReq)
 			s.mu.Unlock()
-			if s.Opt.BinaryReplaced != nil && s.Opt.BinaryReplaced() {
+			s.mu.Lock()
+			removing := s.removing
+			s.mu.Unlock()
+			if !removing && s.Opt.BinaryReplaced != nil && s.Opt.BinaryReplaced() {
 				if s.replacedSince.IsZero() {
 					s.replacedSince = time.Now()
 				}
-				if time.Since(s.replacedSince) > replacedGrace && !s.jobs.running() {
+				if time.Since(s.replacedSince) > replacedGrace && !s.busy() {
 					reason = "the foxsync program file was replaced; the next start runs the new version"
 					s.mu.Lock()
 					s.handover = true
@@ -193,7 +204,7 @@ loop:
 					break loop
 				}
 			}
-			if idle > s.Opt.Idle && !s.jobs.running() {
+			if idle > s.Opt.Idle && !s.busy() {
 				reason = fmt.Sprintf("idle for %s", s.Opt.Idle)
 				break loop
 			}
@@ -266,6 +277,7 @@ func (s *Server) handler() http.Handler {
 		writeJSON(w, 200, map[string]any{"ok": true})
 	})
 	mux.HandleFunc("POST /local-api/launch", s.launchHandler)
+	mux.HandleFunc("POST /local-api/uninstall", s.uninstall)
 	mux.Handle("GET /", static)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -285,7 +297,7 @@ func (s *Server) handler() http.Handler {
 		}
 		if strings.HasPrefix(r.URL.Path, "/local-api/") {
 			if !s.tokenOK(r) {
-				writeErr(w, 401, "unauthorized", "Missing or wrong access token. Open foxsync again from the tray menu or with: foxsync gui")
+				writeErr(w, 401, "unauthorized", "Missing or wrong access token. Open foxsync again from the application menu (Start menu on Windows) or the tray icon (command: foxsync gui)")
 				return
 			}
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -304,6 +316,10 @@ func (s *Server) handler() http.Handler {
 				r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 			}
 			s.touch()
+			if s.gone() && r.URL.Path != "/local-api/shutdown" && !strings.HasPrefix(r.URL.Path, "/local-api/jobs/") {
+				writeErr(w, 410, "removed", "foxsync was removed from this computer.")
+				return
+			}
 		} else if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return

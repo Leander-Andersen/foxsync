@@ -203,6 +203,10 @@ await step("Open in Firefox on the Waterfox profile: creates the linked variant 
   await local.getByText("shared by both browsers", { exact: false }).first().waitFor();
   await local.getByRole("dialog").getByRole("button", { name: "Add to Firefox", exact: true }).click();
   // 0.10.5: adding is queued, the dialog closes at once; wait for the queued add to finish
+  // 0.11.0: the queue lives in the agent, so a page reload still shows it (and its progress or result)
+  await local.getByTestId("queue-item").first().waitFor();
+  await local.reload();
+  await local.getByTestId("queue-item").first().waitFor({ timeout: 15_000 });
   await local.locator('[data-testid="queue-item"][data-state="done"]').first().waitFor({ timeout: 60_000 });
   await local.getByTestId("queue-clear").click();
   await local.getByRole("button", { name: "Open in Firefox" }).click();
@@ -260,7 +264,10 @@ await step("use other side for the pref: prefs.js on B changes to the other valu
   const before = fs.readFileSync(path.join(PB, "prefs.js"), "utf8");
   if (!before.includes('"shared.pref", "B-value"')) return false;
   const art = local.locator('article[aria-label="pref shared.pref"]');
-  await art.getByRole("button", { name: "Use other side" }).click();
+  await art.getByRole("button", { name: "Use other side" }).click(); // picks it; the one Apply button of the page applies it
+  if ((await local.getByTestId("apply-picks").count()) !== 1) throw new Error("expected exactly one Apply button on the page");
+  if (await local.getByTestId("restart-offer").count()) throw new Error("the restart offer must not show while a choice is still unapplied");
+  await local.getByTestId("apply-picks").click();
   await local.getByRole("dialog").getByRole("button", { name: "Apply" }).click();
   await art.waitFor({ state: "detached" });
   const after = fs.readFileSync(path.join(PB, "prefs.js"), "utf8");
@@ -282,7 +289,7 @@ await step("pick by clicking: the other side box of user.js becomes 'Your pick',
 await step("Apply choices for the picked side: user.js on B now has A's content", async () => {
   await local.getByTestId("apply-picks").click();
   await local.getByRole("dialog").getByRole("button", { name: "Apply" }).click();
-  await local.getByRole("heading", { name: "No conflicts" }).waitFor();
+  await local.getByRole("heading", { name: "Nothing needs you" }).waitFor();
   let js = "";
   for (let i = 0; i < 20; i++) {
     js = fs.readFileSync(path.join(PB, "user.js"), "utf8");
@@ -309,6 +316,66 @@ await step("resolved conflicts stay resolved after both computers sync again (th
   const out = cli(["conflicts"]);
   if (!/no conflicts/.test(out)) throw new Error("foxsync conflicts said: " + out.replace(/\n/g, " | "));
   return !/^\s+conflict\s/m.test(cli(["inspect", "Main profile"]));
+});
+
+// ---- 0.11.0: concurrent changes resolve by themselves (DESIGN section 50)
+await step("rules panel: the pref rule is set to ask here; switching it to 'Decide by the rule' is saved (CLI shows it)", async () => {
+  await local.evaluate(() => (location.hash = "#/conflicts"));
+  const panel = local.getByTestId("rules-panel");
+  await panel.waitFor();
+  const sel = local.getByTestId("rule-mode-pref");
+  if ((await sel.inputValue()) !== "ask") throw new Error("pref should be 'ask' (the seed set it)");
+  await sel.selectOption("auto");
+  for (let i = 0; i < 20; i++) {
+    if (/^pref\s+auto/m.test(cli(["conflicts", "rules"]))) break;
+    await sleep(300);
+  }
+  const t = cli(["conflicts", "rules"]);
+  await shot(local, "conflict-rules");
+  return /^pref\s+auto/m.test(t) && /^extension-data\s+auto/m.test(t) && /^database\s+auto/m.test(t) && /^file\s+ask/m.test(t) && (await noHScroll(local));
+});
+await step("two computers change the same pref: it lands in 'Resolved automatically' (newest wins), 'Needs you' stays empty", async () => {
+  sh(E.GUI_HOMEA, ["sync"]);
+  cli(["sync"]);
+  fs.appendFileSync(path.join(PA, "prefs.js"), 'user_pref("auto.pref", "A1");\n');
+  sh(E.GUI_HOMEA, ["push"]);
+  await sleep(1300);
+  fs.appendFileSync(path.join(PB, "prefs.js"), 'user_pref("auto.pref", "B1");\n');
+  cli(["push"]);
+  await local.reload();
+  await local.getByRole("heading", { name: "Conflicts", level: 1 }).waitFor();
+  const art = local.getByTestId("resolved-auto").locator('article[aria-label="pref auto.pref"]');
+  await art.waitFor();
+  const t = (await art.innerText()).replace(/\s+/g, " ");
+  const needs = (await local.getByTestId("needs-you").innerText()).replace(/\s+/g, " ");
+  await shot(local, "conflict-auto");
+  return t.includes('"B1"') && t.includes('"A1"') && /Kept \(in use\)/i.test(t) && /Rule: The newest change wins/i.test(t) && needs.includes("Nothing needs you");
+});
+await step("overview does not count an automatically resolved entry as a problem", async () => {
+  await local.evaluate(() => (location.hash = "#/"));
+  await local.getByRole("heading", { name: "Profiles", level: 1 }).waitFor();
+  return !/conflicts? in "Main profile"/i.test(await text(local));
+});
+await step("swap to the other side: B's prefs.js gets A's value, the entry is gone, and it stays resolved after both sync", async () => {
+  await local.evaluate(() => (location.hash = "#/conflicts"));
+  const art = local.getByTestId("resolved-auto").locator('article[aria-label="pref auto.pref"]');
+  await art.waitFor();
+  await art.getByRole("button", { name: "Swap to the other side" }).click(); // picks it; the page's one Apply applies it
+  await local.getByTestId("apply-picks").click();
+  await local.getByRole("dialog").getByRole("button", { name: "Apply" }).click();
+  await art.waitFor({ state: "detached" });
+  let js = "";
+  for (let i = 0; i < 20; i++) {
+    js = fs.readFileSync(path.join(PB, "prefs.js"), "utf8");
+    if (js.includes('"auto.pref", "A1"')) break;
+    await sleep(500);
+  }
+  if (!js.includes('"auto.pref", "A1"')) throw new Error("B prefs.js did not get A1");
+  sh(E.GUI_HOMEA, ["sync"]);
+  cli(["sync"]);
+  sh(E.GUI_HOMEA, ["sync"]);
+  const out = cli(["conflicts"]);
+  return /no conflicts/.test(out) && fs.readFileSync(path.join(PA, "prefs.js"), "utf8").includes('"auto.pref", "A1"');
 });
 
 // ---- wrap key for the awaiting device C, then C can decrypt
@@ -386,7 +453,7 @@ await step("settings: policy summary says passwords, cookies, sessions are never
   await local.evaluate(() => (location.hash = "#/settings"));
   await local.getByRole("heading", { name: "Settings and about" }).waitFor();
   const t = await text(local);
-  return t.includes("Passwords, cookies and sessions are never synced");
+  return t.includes("saved passwords, cookies and sessions are never synced") && t.includes("sign in to it once on each computer");
 });
 
 // ============================================================= SECURITY
@@ -526,6 +593,13 @@ await step("web: a device row and an admin account row each open their page when
   await p.getByTestId("crumbs").waitFor();
   return (await crumbs()).startsWith("Admin / Accounts / ");
 });
+await step("admin: a key whose check value was set at creation has no Reset check value button", async () => {
+  const p = await newPage();
+  const acc = (await api("/app/api/admin/accounts")).accounts[0];
+  await p.goto(REMOTE + "#/admin/accounts/" + acc.id);
+  await p.getByRole("heading", { name: "Profiles and keys" }).waitFor();
+  return (await p.getByTestId("reset-verifier").count()) === 0;
+});
 await step("remote 360px: overview, profile, device, conflicts, admin accounts do not scroll sideways", async () => {
   const p = await newPage({ viewport: { width: 360, height: 740 } });
   await p.goto(REMOTE);
@@ -608,6 +682,15 @@ await step("carol's Devices page offers 'Approve a device by code' and no pendin
   await carol.getByRole("region", { name: "Add a device" }).getByRole("link", { name: "Approve a device by code" }).waitFor();
   const t = await text(carol);
   return !t.includes("All pending codes") && !t.includes("machine-D");
+});
+
+await step("Add a device offers the Linux and the Windows install command", async () => {
+  const add = carol.getByRole("region", { name: "Add a device" });
+  await add.getByRole("tab", { name: "Linux" }).click();
+  const linux = await add.getByTestId("cmdbox").innerText();
+  await add.getByRole("tab", { name: "Windows" }).click();
+  const win = await add.getByTestId("cmdbox").innerText();
+  return linux.includes("curl -fsSL " + REMOTE.replace(/\/app\/?.*$/, "") + "/install.sh | sh") && win.includes("irm ") && win.includes("/install.ps1 | iex") && (await add.getByRole("tab", { name: "Windows" }).getAttribute("aria-selected")) === "true";
 });
 
 const dave = await as("dave@example.org");
@@ -896,6 +979,74 @@ await step("local Account page afterwards: this computer has both keys, no warni
   await local.getByText("This computer has it").nth(1).waitFor();
   const t = await text(local);
   return !t.includes("This computer lacks it") && !t.includes("need a key this computer does not have");
+});
+
+console.log("##### sign out: held for 3 seconds, web app only");
+const outs = [];
+const signer = await as("carol@example.org");
+await signer.route("**/cdn-cgi/access/logout", (r) => (outs.push(r.request().url()), r.fulfill({ contentType: "text/html", body: "<h1>signed out</h1>" })));
+await signer.goto(SERVER + "/app/");
+const so = signer.locator(".side").getByRole("button", { name: "Sign out" });
+await signer.getByRole("heading", { name: "Profiles", level: 1 }).waitFor();
+await step("a short press does not sign out, and says how", async () => {
+  await so.hover();
+  await signer.mouse.down();
+  await signer.waitForTimeout(1500);
+  await signer.screenshot({ path: path.join(SHOTS, "signout-holding.png") });
+  await signer.mouse.up();
+  await signer.getByText("Hold for 3 seconds", { exact: true }).waitFor();
+  await signer.waitForTimeout(2200);
+  return outs.length === 0;
+});
+await step("leaving the button cancels", async () => {
+  await so.hover();
+  await signer.mouse.down();
+  await signer.waitForTimeout(500);
+  await signer.mouse.move(700, 300);
+  await signer.waitForTimeout(3000);
+  await signer.mouse.up();
+  return outs.length === 0;
+});
+await step("a click without a pointer (assistive technology) asks for a second one", async () => {
+  await so.evaluate((b) => b.click());
+  await signer.getByText("Press again to confirm").waitFor();
+  return outs.length === 0;
+});
+await step("holding Enter for 3 seconds signs out", async () => {
+  await signer.reload();
+  await signer.getByRole("heading", { name: "Profiles", level: 1 }).waitFor(); // it takes the focus when the page has loaded
+  await so.focus();
+  await signer.keyboard.down("Enter");
+  await signer.waitForTimeout(2500);
+  if (outs.length) throw new Error("signed out too early");
+  await signer.getByRole("heading", { name: "signed out" }).waitFor();
+  await signer.keyboard.up("Enter");
+  return outs.length === 1;
+});
+await step("holding the mouse for 3 seconds signs out", async () => {
+  await signer.goto(SERVER + "/app/");
+  await signer.getByRole("heading", { name: "Profiles", level: 1 }).waitFor(); // it takes the focus when the page has loaded
+  await so.hover();
+  await signer.mouse.down();
+  await signer.getByRole("heading", { name: "signed out" }).waitFor();
+  await signer.mouse.up();
+  return outs.length === 2;
+});
+await step("on a phone the button is in the top bar; without an account it is there too; the local app has none", async () => {
+  await signer.setViewportSize({ width: 360, height: 740 });
+  await signer.goto(SERVER + "/app/");
+  await signer.locator(".topbar").getByRole("button", { name: "Sign out" }).waitFor();
+  if (await signer.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) throw new Error("page overflows");
+  await signer.screenshot({ path: path.join(SHOTS, "signout-phone.png") });
+  const nobody = await as("nobody@example.org", { colorScheme: "dark" });
+  await nobody.goto(SERVER + "/app/");
+  const b = nobody.getByRole("button", { name: "Sign out" });
+  await b.hover();
+  await nobody.mouse.down();
+  await nobody.waitForTimeout(1500);
+  await nobody.screenshot({ path: path.join(SHOTS, "signout-noaccount-dark.png") });
+  await nobody.mouse.up();
+  return (await local.getByRole("button", { name: "Sign out" }).count()) === 0;
 });
 
 await step("no console errors in the main pages", async () => {

@@ -2,8 +2,9 @@ import { QueuePanel } from "./queuepanel";
 import { useEffect, useState } from "preact/hooks";
 import type { LocalBackend } from "./backend";
 import { attentionCount, liveDevices, missingKeys, problems, tabTitle } from "./derive";
-import { Banner, IconAlert, IconDevices, IconFolder, IconFox, IconGear, IconHome, IconMerge, IconUser, Loading, Toasts } from "./ui";
-import { backend, isLocal, local, remote, setSession, startPolling, useAsync, useOverview, useRoute } from "./store";
+import { PageHead, Banner, ErrorBox, IconAlert, IconDevices, IconFolder, IconFox, IconGear, IconHome, IconMerge, IconUser, Loading, SignOut, Spinner, Toasts, useAction } from "./ui";
+import { backend, isLocal, local, remote, refresh, setSession, startPolling, useAsync, useOverview, useRoute } from "./store";
+import { familyName, OPEN_APP } from "./format";
 import type { LocalStatus, Session, UiConfig } from "./types";
 import { Account } from "./views/Account";
 import { Admin } from "./views/Admin";
@@ -20,6 +21,7 @@ import { Overview } from "./views/Overview";
 import { Profile } from "./views/Profile";
 import { Settings } from "./views/Settings";
 import { Setup } from "./views/Setup";
+import { Uninstall } from "./views/Uninstall";
 
 export function App({ config }: { config: UiConfig }) {
   if (config.mode === "local") return <LocalGate config={config} />;
@@ -59,6 +61,7 @@ function RemoteGate({ config }: { config: UiConfig }) {
 
 /** Local mode: a device that is not fully set up gets the first-run walkthrough (views/Setup.tsx). */
 function LocalGate({ config }: { config: UiConfig }) {
+  const route = useRoute();
   const st = useAsync(() => local().status(), []);
   // once the walkthrough has been shown it stays up until the owner leaves it, also after the status changed
   const [wizard, setWizard] = useState(false);
@@ -79,9 +82,20 @@ function LocalGate({ config }: { config: UiConfig }) {
       </div>
     );
   const s = st.data!;
+  if (route.parts[0] === "uninstall") // also for a computer that was never set up (Windows Settings > Apps opens this)
+    return (
+      <div class="main">
+        <PageHead title="Uninstall foxsync" />
+        <Uninstall />
+        <p style="margin-top:var(--s5)">
+          <a href="#/settings">Keep foxsync</a>
+        </p>
+      </div>
+    );
   if (!left && (wizard || s.stage))
     return (
       <div class="main">
+        <QueuePanel />
         <Setup
           onFinished={async () => {
             try {
@@ -92,15 +106,45 @@ function LocalGate({ config }: { config: UiConfig }) {
             setLeft(true);
             setWizard(false);
             st.reload();
+            if (left || !s.stage) void refresh(); // connected again: do not wait for the next poll
           }}
         />
         <Toasts />
       </div>
     );
-  return <Shell config={config} status={s} />;
+  return <Shell config={config} status={s} onAgain={() => setWizard(true)} />;
 }
 
-function Shell({ config, status, session, noAccount, reloadSession }: { config: UiConfig; status: LocalStatus | null; session?: Session; noAccount?: boolean; reloadSession?: () => void }) {
+/** The server no longer accepts this computer (revoked): one button gets a new approval code. */
+function Rejected({ onAgain }: { onAgain: () => void }) {
+  const a = useAction();
+  return (
+    <Banner level="bad" title="This computer was removed, or was off for more than half a year">
+      <p>
+        The server no longer accepts it, so nothing syncs here. Connect it again and approve it like a new computer. The profiles linked here, their data and the encryption key stay.
+      </p>
+      {a.error && <ErrorBox error={a.error} what="Could not get an approval code" />}
+      <p style="margin-top:12px">
+        <button
+          class="btn primary"
+          data-testid="connect-again"
+          disabled={a.busy}
+          onClick={async () => {
+            const ok = await a.run(async () => {
+              await local().setupAgain();
+              return true;
+            });
+            if (ok) onAgain();
+          }}
+        >
+          {a.busy && <Spinner />} Connect this computer again
+        </button>
+      </p>
+    </Banner>
+  );
+}
+
+function Shell({ config, status, session, noAccount, reloadSession, onAgain }: { config: UiConfig; status: LocalStatus | null; session?: Session; noAccount?: boolean; reloadSession?: () => void; onAgain?: () => void }) {
   const route = useRoute();
   const ov = useOverview();
   // linked profiles that dropped out of the browser's profile list (this computer only): foxsync lists the ones it made
@@ -111,7 +155,7 @@ function Shell({ config, status, session, noAccount, reloadSession }: { config: 
     ...(unreg.data ?? []).map((p) => ({
       id: `u:${p.path}`,
       level: "warn" as const,
-      title: `"${p.name}" is no longer in ${p.family === "waterfox" ? "Waterfox" : "Firefox"}'s profile list`,
+      title: `"${p.name}" is no longer in ${familyName(p.family)}'s profile list`,
       detail: `It is linked to "${p.logical_name ?? "a synced profile"}" and still syncs, but the browser does not show it. If you removed it there on purpose, unlink it; otherwise list it again with Re-register.`,
       href: `#/local/${encodeURIComponent(p.path)}`,
       action: "Fix",
@@ -124,6 +168,7 @@ function Shell({ config, status, session, noAccount, reloadSession }: { config: 
   const conflictCount = ov.data ? liveDevices(ov.data).reduce((n, d) => n + d.variants.reduce((m, v) => m + (v.conflicts > 0 ? 1 : 0), 0), 0) : 0;
   const devBadge = ov.data ? ov.data.enrollments.length + liveDevices(ov.data).filter((d) => missingKeys(ov.data!, d).length > 0).length : 0;
   const cur = route.parts[0] ?? "";
+  const rejected = !!onAgain && (ov.error as { code?: string } | null)?.code === "server_rejected";
   const NavLink = (p: { href: string; id: string; label: string; icon: any; badge?: number }) => (
     <a href={p.href} aria-current={cur === p.id ? "page" : undefined}>
       <p.icon />
@@ -195,18 +240,52 @@ function Shell({ config, status, session, noAccount, reloadSession }: { config: 
         </nav>
         <div class="foot">
           <span class="mode">{backend.mode === "local" ? "This computer" : "Web"}</span>
-          {session && <div class="small wrapany" style="margin-top:6px">{session.email}</div>}
-          {config.version && <div style="margin-top:6px">v{config.version}</div>}
+          {session && (
+            <>
+              <div class="small wrapany" style="margin:6px 0 8px">{session.email}</div>
+              <SignOut class="sm" />
+            </>
+          )}
+          {config.mode === "remote" && (config.locked || config.main || config.beta) ? (
+            <div style="margin-top:6px" data-testid="release-line">
+              {config.locked ? (
+                <>Locked to v{config.locked}</>
+              ) : (
+                <>
+                  {config.main && <>Main v{config.main}</>}
+                  {config.main && config.beta && config.beta !== config.main && " · "}
+                  {config.beta && config.beta !== config.main && <>Beta v{config.beta}</>}
+                </>
+              )}
+              {config.server_channel && (
+                <div class="muted small" data-testid="server-channel-line">
+                  Computers follow {config.server_channel}
+                </div>
+              )}
+            </div>
+          ) : (
+            config.version && <div style="margin-top:6px">v{config.version}</div>
+          )}
         </div>
        </div>
       </aside>
       <div>
         <div class="topbar">
           <IconFox /> foxsync <span class="mode right">{backend.mode === "local" ? "This computer" : "Web"}</span>
+          {session && <SignOut class="sm" />}
         </div>
         <main class="main" id="main">
-          {!noAccount && ov.error && !ov.data && <Banner level="bad" title="Could not load the overview">{ov.error.message}</Banner>}
-          {!noAccount && ov.error && ov.data && (
+          {rejected && (
+            <div style="margin-bottom:12px">
+              <Rejected onAgain={onAgain!} />
+            </div>
+          )}
+          {!rejected && !noAccount && ov.error && !ov.data && (
+            <div style="margin-bottom:12px">
+              <Banner level="bad" title="Could not load the overview">{ov.error.message}</Banner>
+            </div>
+          )}
+          {!rejected && !noAccount && ov.error && ov.data && (
             <div style="margin-bottom:12px">
               <Banner level="warn" title="Showing the last data we had">
                 The latest refresh failed: {ov.error.message}
@@ -216,7 +295,7 @@ function Shell({ config, status, session, noAccount, reloadSession }: { config: 
           {isLocal() && <QueuePanel />}
           {!noAccount && isLocal() && <KeyOffers />}
           {!noAccount && isLocal() && <DeletedNotices />}
-          {!noAccount && ov.loading && !ov.data ? <Loading what="Loading profiles and devices…" /> : view}
+          {!noAccount && ov.loading && !ov.data && cur !== "account" ? <Loading what="Loading profiles and devices…" /> : view}
         </main>
       </div>
       <Toasts />
@@ -237,7 +316,7 @@ function NotHere() {
     <div class="empty card">
       <h3>Nothing here</h3>
       <p>
-        That page does not exist{isLocal() ? "" : ", or it is only available in the local app (run foxsync ui on one of your computers)"}. <a href="#/">Back to the overview</a>.
+        That page does not exist{isLocal() ? "" : ", or it is only available in the local app (" + OPEN_APP + " on one of your computers)"}. <a href="#/">Back to the overview</a>.
       </p>
     </div>
   );

@@ -1,7 +1,12 @@
-export type Family = "firefox" | "waterfox";
-export type Layer = "common" | "firefox" | "waterfox";
-export const LAYERS: Layer[] = ["common", "firefox", "waterfox"];
-export const FAMILIES: Family[] = ["firefox", "waterfox"];
+/** A browser. The Firefox family is firefox + waterfox, the Chromium family chromium, chrome, brave, vivaldi, edge (DESIGN section 53). */
+export type Family = "firefox" | "waterfox" | "chromium" | "chrome" | "brave" | "vivaldi" | "edge";
+export type Layer = "common" | Family;
+export const GECKO_FAMILIES: Family[] = ["firefox", "waterfox"];
+export const CHROMIUM_FAMILIES: Family[] = ["chromium", "chrome", "brave", "vivaldi", "edge"];
+export const LAYERS: Layer[] = ["common", ...GECKO_FAMILIES, ...CHROMIUM_FAMILIES];
+export const FAMILIES: Family[] = [...GECKO_FAMILIES, ...CHROMIUM_FAMILIES];
+/** The browsers a synced profile can live in: its own browser family (a profile never links across families). */
+export const familiesOf = (p: { family?: string } | undefined | null): Family[] => (p?.family === "chromium" ? CHROMIUM_FAMILIES : GECKO_FAMILIES);
 
 export interface LayerInfo {
   head: string | null;
@@ -19,6 +24,8 @@ export interface ProfileInfo {
   key_id?: string | null;
   created_at: number;
   deleted_at: number | null;
+  /** "gecko" (Firefox, Waterfox) or "chromium"; absent from an older server = gecko */
+  family?: "gecko" | "chromium";
   layers: Record<Layer, LayerInfo>;
 }
 export interface GuardState {
@@ -41,11 +48,18 @@ export interface VariantInfo {
 export interface DeviceInfo {
   id: string;
   name: string;
+  /** the computer's public key (absent from an older server) */
+  pubkey?: string;
   created_at: number;
   last_seen_at: number | null;
   /** when this device last finished a sync cycle (its own report) */
   last_sync_at?: number | null;
   revoked_at: number | null;
+  /** the agent version this computer reported on its last request (null: older than 0.11 or never) */
+  agent_version?: string | null;
+  agent_version_at?: number | null;
+  /** this computer is below the minimum version for syncing changes (DESIGN section 58) */
+  too_old_to_sync?: boolean;
   /** key ids this device holds (may be absent from an older server) */
   key_ids?: string[];
   has_wrapped_key: boolean;
@@ -136,6 +150,11 @@ export interface Overview {
   enrollments: Enrollment[];
   /** local mode only: the linked profiles of this computer */
   local?: LocalMapping[];
+  /** local mode only: this computer is paused; the account pause as this computer last heard of it */
+  paused?: boolean;
+  account_paused?: boolean;
+  /** local mode only: deleted synced profiles this computer unlinked (DESIGN section 24) */
+  notices?: DeletedNotice[];
 }
 
 export interface Snapshot {
@@ -155,8 +174,32 @@ export interface HistoryPage {
 }
 
 // ---- local mode ----
+/** Admin: which agent version the computers run (GET /app/api/admin/update-target). */
+export interface UpdateTargetState {
+  target: { version: string | null; rollback: boolean; source: "set" | "default"; stale: boolean };
+  /** what the two channels resolve to now */
+  channels: { main: string | null; beta: string | null };
+  /** the channel every computer follows, unless an administrator set another for its account */
+  server_channel: UpdateChannel;
+  /** the lock (null = none) */
+  stored: { version: string; rollback: boolean } | null;
+  default_version: string | null;
+  available: { version: string; plain: boolean; min_version: string | null; published_at: string | null }[];
+  devices_by_version: { version: string | null; count: number }[];
+  /** the minimum agent version for syncing changes (DESIGN section 58); absent on an older server */
+  commit_floor?: { main: string | null; beta: string | null; main_default: string | null; main_chosen: string | null; main_options: string[] };
+}
 export interface UpdateInfo {
   current: string;
+  /** the version the server wants this computer to run, and what this computer does about it */
+  target?: string;
+  rollback?: boolean;
+  floor?: string;
+  action?: "up_to_date" | "update" | "stay_older" | "rollback" | "below_floor";
+  status?: string;
+  status_text?: string;
+  /** "beta (server)", "beta (set for this account by the administrator)", "locked by the administrator to ..." */
+  channel_text?: string;
   commit?: string;
   latest?: string;
   newer?: boolean;
@@ -196,9 +239,16 @@ export interface LocalStatus {
   linked: number;
   policy: { version: number; excluded: { match: string; why: string }[]; retention: { keep_all_days: number; keep_daily_days: number } };
 }
-export type SetupStage = "" | "server" | "enroll" | "key" | "recovery" | "profiles";
+export type SetupStage = "" | "server" | "enroll" | "key" | "recovery" | "profiles" | "account";
 export interface OnboardInfo {
-  state: "idle" | "waiting_approval" | "denied" | "expired" | "key_wait" | "done" | "error";
+  state: "idle" | "waiting_approval" | "denied" | "expired" | "key_wait" | "done" | "error" | "revoked" | "other_account";
+  /** the address of this attempt */
+  server?: string;
+  /** this attempt moves a set-up computer to another address */
+  changing?: boolean;
+  /** the account that approved this computer, and for other_account the one its linked profiles belong to */
+  account?: string;
+  old_account?: string;
   user_code?: string;
   approve_url?: string;
   expires_at?: number;
@@ -211,7 +261,10 @@ export interface OnboardInfo {
 export interface SetupState {
   stage: SetupStage;
   server: string;
+  enrolled: boolean;
   device_name: string;
+  /** a new approval was asked for and the earlier one still works */
+  can_go_back?: boolean;
   onboarding: OnboardInfo;
   recovery_key?: string;
   key_id?: string;
@@ -287,7 +340,7 @@ export interface LookView {
   theme_fg?: string;
   theme_bg?: string;
   from?: string;
-  family?: "firefox" | "waterfox";
+  family?: Family;
 }
 export interface Conflict {
   id: string;
@@ -301,6 +354,23 @@ export interface Conflict {
   other: ValueView;
   can_swap: boolean;
   note?: string;
+  /** fingerprint of the whole value in use, to notice that it changed since it was shown */
+  current_hash?: string;
+  /** decided by the rule of its kind: nothing needs the owner, it is listed so it can be looked at and swapped */
+  auto?: boolean;
+  rule_kind?: string;
+  rule?: string;
+  /** when the kept and the other value were changed (unix seconds) */
+  kept_at?: number;
+  other_at?: number;
+}
+/** How real conflicts of one kind are decided on this computer (DESIGN section 50). */
+export interface ConflictRule {
+  kind: string;
+  title: string;
+  rule: string;
+  default: "auto" | "ask";
+  mode: "auto" | "ask";
 }
 export interface ConflictGroup {
   profile_id: string;
@@ -344,6 +414,29 @@ export interface ShareResult {
   /** key check codes of the keys shared: compare with what the new computer shows */
   codes?: { key_id: string; code: string }[];
 }
+/** One entry of the agent's "Add to browser" queue (agent/internal/localui/addqueue.go). */
+export interface QueueItemDto {
+  id: number;
+  logical_id: string;
+  name: string;
+  family: Family;
+  state: "waiting" | "working" | "done" | "failed";
+  line: string;
+  error?: string;
+  /** what is left to do after a finished add: add-ons to sign in to */
+  notes?: string[];
+}
+/** A proposed check value for an old key, grouped by value (several groups for one key: the devices disagree). */
+export interface PendingVerifier {
+  key_id: string;
+  hash_prefix: string;
+  votes: number;
+  devices: { device_id: string; device_name: string; fingerprint?: string }[];
+  disagree: boolean;
+  /** none of these computers has a copy on the server: only the owner can vouch for the value */
+  unregistered?: boolean;
+  created_at: number;
+}
 export interface JobState {
   id: string;
   kind: string;
@@ -356,6 +449,12 @@ export interface UiConfig {
   mode: "remote" | "local";
   version?: string | null;
   origin?: string;
+  /** remote mode: what the computers are given (the main and beta channels, or the administrator's lock) */
+  main?: string | null;
+  beta?: string | null;
+  locked?: string | null;
+  /** remote mode: the channel the server follows */
+  server_channel?: UpdateChannel;
 }
 
 // ---- remote mode: session and admin ----
@@ -378,6 +477,8 @@ export interface AdminAccountRow {
   bytes: number;
   /** administrator override of the storage limit; null = the default */
   quota_bytes?: number | null;
+  /** administrator override of the update channel for this account (testing); null = follow the server */
+  update_channel?: UpdateChannel | null;
   last_seen_at: number | null;
 }
 export interface AdminAccount {
@@ -387,12 +488,13 @@ export interface AdminAccount {
   disabled_at: number | null;
   created_at: number;
   quota_bytes?: number | null;
+  update_channel?: UpdateChannel | null;
   used_bytes?: number;
   quota_default_bytes?: number;
   identities: { email: string; created_at: number; last_login_at: number | null }[];
-  devices: { id: string; name: string; created_at: number; last_seen_at: number | null; revoked_at: number | null }[];
-  profiles: { id: string; name: string; key_id: string | null; created_at: number; deleted_at: number | null }[];
-  keys: { key_id: string; created_at: number }[];
+  devices: { id: string; name: string; created_at: number; last_seen_at: number | null; revoked_at: number | null; agent_version?: string | null }[];
+  profiles: { id: string; name: string; key_id: string | null; created_at: number; deleted_at: number | null; /** a deleted one: when it is removed for good */ remove_at?: number | null }[];
+  keys: { key_id: string; created_at: number; /** how the check value was set: null = at creation; only 'votes' and 'accept' can be reset */ verifier_source?: "votes" | "accept" | null }[];
 }
 export interface SignupRequest {
   email: string;
@@ -462,6 +564,18 @@ export interface AutoUpdateEffective {
   policy_off: boolean;
 }
 export type DeviceAutoUpdate = "account" | "always" | "never";
+export type UpdateChannel = "main" | "beta";
+/** The channel the server last told this computer, and the administrator's lock when there is one. */
+export interface ChannelEffective {
+  /** "" until the server has announced one */
+  name: UpdateChannel | "";
+  /** "server" or "account" (the administrator set it for this account) */
+  source: string;
+  locked: boolean;
+  locked_to?: string;
+  /** "beta (server)", "beta (set for this account by the administrator)" or "locked by the administrator to 0.11.0-b.2" */
+  text: string;
+}
 /** A newer release the background sync found and that is not installed. */
 export interface PendingUpdate {
   version: string;
@@ -475,6 +589,8 @@ export interface SyncSettings {
   auto_update?: boolean | null;
   /** local GUI only */
   auto_update_effective?: AutoUpdateEffective;
+  /** local GUI only */
+  update_channel_effective?: ChannelEffective;
   update_pending?: PendingUpdate | null;
   /** local GUI only: days the trash keeps deleted profile folders on this computer; 0 = forever (default) */
   trash_days?: number;

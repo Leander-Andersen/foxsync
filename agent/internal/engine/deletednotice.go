@@ -83,11 +83,18 @@ func (e *Engine) autoUnlinkDeleted(ctx context.Context, lid string) {
 			names[p.Path] = p.Name
 		}
 	}
+	var dropped []state.Mapping
 	if err := e.updateCfg(func(c *state.Config) error {
-		dropMappingsWhere(c, func(x state.Mapping) bool { return x.LogicalID == lid })
+		dropped = dropMappingsWhere(c, func(x state.Mapping) bool { return x.LogicalID == lid })
 		return nil
 	}); err != nil {
 		return // keep the notices out: the links are still there, the next round tries again
+	}
+	e.forgetMappingState(dropped)
+	if e.API != nil { // the server's list of what this computer has linked, else it still shows as in sync
+		cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		_ = e.ReportVariants(cctx)
+		cancel()
 	}
 	_, _ = e.St.UpdateSetup(func(s *state.Setup) { s.Done = true }) // a set-up device with nothing linked is not a first run
 	now := time.Now().UnixMilli()

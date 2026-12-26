@@ -2,7 +2,11 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"time"
+
+	"foxsync/internal/merge"
+	"foxsync/internal/snapshot"
 )
 
 // HeadMaxAge is how old the heads of the last profile list (RefreshKeys, once a minute in the daemon)
@@ -31,13 +35,28 @@ func (e *Engine) HeadCached(ctx context.Context, pid, layer string, maxAge time.
 	return e.API.Head(ctx, pid, layer)
 }
 
-// conflictsOf returns the number of conflict entries of the manifest of snapshot head that can be acted on
-// (swapped; see swappable). Entries of a kind that cannot be swapped are only informational: the GUI still lists
-// them for dismissing, but they are not counted as "needs attention". A snapshot's manifest never changes, so the
-// answer is remembered by id (PF-4).
+// needsYou is THE definition of what the Conflicts view lists under "Needs you" and what the badge counts: the open
+// entries of the manifest that are not the owner's recorded decisions and are not auto-resolved by this computer's rules
+// (those are history). Entries that cannot be swapped count too: the list shows them.
+func needsYou(man *snapshot.Manifest, rules map[string]string) []snapshot.ConflictEntry {
+	var out []snapshot.ConflictEntry
+	for _, c := range merge.DropDecided(man.Conflicts, man.Decided) {
+		if c.Decided() || entryAuto(c, rules) {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// conflictsOf returns the number of "Needs you" entries (needsYou) of the manifest of snapshot head. A snapshot's
+// manifest never changes, so the answer is remembered by id (PF-4).
 func (e *Engine) conflictsOf(ctx context.Context, lid, layer, head string) (int, bool) {
+	rules := e.St.LoadConflictRules()
+	rk, _ := json.Marshal(rules) // the answer depends on this computer's rules
+	ck := head + "|" + string(rk)
 	e.ks.mu.Lock()
-	n, ok := e.ks.conflicts[head]
+	n, ok := e.ks.conflicts[ck]
 	e.ks.mu.Unlock()
 	if ok {
 		return n, true
@@ -50,13 +69,8 @@ func (e *Engine) conflictsOf(ctx context.Context, lid, layer, head string) (int,
 	if e.ks.conflicts == nil || len(e.ks.conflicts) > 64 {
 		e.ks.conflicts = map[string]int{}
 	}
-	act := 0
-	for _, c := range man.Conflicts {
-		if swappable(c.Kind) {
-			act++
-		}
-	}
-	e.ks.conflicts[head] = act
+	act := len(needsYou(man, rules))
+	e.ks.conflicts[ck] = act
 	e.ks.mu.Unlock()
 	return act, true
 }

@@ -1,8 +1,10 @@
 import { pruneOldReleases } from "./agent";
 import { foldAndDelete, recountProfiles } from "./fold";
 import { pruneSnapshots } from "./prune";
+import { purgeDue } from "./purge";
+import { resumeStartOvers } from "./startover";
 import { STMTS_PER_BATCH } from "./limits";
-import { blobKey } from "./util";
+import { blobKey, step, ulid } from "./util";
 
 export { foldAndDelete, pruneSnapshots };
 
@@ -117,32 +119,104 @@ async function deleteOrphanRefs(env: Env, now: number): Promise<number> {
   return total;
 }
 
-/** Delete R2 blobs not referenced by any retained snapshot and not touched in the last 24h. */
-export async function gcBlobs(env: Env, now: number): Promise<number> {
-  const cutoff = now - GC_GRACE_MS;
+/** Test seam: runs after the D1 batch of one gcBlobs round and before its R2 delete (where the old races lived). */
+export interface GcHooks {
+  afterD1Delete?: () => Promise<void>;
+  /** after the R2 delete, before the blobs rows are removed */
+  afterR2Delete?: () => Promise<void>;
+}
+
+/** How long one finisher owns a mark. Far longer than the one R2 call it is for. */
+export const FINISH_LEASE_MS = 15 * 60_000;
+
+/**
+ * Steps 2 and 3 of gcBlobs for blobs marked `deleting`: the R2 objects, then their rows. Safe to repeat.
+ * Only one finisher at a time: each takes the mark in D1 first and deletes only what it got. Without that, a second one
+ * could delete the object again after the first removed the row and the same bytes were uploaded anew.
+ */
+export async function finishBlobs(env: Env, ids: string[], hooks: GcHooks = {}): Promise<void> {
+  if (ids.length === 0) return;
+  const run = ulid();
+  const now = Date.now();
+  const taken = await env.DB.prepare(
+    `UPDATE blobs SET finisher = ?1, finish_until = ?2 WHERE deleting = 1 AND size > 0 AND id IN (SELECT value FROM json_each(?3))
+       AND (finisher IS NULL OR finish_until < ?4) RETURNING id`,
+  )
+    .bind(run, now + FINISH_LEASE_MS, JSON.stringify(ids), now)
+    .all<{ id: string }>();
+  const mine = taken.results.map((r) => r.id);
+  if (mine.length === 0) return;
+  await env.BLOBS.delete(mine.map((id) => blobKey(id)));
+  if (hooks.afterR2Delete) await hooks.afterR2Delete();
+  await env.DB.prepare("DELETE FROM blobs WHERE deleting = 1 AND finisher = ?1 AND id IN (SELECT value FROM json_each(?2))").bind(run, JSON.stringify(mine)).run();
+}
+
+/** Finish every mark an interrupted run left. Returns how many. */
+export async function finishMarked(env: Env, hooks: GcHooks = {}): Promise<number> {
   let total = 0;
   for (let i = 0; i < 100; i++) {
-    // "referenced" = some birth row names the blob (see the invariants above); uses snapshot_blobs_live
-    const { results } = await env.DB.prepare(
-      `DELETE FROM blobs WHERE id IN (
-         SELECT b.id FROM blobs b
-          WHERE b.created_at < ?1 AND b.last_seen_at < ?1
-            AND NOT EXISTS (SELECT 1 FROM snapshot_blobs sb WHERE sb.blob_id = b.id AND sb.dead = 0)
-            AND NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.manifest_blob = b.id)
-          LIMIT 500)
-       RETURNING id, size`,
-    )
-      .bind(cutoff)
-      .all<{ id: string; size: number }>();
+    const { results } = await env.DB.prepare("SELECT id FROM blobs WHERE deleting = 1 AND size > 0 AND (finisher IS NULL OR finish_until < ?1) LIMIT 500")
+      .bind(Date.now())
+      .all<{ id: string }>();
     if (results.length === 0) break;
-    await env.BLOBS.delete(results.map((r) => blobKey(r.id)));
-    await env.DB.prepare("DELETE FROM blob_owners WHERE blob_id IN (SELECT value FROM json_each(?1))")
-      .bind(JSON.stringify(results.map((r) => r.id)))
-      .run();
-    // QUOTA HOOK: used_bytes -= size  (per owning account: the blob_owners rows deleted just above name them;
-    // `size` of each deleted blob is in `results`)
+    await finishBlobs(env, results.map((r) => r.id), hooks);
     total += results.length;
-    if (results.length < 500) break;
+  }
+  return total;
+}
+
+// A blob is dead when nothing retained references it and nobody touched it for a day. One definition, used by both
+// statements of the marking batch, so they agree inside the batch's transaction.
+const DEAD_BLOB = `b.deleting = 0 AND b.created_at < ?1 AND b.last_seen_at < ?1
+   AND NOT EXISTS (SELECT 1 FROM snapshot_blobs sb WHERE sb.blob_id = b.id AND sb.dead = 0)
+   AND NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.manifest_blob = b.id)`;
+
+/**
+ * Delete R2 blobs not referenced by any retained snapshot and not touched in the last 24h (WS-11).
+ *
+ * Three steps, each safe to repeat and to stop after:
+ *  1. ONE D1 batch deletes the ownership rows and marks the blobs row `deleting = 1`. From then on check and commit see
+ *     the blob as not owned, and blobPut answers 503 for the id (it cannot start owning it again), so nothing can come
+ *     to depend on the object.
+ *  2. The R2 objects are deleted.
+ *  3. Only then the blobs rows still marked `deleting` are removed. A crash between the steps leaves rows marked
+ *     `deleting`: the next run finishes them first.
+ */
+export async function gcBlobs(env: Env, now: number, hooks: GcHooks = {}, only?: string[]): Promise<number> {
+  const cutoff = now - GC_GRACE_MS;
+  // leftovers of an earlier run that stopped between the steps
+  let total = only ? 0 : await finishMarked(env, hooks);
+  const finish = (ids: string[]) => finishBlobs(env, ids, hooks);
+  // `only` (a removed profile's blobs, DESIGN section 93): the same rules, looked at 500 of those ids at a time
+  let from = 0;
+  for (let i = 0; only ? from < only.length : i < 100; i++) {
+    const { results: cand } = only
+      ? await env.DB.prepare(`SELECT b.id AS id FROM blobs b WHERE b.id IN (SELECT value FROM json_each(?2)) AND ${DEAD_BLOB}`)
+          .bind(cutoff, JSON.stringify(only.slice(from, (from += 500))))
+          .all<{ id: string }>()
+      : await env.DB.prepare(`SELECT b.id AS id FROM blobs b WHERE ${DEAD_BLOB} ORDER BY b.id LIMIT 500`)
+          .bind(cutoff)
+          .all<{ id: string }>();
+    if (cand.length === 0) {
+      if (only) continue;
+      break;
+    }
+    const ids = JSON.stringify(cand.map((r) => r.id));
+    const [, marked] = await env.DB.batch([
+      env.DB.prepare(
+        `DELETE FROM blob_owners WHERE blob_id IN (SELECT b.id FROM blobs b WHERE b.id IN (SELECT value FROM json_each(?2)) AND ${DEAD_BLOB})`,
+      ).bind(cutoff, ids),
+      env.DB.prepare(
+        `UPDATE blobs SET deleting = 1 WHERE id IN (SELECT b.id FROM blobs b WHERE b.id IN (SELECT value FROM json_each(?2)) AND ${DEAD_BLOB})
+         RETURNING id`,
+      ).bind(cutoff, ids),
+    ]);
+    const gone = ((marked?.results ?? []) as { id: string }[]).map((r) => r.id);
+    if (hooks.afterD1Delete) await hooks.afterD1Delete();
+    await finish(gone);
+    // QUOTA HOOK: used_bytes -= size (the blob_owners rows deleted above named the accounts)
+    total += gone.length;
+    if (!only && (gone.length === 0 || cand.length < 500)) break; // nothing changed (candidates touched meanwhile) or last page
   }
   return total;
 }
@@ -154,6 +228,10 @@ export async function cleanupOwners(env: Env): Promise<void> {
     env.DB.prepare("DELETE FROM blob_owners WHERE account_id NOT IN (SELECT id FROM accounts)"),
     env.DB.prepare("DELETE FROM account_retention WHERE account_id NOT IN (SELECT id FROM accounts)"),
     env.DB.prepare("DELETE FROM usage_daily WHERE account_id NOT IN (SELECT id FROM accounts)"),
+    env.DB.prepare("DELETE FROM removed_profiles WHERE account_id NOT IN (SELECT id FROM accounts)"),
+    env.DB.prepare("DELETE FROM key_resets WHERE account_id NOT IN (SELECT id FROM accounts)"),
+    env.DB.prepare("DELETE FROM key_reset_blobs WHERE account_id NOT IN (SELECT id FROM accounts)"),
+    env.DB.prepare("DELETE FROM key_signs WHERE key_id NOT IN (SELECT key_id FROM account_keys)"),
   ]);
 }
 
@@ -165,15 +243,19 @@ export async function cleanupAuth(env: Env, now: number): Promise<void> {
   ]);
 }
 
+/** The daily jobs. Each stands alone and is safe to repeat, so a failing one does not hold back the rest (a count of 0 then). */
 export async function runCron(env: Env, now = Date.now()): Promise<GcStats> {
-  await cleanupAuth(env, now);
-  const snapshotsConverted = await convertLegacySnapshots(env);
-  const snapshotsPruned = await pruneSnapshots(env, now);
-  const orphanRefsDeleted = await deleteOrphanRefs(env, now);
-  await backfillProfileRefs(env);
-  const blobsDeleted = await gcBlobs(env, now);
-  await cleanupOwners(env);
-  const oldReleaseFiles = await pruneOldReleases(env, now);
+  await step("cleanupAuth", () => cleanupAuth(env, now), undefined);
+  const snapshotsConverted = await step("convertLegacySnapshots", () => convertLegacySnapshots(env), 0);
+  // start overs and removals that were interrupted, then the profiles deleted 30 days ago (DESIGN section 93)
+  await step("resumeStartOvers", () => resumeStartOvers(env), undefined);
+  await step("purgeDeleted", () => purgeDue(env, now), 0);
+  const snapshotsPruned = await step("pruneSnapshots", () => pruneSnapshots(env, now), 0);
+  const orphanRefsDeleted = await step("deleteOrphanRefs", () => deleteOrphanRefs(env, now), 0);
+  await step("backfillProfileRefs", () => backfillProfileRefs(env), undefined);
+  const blobsDeleted = await step("gcBlobs", () => gcBlobs(env, now), 0);
+  await step("cleanupOwners", () => cleanupOwners(env), undefined);
+  const oldReleaseFiles = await step("pruneOldReleases", () => pruneOldReleases(env, now), 0);
   console.log(JSON.stringify({ event: "cron", snapshotsConverted, snapshotsPruned, orphanRefsDeleted, blobsDeleted, oldReleaseFiles }));
   return { snapshotsPruned, blobsDeleted, orphanRefsDeleted, snapshotsConverted };
 }

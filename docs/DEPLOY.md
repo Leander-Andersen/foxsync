@@ -81,7 +81,7 @@ the Worker decides what they may do.
    login methods or email domains you trust; anyone who passes becomes a sign-up request that an admin
    still has to approve. Do not add a Bypass policy to this application.
 3. Application 2 (so a wildcard or catch-all Access app cannot swallow the public paths), name
-   `foxsync-public`, self-hosted, destinations on `foxsync.isame12.no` with paths `/install.sh`, `/policy`,
+   `foxsync-public`, self-hosted, destinations on `foxsync.isame12.no` with paths `/install.sh`, `/install.ps1`, `/doctor.sh`, `/doctor.ps1`, `/policy`,
    `/agent/*` and `/api/*`. Policy: action **Bypass**, include **Everyone**. These are reached by the
    installer and by devices, which authenticate with bearer tokens (devices) or are public signed content.
 4. Save. Open application 1 and copy two values:
@@ -96,7 +96,7 @@ the Worker decides what they may do.
 6. Set the bootstrap admins. These are comma separated emails, are always admins, cannot be removed in the
    GUI and are the break-glass path. They are personal data, so they are a secret and never go into the repo:
    `cd worker && npx wrangler secret put BOOTSTRAP_ADMINS` and enter e.g. `you@example.org,spare@example.org`.
-   (For local `wrangler dev` put `BOOTSTRAP_ADMINS=...` in `worker/.dev.vars`, which is gitignored.)
+   (For local `wrangler dev` put `BOOTSTRAP_ADMINS=...` in `worker/.dev.vars`, which is gitignored.) The dev bypass needs `DEV_BYPASS_ACCESS=true`, `DEV_BYPASS_LOCAL_ONLY=this-is-a-local-dev-server` and an empty `ACCESS_AUD=` together (`wrangler.toml` carries the production AUD, so override it in `.dev.vars`); never put either in `wrangler.toml`.
 7. After the first deploy: open `/app/` and sign in with an admin email. You have no account yet, so press
    "request account", then in the admin view approve your own request (it creates your account).
 

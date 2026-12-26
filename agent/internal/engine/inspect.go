@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -136,7 +137,7 @@ func (e *Engine) Inspect(ctx context.Context, ms []state.Mapping, snapshot strin
 		sort.Strings(paths)
 		for _, p := range paths {
 			f := man.Files[p]
-			e.printf("  file  %-45s %9d B  mode %04o  %d chunk(s)\n", p, f.Size, f.Mode, len(f.Chunks))
+			e.printf("  file  %-45s %9d B  mode %04o  %d chunk(s)  content %.12s\n", p, f.Size, f.Mode, len(f.Chunks), fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(f.Chunks, " ")))))
 		}
 		var names []string
 		for n := range man.Prefs {
@@ -173,6 +174,9 @@ func (e *Engine) Inspect(ctx context.Context, ms []state.Mapping, snapshot strin
 			e.printf("  look      icon %s, picker colours %s / %s, theme %s (%s), from %s\n", icon, orNone(lv.ThemeBg), orNone(lv.ThemeFg), lv.ThemeName, lv.ThemeID, orNone(lv.From))
 		}
 		for _, c := range man.Conflicts {
+			if c.Decided() {
+				continue
+			}
 			e.printf("  conflict  %-12s %-40s kept=%s at=%d\n", c.Kind, c.Key, c.Kept, c.At)
 		}
 	}
@@ -193,13 +197,21 @@ func (e *Engine) printExcludedExt(profileDir string, sizes []ExtSize) {
 	}
 	var total int64
 	for _, x := range ex {
-		total += x.Bytes
+		if !x.PasswordManager {
+			total += x.Bytes
+		}
 	}
-	e.printf("  skipped (cache): %s on this device, not synced (the extension rebuilds it)\n", humanBytes(total))
+	if total > 0 {
+		e.printf("  skipped (cache): %s on this device, not synced (the extension rebuilds it)\n", humanBytes(total))
+	}
 	for _, x := range ex {
 		name := names[x.ID]
 		if name == "" {
 			name = x.ID
+		}
+		if x.PasswordManager {
+			e.printf("  ext   %-40s %-28.28s skipped (password manager data) %9s in %d file(s)\n", x.ID, name, humanBytes(x.Bytes), x.Files)
+			continue
 		}
 		e.printf("  ext   %-40s %-28.28s skipped (cache) %9s in %d file(s): %s\n", x.ID, name, humanBytes(x.Bytes), x.Files, strings.Join(x.Databases, ", "))
 	}

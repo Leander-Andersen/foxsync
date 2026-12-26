@@ -38,6 +38,9 @@ func (e *Engine) indexEnv(m state.Mapping) string {
 }
 
 func (e *Engine) loadIndex(m state.Mapping) *snapshot.FileIndex {
+	if isChromium(m) {
+		return nil // the few files of a Chromium profile are staged every time
+	}
 	return snapshot.LoadIndex(e.St.IndexPath(m.Key()), e.indexEnv(m))
 }
 
@@ -66,6 +69,14 @@ func (e *Engine) fastUnchanged(ctx context.Context, m state.Mapping, idx *snapsh
 		if err != nil {
 			return nil, false // let the normal path report the error
 		}
+		// a held database: a new head, or a browser that reads it now, needs a look (section 77)
+		if had, err := e.received(m, l.Name); err == nil {
+			for _, h := range heldOf(had) {
+				if head != note.Base || h.readable(m.Path) {
+					return nil, false
+				}
+			}
+		}
 		r := LayerResult{Layer: l.Name, Head: head, Files: note.Files, Bytes: note.Bytes, Status: StUnchanged}
 		switch {
 		case note.Base == "":
@@ -73,7 +84,14 @@ func (e *Engine) fastUnchanged(ctx context.Context, m state.Mapping, idx *snapsh
 		case head != "" && head != note.Base:
 			r.Status = StBehind
 			r.Detail = "remote has a newer snapshot"
+		case head != "":
+			// a merge that had nothing to add to the head and is not on this disk yet (see pushLayer)
+			if folded, _ := e.loadFolded(m, l.Name, note.Base); folded != nil {
+				r.Status = StBehind
+				r.Detail = "remote has a newer snapshot"
+			}
 		}
+		e.nothingWaits(m, l.Name)
 		out = append(out, r)
 	}
 	return out, true
@@ -82,6 +100,12 @@ func (e *Engine) fastUnchanged(ctx context.Context, m state.Mapping, idx *snapsh
 // recordIndex stores the index of a stage after a push, or removes it when the push left any
 // layer in a state other than "local == base".
 func (e *Engine) recordIndex(m state.Mapping, st *snapshot.Staged, results []LayerResult) {
+	if isChromium(m) {
+		return
+	}
+	if Waiting(results) {
+		return // what waits differs from the base: the last index stays, so that unchanged files are still not read
+	}
 	for _, r := range results {
 		if r.Status != StPushed && r.Status != StUnchanged && r.Status != StBehind {
 			e.St.DropIndex(m.Key())

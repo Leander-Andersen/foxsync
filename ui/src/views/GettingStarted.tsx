@@ -1,6 +1,7 @@
+import { ENROLL_CODE_MINUTES } from "../format";
 import type { ComponentChildren } from "preact";
 import { backend, isLocal } from "../store";
-import { CommandBox } from "../ui";
+import { InstallCommands } from "../ui";
 
 function Step({ n, title, children, action }: { n: number; title: string; children?: ComponentChildren; action?: ComponentChildren }) {
   return (
@@ -57,8 +58,8 @@ export function GettingStarted({ what }: { what: "profiles" | "devices" }) {
         ) : (
           <>
             <Step n={1} title="Install foxsync on a computer">
-              Run this in a terminal on that computer. It opens a setup page that shows a code.
-              <CommandBox cmd={`curl -fsSL ${origin}/install.sh | sh`} what="install command" />
+              Run this on that computer. It opens a setup page that shows a code.
+              <InstallCommands origin={origin} />
             </Step>
             <Step
               n={2}
@@ -71,7 +72,7 @@ export function GettingStarted({ what }: { what: "profiles" | "devices" }) {
                 ) : undefined
               }
             >
-              Type the code from its setup page. Codes are valid for 15 minutes.
+              Type the code from its setup page. Codes are valid for {ENROLL_CODE_MINUTES} minutes.
             </Step>
             <Step
               n={3}

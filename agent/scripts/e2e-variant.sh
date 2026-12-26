@@ -69,8 +69,11 @@ check "an immediate second push is a no-op on both layers" bash -c "! grep -q pu
 $FS inspect 'Real profile' | sc | grep -E "^layer|waterfox"
 check "Waterfox-only data is in the waterfox layer, not common" bash -c "$FS inspect 'Real profile' | awk '/^layer common/{c=1} /^layer waterfox/{c=0;w=1} c&&/waterfox/{bad=1} END{exit bad}' && $FS inspect 'Real profile' | grep -q 'waterfox-blocker/list.json'"
 echo "##### 3. variant create --family firefox"
-check "refused while a Firefox profile in that root is in use" bash -c "ln -s '127.0.0.1:+$$' $FROOT/old.default-esr/lock; ! $FS variant create 'Real profile' --family firefox; r=\$?; rm -f $FROOT/old.default-esr/lock; true"
-$FS variant create "Real profile" --family firefox | sc | tee $SCR/variant.out
+# 0.11.0: adding only appends entries, which a running Firefox keeps (DESIGN section 54; e2e-addopen runs the real one)
+ln -s "127.0.0.1:+$$" $FROOT/old.default-esr/lock
+$FS variant create "Real profile" --family firefox | sc | tee $SCR/variant.out; VRC=${PIPESTATUS[0]}
+rm -f $FROOT/old.default-esr/lock
+check "allowed while a Firefox profile in that root is in use" test "$VRC" = 0
 FP=$(grep -o "at [^ ]*" $SCR/variant.out | head -1 | cut -d' ' -f2); FP=${FP/<scr>/$SCR}
 echo "variant dir: $FP"
 check "variant dir is in the Firefox root" bash -c "case '$FP' in $FROOT/*) true;; *) false;; esac"
@@ -109,7 +112,7 @@ check "no places.sqlite.corrupt*, user_version still $V, quick_check ok" bash -c
 bm_user $FP/places.sqlite > $SCR/var-bm2.txt
 check "bookmarks survived Firefox (same guids)" diff $SCR/var-bm.txt $SCR/var-bm2.txt
 check "prefs and userChrome still there after Firefox ran; waterfox.* still absent" bash -c "grep -q home.example $FP/prefs.js && grep -q nav-bar $FP/chrome/userChrome.css && ! grep -q waterfox $FP/prefs.js"
-check "Firefox wrote its own compatibility.ini (Firefox install)" grep -q "firefox" $FP/compatibility.ini
+check "Firefox wrote its own compatibility.ini (Firefox install)" bash -c "D=\$(sed -n s/^LastPlatformDir=//p $FP/compatibility.ini); grep -q ^Name=Firefox \"\$D/application.ini\""
 check "second open of an existing variant does not create another" bash -c "FOXSYNC_BROWSER_ARGS=--headless $FS open 'Real profile' --browser firefox --dry-run | grep -vq created"
 echo "##### 5. push the variant: its own native layer"
 $FS push | sc

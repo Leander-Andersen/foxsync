@@ -1,6 +1,6 @@
 import type { DeviceInfo, Enrollment, Overview, ProfileInfo, VariantInfo } from "./types";
 
-const familyName = (f: string) => (f === "firefox" ? "Firefox" : f === "waterfox" ? "Waterfox" : f);
+const familyName = (f: string) => ({ firefox: "Firefox", waterfox: "Waterfox", chromium: "Chromium", chrome: "Chrome", brave: "Brave", vivaldi: "Vivaldi", edge: "Edge" } as Record<string, string>)[f] ?? f;
 
 export const STALE_DAYS = 14;
 const DAY = 86_400_000;
@@ -10,6 +10,14 @@ export interface VRow {
   device: DeviceInfo;
   v: VariantInfo;
   state: VState;
+}
+
+// The overview's line when nothing needs attention: "in sync" only when no computer has changes waiting to apply
+// (waiting changes are no problem, they apply by themselves, but "nothing waiting" would then be untrue).
+export function calmLine(rows: VRow[][]): { title: string; text: string } {
+  if (rows.some((r) => r.some((x) => x.state === "pending")))
+    return { title: "No conflicts.", text: "Changes from another computer wait for a browser to close or for the next sync; they apply by themselves." };
+  return { title: "Everything is in sync.", text: "No conflicts, nothing waiting, every device checked in recently." };
 }
 
 export function variantState(v: VariantInfo): VState {
@@ -140,7 +148,7 @@ export function problems(ov: Overview, awaitingKeyIds?: Set<string>, now = Date.
         level: "warn",
         title: none ? `${d.name} is approved but has no encryption key yet` : `${d.name} is missing ${miss.length} of the account's ${(ov.account?.key_ids.length ?? 0) === 1 ? "1 encryption key" : (ov.account?.key_ids.length ?? 0) + " encryption keys"}`,
         detail: none
-          ? "It cannot read or upload anything until an already unlocked device shares the key (or you enter the recovery key on it)."
+          ? "It cannot read or upload anything until an already unlocked device shares the key, or you enter the recovery key in the foxsync app on it (Account, Enter recovery key). If it synced this account before, look for Keys waiting for a check on the Account page."
           : "Profiles encrypted with the missing key are skipped on this device until an unlocked device shares it.",
         href: "#/devices",
         action: "Devices",
@@ -178,12 +186,23 @@ export function problems(ov: Overview, awaitingKeyIds?: Set<string>, now = Date.
         href: `#/profile/${l.logical_id}`,
         action: "Open profile",
       });
-    if (l.skipped && l.skipped.length > 0)
+    // lines starting "containers: " are about add-ons and container numbers, not about a file
+    const unread = l.skipped?.filter((w) => !w.startsWith("containers: ")) ?? [];
+    if (unread.length > 0)
       out.push({
         id: `s:${l.path}`,
         level: "warn",
         title: `Some files of "${pn}" could not be read`,
-        detail: `${l.skipped.join("; ")}. The rest of the profile still syncs and the previous version of each file is kept.`,
+        detail: `${unread.join("; ")}. The rest of the profile still syncs and the previous version of each file is kept.`,
+        href: `#/profile/${l.logical_id}`,
+        action: "Open profile",
+      });
+    if (l.skipped?.some((w) => w.startsWith("containers: ")))
+      out.push({
+        id: `c:${l.path}`,
+        level: "info",
+        title: `Containers of "${pn}": check add-on site assignments`,
+        detail: "Site assignments of add-ons may open in another container on this computer.",
         href: `#/profile/${l.logical_id}`,
         action: "Open profile",
       });
@@ -195,8 +214,8 @@ export function problems(ov: Overview, awaitingKeyIds?: Set<string>, now = Date.
       level: "warn",
       title: `${needs.length === 1 ? "1 profile needs" : needs.length + " profiles need"} a key this computer does not have`,
       detail: `${needs.map((n) => n.name).join(", ")}. They are skipped here until an unlocked device shares the key (Devices, Share key) or you enter its recovery key.`,
-      href: "#/account",
-      action: "Keys",
+      href: "#/account?enter=key",
+      action: "Enter recovery key",
     });
   for (const e of ov.enrollments) out.push(enrollProblem(e));
   const rank = { bad: 0, warn: 1, info: 2 } as const;
@@ -209,7 +228,7 @@ function enrollProblem(e: Enrollment): Problem {
     id: `e:${e.user_code}`,
     level: "warn",
     title: `${e.name} wants to join (code ${e.user_code})`,
-    detail: "Compare the code with the one shown in that computer's terminal, then approve or deny.",
+    detail: "Compare the code with the one on that computer's setup page, then approve or deny.",
     href: `#/enroll?code=${encodeURIComponent(e.user_code)}`,
     action: "Review",
   };

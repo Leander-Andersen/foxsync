@@ -3,12 +3,14 @@ package engine
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"filippo.io/age"
 
 	"foxsync/internal/api"
 	"foxsync/internal/crypt"
+	"foxsync/internal/state"
 )
 
 // Key registration (DESIGN section 14, "0.5.1"). A device that installed a key from a recovery key holds it
@@ -25,7 +27,17 @@ type KeyIssue struct {
 
 const keyRegRetry = 10 * time.Minute // between attempts for one key within one process
 
-const msgNoVerifier = "the server cannot check this key yet. Open foxsync on a computer that already syncs this account once (it records the check on its next sync), or share the key from it; this computer retries by itself"
+// msgNoVerifier is the way out for a key from before the check value existed: every step it names exists. proposed
+// says that the server took this computer's own proposal, so the owner can accept that one.
+func msgNoVerifier(client *api.Client, proposed bool) string {
+	page := "the Account page of the web app (" + strings.TrimRight(client.Base.String(), "/") + "/app/#/account, under Keys waiting for a check)"
+	if proposed {
+		return "the server cannot check this key yet. Accept this computer's check value on " + page +
+			", or share the key from a computer that already has it, or enter the recovery key on the computer that needs it; this computer retries by itself"
+	}
+	return "the server cannot check this key yet. Open foxsync on computers that already sync this account (each records the check on its " +
+		"next sync; the account owner can also accept it on " + page + "), or share the key from one of them; this computer retries by itself"
+}
 
 // registerKey makes the server hold this device's own copy of key kid (installed locally from a recovery key),
 // or records the key's verifier when the server already holds this device's copy. Returns registered=true when
@@ -64,7 +76,11 @@ func registerKey(ctx context.Context, client *api.Client, pub string, me *api.Me
 		return false, nil
 	}
 	if unverified {
-		return fail("key_verifier_missing", msgNoVerifier)
+		// Propose the check value from here: when no connected computer has a copy, the account's owner can accept it
+		// (DESIGN section 93). Otherwise, and on an older server, this is refused and nothing changes.
+		h, err := crypt.KeyVerifierHash(verifier)
+		proposed := err == nil && client.SetKeyVerifier(ctx, kid, h) == nil
+		return fail("key_verifier_missing", msgNoVerifier(client, proposed))
 	}
 	w, err := crypt.WrapMasterKey(mk, pub)
 	if err != nil {
@@ -76,13 +92,25 @@ func registerKey(ctx context.Context, client *api.Client, pub string, me *api.Me
 	case api.IsCode(err, 409, "key_already_held"):
 		return false, nil // raced with a share or an earlier attempt: the server has a copy now
 	case api.IsCode(err, 409, "key_verifier_missing"):
-		return fail("key_verifier_missing", msgNoVerifier)
+		return fail("key_verifier_missing", msgNoVerifier(client, false))
 	case api.IsCode(err, 403, "key_verifier_mismatch"):
 		return fail("key_verifier_mismatch", "the server refused the proof for this key: the recovery key installed here is not the one that belongs to key "+kid)
 	case api.IsCode(err, 429, "rate_limited"):
 		return fail("rate_limited", "too many refused attempts for this device; it retries later on its own")
 	default:
 		return fail("register_failed", sanitize(err))
+	}
+}
+
+// registerRing registers or proposes every key of the keyring at once, best effort. A computer that was connected again
+// still holds its keys; telling the server right away is what keeps them from being taken for lost (DESIGN section 93).
+func registerRing(ctx context.Context, st *state.State, client *api.Client, pub string, me *api.Me) {
+	ring, err := st.Keyring()
+	if err != nil {
+		return
+	}
+	for kid, mk := range ring {
+		registerKey(ctx, client, pub, me, kid, mk)
 	}
 }
 

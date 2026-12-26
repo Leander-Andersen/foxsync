@@ -18,6 +18,7 @@ import (
 
 func (s *Server) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /local-api/setup", func(w http.ResponseWriter, r *http.Request) {
+		s.onb.Follow()
 		stage, err := engine.SetupStage(s.St)
 		if err != nil {
 			s.fail(w, err)
@@ -28,12 +29,20 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 			s.fail(w, err)
 			return
 		}
+		// a new approval asked for from the key or account step can be dropped while the earlier one still works
+		goBack := false
+		if s.onb.Again() {
+			goBack = (stage == engine.StageKey || stage == engine.StageAccount) && !s.St.Rejected()
+			stage = engine.StageEnroll
+		}
 		// a stale "done" must not hide a device that lost its key meanwhile: the stage wins
 		out := map[string]any{
 			"stage":       stage,
 			"server":      cfg.Server,
 			"device_name": cfg.DeviceName,
+			"enrolled":    cfg.DeviceID != "",
 			"onboarding":  s.onb.Info(),
+			"can_go_back": goBack,
 		}
 		if stage == engine.StageRecovery {
 			key, kid, err := engine.PendingRecoveryKey(s.St)
@@ -61,7 +70,67 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 		}
 		writeJSON(w, 202, map[string]any{"ok": true})
 	})
+	// a computer the server no longer accepts (revoked) gets a new approval code; its profiles and keys stay
+	mux.HandleFunc("POST /local-api/setup/again", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{}
+		if err := readBody(r, &in); err != nil {
+			s.fail(w, bad("%v", err))
+			return
+		}
+		if err := s.onb.StartAgain(r.Context()); err != nil {
+			if errors.Is(err, engine.ErrStillAccepted) {
+				err = bad("%v", err)
+			}
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, 202, map[string]any{"ok": true})
+	})
 	type empty struct{}
+	// a set-up computer moves to the server's new address: a new approval there, the stored login is not sent
+	type changeIn struct {
+		Server string `json:"server"`
+	}
+	mux.HandleFunc("POST /local-api/setup/change-server", func(w http.ResponseWriter, r *http.Request) {
+		var in changeIn
+		if err := readBody(r, &in); err != nil || len(in.Server) > 300 {
+			s.fail(w, bad("invalid request"))
+			return
+		}
+		if err := s.onb.ChangeServer(in.Server); err != nil {
+			s.fail(w, bad("%v", err))
+			return
+		}
+		writeJSON(w, 202, map[string]any{"ok": true})
+	})
+	mux.HandleFunc("POST /local-api/setup/cancel", func(w http.ResponseWriter, r *http.Request) {
+		var in empty
+		if err := readBody(r, &in); err != nil {
+			s.fail(w, bad("%v", err))
+			return
+		}
+		s.onb.Cancel()
+		writeJSON(w, 200, map[string]any{"ok": true})
+	})
+	// go on with the account that approved this computer: the profiles of the other one are unlinked here
+	mux.HandleFunc("POST /local-api/setup/use-account", func(w http.ResponseWriter, r *http.Request) {
+		var in empty
+		if err := readBody(r, &in); err != nil {
+			s.fail(w, bad("%v", err))
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+		defer cancel()
+		s.onb.Cancel()
+		if err := engine.UseThisAccount(ctx, s.St); err != nil {
+			s.fail(w, err)
+			return
+		}
+		s.eng.mu.Lock()
+		s.eng.e = nil
+		s.eng.mu.Unlock()
+		writeJSON(w, 200, map[string]any{"ok": true})
+	})
 	mux.HandleFunc("POST /local-api/setup/recovery-confirm", func(w http.ResponseWriter, r *http.Request) {
 		var in empty
 		if err := readBody(r, &in); err != nil {
@@ -126,10 +195,13 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 			if errors.As(err, &re) {
 				writeErr(w, http.StatusBadRequest, "bad_recovery_key", engine.FriendlyRecoveryError(err))
 			} else {
-				s.fail(w, bad("%v", err))
+				s.fail(w, err) // server away, refused: the same plain words as everywhere else
 			}
 			return
 		}
+		s.eng.mu.Lock()
+		s.eng.e = nil // reopen with the new key on the next request
+		s.eng.mu.Unlock()
 		writeJSON(w, 200, map[string]any{"ok": true})
 	})
 	// The owner typed the check code the sharing computer shows: trust the key the server offered with that code.
@@ -176,14 +248,9 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 			s.fail(w, bad("invalid key id"))
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-		defer cancel()
-		e, err := s.engine(ctx)
-		if err != nil {
-			s.fail(w, err)
-			return
-		}
-		keys, err := engine.RecoveryKeys(s.St, e.KeyStatus().Primary, in.KeyID)
+		// From this computer's keyring, as `foxsync recovery-key` does: it works when the server is away or refuses
+		// this computer, which is when the key may be about to be deleted. The server only says which key is primary.
+		keys, err := engine.RecoveryKeys(s.St, s.primaryKeyID(r.Context()), in.KeyID)
 		if err != nil {
 			s.fail(w, bad("%v", err))
 			return
@@ -195,7 +262,7 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 		ps, err := e.API.ListProfiles(ctx)
 		out := []map[string]string{}
 		for _, p := range ps {
-			out = append(out, map[string]string{"id": p.ID, "name": p.Name})
+			out = append(out, map[string]string{"id": p.ID, "name": p.Name, "family": p.FamilyOf()})
 		}
 		return map[string]any{"profiles": out}, err
 	})
@@ -234,4 +301,23 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 		res := e.SetupLinkAndSync(ctx, in.Items, func(m string) { p(m) })
 		return map[string]any{"items": res}, nil
 	})
+}
+
+// primaryKeyID asks the server which key is the account's primary one; "" when it cannot say.
+func (s *Server) primaryKeyID(ctx context.Context) string {
+	cfg, err := s.St.LoadConfig()
+	if err != nil || cfg.Server == "" || cfg.DeviceID == "" {
+		return ""
+	}
+	base, err := api.ParseServer(cfg.Server)
+	if err != nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	me, err := api.New(base, s.St.RefreshStore()).Me(ctx)
+	if err != nil || me.Account.PrimaryKeyID == nil {
+		return ""
+	}
+	return *me.Account.PrimaryKeyID
 }

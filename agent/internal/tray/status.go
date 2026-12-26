@@ -41,6 +41,9 @@ func Compute(st *state.State, now time.Time, syncing, lastFailed bool) Status {
 	if stage, err := engine.SetupStage(st); err == nil && stage != "" {
 		return Status{KindSetup, "Finish setting up foxsync"}
 	}
+	if st.Rejected() {
+		return Status{KindAttention, "This computer was removed from the account: open foxsync to connect it again"}
+	}
 	if st.UserPaused() {
 		return Status{KindPaused, "Syncing is paused"}
 	}
