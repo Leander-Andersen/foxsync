@@ -4,6 +4,8 @@ import { verifyAccess } from "./access";
 import * as Adm from "./admin";
 import { publishedVersion, serveAgent } from "./agent";
 import * as B from "./bundle";
+import { diagRoutes } from "./diag/routes";
+import { cleanup as diagCleanup } from "./diag/store";
 import { authDevice, requireAccount, requireAdminUser, resolveUser, type AccountInfo, type DeviceCtx, type UserCtx } from "./auth";
 import { adminListEnrollments, enrollPoll, enrollStart, tokenExchange, userDecide, userPreview } from "./enroll";
 import { runCron } from "./gc";
@@ -188,6 +190,8 @@ add("PUT", `${A}/min-main-version`, "admin", (c) => T.putMinMain(c.req, c.env, c
 add("PUT", `${A}/accounts/:id/update-channel`, "admin", (c) => Adm.setAccountChannel(c.req, c.env, c.user, c.p.id!));
 add("GET", `${A}/audit`, "admin", (c) => Adm.auditPage(c.env, c.url));
 
+diagRoutes(add); // the diagnostics module (DESIGN section 101); 404 without the DIAG_DB binding
+
 function userCode(body: Record<string, unknown>): string {
   if (typeof body.user_code !== "string") throw new HttpError(400, "invalid_user_code");
   return body.user_code;
@@ -335,6 +339,7 @@ export default {
     ctx.waitUntil(ensureSchema(env).then(async () => {
       await step("reconcileQuotas", () => reconcileQuotas(env), undefined); // before pruning: the admin numbers start from the true counts
       await step("runCron", () => runCron(env), null);
+      await step("diagCleanup", () => diagCleanup(env), undefined);
       await step("reconcileQuotas", () => reconcileQuotas(env), undefined); // after the GC pass: corrects accounts.used_bytes (0.8.0 storage quota)
       await step("backfillUsageDaily", () => backfillUsageDaily(env, Date.now()), 0); // once
       await step("recordUsageDaily", () => recordUsageDaily(env, Date.now()), undefined); // today's point of the usage graph (0.9.0)

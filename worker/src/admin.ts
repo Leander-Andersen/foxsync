@@ -1,4 +1,5 @@
 import { bootstrapAdmins, revokeDevice, type UserCtx } from "./auth";
+import { mergeAccounts as diagMerge } from "./diag/store";
 import { DUE_AT_SQL } from "./purge";
 import { recomputeAccountStmt } from "./quota";
 import { MIN_LIMIT_BYTES } from "./retention";
@@ -264,6 +265,7 @@ export async function mergeAccounts(req: Request, env: Env, actor: UserCtx, targ
     recomputeAccountStmt(env, target), // the target now owns the source's blobs too
     auditStmt(env, actor.email, "account.merge", target, { source, ...counts }),
   ]);
+  await diagMerge(env, target, source);
   return json({ ok: true, merged: counts });
 }
 

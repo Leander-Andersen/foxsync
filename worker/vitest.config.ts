@@ -37,6 +37,7 @@ export default defineConfig({
             return {
               wrangler: { configPath: "./wrangler.toml" },
               miniflare: {
+                d1Databases: ["DIAG_DB"],
                 bindings: {
                   TEST_MIGRATIONS: migrations,
                   DEV_BYPASS_ACCESS: "true",

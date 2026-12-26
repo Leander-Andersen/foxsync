@@ -1,4 +1,5 @@
 import { verifyAccess } from "./access";
+import { forgetDevice } from "./diag/store";
 import { recordAgentVersion, versionFromUserAgent } from "./target";
 import { HttpError, ctEqual, sha256hex, tryNormalizeEmail } from "./util";
 
@@ -68,6 +69,7 @@ export async function revokeDevice(env: Env, deviceId: string, accountId?: strin
     env.DB.prepare("DELETE FROM access_tokens WHERE device_id = ?1").bind(deviceId),
     env.DB.prepare("DELETE FROM refresh_tokens WHERE device_id = ?1").bind(deviceId),
   ]);
+  await forgetDevice(env, deviceId); // the diagnostics of a removed computer go with it
   return (upd?.meta.changes ?? 0) > 0;
 }
 
