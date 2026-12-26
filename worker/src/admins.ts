@@ -47,13 +47,18 @@ export async function removeAdmin(env: Env, actor: UserCtx, rawEmail: string): P
   const email = normalizeEmail(rawEmail);
   const boot = bootstrapAdmins(env);
   if (boot.has(email)) throw new HttpError(409, "bootstrap_admin");
-  // Atomic last-admin rule: without a bootstrap admin the last DB admin stays.
-  const [r] = await asAdmin(env, actor, [
-    env.DB.prepare("DELETE FROM admins WHERE email = ?1 AND (?2 = 1 OR (SELECT COUNT(*) FROM admins) > 1)").bind(email, boot.size > 0 ? 1 : 0),
+  // Atomic: without a bootstrap admin the last DB admin stays, and only one who still is an administrator removes.
+  const has = boot.size > 0 ? 1 : 0;
+  const [r] = await env.DB.batch([
+    env.DB.prepare(
+      `DELETE FROM admins WHERE email = ?1 AND (?2 = 1 OR (SELECT COUNT(*) FROM admins) > 1)
+          AND (?3 = 1 OR EXISTS (SELECT 1 FROM admins WHERE email = ?4))`,
+    ).bind(email, has, boot.has(actor.email) ? 1 : 0, actor.email),
     auditIfChangedStmt(env, actor.email, "admin.remove", email),
   ]);
   if ((r?.meta.changes ?? 0) === 1) return json({ ok: true });
-  const exists = await env.DB.prepare("SELECT 1 AS x FROM admins WHERE email = ?1").bind(email).first();
-  if (!exists) throw new HttpError(404, "admin_not_found");
-  throw new HttpError(409, "last_admin");
+  const found = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM admins) AS n FROM admins WHERE email = ?1").bind(email).first<{ n: number }>();
+  if (!found) throw new HttpError(404, "admin_not_found");
+  if (!has && found.n <= 1) throw new HttpError(409, "last_admin");
+  throw new HttpError(403, "forbidden");
 }
