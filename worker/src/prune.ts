@@ -2,6 +2,7 @@ import { foldAndDelete, recountProfiles } from "./fold";
 import { step } from "./util";
 import { planAccount, type ModelEvent, type ModelSnap, type Plan } from "./retention";
 import { effective, loadDefaults, loadRuleOverrides, type Override, type Policy, type RuleOverride } from "./retentionConfig";
+import { NEWER_RULES_MESSAGE, rulesTooNew } from "./prunerules";
 
 const PRUNE_BATCH = 100;
 /**
@@ -138,6 +139,10 @@ async function apply(env: Env, models: Models, plans: AccountPlan[], max = Infin
  * Blob rows and R2 objects are not touched here: gcBlobs collects whatever no snapshot references any more.
  */
 export async function pruneSnapshots(env: Env, _now: number, accountId: string | null = null, run: { accounts?: number; snapshots?: number } = {}): Promise<number> {
+  if (await rulesTooNew(env)) {
+    console.log(JSON.stringify({ event: "prune_skipped", why: NEWER_RULES_MESSAGE }));
+    return 0;
+  }
   const [def, stored] = await Promise.all([loadDefaults(env), loadRuleOverrides(env)]);
   const one = async (id: string, max: number) => {
     const models = await loadModels(env, id);
