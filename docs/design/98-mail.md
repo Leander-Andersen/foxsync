@@ -32,6 +32,17 @@ written down before the next mail starts.
 - **Twice is possible** when the Worker stops or the connection breaks after the server took a mail and before that is
   written down. The row is tried again after 10 minutes, within the same number of tries.
 
+### The page (`ui/src/views/admin/Mail.tsx`)
+One form; a saved password is never shown, only replaced. Changing server, port or user name makes the field required
+again, and a test mail can only be sent with what is saved. A stopped queue says why, with "Test and start again";
+saving also starts it. Removing is a hold button. `agent/scripts/e2e-mail.sh` runs it against the local Worker.
+
+Provider help (checked 2026-12-26): Google needs an app password
+(https://support.google.com/accounts/answer/185833, https://knowledge.workspace.google.com/admin/gmail/send-email-from-a-printer-scanner-or-app);
+Microsoft 365 is smtp.office365.com on 587, and password sign-in is to be off by default at the end of January 2027
+(https://techcommunity.microsoft.com/blog/exchange/updated-exchange-online-smtp-auth-basic-authentication-deprecation-timeline/4489835).
+Relays that know the sender by address do not work: a Worker has no fixed one.
+
 ### Vendor documentation
 - https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/ (connect, startTls, certificate checks, blocked
   addresses and port 25, no own certificate authority)

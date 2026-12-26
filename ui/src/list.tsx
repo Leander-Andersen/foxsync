@@ -57,15 +57,16 @@ export function SearchBox({ label, placeholder, value, onInput }: { label: strin
 }
 
 /** "50 of 312" and the button for the next page. `onMore` is left out when there is none. */
-export function ListFoot({ shown, total, onMore, busy, size = 50 }: { shown: number; total: number; onMore?: () => void; busy?: boolean; size?: number }) {
+export function ListFoot({ shown, total, onMore, busy, size = 50, over }: { shown: number; total: number; onMore?: () => void; busy?: boolean; size?: number; /** the server stopped counting at `total` */ over?: boolean }) {
   return (
     <div class="row listfoot">
       <span class="muted small" aria-live="polite">
-        {shown} of {total}
+        {shown} of {over ? "more than " : ""}
+        {total}
       </span>
-      {onMore && shown < total && (
+      {onMore && (shown < total || over) && (
         <button type="button" class="btn" onClick={onMore} disabled={busy}>
-          {busy && <Spinner />} Show {Math.min(size, total - shown)} more
+          {busy && <Spinner />} Show {over ? size : Math.min(size, total - shown)} more
         </button>
       )}
     </div>
@@ -89,7 +90,8 @@ export function AccountPicker({ onPick, exclude = [], fetchPage }: { onPick: (a:
         {rows.map((a) => (
           <li key={a.id}>
             <button type="button" class="btn" onClick={() => onPick(a)}>
-              <strong>{a.name}</strong> <span class="muted small wrapany">{a.identities.join(", ") || "no emails"}</span>
+              <strong>{a.name}</strong> {/* an account named by its address shows it once */}
+              <span class="muted small wrapany">{a.identities.filter((e) => e !== a.name).join(", ") || (a.identities.length ? "" : "no emails")}</span>
             </button>
           </li>
         ))}
