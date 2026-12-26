@@ -37,7 +37,7 @@ export async function backfillUsageDaily(env: Env, now: number): Promise<number>
       "SELECT o.account_id AS a, SUM(b.size) AS n FROM blob_owners o JOIN blobs b ON b.id = o.blob_id WHERE b.created_at < ?1 GROUP BY o.account_id",
     ).bind(start * DAY_MS),
     env.DB.prepare(
-      `SELECT o.account_id AS a, b.created_at / ${DAY_MS} AS d, SUM(b.size) AS n FROM blob_owners o JOIN blobs b ON b.id = o.blob_id
+      `SELECT o.account_id AS a, CAST(b.created_at / ${DAY_MS} AS INTEGER) AS d, SUM(b.size) AS n FROM blob_owners o JOIN blobs b ON b.id = o.blob_id
         WHERE b.created_at >= ?1 AND b.created_at < ?2 GROUP BY o.account_id, d`,
     ).bind(start * DAY_MS, today * DAY_MS),
     env.DB.prepare(

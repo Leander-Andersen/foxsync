@@ -264,10 +264,11 @@ export const heldSql = (b: string) =>
     OR EXISTS (SELECT 1 FROM snapshots s WHERE s.manifest_blob = ${b}.id))`;
 
 /**
- * The created_at an upload puts on a row it inserts or takes. Somewhat random, so that two uploads of the same moment
- * differ: only the last one to take a row may become the owner of its object.
+ * The created_at an upload puts on a row it inserts or takes, and by which it knows the row as its own: only the last
+ * upload to take a row may become the owner of its object. The fraction stays: whole milliseconds drawn from a minute
+ * agreed for two racing uploads about once in 30000 times, and the first then owned the other's bytes.
  */
-export const uploadToken = (now: number) => now - Math.floor(Math.random() * 60_000);
+export const uploadToken = (now: number) => now - Math.random() * 60_000;
 
 /**
  * Take a blob nobody holds, before looking at or writing its object: add its row, or move an abandoned row to `token`.
