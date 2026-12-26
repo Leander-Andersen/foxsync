@@ -103,3 +103,4 @@ free number, its own file and a line here.
 - 92: [Ways back that the pages offer](design/92-pages-without-dead-ends.md)
 - 93: [Deleted profiles are removed for good, and starting over with a new key](design/93-deleted-for-good-and-a-new-key.md)
 - 94: [Overview: closed profile cards](design/94-overview-cards.md)
+- 99: [All computers, and blocking one of them](design/99-devices-and-blocking.md)
