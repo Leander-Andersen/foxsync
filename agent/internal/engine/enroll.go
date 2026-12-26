@@ -123,6 +123,7 @@ func enrollOnce(ctx context.Context, client *api.Client, name string, ident *age
 	if err != nil {
 		return nil, &ReachError{client.Base.String(), err}
 	}
+	enrollHardware(ctx, client, start)
 	fmt.Fprintf(o.Out, "\nTo approve this device, open:\n  %s\nand enter the code:  %s\n(or open %s?code=%s)\n(the code expires in %d minutes)\n\nKey fingerprint: %s\n(compare this when sharing the key: the GUI on your other device asks you to type it)\n\nWaiting for approval...\n", textsafe.Clean(start.VerifyURL), textsafe.Clean(start.UserCode), textsafe.Clean(start.VerifyURL), url.QueryEscape(start.UserCode), start.ExpiresIn/60, crypt.Fingerprint(ident.Recipient().String()))
 
 	deadline := time.Now().Add(time.Duration(start.ExpiresIn) * time.Second)
@@ -148,6 +149,8 @@ func enrollOnce(ctx context.Context, client *api.Client, name string, ident *age
 			if hint > 0 && o.PollEvery == 0 {
 				interval = time.Duration(hint) * time.Second
 			}
+		case api.IsBlocked(err):
+			return nil, errBlocked
 		case api.IsStatus(err, 403):
 			return nil, errors.New("enrollment was denied")
 		case api.IsStatus(err, 410):

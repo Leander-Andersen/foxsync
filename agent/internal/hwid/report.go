@@ -15,7 +15,17 @@ type Computer struct {
 }
 
 // Scan reads the hardware. It changes nothing and sends nothing.
-func Scan() (Computer, error) { return scan() }
+func Scan() (Computer, error) {
+	if madeUp != nil {
+		if c, ok := madeUp(); ok {
+			return c, nil
+		}
+	}
+	return scan()
+}
+
+// madeUp is nil in every release: only a build with the tag foxsynctest (fake_testbuild.go) sets it.
+var madeUp func() (Computer, bool)
 
 // virtualBy recognises a virtual machine by the vendor and product texts of its firmware.
 func virtualBy(vendor, product string) string {

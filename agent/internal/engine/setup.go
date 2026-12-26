@@ -76,10 +76,12 @@ type OnboardInfo struct {
 	Fingerprint string `json:"fingerprint,omitempty"`
 	DeviceName  string `json:"device_name,omitempty"`
 	Message     string `json:"message,omitempty"`
-	Server      string `json:"server,omitempty"`      // the address of this attempt
-	Changing    bool   `json:"changing,omitempty"`    // this attempt moves a set-up computer to another address
-	Account     string `json:"account,omitempty"`     // the account that approved this computer
-	OldAccount  string `json:"old_account,omitempty"` // other_account: the one the linked profiles belong to
+	// Blocked: the request was denied because an administrator blocked this computer.
+	Blocked    bool   `json:"blocked,omitempty"`
+	Server     string `json:"server,omitempty"`      // the address of this attempt
+	Changing   bool   `json:"changing,omitempty"`    // this attempt moves a set-up computer to another address
+	Account    string `json:"account,omitempty"`     // the account that approved this computer
+	OldAccount string `json:"old_account,omitempty"` // other_account: the one the linked profiles belong to
 	// PendingKeys are keys the server offered while the device waits for its first key. This device does not trust
 	// them: the owner types the check code the sharing computer shows (POST /local-api/keys/confirm).
 	PendingKeys []PendingKey `json:"pending_keys,omitempty"`
@@ -434,6 +436,7 @@ func (o *Onboarding) enroll(ctx context.Context, base *url.URL, name string) err
 	o.mu.Lock()
 	o.saved = server
 	o.mu.Unlock()
+	enrollHardware(ctx, client, start)
 	expires := time.Now().Add(time.Duration(start.ExpiresIn) * time.Second)
 	o.set(func(i *OnboardInfo) {
 		*i = OnboardInfo{
@@ -474,6 +477,11 @@ func (o *Onboarding) enroll(ctx context.Context, base *url.URL, name string) err
 			if hint > 0 && poll == 0 {
 				interval = time.Duration(hint) * time.Second
 			}
+		case api.IsBlocked(err):
+			o.set(func(i *OnboardInfo) {
+				i.State, i.Blocked, i.Message = "denied", true, "An administrator has blocked this computer. It cannot be connected."
+			})
+			return errBlocked
 		case api.IsStatus(err, 403):
 			o.set(func(i *OnboardInfo) { i.State, i.Message = "denied", "The enrollment was denied." })
 			return errors.New("enrollment was denied")
