@@ -142,7 +142,8 @@ export async function bundlePut(req: Request, env: Env, accountId: string): Prom
     }
     creating -= size;
     // Nobody's object is garbage of a request that never registered it: the fresh ciphertext replaces it, but only the
-    // one that was looked at.
+    // one that was looked at, and it is looked at BEFORE the row is taken (profiles.ts storeBlob says why).
+    const seen = await env.BLOBS.head(key);
     s.took = await takeBlob(env, s.id, size, token, Date.now());
     if (!s.took) {
       const obj = await env.BLOBS.get(key);
@@ -150,9 +151,10 @@ export async function bundlePut(req: Request, env: Env, accountId: string): Prom
       return;
     }
     creating += size;
-    const seen = await env.BLOBS.head(key);
-    const onlyIf = seen ? { etagMatches: seen.etag } : { etagDoesNotMatch: "*" };
-    s.object = (await env.BLOBS.put(key, data, { onlyIf })) !== null ? "created" : "other";
+    let put = seen ? await env.BLOBS.put(key, data, { onlyIf: { etagMatches: seen.etag } }) : null;
+    // none, or gone since (the orphan sweep): creating it replaces nothing
+    put ??= await env.BLOBS.put(key, data, { onlyIf: { etagDoesNotMatch: "*" } });
+    s.object = put !== null ? "created" : "other";
   };
 
   const sent: Sent[] = [];

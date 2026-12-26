@@ -44,7 +44,8 @@ these only when the writer closes the file, so a database counts as changed whil
 
 **Orphans.** A bundle is written as it arrives, so a broken upload can leave objects no row knows. The GC lists a part of the
 bucket on every run and removes blob objects older than a day without a row (`worker/src/gc.ts`). An upload over such an
-object takes a row first (`takeBlob`), which keeps the sweep away, and replaces only the object it looked at. A row that has
+object looks at it, takes a row (`takeBlob`), which keeps the sweep away, and replaces only the object it looked at
+(in this order: else an upload that was overtaken would replace what the other one registered). A row that has
 no owner and that no snapshot names is what an interrupted upload left: the next upload takes it over. The `created_at` of a
 taken row tells whose it is: only the upload that took it last becomes the owner. What a broken or refused bundle did write
 is registered all the same, so that the quota counts it and the GC removes it.

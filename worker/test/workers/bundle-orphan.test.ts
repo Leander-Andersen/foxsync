@@ -171,6 +171,33 @@ describe("interrupted uploads", () => {
       expect(await row(id)).toEqual({ deleting: 0, owners: 1 });
     });
   }
+
+  // The first upload has taken the row and has not written yet; the second takes it over and finishes. The first must
+  // not replace what is now registered.
+  for (const [route, row0] of [["single", "row"], ["single", "no row"], ["bundle", "row"], ["bundle", "no row"]]) {
+    it(`an upload that was overtaken does not replace the registered object (${route}, ${row0} before)`, async () => {
+      const [first, second] = [await device(), await device()];
+      const id = randHex();
+      if (row0 === "row") await abandoned(id);
+      else await env.BLOBS.put(keyOf(id), bytes());
+      const d2 = bytes();
+      let taken = false;
+      let done = false;
+      const e = hooked(async (op, sql) => {
+        if (taken && !done) {
+          done = true;
+          expect((await single(second, id, d2)).status).toBe(201);
+        }
+        // takeBlob: the next call of this upload is the first one with the row in place
+        if (op === "run" && sql.startsWith("INSERT INTO blobs")) taken = true;
+      });
+      if (route === "single") expect((await single(first, id, bytes(), e)).status).toBe(409);
+      else expect(await statuses(await bundle(first, frames([[id, bytes()]]), e))).toEqual(["refused"]);
+      expect(done).toBe(true);
+      expect(await stored(id)).toEqual(d2);
+      expect(await row(id)).toEqual({ deleting: 0, owners: 1 });
+    });
+  }
 });
 
 describe("broken bundles", () => {
