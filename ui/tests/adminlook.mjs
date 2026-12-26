@@ -51,7 +51,7 @@ const PAGES = [
 ];
 const LISTED = ["Accounts", "Sign-up requests", "Admins", "Pending codes", "Updates", "Default settings", "Audit log"];
 
-/** Table heads that take more than one line, and whether the page scrolls sideways. */
+/** Table heads that take more than one line, words of buttons broken apart, and whether the page scrolls sideways. */
 const layout = (page) =>
   page.evaluate(() => {
     const tall = [...document.querySelectorAll("th")]
@@ -62,8 +62,49 @@ const layout = (page) =>
         return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size > 1;
       })
       .map((th) => th.textContent.trim());
+    // a button is as tall as its text needs: it may wrap between words, never inside one ("Refr/esh")
+    const broken = [...document.querySelectorAll("button, .btn")]
+      .filter((b) => b.offsetParent !== null)
+      .flatMap((b) => {
+        const out = [];
+        const walk = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+        for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+          if (t.parentElement.closest(".email, .wrapany")) continue; // an address may wrap at its @ and dots
+          for (const m of t.textContent.matchAll(/\S+/g)) {
+            const r = document.createRange();
+            r.setStart(t, m.index);
+            r.setEnd(t, m.index + m[0].length);
+            if (new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size > 1) out.push(m[0]);
+          }
+        }
+        return out;
+      });
+    // an address in a table or list breaks after "@" or "." only (the JSON details of the audit log may break anywhere)
+    const chars = [];
+    let block = null;
+    for (const cell of document.querySelectorAll(".admin-page td, .admin-page li")) {
+      const walk = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+      for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+        if (t.parentElement.closest(".muted.wrapany")) continue;
+        const b = t.parentElement.closest("div, td, li");
+        if (b !== block) chars.push({ c: " " });
+        block = b;
+        for (let k = 0; k < t.textContent.length; k++) {
+          const r = document.createRange();
+          r.setStart(t, k);
+          r.setEnd(t, k + 1);
+          chars.push({ c: t.textContent[k], top: r.getClientRects()[0]?.top });
+        }
+      }
+    }
+    const cut = [...chars.map((x) => x.c).join("").matchAll(/\S+@\S+/g)]
+      .filter((m) => {
+        const w = chars.slice(m.index, m.index + m[0].length);
+        return w.some((x, k) => k > 0 && x.top - w[k - 1].top > 4 && !"@.".includes(w[k - 1].c));
+      })
+      .map((m) => m[0]);
     const wide = document.documentElement.scrollWidth - window.innerWidth;
-    return [tall.length ? "heads on two lines: " + tall.join(", ") : "", wide > 1 ? `scrolls sideways by ${wide} px` : ""].filter(Boolean).join("; ");
+    return [broken.length ? "button words broken: " + broken.join(", ") : "", cut.length ? "addresses cut inside a word: " + cut.join(", ") : "", tall.length ? "heads on two lines: " + tall.join(", ") : "", wide > 1 ? `scrolls sideways by ${wide} px` : ""].filter(Boolean).join("; ");
   });
 
 const browser = await chromium.launch({ executablePath: findChromium(), args: ["--no-sandbox"] });

@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
 import { absTime, plural, OPEN_APP } from "../../format";
 import { quotaBytes } from "../../errors";
+import { Email } from "../../email";
 import { remote, toast, useAsync } from "../../store";
 import type { AdminAccount } from "../../adminapi/accounts";
 import type { UpdateChannel } from "../../types";
@@ -175,7 +176,7 @@ export function AccountDetail({ id }: { id: string }) {
           <ul class="plain">
             {a.identities.map((i) => (
               <li key={i.email} class="row" style="padding:4px 0">
-                <span class="wrapany">{i.email}</span>
+                <Email value={i.email} />
                 <span class="muted small">last login <Time ms={i.last_login_at} /></span>
                 <span class="right">
                   <button class="btn sm danger" onClick={() => setDetach(i.email)}>

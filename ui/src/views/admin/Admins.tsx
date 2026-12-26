@@ -1,4 +1,5 @@
 import { useState } from "preact/hooks";
+import { Email } from "../../email";
 import { remote, toast, useAsync } from "../../store";
 import type { AdminEntry } from "../../adminapi/accounts";
 import { ConfirmDialog, ErrorBox, Loading, PageHead, Pill, Time, useAction } from "../../ui";
@@ -35,7 +36,7 @@ export function Admins() {
           <table class="t stackable" aria-label="Admins">
             <thead>
               <tr>
-                <th>Email</th>
+                <th class="col-mail">Email</th>
                 <th>Added</th>
                 <th>Kind</th>
                 <th />
@@ -44,13 +45,17 @@ export function Admins() {
             <tbody>
               {q.data.map((x) => (
                 <tr key={x.email}>
-                  <td data-label="Email" class="wrapany">
-                    <strong>{x.email}</strong>
+                  <td data-label="Email">
+                    <strong>
+                      <Email value={x.email} />
+                    </strong>
                   </td>
                   <td data-label="Added">
                     {x.added_at ? (
                       <>
-                        <Time ms={x.added_at} /> {x.added_by && <span class="muted small">by {x.added_by}</span>}
+                        <Time ms={x.added_at} /> {x.added_by && <span class="muted small">
+                            by <Email value={x.added_by} />
+                          </span>}
                       </>
                     ) : (
                       <span class="muted">server configuration</span>

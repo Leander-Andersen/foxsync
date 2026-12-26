@@ -1,4 +1,5 @@
 import { bytes } from "../../format";
+import { Email } from "../../email";
 import { remote, useAsync } from "../../store";
 import type { AdminAccountRow } from "../../adminapi/accounts";
 import { Empty, ErrorBox, IconChevron, Loading, PageHead, Pill, Spinner, Time } from "../../ui";
@@ -11,8 +12,8 @@ const Emails = ({ list }: { list: string[] }) => (
       <span class="muted">none</span>
     ) : (
       list.map((e) => (
-        <div key={e} class="wrapany">
-          {e}
+        <div key={e}>
+          <Email value={e} />
         </div>
       ))
     )}
@@ -37,7 +38,7 @@ export function Accounts() {
             <thead>
               <tr>
                 <th>Account</th>
-                <th>Emails</th>
+                <th class="col-mail">Emails</th>
                 <th>Devices</th>
                 <th>Profiles</th>
                 <th>Size</th>
@@ -52,7 +53,7 @@ export function Accounts() {
                 <tr key={a.id} class="clickable" data-testid="account-row">
                   <td data-label="Account">
                     <a class="stretch" href={`#/admin/accounts/${a.id}`} title="Open this account">
-                      <strong>{a.name}</strong>
+                      <strong>{a.name.includes("@") ? <Email value={a.name} /> : a.name}</strong>
                     </a>
                   </td>
                   <td data-label="Emails">

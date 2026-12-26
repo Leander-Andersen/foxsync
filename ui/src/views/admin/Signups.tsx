@@ -1,4 +1,5 @@
 import { useState } from "preact/hooks";
+import { Email } from "../../email";
 import { remote, toast, useAsync } from "../../store";
 import type { AdminAccountRow, SignupRequest } from "../../adminapi/accounts";
 import { Dialog, Empty, ErrorBox, Loading, PageHead, Pill, Spinner, Time, useAction } from "../../ui";
@@ -48,7 +49,7 @@ export function Signups() {
           <table class="t stackable" aria-label="Sign-up requests">
             <thead>
               <tr>
-                <th>Email</th>
+                <th class="col-mail">Email</th>
                 <th>Asked</th>
                 <th>Status</th>
                 <th />
@@ -57,8 +58,10 @@ export function Signups() {
             <tbody>
               {q.data.map((s) => (
                 <tr key={s.email}>
-                  <td data-label="Email" class="wrapany">
-                    <strong>{s.email}</strong>
+                  <td data-label="Email">
+                    <strong>
+                      <Email value={s.email} />
+                    </strong>
                   </td>
                   <td data-label="Asked">
                     <Time ms={s.created_at} />
@@ -67,7 +70,7 @@ export function Signups() {
                     <Pill level={s.status === "pending" ? "warn" : s.status === "approved" ? "ok" : "bad"}>{s.status}</Pill>
                     {s.decided_by && (
                       <div class="muted small">
-                        by {s.decided_by} <Time ms={s.decided_at} />
+                        by <Email value={s.decided_by} /> <Time ms={s.decided_at} />
                       </div>
                     )}
                   </td>

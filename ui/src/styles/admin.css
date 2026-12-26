@@ -14,6 +14,12 @@ label.field.admin-pick { display: none; }
   .admin-pick > .input { min-height: 44px; }
 }
 
+/* addresses stay readable: their column gets room before the audit log's details and ids */
+@media (min-width: 641px) { .admin table.t th.col-mail { width: 14rem; } }
+/* cells break between words; only what says so (.wrapany: ids, the log's details) breaks anywhere */
+.admin table.t td { overflow-wrap: break-word; }
+.admin table.t td time { white-space: nowrap; }
+
 /* search field, "50 of 312" foot and account picker */
 .searchbox .row { flex-wrap: nowrap; margin-top: var(--s1); }
 .searchbox .input { flex: 1; min-width: 0; font-weight: 400; }

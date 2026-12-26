@@ -1,5 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import { absTime } from "../../format";
+import { Email } from "../../email";
 import { remote } from "../../store";
 import type { AuditEntry } from "../../adminapi/audit";
 import { Empty, ErrorBox, Loading, PageHead, Spinner, useAction } from "../../ui";
@@ -38,9 +39,9 @@ export function Audit() {
             <thead>
               <tr>
                 <th>When</th>
-                <th>Who</th>
+                <th class="col-mail">Who</th>
                 <th>What</th>
-                <th>Target</th>
+                <th class="col-mail">Target</th>
               </tr>
             </thead>
             <tbody>
@@ -51,15 +52,15 @@ export function Audit() {
                       {absTime(e.at).slice(0, 19)}
                     </time>
                   </td>
-                  <td data-label="Who" class="wrapany">
-                    {e.actor_email ?? "-"}
+                  <td data-label="Who">
+                    {e.actor_email ? <Email value={e.actor_email} /> : "-"}
                   </td>
                   <td data-label="What">
                     <code>{e.action}</code>
                     {e.detail != null && <div class="muted small wrapany">{JSON.stringify(e.detail)}</div>}
                   </td>
-                  <td data-label="Target" class="wrapany">
-                    <span class="small">{e.target ?? "-"}</span>
+                  <td data-label="Target" class={e.target?.includes("@") ? undefined : "wrapany"}>
+                    <span class="small">{e.target?.includes("@") ? <Email value={e.target} /> : (e.target ?? "-")}</span>
                   </td>
                 </tr>
               ))}

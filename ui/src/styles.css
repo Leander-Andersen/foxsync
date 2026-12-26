@@ -90,6 +90,10 @@ a { color: var(--accent); text-underline-offset: 2px; }
 code, .mono { font-family: var(--mono); font-weight: 400; font-size: 0.88em; }
 code { background: var(--surface-2); padding: 0.1em 0.35em; border-radius: 4px; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+/* a button may wrap between words, never inside one */
+button, .btn { overflow-wrap: break-word; }
+/* an address wraps at the <wbr> after its @ and dots (email.tsx), inside a piece only if that alone is too wide */
+.email { overflow-wrap: break-word; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .muted { color: var(--muted); }
 .small { font-size: var(--fs-sm); }
