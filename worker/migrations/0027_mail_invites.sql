@@ -21,3 +21,11 @@ CREATE INDEX invites_mail ON invites (mail_state, mail_next_at);
 CREATE INDEX invites_list ON invites (list_state);
 CREATE INDEX invites_sent ON invites (sent_at);
 CREATE TABLE access_list_removals (email TEXT PRIMARY KEY, requested_at INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
+-- What the invitations keep between runs (one row): the site address that goes into the mail, the leases of the two
+-- jobs, why mail or the login list is held, and the numbers of the last comparison with the list.
+CREATE TABLE invite_state (
+  id INTEGER PRIMARY KEY CHECK (id = 1), origin TEXT,
+  mail_lease INTEGER, mail_stop TEXT, mail_stop_at INTEGER,
+  list_lease INTEGER, list_error TEXT, list_next_at INTEGER, list_used INTEGER, list_missing INTEGER, list_checked_at INTEGER
+);
+INSERT OR IGNORE INTO invite_state (id) VALUES (1);

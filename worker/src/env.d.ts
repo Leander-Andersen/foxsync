@@ -22,6 +22,12 @@ declare namespace Cloudflare {
     BOOTSTRAP_ADMINS?: string;
     /** Secret (wrangler secret put SETTINGS_KEY): 32 random bytes in base64, for stored secrets (secretbox.ts). Optional. */
     SETTINGS_KEY?: string;
+    /** Secrets of the login list (accessList.ts, docs/DEPLOY.md): a token that may edit Zero Trust, the account and the list. Optional. */
+    CF_LIST_TOKEN?: string;
+    CF_ACCOUNT_ID?: string;
+    CF_LIST_ID?: string;
+    /** Local test servers only (ignored where Access protects the site): a made-up Cloudflare on 127.0.0.1. */
+    CF_API_BASE?: string;
   }
 }
 type Env = Cloudflare.Env;

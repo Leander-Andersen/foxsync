@@ -1,0 +1,439 @@
+// Invitations (DESIGN section 100): an administrator names addresses, each gets its account at its first sign-in,
+// without a second approval. An invitation gives an account to the verified address only, once, before it expires, and
+// never administrator rights.
+import { LIST_MAX, listConfig, releaseClosed, runList, nightlyCompare } from "./accessList";
+import type { Actor, UserCtx } from "./auth";
+import { adminAddresses, openSql, readState } from "./inviteState";
+import { mailReady, queueStopped, runMail } from "./inviteQueue";
+import { cursorValues, foldSql, pageOf, parsePage, searchWords } from "./paging";
+import { approveSignup } from "./signups";
+import { HttpError, auditStmt, bad, guard, guardedBatch, json, normalizeEmail, readJson, tryNormalizeEmail, ulid } from "./util";
+
+export const VALID_MS = 30 * 24 * 3600_000;
+const KEEP_CLOSED_MS = 90 * 24 * 3600_000;
+export const RESEND_PAUSE_MS = 3600_000;
+export const MAX_PER_CREATE = 100;
+export const MAX_PER_CHECK = 500;
+
+type InviteRow = {
+  email: string;
+  alias: string | null;
+  name: string | null;
+  created_at: number;
+  created_by: string;
+  expires_at: number;
+  withdrawn_at: number | null;
+  used_at: number | null;
+  mail_state: string;
+  sent_at: number | null;
+  claimed_at: number | null;
+  mail_error: string | null;
+  list_state: string;
+  list_added_by_us: number;
+  alias_added_by_us: number;
+  state: string;
+};
+
+const stateSql = (now: number) =>
+  `CASE WHEN used_at IS NOT NULL THEN 'used' WHEN withdrawn_at IS NOT NULL THEN 'withdrawn' WHEN expires_at <= ?${now} THEN 'expired'
+        WHEN mail_state IN ('queued','sending') THEN 'waiting' WHEN mail_state = 'failed' THEN 'failed' WHEN mail_state = 'sent' THEN 'sent'
+        ELSE 'no_mail' END`;
+export const STATES = ["waiting", "sent", "no_mail", "failed", "used", "withdrawn", "expired"];
+
+/** An open invitation whose address got an account another way is used up. */
+async function markUsed(env: Env): Promise<void> {
+  const now = Date.now();
+  await env.DB.prepare(
+    `UPDATE invites SET used_at = ?1, account_id = i.account_id, mail_state = CASE WHEN mail_state IN ('queued','sending') THEN 'none' ELSE mail_state END
+     FROM identities i WHERE (i.email = invites.email OR i.email = invites.alias) AND ${openSql(1)}`,
+  )
+    .bind(now)
+    .run();
+}
+
+/** GET .../invites?q=&state=&limit=&cursor=, newest first. */
+export async function listInvites(env: Env, url: URL): Promise<Response> {
+  await markUsed(env);
+  const st = url.searchParams.get("state") ?? "all";
+  if (st !== "all" && !STATES.includes(st)) bad("invalid_state");
+  const page = parsePage(url, { max: 200, dflt: 50 });
+  const binds: unknown[] = [Date.now()];
+  const bind = (v: unknown) => `?${binds.push(v)}`;
+  const where = st === "all" ? ["?1 > 0"] : ["?1 > 0", `${stateSql(1)} = ${bind(st)}`];
+  for (const w of searchWords(page.q)) {
+    const p = bind(w);
+    where.push(`instr(${foldSql("email || char(10) || coalesce(alias, '') || char(10) || coalesce(name, '')")}, ${p}) > 0`);
+  }
+  const sql = () => `WHERE ${where.join(" AND ")}`;
+  const count = env.DB.prepare(`SELECT COUNT(*) AS n FROM invites ${sql()}`).bind(...binds);
+  if (page.cursor) {
+    const [at, email] = cursorValues(page.cursor, ["number", "string"]);
+    where.push(`(created_at, email) < (${bind(at)}, ${bind(email)})`);
+  }
+  const list = env.DB.prepare(`SELECT *, ${stateSql(1)} AS state FROM invites ${sql()} ORDER BY created_at DESC, email DESC LIMIT ${bind(page.limit + 1)}`).bind(...binds);
+  const [total, rows, sums] = await env.DB.batch([
+    count,
+    list,
+    env.DB.prepare(
+      `SELECT COALESCE(SUM(mail_state IN ('queued','sending') AND ${openSql(1)}), 0) AS waiting,
+              COALESCE(SUM(mail_state = 'failed' AND ${openSql(1)}), 0) AS failed,
+              COALESCE(SUM(list_state = 'pending' AND withdrawn_at IS NULL), 0) AS list_pending,
+              (SELECT COUNT(*) FROM access_list_removals) AS removals
+         FROM invites`,
+    ).bind(Date.now()),
+  ]);
+  const out = pageOf(rows!.results as InviteRow[], page.limit, (r) => [r.created_at, r.email]);
+  const n = sums!.results[0] as { waiting: number; failed: number; list_pending: number; removals: number };
+  const s = await readState(env);
+  const set = listConfig(env) !== null;
+  return json({
+    invites: out.rows.map((r) => ({
+      email: r.email,
+      alias: r.alias,
+      name: r.name,
+      state: r.state,
+      created_at: r.created_at,
+      created_by: r.created_by,
+      expires_at: r.expires_at,
+      sent_at: r.sent_at,
+      mail_error: r.mail_error,
+      list_pending: set && r.list_state === "pending",
+    })),
+    next_cursor: out.next_cursor,
+    total: (total!.results[0] as { n: number }).n,
+    mail_ready: await mailReady(env),
+    mail_stopped: await queueStopped(env),
+    waiting: n.waiting,
+    failed: n.failed,
+    list: {
+      configured: set,
+      used: set ? s.list_used : null,
+      max: LIST_MAX,
+      missing: set ? s.list_missing : null,
+      pending: set ? n.list_pending : 0,
+      removals: n.removals,
+      last_error: set ? s.list_error : null,
+      checked_at: set ? s.list_checked_at : null,
+    },
+  });
+}
+
+/** What each of the addresses is to this server: all of them in three reads. */
+async function statusOf(env: Env, emails: string[]): Promise<Map<string, "new" | "account" | "signup_pending" | "signup_denied" | "invited">> {
+  const list = JSON.stringify(emails);
+  const [accounts, invited, asked] = await env.DB.batch<{ email: string; status?: string }>([
+    env.DB.prepare("SELECT email FROM identities WHERE email IN (SELECT value FROM json_each(?1))").bind(list),
+    env.DB.prepare(
+      `SELECT email FROM invites WHERE ${openSql(2)} AND email IN (SELECT value FROM json_each(?1))
+       UNION SELECT alias FROM invites WHERE ${openSql(2)} AND alias IN (SELECT value FROM json_each(?1))`,
+    ).bind(list, Date.now()),
+    env.DB.prepare("SELECT email, status FROM signup_requests WHERE status IN ('pending', 'denied') AND email IN (SELECT value FROM json_each(?1))").bind(list),
+  ]);
+  const out = new Map<string, "new" | "account" | "signup_pending" | "signup_denied" | "invited">(emails.map((e) => [e, "new"]));
+  for (const r of asked!.results) out.set(r.email, r.status === "pending" ? "signup_pending" : "signup_denied");
+  for (const r of invited!.results) out.set(r.email, "invited");
+  for (const r of accounts!.results) out.set(r.email, "account");
+  return out;
+}
+
+/** POST .../invites/check {emails}: for the preview of a file. Stores nothing. */
+export async function checkInvites(req: Request, env: Env): Promise<Response> {
+  const body = await readJson(req);
+  if (!Array.isArray(body.emails) || body.emails.length > MAX_PER_CHECK) bad("invalid_emails");
+  const asked = body.emails as unknown[];
+  const known = new Map<string, string>();
+  for (const raw of asked) {
+    if (typeof raw !== "string" || raw.length > 320) bad("invalid_emails");
+    const e = tryNormalizeEmail(raw);
+    if (e) known.set(raw, e);
+  }
+  const status = await statusOf(env, [...new Set(known.values())]);
+  return json(Object.fromEntries((asked as string[]).map((raw) => [raw, known.has(raw) ? status.get(known.get(raw)!)! : "invalid"])));
+}
+
+interface Person {
+  email: string;
+  alias: string | null;
+  name: string | null;
+}
+export type Result = "added" | "approved" | "exists" | "has_account" | "invalid";
+
+function cleanName(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const s = v.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]+/g, " ").trim();
+  return s === "" ? null : [...s].slice(0, 64).join("").trim();
+}
+
+/**
+ * Approving a sign-up request that is already waiting is what approving always does (signups.ts): a new account named as
+ * in the invitation.
+ */
+async function approveWaiting(env: Env, actor: Actor, email: string, name: string | null): Promise<string> {
+  const req = new Request("https://approve.invalid/", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: name ?? email.split("@")[0]!.slice(0, 64) }),
+  });
+  const res = await approveSignup(req, env, { email: actor.label } as UserCtx, email);
+  return ((await res.json()) as { account_id: string }).account_id;
+}
+
+async function rememberOrigin(env: Env, origin: string): Promise<void> {
+  await env.DB.prepare("UPDATE invite_state SET origin = ?1 WHERE id = 1").bind(origin).run();
+}
+
+/**
+ * POST .../invites {people: [{email, alias?, name?}], send_mail}. One result per person; repeating a call changes
+ * nothing.
+ */
+export async function createInvites(req: Request, env: Env, actor: Actor, origin: string): Promise<Response> {
+  const body = await readJson(req);
+  if (!Array.isArray(body.people) || body.people.length < 1 || body.people.length > MAX_PER_CREATE) bad("invalid_people");
+  if (typeof body.send_mail !== "boolean") bad("invalid_send_mail");
+  await releaseClosed(env);
+  await markUsed(env);
+
+  const results: { email: string; result: Result }[] = [];
+  const admins = await adminAddresses(env);
+  const people: (Person & { at: number })[] = [];
+  const taken = new Set<string>();
+  for (const raw of body.people as unknown[]) {
+    const p = (raw ?? {}) as Record<string, unknown>;
+    const given = typeof p.email === "string" ? p.email.slice(0, 320) : "";
+    const email = tryNormalizeEmail(given);
+    let alias = typeof p.alias === "string" && p.alias.trim() !== "" ? tryNormalizeEmail(p.alias) : null;
+    const badAlias = typeof p.alias === "string" && p.alias.trim() !== "" && alias === null;
+    if (alias === email) alias = null;
+    // two addresses of one account: an administrator's next to another would hand that other one their rights
+    const adminPair = email !== null && alias !== null && (admins.has(email) || admins.has(alias));
+    if (!email || badAlias || adminPair) {
+      results.push({ email: given, result: "invalid" });
+    } else if (taken.has(email) || (alias && taken.has(alias))) {
+      results.push({ email, result: "exists" });
+    } else {
+      taken.add(email);
+      if (alias) taken.add(alias);
+      results.push({ email, result: "added" });
+      people.push({ email, alias, name: cleanName(p.name), at: results.length - 1 });
+    }
+  }
+
+  const addresses = [...taken];
+  const status = await statusOf(env, addresses);
+  const mail = body.send_mail && (await mailReady(env));
+  const listed = listConfig(env) !== null;
+  const now = Date.now();
+  const [old, removals] = await env.DB.batch<Record<string, unknown>>([
+    env.DB.prepare(
+      "SELECT * FROM invites WHERE email IN (SELECT value FROM json_each(?1)) OR alias IN (SELECT value FROM json_each(?1))",
+    ).bind(JSON.stringify(addresses)),
+    env.DB.prepare("SELECT email FROM access_list_removals WHERE email IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(addresses)),
+  ]);
+  const oldRows = old!.results as unknown as InviteRow[];
+  // addresses foxsync added to the list and has not taken off: they stay ours
+  const ours = new Set((removals!.results as { email: string }[]).map((r) => r.email));
+  for (const r of oldRows) {
+    if (r.list_added_by_us) ours.add(r.email);
+    if (r.alias_added_by_us && r.alias) ours.add(r.alias);
+  }
+
+  const rows: Record<string, unknown>[] = [];
+  const replaced = new Set<string>();
+  for (const p of people) {
+    const both = [p.email, ...(p.alias ? [p.alias] : [])];
+    const is = both.map((e) => status.get(e)!);
+    if (is.includes("account")) results[p.at]!.result = "has_account";
+    else if (is.includes("invited")) results[p.at]!.result = "exists";
+    else {
+      let account: string | null = null;
+      const waiting = both.find((e) => status.get(e) === "signup_pending");
+      if (waiting) {
+        try {
+          account = await approveWaiting(env, actor, waiting, p.name);
+        } catch (e) {
+          if (!(e instanceof HttpError) || e.status >= 500) throw e;
+          results[p.at]!.result = "has_account";
+          continue;
+        }
+        const other = both.find((e) => e !== waiting);
+        if (other) await env.DB.prepare("INSERT OR IGNORE INTO identities (email, sub, account_id, created_at) VALUES (?1, NULL, ?2, ?3)").bind(other, account, now).run();
+        results[p.at]!.result = "approved";
+      }
+      for (const r of oldRows) if (both.includes(r.email) || (r.alias && both.includes(r.alias))) replaced.add(r.email);
+      rows.push({
+        email: p.email,
+        alias: p.alias,
+        name: p.name,
+        account,
+        used: account ? now : null,
+        mail: mail && !account ? "queued" : "none",
+        list: listed ? "pending" : "off",
+        a: ours.has(p.email) ? 1 : 0,
+        b: p.alias && ours.has(p.alias) ? 1 : 0,
+        id: ulid(now),
+        detail: JSON.stringify({ ...(p.alias ? { alias: p.alias } : {}), mail: mail && !account }),
+      });
+    }
+  }
+
+  if (rows.length) {
+    const data = JSON.stringify(rows);
+    const col = (k: string) => `json_extract(value, '$.${k}')`;
+    const kept = rows.flatMap((r) => [r.email, r.alias]).filter((e) => e !== null);
+    // an old entry of ours under an address that is not invited again goes off the list
+    const dropped = oldRows.filter((r) => replaced.has(r.email)).flatMap((r) => [r.list_added_by_us ? r.email : null, r.alias_added_by_us ? r.alias : null]).filter((e) => e !== null && !kept.includes(e));
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM invites WHERE email IN (SELECT value FROM json_each(?1))").bind(JSON.stringify([...replaced])),
+      env.DB.prepare("INSERT OR IGNORE INTO access_list_removals (email, requested_at) SELECT value, ?2 FROM json_each(?1)").bind(JSON.stringify(dropped), now),
+      env.DB.prepare(
+        `INSERT INTO invites (email, alias, name, created_at, created_by, expires_at, used_at, account_id, mail_state, list_state, list_added_by_us, alias_added_by_us)
+         SELECT ${col("email")}, ${col("alias")}, ${col("name")}, ?2, ?3, ?4, ${col("used")}, ${col("account")}, ${col("mail")}, ${col("list")}, ${col("a")}, ${col("b")}
+           FROM json_each(?1) WHERE true ON CONFLICT DO NOTHING`,
+      ).bind(data, now, actor.label, now + VALID_MS),
+      env.DB.prepare("DELETE FROM access_list_removals WHERE email IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(kept)),
+      env.DB.prepare(
+        `INSERT INTO audit_log (id, at, actor_email, action, target, detail)
+         SELECT ${col("id")}, ?2, ?3, 'invite.create', ${col("email")}, ${col("detail")} FROM json_each(?1)
+          WHERE EXISTS (SELECT 1 FROM invites i WHERE i.email = ${col("email")} AND i.created_at = ?2 AND i.created_by = ?3)`,
+      ).bind(data, now, actor.label),
+    ]);
+    await rememberOrigin(env, origin);
+  }
+  return json({ results });
+}
+
+/** POST .../invites/run: one slice of the list and the mail, for the page that is open. */
+export async function runSlice(env: Env): Promise<Response> {
+  const until = Date.now() + 40_000;
+  await markUsed(env);
+  await runList(env, until, 1);
+  const mail = await runMail(env, until, 1);
+  const n = await env.DB.prepare(
+    "SELECT (SELECT COUNT(*) FROM invites WHERE list_state = 'pending' AND withdrawn_at IS NULL) AS pending, (SELECT COUNT(*) FROM access_list_removals) AS removals",
+  ).first<{ pending: number; removals: number }>();
+  const s = await readState(env);
+  const set = listConfig(env) !== null;
+  return json({
+    ...mail,
+    list: { configured: set, pending: set ? n!.pending : 0, removals: set ? n!.removals : 0, error: set ? s.list_error : null, next_at: set ? s.list_next_at : null },
+  });
+}
+
+/** The background job (jobs.ts). The list comes first: no mail goes out to an address that is not on it yet. */
+export async function runInviteJobs(env: Env, until: number): Promise<void> {
+  await markUsed(env);
+  await runList(env, until);
+  await runMail(env, until);
+  await nightlyCompare(env);
+  await env.DB.prepare("DELETE FROM invites WHERE used_at IS NULL AND (withdrawn_at < ?1 OR expires_at < ?1) AND list_added_by_us = 0 AND alias_added_by_us = 0")
+    .bind(Date.now() - KEEP_CLOSED_MS)
+    .run();
+}
+
+const find = async (env: Env, raw: string): Promise<InviteRow> => {
+  const email = normalizeEmail(raw);
+  const row = await env.DB.prepare(`SELECT *, ${stateSql(2)} AS state FROM invites WHERE email = ?1`).bind(email, Date.now()).first<InviteRow>();
+  if (!row) throw new HttpError(404, "invite_not_found");
+  return row;
+};
+
+/** POST .../invites/:email/resend: the mail once more, and 30 days from now. At most once an hour. */
+export async function resendInvite(env: Env, actor: Actor, raw: string, origin: string): Promise<Response> {
+  await markUsed(env);
+  await releaseClosed(env);
+  const row = await find(env, raw);
+  if (row.state === "used") throw new HttpError(409, "invite_used");
+  if (row.state === "withdrawn") throw new HttpError(409, "invite_withdrawn");
+  if (!(await mailReady(env))) throw new HttpError(409, "mail_not_ready");
+  if (row.state === "waiting") return json({ ok: true });
+  const now = Date.now();
+  if (row.sent_at !== null && now - row.sent_at < RESEND_PAUSE_MS) throw new HttpError(429, "resend_too_soon", { retry_after_ms: RESEND_PAUSE_MS - (now - row.sent_at) });
+  const listed = listConfig(env) !== null;
+  const both = JSON.stringify([row.email, row.alias]);
+  await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE invites SET mail_state = 'queued', mail_tries = 0, mail_next_at = NULL, mail_error = NULL, claimed_at = NULL, expires_at = ?2,
+         list_state = CASE WHEN list_state = 'done' THEN 'done' ELSE ?3 END,
+         list_added_by_us = max(list_added_by_us, EXISTS (SELECT 1 FROM access_list_removals r WHERE r.email = invites.email)),
+         alias_added_by_us = max(alias_added_by_us, EXISTS (SELECT 1 FROM access_list_removals r WHERE r.email = invites.alias))
+       WHERE email = ?1 AND used_at IS NULL AND withdrawn_at IS NULL`,
+    ).bind(row.email, now + VALID_MS, listed ? "pending" : "off"),
+    env.DB.prepare("DELETE FROM access_list_removals WHERE email IN (SELECT value FROM json_each(?1))").bind(both),
+    auditStmt(env, actor.label, "invite.resend", row.email),
+  ]);
+  await rememberOrigin(env, origin);
+  return json({ ok: true });
+}
+
+/** DELETE .../invites/:email: withdraw. */
+export async function withdrawInvite(env: Env, actor: Actor, raw: string): Promise<Response> {
+  await markUsed(env);
+  const row = await find(env, raw);
+  if (row.state === "used") throw new HttpError(409, "invite_used");
+  if (row.state === "withdrawn") return json({ ok: true, changed: false });
+  await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE invites SET withdrawn_at = ?2, mail_state = CASE WHEN mail_state = 'queued' THEN 'none' ELSE mail_state END WHERE email = ?1 AND used_at IS NULL AND withdrawn_at IS NULL",
+    ).bind(row.email, Date.now()),
+    auditStmt(env, actor.label, "invite.withdraw", row.email),
+  ]);
+  await releaseClosed(env);
+  return json({ ok: true, changed: true });
+}
+
+/** POST .../invites/retry: try the mail server and the login list again after they were held. */
+export async function retryHeld(env: Env, actor: Actor): Promise<Response> {
+  await env.DB.batch([
+    env.DB.prepare("UPDATE invite_state SET mail_stop = NULL, list_next_at = NULL, list_error = NULL WHERE id = 1"),
+    auditStmt(env, actor.label, "invite.retry", null),
+  ]);
+  return json({ ok: true });
+}
+
+/**
+ * The first sign-in of an invited address (GET /app/api/session, only for an address without an account). True when an
+ * account was made. Two sign-ins at the same moment make one account: the guard of the second one fails.
+ */
+export async function acceptInvite(env: Env, signedIn: string): Promise<boolean> {
+  const now = Date.now();
+  const inv = await env.DB.prepare(`SELECT email, alias, name FROM invites WHERE (email = ?1 OR alias = ?1) AND ${openSql(2)} ORDER BY email = ?1 DESC LIMIT 1`)
+    .bind(signedIn, now)
+    .first<{ email: string; alias: string | null; name: string | null }>();
+  if (!inv) return false;
+  const accountId = ulid(now);
+  const other = signedIn === inv.email ? inv.alias : inv.email;
+  // never an administrator's address next to somebody else's: their computers would act for the administrator
+  const admins = await adminAddresses(env);
+  const attach = other !== null && !admins.has(other) && !admins.has(signedIn) ? other : null;
+  const name = inv.name ?? inv.email.split("@")[0]!.slice(0, 64);
+  const identity = "INSERT OR IGNORE INTO identities (email, sub, account_id, created_at) VALUES (?1, NULL, ?2, ?3)";
+  try {
+    await guardedBatch(env, [
+      guard(
+        env,
+        `EXISTS (SELECT 1 FROM invites WHERE email = ?1 AND ${openSql(2)}) AND NOT EXISTS (SELECT 1 FROM identities WHERE email IN (?3, ?4))`,
+        inv.email,
+        now,
+        inv.email,
+        inv.alias ?? inv.email,
+      ),
+      env.DB.prepare("INSERT INTO accounts (id, name, created_at) VALUES (?1, ?2, ?3)").bind(accountId, name, now),
+      env.DB.prepare(identity).bind(signedIn, accountId, now),
+      ...(attach ? [env.DB.prepare(identity).bind(attach, accountId, now)] : []),
+      env.DB.prepare(
+        "UPDATE invites SET used_at = ?2, account_id = ?3, mail_state = CASE WHEN mail_state IN ('queued','sending') THEN 'none' ELSE mail_state END WHERE email = ?1",
+      ).bind(inv.email, now, accountId),
+      env.DB.prepare("UPDATE signup_requests SET status = 'approved', decided_at = ?3, decided_by = 'invitation' WHERE email IN (?1, ?2) AND status <> 'approved'").bind(
+        signedIn,
+        attach ?? signedIn,
+        now,
+      ),
+      auditStmt(env, signedIn, "invite.accept", inv.email, { account_id: accountId }),
+    ]);
+  } catch (e) {
+    // somebody was faster (the other tab), or the invitation was withdrawn a moment ago
+    if (e instanceof HttpError && e.code === "conflict_retry") return false;
+    throw e;
+  }
+  return true;
+}
