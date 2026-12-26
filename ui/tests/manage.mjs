@@ -73,6 +73,7 @@ await step("overview: the Refresh button shows an 'Updated hh:mm:ss' stamp and i
   return true;
 });
 await step("overview: the card says 'Last synced hh:mm by <device>' and 'Checked'; the header says when this computer last checked", async () => {
+  await a.getByTestId("toggle-all").or(a.locator("button.ptoggle")).first().click(); // the cards start closed
   const line = await a.getByTestId("head-line").first().innerText();
   const chk = await a.getByTestId("checked-card").first().innerText();
   const top = await a.getByTestId("checked-line").innerText();
@@ -362,6 +363,7 @@ await w.goto(SERVER + "/app/");
 await w.getByRole("heading", { name: "Profiles" }).waitFor();
 await step("web: Refresh button + Updated stamp, per-card 'Last synced ... by ...'", async () => {
   await w.getByTestId("updated-stamp").first().waitFor();
+  await w.getByTestId("toggle-all").or(w.locator("button.ptoggle")).first().click();
   await w.waitForFunction(() => /Updated \d\d:\d\d:\d\d/.test(document.querySelector('[data-testid="updated-stamp"]')?.textContent ?? ""));
   const line = await w.getByTestId("head-line").first().innerText();
   return /Last synced \d\d:\d\d by machine-[AB]/.test(line);

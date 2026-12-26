@@ -35,8 +35,10 @@ is the index of all sections. It grew by release: a later section wins over an e
 | uninstall | `internal/uninstall`, `desktop/install_windows.go`, `cmd/foxsync/uninstall.go`, `localui/uninstall.go`, `ui/src/views/Uninstall.tsx` | 89 |
 | Windows | `internal/platform`, `*_windows.go`, `worker/src/installps.ts` | 52 |
 | Chromium family | `internal/chromium`, `snapshot/chromium.go`, `policy/chromium.go` | 53 |
+| recognising a computer (hardware id, trial: `foxsync hardware`) | `internal/hwid`, `cmd/foxsync/hardware.go` | 0.13 plan, 7 |
 | doctor | `internal/doctor`, `scripts/doctor.sh`, `doctor.ps1` | 60 |
 | GUI (local and web are one program) | `ui/src/views`, `ui/src/backend.ts`; local API `internal/localui/handlers.go` | 25, 62 |
+| the overview: profile cards and their states | `ui/src/views/Overview.tsx`, `ui/src/derive.ts`, `ui/src/styles/overview.css` | 94 |
 | server routes | `worker/src/index.ts`, administration in `worker/src/routes/*.ts`; `do.ts` holds each profile's head | 8, 14 |
 | administration (server, CLI) | `worker/src/{accountsAdmin,signups,admins,devicesAdmin,audit}.ts`; `cmd/foxsync/admin*.go` | 14 |
 | lists, stored secrets, background jobs (0.13) | `worker/src/{paging,secretbox,jobs}.ts` | |

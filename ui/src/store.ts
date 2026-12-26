@@ -190,9 +190,10 @@ export interface Route {
 }
 export function parseHash(): Route {
   const raw = location.hash.replace(/^#/, "") || "/";
-  const [p, q] = raw.split("?");
-  const path = p!.startsWith("/") ? p! : "/" + p;
-  return { path, parts: path.split("/").filter(Boolean), query: new URLSearchParams(q ?? "") };
+  const at = raw.indexOf("?");
+  const p = at < 0 ? raw : raw.slice(0, at);
+  const path = p.startsWith("/") ? p : "/" + p;
+  return { path, parts: path.split("/").filter(Boolean), query: new URLSearchParams(at < 0 ? "" : raw.slice(at + 1)) };
 }
 export function useRoute(): Route {
   const [r, set] = useState<Route>(parseHash());
@@ -202,6 +203,19 @@ export function useRoute(): Route {
     return () => removeEventListener("hashchange", f);
   }, []);
   return r;
+}
+/**
+ * Keeps search text and filters in the address (`#/admin/accounts?q=ann`), so back and reload keep them. An empty value
+ * leaves the address. The current history entry is replaced: typing does not fill the back button.
+ */
+export function setQuery(values: Record<string, string | null | undefined>): void {
+  const { path, query } = parseHash();
+  for (const [k, v] of Object.entries(values)) {
+    if (v) query.set(k, v);
+    else query.delete(k);
+  }
+  const q = query.toString();
+  location.replace("#" + path + (q ? "?" + q : ""));
 }
 export const go = (path: string) => {
   location.hash = path;

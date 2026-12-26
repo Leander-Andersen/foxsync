@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
 import { remote, toast, useAsync } from "../store";
-import type { UpdateChannel, UpdateTargetState } from "../types";
+import type { UpdateTargetState } from "../adminapi/devices";
+import type { UpdateChannel } from "../types";
 import { Banner, ConfirmDialog, ErrorBox, Loading, PageHead, Pill, RefreshBar, useAction } from "../ui";
 
 const adm = () => remote().admin;
@@ -134,8 +135,8 @@ export function UpdateControl() {
             <header>
               <h3>Published versions</h3>
             </header>
-            <div class="card pad">
-              <table class="table" data-testid="published-versions">
+            <div class="card pad scroll-x">
+              <table class="t stackable" aria-label="Published versions" data-testid="published-versions">
                 <thead>
                   <tr>
                     <th>Version</th>
@@ -147,10 +148,10 @@ export function UpdateControl() {
                 <tbody>
                   {d.available.map((v) => (
                     <tr key={v.version}>
-                      <td class="mono">{v.version}</td>
-                      <td>{v.plain ? "release" : "test build"}</td>
-                      <td class="mono">{v.min_version ?? <span class="muted">none</span>}</td>
-                      <td>{v.published_at ? v.published_at.slice(0, 10) : <span class="muted">unknown</span>}</td>
+                      <td class="mono" data-label="Version">{v.version}</td>
+                      <td data-label="Kind">{v.plain ? "release" : "test build"}</td>
+                      <td class="mono" data-label="Oldest rollback">{v.min_version ?? <span class="muted">none</span>}</td>
+                      <td data-label="Published">{v.published_at ? v.published_at.slice(0, 10) : <span class="muted">unknown</span>}</td>
                     </tr>
                   ))}
                 </tbody>

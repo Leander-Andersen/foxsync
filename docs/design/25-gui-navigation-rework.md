@@ -14,7 +14,7 @@ hover, a chevron that turns accent-coloured, and a focus ring drawn on the whole
 (`:has(a.stretch:focus-visible)`), not only around the name. On narrow screens the stacked rows keep the chevron at the
 top right and stay fully tappable.
 
-Where it applies: Overview profile cards; "This computer" local profile rows; Devices rows; Admin account rows;
+Where it applies (the overview cards until 0.13.0, section 94): Overview profile cards; "This computer" local profile rows; Devices rows; Admin account rows;
 Conflicts rows in the web app; the profile header of each Conflicts group in the local app (the group body holds
 checkboxes and diffs, so only the header is the target); the profile rows on a device's page.
 
