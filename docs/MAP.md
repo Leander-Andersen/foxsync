@@ -38,7 +38,7 @@ is the index of all sections. It grew by release: a later section wins over an e
 | doctor | `internal/doctor`, `scripts/doctor.sh`, `doctor.ps1` | 60 |
 | GUI (local and web are one program) | `ui/src/views`, `ui/src/backend.ts`; local API `internal/localui/handlers.go` | 25, 62 |
 | server routes | `worker/src/index.ts`, administration in `worker/src/routes/*.ts`; `do.ts` holds each profile's head | 8, 14 |
-| administration (server, CLI) | `worker/src/{accountsAdmin,signups,admins,devicesAdmin,audit}.ts`; `cmd/foxsync/admin*.go` | 14 |
+| administration (server, CLI) | `worker/src/{accountsAdmin,signups,admins,devicesAdmin,audit,auditActions}.ts`; `cmd/foxsync/admin*.go` | 14, 96 |
 | lists, stored secrets, background jobs (0.13) | `worker/src/{paging,secretbox,jobs}.ts` | |
 | storage limits, retention, cleanup | `worker/src/{quota,retention,gc,prune,fold}.ts` | 32-34 |
 | removing deleted profiles, start over with a new key | `worker/src/{purge,startover}.ts`, `ui/src/views/{RemoveDeleted,NewKey}.tsx` | 93 |
