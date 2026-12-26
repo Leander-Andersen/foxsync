@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { bytes, plural } from "../format";
-import { remote, toast, useAsync } from "../store";
-import { RULE_KEYS } from "../types";
-import type { CleanupResult, RetentionConfig, RetentionDraft, RetentionPreview, RetentionPreviewAccount, RuleKey } from "../types";
-import { Banner, ConfirmDialog, Empty, ErrorBox, Loading, PageHead, Pill, Spinner } from "../ui";
+import { bytes, plural } from "../../../format";
+import { remote, toast, useAsync } from "../../../store";
+import { RULE_KEYS } from "../../../adminapi/backup";
+import type { CleanupResult, RetentionConfig, RetentionDraft, RetentionPreview, RetentionPreviewAccount, RuleKey } from "../../../adminapi/backup";
+import { Banner, ConfirmDialog, Empty, ErrorBox, Loading, PageHead, Pill, Spinner } from "../../../ui";
 
 const adm = () => remote().admin;
 const GIB = 1024 ** 3;
@@ -83,7 +83,7 @@ function draftOf(f: Form, c: RetentionConfig): RetentionDraft | string {
   return { default: { ...(def as RetentionDraft["default"]), limit_bytes: lim }, overrides };
 }
 
-export function Retention() {
+export function Default() {
   const cfgQ = useAsync(() => adm().retention(), []);
   const cfg = cfgQ.data;
   const [form, setForm] = useState<Form | null>(null);

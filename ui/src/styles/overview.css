@@ -1,0 +1,47 @@
+/* Overview: one line per profile, its computers behind it (DESIGN section 94). */
+
+.toolbar > .btn.right { margin-left: auto; }
+
+.pcard .pline { display: grid; grid-template-columns: auto minmax(9rem, 1.2fr) minmax(0, 1.6fr) auto; gap: var(--s1) var(--s3); align-items: center; padding: var(--s2) var(--s4) var(--s2) var(--s2); cursor: pointer; }
+.pcard .pline:hover { background: var(--surface-2); }
+.pcard .pline h3 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.pcard .pline h3 a { color: var(--text); text-decoration: none; font-size: var(--fs-lg); }
+.pcard .pline h3 a:hover { text-decoration: underline; }
+.pcard .ptoggle { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--radius); background: transparent; color: var(--muted); cursor: pointer; }
+.pcard .ptoggle svg { width: 18px; height: 18px; }
+.pcard.open .ptoggle svg { transform: rotate(90deg); }
+.pcard .pstatus { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); min-width: 0; font-size: var(--fs-sm); }
+.pflag { display: inline-flex; align-items: center; gap: var(--s1); font-weight: 500; text-align: left; }
+.pflag svg { width: 16px; height: 16px; flex: none; }
+.pflag.warn { color: var(--warn); }
+.pflag.bad { color: var(--bad); }
+.paway.below { flex-basis: 100%; }
+.pcard .pmeta { display: grid; grid-template-columns: 10rem 7rem 8rem; gap: var(--s3); align-items: center; font-size: var(--fs-sm); color: var(--muted); }
+.pcard .pfams { display: flex; flex-wrap: wrap; gap: 0 var(--s2); }
+.pcard .pfams .chip { font-size: var(--fs-sm); }
+.pcard .ptime { text-align: right; }
+.pcard .pline + div:not([hidden]) > .vrows { border-top: 1px solid var(--border); }
+.pcard footer { align-items: center; }
+
+/* the state and the rest move under the name */
+@media (max-width: 1100px) {
+  .pcard .pline { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .pcard .ptoggle { grid-row: 1 / span 2; }
+  .pcard .pstatus { justify-content: flex-end; text-align: right; }
+  .pcard .pmeta { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 0 var(--s3); }
+}
+
+details.deleted > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; gap: var(--s3); padding-left: var(--s2); color: var(--muted); list-style: none; }
+details.deleted > summary::-webkit-details-marker { display: none; }
+details.deleted .arrow { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; flex: none; }
+details.deleted .arrow svg { width: 18px; height: 18px; }
+details.deleted[open] .arrow svg { transform: rotate(90deg); }
+/* a phone: a short state stays on the name's line; one that does not fit starts under the name */
+@media (max-width: 640px) {
+  .pcard .pline { display: flex; flex-wrap: wrap; position: relative; padding: var(--s2) var(--s3) var(--s2) 52px; min-height: 60px; }
+  .pcard .ptoggle { position: absolute; left: var(--s1); top: var(--s2); }
+  .pcard .pline h3 { flex: 1 1 auto; max-width: 100%; }
+  .pcard .pline .pstatus { flex: 0 1 auto; justify-content: flex-start; text-align: left; }
+  .pcard .pline .pmeta { flex-basis: 100%; }
+  details.deleted > summary { gap: var(--s1); padding-left: var(--s1); }
+}
