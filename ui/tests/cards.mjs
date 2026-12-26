@@ -37,8 +37,8 @@ function findChromium() {
 // ---- the account the page sees ----
 const NOW = Date.now(), MIN = 60_000, DAY = 86_400_000;
 const NAMES = ["Work", "Private", "School", "Shop", "Banking", "Travel", "Family", "Photo club", "Test bench", "Volunteer work for the neighbourhood", "Music", "Archive"];
-const COMPUTERS = ["desktop", "laptop", "old-laptop", "kitchen-computer", "DESKTOP-WORKSHOP-01"];
-const layer = (on) => (on ? { head: "a".repeat(64), last_commit_at: NOW - 60 * MIN, last_commit_device: "laptop", size: 1000, commits: 41 } : { head: null, last_commit_at: null, size: null, commits: 0 });
+const COMPUTERS = ["desktop", "laptop", "shop-computer", "kitchen-computer", "DESKTOP-WORKSHOP-01"];
+const layer = (on) => (on ? { head: "a".repeat(64), last_commit_at: NOW - 2 * MIN, last_commit_device: "laptop", size: 1000, commits: 41 } : { head: null, last_commit_at: null, size: null, commits: 0 });
 const profile = (i, extra = {}) => ({
   id: "p" + i, name: NAMES[i], key_id: "k1", created_at: NOW - 30 * DAY, deleted_at: null, family: "gecko",
   layers: { common: layer(true), firefox: layer(true), waterfox: layer(false), zen: layer(false), chromium: layer(false), chrome: layer(false), brave: layer(false), vivaldi: layer(false), edge: layer(false) },
@@ -46,12 +46,18 @@ const profile = (i, extra = {}) => ({
 });
 const variant = (pid, extra = {}) => ({ profile_id: pid, family: "firefox", local_name: "default", last_push_at: NOW - 2 * MIN, last_apply_at: NOW - 2 * MIN, pending_remote: false, in_use: false, guard: null, conflicts: 0, reported_at: NOW - MIN, ...extra });
 const device = (name, variants, extra = {}) => ({ id: "d-" + name, name, created_at: NOW - 30 * DAY, last_seen_at: NOW - MIN, last_sync_at: NOW - MIN, revoked_at: null, key_ids: ["k1"], has_wrapped_key: true, variants, ...extra });
-function account({ profiles = 0, computers = 1, deleted = 0, conflict = false, stale = false, paused = false, used = 1000 } = {}) {
+/** A computer that has been away: everything it says is as old as its last visit. */
+function goAway(d, days = 21) {
+  const at = NOW - days * DAY - MIN;
+  d.name = "old-" + d.name;
+  Object.assign(d, { last_seen_at: at, last_sync_at: at });
+  for (const v of d.variants) Object.assign(v, { last_push_at: at, last_apply_at: at, reported_at: at });
+}
+function account({ profiles = 0, computers = 1, deleted = 0, conflict = false, away = [], paused = false, used = 1000 } = {}) {
   const live = Array.from({ length: profiles }, (_, i) => profile(i));
   const gone = Array.from({ length: deleted }, (_, i) => profile(11 - i, { deleted_at: NOW - (i + 1) * DAY }));
-  const devices = COMPUTERS.slice(0, computers).map((name, d) =>
-    device(name, live.map((p, i) => variant(p.id, { conflicts: conflict && i === 1 && d === 1 ? 2 : 0 })), stale && d === 2 ? { last_seen_at: NOW - 21 * DAY - MIN } : {}),
-  );
+  const devices = COMPUTERS.slice(0, computers).map((name, d) => device(name, live.map((p, i) => variant(p.id, { conflicts: conflict && i === 1 && d === 1 ? 2 : 0 }))));
+  for (const d of away) goAway(devices[d]);
   return {
     now: NOW, profiles: [...live, ...gone], devices,
     account: { id: "a1", name: "Alice", primary_key_id: "k1", key_ids: ["k1"], sync_settings: { push_every_min: null, poll_every_min: null, paused }, usage: { storage_bytes_used: used, storage_bytes_limit: 1_000_000_000, storage_bytes_overridden: false, commits_today: 1, commits_per_day_limit: 500 } },
@@ -107,11 +113,11 @@ for (const width of [1280, 360]) {
     return (await openCards(p)) === 0 && (await visibleRows(p)) === 0 && (await p.getByTestId("toggle-all").count()) === 0 && !(await sideways(p));
   });
   await step("12 profiles on 5 computers: closed, problems in words, nothing cut, no sideways scrolling", async () => {
-    const p = await open(account({ profiles: 12, computers: 5, conflict: true, stale: true }), { width });
+    const p = await open(account({ profiles: 12, computers: 5, conflict: true, away: [2] }), { width });
     await card(p, "Work").waitFor();
     await shot(p, `twelve-${width}`);
     const line = await card(p, "Private").innerText();
-    if (!line.includes("Conflict on 1 computer") || !line.includes("A computer not seen for 21 days") || line.includes("In sync")) throw new Error(line);
+    if (!line.includes("Conflict on 1 computer") || !line.includes("1 computer away for 21 days") || line.includes("In sync")) throw new Error(line);
     if (!/5 computers/.test(line)) throw new Error(line);
     const c = await cut(p);
     if (c.length) throw new Error("cut: " + c);
@@ -128,6 +134,41 @@ for (const width of [1280, 360]) {
     await shot(p, `conflict-open-${width}`);
     return !(await sideways(p)) && (await cut(p)).length === 0;
   });
+  await step("one computer away: still in sync, said in muted words, not counted as a problem", async () => {
+    const p = await open(account({ profiles: 4, computers: 3, away: [2] }), { width });
+    const c = card(p, "Work");
+    const t = await c.innerText();
+    if (!t.includes("In sync") || !t.includes("1 computer away for 21 days") || (await c.locator(".pflag").count())) throw new Error(t);
+    await shot(p, `away-only-${width}`);
+    await toggle(p, "Work").click();
+    await c.getByText("Not seen for 21 days").waitFor();
+    await shot(p, `away-only-open-${width}`);
+    await p.getByRole("checkbox", { name: "Only those needing attention" }).check();
+    return (await p.locator("article.pcard").count()) === 0 && !(await sideways(p));
+  });
+  await step("away plus a conflict: the conflict is the warning, the away line is below it", async () => {
+    const p = await open(account({ profiles: 4, computers: 4, conflict: true, away: [2, 3] }), { width });
+    const c = card(p, "Private");
+    await c.getByText("2 computers away").waitFor();
+    await shot(p, `away-conflict-${width}`);
+    const flag = await c.locator(".pflag").boundingBox(), note = await c.locator(".paway").boundingBox();
+    if ((await c.locator(".pflag").count()) !== 1 || note.y < flag.y + flag.height - 1) throw new Error("not below");
+    await p.getByRole("checkbox", { name: "Only those needing attention" }).check();
+    return (await p.locator("article.pcard").count()) === 1 && !(await sideways(p)) && (await cut(p)).length === 0;
+  });
+  await step("every computer away: a warning", async () => {
+    const p = await open(account({ profiles: 2, computers: 2, away: [0, 1] }), { width });
+    await card(p, "Work").locator(".pflag.warn", { hasText: "No computer seen for 21 days" }).waitFor();
+    await shot(p, `all-away-${width}`);
+    const t = await card(p, "Work").innerText();
+    return !t.includes("In sync") && (await card(p, "Work").locator(".paway").count()) === 0 && !(await sideways(p));
+  });
+  if (width === 360)
+    await step("360 px: a state under the name starts where the name does", async () => {
+      const p = await open(account({ profiles: 2, computers: 3, away: [2] }), { width });
+      const n = await card(p, "Work").locator("h3").boundingBox(), st = await card(p, "Work").locator(".pstatus").boundingBox();
+      return st.y > n.y + n.height - 1 && Math.abs(st.x - n.x) < 2;
+    });
   await step("a deleted profile: behind a closed line that opens", async () => {
     const p = await open(account({ profiles: 2, computers: 2, deleted: 1 }), { width });
     const box = p.getByTestId("deleted-profiles");

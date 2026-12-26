@@ -1,5 +1,6 @@
 import { absTime, plural } from "../format";
 import { purgeApi } from "../purgeApi";
+import { IconChevron } from "../ui";
 import { isLocal, local, refresh, remote, toast, useAsync } from "../store";
 import type { Overview } from "../types";
 import { RemoveForGood } from "./RemoveDeleted";
@@ -33,7 +34,12 @@ export function DeletedProfiles({ ov, alone = false }: { ov: Overview; alone?: b
   return (
     <section class="block" style="margin-bottom:var(--s5)" aria-label="Deleted profiles" data-testid="deleted-profiles">
       <details class="deleted" open={alone}>
-        <summary data-testid="deleted-summary">{plural(list.length, "deleted profile")}</summary>
+        <summary data-testid="deleted-summary">
+          <span class="arrow">
+            <IconChevron />
+          </span>
+          {plural(list.length, "deleted profile")}
+        </summary>
         <div class="card pad stack">
         <p class="muted small">No longer synced, kept until the day shown.</p>
         {sorted.map((p) => (

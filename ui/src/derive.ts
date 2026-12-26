@@ -115,6 +115,28 @@ export function staleDays(d: DeviceInfo, now = Date.now()): number | null {
   return d.last_seen_at && now - d.last_seen_at > STALE_DAYS * DAY ? Math.floor((now - d.last_seen_at) / DAY) : null;
 }
 
+const computers = (rows: VRow[]) => new Set(rows.map((r) => r.device.id)).size;
+
+/** Days unseen of each computer of the profile that is away. */
+function awayDays(rows: VRow[], now = Date.now()): number[] {
+  const out = new Map<string, number>();
+  for (const r of rows) {
+    const days = staleDays(r.device, now);
+    if (days !== null) out.set(r.device.id, days);
+  }
+  return [...out.values()];
+}
+
+/**
+ * What a card says, without warning, when some but not all of its computers are away. The "need attention" list
+ * already names them. Null when none or all are (all: a state of its own, see cardStates).
+ */
+export function awayNote(rows: VRow[], now = Date.now()): string | null {
+  const away = awayDays(rows, now);
+  if (!away.length || away.length === computers(rows)) return null;
+  return away.length === 1 ? `1 computer away for ${away[0]} days` : `${away.length} computers away`;
+}
+
 /**
  * Everything a closed profile card has to say, worst first. Never empty: "In sync" only when nothing else holds.
  * Built on health(); adds what is not a property of the computers' reports alone.
@@ -134,18 +156,11 @@ export function cardStates(rows: VRow[], p: ProfileInfo, ctx: CardContext = {}):
       label: ctx.paused === "here" ? "Paused on this computer" : "Paused",
       tip: ctx.paused === "here" ? "Nothing is uploaded or downloaded on this computer until you resume." : "Syncing is paused for the whole account.",
     });
-  const stale = new Map<string, number>();
-  for (const r of rows) {
-    const days = staleDays(r.device, ctx.now);
-    if (days !== null) stale.set(r.device.id, days);
-  }
-  if (stale.size) {
-    const days = Math.max(...stale.values());
-    warn.push({
-      level: "warn",
-      label: stale.size === 1 ? `A computer not seen for ${days} days` : `${stale.size} computers not seen for up to ${days} days`,
-      tip: "Changes made there since then are not on the server.",
-    });
+  // one computer that is away is no problem of the profile (awayNote); with all of them away nothing is synced
+  const away = awayDays(rows, ctx.now);
+  if (away.length && away.length === computers(rows)) {
+    const days = Math.min(...away);
+    warn.push({ level: "warn", label: `No computer seen for ${days} days`, tip: "Nothing of this profile is being synced." });
   }
   const h = health(rows, p);
   // conflicts and the wrong browser are counted above

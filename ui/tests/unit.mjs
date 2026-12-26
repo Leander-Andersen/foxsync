@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { fingerprint, fingerprintMatches, sha256 } from "../src/fingerprint.ts";
 import { diffLines, hunks, splitLines } from "../src/diff.ts";
-import { attentionCount, calmLine, cardStates, worstState, missingKeys, problems, sortProfiles, stateInfo, tabTitle, variantState } from "../src/derive.ts";
+import { attentionCount, awayNote, calmLine, cardStates, worstState, missingKeys, problems, sortProfiles, stateInfo, tabTitle, variantState } from "../src/derive.ts";
 import { parseLog, parseLogLine } from "../src/logparse.ts";
 import { friendlyError } from "../src/errors.ts";
 import { resolveWithRetry } from "../src/resolveRetry.ts";
@@ -243,11 +243,28 @@ t("worstState: the worst over all computers, for every pair of states", () => {
   assert.equal(worstState([row("synced", "d1")], p, { paused: "account", now }).label, "Paused");
   assert.equal(worstState([row("synced", "d1")], p, { paused: "here", now }).label, "Paused on this computer");
   assert.equal(worstState([row("synced", "d1")], p, { unlinked: true, now }).label, "Not linked on this computer");
-  const old = { ...row("synced", "d1"), device: dev("d1", now - 21 * 86_400_000) };
-  assert.equal(worstState([old, row("synced", "d2")], p, { now }).label, "A computer not seen for 21 days");
   // no computers
   assert.equal(worstState([], p, { now }).label, "No computer reports it");
   assert.equal(worstState([], { id: "p", name: "Work", layers: { common: { head: null } } }, { now }).label, "Nothing uploaded yet");
+});
+
+t("a computer that is away is no problem unless every computer of the profile is", () => {
+  const p = { id: "p", name: "Work", layers: { common: { head: "h" } } };
+  const now = 100 * 86_400_000;
+  const row = (id, days = 0, conflicts = 0) => ({ device: { id, name: id, last_seen_at: now - days * 86_400_000 }, v: { conflicts, last_push_at: 1 }, state: conflicts ? "conflict" : "synced" });
+  const labels = (rows) => cardStates(rows, p, { now }).map((h) => h.label);
+  // away only
+  assert.deepEqual(labels([row("a", 21), row("b")]), ["In sync"]);
+  assert.equal(awayNote([row("a", 21), row("b")], now), "1 computer away for 21 days");
+  assert.equal(awayNote([row("a", 21), row("b", 30), row("c")], now), "2 computers away");
+  assert.equal(awayNote([row("a"), row("b")], now), null);
+  // away plus a conflict: the problem alone is a state, the note stays
+  assert.deepEqual(labels([row("a", 21), row("b", 0, 1)]), ["Conflict on 1 computer"]);
+  assert.equal(awayNote([row("a", 21), row("b", 0, 1)], now), "1 computer away for 21 days");
+  // all away
+  assert.deepEqual(labels([row("a", 30), row("b", 21)]), ["No computer seen for 21 days"]);
+  assert.equal(worstState([row("a", 21)], p, { now }).level, "warn");
+  assert.equal(awayNote([row("a", 30), row("b", 21)], now), null);
 });
 
 t("cutText never splits an emoji or an accented letter", () => {

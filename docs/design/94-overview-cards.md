@@ -5,8 +5,11 @@ only when opened.
 
 - The line: arrow, name (a link to the profile page), state, browsers, number of computers, last upload.
 - The state is the worst over all computers (`worstState` in `ui/src/derive.ts`), in words with a sign, never colour
-  alone. Every problem that holds is named: conflict, wrong browser, locked here, not linked here, paused, a computer not
+  alone. Every problem that holds is named: conflict, wrong browser, locked here, not linked here, paused, no computer
   seen for 14 days, waiting changes, never uploaded. "In sync" only when none holds.
+- A computer away for 14 days is no problem of a profile while another of its computers is around: a muted line says
+  it ("1 computer away for 21 days"), and it does not count for sorting by status or "needing attention". The list of
+  things that need attention still names the computer. With every computer away the card warns.
 - Full storage concerns the account, not one profile: the website says it above the list (from 95 %), the local app
   keeps its usage-limit banner.
 - The arrow is a `<button aria-expanded aria-controls>`. A click on free space in the line does the same. The whole-card

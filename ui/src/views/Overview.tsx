@@ -1,6 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
-import { calmLine, cardStates, health, liveDevices, sortProfiles, staleDays, stateInfo, variantRows, lastSync, type Health, type Problem, type SortKey, type VRow } from "../derive";
+import { awayNote, calmLine, cardStates, health, liveDevices, sortProfiles, staleDays, stateInfo, variantRows, lastSync, type Health, type Problem, type SortKey, type VRow } from "../derive";
 import { clock, clockSec, plural } from "../format";
 import { quotaBytes } from "../errors";
 import { Banner, Chip, Empty, IconCheck, IconChevron, IconWarn, PageHead, Pill, RefreshBar, Spinner, StatusLine, Time, useAction } from "../ui";
@@ -64,7 +64,7 @@ export function Overview({ problems }: { problems: Problem[] }) {
   const allOpen = shown.length > 0 && shown.every(({ p }) => cards.isOpen(p.id));
   return (
     <>
-      <PageHead title="Profiles" sub="Every logical profile, the browsers it runs in, and where it stands.">
+      <PageHead title="Profiles" sub="Your profiles, the browsers they run in, and whether they are in sync.">
         {isLocal() && (
           <button
             class="btn primary"
@@ -416,6 +416,7 @@ function ProfileCard({ p, rows, states, ov, unlinked, open, toggle }: { p: Profi
   const checked = isLocal() ? ov.checked_at : Math.max(0, ...liveDevices(ov).map((d) => d.last_seen_at ?? 0));
   const computers = new Set(rows.map((r) => r.device.id)).size;
   const body = "pbody-" + p.id;
+  const away = awayNote(rows);
   return (
     <article class={"card pcard" + (open ? " open" : "") + (need ? " needkey" : "")} aria-label={p.name}>
       <header
@@ -437,6 +438,7 @@ function ProfileCard({ p, rows, states, ov, unlinked, open, toggle }: { p: Profi
           {states.map((h) => (
             <CardState key={h.label} h={h} />
           ))}
+          {away && <span class={"paway muted" + (states[0]!.level === "ok" ? "" : " below")}>{away}</span>}
         </span>
         <span class="pmeta">
           <span class="pfams">
