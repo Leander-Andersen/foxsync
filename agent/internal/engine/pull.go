@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"foxsync/internal/diag"
 	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
 )
@@ -19,7 +20,10 @@ type PullResult struct {
 // PullProfile downloads the remote head snapshot of each layer into the local (encrypted)
 // cache and records it as "pulled". Nothing in the profile directory is touched.
 func (e *Engine) PullProfile(ctx context.Context, m state.Mapping) ([]PullResult, error) {
-	return e.pullProfile(ctx, m)
+	start := time.Now()
+	res, err := e.pullProfile(ctx, m)
+	e.diagDone(diag.StepPull, m, start, err, nil)
+	return res, err
 }
 
 func (e *Engine) pullProfile(ctx context.Context, m state.Mapping) ([]PullResult, error) {

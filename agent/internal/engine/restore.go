@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"foxsync/internal/api"
+	"foxsync/internal/diag"
 	"foxsync/internal/discover"
 	"foxsync/internal/fsutil"
 	"foxsync/internal/places"
@@ -86,6 +87,13 @@ type RestoreResult struct {
 // RestoreProfile makes the local profile match the remote head (or a chosen snapshot):
 // refuse if in use, back up first, then materialise common + native.
 func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreOpts) (*RestoreResult, error) {
+	start := time.Now()
+	res, err := e.restoreProfile(ctx, m, o)
+	e.diagDone(diag.StepApply, m, start, err, nil)
+	return res, err
+}
+
+func (e *Engine) restoreProfile(ctx context.Context, m state.Mapping, o RestoreOpts) (*RestoreResult, error) {
 	ctx, unlock, lerr := e.lockProfile(ctx, m)
 	if lerr != nil {
 		return nil, lerr

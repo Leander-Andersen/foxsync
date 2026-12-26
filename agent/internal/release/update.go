@@ -336,11 +336,17 @@ func (u *Updater) Apply(ctx context.Context, m *Manifest, allowDowngrade bool) (
 	if u.pairBroken(m.Version) {
 		// the marker could not be written or a program is gone again (antivirus): reporting "updated" would restart the
 		// daemon into the same repair, forever; as an error it is retried at the next regular check
-		return res, fmt.Errorf("both programs were installed, but the install of %s does not hold (%s or %s missing or not writable; antivirus software may have removed a program)", m.Version, pairMarkerName, platform.GUIName)
+		return res, blocked{fmt.Errorf("both programs were installed, but the install of %s does not hold (%s or %s missing or not writable; antivirus software may have removed a program)", m.Version, pairMarkerName, platform.GUIName)}
 	}
 	res.Updated = true
 	return res, nil
 }
+
+// blocked marks a failure that looks like something removed a program (diagnostics reports it as such).
+type blocked struct{ error }
+
+func (blocked) Blocked() bool   { return true }
+func (b blocked) Unwrap() error { return b.error }
 
 // fetchFile downloads release file name of manifest m into a temp file in dir and checks size, sha256 and magic
 // against the signed manifest. It returns the temp file's name, or removes it and fails.

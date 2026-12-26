@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"foxsync/internal/diag"
 	"foxsync/internal/merge"
 	"foxsync/internal/places"
 	"foxsync/internal/snapshot"
@@ -93,6 +94,13 @@ type TransferResult struct {
 // as conflicts). It backs the profile up first, refuses while the browser has the profile open (ErrInUse) and
 // clears the pending intent when it has finished, so it runs once: afterwards every layer has a base.
 func (e *Engine) FirstTransfer(ctx context.Context, m state.Mapping, intent string) (*TransferResult, error) {
+	start := time.Now()
+	res, err := e.firstTransfer(ctx, m, intent)
+	e.diagDone(diag.StepFirstTransfer, m, start, err, nil)
+	return res, err
+}
+
+func (e *Engine) firstTransfer(ctx context.Context, m state.Mapping, intent string) (*TransferResult, error) {
 	m = e.freshMapping(m)
 	if intent == "" {
 		intent = m.FirstTransfer

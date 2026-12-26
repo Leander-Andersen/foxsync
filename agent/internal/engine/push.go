@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"foxsync/internal/api"
+	"foxsync/internal/diag"
 	"foxsync/internal/discover"
 	"foxsync/internal/merge"
 	"foxsync/internal/policy"
@@ -106,7 +107,10 @@ func joinComma(p []string) string {
 
 // PushProfile snapshots the local profile and commits every changed layer.
 func (e *Engine) PushProfile(ctx context.Context, m state.Mapping) ([]LayerResult, error) {
-	return e.pushProfile(ctx, m)
+	start := time.Now()
+	res, err := e.pushProfile(ctx, m)
+	e.diagDone(diag.StepPush, m, start, err, res)
+	return res, err
 }
 
 func (e *Engine) pushProfile(ctx context.Context, m state.Mapping) ([]LayerResult, error) {

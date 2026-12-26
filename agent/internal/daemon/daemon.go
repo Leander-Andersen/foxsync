@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"foxsync/internal/api"
+	"foxsync/internal/diag"
 	"foxsync/internal/discover"
 	"foxsync/internal/engine"
 	"foxsync/internal/extcompat"
@@ -293,6 +294,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 			}
 		}
 	wait:
+		d.diagSend(ctx)
 		before := d.wall() // the wall clock: the monotonic one stands still while the computer sleeps
 		select {
 		case <-stopping:
@@ -547,6 +549,7 @@ func (d *Daemon) engine(ctx context.Context) *engine.Engine {
 			return nil
 		}
 		d.noteLogin(err)
+		d.diagFailed(diag.StepStart, err)
 		if d.eng != nil {
 			return d.eng // keep the old engine, policy refresh failed
 		}
@@ -620,6 +623,9 @@ func (d *Daemon) setDisabled(err error) {
 
 // noteLogin tells the tray whether the server still accepts this computer. Other errors say nothing about that.
 func (d *Daemon) noteLogin(err error) {
+	if api.IsRejected(err) {
+		d.diagFailed(diag.StepLogin, err)
+	}
 	if err == nil || api.IsRejected(err) {
 		_ = d.St.SetRejected(err != nil)
 	}
@@ -863,6 +869,7 @@ func (d *Daemon) handle(ctx context.Context, e *engine.Engine, m state.Mapping) 
 			return
 		}
 		if !time.Now().Before(w.nextTry) {
+			d.diagFailed(diag.StepKey, err)
 			d.fail(w, m, "key lookup", err)
 		}
 		return
@@ -912,6 +919,7 @@ func (d *Daemon) handle(ctx context.Context, e *engine.Engine, m state.Mapping) 
 			w.lastPoll = now
 			moved, err := d.headsMoved(ctx, e, m)
 			if err != nil {
+				d.diagFailed(diag.StepSync, err)
 				d.fail(w, m, "poll", err)
 				return
 			}
@@ -1358,6 +1366,7 @@ func (d *Daemon) maybeUpdate(ctx context.Context, e *engine.Engine) {
 		d.log("info", "self-update is disabled: the release signing key is not configured in this build")
 		d.Opt.AutoUpdate = nil // nothing can change until a new binary is installed
 	case err != nil:
+		d.diagFailed(diag.StepUpdateInstall, err)
 		d.log("warn", "update check failed", "err", err)
 	case updated:
 		_ = d.St.SetPendingUpdate(nil)
@@ -1401,6 +1410,7 @@ func (d *Daemon) checkOnly(ctx context.Context, eff state.AutoUpdate) {
 		d.log("info", "self-update is disabled: the release signing key is not configured in this build")
 		d.Opt.AutoUpdate = nil
 	case err != nil:
+		d.diagFailed(diag.StepUpdateCheck, err)
 		d.log("warn", "update check failed", "err", err)
 	case newer && d.exeReplaced():
 		// a newer binary was installed meanwhile (`foxsync update`, a package): the note would be stale, and the
