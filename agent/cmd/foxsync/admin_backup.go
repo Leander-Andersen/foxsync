@@ -26,13 +26,14 @@ const backupUsage = `usage: foxsync admin backup <command>
   groups                                the groups, what each keeps and how many are in it
   show <group>                          one group and who is in it
   profiles [search]                     synced profiles and where their rules come from
-  add <group> [--account A]... [--profile P]... [--clear-own] [--yes]
-  remove <group> [--account A]... [--profile P]... [--yes]
-  changes                               changes that can still be taken back
-  cancel <change id>                    take one back (within a day)
+  add <group> [--account A]... [--profile P]... [--clear-own] [--confirm CODE]
+  remove <group> [--account A]... [--profile P]... [--confirm CODE]
+  changes                               changes that still wait
+  cancel <change id> [--confirm CODE]   take one back (within a day)
 
-A group, account or profile is named by its id or its exact name, an account also by an address. --yes: go on although
-old versions will be deleted. Every command has --json. Groups are made and changed on the website, under Admin.
+A group, account or profile is named by its id or its exact name, an account also by an address. A command that would
+delete old versions changes nothing and says how many, with a code: run it again with --confirm CODE to go on. Every
+command has --json. Groups are made and changed on the website, under Admin.
 `
 
 type ruleSet struct {
@@ -177,7 +178,7 @@ func cmdAdminBackup(ctx context.Context, e *engine.Engine, args []string, out io
 	fs.Var(&accounts, "account", "an account (id, name or address)")
 	fs.Var(&profiles, "profile", "a synced profile (id or name)")
 	clearOwn := fs.Bool("clear-own", false, "add: remove the accounts' own rules, so that the group's apply")
-	yes := fs.Bool("yes", false, "go on although old versions will be deleted")
+	confirm := fs.String("confirm", "", "go on: the code of the refusal, which says how many versions go")
 	asJSON := fs.Bool("json", false, "print JSON")
 	pos, err := parse(fs, args)
 	if err != nil {
@@ -296,7 +297,7 @@ func cmdAdminBackup(ctx context.Context, e *engine.Engine, args []string, out io
 			}
 		}
 		change := map[string]any{"kind": "members", "id": g.ID, verb + "_accounts": ids["accounts"], verb + "_profiles": ids["profiles"], "clear_own": *clearOwn && verb == "add"}
-		return changeMembersCLI(ctx, e, g, change, *yes, *asJSON, out)
+		return changeMembersCLI(ctx, e, g, change, *confirm, *asJSON, out)
 	case "changes":
 		var l struct {
 			Changes []struct {
@@ -307,6 +308,7 @@ func cmdAdminBackup(ctx context.Context, e *engine.Engine, args []string, out io
 				Action   string `json:"action"`
 				Name     string `json:"name"`
 				Accounts int    `json:"accounts"`
+				Cancel   bool   `json:"can_cancel"`
 			} `json:"changes"`
 		}
 		if err := e.API.BackupGet(ctx, "changes", &l); err != nil {
@@ -320,7 +322,11 @@ func cmdAdminBackup(ctx context.Context, e *engine.Engine, args []string, out io
 		}
 		at := func(ms int64) string { return time.UnixMilli(ms).Format("2006-01-02 15:04") }
 		for _, c := range l.Changes {
-			fmt.Fprintf(out, "%s  %s by %s: %s (%s), %d account(s); nothing is deleted before %s\n", c.ID, at(c.At), c.Actor, c.Name, c.Action, c.Accounts, at(c.Until))
+			note := ""
+			if !c.Cancel {
+				note = " (cannot be taken back)"
+			}
+			fmt.Fprintf(out, "%s  %s by %s: %s (%s), %d account(s); the rules from before go on until %s%s\n", c.ID, at(c.At), c.Actor, c.Name, c.Action, c.Accounts, at(c.Until), note)
 		}
 		return nil
 	case "cancel":
@@ -331,14 +337,15 @@ func cmdAdminBackup(ctx context.Context, e *engine.Engine, args []string, out io
 		if !ulidRe.MatchString(id) {
 			return usageErr("%q is not the id of a change", id)
 		}
-		var r map[string]any
-		if err := e.API.BackupPost(ctx, "changes/"+id+"/cancel", map[string]any{}, &r); err != nil {
+		var saved savedChange
+		if err := e.API.BackupPost(ctx, "changes/"+id+"/cancel", confirmBody(map[string]any{}, *confirm), &saved); err != nil {
 			return explainBackupErr(err)
 		}
 		if *asJSON {
-			return printJSON(r)
+			return printJSON(saved)
 		}
 		fmt.Fprintln(out, "taken back: what was there before applies again")
+		saved.printWait(out)
 		return nil
 	}
 	return usageErr("there is no command %q (foxsync admin backup lists them)", verb)
@@ -351,53 +358,36 @@ func limitText(l *int64) string {
 	return fmt.Sprintf(", storage limit %.1f GiB", float64(*l)/(1<<30))
 }
 
-// changeMembersCLI counts what the change would delete, and saves it when that is nothing or the person said --yes.
-func changeMembersCLI(ctx context.Context, e *engine.Engine, g backupGroup, change map[string]any, yes, asJSON bool, out io.Writer) error {
-	var first struct {
-		Affected []string `json:"affected"`
-		Tightens bool     `json:"tightens"`
+// confirmBody adds the yes to a request, when the person gave the code of a refusal.
+func confirmBody(body map[string]any, confirm string) map[string]any {
+	if confirm != "" {
+		body["accept_deletions"], body["confirm"] = true, confirm
 	}
-	if err := e.API.BackupPost(ctx, "preview", map[string]any{"change": change}, &first); err != nil {
-		return explainBackupErr(err)
+	return body
+}
+
+type savedChange struct {
+	Affected int    `json:"affected"`
+	Until    *int64 `json:"hold_until"`
+	ChangeID string `json:"change_id"`
+}
+
+func (s savedChange) printWait(out io.Writer) {
+	if s.Until != nil {
+		fmt.Fprintf(out, "Until %s the rules from before go on. To take it back until then: foxsync admin backup cancel %s\n", time.UnixMilli(*s.Until).Format("2006-01-02 15:04"), s.ChangeID)
 	}
-	versions, bytes, hit := 0, int64(0), 0
-	for i := 0; i < len(first.Affected); i += 5 {
-		var p struct {
-			Accounts []struct {
-				New   int   `json:"new_versions"`
-				Bytes int64 `json:"bytes"`
-			} `json:"accounts"`
-		}
-		if err := e.API.BackupPost(ctx, "preview", map[string]any{"change": change, "accounts": first.Affected[i:min(i+5, len(first.Affected))]}, &p); err != nil {
-			return explainBackupErr(err)
-		}
-		for _, a := range p.Accounts {
-			versions += a.New
-			if a.New > 0 {
-				hit++
-				bytes += a.Bytes
-			}
-		}
-	}
-	warning := fmt.Sprintf("this deletes %d old version(s) in %d of %d account(s) and frees up to %.1f MiB, from tomorrow", versions, hit, len(first.Affected), float64(bytes)/(1<<20))
-	if versions == 0 {
-		warning = "this keeps fewer versions: nothing stored now goes, later versions are deleted sooner"
-	}
-	if (first.Tightens || versions > 0) && !yes {
-		return errors.New(warning + ". Nothing was changed; to go on, run it again with --yes")
-	}
-	body := map[string]any{"accept_deletions": yes}
+}
+
+// changeMembersCLI saves the change. The server refuses one that deletes more until it gets the code of that refusal.
+func changeMembersCLI(ctx context.Context, e *engine.Engine, g backupGroup, change map[string]any, confirm string, asJSON bool, out io.Writer) error {
+	body := map[string]any{}
 	for k, v := range change {
 		if k != "kind" && k != "id" {
 			body[k] = v
 		}
 	}
-	var saved struct {
-		Affected int    `json:"affected"`
-		Until    *int64 `json:"hold_until"`
-		ChangeID string `json:"change_id"`
-	}
-	if err := e.API.BackupPost(ctx, "groups/"+g.ID+"/members", body, &saved); err != nil {
+	var saved savedChange
+	if err := e.API.BackupPost(ctx, "groups/"+g.ID+"/members", confirmBody(body, confirm), &saved); err != nil {
 		return explainBackupErr(err)
 	}
 	if asJSON {
@@ -406,10 +396,20 @@ func changeMembersCLI(ctx context.Context, e *engine.Engine, g backupGroup, chan
 		return nil
 	}
 	fmt.Fprintf(out, "saved: group %s, %d account(s) affected\n", g.Name, saved.Affected)
-	if saved.Until != nil {
-		fmt.Fprintf(out, "%s.\nNothing is deleted before %s. To take it back until then: foxsync admin backup cancel %s\n", warning, time.UnixMilli(*saved.Until).Format("2006-01-02 15:04"), saved.ChangeID)
-	}
+	saved.printWait(out)
 	return nil
+}
+
+// wouldDelete is the refusal in words: what goes, and how to say yes to that.
+func wouldDelete(ae *api.APIError) error {
+	what := "this would delete old versions (too many accounts to count how many)"
+	switch {
+	case ae.Versions != nil && *ae.Versions > 0:
+		what = fmt.Sprintf("this deletes %d old version(s), from tomorrow", *ae.Versions)
+	case ae.Versions != nil:
+		what = "this keeps fewer versions: nothing stored now goes, later versions are deleted sooner"
+	}
+	return fmt.Errorf("%s. Nothing was changed; to go on, run it again with --confirm %s", what, ae.Confirm)
 }
 
 func explainBackupErr(err error) error {
@@ -417,10 +417,14 @@ func explainBackupErr(err error) error {
 	if !errors.As(err, &ae) {
 		return err
 	}
+	if ae.Code == "would_delete" && ae.Confirm != "" {
+		return wouldDelete(ae)
+	}
 	text, ok := map[string]string{
 		"forbidden":         "only an administrator's computers can do this; use the website (Admin) or a computer of an administrator's account",
 		"not_found":         "this server is older than backup groups: update it first",
-		"would_delete":      "this would delete old versions. Nothing was changed; to go on, run it again with --yes",
+		"cannot_cancel":     "a merge of accounts cannot be taken back",
+		"newer_rules":       "a newer foxsync set the backup rules; nothing is cleaned up until this server is updated",
 		"changed_meanwhile": "something was changed meanwhile, so nothing was done. Look again and retry",
 		"too_late":          "the day in which this change could be taken back is over",
 		"already_cancelled": "this change was taken back already",
