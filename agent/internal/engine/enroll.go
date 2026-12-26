@@ -150,7 +150,7 @@ func enrollOnce(ctx context.Context, client *api.Client, name string, ident *age
 				interval = time.Duration(hint) * time.Second
 			}
 		case api.IsBlocked(err):
-			return nil, errBlocked
+			return nil, blockedErr(start.UserCode)
 		case api.IsStatus(err, 403):
 			return nil, errors.New("enrollment was denied")
 		case api.IsStatus(err, 410):

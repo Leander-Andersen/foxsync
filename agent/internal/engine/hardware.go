@@ -10,17 +10,25 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync/atomic"
 	"time"
 
 	"foxsync/internal/api"
 	"foxsync/internal/hwid"
+	"foxsync/internal/textsafe"
 )
 
 // errBlocked is what a person reads on a computer an administrator blocked.
 var errBlocked = errors.New("an administrator has blocked this computer. It cannot be connected; ask your administrator")
+
+// blockedErr adds the code the administrator finds this refusal by. It says nothing about what was recognised.
+func blockedErr(code string) error {
+	return fmt.Errorf("%w, and give them the code %s and the time", errBlocked, textsafe.Clean(code))
+}
 
 const (
 	hardwareScanWait = 10 * time.Second // a driver that does not answer must not hold up enrolling
@@ -29,10 +37,17 @@ const (
 
 var saltRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// scanning holds while a scan runs: one that hangs cannot be stopped, and another must not be started beside it.
+var scanning atomic.Bool
+
 func readHardware(ctx context.Context, salt string) (api.Hardware, error) {
+	if !scanning.CompareAndSwap(false, true) {
+		return api.Hardware{}, errors.New("an earlier reading of the hardware has not ended")
+	}
 	done := make(chan api.Hardware, 1)
 	failed := make(chan error, 1)
 	go func() {
+		defer scanning.Store(false)
 		c, err := hwid.Scan()
 		if err != nil {
 			failed <- err
@@ -53,16 +68,25 @@ func readHardware(ctx context.Context, salt string) (api.Hardware, error) {
 	}
 }
 
-// enrollHardware sends the parts while the enrollment waits, before anybody can approve it. Errors are dropped: an
-// enrollment without parts is a normal one, and the daemon sends them later.
+// enrollHardware sends the parts while the enrollment waits, before anybody can approve it, and tries three times.
+// Errors are dropped: an enrollment without parts is a normal one, the approver is told, and the daemon sends them
+// later.
 func enrollHardware(ctx context.Context, client *api.Client, start *api.EnrollStart) {
 	if !saltRE.MatchString(start.HWSalt) {
 		return
 	}
 	cctx, cancel := context.WithTimeout(ctx, 2*hardwareScanWait)
 	defer cancel()
-	if hw, err := readHardware(cctx, start.HWSalt); err == nil {
-		_ = client.EnrollHardware(cctx, start.DeviceCode, hw)
+	hw, err := readHardware(cctx, start.HWSalt)
+	if err != nil {
+		return
+	}
+	for try := 1; client.EnrollHardware(cctx, start.DeviceCode, hw) != nil && try < 3; try++ {
+		select {
+		case <-cctx.Done():
+			return
+		case <-time.After(time.Duration(try) * 300 * time.Millisecond):
+		}
 	}
 }
 

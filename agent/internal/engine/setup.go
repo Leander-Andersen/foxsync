@@ -483,7 +483,7 @@ func (o *Onboarding) enroll(ctx context.Context, base *url.URL, name string) err
 			o.set(func(i *OnboardInfo) {
 				i.State, i.Blocked, i.Message = "denied", true, "An administrator has blocked this computer. It cannot be connected."
 			})
-			return errBlocked
+			return blockedErr(start.UserCode)
 		case api.IsStatus(err, 403):
 			o.set(func(i *OnboardInfo) { i.State, i.Message = "denied", "The enrollment was denied." })
 			return errors.New("enrollment was denied")
