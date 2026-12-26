@@ -121,12 +121,15 @@ func TestDiagConflictCountedOnceAndFirstUploadNotSlow(t *testing.T) {
 	if err := b.e.St.SaveConflictRules(map[string]string{"pref": "ask"}); err != nil {
 		t.Fatal(err)
 	}
-	moved := false
+	commits := 0
 	w.srv.setFail(func(rw http.ResponseWriter, r *http.Request) bool {
-		if moved || !strings.HasSuffix(r.URL.Path, "/commits") {
+		if !strings.HasSuffix(r.URL.Path, "/common/commits") {
 			return false
 		}
-		moved = true // somebody else committed meanwhile: the merge starts over
+		// the first is refused because the head moved, and the merge follows; the merge's own commit finds it moved again
+		if commits++; commits != 2 {
+			return false
+		}
 		p := strings.Split(r.URL.Path, "/")
 		rw.WriteHeader(409)
 		json.NewEncoder(rw).Encode(map[string]any{"error": "head_moved", "head": w.srv.heads[p[3]+"/"+p[5]]})
@@ -136,7 +139,7 @@ func TestDiagConflictCountedOnceAndFirstUploadNotSlow(t *testing.T) {
 		t.Fatal(o.Err)
 	}
 	got := reported(t, b.e)
-	if !moved || !slices.Contains(got, "merge:conflict:1") {
-		t.Errorf("restarted %v, reported %v", moved, got)
+	if commits < 3 || !slices.Contains(got, "merge:conflict:1") {
+		t.Errorf("%d commits, reported %v", commits, got)
 	}
 }
