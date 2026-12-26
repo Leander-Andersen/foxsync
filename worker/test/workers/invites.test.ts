@@ -26,6 +26,8 @@ const cf = {
   status: 200,
   /** items per page of the answer */
   perPage: 1000,
+  /** runs while a change is under way at Cloudflare */
+  during: null as null | (() => Promise<unknown>),
 };
 const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(String(input));
@@ -44,6 +46,7 @@ const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       expect(a.description).toBeUndefined();
       cf.items.push(a.value);
     }
+    await cf.during?.();
     return Response.json({ success: true, result: {} });
   }
   const page = Number(url.searchParams.get("page") ?? "1");
@@ -90,6 +93,7 @@ beforeEach(async () => {
   cf.calls = [];
   cf.status = 200;
   cf.perPage = 1000;
+  cf.during = null;
   setListFetchForTests(fakeFetch);
   fakeMail();
   await db().batch([
@@ -393,6 +397,26 @@ describe("login list", () => {
     for (const c of cf.calls) expect((c.body?.append ?? []).length).toBeLessThanOrEqual(50);
     expect((await one("SELECT list_added_by_us AS a FROM invites WHERE email = 'byhand@example.org'")).a).toBe(0);
     expect((await one("SELECT COUNT(*) AS n FROM invites WHERE list_added_by_us = 1 AND alias_added_by_us = 1")).n).toBe(30);
+  });
+
+  it("copes with an invitation that lost one of its two addresses, also while it is being added", async () => {
+    await mailSetUp();
+    // deleting an account takes only that person's address away: the second one, or the whole invitation
+    await invite([{ email: "stays@example.org", alias: "goes@example.org" }, { email: "gone@example.org" }], withList());
+    cf.during = async () => {
+      cf.during = null;
+      await q("UPDATE invites SET alias = NULL WHERE email = 'stays@example.org'").run();
+      await q("DELETE FROM invites WHERE email = 'gone@example.org'").run();
+    };
+    await run(withList());
+    await run(withList());
+    expect(cf.items).toEqual(["stays@example.org"]);
+    expect((await all("SELECT 1 FROM access_list_removals")).length).toBe(0);
+    expect(sent().map((m) => m.to)).toEqual(["stays@example.org"]);
+    expect(sent()[0]!.text).not.toContain("goes@example.org");
+    expect((await list("", withList())).invites.map((i: any) => [i.email, i.alias])).toEqual([["stays@example.org", null]]);
+    const session = await jsonOf(await call("/app/api/session", { as: "stays@example.org" }, withList()));
+    expect(session.account).not.toBeNull();
   });
 
   it("takes off only what it added, when withdrawn or expired, and nothing that is still needed", async () => {

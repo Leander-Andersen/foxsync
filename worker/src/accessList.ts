@@ -161,6 +161,13 @@ async function syncSlice(env: Env, cfg: Config): Promise<"more" | "done"> {
        FROM (SELECT json_extract(value, '$.email') AS email, json_extract(value, '$.a') AS a, json_extract(value, '$.b') AS b FROM json_each(?1)) AS j
        WHERE invites.email = j.email`,
     ).bind(JSON.stringify(done)),
+    // an address whose invitation lost it during the call (deleting an account) would stay on the list, unknown to
+    // anybody: queued to be taken off, where whoever still needs it keeps it
+    env.DB.prepare(
+      `INSERT OR IGNORE INTO access_list_removals (email, requested_at)
+       SELECT j.value, ?2 FROM json_each(?1) AS j
+        WHERE NOT EXISTS (SELECT 1 FROM invites i WHERE i.email = j.value OR i.alias = j.value)`,
+    ).bind(JSON.stringify(append), Date.now()),
     env.DB.prepare("UPDATE invite_state SET list_used = ?1, list_error = ?2, list_next_at = ?3 WHERE id = 1").bind(
       there.size - remove.length + append.length,
       full ? "list_full" : null,

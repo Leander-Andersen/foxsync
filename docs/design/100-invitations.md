@@ -25,6 +25,8 @@ forwarded header), stored with the invitations. Limits are those of section 98 (
   every change, to know what is there and how many of the 1,000 places are free.
 - Only entries foxsync added are taken off by itself (withdrawn, expired, deleted account: `access_list_removals`), and
   never one that an account, an open invitation or an administrator needs.
+- An invitation may be left with one of its two addresses (account deletion). An address whose invitation lost it while
+  it was being added is queued to be taken off again.
 - By hand, only entries foxsync knows nothing about can be removed (hold button).
 - A failure is stored as a kind (token refused, list not found, rate limited, unreachable, refused, full), never
   Cloudflare's text, and the list is left alone for 1 to 10 minutes.
