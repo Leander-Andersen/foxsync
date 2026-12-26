@@ -246,7 +246,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 	// everything printed may contain names and messages from the server: no control sequences reach the terminal
 	out, errw = &textsafe.Writer{W: out}, &textsafe.Writer{W: errw}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
-		fmt.Fprint(out, usage)
+		fmt.Fprint(out, generalUsage())
 		return nil
 	}
 	cmd, rest := args[0], args[1:]
@@ -264,6 +264,8 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return cmdDoctor(ctx, st, rest, out, errw)
 	}
 	switch cmd {
+	case "admin":
+		return cmdAdmin(ctx, st, rest, out, errw)
 	case "uninstall":
 		return cmdUninstall(ctx, st, rest, in, out)
 	case "update":
@@ -729,7 +731,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		}
 		return err
 	}
-	fmt.Fprint(errw, usage)
+	fmt.Fprint(errw, generalUsage())
 	return usageErr("unknown command %q", cmd)
 }
 

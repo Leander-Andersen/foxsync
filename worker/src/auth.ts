@@ -79,6 +79,14 @@ export interface AccountInfo {
   primary_key_id: string | null;
   disabled: boolean;
 }
+
+/**
+ * Who does an administrator's action, so that the website's route and the CLI's route call the same function.
+ * `label` goes into the audit log: the address on the website, `device:<address>` from a computer (requireAdminDevice
+ * returns the address).
+ */
+export type Actor = { label: string; email: string };
+
 export interface UserCtx {
   email: string;
   account: AccountInfo | null;
