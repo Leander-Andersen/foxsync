@@ -3,14 +3,19 @@
 // administrator. No answer, audit line or error carries a hardware hash.
 import { revokeDevice, type Actor } from "./auth";
 import {
+  MATCHES,
   blockable,
   blocksSharing,
+  bumpGen,
   commonHashes,
   compare,
   countParts,
   currentKey,
   partsOfDevices,
+  refreshMatches,
+  refusals,
   type HwValue,
+  type Match,
 } from "./hardware";
 import { cursorValues, foldSql, pageOf, parsePage, searchWords, type CursorType } from "./paging";
 import { HttpError, ULID_RE, auditStmt, bad, json, parseUlid, readJson, ulid } from "./util";
@@ -37,6 +42,7 @@ interface DeviceRow {
   created_at: number;
   revoked_at: number | null;
   blocked: number;
+  matches: number;
   known: number;
   hardware_state: string | null;
 }
@@ -49,8 +55,10 @@ const columns = (key: string) =>
   `d.id AS id, d.name AS name, d.account_id AS account_id, a.name AS account_name,
    (SELECT json_group_array(email) FROM identities i WHERE i.account_id = d.account_id) AS emails,
    d.agent_version AS agent_version, d.last_seen_at AS last_seen_at, d.created_at AS created_at, d.revoked_at AS revoked_at,
-   ${BLOCKED} AS blocked, ${known(key)} AS known, d.hardware_state AS hardware_state`;
+   ${BLOCKED} AS blocked, ${MATCHES(key)} AS matches, ${known(key)} AS known, d.hardware_state AS hardware_state`;
 const FROM = "FROM devices d LEFT JOIN accounts a ON a.id = d.account_id";
+/** A connected computer that has the hardware of a blocked one. */
+const INSIDE = (key: string) => `d.revoked_at IS NULL AND NOT ${BLOCKED} AND ${MATCHES(key)}`;
 
 function emails(json: string | null): string[] {
   try {
@@ -89,7 +97,7 @@ export async function listDevicesAdmin(env: Env, url: URL, caller: Caller): Prom
     if (v !== "" && !allowed.includes(v)) bad("invalid_filter");
     return v;
   };
-  const state = param("state", ["connected", "revoked", "blocked", "stale"]);
+  const state = param("state", ["connected", "revoked", "blocked", "stale", "matches_block"]);
   const hardware = param("hardware", ["known", "virtual", "none"]);
   const sort = SORTS[(param("sort", ["seen", "name", "person"]) || "seen") as Sort];
   const version = url.searchParams.get("version") ?? "";
@@ -104,6 +112,7 @@ export async function listDevicesAdmin(env: Env, url: URL, caller: Caller): Prom
   if (state === "connected") where.push("d.revoked_at IS NULL");
   if (state === "revoked") where.push(`d.revoked_at IS NOT NULL AND NOT ${BLOCKED}`);
   if (state === "blocked") where.push(BLOCKED);
+  if (state === "matches_block") where.push(INSIDE("?1"));
   if (state === "stale") where.push(`d.revoked_at IS NULL AND COALESCE(d.last_seen_at, d.created_at) < ${p(Date.now() - STALE_DAYS * 86_400_000)}`);
   if (hardware === "known") where.push(known("?1"));
   if (hardware === "virtual") where.push(`NOT ${known("?1")} AND COALESCE(d.hardware_state, '') = 'virtual'`);
@@ -132,39 +141,41 @@ export async function listDevicesAdmin(env: Env, url: URL, caller: Caller): Prom
       WHERE ${where.join(" AND ")} ORDER BY ${sort.keys.map((k) => k + (sort.desc ? " DESC" : "")).join(", ")} LIMIT ${limit}`,
   ).bind(...binds);
 
-  const [rCount, rRows, rAll, rVersions, rStale] = await env.DB.batch([
+  const [rCount, rRows, rAll, rVersions, rStale, rGone, rRefused] = await env.DB.batch([
     count,
     rows,
     env.DB.prepare(
       `SELECT COUNT(*) AS n, COUNT(CASE WHEN ${BLOCKED} THEN 1 END) AS blocked,
+              COUNT(CASE WHEN ${INSIDE("?1")} THEN 1 END) AS matches_block,
               COUNT(CASE WHEN d.revoked_at IS NULL AND NOT ${known("?1")} THEN 1 END) AS without_hardware FROM devices d`,
     ).bind(cur.keyId),
     env.DB.prepare("SELECT DISTINCT agent_version AS version FROM devices WHERE agent_version IS NOT NULL ORDER BY agent_version DESC LIMIT 100"),
-    // blocks made under another SETTINGS_KEY match nobody
-    env.DB.prepare("SELECT COUNT(*) AS n FROM hardware_blocks WHERE ?1 != '' AND key_id != ?1").bind(cur.keyId),
+    // blocks match nobody without the SETTINGS_KEY they were made with
+    env.DB.prepare("SELECT COUNT(*) AS n FROM hardware_blocks WHERE ?1 = '' OR key_id != ?1").bind(cur.keyId),
+    // the computer is gone (its account was deleted), the block is not
+    env.DB.prepare(
+      `SELECT device_id AS id, blocked_at AS at, blocked_by AS by FROM hardware_blocks b
+        WHERE NOT EXISTS (SELECT 1 FROM devices d WHERE d.id = b.device_id) ORDER BY blocked_at DESC LIMIT 100`,
+    ),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM hardware_refusals WHERE allowed_at IS NULL"),
   ]);
   const paged = pageOf((rRows?.results ?? []) as unknown as (DeviceRow & Record<string, string | number>)[], page.limit, (r) => sort.keys.map((_, i) => r["k" + i]!));
 
-  const parts = await partsOfDevices(env, paged.rows.map((r) => r.id), cur.keyId);
-  const hashes = [...new Set([...parts.values()].flat().map((v) => v.hash))];
-  const blocks = await blocksSharing(env, hashes, cur.keyId);
-  const ignore = blocks.length ? await commonHashes(env, hashes) : new Set<string>();
   return json({
-    devices: paged.rows.map((r) => {
-      const mine = parts.get(r.id) ?? [];
-      return {
-        ...shape(r),
-        matches_block: blocks.some((b) => b.device_id !== r.id && compare(mine, b.values, ignore).match),
-        own_account: !!caller.accountId && r.account_id === caller.accountId,
-        own_computer: r.id === caller.deviceId,
-      };
-    }),
+    devices: paged.rows.map((r) => ({
+      ...shape(r),
+      matches_block: r.matches === 1,
+      own_account: !!caller.accountId && r.account_id === caller.accountId,
+      own_computer: r.id === caller.deviceId,
+    })),
     next_cursor: paged.next_cursor,
     total: (rCount?.results[0] as { n: number }).n,
-    counts: rAll?.results[0] as { n: number; blocked: number; without_hardware: number },
+    counts: rAll?.results[0] as { n: number; blocked: number; matches_block: number; without_hardware: number },
     versions: (rVersions?.results ?? []).map((r) => (r as { version: string }).version),
     blocking: cur.blocking,
     stale_blocks: (rStale?.results[0] as { n: number }).n,
+    orphan_blocks: rGone?.results ?? [],
+    refused: (rRefused?.results[0] as { n: number }).n,
   });
 }
 
@@ -192,20 +203,22 @@ async function valuesOf(env: Env, ids: string[], key: string): Promise<Map<strin
 
 /** Other computers that share at least one part with these values, the best match first. */
 async function sameHardware(env: Env, did: string, values: HwValue[], key: string) {
-  if (!values.length) return { list: [], ignore: new Set<string>(), values: new Map<string, HwValue[]>() };
+  const none = { list: [] as (ReturnType<typeof shape> & Match)[], ignore: new Set<string>(), values: new Map<string, HwValue[]>() };
+  if (!values.length) return none;
   const hashes = values.map((v) => v.hash);
-  const ignore = await commonHashes(env, hashes);
+  const ignore = await commonHashes(env, hashes, key);
   const telling = JSON.stringify(hashes.filter((h) => !ignore.has(h)));
   const { results: found } = await env.DB.prepare(
-    `SELECT device_id AS id FROM device_hardware WHERE hash IN (SELECT value FROM json_each(?1)) AND key_id = ?2 AND device_id != ?3
-     UNION SELECT b.device_id FROM hardware_blocks b JOIN hardware_block_parts p ON p.block_id = b.id
-            WHERE p.hash IN (SELECT value FROM json_each(?1)) AND b.key_id = ?2 AND b.device_id != ?3
-     LIMIT ${MAX_SAME}`,
+    `SELECT d.id AS id FROM (
+       SELECT device_id AS id FROM device_hardware WHERE hash IN (SELECT value FROM json_each(?1)) AND key_id = ?2
+       UNION SELECT b.device_id FROM hardware_blocks b JOIN hardware_block_parts p ON p.block_id = b.id
+              WHERE p.hash IN (SELECT value FROM json_each(?1)) AND b.key_id = ?2) x JOIN devices d ON d.id = x.id
+      WHERE d.id != ?3 ORDER BY d.revoked_at IS NOT NULL, d.created_at DESC, d.id DESC LIMIT ${MAX_SAME}`,
   )
     .bind(telling, key, did)
     .all<{ id: string }>();
   const ids = found.map((r) => r.id);
-  if (!ids.length) return { list: [], ignore, values: new Map<string, HwValue[]>() };
+  if (!ids.length) return { ...none, ignore };
   const [theirs, rows] = await Promise.all([
     valuesOf(env, ids, key),
     env.DB.prepare(`SELECT ${columns("?2")} ${FROM} WHERE d.id IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(ids), key).all<DeviceRow>(),
@@ -213,9 +226,26 @@ async function sameHardware(env: Env, did: string, values: HwValue[], key: strin
   const list = rows.results
     .map((r) => ({ r, m: compare(values, theirs.get(r.id) ?? [], ignore) }))
     .filter((x) => x.m.shared > 0)
-    .sort((a, b) => b.m.shared - a.m.shared || (a.r.id < b.r.id ? 1 : -1))
+    .sort((a, b) => b.m.shared - a.m.shared || (a.r.revoked_at === null ? 0 : 1) - (b.r.revoked_at === null ? 0 : 1) || b.r.created_at - a.r.created_at)
     .map(({ r, m }) => ({ ...shape(r), ...m }));
   return { list, ignore, values: theirs };
+}
+
+/** The names of blocked computers; one that is gone with its account has none. */
+async function namesOf(env: Env, ids: string[]): Promise<Map<string, string>> {
+  if (!ids.length) return new Map();
+  const { results } = await env.DB.prepare("SELECT id, name FROM devices WHERE id IN (SELECT value FROM json_each(?1))")
+    .bind(JSON.stringify(ids))
+    .all<{ id: string; name: string }>();
+  return new Map(results.map((r) => [r.id, r.name]));
+}
+const GONE = "a computer of a deleted account";
+
+/** The blocks, other than its own, that refuse these values. */
+async function otherBlocks(env: Env, did: string, values: HwValue[], key: string) {
+  const hits = refusals(await blocksSharing(env, values.map((v) => v.hash), key), values).filter((h) => h.block.device_id !== did);
+  const names = await namesOf(env, hits.map((h) => h.block.device_id));
+  return hits.map((h) => ({ id: h.block.device_id, name: names.get(h.block.device_id) ?? GONE, board_only: h.m.board_only }));
 }
 
 /** GET .../devices/:did */
@@ -223,11 +253,14 @@ export async function deviceDetail(env: Env, did: string, caller: Caller): Promi
   const cur = await currentKey(env);
   const row = await deviceRow(env, did, cur.keyId);
   const values = (await valuesOf(env, [did], cur.keyId)).get(did) ?? [];
-  const [same, blocks, [rBlock, rProfiles, rAudit]] = await Promise.all([
+  const [same, others, [rBlock, rProfiles, rAudit]] = await Promise.all([
     sameHardware(env, did, values, cur.keyId),
-    blocksSharing(env, values.map((v) => v.hash), cur.keyId),
+    otherBlocks(env, did, values, cur.keyId),
     env.DB.batch([
-      env.DB.prepare("SELECT blocked_at AS at, blocked_by AS by, reason, key_id FROM hardware_blocks WHERE device_id = ?1").bind(did),
+      env.DB.prepare(
+        `SELECT blocked_at AS at, blocked_by AS by, reason, key_id,
+                (SELECT COUNT(*) FROM hardware_exceptions e WHERE e.block_id = b.id) AS let_in FROM hardware_blocks b WHERE device_id = ?1`,
+      ).bind(did),
       env.DB.prepare(
         `SELECT DISTINCT p.name AS name, v.family AS family, v.local_name AS local_name FROM device_variants v
            JOIN profiles p ON p.id = v.profile_id WHERE v.device_id = ?1 AND p.deleted_at IS NULL ORDER BY p.name LIMIT 100`,
@@ -235,11 +268,7 @@ export async function deviceDetail(env: Env, did: string, caller: Caller): Promi
       env.DB.prepare("SELECT at, actor_email AS actor, action FROM audit_log WHERE target = ?1 ORDER BY id DESC LIMIT 20").bind(did),
     ]),
   ]);
-  const block = rBlock?.results[0] as { at: number; by: string; reason: string | null; key_id: string } | undefined;
-  const others = blocks.filter((b) => b.device_id !== did && compare(values, b.values, same.ignore).match).map((b) => b.device_id);
-  const names = others.length
-    ? (await env.DB.prepare("SELECT id, name FROM devices WHERE id IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(others)).all<{ id: string; name: string }>()).results
-    : [];
+  const block = rBlock?.results[0] as { at: number; by: string; reason: string | null; key_id: string; let_in: number } | undefined;
   const can = blockable(values, same.ignore);
   return json({
     ...shape(row),
@@ -251,8 +280,9 @@ export async function deviceDetail(env: Env, did: string, caller: Caller): Promi
     blockable: cur.blocking !== "ok" ? cur.blocking : can,
     blocking: cur.blocking,
     same: same.list,
-    block: block ? { at: block.at, by: block.by, reason: block.reason, stale: cur.keyId !== "" && block.key_id !== cur.keyId } : null,
-    block_matches: names,
+    // stale: it refuses nobody now, without the SETTINGS_KEY it was made with
+    block: block ? { at: block.at, by: block.by, reason: block.reason, stale: block.key_id !== cur.keyId, let_in: block.let_in } : null,
+    block_matches: others,
     profiles: rProfiles?.results ?? [],
     audit: rAudit?.results ?? [],
   });
@@ -266,7 +296,8 @@ function deviceList(v: unknown): string[] {
 
 /**
  * POST .../devices/:did/block {reason?, also?, confirm_own?}: blocks the computer and the ones in `also` (each must
- * share hardware with it), and revokes them all, in one transaction.
+ * share hardware with it), and revokes them all, in one transaction. The parts stored are the ones that were read and
+ * shown here; one in `also` with too little to recognise it is only revoked, and the answer says so.
  */
 export async function blockDevice(req: Request, env: Env, actor: Actor, did: string, caller: Caller): Promise<Response> {
   parseUlid(did);
@@ -287,37 +318,53 @@ export async function blockDevice(req: Request, env: Env, actor: Actor, did: str
     if (!s) throw new HttpError(400, "not_same_hardware");
     return s;
   });
-  const targets = [row.id, ...extra.filter((s) => !s.blocked).map((s) => s.id)];
-  const accounts = [row.account_id, ...extra.filter((s) => !s.blocked).map((s) => s.account.id)];
+  const targets = [{ id: row.id, account: row.account_id, values, common: same.ignore }];
+  const revokeOnly: { id: string; name: string; account: string | null }[] = [];
+  for (const s of extra) {
+    if (s.blocked) continue;
+    const theirs = same.values.get(s.id) ?? [];
+    const common = await commonHashes(env, theirs.map((v) => v.hash), cur.keyId);
+    if (blockable(theirs, common) === "ok") targets.push({ id: s.id, account: s.account.id, values: theirs, common });
+    else revokeOnly.push({ id: s.id, name: s.name, account: s.account.id });
+  }
   // nobody cuts off the computer they are working on without having been told
+  const ids = [...targets, ...revokeOnly].map((t) => t.id);
   if (caller.deviceId) {
     const own = (await partsOfDevices(env, [caller.deviceId], cur.keyId)).get(caller.deviceId) ?? [];
-    if (targets.includes(caller.deviceId) || compare(values, own, same.ignore).match) throw new HttpError(409, "own_computer");
-  } else if (body.confirm_own !== true && accounts.includes(caller.accountId ?? "-")) {
+    if (ids.includes(caller.deviceId) || compare(values, own, same.ignore).match) throw new HttpError(409, "own_computer");
+  } else if (body.confirm_own !== true && [...targets, ...revokeOnly].some((t) => t.account === (caller.accountId ?? "-"))) {
     throw new HttpError(409, "own_computer");
   }
 
   const now = Date.now();
-  const stmts: D1PreparedStatement[] = [];
-  for (const id of targets) {
+  const stmts: D1PreparedStatement[] = [bumpGen(env)];
+  const cut = (id: string) => [
+    env.DB.prepare("UPDATE devices SET revoked_at = ?1 WHERE id = ?2 AND revoked_at IS NULL").bind(now, id),
+    env.DB.prepare("DELETE FROM access_tokens WHERE device_id = ?1").bind(id),
+    env.DB.prepare("DELETE FROM refresh_tokens WHERE device_id = ?1").bind(id),
+  ];
+  for (const t of targets) {
     const blockId = ulid(now);
+    const parts = t.values.map((v) => ({ ...v, common: t.common.has(v.hash) ? 1 : 0 }));
     stmts.push(
       env.DB.prepare(
         `INSERT OR IGNORE INTO hardware_blocks (id, device_id, account_id, key_id, reason, blocked_by, blocked_at)
          SELECT ?1, id, account_id, ?3, ?4, ?5, ?6 FROM devices WHERE id = ?2`,
-      ).bind(blockId, id, cur.keyId, reason.trim() || null, actor.label, now),
+      ).bind(blockId, t.id, cur.keyId, reason.trim() || null, actor.label, now),
       env.DB.prepare(
-        `INSERT OR IGNORE INTO hardware_block_parts (block_id, part, kind, hash)
-         SELECT ?1, part, kind, hash FROM device_hardware WHERE device_id = ?2 AND key_id = ?3 AND EXISTS (SELECT 1 FROM hardware_blocks WHERE id = ?1)`,
-      ).bind(blockId, id, cur.keyId),
-      env.DB.prepare("UPDATE devices SET revoked_at = ?1 WHERE id = ?2 AND revoked_at IS NULL").bind(now, id),
-      env.DB.prepare("DELETE FROM access_tokens WHERE device_id = ?1").bind(id),
-      env.DB.prepare("DELETE FROM refresh_tokens WHERE device_id = ?1").bind(id),
-      auditStmt(env, actor.label, "device.block", id, { with: id === did ? undefined : did }),
+        `INSERT OR IGNORE INTO hardware_block_parts (block_id, part, kind, hash, common)
+         SELECT ?1, json_extract(value, '$.part'), json_extract(value, '$.kind'), json_extract(value, '$.hash'), json_extract(value, '$.common')
+           FROM json_each(?2) WHERE EXISTS (SELECT 1 FROM hardware_blocks WHERE id = ?1)`,
+      ).bind(blockId, JSON.stringify(parts)),
+      ...cut(t.id),
+      auditStmt(env, actor.label, "device.block", t.id, { with: t.id === did ? undefined : did }),
     );
   }
+  for (const t of revokeOnly) stmts.push(...cut(t.id), auditStmt(env, actor.label, "device.revoke", t.id, { account_id: t.account, by_admin: true }));
   await env.DB.batch(stmts);
-  return json({ ok: true, blocked: targets });
+  // only values that tell something can make another computer look like these
+  await refreshMatches(env, targets.flatMap((t) => t.values.map((v) => v.hash).filter((h) => !t.common.has(h))), cur.keyId);
+  return json({ ok: true, blocked: targets.map((t) => t.id), revoked_only: revokeOnly.map((t) => ({ id: t.id, name: t.name })) });
 }
 
 /** POST .../devices/:did/unblock {also?}: the computers stay revoked and may ask to connect again. */
@@ -332,22 +379,130 @@ export async function unblockDevice(req: Request, env: Env, actor: Actor, did: s
   const ids = results.map((r) => r.id);
   if (!ids.includes(did)) throw new HttpError(404, "not_blocked");
   const values = (await valuesOf(env, [did], cur.keyId)).get(did) ?? [];
-  await env.DB.batch(
-    ids.flatMap((id) => [
-      env.DB.prepare("DELETE FROM hardware_block_parts WHERE block_id IN (SELECT id FROM hardware_blocks WHERE device_id = ?1)").bind(id),
+  const lifted = [...(await valuesOf(env, ids, cur.keyId)).values()].flat().map((v) => v.hash);
+  const blockOf = "SELECT id FROM hardware_blocks WHERE device_id = ?1";
+  await env.DB.batch([
+    bumpGen(env),
+    ...ids.flatMap((id) => [
+      env.DB.prepare(`DELETE FROM hardware_block_parts WHERE block_id IN (${blockOf})`).bind(id),
+      env.DB.prepare(`DELETE FROM hardware_exceptions WHERE block_id IN (${blockOf})`).bind(id),
       env.DB.prepare("DELETE FROM hardware_blocks WHERE device_id = ?1").bind(id),
       auditStmt(env, actor.label, "device.unblock", id),
     ]),
-  );
+  ]);
+  await refreshMatches(env, lifted, cur.keyId);
   // what would still refuse this computer
-  const hashes = values.map((v) => v.hash);
-  const blocks = await blocksSharing(env, hashes, cur.keyId);
-  const ignore = blocks.length ? await commonHashes(env, hashes) : new Set<string>();
-  const still = blocks.filter((b) => compare(values, b.values, ignore).match).map((b) => b.device_id);
-  const names = still.length
-    ? (await env.DB.prepare("SELECT id, name FROM devices WHERE id IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(still)).all<{ id: string; name: string }>()).results
-    : [];
-  return json({ ok: true, unblocked: ids, still_blocked_by: names });
+  return json({ ok: true, unblocked: ids, still_blocked_by: await otherBlocks(env, did, values, cur.keyId) });
+}
+
+// ---- refusals ----
+
+interface RefusalRow {
+  id: string;
+  at: number;
+  user_code: string;
+  account_id: string | null;
+  account_name: string | null;
+  emails: string | null;
+  name: string;
+  block_device_id: string;
+  block_name: string | null;
+  kinds: string;
+  shared: number;
+  of_parts: number;
+  allowed_at: number | null;
+  allowed_by: string | null;
+}
+
+/** GET .../refusals?q=&limit=&cursor=: who was turned away, newest first, found by code, computer, person or address. */
+export async function listRefusals(env: Env, url: URL): Promise<Response> {
+  const page = parsePage(url, { max: 200, dflt: 50 });
+  const where = ["1 = 1"];
+  const binds: unknown[] = [];
+  const p = (v: unknown) => `?${binds.push(v)}`;
+  for (const word of searchWords(page.q)) {
+    const w = p(word);
+    // the code as it is read out, with or without its dash
+    const code = p(word.replace(/-/g, ""));
+    where.push(
+      `(instr(replace(lower(r.user_code), '-', ''), ${code}) > 0 OR instr(${foldSql("r.name")}, ${w}) > 0
+        OR instr(${foldSql("COALESCE(a.name, '')")}, ${w}) > 0
+        OR EXISTS (SELECT 1 FROM identities i WHERE i.account_id = r.account_id AND instr(lower(i.email), ${w}) > 0))`,
+    );
+  }
+  const from = "FROM hardware_refusals r LEFT JOIN accounts a ON a.id = r.account_id";
+  const count = env.DB.prepare(`SELECT COUNT(*) AS n ${from} WHERE ${where.join(" AND ")}`).bind(...binds);
+  if (page.cursor) {
+    const [at, id] = cursorValues(page.cursor, ["number", "string"]);
+    where.push(`(r.at, r.id) < (${p(at)}, ${p(id)})`);
+  }
+  const limit = p(page.limit + 1);
+  const [rCount, rRows] = await env.DB.batch([
+    count,
+    env.DB.prepare(
+      `SELECT r.id AS id, r.at AS at, r.user_code AS user_code, r.account_id AS account_id, a.name AS account_name,
+              (SELECT json_group_array(email) FROM identities i WHERE i.account_id = r.account_id) AS emails, r.name AS name,
+              r.block_device_id AS block_device_id, (SELECT name FROM devices d WHERE d.id = r.block_device_id) AS block_name,
+              r.kinds AS kinds, r.shared AS shared, r.of_parts AS of_parts, r.allowed_at AS allowed_at, r.allowed_by AS allowed_by
+         ${from} WHERE ${where.join(" AND ")} ORDER BY r.at DESC, r.id DESC LIMIT ${limit}`,
+    ).bind(...binds),
+  ]);
+  const paged = pageOf((rRows?.results ?? []) as unknown as RefusalRow[], page.limit, (r) => [r.at, r.id]);
+  return json({
+    refusals: paged.rows.map((r) => {
+      const matched = JSON.parse(r.kinds) as string[];
+      return {
+        id: r.id,
+        at: r.at,
+        code: r.user_code,
+        name: r.name,
+        account: { id: r.account_id, name: r.account_name ?? "", emails: emails(r.emails) },
+        block: { id: r.block_device_id, name: r.block_name },
+        matched,
+        shared: r.shared,
+        of: r.of_parts,
+        board_only: r.shared === 2 && matched.includes("board") && matched.includes("nic"),
+        allowed_at: r.allowed_at,
+        allowed_by: r.allowed_by,
+      };
+    }),
+    next_cursor: paged.next_cursor,
+    total: (rCount?.results[0] as { n: number }).n,
+  });
+}
+
+/**
+ * POST .../refusals/:rid/allow: lets that one computer in, with an exception on every block that refuses it. The blocks
+ * stay for everybody else.
+ */
+export async function allowRefused(env: Env, actor: Actor, rid: string): Promise<Response> {
+  parseUlid(rid, "refusal_not_found");
+  const cur = await currentKey(env);
+  if (cur.blocking !== "ok") throw new HttpError(409, cur.blocking);
+  const r = await env.DB.prepare("SELECT name, account_id, parts, key_id FROM hardware_refusals WHERE id = ?1")
+    .bind(rid)
+    .first<{ name: string; account_id: string | null; parts: string; key_id: string }>();
+  if (!r) throw new HttpError(404, "refusal_not_found");
+  if (r.key_id !== cur.keyId) throw new HttpError(409, "refusal_stale");
+  const values = JSON.parse(r.parts) as HwValue[];
+  const hits = refusals(await blocksSharing(env, values.map((v) => v.hash), cur.keyId), values);
+  const now = Date.now();
+  await env.DB.batch([
+    bumpGen(env),
+    ...hits.flatMap(({ block }) => [
+      env.DB.prepare("INSERT INTO hardware_exceptions (id, block_id, parts, made_by, made_at) SELECT ?1, id, ?3, ?4, ?5 FROM hardware_blocks WHERE id = ?2").bind(
+        ulid(now),
+        block.id,
+        r.parts,
+        actor.label,
+        now,
+      ),
+      auditStmt(env, actor.label, "device.allow", block.device_id, { refusal: rid, name: r.name, account_id: r.account_id }),
+    ]),
+    env.DB.prepare("UPDATE hardware_refusals SET allowed_at = ?2, allowed_by = ?3 WHERE id = ?1").bind(rid, now, actor.label),
+  ]);
+  await refreshMatches(env, values.map((v) => v.hash), cur.keyId);
+  return json({ ok: true, blocks: hits.length });
 }
 
 export async function adminRevokeDevice(env: Env, actor: Actor, did: string): Promise<Response> {

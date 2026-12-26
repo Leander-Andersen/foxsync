@@ -21,6 +21,11 @@ export function register(add: Add): void {
     return Dev.blockDevice(c.req, c.env, actor, c.p.did!, caller);
   });
   add("POST", "/api/admin/devices/:did/unblock", "device", async (c) => Dev.unblockDevice(c.req, c.env, (await cli(c)).actor, c.p.did!));
+  add("GET", "/api/admin/refusals", "device", async (c) => {
+    await cli(c);
+    return Dev.listRefusals(c.env, c.url);
+  });
+  add("POST", "/api/admin/refusals/:rid/allow", "device", async (c) => Dev.allowRefused(c.env, (await cli(c)).actor, c.p.rid!));
   add("DELETE", "/api/admin/devices/:did", "device", async (c) => Dev.adminRevokeDevice(c.env, (await cli(c)).actor, c.p.did!));
   // the website's
   const web = (c: Ctx) => ({ actor: { label: c.user.email, email: c.user.email }, caller: { accountId: c.user.account?.id ?? null } });
@@ -28,6 +33,8 @@ export function register(add: Add): void {
   add("GET", `${A}/devices/:did`, "admin", (c) => Dev.deviceDetail(c.env, c.p.did!, web(c).caller));
   add("POST", `${A}/devices/:did/block`, "admin", (c) => Dev.blockDevice(c.req, c.env, web(c).actor, c.p.did!, web(c).caller));
   add("POST", `${A}/devices/:did/unblock`, "admin", (c) => Dev.unblockDevice(c.req, c.env, web(c).actor, c.p.did!));
+  add("GET", `${A}/refusals`, "admin", (c) => Dev.listRefusals(c.env, c.url));
+  add("POST", `${A}/refusals/:rid/allow`, "admin", (c) => Dev.allowRefused(c.env, web(c).actor, c.p.rid!));
   add("GET", "/api/admin/update-target", "device", async (c) => {
     await T.requireAdminDevice(c.env, c.dev);
     return T.getTargetOverview(c.env);

@@ -30,8 +30,10 @@ export const ACTIONS = {
 
   "account.sync_request": { area: "computers", label: "Sync asked for" },
   "account.sync_settings": { area: "computers", label: "Sync settings changed" },
+  "device.allow": { area: "computers", label: "Blocked computer let in" },
   "device.block": { area: "computers", label: "Computer blocked" },
   "device.leave": { area: "computers", label: "Computer disconnected itself" },
+  "device.matches_block": { area: "computers", label: "Connected computer looks like a blocked one" },
   "device.revoke": { area: "computers", label: "Computer removed" },
   "device.unblock": { area: "computers", label: "Computer unblocked" },
   "enrollment.approve": { area: "computers", label: "Computer connected" },
