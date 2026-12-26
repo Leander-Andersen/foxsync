@@ -312,7 +312,9 @@ export async function runSlice(env: Env): Promise<Response> {
   const set = listConfig(env) !== null;
   return json({
     ...mail,
-    list: { configured: set, pending: set ? n!.pending : 0, removals: set ? n!.removals : 0, error: set ? s.list_error : null, next_at: set ? s.list_next_at : null },
+    list: { configured: set, pending: set ? n!.pending : 0, removals: set ? n!.removals : 0, error: set ? s.list_error : null,
+      // more to do and no pause: at once, so that an open page does not wait a minute between slices
+      next_at: set && n!.pending + n!.removals > 0 ? (s.list_next_at ?? Date.now()) : null },
   });
 }
 

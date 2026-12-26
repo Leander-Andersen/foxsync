@@ -385,6 +385,7 @@ describe("login list", () => {
     const r = await run(withList());
     // one slice of the list is 25 invitations; mail goes only to those already on it
     expect(r.list.pending).toBe(6);
+    expect(r.list.next_at).toBeLessThanOrEqual(Date.now());
     expect(sent().length).toBe(25);
     for (const m of sent()) expect(cf.items).toContain(m.to);
     await run(withList());

@@ -314,7 +314,7 @@ function GroupBox({
               <>
                 <span class="who">
                   {e.name && <span class="wrapany">{e.name}</span>}
-                  {e.email ? <Email value={e.email} /> : <span class="wrapany">{e.label || "empty row"}</span>}
+                  {e.email ? <Email value={e.email} /> : !e.name && <span class="wrapany">{e.label || "empty row"}</span>}
                   {e.alias && (
                     <span class="muted small">
                       or <Email value={e.alias} />
