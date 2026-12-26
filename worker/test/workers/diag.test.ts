@@ -29,6 +29,9 @@ describe("diagnostics", () => {
       expect(r.status).toBe(404);
     }
     expect((await call("/app/api/admin/diag", { as: ADMIN }, bare)).status).toBe(404);
+    // the website learns it from its configuration, without asking a route that would answer 404
+    expect((await jsonOf(await call("/app/ui-config.json", {}, bare))).diag).toBe(false);
+    expect((await jsonOf(await call("/app/ui-config.json"))).diag).toBe(true);
     // removing a computer still works
     expect((await call("/api/devices/me", { method: "DELETE", token: d.access }, bare)).status).toBe(200);
   });

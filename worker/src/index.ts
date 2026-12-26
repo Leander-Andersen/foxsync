@@ -255,7 +255,7 @@ async function serveApp(c: { req: Request; env: Env; url: URL }): Promise<Respon
     } catch {
       /* no D1: the sidebar shows the published release only */
     }
-    return json({ mode: "remote", origin: c.url.origin, version: await publishedVersion(c.env), ...rel }, 200, { "cache-control": "no-store" });
+    return json({ mode: "remote", origin: c.url.origin, version: await publishedVersion(c.env), diag: !!c.env.DIAG_DB, ...rel }, 200, { "cache-control": "no-store" });
   }
   const u = new URL(c.url);
   u.pathname = rest;

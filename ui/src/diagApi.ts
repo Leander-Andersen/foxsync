@@ -45,7 +45,18 @@ function normal(v: { available?: boolean; server_on: boolean; choice: string | n
   return { available: v.available ?? true, server_on: !!v.server_on, choice: v.choice === "on" || v.choice === "off" ? v.choice : "", sent: v.sent ?? [] };
 }
 
+// a server without the module says so in ui-config.json: asking its routes would only put a 404 in the browser's console
+let module_: Promise<boolean> | null = null;
+function hasModule(): Promise<boolean> {
+  module_ ??= http<{ diag?: boolean }>("GET", "ui-config.json").then(
+    (c) => !!c.diag,
+    () => ((module_ = null), false),
+  );
+  return module_;
+}
+
 export async function diagStatus(): Promise<DiagStatus> {
+  if (!isLocal() && !(await hasModule())) return NONE;
   try {
     return normal(await (isLocal() ? http<any>("GET", "/local-api/diag", undefined, true) : http<any>("GET", "api/diag")));
   } catch (e) {
