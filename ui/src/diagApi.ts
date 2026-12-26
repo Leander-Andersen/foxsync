@@ -33,7 +33,7 @@ export interface DiagEvent {
 
 export interface DiagAdmin {
   server_on: boolean;
-  groups: { step: string; code: string; computers: number; count: number; versions: string[]; first: number; last: number }[];
+  groups: { step: string; code: string; computers: number; count: number; versions: string[]; version_count: number; first: number; last: number }[];
   events: DiagEvent[];
   computers: { id: string; name: string; account: string }[];
   versions: string[];

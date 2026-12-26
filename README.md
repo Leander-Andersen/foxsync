@@ -57,7 +57,7 @@ irm https://foxsync.isame12.no/doctor.ps1 | iex
 
 ## Diagnostics
 
-If your server has it, foxsync asks once whether it may tell the server's administrator when something fails: which step, an error code from a fixed list, how often, the foxsync and system version, and rounded numbers such as how long it took. It never sends error messages, names, folders, addresses, sites or keys, and sends nothing before you say yes. Change your answer in Settings or with `foxsync diagnostics on|off`; saying no deletes what was sent, and everything is deleted after 14 days anyway. `foxsync diagnostics show` shows exactly what left your computer.
+If your server has it, foxsync asks once whether it may tell the server's administrator when something fails or is slow, and when both sides changed the same thing (a conflict). Sent: the time, which step, an error code from a fixed list, for a conflict what kind of thing (bookmark, setting, extension and so on), how often or how many, the foxsync version, Windows or Linux with its version and processor type, the browser family, how long it took, rounded numbers of files and bytes, the memory foxsync used, and a random number that only keeps a report from being counted twice. The administrator sees it with the name of the computer and of your account. It never sends error messages, profile or file names, folders, addresses, sites or keys, and sends nothing before you say yes. Change your answer in Settings or with `foxsync diagnostics on|off`; saying no deletes what was sent, and everything is deleted after 14 days anyway. `foxsync diagnostics show` shows exactly what left your computer.
 
 ## GUI
 

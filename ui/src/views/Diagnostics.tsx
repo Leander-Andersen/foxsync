@@ -3,31 +3,36 @@
 import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
 import { diagAdmin, diagChoose, diagStatus, type DiagStatus } from "../diagApi";
-import { absTime, bytes, familyName, plural } from "../format";
+import { bytes, familyName, plural } from "../format";
 import { isLocal, toast, useAsync } from "../store";
-import { Empty, ErrorBox, Loading, PageHead, Pill, RefreshBar, Spinner, useAction } from "../ui";
+import { Empty, ErrorBox, Loading, PageHead, Pill, RefreshBar, Spinner, Time, useAction } from "../ui";
 
 function WhatIsSent() {
   return (
-    <details data-testid="diag-what">
-      <summary>What is sent?</summary>
-      <p class="small">Only when something fails or is slow:</p>
-      <ul class="small">
-        <li>the time, and how often it happened</li>
-        <li>the foxsync version; Windows or Linux, its version number and the processor type</li>
-        <li>the browser family (Firefox, Waterfox, Chrome and so on)</li>
-        <li>which step it was, and an error code from a fixed list</li>
-        <li>how long it took, rounded numbers of files and bytes, and the memory foxsync used</li>
-      </ul>
-      <p class="small">
-        Never error messages, profile or file names, folders, addresses, sites or keys. The administrator of your foxsync server sees it, with the name of the computer. It is deleted after 14 days, and at once when you turn this off.
+    <>
+      <p class="small" data-testid="diag-who">
+        The administrator of your foxsync server sees it, with the name of the computer and of your account.
       </p>
-    </details>
+      <details data-testid="diag-what">
+        <summary>What is sent?</summary>
+        <p class="small">Only when something fails or is slow, or when both sides changed the same thing (a conflict):</p>
+        <ul class="small">
+          <li>the time, and how often it happened</li>
+          <li>the foxsync version; Windows or Linux, its version number and the processor type</li>
+          <li>the browser family (Firefox, Waterfox, Chrome and so on)</li>
+          <li>which step it was, and an error code from a fixed list</li>
+          <li>for a conflict, what kind of thing it was (bookmark, setting, extension and so on) and how many</li>
+          <li>how long it took, rounded numbers of files and bytes, and the memory foxsync used</li>
+          <li>a random number that only keeps one report from being counted twice</li>
+        </ul>
+        <p class="small">Never error messages, profile or file names, folders, addresses, sites or keys. It is deleted after 14 days, and at once when you turn this off.</p>
+      </details>
+    </>
   );
 }
 
 /** The two answers, equal and with nothing preselected. */
-function Answers({ choice, onDone, big }: { choice: DiagStatus["choice"]; onDone: (s: DiagStatus) => void; big?: boolean }) {
+function Answers({ choice, onDone, big, onLater }: { choice: DiagStatus["choice"]; onDone: (s: DiagStatus) => void; big?: boolean; onLater?: () => void }) {
   const a = useAction();
   const answer = (on: boolean) =>
     void a.run(async () => {
@@ -48,20 +53,28 @@ function Answers({ choice, onDone, big }: { choice: DiagStatus["choice"]; onDone
         </button>
       </div>
       {a.busy && <Spinner label="Saving" />}
+      {/* nothing is sent without an answer, and the overview asks again: a failing save never holds up the setup */}
+      {a.error && onLater && (
+        <div class="row">
+          <button class={cls} data-testid="diag-later" disabled={a.busy} onClick={onLater}>
+            Go on, ask me later
+          </button>
+        </div>
+      )}
     </>
   );
 }
 
 const asks = (s: DiagStatus) => s.available && s.server_on && !s.choice;
 
-function Question({ onDone, heading }: { onDone: (s: DiagStatus) => void; heading?: boolean }) {
+function Question({ onDone, heading, onLater }: { onDone: (s: DiagStatus) => void; heading?: boolean; onLater?: () => void }) {
   const H = heading ? "h2" : "h3";
   return (
     <>
       <H>Help fix problems?</H>
-      <p>When syncing or an update fails, foxsync can tell the administrator of your server which step failed and how often. One answer counts for your whole account, and you can change it in Settings.</p>
+      <p>When syncing or an update fails, foxsync can tell the administrator of your server which step failed and how often, and what kind of thing conflicted. One answer counts for your whole account, and you can change it in Settings.</p>
       <WhatIsSent />
-      <Answers choice="" onDone={onDone} big={heading} />
+      <Answers choice="" onDone={onDone} big={heading} onLater={onLater} />
     </>
   );
 }
@@ -75,7 +88,7 @@ export function DiagGate({ on, children }: { on: boolean; children: ComponentChi
   if (!asks(s.data)) return <>{children}</>;
   return (
     <div class="stack" data-testid="diag-setup">
-      <Question heading onDone={() => setAnswered(true)} />
+      <Question heading onDone={() => setAnswered(true)} onLater={() => setAnswered(true)} />
     </div>
   );
 }
@@ -153,12 +166,47 @@ export function DiagSetting() {
 
 const words = (s: string) => s.replace(/[_-]/g, " ");
 
+/** The switch for the whole server. */
+function ServerSwitch({ on, onDone }: { on: boolean; onDone: () => void }) {
+  const a = useAction();
+  const set = () =>
+    void a.run(async () => {
+      await diagAdmin.setServer(!on);
+      onDone();
+    });
+  return (
+    <div class="card pad stack" data-testid="diag-server">
+      <p>
+        <Pill level={on ? "ok" : "neutral"}>{on ? "On" : "Off"}</Pill>{" "}
+        {on ? "People are asked, and computers of accounts that said yes send." : "Nobody is asked and nothing is sent. What is already here stays for its 14 days."}
+      </p>
+      {a.error && <ErrorBox error={a.error} what="Could not change it" />}
+      <div class="row">
+        <button class="btn" data-testid="diag-server-switch" disabled={a.busy} onClick={set}>
+          {a.busy && <Spinner />} {on ? "Switch off for the whole server" : "Switch on"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** What was reported cannot be listed: the switch is there all the same. */
+function WithoutLists({ error, retry }: { error: unknown; retry: () => void }) {
+  const s = useAsync(diagStatus, []);
+  return (
+    <>
+      <PageHead title="Diagnostics" />
+      {s.data?.available && <ServerSwitch on={s.data.server_on} onDone={s.reload} />}
+      <ErrorBox error={error as Error} retry={retry} what="Could not read what was reported" />
+    </>
+  );
+}
+
 /** Administrator: the switch for the whole server, and what computers reported. */
 export function DiagAdmin() {
   const [filter, setFilter] = useState({ computer: "", version: "", code: "" });
   const v = useAsync(() => diagAdmin.view(filter), [filter.computer, filter.version, filter.code]);
   const codes = useAsync(async () => [...new Set((await diagAdmin.view({})).groups.map((g) => g.code))].sort(), []);
-  const a = useAction();
   const d = v.data;
   if (v.error && !d) {
     if ((v.error as { status?: number }).status === 404)
@@ -170,14 +218,9 @@ export function DiagAdmin() {
           </Empty>
         </>
       );
-    return <ErrorBox error={v.error} retry={v.reload} />;
+    return <WithoutLists error={v.error} retry={v.reload} />;
   }
   if (!d) return <Loading what="Reading the diagnostics…" />;
-  const set = (on: boolean) =>
-    void a.run(async () => {
-      await diagAdmin.setServer(on);
-      v.reload();
-    });
   const select = (key: keyof typeof filter, label: string, options: [string, string][]) => (
     <label class="field">
       {label}
@@ -196,18 +239,7 @@ export function DiagAdmin() {
       <PageHead title="Diagnostics" sub="Which steps fail on the computers of accounts that said yes. Kept for 14 days.">
         <RefreshBar onRefresh={v.reload} loading={v.loading} updatedAt={v.updatedAt} />
       </PageHead>
-      <div class="card pad stack" data-testid="diag-server">
-        <p>
-          <Pill level={d.server_on ? "ok" : "neutral"}>{d.server_on ? "On" : "Off"}</Pill>{" "}
-          {d.server_on ? "People are asked, and computers of accounts that said yes send." : "Nobody is asked and nothing is sent. What is already here stays for its 14 days."}
-        </p>
-        {a.error && <ErrorBox error={a.error} what="Could not change it" />}
-        <div class="row">
-          <button class="btn" data-testid="diag-server-switch" disabled={a.busy} onClick={() => set(!d.server_on)}>
-            {a.busy && <Spinner />} {d.server_on ? "Switch off for the whole server" : "Switch on"}
-          </button>
-        </div>
-      </div>
+      <ServerSwitch on={d.server_on} onDone={v.reload} />
       <div class="grid cols-3" style="margin-top:12px">
         {select("computer", "Computer", d.computers.map((c) => [c.id, c.account ? `${c.name} (${c.account})` : c.name]))}
         {select("version", "Version", d.versions.map((x) => [x, x]))}
@@ -231,7 +263,7 @@ export function DiagAdmin() {
                     <th>Step</th>
                     <th>Error</th>
                     <th>Computers</th>
-                    <th>Times</th>
+                    <th class="nowrap">Times</th>
                     <th>Versions</th>
                     <th>First seen</th>
                     <th>Last seen</th>
@@ -244,9 +276,10 @@ export function DiagAdmin() {
                       <td data-label="Error">{words(g.code)}</td>
                       <td data-label="Computers">{g.computers}</td>
                       <td data-label="Times">{g.count}</td>
-                      <td data-label="Versions">{g.versions.join(", ")}</td>
-                      <td data-label="First seen">{absTime(g.first)}</td>
-                      <td data-label="Last seen">{absTime(g.last)}</td>
+                      <td data-label="Versions">{g.versions.join(", ")}
+                        {g.version_count > g.versions.length && ` and ${g.version_count - g.versions.length} more`}</td>
+                      <td data-label="First seen"><Time ms={g.first} /></td>
+                      <td data-label="Last seen"><Time ms={g.last} /></td>
                     </tr>
                   ))}
                 </tbody>
@@ -265,14 +298,14 @@ export function DiagAdmin() {
                     <th>Time</th>
                     <th>Computer</th>
                     <th>Step and error</th>
-                    <th>Times</th>
+                    <th class="nowrap">Times</th>
                     <th>Details</th>
                   </tr>
                 </thead>
                 <tbody>
                   {d.events.map((e, i) => (
                     <tr key={i}>
-                      <td data-label="Time">{absTime(e.at)}</td>
+                      <td data-label="Time"><Time ms={e.at} /></td>
                       <td data-label="Computer">
                         <span class="nm">{e.computer}</span> <span class="muted small">{e.account}</span>
                       </td>
