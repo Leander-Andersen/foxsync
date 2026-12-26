@@ -43,3 +43,12 @@ account values only. Before rolling back, set the default at least as loose as t
 `foxsync admin backup groups|show|profiles|add|remove|changes|cancel`, on a computer of an administrator's account.
 `add` and `remove` count first and need `--yes` when versions would be deleted. Making and changing groups is on the
 website only.
+
+## The pages
+
+`ui/src/views/admin/backup/`: Profiles (`#/admin/backup`; closed tiles, searched, filtered by group, several put into
+a group at once), Groups (`?g=<id>` is one group) and Default settings (no list of accounts; the own values of one
+account are edited from a profile's tile). Every save first asks the preview what it deletes and, if anything, needs
+the button held. Fields the preview returns beyond the account list are sent back with the save as they came. The list
+answers carry `bytes` per profile, `own_values` per account and, per counted account, `new_profiles` and `new_bytes`.
+`agent/scripts/e2e-backuppages.sh` runs them with 300 people and 900 profiles.

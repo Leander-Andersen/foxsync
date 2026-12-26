@@ -26,27 +26,6 @@ export interface RetentionDraft {
   default: { [K in RuleKey]: number } & { limit_bytes: number };
   overrides: Record<string, Partial<Record<RuleKey, number | null>> & { limit_bytes?: number | null }>;
 }
-export interface RetentionPreviewAccount {
-  account_id: string;
-  name: string;
-  used_bytes: number;
-  projected_bytes: number;
-  head_bytes: number;
-  freed_bytes: number;
-  limit_bytes: number;
-  rules: Rules;
-  snapshots_now: number;
-  snapshots_after: number;
-  removed_by_rules: number;
-  removed_by_limit: number;
-  growth_bytes_per_day: number;
-  full_by: string | null;
-}
-export interface RetentionPreview {
-  generated_at: number;
-  accounts: RetentionPreviewAccount[];
-  totals: { snapshots_removed: number; freed_bytes: number };
-}
 export interface CleanupResult {
   snapshots_removed: number;
   removed_by_rules: number;
@@ -56,27 +35,175 @@ export interface CleanupResult {
   bytes_after: number;
 }
 
+// ---- backup groups (DESIGN section 97) ----
+export type Source = "profile_group" | "own" | "group" | "default" | "builtin";
+export interface Group {
+  id: string;
+  name: string;
+  rules: Rules;
+  limit_bytes: number | null;
+  /** the updated_at this page loaded: a save by another admin in between is refused */
+  version: number;
+  accounts: number;
+  profiles: number;
+}
+export interface GroupDraft {
+  name: string;
+  rules: Rules;
+  limit_bytes: number | null;
+}
+export interface Person {
+  id: string;
+  name: string;
+  emails: string[];
+}
+export interface ProfileRow {
+  id: string;
+  name: string;
+  family: string;
+  account: Person;
+  versions: number;
+  last_commit_at: number | null;
+  source: Source;
+  group: { id: string; name: string } | null;
+  unreadable: boolean;
+  bytes: number;
+}
+export interface ProfileDetail extends ProfileRow {
+  rules: Rules;
+  limit_bytes: number | null;
+  limit_source: Source;
+  oldest_at: number | null;
+  account_used_bytes: number;
+  prune_hold_until: number | null;
+}
+export interface GroupAccount extends Person {
+  own_values: boolean;
+  group_id?: string | null;
+}
+export interface GroupProfile {
+  id: string;
+  name: string;
+  account: { id: string; name: string };
+}
+export type BackupChange =
+  | { kind: "default"; default?: RetentionDraft["default"]; overrides?: RetentionDraft["overrides"] }
+  | ({ kind: "group"; id: string } & GroupDraft)
+  | { kind: "delete_group"; id: string; accounts: "keep_values" | "default"; profiles: string }
+  | ({ kind: "members"; id: string } & MemberChange);
+export interface MemberChange {
+  add_accounts?: string[];
+  add_profiles?: string[];
+  remove_accounts?: string[];
+  remove_profiles?: string[];
+  clear_own?: boolean;
+}
+export interface ChangeCount {
+  id: string;
+  name: string;
+  new_versions: number;
+  new_profiles: number;
+  new_bytes: number;
+}
+/** Sent with a save: the yes to deleting, with whatever the preview said it was counted from (given back as it came). */
+export type Confirm = { accept_deletions: boolean; [shown: string]: unknown };
+export interface Preview {
+  affected: string[];
+  tightens: boolean;
+  check_limit?: number;
+  [shown: string]: unknown;
+}
+export interface PendingChange {
+  id: string;
+  at: number;
+  actor: string;
+  action: string;
+  name: string;
+  accounts: number;
+  until: number;
+}
+export interface Saved {
+  affected: number;
+  hold_until: number | null;
+}
+export interface ListQuery {
+  q?: string;
+  limit?: number;
+  cursor?: string | null;
+  group?: string;
+  sort?: string;
+}
+export interface Rows<R> {
+  rows: R[];
+  next_cursor: string | null;
+  total: number;
+}
+
 export interface BackupApi {
   /** storage limit override in bytes; null = back to the default */
   setQuota(id: string, bytes: number | null): Promise<void>;
   retention(): Promise<RetentionConfig>;
-  /** read-only: what the draft policy would do if applied now */
-  previewRetention(draft: RetentionDraft): Promise<RetentionPreview>;
-  saveRetention(draft: RetentionDraft): Promise<void>;
+  saveRetention(draft: RetentionDraft, confirm: Confirm): Promise<Saved>;
   /** prune (rules, then the storage limit) and collect blobs for one account now, using the stored policy */
-  cleanup(id: string): Promise<CleanupResult>;
+  cleanup(id: string, accept?: boolean): Promise<CleanupResult>;
+
+  backupProfiles(q: ListQuery): Promise<Rows<ProfileRow>>;
+  backupProfile(id: string): Promise<ProfileDetail>;
+  backupAccounts(q: ListQuery): Promise<Rows<GroupAccount>>;
+  groups(q: ListQuery): Promise<Rows<Group>>;
+  group(id: string): Promise<Group>;
+  createGroup(draft: GroupDraft): Promise<Group>;
+  updateGroup(id: string, draft: GroupDraft, version: number, confirm: Confirm): Promise<Saved>;
+  deleteGroup(id: string, how: { accounts: "keep_values" | "default"; profiles: string }, confirm: Confirm): Promise<Saved>;
+  groupAccounts(id: string, q: ListQuery): Promise<Rows<GroupAccount>>;
+  groupProfiles(id: string, q: ListQuery): Promise<Rows<GroupProfile>>;
+  changeMembers(id: string, change: MemberChange, confirm: Confirm): Promise<Saved>;
+  /** read only: which accounts a change touches, and whether it lowers a number */
+  previewChange(change: BackupChange): Promise<Preview>;
+  /** read only: what would newly be deleted, for at most five accounts */
+  countChange(change: BackupChange, accounts: string[]): Promise<ChangeCount[]>;
+  pendingChanges(): Promise<PendingChange[]>;
+  /** refused with would_delete when taking it back deletes more: confirm and ask again */
+  cancelChange(id: string, confirm: Confirm): Promise<void>;
 }
 
+const query = (q: ListQuery, extra?: Record<string, string>) => {
+  const u = new URLSearchParams(extra);
+  u.set("limit", String(q.limit ?? 50));
+  for (const k of ["q", "cursor", "group", "sort"] as const) if (q[k]) u.set(k, q[k]!);
+  return "?" + u.toString();
+};
+
 export function backupApi({ get, http }: Call): BackupApi {
+  const B = A + "backup/";
+  const list = async <R,>(url: string, key: string): Promise<Rows<R>> => {
+    const r = await get<Record<string, unknown>>(url);
+    return { rows: r[key] as R[], next_cursor: r.next_cursor as string | null, total: r.total as number };
+  };
   return {
     async setQuota(id, bytes) {
       await http("PUT", A + `accounts/${enc(id)}/quota`, { quota_bytes: bytes });
     },
     retention: () => get<RetentionConfig>(A + "retention"),
-    previewRetention: (draft) => http<RetentionPreview>("POST", A + "retention/preview", draft),
-    async saveRetention(draft) {
-      await http("PUT", A + "retention", draft);
+    saveRetention: (draft, confirm) => http<Saved>("PUT", A + "retention", { ...draft, v: 2, ...confirm }),
+    cleanup: (id, accept = false) => http<CleanupResult>("POST", A + `accounts/${enc(id)}/cleanup`, accept ? { accept_deletions: true } : {}),
+
+    backupProfiles: (q) => list(B + "profiles" + query(q), "profiles"),
+    backupProfile: (id) => get(B + "profiles/" + enc(id)),
+    backupAccounts: (q) => list(B + "accounts" + query(q), "accounts"),
+    groups: (q) => list(B + "groups" + query(q), "groups"),
+    group: (id) => get(B + "groups/" + enc(id)),
+    createGroup: (draft) => http("POST", B + "groups", draft),
+    updateGroup: (id, draft, version, confirm) => http("PUT", B + "groups/" + enc(id), { ...draft, version, ...confirm }),
+    deleteGroup: (id, how, confirm) => http("DELETE", B + "groups/" + enc(id), { ...how, ...confirm }),
+    groupAccounts: (id, q) => list(B + `groups/${enc(id)}/members` + query(q, { kind: "account" }), "members"),
+    groupProfiles: (id, q) => list(B + `groups/${enc(id)}/members` + query(q, { kind: "profile" }), "members"),
+    changeMembers: (id, change, confirm) => http("POST", B + `groups/${enc(id)}/members`, { ...change, ...confirm }),
+    previewChange: (change) => http("POST", B + "preview", { change }),
+    countChange: async (change, accounts) => (await http<{ accounts: ChangeCount[] }>("POST", B + "preview", { change, accounts })).accounts,
+    pendingChanges: async () => (await get<{ changes: PendingChange[] }>(B + "changes")).changes,
+    async cancelChange(id, confirm) {
+      await http("POST", B + `changes/${enc(id)}/cancel`, confirm);
     },
-    cleanup: (id) => http<CleanupResult>("POST", A + `accounts/${enc(id)}/cleanup`, {}),
   };
 }

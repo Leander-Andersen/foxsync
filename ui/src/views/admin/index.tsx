@@ -45,8 +45,8 @@ const MENU: { heading: string; items: Item[] }[] = [
   {
     heading: "Backup",
     items: [
-      { page: "backup/profiles", label: "Profiles", hidden: true },
-      { page: "backup/groups", label: "Groups", hidden: true },
+      { page: "backup/profiles", label: "Profiles" },
+      { page: "backup/groups", label: "Groups" },
       { page: "backup/default", label: "Default settings" },
     ],
   },
@@ -65,7 +65,7 @@ const SHOWN = MENU.map((g) => ({ heading: g.heading, items: g.items.filter((i) =
 function pageOf(parts: string[]): string {
   const p = parts[1] ?? "accounts";
   if (p === "retention") return "backup/default";
-  if (p === "backup") return "backup/" + (parts[2] ?? "default");
+  if (p === "backup") return "backup/" + (parts[2] ?? "profiles");
   return p;
 }
 
