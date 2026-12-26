@@ -2,9 +2,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LIST_MAX, setListFetchForTests } from "../../src/accessList";
 import { VALID_MS } from "../../src/invites";
-import { setSenderForTests, MAX_TRIES, STALE_MS } from "../../src/inviteQueue";
+import { setMailTransportForTests } from "../../src/mail";
+import worker from "../../src/index";
 import { JOBS_CRON, runJobs } from "../../src/jobs";
 import { ulid } from "../../src/util";
+import { FakeSmtp, type FakeOptions } from "../lib/fakesmtp";
 import { ADMIN, baseEnv, call, ensureAccount, enrollDevice, freshEmail, jsonOf, type TestEnv } from "./helpers";
 
 const TOKEN = "cf-token-that-must-never-show-up-0123456789";
@@ -49,12 +51,16 @@ const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   return Response.json({ success: true, result: cf.items.slice((page - 1) * cf.perPage, page * cf.perPage).map((value) => ({ value })), result_info: { total_pages: pages } });
 }) as typeof fetch;
 
-// ---- the made-up mail server ----
-const mail = {
-  sent: [] as { to: string; subject: string; text: string }[],
-  calls: 0,
-  answer: null as null | ((to: string) => { ok: boolean; error?: string; code?: number }),
-};
+// ---- the made-up mail server (lib/fakesmtp.ts) ----
+const PASSWORD = "made-up mail password";
+let smtp: FakeSmtp;
+function fakeMail(o: FakeOptions = {}) {
+  smtp = new FakeSmtp({ password: PASSWORD, ...o });
+  setMailTransportForTests(smtp.transport);
+}
+/** the mails that arrived, with their text decoded */
+const sent = () =>
+  smtp.mails.map((m) => ({ to: m.to, text: new TextDecoder().decode(Uint8Array.from(atob(m.data.slice(m.data.indexOf("\r\n\r\n")).replace(/\s/g, "")), (c) => c.charCodeAt(0))) }));
 
 const env = (vars: Record<string, string | undefined> = {}): TestEnv => {
   const all: Record<string, string | undefined> = { SETTINGS_KEY: btoa("k".repeat(32)), ...vars };
@@ -62,14 +68,9 @@ const env = (vars: Record<string, string | undefined> = {}): TestEnv => {
 };
 const withList = () => env({ CF_LIST_TOKEN: TOKEN, CF_ACCOUNT_ID: ACCOUNT, CF_LIST_ID: LIST });
 
-async function mailSetUp(per_minute = 1000, per_day = 100_000) {
-  await q(
-    `INSERT OR REPLACE INTO mail_settings (id, host, port, username, password_box, from_name, from_address, per_minute, per_day, updated_at)
-     VALUES (1, 'smtp.example.org', 465, 'u', 'box', 'foxsync', 'foxsync@example.org', ?1, ?2, ?3)`,
-    per_minute,
-    per_day,
-    Date.now() - 1000,
-  ).run();
+async function mailSetUp(per_minute = 100, per_hour = 2000) {
+  const json = { host: "smtp.example.org", port: 465, username: "alice@example.org", password: PASSWORD, from_name: "foxsync", from_address: "foxsync@example.org", per_minute, per_hour };
+  expect((await call(`${A}/mail`, { method: "PUT", as: ADMIN, json }, env())).status).toBe(200);
 }
 
 type Person = { email: string; alias?: string; name?: string };
@@ -89,28 +90,18 @@ beforeEach(async () => {
   cf.calls = [];
   cf.status = 200;
   cf.perPage = 1000;
-  mail.sent = [];
-  mail.calls = 0;
-  mail.answer = null;
   setListFetchForTests(fakeFetch);
-  setSenderForTests(async (_e, mails) => {
-    mail.calls++;
-    return mails.map((m) => {
-      const a = mail.answer?.(m.to) ?? { ok: true };
-      if (a.ok) mail.sent.push(m);
-      return { to: m.to, ...a };
-    });
-  });
+  fakeMail();
   await db().batch([
     q("DELETE FROM invites"),
     q("DELETE FROM access_list_removals"),
     q("DELETE FROM mail_settings"),
-    q("UPDATE invite_state SET origin = NULL, mail_lease = NULL, mail_stop = NULL, mail_stop_at = NULL, list_lease = NULL, list_error = NULL, list_next_at = NULL, list_used = NULL, list_missing = NULL, list_checked_at = NULL"),
+    q("UPDATE invite_state SET origin = NULL, list_lease = NULL, list_error = NULL, list_next_at = NULL, list_used = NULL, list_missing = NULL, list_checked_at = NULL"),
   ]);
 });
 afterEach(() => {
   setListFetchForTests(null);
-  setSenderForTests(null);
+  setMailTransportForTests(null);
   vi.useRealTimers();
 });
 
@@ -308,105 +299,65 @@ describe("inviting", () => {
 });
 
 describe("mail", () => {
-  it("sends in slices, says nothing secret, and only once", async () => {
+  it("says who invites, where to sign in and until when, and nothing secret", async () => {
     await mailSetUp();
-    await invite(Array.from({ length: 25 }, (_, i) => ({ email: `s${i}@example.org` })));
-    const r1 = await run();
-    expect([r1.sent, r1.waiting]).toEqual([10, 15]);
-    await run();
-    const r3 = await run();
-    expect([r3.sent, r3.waiting, r3.next_at]).toEqual([5, 0, null]);
-    await run();
-    expect(new Set(mail.sent.map((m) => m.to)).size).toBe(25);
-    expect(mail.sent.length).toBe(25);
-    const m = mail.sent.find((x) => x.to === "s3@example.org")!;
-    expect(m.text).toContain(ADMIN);
+    await invite([{ email: "text@example.org", alias: "text.login@example.org" }]);
+    const r = await run();
+    expect([r.sent, r.waiting, r.next_at, r.stopped]).toEqual([1, 0, null, null]);
+    const m = sent()[0]!;
+    expect(m.to).toBe("text@example.org");
+    expect(m.text).toContain(ADMIN + " invites you");
     expect(m.text).toContain("http://localhost/app/");
-    expect(m.text).toContain("s3@example.org");
+    expect(m.text).toContain("text@example.org (or text.login@example.org)");
     expect(m.text).not.toMatch(/[?&](token|code|key|invite)=/i);
-    expect((await list()).invites.every((i: any) => i.state === "sent")).toBe(true);
+    expect(await stateOf("text@example.org")).toBe("sent");
   });
 
-  it("creates invitations without mail when mail is not set up", async () => {
+  it("takes the site's address from the request's own host, over https only", async () => {
+    await mailSetUp();
+    const post = (url: string, headers: Record<string, string>) =>
+      worker.fetch(new Request(url + `${A}/invites`, { method: "POST", headers: { "x-dev-email": ADMIN, "content-type": "application/json", ...headers }, body: JSON.stringify({ people: [{ email: "origin@example.org" }], send_mail: true }) }), env());
+    // without the bypass of a local server there is no plain http
+    expect((await post("http://foxsync.example.org", { origin: "http://foxsync.example.org" })).status).not.toBe(200);
+    expect((await all("SELECT origin FROM invite_state"))[0]!.origin).toBeNull();
+    expect((await post("http://localhost", { origin: "http://localhost", "x-forwarded-host": "evil.example.net", referer: "https://evil.example.net/" })).status).toBe(200);
+    expect((await one("SELECT origin FROM invite_state")).origin).toBe("http://localhost");
+  });
+
+  it("is off without mail settings: the invitation says so", async () => {
     await invite([{ email: "nomail@example.org" }]);
     expect(await stateOf("nomail@example.org")).toBe("no_mail");
     expect((await list()).mail_ready).toBe(false);
     await run();
-    expect(mail.calls).toBe(0);
+    expect(smtp.connections).toBe(0);
   });
 
-  it("stops the queue at a refused sign-in, until the settings are saved or a person asks", async () => {
+  it("shows a refused sign-in on the page and tries once more when asked", async () => {
     await mailSetUp();
     await invite(Array.from({ length: 30 }, (_, i) => ({ email: `l${i}@example.org` })));
-    mail.answer = () => ({ ok: false, error: "login", code: 535 });
+    fakeMail({ password: "another one" });
     const r = await run();
     expect([r.stopped, r.waiting, r.failed, r.next_at]).toEqual(["login:535", 30, 0, null]);
     await run();
     await runJobs(env());
-    expect(mail.calls).toBe(1);
-    expect((await all("SELECT 1 FROM invites WHERE mail_tries <> 0")).length).toBe(0);
+    expect(smtp.connections).toBe(1);
     expect((await list()).mail_stopped).toBe("login:535");
-    // "try again": one attempt, and it stops again
     await call(`${A}/invites/retry`, { method: "POST", as: ADMIN, json: {} }, env());
     await run();
-    expect(mail.calls).toBe(2);
     await run();
-    expect(mail.calls).toBe(2);
-    // the settings were saved
-    await new Promise((r) => setTimeout(r, 5));
-    await q("UPDATE mail_settings SET updated_at = ?1", Date.now()).run();
-    mail.answer = null;
-    expect((await run()).sent).toBe(10);
+    expect(smtp.connections).toBe(2);
+    fakeMail();
+    await call(`${A}/invites/retry`, { method: "POST", as: ADMIN, json: {} }, env());
+    expect((await run()).sent).toBe(30);
   });
 
-  it("gives up on a refused address at once, and tries a busy server again later, four times", async () => {
+  it("says when the mail password has to be typed again", async () => {
     await mailSetUp();
-    await invite([{ email: "no-such@example.org" }, { email: "busy@example.org" }, { email: "fine@example.org" }]);
-    mail.answer = (to) => (to === "no-such@example.org" ? { ok: false, error: "recipient_refused", code: 550 } : to === "busy@example.org" ? { ok: false, error: "recipient_refused", code: 450 } : { ok: true });
-    const r = await run();
-    expect([r.sent, r.failed, r.waiting]).toEqual([1, 1, 1]);
-    expect(r.next_at).toBeGreaterThan(Date.now() + 9 * 60_000);
-    expect((await list("?limit=5&state=failed")).invites[0].mail_error).toBe("recipient_refused:550");
-    for (let i = 1; i < MAX_TRIES; i++) {
-      await q("UPDATE invites SET mail_next_at = 1 WHERE email = 'busy@example.org'").run();
-      await run();
-    }
-    expect(await stateOf("busy@example.org")).toBe("failed");
-    expect(mail.calls).toBe(MAX_TRIES);
-  });
-
-  it("keeps within the limits a minute and a day", async () => {
-    await mailSetUp(7, 12);
-    await invite(Array.from({ length: 30 }, (_, i) => ({ email: `m${i}@example.org` })));
-    const r = await run();
-    expect(r.sent).toBe(7);
-    const held = await run();
-    expect(held.sent).toBe(0);
-    expect(held.next_at).toBeGreaterThan(Date.now() + 50_000);
-    await q("UPDATE invites SET sent_at = sent_at - 120000, claimed_at = claimed_at - 120000 WHERE sent_at IS NOT NULL").run();
-    expect((await run()).sent).toBe(5); // 12 a day
-    await q("UPDATE invites SET sent_at = sent_at - 120000, claimed_at = claimed_at - 120000 WHERE sent_at IS NOT NULL").run();
-    const last = await run();
-    expect(last.sent).toBe(0);
-    expect(last.next_at).toBeGreaterThan(Date.now() + 3_600_000);
-  });
-
-  it("sends a slice again that was claimed and never written down", async () => {
-    await mailSetUp();
-    await invite([{ email: "cut@example.org" }]);
-    await q("UPDATE invites SET mail_state = 'sending', mail_tries = 1, claimed_at = ?1", Date.now()).run();
-    expect((await run()).sent).toBe(0);
-    await q("UPDATE invites SET claimed_at = ?1", Date.now() - STALE_MS - 1).run();
-    expect((await run()).sent).toBe(1);
-  });
-
-  it("does not send twice when the page and the job run together", async () => {
-    await mailSetUp();
-    await invite(Array.from({ length: 40 }, (_, i) => ({ email: `c${i}@example.org` })));
-    await Promise.all([run(), run(), runJobs(env()), run(), runJobs(env())]);
-    await runJobs(env());
-    expect(mail.sent.length).toBe(40);
-    expect(new Set(mail.sent.map((m) => m.to)).size).toBe(40);
+    await invite([{ email: "key@example.org" }]);
+    const other = env({ SETTINGS_KEY: btoa("z".repeat(32)) });
+    expect((await list("?limit=5", other)).mail_stopped).toBe("settings_key_changed");
+    expect((await run(other)).next_at).toBeNull();
+    expect(smtp.connections).toBe(0);
   });
 
   it("sends again at most once an hour, and renews the 30 days", async () => {
@@ -434,8 +385,8 @@ describe("login list", () => {
     const r = await run(withList());
     // one slice of the list is 25 invitations; mail goes only to those already on it
     expect(r.list.pending).toBe(6);
-    expect(mail.sent.length).toBe(10);
-    for (const m of mail.sent) expect(cf.items).toContain(m.to);
+    expect(sent().length).toBe(25);
+    for (const m of sent()) expect(cf.items).toContain(m.to);
     await run(withList());
     expect(cf.items.length).toBe(61);
     for (const c of cf.calls) expect((c.body?.append ?? []).length).toBeLessThanOrEqual(50);
@@ -469,7 +420,7 @@ describe("login list", () => {
     const r = await run(withList());
     expect(r.list.error).toBe("list_full");
     expect(r.list.pending).toBe(3);
-    expect(mail.sent.length).toBe(2);
+    expect(sent().length).toBe(2);
     expect(cf.items.length).toBe(LIST_MAX);
   });
 
@@ -536,7 +487,7 @@ describe("login list", () => {
       await see(await call(`${A}/invites?limit=5`, { as: ADMIN }, withList()));
     }
     // held: no mail to an address that is not on the list, and Cloudflare is left alone for a while
-    expect(mail.calls).toBe(0);
+    expect(smtp.connections).toBe(0);
     const calls = cf.calls.length;
     await run(withList());
     expect(cf.calls.length).toBe(calls);
@@ -550,17 +501,20 @@ describe("login list", () => {
     for (const text of [...answers, ...logged, stored]) expect(text).not.toContain(TOKEN);
   });
 
-  it("is done for 300 people by the job alone, and again changes nothing", async () => {
-    await mailSetUp();
+  it("is done for 300 people by the job, within the limits, and again changes nothing", async () => {
+    await mailSetUp(100);
     for (let i = 0; i < 3; i++) await invite(Array.from({ length: 100 }, (_, k) => ({ email: `big${i}-${k}@example.org` })), withList());
-    await runJobs(withList());
+    for (let minute = 0; minute < 3; minute++) {
+      await runJobs(withList());
+      expect(sent().length).toBe((minute + 1) * 100);
+      await q("UPDATE invites SET sent_at = sent_at - 61000, claimed_at = claimed_at - 61000 WHERE sent_at IS NOT NULL").run();
+    }
     expect(cf.items.length).toBe(300);
-    expect(mail.sent.length).toBe(300);
-    const calls = [cf.calls.length, mail.calls];
+    const calls = [cf.calls.length, smtp.connections];
     await runJobs(withList());
     await runJobs(withList());
     // the nightly comparison was made by the first run; nothing else is asked
-    expect([cf.calls.length, mail.calls]).toEqual(calls);
+    expect([cf.calls.length, smtp.connections]).toEqual(calls);
     expect((await one("SELECT list_missing AS m FROM invite_state")).m).toBeGreaterThanOrEqual(1); // the administrator
   });
 

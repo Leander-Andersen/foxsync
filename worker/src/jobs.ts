@@ -1,7 +1,6 @@
 // Background work that does not wait for the nightly run: the cron JOBS_CRON calls runJobs and nothing else.
 // A job first looks at one indexed row and returns at once when nothing waits, works until `until` at the latest, and
 // takes a lease on what it works on, so that a page driving the same job cannot run it twice.
-import { runInviteJobs } from "./invites";
 import { step } from "./util";
 
 /** The two crons of wrangler.toml (test/node/crons.test.ts holds them together). */
@@ -18,7 +17,8 @@ export interface Job {
 
 /** One line per job (account deletions, the mail queue, the login list). */
 export const JOBS: Job[] = [
-  { name: "invites", run: runInviteJobs },
+  // loaded when it runs: the node tests read this file, and the mail client needs the Workers runtime
+  { name: "invites", run: async (env, until) => (await import("./invites")).runInviteJobs(env, until) },
 ];
 
 /** Every job, one after the other; a failure is logged and the jobs after it still run. */

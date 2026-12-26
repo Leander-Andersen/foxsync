@@ -12,6 +12,8 @@ import { HttpError } from "./util";
 export interface QueuedInvite {
   email: string;
   name: string | null;
+  /** the second address the person may sign in with */
+  alias: string | null;
   created_by: string;
   expires_at: number;
   mail_tries: number;
@@ -63,7 +65,7 @@ async function claim(env: Env, n: number, now: number, waitForList: boolean): Pr
        WHERE ((mail_state = 'queued' AND (mail_next_at IS NULL OR mail_next_at <= ?1)) OR (mail_state = 'sending' AND claimed_at <= ?2))
          AND withdrawn_at IS NULL AND used_at IS NULL AND expires_at > ?1 AND (?3 = 0 OR list_state <> 'pending')
        ORDER BY mail_next_at, created_at, email LIMIT ?4)
-     RETURNING email, name, created_by, expires_at, mail_tries`,
+     RETURNING email, name, alias, created_by, expires_at, mail_tries`,
   )
     .bind(now, now - STALE_MS, waitForList ? 1 : 0, n)
     .all<QueuedInvite>();

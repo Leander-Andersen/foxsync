@@ -3,8 +3,8 @@
 // never administrator rights.
 import { LIST_MAX, listConfig, releaseClosed, runList, nightlyCompare } from "./accessList";
 import type { Actor, UserCtx } from "./auth";
+import { inviteOrigin, mailReady, queueStopped, rememberOrigin, runInviteMail } from "./inviteMail";
 import { adminAddresses, openSql, readState } from "./inviteState";
-import { mailReady, queueStopped, runMail } from "./inviteQueue";
 import { cursorValues, foldSql, pageOf, parsePage, searchWords } from "./paging";
 import { approveSignup } from "./signups";
 import { HttpError, auditStmt, bad, guard, guardedBatch, json, normalizeEmail, readJson, tryNormalizeEmail, ulid } from "./util";
@@ -178,15 +178,12 @@ async function approveWaiting(env: Env, actor: Actor, email: string, name: strin
   return ((await res.json()) as { account_id: string }).account_id;
 }
 
-async function rememberOrigin(env: Env, origin: string): Promise<void> {
-  await env.DB.prepare("UPDATE invite_state SET origin = ?1 WHERE id = 1").bind(origin).run();
-}
-
 /**
  * POST .../invites {people: [{email, alias?, name?}], send_mail}. One result per person; repeating a call changes
  * nothing.
  */
-export async function createInvites(req: Request, env: Env, actor: Actor, origin: string): Promise<Response> {
+export async function createInvites(req: Request, env: Env, actor: Actor, url: URL): Promise<Response> {
+  const origin = inviteOrigin(env, url);
   const body = await readJson(req);
   if (!Array.isArray(body.people) || body.people.length < 1 || body.people.length > MAX_PER_CREATE) bad("invalid_people");
   if (typeof body.send_mail !== "boolean") bad("invalid_send_mail");
@@ -296,8 +293,8 @@ export async function createInvites(req: Request, env: Env, actor: Actor, origin
          SELECT ${col("id")}, ?2, ?3, 'invite.create', ${col("email")}, ${col("detail")} FROM json_each(?1)
           WHERE EXISTS (SELECT 1 FROM invites i WHERE i.email = ${col("email")} AND i.created_at = ?2 AND i.created_by = ?3)`,
       ).bind(data, now, actor.label),
+      rememberOrigin(env, origin),
     ]);
-    await rememberOrigin(env, origin);
   }
   return json({ results });
 }
@@ -307,7 +304,7 @@ export async function runSlice(env: Env): Promise<Response> {
   const until = Date.now() + 40_000;
   await markUsed(env);
   await runList(env, until, 1);
-  const mail = await runMail(env, until, 1);
+  const mail = await runInviteMail(env, Date.now() + 20_000);
   const n = await env.DB.prepare(
     "SELECT (SELECT COUNT(*) FROM invites WHERE list_state = 'pending' AND withdrawn_at IS NULL) AS pending, (SELECT COUNT(*) FROM access_list_removals) AS removals",
   ).first<{ pending: number; removals: number }>();
@@ -323,7 +320,7 @@ export async function runSlice(env: Env): Promise<Response> {
 export async function runInviteJobs(env: Env, until: number): Promise<void> {
   await markUsed(env);
   await runList(env, until);
-  await runMail(env, until);
+  await runInviteMail(env, until);
   await nightlyCompare(env);
   await env.DB.prepare("DELETE FROM invites WHERE used_at IS NULL AND (withdrawn_at < ?1 OR expires_at < ?1) AND list_added_by_us = 0 AND alias_added_by_us = 0")
     .bind(Date.now() - KEEP_CLOSED_MS)
@@ -338,7 +335,8 @@ const find = async (env: Env, raw: string): Promise<InviteRow> => {
 };
 
 /** POST .../invites/:email/resend: the mail once more, and 30 days from now. At most once an hour. */
-export async function resendInvite(env: Env, actor: Actor, raw: string, origin: string): Promise<Response> {
+export async function resendInvite(env: Env, actor: Actor, raw: string, url: URL): Promise<Response> {
+  const origin = inviteOrigin(env, url);
   await markUsed(env);
   await releaseClosed(env);
   const row = await find(env, raw);
@@ -360,8 +358,8 @@ export async function resendInvite(env: Env, actor: Actor, raw: string, origin: 
     ).bind(row.email, now + VALID_MS, listed ? "pending" : "off"),
     env.DB.prepare("DELETE FROM access_list_removals WHERE email IN (SELECT value FROM json_each(?1))").bind(both),
     auditStmt(env, actor.label, "invite.resend", row.email),
+    rememberOrigin(env, origin),
   ]);
-  await rememberOrigin(env, origin);
   return json({ ok: true });
 }
 
@@ -384,7 +382,8 @@ export async function withdrawInvite(env: Env, actor: Actor, raw: string): Promi
 /** POST .../invites/retry: try the mail server and the login list again after they were held. */
 export async function retryHeld(env: Env, actor: Actor): Promise<Response> {
   await env.DB.batch([
-    env.DB.prepare("UPDATE invite_state SET mail_stop = NULL, list_next_at = NULL, list_error = NULL WHERE id = 1"),
+    env.DB.prepare("UPDATE invite_state SET list_next_at = NULL, list_error = NULL WHERE id = 1"),
+    env.DB.prepare("UPDATE mail_settings SET queue_error = NULL WHERE id = 1"),
     auditStmt(env, actor.label, "invite.retry", null),
   ]);
   return json({ ok: true });

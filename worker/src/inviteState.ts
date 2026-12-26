@@ -7,8 +7,6 @@ export const openSql = (now: number) => `used_at IS NULL AND withdrawn_at IS NUL
 
 export interface InviteState {
   origin: string | null;
-  mail_stop: string | null;
-  mail_stop_at: number | null;
   list_error: string | null;
   list_next_at: number | null;
   list_used: number | null;
@@ -19,16 +17,16 @@ export interface InviteState {
 export const readState = async (env: Env): Promise<InviteState> =>
   (await env.DB.prepare("SELECT * FROM invite_state WHERE id = 1").first<InviteState>())!;
 
-/** Only one runner per job: true when the lease is now ours, for two minutes. */
-export async function takeLease(env: Env, col: "mail_lease" | "list_lease", until: number): Promise<boolean> {
-  const r = await env.DB.prepare(`UPDATE invite_state SET ${col} = ?1 WHERE id = 1 AND (${col} IS NULL OR ${col} < ?2) RETURNING id`)
+/** Only one runner for the login list: true when the lease is now ours, until `until`. */
+export async function takeLease(env: Env, until: number): Promise<boolean> {
+  const r = await env.DB.prepare("UPDATE invite_state SET list_lease = ?1 WHERE id = 1 AND (list_lease IS NULL OR list_lease < ?2) RETURNING id")
     .bind(until, Date.now())
     .first();
   return r !== null;
 }
 
-export async function dropLease(env: Env, col: "mail_lease" | "list_lease", until: number): Promise<void> {
-  await env.DB.prepare(`UPDATE invite_state SET ${col} = NULL WHERE id = 1 AND ${col} = ?1`).bind(until).run();
+export async function dropLease(env: Env, until: number): Promise<void> {
+  await env.DB.prepare("UPDATE invite_state SET list_lease = NULL WHERE id = 1 AND list_lease = ?1").bind(until).run();
 }
 
 /** Every administrator's address: the fixed ones and the ones in the database. */

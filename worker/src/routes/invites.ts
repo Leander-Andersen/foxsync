@@ -13,11 +13,11 @@ const cli = async (c: Ctx): Promise<Actor> => {
 
 export function register(add: Add): void {
   add("GET", `${A}/invites`, "admin", (c) => I.listInvites(c.env, c.url));
-  add("POST", `${A}/invites`, "admin", (c) => I.createInvites(c.req, c.env, web(c.user), c.url.origin));
+  add("POST", `${A}/invites`, "admin", (c) => I.createInvites(c.req, c.env, web(c.user), c.url));
   add("POST", `${A}/invites/check`, "admin", (c) => I.checkInvites(c.req, c.env));
   add("POST", `${A}/invites/run`, "admin", (c) => I.runSlice(c.env));
   add("POST", `${A}/invites/retry`, "admin", (c) => I.retryHeld(c.env, web(c.user)));
-  add("POST", `${A}/invites/:email/resend`, "admin", (c) => I.resendInvite(c.env, web(c.user), c.p.email!, c.url.origin));
+  add("POST", `${A}/invites/:email/resend`, "admin", (c) => I.resendInvite(c.env, web(c.user), c.p.email!, c.url));
   add("DELETE", `${A}/invites/:email`, "admin", (c) => I.withdrawInvite(c.env, web(c.user), c.p.email!));
   add("GET", `${A}/access-list/check`, "admin", (c) => L.checkList(c.env));
   add("POST", `${A}/access-list/add`, "admin", (c) => L.addToList(c.req, c.env, c.user));
@@ -26,5 +26,5 @@ export function register(add: Add): void {
     await requireAdminDevice(c.env, c.dev);
     return I.listInvites(c.env, c.url);
   });
-  add("POST", "/api/admin/invites", "device", async (c) => I.createInvites(c.req, c.env, await cli(c), c.url.origin));
+  add("POST", "/api/admin/invites", "device", async (c) => I.createInvites(c.req, c.env, await cli(c), c.url));
 }

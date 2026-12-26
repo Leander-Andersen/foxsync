@@ -193,13 +193,13 @@ export async function runList(env: Env, until: number, slices = Infinity): Promi
   const state = await readState(env);
   if ((state.list_next_at ?? 0) > Date.now()) return;
   const lease = Date.now() + 120_000;
-  if (!(await takeLease(env, "list_lease", lease))) return;
+  if (!(await takeLease(env, lease))) return;
   try {
     for (let i = 0; i < slices && Date.now() < until; i++) if ((await syncSlice(env, cfg)) === "done") break;
   } catch (e) {
     await failed(env, e);
   } finally {
-    await dropLease(env, "list_lease", lease);
+    await dropLease(env, lease);
   }
 }
 
