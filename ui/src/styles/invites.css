@@ -1,1 +1,23 @@
 /* Invitations. */
+.invites h2, .invites h3 { margin: 0; }
+.invites p { margin: 0; }
+.invite-filters { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: flex-end; }
+.invite-filters .searchbox { flex: 1 1 16em; }
+.invite-one { max-width: 560px; }
+.pickrow { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s2); align-items: center; min-height: 32px; }
+.pickrow input[type="checkbox"] { width: 18px; height: 18px; flex: none; margin: 0; }
+.pickrow .who { display: flex; flex-wrap: wrap; gap: 0 var(--s2); min-width: 0; }
+.groups, .group-rows, .addr-list { list-style: none; margin: 0; padding: 0; }
+.group { padding: var(--s2) var(--s3); }
+.group-head { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); align-items: center; }
+.group-head > .btn { margin-left: auto; }
+.group-title { padding: var(--s1) 0; }
+.group-rows { margin-top: var(--s2); border-top: 1px solid var(--border); }
+.group-rows > li { padding: var(--s1) 0; }
+.group-rows > li + li { border-top: 1px solid var(--border); }
+.addresses { width: 100%; box-sizing: border-box; resize: vertical; }
+.invites progress { width: 100%; }
+.invites .banner .btn { vertical-align: middle; }
+@media (max-width: 640px) {
+  .invites .btn, .invites .input, .pickrow, .page-head .btn { min-height: 44px; }
+}

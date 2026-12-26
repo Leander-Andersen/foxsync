@@ -29,7 +29,7 @@ const MENU: { heading: string; items: Item[] }[] = [
     heading: "People",
     items: [
       { page: "accounts", label: "Accounts" },
-      { page: "invites", label: "Invitations", hidden: true },
+      { page: "invites", label: "Invitations" },
       { page: "signups", label: "Sign-up requests" },
       { page: "admins", label: "Admins" },
     ],

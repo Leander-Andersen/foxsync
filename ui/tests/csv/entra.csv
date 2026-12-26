@@ -1,0 +1,8 @@
+﻿userPrincipalName,displayName,surname,mail,givenName,userType,accountEnabled
+kari@example.org,Kari Example,Example,kari@example.org,Kari,Member,True
+ola@tenant.example.org,Ola Example,Example,ola.example@example.org,Ola,Member,True
+per_example.com#EXT#@tenant.onmicrosoft.com,Per Guest,Guest,per@example.com,Per,Guest,True
+nina_van_dyk_example.net#EXT#@tenant.onmicrosoft.com,Nina Guest,Guest,,Nina,Guest,True
+gone@example.org,Gone Person,Person,gone@example.org,Gone,Member,False
+KARI@example.org,Kari Again,Again,,Kari,Member,True
+,Meeting room 3,,,,Member,True

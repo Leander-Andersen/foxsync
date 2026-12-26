@@ -1,0 +1,3 @@
+version:v1.0
+User name [userPrincipalName] Required,Name [displayName] Required,Block sign in (Yes/No) [accountEnabled] Required
+tpl@example.org,Template Example,Yes

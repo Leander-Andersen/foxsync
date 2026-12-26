@@ -1,5 +1,457 @@
-import { ComingSoon } from "./ComingSoon";
+// Admin, Invitations (DESIGN section 100): the list, one person, a file of people, and the Cloudflare login list.
+import { useEffect, useRef, useState } from "preact/hooks";
+import type { InviteRow, InvitesPage, ListCheck } from "../../adminapi/invites";
+import { Email } from "../../email";
+import { ListFoot, SearchBox, useList } from "../../list";
+import { remote, setQuery, toast } from "../../store";
+import { Banner, CopyButton, Empty, ErrorBox, HoldButton, Loading, PageHead, Pill, Spinner, Time, useAction } from "../../ui";
+import { InviteFile } from "./InviteFile";
+
+const adm = () => remote().admin;
+const site = () => location.origin + "/app/";
+
+const STATE: Record<InviteRow["state"], [string, "ok" | "warn" | "bad" | "info" | "neutral"]> = {
+  waiting: ["Waiting to send", "info"],
+  sent: ["Mail sent, not yet used", "info"],
+  no_mail: ["No mail sent", "warn"],
+  failed: ["Mail failed", "bad"],
+  used: ["Has an account", "ok"],
+  withdrawn: ["Withdrawn", "neutral"],
+  expired: ["Expired", "neutral"],
+};
+
+const MAIL_ERRORS: Record<string, string> = {
+  dns: "the mail server's name was not found",
+  refused: "the mail server did not accept the connection",
+  timeout: "the mail server did not answer in time",
+  tls: "the encrypted connection to the mail server failed",
+  no_starttls: "the mail server offers no encryption",
+  login: "the mail server refused the user name or password",
+  sender_refused: "the mail server refused the sender address",
+  recipient_refused: "the mail server refused the address",
+  protocol: "the mail server's answer was not understood",
+  interrupted: "sending was interrupted",
+  not_configured: "mail is not set up",
+  no_settings_key: "this server has no SETTINGS_KEY",
+  invalid_settings_key: "the server's SETTINGS_KEY is not usable",
+  settings_key_changed: "the mail password has to be typed again",
+  invalid_box: "the mail password has to be typed again",
+};
+/** "login:535" -> "the mail server refused the user name or password (535)" */
+const mailError = (s: string) => {
+  const [kind, code] = s.split(":");
+  return (MAIL_ERRORS[kind!] ?? kind!) + (code ? ` (${code})` : "");
+};
+
+const LIST_ERRORS: Record<string, string> = {
+  token_refused: "Cloudflare refused the token. Make a new one and store it in the Worker as CF_LIST_TOKEN.",
+  list_not_found: "Cloudflare does not know the list. Check CF_ACCOUNT_ID and CF_LIST_ID in the Worker.",
+  rate_limited: "Cloudflare asks to wait. The server tries again by itself.",
+  unreachable: "Cloudflare could not be reached. The server tries again by itself.",
+  refused: "Cloudflare refused the change. Look at the list in the Cloudflare dashboard.",
+  list_full: "The login list is full. Press Check now and remove entries you no longer need.",
+};
+
+const limit = 50;
 
 export function Invites() {
-  return <ComingSoon title="Invitations" />;
+  const query = new URLSearchParams(location.hash.split("?")[1] ?? "");
+  const [q, setQ] = useState(query.get("q") ?? "");
+  const [state, setState] = useState(query.get("state") ?? "");
+  const [view, setView] = useState<"list" | "one" | "file">("list");
+  const [top, setTop] = useState<InvitesPage | null>(null);
+  const list = useList<{ q: string; state: string }, InviteRow>(
+    async (p, cursor) => {
+      const page = await adm().invitesPage({ q: p.q.trim(), state: p.state, limit, cursor });
+      setTop(page);
+      return { rows: page.invites, next_cursor: page.next_cursor, total: page.total };
+    },
+    { q, state },
+  );
+  useEffect(() => setQuery({ q: q.trim(), state }), [q, state]);
+  const act = useAction();
+  const done = async (fn: () => Promise<unknown>, said: string) => {
+    if (await act.run(async () => (await fn(), true))) toast(said);
+    list.reload();
+  };
+
+  // While something waits and the page is open, it asks the server to go on; the server also does so by itself.
+  const busy = top !== null && ((top.waiting > 0 && top.mail_ready && !top.mail_stopped) || (top.list.configured && !top.list.last_error && top.list.pending + top.list.removals > 0));
+  const [driveError, setDriveError] = useState<Error | null>(null);
+  const reload = useRef(list.reload);
+  reload.current = list.reload;
+  useEffect(() => {
+    if (!busy || view !== "list") return;
+    let off = false;
+    let timer: number | undefined;
+    const step = async () => {
+      try {
+        const r = await adm().inviteRun();
+        if (off) return;
+        setDriveError(null);
+        reload.current();
+        const at = Math.min(...[r.next_at, r.list.next_at].filter((x): x is number => x !== null), Date.now() + 60_000);
+        timer = window.setTimeout(step, Math.max(at - Date.now(), 2000));
+      } catch (e) {
+        if (off) return;
+        setDriveError(e as Error);
+        timer = window.setTimeout(step, 30_000);
+      }
+    };
+    timer = window.setTimeout(step, 300);
+    return () => {
+      off = true;
+      window.clearTimeout(timer);
+    };
+  }, [busy, view]);
+
+  const filtered = q.trim() !== "" || state !== "";
+  const back = () => {
+    setView("list");
+    list.reload();
+  };
+  if (view === "file") return <InviteFile page={top} onClose={back} />;
+  return (
+    <>
+      <PageHead title="Invitations" sub="An invited person gets an account at their first sign-in, without waiting for approval.">
+        <button type="button" class="btn primary" onClick={() => setView("one")} aria-expanded={view === "one"}>
+          Invite one person
+        </button>
+        <button type="button" class="btn" onClick={() => setView("file")}>
+          Invite from a file
+        </button>
+      </PageHead>
+      <div class="stack invites">
+        {view === "one" && <InviteOne mailReady={top?.mail_ready ?? false} onClose={back} onInvited={list.reload} />}
+        {top && <Notices page={top} onRetry={() => done(() => adm().inviteRetry(), "Trying again.")} />}
+        {top && busy && (
+          <Banner level="info" title={top.waiting > 0 ? `${top.waiting} ${top.waiting === 1 ? "mail waits" : "mails wait"} to be sent` : "The login list is being updated"}>
+            {top.list.pending > 0 && <>{top.list.pending} still to be added to the login list. </>}
+            You can close this page. The server continues.
+          </Banner>
+        )}
+        {top && top.failed > 0 && state !== "failed" && (
+          <p>
+            {top.failed} {top.failed === 1 ? "mail" : "mails"} could not be sent.{" "}
+            <button type="button" class="btn sm" onClick={() => setState("failed")}>
+              Show them
+            </button>
+          </p>
+        )}
+        {driveError && <ErrorBox error={driveError} what="The server could not go on just now" />}
+        {act.error && <ErrorBox error={act.error} />}
+        {top && <LoginList page={top} onChanged={list.reload} />}
+
+        {(filtered || (top?.total ?? 0) > 0) && (
+          <div class="invite-filters">
+            <SearchBox label="Search" placeholder="Name or email" value={q} onInput={setQ} />
+            <label class="field">
+              State
+              <select class="input" value={state} onChange={(e) => setState((e.target as HTMLSelectElement).value)}>
+                <option value="">All</option>
+                {Object.entries(STATE).map(([k, [label]]) => (
+                  <option key={k} value={k}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
+        {list.error && <ErrorBox error={list.error} retry={list.reload} />}
+        {!list.rows && !list.error && <Loading what="Loading invitations…" />}
+        {list.rows && list.rows.length === 0 && (
+          <Empty title={filtered ? "No invitation matches" : "No invitations yet"}>
+            <p>{filtered ? "Change the search or the state above." : "Invite one person, or choose a file with the people to invite."}</p>
+          </Empty>
+        )}
+        {list.rows && list.rows.length > 0 && (
+          <>
+            <div class="card scroll-x">
+              <table class="t stackable" aria-label="Invitations">
+                <thead>
+                  <tr>
+                    <th class="col-mail">Email</th>
+                    <th>Name</th>
+                    <th>State</th>
+                    <th>Invited</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {list.rows.map((i) => (
+                    <Row key={i.email} i={i} mailReady={top?.mail_ready ?? false} onResend={() => done(() => adm().inviteResend(i.email), "The mail will be sent.")} onWithdraw={() => done(() => adm().inviteWithdraw(i.email), "Invitation withdrawn.")} />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <ListFoot shown={list.rows.length} total={list.total} onMore={list.more} busy={list.loading} size={limit} />
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
+function Row({ i, mailReady, onResend, onWithdraw }: { i: InviteRow; mailReady: boolean; onResend: () => void; onWithdraw: () => void }) {
+  const [label, level] = STATE[i.state];
+  const open = i.state !== "used" && i.state !== "withdrawn";
+  const resend = i.state === "failed" ? "Try again" : i.state === "no_mail" ? "Send mail" : i.state === "waiting" ? null : "Send again";
+  return (
+    <tr data-testid="invite-row">
+      <td data-label="Email">
+        <Email value={i.email} />
+        {i.alias && (
+          <div class="muted small">
+            or <Email value={i.alias} />
+          </div>
+        )}
+      </td>
+      <td data-label="Name">{i.name ?? <span class="muted">none</span>}</td>
+      <td data-label="State">
+        <Pill level={level}>{label}</Pill>
+        {i.state === "failed" && i.mail_error && <div class="small">{mailError(i.mail_error)}</div>}
+        {i.list_pending && open && <div class="small muted">Not on the login list yet</div>}
+      </td>
+      <td data-label="Invited">
+        <Time ms={i.created_at} />
+      </td>
+      <td class="act-cell">
+        {open && (
+          <div class="row">
+            {mailReady && resend && (
+              <button type="button" class="btn sm" onClick={onResend} aria-label={`${resend}: ${i.email}`}>
+                {resend}
+              </button>
+            )}
+            <HoldButton label="Withdraw" class="sm" title={`Hold for 3 seconds to withdraw the invitation of ${i.email}`} onDone={onWithdraw} />
+          </div>
+        )}
+        {i.state === "withdrawn" && <span class="small muted">Invite again to renew</span>}
+        {i.state === "used" && (
+          <a class="small" href={`#/admin/accounts?q=${encodeURIComponent(i.email)}`}>
+            Show account
+          </a>
+        )}
+      </td>
+    </tr>
+  );
+}
+
+/** What stands in the way of mail or the login list, each with what to do. */
+function Notices({ page, onRetry }: { page: InvitesPage; onRetry: () => void }) {
+  return (
+    <>
+      {page.mail_stopped && (
+        <Banner level="bad" title="Sending mail has stopped">
+          {mailError(page.mail_stopped)}. Nothing more is tried, so the mail account does not get locked. Correct it under <a href="#/admin/mail">Mail</a>, then{" "}
+          <button type="button" class="btn sm" onClick={onRetry}>
+            Try again
+          </button>
+        </Banner>
+      )}
+      {!page.mail_ready && (
+        <Banner level="info" title="No mail is sent">
+          Mail is not set up on this server. Tell people the address of this page yourself: <strong class="wrapany">{site()}</strong> <CopyButton text={site()} what="address" /> Or set it up under{" "}
+          <a href="#/admin/mail">Mail</a>.
+        </Banner>
+      )}
+      {page.list.last_error && (
+        <Banner level="bad" title="The login list was not updated">
+          {LIST_ERRORS[page.list.last_error] ?? page.list.last_error}{" "}
+          {page.list.pending > 0 && <>{page.list.pending} invitations wait; their mail is held until they are on the list. </>}
+          <button type="button" class="btn sm" onClick={onRetry}>
+            Try again
+          </button>
+        </Banner>
+      )}
+    </>
+  );
+}
+
+/** The Cloudflare login list: how full it is, who is missing on it, and what is on it that foxsync does not know. */
+function LoginList({ page, onChanged }: { page: InvitesPage; onChanged: () => void }) {
+  const [check, setCheck] = useState<ListCheck | null>(null);
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const a = useAction();
+  const run = () =>
+    a.run(async () => {
+      setCheck(await adm().listCheck());
+      setChosen(new Set());
+      onChanged();
+    });
+  const change = async (fn: () => Promise<string>) => {
+    await a.run(async () => {
+      toast(await fn());
+      setCheck(await adm().listCheck());
+      setChosen(new Set());
+      onChanged();
+    });
+  };
+  const l = page.list;
+  const add = async () => {
+    let n = 0;
+    for (let i = 0; i < check!.missing.length; i += 50) n += (await adm().listAdd(check!.missing.slice(i, i + 50))).added;
+    return `${n} added to the login list.`;
+  };
+  return (
+    <section class="card pad stack" aria-label="Login list">
+      <h2>Login list</h2>
+      {l.configured ? (
+        <p>
+          {l.used === null ? "Not checked yet. " : `${l.used} of ${l.max.toLocaleString("en-US")} places used. `}
+          {l.missing !== null && l.missing > 0 && `${l.missing} who should be on it are not. `}
+          {l.checked_at !== null && (
+            <span class="muted small">
+              Checked <Time ms={l.checked_at} />.
+            </span>
+          )}
+        </p>
+      ) : (
+        <p>This server cannot add people to the Cloudflare login list. Add their addresses there yourself.</p>
+      )}
+      <div class="row">
+        <button type="button" class="btn" onClick={run} disabled={a.busy}>
+          {a.busy && <Spinner label="Checking" />} {l.configured ? "Check now" : "Show the addresses"}
+        </button>
+        {check && (
+          <button type="button" class="btn" onClick={() => setCheck(null)}>
+            Close
+          </button>
+        )}
+      </div>
+      {a.error && <ErrorBox error={a.error} />}
+      {check && !check.configured && (
+        <>
+          <p>{check.missing.length} addresses belong on the list: everybody with an account, every administrator and every open invitation.</p>
+          <textarea class="input mono addresses" readOnly rows={Math.min(check.missing.length, 8)} value={check.missing.join("\n")} aria-label="Addresses for the login list" />
+          <CopyButton text={check.missing.join("\n")} label="Copy addresses" size="" />
+        </>
+      )}
+      {check && check.configured && (
+        <>
+          {check.missing.length === 0 ? (
+            <p role="status">Nobody is missing.</p>
+          ) : (
+            <div class="stack">
+              <h3>{check.missing.length} missing on the list</h3>
+              <ul class="addr-list">
+                {check.missing.slice(0, 100).map((e) => (
+                  <li key={e}>
+                    <Email value={e} />
+                  </li>
+                ))}
+              </ul>
+              {check.missing.length > 100 && <p class="muted small">and {check.missing.length - 100} more</p>}
+              <button type="button" class="btn primary" disabled={a.busy} onClick={() => change(add)}>
+                Add {check.missing.length} to the list
+              </button>
+            </div>
+          )}
+          {check.extra.length > 0 && (
+            <div class="stack">
+              <h3>{check.extra.length} on the list that foxsync does not know</h3>
+              <p class="small">They may be there for another site. Tick only the ones that should no longer get to the sign-in of anything that uses this list.</p>
+              <ul class="addr-list">
+                {check.extra.slice(0, 100).map((x) => (
+                  <li key={x.email}>
+                    <label class="pickrow">
+                      <input
+                        type="checkbox"
+                        checked={chosen.has(x.email)}
+                        onChange={(ev) => {
+                          const next = new Set(chosen);
+                          if ((ev.target as HTMLInputElement).checked) next.add(x.email);
+                          else next.delete(x.email);
+                          setChosen(next);
+                        }}
+                      />
+                      <Email value={x.email} />
+                      {x.asking && <span class="muted small">has asked for access</span>}
+                    </label>
+                  </li>
+                ))}
+              </ul>
+              {check.extra.length > 100 && <p class="muted small">and {check.extra.length - 100} more (after these are removed)</p>}
+              {chosen.size > 0 && (
+                <HoldButton
+                  key={[...chosen].join()}
+                  label={`Remove ${chosen.size} from the login list`}
+                  busyLabel="Removing…"
+                  onDone={() => change(async () => `${(await adm().listRemove([...chosen].slice(0, 100))).removed} removed from the login list.`)}
+                />
+              )}
+              <p class="muted small">Somebody who is signed in stays signed in to the site until that sign-in ends.</p>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function InviteOne({ mailReady, onClose, onInvited }: { mailReady: boolean; onClose: () => void; onInvited: () => void }) {
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const [send, setSend] = useState(true);
+  const [said, setSaid] = useState<{ level: "ok" | "warn"; text: string } | null>(null);
+  const a = useAction();
+  const first = useRef<HTMLInputElement>(null);
+  useEffect(() => first.current?.focus(), []);
+  const submit = async (e: Event) => {
+    e.preventDefault();
+    setSaid(null);
+    const address = email.trim();
+    await a.run(async () => {
+      const r = (await adm().invite([{ email: address, name: name.trim() }], mailReady && send)).results[0]!;
+      const text = {
+        added: mailReady && send ? `${r.email} is invited. The mail is on its way.` : `${r.email} is invited. No mail is sent: tell them to open ${site()} and sign in with that address.`,
+        approved: `${r.email} had asked for access and has an account now.`,
+        exists: `${r.email} is already invited. Use Send again in the list.`,
+        has_account: `${r.email} already has an account.`,
+        invalid: "That is not an address that can be used.",
+      }[r.result];
+      const good = r.result === "added" || r.result === "approved";
+      setSaid({ level: good ? "ok" : "warn", text });
+      if (good) {
+        setEmail("");
+        setName("");
+        first.current?.focus();
+      }
+      onInvited();
+    });
+  };
+  return (
+    <form class="card pad stack invite-one" onSubmit={submit} aria-label="Invite one person">
+      <h2>Invite one person</h2>
+      <label class="field">
+        Email address
+        <input ref={first} class="input" type="email" required maxLength={254} autocomplete="off" spellcheck={false} value={email} onInput={(e) => setEmail((e.target as HTMLInputElement).value)} />
+      </label>
+      <label class="field">
+        Name (may be left empty)
+        <input class="input" maxLength={64} autocomplete="off" value={name} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
+      </label>
+      {mailReady && (
+        <label class="pickrow">
+          <input type="checkbox" checked={send} onChange={(e) => setSend((e.target as HTMLInputElement).checked)} />
+          Send the invitation mail
+        </label>
+      )}
+      <div class="row">
+        <button type="submit" class="btn primary" disabled={a.busy}>
+          {a.busy && <Spinner />} Invite
+        </button>
+        <button type="button" class="btn" onClick={onClose}>
+          Close
+        </button>
+      </div>
+      {said && (
+        <Banner level={said.level} title={said.level === "ok" ? "Done" : "Nothing was changed"}>
+          <span class="wrapany">{said.text}</span>
+        </Banner>
+      )}
+      {a.error && <ErrorBox error={a.error} what="Could not invite" />}
+    </form>
+  );
 }
