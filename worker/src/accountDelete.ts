@@ -22,6 +22,9 @@ const PROFILES_PER_STEP = 50;
 const BLOBS_PER_STEP = 500;
 const AUDIT_PER_STEP = 500;
 const REMOVED = '{"removed":true}';
+/** A deletion that failed waits this long before the cron tries it again, doubled each time, up to the longest. */
+const RETRY_MS = 5 * 60_000;
+const RETRY_MAX_MS = 6 * 3600_000;
 
 export type DeletionStep = "profiles" | "blobs" | "audit" | "rest" | "sweep";
 
@@ -30,15 +33,15 @@ export type DeletionStep = "profiles" | "blobs" | "audit" | "rest" | "sweep";
  * and fails for a table that is not here, or a column naming a person, computer, profile or key that `refs` leaves out.
  * A new table needs its step here and in the functions below, and a row in the test's seed.
  */
-export const TABLES: Record<string, { step: "lock" | "profiles" | "blobs" | "audit" | "rest" | "end" | "keep"; refs?: string[]; names?: string[]; why: string }> = {
+export const TABLES: Record<string, { step: "lock" | "profiles" | "blobs" | "audit" | "rest" | "end" | "keep"; refs?: string[]; names?: string[]; at?: string; why: string }> = {
   accounts: { step: "end", refs: ["primary_key_id"], why: "the account row itself, last" },
   identities: { step: "lock", refs: ["email", "account_id"], why: "addresses of the account" },
   access_tokens: { step: "lock", refs: ["device_id"], why: "logins of its computers" },
   refresh_tokens: { step: "lock", refs: ["device_id"], why: "logins of its computers" },
   enrollments: { step: "lock", refs: ["account_id", "device_id"], why: "approvals of its computers" },
-  admins: { step: "lock", refs: ["email"], names: ["added_by"], why: "its addresses; in other rows, added_by is replaced" },
-  signup_requests: { step: "lock", refs: ["email"], names: ["decided_by"], why: "its addresses; in other rows, decided_by is replaced" },
-  invites: { step: "lock", refs: ["email", "account_id", "alias"], names: ["created_by"], why: "its invitations; in others, created_by is replaced" },
+  admins: { step: "lock", refs: ["email"], names: ["added_by"], at: "added_at", why: "its addresses; in other rows, added_by is replaced" },
+  signup_requests: { step: "lock", refs: ["email"], names: ["decided_by"], at: "decided_at", why: "its addresses; in other rows, decided_by is replaced" },
+  invites: { step: "lock", refs: ["email", "account_id", "alias"], names: ["created_by"], at: "created_at", why: "its invitations; of one that names another person too only its address; in others, created_by is replaced" },
   profiles: { step: "profiles", refs: ["account_id", "key_id", "created_by"], why: "removed with their data" },
   snapshots: { step: "profiles", refs: ["profile_id", "device_id"], why: "versions of its profiles" },
   snapshot_blobs: { step: "profiles", why: "which files a version names" },
@@ -48,31 +51,31 @@ export const TABLES: Record<string, { step: "lock" | "profiles" | "blobs" | "aud
   blobs: { step: "blobs", why: "a file nobody else holds is deleted, with its object; others stay" },
   audit_log: { step: "audit", refs: ["actor_email"], why: "lines stay with action and time, without the person" },
   devices: { step: "rest", refs: ["account_id"], why: "its computers" },
-  device_keys: { step: "rest", refs: ["device_id", "key_id"], why: "wrapped keys" },
+  device_keys: { step: "lock", refs: ["device_id", "key_id"], why: "wrapped keys" },
   device_variants: { step: "rest", refs: ["device_id", "profile_id"], why: "what its computers reported" },
   device_bases: { step: "rest", refs: ["device_id", "profile_id"], why: "what its computers reported" },
   device_hardware: { step: "rest", refs: ["device_id"], why: "hardware ids" },
   // its key_id names the server secret the hardware hashes were made with, not an account key
-  hardware_blocks: { step: "rest", refs: ["device_id", "account_id", "key_id"], names: ["blocked_by"], why: "blocks of its computers go too" },
+  hardware_blocks: { step: "rest", refs: ["device_id", "account_id", "key_id"], names: ["blocked_by"], at: "blocked_at", why: "blocks of its computers go too" },
   hardware_block_parts: { step: "rest", why: "go with their block" },
-  account_keys: { step: "rest", refs: ["account_id", "key_id", "created_by_device"], why: "its keys" },
-  key_verifier_votes: { step: "rest", refs: ["key_id", "device_id"], why: "proposals for its keys" },
-  key_endorsements: { step: "rest", refs: ["account_id", "key_id", "endorsed_by", "created_by_device"], why: "endorsements of its keys" },
-  key_signs: { step: "rest", refs: ["key_id", "device_id"], why: "which computer used which key" },
-  account_retention: { step: "rest", refs: ["account_id"], names: ["updated_by"], why: "its backup rules; in others, updated_by is replaced" },
+  account_keys: { step: "lock", refs: ["account_id", "key_id", "created_by_device"], why: "its keys" },
+  key_verifier_votes: { step: "lock", refs: ["key_id", "device_id"], why: "proposals for its keys" },
+  key_endorsements: { step: "lock", refs: ["account_id", "key_id", "endorsed_by", "created_by_device"], why: "endorsements of its keys" },
+  key_signs: { step: "lock", refs: ["key_id", "device_id"], why: "which computer used which key" },
+  account_retention: { step: "rest", refs: ["account_id"], names: ["updated_by"], at: "updated_at", why: "its backup rules; in others, updated_by is replaced" },
   backup_group_profiles: { step: "rest", refs: ["profile_id"], why: "group membership of its profiles" },
   usage_daily: { step: "rest", refs: ["account_id"], why: "its storage history" },
   commit_counts: { step: "rest", refs: ["account_id"], why: "its daily counter" },
   removed_profiles: { step: "rest", refs: ["account_id", "key_id"], why: "tombstones: no computer of the account can ask any more" },
-  key_resets: { step: "rest", refs: ["account_id"], names: ["actor"], why: "a start over (refused while one runs)" },
-  key_reset_blobs: { step: "rest", refs: ["account_id"], why: "the list the blobs step works from" },
-  account_deletions: { step: "keep", refs: ["account_id", "emails"], names: ["requested_by"], why: "the note that a deletion took place: counts, times, the administrator; addresses and ids are cleared at the end" },
+  key_resets: { step: "rest", refs: ["account_id"], names: ["actor"], at: "started_at", why: "a start over (refused while one runs)" },
+  key_reset_blobs: { step: "blobs", refs: ["account_id"], why: "the list of files the blobs step works from, filled at the lock" },
+  account_deletions: { step: "keep", refs: ["account_id", "emails"], names: ["requested_by"], at: "requested_at", why: "the note that a deletion took place: counts, times, the administrator; addresses and ids are cleared at the end" },
   access_list_removals: { step: "keep", refs: ["email"], why: "addresses still to take off the login list; the row goes when that is done" },
-  backup_groups: { step: "keep", names: ["updated_by"], why: "server settings; updated_by is replaced" },
-  mail_settings: { step: "keep", refs: ["username", "from_address"], names: ["updated_by"], why: "the server's own mail account; updated_by is replaced" },
-  retention_settings: { step: "keep", names: ["updated_by"], why: "server settings; updated_by is replaced" },
-  server_settings: { step: "keep", names: ["updated_by"], why: "server settings; updated_by is replaced" },
-  update_target: { step: "keep", names: ["updated_by"], why: "server settings; updated_by is replaced" },
+  backup_groups: { step: "keep", names: ["updated_by"], at: "updated_at", why: "server settings; updated_by is replaced" },
+  mail_settings: { step: "keep", refs: ["username", "from_address"], names: ["updated_by"], at: "updated_at", why: "the server's own mail account; updated_by is replaced" },
+  retention_settings: { step: "keep", names: ["updated_by"], at: "updated_at", why: "server settings; updated_by is replaced" },
+  server_settings: { step: "keep", names: ["updated_by"], at: "updated_at", why: "server settings; updated_by is replaced" },
+  update_target: { step: "keep", names: ["updated_by"], at: "updated_at", why: "server settings; updated_by is replaced" },
   server_secrets: { step: "keep", why: "server salt, nothing of a person" },
   gc_state: { step: "keep", why: "cleanup counters, nothing of a person" },
 };
@@ -106,7 +109,40 @@ interface Target {
   name: string;
   deletion: string | null;
   emails: string[];
+  /** addresses the account had earlier and nobody else has now */
+  former: string[];
   refused: Refusal | null;
+}
+
+/** An invitation still waiting for somebody, not for this account (?2); ?3 = now. */
+const OPEN_ELSEWHERE = "n.used_at IS NULL AND n.withdrawn_at IS NULL AND n.expires_at > ?3 AND (n.account_id IS NULL OR n.account_id <> ?2)";
+
+/**
+ * Addresses this account (or one merged into it) had earlier, as the audit log and its invitations tell. One that another
+ * account holds now, that waits for its own invitation or that is a bootstrap administrator's is left alone.
+ */
+async function formerAddresses(env: Env, accountId: string): Promise<string[]> {
+  const mine = "IN (SELECT id FROM m)";
+  // (few UNIONs on purpose: D1 allows only a handful in one statement)
+  const { results } = await env.DB.prepare(
+    `WITH RECURSIVE m (id) AS (
+       SELECT ?2
+       UNION SELECT json_extract(a.detail, '$.source') FROM audit_log a JOIN m ON a.target = m.id
+        WHERE a.action = 'account.merge' AND json_extract(a.detail, '$.source') IS NOT NULL),
+     had (e) AS (
+       SELECT json_extract(detail, '$.email') FROM audit_log
+        WHERE action IN ('identity.attach', 'identity.detach') AND target ${mine} AND json_valid(detail)
+       UNION SELECT j.value FROM audit_log a, json_each(json_array(a.target, CASE WHEN a.action = 'invite.accept' THEN a.actor_email END)) j
+        WHERE a.action IN ('signup.approve', 'invite.accept') AND json_valid(a.detail) AND json_extract(a.detail, '$.account_id') ${mine}
+       UNION SELECT j.value FROM invites n, json_each(json_array(n.email, n.alias)) j WHERE n.account_id ${mine})
+     SELECT e FROM had WHERE instr(e, '@') > 0 AND e NOT IN (SELECT value FROM json_each(?1))
+        AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.email = had.e)
+        AND NOT EXISTS (SELECT 1 FROM invites n WHERE (n.email = had.e OR n.alias = had.e) AND ${OPEN_ELSEWHERE})
+      ORDER BY e`,
+  )
+    .bind(JSON.stringify([...bootstrapAdmins(env)]), accountId, Date.now())
+    .all<{ e: string }>();
+  return results.map((r) => r.e);
 }
 
 async function target(env: Env, actor: Actor, accountId: string): Promise<Target> {
@@ -121,14 +157,16 @@ async function target(env: Env, actor: Actor, accountId: string): Promise<Target
   if (!acc) throw new HttpError(404, "account_not_found");
   const emails = (i!.results as { email: string }[]).map((x) => x.email);
   const boot = bootstrapAdmins(env);
-  const others = [...boot, ...(ad!.results as { email: string }[]).map((x) => x.email)].filter((e) => !emails.includes(e));
+  const former = await formerAddresses(env, accountId);
+  const all = [...emails, ...former];
+  const others = [...boot, ...(ad!.results as { email: string }[]).map((x) => x.email)].filter((e) => !all.includes(e));
   let refused: Refusal | null = null;
-  if (emails.includes(actor.email)) refused = "own_account";
+  if (all.includes(actor.email)) refused = "own_account";
   else if (emails.some((e) => boot.has(e))) refused = "bootstrap_admin";
   // nobody would be left, or the one asking is not an administrator any more
   else if (!others.includes(actor.email)) refused = "last_admin";
   else if (r!.results.length) refused = "start_over_running";
-  return { name: acc.name, deletion: (j!.results[0] as { id: string } | undefined)?.id ?? null, emails, refused };
+  return { name: acc.name, deletion: (j!.results[0] as { id: string } | undefined)?.id ?? null, emails, former, refused };
 }
 
 async function sizes(env: Env, accountId: string) {
@@ -152,6 +190,8 @@ export async function deletionPreview(env: Env, actor: Actor, raw: string): Prom
     name: t.name,
     emails: t.emails.length,
     addresses: t.emails,
+    /** addresses it had earlier: what stands under them goes too, administrator rights included */
+    former_addresses: t.former,
     /** what has to be typed: one of the addresses, or the name of an account without one */
     confirm_with: t.emails.length ? "email" : "name",
     devices: n.devices,
@@ -174,10 +214,12 @@ export async function deleteAccount(req: Request, env: Env, actor: Actor, raw: s
   const t = await target(env, actor, id);
   if (t.deletion) return json({ deletion_id: t.deletion }, 202);
   if (t.refused) throw new HttpError(409, t.refused);
-  const typed = t.emails.length ? confirm.trim().toLowerCase() : confirm.trim();
-  if (t.emails.length ? !t.emails.includes(typed) : typed !== t.name.trim()) throw new HttpError(409, "confirm_mismatch");
+  // names in the same Unicode form, however the keyboard or an old client wrote them; nothing typed confirms nothing
+  const plain = (v: string) => v.normalize("NFC").trim();
+  const typed = t.emails.length ? confirm.trim().toLowerCase() : plain(confirm);
+  if (!typed || (t.emails.length ? !t.emails.includes(typed) : typed !== plain(t.name))) throw new HttpError(409, "confirm_mismatch");
   try {
-    return json({ deletion_id: await lock(env, actor, id, typed, t.emails) }, 202);
+    return json({ deletion_id: await lock(env, actor, id, t.emails.length ? typed : t.name, t.emails, t.former) }, 202);
   } catch (e) {
     // a second click won, or something changed since the look above
     const other = await env.DB.prepare("SELECT id FROM account_deletions WHERE account_id = ?1").bind(id).first<{ id: string }>();
@@ -187,18 +229,27 @@ export async function deleteAccount(req: Request, env: Env, actor: Actor, raw: s
 }
 
 /**
- * One batch: the refusals and the confirmation again, then the person is out. Logins, approvals, addresses and what is
- * keyed by an address go here; a later step never deletes by address, so the person can be invited again at once.
+ * One batch: the refusals and the confirmation again, then the person is out. Logins, approvals, addresses, keys and what
+ * is keyed by an address go here; a later step never deletes by address or by key id, so the person can be invited again
+ * at once, and a computer connected with the old recovery key can make the same key id the new account's first one.
+ * `typed`: the address typed, or for an account without one its name as stored.
  */
-async function lock(env: Env, actor: Actor, accountId: string, typed: string, emails: string[]): Promise<string> {
+async function lock(env: Env, actor: Actor, accountId: string, typed: string, emails: string[], former: string[]): Promise<string> {
   const now = Date.now();
   const id = ulid(now);
+  const all = [...emails, ...former];
   const list = JSON.stringify(emails);
   const boot = bootstrapAdmins(env);
   const n = await sizes(env, accountId);
-  const counts = { emails: emails.length, ...n };
+  const counts = { emails: all.length, ...n };
   const mine = "SELECT value FROM json_each(?1)";
   const computers = "SELECT id FROM devices WHERE account_id = ?1";
+  const keys = "SELECT key_id FROM account_keys WHERE account_id = ?1";
+  // another account's address
+  const held = (col: string) => `EXISTS (SELECT 1 FROM identities h WHERE h.email = ${col} AND h.account_id <> ?2)`;
+  const holder = (col: string) => `(SELECT account_id FROM identities h WHERE h.email = ${col} AND h.account_id <> ?2)`;
+  const onAll = (sql: string, ...more: unknown[]) => env.DB.prepare(sql).bind(JSON.stringify(all), ...more);
+  const onAccount = (sql: string) => env.DB.prepare(sql).bind(accountId);
   await guardedBatch(env, [
     guard(
       env,
@@ -208,32 +259,63 @@ async function lock(env: Env, actor: Actor, accountId: string, typed: string, em
        AND NOT EXISTS (SELECT 1 FROM identities WHERE account_id = ?1 AND email NOT IN (SELECT value FROM json_each(?2)))
        AND (?3 = 1 OR EXISTS (SELECT 1 FROM admins WHERE email = ?4))
        AND (EXISTS (SELECT 1 FROM identities WHERE account_id = ?1 AND email = ?5)
-            OR (json_array_length(?2) = 0 AND EXISTS (SELECT 1 FROM accounts WHERE id = ?1 AND trim(name) = ?5)))`,
+            OR (json_array_length(?2) = 0 AND EXISTS (SELECT 1 FROM accounts WHERE id = ?1 AND name = ?5)))`,
       accountId,
       list,
       boot.has(actor.email) ? 1 : 0,
       actor.email,
       typed,
     ),
-    env.DB.prepare("UPDATE accounts SET deleting_at = ?2, disabled_at = COALESCE(disabled_at, ?2) WHERE id = ?1").bind(accountId, now),
+    // nobody took one of the earlier addresses since the look above
+    guard(
+      env,
+      `NOT EXISTS (SELECT 1 FROM identities WHERE email IN (SELECT value FROM json_each(?1)))
+       AND NOT EXISTS (SELECT 1 FROM invites n WHERE (n.email IN (SELECT value FROM json_each(?1)) OR n.alias IN (SELECT value FROM json_each(?1))) AND ${OPEN_ELSEWHERE})`,
+      JSON.stringify(former),
+      accountId,
+      now,
+    ),
+    env.DB.prepare("UPDATE accounts SET deleting_at = ?2, disabled_at = COALESCE(disabled_at, ?2), primary_key_id = NULL WHERE id = ?1").bind(accountId, now),
     env.DB.prepare(
-      `INSERT INTO account_deletions (id, account_id, step, state, emails, counts, requested_by, requested_at, not_before)
-       VALUES (?1, ?2, 'profiles', 'running', ?3, ?4, ?5, ?6, ?7)`,
-    ).bind(id, accountId, list, JSON.stringify(counts), actor.label, now, now + SWEEP_AFTER_MS),
-    // only what foxsync put on the login list itself; the invitations that say so go below
-    env.DB.prepare(
+      `INSERT INTO account_deletions (id, account_id, step, state, emails, ids, counts, requested_by, requested_at, not_before)
+       VALUES (?1, ?2, 'profiles', 'running', ?3, json_object('accounts', json_array(?2), 'devices', json('[]'), 'profiles', json('[]'),
+         'keys', (SELECT json_group_array(key_id) FROM account_keys WHERE account_id = ?2)), ?4, ?5, ?6, ?7)`,
+    ).bind(id, accountId, JSON.stringify(all), JSON.stringify(counts), actor.label, now, now + SWEEP_AFTER_MS),
+    // the files, listed before anything can take their rows away: the deletion is done only when each is dealt with
+    onAccount("INSERT OR IGNORE INTO key_reset_blobs (account_id, blob_id) SELECT account_id, blob_id FROM blob_owners WHERE account_id = ?1"),
+    // only what foxsync put on the login list itself, and only this person's addresses
+    onAll(
       `INSERT OR IGNORE INTO access_list_removals (email, requested_at)
-       SELECT email, ?3 FROM invites WHERE list_added_by_us = 1 AND (account_id = ?2 OR email IN (${mine}) OR alias IN (${mine}))
-       UNION SELECT alias, ?3 FROM invites WHERE alias_added_by_us = 1 AND alias IS NOT NULL AND (account_id = ?2 OR email IN (${mine}) OR alias IN (${mine}))`,
-    ).bind(list, accountId, now),
-    env.DB.prepare(`DELETE FROM access_tokens WHERE device_id IN (${computers})`).bind(accountId),
-    env.DB.prepare(`DELETE FROM refresh_tokens WHERE device_id IN (${computers})`).bind(accountId),
-    env.DB.prepare(`DELETE FROM enrollments WHERE account_id = ?1 OR device_id IN (${computers})`).bind(accountId),
+       SELECT email, ?3 FROM invites WHERE list_added_by_us = 1 AND email IN (${mine})
+       UNION SELECT alias, ?3 FROM invites WHERE alias_added_by_us = 1 AND alias IS NOT NULL
+          AND (alias IN (${mine}) OR (email IN (${mine}) AND NOT ${held("alias")}))`,
+      accountId,
+      now,
+    ),
+    // an invitation that also names another account's address stays as that one's
+    onAll(
+      `UPDATE OR IGNORE invites SET email = alias, alias = NULL, list_added_by_us = alias_added_by_us, alias_added_by_us = 0,
+         account_id = ${holder("invites.alias")}, used_at = COALESCE(used_at, ?3),
+         mail_state = CASE WHEN mail_state IN ('queued', 'sending') THEN 'none' ELSE mail_state END
+       WHERE email IN (${mine}) AND alias IS NOT NULL AND alias NOT IN (${mine}) AND ${held("invites.alias")}`,
+      accountId,
+      now,
+    ),
+    onAll(`DELETE FROM invites WHERE email IN (${mine})`),
+    // somebody else's invitation loses this person's address only
+    onAll(`UPDATE invites SET alias = NULL, alias_added_by_us = 0 WHERE alias IN (${mine})`),
+    env.DB.prepare(`UPDATE invites SET account_id = ${holder("invites.email")} WHERE account_id = ?2`).bind(null, accountId),
+    // by the account's own rows only: a key id can be made again (a recovery key typed into a new account)
+    ...["device_keys", "key_verifier_votes", "key_signs"].map((t) => onAccount(`DELETE FROM ${t} WHERE key_id IN (${keys})`)),
+    onAccount("DELETE FROM key_endorsements WHERE account_id = ?1"),
+    onAccount("DELETE FROM account_keys WHERE account_id = ?1"),
+    onAccount(`DELETE FROM access_tokens WHERE device_id IN (${computers})`),
+    onAccount(`DELETE FROM refresh_tokens WHERE device_id IN (${computers})`),
+    onAccount(`DELETE FROM enrollments WHERE account_id = ?1 OR device_id IN (${computers})`),
     env.DB.prepare("UPDATE devices SET revoked_at = COALESCE(revoked_at, ?2) WHERE account_id = ?1").bind(accountId, now),
-    env.DB.prepare(`DELETE FROM invites WHERE account_id = ?2 OR email IN (${mine}) OR alias IN (${mine})`).bind(list, accountId),
-    env.DB.prepare(`DELETE FROM admins WHERE email IN (${mine})`).bind(list),
-    env.DB.prepare(`DELETE FROM signup_requests WHERE email IN (${mine})`).bind(list),
-    env.DB.prepare("DELETE FROM identities WHERE account_id = ?1").bind(accountId),
+    onAll(`DELETE FROM admins WHERE email IN (${mine})`),
+    onAll(`DELETE FROM signup_requests WHERE email IN (${mine})`),
+    onAccount("DELETE FROM identities WHERE account_id = ?1"),
     auditStmt(env, actor.label, "account.delete", id, { devices: n.devices, profiles: n.profiles, bytes: n.bytes }),
   ]);
   return id;
@@ -248,6 +330,38 @@ interface Run {
   ids: Ids;
   budget: Budget;
   until: number;
+  /** what lease_until holds while the job is this runner's */
+  lease: number;
+}
+
+/** The job went to another runner (or is done): this one writes nothing more. */
+class LeaseLost extends Error {}
+
+/** Asked before every slice: the lease lasts LEASE_MS from here, if it is still ours. */
+async function renew(r: Run): Promise<void> {
+  const next = Math.max(Date.now() + LEASE_MS, r.lease + 1);
+  const res = await r.env.DB.prepare("UPDATE account_deletions SET lease_until = ?2 WHERE id = ?1 AND state != 'done' AND lease_until = ?3")
+    .bind(r.job.id, next, r.lease)
+    .run();
+  if ((res.meta.changes ?? 0) !== 1) throw new LeaseLost();
+  r.lease = next;
+}
+
+/** A batch that happens only while the lease is ours. */
+async function write(r: Run, stmts: D1PreparedStatement[]): Promise<void> {
+  await renew(r);
+  await guardedBatch(r.env, [
+    guard(r.env, "EXISTS (SELECT 1 FROM account_deletions WHERE id = ?1 AND state != 'done' AND lease_until = ?2)", r.job.id, r.lease),
+    ...stmts,
+  ]);
+}
+
+/** A column of the note itself, only while the lease is ours. */
+async function note(r: Run, column: "ids" | "step" | "counts", value: string): Promise<void> {
+  const res = await r.env.DB.prepare(`UPDATE account_deletions SET ${column} = ?2 WHERE id = ?1 AND state != 'done' AND lease_until = ?3`)
+    .bind(r.job.id, value, r.lease)
+    .run();
+  if ((res.meta.changes ?? 0) !== 1) throw new LeaseLost();
 }
 
 const spent = (r: Run) => r.budget.steps <= 0 || Date.now() >= r.until;
@@ -276,7 +390,22 @@ async function gatherIds(r: Run): Promise<void> {
   ids.profiles = add(ids.profiles, p!.results);
   ids.keys = add(ids.keys, k!.results);
   ids.accounts = add(ids.accounts, m!.results);
-  await env.DB.prepare("UPDATE account_deletions SET ids = ?2 WHERE id = ?1").bind(r.job.id, JSON.stringify(ids)).run();
+  // What belongs to another account by now (a Worker from before 0.13 can merge an account that is being deleted) is not
+  // this job's any more.
+  const [md, mp] = await env.DB.batch<{ id: string }>([
+    env.DB.prepare("SELECT id FROM devices WHERE id IN (SELECT value FROM json_each(?1)) AND account_id <> ?2").bind(JSON.stringify(ids.devices), acc),
+    env.DB.prepare(
+      `SELECT id FROM profiles WHERE id IN (SELECT value FROM json_each(?1)) AND account_id <> ?2
+       UNION SELECT id FROM removed_profiles WHERE id IN (SELECT value FROM json_each(?1)) AND account_id <> ?2`,
+    ).bind(JSON.stringify(ids.profiles), acc),
+  ]);
+  const without = (have: string[], rows: { id: string }[]) => {
+    const gone = new Set(rows.map((x) => x.id));
+    return have.filter((x) => !gone.has(x));
+  };
+  ids.devices = without(ids.devices, md!.results);
+  ids.profiles = without(ids.profiles, mp!.results);
+  await note(r, "ids", JSON.stringify(ids));
 }
 
 /**
@@ -288,7 +417,7 @@ async function removeProfiles(r: Run): Promise<boolean> {
   const acc = r.job.account_id;
   for (;;) {
     const now = Date.now();
-    await env.DB.batch([
+    await write(r, [
       env.DB.prepare(
         `INSERT OR IGNORE INTO removed_profiles (id, account_id, deleted_at, removed_at, key_id)
          SELECT id, account_id, COALESCE(deleted_at, ?2), ?2, key_id FROM profiles WHERE account_id = ?1 LIMIT ${PROFILES_PER_STEP}`,
@@ -301,6 +430,7 @@ async function removeProfiles(r: Run): Promise<boolean> {
     if (results.length === 0) return true;
     for (const { id } of results) {
       if (spent(r)) return false;
+      await renew(r);
       await profileStub(env, id).purge(); // waits for a commit under way
       if (!(await finishProfile(env, id, r.budget))) return false;
       r.budget.steps--;
@@ -308,11 +438,14 @@ async function removeProfiles(r: Run): Promise<boolean> {
   }
 }
 
-/** The files: the list of a start over, worked through the same way. Without a snapshot left, only another owner keeps one. */
+/**
+ * The files: the list of a start over (filled at the lock, late uploads added here), worked through the same way. Without
+ * a snapshot left, only another owner keeps one. An entry leaves the list only when its object is gone or somebody else's.
+ */
 async function removeBlobs(r: Run): Promise<boolean> {
   const { env } = r;
   const acc = r.job.account_id;
-  await env.DB.prepare("INSERT OR IGNORE INTO key_reset_blobs (account_id, blob_id) SELECT account_id, blob_id FROM blob_owners WHERE account_id = ?1").bind(acc).run();
+  await write(r, [env.DB.prepare("INSERT OR IGNORE INTO key_reset_blobs (account_id, blob_id) SELECT account_id, blob_id FROM blob_owners WHERE account_id = ?1").bind(acc)]);
   let after = "";
   for (;;) {
     const { results } = await env.DB.prepare("SELECT blob_id AS id FROM key_reset_blobs WHERE account_id = ?1 AND blob_id > ?2 ORDER BY blob_id LIMIT ?3")
@@ -322,7 +455,9 @@ async function removeBlobs(r: Run): Promise<boolean> {
     if (spent(r)) return false;
     r.budget.steps--;
     after = results[results.length - 1]!.id;
-    await releaseBlobs(env, acc, results.map((x) => x.id));
+    await renew(r);
+    // R2 failing gives the marks back, so the same files can be uploaded while this waits for its next try
+    await releaseBlobs(env, acc, results.map((x) => x.id), true);
   }
   // what another finisher holds stays listed and is waited for
   const left = await env.DB.prepare(
@@ -338,16 +473,17 @@ async function drain(r: Run, stmt: () => D1PreparedStatement): Promise<boolean> 
   for (;;) {
     if (spent(r)) return false;
     r.budget.steps--;
+    await renew(r);
     if (((await stmt().run()).meta.changes ?? 0) === 0) return true;
   }
 }
 
 /**
  * The audit log keeps action and time. Lines by the person: the actor becomes `deleted:<deletion id>`. Lines about them
- * (their account, computers, profiles, keys or addresses): target and detail go too. Matches by address alone only count
- * up to the lock, so that a person invited again keeps their new history; a line written later by a request that was
- * under way names the account or one of its things. Columns in other tables that say who did something are replaced the
- * same way.
+ * (their account, computers, profiles, keys or addresses): target and detail go too. Matches by address or key id alone
+ * only count up to the lock, so that a person invited again keeps their new history; a line written later by a request
+ * that was under way names the account or one of its things. Columns in other tables that say who did something are
+ * replaced the same way: what was written after the lock stays when the address has an account or rights again.
  */
 async function scrubAudit(r: Run): Promise<boolean> {
   const { env, ids, emails } = r;
@@ -355,63 +491,75 @@ async function scrubAudit(r: Run): Promise<boolean> {
   const cut = r.job.requested_at;
   const forms = JSON.stringify(emails.flatMap((e) => [e, `device:${e}`]));
   const computers = JSON.stringify(ids.devices.map((d) => `device:${d}`));
-  const about = JSON.stringify([...ids.accounts, ...ids.devices, ...ids.profiles, ...ids.keys]);
+  const about = JSON.stringify([...ids.accounts, ...ids.devices, ...ids.profiles]);
   const accounts = JSON.stringify(ids.accounts);
   const addresses = JSON.stringify(emails);
+  const keys = JSON.stringify(ids.keys);
   const isIn = (i: number) => `IN (SELECT value FROM json_each(?${i}))`;
+  // lines name an account as account_id, the ones about keys as account
+  const names = (i: number) => `(json_valid(detail) AND (json_extract(detail, '$.account_id') ${isIn(i)} OR json_extract(detail, '$.account') ${isIn(i)}))`;
 
   const byPerson = () =>
     env.DB.prepare(
       `UPDATE audit_log SET actor_email = ?1 WHERE id IN (SELECT id FROM audit_log
-         WHERE actor_email ${isIn(2)} OR (actor_email ${isIn(3)} AND (at <= ?4 OR target ${isIn(5)}
-           OR (json_valid(detail) AND json_extract(detail, '$.account_id') ${isIn(6)}))) LIMIT ${AUDIT_PER_STEP})`,
+         WHERE actor_email ${isIn(2)} OR (actor_email ${isIn(3)} AND (at <= ?4 OR target ${isIn(5)} OR ${names(6)})) LIMIT ${AUDIT_PER_STEP})`,
     ).bind(gone, computers, forms, cut, about, accounts);
   const aboutPerson = () =>
     env.DB.prepare(
       `UPDATE audit_log SET target = ?1, detail = '${REMOVED}' WHERE id IN (SELECT id FROM audit_log
-         WHERE target ${isIn(2)} OR (json_valid(detail) AND json_extract(detail, '$.account_id') ${isIn(3)})
-            OR (at <= ?4 AND target ${isIn(5)}) LIMIT ${AUDIT_PER_STEP})`,
-    ).bind(gone, about, accounts, cut, addresses);
-  // somebody else's line that only mentions an address: the detail goes
+         WHERE target ${isIn(2)} OR ${names(3)} OR (at <= ?4 AND target ${isIn(5)})
+            -- a key id can be another account's before or after: a line that says so is not this one's
+            OR (at <= ?4 AND target ${isIn(6)} AND NOT (json_valid(detail) AND json_extract(detail, '$.account') IS NOT NULL))
+         LIMIT ${AUDIT_PER_STEP})`,
+    ).bind(gone, about, accounts, cut, addresses, keys);
+  // somebody else's line that only mentions an address or the account (rules by account id): the detail goes
   const mentions = () =>
     env.DB.prepare(
       `UPDATE audit_log SET detail = '${REMOVED}' WHERE id IN (SELECT a.id FROM audit_log a
-         WHERE a.at <= ?1 AND EXISTS (SELECT 1 FROM json_each(?2) e WHERE instr(lower(a.detail), '"' || e.value || '"') > 0
-                                        OR instr(lower(a.detail), '"device:' || e.value || '"') > 0) LIMIT ${AUDIT_PER_STEP})`,
-    ).bind(cut, addresses);
+         WHERE (a.at <= ?1 AND EXISTS (SELECT 1 FROM json_each(?2) e WHERE instr(lower(a.detail), '"' || e.value || '"') > 0
+                                        OR instr(lower(a.detail), '"device:' || e.value || '"') > 0))
+            OR EXISTS (SELECT 1 FROM json_each(?3) x WHERE instr(a.detail, '"' || x.value || '"') > 0) LIMIT ${AUDIT_PER_STEP})`,
+    ).bind(cut, addresses, accounts);
   for (const s of [byPerson, aboutPerson, mentions]) if (!(await drain(r, s))) return false;
 
-  await env.DB.batch(
+  await write(
+    r,
     Object.entries(TABLES).flatMap(([table, t]) =>
-      (t.names ?? []).map((col) => env.DB.prepare(`UPDATE ${table} SET ${col} = ?1 WHERE ${col} IN (SELECT value FROM json_each(?2))`).bind(gone, forms)),
+      (t.names ?? []).map((col) =>
+        env.DB.prepare(
+          `UPDATE ${table} SET ${col} = ?1 WHERE ${col} IN (SELECT value FROM json_each(?2))
+             AND (${t.at} IS NULL OR ${t.at} <= ?3 OR replace(${col}, 'device:', '') NOT IN (SELECT email FROM identities UNION SELECT email FROM admins))`,
+        ).bind(gone, forms, cut),
+      ),
     ),
   );
   return true;
 }
 
-/** Every other row, in one batch: they are few. */
+/** Every other row, in one batch: they are few. What is another account's by now stays (see gatherIds). */
 async function removeRows(r: Run): Promise<void> {
   const { env, ids } = r;
   const acc = r.job.account_id;
+  const devs = JSON.stringify(ids.devices);
+  const profs = JSON.stringify(ids.profiles);
+  const isMine = "IN (SELECT value FROM json_each(?1))";
+  const ownDevice = `device_id ${isMine} AND NOT EXISTS (SELECT 1 FROM devices x WHERE x.id = device_id AND x.account_id <> ?2)`;
+  const ownProfile = `profile_id ${isMine} AND NOT EXISTS (SELECT 1 FROM profiles x WHERE x.id = profile_id AND x.account_id <> ?2)
+    AND NOT EXISTS (SELECT 1 FROM removed_profiles x WHERE x.id = profile_id AND x.account_id <> ?2)`;
   const byAccount = [
     "account_retention", "usage_daily", "commit_counts", "account_keys", "key_endorsements", "key_resets", "key_reset_blobs",
     "removed_profiles", "identities", "enrollments", "invites",
   ].map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE account_id = ?1`).bind(acc));
-  const by = (tables: string[], col: string, values: string[]) =>
-    tables.map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE ${col} IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(values)));
-  const blocks = "SELECT id FROM hardware_blocks WHERE account_id = ?1 OR device_id IN (SELECT value FROM json_each(?2))";
-  const devs = JSON.stringify(ids.devices);
-  await env.DB.batch([
-    env.DB.prepare(`DELETE FROM hardware_block_parts WHERE block_id IN (${blocks})`).bind(acc, devs),
-    env.DB.prepare(`DELETE FROM hardware_blocks WHERE id IN (${blocks})`).bind(acc, devs),
-    ...by(["access_tokens", "refresh_tokens", "enrollments", "device_keys", "key_verifier_votes", "key_signs", "device_variants", "device_bases", "device_hardware"], "device_id", ids.devices),
-    ...by(["device_keys", "key_verifier_votes", "key_signs", "key_endorsements"], "key_id", ids.keys),
-    ...by(["layer_heads", "profile_refs", "backup_group_profiles", "device_variants", "device_bases"], "profile_id", ids.profiles),
+  const by = (tables: string[], where: string, values: string) => tables.map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE ${where}`).bind(values, acc));
+  const blocks = `SELECT id FROM hardware_blocks WHERE account_id = ?2 OR (${ownDevice})`;
+  await write(r, [
+    env.DB.prepare(`DELETE FROM hardware_block_parts WHERE block_id IN (${blocks})`).bind(devs, acc),
+    env.DB.prepare(`DELETE FROM hardware_blocks WHERE id IN (${blocks})`).bind(devs, acc),
+    ...by(["access_tokens", "refresh_tokens", "enrollments", "device_keys", "key_verifier_votes", "key_signs", "device_variants", "device_bases", "device_hardware"], ownDevice, devs),
+    ...by(["layer_heads", "profile_refs", "backup_group_profiles", "device_variants", "device_bases"], ownProfile, profs),
     // versions a commit under way wrote for a profile that was already gone
-    env.DB.prepare(
-      "DELETE FROM snapshot_blobs WHERE snapshot_id IN (SELECT id FROM snapshots WHERE profile_id IN (SELECT value FROM json_each(?1)))",
-    ).bind(JSON.stringify(ids.profiles)),
-    ...by(["snapshots"], "profile_id", ids.profiles),
+    ...by(["snapshot_blobs"], `snapshot_id IN (SELECT id FROM snapshots WHERE ${ownProfile})`, profs),
+    ...by(["snapshots"], ownProfile, profs),
     ...byAccount,
     env.DB.prepare("DELETE FROM devices WHERE account_id = ?1").bind(acc),
   ]);
@@ -422,11 +570,12 @@ async function end(r: Run): Promise<boolean> {
   const { env } = r;
   const acc = r.job.account_id;
   try {
-    await guardedBatch(env, [
+    await write(r, [
       guard(
         env,
         `NOT EXISTS (SELECT 1 FROM profiles WHERE account_id = ?1) AND NOT EXISTS (SELECT 1 FROM devices WHERE account_id = ?1)
-         AND NOT EXISTS (SELECT 1 FROM blob_owners WHERE account_id = ?1) AND NOT EXISTS (SELECT 1 FROM identities WHERE account_id = ?1)`,
+         AND NOT EXISTS (SELECT 1 FROM blob_owners WHERE account_id = ?1) AND NOT EXISTS (SELECT 1 FROM identities WHERE account_id = ?1)
+         AND NOT EXISTS (SELECT 1 FROM key_reset_blobs WHERE account_id = ?1)`,
         acc,
       ),
       env.DB.prepare("DELETE FROM accounts WHERE id = ?1").bind(acc),
@@ -452,22 +601,29 @@ async function pass(r: Run, step: DeletionStep): Promise<boolean> {
 }
 
 /**
- * Go on with one deletion until it is done, has to wait, or `until`/`budget` is used up. One runner at a time (lease).
- * A failure is noted on the job, which the next run takes up again.
+ * Go on with one deletion until it is done, has to wait, or `until`/`budget` is used up. One runner at a time: the lease
+ * is renewed before every slice, and nothing is written once it is another's. A failure is noted on the job, which the
+ * cron takes up again later, each time after a longer wait.
  */
 export async function advanceDeletion(env: Env, id: string, until: number, budget: Budget = { steps: CRON_STEPS }): Promise<void> {
   const now = Date.now();
   const job = await env.DB.prepare(
-    `UPDATE account_deletions SET lease_until = ?2, state = 'running' WHERE id = ?1 AND state != 'done' AND (lease_until IS NULL OR lease_until < ?3)
+    `UPDATE account_deletions SET lease_until = ?2, state = 'running', tried_at = ?3 WHERE id = ?1 AND state != 'done' AND (lease_until IS NULL OR lease_until < ?3)
      RETURNING id, account_id, step, state, emails, ids, counts, requested_at, not_before, error_code, finished_at`,
   )
     .bind(id, now + LEASE_MS, now)
     .first<Job>();
   if (!job) return;
-  const stored = job.ids ? (JSON.parse(job.ids) as Ids) : { accounts: [], devices: [], profiles: [], keys: [] };
-  const r: Run = { env, job, emails: JSON.parse(job.emails ?? "[]") as string[], ids: stored, budget, until };
-  const release = () => env.DB.prepare("UPDATE account_deletions SET lease_until = NULL, error_code = NULL WHERE id = ?1 AND state != 'done'").bind(id).run();
+  const r: Run = { env, job, emails: [], ids: { accounts: [], devices: [], profiles: [], keys: [] }, budget, until, lease: now + LEASE_MS };
+  budget.until = until;
+  budget.alive = () => renew(r);
   try {
+    if (job.ids) r.ids = JSON.parse(job.ids) as Ids;
+    r.emails = JSON.parse(job.emails ?? "[]") as string[];
+    // the account row is gone before the end: an older Worker merged the account into another one
+    if (!(await env.DB.prepare("SELECT 1 AS x FROM accounts WHERE id = ?1").bind(job.account_id).first())) {
+      await note(r, "counts", JSON.stringify({ ...JSON.parse(job.counts ?? "{}"), merged_away: true }));
+    }
     for (let step = job.step; ; ) {
       if (step === "sweep") {
         if (Date.now() < job.not_before) break;
@@ -481,20 +637,33 @@ export async function advanceDeletion(env: Env, id: string, until: number, budge
       await gatherIds(r);
       if (!(await pass(r, step))) break;
       step = ORDER[ORDER.indexOf(step) + 1]!;
-      await env.DB.prepare("UPDATE account_deletions SET step = ?2, lease_until = ?3 WHERE id = ?1").bind(id, step, Date.now() + LEASE_MS).run();
+      await note(r, "step", step);
     }
-    await release();
+    await env.DB.prepare("UPDATE account_deletions SET lease_until = NULL, error_code = NULL, tries = 0, next_at = NULL WHERE id = ?1 AND state != 'done' AND lease_until = ?2")
+      .bind(id, r.lease)
+      .run();
   } catch (e) {
+    if (e instanceof LeaseLost) return;
     const code = e instanceof HttpError ? e.code : "internal";
     console.error(`account deletion ${id} failed`, e instanceof Error ? e.name + ": " + e.message.slice(0, 200) : typeof e);
-    await env.DB.prepare("UPDATE account_deletions SET state = 'failed', error_code = ?2, lease_until = NULL WHERE id = ?1 AND state != 'done'").bind(id, code).run();
+    await env.DB.prepare(
+      `UPDATE account_deletions SET state = 'failed', error_code = ?2, lease_until = NULL, next_at = ?3 + MIN(?4 << MIN(tries, 10), ?5), tries = tries + 1
+        WHERE id = ?1 AND state != 'done' AND lease_until = ?6`,
+    )
+      .bind(id, code, Date.now(), RETRY_MS, RETRY_MAX_MS, r.lease)
+      .run();
   }
 }
 
-/** The ten-minute cron (jobs.ts). A deletion that waits for its second round is not looked at before its time. */
+/**
+ * The ten-minute cron (jobs.ts). A deletion that waits for its second round, or for its next try after a failure, is not
+ * looked at before its time. Failing ones come after the others, and among equals the one not tried for longest.
+ */
 export async function runDeletions(env: Env, until: number): Promise<void> {
   const { results } = await env.DB.prepare(
-    "SELECT id FROM account_deletions WHERE state IN ('running', 'failed') AND (step != 'sweep' OR not_before <= ?1) ORDER BY requested_at LIMIT 5",
+    `SELECT id FROM account_deletions WHERE state IN ('running', 'failed') AND (step != 'sweep' OR not_before <= ?1)
+        AND (next_at IS NULL OR next_at <= ?1) AND (lease_until IS NULL OR lease_until < ?1)
+      ORDER BY tries, COALESCE(tried_at, 0), requested_at LIMIT 5`,
   )
     .bind(Date.now())
     .all<{ id: string }>();
@@ -510,24 +679,28 @@ export async function runDeletions(env: Env, until: number): Promise<void> {
 async function status(env: Env, id: string) {
   const j = await env.DB.prepare(
     `SELECT d.id AS id, d.account_id AS account_id, d.step AS step, d.state AS state, d.emails AS emails, d.counts AS counts,
-            d.requested_at AS requested_at, d.not_before AS not_before, d.error_code AS error_code, d.finished_at AS finished_at, a.name AS name
+            d.requested_at AS requested_at, d.not_before AS not_before, d.error_code AS error_code, d.finished_at AS finished_at, d.tries AS tries, d.next_at AS next_at, a.name AS name
        FROM account_deletions d LEFT JOIN accounts a ON a.id = d.account_id WHERE d.id = ?1`,
   )
     .bind(id)
-    .first<Job & { name: string | null }>();
+    .first<Job & { name: string | null; tries: number; next_at: number | null }>();
   if (!j) throw new HttpError(404, "deletion_not_found");
-  const counts = JSON.parse(j.counts ?? "{}") as { profiles?: number; blobs?: number };
+  const { merged_away, ...counts } = JSON.parse(j.counts ?? "{}") as { profiles?: number; blobs?: number; merged_away?: boolean };
   let done = 0;
   let of = 0;
   let listPending: number | null = null;
+  let filesWaiting = 0;
   if (j.state !== "done") {
     const left = async (sql: string) => (await env.DB.prepare(sql).bind(j.account_id).first<{ n: number }>())?.n ?? 0;
     if (j.step === "profiles") {
       of = counts.profiles ?? 0;
       done = Math.max(0, of - (await left("SELECT (SELECT COUNT(*) FROM profiles WHERE account_id = ?1) + (SELECT COUNT(*) FROM removed_profiles WHERE account_id = ?1 AND done = 0) AS n")));
-    } else if (j.step === "blobs") {
+    }
+    // files not yet gone from the storage (or found to be somebody else's too)
+    if (j.step !== "profiles") filesWaiting = await left("SELECT COUNT(*) AS n FROM key_reset_blobs WHERE account_id = ?1");
+    if (j.step === "blobs") {
       of = counts.blobs ?? 0;
-      done = Math.max(0, of - (await left("SELECT COUNT(*) AS n FROM blob_owners WHERE account_id = ?1")));
+      done = Math.max(0, of - filesWaiting);
     }
     listPending = (await env.DB.prepare("SELECT COUNT(*) AS n FROM access_list_removals WHERE email IN (SELECT value FROM json_each(?1))")
       .bind(j.emails ?? "[]")
@@ -540,6 +713,12 @@ async function status(env: Env, id: string) {
     done,
     of,
     error_code: j.error_code,
+    /** how often in a row it failed, and when the cron tries again */
+    tries: j.tries,
+    retry_at: j.state === "failed" ? j.next_at : null,
+    files_waiting: filesWaiting,
+    /** an older Worker merged the account into another one meanwhile: what moved there was not deleted */
+    merged_away: merged_away === true,
     requested_at: j.requested_at,
     finished_at: j.finished_at,
     /** nothing more happens before this time (the second round) */

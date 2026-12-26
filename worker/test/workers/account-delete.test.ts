@@ -149,7 +149,7 @@ async function begin(p: Person): Promise<string> {
 const status = async (id: string) => jsonOf(await call(`${A}/deletions/${id}`, { as: ADMIN }));
 /** Time passes: the second round is due, and what a stopped runner held is free again. */
 async function later(id: string) {
-  await run("UPDATE account_deletions SET not_before = 0, lease_until = NULL WHERE id = ?1", id);
+  await run("UPDATE account_deletions SET not_before = 0, lease_until = NULL, next_at = NULL WHERE id = ?1", id);
   await run("UPDATE blobs SET finish_until = 0 WHERE finisher IS NOT NULL");
 }
 async function finish(id: string) {
@@ -485,7 +485,7 @@ describe("stopped part way", () => {
     const spy = vi.spyOn(env.BLOBS, "delete").mockRejectedValue(new Error("no bucket today"));
     await advanceDeletion(env, id, Date.now() + 60_000);
     spy.mockRestore();
-    expect(await status(id)).toMatchObject({ state: "failed", step: "blobs", error_code: "internal" });
+    expect(await status(id)).toMatchObject({ state: "failed", step: "blobs", error_code: "storage_unavailable" });
     await later(id);
     await runDeletions(env, Date.now() + 60_000);
     await later(id);
