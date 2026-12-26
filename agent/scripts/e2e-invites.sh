@@ -11,7 +11,6 @@ source "$H/e2e-lib.sh"
 SHOTS=${INVITES_SHOTS:-$FOXSYNC_E2E_DIR/shots-invites}
 cd /
 rm -rf $SCR && mkdir -p $HOMEA $HOMEB "$SHOTS"
-CFPORT=$((${FOXSYNC_E2E_PORT:-8799} + 150))
 TOKEN=made-up-token-for-the-made-up-cloudflare
 cleanup() { [ -s $SCR/cf.pid ] && kill -TERM "$(cat $SCR/cf.pid)" 2>/dev/null; }
 trap cleanup EXIT
@@ -24,7 +23,7 @@ echo "##### 2. a made-up Cloudflare, and the worker told about it"
 cat > $SCR/cf.py <<'PY'
 import json, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-port, token, items_file = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+token, items_file, port_file = sys.argv[1], sys.argv[2], sys.argv[3]
 items = ["stranger1280@example.net", "stranger360@example.net"]
 def save():
     open(items_file, "w").write("".join(i + "\n" for i in items))
@@ -46,10 +45,16 @@ class H(BaseHTTPRequestHandler):
             items.append(a["value"])
         save(); self.reply(200, {"success": True, "result": {}})
 save()
-ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+# any free port: a fixed one can be taken by an outgoing connection of something else
+server = ThreadingHTTPServer(("127.0.0.1", 0), H)
+open(port_file, "w").write(str(server.server_port))
+server.serve_forever()
 PY
-python3 -I $SCR/cf.py $CFPORT $TOKEN $SCR/list.txt >$SCR/cf.log 2>&1 &
+python3 -I $SCR/cf.py $TOKEN $SCR/list.txt $SCR/cf.port >$SCR/cf.log 2>&1 &
 echo $! > $SCR/cf.pid
+for _ in $(seq 1 50); do [ -s $SCR/cf.port ] && break; sleep 0.2; done
+[ -s $SCR/cf.port ] || { echo "the made-up Cloudflare did not start"; cat $SCR/cf.log; exit 1; }
+CFPORT=$(cat $SCR/cf.port)
 FOXSYNC_E2E_EXTRA_VARS="--var CF_API_BASE:http://127.0.0.1:$CFPORT --var CF_LIST_TOKEN:$TOKEN --var CF_ACCOUNT_ID:$(printf 'a%.0s' $(seq 1 32)) --var CF_LIST_ID:11111111-2222-3333-4444-555555555555" \
   bash "$H/e2e-worker.sh" resume >/dev/null || { echo "worker restart failed"; exit 1; }
 
