@@ -109,9 +109,16 @@ describe("accounts: paging, filters and sorting", () => {
       const rows = await all(`/app/api/admin/accounts?sort=${sort}`, "accounts", 7);
       expect(rows.length, sort).toBe(total);
       expect(new Set(ids(rows)).size, sort).toBe(total);
-      const key = (r: any): string | number => sort === "name" ? foldText(r.name) : sort === "created" ? r.created_at : sort === "storage" ? -r.used_bytes : -(r.last_seen_at ?? 0);
+      const norwegian = (s: string) => s.replace(/æ/g, "{").replace(/ø/g, "|").replace(/å/g, "}");
+      const key = (r: any): string | number => sort === "name" ? norwegian(foldText(r.name)) : sort === "created" ? r.created_at : sort === "storage" ? -r.used_bytes : -(r.last_seen_at ?? 0);
       for (let i = 1; i < rows.length; i++) expect(key(rows[i - 1]) <= key(rows[i]), `${sort} at ${i}`).toBe(true);
     }
+  });
+  it("sorts names the Norwegian way: æ, ø, å after z, also from page to page", async () => {
+    const names = ["Qq Zed", "Qq Ærlig", "Qq Øystein", "Qq Åse", "Qq Adam", "Qq zz", "Qq ås"];
+    for (const [i, name] of names.entries()) await seed(i, { name, email: `order${i}@example.org` });
+    const rows = await all("/app/api/admin/accounts?sort=name&q=order", "accounts", 1);
+    expect(rows.map((r) => r.name)).toEqual(["Qq Adam", "Qq Zed", "Qq zz", "Qq Ærlig", "Qq Øystein", "Qq ås", "Qq Åse"]);
   });
   it("repeats and skips nothing when accounts are added while paging", async () => {
     for (const sort of ["name", "created", "storage", "seen"]) {

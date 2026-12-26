@@ -1,18 +1,16 @@
 import { useState } from "preact/hooks";
 import { plural } from "../../format";
-import { remote, toast, useAsync } from "../../store";
-import type { AdminAccount } from "../../adminapi/accounts";
-import { Banner, Dialog, ErrorBox, Loading, Spinner, useAction } from "../../ui";
+import { AccountPicker } from "../../list";
+import { remote, toast } from "../../store";
+import type { AdminAccount, AdminAccountRow } from "../../adminapi/accounts";
+import { Banner, Dialog, ErrorBox, Spinner, useAction } from "../../ui";
 
 const adm = () => remote().admin;
 
 export function MergeDialog({ target, onClose, onDone }: { target: AdminAccount; onClose: () => void; onDone: () => void }) {
-  const list = useAsync(() => adm().accounts(), []);
-  const [sid, setSid] = useState("");
+  const [src, setSrc] = useState<AdminAccountRow | null>(null);
   const [typed, setTyped] = useState("");
   const a = useAction();
-  const others = (list.data ?? []).filter((x) => x.id !== target.id);
-  const src = others.find((x) => x.id === sid) ?? null;
   const ok = !!src && typed.trim() === src.name;
   const run = async () => {
     if (!src) return;
@@ -43,19 +41,21 @@ export function MergeDialog({ target, onClose, onDone }: { target: AdminAccount;
       }
     >
       <div class="stack">
-        <label class="field">
-          Account to merge from (it is removed)
-          <select class="input" value={sid} onChange={(e) => (setSid((e.target as HTMLSelectElement).value), setTyped(""))}>
-            <option value="">Choose an account…</option>
-            {others.map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.name} ({x.identities.join(", ") || "no emails"})
-              </option>
-            ))}
-          </select>
-        </label>
-        {list.loading && <Loading what="Loading accounts…" />}
-        {list.error && <ErrorBox error={list.error} retry={list.reload} />}
+        {src ? (
+          <p class="picked">
+            <span>
+              Account to merge from (it is removed): <strong>{src.name}</strong>
+            </span>
+            <button type="button" class="btn sm" onClick={() => (setSrc(null), setTyped(""))}>
+              Choose another
+            </button>
+          </p>
+        ) : (
+          <>
+            <p class="small">Choose the account to merge from. It is removed afterwards.</p>
+            <AccountPicker exclude={[target.id]} onPick={(x) => (setSrc(x), setTyped(""))} />
+          </>
+        )}
         {src && (
           <>
             <Banner level="warn" title={`"${src.name}" will be merged INTO "${target.name}"`}>

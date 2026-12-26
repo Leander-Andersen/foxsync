@@ -10,7 +10,7 @@ With some hundred people an administrator has to find one of them, and one line 
 - `state`: active, disabled, deleting. `sort`: name (default), created, storage, seen.
 - Keyset paging. Sorted by name or creation nothing is shown twice or left out. `storage` and `seen` change while one
   reads: an account that moves up past the page boundary between two pages is then not on the later pages.
-- Names sort by their bytes after folding, so å comes before æ and ø.
+- Names sort in Norwegian order: æ, ø, å after z.
 - A request without `limit` answers as before 0.13 (pages that are still open), with fields added.
 - `bytes` and `used_bytes` are the running counter, which the nightly job corrects.
 
@@ -34,6 +34,14 @@ What is read for a page (D1 bills rows read; measured with 50,000 lines):
 | text search, or a person that matches few, without an action or account | every line in the time range, up to the whole log |
 
 The pages should therefore start with the last 90 days.
+
+## The pages
+
+Search and filters are part of the address (`views/admin/filters.ts`). The audit page starts with the last 90 days,
+says so and offers all time. Lines are read in words (`views/admin/auditText.ts`, unit tested): the action's name, names
+instead of ids, the detail as a few words; "Details" holds the raw line. A name in a line filters the log to it.
+A table turns into cards when its own column is narrow (two menus take room, so the window width says little).
+`agent/scripts/e2e-adminmany.sh` runs the pages with 300 accounts at 360, 768 and 1280 px.
 
 ## Command line
 

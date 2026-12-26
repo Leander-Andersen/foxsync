@@ -29,9 +29,13 @@ const ACCOUNT_FROM = "FROM accounts a LEFT JOIN backup_groups g ON g.id = a.back
 
 type AccountRow = Row & { id: string; used_bytes: number; quota_bytes: number | null; group_id: string | null; group_name: string | null };
 
+// Norwegian order: æ, ø, å come after z, in that order. They are swapped for the three characters that follow z, so the
+// database's byte order is the right one; the cursor carries the swapped key, as the database computed it.
+const nameKey = [["æ", "{"], ["ø", "|"], ["å", "}"]].reduce((sql, [c, to]) => `replace(${sql}, '${c}', '${to}')`, foldSql("a.name"));
+
 // what a list can be sorted by; the id breaks ties, so a page continues exactly where the one before ended
 const SORTS = {
-  name: { key: foldSql("a.name"), desc: false, type: "string" },
+  name: { key: nameKey, desc: false, type: "string" },
   created: { key: "a.created_at", desc: false, type: "number" },
   storage: { key: "a.used_bytes", desc: true, type: "number" },
   seen: { key: "COALESCE((SELECT MAX(d.last_seen_at) FROM devices d WHERE d.account_id = a.id), 0)", desc: true, type: "number" },

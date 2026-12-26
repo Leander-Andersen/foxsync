@@ -8,7 +8,8 @@ type Row = { id: string; at: number; actor_email: string; action: string; target
 
 /** The total is counted this far; beyond it the answer says total_more. */
 export const COUNT_LIMIT = 10_000;
-const MAX_ACTIONS = 50;
+// the page sends every chosen action, so this has to hold all of them
+const MAX_ACTIONS = 200;
 // a line's id and its `at` are taken from the clock one after the other; this is far more than that can differ
 const ID_SLACK_MS = 5_000;
 const MAX_MS = 2 ** 48 - 1;
