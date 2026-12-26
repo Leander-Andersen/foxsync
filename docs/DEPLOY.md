@@ -248,6 +248,41 @@ deploy:
 - If you use a Cloudflare rate-limit rule on `/app/api/`, keep `/app/api/enrollments/preview` out of the strict rule:
   the Worker already limits wrong codes per person (10 in 10 minutes).
 
+## Invitations: mail and the Cloudflare login list (0.13)
+
+Two locks stay in place: **Cloudflare Access** decides who reaches the website, **foxsync** decides who has an account.
+An invited address gets its account at its first sign-in. Everything below is optional: without mail, you tell people
+the address of the page yourself; without the login list, the Invitations page shows which addresses to add by hand.
+
+Keep this order. It locks nobody out, because the old Access rule stays until the new one has been tried.
+
+1. Deploy this version first (the Worker makes its own database changes).
+2. Mail (optional). Make the Worker secret that stored passwords are sealed with: `openssl rand -base64 32`, then
+   `cd worker && npx wrangler secret put SETTINGS_KEY`. Keep a copy in your password manager. Then fill in Admin, Mail
+   and send the test mail.
+3. Zero Trust dashboard, **Lists**: create a list of **user emails** named `foxsync-people`. Note its id (in the
+   address of its page).
+4. Admin, Invitations, **Show the addresses**: copy them and add them to the list **by hand**, your own included.
+5. The Access application for `/app/*`: **add** an Allow policy that includes the emails in the list `foxsync-people`
+   (the "in list" choice of the email selector), **beside** the present policy. Do not remove the present one yet.
+6. My Profile, API Tokens, Create Token, Custom token: one permission only, **Account, Zero Trust, Edit**; Account
+   Resources: only this account; give it an end date. Leave client IP filtering empty (a Worker has no fixed address).
+7. In `worker/`, three secrets (secrets, so that the ids stay out of the repository):
+   `npx wrangler secret put CF_LIST_TOKEN`, `npx wrangler secret put CF_ACCOUNT_ID`, `npx wrangler secret put CF_LIST_ID`.
+8. Admin, Invitations, **Check now**: it must say that nobody is missing.
+9. Invite a second address of your own and sign in with it in a private window. Only then remove the old Access
+   policy, if you want to. Keep a rule that lets your own administrator address in without the list.
+
+**What the token can do if it leaks.** "Zero Trust, Edit" is the narrowest permission that can change a list, and it
+covers the whole Zero Trust account: every list and the Gateway settings. A thief could let anybody through Access to
+this site and to any other whose policy uses a list. So: the token is a Worker secret and nowhere else, it has an end
+date, and if you suspect a leak, roll it and press Check now. A stranger on the list still has no foxsync account.
+
+**Good to know.** A list holds 1,000 entries on the standard plans; a person with two addresses uses two. foxsync takes
+off only entries it added itself (withdrawn or expired invitation, deleted account). Somebody removed from the list stays
+signed in to Cloudflare Access until that sign-in ends; foxsync itself refuses a disabled or deleted account at once.
+Mail is sent within the limits set under Mail; the server goes on every ten minutes when no page is open.
+
 ## Diagnostics channel (removed in 0.10.9)
 
 The temporary developer diagnostics channel of 0.3.3 is gone from the agent and the Worker. Migration
