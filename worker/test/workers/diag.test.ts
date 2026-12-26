@@ -10,7 +10,8 @@ const event = (over: Record<string, unknown> = {}) => ({
 
 const state = async (d: Dev) => jsonOf(await call("/api/diag", { token: d.access }));
 const choose = (d: Dev, on: boolean) => call("/api/diag/choice", { method: "PUT", token: d.access, json: { on } });
-const send = (d: Dev, events: unknown) => call("/api/diag/events", { method: "POST", token: d.access, json: { events } });
+const send = async (d: Dev, events: unknown, answered?: number) =>
+  call("/api/diag/events", { method: "POST", token: d.access, json: { answered: answered ?? (await state(d)).answered, events } });
 const admin = async (query = "") => jsonOf(await call("/app/api/admin/diag" + query, { as: ADMIN }));
 const stored = async () => (await env.DIAG_DB!.prepare("SELECT * FROM diag_events").all()).results;
 const device = () => enrollDevice(undefined, freshEmail("diag"));
@@ -97,7 +98,7 @@ describe("diagnostics", () => {
     expect((await call("/app/api/admin/diag", { method: "PUT", as: d.email, json: { on: false } })).status).toBe(403);
     expect((await call("/app/api/admin/diag", { token: d.access })).status).toBe(403);
     // the computers' routes hand out no events at all
-    expect(Object.keys(await state(other)).sort()).toEqual(["account", "choice", "server_on"]);
+    expect(Object.keys(await state(other)).sort()).toEqual(["account", "answered", "choice", "server_on"]);
     const all = await admin();
     const offline = all.groups.find((g: any) => g.code === "offline");
     expect(offline).toMatchObject({ step: "push", computers: 2, count: 5 });
@@ -128,7 +129,7 @@ describe("diagnostics", () => {
     }
     expect((await call("/api/devices/me", { method: "DELETE", token: a.access })).status).toBe(200);
     expect(await stored()).toHaveLength(2);
-    // merged with the same answer: it stays; with different answers: asked again
+    // merged with the same answer: it stays; one no makes a no
     const idB = await ensureAccount(b.email);
     const idC = await ensureAccount(c.email);
     expect((await call(`/app/api/admin/accounts/${idB}/merge`, { method: "POST", as: ADMIN, json: { source: idC } })).status).toBe(200);
@@ -137,7 +138,11 @@ describe("diagnostics", () => {
     const e = await device();
     await choose(e, false);
     expect((await call(`/app/api/admin/accounts/${idB}/merge`, { method: "POST", as: ADMIN, json: { source: await ensureAccount(e.email) } })).status).toBe(200);
-    expect((await state(b)).choice).toBe(null);
+    expect((await state(b)).choice).toBe("off");
+    expect(await stored()).toHaveLength(0);
+    await choose(b, true);
+    await send(b, [event()]);
+    await send(b, [event({ code: "timeout" })]);
     await cleanup(baseEnv(), Date.now() + KEEP_MS - 60_000);
     expect(await stored()).toHaveLength(2);
     await forgetAccount(baseEnv(), idB);

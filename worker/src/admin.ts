@@ -1,5 +1,5 @@
 import { bootstrapAdmins, revokeDevice, type UserCtx } from "./auth";
-import { mergeAccounts as diagMerge } from "./diag/store";
+import { beforeMerge as diagBeforeMerge, mergeAccounts as diagMerge } from "./diag/store";
 import { DUE_AT_SQL } from "./purge";
 import { recomputeAccountStmt } from "./quota";
 import { MIN_LIMIT_BYTES } from "./retention";
@@ -231,6 +231,7 @@ export async function mergeAccounts(req: Request, env: Env, actor: UserCtx, targ
   const counts = s?.results[0] as { identities: number; devices: number; profiles: number } | undefined;
   if (!t?.results.length || !counts) throw new HttpError(404, "account_not_found");
   const db = env.DB;
+  const diagAnswers = await diagBeforeMerge(env, target, source);
   await guardedBatch(env, [
     guard(env, "(SELECT COUNT(*) FROM accounts WHERE id IN (?1, ?2)) = 2", target, source),
     // a start over under way (startover.ts) finishes first
@@ -265,7 +266,7 @@ export async function mergeAccounts(req: Request, env: Env, actor: UserCtx, targ
     recomputeAccountStmt(env, target), // the target now owns the source's blobs too
     auditStmt(env, actor.email, "account.merge", target, { source, ...counts }),
   ]);
-  await diagMerge(env, target, source);
+  await diagMerge(env, target, source, diagAnswers);
   return json({ ok: true, merged: counts });
 }
 

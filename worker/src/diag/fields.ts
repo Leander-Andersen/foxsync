@@ -25,6 +25,7 @@ export interface Event {
   files: number;
   bytes: number;
   memory_mb: number;
+  id: number; // 0 = none; a number that only tells a report sent twice
 }
 
 const listed = (list: string[], v: unknown, other: string): string => (typeof v === "string" && list.includes(v) ? v : other);
@@ -61,5 +62,6 @@ export function parseEvent(v: unknown, now: number): Event | null {
     files: num(e.files, 1e9),
     bytes: num(e.bytes, 1e14),
     memory_mb: num(e.memory_mb, 1e6),
+    id: typeof e.id === "number" && Number.isSafeInteger(e.id) && e.id > 0 ? e.id : 0,
   };
 }
