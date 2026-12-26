@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,10 +16,13 @@ import (
 
 // The command line of the diagnostics module (DESIGN section 101).
 
-const diagWhat = `Sent, and nothing else: the time, the foxsync version, Windows or Linux with its version number and processor type,
-the browser family, which step failed or was slow, an error code from a fixed list, how often, how long it took,
-rounded numbers of files and bytes, and the memory foxsync used. Never error messages, names, paths, addresses,
-sites or keys. The server keeps it for 14 days.`
+const diagWhat = `Sent when something fails or is slow, and when both sides changed the same thing (a conflict), and nothing else:
+the time, the foxsync version, Windows or Linux with its version number and processor type, the browser family,
+which step it was, an error code from a fixed list, for a conflict what kind of thing it was (bookmark, setting,
+extension and so on), how often or how many, how long it took, rounded numbers of files and bytes, the memory
+foxsync used, and a random number that only keeps one report from being counted twice. Never error messages,
+profile or file names, folders, addresses, sites or keys. The administrator of your foxsync server sees it, with the
+name of the computer and of your account. The server deletes it after 14 days.`
 
 func diagClient(st *state.State) (*api.Client, error) {
 	cfg, err := st.LoadConfig()
@@ -92,43 +96,70 @@ func cmdDiagnostics(ctx context.Context, st *state.State, args []string, out io.
 	return nil
 }
 
-// diagAsk asks during a setup on a terminal, once the computer is connected. Nothing is preselected.
-func diagAsk(ctx context.Context, st *state.State, in io.Reader, out io.Writer) {
+// How long the server gets for one request of the question; the person gets as long as they like.
+var diagLimit = 20 * time.Second
+
+// diagAsk asks during a setup on a terminal, once the computer is connected. Nothing is preselected. The error is
+// only the person's Ctrl+C: nothing about diagnostics fails a setup.
+func diagAsk(ctx context.Context, st *state.State, in io.Reader, out io.Writer) error {
 	c, err := diagClient(st)
 	if err != nil {
-		return
+		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	r := diag.For(st)
-	s, err := r.Refresh(ctx, c)
+	return diagQuestion(ctx, diag.For(st), c, in, out)
+}
+
+func diagQuestion(ctx context.Context, r *diag.Recorder, c diag.Transport, in io.Reader, out io.Writer) error {
+	rctx, cancel := context.WithTimeout(ctx, diagLimit)
+	s, err := r.Refresh(rctx, c)
+	cancel()
 	if err != nil || !s.Available || !s.ServerOn || s.Choice != "" {
-		return
+		return ctx.Err()
 	}
 	fmt.Fprintf(out, "\nSend diagnostics to the administrator of your server when something fails? One answer for your whole account.\n%s\n\n  [1] Send diagnostics\n  [2] Don't send\nType 1 or 2: ", diagWhat)
-	// byte by byte: the rest of the input stays for whatever reads next
-	var l []byte
-	for b := make([]byte, 1); len(l) < 100; {
-		if n, err := in.Read(b); n == 0 || err != nil || b[0] == '\n' {
-			break
+	line := make(chan string, 1)
+	go func() { // a read cannot be interrupted: it is left behind on Ctrl+C, and the program ends
+		// byte by byte: the rest of the input stays for whatever reads next
+		var l []byte
+		for b := make([]byte, 1); len(l) < 100; {
+			if n, err := in.Read(b); n == 0 || err != nil || b[0] == '\n' {
+				break
+			}
+			l = append(l, b[0])
 		}
-		l = append(l, b[0])
+		line <- strings.TrimSpace(string(l))
+	}()
+	var a string
+	select {
+	case <-ctx.Done():
+		fmt.Fprintln(out)
+		return ctx.Err()
+	case a = <-line:
 	}
-	switch a := strings.TrimSpace(string(l)); a {
+	switch a {
 	case "1", "2":
-		if _, err := r.Choose(ctx, c, a == "1"); err != nil {
+		cctx, cancel := context.WithTimeout(ctx, diagLimit)
+		defer cancel()
+		if _, err := r.Choose(cctx, c, a == "1"); err != nil {
 			fmt.Fprintln(out, "The answer could not be saved. Set it later with: foxsync diagnostics on (or off)")
 		}
 	default:
 		fmt.Fprintln(out, "Not answered; nothing is sent. Set it later with: foxsync diagnostics on (or off)")
 	}
+	return ctx.Err()
 }
 
-// diagUpdated records a failed update that a person started (the background sync records its own).
-func diagUpdated(st *state.State, err error) error {
+// diagUpdated records a failed update or update check that a person started (the background sync records its own).
+func diagUpdated(st *state.State, args []string, err error) error {
 	var usage *exitError
 	if err != nil && !errors.As(err, &usage) && !errors.Is(err, context.Canceled) {
-		diag.For(st).Record(diag.Obs{Step: diag.StepUpdateInstall, Code: diag.Classify(err)})
+		step := diag.StepUpdateInstall
+		if slices.ContainsFunc(args, func(a string) bool {
+			return strings.TrimLeft(a, "-") == "check" || strings.TrimLeft(a, "-") == "check=true"
+		}) {
+			step = diag.StepUpdateCheck
+		}
+		diag.For(st).Record(diag.Obs{Step: step, Code: diag.Classify(err)})
 	}
 	return err
 }
