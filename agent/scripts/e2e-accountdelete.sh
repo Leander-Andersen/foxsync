@@ -63,7 +63,7 @@ for v in $VERSIONS; do
   check "$name says what a removed computer says" diff $SCR/revoked-$name.said $SCR/deleted-$name.said
 done
 check "the computers kept their browser files, links and keys" test "$BEFORE" = "$(for v in $VERSIONS; do files $SCR/deleted/${v%%:*}; done)"
-check "this program says it was removed" grep -q "removed from your account" $SCR/deleted-now.said
+check "the server answer is the one for a removed computer" grep -q "401 invalid_refresh_token" $SCR/deleted-now.said
 check "the person has no account" test "$(app_api gone@example.org GET /app/api/session | json_get account)" = None
 
 finish
