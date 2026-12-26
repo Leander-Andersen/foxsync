@@ -1,4 +1,8 @@
 import { STMTS_PER_BATCH } from "./limits";
+import { guard, guardedBatch } from "./util";
+
+/** The number of the last change of what is kept (backupGroups.ts); every writer of those settings raises it. */
+export const REV_SQL = "COALESCE((SELECT value FROM server_settings WHERE key = 'backup_rev'), '0')";
 
 /*
  * Snapshot references (DESIGN section 33). snapshot_blobs holds reference events, not full sets:
@@ -55,7 +59,12 @@ function foldStatements(db: D1Database, id: string): D1PreparedStatement[] {
 }
 
 /** Delete snapshots (never a head, never a base a non-revoked device reported), folding their reference rows into their ref children in the same D1 batch. */
-export async function foldAndDelete(env: Env, ids: string[]): Promise<number> {
+export async function foldAndDelete(env: Env, ids: string[], rev?: string): Promise<number> {
+  // with `rev`, every batch deletes only while the settings are unchanged (409 conflict_retry otherwise)
+  const run = async (stmts: D1PreparedStatement[]) => {
+    if (rev === undefined) await env.DB.batch(stmts);
+    else await guardedBatch(env, [guard(env, `${REV_SQL} = ?1`, rev), ...stmts]);
+  };
   if (ids.length === 0) return 0;
   const { results: heads } = await env.DB.prepare(
     "SELECT snapshot_id FROM layer_heads WHERE snapshot_id IN (SELECT value FROM json_each(?1))",
@@ -74,13 +83,13 @@ export async function foldAndDelete(env: Env, ids: string[]): Promise<number> {
   let stmts: D1PreparedStatement[] = [];
   for (const id of todo) {
     const s = foldStatements(env.DB, id);
-    if (stmts.length + s.length > STMTS_PER_BATCH) {
-      await env.DB.batch(stmts);
+    if (stmts.length + s.length >= STMTS_PER_BATCH) {
+      await run(stmts);
       stmts = [];
     }
     stmts.push(...s);
   }
-  if (stmts.length) await env.DB.batch(stmts);
+  if (stmts.length) await run(stmts);
   return todo.length;
 }
 

@@ -196,7 +196,7 @@ describe("what deletes more", () => {
     return compare(s, after);
   };
   it("a smaller number, a smaller limit, a first rule where everything was kept", () => {
-    expect(cmp((s) => (s.def!.rules.keep_daily = 3))).toEqual({ affected: ["A"], shrinks: true, orphans: true });
+    expect(cmp((s) => (s.def!.rules.keep_daily = 3))).toEqual({ affected: ["A"], shrinks: true, orphans: true, later: false });
     expect(cmp((s) => (s.def!.limit = 999))).toMatchObject({ affected: ["A"], shrinks: true, orphans: false });
     expect(cmp((s) => (s.def!.rules.keep_daily = 30))).toMatchObject({ affected: ["A"], shrinks: false });
     expect(cmp((s) => (s.def!.rules.keep_daily = 0))).toMatchObject({ shrinks: false });

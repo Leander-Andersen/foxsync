@@ -16,8 +16,15 @@ const B = `${A}/backup`;
 const OFF = { keep_last: 0, keep_hourly: 0, keep_daily: 0, keep_weekly: 0, keep_monthly: 0, keep_yearly: 0 };
 const q = (sql: string, ...v: unknown[]) => env.DB.prepare(sql).bind(...v);
 const adm = (path: string, method = "GET", json?: unknown) => call(path, { method, as: ADMIN, json });
-const ok = async (path: string, method = "GET", json?: unknown, status = 200) => {
+/** As a page does it: a refusal with numbers is answered by sending its `confirm` back, when accept_deletions says so. */
+const send = async (path: string, method: string, json?: any) => {
   const r = await adm(path, method, json);
+  if (r.status !== 409 || !json?.accept_deletions || json.confirm) return r;
+  const b = await jsonOf(r.clone());
+  return b.error === "would_delete" ? adm(path, method, { ...json, confirm: b.confirm }) : r;
+};
+const ok = async (path: string, method = "GET", json?: unknown, status = 200) => {
+  const r = await send(path, method, json);
   const body = await jsonOf(r);
   expect(r.status, `${method} ${path} ${JSON.stringify(body)}`).toBe(status);
   return body;
@@ -62,10 +69,10 @@ const count = async (pid: string) => (await q("SELECT COUNT(*) AS n FROM snapsho
 const ids = async (pid: string) => (await q("SELECT id FROM snapshots WHERE profile_id = ?1 ORDER BY id", pid).all<{ id: string }>()).results.map((r) => r.id);
 const hold = async (acc: string) => (await q("SELECT prune_hold_until AS t FROM accounts WHERE id = ?1", acc).first<{ t: number | null }>())!.t;
 /** A day later: every wait is over. */
-const nextDay = () => q("UPDATE accounts SET prune_hold_until = NULL").run();
+const nextDay = () => env.DB.batch([q("UPDATE accounts SET prune_hold_until = NULL"), q("UPDATE backup_changes SET until = 1")]);
 const group = async (name: string, rules: Partial<typeof OFF>, limit: number | null = null) =>
   (await ok(`${B}/groups`, "POST", { name, rules: { ...OFF, ...rules }, limit_bytes: limit }, 201)) as { id: string; version: number };
-const addProfile = (gid: string, pid: string, accept = true) => adm(`${B}/groups/${gid}/members`, "POST", { add_profiles: [pid], accept_deletions: accept });
+const addProfile = (gid: string, pid: string, accept = true) => send(`${B}/groups/${gid}/members`, "POST", { add_profiles: [pid], accept_deletions: accept });
 let n = 0;
 const uniq = (s: string) => `${s} ${++n}`;
 
@@ -77,7 +84,7 @@ beforeEach(async () => {
     q("DELETE FROM backup_groups"),
     q("DELETE FROM backup_changes"),
     q("UPDATE accounts SET backup_group_id = NULL, quota_bytes = NULL, prune_hold_until = NULL"),
-    q("DELETE FROM server_settings WHERE key IN ('prune_cursor', 'prune_hold_orphans')"),
+    q("DELETE FROM server_settings WHERE key IN ('prune_cursor', 'prune_rules')"),
   ]);
 });
 
@@ -140,7 +147,7 @@ describe("a change that deletes more", () => {
 
   it("changing the default, a group and deleting a group all count", async () => {
     const s = await account(6);
-    const save = (d: Record<string, number>, extra = {}) => adm(`${A}/retention`, "PUT", { default: { ...OFF, ...d, limit_bytes: GIB }, ...extra });
+    const save = (d: Record<string, number>, extra = {}) => send(`${A}/retention`, "PUT", { default: { ...OFF, ...d, limit_bytes: GIB }, ...extra });
     // a page from before 0.13 cannot ask: saved, but it waits
     expect((await save({ keep_last: 5 })).status).toBe(200);
     expect(await hold(s.acc)).toBeGreaterThan(Date.now());
@@ -149,7 +156,7 @@ describe("a change that deletes more", () => {
     expect((await save({ keep_last: 3 }, { v: 2, accept_deletions: true })).status).toBe(200);
     expect(await hold(s.acc)).toBeGreaterThan(Date.now());
     // versions of no account wait too
-    expect(await q("SELECT 1 AS x FROM server_settings WHERE key = 'prune_hold_orphans'").first()).not.toBeNull();
+    expect(await q("SELECT 1 AS x FROM backup_changes WHERE json_type(old, '$.a.\"-\"') IS NOT NULL").first()).not.toBeNull();
 
     const g = await group(uniq("G"), { keep_last: 10 });
     await ok(`${B}/groups/${g.id}/members`, "POST", { add_accounts: [s.acc] });
@@ -207,13 +214,16 @@ describe("a change that deletes more", () => {
     expect(await no(409, "would_delete", `${B}/groups/${g.id}`, "PUT", body)).toMatchObject({ reason: "versions" });
   });
 
-  it("'clean up now' says that the day is not over, and does it when told", async () => {
+  it("'clean up now' goes by the rules from before while a change waits, and says so", async () => {
     const s = await account(4);
     const g = await group(uniq("One"), { keep_last: 1 });
     await addProfile(g.id, s.pid);
-    await no(409, "on_hold", `${A}/accounts/${s.acc}/cleanup`, "POST", {});
+    const during = await ok(`${A}/accounts/${s.acc}/cleanup`, "POST", {});
+    expect(during).toMatchObject({ snapshots_removed: 0, held_by_wait: 3 });
+    expect(during.waiting_until).toBeGreaterThan(Date.now());
     expect(await count(s.pid)).toBe(4);
-    await ok(`${A}/accounts/${s.acc}/cleanup`, "POST", { accept_deletions: true });
+    await nextDay();
+    expect(await ok(`${A}/accounts/${s.acc}/cleanup`, "POST", {})).toMatchObject({ snapshots_removed: 3, held_by_wait: 0, waiting_until: null });
     expect(await count(s.pid)).toBe(1);
   });
 
@@ -269,7 +279,7 @@ describe("keeping everything when in doubt", () => {
     expect(await q("SELECT 1 AS x FROM backup_group_profiles WHERE profile_id = ?1", s.pid).first()).toBeNull();
     // its rows are still there, without a profile: neither the account's pass nor the one for no account takes them
     await nextDay();
-    await q("DELETE FROM server_settings WHERE key = 'prune_hold_orphans'").run();
+    await q("UPDATE backup_changes SET until = 1").run();
     expect(await pruneSnapshots(env as any, Date.now(), "")).toBe(0);
     expect(await count(s.pid)).toBe(5);
   });
@@ -362,7 +372,9 @@ describe("who may, and what is taken", () => {
     }
     const admin = await enrollDevice("adm", ADMIN);
     await ensureAccount(ADMIN);
-    const r = await call(`/api/admin/backup/groups/${id}/members`, { method: "POST", token: admin.access, json: { add_profiles: [s.pid], accept_deletions: true } });
+    const post = (extra: object) => call(`/api/admin/backup/groups/${id}/members`, { method: "POST", token: admin.access, json: { add_profiles: [s.pid], accept_deletions: true, ...extra } });
+    let r = await post({});
+    if (r.status === 409) r = await post({ confirm: (await jsonOf(r)).confirm });
     expect(r.status).toBe(200);
     expect(await q("SELECT actor_email AS a FROM audit_log WHERE action = 'backup.group.members' AND target = ?1", id).first()).toEqual({ a: `device:${ADMIN}` });
   });

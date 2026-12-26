@@ -134,7 +134,7 @@ describe("WS-2: storage quota", () => {
     const audit = await jsonOf(await call("/app/api/admin/audit?limit=20", { as: ADMIN }));
     const e = audit.entries.find((x: any) => x.action === "account.quota" && x.target === acc);
     expect(e.actor_email).toBe(ADMIN);
-    expect(e.detail).toEqual({ quota_bytes: 123456789, previous: null });
+    expect(e.detail).toEqual({ accounts: 1, deletes_more: true, quota_bytes: 123456789, previous: null });
   });
 });
 

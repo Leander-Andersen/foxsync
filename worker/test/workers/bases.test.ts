@@ -41,7 +41,7 @@ async function scenario(n = 6) {
   });
   expect(r.status).toBe(200);
   // these tests look at what the run prunes once the day's wait after a tightening is over (backupgroups.test.ts has the wait)
-  await q("UPDATE accounts SET prune_hold_until = NULL").run();
+  await env.DB.batch([q("UPDATE accounts SET prune_hold_until = NULL"), q("UPDATE backup_changes SET until = 1")]);
   return { email, dev, acc, pid, snaps, now };
 }
 const report = (d: Dev, bases: unknown) => call("/api/bases", { method: "PUT", token: d.access, json: { bases } });

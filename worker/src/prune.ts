@@ -1,5 +1,6 @@
-import { foldAndDelete, recountProfiles } from "./fold";
-import { step } from "./util";
+import { REV_SQL, foldAndDelete, recountProfiles } from "./fold";
+import { HttpError, step } from "./util";
+import { NEWER_RULES_MESSAGE, newerRules, parseWaits, waitStmt, type Wait } from "./waiting";
 import { planAccount, type ModelEvent, type ModelSnap, type Plan } from "./retention";
 import { SETTINGS_STMTS, parseSettings, settingsStmts, type Loaded } from "./retentionConfig";
 import { ALL_OFF, limitFor, rulesFor, unreadable, type Settings } from "./retentionSettings";
@@ -74,14 +75,47 @@ export function planOne(data: AccountData, s: Settings, accountId: string, froze
 
 export const planned = (p: Plan): string[] => [...p.retentionRemove, ...p.limitRemove];
 
+/**
+ * What may be deleted now: the plan of today's settings, less everything a change that still waits would have kept
+ * (waiting.ts). This is what the nightly run and "Clean up now" delete.
+ */
+export function planNow(data: AccountData, s: Settings, accountId: string, frozen: boolean, waits: Wait[]): { plan: Plan; held: number; until: number | null } {
+  const today = planOne(data, s, accountId, frozen);
+  let plan = today;
+  let until: number | null = null;
+  const seen = new Set<string>();
+  for (const w of waits) {
+    // an old rule that cannot be read: nothing is deleted
+    if (w.bad || w.account === null) return { plan: { ...today, retentionRemove: [], limitRemove: [] }, held: planned(today).length, until };
+    if (w.account === undefined && w.profiles.size === 0) continue;
+    until = Math.max(until ?? 0, w.until);
+    const same = JSON.stringify([w.account, [...w.profiles]]);
+    if (seen.has(same)) continue;
+    seen.add(same);
+    const limit = w.account ? w.account.limit : accountId === "" ? null : limitFor(s, accountId).limit;
+    const rules = (profileId: string) => {
+      const p = w.profiles.get(profileId);
+      return p === null ? { ...ALL_OFF } : (p ?? w.account?.rules ?? rulesFor(s, accountId, profileId).rules);
+    };
+    const then = new Set(planned(planAccount(data.snaps, data.events, rules, limit, data.used_bytes)));
+    // the limit step deletes even where every rule is off: what could not be read is taken out by hand
+    for (const x of data.snaps) if (w.profiles.get(x.profile_id) === null) then.delete(x.id);
+    plan = { ...plan, retentionRemove: plan.retentionRemove.filter((id) => then.has(id)), limitRemove: plan.limitRemove.filter((id) => then.has(id)) };
+  }
+  return { plan, held: planned(today).length - planned(plan).length, until };
+}
+
 export interface PruneResult {
   retention: number;
   limit: number;
   accounts: number;
 }
 
-/** Apply a plan: fold-and-delete in small batches, oldest first (at most `max`), then recount the touched profiles. */
-async function apply(env: Env, data: AccountData, plan: Plan, max = Infinity): Promise<PruneResult> {
+/**
+ * Apply a plan: fold-and-delete in small batches, oldest first (at most `max`), then recount the touched profiles. Each
+ * batch deletes only while the settings are still those of `rev`, which the plan was made from.
+ */
+async function apply(env: Env, data: AccountData, plan: Plan, rev: string, max = Infinity): Promise<PruneResult> {
   const res: PruneResult = { retention: 0, limit: 0, accounts: 0 };
   const ids = planned(plan).slice(0, max);
   if (ids.length === 0) return res;
@@ -90,8 +124,16 @@ async function apply(env: Env, data: AccountData, plan: Plan, max = Infinity): P
   const touched = new Set<string>();
   for (let i = 0; i < ids.length; i += PRUNE_BATCH) {
     const chunk = ids.slice(i, i + PRUNE_BATCH);
-    const n = await foldAndDelete(env, chunk);
-    for (const id of chunk) touched.add(profileOf.get(id)!);
+    let n: number;
+    try {
+      n = await foldAndDelete(env, chunk, rev);
+    } catch (e) {
+      // something was saved meanwhile: the rest waits for the next run, which reads it
+      if (e instanceof HttpError && e.code === "conflict_retry") break;
+      throw e;
+    } finally {
+      for (const id of chunk) touched.add(profileOf.get(id)!);
+    }
     // foldAndDelete skips heads and reported bases; the plan never names one, so n < chunk.length only when a head moved meanwhile
     const fromRetention = Math.max(0, Math.min(chunk.length, plan.retentionRemove.length - i));
     res.retention += Math.min(n, fromRetention);
@@ -101,34 +143,51 @@ async function apply(env: Env, data: AccountData, plan: Plan, max = Infinity): P
   return res;
 }
 
-/** Settings and versions of one account, read in one transaction: a change saved meanwhile is in both or in neither. */
-async function loadAccount(env: Env, accountId: string): Promise<Loaded & { data: AccountData; orphanHold: number }> {
+/**
+ * Settings, waiting changes, their number and the versions of one account, read in one transaction: a change saved
+ * meanwhile is in all of them or in none.
+ */
+async function loadAccount(env: Env, accountId: string, now: number): Promise<Loaded & { data: AccountData; waits: Wait[]; rev: string; newer: boolean }> {
   const res = await env.DB.batch([
+    env.DB.prepare(`SELECT ${REV_SQL} AS rev`),
+    env.DB.prepare("SELECT value FROM server_settings WHERE key = 'prune_rules'"),
+    waitStmt(env, accountId, now),
     ...settingsStmts(env, accountId),
-    env.DB.prepare("SELECT value FROM server_settings WHERE key = 'prune_hold_orphans'"),
     ...dataStmts(env, accountId),
   ]);
-  const hold = (res[SETTINGS_STMTS]!.results[0] as { value: string } | undefined)?.value;
+  const rules = res[1]!.results[0] as { value: string | null } | undefined;
   return {
-    ...parseSettings(res.slice(0, SETTINGS_STMTS)),
-    orphanHold: hold === undefined ? 0 : Number(hold) || 0,
-    data: parseData(res.slice(SETTINGS_STMTS + 1)),
+    rev: (res[0]!.results[0] as { rev: string }).rev,
+    newer: rules !== undefined && (rules.value === null || newerRules(rules.value)),
+    waits: parseWaits(res[2]!.results as Record<string, unknown>[]),
+    ...parseSettings(res.slice(3, 3 + SETTINGS_STMTS)),
+    data: parseData(res.slice(3 + SETTINGS_STMTS)),
   };
+}
+
+/** A newer foxsync set rules this one does not know (waiting.ts): nothing may be cleaned up. */
+export async function rulesTooNew(env: Env): Promise<boolean> {
+  const r = await env.DB.prepare("SELECT value FROM server_settings WHERE key = 'prune_rules'").first<{ value: string | null }>();
+  return r !== null && (r.value === null || newerRules(r.value));
 }
 
 /**
  * The retention pass of the daily cron (DESIGN sections 34 and 97): per account, the keep-* rules first, then, while the
  * account is still over its storage limit, the oldest prunable snapshots. Returns how many snapshots were removed.
- * Without an account id the accounts are taken one at a time (one model in memory), starting after the cursor. An
- * account whose settings were tightened less than a day ago is left for a later run.
+ * Without an account id the accounts are taken one at a time (one model in memory), starting after the cursor. While a
+ * change waits, the rules from before it go on (planNow).
  * Blob rows and R2 objects are not touched here: gcBlobs collects whatever no snapshot references any more.
  */
 export async function pruneSnapshots(env: Env, now: number, accountId: string | null = null, run: { accounts?: number; snapshots?: number } = {}): Promise<number> {
+  if (await rulesTooNew(env)) {
+    console.log(JSON.stringify({ event: "prune_skipped", why: NEWER_RULES_MESSAGE }));
+    return 0;
+  }
   const one = async (id: string, max: number) => {
-    const l = await loadAccount(env, id);
-    const hold = id === "" ? l.orphanHold : (l.settings.accounts.get(id)?.hold_until ?? 0);
-    if (hold > now) return 0;
-    const r = await apply(env, l.data, planOne(l.data, l.settings, id, l.meta.get(id)?.frozen ?? false), max);
+    const l = await loadAccount(env, id, now);
+    if (l.newer) return 0;
+    const { plan } = planNow(l.data, l.settings, id, l.meta.get(id)?.frozen ?? false, l.waits);
+    const r = await apply(env, l.data, plan, l.rev, max);
     return r.retention + r.limit;
   };
   if (accountId !== null) return one(accountId, Infinity);
@@ -157,12 +216,13 @@ export async function pruneSnapshots(env: Env, now: number, accountId: string | 
 }
 
 /**
- * Prune one account now (the admin's "run cleanup now"), with the split between the two steps. The one-day wait after a
- * tightening does not hold it back: the caller asks first.
+ * Prune one account now (the admin's "run cleanup now"), with the split between the two steps. While a change waits it
+ * cleans by the old rule, like the nightly run, and says until when (`waiting_until`, `held`).
  */
-export async function pruneAccount(env: Env, accountId: string): Promise<PruneResult & { before: number; projected: number }> {
-  const l = await loadAccount(env, accountId);
-  const plan = planOne(l.data, l.settings, accountId, l.meta.get(accountId)?.frozen ?? false);
-  const r = await apply(env, l.data, plan);
-  return { ...r, before: plan.usedBytes, projected: plan.projectedBytes };
+export async function pruneAccount(env: Env, accountId: string): Promise<PruneResult & { waiting_until: number | null; held: number }> {
+  const l = await loadAccount(env, accountId, Date.now());
+  if (l.newer) throw new HttpError(409, "newer_rules");
+  const { plan, held, until } = planNow(l.data, l.settings, accountId, l.meta.get(accountId)?.frozen ?? false, l.waits);
+  const r = await apply(env, l.data, plan, l.rev);
+  return { ...r, waiting_until: until, held };
 }

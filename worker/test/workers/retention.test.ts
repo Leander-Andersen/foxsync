@@ -62,7 +62,7 @@ async function setDefault(rules: Partial<typeof OFF> = {}, limit = 20 * GIB) {
   await endWait();
 }
 // these tests look at what the run prunes once the day's wait after a tightening is over (backupgroups.test.ts has the wait)
-const endWait = () => q("UPDATE accounts SET prune_hold_until = NULL").run();
+const endWait = () => env.DB.batch([q("UPDATE accounts SET prune_hold_until = NULL"), q("UPDATE backup_changes SET until = 1")]);
 const resetDefault = () => q("DELETE FROM retention_settings").run();
 
 describe("migration 0012", () => {
