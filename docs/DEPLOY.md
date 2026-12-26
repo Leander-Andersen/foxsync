@@ -262,6 +262,10 @@ The module of [section 101](design/101-diagnostics.md) has its own database. Wit
 2. In `worker/wrangler.toml`, uncomment the `DIAG_DB` block and put the printed id in it.
 3. Deploy. The Worker makes its tables itself; Admin, Diagnostics then has the switch for the whole server.
 
+To turn the module off for good, delete the `foxsync-diag` database, not only the binding: without the binding the
+nightly cleanup stops and what is stored stays. Deleted rows can be restored with D1 Time Travel for up to 30 days
+(7 on the free plan).
+
 ## Appendix: local check without touching Cloudflare
 
 `cd agent && FOXSYNC_E2E_DIR=<scratch> FOXSYNC_BIN=$PWD/bin/foxsync bash scripts/e2e-all.sh [--quick]` runs
