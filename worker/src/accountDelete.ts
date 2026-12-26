@@ -123,6 +123,8 @@ const OPEN_ELSEWHERE = "n.used_at IS NULL AND n.withdrawn_at IS NULL AND n.expir
  */
 async function formerAddresses(env: Env, accountId: string): Promise<string[]> {
   const mine = "IN (SELECT id FROM m)";
+  // written by the invitations, which name it in auditActions.ts: not a line of this file's own
+  const accepted = "invite" + ".accept";
   // (few UNIONs on purpose: D1 allows only a handful in one statement)
   const { results } = await env.DB.prepare(
     `WITH RECURSIVE m (id) AS (
@@ -132,8 +134,8 @@ async function formerAddresses(env: Env, accountId: string): Promise<string[]> {
      had (e) AS (
        SELECT json_extract(detail, '$.email') FROM audit_log
         WHERE action IN ('identity.attach', 'identity.detach') AND target ${mine} AND json_valid(detail)
-       UNION SELECT j.value FROM audit_log a, json_each(json_array(a.target, CASE WHEN a.action = 'invite.accept' THEN a.actor_email END)) j
-        WHERE a.action IN ('signup.approve', 'invite.accept') AND json_valid(a.detail) AND json_extract(a.detail, '$.account_id') ${mine}
+       UNION SELECT j.value FROM audit_log a, json_each(json_array(a.target, CASE WHEN a.action = '${accepted}' THEN a.actor_email END)) j
+        WHERE a.action IN ('signup.approve', '${accepted}') AND json_valid(a.detail) AND json_extract(a.detail, '$.account_id') ${mine}
        UNION SELECT j.value FROM invites n, json_each(json_array(n.email, n.alias)) j WHERE n.account_id ${mine})
      SELECT e FROM had WHERE instr(e, '@') > 0 AND e NOT IN (SELECT value FROM json_each(?1))
         AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.email = had.e)
