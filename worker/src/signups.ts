@@ -1,8 +1,9 @@
 // Sign-up requests: the list, approve, deny.
 import { requireUsableAccount } from "./accountsAdmin";
+import { asAdmin } from "./admins";
 import type { UserCtx } from "./auth";
 import { cursorValues, foldSql, pageOf, parsePage, searchWords } from "./paging";
-import { HttpError, auditIfChangedStmt, auditStmt, bad, guard, guardedBatch, json, normalizeEmail, parseUlid, readJson, ulid, validName } from "./util";
+import { HttpError, auditIfChangedStmt, auditStmt, bad, guard, json, normalizeEmail, parseUlid, readJson, ulid, validName } from "./util";
 
 const COLS = "email, status, created_at, decided_at, decided_by";
 
@@ -72,14 +73,18 @@ export async function approveSignup(req: Request, env: Env, actor: UserCtx, rawE
     env.DB.prepare("UPDATE signup_requests SET status = 'approved', decided_at = ?2, decided_by = ?3 WHERE email = ?1").bind(email, now, actor.email),
     auditStmt(env, actor.email, "signup.approve", email, { account_id: target, new_account: accountId === null, was_denied: sr.status === "denied" }),
   );
-  await guardedBatch(env, stmts);
+  await asAdmin(env, actor, stmts).catch(async (e) => {
+    // a deletion of the account began since the look above
+    if (accountId && e instanceof HttpError && e.code === "conflict_retry") await requireUsableAccount(env, accountId);
+    throw e;
+  });
   return json({ ok: true, account_id: target }, 201);
 }
 
 export async function denySignup(env: Env, actor: UserCtx, rawEmail: string): Promise<Response> {
   const email = normalizeEmail(rawEmail);
   const now = Date.now();
-  const [r] = await env.DB.batch([
+  const [r] = await asAdmin(env, actor, [
     env.DB.prepare("UPDATE signup_requests SET status = 'denied', decided_at = ?2, decided_by = ?3 WHERE email = ?1 AND status = 'pending'").bind(
       email,
       now,

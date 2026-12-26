@@ -1,8 +1,25 @@
 // Who is a global administrator: the list, add, remove.
 import { bootstrapAdmins, type UserCtx } from "./auth";
-import { HttpError, auditIfChangedStmt, json, normalizeEmail, readJson } from "./util";
+import { HttpError, auditIfChangedStmt, guard, guardedBatch, json, normalizeEmail, readJson } from "./util";
 
 type Row = Record<string, unknown>;
+
+/**
+ * One batch that happens only while the one asking is still an administrator: rights taken away (or an account deleted)
+ * since the request came in give nothing back. Answers the results of `stmts`.
+ */
+export async function asAdmin(env: Env, actor: UserCtx, stmts: D1PreparedStatement[]): Promise<D1Result[]> {
+  const boot = bootstrapAdmins(env).has(actor.email) ? 1 : 0;
+  try {
+    const all = await guardedBatch(env, [guard(env, "?1 = 1 OR EXISTS (SELECT 1 FROM admins WHERE email = ?2)", boot, actor.email), ...stmts]);
+    return all.slice(1);
+  } catch (e) {
+    if (e instanceof HttpError && e.code === "conflict_retry" && !boot) {
+      if (!(await env.DB.prepare("SELECT 1 AS x FROM admins WHERE email = ?1").bind(actor.email).first())) throw new HttpError(403, "forbidden");
+    }
+    throw e;
+  }
+}
 
 export async function listAdmins(env: Env): Promise<Response> {
   const { results } = await env.DB.prepare("SELECT email, added_by, added_at FROM admins ORDER BY added_at").all<Row>();
@@ -19,7 +36,7 @@ export async function addAdmin(req: Request, env: Env, actor: UserCtx): Promise<
   const body = await readJson(req);
   const email = normalizeEmail(body.email);
   const now = Date.now();
-  const [r] = await env.DB.batch([
+  const [r] = await asAdmin(env, actor, [
     env.DB.prepare("INSERT OR IGNORE INTO admins (email, added_by, added_at) VALUES (?1, ?2, ?3)").bind(email, actor.email, now),
     auditIfChangedStmt(env, actor.email, "admin.add", email),
   ]);
@@ -31,7 +48,7 @@ export async function removeAdmin(env: Env, actor: UserCtx, rawEmail: string): P
   const boot = bootstrapAdmins(env);
   if (boot.has(email)) throw new HttpError(409, "bootstrap_admin");
   // Atomic last-admin rule: without a bootstrap admin the last DB admin stays.
-  const [r] = await env.DB.batch([
+  const [r] = await asAdmin(env, actor, [
     env.DB.prepare("DELETE FROM admins WHERE email = ?1 AND (?2 = 1 OR (SELECT COUNT(*) FROM admins) > 1)").bind(email, boot.size > 0 ? 1 : 0),
     auditIfChangedStmt(env, actor.email, "admin.remove", email),
   ]);
