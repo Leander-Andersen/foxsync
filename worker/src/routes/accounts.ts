@@ -3,10 +3,20 @@ import * as Acc from "../accountsAdmin";
 import * as Admins from "../admins";
 import * as K from "../keys";
 import * as Sign from "../signups";
+import { requireAdminDevice } from "../target";
 import { A, type Add } from "./types";
 
 export function register(add: Add): void {
-  add("GET", `${A}/accounts`, "admin", (c) => Acc.listAccounts(c.env));
+  add("GET", `${A}/accounts`, "admin", (c) => Acc.listAccounts(c.env, c.url));
+  // the same lists for an administrator's computer (foxsync admin)
+  add("GET", "/api/admin/accounts", "device", async (c) => {
+    await requireAdminDevice(c.env, c.dev);
+    return Acc.listAccounts(c.env, c.url);
+  });
+  add("GET", "/api/admin/signups", "device", async (c) => {
+    await requireAdminDevice(c.env, c.dev);
+    return Sign.listSignups(c.env, c.url);
+  });
   add("GET", `${A}/accounts/:id`, "admin", (c) => Acc.getAccount(c.env, c.p.id!));
   add("POST", `${A}/accounts/:id/disable`, "admin", (c) => Acc.setDisabled(c.env, c.user, c.p.id!, true));
   add("POST", `${A}/accounts/:id/enable`, "admin", (c) => Acc.setDisabled(c.env, c.user, c.p.id!, false));

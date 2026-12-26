@@ -10,6 +10,7 @@ import { resolveWithRetry } from "../src/resolveRetry.ts";
 import { cutText } from "../src/cut.ts";
 import { createList, pickRows } from "../src/listcore.ts";
 import { parseHash, setQuery } from "../src/store.ts";
+import { about, detailWords, who } from "../src/views/admin/auditText.ts";
 
 let n = 0;
 const t = (name, fn) => (fn(), n++, console.log("  ok: " + name));
@@ -352,6 +353,27 @@ t("search text and filters live in the address", () => {
   } finally {
     globalThis.location = had;
   }
+});
+
+t("audit lines are read in words, with names instead of ids", () => {
+  const id = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+  const line = (o) => ({ id, at: 0, actor_email: "admin@example.org", action: "account.disable", target: id, detail: null, ...o });
+  assert.equal(detailWords("account.quota", { previous: null, quota_bytes: 42949672960 }), "default → 40 GB");
+  assert.equal(detailWords("account.update_channel", { from: null, to: "beta" }), "server default → beta");
+  assert.equal(detailWords("account.merge", { source: id, identities: 2, devices: 1, profiles: 0 }), "2 addresses, 1 computer, 0 profiles moved");
+  assert.equal(detailWords("signup.approve", { account_id: id, new_account: true, was_denied: true }), "as a new account, had been denied");
+  assert.equal(detailWords("profile.rename", { name: "New", previous_name: "Old" }), "Old → New");
+  assert.equal(detailWords("something.old", { account_id: id, some_count: 3, nested: { a: 1 } }), "some count: 3");
+  assert.equal(detailWords("constructor", null), "");
+  assert.equal(detailWords("account.disable", { removed: true }), "details removed with the account");
+  assert.deepEqual(who(line({ actor_email: "device:" + id, actor_name: "DESKTOP" })), { text: "Computer DESKTOP", filter: { person: "device:" + id } });
+  assert.equal(who(line({ actor_email: "device:admin@example.org" })).note, "from a computer");
+  assert.equal(who(line({ actor_email: "deleted:" + id })).text, "a deleted account");
+  assert.deepEqual(about(line({ target_name: "Kari", target_account_id: id, target_account_name: "Kari" })), { text: "Kari", note: undefined, filter: { account: id } });
+  assert.deepEqual(about(line({ target_name: "laptop", target_account_id: id, target_account_name: "Kari" })).note, "Kari");
+  assert.equal(about(line({})).text, "No longer exists …9G5FAV");
+  assert.equal(about(line({ action: "key.self_register" })).text, "Encryption key …9G5FAV");
+  assert.equal(about(line({ target: null })).text, "");
 });
 
 console.log(`${n} unit tests passed`);

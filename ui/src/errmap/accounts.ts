@@ -13,4 +13,11 @@ export const ACCOUNTS: Record<string, string> = {
   same_account: "Choose a different account to merge from.",
   invalid_email: "That does not look like an email address.",
   invalid_account_id: "Choose an account.",
+  account_deleting: "This account is being deleted, so nothing can be changed or added to it. Choose another account.",
+  invalid_query: "The search is too long. Use fewer than 100 characters.",
+  invalid_cursor: "The list changed while you were reading it. Reload the page.",
+  invalid_sort: "That sort order does not exist. Choose one from the list.",
+  invalid_state: "That state does not exist. Choose one from the list.",
+  invalid_status: "That status does not exist. Choose one from the list.",
+  invalid_limit: "Too much was asked for at once. Reload the page.",
 };

@@ -1,3 +1,5 @@
+import type { AuditAction } from "./auditActions";
+
 /** Layers: the shared one and one native layer per browser (Firefox family, then the Chromium family). */
 export const LAYERS = ["common", "firefox", "waterfox", "chromium", "chrome", "brave", "vivaldi", "edge"] as const;
 /** Browser families a synced profile can belong to (profiles.family; NULL = gecko). */
@@ -185,8 +187,8 @@ export async function guardedBatch(env: Env, stmts: D1PreparedStatement[]): Prom
   }
 }
 
-/** audit_log insert; never put secrets or key material in `detail`. */
-export function auditStmt(env: Env, actor: string, action: string, target: string | null, detail?: Record<string, unknown>) {
+/** audit_log insert; never put secrets or key material in `detail`. The action must be listed in auditActions.ts. */
+export function auditStmt(env: Env, actor: string, action: AuditAction, target: string | null, detail?: Record<string, unknown>) {
   const now = Date.now();
   return env.DB.prepare("INSERT INTO audit_log (id, at, actor_email, action, target, detail) VALUES (?1, ?2, ?3, ?4, ?5, ?6)").bind(
     ulid(now),
@@ -236,4 +238,12 @@ export async function step<T>(name: string, fn: () => Promise<T>, failed: T): Pr
     console.error(`cron step ${name} failed`, e instanceof Error ? e.name + ": " + e.message.slice(0, 200) : typeof e);
     return failed;
   }
+}
+
+/** The same line, written only when the statement just before it in the batch changed exactly one row. */
+export function auditIfChangedStmt(env: Env, actor: string, action: AuditAction, target: string | null, detail?: Record<string, unknown>) {
+  const now = Date.now();
+  return env.DB.prepare(
+    "INSERT INTO audit_log (id, at, actor_email, action, target, detail) SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE changes() = 1",
+  ).bind(ulid(now), now, actor, action, target, detail ? JSON.stringify(detail) : null);
 }
