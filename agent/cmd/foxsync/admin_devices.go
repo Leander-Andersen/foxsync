@@ -24,17 +24,19 @@ import (
 )
 
 var deviceAdminCommands = []adminCommand{
-	{name: "devices", help: "every computer: list, show, revoke, block, unblock (foxsync admin devices -h)", run: cmdAdminDevices},
+	{name: "devices", help: "every computer: list, show, revoke, block, unblock, refused, allow (foxsync admin devices -h)", run: cmdAdminDevices},
 }
 
 // adminAnswers is where typed confirmations are read from.
 var adminAnswers io.Reader = os.Stdin
 
-const adminDevicesUsage = `usage: foxsync admin devices [--search words] [--state connected|revoked|blocked|stale] [--limit n] [--all] [--json]
+const adminDevicesUsage = `usage: foxsync admin devices [--search words] [--state connected|revoked|blocked|stale|matches_block] [--limit n] [--all] [--json]
        foxsync admin devices show <id> [--json]
        foxsync admin devices revoke <id> [--yes]
        foxsync admin devices block <id> [--also <id>]... [--reason text] [--yes]
-       foxsync admin devices unblock <id> [--yes]`
+       foxsync admin devices unblock <id> [--yes]
+       foxsync admin devices refused [--search code, computer or address] [--limit n] [--json]
+       foxsync admin devices allow <refusal id> [--yes]`
 
 type idList []string
 
@@ -44,7 +46,7 @@ func (l *idList) Set(v string) error { *l = append(*l, v); return nil }
 func cmdAdminDevices(ctx context.Context, e *engine.Engine, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("admin devices", flag.ContinueOnError)
 	search := fs.String("search", "", "words of a computer's name, a person's name or an address")
-	state := fs.String("state", "", "connected, revoked, blocked or stale")
+	state := fs.String("state", "", "connected, revoked, blocked, stale or matches_block (connected, with a blocked one's hardware)")
 	limit := fs.Int("limit", 50, "how many to show (1 to 200)")
 	all := fs.Bool("all", false, "show every one")
 	asJSON := fs.Bool("json", false, "print JSON")
@@ -66,11 +68,24 @@ func cmdAdminDevices(ctx context.Context, e *engine.Engine, args []string, out i
 		}
 		return listAdminDevices(ctx, e, *search, *state, *limit, *all, *asJSON, out)
 	}
+	if len(words) == 1 && words[0] == "refused" {
+		if *limit < 1 || *limit > 200 {
+			return usageErr("--limit needs a number from 1 to 200")
+		}
+		return listRefusals(ctx, e, *search, *limit, *asJSON, out)
+	}
+	if len(words) == 2 && words[0] == "allow" {
+		return allowRefused(ctx, e, words[1], *yes, out)
+	}
 	if len(words) != 2 || !slices.Contains([]string{"show", "revoke", "block", "unblock"}, words[0]) {
 		return usageErr("%s", adminDevicesUsage)
 	}
 	action, id := words[0], words[1]
 	d, err := e.API.AdminDevice(ctx, id)
+	var gone *api.APIError
+	if action == "unblock" && errors.As(err, &gone) && gone.Code == "device_not_found" {
+		d, err = &api.AdminDeviceDetail{AdminDevice: api.AdminDevice{ID: id, Name: id}}, nil
+	}
 	if err != nil {
 		return explainDeviceErr(err)
 	}
@@ -101,13 +116,23 @@ func cmdAdminDevices(ctx context.Context, e *engine.Engine, args []string, out i
 		if len(also) > 0 {
 			fmt.Fprintf(out, "Blocked with it: %s\n", strings.Join(also, ", "))
 		}
+		for _, s := range d.Same {
+			if s.Match && !s.Blocked && !slices.Contains(also, s.ID) {
+				fmt.Fprintf(out, "%s (%s) stays connected now, but will be refused too at its next connection (--also %s blocks it now).\n",
+					textsafe.Clean(s.Name), textsafe.Clean(s.Account.Name), s.ID)
+			}
+		}
 		if err := confirmDevice(out, *yes, name, fmt.Sprintf("Block %s?", name)); err != nil {
 			return err
 		}
-		if err := e.API.AdminBlockDevice(ctx, id, *reason, also); err != nil {
+		only, err := e.API.AdminBlockDevice(ctx, id, *reason, also)
+		if err != nil {
 			return explainDeviceErr(err)
 		}
 		fmt.Fprintf(out, "%s is blocked.\n", name)
+		if len(only) > 0 {
+			fmt.Fprintf(out, "Only revoked, not blocked (too little to recognise again): %s\n", textsafe.Clean(strings.Join(only, ", ")))
+		}
 	case "unblock":
 		if err := confirmDevice(out, *yes, name, fmt.Sprintf("Unblock %s? It may then ask to connect again.", name)); err != nil {
 			return err
@@ -167,6 +192,14 @@ func listAdminDevices(ctx context.Context, e *engine.Engine, search, state strin
 		}
 		rows = append(rows, page.Devices...)
 		total = page.Total
+		if q.Get("cursor") == "" && !asJSON {
+			if page.StaleBlocks > 0 {
+				fmt.Fprintf(out, "WARNING: %d block(s) refuse nobody now: the server has not the SETTINGS_KEY they were made with.\n\n", page.StaleBlocks)
+			}
+			for _, b := range page.OrphanBlocks {
+				fmt.Fprintf(out, "Blocked, the account was deleted: %s (by %s on %s; foxsync admin devices unblock %s)\n", b.ID, textsafe.Clean(b.By), adminDay(&b.At), b.ID)
+			}
+		}
 		more = page.NextCursor != nil
 		if !all || !more || *page.NextCursor == q.Get("cursor") {
 			break
@@ -194,8 +227,17 @@ func showAdminDevice(out io.Writer, d *api.AdminDeviceDetail) {
 	fmt.Fprintf(out, "%s (%s)\n  person:      %s %s\n  version:     %s\n  last seen:   %s\n  state:       %s\n", textsafe.Clean(d.Name), d.ID,
 		textsafe.Clean(d.Account.Name), textsafe.Clean(strings.Join(d.Account.Emails, ", ")), adminVersion(d.AdminDevice), adminDay(d.LastSeenAt), adminState(d.AdminDevice))
 	fmt.Fprintf(out, "  hardware id: %d network card(s), %d disk(s), %d mainboard(s)\n", d.Parts["nic"], d.Parts["disk"], d.Parts["board"])
-	if d.Block != nil && d.Block.Reason != nil {
-		fmt.Fprintf(out, "  blocked:     %s (by %s)\n", textsafe.Clean(*d.Block.Reason), textsafe.Clean(d.Block.By))
+	if b := d.Block; b != nil {
+		fmt.Fprintf(out, "  blocked:     by %s on %s\n", textsafe.Clean(b.By), adminDay(&b.At))
+		if b.Reason != nil {
+			fmt.Fprintf(out, "  reason:      %s\n", textsafe.Clean(*b.Reason))
+		}
+		if b.Stale {
+			fmt.Fprintln(out, "  WARNING:     this block refuses nobody now: the server has not the SETTINGS_KEY it was made with.")
+		}
+		if b.LetIn > 0 {
+			fmt.Fprintf(out, "  let in:      %d computer(s) although they match\n", b.LetIn)
+		}
 	}
 	if d.MatchesBlock && !d.Blocked {
 		fmt.Fprintln(out, "  Same hardware as a blocked computer.")
@@ -204,12 +246,63 @@ func showAdminDevice(out io.Writer, d *api.AdminDeviceDetail) {
 		fmt.Fprintln(out, "Same hardware:")
 		for _, s := range d.Same {
 			note := ""
-			if !s.Match {
+			switch {
+			case !s.Match:
 				note = " (possibly the same; a block of the one does not refuse the other)"
+			case s.BoardOnly:
+				note = " (mainboard and one network card only: may be a second-hand mainboard)"
 			}
 			fmt.Fprintf(out, "  %s  %s, %s: %d of %d parts match%s\n", s.ID, textsafe.Clean(s.Name), textsafe.Clean(s.Account.Name), s.Shared, s.Of, note)
 		}
 	}
+}
+
+func listRefusals(ctx context.Context, e *engine.Engine, search string, limit int, asJSON bool, out io.Writer) error {
+	q := url.Values{"limit": {strconv.Itoa(limit)}}
+	if search != "" {
+		q.Set("q", search)
+	}
+	rows, total, err := e.API.AdminRefusals(ctx, q)
+	if err != nil {
+		return explainDeviceErr(err)
+	}
+	if asJSON {
+		return printJSON(out, map[string]any{"refusals": rows, "total": total})
+	}
+	for _, r := range rows {
+		block := "a computer of a deleted account"
+		if r.Block.Name != nil {
+			block = textsafe.Clean(*r.Block.Name)
+		}
+		fmt.Fprintf(out, "%s  %s  code %s  %s (%s %s)\n    by the block of %s: %d of %d parts (%s)", r.ID, time.UnixMilli(r.At).Format("2006-01-02 15:04"),
+			textsafe.Clean(r.Code), textsafe.Clean(r.Name), textsafe.Clean(r.Account.Name), textsafe.Clean(strings.Join(r.Account.Emails, ", ")),
+			block, r.Shared, r.Of, textsafe.Clean(strings.Join(r.Matched, ", ")))
+		if r.BoardOnly {
+			fmt.Fprint(out, "; may be a second-hand mainboard")
+		}
+		if r.AllowedAt != nil {
+			fmt.Fprint(out, "; let in since")
+		}
+		fmt.Fprintln(out)
+	}
+	fmt.Fprintf(out, "%d of %d refusals\n", len(rows), total)
+	return nil
+}
+
+// allowRefused asks for the code of the refusal, which the refused person read out.
+func allowRefused(ctx context.Context, e *engine.Engine, id string, yes bool, out io.Writer) error {
+	if !yes {
+		fmt.Fprintf(out, "That one computer can then be connected although a block matches it. The block stays for every other.\nType yes to confirm: ")
+		line, _ := bufio.NewReader(adminAnswers).ReadString('\n')
+		if strings.TrimSpace(line) != "yes" {
+			return errors.New("not confirmed; nothing was done (--yes skips the question)")
+		}
+	}
+	if err := e.API.AdminAllowRefused(ctx, id); err != nil {
+		return explainDeviceErr(err)
+	}
+	fmt.Fprintln(out, "Let in. The person connects the computer again and it is approved as usual.")
+	return nil
 }
 
 func adminVersion(d api.AdminDevice) string {
@@ -246,6 +339,8 @@ var deviceErrs = map[string]string{
 	"already_blocked":      "this computer is already blocked",
 	"not_same_hardware":    "a computer given with --also shares no hardware with this one (see: foxsync admin devices show)",
 	"not_blocked":          "this computer is not blocked",
+	"refusal_not_found":    "there is no refusal with that id (see: foxsync admin devices refused)",
+	"refusal_stale":        "this refusal was recorded under another SETTINGS_KEY; let the person try to connect again",
 	"no_settings_key":      "this server has no SETTINGS_KEY yet, so it cannot block. Whoever runs it sets one: npx wrangler secret put SETTINGS_KEY (32 random bytes in base64)",
 	"invalid_settings_key": "the server's SETTINGS_KEY is not 32 bytes in base64, so it cannot block",
 }

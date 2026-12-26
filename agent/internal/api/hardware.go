@@ -67,9 +67,10 @@ type AdminDevice struct {
 	Hardware     string  `json:"hardware"`
 	MatchesBlock bool    `json:"matches_block"`
 	// Shared, Of and Match are set in the list of computers with the same hardware.
-	Shared int  `json:"shared,omitempty"`
-	Of     int  `json:"of,omitempty"`
-	Match  bool `json:"match,omitempty"`
+	Shared    int  `json:"shared,omitempty"`
+	Of        int  `json:"of,omitempty"`
+	Match     bool `json:"match,omitempty"`
+	BoardOnly bool `json:"board_only,omitempty"`
 }
 
 // AdminDeviceList is one page of GET /api/admin/devices.
@@ -78,6 +79,14 @@ type AdminDeviceList struct {
 	NextCursor *string       `json:"next_cursor"`
 	Total      int           `json:"total"`
 	Blocking   string        `json:"blocking"`
+	// StaleBlocks refuse nobody now, without the SETTINGS_KEY they were made with.
+	StaleBlocks int `json:"stale_blocks"`
+	// OrphanBlocks are blocks of computers that are gone with their account.
+	OrphanBlocks []struct {
+		ID string `json:"id"`
+		At int64  `json:"at"`
+		By string `json:"by"`
+	} `json:"orphan_blocks"`
 }
 
 // AdminDeviceDetail is GET /api/admin/devices/:id.
@@ -90,6 +99,8 @@ type AdminDeviceDetail struct {
 		At     int64   `json:"at"`
 		By     string  `json:"by"`
 		Reason *string `json:"reason"`
+		Stale  bool    `json:"stale"`
+		LetIn  int     `json:"let_in"`
 	} `json:"block"`
 }
 
@@ -113,12 +124,58 @@ func (c *Client) AdminRevokeDevice(ctx context.Context, id string) error {
 	return err
 }
 
-// AdminBlockDevice blocks a computer and, with also, computers that share its hardware.
-func (c *Client) AdminBlockDevice(ctx context.Context, id, reason string, also []string) error {
+// AdminBlockDevice blocks a computer and, with also, computers that share its hardware. revokedOnly names the ones in
+// also that have too little to be recognised again.
+func (c *Client) AdminBlockDevice(ctx context.Context, id, reason string, also []string) (revokedOnly []string, err error) {
 	if also == nil {
 		also = []string{}
 	}
-	_, err := c.jsonCall(ctx, "POST", "/api/admin/devices/"+url.PathEscape(id)+"/block", map[string]any{"reason": reason, "also": also}, nil, 200)
+	var out struct {
+		RevokedOnly []struct {
+			Name string `json:"name"`
+		} `json:"revoked_only"`
+	}
+	_, err = c.jsonCall(ctx, "POST", "/api/admin/devices/"+url.PathEscape(id)+"/block", map[string]any{"reason": reason, "also": also}, &out, 200)
+	for _, d := range out.RevokedOnly {
+		revokedOnly = append(revokedOnly, d.Name)
+	}
+	return revokedOnly, err
+}
+
+// Refusal is one time a blocked computer was turned away.
+type Refusal struct {
+	ID      string `json:"id"`
+	At      int64  `json:"at"`
+	Code    string `json:"code"`
+	Name    string `json:"name"`
+	Account struct {
+		Name   string   `json:"name"`
+		Emails []string `json:"emails"`
+	} `json:"account"`
+	Block struct {
+		ID   string  `json:"id"`
+		Name *string `json:"name"`
+	} `json:"block"`
+	Matched   []string `json:"matched"`
+	Shared    int      `json:"shared"`
+	Of        int      `json:"of"`
+	BoardOnly bool     `json:"board_only"`
+	AllowedAt *int64   `json:"allowed_at"`
+}
+
+// AdminRefusals reads one page of the refusals; q holds q, limit and cursor.
+func (c *Client) AdminRefusals(ctx context.Context, q url.Values) (rows []Refusal, total int, err error) {
+	var out struct {
+		Refusals []Refusal `json:"refusals"`
+		Total    int       `json:"total"`
+	}
+	_, err = c.jsonCall(ctx, "GET", "/api/admin/refusals?"+q.Encode(), nil, &out, 200)
+	return out.Refusals, out.Total, err
+}
+
+// AdminAllowRefused lets the computer of one refusal in, although a block matches it.
+func (c *Client) AdminAllowRefused(ctx context.Context, id string) error {
+	_, err := c.jsonCall(ctx, "POST", "/api/admin/refusals/"+url.PathEscape(id)+"/allow", map[string]any{}, nil, 200)
 	return err
 }
 
