@@ -7,7 +7,7 @@ delete or at once with Delete now (section 93). Until then its data counts towar
 older versions like those of any profile.
 
 - The overview lists **Deleted profiles** under the profiles, only when there is one. With nothing but deleted profiles
-  the list stands above the beginner's steps.
+  the list stands above the beginner's steps. Since 0.13.0 it sits behind a closed line (section 94).
 - The confirmation after a delete stays until dismissed and has **Undo**, which works from any page.
 - Undo needs the signed-in person (a computer can read the list, `GET /api/profiles/deleted`, and nothing more). The local
   page therefore lists them through `GET /local-api/deleted-profiles` and links to the profile's page on the website.

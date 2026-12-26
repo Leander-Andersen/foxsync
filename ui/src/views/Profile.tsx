@@ -54,7 +54,7 @@ export function Profile({ id }: { id: string }) {
     return (
       <Empty title={`"${gone.name}" was deleted`}>
         <p data-testid="deleted-state">
-          Deleted {absTime(gone.deleted_at!)}. It is hidden from every device and no longer syncs. The server keeps its data for 30 days{backend.canAdmin ? ", so you can undo this until then" : ""}; then it is removed for good (the day is shown under Deleted profiles on the <a href="#/">overview</a>). Computers that had it linked have unlinked their local copy and kept it; undoing does not link them again.
+          Deleted {absTime(gone.deleted_at!)}. It is hidden from every device and no longer syncs. The server keeps its data for 30 days{backend.canAdmin ? ", so you can undo this until then" : ""}; then it is removed for good (the day is shown with the deleted profiles on the <a href="#/">overview</a>). Computers that had it linked have unlinked their local copy and kept it; undoing does not link them again.
         </p>
         {backend.canAdmin && (
           <p>
@@ -109,7 +109,7 @@ export function Profile({ id }: { id: string }) {
           onConfirm={async () => {
             await remote().deleteProfile(p.id);
             await refresh();
-            toast(`"${p.name}" was deleted. It is listed under Deleted profiles on the overview.`, false, true, { label: "Undo", run: () => void undoDelete(p.id, p.name) });
+            toast(`"${p.name}" was deleted. You can bring it back from the overview for 30 days.`, false, true, { label: "Undo", run: () => void undoDelete(p.id, p.name) });
             go(`/profile/${p.id}`);
           }}
         >

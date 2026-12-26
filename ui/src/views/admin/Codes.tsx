@@ -1,0 +1,66 @@
+import { ENROLL_CODE_MINUTES } from "../../format";
+import { fingerprint } from "../../fingerprint";
+import { remote, useAsync } from "../../store";
+import type { Enrollment } from "../../types";
+import { Empty, ErrorBox, Loading, PageHead, Time } from "../../ui";
+
+const adm = () => remote().admin;
+
+export function Codes() {
+  const q = useAsync(() => adm().enrollments(), []);
+  return (
+    <>
+      <PageHead title="Pending codes" sub="Every device waiting for approval on the server, whichever account it will join.">
+        <button class="btn" onClick={q.reload} disabled={q.loading}>
+          Refresh
+        </button>
+      </PageHead>
+      {q.error && <ErrorBox error={q.error} retry={q.reload} />}
+      {q.loading && !q.data && <Loading what="Loading…" />}
+      {q.data && q.data.length === 0 && (
+        <Empty title="Nobody is waiting">
+          <p>Codes appear when someone sets up foxsync on a new computer. They expire after {ENROLL_CODE_MINUTES} minutes.</p>
+        </Empty>
+      )}
+      {q.data && q.data.length > 0 && (
+        <div class="card scroll-x">
+          <table class="t stackable" aria-label="Pending codes">
+            <thead>
+              <tr>
+                <th>Code</th>
+                <th>Device</th>
+                <th>Key fingerprint</th>
+                <th>Asked</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {q.data.map((e: Enrollment) => (
+                <tr key={e.user_code}>
+                  <td data-label="Code">
+                    <code>{e.user_code}</code>
+                  </td>
+                  <td data-label="Device">{e.name}</td>
+                  <td data-label="Key fingerprint">
+                    <code>{fingerprint(e.pubkey)}</code>
+                  </td>
+                  <td data-label="Asked">
+                    <Time ms={e.created_at} />
+                  </td>
+                  <td>
+                    <a class="btn sm" href={`#/enroll?code=${encodeURIComponent(e.user_code)}`}>
+                      Review…
+                    </a>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p class="muted small" style="margin-top:12px">
+        To revoke a device that is already enrolled, open its account under <a href="#/admin/accounts">Accounts</a> and choose Revoke.
+      </p>
+    </>
+  );
+}

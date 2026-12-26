@@ -3,11 +3,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { fingerprint, fingerprintMatches, sha256 } from "../src/fingerprint.ts";
 import { diffLines, hunks, splitLines } from "../src/diff.ts";
-import { attentionCount, calmLine, missingKeys, problems, sortProfiles, stateInfo, tabTitle, variantState } from "../src/derive.ts";
+import { attentionCount, awayNote, calmLine, cardStates, worstState, missingKeys, problems, sortProfiles, stateInfo, tabTitle, variantState } from "../src/derive.ts";
 import { parseLog, parseLogLine } from "../src/logparse.ts";
 import { friendlyError } from "../src/errors.ts";
 import { resolveWithRetry } from "../src/resolveRetry.ts";
 import { cutText } from "../src/cut.ts";
+import { createList, pickRows } from "../src/listcore.ts";
+import { parseHash, setQuery } from "../src/store.ts";
 
 let n = 0;
 const t = (name, fn) => (fn(), n++, console.log("  ok: " + name));
@@ -222,11 +224,134 @@ t("overview calm line: 'in sync' only when no computer has changes waiting", () 
   console.log("  ok: a stale resolve is retried once on the re-read snapshot");
 }
 
+t("worstState: the worst over all computers, for every pair of states", () => {
+  const p = { id: "p", name: "Work", layers: { common: { head: "h" } } };
+  const now = 100 * 86_400_000;
+  const dev = (id, seen = now) => ({ id, name: id, last_seen_at: seen });
+  const v = { conflicts: { conflicts: 1 }, guard: { guard: { flagged: true } }, pending: { pending_remote: true }, never: { last_push_at: null }, open: { in_use: true }, synced: {} };
+  const row = (state, id) => ({ device: dev(id), v: { conflicts: 0, guard: null, pending_remote: false, in_use: false, last_push_at: 1, ...v[state === "conflict" ? "conflicts" : state] }, state });
+  const rank = ["conflict", "guard", "pending", "never", "open", "synced"];
+  const want = { conflict: "Conflict on", guard: "Opened in the wrong browser", pending: "Changes waiting to apply", never: "A computer has not uploaded yet", open: "In sync", synced: "In sync" };
+  for (const a of rank)
+    for (const b of rank) {
+      const worst = rank[Math.min(rank.indexOf(a), rank.indexOf(b))];
+      const got = worstState([row(a, "d1"), row(b, "d2")], p, { now }).label;
+      assert.ok(got.startsWith(want[worst]), `${a}+${b}: ${got}`);
+    }
+  assert.equal(worstState([row("conflict", "d1"), row("conflict", "d2")], p, { now }).label, "Conflict on 2 computers");
+  // "locked" beats "in sync", and a conflict beats "locked" while both are said
+  assert.equal(worstState([row("synced", "d1")], p, { locked: true, now }).label, "Locked here");
+  assert.deepEqual(cardStates([row("conflict", "d1")], p, { locked: true, now }).map((h) => h.label), ["Conflict on 1 computer", "Locked here"]);
+  assert.equal(worstState([row("synced", "d1")], p, { paused: "account", now }).label, "Paused");
+  assert.equal(worstState([row("synced", "d1")], p, { paused: "here", now }).label, "Paused on this computer");
+  assert.equal(worstState([row("synced", "d1")], p, { unlinked: true, now }).label, "Not linked on this computer");
+  // no computers
+  assert.equal(worstState([], p, { now }).label, "No computer reports it");
+  assert.equal(worstState([], { id: "p", name: "Work", layers: { common: { head: null } } }, { now }).label, "Nothing uploaded yet");
+});
+
+t("a computer that is away is no problem unless every computer of the profile is", () => {
+  const p = { id: "p", name: "Work", layers: { common: { head: "h" } } };
+  const now = 100 * 86_400_000;
+  const row = (id, days = 0, conflicts = 0) => ({ device: { id, name: id, last_seen_at: now - days * 86_400_000 }, v: { conflicts, last_push_at: 1 }, state: conflicts ? "conflict" : "synced" });
+  const labels = (rows) => cardStates(rows, p, { now }).map((h) => h.label);
+  // away only
+  assert.deepEqual(labels([row("a", 21), row("b")]), ["In sync"]);
+  assert.equal(awayNote([row("a", 21), row("b")], now), "1 computer away for 21 days");
+  assert.equal(awayNote([row("a", 21), row("b", 30), row("c")], now), "2 computers away");
+  assert.equal(awayNote([row("a"), row("b")], now), null);
+  // away plus a conflict: the problem alone is a state, the note stays
+  assert.deepEqual(labels([row("a", 21), row("b", 0, 1)]), ["Conflict on 1 computer"]);
+  assert.equal(awayNote([row("a", 21), row("b", 0, 1)], now), "1 computer away for 21 days");
+  // all away
+  assert.deepEqual(labels([row("a", 30), row("b", 21)]), ["No computer seen for 21 days"]);
+  assert.equal(worstState([row("a", 21)], p, { now }).level, "warn");
+  assert.equal(awayNote([row("a", 30), row("b", 21)], now), null);
+});
+
 t("cutText never splits an emoji or an accented letter", () => {
   assert.equal(cutText("ab\u{1F98A}cd", 3), "ab\u{1F98A}");
   assert.equal(cutText("e\u0301x", 1), "e\u0301");
   assert.equal(cutText("\u{1F468}\u200D\u{1F469}z", 1), "\u{1F468}\u200D\u{1F469}");
   assert.equal(cutText("short", 80), "short");
+});
+
+// list.tsx: a fake server whose answers the test releases by hand
+{
+  const asked = [];
+  const fake = (params, cursor) => new Promise((ok, fail) => asked.push({ params, cursor, ok, fail }));
+  const page = (rows, next = null, total = rows.length) => ({ rows, next_cursor: next, total });
+  const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+  let s;
+  const list = createList(fake, (x) => (s = x), 30);
+
+  list.set({ q: "" });
+  assert.equal(asked.length, 1, "the first load does not wait");
+  assert.deepEqual([s.rows, s.loading], [null, true]);
+  asked[0].ok(page(["a", "b"], "c2", 5));
+  await tick();
+  assert.deepEqual([s.rows, s.total, s.next, s.loading], [["a", "b"], 5, "c2", false]);
+
+  list.more();
+  list.more(); // a second press while loading asks nothing
+  assert.equal(asked.length, 2);
+  assert.equal(asked[1].cursor, "c2");
+  asked[1].ok(page(["c"], "c3", 5));
+  await tick();
+  assert.deepEqual(s.rows, ["a", "b", "c"]);
+
+  list.more(); // still on its way when the typing starts
+  list.set({ q: "a" });
+  list.set({ q: "an" });
+  assert.equal(asked.length, 3, "typing waits");
+  assert.deepEqual([s.rows, s.loading], [["a", "b", "c"], true], "rows stay while reloading");
+  list.more(); // the old cursor does not belong to the new text
+  asked[2].ok(page(["late"], null, 1));
+  await tick(60);
+  assert.equal(asked.length, 4, "one request after the pause");
+  assert.deepEqual([asked[3].params, asked[3].cursor], [{ q: "an" }, null]);
+  assert.deepEqual(s.rows, ["a", "b", "c"], "the late answer is dropped");
+
+  list.set({ q: "ann" }); // the answer for "an" arrives after that of "ann"
+  await tick(60);
+  asked[4].ok(page(["ann"]));
+  await tick();
+  asked[3].ok(page(["andy", "ann"]));
+  await tick();
+  assert.deepEqual([s.rows, s.loading], [["ann"], false]);
+
+  list.reload();
+  asked[5].fail(new Error("offline"));
+  await tick();
+  assert.deepEqual([s.rows, s.loading, s.error.message], [["ann"], false, "offline"]);
+  list.reload();
+  list.dispose();
+  asked[6].ok(page(["gone"]));
+  await tick();
+  assert.deepEqual(s.rows, ["ann"]);
+  n++;
+  console.log("  ok: a list waits for typing, drops late answers, keeps rows and pages with more()");
+}
+
+t("the account picker lists at most ten, without the excluded", () => {
+  const rows = Array.from({ length: 14 }, (_, i) => ({ id: String(i) }));
+  assert.deepEqual(pickRows(rows, ["0", "3"], 10).map((r) => r.id), ["1", "2", "4", "5", "6", "7", "8", "9", "10", "11"]);
+});
+
+t("search text and filters live in the address", () => {
+  const had = globalThis.location;
+  globalThis.location = { hash: "#/admin/accounts", replace(h) { this.hash = h; } };
+  try {
+    setQuery({ q: "ann & bo?", state: "disabled" });
+    let r = parseHash();
+    assert.deepEqual([r.path, r.parts, r.query.get("q"), r.query.get("state")], ["/admin/accounts", ["admin", "accounts"], "ann & bo?", "disabled"]);
+    setQuery({ q: "", state: null });
+    assert.equal(location.hash, "#/admin/accounts");
+    location.hash = "#/enroll?code=A?B";
+    assert.equal(parseHash().query.get("code"), "A?B");
+  } finally {
+    globalThis.location = had;
+  }
 });
 
 console.log(`${n} unit tests passed`);
