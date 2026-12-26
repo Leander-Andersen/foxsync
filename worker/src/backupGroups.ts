@@ -3,6 +3,7 @@
 // Every change goes one way: read the settings, work out the settings as they would be (retentionSettings.apply), and
 // write the difference. A change that deletes more is refused until it is asked for with accept_deletions, holds the
 // pruning of the accounts it touches for a day, and is kept for that day so that it can be taken back.
+import type { AuditAction } from "./auditActions";
 import { loadData, planOne, planned } from "./prune";
 import { cursorValues, foldSql, pageOf, parsePage, searchWords } from "./paging";
 import { RULE_KEYS, type Rules } from "./retention";
@@ -162,7 +163,7 @@ export interface SaveOptions {
   /** refuse with 409 would_delete unless `accepted` (false only for pages from before 0.13, which cannot ask) */
   ask: boolean;
   accepted: boolean;
-  action: string;
+  action: AuditAction;
   target: string;
   /** shown in the list of changes that can be taken back */
   name: string;

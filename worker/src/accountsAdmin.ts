@@ -1,11 +1,12 @@
 // Administration of accounts: the list, one account, disable, quota, update channel, identities, merge.
 import type { UserCtx } from "./auth";
+import { cursorValues, foldSql, pageOf, parsePage, searchWords } from "./paging";
 import { DUE_AT_SQL } from "./purge";
 import { recomputeAccountStmt } from "./quota";
 import { MIN_LIMIT_BYTES } from "./retention";
-import { inheritedLimit } from "./retentionConfig";
+import { inheritedLimit, loadDefaults } from "./retentionConfig";
 import { HOLD_MS, holdStmt } from "./backupGroups";
-import { HttpError, auditStmt, bad, guard, guardedBatch, json, normalizeEmail, parseUlid, readJson, ulid } from "./util";
+import { HttpError, auditIfChangedStmt, auditStmt, bad, guard, guardedBatch, json, normalizeEmail, parseUlid, readJson } from "./util";
 
 type Row = Record<string, unknown>;
 
@@ -13,35 +14,120 @@ export async function accountExists(env: Env, id: string): Promise<boolean> {
   return (await env.DB.prepare("SELECT 1 AS x FROM accounts WHERE id = ?1").bind(id).first()) !== null;
 }
 
-function parseList(v: unknown): string[] {
-  try {
-    const x = JSON.parse(String(v ?? "[]"));
-    return Array.isArray(x) ? x.filter((e) => e !== null) : [];
-  } catch {
-    return [];
-  }
+/** 404 when there is no such account, 409 when it is being deleted: such an account only goes away. */
+export async function requireUsableAccount(env: Env, id: string): Promise<void> {
+  const a = await env.DB.prepare("SELECT deleting_at FROM accounts WHERE id = ?1").bind(id).first<{ deleting_at: number | null }>();
+  if (!a) throw new HttpError(404, "account_not_found");
+  if (a.deleting_at !== null) throw new HttpError(409, "account_deleting");
 }
 
 // ---- accounts ----
 
-export async function listAccounts(env: Env): Promise<Response> {
-  const { results } = await env.DB.prepare(
-    `SELECT a.id AS id, a.name AS name, a.primary_key_id AS primary_key_id, a.disabled_at AS disabled_at, a.created_at AS created_at, a.quota_bytes AS quota_bytes, a.used_bytes AS used_bytes, a.update_channel AS update_channel,
-            (SELECT json_group_array(i.email) FROM identities i WHERE i.account_id = a.id) AS identities,
-            (SELECT COUNT(*) FROM devices d WHERE d.account_id = a.id AND d.revoked_at IS NULL) AS device_count,
-            (SELECT COUNT(*) FROM profiles p WHERE p.account_id = a.id AND p.deleted_at IS NULL) AS profile_count,
-            (SELECT COALESCE(SUM(b.size), 0) FROM blob_owners o JOIN blobs b ON b.id = o.blob_id WHERE o.account_id = a.id) AS bytes,
-            (SELECT MAX(d.last_seen_at) FROM devices d WHERE d.account_id = a.id) AS last_seen_at
-       FROM accounts a ORDER BY a.created_at, a.id LIMIT 500`,
-  ).all<Row>();
-  return json({ accounts: results.map((r) => ({ ...r, identities: parseList(r.identities) })) });
+const ACCOUNT_COLS = `a.id AS id, a.name AS name, a.primary_key_id AS primary_key_id, a.disabled_at AS disabled_at, a.created_at AS created_at,
+  a.quota_bytes AS quota_bytes, a.used_bytes AS used_bytes, a.update_channel AS update_channel, a.deleting_at AS deleting_at,
+  g.id AS group_id, g.name AS group_name, g.storage_limit_bytes AS group_limit`;
+const ACCOUNT_FROM = "FROM accounts a LEFT JOIN backup_groups g ON g.id = a.backup_group_id";
+
+type AccountRow = Row & { id: string; used_bytes: number; quota_bytes: number | null; group_id: string | null; group_name: string | null; group_limit: number | null };
+
+// Norwegian order: æ, ø, å come after z, in that order. They are swapped for the three characters that follow z, so the
+// database's byte order is the right one; the cursor carries the swapped key, as the database computed it.
+const nameKey = [["æ", "{"], ["ø", "|"], ["å", "}"]].reduce((sql, [c, to]) => `replace(${sql}, '${c}', '${to}')`, foldSql("a.name"));
+
+// what a list can be sorted by; the id breaks ties, so a page continues exactly where the one before ended
+const SORTS = {
+  name: { key: nameKey, desc: false, type: "string" },
+  created: { key: "a.created_at", desc: false, type: "number" },
+  storage: { key: "a.used_bytes", desc: true, type: "number" },
+  seen: { key: "COALESCE((SELECT MAX(d.last_seen_at) FROM devices d WHERE d.account_id = a.id), 0)", desc: true, type: "number" },
+} as const;
+
+const STATES = {
+  active: "a.disabled_at IS NULL AND a.deleting_at IS NULL",
+  disabled: "a.disabled_at IS NOT NULL AND a.deleting_at IS NULL",
+  deleting: "a.deleting_at IS NOT NULL",
+} as const;
+
+/** The rows as the list answers them: addresses and counts are fetched for these accounts only. */
+async function withDetails(env: Env, rows: AccountRow[]) {
+  const ids = JSON.stringify(rows.map((r) => r.id));
+  const of = (sql: string) => env.DB.prepare(sql).bind(ids);
+  const [mails, devs, profs] = await env.DB.batch<Row>([
+    of("SELECT account_id, email FROM identities WHERE account_id IN (SELECT value FROM json_each(?1)) ORDER BY created_at, email"),
+    of(`SELECT account_id, COUNT(CASE WHEN revoked_at IS NULL THEN 1 END) AS n, MAX(last_seen_at) AS seen FROM devices
+         WHERE account_id IN (SELECT value FROM json_each(?1)) GROUP BY account_id`),
+    of("SELECT account_id, COUNT(*) AS n FROM profiles WHERE account_id IN (SELECT value FROM json_each(?1)) AND deleted_at IS NULL GROUP BY account_id"),
+  ]);
+  const emails = new Map<string, string[]>();
+  for (const m of mails!.results) {
+    const list = emails.get(m.account_id as string);
+    if (list) list.push(m.email as string);
+    else emails.set(m.account_id as string, [m.email as string]);
+  }
+  const byAccount = (rs: Row[]) => new Map(rs.map((r) => [r.account_id as string, r]));
+  const d = byAccount(devs!.results);
+  const p = byAccount(profs!.results);
+  const dflt = (await loadDefaults(env)).limit_bytes;
+  return rows.map(({ group_id, group_name, group_limit, sort_key: _, ...a }) => ({
+    ...a,
+    identities: emails.get(a.id) ?? [],
+    device_count: (d.get(a.id)?.n as number) ?? 0,
+    profile_count: (p.get(a.id)?.n as number) ?? 0,
+    bytes: a.used_bytes,
+    limit_bytes: a.quota_bytes ?? group_limit ?? dflt,
+    last_seen_at: (d.get(a.id)?.seen as number | null) ?? null,
+    backup_group: group_id === null ? null : { id: group_id, name: group_name },
+  }));
+}
+
+/**
+ * GET .../accounts?q=&state=&sort=&limit=&cursor=. Every word of q must be in the name or in one of the addresses.
+ * Without `limit` (a page still open from before lists were paged): the first 500 by creation, as before.
+ */
+export async function listAccounts(env: Env, url: URL): Promise<Response> {
+  if (!url.searchParams.has("limit")) {
+    const { results } = await env.DB.prepare(`SELECT ${ACCOUNT_COLS} ${ACCOUNT_FROM} ORDER BY a.created_at, a.id LIMIT 500`).all<AccountRow>();
+    return json({ accounts: await withDetails(env, results) });
+  }
+  const page = parsePage(url, { max: 200, dflt: 50 });
+  const sort = url.searchParams.get("sort") || "name";
+  if (!Object.hasOwn(SORTS, sort)) bad("invalid_sort");
+  const state = url.searchParams.get("state") || "";
+  if (state !== "" && !Object.hasOwn(STATES, state)) bad("invalid_state");
+  const s = SORTS[sort as keyof typeof SORTS];
+
+  const binds: unknown[] = [];
+  const bind = (v: unknown) => `?${binds.push(v)}`;
+  const where: string[] = state ? [STATES[state as keyof typeof STATES]] : [];
+  for (const word of searchWords(page.q)) {
+    const w = bind(word);
+    where.push(`(instr(${foldSql("a.name")}, ${w}) > 0 OR EXISTS (SELECT 1 FROM identities i WHERE i.account_id = a.id AND instr(${foldSql("i.email")}, ${w}) > 0))`);
+  }
+  const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+  const count = env.DB.prepare(`SELECT COUNT(*) AS n FROM accounts a ${whereSql}`).bind(...binds);
+
+  let after = "";
+  if (page.cursor) {
+    const [of, key, id] = cursorValues(page.cursor, ["string", s.type, "string"]);
+    if (of !== sort) bad("invalid_cursor");
+    after = `WHERE (sort_key, id) ${s.desc ? "<" : ">"} (${bind(key)}, ${bind(id)})`;
+  }
+  const dir = s.desc ? "DESC" : "ASC";
+  const list = env.DB.prepare(
+    `SELECT * FROM (SELECT ${ACCOUNT_COLS}, ${s.key} AS sort_key ${ACCOUNT_FROM} ${whereSql}) ${after}
+      ORDER BY sort_key ${dir}, id ${dir} LIMIT ${bind(page.limit + 1)}`,
+  ).bind(...binds);
+  const [total, rows] = await env.DB.batch([count, list]);
+  const out = pageOf((rows?.results ?? []) as (AccountRow & { sort_key: string | number })[], page.limit, (r) => [sort, r.sort_key, r.id]);
+  return json({ accounts: await withDetails(env, out.rows), next_cursor: out.next_cursor, total: (total?.results[0] as { n: number }).n });
 }
 
 /** Metadata of one account (names, sizes, last-seen). Never contents. */
 export async function getAccount(env: Env, id: string): Promise<Response> {
   parseUlid(id);
-  const acc = await env.DB.prepare("SELECT id, name, primary_key_id, disabled_at, created_at, quota_bytes, used_bytes, update_channel FROM accounts WHERE id = ?1").bind(id).first<Row>();
-  if (!acc) throw new HttpError(404, "account_not_found");
+  const found = await env.DB.prepare(`SELECT ${ACCOUNT_COLS} ${ACCOUNT_FROM} WHERE a.id = ?1`).bind(id).first<AccountRow>();
+  if (!found) throw new HttpError(404, "account_not_found");
+  const { group_id, group_name, group_limit: _, ...acc } = found;
   const [ids, devs, profs, keys] = await env.DB.batch([
     env.DB.prepare("SELECT email, created_at, last_login_at FROM identities WHERE account_id = ?1 ORDER BY created_at").bind(id),
     env.DB.prepare(
@@ -50,7 +136,8 @@ export async function getAccount(env: Env, id: string): Promise<Response> {
     env.DB.prepare(`SELECT id, name, key_id, created_at, deleted_at, ${DUE_AT_SQL} AS remove_at FROM profiles WHERE account_id = ?1 ORDER BY created_at LIMIT 1000`).bind(id),
     env.DB.prepare("SELECT key_id, created_at, verifier_source FROM account_keys WHERE account_id = ?1 ORDER BY key_id").bind(id),
   ]);
-  return json({ ...acc, quota_default_bytes: await inheritedLimit(env, id), identities: ids?.results, devices: devs?.results, profiles: profs?.results, keys: keys?.results });
+  const backup_group = group_id === null ? null : { id: group_id, name: group_name };
+  return json({ ...acc, backup_group, quota_default_bytes: await inheritedLimit(env, id), identities: ids?.results, devices: devs?.results, profiles: profs?.results, keys: keys?.results });
 }
 
 /** PUT /app/api/admin/accounts/:id/update-channel {channel: main | beta | null}: the per-account override for testing (null = follow the server). */
@@ -70,16 +157,13 @@ export async function setAccountChannel(req: Request, env: Env, actor: UserCtx, 
 
 export async function setDisabled(env: Env, actor: UserCtx, id: string, disabled: boolean): Promise<Response> {
   parseUlid(id);
-  if (!(await accountExists(env, id))) throw new HttpError(404, "account_not_found");
+  if (disabled && !(await accountExists(env, id))) throw new HttpError(404, "account_not_found");
+  if (!disabled) await requireUsableAccount(env, id);
   const [r] = await env.DB.batch([
-    env.DB.prepare(
-      disabled
-        ? "UPDATE accounts SET disabled_at = ?1 WHERE id = ?2 AND disabled_at IS NULL"
-        : "UPDATE accounts SET disabled_at = NULL WHERE id = ?2 AND disabled_at IS NOT NULL AND ?1 IS NOT NULL",
-    ).bind(Date.now(), id),
-    env.DB.prepare(
-      "INSERT INTO audit_log (id, at, actor_email, action, target, detail) SELECT ?1, ?2, ?3, ?4, ?5, NULL WHERE changes() = 1",
-    ).bind(ulid(), Date.now(), actor.email, disabled ? "account.disable" : "account.enable", id),
+    disabled
+      ? env.DB.prepare("UPDATE accounts SET disabled_at = ?1 WHERE id = ?2 AND disabled_at IS NULL").bind(Date.now(), id)
+      : env.DB.prepare("UPDATE accounts SET disabled_at = NULL WHERE id = ?1 AND disabled_at IS NOT NULL AND deleting_at IS NULL").bind(id),
+    auditIfChangedStmt(env, actor.email, disabled ? "account.disable" : "account.enable", id),
   ]);
   return json({ ok: true, changed: (r?.meta.changes ?? 0) === 1 });
 }
@@ -110,10 +194,10 @@ export async function attachIdentity(req: Request, env: Env, actor: UserCtx, acc
   parseUlid(accountId);
   const body = await readJson(req);
   const email = normalizeEmail(body.email);
-  if (!(await accountExists(env, accountId))) throw new HttpError(404, "account_not_found");
+  await requireUsableAccount(env, accountId);
   const now = Date.now();
   await guardedBatch(env, [
-    guard(env, "EXISTS (SELECT 1 FROM accounts WHERE id = ?1) AND NOT EXISTS (SELECT 1 FROM identities WHERE email = ?2)", accountId, email),
+    guard(env, "EXISTS (SELECT 1 FROM accounts WHERE id = ?1 AND deleting_at IS NULL) AND NOT EXISTS (SELECT 1 FROM identities WHERE email = ?2)", accountId, email),
     env.DB.prepare("INSERT INTO identities (email, sub, account_id, created_at) VALUES (?1, NULL, ?2, ?3)").bind(email, accountId, now),
     env.DB.prepare(
       "UPDATE signup_requests SET status = 'approved', decided_at = ?2, decided_by = ?3 WHERE email = ?1 AND status = 'pending'",
@@ -134,9 +218,7 @@ export async function detachIdentity(env: Env, actor: UserCtx, accountId: string
     env.DB.prepare(
       `DELETE FROM identities WHERE email = ?1 AND account_id = ?2 AND (SELECT COUNT(*) FROM identities WHERE account_id = ?2) > 1`,
     ).bind(email, accountId),
-    env.DB.prepare(
-      "INSERT INTO audit_log (id, at, actor_email, action, target, detail) SELECT ?1, ?2, ?3, 'identity.detach', ?4, ?5 WHERE changes() = 1",
-    ).bind(ulid(), Date.now(), actor.email, accountId, JSON.stringify({ email })),
+    auditIfChangedStmt(env, actor.email, "identity.detach", accountId, { email }),
   ]);
   if ((r?.meta.changes ?? 0) === 1) return json({ ok: true });
   const exists = await env.DB.prepare("SELECT 1 AS x FROM identities WHERE email = ?1 AND account_id = ?2").bind(email, accountId).first();
@@ -153,19 +235,23 @@ export async function mergeAccounts(req: Request, env: Env, actor: UserCtx, targ
   const source = parseUlid(body.source as string, "invalid_source");
   if (source === target) bad("same_account");
   const [t, s] = await env.DB.batch([
-    env.DB.prepare("SELECT 1 AS x FROM accounts WHERE id = ?1").bind(target),
+    env.DB.prepare("SELECT deleting_at FROM accounts WHERE id = ?1").bind(target),
     env.DB.prepare(
       `SELECT (SELECT COUNT(*) FROM identities WHERE account_id = ?1) AS identities,
               (SELECT COUNT(*) FROM devices WHERE account_id = ?1) AS devices,
-              (SELECT COUNT(*) FROM profiles WHERE account_id = ?1) AS profiles
+              (SELECT COUNT(*) FROM profiles WHERE account_id = ?1) AS profiles,
+              (SELECT deleting_at FROM accounts WHERE id = ?1) AS deleting_at
          WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ?1)`,
     ).bind(source),
   ]);
-  const counts = s?.results[0] as { identities: number; devices: number; profiles: number } | undefined;
-  if (!t?.results.length || !counts) throw new HttpError(404, "account_not_found");
+  const into = t?.results[0] as { deleting_at: number | null } | undefined;
+  const found = s?.results[0] as { identities: number; devices: number; profiles: number; deleting_at: number | null } | undefined;
+  if (!into || !found) throw new HttpError(404, "account_not_found");
+  const { deleting_at, ...counts } = found;
+  if (into.deleting_at !== null || deleting_at !== null) throw new HttpError(409, "account_deleting");
   const db = env.DB;
   await guardedBatch(env, [
-    guard(env, "(SELECT COUNT(*) FROM accounts WHERE id IN (?1, ?2)) = 2", target, source),
+    guard(env, "(SELECT COUNT(*) FROM accounts WHERE id IN (?1, ?2) AND deleting_at IS NULL) = 2", target, source),
     // a start over under way (startover.ts) finishes first
     guard(env, "NOT EXISTS (SELECT 1 FROM key_resets WHERE account_id IN (?1, ?2))", target, source),
     // computers of the source still have to hear of its removed profiles

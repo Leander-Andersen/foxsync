@@ -14,6 +14,7 @@ import "./styles/admin.css";
 import "./styles/backup.css";
 import "./styles/devices.css";
 import "./styles/invites.css";
+import "./styles/mail.css";
 
 async function boot() {
   const root = document.getElementById("app")!;
