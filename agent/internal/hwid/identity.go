@@ -1,7 +1,10 @@
 package hwid
 
 import (
+	"fmt"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -17,9 +20,46 @@ type Sent struct {
 // maxParts is the server's limit.
 const maxParts = 12
 
-// samePort is how many characters of two network addresses must be equal for them to be ports of one card: the ports
-// of a card have consecutive addresses, and a card with two ports that moves must not count as two shared parts.
-const samePort = 10
+// The ports of a card have addresses that follow each other, and a card with two ports that moves must not count as
+// two shared parts: addresses of one maker no further apart than this are one card.
+const portStep = 8
+
+// What one part and all of them send at most: the server takes no more than maxValues (worker/src/hardware.ts).
+const (
+	maxPorts  = 4
+	maxValues = 48
+)
+
+// cardNames gives each network address the name of its card.
+func cardNames(readings []Reading) map[string]string {
+	var all []uint64
+	for _, r := range readings {
+		if r.Unread != "" || r.LeftOut != "" {
+			continue
+		}
+		if kind, value, why := normalise(r); kind == NIC && why == "" {
+			n, _ := strconv.ParseUint(value, 16, 64)
+			all = append(all, n)
+		}
+	}
+	slices.Sort(all)
+	names := map[string]string{}
+	card, ports := "", map[string]int{}
+	for i, n := range all {
+		if i == 0 || n-all[i-1] > portStep || n>>24 != all[i-1]>>24 {
+			card = "nic " + strconv.FormatUint(n, 16)
+		}
+		v := fmt.Sprintf("%012x", n)
+		if i > 0 && n == all[i-1] {
+			continue
+		}
+		// only the lowest ports are sent, the same ones on every system
+		if ports[card]++; ports[card] <= maxPorts {
+			names[v] = card
+		}
+	}
+	return names
+}
 
 type unit struct {
 	class  int // 0 mainboard, 1 network card, 2 disk
@@ -33,6 +73,7 @@ func Identity(salt string, c Computer) (virtual bool, out []Sent) {
 	}
 	var units []*unit
 	byName := map[string]*unit{}
+	cardsOf := cardNames(c.Readings)
 	for _, r := range c.Readings {
 		if r.Unread != "" || r.LeftOut != "" {
 			continue
@@ -45,7 +86,11 @@ func Identity(salt string, c Computer) (virtual bool, out []Sent) {
 		var names []string // what makes two values one piece
 		switch kind {
 		case NIC:
-			class, names = 1, []string{"nic " + value[:samePort]}
+			card := cardsOf[value]
+			if card == "" {
+				continue
+			}
+			class, names = 1, []string{card}
 		case Disk, DiskID:
 			// Windows asks the controller of an NVMe disk too, as "drive 0 (model) controller"
 			class, names = 2, []string{"disk " + strings.TrimSuffix(r.Where, " controller"), string(kind) + " " + value}
@@ -107,7 +152,7 @@ func Identity(salt string, c Computer) (virtual bool, out []Sent) {
 				continue
 			}
 		}
-		if n == maxParts {
+		if n == maxParts || len(out)+len(u.values) > maxValues {
 			break
 		}
 		for _, v := range u.values {

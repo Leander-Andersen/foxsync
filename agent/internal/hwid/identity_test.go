@@ -34,8 +34,8 @@ func TestIdentityGroupsValuesOfOnePiece(t *testing.T) {
 	_, s := Identity("salt", Computer{Readings: []Reading{
 		r(SystemUUID, "firmware", "4c4c4544-0042-3510-8051-b4c04f4e3732"),
 		r(Board, "firmware", "BRD123456X"),
-		r(NIC, "eth0", "00:11:22:33:44:55"),
-		r(NIC, "eth1", "00:11:22:33:44:56"), // the second port of the same card
+		r(NIC, "eth0", "00:1b:21:33:44:55"),
+		r(NIC, "eth1", "00:1b:21:33:44:56"), // the second port of the same card
 		r(NIC, "wlan0", "a0:b1:c2:d3:e4:f5"),
 		r(Disk, "nvme0n1", "S4EWNX0R123456"),
 		r(DiskID, "nvme0n1", "0025385a11b2c3d4"),
