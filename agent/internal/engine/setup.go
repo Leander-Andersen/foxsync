@@ -332,7 +332,9 @@ func (o *Onboarding) begin(again, changing bool, target, saved string, name ...s
 				if i.State != "denied" && i.State != "expired" {
 					i.State = "error"
 				}
-				i.Message = friendlyOnboardErr(err)
+				if !i.Blocked { // that one already says it for people
+					i.Message = friendlyOnboardErr(err)
+				}
 			})
 		}
 	}()

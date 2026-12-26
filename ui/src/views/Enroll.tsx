@@ -44,7 +44,11 @@ export function Enroll({ code: initial }: { code: string }) {
     setPv({ state: "loading" });
     remote()
       .previewEnrollment(pretty)
-      .then((data) => !dead && setPv({ state: "ok", data }))
+      .then((data) => {
+        if (dead) return;
+        setPv({ state: "ok", data });
+        if (data.blocked) pending.reload(); // it was turned away just now
+      })
       .catch((e: Error & { code?: string }) => {
         if (dead) return;
         setPv(e.code === "no_pending_enrollment" ? { state: "none" } : { state: "error", error: e });
@@ -67,6 +71,22 @@ export function Enroll({ code: initial }: { code: string }) {
             "Open Devices in the web app."
           )}
         </Banner>
+      </>
+    );
+  if (pv.state === "ok" && pv.data.blocked)
+    return (
+      <>
+        <PageHead title="Approve a new device" crumbs={[{ label: "Devices", href: "#/devices" }, { label: "Approve a device" }]} />
+        <div class="card pad stack" style="max-width:560px" data-testid="enroll-blocked">
+          <Banner level="bad" title="An administrator has blocked this computer. It cannot be connected.">
+            “{pv.data.name}” was turned away. Nothing was added to your account. If you think this is a mistake, ask your administrator.
+          </Banner>
+          <div class="row">
+            <button class="btn primary" onClick={() => (setCode(""), go("/devices"))}>
+              Close
+            </button>
+          </div>
+        </div>
       </>
     );
   const ready = pv.state === "ok";
