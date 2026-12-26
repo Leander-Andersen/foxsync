@@ -371,7 +371,7 @@ await step("Start syncing creates Wiz main in both browsers, filled from the ser
 });
 await step("a synced profile with nothing linked here: Add to Waterfox on its page works", async () => {
   await p5.getByRole("button", { name: "Open foxsync" }).click();
-  await p5.locator("article", { hasText: "Work group" }).locator("a.stretch").click();
+  await p5.locator("article", { hasText: "Work group" }).locator("h3 a").click();
   await p5.getByRole("heading", { level: 1, name: "Work group" }).waitFor();
   await p5.getByTestId("add-waterfox").click();
   const dlg = p5.locator("dialog[open]");

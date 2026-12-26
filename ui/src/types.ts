@@ -174,21 +174,6 @@ export interface HistoryPage {
 }
 
 // ---- local mode ----
-/** Admin: which agent version the computers run (GET /app/api/admin/update-target). */
-export interface UpdateTargetState {
-  target: { version: string | null; rollback: boolean; source: "set" | "default"; stale: boolean };
-  /** what the two channels resolve to now */
-  channels: { main: string | null; beta: string | null };
-  /** the channel every computer follows, unless an administrator set another for its account */
-  server_channel: UpdateChannel;
-  /** the lock (null = none) */
-  stored: { version: string; rollback: boolean } | null;
-  default_version: string | null;
-  available: { version: string; plain: boolean; min_version: string | null; published_at: string | null }[];
-  devices_by_version: { version: string | null; count: number }[];
-  /** the minimum agent version for syncing changes (DESIGN section 58); absent on an older server */
-  commit_floor?: { main: string | null; beta: string | null; main_default: string | null; main_chosen: string | null; main_options: string[] };
-}
 export interface UpdateInfo {
   current: string;
   /** the version the server wants this computer to run, and what this computer does about it */
@@ -465,63 +450,6 @@ export interface Session {
   is_admin: boolean;
   signup: SignupState;
 }
-export interface AdminAccountRow {
-  id: string;
-  name: string;
-  primary_key_id: string | null;
-  disabled_at: number | null;
-  created_at: number;
-  identities: string[];
-  device_count: number;
-  profile_count: number;
-  bytes: number;
-  /** administrator override of the storage limit; null = the default */
-  quota_bytes?: number | null;
-  /** administrator override of the update channel for this account (testing); null = follow the server */
-  update_channel?: UpdateChannel | null;
-  last_seen_at: number | null;
-}
-export interface AdminAccount {
-  id: string;
-  name: string;
-  primary_key_id: string | null;
-  disabled_at: number | null;
-  created_at: number;
-  quota_bytes?: number | null;
-  update_channel?: UpdateChannel | null;
-  used_bytes?: number;
-  quota_default_bytes?: number;
-  identities: { email: string; created_at: number; last_login_at: number | null }[];
-  devices: { id: string; name: string; created_at: number; last_seen_at: number | null; revoked_at: number | null; agent_version?: string | null }[];
-  profiles: { id: string; name: string; key_id: string | null; created_at: number; deleted_at: number | null; /** a deleted one: when it is removed for good */ remove_at?: number | null }[];
-  keys: { key_id: string; created_at: number; /** how the check value was set: null = at creation; only 'votes' and 'accept' can be reset */ verifier_source?: "votes" | "accept" | null }[];
-}
-export interface SignupRequest {
-  email: string;
-  status: "pending" | "approved" | "denied";
-  created_at: number;
-  decided_at: number | null;
-  decided_by: string | null;
-}
-export interface AdminEntry {
-  email: string;
-  added_by: string | null;
-  added_at: number | null;
-  bootstrap: boolean;
-  removable: boolean;
-}
-export interface AuditEntry {
-  id: string;
-  at: number;
-  actor_email: string | null;
-  action: string;
-  target: string | null;
-  detail: unknown;
-}
-export interface AuditPage {
-  entries: AuditEntry[];
-  next_before: string | null;
-}
 
 // ---- 0.5.0: sync results, settings, profile management ----
 export interface SyncVariantResult {
@@ -660,60 +588,4 @@ export interface PurgeTrashResult {
   deleted: number;
   bytes: number;
   note?: string;
-}
-
-// ---- backup retention (admin, DESIGN section 34) ----
-export const RULE_KEYS = ["keep_last", "keep_hourly", "keep_daily", "keep_weekly", "keep_monthly", "keep_yearly"] as const;
-export type RuleKey = (typeof RULE_KEYS)[number];
-export type Rules = Record<RuleKey, number>;
-export type RuleOverride = Record<RuleKey, number | null>;
-export interface RetentionPolicy {
-  rules: Rules;
-  limit_bytes: number;
-}
-export interface RetentionOverride {
-  rules: RuleOverride;
-  limit_bytes: number | null;
-}
-export interface RetentionConfig {
-  default: RetentionPolicy;
-  /** false while nothing is stored: the built-in defaults are shown */
-  stored: boolean;
-  builtin: RetentionPolicy;
-  bounds: { max_rule: number; min_limit_bytes: number; max_limit_bytes: number };
-  accounts: { id: string; name: string; used_bytes: number; override: RetentionOverride }[];
-}
-/** what the form sends to the preview and save routes; a missing field of an override means inherit */
-export interface RetentionDraft {
-  default: { [K in RuleKey]: number } & { limit_bytes: number };
-  overrides: Record<string, Partial<Record<RuleKey, number | null>> & { limit_bytes?: number | null }>;
-}
-export interface RetentionPreviewAccount {
-  account_id: string;
-  name: string;
-  used_bytes: number;
-  projected_bytes: number;
-  head_bytes: number;
-  freed_bytes: number;
-  limit_bytes: number;
-  rules: Rules;
-  snapshots_now: number;
-  snapshots_after: number;
-  removed_by_rules: number;
-  removed_by_limit: number;
-  growth_bytes_per_day: number;
-  full_by: string | null;
-}
-export interface RetentionPreview {
-  generated_at: number;
-  accounts: RetentionPreviewAccount[];
-  totals: { snapshots_removed: number; freed_bytes: number };
-}
-export interface CleanupResult {
-  snapshots_removed: number;
-  removed_by_rules: number;
-  removed_by_limit: number;
-  blobs_deleted: number;
-  bytes_before: number;
-  bytes_after: number;
 }

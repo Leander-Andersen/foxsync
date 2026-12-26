@@ -75,6 +75,8 @@ usage: foxsync <command> [flags]
                                       program. Browser profiles stay as they are. The settings and the encryption
                                       key stay too, for a later install; --forget also removes this computer from
                                       the account and deletes them, with foxsync's backups and trash
+  hardware                            which parts of this computer could identify it (network cards, disks,
+                                      firmware), as short hashes; no serial numbers are shown, nothing is sent
   profiles [--json]                   local profiles and their logical mapping
   link <local-profile> (--new <name> | --to <logical-id> [--adopt | --merge] | --unlink)
                                       a never-used profile can only follow an existing one (--to): it is filled
@@ -253,6 +255,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 	if cmd == "version" || cmd == "--version" {
 		fmt.Fprintln(out, versionLine())
 		return nil
+	}
+	if cmd == "hardware" { // before state.Open: it creates nothing, also when run with sudo to compare
+		return cmdHardware(rest, out)
 	}
 	st, err := state.Open()
 	if err != nil {
