@@ -366,7 +366,7 @@ async function storeBlob(env: Env, accountId: string, id: string, data: Uint8Arr
     // the account may have been merged away meanwhile: then there is nobody to own it
     env.DB.prepare(
       `INSERT OR IGNORE INTO blob_owners (account_id, blob_id)
-       SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ?1)
+       SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ?1 AND deleting_at IS NULL)
           AND EXISTS (SELECT 1 FROM blobs WHERE id = ?2 AND deleting = 0 AND (?3 = 0 OR created_at = ?4))`,
     ).bind(accountId, id, needsToken ? 1 : 0, token),
     // running storage counter: only when the ownership row above was really added (changes() is that insert's)
@@ -457,6 +457,7 @@ export async function commit(req: Request, env: Env, dev: DeviceCtx, pid: string
     size,
     blobs: blobs as string[],
   });
+  if (res.status === "gone") throw new HttpError(404, "profile_not_found");
   if (res.status === "conflict") return json({ error: "conflict", head: res.head }, 409);
   if (res.status === "manifest_missing") throw new HttpError(422, "manifest_blob_missing");
   if (res.status === "snapshot_rows_exceeded") throw quotaExceeded("snapshot_rows", res.limit, res.used);

@@ -6,6 +6,7 @@ import worker from "../../src/index";
 import { DAILY_CRON, JOBS, JOBS_CRON, JOB_MS, runJobs } from "../../src/jobs";
 import { baseEnv } from "./helpers";
 
+const ALL = [...JOBS];
 const q = (sql: string, ...v: unknown[]) => env.DB.prepare(sql).bind(...v);
 
 afterEach(() => {
@@ -39,8 +40,8 @@ describe("scheduled()", () => {
 });
 
 describe("runJobs", () => {
-  it("has no job yet", () => {
-    expect(JOBS).toEqual([]);
+  it("has the account deletions", () => {
+    expect(ALL.map((j) => j.name)).toEqual(["account deletions"]);
   });
   it("runs each in order with its deadline, also after one that fails", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});

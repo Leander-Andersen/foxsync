@@ -17,6 +17,7 @@ import * as K from "./keys";
 import { register as accountRoutes } from "./routes/accounts";
 import { register as auditRoutes } from "./routes/audit";
 import { register as backupRoutes } from "./routes/backup";
+import { register as deletionRoutes } from "./routes/deletion";
 import { register as deviceRoutes } from "./routes/devices";
 import { register as inviteRoutes } from "./routes/invites";
 import { register as mailRoutes } from "./routes/mail";
@@ -131,6 +132,7 @@ add("POST", "/app/api/start-over", "user", (c) => Over.startOver(c.req, c.env, c
 
 // ---- administration: the website (/app/api/admin/...) and the CLI (/api/admin/..., administrators' computers only) ----
 accountRoutes(add);
+deletionRoutes(add);
 backupRoutes(add);
 deviceRoutes(add);
 auditRoutes(add);
