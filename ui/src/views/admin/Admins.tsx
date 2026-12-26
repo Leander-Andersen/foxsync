@@ -29,7 +29,7 @@ export function Admins() {
           Refresh
         </button>
       </PageHead>
-      {q.error && <ErrorBox error={q.error} retry={q.reload} />}
+      {q.error && <ErrorBox error={q.error} retry={q.reload} what="The administrators could not be loaded" />}
       {q.loading && !q.data && <Loading what="Loading admins…" />}
       {q.data && (
         <div class="card scroll-x">

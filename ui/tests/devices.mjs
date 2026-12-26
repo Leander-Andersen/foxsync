@@ -90,6 +90,17 @@ for (const width of [1280, 360]) {
     if ((await page.getByRole("searchbox").inputValue()) !== "bob") return "the search was lost on reload";
     return sideways(page);
   });
+  await step(`${width}px: the account page links to its computers`, async () => {
+    await go(page, "admin/devices/" + BOB);
+    await page.locator(".admin-page dl a").first().click();
+    const link = page.getByTestId("account-computers");
+    const n = Number((await link.innerText()).match(/Computers \((\d+)\)/)?.[1]);
+    await link.click();
+    await page.getByTestId("one-account").waitFor();
+    await page.waitForFunction((n) => document.querySelectorAll("table.devices tbody tr").length === n, n);
+    if ((await page.getByTestId("one-account").innerText()).includes("one account")) return "the account is not named";
+    return sideways(page);
+  });
   await step(`${width}px: one computer, with the others that have its hardware`, async () => {
     await go(page, "admin/devices/" + BOB);
     await page.getByRole("table", { name: "Same hardware" }).waitFor();

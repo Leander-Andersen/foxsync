@@ -47,7 +47,7 @@ function Filter({ label, value, options, onChange }: { label: string; value: str
 export function Devices() {
   const { query } = useRoute();
   const get = (k: string) => query.get(k) ?? "";
-  const filters: DeviceQuery = { q: get("q"), state: get("state"), version: get("version"), hardware: get("hardware"), sort: get("sort") };
+  const filters: DeviceQuery = { q: get("q"), state: get("state"), version: get("version"), hardware: get("hardware"), sort: get("sort"), account: get("account") };
   const [meta, setMeta] = useState<Meta | null>(null);
   const list = useList<DeviceQuery, AdminDevice>(async (p, cursor) => {
     const r = await remote().admin.devicesPage({ ...p, q: p.q.trim(), limit: PAGE, cursor });
@@ -89,6 +89,11 @@ export function Devices() {
         <Banner level="warn" title={`${plural(meta.stale_blocks, "block")} made before SETTINGS_KEY was changed`}>
           They refuse nobody any more. Unblock those computers; they can be blocked again once they have been connected and have sent their hardware id.
         </Banner>
+      )}
+      {filters.account && (
+        <p data-testid="one-account">
+          Only the computers of {rows?.[0] ? rows[0].account.name || "this account" : "one account"}. <a href="#/admin/devices">Show all computers</a>
+        </p>
       )}
       {list.error && <ErrorBox error={list.error} retry={list.reload} />}
       {rows === null && !list.error && <Loading what="Loading computers…" />}

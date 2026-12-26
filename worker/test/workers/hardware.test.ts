@@ -232,6 +232,21 @@ describe("a block", () => {
   });
 });
 
+describe("a block and a merge of accounts", () => {
+  it("the block follows its computer into the other account and still refuses it", async () => {
+    const spec = own();
+    const gone = await connect("merge-hw-a@example.org", spec);
+    await connect("merge-hw-b@example.org", own());
+    expect((await block(gone.id)).status).toBe(200);
+    const account = async (email: string) => (await q("SELECT account_id AS id FROM identities WHERE email = ?1", email).first<{ id: string }>())!.id;
+    const source = await account("merge-hw-a@example.org");
+    const target = await account("merge-hw-b@example.org");
+    expect((await admin(`/accounts/${target}/merge`, { method: "POST", json: { source } })).status).toBe(200);
+    expect((await q("SELECT account_id AS id FROM hardware_blocks WHERE device_id = ?1", gone.id).first<{ id: string }>())!.id).toBe(target);
+    expect(await mayConnect("merge-hw-b@example.org", spec)).toBe(false);
+  });
+});
+
 describe("who may do what", () => {
   it("only administrators list, block and unblock; nothing is done for anybody else", async () => {
     const email = freshEmail();

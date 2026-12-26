@@ -41,8 +41,9 @@ is the index of all sections. It grew by release: a later section wins over an e
 | GUI (local and web are one program) | `ui/src/views`, `ui/src/backend.ts`; local API `internal/localui/handlers.go` | 25, 62 |
 | the overview: profile cards and their states | `ui/src/views/Overview.tsx`, `ui/src/derive.ts`, `ui/src/styles/overview.css` | 94 |
 | server routes | `worker/src/index.ts`, administration in `worker/src/routes/*.ts`; `do.ts` holds each profile's head | 8, 14 |
-| administration (server, CLI) | `worker/src/{accountsAdmin,signups,admins,devicesAdmin,audit}.ts`; `cmd/foxsync/admin*.go` | 14 |
+| administration (server, CLI) | `worker/src/{accountsAdmin,signups,admins,devicesAdmin,audit,auditActions}.ts`; `cmd/foxsync/admin*.go` | 14, 96 |
 | lists, stored secrets, background jobs (0.13) | `worker/src/{paging,secretbox,jobs}.ts` | |
+| mail settings, SMTP client, mail queue | `worker/src/{mail,smtp,smtpSocket,mailQueue}.ts`, `routes/mail.ts`; page `ui/src/views/admin/Mail.tsx` | 98 |
 | storage limits, retention, cleanup | `worker/src/{quota,retention,gc,prune,fold}.ts` | 32-34 |
 | removing deleted profiles, start over with a new key | `worker/src/{purge,startover}.ts`, `ui/src/views/{RemoveDeleted,NewKey}.tsx` | 93 |
 | database | `worker/migrations` (applied by the Worker itself) | 15 |

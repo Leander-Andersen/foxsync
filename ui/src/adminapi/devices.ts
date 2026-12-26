@@ -69,6 +69,8 @@ export interface DeviceQuery {
   version: string;
   hardware: string;
   sort: string;
+  /** only the computers of this account (the account page links here) */
+  account: string;
 }
 
 export interface DevicesApi {
