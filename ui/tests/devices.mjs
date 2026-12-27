@@ -119,7 +119,7 @@ for (const width of [1280, 360]) {
     const box = dialog(page).getByRole("checkbox").first();
     if (await box.isChecked()) {
       await box.uncheck();
-      if (!(await dialog(page).innerText()).includes("will be refused too at its next connection")) return "an unticked match reads as not affected";
+      if (!/will be refused too at its next connection/i.test(await dialog(page).innerText())) return "an unticked match reads as not affected";
     }
     const wrong = await sideways(page);
     await page.keyboard.press("Escape");
