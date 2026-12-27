@@ -5,7 +5,7 @@ import type { Outcome } from "../../csv";
 import { Email } from "../../email";
 import { clockTime } from "../../format";
 import { ListFoot, SearchBox, useList } from "../../list";
-import { remote, setQuery, toast } from "../../store";
+import { go, remote, setQuery, toast } from "../../store";
 import { Banner, CopyButton, Empty, ErrorBox, HoldButton, Loading, PageHead, Pill, Spinner, Time, useAction } from "../../ui";
 import { Conflict, InviteFile } from "./InviteFile";
 
@@ -61,11 +61,12 @@ const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 const limit = 50;
 
-export function Invites() {
+export function Invites({ sub }: { sub?: string }) {
   const query = new URLSearchParams(location.hash.split("?")[1] ?? "");
   const [q, setQ] = useState(query.get("q") ?? "");
   const [state, setState] = useState(query.get("state") ?? "");
-  const [view, setView] = useState<"list" | "one" | "file">("list");
+  // each view has its own address, so the menu, the path above the title and Back all work
+  const view = sub === "new" ? "one" : sub === "file" ? "file" : "list";
   const [top, setTop] = useState<InvitesPage | null>(null);
   const list = useList<{ q: string; state: string }, InviteRow>(
     async (p, cursor) => {
@@ -120,18 +121,19 @@ export function Invites() {
     });
 
   const filtered = q.trim() !== "" || state !== "";
-  const back = () => {
-    setView("list");
-    list.reload();
-  };
+  const back = () => go("/admin/invites");
+  // whatever was done on the other view is in the list
+  useEffect(() => {
+    if (view === "list") list.reload();
+  }, [view]);
   if (view === "file") return <InviteFile page={top} onClose={back} />;
   return (
     <>
       <PageHead title="Invitations" sub="An invited person gets an account at their first sign-in, without waiting for approval.">
-        <button type="button" class="btn primary" onClick={() => setView("one")} aria-expanded={view === "one"}>
+        <button type="button" class="btn primary" onClick={() => go("/admin/invites/new")} aria-expanded={view === "one"}>
           Invite one person
         </button>
-        <button type="button" class="btn" onClick={() => setView("file")}>
+        <button type="button" class="btn" onClick={() => go("/admin/invites/file")}>
           Invite from a file
         </button>
       </PageHead>

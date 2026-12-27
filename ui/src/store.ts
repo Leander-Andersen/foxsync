@@ -182,6 +182,32 @@ export function useToasts(): Toast[] {
   return toasts;
 }
 
+// ---- a page that asks before it is left ----
+let leaveGuard: ((to: string) => boolean) | null = null;
+let guardedAt = "";
+const pathOf = (hash: string) => hash.split("?")[0];
+/**
+ * While set, going to another page first asks `may` (false: stay, and `may` shows its question). Only changes of the
+ * address inside this app: closing or reloading the tab does not pass here.
+ */
+export function guardLeave(may: ((to: string) => boolean) | null): void {
+  leaveGuard = may;
+  if (may) guardedAt = location.hash;
+}
+// registered when this module loads, so before any page listens: a refused change reaches nobody
+if (typeof addEventListener === "function")
+  addEventListener("hashchange", (e) => {
+    if (!leaveGuard) return;
+    const to = location.hash;
+    if (pathOf(to) === pathOf(guardedAt)) {
+      guardedAt = to;
+      return;
+    }
+    if (leaveGuard(to)) return;
+    e.stopImmediatePropagation();
+    history.pushState(null, "", guardedAt);
+  });
+
 // ---- hash router ----
 export interface Route {
   path: string;

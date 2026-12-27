@@ -154,7 +154,7 @@ function View({ page, id }: { page: string; id: string | undefined }) {
     case "deletions":
       return <Deletions id={id} />;
     case "invites":
-      return <Invites />;
+      return <Invites sub={id} />;
     case "signups":
       return <Signups />;
     case "admins":
