@@ -91,6 +91,8 @@ describe("filters", () => {
     expect(await found("person=KARI@")).toEqual([l.merge, l.fromDevice, l.own, l.revoke, l.disable, l.before]);
     expect(await found("person=ola@")).toEqual([l.old]);
     expect(await found("person=%25")).toEqual([]);
+    // by name: what was done to them as well, although no line holds the name
+    expect(await found("person=kari%20EXAMPLE")).toEqual([l.merge, l.fromDevice, l.own, l.revoke, l.disable, l.before]);
   });
   it("by text: action, name of the action, actor, target and detail", async () => {
     expect(await found("q=ÅS")).toEqual([l.own]);
@@ -132,7 +134,7 @@ describe("lines", () => {
 });
 
 describe("a large log", () => {
-  const N = 50_000;
+  const N = 100_000;
   const AT = T0 + 1_000_000;
   beforeAll(async () => {
     // three lines per millisecond: equal times
@@ -157,8 +159,8 @@ describe("a large log", () => {
       if (!j.next_before) break;
       before = `&before=${j.next_before}`;
     }
-    expect(n).toBe(100);
-    expect(seen.size).toBe(100);
+    expect(n).toBe(200);
+    expect(seen.size).toBe(200);
   });
   it("counts to a limit", async () => {
     const j = await audit(`from=${AT}&limit=5`);
@@ -166,7 +168,7 @@ describe("a large log", () => {
   });
   it("answers every filter in under a second", async () => {
     const queries = ["", `from=${AT}&to=${AT + 100}`, "action=device.revoke", "action=device.revoke,account.disable", "action=account.sync_request,account.disable",
-      `account=${acc}`, "person=bulk7@", "person=example", "q=revoke", "q=nothing-matches-this", `from=${AT}&q=bulk299`, `action=device.revoke&person=bulk0@&q=t0`];
+      `account=${acc}`, "person=bulk7@", "person=example", "person=kari%20example", "person=nobody%20by%20this%20name", "q=revoke", "q=nothing-matches-this", `from=${AT}&q=bulk299`, `action=device.revoke&person=bulk0@&q=t0`];
     for (const q of queries) {
       const s = auditQuery(new URL(`https://example.org/x?${q}`));
       const t = Date.now();
@@ -177,6 +179,8 @@ describe("a large log", () => {
       console.log(`PLAN [${q}] page read ${r.meta.rows_read}, count read ${c.meta.rows_read}, ${ms} ms :: ${plan.results.map((x) => x.detail).join(" | ")}`);
       expect((await call(`/app/api/admin/audit?${q}`, { as: ADMIN })).status, q).toBe(200);
       expect(ms, q).toBeLessThan(2000);
+      // a name few lines are about is found through the indexes, not by reading the whole log
+      if (/^person=(kari|nobody)/.test(q)) expect(r.meta.rows_read, q).toBeLessThan(20_000);
     }
   });
 });

@@ -1,7 +1,7 @@
-import { useRef, useState } from "preact/hooks";
+import { useRef } from "preact/hooks";
 import { exactTime } from "../../format";
 import { Email } from "../../email";
-import { AccountPicker, ListFoot, SearchBox, useList } from "../../list";
+import { ListFoot, SearchBox, useList } from "../../list";
 import { remote, useAsync } from "../../store";
 import type { AuditActions, AuditEntry, AuditFilter } from "../../adminapi/audit";
 import { Empty, ErrorBox, Loading, PageHead, Spinner, Time } from "../../ui";
@@ -66,7 +66,7 @@ export function Audit() {
       <div class="filters">
         <SearchBox label="Search the log" value={f.q} onInput={(q) => setF({ q })} />
         <label>
-          Person (part of an address)
+          Person (name or email)
           <input class="input" type="text" maxLength={100} autocomplete="off" spellcheck={false} value={f.person} onInput={(e) => setF({ person: (e.target as HTMLInputElement).value })} />
         </label>
         <label>
@@ -95,7 +95,7 @@ export function Audit() {
       <div class="filtermore">
         {actions.data && <ActionFilter list={actions.data} chosen={chosen} onChange={(a) => setF({ action: a.join(",") })} />}
         {actions.error && <ErrorBox error={actions.error} retry={actions.reload} what="The list of actions could not be loaded" />}
-        <AccountFilter id={f.account} onPick={(account) => setF({ account })} />
+        {f.account && <AccountFilter id={f.account} onClear={() => setF({ account: "" })} />}
       </div>
       <p class="row small" role="status">
         <span class="muted">Showing {RANGES.find(([v]) => v === f.range)![2]}.</span>
@@ -228,26 +228,17 @@ function ActionFilter({ list, chosen, onChange }: { list: AuditActions; chosen: 
   );
 }
 
-function AccountFilter({ id, onPick }: { id: string; onPick: (id: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const acc = useAsync(async () => (id ? (await adm().account(id)).name : null), [id]);
-  if (id)
-    return (
-      <p class="picked">
-        <span>
-          Account: <strong>{acc.data ?? (acc.loading ? "…" : "one that no longer exists")}</strong>
-        </span>
-        <button type="button" class="btn sm" onClick={() => onPick("")}>
-          Any account
-        </button>
-      </p>
-    );
+/** Set by "What happened" on a person's page, or by a name in a line: says so, with the way out. */
+function AccountFilter({ id, onClear }: { id: string; onClear: () => void }) {
+  const acc = useAsync(async () => (await adm().account(id)).name, [id]);
   return (
-    <details class="actionfilter" open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
-      <summary>
-        Account: <strong>Any</strong>
-      </summary>
-      {open && <AccountPicker onPick={(a) => (setOpen(false), onPick(a.id))} />}
-    </details>
+    <p class="picked">
+      <span>
+        Account: <strong>{acc.data ?? (acc.loading ? "…" : "one that no longer exists")}</strong>
+      </span>
+      <button type="button" class="btn sm" onClick={onClear}>
+        Any account
+      </button>
+    </p>
   );
 }

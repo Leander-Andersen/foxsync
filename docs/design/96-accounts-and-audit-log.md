@@ -22,16 +22,19 @@ actions; lines written with their own SQL are checked by a test. An action that 
 
 - `account`: what was done to it, its addresses, computers, profiles, keys and accounts merged into it, and what was
   done from them.
-- `person`: part of the actor or target, and the same as `account` for every account with a matching address.
+- `person`: part of the actor or target, and the same as `account` for every account with a matching name or address.
+  The actors and targets that hold the text are found by going through the different values in their indexes, so a
+  person few lines are about is found without reading the whole log.
 - `total` is counted up to 10,000 (`total_more`).
 
 What is read for a page (D1 bills rows read; measured with 50,000 lines):
 
 | Filter | Lines read |
 |---|---|
-| none, action, account, person that matches many | about one page (and the count, up to 10,000 or the matches) |
+| none, action, account | about one page (and the count, up to 10,000 or the matches) |
 | time range | the lines in the range |
-| text search, or a person that matches few, without an action or account | every line in the time range, up to the whole log |
+| person (100,000 lines) | the matching lines and the different actors and targets (about 7,000 read, 20 ms); a text that is in most lines: twice the log, 0.3 s |
+| text search without an action or account | every line in the time range, up to the whole log |
 
 The pages should therefore start with the last 90 days.
 
