@@ -15,6 +15,7 @@ export const AREAS = {
 type Def = { area: keyof typeof AREAS; label: string };
 
 export const ACTIONS = {
+  "account.delete": { area: "accounts", label: "Account deleted" },
   "account.disable": { area: "accounts", label: "Account disabled" },
   "account.enable": { area: "accounts", label: "Account enabled" },
   "account.merge": { area: "accounts", label: "Accounts merged" },

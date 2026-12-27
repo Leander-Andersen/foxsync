@@ -81,3 +81,26 @@ label.field.admin-pick { display: none; }
   .filters > label, .filters .searchbox { flex-basis: 100%; max-width: none; }
   .filters .input, .actionfilter > summary { min-height: 44px; }
 }
+
+/* deleting an account */
+.delete-confirm { max-width: 44rem; }
+.delete-confirm h3, [data-testid="login-list"] h3 { margin: 0 0 var(--s1); font-size: 1rem; }
+.delete-confirm ul { margin: 0; padding-left: 1.2em; }
+.delete-confirm ul.plain { padding-left: 0; list-style: none; }
+.delete-confirm label.field { margin-bottom: 0; }
+.deletion-steps { list-style: none; margin: 0; padding: 0; }
+.deletion-steps li { display: flex; gap: var(--s3); align-items: flex-start; padding: var(--s1) 0; }
+.deletion-steps .mark { flex: none; width: 20px; height: 20px; display: grid; place-items: center; }
+.deletion-steps li.todo .mark { border: 2px solid var(--border); border-radius: 50%; width: 14px; height: 14px; margin: 3px; }
+.deletion-steps li.now .mark:empty { border: 2px solid var(--accent); border-radius: 50%; width: 14px; height: 14px; margin: 3px; }
+.deletion-steps .mark svg { width: 18px; height: 18px; color: var(--ok); }
+.deletion-steps li.todo { color: var(--muted); }
+.deletion-steps li.now { font-weight: 500; }
+.deletion-list { list-style: none; margin: 0; padding: 0; }
+.deletion-list + p, section.block + p.muted { margin-top: var(--s3); }
+.deletion-list li + li { border-top: 1px solid var(--border); }
+.deletion-list a { display: flex; flex-direction: column; gap: var(--s1); padding: var(--s3) var(--s4); color: var(--text); text-decoration: none; }
+.deletion-list a:hover { background: var(--surface-2); }
+@media (max-width: 640px) {
+  .delete-confirm .btn, [data-testid="delete-account"] .btn, [data-testid="login-list"] .btn { min-height: 44px; }
+}

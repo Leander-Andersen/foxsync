@@ -9,6 +9,7 @@ import { Banner, ConfirmDialog, Crumbs, ErrorBox, Loading, PageHead, Pill, Time,
 import { KeyId } from "../Account";
 import { AccountState } from "./Accounts";
 import { MergeDialog } from "./Merge";
+import { DeleteAccount } from "./Deletion";
 
 const adm = () => remote().admin;
 
@@ -114,6 +115,8 @@ export function AccountDetail({ id }: { id: string }) {
   const [dlg, setDlg] = useState<null | "merge" | "disable">(null);
   const [revoke, setRevoke] = useState<AdminAccount["devices"][number] | null>(null);
   const [detach, setDetach] = useState<string | null>(null);
+  // the address detached last, when it is an administrator all the same
+  const [stillAdmin, setStillAdmin] = useState<{ account: string; email: string } | null>(null);
   const [resetKey, setResetKey] = useState<string | null>(null);
   const [email, setEmail] = useState("");
   const act = useAction();
@@ -191,6 +194,13 @@ export function AccountDetail({ id }: { id: string }) {
           <h2>Emails</h2>
           <span class="sub">Each one signs in to this account</span>
         </header>
+        {stillAdmin?.account === a.id && (
+          <div data-testid="still-admin">
+            <Banner level="warn" title={`${stillAdmin.email} is still an administrator`}>
+              Administrator rights go by address, so detaching it took none away. Remove them under <a href="#/admin/admins">Admins</a>; an administrator set in the server's configuration is taken out of BOOTSTRAP_ADMINS there.
+            </Banner>
+          </div>
+        )}
         <div class="card pad">
           <ul class="plain">
             {a.identities.map((i) => (
@@ -322,6 +332,8 @@ export function AccountDetail({ id }: { id: string }) {
         </div>
       </section>
 
+      <DeleteAccount accountId={a.id} />
+
       {resetKey && (
         <ConfirmDialog
           title="Reset this key's check value?"
@@ -360,7 +372,8 @@ export function AccountDetail({ id }: { id: string }) {
           danger
           onClose={() => setDetach(null)}
           onConfirm={async () => {
-            await adm().detachEmail(a.id, detach);
+            const r = await adm().detachEmail(a.id, detach);
+            setStillAdmin(r.still_admin ? { account: a.id, email: detach } : null);
             toast(`${detach} detached.`);
             q.reload();
           }}

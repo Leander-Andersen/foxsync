@@ -16,10 +16,12 @@ export type CommitResult =
   | { status: "ok"; id: string }
   | { status: "conflict"; head: string | null }
   | { status: "manifest_missing" }
+  // the account of the profile is being deleted (accountDelete.ts)
+  | { status: "gone" }
   // the account would exceed DEFAULT_QUOTA_SNAPSHOT_ROWS reference rows (profiles.ts maps this to quotaExceeded)
   | { status: "snapshot_rows_exceeded"; limit: number; used: number };
 
-export type SetHeadResult = { status: "ok"; head: string } | { status: "unknown_snapshot" };
+export type SetHeadResult = { status: "ok"; head: string } | { status: "unknown_snapshot" } | { status: "gone" };
 
 const BLOB_CHUNK = 1000;
 const BATCH_STMTS = 40;
@@ -37,7 +39,11 @@ export class ProfileDO extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    const sql = ctx.storage.sql;
+    this.createTables();
+  }
+
+  private createTables(): void {
+    const sql = this.ctx.storage.sql;
     sql.exec("CREATE TABLE IF NOT EXISTS heads (layer TEXT PRIMARY KEY, snapshot_id TEXT NOT NULL)");
     // cur_for says which snapshot the cur rows of a layer belong to; when it is not the head (first commit
     // after the upgrade, rollback) the set is rebuilt from D1.
@@ -102,6 +108,7 @@ export class ProfileDO extends DurableObject<Env> {
 
   commit(input: CommitInput): Promise<CommitResult> {
     return this.serial(async () => {
+      if (await this.ctx.storage.get("purged")) return { status: "gone" };
       // D1 is the truth (PF-5): it is written before the DO moves its own head, and readers use it. Read it on EVERY
       // commit, not only on a mismatch: after a crash between the two writes the DO is behind, and a commit on the
       // stale base would otherwise be accepted and fork the newer head away.
@@ -179,9 +186,22 @@ export class ProfileDO extends DurableObject<Env> {
     });
   }
 
+  /**
+   * The account is being deleted (accountDelete.ts): after any commit under way, drop everything and refuse from then
+   * on, so that nothing that was on its way writes rows again.
+   */
+  purge(): Promise<void> {
+    return this.serial(async () => {
+      await this.ctx.storage.deleteAll();
+      this.createTables();
+      await this.ctx.storage.put("purged", 1);
+    });
+  }
+
   /** Rollback / admin: point a layer's head at an existing snapshot of that layer. */
   setHead(profileId: string, layer: Layer, snapshotId: string): Promise<SetHeadResult> {
     return this.serial(async () => {
+      if (await this.ctx.storage.get("purged")) return { status: "gone" };
       await this.syncHead(profileId, layer); // a crashed earlier write is settled before this one
       const snap = await this.env.DB.prepare("SELECT 1 AS ok FROM snapshots WHERE id = ?1 AND profile_id = ?2 AND layer = ?3")
         .bind(snapshotId, profileId, layer)

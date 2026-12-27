@@ -246,7 +246,7 @@ async function register(env: Env, accountId: string, sent: Sent[], token: number
     // rows this account does not own yet, and may
     const newlyOwned = `b.id IN (${listed}) AND b.deleting = 0
        AND (b.created_at = ?3 OR b.id IN (${listed} WHERE json_extract(value, '$.mine') = 0))
-       AND EXISTS (SELECT 1 FROM accounts WHERE id = ?2)
+       AND EXISTS (SELECT 1 FROM accounts WHERE id = ?2 AND deleting_at IS NULL)
        AND NOT EXISTS (SELECT 1 FROM blob_owners o WHERE o.account_id = ?2 AND o.blob_id = b.id)`;
     const res = await env.DB.batch([
       env.DB.prepare(
