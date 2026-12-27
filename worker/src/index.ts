@@ -252,6 +252,12 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
         user = await resolveUser(req, env);
       }
     }
+    // An address does not belong in a path, where the request logs would keep it: the pages send "-" and name it in the body.
+    if (r.parts.includes(":email") && p.email === "-") {
+      const { email } = await readJson(req.clone() as Request);
+      if (typeof email !== "string") throw new HttpError(400, "invalid_email");
+      p.email = email;
+    }
     let acc = null as unknown as AccountInfo;
     if (r.scope === "user") acc = requireAccount(user);
     else if (r.scope === "admin") requireAdminUser(user);

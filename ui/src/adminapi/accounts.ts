@@ -111,7 +111,7 @@ export function accountsApi({ get, http }: Call): AccountsApi {
     async attachEmail(id, email) {
       await http("POST", A + `accounts/${enc(id)}/identities`, { email });
     },
-    detachEmail: (id, email) => http<{ login_list?: "leaving" | "needed" | "by_hand" | "no_list"; still_admin?: boolean }>("DELETE", A + `accounts/${enc(id)}/identities/${enc(email)}`),
+    detachEmail: (id, email) => http<{ login_list?: "leaving" | "needed" | "by_hand" | "no_list"; still_admin?: boolean }>("DELETE", A + `accounts/${enc(id)}/identities/-`, { email }),
     async merge(target, source, keepGroup, confirm) {
       await http("POST", A + `accounts/${enc(target)}/merge`, { source, v: 2, keep_group: keepGroup, ...confirm });
     },
@@ -129,10 +129,10 @@ export function accountsApi({ get, http }: Call): AccountsApi {
       return { rows: r.signups, next_cursor: r.next_cursor ?? null, total: r.total ?? r.signups.length };
     },
     async approveSignup(email, opts) {
-      await http("POST", A + `signups/${enc(email)}/approve`, opts);
+      await http("POST", A + "signups/-/approve", { ...opts, email });
     },
     async denySignup(email) {
-      await http("POST", A + `signups/${enc(email)}/deny`);
+      await http("POST", A + "signups/-/deny", { email });
     },
     async admins() {
       return (await get<{ admins: AdminEntry[] }>(A + "admins")).admins;
@@ -141,7 +141,7 @@ export function accountsApi({ get, http }: Call): AccountsApi {
       await http("POST", A + "admins", { email });
     },
     async removeAdmin(email) {
-      await http("DELETE", A + `admins/${enc(email)}`);
+      await http("DELETE", A + "admins/-", { email });
     },
   };
 }
