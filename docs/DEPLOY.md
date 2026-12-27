@@ -238,6 +238,14 @@ Only if the older Worker is to clean up again, and you accept that it does so by
 5. Loosen or tighten from there as you like. Going forward to 0.13 later brings the groups back, and the first change
    there writes the mark again. Before going back a second time, check that the row is there.
 
+## Going back to the previous Worker
+
+Roll back only when no deletion of an account is under way:
+`SELECT COUNT(*) FROM account_deletions WHERE state <> 'done'` must be 0 (D1 console of the database). What the older
+Worker would do to a half-deleted account, what to avoid if you rolled back all the same, and the ten-minute cron to
+delete under Settings, Triggers: DESIGN section 95, "Before rolling the Worker back". The same section of 93 covers a
+start over with a new key.
+
 ## Recommended Cloudflare WAF rate limits (0.7.1, you configure them)
 
 The Worker limits enrollment starts itself (10 pending per IPv4 address or IPv6 /64, 30 per /24 or /48), but the

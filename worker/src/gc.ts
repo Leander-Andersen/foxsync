@@ -4,7 +4,7 @@ import { pruneSnapshots } from "./prune";
 import { purgeDue } from "./purge";
 import { resumeStartOvers } from "./startover";
 import { STMTS_PER_BATCH } from "./limits";
-import { blobKey, step, ulid } from "./util";
+import { HttpError, blobKey, step, ulid } from "./util";
 
 export { foldAndDelete, pruneSnapshots };
 
@@ -135,7 +135,7 @@ export const FINISH_LEASE_MS = 15 * 60_000;
  * Only one finisher at a time: each takes the mark in D1 first and deletes only what it got. Without that, a second one
  * could delete the object again after the first removed the row and the same bytes were uploaded anew.
  */
-export async function finishBlobs(env: Env, ids: string[], hooks: GcHooks = {}): Promise<void> {
+export async function finishBlobs(env: Env, ids: string[], hooks: GcHooks = {}, giveBack = false): Promise<void> {
   if (ids.length === 0) return;
   const run = ulid();
   const now = Date.now();
@@ -147,7 +147,14 @@ export async function finishBlobs(env: Env, ids: string[], hooks: GcHooks = {}):
     .all<{ id: string }>();
   const mine = taken.results.map((r) => r.id);
   if (mine.length === 0) return;
-  await env.BLOBS.delete(mine.map((id) => blobKey(id)));
+  try {
+    await env.BLOBS.delete(mine.map((id) => blobKey(id)));
+  } catch (e) {
+    if (!giveBack) throw e;
+    // the call is over and failed: unmarked, the files can be uploaded again until the caller tries once more
+    await env.DB.prepare("UPDATE blobs SET deleting = 0, finisher = NULL, finish_until = NULL WHERE deleting = 1 AND finisher = ?1").bind(run).run();
+    throw new HttpError(503, "storage_unavailable");
+  }
   if (hooks.afterR2Delete) await hooks.afterR2Delete();
   await env.DB.batch([
     env.DB.prepare("DELETE FROM blobs WHERE deleting = 1 AND finisher = ?1 AND id IN (SELECT value FROM json_each(?2))").bind(run, JSON.stringify(mine)),

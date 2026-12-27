@@ -95,7 +95,11 @@ export async function putRetention(req: Request, env: Env, actor: string): Promi
     env,
     actor,
     (l) => {
-      for (const id of overrides.keys()) if (!l.meta.has(id)) throw new HttpError(404, "account_not_found");
+      for (const id of overrides.keys()) {
+        const m = l.meta.get(id);
+        if (!m) throw new HttpError(404, "account_not_found");
+        if (m.deleting) throw new HttpError(409, "account_deleting");
+      }
       return { kind: "retention", def, overrides };
     },
     {

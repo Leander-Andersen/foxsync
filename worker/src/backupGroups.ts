@@ -3,6 +3,7 @@
 // Every change goes one way: read the settings, work out the settings as they would be (retentionSettings.apply), and
 // write the difference. A change that deletes more is refused until it is asked for with accept_deletions and the
 // `confirm` of what was shown, waits a day during which the old rules go on (waiting.ts), and can be taken back then.
+import { asAdmin } from "./admins";
 import type { AuditAction } from "./auditActions";
 import { REV_SQL } from "./fold";
 import { loadData, planOne, planned } from "./prune";
@@ -160,9 +161,10 @@ const bumpStmt = (env: Env, rev: string, now: number) =>
      ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
   ).bind(String((Number(rev) || 0) + 1), now);
 
-async function writeBatch(env: Env, rev: string, stmts: D1PreparedStatement[]): Promise<void> {
+/** `actor` is an address, from an administrator's computer with "device:" before it; rights are checked in the batch. */
+async function writeBatch(env: Env, actor: string, rev: string, stmts: D1PreparedStatement[]): Promise<void> {
   try {
-    await guardedBatch(env, [guard(env, `${REV_SQL} = ?1`, rev), bumpStmt(env, rev, Date.now()), ...stmts]);
+    await asAdmin(env, { email: actor.replace(/^device:/, "") }, [guard(env, `${REV_SQL} = ?1`, rev), bumpStmt(env, rev, Date.now()), ...stmts]);
   } catch (e) {
     if (e instanceof HttpError && e.code === "conflict_retry") throw new HttpError(409, "changed_meanwhile");
     throw e;
@@ -176,6 +178,12 @@ async function deletesMore(env: Env, l: Loaded, after: Settings, cmp: Comparison
   // before (ISO weeks cross months). So the stored versions are asked.
   const n = await countMore(env, l, after, cmp);
   return n === null ? "unchecked" : n > 0 ? "versions" : null;
+}
+
+/** What a change touches. An account that is being deleted is none of its business any more. */
+function compared(l: Loaded, after: Settings): Comparison {
+  const cmp = compare(l.settings, after);
+  return { ...cmp, affected: cmp.affected.filter((id) => !l.meta.get(id)?.deleting) };
 }
 
 const concerned = (cmp: Comparison) => (cmp.orphans ? [...cmp.affected, ""] : cmp.affected);
@@ -194,6 +202,7 @@ async function countMore(env: Env, l: Loaded, after: Settings, cmp: Comparison):
  * now. An account that is starting over is counted like any other: it is pruned again when that is done.
  */
 async function countAccount(env: Env, l: Loaded, after: Settings, id: string): Promise<{ versions: number; new_versions: number; bytes: number; new_profiles: number; new_bytes: number }> {
+  if (l.meta.get(id)?.deleting) return { versions: 0, new_versions: 0, bytes: 0, new_profiles: 0, new_bytes: 0 };
   const data = await loadData(env, id);
   const before = planOne(data, l.settings, id, false);
   const now = new Set(planned(before));
@@ -264,7 +273,7 @@ export async function saveChange(
   const l = await loadForChange(env);
   const built = await build(l);
   const after = "after" in built ? built.after : apply(l.settings, built);
-  const cmp = compare(l.settings, after);
+  const cmp = compared(l, after);
   const why = await deletesMore(env, l, after, cmp);
   if (why && o.ask) askFirst(o, l.rev, why, cmp.affected.length, await countMore(env, l, after, cmp));
   const now = Date.now();
@@ -280,7 +289,7 @@ export async function saveChange(
   } else if (after.groups.size > 0) stmts.push(rulesMarkStmt(env, now));
   if (o.also) stmts.push(...(await o.also(now)));
   stmts.push(auditStmt(env, actor, o.action, o.target, { ...o.detail, accounts: cmp.affected.length, deletes_more: why !== null }));
-  await writeBatch(env, l.rev, stmts);
+  await writeBatch(env, actor, l.rev, stmts);
   return { affected: cmp.affected.length, hold_until: until, change_id: changeId };
 }
 
@@ -459,11 +468,13 @@ async function membersChange(env: Env, l: Loaded, id: string, body: Body): Promi
   if (addA.some((x) => remA.includes(x)) || addP.some((x) => remP.includes(x))) bad("invalid_ids");
   if (body.clear_own !== undefined && typeof body.clear_own !== "boolean") bad("invalid_clear_own");
   for (const a of addA) {
-    if (!l.meta.has(a)) throw new HttpError(404, "account_not_found");
+    const m = l.meta.get(a);
+    if (!m) throw new HttpError(404, "account_not_found");
+    if (m.deleting) throw new HttpError(409, "account_deleting");
   }
   for (const a of remA) if (l.settings.accounts.get(a)?.group !== id) throw new HttpError(404, "not_a_member");
   for (const p of remP) if (l.settings.profiles.get(p)?.group !== id) throw new HttpError(404, "not_a_member");
-  const { results } = await env.DB.prepare("SELECT id, account_id FROM profiles WHERE account_id IS NOT NULL AND id IN (SELECT value FROM json_each(?1))")
+  const { results } = await env.DB.prepare("SELECT p.id AS id, p.account_id AS account_id FROM profiles p JOIN accounts a ON a.id = p.account_id AND a.deleting_at IS NULL WHERE p.id IN (SELECT value FROM json_each(?1))")
     .bind(JSON.stringify(addP))
     .all<{ id: string; account_id: string }>();
   if (results.length !== addP.length) throw new HttpError(404, "profile_not_found");
@@ -505,7 +516,7 @@ export async function preview(req: Request, env: Env): Promise<Response> {
   const l = await loadForChange(env);
   const after = apply(l.settings, await anyChange(env, l, body.change as Body));
   if (body.accounts === undefined) {
-    const cmp = compare(l.settings, after);
+    const cmp = compared(l, after);
     const versions = await countMore(env, l, after, cmp);
     return json({
       affected: cmp.affected,
@@ -536,8 +547,9 @@ async function groupJson(env: Env, where: string, binds: unknown[], tail: string
   const { results } = await env.DB.prepare(
     `SELECT g.id AS id, g.name AS name, ${RULE_KEYS.map((k) => `g.${k} AS ${k}`).join(", ")}, g.storage_limit_bytes AS limit_bytes, g.updated_at AS version, g.updated_by AS updated_by,
             ${foldSql("g.name")} AS sort_name,
-            (SELECT COUNT(*) FROM accounts a WHERE a.backup_group_id = g.id) AS accounts,
-            (SELECT COUNT(*) FROM backup_group_profiles m JOIN profiles p ON p.id = m.profile_id AND p.deleted_at IS NULL WHERE m.group_id = g.id) AS profiles
+            (SELECT COUNT(*) FROM accounts a WHERE a.backup_group_id = g.id AND a.deleting_at IS NULL) AS accounts,
+            (SELECT COUNT(*) FROM backup_group_profiles m JOIN profiles p ON p.id = m.profile_id AND p.deleted_at IS NULL
+              JOIN accounts a ON a.id = p.account_id AND a.deleting_at IS NULL WHERE m.group_id = g.id) AS profiles
        FROM backup_groups g ${where} ${tail}`,
   )
     .bind(...binds)
@@ -723,7 +735,7 @@ export async function listMembers(env: Env, url: URL, rawId: string): Promise<Re
   const q = parsePage(url, { max: 200, dflt: 50 }).q;
   const binds: unknown[] = [id];
   if (kind === "account") {
-    const cond = ["a.backup_group_id = ?1", ...searchCond(q, ["a.name"], "a.id", binds)];
+    const cond = ["a.backup_group_id = ?1", "a.deleting_at IS NULL", ...searchCond(q, ["a.name"], "a.id", binds)];
     const r = await paged(
       env,
       url,
@@ -740,7 +752,7 @@ export async function listMembers(env: Env, url: URL, rawId: string): Promise<Re
     });
   }
   if (kind !== "profile") bad("invalid_kind");
-  const cond = ["m.group_id = ?1", "p.deleted_at IS NULL", ...searchCond(q, ["p.name", "a.name"], "a.id", binds)];
+  const cond = ["m.group_id = ?1", "p.deleted_at IS NULL", "a.deleting_at IS NULL", ...searchCond(q, ["p.name", "a.name"], "a.id", binds)];
   const r = await paged(
     env,
     url,
@@ -760,7 +772,7 @@ export async function listMembers(env: Env, url: URL, rawId: string): Promise<Re
 /** GET .../backup/accounts?q=: accounts to put in a group. */
 export async function searchAccounts(env: Env, url: URL): Promise<Response> {
   const binds: unknown[] = [];
-  const cond = searchCond(parsePage(url, { max: 200, dflt: 50 }).q, ["a.name"], "a.id", binds);
+  const cond = ["a.deleting_at IS NULL", ...searchCond(parsePage(url, { max: 200, dflt: 50 }).q, ["a.name"], "a.id", binds)];
   const r = await paged(env, url, `SELECT a.id AS id, a.name AS name, a.backup_group_id AS group_id, EXISTS (SELECT 1 FROM account_retention o WHERE o.account_id = a.id) AS own_values, ${foldSql("a.name")} AS k FROM accounts a`, cond, binds, { type: "string" });
   const emails = await emailsOf(env, r.rows.map((x) => x.id as string));
   return json({
@@ -776,7 +788,7 @@ const PROFILE_SELECT = (k: string) =>
   `SELECT p.id AS id, p.name AS name, p.family AS family, a.id AS account_id, a.name AS account_name,
           (SELECT COUNT(*) FROM snapshots s WHERE s.profile_id = p.id) AS versions,
           (SELECT MAX(s.created_at) FROM snapshots s WHERE s.profile_id = p.id) AS last_commit_at, ${k} AS k
-     FROM profiles p JOIN accounts a ON a.id = p.account_id LEFT JOIN backup_group_profiles m ON m.profile_id = p.id`;
+     FROM profiles p JOIN accounts a ON a.id = p.account_id AND a.deleting_at IS NULL LEFT JOIN backup_group_profiles m ON m.profile_id = p.id`;
 
 function profileJson(s: Settings, r: Record<string, unknown>, emails: Map<string, string[]>) {
   const acc = r.account_id as string;

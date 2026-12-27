@@ -15,6 +15,7 @@ export const AREAS = {
 type Def = { area: keyof typeof AREAS; label: string };
 
 export const ACTIONS = {
+  "account.delete": { area: "accounts", label: "Account deleted" },
   "account.disable": { area: "accounts", label: "Account disabled" },
   "account.enable": { area: "accounts", label: "Account enabled" },
   "account.merge": { area: "accounts", label: "Accounts merged" },
@@ -30,10 +31,15 @@ export const ACTIONS = {
 
   "account.sync_request": { area: "computers", label: "Sync asked for" },
   "account.sync_settings": { area: "computers", label: "Sync settings changed" },
+  "device.allow": { area: "computers", label: "Blocked computer let in" },
+  "device.block": { area: "computers", label: "Computer blocked" },
   "device.leave": { area: "computers", label: "Computer disconnected itself" },
+  "device.matches_block": { area: "computers", label: "Connected computer looks like a blocked one" },
   "device.revoke": { area: "computers", label: "Computer removed" },
+  "device.unblock": { area: "computers", label: "Computer unblocked" },
   "enrollment.approve": { area: "computers", label: "Computer connected" },
   "enrollment.bad_code": { area: "computers", label: "Wrong connection code typed" },
+  "enrollment.blocked": { area: "computers", label: "Blocked computer turned away" },
   "enrollment.deny": { area: "computers", label: "Connection refused" },
 
   "profile.delete": { area: "backup", label: "Profile deleted" },

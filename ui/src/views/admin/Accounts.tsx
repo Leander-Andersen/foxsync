@@ -1,6 +1,7 @@
 import { bytes } from "../../format";
 import { quotaBytes } from "../../errors";
 import { Email } from "../../email";
+import { DeletionsLink } from "./Deletion";
 import { ListFoot, SearchBox, useList } from "../../list";
 import { remote } from "../../store";
 import type { AccountSort, AccountState, AdminAccountRow } from "../../adminapi/accounts";
@@ -54,6 +55,7 @@ export function Accounts() {
   return (
     <>
       <PageHead title="Accounts" sub="Every account on this server. Metadata only: contents are end-to-end encrypted.">
+        <DeletionsLink />
         <button class="btn" onClick={list.reload} disabled={list.loading}>
           {list.loading && <Spinner label="Loading" />} Refresh
         </button>

@@ -43,6 +43,9 @@ type APIError struct {
 	Head   *string // set on 409 commit conflicts
 	Retry  int     // interval hint on 428
 
+	// 403 denied: "blocked" when an administrator blocked this computer.
+	Reason string
+
 	// 426 agent_too_old: the oldest agent version the server accepts uploads from (DESIGN section 58).
 	MinVersion string
 
@@ -269,12 +272,15 @@ func parseErr(status int, data []byte) *APIError {
 		RetryAfter int    `json:"retry_after"`
 
 		MinVersion string `json:"min_version"`
-
+		Reason     string `json:"reason"`
 		Versions *int   `json:"versions"`
 		Confirm  string `json:"confirm"`
 	}
 	_ = json.Unmarshal(data, &e)
 	ae := &APIError{Status: status, Code: e.Error, Retry: e.Interval}
+	if e.Error == "denied" && e.Reason == "blocked" {
+		ae.Reason = e.Reason
+	}
 	if e.Error == "quota_exceeded" && len(e.Quota) <= 32 {
 		ae.Quota, ae.Limit, ae.Used, ae.RetryAfter = e.Quota, e.Limit, e.Used, e.RetryAfter
 	}
@@ -474,6 +480,8 @@ type EnrollStart struct {
 	VerifyURL  string `json:"verify_url"`
 	Interval   int    `json:"interval"`
 	ExpiresIn  int    `json:"expires_in"`
+	// HWSalt is what the hardware values are hashed with; "" when the server cannot block computers.
+	HWSalt string `json:"hw_salt"`
 }
 
 func (c *Client) StartEnroll(ctx context.Context, name, pubkey string) (*EnrollStart, error) {
@@ -545,6 +553,8 @@ type Me struct {
 		Name      string `json:"name"`
 		Pubkey    string `json:"pubkey"`
 		CreatedAt int64  `json:"created_at"`
+		// HWMissing: the server has nothing usable of this computer's hardware.
+		HWMissing bool `json:"hw_missing"`
 	} `json:"device"`
 	Account struct {
 		ID           string   `json:"id"`
@@ -556,6 +566,8 @@ type Me struct {
 		UnverifiedKeyIDs []string `json:"unverified_key_ids"`
 		// Endorsements are proofs, made by devices holding two keys, that one key vouches for another (DESIGN section 31).
 		Endorsements []Endorsement `json:"endorsements"`
+		// HWSalt: see EnrollStart.HWSalt.
+		HWSalt string `json:"hw_salt"`
 	} `json:"account"`
 	Keys []WrappedKey `json:"keys"`
 }

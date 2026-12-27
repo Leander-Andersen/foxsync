@@ -55,6 +55,8 @@ export interface DeviceInfo {
   /** when this device last finished a sync cycle (its own report) */
   last_sync_at?: number | null;
   revoked_at: number | null;
+  /** an administrator blocked it (0.13): it cannot be connected again */
+  blocked?: boolean;
   /** the agent version this computer reported on its last request (null: older than 0.11 or never) */
   agent_version?: string | null;
   agent_version_at?: number | null;
@@ -95,6 +97,10 @@ export interface EnrollPreview {
   /** two letters, null when the server could not tell */
   country: string | null;
   fingerprint: string;
+  /** an administrator blocked this computer: it was turned away */
+  blocked?: boolean;
+  /** why blocks may not catch this one: they do not work now, or the computer sent nothing to check */
+  warning?: "blocks_off" | "no_hardware" | null;
 }
 export interface AccountSummary {
   id: string;
@@ -240,6 +246,8 @@ export interface OnboardInfo {
   fingerprint?: string;
   device_name?: string;
   message?: string;
+  /** denied because an administrator blocked this computer */
+  blocked?: boolean;
   /** keys the server offered while this computer waits for its first key; the owner confirms the check code */
   pending_keys?: PendingKey[];
 }

@@ -14,6 +14,9 @@ CREATE TABLE account_deletions (
   requested_at  INTEGER NOT NULL,
   not_before    INTEGER NOT NULL DEFAULT 0,
   lease_until   INTEGER,
+  tries         INTEGER NOT NULL DEFAULT 0,  -- failures in a row
+  next_at       INTEGER,                     -- after a failure: not tried by the cron before this
+  tried_at      INTEGER,
   error_code    TEXT,
   finished_at   INTEGER
 );

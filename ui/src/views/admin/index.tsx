@@ -7,6 +7,9 @@ import { Accounts } from "./Accounts";
 import { Admins } from "./Admins";
 import { Audit } from "./Audit";
 import { Codes } from "./Codes";
+import { Deletions } from "./Deletion";
+import { DeviceDetail } from "./DeviceDetail";
+import { DeviceRefused } from "./DeviceRefused";
 import { Devices } from "./Devices";
 import { Invites } from "./Invites";
 import { Mail } from "./Mail";
@@ -38,7 +41,7 @@ const MENU: { heading: string; items: Item[] }[] = [
   {
     heading: "Computers",
     items: [
-      { page: "devices", label: "Devices", hidden: true },
+      { page: "devices", label: "Devices" },
       { page: "enrollments", label: "Pending codes" },
       { page: "updates", label: "Updates" },
     ],
@@ -78,7 +81,8 @@ export function Admin({ parts }: { parts: string[] }) {
   }, [old]);
   return (
     <div class="admin">
-      <AdminNav page={page} />
+      {/* the deletions belong to Accounts */}
+      <AdminNav page={page === "deletions" ? "accounts" : page} />
       <div class="admin-page">
         <View page={page} id={parts[2]} />
       </div>
@@ -142,6 +146,8 @@ function View({ page, id }: { page: string; id: string | undefined }) {
   switch (page) {
     case "accounts":
       return id ? <AccountDetail id={id} /> : <Accounts />;
+    case "deletions":
+      return <Deletions id={id} />;
     case "invites":
       return <Invites />;
     case "signups":
@@ -149,7 +155,7 @@ function View({ page, id }: { page: string; id: string | undefined }) {
     case "admins":
       return <Admins />;
     case "devices":
-      return <Devices />;
+      return id === "refused" ? <DeviceRefused /> : id ? <DeviceDetail id={id} /> : <Devices />;
     case "enrollments":
       return <Codes />;
     case "updates":

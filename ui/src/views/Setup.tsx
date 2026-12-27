@@ -312,13 +312,19 @@ function EnrollStep({ st, reload }: { st: SetupState; reload: () => Promise<void
   if (ob.state === "denied" || ob.state === "expired" || ob.state === "error")
     return (
       <>
-        <h2>{ob.state === "denied" ? "The request was denied" : ob.state === "expired" ? "The code expired" : "Something went wrong"}</h2>
+        <h2>{ob.blocked ? "This computer is blocked" : ob.state === "denied" ? "The request was denied" : ob.state === "expired" ? "The code expired" : "Something went wrong"}</h2>
         <Banner level={ob.state === "error" ? "bad" : "warn"} title={ob.message ?? "Enrollment did not finish."}>
-          Nothing was changed on this computer. You can get a new code and try again.
+          {ob.blocked ? (
+            <>
+              Nothing was changed on this computer. Ask your administrator{ob.user_code && <>, and give them the code <strong class="mono">{ob.user_code}</strong> and the time</>}. When they have let it in, get a new code.
+            </>
+          ) : (
+            "Nothing was changed on this computer. You can get a new code and try again."
+          )}
         </Banner>
         {a.error && <ErrorBox error={a.error} />}
         <div class="row">
-          <button class="btn primary big" disabled={a.busy} onClick={start}>
+          <button class={"btn big" + (ob.blocked ? "" : " primary")} disabled={a.busy} onClick={start}>
             Get a new code
           </button>
           {goBack}

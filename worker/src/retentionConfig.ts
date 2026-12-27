@@ -60,6 +60,8 @@ export interface AccountMeta {
   used_bytes: number;
   /** being deleted, or starting over with a new key: nothing of it is pruned meanwhile */
   frozen: boolean;
+  /** being deleted: left out of lists, previews and changes */
+  deleting: boolean;
 }
 export interface Loaded {
   settings: Settings;
@@ -73,7 +75,7 @@ export function settingsStmts(env: Env, accountId: string | null): D1PreparedSta
   return [
     env.DB.prepare(`SELECT ${RULE_KEYS.join(", ")}, storage_limit_bytes FROM retention_settings WHERE id = 1`),
     env.DB.prepare(`SELECT id, name, ${RULE_KEYS.join(", ")}, storage_limit_bytes, updated_at FROM backup_groups`),
-    q(`SELECT id, name, used_bytes, quota_bytes, backup_group_id, prune_hold_until,
+    q(`SELECT id, name, used_bytes, quota_bytes, backup_group_id, prune_hold_until, deleting_at IS NOT NULL AS deleting,
               (deleting_at IS NOT NULL OR EXISTS (SELECT 1 FROM key_resets k WHERE k.account_id = accounts.id)) AS frozen
          FROM accounts WHERE ${mine("id")}`),
     q(`SELECT account_id, ${RULE_KEYS.join(", ")} FROM account_retention WHERE ${mine("account_id")}`),
@@ -109,7 +111,7 @@ export function parseSettings(results: D1Result[]): Loaded {
       ),
       profiles: new Map(p!.map((r) => [r.profile_id as string, { group: r.group_id as string, account: (r.account_id as string | null) ?? "" }])),
     },
-    meta: new Map(a!.map((r) => [r.id as string, { name: r.name as string, used_bytes: r.used_bytes as number, frozen: !!r.frozen }])),
+    meta: new Map(a!.map((r) => [r.id as string, { name: r.name as string, used_bytes: r.used_bytes as number, frozen: !!r.frozen, deleting: !!r.deleting }])),
   };
 }
 
