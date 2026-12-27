@@ -1,4 +1,4 @@
-"""A signed release used the way a person uses it, with pauses, while Microsoft Defender watches: does normal use set it
+r"""A signed release used the way a person uses it, with pauses, while Microsoft Defender watches: does normal use set it
 off, or only many scripted starts? Run elevated through run.py --careful <folder>.
 
   <folder>\old   manifest.json, .sig and both Windows programs of the released version a person has
