@@ -1521,7 +1521,7 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 	}
 	url := srv.URL()
 	// lets `foxsync gui` and the tray reuse this server instead of starting another one
-	_ = st.SaveUISession(state.UISession{URL: url, PID: os.Getpid()})
+	_ = st.SaveUISession(state.UISession{URL: url, PID: os.Getpid(), Starter: platform.Starter(exePath)})
 	defer func() {
 		if !srv.KeepSession() { // after an update restart the successor owns the file
 			st.ClearUISession(os.Getpid())
