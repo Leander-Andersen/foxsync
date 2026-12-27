@@ -63,10 +63,29 @@ export function whyNotBlockable(d: AdminDeviceDetail): string {
 const needsKey = (d: AdminDeviceDetail) => d.blockable === "no_settings_key" || d.blockable === "invalid_settings_key";
 export { needsKey };
 
+function OnlyKey({ checked, onChange }: { checked: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <div data-testid="only-key">
+      <Banner level="bad" title="This may be the only computer with the key of this account.">
+        Without the recovery key, nobody can open the synced profiles after you remove it. Ask the person to save the recovery key first (foxsync on that computer, Account).
+        <label class="pick-row warn-row">
+          <input type="checkbox" checked={checked} onChange={(e) => onChange((e.target as HTMLInputElement).checked)} />
+          <span>The person has the recovery key, or does not need the synced copy.</span>
+        </label>
+      </Banner>
+    </div>
+  );
+}
+
 export function RevokeDialog({ d, onClose, onDone }: { d: AdminDevice; onClose: () => void; onDone: () => void }) {
   const a = useAction();
   const [round, setRound] = useState(0);
   const [sure, setSure] = useState(false);
+  const det = useAsync(() => remote().admin.device(d.id), [d.id]);
+  // unknown counts as "maybe the only one"
+  const only = det.data ? !!det.data.only_key : !!det.error;
+  const [keySaved, setKeySaved] = useState(false);
+  const held = (!det.data && !det.error) || (d.own_account && !sure) || (only && !keySaved);
   return (
     <Dialog
       title={`Revoke "${d.name}"?`}
@@ -76,7 +95,7 @@ export function RevokeDialog({ d, onClose, onDone }: { d: AdminDevice; onClose: 
           <button class="btn" onClick={onClose} disabled={a.busy}>
             Cancel
           </button>
-          {d.own_account && !sure ? (
+          {held ? (
             <button class="btn" disabled>
               Hold to revoke
             </button>
@@ -112,6 +131,7 @@ export function RevokeDialog({ d, onClose, onDone }: { d: AdminDevice; onClose: 
           </span>
         </label>
       )}
+      {only && <OnlyKey checked={keySaved} onChange={setKeySaved} />}
       {a.error && <ErrorBox error={a.error} what="Could not revoke" />}
     </Dialog>
   );
@@ -150,6 +170,7 @@ export function BlockDialog({ id, onClose, onDone }: { id: string; onClose: () =
   const [also, setAlso] = useState<Set<string>>(new Set());
   const [reason, setReason] = useState("");
   const [sure, setSure] = useState(false);
+  const [keySaved, setKeySaved] = useState(false);
   useEffect(() => {
     // ticked from the start: the other systems of the same computer in the same account
     if (d) setAlso(new Set(d.same.filter((s) => s.match && !s.blocked && s.account.id === d.account.id).map((s) => s.id)));
@@ -186,12 +207,13 @@ export function BlockDialog({ id, onClose, onDone }: { id: string; onClose: () =
           <button class="btn" onClick={onClose} disabled={a.busy}>
             {why ? "Close" : "Cancel"}
           </button>
-          {d && !why && (!own || sure ? <HoldButton key={round} label="Hold to block" busyLabel="Blocking…" onDone={block} /> : <button class="btn" disabled>Hold to block</button>)}
+          {d && !why && ((!own || sure) && (!d.only_key || keySaved) ? <HoldButton key={round} label="Hold to block" busyLabel="Blocking…" onDone={block} /> : <button class="btn" disabled>Hold to block</button>)}
         </>
       }
     >
       {!d && !det.error && <Loading />}
       {det.error && <ErrorBox error={det.error} retry={det.reload} />}
+      {d && !why && d.only_key && <OnlyKey checked={keySaved} onChange={setKeySaved} />}
       {d && why && (
         <Banner level="info" title="This computer cannot be blocked">
           {why} You can revoke it. It can ask to connect again, and someone has to approve that.

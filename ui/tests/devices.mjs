@@ -133,6 +133,7 @@ for (const width of [1280, 360]) {
     await button.waitFor();
     if (!(await button.isDisabled())) return "can be held without the tick";
     await dialog(page).getByRole("checkbox", { name: /your own account/ }).check();
+    await tickOnlyKey(page);
     await page.waitForTimeout(100);
     if (await dialog(page).getByRole("button", { name: "Hold to block" }).isDisabled()) return "still off after the tick";
     await page.keyboard.press("Escape");
@@ -147,11 +148,19 @@ for (const width of [1280, 360]) {
   await page.context().close();
 }
 
+/** The second tick, when the computer may be the only one with its account's key (the dialog knows once it has loaded). */
+async function tickOnlyKey(page) {
+  await dialog(page).getByRole("button", { name: "Hold to block" }).waitFor();
+  const box = dialog(page).getByTestId("only-key").getByRole("checkbox");
+  if (await box.count()) await box.check();
+}
+
 await step("block by holding the button with the keyboard", async () => {
   const page = await open(1280);
   await go(page, "admin/devices/" + BOB);
   await page.getByRole("button", { name: "Block…", exact: true }).click();
   await dialog(page).getByRole("textbox", { name: /Reason/ }).fill("left the company");
+  await tickOnlyKey(page);
   await hold(page, dialog(page).getByRole("button", { name: "Hold to block" }));
   await page.getByText("Blocked: it cannot be connected again").waitFor();
   await page.context().close();

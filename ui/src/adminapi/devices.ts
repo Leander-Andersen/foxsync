@@ -76,6 +76,8 @@ export interface SameDevice extends AdminDevice {
 }
 
 export interface AdminDeviceDetail extends AdminDevice {
+  /** no other computer of the account has shown that it holds its key (an older server: absent) */
+  only_key?: boolean;
   parts: { nic: number; disk: number; board: number };
   blockable: "ok" | "no_hardware_id" | "too_few_parts" | Blocking;
   blocking: Blocking;
