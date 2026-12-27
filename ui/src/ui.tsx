@@ -580,3 +580,14 @@ export function RefreshBar({ onRefresh, loading, updatedAt, label = "Refresh" }:
     </span>
   );
 }
+
+/** The one line about personal data, on the website's sign-up and account pages. */
+export function PrivacyLine() {
+  return (
+    <p class="muted small">
+      <a href="https://github.com/Leander-Andersen/foxsync/blob/main/docs/PRIVACY.md" target="_blank" rel="noopener noreferrer">
+        Privacy: what a foxsync server stores about invitations and mail
+      </a>
+    </p>
+  );
+}

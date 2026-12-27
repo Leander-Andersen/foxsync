@@ -25,17 +25,23 @@ function (`clean`) checks every value before a command or header is built from i
 ### Queue (`worker/src/mailQueue.ts`, over `invites`)
 `queued` -> `sending` (claimed by one `UPDATE ... RETURNING`, under a lease) -> `sent` or `failed`. Each server answer is
 written down before the next mail starts.
-- A refusal for the moment (4xx) or a broken connection: again after 10 minutes, 1 hour, 6 hours, then `failed`.
+- A refusal for the moment (4xx), or a connection that breaks while a mail is under way: again after 10 minutes,
+  1 hour, 6 hours, then `failed`.
 - 5xx for one address: `failed` at once. A refused sign-in or sender stops the whole queue until the settings are saved
   or a test works.
-- Limits per minute, hour and day (20, 200, 500), counted over every try.
+- A failure before the first mail of a connection (name, port, time-out, certificate, no STARTTLS, a greeting or
+  sign-in refused for the moment) is the server's fault: the queue is **held**, 10 minutes, 30 minutes, then an hour
+  at a time, one try each, and no mail loses a try. It goes on by itself; saving the settings, a test that arrives or
+  "Try now" start at once.
+- Limits per minute, hour and day (20, 200, 500) count every mail handed to the server, the test mail too, in a table
+  of its own (`mail_sends`, times only, a day), so that replacing or repeating an invitation does not reset them.
 - **Twice is possible** when the Worker stops or the connection breaks after the server took a mail and before that is
   written down. The row is tried again after 10 minutes, within the same number of tries.
 
 ### The page (`ui/src/views/admin/Mail.tsx`)
 One form; a saved password is never shown, only replaced. Changing server, port or user name makes the field required
 again, and a test mail can only be sent with what is saved. A stopped queue says why, with "Test and start again";
-saving also starts it. Removing is a hold button. `agent/scripts/e2e-mail.sh` runs it against the local Worker.
+saving also starts it. A held queue says why and when the next try is. Removing is a hold button. `agent/scripts/e2e-mail.sh` runs it against the local Worker.
 
 Provider help (checked 2026-12-26): Google needs an app password
 (https://support.google.com/accounts/answer/185833, https://knowledge.workspace.google.com/admin/gmail/send-email-from-a-printer-scanner-or-app);

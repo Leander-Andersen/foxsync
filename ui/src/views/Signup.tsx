@@ -1,6 +1,6 @@
 import { remote, toast } from "../store";
 import type { Session } from "../types";
-import { Banner, ErrorBox, IconFox, PageHead, SignOut, Spinner, useAction } from "../ui";
+import { Banner, ErrorBox, IconFox, PageHead, PrivacyLine, SignOut, Spinner, useAction } from "../ui";
 
 /** Shown to a signed-in identity that has no (usable) account: ask for access, or see why it is blocked. */
 export function SignupPanel({ session, reload }: { session: Session; reload: () => void }) {
@@ -66,6 +66,7 @@ export function SignupPanel({ session, reload }: { session: Session; reload: () 
           {a.error && <ErrorBox error={a.error} what="Could not send the request" />}
         </div>
       )}
+      <PrivacyLine />
     </>
   );
 }
