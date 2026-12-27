@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { gcBlobs } from "../../src/gc";
 import { ADMIN, baseEnv, call, enrollDevice, freshEmail, jsonOf, randHex, type Dev, type TestEnv } from "./helpers";
 
@@ -143,6 +143,61 @@ describe("interrupted uploads", () => {
     expect(await stored(id)).toEqual(d2);
     expect(await row(id)).toEqual({ deleting: 0, owners: 1 });
   });
+
+  // Both draws fall in the same millisecond of the minute: only their fractions differ.
+  for (const route of ["single", "bundle"]) {
+    it(`two uploads whose draws nearly agree are still told apart (${route})`, async () => {
+      const [first, second] = [await device(), await device()];
+      const id = randHex();
+      const d2 = bytes();
+      const now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+      let draws = 0;
+      const random = vi.spyOn(Math, "random").mockImplementation(() => 0.5 + ++draws * 1e-7);
+      try {
+        // right before the first upload's registration writes: the bundle's second batch once its object is there
+        let batches = 0;
+        const e = hooked(async (op) => {
+          if (op !== "batch" || !(await env.BLOBS.head(keyOf(id)))) return;
+          if (++batches === (route === "single" ? 1 : 2)) expect((await single(second, id, d2)).status).toBe(201);
+        });
+        if (route === "single") expect((await single(first, id, bytes(), e)).status).toBe(409);
+        else expect(await statuses(await bundle(first, frames([[id, bytes()]]), e))).toEqual(["refused"]);
+      } finally {
+        clock.mockRestore();
+        random.mockRestore();
+      }
+      expect(await stored(id)).toEqual(d2);
+      expect(await row(id)).toEqual({ deleting: 0, owners: 1 });
+    });
+  }
+
+  // The first upload has taken the row and has not written yet; the second takes it over and finishes. The first must
+  // not replace what is now registered.
+  for (const [route, row0] of [["single", "row"], ["single", "no row"], ["bundle", "row"], ["bundle", "no row"]]) {
+    it(`an upload that was overtaken does not replace the registered object (${route}, ${row0} before)`, async () => {
+      const [first, second] = [await device(), await device()];
+      const id = randHex();
+      if (row0 === "row") await abandoned(id);
+      else await env.BLOBS.put(keyOf(id), bytes());
+      const d2 = bytes();
+      let taken = false;
+      let done = false;
+      const e = hooked(async (op, sql) => {
+        if (taken && !done) {
+          done = true;
+          expect((await single(second, id, d2)).status).toBe(201);
+        }
+        // takeBlob: the next call of this upload is the first one with the row in place
+        if (op === "run" && sql.startsWith("INSERT INTO blobs")) taken = true;
+      });
+      if (route === "single") expect((await single(first, id, bytes(), e)).status).toBe(409);
+      else expect(await statuses(await bundle(first, frames([[id, bytes()]]), e))).toEqual(["refused"]);
+      expect(done).toBe(true);
+      expect(await stored(id)).toEqual(d2);
+      expect(await row(id)).toEqual({ deleting: 0, owners: 1 });
+    });
+  }
 });
 
 describe("broken bundles", () => {
