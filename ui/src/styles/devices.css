@@ -24,3 +24,4 @@ table.t.devices td.act-cell .row { flex-wrap: wrap; justify-content: flex-end; }
 table.t.devices td .mono { white-space: nowrap; }
 .history li.between { justify-content: space-between; }
 .mono.nowrap { white-space: nowrap; }
+.howsure > summary { cursor: pointer; padding: var(--s1) 0; min-height: 32px; }
