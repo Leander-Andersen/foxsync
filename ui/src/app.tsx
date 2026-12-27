@@ -22,6 +22,7 @@ import { Profile } from "./views/Profile";
 import { Settings } from "./views/Settings";
 import { Setup } from "./views/Setup";
 import { Uninstall } from "./views/Uninstall";
+import { ConnectTo } from "./views/ConnectTo";
 
 export function App({ config }: { config: UiConfig }) {
   if (config.mode === "local") return <LocalGate config={config} />;
@@ -82,6 +83,8 @@ function LocalGate({ config }: { config: UiConfig }) {
       </div>
     );
   const s = st.data!;
+  if (route.parts[0] === "connect-to") // a foxsync:// link, or a start without an own copy
+    return <ConnectTo server={route.query.get("server") ?? ""} bad={route.query.has("bad")} />;
   if (route.parts[0] === "uninstall") // also for a computer that was never set up (Windows Settings > Apps opens this)
     return (
       <div class="main">

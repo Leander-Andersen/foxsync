@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds, signs and (optionally) uploads an agent release.
-#   bash agent/scripts/release.sh <version> [--skip-ui] [--upload | --upload-local <persist-dir>]
+#   bash agent/scripts/release.sh <version> [--skip-ui] [--no-installers] [--upload | --upload-local <persist-dir>]
 #
 # 1. make ui + make cross with -X main.version=<version> (static linux amd64/arm64/armv7 and windows amd64 binaries)
 # 2. writes dist/agent/manifest.json  {"version","files":{"foxsync-linux-<arch>":{"sha256","size"},"foxsync-windows-amd64.exe":{...},"foxsyncw-windows-amd64.exe":{...}},"published_at"}
@@ -8,9 +8,13 @@
 #    ~/.config/foxsync-release/signing.pem; refused when group/other can read it) -> manifest.json.sig
 #    (base64 of the raw signature), and verifies it against agent/internal/release/pubkey.pem; then the Linux-only
 #    manifest-linux.json (+ .sig) that 0.10.x agents are served (linux-manifest.sh)
+#    Then the installers (DESIGN section 102; installers.sh): the MSI, the three .debs and the signed installers.json,
+#    from exactly the files of step 2. Needs wixl and msitools. --no-installers leaves them out, for tests only.
 # 4. prints the wrangler commands that publish it to R2 (the EU bucket). It runs them ONLY with
 #    --upload (remote, the real bucket). --upload-local <dir> uploads into a local wrangler state
-#    (for tests). Environment: SOURCE_DATE_EPOCH fixes published_at.
+#    (for tests). The upload order: programs, installers, installers.json.sig, installers.json, then the manifests, the
+#    legacy agent/manifest.json last, so that nothing is named before it is there. A build x.y.z-b.N writes only below
+#    agent/x.y.z-b.N/. Times (published_at, those inside the installers) are the commit's; SOURCE_DATE_EPOCH overrides.
 # --skip-ui: reuse the committed embedded GUI instead of rebuilding it (npm ci); for tests only.
 #
 # Update control (DESIGN section 49):
@@ -36,12 +40,13 @@ BUCKET="${FOXSYNC_BUCKET:-foxsync-blobs}"
 export PATH="$HOME/.local/go/bin:$PATH"
 
 VERSION="${1:-}"; [ $# -gt 0 ] && shift
-MODE=print; LOCAL=""; SKIPUI=0; PRINTMIN=0; MINFLAG="${MIN_VERSION:-}"
+MODE=print; LOCAL=""; SKIPUI=0; INSTALLERS=1; PRINTMIN=0; MINFLAG="${MIN_VERSION:-}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --upload) MODE=remote ;;
     --upload-local) MODE=local; LOCAL="${2:?--upload-local needs a directory}"; shift ;;
     --skip-ui) SKIPUI=1 ;;
+    --no-installers) INSTALLERS=0 ;;
     --min-version) MINFLAG="${2:?--min-version needs a version or none}"; shift ;;
     --print-min-version) PRINTMIN=1 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
@@ -51,6 +56,7 @@ done
 die() { echo "release: $*" >&2; exit 1; }
 printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' || die "usage: release.sh <version, e.g. 0.3.0> [--skip-ui] [--upload | --upload-local <dir>]"
 VRE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
+{ [ "$INSTALLERS" = 1 ] || [ "$MODE" != remote ]; } || die "--no-installers is for tests: a release that is uploaded has its installers"
 { [ -z "$MINFLAG" ] || [ "$MINFLAG" = none ] || printf '%s' "$MINFLAG" | grep -Eq "$VRE"; } || die "bad --min-version / MIN_VERSION"
 
 # what computers will run is exactly a commit, never replaces an earlier version, and has no known hole that it reaches
@@ -86,6 +92,14 @@ case "$(cd "$(dirname "$KEY")" && pwd -P)/" in "$REPO"/*) die "the signing key m
 [ "$(openssl pkey -in "$KEY" -pubout 2>/dev/null)" = "$(openssl pkey -pubin -in "$PUB" -pubout 2>/dev/null)" ] || die "$KEY does not match $PUB"
 
 command -v go >/dev/null || die "go not found"
+# before an hour of building: the installers can be made of this version, with the tools that are here
+if [ "$INSTALLERS" = 1 ]; then
+  python3 -I "$REPO/packaging/versions.py" "$VERSION" >/dev/null || die "no installers for version $VERSION"
+  for t in wixl msibuild msiinfo msiextract dpkg-deb; do command -v "$t" >/dev/null || die "$t is missing (apt install wixl msitools dpkg)"; done
+fi
+# one time for everything in the release, from the commit, so that the same commit gives the same files
+if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then SOURCE_DATE_EPOCH="$(git -C "$REPO" log -1 --format=%ct 2>/dev/null || true)"; fi
+[ -z "$SOURCE_DATE_EPOCH" ] || export SOURCE_DATE_EPOCH
 if [ "$SKIPUI" = 0 ]; then make -C "$AGENT" ui; fi
 rm -rf "$AGENT/bin/foxsync-linux-"* "$AGENT/bin/foxsync-windows-amd64.exe" "$AGENT/bin/foxsyncw-windows-amd64.exe"
 # the Windows programs' version resource (DESIGN section 90): for this version only, so it is removed again, also after
@@ -124,6 +138,7 @@ openssl pkeyutl -verify -rawin -pubin -inkey "$PUB" -in "$OUT/manifest.json" -si
 rm -f "$OUT/manifest.sig.bin"
 bash "$H/linux-manifest.sh" "$OUT" "$KEY" "$PUB"   # what 0.10.x agents are served (they refuse the Windows file names)
 echo "built and signed $VERSION (signature verified against $PUB; floor ${MIN_VERSION:-none})"
+if [ "$INSTALLERS" = 1 ]; then bash "$H/installers.sh" "$OUT/$VERSION" "$VERSION" "$KEY" "$PUB" || die "no installers, no release"; fi
 # the server policy, signed with the same key; the file next to the policy is what the Worker bundles and serves
 # the policy the committed signature covers: the policy file as of the last commit that touched the .sig
 PREVPOL=""
@@ -143,10 +158,17 @@ put() { # key file content-type
 CMDS="$(
   for arch in amd64 arm64 armv7; do put "agent/$VERSION/foxsync-linux-$arch" "$OUT/$VERSION/foxsync-linux-$arch" application/octet-stream; done
   for f in foxsync-windows-amd64.exe foxsyncw-windows-amd64.exe; do put "agent/$VERSION/$f" "$OUT/$VERSION/$f" application/octet-stream; done
-  put "agent/$VERSION/manifest.json.sig" "$OUT/manifest.json.sig" text/plain
-  put "agent/$VERSION/manifest.json" "$OUT/manifest.json" application/json
+  if [ "$INSTALLERS" = 1 ]; then
+    for f in "foxsync-$VERSION.msi" "foxsync_${VERSION}_amd64.deb" "foxsync_${VERSION}_arm64.deb" "foxsync_${VERSION}_armhf.deb"; do
+      put "agent/$VERSION/$f" "$OUT/$VERSION/$f" application/octet-stream
+    done
+    put "agent/$VERSION/installers.json.sig" "$OUT/$VERSION/installers.json.sig" text/plain
+    put "agent/$VERSION/installers.json" "$OUT/$VERSION/installers.json" application/json
+  fi
   put "agent/$VERSION/manifest-linux.json.sig" "$OUT/manifest-linux.json.sig" text/plain
   put "agent/$VERSION/manifest-linux.json" "$OUT/manifest-linux.json" application/json
+  put "agent/$VERSION/manifest.json.sig" "$OUT/manifest.json.sig" text/plain
+  put "agent/$VERSION/manifest.json" "$OUT/manifest.json" application/json
   case "$VERSION" in
     *-*) ;; # a test build never becomes the legacy "latest": the administrator picks it as the update target
     # the legacy manifest is what 0.10.x agents fall back to, so it carries only the Linux files they accept

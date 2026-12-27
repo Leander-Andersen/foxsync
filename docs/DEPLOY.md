@@ -132,13 +132,15 @@ install, and agents refuse to self-update (they log why). The next step ends tha
 1. `FOXSYNC_SIGNING_KEY` defaults to `~/.config/foxsync-release/signing.pem` (must be mode 0600).
 2. `bash agent/scripts/release.sh 0.3.3`
    It builds the GUI and the three static binaries with that version, writes
-   `agent/dist/agent/manifest.json`, signs it, verifies the signature against `pubkey.pem`, and
-   PRINTS the upload commands. It does not upload.
+   `agent/dist/agent/manifest.json`, signs it, verifies the signature against `pubkey.pem`, builds, checks and
+   signs the installers (the MSI and three .debs; needs `apt install wixl msitools`), and PRINTS the upload
+   commands. It does not upload.
 3. Keep `agent/dist/agent/` for every release you ship (it holds that version's manifest and
    signature, which you need for a rollback, step 14).
 4. Upload. Either run the printed `npx wrangler r2 object put ... --remote` commands from
-   `worker/` yourself, or `bash agent/scripts/release.sh 0.3.3 --upload`. The order is: the three
-   binaries, then `manifest.json.sig`, then `manifest.json`. Since 0.7.1 the Worker verifies the signature of
+   `worker/` yourself, or `bash agent/scripts/release.sh 0.3.3 --upload`. The order is: the
+   programs, the installers, `installers.json.sig`, `installers.json`, then the manifests with
+   `agent/manifest.json` last. Since 0.7.1 the Worker verifies the signature of
    `agent/manifest.json` against the bundled key before it serves anything under `/agent/`, so for the second
    between the last two uploads (old manifest, new signature) it answers 503 `release_unverified`; that is expected.
 5. Check:
@@ -173,6 +175,25 @@ install, and agents refuse to self-update (they log why). The next step ends tha
      GUI refuses a fingerprint that does not match the key the server lists, which would mean the
      server swapped the key; do not override that. Or
    - on the new device: `foxsync unlock --recovery-key <key>`.
+
+### Installers (from the first release built with them)
+
+A person downloads a file under Computers instead of running the command. For many computers, Admin, **Installers**
+(or `foxsync admin installers`) shows the files with the commands for this server:
+
+- **Installing with Intune or any other management tool? Use the MSI.** The .exe is for one person who opens it
+  themselves: started by such a tool it would install for the wrong user.
+- **Windows:** `msiexec /i foxsync-<version>.msi /qn SERVER=https://your.server`, or the policy value `ServerUrl`
+  (text) in `HKLM\Software\Policies\foxsync`. `msiexec /x foxsync-<version>.msi /qn` removes the starter only: each
+  person's own copy stays and goes on syncing until it is removed as that person
+  (`"%LOCALAPPDATA%\foxsync\foxsync.exe" uninstall --yes`).
+- **Debian and Ubuntu:** `apt install ./foxsync_<version>_amd64.deb`; the server's address for everybody is one line in
+  `/etc/foxsync/server`.
+- Every person still opens foxsync, connects the computer, saves or receives the key and chooses what to sync.
+- AppLocker's usual rules block programs in a person's folder, and Smart App Control does not start unknown programs
+  (the files are not code-signed).
+- **Intune and other management tools:** upload the MSI with the argument `SERVER=https://your.server`. Intune is not
+  yet tested.
 
 ## 12. Connect Workers Builds (optional, later)
 

@@ -2,15 +2,19 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 
 	"foxsync/internal/engine"
 	"foxsync/internal/localui"
+	"foxsync/internal/platform"
 	"foxsync/internal/state"
 	"foxsync/internal/uninstall"
 )
+
+var errStarter = errors.New("this foxsync is installed for the whole computer; it is updated and removed there (apt, or Apps in Windows)")
 
 // foxsync uninstall [--forget] [--yes] [--dry-run]; --window (Windows Settings > Apps) opens the page that does it.
 func cmdUninstall(ctx context.Context, st *state.State, args []string, in io.Reader, out io.Writer) error {
@@ -23,6 +27,9 @@ func cmdUninstall(ctx context.Context, st *state.State, args []string, in io.Rea
 		return err
 	} else if len(pos) > 0 {
 		return usageErr("uninstall takes no arguments")
+	}
+	if platform.Starter(exePath) {
+		return errStarter
 	}
 	if *window {
 		if _, err := localui.EnsureServer(ctx, st, exePath); err != nil {

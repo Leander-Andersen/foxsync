@@ -93,6 +93,8 @@ export function Setup({ onFinished }: { onFinished: () => void }) {
   }
   // asked once, when the computer is connected and unlocked, before the profiles (DESIGN section 101)
   body = <DiagGate on={stage === "profiles" || stage === "done"}>{body}</DiagGate>;
+  // which server this is, on every step until the computer is set up (the first step is where it is typed)
+  const serverHost = stage === "server" || stage === "done" ? "" : hostOf(st.onboarding.server || st.server);
   return (
     <div class="wizard">
       <div class="wizard-head">
@@ -109,11 +111,24 @@ export function Setup({ onFinished }: { onFinished: () => void }) {
           </li>
         ))}
       </ol>
+      {serverHost && (
+        <p class="small muted wrapany" data-testid="setup-server">
+          Server: <strong class="mono">{serverHost}</strong>
+        </p>
+      )}
       <div class="card pad stack wizard-body" data-step={stage || "done"}>
         {body}
       </div>
     </div>
   );
+}
+
+function hostOf(address: string): string {
+  try {
+    return new URL(address).host;
+  } catch {
+    return address;
+  }
 }
 
 // ---- 1. connect ----
@@ -134,18 +149,22 @@ function ServerStep({ st, reload, onBack }: { st: SetupState; reload: () => Prom
   return (
     <>
       <h2>Where is your foxsync server?</h2>
-      <p>Enter the address you were given, for example <code>https://foxsync.example.com</code>.</p>
+      {!st.server_fixed && (
+        <p>Enter the address you were given, for example <code>https://foxsync.example.com</code>.</p>
+      )}
       <label class="field">
         Server address
         <input
           class="input mono"
           value={server}
+          disabled={st.server_fixed}
           autofocus
           spellcheck={false}
           placeholder="https://foxsync.example.com"
           onInput={(e) => setServer((e.target as HTMLInputElement).value)}
           onKeyDown={(e) => e.key === "Enter" && server.trim() && !a.busy && go()}
         />
+        {st.server_fixed && <span class="small muted" data-testid="server-fixed">Set by your administrator</span>}
       </label>
       {a.error && <ErrorBox error={a.error} what="Could not use that address" />}
       {!onBack && ob.state === "error" && <Banner level="bad" title={ob.message ?? "Could not reach the server."} />}

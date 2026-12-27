@@ -92,6 +92,8 @@ type AdminDeviceList struct {
 // AdminDeviceDetail is GET /api/admin/devices/:id.
 type AdminDeviceDetail struct {
 	AdminDevice
+	// OnlyKey: no other computer of its account has shown that it holds its key (an older server sends nothing).
+	OnlyKey   bool           `json:"only_key,omitempty"`
 	Parts     map[string]int `json:"parts"`
 	Blockable string         `json:"blockable"`
 	Same      []AdminDevice  `json:"same"`

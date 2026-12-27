@@ -1,7 +1,7 @@
 import { ENROLL_CODE_MINUTES } from "../format";
 import type { ComponentChildren } from "preact";
 import { backend, isLocal } from "../store";
-import { InstallCommands } from "../ui";
+import { InstallCommands } from "./Install";
 
 function Step({ n, title, children, action }: { n: number; title: string; children?: ComponentChildren; action?: ComponentChildren }) {
   return (

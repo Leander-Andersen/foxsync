@@ -13,6 +13,7 @@ import { ensureSchema } from "./schema";
 import { installScript, releasePubkeyFor } from "./install";
 import { doctorPowerShell, doctorShell } from "./doctor";
 import { installPowerShell } from "./installps";
+import { serveSetup } from "./setupFiles";
 import { JOBS_CRON, runJobs } from "./jobs";
 import * as K from "./keys";
 import { register as accountRoutes } from "./routes/accounts";
@@ -228,6 +229,11 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
       if (req.method !== "GET" && req.method !== "HEAD") throw new HttpError(405, "method_not_allowed");
       return serveApp({ req, env, url });
     }
+  }
+  // installers for a person's browser (DESIGN section 102.6): below /agent/, so no login, like the programs themselves
+  if (path.startsWith("/agent/setup/")) {
+    if (req.method !== "GET" && req.method !== "HEAD") throw new HttpError(405, "method_not_allowed");
+    return serveSetup(env, req);
   }
   if (path.startsWith("/agent/")) {
     if (req.method !== "GET") throw new HttpError(405, "method_not_allowed");

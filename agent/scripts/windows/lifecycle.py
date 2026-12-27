@@ -163,6 +163,28 @@ def install():
     return ps("irm %s/install.ps1 | iex" % SERVER, 300)
 
 
+def defender():
+    rc, out = ps("$s = Get-MpComputerStatus; $p = Get-MpPreference; @{ on = ($s.AMServiceEnabled -and $s.RealTimeProtectionEnabled "
+                   "-and $s.BehaviorMonitorEnabled); mode = [string]$s.AMRunningMode; signatures = $s.AntivirusSignatureVersion; "
+                   "cloud = $p.MAPSReporting; exclusions = @(@($p.ExclusionPath) + @($p.ExclusionProcess) + @($p.ExclusionExtension) "
+                   "| Where-Object { $_ }) } | ConvertTo-Json -Compress")
+    return json.loads(out)
+
+
+FINDINGS = "1006,1007,1008,1015,1016,1017,1018,1019,1116,1117,1118,1119"
+CLOUD_RULE = "2010"   # the cloud judged something new on this computer and sent a rule for it
+
+
+def found(since, ids=FINDINGS):
+    """What Defender detected or did since then, from its event log."""
+    rc, out = ps("Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; "
+                   "StartTime = [DateTimeOffset]::FromUnixTimeSeconds(%d).LocalDateTime; "
+                   "Id = %s } -ErrorAction SilentlyContinue | "
+                   "Sort-Object TimeCreated | ForEach-Object { '{0} {1} {2}' -f $_.TimeCreated.ToUniversalTime().ToString('HH:mm:ss'), "
+                   "$_.Id, ($_.Message -replace '\\s+', ' ') }" % (since, ids))
+    return [l for l in out.splitlines() if l.strip()]
+
+
 def account_is_free():
     present = [x for x, there in (("folder " + DIR, os.path.exists(DIR)), ("folder " + DATA, os.path.exists(DATA)),
                                   ("Run key", reg(RUNKEY, "foxsync tray")), ("task", task_xml()), ("old task", task_xml("foxsync"))) if there]
