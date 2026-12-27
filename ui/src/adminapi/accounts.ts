@@ -66,7 +66,8 @@ export interface AccountsApi {
   account(id: string): Promise<AdminAccount>;
   setDisabled(id: string, disabled: boolean): Promise<void>;
   attachEmail(id: string, email: string): Promise<void>;
-  detachEmail(id: string, email: string): Promise<void>;
+  /** still_admin: administrator rights go by address, so detaching takes none away */
+  detachEmail(id: string, email: string): Promise<{ still_admin?: boolean }>;
   merge(target: string, source: string): Promise<void>;
   /** per-account update channel for testing; null = follow the server */
   setAccountChannel(id: string, channel: UpdateChannel | null): Promise<void>;
@@ -101,9 +102,7 @@ export function accountsApi({ get, http }: Call): AccountsApi {
     async attachEmail(id, email) {
       await http("POST", A + `accounts/${enc(id)}/identities`, { email });
     },
-    async detachEmail(id, email) {
-      await http("DELETE", A + `accounts/${enc(id)}/identities/${enc(email)}`);
-    },
+    detachEmail: (id, email) => http<{ still_admin?: boolean }>("DELETE", A + `accounts/${enc(id)}/identities/${enc(email)}`),
     async merge(target, source) {
       await http("POST", A + `accounts/${enc(target)}/merge`, { source });
     },

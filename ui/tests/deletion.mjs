@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -102,7 +103,7 @@ await both("04-form-typed", "accounts/" + alex, async (p) => {
   if (await button(p).isDisabled()) throw new Error("the button stays off");
 });
 await both("05-own-account", "accounts/" + own, async (p) => {
-  await sees(p, "This is your own account.");
+  await sees(p, "This is your own account");
   if (await section(p).getByRole("button", { name: "Delete this account…" }).count()) throw new Error("the delete button is there");
 });
 
@@ -123,12 +124,28 @@ await both("09-delete-refused-by-the-server", "accounts/" + alex, async (p) => {
   await sees(p, "not one of this account's addresses");
 });
 
-await both("20-form-earlier-address", "accounts/" + alex, async (p) => {
+// From here on the server's own answers. An administrator's address is taken off Alex's account on the page: it keeps
+// its rights, the page says so, and the deletion form then names it as an earlier address.
+const post = (p, body) => fetch(SERVER + "/app/api/admin/" + p, { method: "POST", headers: { origin: SERVER, "content-type": "application/json" }, body: JSON.stringify(body) });
+const BEFORE = "alex.before@example.org";
+await post(`accounts/${alex}/identities`, { email: BEFORE });
+await post("admins", { email: BEFORE });
+await step("360px: detaching an administrator's address says that it stays one, and where to change that", async () => {
+  const p = pages[0][1];
+  await open(p, "accounts/" + alex);
+  await p.getByRole("region", { name: "Emails" }).locator("li", { hasText: BEFORE }).getByRole("button", { name: "Detach…" }).click();
+  await p.getByRole("button", { name: "Detach email" }).click();
+  await sees(p, BEFORE + " is still an administrator");
+  const href = await p.getByTestId("still-admin").getByRole("link", { name: "Admins" }).getAttribute("href");
+  if (href !== "#/admin/admins") return "the link goes to " + href;
+  return shot(p, 360, "20-still-admin");
+});
+await both("21-form-earlier-address", "accounts/" + alex, async (p) => {
   await openForm(p);
   await sees(p, "really this person's");
-  await sees(p, "alex.before@example.org");
+  await p.getByTestId("former-addresses").getByText(BEFORE).waitFor();
   await sees(p, "Copy the addresses");
-}, answer("/deletion-preview", { ...preview, former_addresses: ["alex.before@example.org"] }));
+});
 
 // the real thing, by keyboard only, at 360 px
 const [narrow, wide] = [pages[0][1], pages[1][1]];
@@ -167,6 +184,7 @@ await both("15-progress-failed", "deletions/" + id, async (p) => {
   await sees(p, "next after");
   await sees(p, "40 backup files still to be removed");
   await p.getByRole("button", { name: "Try again now" }).waitFor();
+  await sees(p, "waiting longer after each failure");
 }, answer("/deletions/", failed));
 const done = { ...running, state: "done", step: "sweep", name: null, list_pending: null, finished_at: Date.now() };
 await both("16-progress-done", "deletions/" + id, (p) => sees(p, "Removed: 2 email addresses, 3 computers"), answer("/deletions/", done));
@@ -183,6 +201,20 @@ await step("1280px: from Accounts to the list and into the deletion by keyboard"
   await wide.keyboard.press("Enter");
   await sees(wide, "It finishes by itself");
 });
+
+// A deletion that really fails (its note is broken on purpose, see e2e-deletionpages.sh): the server's words, not made up ones.
+if (E.DP_BREAK) {
+  const { deletion_id } = await (await post(`accounts/${shop}/delete`, { confirm: "shop.counter@example.org" })).json();
+  execFileSync("bash", [E.DP_BREAK, shop]);
+  await post(`deletions/${deletion_id}/run`, {});
+  await both("22-progress-failed-for-real", "deletions/" + deletion_id, async (p) => {
+    await sees(p, "It stopped at");
+    await sees(p, "The server had an error.");
+    await sees(p, "next after");
+    await sees(p, "waiting longer after each failure");
+    if (await p.getByText("continues every 10 minutes").count()) throw new Error("still says every 10 minutes");
+  });
+}
 
 await browser.close();
 console.log(`== ${pass} passed, ${fail} failed`);

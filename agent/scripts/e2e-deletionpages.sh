@@ -18,4 +18,11 @@ E2E_USER=alex.example@example.org enroll_with_approval $HOMEA DESKTOP > $SCR/enr
 FOXSYNC_HOME=$HOMEA $FS link default-release --new Work >/dev/null && FOXSYNC_HOME=$HOMEA $FS push >/dev/null || { echo "cannot sync"; exit 1; }
 ensure_account shop.counter@example.org "Shop counter" >/dev/null || exit 1
 
-DP_SERVER=$SERVER DP_SHOTS=$SHOTS node "$UI/tests/deletion.mjs"
+# break.sh <account id>: that account's deletion note becomes unreadable, so the server's next run of it really fails
+W="$(cd "$H/../../worker" && pwd)"
+cat > $SCR/break.sh <<SH
+cd "$W" && WRANGLER_SEND_METRICS=false node_modules/.bin/wrangler d1 execute DB --local --persist-to "$FOXSYNC_E2E_WRANGLER_STATE" \\
+  --command "UPDATE account_deletions SET ids = '{' WHERE account_id = '\$1'" >"$SCR/break.out" 2>&1
+SH
+
+DP_SERVER=$SERVER DP_SHOTS=$SHOTS DP_BREAK=$SCR/break.sh node "$UI/tests/deletion.mjs"

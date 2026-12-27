@@ -19,7 +19,7 @@ const deletedHere = new Map<string, string[]>();
 
 const REFUSED: Record<Refusal, { why: string; instead: preact.ComponentChildren }> = {
   own_account: {
-    why: "This is your own account.",
+    why: "This is your own account, or it had your address before.",
     instead: "Ask another administrator to delete it. To only stop syncing, remove your computers under Devices.",
   },
   bootstrap_admin: {
@@ -341,7 +341,10 @@ function Progress({ id }: { id: string }) {
               The server waits until {absTime(d.waits_until)} for requests that were already on their way. Then it checks once more and removes the account. It finishes by itself, at most 10 minutes after that; you can close this page.
             </p>
           ) : (
-            <p class="muted">You can close this page. The server continues every 10 minutes.</p>
+            <p class="muted" data-testid="deletion-goes-on">
+              You can close this page.{" "}
+              {d.state === "failed" ? "The server goes on by itself, waiting longer after each failure, up to 6 hours." : "The server continues every 10 minutes."}
+            </p>
           )}
           {d.step !== "blobs" && !!d.files_waiting && <p>{plural(d.files_waiting, "backup file")} still to be removed from the storage. The deletion is done only when they are gone.</p>}
           {!!d.list_pending && <p>{plural(d.list_pending, "address", "addresses")} that foxsync put on the login list still to be taken off.</p>}
