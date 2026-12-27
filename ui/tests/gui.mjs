@@ -168,8 +168,8 @@ await step("profile detail: layers, variants, history with a merge commit, inspe
   await local.getByRole("tab", { name: "Extensions" }).click();
   await local.getByRole("tab", { name: "Bookmarks" }).click();
   await local.getByText("Example", { exact: false }).first().waitFor();
-  await local.getByTestId("technical").locator("summary").first().click();
-  return (await text(local)).includes("Layer") && t.includes("machine-A") && t.includes("machine-B");
+  const open = await text(local); // the technical part is still open
+  return open.includes("Layer") && t.includes("machine-A") && t.includes("machine-B");
 });
 
 // ---- link local profiles

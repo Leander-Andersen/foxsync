@@ -278,7 +278,7 @@ export function Settings({ status }: { status: LocalStatus | null }) {
         </section>
       ) : (
         <p class="muted small" style="margin-top:var(--s5)">
-          What belongs to one computer (its updates, its trash, uninstalling) is in foxsync on that computer: {OPEN_APP}.
+          What belongs to one computer (its updates, its trash, a pause made on it, uninstalling) is in foxsync on that computer: {OPEN_APP}.
         </p>
       )}
 
