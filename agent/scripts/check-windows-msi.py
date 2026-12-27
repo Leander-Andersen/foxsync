@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """The MSI, really installed on a Windows test computer (DESIGN section 102.8). Run from Linux.
 
-  python3 -I agent/scripts/check-windows-msi.py --ssh-config <file> --host <alias> --old <dist/agent/A> --new <dist/agent/B>
+  python3 -I agent/scripts/check-windows-msi.py --ssh-config <file> --host <alias> --sign-key <sign.pem> A B C
 
---old and --new are folders of built releases (release.sh or installers.sh), B newer than A; take a b.N build and its
-release to try the harder pair. THIS CHANGES THE MACHINE: it installs for all users, upgrades without SERVER, tries the
-older one again (must be refused), uninstalls with msiexec /x and looks that nothing is left, with Microsoft Defender
-watching (scripts/windows/msi.py). It refuses to start where a foxsync MSI, or anything of one, is already there, and it
-never runs, writes or removes the foxsync of the account that runs it; it only looks that this one is as before.
-The account must be an administrator. --dry-run prepares and prints what would be sent, without connecting anywhere.
+A B C are folders of built releases, oldest first (dist/agent/<version> with its manifest.json and .sig), built with a
+THROWAWAY key whose private half is --sign-key: a release key is never taken to the test computer. Take b.1, b.2 and the
+finished version. THIS CHANGES THE MACHINE: it installs for all users, upgrades without SERVER, tries the older ones again
+(must be refused), repairs, uninstalls with msiexec /x and looks that nothing is left, with Microsoft Defender watching,
+and with a foxsync of the account's own against a local Worker that must stay as it was (scripts/windows/msi.py). It
+refuses to start where anything of a foxsync MSI is, or the account has a foxsync. Other accounts' foxsync is only read.
+The committed code of this branch goes to the computer first. --dry-run prints what would be expected, without connecting.
 Exit status 0 only when everything passed, 1 when a check failed, 2 when the run itself did not work.
 """
 import argparse, hashlib, json, os, shutil, subprocess, sys, tempfile, time
@@ -18,9 +19,10 @@ ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "packaging"))
 from versions import numbers  # noqa: E402
 
-REMOTE = r"C:\foxsync-test\msi"
+REMOTE = r"C:\foxsync-test\check"
+FILES = REMOTE + r"\msi"
 UPGRADE_CODE = "{6E81F985-8E6B-47E2-BDF0-3B04B89776D6}"
-SERVER = "https://msi-test.example.org"  # only written to the registry, never contacted
+SERVER = "http://127.0.0.1:8799"  # the local Worker on the test computer (lifecycle.py)
 
 
 def die(msg):
@@ -56,50 +58,64 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--ssh-config")
     ap.add_argument("--host")
-    ap.add_argument("--old", required=True)
-    ap.add_argument("--new", required=True)
+    ap.add_argument("--sign-key")
+    ap.add_argument("folders", nargs="+", metavar="release")
     ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--minutes", type=int, default=20)
+    ap.add_argument("--minutes", type=int, default=30)
     a = ap.parse_args()
-    if not a.dry_run and not (a.ssh_config and a.host):
-        die("--ssh-config and --host are needed")
+    if not a.dry_run and not (a.ssh_config and a.host and a.sign_key):
+        die("--ssh-config, --host and --sign-key are needed")
     with tempfile.TemporaryDirectory() as tmp:
-        (old_path, old), (new_path, new) = release(a.old, tmp), release(a.new, tmp)
-        if not key(old) < key(new):
-            die(f"{new['version']} is not newer than {old['version']}")
-        expected = {"server": SERVER, "upgrade_code": UPGRADE_CODE, "old": old, "new": new}
+        found = [release(f, tmp) for f in a.folders]
+        releases = [r for _, r in found]
+        for old, new in zip(releases, releases[1:]):
+            if not key(old) < key(new):
+                die(f"{new['version']} is not newer than {old['version']}")
+        if len(releases) < 2:
+            die("at least two releases, oldest first")
+        expected = {"server": SERVER, "upgrade_code": UPGRADE_CODE, "releases": releases}
         if a.dry_run:
             print(json.dumps(expected, indent=1))
             return 0
         with open(os.path.join(tmp, "expected.json"), "w") as f:
             json.dump(expected, f)
-        return run(a, [old_path, new_path, os.path.join(tmp, "expected.json"),
-                       os.path.join(HERE, "windows", "msi.py"), os.path.join(HERE, "windows", "detach.ps1")])
+        newest = a.folders[-1]
+        for name in ("sign.pem",):
+            shutil.copy(a.sign_key, os.path.join(tmp, name))
+        files = [p for p, _ in found] + [os.path.join(tmp, n) for n in ("expected.json", "sign.pem")] + [
+            os.path.join(newest, n) for n in ("manifest.json", "manifest.json.sig", "foxsync-windows-amd64.exe",
+                                               "foxsyncw-windows-amd64.exe")]
+        return run(a, files, tmp)
 
 
-def run(a, files):
-    def remote(script):
-        p = subprocess.run(["ssh", "-F", a.ssh_config, a.host, script], capture_output=True, encoding="utf-8",
-                           errors="replace", stdin=subprocess.DEVNULL)
+def run(a, files, tmp):
+    def ssh(*cmd, limit=600):
+        p = subprocess.run([*cmd], capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
+                           timeout=limit)
         if p.returncode:
-            die("ssh: " + (p.stderr or p.stdout).strip()[-800:])
+            die(cmd[0] + ": " + (p.stderr or p.stdout).strip()[-800:])
         return p.stdout
 
+    remote = lambda script: ssh("ssh", "-F", a.ssh_config, a.host, script)
+    copy = lambda names, to: ssh("scp", "-q", "-F", a.ssh_config, *names, "%s:%s/" % (a.host, to.replace("\\", "/")))
     detach = "powershell -NoProfile -ExecutionPolicy Bypass -File %s\\detach.ps1 -Name msi" % REMOTE
     # one run at a time, and never beside the other checks: they share the machine
     busy = remote("New-Item -ItemType Directory -Force %s | Out-Null; @(Get-ScheduledTask -TaskName 'foxsync-test-*' "
                   "-ErrorAction SilentlyContinue | Where-Object State -eq Running).Count" % REMOTE).strip()
     if busy != "0":
         die("another check is running on that computer")
-    p = subprocess.run(["scp", "-q", "-F", a.ssh_config, *files, "%s:%s/" % (a.host, REMOTE.replace("\\", "/"))],
-                       capture_output=True, text=True)
-    if p.returncode:
-        die("scp: " + p.stderr.strip()[-500:])
-    remote("Set-Content %s\\start.ps1 \"& 'C:\\Program Files\\Python313\\python.exe' -I '%s\\msi.py' '%s'; exit `$LASTEXITCODE\"; "
-           "%s -Script %s\\start.ps1" % (REMOTE, REMOTE, REMOTE, detach, REMOTE))
+    remote("Remove-Item -Recurse -Force %s -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force %s | Out-Null" % (FILES, FILES))
+    branch = ssh("git", "-C", ROOT, "rev-parse", "--abbrev-ref", "HEAD").strip()
+    bundle = os.path.join(tmp, "check.bundle")
+    ssh("git", "-C", ROOT, "bundle", "create", bundle, branch)
+    copy([bundle] + [os.path.join(HERE, "windows", f) for f in ("detach.ps1", "run.py")], REMOTE)
+    copy(files, FILES)
+    remote("Set-Content %s\\start-msi.ps1 \"& 'C:\\Program Files\\Python313\\python.exe' -I '%s\\run.py' '%s\\check.bundle' '%s' "
+           "--msi %s; exit `$LASTEXITCODE\"; %s -Script %s\\start-msi.ps1" % (REMOTE, REMOTE, REMOTE, branch, FILES, detach, REMOTE))
+    print("check-windows-msi: started on the test computer %s" % time.strftime("%H:%M"), flush=True)
     t = time.time()
     while True:
-        out = remote("%s -Wait -Tail 200 -TimeoutSec 540" % detach)
+        out = remote("%s -Wait -Tail 300 -TimeoutSec 540" % detach)
         if "== msi ended with exit" in out:
             break
         if time.time() - t > a.minutes * 60:

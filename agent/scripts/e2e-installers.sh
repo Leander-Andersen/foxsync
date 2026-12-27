@@ -164,6 +164,6 @@ check "version stays the starter's" bash -c "FOXSYNC_HOME=$HOMEP $X/usr/bin/foxs
 
 echo "##### the MSI test for a Windows computer (not run here)"
 check "its steps and guards, against a pretend Windows" python3 -I $H/windows/msi_test.py
-check "it prepares from two releases" bash -c "python3 -I $H/check-windows-msi.py --dry-run --old $D/0.13.0-b.2 --new $D/0.13.0 | grep -q '\"build\": \"65535\"'"
-check "and wants the newer one second" bash -c "python3 -I $H/check-windows-msi.py --dry-run --old $D/0.13.0 --new $D/0.13.0-b.2 2>&1 | grep -q 'is not newer'"
+check "it prepares from two releases" bash -c "python3 -I $H/check-windows-msi.py --dry-run $D/0.13.0-b.1 $D/0.13.0-b.2 $D/0.13.0 | grep -q '\"build\": \"65535\"'"
+check "and wants the newer one second" bash -c "python3 -I $H/check-windows-msi.py --dry-run $D/0.13.0 $D/0.13.0-b.2 2>&1 | grep -q 'is not newer'"
 finish
