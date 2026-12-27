@@ -60,6 +60,8 @@ def main():
     ap.add_argument("--host")
     ap.add_argument("--sign-key")
     ap.add_argument("folders", nargs="+", metavar="release")
+    ap.add_argument("--over", help="release folder of an older foxsync (manifest.json, .sig, the Windows programs): "
+                                   "the account has that one, connected, BEFORE the first MSI install")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--minutes", type=int, default=30)
     a = ap.parse_args()
@@ -74,6 +76,9 @@ def main():
         if len(releases) < 2:
             die("at least two releases, oldest first")
         expected = {"server": SERVER, "upgrade_code": UPGRADE_CODE, "releases": releases}
+        if a.over:
+            with open(os.path.join(a.over, "manifest.json"), encoding="utf-8") as f:
+                expected["own"] = json.load(f)["version"]
         if a.dry_run:
             print(json.dumps(expected, indent=1))
             return 0
@@ -110,6 +115,10 @@ def run(a, files, tmp):
     ssh("git", "-C", ROOT, "bundle", "create", bundle, branch)
     copy([bundle] + [os.path.join(HERE, "windows", f) for f in ("detach.ps1", "run.py")], REMOTE)
     copy(files, FILES)
+    if a.over:
+        remote("New-Item -ItemType Directory -Force %s\\own | Out-Null" % FILES)
+        copy([os.path.join(a.over, n) for n in ("manifest.json", "manifest.json.sig", "foxsync-windows-amd64.exe",
+                                                 "foxsyncw-windows-amd64.exe")], FILES + r"\own")
     remote("Set-Content %s\\start-msi.ps1 \"& 'C:\\Program Files\\Python313\\python.exe' -I '%s\\run.py' '%s\\check.bundle' '%s' "
            "--msi %s; exit `$LASTEXITCODE\"; %s -Script %s\\start-msi.ps1" % (REMOTE, REMOTE, REMOTE, branch, FILES, detach, REMOTE))
     print("check-windows-msi: started on the test computer %s" % time.strftime("%H:%M"), flush=True)

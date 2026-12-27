@@ -45,9 +45,9 @@ class Windows:
     def json(self, script):
         return json.loads(self.ps(script + " | ConvertTo-Json -Compress -Depth 4"))
 
-    def msiexec(self, args, log):
+    def msiexec(self, args, log, ui="/qn"):
         # a timeout ends this very msiexec and no other
-        p = subprocess.run(["msiexec", *args, "/qn", "/norestart", "MSIRESTARTMANAGERCONTROL=Disable", "/l*v", log], timeout=420)
+        p = subprocess.run(["msiexec", *args, ui, "/norestart", "MSIRESTARTMANAGERCONTROL=Disable", "/l*v", log], timeout=420)
         try:
             with open(log, encoding="utf-16", errors="replace") as f:
                 return p.returncode, f.read()
@@ -129,6 +129,12 @@ $run.GetValueNames() | Where-Object { $_ -like 'foxsync*' } | ForEach-Object { $
         self.worker, state, _ = L.start_worker(test_key=True)
         if not L.until(90, L.up):
             return False
+        self.state = state
+        self.publish(folder)
+        return True
+
+    def publish(self, folder):
+        L, state = self.L, self.state
         man = os.path.join(folder, "manifest.json")
         with open(man, encoding="utf-8") as f:
             version = json.load(f)["version"]
@@ -139,7 +145,6 @@ $run.GetValueNames() | Where-Object { $_ -like 'foxsync*' } | ForEach-Object { $
             puts += [base + "manifest.json", man, "application/json", base + "manifest.json.sig", man + ".sig", "text/plain"]
         rc, out = L.sh([L.NODE, L.REPO + r"\agent\scripts\r2put.mjs", L.WORKER, state, *puts], cwd=L.WORKER)
         assert rc == 0, out
-        return True
 
     def first_start(self):
         """Opens the starter as a person without a foxsync would, reads its window and presses Cancel."""
@@ -202,6 +207,104 @@ $run.GetValueNames() | Where-Object { $_ -like 'foxsync*' } | ForEach-Object { $
         """A sync with the server, by the account's own foxsync, or through the starter's handover."""
         rc, out = self.L.sh([program or self.L.EXE, "sync"], timeout=120)
         return (rc == 0 or "no profiles are linked" in out), out[-300:]
+
+    # --- an own foxsync that was there before the MSI ---
+
+    def profile_free(self):
+        return not os.path.exists(os.path.join(self.L.ROAMING, "Mozilla", "Firefox", "profiles.ini"))
+
+    def make_profile(self):
+        """A made-up Firefox profile, linked and synced."""
+        root = os.path.join(self.L.ROAMING, "Mozilla", "Firefox")
+        self.prof = os.path.join(root, "Profiles", "fxsmsitest.default")
+        os.makedirs(self.prof)
+        with open(os.path.join(root, "profiles.ini"), "w") as f:
+            f.write("[Profile0]\nName=fxsmsitest\nIsRelative=1\nPath=Profiles/fxsmsitest.default\nDefault=1\n")
+        with open(os.path.join(self.prof, "prefs.js"), "w") as f:
+            f.write('user_pref("browser.startup.homepage", "https://example.org/");\n')
+        rc, out = self.L.sh([self.L.EXE, "link", "fxsmsitest", "--new", "Made up"])
+        if rc:
+            return out[-600:]
+        rc, out = self.L.sh([self.L.EXE, "sync"], timeout=120)
+        return "" if rc == 0 else out[-600:]
+
+    def change_and_sync(self, n):
+        with open(os.path.join(self.prof, "user.js"), "w") as f:
+            f.write('user_pref("browser.startup.page", %d);\n' % n)
+        rc, out = self.L.sh([self.L.EXE, "sync"], timeout=120)
+        return rc == 0 and "push" in out.lower(), out[-300:]
+
+    def remove_profile(self):
+        root = os.path.join(self.L.ROAMING, "Mozilla", "Firefox")
+        if getattr(self, "prof", None):
+            shutil.rmtree(self.prof, ignore_errors=True)
+            os.remove(os.path.join(root, "profiles.ini"))
+
+    def start_background(self):
+        """The daemon as the task runs it, and a tray as the Run key starts it at logon."""
+        L = self.L
+        L.start_task(L.task_name())
+        L.until(30, L.daemons)
+        if not self.processes()["tray"]:
+            subprocess.Popen([L.GUI, "tray"], env=L.ENV, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, creationflags=0x8)   # no console of ours
+        time.sleep(5)
+
+    def processes(self):
+        """This account's foxsync programs, the installed starter included: {kind: [pid path]}."""
+        got = self.json("@{ p = @(Get-CimInstance Win32_Process -Filter \"Name like 'foxsync%'\" | Where-Object { "
+                        "$_.ExecutablePath -like \"$env:LOCALAPPDATA\\foxsync\\*\" -or $_.ExecutablePath -like 'C:\\Program Files\\foxsync\\*' } | "
+                        "ForEach-Object { '{0}|{1}|{2}' -f $_.ProcessId, $_.ExecutablePath, $_.CommandLine }) }")["p"]
+        kinds = {"daemon": [], "tray": [], "other": []}
+        for line in got:
+            pid, path, cmd = line.split("|", 2)
+            last = cmd.split()[-1] if cmd.split() else ""
+            kinds[last if last in ("daemon", "tray") else "other"].append(pid + " " + path + ("" if last in ("daemon", "tray") else " :: " + cmd))
+        return kinds
+
+    def start_menu(self):
+        """Every foxsync entry this person's Start menu is made of."""
+        return self.json(r"""
+$s = New-Object -ComObject WScript.Shell
+@{ e = @(Get-ChildItem "$env:ProgramData\Microsoft\Windows\Start Menu", "$env:APPDATA\Microsoft\Windows\Start Menu" -Recurse -Filter 'foxsync*.lnk' |
+         ForEach-Object { $l = $s.CreateShortcut($_.FullName)
+           @{ name = $_.BaseName; machine = $_.FullName.StartsWith($env:ProgramData); target = $l.TargetPath; args = $l.Arguments } }) }""")["e"]
+
+    def open_entry(self, entry):
+        """What a click on a Start menu entry does, and what there is to see 15 s later."""
+        L = self.L
+        session = L.DATA + r"\ui-session.json"
+        for path in (session, L.DIR + r"\ui-session.json"):
+            if os.path.exists(path):
+                self.stop_page(path)
+        p = subprocess.Popen([entry["target"], *entry["args"].split()], env=L.ENV, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(15)
+        seen = self.processes()
+        pages = self.json("@{ p = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | ForEach-Object { "
+                          "$x = Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue; if ($x.Path -like \"$env:LOCALAPPDATA\\foxsync\\*\" "
+                          "-or $x.Path -like 'C:\\Program Files\\foxsync\\*') { '{0} {1}' -f $x.Id, $x.Path } } | Sort-Object -Unique) }")["p"]
+        result = {"exit": p.poll(), "pages": pages, "processes": seen}
+        keep = [l.split()[0] for l in seen["daemon"] + seen["tray"]]
+        for line in [x for x in pages if x.split()[0] not in keep] + seen["other"]:
+            pid = line.split()[0]
+            L.sh(["taskkill", "/F", "/PID", pid])   # started by the click above
+        if p.poll() is None:
+            p.kill()
+        return result
+
+    def stop_page(self, path):
+        try:
+            with open(path, encoding="utf-8") as f:
+                pid = str(int(json.load(f)["pid"]))
+        except (OSError, ValueError, KeyError):
+            return
+        if any(l.split()[0] == pid for l in self.processes()["other"]):
+            self.L.sh(["taskkill", "/F", "/PID", pid])
+
+    def own_update(self):
+        rc, out = self.L.sh([self.L.EXE, "update"], timeout=180)
+        return self.L.version(), "%s %s" % (rc, out[-300:])
 
     def damage(self):
         os.remove(INSTALLED + r"\foxsyncw.exe")
@@ -346,7 +449,120 @@ def run(w, folder, watch=180):
     return 1 if failed else 0
 
 
+OTHER = "https://other.example.org"
+
+
+def run_over(w, folder, watch=180):
+    """The MSI installed for the first time on a computer whose person has a connected foxsync of an older version."""
+    with open(os.path.join(folder, "expected.json"), encoding="utf-8") as f:
+        e = json.load(f)
+    first, last, old = e["releases"][0], e["releases"][-1], e["own"]
+    msi = lambda r: os.path.join(folder, r["file"])
+    log = lambda name: os.path.join(folder, name + ".log")
+    if not w.elevated():
+        print("msi: refused: not running as an administrator")
+        return 2
+    before = w.machine(e["upgrade_code"])
+    if not nothing(before):
+        print("msi: refused: something of a foxsync MSI is here already, nothing was done: %s" % json.dumps(before)[:600])
+        return 2
+    if not (w.account_free() and w.profile_free()):
+        print("msi: refused: this account has a foxsync or a Firefox profiles.ini already, nothing was done")
+        return 2
+    d = w.defender()
+    if not (d["on"] and d["mode"] == "Normal" and not d["exclusions"]):
+        print("msi: refused: Defender is off or has exclusions, the run would prove nothing")
+        return 2
+    theirs, since = w.others(), int(time.time())
+    try:
+        if not check("local test server up, serving %s" % old, w.server_up(os.path.join(folder, "own"))):
+            return 1
+        err = w.account_install()
+        if not check("this account installs foxsync %s and connects it" % old, not err, err):
+            return 1
+        err = w.make_profile()
+        if not check("a made-up profile is linked and synced", not err, err):
+            return 1
+        w.start_background()
+        mine, procs, menu = w.settings(), w.processes(), w.start_menu()
+        print("  NOTE before the MSI: %s ; %s" % (json.dumps(procs), json.dumps(menu)), flush=True)
+        check("one daemon runs", len(procs["daemon"]) == 1, procs)
+        step = [1]
+
+        def kept(how):
+            now = w.settings()
+            check(how + ": copy, settings, key and connection are the same", now == mine, "%s != %s" % (now, mine))
+            step[0] += 1
+            ok, out = w.change_and_sync(step[0])
+            check(how + ": a change is synced", ok, out)
+            p = w.processes()
+            check(how + ": the same daemon and tray, no second one",
+                  p["daemon"] == procs["daemon"] and p["tray"] == procs["tray"], "%s != %s" % (p, procs))
+
+        def opens(how):
+            entries = w.start_menu()
+            mach = [x for x in entries if x["machine"]]
+            check(how + ": the own Start menu entry stays, the MSI adds one",
+                  len(mach) == 1 and [x for x in entries if not x["machine"]] == [x for x in menu if not x["machine"]], entries)
+            if len(mach) != 1:
+                return
+            s = w.open_entry(mach[0])
+            print("  NOTE %s, a click on the MSI's entry: %s" % (how, json.dumps(s)), flush=True)
+            own = "\\foxsync\\foxsyncw.exe"
+            check(how + ": the MSI's entry opens the own copy's page", bool(s["pages"]) and
+                  all("Program Files" not in x and own in x for x in s["pages"]), s)
+            p = s["processes"]
+            check(how + ": the click starts no second daemon or tray",
+                  p["daemon"] == procs["daemon"] and p["tray"] == procs["tray"], p)
+
+        rc, out = w.msiexec(["/i", msi(first)], log("over"), ui="/qb")
+        if not check("first MSI install, /qb without SERVER", rc == 0, "msiexec %s" % rc):
+            return 1
+        m = w.machine(e["upgrade_code"])
+        check("no server address in the registry", "ServerUrl" not in m["values"], m["values"])
+        kept("after the MSI")
+        print("  NOTE Start menu now: %s" % json.dumps(w.start_menu()), flush=True)
+        opens("own %s" % old)
+        rc, out = w.msiexec(["/i", msi(last), "SERVER=" + OTHER], log("over-server"), ui="/qb")
+        check("the next MSI with SERVER of another address", rc == 0, "msiexec %s" % rc)
+        check("the registry has that address", w.machine(e["upgrade_code"])["values"].get("ServerUrl") == OTHER)
+        kept("another SERVER")
+
+        w.publish(folder)
+        time.sleep(31)   # the Worker keeps the list of releases for 30 s
+        now, out = w.own_update()
+        if check("the own copy updates itself to %s" % last["version"], now == last["version"], "%s %s" % (now, out)):
+            time.sleep(5)
+            w.start_background()
+            mine, procs, menu = w.settings(), w.processes(), w.start_menu()
+            opens("own %s, another SERVER" % last["version"])
+            kept("own %s" % last["version"])
+
+        rc, out = w.msiexec(["/x", last["product"]], log("over-uninstall"), ui="/qb")
+        check("msiexec /x", rc == 0, "msiexec %s" % rc)
+        check("nothing of the MSI is left", nothing(w.machine(e["upgrade_code"])))
+        kept("after msiexec /x")
+        entries = w.start_menu()
+        check("the own copy still has its Start menu entry, the only one left",
+              entries == [x for x in menu if not x["machine"]] and len(entries) == 1, entries)
+        time.sleep(watch)
+        defender_quiet(w, since, "from start to %d s after the end" % watch)
+    finally:
+        ours = [r["product"] for r in e["releases"]]
+        for p in [p for p in w.machine(e["upgrade_code"])["products"] if p in ours]:
+            w.msiexec(["/x", p], log("cleanup"))
+        check("this account is as before: no foxsync", w.account_remove())
+        w.remove_profile()
+        check("at the end nothing of the MSI is on the computer", nothing(w.machine(e["upgrade_code"])))
+        now = w.others()
+        check("the other accounts' foxsync is as before (files, task, Run entry, processes)", now == theirs,
+              "before %s after %s" % (json.dumps(theirs), json.dumps(now)))
+    return 1 if failed else 0
+
+
 if __name__ == "__main__":
-    code = run(Windows(), sys.argv[1])
+    with open(os.path.join(sys.argv[1], "expected.json"), encoding="utf-8") as f:
+        over = "own" in json.load(f)
+    code = (run_over if over else run)(Windows(), sys.argv[1])
     print("== msi: %s" % ("passed" if code == 0 else "%d FAILED" % len(failed) if code == 1 else "not run"))
     sys.exit(code)
