@@ -21,7 +21,7 @@ export function register(add: Add): void {
   add("PATCH", `${A}/accounts/:id`, "admin", (c) => Acc.renameByAdmin(c.req, c.env, c.user, c.p.id!));
   add("POST", `${A}/accounts/:id/disable`, "admin", (c) => Acc.setDisabled(c.env, c.user, c.p.id!, true));
   add("POST", `${A}/accounts/:id/enable`, "admin", (c) => Acc.setDisabled(c.env, c.user, c.p.id!, false));
-  add("POST", `${A}/accounts/:id/identities`, "admin", (c) => Acc.attachIdentity(c.req, c.env, c.user, c.p.id!));
+  add("POST", `${A}/accounts/:id/identities`, "admin", (c) => Acc.attachIdentity(c.req, c.env, c.user, c.p.id!, c.ctx));
   add("DELETE", `${A}/accounts/:id/identities/:email`, "admin", (c) => Acc.detachIdentity(c.env, c.user, c.p.id!, c.p.email!));
   add("PUT", `${A}/accounts/:id/quota`, "admin", (c) => Acc.setQuota(c.req, c.env, c.user, c.p.id!));
   add("POST", `${A}/accounts/:id/keys/:kid/verifier/reset`, "admin", (c) => K.resetKeyVerifier(c.req, c.env, c.user, c.p.id!, c.p.kid!));

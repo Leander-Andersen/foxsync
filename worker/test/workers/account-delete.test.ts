@@ -111,6 +111,8 @@ async function person(shared: Blob, o: { admin?: boolean } = {}): Promise<Person
        VALUES (?1, ?2, ?3, 1, ?4, 2, ?5, 'sent', 'done', 1, 0)`,
       email, second, name, ADMIN, acc,
     ],
+    ["INSERT INTO access_list_additions (email, requested_at) VALUES (?1, 1)", second],
+    ["INSERT INTO access_list_parked (list_id, email, list_name, parked_at) VALUES ('old', ?1, 'staff', 1)", second],
     // what only other rows say about an administrator
     ["INSERT OR REPLACE INTO server_settings (key, value, updated_at, updated_by) VALUES (?1, 'x', 1, ?2)", `test-${n}`, o.admin ? email : ADMIN],
     ["INSERT INTO audit_log (id, at, actor_email, action, target, detail) VALUES (?1, ?2, ?3, 'identity.detach', ?4, ?5)", ulid(), now - 5000, ADMIN, "somewhere", JSON.stringify({ email: second })],

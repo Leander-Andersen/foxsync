@@ -69,7 +69,8 @@ export interface AccountsApi {
   account(id: string): Promise<AdminAccount>;
   setDisabled(id: string, disabled: boolean): Promise<void>;
   rename(id: string, name: string): Promise<void>;
-  attachEmail(id: string, email: string): Promise<void>;
+  /** login_list "adding": it goes on the Cloudflare login list by itself */
+  attachEmail(id: string, email: string): Promise<{ login_list?: "adding" | "no_list" }>;
   /** login_list: what becomes of the address there (a server before 0.13 does not say). still_admin: administrator
    *  rights go by address, so detaching takes none away. */
   detachEmail(id: string, email: string): Promise<{ login_list?: "leaving" | "needed" | "by_hand" | "no_list"; still_admin?: boolean }>;
@@ -109,7 +110,7 @@ export function accountsApi({ get, http }: Call): AccountsApi {
       await http("POST", A + `accounts/${enc(id)}/${disabled ? "disable" : "enable"}`);
     },
     async attachEmail(id, email) {
-      await http("POST", A + `accounts/${enc(id)}/identities`, { email });
+      return http<{ login_list?: "adding" | "no_list" }>("POST", A + `accounts/${enc(id)}/identities`, { email });
     },
     detachEmail: (id, email) => http<{ login_list?: "leaving" | "needed" | "by_hand" | "no_list"; still_admin?: boolean }>("DELETE", A + `accounts/${enc(id)}/identities/-`, { email }),
     async merge(target, source, keepGroup, confirm) {
