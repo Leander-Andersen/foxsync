@@ -21,6 +21,7 @@ import {
   type Use,
 } from "../../csv";
 import { Email } from "../../email";
+import { MailWarning } from "./Invites";
 import { remote } from "../../store";
 import { Banner, ErrorBox, PageHead, Spinner, useAction } from "../../ui";
 
@@ -65,6 +66,7 @@ export function InviteFile({ page, onClose }: { page: InvitesPage | null; onClos
         </button>
       </PageHead>
       <div class="stack invites">
+        {page && <MailWarning page={page} />}
         <div class="card pad stack">
           <label class="field">
             {file ? "Choose another file" : "Choose a CSV file"}

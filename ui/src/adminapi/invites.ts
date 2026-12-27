@@ -24,6 +24,8 @@ export interface InvitesPage {
   total: number;
   mail_ready: boolean;
   mail_stopped: string | null;
+  /** absent on an older server */
+  mail_test?: "ok" | "failed" | "never";
   waiting: number;
   failed: number;
   /** how many of the failed ones "send all failed again" takes */
