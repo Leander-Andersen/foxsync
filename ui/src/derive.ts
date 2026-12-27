@@ -322,7 +322,18 @@ export function problems(ov: Overview, awaitingKeyIds?: Set<string>, now = Date.
         action: "Open profile",
       });
     // lines starting "containers: " are about add-ons and container numbers, not about a file
-    const unread = l.skipped?.filter((w) => !w.startsWith("containers: ")) ?? [];
+    // "not sent yet: ..." is what has never left this computer, because the browser held it
+    const unsent = l.skipped?.filter((w) => w.startsWith("not sent yet: ")) ?? [];
+    if (unsent.length > 0)
+      out.push({
+        id: `u:${l.path}`,
+        level: "warn",
+        title: `Part of "${pn}" has not been sent yet`,
+        detail: `${unsent.map((w) => w.slice("not sent yet: ".length)).join(" ")} Until then other computers do not have it.`,
+        href: `#/profile/${l.logical_id}`,
+        action: "Open profile",
+      });
+    const unread = l.skipped?.filter((w) => !w.startsWith("containers: ") && !w.startsWith("not sent yet: ")) ?? [];
     if (unread.length > 0)
       out.push({
         id: `s:${l.path}`,

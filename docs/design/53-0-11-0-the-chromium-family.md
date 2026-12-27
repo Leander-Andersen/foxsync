@@ -117,6 +117,12 @@ Data`, which differs per computer), annotations, clusters. When restoring, a His
 database's version is not applied (an older browser would discard it), with a warning. It is in the native layer (per browser), because
 the schema follows the browser's version.
 
+A first upload made while the browser is open therefore has no History. It is never silent: the problem list (CLI push and
+status, the page, the daemon log, diagnostics code `browser_running`) says `not sent yet: History` until it has gone.
+Such a profile syncs its shared part as usual while the browser runs, and the own part joins afterwards. A native layer
+that holds only History merges without a base (a union loses nothing), for the case that another computer sent its
+history first. Linking says what does not travel yet: extensions, passwords, sign-ins and open tabs.
+
 ### 53.6 Secure Preferences and the MACs
 
 Chromium protects some settings against changes made by other programs: a MAC per setting, kept under `protection.macs` of the

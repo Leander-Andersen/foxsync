@@ -985,7 +985,7 @@ func (d *Daemon) headsMoved(ctx context.Context, e *engine.Engine, m state.Mappi
 // requested sync, which leaves such profiles to the normal rounds.
 func (d *Daemon) needsAdoption(ctx context.Context, e *engine.Engine, m state.Mapping) bool {
 	need, err := e.NeedsFirstTransfer(ctx, m, d.headAge())
-	return err == nil && need
+	return err == nil && need && !e.OnlyOwnPartMissing(m)
 }
 
 // firstTransfer runs the pending first transfer of a linked profile. It returns true while the profile must not be
@@ -1001,6 +1001,11 @@ func (d *Daemon) firstTransfer(ctx context.Context, e *engine.Engine, m state.Ma
 			d.dirty = true
 		}
 		w.warnedUnsynced = false
+		return false
+	}
+	// A Chromium profile whose shared part is synced and only waits for the browser's own part (History, which an open
+	// browser holds) syncs on as usual: nothing of it can be overwritten, and the rest must not stand still.
+	if in && e.OnlyOwnPartMissing(m) {
 		return false
 	}
 	intent := m.FirstTransfer
@@ -1041,12 +1046,7 @@ func (d *Daemon) firstTransfer(ctx context.Context, e *engine.Engine, m state.Ma
 	return true
 }
 
-func browserName(family string) string {
-	if family == discover.Waterfox {
-		return "Waterfox"
-	}
-	return "Firefox"
-}
+func browserName(family string) string { return discover.BrowserTitle(family) }
 
 // resolveBookmarks adds the synced bookmarks to a profile that had no places.sqlite when it was filled. It returns
 // true when it did the work (or failed doing it), false when there is nothing to do yet (no places.sqlite).

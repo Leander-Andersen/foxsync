@@ -476,6 +476,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 			return err
 		}
 		m := &lr.Mapping
+		printNotYet(out, m.Family)
 		if j := lr.Join; j != nil {
 			fmt.Fprintf(out, "linked %s (%s) -> logical profile %s %q\n", m.Path, m.Family, m.LogicalID, m.LogicalName)
 			if j.HadLayer {
@@ -661,6 +662,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		}
 		r, err := e.CreateVariant(ctx, pos[0], *fam, *root)
 		if r != nil {
+			printNotYet(out, r.Mapping.Family)
 			if r.Created {
 				fmt.Fprintf(out, "created %s variant of %q at %s (%s)\n", r.Mapping.Family, r.Mapping.LogicalName, r.Mapping.Path, regDesc(r.Mapping.Family, r.Root))
 				if r.Restore != nil {
@@ -1352,6 +1354,13 @@ func printPush(out io.Writer, res []engine.LayerResult) {
 		if (r.Status == engine.StPushed || r.Status == engine.StMerged) && len(r.Changed) > 0 {
 			fmt.Fprintf(out, "            changed: %s\n", engine.ChangeList(r.Changed, 0))
 		}
+	}
+}
+
+// printNotYet says what a Chrome-family profile does not take along yet.
+func printNotYet(out io.Writer, browser string) {
+	if discover.IsChromium(browser) {
+		fmt.Fprintln(out, "  not synced yet for Chrome-family browsers: extensions, passwords, sign-ins (cookies) and open tabs")
 	}
 }
 

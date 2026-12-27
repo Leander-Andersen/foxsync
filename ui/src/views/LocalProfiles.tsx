@@ -1,6 +1,6 @@
 import { useQueueFinished } from "../queue";
 import { useState } from "preact/hooks";
-import { bytes, familyName, plural } from "../format";
+import { bytes, CHROMIUM_NOT_YET, familyName, isChromiumBrowser, plural } from "../format";
 import { go, local, refresh, toast, useAsync, useOverview } from "../store";
 import type { JobState, LocalProfile, ProfileInfo, TrashEntry } from "../types";
 import { FAMILIES } from "../types";
@@ -469,8 +469,10 @@ function LinkDialog({ p, onClose }: { p: LocalProfile; onClose: () => void }) {
         {p.in_use && (
           <Banner level="warn" title="This profile is open right now">
             Syncing does not change it. The first upload reads a safe copy of the files, but changes made while it is open appear in a later upload.
+            {isChromiumBrowser(p.family) && ` History is sent only after ${familyName(p.family)} is closed.`}
           </Banner>
         )}
+        {isChromiumBrowser(p.family) && <p class="small muted" data-testid="chromium-not-yet">{CHROMIUM_NOT_YET}</p>}
         {empty && (
           <p data-testid="empty-link-note">
             This empty {familyName(p.family)} profile will be filled with the shared part of <strong>{existing.find((x) => x.id === to)?.name ?? "the synced profile"}</strong> (bookmarks, settings, compatible add-ons). History and layout stay per browser.

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { ENROLL_CODE_MINUTES, familyName } from "../format";
+import { CHROMIUM_NOT_YET, ENROLL_CODE_MINUTES, familyName, isChromiumBrowser } from "../format";
 import { local, useAsync } from "../store";
 import { enqueueAdd, useQueue } from "../queue";
 import type { Family, LocalProfile, SetupItem, SetupItemResult, SetupState } from "../types";
@@ -686,6 +686,7 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
           {twice && <Banner level="warn" title="One browser profile can take only one synced profile" />}
         </>
       )}
+      {found.some(isChromiumBrowser) && <p class="muted small" data-testid="chromium-not-yet">{CHROMIUM_NOT_YET}</p>}
       {(remoteList.length === 0 || own.length > 0) && (
         <p>
           {remoteList.length > 0
