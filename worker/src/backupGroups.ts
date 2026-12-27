@@ -6,7 +6,7 @@
 import { asAdmin } from "./admins";
 import type { AuditAction } from "./auditActions";
 import { REV_SQL } from "./fold";
-import { loadData, planOne, planned } from "./prune";
+import { loadData, planOne, planned, type AccountData } from "./prune";
 import { cursorValues, foldSql, pageOf, parsePage, searchWords } from "./paging";
 import { RULE_KEYS, type Rules } from "./retention";
 import { loadSettings, parseDefault, parseLimit, parseOverrides, parseSettings, settingsStmts, type Loaded } from "./retentionConfig";
@@ -197,12 +197,37 @@ async function countMore(env: Env, l: Loaded, after: Settings, cmp: Comparison):
   return n;
 }
 
+interface Counted {
+  versions: number;
+  new_versions: number;
+  bytes: number;
+  new_profiles: number;
+  new_bytes: number;
+  profiles: { id: string; name: string; new_versions: number; new_bytes: number }[];
+}
+
+/** The bytes only these versions of one profile hold: what goes with them. */
+function sizeOf(data: AccountData, gone: Set<string>): number {
+  const size = new Map<string, number>();
+  const kept = new Set<string>();
+  const mine = new Set<string>();
+  const see = (snapshot: string, blob: string, bytes: number) => {
+    if (bytes > 0) size.set(blob, bytes);
+    (gone.has(snapshot) ? mine : kept).add(blob);
+  };
+  for (const s of data.snaps) see(s.id, s.manifest_blob, s.manifest_size);
+  for (const e of data.events) if (!e.dead) see(e.snapshot_id, e.blob_id, e.size);
+  let n = 0;
+  for (const b of mine) if (!kept.has(b)) n += size.get(b) ?? 0;
+  return n;
+}
+
 /**
  * What the nightly run deletes of one account once `after` is saved and its wait is over, and how much of that it keeps
  * now. An account that is starting over is counted like any other: it is pruned again when that is done.
  */
-async function countAccount(env: Env, l: Loaded, after: Settings, id: string): Promise<{ versions: number; new_versions: number; bytes: number; new_profiles: number; new_bytes: number }> {
-  if (l.meta.get(id)?.deleting) return { versions: 0, new_versions: 0, bytes: 0, new_profiles: 0, new_bytes: 0 };
+async function countAccount(env: Env, l: Loaded, after: Settings, id: string): Promise<Counted> {
+  if (l.meta.get(id)?.deleting) return { versions: 0, new_versions: 0, bytes: 0, new_profiles: 0, new_bytes: 0, profiles: [] };
   const data = await loadData(env, id);
   const before = planOne(data, l.settings, id, false);
   const now = new Set(planned(before));
@@ -211,11 +236,25 @@ async function countAccount(env: Env, l: Loaded, after: Settings, id: string): P
   const added = ids.filter((x) => !now.has(x));
   const profileOf = new Map(data.snaps.map((s) => [s.id, s.profile_id]));
   const freed = then.usedBytes - then.projectedBytes;
+  // which profiles lose versions, so that the warning can name them
+  const lost = new Map<string, string[]>();
+  for (const x of added) {
+    const p = profileOf.get(x)!;
+    lost.set(p, [...(lost.get(p) ?? []), x]);
+  }
+  const names = new Map(
+    lost.size === 0
+      ? []
+      : (await env.DB.prepare("SELECT id, name FROM profiles WHERE id IN (SELECT value FROM json_each(?1))").bind(JSON.stringify([...lost.keys()])).all<{ id: string; name: string }>()).results.map((r) => [r.id, r.name]),
+  );
   return {
+    profiles: [...lost]
+      .map(([p, gone]) => ({ id: p, name: names.get(p) ?? "", new_versions: gone.length, new_bytes: sizeOf(data, new Set(gone)) }))
+      .sort((a, b) => b.new_versions - a.new_versions),
     versions: ids.length,
     new_versions: added.length,
     bytes: freed,
-    new_profiles: new Set(added.map((x) => profileOf.get(x)!)).size,
+    new_profiles: lost.size,
     new_bytes: Math.max(0, freed - (before.usedBytes - before.projectedBytes)),
   };
 }

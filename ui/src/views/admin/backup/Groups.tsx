@@ -142,7 +142,7 @@ function GroupPage({ id }: { id: string }) {
   return (
     <>
       <PageHead title={q.data?.name ?? "Backup group"} sub={q.data ? members(q.data) : undefined} crumbs={crumbs} />
-      <Pending tick={tick} onCancelled={changed} />
+      <Pending tick={tick} only={id} onCancelled={changed} />
       {q.error && (
         <>
           <ErrorBox error={q.error} retry={q.reload} what="Could not load the group" />
@@ -352,6 +352,7 @@ function Add({ g, kind, onClose, onDone }: { g: Group; kind: "accounts" | "profi
         <p class="impact bad">At most {MAX} at once.</p>
       ) : (
         <Review
+          keeps={g.rules}
           label={`Add ${picked.size}`}
           change={{ kind: "members", id: g.id, ...change }}
           onSave={async (confirm) => {

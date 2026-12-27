@@ -107,6 +107,8 @@ export interface ChangeCount {
   new_versions: number;
   new_profiles: number;
   new_bytes: number;
+  /** the profiles that lose versions, the most first (an older server does not name them) */
+  profiles?: { id: string; name: string; new_versions: number; new_bytes: number }[];
 }
 /** Sent with a save: the yes to deleting, with whatever the preview said it was counted from (given back as it came). */
 export type Confirm = { accept_deletions: boolean; confirm?: unknown };
