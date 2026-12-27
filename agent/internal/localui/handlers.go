@@ -372,6 +372,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 				return nil, err
 			}
 			if len(c) > 0 {
+				e.ConflictSources(ctx, p.ID, c)
 				out = append(out, group{p.ID, p.Name, c})
 			}
 		}

@@ -58,4 +58,17 @@ check "A has the earlier home page" grep -q 'https://v2.example/' $PA/prefs.js
 check "A has the earlier user.js" grep -q '"NO"' $PA/user.js
 overview
 check "the replaced version is still in the list" test "$(q 'p["layers"]["common"]["commits"] >= 3')" = True
+echo "##### both change the same setting: the page can say which computer each side is from"
+export FOXSYNC_HOME=$HOMEB; $FS sync >/dev/null
+export FOXSYNC_HOME=$HOMEA; setpref $PA/prefs.js browser.startup.homepage '"https://from-a.example/"'; $FS sync >/dev/null
+sleep 1
+export FOXSYNC_HOME=$HOMEB; setpref $PB/prefs.js browser.startup.homepage '"https://from-b.example/"'; $FS sync >/dev/null
+local_api GET conflicts > $SCR/conflicts.json
+sides() { python3 -I -c 'import json,sys
+c=[c for g in json.load(open(sys.argv[1]))["groups"] for c in g["conflicts"] if c["key"]=="browser.startup.homepage"][0]
+who={"from-a":"machine-A","from-b":"machine-B"}
+ok=all(who[[k for k in who if k in c[s]["text"]][0]]==c[s+"_from"].get("by") for s in ("current","other"))
+print(ok, c["current"]["text"], c["current_from"], c["other"]["text"], c["other_from"])' $SCR/conflicts.json; }
+sides
+check "each side names the computer that has it" bash -c "[[ '$(sides | cut -d' ' -f1)' = True ]]"
 finish

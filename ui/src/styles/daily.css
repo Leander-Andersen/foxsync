@@ -14,3 +14,22 @@
   .main summary { min-height: 44px; display: flex; align-items: center; }
   .pline h3 a { display: inline-block; padding: 10px 0; }
 }
+/* a picked side keeps its shape: the tag has its own line */
+.side-box { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s2); }
+.side-box .val { align-self: stretch; }
+.side-box > button { margin-top: auto; }
+.conflict .side-box h4 { text-transform: none; font-size: var(--fs-sm); letter-spacing: 0; }
+.technical > summary h2 { display: inline; margin: 0; }
+/* a tick box stays beside its words, also when they wrap */
+.sgroup label.row { flex-wrap: nowrap; align-items: flex-start; }
+.sgroup label.row input { margin-top: .25em; flex: none; }
+/* the hint of a held button floats above it: the button never moves under the pointer */
+.holdwrap { position: relative; display: inline-flex; }
+.hold-hint { position: absolute; bottom: calc(100% + 4px); right: 0; white-space: nowrap; font-size: .85em; background: var(--surface, Canvas); padding: 0 4px; border-radius: 4px; pointer-events: none; z-index: 2; }
+.hold-hint:empty { display: none; }
+/* narrow windows: the bar of picks sits above the menu at the bottom, not behind it */
+@media (max-width: 879px) { [data-testid="apply-bar"] { bottom: calc(70px + env(safe-area-inset-bottom)) !important; } }
+/* narrow windows: a linked browser profile is a block of lines, not three squeezed columns */
+@media (max-width: 640px) {
+  .mapped { grid-template-columns: minmax(0, 1fr) !important; justify-items: start; }
+}

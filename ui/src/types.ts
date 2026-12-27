@@ -347,6 +347,9 @@ export interface Conflict {
   at: number;
   current: ValueView;
   other: ValueView;
+  /** who saved each side, when the history can tell */
+  current_from?: { by?: string; when?: number };
+  other_from?: { by?: string; when?: number };
   can_swap: boolean;
   note?: string;
   /** fingerprint of the whole value in use, to notice that it changed since it was shown */
