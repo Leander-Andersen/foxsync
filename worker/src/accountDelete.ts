@@ -69,6 +69,8 @@ export const TABLES: Record<string, { step: "lock" | "profiles" | "blobs" | "aud
   key_signs: { step: "lock", refs: ["key_id", "device_id"], why: "which computer used which key" },
   account_retention: { step: "rest", refs: ["account_id"], names: ["updated_by"], at: "updated_at", why: "its backup rules; in others, updated_by is replaced" },
   backup_group_profiles: { step: "rest", refs: ["profile_id"], why: "group membership of its profiles" },
+  // `accounts` is a number; ids are inside entries and old
+  backup_changes: { step: "rest", names: ["actor"], at: "at", why: "its ids and name go out of waiting and past changes; in others, actor is replaced" },
   usage_daily: { step: "rest", refs: ["account_id"], why: "its storage history" },
   commit_counts: { step: "rest", refs: ["account_id"], why: "its daily counter" },
   removed_profiles: { step: "rest", refs: ["account_id", "key_id"], why: "tombstones: no computer of the account can ask any more" },
@@ -554,7 +556,24 @@ async function removeRows(r: Run): Promise<void> {
     "removed_profiles", "identities", "enrollments", "invites", "hardware_refusals",
   ].map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE account_id = ?1`).bind(acc));
   const by = (tables: string[], where: string, values: string) => tables.map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE ${where}`).bind(values, acc));
+  // backup changes (DESIGN section 97) hold ids inside JSON, and the account's name where the change was about it
+  const accounts = JSON.stringify(ids.accounts);
+  const about = JSON.stringify([...ids.accounts, ...ids.profiles]);
+  const changes = env.DB.prepare(
+    `UPDATE backup_changes SET
+       name = CASE WHEN action IN ('account.quota', 'account.merge', 'backup.cancel')
+                    AND EXISTS (SELECT 1 FROM json_each(?1) x WHERE instr(entries || old, '"' || x.value || '"') > 0) THEN '' ELSE name END,
+       entries = CASE WHEN json_valid(entries) THEN
+         (SELECT json_group_array(json(j.value)) FROM json_each(entries) j WHERE json_extract(j.value, '$.id') NOT IN (SELECT value FROM json_each(?2)))
+         ELSE '[]' END,
+       old = CASE WHEN json_valid(old) THEN json_object(
+         'a', json((SELECT json_group_object(j.key, json(j.value)) FROM json_each(old, '$.a') j WHERE j.key NOT IN (SELECT value FROM json_each(?2)))),
+         'p', json((SELECT json_group_object(j.key, json(j.value)) FROM json_each(old, '$.p') j WHERE j.key NOT IN (SELECT value FROM json_each(?2))))
+       ) ELSE '' END
+     WHERE EXISTS (SELECT 1 FROM json_each(?2) x WHERE instr(entries || old, '"' || x.value || '"') > 0)`,
+  ).bind(accounts, about);
   await write(r, [
+    changes,
     // a block stays, without the person and without the reason, which may name them; before the computers go
     env.DB.prepare(`UPDATE hardware_blocks SET account_id = NULL, reason = NULL WHERE account_id = ?2 OR (${ownDevice})`).bind(devs, acc),
     ...by(["access_tokens", "refresh_tokens", "enrollments", "device_keys", "key_verifier_votes", "key_signs", "device_variants", "device_bases", "device_hardware"], ownDevice, devs),

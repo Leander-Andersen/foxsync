@@ -40,6 +40,8 @@ async function scenario(n = 6) {
     json: { default: { ...OFF, keep_last: 10, limit_bytes: 20 * GIB }, overrides: { [acc]: { keep_last: 2 } } },
   });
   expect(r.status).toBe(200);
+  // these tests look at what the run prunes once the day's wait after a tightening is over (backupgroups.test.ts has the wait)
+  await env.DB.batch([q("UPDATE accounts SET prune_hold_until = NULL"), q("UPDATE backup_changes SET until = 1")]);
   return { email, dev, acc, pid, snaps, now };
 }
 const report = (d: Dev, bases: unknown) => call("/api/bases", { method: "PUT", token: d.access, json: { bases } });

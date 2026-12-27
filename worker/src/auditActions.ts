@@ -47,6 +47,11 @@ export const ACTIONS = {
   "profile.rename": { area: "backup", label: "Profile renamed" },
   "profile.set_head": { area: "backup", label: "Older version restored" },
   "profile.undelete": { area: "backup", label: "Profile brought back" },
+  "backup.cancel": { area: "backup", label: "Backup change cancelled" },
+  "backup.group.create": { area: "backup", label: "Backup group made" },
+  "backup.group.delete": { area: "backup", label: "Backup group deleted" },
+  "backup.group.members": { area: "backup", label: "Members of a backup group changed" },
+  "backup.group.update": { area: "backup", label: "Backup group changed" },
   "retention.cleanup": { area: "backup", label: "Cleanup run" },
   "retention.update": { area: "backup", label: "Backup settings changed" },
 

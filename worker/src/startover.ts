@@ -193,6 +193,7 @@ export async function beginStartOver(env: Env, accountId: string, actorEmail: st
         WHERE action IN ('profile.rename', 'profile.delete', 'profile.undelete', 'profile.purge') AND detail IS NOT NULL
           AND target IN (SELECT id FROM removed_profiles WHERE account_id = ?1 AND (?3 = 1 OR key_id IN (SELECT value FROM json_each(?2))))`,
     ).bind(accountId, lost, full),
+    env.DB.prepare(`DELETE FROM backup_group_profiles WHERE profile_id IN (SELECT id FROM profiles WHERE ${LOST_PROFILES})`).bind(accountId, lost, full),
     env.DB.prepare(`DELETE FROM profiles WHERE ${LOST_PROFILES}`).bind(accountId, lost, full),
     env.DB.prepare(`DELETE FROM device_keys WHERE key_id IN (SELECT value FROM json_each(?1))`).bind(lost),
     env.DB.prepare(`DELETE FROM key_verifier_votes WHERE key_id IN (SELECT value FROM json_each(?1))`).bind(lost),

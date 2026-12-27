@@ -160,7 +160,8 @@ export interface Plan {
 const BIG = 2 ** 30;
 
 /**
- * Plan the pruning of one account. `limitBytes` null = no storage limit step.
+ * Plan the pruning of one account. `limitBytes` null = no storage limit step. `rules` is one set for every profile, or
+ * a function giving each profile its own (backup groups, DESIGN section 97).
  *
  * Bytes freed by removing a set R of snapshots = blobs (and manifests) that no surviving snapshot references. A
  * removal never changes the set of a survivor (foldAndDelete keeps them intact), so one walk over the reference
@@ -168,7 +169,7 @@ const BIG = 2 ** 30;
  * the k oldest prunable survivors frees exactly the blobs whose rank is below k, which makes the limit step a prefix
  * sum instead of a re-simulation per snapshot. Shared chunks are counted once, because a blob is one entry.
  */
-export function planAccount(snaps: ModelSnap[], events: ModelEvent[], rules: Rules, limitBytes: number | null, usedBytes: number): Plan {
+export function planAccount(snaps: ModelSnap[], events: ModelEvent[], rules: Rules | ((profileId: string) => Rules), limitBytes: number | null, usedBytes: number): Plan {
   // 1. retention rules, per group
   const groups = new Map<string, ModelSnap[]>();
   for (const s of snaps) {
@@ -180,7 +181,7 @@ export function planAccount(snaps: ModelSnap[], events: ModelEvent[], rules: Rul
   const removed = new Set<string>();
   const newest = new Set<string>();
   for (const g of groups.values()) {
-    const keep = selectKeep(g, rules);
+    const keep = selectKeep(g, typeof rules === "function" ? rules(g[0]!.profile_id) : rules);
     for (const s of g) if (!keep.has(s.id)) removed.add(s.id);
     newest.add([...g].sort(newestFirst)[0]!.id);
   }

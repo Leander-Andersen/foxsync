@@ -1,3 +1,4 @@
+import type { Confirm } from "./backup";
 import type { PageResult } from "../listcore.ts";
 import type { UpdateChannel } from "../types";
 import { A, enc, type Call } from "./http";
@@ -68,7 +69,8 @@ export interface AccountsApi {
   attachEmail(id: string, email: string): Promise<void>;
   /** still_admin: administrator rights go by address, so detaching takes none away */
   detachEmail(id: string, email: string): Promise<{ still_admin?: boolean }>;
-  merge(target: string, source: string): Promise<void>;
+  /** `keepGroup`: the moved profiles keep the backup group of the account they came from */
+  merge(target: string, source: string, keepGroup: boolean, confirm: Confirm): Promise<void>;
   /** per-account update channel for testing; null = follow the server */
   setAccountChannel(id: string, channel: UpdateChannel | null): Promise<void>;
   /** clear a key's check value and every pending proposal; its devices propose again (WS-13) */
@@ -103,8 +105,8 @@ export function accountsApi({ get, http }: Call): AccountsApi {
       await http("POST", A + `accounts/${enc(id)}/identities`, { email });
     },
     detachEmail: (id, email) => http<{ still_admin?: boolean }>("DELETE", A + `accounts/${enc(id)}/identities/${enc(email)}`),
-    async merge(target, source) {
-      await http("POST", A + `accounts/${enc(target)}/merge`, { source });
+    async merge(target, source, keepGroup, confirm) {
+      await http("POST", A + `accounts/${enc(target)}/merge`, { source, v: 2, keep_group: keepGroup, ...confirm });
     },
     async setAccountChannel(id, channel) {
       await http("PUT", A + `accounts/${enc(id)}/update-channel`, { channel });

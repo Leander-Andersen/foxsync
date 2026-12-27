@@ -40,9 +40,8 @@ function adminWrites(): string[] {
 const EXEMPT: Record<string, string> = {
   [`POST ${A}/retention/preview`]: "writes nothing",
   [`POST ${A}/deletions/:id/run`]: "only moves on a deletion that was asked for with the check; the cron does the same",
-  // TODO: under way on the backup branch; take these two out when their writes go through asAdmin
-  [`PUT ${A}/retention`]: "retentionAdmin.ts putRetention: not yet",
-  [`POST ${A}/accounts/:id/cleanup`]: "retentionAdmin.ts cleanupAccount: not yet",
+  [`POST ${A}/backup/preview`]: "writes nothing",
+  [`POST /api/admin/backup/preview`]: "writes nothing",
 };
 
 // ---- the world a case needs ----
@@ -108,12 +107,27 @@ const signup = async () => {
   return encodeURIComponent(email);
 };
 
+const OFF = { keep_last: 0, keep_hourly: 0, keep_daily: 0, keep_weekly: 0, keep_monthly: 0, keep_yearly: 0 };
+const newGroup = () => ({ name: "g" + ++seq, rules: OFF, limit_bytes: null });
+const group = async () => jsonOf(await call(`${A}/backup/groups`, { method: "POST", as: ADMIN, json: newGroup() }, E()));
+/** A change that waits and can be taken back: a smaller storage limit. */
+const waiting = async () => {
+  const r = await call(`${A}/accounts/${(await person()).id}/quota`, { method: "PUT", as: ADMIN, json: { quota_bytes: 2 ** 28 } }, E());
+  return (await jsonOf(r)).change_id as string;
+};
+
 interface Req {
   path: string;
   json?: unknown;
 }
 type Case = () => Promise<Req>;
 
+const retention: Case = async () => {
+  const cfg = await jsonOf(await call(`${A}/retention`, { as: ADMIN }, E()));
+  return { path: "retention", json: { default: { ...cfg.default.rules, keep_last: 100 + ++seq, limit_bytes: cfg.default.limit_bytes } } };
+};
+const groupMembers: Case = async () => ({ path: `backup/groups/${(await group()).id}/members`, json: { add_accounts: [(await person()).id] } });
+const cancel: Case = async () => ({ path: `backup/changes/${await waiting()}/cancel`, json: {} });
 const targetPut: Case = async () => ({ path: "update-target", json: { version: await release() } });
 const targetClear: Case = async () => {
   await q("INSERT OR REPLACE INTO update_target (id, version, rollback, updated_at, updated_by) VALUES (1, '0.12.0', 0, 1, 'x')").run();
@@ -172,6 +186,20 @@ const CASES: Record<string, Case[]> = {
       return { path: `admins/${encodeURIComponent(email)}` };
     },
   ],
+  [`PUT ${A}/retention`]: [retention],
+  [`POST ${A}/accounts/:id/cleanup`]: [async () => ({ path: `accounts/${(await person()).id}/cleanup`, json: {} })],
+  [`POST ${A}/backup/groups`]: [async () => ({ path: "backup/groups", json: newGroup() })],
+  [`PUT ${A}/backup/groups/:id`]: [
+    async () => {
+      const g = await group();
+      return { path: `backup/groups/${g.id}`, json: { ...newGroup(), version: g.version } };
+    },
+  ],
+  [`DELETE ${A}/backup/groups/:id`]: [async () => ({ path: `backup/groups/${(await group()).id}`, json: {} })],
+  [`POST ${A}/backup/groups/:id/members`]: [groupMembers],
+  [`POST /api/admin/backup/groups/:id/members`]: [groupMembers],
+  [`POST ${A}/backup/changes/:id/cancel`]: [cancel],
+  [`POST /api/admin/backup/changes/:id/cancel`]: [cancel],
   [`PUT ${A}/mail`]: [
     async () => ({ path: "mail", json: mail }),
     // the saved password stays: another statement
