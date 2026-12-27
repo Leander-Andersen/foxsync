@@ -5,8 +5,8 @@
 // written down before the next mail is sent. It cannot be guaranteed when the Worker stops, or the connection breaks,
 // after the server has taken a mail and before that is written down: the server has it and we do not know, so it is
 // sent again (after 10 minutes at the earliest).
-import { mailRow, mailTransport, serverOf, errorText, type MailRow } from "./mail";
-import { MAX_PER_CONNECTION, deliver, type Outgoing, type SendResult, type Server } from "./smtp";
+import { mailRow, senderOf, errorText, type MailRow } from "./mail";
+import { MAX_PER_CONNECTION, type Outgoing, type SendResult, type Sender } from "./smtp";
 import { HttpError } from "./util";
 
 export interface QueuedInvite {
@@ -100,7 +100,7 @@ async function settle(env: Env, inv: QueuedInvite, claimedAt: number, r: SendRes
     return "later";
   }
   const why = errorText(r.error!, r.code);
-  const forGood = r.code === undefined || r.code >= 500;
+  const forGood = r.temporary !== undefined ? !r.temporary : r.code === undefined || r.code >= 500;
   if (forGood && (r.error === "login" || r.error === "sender_refused")) {
     // every further mail would be refused too, and many wrong sign-ins lock a mailbox
     await env.DB.batch([...giveBack(), env.DB.prepare("UPDATE mail_settings SET queue_error = ?1 WHERE id = 1").bind(why)]);
@@ -164,9 +164,9 @@ export async function runMailQueue(env: Env, until: number, compose: Compose, o:
 async function work(env: Env, until: number, compose: Compose, waitForList: boolean, out: QueueRun): Promise<number> {
   const row = await mailRow(env);
   if (!row) return 0;
-  let server: Server;
+  let send: Sender;
   try {
-    server = await serverOf(env, row);
+    send = await senderOf(env, row);
   } catch (e) {
     if (!(e instanceof HttpError)) throw e;
     out.stopped = e.code;
@@ -194,9 +194,7 @@ async function work(env: Env, until: number, compose: Compose, waitForList: bool
     let stopped = false;
     let held: string | null = null;
     let answered = false;
-    const { failure } = await deliver(
-      mailTransport(),
-      server,
+    const { failure } = await send(
       claimed.map((c) => ({ to: c.email, ...compose(c) })),
       {
         until,
@@ -205,7 +203,7 @@ async function work(env: Env, until: number, compose: Compose, waitForList: bool
           if (what === "sent") out.sent++;
           if (what === "failed") out.failed++;
           if (what === "stopped") stopped = true;
-          if (what === "held") held = errorText(r.error!, r.code);
+          if (what === "held" || r.hold) held = errorText(r.error!, r.code);
           if (r.ok) answered = true;
         },
       },

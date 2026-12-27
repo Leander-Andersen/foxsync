@@ -83,7 +83,7 @@ export const TABLES: Record<string, { step: "lock" | "profiles" | "blobs" | "aud
   access_list_ours: { step: "keep", refs: ["email"], why: "addresses foxsync put on the login list; the lock sends this person's to access_list_removals, and the row goes with the entry" },
   mail_sends: { step: "keep", why: "when mails went out, for the limits: times only" },
   invite_state: { step: "keep", why: "the server's address and how the login list is doing, nothing of a person" },
-  mail_settings: { step: "keep", refs: ["username", "from_address"], names: ["updated_by"], at: "updated_at", why: "the server's own mail account; updated_by is replaced" },
+  mail_settings: { step: "keep", refs: ["username", "from_address", "who_to_ask"], names: ["updated_by"], at: "updated_at", why: "the server's own mail account; updated_by is replaced" },
   retention_settings: { step: "keep", names: ["updated_by"], at: "updated_at", why: "server settings; updated_by is replaced" },
   server_settings: { step: "keep", names: ["updated_by"], at: "updated_at", why: "server settings; updated_by is replaced" },
   update_target: { step: "keep", names: ["updated_by"], at: "updated_at", why: "server settings; updated_by is replaced" },

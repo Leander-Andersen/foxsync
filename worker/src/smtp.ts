@@ -13,6 +13,8 @@ export type MailErrorClass =
   | "login"
   | "sender_refused"
   | "recipient_refused"
+  /** the provider takes no more for now (mailApi.ts) */
+  | "limit"
   | "protocol";
 
 export interface Conn {
@@ -47,6 +49,10 @@ export interface SendResult {
   code?: number;
   /** never handed to the server: the session ended before its turn */
   untried?: boolean;
+  /** says whether it is worth another try, where the code does not (mailApi.ts, whose codes are HTTP's) */
+  temporary?: boolean;
+  /** the mail loses this try and the queue waits as if the server could not be reached (mailApi.ts) */
+  hold?: boolean;
 }
 
 export const PORTS = [465, 587] as const;
@@ -370,6 +376,9 @@ export interface Options {
    */
   onResult?: (index: number, result: SendResult, beforeAny: boolean) => Promise<void>;
 }
+/** Either way of sending: at most MAX_PER_CONNECTION mails, one result each. */
+export type Sender = (mails: Outgoing[], o?: Options) => Promise<Delivery>;
+
 export interface Delivery {
   results: SendResult[];
   /** what ended the connection early, if something did */
@@ -468,6 +477,8 @@ export function mailErrorText(error: MailErrorClass, code: number | undefined, p
         : `The server refused the user name or password${c}. Some providers need a special app password, or SMTP sign-in switched on.`;
     case "sender_refused":
       return `The server refused the sender address${c}. Use an address that this user name may send from.`;
+    case "limit":
+      return "A limit of the mail account is reached. It is tried again.";
     case "recipient_refused":
       return temporary ? `The server did not take the mail right now${c}. It is tried again.` : `The server refused the mail for this address${c}. Check the address.`;
     default:
