@@ -54,10 +54,14 @@ export const TABLES: Record<string, { step: "lock" | "profiles" | "blobs" | "aud
   device_keys: { step: "lock", refs: ["device_id", "key_id"], why: "wrapped keys" },
   device_variants: { step: "rest", refs: ["device_id", "profile_id"], why: "what its computers reported" },
   device_bases: { step: "rest", refs: ["device_id", "profile_id"], why: "what its computers reported" },
-  device_hardware: { step: "rest", refs: ["device_id"], why: "hardware ids" },
-  // its key_id names the server secret the hardware hashes were made with, not an account key
-  hardware_blocks: { step: "rest", refs: ["device_id", "account_id", "key_id"], names: ["blocked_by"], at: "blocked_at", why: "blocks of its computers go too" },
-  hardware_block_parts: { step: "rest", why: "go with their block" },
+  // the key_id of the hardware tables names the server secret the hashes were made with, not an account key
+  device_hardware: { step: "rest", refs: ["device_id", "key_id"], why: "hardware ids" },
+  // A block stays: it is the server's, not the person's. Its device_id then names a computer that no longer exists,
+  // which the Devices page lists as such and can lift.
+  hardware_blocks: { step: "keep", refs: ["device_id", "account_id", "key_id"], names: ["blocked_by"], at: "blocked_at", why: "kept without the person: account and reason go" },
+  hardware_block_parts: { step: "keep", why: "what a block recognises: keyed hashes of hardware" },
+  hardware_exceptions: { step: "keep", names: ["made_by"], at: "made_at", why: "who a block lets in: keyed hashes of hardware; made_by is replaced" },
+  hardware_refusals: { step: "rest", refs: ["account_id", "block_device_id", "key_id"], names: ["allowed_by"], at: "allowed_at", why: "its refused computers; in others, allowed_by is replaced" },
   account_keys: { step: "lock", refs: ["account_id", "key_id", "created_by_device"], why: "its keys" },
   key_verifier_votes: { step: "lock", refs: ["key_id", "device_id"], why: "proposals for its keys" },
   key_endorsements: { step: "lock", refs: ["account_id", "key_id", "endorsed_by", "created_by_device"], why: "endorsements of its keys" },
@@ -550,13 +554,12 @@ async function removeRows(r: Run): Promise<void> {
     AND NOT EXISTS (SELECT 1 FROM removed_profiles x WHERE x.id = profile_id AND x.account_id <> ?2)`;
   const byAccount = [
     "account_retention", "usage_daily", "commit_counts", "account_keys", "key_endorsements", "key_resets", "key_reset_blobs",
-    "removed_profiles", "identities", "enrollments", "invites",
+    "removed_profiles", "identities", "enrollments", "invites", "hardware_refusals",
   ].map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE account_id = ?1`).bind(acc));
   const by = (tables: string[], where: string, values: string) => tables.map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE ${where}`).bind(values, acc));
-  const blocks = `SELECT id FROM hardware_blocks WHERE account_id = ?2 OR (${ownDevice})`;
   await write(r, [
-    env.DB.prepare(`DELETE FROM hardware_block_parts WHERE block_id IN (${blocks})`).bind(devs, acc),
-    env.DB.prepare(`DELETE FROM hardware_blocks WHERE id IN (${blocks})`).bind(devs, acc),
+    // a block stays, without the person and without the reason, which may name them; before the computers go
+    env.DB.prepare(`UPDATE hardware_blocks SET account_id = NULL, reason = NULL WHERE account_id = ?2 OR (${ownDevice})`).bind(devs, acc),
     ...by(["access_tokens", "refresh_tokens", "enrollments", "device_keys", "key_verifier_votes", "key_signs", "device_variants", "device_bases", "device_hardware"], ownDevice, devs),
     ...by(["layer_heads", "profile_refs", "backup_group_profiles", "device_variants", "device_bases"], ownProfile, profs),
     // versions a commit under way wrote for a profile that was already gone

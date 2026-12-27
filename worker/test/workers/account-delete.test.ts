@@ -86,9 +86,16 @@ async function person(shared: Blob, o: { admin?: boolean } = {}): Promise<Person
     ["INSERT INTO account_retention (account_id, keep_last, updated_at, updated_by) VALUES (?1, 5, 1, ?2)", acc, ADMIN],
     ["INSERT OR IGNORE INTO usage_daily (account_id, day, used_bytes, snapshot_count) VALUES (?1, 1, 1, 1)", acc],
     ["INSERT OR IGNORE INTO backup_group_profiles (profile_id, group_id) VALUES (?1, 'group')", p1],
-    ["INSERT INTO device_hardware (device_id, kind, hash, seen_at) VALUES (?1, 'disk', ?2, 1)", d1, `hw${n}`],
-    ["INSERT INTO hardware_blocks (id, device_id, account_id, key_id, blocked_by, blocked_at) VALUES (?1, ?2, ?3, 'abcd1234', ?4, 1)", block, d2, acc, ADMIN],
-    ["INSERT INTO hardware_block_parts (block_id, kind, hash) VALUES (?1, 'disk', ?2)", block, `hw${n}`],
+    ["INSERT INTO device_hardware (device_id, part, kind, hash, key_id, seen_at) VALUES (?1, 0, 'disk', ?2, 'abcd1234', 1)", d1, `hw${n}`],
+    ["INSERT INTO hardware_blocks (id, device_id, account_id, key_id, reason, blocked_by, blocked_at) VALUES (?1, ?2, ?3, 'abcd1234', ?4, ?5, 1)", block, d2, acc, `lost by ${email}`, ADMIN],
+    // the block stays when its account goes, with its parts and the id of the computer (see expectGone)
+    ["INSERT INTO hardware_block_parts (block_id, part, kind, hash) VALUES (?1, 0, 'disk', ?2)", block, `bk${n}`],
+    ["INSERT INTO hardware_exceptions (id, block_id, parts, made_by, made_at) VALUES (?1, ?2, '[]', ?3, ?4)", ulid(), block, o.admin ? email : ADMIN, now],
+    [
+      `INSERT INTO hardware_refusals (id, at, user_code, account_id, name, block_device_id, kinds, shared, of_parts, parts, key_id)
+       VALUES (?1, 1, 'ABCD-EFGH', ?2, ?3, 'gone', '[]', 2, 3, '[]', 'abcd1234')`,
+      ulid(), acc, `computer-${n}-three`,
+    ],
     ["INSERT INTO removed_profiles (id, account_id, deleted_at, removed_at, done) VALUES (?1, ?2, 1, 1, 1)", ulid(), acc],
     ["INSERT INTO signup_requests (email, status, created_at, decided_by) VALUES (?1, 'approved', 1, ?2) ON CONFLICT (email) DO NOTHING", second, ADMIN],
     [
@@ -160,8 +167,12 @@ async function finish(id: string) {
 
 /** Nothing of `p` is left but what stays on purpose. */
 async function expectGone(p: Person, id: string, shared: Blob) {
-  const left = (await rowsNaming(marksOf(p))).filter((r) => !r.startsWith("access_list_removals "));
+  // a block is kept on purpose: it names the computer it was made for, and nothing of the person
+  const left = (await rowsNaming(marksOf(p))).filter((r) => !r.startsWith("access_list_removals ") && !r.startsWith("hardware_blocks "));
   expect(left).toEqual([]);
+  const block = await q("SELECT * FROM hardware_blocks WHERE device_id = ?1", p.devs[1]!.deviceId).first<Record<string, unknown>>();
+  expect(block).toMatchObject({ account_id: null, reason: null });
+  expect(await count("SELECT COUNT(*) AS n FROM hardware_block_parts WHERE block_id = ?1", block!.id)).toBe(1);
   expect(await count("SELECT COUNT(*) AS n FROM accounts WHERE id = ?1", p.acc)).toBe(0);
   expect(await count("SELECT COUNT(*) AS n FROM blob_owners WHERE account_id = ?1", p.acc)).toBe(0);
   expect(await inR2(p.blobs)).toBe(0);

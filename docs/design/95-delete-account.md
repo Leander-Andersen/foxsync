@@ -64,6 +64,7 @@ local copies stay.
 
 | what | what it holds | how long |
 |---|---|---|
+| blocks of its computers (section 99) | keyed hashes of hardware, the id of a computer that no longer exists, when, and who blocked; **not** the account, its name or address, or the reason; the computers a block lets in likewise | until an administrator lifts the block |
 | the note that a deletion took place | a random id, when, the numbers of addresses, computers, profiles, versions, files and bytes, and the administrator who asked | kept |
 | older audit lines by the person | action and time; who is `deleted:<id>` | as long as the audit log (today without limit) |
 | older audit lines about the person | action and time; target `deleted:<id>`, no details | the same |
@@ -78,6 +79,10 @@ anywhere. The line about the deletion itself names the deletion id and numbers o
 
 **After restoring the database** from a restore point, deletions made since then are undone and have to be made again.
 Note the ids in the note table before restoring.
+
+A block is the server's and stays: deleting somebody does not let their computer back in. It is listed on the Devices
+page as a deleted account's and can be lifted there (section 99). What the computers sent about their hardware and the
+account's refused connections are removed.
 
 ### Before rolling the Worker back
 

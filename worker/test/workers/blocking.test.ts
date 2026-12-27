@@ -2,6 +2,7 @@
 // missed. The plain rules are in hardware.test.ts.
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import { advanceDeletion } from "../../src/accountDelete";
 import { compare, purgeOldHardwareDaily, type HwValue, type Kind } from "../../src/hardware";
 import { ADMIN, PUBKEY, baseEnv, call, ensureAccount, freshEmail, jsonOf, type TestEnv } from "./helpers";
 
@@ -487,5 +488,42 @@ describe("a second-hand mainboard", () => {
     expect((await refusedList("?q=" + code)).refusals[0].board_only).toBe(true);
     // two cards are not a mainboard and its card
     expect(compare(parts("nic:a", "nic:b") as HwValue[], parts("nic:a", "nic:b") as HwValue[]).board_only).toBe(false);
+  });
+});
+
+describe("the account of a blocked computer is deleted", () => {
+  const remove = async (accountId: string, email: string) => {
+    const r = await admin(`/accounts/${accountId}/delete`, { method: "POST", json: { confirm: email } });
+    expect(r.status, await r.clone().text()).toBe(202);
+    const id = (await jsonOf(r)).deletion_id as string;
+    for (let round = 0; round < 2; round++) {
+      await q("UPDATE account_deletions SET not_before = 0, lease_until = NULL WHERE id = ?1", id).run();
+      await advanceDeletion(E(), id, Date.now() + 60_000);
+    }
+    expect((await jsonOf(await admin(`/deletions/${id}`))).state).toBe("done");
+  };
+  const list = async () => jsonOf(await admin("/devices"));
+
+  it("the block goes on refusing without the person, is listed as a deleted account's, and can be lifted", async () => {
+    const email = freshEmail("goneblock");
+    const spec = own();
+    const dev = await connect(email, spec, "old-laptop");
+    const acc = await account(dev.id);
+    expect((await block(dev.id, { reason: "taken home by " + email })).status).toBe(200);
+    // and a refusal of theirs, which goes with the account
+    await refuse(email, spec, "old-laptop again");
+    await remove(acc, email);
+
+    expect(await q("SELECT account_id, reason FROM hardware_blocks WHERE device_id = ?1", dev.id).first()).toEqual({ account_id: null, reason: null });
+    expect((await refusedList("?q=old-laptop")).refusals).toEqual([]);
+    expect((await list()).orphan_blocks.map((b: { id: string }) => b.id)).toContain(dev.id);
+    const next = freshEmail("nextblock");
+    expect(await mayConnect(next, spec)).toBe(false);
+    // the new refusal points at a computer that no longer exists
+    const r = (await refusedList()).refusals[0];
+    expect(r.block).toEqual({ id: dev.id, name: null });
+    expect((await unblock(dev.id)).status).toBe(200);
+    expect(await mayConnect(next, spec)).toBe(true);
+    expect((await list()).orphan_blocks.map((b: { id: string }) => b.id)).not.toContain(dev.id);
   });
 });
