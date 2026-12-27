@@ -261,6 +261,11 @@ if (PART === "full") {
     await up.locator("summary", { hasText: "Oldest version that may upload" }).click();
     await up.getByTestId("min-main-pick").selectOption("");
     await dialog(up).getByText("25 computers run something older and cannot upload changes until they update.").waitFor();
+    const off = await dialog(up).evaluate((d) => {
+      const r = d.getBoundingClientRect();
+      return Math.abs(r.left + r.width / 2 - innerWidth / 2) + Math.abs(r.top + r.height / 2 - innerHeight / 2);
+    });
+    expect(off < 24, "the dialog is not in the middle: off by " + off);
     await shots(up, "updates-floor");
     await hold(up, dialog(up).getByRole("button", { name: "Hold to require it" }));
     await dialog(up).waitFor({ state: "detached" });
