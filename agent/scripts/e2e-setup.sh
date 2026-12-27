@@ -95,6 +95,8 @@ FOXSYNC_HOME=$HOMEU $BIN link 'foxsync://connect/evil.example.org" --unlink "' <
 check "a bad link says so without repeating it" page $SCR/link-bad.out bad
 check "neither changed the computer's settings" cmp -s $SCR/config.before $HOMEU/.config/foxsync/config.json
 
+check "the link's page, answer by answer" node "$UI/tests/connect-page.mjs" $BIN $SCR/pagehome $SHOTS
+
 echo "##### ten links at once start one page server and open one page"
 servers() { local p n=0; for p in $(ours); do [ "$(tr '\0' ' ' </proc/$p/cmdline 2>/dev/null | cut -d' ' -f2)" = ui ] && [ "$(tr '\0' '\n' </proc/$p/environ 2>/dev/null | sed -n 's/^FOXSYNC_HOME=//p')" = "$1" ] && n=$((n + 1)); done; echo $n; }
 pid=$(python3 -I -c "import json;print(json.load(open('$HOMEU/.local/share/foxsync/ui-session.json'))['pid'])"); kill $pid; sleep 7

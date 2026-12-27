@@ -1,7 +1,7 @@
 import { ENROLL_CODE_MINUTES } from "../format";
 import type { ComponentChildren } from "preact";
 import { backend, isLocal } from "../store";
-import { InstallCommands } from "../ui";
+import { InstallCommands } from "./Install";
 
 function Step({ n, title, children, action }: { n: number; title: string; children?: ComponentChildren; action?: ComponentChildren }) {
   return (
@@ -25,10 +25,10 @@ export function GettingStarted({ what }: { what: "profiles" | "devices" }) {
   return (
     <section class="card pad gs" aria-label="Getting started" data-testid="getting-started">
       <h2 class="gs-h">{what === "profiles" ? "Nothing to sync yet" : "No computers yet"}</h2>
-      <p class="muted">{what === "profiles" ? "A profile shows up here as soon as a computer links one. Three steps:" : "Add the first computer to start syncing. Three steps:"}</p>
-      <ol class="gs-steps">
-        {local ? (
-          <>
+      {local ? (
+        <>
+          <p class="muted">A profile shows up here as soon as a computer syncs one. Three steps:</p>
+          <ol class="gs-steps">
             <Step
               n={1}
               title="Pick a browser profile on this computer"
@@ -40,7 +40,7 @@ export function GettingStarted({ what }: { what: "profiles" | "devices" }) {
             >
               foxsync lists the Firefox and Waterfox profiles it found here.
             </Step>
-            <Step n={2} title='Choose "Link" and give it a name'>
+            <Step n={2} title='Choose "Sync" and give it a name'>
               The first upload starts right away and runs in the background after that.
             </Step>
             <Step
@@ -48,46 +48,42 @@ export function GettingStarted({ what }: { what: "profiles" | "devices" }) {
               title="Add your other computers"
               action={
                 <a class="btn" href="#/devices">
-                  Go to Devices
+                  Go to Computers
                 </a>
               }
             >
-              Install foxsync there, then approve the code it shows.
+              Install foxsync there, then connect it on the website.
             </Step>
-          </>
-        ) : (
-          <>
-            <Step n={1} title="Install foxsync on a computer">
-              Run this on that computer. It opens a setup page that shows a code.
+          </ol>
+        </>
+      ) : (
+        <>
+          <p class="muted">Two steps and it syncs.</p>
+          {/Android|iPhone|iPad|Mobi/i.test(navigator.userAgent) && (
+            <p data-testid="on-phone">
+              <strong>Do this on the computer you want to sync.</strong>
+            </p>
+          )}
+          <ol class="gs-steps">
+            <Step n={1} title="Install foxsync on your computer">
               <InstallCommands origin={origin} />
             </Step>
             <Step
               n={2}
-              title="Approve that computer here"
+              title="Connect it"
               action={
                 backend.canAdmin ? (
                   <a class="btn primary" href="#/enroll">
-                    Approve a device by code
+                    Type the code
                   </a>
                 ) : undefined
               }
             >
-              Type the code from its setup page. Codes are valid for {ENROLL_CODE_MINUTES} minutes.
+              foxsync opens and shows a code. Press <strong>Open the approval page</strong> there, or type the code here. A code is valid for {ENROLL_CODE_MINUTES} minutes.
             </Step>
-            <Step
-              n={3}
-              title="Link a browser profile"
-              action={
-                <a class="btn" href="#/devices">
-                  Go to Devices
-                </a>
-              }
-            >
-              On that computer, open foxsync, pick a profile and choose "Link".
-            </Step>
-          </>
-        )}
-      </ol>
+          </ol>
+        </>
+      )}
     </section>
   );
 }

@@ -1,6 +1,19 @@
-import { useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { go, local, useAsync } from "../store";
 import { Banner, ErrorBox, Loading, PageHead, ProgressLines, Spinner, useAction } from "../ui";
+
+/** The address with the part that says whose it is in bold. */
+function HostName({ host, domain }: { host: string; domain?: string }) {
+  const at = domain ? host.lastIndexOf(domain) : -1;
+  if (!domain || at < 0) return <strong>{host}</strong>;
+  return (
+    <>
+      <span class="muted">{host.slice(0, at)}</span>
+      <strong>{domain}</strong>
+      <span class="muted">{host.slice(at + domain.length)}</span>
+    </>
+  );
+}
 
 /**
  * The question a foxsync:// link asks, and on a computer where foxsync is installed for everybody the install for this
@@ -12,6 +25,12 @@ export function ConnectTo({ server, bad }: { server: string; bad: boolean }) {
   const [typed, setTyped] = useState("");
   const [lines, setLines] = useState<string[]>([]);
   const [end, setEnd] = useState<"" | "installed" | "cancelled">("");
+  // Cancel is the default: a link may come from anywhere, so Enter must not connect
+  const no = useRef<HTMLButtonElement>(null);
+  const asked = info.data?.state === "ask" ? info.data : null;
+  useEffect(() => {
+    if (asked?.host) no.current?.focus();
+  }, [asked?.host]);
   if (end)
     return (
       <div class="main" data-testid="connect-end">
@@ -43,49 +62,68 @@ export function ConnectTo({ server, bad }: { server: string; bad: boolean }) {
     setEnd("cancelled");
     void local().shutdown().catch(() => {});
   };
+  // on a starter there is no foxsync of the person's to open: go on without the link
   const stop = (title: string, text: string) => (
     <Banner level="warn" title={title}>
       <p>{text}</p>
       <p style="margin-top:12px">
-        <a class="btn" href="#/">
-          Open foxsync
-        </a>
+        {v.install ? (
+          <a class="btn" href="#/connect-to">
+            Go on without this link
+          </a>
+        ) : (
+          <a class="btn" href="#/">
+            Open foxsync
+          </a>
+        )}
       </p>
     </Banner>
   );
   return (
     <div class="main" data-testid="connect-to" data-state={v.state}>
-      <PageHead title={v.install ? "Install foxsync" : "Connect this computer"} />
+      <PageHead title={v.repair ? "Repair foxsync" : v.install ? "Install foxsync" : "Connect this computer"} />
       {v.state === "bad" && stop("This link is not a foxsync link", "Nothing was changed.")}
       {v.state === "same" && stop("This computer is connected already", "It is connected to " + v.host + ".")}
       {v.state === "other" && stop("This computer is connected to another server", "It is connected to " + v.current + ". The link was for " + v.host + ". Nothing was changed.")}
       {v.state === "policy" && stop("Your administrator set another server", "Your administrator set the server of this computer to " + v.current + ". The link was for " + v.host + ". Nothing was changed.")}
       {v.state === "ask" && (
         <div class="card pad stack">
-          {v.host ? (
+          {v.admin && v.host ? (
+            <label class="field">
+              Connect this computer to
+              <input class="input mono" type="text" data-testid="connect-fixed" value={v.host} disabled />
+              <span class="small muted">Your administrator gave you this address. It cannot be changed here.</span>
+            </label>
+          ) : v.host ? (
             <>
-              <p>Connect this computer to</p>
-              <p class="mono" data-testid="connect-host" style="font-size:1.6rem;font-weight:600;overflow-wrap:anywhere">
-                {v.host}
+              <p data-testid="connect-asks">A website asks to connect this computer to</p>
+              <p class="mono" data-testid="connect-host" style="font-size:1.6rem;overflow-wrap:anywhere">
+                <HostName host={v.host} domain={v.domain} />
               </p>
-              <p>Only go on if you started this yourself on that website, or your administrator gave you this address.</p>
+              {v.punycode && (
+                <Banner level="bad" title="This address uses letters of another alphabet">
+                  It can look like an address you know and be another one. Cancel unless you are sure this is your server.
+                </Banner>
+              )}
+              <p>Only go on if you started this yourself on that website.</p>
             </>
           ) : (
-            <label>
+            <label class="field">
               Address of your foxsync server
-              <input type="text" data-testid="connect-address" placeholder="sync.example.org" value={typed} disabled={a.busy} onInput={(e) => setTyped((e.target as HTMLInputElement).value)} />
-              <span class="small">Your administrator gave you this address.</span>
+              <input class="input mono" type="text" data-testid="connect-address" placeholder="sync.example.org" value={typed} disabled={a.busy} onInput={(e) => setTyped((e.target as HTMLInputElement).value)} />
+              <span class="small muted">The address of your server's website.</span>
             </label>
           )}
-          {v.install && <p>foxsync is then installed for your account.</p>}
+          {v.repair && <p>{v.repair}</p>}
+          {v.install && <p>{v.repair ? "foxsync is then installed again for your account." : "foxsync is then installed for your account."}</p>}
           {a.error && <ErrorBox error={a.error} what="That did not work" />}
           <ProgressLines lines={lines} />
           <p>
-            <button class="btn primary big" data-testid="connect-yes" disabled={a.busy || !address} onClick={connect}>
-              {a.busy && <Spinner />} Connect
-            </button>{" "}
-            <button class="btn" data-testid="connect-no" disabled={a.busy} onClick={cancel}>
+            <button ref={no} class="btn primary big" data-testid="connect-no" disabled={a.busy} onClick={cancel}>
               Cancel
+            </button>{" "}
+            <button class="btn" data-testid="connect-yes" disabled={a.busy || !address} onClick={connect}>
+              {a.busy && <Spinner />} {v.repair ? "Repair" : "Connect"}
             </button>
           </p>
         </div>

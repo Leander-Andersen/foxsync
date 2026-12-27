@@ -279,12 +279,19 @@ func (o *Onboarding) Start(server, name string) error {
 		return err
 	}
 	if name != "" && !nameRE.MatchString(name) {
-		return errors.New("that device name is not allowed")
+		return errors.New("that computer name is not allowed")
 	}
 	o.mu.Lock()
 	again, target, saved, tried := o.again, o.target, o.saved, o.info.Server
 	changing := o.info.Changing
 	o.mu.Unlock()
+	// another name while the approval is awaited: ask again with it (the address stays)
+	info := o.Info()
+	if name != "" && info.State == "waiting_approval" && name != info.DeviceName && o.running() {
+		o.Stop()
+		o.begin(again, changing, tried, cfg.Server, name)
+		return nil
+	}
 	switch {
 	case cfg.DeviceID == "" && server != "":
 		base, err := api.ParseServer(server)
@@ -464,7 +471,7 @@ func (o *Onboarding) enroll(ctx context.Context, base *url.URL, name string) err
 	for res == nil {
 		if time.Now().After(expires) {
 			o.set(func(i *OnboardInfo) { i.State, i.Message = "expired", "The code expired before it was approved." })
-			return errors.New("enrollment timed out before it was approved")
+			return errors.New("the request to connect timed out before it was approved")
 		}
 		select {
 		case <-ctx.Done():
@@ -485,11 +492,11 @@ func (o *Onboarding) enroll(ctx context.Context, base *url.URL, name string) err
 			})
 			return blockedErr(start.UserCode)
 		case api.IsStatus(err, 403):
-			o.set(func(i *OnboardInfo) { i.State, i.Message = "denied", "The enrollment was denied." })
-			return errors.New("enrollment was denied")
+			o.set(func(i *OnboardInfo) { i.State, i.Message = "denied", "The request to connect was refused." })
+			return errors.New("the request to connect was refused")
 		case api.IsStatus(err, 410):
 			o.set(func(i *OnboardInfo) { i.State, i.Message = "expired", "The code expired or was already used." })
-			return errors.New("enrollment expired or was already used")
+			return errors.New("the request to connect expired or was already used")
 		case api.IsStatus(err, 429):
 			interval += 5 * time.Second
 		default:
@@ -608,7 +615,7 @@ func PendingRecoveryKey(st *state.State) (key, keyID string, err error) {
 	}
 	mk, ok := ring[su.KeyID]
 	if !ok {
-		return "", "", errors.New("the key that should be shown is not in this device's keyring")
+		return "", "", errors.New("the key that should be shown is not in this computer's keyring")
 	}
 	rec, err := crypt.EncodeRecoveryKey(su.KeyID, mk)
 	return rec, su.KeyID, err
@@ -709,7 +716,7 @@ func (e *Engine) SetupLinkAndSync(ctx context.Context, items []SetupItem, progre
 				fail(lr.TransferErr)
 			case lr.TransferPending:
 				r.OK = true
-				r.Detail = "linked; the synced data arrives by itself as soon as the browser is closed (a backup of the previous files is taken first)"
+				r.Detail = "added; the synced data arrives by itself as soon as the browser is closed (a backup of the previous files is taken first)"
 			default:
 				r.OK = true
 				r.Detail = "a backup of the previous files was taken first"

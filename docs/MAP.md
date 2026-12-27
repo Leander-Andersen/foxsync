@@ -35,12 +35,12 @@ is the index of all sections. It grew by release: a later section wins over an e
 | uninstall | `internal/uninstall`, `desktop/install_windows.go`, `cmd/foxsync/uninstall.go`, `localui/uninstall.go`, `ui/src/views/Uninstall.tsx` | 89 |
 | installers: `foxsync setup`, its window, the computer-wide starter | `internal/setup`, `internal/release/install.go`, `internal/platform/handover.go`, `cmd/foxsync/{setup,starter}.go`; `scripts/e2e-setup.sh`, `check-windows.py --setup` | 102 |
 | the `foxsync://` link | `internal/link`, registration in `internal/desktop`, `localui/connect.go`, `ui/src/views/ConnectTo.tsx` | 102 |
-| installers: the MSI, the .deb, downloads, release | `packaging/`, `scripts/{installers.sh,check-installers.py,release.sh}`, `worker/src/setupFiles.ts`; `scripts/{e2e-installers,e2e-releasesh}.sh`, `check-windows-msi.py` | 102 |
+| installers: the MSI, the .deb, downloads, pages, release | `packaging/`, `scripts/{installers.sh,check-installers.py,release.sh}`, `worker/src/setupFiles.ts`, `ui/src/{installers.ts,views/Install.tsx,views/admin/Installers.tsx}`, `cmd/foxsync/admin_installers.go`; `scripts/{e2e-installers,e2e-releasesh}.sh`, `check-windows-msi.py` | 102 |
 | installing from a terminal | `worker/src/{install,installps}.ts` | 102 |
 | Windows | `internal/platform`, `*_windows.go`, `worker/src/installps.ts` | 52 |
 | Chromium family | `internal/chromium`, `snapshot/chromium.go`, `policy/chromium.go` | 53 |
 | recognising a computer (hardware id; `foxsync hardware` shows it) | `internal/hwid`, `engine/hardware.go`, `cmd/foxsync/hardware.go` | 99 |
-| all computers for administrators, blocking | `worker/src/{hardware,devicesAdmin}.ts`, `routes/devices.ts`; `ui/src/views/admin/Device*.tsx` (also the refused ones), `deviceParts.tsx`; `cmd/foxsync/admin_devices.go`; `scripts/e2e-devices.sh` | 99 |
+| all computers for administrators, blocking | `worker/src/{hardware,devicesAdmin}.ts`, `routes/devices.ts`; `ui/src/views/admin/Device*.tsx` (also the refused ones), `deviceParts.tsx`, `SettingsKey.tsx` (making and setting SETTINGS_KEY, also on the mail page); `cmd/foxsync/admin_devices.go`; `scripts/e2e-devices.sh` | 99 |
 | doctor | `internal/doctor`, `scripts/doctor.sh`, `doctor.ps1` | 60 |
 | GUI (local and web are one program) | `ui/src/views`, `ui/src/backend.ts`; local API `internal/localui/handlers.go` | 25, 62 |
 | the overview: profile cards and their states | `ui/src/views/Overview.tsx`, `ui/src/derive.ts`, `ui/src/styles/overview.css` | 94 |
@@ -50,7 +50,7 @@ is the index of all sections. It grew by release: a later section wins over an e
 | backup groups: which versions of which profile are kept | `worker/src/{retentionSettings,backupGroups,waiting,prune}.ts`, `cmd/foxsync/admin_backup.go` | 97 |
 | deleting an account completely; a new table needs its line in `TABLES` | `worker/src/accountDelete.ts`, `routes/deletion.ts` | 95 |
 | invitations, the Cloudflare login list, reading a file of people | `worker/src/{invites,inviteMail,inviteState,accessList}.ts`, `ui/src/csv.ts`, `ui/src/views/admin/{Invites,InviteFile}.tsx`; `e2e-invites.sh` | 100 |
-| mail settings, SMTP client, mail queue | `worker/src/{mail,smtp,smtpSocket,mailQueue}.ts`, `routes/mail.ts`; page `ui/src/views/admin/Mail.tsx` | 98 |
+| mail settings, SMTP client, smtp2go API, mail queue | `worker/src/{mail,smtp,smtpSocket,mailApi,mailQueue}.ts`, `routes/mail.ts`; page `ui/src/views/admin/Mail.tsx`; `e2e-mail.sh` | 98 |
 | storage limits, retention, cleanup | `worker/src/{quota,retention,gc,prune,fold}.ts` | 32-34 |
 | removing deleted profiles, start over with a new key | `worker/src/{purge,startover}.ts`, `ui/src/views/{RemoveDeleted,NewKey}.tsx` | 93 |
 | diagnostics (optional module) | `internal/diag`, `worker/src/diag`, `routes/diag.ts`, `ui/src/views/Diagnostics.tsx`, `views/admin/Diagnostics.tsx` | 101 |

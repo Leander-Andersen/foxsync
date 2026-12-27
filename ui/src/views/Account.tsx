@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import { missingKeys } from "../derive";
+import { awaitingCode, missingKeys } from "../derive";
 import { quotaBytes } from "../errors";
 import { bytes, plural, shortId } from "../format";
 import { isLocal, local, refresh, remote, session, setSession, toast, useAsync, useOverview } from "../store";
@@ -23,7 +23,7 @@ export function QuotaBanner() {
     <div style="margin-bottom:12px" data-testid="quota-banner">
       {q.quota === "agent_too_old" ? (
         <Banner level="warn" title="Update needed">
-          {q.message} foxsync is checking for an update; you can also install it under <a href="#/settings">Settings</a> (command: foxsync update).
+          {q.message} foxsync is checking for an update; you can also install it under <a href="#/settings">Settings</a>.
         </Banner>
       ) : (
         <Banner level="warn" title="Syncing is paused by a usage limit">
@@ -59,10 +59,14 @@ export function UsageCard({ usage }: { usage?: Usage }) {
             <div class="muted small">{pct < 1 && usage.storage_bytes_used > 0 ? "Less than 1" : Math.round(pct)}% used</div>
             <FullBy usage={usage} />
           </dd>
-          <dt>Syncs today</dt>
-          <dd data-testid="usage-commits">
-            {usage.commits_today} of {usage.commits_per_day_limit} <span class="muted small">(resets at midnight UTC)</span>
-          </dd>
+          {usage.commits_today >= usage.commits_per_day_limit * 0.8 && (
+            <>
+              <dt>Syncs today</dt>
+              <dd data-testid="usage-commits">
+                {usage.commits_today} of {usage.commits_per_day_limit} <span class="muted small">(counted again from midnight UTC)</span>
+              </dd>
+            </>
+          )}
         </dl>
       </div>
     </section>
@@ -99,13 +103,56 @@ export function Account() {
   const name = acc?.name ?? s?.account?.name ?? "Account";
   return (
     <>
-      <PageHead title="Account" sub="The account these devices and profiles belong to.">
+      <PageHead title="Account" sub="Your account, how much it stores, and your recovery key.">
         {!isLocal() && (
           <button class="btn" onClick={() => setRenaming(true)}>
             Rename
           </button>
         )}
       </PageHead>
+      {isLocal() && <QuotaBanner />}
+      <section class="block" aria-label="Recovery key">
+        <header>
+          <h2>Recovery key</h2>
+          <span class="sub">The only way back to your profiles if every computer is lost.</span>
+        </header>
+        {!isLocal() && <p data-testid="where-recovery">To see your recovery key, open foxsync on a computer and go to Account.</p>}
+        {!!keys.data?.codes?.length && live.some((d) => awaitingCode(d).length > 0) && (
+          <p data-testid="account-check-code">
+            Check code:{" "}
+            {keys.data.codes
+              .filter((c) => live.some((d) => awaitingCode(d).includes(c.key_id)))
+              .map((c) => (
+                <code class="checkcode" key={c.key_id}>
+                  {c.code}{" "}
+                </code>
+              ))}
+            <span class="muted small">
+              {" "}
+              Type it on {live.filter((d) => awaitingCode(d).length > 0).map((d) => d.name).join(", ")}.
+            </span>
+          </p>
+        )}
+        {!!st.data?.key_ids?.length && <ShowRecoveryKey />}
+        {isLocal() && (
+          <EnterRecoveryKey
+            onDone={() => {
+              keys.reload();
+              st.reload();
+              void refresh();
+            }}
+          />
+        )}
+      </section>
+      {isLocal() && keys.data && keys.data.needs.length > 0 && (
+        <div style="margin-bottom:12px">
+          <Banner level="warn" title={`${plural(keys.data.needs.length, "profile")} on this account need${keys.data.needs.length === 1 ? "s" : ""} a key this computer does not have`}>
+            {keys.data.needs.map((n) => n.name).join(", ")}. Share the key from a computer that has it (Computers, Share key), or with its recovery key: <EnterKeyHint />.
+          </Banner>
+        </div>
+      )}
+      <UsageCard usage={acc?.usage} />
+
       <div class="card pad">
         <dl class="kv">
           <dt>Account name</dt>
@@ -116,54 +163,35 @@ export function Account() {
             <>
               <dt>Signed in as</dt>
               <dd>{s.email}</dd>
-              <dt>Emails on this account</dt>
+              <dt>Email addresses on this account</dt>
               <dd>
                 {s.email}
                 <div class="muted small">
-                  Emails are attached and removed by an administrator, not from here.{" "}
+                  Email addresses are added and removed by an administrator, not from here.{" "}
                   {s.is_admin && s.account && <a href={`#/admin/accounts/${s.account.id}`}>Open this account in the admin section</a>}
                 </div>
               </dd>
             </>
           )}
-          <dt>Devices</dt>
-          <dd>{plural(live.length, "active device")}</dd>
+          <dt>Computers</dt>
+          <dd>{plural(live.length, "computer")}</dd>
           <dt>Profiles</dt>
           <dd>{plural(ov.profiles.filter((p) => !p.deleted_at).length, "profile")}</dd>
         </dl>
       </div>
 
-      {isLocal() && <QuotaBanner />}
-      <UsageCard usage={acc?.usage} />
-
-      <section class="block" aria-label="Encryption keys">
-        <header>
-          <h2>Encryption keys</h2>
-          <span class="sub">Every profile is encrypted with one of these. The server never sees a key.</span>
-        </header>
-        {isLocal() && keys.loading && !keys.data && <Loading what="Reading this device's keys…" />}
-        {keys.error && <ErrorBox error={keys.error} retry={keys.reload} />}
-        {isLocal() && keys.data && keys.data.needs.length > 0 && (
-          <div style="margin-bottom:12px">
-            <Banner level="warn" title={`${plural(keys.data.needs.length, "profile")} on this account need${keys.data.needs.length === 1 ? "s" : ""} a key this computer does not have`}>
-              {keys.data.needs.map((n) => n.name).join(", ")}. Share the key from a device that has it (Devices, Share key), or with its recovery key: <EnterKeyHint />.
-            </Banner>
-          </div>
-        )}
-        <KeyTable ov={ov} live={live} held={keys.data?.held} />
-        {isLocal() && (
-          <EnterRecoveryKey
-            onDone={() => {
-              keys.reload();
-              st.reload();
-              void refresh();
-            }}
-          />
-        )}
-        {!!st.data?.key_ids?.length && <ShowRecoveryKey />}
-      </section>
-
       {!isLocal() && <PendingVerifiers />}
+      <section class="block" aria-label="Encryption keys">
+        <details class="technical" data-testid="key-details" open={!ov.account?.key_ids?.length || live.some((d) => missingKeys(ov, d).length > 0)}>
+          <summary>
+            <h2>Encryption keys</h2>
+          </summary>
+          <p class="small muted">Every profile is encrypted with one of these. The server never sees a key.</p>
+          {isLocal() && keys.loading && !keys.data && <Loading what="Reading this computer's keys…" />}
+          {keys.error && <ErrorBox error={keys.error} retry={keys.reload} />}
+          <KeyTable ov={ov} live={live} held={keys.data?.held} />
+        </details>
+      </section>
       <NewKey />
       {!isLocal() && <PrivacyLine />}
 
@@ -208,7 +236,7 @@ function AccountWithoutServer() {
                   "not set"
                 )}
               </dd>
-              <dt>Linked profiles here</dt>
+              <dt>Profiles synced here</dt>
               <dd>{st.data.linked}</dd>
               <dt>Keys on this computer</dt>
               <dd>
@@ -254,8 +282,8 @@ function PendingVerifiers() {
         {q.data.map((v) => (
           <div key={v.key_id + v.hash_prefix} class="stack">
             {v.disagree && (
-              <Banner level="warn" title="The devices disagree about this key">
-                Different devices proposed different check values. Accept one only if you know which device holds the right key.
+              <Banner level="warn" title="Your computers disagree about this key">
+                Different computers proposed different check values. Accept one only if you know which computer holds the right key.
               </Banner>
             )}
             {v.unregistered && (
@@ -281,7 +309,7 @@ function PendingVerifiers() {
       </div>
       {sure && (
         <ConfirmDialog
-          title="Accept this value although the devices disagree?"
+          title="Accept this value although the computers disagree?"
           confirmLabel="Accept this value"
           danger
           onClose={() => setSure(null)}
@@ -289,7 +317,7 @@ function PendingVerifiers() {
             await accept(sure);
           }}
         >
-          Other devices proposed a different value for this key. Accepting <code>{sure.hash_prefix}</code> decides it for the account.
+          Other computers proposed a different value for this key. Accepting <code>{sure.hash_prefix}</code> decides it for the account.
         </ConfirmDialog>
       )}
     </section>
@@ -301,7 +329,7 @@ function KeyTable({ ov, live, held }: { ov: Overview; live: DeviceInfo[]; held?:
   if (ids.length === 0)
     return (
       <p class="muted">
-        This account has no key yet. The first device that enrolls creates it and prints a recovery key. Write the recovery key down: it is the only way back if every device is lost.
+        This account has no key yet. The first computer you connect creates it and shows a recovery key. Write the recovery key down: it is the only way back if every computer is lost.
       </p>
     );
   return (
@@ -311,8 +339,8 @@ function KeyTable({ ov, live, held }: { ov: Overview; live: DeviceInfo[]; held?:
           <tr>
             <th>Key</th>
             <th>Used by profiles</th>
-            <th>Devices with it</th>
-            <th>Devices missing it</th>
+            <th>Computers with it</th>
+            <th>Computers without it</th>
           </tr>
         </thead>
         <tbody>
@@ -328,8 +356,8 @@ function KeyTable({ ov, live, held }: { ov: Overview; live: DeviceInfo[]; held?:
                   {held && !held.includes(k) && <Pill level="warn">This computer lacks it</Pill>}
                 </td>
                 <td data-label="Used by profiles">{profs.length === 0 ? <span class="muted">none</span> : profs.map((p) => p.name).join(", ")}</td>
-                <td data-label="Devices with it">{have.length === 0 ? <span class="muted">none</span> : have.map((d) => d.name).join(", ")}</td>
-                <td data-label="Devices missing it">
+                <td data-label="Computers with it">{have.length === 0 ? <span class="muted">none</span> : have.map((d) => d.name).join(", ")}</td>
+                <td data-label="Computers without it">
                   {lack.length === 0 ? <span class="muted">none</span> : lack.map((d) => <Pill key={d.id} level="warn">{d.name}</Pill>)}
                 </td>
               </tr>

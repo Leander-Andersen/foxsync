@@ -1,7 +1,7 @@
 import { QueuePanel } from "./queuepanel";
 import { useEffect, useState } from "preact/hooks";
 import type { LocalBackend } from "./backend";
-import { attentionCount, liveDevices, missingKeys, problems, tabTitle } from "./derive";
+import { attentionCount, liveDevices, missingKeys, problems, tabTitle, conflictTotal } from "./derive";
 import { PageHead, Banner, ErrorBox, IconAlert, IconDevices, IconFolder, IconFox, IconGear, IconHome, IconMerge, IconUser, Loading, SignOut, Spinner, Toasts, useAction } from "./ui";
 import { backend, isLocal, local, remote, refresh, setSession, startPolling, useAsync, useOverview, useRoute } from "./store";
 import { familyName, OPEN_APP } from "./format";
@@ -124,7 +124,7 @@ function Rejected({ onAgain }: { onAgain: () => void }) {
   return (
     <Banner level="bad" title="This computer was removed, or was off for more than half a year">
       <p>
-        The server no longer accepts it, so nothing syncs here. Connect it again and approve it like a new computer. The profiles linked here, their data and the encryption key stay.
+        The server no longer accepts it, so nothing syncs here. Connect it again and approve it like a new computer. The profiles synced here, their data and the encryption key stay.
       </p>
       {a.error && <ErrorBox error={a.error} what="Could not get an approval code" />}
       <p style="margin-top:12px">
@@ -159,16 +159,17 @@ function Shell({ config, status, session, noAccount, reloadSession, onAgain }: {
       id: `u:${p.path}`,
       level: "warn" as const,
       title: `"${p.name}" is no longer in ${familyName(p.family)}'s profile list`,
-      detail: `It is linked to "${p.logical_name ?? "a synced profile"}" and still syncs, but the browser does not show it. If you removed it there on purpose, unlink it; otherwise list it again with Re-register.`,
+      detail: `It is synced with "${p.logical_name ?? "a synced profile"}" and still syncs, but the browser does not show it. If you removed it there on purpose, choose Stop syncing; otherwise list it again with Re-register.`,
       href: `#/local/${encodeURIComponent(p.path)}`,
       action: "Fix",
     })),
   ];
   const attention = ov.data ? attentionCount(ov.data) : 0;
+  const admin = route.parts[0] === "admin"; // those pages name the tab themselves (PageHead)
   useEffect(() => {
-    document.title = tabTitle(attention);
-  }, [attention]);
-  const conflictCount = ov.data ? liveDevices(ov.data).reduce((n, d) => n + d.variants.reduce((m, v) => m + (v.conflicts > 0 ? 1 : 0), 0), 0) : 0;
+    if (!admin) document.title = tabTitle(attention);
+  }, [attention, admin]);
+  const conflictCount = ov.data ? conflictTotal(ov.data) : 0;
   const devBadge = ov.data ? ov.data.enrollments.length + liveDevices(ov.data).filter((d) => missingKeys(ov.data!, d).length > 0).length : 0;
   const cur = route.parts[0] ?? "";
   const rejected = !!onAgain && (ov.error as { code?: string } | null)?.code === "server_rejected";
@@ -230,11 +231,11 @@ function Shell({ config, status, session, noAccount, reloadSession, onAgain }: {
             <NavLink href="#/" id="" label="Account" icon={IconHome} />
           ) : (
             <>
-              <NavLink href="#/" id="" label="Overview" icon={IconHome} badge={probs.filter((p) => p.level === "bad").length} />
+              <NavLink href="#/" id="" label="Profiles" icon={IconHome} badge={probs.filter((p) => p.level === "bad").length} />
               <NavLink href="#/conflicts" id="conflicts" label="Conflicts" icon={IconAlert} badge={conflictCount} />
               {backend.mode === "local" && <NavLink href="#/local" id="local" label="This computer" icon={IconFolder} />}
               {backend.mode === "local" && <NavLink href="#/settings-copy" id="settings-copy" label="Copy settings" icon={IconMerge} />}
-              <NavLink href="#/devices" id="devices" label="Devices" icon={IconDevices} badge={devBadge} />
+              <NavLink href="#/devices" id="devices" label="Computers" icon={IconDevices} badge={devBadge} />
               <NavLink href="#/account" id="account" label="Account" icon={IconUser} />
               <NavLink href="#/settings" id="settings" label="Settings" icon={IconGear} />
             </>
@@ -255,14 +256,14 @@ function Shell({ config, status, session, noAccount, reloadSession, onAgain }: {
                 <>Locked to v{config.locked}</>
               ) : (
                 <>
-                  {config.main && <>Main v{config.main}</>}
+                  {config.main && <>Finished v{config.main}</>}
                   {config.main && config.beta && config.beta !== config.main && " · "}
-                  {config.beta && config.beta !== config.main && <>Beta v{config.beta}</>}
+                  {config.beta && config.beta !== config.main && <>Test v{config.beta}</>}
                 </>
               )}
               {config.server_channel && (
                 <div class="muted small" data-testid="server-channel-line">
-                  Computers follow {config.server_channel}
+                  Computers get {config.server_channel === "beta" ? "test versions" : "finished versions"}
                 </div>
               )}
             </div>
@@ -283,25 +284,60 @@ function Shell({ config, status, session, noAccount, reloadSession, onAgain }: {
               <Rejected onAgain={onAgain!} />
             </div>
           )}
-          {!rejected && !noAccount && ov.error && !ov.data && (
-            <div style="margin-bottom:12px">
-              <Banner level="bad" title="Could not load the overview">{ov.error.message}</Banner>
-            </div>
-          )}
-          {!rejected && !noAccount && ov.error && ov.data && (
-            <div style="margin-bottom:12px">
-              <Banner level="warn" title="Showing the last data we had">
-                The latest refresh failed: {ov.error.message}
-              </Banner>
-            </div>
-          )}
+          {!rejected && !noAccount && ov.error && <Unreachable error={ov.error} status={ov.data ? null : status} stale={!!ov.data} />}
           {isLocal() && <QueuePanel />}
           {!noAccount && isLocal() && <KeyOffers />}
           {!noAccount && isLocal() && <DeletedNotices />}
-          {!noAccount && ov.loading && !ov.data && cur !== "account" ? <Loading what="Loading profiles and devices…" /> : view}
+          {/* these pages work without the server: what they show of this computer is known here */}
+          {!noAccount && ov.loading && !ov.data && !ov.error && !["account", "settings", "devices"].includes(cur) ? <Loading what="Loading profiles and computers…" /> : view}
         </main>
       </div>
       <Toasts />
+    </div>
+  );
+}
+
+/** The server does not answer (or answers with a fault): said in plain words, with a button and what is known here. */
+function Unreachable({ error, status, stale }: { error: Error; status: LocalStatus | null; stale: boolean }) {
+  const code = (error as { code?: string }).code;
+  // only the local app can tell the two apart: the server does not answer, or foxsync itself has ended
+  const away = isLocal() && code === "offline" && !error.message.startsWith("Cannot reach foxsync on this computer");
+  const [now, setNow] = useState(status);
+  useEffect(() => {
+    if (isLocal() && !stale) local().status().then(setNow, () => {});
+  }, [stale]);
+  return (
+    <div style="margin-bottom:12px" data-testid="unreachable">
+      <Banner level={stale ? "warn" : "bad"} title={away ? "The foxsync server cannot be reached." : stale ? "Showing the last data we had" : "Could not load the overview"}>
+        {away ? (
+          <>
+            Check your internet connection. Your browsers keep working, and foxsync goes on by itself when the connection is back.{stale && " What you see below is from before."}
+            <details class="small">
+              <summary>Details</summary>
+              <span class="wrapany">{error.message}</span>
+            </details>
+          </>
+        ) : (
+          error.message
+        )}
+        <p style="margin-top:8px">
+          <button class="btn" onClick={() => void refresh()}>
+            Try again
+          </button>
+        </p>
+      </Banner>
+      {!stale && !!now?.linked_profiles?.length && (
+        <div class="card pad" style="margin-top:12px" data-testid="known-profiles">
+          <strong>Synced on this computer</strong>
+          <ul>
+            {now.linked_profiles.map((p, i) => (
+              <li key={i}>
+                {p.name} <span class="muted small">in {familyName(p.family)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }
@@ -319,7 +355,7 @@ function NotHere() {
     <div class="empty card">
       <h3>Nothing here</h3>
       <p>
-        That page does not exist{isLocal() ? "" : ", or it is only available in the local app (" + OPEN_APP + " on one of your computers)"}. <a href="#/">Back to the overview</a>.
+        That page does not exist{isLocal() ? "" : ", or it is only available in foxsync on your computer (" + OPEN_APP + " on one of your computers)"}. <a href="#/">Back to the overview</a>.
       </p>
     </div>
   );

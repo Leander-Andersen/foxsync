@@ -39,7 +39,7 @@ check "the variant has the shared user.js" grep -q 'browser.search.region' $VAR/
 $FS status "Main profile" > $SCR/st2.out 2>&1
 check "status <synced profile name> covers both linked copies (no 'ambiguous')" bash -c "grep -q '  firefox (' $SCR/st2.out && grep -q '  waterfox (' $SCR/st2.out && ! grep -q ambiguous $SCR/st2.out"
 $FS use-local "Main profile" --yes > $SCR/ul2.out 2>&1
-check "use-local with a name linked in two browsers asks for the copy" grep -q 'linked in more than one browser' $SCR/ul2.out
+check "use-local with a name linked in two browsers asks for the copy" grep -q 'synced in more than one browser' $SCR/ul2.out
 
 echo "##### Copy into a new profile (one-time, unlinked)"
 out=$($FS profile copy "Main profile" --family firefox --name "Copy of main" 2>&1); rc=$?; echo "$out" | sc

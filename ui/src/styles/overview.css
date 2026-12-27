@@ -15,6 +15,7 @@
 .pflag svg { width: 16px; height: 16px; flex: none; }
 .pflag.warn { color: var(--warn); }
 .pflag.bad { color: var(--bad); }
+.pflag.info { color: var(--muted); }
 .paway.below { flex-basis: 100%; }
 .pcard .pmeta { display: grid; grid-template-columns: 10rem 7rem 8rem; gap: var(--s3); align-items: center; font-size: var(--fs-sm); color: var(--muted); }
 .pcard .pfams { display: flex; flex-wrap: wrap; gap: 0 var(--s2); }
@@ -44,4 +45,15 @@ details.deleted[open] .arrow svg { transform: rotate(90deg); }
   .pcard .pline .pstatus { flex: 0 1 auto; justify-content: flex-start; text-align: left; }
   .pcard .pline .pmeta { flex-basis: 100%; }
   details.deleted > summary { gap: var(--s1); padding-left: var(--s1); }
+}
+
+/* the same card for one thing about a person (FoldCard) */
+.pcard.fold .pline { grid-template-columns: auto minmax(9rem, 1fr) minmax(0, 2.4fr); }
+.pcard.fold .pline h2 { margin: 0; font-size: var(--fs-lg); }
+.pcard.fold .pstatus { justify-content: flex-end; text-align: right; overflow-wrap: anywhere; }
+.pcard.fold .fold-body { border-top: 1px solid var(--border); padding: var(--s3) var(--s4) var(--s4); }
+.pcard.fold .fold-body > :first-child { margin-top: 0; }
+@media (max-width: 640px) {
+  .pcard.fold .pline h2 { flex: 1 1 auto; }
+  .pcard.fold .pline .pstatus { justify-content: flex-start; text-align: left; flex-basis: 100%; }
 }

@@ -39,18 +39,18 @@ const PAGES = [
   ["accounts/" + account, null, null],
   ["signups", "Sign-up requests", "Sign-up requests"],
   ["admins", "Admins", "Admins"],
-  ["enrollments", "Pending codes", "Pending codes"],
+  ["enrollments", "Waiting for approval", "Computers waiting for approval"],
   ["updates", "Updates", null],
   ["backup/default", "Backup retention", null],
   ["audit", "Audit log", "Audit log"],
   ["invites", "Invitations", null],
-  ["devices", "Devices", null],
+  ["devices", "Computers", null],
   ["backup/profiles", "Backup profiles", null],
   ["backup/groups", "Backup groups", null],
   ["mail", "Mail", null],
   ["diagnostics", "Diagnostics", null],
 ];
-const LISTED = ["Accounts", "Sign-up requests", "Invitations", "Admins", "Devices", "Pending codes", "Updates", "Profiles", "Groups", "Default settings", "Mail", "Audit log", "Diagnostics"];
+const LISTED = ["Accounts", "Sign-up requests", "Invitations", "Admins", "Computers", "Waiting for approval", "Updates", "Installers", "Profiles", "Groups", "Default settings", "Mail", "Audit log", "Diagnostics"];
 
 /** Table heads that take more than one line, words of buttons broken apart, and whether the page scrolls sideways. */
 const layout = (page) =>
@@ -133,15 +133,24 @@ for (const width of [360, 768, 1280]) {
   await step(`${width}px: the menu`, async () => {
     await open("accounts");
     const nav = page.getByRole("navigation", { name: "Administration" });
-    const pick = page.getByRole("combobox", { name: "Section" });
+    const pick = page.getByRole("button", { name: /^Section:/ });
     if (width < 880) {
-      if (await nav.isVisible()) return "the list is shown beside the select";
-      const names = (await pick.locator("option").allInnerTexts()).map((x) => x.replace(/ \(\d+ waiting\)$/, ""));
-      if (names.join() !== LISTED.join()) return "the select lists " + names.join(", ");
-      if ((await pick.boundingBox()).height < 44) return "the select is lower than 44 px";
-      await pick.selectOption("audit");
+      if (await nav.isVisible()) return "the list is shown before the button is pressed";
+      if ((await pick.boundingBox()).height < 44) return "the button is lower than 44 px";
+      await pick.focus();
+      await page.keyboard.press("Enter");
+      const names = (await nav.getByRole("link").allInnerTexts()).map((x) => x.replace(/\s*\d+$/, ""));
+      if (names.join() !== LISTED.join()) return "the list has " + names.join(", ");
+      // the keyboard walks the links without opening anything
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Tab");
+      if (!(await page.evaluate(() => location.hash.endsWith("/accounts")))) return "moving the focus opened a page";
+      await page.keyboard.press("Escape");
+      if (await nav.isVisible()) return "Escape does not close the list";
+      await pick.click();
+      await nav.getByRole("link", { name: "Audit log" }).click();
     } else {
-      if (await pick.isVisible()) return "the select is shown beside the list";
+      if (await pick.isVisible()) return "the button is shown beside the list";
       const names = (await nav.getByRole("link").allInnerTexts()).map((x) => x.replace(/\s*\d+$/, ""));
       if (names.join() !== LISTED.join()) return "the list has " + names.join(", ");
       await nav.getByRole("link", { name: "Audit log" }).click();

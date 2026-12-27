@@ -120,7 +120,7 @@ describe("what is confirmed is what was shown", () => {
 });
 
 describe("taking back is a change like any other", () => {
-  it("one that deletes more is asked for, waits, is listed, and can itself be taken back", async () => {
+  it("one that deletes more is asked for, waits and is listed, and cannot be cancelled in turn", async () => {
     const s = await settled();
     const g = await group("G", { keep_last: 2 });
     await members(g.id, { add_accounts: [s.acc], accept_deletions: true });
@@ -133,10 +133,24 @@ describe("taking back is a change like any other", () => {
     expect([r.status, b.error]).toEqual([409, "would_delete"]);
     const done = await ok(`${B}/changes/${first.id}/cancel`, "POST", { accept_deletions: true, confirm: b.confirm });
     expect(done.hold_until).toBeGreaterThan(Date.now());
-    expect((await changes()).find((c) => c.id === done.change_id)).toMatchObject({ action: "backup.cancel" });
+    expect((await changes()).find((c) => c.id === done.change_id)).toMatchObject({ action: "backup.cancel", cancellation: true, deletes: true, can_cancel: false, groups: [g.id] });
     expect(await prune(s.acc)).toBe(0);
-    await ok(`${B}/changes/${done.change_id}/cancel`, "POST", {});
-    expect(await q("SELECT backup_group_id AS g FROM accounts WHERE id = ?1", s.acc).first()).toEqual({ g: g.id });
+    const back = await adm(`${B}/changes/${done.change_id}/cancel`, "POST", { accept_deletions: true });
+    expect([back.status, (await jsonOf(back)).error]).toEqual([409, "is_cancellation"]);
+    expect(await q("SELECT backup_group_id AS g FROM accounts WHERE id = ?1", s.acc).first()).toEqual({ g: null });
+  });
+
+  it("after cancelling once no listed change can bring the deletion back", async () => {
+    const s = await settled();
+    const g = await group("Shop floor", { keep_last: 2 });
+    await members(g.id, { add_profiles: [s.pid], accept_deletions: true });
+    const [first] = await changes();
+    expect(first).toMatchObject({ can_cancel: true, cancellation: false, added_profiles: 1, removed_profiles: 0, groups: [g.id], account_id: null });
+    const done = await ok(`${B}/changes/${first.id}/cancel`, "POST", {});
+    const left = await changes();
+    expect(left.filter((c) => c.can_cancel)).toEqual([]);
+    for (const c of left) expect(c).toMatchObject({ id: done.change_id, cancellation: true, deletes: false });
+    expect(await q("SELECT COUNT(*) AS n FROM backup_group_profiles").first()).toEqual({ n: 0 });
   });
 
   it("a group deleted with 'keep values' since: the accounts get the old values", async () => {

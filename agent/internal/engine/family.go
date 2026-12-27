@@ -59,7 +59,7 @@ func (e *Engine) checkSameFamily(ctx context.Context, lid, browser string) error
 		return errors.New("could not check which browsers this synced profile belongs to (the server did not answer); nothing was changed, try again")
 	}
 	if have != "" && want != "" && have != want {
-		return fmt.Errorf("this synced profile belongs to the %s browsers (%s); a %s profile cannot be linked to it. Browsers of different families do not share a profile", familyName(have), familyList(have), discover.BrowserTitle(browser))
+		return fmt.Errorf("this synced profile belongs to the %s browsers (%s); a %s profile cannot be synced with it. Browsers of different families do not share a profile", familyName(have), familyList(have), discover.BrowserTitle(browser))
 	}
 	return nil
 }

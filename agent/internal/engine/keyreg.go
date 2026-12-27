@@ -30,7 +30,7 @@ const keyRegRetry = 10 * time.Minute // between attempts for one key within one 
 // msgNoVerifier is the way out for a key from before the check value existed: every step it names exists. proposed
 // says that the server took this computer's own proposal, so the owner can accept that one.
 func msgNoVerifier(client *api.Client, proposed bool) string {
-	page := "the Account page of the web app (" + strings.TrimRight(client.Base.String(), "/") + "/app/#/account, under Keys waiting for a check)"
+	page := "the Account page of the website (" + strings.TrimRight(client.Base.String(), "/") + "/app/#/account, under Keys waiting for a check)"
 	if proposed {
 		return "the server cannot check this key yet. Accept this computer's check value on " + page +
 			", or share the key from a computer that already has it, or enter the recovery key on the computer that needs it; this computer retries by itself"
@@ -71,7 +71,7 @@ func registerKey(ctx context.Context, client *api.Client, pub string, me *api.Me
 		if err := client.SetKeyVerifier(ctx, kid, h); err != nil && !api.IsCode(err, 409, "key_verifier_conflict") {
 			return fail("verifier_backfill_failed", sanitize(err))
 		} else if err != nil {
-			return fail("key_verifier_conflict", "the server already has a different check value recorded for this key; this device's copy of the key may be wrong")
+			return fail("key_verifier_conflict", "the server already has a different check value recorded for this key; this computer's copy of the key may be wrong")
 		}
 		return false, nil
 	}
@@ -96,7 +96,7 @@ func registerKey(ctx context.Context, client *api.Client, pub string, me *api.Me
 	case api.IsCode(err, 403, "key_verifier_mismatch"):
 		return fail("key_verifier_mismatch", "the server refused the proof for this key: the recovery key installed here is not the one that belongs to key "+kid)
 	case api.IsCode(err, 429, "rate_limited"):
-		return fail("rate_limited", "too many refused attempts for this device; it retries later on its own")
+		return fail("rate_limited", "too many refused attempts for this computer; it retries later on its own")
 	default:
 		return fail("register_failed", sanitize(err))
 	}

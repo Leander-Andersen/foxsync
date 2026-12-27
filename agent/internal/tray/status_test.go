@@ -173,3 +173,33 @@ func TestShortenedTextKeepsWholeCharacters(t *testing.T) {
 		}
 	}
 }
+
+// Never "in sync" before anything was synced.
+func TestComputeBeforeTheFirstSync(t *testing.T) {
+	d := t.TempDir()
+	st := &state.State{Env: paths.Env{Home: d, ConfigDir: d + "/c", DataDir: d + "/d"}}
+	cfg := &state.Config{Server: "http://127.0.0.1:1", DeviceID: "d"}
+	if err := st.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	mk, _ := crypt.NewMasterKey()
+	if _, err := st.AddKey("01HZZZZZZZZZZZZZZZZZZZZZZZ", mk); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = st.UpdateSetup(func(s *state.Setup) { s.Done = true })
+	unlock, err := st.TryLock("daemon.lock") // the background sync runs
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	if s := Compute(st, time.Now(), false, false); s.Kind != KindOK || s.Line != "No profile on this computer is synced yet" {
+		t.Fatalf("without a profile: %+v", s)
+	}
+	cfg.Mappings = []state.Mapping{{LogicalID: "01HZZZZZZZZZZZZZZZZZZZZZZZ", Family: "firefox", Path: d + "/p"}}
+	if err := st.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if s := Compute(st, time.Now(), false, false); s.Kind != KindOK || s.Line != "Waiting for the first sync" {
+		t.Fatalf("before the first sync: %+v", s)
+	}
+}

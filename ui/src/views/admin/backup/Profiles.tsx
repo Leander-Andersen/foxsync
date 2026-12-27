@@ -1,12 +1,14 @@
 import { useState } from "preact/hooks";
 import type { Group, ProfileDetail, ProfileRow, Rows } from "../../../adminapi/backup";
 import { Email } from "../../../email";
-import { bytes, plural } from "../../../format";
+import { bytes, localTime, plural } from "../../../format";
 import { ListFoot, SearchBox, useList } from "../../../list";
+import { ApiError } from "../../../backend";
 import { setQuery, toast, useAsync, useRoute } from "../../../store";
 import { ConfirmDialog, Dialog, Empty, ErrorBox, IconChevron, Loading, PageHead, Spinner, Time } from "../../../ui";
+import { useGroupForm } from "./Groups";
 import { Pending, Review, RuleFields, adm, parseRules, ruleText, type RuleText } from "./shared";
-import { GIB, rulesNumbers, rulesSentence, sourceWords, when } from "./words";
+import { GIB, rulesSentence, sourceWords } from "./words";
 
 type Params = { q: string; group: string; sort: string };
 
@@ -17,7 +19,6 @@ export function Profiles() {
   const groups = useAsync<Rows<Group>>(() => adm().groups({ limit: 200 }), []);
   const [open, setOpen] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [into, setInto] = useState("");
   const [asking, setAsking] = useState(false);
   const [tick, setTick] = useState(0);
   const changed = () => {
@@ -39,7 +40,7 @@ export function Profiles() {
       <PageHead title="Backup profiles" sub="Which versions of each synced profile are kept. Open one for its settings." />
       <Pending tick={tick} onCancelled={changed} />
       <div class="bk-bar">
-        <SearchBox label="Search profile, person or email" value={params.q} onInput={(q) => setQuery({ q })} />
+        <SearchBox label="Search profile, person or email address" value={params.q} onInput={(q) => setQuery({ q })} />
         <label class="field">
           <span class="lbl">Group</span>
           <select class="input" aria-label="Group" value={params.group} onChange={(e) => setQuery({ group: (e.target as HTMLSelectElement).value })}>
@@ -50,7 +51,7 @@ export function Profiles() {
               </option>
             ))}
             <option value="none">Not in a group</option>
-            <option value="own">Own values</option>
+            <option value="own">Own settings</option>
           </select>
         </label>
         <label class="field">
@@ -72,34 +73,12 @@ export function Profiles() {
       )}
       {rows.length > 0 && (
         <>
-          <div class="bk-selbar" role="group" aria-label="Selected profiles">
+          <div class="bk-all">
             <label class="bk-check">
               <input type="checkbox" checked={rows.every((r) => picked.has(r.id))} onChange={(e) => setPicked(new Set((e.target as HTMLInputElement).checked ? rows.slice(0, 200).map((r) => r.id) : []))} />
               Select all shown
             </label>
-            {picked.size === 0 ? (
-              <span class="muted small">Tick profiles to put several into a group at once.</span>
-            ) : all.length === 0 ? (
-              <span class="small">
-                {picked.size} selected. <a href="#/admin/backup/groups?g=new">Make a group first</a>
-              </span>
-            ) : (
-              <>
-                <strong class="small">{picked.size} selected</strong>
-                <select class="input" aria-label="Group to put them in" value={into} onChange={(e) => setInto((e.target as HTMLSelectElement).value)}>
-                  <option value="">Choose a group…</option>
-                  {all.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.name}
-                    </option>
-                  ))}
-                </select>
-                <button type="button" class="btn" disabled={!into || picked.size > 200} onClick={() => setAsking(true)}>
-                  Put into the group…
-                </button>
-                {picked.size > 200 && <span class="small">At most 200 at once.</span>}
-              </>
-            )}
+            <span class="muted small">Tick profiles to put several into a group at once.</span>
           </div>
           <ul class="bk-list">
             {rows.map((p) => (
@@ -109,25 +88,118 @@ export function Profiles() {
           <ListFoot shown={rows.length} total={list.total} onMore={list.next ? list.more : undefined} busy={list.loading} />
         </>
       )}
+      {picked.size > 0 && (
+        // stays at the edge of the screen while something is ticked, also after searching for more
+        <div class="bk-selbar card" role="group" aria-label="Selected profiles" data-testid="bk-selbar">
+          <strong aria-live="polite">{plural(picked.size, "profile")} selected</strong>
+          <button type="button" class="btn primary" disabled={picked.size > 200} onClick={() => setAsking(true)}>
+            Put into a group…
+          </button>
+          <button type="button" class="btn" onClick={() => setPicked(new Set())}>
+            Clear
+          </button>
+          {picked.size > 200 && <span class="small">At most 200 at once.</span>}
+        </div>
+      )}
       {asking && (
-        <Dialog title={`Put ${plural(picked.size, "profile")} into a group`} onClose={() => setAsking(false)} footer={<button class="btn" onClick={() => setAsking(false)}>Close</button>}>
-          <p>
-            They then keep what the group <strong>{all.find((g) => g.id === into)?.name}</strong> says, whatever their account says.
-          </p>
-          <Review
-            label="Put them in"
-            change={{ kind: "members", id: into, add_profiles: [...picked] }}
-            onSave={async (confirm) => {
-              await adm().changeMembers(into, { add_profiles: [...picked] }, confirm);
-              toast(`${plural(picked.size, "profile")} put into the group.`);
-              setAsking(false);
-              setPicked(new Set());
-              changed();
-            }}
-          />
-        </Dialog>
+        <PutDialog
+          ids={[...picked]}
+          groups={all}
+          onClose={() => setAsking(false)}
+          onMade={() => groups.reload()}
+          onDone={() => {
+            setAsking(false);
+            setPicked(new Set());
+            changed();
+          }}
+        />
       )}
     </>
+  );
+}
+
+/** The ticked profiles into a group, which can be made right here without losing the ticks. */
+function PutDialog({ ids, groups, onClose, onMade, onDone }: { ids: string[]; groups: Group[]; onClose: () => void; onMade: () => void; onDone: () => void }) {
+  const [into, setInto] = useState("");
+  // a group made here: the list behind the dialog may not have it yet
+  const [made, setMade] = useState<Group | null>(null);
+  const f = useGroupForm();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
+  const many = ids.length === 1 ? "the profile" : `the ${ids.length} profiles`;
+  const all = made && !groups.some((g) => g.id === made.id) ? [...groups, made] : groups;
+  const target = all.find((g) => g.id === into);
+  const done = (name: string) => {
+    toast(`${plural(ids.length, "profile")} put into “${name}”.`);
+    onDone();
+  };
+  const make = async () => {
+    setBusy(true);
+    setError(null);
+    let g: Group | null = null;
+    try {
+      g = await adm().createGroup(f.draft!);
+      await adm().changeMembers(g.id, { add_profiles: ids }, { accept_deletions: false });
+      done(g.name);
+    } catch (e) {
+      if (g) {
+        // the group is there; what is left is the usual question, with the numbers
+        setMade(g);
+        setInto(g.id);
+        onMade();
+      }
+      if (!(g && e instanceof ApiError && e.code === "would_delete")) setError(e as Error);
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog title={`Put ${plural(ids.length, "profile")} into a group`} onClose={() => !busy && onClose()} footer={<button class="btn" onClick={onClose}>Close</button>}>
+      <label class="field">
+        Group
+        <select class="input" value={into} disabled={busy} onChange={(e) => setInto((e.target as HTMLSelectElement).value)}>
+          <option value="">Choose a group…</option>
+          <option value="new">New group…</option>
+          {all.map((g) => (
+            <option key={g.id} value={g.id}>
+              {g.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {into === "new" && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (f.draft && !busy) void make();
+          }}
+        >
+          {f.fields}
+          <div class="row">
+            <button type="submit" class="btn primary" disabled={!f.draft || busy}>
+              {busy && <Spinner />} Make the group and put {many} in
+            </button>
+          </div>
+          {!f.draft && <p class="muted small">Give the group a name to make it.</p>}
+        </form>
+      )}
+      {error && <ErrorBox error={error} what={made ? "The group is made, but the profiles are not in it yet" : "Could not make the group"} />}
+      {target && (
+        <>
+          <p>
+            {made?.id === target.id ? "The group is made. " : ""}The profiles then keep what the group <strong>{target.name}</strong> says, whatever their account says.
+          </p>
+          <Review
+            keeps={target.rules}
+            label={`Put ${plural(ids.length, "profile")} in`}
+            change={{ kind: "members", id: target.id, add_profiles: ids }}
+            onSave={async (confirm) => {
+              await adm().changeMembers(target.id, { add_profiles: ids }, confirm);
+              done(target.name);
+            }}
+          />
+        </>
+      )}
+    </Dialog>
   );
 }
 
@@ -189,7 +261,7 @@ function Details({ id, groups, onChanged }: { id: string; groups: Group[]; onCha
     <div class="bk-body" data-testid="bk-details">
       {d.unreadable && <p class="impact bad">A stored setting of this account cannot be read, so nothing of it is deleted. Save its values or group again.</p>}
       <p>
-        {rulesSentence(d.rules)} <span class="muted small">({rulesNumbers(d.rules)}, from {sourceWords(d.source, d.group?.name).replace("Group:", "the group").replace("Own values", "the account's own values").replace("Default settings", "the default settings")})</span>
+        {rulesSentence(d.rules)} <span class="muted small">(from {sourceWords(d.source, d.group?.name).replace("Group:", "the group").replace("Own settings", "the account's own settings").replace("Default settings", "the default settings")})</span>
       </p>
       <dl class="bk-facts small">
         <dt>Versions</dt>
@@ -217,7 +289,7 @@ function Details({ id, groups, onChanged }: { id: string; groups: Group[]; onCha
           {bytes(d.account_used_bytes)} of {bytes(d.limit_bytes)} used by the whole account. The limit comes from the account.
         </dd>
       </dl>
-      {d.prune_hold_until && <p class="impact">Settings of this account were tightened. What the new ones delete in addition goes from {when(d.prune_hold_until)} at the earliest; until then the earlier ones apply.</p>}
+      {d.prune_hold_until && <p class="impact">Settings of this account were tightened. What the new ones delete in addition goes from {localTime(d.prune_hold_until)} at the earliest; until then the earlier ones apply.</p>}
       <label class="field bk-narrow">
         <span class="lbl">Group for this profile</span>
         <select class="input" value={chosen} onChange={(e) => setTarget((e.target as HTMLSelectElement).value)}>
@@ -248,7 +320,7 @@ function Details({ id, groups, onChanged }: { id: string; groups: Group[]; onCha
       )}
       <div class="row">
         <button type="button" class="btn" onClick={() => setOwn(true)}>
-          The account's own values…
+          The account's own settings…
         </button>
         <button type="button" class="btn" onClick={() => setClean(true)}>
           Clean up now…
@@ -265,17 +337,17 @@ function Cleanup({ d, onClose, onDone }: { d: ProfileDetail; onClose: () => void
     <ConfirmDialog
       title={`Clean up ${d.account.name} now?`}
       confirmLabel="Clean up"
-      danger
+      hold="Hold to clean up"
       onClose={onClose}
       onConfirm={async () => {
         const r = await adm().cleanup(d.account.id);
-        const waits = r.waiting_until && r.held_by_wait > 0 ? ` ${plural(r.held_by_wait, "more version")} can go only from ${when(r.waiting_until)}.` : "";
+        const waits = r.waiting_until && r.held_by_wait > 0 ? ` ${plural(r.held_by_wait, "more version")} can go only from ${localTime(r.waiting_until)}.` : "";
         toast(`Cleanup done: ${plural(r.snapshots_removed, "version")} deleted, ${bytes(r.bytes_before - r.bytes_after)} freed.${waits}`);
         onDone();
       }}
     >
       <p>Deletes what the saved settings no longer keep, for every profile of this account, right away. This cannot be undone.</p>
-      {d.prune_hold_until && <p class="impact">A change of this account still waits, so the earlier rules are used until {when(d.prune_hold_until)}.</p>}
+      {d.prune_hold_until && <p class="impact">A change of this account still waits, so the earlier rules are used until {localTime(d.prune_hold_until)}.</p>}
     </ConfirmDialog>
   );
 }
@@ -284,7 +356,7 @@ function Cleanup({ d, onClose, onDone }: { d: ProfileDetail; onClose: () => void
 function OwnValues({ d, onClose, onSaved }: { d: ProfileDetail; onClose: () => void; onSaved: () => void }) {
   const q = useAsync(() => adm().retention(), []);
   return (
-    <Dialog title={`Own values of ${d.account.name}`} onClose={onClose} footer={<button class="btn" onClick={onClose}>Close</button>}>
+    <Dialog title={`Own settings of ${d.account.name}`} onClose={onClose} footer={<button class="btn" onClick={onClose}>Close</button>}>
       {q.error && <ErrorBox error={q.error} retry={q.reload} what="Could not load the values" />}
       {!q.data && !q.error && <Spinner label="Loading" />}
       {q.data && <OwnForm d={d} cfg={q.data} onSaved={() => (onSaved(), onClose())} />}
@@ -313,11 +385,11 @@ function OwnForm({ d, cfg, onSaved }: { d: ProfileDetail; cfg: Awaited<ReturnTyp
       <p class="small">They apply to every profile of this account that has no group of its own, and win over the account's group.</p>
       <label class="bk-check">
         <input type="checkbox" checked={on} onChange={(e) => setOn((e.target as HTMLInputElement).checked)} />
-        This account has its own rules
+        This account has its own settings
       </label>
       {on && <RuleFields value={rules} onChange={setRules} prefix="own" />}
       <label class="field">
-        <span class="lbl">Own storage limit (GiB), empty for none</span>
+        <span class="lbl">Own storage limit (GB), empty for none</span>
         <input class="input" type="number" min={0} step="any" value={limitText} onInput={(e) => setLimit((e.target as HTMLInputElement).value)} />
       </label>
       {!limitOk && <p class="impact bad">This limit is outside what the server allows.</p>}

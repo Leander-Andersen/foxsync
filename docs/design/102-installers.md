@@ -1,8 +1,7 @@
 ## 102. Installers
 
-Status: **the program's part (packages A and C3), the MSI and .deb, the download routes and the release step (C1, C2, B1) are
-built**; the pages for download and administrators (B2, B3) are not. What was tried is marked "tried"; the MSI has not been
-installed anywhere yet.
+Status: **built**: the program's part, the MSI and .deb, the download routes, the release step and the pages. What was
+tried is marked "tried"; the MSI has not been installed anywhere yet.
 
 On a rented Windows Server computer (2026-12-27, `check-windows.py --setup`, files built for the run and signed with a
 throwaway key): Microsoft Defender found nothing in `setup --yes` from the file under its setup name, marked as downloaded,
@@ -11,11 +10,12 @@ check takes with `--setup <folder>`, and nothing about SmartScreen.
 
 Built differently from the text below:
 
+- The website asks `info.json?page`, which answers 200 with no files where `info.json` says 404 or 503.
 - On a starter without an own copy the page (102.5) also installs: `POST /local-api/connect-to/install`, then the person's
   own foxsync serves a new page in a new tab.
-- The walkthrough page does not grey out an administrator's address yet; the local API refuses another one.
-- The pages do not show yet what the local API already says (`domain`, `punycode`, `admin`, `repair`, the code
-  `not_installed`), and the walkthrough does not name the server on every step.
+- The walkthrough and the link's page grey out an administrator's address ("Set by your administrator"). The link's
+  page says that a website asks, stresses the domain and warns of another alphabet. The walkthrough names the
+  server on every step until the computer is set up.
 
 Until 0.12 foxsync is installed with a command in a terminal (`install.sh`, `install.ps1`). Now there are files to open
 and packages to roll out. There are many servers, and all serve the same signed files, so no file can contain an address.

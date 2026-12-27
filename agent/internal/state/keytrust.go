@@ -184,7 +184,6 @@ func (s *State) NoteGen(lid, layer string, gen int64) error {
 // PendingKeyNote is one unconfirmed key, without any key material.
 type PendingKeyNote struct {
 	KeyID string `json:"key_id"`
-	Code  string `json:"code"`
 }
 
 type pendingKeysDoc struct {

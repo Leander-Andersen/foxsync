@@ -4,6 +4,7 @@ import type { AdminDevice, AdminDeviceDetail, SameDevice } from "../../adminapi/
 import { plural } from "../../format";
 import { remote, toast, useAsync } from "../../store";
 import { Banner, Dialog, ErrorBox, HoldButton, Loading, Pill, useAction } from "../../ui";
+import { SetUpBlocking } from "./SettingsKey";
 import { SECOND_HAND } from "./DeviceRefused";
 
 /** foxsync sends a hardware id from 0.13 on. */
@@ -21,12 +22,12 @@ export function hardwareText(d: AdminDevice): string {
 export function StatePill({ d }: { d: AdminDevice }) {
   return (
     <>
-      {d.blocked ? <Pill level="bad">Blocked</Pill> : d.revoked_at ? <Pill level="neutral">Revoked</Pill> : <Pill level="ok">Connected</Pill>}
+      {d.blocked ? <Pill level="bad">Blocked</Pill> : d.revoked_at ? <Pill level="neutral">Removed</Pill> : <Pill level="ok">Connected</Pill>}
       {!d.blocked && d.matches_block && (
         <>
           {" "}
-          <Pill level="warn" title="It has the same hardware as a blocked computer. It is not disconnected by itself: you decide.">
-            Same as a blocked one
+          <Pill level="warn" title="It has the same hardware as a blocked computer. It is not removed by itself: you decide.">
+            Looks like a blocked one
           </Pill>
         </>
       )}
@@ -47,7 +48,7 @@ export function whyNotBlockable(d: AdminDeviceDetail): string {
     case "ok":
       return "";
     case "no_settings_key":
-      return "This server has no SETTINGS_KEY yet, so no computer can be blocked. Whoever runs the server sets one with: npx wrangler secret put SETTINGS_KEY.";
+      return "Blocking is not set up on this server yet, so no computer can be blocked.";
     case "invalid_settings_key":
       return "The server's SETTINGS_KEY is not usable, so no computer can be blocked.";
     case "too_few_parts":
@@ -59,40 +60,79 @@ export function whyNotBlockable(d: AdminDeviceDetail): string {
   }
 }
 
+const needsKey = (d: AdminDeviceDetail) => d.blockable === "no_settings_key" || d.blockable === "invalid_settings_key";
+export { needsKey };
+
+function OnlyKey({ checked, onChange }: { checked: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <div data-testid="only-key">
+      <Banner level="bad" title="This may be the only computer with the key of this account.">
+        Without the recovery key, nobody can open the synced profiles after you remove it. Ask the person to save the recovery key first (foxsync on that computer, Account).
+        <label class="pick-row warn-row">
+          <input type="checkbox" checked={checked} onChange={(e) => onChange((e.target as HTMLInputElement).checked)} />
+          <span>The person has the recovery key, or does not need the synced copy.</span>
+        </label>
+      </Banner>
+    </div>
+  );
+}
+
 export function RevokeDialog({ d, onClose, onDone }: { d: AdminDevice; onClose: () => void; onDone: () => void }) {
   const a = useAction();
   const [round, setRound] = useState(0);
+  const [sure, setSure] = useState(false);
+  const det = useAsync(() => remote().admin.device(d.id), [d.id]);
+  // unknown counts as "maybe the only one"
+  const only = det.data ? !!det.data.only_key : !!det.error;
+  const [keySaved, setKeySaved] = useState(false);
+  const held = (!det.data && !det.error) || (d.own_account && !sure) || (only && !keySaved);
   return (
     <Dialog
-      title={`Revoke "${d.name}"?`}
+      title={`Remove "${d.name}"?`}
       onClose={() => !a.busy && onClose()}
       footer={
         <>
           <button class="btn" onClick={onClose} disabled={a.busy}>
             Cancel
           </button>
+          {held ? (
+            <button class="btn" disabled>
+              Hold to remove
+            </button>
+          ) : (
           <HoldButton
             key={round}
-            label="Hold to revoke"
-            busyLabel="Revoking…"
+            label="Hold to remove"
+            busyLabel="Removing…"
             onDone={async () => {
               const ok = await a.run(async () => {
                 await remote().admin.revokeDevice(d.id);
                 return true;
               });
               if (!ok) return setRound((n) => n + 1);
-              toast(`${d.name} was revoked.`);
+              toast(`${d.name} was removed.`);
               onDone();
               onClose();
             }}
           />
+          )}
         </>
       }
     >
-      <p>
-        {d.name} of {person(d)} is disconnected now. Its browser profiles stay on it. It can ask to connect again, and someone has to approve that.
+      <p class="wrapany">
+        {d.name} stops syncing at once. The bookmarks and passwords already on it stay there. Lost or stolen? Change the passwords saved in its browser, and block it too.
       </p>
-      {a.error && <ErrorBox error={a.error} what="Could not revoke" />}
+      <p class="muted small wrapany">It is a computer of {person(d)}. It can ask to connect again, and someone has to approve that.</p>
+      {d.own_account && (
+        <label class="pick-row warn-row">
+          <input type="checkbox" checked={sure} onChange={(e) => setSure((e.target as HTMLInputElement).checked)} />
+          <span>
+            <strong>This is a computer of your own account.</strong> It may be the one you are using now.
+          </span>
+        </label>
+      )}
+      {only && <OnlyKey checked={keySaved} onChange={setKeySaved} />}
+      {a.error && <ErrorBox error={a.error} what="Could not remove" />}
     </Dialog>
   );
 }
@@ -105,7 +145,7 @@ function SameRow({ s, of, checked, onChange }: { s: SameDevice; of: number; chec
       ? ""
       : s.revoked_at
         ? "Will be refused too at its next connection. Tick to block it now."
-        : "Stays connected now, but will be refused too at its next connection. Tick to disconnect and block it now.";
+        : "Stays connected now, but will be refused too at its next connection. Tick to remove and block it now.";
   return (
     <label class="pick-row">
       <input type="checkbox" checked={checked || s.blocked} disabled={s.blocked} onChange={(e) => onChange((e.target as HTMLInputElement).checked)} />
@@ -130,6 +170,7 @@ export function BlockDialog({ id, onClose, onDone }: { id: string; onClose: () =
   const [also, setAlso] = useState<Set<string>>(new Set());
   const [reason, setReason] = useState("");
   const [sure, setSure] = useState(false);
+  const [keySaved, setKeySaved] = useState(false);
   useEffect(() => {
     // ticked from the start: the other systems of the same computer in the same account
     if (d) setAlso(new Set(d.same.filter((s) => s.match && !s.blocked && s.account.id === d.account.id).map((s) => s.id)));
@@ -140,7 +181,7 @@ export function BlockDialog({ id, onClose, onDone }: { id: string; onClose: () =
     const r = await a.run(() => remote().admin.blockDevice(id, { reason: reason.trim(), also: [...also], confirm_own: own && sure }));
     if (!r) return setRound((n) => n + 1);
     const only = r.revoked_only.map((x) => x.name).join(", ");
-    toast(only ? `${d!.name} is blocked. ${only}: only revoked, too little to recognise it again.` : `${d!.name} is blocked.`, !!only);
+    toast(only ? `${d!.name} is blocked. ${only}: only removed, too little to recognise it again.` : `${d!.name} is blocked.`, !!only);
     onDone();
     onClose();
   };
@@ -166,22 +207,27 @@ export function BlockDialog({ id, onClose, onDone }: { id: string; onClose: () =
           <button class="btn" onClick={onClose} disabled={a.busy}>
             {why ? "Close" : "Cancel"}
           </button>
-          {d && !why && (!own || sure ? <HoldButton key={round} label="Hold to block" busyLabel="Blocking…" onDone={block} /> : <button class="btn" disabled>Hold to block</button>)}
+          {d && !why && ((!own || sure) && (!d.only_key || keySaved) ? <HoldButton key={round} label="Hold to block" busyLabel="Blocking…" onDone={block} /> : <button class="btn" disabled>Hold to block</button>)}
         </>
       }
     >
       {!d && !det.error && <Loading />}
       {det.error && <ErrorBox error={det.error} retry={det.reload} />}
+      {d && !why && d.only_key && <OnlyKey checked={keySaved} onChange={setKeySaved} />}
       {d && why && (
         <Banner level="info" title="This computer cannot be blocked">
-          {why} You can revoke it. It can ask to connect again, and someone has to approve that.
+          {why} You can remove it. It can ask to connect again, and someone has to approve that.
+          {needsKey(d) && (
+            <>
+              {" "}
+              <SetUpBlocking />
+            </>
+          )}
         </Banner>
       )}
       {d && !why && (
         <div class="stack" data-testid="block-dialog">
-          <p>
-            It is disconnected now and cannot connect again, to any account on this server. Recognised by: {partsText(d.parts)}.
-          </p>
+          <p class="wrapany">{d.name} stops syncing at once and cannot be connected again, by anybody.</p>
           {groups.map(
             ([title, list]) =>
               list.length > 0 && (
@@ -194,10 +240,13 @@ export function BlockDialog({ id, onClose, onDone }: { id: string; onClose: () =
               ),
           )}
           {d.same.length === 0 && <p class="muted small">No other computer on this server has any of its parts.</p>}
-          <p class="muted small">
-            Browser profiles stay on the computer. If it also starts another system, do not count on the block covering that one unless it is listed and ticked above. A person with enough skill, or with an older
-            foxsync, can get around a block. The lock that counts is that every new computer needs approval.
-          </p>
+          <details class="howsure">
+            <summary>How sure is a block?</summary>
+            <p class="muted small">
+              It recognises the computer by its hardware ({partsText(d.parts)}). The bookmarks and passwords already on it stay there. If it also starts another system, do not count on the block covering that one
+              unless it is listed and ticked above. A person with enough skill, or with an older foxsync, can get around a block. The lock that counts is that every new computer needs approval.
+            </p>
+          </details>
           <label class="field">
             Reason (only administrators see it)
             <input class="input" value={reason} maxLength={500} onInput={(e) => setReason((e.target as HTMLInputElement).value)} />
@@ -247,7 +296,7 @@ export function UnblockDialog({ d, others, onClose, onDone }: { d: AdminDevice; 
       }
     >
       <div class="stack">
-        <p>It may then ask to connect again, and someone has to approve that. It stays disconnected until then.</p>
+        <p>It may then ask to connect again, and someone has to approve that. It stays removed until then.</p>
         {others.length > 0 && (
           <fieldset class="picks">
             <legend>These blocks refuse the same hardware. It stays refused while one of them is left.</legend>

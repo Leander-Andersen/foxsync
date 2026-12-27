@@ -61,7 +61,7 @@ func (s *State) EffectiveIntervals(cfg *Config, flagPush, flagPoll time.Duration
 		case flag > 0:
 			return Effective{flag, int(flag / time.Minute), "daemon command-line flag"}
 		case acct != nil:
-			return Effective{time.Duration(*acct) * time.Minute, *acct, "account setting (web app)"}
+			return Effective{time.Duration(*acct) * time.Minute, *acct, "account setting (website)"}
 		case cfgMin > 0:
 			return Effective{time.Duration(cfgMin) * time.Minute, cfgMin, "this computer's config.json"}
 		}

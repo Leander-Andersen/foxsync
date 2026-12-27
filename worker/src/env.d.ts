@@ -14,6 +14,8 @@ declare namespace Cloudflare {
     DEV_BYPASS_LOCAL_ONLY?: string;
     /** Local test servers only: lets POST /app/api/profiles/:pid/layers/:layer/head move a head (see HEAD_MOVE_CONFIRM). Never set in a deployment. */
     ALLOW_HEAD_MOVE?: string;
+    /** Local test servers only: where the smtp2go sender posts instead (see sendUrl in mailApi.ts). Never set in a deployment. */
+    MAIL_API_TEST_URL?: string;
     /** Optional owner-set override of the release verification key (PEM or bare base64 SPKI). Normally unset: the bundled agent/internal/release/pubkey.pem is used. */
     RELEASE_PUBKEY?: string;
     /** Optional override of policy/default.json.sig (base64 ed25519 signature over the served policy bytes); used by the local e2e runs. */

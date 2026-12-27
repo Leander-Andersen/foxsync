@@ -35,6 +35,11 @@ function findChromium() {
   }
   throw new Error("no cached headless Chromium in " + base);
 }
+// the cards on a person's page are closed: open them all
+const openCards = async (page) => {
+  await page.locator(".fold .ptoggle").first().waitFor();
+  for (const t of await page.locator(".fold .ptoggle").all()) if ((await t.getAttribute("aria-expanded")) !== "true") await t.click();
+};
 const browser = await chromium.launch({ executablePath: findChromium(), args: ["--no-sandbox"] });
 async function newPage(extra = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 1000 }, ...extra });
@@ -78,11 +83,12 @@ await step("overview: the card says 'Last synced hh:mm by <device>' and 'Checked
   const chk = await a.getByTestId("checked-card").first().innerText();
   const top = await a.getByTestId("checked-line").innerText();
   await snap(a, "a1-overview");
-  return /Last synced \d\d:\d\d by machine-[AB]/.test(line) && /Checked/.test(chk) && /last checked with the server at/.test(top);
+  return /Last synced \d\d:\d\d by machine-[AB]/.test(line) && /Checked/.test(chk) && /last synced \d\d:\d\d/.test(top);
 });
 await step("Sync all now: a result stays on the page with a time, both directions per profile", async () => {
   await a.getByTestId("sync-all").click();
   await a.getByTestId("sync-report").waitFor();
+  await a.getByTestId("sync-report").locator("summary").first().click(); // nothing changed: the list is behind Details
   const t = await a.getByTestId("sync-report").innerText();
   await snap(a, "a2-sync-all-result");
   return /Sync all at \d\d:\d\d:\d\d/.test(t) && /Uploaded:\s*nothing changed/.test(t) && /Downloaded:\s*nothing new/.test(t) && /Main profile/.test(t);
@@ -98,6 +104,7 @@ await a.getByRole("link", { name: "Main profile" }).first().click();
 await a.getByRole("heading", { level: 1, name: "Main profile" }).waitFor();
 await step("profile page has its own refresh bar and each layer shows its last change with the device", async () => {
   await a.getByTestId("updated-stamp").first().waitFor();
+  await a.getByTestId("technical").locator("summary").first().click();
   const t = await a.getByTestId("layer-time-common").innerText();
   return /\(\d\d:\d\d by machine-[AB]\)/.test(t);
 });
@@ -151,7 +158,7 @@ await step("Unlink is a visible button on each linked local profile; it asks, na
   await a.locator('[data-testid="unlink"]').last().click();
   await a.getByText("stops syncing with").waitFor();
   await snap(a, "a6-unlink-dialog");
-  await a.getByRole("button", { name: "Unlink", exact: true }).click();
+  await a.getByRole("button", { name: "Stop syncing", exact: true }).click();
   await a.waitForFunction(() => document.querySelectorAll('[data-testid="unlink"]').length === 1);
   const j = JSON.parse(await cli("profiles", "--json"));
   return !j.some((p) => p.family === "waterfox" && p.logical_name === "Main profile");
@@ -163,7 +170,7 @@ await step("Link a local profile to this synced profile brings the Waterfox prof
   const opts = await sel.locator("option").allInnerTexts();
   await sel.selectOption({ label: opts.find((o) => o.startsWith("Waterfox")) });
   await snap(a, "a7-link-existing");
-  await a.locator("dialog[open]").getByRole("button", { name: "Link", exact: true }).click();
+  await a.locator("dialog[open]").getByRole("button", { name: "Sync", exact: true }).click();
   await a.waitForFunction(() => document.querySelectorAll('[data-testid="unlink"]').length === 2);
   return true;
 });
@@ -293,14 +300,14 @@ await step("an empty profile can be linked: the dialog only offers a synced prof
   await cli("profile", "create", "--family", "firefox", "--name", "GUI empty2");
   await a.getByTestId("refresh").first().click();
   const row = a.locator("tr", { hasText: "GUI empty2" });
-  await row.getByRole("button", { name: "Link…" }).click();
+  await row.getByRole("button", { name: "Sync…" }).click();
   const dlg = a.locator("dialog[open]");
   await dlg.getByTestId("empty-link-note").waitFor();
   const note = await dlg.getByTestId("empty-link-note").innerText();
   const radios = await dlg.locator('input[type="radio"]').count();
   await snap(a, "b3-link-empty");
-  await dlg.getByRole("button", { name: "Link", exact: true }).click();
-  await a.getByText(/filled from the synced profile and linked/).waitFor();
+  await dlg.getByRole("button", { name: "Sync", exact: true }).click();
+  await a.getByText(/filled from the synced profile and is synced/).waitFor();
   const j = JSON.parse(await cli("profiles", "--json")).find((p) => p.name === "GUI empty2");
   await snap(a, "b4-linked-empty");
   return radios === 0 && /will be filled with the shared part of/.test(note) && !!j.logical_id && fs.existsSync(path.join(j.path, "user.js"));
@@ -322,8 +329,7 @@ await step("local GUI: 'Install updates automatically' is on by default, can be 
   await a.getByTestId("auto-update").waitFor();
   const before = await a.getByTestId("auto-update").isChecked();
   await a.getByTestId("auto-update").uncheck();
-  await a.getByTestId("save-schedule").click();
-  await a.getByTestId("schedule-saved").waitFor();
+  await sleep(800);
   await snap(a, "a11b-auto-update-off");
   const out = await cli("settings");
   return before && /install updates automatically: +no +\(account setting \(web app\)\)/.test(out);
@@ -331,11 +337,11 @@ await step("local GUI: 'Install updates automatically' is on by default, can be 
 await step("local GUI: this computer's own override (Always / Never / account) is saved locally and shown with its source", async () => {
   await a.getByTestId("device-auto-update").waitFor();
   await a.getByTestId("device-auto-update").selectOption("always");
-  await a.getByText(/updates are installed automatically, set by the device's setting/).waitFor();
+  await a.getByText(/updates are installed automatically, set by the computer's setting/).waitFor();
   await snap(a, "a11c-device-always");
   const always = /install updates automatically: +yes +\(this device's setting\)/.test(await cli("settings"));
   await a.getByTestId("device-auto-update").selectOption("never");
-  await a.getByText(/updates are installed only when you choose, set by the device's setting/).waitFor();
+  await a.getByText(/updates are installed only when you choose, set by the computer's setting/).waitFor();
   const never = /install updates automatically: +no +\(this device's setting\)/.test(await cli("settings"));
   await a.getByTestId("device-auto-update").selectOption("account");
   await a.getByText(/updates are installed only when you choose, set by the account setting from the web app/).waitFor();
@@ -394,15 +400,13 @@ await step("web: the sync schedule shows the values saved from the local GUI and
   await w.getByTestId("sync-schedule").waitFor();
   await w.waitForFunction(() => document.querySelector('[data-testid="push-every"]')?.value === "5");
   const poll = await w.getByTestId("poll-every").inputValue();
-  await w.getByTestId("pause-all").check();
-  await w.getByTestId("save-schedule").click();
-  await w.getByTestId("schedule-saved").waitFor();
+  await w.getByTestId("pause-all").click(); // applies at once
+  await w.getByTestId("pause-state").getByText("Syncing is paused", { exact: false }).waitFor();
   await snap(w, "w4-schedule-paused");
   const out = await cli("settings");
   const paused = /paused \(account\): +yes/.test(out);
-  await w.getByTestId("pause-all").uncheck();
-  await w.getByTestId("save-schedule").click();
-  await sleep(800);
+  await w.getByTestId("pause-all").click();
+  await w.getByTestId("pause-state").getByText("Syncing is on.").waitFor();
   return poll === "2" && paused && /paused \(account\): +no/.test(await cli("settings"));
 });
 await step("web: the account's 'Install updates automatically' shows the value saved from the local GUI and can be turned back on", async () => {
@@ -412,8 +416,7 @@ await step("web: the account's 'Install updates automatically' shows the value s
   await snap(w, "w5-auto-update-off");
   const noDeviceBlock = (await w.getByTestId("device-auto-update").count()) === 0; // a computer's own override is local-only
   await w.getByTestId("auto-update").check();
-  await w.getByTestId("save-schedule").click();
-  await w.getByTestId("schedule-saved").waitFor();
+  await sleep(800);
   return noDeviceBlock && /install updates automatically: +yes +\(account setting \(web app\)\)/.test(await cli("settings"));
 });
 
@@ -424,15 +427,22 @@ await step("web: the user's Settings has no channel select; an administrator set
   // server channel
   await w.goto(SERVER + "/app/#/admin/updates");
   await w.getByTestId("server-channel").waitFor();
-  const dflt = (await w.getByTestId("server-channel").innerText()) === "main";
-  await w.getByTestId("server-channel-pick").selectOption("beta");
-  await w.getByTestId("server-channel-save").click();
-  await w.getByTestId("server-channel").getByText("beta").waitFor();
+  const dflt = (await w.getByTestId("server-channel").innerText()) === "finished versions";
+  await w.getByTestId("update-change").click();
+  await w.getByTestId("choice-beta").check();
+  // forces something on everybody: held
+  const button = w.getByRole("button", { name: "Hold to switch to test versions" });
+  await button.focus();
+  await w.keyboard.down("Space");
+  await w.waitForTimeout(3300);
+  await w.keyboard.up("Space");
+  await w.getByTestId("server-channel").getByText("test versions").waitFor();
   const viaCli = /server channel: +beta/.test(await cli("update-target"));
   await snap(w, "w6-server-channel");
   // one account
   await w.goto(SERVER + "/app/#/admin/accounts");
   await w.getByTestId("account-row").first().locator("a.stretch").click();
+  await openCards(w);
   await w.getByTestId("account-channel-pick").waitFor();
   await w.getByTestId("account-channel-pick").selectOption("main");
   await w.getByTestId("account-channel-save").click();
@@ -442,14 +452,16 @@ await step("web: the user's Settings has no channel select; an administrator set
   await w.getByTestId("account-channel-cell").first().waitFor();
   const listed = (await w.getByTestId("account-channel-cell").allInnerTexts()).some((t) => /main/.test(t));
   await w.getByTestId("account-row").first().locator("a.stretch").click();
+  await openCards(w);
   await w.getByTestId("account-channel-pick").selectOption("");
   await w.getByTestId("account-channel-save").click();
   await w.getByTestId("account-channel-now").getByText(/Follows the server/).waitFor();
   // back to main
   await w.goto(SERVER + "/app/#/admin/updates");
-  await w.getByTestId("server-channel-pick").selectOption("main");
+  await w.getByTestId("update-change").click();
+  await w.getByTestId("choice-main").check();
   await w.getByTestId("server-channel-save").click();
-  await w.getByTestId("server-channel").getByText("main").waitFor();
+  await w.getByTestId("server-channel").getByText("finished versions").waitFor();
   const back = /server channel: +main/.test(await cli("update-target"));
   return noUserChoice && dflt && viaCli && listed && back;
 });
@@ -467,11 +479,13 @@ await step("web admin: Default settings say what a tighter rule deletes, need th
   await w.mouse.down();
   await w.waitForTimeout(3300);
   await w.mouse.up();
+  await w.getByTestId("pending-changes").locator("summary").click();
   await w.getByTestId("pending-change").waitFor();
   await snap(w, "w7-retention-pending");
   await w.reload();
   await w.waitForFunction(() => document.querySelector('[data-testid="ret-def-keep_last"]')?.value === "1");
-  await w.getByRole("button", { name: "Cancel this change" }).click();
+  await w.getByTestId("pending-changes").locator("summary").click();
+  await w.getByRole("button", { name: "Cancel the change to the default settings" }).click();
   await w.waitForFunction((v) => document.querySelector('[data-testid="ret-def-keep_last"]')?.value === v, before);
   await w.getByTestId("pending-change").filter({ hasText: "The default settings were changed" }).waitFor({ state: "detached" });
   return /deletes/.test(txt);

@@ -20,7 +20,7 @@ const WORDS: Record<string, (d: D) => (string | false)[]> = {
   "access_list.add": (d) => [Array.isArray(d.addresses) && count(d.addresses.length, "address", "addresses")],
   "access_list.remove": (d) => [Array.isArray(d.addresses) && count(d.addresses.length, "address", "addresses")],
   "identity.detach": (d) => [str(d.email)],
-  "signup.approve": (d) => [d.new_account ? "as a new account" : "into an existing account", d.was_denied === true && "had been denied"],
+  "signup.approve": (d) => [d.new_account ? "as a new account" : "into an existing account", d.was_denied === true && "had been refused"],
   "device.revoke": (d) => [d.by_admin === true && "by an administrator"],
   "device.block": (d) => [typeof d.with === "string" && "together with another computer"],
   "device.unblock": () => [],

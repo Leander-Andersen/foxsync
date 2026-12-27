@@ -43,7 +43,7 @@ const (
 	inviteMost    = 10000
 )
 
-var inviteStates = []string{"waiting", "sent", "no_mail", "failed", "used", "withdrawn", "expired"}
+var inviteStates = []string{"waiting", "sent", "no_mail", "failed", "used", "withdrawn", "expired", "unmailed"}
 
 // inviteWords reads the flags and returns the other words.
 func inviteWords(fs *flag.FlagSet, args []string) ([]string, error) {

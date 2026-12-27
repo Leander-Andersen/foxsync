@@ -66,7 +66,7 @@ func (s *Server) manageRoutes(mux *http.ServeMux) {
 		if err := s.mustBeLinkedHere(e, in.Path); err != nil {
 			return nil, err
 		}
-		p("Unlinking " + filepath.Base(in.Path))
+		p("Stopping sync of " + filepath.Base(in.Path))
 		m, err := e.Unlink(in.Path)
 		if err != nil {
 			return nil, err
@@ -169,6 +169,14 @@ func (s *Server) manageRoutes(mux *http.ServeMux) {
 	post(s, mux, "/local-api/make-current", "make-current", func(ctx context.Context, e *engine.Engine, r *http.Request, in makeCurrentIn, p progress) (any, error) {
 		p("Making that version current")
 		return e.MakeCurrent(ctx, in.Profile, in.Layer, in.Snapshot)
+	})
+	type bringBackIn struct {
+		Profile string `json:"profile"` // synced profile id
+		At      int64  `json:"at"`      // the moment to go back to (server time of a version)
+	}
+	post(s, mux, "/local-api/bring-back", "bring-back", func(ctx context.Context, e *engine.Engine, r *http.Request, in bringBackIn, p progress) (any, error) {
+		p("Bringing that version back")
+		return e.BringBack(ctx, in.Profile, in.At)
 	})
 	post(s, mux, "/local-api/trash/restore", "trash-restore", func(ctx context.Context, e *engine.Engine, r *http.Request, in restoreIn, p progress) (any, error) {
 		p("Restoring " + in.Entry)
@@ -320,7 +328,7 @@ func nz(v []string) []string {
 
 func (s *Server) mustBeLinkedHere(e *engine.Engine, path string) error {
 	if e.Cfg.Mapping(path) == nil {
-		return bad("that profile is not linked")
+		return bad("that profile is not synced")
 	}
 	return nil
 }

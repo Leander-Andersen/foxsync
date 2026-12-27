@@ -2,8 +2,15 @@
 -- Additive only; a Worker from before this migration ignores all of it and keeps working.
 
 CREATE TABLE mail_settings (
-  id INTEGER PRIMARY KEY CHECK (id = 1), host TEXT NOT NULL, port INTEGER NOT NULL CHECK (port IN (465, 587)),
-  username TEXT NOT NULL, password_box TEXT NOT NULL, from_name TEXT NOT NULL, from_address TEXT NOT NULL,
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  -- how mail is sent. The settings of the other way stay until the settings are removed.
+  method TEXT NOT NULL DEFAULT 'smtp' CHECK (method IN ('smtp', 'api')),
+  host TEXT, port INTEGER CHECK (port IS NULL OR port IN (465, 587)), username TEXT, password_box TEXT,
+  -- smtp2go's HTTP API: which of their addresses, and the sealed API key
+  api_region TEXT CHECK (api_region IS NULL OR api_region IN ('eu', 'eu2', 'us', 'au', 'global')), api_key_box TEXT,
+  from_name TEXT NOT NULL, from_address TEXT NOT NULL,
+  -- "Questions? Ask ..." in the invitation; empty: no such line
+  who_to_ask TEXT NOT NULL DEFAULT '',
   per_minute INTEGER NOT NULL DEFAULT 20, per_day INTEGER NOT NULL DEFAULT 500,
   last_test_at INTEGER, last_test_error TEXT, updated_at INTEGER NOT NULL, updated_by TEXT,
   per_hour INTEGER NOT NULL DEFAULT 200, lease_until INTEGER, queue_error TEXT,

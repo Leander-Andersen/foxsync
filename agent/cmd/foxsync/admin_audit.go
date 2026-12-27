@@ -34,7 +34,7 @@ func since(s string) (time.Duration, error) {
 func cmdAdminAudit(ctx context.Context, e *engine.Engine, args []string, out io.Writer) error {
 	f := newAdminList("audit")
 	action := f.fs.String("action", "", "only these actions, separated by commas (see --actions)")
-	person := f.fs.String("person", "", "part of an address: what they did and what was done to them")
+	person := f.fs.String("person", "", "part of a name or address: what they did and what was done to them")
 	account := f.fs.String("account", "", "the id of an account: everything about it")
 	sinceFlag := f.fs.String("since", "", "only the last 7d, 24h, 30m (default: all time)")
 	actions := f.fs.Bool("actions", false, "list the actions --action takes")

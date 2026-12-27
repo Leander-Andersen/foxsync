@@ -1,6 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
-import { ENROLL_CODE_MINUTES, OPEN_APP, fingerprint, webAppUrl } from "../format";
-import { backend, go, isAdmin, isLocal, local, refresh, remote, toast, useAsync } from "../store";
+import { ENROLL_CODE_MINUTES, fingerprint, webAppUrl } from "../format";
+import { backend, go, isAdmin, isLocal, local, refresh, remote, session, toast, useAsync } from "../store";
 import type { EnrollPreview } from "../types";
 import { Banner, CommandBox, ErrorBox, PageHead, Spinner, Time, useAction } from "../ui";
 
@@ -60,15 +60,15 @@ export function Enroll({ code: initial }: { code: string }) {
   if (!backend.canAdmin)
     return (
       <>
-        <PageHead title="Approve a device" />
-        <Banner level="info" title="Approve devices in the web app">
+        <PageHead title="Approve a computer" />
+        <Banner level="info" title="Approve computers on the website">
           Approving needs your Cloudflare Access login.{" "}
           {webEnroll ? (
             <a href={webEnroll} target="_blank" rel="noopener">
-              Approve a device in the web app
+              Approve a computer on the website
             </a>
           ) : (
-            "Open Devices in the web app."
+            "Open Computers on the website."
           )}
         </Banner>
       </>
@@ -76,7 +76,7 @@ export function Enroll({ code: initial }: { code: string }) {
   if (pv.state === "ok" && pv.data.blocked)
     return (
       <>
-        <PageHead title="Approve a new device" crumbs={[{ label: "Devices", href: "#/devices" }, { label: "Approve a device" }]} />
+        <PageHead title="Approve a new computer" crumbs={[{ label: "Computers", href: "#/devices" }, { label: "Approve a computer" }]} />
         <div class="card pad stack" style="max-width:560px" data-testid="enroll-blocked">
           <Banner level="bad" title="An administrator has blocked this computer. It cannot be connected.">
             “{pv.data.name}” was turned away. Nothing was added to your account. If you think this is a mistake, ask your administrator, and give them the code{" "}
@@ -91,34 +91,30 @@ export function Enroll({ code: initial }: { code: string }) {
       </>
     );
   const ready = pv.state === "ok";
+  // the link already holds the code: one question, no field
+  const linked = !!initial && norm === initial.toUpperCase().replace(/[^A-Z0-9]/g, "") && (pv.state === "ok" || pv.state === "loading");
   const decide = async (approve: boolean) => {
     const r = await a.run(async () => {
       await (approve ? remote().approve(pretty) : remote().deny(pretty));
       await refresh();
       pending.reload();
-      return { approved: approve, name: pv.state === "ok" ? pv.data.name : "The device" };
+      return { approved: approve, name: pv.state === "ok" ? pv.data.name : "The computer" };
     });
     if (r) {
       setResult(r);
-      toast(r.approved ? "Approved" : "Denied");
+      toast(r.approved ? "Connected" : "Refused");
     }
   };
   if (result)
     return (
       <>
-        <PageHead title={result.approved ? "Device approved" : "Device denied"} />
-        <Banner level={result.approved ? "ok" : "info"} title={result.approved ? `${result.name} can now finish enrolling` : "That enrollment was refused"}>
-          {result.approved ? (
-            <>
-              It is now part of your account. The setup page on that computer continues by itself within a few seconds. If your account already has data, that computer also needs the encryption key: it asks for the recovery key, or you share the key from a computer that is already unlocked ({OPEN_APP} there, then <a href="#/devices">Devices</a>, Share key).
-            </>
-          ) : (
-            "It cannot join. To try again, press Get a new code on that computer (command: foxsync enroll)."
-          )}
+        <PageHead title={result.approved ? "Computer connected" : "Computer refused"} />
+        <Banner level={result.approved ? "ok" : "info"} title={result.approved ? `${result.name} is connected.` : `${result.name} was not connected.`}>
+          {result.approved ? "Go back to it: the setup continues there by itself." : "It cannot connect. To try again, press Get a new code on that computer."}
         </Banner>
         <p style="margin-top:16px">
           <button class="btn primary" onClick={() => go("/devices")}>
-            Go to Devices
+            Go to Computers
           </button>{" "}
           <button class="btn" onClick={() => (setResult(null), setCode(""))}>
             Approve another
@@ -128,54 +124,54 @@ export function Enroll({ code: initial }: { code: string }) {
     );
   return (
     <>
-      <PageHead title="Approve a new device" crumbs={[{ label: "Devices", href: "#/devices" }, { label: "Approve a device" }]} sub="Type the code shown on the new computer's setup page (command: foxsync enroll prints it)." />
+      <PageHead
+        title={linked ? "Is this your computer?" : "Approve a new computer"}
+        crumbs={[{ label: "Computers", href: "#/devices" }, { label: "Approve a computer" }]}
+        sub={linked ? undefined : "Type the code shown on the new computer's setup page."}
+      />
       <div class="card pad stack" style="max-width:560px">
-        <label class="field">
-          Code
-          <input
-            class="input mono"
-            value={code}
-            maxLength={9}
-            autofocus
-            autocomplete="off"
-            spellcheck={false}
-            placeholder="ABCD-2345"
-            onInput={(e) => setCode((e.target as HTMLInputElement).value)}
-            aria-describedby="code-hint"
-          />
-          <div class="hint" id="code-hint">
-            Eight letters and digits, like ABCD-2345. It is valid for {ENROLL_CODE_MINUTES} minutes.
-          </div>
-        </label>
+        {!linked && (
+          <label class="field">
+            Code
+            <input
+              class="input mono"
+              value={code}
+              maxLength={9}
+              autofocus
+              autocomplete="off"
+              spellcheck={false}
+              placeholder="ABCD-2345"
+              onInput={(e) => setCode((e.target as HTMLInputElement).value)}
+              aria-describedby="code-hint"
+            />
+            <div class="hint" id="code-hint">
+              Eight letters and digits, like ABCD-2345. It is valid for {ENROLL_CODE_MINUTES} minutes.
+            </div>
+          </label>
+        )}
         {pv.state === "loading" && (
           <p class="muted">
             <Spinner label="Looking up the code" /> Looking up the code…
           </p>
         )}
         {pv.state === "ok" && (
-          <Banner level="info" title={`"${pv.data.name}" is asking to join`}>
-            <dl class="kv" data-testid="enroll-preview">
-              <dt>Device name</dt>
-              <dd>{pv.data.name}</dd>
-              <dt>Asked</dt>
-              <dd>
-                <Time ms={pv.data.created_at} />
-              </dd>
-              <dt>From</dt>
-              <dd>{countryName(pv.data.country)}</dd>
-              <dt>Key fingerprint</dt>
-              <dd>
-                <code data-testid="enroll-fingerprint">{pv.data.fingerprint}</code>
-              </dd>
-              <dt>Code</dt>
-              <dd>
-                <strong>{pv.data.user_code}</strong>
-              </dd>
-            </dl>
-            <p style="margin-top:8px">
-              Approve only if you just started foxsync on that computer and the fingerprint above is exactly what that computer shows. Once it has the encryption key, it can read everything in your account. If you do not recognise it, press Deny.
+          <div data-testid="enroll-preview">
+            <p class="ask">
+              <strong>{pv.data.name}</strong>, asked <Time ms={pv.data.created_at} /> from {countryName(pv.data.country)}, code <strong class="mono nowrap">{pv.data.user_code}</strong>. The same code must be on its screen.
             </p>
-          </Banner>
+            <p class="muted small">Say yes only if you just started foxsync on that computer. Once it has your key, it can read everything in your account.</p>
+            <details class="small">
+              <summary>Details</summary>
+              <dl class="kv">
+                <dt>From</dt>
+                <dd>{countryName(pv.data.country)}</dd>
+                <dt>Its own code</dt>
+                <dd>
+                  <code data-testid="enroll-fingerprint">{pv.data.fingerprint}</code>
+                </dd>
+              </dl>
+            </details>
+          </div>
         )}
         {pv.state === "ok" && pv.data.warning === "blocks_off" && (
           <Banner level="warn" title="Blocked computers are not recognised right now">
@@ -188,17 +184,23 @@ export function Enroll({ code: initial }: { code: string }) {
           </Banner>
         )}
         {pv.state === "none" && (
-          <Banner level="warn" title="No pending device has that code">
+          <Banner level="warn" title="No computer waiting for approval has that code">
             It may have expired ({ENROLL_CODE_MINUTES} minutes), been approved already, or be mistyped. The setup page on that computer shows a new code by itself or with Get a new code.
           </Banner>
         )}
         {pv.state === "error" && <ErrorBox error={pv.error} what="Could not look up that code" />}
+        {/* an administrator handles other people's codes too: whose account this joins must not be missed */}
+        {pv.state === "ok" && isAdmin() && (
+          <Banner level="warn" title={`This connects ${pv.data.name} to your own account, ${session()?.email}.`}>
+            <span data-testid="own-account">Somebody else's computer? Do not approve it. Ask them to open this page, sign in and type the code.</span>
+          </Banner>
+        )}
         <div class="row">
-          <button class="btn primary" disabled={!ready || a.busy} onClick={() => decide(true)}>
-            {a.busy && <Spinner />} Approve
+          <button class="btn primary big" disabled={!ready || a.busy} onClick={() => decide(true)}>
+            {a.busy && <Spinner />} {isAdmin() ? "Yes, connect it to my account" : "Yes, connect it"}
           </button>
-          <button class="btn danger" disabled={!ready || a.busy} onClick={() => decide(false)}>
-            Deny
+          <button class="btn danger big" disabled={!ready || a.busy} onClick={() => decide(false)}>
+            No, refuse
           </button>
         </div>
         {a.error && <ErrorBox error={a.error} what="Could not complete that" />}
@@ -207,11 +209,11 @@ export function Enroll({ code: initial }: { code: string }) {
         <section class="block">
           <header>
             <h2>Waiting right now</h2>
-            <span class="sub">Every pending code on the server (administrators only)</span>
+            <span class="sub">Every computer waiting for approval on the server (administrators only)</span>
           </header>
           {list.length === 0 ? (
             <p class="muted">
-              Nothing is waiting. A code appears on the setup page of a new computer once foxsync is installed on it (<a href="#/devices">Devices</a> has the install command). On a computer without a screen, run:
+              Nothing is waiting. A code appears on the setup page of a new computer once foxsync is installed on it (<a href="#/devices">Computers</a> has the install command). On a computer without a screen, run:
               <CommandBox cmd={`foxsync enroll --server ${location.origin}`} what="enroll command" />
             </p>
           ) : (

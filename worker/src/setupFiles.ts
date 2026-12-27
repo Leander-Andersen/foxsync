@@ -179,9 +179,20 @@ async function info(env: Env, req: Request, rel: Release): Promise<Response> {
   return req.method === "HEAD" ? new Response(null, res) : res;
 }
 
+/**
+ * `info.json?page` is what the website asks: "nothing to offer" is a 200 with no files there, because a browser writes
+ * every error status into its console.
+ */
 export async function serveSetup(env: Env, req: Request): Promise<Response> {
-  const name = new URL(req.url).pathname.slice("/agent/setup/".length);
+  const url = new URL(req.url);
+  const name = url.pathname.slice("/agent/setup/".length);
   if (name !== "info.json" && !Object.hasOwn(FILES, name)) throw new HttpError(404, "not_found");
-  const rel = await release(env);
+  let rel: Release;
+  try {
+    rel = await release(env);
+  } catch (e) {
+    if (name !== "info.json" || !url.searchParams.has("page") || !(e instanceof HttpError)) throw e;
+    return json({ version: null, files: {} }, 200, { "cache-control": "no-cache" });
+  }
   return name === "info.json" ? info(env, req, rel) : serveFile(env, req, rel, name as Route);
 }

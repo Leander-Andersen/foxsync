@@ -10,10 +10,11 @@ export function QueuePanel() {
   useEffect(() => void syncQueue(), []);
   if (q.length === 0) return null;
   const active = q.filter(isActive).length;
+  const failed = q.filter((i) => i.state === "failed").length;
   return (
     <section class="queue" aria-label="Adding profiles to browsers" data-testid="queue">
       <header>
-        <strong>{active ? `Adding profiles: ${active} left` : "Adding profiles: finished"}</strong>
+        <strong>{active ? `Adding profiles: ${active} left` : failed ? (failed === 1 ? "1 profile could not be added" : `${failed} profiles could not be added`) : "Adding profiles: finished"}</strong>
         {q.length > active && (
           <button class="btn sm ghost" data-testid="queue-clear" onClick={clearFinished}>
             Dismiss finished

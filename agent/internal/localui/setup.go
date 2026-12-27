@@ -53,6 +53,9 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 			"onboarding":  s.onb.Info(),
 			"can_go_back": goBack,
 		}
+		if p := s.policy(); p != "" && out["server"] == p {
+			out["server_fixed"] = true // an administrator's: shown, not the person's to change
+		}
 		if stage == engine.StageRecovery {
 			key, kid, err := engine.PendingRecoveryKey(s.St)
 			if err != nil {
@@ -294,7 +297,15 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 		ps, err := e.API.ListProfiles(ctx)
 		out := []map[string]string{}
 		for _, p := range ps {
-			out = append(out, map[string]string{"id": p.ID, "name": p.Name, "family": p.FamilyOf()})
+			// "browser": the one the profile was made with (it has a layer of its own), so that the same one is offered
+			browser := ""
+			for _, b := range []string{"firefox", "waterfox", "chromium", "chrome", "brave", "vivaldi", "edge"} {
+				if h := p.Heads[b]; h != nil && *h != "" {
+					browser = b
+					break
+				}
+			}
+			out = append(out, map[string]string{"id": p.ID, "name": p.Name, "family": p.FamilyOf(), "browser": browser})
 		}
 		return map[string]any{"profiles": out}, err
 	})

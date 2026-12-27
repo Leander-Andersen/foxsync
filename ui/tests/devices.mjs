@@ -42,6 +42,11 @@ const sideways = (page) =>
   });
 const shot = (page, name, width, full = true) => page.screenshot({ path: path.join(SHOTS, `${name}-${width}.png`), fullPage: full });
 
+// the cards on a person's page are closed: open them all
+const openCards = async (page) => {
+  await page.locator(".fold .ptoggle").first().waitFor();
+  for (const t of await page.locator(".fold .ptoggle").all()) if ((await t.getAttribute("aria-expanded")) !== "true") await t.click();
+};
 const browser = await chromium.launch({ executablePath: findChromium(), args: ["--no-sandbox"] });
 const open = async (width, email) => {
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, extraHTTPHeaders: email ? { "x-dev-email": email } : {} });
@@ -70,7 +75,7 @@ for (const width of [1280, 360]) {
   const page = await open(width);
   await step(`${width}px: the list of many computers, 50 at a time`, async () => {
     await go(page, "admin/devices");
-    const table = page.getByRole("table", { name: "Devices" });
+    const table = page.getByRole("table", { name: "Computers" });
     await table.waitFor();
     const counts = await page.getByTestId("device-counts").innerText();
     if (!/^6\d\d computers\./.test(counts)) return counts;
@@ -86,15 +91,17 @@ for (const width of [1280, 360]) {
     await page.getByRole("combobox", { name: "State" }).selectOption("connected");
     await page.waitForFunction(() => location.hash.includes("state=connected"));
     await page.reload();
-    await page.getByRole("table", { name: "Devices" }).waitFor();
+    await page.getByRole("table", { name: "Computers" }).waitFor();
     if ((await page.getByRole("searchbox").inputValue()) !== "bob") return "the search was lost on reload";
     return sideways(page);
   });
   await step(`${width}px: the account page links to its computers`, async () => {
     await go(page, "admin/devices/" + BOB);
     await page.locator(".admin-page dl a").first().click();
+    await openCards(page);
     const link = page.getByTestId("account-computers");
-    const n = Number((await link.innerText()).match(/Computers \((\d+)\)/)?.[1]);
+    // the card's title counts those in use; the list behind it, and the page it links to, show revoked ones too
+    const n = await page.getByTestId("fold-computers").locator("tbody tr").count();
     await link.click();
     await page.getByTestId("one-account").waitFor();
     await page.waitForFunction((n) => document.querySelectorAll("table.devices tbody tr").length === n, n);
@@ -133,6 +140,7 @@ for (const width of [1280, 360]) {
     await button.waitFor();
     if (!(await button.isDisabled())) return "can be held without the tick";
     await dialog(page).getByRole("checkbox", { name: /your own account/ }).check();
+    await tickOnlyKey(page);
     await page.waitForTimeout(100);
     if (await dialog(page).getByRole("button", { name: "Hold to block" }).isDisabled()) return "still off after the tick";
     await page.keyboard.press("Escape");
@@ -147,11 +155,19 @@ for (const width of [1280, 360]) {
   await page.context().close();
 }
 
+/** The second tick, when the computer may be the only one with its account's key (the dialog knows once it has loaded). */
+async function tickOnlyKey(page) {
+  await dialog(page).getByRole("button", { name: "Hold to block" }).waitFor();
+  const box = dialog(page).getByTestId("only-key").getByRole("checkbox");
+  if (await box.count()) await box.check();
+}
+
 await step("block by holding the button with the keyboard", async () => {
   const page = await open(1280);
   await go(page, "admin/devices/" + BOB);
   await page.getByRole("button", { name: "Block…", exact: true }).click();
   await dialog(page).getByRole("textbox", { name: /Reason/ }).fill("left the company");
+  await tickOnlyKey(page);
   await hold(page, dialog(page).getByRole("button", { name: "Hold to block" }));
   await page.getByText("Blocked: it cannot be connected again").waitFor();
   await page.context().close();
@@ -164,7 +180,7 @@ for (const width of [1280, 360]) {
     await shot(page, "blocked", width);
     const wrong = await sideways(page);
     await go(page, "admin/devices?state=blocked");
-    await page.getByRole("table", { name: "Devices" }).waitFor();
+    await page.getByRole("table", { name: "Computers" }).waitFor();
     await shot(page, "blocked-list", width, false);
     return wrong || sideways(page);
   });
@@ -172,7 +188,7 @@ for (const width of [1280, 360]) {
   const bob = await open(width, "bob@example.org");
   await step(`${width}px: its owner reads that an administrator blocked it`, async () => {
     await go(bob, "devices");
-    await bob.locator("summary", { hasText: "revoked device" }).click();
+    await bob.locator("summary", { hasText: "removed computer" }).click();
     await bob.getByText("Blocked by an administrator").first().waitFor();
     return sideways(bob);
   });
@@ -193,6 +209,7 @@ try {
     await local.getByRole("textbox").first().fill(SERVER);
     await local.getByRole("button", { name: "Continue" }).click();
     await local.getByRole("heading", { name: "Approve this computer" }).waitFor();
+    if (!(await local.getByTestId("setup-server").innerText()).includes(new URL(SERVER).host)) return "the server is not named on this step";
     code = (await local.locator("body").innerText()).match(/\b[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}\b/)?.[0] ?? "";
     refusedCode = code;
     return code ? "" : "no code on the page";
@@ -230,8 +247,8 @@ for (const width of [1280, 360]) {
   const page = await open(width);
   await step(`${width}px: the refused computer is found by its code`, async () => {
     await go(page, "admin/devices");
-    await page.getByRole("link", { name: /^Refused computers/ }).click();
-    await page.getByRole("table", { name: "Refused computers" }).waitFor();
+    await page.getByRole("link", { name: /^Turned away/ }).click();
+    await page.getByRole("table", { name: "Turned away" }).waitFor();
     await page.getByRole("searchbox").fill(refusedCode);
     await page.waitForFunction(() => location.hash.includes("q=") && document.querySelectorAll("table tbody tr").length === 1);
     const text = await page.locator("table").innerText();

@@ -44,6 +44,11 @@ const layout = (page) =>
     return out.join("; ");
   });
 
+// the cards on a person's page are closed: open them all
+const openCards = async (page) => {
+  await page.locator(".fold .ptoggle").first().waitFor();
+  for (const t of await page.locator(".fold .ptoggle").all()) if ((await t.getAttribute("aria-expanded")) !== "true") await t.click();
+};
 const browser = await chromium.launch({ executablePath: findChromium(), args: ["--no-sandbox"] });
 for (const width of [360, 768, 1280]) {
   const ctx = await browser.newContext({ viewport: { width, height: 900 } });
@@ -93,7 +98,7 @@ for (const width of [360, 768, 1280]) {
     await shot("accounts-filtered", true);
     await page.waitForFunction(() => /q=%C3%B8stby/i.test(location.hash) && location.hash.includes("state=disabled") && location.hash.includes("sort=storage"));
     await rows("Accounts").first().locator("a.stretch").click();
-    await page.locator('section[aria-label="Emails"]').waitFor();
+    await page.getByTestId("fold-emails").waitFor();
     await settled();
     await page.goBack();
     await page.getByRole("table", { name: "Accounts" }).waitFor();
@@ -153,9 +158,10 @@ for (const width of [360, 768, 1280]) {
   await run("account page and the merge picker", async () => {
     await open("accounts?q=person1%40");
     await rows("Accounts").first().locator("a.stretch").click();
-    await page.locator('section[aria-label="Emails"]').waitFor();
+    await page.getByTestId("fold-emails").waitFor();
     await settled();
     await shot("account", true);
+    await openCards(page);
     await page.getByRole("button", { name: /Merge another account/ }).click();
     const d = page.getByRole("dialog");
     await d.getByLabel("Find an account").fill("Østby");
@@ -165,7 +171,7 @@ for (const width of [360, 768, 1280]) {
     await d.getByRole("button", { name: "Choose another" }).waitFor();
     await shot("merge");
     await d.getByRole("button", { name: "Cancel" }).click();
-    await page.getByRole("link", { name: "Activity" }).click();
+    await page.getByRole("link", { name: "What happened" }).click();
     await page.getByRole("table", { name: "Audit log" }).waitFor();
     await page.getByRole("button", { name: "Any account" }).waitFor();
   });
@@ -173,14 +179,14 @@ for (const width of [360, 768, 1280]) {
     await open("signups");
     await page.getByText("50 of 70", { exact: true }).waitFor();
     if (width >= 880) await page.getByRole("navigation", { name: "Administration" }).getByText("70", { exact: true }).waitFor();
-    else must((await page.getByRole("combobox", { name: "Section" }).locator("option", { hasText: "Sign-up requests (70 waiting)" }).count()) === 1, "no count in the select");
+    else await page.getByRole("button", { name: /^Section:/ }).getByText("70", { exact: true }).waitFor();
     await shot("signups");
     await page.getByLabel("Search email").fill("number69@");
     await settled();
     must((await rows("Sign-up requests").count()) === 1, "search");
-    await page.getByRole("button", { name: /Attach to existing/ }).click();
+    await page.getByRole("button", { name: /Add to existing/ }).click();
     const d = page.getByRole("dialog");
-    must(await d.getByRole("button", { name: "Attach email" }).isDisabled(), "attach enabled without an account");
+    must(await d.getByRole("button", { name: "Add to existing account" }).isDisabled(), "attach enabled without an account");
     await d.getByLabel("Find an account").fill("Kari");
     await settled();
     await d.locator(".picker-results button", { hasText: "Kari" }).first().waitFor();
@@ -212,18 +218,20 @@ for (const width of [360, 768, 1280]) {
     await settled();
     must((await count()) !== recent, "all time shows no more: " + recent);
     await page.locator("summary", { hasText: "Action:" }).click();
+    await page.locator(".actionarea summary", { hasText: "Accounts" }).click();
     await page.getByRole("checkbox", { name: "Storage limit changed" }).check();
-    await page.getByRole("checkbox", { name: "Updates", exact: true }).check(); // a whole area
+    await page.locator(".actionarea summary", { hasText: "Updates" }).click();
+    await page.getByRole("checkbox", { name: "All of Updates" }).check(); // a whole area
     await settled();
     await shot("audit-actions", true);
     await page.locator("summary", { hasText: "Action:" }).click();
-    await page.getByLabel("Person (part of an address)").fill("dev@");
+    await page.getByLabel("Person (name or email)").fill("dev@");
     await settled();
     const t = await page.getByRole("table", { name: "Audit log" }).innerText();
     must(t.includes("Storage limit changed") && t.includes("Update version set") && !t.includes("Accounts merged"), "wrong lines");
     await page.reload();
     await settled();
-    must((await page.getByLabel("Person (part of an address)").inputValue()) === "dev@", "person lost");
+    must((await page.getByLabel("Person (name or email)").inputValue()) === "dev@", "person lost");
     must((await page.getByLabel("Time").inputValue()) === "all", "time lost");
     await page.getByRole("button", { name: "Clear filters" }).click();
     await page.getByText("Showing the last 90 days.").waitFor();

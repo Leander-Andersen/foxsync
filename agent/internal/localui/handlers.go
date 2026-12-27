@@ -25,8 +25,8 @@ import (
 )
 
 var (
-	errNotEnrolled = errors.New("this device is not enrolled yet")
-	errLocked      = errors.New("this device has no master key yet")
+	errNotEnrolled = errors.New("this computer is not connected yet")
+	errLocked      = errors.New("this computer has no master key yet")
 )
 
 type engineCache struct {
@@ -88,9 +88,9 @@ func mapErr(err error) (int, apiError) {
 	case errors.As(err, &other):
 		return 409, apiError{"other_account", oneLine(other.Error())}
 	case errors.Is(err, errNotEnrolled):
-		return 412, apiError{"not_enrolled", "This device is not set up yet. Open foxsync and follow the setup steps (the command-line equivalent is `foxsync enroll --server <origin>`)."}
+		return 412, apiError{"not_enrolled", "This computer is not set up yet. Open foxsync and follow the setup steps (the command-line equivalent is `foxsync enroll --server <origin>`)."}
 	case errors.Is(err, errLocked):
-		return 423, apiError{"locked", "This device has no encryption key yet, so it cannot read profile content. Finish the setup: approve the key from another device of your account, or enter your recovery key (command line: `foxsync unlock`)."}
+		return 423, apiError{"locked", "This computer has no encryption key yet, so it cannot read profile content. Finish the setup: approve the key from another computer of your account, or enter your recovery key (command line: `foxsync unlock`)."}
 	case api.IsAgentTooOld(err):
 		return 426, apiError{"agent_too_old", api.AgentTooOldMessage}
 	case api.IsAccountDisabled(err):
@@ -101,10 +101,10 @@ func mapErr(err error) (int, apiError) {
 		return 409, apiError{"rollback_refused", oneLine(err.Error())}
 	case needKey(err) != nil && needKey(err).Code != "":
 		nk := needKey(err)
-		return 409, apiError{"key_unconfirmed", "Profile \"" + nk.Name + "\" needs key " + nk.KeyID + ", which the server offered but this device does not trust yet. Confirm its check code on the Account page."}
+		return 409, apiError{"key_unconfirmed", "Profile \"" + nk.Name + "\" needs key " + nk.KeyID + ", which the server offered but this computer does not trust yet. Confirm its check code on the Account page."}
 	case needKey(err) != nil:
 		nk := needKey(err)
-		return 409, apiError{"need_key", "Profile \"" + nk.Name + "\" is encrypted with key " + nk.KeyID + ", which this device does not have. Share it from a device that has it (Devices > Share key), or run `foxsync unlock --recovery-key <key>`."}
+		return 409, apiError{"need_key", "Profile \"" + nk.Name + "\" is encrypted with key " + nk.KeyID + ", which this computer does not have. Share it from a computer that has it (Computers > Share key), or run `foxsync unlock --recovery-key <key>`."}
 	case errors.As(err, &inuse):
 		return 409, apiError{"in_use", "The browser has this profile open (" + inuse.Why + "). Close it and try again."}
 	case errors.As(err, &ce):
@@ -114,13 +114,16 @@ func mapErr(err error) (int, apiError) {
 	case errors.Is(err, launch.ErrNoBrowser):
 		return 424, apiError{"browser_missing", err.Error()}
 	case api.IsRejected(err):
-		return 502, apiError{"server_rejected", "The server no longer accepts this computer: it was revoked or removed from the account. Connect it again on the overview page (command line: `foxsync enroll`). Its profiles and keys stay."}
+		return 502, apiError{"server_rejected", "The server no longer accepts this computer: it was removed from the account. Connect it again on the overview page (command line: `foxsync enroll`). Its profiles and keys stay."}
 	case errors.As(err, &ae):
 		switch {
 		case ae.Status == 404:
 			return 404, apiError{"not_found", "The server does not know that item (" + ae.Code + ")."}
 		case ae.Status == 409:
 			return 409, apiError{"remote_moved", "The remote changed while this was running. Reload and try again."}
+		}
+		if ae.Status >= 500 && ae.Status != 503 {
+			return 502, apiError{"server_error", "Something went wrong on the server. Try again in a few minutes; if it stays, tell your administrator (" + strconv.Itoa(ae.Status) + ")."}
 		}
 		return 502, apiError{"server_error", "The server answered " + strconv.Itoa(ae.Status) + " " + ae.Code + "."}
 	case isDeleted(err):
@@ -302,7 +305,11 @@ func (s *Server) routes(mux *http.ServeMux) {
 	})
 	// the keyring as this device sees it, refreshed from the server on each call
 	s.get(mux, "/local-api/keys", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
-		return e.RefreshKeys(ctx)
+		rep, err := e.RefreshKeys(ctx)
+		if err == nil {
+			rep.Codes, err = e.HeldKeyCodes()
+		}
+		return rep, err
 	})
 	s.get(mux, "/local-api/deleted-profiles", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
 		ps, err := e.API.ListDeletedProfiles(ctx)
@@ -373,6 +380,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 				return nil, err
 			}
 			if len(c) > 0 {
+				e.ConflictSources(ctx, p.ID, c)
 				out = append(out, group{p.ID, p.Name, c})
 			}
 		}
@@ -432,6 +440,19 @@ func (s *Server) routes(mux *http.ServeMux) {
 		_ = e.ReportVariants(ctx)
 		return map[string]any{"ok": true}, nil
 	})
+	type renameDeviceIn struct {
+		ID   string `json:"device_id"`
+		Name string `json:"name"`
+	}
+	post(s, mux, "/local-api/devices/rename", "device-rename", func(ctx context.Context, e *engine.Engine, r *http.Request, in renameDeviceIn, p progress) (any, error) {
+		if !api.ValidULID(in.ID) {
+			return nil, bad("invalid computer")
+		}
+		if _, err := engine.ComputerName(in.Name); err != nil {
+			return nil, bad("%v", err)
+		}
+		return map[string]any{"ok": true}, e.RenameComputer(ctx, in.ID, in.Name)
+	})
 	type variantIn struct {
 		LogicalID string `json:"logical_id"`
 		Family    string `json:"family"`
@@ -486,7 +507,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	// "Sync all now": every linked profile of this computer in one job, one result per profile
 	post(s, mux, "/local-api/sync-all", "sync-all", func(ctx context.Context, e *engine.Engine, r *http.Request, in struct{}, p progress) (any, error) {
 		if len(e.Cfg.Mappings) == 0 {
-			return nil, bad("no profile is linked on this computer yet")
+			return nil, bad("no profile is synced on this computer yet")
 		}
 		var ms []state.Mapping
 		var skipped []map[string]string
@@ -659,9 +680,9 @@ func (s *Server) routes(mux *http.ServeMux) {
 	}
 	post(s, mux, "/local-api/devices/wrap-key", "wrap-key", func(ctx context.Context, e *engine.Engine, r *http.Request, in wrapIn, p progress) (any, error) {
 		if !api.ValidULID(in.DeviceID) || in.Pubkey == "" || in.Fingerprint == "" {
-			return nil, bad("device, public key and the device's fingerprint are required")
+			return nil, bad("computer, public key and the computer's fingerprint are required")
 		}
-		p("Sharing the encryption keys with that device")
+		p("Sharing the encryption keys with that computer")
 		res, err := e.WrapKeyFor(ctx, in.DeviceID, in.Pubkey, in.Fingerprint)
 		if err != nil {
 			return nil, err
@@ -707,7 +728,7 @@ func (s *Server) mappingsFor(e *engine.Engine, lid, path string) ([]state.Mappin
 		}
 	}
 	if len(out) == 0 {
-		return nil, bad("this computer has no linked local profile for that profile; link or create one first")
+		return nil, bad("this computer has no synced browser profile for that profile; link or create one first")
 	}
 	return out, nil
 }
@@ -742,18 +763,22 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"device_id":      cfg.DeviceID,
 		"device_name":    cfg.DeviceName,
 		"daemon_running": daemon,
-		"service_optout": service.OptOut(s.St.Env, "service"),
-		"policy":         map[string]any{"version": pol.Version, "excluded": excluded, "retention": pol.Retention},
-		"linked":         len(cfg.Mappings),
-		"stage":          stage,
-		"paused":         s.St.UserPaused(),
-		"account_paused": s.St.AccountPaused(),
-		"update_pending": s.pendingUpdate(),
-		"notices":        s.St.Notices(),
-		"pending_keys":   pendingKeys(s.St),
-		"quota":          s.St.QuotaNote(time.Now(), 25*time.Hour),
-		"checked_at":     s.St.Time("check", "device"),
-		"last_sync_at":   s.St.Time("sync", "device"),
+		// when the background sync last asked the server for the account's settings, which it does every few seconds
+		// while it runs: how long it has been gone
+		"daemon_seen_at":  s.St.LoadSyncSettings().FetchedAt,
+		"service_optout":  service.OptOut(s.St.Env, "service"),
+		"policy":          map[string]any{"version": pol.Version, "excluded": excluded, "retention": pol.Retention},
+		"linked":          len(cfg.Mappings),
+		"linked_profiles": linkedNames(cfg),
+		"stage":           stage,
+		"paused":          s.St.UserPaused(),
+		"account_paused":  s.St.AccountPaused(),
+		"update_pending":  s.pendingUpdate(),
+		"notices":         s.St.Notices(),
+		"pending_keys":    pendingKeys(s.St),
+		"quota":           s.St.QuotaNote(time.Now(), 25*time.Hour),
+		"checked_at":      s.St.Time("check", "device"),
+		"last_sync_at":    s.St.Time("sync", "device"),
 	})
 }
 
@@ -883,6 +908,15 @@ func (s *Server) runSync(ctx context.Context, e *engine.Engine, ms []state.Mappi
 		out = append(out, mo)
 	}
 	return out, firstErr, nil
+}
+
+// linkedNames are the synced profiles this computer has, from its own settings: shown when the server is away.
+func linkedNames(cfg *state.Config) []map[string]string {
+	out := []map[string]string{}
+	for _, m := range cfg.Mappings {
+		out = append(out, map[string]string{"name": m.LogicalName, "family": m.Family})
+	}
+	return out
 }
 
 // pendingKeys lists the keys the server offered this device that it does not trust (as the last refresh saw them), so the

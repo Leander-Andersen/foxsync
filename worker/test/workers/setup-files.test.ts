@@ -173,6 +173,11 @@ describe("installer downloads", () => {
     }
   });
 
+  it("answers the website's question with an empty list, not an error", async () => {
+    const r = await get("/agent/setup/info.json?page");
+    expect([r.status, await r.json()]).toEqual([200, { version: null, files: {} }]);
+  });
+
   it("says no_installer for a missing file and leaves it out of info.json", async () => {
     await publish(V);
     await env.BLOBS.delete(`agent/${V}/foxsync_${V}_armhf.deb`);

@@ -1,5 +1,8 @@
+import { exactTime } from "../time";
+import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { OPEN_APP, absTime, bytes, clock, clockSec, plural, shortId } from "../format";
+import { quotaBytes } from "../errors";
+import { OPEN_APP, clock, clockSec, plural, shortId } from "../format";
 import { parseLog } from "../logparse";
 import { backend, isAdmin, isLocal, local, refresh, toast, useAsync, useOverview } from "../store";
 import type { DeviceAutoUpdate, LocalStatus, SetupState, UpdateInfo, Usage } from "../types";
@@ -13,9 +16,9 @@ const NEVER = [
   ["Passwords and saved logins", "logins.json, logins.db, key4.db, cert9.db"],
   ["Cookies and sessions", "cookies.sqlite, open tabs and windows (sessionstore)"],
   ["Form history and autofill", "formhistory.sqlite, autofill profiles"],
-  ["Firefox Account and Sync data", "signedInUser.json and the account preferences"],
+  ["Firefox Account and Sync data", "signedInUser.json and the account settings"],
   ["Data of add-ons you sign in to", "Password managers (Bitwarden, 1Password, LastPass, Proton Pass, KeePassXC-Browser and others), authenticators, crypto wallets and VPNs: the add-on syncs, its own storage (sign-in, keys, vault) does not. What an add-on keeps in storage.sync still syncs"],
-  ["Website storage and caches", "everything under storage/ except extension storage, cache folders"],
+  ["Website storage and caches", "everything under storage/ except add-on storage, cache folders"],
   ["Lock files and database journals", "lock, .parentlock, *-wal, *-shm"],
 ];
 
@@ -44,24 +47,27 @@ function BackgroundSync({ status }: { status: LocalStatus }) {
       {status.daemon_running ? <Pill level="ok">Running</Pill> : <Pill level="warn">Not running</Pill>}
       {paused && (
         <div class="small" style="margin-top:var(--s2)" data-testid="paused-settings">
-          Syncing is paused on this computer (command to go on: <code>foxsync resume</code>).{" "}
+          Syncing is paused on this computer.{" "}
           <button class="btn sm primary" disabled={a.busy} onClick={resume}>
             Resume
           </button>
-          {a.error && <ErrorBox error={a.error} what="Could not resume" />}
         </div>
       )}
-      {!status.daemon_running && !off && !paused && (
-        <span class="muted small"> foxsync starts background sync by itself within a few minutes. (Technical users: foxsync install-service installs it as a service by hand.)</span>
+      {!status.daemon_running && !off && !paused && !done && (
+        <p class="small">
+          Nothing is synced by itself until it runs.{" "}
+          <button class="btn" data-testid="start-background" disabled={a.busy} onClick={enable}>
+            {a.busy && <Spinner label="Starting" />} Start it
+          </button>
+        </p>
       )}
       {off && (
-        <span class="small">
-          {" "}
+        <p class="small">
           <span class="muted">You turned background sync off, so foxsync leaves it off.</span>{" "}
           <button class="btn" data-testid="enable-background-sync" disabled={a.busy} onClick={enable}>
             {a.busy && <Spinner label="Turning on" />} Turn background sync back on
           </button>
-        </span>
+        </p>
       )}
       {a.error && <ErrorBox error={a.error} retry={a.clear} what="Could not turn background sync on" />}
     </>
@@ -74,15 +80,18 @@ function srcText(s: string): string {
   return m ? `the ${m[1]} from the ${m[2]}` : s.startsWith("this ") || s.startsWith("built-in") ? "the " + s.replace(/^this /, "") : s;
 }
 
-/** "History: keep last 10, hourly 24, daily 14; storage limit 20 GiB." from the account's effective retention (account.usage.retention). */
+/** "foxsync keeps the last 10 versions, and older ones less often, for up to 2 years." from the account's retention. */
 function retentionText(u: Usage | undefined): string | null {
   const r = u?.retention?.rules;
   if (!u || !r) return null;
-  const rules: [string, number][] = [["last", r.keep_last], ["hourly", r.keep_hourly], ["daily", r.keep_daily], ["weekly", r.keep_weekly], ["monthly", r.keep_monthly], ["yearly", r.keep_yearly]];
-  const parts = rules.filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`);
-  const keep = parts.length ? "keep " + parts.join(", ") : "keep everything (no rules)";
-  const limit = u.storage_bytes_limit > 0 ? `; storage limit ${bytes(u.storage_bytes_limit).replace(".0 ", " ")}` : "";
-  return `History: ${keep}${limit}.`;
+  const span = (n: number, days: number): [number, string] => [n * days, ""];
+  const longest = Math.max(span(r.keep_daily, 1)[0], span(r.keep_weekly, 7)[0], span(r.keep_monthly, 30.4)[0], span(r.keep_yearly, 365)[0]);
+  const words = longest >= 720 ? plural(Math.round(longest / 365), "year") : longest >= 60 ? plural(Math.round(longest / 30.4), "month") : plural(Math.round(longest), "day");
+  const keep =
+    r.keep_last || r.keep_hourly || longest
+      ? `foxsync keeps the last ${plural(r.keep_last, "version")}${longest ? `, and older ones less often, for up to ${words}` : ""}.`
+      : "foxsync keeps every version.";
+  return keep + (u.storage_bytes_limit > 0 ? ` You can store ${quotaBytes(u.storage_bytes_limit)}.` : "");
 }
 
 /** The server got a new address (design 91): approved there like a new computer, nothing changes before that. */
@@ -126,7 +135,7 @@ function ChangeAddress({ current }: { current: string }) {
   };
   const twice = (
     <p class="muted small">
-      If the new address is the same server and account, this computer is then listed twice under <a href="#/devices">Devices</a>: remove the old entry there.
+      If the new address is the same server and account, this computer is then listed twice under <a href="#/devices">Computers</a>: remove the old entry there.
     </p>
   );
   if (!open && !running)
@@ -215,7 +224,7 @@ export function Settings({ status }: { status: LocalStatus | null }) {
   const upd = useAsync<UpdateInfo | null>(async () => {
     if (isLocal()) return local().update();
     const r = await fetch("../agent/manifest.json", { cache: "no-store" });
-    if (!r.ok) return { current: "", error: "No agent release is published on the server yet." };
+    if (!r.ok) return { current: "", error: `HTTP ${r.status}` };
     const m = (await r.json()) as { version?: string; min_version?: string; published_at?: string };
     return { current: "", latest: m.version, min_version: m.min_version, published_at: m.published_at };
   }, []);
@@ -224,23 +233,104 @@ export function Settings({ status }: { status: LocalStatus | null }) {
   const excluded = status?.policy.excluded ?? (pol.data?.rules ?? []).filter((r) => r.target === "exclude" && r.comment).map((r) => ({ match: r.match, why: r.comment! }));
   return (
     <>
-      <PageHead title="Settings and about" sub="Settings for every computer of the account come first. Settings that only change this computer are in the second group." />
+      <PageHead title="Settings" sub={status ? "What is under All computers is shared by all of them; what is under This computer only changes this one." : "These settings are for all your computers."} />
 
       <section class="sgroup" aria-labelledby="group-all" data-testid="group-all">
         <header class="sgroup-head">
           <h2 id="group-all">All computers</h2>
-          <p class="muted">Saved in your account on the server. Every computer follows these within about a minute.</p>
+          <p class="muted">Every computer follows these within about a minute.</p>
         </header>
-        <SyncSchedule />
-        <DiagSetting />
+        <SyncSchedule>
+          <DiagSetting />
+        </SyncSchedule>
+      </section>
+
+      {status ? (
+        <section class="sgroup" aria-labelledby="group-this" data-testid="group-this">
+          <header class="sgroup-head">
+            <h2 id="group-this">This computer</h2>
+            <p class="muted">Only {status.device_name}.</p>
+          </header>
+          <section class="block" aria-label="Background sync">
+            <header>
+              <h3>Syncing in the background</h3>
+            </header>
+            <div class="card pad">
+              <BackgroundSync status={status} />
+            </div>
+          </section>
+          <section class="block" aria-label="Server address">
+            <header>
+              <h3>Server</h3>
+            </header>
+            <div class="card pad">
+              <span class="mono wrapany">{status.server}</span>
+              <ChangeAddress current={status.server} />
+            </div>
+          </section>
+          <DeviceUpdates info={upd.data} />
+          <TrashRetention />
+          <section class="block" aria-label="Uninstall foxsync">
+            <header>
+              <h3>Uninstall foxsync</h3>
+            </header>
+            <Uninstall />
+          </section>
+        </section>
+      ) : (
+        <p class="muted small" style="margin-top:var(--s5)">
+          What belongs to one computer (its updates, its trash, a pause made on it, uninstalling) is in foxsync on that computer: {OPEN_APP}.
+        </p>
+      )}
+
+      <details class="block technical" data-testid="about">
+        <summary>About foxsync</summary>
+        <section class="block" aria-label="What is synced">
+          <div class="card pad">
+            <p>
+              <strong>Passwords, cookies, open tabs and form entries are never synced.</strong> Everything that is synced is encrypted on your computer first; the server cannot read it.
+            </p>
+            {retentionLine && (
+              <p class="small muted" data-testid="retention-line">
+                {retentionLine}
+                {isAdmin() && (
+                  <>
+                    {" "}
+                    <a href="#/admin/retention">Change it under Admin, Default settings</a>.
+                  </>
+                )}
+              </p>
+            )}
+            <details data-testid="never-details">
+              <summary>Details: what stays on each computer</summary>
+              <p class="small">
+                Use a password manager for logins: its add-on is synced without its data, so sign in to it once on each computer. The same goes for known authenticator, crypto wallet and VPN add-ons; set up a wallet or authenticator on each computer yourself. Other add-ons keep their data when they sync, including any sign-in they hold.
+              </p>
+              <ul class="small">
+                {NEVER.map(([a, b]) => (
+                  <li key={a}>
+                    <strong>{a}</strong> <span class="muted">({b})</span>
+                  </li>
+                ))}
+                {excluded.map((e) => (
+                  <li key={e.match}>
+                    <code class="wrapany">{e.match}</code> <span class="muted">{e.why}</span>
+                  </li>
+                ))}
+              </ul>
+              {pol.loading && !isLocal() && <Loading what="Reading the server's rules…" />}
+              {pol.error && <ErrorBox error={pol.error} retry={pol.reload} />}
+            </details>
+          </div>
+        </section>
         <section class="block" aria-label="Server">
           <header>
-            <h3>Server and releases</h3>
+            <h3>Version and server</h3>
           </header>
           <div class="card pad">
             <dl class="kv">
-              <dt>This app</dt>
-              <dd>{backend.mode === "local" ? "Local app on this computer (can read your profile content)" : "Web app behind Cloudflare Access (sees metadata only)"}</dd>
+              <dt>You are using</dt>
+              <dd>{backend.mode === "local" ? "foxsync on this computer (it can read your profiles)" : "The website (it cannot read your profiles)"}</dd>
               <dt>Server</dt>
               <dd class="mono">{status?.server || location.origin}</dd>
               {upd.data?.target && (
@@ -278,109 +368,33 @@ export function Settings({ status }: { status: LocalStatus | null }) {
                     ) : status && !upd.data.error ? (
                       <Pill level="ok" title="This computer runs the newest published release.">Up to date</Pill>
                     ) : null}
-                    {upd.data.newer && <div class="small muted" data-testid="update-hint">{isLocal() ? "Use Install under Updates below once it is offered there" : "Each computer can install it from its own foxsync page, under Settings"} (command: <code>foxsync update</code>). The background service installs updates itself unless automatic updates are switched off (in the sync schedule above) or the server policy forbids it.</div>}
+                    {upd.data.newer && <div class="small muted" data-testid="update-hint">{isLocal() ? "Use Install under Updates above once it is offered there" : "Each computer can install it from its own foxsync, under Settings"} . With automatic updates on, it happens by itself.</div>}
                   </>
                 )}
-                {upd.data?.error && <span class="muted small">{upd.data.error}</span>}
-                {upd.error && <span class="muted small">Could not check: {upd.error.message}</span>}
+                {(upd.data?.error || upd.error) && (
+                  <span class="muted small">
+                    The newest version cannot be checked right now.
+                    <details>
+                      <summary>Details</summary>
+                      <div>{upd.data?.error ?? upd.error?.message}</div>
+                    </details>
+                  </span>
+                )}
                 {upd.data && upd.data.signing_configured === false && <div class="small muted">Self-update is off until the release signing key is set up (see docs/DEPLOY.md).</div>}
                 {upd.data?.dev && <div class="small muted">This is a development build; it does not self-update.</div>}
               </dd>
             </dl>
-            {isLocal() && <ChangeAddress current={status?.server ?? ""} />}
-          </div>
-        </section>
-
-        <section class="block" aria-label="What is synced">
-          <header>
-            <h3>What is never synced</h3>
-            <span class="sub">Enforced in the agent, whatever the server policy says</span>
-          </header>
-          <div class="card pad">
-            <p>
-              <strong>The browser's saved passwords, cookies and sessions are never synced.</strong> Use a password manager for logins: its add-on is synced without its data, so sign in to it once on each computer. The same goes for known authenticator, crypto wallet and VPN add-ons; set up a wallet or authenticator on each computer yourself. Other add-ons keep their data when they sync, including any sign-in they hold. Everything that is synced is encrypted on your computer before upload; the server never sees plain content.
-            </p>
-            <ul class="small">
-              {NEVER.map(([a, b]) => (
-                <li key={a}>
-                  <strong>{a}</strong> <span class="muted">({b})</span>
-                </li>
-              ))}
-            </ul>
-            {excluded.length > 0 && (
-              <details>
-                <summary>Also excluded by policy ({excluded.length})</summary>
-                <ul class="small">
-                  {excluded.map((e) => (
-                    <li key={e.match}>
-                      <code>{e.match}</code> <span class="muted">{e.why}</span>
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            )}
-            {pol.loading && !isLocal() && <Loading what="Reading the server's policy…" />}
-            {pol.error && <ErrorBox error={pol.error} retry={pol.reload} />}
-            {retentionLine && (
-              <p class="small muted" style="margin-top:var(--s3)" data-testid="retention-line">
-                {retentionLine}
-                {isAdmin() && (
-                  <>
-                    {" "}
-                    <a href="#/admin/retention">Change it under Admin, Backup retention</a>.
-                  </>
-                )}
+            {status && (
+              <p class="muted small wrapany">
+                Version of this computer: <span class="mono">{status.version}</span>
+                {status.commit && status.commit !== "unknown" && <span class="mono"> ({status.commit})</span>} · {plural(status.linked, "profile")} synced here · id <span class="mono">{status.device_id}</span>
               </p>
             )}
           </div>
         </section>
-      </section>
 
-      {status ? (
-        <section class="sgroup" aria-labelledby="group-this" data-testid="group-this">
-          <header class="sgroup-head">
-            <h2 id="group-this">This computer</h2>
-            <p class="muted">Kept on {status.device_name} only. Changing them here does not change your other computers.</p>
-          </header>
-          <section class="block" aria-label="This computer">
-            <header>
-              <h3>Program and background sync</h3>
-            </header>
-            <div class="card pad">
-              <dl class="kv">
-                <dt>This device</dt>
-                <dd>
-                  {status.device_name} <span class="muted mono small">{status.device_id}</span>
-                </dd>
-                <dt>Background sync</dt>
-                <dd>
-                  <BackgroundSync status={status} />
-                </dd>
-                <dt>Linked profiles</dt>
-                <dd>{status.linked}</dd>
-                <dt>Agent version</dt>
-                <dd>
-                  <span class="mono">{status.version}</span>
-                  {status.commit && status.commit !== "unknown" && <span class="muted mono small"> ({status.commit})</span>}
-                </dd>
-              </dl>
-            </div>
-          </section>
-          <DeviceUpdates info={upd.data} />
-          <TrashRetention />
-          <SyncLog />
-          <section class="block" aria-label="Uninstall foxsync">
-            <header>
-              <h3>Uninstall foxsync</h3>
-            </header>
-            <Uninstall />
-          </section>
-        </section>
-      ) : (
-        <p class="muted small" style="margin-top:var(--s5)">
-          Settings that belong to one computer (automatic updates there, the trash, background sync and its log) are in the app on that computer, and syncing that was paused there is resumed there: {OPEN_APP}.
-        </p>
-      )}
+        {status && <SyncLog />}
+      </details>
     </>
   );
 }
@@ -437,7 +451,7 @@ function SyncLog() {
             <tbody>
               {shown.map((r, i) => (
                 <tr key={i} data-testid="log-row">
-                  <td data-label="Time" class="nowrap" title={absTime(r.at)}>
+                  <td data-label="Time" class="nowrap" title={exactTime(r.at)}>
                     {clock(r.at)}
                   </td>
                   <td data-label="Profile">{r.profile ? names.get(r.profile) ?? shortId(r.profile) : <span class="muted">-</span>}</td>
@@ -461,22 +475,71 @@ function SyncLog() {
   );
 }
 
-/** Account-wide sync schedule, managed in the web app and read by every computer's background sync. */
-function SyncSchedule() {
+/** Account-wide settings, managed on the website and in the app, read by every computer's background sync. */
+function SyncSchedule({ children }: { children: ComponentChildren }) {
+  // what was just ticked, until the server has said the same: the box must not jump back meanwhile
+  const [ticked, setTicked] = useState<boolean | null>(null);
   const st = useAsync(() => backend.settings(), []);
   const [savedAt, setSavedAt] = useState<number | null>(null);
+  const a = useAction();
+  // applies at once: no Save button to forget
+  const set = async (patch: Record<string, unknown>, done: string) => {
+    if (!(await a.run(() => backend.setSettings(patch)))) return false;
+    toast(done);
+    st.reload();
+    await refresh();
+    return true;
+  };
+  const s = st.data;
   return (
-    <section class="block" aria-label="Sync schedule">
-      <header>
-        <h3>Sync schedule</h3>
-        <span class="sub">For every computer of this account. Each computer picks a change up within about a minute, without a restart.</span>
-        <span class="right">
-          <RefreshBar onRefresh={st.reload} loading={st.loading} updatedAt={st.updatedAt} />
-        </span>
-      </header>
-      {st.error && <ErrorBox error={st.error} retry={st.reload} what="Could not load the sync settings" />}
-      {st.data && <ScheduleForm key={JSON.stringify([st.data.push_every_min, st.data.poll_every_min, st.data.paused, st.data.auto_update ?? null])} s={st.data} savedAt={savedAt} onSaved={() => (setSavedAt(Date.now()), st.reload())} />}
-    </section>
+    <>
+      {st.error && <ErrorBox error={st.error} retry={st.reload} what="Could not load the settings" />}
+      {s && (
+        <>
+          <section class="block" aria-label="Pause syncing">
+            <header>
+              <h3>Pause syncing</h3>
+            </header>
+            <div class="card pad stack">
+              <p data-testid="pause-state">{s.paused ? "Syncing is paused: no computer uploads or downloads by itself." : "Syncing is on."}</p>
+              <div class="row">
+                <button class={"btn" + (s.paused ? " primary" : "")} data-testid="pause-all" disabled={a.busy} onClick={() => set({ paused: !s.paused }, s.paused ? "Syncing is on again." : "Syncing is paused on every computer.")}>
+                  {s.paused ? "Resume syncing" : "Pause syncing on all computers"}
+                </button>
+              </div>
+            </div>
+          </section>
+          <section class="block" aria-label="Automatic updates">
+            <header>
+              <h3>Automatic updates</h3>
+            </header>
+            <div class="card pad stack">
+              <label class="row">
+                <input type="checkbox" checked={ticked ?? s.auto_update ?? true} disabled={a.busy} onChange={(e) => {
+                    const on = (e.target as HTMLInputElement).checked;
+                    setTicked(on);
+                    void set({ auto_update: on }, "Saved. Computers pick it up within about a minute.").then((ok) => ok || setTicked(null));
+                  }} data-testid="auto-update" /> Install updates automatically on every computer
+              </label>
+              <p class="muted small">When off, a computer shows "Update available" with an Install button.</p>
+            </div>
+          </section>
+          {a.error && <ErrorBox error={a.error} what="Could not save" />}
+        </>
+      )}
+      {children}
+      {s && (
+        <section class="block" aria-label="Sync schedule">
+          <header>
+            <h3>How often</h3>
+            <span class="right">
+              <RefreshBar onRefresh={st.reload} loading={st.loading} updatedAt={st.updatedAt} />
+            </span>
+          </header>
+          <ScheduleForm key={JSON.stringify([s.push_every_min, s.poll_every_min])} s={s} savedAt={savedAt} onSaved={() => (setSavedAt(Date.now()), st.reload())} />
+        </section>
+      )}
+    </>
   );
 }
 
@@ -484,9 +547,6 @@ function ScheduleForm({ s, savedAt, onSaved }: { s: SyncSettings; savedAt: numbe
   const defs = s.defaults ?? { push_every_min: 10, poll_every_min: 3 };
   const [push, setPush] = useState(s.push_every_min === null ? "" : String(s.push_every_min));
   const [poll, setPoll] = useState(s.poll_every_min === null ? "" : String(s.poll_every_min));
-  const [paused, setPaused] = useState(s.paused);
-  const [auto, setAuto] = useState(s.auto_update ?? true);
-  const [autoTouched, setAutoTouched] = useState(false);
   const a = useAction();
   const pb = s.bounds?.push_every_min ?? [1, 240];
   const lb = s.bounds?.poll_every_min ?? [1, 60];
@@ -494,9 +554,9 @@ function ScheduleForm({ s, savedAt, onSaved }: { s: SyncSettings; savedAt: numbe
   const bad = (v: string, b: number[]) => v.trim() !== "" && (!Number.isInteger(Number(v)) || Number(v) < b[0]! || Number(v) > b[1]!);
   const invalid = bad(push, pb) || bad(poll, lb);
   const save = async () => {
-    const r = await a.run(() => backend.setSettings({ push_every_min: num(push), poll_every_min: num(poll), paused, auto_update: autoTouched ? auto : (s.auto_update ?? null) }));
+    const r = await a.run(() => backend.setSettings({ push_every_min: num(push), poll_every_min: num(poll) }));
     if (r) {
-      toast("Sync schedule saved. Computers pick it up within about a minute.");
+      toast("Saved. Computers pick it up within about a minute.");
       onSaved();
     }
   };
@@ -520,16 +580,6 @@ function ScheduleForm({ s, savedAt, onSaved }: { s: SyncSettings; savedAt: numbe
           {s.effective_poll && <span class="hint"> This computer uses {s.effective_poll.minutes} min, {srcText(s.effective_poll.source)}.</span>}
         </label>
       </div>
-      <label class="row">
-        <input type="checkbox" checked={auto} onChange={(e) => (setAuto((e.target as HTMLInputElement).checked), setAutoTouched(true))} data-testid="auto-update" /> Install updates automatically on every computer of this account
-      </label>
-      <div class="muted small">
-        On by default. When off, each computer still checks daily and shows "Update available" with an Install button; <code>foxsync update</code> always works. A single computer can override this (see Updates).
-      </div>
-      <label class="row">
-        <input type="checkbox" checked={paused} onChange={(e) => setPaused((e.target as HTMLInputElement).checked)} data-testid="pause-all" /> Pause all syncing on every computer of this account
-      </label>
-      {paused && <div class="muted small">Computers keep checking this page's settings, but upload and download nothing until you untick this. A manual "Sync now" on a computer still works.</div>}
       {isLocal() && s.fetched_at ? (
         <div class="muted small">
           Last read from the server at {clockSec(s.fetched_at)}

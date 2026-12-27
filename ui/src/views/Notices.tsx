@@ -1,13 +1,15 @@
+import { localDate } from "../time";
 import { useState } from "preact/hooks";
-import { absTime, familyName } from "../format";
+import { familyName } from "../format";
 import { local, refresh, toast, useOverview } from "../store";
 import type { DeletedNotice } from "../types";
 import { Banner, ConfirmDialog } from "../ui";
+import { HoldDialog } from "./HoldDialog";
 
 /**
  * "Deleted on the server" notices (DESIGN section 24), local app only. This computer unlinked the local profile by itself
  * when its synced profile was deleted, and kept it; the owner decides here: keep it as a normal profile, or move it to the trash. When the synced profile was restored meanwhile, the way back is
- * "Link again".
+ * "Sync again".
  */
 export function DeletedNotices() {
   const { data: ov } = useOverview();
@@ -33,14 +35,14 @@ export function DeletedNotices() {
       {list.map((n) => {
         const back = !!ov?.profiles.some((p) => p.id === n.logical_id && !p.deleted_at);
         return (
-        <Banner key={n.id} level="warn" title={back ? `"${n.logical_name}" was deleted and restored` : `"${n.logical_name}" was deleted from the server${n.deleted_at ? " on " + absTime(n.deleted_at).slice(0, 10) : ""}`}>
+        <Banner key={n.id} level="warn" title={back ? `"${n.logical_name}" was deleted and restored` : `"${n.logical_name}" was deleted from the server${n.deleted_at ? " on " + localDate(n.deleted_at) : ""}`}>
           <div data-testid="deleted-notice">
-            The {familyName(n.family)} profile{n.local_name ? ` "${n.local_name}"` : ""} on this computer was unlinked and kept.
-            {back && " It does not sync until you link it again."}
+            The {familyName(n.family)} profile{n.local_name ? ` "${n.local_name}"` : ""} on this computer is no longer synced and was kept.
+            {back ? " foxsync syncs it again by itself within a few minutes; Sync again does it now." : " If it is restored, it syncs here again by itself, unless you choose one of these."}
             <div style="margin-top:8px" class="row">
               {back && (
                 <button class="btn primary" disabled={!!busy} onClick={() => setAgain(n)} data-testid="notice-relink">
-                  Link again
+                  Sync again
                 </button>
               )}{" "}
               <button class="btn" disabled={!!busy} onClick={() => keep(n)} data-testid="notice-keep">
@@ -56,14 +58,15 @@ export function DeletedNotices() {
       })}
       {again && (
         <ConfirmDialog
-          title={`Link "${again.local_name || again.logical_name}" to "${again.logical_name}" again?`}
-          confirmLabel="Link again"
+          title={`Sync "${again.local_name || again.logical_name}" to "${again.logical_name}" again?`}
+          confirmLabel="Sync again"
           onClose={() => setAgain(null)}
           onConfirm={async () => {
             // the ordinary link, keeping both sides: what changed here since the delete is not overwritten
             const r = await local().job<{ transfer_pending?: boolean }>("link", { path: again.path, to: again.logical_id, intent: "merge" });
-            await local().dismissNotice(again.id);
-            toast(r?.transfer_pending ? `Linked. foxsync joins the two by itself as soon as ${familyName(again.family)} is closed.` : `"${again.logical_name}" is linked and syncs again.`);
+            // linking closes the notice by itself; this is for an app that started before that
+            await local().dismissNotice(again.id).catch(() => {});
+            toast(r?.transfer_pending ? `Added. foxsync brings together the two by itself as soon as ${familyName(again.family)} is closed.` : `"${again.logical_name}" syncs again.`);
             await refresh();
           }}
         >
@@ -73,10 +76,9 @@ export function DeletedNotices() {
         </ConfirmDialog>
       )}
       {trash && (
-        <ConfirmDialog
+        <HoldDialog
           title={`Move "${trash.local_name || trash.logical_name}" to the trash?`}
-          confirmLabel="Move to trash"
-          danger
+          label="Move to trash"
           onClose={() => setTrash(null)}
           onConfirm={async () => {
             const r = await local().trashNotice(trash.id);
@@ -90,7 +92,7 @@ export function DeletedNotices() {
           <p class="small">
             Folder: <code>{trash.path}</code>
           </p>
-        </ConfirmDialog>
+        </HoldDialog>
       )}
     </div>
   );

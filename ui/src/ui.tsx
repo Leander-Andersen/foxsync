@@ -1,6 +1,6 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState, useLayoutEffect } from "preact/hooks";
-import { absTime, clockSec, familyName, relTime } from "./format";
+import { clockSec, exactTime, familyName, localDate, localTime, relTime } from "./format";
 import type { Health } from "./derive";
 import { dismissToast, useNow, useToasts } from "./store";
 
@@ -146,13 +146,20 @@ export function StatusLine({ title, children, details }: { title: string; childr
   );
 }
 
-/** A relative time ("3 min ago") that ticks every 30 s; the exact UTC time is the tooltip. */
-export function Time({ ms, prefix }: { ms: number | null | undefined; prefix?: string }) {
+/**
+ * A moment, the one way it is shown: "3 min ago" (ticking every 30 s), or with `exact` the local time ("today at
+ * 14:26"). The tooltip, and for screen readers a hidden text, hold the full local time with its zone.
+ */
+export function Time({ ms, prefix, exact }: { ms: number | null | undefined; prefix?: string; exact?: boolean }) {
   const now = useNow();
+  const full = exactTime(ms);
+  // two months back a count of days says nothing any more
+  const shown = exact ? localTime(ms, now) : ms && now - ms >= 60 * 86_400_000 ? localDate(ms) : relTime(ms, now);
   return (
-    <time dateTime={ms ? new Date(ms).toISOString() : undefined} title={absTime(ms)}>
+    <time dateTime={ms ? new Date(ms).toISOString() : undefined} title={full}>
       {prefix}
-      {relTime(ms, now)}
+      {shown}
+      {ms ? <span class="sr"> ({full})</span> : null}
     </time>
   );
 }
@@ -210,51 +217,6 @@ export function CommandBox({ cmd, what = "command" }: { cmd: string; what?: stri
   );
 }
 
-export type InstallOS = "linux" | "windows";
-
-/** The system the browser runs on, for the install tab to start on (the page is often opened on the new computer). */
-export function guessOS(ua: string = typeof navigator === "undefined" ? "" : navigator.userAgent): InstallOS {
-  return /Windows/i.test(ua) ? "windows" : "linux";
-}
-
-/** The install command for Linux or Windows, with a switch between the two. */
-export function InstallCommands({ origin, initial }: { origin: string; initial?: InstallOS }) {
-  const [os, setOS] = useState<InstallOS>(initial ?? guessOS());
-  return (
-    <div class="install" data-testid="install">
-      <div class="tabs" role="tablist" aria-label="System of the new computer">
-        {(
-          [
-            ["linux", "Linux"],
-            ["windows", "Windows"],
-          ] as [InstallOS, string][]
-        ).map(([k, label]) => (
-          <button key={k} role="tab" aria-selected={os === k} data-testid={"install-" + k} onClick={() => setOS(k)}>
-            {label}
-          </button>
-        ))}
-      </div>
-      {os === "linux" ? (
-        <>
-          <p class="small">In a terminal:</p>
-          <CommandBox cmd={`curl -fsSL ${origin}/install.sh | sh`} what="install command" />
-        </>
-      ) : (
-        <>
-          <p class="small">
-            In PowerShell (open the Start menu and type <strong>PowerShell</strong>; administrator rights are not needed):
-          </p>
-          <CommandBox cmd={`irm ${origin}/install.ps1 | iex`} what="install command" />
-          <p class="small muted">
-            Installs foxsync for your Windows user (Windows 10 or 11, 64-bit), starts it when you sign in and adds a Start
-            menu shortcut. foxsync is not code-signed yet, so Windows may name the publisher as unknown.
-          </p>
-        </>
-      )}
-    </div>
-  );
-}
-
 export interface Crumb {
   label: string;
   href?: string;
@@ -284,12 +246,23 @@ export function PageHead({ title, sub, children, crumbs }: { title: string; sub?
   const ref = useRef<HTMLHeadingElement>(null);
   // a layout effect: the focus moves before the page is painted, so it can never land after the user (or a test)
   // already started to Tab through the new page (a plain effect ran late under load and pulled the focus back)
+  // the administrator's pages name their browser tab, so that several can be told apart: "Name, Accounts, foxsync"
+  const up = crumbs && crumbs.length > 1 ? crumbs[0]!.label : "";
+  useEffect(() => {
+    if (location.hash.startsWith("#/admin")) document.title = [title, up, "foxsync"].filter(Boolean).join(", ");
+  }, [title, up]);
   useLayoutEffect(() => {
     const page = location.hash.split("?")[0] + "|" + title;
     if (page === focusedFor) return;
     focusedFor = page;
     ref.current?.focus({ preventScroll: true });
   }, [title]);
+  // the admin pages name the browser tab: "Ingrid Ruud, Accounts, foxsync"
+  useEffect(() => {
+    if (!location.hash.startsWith("#/admin")) return;
+    const above = (crumbs ?? []).slice(0, -1).map((c) => c.label).filter((l) => l !== "Admin");
+    document.title = [title, ...above.reverse(), "foxsync"].join(", ");
+  });
   return (
     <>
       {crumbs && crumbs.length > 0 && <Crumbs items={crumbs} />}
@@ -306,18 +279,96 @@ export function PageHead({ title, sub, children, crumbs }: { title: string; sub?
   );
 }
 
+/**
+ * A closed card in the look of the overview's profile cards: what it is and the fact worth knowing outside, the rest
+ * behind it. The whole line opens it; the button is what the keyboard and screen readers use.
+ */
+export function FoldCard({ id, title, fact, children }: { id: string; title: string; fact?: ComponentChildren; children: ComponentChildren }) {
+  const [open, setOpen] = useState(false);
+  const body = "fold-" + id;
+  return (
+    <section class={"card pcard fold" + (open ? " open" : "")} aria-labelledby={body + "-t " + body + "-f"} data-testid={"fold-" + id}>
+      <header
+        class="pline"
+        onClick={(e) => {
+          if (!(e.target as Element).closest("a, button")) setOpen(!open);
+        }}
+      >
+        <button type="button" class="ptoggle" aria-expanded={open} aria-controls={body} aria-labelledby={body + "-t " + body + "-f"} onClick={() => setOpen(!open)}>
+          <IconChevron />
+        </button>
+        <h2 id={body + "-t"}>{title}</h2>
+        <span class="pstatus muted" id={body + "-f"}>
+          {fact}
+        </span>
+      </header>
+      <div id={body} class="fold-body" hidden={!open}>
+        {children}
+      </div>
+    </section>
+  );
+}
+
+// ---- the keyboard's place ----
+/**
+ * Remember where the keyboard is, before something takes it away (a dialog opens, a row's action runs). The returned
+ * function gives it back: to that element, or when it is gone to the next row (else the one before), or to the page's
+ * title. It goes on watching for a while, because a list reloads after the action; anything the person does ends it.
+ */
+export function holdFocus(el: Element | null = document.activeElement): () => void {
+  const row = el?.closest("tr, li, article");
+  const near: Element[] = [];
+  for (let s = row?.nextElementSibling; s; s = s.nextElementSibling) near.push(s);
+  for (let s = row?.previousElementSibling; s; s = s.previousElementSibling) near.push(s);
+  const give = () => {
+    const now = document.activeElement;
+    if (now && now !== document.body && now.isConnected) return; // somewhere sensible already
+    const old = el as HTMLButtonElement | null;
+    if (old?.isConnected && old !== document.body) {
+      if (!old.disabled) old.focus(); // busy: the next change of the page tries again
+      return;
+    }
+    for (const n of near) {
+      const to = n.isConnected ? n.querySelector<HTMLElement>("a[href], button:not(:disabled), input:not(:disabled), select") : null;
+      if (to) return to.focus();
+    }
+    document.querySelector<HTMLElement>("main h1[tabindex], h1[tabindex]")?.focus();
+  };
+  return () => {
+    const seen = new MutationObserver(give);
+    const stop = () => {
+      seen.disconnect();
+      window.clearTimeout(timer);
+      removeEventListener("keydown", stop, true);
+      removeEventListener("pointerdown", stop, true);
+    };
+    const timer = window.setTimeout(stop, 10_000);
+    // after the dialog or the button is really gone
+    window.setTimeout(() => {
+      give();
+      seen.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] });
+      addEventListener("keydown", stop, true);
+      addEventListener("pointerdown", stop, true);
+    });
+  };
+}
+
 // ---- dialogs ----
 export function Dialog({ title, children, onClose, footer, label }: { title: string; children: ComponentChildren; onClose: () => void; footer: ComponentChildren; label?: string }) {
   const ref = useRef<HTMLDialogElement>(null);
+  // taken while rendering the first time: the dialog has not taken the focus yet
+  const [back] = useState(() => holdFocus());
   useEffect(() => {
     const d = ref.current;
     if (d && !d.open) d.showModal();
     return () => {
       if (d?.open) d.close();
+      back();
     };
   }, []);
+  // the close event comes a frame later: a dialog that is gone must not close the one opened meanwhile
   return (
-    <dialog ref={ref} aria-label={label ?? title} onCancel={(e) => (e.preventDefault(), onClose())} onClose={onClose}>
+    <dialog ref={ref} aria-label={label ?? title} onCancel={(e) => (e.preventDefault(), onClose())} onClose={(e) => (e.currentTarget as HTMLDialogElement).isConnected && onClose()}>
       <div class="dlg-body">
         <h2>{title}</h2>
         {children}
@@ -332,18 +383,23 @@ export interface ConfirmProps {
   children: ComponentChildren;
   confirmLabel: string;
   danger?: boolean;
+  /** a sensitive action: the button has this label ("Hold to …") and must be held instead of clicked */
+  hold?: string;
   /** the user must type this exactly to enable the button */
   typeToConfirm?: string;
   /** a typed value checked by `match` (the dialog does not reveal the expected value); onConfirm gets what was typed */
   entry?: { label: string; placeholder?: string; hint?: string; match: (typed: string) => boolean };
   onConfirm: (typed: string) => Promise<void>;
   onClose: () => void;
+  /** something in the dialog still has to be answered */
+  blocked?: boolean;
 }
 export function ConfirmDialog(p: ConfirmProps) {
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const ok = (!p.typeToConfirm || typed.trim() === p.typeToConfirm) && (!p.entry || p.entry.match(typed));
+  const [tries, setTries] = useState(0); // a new hold button after a failure
+  const ok = !p.blocked && (!p.typeToConfirm || typed.trim() === p.typeToConfirm) && (!p.entry || p.entry.match(typed));
   const run = async () => {
     setBusy(true);
     setErr(null);
@@ -353,6 +409,7 @@ export function ConfirmDialog(p: ConfirmProps) {
     } catch (e) {
       setErr((e as Error).message);
       setBusy(false);
+      setTries((n) => n + 1);
     }
   };
   return (
@@ -364,9 +421,13 @@ export function ConfirmDialog(p: ConfirmProps) {
           <button class="btn" onClick={p.onClose} disabled={busy}>
             Cancel
           </button>
-          <button class={"btn " + (p.danger ? "danger solid" : "primary")} disabled={!ok || busy} onClick={run}>
-            {busy && <Spinner />} {p.confirmLabel}
-          </button>
+          {p.hold && ok ? (
+            <HoldButton key={tries} label={p.hold} busyLabel={p.confirmLabel + "…"} onDone={() => void run()} />
+          ) : (
+            <button class={"btn " + (p.hold ? "hold" : p.danger ? "danger solid" : "primary")} disabled={!ok || busy} onClick={run}>
+              {busy && <Spinner />} {p.hold ?? p.confirmLabel}
+            </button>
+          )}
         </>
       }
     >
@@ -415,11 +476,21 @@ export function HoldButton({ label, busyLabel, onDone, class: cls = "", title }:
     timer.current = undefined;
   };
   useEffect(() => stop, []);
+  // the word after a short press goes away again
+  useEffect(() => {
+    if (hint !== "Hold for 3 seconds") return;
+    const t = window.setTimeout(() => setHint(""), 5000);
+    return () => window.clearTimeout(t);
+  }, [hint]);
+  const button = useRef<HTMLButtonElement>(null);
   const finish = () => {
     stop();
     setHint("");
     setState("done");
+    // the button goes dead, often with its whole row: the keyboard must not start again at the top (a dialog does it itself)
+    const back = button.current && !button.current.closest("dialog") && document.activeElement === button.current ? holdFocus(button.current) : null;
     onDone();
+    back?.();
   };
   const start = () => {
     if (state !== "idle" || timer.current !== undefined) return;
@@ -450,6 +521,7 @@ export function HoldButton({ label, busyLabel, onDone, class: cls = "", title }:
   return (
     <span class="holdwrap">
       <button
+        ref={button}
         type="button"
         class={`btn hold ${state} ${cls}`}
         style={{ "--hold": `${HOLD_MS}ms` } as any}
@@ -490,7 +562,7 @@ export function HoldButton({ label, busyLabel, onDone, class: cls = "", title }:
 
 /** Ends the Cloudflare Access session of this browser (web app only; the local app has no sign-in). */
 export function SignOut({ class: cls }: { class?: string }) {
-  return <HoldButton label="Sign out" busyLabel="Signing out…" class={cls} title="Hold for 3 seconds to sign out" onDone={() => window.location.assign("/cdn-cgi/access/logout")} />;
+  return <HoldButton label="Hold to sign out" busyLabel="Signing out…" class={cls} title="Hold for 3 seconds to sign out" onDone={() => window.location.assign("/cdn-cgi/access/logout")} />;
 }
 
 export function Toasts() {

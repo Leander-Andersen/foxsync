@@ -26,7 +26,7 @@ func TestEffectiveIntervals(t *testing.T) {
 		t.Fatal(err)
 	}
 	push, poll = s.EffectiveIntervals(&Config{SyncIntervalMinutes: 20}, 0, 0)
-	if push.Minutes != 5 || poll.Minutes != 2 || push.Source != "account setting (web app)" {
+	if push.Minutes != 5 || poll.Minutes != 2 || push.Source != "account setting (website)" {
 		t.Fatalf("account: %+v %+v", push, poll)
 	}
 	if !s.AccountPaused() {

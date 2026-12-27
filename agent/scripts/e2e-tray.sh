@@ -122,8 +122,8 @@ HOMEW=$SCR/machW; mkdir -p $HOMEW
 FOXSYNC_HOME=$HOMEW $FS enroll --server $SERVER --name machine-W --poll-interval 1s --wait-key 120s > $SCR/enrollW.log 2>&1 & WENR=$!; PIDS="$PIDS $WENR"
 code=""; for i in $(seq 1 30); do code=$(grep -o 'code:  [A-Z0-9-]*' $SCR/enrollW.log 2>/dev/null | awk '{print $2}'); [ -n "$code" ] && break; sleep 0.5; done
 app_api "$ADMIN_EMAIL" POST /app/api/enrollments/approve "{\"user_code\":\"$code\"}" >/dev/null
-wait_for 30 grep -q 'Device key fingerprint' $SCR/enrollW.log
-FP_W=$(grep -o 'Device key fingerprint: [A-Z0-9-]*' $SCR/enrollW.log | awk '{print $NF}')
+wait_for 30 grep -q 'Computer key fingerprint' $SCR/enrollW.log
+FP_W=$(grep -o 'Computer key fingerprint: [A-Z0-9-]*' $SCR/enrollW.log | awk '{print $NF}')
 DEV_W=$(python3 -I -c "import json;print(json.load(open('$HOMEW/.config/foxsync/config.json'))['device_id'])")
 check "a second computer is enrolled and waits for a key (fingerprint $FP_W)" test -n "$FP_W" -a -n "$DEV_W"
 wait_for 30 bash -c "$STUB inspect '$NAME' '$IPATH' | grep -q '^menu \"Share key with machine-W…\" enabled=true visible=true'"

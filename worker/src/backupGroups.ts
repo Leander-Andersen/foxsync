@@ -6,7 +6,7 @@
 import { asAdmin } from "./admins";
 import type { AuditAction } from "./auditActions";
 import { REV_SQL } from "./fold";
-import { loadData, planOne, planned } from "./prune";
+import { loadData, planOne, planned, type AccountData } from "./prune";
 import { cursorValues, foldSql, pageOf, parsePage, searchWords } from "./paging";
 import { RULE_KEYS, type Rules } from "./retention";
 import { loadSettings, parseDefault, parseLimit, parseOverrides, parseSettings, settingsStmts, type Loaded } from "./retentionConfig";
@@ -197,12 +197,37 @@ async function countMore(env: Env, l: Loaded, after: Settings, cmp: Comparison):
   return n;
 }
 
+interface Counted {
+  versions: number;
+  new_versions: number;
+  bytes: number;
+  new_profiles: number;
+  new_bytes: number;
+  profiles: { id: string; name: string; new_versions: number; new_bytes: number }[];
+}
+
+/** The bytes only these versions of one profile hold: what goes with them. */
+function sizeOf(data: AccountData, gone: Set<string>): number {
+  const size = new Map<string, number>();
+  const kept = new Set<string>();
+  const mine = new Set<string>();
+  const see = (snapshot: string, blob: string, bytes: number) => {
+    if (bytes > 0) size.set(blob, bytes);
+    (gone.has(snapshot) ? mine : kept).add(blob);
+  };
+  for (const s of data.snaps) see(s.id, s.manifest_blob, s.manifest_size);
+  for (const e of data.events) if (!e.dead) see(e.snapshot_id, e.blob_id, e.size);
+  let n = 0;
+  for (const b of mine) if (!kept.has(b)) n += size.get(b) ?? 0;
+  return n;
+}
+
 /**
  * What the nightly run deletes of one account once `after` is saved and its wait is over, and how much of that it keeps
  * now. An account that is starting over is counted like any other: it is pruned again when that is done.
  */
-async function countAccount(env: Env, l: Loaded, after: Settings, id: string): Promise<{ versions: number; new_versions: number; bytes: number; new_profiles: number; new_bytes: number }> {
-  if (l.meta.get(id)?.deleting) return { versions: 0, new_versions: 0, bytes: 0, new_profiles: 0, new_bytes: 0 };
+async function countAccount(env: Env, l: Loaded, after: Settings, id: string): Promise<Counted> {
+  if (l.meta.get(id)?.deleting) return { versions: 0, new_versions: 0, bytes: 0, new_profiles: 0, new_bytes: 0, profiles: [] };
   const data = await loadData(env, id);
   const before = planOne(data, l.settings, id, false);
   const now = new Set(planned(before));
@@ -211,11 +236,25 @@ async function countAccount(env: Env, l: Loaded, after: Settings, id: string): P
   const added = ids.filter((x) => !now.has(x));
   const profileOf = new Map(data.snaps.map((s) => [s.id, s.profile_id]));
   const freed = then.usedBytes - then.projectedBytes;
+  // which profiles lose versions, so that the warning can name them
+  const lost = new Map<string, string[]>();
+  for (const x of added) {
+    const p = profileOf.get(x)!;
+    lost.set(p, [...(lost.get(p) ?? []), x]);
+  }
+  const names = new Map(
+    lost.size === 0
+      ? []
+      : (await env.DB.prepare("SELECT id, name FROM profiles WHERE id IN (SELECT value FROM json_each(?1))").bind(JSON.stringify([...lost.keys()])).all<{ id: string; name: string }>()).results.map((r) => [r.id, r.name]),
+  );
   return {
+    profiles: [...lost]
+      .map(([p, gone]) => ({ id: p, name: names.get(p) ?? "", new_versions: gone.length, new_bytes: sizeOf(data, new Set(gone)) }))
+      .sort((a, b) => b.new_versions - a.new_versions),
     versions: ids.length,
     new_versions: added.length,
     bytes: freed,
-    new_profiles: new Set(added.map((x) => profileOf.get(x)!)).size,
+    new_profiles: lost.size,
     new_bytes: Math.max(0, freed - (before.usedBytes - before.projectedBytes)),
   };
 }
@@ -285,6 +324,7 @@ export async function saveChange(
     until = now + HOLD_MS;
     changeId = ulid(now);
     const old = await oldRules(env, l.settings, after, cmp.affected, cmp.orphans);
+    if (o.action === CANCEL) old.d = why !== null;
     stmts.push(...waitingStmts(env, { id: changeId, now, actor, action: o.action, name: o.name, accounts: cmp.affected, entries, old }));
   } else if (after.groups.size > 0) stmts.push(rulesMarkStmt(env, now));
   if (o.also) stmts.push(...(await o.also(now)));
@@ -295,6 +335,8 @@ export async function saveChange(
 
 /** A merge is a change that cannot be taken back. */
 const MERGE = "account.merge";
+/** A cancellation is listed while its own wait runs, but never offers to be cancelled: that would delete again. */
+const CANCEL = "backup.cancel";
 
 /**
  * The part of a merge (accountsAdmin.mergeAccounts) that concerns what is kept: whether the moved profiles lose more
@@ -357,20 +399,55 @@ export async function mergeChange(
 /** The statements that raise the change counter, for a writer that guards its own batch. */
 export const changeStmts = (env: Env, rev: string): D1PreparedStatement[] => [guard(env, `${REV_SQL} = ?1`, rev), bumpStmt(env, rev, Date.now())];
 
-/** GET .../backup/changes: every change that still waits. */
+/** What a stored change touched, for the pages: whose it is, and how many were put in or taken out. */
+function touched(json: string) {
+  const out = { groups: new Set<string>(), account_id: null as string | null, added_accounts: 0, removed_accounts: 0, added_profiles: 0, removed_profiles: 0 };
+  let entries: Entry[] = [];
+  try {
+    const v: unknown = JSON.parse(json);
+    if (Array.isArray(v)) entries = v as Entry[];
+  } catch {
+    // listed all the same, only without these words
+  }
+  for (const e of entries) {
+    if (e.k === "group") out.groups.add(e.id);
+    else if (e.k === "account_group" || e.k === "profile") {
+      for (const g of [e.before, e.after]) if (g) out.groups.add(g);
+      const n = e.k === "profile" ? "profiles" : "accounts";
+      if (e.after) out[`added_${n}`]++;
+      else if (e.before) out[`removed_${n}`]++;
+    } else if (e.k === "account_quota") out.account_id = e.id;
+  }
+  return { ...out, groups: [...out.groups] };
+}
+
+/**
+ * GET .../backup/changes: every change that still waits. `can_cancel` is false for a merge and for a cancellation;
+ * `cancellation` marks the latter, with `deletes` when going back deletes old versions itself.
+ */
 export async function listChanges(env: Env): Promise<Response> {
   const { results } = await env.DB.prepare(
-    `SELECT id, at, actor, action, name, accounts, until, action != '${MERGE}' AS can_cancel FROM backup_changes
+    `SELECT id, at, actor, action, name, accounts, until, entries,
+            CASE WHEN json_valid(old) THEN json_extract(old, '$.d') END AS deletes FROM backup_changes
       WHERE until > ?1 AND cancelled_at IS NULL ORDER BY at DESC, id DESC LIMIT 100`,
   )
     .bind(Date.now())
-    .all<Record<string, unknown>>();
-  return json({ changes: results.map((r) => ({ ...r, can_cancel: !!r.can_cancel })) });
+    .all<Record<string, unknown> & { action: string; entries: string; deletes: unknown }>();
+  return json({
+    changes: results.map(({ entries, deletes, ...r }) => ({
+      ...r,
+      ...touched(entries),
+      cancellation: r.action === CANCEL,
+      deletes: r.action === CANCEL && !!deletes,
+      can_cancel: r.action !== MERGE && r.action !== CANCEL,
+    })),
+  });
 }
 
 /**
  * POST .../backup/changes/:id/cancel: put back what was there before, within the day. Taking a change back is a change
- * itself: when it would delete more it is asked for, waits and is listed like any other.
+ * itself: when it would delete more it is asked for, waits and is listed. It cannot be cancelled in turn (that would
+ * bring the deletion back under the word "cancel"): whoever wants the change again makes it again.
  */
 export async function cancelChange(req: Request, env: Env, actor: string, rawId: string): Promise<Response> {
   const id = parseUlid(rawId);
@@ -378,6 +455,7 @@ export async function cancelChange(req: Request, env: Env, actor: string, rawId:
   const row = await env.DB.prepare("SELECT action, name FROM backup_changes WHERE id = ?1").bind(id).first<{ action: string; name: string }>();
   if (!row) throw new HttpError(404, "change_not_found");
   if (row.action === MERGE) throw new HttpError(409, "cannot_cancel");
+  if (row.action === CANCEL) throw new HttpError(409, "is_cancellation");
   const saved = await saveChange(
     env,
     actor,
@@ -402,7 +480,7 @@ export async function cancelChange(req: Request, env: Env, actor: string, rawId:
       ask: true,
       accepted: accepted(body),
       confirm: body.confirm,
-      action: "backup.cancel",
+      action: CANCEL,
       target: id,
       name: row.name,
       detail: { action: row.action, name: row.name },

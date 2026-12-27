@@ -13,16 +13,10 @@ export function relTime(ms: number | null | undefined, now = Date.now()): string
   return new Date(ms).toISOString().slice(0, 10);
 }
 
-export function absTime(ms: number | null | undefined): string {
-  if (!ms) return "never";
-  const d = new Date(ms);
-  return d.toISOString().replace("T", " ").slice(0, 19) + " UTC";
-}
-
 export function bytes(n: number | null | undefined): string {
   if (n === null || n === undefined) return "-";
   if (n < 1024) return `${n} B`;
-  const u = ["KiB", "MiB", "GiB", "TiB"];
+  const u = ["KB", "MB", "GB", "TiB"];
   let v = n / 1024;
   let i = 0;
   while (v >= 1024 && i < u.length - 1) {
@@ -59,7 +53,7 @@ export function clockSec(ms: number | null | undefined): string {
 export { ENROLL_CODE_MINUTES } from "./errors";
 
 /** What to do on a computer to get its foxsync page: the thing one can click first, the command after it. */
-export const OPEN_APP = "open foxsync from the application menu (Start menu on Windows) or the tray icon (command: foxsync gui)";
+export const OPEN_APP = "open foxsync (the fox icon near the clock, or the Start or application menu)";
 
 /** A page of the website of the configured server, or null when the address is not an http(s) one. */
 export function webAppUrl(server: string | undefined, route: string): string | null {
@@ -74,3 +68,5 @@ export function webAppUrl(server: string | undefined, route: string): string | n
 
 /** A time to come, today or within a day: the clock time. (relTime only speaks of the past.) */
 export const clockTime = (ms: number): string => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+export { exactTime, localDate, localTime } from "./time.ts";

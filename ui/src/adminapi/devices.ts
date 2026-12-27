@@ -13,6 +13,8 @@ export interface UpdateTargetState {
   stored: { version: string; rollback: boolean } | null;
   default_version: string | null;
   available: { version: string; plain: boolean; min_version: string | null; published_at: string | null }[];
+  /** computers a change of the server channel reaches (absent on an older server) */
+  devices_following?: number;
   devices_by_version: { version: string | null; count: number }[];
   /** the minimum agent version for syncing changes (DESIGN section 58); absent on an older server */
   commit_floor?: { main: string | null; beta: string | null; main_default: string | null; main_chosen: string | null; main_options: string[] };
@@ -74,6 +76,8 @@ export interface SameDevice extends AdminDevice {
 }
 
 export interface AdminDeviceDetail extends AdminDevice {
+  /** no other computer of the account has shown that it holds its key (an older server: absent) */
+  only_key?: boolean;
   parts: { nic: number; disk: number; board: number };
   blockable: "ok" | "no_hardware_id" | "too_few_parts" | Blocking;
   blocking: Blocking;

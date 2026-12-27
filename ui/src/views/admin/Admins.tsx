@@ -36,7 +36,7 @@ export function Admins() {
           <table class="t stackable" aria-label="Admins">
             <thead>
               <tr>
-                <th class="col-mail">Email</th>
+                <th class="col-mail">Email address</th>
                 <th>Added</th>
                 <th>Kind</th>
                 <th />
@@ -45,7 +45,7 @@ export function Admins() {
             <tbody>
               {q.data.map((x) => (
                 <tr key={x.email}>
-                  <td data-label="Email">
+                  <td data-label="Email address">
                     <strong>
                       <Email value={x.email} />
                     </strong>
@@ -64,7 +64,7 @@ export function Admins() {
                   <td data-label="Kind">
                     {x.bootstrap ? (
                       <Pill level="info" title="Set in the server configuration; always an admin; cannot be removed here">
-                        Bootstrap
+                        Set on the server
                       </Pill>
                     ) : (
                       <Pill level="neutral">Added here</Pill>
@@ -92,7 +92,7 @@ export function Admins() {
         <div class="card pad">
           <div class="row">
             <label class="sr" for="admin-email">
-              Admin email
+              Admin email address
             </label>
             <input id="admin-email" class="input" type="email" placeholder="name@example.org" value={email} style="max-width:320px" onInput={(e) => setEmail((e.target as HTMLInputElement).value)} onKeyDown={(e) => e.key === "Enter" && email.trim() && add()} />
             <button class="btn primary" disabled={!email.trim() || a.busy} onClick={add}>
@@ -100,7 +100,7 @@ export function Admins() {
             </button>
           </div>
           <p class="muted small" style="margin-top:8px">
-            The person must still sign in through Cloudflare Access with that email. Being an admin gives no access to anyone's profile data.
+            The person must still sign in through Cloudflare Access with that email address. Being an admin gives no access to anyone's profile data.
           </p>
           {a.error && <ErrorBox error={a.error} what="Could not add the admin" />}
         </div>
@@ -109,7 +109,7 @@ export function Admins() {
         <ConfirmDialog
           title={`Remove ${removing.email} as admin?`}
           confirmLabel="Remove admin"
-          danger
+          hold="Hold to remove admin"
           onClose={() => setRemoving(null)}
           onConfirm={async () => {
             await adm().removeAdmin(removing.email);

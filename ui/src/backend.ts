@@ -125,7 +125,9 @@ export async function http<T>(method: string, url: string, body?: unknown, auth 
       "offline",
       auth
         ? "Cannot reach foxsync on this computer. Open it again from the application menu (Start menu on Windows) or the tray icon, and use the new window."
-        : "Cannot reach the server. Check your connection, then reload the page (that also signs you in again).",
+        : method === "GET"
+          ? "Cannot reach the server. Check your connection, then reload the page (that also signs you in again)."
+          : "No connection to the server. Nothing was changed. Check your connection and press the button again.",
     );
   }
   const text = await res.text();
@@ -136,6 +138,8 @@ export async function http<T>(method: string, url: string, body?: unknown, auth 
     /* not JSON (e.g. an Access login page) */
   }
   if (!res.ok) {
+    // the computer-wide program only installs: its page goes to the question that does
+    if (data?.error?.code === "not_installed") location.hash = "#/connect-to";
     if (data?.error?.message) throw new ApiError(data.error.code ?? "error", data.error.message, res.status);
     const code = typeof data?.error === "string" ? data.error : "error";
     throw new ApiError(code, friendlyError(res.status, code, data ?? undefined), res.status, data ?? undefined);
@@ -152,12 +156,22 @@ export interface Backend {
   overview(): Promise<Overview>;
   history(pid: string, layer: string, before?: string): Promise<HistoryPage>;
   rename(pid: string, name: string): Promise<void>;
+  /** give a computer of the account another name */
+  renameDevice(id: string, name: string): Promise<void>;
   /** account-wide sync settings (push / check intervals, pause), the same values in both modes */
   settings(): Promise<SyncSettings>;
   setSettings(patch: Record<string, unknown>): Promise<SyncSettings>;
 }
 
 export interface ConnectInfo {
+  /** host is the address an administrator set */
+  admin?: boolean;
+  /** the end of host that says whose it is */
+  domain?: string;
+  /** host has parts in another alphabet (xn--) */
+  punycode?: boolean;
+  /** why Connect repairs the person's own foxsync */
+  repair?: string;
   state: "ask" | "same" | "other" | "policy" | "bad";
   host?: string;
   current?: string;
@@ -260,7 +274,7 @@ export interface LocalBackend extends Backend {
   connectInstall(server: string, onProgress?: (j: JobState) => void): Promise<void>;
   /** same as `foxsync install-service`: installs the automatic background service and starts it */
   enableBackgroundSync(): Promise<void>;
-  setupRemoteProfiles(): Promise<{ id: string; name: string; family?: string }[]>;
+  setupRemoteProfiles(): Promise<{ id: string; name: string; family?: string; browser?: string }[]>;
   setupSync(items: SetupItem[], onProgress?: (j: JobState) => void): Promise<{ items: SetupItemResult[] }>;
   /** the agent-side "Add to browser" queue (survives a page reload; CLI: foxsync variant create) */
   queueList(): Promise<{ items: QueueItemDto[]; finished: number }>;
@@ -312,6 +326,9 @@ export function makeRemote(): RemoteBackend {
     },
     async revoke(id) {
       await http("DELETE", `api/devices/${id}`);
+    },
+    async renameDevice(id, name) {
+      await http("PATCH", `api/devices/${enc(id)}`, { name });
     },
     async deleteProfile(pid) {
       await http("PATCH", `api/profiles/${pid}`, { deleted: true });
@@ -422,6 +439,9 @@ export function makeLocal(): LocalBackend {
     },
     job,
     setup: () => g<SetupState>("setup"),
+    async renameDevice(id, name) {
+      await job("devices/rename", { device_id: id, name });
+    },
     async setupStart(server, name) {
       await p("setup/start", { server: server ?? "", name: name ?? "" });
     },
@@ -459,7 +479,7 @@ export function makeLocal(): LocalBackend {
       await p("service/enable", {});
     },
     async setupRemoteProfiles() {
-      return (await g<{ profiles: { id: string; name: string; family?: string }[] }>("setup/remote-profiles")).profiles;
+      return (await g<{ profiles: { id: string; name: string; family?: string; browser?: string }[] }>("setup/remote-profiles")).profiles;
     },
     setupSync: (items, onProgress) => job("setup/sync", { items }, onProgress),
     queueList: () => g("queue"),

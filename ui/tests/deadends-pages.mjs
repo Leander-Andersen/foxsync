@@ -25,6 +25,11 @@ const api = async (p, init = {}, who = "dev@localhost") => {
   if (!r.ok) throw new Error(p + ": HTTP " + r.status + " " + (await r.text()));
   return r.json();
 };
+// the cards on a person's page are closed: open them all
+const openCards = async (page) => {
+  await page.locator(".fold .ptoggle").first().waitFor();
+  for (const t of await page.locator(".fold .ptoggle").all()) if ((await t.getAttribute("aria-expanded")) !== "true") await t.click();
+};
 const account = async (name) => (await api("/app/api/admin/accounts")).accounts.find((a) => a.name === name);
 
 function findChromium() {
@@ -71,8 +76,10 @@ async function deleteProfile(name) {
   await open("#/");
   await web.getByRole("link", { name, exact: true }).click();
   await web.getByRole("button", { name: "Delete…" }).click();
-  await web.getByRole("dialog").locator("input").fill(name);
-  await web.getByRole("dialog").getByRole("button", { name: "Delete profile" }).click();
+  await web.getByRole("dialog").getByRole("button", { name: "Delete profile" }).hover();
+  await web.mouse.down();
+  await web.waitForTimeout(3300);
+  await web.mouse.up();
   await web.locator(".toast").getByRole("button", { name: "Undo" }).waitFor();
 }
 await step("the confirmation has an Undo that works on another page", async () => {
@@ -92,10 +99,10 @@ await step("the overview lists deleted profiles, also after a reload", async () 
   await see(web, '[data-testid="deleted-profiles"]');
   if ((await web.getByTestId("deleted-row").isVisible()) || (await web.getByTestId("deleted-summary").innerText()) !== "1 deleted profile") return false;
   await openDeleted(web);
-  await web.getByTestId("deleted-profiles").getByText("Removed for good on").first().waitFor(); // the dates come after the list
+  await web.getByTestId("deleted-profiles").getByText("Removed for good").first().waitFor(); // the dates come after the list
   const t = await web.getByTestId("deleted-profiles").innerText();
   await shot(web, "web-overview-one-deleted");
-  return t.includes("Shop") && /kept for 30 days/i.test(t) && /Removed for good on/i.test(t);
+  return t.includes("Shop") && /kept for 30 days/i.test(t) && /Removed for good/i.test(t);
 });
 await step("the local page lists them too and leads to where undo is done", async () => {
   await openLocal(local, A, "/");
@@ -116,6 +123,7 @@ await step("with only deleted profiles the list is there next to the three steps
 });
 await step("an administrator sees them in the account's details", async () => {
   await open("#/admin/accounts/" + (await account("dev@localhost")).id);
+  await openCards(web);
   await see(web, '[data-testid="admin-deleted"]');
   const t = await web.getByTestId("admin-deleted").innerText();
   await shot(web, "web-admin-deleted");

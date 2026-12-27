@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
 import { ApiError } from "./backend";
 import { clockSec, plural } from "./format";
@@ -84,6 +85,7 @@ export function SyncReportView({ r, title = "Last sync" }: { r: SyncReport; titl
       </div>
       {r.error && <div class="sr-head small">{r.error}</div>}
       {groups.length > 0 && (
+        <Folded closed={nothing}>
         <div class="syncgroups">
           {groups.map((g) => (
             <section class="syncgroup" key={g.key} aria-label={g.name}>
@@ -97,11 +99,23 @@ export function SyncReportView({ r, title = "Last sync" }: { r: SyncReport; titl
             </section>
           ))}
         </div>
+        </Folded>
       )}
       {r.skipped && r.skipped.length > 0 && (
         <div class="small muted sr-head">Skipped: {r.skipped.map((s) => `${s.name} (${s.why})`).join("; ")}</div>
       )}
     </div>
+  );
+}
+
+/** With nothing changed one line says it all: the rest is behind Details. */
+function Folded({ closed, children }: { closed: boolean; children: ComponentChildren }) {
+  if (!closed) return <>{children}</>;
+  return (
+    <details class="more sr-head">
+      <summary>Details</summary>
+      {children}
+    </details>
   );
 }
 

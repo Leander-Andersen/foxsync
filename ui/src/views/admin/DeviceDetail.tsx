@@ -1,14 +1,15 @@
 import { useState } from "preact/hooks";
-import { absTime, familyName, plural } from "../../format";
+import { familyName, plural } from "../../format";
 import { remote, useAsync } from "../../store";
 import { Banner, ErrorBox, Loading, PageHead, Time } from "../../ui";
+import { SetUpBlocking } from "./SettingsKey";
 import { SECOND_HAND } from "./DeviceRefused";
-import { BlockDialog, RevokeDialog, StatePill, UnblockDialog, hardwareText, partsText, whyNotBlockable } from "./deviceParts";
+import { BlockDialog, RevokeDialog, StatePill, UnblockDialog, hardwareText, needsKey, partsText, whyNotBlockable } from "./deviceParts";
 
 const HISTORY: Record<string, string> = {
   "enrollment.approve": "Connected",
-  "device.revoke": "Revoked",
-  "device.leave": "Disconnected itself",
+  "device.revoke": "Removed",
+  "device.leave": "Removed by itself",
   "device.block": "Blocked",
   "device.unblock": "Unblocked",
   "device.allow": "A refused computer was let in",
@@ -21,7 +22,7 @@ export function DeviceDetail({ id }: { id: string }) {
   const det = useAsync(() => remote().admin.device(id), [id]);
   const [dialog, setDialog] = useState<"revoke" | "block" | "unblock" | null>(null);
   const d = det.data;
-  const crumbs = [{ label: "Devices", href: "#/admin/devices" }, { label: d?.name ?? "Computer" }];
+  const crumbs = [{ label: "Computers", href: "#/admin/devices" }, { label: d?.name ?? "Computer" }];
   if (det.error)
     return (
       <>
@@ -38,7 +39,7 @@ export function DeviceDetail({ id }: { id: string }) {
         <StatePill d={d} />
         {!d.revoked_at && (
           <button class="btn danger" onClick={() => setDialog("revoke")}>
-            Revoke…
+            Remove…
           </button>
         )}
         {d.blocked ? (
@@ -54,13 +55,13 @@ export function DeviceDetail({ id }: { id: string }) {
       {!d.blocked && why && (
         <Banner level="info" title="This computer cannot be blocked">
           <span id="why-not">
-            {why} {d.revoked_at ? "" : "You can revoke it now. It can ask to connect again, and someone has to approve that."}
+            {why} {d.revoked_at ? "" : "You can remove it now. It can ask to connect again, and someone has to approve that."} {needsKey(d) && <SetUpBlocking />}
           </span>
         </Banner>
       )}
       {d.block && (
         <Banner level="bad" title={d.block.stale ? "Blocked, but this block refuses nobody now" : "Blocked: it cannot be connected again"}>
-          By {d.block.by}, {absTime(d.block.at)}.{d.block.reason ? <> Reason: {d.block.reason}</> : null}
+          By {d.block.by}, <Time ms={d.block.at} exact />.{d.block.reason ? <> Reason: {d.block.reason}</> : null}
           {d.block.stale && <div>This server has not the SETTINGS_KEY the block was made with, so this computer can be connected again.</div>}
           {d.block.let_in > 0 && <div>{plural(d.block.let_in, "computer")} let in although they match.</div>}
           <div>
@@ -81,17 +82,21 @@ export function DeviceDetail({ id }: { id: string }) {
               ))}
             </dd>
             <dt>Added</dt>
-            <dd>{absTime(d.created_at)}</dd>
+            <dd><Time ms={d.created_at} exact /></dd>
             <dt>Last seen</dt>
             <dd>
               <Time ms={d.last_seen_at} />
             </dd>
             <dt>foxsync version</dt>
             <dd>{d.agent_version ?? "not reported"}</dd>
-            <dt>Hardware id</dt>
+            <dt>Can be blocked</dt>
             <dd data-testid="device-hardware">
-              {hardwareText(d)}
-              {d.hardware === "known" && <span class="muted small"> ({partsText(d.parts)})</span>}
+              {d.blocked ? "It is blocked" : why ? "No" : "Yes"}
+              <span class="muted small">
+                {" "}
+                (hardware id: {hardwareText(d)}
+                {d.hardware === "known" && `, ${partsText(d.parts)}`})
+              </span>
             </dd>
             <dt>Profiles</dt>
             <dd>
@@ -152,7 +157,7 @@ export function DeviceDetail({ id }: { id: string }) {
           <ul class="history">
             {d.audit.map((a, i) => (
               <li key={i}>
-                <span class="muted small">{absTime(a.at)}</span> {HISTORY[a.action] ?? a.action}
+                <span class="muted small"><Time ms={a.at} exact /></span> {HISTORY[a.action] ?? a.action}
                 {a.actor.includes("@") && <span class="muted small wrapany"> by {a.actor.replace(/^device:/, "")}</span>}
               </li>
             ))}

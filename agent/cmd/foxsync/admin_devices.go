@@ -98,6 +98,7 @@ func cmdAdminDevices(ctx context.Context, e *engine.Engine, args []string, out i
 		showAdminDevice(out, d)
 		return nil
 	case "revoke":
+		warnOnlyKey(out, d)
 		if err := confirmDevice(out, *yes, name, fmt.Sprintf("Revoke %s of %s? It is disconnected now and may ask to connect again.", name, textsafe.Clean(d.Account.Name))); err != nil {
 			return err
 		}
@@ -110,6 +111,7 @@ func cmdAdminDevices(ctx context.Context, e *engine.Engine, args []string, out i
 			return err
 		}
 		showAdminDevice(out, d)
+		warnOnlyKey(out, d)
 		fmt.Fprintln(out, "\nA blocked computer is disconnected now and refused when it asks to connect again, to any account.")
 		fmt.Fprintln(out, "Its browser profiles stay on it. Somebody with enough skill, or an older foxsync, gets around a block;")
 		fmt.Fprintln(out, "the lock that counts is that every new computer needs approval.")
@@ -150,6 +152,13 @@ func cmdAdminDevices(ctx context.Context, e *engine.Engine, args []string, out i
 }
 
 // confirmDevice asks for the computer's name, unless --yes.
+// warnOnlyKey says so, also with --yes, before the only computer with an account's key is disconnected.
+func warnOnlyKey(out io.Writer, d *api.AdminDeviceDetail) {
+	if d.OnlyKey {
+		fmt.Fprintln(out, "Warning: this may be the only computer with the key of this account. Without the recovery key, nobody can\nopen the synced profiles after this. Ask the person to save it first (foxsync on that computer, Account).")
+	}
+}
+
 func confirmDevice(out io.Writer, yes bool, name, question string) error {
 	if yes {
 		return nil
