@@ -285,6 +285,7 @@ export async function saveChange(
     until = now + HOLD_MS;
     changeId = ulid(now);
     const old = await oldRules(env, l.settings, after, cmp.affected, cmp.orphans);
+    if (o.action === CANCEL) old.d = why !== null;
     stmts.push(...waitingStmts(env, { id: changeId, now, actor, action: o.action, name: o.name, accounts: cmp.affected, entries, old }));
   } else if (after.groups.size > 0) stmts.push(rulesMarkStmt(env, now));
   if (o.also) stmts.push(...(await o.also(now)));
@@ -295,6 +296,8 @@ export async function saveChange(
 
 /** A merge is a change that cannot be taken back. */
 const MERGE = "account.merge";
+/** A cancellation is listed while its own wait runs, but never offers to be cancelled: that would delete again. */
+const CANCEL = "backup.cancel";
 
 /**
  * The part of a merge (accountsAdmin.mergeAccounts) that concerns what is kept: whether the moved profiles lose more
@@ -357,20 +360,55 @@ export async function mergeChange(
 /** The statements that raise the change counter, for a writer that guards its own batch. */
 export const changeStmts = (env: Env, rev: string): D1PreparedStatement[] => [guard(env, `${REV_SQL} = ?1`, rev), bumpStmt(env, rev, Date.now())];
 
-/** GET .../backup/changes: every change that still waits. */
+/** What a stored change touched, for the pages: whose it is, and how many were put in or taken out. */
+function touched(json: string) {
+  const out = { groups: new Set<string>(), account_id: null as string | null, added_accounts: 0, removed_accounts: 0, added_profiles: 0, removed_profiles: 0 };
+  let entries: Entry[] = [];
+  try {
+    const v: unknown = JSON.parse(json);
+    if (Array.isArray(v)) entries = v as Entry[];
+  } catch {
+    // listed all the same, only without these words
+  }
+  for (const e of entries) {
+    if (e.k === "group") out.groups.add(e.id);
+    else if (e.k === "account_group" || e.k === "profile") {
+      for (const g of [e.before, e.after]) if (g) out.groups.add(g);
+      const n = e.k === "profile" ? "profiles" : "accounts";
+      if (e.after) out[`added_${n}`]++;
+      else if (e.before) out[`removed_${n}`]++;
+    } else if (e.k === "account_quota") out.account_id = e.id;
+  }
+  return { ...out, groups: [...out.groups] };
+}
+
+/**
+ * GET .../backup/changes: every change that still waits. `can_cancel` is false for a merge and for a cancellation;
+ * `cancellation` marks the latter, with `deletes` when going back deletes old versions itself.
+ */
 export async function listChanges(env: Env): Promise<Response> {
   const { results } = await env.DB.prepare(
-    `SELECT id, at, actor, action, name, accounts, until, action != '${MERGE}' AS can_cancel FROM backup_changes
+    `SELECT id, at, actor, action, name, accounts, until, entries,
+            CASE WHEN json_valid(old) THEN json_extract(old, '$.d') END AS deletes FROM backup_changes
       WHERE until > ?1 AND cancelled_at IS NULL ORDER BY at DESC, id DESC LIMIT 100`,
   )
     .bind(Date.now())
-    .all<Record<string, unknown>>();
-  return json({ changes: results.map((r) => ({ ...r, can_cancel: !!r.can_cancel })) });
+    .all<Record<string, unknown> & { action: string; entries: string; deletes: unknown }>();
+  return json({
+    changes: results.map(({ entries, deletes, ...r }) => ({
+      ...r,
+      ...touched(entries),
+      cancellation: r.action === CANCEL,
+      deletes: r.action === CANCEL && !!deletes,
+      can_cancel: r.action !== MERGE && r.action !== CANCEL,
+    })),
+  });
 }
 
 /**
  * POST .../backup/changes/:id/cancel: put back what was there before, within the day. Taking a change back is a change
- * itself: when it would delete more it is asked for, waits and is listed like any other.
+ * itself: when it would delete more it is asked for, waits and is listed. It cannot be cancelled in turn (that would
+ * bring the deletion back under the word "cancel"): whoever wants the change again makes it again.
  */
 export async function cancelChange(req: Request, env: Env, actor: string, rawId: string): Promise<Response> {
   const id = parseUlid(rawId);
@@ -378,6 +416,7 @@ export async function cancelChange(req: Request, env: Env, actor: string, rawId:
   const row = await env.DB.prepare("SELECT action, name FROM backup_changes WHERE id = ?1").bind(id).first<{ action: string; name: string }>();
   if (!row) throw new HttpError(404, "change_not_found");
   if (row.action === MERGE) throw new HttpError(409, "cannot_cancel");
+  if (row.action === CANCEL) throw new HttpError(409, "is_cancellation");
   const saved = await saveChange(
     env,
     actor,
@@ -402,7 +441,7 @@ export async function cancelChange(req: Request, env: Env, actor: string, rawId:
       ask: true,
       accepted: accepted(body),
       confirm: body.confirm,
-      action: "backup.cancel",
+      action: CANCEL,
       target: id,
       name: row.name,
       detail: { action: row.action, name: row.name },

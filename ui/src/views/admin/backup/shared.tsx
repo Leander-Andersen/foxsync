@@ -126,8 +126,25 @@ const WHAT: Record<string, (name: string) => string> = {
   "backup.group.delete": (n) => `The group “${n}” was deleted`,
   "account.quota": (n) => `The storage limit of “${n}” was lowered`,
   "account.merge": (n) => `Accounts were merged: ${n}`,
-  "backup.cancel": (n) => (n ? `A change of “${n}” was taken back` : "A change was taken back"),
 };
+
+/** "the change to “Shop floor”", or to what has no name of its own. */
+const theChange = (p: PendingChange) => (p.name ? `the change to “${p.name}”` : "the change to the default settings");
+
+/** What is true again after a cancellation, naming it. */
+function cancelledWords(p: PendingChange): string {
+  const g = `“${p.name}”`;
+  if (p.action === "backup.group.members") {
+    const some = (n: number | undefined, one: string, many: string) => (n ? (n === 1 ? `The ${one} is` : `The ${n} ${many} are`) : "");
+    const out = [some(p.added_profiles, "profile", "profiles"), some(p.added_accounts, "account", "accounts")].filter(Boolean);
+    if (out.length === 1) return `Cancelled. ${out[0]} out of ${g} again and keep${out[0]!.endsWith(" is") ? "s its" : " their"} earlier settings.`;
+    return `Cancelled. ${g} has its earlier members again.`;
+  }
+  if (p.action === "backup.group.update") return `Cancelled. ${g} has its earlier settings again.`;
+  if (p.action === "backup.group.delete") return `Cancelled. The group ${g} is back.`;
+  if (p.action === "account.quota") return `Cancelled. ${g} has the earlier storage limit again.`;
+  return "Cancelled. The earlier settings apply again.";
+}
 
 /**
  * For a day after a change that deletes more: a line that says so, with the button that takes it back. Taking back can
@@ -144,7 +161,7 @@ export function Pending({ tick, onCancelled }: { tick: number; onCancelled: () =
     try {
       await adm().cancelChange(p.id, confirm);
       setAsk(null);
-      toast("Change cancelled. The earlier settings apply again.");
+      toast(cancelledWords(p));
       onCancelled();
     } catch (e) {
       const r = refusalOf(e, ask);
@@ -158,7 +175,12 @@ export function Pending({ tick, onCancelled }: { tick: number; onCancelled: () =
     <>
       {error && <ErrorBox error={error} what="Could not cancel the change" />}
       {q.error && <ErrorBox error={q.error} retry={q.reload} what="Could not look for changes that can be cancelled" />}
-      {(q.data ?? []).map((p) => (
+      {(q.data ?? []).map((p) => (p.cancellation ? (
+        // taken back: said quietly, and with no button, because pressing it would delete again
+        <p class="muted small" key={p.id} data-testid="cancelled-change" role="status">
+          Cancelled: {theChange(p)}. {p.deletes ? `Going back deletes old versions from ${when(p.until)}.` : "Nothing is deleted because of it."}
+        </p>
+      ) : (
         <div class="pending" key={p.id} data-testid="pending-change">
           <Banner level="warn" title={(WHAT[p.action] ?? ((n: string) => (n ? `A change to “${n}”` : "A change to the backup settings")))(p.name)}>
             <p>
@@ -176,7 +198,7 @@ export function Pending({ tick, onCancelled }: { tick: number; onCancelled: () =
             )}
           </Banner>
         </div>
-      ))}
+      )))}
     </>
   );
 }

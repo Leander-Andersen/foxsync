@@ -128,8 +128,18 @@ export interface PendingChange {
   name: string;
   accounts: number;
   until: number;
-  /** false for a merge */
+  /** false for a merge and for a cancellation */
   can_cancel: boolean;
+  /** it takes an earlier change back; `deletes`: going back deletes old versions itself */
+  cancellation?: boolean;
+  deletes?: boolean;
+  /** the groups it touched, the account whose own storage limit it changed, and how many it put in or took out */
+  groups?: string[];
+  account_id?: string | null;
+  added_accounts?: number;
+  removed_accounts?: number;
+  added_profiles?: number;
+  removed_profiles?: number;
 }
 export interface Saved {
   affected: number;

@@ -309,6 +309,8 @@ func cmdAdminBackup(ctx context.Context, e *engine.Engine, args []string, out io
 				Name     string `json:"name"`
 				Accounts int    `json:"accounts"`
 				Cancel   bool   `json:"can_cancel"`
+				Undone   bool   `json:"cancellation"`
+				Deletes  bool   `json:"deletes"`
 			} `json:"changes"`
 		}
 		if err := e.API.BackupGet(ctx, "changes", &l); err != nil {
@@ -322,6 +324,14 @@ func cmdAdminBackup(ctx context.Context, e *engine.Engine, args []string, out io
 		}
 		at := func(ms int64) string { return time.UnixMilli(ms).Format("2006-01-02 15:04") }
 		for _, c := range l.Changes {
+			if c.Undone {
+				effect := "nothing is deleted because of it"
+				if c.Deletes {
+					effect = "going back deletes old versions from " + at(c.Until)
+				}
+				fmt.Fprintf(out, "%s  %s by %s: cancelled: the change to %s; %s\n", c.ID, at(c.At), c.Actor, c.Name, effect)
+				continue
+			}
 			note := ""
 			if !c.Cancel {
 				note = " (cannot be taken back)"
@@ -424,6 +434,7 @@ func explainBackupErr(err error) error {
 		"forbidden":         "only an administrator's computers can do this; use the website (Admin) or a computer of an administrator's account",
 		"not_found":         "this server is older than backup groups: update it first",
 		"cannot_cancel":     "a merge of accounts cannot be taken back",
+		"is_cancellation":   "a cancellation cannot be cancelled; make the change again if you want it",
 		"newer_rules":       "a newer foxsync set the backup rules; nothing is cleaned up until this server is updated",
 		"changed_meanwhile": "something was changed meanwhile, so nothing was done. Look again and retry",
 		"too_late":          "the day in which this change could be taken back is over",
