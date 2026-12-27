@@ -272,6 +272,11 @@ func (e *Engine) MakeCurrent(ctx context.Context, lid, layer, sid string) (*Make
 	if layer != "common" && layer != "firefox" && layer != "waterfox" {
 		return nil, fmt.Errorf("unknown layer %q", layer)
 	}
+	return e.makeCurrent(ctx, lid, layer, sid)
+}
+
+// makeCurrent is MakeCurrent for any layer the server holds (BringBack).
+func (e *Engine) makeCurrent(ctx context.Context, lid, layer, sid string) (*MakeCurrentResult, error) {
 	e, kerr := e.scoped(ctx, lid)
 	if kerr != nil {
 		return nil, kerr

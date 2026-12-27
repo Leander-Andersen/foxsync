@@ -4,7 +4,7 @@ import { variantRows, health, lastSync, type VRow } from "../derive";
 import { absTime, bytes, clock, familyName, plural, shortId, OPEN_APP } from "../format";
 import { cutText } from "../cut";
 import { backend, go, isLocal, local, refresh, remote, toast, useAsync, useOverview, useReport, useRoute } from "../store";
-import type { BookmarkNode, Family, JobState, Layer, LayerContent, LocalMapping, ProfileInfo, Snapshot } from "../types";
+import type { BookmarkNode, Family, JobState, Layer, LayerContent, LocalMapping, ProfileInfo } from "../types";
 import { LAYERS, familiesOf } from "../types";
 import {
   Banner,
@@ -14,7 +14,6 @@ import {
   Empty,
   ErrorBox,
   HealthMark,
-  IconMerge,
   Loading,
   PageHead,
   Pill,
@@ -25,6 +24,8 @@ import {
   useAction,
 } from "../ui";
 import { VariantState } from "./Overview";
+import { HoldDialog } from "./HoldDialog";
+import { Versions } from "./Versions";
 import { isActive, useQueue, useQueueFinished } from "../queue";
 import { undoDelete } from "./DeletedProfiles";
 import { EnterKeyHint } from "./RecoveryKey";
@@ -35,6 +36,13 @@ export function Profile({ id }: { id: string }) {
   const { data: ov, loading, updatedAt } = useOverview();
   const [dlg, setDlg] = useState<null | "rename" | "delete">(null);
   const [inspect, setInspect] = useState<{ layer: Layer; snapshot?: string } | null>(null);
+  const [technical, setTechnical] = useState(false);
+  // "Look inside" shows it further down: take the reader there
+  const look = (layer: Layer, snapshot: string) => {
+    setTechnical(true);
+    setInspect({ layer, snapshot });
+    setTimeout(() => document.getElementById("contents")?.scrollIntoView(), 100);
+  };
   const p = ov?.profiles.find((x) => x.id === id && !x.deleted_at);
   const gone = ov?.profiles.find((x) => x.id === id && x.deleted_at);
   // "#/profile/<id>?delete=1&from=<computer>": the local app sent the owner here to confirm a delete (DESIGN section 24).
@@ -54,7 +62,7 @@ export function Profile({ id }: { id: string }) {
     return (
       <Empty title={`"${gone.name}" was deleted`}>
         <p data-testid="deleted-state">
-          Deleted {absTime(gone.deleted_at!)}. It is hidden from every device and no longer syncs. The server keeps its data for 30 days{backend.canAdmin ? ", so you can undo this until then" : ""}; then it is removed for good (the day is shown with the deleted profiles on the <a href="#/">overview</a>). Computers that had it linked have unlinked their local copy and kept it; undoing does not link them again.
+          Deleted {absTime(gone.deleted_at!)}. It no longer syncs on any computer. The server keeps its data for 30 days{backend.canAdmin ? ", so you can undo this until then" : ""}; then it is removed for good (the day is shown with the deleted profiles on the <a href="#/">overview</a>). Computers that had it linked have unlinked their local copy and kept it; undoing does not link them again.
         </p>
         {backend.canAdmin && (
           <p>
@@ -78,12 +86,13 @@ export function Profile({ id }: { id: string }) {
       </>
     );
   const rows = variantRows(ov, p.id);
+  const computers = new Set(rows.map((r) => r.device.id)).size;
   const need = ov.keys?.needs.find((n) => n.profile_id === p.id);
   const notLinked = !!ov.notices?.some((n) => n.logical_id === p.id) && !(ov.local ?? []).some((m) => m.logical_id === p.id);
   const h = notLinked ? { level: "warn" as const, label: "Not linked on this computer", tip: "This profile was deleted and restored. Press Link again above." } : health(rows, p);
   return (
     <>
-      <PageHead title={p.name} crumbs={[{ label: "Overview", href: "#/" }, { label: p.name }]} sub={<>Created {absTime(p.created_at).slice(0, 10)}. Id <code>{p.id}</code></>}>
+      <PageHead title={p.name} crumbs={[{ label: "Overview", href: "#/" }, { label: p.name }]} sub={computers === 0 ? "No computer syncs this profile." : `This profile is synced on ${plural(computers, "computer")}.`}>
         <HealthMark h={h} at={lastSync(rows)} />
         <RefreshBar onRefresh={() => refresh()} loading={loading} updatedAt={updatedAt} />
         <button class="btn" onClick={() => setDlg("rename")}>
@@ -97,11 +106,9 @@ export function Profile({ id }: { id: string }) {
       </PageHead>
       {dlg === "rename" && <RenameDialog p={p} onClose={() => setDlg(null)} />}
       {dlg === "delete" && (
-        <ConfirmDialog
+        <HoldDialog
           title={`Delete "${p.name}"?`}
-          confirmLabel="Delete profile"
-          danger
-          typeToConfirm={p.name}
+          label="Delete profile"
           onClose={() => {
             setDlg(null);
             if (askedBy !== null) go(`/profile/${p.id}`); // drop the ?delete=1 request from the address
@@ -115,25 +122,35 @@ export function Profile({ id }: { id: string }) {
         >
           {askedBy !== null && (
             <Banner level="info" title={`Requested from ${askedBy}`}>
-              You deleted this profile's local copy there and asked to delete the synced copy too. Nothing is deleted until you type its name and confirm here.
+              You deleted this profile's local copy there and asked to delete the synced copy too. Nothing is deleted until you confirm here.
             </Banner>
           )}
           <p>
-            This hides the profile from every device and stops syncing it. Nothing is erased from the server right away (it is a soft delete), but devices will no longer find it. Local browser profiles on your computers are not touched.
+            It stops syncing on all your computers. The browser profiles on your computers are not touched. You can bring it back for 30 days.
           </p>
-        </ConfirmDialog>
+        </HoldDialog>
       )}
 
       {need && (
         <Banner level="warn" title="This computer does not have this profile's encryption key">
-          The profile is encrypted with key <code>{need.key_id.slice(-8)}</code>. Syncing, restoring and reading it are skipped here until the key is shared from a device that has it (Devices, Share key), or with its recovery key: <EnterKeyHint />.
+          The profile is encrypted with key <code>{need.key_id.slice(-8)}</code>. Syncing, restoring and reading it are skipped here until a computer that has the key shares it (Computers, Share key), or with its recovery key: <EnterKeyHint />.
         </Banner>
       )}
       {isLocal() && !need && <LocalActions p={p} />}
-      <LayersPanel p={p} />
       <VariantsPanel rows={rows} summary={h.label} />
-      <History p={p} onInspect={(layer, snapshot) => setInspect({ layer, snapshot })} />
-      {isLocal() ? need ? null : <Inspector p={p} target={inspect} onClear={() => setInspect(null)} /> : <RemoteContentNote />}
+      <Versions p={p} onLook={look} />
+      <details class="block technical" open={technical} onToggle={(e) => setTechnical((e.target as HTMLDetailsElement).open)} data-testid="technical">
+        <summary>Technical details</summary>
+        <p class="small muted">
+          Created {clock(p.created_at)}. Id <code class="wrapany">{p.id}</code>
+        </p>
+        {technical && (
+          <>
+            <LayersPanel p={p} />
+            {isLocal() ? need ? null : <Inspector p={p} target={inspect} onClear={() => setInspect(null)} /> : <RemoteContentNote />}
+          </>
+        )}
+      </details>
     </>
   );
 }
@@ -171,7 +188,7 @@ function RenameDialog({ p, onClose }: { p: ProfileInfo; onClose: () => void }) {
       <label class="field">
         Name
         <input class="input" value={name} maxLength={100} onInput={(e) => setName((e.target as HTMLInputElement).value)} onKeyDown={(e) => e.key === "Enter" && valid && save()} />
-        <div class="hint">This is the logical profile's name on every device. Local browser profile names do not change.</div>
+        <div class="hint">The name of this profile on all your computers. The names in the browsers do not change.</div>
       </label>
       {a.error && <ErrorBox error={a.error} />}
     </Dialog>
@@ -194,6 +211,9 @@ function LocalActions({ p }: { p: ProfileInfo }) {
   const queued = (f: Family) => queue.find((i) => i.logicalId === p.id && i.family === f && isActive(i)) ?? null;
   const sync = useAction();
   const report = useReport(p.id);
+  // only browsers that were found on this computer are offered
+  const roots = useAsync(() => local().profileRoots(), []);
+  const here = familiesOf(p).filter((f) => !!roots.data?.[f]?.length);
   const runSync = async () => {
     const r = await sync.run((onP) => runSyncJob(p.id, "profiles/" + p.id + "/sync", { action: "sync" }, (j: JobState) => onP(j.progress)));
     if (r) toast(r.ok ? "Sync finished" : "Sync did not finish cleanly", !r.ok);
@@ -211,6 +231,7 @@ function LocalActions({ p }: { p: ProfileInfo }) {
           </button>
           {familiesOf(p).map((f) => {
             const has = mine.find((m) => m.family === f);
+            if (!has && !queued(f) && !here.includes(f)) return null;
             return has ? (
               <button key={f} class="btn" onClick={() => setOpen(f)} aria-label={`Open in ${familyName(f)}`}>
                 Open in {familyName(f)}
@@ -228,9 +249,11 @@ function LocalActions({ p }: { p: ProfileInfo }) {
         </div>
         <div class="actionrow minor">
           <span class="lead">Less common:</span>
+          {here.length > 0 && (
           <button class="btn sm ghost" data-testid="copy-profile" onClick={() => setCopy(true)} title="A one-time copy that is not linked">
             Copy into a new profile…
           </button>
+          )}
           <button class="btn sm ghost" data-testid="link-existing" onClick={() => setLinkEx(true)}>
             Link a local profile…
           </button>
@@ -247,13 +270,13 @@ function LocalActions({ p }: { p: ProfileInfo }) {
                 </span>
                 <span class="row">
                   <button class="btn sm ghost" data-testid="push-look" onClick={() => setPushLook(m)} title="Make this copy's icon and theme the look of this profile on every computer">
-                    Push this look…
+                    Use this computer's look everywhere…
                   </button>
-                  <button class="btn sm ghost" data-testid="use-local" onClick={() => setUseLoc(m)} title="Make this computer's copy the current version on the server">
-                    Use this copy…
+                  <button class="btn sm ghost" data-testid="use-local" onClick={() => setUseLoc(m)} title="Every other computer gets what this computer has">
+                    Replace all others with this computer's copy…
                   </button>
                   <button class="btn sm ghost" data-testid="unlink" onClick={() => setUnlink(m)} title="Stop syncing this browser profile with this synced profile">
-                    Unlink…
+                    Stop syncing here…
                   </button>
                 </span>
               </Fragment>
@@ -275,17 +298,17 @@ function LocalActions({ p }: { p: ProfileInfo }) {
       </div>
       {open && <OpenDialog p={p} family={open} exists={!!mine.find((m) => m.family === open)} onClose={() => (setOpen(null), maps.reload())} />}
       {add && <AddToBrowserDialog p={p} family={add} onClose={() => (setAdd(null), maps.reload())} />}
-      {copy && <CopyDialog p={p} onClose={() => setCopy(false)} />}
+      {copy && <CopyDialog p={p} browsers={here} onClose={() => setCopy(false)} />}
       {linkEx && <LinkExistingDialog p={p} onClose={() => (setLinkEx(false), maps.reload())} />}
       {pushLook && (
         <ConfirmDialog
-          title="Push this look to every computer"
-          confirmLabel="Push this look"
+          title="Use this computer's look everywhere"
+          confirmLabel="Use it everywhere"
           onClose={() => setPushLook(null)}
           onConfirm={async () => {
             const r = await local().pushLook(p.id, pushLook.family);
             await refresh();
-            toast(r.already ? "The synced look already is this one" : `The look of ${p.name} is pushed. Every computer applies it on its next sync.`);
+            toast(r.already ? "All your computers already have this look" : `Every computer gets this look of ${p.name} on its next sync.`);
           }}
         >
           <p>
@@ -298,26 +321,24 @@ function LocalActions({ p }: { p: ProfileInfo }) {
         </ConfirmDialog>
       )}
       {useLoc && (
-        <ConfirmDialog
-          title="Use this computer's copy"
-          confirmLabel="Make it current"
-          danger
+        <HoldDialog
+          title="Replace all others with this computer's copy?"
+          label="Replace them"
           onClose={() => setUseLoc(null)}
           onConfirm={async () => {
             await local().job("use-local", { profile: useLoc.path });
             await refresh();
-            toast(`This computer's ${familyName(useLoc.family)} copy of ${p.name} is now the current version.`);
+            toast(`All your computers get this computer's copy of ${p.name}.`);
           }}
         >
           <p>
-            The {familyName(useLoc.family)} profile <strong>{useLoc.local_name}</strong> on this computer becomes the current version of <strong>{p.name}</strong> on the server.
+            Every computer gets <strong>{p.name}</strong> as the {familyName(useLoc.family)} profile <strong>{useLoc.local_name}</strong> has it here.
           </p>
           <ul class="small">
-            <li>Changes other computers made since this one last synced are not merged in. They stay in the history, so you can make them current again.</li>
-            <li>The other computers apply this version on their next sync, when their browser is closed. Each keeps a backup of what it replaces.</li>
-            <li>Use it when the server's version is wrong, for example after a restore that the computers refuse.</li>
+            <li>What other computers changed since this one last synced is not merged in. It stays in the earlier versions, so you can bring it back.</li>
+            <li>A computer gets it when its browser is closed, and saves a backup of what it replaces.</li>
           </ul>
-        </ConfirmDialog>
+        </HoldDialog>
       )}
       {unlink && <UnlinkDialog path={unlink.path} name={unlink.local_name} logical={p.name} onClose={() => setUnlink(null)} onDone={maps.reload} />}
     </section>
@@ -419,7 +440,7 @@ function LayersPanel({ p }: { p: ProfileInfo }) {
             </tr>
           </thead>
           <tbody>
-            {LAYERS.map((l) => {
+            {LAYERS.filter((l) => p.layers[l].head).map((l) => {
               const li = p.layers[l];
               return (
                 <tr key={l}>
@@ -429,8 +450,7 @@ function LayersPanel({ p }: { p: ProfileInfo }) {
                       <span class="muted">{what[l]}</span>
                     </div>
                   </td>
-                  {li.head ? (
-                    <>
+                  <>
                       <td data-label="Current version" class="nw">
                         <code>{shortId(li.head)}</code>
                       </td>
@@ -443,12 +463,7 @@ function LayersPanel({ p }: { p: ProfileInfo }) {
                       <td data-label="Versions kept" class="nw num">
                         {li.commits}
                       </td>
-                    </>
-                  ) : (
-                    <td colSpan={4} class="muted">
-                      Nothing uploaded yet. {l === "common" ? "It fills when a device syncs this profile." : `It fills when a ${familyName(l)} profile syncs.`}
-                    </td>
-                  )}
+                  </>
                 </tr>
               );
             })}
@@ -462,21 +477,19 @@ function LayersPanel({ p }: { p: ProfileInfo }) {
 function VariantsPanel({ rows, summary }: { rows: VRow[]; summary: string }) {
   if (rows.length === 0) return null; // nothing to list: the status in the page header already says no computer reports it
   return (
-    <section class="block" aria-label="Variants per device">
+    <section class="block" aria-label="Your computers">
       <header>
-        <h2>Devices and variants</h2>
+        <h2>Your computers</h2>
         <span class="sub">Which computers have this profile, in which browser.</span>
       </header>
       <div class="card scroll-x">
           <table class="t stackable">
             <thead>
               <tr>
-                <th>Device</th>
+                <th>Computer</th>
                 <th>Browser</th>
-                <th>Local profile</th>
+                <th>Name there</th>
                 <th>State</th>
-                <th>Last upload</th>
-                <th>Last applied</th>
               </tr>
             </thead>
             <tbody>
@@ -488,17 +501,11 @@ function VariantsPanel({ rows, summary }: { rows: VRow[]; summary: string }) {
                   <td data-label="Browser">
                     <Chip family={r.v.family} />
                   </td>
-                  <td data-label="Local profile">{r.v.local_name}</td>
+                  <td data-label="Name there">{r.v.local_name}</td>
                   <td data-label="State">
                     <div class="row" style="gap:var(--s2)">
                       <VariantState r={r} summary={summary} />
                     </div>
-                  </td>
-                  <td data-label="Last upload">
-                    <Time ms={r.v.last_push_at} />
-                  </td>
-                  <td data-label="Last applied">
-                    <Time ms={r.v.last_apply_at} />
                   </td>
                 </tr>
               ))}
@@ -509,236 +516,6 @@ function VariantsPanel({ rows, summary }: { rows: VRow[]; summary: string }) {
   );
 }
 
-// ---------- history ----------
-function History({ p, onInspect }: { p: ProfileInfo; onInspect: (layer: Layer, snapshot: string) => void }) {
-  const layers = LAYERS.filter((l) => p.layers[l].head);
-  const [layer, setLayer] = useState<Layer>(layers[0] ?? "common");
-  if (layers.length === 0) return null; // no versions yet: nothing to show
-  const cur = layers.includes(layer) ? layer : layers[0]!;
-  return (
-    <section class="block" aria-label="History">
-      <header>
-        <h2>History</h2>
-        <span class="sub">Newest first. A merge happens when two devices changed the same layer at the same time.</span>
-      </header>
-      <div class="tabs" role="tablist" aria-label="Layer">
-        {layers.map((l) => (
-          <button key={l} role="tab" aria-selected={l === cur} onClick={() => setLayer(l)}>
-            {familyName(l)} <span class="muted small">({p.layers[l].commits})</span>
-          </button>
-        ))}
-      </div>
-      <Timeline key={p.id + cur + p.layers[cur].head} p={p} layer={cur} onInspect={onInspect} />
-    </section>
-  );
-}
-
-function Timeline({ p, layer, onInspect }: { p: ProfileInfo; layer: Layer; onInspect: (layer: Layer, snapshot: string) => void }) {
-  const [items, setItems] = useState<Snapshot[]>([]);
-  const [next, setNext] = useState<string | null>(null);
-  const [head, setHead] = useState<string | null>(null);
-  const [target, setTarget] = useState<Snapshot | null>(null);
-  const [makeCur, setMakeCur] = useState<Snapshot | null>(null);
-  const a = useAction();
-  const loadPage = async (before?: string) => {
-    const page = await a.run(() => backend.history(p.id, layer, before));
-    if (page) {
-      setItems((cur) => (before ? [...cur, ...page.snapshots] : page.snapshots));
-      setNext(page.next_before);
-      setHead(page.head);
-    }
-  };
-  useEffect(() => {
-    void loadPage();
-  }, []);
-  const byId = new Map(items.map((s) => [s.id, s]));
-  return (
-    <div class="card">
-      {a.error && <ErrorBox error={a.error} retry={() => loadPage()} what="Could not load the history" />}
-      {!items.length && a.busy && <Loading what="Loading history…" />}
-      <ol class="timeline" aria-label={`${familyName(layer)} history`}>
-        {items.map((s, i) => {
-          const isHead = s.id === head;
-          const isMerge = !!s.merge_parent_id;
-          const mp = s.merge_parent_id ? byId.get(s.merge_parent_id) : undefined;
-          return (
-            <li key={s.id} class={"tl" + (isHead ? " head" : "") + (isMerge ? " merge" : "") + (i === items.length - 1 && !next ? " last" : "")}>
-              <span class="dot">{isMerge && <IconMerge />}</span>
-              <div class="line1">
-                {isHead && <Pill level="ok">Current</Pill>}
-                {isMerge && <Pill level="info">Merge</Pill>}
-                <span class="nm">{s.device_name ?? "unknown device"}</span>
-                <span class="muted">
-                  <Time ms={s.created_at} />
-                </span>
-                <span class="muted small num">{bytes(s.size)}</span>
-                <span class="acts row">
-                  {isLocal() && (
-                    <button class="btn sm" onClick={() => onInspect(layer, s.id)}>
-                      Inspect
-                    </button>
-                  )}
-                  {!isHead && !backend.canAdmin && (
-                    <button class="btn sm" data-testid="make-current" onClick={() => setMakeCur(s)} title="Make this version the current one on every computer">
-                      Make current…
-                    </button>
-                  )}
-                  {!isHead && (
-                    <button class="btn sm" onClick={() => setTarget(s)}>
-                      {backend.canAdmin ? "Make current…" : "Restore here…"}
-                    </button>
-                  )}
-                </span>
-              </div>
-              <div class="meta">
-                <code>{shortId(s.id)}</code>
-                {isMerge &&
-                  ` merged the changes of ${mp ? mp.device_name ?? "another device" : "version " + shortId(s.merge_parent_id)} with ${s.parent_id ? "the version before it" : "the server"}`}
-                {!s.parent_id && " first version"}
-              </div>
-            </li>
-          );
-        })}
-      </ol>
-      {next && (
-        <div style="padding:var(--s3) var(--s4)">
-          <button class="btn" disabled={a.busy} onClick={() => loadPage(next)}>
-            {a.busy && <Spinner />} Older versions
-          </button>
-        </div>
-      )}
-      {target && backend.canAdmin && (
-        <Dialog
-          title="Make this version current"
-          onClose={() => setTarget(null)}
-          footer={
-            <button class="btn" onClick={() => setTarget(null)}>
-              Close
-            </button>
-          }
-        >
-          <p>
-            Do this from foxsync on one of your computers: open foxsync, go to <strong>{p.name}</strong>, History, and choose <strong>Make current…</strong> on this version
-            (<code>{shortId(target.id)}</code>).
-          </p>
-          <p class="small muted">
-            The computers only accept a current version that one of them stamped as newer than anything they have seen, so the server cannot move it back on its own: every computer would refuse it as a rollback.
-          </p>
-        </Dialog>
-      )}
-      {makeCur && (
-        <ConfirmDialog
-          title="Make this version current"
-          confirmLabel="Make current"
-          onClose={() => setMakeCur(null)}
-          onConfirm={async () => {
-            await local().job("make-current", { profile: p.id, layer, snapshot: makeCur.id });
-            await refresh();
-            await loadPage();
-            toast(`The ${familyName(layer)} version ${shortId(makeCur.id)} is current again.`);
-          }}
-        >
-          <RollbackExplain layer={layer} s={makeCur} remote />
-        </ConfirmDialog>
-      )}
-      {target && !backend.canAdmin && <RestoreDialog p={p} layer={layer} s={target} onClose={() => setTarget(null)} onDone={() => void loadPage()} />}
-    </div>
-  );
-}
-
-function RollbackExplain({ layer, s, remote: isRemote }: { layer: Layer; s: Snapshot; remote?: boolean }) {
-  return (
-    <>
-      <p>
-        <strong>{familyName(layer)}</strong> version from <strong>{absTime(s.created_at)}</strong> by {s.device_name ?? "an unknown device"} (<Time ms={s.created_at} />).
-      </p>
-      {isRemote ? (
-        <ul class="small">
-          <li>This computer saves this {familyName(layer)} version again as the newest one, so every computer accepts it. Newer versions stay in the history; nothing is deleted.</li>
-          <li>Each device picks it up on its next sync, when its browser is closed. It keeps a backup of what it replaces.</li>
-          <li>A device with unsynced local changes merges them with this older version instead of losing them.</li>
-        </ul>
-      ) : (
-        <ul class="small">
-          <li>This computer's profile files for the {familyName(layer)} layer are replaced by this version. A backup of the current files is saved first.</li>
-          <li>The browser must be closed.</li>
-          <li>The next sync uploads the restored content as a new version on top of the current one, so your other devices follow. The history is not rewritten.</li>
-        </ul>
-      )}
-    </>
-  );
-}
-
-function RestoreDialog({ p, layer, s, onClose, onDone }: { p: ProfileInfo; layer: Layer; s: Snapshot; onClose: () => void; onDone: () => void }) {
-  const maps = useAsync(() => local().localOverviewExtras(), []);
-  const [path, setPath] = useState("");
-  const a = useAction();
-  const cand = (maps.data?.local ?? []).filter((m) => m.logical_id === p.id && (layer === "common" || m.family === layer));
-  const chosen = path || (cand.length === 1 ? cand[0]!.path : "");
-  const run = async () => {
-    const r = await a.run((onP) => local().job("profiles/" + p.id + "/restore", { path: chosen, snapshot: s.id, confirm: s.id }, (j: JobState) => onP(j.progress)));
-    if (r) {
-      const kept = (r.kept as string[] | null) ?? [];
-      toast("Brought back. The files from before are saved as a backup." + (kept.length ? ` Not replaced, kept as on this computer: ${kept.join(", ")}.` : ""));
-      await refresh();
-      onDone();
-      onClose();
-    }
-  };
-  const target = cand.find((m) => m.path === chosen);
-  // the browser may be closed while the dialog is open: look again every two seconds
-  const [wasOpen, setWasOpen] = useState(false);
-  useEffect(() => {
-    if (target?.in_use) setWasOpen(true);
-    if (!target?.in_use) return;
-    const t = setInterval(maps.reload, 2000);
-    return () => clearInterval(t);
-  }, [target?.in_use]);
-  return (
-    <Dialog
-      title="Restore this version on this computer"
-      onClose={onClose}
-      footer={
-        <>
-          <button class="btn" onClick={onClose} disabled={a.busy}>
-            Cancel
-          </button>
-          <button class="btn primary" onClick={run} disabled={a.busy || !chosen || !!target?.in_use}>
-            {a.busy && <Spinner />} Restore
-          </button>
-        </>
-      }
-    >
-      <div class="stack">
-        <RollbackExplain layer={layer} s={s} />
-        {maps.loading && !maps.data && <Loading />}
-        {!maps.loading && cand.length === 0 && <Banner level="warn" title="Nothing to restore into">No local {layer === "common" ? "" : familyName(layer) + " "}profile of "{p.name}" is linked on this computer.</Banner>}
-        {cand.length > 1 && (
-          <label class="field">
-            Restore into
-            <select class="input" value={chosen} onChange={(e) => setPath((e.target as HTMLSelectElement).value)}>
-              <option value="">Choose a profile…</option>
-              {cand.map((m) => (
-                <option key={m.path} value={m.path}>
-                  {familyName(m.family)}: {m.local_name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {target?.in_use && <Banner level="warn" title="That browser profile is open">Close it first; foxsync never changes a profile while it is running.</Banner>}
-        {wasOpen && target && !target.in_use && (
-          <p role="status" data-testid="browser-closed">
-            {familyName(target.family)} is closed now.
-          </p>
-        )}
-        <ProgressLines lines={a.progress} />
-        {a.error && <ErrorBox error={a.error} what="Could not restore" />}
-      </div>
-    </Dialog>
-  );
-}
-
 // ---------- content ----------
 function RemoteContentNote() {
   return (
@@ -746,8 +523,8 @@ function RemoteContentNote() {
       <header>
         <h2>Contents</h2>
       </header>
-      <Banner level="info" title="The web app cannot read profile content">
-        Everything is end-to-end encrypted, so the server (and this page) only sees ids, sizes and times. To inspect preferences, bookmarks and extensions, {OPEN_APP} on one of your computers.
+      <Banner level="info" title="This website cannot read your profiles">
+        Everything is encrypted on your computers, so this page only sees sizes and times. To look at settings, bookmarks and add-ons, {OPEN_APP}.
       </Banner>
     </section>
   );
@@ -769,7 +546,7 @@ function Inspector({ p, target, onClear }: { p: ProfileInfo; target: { layer: La
       </header>
       {snapshot && (
         <div style="margin-bottom:var(--s3)">
-          <Banner level="info" title={`Inspecting an older version (${shortId(snapshot)}) of the ${familyName(cur)} layer`}>
+          <Banner level="info" title={`Looking inside an earlier version (${shortId(snapshot)}, ${familyName(cur)} part)`}>
             <button class="btn sm" onClick={onClear}>
               Back to the current version
             </button>

@@ -218,6 +218,8 @@ export interface LocalStatus {
   device_id: string;
   device_name: string;
   daemon_running: boolean;
+  /** when the background sync was last heard from (0 = never) */
+  daemon_seen_at?: number;
   /** the owner removed the background service on purpose (foxsync uninstall-service): foxsync does not start it by itself */
   service_optout?: boolean;
   /** first-run walkthrough step this device is at ("" = fully set up) */
@@ -351,6 +353,9 @@ export interface Conflict {
   at: number;
   current: ValueView;
   other: ValueView;
+  /** who saved each side, when the history can tell */
+  current_from?: { by?: string; when?: number };
+  other_from?: { by?: string; when?: number };
   can_swap: boolean;
   note?: string;
   /** fingerprint of the whole value in use, to notice that it changed since it was shown */

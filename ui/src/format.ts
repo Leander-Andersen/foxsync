@@ -59,7 +59,7 @@ export function clockSec(ms: number | null | undefined): string {
 export { ENROLL_CODE_MINUTES } from "./errors";
 
 /** What to do on a computer to get its foxsync page: the thing one can click first, the command after it. */
-export const OPEN_APP = "open foxsync from the application menu (Start menu on Windows) or the tray icon (command: foxsync gui)";
+export const OPEN_APP = "open foxsync (the fox icon near the clock, or the Start or application menu)";
 
 /** A page of the website of the configured server, or null when the address is not an http(s) one. */
 export function webAppUrl(server: string | undefined, route: string): string | null {

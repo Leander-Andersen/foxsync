@@ -14,7 +14,7 @@ export function PausedBanners({ ov }: { ov: Overview }) {
     <>
       {ov.paused && (
         <Paused title="Syncing is paused on this computer" testid="paused-computer" button="Resume on this computer" resume={() => local().resume()}>
-          Nothing is uploaded or downloaded here until you resume (command: <code>foxsync resume</code>).
+          Nothing is uploaded or downloaded here until you resume.
         </Paused>
       )}
       {accountPaused(ov) && (

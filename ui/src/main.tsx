@@ -10,6 +10,7 @@ import "@fontsource/ibm-plex-mono/latin-400.css";
 import "./styles.css";
 // one file per area, after the base file and always in this order
 import "./styles/overview.css";
+import "./styles/daily.css";
 import "./styles/admin.css";
 import "./styles/backup.css";
 import "./styles/devices.css";

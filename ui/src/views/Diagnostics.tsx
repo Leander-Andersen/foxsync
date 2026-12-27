@@ -45,10 +45,10 @@ function Answers({ choice, onDone, big, onLater }: { choice: DiagStatus["choice"
       {a.error && <ErrorBox error={a.error} what="Could not save your answer" />}
       <div class="answers" role="group" aria-label="Diagnostics">
         <button class={cls} data-testid="diag-yes" aria-pressed={choice ? choice === "on" : undefined} disabled={a.busy} onClick={() => answer(true)}>
-          Send diagnostics
+          Yes, report problems
         </button>
         <button class={cls} data-testid="diag-no" aria-pressed={choice ? choice === "off" : undefined} disabled={a.busy} onClick={() => answer(false)}>
-          Don't send
+          No
         </button>
       </div>
       {a.busy && <Spinner label="Saving" />}
@@ -70,8 +70,8 @@ function Question({ onDone, heading, onLater }: { onDone: (s: DiagStatus) => voi
   const H = heading ? "h2" : "h3";
   return (
     <>
-      <H>Help fix problems?</H>
-      <p>When syncing or an update fails, foxsync can tell the administrator of your server which step failed and how often, and what kind of thing conflicted. One answer counts for your whole account, and you can change it in Settings.</p>
+      <H>May foxsync report problems?</H>
+      <p>If something fails, your administrator sees which step failed, on which computer. Never your sites, bookmarks or file names. One answer counts for your whole account, and you can change it in Settings.</p>
       <WhatIsSent />
       <Answers choice="" onDone={onDone} big={heading} onLater={onLater} />
     </>
@@ -130,9 +130,11 @@ export function DiagSetting() {
         ) : (
           <>
             <p>
-              <Pill level={d.choice === "on" ? "ok" : "neutral"}>{d.choice === "on" ? "On" : d.choice === "off" ? "Off" : "Not answered"}</Pill>{" "}
+              <Pill level={d.choice === "on" ? "ok" : "neutral"}>{d.choice === "on" ? "On" : d.choice === "off" ? "Off" : "Not answered"}</Pill>
+            </p>
+            <p>
               For your whole account: tell the administrator which step failed and how often.
-              {d.choice === "on" ? " Choosing Don't send also deletes what was sent." : " Nothing is sent now."}
+              {d.choice === "on" ? " Choosing No also deletes what was sent." : " Nothing is sent now."}
             </p>
             <Answers
               choice={d.choice}

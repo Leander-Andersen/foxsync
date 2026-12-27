@@ -71,8 +71,10 @@ async function deleteProfile(name) {
   await open("#/");
   await web.getByRole("link", { name, exact: true }).click();
   await web.getByRole("button", { name: "Delete…" }).click();
-  await web.getByRole("dialog").locator("input").fill(name);
-  await web.getByRole("dialog").getByRole("button", { name: "Delete profile" }).click();
+  await web.getByRole("dialog").getByRole("button", { name: "Delete profile" }).hover();
+  await web.mouse.down();
+  await web.waitForTimeout(3300);
+  await web.mouse.up();
   await web.locator(".toast").getByRole("button", { name: "Undo" }).waitFor();
 }
 await step("the confirmation has an Undo that works on another page", async () => {

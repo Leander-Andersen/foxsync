@@ -8,12 +8,12 @@ import { Banner, ConfirmDialog, Dialog, ErrorBox, ProgressLines, Spinner, useAct
 // Profile management dialogs of the local GUI. Every one of them has a CLI twin (DESIGN section 20):
 // profile create / profile copy / profile delete / link / link --unlink / variant create.
 
-function FamilyChoice({ value, onChange }: { value: Family; onChange: (f: Family) => void }) {
+function FamilyChoice({ value, onChange, options = FAMILIES }: { value: Family; onChange: (f: Family) => void; options?: Family[] }) {
   return (
     <fieldset style="border:0;padding:0;margin:0">
       <legend class="field">Browser</legend>
       <div class="row">
-        {FAMILIES.map((f) => (
+        {options.map((f) => (
           <label class="row" key={f}>
             <input type="radio" name="family" checked={value === f} onChange={() => onChange(f)} /> {familyName(f)}
           </label>
@@ -117,8 +117,8 @@ export function NewProfileDialog({ onClose }: { onClose: () => void }) {
 }
 
 /** One-time unlinked copy of a synced profile (CLI: foxsync profile copy). */
-export function CopyDialog({ p, onClose }: { p: ProfileInfo; onClose: () => void }) {
-  const [family, setFamily] = useState<Family>("firefox");
+export function CopyDialog({ p, browsers, onClose }: { p: ProfileInfo; browsers: Family[]; onClose: () => void }) {
+  const [family, setFamily] = useState<Family>(browsers[0]!);
   const [name, setName] = useState(p.name + " (copy)");
   const [root, setRoot] = useState("");
   const [done, setDone] = useState<NewProfileResult | null>(null);
@@ -156,7 +156,7 @@ export function CopyDialog({ p, onClose }: { p: ProfileInfo; onClose: () => void
           Makes a new browser profile with the shared settings, bookmarks and extensions of this synced profile, plus the chosen browser's own settings if the server has them. It is a one-time copy:
           the new profile is <strong>not linked</strong>, so later changes never travel in either direction.
         </p>
-        <FamilyChoice value={family} onChange={(f) => (setFamily(f), setRoot(""))} />
+        <FamilyChoice options={browsers} value={family} onChange={(f) => (setFamily(f), setRoot(""))} />
         <label class="field">
           Name of the new profile
           <input class="input" value={name} maxLength={100} onInput={(e) => setName((e.target as HTMLInputElement).value)} />

@@ -207,7 +207,7 @@ site.setDefaultTimeout(20_000);
 pages.push(site);
 await step("the website says where a computer's settings are, without foxsync ui", async () => {
   await site.goto(SERVER + "/app/#/settings");
-  await site.getByText("syncing that was paused there is resumed there: open foxsync from the application menu").waitFor();
+  await site.getByText("a pause made on it, uninstalling) is in foxsync on that computer: open foxsync").waitFor();
   expect(!(await site.locator("body").innerText()).includes("foxsync ui"), "names foxsync ui");
 });
 await step("a name from the address is cut between characters, not through an emoji", async () => {

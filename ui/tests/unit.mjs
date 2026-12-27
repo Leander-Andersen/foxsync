@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { fingerprint, fingerprintMatches, sha256 } from "../src/fingerprint.ts";
 import { diffLines, hunks, splitLines } from "../src/diff.ts";
-import { attentionCount, awayNote, calmLine, cardStates, worstState, missingKeys, problems, sortProfiles, stateInfo, tabTitle, variantState } from "../src/derive.ts";
+import { conflictTotal, attentionCount, variantRows, awayNote, calmLine, cardStates, worstState, missingKeys, problems, sortProfiles, stateInfo, tabTitle, variantState } from "../src/derive.ts";
 import { parseLog, parseLogLine } from "../src/logparse.ts";
 import { friendlyError } from "../src/errors.ts";
 import { resolveWithRetry } from "../src/resolveRetry.ts";
 import { cutText } from "../src/cut.ts";
 import { createList, pickRows } from "../src/listcore.ts";
 import { parseHash, setQuery } from "../src/store.ts";
+import { partsAt, versions } from "../src/versions.ts";
 // the reader of user lists has its own file of tests
 import "./csv.mjs";
 import { about, detailWords, who } from "../src/views/admin/auditText.ts";
@@ -104,7 +105,7 @@ t("problems: no key at all vs. missing one key vs. all good", () => {
   const o = ovWith([dev("d1", "one", ["K1"]), dev("d2", "two", []), dev("d3", "three", ["K1", "K2"])], ["K1", "K2"]);
   const ps = problems(o, undefined, 1_000_000).map((p) => p.title);
   assert.ok(ps.includes("one is missing 1 of the account's 2 encryption keys"), ps.join("|"));
-  assert.ok(ps.includes("two is approved but has no encryption key yet"));
+  assert.ok(ps.includes("two is connected but has no encryption key yet"));
   assert.ok(!ps.some((x) => x.startsWith("three")));
 });
 t("problems: local profiles that need a key this computer lacks", () => {
@@ -156,8 +157,10 @@ const layer = { head: "h", commits: 1, last_commit_at: 1000 };
 const prof = (id, name) => ({ id, name, created_at: 1, deleted_at: null, layers: { common: layer, firefox: layer, waterfox: { head: null, commits: 0 } } });
 t("status labels say what is going on and carry a tooltip", () => {
   assert.equal(stateInfo(variant({ pending_remote: true, in_use: true }), "pending").label, "Waiting for browser to close");
-  assert.equal(stateInfo(variant({ pending_remote: true }), "pending").label, "Changes waiting to apply");
-  assert.equal(stateInfo(variant(), variantState(variant({ last_push_at: null }))).label, "Not uploaded yet");
+  assert.equal(stateInfo(variant({ pending_remote: true }), "pending").label, "Waiting for the latest changes");
+  assert.equal(stateInfo(variant(), variantState(variant({ last_push_at: null }))).label, "Waiting for its first sync");
+  // a computer that only took over what was there has applied: it is not "never"
+  assert.equal(variantState(variant({ last_push_at: null, last_apply_at: 5 })), "synced");
   for (const st of ["conflict", "guard", "pending", "never", "open", "synced"]) {
     const i = stateInfo(variant(), st);
     assert.ok(i.tip.length > 20 && i.label.length > 3 && !["ok", "error", "pending"].includes(i.label.toLowerCase()), st);
@@ -199,13 +202,52 @@ t("sync log lines become table rows; problems are warn and error", () => {
   assert.equal(rows[0].raw, b.raw); // newest first
 });
 
-t("overview calm line: 'in sync' only when no computer has changes waiting", () => {
-  const row = (state) => ({ device: {}, v: {}, state });
-  assert.equal(calmLine([[row("synced"), row("open")]]).title, "Everything is in sync.");
-  const w = calmLine([[row("synced")], [row("open"), row("pending")]]);
-  assert.equal(w.title, "No conflicts.");
-  assert.ok(!w.text.includes("nothing waiting"));
+t("overview calm line: 'in sync' only when every card is fine", () => {
+  assert.equal(calmLine(["ok", "ok"]).title, "Everything is in sync.");
+  assert.equal(calmLine(["ok", "info", "ok"]).title, "2 of 3 profiles are up to date.");
+  assert.equal(calmLine(["warn"]).title, "0 of 1 profile is up to date.");
 });
+
+// B5: the state must be true with one computer changing, others on, off, never synced
+{
+  const T = 10_000_000, MIN = 60_000;
+  const head = (by, at) => ({ head: "h", commits: 2, last_commit_at: at, last_commit_device_id: by });
+  const profile = (by, at) => ({ id: "P", name: "Work", created_at: 1, deleted_at: null, layers: { common: head(by, at), firefox: head("d0", 1000), waterfox: { head: null, commits: 0 } } });
+  const pc = (i, v) => ({ ...dev("d" + i, "pc" + i, ["K"]), variants: [variant({ last_push_at: null, last_apply_at: 1000, reported_at: T, ...v })] });
+  const see = (devices, p) => {
+    const o = ovWith(devices, ["K"], { profiles: [p] });
+    o.devices.forEach((d) => d.variants.forEach((v) => (v.profile_id = "P")));
+    const rows = variantRows(o, "P");
+    return { label: cardStates(rows, p, { now: T }).map((h) => h.label).join("|"), level: cardStates(rows, p, { now: T })[0].level, attention: attentionCount(o), problems: problems(o, undefined, T).length };
+  };
+  t("two computers, one changes something: up to date once the other has it, else waiting for it by name", () => {
+    const p = profile("d0", T - 10 * MIN);
+    // the other applied after the change and reported
+    assert.equal(see([pc(0, { last_push_at: T - 10 * MIN }), pc(1, { last_apply_at: T - 9 * MIN })], p).label, "Up to date");
+    // it never changed anything itself: still up to date (was "A computer has not uploaded yet")
+    assert.equal(see([pc(0, {}), pc(1, {})], profile("d0", 1000)).label, "Up to date");
+    // switched off since before the change: its old report says nothing waits
+    const off = see([pc(0, { last_push_at: T - 10 * MIN }), pc(1, { reported_at: T - 60 * MIN })], p);
+    assert.deepEqual(off, { label: "Waiting for pc1", level: "info", attention: 0, problems: 0 });
+    // reported just after the change, from a list read before it
+    assert.equal(see([pc(0, {}), pc(1, { reported_at: T - 10 * MIN + 20_000 })], p).label, "Waiting for pc1");
+    // the same moment, but it has applied since
+    assert.equal(see([pc(0, {}), pc(1, { reported_at: T - 10 * MIN + 20_000, last_apply_at: T - 10 * MIN + 10_000 })], p).label, "Up to date");
+  });
+  t("six computers, one changes something: only those that lack it are waited for", () => {
+    const p = profile("d0", T - 10 * MIN);
+    const all = [pc(0, { last_push_at: T - 10 * MIN }), pc(1, {}), pc(2, {}), pc(3, {}), pc(4, {}), pc(5, {})];
+    assert.equal(see(all, p).label, "Up to date");
+    all[2] = pc(2, { reported_at: T - 60 * MIN });
+    all[4] = pc(4, { pending_remote: true, in_use: true });
+    all[5] = pc(5, { last_apply_at: null });
+    assert.equal(see(all, p).label, "Waiting for 3 computers");
+    assert.equal(see([all[0], all[5]], p).label, "Waiting for pc5's first sync");
+  });
+  t("no computer at all is never 'up to date'", () => {
+    assert.equal(see([], profile("d0", 1000)).label, "No computer syncs it");
+  });
+}
 
 // the first layer's resolve moves the second layer's head: the pick is retried once on the fresh snapshot
 {
@@ -234,7 +276,7 @@ t("worstState: the worst over all computers, for every pair of states", () => {
   const v = { conflicts: { conflicts: 1 }, guard: { guard: { flagged: true } }, pending: { pending_remote: true }, never: { last_push_at: null }, open: { in_use: true }, synced: {} };
   const row = (state, id) => ({ device: dev(id), v: { conflicts: 0, guard: null, pending_remote: false, in_use: false, last_push_at: 1, ...v[state === "conflict" ? "conflicts" : state] }, state });
   const rank = ["conflict", "guard", "pending", "never", "open", "synced"];
-  const want = { conflict: "Conflict on", guard: "Opened in the wrong browser", pending: "Changes waiting to apply", never: "A computer has not uploaded yet", open: "In sync", synced: "In sync" };
+  const want = { conflict: "Conflict on", guard: "Opened in the wrong browser", pending: "Waiting for", never: "Waiting for", open: "Up to date", synced: "Up to date" };
   for (const a of rank)
     for (const b of rank) {
       const worst = rank[Math.min(rank.indexOf(a), rank.indexOf(b))];
@@ -249,7 +291,7 @@ t("worstState: the worst over all computers, for every pair of states", () => {
   assert.equal(worstState([row("synced", "d1")], p, { paused: "here", now }).label, "Paused on this computer");
   assert.equal(worstState([row("synced", "d1")], p, { unlinked: true, now }).label, "Not linked on this computer");
   // no computers
-  assert.equal(worstState([], p, { now }).label, "No computer reports it");
+  assert.equal(worstState([], p, { now }).label, "No computer syncs it");
   assert.equal(worstState([], { id: "p", name: "Work", layers: { common: { head: null } } }, { now }).label, "Nothing uploaded yet");
 });
 
@@ -259,7 +301,7 @@ t("a computer that is away is no problem unless every computer of the profile is
   const row = (id, days = 0, conflicts = 0) => ({ device: { id, name: id, last_seen_at: now - days * 86_400_000 }, v: { conflicts, last_push_at: 1 }, state: conflicts ? "conflict" : "synced" });
   const labels = (rows) => cardStates(rows, p, { now }).map((h) => h.label);
   // away only
-  assert.deepEqual(labels([row("a", 21), row("b")]), ["In sync"]);
+  assert.deepEqual(labels([row("a", 21), row("b")]), ["Up to date"]);
   assert.equal(awayNote([row("a", 21), row("b")], now), "1 computer away for 21 days");
   assert.equal(awayNote([row("a", 21), row("b", 30), row("c")], now), "2 computers away");
   assert.equal(awayNote([row("a"), row("b")], now), null);
@@ -376,6 +418,42 @@ t("audit lines are read in words, with names instead of ids", () => {
   assert.equal(about(line({})).text, "No longer exists …9G5FAV");
   assert.equal(about(line({ action: "key.self_register" })).text, "Encryption key …9G5FAV");
   assert.equal(about(line({ target: null })).text, "");
+});
+
+// H2: one list of earlier versions, and what "Bring this version back" takes of each layer
+const sn = (id, at, device) => ({ id, created_at: at, device_id: device, device_name: device });
+t("versions: parts saved within a minute by one computer are one version; others are their own", () => {
+  const l = {
+    common: { items: [sn("c3", 500_000, "a"), sn("c2", 300_000, "b"), sn("c1", 100_000, "a")], more: false },
+    firefox: { items: [sn("f2", 490_000, "a"), sn("f1", 299_000, "a")], more: false },
+  };
+  const r = versions(l);
+  assert.deepEqual(r.list.map((v) => v.parts.map((p) => p.s.id)), [["c3", "f2"], ["c2"], ["f1"], ["c1"]]);
+  assert.equal(r.more, false);
+});
+t("versions: layers saved at different times; the older layer's newest version goes back with it", () => {
+  const l = {
+    common: { items: [sn("c2", 500_000, "a"), sn("c1", 100_000, "a")], more: false },
+    firefox: { items: [sn("f1", 200_000, "a")], more: false },
+  };
+  assert.deepEqual(partsAt(l, 500_000).parts.map((p) => p.s.id), ["c2", "f1"]);
+  // before firefox had anything: it stays as it is
+  assert.deepEqual(partsAt(l, 100_000), { parts: [{ layer: "common", s: l.common.items[1] }], kept: ["firefox"] });
+});
+t("versions: the list stops where a layer's older ones are not loaded", () => {
+  const l = {
+    common: { items: [sn("c2", 500_000, "a"), sn("c1", 400_000, "a")], more: true },
+    firefox: { items: [sn("f1", 100_000, "a")], more: false },
+  };
+  const r = versions(l);
+  assert.deepEqual(r.list.map((v) => v.at), [500_000, 400_000]);
+  assert.equal(r.more, true);
+  assert.deepEqual(partsAt(l, 300_000).kept, []);
+});
+
+t("conflicts are counted by profile, not by computer", () => {
+  const dev = (id, a, b) => ({ id, revoked_at: null, variants: [{ profile_id: "p", conflicts: a }, { profile_id: "q", conflicts: b }] });
+  assert.equal(conflictTotal({ devices: [dev("1", 3, 0), dev("2", 3, 1)] }), 4);
 });
 
 console.log(`${n} unit tests passed`);

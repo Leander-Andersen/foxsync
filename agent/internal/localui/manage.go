@@ -170,6 +170,14 @@ func (s *Server) manageRoutes(mux *http.ServeMux) {
 		p("Making that version current")
 		return e.MakeCurrent(ctx, in.Profile, in.Layer, in.Snapshot)
 	})
+	type bringBackIn struct {
+		Profile string `json:"profile"` // synced profile id
+		At      int64  `json:"at"`      // the moment to go back to (server time of a version)
+	}
+	post(s, mux, "/local-api/bring-back", "bring-back", func(ctx context.Context, e *engine.Engine, r *http.Request, in bringBackIn, p progress) (any, error) {
+		p("Bringing that version back")
+		return e.BringBack(ctx, in.Profile, in.At)
+	})
 	post(s, mux, "/local-api/trash/restore", "trash-restore", func(ctx context.Context, e *engine.Engine, r *http.Request, in restoreIn, p progress) (any, error) {
 		p("Restoring " + in.Entry)
 		res, err := e.RestoreTrash(ctx, in.Entry) // matches the entry names foxsync's own trash lists only

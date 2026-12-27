@@ -15,6 +15,7 @@
 .pflag svg { width: 16px; height: 16px; flex: none; }
 .pflag.warn { color: var(--warn); }
 .pflag.bad { color: var(--bad); }
+.pflag.info { color: var(--muted); }
 .paway.below { flex-basis: 100%; }
 .pcard .pmeta { display: grid; grid-template-columns: 10rem 7rem 8rem; gap: var(--s3); align-items: center; font-size: var(--fs-sm); color: var(--muted); }
 .pcard .pfams { display: flex; flex-wrap: wrap; gap: 0 var(--s2); }
