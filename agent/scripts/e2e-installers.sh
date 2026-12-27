@@ -168,6 +168,18 @@ case "$(readlink /proc/$PID/exe 2>/dev/null)" in "$SCR"/*) kill -TERM $PID ;; es
 mkdir -p $HOMEP/.local/bin && printf '#!/bin/sh\necho "own $*"\n' > $HOMEP/.local/bin/foxsync && chmod 755 $HOMEP/.local/bin/foxsync
 check "with an own copy, the menu entry goes to it" test "$(starter $(exec_of foxsync.desktop))" = "own gui"
 check "so does the link" test "$(starter link foxsync://connect/sync.example.org)" = "own link foxsync://connect/sync.example.org"
+# the released 0.12 only prints its help when started without a command (the Windows Start menu entry starts it so)
+if git -C "$REPO" rev-parse -q --verify v0.12.0-b.7 >/dev/null; then
+  mkdir -p $SCR/b7 && git -C "$REPO" archive v0.12.0-b.7 agent | tar -x -C $SCR/b7
+  rm -f $HOMEP/.local/bin/foxsync   # go build does not write over a script
+  check "the released 0.12.0-b.7 builds" rel_build 0.12.0-b.7 $HOMEP/.local/bin/foxsync $SCR/b7/agent
+  starter >$SCR/b7.out
+  check "started without a command, the starter opens the window of an own 0.12.0-b.7" grep -q 'http://127.0.0.1:[0-9]*/#c=' $SCR/b7.out
+  PID=$(python3 -I -c "import json;print(json.load(open('$HOMEP/.local/share/foxsync/ui-session.json'))['pid'])" 2>/dev/null)
+  case "$(readlink /proc/$PID/exe 2>/dev/null)" in "$SCR"/*) kill -TERM $PID ;; esac
+else
+  echo "  NOTE: no tag v0.12.0-b.7 here, not tried with the released program"
+fi
 check "version stays the starter's" bash -c "FOXSYNC_HOME=$HOMEP $X/usr/bin/foxsync version | grep -q '^foxsync '"
 
 echo "##### the MSI test for a Windows computer (not run here)"

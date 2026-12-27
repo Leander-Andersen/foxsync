@@ -265,6 +265,7 @@ func repairStart(st *state.State, out io.Writer) {
 	if cfg, err := st.LoadConfig(); err != nil || cfg.DeviceID == "" {
 		return
 	}
+	ensureMenu(st, out)
 	entries, err := desktop.Ensure(st.Env, exePath, service.OptOut(st.Env, "desktop"))
 	if err != nil {
 		fmt.Fprintf(out, "could not put the login entry back: %v\n", err)

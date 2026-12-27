@@ -303,6 +303,15 @@ $s = New-Object -ComObject WScript.Shell
         if any(l.split()[0] == pid for l in self.processes()["other"]):
             self.L.sh(["taskkill", "/F", "/PID", pid])
 
+    def restart_daemon(self):
+        """What the next sign-in does: the background sync starts again."""
+        L = self.L
+        for proc in L.daemons():
+            L.sh(["taskkill", "/F", "/PID", proc[0]])
+        L.start_task(L.task_name())
+        L.until(30, L.daemons)
+        time.sleep(5)
+
     def own_update(self):
         rc, out = self.L.sh([self.L.EXE, "update"], timeout=180)
         return self.L.version(), "%s %s" % (rc, out[-300:])
@@ -503,11 +512,12 @@ def run_over(w, folder, watch=180):
             p = w.processes()
             check(how + ": the same daemon and tray, no second one", same(p), "%s != %s" % (p, procs))
 
-        def opens(how):
+        original = [x for x in menu if not x["machine"]]
+
+        def opens(how, own_entries, says):
             entries = w.start_menu()
             mach = [x for x in entries if x["machine"]]
-            check(how + ": the own Start menu entry stays, the MSI adds one",
-                  len(mach) == 1 and [x for x in entries if not x["machine"]] == [x for x in menu if not x["machine"]], entries)
+            check(how + ": " + says, len(mach) == 1 and [x for x in entries if not x["machine"]] == own_entries, entries)
             if len(mach) != 1:
                 return
             s = w.open_entry(mach[0])
@@ -525,7 +535,7 @@ def run_over(w, folder, watch=180):
         check("no server address in the registry", "ServerUrl" not in m["values"], m["values"])
         kept("after the MSI")
         print("  NOTE Start menu now: %s" % json.dumps(w.start_menu()), flush=True)
-        opens("own %s" % old)
+        opens("own %s" % old, original, "the old copy keeps its Start menu entry beside the MSI's")
         rc, out = w.msiexec(["/i", msi(last), "SERVER=" + OTHER], log("over-server"), ui="/qb")
         check("the next MSI with SERVER of another address", rc == 0, "msiexec %s" % rc)
         check("the registry has that address", w.machine(e["upgrade_code"])["values"].get("ServerUrl") == OTHER)
@@ -539,16 +549,17 @@ def run_over(w, folder, watch=180):
             time.sleep(5)
             w.start_background()
             mine, procs, menu = w.settings(), w.processes(), w.start_menu()
-            opens("own %s, another SERVER" % last["version"])
+            opens("own %s, another SERVER" % last["version"], [], "one Start menu entry, the MSI's")
             kept("own %s" % last["version"])
 
         rc, out = w.msiexec(["/x", last["product"]], log("over-uninstall"), ui="/qb")
         check("msiexec /x", rc == 0, "msiexec %s" % rc)
         check("nothing of the MSI is left", nothing(w.machine(e["upgrade_code"])))
         kept("after msiexec /x")
+        w.restart_daemon()
         entries = w.start_menu()
-        check("the own copy still has its Start menu entry, the only one left",
-              entries == [x for x in menu if not x["machine"]] and len(entries) == 1, entries)
+        check("at the next start of the background sync the own Start menu entry is back, the only one",
+              entries == original and len(entries) == 1, entries)
         time.sleep(watch)
         defender_quiet(w, since, "from start to %d s after the end" % watch)
     finally:

@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -190,7 +191,8 @@ usage: foxsync <command> [flags]
   doctor [--json] [--profile <profile>]
                                       is foxsync on this computer syncing correctly? Checks the installation, the
                                       server and account, the linked profiles, the sync state of every layer and the
-                                      conflicts, and says what to do about each problem. Changes nothing. Exit status:
+                                      conflicts, and says what to do about each problem. Changes nothing, except that a missing
+                                      or doubled menu entry is put right. Exit status:
                                       0 everything fine, 1 warnings only, 2 something is wrong
   diagnostics [on|off|show]           whether your account sends diagnostics (which step failed, how often; never
                                       names, paths or messages); show: the last events exactly as they were sent
@@ -1460,6 +1462,7 @@ func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, p
 		o.PollEvery = pollEvery
 	}
 	defer diag.For(st).Started()()
+	ensureMenu(st, errw)
 	return daemon.New(st, o).Run(ctx)
 }
 
@@ -1621,10 +1624,25 @@ func enableService(st *state.State) error {
 	return err
 }
 
+// ensureMenu keeps one foxsync in the menu (desktop.Menu). On Windows only the installed copy owns the shortcut.
+func ensureMenu(st *state.State, log io.Writer) {
+	if autoRepairOff() || runtime.GOOS == "windows" && !strings.EqualFold(filepath.Dir(exePath), filepath.Clean(installDir(st.Env))) {
+		return
+	}
+	done, err := desktop.Menu(st.Env, exePath, service.OptOut(st.Env, "desktop"))
+	if err != nil {
+		fmt.Fprintf(log, "menu entry: %v\n", err)
+	}
+	for _, d := range done {
+		fmt.Fprintln(log, "menu entry:", d)
+	}
+}
+
 func ensureDesktop(st *state.State, log io.Writer) {
 	if autoRepairOff() {
 		return
 	}
+	ensureMenu(st, log)
 	if _, err := desktop.Ensure(st.Env, exePath, service.OptOut(st.Env, "desktop")); err != nil {
 		fmt.Fprintf(log, "desktop: %v\n", err)
 	}

@@ -122,6 +122,13 @@ It does **not** cover the import table, which is loaded before `main` (ours name
 load with its own search flags or a full path. `check-windows.py --setup` puts copies of Windows' DLLs beside the setup
 file and reads which modules the window loaded (`scripts/windows/dllprobe.py`).
 
+**One menu entry.** Where a foxsync for the whole computer has its entry (the MSI's Start menu shortcut, the `.deb`'s
+application-menu entry, each with its program and marker), a person's own foxsync (0.13 or newer) takes its own entry
+away, after noting that in its data folder; it puts it back once the computer's one is gone. It looks when the
+background sync starts, at the tray's and the page server's repairs, after an update, in a repair by setup and in
+`foxsync doctor`. Without the note no entry is removed; on Linux only an unchanged one. A starter that hands over to
+an own foxsync older than 0.13 without a command passes `gui`, as 0.12 then only prints its help.
+
 ### 102.3 Windows, companies
 
 **An MSI for the whole computer, not per user.** Intune takes both, but a per-user MSI would own files the updater

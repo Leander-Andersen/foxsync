@@ -179,7 +179,7 @@ func RemoveInstall(_ paths.Env, exe string, dry bool) ([]string, error) {
 
 // AddInstall registers what a person's own install needs besides the login entry and the Apps entry: the program folder
 // in this user's PATH and the Start Menu shortcut. Under FOXSYNC_HOME nothing of the real account is touched.
-func AddInstall(exe string) error {
+func AddInstall(env paths.Env, exe string) error {
 	if !runKeyAllowed() {
 		return nil
 	}
@@ -187,9 +187,16 @@ func AddInstall(exe string) error {
 	if err := addToPath(filepath.Dir(exe)); err != nil {
 		errs = append(errs, fmt.Errorf("PATH: %w", err))
 	}
-	programs, err := windows.KnownFolderPath(windows.FOLDERID_Programs, 0)
-	if err == nil {
-		err = writeShortcut(filepath.Join(programs, "foxsync.lnk"), platform.BackgroundExe(exe), "gui", filepath.Dir(exe))
+	var err error
+	if starterEntry() { // one entry only: the computer's one stays
+		_, err = Menu(env, exe, false)
+		if err == nil {
+			err = note(env, filepath.Join(env.DataDir, starterMarker))
+		}
+	} else {
+		if err = writeMenuEntry(env, exe); err == nil {
+			_ = os.Remove(filepath.Join(env.DataDir, starterMarker))
+		}
 	}
 	if err != nil {
 		errs = append(errs, fmt.Errorf("Start menu: %w", err))

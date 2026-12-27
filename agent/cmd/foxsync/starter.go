@@ -48,6 +48,9 @@ func handOver(args []string) (code int, handed bool) {
 	if own == "" {
 		return 0, false
 	}
+	if len(args) == 0 && !knowsLink(release.InstalledVersion(own)) {
+		args = []string{"gui"} // foxsync 0.12 started without a command only prints its help: the menu entry would do nothing
+	}
 	if len(args) > 0 && args[0] == "link" {
 		if v := release.InstalledVersion(own); v != "" && !knowsLink(v) {
 			if !linkToItsOwnServer(args[1:]) {

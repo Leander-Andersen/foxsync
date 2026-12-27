@@ -143,7 +143,7 @@ func install(ctx context.Context, st *state.State, origin string, log func(strin
 		Off: func(step string) bool {
 			return service.OptOut(st.Env, map[string]string{"install-service": "service", "install-desktop": "desktop"}[step])
 		},
-		Register: func(dir string) error { return desktop.AddInstall(filepath.Join(dir, "foxsync.exe")) },
+		Register: func(dir string) error { return desktop.AddInstall(st.Env, filepath.Join(dir, "foxsync.exe")) },
 		Run:      func(ctx context.Context, exe string, args ...string) error { return setupRun(ctx, nil, exe, args...) },
 		Log:      log})
 }

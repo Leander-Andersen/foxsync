@@ -156,3 +156,23 @@ func TestGuiAskSavesNothing(t *testing.T) {
 		}
 	}
 }
+
+// foxsync 0.12 only prints its help when started without a command: the starter opens its page instead.
+func TestStarterOpensTheWindowOfAnOldOwnCopy(t *testing.T) {
+	if runtime.GOOS == "windows" || platform.Elevated() {
+		t.Skip("a shell script as the own copy; root is never handed over")
+	}
+	fakeStarter(t)
+	home := t.TempDir()
+	t.Setenv("FOXSYNC_HOME", home)
+	ran := filepath.Join(t.TempDir(), "ran")
+	for version, want := range map[string]string{"0.12.0-b.7": "gui\n", "0.13.0-b.1": "\n"} {
+		ownCopy(t, home, "#!/bin/sh\n[ \"$1\" = version ] && { echo 'foxsync "+version+" (x)'; exit 0; }\necho \"$@\" > "+ran+"\n")
+		if _, handed := handOver(nil); !handed {
+			t.Fatal(version, "not handed over")
+		}
+		if got, err := os.ReadFile(ran); err != nil || string(got) != want {
+			t.Fatalf("%s was started with %q, want %q (%v)", version, got, want, err)
+		}
+	}
+}

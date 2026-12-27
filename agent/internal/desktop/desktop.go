@@ -248,8 +248,19 @@ func Install(env paths.Env, exe string, dry bool) ([]string, error) {
 	if err := write(linkEntryPath(env), []byte(LinkEntryText(exe))); err != nil {
 		return done, err
 	}
-	if err := write(appEntryPath(env), []byte(AppEntryText(exe))); err != nil {
-		return done, err
+	marker := filepath.Join(env.DataDir, starterMarker)
+	switch {
+	case !starterEntry():
+		if err := write(appEntryPath(env), []byte(AppEntryText(exe))); err != nil {
+			return done, err
+		}
+		if !dry {
+			_ = os.Remove(marker)
+		}
+	case !dry: // the computer's entry is there (Menu): noted, so that ours comes when that one goes
+		if err := note(env, marker); err != nil {
+			return done, err
+		}
 	}
 	if err := write(trayAutostartPath(env), []byte(TrayAutostartText(exe))); err != nil {
 		return done, err
@@ -278,10 +289,11 @@ func Ensure(env paths.Env, exe string, optedOut bool) ([]string, error) {
 		}
 		return Install(env, exe, false)
 	}
-	if _, err := os.Lstat(appEntryPath(env)); err == nil {
-		if _, err := os.Lstat(linkEntryPath(env)); err == nil {
-			return nil, nil
-		}
+	_, appErr := os.Lstat(appEntryPath(env))
+	if _, err := os.Lstat(linkEntryPath(env)); err == nil && (appErr == nil || starterEntry()) {
+		return nil, nil
+	}
+	if appErr == nil {
 		// installed by a version that did not know the link: only that is added, a hand-edited menu entry stays
 		if err := checkExe(exe); err != nil {
 			return nil, err
