@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"unicode/utf16"
@@ -30,6 +31,13 @@ var (
 	procFindWindow    = user32.NewProc("FindWindowW")
 	procSetForeground = user32.NewProc("SetForegroundWindow")
 	procShowWindow    = user32.NewProc("ShowWindow")
+	procSendDlgItem   = user32.NewProc("SendDlgItemMessageW")
+	procSend          = user32.NewProc("SendMessageW")
+
+	gdi32            = windows.NewLazySystemDLL("gdi32.dll")
+	procGetObject    = gdi32.NewProc("GetObjectW")
+	procCreateFont   = gdi32.NewProc("CreateFontIndirectW")
+	procDeleteObject = gdi32.NewProc("DeleteObject")
 )
 
 // The controls, by id (IDOK and IDCANCEL are Windows' own).
@@ -42,12 +50,16 @@ const (
 	idNote     = 103
 	idProgress = 104
 	idOpen     = 105
+	idDomain   = 106
 )
 
 const (
 	wmClose      = 0x0010
 	wmInitDialog = 0x0110
 	wmCommand    = 0x0111
+	wmSetFont    = 0x0030
+	wmGetFont    = 0x0031
+	dmSetDefID   = 0x0401
 	wmProgress   = 0x8000 // a line of progress is waiting
 	wmFinished   = 0x8001 // the installation ended
 )
@@ -73,6 +85,8 @@ type dialog struct {
 	origin string
 	cancel context.CancelFunc
 	done   chan struct{} // closed when the running installation ended
+	over   bool          // nothing more to install: only Close
+	font   uintptr       // the large one of the domain
 }
 
 // Show runs the window until it is closed. A second start brings the first window to the front instead.
@@ -98,6 +112,9 @@ func Show(w Window, a Actions) error {
 	tmpl := template(w)
 	r, _, e := procDialogBox.Call(0, uintptr(unsafe.Pointer(&tmpl[0])), 0, syscall.NewCallback(d.proc), 0)
 	runtime.KeepAlive(tmpl)
+	if d.font != 0 {
+		_, _, _ = procDeleteObject.Call(d.font)
+	}
 	if d.done != nil { // let a cancelled download clean up after itself
 		<-d.done
 	}
@@ -146,7 +163,9 @@ func (d *dialog) post(msg uintptr) { _, _, _ = procPostMessage.Call(d.hwnd, msg,
 func (d *dialog) busy(on bool) {
 	d.enable(idInstall, !on)
 	d.enable(idOpen, !on)
-	d.enable(idAddress, !on && d.w.Editable)
+	if d.w.Editable {
+		d.enable(idAddress, !on)
+	}
 }
 
 func (d *dialog) install() {
@@ -156,7 +175,9 @@ func (d *dialog) install() {
 		return
 	}
 	d.origin, d.done = origin, make(chan struct{})
-	d.set(idAddress, Shown(origin)) // what is contacted is what is on the screen
+	if d.w.Editable {
+		d.set(idAddress, Shown(origin)) // what is contacted is what is on the screen
+	}
 	d.busy(true)
 	ctx, cancel := context.WithCancel(context.Background())
 	d.cancel = cancel
@@ -181,8 +202,17 @@ func (d *dialog) proc(hwnd, msg, wparam, _ uintptr) uintptr {
 	d.hwnd = hwnd
 	switch msg {
 	case wmInitDialog:
-		d.set(idAddress, d.w.Address)
-		d.enable(idAddress, d.w.Editable)
+		if d.w.Editable {
+			d.set(idAddress, d.w.Address)
+		} else {
+			d.set(idAddress, Wrap(d.w.Address, lineWidth))
+		}
+		if d.w.Domain != "" {
+			d.enlarge(idDomain)
+		}
+		if d.w.Website { // Enter is Cancel
+			_, _, _ = procSend.Call(hwnd, dmSetDefID, idCancel, 0)
+		}
 		if windowShown != nil {
 			windowShown(hwnd)
 		}
@@ -190,7 +220,7 @@ func (d *dialog) proc(hwnd, msg, wparam, _ uintptr) uintptr {
 	case wmCommand:
 		switch wparam & 0xffff {
 		case idInstall:
-			if d.w.Install != "" {
+			if d.w.Install != "" && !d.over {
 				d.install()
 			} else if d.w.Open { // the default button of a window that only offers Open
 				d.open()
@@ -226,6 +256,16 @@ func (d *dialog) proc(hwnd, msg, wparam, _ uintptr) uintptr {
 		}
 		d.set(idProgress, PlainError(err, d.origin))
 		d.busy(false)
+		var older *OlderError
+		var said Notice
+		switch {
+		case errors.As(err, &older):
+			d.set(idProgress, older.Error()+" Press the button again to install it.")
+		case errors.As(err, &said): // done, with something to read
+			d.over = true
+			d.enable(idInstall, false)
+			d.set(idCancel, "Close")
+		}
 		return 1
 	}
 	return 0
@@ -239,6 +279,29 @@ func (d *dialog) open() {
 	d.end()
 }
 
+// enlarge writes a control in bold letters half as large again.
+func (d *dialog) enlarge(id int) {
+	var lf struct {
+		Height, Width, Escapement, Orientation, Weight int32
+		Rest                                           [8]byte
+		Face                                           [32]uint16
+	}
+	f, _, _ := procSend.Call(d.hwnd, wmGetFont, 0, 0)
+	if f == 0 {
+		return
+	}
+	if n, _, _ := procGetObject.Call(f, unsafe.Sizeof(lf), uintptr(unsafe.Pointer(&lf))); n == 0 {
+		return
+	}
+	lf.Height, lf.Width, lf.Weight = lf.Height*3/2, 0, 700
+	if d.font, _, _ = procCreateFont.Call(uintptr(unsafe.Pointer(&lf))); d.font != 0 {
+		_, _, _ = procSendDlgItem.Call(d.hwnd, uintptr(id), wmSetFont, d.font, 1)
+	}
+}
+
+// lineWidth is how many characters of an address go on a line.
+const lineWidth = 46
+
 // template is the DLGTEMPLATE of the window, in dialog units, so that it grows with the font and the screen.
 func template(w Window) []byte {
 	const (
@@ -246,6 +309,7 @@ func template(w Window) []byte {
 		modalFrame, center, shellFont                     = 0x80, 0x0800, 0x48
 		border, tabStop, autoScroll, defButton, noPrefix  = 0x00800000, 0x00010000, 0x80, 0x1, 0x80
 		button, edit, static                              = 0x0080, 0x0081, 0x0082
+		editStatic                                        = 0x2000
 		width                                             = 260
 	)
 	type item struct {
@@ -256,30 +320,46 @@ func template(w Window) []byte {
 		text         string
 	}
 	text := uint32(noPrefix)
+	address := item{edit, border | tabStop | autoScroll, 10, 34, width - 20, 13, idAddress, ""}
+	lines := int16(1)
+	if !w.Editable { // shown whole, on as many lines as it takes
+		lines = int16(strings.Count(Wrap(w.Address, lineWidth), "\n") + 1)
+		address = item{static, text | editStatic, 10, 34, width - 20, 9 * lines, idAddress, ""}
+	}
+	y := int16(34) + max(13, 9*lines) + 4
 	items := []item{
 		{static, text, 10, 8, width - 20, 10, idHeading, w.Heading},
 		{static, text, 10, 24, width - 20, 9, idLabel, "Address of your foxsync server"},
-		{edit, border | tabStop | autoScroll, 10, 34, width - 20, 13, idAddress, ""},
-		{static, text, 10, 51, width - 20, 36, idNote, w.Note},
-		{static, text, 10, 90, width - 20, 36, idProgress, ""},
+		address,
 	}
+	if w.Domain != "" {
+		items = append(items, item{static, text, 10, y, width - 20, 28, idDomain, "It belongs to:\r\n" + w.Domain})
+		y += 32
+	}
+	items = append(items, item{static, text, 10, y, width - 20, 45, idNote, w.Note},
+		item{static, text, 10, y + 48, width - 20, 36, idProgress, ""})
+	y += 90
 	x := int16(width - 60)
 	cancel := "Cancel"
 	if w.Install == "" {
 		cancel = "Close"
 	}
-	items = append(items, item{button, tabStop, x, 132, 50, 14, idCancel, cancel})
+	cancelStyle := uint32(tabStop)
+	if w.Website {
+		cancelStyle |= defButton
+	}
+	items = append(items, item{button, cancelStyle, x, y, 50, 14, idCancel, cancel})
 	if w.Install != "" {
 		x -= 56
 		style := uint32(tabStop)
-		if !w.Open {
+		if !w.Open && !w.Website {
 			style |= defButton
 		}
-		items = append(items, item{button, style, x, 132, 50, 14, idInstall, w.Install})
+		items = append(items, item{button, style, x, y, 50, 14, idInstall, w.Install})
 	}
 	if w.Open {
 		x -= 56
-		items = append(items, item{button, tabStop | defButton, x, 132, 50, 14, idOpen, "Open"})
+		items = append(items, item{button, tabStop | defButton, x, y, 50, 14, idOpen, "Open"})
 	}
 
 	var b []byte
@@ -293,7 +373,7 @@ func template(w Window) []byte {
 	str := func(s string) { u16(append(utf16.Encode([]rune(s)), 0)...) }
 	u32(popup | caption | sysMenu | minimize | visible | modalFrame | center | shellFont)
 	u32(0)
-	u16(uint16(len(items)), 0, 0, width, 154)
+	u16(uint16(len(items)), 0, 0, width, uint16(y+22))
 	u16(0, 0) // no menu, the dialog class
 	str(WindowTitle)
 	u16(9)

@@ -82,3 +82,6 @@ func RequestCloseFile(pid int, _ string) error { return RequestClose(pid) }
 
 // Elevated reports whether this process runs as root.
 func Elevated() bool { return os.Geteuid() == 0 }
+
+// StartedAsAdministrator is about Windows only.
+func StartedAsAdministrator() bool { return false }

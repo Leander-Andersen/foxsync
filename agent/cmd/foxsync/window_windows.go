@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -21,19 +22,26 @@ func showWindow(ctx context.Context, st *state.State, fromLink string) error {
 	}
 	exe := filepath.Join(installDir(st.Env), "foxsync.exe")
 	_, serr := os.Stat(exe)
-	s := setup.Situation{Installed: serr == nil, Policy: setup.PolicyServer(), Link: fromLink, MSI: setup.InstallerServer(),
+	s := setup.Situation{Installed: serr == nil, Broken: brokenOwn(st.Env), Policy: setup.PolicyServer(), Link: fromLink, MSI: setup.InstallerServer(),
 		FileName: setup.ServerFromFileName(filepath.Base(exePath)), Elevated: platform.Elevated()}
 	if cfg.DeviceID != "" {
 		s.Connected = cfg.Server
 	}
+	if !platform.Starter(exePath) {
+		s.Broken = "" // the setup file installs again whatever is there
+	}
+	older := ""
 	return setup.Show(setup.NewWindow(s), setup.Actions{
 		Install: func(ctx context.Context, origin string, log func(string)) error {
-			r, err := install(ctx, st, origin, log)
+			r, err := install(ctx, st, origin, log, older == origin)
 			if err != nil {
+				var o *setup.OlderError
+				if errors.As(err, &o) {
+					older = origin
+				}
 				return err
 			}
-			openInstalled(ctx, r.Exe, origin, io.Discard)
-			return nil
+			return openInstalled(ctx, r, origin, true, io.Discard)
 		},
 		Open: func() error { return setupStart(platform.BackgroundExe(exe), "gui") },
 	})

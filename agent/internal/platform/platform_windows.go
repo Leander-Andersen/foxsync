@@ -225,3 +225,12 @@ func RequestCloseFile(pid int, lockFile string) error {
 
 // Elevated reports whether this process runs with administrator rights.
 func Elevated() bool { return windows.GetCurrentProcessToken().IsElevated() }
+
+// StartedAsAdministrator: the person raised this program ("Run as administrator", an administrator's password). Not
+// true where the account has one token only (the built-in Administrator, UAC off), which starts everything this way.
+func StartedAsAdministrator() bool {
+	var kind, n uint32
+	const full = 2 // TokenElevationTypeFull
+	err := windows.GetTokenInformation(windows.GetCurrentProcessToken(), windows.TokenElevationType, (*byte)(unsafe.Pointer(&kind)), 4, &n)
+	return err == nil && kind == full
+}

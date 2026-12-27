@@ -1480,6 +1480,7 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 	if platform.Starter(exePath) { // the computer-wide program: it installs, and never removes itself
 		if notInstalled(st) {
 			opts.InstallFor = installForPage(st)
+			opts.Repair = brokenOwn(st.Env)
 		}
 	}
 	opts.Handover = func(port int) error { return handOverUI(st, *idle) }
@@ -1718,13 +1719,26 @@ func cmdShareKey(ctx context.Context, e *engine.Engine, pos []string, fingerprin
 func cmdGUI(ctx context.Context, st *state.State, args []string, out, errw io.Writer) error {
 	fs := flag.NewFlagSet("gui", flag.ContinueOnError)
 	server := fs.String("server", "", "server origin to enrol at (only used while this device is not enrolled)")
+	ask := fs.String("ask", "", "server (host[:port]) to ask about on the page first: nothing is saved or contacted before the yes")
 	noOpen := fs.Bool("no-open", false, "print the address instead of opening a browser")
 	copyLink := fs.Bool("copy", false, "copy a one-time address (valid 5 minutes) to the clipboard instead of opening a browser, to paste into another browser")
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
 	route := ""
-	if p := setup.Origin(setup.PolicyServer()); p != "" {
+	if *ask != "" {
+		origin, ok := link.Parse("foxsync://connect/" + *ask)
+		if !ok || *server != "" {
+			return usageErr("--ask takes the host of a server, and not together with --server")
+		}
+		cfg, err := st.LoadConfig()
+		if err != nil {
+			return err
+		}
+		if cfg.DeviceID == "" || setup.Origin(cfg.Server) != origin {
+			route = "/connect-to?server=" + setup.Shown(origin)
+		}
+	} else if p := setup.AdminServer(); p != "" {
 		cfg, err := st.LoadConfig()
 		if err != nil {
 			return err
@@ -1745,11 +1759,11 @@ func cmdGUI(ctx context.Context, st *state.State, args []string, out, errw io.Wr
 		if err != nil {
 			return err
 		}
-		if cfg.DeviceID != "" && cfg.Server != base.String() {
+		if cfg.DeviceID != "" && setup.Origin(cfg.Server) != setup.Origin(base.String()) {
 			route = "/settings" // where the address is changed
 			fmt.Fprintf(out, "This computer is set up with %s, not %s. The address was not changed.\nTo change it: in foxsync, Settings, Change address (or run: foxsync enroll --server %s).\n", cfg.Server, base.String(), base.String())
 		}
-		if cfg.DeviceID == "" && cfg.Server != base.String() {
+		if cfg.DeviceID == "" && setup.Origin(cfg.Server) != setup.Origin(base.String()) {
 			srv := base.String()
 			cfg.Server = srv
 			if _, err := st.UpdateConfig(func(c *state.Config) error { c.Server = srv; return nil }); err != nil {

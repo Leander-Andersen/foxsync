@@ -68,11 +68,11 @@ func TestPickTakesTheFirstUsableAddress(t *testing.T) {
 	check("https://a.example.org", FromConnected, true)
 	a.Connected = ""
 	check("https://b.example.org", FromPolicy, true)
-	a.Policy = "http://b.example.org" // unusable counts as none
+	a.Policy = "http://b.example.org"             // unusable counts as none
+	check("https://d.example.org", FromMSI, true) // an administrator's address wins over a link
+	a.MSI = "ftp://d.example.org"
 	check("https://c.example.org", FromLink, false)
 	a.Link = "https://user:pw@c.example.org"
-	check("https://d.example.org", FromMSI, false)
-	a.MSI = "ftp://d.example.org"
 	check("https://e.example.org", FromFileName, false)
 	a.FileName = ""
 	check("", FromNothing, false)
