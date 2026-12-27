@@ -145,14 +145,10 @@ export function Invites() {
             You can close this page. The server continues.
           </Banner>
         )}
+        {top && <Unmailed page={top} state={state} onShow={() => (setQ(""), setState("unmailed"))} />}
         {top && top.failed > 0 && (
           <div class="row">
-            {top.failed} {top.failed === 1 ? "mail" : "mails"} could not be sent.{" "}
-            {state !== "failed" && (
-              <button type="button" class="btn sm" onClick={() => setState("failed")}>
-                Show them
-              </button>
-            )}
+            {top.failed} {top.failed === 1 ? "mail" : "mails"} could not be sent.
             {top.mail_ready && top.failed_again > 0 && (
               <button type="button" class="btn sm" disabled={act.busy} onClick={resendFailed}>
                 Send all failed again
@@ -171,6 +167,7 @@ export function Invites() {
               State
               <select class="input" value={state} onChange={(e) => setState((e.target as HTMLSelectElement).value)}>
                 <option value="">All</option>
+                <option value="unmailed">Has not got the mail</option>
                 {Object.entries(STATE).map(([k, [label]]) => (
                   <option key={k} value={k}>
                     {label}
@@ -262,6 +259,60 @@ function Row({ i, mailReady, onResend, onWithdraw }: { i: InviteRow; mailReady: 
         )}
       </td>
     </tr>
+  );
+}
+
+/** Who has not got the mail, in one line, with the way to see them and to copy their addresses. */
+function Unmailed({ page, state, onShow }: { page: InvitesPage; state: string; onShow: () => void }) {
+  const [addresses, setAddresses] = useState<string | null>(null);
+  const a = useAction();
+  const c = page.mail_counts;
+  const without = c ? c.failed + c.unsent : 0;
+  // what was fetched is of the moment it was asked for
+  useEffect(() => setAddresses(null), [without]);
+  if (!c || !without) return null;
+  const fetchAll = () =>
+    a.run(async () => {
+      const all: string[] = [];
+      let cursor: string | null = null;
+      do {
+        const p: InvitesPage = await adm().invitesPage({ q: "", state: "unmailed", limit: 200, cursor });
+        all.push(...p.invites.map((i) => i.email));
+        cursor = p.next_cursor;
+      } while (cursor);
+      const text = all.join("\n");
+      setAddresses(text);
+      // the button under the box copies too, where the browser refuses it here
+      await navigator.clipboard.writeText(text).then(
+        () => toast(`${all.length} ${all.length === 1 ? "address" : "addresses"} copied.`),
+        () => {},
+      );
+    });
+  return (
+    <div class="stack" data-testid="unmailed">
+      <div class="row">
+        <span>
+          {c.sent + without} invited: {c.sent} sent, {c.failed} failed, {c.unsent} not sent.
+        </span>
+        {state !== "unmailed" && (
+          <button type="button" class="btn sm" onClick={onShow}>
+            Show the {without} without mail
+          </button>
+        )}
+        <button type="button" class="btn sm" disabled={a.busy} onClick={fetchAll}>
+          {a.busy && <Spinner />} Copy their addresses
+        </button>
+      </div>
+      {a.error && <ErrorBox error={a.error} what="Could not collect the addresses" />}
+      {addresses !== null && (
+        <>
+          <textarea class="input mono addresses" readOnly rows={Math.min(without, 6)} value={addresses} aria-label="Addresses without mail" />
+          <div>
+            <CopyButton text={addresses} label="Copy addresses" />
+          </div>
+        </>
+      )}
+    </div>
   );
 }
 
