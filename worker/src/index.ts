@@ -3,7 +3,6 @@ import policySig from "../../policy/default.json.sig";
 import { verifyAccess } from "./access";
 import { publishedVersion, serveAgent } from "./agent";
 import * as B from "./bundle";
-import { diagRoutes } from "./diag/routes";
 import { cleanup as diagCleanup } from "./diag/store";
 import { authDevice, requireAccount, requireAdminUser, resolveUser, type AccountInfo, type DeviceCtx, type UserCtx } from "./auth";
 import { enrollPoll, enrollStart, tokenExchange, userDecide, userPreview } from "./enroll";
@@ -21,6 +20,7 @@ import { register as auditRoutes } from "./routes/audit";
 import { register as backupRoutes } from "./routes/backup";
 import { register as deletionRoutes } from "./routes/deletion";
 import { register as deviceRoutes } from "./routes/devices";
+import { register as diagRoutes } from "./routes/diag";
 import { register as inviteRoutes } from "./routes/invites";
 import { register as mailRoutes } from "./routes/mail";
 import type { Add, Params, Route } from "./routes/types";
@@ -140,8 +140,7 @@ deviceRoutes(add);
 auditRoutes(add);
 mailRoutes(add);
 inviteRoutes(add);
-
-diagRoutes(add); // the diagnostics module (DESIGN section 101); 404 without the DIAG_DB binding
+diagRoutes(add);
 
 function userCode(body: Record<string, unknown>): string {
   if (typeof body.user_code !== "string") throw new HttpError(400, "invalid_user_code");

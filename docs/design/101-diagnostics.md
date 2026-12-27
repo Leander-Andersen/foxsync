@@ -102,7 +102,9 @@ Old computers with a new server, and new computers with a server without the mod
 
 1. `agent/internal/diag/`, `agent/internal/api/diag.go`, `engine/diag.go`, `daemon/diag.go`, `localui/diag.go`,
    `cmd/foxsync/diag.go`, `agent/scripts/e2e-diagnostics.sh`; the compiler then names every call (one line each).
-2. `worker/src/diag/`, `worker/test/workers/diag{,-limits}.test.ts` and the calls in `index.ts`, `admin.ts`, `auth.ts`;
+2. `worker/src/diag/`, `worker/src/routes/diag.ts`, `worker/test/workers/diag{,-limits}.test.ts` and the calls in `index.ts`,
+   `accountsAdmin.ts`, `auth.ts`, `devicesAdmin.ts`, `accountDelete.ts`, their `diag.*` actions in `auditActions.ts`;
    `DIAG_DB` in `env.d.ts`, `wrangler.toml`, `vitest.config.ts`.
-3. `ui/src/diagApi.ts`, `ui/src/views/Diagnostics.tsx` and their uses in `Setup`, `Overview`, `Settings`, `Admin`.
+3. `ui/src/diagApi.ts`, `ui/src/views/Diagnostics.tsx`, `views/admin/Diagnostics.tsx`, `ui/src/diagWords.ts` and their uses in
+   `Setup`, `Overview`, `Settings`, `views/admin/index.tsx`.
 4. Delete the `foxsync-diag` database. Computers that still have the module get 404 and stay quiet.
