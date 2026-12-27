@@ -29,6 +29,15 @@ variants. Layers are `common` plus one native layer per browser (`chromium`, `ch
   Firefox manifest over a Chromium head. The web app lists every profile. (A build made without a version, such as a plain
   `make build`, counts as unknown; the e2e scenario builds its agent with `-X main.version=0.11.0-e2e`.)
 
+Opera and Opera GX (ids `opera`, `operagx`, own layers; no migration, 0018 removed the lists from the database). Linux data
+folders `.config/opera` and `.config/opera-gx` (Flatpak `com.opera.Opera`, `com.opera.opera-gx`; Snap), an ordinary
+Chromium layout with `Default`. Snaps keep their data under `~/snap/<name>/current/.config` (Brave's also: `common`,
+Chromium's: `common/chromium`). Opera's "Other bookmarks" is `custom_root.userRoot` and syncs as the others' "other";
+speed dials, unsorted bookmarks, pinboards and trash stay on their computer, written back as found, and count in the
+checksum. foxsync makes no further Opera profiles. A browser that is installed but yields no profile is named in
+`foxsync profiles` and on the page. An older server refuses the new layers; the agent says so and leaves them out of
+its report. Seen on Linux: Opera 142; Opera GX's layout only; Snaps from the packages, not run.
+
 ### 53.2 Discovery and "browser running"
 
 - User-data directories (relative to home): Chromium `.config/chromium`, `.var/app/org.chromium.Chromium/config/chromium`,

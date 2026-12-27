@@ -1,8 +1,10 @@
-/** A browser. The Firefox family is firefox + waterfox, the Chromium family chromium, chrome, brave, vivaldi, edge (DESIGN section 53). */
-export type Family = "firefox" | "waterfox" | "chromium" | "chrome" | "brave" | "vivaldi" | "edge";
+/** A browser. The Firefox family is firefox + waterfox, the Chromium family chromium, chrome, brave, vivaldi, edge, opera, operagx (DESIGN section 53). */
+export type Family = "firefox" | "waterfox" | "chromium" | "chrome" | "brave" | "vivaldi" | "edge" | "opera" | "operagx";
 export type Layer = "common" | Family;
 export const GECKO_FAMILIES: Family[] = ["firefox", "waterfox"];
-export const CHROMIUM_FAMILIES: Family[] = ["chromium", "chrome", "brave", "vivaldi", "edge"];
+export const CHROMIUM_FAMILIES: Family[] = ["chromium", "chrome", "brave", "vivaldi", "edge", "opera", "operagx"];
+/** Browsers that have one profile: it can be linked, no further one made (discover.SingleProfile). */
+export const SINGLE_PROFILE: Family[] = ["opera", "operagx"];
 export const LAYERS: Layer[] = ["common", ...GECKO_FAMILIES, ...CHROMIUM_FAMILIES];
 export const FAMILIES: Family[] = [...GECKO_FAMILIES, ...CHROMIUM_FAMILIES];
 /** The browsers a synced profile can live in: its own browser family (a profile never links across families). */

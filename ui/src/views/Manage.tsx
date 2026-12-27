@@ -2,7 +2,7 @@ import { useState } from "preact/hooks";
 import { CHROMIUM_NOT_YET, familyName, isChromiumBrowser } from "../format";
 import { local, refresh, toast, useAsync } from "../store";
 import { enqueueAdd } from "../queue";
-import { FAMILIES, type Family, type JobState, LocalProfile, NewProfileResult, ProfileInfo } from "../types";
+import { FAMILIES, SINGLE_PROFILE, type Family, type JobState, LocalProfile, NewProfileResult, ProfileInfo } from "../types";
 import { Banner, ConfirmDialog, Dialog, ErrorBox, ProgressLines, Spinner, useAction } from "../ui";
 
 // Profile management dialogs of the local GUI. Every one of them has a CLI twin (DESIGN section 20):
@@ -102,7 +102,7 @@ export function NewProfileDialog({ onClose }: { onClose: () => void }) {
         <p class="small">
           Creates an empty profile that the browser lists in its profile chooser. The browser fills it the first time you start it. Nothing is synced until you sync it.
         </p>
-        <FamilyChoice value={family} onChange={(f) => (setFamily(f), setRoot(""))} />
+        <FamilyChoice options={FAMILIES.filter((f) => !SINGLE_PROFILE.includes(f))} value={family} onChange={(f) => (setFamily(f), setRoot(""))} />
         <label class="field">
           Name
           <input class="input" value={name} maxLength={100} onInput={(e) => setName((e.target as HTMLInputElement).value)} placeholder="Work" />

@@ -31,20 +31,20 @@ describe("the Chromium browser family (migration 0018)", () => {
       call("/api/profiles", { method: "POST", token: d.access, headers: NEW, json: family === undefined ? { name: "P" } : { name: "P", family } });
     expect((await jsonOf(await mk())).family).toBe("gecko");
     expect((await jsonOf(await mk("gecko"))).family).toBe("gecko");
-    expect((await mk("opera")).status).toBe(400);
+    expect((await mk("netscape")).status).toBe(400);
     const made = await jsonOf(await mk("chromium"));
     expect(made.family).toBe("chromium");
     const pid = made.id as string;
     const list = await jsonOf(await call("/api/profiles", { token: d.access, headers: NEW }));
     const p = list.profiles.find((x: any) => x.id === pid);
     expect(p.family).toBe("chromium");
-    expect(Object.keys(p.heads)).toEqual(expect.arrayContaining(["common", "firefox", "waterfox", "chromium", "chrome", "brave", "vivaldi", "edge"]));
-    for (const layer of ["common", "chromium", "chrome", "brave", "vivaldi", "edge"]) {
+    expect(Object.keys(p.heads)).toEqual(expect.arrayContaining(["common", "firefox", "waterfox", "chromium", "chrome", "brave", "vivaldi", "edge", "opera", "operagx"]));
+    for (const layer of ["common", "chromium", "chrome", "brave", "vivaldi", "edge", "opera", "operagx"]) {
       expect((await commit(d, pid, layer, null)).status).toBe(201);
     }
     // the layers of the other family are refused for this profile
     for (const layer of ["firefox", "waterfox"]) expect((await commit(d, pid, layer, null)).status).toBe(400);
-    expect((await call(`/api/profiles/${pid}/layers/opera/head`, { token: d.access })).status).toBe(400);
+    expect((await call(`/api/profiles/${pid}/layers/netscape/head`, { token: d.access })).status).toBe(400);
     const heads = (await jsonOf(await call("/api/profiles", { token: d.access, headers: NEW }))).profiles.find((x: any) => x.id === pid).heads;
     expect(heads.brave).toMatch(/^[0-9A-Z]{26}$/);
     expect(heads.firefox).toBeNull();
@@ -62,15 +62,15 @@ describe("the Chromium browser family (migration 0018)", () => {
         token: d.access,
         json: [{ profile_id: pid, family, local_name: "Default", last_push_at: null, last_apply_at: null, pending_remote: false, in_use: false, guard: null, conflicts: 0 }],
       });
-    for (const f of ["chromium", "chrome", "brave", "vivaldi", "edge", "firefox"]) expect((await put(f)).status).toBe(200);
-    expect((await put("opera")).status).toBe(400);
+    for (const f of ["chromium", "chrome", "brave", "vivaldi", "edge", "opera", "operagx", "firefox"]) expect((await put(f)).status).toBe(200);
+    expect((await put("netscape")).status).toBe(400);
   });
 
   it("a Firefox profile takes no Chromium layer; an old or unknown agent never sees or writes a Chromium profile", async () => {
     const d = await enrollDevice("mixed");
     await ensureKey(d);
     const gecko = await newProfile(d, "Fx");
-    for (const layer of ["chromium", "chrome", "brave", "vivaldi", "edge"]) expect((await commit(d, gecko, layer, null, OLD)).status).toBe(400);
+    for (const layer of ["chromium", "chrome", "brave", "vivaldi", "edge", "opera", "operagx"]) expect((await commit(d, gecko, layer, null, OLD)).status).toBe(400);
     expect((await commit(d, gecko, "firefox", null, OLD)).status).toBe(201);
     const made = await jsonOf(await call("/api/profiles", { method: "POST", token: d.access, headers: NEW, json: { name: "Cr", family: "chromium" } }));
     const cr = made.id as string;

@@ -2,7 +2,9 @@ package discover
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,7 +15,7 @@ import (
 	"foxsync/internal/platform"
 )
 
-// The Chromium family (DESIGN section 53): Chromium, Chrome, Brave, Vivaldi and Edge. A profile's "family" field in
+// The Chromium family (DESIGN section 53): Chromium, Chrome, Brave, Vivaldi, Edge, Opera and Opera GX. A profile's "family" field in
 // this package is the browser's id, like "firefox" and "waterfox" for the Gecko family; ChromiumBrowsers lists the
 // ids of the Chromium family, FamilyOf says which browser family an id belongs to.
 const (
@@ -22,6 +24,8 @@ const (
 	Brave    = "brave"
 	Vivaldi  = "vivaldi"
 	Edge     = "edge"
+	Opera    = "opera"
+	OperaGX  = "operagx"
 )
 
 // Browser families (not to be confused with the per-browser Family field of a Profile).
@@ -31,7 +35,7 @@ const (
 )
 
 // ChromiumBrowsers lists the browser ids of the Chromium family in display order.
-var ChromiumBrowsers = []string{Chromium, Chrome, Brave, Vivaldi, Edge}
+var ChromiumBrowsers = []string{Chromium, Chrome, Brave, Vivaldi, Edge, Opera, OperaGX}
 
 // IsChromium says whether a browser id belongs to the Chromium family.
 func IsChromium(browser string) bool {
@@ -71,6 +75,10 @@ func BrowserTitle(browser string) string {
 		return "Vivaldi"
 	case Edge:
 		return "Edge"
+	case Opera:
+		return "Opera"
+	case OperaGX:
+		return "Opera GX"
 	}
 	return browser
 }
@@ -87,10 +95,20 @@ func ChromiumRoots(home string, extra []Root) []Root {
 		{j(".var", "app", "com.google.Chrome", "config", "google-chrome"), Chrome},
 		{j(".config", "BraveSoftware", "Brave-Browser"), Brave},
 		{j(".var", "app", "com.brave.Browser", "config", "BraveSoftware", "Brave-Browser"), Brave},
+		// Snap: $HOME of the browser is ~/snap/<name>/<revision> ("current"); Brave's also names its common folder
+		{j("snap", "brave", "current", ".config", "BraveSoftware", "Brave-Browser"), Brave},
+		{j("snap", "brave", "common", "BraveSoftware", "Brave-Browser"), Brave},
 		{j(".config", "vivaldi"), Vivaldi},
+		{j("snap", "vivaldi", "current", ".config", "vivaldi"), Vivaldi},
 		{j(".var", "app", "com.vivaldi.Vivaldi", "config", "vivaldi"), Vivaldi},
 		{j(".config", "microsoft-edge"), Edge},
 		{j(".var", "app", "com.microsoft.Edge", "config", "microsoft-edge"), Edge},
+		{j(".config", "opera"), Opera},
+		{j(".var", "app", "com.opera.Opera", "config", "opera"), Opera},
+		{j("snap", "opera", "current", ".config", "opera"), Opera},
+		{j(".config", "opera-gx"), OperaGX},
+		{j(".var", "app", "com.opera.opera-gx", "config", "opera-gx"), OperaGX},
+		{j("snap", "opera-gx", "current", ".config", "opera-gx"), OperaGX},
 	}
 	for _, e := range extra {
 		if e.Path != "" && IsChromium(e.Family) {
@@ -98,6 +116,68 @@ func ChromiumRoots(home string, extra []Root) []Root {
 		}
 	}
 	return roots
+}
+
+// SingleProfile says whether foxsync can only link the profile a browser has, not make further ones (Opera keeps one).
+func SingleProfile(browser string) bool { return browser == Opera || browser == OperaGX }
+
+// Unreadable is a browser that is installed here in a way foxsync cannot read, for the profile list to say so.
+type Unreadable struct {
+	Browser string `json:"browser"`
+	Why     string `json:"why"`
+}
+
+// installs are the folders in the home that only exist when a browser is installed as a Snap or Flatpak.
+var installs = map[string][]struct{ how, dir string }{
+	Chromium: {{"Snap", "snap/chromium"}, {"Flatpak", ".var/app/org.chromium.Chromium"}},
+	Chrome:   {{"Flatpak", ".var/app/com.google.Chrome"}},
+	Brave:    {{"Snap", "snap/brave"}, {"Flatpak", ".var/app/com.brave.Browser"}},
+	Vivaldi:  {{"Snap", "snap/vivaldi"}, {"Flatpak", ".var/app/com.vivaldi.Vivaldi"}},
+	Edge:     {{"Flatpak", ".var/app/com.microsoft.Edge"}},
+	Opera:    {{"Snap", "snap/opera"}, {"Flatpak", ".var/app/com.opera.Opera"}},
+	OperaGX:  {{"Snap", "snap/opera-gx"}, {"Flatpak", ".var/app/com.opera.opera-gx"}},
+}
+
+// UnreadableBrowsers lists what is installed and yields no profile: a data folder that cannot be opened, a Snap or
+// Flatpak whose profile is not where foxsync looks, or one whose settings lie in the data folder itself (an old layout).
+func UnreadableBrowsers(home string, extra []Root) []Unreadable {
+	var out []Unreadable
+	roots := ChromiumRoots(home, extra)
+	for _, b := range ChromiumBrowsers {
+		for _, r := range roots {
+			if r.Family != b {
+				continue
+			}
+			ents, err := os.ReadDir(r.Path)
+			switch {
+			case errors.Is(err, fs.ErrNotExist):
+			case err != nil:
+				out = append(out, Unreadable{b, "its data folder " + r.Path + " cannot be opened"})
+			case len(readChromiumRoot(r)) == 0:
+				for _, e := range ents {
+					if e.Name() == "Preferences" {
+						out = append(out, Unreadable{b, "it keeps its profile in a way foxsync does not know yet (" + r.Path + ")"})
+					}
+				}
+			}
+		}
+		for _, in := range installs[b] {
+			dir := filepath.Join(home, filepath.FromSlash(in.dir))
+			if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+				continue
+			}
+			found := false
+			for _, r := range roots {
+				if r.Family == b && strings.HasPrefix(r.Path, dir+string(filepath.Separator)) && len(readChromiumRoot(r)) > 0 {
+					found = true
+				}
+			}
+			if !found {
+				out = append(out, Unreadable{b, "installed as " + in.how + ", but foxsync finds no profile of it; start it once, then look again"})
+			}
+		}
+	}
+	return out
 }
 
 // profileDirRE: the folder names Chromium gives profiles.

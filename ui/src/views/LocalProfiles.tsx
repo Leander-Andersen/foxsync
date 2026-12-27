@@ -10,6 +10,7 @@ import { DeleteLocalDialog, NewProfileDialog, UnlinkDialog } from "./Manage";
 export function LocalProfiles() {
   const qdone = useQueueFinished();
   const lp = useAsync(() => local().localProfiles(), [qdone]);
+  const unreadable = useAsync(() => local().unreadableBrowsers(), [qdone]);
   const [linking, setLinking] = useState<LocalProfile | null>(null);
   const [unlinking, setUnlinking] = useState<LocalProfile | null>(null);
   const [deleting, setDeleting] = useState<LocalProfile | null>(null);
@@ -20,15 +21,20 @@ export function LocalProfiles() {
   const roots = [...new Set(ps.map((p) => p.family + "\0" + p.root))];
   return (
     <>
-      <PageHead title="This computer" sub="Browser profiles found here (Firefox, Waterfox, Chromium, Chrome, Brave, Vivaldi, Edge), and which are synced.">
+      <PageHead title="This computer" sub="Browser profiles found here (Firefox, Waterfox, Chromium, Chrome, Brave, Vivaldi, Edge, Opera, Opera GX), and which are synced.">
         <button class="btn primary" data-testid="new-profile" onClick={() => setCreating(true)}>
           New empty profile…
         </button>
         <RefreshBar onRefresh={lp.reload} loading={lp.loading} updatedAt={lp.updatedAt} label="Rescan" />
       </PageHead>
+      {(unreadable.data ?? []).map((u) => (
+        <Banner key={u.browser + u.why} level="warn" title={`${familyName(u.browser)} is not listed`}>
+          {u.why[0]!.toUpperCase() + u.why.slice(1)}.
+        </Banner>
+      ))}
       {ps.length === 0 ? (
         <Empty title="No browser profiles found">
-          <p>foxsync looked in the usual places for Firefox (including Flatpak and Snap), Waterfox, Chromium, Chrome, Brave, Vivaldi and Edge. Start the browser once so it creates a profile, then rescan.</p>
+          <p>foxsync looked in the usual places for Firefox (including Flatpak and Snap), Waterfox, Chromium, Chrome, Brave, Vivaldi, Edge, Opera and Opera GX. Start the browser once so it creates a profile, then rescan.</p>
         </Empty>
       ) : (
         roots.map((k) => {

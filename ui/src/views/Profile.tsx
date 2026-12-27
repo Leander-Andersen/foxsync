@@ -420,6 +420,8 @@ function LayersPanel({ p }: { p: ProfileInfo }) {
     chrome: "Chrome only",
     brave: "Brave only",
     vivaldi: "Vivaldi only",
+    opera: "Opera only",
+    operagx: "Opera GX only",
     edge: "Edge only",
   };
   return (

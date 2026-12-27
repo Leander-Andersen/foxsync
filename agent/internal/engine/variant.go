@@ -143,7 +143,7 @@ type VariantResult struct {
 // with an otherwise empty native layer, and linked. If the variant already exists it is returned.
 func (e *Engine) CreateVariant(ctx context.Context, sel, family, rootOverride string) (*VariantResult, error) {
 	if discover.FamilyOf(family) == "" {
-		return nil, errors.New("--family must be firefox, waterfox, chromium, chrome, brave, vivaldi or edge")
+		return nil, errors.New("--family must be firefox, waterfox, chromium, chrome, brave, vivaldi, edge, opera or operagx")
 	}
 	maps, err := e.LogicalMappings(sel)
 	if err != nil || len(maps) == 0 {
