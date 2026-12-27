@@ -9,14 +9,17 @@ and prints a short result. With --lifecycle it instead installs foxsync on that 
 exercises the scheduled task, an update while the program runs, a rollback and the uninstall, and removes it again
 (scripts/windows/lifecycle.py; it uses that account's real registry and Task Scheduler). With --update-from <ref> it
 installs that older version the same way, lets it update itself, and fails when Microsoft Defender finds anything
-(scripts/windows/update.py): run it before every release. The run is a scheduled task on that computer, so it goes on when the connection drops.
+(scripts/windows/update.py): run it before every release. With --setup it runs `foxsync setup --yes` from
+foxsyncw.exe under the name of a downloaded setup program, repairs, and uninstalls, again with Defender watching
+(scripts/windows/setup.py). The files are built here as release.sh builds them and signed with a throwaway key made for
+the run; --setup <folder> takes a signed release (dist/agent) instead, as it is. The run is a scheduled task on that computer, so it goes on when the connection drops.
 Exit status 0 only when everything passed, 1 when a check failed, 2 when the run itself did not work.
 
 The test computer: Windows with OpenSSH (PowerShell as its shell), Firefox and Waterfox, and the tools that
 scripts/windows/install-tools.ps1 installs. Use a machine or account that holds nothing of value: the checks write
 only under C:\\foxsync-test.
 """
-import argparse, json, os, subprocess, sys, tempfile, time
+import argparse, base64, hashlib, json, os, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -29,6 +32,8 @@ ap.add_argument("--minutes", type=int, default=20, help="give up waiting after t
 ap.add_argument("--lifecycle", action="store_true", help="test install, service, update and uninstall instead")
 ap.add_argument("--update-from", metavar="REF", help="test instead that this older version updates itself with Microsoft Defender watching; "
                 "a commit, or the folder of a signed release (dist/agent, where manifest.json is)")
+ap.add_argument("--setup", nargs="?", const="", metavar="DIR", help="test instead foxsync setup with Microsoft Defender watching; "
+                "DIR: the folder of a signed release, without it the files are built here")
 ap.add_argument("--update-to", metavar="REF", default="HEAD", help="the version it updates to (default HEAD)")
 a = ap.parse_args()
 T0 = time.time()
@@ -44,6 +49,40 @@ def local(*cmd):
     if p.returncode:
         die("%s failed: %s" % (cmd[0], p.stderr.strip()[-500:]))
     return p.stdout.strip()
+
+
+def build_release(d, version="0.13.0"):
+    """A release as release.sh makes it (the Windows files only), signed with a key that exists for this run alone."""
+    agent = os.path.join(ROOT, "agent")
+    env = dict(os.environ, CGO_ENABLED="0", GOOS="windows", GOARCH="amd64",
+               PATH=os.path.expanduser("~/.local/go/bin") + os.pathsep + os.environ["PATH"])
+    local("openssl", "genpkey", "-algorithm", "ed25519", "-out", d + "/sign.pem")
+    local("openssl", "pkey", "-in", d + "/sign.pem", "-pubout", "-out", d + "/pub.pem")
+    with open(d + "/overlay.json", "w") as f:
+        json.dump({"Replace": {os.path.join(agent, "internal", "release", "pubkey.pem"): d + "/pub.pem"}}, f)
+    syso = os.path.join(agent, "cmd", "foxsync", "rsrc_windows_amd64.syso")
+    if os.path.exists(syso):
+        die(syso + " is there already")
+    commit = local("git", "rev-parse", "--short=12", "HEAD")
+    files = {}
+    try:
+        gen = dict(env, GOOS="", GOARCH="")
+        subprocess.run(["go", "run", "./cmd/foxsync/gen", version], cwd=agent, env=gen, check=True)
+        for name, gui in (("foxsync-windows-amd64.exe", ""), ("foxsyncw-windows-amd64.exe", " -H=windowsgui")):
+            subprocess.run(["go", "build", "-overlay", d + "/overlay.json", "-trimpath", "-ldflags",
+                            "-s -w -X main.version=%s -X main.commit=%s%s" % (version, commit, gui), "-o", d + "/" + name,
+                            "./cmd/foxsync"], cwd=agent, env=env, check=True)
+            with open(d + "/" + name, "rb") as f:
+                b = f.read()
+            files[name] = {"sha256": hashlib.sha256(b).hexdigest(), "size": len(b)}
+    finally:
+        if os.path.exists(syso):
+            os.remove(syso)
+    with open(d + "/manifest.json", "w", newline="\n") as f:
+        json.dump({"version": version, "files": files, "published_at": "2026-12-27T00:00:00Z"}, f, separators=(",", ":"))
+    local("openssl", "pkeyutl", "-sign", "-rawin", "-inkey", d + "/sign.pem", "-in", d + "/manifest.json", "-out", d + "/sig.bin")
+    with open(d + "/sig.bin", "rb") as f, open(d + "/manifest.json.sig", "w", newline="\n") as out:
+        out.write(base64.b64encode(f.read()).decode() + "\n")
 
 
 def remote(script, check=True):
@@ -85,16 +124,27 @@ with tempfile.TemporaryDirectory() as tmp:
                   "(Get-ScheduledTask -TaskName foxsync-test-check -ErrorAction SilentlyContinue).State" % REMOTE).strip()
     if busy == "Running":
         die("another check is running on that computer")
-    copy([bundle] + [os.path.join(HERE, "windows", f) for f in ("detach.ps1", "run.py", "e2e.py", "lifecycle.py", "update.py")])
+    copy([bundle] + [os.path.join(HERE, "windows", f) for f in ("detach.ps1", "run.py", "e2e.py", "lifecycle.py", "update.py", "setup.py")])
     if a.update_from and os.path.isdir(a.update_from):
         for name, d in (("old", a.update_from), ("new", a.update_to)):
             v = json.load(open(os.path.join(d, "manifest.json")))["version"]
             remote("New-Item -ItemType Directory -Force %s\\%s | Out-Null" % (REMOTE, name))
             copy([os.path.join(d, "manifest.json"), os.path.join(d, "manifest.json.sig")] +
                  [os.path.join(d, v, f) for f in ("foxsync-windows-amd64.exe", "foxsyncw-windows-amd64.exe")], "/" + name)
+    if a.setup is not None:
+        names = ["manifest.json", "manifest.json.sig", "foxsync-windows-amd64.exe", "foxsyncw-windows-amd64.exe"]
+        remote("Remove-Item -Recurse -Force %s\\setup -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force %s\\setup | Out-Null" % (REMOTE, REMOTE))
+        if a.setup:
+            v = json.load(open(os.path.join(a.setup, "manifest.json")))["version"]
+            copy([os.path.join(a.setup, n) for n in names[:2]] + [os.path.join(a.setup, v, n) for n in names[2:]], "/setup")
+        else:
+            built = os.path.join(tmp, "built")
+            os.makedirs(built)
+            build_release(built)
+            copy([os.path.join(built, n) for n in names + ["sign.pem"]], "/setup")
 
 # run.py is started by a small script so that detach.ps1 can stay general
-mode = "--lifecycle" if a.lifecycle else ""
+mode = "--lifecycle" if a.lifecycle else r"--setup %s\setup" % REMOTE if a.setup is not None else ""
 if a.update_from and os.path.isdir(a.update_from):
     if not os.path.isdir(a.update_to):
         die("--update-to must be the folder of a signed release too")
