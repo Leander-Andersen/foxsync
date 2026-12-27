@@ -482,7 +482,7 @@ await step("web admin: a profile opens from its tile and offers Clean up now, wh
   await w.getByTestId("bk-profile").first().getByRole("button").click();
   await w.getByRole("button", { name: "Clean up now…" }).click();
   await w.getByText("Deletes what the saved settings").waitFor();
-  await w.getByRole("button", { name: "Cancel" }).click();
+  await w.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }).click();
   return true;
 });
 
