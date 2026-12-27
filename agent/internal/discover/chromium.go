@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -83,9 +84,47 @@ func BrowserTitle(browser string) string {
 	return browser
 }
 
+// ChromiumOnWindows is the one switch of the Chromium family on Windows. It stays off until the real files have passed
+// Microsoft Defender: a program that is not signed and opens Chrome's folders looks like a password stealer. Off, foxsync
+// on Windows lists, watches and opens no Chromium-family profile. Only tests set it.
+var ChromiumOnWindows = false
+
+// localDataDir is %LOCALAPPDATA%; inside FOXSYNC_HOME like appDataDir.
+func localDataDir(home string) string {
+	if os.Getenv("FOXSYNC_HOME") == "" {
+		if v := os.Getenv("LOCALAPPDATA"); filepath.IsAbs(v) {
+			return v
+		}
+	}
+	return filepath.Join(home, "AppData", "Local")
+}
+
+// windowsChromiumRoots lists the user-data directories of Windows.
+func windowsChromiumRoots(local, roaming string) []Root {
+	l := func(p ...string) string {
+		return filepath.Join(append(append([]string{local}, p...), "User Data")...)
+	}
+	return []Root{
+		{l("Chromium"), Chromium},
+		{l("Google", "Chrome"), Chrome},
+		{l("BraveSoftware", "Brave-Browser"), Brave},
+		{l("Vivaldi"), Vivaldi},
+		{l("Microsoft", "Edge"), Edge},
+		{filepath.Join(roaming, "Opera Software", "Opera Stable"), Opera},
+		{filepath.Join(roaming, "Opera Software", "Opera GX Stable"), OperaGX},
+	}
+}
+
 // ChromiumRoots lists the user-data directories of the Chromium family relative to home (Linux: native, Flatpak and
-// Snap locations), plus extras from the configuration. Windows locations are a TODO (DESIGN section 53.8).
+// Snap locations; Windows' own on Windows, behind ChromiumOnWindows), plus extras from the configuration.
 func ChromiumRoots(home string, extra []Root) []Root {
+	return chromiumRootsFor(runtime.GOOS, home, extra)
+}
+
+func chromiumRootsFor(goos, home string, extra []Root) []Root {
+	if goos == "windows" && !ChromiumOnWindows {
+		return nil
+	}
 	j := func(p ...string) string { return filepath.Join(append([]string{home}, p...)...) }
 	roots := []Root{
 		{j(".config", "chromium"), Chromium},
@@ -109,6 +148,9 @@ func ChromiumRoots(home string, extra []Root) []Root {
 		{j(".config", "opera-gx"), OperaGX},
 		{j(".var", "app", "com.opera.opera-gx", "config", "opera-gx"), OperaGX},
 		{j("snap", "opera-gx", "current", ".config", "opera-gx"), OperaGX},
+	}
+	if goos == "windows" {
+		roots = windowsChromiumRoots(localDataDir(home), appDataDir(home))
 	}
 	for _, e := range extra {
 		if e.Path != "" && IsChromium(e.Family) {
@@ -142,6 +184,14 @@ var installs = map[string][]struct{ how, dir string }{
 // Flatpak whose profile is not where foxsync looks, or one whose settings lie in the data folder itself (an old layout).
 func UnreadableBrowsers(home string, extra []Root) []Unreadable {
 	var out []Unreadable
+	if runtime.GOOS == "windows" && !ChromiumOnWindows {
+		for _, r := range windowsChromiumRoots(localDataDir(home), appDataDir(home)) {
+			if fi, err := os.Stat(r.Path); err == nil && fi.IsDir() { // looked at, never opened
+				out = append(out, Unreadable{r.Family, "foxsync does not sync Chrome-family browsers on Windows yet"})
+			}
+		}
+		return out
+	}
 	roots := ChromiumRoots(home, extra)
 	for _, b := range ChromiumBrowsers {
 		for _, r := range roots {
@@ -282,6 +332,9 @@ func chromiumNeverUsed(dir string) bool {
 }
 
 func chromiumLastVersion(root string) string {
+	if runtime.GOOS == "windows" {
+		return "" // on Windows only the files that sync, and Local State for the list, are opened
+	}
 	b, err := os.ReadFile(filepath.Join(root, "Last Version"))
 	if err != nil {
 		return ""
@@ -310,10 +363,34 @@ func ChromiumRootOf(dir string) string {
 // checked, so a lock that names this host counts. A stale lock (dead pid, or a pid that is another program now) does
 // not.
 func ChromiumInUse(root string) (bool, string) {
+	if runtime.GOOS == "windows" {
+		return chromiumLockfileHeld(root, openForWrite)
+	}
 	if in, why := chromiumSingletonInUse(root); in {
 		return true, why
 	}
 	return chromiumLocksHeld(root)
+}
+
+// openForWrite opens an existing file for writing and closes it at once.
+func openForWrite(path string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+// chromiumLockfileHeld is the Windows check: the browser holds "lockfile" in the user-data directory, shared for reading
+// only and deleted when it ends (chrome/browser/process_singleton_win.cc), so it cannot be opened for writing while the
+// browser runs. Nothing else in the profile is touched. Unknown counts as in use.
+func chromiumLockfileHeld(root string, open func(string) error) (bool, string) {
+	switch err := open(filepath.Join(root, "lockfile")); {
+	case err == nil, errors.Is(err, fs.ErrNotExist): // none, or one a crash left behind
+		return false, ""
+	default:
+		return true, "the browser's lockfile is held"
+	}
 }
 
 // chromiumLocksHeld is the second look, for a browser in another pid namespace (a sandbox, a container, a different

@@ -159,12 +159,19 @@ product decision: install through the browser's External Extensions mechanism (a
 URL, installed by the browser itself at its next start) instead of copying files. Extension settings and data live in LevelDB
 directories (`Local Extension Settings`) that cannot be copied consistently while the browser runs; also not synced yet.
 
-### 53.8 Windows (TODO, in flight on another branch)
+### 53.8 Windows (built, switched OFF)
 
-User-data directories: `%LOCALAPPDATA%\Chromium\User Data`, `Google\Chrome\User Data`, `BraveSoftware\Brave-Browser\User Data`,
-`Vivaldi\User Data`, `Microsoft\Edge\User Data`. Running: `lockfile` held open in the user-data directory (and the process list). On Windows the
-MACs are enforced, which is why 53.6 excludes every tracked setting by rule. `discover/chromium.go` keeps the Linux specifics in `ChromiumRoots` and
-`ChromiumInUse`; a Windows build needs its own versions of both behind the platform helpers.
+`discover.ChromiumOnWindows` is the one switch and it is false: it stays so until the files built with it on have passed
+Microsoft Defender on a real computer (an unsigned program opening Chrome's folders looks like a password stealer). Off,
+foxsync on Windows lists, watches, links and launches nothing of the family; a browser whose data folder exists is named
+as not synced yet. Nothing is done to hide from antivirus, and nothing may be.
+
+With it on: user-data folders `%LOCALAPPDATA%\Chromium|Google\Chrome|BraveSoftware\Brave-Browser|Vivaldi|Microsoft\Edge` +
+`User Data`, and `%APPDATA%\Opera Software\Opera Stable` / `Opera GX Stable`. Opened are only `Bookmarks`, `Preferences`,
+`History`, `Custom Dictionary.txt`, `Local State` (read, for the profile list) and `lockfile` (the running check: the
+browser holds it shared for reading only, so it cannot be opened for writing). foxsync makes no new profiles there,
+because that rewrites `Local State`, which holds the browser's key. A locked History waits for the browser to close,
+as on Linux. The tracked settings (53.6) are enforced by Windows builds and are never synced. Not run on Windows.
 
 ### 53.9 Not backwards compatible / tested
 
