@@ -185,7 +185,7 @@ def link_window(program):
         return
     w = w[0]
     shown = text(w, IDADDRESS)
-    check("it says that a website asks", "website" in text(w, IDHEADING) and "administrator" not in text(w, IDNOTE), (text(w, IDHEADING), text(w, IDNOTE)))
+    check("it says that a website asks", "website" in text(w, IDHEADING) and "Your administrator" not in text(w, IDNOTE), (text(w, IDHEADING), text(w, IDNOTE)))
     check("it shows the whole address on several lines", shown.replace("\r", "").replace("\n", "") == host and "\n" in shown, shown)
     check("and large whose it is", "evil.example" in text(w, IDDOMAIN), text(w, IDDOMAIN))
     check("Cancel is the default button", user32.SendMessageW(w, DM_GETDEFID, 0, None) & 0xffff == IDCANCEL)

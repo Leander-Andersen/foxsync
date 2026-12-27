@@ -88,8 +88,11 @@ func TestDomain(t *testing.T) {
 func TestPlainErrorOfLocalFailures(t *testing.T) {
 	d := t.TempDir()
 	os.Chmod(d, 0o500)
-	_, refused := os.CreateTemp(d, "x")
-	bad := filepath.Join(t.TempDir(), "p")
+	file, refused := os.CreateTemp(d, "x")
+	if refused == nil { // Windows, root: the folder takes files all the same
+		file.Close()
+	}
+	bad := filepath.Join(t.TempDir(), "p.exe")
 	os.WriteFile(bad, []byte("garbage"), 0o755)
 	broken := exec.CommandContext(context.Background(), bad).Run()
 	for _, c := range []struct {
