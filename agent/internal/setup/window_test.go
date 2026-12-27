@@ -20,9 +20,9 @@ func TestWindow(t *testing.T) {
 		open     bool
 		note     string
 	}{
-		"nothing, a renamed file":  {Situation{}, "", true, "Install", false, "gave you this address"},
-		"the file name":            {Situation{FileName: a}, "a.example.org", true, "Install", false, "gave you"},
-		"a link beats the name":    {Situation{Link: b, FileName: a}, "b.example.org", true, "Install", false, ""},
+		"nothing, a renamed file":  {Situation{}, "", true, "Install", false, "Type the address"},
+		"the file name":            {Situation{FileName: a}, "a.example.org", true, "Install", false, "from the name of the file"},
+		"a link beats the name":    {Situation{Link: b, FileName: a}, "b.example.org", false, "Install", false, "started this yourself on that website"},
 		"installed, not connected": {Situation{Installed: true, FileName: a}, "a.example.org", true, "Install", false, ""},
 		"policy":                   {Situation{Policy: b, FileName: a}, "b.example.org", false, "Install", false, "administrator set"},
 		"same server":              {Situation{Connected: a, Installed: true, FileName: a}, "a.example.org", false, "Repair", true, ""},

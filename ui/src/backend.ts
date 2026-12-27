@@ -160,8 +160,14 @@ export interface Backend {
 }
 
 export interface ConnectInfo {
-  /** an administrator set the address */
-  fixed?: boolean;
+  /** host is the address an administrator set */
+  admin?: boolean;
+  /** the end of host that says whose it is */
+  domain?: string;
+  /** host has parts in another alphabet (xn--) */
+  punycode?: boolean;
+  /** why Connect repairs the person's own foxsync */
+  repair?: string;
   state: "ask" | "same" | "other" | "policy" | "bad";
   host?: string;
   current?: string;

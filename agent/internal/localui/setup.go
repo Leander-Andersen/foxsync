@@ -81,17 +81,13 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 			s.fail(w, err)
 			return
 		}
-		if s.Opt.InstallFor != nil { // nothing is set up with the computer-wide program
-			s.fail(w, bad("Install foxsync for your account first."))
-			return
-		}
 		if cfg.DeviceID == "" {
 			// an administrator's address is not the person's to change
 			if in.Server == "" {
 				in.Server = s.suggested(cfg.Server, false)
 			}
 			if setup.Origin(in.Server) != "" {
-				if err := s.refusedByPolicy(in.Server); err != nil {
+				if err := s.refusedByAdmin(in.Server); err != nil {
 					s.fail(w, err)
 					return
 				}
@@ -131,7 +127,7 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 			return
 		}
 		if setup.Origin(in.Server) != "" {
-			if err := s.refusedByPolicy(in.Server); err != nil {
+			if err := s.refusedByAdmin(in.Server); err != nil {
 				s.fail(w, err)
 				return
 			}

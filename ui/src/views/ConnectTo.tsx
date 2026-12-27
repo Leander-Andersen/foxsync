@@ -2,6 +2,19 @@ import { useState } from "preact/hooks";
 import { go, local, useAsync } from "../store";
 import { Banner, ErrorBox, Loading, PageHead, ProgressLines, Spinner, useAction } from "../ui";
 
+/** The address with the part that says whose it is in bold. */
+function HostName({ host, domain }: { host: string; domain?: string }) {
+  const at = domain ? host.lastIndexOf(domain) : -1;
+  if (!domain || at < 0) return <strong>{host}</strong>;
+  return (
+    <>
+      <span class="muted">{host.slice(0, at)}</span>
+      <strong>{domain}</strong>
+      <span class="muted">{host.slice(at + domain.length)}</span>
+    </>
+  );
+}
+
 /**
  * The question a foxsync:// link asks, and on a computer where foxsync is installed for everybody the install for this
  * person (`foxsync link`, DESIGN section 102). Nothing is saved or contacted before Connect.
@@ -62,7 +75,7 @@ export function ConnectTo({ server, bad }: { server: string; bad: boolean }) {
       {v.state === "policy" && stop("Your administrator set another server", "Your administrator set the server of this computer to " + v.current + ". The link was for " + v.host + ". Nothing was changed.")}
       {v.state === "ask" && (
         <div class="card pad stack">
-          {v.fixed ? (
+          {v.admin && v.host ? (
             <label class="field">
               Connect this computer to
               <input class="input mono" type="text" data-testid="connect-fixed" value={v.host} disabled />
@@ -70,10 +83,15 @@ export function ConnectTo({ server, bad }: { server: string; bad: boolean }) {
             </label>
           ) : v.host ? (
             <>
-              <p>Connect this computer to</p>
-              <p class="mono" data-testid="connect-host" style="font-size:1.6rem;font-weight:600;overflow-wrap:anywhere">
-                {v.host}
+              <p data-testid="connect-asks">{server ? "A website asks to connect this computer to" : "Connect this computer to"}</p>
+              <p class="mono" data-testid="connect-host" style="font-size:1.6rem;overflow-wrap:anywhere">
+                <HostName host={v.host} domain={v.domain} />
               </p>
+              {v.punycode && (
+                <Banner level="bad" title="This address uses letters of another alphabet">
+                  It can look like an address you know and be another one. Cancel unless your administrator gave you exactly this.
+                </Banner>
+              )}
               <p>Only go on if you started this yourself on that website, or your administrator gave you this address.</p>
             </>
           ) : (
@@ -83,6 +101,7 @@ export function ConnectTo({ server, bad }: { server: string; bad: boolean }) {
               <span class="small">Your administrator gave you this address.</span>
             </label>
           )}
+          {v.repair && <p>{v.repair}</p>}
           {v.install && <p>foxsync is then installed for your account.</p>}
           {a.error && <ErrorBox error={a.error} what="That did not work" />}
           <ProgressLines lines={lines} />

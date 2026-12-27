@@ -4,7 +4,9 @@ package platform
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 )
 
@@ -55,15 +57,28 @@ func TestOwnOnlyHandsAStarterOverToThePersonsOwnCopy(t *testing.T) {
 	}
 }
 
-func TestHandOverPassesArgumentsAndTheExitStatus(t *testing.T) {
+// HandOver replaces the process, so it is run in a copy of this test program.
+func TestHandOverHelper(t *testing.T) {
+	own := os.Getenv("FOXSYNC_TEST_HANDOVER")
+	if own == "" {
+		return
+	}
+	_, ran, err := HandOver(own, []string{"sync", "a b"})
+	t.Fatal(ran, err) // only reached when it did not start
+}
+
+func TestHandOverReplacesTheProcess(t *testing.T) {
 	dir := t.TempDir()
 	own := filepath.Join(dir, "foxsync")
 	out := filepath.Join(dir, "out")
-	os.WriteFile(own, []byte("#!/bin/sh\nprintf '%s|' \"$@\" \"$FOXSYNC_HANDOVER\" > "+out+"\nexit 3\n"), 0o755)
-	code, ran, err := HandOver(own, []string{"sync", "a b"})
+	os.WriteFile(own, []byte("#!/bin/sh\nprintf '%s|' $$ \"$@\" \"$FOXSYNC_HANDOVER\" > "+out+"\nexit 3\n"), 0o755)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHandOverHelper$")
+	cmd.Env = append(os.Environ(), "FOXSYNC_TEST_HANDOVER="+own)
+	err := cmd.Run()
 	b, _ := os.ReadFile(out)
-	if code != 3 || !ran || err != nil || string(b) != "sync|a b|1|" {
-		t.Fatal(code, ran, err, string(b))
+	// the same process: a signal sent to the starter reaches the person's foxsync
+	if want := strconv.Itoa(cmd.Process.Pid) + "|sync|a b|1|"; string(b) != want || cmd.ProcessState.ExitCode() != 3 {
+		t.Fatal(string(b), want, err)
 	}
 	if _, ran, err := HandOver(filepath.Join(dir, "missing"), nil); ran || err == nil {
 		t.Fatal("a missing program ran")

@@ -124,7 +124,7 @@ with tempfile.TemporaryDirectory() as tmp:
                   "(Get-ScheduledTask -TaskName foxsync-test-check -ErrorAction SilentlyContinue).State" % REMOTE).strip()
     if busy == "Running":
         die("another check is running on that computer")
-    copy([bundle] + [os.path.join(HERE, "windows", f) for f in ("detach.ps1", "run.py", "e2e.py", "lifecycle.py", "update.py", "setup.py")])
+    copy([bundle] + [os.path.join(HERE, "windows", f) for f in ("detach.ps1", "run.py", "e2e.py", "lifecycle.py", "update.py", "setup.py", "dllprobe.py")])
     if a.update_from and os.path.isdir(a.update_from):
         for name, d in (("old", a.update_from), ("new", a.update_to)):
             v = json.load(open(os.path.join(d, "manifest.json")))["version"]

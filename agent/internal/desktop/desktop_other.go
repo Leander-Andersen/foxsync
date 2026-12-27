@@ -18,3 +18,6 @@ func AddInstall(string) error { return nil }
 
 // registerLink: the link is written with the desktop entries (desktop.go).
 func registerLink(string, bool) error { return nil }
+
+// removeLink: see registerLink.
+func removeLink(string, bool) (bool, error) { return false, nil }

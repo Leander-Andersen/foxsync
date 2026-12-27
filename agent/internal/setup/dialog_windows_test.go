@@ -3,6 +3,7 @@ package setup
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 	"unsafe"
@@ -128,4 +129,33 @@ func TestWindowOfAnotherServerOnlyOpens(t *testing.T) {
 	if !opened {
 		t.Error("not opened")
 	}
+}
+
+// A window opened by a link: Enter is Cancel, so that keys pressed for the browser's own question install nothing.
+func TestEnterOnALinkWindowCancels(t *testing.T) {
+	installed := false
+	a := Actions{Install: func(context.Context, string, func(string)) error { installed = true; return nil }}
+	drive(t, NewWindow(Situation{Link: "https://a.example.org"}), a, func(h uintptr, read func(int) string) {
+		const getDefID, keyDown, enter = 0x0400, 0x0100, 0x0D
+		if r, _, _ := procSendMessage.Call(h, getDefID, 0, 0); r&0xffff != idCancel {
+			t.Errorf("the default button is %d", r&0xffff)
+		}
+		if got := read(idDomain); !strings.Contains(got, "example.org") {
+			t.Errorf("domain %q", got)
+		}
+		_, _, _ = procPostMessage.Call(h, keyDown, enter, 0)
+	})
+	if installed {
+		t.Fatal("Enter installed")
+	}
+}
+
+// A notice stays on the screen and the window offers only Close.
+func TestWindowKeepsANotice(t *testing.T) {
+	a := Actions{Install: func(context.Context, string, func(string)) error { return Notice("Start it from the Start menu.") }}
+	drive(t, NewWindow(Situation{FileName: "https://a.example.org"}), a, func(h uintptr, read func(int) string) {
+		click(h, idInstall)
+		eventually(t, func() bool { return read(idProgress) == "Start it from the Start menu." && read(idCancel) == "Close" })
+		click(h, idCancel)
+	})
 }

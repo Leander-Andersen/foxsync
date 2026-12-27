@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"foxsync/internal/release"
@@ -48,6 +49,17 @@ type Options struct {
 	// Run runs the installed program and waits for it.
 	Run func(ctx context.Context, exe string, args ...string) error
 	Log func(string)
+	// OlderOK: the person saw that the server's version is older than this program and wants it.
+	OlderOK bool
+	// Off says whether the person switched off what this step sets up (nil: nothing is).
+	Off func(step string) bool
+}
+
+// OlderError: the server offers a version older than the program that is installing.
+type OlderError struct{ Offered, Have string }
+
+func (e *OlderError) Error() string {
+	return "The server offers foxsync " + e.Offered + ", which is older than this setup program (" + e.Have + ")."
 }
 
 // Result of a setup.
@@ -70,12 +82,22 @@ func Install(ctx context.Context, o Options) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	exe := filepath.Join(o.Dir, release.ProgramName(o.Updater.File))
+	_, serr := os.Stat(exe)
+	repair := serr == nil
+	if c, err := release.Compare(m.Version, o.Updater.Current); err == nil && c < 0 && release.InstalledVersion(exe) != m.Version {
+		older := &OlderError{Offered: m.Version, Have: o.Updater.Current}
+		if !o.OlderOK {
+			return nil, older
+		}
+		o.Log(older.Error())
+	}
 	o.Log("Downloading foxsync " + m.Version)
 	r, err := o.Updater.InstallInto(ctx, m, o.Dir)
 	if err != nil {
 		return nil, err
 	}
-	res := &Result{Exe: filepath.Join(o.Dir, release.ProgramName(o.Updater.File)), Version: m.Version, Changed: r.Updated}
+	res := &Result{Exe: exe, Version: m.Version, Changed: r.Updated}
 	if !r.Updated && r.From != "" && r.From != m.Version {
 		res.Version = r.From
 		o.Log("A newer foxsync (" + r.From + ") is installed already; it stays")
@@ -84,13 +106,16 @@ func Install(ctx context.Context, o Options) (*Result, error) {
 		if blockedByPolicy(err) {
 			return nil, errors.New("your organisation does not allow programs in your own folder, so foxsync cannot run; ask your administrator")
 		}
-		return nil, fmt.Errorf("foxsync was installed but does not start (antivirus software may have blocked it): %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrDoesNotStart, err)
 	}
 	o.Log("Setting up")
 	if err := o.Register(o.Dir); err != nil {
 		o.Log("Could not add foxsync to the Start menu or the PATH: " + err.Error())
 	}
 	for _, step := range []struct{ cmd, what string }{{"install-service", "the background sync"}, {"install-desktop", "the start at sign-in"}} {
+		if repair && o.Off != nil && o.Off(step.cmd) { // switched off by the person: a repair leaves it off
+			continue
+		}
 		if err := o.Run(ctx, res.Exe, step.cmd); err != nil {
 			o.Log("Could not set up " + step.what + " now; foxsync tries again by itself once it runs")
 		}

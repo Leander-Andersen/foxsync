@@ -17,6 +17,7 @@ import (
 	"foxsync/internal/desktop"
 	"foxsync/internal/paths"
 	"foxsync/internal/platform"
+	"foxsync/internal/service"
 	"foxsync/internal/setup"
 	"foxsync/internal/state"
 )
@@ -75,8 +76,7 @@ func cmdSetup(ctx context.Context, st *state.State, args []string, in io.Reader,
 	if cfg.DeviceID != "" {
 		connected = cfg.Server
 	}
-	policy := setup.PolicyServer()
-	origin, _, locked := setup.Addresses{Connected: connected, Policy: policy, MSI: setup.InstallerServer(),
+	origin, _, locked := setup.Addresses{Connected: connected, Policy: setup.PolicyServer(), MSI: setup.InstallerServer(),
 		FileName: setup.ServerFromFileName(filepath.Base(exePath))}.Pick()
 	if *server != "" {
 		typed := setup.Origin(*server)
@@ -100,18 +100,28 @@ func cmdSetup(ctx context.Context, st *state.State, args []string, in io.Reader,
 	if platform.Elevated() {
 		fmt.Fprintln(out, "note: foxsync is installed for this account only; it does not need administrator rights")
 	}
-	r, err := install(ctx, st, origin, func(l string) { fmt.Fprintln(out, l) })
+	say := func(l string) { fmt.Fprintln(out, l) }
+	r, err := install(ctx, st, origin, say, *yes)
+	var older *setup.OlderError
+	if errors.As(err, &older) {
+		if err := confirmTyped(in, out, false, older.Error()+" Install it?", older.Error()); err != nil {
+			return err
+		}
+		r, err = install(ctx, st, origin, say, true)
+	}
 	if err != nil {
 		return err
 	}
 	fmt.Fprintln(out, "foxsync "+r.Version+" is installed.")
-	openInstalled(ctx, r.Exe, origin, out)
+	if err := openInstalled(ctx, r, origin, false, out); err != nil {
+		fmt.Fprintln(out, err) // installed all the same
+	}
 	return nil
 }
 
 // install puts foxsync from origin into this person's folder, or repairs it; a computer connected to another server is
 // refused with nothing changed.
-func install(ctx context.Context, st *state.State, origin string, log func(string)) (*setup.Result, error) {
+func install(ctx context.Context, st *state.State, origin string, log func(string), olderOK bool) (*setup.Result, error) {
 	cfg, err := st.LoadConfig()
 	if err != nil {
 		return nil, err
@@ -129,22 +139,40 @@ func install(ctx context.Context, st *state.State, origin string, log func(strin
 		_ = os.MkdirAll(st.Env.DataDir, 0o700)
 		st.RaiseUpdateFloor(v)
 	}
-	return setup.Install(ctx, setup.Options{Dir: installDir(st.Env), Connected: connected, Server: origin, Updater: u,
+	return setup.Install(ctx, setup.Options{Dir: installDir(st.Env), Connected: connected, Server: origin, Updater: u, OlderOK: olderOK,
+		Off: func(step string) bool {
+			return service.OptOut(st.Env, map[string]string{"install-service": "service", "install-desktop": "desktop"}[step])
+		},
 		Register: func(dir string) error { return desktop.AddInstall(filepath.Join(dir, "foxsync.exe")) },
 		Run:      func(ctx context.Context, exe string, args ...string) error { return setupRun(ctx, nil, exe, args...) },
 		Log:      log})
 }
 
-// openInstalled starts the tray of the installed foxsync and opens its page, which finishes the setup.
-func openInstalled(ctx context.Context, exe, origin string, out io.Writer) {
-	if err := setupStart(platform.BackgroundExe(exe), "tray"); err != nil {
+// startedAsAdministrator is a variable for tests.
+var startedAsAdministrator = platform.StartedAsAdministrator
+
+// openInstalled starts the tray of the installed foxsync and opens its page, which finishes the setup. With ask, the
+// address was not typed by the person in a terminal: the page shows it once more and connects only on their yes, so
+// that a server which approves a computer by itself leads nowhere without it. What could not be done is returned in
+// words for the person.
+func openInstalled(ctx context.Context, r *setup.Result, origin string, ask bool, out io.Writer) error {
+	if startedAsAdministrator() { // what is started from here would have those rights, the browser too
+		return setup.Notice("foxsync is installed. Start it from the Start menu to finish the setup.")
+	}
+	if err := setupStart(platform.BackgroundExe(r.Exe), "tray"); err != nil {
 		fmt.Fprintln(out, "Could not start the tray icon now; it starts at the next sign-in.")
 	}
 	args := []string{"gui"}
-	if origin != "" {
+	switch {
+	case origin == "":
+	case !ask || !strings.HasPrefix(origin, "https://"): // http is this computer itself, which no link can name
 		args = append(args, "--server", origin)
+	case knowsLink(r.Version):
+		args = append(args, "--ask", setup.Shown(origin))
+		// an older foxsync would connect by itself to an address it is given: the person types it there instead
 	}
-	if err := setupRun(ctx, out, exe, args...); err != nil {
-		fmt.Fprintln(out, "foxsync could not be opened now; open it from the Start menu or the application menu to finish the setup.")
+	if err := setupRun(ctx, out, r.Exe, args...); err != nil {
+		return setup.Notice("foxsync is installed, but it could not be opened. Open it from the Start menu or the application menu to finish the setup.")
 	}
+	return nil
 }

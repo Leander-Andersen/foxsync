@@ -1,6 +1,9 @@
 package setup
 
 import (
+	"net"
+	"strings"
+
 	"foxsync/internal/api"
 )
 
@@ -26,25 +29,50 @@ func (a Addresses) Pick() (origin string, from Source, locked bool) {
 	for _, c := range []struct {
 		v    string
 		from Source
-	}{{a.Connected, FromConnected}, {a.Policy, FromPolicy}, {a.Link, FromLink}, {a.MSI, FromMSI}, {a.FileName, FromFileName}} {
+	}{{a.Connected, FromConnected}, {a.Policy, FromPolicy}, {a.MSI, FromMSI}, {a.Link, FromLink}, {a.FileName, FromFileName}} {
 		if o := Origin(c.v); o != "" {
-			return o, c.from, c.from == FromConnected || c.from == FromPolicy
+			return o, c.from, c.from == FromConnected || c.from == FromPolicy || c.from == FromMSI
 		}
 	}
 	return "", FromNothing, false
 }
 
-// Origin is raw as a server address (https, or http for this computer itself), or "". A bare host means https.
+// AdminServer is the address an administrator gave this computer, by policy or to the installer ("" none). It always
+// wins: over a link, a file name and what a person types.
+func AdminServer() string {
+	o, _, _ := Addresses{Policy: PolicyServer(), MSI: InstallerServer()}.Pick()
+	return o
+}
+
+// Origin is raw as a server address (https, or http for this computer itself), or "". A bare host means https. One
+// server has one spelling: small letters, no final dot, no default port, no slash. Addresses are compared only as
+// what this returns.
 func Origin(raw string) string {
-	if raw == "" {
-		return ""
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if !strings.Contains(s, "://") {
+		if !HostName(strings.TrimSuffix(strings.TrimSuffix(s, "/"), ".")) {
+			return ""
+		}
+		s = "https://" + s
 	}
-	if HostName(raw) {
-		raw = "https://" + raw
-	}
-	u, err := api.ParseServer(raw)
+	u, err := api.ParseServer(s)
 	if err != nil {
 		return ""
+	}
+	host, port := strings.TrimSuffix(u.Hostname(), "."), u.Port()
+	if host == "" {
+		return ""
+	}
+	if u.Scheme == "https" && port == "443" || u.Scheme == "http" && port == "80" {
+		port = ""
+	}
+	switch {
+	case port != "":
+		u.Host = net.JoinHostPort(host, port)
+	case strings.Contains(host, ":"):
+		u.Host = "[" + host + "]"
+	default:
+		u.Host = host
 	}
 	return u.String()
 }
