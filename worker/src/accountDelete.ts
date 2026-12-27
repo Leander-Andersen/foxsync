@@ -80,7 +80,7 @@ export const TABLES: Record<string, { step: "lock" | "profiles" | "blobs" | "aud
   account_deletions: { step: "keep", refs: ["account_id", "emails"], names: ["requested_by"], at: "requested_at", why: "the note that a deletion took place: counts, times, the administrator; addresses and ids are cleared at the end" },
   access_list_removals: { step: "keep", refs: ["email"], why: "addresses still to take off the login list; the row goes when that is done" },
   access_list_additions: { step: "lock", refs: ["email"], why: "addresses of the account that still had to go on the login list" },
-  access_list_parked: { step: "keep", refs: ["email"], why: "what foxsync left on a list that is not connected any more; goes when that list is connected again or an administrator forgets it" },
+  access_list_parked: { step: "lock", refs: ["email"], why: "what foxsync left on a list that is not connected any more: the person's addresses go, and the administrator is told once" },
   access_list_link: { step: "keep", names: ["updated_by"], at: "updated_at", why: "which login list the server uses; updated_by is replaced" },
   backup_groups: { step: "keep", names: ["updated_by"], at: "updated_at", why: "server settings; updated_by is replaced" },
   access_list_ours: { step: "keep", refs: ["email"], why: "addresses foxsync put on the login list; the lock sends this person's to access_list_removals, and the row goes with the entry" },
@@ -234,8 +234,17 @@ export async function deleteAccount(req: Request, env: Env, actor: Actor, raw: s
   const plain = (v: string) => v.normalize("NFC").trim();
   const typed = t.emails.length ? confirm.trim().toLowerCase() : plain(confirm);
   if (!typed || (t.emails.length ? !t.emails.includes(typed) : typed !== plain(t.name))) throw new HttpError(409, "confirm_mismatch");
+  // what foxsync put on a login list that is not connected any more: its note goes with the person, so it is said now
+  const old = await env.DB.prepare(
+    `SELECT max(list_name) AS list_name, json_group_array(email) AS addresses FROM access_list_parked
+      WHERE email IN (SELECT value FROM json_each(?1)) GROUP BY list_id`,
+  )
+    .bind(JSON.stringify([...t.emails, ...t.former]))
+    .all<{ list_name: string | null; addresses: string }>();
+  const by_hand = old.results.map((r) => ({ list_name: r.list_name, addresses: JSON.parse(r.addresses) as string[] }));
   try {
-    return json({ deletion_id: await lock(env, actor, id, t.emails.length ? typed : t.name, t.emails, t.former) }, 202);
+    const deletion_id = await lock(env, actor, id, t.emails.length ? typed : t.name, t.emails, t.former);
+    return json({ deletion_id, ...(by_hand.length ? { remove_by_hand: by_hand } : {}) }, 202);
   } catch (e) {
     // a second click won, or something changed since the look above
     const other = await env.DB.prepare("SELECT id FROM account_deletions WHERE account_id = ?1").bind(id).first<{ id: string }>();
@@ -306,6 +315,9 @@ async function lock(env: Env, actor: Actor, accountId: string, typed: string, em
       now,
     ),
     onAll(`DELETE FROM access_list_additions WHERE email IN (${mine})`),
+    onAll(`DELETE FROM access_list_parked WHERE email IN (${mine})`),
+    // so that a change of list does not put them aside under the old one
+    onAll(`UPDATE access_list_removals SET of_deleted = 1 WHERE email IN (${mine})`),
     // an invitation that also names another account's address stays as that one's
     onAll(
       `UPDATE OR IGNORE invites SET email = alias, alias = NULL, list_added_by_us = alias_added_by_us, alias_added_by_us = 0,

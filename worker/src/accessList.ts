@@ -17,6 +17,8 @@ export const PER_CALL = 50;
 const BACKOFF_MS: Record<ListFailure, number> = { token_refused: 10 * 60_000, list_not_found: 10 * 60_000, refused: 10 * 60_000, rate_limited: 5 * 60_000, unreachable: 60_000, list_full: 10 * 60_000, bad_answer: 10 * 60_000 };
 /** Changes of one kind in one slice, when refused ones are looked for. */
 const MAX_CHANGES = 40;
+/** How long the notes about an old list are kept. */
+const PARKED_MS = 90 * 24 * 3600_000;
 
 export { setListFetchForTests };
 export { listConfig };
@@ -80,6 +82,8 @@ export async function releaseClosed(env: Env): Promise<void> {
   const now = Date.now();
   const closed = "used_at IS NULL AND (withdrawn_at IS NOT NULL OR expires_at <= ?1)";
   await env.DB.batch([
+    // notes about a list that is not connected any more are not kept for ever
+    env.DB.prepare("DELETE FROM access_list_parked WHERE parked_at < ?1").bind(now - PARKED_MS),
     // an address that was attached and is detached (or its account deleted) before it got there
     env.DB.prepare("DELETE FROM access_list_additions WHERE email NOT IN (SELECT i.email FROM identities i JOIN accounts a ON a.id = i.account_id WHERE a.deleting_at IS NULL)"),
     env.DB.prepare(

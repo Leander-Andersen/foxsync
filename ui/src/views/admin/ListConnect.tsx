@@ -36,7 +36,10 @@ function ConnectForm({ onDone, onClose }: { onDone: () => void; onClose: () => v
       const r = await adm().listConnect(token.trim(), found!.account_id!, chosen === NEW ? null : chosen);
       toast(
         `Connected to ${r.list_name}.` +
-          (r.left_on_old_list ? ` ${r.left_on_old_list} ${r.left_on_old_list === 1 ? "address" : "addresses"} foxsync added stay on the list used before.` : ""),
+          (r.left_on_old_list ? ` ${r.left_on_old_list} ${r.left_on_old_list === 1 ? "address" : "addresses"} foxsync added stay on the list used before.` : "") +
+          (r.remove_by_hand.length ? ` Remove by hand at Cloudflare from the list used before (their accounts are deleted): ${r.remove_by_hand.join(", ")}` : ""),
+        false,
+        r.remove_by_hand.length > 0,
       );
       onDone();
     });

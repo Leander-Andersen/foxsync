@@ -65,8 +65,9 @@ forwarded header), stored with the invitations. Limits are those of section 98 (
   entry somebody made by hand on the new one is never taken for ours; open invitations are put on the new list; what
   was parked for the new list earlier comes back. The page shows each old list with its addresses until it is connected
   again or an administrator forgets it (hold). Disconnecting keeps the notes and leaves the list as it is.
-- Parked addresses stay also when their account is deleted: foxsync cannot reach that list, and forgetting them
-  silently would leave them there unnoticed.
+- Parked addresses do not outlive the person: deleting the account removes them, and the answer to that request names
+  them once, to be removed at Cloudflare by hand. A removal of a deleted account that still waits is never parked
+  (`of_deleted`); a change of list names it once instead. Parked notes go by themselves after 90 days.
 - The end date comes from the token check (`/user/tokens/verify`, else the account's), when Cloudflare says it.
 - `GET /accounts` has no documented permission: when the token sees no account, the administrator types the id.
 - Migration 0029 only adds tables; an older Worker ignores them and uses the secrets.

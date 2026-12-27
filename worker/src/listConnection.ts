@@ -89,14 +89,15 @@ function moveNotes(env: Env, row: LinkRow, to: string, toName: string | null, pr
     out.push(
       db
         .prepare(
-          `INSERT OR IGNORE INTO access_list_parked (list_id, email, list_name)
-           SELECT ?1, email, ?2 FROM (
+          `INSERT OR IGNORE INTO access_list_parked (list_id, email, list_name, parked_at)
+           SELECT ?1, email, ?2, ?3 FROM (
              SELECT email FROM access_list_ours UNION SELECT email FROM access_list_removals
              UNION SELECT email FROM invites WHERE list_added_by_us = 1
-             UNION SELECT alias FROM invites WHERE alias_added_by_us = 1 AND alias IS NOT NULL)`,
+             UNION SELECT alias FROM invites WHERE alias_added_by_us = 1 AND alias IS NOT NULL)
+           WHERE email NOT IN (SELECT email FROM access_list_removals WHERE of_deleted = 1)`,
         )
         // "": nobody knows which list they speak of (the secrets were taken away before anything wrote it down)
-        .bind(row.notes_list ?? "", row.notes_name),
+        .bind(row.notes_list ?? "", row.notes_name, now),
       db.prepare("DELETE FROM access_list_ours"),
       db.prepare("DELETE FROM access_list_removals"),
       // what still misses on the new list is offered in one press
@@ -232,10 +233,16 @@ export async function connect(req: Request, env: Env, actor: UserCtx): Promise<R
     const row = await linkRow(env);
     const to = plain(list.id);
     const changing = row.token_box !== null;
-    const parked =
+    const left =
       row.notes_list === to
-        ? 0
-        : (await env.DB.prepare("SELECT COUNT(*) AS n FROM (SELECT email FROM access_list_ours UNION SELECT email FROM access_list_removals)").first<number>("n"))!;
+        ? []
+        : (await env.DB.prepare(
+            `SELECT email, max(of_deleted) AS deleted FROM (SELECT email, 0 AS of_deleted FROM access_list_ours UNION ALL SELECT email, of_deleted FROM access_list_removals)
+             GROUP BY email ORDER BY email`,
+          ).all<{ email: string; deleted: number }>()).results;
+    // those of deleted accounts are not noted any longer: said here once
+    const deleted = left.filter((r) => r.deleted).map((r) => r.email);
+    const parked = left.length - deleted.length;
     await asAdmin(env, actor, [
       // only over what was read above
       guard(env, "EXISTS (SELECT 1 FROM access_list_link WHERE id = 1 AND updated_at = ?1)", row.updated_at),
@@ -249,9 +256,10 @@ export async function connect(req: Request, env: Env, actor: UserCtx): Promise<R
         ...(create ? { created: true } : {}),
         ...(changing && row.list_name !== null && row.list_name !== list.name ? { from: row.list_name } : {}),
         ...(parked ? { left_on_old_list: parked } : {}),
+        ...(deleted.length ? { deleted_left_on_old_list: deleted.length } : {}),
       }),
     ]);
-    return json({ ok: true, list_name: list.name, left_on_old_list: parked });
+    return json({ ok: true, list_name: list.name, left_on_old_list: parked, remove_by_hand: deleted });
   } finally {
     await dropLease(env, lease);
   }

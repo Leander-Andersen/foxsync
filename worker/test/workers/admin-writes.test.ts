@@ -246,7 +246,7 @@ const CASES: Record<string, Case[]> = {
   ],
   [`DELETE ${A}/access-list/former/:id`]: [
     async () => {
-      await q("INSERT OR IGNORE INTO access_list_parked (list_id, email) VALUES ('', ?1)", freshEmail("parked")).run();
+      await q("INSERT OR IGNORE INTO access_list_parked (list_id, email, parked_at) VALUES ('', ?1, ?2)", freshEmail("parked"), Date.now()).run();
       return { path: "access-list/former/unknown" };
     },
   ],

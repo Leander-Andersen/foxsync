@@ -95,7 +95,7 @@ export interface Discovered {
 export interface InvitesApi {
   listDiscover(token: string, account_id: string): Promise<Discovered>;
   /** `list_id` null: make a new list */
-  listConnect(token: string, account_id: string, list_id: string | null): Promise<{ list_name: string; left_on_old_list: number }>;
+  listConnect(token: string, account_id: string, list_id: string | null): Promise<{ list_name: string; left_on_old_list: number; remove_by_hand: string[] }>;
   listDisconnect(): Promise<unknown>;
   listForget(list_id: string): Promise<unknown>;
   invitesPage(p: { q: string; state: string; limit: number; cursor: string | null }): Promise<InvitesPage>;

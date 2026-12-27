@@ -12,7 +12,7 @@ advice.
 | The name from the invitation or the file | to name the account | as above |
 | Who invited, when, and what became of the mail (sent, or why not) | so an administrator can see and repeat it | as above |
 | The addresses on the Cloudflare login list | Cloudflare lets only these reach the website | until foxsync takes off what it added, or an administrator removes it |
-| Which addresses foxsync put on the login list | so that it takes off its own entries and no others | as long as the entry is on the list; for a list that is not connected any more, until it is connected again or an administrator has the page forget it, also when the account is deleted |
+| Which addresses foxsync put on the login list | so that it takes off its own entries and no others | as long as the entry is on the list; for a list that is not connected any more, 90 days at most: less when it is connected again, an administrator has the page forget it, or the account is deleted (the deletion then says once which entry to remove at Cloudflare by hand) |
 | An address attached to an account that still has to go on the login list | to do it | until it is on the list |
 | The Cloudflare token given on the Invitations page (encrypted), with the account and list it is for | to change the login list | until an administrator disconnects |
 | An address waiting to be taken off the login list | to do it | until Cloudflare answers. If the three login list secrets are removed from the server, or Cloudflare refuses the removal, it stays until an administrator removes the entry at Cloudflare and the secrets are back |

@@ -219,6 +219,42 @@ describe("another list", () => {
     expect(items(NEW)).toContain(open);
   });
 
+  it("keeps no address of a deleted account, and says once what is left to do by hand", async () => {
+    const [first, pending] = [freshEmail("del"), freshEmail("delp")];
+    const account = async (address: string) => {
+      await invite([{ email: address }], env(), false);
+      return (await session(address)).account.id as string;
+    };
+    await connected(OLD);
+    const [a, b] = [await account(first), await account(pending)];
+    await run();
+    await connected(NEW);
+    // first is parked under the old list now
+    const remove = async (id: string, confirm: string) => {
+      const r = await call(`${A}/accounts/${id}/delete`, { method: "POST", as: ADMIN, json: { confirm } }, env());
+      expect(r.status).toBe(202);
+      return jsonOf(r);
+    };
+    expect((await remove(a, first)).remove_by_hand).toEqual([{ list_name: "foxsync-people", addresses: [first] }]);
+    expect((await state()).former).toMatchObject([{ count: 1, addresses: [pending] }]);
+    // a deleted account's removal that still waits is not parked at the next change
+    expect((await post("add", { emails: [pending] })).status).toBe(200);
+    expect(items(NEW)).toEqual([pending]);
+    // its note under the old list goes too; on the connected list the removal waits
+    expect((await remove(b, pending)).remove_by_hand).toEqual([{ list_name: "foxsync-people", addresses: [pending] }]);
+    const r = await connected(OLD);
+    expect(r.remove_by_hand).toEqual([pending]);
+    expect((await state()).former).toEqual([]);
+  });
+
+  it("forgets an old list after 90 days", async () => {
+    const day = 24 * 3600_000;
+    await q("INSERT INTO access_list_parked (list_id, email, parked_at) VALUES ('x', 'a@example.org', ?1), ('x', 'b@example.org', ?2)", Date.now() - 91 * day, Date.now() - 89 * day).run();
+    await connected(OLD);
+    await run();
+    expect(await column("SELECT email FROM access_list_parked")).toEqual(["b@example.org"]);
+  });
+
   it("the same holds when the Worker secrets name it", async () => {
     const e = freshEmail("sec");
     await connected(NEW);
