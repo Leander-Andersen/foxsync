@@ -168,6 +168,7 @@ await step("profile detail: layers, variants, history with a merge commit, inspe
   await local.getByRole("tab", { name: "Extensions" }).click();
   await local.getByRole("tab", { name: "Bookmarks" }).click();
   await local.getByText("Example", { exact: false }).first().waitFor();
+  await local.getByTestId("technical").getByText("Layer").first().waitFor();
   const open = await text(local); // the technical part is still open
   return open.includes("Layer") && t.includes("machine-A") && t.includes("machine-B");
 });
@@ -516,7 +517,8 @@ await step("remote profile page cannot read content and says so", async () => {
   await remote.evaluate((id) => (location.hash = "#/profile/" + id), LID);
   await remote.getByRole("heading", { name: "Main profile", level: 1 }).waitFor();
   await remote.getByTestId("technical").locator("summary").first().click();
-  return (await text(remote)).includes("cannot read your profiles");
+  await remote.getByText("This website cannot read your profiles").waitFor(); // drawn once the part has opened
+  return true;
 });
 await step("admin: Pending codes lists machine-D with its code and a key fingerprint", async () => {
   await remote.evaluate(() => (location.hash = "#/admin/enrollments"));
