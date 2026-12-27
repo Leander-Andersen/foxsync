@@ -129,6 +129,14 @@ function ChannelEditor({ a, onSaved }: { a: AdminAccount; onSaved: () => void })
   );
 }
 
+/** What the detached address means for the Cloudflare login list. */
+const DETACHED = {
+  leaving: "It is taken off the Cloudflare login list.",
+  needed: "It stays on the Cloudflare login list: an administrator or an open invitation needs it.",
+  by_hand: "foxsync did not add it to the Cloudflare login list, so an entry made by hand stays there.",
+  no_list: "If you added it to the Cloudflare login list yourself, remove it there too.",
+};
+
 export function AccountDetail({ id }: { id: string }) {
   const q = useAsync(() => adm().account(id), [id]);
   const [dlg, setDlg] = useState<null | "merge" | "disable">(null);
@@ -393,7 +401,7 @@ export function AccountDetail({ id }: { id: string }) {
           onConfirm={async () => {
             const r = await adm().detachEmail(a.id, detach);
             setStillAdmin(r.still_admin ? { account: a.id, email: detach } : null);
-            toast(`${detach} detached.`);
+            toast(`${detach} detached.${r.login_list ? " " + DETACHED[r.login_list] : ""}`);
             q.reload();
           }}
         >

@@ -6,7 +6,7 @@ import { isLocal, local, refresh, remote, session, setSession, toast, useAsync, 
 import type { DeviceInfo, Overview, PendingVerifier, Usage } from "../types";
 import { NewKey } from "./NewKey";
 import { EnterKeyHint, EnterRecoveryKey, ShowRecoveryKey } from "./RecoveryKey";
-import { Banner, ConfirmDialog, Dialog, ErrorBox, HoldButton, Loading, PageHead, Pill, Spinner, useAction } from "../ui";
+import { Banner, ConfirmDialog, Dialog, ErrorBox, HoldButton, Loading, PageHead, Pill, PrivacyLine, Spinner, useAction } from "../ui";
 
 export const KeyId = ({ id }: { id: string }) => (
   <code title={id} class="keyid">
@@ -165,6 +165,7 @@ export function Account() {
 
       {!isLocal() && <PendingVerifiers />}
       <NewKey />
+      {!isLocal() && <PrivacyLine />}
 
       {renaming && <RenameAccount current={name} onClose={() => setRenaming(false)} />}
     </>
@@ -224,6 +225,7 @@ function AccountWithoutServer() {
         </dl>
       </div>
       {!!st.data?.key_ids?.length && <ShowRecoveryKey />}
+      {!isLocal() && <PrivacyLine />}
     </>
   );
 }

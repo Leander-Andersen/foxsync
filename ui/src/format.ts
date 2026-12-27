@@ -71,3 +71,6 @@ export function webAppUrl(server: string | undefined, route: string): string | n
     return null;
   }
 }
+
+/** A time to come, today or within a day: the clock time. (relTime only speaks of the past.) */
+export const clockTime = (ms: number): string => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });

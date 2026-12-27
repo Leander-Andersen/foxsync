@@ -20,7 +20,7 @@ export interface MailState {
   per_hour: number;
   per_day: number;
   last_test: { at: number; ok: boolean; error: string | null; smtp_code: number | null; message: string | null } | null;
-  queue: { waiting: number; failed: number; stopped: MailProblem | null };
+  queue: { waiting: number; failed: number; stopped: MailProblem | null; held?: (MailProblem & { until: number }) | null };
   secret_missing: boolean;
 }
 export interface MailSettings {

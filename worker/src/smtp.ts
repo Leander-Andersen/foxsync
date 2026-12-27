@@ -364,8 +364,11 @@ export interface Options {
   until?: number;
   answerMs?: number;
   sessionMs?: number;
-  /** called once for each mail as soon as its fate is known, before the next one is sent */
-  onResult?: (index: number, result: SendResult) => Promise<void>;
+  /**
+   * called once for each mail as soon as its fate is known, before the next one is sent. `beforeAny`: the connection
+   * failed before the first mail began, which is the server's or the settings' fault and not the mail's
+   */
+  onResult?: (index: number, result: SendResult, beforeAny: boolean) => Promise<void>;
 }
 export interface Delivery {
   results: SendResult[];
@@ -380,9 +383,9 @@ export interface Delivery {
 export async function deliver(transport: Transport, server: Server, mails: Outgoing[], o: Options = {}): Promise<Delivery> {
   if (mails.length > MAX_PER_CONNECTION) throw new Error("too many mails for one connection");
   const results: SendResult[] = [];
-  const set = async (i: number, r: Omit<SendResult, "to">) => {
+  const set = async (i: number, r: Omit<SendResult, "to">, beforeAny = false) => {
     results[i] = { to: mails[i]!.to, ...r };
-    await o.onResult?.(i, results[i]!);
+    await o.onResult?.(i, results[i]!, beforeAny);
   };
   const failed = (e: SmtpError) => (e.code === undefined ? { error: e.cls } : { error: e.cls, code: e.code });
 
@@ -438,7 +441,7 @@ export async function deliver(transport: Transport, server: Server, mails: Outgo
   const beforeAny = done === 0 && !underWay;
   for (const [n, r] of ready.entries()) {
     if (results[r.i]) continue;
-    if (failure && (beforeAny || (underWay && n === done))) await set(r.i, { ok: false, ...failure });
+    if (failure && (beforeAny || (underWay && n === done))) await set(r.i, { ok: false, ...failure }, beforeAny);
     else await set(r.i, { ok: false, ...(failure ?? { error: "timeout" as const }), untried: true });
   }
   return { results, failure };

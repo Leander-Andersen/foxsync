@@ -5,12 +5,14 @@
 // before the route's first write, which must answer 403 and change nothing.
 import { env } from "cloudflare:workers";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { setListFetchForTests } from "../../src/accessList";
 import { setReleasePubkeyForTests } from "../../src/agent";
 import { diagDB } from "../../src/diag/store";
 import { setMailTransportForTests } from "../../src/mail";
 import { resetTargetCache } from "../../src/target";
 import { FakeSmtp } from "../lib/fakesmtp";
 import { ADMIN, PUBKEY, baseEnv, call, enrollDevice, ensureAccount, freshEmail, jsonOf, newProfile, signedRelease, type Dev, type TestEnv } from "./helpers";
+import { ACCOUNT, LIST, TOKEN, cf, fakeFetch } from "./invitekit";
 
 declare global {
   interface ImportMeta {
@@ -40,6 +42,8 @@ function adminWrites(): string[] {
 /** No check of their own, and why. */
 const EXEMPT: Record<string, string> = {
   [`POST ${A}/retention/preview`]: "writes nothing",
+  [`POST ${A}/invites/check`]: "writes nothing",
+  [`POST ${A}/invites/run`]: "only moves on the invitations, list changes and mails already asked for; the cron does the same",
   [`POST ${A}/deletions/:id/run`]: "only moves on a deletion that was asked for with the check; the cron does the same",
   [`POST ${A}/backup/preview`]: "writes nothing",
   [`POST /api/admin/backup/preview`]: "writes nothing",
@@ -49,7 +53,8 @@ const EXEMPT: Record<string, string> = {
 
 const KEY = btoa("k".repeat(32));
 const q = (sql: string, ...v: unknown[]) => env.DB.prepare(sql).bind(...v);
-const E = (): TestEnv => new Proxy(baseEnv(), { get: (t, p) => (p === "SETTINGS_KEY" ? KEY : Reflect.get(t, p)) });
+const VARS: Record<string, string> = { SETTINGS_KEY: KEY, CF_LIST_TOKEN: TOKEN, CF_ACCOUNT_ID: ACCOUNT, CF_LIST_ID: LIST };
+const E = (): TestEnv => new Proxy(baseEnv(), { get: (t, p) => (typeof p === "string" && p in VARS ? VARS[p] : Reflect.get(t, p)) });
 
 let seq = 0;
 const person = async () => {
@@ -108,6 +113,13 @@ const signup = async () => {
   return encodeURIComponent(email);
 };
 
+/** An invitation waiting for its person, without a mail. */
+const invited = async (): Promise<string> => {
+  const email = freshEmail("inv");
+  expect((await call(`${A}/invites`, { method: "POST", as: ADMIN, json: { people: [{ email }], send_mail: false } }, E())).status).toBe(200);
+  return email;
+};
+const newInvite: Case = async () => ({ path: "invites", json: { people: [{ email: freshEmail("new") }], send_mail: false } });
 const OFF = { keep_last: 0, keep_hourly: 0, keep_daily: 0, keep_weekly: 0, keep_monthly: 0, keep_yearly: 0 };
 const newGroup = () => ({ name: "g" + ++seq, rules: OFF, limit_bytes: null });
 const group = async () => jsonOf(await call(`${A}/backup/groups`, { method: "POST", as: ADMIN, json: newGroup() }, E()));
@@ -185,6 +197,32 @@ const CASES: Record<string, Case[]> = {
       const email = freshEmail("adm");
       await q("INSERT INTO admins (email, added_by, added_at) VALUES (?1, 'x', 1)", email).run();
       return { path: `admins/${encodeURIComponent(email)}` };
+    },
+  ],
+  // the second case of each approves a request that is waiting: approving writes on its own
+  [`POST ${A}/invites`]: [newInvite, async () => ({ path: "invites", json: { people: [{ email: decodeURIComponent(await signup()) }], send_mail: false } })],
+  [`POST /api/admin/invites`]: [newInvite, async () => ({ path: "invites", json: { people: [{ email: decodeURIComponent(await signup()) }], send_mail: false } })],
+  [`POST ${A}/invites/:email/resend`]: [
+    async () => {
+      await saveMail();
+      return { path: `invites/${encodeURIComponent(await invited())}/resend`, json: {} };
+    },
+  ],
+  [`POST ${A}/invites/resend-failed`]: [
+    async () => {
+      await saveMail();
+      await q("UPDATE invites SET mail_state = 'failed', mail_error = 'unreachable' WHERE email = ?1", await invited()).run();
+      return { path: "invites/resend-failed", json: {} };
+    },
+  ],
+  [`POST ${A}/invites/retry`]: [async () => ({ path: "invites/retry", json: {} })],
+  [`DELETE ${A}/invites/:email`]: [async () => ({ path: `invites/${encodeURIComponent(await invited())}` })],
+  [`POST ${A}/access-list/add`]: [async () => ({ path: "access-list/add", json: { emails: [await invited()] } })],
+  [`POST ${A}/access-list/remove`]: [
+    async () => {
+      const email = freshEmail("hand");
+      cf.items.push(email);
+      return { path: "access-list/remove", json: { emails: [email] } };
     },
   ],
   // its switch is in the module's own database (DESIGN section 101)
@@ -299,7 +337,8 @@ async function database(): Promise<string> {
   }
   const diag = await env.DIAG_DB!.prepare("SELECT k, v FROM diag_meta").all();
   out.push(...diag.results.map((row) => `diag_meta ${JSON.stringify(row)}`));
-  return out.sort().join("\n");
+  // nothing on the Cloudflare login list either
+  return [...out.sort(), ...[...cf.items].sort()].join("\n");
 }
 
 async function send(route: string, req: Req, admin: { email: string; dev: Dev }, e: TestEnv) {
@@ -310,10 +349,15 @@ async function send(route: string, req: Req, admin: { email: string; dev: Dev },
 }
 
 beforeAll(async () => void (await diagDB(baseEnv()))); // the module makes its tables itself
-beforeEach(() => setMailTransportForTests(new FakeSmtp({ password: mail.password }).transport));
+beforeEach(() => {
+  setMailTransportForTests(new FakeSmtp({ password: mail.password }).transport);
+  cf.items = [];
+  setListFetchForTests(fakeFetch);
+});
 afterEach(() => {
   setMailTransportForTests(null);
   setReleasePubkeyForTests(null);
+  setListFetchForTests(null);
 });
 
 describe("administrator writes", () => {

@@ -3,7 +3,7 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setMailTransportForTests } from "../../src/mail";
-import { MAX_TRIES, RETRY_PAUSES_MS, STALE_MS, runMailQueue, type Compose } from "../../src/mailQueue";
+import { HOLD_PAUSES_MS, MAX_TRIES, RETRY_PAUSES_MS, STALE_MS, runMailQueue, type Compose } from "../../src/mailQueue";
 import { ADMIN, baseEnv, call, type TestEnv } from "./helpers";
 import { FakeSmtp, type FakeOptions } from "../lib/fakesmtp";
 
@@ -37,11 +37,16 @@ async function invite(n: number, o: { list?: string; expires?: number; withdrawn
 const rows = async () => (await q("SELECT * FROM invites ORDER BY email").all<Record<string, any>>()).results;
 const states = async () => (await rows()).map((r) => r.mail_state);
 /** lets every pause and window pass */
-const later = (ms: number) => q("UPDATE invites SET mail_next_at = mail_next_at - ?1, claimed_at = claimed_at - ?1, sent_at = sent_at - ?1", ms).run();
+const later = async (ms: number) => {
+  await q("UPDATE invites SET mail_next_at = mail_next_at - ?1, claimed_at = claimed_at - ?1, sent_at = sent_at - ?1", ms).run();
+  await q("UPDATE mail_sends SET at = at - ?1", ms).run();
+  await q("UPDATE mail_settings SET hold_until = hold_until - ?1", ms).run();
+};
 
 beforeEach(async () => {
   await q("DELETE FROM invites").run();
   await q("DELETE FROM mail_settings").run();
+  await q("DELETE FROM mail_sends").run();
   fake();
   await save();
 });
@@ -116,12 +121,33 @@ describe("the mail queue", () => {
     expect(await states()).toEqual(["sent", "failed", "sent"]);
   });
 
-  it("a server that is down costs every claimed mail one try and is not asked again in the same run", async () => {
-    fake({ openError: "proxy request failed" });
+  it.each([
+    ["cannot be reached", 465, { openError: "proxy request failed" }],
+    ["offers no encryption", 587, { offerStartTls: false }],
+    ["cannot check the password right now", 465, { answer: (v: string) => (v === "AUTH" ? "454 later" : null) }],
+  ])("a server that %s holds the queue: one try per pause, and no mail loses one", async (_n, port, o) => {
+    if (port !== 465) await save({ port });
+    fake(o as FakeOptions);
     await invite(15);
-    expect(await run()).toMatchObject({ sent: 0, waiting: 15 });
-    expect(server.connections).toBe(1);
-    expect((await rows()).filter((r) => r.mail_tries === 1 && r.mail_error === "refused")).toHaveLength(10);
+    // hours of an outage
+    for (let i = 0; i < 8; i++) {
+      const t = Date.now();
+      const r = await run();
+      expect(r).toMatchObject({ sent: 0, failed: 0, waiting: 15, stopped: null });
+      const pause = HOLD_PAUSES_MS[Math.min(i, HOLD_PAUSES_MS.length - 1)]!;
+      expect(r.next_at).toBeGreaterThanOrEqual(t + pause);
+      // not before the pause is over
+      await run();
+      expect(server.connections).toBe(i + 1);
+      await later(pause);
+    }
+    expect((await rows()).every((r) => r.mail_state === "queued" && r.mail_tries === 0)).toBe(true);
+    const seen = (await (await call("/app/api/admin/mail", { as: ADMIN }, e())).json()) as any;
+    expect(seen.queue.stopped).toBeNull();
+    expect(await q("SELECT COUNT(*) AS n FROM mail_sends").first()).toEqual({ n: 0 });
+    fake();
+    expect(await run()).toMatchObject({ sent: 15 });
+    expect(await q("SELECT hold_until, holds FROM mail_settings").first()).toEqual({ hold_until: null, holds: 0 });
   });
 
   it("closed in the middle: the mails not yet begun lose no try", async () => {

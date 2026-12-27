@@ -50,7 +50,7 @@ const PAGES = [
   ["mail", "Mail", null],
   ["diagnostics", "Diagnostics", null],
 ];
-const LISTED = ["Accounts", "Sign-up requests", "Admins", "Devices", "Pending codes", "Updates", "Profiles", "Groups", "Default settings", "Mail", "Audit log", "Diagnostics"];
+const LISTED = ["Accounts", "Sign-up requests", "Invitations", "Admins", "Devices", "Pending codes", "Updates", "Profiles", "Groups", "Default settings", "Mail", "Audit log", "Diagnostics"];
 
 /** Table heads that take more than one line, words of buttons broken apart, and whether the page scrolls sideways. */
 const layout = (page) =>

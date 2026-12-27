@@ -17,6 +17,8 @@ const WORDS: Record<string, (d: D) => (string | false)[]> = {
   "account.merge": (d) => [count(d.identities, "address", "addresses"), count(d.devices, "computer", "computers"), count(d.profiles, "profile", "profiles") + " moved"],
   "account.rename": (d) => [str(d.name) && `now “${str(d.name)}”`],
   "identity.attach": (d) => [str(d.email)],
+  "access_list.add": (d) => [Array.isArray(d.addresses) && count(d.addresses.length, "address", "addresses")],
+  "access_list.remove": (d) => [Array.isArray(d.addresses) && count(d.addresses.length, "address", "addresses")],
   "identity.detach": (d) => [str(d.email)],
   "signup.approve": (d) => [d.new_account ? "as a new account" : "into an existing account", d.was_denied === true && "had been denied"],
   "device.revoke": (d) => [d.by_admin === true && "by an administrator"],

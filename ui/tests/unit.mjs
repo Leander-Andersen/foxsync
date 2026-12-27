@@ -10,6 +10,8 @@ import { resolveWithRetry } from "../src/resolveRetry.ts";
 import { cutText } from "../src/cut.ts";
 import { createList, pickRows } from "../src/listcore.ts";
 import { parseHash, setQuery } from "../src/store.ts";
+// the reader of user lists has its own file of tests
+import "./csv.mjs";
 import { about, detailWords, who } from "../src/views/admin/auditText.ts";
 
 let n = 0;

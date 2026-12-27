@@ -1,2 +1,21 @@
 /** Error codes of invitations. errors.ts joins the areas. */
-export const INVITES: Record<string, string> = {};
+export const INVITES: Record<string, string> = {
+  invite_not_found: "That invitation is gone. Reload the page.",
+  invite_used: "That person has an account now. Manage it under Accounts.",
+  invite_withdrawn: "That invitation was withdrawn. Invite the person again.",
+  mail_not_ready: "Mail is not set up on this server, so nothing can be sent. Set it up under Mail.",
+  resend_too_soon: "That mail was sent less than an hour ago. Try again later.",
+  invalid_people: "The list of people was not accepted. Reload the page and try again.",
+  invalid_emails: "The list of addresses was not accepted. Reload the page and try again.",
+  invalid_state: "That filter does not exist. Choose another.",
+  list_not_set_up: "This server is not connected to the login list. Add the addresses at Cloudflare yourself.",
+  list_full: "The login list is full. Remove entries you no longer need, then try again.",
+  list_token_refused: "Cloudflare refused the token. Make a new one (docs/DEPLOY.md, Invitations) and store it in the Worker.",
+  list_not_found: "Cloudflare does not know that list. Check CF_ACCOUNT_ID and CF_LIST_ID in the Worker.",
+  list_rate_limited: "Cloudflare asks to wait. Try again in a few minutes.",
+  list_unreachable: "Cloudflare could not be reached. Try again in a minute.",
+  list_refused: "Cloudflare refused the change. Check the list at Cloudflare.",
+  list_bad_answer: "Cloudflare's answer was not a complete list, so nothing was changed. Try again in a few minutes.",
+  address_of_admin: "An administrator's address is never removed here.",
+  address_in_use: "One of those addresses has an account or an open invitation now. Check the list again.",
+};

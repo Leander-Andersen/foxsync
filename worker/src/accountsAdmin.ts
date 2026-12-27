@@ -1,4 +1,5 @@
 // Administration of accounts: the list, one account, disable, quota, update channel, identities, merge.
+import { detachedFromList } from "./accessList";
 import { beforeMerge as diagBeforeMerge, mergeAccounts as diagMerge } from "./diag/store";
 import { asAdmin } from "./admins";
 import { bootstrapAdmins, type UserCtx } from "./auth";
@@ -230,7 +231,8 @@ export async function detachIdentity(env: Env, actor: UserCtx, accountId: string
   if ((r?.meta.changes ?? 0) === 1) {
     // administrator rights go by address, with or without an account: detaching takes none away, and the page says so
     const still = bootstrapAdmins(env).has(email) || (await env.DB.prepare("SELECT 1 AS x FROM admins WHERE email = ?1").bind(email).first()) !== null;
-    return json({ ok: true, still_admin: still });
+    // the login list: taken off when foxsync put it there and nobody needs it; the page says which
+    return json({ ok: true, still_admin: still, login_list: await detachedFromList(env, email) });
   }
   const exists = await env.DB.prepare("SELECT 1 AS x FROM identities WHERE email = ?1 AND account_id = ?2").bind(email, accountId).first();
   if (!exists) throw new HttpError(404, "identity_not_found");

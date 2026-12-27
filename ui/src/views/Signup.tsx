@@ -1,6 +1,6 @@
 import { remote, toast } from "../store";
 import type { Session } from "../types";
-import { Banner, ErrorBox, IconFox, PageHead, SignOut, Spinner, useAction } from "../ui";
+import { Banner, ErrorBox, IconFox, PageHead, PrivacyLine, SignOut, Spinner, useAction } from "../ui";
 
 /** Shown to a signed-in identity that has no (usable) account: ask for access, or see why it is blocked. */
 export function SignupPanel({ session, reload }: { session: Session; reload: () => void }) {
@@ -53,6 +53,10 @@ export function SignupPanel({ session, reload }: { session: Session; reload: () 
           <p>
             foxsync keeps your Firefox and Waterfox profiles in sync, end-to-end encrypted. This email has no account yet. Ask the administrators to create one for you, or to attach this email to an existing account.
           </p>
+          <p class="muted small">
+            Were you invited? An invitation is for one address and ends after 30 days. If it was sent to another address than {session.email}, <a href="/cdn-cgi/access/logout">sign out</a> and sign in
+            with that one.
+          </p>
           <p class="muted small">If you used foxsync before and a computer of yours still syncs, tell the administrator, so that this email is attached to that account again instead of getting a new one.</p>
           <div>
             <button class="btn primary" disabled={a.busy} onClick={ask}>
@@ -62,6 +66,7 @@ export function SignupPanel({ session, reload }: { session: Session; reload: () 
           {a.error && <ErrorBox error={a.error} what="Could not send the request" />}
         </div>
       )}
+      <PrivacyLine />
     </>
   );
 }

@@ -1,0 +1,3 @@
+version:v1.0
+id,userPrincipalName,displayName,objectType,userType
+1,member@example.org,Member Example,User,Member

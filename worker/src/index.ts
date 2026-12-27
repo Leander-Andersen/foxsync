@@ -95,7 +95,7 @@ add("PUT", "/api/blobs/:id", "device", (c) => P.blobPut(c.req, c.env, c.dev.acco
 add("GET", "/api/blobs/:id", "device", (c) => P.blobGet(c.env, c.dev.accountId, c.p.id!));
 
 // ---- browser, any Access identity ----
-add("GET", "/app/api/session", "session", async (c) => U.session(c.user));
+add("GET", "/app/api/session", "session", (c) => U.session(c.env, c.user));
 add("POST", "/app/api/signup", "session", (c) => U.signup(c.env, c.user));
 
 // ---- browser, own account ----

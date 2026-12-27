@@ -21,6 +21,8 @@ export interface Job {
 export const JOBS: Job[] = [
   { name: "account deletions", run: runDeletions },
   { name: "old hardware ids", run: (env) => purgeOldHardwareDaily(env) },
+  // loaded when it runs: the node tests read this file, and the mail client needs the Workers runtime
+  { name: "invites", run: async (env, until) => (await import("./invites")).runInviteJobs(env, until) },
 ];
 
 /** Every job, one after the other; a failure is logged and the jobs after it still run. */

@@ -134,6 +134,14 @@ if (PART === "nokey") {
     await save(page).click();
     await page.getByTestId("mail-stopped").waitFor({ state: "detached" });
   });
+  await step("a held queue says why and when it tries again", async () => {
+    sql("UPDATE mail_settings SET hold_until = 9999999999999, holds = 1, hold_error = 'refused', queue_error = NULL");
+    await page.reload();
+    const box = page.getByTestId("mail-held");
+    await box.getByText("No connection to the server").waitFor();
+    await box.getByText("No mail is lost").waitFor();
+    await shot(page, "queue-held");
+  });
   await step("removing needs the button held", async () => {
     const button = page.getByRole("button", { name: "Remove mail settings" });
     await button.click();

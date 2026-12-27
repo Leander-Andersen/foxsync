@@ -1,10 +1,11 @@
 // Mail settings (website only, DESIGN section 98) and sendMail. The password is stored sealed (secretbox.ts), bound to
 // the server, port and user name it belongs to; it is never in an answer, an audit line or a log.
+import { asAdmin } from "./admins";
 import type { UserCtx } from "./auth";
+import { RELEASE_HOLD, countSend } from "./mailQueue";
 import { hasSettingsKey, keyId, open, seal } from "./secretbox";
 import { MAX_FROM_NAME, MAX_PER_CONNECTION, PORTS, address, clean, deliver, mailErrorText, validHost, type MailErrorClass, type Outgoing, type SendResult, type Server, type Transport } from "./smtp";
 import { socketTransport } from "./smtpSocket";
-import { asAdmin } from "./admins";
 import { HttpError, auditIfChangedStmt, auditStmt, bad, json, readJson, ulid } from "./util";
 
 let transport: Transport = socketTransport;
@@ -27,6 +28,8 @@ export interface MailRow {
   last_test_at: number | null;
   last_test_error: string | null;
   queue_error: string | null;
+  hold_until: number | null;
+  hold_error: string | null;
 }
 
 export const DEFAULT_LIMITS = { per_minute: 20, per_hour: 200, per_day: 500 };
@@ -101,6 +104,7 @@ export async function getMail(env: Env): Promise<Response> {
   const stopped = errorParts(row?.queue_error ?? null);
   const test = errorParts(row?.last_test_error ?? null);
   const port = row?.port ?? 465;
+  const held = (row?.hold_until ?? 0) > Date.now() ? errorParts(row!.hold_error) : null;
   return json({
     configured: row !== null,
     host: row?.host ?? "",
@@ -121,6 +125,7 @@ export async function getMail(env: Env): Promise<Response> {
       waiting: counts?.waiting ?? 0,
       failed: counts?.failed ?? 0,
       stopped: stopped ? { error: stopped.error, smtp_code: stopped.code, message: mailErrorText(stopped.error, stopped.code ?? undefined, port) } : null,
+      held: held ? { error: held.error, smtp_code: held.code, message: mailErrorText(held.error, held.code ?? undefined, port), until: row!.hold_until } : null,
     },
     secret_missing: secretMissing,
   });
@@ -175,7 +180,7 @@ export async function putMail(req: Request, env: Env, url: URL, actor: UserCtx):
         `INSERT INTO mail_settings (id, host, port, username, password_box, from_name, from_address, per_minute, per_hour, per_day, updated_at, updated_by)
          VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
          ON CONFLICT (id) DO UPDATE SET host = ?1, port = ?2, username = ?3, password_box = ?4, from_name = ?5, from_address = ?6,
-           per_minute = ?7, per_hour = ?8, per_day = ?9, updated_at = ?10, updated_by = ?11, last_test_at = NULL, last_test_error = NULL, queue_error = NULL`,
+           per_minute = ?7, per_hour = ?8, per_day = ?9, updated_at = ?10, updated_by = ?11, last_test_at = NULL, last_test_error = NULL, queue_error = NULL, hold_until = NULL, holds = 0, hold_error = NULL`,
       ).bind(host, port, username, box, fromName, fromAddress, per_minute, per_hour, per_day, now, actor.email),
       auditStmt(env, actor.email, "mail.update", null, { host, port, username, password_changed: "yes" }),
     ]);
@@ -183,10 +188,9 @@ export async function putMail(req: Request, env: Env, url: URL, actor: UserCtx):
     // only over the very connection settings the password belongs to: somebody else may have changed them meanwhile
     const [r] = await asAdmin(env, actor, [
       env.DB.prepare(
-        `UPDATE mail_settings SET from_name = ?4, from_address = ?5, per_minute = ?6, per_hour = ?7, per_day = ?8, updated_at = ?9, updated_by = ?10, queue_error = NULL
-       WHERE id = 1 AND host = ?1 AND port = ?2 AND username = ?3`,
-    )
-      .bind(host, port, username, fromName, fromAddress, per_minute, per_hour, per_day, now, actor.email),
+        `UPDATE mail_settings SET from_name = ?4, from_address = ?5, per_minute = ?6, per_hour = ?7, per_day = ?8, updated_at = ?9, updated_by = ?10, queue_error = NULL, hold_until = NULL, holds = 0, hold_error = NULL
+         WHERE id = 1 AND host = ?1 AND port = ?2 AND username = ?3`,
+      ).bind(host, port, username, fromName, fromAddress, per_minute, per_hour, per_day, now, actor.email),
       auditIfChangedStmt(env, actor.email, "mail.update", null, { host, port, username, password_changed: "no" }),
     ]);
     if (r!.meta.changes !== 1) bad("conflict_retry", 409);
@@ -215,21 +219,23 @@ export async function testMail(env: Env, actor: UserCtx): Promise<Response> {
   // counted and noted in one statement, so that several requests at once cannot all pass
   const now = Date.now();
   const id = ulid(now);
-  // still an administrator before anything is sent; what comes after the sending only records how it went
   const [noted] = await asAdmin(env, actor, [
     env.DB.prepare(
       `INSERT INTO audit_log (id, at, actor_email, action, target, detail)
-     SELECT ?1, ?2, ?3, 'mail.test', NULL, NULL WHERE (SELECT COUNT(*) FROM audit_log WHERE action = 'mail.test' AND at > ?4) < ?5`,
-  )
-      .bind(id, now, actor.email, now - TEST_WINDOW_MS, TESTS_PER_WINDOW),
+       SELECT ?1, ?2, ?3, 'mail.test', NULL, NULL WHERE (SELECT COUNT(*) FROM audit_log WHERE action = 'mail.test' AND at > ?4) < ?5`,
+    ).bind(id, now, actor.email, now - TEST_WINDOW_MS, TESTS_PER_WINDOW),
   ]);
   if (noted!.meta.changes !== 1) bad("rate_limited", 429);
-  const { results } = await deliver(transport, server, [
-    { to, subject: "foxsync test mail", text: "This is a test mail from foxsync. The mail settings work.\n" },
-  ]);
+  let connected = true;
+  const { results } = await deliver(transport, server, [{ to, subject: "foxsync test mail", text: "This is a test mail from foxsync. The mail settings work.\n" }], {
+    onResult: async (_i, _r, beforeAny) => void (connected = !beforeAny),
+  });
   const r = results[0]!;
   const failure = r.ok ? null : errorText(r.error!, r.code);
   await env.DB.batch([
+    // the test counts against the limits of the queue like any mail that reached the server
+    ...(connected ? [countSend(env, Date.now())] : []),
+    ...(r.ok ? [env.DB.prepare(RELEASE_HOLD)] : []),
     env.DB.prepare("UPDATE audit_log SET detail = ?2 WHERE id = ?1").bind(id, JSON.stringify({ ok: r.ok, error: r.error ?? null, smtp_code: r.code ?? null })),
     // only for the settings that were tested; a test that works lets a stopped queue go on
     env.DB.prepare(

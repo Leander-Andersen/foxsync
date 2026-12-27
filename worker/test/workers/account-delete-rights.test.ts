@@ -62,8 +62,8 @@ describe("addresses and rights", () => {
     await at(acc, plain);
     await at(acc, admin);
     await run("INSERT INTO admins (email, added_by, added_at) VALUES (?1, 'x', 1)", admin);
-    expect(await off(acc, plain)).toEqual({ ok: true, still_admin: false });
-    expect(await off(acc, admin)).toEqual({ ok: true, still_admin: true });
+    expect(await off(acc, plain)).toEqual({ ok: true, still_admin: false, login_list: "no_list" });
+    expect(await off(acc, admin)).toEqual({ ok: true, still_admin: true, login_list: "no_list" });
     expect(await count("SELECT COUNT(*) AS n FROM admins WHERE email = ?1", admin)).toBe(1);
   });
 

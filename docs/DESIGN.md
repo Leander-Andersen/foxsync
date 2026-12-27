@@ -108,4 +108,5 @@ free number, its own file and a line here.
 - 97: [Backup groups](design/97-backup-groups.md)
 - 98: [Mail (SMTP)](design/98-mail.md)
 - 99: [All computers, and blocking one of them](design/99-devices-and-blocking.md)
+- 100: [Invitations](design/100-invitations.md)
 - 101: [Diagnostics](design/101-diagnostics.md)

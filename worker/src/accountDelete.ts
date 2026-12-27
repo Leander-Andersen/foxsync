@@ -43,7 +43,7 @@ export const TABLES: Record<string, { step: "lock" | "profiles" | "blobs" | "aud
   enrollments: { step: "lock", refs: ["account_id", "device_id"], why: "approvals of its computers" },
   admins: { step: "lock", refs: ["email"], names: ["added_by"], at: "added_at", why: "its addresses; in other rows, added_by is replaced" },
   signup_requests: { step: "lock", refs: ["email"], names: ["decided_by"], at: "decided_at", why: "its addresses; in other rows, decided_by is replaced" },
-  invites: { step: "lock", refs: ["email", "account_id", "alias"], names: ["created_by"], at: "created_at", why: "its invitations; of one that names another person too only its address; in others, created_by is replaced" },
+  invites: { step: "lock", refs: ["email", "account_id", "alias", "list_refused"], names: ["created_by"], at: "created_at", why: "its invitations; of one that names another person too only its address; in others, created_by is replaced" },
   profiles: { step: "profiles", refs: ["account_id", "key_id", "created_by"], why: "removed with their data" },
   snapshots: { step: "profiles", refs: ["profile_id", "device_id"], why: "versions of its profiles" },
   snapshot_blobs: { step: "profiles", why: "which files a version names" },
@@ -80,6 +80,9 @@ export const TABLES: Record<string, { step: "lock" | "profiles" | "blobs" | "aud
   account_deletions: { step: "keep", refs: ["account_id", "emails"], names: ["requested_by"], at: "requested_at", why: "the note that a deletion took place: counts, times, the administrator; addresses and ids are cleared at the end" },
   access_list_removals: { step: "keep", refs: ["email"], why: "addresses still to take off the login list; the row goes when that is done" },
   backup_groups: { step: "keep", names: ["updated_by"], at: "updated_at", why: "server settings; updated_by is replaced" },
+  access_list_ours: { step: "keep", refs: ["email"], why: "addresses foxsync put on the login list; the lock sends this person's to access_list_removals, and the row goes with the entry" },
+  mail_sends: { step: "keep", why: "when mails went out, for the limits: times only" },
+  invite_state: { step: "keep", why: "the server's address and how the login list is doing, nothing of a person" },
   mail_settings: { step: "keep", refs: ["username", "from_address"], names: ["updated_by"], at: "updated_at", why: "the server's own mail account; updated_by is replaced" },
   retention_settings: { step: "keep", names: ["updated_by"], at: "updated_at", why: "server settings; updated_by is replaced" },
   server_settings: { step: "keep", names: ["updated_by"], at: "updated_at", why: "server settings; updated_by is replaced" },
@@ -293,6 +296,7 @@ async function lock(env: Env, actor: Actor, accountId: string, typed: string, em
     onAll(
       `INSERT OR IGNORE INTO access_list_removals (email, requested_at)
        SELECT email, ?3 FROM invites WHERE list_added_by_us = 1 AND email IN (${mine})
+       UNION SELECT email, ?3 FROM access_list_ours WHERE email IN (${mine})
        UNION SELECT alias, ?3 FROM invites WHERE alias_added_by_us = 1 AND alias IS NOT NULL
           AND (alias IN (${mine}) OR (email IN (${mine}) AND NOT ${held("alias")}))`,
       accountId,
@@ -310,6 +314,8 @@ async function lock(env: Env, actor: Actor, accountId: string, typed: string, em
     onAll(`DELETE FROM invites WHERE email IN (${mine})`),
     // somebody else's invitation loses this person's address only
     onAll(`UPDATE invites SET alias = NULL, alias_added_by_us = 0 WHERE alias IN (${mine})`),
+    // no row that stays says that Cloudflare refused one of these
+    onAll(`UPDATE invites SET list_refused = NULL, list_state = CASE WHEN list_state = 'failed' THEN 'pending' ELSE list_state END WHERE list_refused IN (${mine})`),
     env.DB.prepare(`UPDATE invites SET account_id = ${holder("invites.email")} WHERE account_id = ?2`).bind(null, accountId),
     // by the account's own rows only: a key id can be made again (a recovery key typed into a new account)
     ...["device_keys", "key_verifier_votes", "key_signs"].map((t) => onAccount(`DELETE FROM ${t} WHERE key_id IN (${keys})`)),

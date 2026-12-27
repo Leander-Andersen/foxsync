@@ -1,11 +1,22 @@
 import { revokeDevice, type DeviceCtx, type UserCtx } from "./auth";
+import { acceptInvite } from "./invites";
 import { HttpError, auditStmt, json, parseUlid, readJson, validName } from "./util";
 
 const SIGNUP_MAX_OPEN = 50;
 const SIGNUP_RETRY_MS = 24 * 3600 * 1000;
 
 /** GET /app/api/session: who am I, and what may I do. Works for people without an account. */
-export function session(u: UserCtx): Response {
+export async function session(env: Env, u: UserCtx): Promise<Response> {
+  // the first sign-in of an invited address makes its account (invites.ts); read again, as another tab may have been first
+  if (!u.account) {
+    await acceptInvite(env, u.email);
+    const account = await env.DB.prepare(
+      "SELECT a.id AS id, a.name AS name, a.primary_key_id AS primary_key_id, a.disabled_at AS disabled_at FROM identities i JOIN accounts a ON a.id = i.account_id WHERE i.email = ?1",
+    )
+      .bind(u.email)
+      .first<{ id: string; name: string; primary_key_id: string | null; disabled_at: number | null }>();
+    if (account) u = { ...u, signup: "none", account: { id: account.id, name: account.name, primary_key_id: account.primary_key_id, disabled: account.disabled_at !== null } };
+  }
   return json({
     email: u.email,
     account: u.account

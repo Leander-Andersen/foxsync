@@ -34,8 +34,8 @@ const MENU: { heading: string; items: Item[] }[] = [
     heading: "People",
     items: [
       { page: "accounts", label: "Accounts" },
-      { page: "invites", label: "Invitations", hidden: true },
       { page: "signups", label: "Sign-up requests" },
+      { page: "invites", label: "Invitations" },
       { page: "admins", label: "Admins" },
     ],
   },

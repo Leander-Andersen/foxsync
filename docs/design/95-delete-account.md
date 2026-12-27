@@ -28,7 +28,9 @@ none away; the answer says `still_admin: true` so the page can say it.
 
 Only this person's addresses are taken out. An invitation that also names another account's address stays as that
 one's (with the note that foxsync put it on the login list); somebody else's invitation that names this person as
-second address loses only that.
+second address loses only that. A note that Cloudflare refused one of these addresses goes too. What foxsync wrote down
+as its own on the login list (`access_list_ours`) is queued for removal as well, also when no invitation remembers it;
+the row goes with the entry.
 
 ### What happens
 
