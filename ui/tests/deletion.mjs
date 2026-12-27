@@ -55,15 +55,30 @@ const layout = (page, width) =>
     return low.map((b) => "button too low: " + b.textContent).join(", ");
   }, width < 640);
 
+// a hold button: Space held for three seconds
+async function held(button) {
+  await button.focus();
+  await button.page().keyboard.down("Space");
+  await button.page().waitForTimeout(3300);
+  await button.page().keyboard.up("Space");
+}
+
+
 const shot = async (page, width, name) => {
   await page.screenshot({ path: path.join(SHOTS, `${name}-${width}.png`), fullPage: true });
   return layout(page, width);
+};
+// the cards on a person's page are closed: open them all
+const openCards = async (page) => {
+  await page.locator(".fold .ptoggle").first().waitFor();
+  for (const t of await page.locator(".fold .ptoggle").all()) if ((await t.getAttribute("aria-expanded")) !== "true") await t.click();
 };
 const open = async (page, hash) => {
   await page.goto("about:blank");
   await page.goto(SERVER + "/app/#/admin/" + hash);
   await page.locator(".admin-page h1").first().waitFor();
   await page.waitForLoadState("networkidle");
+  if (/^accounts\/./.test(hash) && (await page.locator(".fold").count())) await openCards(page);
 };
 /** The same state at both widths. */
 const both = async (name, hash, ready, before) => {
@@ -133,8 +148,8 @@ await post("admins", { email: BEFORE });
 await step("360px: detaching an administrator's address says that it stays one, and where to change that", async () => {
   const p = pages[0][1];
   await open(p, "accounts/" + alex);
-  await p.getByRole("region", { name: "Emails" }).locator("li", { hasText: BEFORE }).getByRole("button", { name: "Detach…" }).click();
-  await p.getByRole("button", { name: "Detach email" }).click();
+  await p.getByTestId("fold-emails").locator("li", { hasText: BEFORE }).getByRole("button", { name: "Remove…" }).click();
+  await held(p.getByRole("button", { name: "Hold to remove the address" }));
   await sees(p, BEFORE + " is still an administrator");
   const href = await p.getByTestId("still-admin").getByRole("link", { name: "Admins" }).getAttribute("href");
   if (href !== "#/admin/admins") return "the link goes to " + href;

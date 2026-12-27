@@ -14,7 +14,7 @@ Settings an add-on keeps in the browser's own sync storage (`storage.sync`) stil
 
 ## Install
 
-On the website, under Devices: download the file for Windows or for Debian and Ubuntu, open it, then press
+On the website, under Computers: download the file for Windows or for Debian and Ubuntu, open it, then press
 **Connect this computer**. The files are offered once the server has a release with installers. The publisher is
 unknown to Windows ("Windows protected your PC": **More info**, **Run anyway**).
 

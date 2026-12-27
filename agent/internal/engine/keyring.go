@@ -79,12 +79,12 @@ type NeedKeyError struct{ NeedKey }
 
 func (e *NeedKeyError) Error() string {
 	if e.Code != "" {
-		return fmt.Sprintf("profile %q needs key %s, which the server offered this device but this device does not trust yet. Type the check code the sharing computer shows: foxsync key confirm <code> (or in the foxsync GUI)", e.Name, e.KeyID)
+		return fmt.Sprintf("profile %q needs key %s, which the server offered this computer but this computer does not trust yet. Type the check code the sharing computer shows: foxsync key confirm <code> (or in the foxsync GUI)", e.Name, e.KeyID)
 	}
 	if e.KeyID == "" {
 		return fmt.Sprintf("profile %q has no encryption key on the server", e.Name)
 	}
-	return fmt.Sprintf("profile %q needs key %s, which this device does not have (share it from a device that has it, or run: foxsync unlock --recovery-key <key>)", e.Name, e.KeyID)
+	return fmt.Sprintf("profile %q needs key %s, which this computer does not have (share it from a computer that has it, or run: foxsync unlock --recovery-key <key>)", e.Name, e.KeyID)
 }
 
 // DeletedError says a linked logical profile no longer exists on the server (deleted from another
@@ -259,7 +259,7 @@ func (e *Engine) adoptPrimary(me *api.Me) {
 	case serverTrusted:
 		if stored != server {
 			if stored != "" {
-				e.ks.primaryNote = fmt.Sprintf("the account's primary key changed from %s to %s; this device trusts %s, so new profiles use it", stored, server, server)
+				e.ks.primaryNote = fmt.Sprintf("the account's primary key changed from %s to %s; this computer trusts %s, so new profiles use it", stored, server, server)
 				e.warnf("%s", e.ks.primaryNote)
 			}
 			_ = e.St.SetTrustedPrimary(server)
@@ -268,7 +268,7 @@ func (e *Engine) adoptPrimary(me *api.Me) {
 	default:
 		if _, ok := e.ks.held[stored]; ok && stored != "" && slices.Contains(me.Account.KeyIDs, stored) {
 			e.ks.primary = stored
-			e.ks.primaryNote = fmt.Sprintf("the server named key %s as the account's primary key, but this device does not trust it; new profiles keep using %s", server, stored)
+			e.ks.primaryNote = fmt.Sprintf("the server named key %s as the account's primary key, but this computer does not trust it; new profiles keep using %s", server, stored)
 			e.warnf("%s", e.ks.primaryNote)
 		} else {
 			e.ks.primary = server // not held: primaryHeld says what is missing
@@ -368,10 +368,10 @@ func (e *Engine) primaryHeld() (string, error) {
 	e.ks.mu.Lock()
 	defer e.ks.mu.Unlock()
 	if !e.ks.hasKey || e.ks.primary == "" {
-		return "", errors.New("this account has no encryption key yet; enroll finishes the key setup")
+		return "", errors.New("this account has no encryption key yet; connecting the computer finishes the key setup")
 	}
 	if _, ok := e.ks.held[e.ks.primary]; !ok {
-		return "", fmt.Errorf("new profiles use the account's primary key %s, which this device does not have (share it from another device, or run: foxsync unlock --recovery-key <key>)", e.ks.primary)
+		return "", fmt.Errorf("new profiles use the account's primary key %s, which this computer does not have (share it from another computer, or run: foxsync unlock --recovery-key <key>)", e.ks.primary)
 	}
 	return e.ks.primary, nil
 }
@@ -410,10 +410,10 @@ func (e *Engine) WrapKeyFor(ctx context.Context, deviceID, pubkey, fingerprint s
 			continue
 		}
 		if pubkey != "" && d.Pubkey != pubkey {
-			return nil, errors.New("the device's public key changed; reload and compare it again")
+			return nil, errors.New("the computer's public key changed; reload and compare it again")
 		}
 		if !crypt.FingerprintMatches(d.Pubkey, fingerprint) {
-			return nil, errors.New("the fingerprint you typed does not match the key the server lists for that device. Do not share the key: the server may have replaced the device's key. Compare it with the one printed on the new device")
+			return nil, errors.New("the fingerprint you typed does not match the key the server lists for that computer. Do not share the key: the server may have replaced the computer's key. Compare it with the one printed on the new computer")
 		}
 		res, notHeld, err := e.shareMissing(ctx, d)
 		if err != nil {
@@ -432,7 +432,7 @@ func (e *Engine) WrapKeyFor(ctx context.Context, deviceID, pubkey, fingerprint s
 		}
 		return res, nil
 	}
-	return nil, errors.New("that device is not waiting for a key (already done, revoked, or unknown)")
+	return nil, errors.New("that computer is not waiting for a key (already done, removed, or unknown)")
 }
 
 // shareMissing wraps every key this device holds that d (an awaiting device) lacks and sends it. notHeld reports that
@@ -447,7 +447,7 @@ func (e *Engine) shareMissing(ctx context.Context, d api.AwaitingDevice) (res *S
 		mk, ok := ring[kid]
 		if !ok {
 			res.Skipped = append(res.Skipped, kid)
-			res.Notes = append(res.Notes, "key "+kid+": this device does not hold it")
+			res.Notes = append(res.Notes, "key "+kid+": this computer does not hold it")
 			continue
 		}
 		w, err := crypt.WrapMasterKey(mk, d.Pubkey)

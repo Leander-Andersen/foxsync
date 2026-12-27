@@ -371,7 +371,7 @@ export const GROUPS: Group[] = [
   { id: "conflict", label: "share an address with somebody else", one: "shares an address with somebody else", note: "not invited: please check", ticked: null, open: true },
   { id: "invite", label: "can be invited", ticked: true },
   { id: "asked", label: "have asked for access", one: "has asked for access", note: "inviting them approves the request", ticked: true },
-  { id: "refused", label: "refused before", note: "their request for access was turned down: tick to invite anyway", ticked: false },
+  { id: "refused", label: "refused before", note: "their request for access was refused: tick to invite anyway", ticked: false },
   { id: "guests", label: "guests", one: "guest", note: "people from outside your organisation: tick to invite", ticked: false },
   { id: "disabled", label: "disabled in Microsoft", note: "left out", ticked: false },
   { id: "notperson", label: "not people", one: "not a person", note: "left out", ticked: false },

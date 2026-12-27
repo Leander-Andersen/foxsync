@@ -28,11 +28,11 @@ func humanBytes(n int64) string {
 	const k = 1024
 	switch {
 	case n >= k*k*k:
-		return fmt.Sprintf("%.1f GiB", float64(n)/(k*k*k))
+		return fmt.Sprintf("%.1f GB", float64(n)/(k*k*k))
 	case n >= k*k:
-		return fmt.Sprintf("%.1f MiB", float64(n)/(k*k))
+		return fmt.Sprintf("%.1f MB", float64(n)/(k*k))
 	case n >= k:
-		return fmt.Sprintf("%.1f KiB", float64(n)/k)
+		return fmt.Sprintf("%.1f KB", float64(n)/k)
 	}
 	return fmt.Sprintf("%d B", n)
 }
@@ -82,7 +82,7 @@ func ExtSizes(man *snapshot.Manifest) []ExtSize {
 // counts). It never prints pref values or file contents (conflict entries show kind, key and which side was kept).
 func (e *Engine) Inspect(ctx context.Context, ms []state.Mapping, snapshot string) error {
 	if len(ms) == 0 {
-		return errors.New("no linked profile")
+		return errors.New("no synced profile")
 	}
 	m := ms[0]
 	e, kerr := e.scoped(ctx, m.LogicalID)
@@ -158,7 +158,7 @@ func (e *Engine) Inspect(ctx context.Context, ms []state.Mapping, snapshot strin
 			storTotal += x.Storage
 		}
 		if len(sizes) > 0 {
-			e.printf("  extensions: %d, XPI %s + storage %s = %s (heaviest first)\n", len(sizes), humanBytes(xpiTotal), humanBytes(storTotal), humanBytes(xpiTotal+storTotal))
+			e.printf("  add-ons: %d, XPI %s + storage %s = %s (heaviest first)\n", len(sizes), humanBytes(xpiTotal), humanBytes(storTotal), humanBytes(xpiTotal+storTotal))
 		}
 		for _, x := range sizes {
 			e.printf("  ext   %-40s %-28.28s XPI %9s  storage %9s in %d file(s)\n", x.ID, x.Name, humanBytes(x.XPI), humanBytes(x.Storage), x.StorageFiles)
@@ -202,7 +202,7 @@ func (e *Engine) printExcludedExt(profileDir string, sizes []ExtSize) {
 		}
 	}
 	if total > 0 {
-		e.printf("  skipped (cache): %s on this device, not synced (the extension rebuilds it)\n", humanBytes(total))
+		e.printf("  skipped (cache): %s on this computer, not synced (the add-on rebuilds it)\n", humanBytes(total))
 	}
 	for _, x := range ex {
 		name := names[x.ID]

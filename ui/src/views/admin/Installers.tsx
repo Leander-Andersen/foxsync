@@ -22,7 +22,7 @@ export function Installers() {
       <>
         {head}
         <Banner level="info" title="This server has no installers yet">
-          They come with a release that was built with them. Until then, people install with the command on their Devices page.
+          They come with a release that was built with them. Until then, people install with the command on their Computers page.
         </Banner>
       </>
     );

@@ -394,7 +394,7 @@ await step("a one-time link pasted into a tab that already shows foxsync signs t
   await tab.goto(new URL(URL5).origin + "/"); // no code: this tab cannot talk to foxsync
   await tab.getByText("Cannot talk to foxsync").waitFor();
   await tab.evaluate((u) => { location.href = u; }, await launch(URL5)); // same page, other fragment: what a paste does
-  await tab.getByRole("link", { name: "Overview" }).waitFor({ timeout: 10_000 });
+  await tab.getByRole("link", { name: "Profiles", exact: true }).first().waitFor({ timeout: 10_000 });
   return true;
 });
 const before5 = cfg5();
@@ -423,7 +423,7 @@ await step("revoked: the overview says so and has the button; the new code works
   if ((await approve((await p5.getByTestId("approve-code").innerText()).trim())) !== 200) throw new Error("approve failed");
   await p5.getByRole("heading", { name: "You're all set" }).waitFor();
   await p5.getByRole("button", { name: "Open foxsync" }).click();
-  await p5.getByRole("link", { name: "Overview" }).first().click();
+  await p5.getByRole("link", { name: "Profiles", exact: true }).first().click();
   await p5.locator("article", { hasText: "Wiz main" }).waitFor({ timeout: 10_000 });
   await p5.getByText("This computer was removed, or was off for more than half a year").waitFor({ state: "detached" });
   return true;
@@ -441,7 +441,7 @@ await step("connected again: a new device with the same profiles and keys, which
 await step("a computer that is accepted cannot be connected again by mistake", async () => {
   const id = cfg5().device_id;
   const r = run5("enroll");
-  return r.status !== 0 && /already enrolled/.test(r.stderr + r.stdout) && cfg5().device_id === id;
+  return r.status !== 0 && /already connected/.test(r.stderr + r.stdout) && cfg5().device_id === id;
 });
 await step("revoked again: `foxsync enroll` without any option connects it again", async () => {
   const id = cfg5().device_id;

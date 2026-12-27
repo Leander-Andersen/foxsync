@@ -139,7 +139,7 @@ if (PART === "full") {
 
   const page = await open(1280, "admin/enrollments");
   await step("computers waiting: whose they will be is impossible to miss", async () => {
-    await page.getByRole("table", { name: "Pending codes" }).waitFor();
+    await page.getByRole("table", { name: "Computers waiting for approval" }).waitFor();
     const t = await text(page);
     expect(t.includes("Computers that wait for approval. Each person approves their own computer, signed in with their own address."), t);
     expect(t.includes(`Somebody else's computer? Ask them to open ${SERVER}/app/#/enroll, sign in and type the code. If you approve it, it joins your account, not theirs.`), t);
@@ -155,7 +155,7 @@ if (PART === "full") {
 
   await step("devices: rows open the computer, no buttons in the list, words for what can be blocked", async () => {
     await go(page, "admin/devices");
-    const table = page.getByRole("table", { name: "Devices" });
+    const table = page.getByRole("table", { name: "Computers" });
     await table.waitFor();
     expect((await table.getByRole("button").count()) === 0, "buttons in the list");
     expect(!(await table.innerText()).includes("Hardware id"), "the hardware column is there");
@@ -165,17 +165,17 @@ if (PART === "full") {
   });
   await step("removing: what happens and what stays; your own computer asks for a tick", async () => {
     await go(page, "admin/devices/01SEEDDEV00000000000000ADM");
-    await page.getByRole("button", { name: "Revoke…" }).press("Enter");
+    await page.getByRole("button", { name: "Remove…" }).press("Enter");
     const d = dialog(page);
     await d.getByText("ADMIN-LAPTOP stops syncing at once. The bookmarks and passwords already on it stay there. Lost or stolen? Change the passwords saved in its browser, and block it too.").waitFor();
     expect(!(await d.innerText()).includes("disconnected"), "reads as done already");
-    expect(await d.getByRole("button", { name: "Hold to revoke" }).isDisabled(), "can be held without the tick");
+    expect(await d.getByRole("button", { name: "Hold to remove" }).isDisabled(), "can be held without the tick");
     await d.getByRole("checkbox", { name: /This is a computer of your own account\. It may be the one you are using now\./ }).check();
-    expect(await d.getByRole("button", { name: "Hold to revoke" }).isEnabled(), "still off");
+    expect(await d.getByRole("button", { name: "Hold to remove" }).isEnabled(), "still off");
     await shots(page, "remove-own");
     await page.keyboard.press("Escape");
     await go(page, "admin/devices/01SEEDDEV00000000000000001");
-    await page.getByRole("button", { name: "Revoke…" }).click();
+    await page.getByRole("button", { name: "Remove…" }).click();
     expect((await dialog(page).getByRole("checkbox").count()) === 0, "a tick for another person's computer");
     await page.keyboard.press("Escape");
     expect((await page.title()) === "DESKTOP-001, Devices, foxsync", "tab: " + (await page.title()));

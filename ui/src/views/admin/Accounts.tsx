@@ -54,14 +54,14 @@ export function Accounts() {
   const filtered = f.q !== "" || state !== "";
   return (
     <>
-      <PageHead title="Accounts" sub="Every account on this server. Metadata only: contents are end-to-end encrypted.">
+      <PageHead title="Accounts" sub="Everybody who uses this server. You can see names and sizes, never what is in a profile.">
         <DeletionsLink />
         <button class="btn" onClick={list.reload} disabled={list.loading}>
           {list.loading && <Spinner label="Loading" />} Refresh
         </button>
       </PageHead>
       <div class="filters">
-        <SearchBox label="Search name or email" value={f.q} onInput={(q) => setF({ q })} />
+        <SearchBox label="Search name or email address" value={f.q} onInput={(q) => setF({ q })} />
         <label>
           State
           <select class="input" value={state} onChange={(e) => setF({ state: (e.target as HTMLSelectElement).value })}>
@@ -96,7 +96,7 @@ export function Accounts() {
             </>
           ) : (
             <p>
-              An account appears when you approve a <a href="#/admin/signups">sign-up request</a>.
+              An account appears when you approve a <a href="#/admin/signups">sign-up request</a>, or when you <a href="#/admin/invites">invite somebody</a>.
             </p>
           )}
         </Empty>
@@ -111,7 +111,7 @@ export function Accounts() {
             <table class="t rows accounts" aria-label="Accounts">
               <thead>
                 <tr>
-                  <th>Name / email</th>
+                  <th>Name / email address</th>
                   <th>Computers</th>
                   <th>Profiles</th>
                   <th>Storage</th>

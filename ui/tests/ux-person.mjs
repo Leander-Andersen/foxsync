@@ -188,15 +188,20 @@ await step("bringing a version back: the dialog notices by itself that the brows
   const sleeper = spawn("sleep", ["300"]);
   fs.symlinkSync("127.0.0.1:+" + sleeper.pid, path.join(PA, "lock"));
   await local(a, URLA, "/profile/" + LID);
-  await a.getByRole("button", { name: /Restore here/ }).first().click();
+  const older = a.getByTestId("version").nth(1);
+  await older.locator("summary").click();
+  await older.getByTestId("bring-back-here").click();
   const dlg = a.getByRole("dialog");
-  await dlg.getByText("That browser profile is open").waitFor();
+  await dlg.getByText("Firefox is open").waitFor();
   sleeper.kill();
   fs.rmSync(path.join(PA, "lock"));
   await dlg.getByTestId("browser-closed").waitFor({ timeout: 15_000 });
   await look(a, "restore-closed");
-  await dlg.getByRole("button", { name: "Restore", exact: true }).click();
-  await a.getByText("Brought back. The files from before are saved as a backup.").waitFor({ timeout: 60_000 });
+  await dlg.getByRole("button", { name: "Bring it back here" }).hover();
+  await a.mouse.down();
+  await a.waitForTimeout(3300);
+  await a.mouse.up();
+  await a.getByText("Brought back here. The files from before are saved as a backup.", { exact: false }).waitFor({ timeout: 60_000 });
   return true;
 });
 
@@ -209,7 +214,8 @@ await step("without the server: plain words, the profiles of this computer, and 
   need_(!(await box.getByText(/dial tcp|connection refused/).isVisible()), "the raw error is in view");
   await look(a, "no-server");
   await local(a, URLA, "/settings");
-  await a.getByText("Could not check: the server did not answer.").waitFor();
+  await a.getByTestId("about").locator("summary").first().click();
+  await a.getByText("The newest version cannot be checked right now.").waitFor();
   await a.getByRole("heading", { name: "Trash" }).waitFor();
   need_(!(await a.getByText(/dial tcp|connection refused/).first().isVisible()), "a raw error on Settings");
   await look(a, "no-server-settings");

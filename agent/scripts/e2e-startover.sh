@@ -178,7 +178,7 @@ kill -TERM $APID 2>/dev/null; wait $APID 2>/dev/null; APID=
 $FS link --unlink $WORK >/dev/null 2>&1 || true
 $FS link bbb222.default --new "Again" > $SCR/again.out 2>&1; AGAIN=$?
 sc < $SCR/again.out
-check "B cannot make a profile with the key that is gone, and is told to get the new one" bash -c "[ $AGAIN != 0 ] && grep -q 'which this device does not have' $SCR/again.out"
+check "B cannot make a profile with the key that is gone, and is told to get the new one" bash -c "[ $AGAIN != 0 ] && grep -q 'which this computer does not have' $SCR/again.out"
 check "only A's new profile is on the server" test "$(profile_names)" = "Fresh"
 
 echo "##### a second start over with nobody connected; A, holding only unlisted keys, is the only computer and makes the key"

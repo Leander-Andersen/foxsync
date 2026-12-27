@@ -589,7 +589,7 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 				return nil, err
 			}
 			if err := writeEntry(in, dst, "extensions/"+id+".xpi", *r.XPI, policy.Result{}); err != nil {
-				return nil, fmt.Errorf("extension %s: %w", id, err)
+				return nil, fmt.Errorf("add-on %s: %w", id, err)
 			}
 			res.Written++
 		}
@@ -618,7 +618,7 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 		}
 		if hasRules {
 			if err := applyRules(in, k, id, rules, u); err != nil {
-				return nil, fmt.Errorf("extension %s rules: %w", id, err)
+				return nil, fmt.Errorf("add-on %s rules: %w", id, err)
 			}
 		}
 		if len(r.Storage) == 0 {
@@ -685,7 +685,7 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 				continue
 			}
 			if err := writeEntry(in, dst, rel, r.Storage[key], policy.Result{}); err != nil {
-				return nil, fmt.Errorf("extension %s storage: %w", id, err)
+				return nil, fmt.Errorf("add-on %s storage: %w", id, err)
 			}
 			written[dst] = true
 			res.Written++
@@ -695,7 +695,7 @@ func materialiseExts(in ApplyInput, k *keeper) (map[string]string, error) {
 			parts := databases[unit]
 			isHeld, err := writeIDB(in, parts)
 			if err != nil {
-				return nil, fmt.Errorf("extension %s storage: %w", id, err)
+				return nil, fmt.Errorf("add-on %s storage: %w", id, err)
 			}
 			if isHeld == nil {
 				res.Written += len(parts)

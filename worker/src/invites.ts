@@ -123,6 +123,7 @@ export async function listInvites(env: Env, url: URL): Promise<Response> {
     next_cursor: out.next_cursor,
     total: (total!.results[0] as { n: number }).n,
     mail_ready: await mailReady(env),
+    mail_method: server?.method ?? "smtp",
     /** what the last test mail of these settings said */
     mail_test: server?.last_test_at == null ? "never" : server.last_test_error === null ? "ok" : "failed",
     mail_stopped: await queueStopped(env),

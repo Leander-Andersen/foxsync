@@ -95,7 +95,7 @@ func Open(ctx context.Context, st *state.State, out, errw io.Writer) (*Engine, e
 		return nil, err
 	}
 	if cfg.Server == "" || cfg.DeviceID == "" {
-		return nil, errors.New("this device is not enrolled; run: foxsync enroll --server <origin>")
+		return nil, errors.New("this computer is not connected; run: foxsync enroll --server <origin>")
 	}
 	base, err := api.ParseServer(cfg.Server)
 	if err != nil {
@@ -272,7 +272,7 @@ func ResolveLocal(ps []discover.Profile, sel string) (*discover.Profile, error) 
 func (e *Engine) Mappings(sel string) ([]state.Mapping, error) {
 	if sel == "" {
 		if len(e.Cfg.Mappings) == 0 {
-			return nil, errors.New("no profiles are linked yet; run: foxsync link <profile> --new <name>")
+			return nil, errors.New("no profiles are synced yet; run: foxsync link <profile> --new <name>")
 		}
 		return e.Cfg.Mappings, nil
 	}
@@ -303,7 +303,7 @@ func (e *Engine) Mappings(sel string) ([]state.Mapping, error) {
 	}
 	m := e.Cfg.Mapping(p.Path)
 	if m == nil {
-		return nil, fmt.Errorf("profile %q is not linked; run: foxsync link %s --new <name>", sel, sel)
+		return nil, fmt.Errorf("profile %q is not synced; run: foxsync link %s --new <name>", sel, sel)
 	}
 	return []state.Mapping{*m}, nil
 }

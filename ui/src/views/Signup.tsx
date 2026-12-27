@@ -71,7 +71,7 @@ export function SignupPanel({ session, reload }: { session: Session; reload: () 
             <strong>You do not have an account yet.</strong>
           </p>
           {session.signup === "denied" && (
-            <Banner level="warn" title="Your last request was denied">
+            <Banner level="warn" title="Your last request was refused">
               If an administrator approves it after all, you get in at once:{" "}
               <button class="btn sm" onClick={reload}>
                 Check again

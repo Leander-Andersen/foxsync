@@ -60,15 +60,15 @@ export function Enroll({ code: initial }: { code: string }) {
   if (!backend.canAdmin)
     return (
       <>
-        <PageHead title="Approve a device" />
-        <Banner level="info" title="Approve devices in the web app">
+        <PageHead title="Approve a computer" />
+        <Banner level="info" title="Approve computers on the website">
           Approving needs your Cloudflare Access login.{" "}
           {webEnroll ? (
             <a href={webEnroll} target="_blank" rel="noopener">
-              Approve a device in the web app
+              Approve a computer on the website
             </a>
           ) : (
-            "Open Devices in the web app."
+            "Open Computers on the website."
           )}
         </Banner>
       </>
@@ -76,7 +76,7 @@ export function Enroll({ code: initial }: { code: string }) {
   if (pv.state === "ok" && pv.data.blocked)
     return (
       <>
-        <PageHead title="Approve a new device" crumbs={[{ label: "Devices", href: "#/devices" }, { label: "Approve a device" }]} />
+        <PageHead title="Approve a new computer" crumbs={[{ label: "Computers", href: "#/devices" }, { label: "Approve a computer" }]} />
         <div class="card pad stack" style="max-width:560px" data-testid="enroll-blocked">
           <Banner level="bad" title="An administrator has blocked this computer. It cannot be connected.">
             “{pv.data.name}” was turned away. Nothing was added to your account. If you think this is a mistake, ask your administrator, and give them the code{" "}
@@ -110,11 +110,11 @@ export function Enroll({ code: initial }: { code: string }) {
       <>
         <PageHead title={result.approved ? "Computer connected" : "Computer refused"} />
         <Banner level={result.approved ? "ok" : "info"} title={result.approved ? `${result.name} is connected.` : `${result.name} was not connected.`}>
-          {result.approved ? "Go back to it: the setup continues there by itself." : "It cannot join. To try again, press Get a new code on that computer."}
+          {result.approved ? "Go back to it: the setup continues there by itself." : "It cannot connect. To try again, press Get a new code on that computer."}
         </Banner>
         <p style="margin-top:16px">
           <button class="btn primary" onClick={() => go("/devices")}>
-            Go to Devices
+            Go to Computers
           </button>{" "}
           <button class="btn" onClick={() => (setResult(null), setCode(""))}>
             Approve another
@@ -125,8 +125,8 @@ export function Enroll({ code: initial }: { code: string }) {
   return (
     <>
       <PageHead
-        title={linked ? "Is this your computer?" : "Approve a new device"}
-        crumbs={[{ label: "Devices", href: "#/devices" }, { label: "Approve a device" }]}
+        title={linked ? "Is this your computer?" : "Approve a new computer"}
+        crumbs={[{ label: "Computers", href: "#/devices" }, { label: "Approve a computer" }]}
         sub={linked ? undefined : "Type the code shown on the new computer's setup page."}
       />
       <div class="card pad stack" style="max-width:560px">
@@ -184,7 +184,7 @@ export function Enroll({ code: initial }: { code: string }) {
           </Banner>
         )}
         {pv.state === "none" && (
-          <Banner level="warn" title="No pending device has that code">
+          <Banner level="warn" title="No computer waiting for approval has that code">
             It may have expired ({ENROLL_CODE_MINUTES} minutes), been approved already, or be mistyped. The setup page on that computer shows a new code by itself or with Get a new code.
           </Banner>
         )}
@@ -209,11 +209,11 @@ export function Enroll({ code: initial }: { code: string }) {
         <section class="block">
           <header>
             <h2>Waiting right now</h2>
-            <span class="sub">Every pending code on the server (administrators only)</span>
+            <span class="sub">Every computer waiting for approval on the server (administrators only)</span>
           </header>
           {list.length === 0 ? (
             <p class="muted">
-              Nothing is waiting. A code appears on the setup page of a new computer once foxsync is installed on it (<a href="#/devices">Devices</a> has the install command). On a computer without a screen, run:
+              Nothing is waiting. A code appears on the setup page of a new computer once foxsync is installed on it (<a href="#/devices">Computers</a> has the install command). On a computer without a screen, run:
               <CommandBox cmd={`foxsync enroll --server ${location.origin}`} what="enroll command" />
             </p>
           ) : (

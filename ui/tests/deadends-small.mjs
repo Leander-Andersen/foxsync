@@ -68,15 +68,15 @@ const gone = async (page, text) => (await body(page)).includes(text) === false;
 console.log("##### links and names on the local page");
 await step("Devices and Approve link to the website of this server", async () => {
   await openLocal(local, A, "/devices");
-  await local.getByRole("link", { name: "Open Devices on the website" }).waitFor();
-  const d = await local.getByRole("link", { name: "Open Devices on the website" }).getAttribute("href");
+  await local.getByRole("link", { name: "Open Computers on the website" }).waitFor();
+  const d = await local.getByRole("link", { name: "Open Computers on the website" }).getAttribute("href");
   await shot(local, "local-devices");
   await openLocal(local, A, "/enroll");
-  const e = await local.getByRole("link", { name: "Approve a device in the web app" }).getAttribute("href");
+  const e = await local.getByRole("link", { name: "Approve a computer on the website" }).getAttribute("href");
   await shot(local, "local-enroll");
   return d === SERVER + "/app/#/devices" && e === SERVER + "/app/#/enroll";
 });
-await step("computers with the same name show their fingerprint, also in the Revoke dialog", async () => {
+await step("computers with the same name show their fingerprint, also in the Remove dialog", async () => {
   await open("#/devices");
   await see(web, '[data-testid="device-fingerprint"]');
   const f = await web.getByTestId("device-fingerprint").allInnerTexts();
@@ -89,7 +89,7 @@ await step("computers with the same name show their fingerprint, also in the Rev
 });
 await step("the approval pages give the true lifetime and name what can be seen", async () => {
   await open("#/enroll?code=ZZZZ-2222");
-  await see(web, "text=No pending device has that code");
+  await see(web, "text=No pending computer has that code");
   await shot(web, "web-enroll-nocode");
   const t = await body(web);
   return t.includes("10 minutes") && !t.includes("15 minutes") && t.includes("Get a new code");
@@ -139,7 +139,7 @@ await step("before the computer notices a delete: no beginner's steps", async ()
   await shot(other, "local-just-deleted");
   return gone(other, "Nothing to sync yet");
 });
-await step("a deleted and restored profile is not called in sync, and Link again links it", async () => {
+await step("a deleted and restored profile is not called in sync, and Sync again syncs it", async () => {
   const id = (await profile("Work")).id;
   await api2("/app/api/profiles/" + id, "PATCH", { deleted: true });
   try { foxsync(HOMEA, "sync"); } catch {}
@@ -148,11 +148,11 @@ await step("a deleted and restored profile is not called in sync, and Link again
   await see(local, '[data-testid="notice-relink"]');
   await shot(local, "local-restored-notice");
   const t = await body(local);
-  if (!t.includes('"Work" was deleted and restored') || t.includes("Everything is in sync") || !t.includes("Not linked on this computer")) return false;
+  if (!t.includes('"Work" was deleted and restored') || t.includes("Everything is in sync") || !t.includes("Not synced on this computer")) return false;
   const reported = (await api("/app/api/overview")).devices.flatMap((d) => d.variants).filter((v) => v.profile_id === id);
   if (reported.length) throw new Error("the computer still reports the dropped link");
   await local.getByTestId("notice-relink").click();
-  await local.getByRole("dialog").getByRole("button", { name: "Link again" }).click();
+  await local.getByRole("dialog").getByRole("button", { name: "Sync again" }).click();
   await local.getByTestId("deleted-notice").waitFor({ state: "detached" });
   return foxsync(HOMEA, "status").includes("Work");
 });
@@ -174,17 +174,17 @@ await step("a denied request can be approved, and the person is in at once", asy
   await davePage.getByText("Waiting for approval").first().waitFor();
   await api2(`/app/api/admin/signups/${dave}/deny`, "POST", {});
   await davePage.reload();
-  await davePage.getByText("Your last request was denied").waitFor();
+  await davePage.getByText("Your last request was refused").waitFor();
   await shot(davePage, "web-signup-denied");
   await open("#/admin/signups");
   await web.getByRole("combobox", { name: "Filter requests" }).selectOption("denied");
-  await web.getByRole("button", { name: "Attach to existing…" }).waitFor();
+  await web.getByRole("button", { name: "Add to existing…" }).waitFor();
   await shot(web, "web-admin-denied");
   await web.getByRole("button", { name: "Approve as new account…" }).click();
   await web.getByRole("dialog").getByRole("button", { name: /Approve|Create/ }).click();
   await web.getByRole("button", { name: "Approve as new account…" }).waitFor({ state: "detached" });
   await davePage.getByRole("button", { name: "Check again" }).click();
-  await davePage.getByRole("link", { name: "Devices", exact: true }).first().waitFor();
+  await davePage.getByRole("link", { name: "Computers", exact: true }).first().waitFor();
   return true;
 });
 

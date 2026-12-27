@@ -32,6 +32,7 @@ const MAIL_ERRORS: Record<string, string> = {
   sender_refused: "the mail server refused the sender address",
   recipient_refused: "the mail server refused the address",
   protocol: "the mail server's answer was not understood",
+  limit: "a limit of the mail account is reached",
   interrupted: "sending was interrupted",
   list_refused: "Cloudflare refused the address for the login list",
   not_configured: "mail is not set up",
@@ -40,10 +41,22 @@ const MAIL_ERRORS: Record<string, string> = {
   settings_key_changed: "the mail password has to be typed again",
   invalid_box: "the mail password has to be typed again",
 };
+/** where the words differ when mail goes through smtp2go's API */
+const API_ERRORS: Record<string, string> = {
+  refused: "smtp2go could not be reached",
+  timeout: "smtp2go did not answer in time",
+  login: "smtp2go refused the API key",
+  sender_refused: "smtp2go refused the sender address",
+  recipient_refused: "smtp2go did not take the mail for this address",
+  limit: "a limit at smtp2go is reached",
+  protocol: "smtp2go's answer was not understood",
+  settings_key_changed: "the API key has to be typed again",
+  invalid_box: "the API key has to be typed again",
+};
 /** "login:535" -> "the mail server refused the user name or password (535)" */
-const mailError = (s: string) => {
+const mailError = (s: string, method?: "smtp" | "api") => {
   const [kind, code] = s.split(":");
-  return (MAIL_ERRORS[kind!] ?? kind!) + (code ? ` (${code})` : "");
+  return ((method === "api" ? API_ERRORS[kind!] : undefined) ?? MAIL_ERRORS[kind!] ?? kind!) + (code ? ` (${code})` : "");
 };
 
 const LIST_ERRORS: Record<string, string> = {
@@ -164,7 +177,7 @@ export function Invites({ sub }: { sub?: string }) {
 
         {(filtered || (top?.total ?? 0) > 0) && (
           <div class="invite-filters">
-            <SearchBox label="Search" placeholder="Name or email" value={q} onInput={setQ} />
+            <SearchBox label="Search" placeholder="Name or email address" value={q} onInput={setQ} />
             <label class="field">
               State
               <select class="input" value={state} onChange={(e) => setState((e.target as HTMLSelectElement).value)}>
@@ -192,7 +205,7 @@ export function Invites({ sub }: { sub?: string }) {
               <table class="t stackable" aria-label="Invitations">
                 <thead>
                   <tr>
-                    <th class="col-mail">Email</th>
+                    <th class="col-mail">Email address</th>
                     <th>Name</th>
                     <th>State</th>
                     <th>Invited</th>
@@ -220,7 +233,7 @@ function Row({ i, mailReady, onResend, onWithdraw }: { i: InviteRow; mailReady: 
   const resend = i.state === "failed" ? "Try again" : i.state === "no_mail" ? "Send mail" : i.state === "waiting" ? null : "Send again";
   return (
     <tr data-testid="invite-row">
-      <td data-label="Email">
+      <td data-label="Email address">
         <Email value={i.email} />
         {i.alias && (
           <div class="muted small">
@@ -346,15 +359,15 @@ function Notices({ page, onRetry }: { page: InvitesPage; onRetry: () => void }) 
     <>
       {page.mail_stopped && (
         <Banner level="bad" title="Sending mail has stopped">
-          {sentence(mailError(page.mail_stopped))}. Nothing more is tried, so the mail account does not get locked. Correct it under <a href="#/admin/mail">Mail</a>, then{" "}
+          {sentence(mailError(page.mail_stopped, page.mail_method))}. Nothing more is tried, so the mail account does not get locked. Correct it under <a href="#/admin/mail">Mail</a>, then{" "}
           <button type="button" class="btn sm" onClick={onRetry}>
             Try again
           </button>
         </Banner>
       )}
       {page.mail_ready && !page.mail_stopped && page.mail_held && (
-        <Banner level="warn" title="The mail server cannot be reached">
-          {sentence(mailError(page.mail_held.error))}. No mail is lost: the server tries again at {clockTime(page.mail_held.until)}. Check the settings under <a href="#/admin/mail">Mail</a>, or{" "}
+        <Banner level="warn" title={page.mail_method === "api" ? "Mail waits: smtp2go is not taking it" : "The mail server cannot be reached"}>
+          {sentence(mailError(page.mail_held.error, page.mail_method))}. No mail is lost: the server tries again at {clockTime(page.mail_held.until)}. Check the settings under <a href="#/admin/mail">Mail</a>, or{" "}
           <button type="button" class="btn sm" onClick={onRetry}>
             Try now
           </button>
@@ -650,7 +663,7 @@ function InviteOne({ page, onClose, onInvited }: { page: InvitesPage | null; onC
       {added && page && !page.list.configured && <ListStep addresses={[added]} />}
       {refused && (
         <Banner level="warn" title="This person was refused before">
-          <p class="wrapany">A request for access from {refused} was turned down. Nothing was changed. Invite only if they should get an account after all.</p>
+          <p class="wrapany">A request for access from {refused} was refused. Nothing was changed. Invite only if they should get an account after all.</p>
           <HoldButton label="Hold to invite anyway" class="sm" onDone={() => invite(true)} />
         </Banner>
       )}

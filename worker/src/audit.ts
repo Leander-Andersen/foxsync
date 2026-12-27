@@ -51,6 +51,16 @@ function aboutAccounts(accounts: string): string {
   ].join(" OR ");
 }
 
+/**
+ * `column` holds `p` somewhere. Not `instr` on every line: the different values are read one after the other from the
+ * column's index (there are a few thousand, however long the log), and the lines of those that match are then looked up.
+ */
+const containing = (column: "actor_email" | "target", p: string): string =>
+  `${column} IN (WITH RECURSIVE d(v) AS (
+     SELECT MIN(${column}) FROM audit_log
+     UNION ALL SELECT (SELECT MIN(${column}) FROM audit_log WHERE ${column} > d.v) FROM d WHERE d.v IS NOT NULL
+   ) SELECT v FROM d WHERE instr(${foldSql("v")}, ${p}) > 0)`;
+
 interface Filter {
   where: string[];
   binds: unknown[];
@@ -79,8 +89,10 @@ function filterOf(url: URL, q: string | null): Filter {
   if (person.length > MAX_QUERY) bad("invalid_person");
   if (person) {
     const p = bind(foldText(person));
-    const found = `SELECT account_id FROM identities WHERE instr(${foldSql("email")}, ${p}) > 0`;
-    where.push(`(instr(${foldSql("actor_email")}, ${p}) > 0 OR instr(${foldSql("target")}, ${p}) > 0 OR ${aboutAccounts(found)})`);
+    // by the name too: what was done to somebody names their account, computer or profile, never them
+    const found = `SELECT account_id FROM identities WHERE instr(${foldSql("email")}, ${p}) > 0
+                    UNION SELECT id FROM accounts WHERE instr(${foldSql("name")}, ${p}) > 0`;
+    where.push(`(${containing("actor_email", p)} OR ${containing("target", p)} OR ${aboutAccounts(found)})`);
   }
 
   for (const word of searchWords(q)) {

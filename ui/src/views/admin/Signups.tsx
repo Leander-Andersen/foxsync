@@ -3,13 +3,13 @@ import { Email } from "../../email";
 import { AccountPicker, ListFoot, SearchBox, useList } from "../../list";
 import { remote, toast } from "../../store";
 import type { AdminAccountRow, SignupRequest, SignupStatus } from "../../adminapi/accounts";
-import { Dialog, Empty, ErrorBox, Loading, PageHead, Pill, Spinner, Time, useAction } from "../../ui";
+import { Dialog, Empty, ErrorBox, HoldButton, Loading, PageHead, Pill, Spinner, Time, useAction } from "../../ui";
 import { once, useFilters } from "./filters";
 import { recountSignups } from "./waiting";
 
 const adm = () => remote().admin;
 const PAGE = 50;
-const STATUSES: [SignupStatus, string][] = [["pending", "Pending"], ["approved", "Approved"], ["denied", "Denied"], ["all", "All"]];
+const STATUSES: [SignupStatus, string][] = [["pending", "Pending"], ["approved", "Approved"], ["denied", "Refused"], ["all", "All"]];
 
 export function Signups() {
   const [filters, setF] = useFilters(["q", "status"] as const);
@@ -18,6 +18,7 @@ export function Signups() {
   const rows = list.rows && once(list.rows, (s) => s.email);
   const [dlg, setDlg] = useState<null | { kind: "new" | "attach"; s: SignupRequest }>(null);
   const act = useAction();
+  const [denials, setDenials] = useState(0); // new buttons after one failed
   const changed = () => {
     list.reload();
     recountSignups();
@@ -28,15 +29,18 @@ export function Signups() {
       return true;
     });
     if (ok) {
-      toast(`${s.email} denied.`);
+      toast(`${s.email} refused.`);
       changed();
+    } else {
+      setDenials((n) => n + 1);
+      changed(); // somebody else may have decided it: the list says what is left
     }
   };
   return (
     <>
-      <PageHead title="Sign-up requests" sub="People who passed the login but have no account yet." />
+      <PageHead title="Sign-up requests" sub="People who signed in and ask for an account." />
       <div class="filters">
-        <SearchBox label="Search email" value={filters.q} onInput={(q) => setF({ q })} />
+        <SearchBox label="Search email address" value={filters.q} onInput={(q) => setF({ q })} />
         <label>
           Show
           <select class="input" aria-label="Filter requests" value={status} onChange={(e) => setF({ status: (e.target as HTMLSelectElement).value })}>
@@ -49,7 +53,7 @@ export function Signups() {
         </label>
       </div>
       {list.error && <ErrorBox error={list.error} retry={list.reload} what="The requests could not be loaded" />}
-      {act.error && <ErrorBox error={act.error} what="That did not work. Try again." />}
+      {act.error && <ErrorBox error={act.error} what="That did not work" />}
       {!rows && !list.error && <Loading what="Loading requests…" />}
       {rows && rows.length === 0 && !list.loading && !list.error && (
         <Empty title={filters.q ? "No request matches" : status === "pending" ? "No pending requests" : "Nothing to show"}>
@@ -59,10 +63,10 @@ export function Signups() {
       {rows && rows.length > 0 && (
         <>
           <div class="card wide">
-            <table class="t" aria-label="Sign-up requests">
+            <table class="t signups" aria-label="Sign-up requests">
               <thead>
                 <tr>
-                  <th>Email</th>
+                  <th>Email address</th>
                   {/* every waiting request is "pending": the column would say nothing */}
                   {status !== "pending" && <th>Status</th>}
                   <th />
@@ -71,7 +75,7 @@ export function Signups() {
               <tbody>
                 {rows.map((s) => (
                   <tr key={s.email}>
-                    <td data-label="Email">
+                    <td data-label="Email address">
                       <strong>
                         <Email value={s.email} />
                       </strong>
@@ -96,12 +100,10 @@ export function Signups() {
                             Approve as new account…
                           </button>
                           <button class="btn sm" onClick={() => setDlg({ kind: "attach", s })}>
-                            Attach to existing…
+                            Add to existing…
                           </button>
                           {s.status === "pending" && (
-                            <button class="btn sm danger" disabled={act.busy} onClick={() => deny(s)}>
-                              Deny
-                            </button>
+                            <HoldButton key={denials} class="sm" label="Hold to refuse" busyLabel="Refusing…" onDone={() => void deny(s)} />
                           )}
                         </div>
                       )}
@@ -133,12 +135,12 @@ function ApproveDialog({ kind, s, onClose, onDone }: { kind: "new" | "attach"; s
       toast(kind === "new" ? `${s.email} now has a new account.` : `${s.email} attached.`);
       onDone();
       onClose();
-    }
+    } else onDone(); // decided in another tab, perhaps: the list behind is loaded again
   };
   return (
     <Dialog
-      title={kind === "new" ? `Approve ${s.email} as a new account` : `Attach ${s.email} to an existing account`}
-      label={kind === "new" ? "Approve as new account" : "Attach to existing account"}
+      title={kind === "new" ? `Approve ${s.email} as a new account` : `Add ${s.email} to an existing account`}
+      label={kind === "new" ? "Approve as new account" : "Add to existing account"}
       onClose={() => !a.busy && onClose()}
       footer={
         <>
@@ -146,15 +148,21 @@ function ApproveDialog({ kind, s, onClose, onDone }: { kind: "new" | "attach"; s
             Cancel
           </button>
           <button class="btn primary" disabled={!ok || a.busy} onClick={run}>
-            {a.busy && <Spinner />} {kind === "new" ? "Create account" : "Attach email"}
+            {a.busy && <Spinner />} {kind === "new" ? "Create account" : "Add address"}
           </button>
         </>
       }
     >
-      <div class="stack">
+      <form
+        class="stack"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (ok && !a.busy) void run();
+        }}
+      >
         {kind === "new" ? (
           <label class="field">
-            Account name (optional, defaults to the email)
+            Account name (optional, defaults to the email address)
             <input class="input" value={name} maxLength={64} placeholder={s.email} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
           </label>
         ) : (
@@ -171,11 +179,11 @@ function ApproveDialog({ kind, s, onClose, onDone }: { kind: "new" | "attach"; s
             ) : (
               <AccountPicker onPick={setAcc} />
             )}
-            <p class="muted small">This email will sign in to that account and see everything in it.</p>
+            <p class="muted small">This email address will sign in to that account and see everything in it.</p>
           </>
         )}
         {a.error && <ErrorBox error={a.error} />}
-      </div>
+      </form>
     </Dialog>
   );
 }

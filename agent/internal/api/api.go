@@ -68,7 +68,7 @@ func (e *APIError) Error() string {
 	case "agent_too_old":
 		return AgentTooOldMessage
 	case "account_disabled":
-		return "the account of this device is disabled by an administrator (server returned 403 account_disabled)"
+		return "the account of this computer is disabled by an administrator (server returned 403 account_disabled)"
 	case "blob_conflict":
 		return "the server already holds a different blob under this id (409 blob_conflict); not retrying"
 	case "blob_not_owned", "manifest_blob_missing":
@@ -162,7 +162,7 @@ func IsCode(err error, status int, code string) bool {
 }
 
 // ErrTokenReuse: the server saw an old refresh token again and revoked this device.
-var ErrTokenReuse = errors.New("the server revoked this device (refresh token reuse); connect this computer again: foxsync enroll")
+var ErrTokenReuse = errors.New("the server removed this computer (refresh token reuse); connect this computer again: foxsync enroll")
 
 // IsRejected reports that the server no longer accepts this computer's login: it was revoked or removed from the
 // account. Only a new approval helps.
@@ -312,7 +312,7 @@ func (c *Client) accessToken(ctx context.Context, force bool, stale string) (str
 		return c.access, nil // another goroutine already refreshed
 	}
 	if c.Store == nil {
-		return "", errors.New("not enrolled")
+		return "", errors.New("not connected")
 	}
 	unlock, err := c.Store.Lock()
 	if err != nil {
@@ -495,7 +495,7 @@ func (c *Client) StartEnroll(ctx context.Context, name, pubkey string) (*EnrollS
 	}
 	var out EnrollStart
 	if err := json.Unmarshal(data, &out); err != nil || !deviceRE.MatchString(out.DeviceCode) || !userCode.MatchString(out.UserCode) {
-		return nil, errors.New("malformed enroll response")
+		return nil, errors.New("malformed answer to the request to connect")
 	}
 	if out.Interval < 1 || out.Interval > 60 {
 		out.Interval = 5
@@ -971,7 +971,7 @@ func (c *Client) AwaitingKey(ctx context.Context) ([]AwaitingDevice, error) {
 	}
 	for _, d := range out.Devices {
 		if !ulidRE.MatchString(d.ID) {
-			return nil, errors.New("malformed device id from server")
+			return nil, errors.New("malformed computer id from server")
 		}
 		for _, k := range d.Missing {
 			if !ulidRE.MatchString(k) {

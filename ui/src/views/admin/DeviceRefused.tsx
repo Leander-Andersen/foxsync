@@ -2,10 +2,9 @@
 // (DESIGN section 99).
 import { useState } from "preact/hooks";
 import type { Refusal } from "../../adminapi/devices";
-import { absTime } from "../../format";
 import { ListFoot, SearchBox, useList } from "../../list";
 import { remote, setQuery, toast, useRoute } from "../../store";
-import { Banner, Dialog, ErrorBox, HoldButton, Loading, PageHead, Pill, useAction } from "../../ui";
+import { Banner, Dialog, ErrorBox, HoldButton, Loading, PageHead, Pill, useAction, Time } from "../../ui";
 
 const PAGE = 50;
 const KINDS: Record<string, string> = { board: "mainboard", nic: "network card", disk: "disk" };
@@ -72,16 +71,16 @@ export function DeviceRefused() {
   const rows = list.rows;
   return (
     <>
-      <PageHead title="Refused computers" sub="Turned away by a block in the last 90 days." crumbs={[{ label: "Devices", href: "#/admin/devices" }, { label: "Refused" }]} />
+      <PageHead title="Turned away" sub="Computers that a block turned away in the last 90 days." crumbs={[{ label: "Computers", href: "#/admin/devices" }, { label: "Turned away" }]} />
       <div class="filters">
-        <SearchBox label="Search code, computer, name or email" value={q} onInput={(q) => setQuery({ q })} />
+        <SearchBox label="Search code, computer, name or email address" value={q} onInput={(q) => setQuery({ q })} />
       </div>
       {list.error && <ErrorBox error={list.error} retry={list.reload} />}
       {rows === null && !list.error && <Loading />}
       {rows?.length === 0 && <p class="muted">{q ? "Nothing matches." : "No computer has been turned away."}</p>}
       {!!rows?.length && (
         <div class="card scroll-x">
-          <table class="t stackable" aria-label="Refused computers">
+          <table class="t stackable" aria-label="Turned away">
             <thead>
               <tr>
                 <th>When</th>
@@ -95,7 +94,7 @@ export function DeviceRefused() {
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id}>
-                  <td data-label="When">{absTime(r.at)}</td>
+                  <td data-label="When"><Time ms={r.at} exact /></td>
                   <td data-label="Code">
                     <span class="mono nowrap">{r.code}</span>
                   </td>

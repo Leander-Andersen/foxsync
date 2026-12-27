@@ -26,7 +26,7 @@ func (e *OtherAccountError) Error() string {
 	if e.Previous != "" {
 		of = fmt.Sprintf("the account %q", e.Previous)
 	}
-	return fmt.Sprintf("This computer was approved by the account %q, but the profiles linked here belong to %s. Nothing syncs until you choose: run foxsync enroll, or open foxsync.", e.Account, of)
+	return fmt.Sprintf("This computer was approved by the account %q, but the profiles synced here belong to %s. Nothing syncs until you choose: run foxsync enroll, or open foxsync.", e.Account, of)
 }
 
 // errRemoved: the server no longer accepts this computer.

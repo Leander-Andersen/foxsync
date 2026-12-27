@@ -34,7 +34,7 @@ func (e *Engine) LogicalMappings(sel string) ([]state.Mapping, error) {
 	}
 	ms, err := e.Mappings(sel)
 	if err != nil {
-		return nil, fmt.Errorf("no linked profile matches %q", sel)
+		return nil, fmt.Errorf("no synced profile matches %q", sel)
 	}
 	for _, m := range e.Cfg.Mappings {
 		if m.LogicalID == ms[0].LogicalID {

@@ -91,7 +91,7 @@ func (c *ConflictError) Error() string {
 	for _, l := range c.Layers {
 		parts = append(parts, fmt.Sprintf("%s (remote head %s)", l.Layer, l.Head))
 	}
-	return "conflict: the remote head moved on " + joinComma(parts) + " and this device has no common base to merge from; local state left untouched (`foxsync push --merge` merges anyway; `foxsync pull` then `foxsync restore` takes the remote side)"
+	return "conflict: the remote head moved on " + joinComma(parts) + " and this computer has no common base to merge from; local state left untouched (`foxsync push --merge` merges anyway; `foxsync pull` then `foxsync restore` takes the remote side)"
 }
 
 func joinComma(p []string) string {

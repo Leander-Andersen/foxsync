@@ -11,7 +11,7 @@ export function Codes() {
   const q = useAsync(() => adm().enrollments(), []);
   return (
     <>
-      <PageHead title="Pending codes" sub="Computers that wait for approval. Each person approves their own computer, signed in with their own address.">
+      <PageHead title="Computers waiting for approval" sub="Computers that wait for approval. Each person approves their own computer, signed in with their own address.">
         <button class="btn" onClick={q.reload} disabled={q.loading}>
           Refresh
         </button>
@@ -25,11 +25,11 @@ export function Codes() {
       )}
       {q.data && q.data.length > 0 && (
         <div class="card scroll-x">
-          <table class="t stackable" aria-label="Pending codes">
+          <table class="t stackable" aria-label="Computers waiting for approval">
             <thead>
               <tr>
                 <th>Code</th>
-                <th>Device</th>
+                <th>Computer</th>
                 <th>Key fingerprint</th>
                 <th>Asked</th>
                 <th />
@@ -41,7 +41,7 @@ export function Codes() {
                   <td data-label="Code">
                     <code>{e.user_code}</code>
                   </td>
-                  <td data-label="Device">{e.name}</td>
+                  <td data-label="Computer">{e.name}</td>
                   <td data-label="Key fingerprint">
                     <code>{fingerprint(e.pubkey)}</code>
                   </td>
@@ -66,7 +66,7 @@ export function Codes() {
         <CopyButton text={approvePage()} what="address" />
       </div>
       <p class="muted small" style="margin-top:12px">
-        To revoke a device that is already enrolled, open its account under <a href="#/admin/accounts">Accounts</a> and choose Revoke.
+        To remove a computer that is already connected, open its account under <a href="#/admin/accounts">Accounts</a> and choose Remove.
       </p>
     </>
   );

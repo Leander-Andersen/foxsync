@@ -20,7 +20,7 @@ export function LocalProfiles() {
   const roots = [...new Set(ps.map((p) => p.family + "\0" + p.root))];
   return (
     <>
-      <PageHead title="This computer" sub="Browser profiles found here (Firefox, Waterfox, Chromium, Chrome, Brave, Vivaldi, Edge), and which are linked to a synced profile.">
+      <PageHead title="This computer" sub="Browser profiles found here (Firefox, Waterfox, Chromium, Chrome, Brave, Vivaldi, Edge), and which are synced.">
         <button class="btn primary" data-testid="new-profile" onClick={() => setCreating(true)}>
           New empty profile…
         </button>
@@ -48,7 +48,7 @@ export function LocalProfiles() {
                     <tr>
                       <th>Profile</th>
                       <th>State</th>
-                      <th>Linked to</th>
+                      <th>Synced with</th>
                       <th />
                       <th />
                     </tr>
@@ -57,7 +57,7 @@ export function LocalProfiles() {
                     {group.map((p) => (
                       <tr key={p.path} class="clickable" data-testid="local-row">
                         <td data-label="Profile">
-                          <a class="stretch" href={localHref(p)} title={p.logical_id ? "Open the synced profile this is linked to" : "Show details and actions"}>
+                          <a class="stretch" href={localHref(p)} title={p.logical_id ? "Open the synced profile" : "Show details and actions"}>
                             <span class="nm">{p.name}</span>
                           </a>{" "}
                           {p.default && <Pill level="neutral">Default</Pill>}
@@ -66,8 +66,8 @@ export function LocalProfiles() {
                         <td data-label="State">
                           <LocalStatePills p={p} />
                         </td>
-                        <td data-label="Linked to">
-                          {p.logical_id ? <span>{p.logical_name}</span> : <span class="muted">Not linked</span>}
+                        <td data-label="Synced with">
+                          {p.logical_id ? <span>{p.logical_name}</span> : <span class="muted">Not synced</span>}
                         </td>
                         <td class="act-cell">
                           <div class="row" style="gap:var(--s2);justify-content:flex-end">
@@ -76,17 +76,17 @@ export function LocalProfiles() {
                                 <RegisterButton p={p} onDone={lp.reload} />
                                 {p.logical_id && (
                                   <button class="btn sm" onClick={() => setUnlinking(p)} title="Stop syncing this browser profile with its synced profile">
-                                    Unlink…
+                                    Stop syncing…
                                   </button>
                                 )}
                               </>
                             ) : !p.logical_id ? (
                               <button class="btn sm" disabled={!p.exists} onClick={() => setLinking(p)} title={p.empty ? "This profile was never used: it can follow a synced profile and is filled from it" : undefined}>
-                                Link…
+                                Sync…
                               </button>
                             ) : (
                               <button class="btn sm" onClick={() => setUnlinking(p)} title="Stop syncing this browser profile with its synced profile">
-                                Unlink…
+                                Stop syncing…
                               </button>
                             )}
                             {p.not_in_switcher && p.logical_id && !p.unregistered && <SwitcherButton p={p} onDone={lp.reload} />}
@@ -162,19 +162,19 @@ export function LocalProfileDetail({ path }: { path: string }) {
   const gone = () => go("/local");
   return (
     <>
-      <PageHead title={p.name} crumbs={crumbs} sub={p.logical_id ? <>Linked to <a href={`#/profile/${p.logical_id}`}>{p.logical_name}</a></> : "Not linked to a synced profile"}>
+      <PageHead title={p.name} crumbs={crumbs} sub={p.logical_id ? <>Synced with <a href={`#/profile/${p.logical_id}`}>{p.logical_name}</a></> : "Not synced"}>
         <Chip family={p.family} />
         <RefreshBar onRefresh={lp.reload} loading={lp.loading} updatedAt={lp.updatedAt} label="Rescan" />
       </PageHead>
       {p.unregistered && p.logical_id && (
         <Banner level="warn" title={`${familyName(p.family)} no longer lists this profile`}>
-          It is still linked and syncs, but the browser does not show it. If you removed it in the browser's profile manager on purpose, choose Unlink. Otherwise choose Re-register to list it again (the browser must be closed).
+          It still syncs, but the browser does not show it. If you removed it in the browser's profile manager on purpose, choose Stop syncing. Otherwise choose Re-register to list it again (the browser must be closed).
         </Banner>
       )}
       <section class="block" aria-label="Actions">
         <header>
           <h2>Actions</h2>
-          <span class="sub">{p.logical_id ? "This profile syncs with a synced profile." : "Link it to start syncing it with your other computers."}</span>
+          <span class="sub">{p.logical_id ? "This profile syncs with a synced profile." : "Sync it to share it with your other computers."}</span>
         </header>
         <div class="card pad stack">
           <div class="actionbar" data-testid="local-actions">
@@ -188,17 +188,17 @@ export function LocalProfileDetail({ path }: { path: string }) {
                 <RegisterButton p={p} onDone={lp.reload} />
                 {p.logical_id && (
                   <button class="btn" data-testid="detail-unlink" onClick={() => setUnlinking(true)} title="Stop syncing this browser profile with its synced profile">
-                    Unlink…
+                    Stop syncing…
                   </button>
                 )}
               </>
             ) : !p.logical_id ? (
               <button class="btn primary" disabled={!p.exists} data-testid="detail-link" onClick={() => setLinking(true)} title={p.empty ? "This profile was never used: it can follow a synced profile and is filled from it" : undefined}>
-                Link…
+                Sync…
               </button>
             ) : (
               <button class="btn" data-testid="detail-unlink" onClick={() => setUnlinking(true)} title="Stop syncing this browser profile with its synced profile">
-                Unlink…
+                Stop syncing…
               </button>
             )}
             <button class="btn danger" data-testid="detail-delete" disabled={!p.exists} onClick={() => setDeleting(true)} title={p.in_use ? "Close the browser first" : "Move this profile to the trash"}>
@@ -207,7 +207,7 @@ export function LocalProfileDetail({ path }: { path: string }) {
           </div>
           {!p.logical_id && !p.unregistered && (
             <p class="muted small" style="margin-bottom:0">
-              Link creates a new synced profile from this one, or joins an existing one. Once it is linked you can also add it to the other browser or copy it from the synced profile's page.
+              Sync creates a new synced profile from this one, or adds it to an existing one. Once it is synced you can also add it to the other browser or copy it from the synced profile's page.
             </p>
           )}
         </div>
@@ -233,8 +233,8 @@ export function LocalProfileDetail({ path }: { path: string }) {
               <LocalStatePills p={p} /> {p.default && <Pill level="neutral">Default</Pill>}
               {p.in_use_why && <div class="muted small">{p.in_use_why}</div>}
             </dd>
-            <dt>Linked to</dt>
-            <dd>{p.logical_id ? <a href={`#/profile/${p.logical_id}`}>{p.logical_name}</a> : <span class="muted">Not linked</span>}</dd>
+            <dt>Synced with</dt>
+            <dd>{p.logical_id ? <a href={`#/profile/${p.logical_id}`}>{p.logical_name}</a> : <span class="muted">Not synced</span>}</dd>
             {p.last_version && (
               <>
                 <dt>Last version</dt>
@@ -332,7 +332,7 @@ function TrashSection({ onChanged }: { onChanged: () => void }) {
               <tr key={x.entry} data-entry={x.entry}>
                 <td data-label="Profile">
                   <strong>{x.name}</strong>
-                  {x.synced_name && <div class="muted small">Was linked to {x.synced_name}; restoring links it again and merges.</div>}
+                  {x.synced_name && <div class="muted small">Was synced with {x.synced_name}; restoring syncs it again and merges.</div>}
                   <div class="muted small">
                     <Path path={x.path} keep={2} />
                   </div>
@@ -352,7 +352,7 @@ function TrashSection({ onChanged }: { onChanged: () => void }) {
                         const r = await a.run(() => local().restoreTrash(x.entry));
                         if (r) {
                           toast(
-                            `"${r.name}" was restored${r.relinked ? ` and linked to ${r.synced_name} again` : ""}. Restart ${familyName(r.family)} to see it.`,
+                            `"${r.name}" was restored${r.relinked ? ` and synced with ${r.synced_name} again` : ""}. Restart ${familyName(r.family)} to see it.`,
                           );
                           if (r.link_note) toast(r.link_note, true);
                           t.reload();
@@ -436,12 +436,12 @@ function LinkDialog({ p, onClose }: { p: LocalProfile; onClose: () => void }) {
       const signIn = ((r.sign_in as string[] | null) ?? []).map((n) => ` ${n}.`).join("");
       toast(
         (empty
-          ? `${p.name} was filled from the synced profile and linked.`
+          ? `${p.name} was filled from the synced profile and is synced.`
           : r.transfer_pending
-            ? `Linked ${p.name}. foxsync joins the synced profile by itself as soon as ${familyName(p.family)} is closed.`
+            ? `Added ${p.name}. foxsync brings the two together by itself as soon as ${familyName(p.family)} is closed.`
             : r.transferred
-              ? `Linked ${p.name} and ${r.transferred === "merge" ? "merged it with" : "replaced it by"} the synced profile (a backup was taken first).`
-              : `Linked ${p.name}. Use Sync now on its page to upload it.`) + signIn,
+              ? `Added ${p.name} and ${r.transferred === "merge" ? "merged it with" : "replaced it by"} the synced profile (a backup was taken first).`
+              : `Added ${p.name}. Use Sync now on its page to upload it.`) + signIn,
         false,
         signIn !== "",
       );
@@ -452,7 +452,7 @@ function LinkDialog({ p, onClose }: { p: LocalProfile; onClose: () => void }) {
   const ok = mode === "new" ? name.trim().length > 0 : !!to;
   return (
     <Dialog
-      title={`Link "${p.name}"`}
+      title={`Sync "${p.name}"`}
       onClose={onClose}
       footer={
         <>
@@ -460,7 +460,7 @@ function LinkDialog({ p, onClose }: { p: LocalProfile; onClose: () => void }) {
             Cancel
           </button>
           <button class="btn primary" disabled={!ok || a.busy} onClick={run}>
-            {a.busy && <Spinner />} Link
+            {a.busy && <Spinner />} Sync
           </button>
         </>
       }
@@ -468,17 +468,17 @@ function LinkDialog({ p, onClose }: { p: LocalProfile; onClose: () => void }) {
       <div class="stack">
         {p.in_use && (
           <Banner level="warn" title="This profile is open right now">
-            Linking does not change it. The first upload reads a safe copy of the files, but changes made while it is open appear in a later upload.
+            Syncing does not change it. The first upload reads a safe copy of the files, but changes made while it is open appear in a later upload.
           </Banner>
         )}
         {empty && (
           <p data-testid="empty-link-note">
-            This empty {familyName(p.family)} profile will be filled with the shared part of <strong>{existing.find((x) => x.id === to)?.name ?? "the synced profile"}</strong> (bookmarks, settings, compatible extensions). History and layout stay per browser.
+            This empty {familyName(p.family)} profile will be filled with the shared part of <strong>{existing.find((x) => x.id === to)?.name ?? "the synced profile"}</strong> (bookmarks, settings, compatible add-ons). History and layout stay per browser.
           </p>
         )}
-        {empty && existing.length === 0 && <Banner level="warn" title="No synced profile yet">A never-used profile has nothing to upload. Create a synced profile from a profile you use first, then link this one to it.</Banner>}
+        {empty && existing.length === 0 && <Banner level="warn" title="No synced profile yet">A never-used profile has nothing to upload. Create a synced profile from a profile you use first, then sync this one with it.</Banner>}
         {!empty && <fieldset style="border:0;padding:0;margin:0">
-          <legend class="sr">Link target</legend>
+          <legend class="sr">Synced profile</legend>
           <label class="row">
             <input type="radio" name="mode" checked={mode === "new"} onChange={() => setMode("new")} /> Create a new synced profile
           </label>
@@ -491,7 +491,7 @@ function LinkDialog({ p, onClose }: { p: LocalProfile; onClose: () => void }) {
           <label class="field">
             Name of the synced profile
             <input class="input" value={name} maxLength={100} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
-            <div class="hint">Shown on every device. Pick something you will recognise, like "Work" or "Main profile".</div>
+            <div class="hint">Shown on every computer. Pick something you will recognise, like "Work" or "Main profile".</div>
           </label>
         ) : (
           <label class="field">
@@ -506,7 +506,7 @@ function LinkDialog({ p, onClose }: { p: LocalProfile; onClose: () => void }) {
             <div class="hint">
               {empty
                 ? "The parentheses show the browsers this synced profile already exists in. If it has none for " + familyName(p.family) + ", this profile starts with an empty " + familyName(p.family) + " part. A backup is made first and the browser must be closed."
-                : "This " + familyName(p.family) + " profile joins it. If the synced profile already has data, choose below what happens the first time. foxsync takes a backup first and does it by itself as soon as " + familyName(p.family) + " is closed."}
+                : "This " + familyName(p.family) + " profile is added to it. If the synced profile already has data, choose below what happens the first time. foxsync takes a backup first and does it by itself as soon as " + familyName(p.family) + " is closed."}
             </div>
           </label>
         )}
@@ -516,7 +516,7 @@ function LinkDialog({ p, onClose }: { p: LocalProfile; onClose: () => void }) {
             <label class="row">
               <input type="radio" name="intent" checked={intent === "adopt"} onChange={() => setIntent("adopt")} /> <span><strong>Use the synced copy</strong> (recommended)</span>
             </label>
-            <div class="hint">This profile's bookmarks, settings and extensions are replaced by the synced profile's. Use this when you are setting up another computer. A backup of the current files is kept.</div>
+            <div class="hint">This profile's bookmarks, settings and add-ons are replaced by the synced profile's. Use this when you are setting up another computer. A backup of the current files is kept.</div>
             <label class="row">
               <input type="radio" name="intent" checked={intent === "merge"} onChange={() => setIntent("merge")} /> <span><strong>Keep both</strong></span>
             </label>
@@ -524,7 +524,7 @@ function LinkDialog({ p, onClose }: { p: LocalProfile; onClose: () => void }) {
           </fieldset>
         )}
         <ProgressLines lines={a.progress} />
-        {a.error && <ErrorBox error={a.error} what="Could not link" />}
+        {a.error && <ErrorBox error={a.error} what="Could not start syncing" />}
       </div>
     </Dialog>
   );

@@ -30,10 +30,10 @@ interface CopyResult {
 const CATS: { id: Cat; label: string; hint: string }[] = [
   { id: "layout", label: "Layout", hint: "Toolbar and sidebar arrangement, vertical tabs, window and panel sizes." },
   { id: "theme", label: "Theme", hint: "The chrome folder (userChrome.css, userContent.css) and theme settings." },
-  { id: "prefs", label: "General settings", hint: "Ordinary preferences, without accounts, ids, timestamps or folder paths." },
+  { id: "prefs", label: "General settings", hint: "Ordinary settings, without accounts, ids, timestamps or folder paths." },
   { id: "search", label: "Search engines", hint: "The default engine and custom engines. Only between the same browser." },
   { id: "containers", label: "Containers", hint: "The container names, colours and icons (not what is stored in them)." },
-  { id: "extensions", label: "Extension files", hint: "Copies the installed add-ons. The browser asks to enable them at its next start." },
+  { id: "extensions", label: "Add-on files", hint: "Copies the installed add-ons. The browser asks to enable them at its next start." },
 ];
 const DEFAULT_ON: Cat[] = ["layout", "theme", "prefs", "search", "containers"];
 
@@ -247,7 +247,7 @@ function Results({ r, nameOf }: { r: CopyResult; nameOf: (p: string) => string }
         );
       })}
       {(r.extensions ?? []).length > 0 && (
-        <p class="small muted">Extensions in the source profile: {r.extensions!.map((x) => x.name || x.id).join(", ")}.</p>
+        <p class="small muted">Add-ons in the source profile: {r.extensions!.map((x) => x.name || x.id).join(", ")}.</p>
       )}
     </>
   );

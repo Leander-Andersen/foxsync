@@ -178,7 +178,7 @@ install, and agents refuse to self-update (they log why). The next step ends tha
 
 ### Installers (from the first release built with them)
 
-A person downloads a file under Devices instead of running the command. For many computers, Admin, **Installers**
+A person downloads a file under Computers instead of running the command. For many computers, Admin, **Installers**
 (or `foxsync admin installers`) shows the files with the commands for this server:
 
 - **Installing with Intune or any other management tool? Use the MSI.** The .exe is for one person who opens it
@@ -311,9 +311,12 @@ the address of the page yourself; without the login list, the Invitations page s
 Keep this order. It locks nobody out, because the old Access rule stays until the new one has been tried.
 
 1. Deploy this version first (the Worker makes its own database changes).
-2. Mail (optional). Make the Worker secret that stored passwords are sealed with: `openssl rand -base64 32`, then
-   `cd worker && npx wrangler secret put SETTINGS_KEY`. Keep a copy in your password manager. Then fill in Admin, Mail
-   and send the test mail.
+2. Mail (optional). Make the Worker secret that stored passwords and API keys are sealed with:
+   `openssl rand -base64 32`, then `cd worker && npx wrangler secret put SETTINGS_KEY`. Keep a copy in your password
+   manager. Then fill in Admin, Mail and send the test mail. "How to send" is SMTP (any provider) or the smtp2go API.
+   For smtp2go: verify your sender domain there, and make a key only for foxsync that may only send (`/email/send`).
+   smtp2go then processes the invited addresses: see [PRIVACY.md](PRIVACY.md), and check their data processing terms
+   and your account's region yourself.
 3. Zero Trust dashboard, **Lists**: create a list of **user emails** named `foxsync-people`. Note its id (in the
    address of its page).
 4. Admin, Invitations, **Show the addresses**: copy them and add them to the list **by hand**, your own included.

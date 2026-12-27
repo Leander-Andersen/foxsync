@@ -42,6 +42,11 @@ const sideways = (page) =>
   });
 const shot = (page, name, width, full = true) => page.screenshot({ path: path.join(SHOTS, `${name}-${width}.png`), fullPage: full });
 
+// the cards on a person's page are closed: open them all
+const openCards = async (page) => {
+  await page.locator(".fold .ptoggle").first().waitFor();
+  for (const t of await page.locator(".fold .ptoggle").all()) if ((await t.getAttribute("aria-expanded")) !== "true") await t.click();
+};
 const browser = await chromium.launch({ executablePath: findChromium(), args: ["--no-sandbox"] });
 const open = async (width, email) => {
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, extraHTTPHeaders: email ? { "x-dev-email": email } : {} });
@@ -70,7 +75,7 @@ for (const width of [1280, 360]) {
   const page = await open(width);
   await step(`${width}px: the list of many computers, 50 at a time`, async () => {
     await go(page, "admin/devices");
-    const table = page.getByRole("table", { name: "Devices" });
+    const table = page.getByRole("table", { name: "Computers" });
     await table.waitFor();
     const counts = await page.getByTestId("device-counts").innerText();
     if (!/^6\d\d computers\./.test(counts)) return counts;
@@ -86,15 +91,17 @@ for (const width of [1280, 360]) {
     await page.getByRole("combobox", { name: "State" }).selectOption("connected");
     await page.waitForFunction(() => location.hash.includes("state=connected"));
     await page.reload();
-    await page.getByRole("table", { name: "Devices" }).waitFor();
+    await page.getByRole("table", { name: "Computers" }).waitFor();
     if ((await page.getByRole("searchbox").inputValue()) !== "bob") return "the search was lost on reload";
     return sideways(page);
   });
   await step(`${width}px: the account page links to its computers`, async () => {
     await go(page, "admin/devices/" + BOB);
     await page.locator(".admin-page dl a").first().click();
+    await openCards(page);
     const link = page.getByTestId("account-computers");
-    const n = Number((await link.innerText()).match(/Computers \((\d+)\)/)?.[1]);
+    // the card's title counts those in use; the list behind it, and the page it links to, show revoked ones too
+    const n = await page.getByTestId("fold-computers").locator("tbody tr").count();
     await link.click();
     await page.getByTestId("one-account").waitFor();
     await page.waitForFunction((n) => document.querySelectorAll("table.devices tbody tr").length === n, n);
@@ -173,7 +180,7 @@ for (const width of [1280, 360]) {
     await shot(page, "blocked", width);
     const wrong = await sideways(page);
     await go(page, "admin/devices?state=blocked");
-    await page.getByRole("table", { name: "Devices" }).waitFor();
+    await page.getByRole("table", { name: "Computers" }).waitFor();
     await shot(page, "blocked-list", width, false);
     return wrong || sideways(page);
   });
@@ -240,8 +247,8 @@ for (const width of [1280, 360]) {
   const page = await open(width);
   await step(`${width}px: the refused computer is found by its code`, async () => {
     await go(page, "admin/devices");
-    await page.getByRole("link", { name: /^Refused computers/ }).click();
-    await page.getByRole("table", { name: "Refused computers" }).waitFor();
+    await page.getByRole("link", { name: /^Turned away/ }).click();
+    await page.getByRole("table", { name: "Turned away" }).waitFor();
     await page.getByRole("searchbox").fill(refusedCode);
     await page.waitForFunction(() => location.hash.includes("q=") && document.querySelectorAll("table tbody tr").length === 1);
     const text = await page.locator("table").innerText();

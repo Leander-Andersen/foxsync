@@ -61,7 +61,11 @@ export function Uninstall() {
         <input type="checkbox" checked={forget} disabled={a.busy} onChange={(e) => setForget((e.target as HTMLInputElement).checked)} />
         <span>Also remove this computer from my account and delete its foxsync settings, encryption key, backups and trash</span>
       </label>
-      {!forget && <p class="muted small">If you leave this off, the computer stays in your list, and a new install goes on where this one stopped.</p>}
+      {!forget && (
+        <p class="small muted" data-testid="keeps-listed">
+          If you leave this off, the computer stays in your list of computers, and a new install goes on where this one stopped.
+        </p>
+      )}
       {forget && !ov.loading && only === true && (
         <Banner level="bad" title="Save your recovery key first">
           No other computer is known to have your encryption key. Without the recovery key nobody can read your synced data again. Show it below and save it first.

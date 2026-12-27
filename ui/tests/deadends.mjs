@@ -263,9 +263,9 @@ await step("go on with Bob (hold): old profiles are unlinked, browser data stays
   await p2.getByTestId("connect-again").click();
   await approve(BOB, await code(p2));
   await heading(p2, "Another account approved this computer");
-  await p2.getByRole("button", { name: /Unlink and go on/ }).click(); // a click alone does nothing
+  await p2.getByRole("button", { name: /Stop syncing them and go on/ }).click(); // a click alone does nothing
   expect(cfg("work").mappings.length === 1, "unlinked by a click");
-  await hold(p2, /Unlink and go on/);
+  await hold(p2, /Stop syncing them and go on/);
   await heading(p2, "Unlock your encrypted profiles on this computer");
   await p2.getByTestId("approved-by").getByText("Bob").waitFor();
   expect(!cfg("work").mappings?.length, "still linked");

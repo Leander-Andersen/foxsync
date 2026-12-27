@@ -140,6 +140,7 @@ const retention: Case = async () => {
   return { path: "retention", json: { default: { ...cfg.default.rules, keep_last: 100 + ++seq, limit_bytes: cfg.default.limit_bytes } } };
 };
 const groupMembers: Case = async () => ({ path: `backup/groups/${(await group()).id}/members`, json: { add_accounts: [(await person()).id] } });
+const renameOne: Case = async () => ({ path: `accounts/${(await person()).id}`, json: { name: "Kari Example" } });
 const cancel: Case = async () => ({ path: `backup/changes/${await waiting()}/cancel`, json: {} });
 const targetPut: Case = async () => ({ path: "update-target", json: { version: await release() } });
 const targetClear: Case = async () => {
@@ -240,6 +241,7 @@ const CASES: Record<string, Case[]> = {
   [`POST ${A}/backup/groups/:id/members`]: [groupMembers],
   [`POST /api/admin/backup/groups/:id/members`]: [groupMembers],
   [`POST ${A}/backup/changes/:id/cancel`]: [cancel],
+  [`PATCH ${A}/accounts/:id`]: [renameOne],
   [`POST /api/admin/backup/changes/:id/cancel`]: [cancel],
   [`PUT ${A}/mail`]: [
     async () => ({ path: "mail", json: mail }),

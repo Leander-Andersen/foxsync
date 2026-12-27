@@ -1,6 +1,6 @@
 // The backup settings in words (DESIGN section 97). No screen here, so the sentences stay in one place.
 import type { Rules, Source } from "../../../adminapi/backup";
-import { bytes, plural } from "../../../format";
+import { bytes, localTime, plural } from "../../../format";
 
 export const GIB = 1024 ** 3;
 
@@ -28,19 +28,6 @@ export function rulesSentence(r: Rules): string {
   return "Keeps " + parts.join(", then ") + ".";
 }
 
-/** The exact numbers beside the sentence: "10 / 24 / 14 / 8 / 12 / 2". */
-export const rulesNumbers = (r: Rules) => FIELDS.map(([k]) => r[k]).join(" / ");
-
-/** "today at 14:00", "tomorrow at 14:00", else the date. */
-export function when(ms: number, now = Date.now()): string {
-  const d = new Date(ms);
-  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  const days = Math.round((new Date(ms).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86_400_000);
-  if (days === 0) return `today at ${time}`;
-  if (days === 1) return `tomorrow at ${time}`;
-  return `${d.toLocaleDateString()} at ${time}`;
-}
-
 export interface Impact {
   versions: number;
   profiles: number;
@@ -52,7 +39,7 @@ export interface Impact {
 export const deletes = (i: Impact) => i.lower || i.versions > 0;
 
 export function impactSentence(i: Impact, now = Date.now()): string {
-  const from = when(now + 86_400_000, now);
+  const from = localTime(now + 86_400_000, now);
   if (i.versions > 0) return `This deletes ${plural(i.versions, "old version")} of ${plural(i.profiles, "profile")}, ${bytes(i.bytes)}, not before ${from}.`;
   if (i.lower) return `Nothing stored today is deleted. Later versions are deleted sooner, not before ${from}.`;
   return "This deletes nothing.";
@@ -60,7 +47,7 @@ export function impactSentence(i: Impact, now = Date.now()): string {
 
 /** What the server named when it refused (extra of 409 would_delete). `versions` null: too many accounts to count. */
 export function deletionWords(extra: Record<string, unknown>, now = Date.now()): string {
-  const from = when(now + 86_400_000, now);
+  const from = localTime(now + 86_400_000, now);
   const n = typeof extra.accounts === "number" ? extra.accounts : 0;
   const of = n > 0 ? ` of ${plural(n, "account")}` : "";
   if (extra.versions === 0) return `Nothing stored today is deleted. Later versions${of} are deleted sooner, not before ${from}.`;
@@ -69,4 +56,4 @@ export function deletionWords(extra: Record<string, unknown>, now = Date.now()):
 }
 
 export const sourceWords = (source: Source, group: string | null | undefined): string =>
-  source === "profile_group" || source === "group" ? `Group: ${group ?? "?"}` : source === "own" ? "Own values" : "Default settings";
+  source === "profile_group" || source === "group" ? `Group: ${group ?? "?"}` : source === "own" ? "Own settings" : "Default settings";

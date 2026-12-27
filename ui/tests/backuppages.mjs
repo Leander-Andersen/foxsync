@@ -32,6 +32,11 @@ function findChromium() {
   throw new Error("no cached headless Chromium in " + base);
 }
 
+// the cards on a person's page are closed: open them all
+const openCards = async (page) => {
+  await page.locator(".fold .ptoggle").first().waitFor();
+  for (const t of await page.locator(".fold .ptoggle").all()) if ((await t.getAttribute("aria-expanded")) !== "true") await t.click();
+};
 const browser = await chromium.launch({ executablePath: findChromium(), args: ["--no-sandbox"] });
 const errors = [];
 
@@ -121,10 +126,11 @@ let groupAddress = "";
     await impact.scrollIntoViewIfNeeded();
     await shot("group-impact");
     await hold("Hold to save the group");
+    await page.getByTestId("pending-changes").locator("summary").click();
     await page.getByTestId("pending-change").waitFor();
     await page.evaluate(() => window.scrollTo(0, 0));
     await shot("group-pending");
-    await page.getByRole("button", { name: "Cancel this change" }).click();
+    await page.getByRole("button", { name: /^Cancel the change to/ }).click();
     await page.getByTestId("pending-change").filter({ hasText: "was changed" }).waitFor({ state: "detached" });
     await page.waitForFunction(() => document.querySelector('[data-testid="group-keep_last"]')?.value === "10");
   });
@@ -132,9 +138,9 @@ let groupAddress = "";
     await open("backup/profiles");
     await tiles(page).nth(0).getByRole("checkbox").check();
     await tiles(page).nth(1).getByRole("checkbox").check();
-    await page.getByLabel("Group to put them in").selectOption({ index: 1 });
-    await page.getByRole("button", { name: "Put into the group…" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Put them in" }).click();
+    await page.getByRole("button", { name: "Put into a group…" }).click();
+    await page.getByRole("dialog").getByLabel("Group").selectOption({ index: 2 }); // after "Choose" and "New group"
+    await page.getByRole("dialog").getByRole("button", { name: "Put 2 profiles in" }).click();
     await page.getByRole("dialog").waitFor({ state: "detached" });
     await page.getByLabel("Group", { exact: true }).selectOption({ index: 1 });
     await page.waitForFunction(() => location.hash.includes("group="));
@@ -164,32 +170,34 @@ let groupAddress = "";
   const refusal = page.getByTestId("refusal");
   await step("account: a storage limit that deletes versions is asked for and needs the button held", async () => {
     await open("accounts/" + acc(6));
+    await openCards(page);
     await page.getByLabel("Storage limit in GB").fill("0.1");
     await page.getByRole("button", { name: "Save limit" }).click();
     await refusal.getByText(/This deletes \d+ old versions? of 1 account, not before tomorrow/).waitFor();
     await refusal.scrollIntoViewIfNeeded();
     await shot("limit-refused");
     await hold("Hold to save the limit");
-    await page.getByRole("link", { name: "cancel the change" }).waitFor();
+    await page.getByTestId("quota-waiting").getByRole("button", { name: "Cancel the change" }).waitFor();
   });
   await step("account: a merge that deletes versions is asked for, and cannot be taken back", async () => {
     const g = await send("POST", "backup/groups", { name: "Keeps two", rules: { keep_last: 2, keep_hourly: 0, keep_daily: 0, keep_weekly: 0, keep_monthly: 0, keep_yearly: 0 }, limit_bytes: null });
     await send("POST", `backup/groups/${g.id}/members`, { add_accounts: [acc(1)] });
     await open("accounts/" + acc(1));
+    await openCards(page);
     await page.getByRole("button", { name: "Merge another account into this one…" }).click();
     const dlg = page.getByRole("dialog");
     await dlg.getByLabel("Find an account").fill("Dominique Oakes 003");
     await dlg.getByRole("button", { name: /Dominique Oakes 003/ }).click();
     await dlg.getByLabel(/to confirm/).fill("Dominique Oakes 003");
-    await dlg.getByRole("button", { name: "Merge accounts" }).click();
+    await hold("Hold to merge");
     await refusal.getByText(/This deletes \d+ old versions of 1 account/).waitFor();
     await refusal.scrollIntoViewIfNeeded();
     await shot("merge-refused");
     await hold("Hold to merge anyway");
     await dlg.waitFor({ state: "detached" });
     await open("backup/default");
-    const line = page.getByTestId("pending-change").filter({ hasText: "Accounts were merged" });
-    await line.getByText("cannot be taken back").waitFor();
+    const line = page.getByTestId("merge-change").filter({ hasText: "Accounts were merged" });
+    await line.getByText("cannot be cancelled").waitFor();
     if ((await line.getByRole("button").count()) !== 0) return "a merge offers a button";
   });
   await step("cancel: taking a change back that would delete more is asked for again", async () => {
@@ -200,12 +208,13 @@ let groupAddress = "";
     await send("PUT", "retention", { default: def, overrides: {}, v: 2 });
     await open("backup/default");
     const line = page.getByTestId("pending-change").filter({ hasText: "The members of the group “Keeps five”" });
-    await line.getByRole("button", { name: "Cancel this change" }).click();
+    await page.getByTestId("pending-changes").locator("summary").click();
+    await line.getByRole("button", { name: /^Cancel the change to/ }).click();
     await line.getByTestId("refusal").getByText(/This deletes \d+ old versions/).waitFor();
     await shot("cancel-refused");
     await hold("Hold to cancel anyway");
     await line.waitFor({ state: "detached" });
-    await page.getByTestId("pending-change").filter({ hasText: "was taken back" }).first().waitFor();
+    await page.getByTestId("cancelled-change").filter({ hasText: "Keeps five" }).first().waitFor();
   });
   await ctx.close();
 }

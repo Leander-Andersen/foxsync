@@ -1,10 +1,10 @@
 /** Deleting an account (0.13, DESIGN section 95): the part on the account page, the progress and the list. */
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Deletion, DeletionPreview, DeletionStep, Refusal } from "../../adminapi/deletion";
 import { ApiError } from "../../backend";
 import { Email } from "../../email";
 import { friendlyError } from "../../errors";
-import { absTime, bytes, plural } from "../../format";
+import { bytes, plural } from "../../format";
 import { go, remote, useAsync } from "../../store";
 import { Banner, CopyButton, Empty, ErrorBox, HoldButton, IconCheck, Loading, PageHead, Pill, Spinner, Time } from "../../ui";
 
@@ -20,11 +20,11 @@ const deletedHere = new Map<string, string[]>();
 const REFUSED: Record<Refusal, { why: string; instead: preact.ComponentChildren }> = {
   own_account: {
     why: "This is your own account, or it had your address before.",
-    instead: "Ask another administrator to delete it. To only stop syncing, remove your computers under Devices.",
+    instead: "Ask another administrator to delete it. To only stop syncing, remove your computers under Computers.",
   },
   bootstrap_admin: {
     why: "One of its addresses is an administrator set in the server's configuration.",
-    instead: "Take the address out of BOOTSTRAP_ADMINS and deploy the server, or detach it from this account under Emails above.",
+    instead: "Take the address out of BOOTSTRAP_ADMINS and deploy the server, or remove it from this account under Email addresses above.",
   },
   last_admin: {
     why: "No other administrator would be left, or you are not one any more.",
@@ -53,17 +53,39 @@ function Refused({ code }: { code: Refusal }) {
 const matches = (p: DeletionPreview, typed: string) =>
   p.confirm_with === "email" ? p.addresses.includes(typed.trim().toLowerCase()) : typed.trim() === p.name.trim();
 
-/** The last section of the account page. */
+/** For an account that is being deleted: nothing else on its page, only the way to how far it is. */
+export function DeletingBox({ accountId }: { accountId: string }) {
+  const q = useAsync(() => adm().deletionPreview(accountId), [accountId]);
+  const id = q.data?.deletion_id;
+  return (
+    <div data-testid="delete-account">
+      <Banner level="warn" title="This account is being deleted">
+        Nothing can be added to it. It disappears from the list when the deletion is done.
+        <p>
+          <a class="btn" href={id ? "#/admin/deletions/" + id : "#/admin/deletions"}>
+            See how far it is
+          </a>
+        </p>
+      </Banner>
+      {q.error && <ErrorBox error={q.error} retry={q.reload} />}
+    </div>
+  );
+}
+
+/** The last tile of the account page. */
 export function DeleteAccount({ accountId }: { accountId: string }) {
   const q = useAsync(() => adm().deletionPreview(accountId), [accountId]);
   const [open, setOpen] = useState(false);
+  // Cancel closes what opened: the keyboard goes back to the button that opened it
+  const opener = useRef<HTMLButtonElement>(null);
+  const [cancelled, setCancelled] = useState(false);
+  useLayoutEffect(() => {
+    if (cancelled && !open) opener.current?.focus();
+  }, [cancelled, open]);
   const p = q.data;
   return (
-    <section class="block" aria-label="Delete account" data-testid="delete-account">
-      <header>
-        <h2>Delete account</h2>
-        <span class="sub">Removes the account and what the server holds about it, for good</span>
-      </header>
+    <div data-testid="delete-account">
+      <p class="muted small">Removes the account and what the server holds about it, for good.</p>
       {q.error && <ErrorBox error={q.error} retry={q.reload} />}
       {!p && q.loading && <Loading what="Looking at what there is…" />}
       {p?.deletion_id ? (
@@ -75,9 +97,10 @@ export function DeleteAccount({ accountId }: { accountId: string }) {
       ) : (
         p &&
         (open ? (
-          <Confirm accountId={accountId} preview={p} reload={q.reload} onCancel={() => setOpen(false)} />
+          <Confirm accountId={accountId} preview={p} reload={q.reload} onCancel={() => (setOpen(false), setCancelled(true))} />
         ) : (
           <button
+            ref={opener}
             class="btn danger"
             onClick={() => {
               q.reload();
@@ -88,7 +111,7 @@ export function DeleteAccount({ accountId }: { accountId: string }) {
           </button>
         ))
       )}
-    </section>
+    </div>
   );
 }
 
@@ -99,6 +122,8 @@ function Confirm({ accountId, preview: p, reload, onCancel }: { accountId: strin
   // a new button after a failed try
   const [tries, setTries] = useState(0);
   const ok = matches(p, typed);
+  const first = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => first.current?.focus(), []);
   const former = p.former_addresses ?? [];
   const every = [...p.addresses, ...former];
   const remove = async () => {
@@ -118,7 +143,7 @@ function Confirm({ accountId, preview: p, reload, onCancel }: { accountId: strin
   };
   return (
     <div class="card pad stack delete-confirm">
-      <p>
+      <p ref={first} tabIndex={-1}>
         <strong>Deletes {p.name} for good. This cannot be undone.</strong>
       </p>
       <div>
@@ -285,7 +310,7 @@ function Progress({ id }: { id: string }) {
       {d?.state === "done" && (
         <div class="card pad stack" data-testid="deletion-done">
           <p>
-            <Pill level="ok">Done</Pill> Deleted on {absTime(d.finished_at)}.
+            <Pill level="ok">Done</Pill> Deleted <Time ms={d.finished_at} exact />.
           </p>
           <p>Removed: {summary(d)}.</p>
           {d.merged_away && <MergedAway />}
@@ -300,7 +325,7 @@ function Progress({ id }: { id: string }) {
                 <div class="t">It stopped at “{stepLabel(d.step)}”</div>
                 <div class="d">
                   {d.error_code && d.error_code !== "internal" ? friendlyError(500, d.error_code) : "The server had an error."} The account stays locked. The server tries again by itself
-                  {d.retry_at && d.retry_at > Date.now() ? <>, next after {absTime(d.retry_at)}</> : null}.
+                  {d.retry_at && d.retry_at > Date.now() ? <>, next after <Time ms={d.retry_at} exact /></> : null}.
                 </div>
                 <p style="margin-top:8px">
                   <button class="btn" onClick={retry}>
@@ -338,7 +363,7 @@ function Progress({ id }: { id: string }) {
           </div>
           {d.state === "running" && d.step === "sweep" && d.waits_until !== null ? (
             <p data-testid="deletion-waits">
-              The server waits until {absTime(d.waits_until)} for requests that were already on their way. Then it checks once more and removes the account. It finishes by itself, at most 10 minutes after that; you can close this page.
+              The server waits until <Time ms={d.waits_until} exact /> for requests that were already on their way. Then it checks once more and removes the account. It finishes by itself, at most 10 minutes after that; you can close this page.
             </p>
           ) : (
             <p class="muted" data-testid="deletion-goes-on">
@@ -372,7 +397,7 @@ function Rows({ list, label }: { list: Deletion[]; label: string }) {
             </span>
             <span class="muted small">
               Asked <Time ms={d.requested_at} />
-              {d.finished_at ? <>, done {absTime(d.finished_at)}</> : null} · {summary(d)}
+              {d.finished_at ? <>, done <Time ms={d.finished_at} exact /></> : null} · {summary(d)}
             </span>
           </a>
         </li>

@@ -1,4 +1,4 @@
-// The one secret the server cannot make for itself (SETTINGS_KEY: the mail password and the blocks of computers need
+// The one secret the server cannot make for itself (SETTINGS_KEY: the mail password or API key and the blocks of computers need
 // it), set up without a terminal. The key is made here in the browser; it is never sent to this server and never stored.
 import { useState } from "preact/hooks";
 import { go, remote, toast } from "../../store";
@@ -24,7 +24,7 @@ export function SettingsKeySetup({ title, why, onReady }: { title: string; why: 
       if (r.state === "invalid_settings_key")
         return setSaid("There is a secret called SETTINGS_KEY, but it is not a key foxsync can use. Give it a key made here as its value (all of it, nothing before or after), select Deploy, and check again.");
       if (r.password_locked_with_another)
-        toast("A key is set, but not the one the saved mail password was locked with. Type the password again under Mail and save, or put the old key back.", false, true);
+        toast("A key is set, but not the one the saved mail password or API key was locked with. Type it again under Mail and save, or put the old key back.", false, true);
       else toast("The key is there.");
       await onReady();
     });
@@ -96,7 +96,7 @@ export const SetUpBlocking = () => (
 export function BlockSetup() {
   return (
     <>
-      <PageHead title="Set up blocking" crumbs={[{ label: "Devices", href: "#/admin/devices" }, { label: "Set up blocking" }]} />
+      <PageHead title="Set up blocking" crumbs={[{ label: "Computers", href: "#/admin/devices" }, { label: "Set up blocking" }]} />
       <SettingsKeySetup
         title="One thing is missing before computers can be blocked"
         why="The server needs a key to recognise a blocked computer again. You do this once."

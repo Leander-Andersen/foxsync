@@ -82,7 +82,7 @@ export function AccountPicker({ onPick, exclude = [], fetchPage }: { onPick: (a:
   const rows = pickRows(list.rows ?? [], exclude, PICK_MAX);
   return (
     <div class="picker">
-      <SearchBox label="Find an account" placeholder="Name or email" value={q} onInput={setQ} />
+      <SearchBox label="Find an account" placeholder="Name or email address" value={q} onInput={setQ} />
       {list.error && <ErrorBox error={list.error} retry={list.reload} />}
       {list.loading && <Spinner label="Searching" />}
       {!list.loading && !list.error && rows.length === 0 && <p class="muted small">No account matches.</p>}
@@ -91,7 +91,7 @@ export function AccountPicker({ onPick, exclude = [], fetchPage }: { onPick: (a:
           <li key={a.id}>
             <button type="button" class="btn" onClick={() => onPick(a)}>
               <strong>{a.name}</strong> {/* an account named by its address shows it once */}
-              <span class="muted small wrapany">{a.identities.filter((e) => e !== a.name).join(", ") || (a.identities.length ? "" : "no emails")}</span>
+              <span class="muted small wrapany">{a.identities.filter((e) => e !== a.name).join(", ") || (a.identities.length ? "" : "no email addresses")}</span>
             </button>
           </li>
         ))}
