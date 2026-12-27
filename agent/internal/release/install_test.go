@@ -68,6 +68,7 @@ func TestInstallIntoChangesNothingWhenADownloadIsWrong(t *testing.T) {
 }
 
 func TestInstallIntoNeverInstallsAnOlderVersion(t *testing.T) {
+	shellScripts(t)
 	u, m, dir := installSetup(t, false)
 	os.MkdirAll(dir, 0o755)
 	newer := "#!/bin/sh\necho 'foxsync 9.9.9 (commit x)'\n"

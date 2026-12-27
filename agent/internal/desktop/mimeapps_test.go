@@ -3,12 +3,16 @@ package desktop
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"foxsync/internal/paths"
 )
 
 func homeEnv(t *testing.T) paths.Env {
+	if runtime.GOOS == "windows" {
+		t.Skip("mimeapps.list is the desktop's of other systems")
+	}
 	h := t.TempDir()
 	return paths.Env{Home: h, DataDir: filepath.Join(h, "share", "foxsync"), XDGConfig: filepath.Join(h, "config")}
 }
