@@ -78,11 +78,12 @@ await step("overview: the card says 'Last synced hh:mm by <device>' and 'Checked
   const chk = await a.getByTestId("checked-card").first().innerText();
   const top = await a.getByTestId("checked-line").innerText();
   await snap(a, "a1-overview");
-  return /Last synced \d\d:\d\d by machine-[AB]/.test(line) && /Checked/.test(chk) && /last checked with the server at/.test(top);
+  return /Last synced \d\d:\d\d by machine-[AB]/.test(line) && /Checked/.test(chk) && /last synced \d\d:\d\d/.test(top);
 });
 await step("Sync all now: a result stays on the page with a time, both directions per profile", async () => {
   await a.getByTestId("sync-all").click();
   await a.getByTestId("sync-report").waitFor();
+  await a.getByTestId("sync-report").locator("summary").first().click(); // nothing changed: the list is behind Details
   const t = await a.getByTestId("sync-report").innerText();
   await snap(a, "a2-sync-all-result");
   return /Sync all at \d\d:\d\d:\d\d/.test(t) && /Uploaded:\s*nothing changed/.test(t) && /Downloaded:\s*nothing new/.test(t) && /Main profile/.test(t);
@@ -98,6 +99,7 @@ await a.getByRole("link", { name: "Main profile" }).first().click();
 await a.getByRole("heading", { level: 1, name: "Main profile" }).waitFor();
 await step("profile page has its own refresh bar and each layer shows its last change with the device", async () => {
   await a.getByTestId("updated-stamp").first().waitFor();
+  await a.getByTestId("technical").locator("summary").first().click();
   const t = await a.getByTestId("layer-time-common").innerText();
   return /\(\d\d:\d\d by machine-[AB]\)/.test(t);
 });
@@ -322,8 +324,7 @@ await step("local GUI: 'Install updates automatically' is on by default, can be 
   await a.getByTestId("auto-update").waitFor();
   const before = await a.getByTestId("auto-update").isChecked();
   await a.getByTestId("auto-update").uncheck();
-  await a.getByTestId("save-schedule").click();
-  await a.getByTestId("schedule-saved").waitFor();
+  await sleep(800);
   await snap(a, "a11b-auto-update-off");
   const out = await cli("settings");
   return before && /install updates automatically: +no +\(account setting \(web app\)\)/.test(out);
@@ -394,15 +395,13 @@ await step("web: the sync schedule shows the values saved from the local GUI and
   await w.getByTestId("sync-schedule").waitFor();
   await w.waitForFunction(() => document.querySelector('[data-testid="push-every"]')?.value === "5");
   const poll = await w.getByTestId("poll-every").inputValue();
-  await w.getByTestId("pause-all").check();
-  await w.getByTestId("save-schedule").click();
-  await w.getByTestId("schedule-saved").waitFor();
+  await w.getByTestId("pause-all").click(); // applies at once
+  await w.getByTestId("pause-state").getByText("Syncing is paused", { exact: false }).waitFor();
   await snap(w, "w4-schedule-paused");
   const out = await cli("settings");
   const paused = /paused \(account\): +yes/.test(out);
-  await w.getByTestId("pause-all").uncheck();
-  await w.getByTestId("save-schedule").click();
-  await sleep(800);
+  await w.getByTestId("pause-all").click();
+  await w.getByTestId("pause-state").getByText("Syncing is on.").waitFor();
   return poll === "2" && paused && /paused \(account\): +no/.test(await cli("settings"));
 });
 await step("web: the account's 'Install updates automatically' shows the value saved from the local GUI and can be turned back on", async () => {
@@ -412,8 +411,7 @@ await step("web: the account's 'Install updates automatically' shows the value s
   await snap(w, "w5-auto-update-off");
   const noDeviceBlock = (await w.getByTestId("device-auto-update").count()) === 0; // a computer's own override is local-only
   await w.getByTestId("auto-update").check();
-  await w.getByTestId("save-schedule").click();
-  await w.getByTestId("schedule-saved").waitFor();
+  await sleep(800);
   return noDeviceBlock && /install updates automatically: +yes +\(account setting \(web app\)\)/.test(await cli("settings"));
 });
 

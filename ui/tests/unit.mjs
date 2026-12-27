@@ -10,6 +10,7 @@ import { resolveWithRetry } from "../src/resolveRetry.ts";
 import { cutText } from "../src/cut.ts";
 import { createList, pickRows } from "../src/listcore.ts";
 import { parseHash, setQuery } from "../src/store.ts";
+import { partsAt, versions } from "../src/versions.ts";
 // the reader of user lists has its own file of tests
 import "./csv.mjs";
 import { about, detailWords, who } from "../src/views/admin/auditText.ts";
@@ -417,6 +418,37 @@ t("audit lines are read in words, with names instead of ids", () => {
   assert.equal(about(line({})).text, "No longer exists …9G5FAV");
   assert.equal(about(line({ action: "key.self_register" })).text, "Encryption key …9G5FAV");
   assert.equal(about(line({ target: null })).text, "");
+});
+
+// H2: one list of earlier versions, and what "Bring this version back" takes of each layer
+const sn = (id, at, device) => ({ id, created_at: at, device_id: device, device_name: device });
+t("versions: parts saved within a minute by one computer are one version; others are their own", () => {
+  const l = {
+    common: { items: [sn("c3", 500_000, "a"), sn("c2", 300_000, "b"), sn("c1", 100_000, "a")], more: false },
+    firefox: { items: [sn("f2", 490_000, "a"), sn("f1", 299_000, "a")], more: false },
+  };
+  const r = versions(l);
+  assert.deepEqual(r.list.map((v) => v.parts.map((p) => p.s.id)), [["c3", "f2"], ["c2"], ["f1"], ["c1"]]);
+  assert.equal(r.more, false);
+});
+t("versions: layers saved at different times; the older layer's newest version goes back with it", () => {
+  const l = {
+    common: { items: [sn("c2", 500_000, "a"), sn("c1", 100_000, "a")], more: false },
+    firefox: { items: [sn("f1", 200_000, "a")], more: false },
+  };
+  assert.deepEqual(partsAt(l, 500_000).parts.map((p) => p.s.id), ["c2", "f1"]);
+  // before firefox had anything: it stays as it is
+  assert.deepEqual(partsAt(l, 100_000), { parts: [{ layer: "common", s: l.common.items[1] }], kept: ["firefox"] });
+});
+t("versions: the list stops where a layer's older ones are not loaded", () => {
+  const l = {
+    common: { items: [sn("c2", 500_000, "a"), sn("c1", 400_000, "a")], more: true },
+    firefox: { items: [sn("f1", 100_000, "a")], more: false },
+  };
+  const r = versions(l);
+  assert.deepEqual(r.list.map((v) => v.at), [500_000, 400_000]);
+  assert.equal(r.more, true);
+  assert.deepEqual(partsAt(l, 300_000).kept, []);
 });
 
 console.log(`${n} unit tests passed`);

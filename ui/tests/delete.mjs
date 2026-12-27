@@ -97,6 +97,13 @@ await step("the GUI offered the web app address (opened as a new tab as no deskt
   return popupUrl.startsWith(`${SERVER}/app/`) && popupUrl.includes(LID) && popupUrl.includes("delete=1") && popupUrl.includes("from=machine-A");
 });
 
+const holdDown = async (page, name) => {
+  await page.getByRole("button", { name }).hover();
+  await page.mouse.down();
+  await page.waitForTimeout(3300);
+  await page.mouse.up();
+};
+
 console.log("##### web app: the delete page, prefilled, confirmed with the owner's login");
 const w = await newPage({ extraHTTPHeaders: { "X-Dev-Email": USER } });
 await w.goto(WEBURL);
@@ -106,10 +113,11 @@ await step("the web app opens on the profile with the delete dialog ready and 'R
   await snap(w, "w1-delete-prefilled");
   return true;
 });
-await step("nothing is deleted yet and the confirm button waits for the typed name", async () => {
-  const btn = w.getByRole("button", { name: "Delete profile" });
+await step("nothing is deleted yet, and one click does not do it: the button has to be held", async () => {
+  await w.getByRole("button", { name: "Delete profile" }).click();
+  await sleep(500);
   const st = await serverState(w);
-  return (await btn.isDisabled()) && st.deleted_at === null;
+  return (await w.getByRole("dialog").count()) === 1 && st.deleted_at === null;
 });
 await step("cancelling leaves the profile alone and clears the request from the address", async () => {
   await w.getByRole("button", { name: "Cancel" }).click();
@@ -118,12 +126,11 @@ await step("cancelling leaves the profile alone and clears the request from the 
   await snap(w, "w2-cancelled");
   return st.deleted_at === null;
 });
-await step("opening the address again, typing the name and confirming deletes it; the page offers Undo delete", async () => {
+await step("opening the address again and holding the button deletes it; the page offers Undo delete", async () => {
   await w.goto(WEBURL + "&x=1");
   await w.getByText("Requested from machine-A").waitFor();
-  await w.getByLabel(/Type/).fill("Main profile");
-  await snap(w, "w3-typed");
-  await w.getByRole("button", { name: "Delete profile" }).click();
+  await snap(w, "w3-hold");
+  await holdDown(w, "Delete profile");
   await w.getByTestId("deleted-state").waitFor();
   await snap(w, "w4-deleted-undo");
   const st = await serverState(w);
@@ -138,8 +145,7 @@ await step("Undo delete brings the profile back", async () => {
 });
 await step("deleting it again (the other computers will notice)", async () => {
   await w.goto(WEBURL + "&x=2");
-  await w.getByLabel(/Type/).fill("Main profile");
-  await w.getByRole("button", { name: "Delete profile" }).click();
+  await holdDown(w, "Delete profile");
   await w.getByTestId("deleted-state").waitFor();
   return (await serverState(w)).deleted_at > 0;
 });
@@ -158,7 +164,10 @@ await step("Move to trash asks first, then moves the folder to foxsync's trash a
   await b.getByTestId("notice-trash").click();
   await b.getByText("Folder:").first().waitFor();
   await snap(b, "b2-trash-dialog");
-  await b.getByRole("button", { name: "Move to trash" }).last().click();
+  await b.getByRole("dialog").getByRole("button", { name: "Move to trash" }).hover();
+  await b.mouse.down();
+  await sleep(3300);
+  await b.mouse.up();
   await b.waitForFunction(() => document.querySelector('[data-testid="deleted-notice"]') === null);
   const trash = path.join(HOME_B, ".local/share/foxsync/trash");
   return !fs.existsSync(PB) && fs.readdirSync(trash).some((d) => d.endsWith(path.basename(PB)));
