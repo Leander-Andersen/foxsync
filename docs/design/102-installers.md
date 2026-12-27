@@ -1,6 +1,6 @@
 ## 102. Installers
 
-Status: **the packages (`packaging/`, `agent/scripts/installers.sh`) and the download routes are built; the rest is design.** What was
+Status: **the packages (`packaging/`, `agent/scripts/installers.sh`), the download routes and the release step are built; the rest is design.** What was
 tried is marked "tried"; nothing here has run on Windows.
 
 Until 0.12 foxsync is installed with a command in a terminal (`install.sh`, `install.ps1`). Now there are files to open
@@ -261,7 +261,7 @@ The release notes on GitHub list the same sums. Windows itself shows "unknown pu
 
 `release.sh`, after the binaries and before the signing: `installers.sh <dist/agent/<version>> <version> <key> <public key>` builds the
 MSI and three .debs from exactly the files there, writes and signs `installers.json`, checks all of it (below) and only then puts it
-beside the programs. Upload order: files, `installers.json.sig`,
+beside the programs. All times in a release come from the commit (`SOURCE_DATE_EPOCH` overrides). Upload order: files, `installers.json.sig`,
 `installers.json`, then the manifests as today. Without `wixl` it stops; `--no-installers` is for tests and refused with `--upload`.
 `linux-manifest.sh` and `pruneOldReleases` need no change (the latter goes by folder). Everything is built on this machine.
 
@@ -283,6 +283,9 @@ On the rented Windows computer, without changing the machine and without a resta
   five minutes as in section 81; then `--update-from` the last release, because the update now also registers the link;
 - Defender's scan of the .exe (under the setup name) and the MSI; `msiexec /a` (unpacks without installing) and the tables read by Windows itself;
 - the registered link command with good and bad links.
+
+The MSI really installed, upgraded, refused and removed is `check-windows-msi.py` (`scripts/windows/msi.py`; not yet run). It
+changes the machine, so it refuses to start where anything of a foxsync MSI is, and only reads the account's own foxsync.
 
 It cannot show there: the window and SmartScreen as a person sees them, the tray, sign-in, an account without
 administrator rights, the MSI really installed (that changes the machine), AppLocker, Intune. **The MSI therefore needs one run on a

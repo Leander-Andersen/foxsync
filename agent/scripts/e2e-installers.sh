@@ -142,4 +142,8 @@ check "a changed byte goes into the bucket" r2 agent/$V/foxsync-$V.msi $SCR/tamp
 get $SERVER/agent/setup/windows.msi; rc=$?
 check "the download of a changed file breaks off (curl says so)" bash -c "[ $rc != 0 ] && [ \$(stat -c %s $SCR/dl/body 2>/dev/null || echo 0) -lt $(stat -c %s $SCR/tampered.msi) ]"
 check "and the Worker logs it" grep -q installer_damaged $FOXSYNC_E2E_DIR/wrangler.log
+echo "##### the MSI test for a Windows computer (not run here)"
+check "its steps and guards, against a pretend Windows" python3 -I $H/windows/msi_test.py
+check "it prepares from two releases" bash -c "python3 -I $H/check-windows-msi.py --dry-run --old $D/0.13.0-b.2 --new $D/0.13.0 | grep -q '\"build\": \"65535\"'"
+check "and wants the newer one second" bash -c "python3 -I $H/check-windows-msi.py --dry-run --old $D/0.13.0 --new $D/0.13.0-b.2 2>&1 | grep -q 'is not newer'"
 finish

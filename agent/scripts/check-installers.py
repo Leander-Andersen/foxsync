@@ -148,7 +148,8 @@ def check_deb(deb, arch, program, version, tmp):
     text = open(os.path.join(ctl, "control")).read()
     field = dict(re.findall(r"^([A-Za-z-]+): (.*)$", text, re.M))
     for k, v in {"Package": "foxsync", "Version": n["DEBVERSION"], "Architecture": arch, "Depends": "ca-certificates",
-                 "Recommends": "xdg-utils"}.items():
+                 "Recommends": "xdg-utils",
+                 "Maintainer": "Leander Thormodsrud Andersen <support@andersen-it.no>"}.items():
         need(field.get(k) == v, f"{what}: {k} is {field.get(k)!r}, not {v!r}")
     need(not {"Pre-Depends", "Conflicts", "Replaces", "Essential"} & set(field), f"{what}: unexpected relations")
 

@@ -1,7 +1,7 @@
 Package: foxsync
 Version: @VERSION@
 Architecture: @ARCH@
-Maintainer: foxsync <foxsync@example.org>
+Maintainer: Leander Thormodsrud Andersen <support@andersen-it.no>
 Installed-Size: @SIZE@
 Depends: ca-certificates
 Recommends: xdg-utils

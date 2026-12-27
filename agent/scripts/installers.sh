@@ -72,7 +72,7 @@ for pair in amd64:amd64 arm64:arm64 armv7:armhf; do
     cat "$REPO/NOTICE"; echo; cat "$REPO/LICENSE"
     for f in "$REPO"/third_party/*.txt; do printf '\n\n---- %s ----\n\n' "$(basename "$f")"; cat "$f"; done
   } > "$root/usr/share/doc/foxsync/copyright"
-  printf 'foxsync (%s) stable; urgency=medium\n\n  * Release %s.\n\n -- foxsync <foxsync@example.org>  %s\n' \
+  printf 'foxsync (%s) stable; urgency=medium\n\n  * Release %s.\n\n -- Leander Thormodsrud Andersen <support@andersen-it.no>  %s\n' \
     "$DEBVERSION" "$VERSION" "$DATE" | gzip -9 -n > "$root/usr/share/doc/foxsync/changelog.gz"
   # the builder's umask and folder bits must not end up in the package
   find "$root" -type d -exec chmod u=rwx,go=rx,a-s {} +
