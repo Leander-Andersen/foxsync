@@ -2,8 +2,9 @@ import { useState } from "preact/hooks";
 import { absTime, familyName, plural } from "../../format";
 import { remote, useAsync } from "../../store";
 import { Banner, ErrorBox, Loading, PageHead, Time } from "../../ui";
+import { SetUpBlocking } from "./SettingsKey";
 import { SECOND_HAND } from "./DeviceRefused";
-import { BlockDialog, RevokeDialog, StatePill, UnblockDialog, hardwareText, partsText, whyNotBlockable } from "./deviceParts";
+import { BlockDialog, RevokeDialog, StatePill, UnblockDialog, hardwareText, needsKey, partsText, whyNotBlockable } from "./deviceParts";
 
 const HISTORY: Record<string, string> = {
   "enrollment.approve": "Connected",
@@ -54,7 +55,7 @@ export function DeviceDetail({ id }: { id: string }) {
       {!d.blocked && why && (
         <Banner level="info" title="This computer cannot be blocked">
           <span id="why-not">
-            {why} {d.revoked_at ? "" : "You can revoke it now. It can ask to connect again, and someone has to approve that."}
+            {why} {d.revoked_at ? "" : "You can revoke it now. It can ask to connect again, and someone has to approve that."} {needsKey(d) && <SetUpBlocking />}
           </span>
         </Banner>
       )}

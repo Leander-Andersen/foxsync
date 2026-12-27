@@ -4,6 +4,7 @@ import type { AdminDevice, AdminDeviceDetail, SameDevice } from "../../adminapi/
 import { plural } from "../../format";
 import { remote, toast, useAsync } from "../../store";
 import { Banner, Dialog, ErrorBox, HoldButton, Loading, Pill, useAction } from "../../ui";
+import { SetUpBlocking } from "./SettingsKey";
 import { SECOND_HAND } from "./DeviceRefused";
 
 /** foxsync sends a hardware id from 0.13 on. */
@@ -47,7 +48,7 @@ export function whyNotBlockable(d: AdminDeviceDetail): string {
     case "ok":
       return "";
     case "no_settings_key":
-      return "This server has no SETTINGS_KEY yet, so no computer can be blocked. Whoever runs the server sets one with: npx wrangler secret put SETTINGS_KEY.";
+      return "Blocking is not set up on this server yet, so no computer can be blocked.";
     case "invalid_settings_key":
       return "The server's SETTINGS_KEY is not usable, so no computer can be blocked.";
     case "too_few_parts":
@@ -58,6 +59,9 @@ export function whyNotBlockable(d: AdminDeviceDetail): string {
       return "This computer has not sent a hardware id yet. It does so within a day of running.";
   }
 }
+
+const needsKey = (d: AdminDeviceDetail) => d.blockable === "no_settings_key" || d.blockable === "invalid_settings_key";
+export { needsKey };
 
 export function RevokeDialog({ d, onClose, onDone }: { d: AdminDevice; onClose: () => void; onDone: () => void }) {
   const a = useAction();
@@ -175,6 +179,12 @@ export function BlockDialog({ id, onClose, onDone }: { id: string; onClose: () =
       {d && why && (
         <Banner level="info" title="This computer cannot be blocked">
           {why} You can revoke it. It can ask to connect again, and someone has to approve that.
+          {needsKey(d) && (
+            <>
+              {" "}
+              <SetUpBlocking />
+            </>
+          )}
         </Banner>
       )}
       {d && !why && (

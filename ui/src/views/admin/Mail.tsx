@@ -2,7 +2,8 @@ import { useState } from "preact/hooks";
 import type { MailSettings, MailState, MailTest } from "../../adminapi/mail";
 import { Email } from "../../email";
 import { remote, session, toast, useAsync } from "../../store";
-import { Banner, CommandBox, ErrorBox, HoldButton, Loading, PageHead, Pill, Spinner, Time, useAction } from "../../ui";
+import { SettingsKeySetup } from "./SettingsKey";
+import { Banner, ErrorBox, HoldButton, Loading, PageHead, Pill, Spinner, Time, useAction } from "../../ui";
 import { clockTime } from "../../format";
 
 const adm = () => remote().admin;
@@ -88,6 +89,8 @@ function Settings({ d, reload, changed }: { d: MailState; reload: () => Promise<
     if (r) setResult(r);
     await reload();
   };
+  // the key is there now: the form starts again from what the server says
+  const keyReady = async () => changed(await adm().mail());
   const value = (set: (v: string) => void) => (e: Event) => set((e.target as HTMLInputElement).value);
   const me = session()?.email;
 
@@ -95,12 +98,7 @@ function Settings({ d, reload, changed }: { d: MailState; reload: () => Promise<
     <>
       {off && (
         <div class="mail-note" data-testid="mail-no-key">
-          <Banner level="warn" title="This server cannot keep a mail password yet">
-            It needs a secret of its own, SETTINGS_KEY. The owner of the server makes one with the first command, and gives it to the server with the second, run in the <code>worker</code> folder of
-            foxsync. Keep a copy in your password manager. Then reload this page.
-          </Banner>
-          <CommandBox cmd="openssl rand -base64 32" />
-          <CommandBox cmd="npx wrangler secret put SETTINGS_KEY" />
+          <SettingsKeySetup title="One thing is missing before mail can be set up" why="The server needs a key to keep the mail password safe. You do this once." onReady={keyReady} />
         </div>
       )}
       {d.queue.stopped && (

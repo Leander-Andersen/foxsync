@@ -108,3 +108,12 @@ label.field.admin-pick { display: none; }
 /* pending codes: what to do about somebody else's computer, under the table */
 .other-computer { margin-top: var(--s3); flex-wrap: wrap; }
 .other-computer > span { flex: 1 1 18em; min-width: 0; }
+
+/* the steps for the server's secret */
+.keysetup { max-width: 40rem; }
+.keysetup h2, .keysetup p { margin: 0; }
+.keysetup ol { margin: 0; padding-left: 1.4em; }
+.keyrow { flex-wrap: wrap; }
+.keyrow .input { flex: 1 1 16em; min-width: 0; }
+.keysetup .keysaid:empty { display: none; }
+.keysetup summary { cursor: pointer; padding: var(--s1) 0; }

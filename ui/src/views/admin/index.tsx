@@ -14,6 +14,7 @@ import { Devices } from "./Devices";
 import { DiagAdmin } from "./Diagnostics";
 import { Invites } from "./Invites";
 import { Mail } from "./Mail";
+import { BlockSetup } from "./SettingsKey";
 import { Signups } from "./Signups";
 import { Default } from "./backup/Default";
 import { Groups } from "./backup/Groups";
@@ -159,7 +160,7 @@ function View({ page, id }: { page: string; id: string | undefined }) {
     case "admins":
       return <Admins />;
     case "devices":
-      return id === "refused" ? <DeviceRefused /> : id ? <DeviceDetail id={id} /> : <Devices />;
+      return id === "refused" ? <DeviceRefused /> : id === "setup" ? <BlockSetup /> : id ? <DeviceDetail id={id} /> : <Devices />;
     case "enrollments":
       return <Codes />;
     case "updates":

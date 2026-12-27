@@ -41,7 +41,14 @@ export interface MailTest {
   to: string;
 }
 
+export interface SettingsKeyState {
+  state: "ok" | "no_settings_key" | "invalid_settings_key";
+  /** a key is there, but the saved mail password was locked with a different one */
+  password_locked_with_another: boolean;
+}
+
 export interface MailApi {
+  settingsKey(): Promise<SettingsKeyState>;
   mail(): Promise<MailState>;
   saveMail(s: MailSettings): Promise<MailState>;
   testMail(): Promise<MailTest>;
@@ -50,6 +57,7 @@ export interface MailApi {
 
 export function mailApi(c: Call): MailApi {
   return {
+    settingsKey: () => c.get<SettingsKeyState>(A + "settings-key"),
     mail: () => c.get<MailState>(A + "mail"),
     saveMail: (s) => c.http<MailState>("PUT", A + "mail", s),
     testMail: () => c.http<MailTest>("POST", A + "mail/test", {}),

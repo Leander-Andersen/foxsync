@@ -4,6 +4,7 @@ import { absTime, plural } from "../../format";
 import { ListFoot, SearchBox, useList } from "../../list";
 import { remote, setQuery, useRoute } from "../../store";
 import { Banner, ErrorBox, IconChevron, Loading, PageHead, Time, useAction } from "../../ui";
+import { SetUpBlocking } from "./SettingsKey";
 import { BlockDialog, RevokeDialog, StatePill, UnblockDialog, hardwareText } from "./deviceParts";
 
 const PAGE = 50;
@@ -94,9 +95,8 @@ export function Devices() {
         </p>
       )}
       {meta && meta.blocking !== "ok" && (
-        <Banner level="info" title="Computers cannot be blocked on this server yet">
-          Revoking works. For blocking, whoever runs the server sets the secret SETTINGS_KEY (32 random bytes in base64): <code>npx wrangler secret put SETTINGS_KEY</code>
-          {meta.blocking === "invalid_settings_key" && " (the one that is set now is not usable)"}.
+        <Banner level="info" title="Computers cannot be blocked yet">
+          Revoking works.{meta.blocking === "invalid_settings_key" && " The key that is set on the server now is not usable."} <SetUpBlocking />
         </Banner>
       )}
       {!!meta?.stale_blocks && (
