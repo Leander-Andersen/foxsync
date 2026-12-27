@@ -1,6 +1,6 @@
 """The Windows side of agent/scripts/check-windows.py: tests and real browser syncs of one code bundle, side by side.
 
-  python -I run.py <bundle> <branch> [--lifecycle | --update <old commit> <new commit>]
+  python -I run.py <bundle> <branch> [--lifecycle | --setup <folder> | --update <old commit> <new commit>]
 
 Works only under C:\\foxsync-test. Prints one line per check, the failing lines of a failed one, and exits non-zero
 when anything failed. Full logs are in the directory it names.
@@ -149,6 +149,10 @@ os.makedirs(REPO + r"\ui\dist", exist_ok=True)   # wrangler.toml serves it; the 
 if "--update" in sys.argv:   # an older version updates itself with Defender watching
     at = sys.argv.index("--update")
     sys.exit(subprocess.run([sys.executable, "-I", HERE + r"\update.py", *sys.argv[at + 1:at + 3]], env=env, stdin=subprocess.DEVNULL).returncode
+             if have_node else 1)
+if "--setup" in sys.argv:   # `foxsync setup` with Defender watching
+    at = sys.argv.index("--setup")
+    sys.exit(subprocess.run([sys.executable, "-I", HERE + r"\setup.py", sys.argv[at + 1]], env=env, stdin=subprocess.DEVNULL).returncode
              if have_node else 1)
 if "--lifecycle" in sys.argv:   # instead of the checks: installer, service, update and uninstall on this account
     sys.exit(subprocess.run([sys.executable, "-I", HERE + r"\lifecycle.py"], env=env, stdin=subprocess.DEVNULL).returncode

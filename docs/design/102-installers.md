@@ -1,7 +1,19 @@
 ## 102. Installers
 
-Status: **the packages (`packaging/`, `agent/scripts/installers.sh`), the download routes and the release step are built; the rest is design.** What was
-tried is marked "tried"; nothing here has run on Windows.
+Status: **the program's part (packages A and C3), the MSI and .deb, the download routes and the release step (C1, C2, B1) are
+built**; the pages for download and administrators (B2, B3) are not. What was tried is marked "tried"; the MSI has not been
+installed anywhere yet.
+
+On a rented Windows Server computer (2026-12-27, `check-windows.py --setup`, files built for the run and signed with a
+throwaway key): Microsoft Defender found nothing in `setup --yes` from the file under its setup name, marked as downloaded,
+nor in the five minutes after it, the repair and the uninstall. That says nothing about released files, which the same
+check takes with `--setup <folder>`, and nothing about SmartScreen.
+
+Built differently from the text below:
+
+- On a starter without an own copy the page (102.5) also installs: `POST /local-api/connect-to/install`, then the person's
+  own foxsync serves a new page in a new tab.
+- The walkthrough page does not grey out an administrator's address yet; the local API refuses another one.
 
 Until 0.12 foxsync is installed with a command in a terminal (`install.sh`, `install.ps1`). Now there are files to open
 and packages to roll out. There are many servers, and all serve the same signed files, so no file can contain an address.

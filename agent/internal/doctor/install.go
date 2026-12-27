@@ -129,6 +129,7 @@ func (r *run) checkInstall(cfg *state.Config) {
 	}
 
 	r.checkBackgroundProgram()
+	r.checkAddresses(cfg)
 
 	if cfg == nil {
 		why := "foxsync's settings file cannot be read."

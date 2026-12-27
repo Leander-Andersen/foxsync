@@ -79,3 +79,6 @@ func BrowserWindows(int) int { return 0 }
 
 // RequestCloseFile asks the browser to quit; on Linux that is SIGTERM to its pid (lockFile is not needed).
 func RequestCloseFile(pid int, _ string) error { return RequestClose(pid) }
+
+// Elevated reports whether this process runs as root.
+func Elevated() bool { return os.Geteuid() == 0 }

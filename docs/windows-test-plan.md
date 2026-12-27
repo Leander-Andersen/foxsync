@@ -133,6 +133,20 @@ watch the daemon follow it.
 - Any message that shows a forward-slash path or `/proc`, `systemd`, `xdg-open`.
 - Antivirus or SmartScreen reactions to the exe.
 
+## 10. Setup program and link (DESIGN 102): what a person has to look at
+
+`check-windows.py --setup` covers the steps, Defender, the window's texts and buttons and the registered link, without
+anybody looking. By hand, on a Windows computer with a desktop and an account without administrator rights:
+
+1. Download the setup file with Edge and with Firefox from the server. SmartScreen: what it says, More info, Run anyway.
+2. The window: sharp at 100 % and 150 % scaling, nothing cut off (the long texts: another server, administrator, errors),
+   Tab and Enter work, it comes to the front on a second start.
+3. Install: progress lines, the tray icon appears, the browser opens the walkthrough; approve and finish.
+4. Start menu entry and shortcut icon; Windows Settings > Apps entry and its Uninstall.
+5. A link `foxsync://connect/<server>` clicked in Edge and in Firefox: the browser's own question, then foxsync's page.
+6. Sign out and in: tray and background sync start.
+7. With Smart App Control on, and with AppLocker's default rules: what is shown.
+
 ## Results of run 1 (Windows 11 VM, December 2026, branch fix/windows-run1)
 
 | Section | Result |
