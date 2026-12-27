@@ -538,6 +538,7 @@ describe("login list", () => {
       await runJobs(withList());
       expect(sent().length).toBe((minute + 1) * 100);
       await q("UPDATE invites SET sent_at = sent_at - 61000, claimed_at = claimed_at - 61000 WHERE sent_at IS NOT NULL").run();
+      await q("UPDATE mail_sends SET at = at - 61000").run();
     }
     expect(cf.items.length).toBe(300);
     const calls = [cf.calls.length, smtp.connections];

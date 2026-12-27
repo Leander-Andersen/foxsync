@@ -5,6 +5,8 @@ import { LIST_MAX, listConfig, releaseClosed, runList, nightlyCompare } from "./
 import type { Actor, UserCtx } from "./auth";
 import { inviteOrigin, mailReady, queueStopped, rememberOrigin, runInviteMail } from "./inviteMail";
 import { adminAddresses, inviteAddress, openSql, readState } from "./inviteState";
+import { mailRow } from "./mail";
+import { RELEASE_HOLD } from "./mailQueue";
 import { cursorValues, foldSql, pageOf, parsePage, searchWords } from "./paging";
 import { approveSignup } from "./signups";
 import { HttpError, auditStmt, bad, guard, guardedBatch, json, normalizeEmail, readJson, ulid } from "./util";
@@ -90,14 +92,16 @@ export async function listInvites(env: Env, url: URL): Promise<Response> {
       `SELECT COALESCE(SUM(mail_state IN ('queued','sending') AND ${openSql(1)}), 0) AS waiting,
               COALESCE(SUM(mail_state = 'failed' AND ${openSql(1)}), 0) AS failed,
               COALESCE(SUM(list_state = 'pending' AND withdrawn_at IS NULL), 0) AS list_pending,
+              COALESCE(SUM(${againSql(1)}), 0) AS failed_again,
               (SELECT COUNT(*) FROM access_list_removals WHERE refused = 0) AS removals
          FROM invites`,
     ).bind(Date.now()),
   ]);
   const out = pageOf(rows!.results as InviteRow[], page.limit, (r) => [r.created_at, r.email]);
-  const n = sums!.results[0] as { waiting: number; failed: number; list_pending: number; removals: number };
+  const n = sums!.results[0] as { waiting: number; failed: number; failed_again: number; list_pending: number; removals: number };
   const s = await readState(env);
   const set = listConfig(env) !== null;
+  const server = await mailRow(env);
   return json({
     invites: out.rows.map((r) => ({
       email: r.email,
@@ -118,6 +122,9 @@ export async function listInvites(env: Env, url: URL): Promise<Response> {
     mail_stopped: await queueStopped(env),
     waiting: n.waiting,
     failed: n.failed,
+    /** how many of the failed ones "send all failed again" takes */
+    failed_again: n.failed_again,
+    mail_held: server && (server.hold_until ?? 0) > Date.now() ? { error: server.hold_error, until: server.hold_until } : null,
     list: {
       configured: set,
       used: set ? s.list_used : null,
@@ -501,6 +508,34 @@ export async function resendInvite(env: Env, actor: Actor, raw: string, url: URL
   return json({ ok: true });
 }
 
+/** Failed mails that are worth another try: everything but an address the mail server refused for good. */
+const againSql = (now: number) =>
+  `mail_state = 'failed' AND coalesce(mail_error, '') NOT LIKE 'recipient_refused:5%' AND coalesce(mail_error, '') <> 'recipient_refused' AND ${openSql(now)}`;
+
+/** POST .../invites/resend-failed: all of them at once, after whatever was wrong has been put right. */
+export async function resendFailed(env: Env, actor: Actor, url: URL): Promise<Response> {
+  const origin = inviteOrigin(env, url);
+  await markUsed(env);
+  await releaseClosed(env);
+  if (!(await mailReady(env))) throw new HttpError(409, "mail_not_ready");
+  const now = Date.now();
+  const listed = listConfig(env) !== null;
+  const [r] = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE invites SET mail_state = 'queued', mail_tries = 0, mail_error = NULL, claimed_at = NULL, expires_at = ?2, list_refused = NULL,
+         mail_next_at = CASE WHEN sent_at + ?4 > ?1 THEN sent_at + ?4 END,
+         list_state = CASE WHEN list_state = 'done' THEN 'done' ELSE ?3 END
+       WHERE ${againSql(1)}`,
+    ).bind(now, now + VALID_MS, listed ? "pending" : "off", RESEND_PAUSE_MS),
+    env.DB.prepare("UPDATE invite_state SET list_next_at = NULL, list_error = NULL WHERE id = 1"),
+    env.DB.prepare("UPDATE mail_settings SET queue_error = NULL"),
+    env.DB.prepare(RELEASE_HOLD),
+    auditStmt(env, actor.label, "invite.retry", null),
+    rememberOrigin(env, origin),
+  ]);
+  return json({ ok: true, queued: r!.meta.changes });
+}
+
 /** DELETE .../invites/:email: withdraw. */
 export async function withdrawInvite(env: Env, actor: Actor, raw: string): Promise<Response> {
   await markUsed(env);
@@ -529,6 +564,7 @@ export async function retryHeld(env: Env, actor: Actor): Promise<Response> {
     ).bind(Date.now()),
     env.DB.prepare("UPDATE access_list_removals SET refused = 0"),
     env.DB.prepare("UPDATE mail_settings SET queue_error = NULL WHERE id = 1"),
+    env.DB.prepare(RELEASE_HOLD),
     auditStmt(env, actor.label, "invite.retry", null),
   ]);
   return json({ ok: true });
