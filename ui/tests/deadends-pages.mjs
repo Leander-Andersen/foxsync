@@ -25,6 +25,11 @@ const api = async (p, init = {}, who = "dev@localhost") => {
   if (!r.ok) throw new Error(p + ": HTTP " + r.status + " " + (await r.text()));
   return r.json();
 };
+// the cards on a person's page are closed: open them all
+const openCards = async (page) => {
+  await page.locator(".fold .ptoggle").first().waitFor();
+  for (const t of await page.locator(".fold .ptoggle").all()) if ((await t.getAttribute("aria-expanded")) !== "true") await t.click();
+};
 const account = async (name) => (await api("/app/api/admin/accounts")).accounts.find((a) => a.name === name);
 
 function findChromium() {
@@ -118,6 +123,7 @@ await step("with only deleted profiles the list is there next to the three steps
 });
 await step("an administrator sees them in the account's details", async () => {
   await open("#/admin/accounts/" + (await account("dev@localhost")).id);
+  await openCards(web);
   await see(web, '[data-testid="admin-deleted"]');
   const t = await web.getByTestId("admin-deleted").innerText();
   await shot(web, "web-admin-deleted");

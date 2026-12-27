@@ -58,8 +58,9 @@ moved profiles that have no group of their own in the source account's group.
 ## Taken back
 
 `backup_changes.entries` keeps what every stored value was before. Cancelling writes those back and goes the same way as
-any change: where it deletes more than the settings of now, it is asked for, waits and is listed, and can itself be
-taken back. It refuses (`changed_meanwhile`) only when one of the values the change wrote was changed again since. A
+any change: where it deletes more than the settings of now, it is asked for, waits and is listed. The list marks it
+`cancellation` (with `deletes` when going back deletes) and it cannot be cancelled in turn (409 `is_cancellation`): the
+button would be called cancel and bring the deletion back. Whoever wants the change again makes it again. It refuses (`changed_meanwhile`) only when one of the values the change wrote was changed again since. A
 rename of the group does not count. When the group was deleted since with its values kept by its accounts, the accounts
 get the old values.
 

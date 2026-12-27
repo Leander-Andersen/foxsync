@@ -49,6 +49,11 @@ function findChromium() {
   throw new Error("no cached Chromium found in " + base);
 }
 
+// the cards on a person's page are closed: open them all
+const openCards = async (page) => {
+  await page.locator(".fold .ptoggle").first().waitFor();
+  for (const t of await page.locator(".fold .ptoggle").all()) if ((await t.getAttribute("aria-expanded")) !== "true") await t.click();
+};
 const browser = await chromium.launch({ executablePath: findChromium(), args: ["--no-sandbox"] });
 const pages = [];
 async function newPage(opts = {}) {
@@ -71,6 +76,15 @@ async function shot(page, name) {
   await page.screenshot({ path: path.join(SHOTS, name + ".png"), fullPage: true });
 }
 const text = async (page) => (await page.locator("body").innerText()).replace(/\s+/g, " ");
+
+// a hold button: Space held for three seconds
+async function held(button) {
+  await button.focus();
+  await button.page().keyboard.down("Space");
+  await button.page().waitForTimeout(3300);
+  await button.page().keyboard.up("Space");
+}
+
 
 // ============================================================= LOCAL MODE
 console.log("##### local mode (foxsync ui)");
@@ -621,7 +635,7 @@ await step("admin: a key whose check value was set at creation has no Reset chec
   const p = await newPage();
   const acc = (await api("/app/api/admin/accounts")).accounts[0];
   await p.goto(REMOTE + "#/admin/accounts/" + acc.id);
-  await p.getByRole("heading", { name: "Profiles and keys" }).waitFor();
+  await openCards(p);
   return (await p.getByTestId("reset-verifier").count()) === 0;
 });
 await step("remote 360px: overview, profile, device, conflicts, admin accounts do not scroll sideways", async () => {
@@ -728,8 +742,8 @@ await step("deny: the admin denies dave; dave sees it and a second request hits 
   await dave.getByRole("button", { name: "Ask for an account" }).click();
   await dave.getByRole("heading", { name: "Waiting for approval" }).waitFor();
   await fresh(remote, "#/admin/signups");
-  await remote.locator("tr", { hasText: "dave@example.org" }).getByRole("button", { name: "Deny" }).click();
-  await remote.getByText("dave@example.org denied.").waitFor();
+  await held(remote.locator("tr", { hasText: "dave@example.org" }).getByRole("button", { name: "Hold to refuse" }));
+  await remote.getByText("dave@example.org refused.").waitFor();
   await dave.reload();
   await dave.getByText("Your last request was denied").waitFor();
   const again = dave.getByRole("button", { name: /You can ask again (today|tomorrow) at \d/ });
@@ -786,6 +800,7 @@ await step("merge dialog: names both accounts, explains the key consequence, nee
   const open = async (page) => {
     await page.getByRole("link", { name: "Carol Home" }).click();
     await page.getByRole("heading", { name: "Carol Home", level: 1 }).waitFor();
+    await openCards(page);
     await page.getByRole("button", { name: /Merge another account into this one/ }).click();
     const dlg = page.getByRole("dialog");
     await pickAccount(dlg, "Erin");
@@ -794,7 +809,7 @@ await step("merge dialog: names both accounts, explains the key consequence, nee
   const dlg = await open(remote);
   const t = (await dlg.innerText()).replace(/\s+/g, " ");
   if (!t.includes('"Erin" will be merged INTO "Carol Home"') || !/need keys shared|lack the keys/.test(t) || !t.includes("cannot be undone")) throw new Error(t.slice(0, 600));
-  const btn = dlg.getByRole("button", { name: "Merge accounts" });
+  const btn = dlg.getByRole("button", { name: "Hold to merge" });
   if (!(await btn.isDisabled())) throw new Error("must be disabled before typing");
   await dlg.getByLabel(/Type .*Erin.* to confirm/).fill("erin");
   if (!(await btn.isDisabled())) throw new Error("must stay disabled for a wrong name (case matters)");
@@ -815,11 +830,12 @@ await step("merge dialog: names both accounts, explains the key consequence, nee
 await step("merge Erin INTO Carol Home: erin's email now belongs to Carol Home and the Erin account is gone", async () => {
   const dlg = remote.locator("dialog[open]");
   if (await dlg.count()) throw new Error("dialog should be closed");
+  await openCards(remote);
   await remote.getByRole("button", { name: /Merge another account into this one/ }).click();
   const d = remote.getByRole("dialog");
   await pickAccount(d, "Erin");
   await d.getByLabel(/Type .*Erin.* to confirm/).fill("Erin");
-  await d.getByRole("button", { name: "Merge accounts" }).click();
+  await held(d.getByRole("button", { name: "Hold to merge" }));
   await remote.getByText('"Erin" was merged into "Carol Home".').waitFor();
   await remote.locator("li", { hasText: "erin@example.org" }).waitFor();
   const c = await api("/app/api/session", "carol@example.org"), e = await api("/app/api/session", "erin@example.org");
@@ -828,14 +844,15 @@ await step("merge Erin INTO Carol Home: erin's email now belongs to Carol Home a
 });
 await step("detach emails; the last email cannot be detached (readable error); attach works", async () => {
   const emailRow = (e) => remote.locator("li", { hasText: e });
+  await openCards(remote);
   await emailRow("frank@example.org").getByRole("button", { name: /Detach/ }).click();
-  await remote.getByRole("dialog").getByRole("button", { name: "Detach email" }).click();
+  await held(remote.getByRole("dialog").getByRole("button", { name: "Hold to remove the address" }));
   await emailRow("frank@example.org").waitFor({ state: "detached" });
   await emailRow("erin@example.org").getByRole("button", { name: /Detach/ }).click();
-  await remote.getByRole("dialog").getByRole("button", { name: "Detach email" }).click();
+  await held(remote.getByRole("dialog").getByRole("button", { name: "Hold to remove the address" }));
   await emailRow("erin@example.org").waitFor({ state: "detached" });
   await emailRow("carol@example.org").getByRole("button", { name: /Detach/ }).click();
-  await remote.getByRole("dialog").getByRole("button", { name: "Detach email" }).click();
+  await held(remote.getByRole("dialog").getByRole("button", { name: "Hold to remove the address" }));
   await remote.getByRole("dialog").getByText("must keep at least one email").waitFor();
   await remote.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
   await remote.getByLabel("Email to attach").fill("erin@example.org");
@@ -846,7 +863,7 @@ await step("detach emails; the last email cannot be detached (readable error); a
 });
 await step("disable an account: carol sees the notice; enable restores it", async () => {
   await remote.getByRole("button", { name: /Disable account/ }).click();
-  await remote.getByRole("dialog").getByRole("button", { name: "Disable account" }).click();
+  await held(remote.getByRole("dialog").getByRole("button", { name: "Hold to disable" }));
   await remote.getByRole("button", { name: "Enable account" }).waitFor();
   await carol.goto(REMOTE);
   await carol.getByRole("heading", { name: "This account is disabled", level: 1 }).waitFor();
@@ -886,7 +903,7 @@ await step("admins: the bootstrap admin is marked and cannot be removed; add gra
 await step("remove grace (confirm dialog): the Admin section is gone for her", async () => {
   const row = remote.locator("tr", { hasText: "grace@example.org" });
   await row.getByRole("button", { name: /Remove/ }).click();
-  await remote.getByRole("dialog").getByRole("button", { name: "Remove admin" }).click();
+  await held(remote.getByRole("dialog").getByRole("button", { name: "Hold to remove admin" }));
   await row.waitFor({ state: "detached" });
   const s = await api("/app/api/session", "grace@example.org");
   return s.is_admin === false;
@@ -906,11 +923,12 @@ await step("admin merges Bob into the main account; Bob's profile and key move o
   await fresh(remote, "#/admin/accounts");
   await remote.getByRole("table", { name: "Accounts" }).waitFor();
   await remote.getByRole("link", { name: "dev@localhost", exact: true }).click();
+  await openCards(remote);
   await remote.getByRole("button", { name: /Merge another account into this one/ }).click();
   const d = remote.getByRole("dialog");
   await pickAccount(d, "Bob");
   await d.getByLabel(/Type .*Bob.* to confirm/).fill("Bob");
-  await d.getByRole("button", { name: "Merge accounts" }).click();
+  await held(d.getByRole("button", { name: "Hold to merge" }));
   await remote.getByText('"Bob" was merged into "dev@localhost".').waitFor();
   const o = await api("/app/api/overview");
   return o.account.key_ids.length === 2 && o.profiles.some((p) => p.name === "Bob profile") && o.devices.some((x) => x.name === "machine-F");

@@ -1,5 +1,6 @@
+import { localDate } from "../time";
 import { useState } from "preact/hooks";
-import { absTime, familyName } from "../format";
+import { familyName } from "../format";
 import { local, refresh, toast, useOverview } from "../store";
 import type { DeletedNotice } from "../types";
 import { Banner, ConfirmDialog } from "../ui";
@@ -34,7 +35,7 @@ export function DeletedNotices() {
       {list.map((n) => {
         const back = !!ov?.profiles.some((p) => p.id === n.logical_id && !p.deleted_at);
         return (
-        <Banner key={n.id} level="warn" title={back ? `"${n.logical_name}" was deleted and restored` : `"${n.logical_name}" was deleted from the server${n.deleted_at ? " on " + absTime(n.deleted_at).slice(0, 10) : ""}`}>
+        <Banner key={n.id} level="warn" title={back ? `"${n.logical_name}" was deleted and restored` : `"${n.logical_name}" was deleted from the server${n.deleted_at ? " on " + localDate(n.deleted_at) : ""}`}>
           <div data-testid="deleted-notice">
             The {familyName(n.family)} profile{n.local_name ? ` "${n.local_name}"` : ""} on this computer is no longer synced and was kept.
             {back ? " foxsync syncs it again by itself within a few minutes; Sync again does it now." : " If it is restored, it syncs here again by itself, unless you choose one of these."}

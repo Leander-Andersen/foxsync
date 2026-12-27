@@ -1,7 +1,7 @@
 import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { variantRows, health, lastSync, type VRow } from "../derive";
-import { absTime, bytes, clock, familyName, plural, shortId, OPEN_APP } from "../format";
+import { bytes, clock, familyName, plural, shortId, OPEN_APP } from "../format";
 import { cutText } from "../cut";
 import { backend, go, isLocal, local, refresh, remote, toast, useAsync, useOverview, useReport, useRoute } from "../store";
 import type { BookmarkNode, Family, JobState, Layer, LayerContent, LocalMapping, ProfileInfo } from "../types";
@@ -62,7 +62,7 @@ export function Profile({ id }: { id: string }) {
     return (
       <Empty title={`"${gone.name}" was deleted`}>
         <p data-testid="deleted-state">
-          Deleted {absTime(gone.deleted_at!)}. It no longer syncs on any computer. The server keeps its data for 30 days{backend.canAdmin ? ", so you can undo this until then" : ""}; then it is removed for good (the day is shown with the deleted profiles on the <a href="#/">overview</a>). Computers that had it stopped syncing their copy and kept it.
+          Deleted <Time ms={gone.deleted_at} exact />. It no longer syncs on any computer. The server keeps its data for 30 days{backend.canAdmin ? ", so you can undo this until then" : ""}; then it is removed for good (the day is shown with the deleted profiles on the <a href="#/">overview</a>). Computers that had it stopped syncing their copy and kept it.
         </p>
         {backend.canAdmin && (
           <p>

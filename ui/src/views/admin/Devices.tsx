@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import type { AdminDevice, AdminDeviceList, DeviceQuery } from "../../adminapi/devices";
-import { absTime, plural } from "../../format";
+import { plural } from "../../format";
 import { ListFoot, SearchBox, useList } from "../../list";
 import { remote, setQuery, useRoute } from "../../store";
 import { Banner, ErrorBox, IconChevron, Loading, PageHead, Time } from "../../ui";
@@ -110,7 +110,7 @@ export function Devices() {
             {meta.orphan_blocks.map((b) => (
               <li key={b.id} class="row between">
                 <span class="wrapany">
-                  Blocked by {b.by}, {absTime(b.at)}
+                  Blocked by {b.by}, <Time ms={b.at} exact />
                 </span>
                 <button class="btn sm" onClick={() => setOrphan({ id: b.id, name: "the computer of a deleted account" } as AdminDevice)}>
                   Unblock…

@@ -8,6 +8,7 @@ import { parseLog, parseLogLine } from "../src/logparse.ts";
 import { friendlyError } from "../src/errors.ts";
 import { resolveWithRetry } from "../src/resolveRetry.ts";
 import { cutText } from "../src/cut.ts";
+import { exactTime, localDate, localTime } from "../src/time.ts";
 import { createList, pickRows } from "../src/listcore.ts";
 import { parseHash, setQuery } from "../src/store.ts";
 import { partsAt, versions } from "../src/versions.ts";
@@ -124,16 +125,16 @@ t("problems: a linked profile waiting for its first transfer, and bookmarks pend
   });
   const ps = problems(o);
   const j = ps.find((x) => x.id === "j:/a");
-  assert.ok(j && j.title === 'Waiting for Firefox to close to join the synced profile "Work"' && j.level === "warn", JSON.stringify(j));
+  assert.ok(j && j.title === 'Waiting for Firefox to close to start syncing "Work"' && j.level === "warn", JSON.stringify(j));
   assert.match(j.detail, /replaces this profile's files with the synced copy/);
   const b = ps.find((x) => x.id === "b:/b");
   assert.ok(b && b.title === 'Bookmarks of "Work" are added after Waterfox has started once' && b.level === "info", JSON.stringify(b));
-  assert.equal(problems({ ...o, local: [{ ...o.local[0], join: "merge", in_use: false }] })[0].title, 'Joining the synced profile "Work"');
+  assert.equal(problems({ ...o, local: [{ ...o.local[0], join: "merge", in_use: false }] })[0].title, 'Starting to sync "Work"');
 });
 t("friendlyError words the admin and sign-up errors", () => {
-  assert.match(friendlyError(409, "last_identity"), /at least one email/);
+  assert.match(friendlyError(409, "last_identity"), /at least one email address/);
   assert.match(friendlyError(409, "last_admin"), /last administrator/);
-  assert.match(friendlyError(400, "invalid_quota_bytes"), /from 100 MiB to 1 PB/);
+  assert.match(friendlyError(400, "invalid_quota_bytes"), /from 100 MB to 1 PB/);
   assert.match(friendlyError(404, "no_pending_enrollment"), /last 10 minutes/);
   assert.match(friendlyError(409, "bootstrap_admin"), /server configuration/);
   assert.match(friendlyError(409, "conflict_retry"), /try again/i);
@@ -289,7 +290,7 @@ t("worstState: the worst over all computers, for every pair of states", () => {
   assert.deepEqual(cardStates([row("conflict", "d1")], p, { locked: true, now }).map((h) => h.label), ["Conflict on 1 computer", "Locked here"]);
   assert.equal(worstState([row("synced", "d1")], p, { paused: "account", now }).label, "Paused");
   assert.equal(worstState([row("synced", "d1")], p, { paused: "here", now }).label, "Paused on this computer");
-  assert.equal(worstState([row("synced", "d1")], p, { unlinked: true, now }).label, "Not linked on this computer");
+  assert.equal(worstState([row("synced", "d1")], p, { unlinked: true, now }).label, "Not synced on this computer");
   // no computers
   assert.equal(worstState([], p, { now }).label, "No computer syncs it");
   assert.equal(worstState([], { id: "p", name: "Work", layers: { common: { head: null } } }, { now }).label, "Nothing uploaded yet");
@@ -405,7 +406,7 @@ t("audit lines are read in words, with names instead of ids", () => {
   assert.equal(detailWords("account.quota", { previous: null, quota_bytes: 42949672960 }), "default → 40 GB");
   assert.equal(detailWords("account.update_channel", { from: null, to: "beta" }), "server default → beta");
   assert.equal(detailWords("account.merge", { source: id, identities: 2, devices: 1, profiles: 0 }), "2 addresses, 1 computer, 0 profiles moved");
-  assert.equal(detailWords("signup.approve", { account_id: id, new_account: true, was_denied: true }), "as a new account, had been denied");
+  assert.equal(detailWords("signup.approve", { account_id: id, new_account: true, was_denied: true }), "as a new account, had been refused");
   assert.equal(detailWords("profile.rename", { name: "New", previous_name: "Old" }), "Old → New");
   assert.equal(detailWords("something.old", { account_id: id, some_count: 3, nested: { a: 1 } }), "some count: 3");
   assert.equal(detailWords("constructor", null), "");
@@ -454,6 +455,18 @@ t("versions: the list stops where a layer's older ones are not loaded", () => {
 t("conflicts are counted by profile, not by computer", () => {
   const dev = (id, a, b) => ({ id, revoked_at: null, variants: [{ profile_id: "p", conflicts: a }, { profile_id: "q", conflicts: b }] });
   assert.equal(conflictTotal({ devices: [dev("1", 3, 0), dev("2", 3, 1)] }), 4);
+});
+
+t("moments are written in local time, near ones by name, the exact one with its zone", () => {
+  const now = new Date(2026, 11, 27, 14, 40).getTime();
+  const at = (d, h, m) => new Date(2026, 11, d, h, m, 5).getTime();
+  assert.equal(localTime(at(27, 14, 26), now), "today at 14:26");
+  assert.equal(localTime(at(28, 14, 28), now), "tomorrow at 14:28");
+  assert.equal(localTime(at(26, 9, 0), now), "yesterday at 09:00");
+  assert.equal(localTime(at(30, 0, 5), now), "30 Dec 2026, 00:05");
+  assert.equal(localTime(null, now), "never");
+  assert.equal(localDate(at(3, 1, 0)), "3 Dec 2026");
+  assert.match(exactTime(at(27, 14, 26)), /^27 Dec 2026, 14:26:05 UTC[+-]\d\d:\d\d$/);
 });
 
 console.log(`${n} unit tests passed`);

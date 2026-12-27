@@ -111,6 +111,8 @@ PSOUT=$(printf '%s\n' "$PSRAW" | while IFS= read -r line; do
     *" ui"*|*" gui"*) role="control page (GUI server)" ;;
     *) role="command" ;;
   esac
+  # one that ended since ps listed it is not running (and nothing about it can be checked any more)
+  if [ -d /proc/self ] && [ ! -d "/proc/$pid" ]; then continue; fi
   # a program started for another FOXSYNC_HOME (a test or a second simulated computer) is not part of this one
   if [ -r "/proc/$pid/environ" ]; then
     theirs=$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | grep '^FOXSYNC_HOME=' | head -n 1)

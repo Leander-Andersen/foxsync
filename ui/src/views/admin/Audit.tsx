@@ -1,10 +1,10 @@
-import { useRef, useState } from "preact/hooks";
-import { absTime } from "../../format";
+import { useRef } from "preact/hooks";
+import { exactTime } from "../../format";
 import { Email } from "../../email";
-import { AccountPicker, ListFoot, SearchBox, useList } from "../../list";
+import { ListFoot, SearchBox, useList } from "../../list";
 import { remote, useAsync } from "../../store";
 import type { AuditActions, AuditEntry, AuditFilter } from "../../adminapi/audit";
-import { Empty, ErrorBox, Loading, PageHead, Spinner } from "../../ui";
+import { Empty, ErrorBox, Loading, PageHead, Spinner, Time } from "../../ui";
 import { about, detailWords, who, type Named } from "./auditText";
 import { once, useFilters } from "./filters";
 
@@ -58,7 +58,7 @@ export function Audit() {
   const pick = (v: { person?: string; account?: string }) => setF({ person: v.person ?? "", account: v.account ?? "" });
   return (
     <>
-      <PageHead title="Audit log" sub="Every admin action and approval of a computer, newest first.">
+      <PageHead title="Audit log" sub="What happened on this server, and who did it.">
         <button class="btn" onClick={list.reload} disabled={list.loading}>
           {list.loading && <Spinner label="Loading" />} Refresh
         </button>
@@ -66,7 +66,7 @@ export function Audit() {
       <div class="filters">
         <SearchBox label="Search the log" value={f.q} onInput={(q) => setF({ q })} />
         <label>
-          Person (part of an address)
+          Person (name or email)
           <input class="input" type="text" maxLength={100} autocomplete="off" spellcheck={false} value={f.person} onInput={(e) => setF({ person: (e.target as HTMLInputElement).value })} />
         </label>
         <label>
@@ -95,7 +95,7 @@ export function Audit() {
       <div class="filtermore">
         {actions.data && <ActionFilter list={actions.data} chosen={chosen} onChange={(a) => setF({ action: a.join(",") })} />}
         {actions.error && <ErrorBox error={actions.error} retry={actions.reload} what="The list of actions could not be loaded" />}
-        <AccountFilter id={f.account} onPick={(account) => setF({ account })} />
+        {f.account && <AccountFilter id={f.account} onClear={() => setF({ account: "" })} />}
       </div>
       <p class="row small" role="status">
         <span class="muted">Showing {RANGES.find(([v]) => v === f.range)![2]}.</span>
@@ -114,7 +114,7 @@ export function Audit() {
       {!rows && !list.error && <Loading what="Loading the log…" />}
       {rows && rows.length === 0 && !list.loading && !list.error && (
         <Empty title={filtered ? "No line matches" : "Nothing in the last 90 days"}>
-          <p>{f.range === "all" ? "Remove a filter, or search for fewer words." : "Remove a filter, or look further back with Show all time."}</p>
+          <p>{filtered ? (f.range === "all" ? "Remove a filter, or search for fewer words." : "Remove a filter, or look further back with Show all time.") : f.range === "all" ? "Nothing has happened yet." : "Look further back with Show all time."}</p>
         </Empty>
       )}
       {rows && rows.length > 0 && (
@@ -165,9 +165,7 @@ function Line({ e, pick }: { e: AuditEntry; pick: (f: { person?: string; account
   return (
     <tr>
       <td data-label="Time" class="nowrap">
-        <time title={absTime(e.at)} dateTime={new Date(e.at).toISOString()}>
-          {absTime(e.at).slice(0, 16)}
-        </time>
+        <Time ms={e.at} exact />
       </td>
       <td data-label="Who">
         <Name n={who(e)} pick={pick} />
@@ -178,7 +176,7 @@ function Line({ e, pick }: { e: AuditEntry; pick: (f: { person?: string; account
         <details class="more">
           <summary>Details</summary>
           {/* other people's text: rendered as text only */}
-          <pre class="rawdetail">{JSON.stringify({ time: absTime(e.at), who: e.actor_email, action: e.action, about: e.target, detail: e.detail }, null, 2)}</pre>
+          <pre class="rawdetail">{JSON.stringify({ time: new Date(e.at).toISOString(), local: exactTime(e.at), who: e.actor_email, action: e.action, about: e.target, detail: e.detail }, null, 2)}</pre>
         </details>
       </td>
       <td data-label="About">
@@ -207,22 +205,24 @@ function ActionFilter({ list, chosen, onChange }: { list: AuditActions; chosen: 
           const inArea = list.actions.filter((a) => a.area === area.id);
           const n = inArea.filter((a) => set.has(a.action)).length;
           return (
-            <fieldset key={area.id}>
-              <legend>
-                <label>
-                  <input type="checkbox" checked={n > 0 && n === inArea.length} ref={(el) => {
-                    if (el) el.indeterminate = n > 0 && n < inArea.length;
-                  }} onChange={(e) => change(inArea.map((a) => a.action), (e.target as HTMLInputElement).checked)} />
-                  {area.label}
-                </label>
-              </legend>
+            // closed: some fifty boxes are a wall, six lines are not
+            <details key={area.id} class="actionarea">
+              <summary>
+                {area.label} ({inArea.length}){n > 0 && <strong> · {n} chosen</strong>}
+              </summary>
+              <label>
+                <input type="checkbox" checked={n > 0 && n === inArea.length} ref={(el) => {
+                  if (el) el.indeterminate = n > 0 && n < inArea.length;
+                }} onChange={(e) => change(inArea.map((a) => a.action), (e.target as HTMLInputElement).checked)} />
+                All of {area.label}
+              </label>
               {inArea.map((a) => (
                 <label key={a.action}>
                   <input type="checkbox" checked={set.has(a.action)} onChange={(e) => change([a.action], (e.target as HTMLInputElement).checked)} />
                   {a.label}
                 </label>
               ))}
-            </fieldset>
+            </details>
           );
         })}
       </div>
@@ -230,26 +230,17 @@ function ActionFilter({ list, chosen, onChange }: { list: AuditActions; chosen: 
   );
 }
 
-function AccountFilter({ id, onPick }: { id: string; onPick: (id: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const acc = useAsync(async () => (id ? (await adm().account(id)).name : null), [id]);
-  if (id)
-    return (
-      <p class="picked">
-        <span>
-          Account: <strong>{acc.data ?? (acc.loading ? "…" : "one that no longer exists")}</strong>
-        </span>
-        <button type="button" class="btn sm" onClick={() => onPick("")}>
-          Any account
-        </button>
-      </p>
-    );
+/** Set by "What happened" on a person's page, or by a name in a line: says so, with the way out. */
+function AccountFilter({ id, onClear }: { id: string; onClear: () => void }) {
+  const acc = useAsync(async () => (await adm().account(id)).name, [id]);
   return (
-    <details class="actionfilter" open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
-      <summary>
-        Account: <strong>Any</strong>
-      </summary>
-      {open && <AccountPicker onPick={(a) => (setOpen(false), onPick(a.id))} />}
-    </details>
+    <p class="picked">
+      <span>
+        Account: <strong>{acc.data ?? (acc.loading ? "…" : "one that no longer exists")}</strong>
+      </span>
+      <button type="button" class="btn sm" onClick={onClear}>
+        Any account
+      </button>
+    </p>
   );
 }

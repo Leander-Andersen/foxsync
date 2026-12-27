@@ -1,6 +1,6 @@
+import { localTime } from "../time";
 import { useEffect, useState, useRef } from "preact/hooks";
 import { ApiError } from "../backend";
-import { absTime } from "../format";
 import { purgeApi, type StartOverStatus } from "../purgeApi";
 import { isLocal, refresh, useAsync, parseHash } from "../store";
 import { Banner, HoldButton, Spinner } from "../ui";
@@ -181,7 +181,7 @@ function Offer({ s, onStart }: { s: StartOverStatus; onStart: (name: string, wit
       {s.removed.length > 0 && (
         <Banner level="warn" title="Try these first">
           <span data-testid="new-key-removed">
-            These had the key and were removed: {list(s.removed.map((d) => `${d.name} (removed ${absTime(d.revoked_at)})`))}. If one still exists, open foxsync on it, press Connect this computer again, and show the recovery key there (Account).
+            These had the key and were removed: {list(s.removed.map((d) => `${d.name} (removed ${localTime(d.revoked_at)})`))}. If one still exists, open foxsync on it, press Connect this computer again, and show the recovery key there (Account).
           </span>
         </Banner>
       )}
@@ -203,7 +203,7 @@ function Offer({ s, onStart }: { s: StartOverStatus; onStart: (name: string, wit
               <input type="checkbox" checked={ticked.includes(c.id)} onChange={(e) => setTicked((e.target as HTMLInputElement).checked ? [...ticked, c.id] : ticked.filter((x) => x !== c.id))} />
               <span>
                 <strong>{c.name}</strong> {c.has_other_key ? "has another key; no sign of the lost one" : "no sign of the lost key"}
-                <span class="muted small"> {c.last_seen_at ? `(last seen ${absTime(c.last_seen_at)})` : "(never seen)"}</span>
+                <span class="muted small"> {c.last_seen_at ? `(last seen ${localTime(c.last_seen_at)})` : "(never seen)"}</span>
               </span>
             </label>
           ))}

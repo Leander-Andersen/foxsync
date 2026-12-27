@@ -107,6 +107,8 @@ export interface ChangeCount {
   new_versions: number;
   new_profiles: number;
   new_bytes: number;
+  /** the profiles that lose versions, the most first (an older server does not name them) */
+  profiles?: { id: string; name: string; new_versions: number; new_bytes: number }[];
 }
 /** Sent with a save: the yes to deleting, with whatever the preview said it was counted from (given back as it came). */
 export type Confirm = { accept_deletions: boolean; confirm?: unknown };
@@ -128,8 +130,18 @@ export interface PendingChange {
   name: string;
   accounts: number;
   until: number;
-  /** false for a merge */
+  /** false for a merge and for a cancellation */
   can_cancel: boolean;
+  /** it takes an earlier change back; `deletes`: going back deletes old versions itself */
+  cancellation?: boolean;
+  deletes?: boolean;
+  /** the groups it touched, the account whose own storage limit it changed, and how many it put in or took out */
+  groups?: string[];
+  account_id?: string | null;
+  added_accounts?: number;
+  removed_accounts?: number;
+  added_profiles?: number;
+  removed_profiles?: number;
 }
 export interface Saved {
   affected: number;

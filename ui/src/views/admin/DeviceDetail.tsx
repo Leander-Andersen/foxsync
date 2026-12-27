@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import { absTime, familyName, plural } from "../../format";
+import { familyName, plural } from "../../format";
 import { remote, useAsync } from "../../store";
 import { Banner, ErrorBox, Loading, PageHead, Time } from "../../ui";
 import { SetUpBlocking } from "./SettingsKey";
@@ -61,7 +61,7 @@ export function DeviceDetail({ id }: { id: string }) {
       )}
       {d.block && (
         <Banner level="bad" title={d.block.stale ? "Blocked, but this block refuses nobody now" : "Blocked: it cannot be connected again"}>
-          By {d.block.by}, {absTime(d.block.at)}.{d.block.reason ? <> Reason: {d.block.reason}</> : null}
+          By {d.block.by}, <Time ms={d.block.at} exact />.{d.block.reason ? <> Reason: {d.block.reason}</> : null}
           {d.block.stale && <div>This server has not the SETTINGS_KEY the block was made with, so this computer can be connected again.</div>}
           {d.block.let_in > 0 && <div>{plural(d.block.let_in, "computer")} let in although they match.</div>}
           <div>
@@ -82,7 +82,7 @@ export function DeviceDetail({ id }: { id: string }) {
               ))}
             </dd>
             <dt>Added</dt>
-            <dd>{absTime(d.created_at)}</dd>
+            <dd><Time ms={d.created_at} exact /></dd>
             <dt>Last seen</dt>
             <dd>
               <Time ms={d.last_seen_at} />
@@ -157,7 +157,7 @@ export function DeviceDetail({ id }: { id: string }) {
           <ul class="history">
             {d.audit.map((a, i) => (
               <li key={i}>
-                <span class="muted small">{absTime(a.at)}</span> {HISTORY[a.action] ?? a.action}
+                <span class="muted small"><Time ms={a.at} exact /></span> {HISTORY[a.action] ?? a.action}
                 {a.actor.includes("@") && <span class="muted small wrapany"> by {a.actor.replace(/^device:/, "")}</span>}
               </li>
             ))}

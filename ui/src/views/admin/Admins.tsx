@@ -109,7 +109,7 @@ export function Admins() {
         <ConfirmDialog
           title={`Remove ${removing.email} as admin?`}
           confirmLabel="Remove admin"
-          danger
+          hold="Hold to remove admin"
           onClose={() => setRemoving(null)}
           onConfirm={async () => {
             await adm().removeAdmin(removing.email);

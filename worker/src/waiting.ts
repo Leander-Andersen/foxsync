@@ -22,6 +22,8 @@ export interface StoredOld {
   a: Record<string, { l: number | null; r: Packed } | null>;
   /** by profile id, for every profile of those accounts. null = could not be read */
   p: Record<string, Packed | null>;
+  /** only for a cancellation: taking the change back deletes more than the settings of before (listChanges says so) */
+  d?: boolean;
 }
 
 const pack = (r: Rules): Packed => RULE_KEYS.map((k) => r[k]);

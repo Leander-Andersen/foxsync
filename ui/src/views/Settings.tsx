@@ -1,7 +1,8 @@
+import { exactTime } from "../time";
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { quotaBytes } from "../errors";
-import { OPEN_APP, absTime, clock, clockSec, plural, shortId } from "../format";
+import { OPEN_APP, clock, clockSec, plural, shortId } from "../format";
 import { parseLog } from "../logparse";
 import { backend, isAdmin, isLocal, local, refresh, toast, useAsync, useOverview } from "../store";
 import type { DeviceAutoUpdate, LocalStatus, SetupState, UpdateInfo, Usage } from "../types";
@@ -450,7 +451,7 @@ function SyncLog() {
             <tbody>
               {shown.map((r, i) => (
                 <tr key={i} data-testid="log-row">
-                  <td data-label="Time" class="nowrap" title={absTime(r.at)}>
+                  <td data-label="Time" class="nowrap" title={exactTime(r.at)}>
                     {clock(r.at)}
                   </td>
                   <td data-label="Profile">{r.profile ? names.get(r.profile) ?? shortId(r.profile) : <span class="muted">-</span>}</td>

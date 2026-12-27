@@ -1,7 +1,7 @@
 import { useState } from "preact/hooks";
 import { STALE_DAYS, awaitingCode, liveDevices, maybeOnlyKey, missingKeys } from "../derive";
 import { fingerprintMatches } from "../fingerprint";
-import { ENROLL_CODE_MINUTES, OPEN_APP, absTime, fingerprint, plural, webAppUrl } from "../format";
+import { ENROLL_CODE_MINUTES, OPEN_APP, fingerprint, plural, webAppUrl } from "../format";
 import { backend, isAdmin, isLocal, local, refresh, remote, toast, useAsync, useOverview } from "../store";
 import { KeyId } from "./Account";
 import { EnterKeyHint } from "./RecoveryKey";
@@ -330,7 +330,7 @@ export function RevokeDialog({ d, onClose, onDone }: { d: DeviceInfo; onClose: (
       )}
       {twin && (
         <p data-testid="revoke-fingerprint">
-          Several computers are called {d.name}. This one was added {absTime(d.created_at)} and has the code <code>{twin}</code>.
+          Several computers are called {d.name}. This one was added <Time ms={d.created_at} exact /> and has the code <code>{twin}</code>.
         </p>
       )}
       <p>It stops syncing at once. Its browsers keep what they have. You can connect it again later: {OPEN_APP} and press Connect this computer again.</p>

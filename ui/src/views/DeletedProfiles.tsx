@@ -1,6 +1,6 @@
-import { absTime, plural } from "../format";
+import { plural } from "../format";
 import { purgeApi } from "../purgeApi";
-import { IconChevron } from "../ui";
+import { IconChevron, Time } from "../ui";
 import { isLocal, local, refresh, remote, toast, useAsync } from "../store";
 import type { Overview } from "../types";
 import { RemoveForGood } from "./RemoveDeleted";
@@ -46,8 +46,8 @@ export function DeletedProfiles({ ov, alone = false }: { ov: Overview; alone?: b
           <div class="row" key={p.id} data-testid="deleted-row">
             <div>
               <strong>{p.name}</strong>
-              <div class="muted small">Deleted {absTime(p.deleted_at)}</div>
-              {isLocal() && !!p.remove_at && <div class="muted small">Removed for good on {absTime(p.remove_at)}</div>}
+              <div class="muted small">Deleted <Time ms={p.deleted_at} exact /></div>
+              {isLocal() && !!p.remove_at && <div class="muted small">Removed for good <Time ms={p.remove_at} exact /></div>}
             </div>
             <span class="right row" style="flex-wrap:wrap;align-items:flex-end">
               {isLocal() ? (

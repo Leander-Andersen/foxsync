@@ -13,12 +13,6 @@ export function relTime(ms: number | null | undefined, now = Date.now()): string
   return new Date(ms).toISOString().slice(0, 10);
 }
 
-export function absTime(ms: number | null | undefined): string {
-  if (!ms) return "never";
-  const d = new Date(ms);
-  return d.toISOString().replace("T", " ").slice(0, 19) + " UTC";
-}
-
 export function bytes(n: number | null | undefined): string {
   if (n === null || n === undefined) return "-";
   if (n < 1024) return `${n} B`;
@@ -74,3 +68,5 @@ export function webAppUrl(server: string | undefined, route: string): string | n
 
 /** A time to come, today or within a day: the clock time. (relTime only speaks of the past.) */
 export const clockTime = (ms: number): string => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+export { exactTime, localDate, localTime } from "./time.ts";

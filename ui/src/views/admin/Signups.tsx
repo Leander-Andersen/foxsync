@@ -3,7 +3,7 @@ import { Email } from "../../email";
 import { AccountPicker, ListFoot, SearchBox, useList } from "../../list";
 import { remote, toast } from "../../store";
 import type { AdminAccountRow, SignupRequest, SignupStatus } from "../../adminapi/accounts";
-import { Dialog, Empty, ErrorBox, Loading, PageHead, Pill, Spinner, Time, useAction } from "../../ui";
+import { Dialog, Empty, ErrorBox, HoldButton, Loading, PageHead, Pill, Spinner, Time, useAction } from "../../ui";
 import { once, useFilters } from "./filters";
 import { recountSignups } from "./waiting";
 
@@ -18,6 +18,7 @@ export function Signups() {
   const rows = list.rows && once(list.rows, (s) => s.email);
   const [dlg, setDlg] = useState<null | { kind: "new" | "attach"; s: SignupRequest }>(null);
   const act = useAction();
+  const [denials, setDenials] = useState(0); // new buttons after one failed
   const changed = () => {
     list.reload();
     recountSignups();
@@ -28,13 +29,16 @@ export function Signups() {
       return true;
     });
     if (ok) {
-      toast(`${s.email} denied.`);
+      toast(`${s.email} refused.`);
       changed();
+    } else {
+      setDenials((n) => n + 1);
+      changed(); // somebody else may have decided it: the list says what is left
     }
   };
   return (
     <>
-      <PageHead title="Sign-up requests" sub="People who passed the login but have no account yet." />
+      <PageHead title="Sign-up requests" sub="People who signed in and ask for an account." />
       <div class="filters">
         <SearchBox label="Search email address" value={filters.q} onInput={(q) => setF({ q })} />
         <label>
@@ -49,7 +53,7 @@ export function Signups() {
         </label>
       </div>
       {list.error && <ErrorBox error={list.error} retry={list.reload} what="The requests could not be loaded" />}
-      {act.error && <ErrorBox error={act.error} what="That did not work. Try again." />}
+      {act.error && <ErrorBox error={act.error} what="That did not work" />}
       {!rows && !list.error && <Loading what="Loading requests…" />}
       {rows && rows.length === 0 && !list.loading && !list.error && (
         <Empty title={filters.q ? "No request matches" : status === "pending" ? "No pending requests" : "Nothing to show"}>
@@ -59,7 +63,7 @@ export function Signups() {
       {rows && rows.length > 0 && (
         <>
           <div class="card wide">
-            <table class="t" aria-label="Sign-up requests">
+            <table class="t signups" aria-label="Sign-up requests">
               <thead>
                 <tr>
                   <th>Email</th>
@@ -99,9 +103,7 @@ export function Signups() {
                             Add to existing…
                           </button>
                           {s.status === "pending" && (
-                            <button class="btn sm danger" disabled={act.busy} onClick={() => deny(s)}>
-                              Refuse
-                            </button>
+                            <HoldButton key={denials} class="sm" label="Hold to refuse" busyLabel="Refusing…" onDone={() => void deny(s)} />
                           )}
                         </div>
                       )}
@@ -133,7 +135,7 @@ function ApproveDialog({ kind, s, onClose, onDone }: { kind: "new" | "attach"; s
       toast(kind === "new" ? `${s.email} now has a new account.` : `${s.email} attached.`);
       onDone();
       onClose();
-    }
+    } else onDone(); // decided in another tab, perhaps: the list behind is loaded again
   };
   return (
     <Dialog
@@ -151,7 +153,13 @@ function ApproveDialog({ kind, s, onClose, onDone }: { kind: "new" | "attach"; s
         </>
       }
     >
-      <div class="stack">
+      <form
+        class="stack"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (ok && !a.busy) void run();
+        }}
+      >
         {kind === "new" ? (
           <label class="field">
             Account name (optional, defaults to the email address)
@@ -175,7 +183,7 @@ function ApproveDialog({ kind, s, onClose, onDone }: { kind: "new" | "attach"; s
           </>
         )}
         {a.error && <ErrorBox error={a.error} />}
-      </div>
+      </form>
     </Dialog>
   );
 }

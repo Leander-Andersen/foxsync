@@ -2,10 +2,9 @@
 // (DESIGN section 99).
 import { useState } from "preact/hooks";
 import type { Refusal } from "../../adminapi/devices";
-import { absTime } from "../../format";
 import { ListFoot, SearchBox, useList } from "../../list";
 import { remote, setQuery, toast, useRoute } from "../../store";
-import { Banner, Dialog, ErrorBox, HoldButton, Loading, PageHead, Pill, useAction } from "../../ui";
+import { Banner, Dialog, ErrorBox, HoldButton, Loading, PageHead, Pill, useAction, Time } from "../../ui";
 
 const PAGE = 50;
 const KINDS: Record<string, string> = { board: "mainboard", nic: "network card", disk: "disk" };
@@ -95,7 +94,7 @@ export function DeviceRefused() {
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id}>
-                  <td data-label="When">{absTime(r.at)}</td>
+                  <td data-label="When"><Time ms={r.at} exact /></td>
                   <td data-label="Code">
                     <span class="mono nowrap">{r.code}</span>
                   </td>

@@ -5,6 +5,7 @@ export const BACKUP: Record<string, string> = {
   invalid_limit_bytes: "Enter a storage limit from 0.1 to 10240 GB, or leave the field empty.",
   would_delete: "This would delete old versions. Look at the numbers, then hold the button.",
   cannot_cancel: "A merge cannot be taken back.",
+  is_cancellation: "A cancellation cannot be cancelled. Make the change again if you want it.",
   newer_rules: "A newer foxsync set the backup rules. Nothing is cleaned up until this server is updated.",
   changed_meanwhile: "Somebody changed this in the meantime. Reload the page and try again.",
   name_taken: "There is already a group with this name. Choose another name.",
