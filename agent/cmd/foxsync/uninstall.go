@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 
+	"foxsync/internal/engine"
 	"foxsync/internal/localui"
 	"foxsync/internal/state"
 	"foxsync/internal/uninstall"
@@ -35,6 +36,11 @@ func cmdUninstall(ctx context.Context, st *state.State, args []string, in io.Rea
 			fmt.Fprintln(out, url)
 		}
 		return nil
+	}
+	only := *forget && engine.OnlyComputerWithKey(ctx, st)
+	if only {
+		fmt.Fprintln(out, "This may be the only computer with your key. Without your recovery key, nobody can open your synced")
+		fmt.Fprintln(out, "profiles after this. Save it first: foxsync recovery-key")
 	}
 	if !*dry {
 		q := "Remove foxsync from this computer? Your browser profiles stay; so do its settings and encryption key."
