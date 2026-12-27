@@ -8,6 +8,11 @@ routes = [{ pattern = "foxsync.isame12.no", custom_domain = true }]
 workers_dev = false
 preview_urls = false
 
+# Smart Placement: Cloudflare may run the request handler near the database instead of near the person (docs/DEPLOY.md,
+# "Smart Placement"). To turn it off, remove these two lines and deploy.
+[placement]
+mode = "smart"
+
 # agent/internal/release/pubkey.pem (the release verification key) is bundled as text; see src/install.ts.
 [[rules]]
 type = "Text"
@@ -79,3 +84,23 @@ ACCESS_TEAM_DOMAIN = "isame12.cloudflareaccess.com"
 ACCESS_AUD = "fa4953446d2a8cc450403edf77863e2215739ba450f9982c8b7a43d9dbe340de"
 # Local dev / tests only. Never "true" in production.
 DEV_BYPASS_ACCESS = "false"
+
+# Request logs, traces and Issues in the Cloudflare dashboard (docs/DEPLOY.md, "Server logs").
+# To switch the logs off set enabled = false below and deploy.
+[observability]
+# query strings (search words, addresses in a filter) are left out of logs and traces
+redact_query_string = true
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = true
+persist = true
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 1
+persist = true
+
+[observability.issues]
+enabled = true

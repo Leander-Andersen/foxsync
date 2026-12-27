@@ -277,12 +277,13 @@ export function AccountDetail({ id }: { id: string }) {
   const a = q.data;
   const disabled = a.disabled_at !== null;
   const attach = async () => {
+    let listed = false;
     const ok = await act.run(async () => {
-      await adm().attachEmail(a.id, email.trim());
+      listed = (await adm().attachEmail(a.id, email.trim())).login_list === "adding";
       return true;
     });
     if (ok) {
-      toast(`${email.trim()} attached.`);
+      toast(`${email.trim()} attached.` + (listed ? " It is added to the Cloudflare login list." : ""));
       setEmail("");
       q.reload();
     }

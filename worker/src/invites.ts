@@ -1,7 +1,9 @@
 // Invitations (DESIGN section 100): an administrator names addresses, each gets its account at its first sign-in,
 // without a second approval. An invitation gives an account to the verified address only, once, before it expires, and
 // never administrator rights.
-import { LIST_MAX, listConfig, releaseClosed, runList, nightlyCompare } from "./accessList";
+import { LIST_MAX, releaseClosed, runList, nightlyCompare } from "./accessList";
+import { formerLists, listSetup, listWanted } from "./listConnection";
+import { hasSettingsKey, keyId } from "./secretbox";
 import { asAdmin } from "./admins";
 import type { Actor } from "./auth";
 import { inviteOrigin, mailReady, queueStopped, rememberOrigin, runInviteMail } from "./inviteMail";
@@ -93,7 +95,7 @@ export async function listInvites(env: Env, url: URL): Promise<Response> {
     env.DB.prepare(
       `SELECT COALESCE(SUM(mail_state IN ('queued','sending') AND ${openSql(1)}), 0) AS waiting,
               COALESCE(SUM(mail_state = 'failed' AND ${openSql(1)}), 0) AS failed,
-              COALESCE(SUM(list_state = 'pending' AND withdrawn_at IS NULL), 0) AS list_pending,
+              COALESCE(SUM(list_state = 'pending' AND withdrawn_at IS NULL), 0) + (SELECT COUNT(*) FROM access_list_additions WHERE refused = 0) AS list_pending,
               COALESCE(SUM(${againSql(1)}), 0) AS failed_again,
               COALESCE(SUM(mail_state = 'sent' AND ${openSql(1)}), 0) AS open_sent,
               COALESCE(SUM(${openSql(1)}), 0) AS open,
@@ -104,7 +106,8 @@ export async function listInvites(env: Env, url: URL): Promise<Response> {
   const out = pageOf(rows!.results as InviteRow[], page.limit, (r) => [r.created_at, r.email]);
   const n = sums!.results[0] as { waiting: number; failed: number; failed_again: number; list_pending: number; removals: number; open_sent: number; open: number };
   const s = await readState(env);
-  const set = listConfig(env) !== null;
+  const { cfg, locked, row: link } = await listSetup(env);
+  const set = cfg !== null;
   const server = await mailRow(env);
   return json({
     invites: out.rows.map((r) => ({
@@ -146,8 +149,29 @@ export async function listInvites(env: Env, url: URL): Promise<Response> {
         : [],
       last_error: set ? s.list_error : null,
       checked_at: set ? s.list_checked_at : null,
+      /** where the connection comes from; the Worker secrets win over the page */
+      source: cfg?.source ?? (locked === "secrets_invalid" ? "secrets" : link.token_box ? "page" : null),
+      name: cfg ? cfg.name : link.list_name,
+      token_expires_at: cfg?.source === "page" ? link.token_expires_at : null,
+      locked,
+      settings_key: await settingsKeyState(env),
+      former: await formerLists(env),
+      refused_additions: set
+        ? (await env.DB.prepare("SELECT email FROM access_list_additions WHERE refused = 1 ORDER BY email LIMIT 20").all<{ email: string }>()).results.map((r) => r.email)
+        : [],
     },
   });
+}
+
+async function settingsKeyState(env: Env): Promise<"ok" | "no_settings_key" | "invalid_settings_key"> {
+  if (!hasSettingsKey(env)) return "no_settings_key";
+  try {
+    await keyId(env, "cflist");
+    return "ok";
+  } catch (e) {
+    if (!(e instanceof HttpError)) throw e;
+    return "invalid_settings_key";
+  }
 }
 
 /** What each of the addresses is to this server: all of them in three reads. */
@@ -334,7 +358,7 @@ export async function createInvites(req: Request, env: Env, actor: Actor, url: U
   const status = await statusOf(env, addresses);
   const accounts = await accountsWith(env, list);
   const mail = body.send_mail && (await mailReady(env));
-  const listed = listConfig(env) !== null;
+  const listed = await listWanted(env);
   const now = Date.now();
   const [old, removals] = await env.DB.batch<Record<string, unknown>>([
     env.DB.prepare("SELECT * FROM invites WHERE email IN (SELECT value FROM json_each(?1)) OR alias IN (SELECT value FROM json_each(?1))").bind(list),
@@ -458,10 +482,10 @@ export async function runSlice(env: Env): Promise<Response> {
   await runList(env, until, 1);
   const mail = await runInviteMail(env, Date.now() + 20_000);
   const n = await env.DB.prepare(
-    "SELECT (SELECT COUNT(*) FROM invites WHERE list_state = 'pending' AND withdrawn_at IS NULL) AS pending, (SELECT COUNT(*) FROM access_list_removals WHERE refused = 0) AS removals",
+    "SELECT (SELECT COUNT(*) FROM invites WHERE list_state = 'pending' AND withdrawn_at IS NULL) + (SELECT COUNT(*) FROM access_list_additions WHERE refused = 0) AS pending, (SELECT COUNT(*) FROM access_list_removals WHERE refused = 0) AS removals",
   ).first<{ pending: number; removals: number }>();
   const s = await readState(env);
-  const set = listConfig(env) !== null;
+  const set = (await listSetup(env)).cfg !== null;
   return json({
     ...mail,
     list: { configured: set, pending: set ? n!.pending : 0, removals: set ? n!.removals : 0, error: set ? s.list_error : null,
@@ -500,7 +524,7 @@ export async function resendInvite(env: Env, actor: Actor, raw: string, url: URL
   if (row.state === "waiting") return json({ ok: true });
   const now = Date.now();
   if (row.sent_at !== null && now - row.sent_at < RESEND_PAUSE_MS) throw new HttpError(429, "resend_too_soon", { retry_after_ms: RESEND_PAUSE_MS - (now - row.sent_at) });
-  const listed = listConfig(env) !== null;
+  const listed = await listWanted(env);
   const both = JSON.stringify([row.email, row.alias]);
   await asAdmin(env, actor, [
     env.DB.prepare(
@@ -528,7 +552,7 @@ export async function resendFailed(env: Env, actor: Actor, url: URL): Promise<Re
   await releaseClosed(env);
   if (!(await mailReady(env))) throw new HttpError(409, "mail_not_ready");
   const now = Date.now();
-  const listed = listConfig(env) !== null;
+  const listed = await listWanted(env);
   const [r] = await asAdmin(env, actor, [
     env.DB.prepare(
       `UPDATE invites SET mail_state = 'queued', mail_tries = 0, mail_error = NULL, claimed_at = NULL, expires_at = ?2, list_refused = NULL,
@@ -572,6 +596,7 @@ export async function retryHeld(env: Env, actor: Actor): Promise<Response> {
        WHERE mail_state = 'failed' AND mail_error = 'list_refused' AND ${openSql(1)}`,
     ).bind(Date.now()),
     env.DB.prepare("UPDATE access_list_removals SET refused = 0"),
+    env.DB.prepare("UPDATE access_list_additions SET refused = 0"),
     env.DB.prepare("UPDATE mail_settings SET queue_error = NULL WHERE id = 1"),
     env.DB.prepare(RELEASE_HOLD),
     auditStmt(env, actor.label, "invite.retry", null),
