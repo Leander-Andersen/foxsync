@@ -11,7 +11,14 @@ const PAGE = 50;
 const KINDS: Record<string, string> = { board: "mainboard", nic: "network card", disk: "disk" };
 export const SECOND_HAND = "Only the mainboard and one network card match: it may be a second-hand mainboard.";
 
-const matchedText = (r: Refusal) => `${r.shared} of ${r.of} parts: ${r.matched.map((k) => KINDS[k] ?? k).join(", ")}`;
+/** "3 of 4 parts: mainboard, 2 network cards" */
+const matchedText = (r: Refusal) =>
+  `${r.shared} of ${r.of} parts: ${[...new Set(r.matched)]
+    .map((k) => {
+      const n = r.matched.filter((x) => x === k).length;
+      return n > 1 ? `${n} ${KINDS[k] ?? k}s` : (KINDS[k] ?? k);
+    })
+    .join(", ")}`;
 
 function AllowDialog({ r, onClose, onDone }: { r: Refusal; onClose: () => void; onDone: () => void }) {
   const a = useAction();
@@ -90,7 +97,7 @@ export function DeviceRefused() {
                 <tr key={r.id}>
                   <td data-label="When">{absTime(r.at)}</td>
                   <td data-label="Code">
-                    <span class="mono">{r.code}</span>
+                    <span class="mono nowrap">{r.code}</span>
                   </td>
                   <td data-label="Computer">
                     <strong class="wrapany">{r.name}</strong>
@@ -109,7 +116,7 @@ export function DeviceRefused() {
                     <div class="muted small">{matchedText(r)}</div>
                     {r.board_only && <div class="muted small">{SECOND_HAND}</div>}
                   </td>
-                  <td data-label="">
+                  <td>
                     {r.allowed_at ? (
                       <Pill level="ok">Let in</Pill>
                     ) : (
