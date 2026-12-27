@@ -262,6 +262,14 @@ for (const width of [1280, 360]) {
     must((await picked()) === "true", "the pick was forgotten");
     return !(await sideways(p));
   });
+  await step("the menu counts conflicts as the page does, not the computers that report them", async () => {
+    const state = two();
+    for (const d of state.devices) d.variants[0].conflicts = 3;
+    const p = await open({ state }, "#/", width);
+    await p.locator("article.pcard").first().waitFor();
+    const link = await p.locator('a[href="#/conflicts"]').first().innerText();
+    must(/\b3\b/.test(link), link);
+  });
   for (const mode of ["remote", "local"]) {
     await step(`settings (${mode}): pause applies at once, plain words, the rest closed`, async () => {
       const world = { mode, state: two(), status: status() };

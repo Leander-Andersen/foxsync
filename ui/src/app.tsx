@@ -1,7 +1,7 @@
 import { QueuePanel } from "./queuepanel";
 import { useEffect, useState } from "preact/hooks";
 import type { LocalBackend } from "./backend";
-import { attentionCount, liveDevices, missingKeys, problems, tabTitle } from "./derive";
+import { attentionCount, liveDevices, missingKeys, problems, tabTitle, conflictTotal } from "./derive";
 import { PageHead, Banner, ErrorBox, IconAlert, IconDevices, IconFolder, IconFox, IconGear, IconHome, IconMerge, IconUser, Loading, SignOut, Spinner, Toasts, useAction } from "./ui";
 import { backend, isLocal, local, remote, refresh, setSession, startPolling, useAsync, useOverview, useRoute } from "./store";
 import { familyName, OPEN_APP } from "./format";
@@ -165,7 +165,7 @@ function Shell({ config, status, session, noAccount, reloadSession, onAgain }: {
   useEffect(() => {
     document.title = tabTitle(attention);
   }, [attention]);
-  const conflictCount = ov.data ? liveDevices(ov.data).reduce((n, d) => n + d.variants.reduce((m, v) => m + (v.conflicts > 0 ? 1 : 0), 0), 0) : 0;
+  const conflictCount = ov.data ? conflictTotal(ov.data) : 0;
   const devBadge = ov.data ? ov.data.enrollments.length + liveDevices(ov.data).filter((d) => missingKeys(ov.data!, d).length > 0).length : 0;
   const cur = route.parts[0] ?? "";
   const rejected = !!onAgain && (ov.error as { code?: string } | null)?.code === "server_rejected";

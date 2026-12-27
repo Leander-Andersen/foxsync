@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { fingerprint, fingerprintMatches, sha256 } from "../src/fingerprint.ts";
 import { diffLines, hunks, splitLines } from "../src/diff.ts";
-import { attentionCount, variantRows, awayNote, calmLine, cardStates, worstState, missingKeys, problems, sortProfiles, stateInfo, tabTitle, variantState } from "../src/derive.ts";
+import { conflictTotal, attentionCount, variantRows, awayNote, calmLine, cardStates, worstState, missingKeys, problems, sortProfiles, stateInfo, tabTitle, variantState } from "../src/derive.ts";
 import { parseLog, parseLogLine } from "../src/logparse.ts";
 import { friendlyError } from "../src/errors.ts";
 import { resolveWithRetry } from "../src/resolveRetry.ts";
@@ -449,6 +449,11 @@ t("versions: the list stops where a layer's older ones are not loaded", () => {
   assert.deepEqual(r.list.map((v) => v.at), [500_000, 400_000]);
   assert.equal(r.more, true);
   assert.deepEqual(partsAt(l, 300_000).kept, []);
+});
+
+t("conflicts are counted by profile, not by computer", () => {
+  const dev = (id, a, b) => ({ id, revoked_at: null, variants: [{ profile_id: "p", conflicts: a }, { profile_id: "q", conflicts: b }] });
+  assert.equal(conflictTotal({ devices: [dev("1", 3, 0), dev("2", 3, 1)] }), 4);
 });
 
 console.log(`${n} unit tests passed`);

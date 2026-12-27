@@ -378,3 +378,10 @@ export function sortProfiles<T extends { p: ProfileInfo; rows: VRow[]; level?: L
   else out.sort(byName);
   return out;
 }
+
+/** Conflicts as the Conflicts page counts them: by profile, not by computer (each computer reports the same ones). */
+export function conflictTotal(ov: Overview): number {
+  const most = new Map<string, number>();
+  for (const d of liveDevices(ov)) for (const v of d.variants) if (v.conflicts > (most.get(v.profile_id) ?? 0)) most.set(v.profile_id, v.conflicts);
+  return [...most.values()].reduce((a, b) => a + b, 0);
+}

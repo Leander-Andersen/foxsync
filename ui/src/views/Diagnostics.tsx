@@ -130,7 +130,9 @@ export function DiagSetting() {
         ) : (
           <>
             <p>
-              <Pill level={d.choice === "on" ? "ok" : "neutral"}>{d.choice === "on" ? "On" : d.choice === "off" ? "Off" : "Not answered"}</Pill>{" "}
+              <Pill level={d.choice === "on" ? "ok" : "neutral"}>{d.choice === "on" ? "On" : d.choice === "off" ? "Off" : "Not answered"}</Pill>
+            </p>
+            <p>
               For your whole account: tell the administrator which step failed and how often.
               {d.choice === "on" ? " Choosing No also deletes what was sent." : " Nothing is sent now."}
             </p>
