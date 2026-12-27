@@ -121,7 +121,7 @@ def uninstall(v):
             check("uninstall: settings stay", os.path.exists(L.DATA) or os.path.exists(L.DIR))
             rc, o = L.install()
             rc, o2 = L.sh([L.EXE, "sync"])
-            check("a new install after it goes on: still enrolled", L.version() == v and (rc == 0 or "no profiles are linked" in o2), o + o2)
+            check("a new install after it goes on: still enrolled", L.version() == v and (rc == 0 or "no profiles are synced yet" in o2), o + o2)
     t = time.time()
     while time.time() - t < 90 and not found(since):
         time.sleep(5)
