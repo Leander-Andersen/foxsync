@@ -273,8 +273,8 @@ func parseErr(status int, data []byte) *APIError {
 
 		MinVersion string `json:"min_version"`
 		Reason     string `json:"reason"`
-		Versions *int   `json:"versions"`
-		Confirm  string `json:"confirm"`
+		Versions   *int   `json:"versions"`
+		Confirm    string `json:"confirm"`
 	}
 	_ = json.Unmarshal(data, &e)
 	ae := &APIError{Status: status, Code: e.Error, Retry: e.Interval}

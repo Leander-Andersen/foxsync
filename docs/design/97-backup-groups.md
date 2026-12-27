@@ -79,6 +79,13 @@ are in `docs/DEPLOY.md`, "Going back to 0.12".
 command that would delete versions changes nothing and prints how many and a code; `--confirm CODE` goes on. Making and
 changing groups is on the website only.
 
+## Accounts being deleted, and who may write
+
+An account that is being deleted (section 95) is not pruned, is left out of the lists, the group counts and the preview,
+and takes no change (`account_deleting`). Its deletion takes its profiles out of their groups, its ids out of
+`backup_changes` (entries and stored old rules) and its name out of changes that were about it; groups stay. Every change
+is written only while the one asking is still an administrator (`asAdmin`, in the same batch).
+
 ## The pages
 
 `ui/src/views/admin/backup/`: Profiles (`#/admin/backup`; closed tiles, searched, filtered by group, several put into
