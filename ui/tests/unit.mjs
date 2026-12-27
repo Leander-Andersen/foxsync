@@ -8,6 +8,7 @@ import { parseLog, parseLogLine } from "../src/logparse.ts";
 import { friendlyError } from "../src/errors.ts";
 import { resolveWithRetry } from "../src/resolveRetry.ts";
 import { cutText } from "../src/cut.ts";
+import { exactTime, localDate, localTime } from "../src/time.ts";
 import { createList, pickRows } from "../src/listcore.ts";
 import { parseHash, setQuery } from "../src/store.ts";
 // the reader of user lists has its own file of tests
@@ -376,6 +377,18 @@ t("audit lines are read in words, with names instead of ids", () => {
   assert.equal(about(line({})).text, "No longer exists …9G5FAV");
   assert.equal(about(line({ action: "key.self_register" })).text, "Encryption key …9G5FAV");
   assert.equal(about(line({ target: null })).text, "");
+});
+
+t("moments are written in local time, near ones by name, the exact one with its zone", () => {
+  const now = new Date(2026, 11, 27, 14, 40).getTime();
+  const at = (d, h, m) => new Date(2026, 11, d, h, m, 5).getTime();
+  assert.equal(localTime(at(27, 14, 26), now), "today at 14:26");
+  assert.equal(localTime(at(28, 14, 28), now), "tomorrow at 14:28");
+  assert.equal(localTime(at(26, 9, 0), now), "yesterday at 09:00");
+  assert.equal(localTime(at(30, 0, 5), now), "30 Dec 2026, 00:05");
+  assert.equal(localTime(null, now), "never");
+  assert.equal(localDate(at(3, 1, 0)), "3 Dec 2026");
+  assert.match(exactTime(at(27, 14, 26)), /^27 Dec 2026, 14:26:05 UTC[+-]\d\d:\d\d$/);
 });
 
 console.log(`${n} unit tests passed`);

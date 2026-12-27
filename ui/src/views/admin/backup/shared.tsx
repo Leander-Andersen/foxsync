@@ -3,10 +3,11 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { BackupChange, Confirm, PendingChange, Preview, Rules, Saved } from "../../../adminapi/backup";
 import { ApiError } from "../../../backend";
+import { localTime } from "../../../format";
 import { remote, toast, useAsync } from "../../../store";
 import { Banner, ErrorBox, HoldButton, Spinner } from "../../../ui";
 import { Refusal, refusalOf, type Refused } from "../refusal";
-import { FIELDS, deletes, impactSentence, rulesNumbers, rulesSentence, when, type Impact } from "./words";
+import { FIELDS, deletes, impactSentence, rulesNumbers, rulesSentence, type Impact } from "./words";
 
 export const adm = () => remote().admin;
 
@@ -178,13 +179,13 @@ export function Pending({ tick, onCancelled }: { tick: number; onCancelled: () =
       {(q.data ?? []).map((p) => (p.cancellation ? (
         // taken back: said quietly, and with no button, because pressing it would delete again
         <p class="muted small" key={p.id} data-testid="cancelled-change" role="status">
-          Cancelled: {theChange(p)}. {p.deletes ? `Going back deletes old versions from ${when(p.until)}.` : "Nothing is deleted because of it."}
+          Cancelled: {theChange(p)}. {p.deletes ? `Going back deletes old versions from ${localTime(p.until)}.` : "Nothing is deleted because of it."}
         </p>
       ) : (
         <div class="pending" key={p.id} data-testid="pending-change">
           <Banner level="warn" title={(WHAT[p.action] ?? ((n: string) => (n ? `A change to “${n}”` : "A change to the backup settings")))(p.name)}>
             <p>
-              By {p.actor}, for {p.accounts === 1 ? "1 account" : `${p.accounts} accounts`}. What the new settings delete in addition goes from {when(p.until)} at the earliest. Until then the earlier settings go on applying as well.
+              By {p.actor}, for {p.accounts === 1 ? "1 account" : `${p.accounts} accounts`}. What the new settings delete in addition goes from {localTime(p.until)} at the earliest. Until then the earlier settings go on applying as well.
               {!p.can_cancel && " A merge cannot be taken back; to keep more, loosen the settings of the account before then."}
             </p>
             {ask?.id === p.id ? (

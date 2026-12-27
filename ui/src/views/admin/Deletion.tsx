@@ -4,7 +4,7 @@ import type { Deletion, DeletionPreview, DeletionStep, Refusal } from "../../adm
 import { ApiError } from "../../backend";
 import { Email } from "../../email";
 import { friendlyError } from "../../errors";
-import { absTime, bytes, plural } from "../../format";
+import { bytes, plural } from "../../format";
 import { go, remote, useAsync } from "../../store";
 import { Banner, CopyButton, Empty, ErrorBox, HoldButton, IconCheck, Loading, PageHead, Pill, Spinner, Time } from "../../ui";
 
@@ -285,7 +285,7 @@ function Progress({ id }: { id: string }) {
       {d?.state === "done" && (
         <div class="card pad stack" data-testid="deletion-done">
           <p>
-            <Pill level="ok">Done</Pill> Deleted on {absTime(d.finished_at)}.
+            <Pill level="ok">Done</Pill> Deleted <Time ms={d.finished_at} exact />.
           </p>
           <p>Removed: {summary(d)}.</p>
           {d.merged_away && <MergedAway />}
@@ -300,7 +300,7 @@ function Progress({ id }: { id: string }) {
                 <div class="t">It stopped at “{stepLabel(d.step)}”</div>
                 <div class="d">
                   {d.error_code && d.error_code !== "internal" ? friendlyError(500, d.error_code) : "The server had an error."} The account stays locked. The server tries again by itself
-                  {d.retry_at && d.retry_at > Date.now() ? <>, next after {absTime(d.retry_at)}</> : null}.
+                  {d.retry_at && d.retry_at > Date.now() ? <>, next after <Time ms={d.retry_at} exact /></> : null}.
                 </div>
                 <p style="margin-top:8px">
                   <button class="btn" onClick={retry}>
@@ -338,7 +338,7 @@ function Progress({ id }: { id: string }) {
           </div>
           {d.state === "running" && d.step === "sweep" && d.waits_until !== null ? (
             <p data-testid="deletion-waits">
-              The server waits until {absTime(d.waits_until)} for requests that were already on their way. Then it checks once more and removes the account. It finishes by itself, at most 10 minutes after that; you can close this page.
+              The server waits until <Time ms={d.waits_until} exact /> for requests that were already on their way. Then it checks once more and removes the account. It finishes by itself, at most 10 minutes after that; you can close this page.
             </p>
           ) : (
             <p class="muted" data-testid="deletion-goes-on">
@@ -372,7 +372,7 @@ function Rows({ list, label }: { list: Deletion[]; label: string }) {
             </span>
             <span class="muted small">
               Asked <Time ms={d.requested_at} />
-              {d.finished_at ? <>, done {absTime(d.finished_at)}</> : null} · {summary(d)}
+              {d.finished_at ? <>, done <Time ms={d.finished_at} exact /></> : null} · {summary(d)}
             </span>
           </a>
         </li>

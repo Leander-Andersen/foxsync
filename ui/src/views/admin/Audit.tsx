@@ -1,10 +1,10 @@
 import { useRef, useState } from "preact/hooks";
-import { absTime } from "../../format";
+import { exactTime } from "../../format";
 import { Email } from "../../email";
 import { AccountPicker, ListFoot, SearchBox, useList } from "../../list";
 import { remote, useAsync } from "../../store";
 import type { AuditActions, AuditEntry, AuditFilter } from "../../adminapi/audit";
-import { Empty, ErrorBox, Loading, PageHead, Spinner } from "../../ui";
+import { Empty, ErrorBox, Loading, PageHead, Spinner, Time } from "../../ui";
 import { about, detailWords, who, type Named } from "./auditText";
 import { once, useFilters } from "./filters";
 
@@ -165,9 +165,7 @@ function Line({ e, pick }: { e: AuditEntry; pick: (f: { person?: string; account
   return (
     <tr>
       <td data-label="Time" class="nowrap">
-        <time title={absTime(e.at)} dateTime={new Date(e.at).toISOString()}>
-          {absTime(e.at).slice(0, 16)}
-        </time>
+        <Time ms={e.at} exact />
       </td>
       <td data-label="Who">
         <Name n={who(e)} pick={pick} />
@@ -178,7 +176,7 @@ function Line({ e, pick }: { e: AuditEntry; pick: (f: { person?: string; account
         <details class="more">
           <summary>Details</summary>
           {/* other people's text: rendered as text only */}
-          <pre class="rawdetail">{JSON.stringify({ time: absTime(e.at), who: e.actor_email, action: e.action, about: e.target, detail: e.detail }, null, 2)}</pre>
+          <pre class="rawdetail">{JSON.stringify({ time: new Date(e.at).toISOString(), local: exactTime(e.at), who: e.actor_email, action: e.action, about: e.target, detail: e.detail }, null, 2)}</pre>
         </details>
       </td>
       <td data-label="About">

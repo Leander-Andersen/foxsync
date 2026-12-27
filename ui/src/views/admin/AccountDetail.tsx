@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import { absTime, plural, OPEN_APP } from "../../format";
+import { localDate, localTime, plural, OPEN_APP } from "../../format";
 import { quotaBytes } from "../../errors";
 import { Email } from "../../email";
 import { remote, toast, useAsync } from "../../store";
@@ -10,7 +10,6 @@ import { KeyId } from "../Account";
 import { AccountState } from "./Accounts";
 import { MergeDialog } from "./Merge";
 import { DeleteAccount } from "./Deletion";
-import { when } from "./backup/words";
 import { Refusal, refusalOf, type Refused } from "./refusal";
 import type { Confirm } from "../../adminapi/backup";
 
@@ -76,7 +75,7 @@ function QuotaEditor({ a, onSaved }: { a: AdminAccount; onSaved: () => void }) {
         {refused && <Refusal refused={refused} label="Hold to save the limit" onConfirm={(c) => void save(refused.bytes, c)} onBack={() => setRefused(null)} />}
         {waits !== null && (
           <p class="impact" role="status">
-            Old versions over the new limit are deleted from {when(waits)} at the earliest. Until then you can <a href="#/admin/backup/default">cancel the change</a>.
+            Old versions over the new limit are deleted from {localTime(waits)} at the earliest. Until then you can <a href="#/admin/backup/default">cancel the change</a>.
           </p>
         )}
         {act.error && <ErrorBox error={act.error} what="Could not save the limit" />}
@@ -181,7 +180,7 @@ export function AccountDetail({ id }: { id: string }) {
   const liveDevs = a.devices.filter((d) => !d.revoked_at);
   return (
     <>
-      <PageHead title={a.name} crumbs={[{ label: "Admin", href: "#/admin" }, { label: "Accounts", href: "#/admin/accounts" }, { label: a.name }]} sub={<>Created {absTime(a.created_at).slice(0, 10)}. Id <code>{a.id}</code></>}>
+      <PageHead title={a.name} crumbs={[{ label: "Admin", href: "#/admin" }, { label: "Accounts", href: "#/admin/accounts" }, { label: a.name }]} sub={<>Created {localDate(a.created_at)}. Id <code>{a.id}</code></>}>
         <AccountState a={a} />
         <a class="btn" data-testid="account-computers" href={`#/admin/devices?account=${a.id}`}>
           Computers ({a.devices.length})
@@ -331,7 +330,7 @@ export function AccountDetail({ id }: { id: string }) {
                     .filter((p) => p.deleted_at)
                     .map((p) => (
                       <div key={p.id}>
-                        {p.name} <span class="muted small">deleted <Time ms={p.deleted_at} />{p.remove_at ? `, removed for good on ${absTime(p.remove_at)}` : ""}</span>
+                        {p.name} <span class="muted small">deleted <Time ms={p.deleted_at} />{p.remove_at ? `, removed for good ${localTime(p.remove_at)}` : ""}</span>
                       </div>
                     ))}
                   <div class="muted small">Kept for 30 days, then removed for good. Until then the account's own people bring one back with Undo delete on their overview, or remove it at once with Delete now there.</div>

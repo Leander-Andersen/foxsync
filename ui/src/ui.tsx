@@ -1,6 +1,6 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState, useLayoutEffect } from "preact/hooks";
-import { absTime, clockSec, familyName, relTime } from "./format";
+import { clockSec, exactTime, familyName, localDate, localTime, relTime } from "./format";
 import type { Health } from "./derive";
 import { dismissToast, useNow, useToasts } from "./store";
 
@@ -146,13 +146,20 @@ export function StatusLine({ title, children, details }: { title: string; childr
   );
 }
 
-/** A relative time ("3 min ago") that ticks every 30 s; the exact UTC time is the tooltip. */
-export function Time({ ms, prefix }: { ms: number | null | undefined; prefix?: string }) {
+/**
+ * A moment, the one way it is shown: "3 min ago" (ticking every 30 s), or with `exact` the local time ("today at
+ * 14:26"). The tooltip, and for screen readers a hidden text, hold the full local time with its zone.
+ */
+export function Time({ ms, prefix, exact }: { ms: number | null | undefined; prefix?: string; exact?: boolean }) {
   const now = useNow();
+  const full = exactTime(ms);
+  // two months back a count of days says nothing any more
+  const shown = exact ? localTime(ms, now) : ms && now - ms >= 60 * 86_400_000 ? localDate(ms) : relTime(ms, now);
   return (
-    <time dateTime={ms ? new Date(ms).toISOString() : undefined} title={absTime(ms)}>
+    <time dateTime={ms ? new Date(ms).toISOString() : undefined} title={full}>
       {prefix}
-      {relTime(ms, now)}
+      {shown}
+      {ms ? <span class="sr"> ({full})</span> : null}
     </time>
   );
 }

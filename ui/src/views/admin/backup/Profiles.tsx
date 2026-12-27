@@ -1,12 +1,12 @@
 import { useState } from "preact/hooks";
 import type { Group, ProfileDetail, ProfileRow, Rows } from "../../../adminapi/backup";
 import { Email } from "../../../email";
-import { bytes, plural } from "../../../format";
+import { bytes, localTime, plural } from "../../../format";
 import { ListFoot, SearchBox, useList } from "../../../list";
 import { setQuery, toast, useAsync, useRoute } from "../../../store";
 import { ConfirmDialog, Dialog, Empty, ErrorBox, IconChevron, Loading, PageHead, Spinner, Time } from "../../../ui";
 import { Pending, Review, RuleFields, adm, parseRules, ruleText, type RuleText } from "./shared";
-import { GIB, rulesNumbers, rulesSentence, sourceWords, when } from "./words";
+import { GIB, rulesNumbers, rulesSentence, sourceWords } from "./words";
 
 type Params = { q: string; group: string; sort: string };
 
@@ -217,7 +217,7 @@ function Details({ id, groups, onChanged }: { id: string; groups: Group[]; onCha
           {bytes(d.account_used_bytes)} of {bytes(d.limit_bytes)} used by the whole account. The limit comes from the account.
         </dd>
       </dl>
-      {d.prune_hold_until && <p class="impact">Settings of this account were tightened. What the new ones delete in addition goes from {when(d.prune_hold_until)} at the earliest; until then the earlier ones apply.</p>}
+      {d.prune_hold_until && <p class="impact">Settings of this account were tightened. What the new ones delete in addition goes from {localTime(d.prune_hold_until)} at the earliest; until then the earlier ones apply.</p>}
       <label class="field bk-narrow">
         <span class="lbl">Group for this profile</span>
         <select class="input" value={chosen} onChange={(e) => setTarget((e.target as HTMLSelectElement).value)}>
@@ -269,13 +269,13 @@ function Cleanup({ d, onClose, onDone }: { d: ProfileDetail; onClose: () => void
       onClose={onClose}
       onConfirm={async () => {
         const r = await adm().cleanup(d.account.id);
-        const waits = r.waiting_until && r.held_by_wait > 0 ? ` ${plural(r.held_by_wait, "more version")} can go only from ${when(r.waiting_until)}.` : "";
+        const waits = r.waiting_until && r.held_by_wait > 0 ? ` ${plural(r.held_by_wait, "more version")} can go only from ${localTime(r.waiting_until)}.` : "";
         toast(`Cleanup done: ${plural(r.snapshots_removed, "version")} deleted, ${bytes(r.bytes_before - r.bytes_after)} freed.${waits}`);
         onDone();
       }}
     >
       <p>Deletes what the saved settings no longer keep, for every profile of this account, right away. This cannot be undone.</p>
-      {d.prune_hold_until && <p class="impact">A change of this account still waits, so the earlier rules are used until {when(d.prune_hold_until)}.</p>}
+      {d.prune_hold_until && <p class="impact">A change of this account still waits, so the earlier rules are used until {localTime(d.prune_hold_until)}.</p>}
     </ConfirmDialog>
   );
 }
