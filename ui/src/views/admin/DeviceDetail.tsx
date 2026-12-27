@@ -89,10 +89,14 @@ export function DeviceDetail({ id }: { id: string }) {
             </dd>
             <dt>foxsync version</dt>
             <dd>{d.agent_version ?? "not reported"}</dd>
-            <dt>Hardware id</dt>
+            <dt>Can be blocked</dt>
             <dd data-testid="device-hardware">
-              {hardwareText(d)}
-              {d.hardware === "known" && <span class="muted small"> ({partsText(d.parts)})</span>}
+              {d.blocked ? "It is blocked" : why ? "No" : "Yes"}
+              <span class="muted small">
+                {" "}
+                (hardware id: {hardwareText(d)}
+                {d.hardware === "known" && `, ${partsText(d.parts)}`})
+              </span>
             </dd>
             <dt>Profiles</dt>
             <dd>

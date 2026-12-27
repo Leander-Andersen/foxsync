@@ -27,7 +27,7 @@ export function StatePill({ d }: { d: AdminDevice }) {
         <>
           {" "}
           <Pill level="warn" title="It has the same hardware as a blocked computer. It is not disconnected by itself: you decide.">
-            Same as a blocked one
+            Looks like a blocked one
           </Pill>
         </>
       )}
