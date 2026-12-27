@@ -1,3 +1,4 @@
+import { asAdmin } from "./admins";
 import { saveChange } from "./backupGroups";
 import { gcBlobs } from "./gc";
 import { loadData, planOne, pruneAccount, rulesTooNew } from "./prune";
@@ -127,7 +128,8 @@ export async function cleanupAccount(env: Env, actor: string, rawId: string): Pr
   if (!(await env.DB.prepare("SELECT 1 AS x FROM accounts WHERE id = ?1").bind(id).first())) throw new HttpError(404, "account_not_found");
   if (await rulesTooNew(env)) throw new HttpError(409, "newer_rules");
   const now = Date.now();
-  await recomputeAccountStmt(env, id).run(); // plan against the true byte count
+  // the true byte count, to plan against; the first write, so it is where the rights are looked at
+  await asAdmin(env, { email: actor }, [recomputeAccountStmt(env, id)]);
   const before = (await env.DB.prepare("SELECT used_bytes AS n FROM accounts WHERE id = ?1").bind(id).first<{ n: number }>())!.n;
   const pruned = await pruneAccount(env, id);
   const blobsDeleted = await gcBlobs(env, now);

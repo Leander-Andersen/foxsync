@@ -55,6 +55,8 @@ hours, and takes the others first. The page's run button tries at once.
 
 Every write of an administrator looks in its own batch whether the one asking is still one, and every request of the
 website looks up the caller again after its body has arrived: a request held open gives nothing back.
+That holds for the command line's routes too. `test/workers/admin-writes.test.ts` walks every administrator route that
+writes and fails for a new one without the check (`asAdmin` in `admins.ts`).
 
 The computers of the account get the same answers as a computer that was removed (401, `invalid_refresh_token`), so
 programs from 0.11 on show what they show then. Nothing on them is touched: browser profiles, the key and foxsync's

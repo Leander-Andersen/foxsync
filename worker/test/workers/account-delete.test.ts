@@ -386,7 +386,7 @@ describe("refusals", () => {
     });
     const r = await start(goes, goes.email, stays.email);
     spy.mockRestore();
-    expect(r.status).toBe(409);
+    expect(r.status).toBe(403);
     expect(await count("SELECT COUNT(*) AS n FROM accounts WHERE id = ?1 AND deleting_at IS NULL", goes.acc)).toBe(1);
     expect(await count("SELECT COUNT(*) AS n FROM identities WHERE account_id = ?1", goes.acc)).toBe(2);
     expect(await count("SELECT COUNT(*) AS n FROM refresh_tokens WHERE device_id = ?1", goes.devs[0]!.deviceId)).toBeGreaterThan(0);

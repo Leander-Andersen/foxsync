@@ -15,18 +15,37 @@ export function register(add: Add): void {
   add("PUT", `${A}/backup/groups/:id`, "admin", (c) => G.updateGroup(c.req, c.env, c.user.email, c.p.id!));
   add("DELETE", `${A}/backup/groups/:id`, "admin", (c) => G.deleteGroup(c.req, c.env, c.user.email, c.p.id!));
 
-  const both = (method: string, path: string, h: (c: Ctx, actor: string) => Promise<Response>) => {
-    add(method, `${A}/backup/${path}`, "admin", (c) => h(c, c.user.email));
-    add(method, `/api/admin/backup/${path}`, "device", async (c) => h(c, "device:" + (await T.requireAdminDevice(c.env, c.dev))));
-  };
-  both("GET", "groups", (c) => G.listGroups(c.env, c.url));
-  both("GET", "groups/:id", (c) => G.getGroup(c.env, c.p.id!));
-  both("GET", "groups/:id/members", (c) => G.listMembers(c.env, c.url, c.p.id!));
-  both("POST", "groups/:id/members", (c, actor) => G.changeMembers(c.req, c.env, actor, c.p.id!));
-  both("POST", "preview", (c) => G.preview(c.req, c.env));
-  both("GET", "accounts", (c) => G.searchAccounts(c.env, c.url));
-  both("GET", "profiles", (c) => G.listProfiles(c.env, c.url));
-  both("GET", "profiles/:id", (c) => G.getProfile(c.env, c.p.id!));
-  both("GET", "changes", (c) => G.listChanges(c.env));
-  both("POST", "changes/:id/cancel", (c, actor) => G.cancelChange(c.req, c.env, actor, c.p.id!));
+  // written out one by one: admin-writes.test.ts reads the routes from the source
+  const web = (h: (c: Ctx, actor: string) => Promise<Response>) => (c: Ctx) => h(c, c.user.email);
+  const computer = (h: (c: Ctx, actor: string) => Promise<Response>) => async (c: Ctx) => h(c, "device:" + (await T.requireAdminDevice(c.env, c.dev)));
+  const listGroups: (c: Ctx, actor: string) => Promise<Response> = (c) => G.listGroups(c.env, c.url);
+  add("GET", `${A}/backup/groups`, "admin", web(listGroups));
+  add("GET", "/api/admin/backup/groups", "device", computer(listGroups));
+  const getGroup: (c: Ctx, actor: string) => Promise<Response> = (c) => G.getGroup(c.env, c.p.id!);
+  add("GET", `${A}/backup/groups/:id`, "admin", web(getGroup));
+  add("GET", "/api/admin/backup/groups/:id", "device", computer(getGroup));
+  const members: (c: Ctx, actor: string) => Promise<Response> = (c) => G.listMembers(c.env, c.url, c.p.id!);
+  add("GET", `${A}/backup/groups/:id/members`, "admin", web(members));
+  add("GET", "/api/admin/backup/groups/:id/members", "device", computer(members));
+  const setMembers: (c: Ctx, actor: string) => Promise<Response> = (c, actor) => G.changeMembers(c.req, c.env, actor, c.p.id!);
+  add("POST", `${A}/backup/groups/:id/members`, "admin", web(setMembers));
+  add("POST", "/api/admin/backup/groups/:id/members", "device", computer(setMembers));
+  const preview: (c: Ctx, actor: string) => Promise<Response> = (c) => G.preview(c.req, c.env);
+  add("POST", `${A}/backup/preview`, "admin", web(preview));
+  add("POST", "/api/admin/backup/preview", "device", computer(preview));
+  const accounts: (c: Ctx, actor: string) => Promise<Response> = (c) => G.searchAccounts(c.env, c.url);
+  add("GET", `${A}/backup/accounts`, "admin", web(accounts));
+  add("GET", "/api/admin/backup/accounts", "device", computer(accounts));
+  const profiles: (c: Ctx, actor: string) => Promise<Response> = (c) => G.listProfiles(c.env, c.url);
+  add("GET", `${A}/backup/profiles`, "admin", web(profiles));
+  add("GET", "/api/admin/backup/profiles", "device", computer(profiles));
+  const profile: (c: Ctx, actor: string) => Promise<Response> = (c) => G.getProfile(c.env, c.p.id!);
+  add("GET", `${A}/backup/profiles/:id`, "admin", web(profile));
+  add("GET", "/api/admin/backup/profiles/:id", "device", computer(profile));
+  const changes: (c: Ctx, actor: string) => Promise<Response> = (c) => G.listChanges(c.env);
+  add("GET", `${A}/backup/changes`, "admin", web(changes));
+  add("GET", "/api/admin/backup/changes", "device", computer(changes));
+  const cancel: (c: Ctx, actor: string) => Promise<Response> = (c, actor) => G.cancelChange(c.req, c.env, actor, c.p.id!);
+  add("POST", `${A}/backup/changes/:id/cancel`, "admin", web(cancel));
+  add("POST", "/api/admin/backup/changes/:id/cancel", "device", computer(cancel));
 }

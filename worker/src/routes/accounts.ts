@@ -23,7 +23,7 @@ export function register(add: Add): void {
   add("POST", `${A}/accounts/:id/identities`, "admin", (c) => Acc.attachIdentity(c.req, c.env, c.user, c.p.id!));
   add("DELETE", `${A}/accounts/:id/identities/:email`, "admin", (c) => Acc.detachIdentity(c.env, c.user, c.p.id!, c.p.email!));
   add("PUT", `${A}/accounts/:id/quota`, "admin", (c) => Acc.setQuota(c.req, c.env, c.user, c.p.id!));
-  add("POST", `${A}/accounts/:id/keys/:kid/verifier/reset`, "admin", (c) => K.resetKeyVerifier(c.req, c.env, c.user.email, c.p.id!, c.p.kid!));
+  add("POST", `${A}/accounts/:id/keys/:kid/verifier/reset`, "admin", (c) => K.resetKeyVerifier(c.req, c.env, c.user, c.p.id!, c.p.kid!));
   add("POST", `${A}/accounts/:id/merge`, "admin", (c) => Acc.mergeAccounts(c.req, c.env, c.user, c.p.id!));
   add("GET", `${A}/signups`, "admin", (c) => Sign.listSignups(c.env, c.url));
   add("POST", `${A}/signups/:email/approve`, "admin", (c) => Sign.approveSignup(c.req, c.env, c.user, c.p.email!));

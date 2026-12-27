@@ -1,7 +1,8 @@
 // Administration of computers: the list, one computer, revoking, blocking (DESIGN section 99).
 // Every function here is called by the website's route and by the CLI's route; the route checks that the caller is an
 // administrator. No answer, audit line or error carries a hardware hash.
-import { revokeDevice, type Actor } from "./auth";
+import { asAdmin } from "./admins";
+import { revokeStmts, type Actor } from "./auth";
 import {
   MATCHES,
   blockable,
@@ -18,7 +19,7 @@ import {
   type Match,
 } from "./hardware";
 import { cursorValues, foldSql, pageOf, parsePage, searchWords, type CursorType } from "./paging";
-import { HttpError, ULID_RE, auditStmt, bad, json, parseUlid, readJson, ulid } from "./util";
+import { HttpError, ULID_RE, auditIfChangedStmt, auditStmt, bad, json, parseUlid, readJson, ulid } from "./util";
 
 export const STALE_DAYS = 14;
 const MAX_SAME = 50;
@@ -361,7 +362,7 @@ export async function blockDevice(req: Request, env: Env, actor: Actor, did: str
     );
   }
   for (const t of revokeOnly) stmts.push(...cut(t.id), auditStmt(env, actor.label, "device.revoke", t.id, { account_id: t.account, by_admin: true }));
-  await env.DB.batch(stmts);
+  await asAdmin(env, actor, stmts);
   // only values that tell something can make another computer look like these
   await refreshMatches(env, targets.flatMap((t) => t.values.map((v) => v.hash).filter((h) => !t.common.has(h))), cur.keyId);
   return json({ ok: true, blocked: targets.map((t) => t.id), revoked_only: revokeOnly.map((t) => ({ id: t.id, name: t.name })) });
@@ -381,7 +382,7 @@ export async function unblockDevice(req: Request, env: Env, actor: Actor, did: s
   const values = (await valuesOf(env, [did], cur.keyId)).get(did) ?? [];
   const lifted = [...(await valuesOf(env, ids, cur.keyId)).values()].flat().map((v) => v.hash);
   const blockOf = "SELECT id FROM hardware_blocks WHERE device_id = ?1";
-  await env.DB.batch([
+  await asAdmin(env, actor, [
     bumpGen(env),
     ...ids.flatMap((id) => [
       env.DB.prepare(`DELETE FROM hardware_block_parts WHERE block_id IN (${blockOf})`).bind(id),
@@ -487,7 +488,7 @@ export async function allowRefused(env: Env, actor: Actor, rid: string): Promise
   const values = JSON.parse(r.parts) as HwValue[];
   const hits = refusals(await blocksSharing(env, values.map((v) => v.hash), cur.keyId), values);
   const now = Date.now();
-  await env.DB.batch([
+  await asAdmin(env, actor, [
     bumpGen(env),
     ...hits.flatMap(({ block }) => [
       env.DB.prepare("INSERT INTO hardware_exceptions (id, block_id, parts, made_by, made_at) SELECT ?1, id, ?3, ?4, ?5 FROM hardware_blocks WHERE id = ?2").bind(
@@ -508,7 +509,10 @@ export async function allowRefused(env: Env, actor: Actor, rid: string): Promise
 export async function adminRevokeDevice(env: Env, actor: Actor, did: string): Promise<Response> {
   parseUlid(did);
   const acc = await env.DB.prepare("SELECT account_id FROM devices WHERE id = ?1").bind(did).first<{ account_id: string | null }>();
-  if (!acc || !(await revokeDevice(env, did))) throw new HttpError(404, "device_not_found");
-  await auditStmt(env, actor.label, "device.revoke", did, { account_id: acc.account_id, by_admin: true }).run();
+  if (!acc) throw new HttpError(404, "device_not_found");
+  const [revoked, ...rest] = revokeStmts(env, did, Date.now());
+  // the line right after the statement whose changes() it looks at
+  const [r] = await asAdmin(env, actor, [revoked!, auditIfChangedStmt(env, actor.label, "device.revoke", did, { account_id: acc.account_id, by_admin: true }), ...rest]);
+  if ((r?.meta.changes ?? 0) === 0) throw new HttpError(404, "device_not_found");
   return json({ ok: true });
 }
