@@ -55,6 +55,8 @@ export interface DeviceInfo {
   /** when this device last finished a sync cycle (its own report) */
   last_sync_at?: number | null;
   revoked_at: number | null;
+  /** an administrator blocked it (0.13): it cannot be connected again */
+  blocked?: boolean;
   /** the agent version this computer reported on its last request (null: older than 0.11 or never) */
   agent_version?: string | null;
   agent_version_at?: number | null;
@@ -62,6 +64,10 @@ export interface DeviceInfo {
   too_old_to_sync?: boolean;
   /** key ids this device holds (may be absent from an older server) */
   key_ids?: string[];
+  /** when the computer itself last said which keys it has (null: never; absent from an older server) */
+  keys_reported_at?: number | null;
+  /** the keys it has shown to have itself; a copy sent to it (key_ids) does not show that it was taken into use */
+  proven_key_ids?: string[];
   has_wrapped_key: boolean;
   variants: VariantInfo[];
 }
@@ -95,6 +101,10 @@ export interface EnrollPreview {
   /** two letters, null when the server could not tell */
   country: string | null;
   fingerprint: string;
+  /** an administrator blocked this computer: it was turned away */
+  blocked?: boolean;
+  /** why blocks may not catch this one: they do not work now, or the computer sent nothing to check */
+  warning?: "blocks_off" | "no_hardware" | null;
 }
 export interface AccountSummary {
   id: string;
@@ -115,13 +125,13 @@ export interface KeyNeed {
 /** A key the server offered that this computer does not trust yet (DESIGN section 31). */
 export interface PendingKey {
   key_id: string;
-  /** key check code: the sharing computer shows the same one */
-  code: string;
   /** this computer trusts no key at all yet */
   first?: boolean;
 }
 export interface KeyReport {
   unconfirmed?: PendingKey[];
+  /** check codes of the keys held here, to be typed on another computer (local app) */
+  codes?: { key_id: string; code: string }[];
   /** why the server's primary key id was not adopted, or changed */
   primary_note?: string;
   held: string[];
@@ -174,21 +184,6 @@ export interface HistoryPage {
 }
 
 // ---- local mode ----
-/** Admin: which agent version the computers run (GET /app/api/admin/update-target). */
-export interface UpdateTargetState {
-  target: { version: string | null; rollback: boolean; source: "set" | "default"; stale: boolean };
-  /** what the two channels resolve to now */
-  channels: { main: string | null; beta: string | null };
-  /** the channel every computer follows, unless an administrator set another for its account */
-  server_channel: UpdateChannel;
-  /** the lock (null = none) */
-  stored: { version: string; rollback: boolean } | null;
-  default_version: string | null;
-  available: { version: string; plain: boolean; min_version: string | null; published_at: string | null }[];
-  devices_by_version: { version: string | null; count: number }[];
-  /** the minimum agent version for syncing changes (DESIGN section 58); absent on an older server */
-  commit_floor?: { main: string | null; beta: string | null; main_default: string | null; main_chosen: string | null; main_options: string[] };
-}
 export interface UpdateInfo {
   current: string;
   /** the version the server wants this computer to run, and what this computer does about it */
@@ -211,6 +206,8 @@ export interface UpdateInfo {
   error?: string;
 }
 export interface LocalStatus {
+  /** the synced profiles this computer has, known without the server */
+  linked_profiles?: { name: string; family: Family }[];
   mode: "local";
   version: string;
   commit?: string;
@@ -221,6 +218,8 @@ export interface LocalStatus {
   device_id: string;
   device_name: string;
   daemon_running: boolean;
+  /** when the background sync was last heard from (0 = never) */
+  daemon_seen_at?: number;
   /** the owner removed the background service on purpose (foxsync uninstall-service): foxsync does not start it by itself */
   service_optout?: boolean;
   /** first-run walkthrough step this device is at ("" = fully set up) */
@@ -233,7 +232,7 @@ export interface LocalStatus {
   /** synced profiles deleted on the server whose local profile was unlinked and kept (DESIGN section 24) */
   notices?: DeletedNotice[];
   /** keys the server offered that this computer does not trust yet (key pinning, DESIGN section 31) */
-  pending_keys?: { key_id: string; code: string }[];
+  pending_keys?: { key_id: string }[];
   /** the daemon was refused by a usage limit (plain-language message), until its next successful sync */
   quota?: { quota: string; limit: number; used: number; message: string; at: number; retry_at: number } | null;
   linked: number;
@@ -255,6 +254,8 @@ export interface OnboardInfo {
   fingerprint?: string;
   device_name?: string;
   message?: string;
+  /** denied because an administrator blocked this computer */
+  blocked?: boolean;
   /** keys the server offered while this computer waits for its first key; the owner confirms the check code */
   pending_keys?: PendingKey[];
 }
@@ -352,6 +353,9 @@ export interface Conflict {
   at: number;
   current: ValueView;
   other: ValueView;
+  /** who saved each side, when the history can tell */
+  current_from?: { by?: string; when?: number };
+  other_from?: { by?: string; when?: number };
   can_swap: boolean;
   note?: string;
   /** fingerprint of the whole value in use, to notice that it changed since it was shown */
@@ -460,67 +464,12 @@ export interface UiConfig {
 // ---- remote mode: session and admin ----
 export type SignupState = "none" | "pending" | "denied";
 export interface Session {
+  /** a denied sign-up: from when it can be asked again */
+  signup_retry_at?: number;
   email: string;
   account: { id: string; name: string; primary_key_id: string | null; has_key: boolean; disabled: boolean } | null;
   is_admin: boolean;
   signup: SignupState;
-}
-export interface AdminAccountRow {
-  id: string;
-  name: string;
-  primary_key_id: string | null;
-  disabled_at: number | null;
-  created_at: number;
-  identities: string[];
-  device_count: number;
-  profile_count: number;
-  bytes: number;
-  /** administrator override of the storage limit; null = the default */
-  quota_bytes?: number | null;
-  /** administrator override of the update channel for this account (testing); null = follow the server */
-  update_channel?: UpdateChannel | null;
-  last_seen_at: number | null;
-}
-export interface AdminAccount {
-  id: string;
-  name: string;
-  primary_key_id: string | null;
-  disabled_at: number | null;
-  created_at: number;
-  quota_bytes?: number | null;
-  update_channel?: UpdateChannel | null;
-  used_bytes?: number;
-  quota_default_bytes?: number;
-  identities: { email: string; created_at: number; last_login_at: number | null }[];
-  devices: { id: string; name: string; created_at: number; last_seen_at: number | null; revoked_at: number | null; agent_version?: string | null }[];
-  profiles: { id: string; name: string; key_id: string | null; created_at: number; deleted_at: number | null; /** a deleted one: when it is removed for good */ remove_at?: number | null }[];
-  keys: { key_id: string; created_at: number; /** how the check value was set: null = at creation; only 'votes' and 'accept' can be reset */ verifier_source?: "votes" | "accept" | null }[];
-}
-export interface SignupRequest {
-  email: string;
-  status: "pending" | "approved" | "denied";
-  created_at: number;
-  decided_at: number | null;
-  decided_by: string | null;
-}
-export interface AdminEntry {
-  email: string;
-  added_by: string | null;
-  added_at: number | null;
-  bootstrap: boolean;
-  removable: boolean;
-}
-export interface AuditEntry {
-  id: string;
-  at: number;
-  actor_email: string | null;
-  action: string;
-  target: string | null;
-  detail: unknown;
-}
-export interface AuditPage {
-  entries: AuditEntry[];
-  next_before: string | null;
 }
 
 // ---- 0.5.0: sync results, settings, profile management ----
@@ -660,60 +609,4 @@ export interface PurgeTrashResult {
   deleted: number;
   bytes: number;
   note?: string;
-}
-
-// ---- backup retention (admin, DESIGN section 34) ----
-export const RULE_KEYS = ["keep_last", "keep_hourly", "keep_daily", "keep_weekly", "keep_monthly", "keep_yearly"] as const;
-export type RuleKey = (typeof RULE_KEYS)[number];
-export type Rules = Record<RuleKey, number>;
-export type RuleOverride = Record<RuleKey, number | null>;
-export interface RetentionPolicy {
-  rules: Rules;
-  limit_bytes: number;
-}
-export interface RetentionOverride {
-  rules: RuleOverride;
-  limit_bytes: number | null;
-}
-export interface RetentionConfig {
-  default: RetentionPolicy;
-  /** false while nothing is stored: the built-in defaults are shown */
-  stored: boolean;
-  builtin: RetentionPolicy;
-  bounds: { max_rule: number; min_limit_bytes: number; max_limit_bytes: number };
-  accounts: { id: string; name: string; used_bytes: number; override: RetentionOverride }[];
-}
-/** what the form sends to the preview and save routes; a missing field of an override means inherit */
-export interface RetentionDraft {
-  default: { [K in RuleKey]: number } & { limit_bytes: number };
-  overrides: Record<string, Partial<Record<RuleKey, number | null>> & { limit_bytes?: number | null }>;
-}
-export interface RetentionPreviewAccount {
-  account_id: string;
-  name: string;
-  used_bytes: number;
-  projected_bytes: number;
-  head_bytes: number;
-  freed_bytes: number;
-  limit_bytes: number;
-  rules: Rules;
-  snapshots_now: number;
-  snapshots_after: number;
-  removed_by_rules: number;
-  removed_by_limit: number;
-  growth_bytes_per_day: number;
-  full_by: string | null;
-}
-export interface RetentionPreview {
-  generated_at: number;
-  accounts: RetentionPreviewAccount[];
-  totals: { snapshots_removed: number; freed_bytes: number };
-}
-export interface CleanupResult {
-  snapshots_removed: number;
-  removed_by_rules: number;
-  removed_by_limit: number;
-  blobs_deleted: number;
-  bytes_before: number;
-  bytes_after: number;
 }

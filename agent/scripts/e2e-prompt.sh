@@ -25,7 +25,7 @@ check "the warning goes to stderr (password manager)" grep -q 'password manager'
 check "recovery-key --key-id <id> prints just that key" bash -c "[ \"\$($FS recovery-key --key-id $KID 2>/dev/null | grep -c fsrk1)\" = 1 ]"
 check "recovery-key --key-id of an unknown id fails" bash -c "! $FS recovery-key --key-id 01ARZ3NDEKTSV4RRFFQ69G5FAV >/dev/null 2>&1"
 check "usage lists recovery-key" bash -c "$FS help | grep -q 'recovery-key \[--key-id'"
-check "enroll --if-needed on an enrolled device does nothing and succeeds" bash -c "$FS enroll --if-needed --server $SERVER | grep -q 'already enrolled'"
+check "enroll --if-needed on an enrolled device does nothing and succeeds" bash -c "$FS enroll --if-needed --server $SERVER | grep -q 'already connected'"
 # a second account, only to have a valid recovery key that does not belong to this one
 export FOXSYNC_HOME=$HOMEO; mkdir -p $HOMEO/.mozilla/firefox/o1.default
 printf '[Profile0]\nName=default\nIsRelative=1\nPath=o1.default\nDefault=1\n' > $HOMEO/.mozilla/firefox/profiles.ini

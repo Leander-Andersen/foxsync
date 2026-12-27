@@ -17,9 +17,9 @@ export FOXSYNC_HOME=$HOMEA
 echo "##### not enrolled: the daemon backs off quietly instead of failing"
 mkdir -p $SCR/fresh
 FOXSYNC_HOME=$SCR/fresh $FS daemon --tick 1s 2> $SCR/fresh.log & FP=$!
-wait_for 10 grep -q "not enrolled yet" $SCR/fresh.log; sleep 1.5; kill -TERM $FP; wait $FP; rc=$?
+wait_for 10 grep -q "not connected yet" $SCR/fresh.log; sleep 1.5; kill -TERM $FP; wait $FP; rc=$?
 check "unenrolled daemon exits 0 on SIGTERM" test $rc -eq 0
-check "...and logged that it is waiting, without errors" bash -c "grep -q 'not enrolled yet' $SCR/fresh.log && ! grep -q 'level=error' $SCR/fresh.log"
+check "...and logged that it is waiting, without errors" bash -c "grep -q 'not connected yet' $SCR/fresh.log && ! grep -q 'level=error' $SCR/fresh.log"
 
 echo "##### start the daemon on A (push every 2s while open, poll every 1s)"
 PATH=$SCR/bin:$PATH $FS daemon --tick 1s --push-every 2s --poll-every 1s 2> $LOG & DPID=$!

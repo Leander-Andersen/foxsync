@@ -34,7 +34,7 @@ func (e *Engine) LogicalMappings(sel string) ([]state.Mapping, error) {
 	}
 	ms, err := e.Mappings(sel)
 	if err != nil {
-		return nil, fmt.Errorf("no linked profile matches %q", sel)
+		return nil, fmt.Errorf("no synced profile matches %q", sel)
 	}
 	for _, m := range e.Cfg.Mappings {
 		if m.LogicalID == ms[0].LogicalID {
@@ -104,7 +104,8 @@ func (e *Engine) PickRoot(family, override string) (string, error) {
 		cs = append(cs, cand{r.Path, fi.ModTime().UnixNano(), sandboxed(r.Path)})
 	}
 	if len(cs) == 0 {
-		return "", fmt.Errorf("no %s profile root with a profiles.ini was found; start %s once, or pass --root <dir>", family, family)
+		name := strings.ToUpper(family[:1]) + family[1:]
+		return "", fmt.Errorf("%s has not been used on this computer yet. Open it once, close it, then try again", name)
 	}
 	sort.SliceStable(cs, func(i, j int) bool {
 		if cs[i].sb != cs[j].sb {

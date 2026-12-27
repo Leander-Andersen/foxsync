@@ -46,7 +46,7 @@ check "B's old identity now belongs to account A" test "$(app_api $USER_B GET /a
 echo "##### 4. A's device reports B's profile as needing a key; it is skipped, not an error"
 export FOXSYNC_HOME=$HOMEA
 $FS status | sc | tee $SCR/statusA.out
-check "status says 1 profile needs a key and names the key id" bash -c "grep -q '1 profile(s) need a key this device does not have' $SCR/statusA.out && grep -q $KEY_B $SCR/statusA.out"
+check "status says 1 profile needs a key and names the key id" bash -c "grep -q '1 profile(s) need a key this computer does not have' $SCR/statusA.out && grep -q $KEY_B $SCR/statusA.out"
 mkprofile $HOMEA .mozilla/firefox bprof.default  # a second local profile, to be linked to B's profile
 printf '[Profile0]\nName=default\nIsRelative=1\nPath=aaa111.default\nDefault=1\n\n[Profile1]\nName=bprof\nIsRelative=1\nPath=bprof.default\n' > $HOMEA/.mozilla/firefox/profiles.ini
 check "linking A's device to B's profile works without the key" bash -c "FOXSYNC_HOME=$HOMEA $FS link bprof.default --to $LID_B"
@@ -59,7 +59,7 @@ check "new profiles on A's device use A's key (the primary), still fine" bash -c
 echo "##### 4b. the daemon skips it with exactly one log line per profile"
 FOXSYNC_HOME=$HOMEA $FS daemon --tick 1s --poll-every 1s > $SCR/daemonA.log 2>&1 & DPID=$!
 wait_for 15 grep -q "profile skipped" $SCR/daemonA.log; sleep 3; kill -TERM $DPID; wait $DPID 2>/dev/null
-check "daemon logged the missing key once" test "$(grep -c 'profile skipped: this device does not have its encryption key' $SCR/daemonA.log)" = 1
+check "daemon logged the missing key once" test "$(grep -c 'profile skipped: this computer does not have its encryption key' $SCR/daemonA.log)" = 1
 check "...and did not log errors in a loop" bash -c "! grep -q 'level=error' $SCR/daemonA.log && [ \$(grep -c 'failed' $SCR/daemonA.log) -le 1 ]"
 
 echo "##### 5. B's device (now in account A) shares B's key to A's device"
@@ -73,11 +73,11 @@ CODE_B=$(grep -o "key check code for $KEY_B: [A-Z2-7-]*" $SCR/shareBA.out | awk 
 check "the share printed the key's check code" test -n "$CODE_B"
 export FOXSYNC_HOME=$HOMEA
 check "A's device does NOT use the shared key before it is confirmed (it holds 1 of 2)" bash -c "$FS status | grep -q 'holds 1 of 2'"
-check "A's device lists it as unconfirmed with the code the sharer printed" bash -c "$FS key pending | grep -q 'key $KEY_B   check code $CODE_B'"
+check "A's device lists it as unconfirmed, without showing the code" bash -c "$FS key pending | grep -q 'key $KEY_B' && ! $FS key pending | grep -q '$CODE_B'"
 check "a wrong code is refused" bash -c "! $FS key confirm AAAA-AAAA >/dev/null 2>&1"
 check "typing the code the sharer showed confirms it" bash -c "$FS key confirm $CODE_B | grep -q 'confirmed'"
 export FOXSYNC_HOME=$HOMEB
-check "sharing twice is not an error that breaks anything (nothing left to share)" bash -c "FOXSYNC_HOME=$HOMEB $FS share-key | grep -q 'no device\\|$DEV_B'"
+check "sharing twice is not an error that breaks anything (nothing left to share)" bash -c "FOXSYNC_HOME=$HOMEB $FS share-key | grep -q 'no computer\\|$DEV_B'"
 export FOXSYNC_HOME=$HOMEA
 $FS status | sc | tee $SCR/statusA2.out
 check "A's device no longer reports a missing key (picked up without restart/enroll)" bash -c "! grep -q 'need a key' $SCR/statusA2.out && grep -q 'holds 2 of 2' $SCR/statusA2.out"

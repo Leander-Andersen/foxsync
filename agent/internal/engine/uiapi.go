@@ -190,6 +190,9 @@ type ConflictView struct {
 	// CurrentHash is a fingerprint of the whole value in use (Current.Text is cut short): an entry whose value in use
 	// changed since it was shown is not resolved by "resolve all".
 	CurrentHash string `json:"current_hash,omitempty"`
+	// Who saved each side, when known (ConflictSources).
+	CurrentFrom Source `json:"current_from"`
+	OtherFrom   Source `json:"other_from"`
 }
 
 func conflictID(layer string, c snapshot.ConflictEntry) string {

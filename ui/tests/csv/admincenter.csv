@@ -1,0 +1,3 @@
+User principal name,Display name,Block credential
+bo@example.org,Bo Example,False
+blocked@example.org,Blocked Example,True

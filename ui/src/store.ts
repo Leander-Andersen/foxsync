@@ -182,6 +182,32 @@ export function useToasts(): Toast[] {
   return toasts;
 }
 
+// ---- a page that asks before it is left ----
+let leaveGuard: ((to: string) => boolean) | null = null;
+let guardedAt = "";
+const pathOf = (hash: string) => hash.split("?")[0];
+/**
+ * While set, going to another page first asks `may` (false: stay, and `may` shows its question). Only changes of the
+ * address inside this app: closing or reloading the tab does not pass here.
+ */
+export function guardLeave(may: ((to: string) => boolean) | null): void {
+  leaveGuard = may;
+  if (may) guardedAt = location.hash;
+}
+// registered when this module loads, so before any page listens: a refused change reaches nobody
+if (typeof addEventListener === "function")
+  addEventListener("hashchange", (e) => {
+    if (!leaveGuard) return;
+    const to = location.hash;
+    if (pathOf(to) === pathOf(guardedAt)) {
+      guardedAt = to;
+      return;
+    }
+    if (leaveGuard(to)) return;
+    e.stopImmediatePropagation();
+    history.pushState(null, "", guardedAt);
+  });
+
 // ---- hash router ----
 export interface Route {
   path: string;
@@ -190,9 +216,10 @@ export interface Route {
 }
 export function parseHash(): Route {
   const raw = location.hash.replace(/^#/, "") || "/";
-  const [p, q] = raw.split("?");
-  const path = p!.startsWith("/") ? p! : "/" + p;
-  return { path, parts: path.split("/").filter(Boolean), query: new URLSearchParams(q ?? "") };
+  const at = raw.indexOf("?");
+  const p = at < 0 ? raw : raw.slice(0, at);
+  const path = p.startsWith("/") ? p : "/" + p;
+  return { path, parts: path.split("/").filter(Boolean), query: new URLSearchParams(at < 0 ? "" : raw.slice(at + 1)) };
 }
 export function useRoute(): Route {
   const [r, set] = useState<Route>(parseHash());
@@ -202,6 +229,19 @@ export function useRoute(): Route {
     return () => removeEventListener("hashchange", f);
   }, []);
   return r;
+}
+/**
+ * Keeps search text and filters in the address (`#/admin/accounts?q=ann`), so back and reload keep them. An empty value
+ * leaves the address. The current history entry is replaced: typing does not fill the back button.
+ */
+export function setQuery(values: Record<string, string | null | undefined>): void {
+  const { path, query } = parseHash();
+  for (const [k, v] of Object.entries(values)) {
+    if (v) query.set(k, v);
+    else query.delete(k);
+  }
+  const q = query.toString();
+  location.replace("#" + path + (q ? "?" + q : ""));
 }
 export const go = (path: string) => {
   location.hash = path;

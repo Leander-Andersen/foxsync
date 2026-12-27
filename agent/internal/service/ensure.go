@@ -18,7 +18,7 @@ import (
 // What Ensure did (for logs and tests).
 const (
 	ActionRunning      = "running"        // the daemon already holds its lock: nothing to do
-	ActionNotEnrolled  = "not enrolled"   // nothing to sync yet
+	ActionNotEnrolled  = "not connected"  // nothing to sync yet
 	ActionPaused       = "paused"         // the owner paused this computer: respected
 	ActionOptedOut     = "opted out"      // the owner removed the service on purpose
 	ActionStartedUnit  = "started unit"   // systemctl --user start foxsync.service

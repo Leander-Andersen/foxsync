@@ -1,25 +1,28 @@
 import { useState } from "preact/hooks";
 import { STALE_DAYS, missingKeys, variantState } from "../derive";
 import { clock, plural } from "../format";
-import { backend, refresh, useOverview } from "../store";
+import { backend, isLocal, local, refresh, useAsync, useOverview } from "../store";
 import { Chip, Empty, IconChevron, PageHead, Pill, RefreshBar, Time } from "../ui";
 import { KeyId } from "./Account";
-import { RevokeDialog } from "./Devices";
+import { RenameDialog, RevokeDialog, WaitingCode } from "./Devices";
 import { VariantState } from "./Overview";
 
 /** One computer of the account: when it was last seen and synced, its keys, and the profiles it reports. */
 export function Device({ id }: { id: string }) {
   const { data: ov, loading, updatedAt } = useOverview();
   const [revoking, setRevoking] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const st = useAsync(async () => (isLocal() ? local().status() : null), []);
+  const keys = useAsync(async () => (isLocal() ? local().keys() : null), []);
   if (!ov) return null;
   const d = ov.devices.find((x) => x.id === id);
   if (!d)
     return (
       <>
-        <PageHead title="Device not found" crumbs={[{ label: "Devices", href: "#/devices" }, { label: "Device not found" }]} />
-        <Empty title="No such device">
+        <PageHead title="Computer not found" crumbs={[{ label: "Computers", href: "#/devices" }, { label: "Computer not found" }]} />
+        <Empty title="No such computer">
           <p>
-            It may have been removed, or this link is from another account. <a href="#/devices">Back to devices</a>.
+            It may have been removed, or this link is from another account. <a href="#/devices">Back to computers</a>.
           </p>
         </Empty>
       </>
@@ -33,23 +36,30 @@ export function Device({ id }: { id: string }) {
     <>
       <PageHead
         title={d.name}
-        crumbs={[{ label: "Devices", href: "#/devices" }, { label: d.name }]}
+        crumbs={[{ label: "Computers", href: "#/devices" }, { label: d.name }]}
         sub={
           <>
             Id <code>{d.id}</code>
           </>
         }
       >
-        {d.revoked_at ? <Pill level="neutral">Revoked</Pill> : stale ? <Pill level="warn">Not seen for {STALE_DAYS}+ days</Pill> : <span class="muted small">Active</span>}
+        {d.blocked ? <Pill level="bad">Blocked by an administrator</Pill> : d.revoked_at ? <Pill level="neutral">Removed</Pill> : stale ? <Pill level="warn">Not seen for {STALE_DAYS}+ days</Pill> : <span class="muted small">Active</span>}
         <RefreshBar onRefresh={() => refresh()} loading={loading} updatedAt={updatedAt} />
+        {d.id === st.data?.device_id && <Pill level="info">This computer</Pill>}
+        {!d.revoked_at && (
+          <button class="btn" data-testid="device-rename" onClick={() => setRenaming(true)}>
+            Rename…
+          </button>
+        )}
         {backend.canAdmin && !d.revoked_at && (
           <button class="btn danger" data-testid="device-revoke" onClick={() => setRevoking(true)}>
-            Revoke…
+            Remove…
           </button>
         )}
       </PageHead>
       <section class="block" aria-label="Details">
         <div class="card pad">
+          <WaitingCode d={d} codes={keys.data?.codes} self={d.id === st.data?.device_id} />
           <dl class="kv">
             <dt>Added</dt>
             <dd>
@@ -79,7 +89,7 @@ export function Device({ id }: { id: string }) {
                     <KeyId key={k} id={k} />
                   ))}
                   <div class="muted small">
-                    Share the key from <a href="#/devices">Devices</a> on a computer that has it.
+                    Share the key from <a href="#/devices">Computers</a> on a computer that has it.
                   </div>
                 </>
               )}
@@ -88,9 +98,9 @@ export function Device({ id }: { id: string }) {
         </div>
       </section>
       {vs.length > 0 && (
-      <section class="block" aria-label="Profiles on this device">
+      <section class="block" aria-label="Profiles on this computer">
         <header>
-          <h2>Profiles on this device</h2>
+          <h2>Profiles on this computer</h2>
           <span class="sub">{plural(vs.length, "browser profile")} reported</span>
         </header>
         {(
@@ -119,7 +129,7 @@ export function Device({ id }: { id: string }) {
                     <td data-label="Local name">{v.local_name}</td>
                     <td data-label="State">
                       <div class="row" style="gap:var(--s2)">
-                        <VariantState r={{ device: d, v, state: variantState(v) }} />
+                        <VariantState r={{ device: d, v, state: variantState(v, ov.profiles.filter((p) => p.id === v.profile_id).map((profile) => ({ device: d.id, profile }))[0]) }} />
                       </div>
                     </td>
                     <td class="chev-cell">
@@ -133,6 +143,7 @@ export function Device({ id }: { id: string }) {
         )}
       </section>
       )}
+      {renaming && <RenameDialog d={d} onClose={() => setRenaming(false)} />}
       {revoking && <RevokeDialog d={d} onClose={() => setRevoking(false)} onDone={() => (location.hash = "#/devices")} />}
     </>
   );

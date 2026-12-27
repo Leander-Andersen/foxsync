@@ -85,10 +85,10 @@ await step("clicking the link opens the web approval page with the code filled i
   const href = pop.url();
   await pop.close();
   await web.goto(href);
-  await web.getByRole("button", { name: "Approve", exact: true }).waitFor();
+  await web.getByRole("button", { name: /^Yes, connect it( to my account)?$/ }).waitFor();
   await snap(web, "d1-2-web-approval-page");
-  await web.getByRole("button", { name: "Approve", exact: true }).click();
-  await web.getByText("can now finish enrolling").waitFor();
+  await web.getByRole("button", { name: /^Yes, connect it( to my account)?$/ }).click();
+  await web.getByText(/is connected\./).waitFor();
   return true;
 });
 let recovery = "";
@@ -96,7 +96,7 @@ await step("first device: the recovery key is shown, Continue needs the confirma
   await p1.getByTestId("recovery-key").waitFor();
   recovery = (await p1.getByTestId("recovery-key").innerText()).trim();
   await snap(p1, "d1-3-recovery-key");
-  const btn = p1.getByRole("button", { name: /I've saved it/ });
+  const btn = p1.getByRole("button", { name: "Continue", exact: true });
   if (!(await btn.isDisabled())) throw new Error("Continue was enabled before the confirmation");
   return /^fsrk1[a-z0-9-]{20,}$/.test(recovery) || (console.log("    key looks like: " + recovery.slice(0, 12) + "..." + recovery.length), false);
 });
@@ -111,7 +111,7 @@ await step("reloading the page keeps showing the same recovery key (not lost bef
 });
 await step("confirm and continue to the profile list", async () => {
   await p1.getByLabel("I have saved my recovery key somewhere safe").check();
-  await p1.getByRole("button", { name: /I've saved it/ }).click();
+  await p1.getByRole("button", { name: "Continue", exact: true }).click();
   await p1.getByRole("heading", { name: "Choose what to sync" }).waitFor();
   return true;
 });
@@ -123,7 +123,7 @@ await step("profiles step lists the Firefox profile and the Profile Group by its
 });
 await step("rename, tick both, Start syncing uploads them and shows Done", async () => {
   const row = p1.locator("li", { has: p1.getByLabel("Sync default-release") });
-  await row.getByLabel("Name of the synced profile").fill("Wiz main");
+  await row.getByLabel("Name in foxsync").fill("Wiz main");
   const row2 = p1.locator("li", { has: p1.getByLabel("Sync Work group") });
   if (!(await row2.getByLabel("Sync Work group").isChecked())) throw new Error("profiles should default to ticked on the first device");
   await p1.getByRole("button", { name: "Start syncing" }).click();
@@ -221,24 +221,23 @@ await step("share the key from device 1: wrong fingerprint is refused, the right
   await p1.getByTestId("key-request").getByRole("link", { name: /Share key/ }).click();
   await p1.getByRole("button", { name: /Share key…/ }).first().click();
   const dlg = p1.getByRole("dialog");
-  const input = dlg.getByLabel(/Key fingerprint shown on/);
+  const input = dlg.getByLabel(/Code shown on/);
   await input.fill("AAAA-AAAA-AAAA-AAAA");
   if (!(await dlg.getByRole("button", { name: "Share key", exact: true }).isDisabled())) throw new Error("a wrong fingerprint enabled the button");
   await input.fill(fp);
   await snap(p1, "d1-8-share-key-dialog");
   await dlg.getByRole("button", { name: "Share key", exact: true }).click();
-  await p1.getByText(/can now decrypt your profiles/).first().waitFor();
+  await p1.getByText(/The key was sent to/).first().waitFor();
   shareCode = (await p1.getByTestId("share-codes").locator("code").first().innerText()).trim();
   return /^[A-Z2-7]{4}-[A-Z2-7]{4}$/.test(shareCode);
 });
 await step("device 2 does NOT trust the key until the check code is typed: wrong code refused, right code accepted", async () => {
   await p2.getByTestId("offer-input").waitFor({ timeout: 60_000 });
-  const own = (await p2.getByTestId("offer-code").innerText()).trim();
-  if (own !== shareCode) throw new Error("the codes differ: " + own + " vs " + shareCode);
+  if ((await p2.locator("body").innerText()).includes(shareCode)) throw new Error("the new computer shows the code that has to be typed on it");
   await snap(p2, "d2-2b-confirm-key-code");
   await p2.getByTestId("offer-input").fill("AAAA-AAAA");
   await p2.getByTestId("offer-confirm").click();
-  await p2.getByText(/does not match any key/).first().waitFor();
+  await p2.getByText(/not the code on your other computer/).first().waitFor();
   await p2.getByTestId("offer-input").fill(shareCode);
   await p2.getByTestId("offer-confirm").click();
   return true;
@@ -249,10 +248,10 @@ await step("device 2 moves to the profile list once the key is confirmed", async
   return true;
 });
 await step("device 2 joins the synced profile (its files are replaced, backup first) and shows Done", async () => {
-  const row = p2.locator("li", { has: p2.getByLabel("Sync default") });
-  await row.getByLabel("Sync default").check();
-  await row.getByLabel("How to sync this profile").selectOption("existing");
-  await row.getByLabel("Synced profile to join").selectOption({ label: "Wiz main" });
+  const wiz = p2.getByRole("group", { name: "Wiz main" });
+  if (!(await wiz.getByLabel(/Add it as a separate Firefox profile/).isChecked())) throw new Error("a profile of its own is not chosen beforehand");
+  await wiz.getByLabel(/Put it into the Firefox I use here/).check();
+  await p2.getByRole("group", { name: "Work group" }).getByLabel("Not on this computer").check();
   await snap(p2, "d2-4-join-existing");
   await p2.getByRole("button", { name: "Start syncing" }).click();
   await p2.getByRole("heading", { name: "You're all set" }).waitFor({ timeout: 90_000 });
@@ -317,10 +316,10 @@ await step("the right key, typed without dashes, in capitals, with spaces around
   return true;
 });
 await step("device 3 joins the synced profile and ends up with device 1's marker pref", async () => {
-  const row = p3.locator("li", { has: p3.getByLabel("Sync default") });
-  await row.getByLabel("Sync default").check();
-  await row.getByLabel("How to sync this profile").selectOption("existing");
-  await row.getByLabel("Synced profile to join").selectOption({ label: "Wiz main" });
+  const wiz = p3.getByRole("group", { name: "Wiz main" });
+  if (!(await wiz.getByLabel(/Add it as a separate Firefox profile/).isChecked())) throw new Error("a profile of its own is not chosen beforehand");
+  await wiz.getByLabel(/Put it into the Firefox I use here/).check();
+  await p3.getByRole("group", { name: "Work group" }).getByLabel("Not on this computer").check();
   await p3.getByRole("button", { name: "Start syncing" }).click();
   await p3.getByRole("heading", { name: "You're all set" }).waitFor({ timeout: 90_000 });
   await snap(p3, "rk-8-device3-done");
@@ -342,36 +341,34 @@ await step("device 5: approve, unlock with the recovery key, reach the profile s
   await p5.getByRole("heading", { name: "Choose what to sync" }).waitFor({ timeout: 60_000 });
   return true;
 });
-await step("the synced profiles are offered for Firefox and Waterfox, ticked by default (no profile with data here)", async () => {
+await step("each synced profile is offered with a profile of its own chosen beforehand", async () => {
   await p5.getByTestId("setup-remote").waitFor();
   await snap(p5, "d5-1-synced-profiles");
-  for (const l of ["Add Wiz main to Firefox", "Add Wiz main to Waterfox", "Add Work group to Firefox", "Add Work group to Waterfox"])
-    if (!(await p5.getByLabel(l).isChecked())) throw new Error(l + " is not ticked");
+  for (const [name, family] of [["Wiz main", "Firefox"], ["Work group", "Waterfox"]])
+    if (!(await p5.getByRole("group", { name }).getByLabel(`Add it as a separate ${family} profile`).isChecked())) throw new Error(name + " is not chosen beforehand");
   return true;
 });
-await step("Start syncing creates Wiz main in both browsers, filled from the server", async () => {
-  await p5.getByLabel("Add Work group to Firefox").uncheck();
-  await p5.getByLabel("Add Work group to Waterfox").uncheck();
+await step("Start syncing creates Wiz main as a profile of its own, filled from the server", async () => {
+  await p5.getByRole("group", { name: "Work group" }).getByLabel("Not on this computer").check();
   await p5.getByRole("button", { name: "Start syncing" }).click();
   // 0.11.0: the adds run in the background: the walkthrough moves on at once and the queue shows the progress
   await p5.getByRole("heading", { name: "You're all set" }).waitFor({ timeout: 120_000 });
   await p5.getByTestId("queue").waitFor();
   if (!(await p5.getByRole("button", { name: "Open foxsync" }).isEnabled())) throw new Error("the walkthrough is blocked while profiles are added");
   await snap(p5, "d5-2-done");
-  await p5.locator('[data-testid="queue-item"]').nth(1).waitFor();
+  await p5.locator('[data-testid="queue-item"]').first().waitFor();
   await p5.locator('[data-testid="queue-item"]:not([data-state="done"])').first().waitFor({ state: "detached", timeout: 90_000 });
   const cfg = JSON.parse(fs.readFileSync(path.join(HOME5, ".config/foxsync/config.json"), "utf8"));
   const ms = cfg.mappings.filter((m) => m.logical_name === "Wiz main");
-  const ff = ms.find((m) => m.family === "firefox"), wf = ms.find((m) => m.family === "waterfox");
-  if (!ff || !wf) throw new Error("mappings: " + JSON.stringify(cfg.mappings.map((m) => [m.family, m.logical_name])));
+  const ff = ms.find((m) => m.family === "firefox");
+  if (!ff) throw new Error("mappings: " + JSON.stringify(cfg.mappings.map((m) => [m.family, m.logical_name])));
   if (!fs.readFileSync(path.join(ff.path, "prefs.js"), "utf8").includes("from-device-1")) throw new Error("firefox copy lacks the marker pref");
-  if (!fs.readFileSync(path.join(wf.path, "prefs.js"), "utf8").includes("from-device-1")) throw new Error("waterfox copy lacks the shared marker pref");
   if (cfg.mappings.some((m) => m.logical_name === "Work group")) throw new Error("Work group was linked although unticked");
   return true;
 });
 await step("a synced profile with nothing linked here: Add to Waterfox on its page works", async () => {
   await p5.getByRole("button", { name: "Open foxsync" }).click();
-  await p5.locator("article", { hasText: "Work group" }).locator("a.stretch").click();
+  await p5.locator("article", { hasText: "Work group" }).locator("h3 a").click();
   await p5.getByRole("heading", { level: 1, name: "Work group" }).waitFor();
   await p5.getByTestId("add-waterfox").click();
   const dlg = p5.locator("dialog[open]");
@@ -397,7 +394,7 @@ await step("a one-time link pasted into a tab that already shows foxsync signs t
   await tab.goto(new URL(URL5).origin + "/"); // no code: this tab cannot talk to foxsync
   await tab.getByText("Cannot talk to foxsync").waitFor();
   await tab.evaluate((u) => { location.href = u; }, await launch(URL5)); // same page, other fragment: what a paste does
-  await tab.getByRole("link", { name: "Overview" }).waitFor({ timeout: 10_000 });
+  await tab.getByRole("link", { name: "Profiles", exact: true }).first().waitFor({ timeout: 10_000 });
   return true;
 });
 const before5 = cfg5();
@@ -426,7 +423,7 @@ await step("revoked: the overview says so and has the button; the new code works
   if ((await approve((await p5.getByTestId("approve-code").innerText()).trim())) !== 200) throw new Error("approve failed");
   await p5.getByRole("heading", { name: "You're all set" }).waitFor();
   await p5.getByRole("button", { name: "Open foxsync" }).click();
-  await p5.getByRole("link", { name: "Overview" }).first().click();
+  await p5.getByRole("link", { name: "Profiles", exact: true }).first().click();
   await p5.locator("article", { hasText: "Wiz main" }).waitFor({ timeout: 10_000 });
   await p5.getByText("This computer was removed, or was off for more than half a year").waitFor({ state: "detached" });
   return true;
@@ -444,7 +441,7 @@ await step("connected again: a new device with the same profiles and keys, which
 await step("a computer that is accepted cannot be connected again by mistake", async () => {
   const id = cfg5().device_id;
   const r = run5("enroll");
-  return r.status !== 0 && /already enrolled/.test(r.stderr + r.stdout) && cfg5().device_id === id;
+  return r.status !== 0 && /already connected/.test(r.stderr + r.stdout) && cfg5().device_id === id;
 });
 await step("revoked again: `foxsync enroll` without any option connects it again", async () => {
   const id = cfg5().device_id;

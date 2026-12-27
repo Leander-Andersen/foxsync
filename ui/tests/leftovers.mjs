@@ -157,9 +157,9 @@ await step("the waiting step says how long the code is valid, as the server does
 await step("Connect again, denied: Go back returns to the key step", async () => {
   await p.getByTestId("wrong-account").click();
   await deny(await code(p));
-  await heading(p, "The request was denied");
+  await heading(p, "The request was refused");
   await p.reload();
-  await heading(p, "The request was denied");
+  await heading(p, "The request was refused");
   await p.getByTestId("go-back").click();
   await p.getByTestId("choice-recovery").waitFor();
 });
@@ -197,7 +197,7 @@ await step("a paused computer is resumed with a button on its Settings page", as
   const s = await open("work", "/settings");
   await s.getByTestId("paused-settings").getByRole("button", { name: "Resume" }).click();
   await s.getByTestId("paused-settings").waitFor({ state: "detached" });
-  await s.getByRole("link", { name: "Overview", exact: true }).first().click();
+  await s.getByRole("link", { name: "Profiles", exact: true }).first().click();
   await s.getByRole("link", { name: "Settings", exact: true }).first().click();
   await s.getByTestId("group-this").waitFor();
   expect((await s.getByTestId("paused-settings").count()) === 0, "still shown as paused");
@@ -207,7 +207,7 @@ site.setDefaultTimeout(20_000);
 pages.push(site);
 await step("the website says where a computer's settings are, without foxsync ui", async () => {
   await site.goto(SERVER + "/app/#/settings");
-  await site.getByText("syncing that was paused there is resumed there: open foxsync from the application menu").waitFor();
+  await site.getByText("a pause made on it, uninstalling) is in foxsync on that computer: open foxsync").waitFor();
   expect(!(await site.locator("body").innerText()).includes("foxsync ui"), "names foxsync ui");
 });
 await step("a name from the address is cut between characters, not through an emoji", async () => {
@@ -235,7 +235,8 @@ await step("the server wants a newer version: Settings has the Install the overv
 await step("a page left open after foxsync ended says how to open it again", async () => {
   const s = await open("work");
   await s.getByRole("link", { name: "Settings", exact: true }).first().waitFor();
-  await s.getByRole("button", { name: /Refresh/ }).first().waitFor(); // the overview has loaded: under load it comes after the menu
+  // the overview must have loaded: the menu is there before it, and a page whose program ends first has no Refresh
+  await s.getByTestId("refresh").first().waitFor();
   const pid = JSON.parse(fs.readFileSync(path.join(home("work"), ".local/share/foxsync/ui-session.json"), "utf8")).pid;
   process.kill(pid, "SIGTERM"); // the server this run started
   await sleep(1000);

@@ -80,6 +80,13 @@ func (e *Engine) BuildVariantReports(ctx context.Context) []api.VariantReport {
 				r.PendingRemote = true
 			}
 		}
+		// A copy that was already like the others uploads and applies nothing, ever; a round that went through is what
+		// says it has caught up (else the server would show it as never synced).
+		if r.LastPushAt == nil && r.LastApplyAt == nil && !r.PendingRemote && len(heads) > 0 {
+			if t := e.St.Time("sync", m.Key()); t > 0 {
+				r.LastApplyAt = &t
+			}
+		}
 		r.Conflicts = e.conflictCount(ctx, m, heads)
 		if g, ok := guards[m.Path]; ok {
 			r.Guard = &api.GuardState{Flagged: true, OpenedBy: g.Seen, Restored: g.Restored}

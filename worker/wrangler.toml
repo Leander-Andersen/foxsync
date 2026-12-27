@@ -68,8 +68,9 @@ tag = "v1"
 new_sqlite_classes = ["ProfileDO"]
 
 # Daily: blob GC + snapshot retention pruning + expired token cleanup.
+# Every ten minutes: background jobs only (src/jobs.ts).
 [triggers]
-crons = ["17 3 * * *"]
+crons = ["17 3 * * *", "*/10 * * * *"]
 
 [vars]
 # Cloudflare Access team domain, e.g. "myteam.cloudflareaccess.com" (no scheme)

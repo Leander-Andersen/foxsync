@@ -380,7 +380,7 @@ func (e *Engine) CopyIntoNewProfile(ctx context.Context, sel, family, name, root
 		}
 	}
 	if err := e.seedPlacesAny(ctx, lid, seedFrom, dir); err != nil {
-		res.Warnings = append(res.Warnings, "bookmarks were not applied ("+err.Error()+"); this copy is not linked, so they are not added later")
+		res.Warnings = append(res.Warnings, "bookmarks were not applied ("+err.Error()+"); this copy is not synced, so they are not added later")
 	}
 	tmp := state.Mapping{Path: dir, Family: family, LogicalID: lid, LogicalName: lname} // never saved to the config
 	rr, err := e.RestoreProfile(ctx, tmp, RestoreOpts{})
@@ -390,7 +390,7 @@ func (e *Engine) CopyIntoNewProfile(ctx context.Context, sel, family, name, root
 	res.Restore = rr
 	res.Warnings = append(res.Warnings, rr.Apply.Warnings...)
 	res.Warnings = append(res.Warnings, snapshot.SignInNotices(dir)...)
-	res.Warnings = append(res.Warnings, "registered in profiles.ini"+groupNote(root)+"; this copy is not linked and never syncs")
+	res.Warnings = append(res.Warnings, "registered in profiles.ini"+groupNote(root)+"; this copy is not synced and never syncs")
 	res.Warnings = withRunningNote(res.Warnings, root, family)
 	return res, nil
 }

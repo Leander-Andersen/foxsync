@@ -19,12 +19,12 @@ func TestResolveAutoUpdatePrecedence(t *testing.T) {
 		source  string
 	}{
 		{"default is on", true, DeviceAccount, nil, true, "default"},
-		{"account off", true, DeviceAccount, bp(false), false, "account setting (web app)"},
-		{"account on", true, DeviceAccount, bp(true), true, "account setting (web app)"},
-		{"device always beats account off", true, DeviceAlways, bp(false), true, "this device's setting"},
-		{"device never beats account on", true, DeviceNever, bp(true), false, "this device's setting"},
-		{"device never beats default", true, DeviceNever, nil, false, "this device's setting"},
-		{"device account follows the account", true, DeviceAccount, bp(false), false, "account setting (web app)"},
+		{"account off", true, DeviceAccount, bp(false), false, "account setting (website)"},
+		{"account on", true, DeviceAccount, bp(true), true, "account setting (website)"},
+		{"device always beats account off", true, DeviceAlways, bp(false), true, "this computer's setting"},
+		{"device never beats account on", true, DeviceNever, bp(true), false, "this computer's setting"},
+		{"device never beats default", true, DeviceNever, nil, false, "this computer's setting"},
+		{"device account follows the account", true, DeviceAccount, bp(false), false, "account setting (website)"},
 		{"policy off beats device always", false, DeviceAlways, bp(true), false, "server policy (auto_update=false)"},
 		{"policy off beats everything", false, DeviceAccount, nil, false, "server policy (auto_update=false)"},
 	}
@@ -51,7 +51,7 @@ func TestDeviceAutoUpdateAndEffective(t *testing.T) {
 	if err := s.SaveSyncSettings(SyncSettingsCache{AutoUpdate: bp(false)}); err != nil {
 		t.Fatal(err)
 	}
-	if e := s.EffectiveAutoUpdate(true); e.On || e.Source != "account setting (web app)" {
+	if e := s.EffectiveAutoUpdate(true); e.On || e.Source != "account setting (website)" {
 		t.Fatalf("account off: %+v", e)
 	}
 	if err := s.SetDeviceAutoUpdate(DeviceAlways); err != nil {

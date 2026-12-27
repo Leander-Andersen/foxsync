@@ -116,7 +116,7 @@ func waitForShare(ctx context.Context, st *state.State, client *api.Client, iden
 	if wait == 0 {
 		wait = 10 * time.Minute
 	}
-	fmt.Fprintf(o.Out, "On a computer that already has the key open foxsync, Devices, Share key, and type this fingerprint: %s\n", fp)
+	fmt.Fprintf(o.Out, "On a computer that already has the key open foxsync, Computers, Share key, and type this fingerprint: %s\n", fp)
 	fmt.Fprintf(o.Out, "Waiting up to %d minutes. Type 1 and Enter to use a recovery key instead.\n", int(wait.Minutes()))
 	end := time.Now().Add(wait)
 	tick := time.NewTicker(keyPollEvery())
@@ -171,5 +171,5 @@ func waitForShare(ctx context.Context, st *state.State, client *api.Client, iden
 			}
 		}
 	}
-	return false, errors.New("this device is enrolled but has no encryption key yet; share one from another device or run: foxsync unlock --recovery-key <key>")
+	return false, errors.New("this computer is connected but has no encryption key yet; share one from another computer or run: foxsync unlock --recovery-key <key>")
 }

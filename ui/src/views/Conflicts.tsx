@@ -1,10 +1,11 @@
 import { useState } from "preact/hooks";
-import { liveDevices, variantRows } from "../derive";
+import { variantRows } from "../derive";
 import { diffLines, hunks, splitLines } from "../diff";
-import { absTime, bytes, familyName, plural, OPEN_APP } from "../format";
+import { clock, familyName, plural, OPEN_APP } from "../format";
+import { dayName, timeOfDay } from "../versions";
 import { ApiError } from "../backend";
 import { resolveWithRetry } from "../resolveRetry";
-import { backend, isLocal, local, refresh, toast, useAsync, useOverview } from "../store";
+import { isLocal, local, refresh, toast, useAsync, useOverview } from "../store";
 import type { Conflict, ConflictGroup, ConflictRule, JobState, LookView, ValueView } from "../types";
 import { Banner, Chip, ConfirmDialog, Empty, ErrorBox, IconChevron, Loading, PageHead, Pill, ProgressLines, Spinner, Time, useAction } from "../ui";
 
@@ -26,14 +27,14 @@ function RemoteConflicts() {
   const rows = ov.profiles.filter((p) => !p.deleted_at).flatMap((p) => variantRows(ov, p.id).filter((r) => r.v.conflicts > 0).map((r) => ({ p, r })));
   return (
     <>
-      <Banner level="info" title="The web app only sees counts">
-        Conflict values (preferences, bookmark titles, file names) are encrypted. To review and resolve them, {OPEN_APP} on one of your computers and open Conflicts there.
+      <Banner level="info" title="This website can only count them">
+        What differs is encrypted. To look at it and choose, {OPEN_APP} on one of your computers and open Conflicts there.
       </Banner>
       <section class="block">
         {rows.length === 0 ? (
           <Empty title="No conflicts reported">
             <p>
-              None of the {plural(liveDevices(ov).length, "device")} reports an open conflict. {backend.mode === "remote" && "Devices report after each sync."}
+              None of your computers reports an open conflict.
             </p>
           </Empty>
         ) : (
@@ -42,7 +43,7 @@ function RemoteConflicts() {
               <thead>
                 <tr>
                   <th>Profile</th>
-                  <th>Device</th>
+                  <th>Computer</th>
                   <th>Browser</th>
                   <th>Conflicts</th>
                   <th />
@@ -78,37 +79,25 @@ function RemoteConflicts() {
 }
 
 const KIND: Record<string, string> = {
-  pref: "Preferences",
+  pref: "Settings",
   bookmark: "Bookmarks",
   file: "Files",
   "keyed-json": "Containers and handlers",
-  extension: "Extensions",
-  "extension-file": "Extension files",
+  extension: "Add-ons",
+  "extension-file": "Add-on files",
   history: "History",
   look: "Look",
 };
 
-/**
- * One side of a conflict. Clicking it picks that side (shown as "Your pick"); the picks of a profile are applied together
- * with "Apply choices". Keyboard: Tab to it, Enter or Space.
- */
-function ValueBox({ title, v, kind, kept, picked, disabled, onPick }: { title: string; v: ValueView; kind: string; kept?: boolean; picked?: boolean; disabled?: boolean; onPick?: () => void }) {
-  const pickable = !!onPick && !disabled;
+/** One side of a conflict, with its button. The whole box can be clicked too; the button is what the keyboard uses. */
+function ValueBox({ title, v, kind, kept, picked, disabled, onPick, button, testid }: { title: string; v: ValueView; kind: string; kept?: boolean; picked: boolean; disabled: boolean; onPick: () => void; button: string; testid?: string }) {
   return (
     <div
-      class={"side-box" + (kept ? " kept" : "") + (pickable ? " pickable" : "") + (picked ? " picked" : "")}
-      role={onPick ? "button" : undefined}
-      tabIndex={pickable ? 0 : undefined}
-      aria-pressed={onPick ? !!picked : undefined}
-      aria-disabled={onPick && disabled ? true : undefined}
-      title={onPick ? (disabled ? "This kind of change cannot be put back from here" : picked ? "Picked: click again to unpick" : "Click to pick this side") : undefined}
-      onClick={pickable ? onPick : undefined}
-      onKeyDown={pickable ? (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onPick!()) : undefined}
+      class={"side-box" + (kept ? " kept" : "") + (disabled ? "" : " pickable") + (picked ? " picked" : "")}
+      onClick={(e) => !disabled && !(e.target as Element).closest("button") && onPick()}
     >
-      <h4>
-        {title}
-        {picked && <span class="pick-tag">Your pick</span>}
-      </h4>
+      <h4>{title}</h4>
+      {picked && <span class="pick-tag">Your pick</span>}
       {!v.present ? (
         <div class="val absent">{kind === "pref" ? "Not set (removed on this side)" : "Removed on this side"}</div>
       ) : kind === "bookmark" ? (
@@ -117,14 +106,13 @@ function ValueBox({ title, v, kind, kept, picked, disabled, onPick }: { title: s
           {v.url ? "\n" + v.url : ""}
         </div>
       ) : kind === "file" || kind === "extension-file" || kind === "history" ? (
-        <div class="val">
-          {v.size !== undefined ? bytes(v.size) : "present"}
-          {v.mtime ? "\nchanged " + absTime(v.mtime * 1000) : ""}
-          {v.content_id ? "\ncontent id " + v.content_id : ""}
-        </div>
+        <div class="val">{v.mtime ? "A version changed " + clock(v.mtime * 1000) : "A version of it"}</div>
       ) : (
         <div class="val">{v.text}</div>
       )}
+      <button class={"btn sm" + (picked ? " primary" : "")} aria-pressed={picked} data-testid={testid} disabled={disabled} title={disabled && !kept ? "This kind of change cannot be put back from here" : undefined} onClick={onPick}>
+        {button}
+      </button>
     </div>
   );
 }
@@ -137,7 +125,7 @@ function DiffView({ kept, other }: { kept: string; other: string }) {
   return (
     <div class="diff" role="group" aria-label="Differences between the two versions">
       <div class="diff-head muted small">
-        <span class="del-tag">-</span> only in the kept version, <span class="add-tag">+</span> only in the other side · {plural(changed, "changed line")}
+        <span class="del-tag">-</span> only in the one in use, <span class="add-tag">+</span> only in the other one · {plural(changed, "changed line")}
       </div>
       {changed === 0 ? (
         <div class="diff-empty small">The lines are identical (only line endings or the final newline differ).</div>
@@ -149,7 +137,7 @@ function DiffView({ kept, other }: { kept: string; other: string }) {
               <div class={"dl " + l.op} key={j}>
                 <span class="ln" aria-hidden="true">{l.a || ""}</span>
                 <span class="ln" aria-hidden="true">{l.b || ""}</span>
-                <span class="sign" aria-label={l.op === "del" ? "kept version only" : l.op === "add" ? "other side only" : "unchanged"}>{l.op === "del" ? "-" : l.op === "add" ? "+" : " "}</span>
+                <span class="sign" aria-label={l.op === "del" ? "only in the one in use" : l.op === "add" ? "only in the other one" : "unchanged"}>{l.op === "del" ? "-" : l.op === "add" ? "+" : " "}</span>
                 <span class="tx">{l.text === "" ? " " : l.text}</span>
               </div>
             ))}
@@ -164,6 +152,52 @@ function DiffView({ kept, other }: { kept: string; other: string }) {
 type Waiting = { lid: string; name: string; who: string[] };
 
 type Pick = "keep_current" | "keep_other";
+
+const PICKS_KEY = "foxsync.picks";
+function readPicks(): Map<string, Pick> {
+  try {
+    const v: unknown = JSON.parse(sessionStorage.getItem(PICKS_KEY) ?? "[]");
+    return new Map((Array.isArray(v) ? v : []).filter((x): x is [string, Pick] => typeof x?.[0] === "string" && (x[1] === "keep_current" || x[1] === "keep_other")));
+  } catch {
+    return new Map(); // storage blocked or not ours
+  }
+}
+function keepPicks(m: Map<string, Pick>) {
+  try {
+    sessionStorage.setItem(PICKS_KEY, JSON.stringify([...m]));
+  } catch {
+    // storage blocked: the picks live as long as this page
+  }
+}
+
+/** The usual settings and files in words; the code stays beside it, small. */
+const NAMES: Record<string, string> = {
+  "browser.startup.homepage": "Home page",
+  "browser.startup.page": "What opens when the browser starts",
+  "browser.newtabpage.enabled": "New tab page",
+  "browser.tabs.warnOnClose": "Warn when closing several tabs",
+  "browser.search.defaultenginename": "Search engine",
+  "browser.urlbar.placeholderName": "Search engine",
+  "browser.urlbar.placeholderName.private": "Search engine in private windows",
+  "browser.download.dir": "Download folder",
+  "browser.download.useDownloadDir": "Save downloads without asking",
+  "browser.toolbars.bookmarks.visibility": "Bookmarks toolbar",
+  "intl.accept_languages": "Preferred languages for pages",
+  "signon.rememberSignons": "Ask to save passwords",
+  "privacy.donottrackheader.enabled": "Do Not Track",
+  "chrome/userChrome.css": "Your own changes to the browser's look (userChrome.css)",
+  "chrome/userContent.css": "Your own changes to how pages look (userContent.css)",
+  "user.js": "Your own settings file (user.js)",
+  "containers.json": "Containers",
+  "handlers.json": "Which program opens which file",
+};
+
+/** "Work laptop, today 14:29"; "another computer" where the history cannot tell. */
+function fromWords(f: Conflict["current_from"]): string {
+  if (!f?.by) return "another computer";
+  if (!f.when) return f.by;
+  return `${f.by}, ${dayName(f.when).replace(/^(Today|Yesterday)$/, (d) => d.toLowerCase())} ${timeOfDay(f.when)}`;
+}
 /** A choice is keyed by profile and conflict id, so one map holds the picks of every group on the page. */
 const pickKey = (pid: string, id: string) => pid + "|" + id;
 const needCount = (groups: ConflictGroup[]) => groups.reduce((n, g) => n + g.conflicts.filter((c) => !c.auto).length, 0);
@@ -171,7 +205,14 @@ const needCount = (groups: ConflictGroup[]) => groups.reduce((n, g) => n + g.con
 function LocalConflicts() {
   const g = useAsync(() => local().conflicts(), []);
   const [waiting, setWaiting] = useState<Waiting[]>([]);
-  const [picks, setPicks] = useState<Map<string, Pick>>(new Map());
+  // the picks stay until they are applied or cleared, also over a look at another page
+  const [picks, setPicksState] = useState<Map<string, Pick>>(readPicks);
+  const setPicks = (next: Map<string, Pick> | ((cur: Map<string, Pick>) => Map<string, Pick>)) =>
+    setPicksState((cur) => {
+      const n = typeof next === "function" ? next(cur) : next;
+      keepPicks(n);
+      return n;
+    });
   const [confirm, setConfirm] = useState(false);
   /** what the page said after the last restart: how many conflicts were still open when it re-read them */
   const [restarted, setRestarted] = useState<{ left: number } | null>(null);
@@ -298,22 +339,6 @@ function LocalConflicts() {
   };
   return (
     <div class="stack">
-      {live.length > 0 && (
-        <div class="card pad row" style="position:sticky;top:0;z-index:5" data-testid="apply-bar">
-          <span>
-            {plural(live.length, "choice")} picked
-            <span class="muted small"> ({nCur > 0 ? `${nCur} keep the current value` : ""}{nCur > 0 && nOther > 0 ? ", " : ""}{nOther > 0 ? `${nOther} use the other side` : ""})</span>
-          </span>
-          <span class="right row">
-            <button class="btn sm ghost" disabled={a.busy} onClick={() => setPicks(new Map())}>
-              Clear picks
-            </button>
-            <button class="btn sm primary" data-testid="apply-picks" disabled={a.busy} onClick={() => setConfirm(true)}>
-              Apply choices ({live.length})
-            </button>
-          </span>
-        </div>
-      )}
       {a.busy && (
         <div>
           <Spinner /> Working…
@@ -366,12 +391,28 @@ function LocalConflicts() {
           {restarted.left === 0 ? "The browser was restarted with your choices." : "The browser was restarted with your choices. The conflicts listed above still need a decision."}
         </Banner>
       )}
+      {live.length > 0 && (
+        <div class="card pad row" style="position:sticky;bottom:0;z-index:5" data-testid="apply-bar">
+          <span>
+            {plural(live.length, "choice")} picked
+            <span class="muted small"> ({nCur > 0 ? `${nCur} stay as in use now` : ""}{nCur > 0 && nOther > 0 ? ", " : ""}{nOther > 0 ? `${nOther} use the other one` : ""})</span>
+          </span>
+          <span class="right row">
+            <button class="btn sm ghost" disabled={a.busy} onClick={() => setPicks(new Map())}>
+              Clear picks
+            </button>
+            <button class="btn sm primary" data-testid="apply-picks" disabled={a.busy} onClick={() => setConfirm(true)}>
+              Apply choices ({live.length})
+            </button>
+          </span>
+        </div>
+      )}
       {confirm && (
         <ConfirmDialog title={`Apply ${plural(live.length, "choice")}?`} confirmLabel="Apply" onClose={() => setConfirm(false)} onConfirm={() => applyAll()}>
           <ul class="small">
-            {nCur > 0 && <li>Keep current ({nCur}): the value in use stays.</li>}
-            {nOther > 0 && <li>Use other side ({nOther}): the other value replaces the one in use on every computer.</li>}
-            <li>Either way the conflict leaves this list, and the replaced value stays in the history, so you can go back.</li>
+            {nCur > 0 && <li>Keep this ({nCur}): what is in use stays.</li>}
+            {nOther > 0 && <li>Use this instead ({nOther}): the other one replaces what is in use, on every computer.</li>}
+            <li>Either way the conflict leaves this list, and what was replaced stays in the earlier versions, so you can go back.</li>
             <li>Closed browsers on this computer get it now. Open browsers get it when they close, or when you restart them from here.</li>
           </ul>
         </ConfirmDialog>
@@ -430,17 +471,17 @@ function Group({ g, auto, picks, busy, onPick, onPickAll }: { g: ConflictGroup; 
         <Pill level={auto ? "info" : "bad"}>{plural(g.conflicts.length, auto ? "decision" : "conflict")}</Pill>
         <span class="right row">
           <button class="btn sm" disabled={busy} onClick={() => onPickAll(g, "keep_current")} title={auto ? "Accept the decision of every entry below" : "Pick the current value of every conflict below"}>
-            {auto ? "Pick kept for all" : "Pick current for all"}
+            Keep all in use
           </button>
           <button class="btn sm" disabled={busy || !g.conflicts.some((c) => c.can_swap)} onClick={() => onPickAll(g, "keep_other")} title="Pick the other side wherever it can be put back">
-            Pick other side for all
+            Use all the others
           </button>
         </span>
       </header>
       <p class="small muted" style="padding:0 var(--s4)">
         {auto
-          ? "These were decided by the rule shown under each one. The value that lost is saved: pick the other side to swap it back, or pick OK to clear the entry. Then press Apply choices at the top of the page."
-          : "Click the side that is right, or use the buttons under a conflict. When you are done, press Apply choices once for the whole page."}
+          ? "These were decided by the rule shown under each one. The other one is saved: choose it to swap it back, or choose Keep this to clear the line. Then press Apply choices at the bottom of the page."
+          : "Choose the one that is right in each. When you are done, press Apply choices once for the whole page."}
       </p>
       {kinds.map((k) => (
         <div key={k}>
@@ -451,32 +492,31 @@ function Group({ g, auto, picks, busy, onPick, onPickAll }: { g: ConflictGroup; 
               <article class="conflict" key={c.id} aria-label={`${c.kind} ${c.key}`}>
                 <div>
                   <div class="row">
-                    <strong class="mono">{c.kind === "bookmark" ? c.current.title || c.other.title || c.key : c.key}</strong>
-                    <Chip family={c.layer} />
-                    <span class="muted small">
-                      merged <Time ms={c.at * 1000} />
-                    </span>
+                    {NAMES[c.key] ? (
+                      <>
+                        <strong>{NAMES[c.key]}</strong>
+                        <details class="more">
+                          <summary>Details</summary>
+                          <code class="wrapany">{c.key}</code>
+                        </details>
+                      </>
+                    ) : (
+                      <strong class="mono">{c.kind === "bookmark" ? c.current.title || c.other.title || c.key : c.key}</strong>
+                    )}
+                    {c.layer !== "common" && <Chip family={c.layer} />}
                   </div>
                   <div class="sides">
-                    <ValueBox title={auto ? "Kept (in use)" : "Current (in use)"} v={c.current} kind={c.kind} kept picked={mine(c.id) === "keep_current"} disabled={busy} onPick={() => onPick(g.profile_id, c.id, "keep_current")} />
-                    <ValueBox title={auto ? "Other side (saved)" : "Other side"} v={c.other} kind={c.kind} picked={mine(c.id) === "keep_other"} disabled={busy || !c.can_swap} onPick={() => onPick(g.profile_id, c.id, "keep_other")} />
+                    <ValueBox title={`In use now (${fromWords(c.current_from)})`} v={c.current} kind={c.kind} kept picked={mine(c.id) === "keep_current"} disabled={busy} onPick={() => onPick(g.profile_id, c.id, "keep_current")} button="Keep this" testid={auto ? "auto-ok" : "keep-this"} />
+                    <ValueBox title={`The other one (${fromWords(c.other_from)})`} v={c.other} kind={c.kind} picked={mine(c.id) === "keep_other"} disabled={busy || !c.can_swap} onPick={() => onPick(g.profile_id, c.id, "keep_other")} button="Use this instead" testid={auto ? "auto-swap" : "use-instead"} />
                   </div>
                   {c.kind === "file" && c.current.body !== undefined && c.other.body !== undefined && <DiffView kept={c.current.body} other={c.other.body} />}
                   {c.note && <p class="muted small">{c.note}</p>}
                   {auto && c.rule && (
                     <p class="muted small" data-testid="auto-rule">
                       Rule: {c.rule}
-                      {c.kept_at ? " The kept value changed " + absTime(c.kept_at * 1000) + (c.other_at ? ", the other " + absTime(c.other_at * 1000) + "." : ".") : ""}
+                      {c.kept_at ? " The one in use changed " + clock(c.kept_at * 1000) + (c.other_at ? ", the other " + clock(c.other_at * 1000) + "." : ".") : ""}
                     </p>
                   )}
-                  <div class="row">
-                    <button class={"btn sm" + (mine(c.id) === "keep_current" ? " primary" : "")} aria-pressed={mine(c.id) === "keep_current"} data-testid={auto ? "auto-ok" : undefined} disabled={busy} onClick={() => onPick(g.profile_id, c.id, "keep_current")}>
-                      {auto ? "OK" : "Keep current"}
-                    </button>
-                    <button class={"btn sm" + (mine(c.id) === "keep_other" ? " primary" : "")} aria-pressed={mine(c.id) === "keep_other"} data-testid={auto ? "auto-swap" : undefined} disabled={!c.can_swap || busy} onClick={() => onPick(g.profile_id, c.id, "keep_other")}>
-                      {auto ? "Swap to the other side" : "Use other side"}
-                    </button>
-                  </div>
                 </div>
               </article>
             ))}
@@ -629,8 +669,7 @@ function RulesPanel() {
       <div class="card pad stack">
         <p class="small muted">
           Different changes always combine, with no entry here. Only when two computers changed the very same thing do these rules apply. Choose "Always ask me" for a kind to decide those yourself; foxsync then keeps the newest value meanwhile and lists the conflict under Needs you.
-          The command line does the same: <code>foxsync conflicts rules</code>.
-        </p>
+                 </p>
         {r.loading && !r.data && <Loading what="Loading the rules…" />}
         {r.error && <ErrorBox error={r.error} retry={r.reload} what="Could not load the rules" />}
         {a.error && <ErrorBox error={a.error} what="Could not change the rule" />}

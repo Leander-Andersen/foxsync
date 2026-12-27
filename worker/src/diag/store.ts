@@ -108,15 +108,21 @@ async function quietly(env: Env, what: string, fn: (db: D1Database) => Promise<u
   }
 }
 
-/** An account deleted for good: its events and its answer. */
-export function forgetAccount(env: Env, accountId: string): Promise<void> {
-  return quietly(env, "forgetAccount", (db) =>
-    db.batch([
-      db.prepare("DELETE FROM diag_events WHERE account_id = ?1").bind(accountId),
-      db.prepare("DELETE FROM diag_choices WHERE account_id = ?1").bind(accountId),
-      db.prepare("DELETE FROM diag_usage WHERE device_id = 'account:' || ?1").bind(accountId),
-    ]),
-  );
+/**
+ * An account deleted for good: its events, answers and day counts, also under `accounts` (merged into it earlier) and
+ * `devices` (its computers). Unlike the others it fails when it cannot: the deletion tries again (accountDelete.ts).
+ */
+export async function forgetAccount(env: Env, accountId: string, also: { accounts?: string[]; devices?: string[] } = {}): Promise<void> {
+  const db = await diagDB(env);
+  if (!db) return;
+  const accounts = JSON.stringify([accountId, ...(also.accounts ?? [])]);
+  const devices = JSON.stringify(also.devices ?? []);
+  const list = (i: number) => `IN (SELECT value FROM json_each(?${i}))`;
+  await db.batch([
+    db.prepare(`DELETE FROM diag_events WHERE account_id ${list(1)} OR device_id ${list(2)}`).bind(accounts, devices),
+    db.prepare(`DELETE FROM diag_choices WHERE account_id ${list(1)}`).bind(accounts),
+    db.prepare(`DELETE FROM diag_usage WHERE device_id IN (SELECT 'account:' || value FROM json_each(?1)) OR device_id ${list(2)}`).bind(accounts, devices),
+  ]);
 }
 
 /** A removed computer: its events. */

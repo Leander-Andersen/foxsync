@@ -262,7 +262,15 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 		ps, err := e.API.ListProfiles(ctx)
 		out := []map[string]string{}
 		for _, p := range ps {
-			out = append(out, map[string]string{"id": p.ID, "name": p.Name, "family": p.FamilyOf()})
+			// "browser": the one the profile was made with (it has a layer of its own), so that the same one is offered
+			browser := ""
+			for _, b := range []string{"firefox", "waterfox", "chromium", "chrome", "brave", "vivaldi", "edge"} {
+				if h := p.Heads[b]; h != nil && *h != "" {
+					browser = b
+					break
+				}
+			}
+			out = append(out, map[string]string{"id": p.ID, "name": p.Name, "family": p.FamilyOf(), "browser": browser})
 		}
 		return map[string]any{"profiles": out}, err
 	})

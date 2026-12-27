@@ -60,7 +60,7 @@ await step("the Trash section lists the three trashed folders with browser and s
   await snap("trash-list");
   const rows = await t.locator("tbody tr").count();
   const txt = await t.innerText();
-  return rows === 3 && /Firefox/.test(txt) && /\d+(\.\d)? (B|KiB)/.test(txt) && /Was linked to/.test(txt);
+  return rows === 3 && /Firefox/.test(txt) && /\d+(\.\d)? (B|KB)/.test(txt) && /Was synced with/.test(txt);
 });
 
 await step("Delete permanently opens an in-page dialog; Cancel keeps the folder", async () => {
@@ -84,7 +84,7 @@ await step("confirming Delete permanently removes that folder from the trash dir
 await step("Restore brings the synced profile back and links it again", async () => {
   const row = page.getByTestId("trash").locator('tbody tr:has-text("Main profile")').or(page.getByTestId("trash").locator("tbody tr:has-text('abc123')"));
   await row.first().getByTestId("restore-trash").click();
-  await page.getByText(/was restored and linked to Main profile again/).waitFor();
+  await page.getByText(/was restored and synced with Main profile again/).waitFor();
   await snap("trash-restored");
   return entries().length === 1;
 });

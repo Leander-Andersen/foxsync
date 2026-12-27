@@ -18,6 +18,10 @@ export const DUE_AT_SQL = `MAX(deleted_at, ${FLOOR_SQL}) + ${KEEP_DELETED_MS}`;
 export interface Budget {
   steps: number;
   chunk?: number;
+  /** stop before a slice from this time on */
+  until?: number;
+  /** asked before every slice; throws when the caller's lease is gone (deleting an account) */
+  alive?: () => Promise<void>;
 }
 
 /**
@@ -37,6 +41,7 @@ export async function claimProfile(env: Env, pid: string, actor: string, now: nu
         WHERE id = ?4 AND changes() = 1`,
     ).bind(ulid(now), now, actor, pid),
     env.DB.prepare("DELETE FROM profiles WHERE id = ?1 AND EXISTS (SELECT 1 FROM removed_profiles WHERE id = ?1)").bind(pid),
+    env.DB.prepare("DELETE FROM backup_group_profiles WHERE profile_id = ?1 AND EXISTS (SELECT 1 FROM removed_profiles WHERE id = ?1)").bind(pid),
   ]);
   return (ins?.meta.changes ?? 0) === 1;
 }
@@ -53,10 +58,13 @@ export async function finishProfile(env: Env, pid: string, budget: Budget): Prom
     ["layer_heads", "device_variants", "device_bases", "profile_refs"].map((tab) => env.DB.prepare(`DELETE FROM ${tab} WHERE profile_id = ?1`).bind(pid)),
   );
   const chunk = budget.chunk ?? CHUNK;
+  // of an account being deleted, the files are released by its job alone: a failure there loses none of them
+  const deleting = await env.DB.prepare("SELECT 1 AS x FROM accounts WHERE id = ?1 AND deleting_at IS NOT NULL").bind(t.account_id).first();
   for (;;) {
     const { results } = await env.DB.prepare("SELECT id FROM snapshots WHERE profile_id = ?1 ORDER BY id DESC LIMIT ?2").bind(pid, chunk).all<{ id: string }>();
     if (results.length === 0) break;
-    if (budget.steps-- <= 0) return false;
+    if (budget.steps-- <= 0 || (budget.until !== undefined && Date.now() >= budget.until)) return false;
+    await budget.alive?.();
     const ids = JSON.stringify(results.map((r) => r.id));
     const { results: blobs } = await env.DB.prepare(
       `SELECT blob_id AS id FROM snapshot_blobs WHERE snapshot_id IN (SELECT value FROM json_each(?1)) AND dead = 0
@@ -68,7 +76,7 @@ export async function finishProfile(env: Env, pid: string, budget: Budget): Prom
       env.DB.prepare("DELETE FROM snapshot_blobs WHERE snapshot_id IN (SELECT value FROM json_each(?1))").bind(ids),
       env.DB.prepare("DELETE FROM snapshots WHERE id IN (SELECT value FROM json_each(?1))").bind(ids),
     ]);
-    await gcBlobs(env, Date.now(), {}, blobs.map((b) => b.id));
+    if (!deleting) await gcBlobs(env, Date.now(), {}, blobs.map((b) => b.id));
   }
   await env.DB.batch([env.DB.prepare("UPDATE removed_profiles SET done = 1 WHERE id = ?1").bind(pid), recomputeAccountStmt(env, t.account_id)]);
   return true;

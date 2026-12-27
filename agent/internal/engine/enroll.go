@@ -51,7 +51,7 @@ func Enroll(ctx context.Context, st *state.State, o EnrollOpts) error {
 		return err
 	}
 	if cfg.DeviceID != "" && !o.Force {
-		return fmt.Errorf("this machine is already enrolled as device %s; use --force to enroll again", cfg.DeviceID)
+		return fmt.Errorf("this machine is already connected as computer %s; use --force to enroll again", cfg.DeviceID)
 	}
 	name := o.Name
 	if name == "" {
@@ -99,7 +99,7 @@ func Enroll(ctx context.Context, st *state.State, o EnrollOpts) error {
 	if err := persistEnrollment(st, cfg, base.String(), name, ident, res); err != nil {
 		return err
 	}
-	fmt.Fprintf(o.Out, "Approved. This device is %s.\n", res.DeviceID)
+	fmt.Fprintf(o.Out, "Approved. This computer is %s.\n", res.DeviceID)
 
 	me, err := client.Me(ctx)
 	if err != nil {
@@ -114,7 +114,7 @@ func Enroll(ctx context.Context, st *state.State, o EnrollOpts) error {
 // enrollRenewals is how often an interactive `foxsync enroll` asks for a new code after one expired.
 const enrollRenewals = 3
 
-var errEnrollExpired = errors.New("the enrollment code expired")
+var errEnrollExpired = errors.New("the connection code expired")
 
 // enrollOnce asks for one approval code, shows it and waits until it is approved. It returns errEnrollExpired (a
 // wrapped, readable error) when the code ran out or was used up.
@@ -123,7 +123,8 @@ func enrollOnce(ctx context.Context, client *api.Client, name string, ident *age
 	if err != nil {
 		return nil, &ReachError{client.Base.String(), err}
 	}
-	fmt.Fprintf(o.Out, "\nTo approve this device, open:\n  %s\nand enter the code:  %s\n(or open %s?code=%s)\n(the code expires in %d minutes)\n\nKey fingerprint: %s\n(compare this when sharing the key: the GUI on your other device asks you to type it)\n\nWaiting for approval...\n", textsafe.Clean(start.VerifyURL), textsafe.Clean(start.UserCode), textsafe.Clean(start.VerifyURL), url.QueryEscape(start.UserCode), start.ExpiresIn/60, crypt.Fingerprint(ident.Recipient().String()))
+	enrollHardware(ctx, client, start)
+	fmt.Fprintf(o.Out, "\nTo approve this computer, open:\n  %s\nand enter the code:  %s\n(or open %s?code=%s)\n(the code expires in %d minutes)\n\nKey fingerprint: %s\n(compare this when sharing the key: the GUI on your other computer asks you to type it)\n\nWaiting for approval...\n", textsafe.Clean(start.VerifyURL), textsafe.Clean(start.UserCode), textsafe.Clean(start.VerifyURL), url.QueryEscape(start.UserCode), start.ExpiresIn/60, crypt.Fingerprint(ident.Recipient().String()))
 
 	deadline := time.Now().Add(time.Duration(start.ExpiresIn) * time.Second)
 	interval := time.Duration(start.Interval) * time.Second
@@ -133,7 +134,7 @@ func enrollOnce(ctx context.Context, client *api.Client, name string, ident *age
 	var res *api.EnrollResult
 	for res == nil {
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("enrollment timed out before it was approved: %w", errEnrollExpired)
+			return nil, fmt.Errorf("the request to connect timed out before it was approved: %w", errEnrollExpired)
 		}
 		select {
 		case <-ctx.Done():
@@ -148,10 +149,12 @@ func enrollOnce(ctx context.Context, client *api.Client, name string, ident *age
 			if hint > 0 && o.PollEvery == 0 {
 				interval = time.Duration(hint) * time.Second
 			}
+		case api.IsBlocked(err):
+			return nil, blockedErr(start.UserCode)
 		case api.IsStatus(err, 403):
-			return nil, errors.New("enrollment was denied")
+			return nil, errors.New("the request to connect was refused")
 		case api.IsStatus(err, 410):
-			return nil, fmt.Errorf("enrollment expired or was already used: %w", errEnrollExpired)
+			return nil, fmt.Errorf("the request to connect expired or was already used: %w", errEnrollExpired)
 		case api.IsStatus(err, 429):
 			interval += 5 * time.Second
 		default:
@@ -227,7 +230,7 @@ func Unlock(ctx context.Context, st *state.State, recovery string, o EnrollOpts)
 		return err
 	}
 	if cfg.DeviceID == "" {
-		return errors.New("not enrolled")
+		return errors.New("not connected")
 	}
 	rk, err := parseRecovery(recovery)
 	if err != nil {
@@ -277,20 +280,20 @@ func installFromServer(st *state.State, ident *age.X25519Identity, me *api.Me, o
 		return 0, nil, err
 	}
 	if len(added) > 0 {
-		fmt.Fprintf(o.Out, "%d encryption key(s) received from the server and verified by a key this device already trusts.\n", len(added))
+		fmt.Fprintf(o.Out, "%d encryption key(s) received from the server and verified by a key this computer already trusts.\n", len(added))
 	}
 	return len(added), pending, nil
 }
 
 // printPending tells the owner how to confirm keys the server offered.
 func printPending(o EnrollOpts, pending []PendingKey) {
-	fmt.Fprintf(o.Out, "\nThe server offered this device %d encryption key(s). This device does not trust them yet.\n", len(pending))
+	fmt.Fprintf(o.Out, "\nThe server offered this computer %d encryption key(s). This computer does not trust them yet.\n", len(pending))
 	for _, k := range pending {
-		fmt.Fprintf(o.Out, "  key %s   check code %s\n", k.KeyID, k.Code)
+		fmt.Fprintf(o.Out, "  key %s\n", k.KeyID)
 	}
-	fmt.Fprintln(o.Out, "On the computer that shared the key, open foxsync, Devices, Share key: it shows a check code for the key it shared.")
-	fmt.Fprintln(o.Out, "If that code is exactly the one above, confirm it here:  foxsync key confirm <code shown there>")
-	fmt.Fprintln(o.Out, "If it differs, or you did not share a key, do NOT confirm: the server may have made the key itself.")
+	fmt.Fprintln(o.Out, "On the computer that shared the key, open foxsync, Computers, Share key: it shows a check code for the key it shared.")
+	fmt.Fprintln(o.Out, "Type that code here:  foxsync key confirm <code shown there>")
+	fmt.Fprintln(o.Out, "If it is refused although you typed it right, or you did not share a key, stop: the server may have made the key itself.")
 }
 
 // setupKeys finishes key setup after enrollment or on `unlock` (DESIGN section 14):
@@ -326,7 +329,7 @@ func setupKeys(ctx context.Context, st *state.State, client *api.Client, ident *
 			return err
 		}
 		gotKey(st, keyID)
-		fmt.Fprintln(o.Out, "\nEncryption key created and wrapped for this device.")
+		fmt.Fprintln(o.Out, "\nEncryption key created and wrapped for this computer.")
 		return nil
 	}
 
@@ -340,7 +343,7 @@ func setupKeys(ctx context.Context, st *state.State, client *api.Client, ident *
 		return nil
 	}
 	if !me.Account.HasKey {
-		return errors.New("the account still has no key after another device raced to create it; run: foxsync unlock")
+		return errors.New("the account still has no key after another computer raced to create it; run: foxsync unlock")
 	}
 
 	if o.Interactive && o.In != nil {
@@ -358,12 +361,12 @@ func setupKeys(ctx context.Context, st *state.State, client *api.Client, ident *
 		told = pendingIDs(pending)
 		printPending(o, pending)
 	}
-	fmt.Fprintf(o.Out, "\nThis account already has data, encrypted with %d key(s) this device does not have yet.\n", len(me.Account.KeyIDs))
+	fmt.Fprintf(o.Out, "\nThis account already has data, encrypted with %d key(s) this computer does not have yet.\n", len(me.Account.KeyIDs))
 	fmt.Fprintf(o.Out, "This computer was approved by the account %q. Wrong account? Stop here (Ctrl+C) and run: foxsync enroll --force\n", textsafe.Clean(me.Account.Name))
-	fmt.Fprintf(o.Out, "Device key fingerprint: %s\n", crypt.Fingerprint(pub))
-	fmt.Fprintln(o.Out, "To unlock it on this device either:")
-	fmt.Fprintln(o.Out, "  - on a device that already has the keys run `foxsync ui`, open Devices and choose \"Share key\" for this")
-	fmt.Fprintln(o.Out, "    device (it asks you to type the fingerprint above), or `foxsync share-key <device id> --fingerprint <it>`, or")
+	fmt.Fprintf(o.Out, "Computer key fingerprint: %s\n", crypt.Fingerprint(pub))
+	fmt.Fprintln(o.Out, "To unlock it on this computer either:")
+	fmt.Fprintln(o.Out, "  - on a computer that already has the keys run `foxsync ui`, open Computers and choose \"Share key\" for this")
+	fmt.Fprintln(o.Out, "    computer (it asks you to type the fingerprint above), or `foxsync share-key <device id> --fingerprint <it>`, or")
 	fmt.Fprintln(o.Out, "  - run: foxsync unlock --recovery-key <your recovery key>")
 	wait := o.WaitKey
 	if wait == 0 {
@@ -409,9 +412,9 @@ func setupKeys(ctx context.Context, st *state.State, client *api.Client, ident *
 		}
 	}
 	if len(pending) > 0 {
-		return errors.New("this device is enrolled, but the key the server offered is not confirmed yet; compare its check code with the sharing device, then run: foxsync key confirm <code>")
+		return errors.New("this computer is connected, but the key the server offered is not confirmed yet; compare its check code with the sharing computer, then run: foxsync key confirm <code>")
 	}
-	return errors.New("this device is enrolled but has no encryption key yet; share one from another device or run: foxsync unlock --recovery-key <key>")
+	return errors.New("this computer is connected but has no encryption key yet; share one from another computer or run: foxsync unlock --recovery-key <key>")
 }
 
 // installRecovered stores a recovery key under the key id it belongs to. A recovery key from the
@@ -461,7 +464,7 @@ func installRecovered(ctx context.Context, st *state.State, client *api.Client, 
 	registered, issue := registerKey(ctx, client, pub, me, keyID, rk.mk)
 	switch {
 	case registered:
-		fmt.Fprintln(o.Out, "This device's copy of the key is registered with the server (it can now share the key with your other devices).")
+		fmt.Fprintln(o.Out, "This computer's copy of the key is registered with the server (it can now share the key with your other computers).")
 	case issue != nil:
 		fmt.Fprintf(o.Err, "warning: the key works here but could not be registered with the server yet: %s\n", issue.Message)
 	}

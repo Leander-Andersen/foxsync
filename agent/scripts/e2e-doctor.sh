@@ -150,6 +150,12 @@ wait_for 15 grep -q "engine ready" $SCR/daemonA2.log
 export HOME=$HOMEA                      # the script looks at ~/.config, never the real home
 FIELD=$H/doctor.sh
 check "doctor.sh is POSIX sh: dash, bash and zsh read it" bash -c "dash -n $FIELD && bash -n $FIELD && { ! command -v zsh >/dev/null || zsh -n $FIELD; }"
+# ps may still list a program that has ended by the time it is looked at: it is not one that is running
+mkdir -p $SCR/oldps
+printf '#!/bin/sh\n%s "$@"\necho "999999999 foxsync foxsync daemon"\n' "$(command -v ps)" > $SCR/oldps/ps
+chmod +x $SCR/oldps/ps
+PATH=$SCR/oldps:$PATH FOXSYNC_DOCTOR_REPORT=$SCR/rep-gone.txt sh $FIELD > $SCR/field-gone.out 2>&1
+check "doctor.sh: a program that ended since ps listed it is not counted" bash -c "grep -q 'background sync' $SCR/field-gone.out && ! grep -q 999999999 $SCR/field-gone.out"
 for sh in dash bash zsh; do
   command -v $sh >/dev/null || continue
   FOXSYNC_DOCTOR_REPORT=$SCR/rep-$sh.txt $sh $FIELD > $SCR/field-$sh.out 2>&1; rc=$?

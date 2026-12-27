@@ -1,5 +1,6 @@
 import { manifestVerified, resolveLatest } from "./agent";
-import { bootstrapAdmins, type DeviceCtx } from "./auth";
+import { asAdmin } from "./admins";
+import { bootstrapAdmins, type DeviceCtx, type Actor } from "./auth";
 import { HttpError, auditStmt, bad, json, readJson } from "./util";
 
 /**
@@ -289,21 +290,21 @@ export async function requireCommitFloor(env: Env, dev: DeviceCtx, ua: string | 
 }
 
 /** PUT: body { version: string | null }. A published plain release that the main channel may fall back to; null = one behind the newest. */
-export async function putMinMain(req: Request, env: Env, actor: string): Promise<Response> {
+export async function putMinMain(req: Request, env: Env, actor: Actor): Promise<Response> {
   const body = await readJson(req);
   const version = body.version;
   if (version !== null && (typeof version !== "string" || !VERSION_RE.test(version) || !isPlain(version))) bad("invalid_version");
   if (version === null) {
-    await env.DB.batch([env.DB.prepare("DELETE FROM server_settings WHERE key = 'min_main_version'"), auditStmt(env, actor, "min_main_version.clear", null)]);
+    await asAdmin(env, actor, [env.DB.prepare("DELETE FROM server_settings WHERE key = 'min_main_version'"), auditStmt(env, actor.label, "min_main_version.clear", null)]);
   } else {
     const av = await availableVersions(env, true);
     if (!av.versions.some((a) => a.version === version)) bad("version_not_published", 404);
-    await env.DB.batch([
+    await asAdmin(env, actor, [
       env.DB.prepare(
         `INSERT INTO server_settings (key, value, updated_at, updated_by) VALUES ('min_main_version', ?1, ?2, ?3)
          ON CONFLICT(key) DO UPDATE SET value = ?1, updated_at = ?2, updated_by = ?3`,
-      ).bind(version, Date.now(), actor),
-      auditStmt(env, actor, "min_main_version.set", version),
+      ).bind(version, Date.now(), actor.label),
+      auditStmt(env, actor.label, "min_main_version.set", version),
     ]);
   }
   baseCache = null;
@@ -323,17 +324,17 @@ async function commitFloors(env: Env): Promise<{ main: string | null; beta: stri
 }
 
 /** PUT: body { channel: "main" | "beta" }. Every computer without an account override follows it. */
-export async function putServerChannel(req: Request, env: Env, actor: string): Promise<Response> {
+export async function putServerChannel(req: Request, env: Env, actor: Actor): Promise<Response> {
   const body = await readJson(req);
   const channel = body.channel;
   if (channel !== "main" && channel !== "beta") bad("invalid_channel");
   const from = await loadServerChannel(env);
-  await env.DB.batch([
+  await asAdmin(env, actor, [
     env.DB.prepare(
       `INSERT INTO server_settings (key, value, updated_at, updated_by) VALUES ('update_channel', ?1, ?2, ?3)
        ON CONFLICT(key) DO UPDATE SET value = ?1, updated_at = ?2, updated_by = ?3`,
-    ).bind(channel, Date.now(), actor),
-    auditStmt(env, actor, "update_channel.set", null, { from, to: channel }),
+    ).bind(channel, Date.now(), actor.label),
+    auditStmt(env, actor.label, "update_channel.set", null, { from, to: channel }),
   ]);
   baseCache = null;
   return json({ ok: true, channel });
@@ -401,7 +402,12 @@ export async function getTargetOverview(env: Env): Promise<Response> {
   const { results } = await env.DB.prepare(
     "SELECT agent_version AS version, COUNT(*) AS n FROM devices WHERE revoked_at IS NULL GROUP BY agent_version",
   ).all<{ version: string | null; n: number }>();
+  // those a change of the server's channel reaches: their account has no channel of its own
+  const following = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM devices d LEFT JOIN accounts a ON a.id = d.account_id WHERE d.revoked_at IS NULL AND (a.update_channel IS NULL OR a.update_channel NOT IN ('main', 'beta'))",
+  ).first<{ n: number }>();
   return json({
+    devices_following: following!.n,
     target: { version: eff.version, rollback: eff.rollback, source: eff.source, stale: eff.stale },
     stored: stored ? { version: stored.version, rollback: stored.rollback, updated_at: stored.updated_at, updated_by: stored.updated_by } : null,
     default_version: eff.default_version,
@@ -416,7 +422,7 @@ export async function getTargetOverview(env: Env): Promise<Response> {
 }
 
 /** PUT: body { version, rollback? }. The version must be in R2 right now. */
-export async function putTarget(req: Request, env: Env, actor: string): Promise<Response> {
+export async function putTarget(req: Request, env: Env, actor: Actor): Promise<Response> {
   const body = await readJson(req);
   const version = body.version;
   if (typeof version !== "string" || !VERSION_RE.test(version)) bad("invalid_version");
@@ -425,20 +431,20 @@ export async function putTarget(req: Request, env: Env, actor: string): Promise<
   const av = await availableVersions(env, true);
   if (!av.versions.some((a) => a.version === version)) bad("version_not_published", 404);
   const now = Date.now();
-  await env.DB.batch([
+  await asAdmin(env, actor, [
     env.DB.prepare(
       `INSERT INTO update_target (id, version, rollback, updated_at, updated_by) VALUES (1, ?1, ?2, ?3, ?4)
        ON CONFLICT(id) DO UPDATE SET version = ?1, rollback = ?2, updated_at = ?3, updated_by = ?4`,
-    ).bind(version, rollback ? 1 : 0, now, actor),
-    auditStmt(env, actor, rollback ? "update_target.rollback" : "update_target.set", version),
+    ).bind(version, rollback ? 1 : 0, now, actor.label),
+    auditStmt(env, actor.label, rollback ? "update_target.rollback" : "update_target.set", version),
   ]);
   baseCache = null;
   return json({ ok: true, version, rollback });
 }
 
 /** DELETE: remove the lock; every computer follows its channel again. */
-export async function clearTarget(env: Env, actor: string): Promise<Response> {
-  await env.DB.batch([env.DB.prepare("DELETE FROM update_target WHERE id = 1"), auditStmt(env, actor, "update_target.clear", null)]);
+export async function clearTarget(env: Env, actor: Actor): Promise<Response> {
+  await asAdmin(env, actor, [env.DB.prepare("DELETE FROM update_target WHERE id = 1"), auditStmt(env, actor.label, "update_target.clear", null)]);
   baseCache = null;
   return json({ ok: true });
 }

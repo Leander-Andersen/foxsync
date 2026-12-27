@@ -35,12 +35,21 @@ is the index of all sections. It grew by release: a later section wins over an e
 | uninstall | `internal/uninstall`, `desktop/install_windows.go`, `cmd/foxsync/uninstall.go`, `localui/uninstall.go`, `ui/src/views/Uninstall.tsx` | 89 |
 | Windows | `internal/platform`, `*_windows.go`, `worker/src/installps.ts` | 52 |
 | Chromium family | `internal/chromium`, `snapshot/chromium.go`, `policy/chromium.go` | 53 |
+| recognising a computer (hardware id; `foxsync hardware` shows it) | `internal/hwid`, `engine/hardware.go`, `cmd/foxsync/hardware.go` | 99 |
+| all computers for administrators, blocking | `worker/src/{hardware,devicesAdmin}.ts`, `routes/devices.ts`; `ui/src/views/admin/Device*.tsx` (also the refused ones), `deviceParts.tsx`, `SettingsKey.tsx` (making and setting SETTINGS_KEY, also on the mail page); `cmd/foxsync/admin_devices.go`; `scripts/e2e-devices.sh` | 99 |
 | doctor | `internal/doctor`, `scripts/doctor.sh`, `doctor.ps1` | 60 |
 | GUI (local and web are one program) | `ui/src/views`, `ui/src/backend.ts`; local API `internal/localui/handlers.go` | 25, 62 |
-| server routes | `worker/src/index.ts` lists all; `do.ts` holds each profile's head | 8, 14 |
+| the overview: profile cards and their states | `ui/src/views/Overview.tsx`, `ui/src/derive.ts`, `ui/src/styles/overview.css` | 94 |
+| server routes | `worker/src/index.ts`, administration in `worker/src/routes/*.ts`; `do.ts` holds each profile's head | 8, 14 |
+| administration (server, CLI) | `worker/src/{accountsAdmin,signups,admins,devicesAdmin,audit,auditActions}.ts`; `cmd/foxsync/admin*.go` | 14, 96 |
+| lists, stored secrets, background jobs (0.13) | `worker/src/{paging,secretbox,jobs}.ts` | |
+| backup groups: which versions of which profile are kept | `worker/src/{retentionSettings,backupGroups,waiting,prune}.ts`, `cmd/foxsync/admin_backup.go` | 97 |
+| deleting an account completely; a new table needs its line in `TABLES` | `worker/src/accountDelete.ts`, `routes/deletion.ts` | 95 |
+| invitations, the Cloudflare login list, reading a file of people | `worker/src/{invites,inviteMail,inviteState,accessList}.ts`, `ui/src/csv.ts`, `ui/src/views/admin/{Invites,InviteFile}.tsx`; `e2e-invites.sh` | 100 |
+| mail settings, SMTP client, smtp2go API, mail queue | `worker/src/{mail,smtp,smtpSocket,mailApi,mailQueue}.ts`, `routes/mail.ts`; page `ui/src/views/admin/Mail.tsx`; `e2e-mail.sh` | 98 |
 | storage limits, retention, cleanup | `worker/src/{quota,retention,gc,prune,fold}.ts` | 32-34 |
 | removing deleted profiles, start over with a new key | `worker/src/{purge,startover}.ts`, `ui/src/views/{RemoveDeleted,NewKey}.tsx` | 93 |
-| diagnostics (optional module) | `internal/diag`, `worker/src/diag`, `ui/src/views/Diagnostics.tsx` | 101 |
+| diagnostics (optional module) | `internal/diag`, `worker/src/diag`, `routes/diag.ts`, `ui/src/views/Diagnostics.tsx`, `views/admin/Diagnostics.tsx` | 101 |
 | database | `worker/migrations` (applied by the Worker itself) | 15 |
 
 ## Checks

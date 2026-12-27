@@ -26,7 +26,7 @@ func TestExtSizesHeaviestFirst(t *testing.T) {
 	if got[0].XPI != 1<<20 || got[0].Storage != 50<<20+10 || got[0].StorageFiles != 2 {
 		t.Errorf("sizes: %+v", got[0])
 	}
-	if humanBytes(50<<20) != "50.0 MiB" {
+	if humanBytes(50<<20) != "50.0 MB" {
 		t.Errorf("humanBytes: %s", humanBytes(50<<20))
 	}
 }

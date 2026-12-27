@@ -26,8 +26,9 @@ import (
 type PendingKey struct {
 	KeyID string `json:"key_id"`
 	// Code is the key check code of the offered key. The sharing device shows the code of the key it shared; they
-	// must be equal. A code that matches nothing the owner expects means the server made the key itself.
-	Code string `json:"code"`
+	// must be equal. It is compared here and never shown or sent to a page: the owner has to read it on the sharing
+	// computer, so that typing it cannot be copied from the screen it is typed on.
+	Code string `json:"-"`
 	// First is true when this device trusts no key at all yet (a new device waiting for a shared key).
 	First bool `json:"first"`
 
@@ -65,12 +66,12 @@ func evalServerKeys(st *state.State, ident *age.X25519Identity, me *api.Me, warn
 	for _, wk := range me.Keys {
 		mk, err := crypt.UnwrapMasterKey(wk.Wrapped, ident)
 		if err != nil {
-			warn("key %s from the server cannot be unwrapped by this device: %v", wk.KeyID, sanitize(err))
+			warn("key %s from the server cannot be unwrapped by this computer: %v", wk.KeyID, sanitize(err))
 			continue
 		}
 		if cur, ok := trusted[wk.KeyID]; ok {
 			if cur != mk {
-				warn("key %s: the server's copy differs from the key this device holds; it is ignored", wk.KeyID)
+				warn("key %s: the server's copy differs from the key this computer holds; it is ignored", wk.KeyID)
 			}
 			continue
 		}
@@ -147,9 +148,9 @@ func ConfirmKeyCode(ctx context.Context, st *state.State, client *api.Client, id
 	}
 	if len(done) == 0 {
 		if len(pending) == 0 {
-			return nil, errors.New("the server offers this device no key that needs confirming")
+			return nil, errors.New("the server offers this computer no key that needs confirming")
 		}
-		return nil, errors.New("that code does not match any key the server offered to this device. Do not continue: compare the code shown on the device that shared the key again; if they differ the server may have made the key itself")
+		return nil, errors.New("that is not the code on your other computer. Look again. If they really differ, stop and tell your administrator")
 	}
 	// make the confirmation visible to the other devices; best effort (a later refresh retries)
 	if me2, err := client.Me(ctx); err == nil {
@@ -210,7 +211,7 @@ type KeyPinError struct {
 }
 
 func (e *KeyPinError) Error() string {
-	return fmt.Sprintf("the server now says profile %q uses key %s, but this device pinned key %s when it first used the profile. Nothing was synced. A server cannot legitimately change a profile's key: it may have been tampered with", e.Name, e.Offered, e.Pinned)
+	return fmt.Sprintf("the server now says profile %q uses key %s, but this computer pinned key %s when it first used the profile. Nothing was synced. A server cannot legitimately change a profile's key: it may have been tampered with", e.Name, e.Offered, e.Pinned)
 }
 
 // IsKeyPin reports a *KeyPinError.
@@ -242,7 +243,7 @@ func ConfirmKeyOnDevice(ctx context.Context, st *state.State, code string) ([]st
 		return nil, err
 	}
 	if cfg.DeviceID == "" {
-		return nil, errors.New("not enrolled")
+		return nil, errors.New("not connected")
 	}
 	base, err := api.ParseServer(cfg.Server)
 	if err != nil {
@@ -262,7 +263,7 @@ func OfferedKeys(ctx context.Context, st *state.State) ([]PendingKey, error) {
 		return nil, err
 	}
 	if cfg.DeviceID == "" {
-		return nil, errors.New("not enrolled")
+		return nil, errors.New("not connected")
 	}
 	base, err := api.ParseServer(cfg.Server)
 	if err != nil {
@@ -325,16 +326,16 @@ func (e *Engine) HeldKeyCodes() ([]KeyCode, error) {
 func pendingNotes(p []PendingKey) []state.PendingKeyNote {
 	var out []state.PendingKeyNote
 	for _, k := range p {
-		out = append(out, state.PendingKeyNote{KeyID: k.KeyID, Code: k.Code})
+		out = append(out, state.PendingKeyNote{KeyID: k.KeyID})
 	}
 	return out
 }
 
-// describePending is the one-paragraph CLI text for unconfirmed keys.
+// DescribePending is the CLI's list of unconfirmed keys. Their check codes are not printed (see PendingKey.Code).
 func DescribePending(p []PendingKey) string {
 	var b strings.Builder
 	for _, k := range p {
-		fmt.Fprintf(&b, "  key %s   check code %s\n", k.KeyID, k.Code)
+		fmt.Fprintf(&b, "  key %s   waits for the check code the sharing computer shows\n", k.KeyID)
 	}
 	return b.String()
 }

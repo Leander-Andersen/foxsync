@@ -8,7 +8,7 @@ import { Banner, ErrorBox, Spinner, useAction } from "../ui";
  * trusts vouches for, so it is NOT used. The owner compares the key check code with the computer that shared the key (Devices,
  * Share key shows it there) and types the code shown THERE: a code that does not match confirms nothing.
  */
-export function KeyOfferForm({ keys, onDone }: { keys: PendingKey[]; onDone?: () => void }) {
+export function KeyOfferForm({ keys, onDone, computer }: { keys: PendingKey[]; onDone?: () => void; computer?: string }) {
   const [code, setCode] = useState("");
   const a = useAction();
   const confirm = async () => {
@@ -23,23 +23,16 @@ export function KeyOfferForm({ keys, onDone }: { keys: PendingKey[]; onDone?: ()
   const first = keys.some((k) => k.first);
   return (
     <div data-testid="key-offer">
-      <p>
-        {first
-          ? "This computer has no encryption key yet. Another computer of your account shared one. Before this computer uses it, check that the code below is exactly the one that computer shows."
-          : "A key this computer has not seen before was offered by the server. It is not used. If you did not just share a key from another of your computers, do not confirm it: the server may have made the key itself."}
-      </p>
-      <ul class="small">
-        {keys.map((k) => (
-          <li key={k.key_id}>
-            Key <code>{k.key_id.slice(-8)}</code>, check code on this computer: <code data-testid="offer-code">{k.code}</code>
-          </li>
-        ))}
-      </ul>
-      <p class="small">
-        On the other computer open <strong>Devices</strong>, choose <strong>Share key…</strong> and look at the <em>key check code</em> it shows (command line: <code>foxsync key codes</code>). Type that code here.
+      {!first && (
+        <p>
+          The server offered this computer a key it has not seen before. It is not used. If you did not just share a key from another of your computers, type nothing: the server may have made the key itself.
+        </p>
+      )}
+      <p data-testid="offer-where">
+        Look at <strong>Computers</strong> on your other computer. It shows a code of eight characters next to <strong>{computer ?? "this computer"}</strong>. Type it here.
       </p>
       <label class="field">
-        Check code shown on the other computer
+        Code shown on your other computer
         <input
           class="input mono"
           value={code}
@@ -51,10 +44,10 @@ export function KeyOfferForm({ keys, onDone }: { keys: PendingKey[]; onDone?: ()
           onKeyDown={(e) => e.key === "Enter" && code.trim() && !a.busy && confirm()}
         />
       </label>
-      {a.error && <ErrorBox error={a.error} what="That code did not confirm the key" />}
+      {a.error && <ErrorBox error={a.error} what="That code is not right" />}
       <div class="row" style="margin-top:8px">
         <button class="btn primary" disabled={a.busy || !code.trim()} onClick={confirm} data-testid="offer-confirm">
-          {a.busy && <Spinner />} The codes match: trust this key
+          {a.busy && <Spinner />} Use this key
         </button>
       </div>
     </div>
@@ -72,8 +65,8 @@ export function KeyOffers() {
   if (!list.length) return null;
   return (
     <div style="margin-bottom:var(--s4)" data-testid="key-offers">
-      <Banner level="warn" title="An unconfirmed encryption key was offered by the server">
-        <KeyOfferForm keys={list.map((k) => ({ key_id: k.key_id, code: k.code }))} onDone={() => q.reload()} />
+      <Banner level="warn" title="A key arrived from the server and is not used yet">
+        <KeyOfferForm keys={list} onDone={() => q.reload()} />
       </Banner>
     </div>
   );

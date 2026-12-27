@@ -30,7 +30,7 @@ func diagClient(st *state.State) (*api.Client, error) {
 		return nil, err
 	}
 	if cfg.Server == "" || cfg.DeviceID == "" {
-		return nil, errors.New("this device is not enrolled; run: foxsync enroll --server <origin>")
+		return nil, errors.New("this computer is not connected; run: foxsync enroll --server <origin>")
 	}
 	base, err := api.ParseServer(cfg.Server)
 	if err != nil {

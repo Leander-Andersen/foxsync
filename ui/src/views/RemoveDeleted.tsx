@@ -1,8 +1,7 @@
 import { useState } from "preact/hooks";
-import { absTime } from "../format";
 import { purgeApi } from "../purgeApi";
 import { isLocal, refresh, toast, useAsync } from "../store";
-import { HoldButton, Spinner } from "../ui";
+import { HoldButton, Spinner, Time } from "../ui";
 
 /**
  * For the row of a deleted profile: when it is removed for good, and "Delete now" (DESIGN section 93). Website only: a
@@ -35,7 +34,7 @@ function Remove({ id, name, removeAt, onDone }: { id: string; name: string; remo
   return (
     // the date above the button and wider than it with its hint: a button that moves while held would let go
     <span style="display:inline-flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:20em" data-testid="remove-for-good">
-      {at !== undefined && <span class="muted small">Removed for good on {absTime(at)}</span>}
+      {at !== undefined && <span class="muted small">Removed for good <Time ms={at} exact /></span>}
       {busy ? (
         <span role="status">
           <Spinner /> Removing…

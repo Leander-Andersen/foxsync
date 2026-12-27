@@ -447,7 +447,7 @@ func plan(src, t Profile, has map[Category]bool, sp *srcPrefs) ([]op, []string, 
 	if has[Extensions] {
 		for _, x := range sourceExtensions(src.Path) {
 			if x.File == "" {
-				notes = append(notes, "extension "+x.ID+" has no .xpi file in the source profile, so it was not copied")
+				notes = append(notes, "add-on "+x.ID+" has no .xpi file in the source profile, so it was not copied")
 				continue
 			}
 			fileOp(Extensions, x.File, func(b []byte) error {
@@ -457,7 +457,7 @@ func plan(src, t Profile, has map[Category]bool, sp *srcPrefs) ([]op, []string, 
 				return nil
 			})
 		}
-		notes = append(notes, "copied extensions are not registered: the browser asks to enable them the next time it starts")
+		notes = append(notes, "copied add-ons are not registered: the browser asks to enable them the next time it starts")
 	}
 
 	// prefs
@@ -492,7 +492,7 @@ func plan(src, t Profile, has map[Category]bool, sp *srcPrefs) ([]op, []string, 
 		}
 		if k == ThemeIDPref {
 			if s, _ := v.(string); !themeOK(s) {
-				notes = append(notes, "the theme add-on "+fmt.Sprint(v)+" is not installed in the target, so the theme itself was not copied (copy the extensions too, or install it there)")
+				notes = append(notes, "the theme add-on "+fmt.Sprint(v)+" is not installed in the target, so the theme itself was not copied (copy the add-ons too, or install it there)")
 				continue
 			}
 		}
@@ -519,7 +519,7 @@ func plan(src, t Profile, has map[Category]bool, sp *srcPrefs) ([]op, []string, 
 		}
 	}
 	if !sp.have && (has[Layout] || has[Theme] || has[Prefs]) {
-		notes = append(notes, "the source has no prefs.js or user.js, so no preferences were copied")
+		notes = append(notes, "the source has no prefs.js or user.js, so no settings were copied")
 	}
 	return ops, notes, nil
 }

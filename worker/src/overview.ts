@@ -182,7 +182,8 @@ export async function overview(env: Env, accountId: string, full: boolean, agent
   )
     .bind(accountId),
     env.DB.prepare(
-    `SELECT id, name, pubkey, created_at, last_seen_at, last_sync_at, revoked_at, agent_version, agent_version_at FROM devices
+    `SELECT id, name, pubkey, created_at, last_seen_at, last_sync_at, revoked_at, agent_version, agent_version_at, keys_reported_at,
+            EXISTS (SELECT 1 FROM hardware_blocks b WHERE b.device_id = devices.id) AS blocked FROM devices
       WHERE account_id = ?1 ${full ? "" : "AND revoked_at IS NULL"} ORDER BY created_at DESC LIMIT 500`,
   )
     .bind(accountId),
@@ -199,9 +200,14 @@ export async function overview(env: Env, accountId: string, full: boolean, agent
     .bind(accountId),
     env.DB.prepare("SELECT id, name, primary_key_id, sync_requested_at, push_every_min, poll_every_min, sync_paused, auto_update, update_channel FROM accounts WHERE id = ?1").bind(accountId),
     env.DB.prepare("SELECT key_id FROM account_keys WHERE account_id = ?1 ORDER BY key_id").bind(accountId),
+    // which computers have shown that they have a key themselves (DESIGN section 93): a wrapped copy sent to them says nothing
+    env.DB.prepare(
+    "SELECT g.device_id AS device_id, g.key_id AS key_id FROM key_signs g JOIN devices d ON d.id = g.device_id WHERE d.account_id = ?1 AND d.revoked_at IS NULL LIMIT 5000",
+  )
+    .bind(accountId),
   ];
   // the usage figures read other tables: run them next to the batch, not after it
-  const [[rProfs, rHeads, rCounts, rDevs, rDkeys, rVars, rAcc, rAkeys], usageNow, growth] = await Promise.all([env.DB.batch(q), getUsage(env, accountId, now), growthPerDay(env, now, accountId)]);
+  const [[rProfs, rHeads, rCounts, rDevs, rDkeys, rVars, rAcc, rAkeys, rSigns], usageNow, growth] = await Promise.all([env.DB.batch(q), getUsage(env, accountId, now), growthPerDay(env, now, accountId)]);
   // a device that does not know the Chromium family does not see those profiles (agentVersion undefined = the web app)
   const hidden = new Set<string>();
   const profs0 = (rProfs?.results ?? []) as { id: string; name: string; key_id: string | null; created_at: number; deleted_at: number | null; family: string | null }[];
@@ -210,7 +216,7 @@ export async function overview(env: Env, accountId: string, full: boolean, agent
   const profs = profs0.filter((p) => !hidden.has(p.id));
   const heads = ((rHeads?.results ?? []) as { profile_id: string; layer: string; head: string; created_at: number | null; size: number | null; updated_at: number; device_id: string | null; device_name: string | null }[]).filter((h) => !hidden.has(h.profile_id));
   const counts = ((rCounts?.results ?? []) as { profile_id: string; layer: string; n: number }[]).filter((c) => !hidden.has(c.profile_id));
-  const devs = (rDevs?.results ?? []) as { id: string; name: string; pubkey: string; created_at: number; last_seen_at: number | null; last_sync_at: number | null; revoked_at: number | null; agent_version: string | null; agent_version_at: number | null }[];
+  const devs = (rDevs?.results ?? []) as { id: string; name: string; pubkey: string; created_at: number; last_seen_at: number | null; last_sync_at: number | null; revoked_at: number | null; agent_version: string | null; agent_version_at: number | null; keys_reported_at: number | null; blocked: number }[];
   const dkeys = (rDkeys?.results ?? []) as { device_id: string; key_id: string }[];
   const vars = ((rVars?.results ?? []) as Record<string, any>[]).filter((v) => !hidden.has(v.profile_id as string));
   const akeys = (rAkeys?.results ?? []) as { key_id: string }[];
@@ -235,6 +241,8 @@ export async function overview(env: Env, accountId: string, full: boolean, agent
 
   const keysByDev = new Map<string, string[]>();
   for (const k of dkeys) keysByDev.set(k.device_id, [...(keysByDev.get(k.device_id) ?? []), k.key_id]);
+  const signsByDev = new Map<string, string[]>();
+  for (const k of (rSigns?.results ?? []) as { device_id: string; key_id: string }[]) signsByDev.set(k.device_id, [...(signsByDev.get(k.device_id) ?? []), k.key_id]);
   const byDev = new Map<string, unknown[]>();
   for (const v of vars) {
     let g: unknown = null;
@@ -328,9 +336,13 @@ export async function overview(env: Env, accountId: string, full: boolean, agent
         revoked_at: d.revoked_at,
         agent_version: d.agent_version,
         agent_version_at: d.agent_version_at,
+        blocked: d.blocked === 1,
         too_old_to_sync: d.revoked_at === null && agentTooOld(d.agent_version, commitFloor, legacyServed),
         key_ids,
         has_wrapped_key: key_ids.length > 0,
+        // null: it never said which keys it holds (an older program, or 0 after accounts were merged)
+        keys_reported_at: d.keys_reported_at || null,
+        proven_key_ids: signsByDev.get(d.id) ?? [],
         variants: byDev.get(d.id) ?? [],
       };
     }),

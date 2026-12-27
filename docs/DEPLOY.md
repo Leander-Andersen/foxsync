@@ -213,6 +213,39 @@ Pick the fastest option that fits.
    - on a machine: `foxsync update --allow-downgrade` with the old manifest published.
 4. Keep the signing key private through all of it. Never re-sign an old version under a new number.
 
+## Going back to 0.12
+
+A 0.12 Worker does not know backup groups or changes that wait a day. Cleaning up by its own rules would delete versions
+that 0.13 keeps.
+
+1. Go back only to **0.12.0-b.7 or later**. Anything older prunes with the default and the account values in its first
+   night, whatever you set before.
+2. Nothing else needs doing. That Worker sees the row `prune_rules` and cleans up nothing: no nightly prune, and "Run
+   cleanup now" answers "A newer foxsync set the backup rules; nothing is cleaned up until this server is updated".
+   Computers go on syncing.
+3. An account that reaches its storage limit is refused uploads, because nothing is freed for it. Raise that account's
+   limit (Admin, Accounts, the account), or go forward to 0.13 again.
+
+Only if the older Worker is to clean up again, and you accept that it does so by its own rules:
+
+1. Take back every waiting change, or wait until none is listed (merges cannot be taken back: wait a day).
+2. On the older Worker, under Admin, Backup retention: set every rule of the default to 0 (keep everything) and the
+   storage limit to the highest any group or account had. Clear the own values of every account that has a profile in a
+   group, or set them to 0, and raise own limits that are lower than the account needs.
+3. Look at the preview on that page: it must say that 0 snapshots go. It counts with that Worker's rules, so it is exact.
+4. Then remove the mark:
+   `cd worker && npx wrangler d1 execute DB --remote --command "DELETE FROM server_settings WHERE key = 'prune_rules'"`
+5. Loosen or tighten from there as you like. Going forward to 0.13 later brings the groups back, and the first change
+   there writes the mark again. Before going back a second time, check that the row is there.
+
+## Going back to the previous Worker
+
+Roll back only when no deletion of an account is under way:
+`SELECT COUNT(*) FROM account_deletions WHERE state <> 'done'` must be 0 (D1 console of the database). What the older
+Worker would do to a half-deleted account, what to avoid if you rolled back all the same, and the ten-minute cron to
+delete under Settings, Triggers: DESIGN section 95, "Before rolling the Worker back". The same section of 93 covers a
+start over with a new key.
+
 ## Recommended Cloudflare WAF rate limits (0.7.1, you configure them)
 
 The Worker limits enrollment starts itself (10 pending per IPv4 address or IPv6 /64, 30 per /24 or /48), but the
@@ -247,6 +280,44 @@ deploy:
   `wrangler dev`.
 - If you use a Cloudflare rate-limit rule on `/app/api/`, keep `/app/api/enrollments/preview` out of the strict rule:
   the Worker already limits wrong codes per person (10 in 10 minutes).
+
+## Invitations: mail and the Cloudflare login list (0.13)
+
+Two locks stay in place: **Cloudflare Access** decides who reaches the website, **foxsync** decides who has an account.
+An invited address gets its account at its first sign-in. Everything below is optional: without mail, you tell people
+the address of the page yourself; without the login list, the Invitations page shows which addresses to add by hand.
+
+Keep this order. It locks nobody out, because the old Access rule stays until the new one has been tried.
+
+1. Deploy this version first (the Worker makes its own database changes).
+2. Mail (optional). Make the Worker secret that stored passwords and API keys are sealed with:
+   `openssl rand -base64 32`, then `cd worker && npx wrangler secret put SETTINGS_KEY`. Keep a copy in your password
+   manager. Then fill in Admin, Mail and send the test mail. "How to send" is SMTP (any provider) or the smtp2go API.
+   For smtp2go: verify your sender domain there, and make a key only for foxsync that may only send (`/email/send`).
+   smtp2go then processes the invited addresses: see [PRIVACY.md](PRIVACY.md), and check their data processing terms
+   and your account's region yourself.
+3. Zero Trust dashboard, **Lists**: create a list of **user emails** named `foxsync-people`. Note its id (in the
+   address of its page).
+4. Admin, Invitations, **Show the addresses**: copy them and add them to the list **by hand**, your own included.
+5. The Access application for `/app/*`: **add** an Allow policy that includes the emails in the list `foxsync-people`
+   (the "in list" choice of the email selector), **beside** the present policy. Do not remove the present one yet.
+6. My Profile, API Tokens, Create Token, Custom token: one permission only, **Account, Zero Trust, Edit**; Account
+   Resources: only this account; give it an end date. Leave client IP filtering empty (a Worker has no fixed address).
+7. In `worker/`, three secrets (secrets, so that the ids stay out of the repository):
+   `npx wrangler secret put CF_LIST_TOKEN`, `npx wrangler secret put CF_ACCOUNT_ID`, `npx wrangler secret put CF_LIST_ID`.
+8. Admin, Invitations, **Check now**: it must say that nobody is missing.
+9. Invite a second address of your own and sign in with it in a private window. Only then remove the old Access
+   policy, if you want to. Keep a rule that lets your own administrator address in without the list.
+
+**What the token can do if it leaks.** "Zero Trust, Edit" is the narrowest permission that can change a list, and it
+covers the whole Zero Trust account: every list and the Gateway settings. A thief could let anybody through Access to
+this site and to any other whose policy uses a list. So: the token is a Worker secret and nowhere else, it has an end
+date, and if you suspect a leak, roll it and press Check now. A stranger on the list still has no foxsync account.
+
+**Good to know.** A list holds 1,000 entries on the standard plans; a person with two addresses uses two. foxsync takes
+off only entries it added itself (withdrawn or expired invitation, deleted account). Somebody removed from the list stays
+signed in to Cloudflare Access until that sign-in ends; foxsync itself refuses a disabled or deleted account at once.
+Mail is sent within the limits set under Mail; the server goes on every ten minutes when no page is open.
 
 ## Diagnostics channel (removed in 0.10.9)
 

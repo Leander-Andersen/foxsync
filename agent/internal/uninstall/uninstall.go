@@ -135,7 +135,7 @@ func leave(ctx context.Context, st *state.State, dry bool, done func(...string),
 		err = api.New(base, st.RefreshStore()).Leave(c)
 	}
 	if err != nil && !api.IsRejected(err) {
-		note("This computer could not be removed from the account (%v). Remove %q yourself on %s under Devices.", err, cfg.DeviceName, cfg.Server)
+		note("This computer could not be removed from the account (%v). Remove %q yourself on %s under Computers.", err, cfg.DeviceName, cfg.Server)
 		return
 	}
 	done("removed this computer from the account")

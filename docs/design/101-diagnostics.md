@@ -86,14 +86,15 @@ administrators only; no other route returns one.
 Deleted rows can still be brought back with D1 Time Travel for up to 30 days (7 on the free plan). Taking the binding
 away also stops the nightly cleanup: delete the database then.
 
-Removing a computer deletes its events.
+Removing or blocking a computer deletes its events.
 
 Merged accounts: on only if both had said yes, and then the events move along; one no means no; otherwise it is asked
 again; without a yes of both, the events of both are deleted. An answer counts only for the sign-in addresses the
 account had when it was given (a hash of them is stored with it). A merge changes them, so when this database cannot
 be written at that moment the merge still works and nobody sends until somebody answers again. Adding an address to
-an account asks again for the same reason. `forgetAccount` is ready for deleting an account for good (nothing does
-that yet).
+an account asks again for the same reason. Deleting an account for good (section 95) calls `forgetAccount`, which removes
+its events, answers and day counts, also those of accounts merged into it and of its computers; when this database
+does not answer, the deletion fails at that step and is tried again like any other.
 
 Old computers with a new server, and new computers with a server without the module (404), work as before.
 
@@ -101,7 +102,9 @@ Old computers with a new server, and new computers with a server without the mod
 
 1. `agent/internal/diag/`, `agent/internal/api/diag.go`, `engine/diag.go`, `daemon/diag.go`, `localui/diag.go`,
    `cmd/foxsync/diag.go`, `agent/scripts/e2e-diagnostics.sh`; the compiler then names every call (one line each).
-2. `worker/src/diag/`, `worker/test/workers/diag{,-limits}.test.ts` and the calls in `index.ts`, `admin.ts`, `auth.ts`;
+2. `worker/src/diag/`, `worker/src/routes/diag.ts`, `worker/test/workers/diag{,-limits}.test.ts` and the calls in `index.ts`,
+   `accountsAdmin.ts`, `auth.ts`, `devicesAdmin.ts`, `accountDelete.ts`, their `diag.*` actions in `auditActions.ts`;
    `DIAG_DB` in `env.d.ts`, `wrangler.toml`, `vitest.config.ts`.
-3. `ui/src/diagApi.ts`, `ui/src/views/Diagnostics.tsx` and their uses in `Setup`, `Overview`, `Settings`, `Admin`.
+3. `ui/src/diagApi.ts`, `ui/src/views/Diagnostics.tsx`, `views/admin/Diagnostics.tsx`, `ui/src/diagWords.ts` and their uses in
+   `Setup`, `Overview`, `Settings`, `views/admin/index.tsx`.
 4. Delete the `foxsync-diag` database. Computers that still have the module get 404 and stay quiet.

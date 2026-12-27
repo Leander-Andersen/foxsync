@@ -25,9 +25,9 @@ type RollbackError struct {
 
 func (e *RollbackError) Error() string {
 	if e.Version1 {
-		return fmt.Sprintf("the server offered an old-format snapshot as the current %s snapshot, but this device already saw a newer one. It was refused (update foxsync on the other computers, or the server rolled the profile back)", e.Layer)
+		return fmt.Sprintf("the server offered an old-format snapshot as the current %s snapshot, but this computer already saw a newer one. It was refused (update foxsync on the other computers, or the server rolled the profile back)", e.Layer)
 	}
-	return fmt.Sprintf("the server offered an older snapshot as current: the %s layer is at generation %d, but this device already saw generation %d. It was refused, nothing was changed (to go back to an old version on purpose, restore that snapshot from the history)", e.Layer, e.Got, e.Seen)
+	return fmt.Sprintf("the server offered an older snapshot as current: the %s layer is at generation %d, but this computer already saw generation %d. It was refused, nothing was changed (to go back to an old version on purpose, restore that snapshot from the history)", e.Layer, e.Got, e.Seen)
 }
 
 // IsRollback reports a *RollbackError.

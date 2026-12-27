@@ -8,12 +8,12 @@ import { Banner, ConfirmDialog, Dialog, ErrorBox, ProgressLines, Spinner, useAct
 // Profile management dialogs of the local GUI. Every one of them has a CLI twin (DESIGN section 20):
 // profile create / profile copy / profile delete / link / link --unlink / variant create.
 
-function FamilyChoice({ value, onChange }: { value: Family; onChange: (f: Family) => void }) {
+function FamilyChoice({ value, onChange, options = FAMILIES }: { value: Family; onChange: (f: Family) => void; options?: Family[] }) {
   return (
     <fieldset style="border:0;padding:0;margin:0">
       <legend class="field">Browser</legend>
       <div class="row">
-        {FAMILIES.map((f) => (
+        {options.map((f) => (
           <label class="row" key={f}>
             <input type="radio" name="family" checked={value === f} onChange={() => onChange(f)} /> {familyName(f)}
           </label>
@@ -100,7 +100,7 @@ export function NewProfileDialog({ onClose }: { onClose: () => void }) {
     >
       <div class="stack">
         <p class="small">
-          Creates an empty profile that the browser lists in its profile chooser. The browser fills it the first time you start it. Nothing is synced until you link it to a synced profile.
+          Creates an empty profile that the browser lists in its profile chooser. The browser fills it the first time you start it. Nothing is synced until you sync it.
         </p>
         <FamilyChoice value={family} onChange={(f) => (setFamily(f), setRoot(""))} />
         <label class="field">
@@ -117,8 +117,8 @@ export function NewProfileDialog({ onClose }: { onClose: () => void }) {
 }
 
 /** One-time unlinked copy of a synced profile (CLI: foxsync profile copy). */
-export function CopyDialog({ p, onClose }: { p: ProfileInfo; onClose: () => void }) {
-  const [family, setFamily] = useState<Family>("firefox");
+export function CopyDialog({ p, browsers, onClose }: { p: ProfileInfo; browsers: Family[]; onClose: () => void }) {
+  const [family, setFamily] = useState<Family>(browsers[0]!);
   const [name, setName] = useState(p.name + " (copy)");
   const [root, setRoot] = useState("");
   const [done, setDone] = useState<NewProfileResult | null>(null);
@@ -153,10 +153,10 @@ export function CopyDialog({ p, onClose }: { p: ProfileInfo; onClose: () => void
     >
       <div class="stack">
         <p class="small">
-          Makes a new browser profile with the shared settings, bookmarks and extensions of this synced profile, plus the chosen browser's own settings if the server has them. It is a one-time copy:
-          the new profile is <strong>not linked</strong>, so later changes never travel in either direction.
+          Makes a new browser profile with the shared settings, bookmarks and add-ons of this synced profile, plus the chosen browser's own settings if the server has them. It is a one-time copy:
+          the new profile is <strong>not synced</strong>, so later changes never travel in either direction.
         </p>
-        <FamilyChoice value={family} onChange={(f) => (setFamily(f), setRoot(""))} />
+        <FamilyChoice options={browsers} value={family} onChange={(f) => (setFamily(f), setRoot(""))} />
         <label class="field">
           Name of the new profile
           <input class="input" value={name} maxLength={100} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
@@ -194,17 +194,17 @@ export function AddToBrowserDialog({ p, family, onClose }: { p: ProfileInfo; fam
     >
       <div class="stack">
         <p>
-          Creates a {familyName(family)} profile named "{p.name}" next to your {other} one and links both, so they stay together. It does not start the browser. It runs in the background: you can leave
+          Creates a {familyName(family)} profile named "{p.name}" next to your {other} one and syncs both, so they stay together. It does not start the browser. It runs in the background: you can leave
           this dialog and queue more profiles, and the list at the top of the page shows how far each one is.
         </p>
         <div class="grid cols-2">
           <div class="card pad">
             <h3>Shared by both browsers</h3>
-            <p class="small muted">Bookmarks, most preferences, user.js, userChrome.css, containers, and extensions that work in both browsers. A change in one browser reaches the other.</p>
+            <p class="small muted">Bookmarks, most settings, user.js, userChrome.css, containers, and add-ons that work in both browsers. A change in one browser reaches the other.</p>
           </div>
           <div class="card pad">
             <h3>Stays with each browser</h3>
-            <p class="small muted">History, search engines, window layout, and {familyName(family)}-only or {other}-only preferences and extensions.</p>
+            <p class="small muted">History, search engines, window layout, and {familyName(family)}-only or {other}-only settings and add-ons.</p>
           </div>
         </div>
       </div>
@@ -224,13 +224,13 @@ export function LinkExistingDialog({ p, onClose }: { p: ProfileInfo; onClose: ()
     if (r) {
       await refresh();
       const signIn = ((r.sign_in as string[] | null) ?? []).map((n) => ` ${n}.`).join("");
-      toast((free.find((x) => x.path === chosen)?.empty ? "Linked, and filled from the synced profile." : "Linked. Use Sync now to bring the two together.") + signIn, false, signIn !== "");
+      toast((free.find((x) => x.path === chosen)?.empty ? "Synced, and filled from the synced profile." : "Added. Use Sync now to bring the two together.") + signIn, false, signIn !== "");
       onClose();
     }
   };
   return (
     <Dialog
-      title={`Link a local profile to "${p.name}"`}
+      title={`Sync a profile of this computer with "${p.name}"`}
       onClose={onClose}
       footer={
         <>
@@ -238,14 +238,14 @@ export function LinkExistingDialog({ p, onClose }: { p: ProfileInfo; onClose: ()
             Cancel
           </button>
           <button class="btn primary" disabled={a.busy || !chosen} onClick={run}>
-            {a.busy && <Spinner />} Link
+            {a.busy && <Spinner />} Sync
           </button>
         </>
       }
     >
       <div class="stack">
         {lp.loading && <Spinner label="Looking" />}
-        {lp.data && free.length === 0 && <p>Every browser profile on this computer is already linked.</p>}
+        {lp.data && free.length === 0 && <p>Every browser profile on this computer is already synced.</p>}
         {free.length > 0 && (
           <label class="field">
             Local profile
@@ -259,13 +259,13 @@ export function LinkExistingDialog({ p, onClose }: { p: ProfileInfo; onClose: ()
             <div class="hint">If the server already has data for this profile and the local one has its own, foxsync asks how to combine them; nothing is overwritten silently.</div>
             {free.find((x) => x.path === chosen)?.empty && (
               <p class="small" data-testid="empty-link-note">
-                This empty profile will be filled with the shared part of <strong>{p.name}</strong> (bookmarks, settings, compatible extensions). History and layout stay per browser. A backup is made first and this profile must not be open in the browser.
+                This empty profile will be filled with the shared part of <strong>{p.name}</strong> (bookmarks, settings, compatible add-ons). History and layout stay per browser. A backup is made first and this profile must not be open in the browser.
               </p>
             )}
           </label>
         )}
         <ProgressLines lines={a.progress} />
-        {a.error && <ErrorBox error={a.error} what="Could not link" />}
+        {a.error && <ErrorBox error={a.error} what="Could not start syncing" />}
       </div>
     </Dialog>
   );
@@ -275,18 +275,18 @@ export function LinkExistingDialog({ p, onClose }: { p: ProfileInfo; onClose: ()
 export function UnlinkDialog({ path, name, logical, onClose, onDone }: { path: string; name: string; logical: string; onClose: () => void; onDone?: () => void }) {
   return (
     <ConfirmDialog
-      title={`Unlink "${name}"?`}
-      confirmLabel="Unlink"
+      title={`Stop syncing "${name}"?`}
+      confirmLabel="Stop syncing"
       onClose={onClose}
       onConfirm={async () => {
         await local().unlink(path);
         await refresh();
-        toast(`"${name}" is no longer linked to "${logical}".`);
+        toast(`"${name}" is no longer synced with "${logical}".`);
         onDone?.();
       }}
     >
       <p>
-        "{name}" stops syncing with <strong>{logical}</strong>. The browser profile on this computer and the synced profile on the server both stay exactly as they are. You can link it again later.
+        "{name}" stops syncing with <strong>{logical}</strong>. The browser profile on this computer and the synced profile on the server both stay exactly as they are. You can sync it again later.
       </p>
       <p class="small muted">
         Folder: <code>{path}</code>
@@ -311,7 +311,7 @@ export function DeleteLocalDialog({ lp, onClose, onDone }: { lp: LocalProfile; o
         toast(`"${r.name}" was moved to ${r.trash}.`);
         if (alsoServer && r.server_url) {
           if (!r.server_opened) window.open(r.server_url, "_blank", "noopener");
-          toast("Confirm deleting the synced copy in the web app: " + r.server_url);
+          toast("Confirm deleting the synced copy on the website: " + r.server_url);
         }
         onDone?.();
       }}
@@ -324,8 +324,8 @@ export function DeleteLocalDialog({ lp, onClose, onDone }: { lp: LocalProfile; o
           Folder: <code>{lp.path}</code>
         </p>
         {lp.logical_id && (
-          <Banner level="info" title={`It is linked to "${lp.logical_name}"`}>
-            The link is removed. Unless you also delete the synced copy below, the synced profile on the server and your other computers are not touched.
+          <Banner level="info" title={`It is synced with "${lp.logical_name}"`}>
+            It stops being synced. Unless you also delete the synced copy below, the synced profile on the server and your other computers are not touched.
           </Banner>
         )}
         {lp.logical_id && (
@@ -334,7 +334,7 @@ export function DeleteLocalDialog({ lp, onClose, onDone }: { lp: LocalProfile; o
               <input type="checkbox" checked={alsoServer} onChange={(e) => setAlsoServer((e.target as HTMLInputElement).checked)} /> Also delete the synced copy from the server
             </label>
             <div class="hint">
-              After the local profile is in the trash, the web app opens on "{lp.logical_name}" where you confirm with your own login; nothing is deleted on the server until you do. Your other computers then unlink their copy and keep it.
+              After the local profile is in the trash, the website opens on "{lp.logical_name}" where you confirm with your own login; nothing is deleted on the server until you do. Your other computers then stop syncing their copy and keep it.
             </div>
           </div>
         )}

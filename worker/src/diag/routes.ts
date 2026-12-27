@@ -1,6 +1,8 @@
-// The routes of the diagnostics module (DESIGN section 101). Without the binding DIAG_DB they all answer 404.
+// What the routes of the diagnostics module do (DESIGN section 101; they are listed in routes/diag.ts). Without the binding DIAG_DB they all answer 404.
 // Events are written by a computer's own login and read by administrators only.
-import type { AccountInfo, DeviceCtx, UserCtx } from "../auth";
+import { foldSql, searchWords } from "../paging";
+import { asAdmin } from "../admins";
+import type { DeviceCtx, UserCtx } from "../auth";
 import { HttpError, auditStmt, bad, json, readJson, sha256hex } from "../util";
 import { CODES, STEPS, VERSION_RE, parseEvent, type Event } from "./fields";
 import { MAX_EVENTS_PER_ACCOUNT_DAY, MAX_EVENTS_PER_DAY, MAX_POSTS_PER_DAY, MAX_VERSIONS_PER_DAY, choiceOf, choiceStmt, diagDB, serverOn, whoIs } from "./store";
@@ -8,19 +10,19 @@ import { MAX_EVENTS_PER_ACCOUNT_DAY, MAX_EVENTS_PER_DAY, MAX_POSTS_PER_DAY, MAX_
 const MAX_BODY = 32 * 1024;
 const MAX_BATCH = 50;
 
-async function need(env: Env): Promise<D1Database> {
+export async function need(env: Env): Promise<D1Database> {
   const db = await diagDB(env);
   if (!db) throw new HttpError(404, "not_found");
   return db;
 }
 
-async function state(env: Env, db: D1Database, accountId: string): Promise<Response> {
+export async function state(env: Env, db: D1Database, accountId: string): Promise<Response> {
   const c = await choiceOf(env, db, accountId);
   return json({ server_on: await serverOn(db), choice: c.choice, answered: c.at, account: (await sha256hex("diag:" + accountId)).slice(0, 16) });
 }
 
 /** The account's answer; a no deletes what the account had sent. */
-async function choose(env: Env, req: Request, accountId: string): Promise<Response> {
+export async function choose(env: Env, req: Request, accountId: string): Promise<Response> {
   const db = await need(env);
   const body = await readJson(req, 1024);
   if (typeof body.on !== "boolean") bad("invalid_choice");
@@ -52,7 +54,7 @@ async function fewVersions(db: D1Database, deviceId: string, since: number, even
   return events.filter((e) => seen.has(e.version) || (seen.size < MAX_VERSIONS_PER_DAY && !!seen.add(e.version)));
 }
 
-async function receive(env: Env, req: Request, dev: DeviceCtx): Promise<Response> {
+export async function receive(env: Env, req: Request, dev: DeviceCtx): Promise<Response> {
   const db = await need(env);
   const choice = await choiceOf(env, db, dev.accountId);
   if (!(await serverOn(db)) || choice.choice !== "on") throw new HttpError(409, "diag_off");
@@ -96,7 +98,7 @@ async function receive(env: Env, req: Request, dev: DeviceCtx): Promise<Response
 const SHOWN_VERSIONS = 20;
 
 /** Administrators: the groups by step and code, then the single events; names are looked up here, not stored. */
-async function adminView(env: Env, url: URL): Promise<Response> {
+export async function adminView(env: Env, url: URL): Promise<Response> {
   const db = await need(env);
   const where: string[] = [];
   const binds: unknown[] = [];
@@ -111,6 +113,18 @@ async function adminView(env: Env, url: URL): Promise<Response> {
   filter("version", "version", (v) => VERSION_RE.test(v));
   filter("code", "code", (v) => CODES.includes(v));
   filter("step", "step", (v) => STEPS.includes(v));
+  // by computer or person: the names are in the other database, so the computers that match are looked up there first
+  const words = searchWords(url.searchParams.get("q")?.slice(0, 100) ?? "");
+  if (words.length) {
+    const hay = foldSql("d.name || char(10) || coalesce(a.name, '') || char(10) || coalesce((SELECT group_concat(email, char(10)) FROM identities WHERE account_id = d.account_id), '')");
+    const { results } = await env.DB.prepare(
+      `SELECT d.id AS id FROM devices d LEFT JOIN accounts a ON a.id = d.account_id WHERE ${words.map((_, i) => `instr(${hay}, ?${i + 1}) > 0`).join(" AND ")} LIMIT 5000`,
+    )
+      .bind(...words)
+      .all<{ id: string }>();
+    binds.push(JSON.stringify(results.map((r) => r.id)));
+    where.push(`device_id IN (SELECT value FROM json_each(?${binds.length}))`);
+  }
   const w = where.length ? "WHERE " + where.join(" AND ") : "";
   const [groups, shown, events, devices, versions] = await db.batch<Record<string, unknown>>([
     db
@@ -160,32 +174,13 @@ async function adminView(env: Env, url: URL): Promise<Response> {
   });
 }
 
-async function adminSwitch(env: Env, req: Request, actor: UserCtx): Promise<Response> {
+export async function adminSwitch(env: Env, req: Request, actor: UserCtx): Promise<Response> {
   const db = await need(env);
   const body = await readJson(req, 1024);
   if (typeof body.on !== "boolean") bad("invalid_choice");
-  // the line first: when it cannot be written, nothing is switched and the error is true
-  await auditStmt(env, actor.email, body.on ? "diag.on" : "diag.off", null).run();
+  // the line first: when it cannot be written, nothing is switched and the error is true. It is also where the rights are
+  // looked at: the switch is in the other database, so it cannot be in the same batch
+  await asAdmin(env, actor, [auditStmt(env, actor.email, body.on ? "diag.on" : "diag.off", null)]);
   await db.prepare("INSERT INTO diag_meta (k, v) VALUES ('server_on', ?1) ON CONFLICT (k) DO UPDATE SET v = ?1").bind(body.on ? "1" : "0").run();
   return json({ server_on: body.on });
-}
-
-interface Ctx {
-  req: Request;
-  env: Env;
-  url: URL;
-  dev: DeviceCtx;
-  user: UserCtx;
-  acc: AccountInfo;
-}
-type Add = (method: string, pattern: string, scope: "device" | "user" | "admin", handler: (c: Ctx) => Promise<Response>) => void;
-
-export function diagRoutes(add: Add): void {
-  add("GET", "/api/diag", "device", async (c) => state(c.env, await need(c.env), c.dev.accountId));
-  add("PUT", "/api/diag/choice", "device", (c) => choose(c.env, c.req, c.dev.accountId));
-  add("POST", "/api/diag/events", "device", (c) => receive(c.env, c.req, c.dev));
-  add("GET", "/app/api/diag", "user", async (c) => state(c.env, await need(c.env), c.acc.id));
-  add("PUT", "/app/api/diag/choice", "user", (c) => choose(c.env, c.req, c.acc.id));
-  add("GET", "/app/api/admin/diag", "admin", (c) => adminView(c.env, c.url));
-  add("PUT", "/app/api/admin/diag", "admin", (c) => adminSwitch(c.env, c.req, c.user));
 }

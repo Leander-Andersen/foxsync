@@ -42,7 +42,7 @@ afterEach(async () => {
 });
 
 describe("rules set by a newer foxsync", () => {
-  it.each(["2", "7", "", "two", "1.5", "-1"])("prune_rules %j: nothing is pruned, and the admin page is told why", async (value) => {
+  it.each(["3", "7", "", "two", "1.5", "-1", "99999"])("prune_rules %j: nothing is pruned, and the admin page is told why", async (value) => {
     const s = await account();
     await mark(value);
     const log = vi.spyOn(console, "log");
@@ -56,7 +56,7 @@ describe("rules set by a newer foxsync", () => {
     expect(await count(s.pid)).toBe(4);
   });
 
-  it.each([null, "0", "1"])("prune_rules %j (absent or known): cleaned up as before", async (value) => {
+  it.each([null, "0", "1", "2"])("prune_rules %j (absent or known): cleaned up as before", async (value) => {
     const s = await account();
     if (value !== null) await mark(value);
     expect((await cleanup(s.acc)).status).toBe(200);
@@ -65,7 +65,7 @@ describe("rules set by a newer foxsync", () => {
 
   it("computers go on syncing; an account at its storage limit is refused, as nothing is freed", async () => {
     const s = await account();
-    await mark("2");
+    await mark("3");
     const up = await commit(s.dev, s.pid, s.head);
     expect(up.status).toBe(201);
     await q("UPDATE accounts SET quota_bytes = used_bytes WHERE id = ?1", s.acc).run();

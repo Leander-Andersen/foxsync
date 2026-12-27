@@ -57,7 +57,7 @@ def approve(code):
 m = expect(r"code:\s+([A-Z0-9]{4}-[A-Z0-9]{4})")
 if not m: bad("the enroll output shows the approve code"); sys.exit(1)
 approve(m.group(1))
-dm = expect(r"This device is (\w+)\.")
+dm = expect(r"This computer is (\w+)\.")
 dev_id = dm.group(1) if dm else ""
 m = expect(r"This computer needs the account key\.\s+\[1\] Paste recovery key\s+\[2\] Wait for another computer to share it \(fingerprint ([A-Z2-7]{4}(?:-[A-Z2-7]{4}){3})\)\s+Choose 1 or 2: ")
 if not m: bad("the interactive prompt offers [1] recovery key and [2] share, with the fingerprint"); print(buf[-600:]); p.kill(); sys.exit(1)
@@ -103,7 +103,7 @@ else:  # share
     if expect(r"Check code shown on the other computer", 60): ok("the waiting computer shows the offered key and asks for the code instead of trusting it")
     else: bad("the waiting computer asks for the check code")
     send("AAAA-AAAA\n")
-    if expect(r"does not match any key", 30): ok("a wrong code is refused")
+    if expect(r"not the code on your other computer", 30): ok("a wrong code is refused")
     else: bad("a wrong code is refused")
     send((m.group(1) if m else "AAAA-AAAA") + "\n")
     if expect(r"Key confirmed", 60): ok("the right code confirms the key")

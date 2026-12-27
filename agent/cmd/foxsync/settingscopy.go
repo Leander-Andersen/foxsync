@@ -74,7 +74,7 @@ func cmdSettingsCopy(ctx context.Context, e *engine.Engine, args []string, out i
 		}
 	}
 	if len(res.Extensions) > 0 {
-		fmt.Fprintln(out, "extensions installed in the source profile:")
+		fmt.Fprintln(out, "add-ons installed in the source profile:")
 		for _, x := range res.Extensions {
 			fmt.Fprintf(out, "  %s  %s\n", x.ID, x.Name)
 		}

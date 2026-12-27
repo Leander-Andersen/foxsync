@@ -72,22 +72,23 @@ const a = await newPage();
 await a.goto(await launch(URL_A));
 await a.getByRole("heading", { name: "Profiles" }).waitFor();
 const card = a.locator('article[aria-label="Main profile"]');
-await step("overview: a profile card shows a pointer cursor and a chevron, and darkens its border on hover", async () => {
+await step("overview: the card's line shows a pointer and its arrow, and a click on free space opens and closes it", async () => {
   await card.waitFor();
-  const cursor = await card.evaluate((el) => getComputedStyle(el).cursor);
-  const chev = await card.locator("svg.chev").count();
-  const before = await card.evaluate((el) => getComputedStyle(el).borderTopColor);
-  await card.hover();
-  await a.waitForTimeout(250);
-  const after = await card.evaluate((el) => getComputedStyle(el).borderTopColor);
-  await snap(a, "overview-hover");
-  return cursor === "pointer" && chev === 1 && before !== after;
+  const line = card.locator("header.pline");
+  const cursor = await line.evaluate((el) => getComputedStyle(el).cursor);
+  const arrow = card.locator("button.ptoggle");
+  await clickSpot(a, card.locator(".pmeta"), 0.02);
+  const opened = (await arrow.getAttribute("aria-expanded")) === "true";
+  await snap(a, "overview-open");
+  await clickSpot(a, card.locator(".pmeta"), 0.02);
+  return cursor === "pointer" && opened && (await arrow.getAttribute("aria-expanded")) === "false";
 });
-await step("overview: clicking the card's footer (not the name) opens the profile, with a breadcrumb back", async () => {
-  await clickSpot(a, card.locator("footer"), 0.9);
+await step("overview: Open profile in the open card opens the profile, with a breadcrumb back", async () => {
+  await card.locator("button.ptoggle").click();
+  await card.getByRole("link", { name: "Open profile" }).click();
   await waitHash(a, /^#\/profile\//);
   await a.getByRole("heading", { name: "Main profile", level: 1 }).waitFor();
-  return (await crumbText(a)) === "Overview / Main profile";
+  return (await crumbText(a)) === "Profiles / Main profile";
 });
 await step("the browser's back button returns to the overview, forward returns to the profile", async () => {
   await a.goBack();
@@ -97,18 +98,18 @@ await step("the browser's back button returns to the overview, forward returns t
   await a.getByRole("heading", { name: "Main profile", level: 1 }).waitFor();
   return atOverview;
 });
-await step("the 'Overview' breadcrumb goes back up", async () => {
-  await a.getByTestId("crumbs").getByRole("link", { name: "Overview" }).click();
+await step("the 'Profiles' breadcrumb goes back up", async () => {
+  await a.getByTestId("crumbs").getByRole("link", { name: "Profiles", exact: true }).click();
   await a.getByRole("heading", { name: "Profiles", level: 1 }).waitFor();
   return true;
 });
-await step("keyboard: Tab reaches the card, the focus ring is on the whole card, Enter opens it", async () => {
+await step("keyboard: Tab reaches the profile's name with a focus ring, Enter opens it", async () => {
   let ring = false;
   for (let i = 0; i < 40; i++) {
     await a.keyboard.press("Tab");
     const info = await a.evaluate(() => {
       const el = document.activeElement;
-      return { name: el?.textContent?.trim(), ring: !!el?.closest(".clickable") && getComputedStyle(el.closest(".clickable")).outlineStyle !== "none" && el.matches(":focus-visible") };
+      return { name: el?.textContent?.trim(), ring: !!el?.closest(".pline") && getComputedStyle(el).outlineStyle !== "none" && el.matches(":focus-visible") };
     });
     if (info.name === "Main profile" && info.ring) {
       ring = true;
@@ -136,7 +137,7 @@ await a.getByTestId("refresh").first().click();
 const urow = a.locator('tr[data-testid="local-row"]', { hasText: "Nav unlinked" });
 await urow.waitFor();
 await step("a nested button (Link…) opens its dialog and does not navigate", async () => {
-  await urow.getByRole("button", { name: "Link…" }).click();
+  await urow.getByRole("button", { name: "Sync…" }).click();
   await a.locator("dialog[open]").waitFor();
   const h = await hash(a);
   await a.locator("dialog[open]").getByRole("button", { name: "Cancel" }).click();
@@ -167,11 +168,11 @@ await step("an unlinked local profile: clicking its row opens a detail page with
   const t = (await a.locator("main").innerText()).replace(/\s+/g, " ");
   const actions = a.getByTestId("local-actions");
   await snap(a, "local-detail");
-  return (await crumbText(a)) === "This computer / Nav unlinked" && /Folder/.test(t) && /Not linked/.test(t) && t.includes("Nav unlinked") && (await actions.getByRole("button", { name: "Link…" }).isVisible()) && (await actions.getByRole("button", { name: "Delete…" }).isVisible()) && /\.mozilla\/firefox\//.test(t);
+  return (await crumbText(a)) === "This computer / Nav unlinked" && /Folder/.test(t) && /Not synced/.test(t) && t.includes("Nav unlinked") && (await actions.getByRole("button", { name: "Sync…" }).isVisible()) && (await actions.getByRole("button", { name: "Delete…" }).isVisible()) && /\.mozilla\/firefox\//.test(t);
 });
 await step("the detail page's Link… opens the link dialog; the breadcrumb returns to the list", async () => {
   await a.getByTestId("detail-link").click();
-  await a.locator("dialog[open]").getByRole("button", { name: "Link", exact: true }).waitFor();
+  await a.locator("dialog[open]").getByRole("button", { name: "Sync", exact: true }).waitFor();
   await a.locator("dialog[open]").getByRole("button", { name: "Cancel" }).click();
   await a.getByTestId("crumbs").getByRole("link", { name: "This computer" }).click();
   await a.getByRole("heading", { name: "This computer", level: 1 }).waitFor();
@@ -186,16 +187,16 @@ await step("keyboard on a table row: the profile name is focusable, Enter opens 
 
 console.log("##### local GUI: Devices");
 await a.goto(URL_A.replace(/#.*/, "") + "#/devices");
-await a.getByRole("heading", { name: "Devices", level: 1 }).waitFor();
+await a.getByRole("heading", { name: "Computers", level: 1 }).waitFor();
 await step("devices: clicking a device row (last seen cell) opens the device page with its profiles", async () => {
   await snap(a, "devices");
   const row = a.locator('tr[data-testid="device-row"]', { hasText: "machine-B" });
   await clickSpot(a, row.locator("td").nth(1), 0.9);
   await waitHash(a, /^#\/devices\/./);
   await a.getByRole("heading", { name: "machine-B", level: 1 }).waitFor();
-  await a.getByText("Profiles on this device").waitFor();
+  await a.getByText("Profiles on this computer").waitFor();
   await snap(a, "device");
-  return (await crumbText(a)) === "Devices / machine-B" && (await a.getByRole("link", { name: "Main profile" }).count()) >= 1;
+  return (await crumbText(a)) === "Computers / machine-B" && (await a.getByRole("link", { name: "Main profile" }).count()) >= 1;
 });
 await step("a profile row on the device page opens the profile; back returns to the device", async () => {
   await clickSpot(a, a.locator("table.t tbody tr.clickable").first().locator("td").nth(2), 0.5);
@@ -209,19 +210,19 @@ console.log("##### web GUI");
 const w = await newPage({ extraHTTPHeaders: { "X-Dev-Email": USER } });
 await w.goto(SERVER + "/app/");
 await w.getByRole("heading", { name: "Profiles", level: 1 }).waitFor();
-await step("web overview: clicking the card opens the profile with the same breadcrumb", async () => {
+await step("web overview: the profile's name opens the profile with the same breadcrumb", async () => {
   await snap(w, "web-overview");
-  await clickSpot(w, w.locator('article[aria-label="Main profile"] footer'), 0.9);
+  await w.locator('article[aria-label="Main profile"] h3 a').click();
   await waitHash(w, /^#\/profile\//);
   await w.getByRole("heading", { name: "Main profile", level: 1 }).waitFor();
   await snap(w, "web-profile");
-  return (await crumbText(w)) === "Overview / Main profile";
+  return (await crumbText(w)) === "Profiles / Main profile";
 });
 await step("web devices: the row opens the device page; the nested Revoke… button opens its dialog and does not navigate", async () => {
   await w.goto(SERVER + "/app/#/devices");
-  await w.getByRole("heading", { name: "Devices", level: 1 }).waitFor();
+  await w.getByRole("heading", { name: "Computers", level: 1 }).waitFor();
   const row = w.locator('tr[data-testid="device-row"]', { hasText: "machine-B" });
-  await row.getByRole("button", { name: /Revoke/ }).click();
+  await row.getByRole("button", { name: /Remove/ }).click();
   await w.locator("dialog[open]").waitFor();
   const h = await hash(w);
   await w.locator("dialog[open]").getByRole("button", { name: "Cancel" }).click();
@@ -250,7 +251,7 @@ for (const [name, h] of [["overview", "#/"], ["this-computer", "#/local"], ["loc
 }
 await step("360 px: tapping a device row opens it", async () => {
   await ph.evaluate(() => (location.hash = "#/devices"));
-  await ph.getByRole("heading", { name: "Devices", level: 1 }).waitFor();
+  await ph.getByRole("heading", { name: "Computers", level: 1 }).waitFor();
   const row = ph.locator('tr[data-testid="device-row"]', { hasText: "machine-B" });
   await clickSpot(ph, row, 0.5);
   await waitHash(ph, /^#\/devices\/./);

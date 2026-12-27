@@ -34,12 +34,17 @@ func ValidBlobID(s string) bool { return hex64RE.MatchString(s) }
 // Layers known to the server.
 var Layers = []string{"common", "firefox", "waterfox", "chromium", "chrome", "brave", "vivaldi", "edge"}
 
+var confirmRE = regexp.MustCompile(`^\d{1,15}\.(\d{1,15}|\*)$`)
+
 // APIError is a non-2xx answer from the server.
 type APIError struct {
 	Status int
 	Code   string
 	Head   *string // set on 409 commit conflicts
 	Retry  int     // interval hint on 428
+
+	// 403 denied: "blocked" when an administrator blocked this computer.
+	Reason string
 
 	// 426 agent_too_old: the oldest agent version the server accepts uploads from (DESIGN section 58).
 	MinVersion string
@@ -49,6 +54,11 @@ type APIError struct {
 	Limit      int64
 	Used       int64
 	RetryAfter int
+
+	// 409 would_delete (DESIGN section 97): how many old versions more would go (nil: too many accounts to count), and
+	// what to send back to say yes to exactly that.
+	Versions *int
+	Confirm  string
 }
 
 func (e *APIError) Error() string {
@@ -58,7 +68,7 @@ func (e *APIError) Error() string {
 	case "agent_too_old":
 		return AgentTooOldMessage
 	case "account_disabled":
-		return "the account of this device is disabled by an administrator (server returned 403 account_disabled)"
+		return "the account of this computer is disabled by an administrator (server returned 403 account_disabled)"
 	case "blob_conflict":
 		return "the server already holds a different blob under this id (409 blob_conflict); not retrying"
 	case "blob_not_owned", "manifest_blob_missing":
@@ -152,7 +162,7 @@ func IsCode(err error, status int, code string) bool {
 }
 
 // ErrTokenReuse: the server saw an old refresh token again and revoked this device.
-var ErrTokenReuse = errors.New("the server revoked this device (refresh token reuse); connect this computer again: foxsync enroll")
+var ErrTokenReuse = errors.New("the server removed this computer (refresh token reuse); connect this computer again: foxsync enroll")
 
 // IsRejected reports that the server no longer accepts this computer's login: it was revoked or removed from the
 // account. Only a new approval helps.
@@ -262,14 +272,23 @@ func parseErr(status int, data []byte) *APIError {
 		RetryAfter int    `json:"retry_after"`
 
 		MinVersion string `json:"min_version"`
+		Reason     string `json:"reason"`
+		Versions   *int   `json:"versions"`
+		Confirm    string `json:"confirm"`
 	}
 	_ = json.Unmarshal(data, &e)
 	ae := &APIError{Status: status, Code: e.Error, Retry: e.Interval}
+	if e.Error == "denied" && e.Reason == "blocked" {
+		ae.Reason = e.Reason
+	}
 	if e.Error == "quota_exceeded" && len(e.Quota) <= 32 {
 		ae.Quota, ae.Limit, ae.Used, ae.RetryAfter = e.Quota, e.Limit, e.Used, e.RetryAfter
 	}
 	if e.Error == "agent_too_old" && len(e.MinVersion) <= 48 && minVersionRE.MatchString(e.MinVersion) {
 		ae.MinVersion = e.MinVersion
+	}
+	if e.Error == "would_delete" && confirmRE.MatchString(e.Confirm) {
+		ae.Versions, ae.Confirm = e.Versions, e.Confirm
 	}
 	if ae.Code == "" || len(ae.Code) > 64 {
 		ae.Code = "error"
@@ -293,7 +312,7 @@ func (c *Client) accessToken(ctx context.Context, force bool, stale string) (str
 		return c.access, nil // another goroutine already refreshed
 	}
 	if c.Store == nil {
-		return "", errors.New("not enrolled")
+		return "", errors.New("not connected")
 	}
 	unlock, err := c.Store.Lock()
 	if err != nil {
@@ -461,6 +480,8 @@ type EnrollStart struct {
 	VerifyURL  string `json:"verify_url"`
 	Interval   int    `json:"interval"`
 	ExpiresIn  int    `json:"expires_in"`
+	// HWSalt is what the hardware values are hashed with; "" when the server cannot block computers.
+	HWSalt string `json:"hw_salt"`
 }
 
 func (c *Client) StartEnroll(ctx context.Context, name, pubkey string) (*EnrollStart, error) {
@@ -474,7 +495,7 @@ func (c *Client) StartEnroll(ctx context.Context, name, pubkey string) (*EnrollS
 	}
 	var out EnrollStart
 	if err := json.Unmarshal(data, &out); err != nil || !deviceRE.MatchString(out.DeviceCode) || !userCode.MatchString(out.UserCode) {
-		return nil, errors.New("malformed enroll response")
+		return nil, errors.New("malformed answer to the request to connect")
 	}
 	if out.Interval < 1 || out.Interval > 60 {
 		out.Interval = 5
@@ -532,6 +553,8 @@ type Me struct {
 		Name      string `json:"name"`
 		Pubkey    string `json:"pubkey"`
 		CreatedAt int64  `json:"created_at"`
+		// HWMissing: the server has nothing usable of this computer's hardware.
+		HWMissing bool `json:"hw_missing"`
 	} `json:"device"`
 	Account struct {
 		ID           string   `json:"id"`
@@ -543,6 +566,8 @@ type Me struct {
 		UnverifiedKeyIDs []string `json:"unverified_key_ids"`
 		// Endorsements are proofs, made by devices holding two keys, that one key vouches for another (DESIGN section 31).
 		Endorsements []Endorsement `json:"endorsements"`
+		// HWSalt: see EnrollStart.HWSalt.
+		HWSalt string `json:"hw_salt"`
 	} `json:"account"`
 	Keys []WrappedKey `json:"keys"`
 }
@@ -919,6 +944,15 @@ func (c *Client) Overview(ctx context.Context) (json.RawMessage, error) {
 	return data, nil
 }
 
+// RenameDevice renames a connected computer of the caller's own account.
+func (c *Client) RenameDevice(ctx context.Context, id, name string) error {
+	if !ulidRE.MatchString(id) {
+		return errors.New("that is not a computer id")
+	}
+	_, err := c.jsonCall(ctx, "PATCH", "/api/devices/"+id, map[string]string{"name": name}, nil, 200)
+	return err
+}
+
 type AwaitingDevice struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
@@ -937,7 +971,7 @@ func (c *Client) AwaitingKey(ctx context.Context) ([]AwaitingDevice, error) {
 	}
 	for _, d := range out.Devices {
 		if !ulidRE.MatchString(d.ID) {
-			return nil, errors.New("malformed device id from server")
+			return nil, errors.New("malformed computer id from server")
 		}
 		for _, k := range d.Missing {
 			if !ulidRE.MatchString(k) {

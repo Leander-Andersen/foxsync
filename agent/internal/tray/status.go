@@ -87,7 +87,11 @@ func Compute(st *state.State, now time.Time, syncing, lastFailed bool) Status {
 	if t := st.Time("sync", "device"); t > 0 {
 		return Status{KindOK, "Synced " + time.UnixMilli(t).Format("15:04")}
 	}
-	return Status{KindOK, "In sync"}
+	// never "in sync" before anything was synced
+	if cfg, err := st.LoadConfig(); err == nil && len(cfg.Mappings) > 0 {
+		return Status{KindOK, "Waiting for the first sync"}
+	}
+	return Status{KindOK, "No profile on this computer is synced yet"}
 }
 
 func browserLabel(family string) string {

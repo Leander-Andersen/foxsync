@@ -1,0 +1,3 @@
+email,name,MemberType
+human@example.org,Human Example,User
+room@example.org,Room,Device

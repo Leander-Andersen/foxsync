@@ -178,7 +178,7 @@ func (r *runner) onReady() {
 	systray.AddSeparator()
 	open := addItem("Open foxsync", "Open the foxsync window in your browser")
 	copyLink := addItem("Copy link to foxsync", "Copy a one-time address of the foxsync window, to open it in another browser")
-	syncNow := addItem("Sync now", "Sync every linked profile now")
+	syncNow := addItem("Sync now", "Sync every synced profile now")
 	pause := addItem("Pause syncing", "Stop background syncing until resumed")
 	install := addItem("Update available", "Install the new foxsync version")
 	install.Hide()
@@ -189,7 +189,7 @@ func (r *runner) onReady() {
 	// computers waiting for this computer's key (a few slots; the GUI lists them all)
 	var shares [3]*systray.MenuItem
 	for i := range shares {
-		shares[i] = addItem("Share key…", "Open foxsync's Devices page to share the encryption key")
+		shares[i] = addItem("Share key…", "Open foxsync's Computers page to share the encryption key")
 		shares[i].Hide()
 	}
 	systray.AddSeparator()
