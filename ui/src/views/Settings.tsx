@@ -376,7 +376,7 @@ export function Settings({ status }: { status: LocalStatus | null }) {
                     The newest version cannot be checked right now.
                     <details>
                       <summary>Details</summary>
-                      {upd.data?.error ?? upd.error?.message}
+                      <div>{upd.data?.error ?? upd.error?.message}</div>
                     </details>
                   </span>
                 )}
