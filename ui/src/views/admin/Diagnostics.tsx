@@ -1,12 +1,18 @@
 // The administrator's page of the diagnostics module (DESIGN section 101): the switch for the whole server and what
 // computers reported.
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { diagAdmin, diagStatus } from "../../diagApi";
+import { codeWords, kindWords, stepWords, systemWords, tookWords } from "../../diagWords";
 import { bytes, familyName, plural } from "../../format";
+import { ListFoot } from "../../list";
 import { useAsync } from "../../store";
 import { Empty, ErrorBox, Loading, PageHead, Pill, RefreshBar, Spinner, Time, useAction } from "../../ui";
+import { useFilters } from "./filters";
 
-const words = (s: string) => s.replace(/[_-]/g, " ");
+const KEYS = ["computer", "version", "code"] as const;
+/** Single events shown at once; the server answers with the newest 200. */
+const PAGE = 50;
+const MOST = 200;
 
 /** The switch for the whole server. */
 function ServerSwitch({ on, onDone }: { on: boolean; onDone: () => void }) {
@@ -46,7 +52,9 @@ function WithoutLists({ error, retry }: { error: unknown; retry: () => void }) {
 
 /** Administrator: the switch for the whole server, and what computers reported. */
 export function DiagAdmin() {
-  const [filter, setFilter] = useState({ computer: "", version: "", code: "" });
+  const [filter, setFilter] = useFilters(KEYS);
+  const [shown, setShown] = useState(PAGE);
+  useEffect(() => setShown(PAGE), [filter.computer, filter.version, filter.code]);
   const v = useAsync(() => diagAdmin.view(filter), [filter.computer, filter.version, filter.code]);
   const codes = useAsync(async () => [...new Set((await diagAdmin.view({})).groups.map((g) => g.code))].sort(), []);
   const d = v.data;
@@ -63,10 +71,11 @@ export function DiagAdmin() {
     return <WithoutLists error={v.error} retry={v.reload} />;
   }
   if (!d) return <Loading what="Reading the diagnostics…" />;
-  const select = (key: keyof typeof filter, label: string, options: [string, string][]) => (
-    <label class="field">
+  const filtered = KEYS.some((k) => filter[k] !== "");
+  const select = (key: (typeof KEYS)[number], label: string, options: [string, string][]) => (
+    <label>
       {label}
-      <select class="input" value={filter[key]} data-testid={"diag-filter-" + key} onChange={(e) => setFilter({ ...filter, [key]: (e.target as HTMLSelectElement).value })}>
+      <select class="input" value={filter[key]} data-testid={"diag-filter-" + key} onChange={(e) => setFilter({ [key]: (e.target as HTMLSelectElement).value })}>
         <option value="">All</option>
         {options.map(([val, text]) => (
           <option key={val} value={val}>
@@ -82,15 +91,22 @@ export function DiagAdmin() {
         <RefreshBar onRefresh={v.reload} loading={v.loading} updatedAt={v.updatedAt} />
       </PageHead>
       <ServerSwitch on={d.server_on} onDone={v.reload} />
-      <div class="grid cols-3" style="margin-top:12px">
+      <div class="filters" style="margin-top:12px">
         {select("computer", "Computer", d.computers.map((c) => [c.id, c.account ? `${c.name} (${c.account})` : c.name]))}
         {select("version", "Version", d.versions.map((x) => [x, x]))}
-        {select("code", "Error code", (codes.data ?? []).map((x) => [x, words(x)]))}
+        {select("code", "What happened", (codes.data ?? []).map((x) => [x, codeWords(x)]))}
       </div>
+      {filtered && (
+        <p class="row small">
+          <button class="btn sm" onClick={() => setFilter({ computer: "", version: "", code: "" })}>
+            Clear filters
+          </button>
+        </p>
+      )}
       {v.error && <ErrorBox error={v.error} retry={v.reload} />}
       {d.groups.length === 0 ? (
         <Empty title="No events">
-          <p>Nothing was reported{filter.computer || filter.version || filter.code ? " that matches the filter" : " in the last 14 days"}.</p>
+          <p>Nothing was reported{filtered ? " that matches the filter" : " in the last 14 days"}.</p>
         </Empty>
       ) : (
         <>
@@ -98,14 +114,14 @@ export function DiagAdmin() {
             <header>
               <h3>By error</h3>
             </header>
-            <div class="card scroll-x">
-              <table class="t stackable" data-testid="diag-groups">
+            <div class="card wide">
+              <table class="t" data-testid="diag-groups" aria-label="By error">
                 <thead>
                   <tr>
                     <th>Step</th>
-                    <th>Error</th>
+                    <th>What happened</th>
                     <th>Computers</th>
-                    <th class="nowrap">Times</th>
+                    <th>Times</th>
                     <th>Versions</th>
                     <th>First seen</th>
                     <th>Last seen</th>
@@ -114,12 +130,14 @@ export function DiagAdmin() {
                 <tbody>
                   {d.groups.map((g) => (
                     <tr key={g.step + g.code}>
-                      <td class="nm" data-label="Step">{words(g.step)}</td>
-                      <td data-label="Error">{words(g.code)}</td>
+                      <td class="nm" data-label="Step">{stepWords(g.step)}</td>
+                      <td data-label="What happened">{codeWords(g.code)}</td>
                       <td data-label="Computers">{g.computers}</td>
                       <td data-label="Times">{g.count}</td>
-                      <td data-label="Versions">{g.versions.join(", ")}
-                        {g.version_count > g.versions.length && ` and ${g.version_count - g.versions.length} more`}</td>
+                      <td data-label="Versions">
+                        {g.versions.join(", ")}
+                        {g.version_count > g.versions.length && ` and ${g.version_count - g.versions.length} more`}
+                      </td>
                       <td data-label="First seen"><Time ms={g.first} /></td>
                       <td data-label="Last seen"><Time ms={g.last} /></td>
                     </tr>
@@ -131,40 +149,41 @@ export function DiagAdmin() {
           <section class="block" aria-label="Single events">
             <header>
               <h3>Single events</h3>
-              <span class="sub">The newest {plural(d.events.length, "event")}</span>
+              <span class="sub">{d.events.length < MOST ? plural(d.events.length, "event") : `The newest ${MOST}`}, newest first</span>
             </header>
-            <div class="card scroll-x">
-              <table class="t stackable" data-testid="diag-events">
+            <div class="card wide">
+              <table class="t" data-testid="diag-events" aria-label="Single events">
                 <thead>
                   <tr>
                     <th>Time</th>
                     <th>Computer</th>
-                    <th>Step and error</th>
-                    <th class="nowrap">Times</th>
+                    <th>What happened</th>
+                    <th>Times</th>
                     <th>Details</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {d.events.map((e, i) => (
+                  {d.events.slice(0, shown).map((e, i) => (
                     <tr key={i}>
                       <td data-label="Time"><Time ms={e.at} /></td>
                       <td data-label="Computer">
-                        <span class="nm">{e.computer}</span> <span class="muted small">{e.account}</span>
+                        <span class="nm">{e.computer}</span> <span class="muted small wrapany">{e.account}</span>
                       </td>
-                      <td data-label="Step and error">
-                        {words(e.step)}: {words(e.code)}
-                        {e.kind && ` (${words(e.kind)})`}
+                      <td data-label="What happened">
+                        {stepWords(e.step)}: {codeWords(e.code)}
+                        {e.kind && ` (${kindWords(e.kind)})`}
                       </td>
                       <td data-label="Times">{e.count}</td>
                       <td data-label="Details" class="muted small">
                         {[
-                          e.version,
-                          `${e.os} ${e.os_version} ${e.arch}`,
+                          "foxsync " + e.version,
+                          `${systemWords(e.os)} ${e.os_version === "0" ? "" : e.os_version}`.trim(),
+                          e.arch !== "other" && e.arch,
                           e.browser !== "none" && familyName(e.browser),
-                          e.duration_ms > 0 && `${e.duration_ms} ms`,
-                          e.files > 0 && `${e.files} files`,
+                          e.duration_ms > 0 && "took " + tookWords(e.duration_ms),
+                          e.files > 0 && plural(e.files, "file"),
                           e.bytes > 0 && bytes(e.bytes),
-                          e.memory_mb > 0 && `memory ${e.memory_mb} MB`,
+                          e.memory_mb > 0 && `${e.memory_mb} MB of memory`,
                         ]
                           .filter(Boolean)
                           .join(" · ")}
@@ -174,6 +193,7 @@ export function DiagAdmin() {
                 </tbody>
               </table>
             </div>
+            <ListFoot shown={Math.min(shown, d.events.length)} total={d.events.length} size={PAGE} onMore={shown < d.events.length ? () => setShown(shown + PAGE) : undefined} />
           </section>
         </>
       )}
