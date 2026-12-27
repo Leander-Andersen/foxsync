@@ -10,6 +10,7 @@ check takes with `--setup <folder>`, and nothing about SmartScreen.
 
 Built differently from the text below:
 
+- The website asks `info.json?page`, which answers 200 with no files where `info.json` says 404 or 503.
 - On a starter without an own copy the page (102.5) also installs: `POST /local-api/connect-to/install`, then the person's
   own foxsync serves a new page in a new tab.
 - The walkthrough and the link's page grey out an administrator's address ("Set by your administrator").

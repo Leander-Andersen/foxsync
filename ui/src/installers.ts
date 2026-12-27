@@ -20,7 +20,7 @@ export const installerUrl = (key: InstallerKey) => "/agent/setup/" + key;
 export function useInstallers() {
   return useAsync<Installers | null>(async () => {
     try {
-      const r = await fetch("/agent/setup/info.json", { cache: "no-store" });
+      const r = await fetch("/agent/setup/info.json?page", { cache: "no-store" });
       if (!r.ok) {
         await r.text(); // read to the end, or the request stays open
         return null;
