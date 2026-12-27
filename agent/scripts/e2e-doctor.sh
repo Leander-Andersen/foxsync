@@ -17,7 +17,11 @@ rel_init && rel_build 0.2.0 $SCR/bin/foxsync && rel_publish 0.2.0 $SCR/bin/foxsy
 FS=$SCR/bin/foxsync
 two_machines || { echo "setup failed"; exit 1; }
 BINDIR=$(dirname "$FS")
-export PATH=$BINDIR:$PATH                      # one copy of foxsync on PATH
+# a foxsync installed on this machine must not count: drop the folders that hold one
+PATH=$(printf '%s\n' "$PATH" | tr : '\n' | while read -r d; do [ -x "$d/foxsync" ] || printf '%s:' "$d"; done)
+export PATH=$BINDIR:${PATH%:}                # one copy of foxsync on PATH
+# nor the browsers this user installed with Flatpak
+export XDG_DATA_HOME=$SCR/userdata
 unset FOXSYNC_WATERFOX                         # no Waterfox unless a step says so
 REAL_HOME=$HOME
 DPID=
