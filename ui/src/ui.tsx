@@ -406,8 +406,9 @@ export function Dialog({ title, children, onClose, footer, label }: { title: str
       back();
     };
   }, []);
+  // the close event comes a frame later: a dialog that is gone must not close the one opened meanwhile
   return (
-    <dialog ref={ref} aria-label={label ?? title} onCancel={(e) => (e.preventDefault(), onClose())} onClose={onClose}>
+    <dialog ref={ref} aria-label={label ?? title} onCancel={(e) => (e.preventDefault(), onClose())} onClose={(e) => (e.currentTarget as HTMLDialogElement).isConnected && onClose()}>
       <div class="dlg-body">
         <h2>{title}</h2>
         {children}
