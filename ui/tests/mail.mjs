@@ -90,6 +90,7 @@ if (PART === "nokey") {
     await field(page, "Sender address").fill("foxsync@example.org");
     await save(page).click();
     await page.getByRole("alert").getByText("Type the server's name").waitFor();
+    expect((await field(page, "Server").getAttribute("aria-invalid")) === "true", "the field is not marked");
   });
   await step("saved: the password is not shown again, only that it is saved", async () => {
     await field(page, "Server").fill("smtp.mail.example");

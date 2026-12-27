@@ -21,3 +21,5 @@
   .mail-state dd { margin-bottom: var(--s2); }
 }
 .mail-form label.field > .input.compact { display: block; }
+.mail-form .input[aria-invalid="true"] { border-color: var(--bad); }
+.mail-form .field-error { display: block; color: var(--bad); }
