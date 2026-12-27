@@ -17,7 +17,9 @@ export const LIST_MAX = 1000;
 export const PER_CALL = 50;
 const TIMEOUT_MS = 15_000;
 const API = "https://api.cloudflare.com/client/v4";
-const BACKOFF_MS = { token_refused: 10 * 60_000, list_not_found: 10 * 60_000, refused: 10 * 60_000, rate_limited: 5 * 60_000, unreachable: 60_000, list_full: 10 * 60_000 };
+const BACKOFF_MS = { token_refused: 10 * 60_000, list_not_found: 10 * 60_000, refused: 10 * 60_000, rate_limited: 5 * 60_000, unreachable: 60_000, list_full: 10 * 60_000, bad_answer: 10 * 60_000 };
+/** Changes of one kind in one slice, when refused ones are looked for. */
+const MAX_CHANGES = 40;
 
 export type ListFailure = keyof typeof BACKOFF_MS;
 class Failed extends Error {
@@ -76,24 +78,82 @@ async function request(cfg: Config, path: string, init: RequestInit): Promise<Re
   return b;
 }
 
-/** Every address on the list: lower case -> as it is written there. */
+/**
+ * Every address on the list: lower case -> as it is written there. Anything but the whole list is an error: a short or
+ * odd answer must not look like "nobody is on it", or a removal would be forgotten.
+ */
 async function readList(cfg: Config): Promise<Map<string, string>> {
   const out = new Map<string, string>();
+  let seen = 0;
+  let total = 0;
   for (let page = 1; page <= 10; page++) {
     const b = await request(cfg, `/items?per_page=1000&page=${page}`, { method: "GET" });
-    const items = Array.isArray(b.result) ? (b.result as { value?: unknown }[]) : [];
-    for (const i of items) if (typeof i?.value === "string") out.set(i.value.trim().toLowerCase(), i.value);
-    const pages = (b.result_info as { total_pages?: unknown } | undefined)?.total_pages;
-    if (typeof pages === "number" ? page >= pages : items.length < 1000) break;
+    const count = (b.result_info as { total_count?: unknown } | undefined)?.total_count;
+    if (typeof count !== "number") throw new Failed("bad_answer");
+    total = count;
+    const items = Array.isArray(b.result) ? (b.result as { value?: unknown }[]) : b.result === null && total === 0 ? [] : null;
+    if (items === null) throw new Failed("bad_answer");
+    for (const i of items) {
+      if (typeof i?.value !== "string") throw new Failed("bad_answer");
+      out.set(i.value.trim().toLowerCase(), i.value);
+    }
+    seen += items.length;
+    if (seen >= total || items.length === 0) break;
+  }
+  if (seen !== total) throw new Failed("bad_answer");
+  return out;
+}
+
+async function changeList(cfg: Config, kind: "append" | "remove", addresses: string[]): Promise<void> {
+  // no description: names do not belong there
+  const body = kind === "append" ? { append: addresses.map((value) => ({ value })) } : { remove: addresses };
+  await request(cfg, "", { method: "PATCH", body: JSON.stringify(body) });
+}
+
+/**
+ * One refused address must not block the others: a refused change is made again in halves, down to the one address.
+ * `left`: not tried, because there were too many refusals for one slice. Any other failure ends everything.
+ */
+async function changeInParts(cfg: Config, kind: "append" | "remove", addresses: string[]) {
+  const out = { done: [] as string[], refused: [] as string[], left: [] as string[] };
+  const parts = addresses.length ? [addresses] : [];
+  for (let calls = 0; parts.length; calls++) {
+    if (calls === MAX_CHANGES) {
+      out.left = parts.flat();
+      break;
+    }
+    const part = parts.shift()!;
+    try {
+      await changeList(cfg, kind, part);
+      out.done.push(...part);
+    } catch (e) {
+      if (!(e instanceof Failed) || e.kind !== "refused") throw e;
+      if (part.length === 1) out.refused.push(part[0]!);
+      else parts.unshift(part.slice(0, part.length >> 1), part.slice(part.length >> 1));
+    }
   }
   return out;
 }
 
-async function changeList(cfg: Config, append: string[], remove: string[]): Promise<void> {
-  // no description: names do not belong there
-  if (remove.length) await request(cfg, "", { method: "PATCH", body: JSON.stringify({ remove }) });
-  if (append.length) await request(cfg, "", { method: "PATCH", body: JSON.stringify({ append: append.map((value) => ({ value })) }) });
-}
+/** Notes what is about to be added as ours, before the call: what a cut-off call added is then not taken for a hand's. */
+const ownStmts = (env: Env, addresses: string[]) => {
+  const list = JSON.stringify(addresses);
+  return [
+    env.DB.prepare("INSERT OR IGNORE INTO access_list_ours (email) SELECT value FROM json_each(?1)").bind(list),
+    env.DB.prepare("UPDATE invites SET list_added_by_us = 1 WHERE email IN (SELECT value FROM json_each(?1))").bind(list),
+    env.DB.prepare("UPDATE invites SET alias_added_by_us = 1 WHERE alias IN (SELECT value FROM json_each(?1))").bind(list),
+  ];
+};
+
+/** These are not ours (any more): taken off the list, or refused and so never on it. */
+const disownStmts = (env: Env, addresses: string[]) => {
+  const list = JSON.stringify(addresses);
+  return [
+    env.DB.prepare("DELETE FROM access_list_ours WHERE email IN (SELECT value FROM json_each(?1))").bind(list),
+    env.DB.prepare("UPDATE invites SET list_added_by_us = 0 WHERE email IN (SELECT value FROM json_each(?1))").bind(list),
+    env.DB.prepare("UPDATE invites SET alias_added_by_us = 0 WHERE alias IN (SELECT value FROM json_each(?1))").bind(list),
+  ];
+};
 
 /**
  * The entries foxsync added for invitations that are withdrawn or expired go into access_list_removals; from then on
@@ -113,77 +173,122 @@ export async function releaseClosed(env: Env): Promise<void> {
        WHERE ${closed} AND (list_added_by_us = 1 OR alias_added_by_us = 1 OR list_state <> 'off')`,
     ).bind(now),
   ]);
+  // whatever way an address stopped being needed: detached from its account, account deleted, invitation replaced
+  const ours = (await env.DB.prepare("SELECT email FROM access_list_ours").all<{ email: string }>()).results;
+  if (ours.length === 0) return;
+  const wanted = await wantedAddresses(env);
+  const unneeded = ours.map((r) => r.email).filter((e) => !wanted.has(e));
+  if (unneeded.length === 0) return;
+  await env.DB.prepare("INSERT OR IGNORE INTO access_list_removals (email, requested_at) SELECT value, ?2 FROM json_each(?1)").bind(JSON.stringify(unneeded), now).run();
+}
+
+export type DetachedAddress = "leaving" | "needed" | "by_hand" | "no_list";
+
+/** What becomes of an address on the login list that was just taken off an account. */
+export async function detachedFromList(env: Env, email: string): Promise<DetachedAddress> {
+  await releaseClosed(env);
+  if (!listConfig(env)) return "no_list";
+  const ours = await env.DB.prepare("SELECT 1 AS x FROM access_list_ours WHERE email = ?1").bind(email).first();
+  if ((await wantedAddresses(env)).has(email)) return "needed";
+  return ours ? "leaving" : "by_hand";
 }
 
 type Pending = { email: string; alias: string | null };
 
-/** One slice: up to PER_CALL addresses to take off and as many to add. */
+/** One slice: up to PER_CALL addresses to take off and about as many to add. */
 async function syncSlice(env: Env, cfg: Config): Promise<"more" | "done"> {
   const [adds, rems] = await env.DB.batch([
     env.DB.prepare(
       `SELECT email, alias FROM invites WHERE list_state = 'pending' AND withdrawn_at IS NULL AND (used_at IS NOT NULL OR expires_at > ?1)
-       ORDER BY created_at, email LIMIT ?2`,
-    ).bind(Date.now(), PER_CALL / 2),
-    env.DB.prepare("SELECT email FROM access_list_removals ORDER BY tries, requested_at, email LIMIT ?1").bind(PER_CALL),
+       ORDER BY created_at, email`,
+    ).bind(Date.now()),
+    env.DB.prepare("SELECT email FROM access_list_removals ORDER BY refused, tries, requested_at, email LIMIT ?1").bind(PER_CALL),
   ]);
   const pending = adds!.results as Pending[];
   const removals = (rems!.results as { email: string }[]).map((r) => r.email);
   if (pending.length === 0 && removals.length === 0) return "done";
 
   const there = await readList(cfg);
-  const wanted = removals.length ? await wantedAddresses(env) : new Set<string>();
-  const remove = removals.filter((e) => there.has(e) && !wanted.has(e)).map((e) => there.get(e)!);
-  if (remove.length) await changeList(cfg, [], remove);
+  let removed = 0;
   if (removals.length) {
-    await env.DB.prepare("DELETE FROM access_list_removals WHERE email IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(removals)).run();
+    const wanted = await wantedAddresses(env);
+    const written = new Map(removals.filter((e) => there.has(e) && !wanted.has(e)).map((e) => [there.get(e)!, e]));
+    let parts;
+    try {
+      parts = await changeInParts(cfg, "remove", [...written.keys()]);
+    } catch (e) {
+      // only the rows of this call move back in the order
+      await env.DB.prepare("UPDATE access_list_removals SET tries = tries + 1 WHERE email IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(removals)).run();
+      throw e;
+    }
+    removed = parts.done.length;
+    const stay = new Set([...parts.refused, ...parts.left].map((e) => written.get(e)!));
+    const over = removals.filter((e) => !stay.has(e));
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM access_list_removals WHERE email IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(over)),
+      // somebody who is needed again stays ours; what is off the list is not
+      ...disownStmts(env, over.filter((e) => !wanted.has(e))),
+      env.DB.prepare("UPDATE access_list_removals SET refused = 1, tries = tries + 1 WHERE email IN (SELECT value FROM json_each(?1))").bind(
+        JSON.stringify(parts.refused.map((e) => written.get(e)!)),
+      ),
+    ]);
   }
 
-  let free = LIST_MAX - (there.size - remove.length);
-  const append: string[] = [];
-  const done: { email: string; a: number; b: number }[] = [];
+  let free = LIST_MAX - (there.size - removed);
+  const append = new Set<string>();
+  const done: { email: string; alias: string | null }[] = [];
   let full = false;
+  let more = false;
   for (const p of pending) {
-    const missing = [p.email, p.alias].filter((e): e is string => e !== null && !there.has(e) && !append.includes(e));
-    if (missing.length > free) {
-      full = true;
-      continue;
+    const missing = [p.email, p.alias].filter((e): e is string => e !== null && !there.has(e) && !append.has(e));
+    // whoever is on the list already is done, however far back and however full the list
+    if (missing.length > 0) {
+      if (done.length >= PER_CALL / 2) {
+        more = true;
+        continue;
+      }
+      if (missing.length > free) {
+        full = true;
+        continue;
+      }
+      free -= missing.length;
+      for (const e of missing) append.add(e);
     }
-    free -= missing.length;
-    append.push(...missing);
-    done.push({ email: p.email, a: missing.includes(p.email) ? 1 : 0, b: p.alias !== null && missing.includes(p.alias) ? 1 : 0 });
+    done.push(p);
   }
-  if (append.length) await changeList(cfg, append, []);
+  if (append.size) await env.DB.batch(ownStmts(env, [...append]));
+  const parts = await changeInParts(cfg, "append", [...append]);
+  const refused = new Set(parts.refused);
+  const left = new Set(parts.left);
+  const marks = done
+    .filter((p) => !left.has(p.email) && !(p.alias !== null && left.has(p.alias)))
+    .map((p) => ({ email: p.email, bad: refused.has(p.email) ? 1 : 0, refused: refused.has(p.email) ? p.email : p.alias !== null && refused.has(p.alias) ? p.alias : null }));
+  const nothingWorked = parts.refused.length > 0 && parts.done.length === 0;
   await env.DB.batch([
-    // the flags are written whatever became of the row meanwhile: what we added must be taken off again later
+    ...disownStmts(env, [...parts.refused, ...parts.left]),
     env.DB.prepare(
-      `UPDATE invites SET list_added_by_us = max(list_added_by_us, j.a), alias_added_by_us = max(alias_added_by_us, j.b),
-         list_state = CASE WHEN list_state = 'pending' THEN 'done' ELSE list_state END
-       FROM (SELECT json_extract(value, '$.email') AS email, json_extract(value, '$.a') AS a, json_extract(value, '$.b') AS b FROM json_each(?1)) AS j
+      // a refused second address leaves the invitation usable with the first; a refused first one gets no mail
+      `UPDATE invites SET
+         list_state = CASE WHEN list_state <> 'pending' THEN list_state WHEN j.bad THEN 'failed' ELSE 'done' END,
+         list_refused = j.refused,
+         mail_error = CASE WHEN j.bad AND mail_state = 'queued' THEN 'list_refused' ELSE mail_error END,
+         mail_state = CASE WHEN j.bad AND mail_state = 'queued' THEN 'failed' ELSE mail_state END
+       FROM (SELECT json_extract(value, '$.email') AS email, json_extract(value, '$.bad') AS bad, json_extract(value, '$.refused') AS refused FROM json_each(?1)) AS j
        WHERE invites.email = j.email`,
-    ).bind(JSON.stringify(done)),
-    // an address whose invitation lost it during the call (deleting an account) would stay on the list, unknown to
-    // anybody: queued to be taken off, where whoever still needs it keeps it
-    env.DB.prepare(
-      `INSERT OR IGNORE INTO access_list_removals (email, requested_at)
-       SELECT j.value, ?2 FROM json_each(?1) AS j
-        WHERE NOT EXISTS (SELECT 1 FROM invites i WHERE i.email = j.value OR i.alias = j.value)`,
-    ).bind(JSON.stringify(append), Date.now()),
+    ).bind(JSON.stringify(marks)),
     env.DB.prepare("UPDATE invite_state SET list_used = ?1, list_error = ?2, list_next_at = ?3 WHERE id = 1").bind(
-      there.size - remove.length + append.length,
-      full ? "list_full" : null,
+      there.size - removed + parts.done.length,
+      full ? "list_full" : nothingWorked ? "refused" : null,
       full ? Date.now() + BACKOFF_MS.list_full : null,
     ),
   ]);
   if (full) return "done";
-  return pending.length === PER_CALL / 2 || removals.length === PER_CALL ? "more" : "done";
+  return more || parts.left.length > 0 || removals.length === PER_CALL ? "more" : "done";
 }
 
 async function failed(env: Env, e: unknown): Promise<void> {
   if (!(e instanceof Failed)) throw e;
-  await env.DB.batch([
-    env.DB.prepare("UPDATE invite_state SET list_error = ?1, list_next_at = ?2 WHERE id = 1").bind(e.kind, Date.now() + BACKOFF_MS[e.kind]),
-    env.DB.prepare("UPDATE access_list_removals SET tries = tries + 1"),
-  ]);
+  await env.DB.prepare("UPDATE invite_state SET list_error = ?1, list_next_at = ?2 WHERE id = 1").bind(e.kind, Date.now() + BACKOFF_MS[e.kind]).run();
 }
 
 /** Adds and removes what waits, slice by slice until `until`; `slices` limits a run that a page drives. */
@@ -283,18 +388,20 @@ export async function addToList(req: Request, env: Env, actor: UserCtx): Promise
     const there = await readList(cfg);
     const append = asked_.filter((e) => wanted.has(e) && tryNormalizeEmail(e) === e && !there.has(e));
     if (there.size + append.length > LIST_MAX) throw new HttpError(409, "list_full", { needed: append.length, free: Math.max(LIST_MAX - there.size, 0) });
+    let added: string[] = [];
+    let refused: string[] = [];
     if (append.length) {
-      await changeList(cfg, append, []);
-      const added = JSON.stringify(append);
+      await env.DB.batch(ownStmts(env, append));
+      const parts = await changeInParts(cfg, "append", append);
+      [added, refused] = [parts.done, [...parts.refused, ...parts.left]];
       await env.DB.batch([
-        env.DB.prepare("UPDATE invites SET list_added_by_us = 1 WHERE email IN (SELECT value FROM json_each(?1))").bind(added),
-        env.DB.prepare("UPDATE invites SET alias_added_by_us = 1 WHERE alias IN (SELECT value FROM json_each(?1))").bind(added),
-        env.DB.prepare("DELETE FROM access_list_removals WHERE email IN (SELECT value FROM json_each(?1))").bind(added),
-        env.DB.prepare("UPDATE invite_state SET list_used = ?1, list_missing = max(coalesce(list_missing, 0) - ?2, 0) WHERE id = 1").bind(there.size + append.length, append.length),
-        auditStmt(env, actor.email, "access_list.add", null, { addresses: append }),
+        ...disownStmts(env, refused),
+        env.DB.prepare("DELETE FROM access_list_removals WHERE email IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(added)),
+        env.DB.prepare("UPDATE invite_state SET list_used = ?1, list_missing = max(coalesce(list_missing, 0) - ?2, 0) WHERE id = 1").bind(there.size + added.length, added.length),
+        ...(added.length ? [auditStmt(env, actor.email, "access_list.add", null, { addresses: added })] : []),
       ]);
     }
-    return json({ ok: true, added: append.length });
+    return json({ ok: true, added: added.length, refused });
   });
 }
 
@@ -309,8 +416,9 @@ export async function removeFromList(req: Request, env: Env, actor: UserCtx): Pr
     const there = await readList(cfg);
     const remove = asked_.filter((e) => there.has(e));
     if (remove.length) {
-      await changeList(cfg, [], remove.map((e) => there.get(e)!));
+      await changeList(cfg, "remove", remove.map((e) => there.get(e)!));
       await env.DB.batch([
+        ...disownStmts(env, remove),
         env.DB.prepare("DELETE FROM access_list_removals WHERE email IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(remove)),
         env.DB.prepare("UPDATE invite_state SET list_used = ?1 WHERE id = 1").bind(there.size - remove.length),
         auditStmt(env, actor.email, "access_list.remove", null, { addresses: remove }),

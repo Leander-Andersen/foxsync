@@ -51,7 +51,7 @@ const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   }
   const page = Number(url.searchParams.get("page") ?? "1");
   const pages = Math.max(Math.ceil(cf.items.length / cf.perPage), 1);
-  return Response.json({ success: true, result: cf.items.slice((page - 1) * cf.perPage, page * cf.perPage).map((value) => ({ value })), result_info: { total_pages: pages } });
+  return Response.json({ success: true, result: cf.items.slice((page - 1) * cf.perPage, page * cf.perPage).map((value) => ({ value })), result_info: { total_pages: pages, total_count: cf.items.length } });
 }) as typeof fetch;
 
 // ---- the made-up mail server (lib/fakesmtp.ts) ----
@@ -99,6 +99,8 @@ beforeEach(async () => {
   await db().batch([
     q("DELETE FROM invites"),
     q("DELETE FROM access_list_removals"),
+    q("DELETE FROM access_list_ours"),
+    q("DELETE FROM mail_sends"),
     q("DELETE FROM mail_settings"),
     q("UPDATE invite_state SET origin = NULL, list_lease = NULL, list_error = NULL, list_next_at = NULL, list_used = NULL, list_missing = NULL, list_checked_at = NULL"),
   ]);

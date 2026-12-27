@@ -29,6 +29,7 @@ type InviteRow = {
   claimed_at: number | null;
   mail_error: string | null;
   list_state: string;
+  list_refused: string | null;
   list_added_by_us: number;
   alias_added_by_us: number;
   state: string;
@@ -78,7 +79,7 @@ export async function listInvites(env: Env, url: URL): Promise<Response> {
       `SELECT COALESCE(SUM(mail_state IN ('queued','sending') AND ${openSql(1)}), 0) AS waiting,
               COALESCE(SUM(mail_state = 'failed' AND ${openSql(1)}), 0) AS failed,
               COALESCE(SUM(list_state = 'pending' AND withdrawn_at IS NULL), 0) AS list_pending,
-              (SELECT COUNT(*) FROM access_list_removals) AS removals
+              (SELECT COUNT(*) FROM access_list_removals WHERE refused = 0) AS removals
          FROM invites`,
     ).bind(Date.now()),
   ]);
@@ -98,6 +99,7 @@ export async function listInvites(env: Env, url: URL): Promise<Response> {
       sent_at: r.sent_at,
       mail_error: r.mail_error,
       list_pending: set && r.list_state === "pending",
+      list_refused: set ? r.list_refused : null,
     })),
     next_cursor: out.next_cursor,
     total: (total!.results[0] as { n: number }).n,
@@ -112,6 +114,9 @@ export async function listInvites(env: Env, url: URL): Promise<Response> {
       missing: set ? s.list_missing : null,
       pending: set ? n.list_pending : 0,
       removals: n.removals,
+      refused_removals: set
+        ? (await env.DB.prepare("SELECT email FROM access_list_removals WHERE refused = 1 ORDER BY email LIMIT 20").all<{ email: string }>()).results.map((r) => r.email)
+        : [],
       last_error: set ? s.list_error : null,
       checked_at: set ? s.list_checked_at : null,
     },
@@ -306,7 +311,7 @@ export async function runSlice(env: Env): Promise<Response> {
   await runList(env, until, 1);
   const mail = await runInviteMail(env, Date.now() + 20_000);
   const n = await env.DB.prepare(
-    "SELECT (SELECT COUNT(*) FROM invites WHERE list_state = 'pending' AND withdrawn_at IS NULL) AS pending, (SELECT COUNT(*) FROM access_list_removals) AS removals",
+    "SELECT (SELECT COUNT(*) FROM invites WHERE list_state = 'pending' AND withdrawn_at IS NULL) AS pending, (SELECT COUNT(*) FROM access_list_removals WHERE refused = 0) AS removals",
   ).first<{ pending: number; removals: number }>();
   const s = await readState(env);
   const set = listConfig(env) !== null;
@@ -385,6 +390,13 @@ export async function withdrawInvite(env: Env, actor: Actor, raw: string): Promi
 export async function retryHeld(env: Env, actor: Actor): Promise<Response> {
   await env.DB.batch([
     env.DB.prepare("UPDATE invite_state SET list_next_at = NULL, list_error = NULL WHERE id = 1"),
+    // what Cloudflare refused is tried once more
+    env.DB.prepare(`UPDATE invites SET list_state = 'pending' WHERE list_state = 'failed' AND ${openSql(1)}`).bind(Date.now()),
+    env.DB.prepare(
+      `UPDATE invites SET mail_state = 'queued', mail_tries = 0, mail_next_at = NULL, mail_error = NULL, claimed_at = NULL
+       WHERE mail_state = 'failed' AND mail_error = 'list_refused' AND ${openSql(1)}`,
+    ).bind(Date.now()),
+    env.DB.prepare("UPDATE access_list_removals SET refused = 0"),
     env.DB.prepare("UPDATE mail_settings SET queue_error = NULL WHERE id = 1"),
     auditStmt(env, actor.label, "invite.retry", null),
   ]);

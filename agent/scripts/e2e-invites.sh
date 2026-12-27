@@ -34,7 +34,7 @@ class H(BaseHTTPRequestHandler):
         self.send_response(status); self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
     def do_GET(self):
         if self.headers.get("authorization") != "Bearer " + token: return self.reply(403, {"success": False})
-        self.reply(200, {"success": True, "result": [{"value": i} for i in items], "result_info": {"total_pages": 1}})
+        self.reply(200, {"success": True, "result": [{"value": i} for i in items], "result_info": {"total_pages": 1, "total_count": len(items)}})
     def do_PATCH(self):
         if self.headers.get("authorization") != "Bearer " + token: return self.reply(403, {"success": False})
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))

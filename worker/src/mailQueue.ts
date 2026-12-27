@@ -63,7 +63,7 @@ async function claim(env: Env, n: number, now: number, waitForList: boolean): Pr
      WHERE email IN (
        SELECT email FROM invites
        WHERE ((mail_state = 'queued' AND (mail_next_at IS NULL OR mail_next_at <= ?1)) OR (mail_state = 'sending' AND claimed_at <= ?2))
-         AND withdrawn_at IS NULL AND used_at IS NULL AND expires_at > ?1 AND (?3 = 0 OR list_state <> 'pending')
+         AND withdrawn_at IS NULL AND used_at IS NULL AND expires_at > ?1 AND (?3 = 0 OR list_state NOT IN ('pending', 'failed'))
        ORDER BY mail_next_at, created_at, email LIMIT ?4)
      RETURNING email, name, alias, created_by, expires_at, mail_tries`,
   )

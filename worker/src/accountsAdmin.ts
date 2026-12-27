@@ -1,4 +1,5 @@
 // Administration of accounts: the list, one account, disable, quota, update channel, identities, merge.
+import { detachedFromList } from "./accessList";
 import type { UserCtx } from "./auth";
 import { cursorValues, foldSql, pageOf, parsePage, searchWords } from "./paging";
 import { DUE_AT_SQL } from "./purge";
@@ -216,7 +217,8 @@ export async function detachIdentity(env: Env, actor: UserCtx, accountId: string
     ).bind(email, accountId),
     auditIfChangedStmt(env, actor.email, "identity.detach", accountId, { email }),
   ]);
-  if ((r?.meta.changes ?? 0) === 1) return json({ ok: true });
+  // the login list: taken off when foxsync put it there and nobody needs it; the page says which
+  if ((r?.meta.changes ?? 0) === 1) return json({ ok: true, login_list: await detachedFromList(env, email) });
   const exists = await env.DB.prepare("SELECT 1 AS x FROM identities WHERE email = ?1 AND account_id = ?2").bind(email, accountId).first();
   if (!exists) throw new HttpError(404, "identity_not_found");
   throw new HttpError(409, "last_identity");
