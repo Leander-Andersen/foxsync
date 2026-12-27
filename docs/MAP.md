@@ -33,7 +33,9 @@ is the index of all sections. It grew by release: a later section wins over an e
 | updates, channel, minimum version | `internal/release`, `worker/src/{target,agent}.ts` | 49, 56, 58 |
 | background sync and tray | `internal/{daemon,service,tray,desktop,notify}` | 17, 36, 52, 90 |
 | uninstall | `internal/uninstall`, `desktop/install_windows.go`, `cmd/foxsync/uninstall.go`, `localui/uninstall.go`, `ui/src/views/Uninstall.tsx` | 89 |
-| installers, `foxsync://` link (planned) | `worker/src/{install,installps}.ts` today | 102 |
+| installers: `foxsync setup`, its window, the computer-wide starter | `internal/setup`, `internal/release/install.go`, `internal/platform/handover.go`, `cmd/foxsync/{setup,starter}.go`; `scripts/e2e-setup.sh`, `check-windows.py --setup` | 102 |
+| the `foxsync://` link | `internal/link`, registration in `internal/desktop`, `localui/connect.go`, `ui/src/views/ConnectTo.tsx` | 102 |
+| installing from a terminal | `worker/src/{install,installps}.ts` | 102 |
 | Windows | `internal/platform`, `*_windows.go`, `worker/src/installps.ts` | 52 |
 | Chromium family | `internal/chromium`, `snapshot/chromium.go`, `policy/chromium.go` | 53 |
 | recognising a computer (hardware id; `foxsync hardware` shows it) | `internal/hwid`, `engine/hardware.go`, `cmd/foxsync/hardware.go` | 99 |
