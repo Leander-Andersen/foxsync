@@ -8,7 +8,7 @@ import { localTime, plural } from "../../../format";
 import { remote, toast, useAsync } from "../../../store";
 import { ErrorBox, HoldButton, Spinner, holdFocus } from "../../../ui";
 import { Refusal, refusalOf, type Refused } from "../refusal";
-import { FIELDS, deletes, impactSentence, rulesNumbers, rulesSentence, type Impact } from "./words";
+import { FIELDS, deletes, impactSentence, rulesSentence, type Impact } from "./words";
 
 export const adm = () => remote().admin;
 
@@ -283,10 +283,12 @@ export function RuleFields({ value, onChange, prefix }: { value: RuleText; onCha
   return (
     <>
       <div class="bk-rules">
-        {FIELDS.map(([k, label]) => (
-          <label class="field" key={k}>
-            <span class="lbl">{label}</span>
+        {FIELDS.map(([k, , one, many]) => (
+          // each line reads as a sentence: "Then one an hour, for [24] hours"
+          <label class="bk-rule" key={k}>
+            <span>{k === "keep_last" ? "Keep the newest" : `Then one ${one === "hour" ? "an" : "a"} ${one}, for`}</span>
             <input class="input" type="number" inputMode="numeric" min={0} max={1000} step={1} data-testid={`${prefix}-${k}`} value={value[k]} onInput={(e) => onChange({ ...value, [k]: (e.target as HTMLInputElement).value })} />
+            <span>{many}</span>
           </label>
         ))}
       </div>
@@ -296,7 +298,7 @@ export function RuleFields({ value, onChange, prefix }: { value: RuleText; onCha
         </p>
       ) : (
         <p data-testid={`${prefix}-sentence`}>
-          {rulesSentence(parsed)} <span class="muted small">({rulesNumbers(parsed)}; 0 = off; the newest version is always kept)</span>
+          {rulesSentence(parsed)} <span class="muted small">0 = off; the newest version is always kept.</span>
         </p>
       )}
     </>

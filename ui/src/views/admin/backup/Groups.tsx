@@ -6,7 +6,7 @@ import { ListFoot, SearchBox, useList } from "../../../list";
 import { go, toast, useAsync, useRoute } from "../../../store";
 import { Dialog, Empty, ErrorBox, Loading, PageHead, Spinner } from "../../../ui";
 import { Pending, Review, RuleFields, adm, parseRules, ruleText, type RuleText } from "./shared";
-import { GIB, rulesNumbers, rulesSentence } from "./words";
+import { GIB, rulesSentence } from "./words";
 
 const LIST = "/admin/backup/groups";
 const members = (g: Group) => `${plural(g.accounts, "account")}, ${plural(g.profiles, "profile")}`;
@@ -47,7 +47,7 @@ function GroupList() {
               <a href={"#" + LIST + "?g=" + g.id}>{g.name}</a>
             </h2>
             <p class="small">
-              {rulesSentence(g.rules)} <span class="muted">({rulesNumbers(g.rules)})</span>
+              {rulesSentence(g.rules)}
             </p>
             <p class="muted small">
               {members(g)}
@@ -62,7 +62,7 @@ function GroupList() {
 }
 
 /** Name, the six numbers and the optional limit, as typed. */
-function useGroupForm(g?: Group) {
+export function useGroupForm(g?: Group) {
   const [name, setName] = useState(g?.name ?? "");
   const [rules, setRules] = useState<RuleText>(() => ruleText(g?.rules ?? { keep_last: 10, keep_hourly: 24, keep_daily: 14, keep_weekly: 8, keep_monthly: 12, keep_yearly: 2 }));
   const first = g?.limit_bytes == null ? "" : String(+(g.limit_bytes / GIB).toFixed(3));

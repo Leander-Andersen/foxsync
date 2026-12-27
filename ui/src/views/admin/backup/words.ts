@@ -28,9 +28,6 @@ export function rulesSentence(r: Rules): string {
   return "Keeps " + parts.join(", then ") + ".";
 }
 
-/** The exact numbers beside the sentence: "10 / 24 / 14 / 8 / 12 / 2". */
-export const rulesNumbers = (r: Rules) => FIELDS.map(([k]) => r[k]).join(" / ");
-
 export interface Impact {
   versions: number;
   profiles: number;
