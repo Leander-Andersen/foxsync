@@ -9,7 +9,16 @@ import (
 
 	"foxsync/internal/api"
 	"foxsync/internal/engine"
+	"foxsync/internal/setup"
 )
+
+// suggested is the address the walkthrough starts with: a computer that is not connected takes the administrator's.
+func (s *Server) suggested(saved string, connected bool) string {
+	if p := s.policy(); p != "" && !connected {
+		return p
+	}
+	return saved
+}
 
 // First-run walkthrough endpoints (DESIGN section 18). They work on a device that is not enrolled or
 // unlocked yet, so they do not go through s.engine(). Same protections as every /local-api route (token,
@@ -38,7 +47,7 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 		// a stale "done" must not hide a device that lost its key meanwhile: the stage wins
 		out := map[string]any{
 			"stage":       stage,
-			"server":      cfg.Server,
+			"server":      s.suggested(cfg.Server, cfg.DeviceID != ""),
 			"device_name": cfg.DeviceName,
 			"enrolled":    cfg.DeviceID != "",
 			"onboarding":  s.onb.Info(),
@@ -63,6 +72,23 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 		if err := readBody(r, &in); err != nil {
 			s.fail(w, bad("%v", err))
 			return
+		}
+		cfg, err := s.St.LoadConfig()
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		if cfg.DeviceID == "" {
+			// an administrator's address is not the person's to change
+			if in.Server == "" {
+				in.Server = s.suggested(cfg.Server, false)
+			}
+			if setup.Origin(in.Server) != "" {
+				if err := s.refusedByPolicy(in.Server); err != nil {
+					s.fail(w, err)
+					return
+				}
+			}
 		}
 		if err := s.onb.Start(in.Server, in.Name); err != nil {
 			s.fail(w, bad("%v", err))
@@ -96,6 +122,12 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 		if err := readBody(r, &in); err != nil || len(in.Server) > 300 {
 			s.fail(w, bad("invalid request"))
 			return
+		}
+		if setup.Origin(in.Server) != "" {
+			if err := s.refusedByPolicy(in.Server); err != nil {
+				s.fail(w, err)
+				return
+			}
 		}
 		if err := s.onb.ChangeServer(in.Server); err != nil {
 			s.fail(w, bad("%v", err))

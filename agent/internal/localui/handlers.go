@@ -240,6 +240,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	})
 
 	s.setupRoutes(mux)
+	s.connectRoutes(mux)
 	s.manageRoutes(mux)
 	s.queueRoutes(mux)
 	s.settingsCopyRoutes(mux)

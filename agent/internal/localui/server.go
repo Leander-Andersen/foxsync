@@ -59,6 +59,11 @@ type Options struct {
 	EnableService func() error
 	// Uninstall (nil = not available) removes foxsync from this computer, like `foxsync uninstall`.
 	Uninstall func(ctx context.Context, forget bool, log func(string)) (any, error)
+	// Policy is the server an administrator set for this computer (default setup.PolicyServer).
+	Policy func() string
+	// InstallFor is set on a starter without an own copy (DESIGN section 102.4): it installs foxsync for this person from
+	// server and opens the installed program.
+	InstallFor func(ctx context.Context, server string, log func(string)) error
 	// OpenEngine builds the engine (default engine.Open); replaced in tests.
 }
 
