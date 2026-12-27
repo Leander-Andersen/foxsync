@@ -174,6 +174,21 @@ install, and agents refuse to self-update (they log why). The next step ends tha
      server swapped the key; do not override that. Or
    - on the new device: `foxsync unlock --recovery-key <key>`.
 
+### Installers (from the first release built with them)
+
+A person downloads a file under Devices instead of running the command. For many computers, Admin, **Installers**
+(or `foxsync admin installers`) shows the files with the commands for this server:
+
+- **Windows:** `msiexec /i foxsync-<version>.msi /qn SERVER=https://your.server`, or the policy value `ServerUrl`
+  (text) in `HKLM\Software\Policies\foxsync`. `msiexec /x foxsync-<version>.msi /qn` removes the starter only: each
+  person's own copy stays and goes on syncing until it is removed as that person
+  (`"%LOCALAPPDATA%\foxsync\foxsync.exe" uninstall --yes`).
+- **Debian and Ubuntu:** `apt install ./foxsync_<version>_amd64.deb`; the server's address for everybody is one line in
+  `/etc/foxsync/server`.
+- Every person still opens foxsync, connects the computer, saves or receives the key and chooses what to sync.
+- AppLocker's usual rules block programs in a person's folder, and Smart App Control does not start unknown programs
+  (the files are not code-signed). Intune is not yet tested.
+
 ## 12. Connect Workers Builds (optional, later)
 
 After this, a push to `main` deploys the Worker by itself. Only do it when you are happy that

@@ -14,6 +14,16 @@ Settings an add-on keeps in the browser's own sync storage (`storage.sync`) stil
 
 ## Install
 
+On the website, under Devices: download the file for Windows or for Debian and Ubuntu, open it, then press
+**Connect this computer**. The files are offered once the server has a release with installers. The publisher is
+unknown to Windows ("Windows protected your PC": **More info**, **Run anyway**).
+
+For many computers there are an MSI (`msiexec /i foxsync-<version>.msi /qn SERVER=https://your.server`) and a .deb;
+the commands with your server's address, and their limits, are under Admin, Installers, or
+`foxsync admin installers` ([design](docs/design/102-installers.md)).
+
+Or from a terminal:
+
 ```sh
 curl -fsSL https://foxsync.isame12.no/install.sh | sh
 ```
