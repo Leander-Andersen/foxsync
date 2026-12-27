@@ -68,8 +68,9 @@ type NeedKey struct {
 	ProfileID string `json:"profile_id"`
 	Name      string `json:"name"`
 	KeyID     string `json:"key_id"`
-	// Code is set when the server offered the key but this device does not trust it yet (check code to compare).
-	Code string `json:"unconfirmed_code,omitempty"`
+	// Code is set when the server offered the key but this device does not trust it yet. It is compared here and
+	// never shown (see PendingKey.Code).
+	Code string `json:"-"`
 }
 
 // NeedKeyError says a profile cannot be used on this device for lack of its key. It is not a
@@ -78,7 +79,7 @@ type NeedKeyError struct{ NeedKey }
 
 func (e *NeedKeyError) Error() string {
 	if e.Code != "" {
-		return fmt.Sprintf("profile %q needs key %s, which the server offered this device but this device does not trust yet. Compare the key check code %s with the one the sharing device shows, then run: foxsync key confirm <code> (or confirm it in the foxsync GUI)", e.Name, e.KeyID, e.Code)
+		return fmt.Sprintf("profile %q needs key %s, which the server offered this device but this device does not trust yet. Type the check code the sharing computer shows: foxsync key confirm <code> (or in the foxsync GUI)", e.Name, e.KeyID)
 	}
 	if e.KeyID == "" {
 		return fmt.Sprintf("profile %q has no encryption key on the server", e.Name)
@@ -119,6 +120,9 @@ type KeyReport struct {
 	Unconfirmed []PendingKey `json:"unconfirmed"`
 	// PrimaryNote explains a server primary key id this device did not adopt (or adopted after a change).
 	PrimaryNote string `json:"primary_note,omitempty"`
+	// Codes are the check codes of the keys held here, for the app to show while another computer waits to have one
+	// typed. Only filled for the app (localui).
+	Codes []KeyCode `json:"codes,omitempty"`
 }
 
 // pendingCode is the check code of an unconfirmed key offered by the server ("" when there is none). ks.mu is held.
@@ -179,6 +183,7 @@ func (e *Engine) RefreshKeys(ctx context.Context) (*KeyReport, error) {
 	}
 	// an administrator may merge accounts while this computer stays connected; a new approval is compared elsewhere
 	rememberAccount(e.St, me)
+	rememberName(e.St, me)
 	ident, err := e.St.DeviceIdentity()
 	if err != nil {
 		return nil, err
