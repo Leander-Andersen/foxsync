@@ -1,6 +1,7 @@
 ## 102. Installers
 
-Status: **design, nothing built yet.** What was tried is marked "tried"; nothing here has run on Windows.
+Status: **the packages (`packaging/`, `agent/scripts/installers.sh`) and the download routes are built; the rest is design.** What was
+tried is marked "tried"; nothing here has run on Windows.
 
 Until 0.12 foxsync is installed with a command in a terminal (`install.sh`, `install.ps1`). Now there are files to open
 and packages to roll out. There are many servers, and all serve the same signed files, so no file can contain an address.
@@ -129,19 +130,26 @@ version. Setup must recognise the refusal and say "Your organisation does not al
 answer is code signing, or a mode that runs from Program Files and leaves updates to the administrator; neither is in 0.13.
 
 **Tool: `wixl`** (package `wixl`, from msitools, LGPL-2.1+, in Debian 13). It is only used to build, nothing of it is in the MSI.
-WiX itself needs Windows or .NET. Tried with 0.106: a 64-bit package with the parts above comes out, and
+WiX itself needs Windows or .NET. It drops things without a word, so `packaging/windows/finish-msi.py` finishes the file with
+`msibuild` and `agent/scripts/check-installers.py` reads it back (tried with 0.106):
 
-- `Secure="yes"` on a property is **silently ignored**. `SERVER` must be in `SecureCustomProperties`, or it is lost when an ordinary
-  person installs with an administrator's password. `msibuild -q "UPDATE Property ..."` afterwards works; the build checks it;
+- `Secure="yes"` on a property is ignored. `SERVER` is put into `SecureCustomProperties`, or it is lost when an ordinary
+  person installs with an administrator's password. The build fails when it is missing;
+- `Schedule` on the major upgrade is ignored, so the old version would be removed *before* the new files are copied, after
+  Windows has already decided which to copy. It is moved after `InstallFinalize`, and the File table gets a version for the
+  program (`x.y.z.N`, the release `x.y.z.65535`); without one an unversioned new file never replaces the installed one;
 - `ServerUrl` survives an upgrade without `SERVER=`: `AppSearch` reads it into `SAVEDSERVER`, a type 51 action copies it when
-  `SERVER` is empty (the table order is right; the effect is to be seen on Windows);
-- two builds differ even with `SOURCE_DATE_EPOCH`. The MSI is not reproducible bit for bit; the programs in it can be compared
-  (`msiextract`).
+  `SERVER` is empty (the effect is to be seen on Windows);
+- the same input gives the same MSI: the times in the cabinet come from the files, those of the summary are written over, and
+  the package code is made from the content. Time: `SOURCE_DATE_EPOCH`, else the last commit's.
 
 **Versions.** Windows Installer compares only the first three numbers, at most 255.255.65535
 ([ProductVersion](https://learn.microsoft.com/windows/win32/msi/productversion)). `x.y.z-b.N` therefore becomes `x.y.z`, with
-`AllowSameVersionUpgrades`, so that b.2 replaces b.1 and the release replaces both. `UpgradeCode` and component ids are
-fixed for ever in the source; the product code is made from the full version (UUID 5) and stands on the administrators' page.
+`AllowSameVersionUpgrades`, so that b.2 replaces b.1 and the release replaces both. That alone would also let b.1 replace the
+release, so each MSI writes the value `Build-x.y.z` (N, the release 65535), searches for it, and has the launch condition
+`Installed OR NOT SAVEDBUILD OR SAVEDBUILD <= <its own>`. A higher `x.y.z` is refused by the major upgrade itself. Release
+versions are `x.y.z` and `x.y.z-b.N` only (`packaging/versions.py`). `UpgradeCode` and component ids are fixed for ever in the
+source; the product code is made from the full version (UUID 5) and stands on the administrators' page.
 
 ### 102.4 Linux
 
@@ -160,10 +168,12 @@ changelog. `Depends: ca-certificates`, `Recommends: xdg-utils`. Architectures am
   command except `version`, `help` and `setup`. It never does as root, nor when the other file belongs to somebody else.
 - **Updates** only in the home folder. There is no apt repository, so apt never offers another version. Running from `/usr/bin` with
   updates by dpkg was rejected: every update would need the root password, and the server could not set the version.
-- **Version** `0.13.0~b.1`: `~` sorts before the release (tried with `dpkg --compare-versions`).
+- **Version** `0.13.0~b.1`: `~` sorts before the release (tried with `dpkg --compare-versions`). The file name keeps the release's form
+  (`foxsync_0.13.0-b.1_amd64.deb`). `apt` refuses an older package unless told to; `dpkg -i` only warns, and stopping it would need a
+  maintainer script. It does no harm: the starter installs what the server wants.
 - **Uninstall**: `apt remove foxsync` removes the starter; a person's copy goes with `foxsync uninstall` or on the page.
-- **Build**: `dpkg-deb --root-owner-group --build` with `SOURCE_DATE_EPOCH`; needs neither root nor fakeroot. Tried: two builds are
-  identical, but the builder's umask ends up in the package, so the script sets 0755 and 0644 itself.
+- **Build**: `dpkg-deb --root-owner-group --build` with `SOURCE_DATE_EPOCH`, one compression thread; needs neither root nor fakeroot.
+  Two builds are identical; the script sets modes and times itself, so the builder's umask does not show.
 - The file name cannot carry the address (dpkg does not pass it on). On Linux it comes from the link, `/etc/foxsync/server` or typing.
 - A home folder mounted `noexec` cannot work; setup says so.
 
@@ -219,7 +229,10 @@ All below `/agent/`, which every server already lets through its Access rules, s
 - The host is the one of the request, checked with `SAFE_ORIGIN` as for `install.sh`.
   Headers: `content-disposition: attachment; filename="..."`, `application/octet-stream`, `x-content-type-options: nosniff`,
   `cache-control: no-cache`, `etag`, `content-length`.
-- The version is the one `resolveLatest` gives a computer without a channel.
+- The version is the one `resolveLatest` gives a computer without a channel. Without its `installers.json` there is no download at
+  all, the `.exe` included: an older program has no setup in it.
+- `HEAD` and `If-None-Match` are answered. Range requests are not: a part cannot be checked, so the whole file comes with 200 and
+  `accept-ranges: none`.
 - **The MSI and .deb files must not be in `manifest.json`.** Released agents refuse a manifest with a file name they do not know
   (`fileRE` in `ParseManifest`): every computer would stop updating. They get their own
   `agent/<version>/installers.json` (`{"kind":"installers","version",...,"files":{name:{"sha256","size"}}}`) with `.sig`, same key. An
@@ -227,7 +240,8 @@ All below `/agent/`, which every server already lets through its Access rules, s
   only what exists.
 - **The Worker checks the file itself here.** Agents and scripts check the sha256 after the download; a person's browser does not.
   The stream also runs through `crypto.DigestStream`, and the last piece is held back until the hash equals the signed one;
-  otherwise the download breaks off and an error is logged. A good result is remembered per `etag` in the isolate. (R2 keeps
+  otherwise the download breaks off and an error is logged. A good result is remembered per `etag` in the isolate; a size that is not the signed one is
+  refused before anything is sent. (R2 keeps
   only MD5 unless the upload named a sha256.)
 
 **Pages.** `InstallCommands` (Getting started, Devices) becomes: one button "Download for Windows" or "Download for Linux (.deb)"
@@ -245,8 +259,9 @@ The release notes on GitHub list the same sums. Windows itself shows "unknown pu
 
 ### 102.7 Release
 
-`release.sh`, after the binaries and before the signing: `installers.sh` builds the MSI and three .debs from exactly the files in
-`dist/agent/<version>`, checks them (below), writes and signs `installers.json`. Upload order: files, `installers.json.sig`,
+`release.sh`, after the binaries and before the signing: `installers.sh <dist/agent/<version>> <version> <key> <public key>` builds the
+MSI and three .debs from exactly the files there, writes and signs `installers.json`, checks all of it (below) and only then puts it
+beside the programs. Upload order: files, `installers.json.sig`,
 `installers.json`, then the manifests as today. Without `wixl` it stops; `--no-installers` is for tests and refused with `--upload`.
 `linux-manifest.sh` and `pruneOldReleases` need no change (the latter goes by folder). Everything is built on this machine.
 
@@ -259,8 +274,8 @@ On Linux, every run:
 - link: nothing is saved or contacted before Connect (the test server counts requests), a connected computer is unchanged;
 - handover: with and without own copy, as root, foreign owner, never in a circle;
 - the MSI's tables with `msiinfo` (secure property, conditions, no custom action but type 51, no service or Run key), the program in
-  it equals the release file; the .deb likewise, without maintainer scripts, installed in a throwaway root
-  with `dpkg --root --force-not-root` (tried);
+  it equals the release file; the .deb likewise, without maintainer scripts, unpacked with `dpkg-deb -x`
+  (`check-installers.py`); every pair of versions upgrading or refused, from the built tables (`e2e-installers.sh`);
 - Worker: names, headers, a changed byte in R2 breaks the download, an old agent still reads `manifest.json`.
 
 On the rented Windows computer, without changing the machine and without a restart (`check-windows.py --setup`):
