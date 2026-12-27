@@ -1,14 +1,15 @@
 // Who is a global administrator: the list, add, remove.
-import { bootstrapAdmins, type UserCtx } from "./auth";
+import { bootstrapAdmins, type Actor, type UserCtx } from "./auth";
 import { HttpError, auditIfChangedStmt, guard, guardedBatch, json, normalizeEmail, readJson } from "./util";
 
 type Row = Record<string, unknown>;
 
 /**
  * One batch that happens only while the one asking is still an administrator: rights taken away (or an account deleted)
- * since the request came in give nothing back. Answers the results of `stmts`.
+ * since the request came in give nothing back. Answers the results of `stmts`. Every administrator write goes through
+ * it, the website's and the command line's (test/workers/admin-writes.test.ts walks the routes).
  */
-export async function asAdmin(env: Env, actor: UserCtx, stmts: D1PreparedStatement[]): Promise<D1Result[]> {
+export async function asAdmin(env: Env, actor: Pick<Actor, "email">, stmts: D1PreparedStatement[]): Promise<D1Result[]> {
   const boot = bootstrapAdmins(env).has(actor.email) ? 1 : 0;
   try {
     const all = await guardedBatch(env, [guard(env, "?1 = 1 OR EXISTS (SELECT 1 FROM admins WHERE email = ?2)", boot, actor.email), ...stmts]);

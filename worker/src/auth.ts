@@ -53,6 +53,15 @@ export async function authDevice(req: Request, env: Env, ctx?: Pick<ExecutionCon
   return { id: row.id, name: row.name, accountId: row.account_id, agentVersion: version, updateChannel: row.update_channel === "main" || row.update_channel === "beta" ? row.update_channel : null };
 }
 
+/** What revoking a computer writes; the first statement changes a row when it was not revoked yet. */
+export function revokeStmts(env: Env, deviceId: string, now: number): D1PreparedStatement[] {
+  return [
+    env.DB.prepare("UPDATE devices SET revoked_at = ?1 WHERE id = ?2 AND revoked_at IS NULL").bind(now, deviceId),
+    env.DB.prepare("DELETE FROM access_tokens WHERE device_id = ?1").bind(deviceId),
+    env.DB.prepare("DELETE FROM refresh_tokens WHERE device_id = ?1").bind(deviceId),
+  ];
+}
+
 /**
  * Revoke a device: mark it revoked and drop all its tokens. With `accountId` the device must belong to
  * that account (a foreign id behaves like an unknown one).
@@ -62,12 +71,7 @@ export async function revokeDevice(env: Env, deviceId: string, accountId?: strin
     const own = await env.DB.prepare("SELECT 1 AS x FROM devices WHERE id = ?1 AND account_id = ?2").bind(deviceId, accountId).first();
     if (!own) return false;
   }
-  const now = Date.now();
-  const [upd] = await env.DB.batch([
-    env.DB.prepare("UPDATE devices SET revoked_at = ?1 WHERE id = ?2 AND revoked_at IS NULL").bind(now, deviceId),
-    env.DB.prepare("DELETE FROM access_tokens WHERE device_id = ?1").bind(deviceId),
-    env.DB.prepare("DELETE FROM refresh_tokens WHERE device_id = ?1").bind(deviceId),
-  ]);
+  const [upd] = await env.DB.batch(revokeStmts(env, deviceId, Date.now()));
   return (upd?.meta.changes ?? 0) > 0;
 }
 

@@ -4,7 +4,8 @@ import type { UserCtx } from "./auth";
 import { hasSettingsKey, keyId, open, seal } from "./secretbox";
 import { MAX_FROM_NAME, MAX_PER_CONNECTION, PORTS, address, clean, deliver, mailErrorText, validHost, type MailErrorClass, type Outgoing, type SendResult, type Server, type Transport } from "./smtp";
 import { socketTransport } from "./smtpSocket";
-import { HttpError, auditStmt, bad, json, readJson, ulid } from "./util";
+import { asAdmin } from "./admins";
+import { HttpError, auditIfChangedStmt, auditStmt, bad, json, readJson, ulid } from "./util";
 
 let transport: Transport = socketTransport;
 /** Tests only: a written conversation instead of a socket (null: the real one again). */
@@ -167,34 +168,34 @@ export async function putMail(req: Request, env: Env, url: URL, actor: UserCtx):
   if (password === null && !same) bad("password_required");
 
   const now = Date.now();
-  const audit = auditStmt(env, actor.email, "mail.update", null, { host, port, username, password_changed: password === null ? "no" : "yes" });
   if (password !== null) {
     const box = await seal(env, "smtp", "password", context({ host, port, username }), password);
-    await env.DB.batch([
+    await asAdmin(env, actor, [
       env.DB.prepare(
         `INSERT INTO mail_settings (id, host, port, username, password_box, from_name, from_address, per_minute, per_hour, per_day, updated_at, updated_by)
          VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
          ON CONFLICT (id) DO UPDATE SET host = ?1, port = ?2, username = ?3, password_box = ?4, from_name = ?5, from_address = ?6,
            per_minute = ?7, per_hour = ?8, per_day = ?9, updated_at = ?10, updated_by = ?11, last_test_at = NULL, last_test_error = NULL, queue_error = NULL`,
       ).bind(host, port, username, box, fromName, fromAddress, per_minute, per_hour, per_day, now, actor.email),
-      audit,
+      auditStmt(env, actor.email, "mail.update", null, { host, port, username, password_changed: "yes" }),
     ]);
   } else {
     // only over the very connection settings the password belongs to: somebody else may have changed them meanwhile
-    const r = await env.DB.prepare(
-      `UPDATE mail_settings SET from_name = ?4, from_address = ?5, per_minute = ?6, per_hour = ?7, per_day = ?8, updated_at = ?9, updated_by = ?10, queue_error = NULL
+    const [r] = await asAdmin(env, actor, [
+      env.DB.prepare(
+        `UPDATE mail_settings SET from_name = ?4, from_address = ?5, per_minute = ?6, per_hour = ?7, per_day = ?8, updated_at = ?9, updated_by = ?10, queue_error = NULL
        WHERE id = 1 AND host = ?1 AND port = ?2 AND username = ?3`,
     )
-      .bind(host, port, username, fromName, fromAddress, per_minute, per_hour, per_day, now, actor.email)
-      .run();
-    if (r.meta.changes !== 1) bad("conflict_retry", 409);
-    await audit.run();
+      .bind(host, port, username, fromName, fromAddress, per_minute, per_hour, per_day, now, actor.email),
+      auditIfChangedStmt(env, actor.email, "mail.update", null, { host, port, username, password_changed: "no" }),
+    ]);
+    if (r!.meta.changes !== 1) bad("conflict_retry", 409);
   }
   return getMail(env);
 }
 
 export async function deleteMail(env: Env, actor: UserCtx): Promise<Response> {
-  const [r] = await env.DB.batch([
+  const [r] = await asAdmin(env, actor, [
     env.DB.prepare("DELETE FROM mail_settings WHERE id = 1"),
     env.DB.prepare("INSERT INTO audit_log (id, at, actor_email, action, target, detail) SELECT ?1, ?2, ?3, 'mail.delete', NULL, NULL WHERE changes() = 1").bind(
       ulid(),
@@ -214,13 +215,15 @@ export async function testMail(env: Env, actor: UserCtx): Promise<Response> {
   // counted and noted in one statement, so that several requests at once cannot all pass
   const now = Date.now();
   const id = ulid(now);
-  const noted = await env.DB.prepare(
-    `INSERT INTO audit_log (id, at, actor_email, action, target, detail)
+  // still an administrator before anything is sent; what comes after the sending only records how it went
+  const [noted] = await asAdmin(env, actor, [
+    env.DB.prepare(
+      `INSERT INTO audit_log (id, at, actor_email, action, target, detail)
      SELECT ?1, ?2, ?3, 'mail.test', NULL, NULL WHERE (SELECT COUNT(*) FROM audit_log WHERE action = 'mail.test' AND at > ?4) < ?5`,
   )
-    .bind(id, now, actor.email, now - TEST_WINDOW_MS, TESTS_PER_WINDOW)
-    .run();
-  if (noted.meta.changes !== 1) bad("rate_limited", 429);
+      .bind(id, now, actor.email, now - TEST_WINDOW_MS, TESTS_PER_WINDOW),
+  ]);
+  if (noted!.meta.changes !== 1) bad("rate_limited", 429);
   const { results } = await deliver(transport, server, [
     { to, subject: "foxsync test mail", text: "This is a test mail from foxsync. The mail settings work.\n" },
   ]);
