@@ -11,6 +11,7 @@ import { DeviceDetail } from "./DeviceDetail";
 import { DeviceRefused } from "./DeviceRefused";
 import { Devices } from "./Devices";
 import { DiagAdmin } from "./Diagnostics";
+import { Installers } from "./Installers";
 import { Invites } from "./Invites";
 import { Mail } from "./Mail";
 import { BlockSetup } from "./SettingsKey";
@@ -45,6 +46,7 @@ const MENU: { heading: string; items: Item[] }[] = [
       { page: "devices", label: "Devices" },
       { page: "enrollments", label: "Pending codes" },
       { page: "updates", label: "Updates" },
+      { page: "installers", label: "Installers" },
     ],
   },
   {
@@ -145,6 +147,8 @@ function AdminNav({ page }: { page: string }) {
 
 function View({ page, id }: { page: string; id: string | undefined }) {
   switch (page) {
+    case "installers":
+      return <Installers />;
     case "accounts":
       return id ? <AccountDetail id={id} /> : <Accounts />;
     case "diagnostics":

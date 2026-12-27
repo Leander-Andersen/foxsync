@@ -101,6 +101,12 @@ check "without a key there is nothing to fall back on" bash -c "bash $H/installe
 
 echo "##### downloaded from a Worker"
 rel_worker || { bad "worker"; finish; exit 1; }
+# the pages of a person and of an administrator (ui/tests/install.mjs): first on a server without installers
+UI="$REPO/ui"
+[ -f "$UI/dist/index.html" ] || (cd "$UI" && npm run build >/dev/null) || { bad "cannot build the GUI"; finish; exit 1; }
+ensure_account $ADMIN_EMAIL Admin >/dev/null || bad "no account"
+pages() { INS_SERVER=$SERVER INS_SHOTS=$SCR/shots INS_VERSION=$V INS_PHASE=$1 node "$UI/tests/install.mjs"; }
+pages none || bad "the pages of a server without installers"
 sum() { sha256sum "$1" | cut -d' ' -f1; }
 entry() { printf '"%s":{"sha256":"%s","size":%s}' "$1" "$(sum $D/$V/$1)" "$(stat -c %s $D/$V/$1)"; }
 FILES=""
@@ -137,6 +143,8 @@ import json
 i = json.load(open('$SCR/dl/body'))
 assert i['version'] == '$V' and i['files']['windows.exe']['name'] == '$EXE'
 assert i['files']['windows.msi']['sha256'] == '$(sum $D/$V/foxsync-$V.msi)' and i['files']['windows.msi']['product_code'].startswith('{')"
+pages all || bad "the pages of a server with installers"
+if [ -n "${FOXSYNC_E2E_SHOTS:-}" ]; then mkdir -p "$FOXSYNC_E2E_SHOTS" && cp $SCR/shots/*.png "$FOXSYNC_E2E_SHOTS"/; fi
 cp $D/$V/foxsync-$V.msi $SCR/tampered.msi && printf 'X' | dd of=$SCR/tampered.msi bs=1 seek=4000 conv=notrunc status=none
 check "a changed byte goes into the bucket" r2 agent/$V/foxsync-$V.msi $SCR/tampered.msi application/octet-stream
 get $SERVER/agent/setup/windows.msi; rc=$?

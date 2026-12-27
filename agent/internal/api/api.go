@@ -1032,3 +1032,46 @@ func (c *Client) PostSynced(ctx context.Context, atMS int64) error {
 	_, err := c.jsonCall(ctx, "POST", "/api/devices/me/synced", map[string]int64{"at": atMS}, nil, 200)
 	return err
 }
+
+// InstallerFile is one file a browser can download (DESIGN section 102.6).
+type InstallerFile struct {
+	Name        string `json:"name"`
+	Size        int64  `json:"size"`
+	SHA256      string `json:"sha256"`
+	ProductCode string `json:"product_code,omitempty"`
+}
+
+// Installers is /agent/setup/info.json: the version on offer and its files by route name.
+type Installers struct {
+	Version string                   `json:"version"`
+	Files   map[string]InstallerFile `json:"files"`
+}
+
+// Installers reads what the server has for download; nil when it has no installers.
+func (c *Client) Installers(ctx context.Context) (*Installers, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", c.endpoint("/agent/setup/info.json"), nil)
+	if err != nil {
+		return nil, err
+	}
+	SetClientHeaders(req)
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == 404 {
+		return nil, nil
+	}
+	if resp.StatusCode != 200 {
+		return nil, parseErr(resp.StatusCode, data)
+	}
+	var out Installers
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, fmt.Errorf("malformed server response: %w", err)
+	}
+	return &out, nil
+}
