@@ -288,6 +288,12 @@ func (u *Updater) Apply(ctx context.Context, m *Manifest, allowDowngrade bool) (
 	if err != nil {
 		return res, err
 	}
+	unlock, err := platform.LockDir(filepath.Dir(exe))
+	if err != nil {
+		return res, err
+	}
+	defer unlock()
+	removeLeftovers(filepath.Dir(exe))
 	return res, u.place(ctx, m, exe, res)
 }
 
@@ -490,17 +496,24 @@ func (u *Updater) Rollback() (string, error) {
 
 // InstalledVersion asks the binary at exe for its version ("foxsync <version> (...)"), "" if it cannot.
 func InstalledVersion(exe string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	v, _ := programVersion(exe, 5*time.Second)
+	return v
+}
+
+// programVersion is InstalledVersion with its own patience; late says the program did not answer in that time.
+func programVersion(exe string, within time.Duration) (version string, late bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), within)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, "version")
+	cmd.WaitDelay = time.Second
 	platform.NoWindow(cmd) // the daemon has no console: no window flashing during an automatic update
 	out, err := cmd.Output()
 	if err != nil {
-		return ""
+		return "", ctx.Err() != nil
 	}
 	f := strings.Fields(string(out))
 	if len(f) >= 2 && f[0] == "foxsync" && versionRE.MatchString(f[1]) {
-		return f[1]
+		return f[1], false
 	}
-	return ""
+	return "", false
 }
