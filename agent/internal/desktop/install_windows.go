@@ -82,7 +82,7 @@ func registerLink(exe string, always bool) error {
 	if !runKeyAllowed() {
 		return nil
 	}
-	if !always && linkCommand() != "" {
+	if cmd := linkCommand(); !always && cmd != "" && !programGone(cmd) {
 		return nil
 	}
 	gui := platform.BackgroundExe(platform.ConsoleExeFor(exe))

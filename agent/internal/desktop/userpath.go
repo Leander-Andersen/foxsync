@@ -1,6 +1,10 @@
 package desktop
 
-import "strings"
+import (
+	"errors"
+	"os"
+	"strings"
+)
 
 // withoutDir is a Windows PATH value without the entries that name dir. Everything else stays byte for byte.
 func withoutDir(list, dir string, expand func(string) string) string {
@@ -45,4 +49,15 @@ func commandIn(command, dir string) bool {
 	}
 	i := strings.LastIndexByte(program, '\\')
 	return i > 0 && strings.EqualFold(program[:i], strings.TrimRight(dir, `\`))
+}
+
+// programGone says that a command line names a quoted program that is not there.
+func programGone(command string) bool {
+	rest, quoted := strings.CutPrefix(command, `"`)
+	program, _, ok := strings.Cut(rest, `"`)
+	if !quoted || !ok {
+		return false // not one of ours to judge
+	}
+	_, err := os.Stat(program)
+	return errors.Is(err, os.ErrNotExist)
 }

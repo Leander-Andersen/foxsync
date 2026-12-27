@@ -405,7 +405,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 			}
 			if err == nil {
 				for i := range done {
-					done[i] = "wrote " + done[i]
+					if !strings.HasPrefix(done[i], desktop.NotePrefix) {
+						done[i] = "wrote " + done[i]
+					}
 				}
 			}
 		}
