@@ -53,7 +53,7 @@ func ParseCategories(csv string) ([]Category, error) {
 			ok = ok || a == c
 		}
 		if !ok {
-			return nil, fmt.Errorf("unknown category %q (use: layout, theme, prefs, search, containers, add-ons)", p)
+			return nil, fmt.Errorf("unknown category %q (use: layout, theme, prefs, search, containers, extensions)", p)
 		}
 		if !seen[c] {
 			seen[c] = true

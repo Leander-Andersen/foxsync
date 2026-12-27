@@ -77,7 +77,7 @@ check "A's device lists it as unconfirmed, without showing the code" bash -c "$F
 check "a wrong code is refused" bash -c "! $FS key confirm AAAA-AAAA >/dev/null 2>&1"
 check "typing the code the sharer showed confirms it" bash -c "$FS key confirm $CODE_B | grep -q 'confirmed'"
 export FOXSYNC_HOME=$HOMEB
-check "sharing twice is not an error that breaks anything (nothing left to share)" bash -c "FOXSYNC_HOME=$HOMEB $FS share-key | grep -q 'no device\\|$DEV_B'"
+check "sharing twice is not an error that breaks anything (nothing left to share)" bash -c "FOXSYNC_HOME=$HOMEB $FS share-key | grep -q 'no computer\\|$DEV_B'"
 export FOXSYNC_HOME=$HOMEA
 $FS status | sc | tee $SCR/statusA2.out
 check "A's device no longer reports a missing key (picked up without restart/enroll)" bash -c "! grep -q 'need a key' $SCR/statusA2.out && grep -q 'holds 2 of 2' $SCR/statusA2.out"

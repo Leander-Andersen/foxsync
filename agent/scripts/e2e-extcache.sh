@@ -33,7 +33,7 @@ export FOXSYNC_HOME=$HOMEA; $FS push | sc
 echo "-- inspect on A: the cache is listed as skipped, the manifest only has the settings"
 $FS inspect default-release | grep -E "ext  |skipped" | sc
 check "inspect shows the cache as skipped (cache)" bash -c "FOXSYNC_HOME=$HOMEA $FS inspect default-release | grep -q 'skipped (cache).*uBlock0CacheStorage'"
-check "inspect shows the skipped size (about 2.9 MiB)" bash -c "FOXSYNC_HOME=$HOMEA $FS inspect default-release | grep -E 'skipped \(cache\)' | grep -q 'MiB'"
+check "inspect shows the skipped size (about 2.9 MB)" bash -c "FOXSYNC_HOME=$HOMEA $FS inspect default-release | grep -E 'skipped \(cache\)' | grep -q 'MB'"
 check "the manifest has 2 storage files for uBlock (settings + metadata), not the cache" bash -c "FOXSYNC_HOME=$HOMEA $FS inspect default-release | grep -E \"ext  +$UBO\" | grep -q 'storage .* in 2 file'"
 check "the synced storage is a few bytes, not megabytes" bash -c "FOXSYNC_HOME=$HOMEA $FS inspect default-release | grep -E \"^  ext  +$UBO .*XPI\" | grep -q 'storage *[0-9]* B'"
 check "no cache file name in the inspect listing" bash -c "! FOXSYNC_HOME=$HOMEA $FS inspect default-release | grep -q '1671402671'"

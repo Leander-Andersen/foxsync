@@ -24,7 +24,7 @@ import (
 )
 
 var deviceAdminCommands = []adminCommand{
-	{name: "computers", help: "every computer: list, show, revoke, block, unblock, refused, allow (foxsync admin computers -h)", run: cmdAdminDevices},
+	{name: "devices", help: "every computer: list, show, revoke, block, unblock, refused, allow (foxsync admin devices -h)", run: cmdAdminDevices},
 }
 
 // adminAnswers is where typed confirmations are read from.
@@ -44,7 +44,7 @@ func (l *idList) String() string     { return strings.Join(*l, ",") }
 func (l *idList) Set(v string) error { *l = append(*l, v); return nil }
 
 func cmdAdminDevices(ctx context.Context, e *engine.Engine, args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("admin computers", flag.ContinueOnError)
+	fs := flag.NewFlagSet("admin devices", flag.ContinueOnError)
 	search := fs.String("search", "", "words of a computer's name, a person's name or an address")
 	state := fs.String("state", "", "connected, revoked, blocked, stale or matches_block (connected, with a blocked one's hardware)")
 	limit := fs.Int("limit", 50, "how many to show (1 to 200)")
@@ -197,7 +197,7 @@ func listAdminDevices(ctx context.Context, e *engine.Engine, search, state strin
 				fmt.Fprintf(out, "WARNING: %d block(s) refuse nobody now: the server has not the SETTINGS_KEY they were made with.\n\n", page.StaleBlocks)
 			}
 			for _, b := range page.OrphanBlocks {
-				fmt.Fprintf(out, "Blocked, the account was deleted: %s (by %s on %s; foxsync admin computers unblock %s)\n", b.ID, textsafe.Clean(b.By), adminDay(&b.At), b.ID)
+				fmt.Fprintf(out, "Blocked, the account was deleted: %s (by %s on %s; foxsync admin devices unblock %s)\n", b.ID, textsafe.Clean(b.By), adminDay(&b.At), b.ID)
 			}
 		}
 		more = page.NextCursor != nil
@@ -331,15 +331,15 @@ func adminState(d api.AdminDevice) string {
 
 var deviceErrs = map[string]string{
 	"forbidden":            "only an administrator's computers can do this; use the website (Admin) or a computer of an administrator's account",
-	"device_not_found":     "there is no computer with that id (see: foxsync admin computers)",
-	"invalid_id":           "that is not a computer's id (see: foxsync admin computers)",
+	"device_not_found":     "there is no computer with that id (see: foxsync admin devices)",
+	"invalid_id":           "that is not a computer's id (see: foxsync admin devices)",
 	"own_computer":         "that is the computer you are working on, or it has the same hardware: nothing was done",
 	"no_hardware_id":       "this computer has sent no hardware id (foxsync before 0.13, or a virtual machine). It can be removed, not blocked",
 	"too_few_parts":        "this computer has too little to recognise it again (a block needs two parts, not only disks). It can be removed",
 	"already_blocked":      "this computer is already blocked",
-	"not_same_hardware":    "a computer given with --also shares no hardware with this one (see: foxsync admin computers show)",
+	"not_same_hardware":    "a computer given with --also shares no hardware with this one (see: foxsync admin devices show)",
 	"not_blocked":          "this computer is not blocked",
-	"refusal_not_found":    "there is no refusal with that id (see: foxsync admin computers refused)",
+	"refusal_not_found":    "there is no refusal with that id (see: foxsync admin devices refused)",
 	"refusal_stale":        "this refusal was recorded under another SETTINGS_KEY; let the person try to connect again",
 	"no_settings_key":      "this server has no SETTINGS_KEY yet, so it cannot block. Whoever runs it sets one: npx wrangler secret put SETTINGS_KEY (32 random bytes in base64)",
 	"invalid_settings_key": "the server's SETTINGS_KEY is not 32 bytes in base64, so it cannot block",

@@ -2143,7 +2143,7 @@ func cmdTrash(ctx context.Context, e *engine.Engine, args []string, in io.Reader
 		fmt.Fprintf(out, "restored %s profile %q to %s (registered again)\n", r.Family, r.Name, r.Path)
 		switch {
 		case r.Relinked:
-			fmt.Fprintf(out, "  linked to %q again (merge: nothing local or remote is lost)\n", r.Synced)
+			fmt.Fprintf(out, "  synced with %q again (merge: nothing local or remote is lost)\n", r.Synced)
 		case r.LinkNote != "":
 			fmt.Fprintf(out, "  %s\n", r.LinkNote)
 		}
