@@ -93,6 +93,29 @@ connect $SCR/vm a-vm bob@example.org "virtual"
 check "a virtual machine gets in" test -s $SCR/vm/.config/foxsync/config.json
 check "and is listed as virtual" test "$(listed $(dev_id $SCR/vm) hardware)" = virtual
 
+echo "##### the way back without lifting the block"
+out=$(admin refused 2>&1)
+check "the refusals are listed with their code" grep -qE 'code [A-Z0-9]{4}-[A-Z0-9]{4} +bob-at-carol' <<<"$out"
+code=$(grep -oE 'code [A-Z0-9]{4}-[A-Z0-9]{4} +bob-fresh' <<<"$out" | head -1 | awk '{print $2}')
+RID=$(admin refused --search "$code" | head -1 | awk '{print $1}')
+check "found by the code the person reads out" test -n "$RID"
+out=$(admin allow "$RID" --yes 2>&1)
+check "let in" grep -q 'Let in' <<<"$out"
+rm -rf $SCR/reinstall && mkdir -p $SCR/reinstall
+connect $SCR/reinstall bob-fresh bob@example.org "$HW_BOB"
+check "that computer connects although the block stays" test -s $SCR/reinstall/.config/foxsync/config.json
+check "and the block is still there" test "$(listed $B_ID blocked)" = true
+# blocking it again for the rest: the let-in computer goes, the exception stays with the first block
+out=$(admin revoke $(dev_id $SCR/reinstall) --yes 2>&1)
+rm -rf $SCR/reinstall && mkdir -p $SCR/reinstall
+
+echo "##### without the SETTINGS_KEY the block was made with, everybody is told"
+worker ""
+out=$(admin 2>&1)
+check "the list warns that the block refuses nobody" grep -q 'refuse nobody now' <<<"$out"
+check "and so does the computer's page" grep -q 'refuses nobody now' <<<"$(admin show $B_ID 2>&1)"
+worker "--var SETTINGS_KEY:$(printf 'k%.0s' $(seq 32) | base64)"
+
 echo "##### unblock"
 out=$(admin unblock $B_ID --yes 2>&1)
 check "unblocked" grep -q 'no longer blocked' <<<"$out"
