@@ -140,14 +140,14 @@ func (e *Engine) UseLocal(ctx context.Context, sel string) ([]MakeCurrentResult,
 		return nil, err
 	}
 	if sel == "" || len(ms) == 0 {
-		return nil, errors.New("name one linked profile")
+		return nil, errors.New("name one synced profile")
 	}
 	if len(ms) > 1 {
 		var opts []string
 		for _, m := range ms {
 			opts = append(opts, m.Family+": "+m.Path)
 		}
-		return nil, fmt.Errorf("%q is linked in more than one browser here; give the path of the copy to use (%s)", sel, strings.Join(opts, "; "))
+		return nil, fmt.Errorf("%q is synced in more than one browser here; give the path of the copy to use (%s)", sel, strings.Join(opts, "; "))
 	}
 	m := ms[0]
 	ctx, unlock, lerr := e.lockProfile(ctx, m)

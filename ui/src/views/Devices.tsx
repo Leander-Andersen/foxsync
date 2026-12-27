@@ -23,7 +23,7 @@ export function Devices() {
   if (!ov)
     return (
       <>
-        <PageHead title="Devices" sub="The list of computers is kept on the server." />
+        <PageHead title="Computers" sub="The list of computers is kept on the server." />
         {isLocal() && st.data?.device_name && (
           <p>
             This computer: <strong>{st.data.device_name}</strong>
@@ -38,7 +38,7 @@ export function Devices() {
   const now = ov.now;
   return (
     <>
-      <PageHead title="Devices" sub="Computers that sync with this account.">
+      <PageHead title="Computers" sub="Computers that sync with this account.">
         <RefreshBar
           onRefresh={() => {
             refresh();
@@ -50,9 +50,9 @@ export function Devices() {
       </PageHead>
 
       {backend.canAdmin ? (
-        live.length > 0 && <section class="block" aria-label="Add a device">
+        live.length > 0 && <section class="block" aria-label="Add a computer">
           <header>
-            <h2>Add a device</h2>
+            <h2>Add a computer</h2>
             <span class="sub">Approves the code a new computer shows</span>
           </header>
           <div class="card pad">
@@ -62,11 +62,11 @@ export function Devices() {
             <InstallCommands origin={location.origin} />
             <p class="row">
               <a class="btn primary" href="#/enroll">
-                Approve a device by code
+                Approve a computer by code
               </a>
               {isAdmin() && (
                 <a class="btn" href="#/admin/enrollments">
-                  All pending codes (admin)
+                  All computers waiting for approval (admin)
                 </a>
               )}
             </p>
@@ -77,7 +77,7 @@ export function Devices() {
           {webAppUrl(server, "/devices") && (
             <p>
               <a class="btn" href={webAppUrl(server, "/devices")!} target="_blank" rel="noopener">
-                Open Devices on the website
+                Open Computers on the website
               </a>
             </p>
           )}
@@ -88,7 +88,7 @@ export function Devices() {
       <section class="block" aria-label="Encryption keys">
         <header>
           <h2>Missing encryption keys</h2>
-          <span class="sub">Devices that cannot read some or all of the account's profiles yet</span>
+          <span class="sub">Computers that cannot read some or all of the account's profiles yet</span>
         </header>
         {needKey.length > 0 && (
           <div class="stack">
@@ -114,12 +114,12 @@ export function Devices() {
                         This computer: <EnterKeyHint />.
                       </span>
                     ) : isLocal() ? (
-                      <button class="btn primary" disabled={!w} onClick={() => w && setWrapping({ ...w, name: d.name })} title={w ? undefined : "The server does not list this device as waiting"}>
+                      <button class="btn primary" disabled={!w} onClick={() => w && setWrapping({ ...w, name: d.name })} title={w ? undefined : "The server does not list this computer as waiting"}>
                         Share key…
                       </button>
                     ) : (
                       <span class="muted small">
-                        Open foxsync on a computer that has the key and choose Share key under Devices. Or open foxsync on {d.name}, go to Account and choose Enter recovery key.
+                        Open foxsync on a computer that has the key and choose Share key under Computers. Or open foxsync on {d.name}, go to Account and choose Enter recovery key.
                       </span>
                     )}
                   </span>
@@ -170,10 +170,10 @@ export function Devices() {
       </section>
       )}
 
-      <section class="block" aria-label="All devices">
+      <section class="block" aria-label="All computers">
         <header>
-          <h2>Devices</h2>
-          <span class="sub">{plural(live.length, "active device")}</span>
+          <h2>Computers</h2>
+          <span class="sub">{plural(live.length, "computer")}</span>
         </header>
         {live.length === 0 ? (
           <GettingStarted what="devices" />
@@ -182,7 +182,7 @@ export function Devices() {
             <table class="t stackable rows">
               <thead>
                 <tr>
-                  <th>Device</th>
+                  <th>Computer</th>
                   <th>Last seen</th>
                   <th>Version</th>
                   <th>Last synced</th>
@@ -198,7 +198,7 @@ export function Devices() {
                   return (
                     <tr key={d.id} class="clickable" data-testid="device-row">
                       <td data-label="Computer">
-                        <a class="stretch" href={`#/devices/${encodeURIComponent(d.id)}`} title="Show this device">
+                        <a class="stretch" href={`#/devices/${encodeURIComponent(d.id)}`} title="Show this computer">
                           <strong>{d.name}</strong>
                         </a>
                         {d.id === st.data?.device_id && (
@@ -382,7 +382,7 @@ export function WaitingCode({ d, codes, self }: { d: DeviceInfo; codes?: { key_i
           ))}
         </>
       ) : (
-        <>Waiting for a code to be typed on {d.name}. {isLocal() ? "Open foxsync on a computer that has the key to see the code." : "Open foxsync on a computer that has the key: it shows the code under Devices."}</>
+        <>Waiting for a code to be typed on {d.name}. {isLocal() ? "Open foxsync on a computer that has the key to see the code." : "Open foxsync on a computer that has the key: it shows the code under Computers."}</>
       )}
     </div>
   );

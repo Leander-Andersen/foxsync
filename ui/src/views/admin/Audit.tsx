@@ -58,7 +58,7 @@ export function Audit() {
   const pick = (v: { person?: string; account?: string }) => setF({ person: v.person ?? "", account: v.account ?? "" });
   return (
     <>
-      <PageHead title="Audit log" sub="Every admin action and enrollment decision, newest first.">
+      <PageHead title="Audit log" sub="Every admin action and approval of a computer, newest first.">
         <button class="btn" onClick={list.reload} disabled={list.loading}>
           {list.loading && <Spinner label="Loading" />} Refresh
         </button>

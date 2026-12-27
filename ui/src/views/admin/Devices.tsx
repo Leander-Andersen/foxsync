@@ -13,7 +13,7 @@ type Meta = Pick<AdminDeviceList, "counts" | "versions" | "blocking" | "stale_bl
 const STATES = [
   ["", "All"],
   ["connected", "Connected"],
-  ["revoked", "Revoked"],
+  ["revoked", "Removed"],
   ["blocked", "Blocked"],
   ["matches_block", "Looks like a blocked computer"],
   ["stale", "Not seen for 14 days"],
@@ -61,9 +61,9 @@ export function Devices() {
   const versions = [["", "All"], ...(meta?.versions ?? []).map((v) => [v, v]), ["unknown", "Unknown"]];
   return (
     <>
-      <PageHead title="Devices" sub="Every computer on this server." />
+      <PageHead title="Computers" sub="Every computer on this server." />
       <div class="filters">
-        <SearchBox label="Search computer, name or email" value={filters.q} onInput={(q) => setQuery({ q })} />
+        <SearchBox label="Search computer, name or email address" value={filters.q} onInput={(q) => setQuery({ q })} />
         <Filter label="State" value={filters.state} options={STATES} onChange={(state) => setQuery({ state })} />
         <Filter label="Version" value={filters.version} options={versions} onChange={(version) => setQuery({ version })} />
         <Filter label="Can be blocked" value={filters.hardware} options={HARDWARE} onChange={(hardware) => setQuery({ hardware })} />
@@ -83,7 +83,7 @@ export function Devices() {
       )}
       {meta && meta.blocking !== "ok" && (
         <Banner level="info" title="Computers cannot be blocked yet">
-          Revoking works.{meta.blocking === "invalid_settings_key" && " The key that is set on the server now is not usable."} <SetUpBlocking />
+          Removing works.{meta.blocking === "invalid_settings_key" && " The key that is set on the server now is not usable."} <SetUpBlocking />
         </Banner>
       )}
       {!!meta?.stale_blocks && (
@@ -127,7 +127,7 @@ export function Devices() {
       )}
       {!!rows?.length && (
         <div class="card scroll-x">
-          <table class="t stackable rows devices" aria-label="Devices">
+          <table class="t stackable rows devices" aria-label="Computers">
             <thead>
               <tr>
                 <th>Computer</th>

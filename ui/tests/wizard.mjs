@@ -441,7 +441,7 @@ await step("connected again: a new device with the same profiles and keys, which
 await step("a computer that is accepted cannot be connected again by mistake", async () => {
   const id = cfg5().device_id;
   const r = run5("enroll");
-  return r.status !== 0 && /already enrolled/.test(r.stderr + r.stdout) && cfg5().device_id === id;
+  return r.status !== 0 && /already connected/.test(r.stderr + r.stdout) && cfg5().device_id === id;
 });
 await step("revoked again: `foxsync enroll` without any option connects it again", async () => {
   const id = cfg5().device_id;

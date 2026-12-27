@@ -29,7 +29,7 @@ export function KeyOfferForm({ keys, onDone, computer }: { keys: PendingKey[]; o
         </p>
       )}
       <p data-testid="offer-where">
-        Look at <strong>Devices</strong> on your other computer. It shows a code of eight characters next to <strong>{computer ?? "this computer"}</strong>. Type it here.
+        Look at <strong>Computers</strong> on your other computer. It shows a code of eight characters next to <strong>{computer ?? "this computer"}</strong>. Type it here.
       </p>
       <label class="field">
         Code shown on your other computer

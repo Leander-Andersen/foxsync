@@ -22,7 +22,7 @@ export function absTime(ms: number | null | undefined): string {
 export function bytes(n: number | null | undefined): string {
   if (n === null || n === undefined) return "-";
   if (n < 1024) return `${n} B`;
-  const u = ["KiB", "MiB", "GiB", "TiB"];
+  const u = ["KB", "MB", "GB", "TiB"];
   let v = n / 1024;
   let i = 0;
   while (v >= 1024 && i < u.length - 1) {

@@ -63,7 +63,7 @@ export function stateInfo(v: VariantInfo, state: VState): StateInfo {
     case "conflict":
       return { level: "bad", label: "Conflicts to review", tip: "Both sides changed the same thing. foxsync kept one version and saved the other; open Conflicts to choose." };
     case "guard":
-      return { level: "bad", label: "Opened in the wrong browser", tip: "This profile was last opened by the other browser than the one it is linked to. foxsync restores the browser-specific files when that browser closes." };
+      return { level: "bad", label: "Opened in the wrong browser", tip: "This profile was last opened by the other browser than the one it is synced in. foxsync restores the browser-specific files when that browser closes." };
     case "pending":
       if (v.pending_remote && v.in_use)
         return { level: "info", label: "Waiting for browser to close", tip: "Changes from another computer are ready. They are applied as soon as the browser using this profile is closed." };
@@ -129,7 +129,7 @@ export const UP_TO_DATE: Health = { level: "ok", label: "Up to date", tip: "Ever
 
 export function health(rows: VRow[], p: ProfileInfo): Health {
   if (rows.some((r) => r.state === "conflict")) return { level: "bad", label: "Conflicts to review", tip: "At least one computer reports conflicts: both sides changed the same thing." };
-  if (rows.some((r) => r.state === "guard")) return { level: "bad", label: "Opened in the wrong browser", tip: "A computer opened this profile in the other browser than the one it is linked to." };
+  if (rows.some((r) => r.state === "guard")) return { level: "bad", label: "Opened in the wrong browser", tip: "A computer opened this profile in the other browser than the one it is synced in." };
   const never = Object.values(p.layers).every((l) => !l.head);
   if (never) return { level: "warn", label: "Nothing uploaded yet", tip: "No computer has uploaded this profile to the server yet." };
   if (rows.length === 0) return { level: "warn", label: "No computer syncs it", tip: "No computer has this profile. A computer reports it after its next sync." };
@@ -203,9 +203,9 @@ export function cardStates(rows: VRow[], p: ProfileInfo, ctx: CardContext = {}):
   const conflicts = computersIn(rows, "conflict");
   if (conflicts) bad.push({ level: "bad", label: `Conflict ${onComputers(conflicts)}`, tip: "Both sides changed the same thing. Open Conflicts to choose." });
   const wrong = computersIn(rows, "guard");
-  if (wrong) bad.push({ level: "bad", label: `Opened in the wrong browser ${onComputers(wrong)}`, tip: "A computer opened this profile in the other browser than the one it is linked to." });
+  if (wrong) bad.push({ level: "bad", label: `Opened in the wrong browser ${onComputers(wrong)}`, tip: "A computer opened this profile in the other browser than the one it is synced in." });
   if (ctx.locked) warn.push({ level: "warn", label: "Locked here", tip: "This computer does not have the key of this profile, so it is skipped here." });
-  if (ctx.unlinked) warn.push({ level: "warn", label: "Not linked on this computer", tip: "This profile was deleted and restored. The folder here is not linked to it any more: press Link again above." });
+  if (ctx.unlinked) warn.push({ level: "warn", label: "Not synced on this computer", tip: "This profile was deleted and restored. The folder here is not synced with it any more: press Sync again above." });
   if (ctx.paused)
     warn.push({
       level: "warn",
@@ -307,8 +307,8 @@ export function problems(ov: Overview, awaitingKeyIds?: Set<string>, now = Date.
       out.push({
         id: `j:${l.path}`,
         level: "warn",
-        title: l.in_use ? `Waiting for ${b} to close to join the synced profile "${pn}"` : `Joining the synced profile "${pn}"`,
-        detail: `This ${b} profile ("${l.local_name}") was linked to a synced profile that already has data. foxsync ${l.join === "merge" ? "keeps both sides and records conflicts" : "replaces this profile's files with the synced copy"} by itself as soon as ${b} is closed, after taking a backup.`,
+        title: l.in_use ? `Waiting for ${b} to close to start syncing "${pn}"` : `Starting to sync "${pn}"`,
+        detail: `This ${b} profile ("${l.local_name}") was added to a synced profile that already has data. foxsync ${l.join === "merge" ? "keeps both sides and records conflicts" : "replaces this profile's files with the synced copy"} by itself as soon as ${b} is closed, after taking a backup.`,
         href: `#/profile/${l.logical_id}`,
         action: "Open profile",
       });
@@ -362,8 +362,8 @@ function enrollProblem(e: Enrollment): Problem {
   return {
     id: `e:${e.user_code}`,
     level: "warn",
-    title: `${e.name} wants to join (code ${e.user_code})`,
-    detail: "Compare the code with the one on that computer's setup page, then approve or deny.",
+    title: `${e.name} wants to connect (code ${e.user_code})`,
+    detail: "Compare the code with the one on that computer's setup page, then approve or refuse.",
     href: `#/enroll?code=${encodeURIComponent(e.user_code)}`,
     action: "Review",
   };

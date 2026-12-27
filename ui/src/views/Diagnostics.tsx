@@ -20,7 +20,7 @@ function WhatIsSent() {
           <li>the foxsync version; Windows or Linux, its version number and the processor type</li>
           <li>the browser family (Firefox, Waterfox, Chrome and so on)</li>
           <li>which step it was, and an error code from a fixed list</li>
-          <li>for a conflict, what kind of thing it was (bookmark, setting, extension and so on) and how many</li>
+          <li>for a conflict, what kind of thing it was (bookmark, setting, add-on and so on) and how many</li>
           <li>how long it took, rounded numbers of files and bytes, and the memory foxsync used</li>
           <li>a random number that only keeps one report from being counted twice</li>
         </ul>

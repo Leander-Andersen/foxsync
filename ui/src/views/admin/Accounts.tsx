@@ -61,7 +61,7 @@ export function Accounts() {
         </button>
       </PageHead>
       <div class="filters">
-        <SearchBox label="Search name or email" value={f.q} onInput={(q) => setF({ q })} />
+        <SearchBox label="Search name or email address" value={f.q} onInput={(q) => setF({ q })} />
         <label>
           State
           <select class="input" value={state} onChange={(e) => setF({ state: (e.target as HTMLSelectElement).value })}>
@@ -111,7 +111,7 @@ export function Accounts() {
             <table class="t rows accounts" aria-label="Accounts">
               <thead>
                 <tr>
-                  <th>Name / email</th>
+                  <th>Name / email address</th>
                   <th>Computers</th>
                   <th>Profiles</th>
                   <th>Storage</th>

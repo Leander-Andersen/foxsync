@@ -80,10 +80,10 @@ function useGroupForm(g?: Group) {
       </label>
       <RuleFields value={rules} onChange={setRules} prefix="group" />
       <label class="field bk-narrow">
-        <span class="lbl">Storage limit for each account in the group (GiB), empty for none</span>
+        <span class="lbl">Storage limit for each account in the group (GB), empty for none</span>
         <input class="input" type="number" min={0} step="any" value={limit} onInput={(e) => setLimit((e.target as HTMLInputElement).value)} />
       </label>
-      {!limitOk && <p class="impact bad">Enter a limit from 0.1 to 10240 GiB, or leave it empty.</p>}
+      {!limitOk && <p class="impact bad">Enter a limit from 0.1 to 10240 GB, or leave it empty.</p>}
     </>
   );
   return { fields, draft, dirty };
@@ -210,7 +210,7 @@ function Picker({ rows, picked, onChange }: { rows: Member[]; picked: Map<string
             />
             <span>
               <strong>{m.name}</strong> <span class="muted small">{m.about.includes("@") ? m.about.split(", ").map((v) => (v.includes("@") ? <Email key={v} value={v} /> : v + " ")) : m.about}</span>
-              {m.own && <span class="pill info">own values</span>}
+              {m.own && <span class="pill info">own settings</span>}
             </span>
           </label>
         </li>
@@ -267,7 +267,7 @@ function Members({ g, kind, onChanged }: { g: Group; kind: "accounts" | "profile
       {adding && <Add g={g} kind={kind} onClose={() => setAdding(false)} onDone={onChanged} />}
       {removing && (
         <Dialog title={`Remove ${picked.size} from ${g.name}`} onClose={() => setRemoving(false)} footer={<button class="btn" onClick={() => setRemoving(false)}>Close</button>}>
-          <p>{kind === "accounts" ? "These accounts then use their own values or the default settings." : "These profiles then use their account's settings."}</p>
+          <p>{kind === "accounts" ? "These accounts then use their own settings or the default settings." : "These profiles then use their account's settings."}</p>
           <Review
             label="Remove them"
             change={{ kind: "members", id: g.id, ...change }}
@@ -316,7 +316,7 @@ function Add({ g, kind, onClose, onDone }: { g: Group; kind: "accounts" | "profi
   const change: MemberChange = kind === "accounts" ? { add_accounts: [...picked.keys()], clear_own: clearOwn && own > 0 } : { add_profiles: [...picked.keys()] };
   return (
     <Dialog title={`Add ${kind} to ${g.name}`} onClose={onClose} footer={<button class="btn" onClick={onClose}>Close</button>}>
-      <SearchBox label={kind === "accounts" ? "Search name or email" : "Search profile, person or email"} value={q} onInput={setQ} />
+      <SearchBox label={kind === "accounts" ? "Search name or email address" : "Search profile, person or email address"} value={q} onInput={setQ} />
       {list.error && <ErrorBox error={list.error} retry={list.reload} what={`Could not search the ${kind}`} />}
       {list.loading && <Spinner label="Searching" />}
       {!list.loading && !list.error && rows.length === 0 && <p class="muted">Nothing matches. Try part of the name or address.</p>}
@@ -343,7 +343,7 @@ function Add({ g, kind, onClose, onDone }: { g: Group; kind: "accounts" | "profi
       {own > 0 && (
         <label class="bk-check">
           <input type="checkbox" checked={clearOwn} onChange={(e) => setClearOwn((e.target as HTMLInputElement).checked)} />
-          {own === 1 ? "1 of these accounts has its own values, which win" : `${own} of these accounts have their own values, which win`} over the group. Clear their own values.
+          {own === 1 ? "1 of these accounts has its own settings, which win" : `${own} of these accounts have their own settings, which win`} over the group. Clear their own settings.
         </label>
       )}
       {picked.size === 0 ? (

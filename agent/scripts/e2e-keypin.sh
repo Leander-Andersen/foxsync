@@ -64,7 +64,7 @@ db.commit()
 PY
 check "the server offers the injected key to B (and made it primary)" bash -c "FOXSYNC_HOME=$HOMEB $FS key pending | grep -q $EKID"
 $FS status > $SCR/statusB2.out 2>&1
-check "B reports the unconfirmed key, without showing its code" bash -c "grep -q 'ATTENTION: the server offered this device 1 key' $SCR/statusB2.out && ! grep -q '$ECODE' $SCR/statusB2.out"
+check "B reports the unconfirmed key, without showing its code" bash -c "grep -q 'ATTENTION: the server offered this computer 1 key' $SCR/statusB2.out && ! grep -q '$ECODE' $SCR/statusB2.out"
 check "B does not say it holds the injected key" bash -c "! grep -q 'key $EKID: the server has' $SCR/statusB2.out"
 check "the injected key is NOT in B's keyring" bash -c "! grep -q $EKID $DATAB/keyring.json"
 check "the primary key is not adopted silently" bash -c "grep -q 'does not trust it' $SCR/statusB2.out"
@@ -79,7 +79,7 @@ check "a new profile created on B uses the real key, not the server's" bash -c "
 check "a wrong code does not trust the injected key" bash -c "! $FS key confirm AAAA-AAAA >/dev/null 2>&1; ! grep -q $EKID $DATAB/keyring.json"
 FOXSYNC_HOME=$HOMEB $FS daemon --tick 1s --poll-every 1s > $SCR/daemonB.log 2>&1 & DPID=$!
 wait_for 20 grep -q "does not trust" $SCR/daemonB.log; kill -TERM $DPID; wait $DPID 2>/dev/null
-check "the daemon logs the unconfirmed key" grep -q "offered this device an encryption key it does not trust" $SCR/daemonB.log
+check "the daemon logs the unconfirmed key" grep -q "offered this computer an encryption key it does not trust" $SCR/daemonB.log
 # take the hostile key away again
 python3 -I - "$(d1_file)" "$ACC" "$EKID" "$KID" <<'PY'
 import sqlite3, sys

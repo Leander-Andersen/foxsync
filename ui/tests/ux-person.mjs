@@ -214,6 +214,7 @@ await step("without the server: plain words, the profiles of this computer, and 
   need_(!(await box.getByText(/dial tcp|connection refused/).isVisible()), "the raw error is in view");
   await look(a, "no-server");
   await local(a, URLA, "/settings");
+  await a.getByTestId("about").locator("summary").first().click();
   await a.getByText("The newest version cannot be checked right now.").waitFor();
   await a.getByRole("heading", { name: "Trash" }).waitFor();
   need_(!(await a.getByText(/dial tcp|connection refused/).first().isVisible()), "a raw error on Settings");

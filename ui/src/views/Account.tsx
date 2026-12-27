@@ -163,11 +163,11 @@ export function Account() {
             <>
               <dt>Signed in as</dt>
               <dd>{s.email}</dd>
-              <dt>Emails on this account</dt>
+              <dt>Email addresses on this account</dt>
               <dd>
                 {s.email}
                 <div class="muted small">
-                  Emails are attached and removed by an administrator, not from here.{" "}
+                  Email addresses are added and removed by an administrator, not from here.{" "}
                   {s.is_admin && s.account && <a href={`#/admin/accounts/${s.account.id}`}>Open this account in the admin section</a>}
                 </div>
               </dd>
@@ -236,7 +236,7 @@ function AccountWithoutServer() {
                   "not set"
                 )}
               </dd>
-              <dt>Linked profiles here</dt>
+              <dt>Profiles synced here</dt>
               <dd>{st.data.linked}</dd>
               <dt>Keys on this computer</dt>
               <dd>

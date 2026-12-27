@@ -224,14 +224,14 @@ function AccountStep({ st, reload }: { st: SetupState; reload: () => Promise<voi
     <>
       <h2>Another account approved this computer</h2>
       <Banner level="warn" title={`Approved by the account "${now}"`}>
-        The profiles linked on this computer belong to {ob.old_account ? `the account "${ob.old_account}"` : "another account"}. Nothing syncs until you choose.
+        The profiles synced on this computer belong to {ob.old_account ? `the account "${ob.old_account}"` : "another account"}. Nothing syncs until you choose.
       </Banner>
       {a.error && <ErrorBox error={a.error} />}
       <div class="choices">
         <section class="choice">
           <h3>Use the right account</h3>
           <p class="muted small">
-            Get a new code and approve it while signed in to {ob.old_account ? `"${ob.old_account}"` : "the account of these profiles"}. The other account still lists this computer: remove it there under Devices.
+            Get a new code and approve it while signed in to {ob.old_account ? `"${ob.old_account}"` : "the account of these profiles"}. The other account still lists this computer: remove it there under Computers.
           </p>
           <div class="row">
             <button class="btn primary" data-testid="account-again" disabled={a.busy} onClick={() => call(() => local().setupAgain())}>
@@ -241,9 +241,9 @@ function AccountStep({ st, reload }: { st: SetupState; reload: () => Promise<voi
         </section>
         <section class="choice">
           <h3>Go on with "{now}"</h3>
-          <p class="muted small">The profiles of the other account are unlinked from this computer. Their browser data stays here untouched, and they stay in that account.</p>
+          <p class="muted small">The profiles of the other account stop syncing on this computer. Their browser data stays here untouched, and they stay in that account.</p>
           <div class="row">
-            <HoldButton label={`Unlink and go on with "${now}"`} busyLabel="Unlinking…" onDone={() => void call(() => local().setupUseAccount())} />
+            <HoldButton label={`Stop syncing them and go on with "${now}"`} busyLabel="Stopping…" onDone={() => void call(() => local().setupUseAccount())} />
           </div>
         </section>
       </div>
@@ -315,8 +315,8 @@ function EnrollStep({ st, reload }: { st: SetupState; reload: () => Promise<void
   if (ob.state === "denied" || ob.state === "expired" || ob.state === "error")
     return (
       <>
-        <h2>{ob.blocked ? "This computer is blocked" : ob.state === "denied" ? "The request was denied" : ob.state === "expired" ? "The code expired" : "Something went wrong"}</h2>
-        <Banner level={ob.state === "error" ? "bad" : "warn"} title={ob.message ?? "Enrollment did not finish."}>
+        <h2>{ob.blocked ? "This computer is blocked" : ob.state === "denied" ? "The request was refused" : ob.state === "expired" ? "The code expired" : "Something went wrong"}</h2>
+        <Banner level={ob.state === "error" ? "bad" : "warn"} title={ob.message ?? "Connecting did not finish."}>
           {ob.blocked ? (
             <>
               Nothing was changed on this computer. Ask your administrator{ob.user_code && <>, and give them the code <strong class="mono">{ob.user_code}</strong> and the time</>}. When they have let it in, get a new code.
@@ -474,7 +474,7 @@ function KeyStep({ st, reload }: { st: SetupState; reload: () => Promise<void> }
               On your other computer, open <strong>foxsync</strong> (the fox icon near the clock, or the Start or application menu).
             </li>
             <li>
-              Go to <strong>Devices</strong> and choose <strong>Share key…</strong> next to <strong>{ob.device_name || st.device_name || "this computer"}</strong>.
+              Go to <strong>Computers</strong> and choose <strong>Share key…</strong> next to <strong>{ob.device_name || st.device_name || "this computer"}</strong>.
             </li>
             <li>Type the code below there.</li>
           </ol>
@@ -757,7 +757,7 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
             {a.busy && <Spinner />} Start syncing
           </button>
         )}
-        <button class="btn" disabled={a.busy} onClick={onSkip} title="You can link profiles later under This computer">
+        <button class="btn" disabled={a.busy} onClick={onSkip} title="You can sync profiles later under This computer">
           Skip for now
         </button>
       </div>

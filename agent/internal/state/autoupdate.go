@@ -49,7 +49,7 @@ func (s *State) DeviceAutoUpdate() string {
 // SetDeviceAutoUpdate stores the override under the state directory (never sent to the server).
 func (s *State) SetDeviceAutoUpdate(mode string) error {
 	if !ValidDeviceAutoUpdate(mode) {
-		return errors.New("the device setting must be account, always or never")
+		return errors.New("the computer setting must be account, always or never")
 	}
 	if mode == DeviceAccount {
 		if err := os.Remove(s.dataPath(deviceAutoFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -76,11 +76,11 @@ func ResolveAutoUpdate(policyAllows bool, device string, account *bool) AutoUpda
 	case !policyAllows:
 		r.On, r.Source = false, "server policy (auto_update=false)"
 	case device == DeviceAlways:
-		r.On, r.Source = true, "this device's setting"
+		r.On, r.Source = true, "this computer's setting"
 	case device == DeviceNever:
-		r.On, r.Source = false, "this device's setting"
+		r.On, r.Source = false, "this computer's setting"
 	case account != nil:
-		r.On, r.Source = *account, "account setting (web app)"
+		r.On, r.Source = *account, "account setting (website)"
 	default:
 		r.On, r.Source = true, "default"
 	}

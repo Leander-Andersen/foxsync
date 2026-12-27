@@ -66,7 +66,7 @@ func (s *Server) manageRoutes(mux *http.ServeMux) {
 		if err := s.mustBeLinkedHere(e, in.Path); err != nil {
 			return nil, err
 		}
-		p("Unlinking " + filepath.Base(in.Path))
+		p("Stopping sync of " + filepath.Base(in.Path))
 		m, err := e.Unlink(in.Path)
 		if err != nil {
 			return nil, err
@@ -328,7 +328,7 @@ func nz(v []string) []string {
 
 func (s *Server) mustBeLinkedHere(e *engine.Engine, path string) error {
 	if e.Cfg.Mapping(path) == nil {
-		return bad("that profile is not linked")
+		return bad("that profile is not synced")
 	}
 	return nil
 }

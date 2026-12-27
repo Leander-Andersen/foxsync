@@ -207,7 +207,7 @@ export function Overview({ problems: all }: { problems: Problem[] }) {
             <DeletedProfiles ov={ov} alone />
             {catchingUp ? (
               <Empty title="A synced profile of this computer was deleted">
-                <p>foxsync unlinks it here by itself, within a minute. The browser profile on this computer stays as it is.</p>
+                <p>foxsync stops syncing it here by itself, within a minute. The browser profile on this computer stays as it is.</p>
               </Empty>
             ) : (
               <GettingStarted what="profiles" />
@@ -478,7 +478,7 @@ function ProfileCard({ p, rows, states, ov, unlinked, open, toggle }: { p: Profi
         <div class="vrows">
           {rows.length === 0 ? (
             <div class="vrow muted" style="display:block">
-              {unlinked ? "The folder on this computer is not linked to it any more. Press Link again above." : <>No computer syncs this profile yet. {backend.mode === "remote" ? "A computer shows here after its next sync." : "Press Sync now on the profile page."}</>}
+              {unlinked ? "The folder on this computer is not synced with it any more. Press Sync again above." : <>No computer syncs this profile yet. {backend.mode === "remote" ? "A computer shows here after its next sync." : "Press Sync now on the profile page."}</>}
             </div>
           ) : (
             rows.map((r) => {
@@ -575,7 +575,7 @@ function AddAllDialog({ missing, onClose }: { missing: { key: string; p: Profile
     >
       <div class="stack">
         <p class="small">
-          Each ticked pair becomes a new browser profile that is linked to the synced profile and filled from the server. They are added one after another in the background. A browser that is running may need a restart to show the new profile.
+          Each ticked pair becomes a new browser profile that is synced and filled from the server. They are added one after another in the background. A browser that is running may need a restart to show the new profile.
         </p>
         <ul class="plain" style="list-style:none;margin:0;padding:0">
           {missing.map((m) => (

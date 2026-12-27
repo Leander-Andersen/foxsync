@@ -22,11 +22,11 @@ export function hardwareText(d: AdminDevice): string {
 export function StatePill({ d }: { d: AdminDevice }) {
   return (
     <>
-      {d.blocked ? <Pill level="bad">Blocked</Pill> : d.revoked_at ? <Pill level="neutral">Revoked</Pill> : <Pill level="ok">Connected</Pill>}
+      {d.blocked ? <Pill level="bad">Blocked</Pill> : d.revoked_at ? <Pill level="neutral">Removed</Pill> : <Pill level="ok">Connected</Pill>}
       {!d.blocked && d.matches_block && (
         <>
           {" "}
-          <Pill level="warn" title="It has the same hardware as a blocked computer. It is not disconnected by itself: you decide.">
+          <Pill level="warn" title="It has the same hardware as a blocked computer. It is not removed by itself: you decide.">
             Looks like a blocked one
           </Pill>
         </>
@@ -69,7 +69,7 @@ export function RevokeDialog({ d, onClose, onDone }: { d: AdminDevice; onClose: 
   const [sure, setSure] = useState(false);
   return (
     <Dialog
-      title={`Revoke "${d.name}"?`}
+      title={`Remove "${d.name}"?`}
       onClose={() => !a.busy && onClose()}
       footer={
         <>
@@ -78,20 +78,20 @@ export function RevokeDialog({ d, onClose, onDone }: { d: AdminDevice; onClose: 
           </button>
           {d.own_account && !sure ? (
             <button class="btn" disabled>
-              Hold to revoke
+              Hold to remove
             </button>
           ) : (
           <HoldButton
             key={round}
-            label="Hold to revoke"
-            busyLabel="Revoking…"
+            label="Hold to remove"
+            busyLabel="Removing…"
             onDone={async () => {
               const ok = await a.run(async () => {
                 await remote().admin.revokeDevice(d.id);
                 return true;
               });
               if (!ok) return setRound((n) => n + 1);
-              toast(`${d.name} was revoked.`);
+              toast(`${d.name} was removed.`);
               onDone();
               onClose();
             }}
@@ -112,7 +112,7 @@ export function RevokeDialog({ d, onClose, onDone }: { d: AdminDevice; onClose: 
           </span>
         </label>
       )}
-      {a.error && <ErrorBox error={a.error} what="Could not revoke" />}
+      {a.error && <ErrorBox error={a.error} what="Could not remove" />}
     </Dialog>
   );
 }
@@ -125,7 +125,7 @@ function SameRow({ s, of, checked, onChange }: { s: SameDevice; of: number; chec
       ? ""
       : s.revoked_at
         ? "Will be refused too at its next connection. Tick to block it now."
-        : "Stays connected now, but will be refused too at its next connection. Tick to disconnect and block it now.";
+        : "Stays connected now, but will be refused too at its next connection. Tick to remove and block it now.";
   return (
     <label class="pick-row">
       <input type="checkbox" checked={checked || s.blocked} disabled={s.blocked} onChange={(e) => onChange((e.target as HTMLInputElement).checked)} />
@@ -160,7 +160,7 @@ export function BlockDialog({ id, onClose, onDone }: { id: string; onClose: () =
     const r = await a.run(() => remote().admin.blockDevice(id, { reason: reason.trim(), also: [...also], confirm_own: own && sure }));
     if (!r) return setRound((n) => n + 1);
     const only = r.revoked_only.map((x) => x.name).join(", ");
-    toast(only ? `${d!.name} is blocked. ${only}: only revoked, too little to recognise it again.` : `${d!.name} is blocked.`, !!only);
+    toast(only ? `${d!.name} is blocked. ${only}: only removed, too little to recognise it again.` : `${d!.name} is blocked.`, !!only);
     onDone();
     onClose();
   };
@@ -194,7 +194,7 @@ export function BlockDialog({ id, onClose, onDone }: { id: string; onClose: () =
       {det.error && <ErrorBox error={det.error} retry={det.reload} />}
       {d && why && (
         <Banner level="info" title="This computer cannot be blocked">
-          {why} You can revoke it. It can ask to connect again, and someone has to approve that.
+          {why} You can remove it. It can ask to connect again, and someone has to approve that.
           {needsKey(d) && (
             <>
               {" "}
@@ -274,7 +274,7 @@ export function UnblockDialog({ d, others, onClose, onDone }: { d: AdminDevice; 
       }
     >
       <div class="stack">
-        <p>It may then ask to connect again, and someone has to approve that. It stays disconnected until then.</p>
+        <p>It may then ask to connect again, and someone has to approve that. It stays removed until then.</p>
         {others.length > 0 && (
           <fieldset class="picks">
             <legend>These blocks refuse the same hardware. It stays refused while one of them is left.</legend>

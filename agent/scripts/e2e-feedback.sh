@@ -57,13 +57,13 @@ AT=$(echo "$R" | json_get sync_requested_at)
 check "the Worker stored the request time" test -n "$AT"
 wait_for 30 grep -q 'request test' $PB/user.js
 check "B's daemon synced because of the request (change arrived)" grep -q 'request test' $PB/user.js
-check "...and logged why" grep -q 'sync requested from the web app or another computer' $LOGB
+check "...and logged why" grep -q 'sync requested on the website or another computer' $LOGB
 wait_for 15 bash -c "app_api() { curl -sS -X \"\$2\" -H 'X-Dev-Email: $ADMIN_EMAIL' -H 'Content-Type: application/json' -H 'Origin: $SERVER' \"$SERVER\$3\"; }; app_api x GET /app/api/overview | python3 -I -c 'import json,sys;d=json.load(sys.stdin);b=[x for x in d[\"devices\"] if x[\"name\"]==\"machine-B\"][0];sys.exit(0 if (b[\"last_sync_at\"] or 0)>=$AT else 1)'"
 OV=$(app_api $ADMIN_EMAIL GET /app/api/overview)
 check "the web overview shows machine-B's last sync at or after the request" bash -c "echo '$OV' | python3 -I -c 'import json,sys;d=json.load(sys.stdin);b=[x for x in d[\"devices\"] if x[\"name\"]==\"machine-B\"][0];sys.exit(0 if b[\"last_sync_at\"]>=$AT else 1)'"
 check "the account carries the request stamp" bash -c "echo '$OV' | python3 -I -c 'import json,sys;d=json.load(sys.stdin);sys.exit(0 if d[\"account\"][\"sync_requested_at\"]==$AT else 1)'"
-n=$(grep -c 'sync requested from the web app or another computer' $LOGB); sleep 2
-check "a request is handled once, not on every poll" test "$(grep -c 'sync requested from the web app or another computer' $LOGB)" = "$n"
+n=$(grep -c 'sync requested on the website or another computer' $LOGB); sleep 2
+check "a request is handled once, not on every poll" test "$(grep -c 'sync requested on the website or another computer' $LOGB)" = "$n"
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-Dev-Email: $ADMIN_EMAIL" -H 'Content-Type: application/json' -H "Origin: $SERVER" $SERVER/app/api/sync-request --data '{}')
 check "asking again straight away is rate limited (429)" test "$code" = 429
 
@@ -85,11 +85,11 @@ app_api $ADMIN_EMAIL PUT /app/api/settings '{"push_every_min":5,"poll_every_min"
 wait_for 15 grep -q 'sync intervals changed' $LOGB
 check "the running daemon applied the new intervals without a restart" grep -q 'sync intervals changed.*push_every="5m0s".*poll_every="2m0s"' $LOGB
 B settings > $SCR/set1.out 2>&1
-check "foxsync settings shows the values and their source" bash -c "grep -q 'every 5 min  (account setting (web app))' $SCR/set1.out && grep -q 'every 2 min  (account setting (web app))' $SCR/set1.out"
+check "foxsync settings shows the values and their source" bash -c "grep -q 'every 5 min  (account setting (website))' $SCR/set1.out && grep -q 'every 2 min  (account setting (website))' $SCR/set1.out"
 bad=$(app_api $ADMIN_EMAIL PUT /app/api/settings '{"poll_every_min":61}' 2>&1); check "out-of-range values are refused by the server" bash -c "echo '$bad' | grep -q invalid_poll_every_min"
 B settings --poll-every 4 --paused true >/dev/null 2>&1
 wait_for 15 grep -q 'paused="true"' $LOGB
-check "the CLI can change them too; the daemon logged the pause" grep -q 'sync settings changed in the web app.*paused="true"' $LOGB
+check "the CLI can change them too; the daemon logged the pause" grep -q 'sync settings changed on the website.*paused="true"' $LOGB
 check "foxsync settings reports the pause" bash -c "$FS settings 2>&1 | grep -q 'paused (account):    yes'"
 B settings --paused false --poll-every default --push-every default >/dev/null 2>&1
 wait_for 15 grep -q 'paused="false"' $LOGB
@@ -103,21 +103,21 @@ check "...account setting not set, this computer follows the account" bash -c "g
 check "server: auto_update is null (not set) by default, default on" test "$(srv_auto) $(app_api $ADMIN_EMAIL GET /app/api/settings | json_get defaults.auto_update)" = "None true"
 app_api $ADMIN_EMAIL PUT /app/api/settings '{"auto_update":false}' >/dev/null
 wait_for 15 grep -q 'auto_update="false"' $LOGB
-check "the running daemon saw the web change (logged)" grep -q 'sync settings changed in the web app.*auto_update="false"' $LOGB
+check "the running daemon saw the web change (logged)" grep -q 'sync settings changed on the website.*auto_update="false"' $LOGB
 B settings > $SCR/au1.out 2>&1
-check "web app off: effective no, source account setting" bash -c "grep -q 'install updates automatically:   no  (account setting (web app))' $SCR/au1.out && grep -q 'account setting:               off' $SCR/au1.out"
+check "web app off: effective no, source account setting" bash -c "grep -q 'install updates automatically:   no  (account setting (website))' $SCR/au1.out && grep -q 'account setting:               off' $SCR/au1.out"
 check "the last known value is cached for offline use" grep -q '"auto_update":false' $HOMEB/.local/share/foxsync/sync-settings.json
 B settings --device-auto-update always > $SCR/au2.out 2>&1
-check "device override always beats account off" bash -c "grep -q 'install updates automatically:   yes  (this device.s setting)' $SCR/au2.out && grep -q 'this computer:                 always' $SCR/au2.out"
+check "device override always beats account off" bash -c "grep -q 'install updates automatically:   yes  (this computer.s setting)' $SCR/au2.out && grep -q 'this computer:                 always' $SCR/au2.out"
 check "the override is a local file, mode 600" bash -c "test \$(stat -c %a $HOMEB/.local/share/foxsync/auto-update-device) = 600 && grep -q always $HOMEB/.local/share/foxsync/auto-update-device"
 B settings --device-auto-update never >/dev/null 2>&1; app_api $ADMIN_EMAIL PUT /app/api/settings '{"auto_update":true}' >/dev/null
 B settings > $SCR/au3.out 2>&1
-check "device never beats account on" grep -q 'install updates automatically:   no  (this device.s setting)' $SCR/au3.out
+check "device never beats account on" grep -q 'install updates automatically:   no  (this computer.s setting)' $SCR/au3.out
 B settings --device-auto-update account >/dev/null 2>&1
 check "device account removes the override file" bash -c "! test -e $HOMEB/.local/share/foxsync/auto-update-device"
 B settings --auto-update off > $SCR/au4.out 2>&1
 check "CLI --auto-update off changes the account setting (server)" test "$(srv_auto)" = false
-check "...and prints it as the account setting" grep -q 'install updates automatically:   no  (account setting (web app))' $SCR/au4.out
+check "...and prints it as the account setting" grep -q 'install updates automatically:   no  (account setting (website))' $SCR/au4.out
 B settings --auto-update on >/dev/null 2>&1
 check "CLI --auto-update on" test "$(srv_auto)" = true
 B settings --auto-update default >/dev/null 2>&1

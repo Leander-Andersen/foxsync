@@ -121,7 +121,7 @@ function Rejected({ onAgain }: { onAgain: () => void }) {
   return (
     <Banner level="bad" title="This computer was removed, or was off for more than half a year">
       <p>
-        The server no longer accepts it, so nothing syncs here. Connect it again and approve it like a new computer. The profiles linked here, their data and the encryption key stay.
+        The server no longer accepts it, so nothing syncs here. Connect it again and approve it like a new computer. The profiles synced here, their data and the encryption key stay.
       </p>
       {a.error && <ErrorBox error={a.error} what="Could not get an approval code" />}
       <p style="margin-top:12px">
@@ -156,7 +156,7 @@ function Shell({ config, status, session, noAccount, reloadSession, onAgain }: {
       id: `u:${p.path}`,
       level: "warn" as const,
       title: `"${p.name}" is no longer in ${familyName(p.family)}'s profile list`,
-      detail: `It is linked to "${p.logical_name ?? "a synced profile"}" and still syncs, but the browser does not show it. If you removed it there on purpose, unlink it; otherwise list it again with Re-register.`,
+      detail: `It is synced with "${p.logical_name ?? "a synced profile"}" and still syncs, but the browser does not show it. If you removed it there on purpose, choose Stop syncing; otherwise list it again with Re-register.`,
       href: `#/local/${encodeURIComponent(p.path)}`,
       action: "Fix",
     })),
@@ -232,7 +232,7 @@ function Shell({ config, status, session, noAccount, reloadSession, onAgain }: {
               <NavLink href="#/conflicts" id="conflicts" label="Conflicts" icon={IconAlert} badge={conflictCount} />
               {backend.mode === "local" && <NavLink href="#/local" id="local" label="This computer" icon={IconFolder} />}
               {backend.mode === "local" && <NavLink href="#/settings-copy" id="settings-copy" label="Copy settings" icon={IconMerge} />}
-              <NavLink href="#/devices" id="devices" label="Devices" icon={IconDevices} badge={devBadge} />
+              <NavLink href="#/devices" id="devices" label="Computers" icon={IconDevices} badge={devBadge} />
               <NavLink href="#/account" id="account" label="Account" icon={IconUser} />
               <NavLink href="#/settings" id="settings" label="Settings" icon={IconGear} />
             </>
@@ -286,7 +286,7 @@ function Shell({ config, status, session, noAccount, reloadSession, onAgain }: {
           {!noAccount && isLocal() && <KeyOffers />}
           {!noAccount && isLocal() && <DeletedNotices />}
           {/* these pages work without the server: what they show of this computer is known here */}
-          {!noAccount && ov.loading && !ov.data && !ov.error && !["account", "settings", "devices"].includes(cur) ? <Loading what="Loading profiles and devices…" /> : view}
+          {!noAccount && ov.loading && !ov.data && !ov.error && !["account", "settings", "devices"].includes(cur) ? <Loading what="Loading profiles and computers…" /> : view}
         </main>
       </div>
       <Toasts />
@@ -352,7 +352,7 @@ function NotHere() {
     <div class="empty card">
       <h3>Nothing here</h3>
       <p>
-        That page does not exist{isLocal() ? "" : ", or it is only available in the local app (" + OPEN_APP + " on one of your computers)"}. <a href="#/">Back to the overview</a>.
+        That page does not exist{isLocal() ? "" : ", or it is only available in foxsync on your computer (" + OPEN_APP + " on one of your computers)"}. <a href="#/">Back to the overview</a>.
       </p>
     </div>
   );

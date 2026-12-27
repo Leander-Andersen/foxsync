@@ -62,7 +62,7 @@ export function Profile({ id }: { id: string }) {
     return (
       <Empty title={`"${gone.name}" was deleted`}>
         <p data-testid="deleted-state">
-          Deleted {absTime(gone.deleted_at!)}. It no longer syncs on any computer. The server keeps its data for 30 days{backend.canAdmin ? ", so you can undo this until then" : ""}; then it is removed for good (the day is shown with the deleted profiles on the <a href="#/">overview</a>). Computers that had it linked have unlinked their local copy and kept it; undoing does not link them again.
+          Deleted {absTime(gone.deleted_at!)}. It no longer syncs on any computer. The server keeps its data for 30 days{backend.canAdmin ? ", so you can undo this until then" : ""}; then it is removed for good (the day is shown with the deleted profiles on the <a href="#/">overview</a>). Computers that had it stopped syncing their copy and kept it.
         </p>
         {backend.canAdmin && (
           <p>
@@ -89,7 +89,7 @@ export function Profile({ id }: { id: string }) {
   const computers = new Set(rows.map((r) => r.device.id)).size;
   const need = ov.keys?.needs.find((n) => n.profile_id === p.id);
   const notLinked = !!ov.notices?.some((n) => n.logical_id === p.id) && !(ov.local ?? []).some((m) => m.logical_id === p.id);
-  const h = notLinked ? { level: "warn" as const, label: "Not linked on this computer", tip: "This profile was deleted and restored. Press Link again above." } : health(rows, p);
+  const h = notLinked ? { level: "warn" as const, label: "Not synced on this computer", tip: "This profile was deleted and restored. Press Sync again above." } : health(rows, p);
   return (
     <>
       <PageHead title={p.name} crumbs={[{ label: "Overview", href: "#/" }, { label: p.name }]} sub={computers === 0 ? "No computer syncs this profile." : `This profile is synced on ${plural(computers, "computer")}.`}>
@@ -222,7 +222,7 @@ function LocalActions({ p }: { p: ProfileInfo }) {
     <section class="block" aria-label="This computer">
       <header>
         <h2>On this computer</h2>
-        <span class="sub">{mine.length ? plural(mine.length, "local profile") + " linked" : "No local profile is linked to this yet"}</span>
+        <span class="sub">{mine.length ? plural(mine.length, "browser profile") + " synced" : "No browser profile here syncs with this yet"}</span>
       </header>
       <div class="card pad stack">
         <div class="actionrow">
@@ -241,7 +241,7 @@ function LocalActions({ p }: { p: ProfileInfo }) {
                 {queued(f)!.state === "working" ? `Adding to ${familyName(f)}…` : `Queued for ${familyName(f)}`}
               </button>
             ) : (
-              <button key={f} class="btn" data-testid={"add-" + f} onClick={() => setAdd(f)} title="Creates a linked profile in this browser, with the shared settings">
+              <button key={f} class="btn" data-testid={"add-" + f} onClick={() => setAdd(f)} title="Creates a synced profile in this browser, with the shared settings">
                 Add to {familyName(f)}
               </button>
             );
@@ -250,12 +250,12 @@ function LocalActions({ p }: { p: ProfileInfo }) {
         <div class="actionrow minor">
           <span class="lead">Less common:</span>
           {here.length > 0 && (
-          <button class="btn sm ghost" data-testid="copy-profile" onClick={() => setCopy(true)} title="A one-time copy that is not linked">
+          <button class="btn sm ghost" data-testid="copy-profile" onClick={() => setCopy(true)} title="A one-time copy that is not synced">
             Copy into a new profile…
           </button>
           )}
           <button class="btn sm ghost" data-testid="link-existing" onClick={() => setLinkEx(true)}>
-            Link a local profile…
+            Sync a profile of this computer…
           </button>
         </div>
         {mine.length > 0 && (
@@ -381,16 +381,16 @@ function OpenDialog({ p, family, exists, onClose }: { p: ProfileInfo; family: Fa
         {!exists && (
           <>
             <p>
-              This creates a new {familyName(family)} profile named "{p.name}" next to your {other} one, fills it from the shared settings, and links both so they stay together.
+              This creates a new {familyName(family)} profile named "{p.name}" next to your {other} one, fills it from the shared settings, and syncs both so they stay together.
             </p>
             <div class="grid cols-2">
               <div class="card pad">
                 <h3>Shared by both browsers</h3>
-                <p class="small muted">Bookmarks, most preferences, user.js, userChrome.css, containers, and extensions that work in both browsers.</p>
+                <p class="small muted">Bookmarks, most settings, user.js, userChrome.css, containers, and add-ons that work in both browsers.</p>
               </div>
               <div class="card pad">
                 <h3>Stays with each browser</h3>
-                <p class="small muted">History, search engines, window layout, {familyName(family)}-only or {other}-only preferences and extensions.</p>
+                <p class="small muted">History, search engines, window layout, {familyName(family)}-only or {other}-only settings and add-ons.</p>
               </div>
             </div>
           </>
@@ -400,7 +400,7 @@ function OpenDialog({ p, family, exists, onClose }: { p: ProfileInfo; family: Fa
         {a.error && <ErrorBox error={a.error} what={a.error.message.toLowerCase().includes("not found") || a.error.message.includes("no ") ? "Could not start the browser" : "Could not open"} />}
         {done && (
           <Banner level={done.in_use ? "info" : "ok"} title={done.in_use ? `${familyName(family)} already has this profile open` : `${familyName(family)} was started`}>
-            {done.created ? "The linked profile was created. " : ""}
+            {done.created ? "The synced profile was created. " : ""}
             {done.sync_note ?? ""}
             {(done.warnings ?? []).join(" ")}
           </Banner>
@@ -423,16 +423,16 @@ function LayersPanel({ p }: { p: ProfileInfo }) {
     edge: "Edge only",
   };
   return (
-    <section class="block" aria-label="Layers">
+    <section class="block" aria-label="Parts">
       <header>
-        <h2>Layers</h2>
-        <span class="sub">Each layer is its own history. A browser profile is the common layer plus its own.</span>
+        <h2>Parts</h2>
+        <span class="sub">Each part has its own versions. A browser profile is the shared part plus its own.</span>
       </header>
       <div class="card scroll-x">
         <table class="t layers stackable">
           <thead>
             <tr>
-              <th>Layer</th>
+              <th>Part</th>
               <th>Version</th>
               <th>Last change</th>
               <th>Size</th>
@@ -444,7 +444,7 @@ function LayersPanel({ p }: { p: ProfileInfo }) {
               const li = p.layers[l];
               return (
                 <tr key={l}>
-                  <td data-label="Layer">
+                  <td data-label="Part">
                     <div class="layer-name">
                       <Chip family={l} />
                       <span class="muted">{what[l]}</span>
@@ -553,7 +553,7 @@ function Inspector({ p, target, onClear }: { p: ProfileInfo; target: { layer: La
           </Banner>
         </div>
       )}
-      <div class="tabs" role="tablist" aria-label="Layer to inspect">
+      <div class="tabs" role="tablist" aria-label="Part to look inside">
         {layers.map((l) => (
           <button key={l} role="tab" aria-selected={l === cur} onClick={() => (onClear(), setLayer(l))}>
             {familyName(l)}
@@ -561,7 +561,7 @@ function Inspector({ p, target, onClear }: { p: ProfileInfo; target: { layer: La
         ))}
       </div>
       <div class="tabs" role="tablist" aria-label="What to inspect">
-        {([["prefs", "Preferences"], ["bookmarks", "Bookmarks"], ["extensions", "Extensions"], ["files", "Files"]] as [CTab, string][]).map(([k, label]) => (
+        {([["prefs", "Settings"], ["bookmarks", "Bookmarks"], ["extensions", "Add-ons"], ["files", "Files"]] as [CTab, string][]).map(([k, label]) => (
           <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>
             {label}
           </button>
@@ -583,13 +583,13 @@ function LayerView({ pid, layer, snapshot, tab }: { pid: string; layer: Layer; s
     return (
       <div class="card">
         <div class="toolbar" style="padding:var(--s3) var(--s3) 0">
-          <input class="input" type="search" placeholder={`Search ${d.pref_count} preferences by name or value`} aria-label="Search preferences" value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} />
+          <input class="input" type="search" placeholder={`Search ${d.pref_count} settings by name or value`} aria-label="Search settings" value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} />
           <span class="muted small">
             {f.length} of {d.pref_count}
           </span>
         </div>
         {d.pref_count === 0 ? (
-          <p class="muted" style="padding:12px">This layer holds no preferences.</p>
+          <p class="muted" style="padding:12px">This part holds no settings.</p>
         ) : (
           <div class="scroll-x" style="max-height:420px;overflow:auto">
             <table class="t">
@@ -618,7 +618,7 @@ function LayerView({ pid, layer, snapshot, tab }: { pid: string; layer: Layer; s
     return (
       <div class="card pad">
         {d.bookmarks.length === 0 ? (
-          <p class="muted">No bookmarks in this layer{layer === "common" ? "" : ". Bookmarks live in the common layer."}</p>
+          <p class="muted">No bookmarks in this part{layer === "common" ? "" : ". Bookmarks are in the shared part."}</p>
         ) : (
           <>
             <p class="muted small">
@@ -636,7 +636,7 @@ function LayerView({ pid, layer, snapshot, tab }: { pid: string; layer: Layer; s
   return (
     <div class="card scroll-x" style="max-height:420px;overflow:auto">
       {d.files.length === 0 ? (
-        <p class="muted" style="padding:12px">No plain files in this layer.</p>
+        <p class="muted" style="padding:12px">No plain files in this part.</p>
       ) : (
         <table class="t">
           <thead>
@@ -687,13 +687,13 @@ function ExtensionsAll({ p, layers }: { p: ProfileInfo; layers: Layer[] }) {
   if (all.loading && !all.data) return <Loading what="Decrypting…" />;
   if (all.error) return <ErrorBox error={all.error} retry={all.reload} />;
   const ext = all.data!;
-  if (!ext.length) return <Empty title="No extensions synced"><p>Add-ons installed in the profile appear here after the first sync. Built-in and temporary add-ons are never synced.</p></Empty>;
+  if (!ext.length) return <Empty title="No add-ons synced"><p>Add-ons installed in the profile appear here after the first sync. Built-in and temporary add-ons are never synced.</p></Empty>;
   return (
     <div class="card scroll-x">
       <table class="t stackable">
         <thead>
           <tr>
-            <th>Extension</th>
+            <th>Add-on</th>
             <th>Version</th>
             <th>Synced in</th>
             <th>Size</th>
@@ -703,7 +703,7 @@ function ExtensionsAll({ p, layers }: { p: ProfileInfo; layers: Layer[] }) {
         <tbody>
           {ext.map((e) => (
             <tr key={e.layer + e.id}>
-              <td data-label="Extension">
+              <td data-label="Add-on">
                 <strong>{e.name}</strong>
                 <div class="muted small k">{e.id}</div>
               </td>

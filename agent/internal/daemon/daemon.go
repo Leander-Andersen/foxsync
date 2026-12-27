@@ -458,7 +458,7 @@ func (d *Daemon) maybeSwitcher(e *engine.Engine) {
 		}
 		d.unregNotified[f.Path] = true
 		d.log("warn", "a synced profile is no longer in the browser's profile list", "profile", f.Name, "family", f.Family)
-		d.notify("foxsync: a synced profile is missing from the browser", fmt.Sprintf("%q is linked to %q but %s no longer lists it. Open foxsync to list it again (Re-register) or stop syncing it (Unlink).", f.Name, f.Logical, f.Family))
+		d.notify("foxsync: a synced profile is missing from the browser", fmt.Sprintf("%q is synced with %q but %s no longer lists it. Open foxsync to list it again (Re-register) or stop syncing it (Stop syncing).", f.Name, f.Logical, f.Family))
 	}
 	for _, err := range errs {
 		d.log("warn", "could not add a synced profile to the profile switcher", "err", err)
@@ -540,7 +540,7 @@ func (d *Daemon) engine(ctx context.Context) *engine.Engine {
 		if err != nil || cfg.Server == "" || cfg.DeviceID == "" {
 			if !d.notReady {
 				d.notReady = true
-				d.log("info", "not enrolled yet; waiting (run: foxsync enroll --server <origin>)")
+				d.log("info", "not connected yet; waiting (run: foxsync enroll --server <origin>)")
 			}
 			select {
 			case <-ctx.Done():
@@ -642,7 +642,7 @@ func (d *Daemon) setDisabled(err error) {
 	d.keysAt = time.Time{}
 	if !d.disabledLogged {
 		d.disabledLogged = true
-		d.log("error", "the account of this device is disabled by an administrator; syncing is paused and rechecked every 15 minutes", "err", err)
+		d.log("error", "the account of this computer is disabled by an administrator; syncing is paused and rechecked every 15 minutes", "err", err)
 	}
 }
 
@@ -690,18 +690,18 @@ func (d *Daemon) refreshKeys(ctx context.Context, e *engine.Engine) {
 	n := e.ReconcileDeleted(ctx)
 	if len(e.Cfg.Mappings) > links-n { // a restored profile was linked again
 		d.dirty = true
-		d.log("info", "a restored synced profile was linked again on this computer")
+		d.log("info", "a restored synced profile was synced again on this computer")
 	}
 	if n > 0 {
 		d.dirty = true
-		d.log("info", "a synced profile was deleted on the server: its local profiles were unlinked and kept; review them in the foxsync GUI", "unlinked", n)
-		d.notify("foxsync: a synced profile was deleted", "It was deleted from the server. The browser profile on this computer was unlinked and kept. Open foxsync to review it.")
+		d.log("info", "a synced profile was deleted on the server: its local profiles stopped syncing and were kept; review them in the foxsync GUI", "no longer synced", n)
+		d.notify("foxsync: a synced profile was deleted", "It was deleted from the server. The browser profile on this computer stopped syncing and was kept. Open foxsync to review it.")
 	}
 	for _, id := range e.RetryPendingShares(ctx) { // key shares that waited for the other computer's key copy
 		d.log("info", "shared the encryption keys with a computer that was waiting for its key copy", "device", id)
 	}
 	if len(r.Added) > 0 {
-		d.log("info", "received encryption keys from another device", "keys", strings.Join(r.Added, ","))
+		d.log("info", "received encryption keys from another computer", "keys", strings.Join(r.Added, ","))
 	}
 	var pend []string
 	for _, k := range r.Unconfirmed {
@@ -710,7 +710,7 @@ func (d *Daemon) refreshKeys(ctx context.Context, e *engine.Engine) {
 	if key := strings.Join(pend, ","); key != d.keyOfferLogged {
 		d.keyOfferLogged = key
 		if key != "" {
-			d.log("warn", "the server offered this device an encryption key it does not trust; it is not used until you confirm its check code (foxsync key confirm, or the foxsync GUI)", "keys", key)
+			d.log("warn", "the server offered this computer an encryption key it does not trust; it is not used until you confirm its check code (foxsync key confirm, or the foxsync GUI)", "keys", key)
 			d.notify("foxsync: an unconfirmed key was offered", "The server offered this computer an encryption key that no key it trusts vouches for. It is not used. Open foxsync to compare its check code, or ignore it if you did not share a key.")
 		}
 	}
@@ -885,7 +885,7 @@ func (d *Daemon) handle(ctx context.Context, e *engine.Engine, m state.Mapping) 
 		if nk, ok := engine.IsNeedKey(err); ok {
 			if !w.warnedNoKey {
 				w.warnedNoKey = true
-				d.log("warn", "profile skipped: this device does not have its encryption key; share the key from another device or run `foxsync unlock --recovery-key <key>`", "profile", m.LogicalID, "key", nk.KeyID)
+				d.log("warn", "profile skipped: this computer does not have its encryption key; share the key from another computer or run `foxsync unlock --recovery-key <key>`", "profile", m.LogicalID, "key", nk.KeyID)
 			}
 			return
 		}
@@ -893,8 +893,8 @@ func (d *Daemon) handle(ctx context.Context, e *engine.Engine, m state.Mapping) 
 			// the engine already took the link off and recorded a notice (DESIGN section 24); the local profile is untouched
 			if !w.warnedDeleted {
 				w.warnedDeleted = true
-				d.log("info", "its synced profile was deleted on the server: unlinked, the local profile is kept; review it in the foxsync GUI", "profile", de.ID, "path", m.Path)
-				d.notify("foxsync: a synced profile was deleted", "\""+m.LogicalName+"\" was deleted from the server. The browser profile on this computer was unlinked and kept. Open foxsync to review it.")
+				d.log("info", "its synced profile was deleted on the server: no longer synced, the local profile is kept; review it in the foxsync GUI", "profile", de.ID, "path", m.Path)
+				d.notify("foxsync: a synced profile was deleted", "\""+m.LogicalName+"\" was deleted from the server. The browser profile on this computer stopped syncing and was kept. Open foxsync to review it.")
 				d.dirty = true
 			}
 			return
@@ -1193,7 +1193,7 @@ func (d *Daemon) guard(ctx context.Context, e *engine.Engine, m state.Mapping, i
 	if !flagged || ent.CompatSum != sum {
 		ent = state.GuardEntry{Path: m.Path, Expected: m.Family, Seen: seen, Since: time.Now().Unix(), CompatSum: sum}
 		_ = d.St.SetGuard(m.Path, ent, true)
-		d.log("warn", "linked profile was last opened by the other browser", "profile", m.LogicalID, "linked_as", m.Family, "opened_by", seen)
+		d.log("warn", "synced profile was last opened by the other browser", "profile", m.LogicalID, "linked_as", m.Family, "opened_by", seen)
 		d.notifyAt("foxsync", fmt.Sprintf("Profile %q (%s) was opened with %s. Its %s-only files will be restored when that browser closes. To use it from %s safely, open the profile in foxsync and press \"Add to %s\".", m.LogicalName, m.Family, seen, m.Family, seen, browserName(seen)), "/profile/"+m.LogicalID)
 	}
 	if in {
@@ -1265,7 +1265,7 @@ func (d *Daemon) maybeSyncConfig(ctx context.Context, e *engine.Engine) {
 	_ = d.St.SaveSyncSettings(cur)
 	d.seenSettings = cur
 	if changed && !first {
-		d.log("info", "sync settings changed in the web app", "push_every_min", intStr(cur.PushEveryMin), "poll_every_min", intStr(cur.PollEveryMin), "paused", cur.Paused, "auto_update", boolStr(cur.AutoUpdate))
+		d.log("info", "sync settings changed on the website", "push_every_min", intStr(cur.PushEveryMin), "poll_every_min", intStr(cur.PollEveryMin), "paused", cur.Paused, "auto_update", boolStr(cur.AutoUpdate))
 	}
 	d.applyIntervals(e.Cfg)
 	if cur.Paused || d.St.UserPaused() || sc.SyncRequestedAt == nil {
@@ -1276,7 +1276,7 @@ func (d *Daemon) maybeSyncConfig(ctx context.Context, e *engine.Engine) {
 		return
 	}
 	_ = d.St.SetTime("syncreq", "device", at) // handled once per request, also when some profile fails
-	d.log("info", "sync requested from the web app or another computer; syncing every linked profile", "requested_at", at)
+	d.log("info", "sync requested on the website or another computer; syncing every synced profile", "requested_at", at)
 	e.RefreshPolicy(ctx)
 	n := 0
 	for _, m := range e.Cfg.Mappings {

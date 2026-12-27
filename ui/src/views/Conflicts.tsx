@@ -79,12 +79,12 @@ function RemoteConflicts() {
 }
 
 const KIND: Record<string, string> = {
-  pref: "Preferences",
+  pref: "Settings",
   bookmark: "Bookmarks",
   file: "Files",
   "keyed-json": "Containers and handlers",
-  extension: "Extensions",
-  "extension-file": "Extension files",
+  extension: "Add-ons",
+  "extension-file": "Add-on files",
   history: "History",
   look: "Look",
 };

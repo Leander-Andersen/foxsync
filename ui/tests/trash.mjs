@@ -84,7 +84,7 @@ await step("confirming Delete permanently removes that folder from the trash dir
 await step("Restore brings the synced profile back and links it again", async () => {
   const row = page.getByTestId("trash").locator('tbody tr:has-text("Main profile")').or(page.getByTestId("trash").locator("tbody tr:has-text('abc123')"));
   await row.first().getByTestId("restore-trash").click();
-  await page.getByText(/was restored and linked to Main profile again/).waitFor();
+  await page.getByText(/was restored and synced with Main profile again/).waitFor();
   await snap("trash-restored");
   return entries().length === 1;
 });

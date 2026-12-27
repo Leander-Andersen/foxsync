@@ -66,7 +66,7 @@ echo "##### B: status and notices"
 $FS status > $SCR/statusB.out 2>&1; rc=$?
 sc < $SCR/statusB.out
 check "status shows a notice per local profile" bash -c "[ \$(grep -c '^NOTICE ' $SCR/statusB.out) -eq 2 ]"
-check "...saying it was deleted from the server and the profile was unlinked and kept" grep -q 'was deleted from the server on .*unlinked and kept' $SCR/statusB.out
+check "...saying it was deleted from the server and the profile was unlinked and kept" grep -q 'was deleted from the server on .*stopped syncing and was kept' $SCR/statusB.out
 check "...with the deleted date from the server" grep -Eq 'deleted from the server on 20[0-9]{2}-[0-9]{2}-[0-9]{2}\.' $SCR/statusB.out
 check "...and the two ways to settle it" bash -c "grep -q 'foxsync notices --dismiss' $SCR/statusB.out && grep -q 'foxsync profile delete' $SCR/statusB.out"
 check "status does not fail because nothing is linked any more" test $rc -eq 0

@@ -8,8 +8,8 @@ import { BlockDialog, RevokeDialog, StatePill, UnblockDialog, hardwareText, need
 
 const HISTORY: Record<string, string> = {
   "enrollment.approve": "Connected",
-  "device.revoke": "Revoked",
-  "device.leave": "Disconnected itself",
+  "device.revoke": "Removed",
+  "device.leave": "Removed by itself",
   "device.block": "Blocked",
   "device.unblock": "Unblocked",
   "device.allow": "A refused computer was let in",
@@ -22,7 +22,7 @@ export function DeviceDetail({ id }: { id: string }) {
   const det = useAsync(() => remote().admin.device(id), [id]);
   const [dialog, setDialog] = useState<"revoke" | "block" | "unblock" | null>(null);
   const d = det.data;
-  const crumbs = [{ label: "Devices", href: "#/admin/devices" }, { label: d?.name ?? "Computer" }];
+  const crumbs = [{ label: "Computers", href: "#/admin/devices" }, { label: d?.name ?? "Computer" }];
   if (det.error)
     return (
       <>
@@ -39,7 +39,7 @@ export function DeviceDetail({ id }: { id: string }) {
         <StatePill d={d} />
         {!d.revoked_at && (
           <button class="btn danger" onClick={() => setDialog("revoke")}>
-            Revoke…
+            Remove…
           </button>
         )}
         {d.blocked ? (
@@ -55,7 +55,7 @@ export function DeviceDetail({ id }: { id: string }) {
       {!d.blocked && why && (
         <Banner level="info" title="This computer cannot be blocked">
           <span id="why-not">
-            {why} {d.revoked_at ? "" : "You can revoke it now. It can ask to connect again, and someone has to approve that."} {needsKey(d) && <SetUpBlocking />}
+            {why} {d.revoked_at ? "" : "You can remove it now. It can ask to connect again, and someone has to approve that."} {needsKey(d) && <SetUpBlocking />}
           </span>
         </Banner>
       )}

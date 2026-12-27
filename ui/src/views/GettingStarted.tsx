@@ -27,7 +27,7 @@ export function GettingStarted({ what }: { what: "profiles" | "devices" }) {
       <h2 class="gs-h">{what === "profiles" ? "Nothing to sync yet" : "No computers yet"}</h2>
       {local ? (
         <>
-          <p class="muted">A profile shows up here as soon as a computer links one. Three steps:</p>
+          <p class="muted">A profile shows up here as soon as a computer syncs one. Three steps:</p>
           <ol class="gs-steps">
             <Step
               n={1}
@@ -40,7 +40,7 @@ export function GettingStarted({ what }: { what: "profiles" | "devices" }) {
             >
               foxsync lists the Firefox and Waterfox profiles it found here.
             </Step>
-            <Step n={2} title='Choose "Link" and give it a name'>
+            <Step n={2} title='Choose "Sync" and give it a name'>
               The first upload starts right away and runs in the background after that.
             </Step>
             <Step
@@ -48,7 +48,7 @@ export function GettingStarted({ what }: { what: "profiles" | "devices" }) {
               title="Add your other computers"
               action={
                 <a class="btn" href="#/devices">
-                  Go to Devices
+                  Go to Computers
                 </a>
               }
             >

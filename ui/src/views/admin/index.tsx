@@ -42,8 +42,8 @@ const MENU: { heading: string; items: Item[] }[] = [
   {
     heading: "Computers",
     items: [
-      { page: "devices", label: "Devices" },
-      { page: "enrollments", label: "Pending codes" },
+      { page: "devices", label: "Computers" },
+      { page: "enrollments", label: "Waiting for approval" },
       { page: "updates", label: "Updates" },
     ],
   },

@@ -82,10 +82,10 @@ func RecoveryKeys(st *state.State, primary, only string) ([]RecoveryKeyInfo, err
 		return out[i].KeyID < out[j].KeyID
 	})
 	if only != "" && len(out) == 0 {
-		return nil, errors.New("this device does not hold a key with that id")
+		return nil, errors.New("this computer does not hold a key with that id")
 	}
 	if len(out) == 0 {
-		return nil, errors.New("this device holds no encryption key")
+		return nil, errors.New("this computer holds no encryption key")
 	}
 	return out, nil
 }

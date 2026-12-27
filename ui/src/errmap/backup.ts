@@ -1,8 +1,8 @@
 /** Error codes of limits and backup. errors.ts joins the areas. */
 export const BACKUP: Record<string, string> = {
-  invalid_quota_bytes: "Enter a size from 100 MiB to 1 PB, or clear the field to use the default.",
-  quota_below_100_mib: "The limit cannot be smaller than 100 MiB: the next cleanup would remove all older versions of this account.",
-  invalid_limit_bytes: "Enter a storage limit from 0.1 to 10240 GiB, or leave the field empty.",
+  invalid_quota_bytes: "Enter a size from 100 MB to 1 PB, or clear the field to use the default.",
+  quota_below_100_mib: "The limit cannot be smaller than 100 MB: the next cleanup would remove all older versions of this account.",
+  invalid_limit_bytes: "Enter a storage limit from 0.1 to 10240 GB, or leave the field empty.",
   would_delete: "This would delete old versions. Look at the numbers, then hold the button.",
   cannot_cancel: "A merge cannot be taken back.",
   newer_rules: "A newer foxsync set the backup rules. Nothing is cleaned up until this server is updated.",

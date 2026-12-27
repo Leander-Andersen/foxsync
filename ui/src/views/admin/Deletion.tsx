@@ -20,11 +20,11 @@ const deletedHere = new Map<string, string[]>();
 const REFUSED: Record<Refusal, { why: string; instead: preact.ComponentChildren }> = {
   own_account: {
     why: "This is your own account, or it had your address before.",
-    instead: "Ask another administrator to delete it. To only stop syncing, remove your computers under Devices.",
+    instead: "Ask another administrator to delete it. To only stop syncing, remove your computers under Computers.",
   },
   bootstrap_admin: {
     why: "One of its addresses is an administrator set in the server's configuration.",
-    instead: "Take the address out of BOOTSTRAP_ADMINS and deploy the server, or detach it from this account under Emails above.",
+    instead: "Take the address out of BOOTSTRAP_ADMINS and deploy the server, or remove it from this account under Email addresses above.",
   },
   last_admin: {
     why: "No other administrator would be left, or you are not one any more.",

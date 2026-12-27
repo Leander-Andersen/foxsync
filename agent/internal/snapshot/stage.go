@@ -252,7 +252,7 @@ func (s *Staged) skipTooLarge(rel, target string) {
 	s.Deferred[len(s.Deferred)-1].TooLarge = true
 }
 
-func tooLarge() string { return fmt.Sprintf("larger than %d MiB", maxFileSize()>>20) }
+func tooLarge() string { return fmt.Sprintf("larger than %d MB", maxFileSize()>>20) }
 
 // TooLargeFor returns the files of the layer that are over the size limit.
 func (s *Staged) TooLargeFor(target string) []string {
@@ -927,7 +927,7 @@ func (s *Staged) assembleExts(files map[string]*StagedFile, uuids map[string]str
 		for rel := range files {
 			if strings.HasPrefix(rel, "extensions/") && strings.HasSuffix(rel, ".xpi") {
 				s.keepExts = true
-				s.warn("extensions.json is missing; extensions are not synced this round")
+				s.warn("extensions.json is missing; add-ons are not synced this round")
 				break
 			}
 		}
@@ -949,7 +949,7 @@ func (s *Staged) assembleExts(files map[string]*StagedFile, uuids map[string]str
 	}
 	if err := json.Unmarshal(b, &doc); err != nil {
 		s.keepExts = true
-		s.warn("extensions.json could not be parsed; extensions are not synced this round")
+		s.warn("extensions.json could not be parsed; add-ons are not synced this round")
 		return
 	}
 	s.ExtSchema = doc.Schema
@@ -963,7 +963,7 @@ func (s *Staged) assembleExts(files map[string]*StagedFile, uuids map[string]str
 			continue // built-in, system and temporary add-ons are not ours
 		}
 		if !ValidExtID(id) {
-			s.warn("extension with an unusable id skipped")
+			s.warn("add-on with an unusable id skipped")
 			continue
 		}
 		xpi := files["extensions/"+id+".xpi"]
@@ -972,7 +972,7 @@ func (s *Staged) assembleExts(files map[string]*StagedFile, uuids map[string]str
 				s.keepExt = map[string]bool{}
 			}
 			s.keepExt[id] = true // it is installed: what was synced of it stays
-			s.Notes = append(s.Notes, fmt.Sprintf("extension %s has no extensions/%s.xpi (unpacked or sideloaded); not synced", id, id))
+			s.Notes = append(s.Notes, fmt.Sprintf("add-on %s has no extensions/%s.xpi (unpacked or sideloaded); not synced", id, id))
 			continue
 		}
 		ent := map[string]json.RawMessage{}

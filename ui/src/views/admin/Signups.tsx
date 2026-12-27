@@ -9,7 +9,7 @@ import { recountSignups } from "./waiting";
 
 const adm = () => remote().admin;
 const PAGE = 50;
-const STATUSES: [SignupStatus, string][] = [["pending", "Pending"], ["approved", "Approved"], ["denied", "Denied"], ["all", "All"]];
+const STATUSES: [SignupStatus, string][] = [["pending", "Pending"], ["approved", "Approved"], ["denied", "Refused"], ["all", "All"]];
 
 export function Signups() {
   const [filters, setF] = useFilters(["q", "status"] as const);
@@ -36,7 +36,7 @@ export function Signups() {
     <>
       <PageHead title="Sign-up requests" sub="People who passed the login but have no account yet." />
       <div class="filters">
-        <SearchBox label="Search email" value={filters.q} onInput={(q) => setF({ q })} />
+        <SearchBox label="Search email address" value={filters.q} onInput={(q) => setF({ q })} />
         <label>
           Show
           <select class="input" aria-label="Filter requests" value={status} onChange={(e) => setF({ status: (e.target as HTMLSelectElement).value })}>
@@ -96,11 +96,11 @@ export function Signups() {
                             Approve as new account…
                           </button>
                           <button class="btn sm" onClick={() => setDlg({ kind: "attach", s })}>
-                            Attach to existing…
+                            Add to existing…
                           </button>
                           {s.status === "pending" && (
                             <button class="btn sm danger" disabled={act.busy} onClick={() => deny(s)}>
-                              Deny
+                              Refuse
                             </button>
                           )}
                         </div>
@@ -137,8 +137,8 @@ function ApproveDialog({ kind, s, onClose, onDone }: { kind: "new" | "attach"; s
   };
   return (
     <Dialog
-      title={kind === "new" ? `Approve ${s.email} as a new account` : `Attach ${s.email} to an existing account`}
-      label={kind === "new" ? "Approve as new account" : "Attach to existing account"}
+      title={kind === "new" ? `Approve ${s.email} as a new account` : `Add ${s.email} to an existing account`}
+      label={kind === "new" ? "Approve as new account" : "Add to existing account"}
       onClose={() => !a.busy && onClose()}
       footer={
         <>
@@ -146,7 +146,7 @@ function ApproveDialog({ kind, s, onClose, onDone }: { kind: "new" | "attach"; s
             Cancel
           </button>
           <button class="btn primary" disabled={!ok || a.busy} onClick={run}>
-            {a.busy && <Spinner />} {kind === "new" ? "Create account" : "Attach email"}
+            {a.busy && <Spinner />} {kind === "new" ? "Create account" : "Add address"}
           </button>
         </>
       }
@@ -154,7 +154,7 @@ function ApproveDialog({ kind, s, onClose, onDone }: { kind: "new" | "attach"; s
       <div class="stack">
         {kind === "new" ? (
           <label class="field">
-            Account name (optional, defaults to the email)
+            Account name (optional, defaults to the email address)
             <input class="input" value={name} maxLength={64} placeholder={s.email} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
           </label>
         ) : (
@@ -171,7 +171,7 @@ function ApproveDialog({ kind, s, onClose, onDone }: { kind: "new" | "attach"; s
             ) : (
               <AccountPicker onPick={setAcc} />
             )}
-            <p class="muted small">This email will sign in to that account and see everything in it.</p>
+            <p class="muted small">This email address will sign in to that account and see everything in it.</p>
           </>
         )}
         {a.error && <ErrorBox error={a.error} />}

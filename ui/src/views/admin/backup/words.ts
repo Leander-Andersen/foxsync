@@ -69,4 +69,4 @@ export function deletionWords(extra: Record<string, unknown>, now = Date.now()):
 }
 
 export const sourceWords = (source: Source, group: string | null | undefined): string =>
-  source === "profile_group" || source === "group" ? `Group: ${group ?? "?"}` : source === "own" ? "Own values" : "Default settings";
+  source === "profile_group" || source === "group" ? `Group: ${group ?? "?"}` : source === "own" ? "Own settings" : "Default settings";

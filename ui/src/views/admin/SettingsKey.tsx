@@ -96,7 +96,7 @@ export const SetUpBlocking = () => (
 export function BlockSetup() {
   return (
     <>
-      <PageHead title="Set up blocking" crumbs={[{ label: "Devices", href: "#/admin/devices" }, { label: "Set up blocking" }]} />
+      <PageHead title="Set up blocking" crumbs={[{ label: "Computers", href: "#/admin/devices" }, { label: "Set up blocking" }]} />
       <SettingsKeySetup
         title="One thing is missing before computers can be blocked"
         why="The server needs a key to recognise a blocked computer again. You do this once."

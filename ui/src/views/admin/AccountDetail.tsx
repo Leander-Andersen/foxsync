@@ -216,15 +216,15 @@ export function AccountDetail({ id }: { id: string }) {
         </p>
       )}
 
-      <section class="block" aria-label="Emails">
+      <section class="block" aria-label="Email addresses">
         <header>
-          <h2>Emails</h2>
+          <h2>Email addresses</h2>
           <span class="sub">Each one signs in to this account</span>
         </header>
         {stillAdmin?.account === a.id && (
           <div data-testid="still-admin">
             <Banner level="warn" title={`${stillAdmin.email} is still an administrator`}>
-              Administrator rights go by address, so detaching it took none away. Remove them under <a href="#/admin/admins">Admins</a>; an administrator set in the server's configuration is taken out of BOOTSTRAP_ADMINS there.
+              Administrator rights go by address, so removing it took none away. Remove them under <a href="#/admin/admins">Admins</a>; an administrator set in the server's configuration is taken out of BOOTSTRAP_ADMINS there.
             </Banner>
           </div>
         )}
@@ -236,7 +236,7 @@ export function AccountDetail({ id }: { id: string }) {
                 <span class="muted small">last login <Time ms={i.last_login_at} /></span>
                 <span class="right">
                   <button class="btn sm danger" onClick={() => setDetach(i.email)}>
-                    Detach…
+                    Remove…
                   </button>
                 </span>
               </li>
@@ -244,11 +244,11 @@ export function AccountDetail({ id }: { id: string }) {
           </ul>
           <div class="row" style="margin-top:var(--s3)">
             <label class="sr" for="attach-email">
-              Email to attach
+              Email address to add
             </label>
             <input id="attach-email" class="input" type="email" placeholder="name@example.org" value={email} style="max-width:320px" onInput={(e) => setEmail((e.target as HTMLInputElement).value)} onKeyDown={(e) => e.key === "Enter" && email.trim() && attach()} />
             <button class="btn primary" disabled={!email.trim() || act.busy} onClick={attach}>
-              Attach email
+              Add address
             </button>
           </div>
         </div>
@@ -257,19 +257,19 @@ export function AccountDetail({ id }: { id: string }) {
       <QuotaEditor a={a} onSaved={q.reload} />
       <ChannelEditor a={a} onSaved={q.reload} />
 
-      <section class="block" aria-label="Devices">
+      <section class="block" aria-label="Computers">
         <header>
-          <h2>Devices</h2>
-          <span class="sub">{plural(liveDevs.length, "active device")}</span>
+          <h2>Computers</h2>
+          <span class="sub">{plural(liveDevs.length, "computer")}</span>
         </header>
         {a.devices.length === 0 ? (
-          <p class="muted">No devices.</p>
+          <p class="muted">No computers.</p>
         ) : (
           <div class="card scroll-x">
             <table class="t stackable">
               <thead>
                 <tr>
-                  <th>Device</th>
+                  <th>Computer</th>
                   <th>Added</th>
                   <th>Last seen</th>
                   <th />
@@ -278,8 +278,8 @@ export function AccountDetail({ id }: { id: string }) {
               <tbody>
                 {a.devices.map((d) => (
                   <tr key={d.id}>
-                    <td data-label="Device">
-                      <strong>{d.name}</strong> {d.revoked_at && <Pill level="neutral">Revoked</Pill>}
+                    <td data-label="Computer">
+                      <strong>{d.name}</strong> {d.revoked_at && <Pill level="neutral">Removed</Pill>}
                     </td>
                     <td data-label="Added">
                       <Time ms={d.created_at} />
@@ -290,7 +290,7 @@ export function AccountDetail({ id }: { id: string }) {
                     <td>
                       {!d.revoked_at && (
                         <button class="btn sm danger" onClick={() => setRevoke(d)}>
-                          Revoke…
+                          Remove…
                         </button>
                       )}
                     </td>
@@ -347,7 +347,7 @@ export function AccountDetail({ id }: { id: string }) {
                   <span key={k.key_id}>
                     <KeyId id={k.key_id} /> {a.primary_key_id === k.key_id && <Pill level="info">Primary</Pill>}{" "}
                     {k.verifier_source && (
-                    <button class="btn sm ghost" data-testid="reset-verifier" title="Clear this key's check value and pending proposals; its devices propose it again" onClick={() => setResetKey(k.key_id)}>
+                    <button class="btn sm ghost" data-testid="reset-verifier" title="Clear this key's check value and pending proposals; its computers propose it again" onClick={() => setResetKey(k.key_id)}>
                       Reset check value
                     </button>
                     )}{" "}
@@ -369,11 +369,11 @@ export function AccountDetail({ id }: { id: string }) {
           onConfirm={async () => {
             await adm().resetVerifier(a.id, resetKey);
             setResetKey(null);
-            toast("Check value reset. The devices that hold the key propose it again.");
+            toast("Check value reset. The computers that hold the key propose it again.");
             q.reload();
           }}
         >
-          Recovery-key installs of this key wait until two devices that hold it agree on a new value, or the account owner accepts one.
+          Recovery-key installs of this key wait until two computers that hold it agree on a new value, or the account owner accepts one.
         </ConfirmDialog>
       )}
 
@@ -389,13 +389,13 @@ export function AccountDetail({ id }: { id: string }) {
             q.reload();
           }}
         >
-          <p class="small">Its devices get an error on every request and pause syncing; its people see a notice instead of their profiles. Nothing is deleted, and enabling the account undoes this.</p>
+          <p class="small">Its computers get an error on every request and pause syncing; its people see a notice instead of their profiles. Nothing is deleted, and enabling the account undoes this.</p>
         </ConfirmDialog>
       )}
       {detach && (
         <ConfirmDialog
-          title={`Detach ${detach}?`}
-          confirmLabel="Detach email"
+          title={`Remove ${detach}?`}
+          confirmLabel="Remove address"
           danger
           onClose={() => setDetach(null)}
           onConfirm={async () => {
@@ -405,18 +405,18 @@ export function AccountDetail({ id }: { id: string }) {
             q.reload();
           }}
         >
-          <p class="small">That email can no longer sign in to {a.name}. It would have to ask for access again. The last email of an account cannot be detached.</p>
+          <p class="small">That email address can no longer sign in to {a.name}. It would have to ask for access again. The last email address of an account cannot be removed.</p>
         </ConfirmDialog>
       )}
       {revoke && (
         <ConfirmDialog
-          title={`Revoke "${revoke.name}"?`}
-          confirmLabel="Revoke device"
+          title={`Remove "${revoke.name}"?`}
+          confirmLabel="Remove computer"
           danger
           onClose={() => setRevoke(null)}
           onConfirm={async () => {
             await adm().revokeDevice(revoke.id);
-            toast(`${revoke.name} was revoked.`);
+            toast(`${revoke.name} was removed.`);
             q.reload();
           }}
         >

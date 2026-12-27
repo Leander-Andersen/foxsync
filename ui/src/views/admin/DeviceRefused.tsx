@@ -72,9 +72,9 @@ export function DeviceRefused() {
   const rows = list.rows;
   return (
     <>
-      <PageHead title="Refused computers" sub="Turned away by a block in the last 90 days." crumbs={[{ label: "Devices", href: "#/admin/devices" }, { label: "Refused" }]} />
+      <PageHead title="Refused computers" sub="Turned away by a block in the last 90 days." crumbs={[{ label: "Computers", href: "#/admin/devices" }, { label: "Refused" }]} />
       <div class="filters">
-        <SearchBox label="Search code, computer, name or email" value={q} onInput={(q) => setQuery({ q })} />
+        <SearchBox label="Search code, computer, name or email address" value={q} onInput={(q) => setQuery({ q })} />
       </div>
       {list.error && <ErrorBox error={list.error} retry={list.reload} />}
       {rows === null && !list.error && <Loading />}

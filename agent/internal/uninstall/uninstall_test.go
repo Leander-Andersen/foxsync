@@ -88,7 +88,7 @@ func TestUninstallForget(t *testing.T) {
 		t.Skip(err)
 	}
 	r, err := Run(context.Background(), st, Options{Exe: filepath.Join(bin, "foxsync"), Forget: true})
-	if err != nil || len(r.Notes) != 1 || !strings.Contains(r.Notes[0], "under Devices") {
+	if err != nil || len(r.Notes) != 1 || !strings.Contains(r.Notes[0], "under Computers") {
 		t.Fatal(err, r.Notes)
 	}
 	if exists(st.Env.DataDir) || exists(st.Env.ConfigDir) || !exists(profile) {

@@ -66,12 +66,12 @@ func evalServerKeys(st *state.State, ident *age.X25519Identity, me *api.Me, warn
 	for _, wk := range me.Keys {
 		mk, err := crypt.UnwrapMasterKey(wk.Wrapped, ident)
 		if err != nil {
-			warn("key %s from the server cannot be unwrapped by this device: %v", wk.KeyID, sanitize(err))
+			warn("key %s from the server cannot be unwrapped by this computer: %v", wk.KeyID, sanitize(err))
 			continue
 		}
 		if cur, ok := trusted[wk.KeyID]; ok {
 			if cur != mk {
-				warn("key %s: the server's copy differs from the key this device holds; it is ignored", wk.KeyID)
+				warn("key %s: the server's copy differs from the key this computer holds; it is ignored", wk.KeyID)
 			}
 			continue
 		}
@@ -148,7 +148,7 @@ func ConfirmKeyCode(ctx context.Context, st *state.State, client *api.Client, id
 	}
 	if len(done) == 0 {
 		if len(pending) == 0 {
-			return nil, errors.New("the server offers this device no key that needs confirming")
+			return nil, errors.New("the server offers this computer no key that needs confirming")
 		}
 		return nil, errors.New("that is not the code on your other computer. Look again. If they really differ, stop and tell your administrator")
 	}
@@ -211,7 +211,7 @@ type KeyPinError struct {
 }
 
 func (e *KeyPinError) Error() string {
-	return fmt.Sprintf("the server now says profile %q uses key %s, but this device pinned key %s when it first used the profile. Nothing was synced. A server cannot legitimately change a profile's key: it may have been tampered with", e.Name, e.Offered, e.Pinned)
+	return fmt.Sprintf("the server now says profile %q uses key %s, but this computer pinned key %s when it first used the profile. Nothing was synced. A server cannot legitimately change a profile's key: it may have been tampered with", e.Name, e.Offered, e.Pinned)
 }
 
 // IsKeyPin reports a *KeyPinError.
@@ -243,7 +243,7 @@ func ConfirmKeyOnDevice(ctx context.Context, st *state.State, code string) ([]st
 		return nil, err
 	}
 	if cfg.DeviceID == "" {
-		return nil, errors.New("not enrolled")
+		return nil, errors.New("not connected")
 	}
 	base, err := api.ParseServer(cfg.Server)
 	if err != nil {
@@ -263,7 +263,7 @@ func OfferedKeys(ctx context.Context, st *state.State) ([]PendingKey, error) {
 		return nil, err
 	}
 	if cfg.DeviceID == "" {
-		return nil, errors.New("not enrolled")
+		return nil, errors.New("not connected")
 	}
 	base, err := api.ParseServer(cfg.Server)
 	if err != nil {

@@ -542,7 +542,7 @@ await step("approve D: the device appears in the API and in the Devices page", a
 });
 await step("an unknown code is explained, not approved", async () => {
   await remote.goto(REMOTE + "#/enroll?code=ZZZZ-2222");
-  await remote.getByText("No pending device has that code").waitFor();
+  await remote.getByText("No pending computer has that code").waitFor();
   return await remote.getByRole("button", { name: /^Yes, connect it( to my account)?$/ }).isDisabled();
 });
 await step("revoke machine-E (confirm dialog) -> revoked in the API", async () => {

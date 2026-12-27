@@ -197,7 +197,7 @@ func (e *Engine) RestoreTrash(ctx context.Context, sel string) (*RestoreTrashRes
 	if t.LogicalID != "" {
 		lr, err := e.LinkWith(ctx, dest, "", t.LogicalID, state.TransferMerge)
 		if err != nil {
-			res.LinkNote = fmt.Sprintf("restored, but not linked to %q again: %v", t.Synced, err)
+			res.LinkNote = fmt.Sprintf("restored, but not synced to %q again: %v", t.Synced, err)
 		} else {
 			res.Relinked, res.Synced = true, lr.Mapping.LogicalName
 			e.audit("trash restore relinked", "path", dest, "logical", t.LogicalID)

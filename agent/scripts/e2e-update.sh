@@ -138,7 +138,7 @@ check "...the log says why" grep -q 'update available; not installed because aut
 Uc status > $SCR/st.out 2>&1
 check "foxsync status prints the waiting update" grep -Eq '^update available: +0\.1\.1 \(installed 0\.1\.0\)' $SCR/st.out
 Uc settings > $SCR/se.out 2>&1; sed 's/^/    /' $SCR/se.out
-check "foxsync settings: no, from the account setting, and the waiting update" bash -c "grep -q 'install updates automatically:   no  (account setting (web app))' $SCR/se.out && grep -Eq '^update available: +0\.1\.1' $SCR/se.out"
+check "foxsync settings: no, from the account setting, and the waiting update" bash -c "grep -q 'install updates automatically:   no  (account setting (website))' $SCR/se.out && grep -Eq '^update available: +0\.1\.1' $SCR/se.out"
 
 echo "##### the local GUI: shows it, sets this computer's override, Install"
 ( FOXSYNC_HOME=$HOMEU exec $U ui --no-open --port 0 > $SCR/ui.out 2>&1 ) & GPID=$!; PIDS="$PIDS $GPID"
@@ -150,7 +150,7 @@ gui_job() { local id j st=""; id=$(gui POST "$1" "$2" | json_get job) || return 
 check "GUI status lists the update" test "$(gui GET /local-api/status | json_get update_pending.version)" = 0.1.1
 S=$(gui GET /local-api/settings)
 check "GUI settings: effective off" test "$(echo "$S" | json_get auto_update_effective.on)" = false
-check "...from the account setting" test "$(echo "$S" | json_get auto_update_effective.source)" = "account setting (web app)"
+check "...from the account setting" test "$(echo "$S" | json_get auto_update_effective.source)" = "account setting (website)"
 check "...this device follows the account" test "$(echo "$S" | json_get auto_update_effective.device)" = account
 echo never > $DEVF   # (so that the daemon cannot install while the account is switched on for a moment)
 r=$(gui_job /local-api/settings '{"auto_update":true}')
@@ -181,7 +181,7 @@ check "device never: update recorded" test "$(pend_ver)" = 0.1.1
 sleep 4
 check "...not installed although the account is on" test "$(ver)" = 0.1.0
 Uc settings > $SCR/se2.out 2>&1
-check "settings: no, this device's setting" grep -q "install updates automatically:   no  (this device's setting)" $SCR/se2.out
+check "settings: no, this device's setting" grep -q "install updates automatically:   no  (this computer's setting)" $SCR/se2.out
 Uc update > $SCR/upd.out 2>&1; sed 's/^/    /' $SCR/upd.out
 check "manual foxsync update installs it (CLI)" test "$(ver)" = 0.1.1
 check "...and clears the note" test ! -e $PEND

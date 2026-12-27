@@ -17,7 +17,7 @@ export function Default() {
   };
   return (
     <>
-      <PageHead title="Backup retention" sub="The default settings: which versions are kept, for everybody without a group or values of their own." />
+      <PageHead title="Default settings" sub="Which versions are kept, for everybody without a group or own settings." />
       <Pending tick={tick} onCancelled={reload} />
       {cfgQ.error && !cfgQ.data && <ErrorBox error={cfgQ.error} retry={cfgQ.reload} what="Could not load the default settings" />}
       {!cfgQ.data && !cfgQ.error && <Loading what="Loading the default settings…" />}
@@ -50,7 +50,7 @@ function Form({ cfg, onSaved }: { cfg: RetentionConfig; onSaved: () => void }) {
       )}
       <RuleFields value={rules} onChange={setRules} prefix="ret-def" />
       <label class="field bk-narrow">
-        <span class="lbl">Storage limit for each account (GiB)</span>
+        <span class="lbl">Storage limit for each account (GB)</span>
         <input class="input" type="number" min={0} step="any" data-testid="ret-def-limit" value={limit} onInput={(e) => setLimit((e.target as HTMLInputElement).value)} />
       </label>
       {!limitOk && (
@@ -61,7 +61,7 @@ function Form({ cfg, onSaved }: { cfg: RetentionConfig; onSaved: () => void }) {
       <p class="muted small">An account over its limit also loses its oldest versions.</p>
       {own > 0 && (
         <p class="small">
-          {plural(own, "account")} {own === 1 ? "has" : "have"} values of their own, which win over these. <a href="#/admin/backup/profiles?group=own">Show their profiles</a>
+          {plural(own, "account")} {own === 1 ? "has" : "have"} own settings, which win over these. <a href="#/admin/backup/profiles?group=own">Show their profiles</a>
         </p>
       )}
       {draft && dirty ? (

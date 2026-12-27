@@ -39,7 +39,7 @@ export function Profiles() {
       <PageHead title="Backup profiles" sub="Which versions of each synced profile are kept. Open one for its settings." />
       <Pending tick={tick} onCancelled={changed} />
       <div class="bk-bar">
-        <SearchBox label="Search profile, person or email" value={params.q} onInput={(q) => setQuery({ q })} />
+        <SearchBox label="Search profile, person or email address" value={params.q} onInput={(q) => setQuery({ q })} />
         <label class="field">
           <span class="lbl">Group</span>
           <select class="input" aria-label="Group" value={params.group} onChange={(e) => setQuery({ group: (e.target as HTMLSelectElement).value })}>
@@ -50,7 +50,7 @@ export function Profiles() {
               </option>
             ))}
             <option value="none">Not in a group</option>
-            <option value="own">Own values</option>
+            <option value="own">Own settings</option>
           </select>
         </label>
         <label class="field">
@@ -189,7 +189,7 @@ function Details({ id, groups, onChanged }: { id: string; groups: Group[]; onCha
     <div class="bk-body" data-testid="bk-details">
       {d.unreadable && <p class="impact bad">A stored setting of this account cannot be read, so nothing of it is deleted. Save its values or group again.</p>}
       <p>
-        {rulesSentence(d.rules)} <span class="muted small">({rulesNumbers(d.rules)}, from {sourceWords(d.source, d.group?.name).replace("Group:", "the group").replace("Own values", "the account's own values").replace("Default settings", "the default settings")})</span>
+        {rulesSentence(d.rules)} <span class="muted small">({rulesNumbers(d.rules)}, from {sourceWords(d.source, d.group?.name).replace("Group:", "the group").replace("Own settings", "the account's own settings").replace("Default settings", "the default settings")})</span>
       </p>
       <dl class="bk-facts small">
         <dt>Versions</dt>
@@ -248,7 +248,7 @@ function Details({ id, groups, onChanged }: { id: string; groups: Group[]; onCha
       )}
       <div class="row">
         <button type="button" class="btn" onClick={() => setOwn(true)}>
-          The account's own values…
+          The account's own settings…
         </button>
         <button type="button" class="btn" onClick={() => setClean(true)}>
           Clean up now…
@@ -284,7 +284,7 @@ function Cleanup({ d, onClose, onDone }: { d: ProfileDetail; onClose: () => void
 function OwnValues({ d, onClose, onSaved }: { d: ProfileDetail; onClose: () => void; onSaved: () => void }) {
   const q = useAsync(() => adm().retention(), []);
   return (
-    <Dialog title={`Own values of ${d.account.name}`} onClose={onClose} footer={<button class="btn" onClick={onClose}>Close</button>}>
+    <Dialog title={`Own settings of ${d.account.name}`} onClose={onClose} footer={<button class="btn" onClick={onClose}>Close</button>}>
       {q.error && <ErrorBox error={q.error} retry={q.reload} what="Could not load the values" />}
       {!q.data && !q.error && <Spinner label="Loading" />}
       {q.data && <OwnForm d={d} cfg={q.data} onSaved={() => (onSaved(), onClose())} />}
@@ -313,11 +313,11 @@ function OwnForm({ d, cfg, onSaved }: { d: ProfileDetail; cfg: Awaited<ReturnTyp
       <p class="small">They apply to every profile of this account that has no group of its own, and win over the account's group.</p>
       <label class="bk-check">
         <input type="checkbox" checked={on} onChange={(e) => setOn((e.target as HTMLInputElement).checked)} />
-        This account has its own rules
+        This account has its own settings
       </label>
       {on && <RuleFields value={rules} onChange={setRules} prefix="own" />}
       <label class="field">
-        <span class="lbl">Own storage limit (GiB), empty for none</span>
+        <span class="lbl">Own storage limit (GB), empty for none</span>
         <input class="input" type="number" min={0} step="any" value={limitText} onInput={(e) => setLimit((e.target as HTMLInputElement).value)} />
       </label>
       {!limitOk && <p class="impact bad">This limit is outside what the server allows.</p>}

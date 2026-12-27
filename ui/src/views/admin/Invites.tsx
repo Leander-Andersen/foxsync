@@ -164,7 +164,7 @@ export function Invites({ sub }: { sub?: string }) {
 
         {(filtered || (top?.total ?? 0) > 0) && (
           <div class="invite-filters">
-            <SearchBox label="Search" placeholder="Name or email" value={q} onInput={setQ} />
+            <SearchBox label="Search" placeholder="Name or email address" value={q} onInput={setQ} />
             <label class="field">
               State
               <select class="input" value={state} onChange={(e) => setState((e.target as HTMLSelectElement).value)}>
@@ -650,7 +650,7 @@ function InviteOne({ page, onClose, onInvited }: { page: InvitesPage | null; onC
       {added && page && !page.list.configured && <ListStep addresses={[added]} />}
       {refused && (
         <Banner level="warn" title="This person was refused before">
-          <p class="wrapany">A request for access from {refused} was turned down. Nothing was changed. Invite only if they should get an account after all.</p>
+          <p class="wrapany">A request for access from {refused} was refused. Nothing was changed. Invite only if they should get an account after all.</p>
           <HoldButton label="Hold to invite anyway" class="sm" onDone={() => invite(true)} />
         </Banner>
       )}

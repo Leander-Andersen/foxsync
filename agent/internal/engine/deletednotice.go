@@ -173,7 +173,7 @@ func (e *Engine) relinkRestored(ctx context.Context) {
 		_, _ = e.St.DismissNotice(n.ID)
 		if done {
 			linked++
-			e.warnf("%q is back: %s is linked to it again", name, n.Path)
+			e.warnf("%q is back: %s is synced with it again", name, n.Path)
 		}
 	}
 	if linked > 0 {

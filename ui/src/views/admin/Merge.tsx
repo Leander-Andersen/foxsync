@@ -74,9 +74,9 @@ export function MergeDialog({ target, onClose, onDone }: { target: AdminAccount;
             </Banner>
             <ul class="small">
               <li>
-                The two accounts use different encryption keys. Afterwards the devices of <strong>{target.name}</strong> lack the keys of <strong>{src.name}</strong>, and the other way round, so every device will need keys shared before it can read all profiles. Do that from Devices, Share key, on a computer that has them.
+                The two accounts use different encryption keys. Afterwards the computers of <strong>{target.name}</strong> lack the keys of <strong>{src.name}</strong>, and the other way round, so every computer will need keys shared before it can read all profiles. Do that from Computers, Share key, on a computer that has them.
               </li>
-              <li>Until then a device skips profiles it cannot decrypt. Nothing is lost.</li>
+              <li>Until then a computer skips profiles it cannot decrypt. Nothing is lost.</li>
               <li>A profile whose name already exists in {target.name} gets the suffix " (merged)". {target.name}'s primary key stays primary.</li>
             </ul>
             <label class="field">

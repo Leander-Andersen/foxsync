@@ -64,7 +64,7 @@ sc < $SCR/r2.out
 check "restore succeeds" test $rc -eq 0
 check "the folder is back where it was" test -f $PA/prefs.js
 check "it is registered in profiles.ini" grep -q "Path=abc123.default-release" $ROOT/profiles.ini
-check "it is linked to its synced profile again" bash -c "grep -q 'linked to \"Main profile\" again' $SCR/r2.out && [ \"\$(mappings_of)\" = 1 ] && grep -q '$LID' $HOMEA/.config/foxsync/config.json"
+check "it is linked to its synced profile again" bash -c "grep -q 'synced with \"Main profile\" again' $SCR/r2.out && [ \"\$(mappings_of)\" = 1 ] && grep -q '$LID' $HOMEA/.config/foxsync/config.json"
 check "the trash is empty again" bash -c "$FS trash list | grep -q 'the trash is empty'"
 
 echo "##### purge"
