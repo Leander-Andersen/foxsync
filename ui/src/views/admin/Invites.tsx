@@ -330,6 +330,29 @@ function Notices({ page, onRetry }: { page: InvitesPage; onRetry: () => void }) 
   );
 }
 
+const LOGIN_LIST = "https://one.dash.cloudflare.com/";
+
+/** Without the Cloudflare connection an invited person is turned away until the address is put on the list by hand. */
+export function ListStep({ addresses }: { addresses: string[] }) {
+  if (!addresses.length) return null;
+  const n = addresses.length;
+  return (
+    <div data-testid="list-step">
+      <Banner level="warn" title="One more step">
+        <p class="wrapany">
+          Add {n === 1 ? "this address" : `these ${n} addresses`} to the login list at Cloudflare, or {n === 1 ? "the person is" : "the people are"} turned away.{n === 1 && <> ({addresses[0]})</>}
+        </p>
+        <p class="row">
+          <CopyButton text={addresses.join("\n")} label={n === 1 ? "Copy the address" : `Copy the ${n} new addresses`} />
+          <a class="btn sm" href={LOGIN_LIST} target="_blank" rel="noopener">
+            Open Cloudflare
+          </a>
+        </p>
+      </Banner>
+    </div>
+  );
+}
+
 /** The Cloudflare login list: how full it is, who is missing on it, and what is on it that foxsync does not know. */
 function LoginList({ page, onChanged }: { page: InvitesPage; onChanged: () => void }) {
   const [check, setCheck] = useState<ListCheck | null>(null);
@@ -361,8 +384,8 @@ function LoginList({ page, onChanged }: { page: InvitesPage; onChanged: () => vo
     return `${n} added to the login list.` + (refused.length ? ` Cloudflare refused ${refused.slice(0, 5).join(", ")}.` : "");
   };
   return (
-    <section class="card pad stack" aria-label="Login list">
-      <h2>Login list</h2>
+    <section class="card pad stack" aria-label="Who may open the sign-in page">
+      <h2>Who may open the sign-in page</h2>
       {l.configured ? (
         <p>
           {l.used === null ? "Not checked yet. " : `${l.used} of ${l.max.toLocaleString("en-US")} places used. `}
@@ -471,6 +494,8 @@ function InviteOne({ page, onClose, onInvited }: { page: InvitesPage | null; onC
   const mailReady = page?.mail_ready ?? false;
   // the address whose mail is on its way: its line in the list says what became of it
   const [follow, setFollow] = useState<string | null>(null);
+  // the address just invited, for the step that a server without the Cloudflare connection leaves to the administrator
+  const [added, setAdded] = useState("");
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [send, setSend] = useState(true);
@@ -504,6 +529,7 @@ function InviteOne({ page, onClose, onInvited }: { page: InvitesPage | null; onC
     setSaid(null);
     setRefused(null);
     setFollow(null);
+    setAdded("");
     const address = email.trim();
     await a.run(async () => {
       const r = (await adm().invite([{ email: address, name: name.trim(), invite_refused: anyway }], mailReady && send)).results[0]!;
@@ -519,6 +545,7 @@ function InviteOne({ page, onClose, onInvited }: { page: InvitesPage | null; onC
       }[r.result];
       const good = r.result === "added" || r.result === "approved";
       setSaid({ level: good ? "ok" : "warn", text, conflict: r.result === "conflict" ? r : undefined });
+      if (r.result === "added") setAdded(r.email);
       if (r.result === "added" && mailReady && send && !r.mail_after) setFollow(r.email);
       if (good) {
         setEmail("");
@@ -567,6 +594,7 @@ function InviteOne({ page, onClose, onInvited }: { page: InvitesPage | null; onC
           )}
         </Banner>
       )}
+      {added && page && !page.list.configured && <ListStep addresses={[added]} />}
       {refused && (
         <Banner level="warn" title="This person was refused before">
           <p class="wrapany">A request for access from {refused} was turned down. Nothing was changed. Invite only if they should get an account after all.</p>

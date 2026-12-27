@@ -21,7 +21,7 @@ import {
   type Use,
 } from "../../csv";
 import { Email } from "../../email";
-import { MailWarning } from "./Invites";
+import { ListStep, MailWarning } from "./Invites";
 import { remote } from "../../store";
 import { Banner, ErrorBox, PageHead, Spinner, useAction } from "../../ui";
 
@@ -190,7 +190,9 @@ function Preview({ file, page, onChange, onClose }: { file: Loaded; page: Invite
     });
   };
 
-  if (running) return <Progress running={running} busy={invite.busy} error={invite.error} mail={(page?.mail_ready ?? false) && send} onContinue={() => start(running.done, running.results)} onClose={onClose} />;
+  // what a server without the Cloudflare connection leaves to do by hand
+  const byHand = running && page && !page.list.configured ? chosen.slice(0, running.results.length).flatMap((e, i) => (running.results[i]!.result === "added" ? [e.email!, ...(e.alias ? [e.alias] : [])] : [])) : [];
+  if (running) return <Progress byHand={byHand} running={running} busy={invite.busy} error={invite.error} mail={(page?.mail_ready ?? false) && send} onContinue={() => start(running.done, running.results)} onClose={onClose} />;
 
   const email = file.columns.email !== null ? file.table.headers[file.columns.email] : null;
   const login = file.columns.login !== null ? file.table.headers[file.columns.login] : null;
@@ -396,6 +398,7 @@ export function Conflict({ outcome }: { outcome: Outcome }) {
 }
 
 function Progress({
+  byHand,
   running,
   busy,
   error,
@@ -403,6 +406,7 @@ function Progress({
   onContinue,
   onClose,
 }: {
+  byHand: string[];
   running: { done: number; of: number; results: Outcome[]; over: boolean };
   busy: boolean;
   error: Error | null;
@@ -438,6 +442,7 @@ function Progress({
       {running.over && (
         <>
           <p>{mail ? "The mails are sent from the list of invitations. You can close the page at any time: the server continues." : "No mail is sent. Tell people the address of this page."}</p>
+          <ListStep addresses={byHand} />
           {other.length > 0 && (
             <ul class="addr-list">
               {count("has_account") > 0 && <li>{count("has_account")} already had an account</li>}
