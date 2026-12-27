@@ -6,12 +6,14 @@
 .admin-nav a { display: block; white-space: nowrap; padding: var(--s1) var(--s3); border-radius: 6px; color: var(--text); text-decoration: none; }
 .admin-nav a:hover { background: var(--surface-2); }
 .admin-nav a[aria-current="page"] { background: var(--accent-soft); font-weight: 500; box-shadow: inset 3px 0 0 var(--accent); }
-label.field.admin-pick { display: none; }
+.btn.admin-pick { display: none; }
 @media (max-width: 879px) {
   .admin { display: block; }
+  .admin-menu { max-width: 24em; margin-bottom: var(--s4); }
+  .btn.admin-pick { display: flex; width: 100%; min-height: 44px; justify-content: flex-start; align-items: center; text-align: left; }
   .admin-nav { display: none; }
-  label.field.admin-pick { display: block; max-width: 24em; margin-bottom: var(--s4); }
-  .admin-pick > .input { min-height: 44px; }
+  .admin-menu.open .admin-nav { display: flex; margin-top: var(--s2); padding: var(--s3) var(--s2); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+  .admin-menu .admin-nav a { min-height: 44px; box-sizing: border-box; display: flex; align-items: center; }
 }
 
 /* addresses stay readable: their column gets room before the audit log's details and ids */

@@ -1,5 +1,4 @@
-import { useEffect } from "preact/hooks";
-import { go } from "../../store";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { Empty } from "../../ui";
 import { UpdateControl } from "../UpdateControl";
 import { AccountDetail } from "./AccountDetail";
@@ -93,21 +92,40 @@ export function Admin({ parts }: { parts: string[] }) {
   );
 }
 
-/** A list on the left; on narrow screens one select (styles/admin.css shows one of the two). */
+/** A list on the left; on narrow screens the same list behind a button (styles/admin.css). */
 function AdminNav({ page }: { page: string }) {
-  const listed = SHOWN.some((g) => g.items.some((i) => i.page === page));
+  const current = SHOWN.flatMap((g) => g.items).find((i) => i.page === page);
   const waiting = useWaitingSignups(page);
   const count = (p: string) => (p === "signups" ? waiting : 0);
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => setOpen(false), [page]);
   return (
-    <>
-      <nav class="admin-nav" aria-label="Administration">
+    <div
+      class={"admin-menu" + (open ? " open" : "")}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || !open) return;
+        setOpen(false);
+        button.current?.focus();
+      }}
+    >
+      <button ref={button} type="button" class="btn admin-pick" aria-expanded={open} aria-controls="admin-nav" onClick={() => setOpen(!open)}>
+        Section: {current?.label ?? "choose"}
+        {waiting > 0 && (
+          <span class="badge" aria-label={`, ${waiting} sign-up requests waiting`}>
+            {waiting}
+          </span>
+        )}
+      </button>
+      <nav class="admin-nav" id="admin-nav" aria-label="Administration">
         {SHOWN.map((g) => (
           <div key={g.heading}>
             <p class="admin-nav-head">{g.heading}</p>
             <ul>
               {g.items.map((i) => (
                 <li key={i.page}>
-                  <a href={"#/admin/" + i.page} aria-current={page === i.page ? "page" : undefined}>
+                  {/* the link of the page one is on closes the list too */}
+                  <a href={"#/admin/" + i.page} aria-current={page === i.page ? "page" : undefined} onClick={() => setOpen(false)}>
                     {i.label}
                     {count(i.page) > 0 && (
                       <span class="badge" aria-label={`, ${count(i.page)} waiting`}>
@@ -121,27 +139,7 @@ function AdminNav({ page }: { page: string }) {
           </div>
         ))}
       </nav>
-      <label class="field admin-pick">
-        Section
-        <select class="input" value={listed ? page : ""} onChange={(e) => go("/admin/" + (e.target as HTMLSelectElement).value)}>
-          {!listed && (
-            <option value="" disabled>
-              Choose a section…
-            </option>
-          )}
-          {SHOWN.map((g) => (
-            <optgroup key={g.heading} label={g.heading}>
-              {g.items.map((i) => (
-                <option key={i.page} value={i.page}>
-                  {i.label}
-                  {count(i.page) > 0 ? ` (${count(i.page)} waiting)` : ""}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
-      </label>
-    </>
+    </div>
   );
 }
 
