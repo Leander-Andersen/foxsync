@@ -68,8 +68,8 @@ const gone = async (page, text) => (await body(page)).includes(text) === false;
 console.log("##### links and names on the local page");
 await step("Devices and Approve link to the website of this server", async () => {
   await openLocal(local, A, "/devices");
-  await local.getByRole("link", { name: "Devices in the web app" }).waitFor();
-  const d = await local.getByRole("link", { name: "Devices in the web app" }).getAttribute("href");
+  await local.getByRole("link", { name: "Open Devices on the website" }).waitFor();
+  const d = await local.getByRole("link", { name: "Open Devices on the website" }).getAttribute("href");
   await shot(local, "local-devices");
   await openLocal(local, A, "/enroll");
   const e = await local.getByRole("link", { name: "Approve a device in the web app" }).getAttribute("href");
@@ -80,7 +80,7 @@ await step("computers with the same name show their fingerprint, also in the Rev
   await open("#/devices");
   await see(web, '[data-testid="device-fingerprint"]');
   const f = await web.getByTestId("device-fingerprint").allInnerTexts();
-  await web.getByRole("button", { name: "Revoke…" }).first().click();
+  await web.getByRole("button", { name: "Remove…" }).first().click();
   await see(web, '[data-testid="revoke-fingerprint"]');
   await shot(web, "web-revoke-twin");
   const t = await web.getByRole("dialog").innerText();
@@ -164,12 +164,13 @@ davePage.setDefaultTimeout(8_000);
 davePage.on("pageerror", (e) => errors.push(String(e)));
 await step("the request page speaks of a computer that may still sync", async () => {
   await davePage.goto(SERVER + "/app/");
-  await davePage.getByRole("button", { name: "Request access" }).waitFor();
+  await davePage.getByRole("button", { name: "Ask for an account" }).waitFor();
+  await davePage.getByText("I was invited, or I had an account before").click();
   await shot(davePage, "web-signup");
   return (await body(davePage)).includes("a computer of yours still syncs");
 });
 await step("a denied request can be approved, and the person is in at once", async () => {
-  await davePage.getByRole("button", { name: "Request access" }).click();
+  await davePage.getByRole("button", { name: "Ask for an account" }).click();
   await davePage.getByText("Waiting for approval").first().waitFor();
   await api2(`/app/api/admin/signups/${dave}/deny`, "POST", {});
   await davePage.reload();

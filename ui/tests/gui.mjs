@@ -393,7 +393,7 @@ await step("Devices: machine-C waits for a key; 'Share key' wraps it and C then 
   await card.getByRole("button", { name: /Share key/ }).click();
   const dlg = local.getByRole("dialog");
   const share = dlg.getByRole("button", { name: "Share key", exact: true });
-  const input = dlg.getByLabel(/Key fingerprint shown on machine-C/);
+  const input = dlg.getByLabel(/Code shown on machine-C/);
   await input.waitFor();
   // the fingerprint comes from machine-C's own enroll output, never from the dialog
   const enrollLog = fs.readFileSync(path.join(E.GUI_HOMEC, "enroll.log"), "utf8");
@@ -407,7 +407,7 @@ await step("Devices: machine-C waits for a key; 'Share key' wraps it and C then 
   if (await share.isDisabled()) throw new Error("Share key must enable for the right fingerprint");
   await shot(local, "wrap-key-dialog");
   await share.click();
-  await local.getByText("can now decrypt your profiles").first().waitFor();
+  await local.getByText("The key was sent to machine-C").first().waitFor();
   // key pinning (DESIGN section 31): C trusts its first key only after the owner types the check code the sharer shows
   const code = (await local.getByTestId("share-codes").locator("code").first().innerText()).trim();
   sh(E.GUI_HOMEC, ["key", "confirm", code]);
@@ -443,7 +443,7 @@ await step("restore an older version on this computer (local rollback) takes a b
   await dlg.getByText("A backup of the current files is saved first").waitFor();
   if ((await dlg.getByRole("combobox").count()) > 0) await dlg.getByRole("combobox").selectOption({ index: 1 });
   await dlg.getByRole("button", { name: "Restore", exact: true }).click();
-  await local.getByText(/Restored\. Backup saved as/).waitFor();
+  await local.getByText(/Brought back\./).waitFor();
   return fs.readdirSync(path.join(E.GUI_HOMEB, ".local/share/foxsync/backups")).length > 0;
 });
 await step("rename a profile from the local app", async () => {
@@ -514,30 +514,29 @@ await step("admin: Pending codes lists machine-D with its code and a key fingerp
 });
 await step("enrollment link <origin>/app/#/enroll?code=… lands on the approve screen with the code prefilled", async () => {
   await remote.goto(REMOTE + "#/enroll?code=" + E.GUI_CODE_D);
-  await remote.getByRole("heading", { name: "Approve a new device" }).waitFor();
-  await remote.getByText('"machine-D" is asking to join').waitFor(); // admins see who is behind the code
-  const v = await remote.getByLabel("Code").inputValue();
-  return v === E.GUI_CODE_D && (await text(remote)).includes("machine-D");
+  await remote.getByRole("heading", { name: "Is this your computer?" }).waitFor();
+  await remote.getByTestId("enroll-preview").getByText("machine-D").waitFor();
+  return (await remote.getByLabel("Code").count()) === 0 && (await text(remote)).includes(E.GUI_CODE_D);
 });
 await step("approve D: the device appears in the API and in the Devices page", async () => {
-  await remote.getByRole("button", { name: "Approve", exact: true }).click();
-  await remote.getByRole("heading", { name: "Device approved" }).waitFor();
+  await remote.getByRole("button", { name: "Yes, connect it" }).click();
+  await remote.getByRole("heading", { name: "Computer connected" }).waitFor();
   const d = (await api("/app/api/devices")).devices.find((x) => x.name === "machine-D");
   return !!d;
 });
 await step("an unknown code is explained, not approved", async () => {
   await remote.goto(REMOTE + "#/enroll?code=ZZZZ-2222");
   await remote.getByText("No pending device has that code").waitFor();
-  return await remote.getByRole("button", { name: "Approve", exact: true }).isDisabled();
+  return await remote.getByRole("button", { name: "Yes, connect it" }).isDisabled();
 });
 await step("revoke machine-E (confirm dialog) -> revoked in the API", async () => {
   await remote.evaluate(() => (location.hash = "#/devices"));
   await remote.getByRole("heading", { name: "Devices", level: 1 }).waitFor();
   const row = remote.locator("tr", { hasText: "machine-E" });
-  await row.getByRole("button", { name: /Revoke/ }).click();
-  await remote.getByRole("dialog").getByText("Its access and refresh tokens stop working").waitFor();
-  await remote.getByRole("dialog").getByRole("button", { name: "Revoke device" }).click();
-  await remote.getByText("machine-E was revoked").waitFor();
+  await row.getByRole("button", { name: /Remove…/ }).click();
+  await remote.getByRole("dialog").getByText("It stops syncing at once").waitFor();
+  await remote.getByRole("dialog").getByRole("button", { name: "Remove computer" }).click();
+  await remote.getByText("machine-E was removed").waitFor();
   const e = (await api("/app/api/devices")).devices.find((x) => x.name === "machine-E");
   return !!e.revoked_at;
 });
@@ -654,7 +653,7 @@ await step("sign-up: an email without an account sees Request access, with no na
   return t.includes("carol@example.org") && !t.includes("Devices") && !t.includes("Conflicts") && !(await hasLink(carol, "Admin"));
 });
 await step("request access -> 'Waiting for approval'; the request is listed for the admins", async () => {
-  await carol.getByRole("button", { name: "Request access" }).click();
+  await carol.getByRole("button", { name: "Ask for an account" }).click();
   await carol.getByRole("heading", { name: "Waiting for approval", level: 1 }).waitFor();
   return (await api("/app/api/admin/signups?status=pending")).signups.some((x) => x.email === "carol@example.org" && x.status === "pending");
 });
@@ -691,13 +690,13 @@ await step("carol's Account page shows the account and the signed-in email; rena
 });
 await step("carol's Devices page offers 'Approve a device by code' and no pending list", async () => {
   await carol.evaluate(() => (location.hash = "#/devices"));
-  await carol.getByRole("region", { name: "Add a device" }).getByRole("link", { name: "Approve a device by code" }).waitFor();
+  await carol.getByTestId("getting-started").getByRole("link", { name: "Type the code" }).waitFor();
   const t = await text(carol);
   return !t.includes("All pending codes") && !t.includes("machine-D");
 });
 
 await step("Add a device offers the Linux and the Windows install command", async () => {
-  const add = carol.getByRole("region", { name: "Add a device" });
+  const add = carol.getByTestId("getting-started");
   await add.getByRole("tab", { name: "Linux" }).click();
   const linux = await add.getByTestId("cmdbox").innerText();
   await add.getByRole("tab", { name: "Windows" }).click();
@@ -708,16 +707,16 @@ await step("Add a device offers the Linux and the Windows install command", asyn
 const dave = await as("dave@example.org");
 await step("deny: the admin denies dave; dave sees it and a second request hits the cooldown with a readable message", async () => {
   await dave.goto(REMOTE);
-  await dave.getByRole("button", { name: "Request access" }).click();
+  await dave.getByRole("button", { name: "Ask for an account" }).click();
   await dave.getByRole("heading", { name: "Waiting for approval" }).waitFor();
   await fresh(remote, "#/admin/signups");
   await remote.locator("tr", { hasText: "dave@example.org" }).getByRole("button", { name: "Deny" }).click();
   await remote.getByText("dave@example.org denied.").waitFor();
   await dave.reload();
   await dave.getByText("Your last request was denied").waitFor();
-  await dave.getByRole("button", { name: "Request access again" }).click();
-  await dave.getByText(/You can ask again in about \d+ hours?/).waitFor();
-  return true;
+  const again = dave.getByRole("button", { name: /You can ask again (today|tomorrow) at \d/ });
+  await again.waitFor();
+  return await again.isDisabled();
 });
 await step("sign-up filter shows decided requests (denied / approved)", async () => {
   await remote.getByLabel("Filter requests").selectOption("denied");
@@ -901,6 +900,7 @@ await step("admin merges Bob into the main account; Bob's profile and key move o
 await step("web Account page: two keys, which devices hold them and which lack them", async () => {
   await fresh(remote, "#/account");
   await remote.getByRole("heading", { name: "Account", level: 1 }).waitFor();
+  await remote.getByTestId("key-details").evaluate((el) => (el.open = true));
   const rows = remote.locator('section[aria-label="Encryption keys"] tbody tr');
   await rows.first().waitFor();
   const t = await text(remote);
@@ -919,6 +919,7 @@ await step("local Account page: two keys; this computer lacks Bob's key", async 
   await local.goto(LOCAL.split("#")[0]);
   await local.evaluate(() => (location.hash = "#/account"));
   await local.getByRole("heading", { name: "Account", level: 1 }).waitFor();
+  await local.getByTestId("key-details").evaluate((el) => (el.open = true));
   const rows = local.locator('section[aria-label="Encryption keys"] tbody tr');
   await rows.first().waitFor();
   await local.getByText("This computer lacks it").first().waitFor();
@@ -945,13 +946,13 @@ const shareDlg = async (name) => {
   const card = local.locator(".card", { hasText: name }).filter({ has: local.getByRole("button", { name: /Share key/ }) }).first();
   await card.getByRole("button", { name: /Share key/ }).click();
   const dlg = local.getByRole("dialog");
-  await dlg.getByLabel(/Key fingerprint shown on/).fill(fileFp(name === "machine-F" ? E.GUI_HOMEF : name === "machine-C" ? E.GUI_HOMEC : E.GUI_HOMED));
+  await dlg.getByLabel(/Code shown on/).fill(fileFp(name === "machine-F" ? E.GUI_HOMEF : name === "machine-C" ? E.GUI_HOMEC : E.GUI_HOMED));
   return dlg;
 };
 await step("Share key to machine-F (missing 1 key B holds): result shows what was shared", async () => {
   const dlg = await shareDlg("machine-F");
   await dlg.getByRole("button", { name: "Share key", exact: true }).click();
-  await local.getByText("machine-F can now decrypt your profiles").first().waitFor();
+  await local.getByText("The key was sent to machine-F").first().waitFor();
   const t = await text(local);
   return t.includes("Shared:") && !t.includes("Skipped");
 });
@@ -990,6 +991,7 @@ await step("machine-F (which holds Bob's key) shares it to B; the locked profile
 await step("local Account page afterwards: this computer has both keys, no warning", async () => {
   await local.evaluate(() => (location.hash = "#/account"));
   await local.getByRole("heading", { name: "Account", level: 1 }).waitFor();
+  await local.getByTestId("key-details").evaluate((el) => (el.open = true));
   await local.locator('section[aria-label="Encryption keys"] tbody tr').first().waitFor();
   await local.getByText("This computer has it").nth(1).waitFor();
   const t = await text(local);
