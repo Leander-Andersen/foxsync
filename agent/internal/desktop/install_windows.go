@@ -74,6 +74,64 @@ func ensureApps(exe string) error {
 	return nil
 }
 
+// The foxsync:// link of this account (DESIGN section 102.5). It wins over the one an MSI registers for the computer.
+const linkKeyPath = `Software\Classes\foxsync`
+
+// registerLink writes the link's entry: always (install-desktop) or only when this account has none.
+func registerLink(exe string, always bool) error {
+	if !runKeyAllowed() {
+		return nil
+	}
+	if !always && linkCommand() != "" {
+		return nil
+	}
+	gui := platform.BackgroundExe(platform.ConsoleExeFor(exe))
+	for _, v := range []struct{ key, name, value string }{
+		{linkKeyPath, "", "URL:foxsync"},
+		{linkKeyPath, "URL Protocol", ""},
+		{linkKeyPath + `\DefaultIcon`, "", filepath.Join(filepath.Dir(gui), "foxsync.ico")},
+		{linkKeyPath + `\shell\open\command`, "", LinkCommandFor(gui)},
+	} {
+		k, _, err := registry.CreateKey(registry.CURRENT_USER, v.key, registry.SET_VALUE)
+		if err != nil {
+			return err
+		}
+		err = k.SetStringValue(v.name, v.value)
+		k.Close()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// linkCommand is what this account's link entry runs ("" none).
+func linkCommand() string {
+	k, err := registry.OpenKey(registry.CURRENT_USER, linkKeyPath+`\shell\open\command`, registry.QUERY_VALUE)
+	if err != nil {
+		return ""
+	}
+	defer k.Close()
+	v, _, _ := k.GetStringValue("")
+	return v
+}
+
+// removeLink takes the link's entry away when it runs a program in this folder.
+func removeLink(dir string, dry bool) (bool, error) {
+	if !commandIn(linkCommand(), dir) {
+		return false, nil
+	}
+	if dry {
+		return true, nil
+	}
+	for _, k := range []string{`\shell\open\command`, `\shell\open`, `\shell`, `\DefaultIcon`, ""} {
+		if err := registry.DeleteKey(registry.CURRENT_USER, linkKeyPath+k); err != nil && !errors.Is(err, registry.ErrNotExist) {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 // RemoveInstall removes what the installer registered besides the login entry: the Apps entry, the Start Menu shortcut
 // and the program folder in this user's PATH.
 func RemoveInstall(_ paths.Env, exe string, dry bool) ([]string, error) {
@@ -105,6 +163,11 @@ func RemoveInstall(_ paths.Env, exe string, dry bool) ([]string, error) {
 				done = append(done, "removed "+lnk)
 			}
 		}
+	}
+	if removed, err := removeLink(filepath.Dir(exe), dry); err != nil {
+		errs = append(errs, err)
+	} else if removed {
+		done = append(done, "removed the foxsync:// link")
 	}
 	if changed, err := removeFromPath(filepath.Dir(exe), dry); err != nil {
 		errs = append(errs, err)

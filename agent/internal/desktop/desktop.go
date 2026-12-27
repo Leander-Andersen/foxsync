@@ -5,6 +5,7 @@ package desktop
 
 import (
 	"embed"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -100,6 +101,82 @@ X-GNOME-Autostart-enabled=true
 `, execQuote(exe))
 }
 
+// The foxsync:// link (DESIGN section 102.5) is an entry of its own, not shown in the menu: it takes exactly the link.
+const (
+	linkEntry = "foxsync-link.desktop"
+	linkType  = "x-scheme-handler/foxsync"
+)
+
+func linkEntryPath(env paths.Env) string {
+	return filepath.Join(dataHome(env), "applications", linkEntry)
+}
+
+// LinkEntryText is the entry that opens foxsync:// links.
+func LinkEntryText(exe string) string {
+	return fmt.Sprintf(`[Desktop Entry]
+Type=Application
+Version=1.0
+Name=foxsync
+Exec=%s link %%u
+Icon=foxsync
+Terminal=false
+NoDisplay=true
+MimeType=%s;
+`, execQuote(exe), linkType)
+}
+
+// setLinkDefault makes our entry the program for the link type, unless the person's list names one already (on), or takes
+// out the line that names ours (off). Everything else in the file stays as it is.
+func setLinkDefault(env paths.Env, on bool) error {
+	p := filepath.Join(env.XDGConfig, "mimeapps.list")
+	b, err := os.ReadFile(p)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	next := withLinkDefault(string(b), on)
+	if next == string(b) {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
+	return fsutil.WriteFileAtomic(p, []byte(next), 0o644)
+}
+
+func withLinkDefault(list string, on bool) string {
+	const section, ours = "[Default Applications]", linkType + "=" + linkEntry
+	lines := strings.Split(list, "\n")
+	at, in := -1, false
+	for i := 0; i < len(lines); i++ {
+		l := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(l, "[") {
+			if in = l == section; in {
+				at = i
+			}
+			continue
+		}
+		if !in {
+			continue
+		}
+		if !on && strings.TrimSuffix(l, ";") == ours {
+			return strings.Join(append(lines[:i:i], lines[i+1:]...), "\n")
+		}
+		if on && strings.HasPrefix(l, linkType+"=") {
+			return list
+		}
+	}
+	switch {
+	case !on:
+		return list
+	case at >= 0:
+		return strings.Join(append(lines[:at+1:at+1], append([]string{ours}, lines[at+1:]...)...), "\n")
+	}
+	if list != "" && !strings.HasSuffix(list, "\n") {
+		list += "\n"
+	}
+	return list + section + "\n" + ours + "\n"
+}
+
 func checkExe(exe string) error {
 	if !filepath.IsAbs(exe) || strings.ContainsAny(exe, "\n\r\x00") {
 		return fmt.Errorf("unsuitable executable path %q", exe)
@@ -115,7 +192,7 @@ func Install(env paths.Env, exe string, dry bool) ([]string, error) {
 	if runtime.GOOS == "windows" {
 		done, err := installLogin(env, exe, dry)
 		if err == nil && !dry {
-			err = ensureApps(exe)
+			err = errors.Join(ensureApps(exe), registerLink(exe, true))
 		}
 		return done, err
 	}
@@ -139,6 +216,14 @@ func Install(env paths.Env, exe string, dry bool) ([]string, error) {
 			return done, err
 		}
 	}
+	if err := write(linkEntryPath(env), []byte(LinkEntryText(exe))); err != nil {
+		return done, err
+	}
+	if !dry {
+		if err := setLinkDefault(env, true); err != nil {
+			return done, err
+		}
+	}
 	if err := write(appEntryPath(env), []byte(AppEntryText(exe))); err != nil {
 		return done, err
 	}
@@ -157,7 +242,8 @@ func Ensure(env paths.Env, exe string, optedOut bool) ([]string, error) {
 		return nil, nil
 	}
 	if runtime.GOOS == "windows" {
-		if err := ensureApps(exe); err != nil { // an update changes the version shown there
+		// an update changes the version shown there, and the first one that knows the link registers it
+		if err := errors.Join(ensureApps(exe), registerLink(exe, false)); err != nil {
 			return nil, err
 		}
 		if loginEntryExists(env) {
@@ -166,7 +252,17 @@ func Ensure(env paths.Env, exe string, optedOut bool) ([]string, error) {
 		return Install(env, exe, false)
 	}
 	if _, err := os.Lstat(appEntryPath(env)); err == nil {
-		return nil, nil
+		if _, err := os.Lstat(linkEntryPath(env)); err == nil {
+			return nil, nil
+		}
+		// installed by a version that did not know the link: only that is added, a hand-edited menu entry stays
+		if err := checkExe(exe); err != nil {
+			return nil, err
+		}
+		if err := fsutil.WriteFileAtomic(linkEntryPath(env), []byte(LinkEntryText(exe)), 0o644); err != nil {
+			return nil, err
+		}
+		return []string{linkEntryPath(env)}, setLinkDefault(env, true)
 	}
 	return Install(env, exe, false)
 }
@@ -177,7 +273,12 @@ func Remove(env paths.Env, dry bool) ([]string, error) {
 		return removeLogin(env, dry)
 	}
 	var done []string
-	targets := []string{appEntryPath(env), trayAutostartPath(env)}
+	targets := []string{appEntryPath(env), trayAutostartPath(env), linkEntryPath(env)}
+	if !dry {
+		if err := setLinkDefault(env, false); err != nil {
+			return done, err
+		}
+	}
 	for _, f := range iconFiles(env) {
 		targets = append(targets, f.dst)
 	}

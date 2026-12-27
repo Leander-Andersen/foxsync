@@ -15,3 +15,6 @@ func RemoveInstall(paths.Env, string, bool) ([]string, error) { return nil, nil 
 
 // AddInstall: on this system install-desktop writes everything there is.
 func AddInstall(string) error { return nil }
+
+// registerLink: the link is written with the desktop entries (desktop.go).
+func registerLink(string, bool) error { return nil }
