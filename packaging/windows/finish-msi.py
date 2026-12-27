@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""What wixl cannot do, done to the finished MSI (DESIGN section 102.3). Used by agent/scripts/installers.sh.
+
+  python3 -I finish-msi.py <file.msi> <build order> <unix time>
+
+1. SERVER into SecureCustomProperties: wixl ignores Secure="yes", and without it the address is lost when an ordinary
+   person installs with an administrator's password.
+2. A launch condition that refuses an older build of the same x.y.z (Windows Installer sees them as the same version).
+3. The old version is removed after the new one is in place, so no file goes missing in an upgrade.
+4. The same input gives the same file: the package code comes from the content, the times from <unix time>.
+"""
+import hashlib, struct, subprocess, sys, uuid
+
+END = 0xFFFFFFFE
+
+
+def msi(*args):
+    subprocess.run(["msibuild", *args], check=True)
+
+
+def query(path, sql):
+    msi(path, "-q", sql)
+
+
+def prop(path, name):
+    out = subprocess.run(["msiinfo", "export", path, "Property"], check=True, capture_output=True, text=True).stdout
+    for line in out.splitlines()[3:]:
+        k, _, v = line.partition("\t")
+        if k == name:
+            return v
+    return ""
+
+
+def summary_times(data):
+    """File offsets of the 8 bytes of every time in the summary information stream of an OLE compound file."""
+    u16 = lambda o: struct.unpack_from("<H", data, o)[0]
+    u32 = lambda o: struct.unpack_from("<I", data, o)[0]
+    size, mini, cutoff = 1 << u16(0x1E), 1 << u16(0x20), u32(0x38)
+    sector = lambda n: (n + 1) * size
+    difat = [u32(0x4C + 4 * i) for i in range(109)]
+    nxt = u32(0x44)
+    while nxt < END - 1:
+        difat += [u32(sector(nxt) + 4 * i) for i in range(size // 4 - 1)]
+        nxt = u32(sector(nxt) + size - 4)
+    fat = [u32(sector(s) + 4 * i) for s in difat[: u32(0x2C)] for i in range(size // 4)]
+
+    def chain(start, table):
+        out = []
+        while start != END:
+            out.append(start)
+            start = table[start]
+            if len(out) > len(table):
+                raise ValueError("broken chain")
+        return out
+
+    entries = [sector(s) + 128 * i for s in chain(u32(0x30), fat) for i in range(size // 128)]
+    name = lambda e: data[e : e + max(u16(e + 64) - 2, 0)].decode("utf-16-le", "replace")
+    stream = next(e for e in entries if name(e) == "\x05SummaryInformation")
+    start, length = u32(stream + 116), u32(stream + 120)
+    if length < cutoff:  # in the mini stream, which is the root entry's content
+        minifat = [u32(sector(s) + 4 * i) for s in chain(u32(0x3C), fat) for i in range(size // 4)]
+        root = chain(u32(entries[0] + 116), fat)
+        where = []
+        for m in chain(start, minifat):
+            at = m * mini
+            base = sector(root[at // size]) + at % size
+            where += range(base, base + mini)
+    else:
+        where = [o for s in chain(start, fat) for o in range(sector(s), sector(s) + size)]
+    where = where[:length]
+    s = bytes(data[o] for o in where)
+    section = struct.unpack_from("<I", s, 44)[0]
+    found = []
+    for i in range(struct.unpack_from("<I", s, section + 4)[0]):
+        at = section + struct.unpack_from("<I", s, section + 8 + 8 * i + 4)[0]
+        if struct.unpack_from("<I", s, at)[0] == 0x40:  # VT_FILETIME
+            found.append([where[at + 4 + k] for k in range(8)])
+    return found
+
+
+def set_times(path, epoch):
+    data = bytearray(open(path, "rb").read())
+    times = summary_times(data)
+    if len(times) < 2:
+        raise ValueError("the summary information has no creation and save time")
+    for offsets in times:
+        for o, b in zip(offsets, struct.pack("<Q", (epoch + 11644473600) * 10_000_000)):
+            data[o] = b
+    open(path, "wb").write(data)
+    return data
+
+
+def main():
+    path, order, epoch = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+    secure = [p for p in prop(path, "SecureCustomProperties").split(";") if p and p != "SERVER"]
+    query(path, "UPDATE `Property` SET `Value`='%s' WHERE `Property`='SecureCustomProperties'" % ";".join(["SERVER", *secure]))
+    query(path, "INSERT INTO `LaunchCondition` (`Condition`, `Description`) VALUES "
+                "('Installed OR NOT SAVEDBUILD OR SAVEDBUILD <= %d', 'A newer foxsync is already installed.')" % order)
+    query(path, "UPDATE `InstallExecuteSequence` SET `Sequence`=6601 WHERE `Action`='RemoveExistingProducts'")
+    stamp = lambda code: msi(path, "-s", "foxsync", "foxsync", "x64;1033", "{%s}" % code)
+    stamp(str(uuid.UUID(int=0)))
+    digest = hashlib.sha256(set_times(path, epoch)).hexdigest()
+    stamp(str(uuid.uuid5(uuid.NAMESPACE_URL, "foxsync-package:" + digest)).upper())
+    set_times(path, epoch)
+
+
+if __name__ == "__main__":
+    main()

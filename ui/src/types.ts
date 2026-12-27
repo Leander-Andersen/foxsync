@@ -262,6 +262,8 @@ export interface OnboardInfo {
 export interface SetupState {
   stage: SetupStage;
   server: string;
+  /** an administrator set the address (absent: no) */
+  server_fixed?: boolean;
   enrolled: boolean;
   device_name: string;
   /** a new approval was asked for and the earlier one still works */

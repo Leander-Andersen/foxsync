@@ -14,6 +14,9 @@
 #                                          legacy=1 also replaces agent/manifest.json (what 0.10.x agents fetch);
 #                                          the manifest lists stand-in Windows programs too, and the Linux-only
 #                                          manifest-linux.json is published (not with REL_NO_LINUX_MANIFEST=1)
+#   rel_tree <dir> <tag...>                a copy of this working tree that trusts the throwaway key, committed, with
+#                                          those release tags: release.sh itself can run in it
+#   rel_release <tree> <version> [args]    release.sh of that tree, signed with the throwaway key
 #   rel_policy_sig                         prints the base64 signature of policy/default.json (via sign-policy.sh)
 #   rel_worker                             restart the scratch worker (state kept) with both variables
 : "${AGENT:?}" "${SCR:?}" "${H:?}"
@@ -51,6 +54,25 @@ rel_publish() { # <version> <binary> [min_version] [legacy]
     puts+=(agent/manifest.json.sig "$d/manifest-linux.json.sig" text/plain agent/manifest.json "$d/manifest-linux.json" application/json)
   fi
   node "$H/r2put.mjs" "$AGENT/../worker" "$FOXSYNC_E2E_WRANGLER_STATE" "${puts[@]}" >"$RELD/r2put.log" 2>&1 || { echo "R2 upload of $v failed"; cat "$RELD/r2put.log"; return 1; }
+}
+
+rel_tree() { # <dir> <tag...>
+  local dir=$1 repo t; shift
+  repo="$(cd "$AGENT/.." && pwd)"
+  mkdir -p "$dir" || return 1
+  (cd "$repo" && git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf -) | tar -x -C "$dir" || return 1
+  cp "$RELD/pub.pem" "$dir/agent/internal/release/pubkey.pem"
+  ln -s "$repo/worker/node_modules" "$dir/worker/node_modules"
+  (cd "$dir" && git init -q && git add -A && git -c user.name=test -c user.email=test@example.org commit -qm test) || return 1
+  for t in "$@"; do git -C "$dir" tag "$t" || return 1; done
+}
+
+rel_release() { # <tree> <version> [args]
+  local tree=$1; shift
+  # never release.sh's own default: that is the owner's key
+  [ -s "$RELD/sign.pem" ] || { echo "no throwaway key: rel_init first" >&2; return 1; }
+  FOXSYNC_SIGNING_KEY="$RELD/sign.pem" FOXSYNC_DIST="$tree/agent/dist" FOXSYNC_BUCKET="${FOXSYNC_BUCKET:-foxsync-blobs}" \
+    bash "$tree/agent/scripts/release.sh" "$@" --skip-ui
 }
 
 rel_policy_sig() {

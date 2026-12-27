@@ -101,6 +101,8 @@ func (s *State) UpdateSetup(fn func(*Setup)) (*Setup, error) {
 type UISession struct {
 	URL string `json:"url"` // http://127.0.0.1:<port>/#t=<token>
 	PID int    `json:"pid"`
+	// Starter: the server is the computer-wide program's, which only installs (DESIGN section 102.4).
+	Starter bool `json:"starter,omitempty"`
 }
 
 const uiSessionFile = "ui-session.json"

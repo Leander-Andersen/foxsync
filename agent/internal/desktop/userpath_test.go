@@ -21,3 +21,20 @@ func TestWithoutDir(t *testing.T) {
 		}
 	}
 }
+
+func TestWithDir(t *testing.T) {
+	const dir = `C:\Users\Alice\AppData\Local\foxsync`
+	expand := func(s string) string { return strings.ReplaceAll(s, "%LOCALAPPDATA%", `C:\Users\Alice\AppData\Local`) }
+	for list, want := range map[string]string{
+		"":                        dir,
+		`C:\a`:                    `C:\a;` + dir,
+		`C:\a;`:                   `C:\a;` + dir,
+		`%X%\bin;C:\a`:            `%X%\bin;C:\a;` + dir,
+		`%LOCALAPPDATA%\FOXSYNC\`: `%LOCALAPPDATA%\FOXSYNC\`,
+		`C:\a;` + dir + `;C:\b`:   `C:\a;` + dir + `;C:\b`,
+	} {
+		if got := withDir(list, dir, expand); got != want {
+			t.Errorf("%q: %q, want %q", list, got, want)
+		}
+	}
+}
