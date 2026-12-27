@@ -62,6 +62,8 @@ def main():
     ap.add_argument("folders", nargs="+", metavar="release")
     ap.add_argument("--over", help="release folder of an older foxsync (manifest.json, .sig, the Windows programs): "
                                    "the account has that one, connected, BEFORE the first MSI install")
+    ap.add_argument("--real-key", action="store_true", help="--over is a released version, signed with the release key: it is "
+                                                         "not updated (nothing here can sign for it)")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--minutes", type=int, default=30)
     a = ap.parse_args()
@@ -79,6 +81,7 @@ def main():
         if a.over:
             with open(os.path.join(a.over, "manifest.json"), encoding="utf-8") as f:
                 expected["own"] = json.load(f)["version"]
+            expected["real"] = a.real_key
         if a.dry_run:
             print(json.dumps(expected, indent=1))
             return 0

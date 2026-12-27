@@ -120,14 +120,14 @@ $run.GetValueNames() | Where-Object { $_ -like 'foxsync*' } | ForEach-Object { $
         L = self.L
         return not any((os.path.exists(L.DIR), os.path.exists(L.DATA), L.reg(L.RUNKEY, "foxsync tray"), L.task_xml()))
 
-    def server_up(self, folder):
+    def server_up(self, folder, real=False):
         L = self.L
         os.makedirs(L.RUN)
         key = os.path.join(folder, "sign.pem")   # beside the releases, or one up for the own/ folder
         shutil.copy(key if os.path.exists(key) else os.path.join(os.path.dirname(folder), "sign.pem"), L.RUN + r"\sign.pem")
         rc, out = L.sh([L.OPENSSL, "pkey", "-in", L.RUN + r"\sign.pem", "-pubout", "-out", L.RUN + r"\pub.pem"])
         assert rc == 0, out
-        self.worker, state, _ = L.start_worker(test_key=True)
+        self.worker, state, _ = L.start_worker(test_key=not real)   # real: a released version, signed with the release key
         if not L.until(90, L.up):
             return False
         self.state = state
@@ -485,7 +485,7 @@ def run_over(w, folder, watch=180):
         return 2
     theirs, since = w.others(), int(time.time())
     try:
-        if not check("local test server up, serving %s" % old, w.server_up(os.path.join(folder, "own"))):
+        if not check("local test server up, serving %s" % old, w.server_up(os.path.join(folder, "own"), e.get("real", False))):
             return 1
         err = w.account_install()
         if not check("this account installs foxsync %s and connects it" % old, not err, err):
@@ -541,10 +541,12 @@ def run_over(w, folder, watch=180):
         check("the registry has that address", w.machine(e["upgrade_code"])["values"].get("ServerUrl") == OTHER)
         kept("another SERVER")
 
-        w.publish(folder)
-        time.sleep(31)   # the Worker keeps the list of releases for 30 s
-        now, out = w.own_update()
-        if check("the own copy updates itself to %s" % last["version"], now == last["version"], "%s %s" % (now, out)):
+        now, out = None, ""
+        if not e.get("real"):   # a released program takes no update signed with the throwaway key
+            w.publish(folder)
+            time.sleep(31)   # the Worker keeps the list of releases for 30 s
+            now, out = w.own_update()
+        if not e.get("real") and check("the own copy updates itself to %s" % last["version"], now == last["version"], "%s %s" % (now, out)):
             updated.append(True)
             time.sleep(5)
             w.start_background()
