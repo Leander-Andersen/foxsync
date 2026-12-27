@@ -20,6 +20,10 @@ WATCH = 300   # seconds, as for an update
 LINKKEY = r"Software\Classes\foxsync"
 TITLE = "Install foxsync"
 IDINSTALL, IDCANCEL, IDHEADING, IDADDRESS, IDNOTE, IDPROGRESS, IDOPEN = 1, 2, 100, 102, 103, 104, 105
+IDDOMAIN, DM_GETDEFID = 106, 0x0400
+_probe = importlib.util.spec_from_file_location("dllprobe", os.path.join(os.path.dirname(os.path.abspath(__file__)), "dllprobe.py"))
+P = importlib.util.module_from_spec(_probe)
+_probe.loader.exec_module(P)
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 user32.GetDlgItem.restype = wintypes.HWND
 user32.GetDlgItem.argtypes = [wintypes.HWND, ctypes.c_int]
@@ -139,11 +143,16 @@ def links():
     for link, route, what in (("foxsync://connect/sync.example.org", "go=/connect-to?server=sync.example.org", "a good link opens the question"),
                               ('foxsync://connect/sync.example.org" --unlink "', "go=/connect-to?bad=1", "a link with quotes is refused"),
                               ("foxsync://connect/localhost", "go=/connect-to?bad=1", "a link to this computer is refused")):
+        time.sleep(6)   # a link soon after another is dropped
         p = subprocess.run(command.replace("%1", link), capture_output=True, encoding="utf-8", errors="replace", env=L.ENV,
                            stdin=subprocess.DEVNULL, timeout=60)   # the command line as Windows builds it
         check("the registered command: " + what, p.returncode == 0 and route in p.stdout, p.stdout + p.stderr)
     with open(L.DATA + r"\config.json", "rb") as f:
         check("no link changed the settings", f.read() == config)
+    rc, o = L.sh([L.EXE, "uninstall-desktop"])
+    check("uninstall-desktop takes the link away too", rc == 0 and L.reg(LINKKEY, "URL Protocol") is None, o)
+    rc, o = L.sh([L.EXE, "install-desktop"])
+    check("install-desktop brings it back", rc == 0 and L.reg(LINKKEY, "URL Protocol") is not None, o)
 
 
 def starter(before_copy):
@@ -162,6 +171,26 @@ def starter(before_copy):
         if w:
             click(w, IDCANCEL)
         check("...and Cancel leaves nothing", ended(p) and not os.path.exists(L.DIR), os.path.exists(L.DIR))
+        link_window(d + r"\foxsyncw.exe")
+
+
+def link_window(program):
+    """A link on a computer-wide program without an own copy: the window says that a website asks, and Enter cancels."""
+    host = "foxsync.company.example.org." + "login-session-secure." * 6 + "evil.example"
+    p = subprocess.Popen([program, "link", "foxsync://connect/" + host], env=L.ENV, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    w = L.until(20, lambda: [h for h, pid in windows_of_setup() if pid == p.pid])
+    if not check("a link opens a window", bool(w), windows_of_setup()):
+        p.kill()
+        return
+    w = w[0]
+    shown = text(w, IDADDRESS)
+    check("it says that a website asks", "website" in text(w, IDHEADING) and "administrator" not in text(w, IDNOTE), (text(w, IDHEADING), text(w, IDNOTE)))
+    check("it shows the whole address on several lines", shown.replace("\r", "").replace("\n", "") == host and "\n" in shown, shown)
+    check("and large whose it is", "evil.example" in text(w, IDDOMAIN), text(w, IDDOMAIN))
+    check("Cancel is the default button", user32.SendMessageW(w, DM_GETDEFID, 0, None) & 0xffff == IDCANCEL)
+    user32.PostMessageW(w, 0x0100, 0x0D, 0)   # Enter
+    check("Enter installs nothing", ended(p) and not os.path.exists(L.DIR), os.path.exists(L.DIR))
 
 
 def main():
@@ -195,6 +224,10 @@ def main():
             f.write("[ZoneTransfer]\r\nZoneId=3\r\n")
         note("release %s, %s; sha256 %s" % (version, "built for this run" if ours else "signed files", L.sha(program)))
         scan(program, began)
+
+        print("== DLLs beside the setup file", flush=True)
+        loaded, count = P.probe(downloads, os.path.basename(program), L.ENV)
+        check("the setup window loads no DLL from the folder it is in (%d modules)" % count, count > 0 and not loaded, loaded)
 
         print("== the window, before anything is installed", flush=True)
         looking(program, downloads)
