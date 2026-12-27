@@ -40,7 +40,7 @@ export function Device({ id }: { id: string }) {
           </>
         }
       >
-        {d.revoked_at ? <Pill level="neutral">Revoked</Pill> : stale ? <Pill level="warn">Not seen for {STALE_DAYS}+ days</Pill> : <span class="muted small">Active</span>}
+        {d.blocked ? <Pill level="bad">Blocked by an administrator</Pill> : d.revoked_at ? <Pill level="neutral">Revoked</Pill> : stale ? <Pill level="warn">Not seen for {STALE_DAYS}+ days</Pill> : <span class="muted small">Active</span>}
         <RefreshBar onRefresh={() => refresh()} loading={loading} updatedAt={updatedAt} />
         {backend.canAdmin && !d.revoked_at && (
           <button class="btn danger" data-testid="device-revoke" onClick={() => setRevoking(true)}>

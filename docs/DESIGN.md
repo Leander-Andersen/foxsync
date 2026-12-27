@@ -105,3 +105,4 @@ free number, its own file and a line here.
 - 94: [Overview: closed profile cards](design/94-overview-cards.md)
 - 96: [Accounts, sign-up requests and the audit log with many people](design/96-accounts-and-audit-log.md)
 - 98: [Mail (SMTP)](design/98-mail.md)
+- 99: [All computers, and blocking one of them](design/99-devices-and-blocking.md)

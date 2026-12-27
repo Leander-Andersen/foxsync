@@ -182,7 +182,8 @@ export async function overview(env: Env, accountId: string, full: boolean, agent
   )
     .bind(accountId),
     env.DB.prepare(
-    `SELECT id, name, pubkey, created_at, last_seen_at, last_sync_at, revoked_at, agent_version, agent_version_at FROM devices
+    `SELECT id, name, pubkey, created_at, last_seen_at, last_sync_at, revoked_at, agent_version, agent_version_at,
+            EXISTS (SELECT 1 FROM hardware_blocks b WHERE b.device_id = devices.id) AS blocked FROM devices
       WHERE account_id = ?1 ${full ? "" : "AND revoked_at IS NULL"} ORDER BY created_at DESC LIMIT 500`,
   )
     .bind(accountId),
@@ -210,7 +211,7 @@ export async function overview(env: Env, accountId: string, full: boolean, agent
   const profs = profs0.filter((p) => !hidden.has(p.id));
   const heads = ((rHeads?.results ?? []) as { profile_id: string; layer: string; head: string; created_at: number | null; size: number | null; updated_at: number; device_id: string | null; device_name: string | null }[]).filter((h) => !hidden.has(h.profile_id));
   const counts = ((rCounts?.results ?? []) as { profile_id: string; layer: string; n: number }[]).filter((c) => !hidden.has(c.profile_id));
-  const devs = (rDevs?.results ?? []) as { id: string; name: string; pubkey: string; created_at: number; last_seen_at: number | null; last_sync_at: number | null; revoked_at: number | null; agent_version: string | null; agent_version_at: number | null }[];
+  const devs = (rDevs?.results ?? []) as { id: string; name: string; pubkey: string; created_at: number; last_seen_at: number | null; last_sync_at: number | null; revoked_at: number | null; agent_version: string | null; agent_version_at: number | null; blocked: number }[];
   const dkeys = (rDkeys?.results ?? []) as { device_id: string; key_id: string }[];
   const vars = ((rVars?.results ?? []) as Record<string, any>[]).filter((v) => !hidden.has(v.profile_id as string));
   const akeys = (rAkeys?.results ?? []) as { key_id: string }[];
@@ -328,6 +329,7 @@ export async function overview(env: Env, accountId: string, full: boolean, agent
         revoked_at: d.revoked_at,
         agent_version: d.agent_version,
         agent_version_at: d.agent_version_at,
+        blocked: d.blocked === 1,
         too_old_to_sync: d.revoked_at === null && agentTooOld(d.agent_version, commitFloor, legacyServed),
         key_ids,
         has_wrapped_key: key_ids.length > 0,

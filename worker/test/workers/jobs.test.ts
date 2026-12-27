@@ -8,6 +8,8 @@ import { baseEnv } from "./helpers";
 
 const q = (sql: string, ...v: unknown[]) => env.DB.prepare(sql).bind(...v);
 
+const names = JOBS.map((j) => j.name); // before the tests put their own in
+
 afterEach(() => {
   JOBS.length = 0;
   vi.restoreAllMocks();
@@ -39,8 +41,8 @@ describe("scheduled()", () => {
 });
 
 describe("runJobs", () => {
-  it("has no job yet", () => {
-    expect(JOBS).toEqual([]);
+  it("lists its jobs", () => {
+    expect(names).toEqual(["old hardware ids"]);
   });
   it("runs each in order with its deadline, also after one that fails", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});

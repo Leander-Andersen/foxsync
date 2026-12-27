@@ -1,6 +1,7 @@
 // Background work that does not wait for the nightly run: the cron JOBS_CRON calls runJobs and nothing else.
 // A job first looks at one indexed row and returns at once when nothing waits, works until `until` at the latest, and
 // takes a lease on what it works on, so that a page driving the same job cannot run it twice.
+import { purgeOldHardwareDaily } from "./hardware";
 import { step } from "./util";
 
 /** The two crons of wrangler.toml (test/node/crons.test.ts holds them together). */
@@ -16,7 +17,9 @@ export interface Job {
 }
 
 /** One line per job (account deletions, the mail queue, the login list). */
-export const JOBS: Job[] = [];
+export const JOBS: Job[] = [
+  { name: "old hardware ids", run: (env) => purgeOldHardwareDaily(env) },
+];
 
 /** Every job, one after the other; a failure is logged and the jobs after it still run. */
 export async function runJobs(env: Env, jobs: Job[] = JOBS): Promise<void> {

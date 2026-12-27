@@ -7,6 +7,8 @@ import { Accounts } from "./Accounts";
 import { Admins } from "./Admins";
 import { Audit } from "./Audit";
 import { Codes } from "./Codes";
+import { DeviceDetail } from "./DeviceDetail";
+import { DeviceRefused } from "./DeviceRefused";
 import { Devices } from "./Devices";
 import { Invites } from "./Invites";
 import { Mail } from "./Mail";
@@ -38,7 +40,7 @@ const MENU: { heading: string; items: Item[] }[] = [
   {
     heading: "Computers",
     items: [
-      { page: "devices", label: "Devices", hidden: true },
+      { page: "devices", label: "Devices" },
       { page: "enrollments", label: "Pending codes" },
       { page: "updates", label: "Updates" },
     ],
@@ -149,7 +151,7 @@ function View({ page, id }: { page: string; id: string | undefined }) {
     case "admins":
       return <Admins />;
     case "devices":
-      return <Devices />;
+      return id === "refused" ? <DeviceRefused /> : id ? <DeviceDetail id={id} /> : <Devices />;
     case "enrollments":
       return <Codes />;
     case "updates":
