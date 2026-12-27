@@ -3,7 +3,11 @@ package main
 import (
 	"bytes"
 	"debug/pe"
+	"encoding/xml"
+	"errors"
+	"io"
 	"maps"
+	"strings"
 	"testing"
 	"unicode/utf16"
 )
@@ -62,17 +66,20 @@ func TestResource(t *testing.T) {
 		if err != nil || n != c.numbers {
 			t.Fatalf("%s: %v %v", c.version, n, err)
 		}
-		f, err := pe.NewFile(bytes.NewReader(object(versionInfo(c.version, n))))
+		f, err := pe.NewFile(bytes.NewReader(object(resources(c.version, n))))
 		if err != nil {
 			t.Fatal(err)
 		}
 		s := f.Section(".rsrc")
-		if f.Machine != pe.IMAGE_FILE_MACHINE_AMD64 || s == nil || len(s.Relocs) != 1 {
-			t.Fatal("not an amd64 object with one relocated .rsrc section")
+		if f.Machine != pe.IMAGE_FILE_MACHINE_AMD64 || s == nil || len(s.Relocs) != 2 {
+			t.Fatal("not an amd64 object with two relocated resources")
 		}
 		data, err := s.Data()
 		if err != nil {
 			t.Fatal(err)
+		}
+		if got := resourceAt(data, int(s.Relocs[1].VirtualAddress), 24); string(got) != manifest {
+			t.Fatalf("manifest: %q", got)
 		}
 		entry := int(s.Relocs[0].VirtualAddress)
 		start, size := int(le.Uint32(data[entry:])), int(le.Uint32(data[entry+4:]))
@@ -101,5 +108,38 @@ func TestMalformedVersion(t *testing.T) {
 		if n, err := numeric(v); err == nil {
 			t.Errorf("%q accepted as %v", v, n)
 		}
+	}
+}
+
+// resourceAt follows the directory of one type down to its data entry, which must be the relocated one.
+func resourceAt(data []byte, entry int, kind uint32) []byte {
+	types := int(le.Uint16(data[14:]))
+	for i := range types {
+		if le.Uint32(data[16+8*i:]) != kind {
+			continue
+		}
+		at := int(le.Uint32(data[16+8*i+4:]) &^ 0x80000000) // the name directory
+		at = int(le.Uint32(data[at+20:]) &^ 0x80000000)     // the language directory
+		at = int(le.Uint32(data[at+20:]))
+		if at != entry {
+			return nil
+		}
+		start, size := int(le.Uint32(data[at:])), int(le.Uint32(data[at+4:]))
+		return data[start : start+size]
+	}
+	return nil
+}
+
+func TestManifestAsksForNoRights(t *testing.T) {
+	d := xml.NewDecoder(strings.NewReader(manifest))
+	for {
+		if _, err := d.Token(); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !strings.Contains(manifest, `level="asInvoker"`) || strings.Contains(manifest, "requireAdministrator") {
+		t.Fatal("the programs run as the person who starts them")
 	}
 }

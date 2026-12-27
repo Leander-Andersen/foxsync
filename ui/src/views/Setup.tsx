@@ -134,18 +134,22 @@ function ServerStep({ st, reload, onBack }: { st: SetupState; reload: () => Prom
   return (
     <>
       <h2>Where is your foxsync server?</h2>
-      <p>Enter the address you were given, for example <code>https://foxsync.example.com</code>.</p>
+      {!st.server_fixed && (
+        <p>Enter the address you were given, for example <code>https://foxsync.example.com</code>.</p>
+      )}
       <label class="field">
         Server address
         <input
           class="input mono"
           value={server}
+          disabled={st.server_fixed}
           autofocus
           spellcheck={false}
           placeholder="https://foxsync.example.com"
           onInput={(e) => setServer((e.target as HTMLInputElement).value)}
           onKeyDown={(e) => e.key === "Enter" && server.trim() && !a.busy && go()}
         />
+        {st.server_fixed && <span class="small muted" data-testid="server-fixed">Set by your administrator</span>}
       </label>
       {a.error && <ErrorBox error={a.error} what="Could not use that address" />}
       {!onBack && ob.state === "error" && <Banner level="bad" title={ob.message ?? "Could not reach the server."} />}

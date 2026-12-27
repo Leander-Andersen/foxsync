@@ -63,7 +63,7 @@ export async function adoptToken(): Promise<void> {
   if (!m) return;
   const code = m[1]!;
   // `&go=/devices` opens that page (the tray's "Share key with ..." entry)
-  const go = /[#&]go=(\/[A-Za-z0-9/_-]*)/.exec(location.hash);
+  const go = /[#&]go=(\/[A-Za-z0-9/_?=.:-]*)/.exec(location.hash);
   history.replaceState(null, "", location.pathname + location.search + "#" + (go ? go[1] : "/"));
   let tok = "";
   try {
@@ -159,6 +159,14 @@ export interface Backend {
   setSettings(patch: Record<string, unknown>): Promise<SyncSettings>;
 }
 
+export interface ConnectInfo {
+  /** an administrator set the address */
+  fixed?: boolean;
+  state: "ask" | "same" | "other" | "policy" | "bad";
+  host?: string;
+  current?: string;
+  install: boolean;
+}
 export interface UninstallResult {
   done: string[];
   notes: string[];
@@ -250,6 +258,10 @@ export interface LocalBackend extends Backend {
   /** trust the key the server offered whose check code was typed (the code the sharing computer shows) */
   confirmKey(code: string): Promise<{ confirmed: string[] }>;
   setupFinish(): Promise<void>;
+  /** what the page of a foxsync:// link shows; asking changes and contacts nothing */
+  connectInfo(server: string, bad: boolean): Promise<ConnectInfo>;
+  /** where foxsync is installed for everybody only: install it for this person from the confirmed server */
+  connectInstall(server: string, onProgress?: (j: JobState) => void): Promise<void>;
   /** same as `foxsync install-service`: installs the automatic background service and starts it */
   enableBackgroundSync(): Promise<void>;
   setupRemoteProfiles(): Promise<{ id: string; name: string; family?: string; browser?: string }[]>;
@@ -448,6 +460,10 @@ export function makeLocal(): LocalBackend {
     confirmKey: (code) => p<{ confirmed: string[] }>("keys/confirm", { code }),
     async setupFinish() {
       await p("setup/finish", {});
+    },
+    connectInfo: (server, bad) => g<ConnectInfo>("connect-to?server=" + encodeURIComponent(server) + (bad ? "&bad=1" : "")),
+    async connectInstall(server, onProgress) {
+      await job("connect-to/install", { server }, onProgress);
     },
     async enableBackgroundSync() {
       await p("service/enable", {});

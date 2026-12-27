@@ -144,16 +144,43 @@ func Run(ctx context.Context, o Options) error {
 		o.EnsureEvery = testknob.Millis("FOXSYNC_TEST_ENSURE_MS", 5*time.Minute)
 	}
 	r := &runner{o: o, unlock: unlock, started: time.Now()}
+	serve(ctx, o.St, o.PollEvery, func(done func()) { systray.Run(r.onReady, done) }, systray.Quit, func() {
+		unlock()
+		os.Exit(0)
+	})
+	return nil
+}
+
+// quitWait is how long a tray that was told to quit may take before the program ends without it.
+var quitWait = 3 * time.Second
+
+// serve runs the icon until it quits by itself, ctx ends or the stop file asks for it. The stop file is watched here and
+// not by the menu: where there is no taskbar to put the icon in (a session without a desktop, a start before the taskbar)
+// the library never says it is ready and never returns, and the tray must still close when asked: giveUp ends the
+// program then. The icon stays on the calling thread, which its message loop needs.
+func serve(ctx context.Context, st *state.State, every time.Duration, run func(done func()), quit, giveUp func()) {
 	done := make(chan struct{})
 	go func() {
+		tk := time.NewTicker(every)
+		defer tk.Stop()
+		for stop := false; !stop; {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				stop = true
+			case <-tk.C:
+				stop = stopRequested(st)
+			}
+		}
+		quit()
 		select {
-		case <-ctx.Done():
-			systray.Quit()
 		case <-done:
+		case <-time.After(quitWait):
+			giveUp()
 		}
 	}()
-	systray.Run(r.onReady, func() { close(done) })
-	return nil
+	run(func() { close(done) })
 }
 
 func (r *runner) status() Status {
@@ -321,10 +348,6 @@ func (r *runner) onReady() {
 		for {
 			select {
 			case <-tk.C:
-				if stopRequested(r.o.St) {
-					systray.Quit()
-					return
-				}
 				r.checkBinary()
 				r.maybeEnsure()
 			case <-open.ClickedCh:
