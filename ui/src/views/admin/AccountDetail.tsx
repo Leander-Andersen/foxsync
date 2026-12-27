@@ -9,6 +9,7 @@ import { Banner, ConfirmDialog, Crumbs, ErrorBox, Loading, PageHead, Pill, Time,
 import { KeyId } from "../Account";
 import { AccountState } from "./Accounts";
 import { MergeDialog } from "./Merge";
+import { DeleteAccount } from "./Deletion";
 
 const adm = () => remote().admin;
 
@@ -318,6 +319,8 @@ export function AccountDetail({ id }: { id: string }) {
           </dl>
         </div>
       </section>
+
+      <DeleteAccount accountId={a.id} />
 
       {resetKey && (
         <ConfirmDialog

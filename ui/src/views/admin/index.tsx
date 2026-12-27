@@ -7,6 +7,7 @@ import { Accounts } from "./Accounts";
 import { Admins } from "./Admins";
 import { Audit } from "./Audit";
 import { Codes } from "./Codes";
+import { Deletions } from "./Deletion";
 import { Devices } from "./Devices";
 import { Invites } from "./Invites";
 import { Mail } from "./Mail";
@@ -78,7 +79,8 @@ export function Admin({ parts }: { parts: string[] }) {
   }, [old]);
   return (
     <div class="admin">
-      <AdminNav page={page} />
+      {/* the deletions belong to Accounts */}
+      <AdminNav page={page === "deletions" ? "accounts" : page} />
       <div class="admin-page">
         <View page={page} id={parts[2]} />
       </div>
@@ -142,6 +144,8 @@ function View({ page, id }: { page: string; id: string | undefined }) {
   switch (page) {
     case "accounts":
       return id ? <AccountDetail id={id} /> : <Accounts />;
+    case "deletions":
+      return <Deletions id={id} />;
     case "invites":
       return <Invites />;
     case "signups":
