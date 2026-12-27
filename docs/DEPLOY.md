@@ -337,6 +337,17 @@ To turn the module off for good, delete the `foxsync-diag` database, not only th
 nightly cleanup stops and what is stored stays. Deleted rows can be restored with D1 Time Travel for up to 30 days
 (7 on the free plan).
 
+## Server logs
+
+`worker/wrangler.toml`, `[observability]`: request logs, traces and Issues are on, for every request, without query
+strings. They are read in the Cloudflare dashboard (Workers & Pages, foxsync, Observability), or with its query API or
+MCP server and a token with the permission **Workers Observability: Read**. What is in them: [PRIVACY.md](PRIVACY.md).
+
+- **Off:** set `enabled = false` under `[observability.logs]`, `[observability.traces]` and `[observability.issues]`
+  and deploy. A change made in the dashboard is undone by the next deploy.
+- **Retention:** Cloudflare's, at most 7 days. Volume is billed by Cloudflare's observability pricing; a lower
+  `head_sampling_rate` keeps fewer requests.
+
 ## Appendix: local check without touching Cloudflare
 
 `cd agent && FOXSYNC_E2E_DIR=<scratch> FOXSYNC_BIN=$PWD/bin/foxsync bash scripts/e2e-all.sh [--quick]` runs

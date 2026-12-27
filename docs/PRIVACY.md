@@ -50,9 +50,11 @@ it follows the account's "Customer Metadata Boundary" setting, and without one C
 |---|---|---|
 | Per request (Cloudflare writes it) | time, method, web address and path, request headers, **the IP address** (in headers such as `cf-connecting-ip`), program and version (user agent), what Cloudflare knows about the connection (such as country, city and network), answer status, durations | what was sent and answered; query strings; the values of cookie and authorization headers and of headers whose name contains auth, jwt, key, secret or token |
 | Trace of a request (Cloudflare writes it) | method and path, user agent, language and encoding headers, coarse location (country, region, city, time zone, network), the database statements without their values, names of stored files (hashes and release files), addresses the server itself called | query strings, database values, contents |
-| foxsync's own line | time, event, route as a pattern (`/api/profiles/:pid`), status, short error code, foxsync version and system, the database's id of the computer and of the account, duration, for a fault the program line it happened on | names, addresses, tokens, error texts |
+| Messages of the server itself | what a background job did (counts), and for a fault its kind and the first part of its error text, at times with a database id | requests and their contents |
 
 Cloudflare also groups failures into "Issues" from these records.
+
+An error text comes from the program or the database; foxsync does not put addresses or tokens into one on purpose.
 
 The website sends no email address in a path: the administration's requests carry it in the body, which is not logged.
 The redaction of headers is Cloudflare's own and works by the header's name.

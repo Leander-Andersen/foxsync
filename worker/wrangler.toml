@@ -80,8 +80,8 @@ ACCESS_AUD = "fa4953446d2a8cc450403edf77863e2215739ba450f9982c8b7a43d9dbe340de"
 # Local dev / tests only. Never "true" in production.
 DEV_BYPASS_ACCESS = "false"
 
-# Request logs, traces and Issues in the Cloudflare dashboard; scripts/logs.py reads them (docs/DEPLOY.md, "Server logs";
-# DESIGN section 106). To switch the logs off set enabled = false below and deploy.
+# Request logs, traces and Issues in the Cloudflare dashboard (docs/DEPLOY.md, "Server logs").
+# To switch the logs off set enabled = false below and deploy.
 [observability]
 # query strings (search words, addresses in a filter) are left out of logs and traces
 redact_query_string = true
