@@ -26,6 +26,7 @@ export interface InvitesPage {
   mail_stopped: string | null;
   /** absent on an older server */
   mail_test?: "ok" | "failed" | "never";
+  mail_method?: "smtp" | "api";
   waiting: number;
   failed: number;
   /** open invitations by whether the mail got out; absent on an older server */

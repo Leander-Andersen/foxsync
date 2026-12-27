@@ -1,10 +1,16 @@
-## 98. Mail (SMTP)
+## 98. Mail (SMTP and the smtp2go API)
 
-An administrator gives the server a mail account of any provider; foxsync sends invitations through it. Website only
+An administrator gives the server a mail account of any provider (SMTP), or an smtp2go API key; foxsync sends
+invitations through it. "How to send" chooses. Website only
 (`GET`/`PUT`/`DELETE /app/api/admin/mail`, `POST .../mail/test`): a computer's token must not be able to redirect mail,
 and a password on a command line ends up in the shell history.
 
 ### Settings
+- Sender name, sender address, the limits and "Who to ask" belong to both ways. The server, port, user name and password
+  belong to SMTP, the region and API key to the API. Changing the way keeps the other's; removing removes both.
+- A secret is asked for only when there is none that may be used: the password again when server, port or user name
+  differ from those it was typed for, the key never for a change of region (it only goes to smtp2go).
+- "Who to ask" (optional, one line, 200 characters) ends the invitation: "Questions? Ask …." Empty: no line.
 - Port 465 (TLS from the start) or 587 (STARTTLS). Nothing is sent without encryption: a server that offers no STARTTLS,
   or whose offer was cut out on the way, gets neither password nor mail. Anything sent in the clear behind the answer to
   STARTTLS ends the connection.
@@ -21,6 +27,42 @@ and a password on a command line ends up in the shell history.
 `AUTH PLAIN`, else `AUTH LOGIN`. Up to 10 mails per connection. 15 seconds per answer, 60 per connection; a line over
 1,000 bytes or an answer over 50 lines ends it. Plain text, UTF-8 in base64, RFC 2047 words for subject and name. One
 function (`clean`) checks every value before a command or header is built from it.
+
+### The smtp2go API (`worker/src/mailApi.ts`)
+Both ways are one `Sender` (`smtp.ts`): a batch of mails in, one result each, reported before the next. Queue, limits,
+pauses, retries, test mail, audit lines and the state display do not know which it is; only the words differ.
+
+What it relies on (read 2026-12-27):
+- `POST /v3/email/send`, JSON `sender`, `to`, `subject`, `text_body`, `custom_headers`, `fastaccept: false`; the key in
+  `X-Smtp2go-Api-Key`. A 200 can still be a failure: `data.succeeded` and `data.failed` say
+  (https://developers.smtp2go.com/reference/send-standard-email).
+- Hosts `api.`, `us-api.`, `eu-api.`, `eu2-api.` (EEA-hosted servers only), `au-api.smtp2go.com`
+  (https://developers.smtp2go.com/docs/endpoints). The form offers these five, EU first; no other host can be named.
+- 401 no valid key, 403 and `ENDPOINT_PERMISSION_DENIED` (seen with 400) no permission, 429 too fast, 5xx theirs
+  (https://developers.smtp2go.com/docs/response-codes). Errors are `data.error_code`, `data.error` and at times
+  `field_validation_errors.fieldname`. The key needs only `/email/send`.
+- A sender must be verified, domain or single address
+  (https://developers.smtp2go.com/docs/getting-started#sender-verification). Keys can have their own rate limit ("API key
+  ratelimit exceeded"); the free plan allows 200 a day and 1,000 a month
+  (https://developers.smtp2go.com/docs/rate-limiting).
+
+Not documented there: the text of a refused sender, of a reached plan limit and of `failures`. `judge` recognises them
+by their words (without addresses); what it does not recognise fails that mail (in a 200) or counts as one try and holds
+the queue (another status). One request per mail, `redirect: manual`, 15 seconds, at most 64 KiB of answer read; nothing
+of the answer is stored or shown.
+
+| Answer | Class | Queue |
+|---|---|---|
+| 401, 403, no permission | `login` | stops |
+| sender not verified | `sender_refused` | stops |
+| address refused, `succeeded 0` | `recipient_refused` | that mail fails, the others go on |
+| 429, rate or plan limit | `limit` | held, no try lost |
+| no connection, 5xx | `refused` | held, no try lost |
+| redirect, 404 | `protocol` | held, no try lost |
+| no answer in time, anything else | `timeout`, `protocol` | that mail loses a try (it may have been taken), held |
+
+Tests use a made-up service. A local test server may send to one on `127.0.0.1` through the variable
+`MAIL_API_TEST_URL`, which is read only together with the development sign-in.
 
 ### Queue (`worker/src/mailQueue.ts`, over `invites`)
 `queued` -> `sending` (claimed by one `UPDATE ... RETURNING`, under a lease) -> `sent` or `failed`. Each server answer is
@@ -41,7 +83,8 @@ written down before the next mail starts.
 ### The page (`ui/src/views/admin/Mail.tsx`)
 One form; a saved password is never shown, only replaced. Changing server, port or user name makes the field required
 again, and a test mail can only be sent with what is saved. A stopped queue says why, with "Test and start again";
-saving also starts it. A held queue says why and when the next try is. Removing is a hold button. `agent/scripts/e2e-mail.sh` runs it against the local Worker.
+saving also starts it. A held queue says why and when the next try is. Removing is a hold button. "How to send" comes first and only the fields of the chosen way show.
+`agent/scripts/e2e-mail.sh` runs it against the local Worker.
 
 Provider help (checked 2026-12-26): Google needs an app password
 (https://support.google.com/accounts/answer/185833, https://knowledge.workspace.google.com/admin/gmail/send-email-from-a-printer-scanner-or-app);

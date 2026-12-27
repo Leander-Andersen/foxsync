@@ -3,7 +3,7 @@
 import { listConfig } from "./accessList";
 import { devBypassEnabled } from "./access";
 import { readState } from "./inviteState";
-import { mailRow } from "./mail";
+import { mailRow, secretBox } from "./mail";
 import { runMailQueue, type QueueRun, type QueuedInvite } from "./mailQueue";
 import { hasSettingsKey, keyId } from "./secretbox";
 import { HttpError } from "./util";
@@ -31,7 +31,7 @@ export async function queueStopped(env: Env): Promise<string | null> {
   if (row.queue_error !== null) return row.queue_error;
   if (!hasSettingsKey(env)) return "no_settings_key";
   try {
-    return row.password_box.split(".")[1] === (await keyId(env, "smtp")) ? null : "settings_key_changed";
+    return secretBox(row).split(".")[1] === (await keyId(env, "smtp")) ? null : "settings_key_changed";
   } catch (e) {
     if (e instanceof HttpError) return e.code;
     throw e;
@@ -41,7 +41,7 @@ export async function queueStopped(env: Env): Promise<string | null> {
 /**
  * Only the address the mail goes to is printed: a second one could be written to look like a link to another site.
  */
-export function compose(origin: string, row: QueuedInvite): { subject: string; text: string } {
+export function compose(origin: string, row: QueuedInvite, whoToAsk = ""): { subject: string; text: string } {
   const from = row.created_by.replace(/^device:/, "");
   const until = new Date(row.expires_at).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
   return {
@@ -49,7 +49,8 @@ export function compose(origin: string, row: QueuedInvite): { subject: string; t
     text:
       `${from} invites you to foxsync, which keeps your browser profiles the same on your computers.\n\n` +
       `Open ${origin}/app/ and sign in with this address:\n${row.email}\n\n` +
-      `The invitation is valid until ${until}. If you do not know the sender, ignore this mail.\n`,
+      `The invitation is valid until ${until}. If you do not know the sender, ignore this mail.\n` +
+      (whoToAsk === "" ? "" : `\nQuestions? Ask ${whoToAsk}${/[.!?]$/.test(whoToAsk) ? "" : "."}\n`),
   };
 }
 
@@ -57,7 +58,8 @@ export function compose(origin: string, row: QueuedInvite): { subject: string; t
 export async function runInviteMail(env: Env, until: number): Promise<QueueRun> {
   const { origin } = await readState(env);
   if (origin === null) return { waiting: 0, sent: 0, failed: 0, next_at: null, stopped: null };
-  const out = await runMailQueue(env, until, (row) => compose(origin, row), { waitForList: listConfig(env) !== null });
+  const whoToAsk = (await mailRow(env))?.who_to_ask ?? "";
+  const out = await runMailQueue(env, until, (row) => compose(origin, row, whoToAsk), { waitForList: listConfig(env) !== null });
   out.stopped ??= await queueStopped(env);
   if (out.stopped !== null || !(await mailReady(env))) out.next_at = null;
   return out;

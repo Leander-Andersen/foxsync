@@ -16,7 +16,7 @@ advice.
 | An address waiting to be taken off the login list | to do it | until Cloudflare answers. If the three login list secrets are removed from the server, or Cloudflare refuses the removal, it stays until an administrator removes the entry at Cloudflare and the secrets are back |
 | When a mail was handed to the mail server (the time only) | to keep the limits of the mail account | one day |
 | Lines in the audit log with the address | to see who was given access | as long as the audit log is kept |
-| The mail server's name, user name, sender, and its password (encrypted) | to send the invitations | until an administrator removes them |
+| The mail server's name, user name, sender and password (encrypted), or an smtp2go API key (encrypted); the "Who to ask" text | to send the invitations | until an administrator removes them |
 
 Deleting an account removes its invitations too.
 
@@ -31,6 +31,10 @@ of the file's rows to the server first, which answers and stores nothing.
 - **Cloudflare** holds the login list and checks each sign-in against it.
 - **The mail server the operator chose** receives each invitation: the invited address (the one the mail goes to; a
   second one is not named), the inviting administrator's address, the address of the website and the date the
-  invitation ends. The mail contains nothing secret.
+  invitation ends, and the "Who to ask" text if one is set. The mail contains nothing secret.
+- **smtp2go**, if the operator chose its API (or its SMTP server): it receives the same, over its programming interface,
+  and is then a processor of the invited addresses. It keeps its own record of the mails it sends. The operator chooses
+  the region the mail is handed to (European Union unless changed); where smtp2go stores its records is set by the
+  operator's account there, and any agreement on processing is between the operator and smtp2go.
 
 foxsync is built to keep its data at rest in the EU (DESIGN section 1; the database and file storage are created with the EU jurisdiction).
