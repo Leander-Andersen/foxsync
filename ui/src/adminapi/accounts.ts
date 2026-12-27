@@ -66,8 +66,9 @@ export interface AccountsApi {
   account(id: string): Promise<AdminAccount>;
   setDisabled(id: string, disabled: boolean): Promise<void>;
   attachEmail(id: string, email: string): Promise<void>;
-  /** what becomes of the address on the login list; a server before 0.13 does not say */
-  detachEmail(id: string, email: string): Promise<{ login_list?: "leaving" | "needed" | "by_hand" | "no_list" }>;
+  /** login_list: what becomes of the address there (a server before 0.13 does not say). still_admin: administrator
+   *  rights go by address, so detaching takes none away. */
+  detachEmail(id: string, email: string): Promise<{ login_list?: "leaving" | "needed" | "by_hand" | "no_list"; still_admin?: boolean }>;
   merge(target: string, source: string): Promise<void>;
   /** per-account update channel for testing; null = follow the server */
   setAccountChannel(id: string, channel: UpdateChannel | null): Promise<void>;
@@ -102,7 +103,7 @@ export function accountsApi({ get, http }: Call): AccountsApi {
     async attachEmail(id, email) {
       await http("POST", A + `accounts/${enc(id)}/identities`, { email });
     },
-    detachEmail: (id, email) => http("DELETE", A + `accounts/${enc(id)}/identities/${enc(email)}`),
+    detachEmail: (id, email) => http<{ login_list?: "leaving" | "needed" | "by_hand" | "no_list"; still_admin?: boolean }>("DELETE", A + `accounts/${enc(id)}/identities/${enc(email)}`),
     async merge(target, source) {
       await http("POST", A + `accounts/${enc(target)}/merge`, { source });
     },

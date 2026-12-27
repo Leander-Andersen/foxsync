@@ -14,7 +14,7 @@ export async function recordUsageDaily(env: Env, now: number): Promise<void> {
       `INSERT INTO usage_daily (account_id, day, used_bytes, snapshot_count)
        SELECT a.id, ?1, a.used_bytes,
               (SELECT COUNT(*) FROM snapshots s JOIN profiles p ON p.id = s.profile_id WHERE p.account_id = a.id)
-         FROM accounts a WHERE true
+         FROM accounts a WHERE a.deleting_at IS NULL
        ON CONFLICT (account_id, day) DO UPDATE SET used_bytes = excluded.used_bytes, snapshot_count = excluded.snapshot_count`,
     ).bind(day),
     env.DB.prepare("DELETE FROM usage_daily WHERE day < ?1").bind(day - KEEP_DAYS),

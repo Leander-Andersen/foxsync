@@ -5,10 +5,11 @@ import { DEVICES } from "./errmap/devices.ts";
 import { AUDIT } from "./errmap/audit.ts";
 import { MAIL } from "./errmap/mail.ts";
 import { INVITES } from "./errmap/invites.ts";
+import { DELETION } from "./errmap/deletion.ts";
 export { ENROLL_CODE_MINUTES } from "./errmap/enrollTtl.ts";
 
 /** Human wording for server error codes (pure, unit tested). `extra` is the rest of the JSON error body. */
-const KNOWN: Record<string, string> = { ...GENERAL, ...ACCOUNTS, ...BACKUP, ...DEVICES, ...AUDIT, ...MAIL, ...INVITES };
+const KNOWN: Record<string, string> = { ...GENERAL, ...ACCOUNTS, ...BACKUP, ...DEVICES, ...AUDIT, ...MAIL, ...INVITES, ...DELETION };
 
 /** A size in the plain units people know (1 GB = 1024 MB, so the default 20 GiB limit reads "20 GB"). Same wording as the agent. */
 export function quotaBytes(n: number): string {

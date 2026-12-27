@@ -120,7 +120,7 @@ describe("sign-up, session and the no_account state", () => {
 describe("routes and CSRF", () => {
   it("/api/admin/* is gone, /app/api/* never falls through to the SPA", async () => {
     const d = await enrollDevice();
-    for (const p of ["/api/admin/devices", "/api/admin/overview", "/api/admin/enrollments", "/api/devices/x/wrapped-key"]) {
+    for (const p of ["/api/admin/admins", "/api/admin/overview", "/api/admin/enrollments", "/api/devices/x/wrapped-key"]) {
       expect((await call(p, { token: d.access })).status, p).toBe(404);
       expect((await call(p, { method: "POST", token: d.access, json: {} })).status, p).toBeGreaterThanOrEqual(404);
     }

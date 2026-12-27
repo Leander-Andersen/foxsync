@@ -15,12 +15,33 @@ type Computer struct {
 }
 
 // Scan reads the hardware. It changes nothing and sends nothing.
-func Scan() (Computer, error) { return scan() }
+func Scan() (Computer, error) {
+	if madeUp != nil {
+		if c, ok := madeUp(); ok {
+			return c, nil
+		}
+	}
+	return scan()
+}
+
+// madeUp is nil in every release: only a build with the tag foxsynctest (fake_testbuild.go) sets it.
+var madeUp func() (Computer, bool)
 
 // virtualBy recognises a virtual machine by the vendor and product texts of its firmware.
 func virtualBy(vendor, product string) string {
 	v, p := strings.ToLower(clean(vendor)), strings.ToLower(clean(product))
-	for _, s := range []string{"qemu", "vmware", "innotek", "virtualbox", "xen", "parallels", "bochs", "kvm", "google compute engine"} {
+	// Amazon names its bare metal machines the same, but for ".metal" (systemd does the same)
+	if strings.Contains(v, "amazon ec2") && !strings.Contains(p, ".metal") {
+		return "virtual machine"
+	}
+	// systemd's list (src/basic/virt.c), and three hosts that name only themselves
+	for _, c := range [][2]string{{"digitalocean", "droplet"}, {"hetzner", "vserver"}, {"nutanix", "ahv"}} {
+		if strings.Contains(v, c[0]) && strings.Contains(p, c[1]) {
+			return "virtual machine"
+		}
+	}
+	for _, s := range []string{"qemu", "vmware", "innotek", "virtualbox", "xen", "parallels", "bochs", "kvm", "google compute engine",
+		"openstack", "kubevirt", "alibaba cloud ecs", "apple virtualization", "bhyve", "hyper-v"} {
 		if strings.Contains(v, s) || strings.Contains(p, s) {
 			return "virtual machine"
 		}

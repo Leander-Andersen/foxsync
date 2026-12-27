@@ -1,6 +1,7 @@
 // Administration of accounts: the list, one account, disable, quota, update channel, identities, merge.
 import { detachedFromList } from "./accessList";
-import type { UserCtx } from "./auth";
+import { asAdmin } from "./admins";
+import { bootstrapAdmins, type UserCtx } from "./auth";
 import { cursorValues, foldSql, pageOf, parsePage, searchWords } from "./paging";
 import { DUE_AT_SQL } from "./purge";
 import { recomputeAccountStmt } from "./quota";
@@ -148,7 +149,7 @@ export async function setAccountChannel(req: Request, env: Env, actor: UserCtx, 
   if (ch !== null && ch !== "main" && ch !== "beta") throw new HttpError(400, "invalid_channel");
   const cur = await env.DB.prepare("SELECT update_channel FROM accounts WHERE id = ?1").bind(id).first<{ update_channel: string | null }>();
   if (!cur) throw new HttpError(404, "account_not_found");
-  await env.DB.batch([
+  await asAdmin(env, actor, [
     env.DB.prepare("UPDATE accounts SET update_channel = ?1 WHERE id = ?2").bind(ch, id),
     auditStmt(env, actor.email, "account.update_channel", id, { from: cur.update_channel, to: ch }),
   ]);
@@ -159,7 +160,7 @@ export async function setDisabled(env: Env, actor: UserCtx, id: string, disabled
   parseUlid(id);
   if (disabled && !(await accountExists(env, id))) throw new HttpError(404, "account_not_found");
   if (!disabled) await requireUsableAccount(env, id);
-  const [r] = await env.DB.batch([
+  const [r] = await asAdmin(env, actor, [
     disabled
       ? env.DB.prepare("UPDATE accounts SET disabled_at = ?1 WHERE id = ?2 AND disabled_at IS NULL").bind(Date.now(), id)
       : env.DB.prepare("UPDATE accounts SET disabled_at = NULL WHERE id = ?1 AND disabled_at IS NOT NULL AND deleting_at IS NULL").bind(id),
@@ -178,7 +179,7 @@ export async function setQuota(req: Request, env: Env, actor: UserCtx, id: strin
   if (!prev) throw new HttpError(404, "account_not_found");
   // as for the default limit: a tiny one would make the next cleanup remove all older versions of the account
   if (q !== null && q < MIN_LIMIT_BYTES) throw new HttpError(400, "quota_below_100_mib", { min_bytes: MIN_LIMIT_BYTES });
-  await env.DB.batch([
+  await asAdmin(env, actor, [
     env.DB.prepare("UPDATE accounts SET quota_bytes = ?1 WHERE id = ?2").bind(q, id),
     auditStmt(env, actor.email, "account.quota", id, { quota_bytes: q, previous: prev.quota_bytes }),
   ]);
@@ -193,16 +194,17 @@ export async function attachIdentity(req: Request, env: Env, actor: UserCtx, acc
   const email = normalizeEmail(body.email);
   await requireUsableAccount(env, accountId);
   const now = Date.now();
-  await guardedBatch(env, [
+  await asAdmin(env, actor, [
     guard(env, "EXISTS (SELECT 1 FROM accounts WHERE id = ?1 AND deleting_at IS NULL) AND NOT EXISTS (SELECT 1 FROM identities WHERE email = ?2)", accountId, email),
     env.DB.prepare("INSERT INTO identities (email, sub, account_id, created_at) VALUES (?1, NULL, ?2, ?3)").bind(email, accountId, now),
     env.DB.prepare(
       "UPDATE signup_requests SET status = 'approved', decided_at = ?2, decided_by = ?3 WHERE email = ?1 AND status = 'pending'",
     ).bind(email, now, actor.email),
     auditStmt(env, actor.email, "identity.attach", accountId, { email }),
-  ]).catch((e) => {
-    if (e instanceof HttpError && e.code === "conflict_retry") throw new HttpError(409, "identity_exists");
-    throw e;
+  ]).catch(async (e) => {
+    if (!(e instanceof HttpError && e.code === "conflict_retry")) throw e;
+    await requireUsableAccount(env, accountId); // a deletion began since the look above
+    throw new HttpError(409, "identity_exists");
   });
   return json({ ok: true }, 201);
 }
@@ -211,14 +213,18 @@ export async function detachIdentity(env: Env, actor: UserCtx, accountId: string
   parseUlid(accountId);
   const email = normalizeEmail(rawEmail);
   // One statement: the last identity of an account can never be removed, even by two admins at once.
-  const [r] = await env.DB.batch([
+  const [r] = await asAdmin(env, actor, [
     env.DB.prepare(
       `DELETE FROM identities WHERE email = ?1 AND account_id = ?2 AND (SELECT COUNT(*) FROM identities WHERE account_id = ?2) > 1`,
     ).bind(email, accountId),
     auditIfChangedStmt(env, actor.email, "identity.detach", accountId, { email }),
   ]);
-  // the login list: taken off when foxsync put it there and nobody needs it; the page says which
-  if ((r?.meta.changes ?? 0) === 1) return json({ ok: true, login_list: await detachedFromList(env, email) });
+  if ((r?.meta.changes ?? 0) === 1) {
+    // administrator rights go by address, with or without an account: detaching takes none away, and the page says so
+    const still = bootstrapAdmins(env).has(email) || (await env.DB.prepare("SELECT 1 AS x FROM admins WHERE email = ?1").bind(email).first()) !== null;
+    // the login list: taken off when foxsync put it there and nobody needs it; the page says which
+    return json({ ok: true, still_admin: still, login_list: await detachedFromList(env, email) });
+  }
   const exists = await env.DB.prepare("SELECT 1 AS x FROM identities WHERE email = ?1 AND account_id = ?2").bind(email, accountId).first();
   if (!exists) throw new HttpError(404, "identity_not_found");
   throw new HttpError(409, "last_identity");
@@ -248,7 +254,7 @@ export async function mergeAccounts(req: Request, env: Env, actor: UserCtx, targ
   const { deleting_at, ...counts } = found;
   if (into.deleting_at !== null || deleting_at !== null) throw new HttpError(409, "account_deleting");
   const db = env.DB;
-  await guardedBatch(env, [
+  await asAdmin(env, actor, [
     guard(env, "(SELECT COUNT(*) FROM accounts WHERE id IN (?1, ?2) AND deleting_at IS NULL) = 2", target, source),
     // a start over under way (startover.ts) finishes first
     guard(env, "NOT EXISTS (SELECT 1 FROM key_resets WHERE account_id IN (?1, ?2))", target, source),
@@ -266,6 +272,8 @@ export async function mergeAccounts(req: Request, env: Env, actor: UserCtx, targ
     // what a computer said about its keys was said of its old account
     db.prepare("UPDATE devices SET keys_reported_at = 0 WHERE account_id IN (?1, ?2) AND keys_reported_at IS NOT NULL").bind(target, source),
     db.prepare("UPDATE devices SET account_id = ?1 WHERE account_id = ?2").bind(target, source),
+    db.prepare("UPDATE hardware_blocks SET account_id = ?1 WHERE account_id = ?2").bind(target, source),
+    db.prepare("UPDATE hardware_refusals SET account_id = ?1 WHERE account_id = ?2").bind(target, source),
     db.prepare("UPDATE identities SET account_id = ?1 WHERE account_id = ?2").bind(target, source),
     db.prepare("UPDATE account_keys SET account_id = ?1 WHERE account_id = ?2").bind(target, source),
     db.prepare("UPDATE key_endorsements SET account_id = ?1 WHERE account_id = ?2").bind(target, source),

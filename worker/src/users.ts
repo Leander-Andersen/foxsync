@@ -72,12 +72,13 @@ export async function renameAccount(req: Request, env: Env, u: UserCtx, accountI
 /** GET /app/api/devices */
 export async function listDevices(env: Env, accountId: string): Promise<Response> {
   const { results } = await env.DB.prepare(
-    `SELECT id, name, pubkey, created_at, last_seen_at, revoked_at, agent_version, agent_version_at FROM devices
+    `SELECT id, name, pubkey, created_at, last_seen_at, revoked_at, agent_version, agent_version_at,
+            EXISTS (SELECT 1 FROM hardware_blocks b WHERE b.device_id = devices.id) AS blocked FROM devices
       WHERE account_id = ?1 ORDER BY created_at DESC LIMIT 500`,
   )
     .bind(accountId)
     .all();
-  return json({ devices: results });
+  return json({ devices: results.map((r) => ({ ...r, blocked: r.blocked === 1 })) });
 }
 
 /** DELETE /api/devices/me: a computer removes itself from its account (foxsync uninstall --forget). */

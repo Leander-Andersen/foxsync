@@ -9,6 +9,7 @@ import { Banner, ConfirmDialog, Crumbs, ErrorBox, Loading, PageHead, Pill, Time,
 import { KeyId } from "../Account";
 import { AccountState } from "./Accounts";
 import { MergeDialog } from "./Merge";
+import { DeleteAccount } from "./Deletion";
 
 const adm = () => remote().admin;
 
@@ -122,6 +123,8 @@ export function AccountDetail({ id }: { id: string }) {
   const [dlg, setDlg] = useState<null | "merge" | "disable">(null);
   const [revoke, setRevoke] = useState<AdminAccount["devices"][number] | null>(null);
   const [detach, setDetach] = useState<string | null>(null);
+  // the address detached last, when it is an administrator all the same
+  const [stillAdmin, setStillAdmin] = useState<{ account: string; email: string } | null>(null);
   const [resetKey, setResetKey] = useState<string | null>(null);
   const [email, setEmail] = useState("");
   const act = useAction();
@@ -161,6 +164,9 @@ export function AccountDetail({ id }: { id: string }) {
     <>
       <PageHead title={a.name} crumbs={[{ label: "Admin", href: "#/admin" }, { label: "Accounts", href: "#/admin/accounts" }, { label: a.name }]} sub={<>Created {absTime(a.created_at).slice(0, 10)}. Id <code>{a.id}</code></>}>
         <AccountState a={a} />
+        <a class="btn" data-testid="account-computers" href={`#/admin/devices?account=${a.id}`}>
+          Computers ({a.devices.length})
+        </a>
         <a class="btn" href={`#/admin/audit?account=${a.id}&range=all`}>
           Activity
         </a>
@@ -196,6 +202,13 @@ export function AccountDetail({ id }: { id: string }) {
           <h2>Emails</h2>
           <span class="sub">Each one signs in to this account</span>
         </header>
+        {stillAdmin?.account === a.id && (
+          <div data-testid="still-admin">
+            <Banner level="warn" title={`${stillAdmin.email} is still an administrator`}>
+              Administrator rights go by address, so detaching it took none away. Remove them under <a href="#/admin/admins">Admins</a>; an administrator set in the server's configuration is taken out of BOOTSTRAP_ADMINS there.
+            </Banner>
+          </div>
+        )}
         <div class="card pad">
           <ul class="plain">
             {a.identities.map((i) => (
@@ -327,6 +340,8 @@ export function AccountDetail({ id }: { id: string }) {
         </div>
       </section>
 
+      <DeleteAccount accountId={a.id} />
+
       {resetKey && (
         <ConfirmDialog
           title="Reset this key's check value?"
@@ -366,7 +381,8 @@ export function AccountDetail({ id }: { id: string }) {
           onClose={() => setDetach(null)}
           onConfirm={async () => {
             const r = await adm().detachEmail(a.id, detach);
-            toast(`${detach} detached.${r?.login_list ? " " + DETACHED[r.login_list] : ""}`);
+            setStillAdmin(r.still_admin ? { account: a.id, email: detach } : null);
+            toast(`${detach} detached.${r.login_list ? " " + DETACHED[r.login_list] : ""}`);
             q.reload();
           }}
         >

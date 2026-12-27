@@ -17,6 +17,7 @@ import * as K from "./keys";
 import { register as accountRoutes } from "./routes/accounts";
 import { register as auditRoutes } from "./routes/audit";
 import { register as backupRoutes } from "./routes/backup";
+import { register as deletionRoutes } from "./routes/deletion";
 import { register as deviceRoutes } from "./routes/devices";
 import { register as inviteRoutes } from "./routes/invites";
 import { register as mailRoutes } from "./routes/mail";
@@ -28,7 +29,7 @@ import * as Purge from "./purge";
 import * as Over from "./startover";
 import * as S from "./syncctl";
 import * as U from "./users";
-import { APP_CSP, HttpError, PLAIN_CSP, json, readJson, step } from "./util";
+import { APP_CSP, HttpError, PLAIN_CSP, json, readBody, readJson, step } from "./util";
 
 export { ProfileDO } from "./do";
 
@@ -131,6 +132,7 @@ add("POST", "/app/api/start-over", "user", (c) => Over.startOver(c.req, c.env, c
 
 // ---- administration: the website (/app/api/admin/...) and the CLI (/api/admin/..., administrators' computers only) ----
 accountRoutes(add);
+deletionRoutes(add);
 backupRoutes(add);
 deviceRoutes(add);
 auditRoutes(add);
@@ -207,6 +209,9 @@ async function serveApp(c: { req: Request; env: Env; url: URL }): Promise<Respon
   return c.env.ASSETS.fetch(new Request(u, { method: c.req.method, headers: c.req.headers }));
 }
 
+/** No route of the website takes more than this (each has its own, lower limit). */
+const MAX_APP_BODY = 256 * 1024;
+
 async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname;
@@ -231,9 +236,17 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
   const browser = path.startsWith("/app/api/");
   if (browser) {
     // Access first, so an unauthenticated caller learns nothing about which routes exist.
-    const user = await resolveUser(req, env);
+    let user = await resolveUser(req, env);
     if (!r) throw new HttpError(pathExists ? 405 : 404, pathExists ? "method_not_allowed" : "not_found");
-    if (req.method !== "GET" && req.method !== "HEAD") csrfCheck(req);
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      csrfCheck(req);
+      // The body is read whole first and the caller looked up again: a request held open does not keep an account or
+      // rights that were taken away meanwhile.
+      if (req.body) {
+        req = new Request(req, { body: await readBody(req, MAX_APP_BODY) });
+        user = await resolveUser(req, env);
+      }
+    }
     let acc = null as unknown as AccountInfo;
     if (r.scope === "user") acc = requireAccount(user);
     else if (r.scope === "admin") requireAdminUser(user);

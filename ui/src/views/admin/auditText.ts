@@ -22,6 +22,9 @@ const WORDS: Record<string, (d: D) => (string | false)[]> = {
   "identity.detach": (d) => [str(d.email)],
   "signup.approve": (d) => [d.new_account ? "as a new account" : "into an existing account", d.was_denied === true && "had been denied"],
   "device.revoke": (d) => [d.by_admin === true && "by an administrator"],
+  "device.block": (d) => [typeof d.with === "string" && "together with another computer"],
+  "device.unblock": () => [],
+  "enrollment.blocked": () => [],
   "account.sync_settings": (d) => [
     typeof d.push_every_min === "number" && `upload every ${d.push_every_min} min`,
     typeof d.poll_every_min === "number" && `check every ${d.poll_every_min} min`,
