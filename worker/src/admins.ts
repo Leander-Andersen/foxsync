@@ -8,7 +8,7 @@ type Row = Record<string, unknown>;
  * One batch that happens only while the one asking is still an administrator: rights taken away (or an account deleted)
  * since the request came in give nothing back. Answers the results of `stmts`.
  */
-export async function asAdmin(env: Env, actor: UserCtx, stmts: D1PreparedStatement[]): Promise<D1Result[]> {
+export async function asAdmin(env: Env, actor: Pick<UserCtx, "email">, stmts: D1PreparedStatement[]): Promise<D1Result[]> {
   const boot = bootstrapAdmins(env).has(actor.email) ? 1 : 0;
   try {
     const all = await guardedBatch(env, [guard(env, "?1 = 1 OR EXISTS (SELECT 1 FROM admins WHERE email = ?2)", boot, actor.email), ...stmts]);

@@ -6,6 +6,7 @@
 // settings, never from a request.
 //
 // API: https://developers.cloudflare.com/api/resources/zero_trust/subresources/gateway/subresources/lists/
+import { asAdmin } from "./admins";
 import { devBypassEnabled } from "./access";
 import type { UserCtx } from "./auth";
 import { adminAddresses, dropLease, openSql, readState, takeLease, wantedAddresses } from "./inviteState";
@@ -391,7 +392,7 @@ export async function addToList(req: Request, env: Env, actor: UserCtx): Promise
     let added: string[] = [];
     let refused: string[] = [];
     if (append.length) {
-      await env.DB.batch(ownStmts(env, append));
+      await asAdmin(env, actor, ownStmts(env, append));
       const parts = await changeInParts(cfg, "append", append);
       [added, refused] = [parts.done, [...parts.refused, ...parts.left]];
       await env.DB.batch([
@@ -416,6 +417,8 @@ export async function removeFromList(req: Request, env: Env, actor: UserCtx): Pr
     const there = await readList(cfg);
     const remove = asked_.filter((e) => there.has(e));
     if (remove.length) {
+      // still an administrator? What is written after the call only records what happened at Cloudflare.
+      await asAdmin(env, actor, []);
       await changeList(cfg, "remove", remove.map((e) => there.get(e)!));
       await env.DB.batch([
         ...disownStmts(env, remove),

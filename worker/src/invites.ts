@@ -2,7 +2,8 @@
 // without a second approval. An invitation gives an account to the verified address only, once, before it expires, and
 // never administrator rights.
 import { LIST_MAX, listConfig, releaseClosed, runList, nightlyCompare } from "./accessList";
-import type { Actor, UserCtx } from "./auth";
+import { asAdmin } from "./admins";
+import type { Actor } from "./auth";
 import { inviteOrigin, mailReady, queueStopped, rememberOrigin, runInviteMail } from "./inviteMail";
 import { adminAddresses, inviteAddress, openSql, readState } from "./inviteState";
 import { mailRow } from "./mail";
@@ -239,7 +240,7 @@ async function approveWaiting(env: Env, actor: Actor, email: string, name: strin
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ name: name ?? email.split("@")[0]!.slice(0, 64) }),
   });
-  const res = await approveSignup(req, env, { email: actor.label } as UserCtx, email);
+  const res = await approveSignup(req, env, actor, email);
   return ((await res.json()) as { account_id: string }).account_id;
 }
 
@@ -385,7 +386,7 @@ export async function createInvites(req: Request, env: Env, actor: Actor, url: U
     if (approved) {
       const other = p.addresses.find((e) => e !== waiting);
       if (other) {
-        await env.DB.batch([
+        await asAdmin(env, actor, [
           env.DB.prepare("INSERT OR IGNORE INTO identities (email, sub, account_id, created_at) VALUES (?1, NULL, ?2, ?3)").bind(other, approved, now),
           // the other address may have asked too: it has the account now
           env.DB.prepare("UPDATE signup_requests SET status = 'approved', decided_at = ?2, decided_by = ?3 WHERE email = ?1 AND status <> 'approved'").bind(other, now, actor.label),
@@ -422,7 +423,7 @@ export async function createInvites(req: Request, env: Env, actor: Actor, url: U
     const kept = rows.flatMap((r) => [r.email, r.alias]).filter((e) => e !== null);
     // an old entry of ours under an address that is not invited again goes off the list
     const dropped = oldRows.filter((r) => replaced.has(r.email)).flatMap((r) => [r.list_added_by_us ? r.email : null, r.alias_added_by_us ? r.alias : null]).filter((e) => e !== null && !kept.includes(e));
-    await env.DB.batch([
+    await asAdmin(env, actor, [
       env.DB.prepare("DELETE FROM invites WHERE email IN (SELECT value FROM json_each(?1))").bind(JSON.stringify([...replaced])),
       env.DB.prepare("INSERT OR IGNORE INTO access_list_removals (email, requested_at) SELECT value, ?2 FROM json_each(?1)").bind(JSON.stringify(dropped), now),
       env.DB.prepare(
@@ -493,7 +494,7 @@ export async function resendInvite(env: Env, actor: Actor, raw: string, url: URL
   if (row.sent_at !== null && now - row.sent_at < RESEND_PAUSE_MS) throw new HttpError(429, "resend_too_soon", { retry_after_ms: RESEND_PAUSE_MS - (now - row.sent_at) });
   const listed = listConfig(env) !== null;
   const both = JSON.stringify([row.email, row.alias]);
-  await env.DB.batch([
+  await asAdmin(env, actor, [
     env.DB.prepare(
       `UPDATE invites SET mail_state = 'queued', mail_tries = 0, mail_next_at = NULL, mail_error = NULL, claimed_at = NULL, expires_at = ?2,
          list_state = CASE WHEN list_state = 'done' THEN 'done' ELSE ?3 END,
@@ -520,7 +521,7 @@ export async function resendFailed(env: Env, actor: Actor, url: URL): Promise<Re
   if (!(await mailReady(env))) throw new HttpError(409, "mail_not_ready");
   const now = Date.now();
   const listed = listConfig(env) !== null;
-  const [r] = await env.DB.batch([
+  const [r] = await asAdmin(env, actor, [
     env.DB.prepare(
       `UPDATE invites SET mail_state = 'queued', mail_tries = 0, mail_error = NULL, claimed_at = NULL, expires_at = ?2, list_refused = NULL,
          mail_next_at = CASE WHEN sent_at + ?4 > ?1 THEN sent_at + ?4 END,
@@ -542,7 +543,7 @@ export async function withdrawInvite(env: Env, actor: Actor, raw: string): Promi
   const row = await find(env, raw);
   if (row.state === "used") throw new HttpError(409, "invite_used");
   if (row.state === "withdrawn") return json({ ok: true, changed: false });
-  await env.DB.batch([
+  await asAdmin(env, actor, [
     env.DB.prepare(
       "UPDATE invites SET withdrawn_at = ?2, mail_state = CASE WHEN mail_state = 'queued' THEN 'none' ELSE mail_state END WHERE email = ?1 AND used_at IS NULL AND withdrawn_at IS NULL",
     ).bind(row.email, Date.now()),
@@ -554,7 +555,7 @@ export async function withdrawInvite(env: Env, actor: Actor, raw: string): Promi
 
 /** POST .../invites/retry: try the mail server and the login list again after they were held. */
 export async function retryHeld(env: Env, actor: Actor): Promise<Response> {
-  await env.DB.batch([
+  await asAdmin(env, actor, [
     env.DB.prepare("UPDATE invite_state SET list_next_at = NULL, list_error = NULL WHERE id = 1"),
     // what Cloudflare refused is tried once more
     env.DB.prepare(`UPDATE invites SET list_state = 'pending' WHERE list_state = 'failed' AND ${openSql(1)}`).bind(Date.now()),

@@ -44,6 +44,10 @@ forwarded header), stored with the invitations. Limits are those of section 98 (
 - Only entries foxsync added are taken off by itself, and never one that an account, an open invitation or an
   administrator needs. Detaching an address answers with what becomes of it.
 - By hand, only entries foxsync knows nothing about can be removed (hold button).
+- Every write of an administrator here and on the mail page looks again, in the same batch, that they still are one
+  (`asAdmin`). What is written after a call to Cloudflare only records what happened there.
+- Deleting an account (section 95) takes the person's address out of the invitations and off the list; it can be
+  invited again at once, also while its removal still waits.
 - A failure is stored as a kind (token refused, list not found, rate limited, unreachable, refused, full), never
   Cloudflare's text, and the list is left alone for 1 to 10 minutes.
 - The token is a Worker secret used in one header; redirects are not followed. `CF_API_BASE` replaces Cloudflare only

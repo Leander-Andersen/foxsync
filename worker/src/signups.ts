@@ -37,7 +37,9 @@ export async function listSignups(env: Env, url: URL): Promise<Response> {
   return json({ signups: out.rows, next_cursor: out.next_cursor, total: (total?.results[0] as { n: number }).n });
 }
 
-export async function approveSignup(req: Request, env: Env, actor: UserCtx, rawEmail: string): Promise<Response> {
+/** `actor.label`: what is recorded, when that is not the address the rights go by (an administrator's computer). */
+export async function approveSignup(req: Request, env: Env, actor: Pick<UserCtx, "email"> & { label?: string }, rawEmail: string): Promise<Response> {
+  const by = actor.label ?? actor.email;
   const email = normalizeEmail(rawEmail);
   const body = await readJson(req);
   let accountId: string | null = null;
@@ -70,8 +72,8 @@ export async function approveSignup(req: Request, env: Env, actor: UserCtx, rawE
   }
   stmts.push(
     env.DB.prepare("INSERT INTO identities (email, sub, account_id, created_at) VALUES (?1, NULL, ?2, ?3)").bind(email, target, now),
-    env.DB.prepare("UPDATE signup_requests SET status = 'approved', decided_at = ?2, decided_by = ?3 WHERE email = ?1").bind(email, now, actor.email),
-    auditStmt(env, actor.email, "signup.approve", email, { account_id: target, new_account: accountId === null, was_denied: sr.status === "denied" }),
+    env.DB.prepare("UPDATE signup_requests SET status = 'approved', decided_at = ?2, decided_by = ?3 WHERE email = ?1").bind(email, now, by),
+    auditStmt(env, by, "signup.approve", email, { account_id: target, new_account: accountId === null, was_denied: sr.status === "denied" }),
   );
   await asAdmin(env, actor, stmts).catch(async (e) => {
     // a deletion of the account began since the look above
