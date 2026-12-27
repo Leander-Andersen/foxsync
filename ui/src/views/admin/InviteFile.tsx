@@ -96,7 +96,7 @@ export function InviteFile({ page, onClose }: { page: InvitesPage | null; onClos
     try {
       if (f.size > MAX_BYTES) throw new CsvError("too_large");
       const table = readTable(new Uint8Array(await f.arrayBuffer()));
-      const found = findColumns(table.headers);
+      const found = findColumns(table.headers, table.rows);
       setFile({ name: f.name, table, ...found });
       setChoosing(found.ask);
     } catch (e) {
@@ -380,7 +380,7 @@ function GroupBox({
     for (const e of list) next.set(e.line, value);
     setTicks(next);
   };
-  const title = `${all.length.toLocaleString("en-US")} ${group.label}`;
+  const title = `${all.length.toLocaleString("en-US")} ${all.length === 1 ? (group.one ?? group.label) : group.label}`;
   return (
     <li class="card group" data-group={group.id}>
       <div class="group-head">
