@@ -134,7 +134,3 @@
 @media (max-width: 640px) {
   .admin .btn, .admin select.input, .admin input.input, .admin summary, .topbar .btn { min-height: 44px; box-sizing: border-box; }
 }
-/* signing out is held, but it destroys nothing: red is for the buttons that do */
-.side .btn.hold, .topbar .btn.hold, .side .btn.hold:hover:not(:disabled), .topbar .btn.hold:hover:not(:disabled) { color: var(--text); border-color: var(--border-strong); }
-.side .btn.hold:hover:not(:disabled), .topbar .btn.hold:hover:not(:disabled) { background: var(--surface-2); }
-.side .btn.hold .hold-fill, .topbar .btn.hold .hold-fill { background: var(--text); }

@@ -407,7 +407,7 @@ if (PART === "full") {
     await d.context().close();
   });
 
-  await step("360 px: buttons are large enough, signing out is not red", async () => {
+  await step("360 px: buttons are large enough, signing out is a red hold button", async () => {
     await page.setViewportSize({ width: 360, height: 800 });
     const small = [];
     for (const hash of ["admin/devices/01SEEDDEV00000000000000001", "admin/invites", "admin/mail", "admin/enrollments"]) {
@@ -424,7 +424,7 @@ if (PART === "full") {
       probe.remove();
       return [getComputedStyle(document.querySelector(".topbar .btn.hold")).color === bad, document.querySelector(".topbar .btn.hold span").textContent];
     });
-    expect(!out && held === "Hold to sign out", "sign out: " + held + (out ? " (red)" : ""));
+    expect(out && held === "Hold to sign out", "sign out: " + held + (out ? "" : " (not red)"));
   });
   await page.context().close();
 }
