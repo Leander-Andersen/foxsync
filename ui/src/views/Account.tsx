@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import { missingKeys } from "../derive";
+import { awaitingCode, missingKeys } from "../derive";
 import { quotaBytes } from "../errors";
 import { bytes, plural, shortId } from "../format";
 import { isLocal, local, refresh, remote, session, setSession, toast, useAsync, useOverview } from "../store";
@@ -99,7 +99,7 @@ export function Account() {
   const name = acc?.name ?? s?.account?.name ?? "Account";
   return (
     <>
-      <PageHead title="Account" sub="The account these devices and profiles belong to.">
+      <PageHead title="Account" sub="Your account, how much it stores, and your recovery key.">
         {!isLocal() && (
           <button class="btn" onClick={() => setRenaming(true)}>
             Rename
@@ -150,7 +150,28 @@ export function Account() {
             </Banner>
           </div>
         )}
-        <KeyTable ov={ov} live={live} held={keys.data?.held} />
+        {!!keys.data?.codes?.length && live.some((d) => awaitingCode(d).length > 0) && (
+          <p data-testid="account-check-code">
+            Check code:{" "}
+            {keys.data.codes
+              .filter((c) => live.some((d) => awaitingCode(d).includes(c.key_id)))
+              .map((c) => (
+                <code class="checkcode" key={c.key_id}>
+                  {c.code}{" "}
+                </code>
+              ))}
+            <span class="muted small">
+              {" "}
+              Type it on {live.filter((d) => awaitingCode(d).length > 0).map((d) => d.name).join(", ")}.
+            </span>
+          </p>
+        )}
+        {!!st.data?.key_ids?.length && <ShowRecoveryKey />}
+        {!isLocal() && <p>To see your recovery key, open foxsync on a computer and go to Account.</p>}
+        <details data-testid="key-details" open={!ov.account?.key_ids?.length || live.some((d) => missingKeys(ov, d).length > 0)}>
+          <summary>Details</summary>
+          <KeyTable ov={ov} live={live} held={keys.data?.held} />
+        </details>
         {isLocal() && (
           <EnterRecoveryKey
             onDone={() => {
@@ -160,7 +181,6 @@ export function Account() {
             }}
           />
         )}
-        {!!st.data?.key_ids?.length && <ShowRecoveryKey />}
       </section>
 
       {!isLocal() && <PendingVerifiers />}

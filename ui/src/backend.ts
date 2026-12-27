@@ -152,6 +152,8 @@ export interface Backend {
   overview(): Promise<Overview>;
   history(pid: string, layer: string, before?: string): Promise<HistoryPage>;
   rename(pid: string, name: string): Promise<void>;
+  /** give a computer of the account another name */
+  renameDevice(id: string, name: string): Promise<void>;
   /** account-wide sync settings (push / check intervals, pause), the same values in both modes */
   settings(): Promise<SyncSettings>;
   setSettings(patch: Record<string, unknown>): Promise<SyncSettings>;
@@ -250,7 +252,7 @@ export interface LocalBackend extends Backend {
   setupFinish(): Promise<void>;
   /** same as `foxsync install-service`: installs the automatic background service and starts it */
   enableBackgroundSync(): Promise<void>;
-  setupRemoteProfiles(): Promise<{ id: string; name: string; family?: string }[]>;
+  setupRemoteProfiles(): Promise<{ id: string; name: string; family?: string; browser?: string }[]>;
   setupSync(items: SetupItem[], onProgress?: (j: JobState) => void): Promise<{ items: SetupItemResult[] }>;
   /** the agent-side "Add to browser" queue (survives a page reload; CLI: foxsync variant create) */
   queueList(): Promise<{ items: QueueItemDto[]; finished: number }>;
@@ -302,6 +304,9 @@ export function makeRemote(): RemoteBackend {
     },
     async revoke(id) {
       await http("DELETE", `api/devices/${id}`);
+    },
+    async renameDevice(id, name) {
+      await http("PATCH", `api/devices/${enc(id)}`, { name });
     },
     async deleteProfile(pid) {
       await http("PATCH", `api/profiles/${pid}`, { deleted: true });
@@ -412,6 +417,9 @@ export function makeLocal(): LocalBackend {
     },
     job,
     setup: () => g<SetupState>("setup"),
+    async renameDevice(id, name) {
+      await job("devices/rename", { device_id: id, name });
+    },
     async setupStart(server, name) {
       await p("setup/start", { server: server ?? "", name: name ?? "" });
     },
@@ -445,7 +453,7 @@ export function makeLocal(): LocalBackend {
       await p("service/enable", {});
     },
     async setupRemoteProfiles() {
-      return (await g<{ profiles: { id: string; name: string; family?: string }[] }>("setup/remote-profiles")).profiles;
+      return (await g<{ profiles: { id: string; name: string; family?: string; browser?: string }[] }>("setup/remote-profiles")).profiles;
     },
     setupSync: (items, onProgress) => job("setup/sync", { items }, onProgress),
     queueList: () => g("queue"),

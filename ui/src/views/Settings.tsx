@@ -281,7 +281,7 @@ export function Settings({ status }: { status: LocalStatus | null }) {
                     {upd.data.newer && <div class="small muted" data-testid="update-hint">{isLocal() ? "Use Install under Updates below once it is offered there" : "Each computer can install it from its own foxsync page, under Settings"} (command: <code>foxsync update</code>). The background service installs updates itself unless automatic updates are switched off (in the sync schedule above) or the server policy forbids it.</div>}
                   </>
                 )}
-                {upd.data?.error && <span class="muted small">{upd.data.error}</span>}
+                {upd.data?.error && <span class="muted small">{upd.data.error.startsWith("fetch manifest") ? "Could not check: the server did not answer." : upd.data.error}</span>}
                 {upd.error && <span class="muted small">Could not check: {upd.error.message}</span>}
                 {upd.data && upd.data.signing_configured === false && <div class="small muted">Self-update is off until the release signing key is set up (see docs/DEPLOY.md).</div>}
                 {upd.data?.dev && <div class="small muted">This is a development build; it does not self-update.</div>}

@@ -280,25 +280,60 @@ function Shell({ config, status, session, noAccount, reloadSession, onAgain }: {
               <Rejected onAgain={onAgain!} />
             </div>
           )}
-          {!rejected && !noAccount && ov.error && !ov.data && (
-            <div style="margin-bottom:12px">
-              <Banner level="bad" title="Could not load the overview">{ov.error.message}</Banner>
-            </div>
-          )}
-          {!rejected && !noAccount && ov.error && ov.data && (
-            <div style="margin-bottom:12px">
-              <Banner level="warn" title="Showing the last data we had">
-                The latest refresh failed: {ov.error.message}
-              </Banner>
-            </div>
-          )}
+          {!rejected && !noAccount && ov.error && <Unreachable error={ov.error} status={ov.data ? null : status} stale={!!ov.data} />}
           {isLocal() && <QueuePanel />}
           {!noAccount && isLocal() && <KeyOffers />}
           {!noAccount && isLocal() && <DeletedNotices />}
-          {!noAccount && ov.loading && !ov.data && cur !== "account" ? <Loading what="Loading profiles and devices…" /> : view}
+          {/* these pages work without the server: what they show of this computer is known here */}
+          {!noAccount && ov.loading && !ov.data && !ov.error && !["account", "settings", "devices"].includes(cur) ? <Loading what="Loading profiles and devices…" /> : view}
         </main>
       </div>
       <Toasts />
+    </div>
+  );
+}
+
+/** The server does not answer (or answers with a fault): said in plain words, with a button and what is known here. */
+function Unreachable({ error, status, stale }: { error: Error; status: LocalStatus | null; stale: boolean }) {
+  const code = (error as { code?: string }).code;
+  // only the local app can tell the two apart: the server does not answer, or foxsync itself has ended
+  const away = isLocal() && code === "offline" && !error.message.startsWith("Cannot reach foxsync on this computer");
+  const [now, setNow] = useState(status);
+  useEffect(() => {
+    if (isLocal() && !stale) local().status().then(setNow, () => {});
+  }, [stale]);
+  return (
+    <div style="margin-bottom:12px" data-testid="unreachable">
+      <Banner level={stale ? "warn" : "bad"} title={away ? "The foxsync server cannot be reached." : stale ? "Showing the last data we had" : "Could not load the overview"}>
+        {away ? (
+          <>
+            Check your internet connection. Your browsers keep working, and foxsync goes on by itself when the connection is back.{stale && " What you see below is from before."}
+            <details class="small">
+              <summary>Details</summary>
+              <span class="wrapany">{error.message}</span>
+            </details>
+          </>
+        ) : (
+          error.message
+        )}
+        <p style="margin-top:8px">
+          <button class="btn" onClick={() => void refresh()}>
+            Try again
+          </button>
+        </p>
+      </Banner>
+      {!stale && !!now?.linked_profiles?.length && (
+        <div class="card pad" style="margin-top:12px" data-testid="known-profiles">
+          <strong>Synced on this computer</strong>
+          <ul>
+            {now.linked_profiles.map((p, i) => (
+              <li key={i}>
+                {p.name} <span class="muted small">in {familyName(p.family)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }

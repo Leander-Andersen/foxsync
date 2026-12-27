@@ -1,16 +1,19 @@
 import { useState } from "preact/hooks";
 import { STALE_DAYS, missingKeys, variantState } from "../derive";
 import { clock, plural } from "../format";
-import { backend, refresh, useOverview } from "../store";
+import { backend, isLocal, local, refresh, useAsync, useOverview } from "../store";
 import { Chip, Empty, IconChevron, PageHead, Pill, RefreshBar, Time } from "../ui";
 import { KeyId } from "./Account";
-import { RevokeDialog } from "./Devices";
+import { RenameDialog, RevokeDialog, WaitingCode } from "./Devices";
 import { VariantState } from "./Overview";
 
 /** One computer of the account: when it was last seen and synced, its keys, and the profiles it reports. */
 export function Device({ id }: { id: string }) {
   const { data: ov, loading, updatedAt } = useOverview();
   const [revoking, setRevoking] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const st = useAsync(async () => (isLocal() ? local().status() : null), []);
+  const keys = useAsync(async () => (isLocal() ? local().keys() : null), []);
   if (!ov) return null;
   const d = ov.devices.find((x) => x.id === id);
   if (!d)
@@ -40,16 +43,23 @@ export function Device({ id }: { id: string }) {
           </>
         }
       >
-        {d.blocked ? <Pill level="bad">Blocked by an administrator</Pill> : d.revoked_at ? <Pill level="neutral">Revoked</Pill> : stale ? <Pill level="warn">Not seen for {STALE_DAYS}+ days</Pill> : <span class="muted small">Active</span>}
+        {d.blocked ? <Pill level="bad">Blocked by an administrator</Pill> : d.revoked_at ? <Pill level="neutral">Removed</Pill> : stale ? <Pill level="warn">Not seen for {STALE_DAYS}+ days</Pill> : <span class="muted small">Active</span>}
         <RefreshBar onRefresh={() => refresh()} loading={loading} updatedAt={updatedAt} />
+        {d.id === st.data?.device_id && <Pill level="info">This computer</Pill>}
+        {!d.revoked_at && (
+          <button class="btn" data-testid="device-rename" onClick={() => setRenaming(true)}>
+            Rename…
+          </button>
+        )}
         {backend.canAdmin && !d.revoked_at && (
           <button class="btn danger" data-testid="device-revoke" onClick={() => setRevoking(true)}>
-            Revoke…
+            Remove…
           </button>
         )}
       </PageHead>
       <section class="block" aria-label="Details">
         <div class="card pad">
+          <WaitingCode d={d} codes={keys.data?.codes} self={d.id === st.data?.device_id} />
           <dl class="kv">
             <dt>Added</dt>
             <dd>
@@ -133,6 +143,7 @@ export function Device({ id }: { id: string }) {
         )}
       </section>
       )}
+      {renaming && <RenameDialog d={d} onClose={() => setRenaming(false)} />}
       {revoking && <RevokeDialog d={d} onClose={() => setRevoking(false)} onDone={() => (location.hash = "#/devices")} />}
     </>
   );

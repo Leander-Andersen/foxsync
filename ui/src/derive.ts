@@ -72,6 +72,24 @@ export function variantRows(ov: Overview, pid: string): VRow[] {
 }
 
 /** Account keys the device does not hold. Without account info: nothing known to be missing. */
+/**
+ * Whether this computer may be the only one with a key of the account, so that removing it can leave the synced copy
+ * unreadable without the recovery key. Only what another computer has said itself counts; unknown is "maybe".
+ */
+export function maybeOnlyKey(ov: Overview, d: DeviceInfo): boolean {
+  const all = ov.account?.key_ids ?? [];
+  const its = new Set([...(d.key_ids ?? []), ...(d.proven_key_ids ?? [])]);
+  // it said itself that it has none
+  const mine = its.size ? all.filter((k) => its.has(k)) : d.keys_reported_at ? [] : all;
+  return mine.some((k) => !ov.devices.some((o) => o.id !== d.id && !o.revoked_at && !!o.keys_reported_at && (o.proven_key_ids ?? []).includes(k)));
+}
+
+/** The keys a computer was sent and has not shown to use yet: the check code still has to be typed there. */
+export function awaitingCode(d: DeviceInfo): string[] {
+  if (d.revoked_at || d.proven_key_ids === undefined || d.last_sync_at) return [];
+  return (d.key_ids ?? []).filter((k) => !d.proven_key_ids!.includes(k));
+}
+
 export function missingKeys(ov: Overview, d: DeviceInfo): string[] {
   const all = ov.account?.key_ids ?? [];
   const have = new Set(d.key_ids ?? []);
@@ -236,10 +254,10 @@ export function problems(ov: Overview, awaitingKeyIds?: Set<string>, now = Date.
       out.push({
         id: `s:${d.id}`,
         level: "warn",
-        title: `${d.name} has not been seen for ${Math.floor((now - d.last_seen_at) / DAY)} days`,
-        detail: "If it is gone for good, revoke it so its token stops working.",
-        href: "#/devices",
-        action: "Devices",
+        title: `Do you still use ${d.name}? It has been away for ${Math.floor((now - d.last_seen_at) / DAY)} days.`,
+        detail: "If not, remove it from your account.",
+        href: `#/devices/${encodeURIComponent(d.id)}`,
+        action: ov.local ? "Open it" : "Remove it",
       });
   }
   for (const l of ov.local ?? []) {

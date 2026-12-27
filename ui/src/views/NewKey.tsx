@@ -1,8 +1,8 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useState, useRef } from "preact/hooks";
 import { ApiError } from "../backend";
 import { absTime } from "../format";
 import { purgeApi, type StartOverStatus } from "../purgeApi";
-import { isLocal, refresh, useAsync } from "../store";
+import { isLocal, refresh, useAsync, parseHash } from "../store";
 import { Banner, HoldButton, Spinner } from "../ui";
 
 /**
@@ -35,6 +35,15 @@ function message(e: unknown): string {
 }
 
 function Web() {
+  // the setup of a computer that has neither the recovery key nor another computer links here: open, and in view
+  const asked = parseHash().query.get("lost") === "key";
+  const scrolled = useRef(false);
+  const shown = (el: HTMLElement | null) => {
+    if (el && asked && !scrolled.current) {
+      scrolled.current = true;
+      el.scrollIntoView();
+    }
+  };
   const q = useAsync(() => purgeApi.startOverStatus(), []);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -107,7 +116,7 @@ function Web() {
   }
   if (!s || !s.has_key) return null;
   return (
-    <details class="block newkey" data-testid="new-key" open={!!error}>
+    <details class="block newkey" data-testid="new-key" open={!!error || asked} ref={shown}>
       <summary>Lost your recovery key?</summary>
       <div class="card pad stack">
         {s.unknown.length > 0 ? <CannotSay s={s} /> : s.can_start ? <Offer s={s} key={attempt} onStart={(name, without) => void run(s.holders.length > 0, name, without)} /> : <NotLost s={s} />}

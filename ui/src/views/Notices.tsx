@@ -36,7 +36,7 @@ export function DeletedNotices() {
         <Banner key={n.id} level="warn" title={back ? `"${n.logical_name}" was deleted and restored` : `"${n.logical_name}" was deleted from the server${n.deleted_at ? " on " + absTime(n.deleted_at).slice(0, 10) : ""}`}>
           <div data-testid="deleted-notice">
             The {familyName(n.family)} profile{n.local_name ? ` "${n.local_name}"` : ""} on this computer was unlinked and kept.
-            {back && " It does not sync until you link it again."}
+            {back ? " foxsync links it again by itself within a few minutes; Link again does it now." : " If it is restored, it syncs here again by itself, unless you choose one of these."}
             <div style="margin-top:8px" class="row">
               {back && (
                 <button class="btn primary" disabled={!!busy} onClick={() => setAgain(n)} data-testid="notice-relink">
@@ -62,7 +62,8 @@ export function DeletedNotices() {
           onConfirm={async () => {
             // the ordinary link, keeping both sides: what changed here since the delete is not overwritten
             const r = await local().job<{ transfer_pending?: boolean }>("link", { path: again.path, to: again.logical_id, intent: "merge" });
-            await local().dismissNotice(again.id);
+            // linking closes the notice by itself; this is for an app that started before that
+            await local().dismissNotice(again.id).catch(() => {});
             toast(r?.transfer_pending ? `Linked. foxsync joins the two by itself as soon as ${familyName(again.family)} is closed.` : `"${again.logical_name}" is linked and syncs again.`);
             await refresh();
           }}
