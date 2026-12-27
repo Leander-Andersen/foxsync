@@ -31,7 +31,7 @@ UPGRADE = "{6E81F985-8E6B-47E2-BDF0-3B04B89776D6}"
 # what a person's programs start with: none of the test's variables, but no browser window on a computer without a screen
 ENV = {k: v for k, v in os.environ.items() if not k.startswith("FOXSYNC_") and k not in ("BROWSER", "CI", "WRANGLER_SEND_METRICS")}
 ENV["FOXSYNC_NO_BROWSER"] = "1"
-START = int(time.time())
+START = int(os.path.getmtime(OLD + r"\manifest.json")) - 60   # from when the files arrived here
 problems = []
 
 
