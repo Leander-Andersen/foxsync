@@ -3,6 +3,8 @@ import { plural } from "../../format";
 import { AccountPicker } from "../../list";
 import { remote, toast } from "../../store";
 import type { AdminAccount, AdminAccountRow } from "../../adminapi/accounts";
+import type { Confirm } from "../../adminapi/backup";
+import { Refusal, refusalOf, type Refused } from "./refusal";
 import { Banner, Dialog, ErrorBox, Spinner, useAction } from "../../ui";
 
 const adm = () => remote().admin;
@@ -11,11 +13,20 @@ export function MergeDialog({ target, onClose, onDone }: { target: AdminAccount;
   const [src, setSrc] = useState<AdminAccountRow | null>(null);
   const [typed, setTyped] = useState("");
   const a = useAction();
+  const [keepGroup, setKeepGroup] = useState(true);
+  const [refused, setRefused] = useState<Refused | null>(null);
   const ok = !!src && typed.trim() === src.name;
-  const run = async () => {
+  const run = async (confirm: Confirm = { accept_deletions: false }) => {
     if (!src) return;
     const done = await a.run(async () => {
-      await adm().merge(target.id, src.id);
+      try {
+        await adm().merge(target.id, src.id, keepGroup && !!src.backup_group, confirm);
+      } catch (e) {
+        const r = refusalOf(e, refused);
+        if (!r) throw e;
+        setRefused(r);
+        return false;
+      }
       return true;
     });
     if (done) {
@@ -34,7 +45,7 @@ export function MergeDialog({ target, onClose, onDone }: { target: AdminAccount;
           <button class="btn" onClick={onClose} disabled={a.busy}>
             Cancel
           </button>
-          <button class="btn danger solid" disabled={!ok || a.busy} onClick={run}>
+          <button class="btn danger solid" disabled={!ok || a.busy} onClick={() => void run()}>
             {a.busy && <Spinner />} Merge accounts
           </button>
         </>
@@ -46,14 +57,14 @@ export function MergeDialog({ target, onClose, onDone }: { target: AdminAccount;
             <span>
               Account to merge from (it is removed): <strong>{src.name}</strong>
             </span>
-            <button type="button" class="btn sm" onClick={() => (setSrc(null), setTyped(""))}>
+            <button type="button" class="btn sm" onClick={() => (setSrc(null), setTyped(""), setRefused(null))}>
               Choose another
             </button>
           </p>
         ) : (
           <>
             <p class="small">Choose the account to merge from. It is removed afterwards.</p>
-            <AccountPicker exclude={[target.id]} onPick={(x) => (setSrc(x), setTyped(""))} />
+            <AccountPicker exclude={[target.id]} onPick={(x) => (setSrc(x), setTyped(""), setRefused(null))} />
           </>
         )}
         {src && (
@@ -74,6 +85,13 @@ export function MergeDialog({ target, onClose, onDone }: { target: AdminAccount;
             </label>
           </>
         )}
+        {src?.backup_group && (
+          <label class="bk-check">
+            <input type="checkbox" checked={keepGroup} onChange={(e) => (setKeepGroup((e.target as HTMLInputElement).checked), setRefused(null))} />
+            <span>The moved profiles stay in the backup group “{src.backup_group.name}”</span>
+          </label>
+        )}
+        {refused && ok && <Refusal refused={refused} label="Hold to merge anyway" back="Do not merge" onConfirm={(c) => void run(c)} onBack={onClose} />}
         {a.error && <ErrorBox error={a.error} what="The merge did not happen" />}
       </div>
     </Dialog>

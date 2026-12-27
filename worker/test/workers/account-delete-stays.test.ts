@@ -29,7 +29,7 @@ describe("what stays", () => {
     const g = await jsonOf(await call(`${A}/retention`, { as: ADMIN }));
     const def = { ...g.default.rules, limit_bytes: g.default.limit_bytes };
     const r = await call(`${A}/retention`, { method: "PUT", as: ADMIN, json: { default: def, overrides: { [acc]: { keep_last: 7, keep_hourly: null, keep_daily: null, keep_weekly: null, keep_monthly: null, keep_yearly: null, limit_bytes: null } } } });
-    expect([r.status, await r.text()]).toEqual([200, '{"ok":true}']);
+    expect([r.status, await jsonOf(r)]).toEqual([200, expect.objectContaining({ ok: true })]);
     // the line of a key that a start over removed since (keys.ts writes {account})
     await run("INSERT INTO audit_log (id, at, actor_email, action, target, detail) VALUES (?1, 5, 'device:x', 'key.self_register', ?2, ?3)", ulid(), ulid(), JSON.stringify({ account: acc }));
     await whole(await begin(acc, email));

@@ -6,8 +6,9 @@ import { cursorValues, foldSql, pageOf, parsePage, searchWords } from "./paging"
 import { DUE_AT_SQL } from "./purge";
 import { recomputeAccountStmt } from "./quota";
 import { MIN_LIMIT_BYTES } from "./retention";
-import { loadDefaults } from "./retentionConfig";
-import { HttpError, auditIfChangedStmt, auditStmt, bad, guard, guardedBatch, json, normalizeEmail, parseUlid, readJson } from "./util";
+import { inheritedLimit, loadDefaults } from "./retentionConfig";
+import { changeStmts, mergeChange, saveChange } from "./backupGroups";
+import { HttpError, auditIfChangedStmt, auditStmt, bad, guard, guardedBatch, json, normalizeEmail, parseUlid, readJson, ulid } from "./util";
 
 type Row = Record<string, unknown>;
 
@@ -26,10 +27,10 @@ export async function requireUsableAccount(env: Env, id: string): Promise<void> 
 
 const ACCOUNT_COLS = `a.id AS id, a.name AS name, a.primary_key_id AS primary_key_id, a.disabled_at AS disabled_at, a.created_at AS created_at,
   a.quota_bytes AS quota_bytes, a.used_bytes AS used_bytes, a.update_channel AS update_channel, a.deleting_at AS deleting_at,
-  g.id AS group_id, g.name AS group_name`;
+  g.id AS group_id, g.name AS group_name, g.storage_limit_bytes AS group_limit`;
 const ACCOUNT_FROM = "FROM accounts a LEFT JOIN backup_groups g ON g.id = a.backup_group_id";
 
-type AccountRow = Row & { id: string; used_bytes: number; quota_bytes: number | null; group_id: string | null; group_name: string | null };
+type AccountRow = Row & { id: string; used_bytes: number; quota_bytes: number | null; group_id: string | null; group_name: string | null; group_limit: number | null };
 
 // Norwegian order: æ, ø, å come after z, in that order. They are swapped for the three characters that follow z, so the
 // database's byte order is the right one; the cursor carries the swapped key, as the database computed it.
@@ -69,13 +70,13 @@ async function withDetails(env: Env, rows: AccountRow[]) {
   const d = byAccount(devs!.results);
   const p = byAccount(profs!.results);
   const dflt = (await loadDefaults(env)).limit_bytes;
-  return rows.map(({ group_id, group_name, sort_key: _, ...a }) => ({
+  return rows.map(({ group_id, group_name, group_limit, sort_key: _, ...a }) => ({
     ...a,
     identities: emails.get(a.id) ?? [],
     device_count: (d.get(a.id)?.n as number) ?? 0,
     profile_count: (p.get(a.id)?.n as number) ?? 0,
     bytes: a.used_bytes,
-    limit_bytes: a.quota_bytes ?? dflt,
+    limit_bytes: a.quota_bytes ?? group_limit ?? dflt,
     last_seen_at: (d.get(a.id)?.seen as number | null) ?? null,
     backup_group: group_id === null ? null : { id: group_id, name: group_name },
   }));
@@ -128,7 +129,7 @@ export async function getAccount(env: Env, id: string): Promise<Response> {
   parseUlid(id);
   const found = await env.DB.prepare(`SELECT ${ACCOUNT_COLS} ${ACCOUNT_FROM} WHERE a.id = ?1`).bind(id).first<AccountRow>();
   if (!found) throw new HttpError(404, "account_not_found");
-  const { group_id, group_name, ...acc } = found;
+  const { group_id, group_name, group_limit: _, ...acc } = found;
   const [ids, devs, profs, keys] = await env.DB.batch([
     env.DB.prepare("SELECT email, created_at, last_login_at FROM identities WHERE account_id = ?1 ORDER BY created_at").bind(id),
     env.DB.prepare(
@@ -138,7 +139,7 @@ export async function getAccount(env: Env, id: string): Promise<Response> {
     env.DB.prepare("SELECT key_id, created_at, verifier_source FROM account_keys WHERE account_id = ?1 ORDER BY key_id").bind(id),
   ]);
   const backup_group = group_id === null ? null : { id: group_id, name: group_name };
-  return json({ ...acc, backup_group, quota_default_bytes: (await loadDefaults(env)).limit_bytes, identities: ids?.results, devices: devs?.results, profiles: profs?.results, keys: keys?.results });
+  return json({ ...acc, backup_group, quota_default_bytes: await inheritedLimit(env, id), identities: ids?.results, devices: devs?.results, profiles: profs?.results, keys: keys?.results });
 }
 
 /** PUT /app/api/admin/accounts/:id/update-channel {channel: main | beta | null}: the per-account override for testing (null = follow the server). */
@@ -175,15 +176,22 @@ export async function setQuota(req: Request, env: Env, actor: UserCtx, id: strin
   const body = await readJson(req);
   const q = body.quota_bytes;
   if (q !== null && (typeof q !== "number" || !Number.isSafeInteger(q) || q < 0 || q > 2 ** 50)) bad("invalid_quota_bytes");
-  const prev = await env.DB.prepare("SELECT quota_bytes FROM accounts WHERE id = ?1").bind(id).first<{ quota_bytes: number | null }>();
-  if (!prev) throw new HttpError(404, "account_not_found");
+  const acc = await env.DB.prepare("SELECT name, quota_bytes, deleting_at FROM accounts WHERE id = ?1").bind(id).first<{ name: string; quota_bytes: number | null; deleting_at: number | null }>();
+  if (!acc) throw new HttpError(404, "account_not_found");
+  if (acc.deleting_at !== null) throw new HttpError(409, "account_deleting");
   // as for the default limit: a tiny one would make the next cleanup remove all older versions of the account
   if (q !== null && q < MIN_LIMIT_BYTES) throw new HttpError(400, "quota_below_100_mib", { min_bytes: MIN_LIMIT_BYTES });
-  await asAdmin(env, actor, [
-    env.DB.prepare("UPDATE accounts SET quota_bytes = ?1 WHERE id = ?2").bind(q, id),
-    auditStmt(env, actor.email, "account.quota", id, { quota_bytes: q, previous: prev.quota_bytes }),
-  ]);
-  return json({ ok: true, quota_bytes: q, effective_bytes: q ?? (await loadDefaults(env)).limit_bytes });
+  // a smaller limit deletes old versions: asked, a day's wait and a line in the list, like every change (DESIGN section 97)
+  const saved = await saveChange(env, actor.email, () => ({ kind: "quota", id, quota: q as number | null }), {
+    ask: body.v === 2,
+    accepted: body.accept_deletions === true,
+    confirm: body.confirm,
+    action: "account.quota",
+    target: id,
+    name: acc.name,
+    detail: { quota_bytes: q, previous: acc.quota_bytes },
+  });
+  return json({ ok: true, quota_bytes: q, effective_bytes: q ?? (await inheritedLimit(env, id)), hold_until: saved.hold_until, change_id: saved.change_id });
 }
 
 // ---- identities ----
@@ -253,8 +261,16 @@ export async function mergeAccounts(req: Request, env: Env, actor: UserCtx, targ
   if (!into || !found) throw new HttpError(404, "account_not_found");
   const { deleting_at, ...counts } = found;
   if (into.deleting_at !== null || deleting_at !== null) throw new HttpError(409, "account_deleting");
+  if (body.keep_group !== undefined && typeof body.keep_group !== "boolean") bad("invalid_keep_group");
+  // the moved profiles follow the target's backup settings, which may keep less: asked, and a day in which the old rules go on
+  const kept = await mergeChange(env, actor.email, target, source, body.keep_group === true, {
+    ask: body.v === 2,
+    accepted: body.accept_deletions === true,
+    confirm: body.confirm,
+  });
   const db = env.DB;
   await asAdmin(env, actor, [
+    ...changeStmts(env, kept.rev),
     guard(env, "(SELECT COUNT(*) FROM accounts WHERE id IN (?1, ?2) AND deleting_at IS NULL) = 2", target, source),
     // a start over under way (startover.ts) finishes first
     guard(env, "NOT EXISTS (SELECT 1 FROM key_resets WHERE account_id IN (?1, ?2))", target, source),
@@ -287,8 +303,9 @@ export async function mergeAccounts(req: Request, env: Env, actor: UserCtx, targ
       )
       .bind(target, source),
     db.prepare("DELETE FROM accounts WHERE id = ?1").bind(source),
+    ...kept.stmts,
     recomputeAccountStmt(env, target), // the target now owns the source's blobs too
     auditStmt(env, actor.email, "account.merge", target, { source, ...counts }),
   ]);
-  return json({ ok: true, merged: counts });
+  return json({ ok: true, merged: counts, hold_until: kept.hold_until, change_id: kept.change_id });
 }

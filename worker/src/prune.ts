@@ -1,7 +1,9 @@
-import { foldAndDelete, recountProfiles } from "./fold";
-import { step } from "./util";
+import { REV_SQL, foldAndDelete, recountProfiles } from "./fold";
+import { HttpError, step } from "./util";
+import { NEWER_RULES_MESSAGE, newerRules, parseWaits, waitStmt, type Wait } from "./waiting";
 import { planAccount, type ModelEvent, type ModelSnap, type Plan } from "./retention";
-import { effective, loadDefaults, loadRuleOverrides, type Override, type Policy, type RuleOverride } from "./retentionConfig";
+import { SETTINGS_STMTS, parseSettings, settingsStmts, type Loaded } from "./retentionConfig";
+import { ALL_OFF, limitFor, rulesFor, unreadable, type Settings } from "./retentionSettings";
 
 const PRUNE_BATCH = 100;
 /**
@@ -11,94 +13,96 @@ const PRUNE_BATCH = 100;
 const RUN_ACCOUNTS = 200;
 const RUN_SNAPSHOTS = 2000;
 
-/** Accounts a pass looks at. `override` replaces the stored override (the preview); absent = use what is stored. */
-export interface AccountRow {
-  id: string;
-  name: string;
+/** What one account's plan is made from, besides the settings. */
+export interface AccountData {
   used_bytes: number;
-  quota_bytes: number | null;
-}
-
-/** Everything one account's plan needs, read in a handful of statements for all accounts at once. */
-export interface Models {
-  accounts: AccountRow[];
-  /** "" holds snapshots whose profile has no account (legacy rows): default rules, no limit */
-  snaps: Map<string, ModelSnap[]>;
-  events: Map<string, ModelEvent[]>;
+  snaps: ModelSnap[];
+  events: ModelEvent[];
 }
 
 /**
- * Load the reference model of one account ("" = the snapshots of no account), or of every account (null). Batched: one statement for the
- * accounts, one for the snapshots, one for the reference rows (with blob sizes). No per-account round trips.
+ * The snapshots and reference rows of one account ("" = of no account). Versions of a profile that is being removed for
+ * good are left out: purge.ts and startover.ts delete them.
  */
-export async function loadModels(env: Env, accountId: string | null): Promise<Models> {
+function dataStmts(env: Env, accountId: string): D1PreparedStatement[] {
   // separate conditions so that one account's load goes through the indexes instead of reading every account's rows
-  const mine = accountId === null ? "?1 IS NULL" : accountId === "" ? "p.account_id IS NULL AND ?1 = ''" : "p.account_id = ?1";
-  const [a, s, e] = await env.DB.batch([
-    env.DB.prepare(
-      "SELECT id, name, used_bytes, quota_bytes FROM accounts WHERE (?1 IS NULL OR id = ?1) ORDER BY created_at, id LIMIT 500",
-    ).bind(accountId),
+  const mine = accountId === "" ? "p.account_id IS NULL AND ?1 = ''" : "p.account_id = ?1";
+  const kept = `${mine} AND NOT EXISTS (SELECT 1 FROM removed_profiles r WHERE r.id = s.profile_id)`;
+  return [
+    env.DB.prepare("SELECT used_bytes FROM accounts WHERE id = ?1").bind(accountId),
     env.DB.prepare(
       `SELECT s.id AS id, s.profile_id AS profile_id, s.layer AS layer, s.created_at AS created_at, s.ref_parent AS ref_parent,
               s.ref_base AS ref_base, s.manifest_blob AS manifest_blob, COALESCE(mb.size, 0) AS manifest_size,
-              COALESCE(p.account_id, '') AS account_id,
               EXISTS (SELECT 1 FROM layer_heads h WHERE h.snapshot_id = s.id) AS head,
               EXISTS (SELECT 1 FROM device_bases b JOIN devices d ON d.id = b.device_id
                        WHERE b.snapshot_id = s.id AND d.revoked_at IS NULL) AS pinned
          FROM snapshots s LEFT JOIN profiles p ON p.id = s.profile_id LEFT JOIN blobs mb ON mb.id = s.manifest_blob
-        WHERE ${mine}`,
+        WHERE ${kept}`,
     ).bind(accountId),
     env.DB.prepare(
-      `SELECT e.snapshot_id AS snapshot_id, e.blob_id AS blob_id, e.dead AS dead, COALESCE(b.size, 0) AS size,
-              COALESCE(p.account_id, '') AS account_id
+      `SELECT e.snapshot_id AS snapshot_id, e.blob_id AS blob_id, e.dead AS dead, COALESCE(b.size, 0) AS size
          FROM snapshot_blobs e JOIN snapshots s ON s.id = e.snapshot_id LEFT JOIN profiles p ON p.id = s.profile_id
          LEFT JOIN blobs b ON b.id = e.blob_id AND e.dead = 0
-        WHERE ${mine}`,
+        WHERE ${kept}`,
     ).bind(accountId),
-  ]);
-  const snaps = new Map<string, ModelSnap[]>();
-  for (const r of (s?.results ?? []) as (Omit<ModelSnap, "head" | "pinned"> & { account_id: string; head: number; pinned: number })[]) {
-    const snap: ModelSnap = { ...r, head: !!r.head, pinned: !!r.pinned };
-    const l = snaps.get(r.account_id);
-    if (l) l.push(snap);
-    else snaps.set(r.account_id, [snap]);
-  }
-  const events = new Map<string, ModelEvent[]>();
-  for (const r of (e?.results ?? []) as (ModelEvent & { account_id: string })[]) {
-    const l = events.get(r.account_id);
-    if (l) l.push(r);
-    else events.set(r.account_id, [r]);
-  }
-  return { accounts: (a?.results ?? []) as unknown as AccountRow[], snaps, events };
+  ];
 }
 
-/** The policy an account gets: its stored rule override and quota_bytes over the default, both replaceable (preview). */
-export function policyOf(def: Policy, a: AccountRow, stored: Map<string, RuleOverride>, override?: Override): Policy {
-  if (override) return effective(def, override.rules, override.limit_bytes);
-  return effective(def, stored.get(a.id), a.quota_bytes);
+function parseData(results: D1Result[]): AccountData {
+  const [a, s, e] = results.map((r) => r.results);
+  const snaps = (s as (Omit<ModelSnap, "head" | "pinned"> & { head: number; pinned: number })[]).map((r) => ({ ...r, head: !!r.head, pinned: !!r.pinned }));
+  return { used_bytes: (a as { used_bytes: number }[])[0]?.used_bytes ?? 0, snaps, events: e as ModelEvent[] };
 }
 
-export interface AccountPlan {
-  account: AccountRow;
-  policy: Policy;
-  plan: Plan;
+export async function loadData(env: Env, accountId: string): Promise<AccountData> {
+  return parseData(await env.DB.batch(dataStmts(env, accountId)));
 }
 
-/** Plan every account in `models` (plus legacy account-less snapshots with the default rules and no limit). */
-export function planAll(models: Models, def: Policy, stored: Map<string, RuleOverride>, overrides: Map<string, Override> = new Map()): AccountPlan[] {
-  const out: AccountPlan[] = [];
-  for (const a of models.accounts) {
-    const policy = policyOf(def, a, stored, overrides.get(a.id));
-    const plan = planAccount(models.snaps.get(a.id) ?? [], models.events.get(a.id) ?? [], policy.rules, policy.limit_bytes, a.used_bytes);
-    out.push({ account: a, policy, plan });
+/**
+ * THE plan of one account under some settings. The nightly prune deletes what this returns, and every preview counts
+ * what this returns, so they cannot say different things. `frozen`, or a setting that cannot be read: keep everything.
+ */
+export function planOne(data: AccountData, s: Settings, accountId: string, frozen: boolean): Plan {
+  const keepAll = frozen || unreadable(s, accountId);
+  return planAccount(
+    data.snaps,
+    data.events,
+    keepAll ? { ...ALL_OFF } : (profileId) => rulesFor(s, accountId, profileId).rules,
+    keepAll || accountId === "" ? null : limitFor(s, accountId).limit,
+    data.used_bytes,
+  );
+}
+
+export const planned = (p: Plan): string[] => [...p.retentionRemove, ...p.limitRemove];
+
+/**
+ * What may be deleted now: the plan of today's settings, less everything a change that still waits would have kept
+ * (waiting.ts). This is what the nightly run and "Clean up now" delete.
+ */
+export function planNow(data: AccountData, s: Settings, accountId: string, frozen: boolean, waits: Wait[]): { plan: Plan; held: number; until: number | null } {
+  const today = planOne(data, s, accountId, frozen);
+  let plan = today;
+  let until: number | null = null;
+  const seen = new Set<string>();
+  for (const w of waits) {
+    // an old rule that cannot be read: nothing is deleted
+    if (w.bad || w.account === null) return { plan: { ...today, retentionRemove: [], limitRemove: [] }, held: planned(today).length, until };
+    if (w.account === undefined && w.profiles.size === 0) continue;
+    until = Math.max(until ?? 0, w.until);
+    const same = JSON.stringify([w.account, [...w.profiles]]);
+    if (seen.has(same)) continue;
+    seen.add(same);
+    const limit = w.account ? w.account.limit : accountId === "" ? null : limitFor(s, accountId).limit;
+    const rules = (profileId: string) => {
+      const p = w.profiles.get(profileId);
+      return p === null ? { ...ALL_OFF } : (p ?? w.account?.rules ?? rulesFor(s, accountId, profileId).rules);
+    };
+    const then = new Set(planned(planAccount(data.snaps, data.events, rules, limit, data.used_bytes)));
+    // the limit step deletes even where every rule is off: what could not be read is taken out by hand
+    for (const x of data.snaps) if (w.profiles.get(x.profile_id) === null) then.delete(x.id);
+    plan = { ...plan, retentionRemove: plan.retentionRemove.filter((id) => then.has(id)), limitRemove: plan.limitRemove.filter((id) => then.has(id)) };
   }
-  const orphan = models.snaps.get("");
-  if (orphan) {
-    const account: AccountRow = { id: "", name: "", used_bytes: 0, quota_bytes: null };
-    const policy: Policy = { rules: def.rules, limit_bytes: def.limit_bytes };
-    out.push({ account, policy, plan: planAccount(orphan, models.events.get("") ?? [], def.rules, null, 0) });
-  }
-  return out;
+  return { plan, held: planned(today).length - planned(plan).length, until };
 }
 
 export interface PruneResult {
@@ -107,41 +111,83 @@ export interface PruneResult {
   accounts: number;
 }
 
-/** Apply plans: fold-and-delete in small batches, oldest first (at most `max` per plan), then recount the touched profiles. */
-async function apply(env: Env, models: Models, plans: AccountPlan[], max = Infinity): Promise<PruneResult> {
-  const profileOf = new Map<string, string>();
-  for (const l of models.snaps.values()) for (const s of l) profileOf.set(s.id, s.profile_id);
-  const touched = new Set<string>();
+/**
+ * Apply a plan: fold-and-delete in small batches, oldest first (at most `max`), then recount the touched profiles. Each
+ * batch deletes only while the settings are still those of `rev`, which the plan was made from.
+ */
+async function apply(env: Env, data: AccountData, plan: Plan, rev: string, max = Infinity): Promise<PruneResult> {
   const res: PruneResult = { retention: 0, limit: 0, accounts: 0 };
-  for (const { plan } of plans) {
-    const ids = [...plan.retentionRemove, ...plan.limitRemove].slice(0, max);
-    if (ids.length === 0) continue;
-    res.accounts++;
-    for (let i = 0; i < ids.length; i += PRUNE_BATCH) {
-      const chunk = ids.slice(i, i + PRUNE_BATCH);
-      const n = await foldAndDelete(env, chunk);
+  const ids = planned(plan).slice(0, max);
+  if (ids.length === 0) return res;
+  res.accounts++;
+  const profileOf = new Map(data.snaps.map((s) => [s.id, s.profile_id]));
+  const touched = new Set<string>();
+  for (let i = 0; i < ids.length; i += PRUNE_BATCH) {
+    const chunk = ids.slice(i, i + PRUNE_BATCH);
+    let n: number;
+    try {
+      n = await foldAndDelete(env, chunk, rev);
+    } catch (e) {
+      // something was saved meanwhile: the rest waits for the next run, which reads it
+      if (e instanceof HttpError && e.code === "conflict_retry") break;
+      throw e;
+    } finally {
       for (const id of chunk) touched.add(profileOf.get(id)!);
-      // foldAndDelete skips heads and reported bases; the plan never names one, so n < chunk.length only when a head moved meanwhile
-      const fromRetention = Math.max(0, Math.min(chunk.length, plan.retentionRemove.length - i));
-      res.retention += Math.min(n, fromRetention);
-      res.limit += Math.max(0, n - fromRetention);
     }
+    // foldAndDelete skips heads and reported bases; the plan never names one, so n < chunk.length only when a head moved meanwhile
+    const fromRetention = Math.max(0, Math.min(chunk.length, plan.retentionRemove.length - i));
+    res.retention += Math.min(n, fromRetention);
+    res.limit += Math.max(0, n - fromRetention);
   }
   await recountProfiles(env, touched);
   return res;
 }
 
 /**
- * The retention pass of the daily cron (DESIGN section 34): per account, the keep-* rules first, then, while the
+ * Settings, waiting changes, their number and the versions of one account, read in one transaction: a change saved
+ * meanwhile is in all of them or in none.
+ */
+async function loadAccount(env: Env, accountId: string, now: number): Promise<Loaded & { data: AccountData; waits: Wait[]; rev: string; newer: boolean }> {
+  const res = await env.DB.batch([
+    env.DB.prepare(`SELECT ${REV_SQL} AS rev`),
+    env.DB.prepare("SELECT value FROM server_settings WHERE key = 'prune_rules'"),
+    waitStmt(env, accountId, now),
+    ...settingsStmts(env, accountId),
+    ...dataStmts(env, accountId),
+  ]);
+  const rules = res[1]!.results[0] as { value: string | null } | undefined;
+  return {
+    rev: (res[0]!.results[0] as { rev: string }).rev,
+    newer: rules !== undefined && (rules.value === null || newerRules(rules.value)),
+    waits: parseWaits(res[2]!.results as Record<string, unknown>[]),
+    ...parseSettings(res.slice(3, 3 + SETTINGS_STMTS)),
+    data: parseData(res.slice(3 + SETTINGS_STMTS)),
+  };
+}
+
+/** A newer foxsync set rules this one does not know (waiting.ts): nothing may be cleaned up. */
+export async function rulesTooNew(env: Env): Promise<boolean> {
+  const r = await env.DB.prepare("SELECT value FROM server_settings WHERE key = 'prune_rules'").first<{ value: string | null }>();
+  return r !== null && (r.value === null || newerRules(r.value));
+}
+
+/**
+ * The retention pass of the daily cron (DESIGN sections 34 and 97): per account, the keep-* rules first, then, while the
  * account is still over its storage limit, the oldest prunable snapshots. Returns how many snapshots were removed.
- * Without an account id the accounts are taken one at a time (one model in memory), starting after the cursor.
+ * Without an account id the accounts are taken one at a time (one model in memory), starting after the cursor. While a
+ * change waits, the rules from before it go on (planNow).
  * Blob rows and R2 objects are not touched here: gcBlobs collects whatever no snapshot references any more.
  */
-export async function pruneSnapshots(env: Env, _now: number, accountId: string | null = null, run: { accounts?: number; snapshots?: number } = {}): Promise<number> {
-  const [def, stored] = await Promise.all([loadDefaults(env), loadRuleOverrides(env)]);
+export async function pruneSnapshots(env: Env, now: number, accountId: string | null = null, run: { accounts?: number; snapshots?: number } = {}): Promise<number> {
+  if (await rulesTooNew(env)) {
+    console.log(JSON.stringify({ event: "prune_skipped", why: NEWER_RULES_MESSAGE }));
+    return 0;
+  }
   const one = async (id: string, max: number) => {
-    const models = await loadModels(env, id);
-    const r = await apply(env, models, planAll(models, def, stored), max);
+    const l = await loadAccount(env, id, now);
+    if (l.newer) return 0;
+    const { plan } = planNow(l.data, l.settings, id, l.meta.get(id)?.frozen ?? false, l.waits);
+    const r = await apply(env, l.data, plan, l.rev, max);
     return r.retention + r.limit;
   };
   if (accountId !== null) return one(accountId, Infinity);
@@ -169,10 +215,14 @@ export async function pruneSnapshots(env: Env, _now: number, accountId: string |
   return total;
 }
 
-/** Same as pruneSnapshots for one account, with the split between the two steps (the admin "run cleanup now"). */
-export async function pruneAccount(env: Env, accountId: string): Promise<PruneResult & { before: number; projected: number }> {
-  const [def, stored, models] = await Promise.all([loadDefaults(env), loadRuleOverrides(env), loadModels(env, accountId)]);
-  const plans = planAll(models, def, stored).filter((p) => p.account.id === accountId);
-  const r = await apply(env, models, plans);
-  return { ...r, before: plans[0]?.plan.usedBytes ?? 0, projected: plans[0]?.plan.projectedBytes ?? 0 };
+/**
+ * Prune one account now (the admin's "run cleanup now"), with the split between the two steps. While a change waits it
+ * cleans by the old rule, like the nightly run, and says until when (`waiting_until`, `held`).
+ */
+export async function pruneAccount(env: Env, accountId: string): Promise<PruneResult & { waiting_until: number | null; held: number }> {
+  const l = await loadAccount(env, accountId, Date.now());
+  if (l.newer) throw new HttpError(409, "newer_rules");
+  const { plan, held, until } = planNow(l.data, l.settings, accountId, l.meta.get(accountId)?.frozen ?? false, l.waits);
+  const r = await apply(env, l.data, plan, l.rev);
+  return { ...r, waiting_until: until, held };
 }

@@ -54,8 +54,7 @@ export default defineConfig({
           name: "workers",
           include: ["test/workers/**/*.test.ts"],
           setupFiles: ["./test/workers/setup.ts"],
-          // the files run side by side with a few very heavy ones (account-delete-limits): a test of 1.5 s alone takes
-          // over 5 s then. Only the time allowed changes, nothing of what is checked.
+          // only a guard against a hang: with every file running at once, a test of 2 s alone can pass 5 s
           testTimeout: 30_000,
         },
       },

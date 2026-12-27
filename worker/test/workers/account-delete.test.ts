@@ -86,6 +86,14 @@ async function person(shared: Blob, o: { admin?: boolean } = {}): Promise<Person
     ["INSERT INTO account_retention (account_id, keep_last, updated_at, updated_by) VALUES (?1, 5, 1, ?2)", acc, ADMIN],
     ["INSERT OR IGNORE INTO usage_daily (account_id, day, used_bytes, snapshot_count) VALUES (?1, 1, 1, 1)", acc],
     ["INSERT OR IGNORE INTO backup_group_profiles (profile_id, group_id) VALUES (?1, 'group')", p1],
+    [
+      "INSERT INTO backup_changes (id, at, actor, action, name, accounts, entries, old, until) VALUES (?1, 1, ?2, 'account.quota', ?3, 1, ?4, ?5, 9000000000000)",
+      ulid(),
+      o.admin ? email : ADMIN,
+      name,
+      JSON.stringify([{ k: "account_quota", id: acc, before: null, after: 1 }, { k: "profile", id: p1, before: null, after: "group" }]),
+      JSON.stringify({ a: { [acc]: { l: 1, r: [1, 0, 0, 0, 0, 0] } }, p: { [p1]: [1, 0, 0, 0, 0, 0] } }),
+    ],
     ["INSERT INTO device_hardware (device_id, part, kind, hash, key_id, seen_at) VALUES (?1, 0, 'disk', ?2, 'abcd1234', 1)", d1, `hw${n}`],
     ["INSERT INTO hardware_blocks (id, device_id, account_id, key_id, reason, blocked_by, blocked_at) VALUES (?1, ?2, ?3, 'abcd1234', ?4, ?5, 1)", block, d2, acc, `lost by ${email}`, ADMIN],
     // the block stays when its account goes, with its parts and the id of the computer (see expectGone)
