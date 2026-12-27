@@ -6,6 +6,7 @@
 // rows, and 20 minutes later once more for what a request under way wrote, then the account row.
 import { asAdmin } from "./admins";
 import { bootstrapAdmins, type Actor } from "./auth";
+import { forgetAccount as forgetDiagnostics } from "./diag/store";
 import { profileStub } from "./profiles";
 import { finishProfile, type Budget } from "./purge";
 import { releaseBlobs } from "./startover";
@@ -541,6 +542,17 @@ async function scrubAudit(r: Run): Promise<boolean> {
   return true;
 }
 
+/** What the diagnostics module keeps of the account, in its own database (DESIGN section 101). */
+async function removeDiagnostics(r: Run): Promise<void> {
+  await renew(r);
+  try {
+    await forgetDiagnostics(r.env, r.job.account_id, { accounts: r.ids.accounts, devices: r.ids.devices });
+  } catch (e) {
+    console.error("diagnostics of a deleted account", e instanceof Error ? e.name : typeof e);
+    throw new HttpError(503, "diag_unavailable");
+  }
+}
+
 /** Every other row, in one batch: they are few. What is another account's by now stays (see gatherIds). */
 async function removeRows(r: Run): Promise<void> {
   const { env, ids } = r;
@@ -617,6 +629,7 @@ async function pass(r: Run, step: DeletionStep): Promise<boolean> {
   if (step === "profiles") return removeProfiles(r);
   if (step === "blobs") return removeBlobs(r);
   if (step === "audit") return scrubAudit(r);
+  await removeDiagnostics(r);
   await removeRows(r);
   return true;
 }

@@ -2,7 +2,8 @@ import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import worker from "../../src/index";
 import { cleanup, diagDB, forgetAccount, KEEP_MS } from "../../src/diag/store";
-import { ADMIN, ORIGIN, baseEnv, call, ensureAccount, enrollDevice, freshEmail, jsonOf, type Dev } from "./helpers";
+import { begin, due, go, state as deletion, whole } from "./account-delete-util";
+import { ADMIN, ORIGIN, PUBKEY, baseEnv, call, ensureAccount, enrollDevice, freshEmail, jsonOf, type Dev } from "./helpers";
 
 const event = (over: Record<string, unknown> = {}) => ({
   time: Math.floor(Date.now() / 1000), version: "0.12.0-b.7", os: "linux", os_version: "7.0.14", arch: "amd64", browser: "firefox", step: "push", code: "offline", count: 3, ...over,
@@ -151,5 +152,62 @@ describe("diagnostics", () => {
     await send(b, [event()]);
     await cleanup(baseEnv(), Date.now() + KEEP_MS + 60_000);
     expect(await stored()).toHaveLength(0);
+  });
+
+  it("keeps nothing of a deleted account, and tries again while its database fails", async () => {
+    const d = await device();
+    const other = await device();
+    for (const x of [d, other]) {
+      await choose(x, true);
+      expect((await send(x, [event()])).status).toBe(200);
+    }
+    const acc = await ensureAccount(d.email);
+    // of an account that was merged into this one earlier, left behind by a database that did not answer then
+    const db = env.DIAG_DB!;
+    await db.prepare("INSERT INTO diag_choices (account_id, answer, at, who) VALUES ('MERGEDBEFORE', 1, 1, '')").run();
+    await env.DB.prepare("INSERT INTO audit_log (id, at, actor_email, action, target, detail) VALUES ('merged-before', 1, 'x', 'account.merge', ?1, ?2)")
+      .bind(acc, JSON.stringify({ source: "MERGEDBEFORE" }))
+      .run();
+    const id = await begin(acc, d.email);
+    const broken = new Proxy(baseEnv(), {
+      get: (t, k) => (k === "DIAG_DB" ? { prepare: () => { throw new Error("D1_ERROR: unavailable"); }, batch: () => { throw new Error("D1_ERROR: unavailable"); } } : Reflect.get(t, k)),
+    });
+    await go(id, broken);
+    expect(await deletion(id)).toMatchObject({ state: "failed", step: "rest", error_code: "diag_unavailable" });
+    await due(id);
+    await whole(id);
+    const left = async (sql: string) => (await db.prepare(sql).all<{ x: string }>()).results.map((r) => r.x);
+    const otherAcc = await ensureAccount(other.email);
+    expect(await left("SELECT device_id AS x FROM diag_events")).toEqual([other.deviceId]);
+    expect(await left("SELECT account_id AS x FROM diag_choices")).toEqual([otherAcc]);
+    expect((await left("SELECT device_id AS x FROM diag_usage")).sort()).toEqual(["account:" + otherAcc, other.deviceId].sort());
+  });
+
+  it("a computer an administrator removes or blocks loses its reports", async () => {
+    // blocking needs the server's secret and what the computer's hardware says
+    const E = new Proxy(baseEnv(), { get: (t, k) => (k === "SETTINGS_KEY" ? btoa("k".repeat(32)) : Reflect.get(t, k)) });
+    const connect = async (tag: string) => {
+      const email = freshEmail("diag");
+      await ensureAccount(email);
+      const s = await jsonOf(await call("/api/enroll/start", { method: "POST", json: { name: tag, pubkey: PUBKEY } }, E));
+      const parts = (["nic", "nic", "disk"] as const).map((kind, part) => ({ kind, part, hash: (tag + part).padEnd(64, "0") }));
+      expect((await call("/api/enroll/hardware", { method: "POST", json: { device_code: s.device_code, virtual: false, parts } }, E)).status).toBe(200);
+      expect((await call("/app/api/enrollments/approve", { method: "POST", as: email, json: { user_code: s.user_code } }, E)).status).toBe(200);
+      const polled = await jsonOf(await call("/api/enroll/poll", { method: "POST", json: { device_code: s.device_code } }, E));
+      const tok = await jsonOf(await call("/api/token", { method: "POST", json: { refresh_token: polled.refresh_token } }, E));
+      return { email, deviceId: polled.device_id as string, access: tok.access_token as string } as Dev;
+    };
+    for (const [how, tag] of [["remove", "aa"], ["block", "bb"]] as const) {
+      const d = await connect(tag);
+      await choose(d, true);
+      expect((await send(d, [event()])).status).toBe(200);
+      expect(await stored()).toHaveLength(1);
+      const r =
+        how === "remove"
+          ? await call(`/app/api/admin/devices/${d.deviceId}`, { method: "DELETE", as: ADMIN }, E)
+          : await call(`/app/api/admin/devices/${d.deviceId}/block`, { method: "POST", as: ADMIN, json: { confirm_own: true } }, E);
+      expect([how, r.status]).toEqual([how, 200]);
+      expect(await stored()).toHaveLength(0);
+    }
   });
 });

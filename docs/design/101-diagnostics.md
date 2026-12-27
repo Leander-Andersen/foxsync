@@ -86,14 +86,15 @@ administrators only; no other route returns one.
 Deleted rows can still be brought back with D1 Time Travel for up to 30 days (7 on the free plan). Taking the binding
 away also stops the nightly cleanup: delete the database then.
 
-Removing a computer deletes its events.
+Removing or blocking a computer deletes its events.
 
 Merged accounts: on only if both had said yes, and then the events move along; one no means no; otherwise it is asked
 again; without a yes of both, the events of both are deleted. An answer counts only for the sign-in addresses the
 account had when it was given (a hash of them is stored with it). A merge changes them, so when this database cannot
 be written at that moment the merge still works and nobody sends until somebody answers again. Adding an address to
-an account asks again for the same reason. `forgetAccount` is ready for deleting an account for good (nothing does
-that yet).
+an account asks again for the same reason. Deleting an account for good (section 95) calls `forgetAccount`, which removes
+its events, answers and day counts, also those of accounts merged into it and of its computers; when this database
+does not answer, the deletion fails at that step and is tried again like any other.
 
 Old computers with a new server, and new computers with a server without the module (404), work as before.
 
