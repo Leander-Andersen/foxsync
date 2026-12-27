@@ -15,7 +15,7 @@ advice.
 | Which addresses foxsync put on the login list | so that it takes off its own entries and no others | as long as the entry is on the list; for a list that is not connected any more, 90 days at most: less when it is connected again, an administrator has the page forget it, or the account is deleted (the deletion then says once which entry to remove at Cloudflare by hand) |
 | An address attached to an account that still has to go on the login list | to do it | until it is on the list |
 | The Cloudflare token given on the Invitations page (encrypted), with the account and list it is for | to change the login list | until an administrator disconnects |
-| An address waiting to be taken off the login list | to do it | until Cloudflare answers. If the three login list secrets are removed from the server, or Cloudflare refuses the removal, it stays until an administrator removes the entry at Cloudflare and the secrets are back |
+| An address waiting to be taken off the login list | to do it | until Cloudflare answers. If the login list is disconnected (or its three secrets removed), or Cloudflare refuses the removal, it stays until the list is connected again |
 | When a mail was handed to the mail server (the time only) | to keep the limits of the mail account | one day |
 | Lines in the audit log with the address | to see who was given access | as long as the audit log is kept |
 | The mail server's name, user name, sender and password (encrypted), or an smtp2go API key (encrypted); the "Who to ask" text | to send the invitations | until an administrator removes them |
