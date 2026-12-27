@@ -162,10 +162,10 @@ function Shell({ config, status, session, noAccount, reloadSession, onAgain }: {
     })),
   ];
   const attention = ov.data ? attentionCount(ov.data) : 0;
-  const onAdmin = route.parts[0] === "admin";
+  const admin = route.parts[0] === "admin"; // those pages name the tab themselves (PageHead)
   useEffect(() => {
-    if (!onAdmin) document.title = tabTitle(attention); // the admin pages name their own tab (PageHead)
-  }, [attention, onAdmin]);
+    if (!admin) document.title = tabTitle(attention);
+  }, [attention, admin]);
   const conflictCount = ov.data ? liveDevices(ov.data).reduce((n, d) => n + d.variants.reduce((m, v) => m + (v.conflicts > 0 ? 1 : 0), 0), 0) : 0;
   const devBadge = ov.data ? ov.data.enrollments.length + liveDevices(ov.data).filter((d) => missingKeys(ov.data!, d).length > 0).length : 0;
   const cur = route.parts[0] ?? "";
@@ -253,14 +253,14 @@ function Shell({ config, status, session, noAccount, reloadSession, onAgain }: {
                 <>Locked to v{config.locked}</>
               ) : (
                 <>
-                  {config.main && <>Main v{config.main}</>}
+                  {config.main && <>Finished v{config.main}</>}
                   {config.main && config.beta && config.beta !== config.main && " · "}
-                  {config.beta && config.beta !== config.main && <>Beta v{config.beta}</>}
+                  {config.beta && config.beta !== config.main && <>Test v{config.beta}</>}
                 </>
               )}
               {config.server_channel && (
                 <div class="muted small" data-testid="server-channel-line">
-                  Computers follow {config.server_channel}
+                  Computers get {config.server_channel === "beta" ? "test versions" : "finished versions"}
                 </div>
               )}
             </div>

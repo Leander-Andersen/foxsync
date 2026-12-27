@@ -2,14 +2,14 @@
 // computers reported.
 import { useEffect, useState } from "preact/hooks";
 import { diagAdmin, diagStatus } from "../../diagApi";
-import { codeWords, kindWords, stepWords, systemWords, tookWords } from "../../diagWords";
+import { adviceWords, codeWords, kindWords, stepWords, systemWords, tookWords } from "../../diagWords";
 import { bytes, familyName, plural } from "../../format";
-import { ListFoot } from "../../list";
+import { ListFoot, SearchBox } from "../../list";
 import { useAsync } from "../../store";
 import { Empty, ErrorBox, Loading, PageHead, Pill, RefreshBar, Spinner, Time, useAction } from "../../ui";
 import { useFilters } from "./filters";
 
-const KEYS = ["computer", "version", "code"] as const;
+const KEYS = ["computer", "version", "code", "q"] as const;
 /** Single events shown at once; the server answers with the newest 200. */
 const PAGE = 50;
 const MOST = 200;
@@ -54,8 +54,8 @@ function WithoutLists({ error, retry }: { error: unknown; retry: () => void }) {
 export function DiagAdmin() {
   const [filter, setFilter] = useFilters(KEYS);
   const [shown, setShown] = useState(PAGE);
-  useEffect(() => setShown(PAGE), [filter.computer, filter.version, filter.code]);
-  const v = useAsync(() => diagAdmin.view(filter), [filter.computer, filter.version, filter.code]);
+  useEffect(() => setShown(PAGE), [filter.computer, filter.version, filter.code, filter.q]);
+  const v = useAsync(() => diagAdmin.view(filter), [filter.computer, filter.version, filter.code, filter.q]);
   const codes = useAsync(async () => [...new Set((await diagAdmin.view({})).groups.map((g) => g.code))].sort(), []);
   const d = v.data;
   if (v.error && !d) {
@@ -64,7 +64,7 @@ export function DiagAdmin() {
         <>
           <PageHead title="Diagnostics" />
           <Empty title="This server has no diagnostics">
-            <p>The module needs its own database. How to add it is in the documentation (docs/DEPLOY.md). Nothing is asked or sent until then.</p>
+            <p>The module needs its own database, which whoever set up the server can add. Nothing is asked or sent until then.</p>
           </Empty>
         </>
       );
@@ -87,18 +87,19 @@ export function DiagAdmin() {
   );
   return (
     <>
-      <PageHead title="Diagnostics" sub="Which steps fail on the computers of accounts that said yes. Kept for 14 days.">
+      <PageHead title="Diagnostics" sub="Problems that computers reported in the last 14 days, from people who agreed to send them.">
         <RefreshBar onRefresh={v.reload} loading={v.loading} updatedAt={v.updatedAt} />
       </PageHead>
       <ServerSwitch on={d.server_on} onDone={v.reload} />
       <div class="filters" style="margin-top:12px">
+        <SearchBox label="Search computer or person" value={filter.q} onInput={(q) => setFilter({ q })} />
         {select("computer", "Computer", d.computers.map((c) => [c.id, c.account ? `${c.name} (${c.account})` : c.name]))}
         {select("version", "Version", d.versions.map((x) => [x, x]))}
         {select("code", "What happened", (codes.data ?? []).map((x) => [x, codeWords(x)]))}
       </div>
       {filtered && (
         <p class="row small">
-          <button class="btn sm" onClick={() => setFilter({ computer: "", version: "", code: "" })}>
+          <button class="btn sm" onClick={() => setFilter({ computer: "", version: "", code: "", q: "" })}>
             Clear filters
           </button>
         </p>
@@ -120,6 +121,7 @@ export function DiagAdmin() {
                   <tr>
                     <th>Step</th>
                     <th>What happened</th>
+                    <th>What to do</th>
                     <th>Computers</th>
                     <th>Times</th>
                     <th>Versions</th>
@@ -132,6 +134,7 @@ export function DiagAdmin() {
                     <tr key={g.step + g.code}>
                       <td class="nm" data-label="Step">{stepWords(g.step)}</td>
                       <td data-label="What happened">{codeWords(g.code)}</td>
+                      <td data-label="What to do" class="small">{adviceWords(g.code)}</td>
                       <td data-label="Computers">{g.computers}</td>
                       <td data-label="Times">{g.count}</td>
                       <td data-label="Versions">
@@ -167,7 +170,10 @@ export function DiagAdmin() {
                     <tr key={i}>
                       <td data-label="Time"><Time ms={e.at} /></td>
                       <td data-label="Computer">
-                        <span class="nm">{e.computer}</span> <span class="muted small wrapany">{e.account}</span>
+                        <a class="nm" href={`#/admin/devices/${e.device_id}`}>
+                          {e.computer}
+                        </a>{" "}
+                        <span class="muted small wrapany">{e.account}</span>
                       </td>
                       <td data-label="What happened">
                         {stepWords(e.step)}: {codeWords(e.code)}

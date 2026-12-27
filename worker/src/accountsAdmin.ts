@@ -126,7 +126,8 @@ export async function listAccounts(env: Env, url: URL): Promise<Response> {
 }
 
 /** Metadata of one account (names, sizes, last-seen). Never contents. */
-export async function getAccount(env: Env, id: string): Promise<Response> {
+/** `own`: the account of the administrator who asks, so that the page can say when a computer is one of their own. */
+export async function getAccount(env: Env, id: string, own: string | null): Promise<Response> {
   parseUlid(id);
   const found = await env.DB.prepare(`SELECT ${ACCOUNT_COLS} ${ACCOUNT_FROM} WHERE a.id = ?1`).bind(id).first<AccountRow>();
   if (!found) throw new HttpError(404, "account_not_found");
@@ -140,7 +141,7 @@ export async function getAccount(env: Env, id: string): Promise<Response> {
     env.DB.prepare("SELECT key_id, created_at, verifier_source FROM account_keys WHERE account_id = ?1 ORDER BY key_id").bind(id),
   ]);
   const backup_group = group_id === null ? null : { id: group_id, name: group_name };
-  return json({ ...acc, backup_group, quota_default_bytes: await inheritedLimit(env, id), identities: ids?.results, devices: devs?.results, profiles: profs?.results, keys: keys?.results });
+  return json({ ...acc, own_account: id === own, backup_group, quota_default_bytes: await inheritedLimit(env, id), identities: ids?.results, devices: devs?.results, profiles: profs?.results, keys: keys?.results });
 }
 
 /** PATCH /app/api/admin/accounts/:id {name}: put a person's name right (an account approved without one is called by its address). */

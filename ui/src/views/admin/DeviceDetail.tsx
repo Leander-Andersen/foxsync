@@ -2,8 +2,9 @@ import { useState } from "preact/hooks";
 import { absTime, familyName, plural } from "../../format";
 import { remote, useAsync } from "../../store";
 import { Banner, ErrorBox, Loading, PageHead, Time } from "../../ui";
+import { SetUpBlocking } from "./SettingsKey";
 import { SECOND_HAND } from "./DeviceRefused";
-import { BlockDialog, RevokeDialog, StatePill, UnblockDialog, hardwareText, partsText, whyNotBlockable } from "./deviceParts";
+import { BlockDialog, RevokeDialog, StatePill, UnblockDialog, hardwareText, needsKey, partsText, whyNotBlockable } from "./deviceParts";
 
 const HISTORY: Record<string, string> = {
   "enrollment.approve": "Connected",
@@ -54,7 +55,7 @@ export function DeviceDetail({ id }: { id: string }) {
       {!d.blocked && why && (
         <Banner level="info" title="This computer cannot be blocked">
           <span id="why-not">
-            {why} {d.revoked_at ? "" : "You can revoke it now. It can ask to connect again, and someone has to approve that."}
+            {why} {d.revoked_at ? "" : "You can revoke it now. It can ask to connect again, and someone has to approve that."} {needsKey(d) && <SetUpBlocking />}
           </span>
         </Banner>
       )}
@@ -88,10 +89,14 @@ export function DeviceDetail({ id }: { id: string }) {
             </dd>
             <dt>foxsync version</dt>
             <dd>{d.agent_version ?? "not reported"}</dd>
-            <dt>Hardware id</dt>
+            <dt>Can be blocked</dt>
             <dd data-testid="device-hardware">
-              {hardwareText(d)}
-              {d.hardware === "known" && <span class="muted small"> ({partsText(d.parts)})</span>}
+              {d.blocked ? "It is blocked" : why ? "No" : "Yes"}
+              <span class="muted small">
+                {" "}
+                (hardware id: {hardwareText(d)}
+                {d.hardware === "known" && `, ${partsText(d.parts)}`})
+              </span>
             </dd>
             <dt>Profiles</dt>
             <dd>

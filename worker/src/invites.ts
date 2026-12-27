@@ -70,11 +70,12 @@ async function markUsed(env: Env): Promise<void> {
 export async function listInvites(env: Env, url: URL): Promise<Response> {
   await markUsed(env);
   const st = url.searchParams.get("state") ?? "all";
-  if (st !== "all" && !STATES.includes(st)) bad("invalid_state");
+  // "unmailed": every open one that has not got the mail, whatever the reason
+  if (st !== "all" && st !== "unmailed" && !STATES.includes(st)) bad("invalid_state");
   const page = parsePage(url, { max: 200, dflt: 50 });
   const binds: unknown[] = [Date.now()];
   const bind = (v: unknown) => `?${binds.push(v)}`;
-  const where = st === "all" ? ["?1 > 0"] : ["?1 > 0", `${stateSql(1)} = ${bind(st)}`];
+  const where = st === "all" ? ["?1 > 0"] : ["?1 > 0", st === "unmailed" ? `${stateSql(1)} IN ('waiting', 'no_mail', 'failed')` : `${stateSql(1)} = ${bind(st)}`];
   for (const w of searchWords(page.q)) {
     const p = bind(w);
     where.push(`instr(${foldSql("email || char(10) || coalesce(alias, '') || char(10) || coalesce(name, '')")}, ${p}) > 0`);
@@ -94,12 +95,14 @@ export async function listInvites(env: Env, url: URL): Promise<Response> {
               COALESCE(SUM(mail_state = 'failed' AND ${openSql(1)}), 0) AS failed,
               COALESCE(SUM(list_state = 'pending' AND withdrawn_at IS NULL), 0) AS list_pending,
               COALESCE(SUM(${againSql(1)}), 0) AS failed_again,
+              COALESCE(SUM(mail_state = 'sent' AND ${openSql(1)}), 0) AS open_sent,
+              COALESCE(SUM(${openSql(1)}), 0) AS open,
               (SELECT COUNT(*) FROM access_list_removals WHERE refused = 0) AS removals
          FROM invites`,
     ).bind(Date.now()),
   ]);
   const out = pageOf(rows!.results as InviteRow[], page.limit, (r) => [r.created_at, r.email]);
-  const n = sums!.results[0] as { waiting: number; failed: number; failed_again: number; list_pending: number; removals: number };
+  const n = sums!.results[0] as { waiting: number; failed: number; failed_again: number; list_pending: number; removals: number; open_sent: number; open: number };
   const s = await readState(env);
   const set = listConfig(env) !== null;
   const server = await mailRow(env);
@@ -120,9 +123,13 @@ export async function listInvites(env: Env, url: URL): Promise<Response> {
     next_cursor: out.next_cursor,
     total: (total!.results[0] as { n: number }).n,
     mail_ready: await mailReady(env),
+    /** what the last test mail of these settings said */
+    mail_test: server?.last_test_at == null ? "never" : server.last_test_error === null ? "ok" : "failed",
     mail_stopped: await queueStopped(env),
     waiting: n.waiting,
     failed: n.failed,
+    /** the open invitations by whether the mail got out */
+    mail_counts: { sent: n.open_sent, failed: n.failed, unsent: n.open - n.open_sent - n.failed },
     /** how many of the failed ones "send all failed again" takes */
     failed_again: n.failed_again,
     mail_held: server && (server.hold_until ?? 0) > Date.now() ? { error: server.hold_error, until: server.hold_until } : null,

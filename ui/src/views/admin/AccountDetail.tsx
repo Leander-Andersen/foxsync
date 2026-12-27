@@ -553,7 +553,7 @@ export function AccountDetail({ id }: { id: string }) {
       )}
       {revoke && (
         // the same dialog as under Computers, with the same words
-        <RevokeDialog d={{ ...revoke, account: { id: a.id, name: a.name, emails: a.identities.map((x) => x.email) }, agent_version: revoke.agent_version ?? null, blocked: false, hardware: "none" }} onClose={() => setRevoke(null)} onDone={q.reload} />
+        <RevokeDialog d={{ ...revoke, account: { id: a.id, name: a.name, emails: a.identities.map((x) => x.email) }, agent_version: revoke.agent_version ?? null, blocked: false, hardware: "none", own_account: a.own_account }} onClose={() => setRevoke(null)} onDone={q.reload} />
       )}
       {dlg === "merge" && <MergeDialog target={a} onClose={() => setDlg(null)} onDone={() => q.reload()} />}
     </>

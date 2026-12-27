@@ -25,6 +25,8 @@ export interface AdminAccountRow {
   backup_group?: { id: string; name: string } | null;
 }
 export interface AdminAccount {
+  /** this is the signed-in administrator's own account (given with one account) */
+  own_account?: boolean;
   deleting_at?: number | null;
   backup_group?: { id: string; name: string } | null;
   id: string;

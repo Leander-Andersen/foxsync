@@ -802,3 +802,12 @@ describe("an administrator puts a name right", () => {
     expect(await name(id)).toBe("Kari Example");
   });
 });
+
+describe("one account says whether it is the asking administrator's own", () => {
+  it("is true for one's own and false for anybody else's", async () => {
+    const mine = await ensureAccount(ADMIN);
+    const other = await ensureAccount(freshEmail("other"));
+    const own = async (id: string) => (await (await call(`/app/api/admin/accounts/${id}`, { as: ADMIN })).json<{ own_account: boolean }>()).own_account;
+    expect([await own(mine), await own(other)]).toEqual([true, false]);
+  });
+});

@@ -179,7 +179,7 @@ for (const width of [360, 768, 1280]) {
     await open("signups");
     await page.getByText("50 of 70", { exact: true }).waitFor();
     if (width >= 880) await page.getByRole("navigation", { name: "Administration" }).getByText("70", { exact: true }).waitFor();
-    else must((await page.getByRole("combobox", { name: "Section" }).locator("option", { hasText: "Sign-up requests (70 waiting)" }).count()) === 1, "no count in the select");
+    else await page.getByRole("button", { name: /^Section:/ }).getByText("70", { exact: true }).waitFor();
     await shot("signups");
     await page.getByLabel("Search email").fill("number69@");
     await settled();

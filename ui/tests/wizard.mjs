@@ -85,9 +85,9 @@ await step("clicking the link opens the web approval page with the code filled i
   const href = pop.url();
   await pop.close();
   await web.goto(href);
-  await web.getByRole("button", { name: "Approve", exact: true }).waitFor();
+  await web.getByRole("button", { name: /^Approve( for my account)?$/ }).waitFor();
   await snap(web, "d1-2-web-approval-page");
-  await web.getByRole("button", { name: "Approve", exact: true }).click();
+  await web.getByRole("button", { name: /^Approve( for my account)?$/ }).click();
   await web.getByText("can now finish enrolling").waitFor();
   return true;
 });
