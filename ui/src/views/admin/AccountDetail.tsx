@@ -156,6 +156,9 @@ export function AccountDetail({ id }: { id: string }) {
     <>
       <PageHead title={a.name} crumbs={[{ label: "Admin", href: "#/admin" }, { label: "Accounts", href: "#/admin/accounts" }, { label: a.name }]} sub={<>Created {absTime(a.created_at).slice(0, 10)}. Id <code>{a.id}</code></>}>
         <AccountState a={a} />
+        <a class="btn" data-testid="account-computers" href={`#/admin/devices?account=${a.id}`}>
+          Computers ({a.devices.length})
+        </a>
         <a class="btn" href={`#/admin/audit?account=${a.id}&range=all`}>
           Activity
         </a>

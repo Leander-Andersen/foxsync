@@ -1,4 +1,5 @@
 import { revokeDevice } from "./auth";
+import { GEN_IS, approvalWarning, hwSalt, isBlocked, readGen, storeStmts, storedReport, type Hit, type Report } from "./hardware";
 import { bad, HttpError, json, randomToken, readJson, sha256hex, ulid, validName } from "./util";
 
 const ENROLL_TTL_MS = 10 * 60 * 1000;
@@ -150,6 +151,8 @@ export async function enrollStart(req: Request, env: Env): Promise<Response> {
     verify_url: `${origin}/app/#/enroll`,
     interval: POLL_INTERVAL_S,
     expires_in: ENROLL_TTL_MS / 1000,
+    // what the computer hashes its hardware values with (null: this server cannot block computers)
+    hw_salt: await hwSalt(env),
   });
 }
 
@@ -160,13 +163,13 @@ export async function enrollPoll(req: Request, env: Env): Promise<Response> {
   const now = Date.now();
   const hash = await sha256hex(dc);
   const row = await env.DB.prepare(
-    "SELECT status, device_id, expires_at FROM enrollments WHERE device_code_hash = ?1",
+    "SELECT status, device_id, expires_at, deny_reason FROM enrollments WHERE device_code_hash = ?1",
   )
     .bind(hash)
-    .first<{ status: string; device_id: string | null; expires_at: number }>();
+    .first<{ status: string; device_id: string | null; expires_at: number; deny_reason: string | null }>();
   if (!row) throw new HttpError(404, "unknown_device_code");
 
-  if (row.status === "denied") throw new HttpError(403, "denied");
+  if (row.status === "denied") throw new HttpError(403, "denied", row.deny_reason === "blocked" ? { reason: "blocked" } : undefined);
   if (row.status === "pending") {
     if (row.expires_at <= now) throw new HttpError(410, "expired");
     throw new HttpError(428, "authorization_pending", { interval: POLL_INTERVAL_S });
@@ -343,11 +346,15 @@ export async function userPreview(env: Env, accountId: string, actor: string, ra
   return withCodeLimit(env, accountId, actor, false, async () => {
     const userCode = normalizeUserCode(rawCode);
     const row = await env.DB.prepare(
-      "SELECT name, pubkey, created_at, expires_at, country FROM enrollments WHERE user_code = ?1 AND status = 'pending' AND expires_at > ?2",
+      "SELECT name, pubkey, created_at, expires_at, country, hardware FROM enrollments WHERE user_code = ?1 AND status = 'pending' AND expires_at > ?2",
     )
       .bind(userCode, Date.now())
-      .first<{ name: string; pubkey: string; created_at: number; expires_at: number; country: string | null }>();
+      .first<{ name: string; pubkey: string; created_at: number; expires_at: number; country: string | null; hardware: string | null }>();
     if (!row) throw new HttpError(404, "no_pending_enrollment");
+    // a blocked computer is turned away at once, so that it can say why without anybody pressing a button
+    const hardware = storedReport(row.hardware);
+    const hit = await isBlocked(env, hardware);
+    if (hit) await refuseBlocked(env, accountId, actor, userCode, row.name, hit, hardware!);
     return json({
       user_code: userCode,
       name: row.name,
@@ -355,8 +362,36 @@ export async function userPreview(env: Env, accountId: string, actor: string, ra
       expires_at: row.expires_at,
       country: row.country,
       fingerprint: await fingerprint(row.pubkey),
+      blocked: !!hit,
+      warning: hit ? null : await approvalWarning(env, hardware),
     });
   });
+}
+
+/** Turns the enrollment down and keeps what an administrator needs to see why, and to let the computer in after all. */
+async function refuseBlocked(
+  env: Env,
+  accountId: string,
+  actor: string,
+  userCode: string,
+  name: string,
+  hit: Hit,
+  hardware: Report & { key_id: string },
+): Promise<void> {
+  const now = Date.now();
+  const id = ulid(now);
+  await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE enrollments SET status = 'denied', deny_reason = 'blocked', hardware = NULL WHERE user_code = ?1 AND status = 'pending' AND expires_at > ?2",
+    ).bind(userCode, now),
+    env.DB.prepare(
+      "INSERT INTO audit_log (id, at, actor_email, action, target, detail) SELECT ?1, ?2, ?3, 'enrollment.blocked', ?4, ?5 WHERE changes() = 1",
+    ).bind(ulid(now), now, actor, userCode, JSON.stringify({ account_id: accountId, name, block: hit.block.device_id, matched: hit.m.kinds, refusal: id })),
+    env.DB.prepare(
+      `INSERT INTO hardware_refusals (id, at, user_code, account_id, name, block_device_id, kinds, shared, of_parts, parts, key_id)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11 WHERE changes() = 1`,
+    ).bind(id, now, userCode, accountId, name, hit.block.device_id, JSON.stringify(hit.m.kinds), hit.m.shared, hit.m.of, JSON.stringify(hardware.values), hardware.key_id),
+  ]);
 }
 
 const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -415,22 +450,41 @@ async function decide(env: Env, accountId: string, actor: string, rawCode: strin
     if ((r?.meta.changes ?? 0) !== 1) throw new HttpError(404, "no_pending_enrollment");
     return json({ ok: true });
   }
-  const deviceId = ulid(now);
-  const [ins] = await env.DB.batch([
-    env.DB.prepare(
-      `INSERT INTO devices (id, name, pubkey, created_at, account_id)
-       SELECT ?1, e.name, e.pubkey, ?3, ?4 FROM enrollments e
-        WHERE e.user_code = ?2 AND e.status = 'pending' AND e.expires_at > ?3
-          AND EXISTS (SELECT 1 FROM accounts WHERE id = ?4 AND disabled_at IS NULL)`,
-    ).bind(deviceId, userCode, now, accountId),
-    env.DB.prepare(
-      `UPDATE enrollments SET status = 'approved', device_id = ?1, account_id = ?4
-        WHERE user_code = ?2 AND status = 'pending' AND expires_at > ?3 AND changes() = 1`,
-    ).bind(deviceId, userCode, now, accountId),
-    env.DB.prepare(
-      "INSERT INTO audit_log (id, at, actor_email, action, target, detail) SELECT ?1, ?2, ?3, 'enrollment.approve', ?4, ?5 WHERE changes() = 1",
-    ).bind(ulid(now), now, actor, deviceId, JSON.stringify({ account_id: accountId })),
-  ]);
-  if ((ins?.meta.changes ?? 0) !== 1) throw new HttpError(404, "no_pending_enrollment");
-  return json({ device_id: deviceId });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const gen = await readGen(env);
+    const now = Date.now();
+    const waiting = await env.DB.prepare("SELECT name, hardware FROM enrollments WHERE user_code = ?1 AND status = 'pending' AND expires_at > ?2")
+      .bind(userCode, now)
+      .first<{ name: string; hardware: string | null }>();
+    const hardware = storedReport(waiting?.hardware ?? null);
+    const hit = waiting ? await isBlocked(env, hardware) : null;
+    if (hit) {
+      await refuseBlocked(env, accountId, actor, userCode, waiting!.name, hit, hardware!);
+      throw new HttpError(409, "device_blocked");
+    }
+    const deviceId = ulid(now);
+    const [ins] = await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO devices (id, name, pubkey, created_at, account_id)
+         SELECT ?1, e.name, e.pubkey, ?3, ?4 FROM enrollments e
+          WHERE e.user_code = ?2 AND e.status = 'pending' AND e.expires_at > ?3
+            AND EXISTS (SELECT 1 FROM accounts WHERE id = ?4 AND disabled_at IS NULL)
+            AND ${GEN_IS("?5")}`,
+      ).bind(deviceId, userCode, now, accountId, gen),
+      env.DB.prepare(
+        `UPDATE enrollments SET status = 'approved', device_id = ?1, account_id = ?4
+          WHERE user_code = ?2 AND status = 'pending' AND expires_at > ?3 AND changes() = 1`,
+      ).bind(deviceId, userCode, now, accountId),
+      env.DB.prepare(
+        "INSERT INTO audit_log (id, at, actor_email, action, target, detail) SELECT ?1, ?2, ?3, 'enrollment.approve', ?4, ?5 WHERE changes() = 1",
+      ).bind(ulid(now), now, actor, deviceId, JSON.stringify({ account_id: accountId })),
+      // the parts move to the computer they belong to, in the same transaction that makes it
+      ...(hardware ? storeStmts(env, deviceId, hardware, now) : []),
+      env.DB.prepare("UPDATE enrollments SET hardware = NULL WHERE device_id = ?1").bind(deviceId),
+    ]);
+    if ((ins?.meta.changes ?? 0) === 1) return json({ device_id: deviceId });
+    // nothing was written: either the code is gone, or a block was made since it was looked at, and it is looked at again
+    if ((await readGen(env)) === gen) throw new HttpError(404, "no_pending_enrollment");
+  }
+  throw new HttpError(503, "try_again");
 }

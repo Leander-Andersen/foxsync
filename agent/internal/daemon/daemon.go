@@ -150,6 +150,7 @@ type Daemon struct {
 	exeStamp        string    // size+mtime of this program's file at start: a change means it was replaced (updated)
 	dirty           bool      // something changed since the last variant report
 	reportedAt      time.Time // last variant report
+	hardwareFailed  time.Time
 	bases           basesReporter
 }
 
@@ -285,6 +286,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 			d.busy.Store(false)
 			d.maybeReport(ctx, e)
 			d.maybeReportBases(ctx, e)
+			d.maybeHardware(ctx, e)
 			d.maybeAwaiting(ctx, e)
 			if !closed(stopping) {
 				d.busy.Store(true) // an update swaps the programs
@@ -578,6 +580,22 @@ func (d *Daemon) maybeReport(ctx context.Context, e *engine.Engine) {
 			return
 		}
 		d.log("warn", "variant report failed", "err", err)
+	}
+}
+
+// maybeHardware keeps the server's picture of this computer's hardware current (design section 99). The engine reads
+// and sends at most once a day; after a failure it is tried again in an hour.
+func (d *Daemon) maybeHardware(ctx context.Context, e *engine.Engine) {
+	if time.Since(d.hardwareFailed) < time.Hour {
+		return
+	}
+	if err := e.ReportHardware(ctx, d.Opt.Version+" "+exeStamp()); err != nil {
+		d.hardwareFailed = time.Now()
+		if api.IsAccountDisabled(err) {
+			d.setDisabled(err)
+			return
+		}
+		d.log("warn", "hardware report failed", "err", err)
 	}
 }
 

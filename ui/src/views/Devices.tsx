@@ -260,6 +260,7 @@ export function Devices() {
               {gone.map((d) => (
                 <li key={d.id}>
                   {d.name} <span class="muted small">revoked <Time ms={d.revoked_at} /></span>
+                  {d.blocked && <> <Pill level="bad">Blocked by an administrator</Pill></>}
                 </li>
               ))}
             </ul>

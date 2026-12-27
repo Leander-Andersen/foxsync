@@ -40,8 +40,8 @@ describe("scheduled()", () => {
 });
 
 describe("runJobs", () => {
-  it("has the account deletions", () => {
-    expect(ALL.map((j) => j.name)).toEqual(["account deletions"]);
+  it("lists its jobs", () => {
+    expect(ALL.map((j) => j.name)).toEqual(["account deletions", "old hardware ids"]);
   });
   it("runs each in order with its deadline, also after one that fails", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});

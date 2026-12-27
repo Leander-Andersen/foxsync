@@ -106,3 +106,4 @@ free number, its own file and a line here.
 - 95: [Deleting an account completely](design/95-delete-account.md)
 - 96: [Accounts, sign-up requests and the audit log with many people](design/96-accounts-and-audit-log.md)
 - 98: [Mail (SMTP)](design/98-mail.md)
+- 99: [All computers, and blocking one of them](design/99-devices-and-blocking.md)
