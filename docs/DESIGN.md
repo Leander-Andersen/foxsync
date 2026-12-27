@@ -110,3 +110,4 @@ free number, its own file and a line here.
 - 99: [All computers, and blocking one of them](design/99-devices-and-blocking.md)
 - 100: [Invitations](design/100-invitations.md)
 - 101: [Diagnostics](design/101-diagnostics.md)
+- 102: [Installers](design/102-installers.md)
