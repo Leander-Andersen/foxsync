@@ -488,7 +488,11 @@ def run_over(w, folder, watch=180):
         mine, procs, menu = w.settings(), w.processes(), w.start_menu()
         print("  NOTE before the MSI: %s ; %s" % (json.dumps(procs), json.dumps(menu)), flush=True)
         check("one daemon runs", len(procs["daemon"]) == 1, procs)
-        step = [1]
+        step, updated = [1], []
+
+        def same(p):
+            # an update restarts the daemon at a moment of its own: from then on only the number counts
+            return all(len(p[k]) == len(procs[k]) if updated else p[k] == procs[k] for k in ("daemon", "tray"))
 
         def kept(how):
             now = w.settings()
@@ -497,8 +501,7 @@ def run_over(w, folder, watch=180):
             ok, out = w.change_and_sync(step[0])
             check(how + ": a change is synced", ok, out)
             p = w.processes()
-            check(how + ": the same daemon and tray, no second one",
-                  p["daemon"] == procs["daemon"] and p["tray"] == procs["tray"], "%s != %s" % (p, procs))
+            check(how + ": the same daemon and tray, no second one", same(p), "%s != %s" % (p, procs))
 
         def opens(how):
             entries = w.start_menu()
@@ -513,8 +516,7 @@ def run_over(w, folder, watch=180):
             check(how + ": the MSI's entry opens the own copy's page", bool(s["pages"]) and
                   all("Program Files" not in x and own in x for x in s["pages"]), s)
             p = s["processes"]
-            check(how + ": the click starts no second daemon or tray",
-                  p["daemon"] == procs["daemon"] and p["tray"] == procs["tray"], p)
+            check(how + ": the click starts no second daemon or tray", same(p), p)
 
         rc, out = w.msiexec(["/i", msi(first)], log("over"), ui="/qb")
         if not check("first MSI install, /qb without SERVER", rc == 0, "msiexec %s" % rc):
@@ -533,6 +535,7 @@ def run_over(w, folder, watch=180):
         time.sleep(31)   # the Worker keeps the list of releases for 30 s
         now, out = w.own_update()
         if check("the own copy updates itself to %s" % last["version"], now == last["version"], "%s %s" % (now, out)):
+            updated.append(True)
             time.sleep(5)
             w.start_background()
             mine, procs, menu = w.settings(), w.processes(), w.start_menu()
