@@ -325,6 +325,7 @@ function Preview(p: { file: Loaded; page: InvitesPage | null; onChange: () => vo
               return <GroupBox key={g.id} group={g} all={rows} rows={shown} ticks={ticks} setTicks={setTicks} outcomes={outcomes} searching={find !== ""} />;
             })}
           </ul>
+          <WrongAddresses rows={groups.get("noaddress")!.filter((e) => e.raw)} />
           {find && entries.every((e) => !matches(e)) && <p class="muted">No row matches.</p>}
           {places !== null && needed > places && (
             <Banner level="warn" title="The login list has not enough places">
@@ -448,6 +449,31 @@ function GroupBox({
         </ul>
       )}
     </li>
+  );
+}
+
+/** What was in the cell that is not an address, without opening the group: it is what has to be put right. */
+function WrongAddresses({ rows }: { rows: Entry[] }) {
+  const [more, setMore] = useState(5);
+  if (!rows.length) return null;
+  return (
+    <div data-testid="wrong-addresses">
+      <Banner level="warn" title={rows.length === 1 ? "1 address in the file is not right" : `${rows.length} addresses in the file are not right`}>
+        {rows.slice(0, more).map((e) => (
+          <p class="wrapany" key={e.line}>
+            “{e.raw}” is not an email address. Correct row {e.line} in the file and choose it again.
+          </p>
+        ))}
+        <p>The others can be invited now.</p>
+        {rows.length > more && (
+          <p>
+            <button type="button" class="btn sm" onClick={() => setMore(more + SHOWN)}>
+              Show {Math.min(SHOWN, rows.length - more)} more of {rows.length - more}
+            </button>
+          </p>
+        )}
+      </Banner>
+    </div>
   );
 }
 

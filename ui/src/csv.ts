@@ -234,6 +234,8 @@ export interface Entry {
   shared: { address: string; line: number } | null;
   /** what to show for a row without an address */
   label: string;
+  /** what stands where the address should, when it is not one; "" when nothing stands there */
+  raw: string;
 }
 
 const NAME_MAX = 64;
@@ -321,6 +323,7 @@ export function readPeople(table: Table, c: Columns, use: Use): { entries: Entry
       check,
       twice: false,
       shared: null,
+      raw: email ? "" : [...tidy(get(c.email) || rawLogin)].slice(0, 100).join(""),
       label: [...tidy(name || fields.find((f) => f.trim() !== "") || "")].slice(0, 80).join(""),
     };
   });
