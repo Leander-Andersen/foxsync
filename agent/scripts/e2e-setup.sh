@@ -82,6 +82,35 @@ check "the computer's settings are unchanged" cmp -s $SCR/config.before $HOMEU/.
 setupU --yes > $SCR/own.out 2>&1; RC=$?
 check "without --server it repairs from its own server" bash -c "[ $RC = 0 ] && grep -q '0.1.1 is installed' $SCR/own.out"
 
+echo "##### a foxsync:// link only asks"
+UI="$AGENT/../ui"; SHOTS=$SCR/shots; mkdir -p "$SHOTS"
+page() { CONNECT_URL=$(grep -o 'http://127.0.0.1:[0-9]*/#c=.*' "$1" | head -1) CONNECT_CASE=$2 CONNECT_SERVER=$SERVER CONNECT_SHOTS=$SHOTS node "$UI/tests/connect-to.mjs"; }
+entry=$HOMEU/.local/share/applications/foxsync-link.desktop
+check "the link is registered for the installed program" bash -c "grep -qF 'Exec=\"$BIN\" link %u' $entry && grep -q '^x-scheme-handler/foxsync=foxsync-link.desktop' $HOMEU/.config/mimeapps.list"
+cp $HOMEU/.config/foxsync/config.json $SCR/config.before
+FOXSYNC_HOME=$HOMEU $BIN link foxsync://connect/other.example.org </dev/null > $SCR/link-other.out 2>&1
+check "a link to another server says so and offers no change" page $SCR/link-other.out other
+FOXSYNC_HOME=$HOMEU $BIN link 'foxsync://connect/evil.example.org" --unlink "' </dev/null > $SCR/link-bad.out 2>&1
+check "a bad link says so without repeating it" page $SCR/link-bad.out bad
+check "neither changed the computer's settings" cmp -s $SCR/config.before $HOMEU/.config/foxsync/config.json
+
+echo "##### a computer-wide foxsync (the package's starter)"
+mkdir -p $SCR/system $SCR/usrbin; cp "$SETUP" $SCR/system/foxsync; : > $SCR/system/foxsync.system; ln -s $SCR/system/foxsync $SCR/usrbin/foxsync
+HOMES=$SCR/machS; mkdir -p $HOMES
+starter() { FOXSYNC_HOME=$HOMES $SCR/usrbin/foxsync "$@" </dev/null; }
+check "it syncs nothing by itself" bash -c "! FOXSYNC_HOME=$HOMES $SCR/usrbin/foxsync daemon </dev/null"
+starter link foxsync://connect/sync.example.org > $SCR/starter-link.out 2>&1
+check "a link asks to install, and Cancel installs nothing" page $SCR/starter-link.out cancel
+check "...nothing" bash -c "[ ! -e $HOMES/.local/bin ] && [ ! -e $HOMES/.config/foxsync/config.json ]"
+sleep 1
+starter gui > $SCR/starter-gui.out 2>&1
+check "opened from the menu it installs from the typed address" page $SCR/starter-gui.out install
+check "the person has the server's version now" bash -c "[ \"\$($HOMES/.local/bin/foxsync version | awk '{print \$2}')\" = 0.1.1 ]"
+check "the page is served by the person's own copy" bash -c "sleep 1; [ \"\$(readlink /proc/\$(python3 -I -c \"import json;print(json.load(open('$HOMES/.local/share/foxsync/ui-session.json'))['pid'])\")/exe)\" = $HOMES/.local/bin/foxsync ]"
+starter update --check > $SCR/starter-update.out 2>&1
+check "the starter hands over to the own copy" bash -c "grep -q 'server target: 0.1.1' $SCR/starter-update.out"
+check "the starter itself was never replaced" cmp -s $SCR/system/foxsync "$SETUP"
+
 echo "##### never an older version"
 publish 0.1.0 "$SETUP"; sleep 31   # the Worker keeps the list of releases for 30 s
 setupU --yes > $SCR/older.out 2>&1; RC=$?

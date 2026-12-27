@@ -78,6 +78,10 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 			s.fail(w, err)
 			return
 		}
+		if s.Opt.InstallFor != nil { // nothing is set up with the computer-wide program
+			s.fail(w, bad("Install foxsync for your account first."))
+			return
+		}
 		if cfg.DeviceID == "" {
 			// an administrator's address is not the person's to change
 			if in.Server == "" {

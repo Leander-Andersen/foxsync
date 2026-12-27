@@ -94,6 +94,11 @@ func TestOnlyAStarterInstalls(t *testing.T) {
 		t.Fatal("installed although no starter", code, b)
 	}
 	srv.Opt.InstallFor = install
+	resp, b := do(t, srv, "POST", "/local-api/setup/start", map[string]string{"Authorization": "Bearer " + srv.Token,
+		"Content-Type": "application/json", "Origin": "http://" + srv.ln.Addr().String()}, `{"server":"https://a.example.org"}`)
+	if resp.StatusCode != 400 || srv.onb.Info().Server != "" {
+		t.Fatal("the computer-wide program set something up", resp.StatusCode, b)
+	}
 	if v := ask(t, srv, ""); v.State != "ask" || v.Host != "" || !v.Install {
 		t.Fatalf("%+v", v)
 	}

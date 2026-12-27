@@ -75,13 +75,10 @@ func onStarter(ctx context.Context, st *state.State, cmd string, rest []string, 
 	if runtime.GOOS == "windows" {
 		return true, showWindow(ctx, st, "")
 	}
-	if localui.HasDisplay() {
-		return true, openPage(ctx, st, "/connect-to", out)
-	}
-	// a terminal without a desktop: asked there
+	// with a desktop the question is on foxsync's own page; in a terminal without one it is asked there
 	f, ok := in.(*os.File)
-	if !ok || !isTTY(f) {
-		return true, errors.New("foxsync is not installed for your account yet; run: foxsync setup --server https://…")
+	if localui.HasDisplay() || !ok || !isTTY(f) {
+		return true, openPage(ctx, st, "/connect-to", out)
 	}
 	args := []string{}
 	if setup.Origin(policy) == "" {
