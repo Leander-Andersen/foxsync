@@ -1,10 +1,10 @@
-# Privacy: invitations and mail
+# Privacy: invitations and mail, server logs, diagnostics
 
-What a foxsync server stores when an administrator invites people, why, and for how long. This page covers invitations
-and mail only. It describes the software; whoever runs a server decides the rest and answers for it. It is not legal
+What a foxsync server stores when an administrator invites people, what its logs keep and what diagnostics collects. It
+does not yet cover everything a server stores (accounts, computers, the encrypted profiles). It describes the software; whoever runs a server decides the rest and answers for it. It is not legal
 advice.
 
-## What is stored
+## Invitations: what is stored
 
 | What | Why | Kept |
 |---|---|---|
@@ -38,3 +38,40 @@ of the file's rows to the server first, which answers and stores nothing.
   operator's account there, and any agreement on processing is between the operator and smtp2go.
 
 foxsync is built to keep its data at rest in the EU (DESIGN section 1; the database and file storage are created with the EU jurisdiction).
+
+## Server logs
+
+A server with logging on (the `observability` block in `worker/wrangler.toml`; on in this repository) has Cloudflare
+keep a record of requests, to find faults and slow spots. Cloudflare holds it; only who may sign in to the operator's
+Cloudflare account, or has a token of it, can read it. It is kept for at most 7 days. It is **not** tied to the EU:
+it follows the account's "Customer Metadata Boundary" setting, and without one Cloudflare may store it anywhere.
+
+| Record | What is in it | What is left out |
+|---|---|---|
+| Per request (Cloudflare writes it) | time, method, web address and path, request headers, **the IP address** (in headers such as `cf-connecting-ip`), program and version (user agent), what Cloudflare knows about the connection (such as country, city and network), answer status, durations | what was sent and answered; query strings; the values of cookie and authorization headers and of headers whose name contains auth, jwt, key, secret or token |
+| Trace of a request (Cloudflare writes it) | method and path, user agent, language and encoding headers, coarse location (country, region, city, time zone, network), the database statements without their values, names of stored files (hashes and release files), addresses the server itself called | query strings, database values, contents |
+| Messages of the server itself | what a background job did (counts), and for a fault its kind and the first part of its error text, at times with a database id | requests and their contents |
+
+Cloudflare also groups failures into "Issues" from these records.
+
+An error text comes from the program or the database; foxsync does not put addresses or tokens into one on purpose.
+
+The website sends no email address in a path: the administration's requests carry it in the body, which is not logged.
+The redaction of headers is Cloudflare's own and works by the header's name.
+
+## Diagnostics
+
+Only for an account that said yes, and only if the server has the module ([section 101](design/101-diagnostics.md)).
+
+| Collected | In plain words |
+|---|---|
+| time, count | when something last happened, and how often |
+| foxsync version, system, system version, processor kind | what it runs on; numbers and fixed words only |
+| browser | which browser (Firefox, Chrome, Brave and so on) |
+| step, code, kind | what foxsync was doing, what went wrong, and for a conflict what kind of thing, each from a fixed list |
+| duration, files, bytes, memory | how much and how long, rounded |
+| id | a random number, so a report sent twice counts once |
+| which computer and account | from the sign-in that sent it; the administrator sees their names |
+
+No file names, page addresses, bookmarks, passwords or error texts. Events are deleted after 14 days; Cloudflare's
+database recovery can bring deleted rows back for up to 30 days. Switching it off deletes the account's events.

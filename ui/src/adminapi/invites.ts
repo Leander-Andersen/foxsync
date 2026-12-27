@@ -1,4 +1,4 @@
-import { A, enc, type Call } from "./http";
+import { A, type Call } from "./http";
 import type { Outcome } from "../csv";
 
 export type InviteState = "waiting" | "sent" | "no_mail" | "failed" | "used" | "withdrawn" | "expired";
@@ -102,8 +102,8 @@ export function invitesApi({ get, http }: Call): InvitesApi {
     inviteResendFailed: () => http("POST", A + "invites/resend-failed", {}),
     inviteRun: () => http("POST", A + "invites/run", {}),
     inviteRetry: () => http("POST", A + "invites/retry", {}),
-    inviteResend: (email) => http("POST", A + `invites/${enc(email)}/resend`, {}),
-    inviteWithdraw: (email) => http("DELETE", A + `invites/${enc(email)}`, {}),
+    inviteResend: (email) => http("POST", A + "invites/-/resend", { email }),
+    inviteWithdraw: (email) => http("DELETE", A + "invites/-", { email }),
     listCheck: () => get(A + "access-list/check"),
     listAdd: (emails) => http("POST", A + "access-list/add", { emails }),
     listRemove: (emails) => http("POST", A + "access-list/remove", { emails }),
