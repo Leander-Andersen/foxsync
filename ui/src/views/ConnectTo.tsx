@@ -63,10 +63,10 @@ export function ConnectTo({ server, bad }: { server: string; bad: boolean }) {
       {v.state === "ask" && (
         <div class="card pad stack">
           {v.fixed ? (
-            <label>
+            <label class="field">
               Connect this computer to
-              <input type="text" data-testid="connect-fixed" value={v.host} disabled />
-              <span class="small">Set by your administrator</span>
+              <input class="input mono" type="text" data-testid="connect-fixed" value={v.host} disabled />
+              <span class="small muted">Set by your administrator</span>
             </label>
           ) : v.host ? (
             <>
@@ -77,9 +77,9 @@ export function ConnectTo({ server, bad }: { server: string; bad: boolean }) {
               <p>Only go on if you started this yourself on that website, or your administrator gave you this address.</p>
             </>
           ) : (
-            <label>
+            <label class="field">
               Address of your foxsync server
-              <input type="text" data-testid="connect-address" placeholder="sync.example.org" value={typed} disabled={a.busy} onInput={(e) => setTyped((e.target as HTMLInputElement).value)} />
+              <input class="input mono" type="text" data-testid="connect-address" placeholder="sync.example.org" value={typed} disabled={a.busy} onInput={(e) => setTyped((e.target as HTMLInputElement).value)} />
               <span class="small">Your administrator gave you this address.</span>
             </label>
           )}
