@@ -104,3 +104,17 @@ label.field.admin-pick { display: none; }
 @media (max-width: 640px) {
   .delete-confirm .btn, [data-testid="delete-account"] .btn, [data-testid="login-list"] .btn { min-height: 44px; }
 }
+
+/* the page of one person: closed cards (FoldCard) */
+.folds { display: flex; flex-direction: column; gap: var(--s2); }
+.folds > .card + .card { margin-top: 0; }
+.folds h3 { font-size: 1rem; margin: var(--s4) 0 var(--s2); }
+.quota-form { margin-top: var(--s3); }
+.quota-form .input { max-width: 160px; }
+/* boxes under a field or a row of buttons do not stick to it */
+.admin .row + .banner, .admin .row + .refusal, .admin form + .banner, .admin form + .refusal, .admin form + div > .banner { margin-top: var(--s3); }
+.impact.waiting p { margin: 0 0 var(--s2); }
+/* a finger needs 44 px */
+@media (max-width: 640px) {
+  .admin .btn, .admin summary, dialog .btn { min-height: 44px; }
+}

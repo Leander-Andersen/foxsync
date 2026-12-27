@@ -53,7 +53,26 @@ function Refused({ code }: { code: Refusal }) {
 const matches = (p: DeletionPreview, typed: string) =>
   p.confirm_with === "email" ? p.addresses.includes(typed.trim().toLowerCase()) : typed.trim() === p.name.trim();
 
-/** The last section of the account page. */
+/** For an account that is being deleted: nothing else on its page, only the way to how far it is. */
+export function DeletingBox({ accountId }: { accountId: string }) {
+  const q = useAsync(() => adm().deletionPreview(accountId), [accountId]);
+  const id = q.data?.deletion_id;
+  return (
+    <div data-testid="delete-account">
+      <Banner level="warn" title="This account is being deleted">
+        Nothing can be added to it. It disappears from the list when the deletion is done.
+        <p>
+          <a class="btn" href={id ? "#/admin/deletions/" + id : "#/admin/deletions"}>
+            See how far it is
+          </a>
+        </p>
+      </Banner>
+      {q.error && <ErrorBox error={q.error} retry={q.reload} />}
+    </div>
+  );
+}
+
+/** The last tile of the account page. */
 export function DeleteAccount({ accountId }: { accountId: string }) {
   const q = useAsync(() => adm().deletionPreview(accountId), [accountId]);
   const [open, setOpen] = useState(false);
@@ -65,11 +84,8 @@ export function DeleteAccount({ accountId }: { accountId: string }) {
   }, [cancelled, open]);
   const p = q.data;
   return (
-    <section class="block" aria-label="Delete account" data-testid="delete-account">
-      <header>
-        <h2>Delete account</h2>
-        <span class="sub">Removes the account and what the server holds about it, for good</span>
-      </header>
+    <div data-testid="delete-account">
+      <p class="muted small">Removes the account and what the server holds about it, for good.</p>
       {q.error && <ErrorBox error={q.error} retry={q.reload} />}
       {!p && q.loading && <Loading what="Looking at what there is…" />}
       {p?.deletion_id ? (
@@ -95,7 +111,7 @@ export function DeleteAccount({ accountId }: { accountId: string }) {
           </button>
         ))
       )}
-    </section>
+    </div>
   );
 }
 

@@ -313,6 +313,36 @@ export function PageHead({ title, sub, children, crumbs }: { title: string; sub?
   );
 }
 
+/**
+ * A closed card in the look of the overview's profile cards: what it is and the fact worth knowing outside, the rest
+ * behind it. The whole line opens it; the button is what the keyboard and screen readers use.
+ */
+export function FoldCard({ id, title, fact, children }: { id: string; title: string; fact?: ComponentChildren; children: ComponentChildren }) {
+  const [open, setOpen] = useState(false);
+  const body = "fold-" + id;
+  return (
+    <section class={"card pcard fold" + (open ? " open" : "")} aria-labelledby={body + "-t " + body + "-f"} data-testid={"fold-" + id}>
+      <header
+        class="pline"
+        onClick={(e) => {
+          if (!(e.target as Element).closest("a, button")) setOpen(!open);
+        }}
+      >
+        <button type="button" class="ptoggle" aria-expanded={open} aria-controls={body} aria-labelledby={body + "-t " + body + "-f"} onClick={() => setOpen(!open)}>
+          <IconChevron />
+        </button>
+        <h2 id={body + "-t"}>{title}</h2>
+        <span class="pstatus muted" id={body + "-f"}>
+          {fact}
+        </span>
+      </header>
+      <div id={body} class="fold-body" hidden={!open}>
+        {children}
+      </div>
+    </section>
+  );
+}
+
 // ---- the keyboard's place ----
 /**
  * Remember where the keyboard is, before something takes it away (a dialog opens, a row's action runs). The returned
