@@ -365,7 +365,7 @@ func limitText(l *int64) string {
 	if l == nil {
 		return ""
 	}
-	return fmt.Sprintf(", storage limit %.1f GiB", float64(*l)/(1<<30))
+	return fmt.Sprintf(", storage limit %.1f GB", float64(*l)/(1<<30))
 }
 
 // confirmBody adds the yes to a request, when the person gave the code of a refusal.

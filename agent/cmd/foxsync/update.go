@@ -73,7 +73,7 @@ func updaterFor(st *state.State, server string) (*release.Updater, error) {
 		server = cfg.Server
 	}
 	if server == "" {
-		return nil, errors.New("this computer is not enrolled; pass --server <origin>")
+		return nil, errors.New("this computer is not connected; pass --server <origin>")
 	}
 	u := &release.Updater{Server: server, Current: version, Exe: exePath, Floor: st.UpdateFloor, RaiseFloor: st.RaiseUpdateFloor}
 	u.Before = func(ctx context.Context) { learnChannel(ctx, st, server) }
