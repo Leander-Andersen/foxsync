@@ -415,6 +415,12 @@ export function HoldButton({ label, busyLabel, onDone, class: cls = "", title }:
     timer.current = undefined;
   };
   useEffect(() => stop, []);
+  // the hint after a short press goes away again
+  useEffect(() => {
+    if (!hint) return;
+    const t = window.setTimeout(() => setHint(""), 5000);
+    return () => window.clearTimeout(t);
+  }, [hint]);
   const finish = () => {
     stop();
     setHint("");
