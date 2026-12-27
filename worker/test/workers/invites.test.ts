@@ -269,7 +269,9 @@ describe("inviting", () => {
     expect((await all("SELECT 1 FROM invites")).length).toBe(0);
 
     const people = emails.slice(0, 4).map((email) => ({ email, name: "N " + email }));
-    expect((await invite(people)).map((r) => r.result)).toEqual(["added", "has_account", "approved", "added"]);
+    expect((await invite(people)).map((r) => r.result)).toEqual(["added", "has_account", "approved", "denied"]);
+    // somebody refused before only with a confirmation
+    expect((await invite([{ ...people[3]!, invite_refused: true } as Person])).map((r) => r.result)).toEqual(["added"]);
     // the waiting request is approved at once, as approving does
     expect((await one("SELECT status FROM signup_requests WHERE email = ?1", asked)).status).toBe("approved");
     expect((await accountsOf(asked)).length).toBe(1);
@@ -314,7 +316,8 @@ describe("mail", () => {
     expect(m.to).toBe("text@example.org");
     expect(m.text).toContain(ADMIN + " invites you");
     expect(m.text).toContain("http://localhost/app/");
-    expect(m.text).toContain("text@example.org (or text.login@example.org)");
+    expect(m.text).toMatch(/sign in with this address:\s+text@example\.org\s/);
+    expect(m.text).not.toContain("text.login@");
     expect(m.text).not.toMatch(/[?&](token|code|key|invite)=/i);
     expect(await stateOf("text@example.org")).toBe("sent");
   });

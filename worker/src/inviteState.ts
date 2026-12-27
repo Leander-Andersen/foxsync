@@ -1,6 +1,7 @@
 // The one row of invite_state, and what "open" means for an invitation. Shared by invites.ts, inviteQueue.ts and
 // accessList.ts.
 import { bootstrapAdmins } from "./auth";
+import { tryNormalizeEmail } from "./util";
 
 /** An invitation that can still be used; `now` is the number of the bound parameter that holds the time. */
 export const openSql = (now: number) => `used_at IS NULL AND withdrawn_at IS NULL AND expires_at > ?${now}`;
@@ -51,4 +52,15 @@ export async function wantedAddresses(env: Env): Promise<Set<string>> {
     .all<{ email: string }>();
   for (const r of results) out.add(r.email);
   return out;
+}
+
+// The ordinary form of an address: no leading, trailing or double dot before the @, and a domain with a dot whose
+// last part has a letter. Cloudflare documents no rule for the entries of an email list, so only what is surely an
+// address is invited (the same in ui/src/csv.ts); what it still refuses is found entry by entry (accessList.ts).
+const PLAIN_RE = /^[^.@]+(\.[^.@]+)*@([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]*[a-z][a-z0-9-]*$/;
+
+/** An address that can be invited, in the form it is kept, or null. */
+export function inviteAddress(raw: string): string | null {
+  const e = tryNormalizeEmail(raw);
+  return e !== null && PLAIN_RE.test(e) ? e : null;
 }

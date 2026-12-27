@@ -38,15 +38,17 @@ export async function queueStopped(env: Env): Promise<string | null> {
   }
 }
 
+/**
+ * Only the address the mail goes to is printed: a second one could be written to look like a link to another site.
+ */
 export function compose(origin: string, row: QueuedInvite): { subject: string; text: string } {
   const from = row.created_by.replace(/^device:/, "");
   const until = new Date(row.expires_at).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
-  const who = row.alias ? `${row.email} (or ${row.alias})` : row.email;
   return {
     subject: "Your invitation to foxsync",
     text:
       `${from} invites you to foxsync, which keeps your browser profiles the same on your computers.\n\n` +
-      `Open ${origin}/app/ and sign in with this address:\n${who}\n\n` +
+      `Open ${origin}/app/ and sign in with this address:\n${row.email}\n\n` +
       `The invitation is valid until ${until}. If you do not know the sender, ignore this mail.\n`,
   };
 }

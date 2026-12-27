@@ -4,10 +4,10 @@
 import { LIST_MAX, listConfig, releaseClosed, runList, nightlyCompare } from "./accessList";
 import type { Actor, UserCtx } from "./auth";
 import { inviteOrigin, mailReady, queueStopped, rememberOrigin, runInviteMail } from "./inviteMail";
-import { adminAddresses, openSql, readState } from "./inviteState";
+import { adminAddresses, inviteAddress, openSql, readState } from "./inviteState";
 import { cursorValues, foldSql, pageOf, parsePage, searchWords } from "./paging";
 import { approveSignup } from "./signups";
-import { HttpError, auditStmt, bad, guard, guardedBatch, json, normalizeEmail, readJson, tryNormalizeEmail, ulid } from "./util";
+import { HttpError, auditStmt, bad, guard, guardedBatch, json, normalizeEmail, readJson, ulid } from "./util";
 
 export const VALID_MS = 30 * 24 * 3600_000;
 const KEEP_CLOSED_MS = 90 * 24 * 3600_000;
@@ -41,15 +41,26 @@ const stateSql = (now: number) =>
         ELSE 'no_mail' END`;
 export const STATES = ["waiting", "sent", "no_mail", "failed", "used", "withdrawn", "expired"];
 
-/** An open invitation whose address got an account another way is used up. */
+/**
+ * An open invitation whose addresses all got an account another way is used up. When only one of two did, that one is
+ * dropped and the invitation stays open for the other.
+ */
 async function markUsed(env: Env): Promise<void> {
   const now = Date.now();
-  await env.DB.prepare(
-    `UPDATE invites SET used_at = ?1, account_id = i.account_id, mail_state = CASE WHEN mail_state IN ('queued','sending') THEN 'none' ELSE mail_state END
-     FROM identities i WHERE (i.email = invites.email OR i.email = invites.alias) AND ${openSql(1)}`,
-  )
-    .bind(now)
-    .run();
+  const has = (col: string) => `EXISTS (SELECT 1 FROM identities WHERE email = invites.${col})`;
+  await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE invites SET used_at = ?1, account_id = i.account_id, mail_state = CASE WHEN mail_state IN ('queued','sending') THEN 'none' ELSE mail_state END
+       FROM identities i WHERE (i.email = invites.email OR i.email = invites.alias) AND ${openSql(1)}
+         AND (invites.alias IS NULL OR (${has("email")} AND ${has("alias")}))`,
+    ).bind(now),
+    // whether foxsync put the dropped address on the login list stays noted in access_list_ours
+    env.DB.prepare(
+      `UPDATE OR IGNORE invites SET email = alias, alias = NULL, list_added_by_us = alias_added_by_us, alias_added_by_us = 0
+       WHERE alias IS NOT NULL AND ${has("email")} AND ${openSql(1)}`,
+    ).bind(now),
+    env.DB.prepare(`UPDATE invites SET alias = NULL, alias_added_by_us = 0 WHERE alias IS NOT NULL AND ${has("alias")} AND ${openSql(1)}`).bind(now),
+  ]);
 }
 
 /** GET .../invites?q=&state=&limit=&cursor=, newest first. */
@@ -149,7 +160,7 @@ export async function checkInvites(req: Request, env: Env): Promise<Response> {
   const known = new Map<string, string>();
   for (const raw of asked) {
     if (typeof raw !== "string" || raw.length > 320) bad("invalid_emails");
-    const e = tryNormalizeEmail(raw);
+    const e = inviteAddress(raw);
     if (e) known.set(raw, e);
   }
   const status = await statusOf(env, [...new Set(known.values())]);
@@ -160,13 +171,55 @@ interface Person {
   email: string;
   alias: string | null;
   name: string | null;
+  /** the administrator said: invite although a request from the address was refused */
+  anyway: boolean;
 }
-export type Result = "added" | "approved" | "exists" | "has_account" | "invalid";
+export type Result = "added" | "approved" | "exists" | "has_account" | "conflict" | "denied" | "invalid";
+export interface Outcome {
+  email: string;
+  result: Result;
+  /** conflict, exists, has_account: the address of the other one */
+  with?: string;
+  /** conflict, has_account: the name of the account */
+  account?: string;
+  /** denied: the address whose request was refused */
+  denied?: string;
+  /** added: the mail waits until then, as one went to the address less than an hour ago */
+  mail_after?: number;
+}
 
+/** A name cut to 64 as the server counts it (UTF-16), never through a character. */
 function cleanName(v: unknown): string | null {
   if (typeof v !== "string") return null;
   const s = v.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]+/g, " ").trim();
-  return s === "" ? null : [...s].slice(0, 64).join("").trim();
+  let out = "";
+  for (const c of s) {
+    if (out.length + c.length > 64) break;
+    out += c;
+  }
+  return out.trim() || null;
+}
+
+interface Who {
+  addresses: string[];
+  name: string | null;
+}
+/**
+ * Whether two entries that share an address are plainly the same person: the same addresses, or all of one among the
+ * other's, and no names that say otherwise. Anything else is not acted on, or two people end up in one account.
+ * ui/src/csv.ts has the same rule for the rows of a file.
+ */
+function samePerson(p: Who, other: Who, kind: "row" | "invite" | "account"): boolean {
+  const fold = (n: string | null) => (n ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+  const [a, b] = [fold(p.name), fold(other.name)];
+  const differ = a !== "" && b !== "" && a !== b;
+  const alike = a !== "" && a === b;
+  const within = p.addresses.every((e) => other.addresses.includes(e));
+  const covers = other.addresses.every((e) => p.addresses.includes(e));
+  // exactly the addresses of an account: that is who signs in with them, whatever the account is called
+  if (within && covers) return kind === "account" || !differ;
+  if (within) return kind === "row" ? alike : !differ;
+  return covers && alike;
 }
 
 /**
@@ -183,55 +236,100 @@ async function approveWaiting(env: Env, actor: Actor, email: string, name: strin
   return ((await res.json()) as { account_id: string }).account_id;
 }
 
+type Found = Who & { first: string };
+/** The accounts that have any of the addresses, each with all of its addresses. */
+async function accountsWith(env: Env, list: string): Promise<Found[]> {
+  const { results } = await env.DB.prepare(
+    `SELECT i.email, i.account_id, a.name FROM identities i JOIN accounts a ON a.id = i.account_id
+      WHERE i.account_id IN (SELECT account_id FROM identities WHERE email IN (SELECT value FROM json_each(?1)))
+      ORDER BY i.created_at, i.email`,
+  )
+    .bind(list)
+    .all<{ email: string; account_id: string; name: string }>();
+  const out = new Map<string, Found>();
+  for (const r of results) {
+    const a = out.get(r.account_id);
+    if (a) a.addresses.push(r.email);
+    else out.set(r.account_id, { addresses: [r.email], name: r.name, first: r.email });
+  }
+  return [...out.values()];
+}
+
 /**
- * POST .../invites {people: [{email, alias?, name?}], send_mail}. One result per person; repeating a call changes
- * nothing.
+ * POST .../invites {people: [{email, alias?, name?, invite_refused?}], send_mail, dry_run?}. One result per person;
+ * repeating a call changes nothing. `dry_run`: only says what would happen (the preview of a file, 500 people).
  */
 export async function createInvites(req: Request, env: Env, actor: Actor, url: URL): Promise<Response> {
   const origin = inviteOrigin(env, url);
   const body = await readJson(req);
-  if (!Array.isArray(body.people) || body.people.length < 1 || body.people.length > MAX_PER_CREATE) bad("invalid_people");
+  const dry = body.dry_run === true;
+  if (!Array.isArray(body.people) || body.people.length < 1 || body.people.length > (dry ? MAX_PER_CHECK : MAX_PER_CREATE)) bad("invalid_people");
   if (typeof body.send_mail !== "boolean") bad("invalid_send_mail");
   await releaseClosed(env);
   await markUsed(env);
 
-  const results: { email: string; result: Result }[] = [];
+  const results: Outcome[] = [];
   const admins = await adminAddresses(env);
-  const people: (Person & { at: number })[] = [];
-  const taken = new Set<string>();
+  type Entry = Person & Who & { at: number };
+  const byAddress = new Map<string, Entry[]>();
+  const entries: Entry[] = [];
   for (const raw of body.people as unknown[]) {
     const p = (raw ?? {}) as Record<string, unknown>;
     const given = typeof p.email === "string" ? p.email.slice(0, 320) : "";
-    const email = tryNormalizeEmail(given);
-    let alias = typeof p.alias === "string" && p.alias.trim() !== "" ? tryNormalizeEmail(p.alias) : null;
-    const badAlias = typeof p.alias === "string" && p.alias.trim() !== "" && alias === null;
+    const email = inviteAddress(given);
+    const second = typeof p.alias === "string" && p.alias.trim() !== "";
+    let alias = second ? inviteAddress(p.alias as string) : null;
+    const badAlias = second && alias === null;
     if (alias === email) alias = null;
     // two addresses of one account: an administrator's next to another would hand that other one their rights
     const adminPair = email !== null && alias !== null && (admins.has(email) || admins.has(alias));
     if (!email || badAlias || adminPair) {
       results.push({ email: given, result: "invalid" });
-    } else if (taken.has(email) || (alias && taken.has(alias))) {
-      results.push({ email, result: "exists" });
-    } else {
-      taken.add(email);
-      if (alias) taken.add(alias);
-      results.push({ email, result: "added" });
-      people.push({ email, alias, name: cleanName(p.name), at: results.length - 1 });
+      continue;
+    }
+    const e: Entry = { email, alias, addresses: alias ? [email, alias] : [email], name: cleanName(p.name), anyway: p.invite_refused === true, at: results.length };
+    results.push({ email, result: "added" });
+    entries.push(e);
+    for (const a of e.addresses) byAddress.set(a, [...(byAddress.get(a) ?? []), e]);
+  }
+  // two of this call with an address in common: one person named twice, or two of whom neither may be invited
+  const out = (e: Entry) => results[e.at]!.result !== "added";
+  for (const [address, sharing] of byAddress) {
+    for (const [i, x] of sharing.entries()) {
+      for (const y of sharing.slice(i + 1)) {
+        if (!samePerson(y, x, "row") && !samePerson(x, y, "row")) {
+          for (const [one, two] of [
+            [x, y],
+            [y, x],
+          ] as const) {
+            results[one.at] = { email: one.email, result: "conflict", with: two.email === one.email ? address : two.email };
+          }
+        } else if (!out(x) && !out(y)) {
+          const drop = y.addresses.length > x.addresses.length ? x : y;
+          results[drop.at] = { email: drop.email, result: "exists" };
+        }
+      }
     }
   }
+  const people = entries.filter((e) => !out(e));
 
-  const addresses = [...taken];
+  const addresses = [...new Set(people.flatMap((p) => p.addresses))];
+  const list = JSON.stringify(addresses);
   const status = await statusOf(env, addresses);
+  const accounts = await accountsWith(env, list);
   const mail = body.send_mail && (await mailReady(env));
   const listed = listConfig(env) !== null;
   const now = Date.now();
   const [old, removals] = await env.DB.batch<Record<string, unknown>>([
+    env.DB.prepare("SELECT * FROM invites WHERE email IN (SELECT value FROM json_each(?1)) OR alias IN (SELECT value FROM json_each(?1))").bind(list),
     env.DB.prepare(
-      "SELECT * FROM invites WHERE email IN (SELECT value FROM json_each(?1)) OR alias IN (SELECT value FROM json_each(?1))",
-    ).bind(JSON.stringify(addresses)),
-    env.DB.prepare("SELECT email FROM access_list_removals WHERE email IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(addresses)),
+      `SELECT email FROM access_list_removals WHERE email IN (SELECT value FROM json_each(?1))
+       UNION SELECT email FROM access_list_ours WHERE email IN (SELECT value FROM json_each(?1))`,
+    ).bind(list),
   ]);
   const oldRows = old!.results as unknown as InviteRow[];
+  const open = oldRows.filter((r) => r.used_at === null && r.withdrawn_at === null && r.expires_at > now);
+  const invited: Found[] = open.map((r) => ({ addresses: r.alias ? [r.email, r.alias] : [r.email], name: r.name, first: r.email }));
   // addresses foxsync added to the list and has not taken off: they stay ours
   const ours = new Set((removals!.results as { email: string }[]).map((r) => r.email));
   for (const r of oldRows) {
@@ -242,40 +340,73 @@ export async function createInvites(req: Request, env: Env, actor: Actor, url: U
   const rows: Record<string, unknown>[] = [];
   const replaced = new Set<string>();
   for (const p of people) {
-    const both = [p.email, ...(p.alias ? [p.alias] : [])];
-    const is = both.map((e) => status.get(e)!);
-    if (is.includes("account")) results[p.at]!.result = "has_account";
-    else if (is.includes("invited")) results[p.at]!.result = "exists";
-    else {
-      let account: string | null = null;
-      const waiting = both.find((e) => status.get(e) === "signup_pending");
-      if (waiting) {
-        try {
-          account = await approveWaiting(env, actor, waiting, p.name);
-        } catch (e) {
-          if (!(e instanceof HttpError) || e.status >= 500) throw e;
-          results[p.at]!.result = "has_account";
+    const shares = (f: Found) => p.addresses.some((e) => f.addresses.includes(e));
+    const myAccounts = accounts.filter(shares);
+    const myInvites = invited.filter(shares);
+    const otherOf = (f: Found) => (p.addresses.includes(f.first) ? (f.addresses.find((e) => !p.addresses.includes(e)) ?? f.first) : f.first);
+    const set = (r: Omit<Outcome, "email">) => (results[p.at] = { email: p.email, ...r });
+    const account = myAccounts.find((f) => !samePerson(p, f, "account"));
+    const invite = myInvites.find((f) => !samePerson(p, f, "invite"));
+    if (account) set({ result: "conflict", with: otherOf(account), account: account.name ?? "" });
+    else if (invite) set({ result: "conflict", with: otherOf(invite) });
+    else if (myAccounts.length) set({ result: "has_account", with: myAccounts[0]!.first, account: myAccounts[0]!.name ?? "" });
+    else if (myInvites.length) set({ result: "exists", with: myInvites[0]!.first });
+    if (results[p.at]!.result !== "added") continue;
+    const denied = p.addresses.find((e) => status.get(e) === "signup_denied");
+    if (denied && !p.anyway) {
+      set({ result: "denied", denied });
+      continue;
+    }
+    const waiting = p.addresses.find((e) => status.get(e) === "signup_pending");
+    if (dry) {
+      if (waiting) set({ result: "approved" });
+      continue;
+    }
+    let approved: string | null = null;
+    if (waiting) {
+      try {
+        approved = await approveWaiting(env, actor, waiting, p.name);
+      } catch (e) {
+        if (!(e instanceof HttpError) || (e.code !== "identity_exists" && e.code !== "no_pending_signup")) throw e;
+        if (e.code === "identity_exists") {
+          set({ result: "has_account" });
           continue;
         }
-        const other = both.find((e) => e !== waiting);
-        if (other) await env.DB.prepare("INSERT OR IGNORE INTO identities (email, sub, account_id, created_at) VALUES (?1, NULL, ?2, ?3)").bind(other, account, now).run();
-        results[p.at]!.result = "approved";
+        // decided meanwhile: an ordinary invitation
       }
-      for (const r of oldRows) if (both.includes(r.email) || (r.alias && both.includes(r.alias))) replaced.add(r.email);
-      rows.push({
-        email: p.email,
-        alias: p.alias,
-        name: p.name,
-        account,
-        used: account ? now : null,
-        mail: mail && !account ? "queued" : "none",
-        list: listed ? "pending" : "off",
-        a: ours.has(p.email) ? 1 : 0,
-        b: p.alias && ours.has(p.alias) ? 1 : 0,
-        id: ulid(now),
-        detail: JSON.stringify({ ...(p.alias ? { alias: p.alias } : {}), mail: mail && !account }),
-      });
     }
+    if (approved) {
+      const other = p.addresses.find((e) => e !== waiting);
+      if (other) {
+        await env.DB.batch([
+          env.DB.prepare("INSERT OR IGNORE INTO identities (email, sub, account_id, created_at) VALUES (?1, NULL, ?2, ?3)").bind(other, approved, now),
+          // the other address may have asked too: it has the account now
+          env.DB.prepare("UPDATE signup_requests SET status = 'approved', decided_at = ?2, decided_by = ?3 WHERE email = ?1 AND status <> 'approved'").bind(other, now, actor.label),
+        ]);
+      }
+      set({ result: "approved" });
+    }
+    for (const r of oldRows) if (p.addresses.includes(r.email) || (r.alias && p.addresses.includes(r.alias))) replaced.add(r.email);
+    // a mail that went to the address keeps counting when its invitation is replaced
+    const sentAt = Math.max(0, ...oldRows.filter((r) => r.email === p.email).map((r) => r.sent_at ?? 0)) || null;
+    const queued = mail && !approved;
+    const after = queued && sentAt !== null && sentAt + RESEND_PAUSE_MS > now ? sentAt + RESEND_PAUSE_MS : null;
+    if (after !== null) results[p.at]!.mail_after = after;
+    rows.push({
+      email: p.email,
+      alias: p.alias,
+      name: p.name,
+      account: approved,
+      used: approved ? now : null,
+      mail: queued ? "queued" : "none",
+      sent: sentAt,
+      next: after,
+      list: listed ? "pending" : "off",
+      a: ours.has(p.email) ? 1 : 0,
+      b: p.alias && ours.has(p.alias) ? 1 : 0,
+      id: ulid(now),
+      detail: JSON.stringify({ ...(p.alias ? { alias: p.alias } : {}), mail: queued }),
+    });
   }
 
   if (rows.length) {
@@ -288,8 +419,8 @@ export async function createInvites(req: Request, env: Env, actor: Actor, url: U
       env.DB.prepare("DELETE FROM invites WHERE email IN (SELECT value FROM json_each(?1))").bind(JSON.stringify([...replaced])),
       env.DB.prepare("INSERT OR IGNORE INTO access_list_removals (email, requested_at) SELECT value, ?2 FROM json_each(?1)").bind(JSON.stringify(dropped), now),
       env.DB.prepare(
-        `INSERT INTO invites (email, alias, name, created_at, created_by, expires_at, used_at, account_id, mail_state, list_state, list_added_by_us, alias_added_by_us)
-         SELECT ${col("email")}, ${col("alias")}, ${col("name")}, ?2, ?3, ?4, ${col("used")}, ${col("account")}, ${col("mail")}, ${col("list")}, ${col("a")}, ${col("b")}
+        `INSERT INTO invites (email, alias, name, created_at, created_by, expires_at, used_at, account_id, mail_state, sent_at, mail_next_at, list_state, list_added_by_us, alias_added_by_us)
+         SELECT ${col("email")}, ${col("alias")}, ${col("name")}, ?2, ?3, ?4, ${col("used")}, ${col("account")}, ${col("mail")}, ${col("sent")}, ${col("next")}, ${col("list")}, ${col("a")}, ${col("b")}
            FROM json_each(?1) WHERE true ON CONFLICT DO NOTHING`,
       ).bind(data, now, actor.label, now + VALID_MS),
       env.DB.prepare("DELETE FROM access_list_removals WHERE email IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(kept)),
