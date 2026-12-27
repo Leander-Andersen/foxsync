@@ -1,5 +1,5 @@
 import { A, enc, type Call } from "./http";
-import type { Status } from "../csv";
+import type { Outcome } from "../csv";
 
 export type InviteState = "waiting" | "sent" | "no_mail" | "failed" | "used" | "withdrawn" | "expired";
 
@@ -14,6 +14,8 @@ export interface InviteRow {
   sent_at: number | null;
   mail_error: string | null;
   list_pending: boolean;
+  /** the address Cloudflare would not take on the login list */
+  list_refused: string | null;
 }
 
 export interface InvitesPage {
@@ -24,6 +26,10 @@ export interface InvitesPage {
   mail_stopped: string | null;
   waiting: number;
   failed: number;
+  /** how many of the failed ones "send all failed again" takes */
+  failed_again: number;
+  /** the mail server cannot be spoken to: nothing is tried before `until` */
+  mail_held: { error: string; until: number } | null;
   list: {
     configured: boolean;
     used: number | null;
@@ -31,6 +37,8 @@ export interface InvitesPage {
     missing: number | null;
     pending: number;
     removals: number;
+    /** addresses Cloudflare would not take off */
+    refused_removals: string[];
     last_error: string | null;
     checked_at: number | null;
   };
@@ -45,7 +53,14 @@ export interface InviteRun {
   list: { configured: boolean; pending: number; removals: number; error: string | null; next_at: number | null };
 }
 
-export type InviteResult = "added" | "approved" | "exists" | "has_account" | "invalid";
+export type InviteResult = Outcome["result"];
+export interface InvitePerson {
+  email: string;
+  alias?: string | null;
+  name: string;
+  /** invite although a request from the address was refused */
+  invite_refused?: boolean;
+}
 
 export interface ListCheck {
   configured: boolean;
@@ -57,14 +72,15 @@ export interface ListCheck {
 
 export interface InvitesApi {
   invitesPage(p: { q: string; state: string; limit: number; cursor: string | null }): Promise<InvitesPage>;
-  inviteStatus(emails: string[]): Promise<Record<string, Status>>;
-  invite(people: { email: string; alias?: string | null; name: string }[], sendMail: boolean): Promise<{ results: { email: string; result: InviteResult }[] }>;
+  /** `dryRun`: only says what would happen (500 people a call, else 100) */
+  invite(people: InvitePerson[], sendMail: boolean, dryRun?: boolean): Promise<{ results: Outcome[] }>;
+  inviteResendFailed(): Promise<{ queued: number }>;
   inviteRun(): Promise<InviteRun>;
   inviteRetry(): Promise<unknown>;
   inviteResend(email: string): Promise<unknown>;
   inviteWithdraw(email: string): Promise<unknown>;
   listCheck(): Promise<ListCheck>;
-  listAdd(emails: string[]): Promise<{ added: number }>;
+  listAdd(emails: string[]): Promise<{ added: number; refused: string[] }>;
   listRemove(emails: string[]): Promise<{ removed: number }>;
 }
 
@@ -77,8 +93,8 @@ export function invitesApi({ get, http }: Call): InvitesApi {
       if (p.cursor) q.set("cursor", p.cursor);
       return get(A + "invites?" + q);
     },
-    inviteStatus: (emails) => http("POST", A + "invites/check", { emails }),
-    invite: (people, send_mail) => http("POST", A + "invites", { people, send_mail }),
+    invite: (people, send_mail, dry_run) => http("POST", A + "invites", { people, send_mail, dry_run }),
+    inviteResendFailed: () => http("POST", A + "invites/resend-failed", {}),
     inviteRun: () => http("POST", A + "invites/run", {}),
     inviteRetry: () => http("POST", A + "invites/retry", {}),
     inviteResend: (email) => http("POST", A + `invites/${enc(email)}/resend`, {}),

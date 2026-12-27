@@ -15,6 +15,7 @@ export const INVITES: Record<string, string> = {
   list_rate_limited: "Cloudflare asks to wait. Try again in a few minutes.",
   list_unreachable: "Cloudflare could not be reached. Try again in a minute.",
   list_refused: "Cloudflare refused the change. Check the list at Cloudflare.",
+  list_bad_answer: "Cloudflare's answer was not a complete list, so nothing was changed. Try again in a few minutes.",
   address_of_admin: "An administrator's address is never removed here.",
   address_in_use: "One of those addresses has an account or an open invitation now. Check the list again.",
 };

@@ -1,11 +1,12 @@
 // Admin, Invitations (DESIGN section 100): the list, one person, a file of people, and the Cloudflare login list.
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { InviteRow, InvitesPage, ListCheck } from "../../adminapi/invites";
+import type { Outcome } from "../../csv";
 import { Email } from "../../email";
 import { ListFoot, SearchBox, useList } from "../../list";
 import { remote, setQuery, toast } from "../../store";
 import { Banner, CopyButton, Empty, ErrorBox, HoldButton, Loading, PageHead, Pill, Spinner, Time, useAction } from "../../ui";
-import { InviteFile } from "./InviteFile";
+import { Conflict, InviteFile } from "./InviteFile";
 
 const adm = () => remote().admin;
 const site = () => location.origin + "/app/";
@@ -31,6 +32,7 @@ const MAIL_ERRORS: Record<string, string> = {
   recipient_refused: "the mail server refused the address",
   protocol: "the mail server's answer was not understood",
   interrupted: "sending was interrupted",
+  list_refused: "Cloudflare refused the address for the login list",
   not_configured: "mail is not set up",
   no_settings_key: "this server has no SETTINGS_KEY",
   invalid_settings_key: "the server's SETTINGS_KEY is not usable",
@@ -48,7 +50,8 @@ const LIST_ERRORS: Record<string, string> = {
   list_not_found: "Cloudflare does not know the list. Check CF_ACCOUNT_ID and CF_LIST_ID in the Worker.",
   rate_limited: "Cloudflare asks to wait. The server tries again by itself.",
   unreachable: "Cloudflare could not be reached. The server tries again by itself.",
-  refused: "Cloudflare refused the change. Look at the list in the Cloudflare dashboard.",
+  refused: "Cloudflare refused every address. Check in the Cloudflare dashboard that the list is of the type User email.",
+  bad_answer: "Cloudflare's answer was not a complete list, so nothing was changed. The server tries again by itself.",
   list_full: "The login list is full. Press Check now and remove entries you no longer need.",
 };
 
@@ -76,7 +79,7 @@ export function Invites() {
   };
 
   // While something waits and the page is open, it asks the server to go on; the server also does so by itself.
-  const busy = top !== null && ((top.waiting > 0 && top.mail_ready && !top.mail_stopped) || (top.list.configured && !top.list.last_error && top.list.pending + top.list.removals > 0));
+  const busy = top !== null && ((top.waiting > 0 && top.mail_ready && !top.mail_stopped && !top.mail_held) || (top.list.configured && !top.list.last_error && top.list.pending + top.list.removals > 0));
   const [driveError, setDriveError] = useState<Error | null>(null);
   const reload = useRef(list.reload);
   reload.current = list.reload;
@@ -105,6 +108,13 @@ export function Invites() {
     };
   }, [busy, view]);
 
+  const resendFailed = () =>
+    act.run(async () => {
+      const { queued } = await adm().inviteResendFailed();
+      toast(`${queued} ${queued === 1 ? "mail" : "mails"} will be sent again.`);
+      list.reload();
+    });
+
   const filtered = q.trim() !== "" || state !== "";
   const back = () => {
     setView("list");
@@ -130,12 +140,19 @@ export function Invites() {
             You can close this page. The server continues.
           </Banner>
         )}
-        {top && top.failed > 0 && state !== "failed" && (
-          <p>
+        {top && top.failed > 0 && (
+          <p class="row">
             {top.failed} {top.failed === 1 ? "mail" : "mails"} could not be sent.{" "}
-            <button type="button" class="btn sm" onClick={() => setState("failed")}>
-              Show them
-            </button>
+            {state !== "failed" && (
+              <button type="button" class="btn sm" onClick={() => setState("failed")}>
+                Show them
+              </button>
+            )}
+            {top.mail_ready && top.failed_again > 0 && (
+              <button type="button" class="btn sm" disabled={act.busy} onClick={resendFailed}>
+                Send all failed again
+              </button>
+            )}
           </p>
         )}
         {driveError && <ErrorBox error={driveError} what="The server could not go on just now" />}
@@ -212,6 +229,11 @@ function Row({ i, mailReady, onResend, onWithdraw }: { i: InviteRow; mailReady: 
         <Pill level={level}>{label}</Pill>
         {i.state === "failed" && i.mail_error && <div class="small">{mailError(i.mail_error)}</div>}
         {i.list_pending && open && <div class="small muted">Not on the login list yet</div>}
+        {i.list_refused && open && i.mail_error !== "list_refused" && (
+          <div class="small">
+            Cloudflare refused <span class="wrapany">{i.list_refused}</span> for the login list
+          </div>
+        )}
       </td>
       <td data-label="Invited">
         <Time ms={i.created_at} />
@@ -250,6 +272,14 @@ function Notices({ page, onRetry }: { page: InvitesPage; onRetry: () => void }) 
           </button>
         </Banner>
       )}
+      {page.mail_ready && !page.mail_stopped && page.mail_held && (
+        <Banner level="warn" title="The mail server cannot be reached">
+          {mailError(page.mail_held.error)}. No mail is lost: the server tries again <Time ms={page.mail_held.until} />. Check the settings under <a href="#/admin/mail">Mail</a>, or{" "}
+          <button type="button" class="btn sm" onClick={onRetry}>
+            Try now
+          </button>
+        </Banner>
+      )}
       {!page.mail_ready && (
         <Banner level="info" title="No mail is sent">
           Mail is not set up on this server. Tell people the address of this page yourself: <strong class="wrapany">{site()}</strong> <CopyButton text={site()} what="address" /> Or set it up under{" "}
@@ -259,7 +289,11 @@ function Notices({ page, onRetry }: { page: InvitesPage; onRetry: () => void }) 
       {page.list.last_error && (
         <Banner level="bad" title="The login list was not updated">
           {LIST_ERRORS[page.list.last_error] ?? page.list.last_error}{" "}
-          {page.list.pending > 0 && <>{page.list.pending} invitations wait; their mail is held until they are on the list. </>}
+          {page.list.pending > 0 && (
+            <>
+              {page.list.pending === 1 ? "1 invitation waits; its mail is held until it is" : `${page.list.pending} invitations wait; their mail is held until they are`} on the list.{" "}
+            </>
+          )}
           <button type="button" class="btn sm" onClick={onRetry}>
             Try again
           </button>
@@ -291,8 +325,13 @@ function LoginList({ page, onChanged }: { page: InvitesPage; onChanged: () => vo
   const l = page.list;
   const add = async () => {
     let n = 0;
-    for (let i = 0; i < check!.missing.length; i += 50) n += (await adm().listAdd(check!.missing.slice(i, i + 50))).added;
-    return `${n} added to the login list.`;
+    const refused: string[] = [];
+    for (let i = 0; i < check!.missing.length; i += 50) {
+      const r = await adm().listAdd(check!.missing.slice(i, i + 50));
+      n += r.added;
+      refused.push(...r.refused);
+    }
+    return `${n} added to the login list.` + (refused.length ? ` Cloudflare refused ${refused.slice(0, 5).join(", ")}.` : "");
   };
   return (
     <section class="card pad stack" aria-label="Login list">
@@ -300,7 +339,7 @@ function LoginList({ page, onChanged }: { page: InvitesPage; onChanged: () => vo
       {l.configured ? (
         <p>
           {l.used === null ? "Not checked yet. " : `${l.used} of ${l.max.toLocaleString("en-US")} places used. `}
-          {l.missing !== null && l.missing > 0 && `${l.missing} who should be on it are not. `}
+          {l.missing !== null && l.missing > 0 && `${l.missing} who should be on it ${l.missing === 1 ? "is" : "are"} not. `}
           {l.checked_at !== null && (
             <span class="muted small">
               Checked <Time ms={l.checked_at} />.
@@ -309,6 +348,15 @@ function LoginList({ page, onChanged }: { page: InvitesPage; onChanged: () => vo
         </p>
       ) : (
         <p>This server cannot add people to the Cloudflare login list. Add their addresses there yourself.</p>
+      )}
+      {l.refused_removals?.length > 0 && (
+        <p class="wrapany">
+          Cloudflare would not take {l.refused_removals.join(", ")} off the list. Remove {l.refused_removals.length === 1 ? "it" : "them"} in the{" "}
+          <a href="https://one.dash.cloudflare.com/" target="_blank" rel="noopener">
+            Cloudflare dashboard
+          </a>
+          , under Lists.
+        </p>
       )}
       <div class="row">
         <button type="button" class="btn" onClick={run} disabled={a.busy}>
@@ -323,7 +371,9 @@ function LoginList({ page, onChanged }: { page: InvitesPage; onChanged: () => vo
       {a.error && <ErrorBox error={a.error} />}
       {check && !check.configured && (
         <>
-          <p>{check.missing.length} addresses belong on the list: everybody with an account, every administrator and every open invitation.</p>
+          <p>
+            {check.missing.length} {check.missing.length === 1 ? "address belongs" : "addresses belong"} on the list: everybody with an account, every administrator and every open invitation.
+          </p>
           <textarea class="input mono addresses" readOnly rows={Math.min(check.missing.length, 8)} value={check.missing.join("\n")} aria-label="Addresses for the login list" />
           <CopyButton text={check.missing.join("\n")} label="Copy addresses" size="" />
         </>
@@ -394,25 +444,34 @@ function InviteOne({ mailReady, onClose, onInvited }: { mailReady: boolean; onCl
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [send, setSend] = useState(true);
-  const [said, setSaid] = useState<{ level: "ok" | "warn"; text: string } | null>(null);
+  const [said, setSaid] = useState<{ level: "ok" | "warn"; text: string; conflict?: Outcome } | null>(null);
   const a = useAction();
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => first.current?.focus(), []);
+  // an address whose request was refused: invited only after being asked about it
+  const [refused, setRefused] = useState<string | null>(null);
   const submit = async (e: Event) => {
     e.preventDefault();
+    await invite(false);
+  };
+  const invite = async (anyway: boolean) => {
     setSaid(null);
+    setRefused(null);
     const address = email.trim();
     await a.run(async () => {
-      const r = (await adm().invite([{ email: address, name: name.trim() }], mailReady && send)).results[0]!;
+      const r = (await adm().invite([{ email: address, name: name.trim(), invite_refused: anyway }], mailReady && send)).results[0]!;
+      if (r.result === "denied") return setRefused(r.denied ?? r.email);
+      const after = r.mail_after ? ` A mail went to that address less than an hour ago, so this one is sent after ${new Date(r.mail_after).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.` : " The mail is on its way.";
       const text = {
-        added: mailReady && send ? `${r.email} is invited. The mail is on its way.` : `${r.email} is invited. No mail is sent: tell them to open ${site()} and sign in with that address.`,
+        added: mailReady && send ? `${r.email} is invited.${after}` : `${r.email} is invited. No mail is sent: tell them to open ${site()} and sign in with that address.`,
         approved: `${r.email} had asked for access and has an account now.`,
         exists: `${r.email} is already invited. Use Send again in the list.`,
         has_account: `${r.email} already has an account.`,
         invalid: "That is not an address that can be used.",
+        conflict: "",
       }[r.result];
       const good = r.result === "added" || r.result === "approved";
-      setSaid({ level: good ? "ok" : "warn", text });
+      setSaid({ level: good ? "ok" : "warn", text, conflict: r.result === "conflict" ? r : undefined });
       if (good) {
         setEmail("");
         setName("");
@@ -426,7 +485,10 @@ function InviteOne({ mailReady, onClose, onInvited }: { mailReady: boolean; onCl
       <h2>Invite one person</h2>
       <label class="field">
         Email address
-        <input ref={first} class="input" type="email" required maxLength={254} autocomplete="off" spellcheck={false} value={email} onInput={(e) => setEmail((e.target as HTMLInputElement).value)} />
+        <input ref={first} class="input" type="email" required maxLength={254} autocomplete="off" spellcheck={false} value={email} onInput={(e) => {
+            setEmail((e.target as HTMLInputElement).value);
+            setRefused(null);
+          }} />
       </label>
       <label class="field">
         Name (may be left empty)
@@ -448,7 +510,19 @@ function InviteOne({ mailReady, onClose, onInvited }: { mailReady: boolean; onCl
       </div>
       {said && (
         <Banner level={said.level} title={said.level === "ok" ? "Done" : "Nothing was changed"}>
-          <span class="wrapany">{said.text}</span>
+          {said.conflict ? (
+            <>
+              <Conflict outcome={said.conflict} /> If it is the same person, add the address to that account under <a href="#/admin/accounts">Accounts</a>.
+            </>
+          ) : (
+            <span class="wrapany">{said.text}</span>
+          )}
+        </Banner>
+      )}
+      {refused && (
+        <Banner level="warn" title="This person was refused before">
+          <p class="wrapany">A request for access from {refused} was turned down. Nothing was changed. Invite only if they should get an account after all.</p>
+          <HoldButton label="Invite anyway" class="sm" onDone={() => invite(true)} />
         </Banner>
       )}
       {a.error && <ErrorBox error={a.error} what="Could not invite" />}

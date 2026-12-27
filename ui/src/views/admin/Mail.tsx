@@ -46,6 +46,7 @@ export function Mail() {
 function StatePill({ d }: { d: MailState }) {
   if (!d.configured) return <Pill level="neutral">Not set up</Pill>;
   if (d.queue.stopped) return <Pill level="bad">Stopped</Pill>;
+  if (d.queue.held) return <Pill level="warn">Server not reached</Pill>;
   if (d.password_needed || d.secret_missing) return <Pill level="warn">Needs attention</Pill>;
   if (!d.last_test) return <Pill level="warn">Not tested</Pill>;
   return d.last_test.ok ? <Pill level="ok">Last test worked</Pill> : <Pill level="bad">Last test failed</Pill>;
@@ -113,6 +114,17 @@ function Settings({ d, reload, changed }: { d: MailState; reload: () => Promise<
               <button type="button" class="btn" disabled={test.busy || dirty || off} onClick={send}>
                 {test.busy && <Spinner label="Sending" />} Test and start again
               </button>
+            </p>
+          </Banner>
+        </div>
+      )}
+      {d.queue.held && !d.queue.stopped && (
+        <div class="mail-note" data-testid="mail-held">
+          <Banner level="warn" title="The mail server cannot be reached">
+            <p>{d.queue.held.message}</p>
+            <p>
+              No mail is lost: {d.queue.waiting === 1 ? "1 mail waits" : `${d.queue.waiting} mails wait`} and the server tries again <Time ms={d.queue.held.until} />. A test mail that
+              arrives, or saving the settings, starts sending at once.
             </p>
           </Banner>
         </div>

@@ -21,3 +21,4 @@
 @media (max-width: 640px) {
   .invites .btn, .invites .input, .pickrow, .page-head .btn { min-height: 44px; }
 }
+.why { margin: 0 0 var(--s1); }

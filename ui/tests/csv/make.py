@@ -18,7 +18,7 @@ entra = [
     "per_example.com#EXT#@tenant.onmicrosoft.com,Per Guest,Guest,per@example.com,Per,Guest,True",
     "nina_van_dyk_example.net#EXT#@tenant.onmicrosoft.com,Nina Guest,Guest,,Nina,Guest,True",
     "gone@example.org,Gone Person,Person,gone@example.org,Gone,Member,False",
-    "KARI@example.org,Kari Again,Again,,Kari,Member,True",
+    "KARI@example.org,KARI EXAMPLE,Example,,Kari,Member,True",
     ",Meeting room 3,,,,Member,True",
 ]
 put("entra.csv", ("\r\n".join([ENTRA_HEAD] + entra) + "\r\n").encode("utf-8-sig"))

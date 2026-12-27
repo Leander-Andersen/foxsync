@@ -2,7 +2,7 @@
 // (csv.ts) and never uploaded; only the addresses and names go to the server, and nothing is stored before the last
 // button.
 import { useEffect, useMemo, useState } from "preact/hooks";
-import type { InviteResult, InvitesPage } from "../../adminapi/invites";
+import type { InvitePerson, InviteResult, InvitesPage } from "../../adminapi/invites";
 import {
   CsvError,
   GROUPS,
@@ -16,7 +16,7 @@ import {
   type Columns,
   type Entry,
   type GroupId,
-  type Status,
+  type Outcome,
   type Table,
   type Use,
 } from "../../csv";
@@ -25,7 +25,7 @@ import { remote } from "../../store";
 import { Banner, ErrorBox, PageHead, Spinner, useAction } from "../../ui";
 
 const adm = () => remote().admin;
-const CHECK_PER_CALL = 200;
+const CHECK_PER_CALL = 500;
 const INVITE_PER_CALL = 100;
 /** Rows of one group shown at first: a file may have 10,000. */
 const SHOWN = 100;
@@ -135,43 +135,49 @@ function ChooseColumns({ file, onDone }: { file: Loaded; onDone: (c: Columns) =>
   );
 }
 
+const person = (e: Entry): InvitePerson => ({ email: e.email!, alias: e.alias, name: e.name });
+
 function Preview({ file, page, onChange, onClose }: { file: Loaded; page: InvitesPage | null; onChange: () => void; onClose: () => void }) {
   const [use, setUse] = useState<Use>("both");
-  const [status, setStatus] = useState<Map<string, Status>>(new Map());
-  const [checked, setChecked] = useState(false);
+  // what the server says about each row, by line; null until asked
+  const [outcomes, setOutcomes] = useState<Map<number, Outcome> | null>(null);
   // rows a person ticked or unticked, by line
   const [ticks, setTicks] = useState<Map<number, boolean>>(new Map());
   const [search, setSearch] = useState("");
   const [send, setSend] = useState(true);
-  const [running, setRunning] = useState<{ done: number; of: number; results: { email: string; result: InviteResult }[]; over: boolean } | null>(null);
+  const [running, setRunning] = useState<{ done: number; of: number; results: Outcome[]; over: boolean } | null>(null);
   const check = useAction();
   const invite = useAction();
   const { entries, differing } = useMemo(() => readPeople(file.table, file.columns, use), [file, use]);
 
   const ask = () =>
     check.run(async () => {
-      const addresses = [...new Set(entries.flatMap((e) => [e.email, e.alias]).filter((a): a is string => a !== null && !status.has(a)))];
-      const next = new Map(status);
-      for (let i = 0; i < addresses.length; i += CHECK_PER_CALL) {
-        const got = await adm().inviteStatus(addresses.slice(i, i + CHECK_PER_CALL));
-        for (const [a, s] of Object.entries(got)) next.set(a, s);
+      const rows = entries.filter((e) => e.email && !e.shared && !e.twice);
+      const next = new Map<number, Outcome>();
+      for (let i = 0; i < rows.length; i += CHECK_PER_CALL) {
+        const part = rows.slice(i, i + CHECK_PER_CALL);
+        const got = (await adm().invite(part.map(person), false, true)).results;
+        part.forEach((e, n) => next.set(e.line, got[n]!));
       }
-      setStatus(next);
-      setChecked(true);
+      setOutcomes(next);
     });
-  useEffect(() => void ask(), [use]);
+  useEffect(() => {
+    setOutcomes(null);
+    void ask();
+  }, [use]);
 
   const groups = useMemo(() => {
     const out = new Map<GroupId, Entry[]>(GROUPS.map((g) => [g.id, []]));
-    for (const e of entries) out.get(groupOf(e, (a) => status.get(a)))!.push(e);
+    for (const e of entries) out.get(groupOf(e, outcomes?.get(e.line)))!.push(e);
     return out;
-  }, [entries, status]);
+  }, [entries, outcomes]);
   const chosen = GROUPS.flatMap((g) => (g.ticked === null ? [] : groups.get(g.id)!.filter((e) => ticks.get(e.line) ?? g.ticked!)));
   const places = page?.list.configured && page.list.used !== null ? Math.max(page.list.max - page.list.used, 0) : null;
   const needed = chosen.reduce((n, e) => n + (e.alias ? 2 : 1), 0);
 
-  const start = async (from: number, before: { email: string; result: InviteResult }[]) => {
-    const people = chosen.map((e) => ({ email: e.email!, alias: e.alias, name: e.name }));
+  const start = async (from: number, before: Outcome[]) => {
+    // a ticked row of "refused before" is the confirmation the server asks for
+    const people = chosen.map((e) => ({ ...person(e), invite_refused: outcomes?.get(e.line)?.result === "denied" }));
     const results = [...before];
     await invite.run(async () => {
       for (let i = from; i < people.length; i += INVITE_PER_CALL) {
@@ -214,7 +220,7 @@ function Preview({ file, page, onChange, onClose }: { file: Loaded; page: Invite
       </div>
       {check.busy && <p role="status">Looking up who is known already…</p>}
       {check.error && <ErrorBox error={check.error} retry={ask} what="Could not look up who is known already" />}
-      {checked && !check.busy && !check.error && (
+      {outcomes && !check.busy && !check.error && (
         <>
           <label class="field">
             Search in the preview
@@ -226,7 +232,7 @@ function Preview({ file, page, onChange, onClose }: { file: Loaded; page: Invite
               if (rows.length === 0) return null;
               const shown = rows.filter(matches);
               if (find && shown.length === 0) return null;
-              return <GroupBox key={g.id} group={g} all={rows} rows={shown} ticks={ticks} setTicks={setTicks} status={status} searching={find !== ""} />;
+              return <GroupBox key={g.id} group={g} all={rows} rows={shown} ticks={ticks} setTicks={setTicks} outcomes={outcomes} searching={find !== ""} />;
             })}
           </ul>
           {find && entries.every((e) => !matches(e)) && <p class="muted">No row matches.</p>}
@@ -263,7 +269,7 @@ function GroupBox({
   rows,
   ticks,
   setTicks,
-  status,
+  outcomes,
   searching,
 }: {
   group: (typeof GROUPS)[number];
@@ -271,10 +277,10 @@ function GroupBox({
   rows: Entry[];
   ticks: Map<number, boolean>;
   setTicks: (t: Map<number, boolean>) => void;
-  status: Map<string, Status>;
+  outcomes: Map<number, Outcome>;
   searching: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(group.open ?? false);
   const [more, setMore] = useState(SHOWN);
   const can = group.ticked !== null;
   const on = can ? all.filter((e) => ticks.get(e.line) ?? group.ticked!).length : 0;
@@ -324,7 +330,7 @@ function GroupBox({
                 <span class="muted small">
                   row {e.line}
                   {e.check && " · please check the address: worked out from the login name"}
-                  {e.email && status.get(e.email) === "signup_denied" && " · was refused before"}
+                  {outcomes.get(e.line)?.result === "denied" && " · was refused before"}
                 </span>
               </>
             );
@@ -338,6 +344,7 @@ function GroupBox({
                 ) : (
                   <div class="pickrow">{body}</div>
                 )}
+                <Reason entry={e} outcome={outcomes.get(e.line)} />
               </li>
             );
           })}
@@ -354,6 +361,38 @@ function GroupBox({
   );
 }
 
+/** Why a row that shares an address is not invited, and what to do about it. */
+function Reason({ entry, outcome }: { entry: Entry; outcome: Outcome | undefined }) {
+  if (entry.shared)
+    return (
+      <p class="small why">
+        <span class="wrapany">{entry.shared.address}</span> is also in row {entry.shared.line}, and the two rows are not plainly the same person. Give each person an address of their own in the file, then choose it again.
+      </p>
+    );
+  if (outcome?.result !== "conflict") return null;
+  const other = outcome.with ?? "";
+  return (
+    <p class="small why">
+      <Conflict outcome={outcome} /> Same person: add the other address to that account under{" "}
+      <a href={`#/admin/accounts?q=${encodeURIComponent(other)}`}>Accounts</a>. Another person: correct the file.
+    </p>
+  );
+}
+
+/** Whose address it is, with a link to it. */
+export function Conflict({ outcome }: { outcome: Outcome }) {
+  const other = outcome.with ?? "";
+  return outcome.account !== undefined ? (
+    <span class="wrapany">
+      An address is used by the account "{outcome.account}" (<a href={`#/admin/accounts?q=${encodeURIComponent(other)}`}>{other}</a>).
+    </span>
+  ) : (
+    <span class="wrapany">
+      An address belongs to somebody else who is invited (<a href={`#/admin/invites?q=${encodeURIComponent(other)}`}>{other}</a>).
+    </span>
+  );
+}
+
 function Progress({
   running,
   busy,
@@ -362,7 +401,7 @@ function Progress({
   onContinue,
   onClose,
 }: {
-  running: { done: number; of: number; results: { email: string; result: InviteResult }[]; over: boolean };
+  running: { done: number; of: number; results: Outcome[]; over: boolean };
   busy: boolean;
   error: Error | null;
   mail: boolean;
@@ -400,7 +439,22 @@ function Progress({
           {other.length > 0 && (
             <ul class="addr-list">
               {count("has_account") > 0 && <li>{count("has_account")} already had an account</li>}
-              {count("exists") > 0 && <li>{count("exists")} were already invited</li>}
+              {count("exists") > 0 && (
+                <li>
+                  {count("exists")} {count("exists") === 1 ? "was" : "were"} already invited
+                </li>
+              )}
+              {count("denied") > 0 && <li>{count("denied")} not invited: refused before</li>}
+              {count("conflict") > 0 && (
+                <li>
+                  {count("conflict")} not invited, as an address is somebody else's:{" "}
+                  {other
+                    .filter((x) => x.result === "conflict")
+                    .slice(0, 20)
+                    .map((x) => x.email)
+                    .join(", ")}
+                </li>
+              )}
               {count("invalid") > 0 && (
                 <li>
                   {count("invalid")} could not be used:{" "}

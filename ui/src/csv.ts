@@ -179,10 +179,12 @@ export function findColumns(headers: string[]): { columns: Columns; ask: boolean
 }
 
 const EMAIL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)*$/;
-/** The address in the form the server keeps it, or null. The server's own rule (normalizeEmail). */
+// as the server's inviteAddress (worker/src/inviteState.ts): no stray dots, and a domain with a dot
+const PLAIN_RE = /^[^.@]+(\.[^.@]+)*@([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]*[a-z][a-z0-9-]*$/;
+/** The address in the form the server keeps it, or null: only what can be invited. */
 export function cleanAddress(s: string): string | null {
   const t = s.trim().toLowerCase();
-  return t.length <= 254 && EMAIL_RE.test(t) ? t : null;
+  return t.length <= 254 && EMAIL_RE.test(t) && PLAIN_RE.test(t) ? t : null;
 }
 
 export function readTable(bytes: Uint8Array): Table {
@@ -226,8 +228,10 @@ export interface Entry {
   notPerson: boolean;
   /** the address was worked out from a guest's login name */
   check: boolean;
-  /** an earlier row has the address */
+  /** another row has the same person, and that one is used */
   twice: boolean;
+  /** a row with an address of this one that is not plainly the same person: neither is invited */
+  shared: { address: string; line: number } | null;
   /** what to show for a row without an address */
   label: string;
 }
@@ -242,10 +246,48 @@ export function guestAddress(login: string): string | null {
   return before && at > 0 ? cleanAddress(before.slice(0, at) + "@" + before.slice(at + 1)) : null;
 }
 
+type Row = Entry & { addresses: string[] };
+
+/**
+ * Whether two rows that share an address are plainly the same person: the same addresses (all the file has for them,
+ * whichever are used) and no names that say otherwise, or the addresses of one among the other's under the same name.
+ * The server has the same rule (samePerson in worker/src/invites.ts).
+ */
+function sameRow(a: Row, b: Row): boolean {
+  const [x, y] = [a.name.toLowerCase(), b.name.toLowerCase()];
+  const within = a.addresses.every((e) => b.addresses.includes(e));
+  const covers = b.addresses.every((e) => a.addresses.includes(e));
+  if (within && covers) return x === "" || y === "" || x === y;
+  return (within || covers) && x !== "" && x === y;
+}
+
+/** How usable a row is, so that of one person's rows the best is used: a disabled one does not hide an enabled one. */
+const rank = (e: Row) => (e.disabled || e.notPerson ? 0 : e.guest ? 1 : 2) * 10 + e.addresses.length;
+
+/** Marks rows that share an address: "twice" for the same person, "shared" for both of two who may not be. */
+function compare(rows: Row[]): void {
+  const by = new Map<string, Row[]>();
+  for (const r of rows) for (const a of r.addresses) by.set(a, [...(by.get(a) ?? []), r]);
+  for (const [address, sharing] of by) {
+    // one comparison with the first row of each kind is enough, however often an address repeats
+    const kinds: Row[] = [];
+    for (const r of sharing) if (!kinds.some((k) => k.name === r.name && k.addresses.join() === r.addresses.join())) kinds.push(r);
+    for (const r of sharing) {
+      const other = kinds.find((k) => !sameRow(r, k));
+      if (other) r.shared ??= { address, line: other.line };
+    }
+  }
+  for (const sharing of by.values()) {
+    const usable = sharing.filter((r) => !r.shared && r.email);
+    if (usable.length < 2) continue;
+    const best = usable.reduce((a, b) => (rank(b) > rank(a) ? b : a));
+    for (const r of usable) if (r !== best) r.twice = true;
+  }
+}
+
 export function readPeople(table: Table, c: Columns, use: Use): { entries: Entry[]; differing: number; guestColumn: boolean } {
-  const seen = new Set<string>();
   let differing = 0;
-  const entries = table.rows.map(({ line, fields }) => {
+  const entries = table.rows.map(({ line, fields }): Row => {
     const get = (i: number | null) => (i === null ? "" : (fields[i] ?? "").trim());
     const flag = (i: number | null) => get(i).toLowerCase();
     const mail = cleanAddress(get(c.email));
@@ -266,28 +308,37 @@ export function readPeople(table: Table, c: Columns, use: Use): { entries: Entry
       else email = use === "login" ? login : mail;
     } else email = mail ?? login;
     const name = tidy(get(c.name) || [get(c.first), get(c.last)].filter(Boolean).join(" "));
-    const twice = email !== null && (seen.has(email) || (alias !== null && seen.has(alias)));
-    if (email && !twice) seen.add(email);
-    if (alias && !twice) seen.add(alias);
     return {
       line,
       name: [...name].slice(0, NAME_MAX).join(""),
       email,
       alias,
+      // an address that is not used still counts: the person may be signed in with it
+      addresses: [...new Set([email, mail, login].filter((a): a is string => a !== null))],
       guest,
       disabled: ["false", "no", "0"].includes(flag(c.enabled)) || c.blocked.some((i) => ["true", "yes", "1"].includes(flag(i))),
       notPerson: c.memberType !== null && flag(c.memberType) !== "" && flag(c.memberType) !== "user",
       check,
-      twice,
+      twice: false,
+      shared: null,
       label: [...tidy(name || fields.find((f) => f.trim() !== "") || "")].slice(0, 80).join(""),
     };
   });
+  compare(entries);
   return { entries, differing, guestColumn: c.type !== null };
 }
 
-export type Status = "new" | "account" | "signup_pending" | "signup_denied" | "invited" | "invalid";
+/** What the server says would happen to a row (POST invites {dry_run: true}). */
+export interface Outcome {
+  email: string;
+  result: "added" | "approved" | "exists" | "has_account" | "conflict" | "denied" | "invalid";
+  with?: string;
+  account?: string;
+  denied?: string;
+  mail_after?: number;
+}
 
-export type GroupId = "invite" | "guests" | "account" | "asked" | "invited" | "disabled" | "notperson" | "twice" | "noaddress";
+export type GroupId = "invite" | "guests" | "account" | "asked" | "refused" | "invited" | "conflict" | "shared" | "disabled" | "notperson" | "twice" | "noaddress";
 
 export interface Group {
   id: GroupId;
@@ -296,11 +347,16 @@ export interface Group {
   note?: string;
   /** null: its rows cannot be invited; else whether they are ticked to start with */
   ticked: boolean | null;
+  /** its rows are shown without being asked for */
+  open?: boolean;
 }
 
 export const GROUPS: Group[] = [
+  { id: "shared", label: "share an address with another row", note: "neither is invited: please check", ticked: null, open: true },
+  { id: "conflict", label: "share an address with somebody else", note: "not invited: please check", ticked: null, open: true },
   { id: "invite", label: "can be invited", ticked: true },
   { id: "asked", label: "have asked for access", note: "inviting them approves the request", ticked: true },
+  { id: "refused", label: "refused before", note: "their request for access was turned down: tick to invite anyway", ticked: false },
   { id: "guests", label: "guests", note: "people from outside your organisation: tick to invite", ticked: false },
   { id: "disabled", label: "disabled in Microsoft", note: "left out", ticked: false },
   { id: "notperson", label: "not people", note: "left out", ticked: false },
@@ -310,15 +366,19 @@ export const GROUPS: Group[] = [
   { id: "noaddress", label: "without a usable address", ticked: null },
 ];
 
-/** Which group of the preview a row belongs to; `status` is what the server said about its addresses. */
-export function groupOf(e: Entry, status: (address: string) => Status | undefined): GroupId {
+/** Which group of the preview a row belongs to; `outcome` is what the server said about it. */
+export function groupOf(e: Entry, outcome: Outcome | undefined): GroupId {
   if (!e.email) return "noaddress";
+  if (e.shared) return "shared";
   if (e.twice) return "twice";
-  const is = [status(e.email), e.alias ? status(e.alias) : undefined];
-  if (is.includes("account")) return "account";
-  if (is.includes("invited")) return "invited";
+  const is = outcome?.result;
+  if (is === "has_account") return "account";
+  if (is === "exists") return "invited";
+  if (is === "conflict") return "conflict";
+  if (is === "invalid") return "noaddress";
   if (e.disabled) return "disabled";
   if (e.notPerson) return "notperson";
+  if (is === "denied") return "refused";
   if (e.guest) return "guests";
-  return is.includes("signup_pending") ? "asked" : "invite";
+  return is === "approved" ? "asked" : "invite";
 }

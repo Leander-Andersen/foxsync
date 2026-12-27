@@ -1,7 +1,7 @@
 // The reader of user lists (src/csv.ts) on the made-up files in tests/csv/. Run: node --experimental-strip-types tests/csv.mjs
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { CsvError, MAX_BYTES, findColumns, groupOf, guestAddress, readPeople, readTable } from "../src/csv.ts";
+import { CsvError, GROUPS, MAX_BYTES, findColumns, groupOf, guestAddress, readPeople, readTable } from "../src/csv.ts";
 
 let n = 0;
 const t = (name, fn) => (fn(), n++, console.log("  ok: " + name));
@@ -29,10 +29,12 @@ t("the Entra export: guests, disabled, doubles, no address, two addresses", () =
   assert.equal(gone.disabled, true);
   assert.equal(again.twice, true);
   assert.deepEqual([room.email, room.label, room.line], [null, "Meeting room 3", 8]);
-  const groups = r.entries.map((e) => groupOf(e, (a) => (a === "kari@example.org" ? "new" : a === "ola@tenant.example.org" ? "account" : "new")));
+  const says = (result) => ({ email: "", result });
+  const groups = r.entries.map((e) => groupOf(e, says(e === ola ? "has_account" : "added")));
   assert.deepEqual(groups, ["invite", "account", "guests", "guests", "disabled", "twice", "noaddress"]);
-  assert.equal(groupOf(kari, () => "signup_pending"), "asked");
-  assert.equal(groupOf(kari, () => "invited"), "invited");
+  assert.equal(groupOf(kari, says("approved")), "asked");
+  assert.equal(groupOf(kari, says("exists")), "invited");
+  assert.equal(groupOf(kari, says("conflict")), "conflict");
 });
 
 t("which of two addresses", () => {
@@ -130,6 +132,42 @@ t("10,000 rows", () => {
   assert.equal(entries.length, 10_000);
   assert.ok(entries.every((e) => e.email && !e.twice));
   assert.ok(Date.now() - at < 3000);
+});
+
+const rows = (text, use = "both") => {
+  const table = readTable(bytes(text));
+  return readPeople(table, findColumns(table.headers).columns, use).entries;
+};
+const added = { email: "", result: "added" };
+
+t("one person's login name that is another's mail address: neither row is invited", () => {
+  const text = "displayName,mail,userPrincipalName\nAnna,anna@example.org,kari@example.org\nKari,kari@example.org,kari2@example.org\n";
+  // whichever address is used: the other one is still theirs
+  for (const use of ["both", "mail", "login"]) {
+    const r = rows(text, use);
+    assert.deepEqual(r.map((e) => groupOf(e, added)), ["shared", "shared"], use);
+    assert.deepEqual(r.map((e) => e.shared), [{ address: "kari@example.org", line: 3 }, { address: "kari@example.org", line: 2 }]);
+  }
+});
+
+t("a shared address under two names: neither; the same person twice: once", () => {
+  assert.deepEqual(rows("mail,userPrincipalName,displayName\ninfo@example.org,ola@example.org,Ola\ninfo@example.org,kari@example.org,Kari\n").map((e) => groupOf(e, added)), ["shared", "shared"]);
+  assert.deepEqual(rows("mail,displayName\na@example.org,Ola\na@example.org,ola\nb@example.org,\nb@example.org,Bo\n").map((e) => groupOf(e, added)), ["invite", "twice", "invite", "twice"]);
+  assert.deepEqual(rows("mail,userPrincipalName,displayName\na@example.org,,Ola\na@example.org,o@example.org,Ola\n").map((e) => groupOf(e, added)), ["twice", "invite"]);
+});
+
+t("a disabled row or a guest does not swallow the row that can be invited", () => {
+  assert.deepEqual(rows("mail,accountEnabled\na@example.org,False\na@example.org,True\n").map((e) => groupOf(e, added)), ["twice", "invite"]);
+});
+
+t("somebody refused before is not ticked", () => {
+  const g = groupOf(rows("mail\na@example.org\n")[0], { email: "a@example.org", result: "denied" });
+  assert.equal(g, "refused");
+  assert.equal(GROUPS.find((x) => x.id === g).ticked, false);
+});
+
+t("an address without a proper domain is not one", () => {
+  assert.deepEqual(rows("mail\nola@firm\na..b@example.org\nok@example.org\n").map((e) => e.email), [null, null, "ok@example.org"]);
 });
 
 console.log(`${n} CSV tests passed`);

@@ -86,11 +86,11 @@ if (PHASE === "set") {
     await page.getByRole("button", { name: /^Invite [\d,]+ (people|person)$/ }).waitFor();
   };
   const narrow = await open(360);
-  await step("360px: the preview of 312 rows", async () => {
+  await step("360px: the preview of 315 rows", async () => {
     await preview(narrow);
     await narrow.getByRole("button", { name: /^Show 1 without/ }).click();
     await narrow.getByText("Meeting room 3").waitFor();
-    return shot(narrow, "preview-312");
+    return shot(narrow, "preview");
   });
   await step("360px: nothing is stored by the preview", async () => {
     const r = await (await fetch(SERVER + "/app/api/admin/invites?limit=200&q=person")).json();
@@ -102,11 +102,11 @@ if (PHASE === "set") {
   await step("1280px: the preview groups the rows", async () => {
     await preview(page);
     const text = await page.locator(".admin-page").innerText();
-    const want = ["312 rows, separated by semicolons", "268 can be invited", "6 have asked for access", "21 guests", "5 disabled in Microsoft", "9 already have an account", "2 twice in the file", "1 without a usable address"];
+    const want = ["315 rows, separated by semicolons", "2 share an address with another row", "1 refused before", "is also in row", "268 can be invited", "6 have asked for access", "21 guests", "5 disabled in Microsoft", "9 already have an account", "2 twice in the file", "1 without a usable address"];
     const missing = want.filter((w) => !text.includes(w));
     if (missing.length) return "missing: " + missing.join(" / ") + " in " + text.slice(0, 900);
     await page.getByRole("button", { name: /^Show 1 without/ }).click();
-    return shot(page, "preview-312");
+    return shot(page, "preview");
   });
   await step("1280px: search and ticks, then invite", async () => {
     await page.getByRole("searchbox", { name: "Search in the preview" }).fill("guest1@");
@@ -126,6 +126,22 @@ if (PHASE === "set") {
     return shot(page, "list-after");
   });
   await page.context().close();
+
+  for (const width of [1280, 360]) {
+    const page = await open(width);
+    await step(`${width}px: somebody refused before is invited only after being asked`, async () => {
+      await page.getByRole("button", { name: "Invite one person" }).press("Enter");
+      await page.getByRole("textbox", { name: "Email address" }).fill("refused2@example.org");
+      await page.keyboard.press("Enter");
+      await page.getByText("This person was refused before").waitFor();
+      const why = await shot(page, "refused-before");
+      if (width === 1280) return why;
+      await hold(page, page.getByRole("button", { name: "Invite anyway" }));
+      await page.getByText("refused2@example.org is invited").waitFor();
+      return why;
+    });
+    await page.context().close();
+  }
 
   for (const width of [1280, 360]) {
     const page = await open(width);
@@ -165,12 +181,16 @@ if (PHASE === "set") {
 
   // states that need a mail server or a broken one: the list's answer is made up here
   const row = (email, state, more = {}) => ({ email, alias: null, name: "Person Example", state, created_at: Date.now() - 3600_000, created_by: "dev@localhost", expires_at: Date.now() + 86400_000, sent_at: null, mail_error: null, list_pending: false, ...more });
-  const listed = { configured: true, used: 212, max: 1000, missing: 4, pending: 0, removals: 0, last_error: null, checked_at: Date.now() - 7200_000 };
+  const listed = { configured: true, used: 212, max: 1000, missing: 4, pending: 0, removals: 0, refused_removals: [], last_error: null, checked_at: Date.now() - 7200_000 };
   const answers = {
     progress: { invites: [row("ola@example.org", "sent"), row("per@example.org", "waiting"), row("kari@example.org", "used")], next_cursor: null, total: 3, mail_ready: true, mail_stopped: null, waiting: 228, failed: 0, list: { ...listed, pending: 148 } },
     failures: {
       invites: [row("per@example.org", "failed", { mail_error: "recipient_refused:550" }), row("a.very.long.address.of.somebody@department.example.org", "waiting", { list_pending: true, alias: "login.name@tenant.example.org" }), row("old@example.org", "expired"), row("nomail@example.org", "no_mail")],
-      next_cursor: null, total: 4, mail_ready: true, mail_stopped: "login:535", waiting: 40, failed: 1, list: { ...listed, pending: 12, last_error: "token_refused" },
+      next_cursor: null, total: 4, mail_ready: true, mail_stopped: "login:535", waiting: 40, failed: 1, failed_again: 0, list: { ...listed, pending: 12, last_error: "token_refused" },
+    },
+    held: {
+      invites: [row("per@example.org", "failed", { mail_error: "timeout" }), row("typo@example.org", "failed", { mail_error: "list_refused", list_refused: "typo@example.org" }), row("ola@example.org", "sent", { alias: "ola.login@example.org", list_refused: "ola.login@example.org" })],
+      next_cursor: null, total: 3, mail_ready: true, mail_stopped: null, mail_held: { error: "refused", until: Date.now() + 600_000 }, waiting: 40, failed: 2, failed_again: 2, list: { ...listed, pending: 1, missing: 1, last_error: "bad_answer", refused_removals: ["gone@example.org"] },
     },
   };
   for (const [name, answer] of Object.entries(answers)) {
@@ -183,7 +203,8 @@ if (PHASE === "set") {
       await step(`${width}px: ${name}`, async () => {
         await page.goto(SERVER + "/app/#/admin/invites");
         await page.getByRole("table", { name: "Invitations" }).waitFor();
-        await page.getByText(name === "progress" ? "The server continues." : "Sending mail has stopped").first().waitFor();
+        await page.getByText({ progress: "The server continues.", failures: "Sending mail has stopped", held: "The mail server cannot be reached" }[name]).first().waitFor();
+        if (name === "held") await page.getByRole("button", { name: "Send all failed again" }).waitFor();
         return shot(page, name);
       });
       await ctx.close();

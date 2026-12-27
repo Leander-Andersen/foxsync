@@ -85,9 +85,13 @@ check "and is no administrator" test "$(signin cli.one@example.org | json_get is
 signin nobody@example.org > $SCR/nobody.json
 check "another address gets nothing" grep -q '"account":null' $SCR/nobody.json
 
-echo "##### 5. a file of 312 rows"
+echo "##### 5. a file of 315 rows"
 for i in $(seq 1 8); do ensure_account "member$i@example.org" >/dev/null || exit 1; done
 for i in $(seq 1 6); do app_api "asked$i@example.org" POST /app/api/signup '{}' >/dev/null || exit 1; done
+for i in 1 2; do
+  app_api "refused$i@example.org" POST /app/api/signup '{}' >/dev/null || exit 1
+  app_api $ADMIN_EMAIL POST "/app/api/admin/signups/refused$i@example.org/deny" '{}' >/dev/null || exit 1
+done
 python3 -I - $SCR/users.csv <<'PY'
 import sys
 rows = [f"person{i}@example.org;person{i}@example.org;Person {i} Example;Member;True" for i in range(1, 269)]
@@ -98,13 +102,17 @@ rows += [f"asked{i}@example.org;asked{i}@example.org;Asked {i};Member;True" for 
 rows += [f"left{i}@example.org;left{i}@example.org;Left {i};Member;False" for i in range(1, 6)]
 rows += [rows[0], rows[1]]
 rows += [";;Meeting room 3;Member;True"]
-assert len(rows) == 312
+# one person's login name is another's mail address, and somebody whose request was turned down
+rows += ["anna@example.org;kari@example.org;Anna Example;Member;True", "kari@example.org;kari2@example.org;Kari Example;Member;True"]
+rows += ["refused1@example.org;refused1@example.org;Refused One;Member;True"]
+assert len(rows) == 315
 open(sys.argv[1], "w", encoding="utf-8-sig").write("mail;userPrincipalName;displayName;userType;accountEnabled\n" + "\n".join(rows) + "\n")
 PY
 IV_PHASE=set IV_CSV=$SCR/users.csv IV_SERVER=$SERVER IV_SHOTS=$SHOTS node "$UI/tests/invites.mjs"
 check "the page" test $? = 0
 check "everybody invited is on the login list" test "$(grep -c '^person\|^asked' $SCR/list.txt)" = 274
 check "the disabled and the guests are not" bash -c "! grep -q '^left\|^guest' $SCR/list.txt"
+check "nor two who share an address, nor somebody refused before" bash -c "! grep -q '^anna\|^kari\|^refused1' $SCR/list.txt"
 check "the strange entries were removed by hand only" bash -c "! grep -q stranger $SCR/list.txt"
 $FS admin invites one.person --state withdrawn > $SCR/withdrawn.out 2>&1
 check "both withdrawn persons are listed as such" grep -q '^2 invitations' $SCR/withdrawn.out
