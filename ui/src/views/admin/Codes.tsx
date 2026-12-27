@@ -2,15 +2,16 @@ import { ENROLL_CODE_MINUTES } from "../../format";
 import { fingerprint } from "../../fingerprint";
 import { remote, useAsync } from "../../store";
 import type { Enrollment } from "../../types";
-import { Empty, ErrorBox, Loading, PageHead, Time } from "../../ui";
+import { CopyButton, Empty, ErrorBox, Loading, PageHead, Time } from "../../ui";
 
 const adm = () => remote().admin;
+const approvePage = () => location.origin + "/app/#/enroll";
 
 export function Codes() {
   const q = useAsync(() => adm().enrollments(), []);
   return (
     <>
-      <PageHead title="Pending codes" sub="Every device waiting for approval on the server, whichever account it will join.">
+      <PageHead title="Pending codes" sub="Computers that wait for approval. Each person approves their own computer, signed in with their own address.">
         <button class="btn" onClick={q.reload} disabled={q.loading}>
           Refresh
         </button>
@@ -49,7 +50,7 @@ export function Codes() {
                   </td>
                   <td>
                     <a class="btn sm" href={`#/enroll?code=${encodeURIComponent(e.user_code)}`}>
-                      Review…
+                      This is my computer…
                     </a>
                   </td>
                 </tr>
@@ -58,6 +59,12 @@ export function Codes() {
           </table>
         </div>
       )}
+      <div class="row other-computer" data-testid="other-computer">
+        <span class="wrapany">
+          Somebody else's computer? Ask them to open <strong class="wrapany">{approvePage()}</strong>, sign in and type the code. If you approve it, it joins your account, not theirs.
+        </span>
+        <CopyButton text={approvePage()} what="address" />
+      </div>
       <p class="muted small" style="margin-top:12px">
         To revoke a device that is already enrolled, open its account under <a href="#/admin/accounts">Accounts</a> and choose Revoke.
       </p>

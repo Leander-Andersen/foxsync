@@ -104,3 +104,7 @@ label.field.admin-pick { display: none; }
 @media (max-width: 640px) {
   .delete-confirm .btn, [data-testid="delete-account"] .btn, [data-testid="login-list"] .btn { min-height: 44px; }
 }
+
+/* pending codes: what to do about somebody else's computer, under the table */
+.other-computer { margin-top: var(--s3); flex-wrap: wrap; }
+.other-computer > span { flex: 1 1 18em; min-width: 0; }
