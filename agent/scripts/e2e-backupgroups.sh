@@ -21,10 +21,11 @@ GID=$(app_api $ADMIN_EMAIL POST /app/api/admin/backup/groups '{"name":"One","rul
 check "a group was made on the website side" test -n "$GID"
 $FS admin backup groups | tee $SCR/groups.out
 check "the CLI lists it with what it keeps" grep -q "One: keeps 1 last" $SCR/groups.out
-check "without --yes nothing changes, and it says what would go" bash -c "! $FS admin backup add One --profile Work > $SCR/add.out 2>&1 && grep -q 'deletes [1-9][0-9]* old version' $SCR/add.out && grep -q -- '--yes' $SCR/add.out"
+check "without --confirm nothing changes, and it says what would go" bash -c "! $FS admin backup add One --profile Work > $SCR/add.out 2>&1 && grep -q 'deletes [1-9][0-9]* old version' $SCR/add.out && grep -q -- '--confirm' $SCR/add.out"
 check "the group is still empty" bash -c "$FS admin backup show One | grep -q '^profile' && exit 1 || exit 0"
-$FS admin backup add One --profile Work --yes | tee $SCR/add2.out
-check "with --yes it is saved and says until when it can be taken back" grep -q "admin backup cancel" $SCR/add2.out
+CODE=$(grep -o -- '--confirm [0-9.*]*' $SCR/add.out | awk '{print $2}')
+$FS admin backup add One --profile Work --confirm "$CODE" | tee $SCR/add2.out
+check "with --confirm it is saved and says until when it can be taken back" grep -q "admin backup cancel" $SCR/add2.out
 check "the profile says where its rules come from" bash -c "$FS admin backup profiles Work | grep -q 'group One'"
 CHANGE=$(grep -o 'cancel [0-9A-Z]\{26\}' $SCR/add2.out | awk '{print $2}')
 check "the change is listed" bash -c "$FS admin backup changes | grep -q $CHANGE"

@@ -27,6 +27,9 @@ export interface RetentionDraft {
   overrides: Record<string, Partial<Record<RuleKey, number | null>> & { limit_bytes?: number | null }>;
 }
 export interface CleanupResult {
+  /** a change still waits: the rules from before it were used, and `held_by_wait` versions go only after it */
+  waiting_until: number | null;
+  held_by_wait: number;
   snapshots_removed: number;
   removed_by_rules: number;
   removed_by_limit: number;
@@ -106,12 +109,16 @@ export interface ChangeCount {
   new_bytes: number;
 }
 /** Sent with a save: the yes to deleting, with whatever the preview said it was counted from (given back as it came). */
-export type Confirm = { accept_deletions: boolean; [shown: string]: unknown };
+export type Confirm = { accept_deletions: boolean; confirm?: unknown };
 export interface Preview {
   affected: string[];
   tightens: boolean;
   check_limit?: number;
-  [shown: string]: unknown;
+  /** how many versions more go; null: too many accounts to count */
+  versions: number | null;
+  confirm: string;
+  /** versions of no account, which follow the default */
+  orphans?: { versions: number; new_versions: number; bytes: number; new_profiles?: number; new_bytes?: number };
 }
 export interface PendingChange {
   id: string;
@@ -121,6 +128,8 @@ export interface PendingChange {
   name: string;
   accounts: number;
   until: number;
+  /** false for a merge */
+  can_cancel: boolean;
 }
 export interface Saved {
   affected: number;
@@ -141,11 +150,11 @@ export interface Rows<R> {
 
 export interface BackupApi {
   /** storage limit override in bytes; null = back to the default */
-  setQuota(id: string, bytes: number | null): Promise<void>;
+  setQuota(id: string, bytes: number | null, confirm: Confirm): Promise<{ hold_until: number | null }>;
   retention(): Promise<RetentionConfig>;
   saveRetention(draft: RetentionDraft, confirm: Confirm): Promise<Saved>;
   /** prune (rules, then the storage limit) and collect blobs for one account now, using the stored policy */
-  cleanup(id: string, accept?: boolean): Promise<CleanupResult>;
+  cleanup(id: string): Promise<CleanupResult>;
 
   backupProfiles(q: ListQuery): Promise<Rows<ProfileRow>>;
   backupProfile(id: string): Promise<ProfileDetail>;
@@ -181,12 +190,10 @@ export function backupApi({ get, http }: Call): BackupApi {
     return { rows: r[key] as R[], next_cursor: r.next_cursor as string | null, total: r.total as number };
   };
   return {
-    async setQuota(id, bytes) {
-      await http("PUT", A + `accounts/${enc(id)}/quota`, { quota_bytes: bytes });
-    },
+    setQuota: (id, bytes, confirm) => http("PUT", A + `accounts/${enc(id)}/quota`, { quota_bytes: bytes, v: 2, ...confirm }),
     retention: () => get<RetentionConfig>(A + "retention"),
     saveRetention: (draft, confirm) => http<Saved>("PUT", A + "retention", { ...draft, v: 2, ...confirm }),
-    cleanup: (id, accept = false) => http<CleanupResult>("POST", A + `accounts/${enc(id)}/cleanup`, accept ? { accept_deletions: true } : {}),
+    cleanup: (id) => http<CleanupResult>("POST", A + `accounts/${enc(id)}/cleanup`, {}),
 
     backupProfiles: (q) => list(B + "profiles" + query(q), "profiles"),
     backupProfile: (id) => get(B + "profiles/" + enc(id)),

@@ -14,8 +14,9 @@ CREATE INDEX backup_group_profiles_group ON backup_group_profiles (group_id);
 ALTER TABLE accounts ADD COLUMN backup_group_id TEXT;
 ALTER TABLE accounts ADD COLUMN prune_hold_until INTEGER;
 CREATE INDEX accounts_backup_group ON accounts (backup_group_id);
--- changes that delete more, for the day in which they can be taken back (entries: what each stored value was before)
+-- changes that delete more, for the day in which they wait and can be taken back (entries: what each stored value was
+-- before; old: the rules from before, resolved per account and profile, which go on until `until`)
 CREATE TABLE backup_changes (
   id TEXT PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, name TEXT NOT NULL,
-  accounts INTEGER NOT NULL, entries TEXT NOT NULL, until INTEGER NOT NULL, cancelled_at INTEGER
+  accounts INTEGER NOT NULL, entries TEXT NOT NULL, old TEXT NOT NULL, until INTEGER NOT NULL, cancelled_at INTEGER
 );

@@ -131,10 +131,18 @@ export interface Comparison {
   shrinks: boolean;
   /** the default rules differ: they are also the rules of versions that belong to no account */
   orphans: boolean;
+  /**
+   * some rules differ where weekly and monthly or yearly rules meet: ISO weeks cross months, so a change that deletes
+   * nothing today can delete more after a later commit. Such a change waits too.
+   */
+  later: boolean;
 }
 
+const crosses = (a: Rules, b: Rules) =>
+  RULE_KEYS.some((k) => a[k] !== b[k]) && (a.keep_weekly > 0 || b.keep_weekly > 0) && [a, b].some((r) => r.keep_monthly > 0 || r.keep_yearly > 0);
+
 export function compare(before: Settings, after: Settings): Comparison {
-  const out: Comparison = { affected: [], shrinks: false, orphans: false };
+  const out: Comparison = { affected: [], shrinks: false, orphans: false, later: false };
   const mapped = new Map<string, Set<string>>();
   for (const s of [before, after]) {
     for (const [pid, p] of s.profiles) {
@@ -156,6 +164,7 @@ export function compare(before: Settings, after: Settings): Comparison {
       const b = eff(after, acc, pid);
       if (RULE_KEYS.some((k) => a[k] !== b[k])) differs = true;
       if (rulesShrink(a, b)) out.shrinks = true;
+      if (crosses(a, b)) out.later = true;
     }
     if (differs) out.affected.push(acc);
   }
@@ -164,6 +173,7 @@ export function compare(before: Settings, after: Settings): Comparison {
   const d1 = eff(after, "", null);
   out.orphans = RULE_KEYS.some((k) => d0[k] !== d1[k]);
   if (rulesShrink(d0, d1)) out.shrinks = true;
+  if (crosses(d0, d1)) out.later = true;
   return out;
 }
 
@@ -173,6 +183,7 @@ export type FullGroup = { name: string; rules: Rules; limit: number | null };
 export type Change =
   | { kind: "retention"; def?: { rules: Rules; limit_bytes: number }; overrides: Map<string, { rules: Record<RuleKey, number | null>; limit_bytes: number | null }> }
   | ({ kind: "group"; id: string; updated_at: number } & FullGroup)
+  | { kind: "quota"; id: string; quota: number | null }
   | { kind: "delete_group"; id: string; accounts: "keep_values" | "default"; profiles: string /* "account" or a group id */ }
   | {
       kind: "members";
@@ -203,6 +214,11 @@ export function apply(s: Settings, c: Change): Settings {
         a.own = RULE_KEYS.some((k) => o.rules[k] !== null) ? { ...o.rules } : null;
         a.quota = o.limit_bytes;
       }
+      break;
+    }
+    case "quota": {
+      const a = out.accounts.get(c.id);
+      if (a) a.quota = c.quota;
       break;
     }
     case "group":
@@ -254,7 +270,25 @@ export type Entry =
   | { k: "account_group"; id: string; before: string | null; after: string | null }
   | { k: "account_quota"; id: string; before: unknown; after: unknown }
   | { k: "account_own"; id: string; before: RawRules | null; after: RawRules | null }
-  | { k: "profile"; id: string; before: string | null; after: string | null };
+  | { k: "profile"; id: string; before: string | null; after: string | null }
+  | Copied;
+
+/**
+ * Added to a waiting change when a group it names is deleted with "keep the values": this account got these of the
+ * group's values as its own, so that taking the earlier change back can find them again.
+ */
+export type Copied = { k: "copied"; id: string; group: string; rules: RuleKey[]; limit: boolean };
+
+/** What deleting a group with "keep the values" copies to each account in it. */
+export function copiedBy(s: Settings, groupId: string): Copied[] {
+  const g = s.groups.get(groupId);
+  const out: Copied[] = [];
+  for (const [id, a] of s.accounts) {
+    if (!g || a.group !== groupId) continue;
+    out.push({ k: "copied", id, group: groupId, rules: RULE_KEYS.filter((k) => isNull(a.own?.[k])), limit: isNull(a.quota) && !isNull(g.limit) });
+  }
+  return out;
+}
 
 const sameRules = (a: RawRules | null, b: RawRules | null) => (!a || !b ? a === b : RULE_KEYS.every((k) => (a[k] ?? null) === (b[k] ?? null)));
 const sameDefault = (a: DefaultRow | null, b: DefaultRow | null) =>
@@ -285,36 +319,80 @@ export function diff(before: Settings, after: Settings): Entry[] {
   return out;
 }
 
+/** Rules and limit, without the name: a rename does not stand in the way of taking a change back. */
+const sameValues = (a: GroupRow, b: GroupRow) => sameRules(a.rules, b.rules) && (a.limit ?? null) === (b.limit ?? null);
+
 /**
- * Take a change back: the settings with every entry at its old value. null when something was changed again since,
- * and taking it back would undo that too. Accounts that are gone are left alone.
+ * Take a change back: the settings with every entry at its old value. null when something this change wrote was changed
+ * again since, and taking it back would undo that too, or when it would point at a group that is gone. Only what the
+ * change wrote is looked at. Accounts that are gone are left alone.
  */
 export function revert(s: Settings, entries: Entry[], profileAccounts: Map<string, string>): Settings | null {
   const out = copy(s);
+  const copied = new Map(entries.filter((e): e is Copied => e.k === "copied").map((e) => [e.id, e]));
+  /** the values a deleted group left on an account, if they are still there as they were copied */
+  const stillCopied = (c: Copied, a: AccountSettings, rules: RawRules) => c.rules.every((k) => a.own?.[k] === rules[k]);
+  const dropCopied = (c: Copied, a: AccountSettings, limit: unknown) => {
+    const own = Object.fromEntries(RULE_KEYS.map((k) => [k, c.rules.includes(k) ? null : (a.own?.[k] ?? null)])) as RawRules;
+    a.own = RULE_KEYS.some((k) => own[k] !== null) ? own : null;
+    if (c.limit && (a.quota ?? null) === (limit ?? null)) a.quota = null;
+  };
   for (const e of entries) {
     switch (e.k) {
+      case "copied":
+        break;
       case "default":
         if (!sameDefault(s.def, e.after)) return null;
         out.def = e.before;
         break;
-      case "group":
-        if (!sameGroup(s.groups.get(e.id) ?? null, e.after)) return null;
-        if (e.before) out.groups.set(e.id, e.before);
-        else out.groups.delete(e.id);
+      case "group": {
+        const cur = s.groups.get(e.id);
+        const mine = [...copied.values()].filter((c) => c.group === e.id);
+        if (!cur && e.after && e.before && mine.length) {
+          // deleted since, with its values kept by its accounts: they get the old values
+          for (const c of mine) {
+            const a = out.accounts.get(c.id);
+            if (!a) continue;
+            if (a.group !== null || !stillCopied(c, a, e.after.rules)) return null;
+            a.own = { ...a.own, ...Object.fromEntries(c.rules.map((k) => [k, e.before!.rules[k]])) } as RawRules;
+            if (c.limit && (a.quota ?? null) === (e.after.limit ?? null)) a.quota = e.before.limit;
+          }
+          break;
+        }
+        if (!e.after ? cur !== undefined : !cur || !sameValues(cur, e.after)) return null;
+        if (!e.before) out.groups.delete(e.id);
+        else {
+          // the name goes back only when this change gave the group its present one; the version only goes forward
+          const name = cur && e.after && cur.name !== e.after.name ? cur.name : e.before.name;
+          out.groups.set(e.id, { ...e.before, name, updated_at: Math.max(Date.now(), (cur?.updated_at ?? e.before.updated_at) + 1) });
+        }
         break;
+      }
       case "profile": {
         const account = profileAccounts.get(e.id);
         if (account === undefined) break; // removed meanwhile
         if ((s.profiles.get(e.id)?.group ?? null) !== e.after) return null;
         if (e.before === null) out.profiles.delete(e.id);
-        else out.profiles.set(e.id, { group: e.before, account });
+        else {
+          if (!out.groups.has(e.before)) return null;
+          out.profiles.set(e.id, { group: e.before, account });
+        }
         break;
       }
       default: {
         const a = out.accounts.get(e.id);
         if (!a) break;
+        const c = copied.get(e.id);
         if (e.k === "account_group") {
-          if (a.group !== e.after) return null;
+          const gone = c && c.group === e.after && a.group === null && !s.groups.has(c.group);
+          if (a.group !== e.after && !gone) return null;
+          if (gone) {
+            const group = entries.find((x) => x.k === "group" && x.id === c.group);
+            const rules = group?.k === "group" ? group.after?.rules : undefined;
+            if (rules && !stillCopied(c, a, rules)) return null;
+            dropCopied(c, a, group?.k === "group" ? group.after?.limit : a.quota);
+          }
+          if (e.before !== null && !out.groups.has(e.before)) return null;
           a.group = e.before;
         } else if (e.k === "account_quota") {
           if ((a.quota ?? null) !== (e.after ?? null)) return null;

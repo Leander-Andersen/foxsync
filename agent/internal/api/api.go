@@ -34,6 +34,8 @@ func ValidBlobID(s string) bool { return hex64RE.MatchString(s) }
 // Layers known to the server.
 var Layers = []string{"common", "firefox", "waterfox", "chromium", "chrome", "brave", "vivaldi", "edge"}
 
+var confirmRE = regexp.MustCompile(`^\d{1,15}\.(\d{1,15}|\*)$`)
+
 // APIError is a non-2xx answer from the server.
 type APIError struct {
 	Status int
@@ -49,6 +51,11 @@ type APIError struct {
 	Limit      int64
 	Used       int64
 	RetryAfter int
+
+	// 409 would_delete (DESIGN section 97): how many old versions more would go (nil: too many accounts to count), and
+	// what to send back to say yes to exactly that.
+	Versions *int
+	Confirm  string
 }
 
 func (e *APIError) Error() string {
@@ -262,6 +269,9 @@ func parseErr(status int, data []byte) *APIError {
 		RetryAfter int    `json:"retry_after"`
 
 		MinVersion string `json:"min_version"`
+
+		Versions *int   `json:"versions"`
+		Confirm  string `json:"confirm"`
 	}
 	_ = json.Unmarshal(data, &e)
 	ae := &APIError{Status: status, Code: e.Error, Retry: e.Interval}
@@ -270,6 +280,9 @@ func parseErr(status int, data []byte) *APIError {
 	}
 	if e.Error == "agent_too_old" && len(e.MinVersion) <= 48 && minVersionRE.MatchString(e.MinVersion) {
 		ae.MinVersion = e.MinVersion
+	}
+	if e.Error == "would_delete" && confirmRE.MatchString(e.Confirm) {
+		ae.Versions, ae.Confirm = e.Versions, e.Confirm
 	}
 	if ae.Code == "" || len(ae.Code) > 64 {
 		ae.Code = "error"

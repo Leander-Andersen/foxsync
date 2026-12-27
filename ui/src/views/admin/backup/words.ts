@@ -58,5 +58,15 @@ export function impactSentence(i: Impact, now = Date.now()): string {
   return "This deletes nothing.";
 }
 
+/** What the server named when it refused (extra of 409 would_delete). `versions` null: too many accounts to count. */
+export function deletionWords(extra: Record<string, unknown>, now = Date.now()): string {
+  const from = when(now + 86_400_000, now);
+  const n = typeof extra.accounts === "number" ? extra.accounts : 0;
+  const of = n > 0 ? ` of ${plural(n, "account")}` : "";
+  if (extra.versions === 0) return `Nothing stored today is deleted. Later versions${of} are deleted sooner, not before ${from}.`;
+  if (typeof extra.versions !== "number") return `This can delete old versions${of} (too many to count), not before ${from}.`;
+  return `This deletes ${plural(extra.versions, "old version")}${of}, not before ${from}.`;
+}
+
 export const sourceWords = (source: Source, group: string | null | undefined): string =>
   source === "profile_group" || source === "group" ? `Group: ${group ?? "?"}` : source === "own" ? "Own values" : "Default settings";

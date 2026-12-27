@@ -1,6 +1,6 @@
 import { saveChange } from "./backupGroups";
 import { gcBlobs } from "./gc";
-import { loadData, planOne, pruneAccount } from "./prune";
+import { loadData, planOne, pruneAccount, rulesTooNew } from "./prune";
 import { recomputeAccountStmt } from "./quota";
 import { BUILTIN_LIMIT_BYTES, BUILTIN_RULES, MAX_LIMIT_BYTES, MAX_RULE, MIN_LIMIT_BYTES, RULE_KEYS, fullBy } from "./retention";
 import { loadDefaults, loadRuleOverrides, loadSettings, parseDefault, parseOverrides } from "./retentionConfig";
@@ -101,6 +101,7 @@ export async function putRetention(req: Request, env: Env, actor: string): Promi
     {
       ask: body.v === 2,
       accepted: body.accept_deletions === true,
+      confirm: body.confirm,
       action: "retention.update",
       target: "global",
       name: "Default settings",
@@ -113,17 +114,15 @@ export async function putRetention(req: Request, env: Env, actor: string): Promi
   return json({ ok: true, ...saved });
 }
 
-/** POST /app/api/admin/accounts/:id/cleanup: prune (rules, then limit) and collect blobs for one account now. */
-export async function cleanupAccount(req: Request, env: Env, actor: string, rawId: string): Promise<Response> {
+/**
+ * POST /app/api/admin/accounts/:id/cleanup: prune (rules, then limit) and collect blobs for one account now. While a
+ * change waits, the rules from before it are used.
+ */
+export async function cleanupAccount(env: Env, actor: string, rawId: string): Promise<Response> {
   const id = parseUlid(rawId);
-  const acc = await env.DB.prepare("SELECT prune_hold_until FROM accounts WHERE id = ?1").bind(id).first<{ prune_hold_until: number | null }>();
-  if (!acc) throw new HttpError(404, "account_not_found");
+  if (!(await env.DB.prepare("SELECT 1 AS x FROM accounts WHERE id = ?1").bind(id).first())) throw new HttpError(404, "account_not_found");
+  if (await rulesTooNew(env)) throw new HttpError(409, "newer_rules");
   const now = Date.now();
-  // what was tightened less than a day ago is only deleted now when that is what was meant
-  if ((acc.prune_hold_until ?? 0) > now) {
-    const body = await readJson(req).catch(() => ({}) as Record<string, unknown>);
-    if (body.accept_deletions !== true) throw new HttpError(409, "on_hold", { until: acc.prune_hold_until });
-  }
   await recomputeAccountStmt(env, id).run(); // plan against the true byte count
   const before = (await env.DB.prepare("SELECT used_bytes AS n FROM accounts WHERE id = ?1").bind(id).first<{ n: number }>())!.n;
   const pruned = await pruneAccount(env, id);
@@ -138,6 +137,9 @@ export async function cleanupAccount(req: Request, env: Env, actor: string, rawI
     blobs_deleted: blobsDeleted,
     bytes_before: before,
     bytes_after: after,
+    // a change still waits: the rules from before it were used, and this many versions go only after it
+    waiting_until: pruned.waiting_until,
+    held_by_wait: pruned.held,
   };
   await auditStmt(env, actor, "retention.cleanup", id, out).run();
   return json({ ok: true, ...out });

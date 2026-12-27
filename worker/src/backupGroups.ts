@@ -1,14 +1,30 @@
 // Backup groups and every change of what is kept (DESIGN section 97). The website and the CLI call the same functions.
 //
 // Every change goes one way: read the settings, work out the settings as they would be (retentionSettings.apply), and
-// write the difference. A change that deletes more is refused until it is asked for with accept_deletions, holds the
-// pruning of the accounts it touches for a day, and is kept for that day so that it can be taken back.
+// write the difference. A change that deletes more is refused until it is asked for with accept_deletions and the
+// `confirm` of what was shown, waits a day during which the old rules go on (waiting.ts), and can be taken back then.
 import type { AuditAction } from "./auditActions";
+import { REV_SQL } from "./fold";
 import { loadData, planOne, planned } from "./prune";
 import { cursorValues, foldSql, pageOf, parsePage, searchWords } from "./paging";
 import { RULE_KEYS, type Rules } from "./retention";
 import { loadSettings, parseDefault, parseLimit, parseOverrides, parseSettings, settingsStmts, type Loaded } from "./retentionConfig";
-import { apply, compare, diff, limitFor, revert, rulesFor, unreadable, type Change, type Comparison, type Entry, type Settings } from "./retentionSettings";
+import {
+  apply,
+  compare,
+  copiedBy,
+  diff,
+  limitFor,
+  revert,
+  rulesFor,
+  rulesShrink,
+  unreadable,
+  type Change,
+  type Comparison,
+  type Entry,
+  type Settings,
+} from "./retentionSettings";
+import { RULES_VERSION, oldAccount, oldProfile, oldRules, type StoredOld } from "./waiting";
 import { HttpError, auditStmt, bad, guard, guardedBatch, json, parseUlid, readJson, ulid, validName } from "./util";
 
 /** How long a change that deletes more waits, and can be taken back. */
@@ -28,10 +44,8 @@ export function holdStmt(env: Env, accountIds: string[], until: number): D1Prepa
 
 // ---- writing ----
 
-const REV_SQL = "COALESCE((SELECT value FROM server_settings WHERE key = 'backup_rev'), '0')";
-
 /** The settings of every account and the number of the last change, read together. */
-async function loadForChange(env: Env): Promise<Loaded & { rev: string }> {
+export async function loadForChange(env: Env): Promise<Loaded & { rev: string }> {
   const res = await env.DB.batch([env.DB.prepare(`SELECT ${REV_SQL} AS rev`), ...settingsStmts(env, null)]);
   return { ...parseSettings(res.slice(1)), rev: (res[0]!.results[0] as { rev: string }).rev };
 }
@@ -110,6 +124,36 @@ function writeStmts(env: Env, entries: Entry[], now: number, actor: string): D1P
   return out;
 }
 
+/** Older Workers clean up nothing while this row is there (waiting.ts). A higher number stays. */
+const rulesMarkStmt = (env: Env, now: number) =>
+  env.DB.prepare(
+    `INSERT INTO server_settings (key, value, updated_at) VALUES ('prune_rules', ?1, ?2)
+     ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE server_settings.value IN ('0', '1')`,
+  ).bind(String(RULES_VERSION), now);
+
+/** A change that waits: the hold shown on its accounts, the row with the old rules, and the mark for older Workers. */
+function waitingStmts(
+  env: Env,
+  w: { id: string; now: number; actor: string; action: string; name: string; accounts: string[]; entries: Entry[]; old: StoredOld },
+): D1PreparedStatement[] {
+  const until = w.now + HOLD_MS;
+  return [
+    holdStmt(env, w.accounts, until),
+    env.DB.prepare("INSERT INTO backup_changes (id, at, actor, action, name, accounts, entries, old, until) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)").bind(
+      w.id,
+      w.now,
+      w.actor,
+      w.action,
+      w.name,
+      w.accounts.length,
+      JSON.stringify(w.entries),
+      JSON.stringify(w.old),
+      until,
+    ),
+    rulesMarkStmt(env, w.now),
+  ];
+}
+
 const bumpStmt = (env: Env, rev: string, now: number) =>
   env.DB.prepare(
     `INSERT INTO server_settings (key, value, updated_at) VALUES ('backup_rev', ?1, ?2)
@@ -130,22 +174,30 @@ async function deletesMore(env: Env, l: Loaded, after: Settings, cmp: Comparison
   if (cmp.shrinks) return "lower";
   // No number got smaller. Rules are still not one-way: a larger weekly rule can keep another version of a month than
   // before (ISO weeks cross months). So the stored versions are asked.
-  const ids = cmp.orphans ? [...cmp.affected, ""] : cmp.affected;
-  if (ids.length > CHECK_ACCOUNTS) return "unchecked";
-  for (const id of ids) if ((await countAccount(env, l, after, id)).new_versions > 0) return "versions";
-  return null;
+  const n = await countMore(env, l, after, cmp);
+  return n === null ? "unchecked" : n > 0 ? "versions" : null;
+}
+
+const concerned = (cmp: Comparison) => (cmp.orphans ? [...cmp.affected, ""] : cmp.affected);
+
+/** How many versions more go once `after` is saved; null: too many accounts to count. */
+async function countMore(env: Env, l: Loaded, after: Settings, cmp: Comparison): Promise<number | null> {
+  const ids = concerned(cmp);
+  if (ids.length > CHECK_ACCOUNTS) return null;
+  let n = 0;
+  for (const id of ids) n += (await countAccount(env, l, after, id)).new_versions;
+  return n;
 }
 
 /**
- * What the nightly run would delete for one account once `after` is saved (`versions`, `bytes`), and how much of that it
- * would keep as things are (`new_*`): the numbers a person is asked about.
+ * What the nightly run deletes of one account once `after` is saved and its wait is over, and how much of that it keeps
+ * now. An account that is starting over is counted like any other: it is pruned again when that is done.
  */
-async function countAccount(env: Env, l: Loaded, after: Settings, id: string) {
+async function countAccount(env: Env, l: Loaded, after: Settings, id: string): Promise<{ versions: number; new_versions: number; bytes: number; new_profiles: number; new_bytes: number }> {
   const data = await loadData(env, id);
-  const frozen = l.meta.get(id)?.frozen ?? false;
-  const before = planOne(data, l.settings, id, frozen);
+  const before = planOne(data, l.settings, id, false);
   const now = new Set(planned(before));
-  const then = planOne(data, after, id, frozen);
+  const then = planOne(data, after, id, false);
   const ids = planned(then);
   const added = ids.filter((x) => !now.has(x));
   const profileOf = new Map(data.snaps.map((s) => [s.id, s.profile_id]));
@@ -159,100 +211,196 @@ async function countAccount(env: Env, l: Loaded, after: Settings, id: string) {
   };
 }
 
+/**
+ * What a preview or a refusal hands out and `confirm` must bring back: the number of the last change and how many
+ * versions more were shown. It holds while nothing was changed and no more would go.
+ */
+const confirmToken = (rev: string, versions: number | null) => `${rev}.${versions ?? "*"}`;
+
+function confirmed(confirm: unknown, rev: string, versions: number | null): boolean {
+  const m = typeof confirm === "string" ? /^(\d{1,15})\.(\d{1,15}|\*)$/.exec(confirm) : null;
+  if (!m || m[1] !== rev) return false;
+  return versions === null ? m[2] === "*" : m[2] !== "*" && versions <= Number(m[2]);
+}
+
 export interface SaveOptions {
-  /** refuse with 409 would_delete unless `accepted` (false only for pages from before 0.13, which cannot ask) */
+  /** refuse with 409 would_delete unless confirmed (false only for pages from before 0.13, which cannot ask) */
   ask: boolean;
   accepted: boolean;
+  /** the `confirm` of the preview or of the refusal */
+  confirm: unknown;
   action: AuditAction;
   target: string;
   /** shown in the list of changes that can be taken back */
   name: string;
   detail?: Record<string, unknown>;
+  /** further statements of the same batch */
+  also?: (now: number) => D1PreparedStatement[] | Promise<D1PreparedStatement[]>;
 }
 
 export interface Saved {
   affected: number;
-  /** when the pruning of the affected accounts starts again; null when nothing waits */
+  /** until when the rules from before go on; null when nothing waits */
   hold_until: number | null;
   change_id: string | null;
 }
 
-/** Save one change. `build` checks the request against the settings as they are and says what to change. */
-export async function saveChange(env: Env, actor: string, build: (l: Loaded) => Change | Promise<Change>, o: SaveOptions): Promise<Saved> {
+/** Refuse a change that deletes more unless what would go now is what was shown. */
+export function askFirst(o: { ask: boolean; accepted: boolean; confirm: unknown }, rev: string, why: string, accounts: number, versions: number | null): void {
+  if (!o.ask || (o.accepted && confirmed(o.confirm, rev, versions))) return;
+  throw new HttpError(409, "would_delete", { accounts, reason: why, versions, confirm: confirmToken(rev, versions) });
+}
+
+/**
+ * Save one change. `build` checks the request against the settings as they are and says what to change: a change, or the
+ * settings as they are to be.
+ */
+export async function saveChange(
+  env: Env,
+  actor: string,
+  build: (l: Loaded & { rev: string }) => Change | { after: Settings } | Promise<Change | { after: Settings }>,
+  o: SaveOptions,
+): Promise<Saved> {
   const l = await loadForChange(env);
-  const after = apply(l.settings, await build(l));
+  const built = await build(l);
+  const after = "after" in built ? built.after : apply(l.settings, built);
   const cmp = compare(l.settings, after);
   const why = await deletesMore(env, l, after, cmp);
-  if (why && o.ask && !o.accepted) throw new HttpError(409, "would_delete", { accounts: cmp.affected.length, reason: why });
+  if (why && o.ask) askFirst(o, l.rev, why, cmp.affected.length, await countMore(env, l, after, cmp));
   const now = Date.now();
   const entries = diff(l.settings, after);
   const stmts = writeStmts(env, entries, now, actor);
   let until: number | null = null;
   let changeId: string | null = null;
-  if (why) {
+  if (why || cmp.later) {
     until = now + HOLD_MS;
     changeId = ulid(now);
-    stmts.push(holdStmt(env, cmp.affected, until));
-    if (cmp.orphans)
-      stmts.push(
-        env.DB.prepare("INSERT OR REPLACE INTO server_settings (key, value, updated_at) VALUES ('prune_hold_orphans', ?1, ?2)").bind(String(until), now),
-      );
-    stmts.push(
-      env.DB.prepare("INSERT INTO backup_changes (id, at, actor, action, name, accounts, entries, until) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)").bind(
-        changeId,
-        now,
-        actor,
-        o.action,
-        o.name,
-        cmp.affected.length,
-        JSON.stringify(entries),
-        until,
-      ),
-    );
-  }
+    const old = await oldRules(env, l.settings, after, cmp.affected, cmp.orphans);
+    stmts.push(...waitingStmts(env, { id: changeId, now, actor, action: o.action, name: o.name, accounts: cmp.affected, entries, old }));
+  } else if (after.groups.size > 0) stmts.push(rulesMarkStmt(env, now));
+  if (o.also) stmts.push(...(await o.also(now)));
   stmts.push(auditStmt(env, actor, o.action, o.target, { ...o.detail, accounts: cmp.affected.length, deletes_more: why !== null }));
   await writeBatch(env, l.rev, stmts);
   return { affected: cmp.affected.length, hold_until: until, change_id: changeId };
 }
 
-/** GET .../backup/changes: the changes that can still be taken back. */
-export async function listChanges(env: Env): Promise<Response> {
-  const { results } = await env.DB.prepare(
-    "SELECT id, at, actor, action, name, accounts, until FROM backup_changes WHERE until > ?1 AND cancelled_at IS NULL ORDER BY at DESC, id DESC LIMIT 100",
-  )
-    .bind(Date.now())
-    .all();
-  return json({ changes: results });
+/** A merge is a change that cannot be taken back. */
+const MERGE = "account.merge";
+
+/**
+ * The part of a merge (accountsAdmin.mergeAccounts) that concerns what is kept: whether the moved profiles lose more
+ * under the target's settings, and the statements that record the wait. The source's profiles keep their old rules for
+ * the day; the limit deletes nothing of the merged account meanwhile. `keepGroup`: profiles without a group of their own
+ * get the group of the source account.
+ */
+export async function mergeChange(
+  env: Env,
+  actor: string,
+  target: string,
+  source: string,
+  keepGroup: boolean,
+  o: { ask: boolean; accepted: boolean; confirm: unknown },
+): Promise<{ rev: string; stmts: D1PreparedStatement[]; hold_until: number | null; change_id: string | null }> {
+  const l = await loadForChange(env);
+  const { results } = await env.DB.prepare("SELECT id, account_id FROM profiles WHERE account_id IN (?1, ?2)")
+    .bind(target, source)
+    .all<{ id: string; account_id: string }>();
+  const moved = results.filter((r) => r.account_id === source);
+  const group = l.settings.accounts.get(source)?.group ?? null;
+  const kept = keepGroup && group !== null && l.settings.groups.has(group) ? moved.filter((p) => !l.settings.profiles.has(p.id)) : [];
+  const after: Settings = { ...l.settings, accounts: new Map(l.settings.accounts), profiles: new Map(l.settings.profiles) };
+  after.accounts.delete(source);
+  for (const [id, p] of after.profiles) if (p.account === source) after.profiles.set(id, { group: p.group, account: target });
+  for (const p of kept) after.profiles.set(p.id, { group: group!, account: target });
+  const stmts = writeStmts(
+    env,
+    kept.map((p): Entry => ({ k: "profile", id: p.id, before: null, after: group })),
+    Date.now(),
+    actor,
+  );
+  if (moved.length === 0) return { rev: l.rev, stmts, hold_until: null, change_id: null };
+
+  const [s, t] = [await loadData(env, source), await loadData(env, target)];
+  const both = { used_bytes: s.used_bytes + t.used_bytes, snaps: [...s.snaps, ...t.snaps], events: [...s.events, ...t.events] };
+  const now0 = new Set([...planned(planOne(s, l.settings, source, false)), ...planned(planOne(t, l.settings, target, false))]);
+  const versions = planned(planOne(both, after, target, false)).filter((x) => !now0.has(x)).length;
+  const eff = (st: Settings, a: string, p: string) => (unreadable(st, a) ? null : rulesFor(st, a, p).rules);
+  const lim = (st: Settings, a: string) => (unreadable(st, a) ? Infinity : (limitFor(st, a).limit ?? Infinity));
+  const lower =
+    lim(after, target) < lim(l.settings, source) ||
+    moved.some((p) => {
+      const [a, b] = [eff(l.settings, source, p.id), eff(after, target, p.id)];
+      return b !== null && (a === null || rulesShrink(a, b));
+    });
+  const why = lower ? "lower" : versions > 0 ? "versions" : null;
+  if (why) askFirst(o, l.rev, why, 1, versions);
+
+  const account = oldAccount(l.settings, target);
+  const old: StoredOld = { a: { [target]: account && { ...account, l: null } }, p: {} };
+  for (const p of results) old.p[p.id] = oldProfile(l.settings, p.account_id, p.id);
+  const names = [source, target].map((id) => l.meta.get(id)?.name ?? "");
+  const now = Date.now();
+  const id = ulid(now);
+  stmts.push(...waitingStmts(env, { id, now, actor, action: MERGE, name: `${names[0]} into ${names[1]}`, accounts: [target], entries: [], old }));
+  return { rev: l.rev, stmts, hold_until: now + HOLD_MS, change_id: id };
 }
 
-/** POST .../backup/changes/:id/cancel: put back what was there before, within the day. */
-export async function cancelChange(env: Env, actor: string, rawId: string): Promise<Response> {
+/** The statements that raise the change counter, for a writer that guards its own batch. */
+export const changeStmts = (env: Env, rev: string): D1PreparedStatement[] => [guard(env, `${REV_SQL} = ?1`, rev), bumpStmt(env, rev, Date.now())];
+
+/** GET .../backup/changes: every change that still waits. */
+export async function listChanges(env: Env): Promise<Response> {
+  const { results } = await env.DB.prepare(
+    `SELECT id, at, actor, action, name, accounts, until, action != '${MERGE}' AS can_cancel FROM backup_changes
+      WHERE until > ?1 AND cancelled_at IS NULL ORDER BY at DESC, id DESC LIMIT 100`,
+  )
+    .bind(Date.now())
+    .all<Record<string, unknown>>();
+  return json({ changes: results.map((r) => ({ ...r, can_cancel: !!r.can_cancel })) });
+}
+
+/**
+ * POST .../backup/changes/:id/cancel: put back what was there before, within the day. Taking a change back is a change
+ * itself: when it would delete more it is asked for, waits and is listed like any other.
+ */
+export async function cancelChange(req: Request, env: Env, actor: string, rawId: string): Promise<Response> {
   const id = parseUlid(rawId);
-  const l = await loadForChange(env);
-  const row = await env.DB.prepare("SELECT action, name, entries, until, cancelled_at FROM backup_changes WHERE id = ?1")
-    .bind(id)
-    .first<{ action: string; name: string; entries: string; until: number; cancelled_at: number | null }>();
+  const body = (await readJson(req).catch(() => ({}))) as Body;
+  const row = await env.DB.prepare("SELECT action, name FROM backup_changes WHERE id = ?1").bind(id).first<{ action: string; name: string }>();
   if (!row) throw new HttpError(404, "change_not_found");
-  if (row.cancelled_at !== null) throw new HttpError(409, "already_cancelled");
-  if (row.until <= Date.now()) throw new HttpError(409, "too_late");
-  const entries = JSON.parse(row.entries) as Entry[];
-  const { results } = await env.DB.prepare("SELECT id, account_id FROM profiles WHERE id IN (SELECT value FROM json_each(?1))")
-    .bind(JSON.stringify(entries.filter((e) => e.k === "profile").map((e) => e.id)))
-    .all<{ id: string; account_id: string | null }>();
-  const back = revert(l.settings, entries, new Map(results.map((r) => [r.id, r.account_id ?? ""])));
-  // a group this would point at was deleted meanwhile
-  const dangling =
-    back !== null && [...[...back.accounts.values()].map((a) => a.group), ...[...back.profiles.values()].map((p) => p.group)].some((g) => g !== null && !back.groups.has(g));
-  if (back === null || dangling) throw new HttpError(409, "changed_meanwhile");
-  // a deleted group comes back under its name, which another one may have by now
-  for (const e of entries) if (e.k === "group" && e.before) await nameFree(env, e.before.name, e.id);
-  const now = Date.now();
-  await writeBatch(env, l.rev, [
-    ...writeStmts(env, diff(l.settings, back), now, actor),
-    env.DB.prepare("UPDATE backup_changes SET cancelled_at = ?2 WHERE id = ?1").bind(id, now),
-    auditStmt(env, actor, "backup.cancel", id, { action: row.action, name: row.name }),
-  ]);
-  return json({ ok: true });
+  if (row.action === MERGE) throw new HttpError(409, "cannot_cancel");
+  const saved = await saveChange(
+    env,
+    actor,
+    async (l) => {
+      const c = await env.DB.prepare("SELECT entries, until, cancelled_at FROM backup_changes WHERE id = ?1")
+        .bind(id)
+        .first<{ entries: string; until: number; cancelled_at: number | null }>();
+      if (!c) throw new HttpError(404, "change_not_found");
+      if (c.cancelled_at !== null) throw new HttpError(409, "already_cancelled");
+      if (c.until <= Date.now()) throw new HttpError(409, "too_late");
+      const entries = JSON.parse(c.entries) as Entry[];
+      const { results } = await env.DB.prepare("SELECT id, account_id FROM profiles WHERE id IN (SELECT value FROM json_each(?1))")
+        .bind(JSON.stringify(entries.filter((e) => e.k === "profile").map((e) => e.id)))
+        .all<{ id: string; account_id: string | null }>();
+      const back = revert(l.settings, entries, new Map(results.map((r) => [r.id, r.account_id ?? ""])));
+      if (back === null) throw new HttpError(409, "changed_meanwhile");
+      // a deleted group comes back under its name, which another one may have by now
+      for (const [gid, g] of back.groups) if (l.settings.groups.get(gid)?.name !== g.name) await nameFree(env, g.name, gid);
+      return { after: back };
+    },
+    {
+      ask: true,
+      accepted: accepted(body),
+      confirm: body.confirm,
+      action: "backup.cancel",
+      target: id,
+      name: row.name,
+      detail: { action: row.action, name: row.name },
+      also: (now) => [env.DB.prepare("UPDATE backup_changes SET cancelled_at = ?2 WHERE id = ?1").bind(id, now)],
+    },
+  );
+  return json({ ok: true, ...saved });
 }
 
 // ---- reading the request ----
@@ -354,11 +502,21 @@ async function anyChange(env: Env, l: Loaded, c: Body): Promise<Change> {
 export async function preview(req: Request, env: Env): Promise<Response> {
   const body = await readJson(req);
   if (!isObj(body.change)) bad("invalid_change");
-  const l = await loadSettings(env, null);
+  const l = await loadForChange(env);
   const after = apply(l.settings, await anyChange(env, l, body.change as Body));
   if (body.accounts === undefined) {
     const cmp = compare(l.settings, after);
-    return json({ affected: cmp.affected, tightens: cmp.shrinks, check_limit: CHECK_ACCOUNTS });
+    const versions = await countMore(env, l, after, cmp);
+    return json({
+      affected: cmp.affected,
+      tightens: cmp.shrinks,
+      check_limit: CHECK_ACCOUNTS,
+      // how many versions more go (null: too many accounts to count), and what a save must send back as `confirm`
+      versions,
+      confirm: confirmToken(l.rev, versions),
+      // versions of no account follow the default
+      ...(cmp.orphans ? { orphans: await countAccount(env, l, after, "") } : {}),
+    });
   }
   const want = ids(body.accounts);
   if (want.length > PREVIEW_ACCOUNTS) bad("too_many_accounts");
@@ -366,7 +524,8 @@ export async function preview(req: Request, env: Env): Promise<Response> {
   for (const id of want) {
     const m = l.meta.get(id);
     if (!m) throw new HttpError(404, "account_not_found");
-    out.push({ id, name: m.name, ...(await countAccount(env, l, after, id)) });
+    // frozen: nothing of it goes while it is being deleted or is starting over
+    out.push({ id, name: m.name, frozen: m.frozen, ...(await countAccount(env, l, after, id)) });
   }
   return json({ accounts: out });
 }
@@ -437,7 +596,7 @@ export async function createGroup(req: Request, env: Env, actor: string): Promis
       if (l.settings.groups.size >= MAX_GROUPS) throw new HttpError(409, "too_many_groups");
       return { kind: "group", id, ...g, updated_at: Date.now() };
     },
-    { ask: true, accepted: false, action: "backup.group.create", target: id, name: g.name, detail: { ...g.rules, limit_bytes: g.limit } },
+    { ask: true, accepted: false, confirm: undefined, action: "backup.group.create", target: id, name: g.name, detail: { ...g.rules, limit_bytes: g.limit } },
   );
   return getGroup(env, id, 201);
 }
@@ -454,17 +613,35 @@ export async function updateGroup(req: Request, env: Env, actor: string, rawId: 
       if (group(l.settings, id).updated_at !== body.version) throw new HttpError(409, "changed_meanwhile");
       return groupChange(l.settings, id, body);
     },
-    { ask: true, accepted: accepted(body), action: "backup.group.update", target: id, name: g.name, detail: { ...g.rules, limit_bytes: g.limit } },
+    { ask: true, accepted: accepted(body), confirm: body.confirm, action: "backup.group.update", target: id, name: g.name, detail: { ...g.rules, limit_bytes: g.limit } },
   );
   const [row] = await groupJson(env, "WHERE g.id = ?1", [id], "");
   return json({ ...publicGroup(row!), ...saved });
+}
+
+/**
+ * A group goes and its accounts keep its values as their own: every waiting change that names it is told which values
+ * those were, so that it can still be taken back.
+ */
+async function noteCopied(env: Env, s: Settings, groupId: string, now: number): Promise<D1PreparedStatement[]> {
+  const copied = copiedBy(s, groupId);
+  if (copied.length === 0) return [];
+  const { results } = await env.DB.prepare("SELECT id, entries FROM backup_changes WHERE until > ?1 AND cancelled_at IS NULL").bind(now).all<{ id: string; entries: string }>();
+  return results.flatMap((r) => {
+    const entries = JSON.parse(r.entries) as Entry[];
+    const names = entries.some((e) => (e.k === "group" && e.id === groupId) || (e.k === "account_group" && e.after === groupId));
+    return names ? [env.DB.prepare("UPDATE backup_changes SET entries = ?2 WHERE id = ?1").bind(r.id, JSON.stringify([...entries, ...copied]))] : [];
+  });
 }
 
 export async function deleteGroup(req: Request, env: Env, actor: string, rawId: string): Promise<Response> {
   const id = parseUlid(rawId);
   const body = await readJson(req);
   const name = (await env.DB.prepare("SELECT name FROM backup_groups WHERE id = ?1").bind(id).first<{ name: string }>())?.name ?? "";
-  const saved = await saveChange(env, actor, (l) => deleteChange(l.settings, id, body), {
+  let keep: { s: Settings; change: Change } | null = null;
+  const saved = await saveChange(env, actor, (l) => (keep = { s: l.settings, change: deleteChange(l.settings, id, body) }).change, {
+    also: (now) => (keep!.change.kind === "delete_group" && keep!.change.accounts === "keep_values" ? noteCopied(env, keep!.s, id, now) : []),
+    confirm: body.confirm,
     ask: true,
     accepted: accepted(body),
     action: "backup.group.delete",
@@ -495,7 +672,7 @@ export async function changeMembers(req: Request, env: Env, actor: string, rawId
       });
       return c;
     },
-    { ask: true, accepted: accepted(body), action: "backup.group.members", target: id, name, detail },
+    { ask: true, accepted: accepted(body), confirm: body.confirm, action: "backup.group.members", target: id, name, detail },
   );
   return json({ ok: true, ...saved });
 }

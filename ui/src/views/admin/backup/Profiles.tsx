@@ -264,21 +264,18 @@ function Cleanup({ d, onClose, onDone }: { d: ProfileDetail; onClose: () => void
   return (
     <ConfirmDialog
       title={`Clean up ${d.account.name} now?`}
-      confirmLabel={d.prune_hold_until ? "Delete now, without waiting" : "Clean up"}
+      confirmLabel="Clean up"
       danger
       onClose={onClose}
       onConfirm={async () => {
-        const r = await adm().cleanup(d.account.id, !!d.prune_hold_until);
-        toast(`Cleanup done: ${plural(r.snapshots_removed, "version")} deleted, ${bytes(r.bytes_before - r.bytes_after)} freed.`);
+        const r = await adm().cleanup(d.account.id);
+        const waits = r.waiting_until && r.held_by_wait > 0 ? ` ${plural(r.held_by_wait, "more version")} can go only from ${when(r.waiting_until)}.` : "";
+        toast(`Cleanup done: ${plural(r.snapshots_removed, "version")} deleted, ${bytes(r.bytes_before - r.bytes_after)} freed.${waits}`);
         onDone();
       }}
     >
       <p>Deletes what the saved settings no longer keep, for every profile of this account, right away. This cannot be undone.</p>
-      {d.prune_hold_until && (
-        <p class="impact bad">
-          Settings were tightened less than a day ago. Cleaning up now deletes before {when(d.prune_hold_until)}, and cancelling the change will not bring the versions back.
-        </p>
-      )}
+      {d.prune_hold_until && <p class="impact">A change of this account still waits, so the earlier rules are used until {when(d.prune_hold_until)}.</p>}
     </ConfirmDialog>
   );
 }

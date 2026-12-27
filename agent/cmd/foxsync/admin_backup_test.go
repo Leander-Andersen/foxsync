@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"foxsync/internal/api"
 )
 
 func TestBackupRulesInWords(t *testing.T) {
@@ -32,5 +34,21 @@ func TestBackupIsListedForAdministrators(t *testing.T) {
 	out, err := runAdmin(t, "admin")
 	if err != nil || !strings.Contains(out, "backup") {
 		t.Fatal(out, err)
+	}
+}
+
+func TestBackupRefusalSaysWhatGoesAndHowToSayYes(t *testing.T) {
+	n := 4
+	err := explainBackupErr(&api.APIError{Status: 409, Code: "would_delete", Versions: &n, Confirm: "7.4"})
+	for _, want := range []string{"deletes 4 old version", "--confirm 7.4", "Nothing was changed"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatal(err)
+		}
+	}
+	if b := confirmBody(map[string]any{}, ""); len(b) != 0 {
+		t.Fatal("no code, no yes", b)
+	}
+	if b := confirmBody(map[string]any{}, "7.4"); b["accept_deletions"] != true || b["confirm"] != "7.4" {
+		t.Fatal(b)
 	}
 }

@@ -9,6 +9,9 @@ import { Banner, ConfirmDialog, Crumbs, ErrorBox, Loading, PageHead, Pill, Time,
 import { KeyId } from "../Account";
 import { AccountState } from "./Accounts";
 import { MergeDialog } from "./Merge";
+import { when } from "./backup/words";
+import { Refusal, refusalOf, type Refused } from "./refusal";
+import type { Confirm } from "../../adminapi/backup";
 
 const adm = () => remote().admin;
 
@@ -22,12 +25,22 @@ function QuotaEditor({ a, onSaved }: { a: AdminAccount; onSaved: () => void }) {
   const act = useAction();
   const n = gb.trim() === "" ? null : Number(gb);
   const valid = n === null || (Number.isFinite(n) && n >= 0 && n <= 1024 * 1024);
-  const save = async (bytes: number | null) => {
+  const [refused, setRefused] = useState<({ bytes: number | null } & Refused) | null>(null);
+  const [waits, setWaits] = useState<number | null>(null);
+  const save = async (bytes: number | null, confirm: Confirm = { accept_deletions: false }) => {
     const ok = await act.run(async () => {
-      await adm().setQuota(a.id, bytes);
+      try {
+        setWaits((await adm().setQuota(a.id, bytes, confirm)).hold_until);
+      } catch (e) {
+        const r = refusalOf(e, refused);
+        if (!r) throw e;
+        setRefused({ bytes, ...r });
+        return false;
+      }
       return true;
     });
     if (ok) {
+      setRefused(null);
       toast(bytes === null ? "Storage limit set back to the default." : "Storage limit saved.");
       if (bytes === null) setGb("");
       onSaved();
@@ -48,7 +61,7 @@ function QuotaEditor({ a, onSaved }: { a: AdminAccount; onSaved: () => void }) {
           <label class="sr" for="quota-gb">
             Storage limit in GB
           </label>
-          <input id="quota-gb" class="input" type="number" min="0" step="any" placeholder={String(+(def / GIB).toFixed(2))} value={gb} style="max-width:160px" onInput={(e) => setGb((e.target as HTMLInputElement).value)} />
+          <input id="quota-gb" class="input" type="number" min="0" step="any" placeholder={String(+(def / GIB).toFixed(2))} value={gb} style="max-width:160px" onInput={(e) => (setGb((e.target as HTMLInputElement).value), setRefused(null))} />
           <span class="muted">GB</span>
           <button class="btn primary" disabled={!valid || act.busy} onClick={() => save(n === null ? null : Math.round(n * GIB))}>
             {n === null ? "Use the default" : "Save limit"}
@@ -59,6 +72,12 @@ function QuotaEditor({ a, onSaved }: { a: AdminAccount; onSaved: () => void }) {
             </button>
           )}
         </div>
+        {refused && <Refusal refused={refused} label="Hold to save the limit" onConfirm={(c) => void save(refused.bytes, c)} onBack={() => setRefused(null)} />}
+        {waits !== null && (
+          <p class="impact" role="status">
+            Old versions over the new limit are deleted from {when(waits)} at the earliest. Until then you can <a href="#/admin/backup/default">cancel the change</a>.
+          </p>
+        )}
         {act.error && <ErrorBox error={act.error} what="Could not save the limit" />}
       </div>
     </section>

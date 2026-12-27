@@ -3,14 +3,14 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { BackupChange, Confirm, PendingChange, Preview, Rules, Saved } from "../../../adminapi/backup";
 import { ApiError } from "../../../backend";
-import { bytes, plural } from "../../../format";
 import { remote, toast, useAsync } from "../../../store";
 import { Banner, ErrorBox, HoldButton, Spinner } from "../../../ui";
+import { Refusal, refusalOf, type Refused } from "../refusal";
 import { FIELDS, deletes, impactSentence, rulesNumbers, rulesSentence, when, type Impact } from "./words";
 
 export const adm = () => remote().admin;
 
-type Counting = { state: "counting"; done: number; total: number } | { state: "done"; impact: Impact; shown: Record<string, unknown> } | { state: "failed"; error: Error };
+type Counting = { state: "counting"; done: number; total: number } | { state: "done"; impact: Impact; shown: { confirm: string } } | { state: "failed"; error: Error };
 
 /** Ask the server what `change` would delete: the accounts five at a time, two requests at once. */
 function useImpact(change: BackupChange | null): [Counting | null, () => void] {
@@ -25,8 +25,9 @@ function useImpact(change: BackupChange | null): [Counting | null, () => void] {
     const wanted = JSON.parse(key) as BackupChange;
     const run = async () => {
       const first: Preview = await adm().previewChange(wanted);
-      const { affected: ids, tightens, check_limit: _, ...shown } = first;
-      const impact: Impact = { versions: 0, profiles: 0, bytes: 0, lower: tightens };
+      const { affected: ids, tightens, confirm, orphans } = first;
+      const shown = { confirm };
+      const impact: Impact = { versions: orphans?.new_versions ?? 0, profiles: orphans?.new_profiles ?? 0, bytes: orphans?.new_bytes ?? 0, lower: tightens };
       let next = 0;
       let done = 0;
       const worker = async () => {
@@ -123,17 +124,10 @@ const WHAT: Record<string, (name: string) => string> = {
   "backup.group.update": (n) => `The group “${n}” was changed`,
   "backup.group.members": (n) => `The members of the group “${n}” were changed`,
   "backup.group.delete": (n) => `The group “${n}” was deleted`,
+  "account.quota": (n) => `The storage limit of “${n}” was lowered`,
+  "account.merge": (n) => `Accounts were merged: ${n}`,
+  "backup.cancel": (n) => (n ? `A change of “${n}” was taken back` : "A change was taken back"),
 };
-
-/** What the server said would go when it refused to take a change back. */
-function refusal(extra: Record<string, unknown>): string {
-  const num = (...keys: string[]) => keys.map((k) => extra[k]).find((v): v is number => typeof v === "number");
-  const versions = num("new_versions", "versions");
-  const profiles = num("new_profiles", "profiles");
-  const size = num("new_bytes", "bytes");
-  if (!versions) return "Cancelling it deletes old versions too, not before tomorrow.";
-  return `Cancelling it deletes ${plural(versions, "old version")}${profiles ? ` of ${plural(profiles, "profile")}` : ""}${size ? `, ${bytes(size)}` : ""}, not before ${when(Date.now() + 86_400_000)}.`;
-}
 
 /**
  * For a day after a change that deletes more: a line that says so, with the button that takes it back. Taking back can
@@ -143,7 +137,7 @@ export function Pending({ tick, onCancelled }: { tick: number; onCancelled: () =
   const q = useAsync(() => adm().pendingChanges(), [tick]);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState<Error | null>(null);
-  const [ask, setAsk] = useState<{ id: string; extra: Record<string, unknown>; n: number } | null>(null);
+  const [ask, setAsk] = useState<({ id: string } & Refused) | null>(null);
   const cancel = async (p: PendingChange, confirm: Confirm) => {
     setBusy(p.id);
     setError(null);
@@ -153,7 +147,8 @@ export function Pending({ tick, onCancelled }: { tick: number; onCancelled: () =
       toast("Change cancelled. The earlier settings apply again.");
       onCancelled();
     } catch (e) {
-      if (e instanceof ApiError && e.code === "would_delete") setAsk((a) => ({ id: p.id, extra: e.extra ?? {}, n: (a?.n ?? 0) + 1 }));
+      const r = refusalOf(e, ask);
+      if (r) setAsk({ id: p.id, ...r });
       else setError(e as Error);
     }
     setBusy("");
@@ -168,21 +163,16 @@ export function Pending({ tick, onCancelled }: { tick: number; onCancelled: () =
           <Banner level="warn" title={(WHAT[p.action] ?? ((n: string) => (n ? `A change to “${n}”` : "A change to the backup settings")))(p.name)}>
             <p>
               By {p.actor}. It makes old versions of {p.accounts === 1 ? "1 account" : `${p.accounts} accounts`} be deleted, from {when(p.until)} at the earliest. Until then the earlier settings go on applying.
+              {!p.can_cancel && " A merge cannot be taken back; to keep more, loosen the settings of the account before then."}
             </p>
             {ask?.id === p.id ? (
-              <div class="review">
-                <p class="impact bad" role="alert">
-                  {refusal(ask.extra)}
-                </p>
-                <HoldButton key={ask.n} label="Hold to cancel anyway" busyLabel="Cancelling…" onDone={() => void cancel(p, { rev: ask.extra.rev, accept_deletions: true })} />{" "}
-                <button type="button" class="btn" onClick={() => setAsk(null)}>
-                  Keep the change
-                </button>
-              </div>
+              <Refusal refused={ask} label="Hold to cancel anyway" back="Keep the change" onConfirm={(c) => void cancel(p, c)} onBack={() => setAsk(null)} />
             ) : (
-              <button type="button" class="btn" disabled={busy !== ""} onClick={() => void cancel(p, { accept_deletions: false })}>
-                {busy === p.id && <Spinner />} Cancel this change
-              </button>
+              p.can_cancel && (
+                <button type="button" class="btn" disabled={busy !== ""} onClick={() => void cancel(p, { accept_deletions: false })}>
+                  {busy === p.id && <Spinner />} Cancel this change
+                </button>
+              )
             )}
           </Banner>
         </div>

@@ -213,6 +213,31 @@ Pick the fastest option that fits.
    - on a machine: `foxsync update --allow-downgrade` with the old manifest published.
 4. Keep the signing key private through all of it. Never re-sign an old version under a new number.
 
+## Going back to 0.12
+
+A 0.12 Worker does not know backup groups or changes that wait a day. Cleaning up by its own rules would delete versions
+that 0.13 keeps.
+
+1. Go back only to **0.12.0-b.7 or later**. Anything older prunes with the default and the account values in its first
+   night, whatever you set before.
+2. Nothing else needs doing. That Worker sees the row `prune_rules` and cleans up nothing: no nightly prune, and "Run
+   cleanup now" answers "A newer foxsync set the backup rules; nothing is cleaned up until this server is updated".
+   Computers go on syncing.
+3. An account that reaches its storage limit is refused uploads, because nothing is freed for it. Raise that account's
+   limit (Admin, Accounts, the account), or go forward to 0.13 again.
+
+Only if the older Worker is to clean up again, and you accept that it does so by its own rules:
+
+1. Take back every waiting change, or wait until none is listed (merges cannot be taken back: wait a day).
+2. On the older Worker, under Admin, Backup retention: set every rule of the default to 0 (keep everything) and the
+   storage limit to the highest any group or account had. Clear the own values of every account that has a profile in a
+   group, or set them to 0, and raise own limits that are lower than the account needs.
+3. Look at the preview on that page: it must say that 0 snapshots go. It counts with that Worker's rules, so it is exact.
+4. Then remove the mark:
+   `cd worker && npx wrangler d1 execute DB --remote --command "DELETE FROM server_settings WHERE key = 'prune_rules'"`
+5. Loosen or tighten from there as you like. Going forward to 0.13 later brings the groups back, and the first change
+   there writes the mark again. Before going back a second time, check that the row is there.
+
 ## Recommended Cloudflare WAF rate limits (0.7.1, you configure them)
 
 The Worker limits enrollment starts itself (10 pending per IPv4 address or IPv6 /64, 30 per /24 or /48), but the

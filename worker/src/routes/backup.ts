@@ -6,7 +6,7 @@ import * as T from "../target";
 import { A, type Add, type Ctx } from "./types";
 
 export function register(add: Add): void {
-  add("POST", `${A}/accounts/:id/cleanup`, "admin", (c) => R.cleanupAccount(c.req, c.env, c.user.email, c.p.id!));
+  add("POST", `${A}/accounts/:id/cleanup`, "admin", (c) => R.cleanupAccount(c.env, c.user.email, c.p.id!));
   add("GET", `${A}/retention`, "admin", (c) => R.getRetention(c.env));
   add("PUT", `${A}/retention`, "admin", (c) => R.putRetention(c.req, c.env, c.user.email));
   add("POST", `${A}/retention/preview`, "admin", (c) => R.previewRetention(c.req, c.env));
@@ -28,5 +28,5 @@ export function register(add: Add): void {
   both("GET", "profiles", (c) => G.listProfiles(c.env, c.url));
   both("GET", "profiles/:id", (c) => G.getProfile(c.env, c.p.id!));
   both("GET", "changes", (c) => G.listChanges(c.env));
-  both("POST", "changes/:id/cancel", (c, actor) => G.cancelChange(c.env, actor, c.p.id!));
+  both("POST", "changes/:id/cancel", (c, actor) => G.cancelChange(c.req, c.env, actor, c.p.id!));
 }
