@@ -54,7 +54,7 @@ export function Accounts() {
   const filtered = f.q !== "" || state !== "";
   return (
     <>
-      <PageHead title="Accounts" sub="Every account on this server. Metadata only: contents are end-to-end encrypted.">
+      <PageHead title="Accounts" sub="Everybody who uses this server. You can see names and sizes, never what is in a profile.">
         <DeletionsLink />
         <button class="btn" onClick={list.reload} disabled={list.loading}>
           {list.loading && <Spinner label="Loading" />} Refresh
@@ -96,7 +96,7 @@ export function Accounts() {
             </>
           ) : (
             <p>
-              An account appears when you approve a <a href="#/admin/signups">sign-up request</a>.
+              An account appears when you approve a <a href="#/admin/signups">sign-up request</a>, or when you <a href="#/admin/invites">invite somebody</a>.
             </p>
           )}
         </Empty>

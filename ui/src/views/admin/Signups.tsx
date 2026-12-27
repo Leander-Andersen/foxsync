@@ -31,11 +31,14 @@ export function Signups() {
     if (ok) {
       toast(`${s.email} refused.`);
       changed();
-    } else setDenials((n) => n + 1);
+    } else {
+      setDenials((n) => n + 1);
+      changed(); // somebody else may have decided it: the list says what is left
+    }
   };
   return (
     <>
-      <PageHead title="Sign-up requests" sub="People who passed the login but have no account yet." />
+      <PageHead title="Sign-up requests" sub="People who signed in and ask for an account." />
       <div class="filters">
         <SearchBox label="Search email" value={filters.q} onInput={(q) => setF({ q })} />
         <label>
@@ -50,7 +53,7 @@ export function Signups() {
         </label>
       </div>
       {list.error && <ErrorBox error={list.error} retry={list.reload} what="The requests could not be loaded" />}
-      {act.error && <ErrorBox error={act.error} what="That did not work. Try again." />}
+      {act.error && <ErrorBox error={act.error} what="That did not work" />}
       {!rows && !list.error && <Loading what="Loading requests…" />}
       {rows && rows.length === 0 && !list.loading && !list.error && (
         <Empty title={filters.q ? "No request matches" : status === "pending" ? "No pending requests" : "Nothing to show"}>
@@ -132,7 +135,7 @@ function ApproveDialog({ kind, s, onClose, onDone }: { kind: "new" | "attach"; s
       toast(kind === "new" ? `${s.email} now has a new account.` : `${s.email} attached.`);
       onDone();
       onClose();
-    }
+    } else onDone(); // decided in another tab, perhaps: the list behind is loaded again
   };
   return (
     <Dialog

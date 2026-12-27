@@ -7,7 +7,7 @@ export const ACCOUNTS: Record<string, string> = {
   identity_not_found: "That email is not attached to this account.",
   account_not_found: "That account does not exist (it may have been merged away). Reload the list.",
   admin_not_found: "That email is not an admin.",
-  no_pending_signup: "There is no pending request from that email (it was already decided).",
+  no_pending_signup: "Somebody has already decided this request.",
   already_has_account: "This email already has an account.",
   too_many_signups: "There are too many open requests right now. Try again later.",
   same_account: "Choose a different account to merge from.",
