@@ -162,9 +162,10 @@ function Shell({ config, status, session, noAccount, reloadSession, onAgain }: {
     })),
   ];
   const attention = ov.data ? attentionCount(ov.data) : 0;
+  const onAdmin = route.parts[0] === "admin";
   useEffect(() => {
-    document.title = tabTitle(attention);
-  }, [attention]);
+    if (!onAdmin) document.title = tabTitle(attention); // the admin pages name their own tab (PageHead)
+  }, [attention, onAdmin]);
   const conflictCount = ov.data ? liveDevices(ov.data).reduce((n, d) => n + d.variants.reduce((m, v) => m + (v.conflicts > 0 ? 1 : 0), 0), 0) : 0;
   const devBadge = ov.data ? ov.data.enrollments.length + liveDevices(ov.data).filter((d) => missingKeys(ov.data!, d).length > 0).length : 0;
   const cur = route.parts[0] ?? "";

@@ -297,6 +297,12 @@ export function PageHead({ title, sub, children, crumbs }: { title: string; sub?
     focusedFor = page;
     ref.current?.focus({ preventScroll: true });
   }, [title]);
+  // the admin pages name the browser tab: "Ingrid Ruud, Accounts, foxsync"
+  useEffect(() => {
+    if (!location.hash.startsWith("#/admin")) return;
+    const above = (crumbs ?? []).slice(0, -1).map((c) => c.label).filter((l) => l !== "Admin");
+    document.title = [title, ...above.reverse(), "foxsync"].join(", ");
+  });
   return (
     <>
       {crumbs && crumbs.length > 0 && <Crumbs items={crumbs} />}
