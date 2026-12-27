@@ -117,7 +117,7 @@ export function Overview({ problems: all }: { problems: Problem[] }) {
       {isLocal() && waiting.length > 0 && (
         <div style="margin-bottom:12px" data-testid="key-request">
           <Banner level="info" title={waiting.length === 1 ? waiting[0]!.name + " is waiting for an encryption key" : waiting.length + " computers are waiting for an encryption key"}>
-            A new computer you approved cannot read your profiles until you share the key from here. Open Devices, choose Share key, and type the fingerprint shown on the new computer.
+            A new computer you approved cannot read your profiles until you share the key from here. Open Computers, choose Share key, and type the fingerprint shown on the new computer.
             <div style="margin-top:8px">
               <a class="btn primary" href="#/devices">
                 Share key…
