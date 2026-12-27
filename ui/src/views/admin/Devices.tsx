@@ -78,7 +78,7 @@ export function Devices() {
               <a href="#/admin/devices?state=matches_block">{meta.counts.matches_block} connected with the hardware of a blocked computer</a>.
             </>
           )}{" "}
-          <a href="#/admin/devices/refused">Refused computers{meta.refused ? ` (${meta.refused})` : ""}</a>
+          <a href="#/admin/devices/refused">Turned away{meta.refused ? ` (${meta.refused})` : ""}</a>
         </p>
       )}
       {meta && meta.blocking !== "ok" && (

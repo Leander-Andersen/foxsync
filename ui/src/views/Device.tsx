@@ -129,7 +129,7 @@ export function Device({ id }: { id: string }) {
                     <td data-label="Local name">{v.local_name}</td>
                     <td data-label="State">
                       <div class="row" style="gap:var(--s2)">
-                        <VariantState r={{ device: d, v, state: variantState(v) }} />
+                        <VariantState r={{ device: d, v, state: variantState(v, ov.profiles.filter((p) => p.id === v.profile_id).map((profile) => ({ device: d.id, profile }))[0]) }} />
                       </div>
                     </td>
                     <td class="chev-cell">

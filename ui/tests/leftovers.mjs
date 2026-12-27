@@ -197,7 +197,7 @@ await step("a paused computer is resumed with a button on its Settings page", as
   const s = await open("work", "/settings");
   await s.getByTestId("paused-settings").getByRole("button", { name: "Resume" }).click();
   await s.getByTestId("paused-settings").waitFor({ state: "detached" });
-  await s.getByRole("link", { name: "Overview", exact: true }).first().click();
+  await s.getByRole("link", { name: "Profiles", exact: true }).first().click();
   await s.getByRole("link", { name: "Settings", exact: true }).first().click();
   await s.getByTestId("group-this").waitFor();
   expect((await s.getByTestId("paused-settings").count()) === 0, "still shown as paused");

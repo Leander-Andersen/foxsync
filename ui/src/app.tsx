@@ -228,7 +228,7 @@ function Shell({ config, status, session, noAccount, reloadSession, onAgain }: {
             <NavLink href="#/" id="" label="Account" icon={IconHome} />
           ) : (
             <>
-              <NavLink href="#/" id="" label="Overview" icon={IconHome} badge={probs.filter((p) => p.level === "bad").length} />
+              <NavLink href="#/" id="" label="Profiles" icon={IconHome} badge={probs.filter((p) => p.level === "bad").length} />
               <NavLink href="#/conflicts" id="conflicts" label="Conflicts" icon={IconAlert} badge={conflictCount} />
               {backend.mode === "local" && <NavLink href="#/local" id="local" label="This computer" icon={IconFolder} />}
               {backend.mode === "local" && <NavLink href="#/settings-copy" id="settings-copy" label="Copy settings" icon={IconMerge} />}

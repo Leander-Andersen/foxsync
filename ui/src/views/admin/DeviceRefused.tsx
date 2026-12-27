@@ -71,7 +71,7 @@ export function DeviceRefused() {
   const rows = list.rows;
   return (
     <>
-      <PageHead title="Refused computers" sub="Turned away by a block in the last 90 days." crumbs={[{ label: "Computers", href: "#/admin/devices" }, { label: "Refused" }]} />
+      <PageHead title="Turned away" sub="Computers that a block turned away in the last 90 days." crumbs={[{ label: "Computers", href: "#/admin/devices" }, { label: "Turned away" }]} />
       <div class="filters">
         <SearchBox label="Search code, computer, name or email address" value={q} onInput={(q) => setQuery({ q })} />
       </div>
@@ -80,7 +80,7 @@ export function DeviceRefused() {
       {rows?.length === 0 && <p class="muted">{q ? "Nothing matches." : "No computer has been turned away."}</p>}
       {!!rows?.length && (
         <div class="card scroll-x">
-          <table class="t stackable" aria-label="Refused computers">
+          <table class="t stackable" aria-label="Turned away">
             <thead>
               <tr>
                 <th>When</th>

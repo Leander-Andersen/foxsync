@@ -237,8 +237,8 @@ for (const width of [1280, 360]) {
   const page = await open(width);
   await step(`${width}px: the refused computer is found by its code`, async () => {
     await go(page, "admin/devices");
-    await page.getByRole("link", { name: /^Refused computers/ }).click();
-    await page.getByRole("table", { name: "Refused computers" }).waitFor();
+    await page.getByRole("link", { name: /^Turned away/ }).click();
+    await page.getByRole("table", { name: "Turned away" }).waitFor();
     await page.getByRole("searchbox").fill(refusedCode);
     await page.waitForFunction(() => location.hash.includes("q=") && document.querySelectorAll("table tbody tr").length === 1);
     const text = await page.locator("table").innerText();

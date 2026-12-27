@@ -166,7 +166,7 @@ await step("web: a conflicts row opens its profile when clicked anywhere on the 
   await p.mouse.click(b.x + b.width * 0.9, b.y + b.height / 2);
   await p.waitForFunction(() => location.hash.startsWith("#/profile/"));
   await p.getByTestId("crumbs").waitFor();
-  return (await p.getByTestId("crumbs").locator("li").first().innerText()) === "Overview";
+  return (await p.getByTestId("crumbs").locator("li").first().innerText()) === "Profiles";
 });
 
 // ---- profile detail (local)

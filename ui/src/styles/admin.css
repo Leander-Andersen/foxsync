@@ -134,7 +134,8 @@
 /* Updates: one tile that says what is, closed tiles for the rest */
 .updates { max-width: 48rem; }
 .updates p { margin: 0; }
-.updates .card + .card { margin-top: 0; }
+.updates { margin-top: var(--s3); }
+.updates.stack > * + * { margin-top: var(--s3); }
 .bigline { font-size: 1.1rem; }
 .tile > summary { cursor: pointer; padding: var(--s3) var(--s4); font-weight: 600; min-height: 44px; box-sizing: border-box; }
 .tile > summary > .muted { font-weight: 400; margin-left: var(--s2); }

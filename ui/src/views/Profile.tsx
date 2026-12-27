@@ -62,7 +62,7 @@ export function Profile({ id }: { id: string }) {
     return (
       <Empty title={`"${gone.name}" was deleted`}>
         <p data-testid="deleted-state">
-          Deleted <Time ms={gone.deleted_at} exact />. It no longer syncs on any computer. The server keeps its data for 30 days{backend.canAdmin ? ", so you can undo this until then" : ""}; then it is removed for good (the day is shown with the deleted profiles on the <a href="#/">overview</a>). Computers that had it stopped syncing their copy and kept it.
+          Deleted <Time ms={gone.deleted_at} exact />. It no longer syncs on any computer. The server keeps its data for 30 days{backend.canAdmin ? ", so you can undo this until then" : ""}; then it is removed for good (the day is shown with the deleted profiles on the <a href="#/">Profiles</a> page). Computers that had it stopped syncing their copy and kept it.
         </p>
         {backend.canAdmin && (
           <p>
@@ -77,7 +77,7 @@ export function Profile({ id }: { id: string }) {
   if (!p)
     return (
       <>
-        <PageHead title="Profile not found" crumbs={[{ label: "Overview", href: "#/" }, { label: "Profile not found" }]} />
+        <PageHead title="Profile not found" crumbs={[{ label: "Profiles", href: "#/" }, { label: "Profile not found" }]} />
         <Empty title="No such profile">
           <p>
             It may have been deleted, or this link is from another account. <a href="#/">Back to all profiles</a>.
@@ -92,7 +92,7 @@ export function Profile({ id }: { id: string }) {
   const h = notLinked ? { level: "warn" as const, label: "Not synced on this computer", tip: "This profile was deleted and restored. Press Sync again above." } : health(rows, p);
   return (
     <>
-      <PageHead title={p.name} crumbs={[{ label: "Overview", href: "#/" }, { label: p.name }]} sub={computers === 0 ? "No computer syncs this profile." : `This profile is synced on ${plural(computers, "computer")}.`}>
+      <PageHead title={p.name} crumbs={[{ label: "Profiles", href: "#/" }, { label: p.name }]} sub={computers === 0 ? "No computer syncs this profile." : `This profile is synced on ${plural(computers, "computer")}.`}>
         <HealthMark h={h} at={lastSync(rows)} />
         <RefreshBar onRefresh={() => refresh()} loading={loading} updatedAt={updatedAt} />
         <button class="btn" onClick={() => setDlg("rename")}>

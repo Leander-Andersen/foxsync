@@ -88,7 +88,7 @@ await step("overview: Open profile in the open card opens the profile, with a br
   await card.getByRole("link", { name: "Open profile" }).click();
   await waitHash(a, /^#\/profile\//);
   await a.getByRole("heading", { name: "Main profile", level: 1 }).waitFor();
-  return (await crumbText(a)) === "Overview / Main profile";
+  return (await crumbText(a)) === "Profiles / Main profile";
 });
 await step("the browser's back button returns to the overview, forward returns to the profile", async () => {
   await a.goBack();
@@ -98,8 +98,8 @@ await step("the browser's back button returns to the overview, forward returns t
   await a.getByRole("heading", { name: "Main profile", level: 1 }).waitFor();
   return atOverview;
 });
-await step("the 'Overview' breadcrumb goes back up", async () => {
-  await a.getByTestId("crumbs").getByRole("link", { name: "Overview" }).click();
+await step("the 'Profiles' breadcrumb goes back up", async () => {
+  await a.getByTestId("crumbs").getByRole("link", { name: "Profiles", exact: true }).click();
   await a.getByRole("heading", { name: "Profiles", level: 1 }).waitFor();
   return true;
 });
@@ -216,7 +216,7 @@ await step("web overview: the profile's name opens the profile with the same bre
   await waitHash(w, /^#\/profile\//);
   await w.getByRole("heading", { name: "Main profile", level: 1 }).waitFor();
   await snap(w, "web-profile");
-  return (await crumbText(w)) === "Overview / Main profile";
+  return (await crumbText(w)) === "Profiles / Main profile";
 });
 await step("web devices: the row opens the device page; the nested Revoke… button opens its dialog and does not navigate", async () => {
   await w.goto(SERVER + "/app/#/devices");
