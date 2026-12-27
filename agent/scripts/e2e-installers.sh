@@ -142,6 +142,26 @@ check "a changed byte goes into the bucket" r2 agent/$V/foxsync-$V.msi $SCR/tamp
 get $SERVER/agent/setup/windows.msi; rc=$?
 check "the download of a changed file breaks off (curl says so)" bash -c "[ $rc != 0 ] && [ \$(stat -c %s $SCR/dl/body 2>/dev/null || echo 0) -lt $(stat -c %s $SCR/tampered.msi) ]"
 check "and the Worker logs it" grep -q installer_damaged $FOXSYNC_E2E_DIR/wrangler.log
+echo "##### the .deb with the real program: a starter, the link and the handover (DESIGN section 102.4)"
+case $(uname -m) in x86_64) deb=amd64 rel=amd64;; aarch64) deb=arm64 rel=arm64;; *) deb=armhf rel=armv7;; esac
+programs $SCR/real 100 && cp "$FS" $SCR/real/foxsync-linux-$rel
+check "installers of the real program" bash "$H/installers.sh" $SCR/real $V $RELD/sign.pem $RELD/pub.pem
+X=$SCR/unpacked-real HOMEP=$SCR/person; mkdir -p $X $HOMEP
+dpkg-deb -x $SCR/real/foxsync_${V}_$deb.deb $X
+starter() { FOXSYNC_HOME=$HOMEP timeout 30 $X/usr/bin/foxsync "$@" </dev/null 2>&1; }
+exec_of() { sed -n 's/^Exec=\/usr\/bin\/foxsync \(.*\)$/\1/p' $X/usr/share/applications/$1; }
+check "the program knows it is a starter: it does nothing but offer to install" bash -c "FOXSYNC_HOME=$HOMEP $X/usr/bin/foxsync $(exec_of foxsync.desktop | sed 's/gui/sync/') </dev/null 2>&1 | grep -q 'not installed for your account'"
+check "and made nothing by saying so" bash -c "[ ! -e $HOMEP/.local/bin ] && [ ! -e $HOMEP/.config/foxsync/config.json ]"
+starter $(exec_of foxsync-link.desktop | sed 's/%u/foxsync:\/\/connect\/sync.example.org/') > $SCR/link.out
+check "the packaged link entry's command opens the question" grep -q 'http://127.0.0.1:[0-9]*/#c=' $SCR/link.out
+PID=$(python3 -I -c "import json;print(json.load(open('$HOMEP/.local/share/foxsync/ui-session.json'))['pid'])" 2>/dev/null)
+check "served by the starter itself, which saved no address" bash -c "[ \"\$(readlink /proc/$PID/exe)\" = $X/usr/lib/foxsync/foxsync ] && ! grep -qs sync.example.org $HOMEP/.config/foxsync/config.json"
+case "$(readlink /proc/$PID/exe 2>/dev/null)" in "$SCR"/*) kill -TERM $PID ;; esac
+mkdir -p $HOMEP/.local/bin && printf '#!/bin/sh\necho "own $*"\n' > $HOMEP/.local/bin/foxsync && chmod 755 $HOMEP/.local/bin/foxsync
+check "with an own copy, the menu entry goes to it" test "$(starter $(exec_of foxsync.desktop))" = "own gui"
+check "so does the link" test "$(starter link foxsync://connect/sync.example.org)" = "own link foxsync://connect/sync.example.org"
+check "version stays the starter's" bash -c "FOXSYNC_HOME=$HOMEP $X/usr/bin/foxsync version | grep -q '^foxsync '"
+
 echo "##### the MSI test for a Windows computer (not run here)"
 check "its steps and guards, against a pretend Windows" python3 -I $H/windows/msi_test.py
 check "it prepares from two releases" bash -c "python3 -I $H/check-windows-msi.py --dry-run --old $D/0.13.0-b.2 --new $D/0.13.0 | grep -q '\"build\": \"65535\"'"
