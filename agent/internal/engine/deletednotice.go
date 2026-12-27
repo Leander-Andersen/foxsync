@@ -83,14 +83,14 @@ func (e *Engine) autoUnlinkDeleted(ctx context.Context, lid string) {
 			names[p.Path] = p.Name
 		}
 	}
-	var dropped []state.Mapping
 	if err := e.updateCfg(func(c *state.Config) error {
-		dropped = dropMappingsWhere(c, func(x state.Mapping) bool { return x.LogicalID == lid })
+		dropMappingsWhere(c, func(x state.Mapping) bool { return x.LogicalID == lid })
 		return nil
 	}); err != nil {
 		return // keep the notices out: the links are still there, the next round tries again
 	}
-	e.forgetMappingState(dropped)
+	// what is kept per link (change times, decisions, the base) stays: a restored profile is linked again as it was and
+	// merged from that base. It goes when the owner settles the notice.
 	if e.API != nil { // the server's list of what this computer has linked, else it still shows as in sync
 		cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		_ = e.ReportVariants(cctx)
@@ -103,7 +103,8 @@ func (e *Engine) autoUnlinkDeleted(ctx context.Context, lid string) {
 		if ln == "" {
 			ln = filepath.Base(m.Path)
 		}
-		_ = e.St.AddNotice(state.DeletedNotice{LogicalID: lid, LogicalName: m.LogicalName, Path: m.Path, Family: m.Family, LocalName: ln, DeletedAt: deletedAt, DetectedAt: now})
+		link := m
+		_ = e.St.AddNotice(state.DeletedNotice{LogicalID: lid, LogicalName: m.LogicalName, Path: m.Path, Family: m.Family, LocalName: ln, DeletedAt: deletedAt, DetectedAt: now, Link: &link})
 	}
 }
 
@@ -122,7 +123,86 @@ func (e *Engine) ReconcileDeleted(ctx context.Context) int {
 		}
 		_ = e.CheckKey(ctx, m.LogicalID)
 	}
-	return before - len(e.Cfg.Mappings)
+	gone := before - len(e.Cfg.Mappings)
+	e.relinkRestored(ctx)
+	return gone
+}
+
+// relinkRestored links a local profile again that this computer unlinked because its synced profile was deleted, once
+// that profile is restored. Not when the owner settled the notice (kept it as a normal profile, or moved it to the
+// trash), and not when the browser profile has been linked since. It puts the old link back, so the next sync is the
+// ordinary three-way merge against the base the computer had.
+func (e *Engine) relinkRestored(ctx context.Context) {
+	var open []state.DeletedNotice
+	for _, n := range e.St.Notices() {
+		if n.Link != nil {
+			open = append(open, n)
+		}
+	}
+	if len(open) == 0 || e.API == nil {
+		return
+	}
+	cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	ps, err := e.API.ListProfiles(cctx)
+	cancel()
+	if err != nil {
+		return
+	}
+	live := map[string]string{}
+	for _, p := range ps {
+		live[p.ID] = p.Name
+	}
+	linked := 0
+	for _, n := range open {
+		name, ok := live[n.LogicalID]
+		if !ok || !dirExists(n.Path) {
+			continue
+		}
+		m := *n.Link
+		m.LogicalName = name
+		done := false
+		if err := e.updateCfg(func(c *state.Config) error {
+			if c.Mapping(m.Path) == nil {
+				c.SetMapping(m)
+				done = true
+			}
+			return nil
+		}); err != nil {
+			continue
+		}
+		_, _ = e.St.DismissNotice(n.ID)
+		if done {
+			linked++
+			e.warnf("%q is back: %s is linked to it again", name, n.Path)
+		}
+	}
+	if linked > 0 {
+		cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		_ = e.ReportVariants(cctx)
+		cancel()
+	}
+}
+
+// settleNotices closes the notices about a browser profile that is linked again, so that an old one never links it
+// later on its own.
+func (e *Engine) settleNotices(path string) {
+	for _, n := range e.St.Notices() {
+		if n.Path == path {
+			e.dropNotice(n)
+		}
+	}
+}
+
+// dropNotice closes a notice for good and forgets what was kept for linking the profile again.
+func (e *Engine) dropNotice(n state.DeletedNotice) bool {
+	ok, err := e.St.DismissNotice(n.ID)
+	if err != nil || !ok {
+		return false
+	}
+	if n.Link != nil && (e.Cfg == nil || e.Cfg.Mapping(n.Path) == nil) {
+		e.forgetMappingState([]state.Mapping{*n.Link})
+	}
+	return true
 }
 
 // DeletedNotices are the open "deleted on the server" notices of this computer.
@@ -130,14 +210,10 @@ func (e *Engine) DeletedNotices() []state.DeletedNotice { return e.St.Notices() 
 
 // DismissNotice closes a notice: "keep it as a normal profile". The local profile is untouched.
 func (e *Engine) DismissNotice(id string) error {
-	ok, err := e.St.DismissNotice(id)
-	if err != nil {
-		return err
+	if n := e.St.Notice(id); n != nil && e.dropNotice(*n) {
+		return nil
 	}
-	if !ok {
-		return fmt.Errorf("no such notice %q", id)
-	}
-	return nil
+	return fmt.Errorf("no such notice %q", id)
 }
 
 // TrashNoticeProfile is "Move to trash": the existing local delete (refused while the browser runs, the folder
@@ -154,7 +230,7 @@ func (e *Engine) TrashNoticeProfile(id string) (*DeleteResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, _ = e.St.DismissNotice(id)
+	e.dropNotice(*n)
 	return res, nil
 }
 

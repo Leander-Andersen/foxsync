@@ -686,7 +686,13 @@ func (d *Daemon) refreshKeys(ctx context.Context, e *engine.Engine) {
 	d.lastKeyErr = ""
 	d.noteLogin(nil)
 	d.clearDisabled()
-	if n := e.ReconcileDeleted(ctx); n > 0 {
+	links := len(e.Cfg.Mappings)
+	n := e.ReconcileDeleted(ctx)
+	if len(e.Cfg.Mappings) > links-n { // a restored profile was linked again
+		d.dirty = true
+		d.log("info", "a restored synced profile was linked again on this computer")
+	}
+	if n > 0 {
 		d.dirty = true
 		d.log("info", "a synced profile was deleted on the server: its local profiles were unlinked and kept; review them in the foxsync GUI", "unlinked", n)
 		d.notify("foxsync: a synced profile was deleted", "It was deleted from the server. The browser profile on this computer was unlinked and kept. Open foxsync to review it.")
