@@ -279,6 +279,12 @@ func scanIDB(db *sql.DB, file func(id string) string) (f IDBFormat, rows []idbRo
 // all files). Only version bits change, in every value that is understood. A database of a newer layout or value version
 // is not touched at all, and a damaged one of layout 27 is an error: it can be neither read in full nor brought back.
 func OlderIDB(path string, file func(id string) string) (changed bool, f IDBFormat, err error) {
+	return olderIDB(path, file, func(string) {})
+}
+
+// olderIDB is OlderIDB; rewrote is told every value file that was written anew. A rewrite keeps the size, and file times
+// are too coarse to show it.
+func olderIDB(path string, file func(id string) string, rewrote func(path string)) (changed bool, f IDBFormat, err error) {
 	db, err := sql.Open("sqlite", fsutil.SQLiteURI(path, url.Values{}))
 	if err != nil {
 		return false, f, err
@@ -296,6 +302,9 @@ func OlderIDB(path string, file func(id string) string) (changed bool, f IDBForm
 		c, err := OlderValueFile(p)
 		if err != nil {
 			return changed, f, err
+		}
+		if c {
+			rewrote(p)
 		}
 		changed = changed || c
 	}

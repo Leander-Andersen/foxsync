@@ -228,7 +228,7 @@ describe("the mark for older Workers", () => {
       await runCron(E, Date.now());
       expect(await prune(s.acc)).toBe(0);
       const r = await adm(`${A}/accounts/${s.acc}/cleanup`, "POST", {});
-      expect([r.status, (await jsonOf(r)).error]).toEqual([409, "newer_rules"]);
+      expect([r.status, (await jsonOf(r)).error.code]).toEqual([409, "newer_rules"]);
       await setDef({ keep_last: 2 }); // saving does not take the mark back
       expect(await mark()).toBe(value);
       await pass(2 * DAY);

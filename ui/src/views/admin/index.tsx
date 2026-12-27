@@ -11,6 +11,7 @@ import { Deletions } from "./Deletion";
 import { DeviceDetail } from "./DeviceDetail";
 import { DeviceRefused } from "./DeviceRefused";
 import { Devices } from "./Devices";
+import { DiagAdmin } from "./Diagnostics";
 import { Invites } from "./Invites";
 import { Mail } from "./Mail";
 import { Signups } from "./Signups";
@@ -33,8 +34,8 @@ const MENU: { heading: string; items: Item[] }[] = [
     heading: "People",
     items: [
       { page: "accounts", label: "Accounts" },
-      { page: "invites", label: "Invitations" },
       { page: "signups", label: "Sign-up requests" },
+      { page: "invites", label: "Invitations" },
       { page: "admins", label: "Admins" },
     ],
   },
@@ -59,6 +60,7 @@ const MENU: { heading: string; items: Item[] }[] = [
     items: [
       { page: "mail", label: "Mail" },
       { page: "audit", label: "Audit log" },
+      { page: "diagnostics", label: "Diagnostics" },
     ],
   },
 ];
@@ -146,6 +148,8 @@ function View({ page, id }: { page: string; id: string | undefined }) {
   switch (page) {
     case "accounts":
       return id ? <AccountDetail id={id} /> : <Accounts />;
+    case "diagnostics":
+      return <DiagAdmin />;
     case "deletions":
       return <Deletions id={id} />;
     case "invites":

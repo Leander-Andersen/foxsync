@@ -205,6 +205,10 @@ label.field > .input { margin-top: var(--s1); font-weight: 400; }
 .hint { display: block; color: var(--muted); font-weight: 400; font-size: var(--fs-sm); margin-top: var(--s1); }
 .row { display: flex; gap: var(--s2) var(--s3); align-items: center; flex-wrap: wrap; }
 .stack > * + * { margin-top: var(--s3); }
+/* two equal answers, one of them chosen or none (diagnostics) */
+.answers { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); max-width: 420px; }
+.answers .btn { justify-content: center; text-align: center; }
+.btn[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .grid { display: grid; gap: var(--s3); }
 .grid.cols-3 { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
 .grid.cols-2 { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }

@@ -4,9 +4,10 @@
 // case is called twice: as it is, which must work, so the request is a real one; and with the rights taken away just
 // before the route's first write, which must answer 403 and change nothing.
 import { env } from "cloudflare:workers";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { setListFetchForTests } from "../../src/accessList";
 import { setReleasePubkeyForTests } from "../../src/agent";
+import { diagDB } from "../../src/diag/store";
 import { setMailTransportForTests } from "../../src/mail";
 import { resetTargetCache } from "../../src/target";
 import { FakeSmtp } from "../lib/fakesmtp";
@@ -224,6 +225,8 @@ const CASES: Record<string, Case[]> = {
       return { path: "access-list/remove", json: { emails: [email] } };
     },
   ],
+  // its switch is in the module's own database (DESIGN section 101)
+  [`PUT ${A}/diag`]: [async () => ({ path: "diag", json: { on: ++seq % 2 === 0 } })],
   [`PUT ${A}/retention`]: [retention],
   [`POST ${A}/accounts/:id/cleanup`]: [async () => ({ path: `accounts/${(await person()).id}/cleanup`, json: {} })],
   [`POST ${A}/backup/groups`]: [async () => ({ path: "backup/groups", json: newGroup() })],
@@ -332,6 +335,8 @@ async function database(): Promise<string> {
       out.push(`${name} ${JSON.stringify(row)}`);
     }
   }
+  const diag = await env.DIAG_DB!.prepare("SELECT k, v FROM diag_meta").all();
+  out.push(...diag.results.map((row) => `diag_meta ${JSON.stringify(row)}`));
   // nothing on the Cloudflare login list either
   return [...out.sort(), ...[...cf.items].sort()].join("\n");
 }
@@ -343,6 +348,7 @@ async function send(route: string, req: Req, admin: { email: string; dev: Dev },
   return call(path, { method, json: req.json, ...(computer ? { token: admin.dev.access } : { as: admin.email }) }, e);
 }
 
+beforeAll(async () => void (await diagDB(baseEnv()))); // the module makes its tables itself
 beforeEach(() => {
   setMailTransportForTests(new FakeSmtp({ password: mail.password }).transport);
   cf.items = [];

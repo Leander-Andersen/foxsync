@@ -3,6 +3,7 @@ import policySig from "../../policy/default.json.sig";
 import { verifyAccess } from "./access";
 import { publishedVersion, serveAgent } from "./agent";
 import * as B from "./bundle";
+import { cleanup as diagCleanup } from "./diag/store";
 import { authDevice, requireAccount, requireAdminUser, resolveUser, type AccountInfo, type DeviceCtx, type UserCtx } from "./auth";
 import { enrollPoll, enrollStart, tokenExchange, userDecide, userPreview } from "./enroll";
 import { runCron } from "./gc";
@@ -19,6 +20,7 @@ import { register as auditRoutes } from "./routes/audit";
 import { register as backupRoutes } from "./routes/backup";
 import { register as deletionRoutes } from "./routes/deletion";
 import { register as deviceRoutes } from "./routes/devices";
+import { register as diagRoutes } from "./routes/diag";
 import { register as inviteRoutes } from "./routes/invites";
 import { register as mailRoutes } from "./routes/mail";
 import type { Add, Params, Route } from "./routes/types";
@@ -138,6 +140,7 @@ deviceRoutes(add);
 auditRoutes(add);
 mailRoutes(add);
 inviteRoutes(add);
+diagRoutes(add);
 
 function userCode(body: Record<string, unknown>): string {
   if (typeof body.user_code !== "string") throw new HttpError(400, "invalid_user_code");
@@ -202,7 +205,7 @@ async function serveApp(c: { req: Request; env: Env; url: URL }): Promise<Respon
     } catch {
       /* no D1: the sidebar shows the published release only */
     }
-    return json({ mode: "remote", origin: c.url.origin, version: await publishedVersion(c.env), ...rel }, 200, { "cache-control": "no-store" });
+    return json({ mode: "remote", origin: c.url.origin, version: await publishedVersion(c.env), diag: !!c.env.DIAG_DB, ...rel }, 200, { "cache-control": "no-store" });
   }
   const u = new URL(c.url);
   u.pathname = rest;
@@ -300,6 +303,7 @@ export default {
       if (controller.cron === JOBS_CRON) return runJobs(env);
       await step("reconcileQuotas", () => reconcileQuotas(env), undefined); // before pruning: the admin numbers start from the true counts
       await step("runCron", () => runCron(env), null);
+      await step("diagCleanup", () => diagCleanup(env), undefined);
       await step("reconcileQuotas", () => reconcileQuotas(env), undefined); // after the GC pass: corrects accounts.used_bytes (0.8.0 storage quota)
       await step("backfillUsageDaily", () => backfillUsageDaily(env, Date.now()), 0); // once
       await step("recordUsageDaily", () => recordUsageDaily(env, Date.now()), undefined); // today's point of the usage graph (0.9.0)

@@ -5,6 +5,7 @@ node_modules
 .env
 *.log
 ui/dist/
+worker/wrangler.e2e-diag-*.toml
 ui/node_modules/
 __pycache__/
 # written by cmd/foxsync/gen for one release build (release.sh), deleted afterwards

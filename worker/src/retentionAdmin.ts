@@ -8,6 +8,7 @@ import { loadDefaults, loadRuleOverrides, loadSettings, parseDefault, parseOverr
 import { apply, limitFor, rulesFor } from "./retentionSettings";
 import { growthPerDay, recordUsageDaily } from "./usageDaily";
 import { HttpError, auditStmt, bad, json, parseUlid, readJson } from "./util";
+import { NEWER_RULES_MESSAGE } from "./waiting";
 
 /** GET /app/api/admin/retention: the environment default and every account's stored override. */
 export async function getRetention(env: Env): Promise<Response> {
@@ -126,7 +127,11 @@ export async function putRetention(req: Request, env: Env, actor: string): Promi
 export async function cleanupAccount(env: Env, actor: string, rawId: string): Promise<Response> {
   const id = parseUlid(rawId);
   if (!(await env.DB.prepare("SELECT 1 AS x FROM accounts WHERE id = ?1").bind(id).first())) throw new HttpError(404, "account_not_found");
-  if (await rulesTooNew(env)) throw new HttpError(409, "newer_rules");
+  // an error object with its own words: the page shows them as they are (prunerules.ts)
+  if (await rulesTooNew(env)) {
+    console.log(JSON.stringify({ event: "cleanup_skipped", why: NEWER_RULES_MESSAGE }));
+    return json({ error: { code: "newer_rules", message: NEWER_RULES_MESSAGE } }, 409);
+  }
   const now = Date.now();
   // the true byte count, to plan against; the first write, so it is where the rights are looked at
   await asAdmin(env, { email: actor }, [recomputeAccountStmt(env, id)]);

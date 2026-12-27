@@ -1,5 +1,6 @@
 // Administration of accounts: the list, one account, disable, quota, update channel, identities, merge.
 import { detachedFromList } from "./accessList";
+import { beforeMerge as diagBeforeMerge, mergeAccounts as diagMerge } from "./diag/store";
 import { asAdmin } from "./admins";
 import { bootstrapAdmins, type UserCtx } from "./auth";
 import { cursorValues, foldSql, pageOf, parsePage, searchWords } from "./paging";
@@ -269,6 +270,7 @@ export async function mergeAccounts(req: Request, env: Env, actor: UserCtx, targ
     confirm: body.confirm,
   });
   const db = env.DB;
+  const diagAnswers = await diagBeforeMerge(env, target, source);
   await asAdmin(env, actor, [
     ...changeStmts(env, kept.rev),
     guard(env, "(SELECT COUNT(*) FROM accounts WHERE id IN (?1, ?2) AND deleting_at IS NULL) = 2", target, source),
@@ -307,5 +309,6 @@ export async function mergeAccounts(req: Request, env: Env, actor: UserCtx, targ
     recomputeAccountStmt(env, target), // the target now owns the source's blobs too
     auditStmt(env, actor.email, "account.merge", target, { source, ...counts }),
   ]);
+  await diagMerge(env, target, source, diagAnswers);
   return json({ ok: true, merged: counts, hold_until: kept.hold_until, change_id: kept.change_id });
 }

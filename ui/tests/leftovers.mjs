@@ -234,6 +234,7 @@ await step("the server wants a newer version: Settings has the Install the overv
 });
 await step("a page left open after foxsync ended says how to open it again", async () => {
   const s = await open("work");
+  await s.getByRole("link", { name: "Settings", exact: true }).first().waitFor();
   // the overview must have loaded: the menu is there before it, and a page whose program ends first has no Refresh
   await s.getByTestId("refresh").first().waitFor();
   const pid = JSON.parse(fs.readFileSync(path.join(home("work"), ".local/share/foxsync/ui-session.json"), "utf8")).pid;

@@ -131,6 +131,7 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 		// restore and back up.
 		if nothingToCommit(raw, rraw, res.New) && !merge.HealsLists(res.Manifest, remoteM) {
 			c.committed(res.Manifest)
+			e.diagConflicts(res.New) // once, when the merge is done: a round that starts over finds them again
 			return remote, nil
 		}
 		// the head's password manager entries, not this computer's or the base's: the head is what every agent compares with
@@ -157,6 +158,7 @@ func (t *ThreeWay) Resolve(ctx context.Context, e *Engine, c Conflict) (string, 
 		if err == nil {
 			e.noteCommitted(c.ProfileID, c.Layer, res.Manifest)
 			c.committed(res.Manifest)
+			e.diagConflicts(res.New)
 			return id, nil
 		}
 		var ae *api.APIError

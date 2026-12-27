@@ -1,4 +1,5 @@
 import { verifyAccess } from "./access";
+import { forgetDevice } from "./diag/store";
 import { recordAgentVersion, versionFromUserAgent } from "./target";
 import { HttpError, ctEqual, sha256hex, tryNormalizeEmail } from "./util";
 
@@ -72,6 +73,7 @@ export async function revokeDevice(env: Env, deviceId: string, accountId?: strin
     if (!own) return false;
   }
   const [upd] = await env.DB.batch(revokeStmts(env, deviceId, Date.now()));
+  await forgetDevice(env, deviceId); // the diagnostics of a removed computer go with it
   return (upd?.meta.changes ?? 0) > 0;
 }
 

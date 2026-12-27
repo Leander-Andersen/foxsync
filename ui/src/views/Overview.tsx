@@ -1,4 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
+import { DiagQuestion } from "./Diagnostics";
 import type { ComponentChildren } from "preact";
 import { awayNote, calmLine, cardStates, health, liveDevices, sortProfiles, staleDays, stateInfo, variantRows, lastSync, type Health, type Problem, type SortKey, type VRow } from "../derive";
 import { clock, clockSec, plural } from "../format";
@@ -103,6 +104,7 @@ export function Overview({ problems }: { problems: Problem[] }) {
           </Banner>
         </div>
       )}
+      <DiagQuestion />
       {!isLocal() && <AskStatus ov={ov} allClear={!quiet && problems.length === 0 && profiles.length > 0} />}
 
       {isLocal() && <UpdateBanner />}
