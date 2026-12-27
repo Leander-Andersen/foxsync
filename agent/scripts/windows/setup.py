@@ -8,7 +8,8 @@ The window-less program is put into a folder under the name a download would hav
 off, or has exclusions, the run fails, because it would prove nothing. Uses this account's real Task Scheduler, registry
 and folders like lifecycle.py, which holds the shared parts, and removes what it made.
 """
-import importlib.util, json, os, shutil, sys, time
+import ctypes, importlib.util, json, os, shutil, subprocess, sys, time, winreg
+from ctypes import wintypes
 
 _spec = importlib.util.spec_from_file_location("lifecycle", os.path.join(os.path.dirname(os.path.abspath(__file__)), "lifecycle.py"))
 L = importlib.util.module_from_spec(_spec)
@@ -16,6 +17,18 @@ _spec.loader.exec_module(L)
 check, note = L.check, L.note
 FROM = sys.argv[1]
 WATCH = 300   # seconds, as for an update
+LINKKEY = r"Software\Classes\foxsync"
+TITLE = "Install foxsync"
+IDINSTALL, IDCANCEL, IDHEADING, IDADDRESS, IDNOTE, IDPROGRESS, IDOPEN = 1, 2, 100, 102, 103, 104, 105
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+user32.GetDlgItem.restype = wintypes.HWND
+user32.GetDlgItem.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, ctypes.c_void_p]
+user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+EnumProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+user32.EnumWindows.argtypes = [EnumProc, wintypes.LPARAM]
 APPS = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\foxsync"
 NAMES = ("foxsync-windows-amd64.exe", "foxsyncw-windows-amd64.exe")
 
@@ -41,6 +54,114 @@ def setup(program, *args):
     rc, o = L.sh([program, "setup", *args], timeout=300)
     print("    " + o.strip().replace("\n", "\n    "), flush=True)
     return rc, o
+
+
+def windows_of_setup():
+    """[(window, process id)] of the setup windows there are."""
+    found = []
+
+    def one(hwnd, _):
+        title = ctypes.create_unicode_buffer(100)
+        user32.GetWindowTextW(hwnd, title, 100)
+        if title.value == TITLE:
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            found.append((hwnd, pid.value))
+        return True
+    user32.EnumWindows(EnumProc(one), 0)
+    return found
+
+
+def text(hwnd, control):
+    buf = ctypes.create_unicode_buffer(600)
+    user32.SendMessageW(user32.GetDlgItem(hwnd, control), 0x000D, 600, ctypes.cast(buf, ctypes.c_void_p))   # WM_GETTEXT
+    return buf.value
+
+
+def set_text(hwnd, control, value):
+    buf = ctypes.create_unicode_buffer(value)
+    user32.SendMessageW(user32.GetDlgItem(hwnd, control), 0x000C, 0, ctypes.cast(buf, ctypes.c_void_p))   # WM_SETTEXT
+
+
+def click(hwnd, control):
+    user32.PostMessageW(hwnd, 0x0111, control, 0)   # WM_COMMAND, as the button sends it
+
+
+def open_window(program):
+    """Starts a program without arguments, as a double click does: (process, window or None)."""
+    p = subprocess.Popen([program], env=L.ENV, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    w = L.until(20, lambda: [h for h, pid in windows_of_setup() if pid == p.pid])
+    return p, (w[0] if w else None)
+
+
+def ended(p, seconds=30):
+    try:
+        return p.wait(seconds) == 0
+    except subprocess.TimeoutExpired:
+        p.kill()
+        return False
+
+
+def looking(program, downloads):
+    """The window before anything is installed: what it says, one window only, and Cancel leaves nothing."""
+    p, w = open_window(program)
+    if not check("a start without arguments shows the setup window", w is not None, windows_of_setup()):
+        p.kill()
+        return
+    got = (text(w, IDHEADING), text(w, IDADDRESS), text(w, IDINSTALL), text(w, IDCANCEL))
+    check("it offers to install from the address in the file name", got == ("Install foxsync", "sync.example.org", "Install", "Cancel"), got)
+    second = subprocess.Popen([program], env=L.ENV)
+    check("a second start opens no second window", ended(second, 20) and len(windows_of_setup()) == 1, windows_of_setup())
+    click(w, IDCANCEL)
+    check("Cancel ends it and nothing was made", ended(p) and not os.path.exists(L.DIR) and not os.path.exists(L.DATA), (os.listdir(downloads)))
+    renamed = downloads + r"\renamed.exe"
+    shutil.copy(program, renamed)
+    p, w = open_window(renamed)
+    check("a renamed setup file shows the window with an empty address", w is not None and text(w, IDADDRESS) == "", w and text(w, IDADDRESS))
+    if w:
+        click(w, IDCANCEL)
+    ended(p)
+
+
+def links():
+    command = None
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, LINKKEY) as k:
+            winreg.QueryValueEx(k, "URL Protocol")
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, LINKKEY + r"\shell\open\command") as k:
+            command = winreg.QueryValueEx(k, "")[0]
+    except OSError as e:
+        command = str(e)
+    if not check("foxsync:// is registered for foxsyncw.exe", command.lower() == ('"%s" link "%%1"' % L.GUI).lower(), command):
+        return
+    with open(L.DATA + r"\config.json", "rb") as f:
+        config = f.read()
+    for link, route, what in (("foxsync://connect/sync.example.org", "go=/connect-to?server=sync.example.org", "a good link opens the question"),
+                              ('foxsync://connect/sync.example.org" --unlink "', "go=/connect-to?bad=1", "a link with quotes is refused"),
+                              ("foxsync://connect/localhost", "go=/connect-to?bad=1", "a link to this computer is refused")):
+        p = subprocess.run(command.replace("%1", link), capture_output=True, encoding="utf-8", errors="replace", env=L.ENV,
+                           stdin=subprocess.DEVNULL, timeout=60)   # the command line as Windows builds it
+        check("the registered command: " + what, p.returncode == 0 and route in p.stdout, p.stdout + p.stderr)
+    with open(L.DATA + r"\config.json", "rb") as f:
+        check("no link changed the settings", f.read() == config)
+
+
+def starter(before_copy):
+    """A computer-wide copy, as the MSI will place it (here in a folder of the run): it hands over, or shows the window."""
+    d = L.RUN + r"\system"
+    os.makedirs(d, exist_ok=True)
+    shutil.copy(FROM + r"\foxsync-windows-amd64.exe", d + r"\foxsync.exe")
+    shutil.copy(FROM + r"\foxsyncw-windows-amd64.exe", d + r"\foxsyncw.exe")
+    open(d + r"\foxsync.system", "w").close()
+    if before_copy:
+        rc, o = L.sh([d + r"\foxsync.exe", "update", "--check"])
+        check("the computer-wide program hands over to the person's copy", rc == 0 and "whole computer" not in o and "server" in o, o)
+    else:
+        p, w = open_window(d + r"\foxsyncw.exe")
+        check("without an own copy the computer-wide program shows the window", w is not None and text(w, IDINSTALL) == "Install", windows_of_setup())
+        if w:
+            click(w, IDCANCEL)
+        check("...and Cancel leaves nothing", ended(p) and not os.path.exists(L.DIR), os.path.exists(L.DIR))
 
 
 def main():
@@ -75,6 +196,11 @@ def main():
         note("release %s, %s; sha256 %s" % (version, "built for this run" if ours else "signed files", L.sha(program)))
         scan(program, began)
 
+        print("== the window, before anything is installed", flush=True)
+        looking(program, downloads)
+        rc, o = L.sh(["go", "test", "-count=1", "./internal/setup", "./internal/desktop"], cwd=L.AGENT, timeout=600)
+        check("the window's and the shortcut's own tests", rc == 0, o[-1500:])
+
         print("== setup", flush=True)
         rc, o = setup(program, "--server", L.SERVER, "--yes")
         check("setup succeeds", rc == 0 and ("foxsync %s is installed." % version) in o, o)
@@ -98,9 +224,17 @@ def main():
         print("== repair", flush=True)
         os.replace(L.GUI, L.RUN + r"\taken-away.exe")
         os.remove(L.LNK)
-        rc, o = setup(program, "--server", L.SERVER, "--yes")
-        check("a second setup repairs", rc == 0 and os.path.exists(L.GUI) and L.sha(L.GUI) == man["files"][NAMES[1]]["sha256"]
-              and os.path.exists(L.LNK), o)
+        p, w = open_window(program)
+        check("the window of an installed foxsync offers to install again", w is not None and text(w, IDINSTALL) == "Install", windows_of_setup())
+        if w:
+            set_text(w, IDADDRESS, L.SERVER)
+            click(w, IDINSTALL)
+        check("its button repairs and closes the window", w is not None and ended(p, 120) and os.path.exists(L.GUI)
+              and L.sha(L.GUI) == man["files"][NAMES[1]]["sha256"] and os.path.exists(L.LNK), w and text(w, IDPROGRESS))
+        p = subprocess.run([L.GUI], capture_output=True, encoding="utf-8", errors="replace", env=L.ENV, timeout=60)
+        check("the installed program without arguments opens its page, no window", p.returncode == 0 and "#c=" in p.stdout and not windows_of_setup(), p.stdout + p.stderr)
+        links()
+        starter(True)
 
         print("== a connected computer", flush=True)
         L.enrol()
@@ -111,6 +245,12 @@ def main():
             check("setup for another server changes nothing", rc != 0 and "Nothing was changed" in o and f.read() == config, o)
         rc, o = setup(program, "--yes")
         check("setup again for its own server", rc == 0, o)
+        p, w = open_window(program)   # the file names another server than the one connected to
+        if check("the window of a computer of another server", w is not None, windows_of_setup()):
+            got = (text(w, IDHEADING), text(w, IDNOTE), text(w, IDINSTALL), text(w, IDOPEN))
+            check("it says so and offers no installation", "another server" in got[0] and "Nothing was changed" in got[1] and got[2] == "" and got[3] == "Open", got)
+            click(w, IDCANCEL)
+            ended(p)
 
         print("== watching", flush=True)
         t = time.time()
@@ -135,6 +275,12 @@ def main():
         L.until(30, lambda: not L.running())
         check("no program runs; task, login entry, Apps entry and shortcut are gone", not L.running() and not L.task_xml()
               and not L.reg(L.RUNKEY, "foxsync tray") and not L.reg(APPS, "DisplayName") and not os.path.exists(L.LNK), L.running())
+        check("foxsync:// is no longer registered", L.reg(LINKKEY, "URL Protocol") is None, L.reg(LINKKEY, "URL Protocol"))
+        L.until(20, lambda: not os.path.exists(L.DIR))
+        if not os.path.exists(L.DIR):
+            starter(False)
+        else:
+            note("the program folder is still there (%s), so the window of the computer-wide program was not tried" % os.listdir(L.DIR))
         check("the folder is out of the PATH", L.DIR.lower() not in str(L.reg("Environment", "Path")).lower(), L.reg("Environment", "Path"))
         time.sleep(30)
         check("Defender found nothing during the uninstall", not L.found(since), " / ".join(h[:200] for h in L.found(since)))

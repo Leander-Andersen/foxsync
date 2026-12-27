@@ -11,7 +11,7 @@ exercises the scheduled task, an update while the program runs, a rollback and t
 installs that older version the same way, lets it update itself, and fails when Microsoft Defender finds anything
 (scripts/windows/update.py): run it before every release. With --setup it runs `foxsync setup --yes` from
 foxsyncw.exe under the name of a downloaded setup program, repairs, and uninstalls, again with Defender watching
-(scripts/windows/setup.py). The files are built here as release.sh builds them and signed with a throwaway key made for
+(scripts/windows/setup.py), with the setup window, the registered foxsync:// link and the computer-wide starter. The files are built here as release.sh builds them and signed with a throwaway key made for
 the run; --setup <folder> takes a signed release (dist/agent) instead, as it is. The run is a scheduled task on that computer, so it goes on when the connection drops.
 Exit status 0 only when everything passed, 1 when a check failed, 2 when the run itself did not work.
 
