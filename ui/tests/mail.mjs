@@ -69,9 +69,12 @@ const save = (page) => page.getByRole("button", { name: "Save", exact: true });
 const testButton = (page) => page.getByRole("button", { name: "Send a test mail to me" });
 
 if (PART === "nokey") {
-  await step("without SETTINGS_KEY: the command for the owner, and the form is off", async () => {
+  await step("without SETTINGS_KEY: the steps to set it (the command for a terminal among them), and the form is off", async () => {
     const page = await open(1280);
-    await page.getByTestId("mail-no-key").getByText("npx wrangler secret put SETTINGS_KEY").waitFor();
+    const box = page.getByTestId("mail-no-key");
+    await box.getByRole("button", { name: "Make a key" }).waitFor();
+    await box.getByText("With a terminal instead").click();
+    await box.getByText("npx wrangler secret put SETTINGS_KEY").waitFor();
     expect(await field(page, "Server").isDisabled(), "the server field can be typed in");
     expect(await save(page).isDisabled(), "Save can be pressed");
     await shot(page, "no-secret");
@@ -90,6 +93,7 @@ if (PART === "nokey") {
     await field(page, "Sender address").fill("foxsync@example.org");
     await save(page).click();
     await page.getByRole("alert").getByText("Type the server's name").waitFor();
+    expect((await field(page, "Server").getAttribute("aria-invalid")) === "true", "the field is not marked");
   });
   await step("saved: the password is not shown again, only that it is saved", async () => {
     await field(page, "Server").fill("smtp.mail.example");
@@ -143,9 +147,9 @@ if (PART === "nokey") {
     await shot(page, "queue-held");
   });
   await step("removing needs the button held", async () => {
-    const button = page.getByRole("button", { name: "Remove mail settings" });
+    const button = page.getByRole("button", { name: "Hold to remove the mail settings" });
     await button.click();
-    await page.getByRole("button", { name: "Remove mail settings" }).waitFor();
+    await button.waitFor();
     await button.hover();
     await page.mouse.down();
     await page.waitForTimeout(3300);

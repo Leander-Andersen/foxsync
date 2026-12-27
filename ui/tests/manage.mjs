@@ -422,10 +422,16 @@ await step("web: the user's Settings has no channel select; an administrator set
   // server channel
   await w.goto(SERVER + "/app/#/admin/updates");
   await w.getByTestId("server-channel").waitFor();
-  const dflt = (await w.getByTestId("server-channel").innerText()) === "main";
-  await w.getByTestId("server-channel-pick").selectOption("beta");
-  await w.getByTestId("server-channel-save").click();
-  await w.getByTestId("server-channel").getByText("beta").waitFor();
+  const dflt = (await w.getByTestId("server-channel").innerText()) === "finished versions";
+  await w.getByTestId("update-change").click();
+  await w.getByTestId("choice-beta").check();
+  // forces something on everybody: held
+  const button = w.getByRole("button", { name: "Hold to switch to test versions" });
+  await button.focus();
+  await w.keyboard.down("Space");
+  await w.waitForTimeout(3300);
+  await w.keyboard.up("Space");
+  await w.getByTestId("server-channel").getByText("test versions").waitFor();
   const viaCli = /server channel: +beta/.test(await cli("update-target"));
   await snap(w, "w6-server-channel");
   // one account
@@ -445,9 +451,10 @@ await step("web: the user's Settings has no channel select; an administrator set
   await w.getByTestId("account-channel-now").getByText(/Follows the server/).waitFor();
   // back to main
   await w.goto(SERVER + "/app/#/admin/updates");
-  await w.getByTestId("server-channel-pick").selectOption("main");
+  await w.getByTestId("update-change").click();
+  await w.getByTestId("choice-main").check();
   await w.getByTestId("server-channel-save").click();
-  await w.getByTestId("server-channel").getByText("main").waitFor();
+  await w.getByTestId("server-channel").getByText("finished versions").waitFor();
   const back = /server channel: +main/.test(await cli("update-target"));
   return noUserChoice && dflt && viaCli && listed && back;
 });

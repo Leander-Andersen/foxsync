@@ -12,15 +12,12 @@
 .warn-row { background: var(--warn-bg); border-radius: var(--radius); padding: var(--s2) var(--s3); }
 .history { list-style: none; margin: 0; padding: 0; }
 .history li { padding: var(--s1) 0; border-top: 1px solid var(--border); }
-/* seven columns: the two buttons stand on top of each other until there is room */
-table.t.devices td.act-cell .row { flex-wrap: wrap; justify-content: flex-end; }
 @media (max-width: 640px) {
   .filters label.field { flex: 1 1 8em; }
   .filters select.input { min-height: 44px; }
   .pick-row { min-height: 44px; }
-  /* on a phone the buttons are in the opened computer */
-  table.t.stackable td.row-actions { display: none; }
 }
 table.t.devices td .mono { white-space: nowrap; }
 .history li.between { justify-content: space-between; }
 .mono.nowrap { white-space: nowrap; }
+.howsure > summary { cursor: pointer; padding: var(--s1) 0; min-height: 32px; }

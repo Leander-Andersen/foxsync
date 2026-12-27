@@ -85,6 +85,20 @@ function errorParts(s: string | null): { error: MailErrorClass; code: number | n
   return { error: error as MailErrorClass, code: code ? Number(code) : null };
 }
 
+/** Whether SETTINGS_KEY is there and usable, for the "Check again" button of the page that helps with setting it. */
+export async function settingsKey(env: Env): Promise<Response> {
+  if (!hasSettingsKey(env)) return json({ state: "no_settings_key", password_locked_with_another: false });
+  let id: string;
+  try {
+    id = await keyId(env, "smtp");
+  } catch (e) {
+    if (!(e instanceof HttpError)) throw e;
+    return json({ state: "invalid_settings_key", password_locked_with_another: false });
+  }
+  const row = await mailRow(env);
+  return json({ state: "ok", password_locked_with_another: row !== null && row.password_box.split(".")[1] !== id });
+}
+
 export async function getMail(env: Env): Promise<Response> {
   const row = await mailRow(env);
   let secretMissing = !hasSettingsKey(env);

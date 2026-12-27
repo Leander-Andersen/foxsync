@@ -284,6 +284,11 @@ export function PageHead({ title, sub, children, crumbs }: { title: string; sub?
   const ref = useRef<HTMLHeadingElement>(null);
   // a layout effect: the focus moves before the page is painted, so it can never land after the user (or a test)
   // already started to Tab through the new page (a plain effect ran late under load and pulled the focus back)
+  // the administrator's pages name their browser tab, so that several can be told apart: "Name, Accounts, foxsync"
+  const up = crumbs && crumbs.length > 1 ? crumbs[0]!.label : "";
+  useEffect(() => {
+    if (location.hash.startsWith("#/admin")) document.title = [title, up, "foxsync"].filter(Boolean).join(", ");
+  }, [title, up]);
   useLayoutEffect(() => {
     const page = location.hash.split("?")[0] + "|" + title;
     if (page === focusedFor) return;
@@ -496,7 +501,7 @@ export function HoldButton({ label, busyLabel, onDone, class: cls = "", title }:
 
 /** Ends the Cloudflare Access session of this browser (web app only; the local app has no sign-in). */
 export function SignOut({ class: cls }: { class?: string }) {
-  return <HoldButton label="Sign out" busyLabel="Signing out…" class={cls} title="Hold for 3 seconds to sign out" onDone={() => window.location.assign("/cdn-cgi/access/logout")} />;
+  return <HoldButton label="Hold to sign out" busyLabel="Signing out…" class={cls} title="Hold for 3 seconds to sign out" onDone={() => window.location.assign("/cdn-cgi/access/logout")} />;
 }
 
 export function Toasts() {
