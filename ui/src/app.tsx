@@ -252,14 +252,14 @@ function Shell({ config, status, session, noAccount, reloadSession, onAgain }: {
                 <>Locked to v{config.locked}</>
               ) : (
                 <>
-                  {config.main && <>Main v{config.main}</>}
+                  {config.main && <>Finished v{config.main}</>}
                   {config.main && config.beta && config.beta !== config.main && " · "}
-                  {config.beta && config.beta !== config.main && <>Beta v{config.beta}</>}
+                  {config.beta && config.beta !== config.main && <>Test v{config.beta}</>}
                 </>
               )}
               {config.server_channel && (
                 <div class="muted small" data-testid="server-channel-line">
-                  Computers follow {config.server_channel}
+                  Computers get {config.server_channel === "beta" ? "test versions" : "finished versions"}
                 </div>
               )}
             </div>
