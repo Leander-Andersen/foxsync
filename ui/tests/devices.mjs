@@ -42,6 +42,11 @@ const sideways = (page) =>
   });
 const shot = (page, name, width, full = true) => page.screenshot({ path: path.join(SHOTS, `${name}-${width}.png`), fullPage: full });
 
+// the cards on a person's page are closed: open them all
+const openCards = async (page) => {
+  await page.locator(".fold .ptoggle").first().waitFor();
+  for (const t of await page.locator(".fold .ptoggle").all()) if ((await t.getAttribute("aria-expanded")) !== "true") await t.click();
+};
 const browser = await chromium.launch({ executablePath: findChromium(), args: ["--no-sandbox"] });
 const open = async (width, email) => {
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, extraHTTPHeaders: email ? { "x-dev-email": email } : {} });
@@ -93,8 +98,9 @@ for (const width of [1280, 360]) {
   await step(`${width}px: the account page links to its computers`, async () => {
     await go(page, "admin/devices/" + BOB);
     await page.locator(".admin-page dl a").first().click();
+    await openCards(page);
     const link = page.getByTestId("account-computers");
-    const n = Number((await link.innerText()).match(/Computers \((\d+)\)/)?.[1]);
+    const n = Number((await page.getByTestId("fold-computers").locator("h2").innerText()).match(/Computers \((\d+)\)/)?.[1]);
     await link.click();
     await page.getByTestId("one-account").waitFor();
     await page.waitForFunction((n) => document.querySelectorAll("table.devices tbody tr").length === n, n);

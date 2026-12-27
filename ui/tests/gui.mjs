@@ -49,6 +49,11 @@ function findChromium() {
   throw new Error("no cached Chromium found in " + base);
 }
 
+// the cards on a person's page are closed: open them all
+const openCards = async (page) => {
+  await page.locator(".fold .ptoggle").first().waitFor();
+  for (const t of await page.locator(".fold .ptoggle").all()) if ((await t.getAttribute("aria-expanded")) !== "true") await t.click();
+};
 const browser = await chromium.launch({ executablePath: findChromium(), args: ["--no-sandbox"] });
 const pages = [];
 async function newPage(opts = {}) {
@@ -613,7 +618,7 @@ await step("admin: a key whose check value was set at creation has no Reset chec
   const p = await newPage();
   const acc = (await api("/app/api/admin/accounts")).accounts[0];
   await p.goto(REMOTE + "#/admin/accounts/" + acc.id);
-  await p.getByRole("heading", { name: "Profiles and keys" }).waitFor();
+  await openCards(p);
   return (await p.getByTestId("reset-verifier").count()) === 0;
 });
 await step("remote 360px: overview, profile, device, conflicts, admin accounts do not scroll sideways", async () => {
@@ -778,6 +783,7 @@ await step("merge dialog: names both accounts, explains the key consequence, nee
   const open = async (page) => {
     await page.getByRole("link", { name: "Carol Home" }).click();
     await page.getByRole("heading", { name: "Carol Home", level: 1 }).waitFor();
+    await openCards(page);
     await page.getByRole("button", { name: /Merge another account into this one/ }).click();
     const dlg = page.getByRole("dialog");
     await pickAccount(dlg, "Erin");
@@ -807,6 +813,7 @@ await step("merge dialog: names both accounts, explains the key consequence, nee
 await step("merge Erin INTO Carol Home: erin's email now belongs to Carol Home and the Erin account is gone", async () => {
   const dlg = remote.locator("dialog[open]");
   if (await dlg.count()) throw new Error("dialog should be closed");
+  await openCards(remote);
   await remote.getByRole("button", { name: /Merge another account into this one/ }).click();
   const d = remote.getByRole("dialog");
   await pickAccount(d, "Erin");
@@ -820,6 +827,7 @@ await step("merge Erin INTO Carol Home: erin's email now belongs to Carol Home a
 });
 await step("detach emails; the last email cannot be detached (readable error); attach works", async () => {
   const emailRow = (e) => remote.locator("li", { hasText: e });
+  await openCards(remote);
   await emailRow("frank@example.org").getByRole("button", { name: /Detach/ }).click();
   await held(remote.getByRole("dialog").getByRole("button", { name: "Hold to remove the address" }));
   await emailRow("frank@example.org").waitFor({ state: "detached" });
@@ -898,6 +906,7 @@ await step("admin merges Bob into the main account; Bob's profile and key move o
   await fresh(remote, "#/admin/accounts");
   await remote.getByRole("table", { name: "Accounts" }).waitFor();
   await remote.getByRole("link", { name: "dev@localhost", exact: true }).click();
+  await openCards(remote);
   await remote.getByRole("button", { name: /Merge another account into this one/ }).click();
   const d = remote.getByRole("dialog");
   await pickAccount(d, "Bob");

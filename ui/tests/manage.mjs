@@ -35,6 +35,11 @@ function findChromium() {
   }
   throw new Error("no cached headless Chromium in " + base);
 }
+// the cards on a person's page are closed: open them all
+const openCards = async (page) => {
+  await page.locator(".fold .ptoggle").first().waitFor();
+  for (const t of await page.locator(".fold .ptoggle").all()) if ((await t.getAttribute("aria-expanded")) !== "true") await t.click();
+};
 const browser = await chromium.launch({ executablePath: findChromium(), args: ["--no-sandbox"] });
 async function newPage(extra = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 1000 }, ...extra });
@@ -433,6 +438,7 @@ await step("web: the user's Settings has no channel select; an administrator set
   // one account
   await w.goto(SERVER + "/app/#/admin/accounts");
   await w.getByTestId("account-row").first().locator("a.stretch").click();
+  await openCards(w);
   await w.getByTestId("account-channel-pick").waitFor();
   await w.getByTestId("account-channel-pick").selectOption("main");
   await w.getByTestId("account-channel-save").click();
@@ -442,6 +448,7 @@ await step("web: the user's Settings has no channel select; an administrator set
   await w.getByTestId("account-channel-cell").first().waitFor();
   const listed = (await w.getByTestId("account-channel-cell").allInnerTexts()).some((t) => /main/.test(t));
   await w.getByTestId("account-row").first().locator("a.stretch").click();
+  await openCards(w);
   await w.getByTestId("account-channel-pick").selectOption("");
   await w.getByTestId("account-channel-save").click();
   await w.getByTestId("account-channel-now").getByText(/Follows the server/).waitFor();
@@ -467,11 +474,13 @@ await step("web admin: Default settings say what a tighter rule deletes, need th
   await w.mouse.down();
   await w.waitForTimeout(3300);
   await w.mouse.up();
+  await w.getByTestId("pending-changes").locator("summary").click();
   await w.getByTestId("pending-change").waitFor();
   await snap(w, "w7-retention-pending");
   await w.reload();
   await w.waitForFunction(() => document.querySelector('[data-testid="ret-def-keep_last"]')?.value === "1");
-  await w.getByRole("button", { name: "Cancel this change" }).click();
+  await w.getByTestId("pending-changes").locator("summary").click();
+  await w.getByRole("button", { name: "Cancel the change to the default settings" }).click();
   await w.waitForFunction((v) => document.querySelector('[data-testid="ret-def-keep_last"]')?.value === v, before);
   await w.getByTestId("pending-change").filter({ hasText: "The default settings were changed" }).waitFor({ state: "detached" });
   return /deletes/.test(txt);

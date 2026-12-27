@@ -44,6 +44,11 @@ const layout = (page) =>
     return out.join("; ");
   });
 
+// the cards on a person's page are closed: open them all
+const openCards = async (page) => {
+  await page.locator(".fold .ptoggle").first().waitFor();
+  for (const t of await page.locator(".fold .ptoggle").all()) if ((await t.getAttribute("aria-expanded")) !== "true") await t.click();
+};
 const browser = await chromium.launch({ executablePath: findChromium(), args: ["--no-sandbox"] });
 for (const width of [360, 768, 1280]) {
   const ctx = await browser.newContext({ viewport: { width, height: 900 } });
@@ -156,6 +161,7 @@ for (const width of [360, 768, 1280]) {
     await page.locator('section[aria-label="Emails"]').waitFor();
     await settled();
     await shot("account", true);
+    await openCards(page);
     await page.getByRole("button", { name: /Merge another account/ }).click();
     const d = page.getByRole("dialog");
     await d.getByLabel("Find an account").fill("Østby");
@@ -165,7 +171,7 @@ for (const width of [360, 768, 1280]) {
     await d.getByRole("button", { name: "Choose another" }).waitFor();
     await shot("merge");
     await d.getByRole("button", { name: "Cancel" }).click();
-    await page.getByRole("link", { name: "Activity" }).click();
+    await page.getByRole("link", { name: "What happened" }).click();
     await page.getByRole("table", { name: "Audit log" }).waitFor();
     await page.getByRole("button", { name: "Any account" }).waitFor();
   });
