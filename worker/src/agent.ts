@@ -27,6 +27,29 @@ async function importEd25519(pem: string): Promise<CryptoKey | null> {
   }
 }
 
+async function signatureOk(pem: string, sigText: string, data: ArrayBuffer): Promise<boolean> {
+  const key = await importEd25519(pem);
+  if (!key || !/^[A-Za-z0-9+/=\s]{80,120}$/.test(sigText)) return false;
+  try {
+    const sig = Uint8Array.from(atob(sigText.replace(/\s+/g, "")), (c) => c.charCodeAt(0));
+    return await crypto.subtle.verify({ name: "Ed25519" }, key, sig, data);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A small signed file below agent/: the very bytes that were verified against its .sig with the release key, else null.
+ * For callers that go on to read the content, so that nothing can change between the check and the use.
+ */
+export async function signedBytes(env: Env, base: string): Promise<ArrayBuffer | null> {
+  const pem = pubkeyOverride ?? releasePubkeyFor(env);
+  const [mo, so] = await Promise.all([env.BLOBS.get(base), env.BLOBS.get(base + ".sig")]);
+  if (!pem || !mo || !so || mo.size > MAX_MANIFEST_BYTES || so.size > 1024) return null;
+  const [data, sigText] = await Promise.all([mo.arrayBuffer(), so.text()]);
+  return (await signatureOk(pem, sigText, data)) ? data : null;
+}
+
 /**
  * Check agent/manifest.json in R2 against its detached signature agent/manifest.json.sig with the release key bundled
  * into this Worker (the same file the agent embeds), so the sha256 values that install.sh trusts are anchored here even
@@ -41,16 +64,7 @@ export async function manifestVerified(env: Env, base = "agent/manifest.json"): 
   const now = Date.now();
   const hit = verifiedMap.get(base);
   if (hit && hit.key === cacheKey && now - hit.at < VERIFIED_TTL_MS) return hit.ok;
-  let ok = false;
-  const key = await importEd25519(pem);
-  if (key && /^[A-Za-z0-9+/=\s]{80,120}$/.test(sigText)) {
-    try {
-      const sig = Uint8Array.from(atob(sigText.replace(/\s+/g, "")), (c) => c.charCodeAt(0));
-      ok = await crypto.subtle.verify({ name: "Ed25519" }, key, sig, manifest);
-    } catch {
-      ok = false;
-    }
-  }
+  const ok = await signatureOk(pem, sigText, manifest);
   verifiedMap.set(base, { key: cacheKey, ok, at: now });
   return ok;
 }

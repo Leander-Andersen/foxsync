@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  foxsync for the whole computer (DESIGN section 102.3): the program as a starter, a Start menu entry, the foxsync://
+  link and the server's address. No code of ours runs while it installs. Built with wixl by agent/scripts/installers.sh,
+  never alone: wixl drops some things without a word, which packaging/windows/finish-msi.py adds and
+  agent/scripts/check-installers.py reads back from the finished file.
+
+  UpgradeCode and the component ids are fixed for ever. ProductVersion is x.y.z (Windows compares no more), the order of
+  builds with the same x.y.z is the value Build-x.y.z (packaging/versions.py).
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="$(var.ProductCode)" Name="foxsync (starter for all users)" Language="1033" Version="$(var.Triple)"
+           Manufacturer="foxsync" UpgradeCode="6E81F985-8E6B-47E2-BDF0-3B04B89776D6">
+    <Package InstallerVersion="200" Compressed="yes" InstallScope="perMachine"
+             Description="foxsync $(var.Version)" Comments="Encrypted browser profile sync"/>
+    <Media Id="1" Cabinet="foxsync.cab" EmbedCab="yes"/>
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer foxsync is already installed."/>
+
+    <Property Id="REBOOT" Value="ReallySuppress"/>
+    <Property Id="ARPNOMODIFY" Value="1"/>
+    <Icon Id="foxsync.ico" SourceFile="$(var.Stage)/foxsync.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="foxsync.ico"/>
+
+    <!-- msiexec SERVER=... wins; without it an upgrade keeps the address that is there -->
+    <Property Id="SERVER" Secure="yes"/>
+    <Property Id="SAVEDSERVER">
+      <RegistrySearch Id="SearchServer" Root="HKLM" Key="Software\foxsync" Name="ServerUrl" Type="raw" Win64="yes"/>
+    </Property>
+    <Property Id="SAVEDBUILD">
+      <RegistrySearch Id="SearchBuild" Root="HKLM" Key="Software\foxsync" Name="Build-$(var.Triple)" Type="raw" Win64="yes"/>
+    </Property>
+    <CustomAction Id="KeepServer" Property="SERVER" Value="[SAVEDSERVER]"/>
+    <InstallUISequence>
+      <Custom Action="KeepServer" After="AppSearch">NOT SERVER AND SAVEDSERVER</Custom>
+    </InstallUISequence>
+    <InstallExecuteSequence>
+      <Custom Action="KeepServer" After="AppSearch">NOT SERVER AND SAVEDSERVER</Custom>
+    </InstallExecuteSequence>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="foxsync">
+          <Component Id="Program" Guid="CBB16A13-E71E-4CDD-B64A-1E49C76A63E6" Win64="yes">
+            <!-- DefaultVersion fills the File table: without it an upgrade leaves the old program in place -->
+            <File Id="foxsyncw.exe" Name="foxsyncw.exe" Source="$(var.Stage)/foxsyncw.exe" KeyPath="yes"
+                  DefaultVersion="$(var.FileVersion)"/>
+          </Component>
+          <Component Id="Marker" Guid="3E83AE19-8D40-446A-8496-5CAC644CF78C" Win64="yes">
+            <File Id="foxsync.system" Name="foxsync.system" Source="$(var.Stage)/foxsync.system" KeyPath="yes"/>
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Component Id="Menu" Guid="421F6E70-C579-4805-8CD1-1CEC6BAD8167" Win64="yes">
+          <Shortcut Id="StartMenu" Name="foxsync" Target="[INSTALLDIR]foxsyncw.exe" WorkingDirectory="INSTALLDIR"
+                    Icon="foxsync.ico" Description="Sync your browser profiles between computers"/>
+          <RegistryValue Root="HKLM" Key="Software\foxsync" Name="StartMenu" Type="string" Value="1" KeyPath="yes"/>
+        </Component>
+      </Directory>
+      <Component Id="Build" Guid="$(var.BuildComponent)" Win64="yes">
+        <RegistryValue Root="HKLM" Key="Software\foxsync" Name="Build-$(var.Triple)" Type="string" Value="$(var.Order)" KeyPath="yes"/>
+      </Component>
+      <Component Id="Link" Guid="CD2C9D89-1FD4-410D-B3BB-097BA6C69C1C" Win64="yes">
+        <RegistryValue Root="HKLM" Key="Software\Classes\foxsync" Type="string" Value="URL:foxsync" KeyPath="yes"/>
+        <RegistryValue Root="HKLM" Key="Software\Classes\foxsync" Name="URL Protocol" Type="string" Value=""/>
+        <RegistryValue Root="HKLM" Key="Software\Classes\foxsync\shell\open\command" Type="string"
+                       Value="&quot;[INSTALLDIR]foxsyncw.exe&quot; link &quot;%1&quot;"/>
+      </Component>
+      <Component Id="Server" Guid="BA266198-F38E-4CB4-84E4-A9C7B2619826" Win64="yes">
+        <Condition>SERVER</Condition>
+        <RegistryValue Root="HKLM" Key="Software\foxsync" Name="ServerUrl" Type="string" Value="[SERVER]" KeyPath="yes"/>
+      </Component>
+    </Directory>
+
+    <Feature Id="Main" Level="1">
+      <ComponentRef Id="Program"/>
+      <ComponentRef Id="Marker"/>
+      <ComponentRef Id="Menu"/>
+      <ComponentRef Id="Build"/>
+      <ComponentRef Id="Link"/>
+      <ComponentRef Id="Server"/>
+    </Feature>
+  </Product>
+</Wix>

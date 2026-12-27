@@ -33,6 +33,7 @@ is the index of all sections. It grew by release: a later section wins over an e
 | updates, channel, minimum version | `internal/release`, `worker/src/{target,agent}.ts` | 49, 56, 58 |
 | background sync and tray | `internal/{daemon,service,tray,desktop,notify}` | 17, 36, 52, 90 |
 | uninstall | `internal/uninstall`, `desktop/install_windows.go`, `cmd/foxsync/uninstall.go`, `localui/uninstall.go`, `ui/src/views/Uninstall.tsx` | 89 |
+| installers, `foxsync://` link | `packaging/` (MSI, .deb, version numbers), `scripts/{installers.sh,check-installers.py}`, `worker/src/setupFiles.ts` (downloads), `scripts/e2e-installers.sh`; `worker/src/{install,installps}.ts` (terminal) | 102 |
 | Windows | `internal/platform`, `*_windows.go`, `worker/src/installps.ts` | 52 |
 | Chromium family | `internal/chromium`, `snapshot/chromium.go`, `policy/chromium.go` | 53 |
 | recognising a computer (hardware id; `foxsync hardware` shows it) | `internal/hwid`, `engine/hardware.go`, `cmd/foxsync/hardware.go` | 99 |
