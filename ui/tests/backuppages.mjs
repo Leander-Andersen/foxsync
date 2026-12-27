@@ -125,7 +125,7 @@ let groupAddress = "";
     await page.evaluate(() => window.scrollTo(0, 0));
     await shot("group-pending");
     await page.getByRole("button", { name: "Cancel this change" }).click();
-    await page.getByTestId("pending-change").waitFor({ state: "detached" });
+    await page.getByTestId("pending-change").filter({ hasText: "was changed" }).waitFor({ state: "detached" });
     await page.waitForFunction(() => document.querySelector('[data-testid="group-keep_last"]')?.value === "10");
   });
   await step("profiles: two ticked profiles go into the group at once, and the filter finds them", async () => {
@@ -151,6 +151,62 @@ let groupAddress = "";
     await page.getByTestId("ret-review").scrollIntoViewIfNeeded();
     await shot("default-impact");
   });
+  // the server refuses these until it is told yes to what it named: storage limit, merge, and taking a change back
+  const acc = (n) => "01JA" + String(n).padStart(14, "0") + "00000000";
+  const send = async (method, url, data) => {
+    const once = (d) => page.request.fetch(SERVER + "/app/api/admin/" + url, { method, headers: { origin: SERVER }, data: d });
+    let r = await once(data);
+    let j = await r.json();
+    if (j.error === "would_delete") j = await (r = await once({ ...data, accept_deletions: true, confirm: j.confirm })).json();
+    if (!r.ok()) throw new Error(url + ": " + JSON.stringify(j));
+    return j;
+  };
+  const refusal = page.getByTestId("refusal");
+  await step("account: a storage limit that deletes versions is asked for and needs the button held", async () => {
+    await open("accounts/" + acc(6));
+    await page.getByLabel("Storage limit in GB").fill("0.1");
+    await page.getByRole("button", { name: "Save limit" }).click();
+    await refusal.getByText(/This deletes \d+ old versions? of 1 account, not before tomorrow/).waitFor();
+    await refusal.scrollIntoViewIfNeeded();
+    await shot("limit-refused");
+    await hold("Hold to save the limit");
+    await page.getByRole("link", { name: "cancel the change" }).waitFor();
+  });
+  await step("account: a merge that deletes versions is asked for, and cannot be taken back", async () => {
+    const g = await send("POST", "backup/groups", { name: "Keeps two", rules: { keep_last: 2, keep_hourly: 0, keep_daily: 0, keep_weekly: 0, keep_monthly: 0, keep_yearly: 0 }, limit_bytes: null });
+    await send("POST", `backup/groups/${g.id}/members`, { add_accounts: [acc(1)] });
+    await open("accounts/" + acc(1));
+    await page.getByRole("button", { name: "Merge another account into this one…" }).click();
+    const dlg = page.getByRole("dialog");
+    await dlg.getByLabel("Find an account").fill("Dominique Oakes 003");
+    await dlg.getByRole("button", { name: /Dominique Oakes 003/ }).click();
+    await dlg.getByLabel(/to confirm/).fill("Dominique Oakes 003");
+    await dlg.getByRole("button", { name: "Merge accounts" }).click();
+    await refusal.getByText(/This deletes \d+ old versions of 1 account/).waitFor();
+    await refusal.scrollIntoViewIfNeeded();
+    await shot("merge-refused");
+    await hold("Hold to merge anyway");
+    await dlg.waitFor({ state: "detached" });
+    await open("backup/default");
+    const line = page.getByTestId("pending-change").filter({ hasText: "Accounts were merged" });
+    await line.getByText("cannot be taken back").waitFor();
+    if ((await line.getByRole("button").count()) !== 0) return "a merge offers a button";
+  });
+  await step("cancel: taking a change back that would delete more is asked for again", async () => {
+    const g = await send("POST", "backup/groups", { name: "Keeps five", rules: { keep_last: 5, keep_hourly: 0, keep_daily: 0, keep_weekly: 0, keep_monthly: 0, keep_yearly: 0 }, limit_bytes: null });
+    await send("POST", `backup/groups/${g.id}/members`, { add_accounts: [acc(9)] });
+    const cfg = await (await page.request.get(SERVER + "/app/api/admin/retention")).json();
+    const def = { keep_last: 1, keep_hourly: 0, keep_daily: 0, keep_weekly: 0, keep_monthly: 0, keep_yearly: 0, limit_bytes: cfg.default.limit_bytes };
+    await send("PUT", "retention", { default: def, overrides: {}, v: 2 });
+    await open("backup/default");
+    const line = page.getByTestId("pending-change").filter({ hasText: "The members of the group “Keeps five”" });
+    await line.getByRole("button", { name: "Cancel this change" }).click();
+    await line.getByTestId("refusal").getByText(/This deletes \d+ old versions/).waitFor();
+    await shot("cancel-refused");
+    await hold("Hold to cancel anyway");
+    await line.waitFor({ state: "detached" });
+    await page.getByTestId("pending-change").filter({ hasText: "was taken back" }).first().waitFor();
+  });
   await ctx.close();
 }
 
@@ -160,7 +216,7 @@ for (const width of [360, 768]) {
     await open("backup/profiles");
     await shot("profiles");
     await tiles(page).nth(0).locator(".bk-open").click();
-    await page.getByTestId("bk-details").getByText("Keeps").waitFor();
+    await page.getByTestId("bk-details").getByText(/^Keeps the /).waitFor();
     await tiles(page).nth(0).scrollIntoViewIfNeeded();
     await shot("profile-open");
     await open("backup/groups");

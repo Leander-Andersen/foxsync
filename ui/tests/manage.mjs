@@ -473,7 +473,7 @@ await step("web admin: Default settings say what a tighter rule deletes, need th
   await w.waitForFunction(() => document.querySelector('[data-testid="ret-def-keep_last"]')?.value === "1");
   await w.getByRole("button", { name: "Cancel this change" }).click();
   await w.waitForFunction((v) => document.querySelector('[data-testid="ret-def-keep_last"]')?.value === v, before);
-  await w.getByTestId("pending-change").waitFor({ state: "detached" });
+  await w.getByTestId("pending-change").filter({ hasText: "The default settings were changed" }).waitFor({ state: "detached" });
   return /deletes/.test(txt);
 });
 

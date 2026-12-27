@@ -162,7 +162,7 @@ export function Pending({ tick, onCancelled }: { tick: number; onCancelled: () =
         <div class="pending" key={p.id} data-testid="pending-change">
           <Banner level="warn" title={(WHAT[p.action] ?? ((n: string) => (n ? `A change to “${n}”` : "A change to the backup settings")))(p.name)}>
             <p>
-              By {p.actor}. It makes old versions of {p.accounts === 1 ? "1 account" : `${p.accounts} accounts`} be deleted, from {when(p.until)} at the earliest. Until then the earlier settings go on applying.
+              By {p.actor}, for {p.accounts === 1 ? "1 account" : `${p.accounts} accounts`}. What the new settings delete in addition goes from {when(p.until)} at the earliest. Until then the earlier settings go on applying as well.
               {!p.can_cancel && " A merge cannot be taken back; to keep more, loosen the settings of the account before then."}
             </p>
             {ask?.id === p.id ? (
