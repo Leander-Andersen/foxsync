@@ -123,7 +123,8 @@ $run.GetValueNames() | Where-Object { $_ -like 'foxsync*' } | ForEach-Object { $
     def server_up(self, folder):
         L = self.L
         os.makedirs(L.RUN)
-        shutil.copy(os.path.join(folder, "sign.pem"), L.RUN + r"\sign.pem")
+        key = os.path.join(folder, "sign.pem")   # beside the releases, or one up for the own/ folder
+        shutil.copy(key if os.path.exists(key) else os.path.join(os.path.dirname(folder), "sign.pem"), L.RUN + r"\sign.pem")
         rc, out = L.sh([L.OPENSSL, "pkey", "-in", L.RUN + r"\sign.pem", "-pubout", "-out", L.RUN + r"\pub.pem"])
         assert rc == 0, out
         self.worker, state, _ = L.start_worker(test_key=True)
