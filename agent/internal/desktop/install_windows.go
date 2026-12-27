@@ -4,6 +4,7 @@ package desktop
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -113,6 +114,65 @@ func RemoveInstall(_ paths.Env, exe string, dry bool) ([]string, error) {
 	return done, errors.Join(errs...)
 }
 
+// AddInstall registers what a person's own install needs besides the login entry and the Apps entry: the program folder
+// in this user's PATH and the Start Menu shortcut. Under FOXSYNC_HOME nothing of the real account is touched.
+func AddInstall(exe string) error {
+	if !runKeyAllowed() {
+		return nil
+	}
+	var errs []error
+	if err := addToPath(filepath.Dir(exe)); err != nil {
+		errs = append(errs, fmt.Errorf("PATH: %w", err))
+	}
+	programs, err := windows.KnownFolderPath(windows.FOLDERID_Programs, 0)
+	if err == nil {
+		err = writeShortcut(filepath.Join(programs, "foxsync.lnk"), platform.BackgroundExe(exe), "gui", filepath.Dir(exe))
+	}
+	if err != nil {
+		errs = append(errs, fmt.Errorf("Start menu: %w", err))
+	}
+	return errors.Join(errs...)
+}
+
+// addToPath appends dir to this user's PATH, keeping the value's type (an expandable string stays one).
+func addToPath(dir string) error {
+	k, _, err := registry.CreateKey(registry.CURRENT_USER, "Environment", registry.QUERY_VALUE|registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer k.Close()
+	cur, typ, err := k.GetStringValue("Path")
+	if errors.Is(err, registry.ErrNotExist) {
+		cur, typ, err = "", registry.EXPAND_SZ, nil
+	}
+	if err != nil {
+		return err
+	}
+	next := withDir(cur, dir, expandEnv)
+	if next == cur {
+		return nil
+	}
+	if err := setPath(k, typ, next); err != nil {
+		return err
+	}
+	tellEnvironment()
+	return nil
+}
+
+func expandEnv(s string) string {
+	if e, err := registry.ExpandString(s); err == nil {
+		return e
+	}
+	return s
+}
+
+func setPath(k registry.Key, typ uint32, v string) error {
+	if typ == registry.EXPAND_SZ {
+		return k.SetExpandStringValue("Path", v)
+	}
+	return k.SetStringValue("Path", v)
+}
+
 // removeFromPath takes dir out of this user's PATH; the other parts and the value's type stay exactly as they are.
 func removeFromPath(dir string, dry bool) (bool, error) {
 	k, err := registry.OpenKey(registry.CURRENT_USER, "Environment", registry.QUERY_VALUE|registry.SET_VALUE)
@@ -130,21 +190,11 @@ func removeFromPath(dir string, dry bool) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	next := withoutDir(cur, dir, func(s string) string {
-		if e, err := registry.ExpandString(s); err == nil {
-			return e
-		}
-		return s
-	})
+	next := withoutDir(cur, dir, expandEnv)
 	if next == cur || dry {
 		return next != cur, nil
 	}
-	if typ == registry.EXPAND_SZ {
-		err = k.SetExpandStringValue("Path", next)
-	} else {
-		err = k.SetStringValue("Path", next)
-	}
-	if err == nil {
+	if err = setPath(k, typ, next); err == nil {
 		tellEnvironment()
 	}
 	return true, err

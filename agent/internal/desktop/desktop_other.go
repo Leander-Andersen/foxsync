@@ -12,3 +12,6 @@ func ensureApps(string) error                                { return nil }
 
 // RemoveInstall removes what the Windows installer registered; elsewhere the installer registers nothing.
 func RemoveInstall(paths.Env, string, bool) ([]string, error) { return nil, nil }
+
+// AddInstall: on this system install-desktop writes everything there is.
+func AddInstall(string) error { return nil }

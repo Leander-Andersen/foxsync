@@ -71,6 +71,9 @@ usage: foxsync <command> [flags]
   install-desktop [--dry-run]         application-menu entry "foxsync" (opens the GUI), its icons and the tray
                                       autostart entry, in your home directory
   uninstall-desktop [--dry-run]
+  setup [--server <origin>] [--yes]   install foxsync for this account from a server, or repair it: the programs of the
+                                      server's signed release, the background sync, the tray and the menu entry. A
+                                      computer connected to another server is not changed
   uninstall [--forget] [--yes] [--dry-run]
                                       remove foxsync from this computer: background sync, tray, menu entries and the
                                       program. Browser profiles stay as they are. The settings and the encryption
@@ -274,6 +277,8 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 	switch cmd {
 	case "admin":
 		return cmdAdmin(ctx, st, rest, out, errw)
+	case "setup":
+		return cmdSetup(ctx, st, rest, in, out)
 	case "uninstall":
 		return cmdUninstall(ctx, st, rest, in, out)
 	case "update":

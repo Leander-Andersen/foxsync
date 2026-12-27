@@ -19,3 +19,17 @@ func withoutDir(list, dir string, expand func(string) string) string {
 	}
 	return strings.Join(keep, ";")
 }
+
+// withDir is a Windows PATH value with dir at its end, or list unchanged when it names dir already.
+func withDir(list, dir string, expand func(string) string) string {
+	want := strings.TrimRight(dir, `\`)
+	for _, p := range strings.Split(list, ";") {
+		if p != "" && strings.EqualFold(strings.TrimRight(expand(p), `\`), want) {
+			return list
+		}
+	}
+	if list = strings.TrimRight(list, ";"); list == "" {
+		return dir
+	}
+	return list + ";" + dir
+}
