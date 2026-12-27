@@ -145,7 +145,7 @@ if (PART === "full") {
     expect(t.includes(`Somebody else's computer? Ask them to open ${SERVER}/app/#/enroll, sign in and type the code. If you approve it, it joins your account, not theirs.`), t);
     await page.getByRole("button", { name: "Copy address" }).click();
     expect((await page.evaluate(() => navigator.clipboard.readText())) === SERVER + "/app/#/enroll", "address");
-    expect((await page.title()) === "Pending codes, foxsync", "tab: " + (await page.title()));
+    expect((await page.title()) === "Computers waiting for approval, foxsync", "tab: " + (await page.title()));
     await shots(page, "codes");
     await page.locator("tr", { hasText: "KARIS-NEW-PC" }).getByRole("link", { name: "This is my computer…" }).press("Enter");
     await page.getByText("This connects KARIS-NEW-PC to your own account, dev@localhost.").waitFor();
@@ -178,7 +178,7 @@ if (PART === "full") {
     await page.getByRole("button", { name: "Remove…" }).click();
     expect((await dialog(page).getByRole("checkbox").count()) === 0, "a tick for another person's computer");
     await page.keyboard.press("Escape");
-    expect((await page.title()) === "DESKTOP-001, Devices, foxsync", "tab: " + (await page.title()));
+    expect((await page.title()) === "DESKTOP-001, Computers, foxsync", "tab: " + (await page.title()));
   });
 
   // ---- updates: the versions on the server are made up here, what the page asks for is noted ----

@@ -138,6 +138,8 @@ export async function http<T>(method: string, url: string, body?: unknown, auth 
     /* not JSON (e.g. an Access login page) */
   }
   if (!res.ok) {
+    // the computer-wide program only installs: its page goes to the question that does
+    if (data?.error?.code === "not_installed") location.hash = "#/connect-to";
     if (data?.error?.message) throw new ApiError(data.error.code ?? "error", data.error.message, res.status);
     const code = typeof data?.error === "string" ? data.error : "error";
     throw new ApiError(code, friendlyError(res.status, code, data ?? undefined), res.status, data ?? undefined);
