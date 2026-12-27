@@ -14,6 +14,8 @@ Built differently from the text below:
 - On a starter without an own copy the page (102.5) also installs: `POST /local-api/connect-to/install`, then the person's
   own foxsync serves a new page in a new tab.
 - The walkthrough page does not grey out an administrator's address yet; the local API refuses another one.
+- The pages do not show yet what the local API already says (`domain`, `punycode`, `admin`, `repair`, the code
+  `not_installed`), and the walkthrough does not name the server on every step.
 
 Until 0.12 foxsync is installed with a command in a terminal (`install.sh`, `install.ps1`). Now there are files to open
 and packages to roll out. There are many servers, and all serve the same signed files, so no file can contain an address.
@@ -37,14 +39,15 @@ Where the address comes from, first match wins:
 1. a computer that is connected: its own. Nothing below changes it, ever (only the steps of section 91 do);
 2. policy: `HKLM\Software\Policies\foxsync`, then `HKCU\Software\Policies\foxsync`, value `ServerUrl` (REG_SZ);
    Linux: `/etc/foxsync/server`, one line, made by the administrator (the package does not contain it);
-3. a confirmed `foxsync://` link;
-4. what the MSI was given: `HKLM\Software\foxsync`, `ServerUrl`;
+3. what the MSI was given: `HKLM\Software\foxsync`, `ServerUrl`;
+4. a confirmed `foxsync://` link;
 5. the installer's file name;
 6. typing it.
 
-An address from 2 cannot be edited on the connect page; the others are suggestions. If a link names another server than the
-policy, nothing happens and the page says why. All go through `api.ParseServer`, and the person always sees the address
-before anything is sent there. An unusable value counts as none, and doctor says so.
+2 and 3 are an administrator's: they always win, the person cannot type another one, and a link to another server is
+refused with both addresses shown. All go through `api.ParseServer` and have one spelling (`setup.Origin`: small letters,
+no final dot, no default port), so the same server never counts as two. Only where it is true does foxsync say that an
+administrator gave an address; otherwise it says where it comes from. An unusable value counts as none, and doctor says so.
 
 ### 102.2 Windows, one person
 
@@ -64,15 +67,24 @@ Read case-insensitively, up to the first character outside `a-z 0-9 . - _`, with
 letters (or `xn--`), so `example.org-1` is refused rather than guessed. Anything else means: no address, the field is empty.
 The name is a suggestion that the person confirms, never proof: anybody can rename a file.
 
-**The window** (native, no browser needed yet): "Install foxsync", the address in a field, "Your administrator or the website
-you downloaded this from gave you this address.", Install and Cancel, then a progress line. `DialogBoxIndirectParamW` through
+**The window** (native, no browser needed yet): "Install foxsync", the address, a note that says where it comes from,
+Install and Cancel, then a progress line. An address that nobody can change (administrator, link, connected computer) is
+text, broken into lines so that none of it is cut off; where nobody vouches for it (link, file name) the end of the host,
+which says whose it is, stands large below (`setup.Domain`: two labels, three for endings like `co.uk` and services that
+give names away; there is no full list of public endings), and `xn--` is pointed out. **After a link** the heading is
+"A website asks to connect this computer" and **Cancel is the default button**: Enter pressed for the browser's own
+question must not install. `DialogBoxIndirectParamW` through
 `golang.org/x/sys/windows`, no new dependency. After Install:
 
 1. fetch the manifest from that server, check signature and floor, download **both** programs, check size, sha256 and `MZ`
    (`release.InstallInto`, the same code as an update). The starter does not copy itself: one way for all starters, and
    the installed version is the one the server wants, however old the downloaded file is;
 2. PATH, Start menu link, then the *installed* `foxsync.exe install-service` and `install-desktop`, as `install.ps1` does;
-3. start the tray, open `gui --server <address>`. The approval, the key and the profiles are the existing pages.
+3. start the tray, open `gui --ask <host>`: the page shows the address once more and saves and contacts nothing before
+   Connect, so a server that approves a computer by itself leads nowhere without the person's yes. (An installed foxsync
+   older than 0.13 has no such question: it is opened without an address. In a terminal the person typed it, and `gui
+   --server` as before.) The approval, the key and the profiles are the existing pages. Started as administrator, setup
+   opens nothing, since everything it started would have those rights; it asks to start foxsync from the Start menu.
 
 | Found on the computer | What the window offers |
 |---|---|
@@ -81,7 +93,11 @@ you downloaded this from gave you this address.", Install and Cancel, then a pro
 | connected to the same server | "foxsync is installed." Open, or Repair |
 | connected to another server | "This computer is connected to A, not B. Nothing was changed." Open; Settings, Change address is where to do it |
 
-Repair is step 1 and 2 again; settings, keys and links stay. Setup never installs an older version than the one there. Running
+Repair is step 1 and 2 again; settings, keys and links stay, and what the person switched off (`uninstall-service`,
+`uninstall-desktop`) stays off. Setup never installs an older version than the one there: a program that does not say its
+version within 30 s is not replaced, and `foxsync.pair` counts too. A server's version older than the setup program itself
+is named first and needs a second press (terminal: a yes, or `--yes`). Two setups or updates take turns
+(`platform.LockDir`), and downloads left by a killed one are removed after a day. Running
 programs are handled as in an update (rename, restart). A second start while a window is open brings that window to the front.
 
 **No administrator rights.** Windows' guess that a program called "setup" needs them applies only to 32-bit programs without
@@ -98,8 +114,13 @@ computers managed by a company. The page says that too. We do nothing to the mar
 advice to switch protection off. The programs setup downloads carry no mark, like those of every update today.
 
 **Planted DLLs.** A program in Downloads looks for DLLs beside itself. Ours are loaded by `NewLazySystemDLL`, also in
-the tray library (looked up), except `kernel32.dll` in two places of `platform_windows.go`, which is loaded in every process
-already. Those two are changed too, and a test keeps `NewLazyDLL` and `LoadLibrary` out.
+the tray library (looked up), and a test keeps `NewLazyDLL` and `LoadLibrary` out. For the DLLs that Windows' own
+libraries load, the first thing in `main` is `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`. It covers loads by
+name and their dependencies ([SetDefaultDllDirectories](https://learn.microsoft.com/windows/win32/api/libloaderapi/nf-libloaderapi-setdefaultdlldirectories)).
+It does **not** cover the import table, which is loaded before `main` (ours names only `kernel32.dll`, a
+[known DLL](https://learn.microsoft.com/windows/win32/dlls/dynamic-link-library-search-order); a test holds that), nor a
+load with its own search flags or a full path. `check-windows.py --setup` puts copies of Windows' DLLs beside the setup
+file and reads which modules the window loaded (`scripts/windows/dllprobe.py`).
 
 ### 102.3 Windows, companies
 
@@ -115,7 +136,10 @@ action program, no service, no task, no Run key. It needs no restart.
 
 - **First use.** A person opens foxsync in the Start menu or presses "Connect this computer" in the web app. The starter sees
   the marker beside it. Has this person a foxsync in their own folder? Then it starts that one with the same arguments
-  (**handover**) and ends. If not, the window of 102.2 opens with the address filled in. Nothing starts at sign-in for people
+  (**handover**; on Linux it becomes that program, so signals reach it) and ends. **A starter that did not hand over, for
+  whatever reason (no copy, one that cannot be used or does not start, root), does only what installs or repairs**: its
+  page changes nothing else, and with a broken copy it offers the repair and says why. A link is answered by the starter
+  itself while the own copy is older than 0.13. If there is no copy, the window of 102.2 opens with the address filled in. Nothing starts at sign-in for people
   who never opened foxsync: they must sign in, be approved and get the key themselves anyway, and a program that installs
   itself at every sign-in is what antivirus programs look for. The link belongs in the company's own message or the invitation.
 - **Several people**: each has an own copy, an own task (`foxsync-<SID>`), own keys. About 40 MB each, twice that after an update (`.prev`).
@@ -204,6 +228,8 @@ arguments ([registering a URI scheme](https://learn.microsoft.com/previous-versi
 Registered as `"...\foxsyncw.exe" link "%1"` and `Exec=".../foxsync" link %u` with `MimeType=x-scheme-handler/foxsync`,
 `NoDisplay=true`. `link` takes **exactly one** argument, no flags, and does one thing: open the local page at the question. More
 arguments, or anything that does not match, opens the page with "This link is not a foxsync link", without repeating it.
+A link within 5 s of the last one is dropped, and only one page server is started at a time (`ui-start.lock`), so a website
+cannot pile up tabs or programs.
 A person's registration (`HKCU\Software\Classes`) wins over the MSI's
 ([HKEY_CLASSES_ROOT](https://learn.microsoft.com/windows/win32/sysinfo/hkey-classes-root-key)). It is written by `install-desktop`, and by
 the tray and the page when missing, like the Apps entry (section 89); uninstall removes it if it points to this program.
@@ -219,13 +245,19 @@ the tray and the page when missing, like the Apps entry (section 89); uninstall 
 walkthrough goes there by itself (`Onboarding.Follow`), so `link` must not use it. The page gets the address as a parameter
 (`/connect-to?server=...`), checks it again and calls the existing `setup/start`.
 
-What a hostile website can still do: make the browser ask whether to open foxsync, and after two more clicks have the person
-ask for approval at a wrong server. That server learns the computer's name, the address it comes from and its hardware hashes. It gets no
-login of another server, cannot install programs (signature, floor) and sees only encrypted profiles. It could imitate our
-website and ask for the recovery key, which the real web app never does; the question therefore shows the bare host, large, in
-ASCII (`xn--` stays visible).
+What a hostile website can still do: make the browser ask whether to open foxsync, and after that have the person press
+Connect for a wrong server. **A hostile server does not stop at "ask for approval": it can approve the computer by itself,
+so one Connect is a complete connection.** It learns the computer's name, the address it comes from and its hardware
+hashes, sees what the computer then uploads only encrypted, gets no login of another server and cannot install programs
+(signature, floor). The right server is refused afterwards until the address is changed (section 91). It could imitate our
+website and ask for the recovery key, which the real web app never does; so the question shows the host whole, in ASCII
+(`xn--` stays visible), and the pages are to stress its end and keep naming the server.
 
-A running foxsync needs nothing new: `EnsureServer` finds the running page. Repeated links replace the question in place.
+A running foxsync needs nothing new: `EnsureServer` finds the running page (a starter's page server and a person's own
+never serve for each other).
+
+For the release notes of 0.13: going back to 0.12 and uninstalling there leaves `foxsync-link.desktop` and its line in
+`mimeapps.list`; a link then does nothing that can be seen.
 
 ### 102.6 Server and pages
 

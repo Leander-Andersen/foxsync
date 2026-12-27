@@ -25,8 +25,8 @@ func TestTheLinkQuestionSavesAndContactsNothing(t *testing.T) {
 	defer stop()
 	srv.Opt.Policy = func() string { return "" }
 	for query, want := range map[string]connectView{
-		"?server=sync.example.org":            {State: "ask", Host: "sync.example.org"},
-		"?server=sync.example.org%3A8443":     {State: "ask", Host: "sync.example.org:8443"},
+		"?server=sync.example.org":            {State: "ask", Host: "sync.example.org", Domain: "example.org"},
+		"?server=sync.example.org%3A8443":     {State: "ask", Host: "sync.example.org:8443", Domain: "example.org"},
 		"?server=localhost":                   {State: "bad"},
 		"?server=user%40example.org":          {State: "bad"},
 		"?server=https%3A%2F%2Fa.example.org": {State: "bad"},

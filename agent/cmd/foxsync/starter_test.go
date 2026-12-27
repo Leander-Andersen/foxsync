@@ -16,8 +16,9 @@ import (
 
 func openedPages(t *testing.T) *[]string {
 	t.Helper()
-	old := openPage
-	t.Cleanup(func() { openPage = old })
+	old, pause := openPage, linkPause
+	linkPause = 0
+	t.Cleanup(func() { openPage, linkPause = old, pause })
 	var routes []string
 	openPage = func(_ context.Context, _ *state.State, route string, _ io.Writer) error {
 		routes = append(routes, route)

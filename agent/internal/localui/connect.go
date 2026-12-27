@@ -14,11 +14,16 @@ import (
 
 // connectView is what the page shows. State: ask (Connect <host>?), same (connected to it already), other (connected to
 // another server), policy (an administrator set another one), bad (not a foxsync link).
+// Without Admin nobody vouches for Host: the page says that a website asks (a link) and stresses Domain.
 type connectView struct {
-	State   string `json:"state"`
-	Host    string `json:"host,omitempty"`
-	Current string `json:"current,omitempty"` // the host this computer is connected to, or the policy's
-	Install bool   `json:"install"`           // foxsync is not installed for this person yet: Connect installs it
+	State    string `json:"state"`
+	Host     string `json:"host,omitempty"`
+	Current  string `json:"current,omitempty"`  // the host this computer is connected to, or the policy's
+	Install  bool   `json:"install"`            // foxsync is not installed for this person yet: Connect installs it
+	Domain   string `json:"domain,omitempty"`   // the end of Host that says whose it is
+	Punycode bool   `json:"punycode,omitempty"` // Host has parts in another alphabet (xn--)
+	Admin    bool   `json:"admin,omitempty"`    // Host is the address an administrator set
+	Repair   string `json:"repair,omitempty"`   // why Connect repairs the person's own foxsync
 }
 
 // host is how a server is shown: the bare host and port, in ASCII.
@@ -30,16 +35,17 @@ func host(origin string) string {
 	return u.Host
 }
 
+// policy is the address an administrator set, by policy or to the installer.
 func (s *Server) policy() string {
 	f := s.Opt.Policy
 	if f == nil {
-		f = setup.PolicyServer
+		f = setup.AdminServer
 	}
 	return setup.Origin(f())
 }
 
-// refusedByPolicy: an administrator set the server, and origin is another one.
-func (s *Server) refusedByPolicy(origin string) error {
+// refusedByAdmin: an administrator set the server, and origin is another one.
+func (s *Server) refusedByAdmin(origin string) error {
 	if p := s.policy(); p != "" && setup.Origin(origin) != p {
 		return bad("Your administrator set the server of this computer to %s. Nothing was changed.", host(p))
 	}
@@ -47,7 +53,7 @@ func (s *Server) refusedByPolicy(origin string) error {
 }
 
 func (s *Server) connectInfo(server string, badLink bool) (connectView, error) {
-	v := connectView{State: "bad", Install: s.Opt.InstallFor != nil}
+	v := connectView{State: "bad", Install: s.Opt.InstallFor != nil, Repair: s.Opt.Repair}
 	cfg, err := s.St.LoadConfig()
 	if err != nil {
 		return v, err
@@ -63,17 +69,24 @@ func (s *Server) connectInfo(server string, badLink bool) (connectView, error) {
 			return v, nil
 		}
 		want = o
-	case v.Install: // opened without a link: the address an administrator gave, or the field stays empty
-		want, _, _ = setup.Addresses{Policy: policy, MSI: setup.InstallerServer()}.Pick()
+	case v.Install: // opened without a link: the computer's own address, an administrator's, or an empty field
+		want, _, _ = setup.Addresses{Connected: cfg.Server, Policy: policy}.Pick()
+		if cfg.DeviceID == "" {
+			want = policy
+		}
 	default:
 		return v, nil
 	}
 	v.Host = host(want)
+	if v.Host != "" {
+		v.Domain, v.Punycode, v.Admin = setup.Domain(v.Host), setup.Punycode(v.Host), want == policy
+	}
+	connected := setup.Origin(cfg.Server)
 	switch {
 	case policy != "" && want != "" && want != policy:
 		v.State, v.Current = "policy", host(policy)
-	case cfg.DeviceID != "" && want != "" && cfg.Server != want:
-		v.State, v.Current = "other", host(cfg.Server)
+	case cfg.DeviceID != "" && want != "" && connected != want:
+		v.State, v.Current = "other", host(connected)
 	case cfg.DeviceID != "" && !v.Install:
 		v.State = "same"
 	default:
@@ -114,7 +127,7 @@ func (s *Server) connectRoutes(mux *http.ServeMux) {
 			s.fail(w, bad("Enter the address of your foxsync server, like sync.example.org."))
 			return
 		}
-		if err := s.refusedByPolicy(origin); err != nil {
+		if err := s.refusedByAdmin(origin); err != nil {
 			s.fail(w, err)
 			return
 		}
@@ -123,7 +136,7 @@ func (s *Server) connectRoutes(mux *http.ServeMux) {
 			s.fail(w, err)
 			return
 		}
-		if cfg.DeviceID != "" && cfg.Server != origin {
+		if cfg.DeviceID != "" && setup.Origin(cfg.Server) != origin {
 			s.fail(w, bad("This computer is connected to %s. Nothing was changed.", host(cfg.Server)))
 			return
 		}
