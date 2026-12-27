@@ -12,19 +12,39 @@ export interface VRow {
   state: VState;
 }
 
-// The overview's line when nothing needs attention: "in sync" only when no computer has changes waiting to apply
-// (waiting changes are no problem, they apply by themselves, but "nothing waiting" would then be untrue).
-export function calmLine(rows: VRow[][]): { title: string; text: string } {
-  if (rows.some((r) => r.some((x) => x.state === "pending")))
-    return { title: "No conflicts.", text: "Changes from another computer wait for a browser to close or for the next sync; they apply by themselves." };
-  return { title: "Everything is in sync.", text: "No conflicts, nothing waiting, every device checked in recently." };
+// The overview's line when nothing needs attention: "Everything is in sync." only when every card is fine.
+export function calmLine(levels: Level[]): { title: string; text: string } {
+  const ok = levels.filter((l) => l === "ok").length;
+  if (ok < levels.length) return { title: `${ok} of ${levels.length} ${levels.length === 1 ? "profile is" : "profiles are"} up to date.`, text: "The others are marked below." };
+  return { title: "Everything is in sync.", text: "No conflicts, and every computer has the latest changes." };
 }
 
-export function variantState(v: VariantInfo): VState {
+/** How old the list of latest versions may be that a computer's report was made from (engine.HeadMaxAge). */
+export const HEAD_AGE = 2 * 60_000;
+
+/**
+ * Whether another computer saved something after this computer last told the server how it stands. A computer that is
+ * switched off or paused keeps its old report ("nothing waiting"), which is then no longer true.
+ */
+export function isBehind(v: VariantInfo, deviceId: string, p: ProfileInfo): boolean {
+  const has = Math.max(v.last_push_at ?? 0, v.last_apply_at ?? 0);
+  return (["common", v.family] as const).some((l) => {
+    const li = p.layers[l];
+    if (!li?.head || !li.last_commit_at || !li.last_commit_device_id || li.last_commit_device_id === deviceId) return false;
+    if (li.last_commit_at > v.reported_at) return true;
+    // saved shortly before the report: it may have been made without knowing about it, unless the computer has
+    // applied or uploaded since
+    return li.last_commit_at > v.reported_at - HEAD_AGE && has < li.last_commit_at;
+  });
+}
+
+/** `of` adds what the computer itself cannot report: that others saved something since (see isBehind). */
+export function variantState(v: VariantInfo, of?: { device: string; profile: ProfileInfo }): VState {
   if (v.conflicts > 0) return "conflict";
   if (v.guard?.flagged) return "guard";
-  if (v.pending_remote) return "pending";
-  if (!v.last_push_at) return "never";
+  // neither uploaded nor applied: a computer that only took over what was there has applied, and is not "never"
+  if (!v.last_push_at && !v.last_apply_at) return "never";
+  if (v.pending_remote || (of && isBehind(v, of.device, of.profile))) return "pending";
   if (v.in_use) return "open";
   return "synced";
 }
@@ -45,15 +65,15 @@ export function stateInfo(v: VariantInfo, state: VState): StateInfo {
     case "guard":
       return { level: "bad", label: "Opened in the wrong browser", tip: "This profile was last opened by the other browser than the one it is linked to. foxsync restores the browser-specific files when that browser closes." };
     case "pending":
-      return v.in_use
-        ? { level: "warn", label: "Waiting for browser to close", tip: "Changes from another computer are ready. They are applied as soon as the browser using this profile is closed." }
-        : { level: "warn", label: "Changes waiting to apply", tip: "Changes from another computer are ready and are applied on the next sync of this computer." };
+      if (v.pending_remote && v.in_use)
+        return { level: "info", label: "Waiting for browser to close", tip: "Changes from another computer are ready. They are applied as soon as the browser using this profile is closed." };
+      return { level: "info", label: "Waiting for the latest changes", tip: "It gets them by itself when this computer is on and syncing." };
     case "never":
-      return { level: "warn", label: "Not uploaded yet", tip: "This computer has not uploaded this profile yet. It does so on its next sync." };
+      return { level: "info", label: "Waiting for its first sync", tip: "It happens by itself when that computer is on." };
     case "open":
       return { level: "info", label: "Browser open", tip: "The browser is running with this profile. foxsync uploads on a timer and does a final sync when the browser closes." };
     default:
-      return { level: "ok", label: "In sync", tip: "This computer has uploaded its latest changes and has applied everything from the other computers." };
+      return { level: "ok", label: "Up to date", tip: "This computer has everything the other computers saved." };
   }
 }
 
@@ -63,8 +83,9 @@ export function liveDevices(ov: Overview): DeviceInfo[] {
 
 export function variantRows(ov: Overview, pid: string): VRow[] {
   const rows: VRow[] = [];
+  const profile = ov.profiles.find((p) => p.id === pid);
   for (const d of liveDevices(ov)) {
-    for (const v of d.variants) if (v.profile_id === pid) rows.push({ device: d, v, state: variantState(v) });
+    for (const v of d.variants) if (v.profile_id === pid) rows.push({ device: d, v, state: variantState(v, profile && { device: d.id, profile }) });
   }
   const rank = (f: string) => (f === "firefox" ? 0 : 1);
   rows.sort((a, b) => rank(a.v.family) - rank(b.v.family) || a.device.name.localeCompare(b.device.name));
@@ -78,22 +99,39 @@ export function missingKeys(ov: Overview, d: DeviceInfo): string[] {
   return all.filter((k) => !have.has(k));
 }
 
-export type Level = "ok" | "warn" | "bad";
+/** "info": waiting for a computer to catch up, which happens by itself: not up to date, and nothing to do. */
+export type Level = "ok" | "info" | "warn" | "bad";
 export interface Health {
   level: Level;
   label: string;
   tip: string;
 }
 
+export const UP_TO_DATE: Health = { level: "ok", label: "Up to date", tip: "Every computer that has this profile has the latest changes." };
+
 export function health(rows: VRow[], p: ProfileInfo): Health {
   if (rows.some((r) => r.state === "conflict")) return { level: "bad", label: "Conflicts to review", tip: "At least one computer reports conflicts: both sides changed the same thing." };
   if (rows.some((r) => r.state === "guard")) return { level: "bad", label: "Opened in the wrong browser", tip: "A computer opened this profile in the other browser than the one it is linked to." };
-  if (rows.some((r) => r.state === "pending")) return { level: "warn", label: "Changes waiting to apply", tip: "Changes from another computer are ready and wait for the next sync or for a browser to close." };
   const never = Object.values(p.layers).every((l) => !l.head);
   if (never) return { level: "warn", label: "Nothing uploaded yet", tip: "No computer has uploaded this profile to the server yet." };
-  if (rows.length === 0) return { level: "warn", label: "No computer reports it", tip: "The profile exists on the server but no computer has reported having it linked. Computers report after their next sync." };
-  if (rows.some((r) => r.state === "never")) return { level: "warn", label: "A computer has not uploaded yet", tip: "At least one computer has this profile linked but has not uploaded it yet." };
-  return { level: "ok", label: "In sync", tip: "Every computer that has this profile has uploaded and applied the latest changes." };
+  if (rows.length === 0) return { level: "warn", label: "No computer syncs it", tip: "No computer has this profile. A computer reports it after its next sync." };
+  return waiting(rows) ?? UP_TO_DATE;
+}
+
+/** The computers that have not caught up, in one label. Null when every one has. */
+export function waiting(rows: VRow[]): Health | null {
+  const late = rows.filter((r) => r.state === "pending" || r.state === "never");
+  if (!late.length) return null;
+  const names = [...new Map(late.map((r) => [r.device.id, r.device.name])).values()];
+  const who = names.length === 1 ? names[0]! : `${names.length} computers`;
+  const first = late.every((r) => r.state === "never");
+  return {
+    level: "info",
+    label: first ? `Waiting for ${names.length === 1 ? who + "'s" : who + ": their"} first sync` : `Waiting for ${who}`,
+    tip: first
+      ? "It happens by itself when that computer is on."
+      : `${names.join(", ")} ${names.length === 1 ? "does" : "do"} not have the latest changes yet. It happens by itself when ${names.length === 1 ? "that computer is" : "they are"} on, with the browser closed.`,
+  };
 }
 
 /** What the overview knows about a profile beyond its rows. */
@@ -165,8 +203,9 @@ export function cardStates(rows: VRow[], p: ProfileInfo, ctx: CardContext = {}):
   const h = health(rows, p);
   // conflicts and the wrong browser are counted above
   if (h.level === "warn" && !ctx.unlinked) warn.push(h);
-  const out = [...bad, ...warn];
-  return out.length ? out : [{ level: "ok", label: "In sync", tip: "Every computer that has this profile has uploaded and applied the latest changes." }];
+  const late = h.level === "warn" || ctx.unlinked ? null : waiting(rows);
+  const out = [...bad, ...warn, ...(late ? [late] : [])];
+  return out.length ? out : [UP_TO_DATE];
 }
 
 /** The one worst state over all computers of a profile. */
@@ -224,22 +263,22 @@ export function problems(ov: Overview, awaitingKeyIds?: Set<string>, now = Date.
       out.push({
         id: `k:${d.id}`,
         level: "warn",
-        title: none ? `${d.name} is approved but has no encryption key yet` : `${d.name} is missing ${miss.length} of the account's ${(ov.account?.key_ids.length ?? 0) === 1 ? "1 encryption key" : (ov.account?.key_ids.length ?? 0) + " encryption keys"}`,
+        title: none ? `${d.name} is connected but has no encryption key yet` : `${d.name} is missing ${miss.length} of the account's ${(ov.account?.key_ids.length ?? 0) === 1 ? "1 encryption key" : (ov.account?.key_ids.length ?? 0) + " encryption keys"}`,
         detail: none
-          ? "It cannot read or upload anything until an already unlocked device shares the key, or you enter the recovery key in the foxsync app on it (Account, Enter recovery key). If it synced this account before, look for Keys waiting for a check on the Account page."
-          : "Profiles encrypted with the missing key are skipped on this device until an unlocked device shares it.",
+          ? "It cannot sync anything until a computer that has the key shares it, or you enter the recovery key in foxsync on it (Account, Enter recovery key). If it synced this account before, look for Keys waiting for a check on the Account page."
+          : "Profiles encrypted with the missing key are skipped on that computer until one that has the key shares it.",
         href: "#/devices",
-        action: "Devices",
+        action: "Computers",
       });
     }
     if (d.last_seen_at && now - d.last_seen_at > STALE_DAYS * DAY)
       out.push({
         id: `s:${d.id}`,
         level: "warn",
-        title: `${d.name} has not been seen for ${Math.floor((now - d.last_seen_at) / DAY)} days`,
-        detail: "If it is gone for good, revoke it so its token stops working.",
-        href: "#/devices",
-        action: "Devices",
+        title: `Do you still use ${d.name}?`,
+        detail: `It has been away for ${Math.floor((now - d.last_seen_at) / DAY)} days. If it is gone for good or stolen, remove it.`,
+        href: `#/devices/${encodeURIComponent(d.id)}`,
+        action: "Remove it",
       });
   }
   for (const l of ov.local ?? []) {
@@ -291,7 +330,7 @@ export function problems(ov: Overview, awaitingKeyIds?: Set<string>, now = Date.
       id: "needkey",
       level: "warn",
       title: `${needs.length === 1 ? "1 profile needs" : needs.length + " profiles need"} a key this computer does not have`,
-      detail: `${needs.map((n) => n.name).join(", ")}. They are skipped here until an unlocked device shares the key (Devices, Share key) or you enter its recovery key.`,
+      detail: `${needs.map((n) => n.name).join(", ")}. They are skipped here until a computer that has the key shares it (Computers, Share key) or you enter the recovery key.`,
       href: "#/account?enter=key",
       action: "Enter recovery key",
     });
@@ -314,7 +353,7 @@ function enrollProblem(e: Enrollment): Problem {
 
 /** How many live profiles are not simply "in sync" (conflicts, waiting changes, never uploaded...). Drives the tab title. */
 export function attentionCount(ov: Overview): number {
-  return ov.profiles.filter((p) => !p.deleted_at && health(variantRows(ov, p.id), p).level !== "ok").length;
+  return ov.profiles.filter((p) => !p.deleted_at && ["warn", "bad"].includes(health(variantRows(ov, p.id), p).level)).length;
 }
 
 /** The browser tab title: "(2) foxsync" while profiles need attention, plain "foxsync" otherwise. */
@@ -329,7 +368,7 @@ export function lastSync(rows: VRow[]): number | null {
 }
 
 export type SortKey = "name" | "sync" | "status";
-const LEVEL_RANK = { bad: 0, warn: 1, ok: 2 } as const;
+const LEVEL_RANK = { bad: 0, warn: 1, info: 2, ok: 3 } as const;
 /** Name: A to Z. Last sync: newest first, never last. Status: problems first, then by name. */
 export function sortProfiles<T extends { p: ProfileInfo; rows: VRow[]; level?: Level }>(list: T[], by: SortKey): T[] {
   const byName = (a: T, b: T) => a.p.name.localeCompare(b.p.name, undefined, { sensitivity: "base" });

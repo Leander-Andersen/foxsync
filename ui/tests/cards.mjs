@@ -117,7 +117,7 @@ for (const width of [1280, 360]) {
     await card(p, "Work").waitFor();
     await shot(p, `twelve-${width}`);
     const line = await card(p, "Private").innerText();
-    if (!line.includes("Conflict on 1 computer") || !line.includes("1 computer away for 21 days") || line.includes("In sync")) throw new Error(line);
+    if (!line.includes("Conflict on 1 computer") || !line.includes("1 computer away for 21 days") || line.includes("Up to date")) throw new Error(line);
     if (!/5 computers/.test(line)) throw new Error(line);
     const c = await cut(p);
     if (c.length) throw new Error("cut: " + c);
@@ -138,7 +138,7 @@ for (const width of [1280, 360]) {
     const p = await open(account({ profiles: 4, computers: 3, away: [2] }), { width });
     const c = card(p, "Work");
     const t = await c.innerText();
-    if (!t.includes("In sync") || !t.includes("1 computer away for 21 days") || (await c.locator(".pflag").count())) throw new Error(t);
+    if (!t.includes("Up to date") || !t.includes("1 computer away for 21 days") || (await c.locator(".pflag").count())) throw new Error(t);
     await shot(p, `away-only-${width}`);
     await toggle(p, "Work").click();
     await c.getByText("Not seen for 21 days").waitFor();
@@ -161,7 +161,7 @@ for (const width of [1280, 360]) {
     await card(p, "Work").locator(".pflag.warn", { hasText: "No computer seen for 21 days" }).waitFor();
     await shot(p, `all-away-${width}`);
     const t = await card(p, "Work").innerText();
-    return !t.includes("In sync") && (await card(p, "Work").locator(".paway").count()) === 0 && !(await sideways(p));
+    return !t.includes("Up to date") && (await card(p, "Work").locator(".paway").count()) === 0 && !(await sideways(p));
   });
   if (width === 360)
     await step("360 px: a state under the name starts where the name does", async () => {
@@ -252,7 +252,7 @@ await step("a paused account is not called in sync", async () => {
   const q = await open(account({ profiles: 2, paused: true }), { width: 360 });
   await card(q, "Work").getByText("Paused", { exact: true }).waitFor();
   await shot(q, "paused-360");
-  return !(await card(q, "Work").innerText()).includes("In sync");
+  return !(await card(q, "Work").innerText()).includes("Up to date");
 });
 await step("full storage is said above the closed cards, with a way to the usage", async () => {
   const q = await open(account({ profiles: 2, used: 1_000_000_000 }), { width: 360 });

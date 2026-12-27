@@ -741,6 +741,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"device_id":      cfg.DeviceID,
 		"device_name":    cfg.DeviceName,
 		"daemon_running": daemon,
+		// when the background sync last asked the server for the account's settings, which it does every few seconds
+		// while it runs: how long it has been gone
+		"daemon_seen_at": s.St.LoadSyncSettings().FetchedAt,
 		"service_optout": service.OptOut(s.St.Env, "service"),
 		"policy":         map[string]any{"version": pol.Version, "excluded": excluded, "retention": pol.Retention},
 		"linked":         len(cfg.Mappings),
