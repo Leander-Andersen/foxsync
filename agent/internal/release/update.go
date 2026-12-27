@@ -186,14 +186,21 @@ func (u *Updater) pairBroken(version string) bool {
 	if err != nil {
 		return false
 	}
-	dir := filepath.Dir(e)
+	return u.pairBrokenAt(e, version)
+}
+
+func (u *Updater) pairBrokenAt(exe, version string) bool {
+	if companionOf(u.fileName()) == "" {
+		return false
+	}
+	dir := filepath.Dir(exe)
 	if pairMarkerDiffers(dir, version) {
 		return true
 	}
 	if !u.Restore {
 		return false // only the user puts back what an antivirus program may have removed
 	}
-	_, err = os.Stat(filepath.Join(dir, platform.GUIName))
+	_, err := os.Stat(filepath.Join(dir, platform.GUIName))
 	return errors.Is(err, os.ErrNotExist)
 }
 
@@ -277,36 +284,42 @@ func (u *Updater) Apply(ctx context.Context, m *Manifest, allowDowngrade bool) (
 			return res, nil
 		}
 	}
+	exe, err := u.exe()
+	if err != nil {
+		return res, err
+	}
+	return res, u.place(ctx, m, exe, res)
+}
+
+// place downloads the release files of m and puts them in place as exe (and, on Windows, the window-less program beside
+// it). Everything is checked before anything is replaced. exe need not exist yet.
+func (u *Updater) place(ctx context.Context, m *Manifest, exe string, res *Result) error {
 	name := u.fileName()
 	if _, ok := m.Files[name]; !ok {
-		return res, fmt.Errorf("%w (%s)", ErrNoFile, name)
+		return fmt.Errorf("%w (%s)", ErrNoFile, name)
 	}
 	cname := companionOf(name)
 	if cname != "" {
 		if _, ok := m.Files[cname]; !ok {
-			return res, fmt.Errorf("%w (%s)", ErrNoFile, cname)
+			return fmt.Errorf("%w (%s)", ErrNoFile, cname)
 		}
-	}
-	exe, err := u.exe()
-	if err != nil {
-		return res, err
 	}
 	dir := filepath.Dir(exe)
 	// Everything is downloaded and verified (size, sha256, magic) before anything on disk is touched, so a failed
 	// or interrupted download changes nothing.
 	tmpName, err := u.fetchFile(ctx, m, name, dir)
 	if err != nil {
-		return res, err
+		return err
 	}
 	defer func() { _ = os.Remove(tmpName) }() // no-op after a successful rename
 	if cname == "" {
 		// u.raiseFloor runs before the new binary is in place: a crash in between must not lose the floor
 		prev, err := swapIn(tmpName, exe, func() { u.raiseFloor(m.MinVersion) })
 		if err != nil {
-			return res, err
+			return err
 		}
 		res.Updated, res.Prev = true, prev
-		return res, nil
+		return nil
 	}
 	// Windows: two programs from the same signed manifest. The window-less one is swapped first (it is what the logon
 	// task starts), then the console one. If the second swap fails the first is put back, so a failure leaves the old
@@ -314,32 +327,32 @@ func (u *Updater) Apply(ctx context.Context, m *Manifest, allowDowngrade bool) (
 	// from signed releases, and the next update run sees foxsync.exe still old and repeats the whole update.
 	ctmp, err := u.fetchFile(ctx, m, cname, dir)
 	if err != nil {
-		return res, err
+		return err
 	}
 	defer func() { _ = os.Remove(ctmp) }()
 	cexe := filepath.Join(dir, platform.GUIName)
 	writePairMarker(dir, "updating") // a crash from here on leaves a marker that makes the next run repair the pair
 	cprev, err := swapIn(ctmp, cexe, func() { u.raiseFloor(m.MinVersion) })
 	if err != nil {
-		return res, err
+		return err
 	}
 	prev, err := swapIn(tmpName, exe, func() {})
 	if err != nil {
 		if rerr := undoSwap(cprev, cexe, restorePrev); rerr != nil {
-			return res, fmt.Errorf("%w (and the window-less program could not be put back: %v)", err, rerr)
+			return fmt.Errorf("%w (and the window-less program could not be put back: %v)", err, rerr)
 		}
-		return res, err
+		return err
 	}
 	writePairMarker(dir, m.Version)
 	cleanOld(dir)
 	res.Prev = prev
-	if u.pairBroken(m.Version) {
+	if u.pairBrokenAt(exe, m.Version) {
 		// the marker could not be written or a program is gone again (antivirus): reporting "updated" would restart the
 		// daemon into the same repair, forever; as an error it is retried at the next regular check
-		return res, blocked{fmt.Errorf("both programs were installed, but the install of %s does not hold (%s or %s missing or not writable; antivirus software may have removed a program)", m.Version, pairMarkerName, platform.GUIName)}
+		return blocked{fmt.Errorf("both programs were installed, but the install of %s does not hold (%s or %s missing or not writable; antivirus software may have removed a program)", m.Version, pairMarkerName, platform.GUIName)}
 	}
 	res.Updated = true
-	return res, nil
+	return nil
 }
 
 // blocked marks a failure that looks like something removed a program (diagnostics reports it as such).
