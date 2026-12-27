@@ -458,7 +458,7 @@ export function AccountDetail({ id }: { id: string }) {
         </FoldCard>
 
         <FoldCard id="group" title="Backup group" fact={a.backup_group?.name ?? "none"}>
-          <p>{a.backup_group ? <>This account is in the group <a href={"#/admin/backup/groups?g=" + a.backup_group.id}>{a.backup_group.name}</a>.</> : "This account is in no group: it follows its own values, else the default settings."}</p>
+          <p>{a.backup_group ? <>This account is in the group <a href={"#/admin/backup/groups?g=" + a.backup_group.id}>{a.backup_group.name}</a>.</> : "This account is in no group: it follows its own settings, else the default settings."}</p>
           <button type="button" class="btn" onClick={() => setDlg("group")}>
             Change…
           </button>
@@ -536,7 +536,7 @@ export function AccountDetail({ id }: { id: string }) {
       )}
       {detach && (
         <ConfirmDialog
-          title={`Detach ${detach}?`}
+          title={`Remove ${detach}?`}
           confirmLabel="Remove address"
           hold="Hold to remove the address"
           danger
@@ -544,7 +544,7 @@ export function AccountDetail({ id }: { id: string }) {
           onConfirm={async () => {
             const r = await adm().detachEmail(a.id, detach);
             setStillAdmin(r.still_admin ? { account: a.id, email: detach } : null);
-            toast(`${detach} detached.${r.login_list ? " " + DETACHED[r.login_list] : ""}`);
+            toast(`${detach} removed.${r.login_list ? " " + DETACHED[r.login_list] : ""}`);
             q.reload();
           }}
         >

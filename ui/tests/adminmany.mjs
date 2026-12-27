@@ -184,9 +184,9 @@ for (const width of [360, 768, 1280]) {
     await page.getByLabel("Search email").fill("number69@");
     await settled();
     must((await rows("Sign-up requests").count()) === 1, "search");
-    await page.getByRole("button", { name: /Attach to existing/ }).click();
+    await page.getByRole("button", { name: /Add to existing/ }).click();
     const d = page.getByRole("dialog");
-    must(await d.getByRole("button", { name: "Attach email" }).isDisabled(), "attach enabled without an account");
+    must(await d.getByRole("button", { name: "Add to existing account" }).isDisabled(), "attach enabled without an account");
     await d.getByLabel("Find an account").fill("Kari");
     await settled();
     await d.locator(".picker-results button", { hasText: "Kari" }).first().waitFor();

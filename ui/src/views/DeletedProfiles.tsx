@@ -66,7 +66,7 @@ export function DeletedProfiles({ ov, alone = false }: { ov: Overview; alone?: b
           </div>
         ))}
         <p class="muted small">
-          A deleted profile is kept for 30 days and counts towards your storage until then. After the day shown it is removed for good and cannot be brought back. Delete now removes it at once; its files disappear from the server within two days. Undoing does not link computers again.
+          A deleted profile is kept for 30 days and counts towards your storage until then. After the day shown it is removed for good and cannot be brought back. Delete now removes it at once; its files disappear from the server within two days. Undoing does not sync computers again.
           {isLocal() && " Only you can undo it or remove it, signed in on the website; a computer cannot."}
         </p>
         </div>

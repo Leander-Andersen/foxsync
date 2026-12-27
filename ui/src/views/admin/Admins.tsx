@@ -36,7 +36,7 @@ export function Admins() {
           <table class="t stackable" aria-label="Admins">
             <thead>
               <tr>
-                <th class="col-mail">Email</th>
+                <th class="col-mail">Email address</th>
                 <th>Added</th>
                 <th>Kind</th>
                 <th />
@@ -45,7 +45,7 @@ export function Admins() {
             <tbody>
               {q.data.map((x) => (
                 <tr key={x.email}>
-                  <td data-label="Email">
+                  <td data-label="Email address">
                     <strong>
                       <Email value={x.email} />
                     </strong>

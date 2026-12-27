@@ -157,9 +157,9 @@ await step("the waiting step says how long the code is valid, as the server does
 await step("Connect again, denied: Go back returns to the key step", async () => {
   await p.getByTestId("wrong-account").click();
   await deny(await code(p));
-  await heading(p, "The request was denied");
+  await heading(p, "The request was refused");
   await p.reload();
-  await heading(p, "The request was denied");
+  await heading(p, "The request was refused");
   await p.getByTestId("go-back").click();
   await p.getByTestId("choice-recovery").waitFor();
 });

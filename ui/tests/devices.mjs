@@ -75,7 +75,7 @@ for (const width of [1280, 360]) {
   const page = await open(width);
   await step(`${width}px: the list of many computers, 50 at a time`, async () => {
     await go(page, "admin/devices");
-    const table = page.getByRole("table", { name: "Devices" });
+    const table = page.getByRole("table", { name: "Computers" });
     await table.waitFor();
     const counts = await page.getByTestId("device-counts").innerText();
     if (!/^6\d\d computers\./.test(counts)) return counts;
@@ -91,7 +91,7 @@ for (const width of [1280, 360]) {
     await page.getByRole("combobox", { name: "State" }).selectOption("connected");
     await page.waitForFunction(() => location.hash.includes("state=connected"));
     await page.reload();
-    await page.getByRole("table", { name: "Devices" }).waitFor();
+    await page.getByRole("table", { name: "Computers" }).waitFor();
     if ((await page.getByRole("searchbox").inputValue()) !== "bob") return "the search was lost on reload";
     return sideways(page);
   });
@@ -171,7 +171,7 @@ for (const width of [1280, 360]) {
     await shot(page, "blocked", width);
     const wrong = await sideways(page);
     await go(page, "admin/devices?state=blocked");
-    await page.getByRole("table", { name: "Devices" }).waitFor();
+    await page.getByRole("table", { name: "Computers" }).waitFor();
     await shot(page, "blocked-list", width, false);
     return wrong || sideways(page);
   });

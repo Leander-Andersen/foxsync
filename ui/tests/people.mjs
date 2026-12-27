@@ -175,7 +175,7 @@ for (const [w, width] of WIDTHS.entries()) {
     const t = page.getByTestId("fold-emails").locator(".ptoggle");
     await t.focus();
     await page.keyboard.press("Enter");
-    await page.getByLabel("Email to attach").waitFor();
+    await page.getByLabel("Email address to add").waitFor();
     must((await t.getAttribute("aria-expanded")) === "true", "not said to be open");
   });
 
@@ -297,13 +297,13 @@ for (const [w, width] of WIDTHS.entries()) {
   await step(`${width}: revoking one's own computer from the person's page asks for a tick first`, async () => {
     await open("accounts/" + acc(298));
     const card = await fold("computers");
-    await card.getByRole("button", { name: "Revoke…" }).click();
+    await card.getByRole("button", { name: "Remove…" }).click();
     const dlg = page.getByRole("dialog");
     await dlg.getByText("This is a computer of your own account.").waitFor();
-    must(await dlg.getByRole("button", { name: "Hold to revoke" }).isDisabled(), "can be held without the tick");
+    must(await dlg.getByRole("button", { name: "Hold to remove" }).isDisabled(), "can be held without the tick");
     await shot("revoke-own");
     await dlg.getByRole("checkbox").check();
-    must(await dlg.getByRole("button", { name: "Hold to revoke" }).isEnabled(), "still grey with the tick");
+    must(await dlg.getByRole("button", { name: "Hold to remove" }).isEnabled(), "still grey with the tick");
     await dlg.getByRole("button", { name: "Cancel" }).click();
   });
   await step(`${width}: the backup pages read as sentences`, async () => {

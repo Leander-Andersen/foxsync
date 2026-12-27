@@ -148,7 +148,7 @@ await post("admins", { email: BEFORE });
 await step("360px: detaching an administrator's address says that it stays one, and where to change that", async () => {
   const p = pages[0][1];
   await open(p, "accounts/" + alex);
-  await p.getByTestId("fold-emails").locator("li", { hasText: BEFORE }).getByRole("button", { name: "Detach…" }).click();
+  await p.getByTestId("fold-emails").locator("li", { hasText: BEFORE }).getByRole("button", { name: "Remove…" }).click();
   await held(p.getByRole("button", { name: "Hold to remove the address" }));
   await sees(p, BEFORE + " is still an administrator");
   const href = await p.getByTestId("still-admin").getByRole("link", { name: "Admins" }).getAttribute("href");

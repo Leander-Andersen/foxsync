@@ -66,7 +66,7 @@ export function Signups() {
             <table class="t signups" aria-label="Sign-up requests">
               <thead>
                 <tr>
-                  <th>Email</th>
+                  <th>Email address</th>
                   {/* every waiting request is "pending": the column would say nothing */}
                   {status !== "pending" && <th>Status</th>}
                   <th />
@@ -75,7 +75,7 @@ export function Signups() {
               <tbody>
                 {rows.map((s) => (
                   <tr key={s.email}>
-                    <td data-label="Email">
+                    <td data-label="Email address">
                       <strong>
                         <Email value={s.email} />
                       </strong>

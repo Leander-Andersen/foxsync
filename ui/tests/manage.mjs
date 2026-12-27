@@ -158,7 +158,7 @@ await step("Unlink is a visible button on each linked local profile; it asks, na
   await a.locator('[data-testid="unlink"]').last().click();
   await a.getByText("stops syncing with").waitFor();
   await snap(a, "a6-unlink-dialog");
-  await a.getByRole("button", { name: "Unlink", exact: true }).click();
+  await a.getByRole("button", { name: "Stop syncing", exact: true }).click();
   await a.waitForFunction(() => document.querySelectorAll('[data-testid="unlink"]').length === 1);
   const j = JSON.parse(await cli("profiles", "--json"));
   return !j.some((p) => p.family === "waterfox" && p.logical_name === "Main profile");
@@ -170,7 +170,7 @@ await step("Link a local profile to this synced profile brings the Waterfox prof
   const opts = await sel.locator("option").allInnerTexts();
   await sel.selectOption({ label: opts.find((o) => o.startsWith("Waterfox")) });
   await snap(a, "a7-link-existing");
-  await a.locator("dialog[open]").getByRole("button", { name: "Link", exact: true }).click();
+  await a.locator("dialog[open]").getByRole("button", { name: "Sync", exact: true }).click();
   await a.waitForFunction(() => document.querySelectorAll('[data-testid="unlink"]').length === 2);
   return true;
 });
@@ -300,14 +300,14 @@ await step("an empty profile can be linked: the dialog only offers a synced prof
   await cli("profile", "create", "--family", "firefox", "--name", "GUI empty2");
   await a.getByTestId("refresh").first().click();
   const row = a.locator("tr", { hasText: "GUI empty2" });
-  await row.getByRole("button", { name: "Link…" }).click();
+  await row.getByRole("button", { name: "Sync…" }).click();
   const dlg = a.locator("dialog[open]");
   await dlg.getByTestId("empty-link-note").waitFor();
   const note = await dlg.getByTestId("empty-link-note").innerText();
   const radios = await dlg.locator('input[type="radio"]').count();
   await snap(a, "b3-link-empty");
-  await dlg.getByRole("button", { name: "Link", exact: true }).click();
-  await a.getByText(/filled from the synced profile and linked/).waitFor();
+  await dlg.getByRole("button", { name: "Sync", exact: true }).click();
+  await a.getByText(/filled from the synced profile and is synced/).waitFor();
   const j = JSON.parse(await cli("profiles", "--json")).find((p) => p.name === "GUI empty2");
   await snap(a, "b4-linked-empty");
   return radios === 0 && /will be filled with the shared part of/.test(note) && !!j.logical_id && fs.existsSync(path.join(j.path, "user.js"));

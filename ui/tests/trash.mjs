@@ -60,7 +60,7 @@ await step("the Trash section lists the three trashed folders with browser and s
   await snap("trash-list");
   const rows = await t.locator("tbody tr").count();
   const txt = await t.innerText();
-  return rows === 3 && /Firefox/.test(txt) && /\d+(\.\d)? (B|KiB)/.test(txt) && /Was linked to/.test(txt);
+  return rows === 3 && /Firefox/.test(txt) && /\d+(\.\d)? (B|KiB)/.test(txt) && /Was synced with/.test(txt);
 });
 
 await step("Delete permanently opens an in-page dialog; Cancel keeps the folder", async () => {

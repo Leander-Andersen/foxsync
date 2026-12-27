@@ -205,7 +205,7 @@ export function Invites({ sub }: { sub?: string }) {
               <table class="t stackable" aria-label="Invitations">
                 <thead>
                   <tr>
-                    <th class="col-mail">Email</th>
+                    <th class="col-mail">Email address</th>
                     <th>Name</th>
                     <th>State</th>
                     <th>Invited</th>
@@ -233,7 +233,7 @@ function Row({ i, mailReady, onResend, onWithdraw }: { i: InviteRow; mailReady: 
   const resend = i.state === "failed" ? "Try again" : i.state === "no_mail" ? "Send mail" : i.state === "waiting" ? null : "Send again";
   return (
     <tr data-testid="invite-row">
-      <td data-label="Email">
+      <td data-label="Email address">
         <Email value={i.email} />
         {i.alias && (
           <div class="muted small">
