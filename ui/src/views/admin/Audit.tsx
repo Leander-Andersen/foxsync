@@ -58,7 +58,7 @@ export function Audit() {
   const pick = (v: { person?: string; account?: string }) => setF({ person: v.person ?? "", account: v.account ?? "" });
   return (
     <>
-      <PageHead title="Audit log" sub="Every admin action and enrollment decision, newest first.">
+      <PageHead title="Audit log" sub="What happened on this server, and who did it.">
         <button class="btn" onClick={list.reload} disabled={list.loading}>
           {list.loading && <Spinner label="Loading" />} Refresh
         </button>
@@ -114,7 +114,7 @@ export function Audit() {
       {!rows && !list.error && <Loading what="Loading the log…" />}
       {rows && rows.length === 0 && !list.loading && !list.error && (
         <Empty title={filtered ? "No line matches" : "Nothing in the last 90 days"}>
-          <p>{f.range === "all" ? "Remove a filter, or search for fewer words." : "Remove a filter, or look further back with Show all time."}</p>
+          <p>{filtered ? (f.range === "all" ? "Remove a filter, or search for fewer words." : "Remove a filter, or look further back with Show all time.") : f.range === "all" ? "Nothing has happened yet." : "Look further back with Show all time."}</p>
         </Empty>
       )}
       {rows && rows.length > 0 && (
@@ -205,22 +205,24 @@ function ActionFilter({ list, chosen, onChange }: { list: AuditActions; chosen: 
           const inArea = list.actions.filter((a) => a.area === area.id);
           const n = inArea.filter((a) => set.has(a.action)).length;
           return (
-            <fieldset key={area.id}>
-              <legend>
-                <label>
-                  <input type="checkbox" checked={n > 0 && n === inArea.length} ref={(el) => {
-                    if (el) el.indeterminate = n > 0 && n < inArea.length;
-                  }} onChange={(e) => change(inArea.map((a) => a.action), (e.target as HTMLInputElement).checked)} />
-                  {area.label}
-                </label>
-              </legend>
+            // closed: some fifty boxes are a wall, six lines are not
+            <details key={area.id} class="actionarea">
+              <summary>
+                {area.label} ({inArea.length}){n > 0 && <strong> · {n} chosen</strong>}
+              </summary>
+              <label>
+                <input type="checkbox" checked={n > 0 && n === inArea.length} ref={(el) => {
+                  if (el) el.indeterminate = n > 0 && n < inArea.length;
+                }} onChange={(e) => change(inArea.map((a) => a.action), (e.target as HTMLInputElement).checked)} />
+                All of {area.label}
+              </label>
               {inArea.map((a) => (
                 <label key={a.action}>
                   <input type="checkbox" checked={set.has(a.action)} onChange={(e) => change([a.action], (e.target as HTMLInputElement).checked)} />
                   {a.label}
                 </label>
               ))}
-            </fieldset>
+            </details>
           );
         })}
       </div>

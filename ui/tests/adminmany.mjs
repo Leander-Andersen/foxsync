@@ -212,18 +212,20 @@ for (const width of [360, 768, 1280]) {
     await settled();
     must((await count()) !== recent, "all time shows no more: " + recent);
     await page.locator("summary", { hasText: "Action:" }).click();
+    await page.locator(".actionarea summary", { hasText: "Accounts" }).click();
     await page.getByRole("checkbox", { name: "Storage limit changed" }).check();
-    await page.getByRole("checkbox", { name: "Updates", exact: true }).check(); // a whole area
+    await page.locator(".actionarea summary", { hasText: "Updates" }).click();
+    await page.getByRole("checkbox", { name: "All of Updates" }).check(); // a whole area
     await settled();
     await shot("audit-actions", true);
     await page.locator("summary", { hasText: "Action:" }).click();
-    await page.getByLabel("Person (part of an address)").fill("dev@");
+    await page.getByLabel("Person (name or email)").fill("dev@");
     await settled();
     const t = await page.getByRole("table", { name: "Audit log" }).innerText();
     must(t.includes("Storage limit changed") && t.includes("Update version set") && !t.includes("Accounts merged"), "wrong lines");
     await page.reload();
     await settled();
-    must((await page.getByLabel("Person (part of an address)").inputValue()) === "dev@", "person lost");
+    must((await page.getByLabel("Person (name or email)").inputValue()) === "dev@", "person lost");
     must((await page.getByLabel("Time").inputValue()) === "all", "time lost");
     await page.getByRole("button", { name: "Clear filters" }).click();
     await page.getByText("Showing the last 90 days.").waitFor();

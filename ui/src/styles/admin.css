@@ -43,10 +43,12 @@ label.field.admin-pick { display: none; }
 .actionfilter > summary { cursor: pointer; padding: var(--s2) var(--s3); border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface); }
 .actionfilter[open] { flex-basis: 100%; }
 .actionfilter > .picker { margin-top: var(--s3); max-width: 32em; }
-.actiongroups { display: grid; grid-template-columns: repeat(auto-fill, minmax(15em, 1fr)); gap: var(--s3); margin-top: var(--s2); }
-.actiongroups fieldset { border: 1px solid var(--border); border-radius: var(--radius); margin: 0; min-width: 0; }
-.actiongroups legend { font-weight: 600; }
-.actiongroups label { display: flex; gap: var(--s2); align-items: baseline; padding: 2px 0; }
+.actiongroups { display: grid; grid-template-columns: repeat(auto-fill, minmax(15em, 1fr)); gap: var(--s2); margin-top: var(--s2); align-items: start; }
+.actionarea { border: 1px solid var(--border); border-radius: var(--radius); padding: 0 var(--s3); min-width: 0; }
+.actionarea > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; gap: var(--s2); }
+.actionarea label { display: flex; gap: var(--s2); align-items: baseline; padding: 2px 0; }
+.actionarea > label:last-child { padding-bottom: var(--s2); }
+@media (max-width: 640px) { .actionarea label { min-height: 44px; align-items: center; } }
 .picked { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s3); align-items: center; }
 
 /* names that filter the log look like links */
