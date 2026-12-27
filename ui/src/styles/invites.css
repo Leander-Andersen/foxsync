@@ -22,3 +22,7 @@
   .invites .btn, .invites .input, .pickrow, .page-head .btn { min-height: 44px; }
 }
 .why { margin: 0 0 var(--s1); }
+.connect { max-width: 40rem; }
+.connect ol { margin: 0; padding-left: 1.4em; }
+.connect fieldset { margin: 0; min-width: 0; }
+.connect label.row { flex-wrap: nowrap; align-items: baseline; }

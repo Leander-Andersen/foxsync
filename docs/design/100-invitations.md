@@ -31,6 +31,7 @@ forwarded header), stored with the invitations. Limits are those of section 98 (
 300 mails take about one and a half hours with a page open and longer by the ten-minute job alone.
 
 ### Login list (`worker/src/accessList.ts`)
+- Addresses attached to an existing account go on the list by themselves (`access_list_additions`), as invitations do.
 - `PATCH .../gateway/lists/{id}` with `append` or `remove`, 50 addresses a call, removals first; `GET .../items` before
   every change, to know what is there and how many of the 1,000 places are free. The answer must be the whole list
   (`result_info.total_count` items), else nothing changes (`bad_answer`).
@@ -50,8 +51,25 @@ forwarded header), stored with the invitations. Limits are those of section 98 (
   invited again at once, also while its removal still waits.
 - A failure is stored as a kind (token refused, list not found, rate limited, unreachable, refused, full), never
   Cloudflare's text, and the list is left alone for 1 to 10 minutes.
-- The token is a Worker secret used in one header; redirects are not followed. `CF_API_BASE` replaces Cloudflare only
-  where the local development bypass is on.
+- The token is used in one header; redirects are not followed, every call has a time limit. `CF_API_BASE` replaces
+  Cloudflare only where the local development bypass is on.
+
+### Which list, and which token (`worker/src/listConnection.ts`, `listApi.ts`)
+- The three Worker secrets when all are set; else what an administrator connected on the page. Website only: a
+  computer's token cannot say who reaches the sign-in page. `foxsync admin invites` shows the state.
+- The page's token is stored sealed (`secretbox.ts`, purpose `cflist`, bound to account and list), in no answer, audit
+  line, log or error. A new account or list needs the token typed again. `discover` stores nothing.
+- What foxsync noted as its own (`access_list_ours`, the removals, the flags on invitations) speaks of **one** list
+  (`access_list_link.notes_list`), whether the page or the secrets name it. When another list comes (also by changed
+  secrets), in one batch under the list job's lease: the notes go to `access_list_parked` under the old list, so an
+  entry somebody made by hand on the new one is never taken for ours; open invitations are put on the new list; what
+  was parked for the new list earlier comes back. The page shows each old list with its addresses until it is connected
+  again or an administrator forgets it (hold). Disconnecting keeps the notes and leaves the list as it is.
+- Parked addresses stay also when their account is deleted: foxsync cannot reach that list, and forgetting them
+  silently would leave them there unnoticed.
+- The end date comes from the token check (`/user/tokens/verify`, else the account's), when Cloudflare says it.
+- `GET /accounts` has no documented permission: when the token sees no account, the administrator types the id.
+- Migration 0029 only adds tables; an older Worker ignores them and uses the secrets.
 
 ### The file (`ui/src/csv.ts`)
 Read in the browser only. UTF-8, UTF-16 and Windows-1252; comma, semicolon, tab, `sep=`; RFC 4180 quotes; the
@@ -59,6 +77,12 @@ Read in the browser only. UTF-8, UTF-16 and Windows-1252; comma, semicolon, tab,
 asks. A guest's `#EXT#` login name is never used as an address.
 
 ### Vendor documentation
+- https://developers.cloudflare.com/api/resources/zero_trust/subresources/gateway/subresources/lists/methods/list/,
+  .../create/, .../get/ (Zero Trust Write)
+- https://developers.cloudflare.com/api/resources/user/subresources/tokens/methods/verify/ (`expires_on`),
+  https://developers.cloudflare.com/api/accounts/methods/list/
+- https://developers.cloudflare.com/fundamentals/api/how-to/account-owned-token-template/ (the link that fills in the
+  permission; `teams` is Zero Trust)
 - https://developers.cloudflare.com/api/resources/zero_trust/subresources/gateway/subresources/lists/ (edit, items,
   permission "Zero Trust Write"),
   .../lists/subresources/items/methods/list/ (`result_info.total_count`)
