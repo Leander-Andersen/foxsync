@@ -1,0 +1,16 @@
+/* The pages of every day: overview, profile, conflicts, account, settings. */
+.vday h3 { margin: 0; padding: var(--s3) var(--s4) var(--s1); font-size: var(--fs-sm); color: var(--muted); }
+.vlist { list-style: none; margin: 0; padding: 0; }
+.vlist > li { padding: var(--s2) var(--s4); border-top: 1px solid var(--border); }
+.vline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.vline .right { margin-left: auto; }
+.vby { min-width: 0; overflow-wrap: anywhere; }
+.vlist ul.plain { list-style: none; margin: var(--s2) 0; padding: 0; }
+.technical > summary { cursor: pointer; font-weight: 600; padding: var(--s3) 0; }
+/* a narrow screen: cells of a stacked table wrap instead of running out of the card */
+@media (max-width: 700px) {
+  table.t.stackable td, table.t.stackable td.nw, table.t.layers td span { white-space: normal; min-width: 0; overflow-wrap: anywhere; }
+  .main .btn, .topbar .btn { min-height: 44px; }
+  .main summary { min-height: 44px; display: flex; align-items: center; }
+  .pline h3 a { display: inline-block; padding: 10px 0; }
+}

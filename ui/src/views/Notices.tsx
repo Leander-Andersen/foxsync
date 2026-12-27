@@ -3,6 +3,7 @@ import { absTime, familyName } from "../format";
 import { local, refresh, toast, useOverview } from "../store";
 import type { DeletedNotice } from "../types";
 import { Banner, ConfirmDialog } from "../ui";
+import { HoldDialog } from "./HoldDialog";
 
 /**
  * "Deleted on the server" notices (DESIGN section 24), local app only. This computer unlinked the local profile by itself
@@ -73,10 +74,9 @@ export function DeletedNotices() {
         </ConfirmDialog>
       )}
       {trash && (
-        <ConfirmDialog
+        <HoldDialog
           title={`Move "${trash.local_name || trash.logical_name}" to the trash?`}
-          confirmLabel="Move to trash"
-          danger
+          label="Move to trash"
           onClose={() => setTrash(null)}
           onConfirm={async () => {
             const r = await local().trashNotice(trash.id);
@@ -90,7 +90,7 @@ export function DeletedNotices() {
           <p class="small">
             Folder: <code>{trash.path}</code>
           </p>
-        </ConfirmDialog>
+        </HoldDialog>
       )}
     </div>
   );
