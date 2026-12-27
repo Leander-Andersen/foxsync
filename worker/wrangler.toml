@@ -43,6 +43,15 @@ database_name = "foxsync"
 database_id = "1118fea1-a66e-46e6-81c4-4934df9f4cc6"
 migrations_dir = "migrations"
 
+# Diagnostics (docs/design/101-diagnostics.md), optional: without this database nothing is asked, shown or sent.
+# To turn the module on, create it in the EU and fill in the id it prints:
+#   npx wrangler d1 create foxsync-diag --jurisdiction eu
+# The Worker makes the tables itself.
+# [[d1_databases]]
+# binding = "DIAG_DB"
+# database_name = "foxsync-diag"
+# database_id = "<the id>"
+
 # Bucket must be created with: npx wrangler r2 bucket create foxsync-blobs --jurisdiction eu
 [[r2_buckets]]
 binding = "BLOBS"

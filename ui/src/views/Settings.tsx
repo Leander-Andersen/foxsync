@@ -7,6 +7,7 @@ import type { SyncSettings } from "../types";
 import { Banner, Chip, CopyButton, ErrorBox, Loading, PageHead, Pill, RefreshBar, Spinner, useAction } from "../ui";
 import { safeApproveUrl } from "./Setup";
 import { Uninstall } from "./Uninstall";
+import { DiagSetting } from "./Diagnostics";
 
 const NEVER = [
   ["Passwords and saved logins", "logins.json, logins.db, key4.db, cert9.db"],
@@ -231,6 +232,7 @@ export function Settings({ status }: { status: LocalStatus | null }) {
           <p class="muted">Saved in your account on the server. Every computer follows these within about a minute.</p>
         </header>
         <SyncSchedule />
+        <DiagSetting />
         <section class="block" aria-label="Server">
           <header>
             <h3>Server and releases</h3>

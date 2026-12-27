@@ -8,6 +8,7 @@
 # rewrite it to the production host, which switches the dev bypass off). Loopback only.
 # FOXSYNC_E2E_PORT (default 8799) picks the port; FOXSYNC_E2E_EXTRA_VARS="--var NAME:value ..." adds worker vars.
 # Each worker also gets its own inspector port (PORT+100): the default 9229 is shared and made parallel lanes collide.
+# FOXSYNC_E2E_DIAG=1 gives the worker the diagnostics database (DIAG_DB, local), which wrangler.toml has commented out.
 # Never touches Cloudflare.
 set -eu
 D=${FOXSYNC_E2E_DIR:?set FOXSYNC_E2E_DIR}
@@ -16,6 +17,7 @@ PORT=${FOXSYNC_E2E_PORT:-8799}
 # wrangler's own binary: going through npx costs seconds on every call
 WR="$W/node_modules/.bin/wrangler"
 export WRANGLER_SEND_METRICS=false
+CFG="$W/wrangler.e2e-diag-$PORT.toml"   # next to wrangler.toml: its paths are relative to the file
 tree() { local p=$1 c; for c in $(pgrep -P "$p" 2>/dev/null); do tree "$c"; done; echo "$p"; }
 case "${1:-}" in
 start|resume)
@@ -29,7 +31,12 @@ start|resume)
       (cd "$W" && "$WR" d1 migrations apply DB --local --persist-to "$D/wstate" >/dev/null 2>&1)
     fi
   fi
-  (cd "$W" && nohup "$WR" dev --port "$PORT" --inspector-port "$((PORT+100))" --ip 127.0.0.1 --persist-to "$D/wstate" --local-upstream 127.0.0.1:$PORT --var DEV_BYPASS_ACCESS:true --var DEV_BYPASS_LOCAL_ONLY:this-is-a-local-dev-server --var ACCESS_AUD: --var BOOTSTRAP_ADMINS:dev@localhost --var ALLOW_HEAD_MOVE:this-is-a-local-test-server ${FOXSYNC_E2E_EXTRA_VARS:-} >"$D/wrangler.log" 2>&1 </dev/null &
+  CONF=""
+  if [ -n "${FOXSYNC_E2E_DIAG:-}" ]; then
+    { cat "$W/wrangler.toml"; printf '\n[[d1_databases]]\nbinding = "DIAG_DB"\ndatabase_name = "foxsync-diag"\ndatabase_id = "00000000-0000-0000-0000-000000000001"\n'; } > "$CFG"
+    CONF="--config $CFG"
+  fi
+  (cd "$W" && nohup "$WR" dev $CONF --port "$PORT" --inspector-port "$((PORT+100))" --ip 127.0.0.1 --persist-to "$D/wstate" --local-upstream 127.0.0.1:$PORT --var DEV_BYPASS_ACCESS:true --var DEV_BYPASS_LOCAL_ONLY:this-is-a-local-dev-server --var ACCESS_AUD: --var BOOTSTRAP_ADMINS:dev@localhost --var ALLOW_HEAD_MOVE:this-is-a-local-test-server ${FOXSYNC_E2E_EXTRA_VARS:-} >"$D/wrangler.log" 2>&1 </dev/null &
    echo $! >"$D/wrangler.pid") >/dev/null 2>&1
   for i in $(seq 1 150); do   # several workers starting at once (parallel e2e lanes) can take a while
     if curl -fsS "http://127.0.0.1:$PORT/policy" >/dev/null 2>&1; then
@@ -49,7 +56,7 @@ stop)
   pids=""
   [ -s "$D/wrangler.pid" ] && pids="$(tree "$(cat "$D/wrangler.pid")")"
   [ -s "$D/workerd.pid" ] && pids="$pids $(cat "$D/workerd.pid")"
-  rm -f "$D/wrangler.pid" "$D/workerd.pid"
+  rm -f "$D/wrangler.pid" "$D/workerd.pid" "$CFG"
   for p in $pids; do kill -TERM "$p" 2>/dev/null || true; done
   alive() { for p in $pids; do kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
   for i in $(seq 1 20); do alive || break; sleep 0.5; done   # let them flush and exit (they hold the sqlite state)

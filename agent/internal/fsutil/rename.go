@@ -22,3 +22,8 @@ func renameRetry(from, to string, rename func(string, string) error, wait time.D
 		time.Sleep(pause)
 	}
 }
+
+// RenameWithin is Rename that gives up after wait: for a write that may rather be dropped than be waited for.
+func RenameWithin(from, to string, wait time.Duration) error {
+	return renameRetry(from, to, os.Rename, wait)
+}
