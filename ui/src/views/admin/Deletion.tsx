@@ -1,5 +1,5 @@
 /** Deleting an account (0.13, DESIGN section 95): the part on the account page, the progress and the list. */
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Deletion, DeletionPreview, DeletionStep, Refusal } from "../../adminapi/deletion";
 import { ApiError } from "../../backend";
 import { Email } from "../../email";
@@ -57,6 +57,12 @@ const matches = (p: DeletionPreview, typed: string) =>
 export function DeleteAccount({ accountId }: { accountId: string }) {
   const q = useAsync(() => adm().deletionPreview(accountId), [accountId]);
   const [open, setOpen] = useState(false);
+  // Cancel closes what opened: the keyboard goes back to the button that opened it
+  const opener = useRef<HTMLButtonElement>(null);
+  const [cancelled, setCancelled] = useState(false);
+  useLayoutEffect(() => {
+    if (cancelled && !open) opener.current?.focus();
+  }, [cancelled, open]);
   const p = q.data;
   return (
     <section class="block" aria-label="Delete account" data-testid="delete-account">
@@ -75,9 +81,10 @@ export function DeleteAccount({ accountId }: { accountId: string }) {
       ) : (
         p &&
         (open ? (
-          <Confirm accountId={accountId} preview={p} reload={q.reload} onCancel={() => setOpen(false)} />
+          <Confirm accountId={accountId} preview={p} reload={q.reload} onCancel={() => (setOpen(false), setCancelled(true))} />
         ) : (
           <button
+            ref={opener}
             class="btn danger"
             onClick={() => {
               q.reload();
@@ -99,6 +106,8 @@ function Confirm({ accountId, preview: p, reload, onCancel }: { accountId: strin
   // a new button after a failed try
   const [tries, setTries] = useState(0);
   const ok = matches(p, typed);
+  const first = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => first.current?.focus(), []);
   const former = p.former_addresses ?? [];
   const every = [...p.addresses, ...former];
   const remove = async () => {
@@ -118,7 +127,7 @@ function Confirm({ accountId, preview: p, reload, onCancel }: { accountId: strin
   };
   return (
     <div class="card pad stack delete-confirm">
-      <p>
+      <p ref={first} tabIndex={-1}>
         <strong>Deletes {p.name} for good. This cannot be undone.</strong>
       </p>
       <div>

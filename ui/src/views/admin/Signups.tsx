@@ -151,7 +151,13 @@ function ApproveDialog({ kind, s, onClose, onDone }: { kind: "new" | "attach"; s
         </>
       }
     >
-      <div class="stack">
+      <form
+        class="stack"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (ok && !a.busy) void run();
+        }}
+      >
         {kind === "new" ? (
           <label class="field">
             Account name (optional, defaults to the email)
@@ -175,7 +181,7 @@ function ApproveDialog({ kind, s, onClose, onDone }: { kind: "new" | "attach"; s
           </>
         )}
         {a.error && <ErrorBox error={a.error} />}
-      </div>
+      </form>
     </Dialog>
   );
 }
