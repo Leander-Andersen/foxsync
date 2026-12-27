@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"foxsync/internal/desktop"
+	"foxsync/internal/paths"
 	"foxsync/internal/platform"
 	"foxsync/internal/setup"
 	"foxsync/internal/state"
@@ -49,11 +50,11 @@ var (
 )
 
 // installDir is the folder of this person's own programs.
-func installDir(st *state.State) string {
+func installDir(env paths.Env) string {
 	if runtime.GOOS == "windows" {
-		return st.Env.DataDir // %LOCALAPPDATA%\foxsync, as install.ps1 has it
+		return env.DataDir // %LOCALAPPDATA%\foxsync, as install.ps1 has it
 	}
-	return filepath.Join(st.Env.Home, ".local", "bin")
+	return filepath.Join(env.Home, ".local", "bin")
 }
 
 // foxsync setup [--server <origin>] [--yes]: install or repair foxsync for this person from a server (DESIGN section 102).
@@ -99,28 +100,51 @@ func cmdSetup(ctx context.Context, st *state.State, args []string, in io.Reader,
 	if platform.Elevated() {
 		fmt.Fprintln(out, "note: foxsync is installed for this account only; it does not need administrator rights")
 	}
-	u, err := updaterFor(st, origin)
+	r, err := install(ctx, st, origin, func(l string) { fmt.Fprintln(out, l) })
 	if err != nil {
 		return err
+	}
+	fmt.Fprintln(out, "foxsync "+r.Version+" is installed.")
+	openInstalled(ctx, r.Exe, origin, out)
+	return nil
+}
+
+// install puts foxsync from origin into this person's folder, or repairs it; a computer connected to another server is
+// refused with nothing changed.
+func install(ctx context.Context, st *state.State, origin string, log func(string)) (*setup.Result, error) {
+	cfg, err := st.LoadConfig()
+	if err != nil {
+		return nil, err
+	}
+	connected := ""
+	if cfg.DeviceID != "" {
+		connected = cfg.Server
+	}
+	u, err := updaterFor(st, origin)
+	if err != nil {
+		return nil, err
 	}
 	u.Restore = true
 	u.RaiseFloor = func(v string) {
 		_ = os.MkdirAll(st.Env.DataDir, 0o700)
 		st.RaiseUpdateFloor(v)
 	}
-	r, err := setup.Install(ctx, setup.Options{Dir: installDir(st), Connected: connected, Server: origin, Updater: u,
+	return setup.Install(ctx, setup.Options{Dir: installDir(st.Env), Connected: connected, Server: origin, Updater: u,
 		Register: func(dir string) error { return desktop.AddInstall(filepath.Join(dir, "foxsync.exe")) },
 		Run:      func(ctx context.Context, exe string, args ...string) error { return setupRun(ctx, nil, exe, args...) },
-		Log:      func(l string) { fmt.Fprintln(out, l) }})
-	if err != nil {
-		return err
-	}
-	fmt.Fprintln(out, "foxsync "+r.Version+" is installed.")
-	if err := setupStart(platform.BackgroundExe(r.Exe), "tray"); err != nil {
+		Log:      log})
+}
+
+// openInstalled starts the tray of the installed foxsync and opens its page, which finishes the setup.
+func openInstalled(ctx context.Context, exe, origin string, out io.Writer) {
+	if err := setupStart(platform.BackgroundExe(exe), "tray"); err != nil {
 		fmt.Fprintln(out, "Could not start the tray icon now; it starts at the next sign-in.")
 	}
-	if err := setupRun(ctx, out, r.Exe, "gui", "--server", origin); err != nil {
+	args := []string{"gui"}
+	if origin != "" {
+		args = append(args, "--server", origin)
+	}
+	if err := setupRun(ctx, out, exe, args...); err != nil {
 		fmt.Fprintln(out, "foxsync could not be opened now; open it from the Start menu or the application menu to finish the setup.")
 	}
-	return nil
 }
