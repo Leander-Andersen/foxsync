@@ -19,7 +19,7 @@ func TestPrintInstallers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"msiexec /i foxsync-0.13.0.msi /qn SERVER=https://sync.example.org", "apt install ./foxsync_0.13.0_amd64.deb", "leaves each person's own copy", "not yet tested by us"} {
+	for _, want := range []string{"msiexec /i foxsync-0.13.0.msi /qn SERVER=https://sync.example.org", "apt install ./foxsync_0.13.0_amd64.deb", "leaves each person's own copy", "not yet tested by us", "Use the MSI", "wrong user", "Intune and other management tools", "MB)"} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("missing %q in:\n%s", want, b.String())
 		}

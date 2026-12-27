@@ -1,8 +1,9 @@
 import { installerUrl, useInstallers, type InstallerKey } from "../../installers";
-import { bytes } from "../../format";
 import { Banner, CommandBox, Loading, PageHead } from "../../ui";
 
 const POLICY_KEY = "HKLM\\Software\\Policies\\foxsync";
+
+const mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`;
 
 /** What an administrator needs to roll foxsync out (DESIGN section 102.3, 102.4). Also: `foxsync admin installers`. */
 export function Installers() {
@@ -32,7 +33,7 @@ export function Installers() {
     const f = i.files[k]!;
     return (
       <a href={installerUrl(k)} class="wrapany">
-        {f.name} <span class="muted small">({bytes(f.size)})</span>
+        {f.name} <span class="muted small">({mb(f.size)})</span>
       </a>
     );
   };
@@ -49,6 +50,9 @@ export function Installers() {
             <h2>Windows</h2>
           </header>
           <div class="card pad stack">
+            <p data-testid="which-file">
+              <strong>Installing with Intune or any other management tool? Use the MSI.</strong> The .exe is for one person who opens it themselves: started by such a tool it would install for the wrong user.
+            </p>
             <p>{file("windows.msi")}</p>
             <p>Install for everybody on a computer, without questions (as administrator):</p>
             <CommandBox cmd={`msiexec /i ${msi.name} /qn SERVER=${origin}`} what="install command" />
@@ -57,6 +61,10 @@ export function Installers() {
             <Banner level="warn" title="Removing the MSI leaves people's own copies">
               It removes the starter only. Each person's foxsync stays and goes on syncing. To end that too, remove their computers here, and run <code>"%LOCALAPPDATA%\foxsync\foxsync.exe" uninstall --yes</code> as that person.
             </Banner>
+            <h3>Intune and other management tools</h3>
+            <p>
+              Upload the MSI and give the same <code>SERVER=</code> argument as above.
+            </p>
             <p>
               <strong>Intune</strong> <span class="muted">(not yet tested by us)</span>: line-of-business app, device context, command-line arguments <code>SERVER={origin}</code>, “Ignore app version” set to Yes.
               {msi.product_code && (

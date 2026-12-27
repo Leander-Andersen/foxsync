@@ -94,7 +94,7 @@ if (PHASE === "none") {
     await p.getByRole("navigation", { name: "Administration" }).getByRole("link", { name: "Installers" }).waitFor();
     await p.getByTestId("installers-windows").waitFor();
     const t = await p.locator("body").innerText();
-    for (const want of [`msiexec /i foxsync-${V}.msi /qn SERVER=${SERVER}`, `msiexec /x foxsync-${V}.msi /qn`, "Removing the MSI leaves people's own copies", "not yet tested by us", "ServerUrl", "/etc/foxsync/server", "AppLocker", "Smart App Control", "Product code", "openssl pkeyutl -verify"])
+    for (const want of [`msiexec /i foxsync-${V}.msi /qn SERVER=${SERVER}`, `msiexec /x foxsync-${V}.msi /qn`, "Removing the MSI leaves people's own copies", "not yet tested by us", "Use the MSI", "wrong user", "Intune and other management tools", " MB", "ServerUrl", "/etc/foxsync/server", "AppLocker", "Smart App Control", "Product code", "openssl pkeyutl -verify"])
       must(t.includes(want), "missing: " + want);
     await look(p, "admin-installers");
   });

@@ -60,13 +60,13 @@ func printInstallers(out io.Writer, server string, i *api.Installers) error {
 	slices.Sort(routes)
 	fmt.Fprintf(out, "Version %s. Each file only puts a starter on the computer; each person's foxsync comes from this server.\n\n", i.Version)
 	for _, r := range routes {
-		fmt.Fprintf(out, "%s/agent/setup/%s\n  saved as %s\n  sha256 %s\n", server, r, i.Files[r].Name, i.Files[r].SHA256)
+		fmt.Fprintf(out, "%s/agent/setup/%s\n  saved as %s (%.1f MB)\n  sha256 %s\n", server, r, i.Files[r].Name, float64(i.Files[r].Size)/1e6, i.Files[r].SHA256)
 	}
 	if msi, ok := i.Files["windows.msi"]; ok && slices.Contains(routes, "windows.msi") {
-		fmt.Fprintf(out, "\nWindows, for everybody on a computer (as administrator):\n  msiexec /i %s /qn SERVER=%s\nRemove:\n  msiexec /x %s /qn\n", msi.Name, server, msi.Name)
+		fmt.Fprintf(out, "\nInstalling with Intune or any other management tool? Use the MSI. The .exe is for one person who opens it\nthemselves: started by such a tool it would install for the wrong user.\n\nWindows, for everybody on a computer (as administrator):\n  msiexec /i %s /qn SERVER=%s\nRemove:\n  msiexec /x %s /qn\n", msi.Name, server, msi.Name)
 		fmt.Fprintln(out, "Removing the MSI leaves each person's own copy, which goes on syncing. To end that too, remove their computers")
 		fmt.Fprintln(out, `(foxsync admin devices revoke <id>) and run "%LOCALAPPDATA%\foxsync\foxsync.exe" uninstall --yes as that person.`)
-		fmt.Fprintf(out, "Intune (not yet tested by us): line-of-business app, device context, arguments SERVER=%s, Ignore app version = Yes.\n", server)
+		fmt.Fprintf(out, "Intune and other management tools: upload the MSI with the argument SERVER=%s.\nIntune (not yet tested by us): line-of-business app, device context, arguments SERVER=%s, Ignore app version = Yes.\n", server, server)
 		if productCode.MatchString(msi.ProductCode) {
 			fmt.Fprintf(out, "Product code: %s\n", msi.ProductCode)
 		}

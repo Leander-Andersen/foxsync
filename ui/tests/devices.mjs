@@ -202,6 +202,7 @@ try {
     await local.getByRole("textbox").first().fill(SERVER);
     await local.getByRole("button", { name: "Continue" }).click();
     await local.getByRole("heading", { name: "Approve this computer" }).waitFor();
+    if (!(await local.getByTestId("setup-server").innerText()).includes(new URL(SERVER).host)) return "the server is not named on this step";
     code = (await local.locator("body").innerText()).match(/\b[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}\b/)?.[0] ?? "";
     refusedCode = code;
     return code ? "" : "no code on the page";

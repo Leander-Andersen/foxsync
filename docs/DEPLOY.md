@@ -179,6 +179,8 @@ install, and agents refuse to self-update (they log why). The next step ends tha
 A person downloads a file under Devices instead of running the command. For many computers, Admin, **Installers**
 (or `foxsync admin installers`) shows the files with the commands for this server:
 
+- **Installing with Intune or any other management tool? Use the MSI.** The .exe is for one person who opens it
+  themselves: started by such a tool it would install for the wrong user.
 - **Windows:** `msiexec /i foxsync-<version>.msi /qn SERVER=https://your.server`, or the policy value `ServerUrl`
   (text) in `HKLM\Software\Policies\foxsync`. `msiexec /x foxsync-<version>.msi /qn` removes the starter only: each
   person's own copy stays and goes on syncing until it is removed as that person
@@ -187,7 +189,9 @@ A person downloads a file under Devices instead of running the command. For many
   `/etc/foxsync/server`.
 - Every person still opens foxsync, connects the computer, saves or receives the key and chooses what to sync.
 - AppLocker's usual rules block programs in a person's folder, and Smart App Control does not start unknown programs
-  (the files are not code-signed). Intune is not yet tested.
+  (the files are not code-signed).
+- **Intune and other management tools:** upload the MSI with the argument `SERVER=https://your.server`. Intune is not
+  yet tested.
 
 ## 12. Connect Workers Builds (optional, later)
 
