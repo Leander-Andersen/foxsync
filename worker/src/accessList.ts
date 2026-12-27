@@ -1,114 +1,30 @@
 // The Cloudflare login list: a Zero Trust list of type EMAIL that the owner's Access policy names (DESIGN section 100).
-// The Worker adds invited addresses and takes off the ones it added itself.
-//
-// The token is a Worker secret. It goes into one request header here and nowhere else: not into the database, an answer,
-// an error or a log. What Cloudflare answers is never passed on, only a kind of failure. Account and list id come from
-// settings, never from a request.
+// The Worker adds invited and attached addresses and takes off the ones it added itself. Which list and with which token:
+// listConnection.ts; the calls themselves: listApi.ts.
 //
 // API: https://developers.cloudflare.com/api/resources/zero_trust/subresources/gateway/subresources/lists/
 import { asAdmin } from "./admins";
-import { devBypassEnabled } from "./access";
 import type { UserCtx } from "./auth";
 import { adminAddresses, dropLease, openSql, readState, takeLease, wantedAddresses } from "./inviteState";
+import { Failed, cfCall, readList, setListFetchForTests, tokenExpiry, type ListFailure } from "./listApi";
+import { listConfig, listSetup, settle, type Config } from "./listConnection";
 import { HttpError, auditStmt, bad, json, readJson, tryNormalizeEmail } from "./util";
 
 /** Entries in one list on Cloudflare's standard plans. */
 export const LIST_MAX = 1000;
 /** Addresses in one change. */
 export const PER_CALL = 50;
-const TIMEOUT_MS = 15_000;
-const API = "https://api.cloudflare.com/client/v4";
-const BACKOFF_MS = { token_refused: 10 * 60_000, list_not_found: 10 * 60_000, refused: 10 * 60_000, rate_limited: 5 * 60_000, unreachable: 60_000, list_full: 10 * 60_000, bad_answer: 10 * 60_000 };
+const BACKOFF_MS: Record<ListFailure, number> = { token_refused: 10 * 60_000, list_not_found: 10 * 60_000, refused: 10 * 60_000, rate_limited: 5 * 60_000, unreachable: 60_000, list_full: 10 * 60_000, bad_answer: 10 * 60_000 };
 /** Changes of one kind in one slice, when refused ones are looked for. */
 const MAX_CHANGES = 40;
 
-export type ListFailure = keyof typeof BACKOFF_MS;
-class Failed extends Error {
-  constructor(public kind: ListFailure) {
-    super(kind);
-  }
-}
-
-let fetcher: typeof fetch = (i, init) => fetch(i, init);
-/** Tests only: a made-up Cloudflare instead of the network (null: the real one again). */
-export function setListFetchForTests(f: typeof fetch | null): void {
-  fetcher = f ?? ((i, init) => fetch(i, init));
-}
-
-interface Config {
-  token: string;
-  url: string;
-}
-
-/** null: no login list is set up (or the ids are not ids), and everything else works without it. */
-export function listConfig(env: Env): Config | null {
-  const token = (env.CF_LIST_TOKEN ?? "").trim();
-  const account = (env.CF_ACCOUNT_ID ?? "").trim();
-  const list = (env.CF_LIST_ID ?? "").trim();
-  if (!token || !/^[0-9a-f]{32}$/i.test(account) || !/^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i.test(list)) return null;
-  // a made-up server on this machine, for the scenarios only (never where Access protects the site)
-  const local = devBypassEnabled(env) && /^http:\/\/127\.0\.0\.1:\d+$/.test(env.CF_API_BASE ?? "") ? env.CF_API_BASE : undefined;
-  return { token, url: `${local ?? API}/accounts/${account}/gateway/lists/${list}` };
-}
-
-async function request(cfg: Config, path: string, init: RequestInit): Promise<Record<string, unknown>> {
-  let res: Response;
-  try {
-    res = await fetcher(cfg.url + path, {
-      ...init,
-      // a redirect would take the token somewhere else
-      redirect: "manual",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-      headers: { authorization: "Bearer " + cfg.token, "content-type": "application/json" },
-    });
-  } catch {
-    throw new Failed("unreachable");
-  }
-  if (res.status === 401 || res.status === 403) throw new Failed("token_refused");
-  if (res.status === 404) throw new Failed("list_not_found");
-  if (res.status === 429) throw new Failed("rate_limited");
-  if (res.status >= 500 || (res.status >= 300 && res.status < 400)) throw new Failed("unreachable");
-  let body: unknown;
-  try {
-    body = await res.json();
-  } catch {
-    throw new Failed(res.ok ? "unreachable" : "refused");
-  }
-  const b = body as Record<string, unknown> | null;
-  if (!res.ok || !b || b.success !== true) throw new Failed("refused");
-  return b;
-}
-
-/**
- * Every address on the list: lower case -> as it is written there. Anything but the whole list is an error: a short or
- * odd answer must not look like "nobody is on it", or a removal would be forgotten.
- */
-async function readList(cfg: Config): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
-  let seen = 0;
-  let total = 0;
-  for (let page = 1; page <= 10; page++) {
-    const b = await request(cfg, `/items?per_page=1000&page=${page}`, { method: "GET" });
-    const count = (b.result_info as { total_count?: unknown } | undefined)?.total_count;
-    if (typeof count !== "number") throw new Failed("bad_answer");
-    total = count;
-    const items = Array.isArray(b.result) ? (b.result as { value?: unknown }[]) : b.result === null && total === 0 ? [] : null;
-    if (items === null) throw new Failed("bad_answer");
-    for (const i of items) {
-      if (typeof i?.value !== "string") throw new Failed("bad_answer");
-      out.set(i.value.trim().toLowerCase(), i.value);
-    }
-    seen += items.length;
-    if (seen >= total || items.length === 0) break;
-  }
-  if (seen !== total) throw new Failed("bad_answer");
-  return out;
-}
+export { setListFetchForTests };
+export { listConfig };
 
 async function changeList(cfg: Config, kind: "append" | "remove", addresses: string[]): Promise<void> {
   // no description: names do not belong there
   const body = kind === "append" ? { append: addresses.map((value) => ({ value })) } : { remove: addresses };
-  await request(cfg, "", { method: "PATCH", body: JSON.stringify(body) });
+  await cfCall(cfg.token, cfg.url, { method: "PATCH", body: JSON.stringify(body) });
 }
 
 /**
@@ -164,6 +80,8 @@ export async function releaseClosed(env: Env): Promise<void> {
   const now = Date.now();
   const closed = "used_at IS NULL AND (withdrawn_at IS NOT NULL OR expires_at <= ?1)";
   await env.DB.batch([
+    // an address that was attached and is detached (or its account deleted) before it got there
+    env.DB.prepare("DELETE FROM access_list_additions WHERE email NOT IN (SELECT i.email FROM identities i JOIN accounts a ON a.id = i.account_id WHERE a.deleting_at IS NULL)"),
     env.DB.prepare(
       `INSERT OR IGNORE INTO access_list_removals (email, requested_at)
        SELECT email, ?1 FROM invites WHERE ${closed} AND list_added_by_us = 1
@@ -188,7 +106,7 @@ export type DetachedAddress = "leaving" | "needed" | "by_hand" | "no_list";
 /** What becomes of an address on the login list that was just taken off an account. */
 export async function detachedFromList(env: Env, email: string): Promise<DetachedAddress> {
   await releaseClosed(env);
-  if (!listConfig(env)) return "no_list";
+  if (!(await listConfig(env))) return "no_list";
   const ours = await env.DB.prepare("SELECT 1 AS x FROM access_list_ours WHERE email = ?1").bind(email).first();
   if ((await wantedAddresses(env)).has(email)) return "needed";
   return ours ? "leaving" : "by_hand";
@@ -198,18 +116,21 @@ type Pending = { email: string; alias: string | null };
 
 /** One slice: up to PER_CALL addresses to take off and about as many to add. */
 async function syncSlice(env: Env, cfg: Config): Promise<"more" | "done"> {
-  const [adds, rems] = await env.DB.batch([
+  const [adds, rems, attached] = await env.DB.batch([
     env.DB.prepare(
       `SELECT email, alias FROM invites WHERE list_state = 'pending' AND withdrawn_at IS NULL AND (used_at IS NOT NULL OR expires_at > ?1)
        ORDER BY created_at, email`,
     ).bind(Date.now()),
     env.DB.prepare("SELECT email FROM access_list_removals ORDER BY refused, tries, requested_at, email LIMIT ?1").bind(PER_CALL),
+    env.DB.prepare("SELECT email, NULL AS alias FROM access_list_additions WHERE refused = 0 ORDER BY requested_at, email"),
   ]);
-  const pending = adds!.results as Pending[];
+  // invitations first, then addresses attached to accounts
+  const additions = new Set((attached!.results as Pending[]).map((p) => p.email));
+  const pending = [...(adds!.results as Pending[]), ...(attached!.results as Pending[])];
   const removals = (rems!.results as { email: string }[]).map((r) => r.email);
   if (pending.length === 0 && removals.length === 0) return "done";
 
-  const there = await readList(cfg);
+  const there = await readList(cfg.token, cfg.url);
   let removed = 0;
   if (removals.length) {
     const wanted = await wantedAddresses(env);
@@ -265,7 +186,10 @@ async function syncSlice(env: Env, cfg: Config): Promise<"more" | "done"> {
     .filter((p) => !left.has(p.email) && !(p.alias !== null && left.has(p.alias)))
     .map((p) => ({ email: p.email, bad: refused.has(p.email) ? 1 : 0, refused: refused.has(p.email) ? p.email : p.alias !== null && refused.has(p.alias) ? p.alias : null }));
   const nothingWorked = parts.refused.length > 0 && parts.done.length === 0;
+  const attachedDone = done.map((p) => p.email).filter((e) => additions.has(e) && !left.has(e) && !refused.has(e));
   await env.DB.batch([
+    env.DB.prepare("DELETE FROM access_list_additions WHERE email IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(attachedDone)),
+    env.DB.prepare("UPDATE access_list_additions SET refused = 1 WHERE email IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(parts.refused)),
     ...disownStmts(env, [...parts.refused, ...parts.left]),
     env.DB.prepare(
       // a refused second address leaves the invitation usable with the first; a refused first one gets no mail
@@ -295,12 +219,13 @@ async function failed(env: Env, e: unknown): Promise<void> {
 /** Adds and removes what waits, slice by slice until `until`; `slices` limits a run that a page drives. */
 export async function runList(env: Env, until: number, slices = Infinity): Promise<void> {
   await releaseClosed(env);
-  const cfg = listConfig(env);
-  if (!cfg) return;
+  const cfg = await listConfig(env);
+  if (!cfg || !(await settle(env, cfg))) return;
   // invited before there was a list
   await env.DB.prepare(`UPDATE invites SET list_state = 'pending' WHERE list_state = 'off' AND ${openSql(1)}`).bind(Date.now()).run();
   const waiting = await env.DB.prepare(
-    "SELECT 1 AS x WHERE EXISTS (SELECT 1 FROM invites WHERE list_state = 'pending') OR EXISTS (SELECT 1 FROM access_list_removals)",
+    `SELECT 1 AS x WHERE EXISTS (SELECT 1 FROM invites WHERE list_state = 'pending') OR EXISTS (SELECT 1 FROM access_list_removals)
+       OR EXISTS (SELECT 1 FROM access_list_additions WHERE refused = 0)`,
   ).first();
   if (!waiting) return;
   const state = await readState(env);
@@ -308,6 +233,8 @@ export async function runList(env: Env, until: number, slices = Infinity): Promi
   const lease = Date.now() + 120_000;
   if (!(await takeLease(env, lease))) return;
   try {
+    // connected to another list since the look above: the next run's
+    if ((await listConfig(env))?.list !== cfg.list) return;
     for (let i = 0; i < slices && Date.now() < until; i++) if ((await syncSlice(env, cfg)) === "done") break;
   } catch (e) {
     await failed(env, e);
@@ -317,7 +244,7 @@ export async function runList(env: Env, until: number, slices = Infinity): Promi
 }
 
 async function compare(env: Env, cfg: Config) {
-  const there = await readList(cfg);
+  const there = await readList(cfg.token, cfg.url);
   const wanted = await wantedAddresses(env);
   const missing = [...wanted].filter((e) => !there.has(e)).sort();
   const extra = [...there.keys()].filter((e) => !wanted.has(e)).sort();
@@ -326,13 +253,17 @@ async function compare(env: Env, cfg: Config) {
   )
     .bind(there.size, missing.length, Date.now())
     .run();
+  if (cfg.source === "page") {
+    const expires = await tokenExpiry(env, cfg.token, cfg.account);
+    if (expires !== undefined) await env.DB.prepare("UPDATE access_list_link SET token_expires_at = ?1 WHERE id = 1 AND token_box IS NOT NULL").bind(expires).run();
+  }
   return { there, wanted, missing, extra };
 }
 
 /** Once a day: compare and store the numbers for the page. Changes nothing on the list. */
 export async function nightlyCompare(env: Env): Promise<void> {
-  const cfg = listConfig(env);
-  if (!cfg) return;
+  const cfg = await listConfig(env);
+  if (!cfg || !(await settle(env, cfg))) return;
   const s = await readState(env);
   if ((s.list_checked_at ?? 0) > Date.now() - 24 * 3600_000 || (s.list_next_at ?? 0) > Date.now()) return;
   try {
@@ -344,8 +275,9 @@ export async function nightlyCompare(env: Env): Promise<void> {
 
 /** A route's call to Cloudflare: a failure is an answer with its kind, and nothing of what was said. */
 async function asked<T>(env: Env, fn: (cfg: Config) => Promise<T>): Promise<T> {
-  const cfg = listConfig(env);
+  const cfg = await listConfig(env);
   if (!cfg) throw new HttpError(409, "list_not_set_up");
+  if (!(await settle(env, cfg))) throw new HttpError(409, "list_busy");
   try {
     return await fn(cfg);
   } catch (e) {
@@ -357,7 +289,8 @@ async function asked<T>(env: Env, fn: (cfg: Config) => Promise<T>): Promise<T> {
 
 /** GET .../access-list/check. Without a list: who to add by hand. */
 export async function checkList(env: Env): Promise<Response> {
-  if (!listConfig(env)) {
+  const { cfg } = await listSetup(env);
+  if (!cfg) {
     return json({ configured: false, missing: [...(await wantedAddresses(env))].sort(), extra: [], used: null, max: LIST_MAX });
   }
   const c = await asked(env, (cfg) => compare(env, cfg));
@@ -386,7 +319,7 @@ export async function addToList(req: Request, env: Env, actor: UserCtx): Promise
   const asked_ = await addressList(req);
   return asked(env, async (cfg) => {
     const wanted = await wantedAddresses(env);
-    const there = await readList(cfg);
+    const there = await readList(cfg.token, cfg.url);
     const append = asked_.filter((e) => wanted.has(e) && tryNormalizeEmail(e) === e && !there.has(e));
     if (there.size + append.length > LIST_MAX) throw new HttpError(409, "list_full", { needed: append.length, free: Math.max(LIST_MAX - there.size, 0) });
     let added: string[] = [];
@@ -414,7 +347,7 @@ export async function removeFromList(req: Request, env: Env, actor: UserCtx): Pr
   const wanted = await wantedAddresses(env);
   if (asked_.some((e) => wanted.has(e))) throw new HttpError(409, "address_in_use");
   return asked(env, async (cfg) => {
-    const there = await readList(cfg);
+    const there = await readList(cfg.token, cfg.url);
     const remove = asked_.filter((e) => there.has(e));
     if (remove.length) {
       // still an administrator, and what is about to be removed is written down; what follows the call records it

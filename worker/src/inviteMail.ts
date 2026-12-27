@@ -1,6 +1,6 @@
 // The invitations' side of the mail queue (mailQueue.ts, DESIGN sections 98 and 100): the text, the address of the site
 // that goes into it, and whether anything can be sent at all.
-import { listConfig } from "./accessList";
+import { listWanted } from "./listConnection";
 import { devBypassEnabled } from "./access";
 import { readState } from "./inviteState";
 import { mailRow, secretBox } from "./mail";
@@ -59,7 +59,7 @@ export async function runInviteMail(env: Env, until: number): Promise<QueueRun> 
   const { origin } = await readState(env);
   if (origin === null) return { waiting: 0, sent: 0, failed: 0, next_at: null, stopped: null };
   const whoToAsk = (await mailRow(env))?.who_to_ask ?? "";
-  const out = await runMailQueue(env, until, (row) => compose(origin, row, whoToAsk), { waitForList: listConfig(env) !== null });
+  const out = await runMailQueue(env, until, (row) => compose(origin, row, whoToAsk), { waitForList: await listWanted(env) });
   out.stopped ??= await queueStopped(env);
   if (out.stopped !== null || !(await mailReady(env))) out.next_at = null;
   return out;

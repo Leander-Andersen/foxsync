@@ -1,5 +1,6 @@
 // Administration of accounts: the list, one account, disable, quota, update channel, identities, merge.
-import { detachedFromList } from "./accessList";
+import { detachedFromList, runList } from "./accessList";
+import { listWanted } from "./listConnection";
 import { beforeMerge as diagBeforeMerge, mergeAccounts as diagMerge } from "./diag/store";
 import { asAdmin } from "./admins";
 import { bootstrapAdmins, type UserCtx } from "./auth";
@@ -210,14 +211,17 @@ export async function setQuota(req: Request, env: Env, actor: UserCtx, id: strin
 
 // ---- identities ----
 
-export async function attachIdentity(req: Request, env: Env, actor: UserCtx, accountId: string): Promise<Response> {
+export async function attachIdentity(req: Request, env: Env, actor: UserCtx, accountId: string, ctx?: ExecutionContext): Promise<Response> {
   parseUlid(accountId);
   const body = await readJson(req);
   const email = normalizeEmail(body.email);
   await requireUsableAccount(env, accountId);
   const now = Date.now();
+  // it goes on the login list by itself, as an invited address does
+  const listed = await listWanted(env);
   await asAdmin(env, actor, [
     guard(env, "EXISTS (SELECT 1 FROM accounts WHERE id = ?1 AND deleting_at IS NULL) AND NOT EXISTS (SELECT 1 FROM identities WHERE email = ?2)", accountId, email),
+    ...(listed ? [env.DB.prepare("INSERT OR IGNORE INTO access_list_additions (email, requested_at) VALUES (?1, ?2)").bind(email, now)] : []),
     env.DB.prepare("INSERT INTO identities (email, sub, account_id, created_at) VALUES (?1, NULL, ?2, ?3)").bind(email, accountId, now),
     env.DB.prepare(
       "UPDATE signup_requests SET status = 'approved', decided_at = ?2, decided_by = ?3 WHERE email = ?1 AND status = 'pending'",
@@ -228,7 +232,8 @@ export async function attachIdentity(req: Request, env: Env, actor: UserCtx, acc
     await requireUsableAccount(env, accountId); // a deletion began since the look above
     throw new HttpError(409, "identity_exists");
   });
-  return json({ ok: true }, 201);
+  if (listed) ctx?.waitUntil(runList(env, Date.now() + 20_000, 1));
+  return json({ ok: true, login_list: listed ? "adding" : "no_list" }, 201);
 }
 
 export async function detachIdentity(env: Env, actor: UserCtx, accountId: string, rawEmail: string): Promise<Response> {

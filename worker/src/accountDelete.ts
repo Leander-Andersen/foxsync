@@ -79,6 +79,9 @@ export const TABLES: Record<string, { step: "lock" | "profiles" | "blobs" | "aud
   key_reset_blobs: { step: "blobs", refs: ["account_id"], why: "the list of files the blobs step works from, filled at the lock" },
   account_deletions: { step: "keep", refs: ["account_id", "emails"], names: ["requested_by"], at: "requested_at", why: "the note that a deletion took place: counts, times, the administrator; addresses and ids are cleared at the end" },
   access_list_removals: { step: "keep", refs: ["email"], why: "addresses still to take off the login list; the row goes when that is done" },
+  access_list_additions: { step: "lock", refs: ["email"], why: "addresses of the account that still had to go on the login list" },
+  access_list_parked: { step: "keep", refs: ["email"], why: "what foxsync left on a list that is not connected any more; goes when that list is connected again or an administrator forgets it" },
+  access_list_link: { step: "keep", names: ["updated_by"], at: "updated_at", why: "which login list the server uses; updated_by is replaced" },
   backup_groups: { step: "keep", names: ["updated_by"], at: "updated_at", why: "server settings; updated_by is replaced" },
   access_list_ours: { step: "keep", refs: ["email"], why: "addresses foxsync put on the login list; the lock sends this person's to access_list_removals, and the row goes with the entry" },
   mail_sends: { step: "keep", why: "when mails went out, for the limits: times only" },
@@ -302,6 +305,7 @@ async function lock(env: Env, actor: Actor, accountId: string, typed: string, em
       accountId,
       now,
     ),
+    onAll(`DELETE FROM access_list_additions WHERE email IN (${mine})`),
     // an invitation that also names another account's address stays as that one's
     onAll(
       `UPDATE OR IGNORE invites SET email = alias, alias = NULL, list_added_by_us = alias_added_by_us, alias_added_by_us = 0,
