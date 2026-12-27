@@ -4,6 +4,7 @@ import type { AdminDevice, AdminDeviceDetail, SameDevice } from "../../adminapi/
 import { plural } from "../../format";
 import { remote, toast, useAsync } from "../../store";
 import { Banner, Dialog, ErrorBox, HoldButton, Loading, Pill, useAction } from "../../ui";
+import { SECOND_HAND } from "./DeviceRefused";
 
 /** foxsync sends a hardware id from 0.13 on. */
 const sendsHardware = (version: string | null) => {
@@ -97,15 +98,24 @@ export function RevokeDialog({ d, onClose, onDone }: { d: AdminDevice; onClose: 
 }
 
 function SameRow({ s, of, checked, onChange }: { s: SameDevice; of: number; checked: boolean; onChange: (on: boolean) => void }) {
+  // an empty box must not read as "not affected"
+  const later = !s.match
+    ? "Possibly the same computer, or a part that moved. A block of this one does not refuse it."
+    : checked
+      ? ""
+      : s.revoked_at
+        ? "Will be refused too at its next connection. Tick to block it now."
+        : "Stays connected now, but will be refused too at its next connection. Tick to disconnect and block it now.";
   return (
     <label class="pick-row">
       <input type="checkbox" checked={checked || s.blocked} disabled={s.blocked} onChange={(e) => onChange((e.target as HTMLInputElement).checked)} />
       <span>
         <strong>{s.name}</strong> <span class="muted">{person(s)}</span>
         <span class="small block-line">
-          {s.shared} of {of} {of === 1 ? "part matches" : "parts match"}
-          {s.blocked ? ", already blocked" : s.match ? "" : ": possibly the same computer, or a part that moved. A block of this one does not refuse it"}
+          {s.shared} of {of} {of === 1 ? "part matches" : "parts match"}, {s.blocked ? "already blocked" : s.revoked_at ? "revoked" : "connected"}
         </span>
+        {!s.blocked && later && <span class="small block-line">{later}</span>}
+        {!s.blocked && s.board_only && <span class="small block-line">{SECOND_HAND}</span>}
       </span>
     </label>
   );
@@ -127,12 +137,10 @@ export function BlockDialog({ id, onClose, onDone }: { id: string; onClose: () =
   const own = !!d && (d.own_account || d.same.some((s) => also.has(s.id) && s.own_account));
   const why = d ? whyNotBlockable(d) : "";
   const block = async () => {
-    const ok = await a.run(async () => {
-      await remote().admin.blockDevice(id, { reason: reason.trim(), also: [...also], confirm_own: own && sure });
-      return true;
-    });
-    if (!ok) return setRound((n) => n + 1);
-    toast(`${d!.name} is blocked.`);
+    const r = await a.run(() => remote().admin.blockDevice(id, { reason: reason.trim(), also: [...also], confirm_own: own && sure }));
+    if (!r) return setRound((n) => n + 1);
+    const only = r.revoked_only.map((x) => x.name).join(", ");
+    toast(only ? `${d!.name} is blocked. ${only}: only revoked, too little to recognise it again.` : `${d!.name} is blocked.`, !!only);
     onDone();
     onClose();
   };

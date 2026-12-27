@@ -99,6 +99,8 @@ export interface EnrollPreview {
   fingerprint: string;
   /** an administrator blocked this computer: it was turned away */
   blocked?: boolean;
+  /** why blocks may not catch this one: they do not work now, or the computer sent nothing to check */
+  warning?: "blocks_off" | "no_hardware" | null;
 }
 export interface AccountSummary {
   id: string;

@@ -2,6 +2,7 @@ import { useState } from "preact/hooks";
 import { absTime, familyName, plural } from "../../format";
 import { remote, useAsync } from "../../store";
 import { Banner, ErrorBox, Loading, PageHead, Time } from "../../ui";
+import { SECOND_HAND } from "./DeviceRefused";
 import { BlockDialog, RevokeDialog, StatePill, UnblockDialog, hardwareText, partsText, whyNotBlockable } from "./deviceParts";
 
 const HISTORY: Record<string, string> = {
@@ -10,6 +11,9 @@ const HISTORY: Record<string, string> = {
   "device.leave": "Disconnected itself",
   "device.block": "Blocked",
   "device.unblock": "Unblocked",
+  "device.allow": "A refused computer was let in",
+  "device.matches_block": "Seen to have the hardware of a blocked computer",
+  "enrollment.blocked": "Turned away",
 };
 
 /** One computer as an administrator sees it. */
@@ -55,9 +59,13 @@ export function DeviceDetail({ id }: { id: string }) {
         </Banner>
       )}
       {d.block && (
-        <Banner level="bad" title="Blocked: it cannot be connected again">
+        <Banner level="bad" title={d.block.stale ? "Blocked, but this block refuses nobody now" : "Blocked: it cannot be connected again"}>
           By {d.block.by}, {absTime(d.block.at)}.{d.block.reason ? <> Reason: {d.block.reason}</> : null}
-          {d.block.stale && <div>SETTINGS_KEY was changed since: this block refuses nobody any more.</div>}
+          {d.block.stale && <div>This server has not the SETTINGS_KEY the block was made with, so this computer can be connected again.</div>}
+          {d.block.let_in > 0 && <div>{plural(d.block.let_in, "computer")} let in although they match.</div>}
+          <div>
+            <a href="#/admin/devices/refused">Computers that were turned away</a>
+          </div>
         </Banner>
       )}
       <section class="block" aria-label="Details">
@@ -124,6 +132,7 @@ export function DeviceDetail({ id }: { id: string }) {
                     <td data-label="Person">{s.account.name}</td>
                     <td data-label="In common">
                       {s.shared} of {s.of} parts{!s.match && <div class="muted small">possibly the same computer, or a part that moved</div>}
+                      {s.board_only && <div class="muted small">{SECOND_HAND}</div>}
                     </td>
                     <td data-label="State">
                       <StatePill d={s} />

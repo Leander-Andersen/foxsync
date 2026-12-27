@@ -8,6 +8,7 @@ import { Admins } from "./Admins";
 import { Audit } from "./Audit";
 import { Codes } from "./Codes";
 import { DeviceDetail } from "./DeviceDetail";
+import { DeviceRefused } from "./DeviceRefused";
 import { Devices } from "./Devices";
 import { Invites } from "./Invites";
 import { Mail } from "./Mail";
@@ -150,7 +151,7 @@ function View({ page, id }: { page: string; id: string | undefined }) {
     case "admins":
       return <Admins />;
     case "devices":
-      return id ? <DeviceDetail id={id} /> : <Devices />;
+      return id === "refused" ? <DeviceRefused /> : id ? <DeviceDetail id={id} /> : <Devices />;
     case "enrollments":
       return <Codes />;
     case "updates":

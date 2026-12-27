@@ -314,7 +314,13 @@ function EnrollStep({ st, reload }: { st: SetupState; reload: () => Promise<void
       <>
         <h2>{ob.blocked ? "This computer is blocked" : ob.state === "denied" ? "The request was denied" : ob.state === "expired" ? "The code expired" : "Something went wrong"}</h2>
         <Banner level={ob.state === "error" ? "bad" : "warn"} title={ob.message ?? "Enrollment did not finish."}>
-          {ob.blocked ? "Nothing was changed on this computer. Ask your administrator; once the block is lifted, get a new code." : "Nothing was changed on this computer. You can get a new code and try again."}
+          {ob.blocked ? (
+            <>
+              Nothing was changed on this computer. Ask your administrator{ob.user_code && <>, and give them the code <strong class="mono">{ob.user_code}</strong> and the time</>}. When they have let it in, get a new code.
+            </>
+          ) : (
+            "Nothing was changed on this computer. You can get a new code and try again."
+          )}
         </Banner>
         {a.error && <ErrorBox error={a.error} />}
         <div class="row">

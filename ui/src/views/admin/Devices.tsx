@@ -1,13 +1,13 @@
 import { useState } from "preact/hooks";
 import type { AdminDevice, AdminDeviceList, DeviceQuery } from "../../adminapi/devices";
-import { plural } from "../../format";
+import { absTime, plural } from "../../format";
 import { ListFoot, SearchBox, useList } from "../../list";
 import { remote, setQuery, useRoute } from "../../store";
-import { Banner, ErrorBox, IconChevron, Loading, PageHead, Time } from "../../ui";
+import { Banner, ErrorBox, IconChevron, Loading, PageHead, Time, useAction } from "../../ui";
 import { BlockDialog, RevokeDialog, StatePill, UnblockDialog, hardwareText } from "./deviceParts";
 
 const PAGE = 50;
-type Meta = Pick<AdminDeviceList, "counts" | "versions" | "blocking" | "stale_blocks">;
+type Meta = Pick<AdminDeviceList, "counts" | "versions" | "blocking" | "stale_blocks" | "orphan_blocks" | "refused">;
 type Action = { kind: "revoke" | "block" | "unblock"; d: AdminDevice };
 
 const STATES = [
@@ -15,6 +15,7 @@ const STATES = [
   ["connected", "Connected"],
   ["revoked", "Revoked"],
   ["blocked", "Blocked"],
+  ["matches_block", "Connected, same as a blocked one"],
   ["stale", "Not seen for 14 days"],
 ];
 const HARDWARE = [
@@ -56,10 +57,16 @@ export function Devices() {
   }, filters);
   const [action, setAction] = useState<Action | null>(null);
   const [others, setOthers] = useState<{ id: string; name: string }[]>([]);
+  const failed = useAction();
   const close = () => setAction(null);
   const open = async (kind: Action["kind"], d: AdminDevice) => {
     // unblocking asks first which other blocks refuse the same hardware
-    if (kind === "unblock") setOthers((await remote().admin.device(d.id).catch(() => null))?.block_matches ?? []);
+    if (kind === "unblock") {
+      // without them the dialog would show too few blocks, so it does not open
+      const det = await failed.run(() => remote().admin.device(d.id));
+      if (!det) return;
+      setOthers(det.block_matches);
+    }
     setAction({ kind, d });
   };
   const rows = list.rows;
@@ -77,6 +84,13 @@ export function Devices() {
       {meta && (
         <p class="muted small" data-testid="device-counts">
           {plural(meta.counts.n, "computer")}. {meta.counts.blocked} blocked. {meta.counts.without_hardware} connected without a hardware id.
+          {meta.counts.matches_block > 0 && (
+            <>
+              {" "}
+              <a href="#/admin/devices?state=matches_block">{meta.counts.matches_block} connected with the hardware of a blocked computer</a>.
+            </>
+          )}{" "}
+          <a href="#/admin/devices/refused">Refused computers{meta.refused ? ` (${meta.refused})` : ""}</a>
         </p>
       )}
       {meta && meta.blocking !== "ok" && (
@@ -86,8 +100,12 @@ export function Devices() {
         </Banner>
       )}
       {!!meta?.stale_blocks && (
-        <Banner level="warn" title={`${plural(meta.stale_blocks, "block")} made before SETTINGS_KEY was changed`}>
-          They refuse nobody any more. Unblock those computers; they can be blocked again once they have been connected and have sent their hardware id.
+        <Banner level="bad" title={meta.stale_blocks === 1 ? "1 block does not work now" : `${meta.stale_blocks} blocks do not work now`}>
+          {meta.blocking === "ok" ? (
+            <>SETTINGS_KEY was changed, so they refuse nobody. Unblock those computers; they can be blocked again once they have been connected and have sent their hardware id.</>
+          ) : (
+            <>Those computers can be connected again. Whoever runs the server must set the SETTINGS_KEY they were made with.</>
+          )}
         </Banner>
       )}
       {filters.account && (
@@ -95,6 +113,27 @@ export function Devices() {
           Only the computers of {rows?.[0] ? rows[0].account.name || "this account" : "one account"}. <a href="#/admin/devices">Show all computers</a>
         </p>
       )}
+      {!!meta?.orphan_blocks.length && (filters.state === "" || filters.state === "blocked") && (
+        <section class="block" aria-label="Blocks of deleted accounts">
+          <header>
+            <h2>Blocked, account deleted</h2>
+            <span class="sub">The block stays; nothing about the person does.</span>
+          </header>
+          <ul class="history">
+            {meta.orphan_blocks.map((b) => (
+              <li key={b.id} class="row between">
+                <span class="wrapany">
+                  Blocked by {b.by}, {absTime(b.at)}
+                </span>
+                <button class="btn sm" onClick={() => (setOthers([]), setAction({ kind: "unblock", d: { id: b.id, name: "the computer of a deleted account" } as AdminDevice }))}>
+                  Unblock…
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {failed.error && <ErrorBox error={failed.error} what="Could not look up the blocks of that computer" />}
       {list.error && <ErrorBox error={list.error} retry={list.reload} />}
       {rows === null && !list.error && <Loading what="Loading computers…" />}
       {rows?.length === 0 && <p class="muted">No computer matches.</p>}

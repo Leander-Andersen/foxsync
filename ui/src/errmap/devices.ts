@@ -11,6 +11,8 @@ export const DEVICES: Record<string, string> = {
   own_computer: "This may be the computer you are using now. Tick the box to say that you know.",
   already_blocked: "This computer is already blocked. Reload the page.",
   not_same_hardware: "A ticked computer no longer has hardware in common with this one. Reload the page.",
+  refusal_not_found: "That refusal is not there any more. Reload the page.",
+  refusal_stale: "This was recorded under another SETTINGS_KEY. Ask the person to try to connect again.",
   not_blocked: "This computer is not blocked. Reload the page.",
   no_pending_enrollment: `No pending enrollment has that code. It may have expired (they last ${ENROLL_CODE_MINUTES} minutes), been approved already, or been typed wrongly.`,
   invalid_user_code: "That is not a valid code. Codes look like ABCD-2345.",

@@ -79,7 +79,8 @@ export function Enroll({ code: initial }: { code: string }) {
         <PageHead title="Approve a new device" crumbs={[{ label: "Devices", href: "#/devices" }, { label: "Approve a device" }]} />
         <div class="card pad stack" style="max-width:560px" data-testid="enroll-blocked">
           <Banner level="bad" title="An administrator has blocked this computer. It cannot be connected.">
-            “{pv.data.name}” was turned away. Nothing was added to your account. If you think this is a mistake, ask your administrator.
+            “{pv.data.name}” was turned away. Nothing was added to your account. If you think this is a mistake, ask your administrator, and give them the code{" "}
+            <strong class="mono">{pv.data.user_code}</strong> and the time.
           </Banner>
           <div class="row">
             <button class="btn primary" onClick={() => (setCode(""), go("/devices"))}>
@@ -174,6 +175,16 @@ export function Enroll({ code: initial }: { code: string }) {
             <p style="margin-top:8px">
               Approve only if you just started foxsync on that computer and the fingerprint above is exactly what that computer shows. Once it has the encryption key, it can read everything in your account. If you do not recognise it, press Deny.
             </p>
+          </Banner>
+        )}
+        {pv.state === "ok" && pv.data.warning === "blocks_off" && (
+          <Banner level="warn" title="Blocked computers are not recognised right now">
+            This server cannot check its blocks at the moment. Approve only a computer you know, and tell your administrator.
+          </Banner>
+        )}
+        {pv.state === "ok" && pv.data.warning === "no_hardware" && (
+          <Banner level="warn" title="This computer did not send a hardware id">
+            It cannot be checked against blocked computers. That is normal for a virtual machine or an older foxsync.
           </Banner>
         )}
         {pv.state === "none" && (

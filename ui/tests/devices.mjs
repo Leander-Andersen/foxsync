@@ -116,6 +116,11 @@ for (const width of [1280, 360]) {
     await shot(page, "block-dialog", width, false);
     const text = await dialog(page).innerText();
     if (!/4 of 4 parts match/.test(text) || !/1 of 4 parts match/.test(text)) return text;
+    const box = dialog(page).getByRole("checkbox").first();
+    if (await box.isChecked()) {
+      await box.uncheck();
+      if (!(await dialog(page).innerText()).includes("will be refused too at its next connection")) return "an unticked match reads as not affected";
+    }
     const wrong = await sideways(page);
     await page.keyboard.press("Escape");
     await dialog(page).waitFor({ state: "detached" });
@@ -176,6 +181,7 @@ for (const width of [1280, 360]) {
 
 // the blocked computer connects again: its own setup page, and the approval page its owner opens
 const env = { ...E, FOXSYNC_HOME: HOME, FOXSYNC_TEST_HWID: HW };
+let refusedCode = "";
 const gui = spawn(FS, ["ui", "--no-open"], { env, stdio: "ignore" });
 try {
   const session = path.join(HOME, ".local/share/foxsync/ui-session.json");
@@ -188,6 +194,7 @@ try {
     await local.getByRole("button", { name: "Continue" }).click();
     await local.getByRole("heading", { name: "Approve this computer" }).waitFor();
     code = (await local.locator("body").innerText()).match(/\b[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}\b/)?.[0] ?? "";
+    refusedCode = code;
     return code ? "" : "no code on the page";
   });
   const bob = await open(1280, "bob@example.org");
@@ -207,6 +214,7 @@ try {
     await local.getByRole("heading", { name: "This computer is blocked" }).waitFor().catch(async (e) => {
       throw new Error((await local.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 400) + " / " + e.message.split("\n")[0]);
     });
+    if (!(await local.locator("body").innerText()).includes(refusedCode)) return "the code to give the administrator is not shown";
     for (const width of [1280, 360]) {
       await local.setViewportSize({ width, height: 900 });
       await shot(local, "own-message", width);
@@ -216,6 +224,28 @@ try {
   });
 } finally {
   gui.kill("SIGTERM");
+}
+
+for (const width of [1280, 360]) {
+  const page = await open(width);
+  await step(`${width}px: the refused computer is found by its code`, async () => {
+    await go(page, "admin/devices");
+    await page.getByRole("link", { name: /^Refused computers/ }).click();
+    await page.getByRole("table", { name: "Refused computers" }).waitFor();
+    await page.getByRole("searchbox").fill(refusedCode);
+    await page.waitForFunction(() => location.hash.includes("q=") && document.querySelectorAll("table tbody tr").length === 1);
+    const text = await page.locator("table").innerText();
+    if (!text.includes(refusedCode) || !/4 of 4 parts/.test(text)) return text;
+    await shot(page, "refused", width);
+    if (width === 1280) return sideways(page);
+    await page.getByRole("button", { name: /^Let .* in$/ }).click();
+    await shot(page, "let-in-dialog", width, false);
+    const wrong = await sideways(page);
+    await hold(page, dialog(page).getByRole("button", { name: "Hold to let in" }));
+    await page.getByText("Let in", { exact: true }).waitFor();
+    return wrong;
+  });
+  await page.context().close();
 }
 
 await step("unblock by holding the button", async () => {

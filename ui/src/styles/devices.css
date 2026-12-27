@@ -22,3 +22,4 @@ table.t.devices td.act-cell .row { flex-wrap: wrap; justify-content: flex-end; }
   table.t.stackable td.row-actions { display: none; }
 }
 table.t.devices td .mono { white-space: nowrap; }
+.history li.between { justify-content: space-between; }
