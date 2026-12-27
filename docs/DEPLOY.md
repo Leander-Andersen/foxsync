@@ -327,7 +327,7 @@ once per run: the Worker answers 404 and those agents stop sending until they re
 The module of [section 101](design/101-diagnostics.md) has its own database. Without it nothing is asked, shown or sent.
 
 1. `npx wrangler d1 create foxsync-diag --jurisdiction eu` (in `worker/`).
-2. In `worker/wrangler.toml`, uncomment the `DIAG_DB` block and put the printed id in it.
+2. In `worker/wrangler.toml`, put the printed id into the `DIAG_DB` block (to leave the module off, remove the block).
 3. Deploy. The Worker makes its tables itself; Admin, Diagnostics then has the switch for the whole server.
 
 To turn the module off for good, delete the `foxsync-diag` database, not only the binding: without the binding the

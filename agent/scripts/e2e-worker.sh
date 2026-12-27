@@ -8,7 +8,7 @@
 # rewrite it to the production host, which switches the dev bypass off). Loopback only.
 # FOXSYNC_E2E_PORT (default 8799) picks the port; FOXSYNC_E2E_EXTRA_VARS="--var NAME:value ..." adds worker vars.
 # Each worker also gets its own inspector port (PORT+100): the default 9229 is shared and made parallel lanes collide.
-# FOXSYNC_E2E_DIAG=1 gives the worker the diagnostics database (DIAG_DB, local), which wrangler.toml has commented out.
+# FOXSYNC_E2E_DIAG=1 gives the worker the diagnostics database (DIAG_DB, local); without it the module is off.
 # Never touches Cloudflare.
 set -eu
 D=${FOXSYNC_E2E_DIR:?set FOXSYNC_E2E_DIR}
@@ -32,8 +32,9 @@ start|resume)
     fi
   fi
   CONF=""
-  if [ -n "${FOXSYNC_E2E_DIAG:-}" ]; then
-    { cat "$W/wrangler.toml"; printf '\n[[d1_databases]]\nbinding = "DIAG_DB"\ndatabase_name = "foxsync-diag"\ndatabase_id = "00000000-0000-0000-0000-000000000001"\n'; } > "$CFG"
+  if [ -z "${FOXSYNC_E2E_DIAG:-}" ]; then
+    # the same file without the DIAG_DB block
+    awk 'BEGIN{RS="";ORS="\n\n"} !/\nbinding = "DIAG_DB"/' "$W/wrangler.toml" > "$CFG"
     CONF="--config $CFG"
   fi
   (cd "$W" && nohup "$WR" dev $CONF --port "$PORT" --inspector-port "$((PORT+100))" --ip 127.0.0.1 --persist-to "$D/wstate" --local-upstream 127.0.0.1:$PORT --var DEV_BYPASS_ACCESS:true --var DEV_BYPASS_LOCAL_ONLY:this-is-a-local-dev-server --var ACCESS_AUD: --var BOOTSTRAP_ADMINS:dev@localhost --var ALLOW_HEAD_MOVE:this-is-a-local-test-server ${FOXSYNC_E2E_EXTRA_VARS:-} >"$D/wrangler.log" 2>&1 </dev/null &
