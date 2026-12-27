@@ -100,7 +100,8 @@ for (const width of [1280, 360]) {
     await page.locator(".admin-page dl a").first().click();
     await openCards(page);
     const link = page.getByTestId("account-computers");
-    const n = Number((await page.getByTestId("fold-computers").locator("h2").innerText()).match(/Computers \((\d+)\)/)?.[1]);
+    // the card's title counts those in use; the list behind it, and the page it links to, show revoked ones too
+    const n = await page.getByTestId("fold-computers").locator("tbody tr").count();
     await link.click();
     await page.getByTestId("one-account").waitFor();
     await page.waitForFunction((n) => document.querySelectorAll("table.devices tbody tr").length === n, n);

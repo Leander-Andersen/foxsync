@@ -293,6 +293,18 @@ for (const [w, width] of WIDTHS.entries()) {
     await shot("admins");
   });
 
+  await step(`${width}: revoking one's own computer from the person's page asks for a tick first`, async () => {
+    await open("accounts/" + acc(298));
+    const card = await fold("computers");
+    await card.getByRole("button", { name: "Revoke…" }).click();
+    const dlg = page.getByRole("dialog");
+    await dlg.getByText("This is a computer of your own account.").waitFor();
+    must(await dlg.getByRole("button", { name: "Hold to revoke" }).isDisabled(), "can be held without the tick");
+    await shot("revoke-own");
+    await dlg.getByRole("checkbox").check();
+    must(await dlg.getByRole("button", { name: "Hold to revoke" }).isEnabled(), "still grey with the tick");
+    await dlg.getByRole("button", { name: "Cancel" }).click();
+  });
   await step(`${width}: the backup pages read as sentences`, async () => {
     await open("backup/default");
     await page.getByLabel("Then one an hour, for").waitFor();

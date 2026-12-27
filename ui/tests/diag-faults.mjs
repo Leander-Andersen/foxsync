@@ -66,7 +66,12 @@ await admin.goto(SERVER + "/app/#/admin/diagnostics");
 await step("the administrator sees the events", () => admin.getByTestId("diag-events").waitFor());
 await step("the headings Times stay in one line", () =>
   admin.evaluate(() => [...document.querySelectorAll('[data-testid^="diag-"] th')].filter((h) => h.textContent === "Times").every((h) => h.getClientRects().length === 1 && h.offsetHeight < 2 * parseFloat(getComputedStyle(h).lineHeight))));
-await step("times read as on other pages, not as UTC text", async () => (await admin.getByTestId("diag-events").locator("time").count()) > 0 && !/\bUTC\b/.test(await admin.getByTestId("diag-events").innerText()));
+await step("times read as on other pages, not as UTC text", async () => (await admin.getByTestId("diag-events").locator("time").count()) > 0 && !/\bUTC\b/.test(await admin.getByTestId("diag-events").evaluate((e) => {
+  // what is seen: the exact time with its zone is there for screen readers only
+  const seen = e.cloneNode(true);
+  seen.querySelectorAll(".sr").forEach((x) => x.remove());
+  return seen.textContent;
+})));
 await shot(admin, "4-admin-1280");
 
 await admin.route(/\/app\/api\/admin\/diag(\?|$)/, (r) => (r.request().method() === "GET" ? r.fulfill(broken) : r.continue()));

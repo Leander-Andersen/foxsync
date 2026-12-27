@@ -20,6 +20,9 @@ import time
 now = int(time.time() * 1000)
 for i in range(12):
     print(f"INSERT INTO signup_requests (email, status, created_at) VALUES ('asking{i}@newcomers.example.org', 'pending', {now - i * 60000});")
+# the administrator's own account, with a computer
+print(f"INSERT INTO identities (email, account_id, created_at) VALUES ('dev@localhost', '01JA{298:014d}00000000', {now});")
+print(f"INSERT INTO devices (id, name, pubkey, created_at, account_id) VALUES ('01JD{1:014d}00000000', 'DESKTOP', 'age1example', {now}, '01JA{298:014d}00000000');")
 print(f"UPDATE accounts SET deleting_at = {now} WHERE id = '01JA{299:014d}00000000';")
 PY
 (cd "$W" && WRANGLER_SEND_METRICS=false node_modules/.bin/wrangler d1 execute DB --local --persist-to "$FOXSYNC_E2E_WRANGLER_STATE" --file "$SCR/seed.sql" > "$SCR/seed.log" 2>&1) \
