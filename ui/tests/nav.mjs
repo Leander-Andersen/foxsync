@@ -124,7 +124,7 @@ await step("keyboard: Tab reaches the profile's name with a focus ring, Enter op
 });
 await step("profile page: Sync now, Add to / Open in, Link a local profile and Copy are plain visible buttons", async () => {
   const n = [a.getByTestId("sync-now"), a.getByTestId("link-existing"), a.getByTestId("copy-profile")];
-  for (const b of n) if (!(await b.isVisible())) return false;
+  for (const b of n) await b.waitFor(); // Copy waits for the list of browsers on this computer
   await snap(a, "profile");
   return (await a.getByRole("button", { name: /^(Add to|Open in) (Firefox|Waterfox)/ }).count()) >= 1;
 });

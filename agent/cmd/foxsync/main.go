@@ -484,7 +484,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(out, "unlinked %s (was logical profile %s %q)\n", m.Path, m.LogicalID, m.LogicalName)
+			fmt.Fprintf(out, "stopped syncing %s (was logical profile %s %q)\n", m.Path, m.LogicalID, m.LogicalName)
 			return nil
 		}
 		intent := ""
@@ -536,8 +536,8 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 		changes := fs.Bool("changes", false, "status: also check for local changes (takes a snapshot)")
 		mergeNoBase := fs.Bool("merge", false, "push/sync: also merge a profile that never synced this layer")
-		all := fs.Bool("all", false, "sync: every linked profile (this is already the default without a profile argument)")
-		everywhere := fs.Bool("all-computers", false, "sync: every linked profile here, then ask your other computers to sync now")
+		all := fs.Bool("all", false, "sync: every synced profile (this is already the default without a profile argument)")
+		everywhere := fs.Bool("all-computers", false, "sync: every synced profile here, then ask your other computers to sync now")
 		pos, err := parse(fs, rest)
 		if err != nil {
 			return err
@@ -558,7 +558,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		if cmd == "status" {
 			if ident, err := st.DeviceIdentity(); err == nil {
 				cfg, _ := st.LoadConfig()
-				fmt.Fprintf(out, "device: %s (%s)  key fingerprint: %s\n", cfg.DeviceName, cfg.DeviceID, crypt.Fingerprint(ident.Recipient().String()))
+				fmt.Fprintf(out, "computer: %s (%s)  key fingerprint: %s\n", cfg.DeviceName, cfg.DeviceID, crypt.Fingerprint(ident.Recipient().String()))
 			}
 			printKeyStatus(ctx, e, out, errw)
 			printUsage(ctx, e, st, out)
@@ -635,7 +635,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return cmdUpdateTarget(ctx, e, rest, out)
 	case "share-key":
 		fs := flag.NewFlagSet("share-key", flag.ContinueOnError)
-		fp := fs.String("fingerprint", "", "the fingerprint printed on the other device (enroll / status)")
+		fp := fs.String("fingerprint", "", "the fingerprint printed on the other computer (enroll / status)")
 		pos, err := parse(fs, rest)
 		if err != nil {
 			return err
@@ -836,12 +836,12 @@ func isTTY(f *os.File) bool {
 func cmdEnroll(ctx context.Context, st *state.State, args []string, in io.Reader, out, errw io.Writer) error {
 	fs := flag.NewFlagSet("enroll", flag.ContinueOnError)
 	server := fs.String("server", "", "server origin, e.g. https://foxsync.isame12.no")
-	name := fs.String("name", "", "device name (default: hostname)")
+	name := fs.String("name", "", "computer name (default: hostname)")
 	rk := fs.String("recovery-key", "", "recovery key of an existing account (or - to read stdin)")
 	first := fs.Bool("first-device", false, "deprecated, ignored: the server tells whether the account has a key")
 	force := fs.Bool("force", false, "enroll again although this machine is already enrolled")
 	ifNeeded := fs.Bool("if-needed", false, "do nothing (exit 0) when this machine is already enrolled (used by the installer)")
-	wait := fs.Duration("wait-key", 0, "how long to wait for another device to wrap the master key (default 10m)")
+	wait := fs.Duration("wait-key", 0, "how long to wait for another computer to wrap the master key (default 10m)")
 	poll := fs.Duration("poll-interval", 0, "override the poll interval (testing)")
 	if _, err := parse(fs, args); err != nil {
 		return err
@@ -911,7 +911,7 @@ func enrolledAlready(ctx context.Context, st *state.State, cur *state.Config, se
 	}
 	// a revoked computer is connected again without --force; its profiles and keys stay
 	if rejected, err := engine.LoginRejected(ctx, st); err == nil && rejected {
-		fmt.Fprintln(out, "The server no longer accepts this computer (it was revoked), so it is connected again. Its profiles and keys stay.")
+		fmt.Fprintln(out, "The server no longer accepts this computer (it was removed), so it is connected again. Its profiles and keys stay.")
 		return false, true, nil
 	}
 	if cur.AccountCheck {
@@ -925,7 +925,7 @@ func enrolledAlready(ctx context.Context, st *state.State, cur *state.Config, se
 			if !terminal {
 				return false, false, errors.New("nothing was changed; run foxsync enroll in a terminal to choose")
 			}
-			switch ask("\n  [1] Connect again, and approve it in the right account\n  [2] Go on with the account \"" + other.Account + "\": the profiles of the other account are unlinked here; browser data stays\nType 1 or 2 (anything else leaves it as it is): ") {
+			switch ask("\n  [1] Connect again, and approve it in the right account\n  [2] Go on with the account \"" + other.Account + "\": the profiles of the other account stop syncing here; browser data stays\nType 1 or 2 (anything else leaves it as it is): ") {
 			case "1":
 				return false, true, nil
 			case "2":
@@ -942,7 +942,7 @@ func enrolledAlready(ctx context.Context, st *state.State, cur *state.Config, se
 		}
 	}
 	if ifNeeded {
-		fmt.Fprintf(out, "This computer is already enrolled as device %s.\n", cur.DeviceID)
+		fmt.Fprintf(out, "This computer is already connected as computer %s.\n", cur.DeviceID)
 		return true, false, nil
 	}
 	return false, false, nil
@@ -956,7 +956,7 @@ func cmdKey(ctx context.Context, st *state.State, args []string, out io.Writer) 
 	switch args[0] {
 	case "confirm":
 		if len(args) != 2 {
-			return usageErr("usage: foxsync key confirm <code>   (the check code, like AB3D-7KQ2, shown on the device that shared the key)")
+			return usageErr("usage: foxsync key confirm <code>   (the check code, like AB3D-7KQ2, shown on the computer that shared the key)")
 		}
 		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
@@ -965,7 +965,7 @@ func cmdKey(ctx context.Context, st *state.State, args []string, out io.Writer) 
 			return err
 		}
 		for _, id := range ids {
-			fmt.Fprintf(out, "key %s confirmed: this device trusts it now\n", id)
+			fmt.Fprintf(out, "key %s confirmed: this computer trusts it now\n", id)
 		}
 		return nil
 	case "pending":
@@ -976,7 +976,7 @@ func cmdKey(ctx context.Context, st *state.State, args []string, out io.Writer) 
 			return err
 		}
 		if len(p) == 0 {
-			fmt.Fprintln(out, "the server offers this device no key that needs confirming")
+			fmt.Fprintln(out, "the server offers this computer no key that needs confirming")
 			return nil
 		}
 		fmt.Fprint(out, engine.DescribePending(p))
@@ -988,7 +988,7 @@ func cmdKey(ctx context.Context, st *state.State, args []string, out io.Writer) 
 		}
 		ids := st.KeyIDs()
 		if len(ids) == 0 {
-			fmt.Fprintln(out, "this device holds no key")
+			fmt.Fprintln(out, "this computer holds no key")
 		}
 		for _, id := range ids {
 			c, err := crypt.KeyCheckCode(id, ring[id])
@@ -1141,7 +1141,7 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 			// a profile whose key this device lacks is skipped, not an error (unless it was asked for by name)
 			if err := e.CheckKey(ctx, m.LogicalID); err != nil {
 				if de, ok := engine.IsDeleted(err); ok {
-					fmt.Fprintf(out, "  skipped: deleted on the server (%s); it was unlinked here and the local profile kept (see: foxsync notices)\n", de.ID)
+					fmt.Fprintf(out, "  skipped: deleted on the server (%s); it stopped syncing here and the local profile was kept (see: foxsync notices)\n", de.ID)
 					if explicit {
 						failed = true
 					}
@@ -1225,7 +1225,7 @@ func runOnMappings(ctx context.Context, e *engine.Engine, cmd string, ms []state
 			}
 			fmt.Fprintf(out, "  browser: %s\n", state)
 			if s.Deleted {
-				fmt.Fprintf(out, "  DELETED ON THE SERVER: logical profile %s no longer exists; it was unlinked here and the local profile kept (see: foxsync notices)\n", m.LogicalID)
+				fmt.Fprintf(out, "  DELETED ON THE SERVER: logical profile %s no longer exists; it stopped syncing here and the local profile was kept (see: foxsync notices)\n", m.LogicalID)
 				if explicit {
 					failed = true
 				}
@@ -1657,7 +1657,7 @@ func printKeyStatus(ctx context.Context, e *engine.Engine, out, errw io.Writer) 
 		r = e.KeyStatus()
 	}
 	if len(r.AccountKeys) > 0 || len(r.Held) > 0 {
-		fmt.Fprintf(out, "keys: this device holds %d of %d account key(s)\n", len(r.Held), len(r.AccountKeys))
+		fmt.Fprintf(out, "keys: this computer holds %d of %d account key(s)\n", len(r.Held), len(r.AccountKeys))
 	}
 	held := map[string]bool{}
 	for _, id := range r.OnServer {
@@ -1666,19 +1666,19 @@ func printKeyStatus(ctx context.Context, e *engine.Engine, out, errw io.Writer) 
 	for _, id := range r.Held {
 		switch {
 		case held[id]:
-			fmt.Fprintf(out, "  key %s: the server has this device's copy\n", id)
+			fmt.Fprintf(out, "  key %s: the server has this computer's copy\n", id)
 		default:
-			fmt.Fprintf(out, "  key %s: the server has NO copy for this device (it cannot share this key onward, and the web app shows it as missing)\n", id)
+			fmt.Fprintf(out, "  key %s: the server has NO copy for this computer (it cannot share this key onward, and the website shows it as missing)\n", id)
 		}
 	}
 	for _, i := range r.Issues {
-		fmt.Fprintf(out, "  key %s: could not register this device's copy: %s\n", i.KeyID, textsafe.Clean(i.Message))
+		fmt.Fprintf(out, "  key %s: could not register this computer's copy: %s\n", i.KeyID, textsafe.Clean(i.Message))
 	}
 	if len(r.Registered) > 0 {
-		fmt.Fprintf(out, "registered this device's copy of %d key(s) with the server\n", len(r.Registered))
+		fmt.Fprintf(out, "registered this computer's copy of %d key(s) with the server\n", len(r.Registered))
 	}
 	if len(r.Unconfirmed) > 0 {
-		fmt.Fprintf(out, "ATTENTION: the server offered this device %d key(s) it does not trust (no endorsement from a key it trusts). They are NOT used.\n", len(r.Unconfirmed))
+		fmt.Fprintf(out, "ATTENTION: the server offered this computer %d key(s) it does not trust (no endorsement from a key it trusts). They are NOT used.\n", len(r.Unconfirmed))
 		fmt.Fprint(out, engine.DescribePending(r.Unconfirmed))
 		fmt.Fprintln(out, "  If you just shared a key from another computer, type the check code it shows: foxsync key confirm <code>")
 		fmt.Fprintln(out, "  Otherwise do not confirm it: the server may have made the key itself.")
@@ -1687,11 +1687,11 @@ func printKeyStatus(ctx context.Context, e *engine.Engine, out, errw io.Writer) 
 		fmt.Fprintf(out, "NOTE: %s\n", r.PrimaryNote)
 	}
 	if len(r.Needs) > 0 {
-		fmt.Fprintf(out, "%d profile(s) need a key this device does not have:\n", len(r.Needs))
+		fmt.Fprintf(out, "%d profile(s) need a key this computer does not have:\n", len(r.Needs))
 		for _, n := range r.Needs {
 			fmt.Fprintf(out, "  %s (%s) needs key %s\n", textsafe.Clean(n.Name), n.ProfileID, n.KeyID)
 		}
-		fmt.Fprintln(out, "  share the key from a device that has it (foxsync share-key, or Devices > Share key in the GUI)")
+		fmt.Fprintln(out, "  share the key from a computer that has it (foxsync share-key, or Computers > Share key in the GUI)")
 		fmt.Fprintln(out, "  or run: foxsync unlock --recovery-key <key>")
 	}
 }
@@ -1703,10 +1703,10 @@ func cmdShareKey(ctx context.Context, e *engine.Engine, pos []string, fingerprin
 			return err
 		}
 		if len(ds) == 0 {
-			fmt.Fprintln(out, "no device of your account is waiting for a key")
+			fmt.Fprintln(out, "no computer of your account is waiting for a key")
 			return nil
 		}
-		fmt.Fprintln(out, "devices missing keys (compare the fingerprint on THAT device, then run: foxsync share-key <id> --fingerprint <XXXX-XXXX-XXXX-XXXX>):")
+		fmt.Fprintln(out, "computers missing keys (compare the fingerprint on THAT computer, then run: foxsync share-key <id> --fingerprint <XXXX-XXXX-XXXX-XXXX>):")
 		for _, d := range ds {
 			fmt.Fprintf(out, "  %s  %-20s  missing %d key(s)\n", d.ID, textsafe.Clean(d.Name), len(d.Missing))
 		}
@@ -1737,7 +1737,7 @@ func cmdShareKey(ctx context.Context, e *engine.Engine, pos []string, fingerprin
 // enrolled yet the GUI shows the first-run walkthrough; --server records where to enrol.
 func cmdGUI(ctx context.Context, st *state.State, args []string, out, errw io.Writer) error {
 	fs := flag.NewFlagSet("gui", flag.ContinueOnError)
-	server := fs.String("server", "", "server origin to enrol at (only used while this device is not enrolled)")
+	server := fs.String("server", "", "server origin to enrol at (only used while this computer is not connected)")
 	ask := fs.String("ask", "", "server (host[:port]) to ask about on the page first: nothing is saved or contacted before the yes")
 	noOpen := fs.Bool("no-open", false, "print the address instead of opening a browser")
 	copyLink := fs.Bool("copy", false, "copy a one-time address (valid 5 minutes) to the clipboard instead of opening a browser, to paste into another browser")
@@ -1974,8 +1974,8 @@ func cmdProfile(ctx context.Context, e *engine.Engine, args []string, in io.Read
 	name := fs.String("name", "", "name of the new profile (delete: the exact name of the profile, as a second check)")
 	root := fs.String("root", "", "a profile folder of that browser (default: the one with a profiles.ini)")
 	yes := fs.Bool("yes", false, "delete: really do it")
-	alsoServer := fs.Bool("also-server", false, "delete: also start deleting the synced copy from the server (confirmed in the web app)")
-	noOpen := fs.Bool("no-open", false, "delete --also-server: only print the web app address")
+	alsoServer := fs.Bool("also-server", false, "delete: also start deleting the synced copy from the server (confirmed in the website)")
+	noOpen := fs.Bool("no-open", false, "delete --also-server: only print the website address")
 	pos, err := parse(fs, rest)
 	if err != nil {
 		return err
@@ -2059,14 +2059,14 @@ func cmdProfile(ctx context.Context, e *engine.Engine, args []string, in io.Read
 				fmt.Fprintf(out, "  removed from the Profile Groups store (copy: %s)\n", r.StoreBackup)
 			}
 			if r.Unlinked != "" {
-				fmt.Fprintf(out, "  unlinked from synced profile %q (the synced data on the server is untouched)\n", r.Unlinked)
+				fmt.Fprintf(out, "  stopped syncing with synced profile %q (the synced data on the server is untouched)\n", r.Unlinked)
 			}
 			if *alsoServer {
 				if r.LogicalID == "" {
-					fmt.Fprintln(out, "  --also-server: this profile was not linked, so there is no synced copy to delete")
+					fmt.Fprintln(out, "  --also-server: this profile was not synced, so there is no synced copy to delete")
 				} else {
 					u := e.ServerDeleteURL(r.LogicalID)
-					fmt.Fprintf(out, "  to delete the synced copy %q from the server, confirm it in the web app (your own login; nothing is deleted until you do):\n  %s\n", r.Unlinked, u)
+					fmt.Fprintf(out, "  to delete the synced copy %q from the server, confirm it in the website (your own login; nothing is deleted until you do):\n  %s\n", r.Unlinked, u)
 					if !*noOpen && localui.OpenBrowser(u) {
 						fmt.Fprintln(out, "  (opened in your browser)")
 					}
@@ -2085,7 +2085,7 @@ func printNotices(out io.Writer, st *state.State) {
 		if n.DeletedAt > 0 {
 			when = time.UnixMilli(n.DeletedAt).Format("2006-01-02")
 		}
-		fmt.Fprintf(out, "NOTICE %s: %q was deleted from the server on %s. The %s profile %q on this computer (%s) was unlinked and kept.\n", n.ID, n.LogicalName, when, n.Family, n.LocalName, n.Path)
+		fmt.Fprintf(out, "NOTICE %s: %q was deleted from the server on %s. The %s profile %q on this computer (%s) stopped syncing and was kept.\n", n.ID, n.LogicalName, when, n.Family, n.LocalName, n.Path)
 		fmt.Fprintf(out, "  keep it as a normal profile: foxsync notices --dismiss %s\n  move it to the trash:        foxsync profile delete %q --yes\n", n.ID, n.Path)
 	}
 }
@@ -2111,7 +2111,7 @@ func cmdNotices(st *state.State, args []string, out io.Writer) error {
 		if !ok {
 			return fmt.Errorf("no such notice %q", *dismiss)
 		}
-		fmt.Fprintf(out, "notice %s closed; the local profile stays as a normal, unlinked profile\n", *dismiss)
+		fmt.Fprintf(out, "notice %s closed; the local profile stays as a normal profile that does not sync\n", *dismiss)
 	case *all:
 		for _, n := range st.Notices() {
 			if _, err := st.DismissNotice(n.ID); err != nil {
@@ -2221,7 +2221,7 @@ func cmdTrash(ctx context.Context, e *engine.Engine, args []string, in io.Reader
 		fmt.Fprintf(out, "restored %s profile %q to %s (registered again)\n", r.Family, r.Name, r.Path)
 		switch {
 		case r.Relinked:
-			fmt.Fprintf(out, "  linked to %q again (merge: nothing local or remote is lost)\n", r.Synced)
+			fmt.Fprintf(out, "  synced with %q again (merge: nothing local or remote is lost)\n", r.Synced)
 		case r.LinkNote != "":
 			fmt.Fprintf(out, "  %s\n", r.LinkNote)
 		}

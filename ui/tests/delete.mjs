@@ -157,7 +157,7 @@ await step("B shows 'was deleted from the server on <date>' with the unlinked-an
   await b.getByTestId("deleted-notice").waitFor({ timeout: 100_000 }); // the GUI re-reads the server list every 30 s
   const t = await b.getByTestId("deleted-notices").innerText();
   await snap(b, "b1-notice");
-  return /"Main profile" was deleted from the server on \d{1,2} \w{3} \d{4}/.test(t) && /stopped syncing and was kept/.test(t) && (await b.getByTestId("notice-keep").isVisible()) && (await b.getByTestId("notice-trash").isVisible());
+  return /"Main profile" was deleted from the server on \d{1,2} \w{3} \d{4}/.test(t) && /is no longer synced and was kept/.test(t) && (await b.getByTestId("notice-keep").isVisible()) && (await b.getByTestId("notice-trash").isVisible());
 });
 await step("the profile on B is untouched", async () => fs.existsSync(path.join(PB, "prefs.js")));
 await step("Move to trash asks first, then moves the folder to foxsync's trash and the banner goes", async () => {

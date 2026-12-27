@@ -74,7 +74,7 @@ function BackgroundSync({ status }: { status: LocalStatus }) {
   );
 }
 
-/** Where an effective value comes from, in words without nested parentheses ("account setting (web app)" becomes "the account setting from the web app"). */
+/** Where an effective value comes from, in words without nested parentheses ("account setting (website)" becomes "the account setting from the website"). */
 function srcText(s: string): string {
   const m = /^(.*?)\s*\((.*)\)\s*$/.exec(s);
   return m ? `the ${m[1]} from the ${m[2]}` : s.startsWith("this ") || s.startsWith("built-in") ? "the " + s.replace(/^this /, "") : s;

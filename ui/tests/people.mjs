@@ -124,7 +124,7 @@ for (const [w, width] of WIDTHS.entries()) {
     await shot("group-warning-closed");
     await dlg.getByText(/Each keeps its newest 2 versions\. Older ones are deleted from tomorrow at \d\d:\d\d\. Until then you can cancel this/).waitFor();
     await dlg.getByText("Show which profiles").click();
-    await dlg.locator("[data-testid$=profiles] li", { hasText: / of Alice .*: \d+ versions?, [\d.]+ [KMG]iB/ }).first().waitFor();
+    await dlg.locator("[data-testid$=profiles] li", { hasText: / of Alice .*: \d+ versions?, [\d.]+ [KMG]B/ }).first().waitFor();
     await dlg.getByText("Show which profiles").scrollIntoViewIfNeeded();
     await shot("group-warning");
     await held(dlg.getByRole("button", { name: "Hold to put 12 profiles in" }));

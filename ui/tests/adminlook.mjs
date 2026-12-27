@@ -41,7 +41,7 @@ const PAGES = [
   ["admins", "Admins", "Admins"],
   ["enrollments", "Waiting for approval", "Computers waiting for approval"],
   ["updates", "Updates", null],
-  ["backup/default", "Backup retention", null],
+  ["backup/default", "Default settings", null],
   ["audit", "Audit log", "Audit log"],
   ["invites", "Invitations", null],
   ["devices", "Computers", null],
@@ -160,7 +160,7 @@ for (const width of [360, 768, 1280]) {
 
   await step(`${width}px: the address from before (retention) opens backup/default`, async () => {
     await open("retention");
-    await page.getByRole("heading", { name: "Backup retention", level: 1 }).waitFor();
+    await page.getByRole("heading", { name: "Default settings", level: 1 }).waitFor();
     await page.waitForFunction(() => location.hash === "#/admin/backup/default");
   });
   await ctx.close();

@@ -694,7 +694,7 @@ func (d *Daemon) refreshKeys(ctx context.Context, e *engine.Engine) {
 	}
 	if n > 0 {
 		d.dirty = true
-		d.log("info", "a synced profile was deleted on the server: its local profiles stopped syncing and were kept; review them in the foxsync GUI", "no longer synced", n)
+		d.log("info", "a synced profile was deleted on the server: its local profiles stopped syncing and were kept; review them in the foxsync GUI", "unlinked", n)
 		d.notify("foxsync: a synced profile was deleted", "It was deleted from the server. The browser profile on this computer stopped syncing and was kept. Open foxsync to review it.")
 	}
 	for _, id := range e.RetryPendingShares(ctx) { // key shares that waited for the other computer's key copy

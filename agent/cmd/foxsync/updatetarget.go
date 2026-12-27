@@ -116,7 +116,7 @@ func explainAdminErr(err error) error {
 	if errors.As(err, &ae) {
 		switch ae.Code {
 		case "forbidden":
-			return errors.New("only an administrator's computers can change the update target; use the web app (Admin) or a computer of an administrator's account")
+			return errors.New("only an administrator's computers can change the update target; use the website (Admin) or a computer of an administrator's account")
 		case "version_not_published":
 			return errors.New("that version is not published on the server (see: foxsync update-target)")
 		}

@@ -176,15 +176,15 @@ await step("profile detail: layers, variants, history with a merge commit, inspe
   await local.getByText("put together from two computers").first().waitFor({ state: "attached" }); // under the Details of its version
   const t = await text(local);
   await local.getByTestId("technical").locator("summary").first().click();
-  await local.getByRole("tab", { name: "Preferences" }).click();
+  await local.getByRole("tab", { name: "Settings" }).click();
   await local.getByLabel("Search settings").fill("shared.pref");
   await local.locator("td.k", { hasText: "shared.pref" }).first().waitFor();
-  await local.getByRole("tab", { name: "Extensions" }).click();
+  await local.getByRole("tab", { name: "Add-ons" }).click();
   await local.getByRole("tab", { name: "Bookmarks" }).click();
   await local.getByText("Example", { exact: false }).first().waitFor();
-  await local.getByTestId("technical").getByText("Layer").first().waitFor();
+  await local.getByTestId("technical").getByText("Part").first().waitFor();
   const open = await text(local); // the technical part is still open
-  return open.includes("Layer") && t.includes("machine-A") && t.includes("machine-B");
+  return open.includes("Part") && t.includes("machine-A") && t.includes("machine-B");
 });
 
 // ---- link local profiles
@@ -556,7 +556,7 @@ await step("approve D: the device appears in the API and in the Devices page", a
 });
 await step("an unknown code is explained, not approved", async () => {
   await remote.goto(REMOTE + "#/enroll?code=ZZZZ-2222");
-  await remote.getByText("No pending computer has that code").waitFor();
+  await remote.getByText("No computer waiting for approval has that code").waitFor();
   return await remote.getByRole("button", { name: /^Yes, connect it( to my account)?$/ }).isDisabled();
 });
 await step("revoke machine-E (confirm dialog) -> revoked in the API", async () => {
@@ -770,7 +770,7 @@ await step("admin attaches frank to the existing account 'Carol Home' (picker)",
   const row = remote.locator("tr", { hasText: "frank@example.org" });
   await row.getByRole("button", { name: /Add to existing/ }).click();
   const dlg = remote.getByRole("dialog");
-  const attach = dlg.getByRole("button", { name: "Add to existing account" });
+  const attach = dlg.getByRole("button", { name: "Add address" });
   if (!(await attach.isDisabled())) throw new Error("the button must be disabled until an account is chosen");
   await pickAccount(dlg, "Carol Home");
   await attach.click();

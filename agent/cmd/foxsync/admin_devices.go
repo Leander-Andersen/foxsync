@@ -105,7 +105,7 @@ func cmdAdminDevices(ctx context.Context, e *engine.Engine, args []string, out i
 		if err := e.API.AdminRevokeDevice(ctx, id); err != nil {
 			return explainDeviceErr(err)
 		}
-		fmt.Fprintf(out, "%s was revoked.\n", name)
+		fmt.Fprintf(out, "%s was removed.\n", name)
 	case "block":
 		if err := blockableErr(d.Blockable); err != nil {
 			return err
@@ -133,7 +133,7 @@ func cmdAdminDevices(ctx context.Context, e *engine.Engine, args []string, out i
 		}
 		fmt.Fprintf(out, "%s is blocked.\n", name)
 		if len(only) > 0 {
-			fmt.Fprintf(out, "Only revoked, not blocked (too little to recognise again): %s\n", textsafe.Clean(strings.Join(only, ", ")))
+			fmt.Fprintf(out, "Only removed, not blocked (too little to recognise again): %s\n", textsafe.Clean(strings.Join(only, ", ")))
 		}
 	case "unblock":
 		if err := confirmDevice(out, *yes, name, fmt.Sprintf("Unblock %s? It may then ask to connect again.", name)); err != nil {
@@ -343,8 +343,8 @@ var deviceErrs = map[string]string{
 	"device_not_found":     "there is no computer with that id (see: foxsync admin devices)",
 	"invalid_id":           "that is not a computer's id (see: foxsync admin devices)",
 	"own_computer":         "that is the computer you are working on, or it has the same hardware: nothing was done",
-	"no_hardware_id":       "this computer has sent no hardware id (foxsync before 0.13, or a virtual machine). It can be revoked, not blocked",
-	"too_few_parts":        "this computer has too little to recognise it again (a block needs two parts, not only disks). It can be revoked",
+	"no_hardware_id":       "this computer has sent no hardware id (foxsync before 0.13, or a virtual machine). It can be removed, not blocked",
+	"too_few_parts":        "this computer has too little to recognise it again (a block needs two parts, not only disks). It can be removed",
 	"already_blocked":      "this computer is already blocked",
 	"not_same_hardware":    "a computer given with --also shares no hardware with this one (see: foxsync admin devices show)",
 	"not_blocked":          "this computer is not blocked",

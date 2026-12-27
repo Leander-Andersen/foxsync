@@ -18,7 +18,7 @@ func cmdLook(ctx context.Context, e *engine.Engine, args []string, in io.Reader,
 		return usageErr("usage: foxsync look push <profile> [--browser firefox|waterfox] [--yes]")
 	}
 	fs := flag.NewFlagSet("look push", flag.ContinueOnError)
-	br := fs.String("browser", "", "which copy's look: firefox or waterfox (needed when both are linked here)")
+	br := fs.String("browser", "", "which copy's look: firefox or waterfox (needed when both are synced here)")
 	yes := fs.Bool("yes", false, "do it without asking")
 	pos, err := parse(fs, args[1:])
 	if err != nil {

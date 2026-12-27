@@ -144,7 +144,7 @@ await step("Add to Waterfox explains what is shared and what is browser-specific
 });
 await step("Copy into a new profile: one-time, unlinked", async () => {
   await a.getByTestId("copy-profile").click();
-  await a.getByText("not linked").first().waitFor();
+  await a.getByText("not synced").first().waitFor();
   await a.getByLabel("Name of the new profile").fill("GUI copy");
   await snap(a, "a5-copy-dialog");
   await a.getByRole("button", { name: "Copy into a new profile" }).last().click();
@@ -332,19 +332,19 @@ await step("local GUI: 'Install updates automatically' is on by default, can be 
   await sleep(800);
   await snap(a, "a11b-auto-update-off");
   const out = await cli("settings");
-  return before && /install updates automatically: +no +\(account setting \(web app\)\)/.test(out);
+  return before && /install updates automatically: +no +\(account setting \(website\)\)/.test(out);
 });
 await step("local GUI: this computer's own override (Always / Never / account) is saved locally and shown with its source", async () => {
   await a.getByTestId("device-auto-update").waitFor();
   await a.getByTestId("device-auto-update").selectOption("always");
   await a.getByText(/updates are installed automatically, set by the computer's setting/).waitFor();
   await snap(a, "a11c-device-always");
-  const always = /install updates automatically: +yes +\(this device's setting\)/.test(await cli("settings"));
+  const always = /install updates automatically: +yes +\(this computer's setting\)/.test(await cli("settings"));
   await a.getByTestId("device-auto-update").selectOption("never");
   await a.getByText(/updates are installed only when you choose, set by the computer's setting/).waitFor();
-  const never = /install updates automatically: +no +\(this device's setting\)/.test(await cli("settings"));
+  const never = /install updates automatically: +no +\(this computer's setting\)/.test(await cli("settings"));
   await a.getByTestId("device-auto-update").selectOption("account");
-  await a.getByText(/updates are installed only when you choose, set by the account setting from the web app/).waitFor();
+  await a.getByText(/updates are installed only when you choose, set by the account setting from the website/).waitFor();
   return always && never;
 });
 const untilSettings = async (re) => {
@@ -417,7 +417,7 @@ await step("web: the account's 'Install updates automatically' shows the value s
   const noDeviceBlock = (await w.getByTestId("device-auto-update").count()) === 0; // a computer's own override is local-only
   await w.getByTestId("auto-update").check();
   await sleep(800);
-  return noDeviceBlock && /install updates automatically: +yes +\(account setting \(web app\)\)/.test(await cli("settings"));
+  return noDeviceBlock && /install updates automatically: +yes +\(account setting \(website\)\)/.test(await cli("settings"));
 });
 
 await step("web: the user's Settings has no channel select; an administrator sets the server channel (Admin > Updates) and, for testing, one account's channel (Admin > Accounts)", async () => {

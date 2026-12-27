@@ -89,7 +89,7 @@ await step("computers with the same name show their fingerprint, also in the Rem
 });
 await step("the approval pages give the true lifetime and name what can be seen", async () => {
   await open("#/enroll?code=ZZZZ-2222");
-  await see(web, "text=No pending computer has that code");
+  await see(web, "text=No computer waiting for approval has that code");
   await shot(web, "web-enroll-nocode");
   const t = await body(web);
   return t.includes("10 minutes") && !t.includes("15 minutes") && t.includes("Get a new code");
