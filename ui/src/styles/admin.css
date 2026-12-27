@@ -6,12 +6,14 @@
 .admin-nav a { display: block; white-space: nowrap; padding: var(--s1) var(--s3); border-radius: 6px; color: var(--text); text-decoration: none; }
 .admin-nav a:hover { background: var(--surface-2); }
 .admin-nav a[aria-current="page"] { background: var(--accent-soft); font-weight: 500; box-shadow: inset 3px 0 0 var(--accent); }
-label.field.admin-pick { display: none; }
+.btn.admin-pick { display: none; }
 @media (max-width: 879px) {
   .admin { display: block; }
+  .admin-menu { max-width: 24em; margin-bottom: var(--s4); }
+  .btn.admin-pick { display: flex; width: 100%; min-height: 44px; justify-content: flex-start; align-items: center; text-align: left; }
   .admin-nav { display: none; }
-  label.field.admin-pick { display: block; max-width: 24em; margin-bottom: var(--s4); }
-  .admin-pick > .input { min-height: 44px; }
+  .admin-menu.open .admin-nav { display: flex; margin-top: var(--s2); padding: var(--s3) var(--s2); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+  .admin-menu .admin-nav a { min-height: 44px; box-sizing: border-box; display: flex; align-items: center; }
 }
 
 /* addresses stay readable: their column gets room before the audit log's details and ids */
@@ -103,4 +105,32 @@ label.field.admin-pick { display: none; }
 .deletion-list a:hover { background: var(--surface-2); }
 @media (max-width: 640px) {
   .delete-confirm .btn, [data-testid="delete-account"] .btn, [data-testid="login-list"] .btn { min-height: 44px; }
+}
+
+/* pending codes: what to do about somebody else's computer, under the table */
+.other-computer { margin-top: var(--s3); flex-wrap: wrap; }
+.other-computer > span { flex: 1 1 18em; min-width: 0; }
+
+/* the steps for the server's secret */
+.keysetup { max-width: 40rem; }
+.keysetup h2, .keysetup p { margin: 0; }
+.keysetup ol { margin: 0; padding-left: 1.4em; }
+.keyrow { flex-wrap: wrap; }
+.keyrow .input { flex: 1 1 16em; min-width: 0; }
+.keysetup .keysaid:empty { display: none; }
+.keysetup summary { cursor: pointer; padding: var(--s1) 0; }
+
+/* Updates: one tile that says what is, closed tiles for the rest */
+.updates { max-width: 48rem; }
+.updates p { margin: 0; }
+.updates .card + .card { margin-top: 0; }
+.bigline { font-size: 1.1rem; }
+.tile > summary { cursor: pointer; padding: var(--s3) var(--s4); font-weight: 600; min-height: 44px; box-sizing: border-box; }
+.tile > summary > .muted { font-weight: 400; margin-left: var(--s2); }
+.tile > :not(summary, dialog) { margin: 0; padding: 0 var(--s4) var(--s3); }
+.lockpick { padding-left: 26px; }
+
+/* every button and field is large enough to touch */
+@media (max-width: 640px) {
+  .admin .btn, .admin select.input, .admin input.input, .admin summary, .topbar .btn { min-height: 44px; box-sizing: border-box; }
 }

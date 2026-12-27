@@ -136,7 +136,7 @@ if (PHASE === "set") {
       await page.getByText("This person was refused before").waitFor();
       const why = await shot(page, "refused-before");
       if (width === 1280) return why;
-      await hold(page, page.getByRole("button", { name: "Invite anyway" }));
+      await hold(page, page.getByRole("button", { name: "Hold to invite anyway" }));
       await page.getByText("refused2@example.org is invited").waitFor();
       return why;
     });
@@ -161,7 +161,7 @@ if (PHASE === "set") {
     await step(`${width}px: withdraw needs the hold`, async () => {
       await page.getByRole("searchbox", { name: "Search" }).fill(`one.person${width}`);
       await page.waitForFunction(() => document.querySelectorAll('[data-testid="invite-row"]').length === 1);
-      const b = page.locator('[data-testid="invite-row"] button', { hasText: "Withdraw" });
+      const b = page.locator('[data-testid="invite-row"] button', { hasText: "Hold to withdraw" });
       await b.click();
       await page.getByText("Hold for 3 seconds").first().waitFor();
       await hold(page, b);
@@ -172,7 +172,7 @@ if (PHASE === "set") {
       const strange = `stranger${width}@example.net`;
       await page.getByRole("checkbox", { name: strange }).check();
       const why = await shot(page, "login-list");
-      await hold(page, page.getByRole("button", { name: /^Remove 1 from the login list/ }));
+      await hold(page, page.getByRole("button", { name: /^Hold to remove 1 from the login list/ }));
       await page.getByRole("checkbox", { name: strange }).waitFor({ state: "detached" });
       return why;
     });
