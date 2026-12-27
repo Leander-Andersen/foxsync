@@ -96,7 +96,7 @@ const visibleRows = (page) => page.locator(".vrow:visible").count();
 const sideways = (page) => page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
 // words that do not fit their box (a clipped or ellipsed text)
 const cut = (page) =>
-  page.evaluate(() => [...document.querySelectorAll(".pcard *, .deleted *")].filter((e) => e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX !== "visible").map((e) => e.className));
+  page.evaluate(() => [...document.querySelectorAll(".pcard *, .deleted *")].filter((e) => !e.classList.contains("sr") /* read out, never seen */ && e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX !== "visible").map((e) => e.className));
 
 for (const width of [1280, 360]) {
   console.log(`##### ${width} px`);

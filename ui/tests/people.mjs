@@ -150,12 +150,13 @@ for (const [w, width] of WIDTHS.entries()) {
     await settled();
     must((await focused()) !== "", "the focus is on the page itself after cancelling");
     must((await page.getByTestId("pending-changes").count()) === 0, "something can still be cancelled");
-    must((await page.getByRole("button", { name: /Cancel/ }).count()) === 0, "a button called Cancel is left");
-    must((await page.getByRole("button", { name: /^Hold/ }).count()) === 0, "a hold button is left");
+    const here = page.locator(".admin-page"); // the menu has its own "Hold to sign out"
+    must((await here.getByRole("button", { name: /Cancel/ }).count()) === 0, "a button called Cancel is left");
+    must((await here.getByRole("button", { name: /^Hold/ }).count()) === 0, "a hold button is left");
     await shot("cancelled");
     for (const where of ["backup/profiles", "backup/default", "backup/groups"]) {
       await open(where);
-      must((await page.getByRole("button", { name: /Cancel/ }).count()) === 0, where + " offers Cancel");
+      must((await page.locator(".admin-page").getByRole("button", { name: /Cancel/ }).count()) === 0, where + " offers Cancel");
     }
     const left = (await admin("GET", "backup/changes")).changes;
     must(left.every((c) => !c.can_cancel), "the server offers: " + JSON.stringify(left));

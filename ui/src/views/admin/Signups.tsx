@@ -63,7 +63,7 @@ export function Signups() {
       {rows && rows.length > 0 && (
         <>
           <div class="card wide">
-            <table class="t" aria-label="Sign-up requests">
+            <table class="t signups" aria-label="Sign-up requests">
               <thead>
                 <tr>
                   <th>Email</th>

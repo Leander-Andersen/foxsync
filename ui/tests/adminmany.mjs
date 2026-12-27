@@ -98,7 +98,7 @@ for (const width of [360, 768, 1280]) {
     await shot("accounts-filtered", true);
     await page.waitForFunction(() => /q=%C3%B8stby/i.test(location.hash) && location.hash.includes("state=disabled") && location.hash.includes("sort=storage"));
     await rows("Accounts").first().locator("a.stretch").click();
-    await page.locator('section[aria-label="Emails"]').waitFor();
+    await page.getByTestId("fold-emails").waitFor();
     await settled();
     await page.goBack();
     await page.getByRole("table", { name: "Accounts" }).waitFor();
@@ -158,7 +158,7 @@ for (const width of [360, 768, 1280]) {
   await run("account page and the merge picker", async () => {
     await open("accounts?q=person1%40");
     await rows("Accounts").first().locator("a.stretch").click();
-    await page.locator('section[aria-label="Emails"]').waitFor();
+    await page.getByTestId("fold-emails").waitFor();
     await settled();
     await shot("account", true);
     await openCards(page);
