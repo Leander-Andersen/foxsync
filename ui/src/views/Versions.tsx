@@ -12,7 +12,7 @@ const when = (ms: number) => `${dayName(ms).replace(/^(Today|Yesterday)$/, (d) =
 const partName = (l: Layer) => (l === "common" ? "Shared by all browsers" : "Only " + familyName(l));
 
 export function Versions({ p, onLook }: { p: ProfileInfo; onLook: (layer: Layer, snapshot: string) => void }) {
-  const layers = LAYERS.filter((l) => p.layers[l].head);
+  const layers = LAYERS.filter((l) => p.layers[l]?.head);
   const [pages, setPages] = useState<Partial<Record<Layer, LayerPages & { before: string | null }>>>({});
   const [back, setBack] = useState<Version | null>(null);
   const [here, setHere] = useState<Version | null>(null);
@@ -34,7 +34,7 @@ export function Versions({ p, onLook }: { p: ProfileInfo; onLook: (layer: Layer,
   // again whenever a newer version was saved
   useEffect(() => {
     void load(false);
-  }, [p.id, layers.map((l) => p.layers[l].head).join()]);
+  }, [p.id, layers.map((l) => p.layers[l]?.head).join()]);
   if (layers.length === 0) return null;
   const { list, more } = versions(pages);
   const days: [string, Version[]][] = [];

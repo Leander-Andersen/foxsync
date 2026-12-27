@@ -130,7 +130,7 @@ export const UP_TO_DATE: Health = { level: "ok", label: "Up to date", tip: "Ever
 export function health(rows: VRow[], p: ProfileInfo): Health {
   if (rows.some((r) => r.state === "conflict")) return { level: "bad", label: "Conflicts to review", tip: "At least one computer reports conflicts: both sides changed the same thing." };
   if (rows.some((r) => r.state === "guard")) return { level: "bad", label: "Opened in the wrong browser", tip: "A computer opened this profile in the other browser than the one it is synced in." };
-  const never = Object.values(p.layers).every((l) => !l.head);
+  const never = Object.values(p.layers).every((l) => !l?.head);
   if (never) return { level: "warn", label: "Nothing uploaded yet", tip: "No computer has uploaded this profile to the server yet." };
   if (rows.length === 0) return { level: "warn", label: "No computer syncs it", tip: "No computer has this profile. A computer reports it after its next sync." };
   return waiting(rows) ?? UP_TO_DATE;

@@ -28,7 +28,8 @@ export interface ProfileInfo {
   deleted_at: number | null;
   /** "gecko" (Firefox, Waterfox) or "chromium"; absent from an older server = gecko */
   family?: "gecko" | "chromium";
-  layers: Record<Layer, LayerInfo>;
+  /** a server older than the page does not name every browser */
+  layers: Partial<Record<Layer, LayerInfo>>;
 }
 export interface GuardState {
   flagged: boolean;
