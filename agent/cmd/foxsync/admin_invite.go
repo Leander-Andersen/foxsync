@@ -29,8 +29,14 @@ var inviteAdminCommands = []adminCommand{
 	{name: "invites", help: "list and search the invitations", run: cmdAdminInvites},
 }
 
-// inviteStdin is where --stdin reads from.
+// inviteStdin is where --stdin and the answer to a question are read from.
 var inviteStdin io.Reader = os.Stdin
+
+// inviteCanAsk: whether somebody is there to answer.
+var inviteCanAsk = func() bool {
+	f, ok := inviteStdin.(*os.File)
+	return ok && isTTY(f)
+}
 
 const (
 	invitePerCall = 100
@@ -74,6 +80,8 @@ var inviteResultText = map[string]string{
 	"exists":      "already invited",
 	"has_account": "already has an account",
 	"invalid":     "not a usable address",
+	"conflict":    "not invited: an address is somebody else's; see Admin on the website",
+	"denied":      "not invited: a request for access from this address was refused before",
 }
 
 func cmdAdminInvite(ctx context.Context, e *engine.Engine, args []string, out io.Writer) error {
@@ -82,6 +90,7 @@ func cmdAdminInvite(ctx context.Context, e *engine.Engine, args []string, out io
 	noMail := fs.Bool("no-mail", false, "do not send the invitation mail")
 	stdin := fs.Bool("stdin", false, "read addresses from standard input, one a line")
 	asJSON := fs.Bool("json", false, "print JSON")
+	refused := fs.Bool("refused-too", false, "invite also those whose request for access was refused before")
 	addresses, err := inviteWords(fs, args)
 	if err != nil {
 		return err
@@ -113,7 +122,7 @@ func cmdAdminInvite(ctx context.Context, e *engine.Engine, args []string, out io
 	for part := range slices.Chunk(addresses, invitePerCall) {
 		people := make([]api.Person, len(part))
 		for i, a := range part {
-			people[i] = api.Person{Email: textsafe.Cut(a, 320), Name: *name}
+			people[i] = api.Person{Email: textsafe.Cut(a, 320), Name: *name, InviteRefused: *refused}
 		}
 		res, err := e.API.AdminInvite(ctx, people, !*noMail)
 		if err != nil {
@@ -125,13 +134,38 @@ func cmdAdminInvite(ctx context.Context, e *engine.Engine, args []string, out io
 		all = append(all, res...)
 	}
 
-	invalid, added := 0, 0
+	// somebody at a terminal is asked about each one that was refused before
+	if !*stdin && !*asJSON && inviteCanAsk() {
+		in := bufio.NewReader(inviteStdin)
+		for i, r := range all {
+			if r.Result != "denied" {
+				continue
+			}
+			fmt.Fprintf(out, "%s asked for access before and was refused. Invite anyway? Type yes: ", textsafe.Clean(r.Denied))
+			if ans, _ := in.ReadString('\n'); strings.TrimSpace(ans) != "yes" {
+				continue
+			}
+			res, err := e.API.AdminInvite(ctx, []api.Person{{Email: r.Email, Name: *name, InviteRefused: true}}, !*noMail)
+			if err != nil {
+				return explainInviteErr(err)
+			}
+			if len(res) == 1 {
+				all[i] = res[0]
+			}
+		}
+	}
+
+	invalid, added, conflicts, denied := 0, 0, 0, 0
 	for _, r := range all {
 		switch r.Result {
 		case "invalid":
 			invalid++
 		case "added":
 			added++
+		case "conflict":
+			conflicts++
+		case "denied":
+			denied++
 		}
 	}
 	if *asJSON {
@@ -146,13 +180,24 @@ func cmdAdminInvite(ctx context.Context, e *engine.Engine, args []string, out io
 			if what == "" {
 				what = r.Result
 			}
+			switch {
+			case r.Result == "conflict" && r.Account != "":
+				what = fmt.Sprintf("not invited: an address is used by the account %q (%s)", r.Account, r.With)
+			case r.Result == "conflict":
+				what = fmt.Sprintf("not invited: an address belongs to somebody else who is invited (%s)", r.With)
+			case r.Result == "denied":
+				what += " (--refused-too invites anyway)"
+			}
 			fmt.Fprintf(out, "%s: %s\n", textsafe.Clean(r.Email), textsafe.Clean(what))
 		}
 		if added > 0 {
 			inviteAfterword(ctx, e, out, !*noMail)
 		}
 	}
-	if invalid > 0 {
+	switch {
+	case conflicts+denied > 0:
+		return fmt.Errorf("%d of %d addresses were not invited", invalid+conflicts+denied, len(all))
+	case invalid > 0:
 		return fmt.Errorf("%d of %d addresses could not be used", invalid, len(all))
 	}
 	return nil

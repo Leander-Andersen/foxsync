@@ -37,12 +37,19 @@ type InvitePage struct {
 type Person struct {
 	Email string `json:"email"`
 	Name  string `json:"name,omitempty"`
+	// InviteRefused: invite although a request from the address was refused.
+	InviteRefused bool `json:"invite_refused,omitempty"`
 }
 
-// InviteResult says what became of one of them: added, approved, exists, has_account or invalid.
+// InviteResult says what became of one of them: added, approved, exists, has_account, conflict (an address is
+// somebody else's), denied (refused before: not invited) or invalid.
 type InviteResult struct {
 	Email  string `json:"email"`
 	Result string `json:"result"`
+	// With is the other one's address, Account the name of the account, Denied the address that was refused.
+	With    string `json:"with,omitempty"`
+	Account string `json:"account,omitempty"`
+	Denied  string `json:"denied,omitempty"`
 }
 
 // AdminInvites reads one page of the invitations.
