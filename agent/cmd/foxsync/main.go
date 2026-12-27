@@ -206,6 +206,7 @@ type exitError struct {
 func (e *exitError) Error() string { return e.msg }
 
 func main() {
+	platform.SystemDLLsOnly() // first: before anything can load a DLL
 	state.RunningVersion = version
 	platform.WaitForParentAtStart() // a Windows re-exec: let the old process finish exiting (and release its locks) first
 	if len(os.Args) > 1 && (os.Args[1] == "daemon" || os.Args[1] == "tray") {
