@@ -150,6 +150,10 @@ if "--update" in sys.argv:   # an older version updates itself with Defender wat
     at = sys.argv.index("--update")
     sys.exit(subprocess.run([sys.executable, "-I", HERE + r"\update.py", *sys.argv[at + 1:at + 3]], env=env, stdin=subprocess.DEVNULL).returncode
              if have_node else 1)
+if "--careful" in sys.argv:   # the signed release used as a person uses it, with Defender watching (careful.py)
+    at = sys.argv.index("--careful")
+    sys.exit(subprocess.run([sys.executable, "-I", REPO + r"\agent\scripts\windows\careful.py", sys.argv[at + 1]], env=env,
+                            stdin=subprocess.DEVNULL).returncode if have_node else 2)
 if "--msi" in sys.argv:   # the MSI installed for all users (check-windows-msi.py)
     at = sys.argv.index("--msi")
     sys.exit(subprocess.run([sys.executable, "-I", REPO + r"\agent\scripts\windows\msi.py", sys.argv[at + 1]], env=env,

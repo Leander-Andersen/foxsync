@@ -7,7 +7,7 @@
 Changes the machine (Program Files, HKLM, Start menu) and puts it back. It also installs a foxsync of its own for the
 account that runs it, against a local Worker, to see that the MSI leaves it and its connection alone, and removes it
 again. Refuses to start when anything of a foxsync MSI is there already, or this account has a foxsync. Every other
-account's foxsync is only read, before and after. Exit 0 all passed, 1 a check failed, 2 refused to start.
+account's foxsync is only listed (names, sizes, times, process ids), before and after. Exit 0 all passed, 1 a check failed, 2 refused to start.
 """
 import ctypes, importlib.util, json, os, shutil, subprocess, sys, time
 
@@ -80,28 +80,19 @@ if (Test-Path 'HKLM:\Software\Classes\foxsync') {
             Where-Object DisplayName -eq '""" + NAME + r"""' | ForEach-Object { [string]$_.DisplayVersion }) }""")
 
     def others(self):
-        """The foxsync of every other account, read only: programs, keys, task, Run entry, registrations, processes."""
+        """The foxsync of every other account: names, sizes and times from a directory listing, and process ids. No file
+        there is opened, read or hashed: a virus scanner looks at whatever is opened, and it is somebody's own foxsync."""
         return self.json(r"""
 $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$files = @{}; $reg = @{}
+$files = @{}; $homes = @()
 Get-CimInstance Win32_UserProfile | Where-Object { -not $_.Special -and $_.SID -ne $me } | ForEach-Object {
-  $p = $_.LocalPath; $sid = $_.SID
-  Get-ChildItem "$p\AppData\Local\foxsync\*.exe", "$p\AppData\Local\foxsync\*.prev", "$p\AppData\Local\foxsync\device.key",
-                "$p\AppData\Local\foxsync\keyring.json" -ErrorAction SilentlyContinue | ForEach-Object { $files[$_.FullName] = (Get-FileHash $_.FullName).Hash }
-  $c = "$p\AppData\Roaming\foxsync\config.json"
-  if (Test-Path $c) { $j = Get-Content $c -Raw | ConvertFrom-Json; $files[$c] = "$($j.server) $($j.device_id)" }
-  foreach ($k in 'Software\Microsoft\Windows\CurrentVersion\Run', 'Software\Classes\foxsync\shell\open\command',
-                 'Software\Microsoft\Windows\CurrentVersion\Uninstall\foxsync') {
-    $i = Get-Item "Registry::HKEY_USERS\$sid\$k" -ErrorAction SilentlyContinue
-    if ($i) { $i.GetValueNames() | Where-Object { $k -notlike '*\Run' -or $_ -like 'foxsync*' } | ForEach-Object { $reg["$sid $k $_"] = [string]$i.GetValue($_) } } } }
-$run = Get-Item 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue
-$run.GetValueNames() | Where-Object { $_ -like 'foxsync*' } | ForEach-Object { $reg["HKLM Run $_"] = [string]$run.GetValue($_) }
-@{ files = $files; registry = $reg
-   tasks = @(Get-ScheduledTask | Where-Object { $_.TaskName -like 'foxsync*' -and $_.TaskName -notlike 'foxsync-test-*' -and $_.TaskName -ne "foxsync-$me" } |
-             ForEach-Object { "$($_.TaskName) $($_.Actions.Execute) $($_.Actions.Arguments)" } | Sort-Object)
-   running = @(Get-Process 'foxsync*' -ErrorAction SilentlyContinue | Where-Object { $_.Path -notlike "$env:LOCALAPPDATA\*" -and
-               $_.Path -notlike 'C:\Program Files\foxsync\*' -and $_.Path -notlike 'C:\foxsync-test\*' } |
-               ForEach-Object { "$($_.Id) $($_.Path) $($_.StartTime.ToString('s'))" } | Sort-Object) }""")
+  $p = $_.LocalPath; $homes += $p
+  Get-ChildItem "$p\AppData\Local\foxsync", "$p\AppData\Roaming\Microsoft\Windows\Start Menu\Programs" -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -like '*.exe*' -or $_.Name -in 'device.key', 'keyring.json', 'foxsync.lnk' } |
+    ForEach-Object { $files[$_.FullName] = "$($_.Length) $($_.LastWriteTimeUtc.ToString('s'))" } }
+@{ files = $files
+   running = @(Get-CimInstance Win32_Process -Filter "Name like 'foxsync%'" | Where-Object { $path = [string]$_.ExecutablePath
+               @($homes | Where-Object { $path.StartsWith("$_\") }).Count } | ForEach-Object { [int]$_.ProcessId } | Sort-Object) }""")
 
     def defender(self):
         return self.L.defender()
@@ -234,6 +225,23 @@ $run.GetValueNames() | Where-Object { $_ -like 'foxsync*' } | ForEach-Object { $
             f.write('user_pref("browser.startup.page", %d);\n' % n)
         rc, out = self.L.sh([self.L.EXE, "sync"], timeout=120)
         return rc == 0 and "push" in out.lower(), out[-300:]
+
+    def make_profile_as_person(self, ps):
+        """The same made-up profile, linked with one command in PowerShell; the background sync does the rest."""
+        root = os.path.join(self.L.ROAMING, "Mozilla", "Firefox")
+        self.prof = os.path.join(root, "Profiles", "fxsmsitest.default")
+        os.makedirs(self.prof)
+        with open(os.path.join(root, "profiles.ini"), "w") as f:
+            f.write("[Profile0]\nName=fxsmsitest\nIsRelative=1\nPath=Profiles/fxsmsitest.default\nDefault=1\n")
+        with open(os.path.join(self.prof, "prefs.js"), "w") as f:
+            f.write('user_pref("browser.startup.homepage", "https://example.org/");\n')
+        rc, out = ps('& "%s" link fxsmsitest --new "Made up"' % self.L.EXE, "a person links a profile")
+        return "" if rc == 0 else out[-600:]
+
+    def browse(self, n):
+        """What a person's browser leaves behind."""
+        with open(os.path.join(self.prof, "user.js"), "w") as f:
+            f.write('user_pref("browser.startup.page", %d);\n' % n)
 
     def remove_profile(self):
         root = os.path.join(self.L.ROAMING, "Mozilla", "Firefox")
@@ -454,7 +462,7 @@ def run(w, folder, watch=180):
         left = w.machine(e["upgrade_code"])
         check("at the end nothing of the MSI is on the computer", nothing(left), left)
         now = w.others()
-        check("the other accounts' foxsync is as before (files, task, Run entry, processes)", now == theirs,
+        check("the other accounts' foxsync is as before (listing of its files, process ids)", now == theirs,
               "before %s after %s" % (json.dumps(theirs), json.dumps(now)))
     return 1 if failed else 0
 
@@ -572,7 +580,7 @@ def run_over(w, folder, watch=180):
         w.remove_profile()
         check("at the end nothing of the MSI is on the computer", nothing(w.machine(e["upgrade_code"])))
         now = w.others()
-        check("the other accounts' foxsync is as before (files, task, Run entry, processes)", now == theirs,
+        check("the other accounts' foxsync is as before (listing of its files, process ids)", now == theirs,
               "before %s after %s" % (json.dumps(theirs), json.dumps(now)))
     return 1 if failed else 0
 
