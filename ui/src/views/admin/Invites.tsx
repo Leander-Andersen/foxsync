@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { InviteRow, InvitesPage, ListCheck } from "../../adminapi/invites";
 import type { Outcome } from "../../csv";
 import { Email } from "../../email";
+import { clockTime } from "../../format";
 import { ListFoot, SearchBox, useList } from "../../list";
 import { remote, setQuery, toast } from "../../store";
 import { Banner, CopyButton, Empty, ErrorBox, HoldButton, Loading, PageHead, Pill, Spinner, Time, useAction } from "../../ui";
@@ -54,6 +55,9 @@ const LIST_ERRORS: Record<string, string> = {
   bad_answer: "Cloudflare's answer was not a complete list, so nothing was changed. The server tries again by itself.",
   list_full: "The login list is full. Press Check now and remove entries you no longer need.",
 };
+
+/** As the start of a sentence. */
+const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 const limit = 50;
 
@@ -141,7 +145,7 @@ export function Invites() {
           </Banner>
         )}
         {top && top.failed > 0 && (
-          <p class="row">
+          <div class="row">
             {top.failed} {top.failed === 1 ? "mail" : "mails"} could not be sent.{" "}
             {state !== "failed" && (
               <button type="button" class="btn sm" onClick={() => setState("failed")}>
@@ -153,7 +157,7 @@ export function Invites() {
                 Send all failed again
               </button>
             )}
-          </p>
+          </div>
         )}
         {driveError && <ErrorBox error={driveError} what="The server could not go on just now" />}
         {act.error && <ErrorBox error={act.error} />}
@@ -266,7 +270,7 @@ function Notices({ page, onRetry }: { page: InvitesPage; onRetry: () => void }) 
     <>
       {page.mail_stopped && (
         <Banner level="bad" title="Sending mail has stopped">
-          {mailError(page.mail_stopped)}. Nothing more is tried, so the mail account does not get locked. Correct it under <a href="#/admin/mail">Mail</a>, then{" "}
+          {sentence(mailError(page.mail_stopped))}. Nothing more is tried, so the mail account does not get locked. Correct it under <a href="#/admin/mail">Mail</a>, then{" "}
           <button type="button" class="btn sm" onClick={onRetry}>
             Try again
           </button>
@@ -274,7 +278,7 @@ function Notices({ page, onRetry }: { page: InvitesPage; onRetry: () => void }) 
       )}
       {page.mail_ready && !page.mail_stopped && page.mail_held && (
         <Banner level="warn" title="The mail server cannot be reached">
-          {mailError(page.mail_held.error)}. No mail is lost: the server tries again <Time ms={page.mail_held.until} />. Check the settings under <a href="#/admin/mail">Mail</a>, or{" "}
+          {sentence(mailError(page.mail_held.error))}. No mail is lost: the server tries again at {clockTime(page.mail_held.until)}. Check the settings under <a href="#/admin/mail">Mail</a>, or{" "}
           <button type="button" class="btn sm" onClick={onRetry}>
             Try now
           </button>
@@ -461,7 +465,7 @@ function InviteOne({ mailReady, onClose, onInvited }: { mailReady: boolean; onCl
     await a.run(async () => {
       const r = (await adm().invite([{ email: address, name: name.trim(), invite_refused: anyway }], mailReady && send)).results[0]!;
       if (r.result === "denied") return setRefused(r.denied ?? r.email);
-      const after = r.mail_after ? ` A mail went to that address less than an hour ago, so this one is sent after ${new Date(r.mail_after).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.` : " The mail is on its way.";
+      const after = r.mail_after ? ` A mail went to that address less than an hour ago, so this one is sent after ${clockTime(r.mail_after)}.` : " The mail is on its way.";
       const text = {
         added: mailReady && send ? `${r.email} is invited.${after}` : `${r.email} is invited. No mail is sent: tell them to open ${site()} and sign in with that address.`,
         approved: `${r.email} had asked for access and has an account now.`,

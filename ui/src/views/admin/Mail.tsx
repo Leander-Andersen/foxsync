@@ -3,6 +3,7 @@ import type { MailSettings, MailState, MailTest } from "../../adminapi/mail";
 import { Email } from "../../email";
 import { remote, session, toast, useAsync } from "../../store";
 import { Banner, CommandBox, ErrorBox, HoldButton, Loading, PageHead, Pill, Spinner, Time, useAction } from "../../ui";
+import { clockTime } from "../../format";
 
 const adm = () => remote().admin;
 
@@ -123,7 +124,7 @@ function Settings({ d, reload, changed }: { d: MailState; reload: () => Promise<
           <Banner level="warn" title="The mail server cannot be reached">
             <p>{d.queue.held.message}</p>
             <p>
-              No mail is lost: {d.queue.waiting === 1 ? "1 mail waits" : `${d.queue.waiting} mails wait`} and the server tries again <Time ms={d.queue.held.until} />. A test mail that
+              No mail is lost: {d.queue.waiting === 1 ? "1 mail waits" : `${d.queue.waiting} mails wait`} and the server tries again at {clockTime(d.queue.held.until)}. A test mail that
               arrives, or saving the settings, starts sending at once.
             </p>
           </Banner>
