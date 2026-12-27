@@ -1,7 +1,7 @@
 ## 102. Installers
 
-Status: **built**: the program's part, the packages (`packaging/`, `agent/scripts/installers.sh`), the download routes
-and the pages. What was tried is marked "tried"; the MSI and the .deb have not been installed by hand on any system.
+Status: **built**: the program's part, the MSI and .deb, the download routes, the release step and the pages. What was
+tried is marked "tried"; the MSI has not been installed anywhere yet.
 
 On a rented Windows Server computer (2026-12-27, `check-windows.py --setup`, files built for the run and signed with a
 throwaway key): Microsoft Defender found nothing in `setup --yes` from the file under its setup name, marked as downloaded,
@@ -14,8 +14,8 @@ Built differently from the text below:
 - On a starter without an own copy the page (102.5) also installs: `POST /local-api/connect-to/install`, then the person's
   own foxsync serves a new page in a new tab.
 - The walkthrough and the link's page grey out an administrator's address ("Set by your administrator"). The link's
-  page says that a website asks, stresses the domain and warns of another alphabet. The walkthrough does not name the
-  server on every step.
+  page says that a website asks, stresses the domain and warns of another alphabet. The walkthrough names the
+  server on every step until the computer is set up.
 
 Until 0.12 foxsync is installed with a command in a terminal (`install.sh`, `install.ps1`). Now there are files to open
 and packages to roll out. There are many servers, and all serve the same signed files, so no file can contain an address.
@@ -305,7 +305,7 @@ The release notes on GitHub list the same sums. Windows itself shows "unknown pu
 
 `release.sh`, after the binaries and before the signing: `installers.sh <dist/agent/<version>> <version> <key> <public key>` builds the
 MSI and three .debs from exactly the files there, writes and signs `installers.json`, checks all of it (below) and only then puts it
-beside the programs. Upload order: files, `installers.json.sig`,
+beside the programs. All times in a release come from the commit (`SOURCE_DATE_EPOCH` overrides). Upload order: files, `installers.json.sig`,
 `installers.json`, then the manifests as today. Without `wixl` it stops; `--no-installers` is for tests and refused with `--upload`.
 `linux-manifest.sh` and `pruneOldReleases` need no change (the latter goes by folder). Everything is built on this machine.
 
@@ -327,6 +327,9 @@ On the rented Windows computer, without changing the machine and without a resta
   five minutes as in section 81; then `--update-from` the last release, because the update now also registers the link;
 - Defender's scan of the .exe (under the setup name) and the MSI; `msiexec /a` (unpacks without installing) and the tables read by Windows itself;
 - the registered link command with good and bad links.
+
+The MSI really installed, upgraded, refused and removed is `check-windows-msi.py` (`scripts/windows/msi.py`; not yet run). It
+changes the machine, so it refuses to start where anything of a foxsync MSI is, and only reads the account's own foxsync.
 
 It cannot show there: the window and SmartScreen as a person sees them, the tray, sign-in, an account without
 administrator rights, the MSI really installed (that changes the machine), AppLocker, Intune. **The MSI therefore needs one run on a
