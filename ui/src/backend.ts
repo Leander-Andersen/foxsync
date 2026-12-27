@@ -125,7 +125,9 @@ export async function http<T>(method: string, url: string, body?: unknown, auth 
       "offline",
       auth
         ? "Cannot reach foxsync on this computer. Open it again from the application menu (Start menu on Windows) or the tray icon, and use the new window."
-        : "Cannot reach the server. Check your connection, then reload the page (that also signs you in again).",
+        : method === "GET"
+          ? "Cannot reach the server. Check your connection, then reload the page (that also signs you in again)."
+          : "No connection to the server. Nothing was changed. Check your connection and press the button again.",
     );
   }
   const text = await res.text();
