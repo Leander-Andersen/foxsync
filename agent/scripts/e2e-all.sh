@@ -59,7 +59,7 @@ case " $LIST " in *" e2e-tray "*)
   fi ;;
 esac
 # the wizard needs the built GUI (only one lane builds it, before the lanes start)
-case " $LIST " in *" e2e-people "*|*" e2e-backuppages "*|*" e2e-wizard "*|*" e2e-guimanage "*|*" e2e-deletegui "*|*" e2e-settingscopy "*|*" e2e-deadends-pages "*|*" e2e-deadends "*|*" e2e-deadends-small "*|*" e2e-leftovers "*|*" e2e-startover "*|*" e2e-adminlook "*|*" e2e-invites "*|*" e2e-cards "*|*" e2e-mail "*|*" e2e-adminmany "*|*" e2e-devices "*|*" e2e-diagnostics "*|*" e2e-diag-faults "*|*" e2e-daily-pages "*|*" e2e-uxserver "*)
+case " $LIST " in *" e2e-people "*|*" e2e-backuppages "*|*" e2e-wizard "*|*" e2e-guimanage "*|*" e2e-deletegui "*|*" e2e-settingscopy "*|*" e2e-deadends-pages "*|*" e2e-deadends "*|*" e2e-deadends-small "*|*" e2e-leftovers "*|*" e2e-startover "*|*" e2e-adminlook "*|*" e2e-invites "*|*" e2e-cards "*|*" e2e-mail "*|*" e2e-adminmany "*|*" e2e-devices "*|*" e2e-installers "*|*" e2e-ux-setup "*|*" e2e-uxserver "*|*" e2e-diagnostics "*|*" e2e-diag-faults "*|*" e2e-daily-pages "*|*" e2e-uxserver "*)
   [ -f "$H/../../ui/dist/index.html" ] || (cd "$H/../../ui" && npm run build >/dev/null) || { echo "cannot build the GUI" >&2; exit 1; } ;;
 esac
 
