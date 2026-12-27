@@ -148,13 +148,20 @@ func Retire(st *state.State) {
 // EnsureServer returns the address of a running GUI server, starting one (detached, from exe) when none
 // answers. extraArgs are appended to `ui --no-open`.
 func EnsureServer(ctx context.Context, st *state.State, exe string, extraArgs ...string) (string, error) {
+	// one at a time: several links or clicks at once must not start several servers
+	unlock, err := st.InstanceLock("ui-start.lock", 30*time.Second, func() bool { return ctx.Err() != nil })
+	if err != nil {
+		return "", fmt.Errorf("start the GUI server: %w", err)
+	}
+	defer unlock()
 	resume := false
 	if sess, err := st.LoadUISession(); err == nil && Alive(sess) {
-		if ExpectVersion == "" || serverVersion(sess) == ExpectVersion {
+		// the computer-wide program's page and a person's own foxsync never serve for each other
+		if sess.Starter == platform.Starter(exe) && (ExpectVersion == "" || serverVersion(sess) == ExpectVersion) {
 			return sess.URL, nil
 		}
 		resume = true
-		stopServer(sess) // it runs another version than this program: replace it, on the same port and session
+		stopServer(sess) // it runs another version or kind of program than this one: replace it, on the same port and session
 	}
 	if !filepath.IsAbs(exe) { // not a "/" prefix: C:\... on Windows (the tray could not open the GUI there)
 		return "", errors.New("need the absolute path of the foxsync binary")
@@ -187,6 +194,7 @@ func EnsureServer(ctx context.Context, st *state.State, exe string, extraArgs ..
 			return sess.URL, nil
 		}
 	}
+	_ = cmd.Process.Kill() // nothing is left running that nobody can reach
 	return "", errors.New("the GUI server did not start; see ui.log in the foxsync data directory")
 }
 

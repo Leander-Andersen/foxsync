@@ -1,0 +1,16 @@
+Package: foxsync
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: Leander Thormodsrud Andersen <support@andersen-it.no>
+Installed-Size: @SIZE@
+Depends: ca-certificates
+Recommends: xdg-utils
+Section: net
+Priority: optional
+Homepage: https://github.com/Leander-Andersen/foxsync
+Description: encrypted browser profile sync
+ Keeps Firefox, Waterfox and Chromium profiles the same on several computers
+ through your own server. Everything is encrypted before it leaves the computer.
+ .
+ This package is a starter: the first time a person opens it, foxsync is put
+ into that person's own folder, where it updates itself.

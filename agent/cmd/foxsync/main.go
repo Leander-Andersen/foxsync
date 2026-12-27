@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -27,10 +28,12 @@ import (
 	"foxsync/internal/diag"
 	"foxsync/internal/discover"
 	"foxsync/internal/engine"
+	"foxsync/internal/link"
 	"foxsync/internal/localui"
 	"foxsync/internal/platform"
 	"foxsync/internal/release"
 	"foxsync/internal/service"
+	"foxsync/internal/setup"
 	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
 	"foxsync/internal/testknob"
@@ -71,6 +74,9 @@ usage: foxsync <command> [flags]
   install-desktop [--dry-run]         application-menu entry "foxsync" (opens the GUI), its icons and the tray
                                       autostart entry, in your home directory
   uninstall-desktop [--dry-run]
+  setup [--server <origin>] [--yes]   install foxsync for this account from a server, or repair it: the programs of the
+                                      server's signed release, the background sync, the tray and the menu entry. A
+                                      computer connected to another server is not changed
   uninstall [--forget] [--yes] [--dry-run]
                                       remove foxsync from this computer: background sync, tray, menu entries and the
                                       program. Browser profiles stay as they are. The settings and the encryption
@@ -185,7 +191,8 @@ usage: foxsync <command> [flags]
   doctor [--json] [--profile <profile>]
                                       is foxsync on this computer syncing correctly? Checks the installation, the
                                       server and account, the linked profiles, the sync state of every layer and the
-                                      conflicts, and says what to do about each problem. Changes nothing. Exit status:
+                                      conflicts, and says what to do about each problem. Changes nothing, except that a missing
+                                      or doubled menu entry is put right. Exit status:
                                       0 everything fine, 1 warnings only, 2 something is wrong
   diagnostics [on|off|show]           whether your account sends diagnostics (which step failed, how often; never
                                       names, paths or messages); show: the last events exactly as they were sent
@@ -202,10 +209,14 @@ type exitError struct {
 func (e *exitError) Error() string { return e.msg }
 
 func main() {
+	platform.SystemDLLsOnly() // first: before anything can load a DLL
 	state.RunningVersion = version
 	platform.WaitForParentAtStart() // a Windows re-exec: let the old process finish exiting (and release its locks) first
 	if len(os.Args) > 1 && (os.Args[1] == "daemon" || os.Args[1] == "tray") {
 		platform.HideConsole() // started by Task Scheduler or the Run key on Windows: no console window to keep open
+	}
+	if code, handed := handOver(os.Args[1:]); handed {
+		os.Exit(code)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	err := run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
@@ -251,6 +262,11 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) error {
 	// everything printed may contain names and messages from the server: no control sequences reach the terminal
 	out, errw = &textsafe.Writer{W: out}, &textsafe.Writer{W: errw}
+	if len(args) == 0 {
+		if handled, err := noArguments(ctx, out); handled {
+			return err
+		}
+	}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		fmt.Fprint(out, generalUsage())
 		return nil
@@ -269,12 +285,22 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 	}
 	snapshot.AgentVersion = version // a file index written by another version is ignored
 	restoreChannel(st)
+	if notInstalled(st) {
+		if handled, err := onStarter(ctx, st, cmd, rest, in, out); handled {
+			return err
+		}
+	}
+	if cmd == "link" && len(rest) > 0 && link.IsLink(rest[0]) { // what a browser runs for a foxsync:// link
+		return cmdLinkURL(ctx, st, rest, out)
+	}
 	if cmd == "doctor" { // read-only: it opens no engine (engine.Open refreshes keys, writes notes and unlinks deleted profiles)
 		return cmdDoctor(ctx, st, rest, out, errw)
 	}
 	switch cmd {
 	case "admin":
 		return cmdAdmin(ctx, st, rest, out, errw)
+	case "setup":
+		return cmdSetup(ctx, st, rest, in, out)
 	case "uninstall":
 		return cmdUninstall(ctx, st, rest, in, out)
 	case "update":
@@ -382,7 +408,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 			}
 			if err == nil {
 				for i := range done {
-					done[i] = "wrote " + done[i]
+					if !strings.HasPrefix(done[i], desktop.NotePrefix) {
+						done[i] = "wrote " + done[i]
+					}
 				}
 			}
 		}
@@ -1443,6 +1471,7 @@ func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, p
 		o.PollEvery = pollEvery
 	}
 	defer diag.For(st).Started()()
+	ensureMenu(st, errw)
 	return daemon.New(st, o).Run(ctx)
 }
 
@@ -1461,12 +1490,21 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 	opts := localui.Options{Port: *port, Idle: time.Duration(*idle) * time.Minute, Version: version, Commit: commitID(), Update: func(ctx context.Context) (map[string]any, error) { return updateInfo(ctx, st) }, Install: func(ctx context.Context, out io.Writer) error {
 		return diagUpdated(st, nil, cmdUpdate(ctx, st, nil, out, io.Discard))
 	}, Assets: uiassets.FS(), Log: errw, BinaryReplaced: func() bool { return release.Replaced(exePath) }}
+	if platform.Starter(exePath) { // the computer-wide program: it installs, and never removes itself
+		if notInstalled(st) {
+			opts.InstallFor = installForPage(st)
+			opts.Repair = brokenOwn(st.Env)
+		}
+	}
 	opts.Handover = func(port int) error { return handOverUI(st, *idle) }
 	opts.EnsureDaemon = func() { ensureDaemon(st, errw) }
 	opts.EnsureDesktop = func() { ensureDesktop(st, errw) }
 	opts.EnableService = func() error { return enableService(st) }
 	opts.Uninstall = func(ctx context.Context, forget bool, log func(string)) (any, error) {
 		return uninstall.Run(ctx, st, uninstall.Options{Exe: exePath, Forget: forget, OwnLog: "ui.log", Log: log})
+	}
+	if platform.Starter(exePath) {
+		opts.Uninstall = nil
 	}
 	var srv *localui.Server
 	var err error
@@ -1497,7 +1535,7 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 	}
 	url := srv.URL()
 	// lets `foxsync gui` and the tray reuse this server instead of starting another one
-	_ = st.SaveUISession(state.UISession{URL: url, PID: os.Getpid()})
+	_ = st.SaveUISession(state.UISession{URL: url, PID: os.Getpid(), Starter: platform.Starter(exePath)})
 	defer func() {
 		if !srv.KeepSession() { // after an update restart the successor owns the file
 			st.ClearUISession(os.Getpid())
@@ -1569,7 +1607,7 @@ func ensureDaemon(st *state.State, log io.Writer) {
 // scenario opts in with FOXSYNC_TEST_AUTOREPAIR=1, so a GUI server that merely starts in some scenario does not
 // start daemons the scenario did not ask for. systemctl is never run under FOXSYNC_HOME either way.
 func autoRepairOff() bool {
-	if exePath == "" {
+	if exePath == "" || platform.Starter(exePath) { // nothing of a starter is set up to run by itself
 		return true
 	}
 	if testknob.On() {
@@ -1595,10 +1633,25 @@ func enableService(st *state.State) error {
 	return err
 }
 
+// ensureMenu keeps one foxsync in the menu (desktop.Menu). On Windows only the installed copy owns the shortcut.
+func ensureMenu(st *state.State, log io.Writer) {
+	if autoRepairOff() || runtime.GOOS == "windows" && !strings.EqualFold(filepath.Dir(exePath), filepath.Clean(installDir(st.Env))) {
+		return
+	}
+	done, err := desktop.Menu(st.Env, exePath, service.OptOut(st.Env, "desktop"))
+	if err != nil {
+		fmt.Fprintf(log, "menu entry: %v\n", err)
+	}
+	for _, d := range done {
+		fmt.Fprintln(log, "menu entry:", d)
+	}
+}
+
 func ensureDesktop(st *state.State, log io.Writer) {
 	if autoRepairOff() {
 		return
 	}
+	ensureMenu(st, log)
 	if _, err := desktop.Ensure(st.Env, exePath, service.OptOut(st.Env, "desktop")); err != nil {
 		fmt.Fprintf(log, "desktop: %v\n", err)
 	}
@@ -1694,12 +1747,37 @@ func cmdShareKey(ctx context.Context, e *engine.Engine, pos []string, fingerprin
 func cmdGUI(ctx context.Context, st *state.State, args []string, out, errw io.Writer) error {
 	fs := flag.NewFlagSet("gui", flag.ContinueOnError)
 	server := fs.String("server", "", "server origin to enrol at (only used while this computer is not connected)")
+	ask := fs.String("ask", "", "server (host[:port]) to ask about on the page first: nothing is saved or contacted before the yes")
 	noOpen := fs.Bool("no-open", false, "print the address instead of opening a browser")
 	copyLink := fs.Bool("copy", false, "copy a one-time address (valid 5 minutes) to the clipboard instead of opening a browser, to paste into another browser")
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
 	route := ""
+	if *ask != "" {
+		origin, ok := link.Parse("foxsync://connect/" + *ask)
+		if !ok || *server != "" {
+			return usageErr("--ask takes the host of a server, and not together with --server")
+		}
+		cfg, err := st.LoadConfig()
+		if err != nil {
+			return err
+		}
+		if cfg.DeviceID == "" || setup.Origin(cfg.Server) != origin {
+			route = "/connect-to?server=" + setup.Shown(origin)
+		}
+	} else if p := setup.AdminServer(); p != "" {
+		cfg, err := st.LoadConfig()
+		if err != nil {
+			return err
+		}
+		if cfg.DeviceID == "" { // an administrator's address is not the person's to choose
+			if *server != "" && setup.Origin(*server) != p {
+				fmt.Fprintf(out, "Your administrator set the server of this computer to %s; %s was not used.\n", p, *server)
+			}
+			*server = p
+		}
+	}
 	if *server != "" {
 		base, err := api.ParseServer(*server)
 		if err != nil {
@@ -1709,11 +1787,11 @@ func cmdGUI(ctx context.Context, st *state.State, args []string, out, errw io.Wr
 		if err != nil {
 			return err
 		}
-		if cfg.DeviceID != "" && cfg.Server != base.String() {
+		if cfg.DeviceID != "" && setup.Origin(cfg.Server) != setup.Origin(base.String()) {
 			route = "/settings" // where the address is changed
 			fmt.Fprintf(out, "This computer is set up with %s, not %s. The address was not changed.\nTo change it: in foxsync, Settings, Change address (or run: foxsync enroll --server %s).\n", cfg.Server, base.String(), base.String())
 		}
-		if cfg.DeviceID == "" && cfg.Server != base.String() {
+		if cfg.DeviceID == "" && setup.Origin(cfg.Server) != setup.Origin(base.String()) {
 			srv := base.String()
 			cfg.Server = srv
 			if _, err := st.UpdateConfig(func(c *state.Config) error { c.Server = srv; return nil }); err != nil {

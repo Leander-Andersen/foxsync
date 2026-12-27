@@ -16,6 +16,7 @@ import (
 	"foxsync/internal/policy"
 	"foxsync/internal/release"
 	"foxsync/internal/service"
+	"foxsync/internal/setup"
 	"foxsync/internal/state"
 )
 
@@ -82,6 +83,9 @@ type Env struct {
 	FreeSpace func(dir string) (free int64, ok bool)
 	// EmbeddedPolicyVersion is the version of the policy built into this program.
 	EmbeddedPolicyVersion func() int
+	// PolicyServer and InstallerServer are the addresses an administrator or the computer's installer set, as written.
+	PolicyServer    func() string
+	InstallerServer func() string
 }
 
 func (e *Env) fill() {
@@ -98,6 +102,12 @@ func (e *Env) fill() {
 		if p, err := os.Executable(); err == nil {
 			e.Exe = p
 		}
+	}
+	if e.PolicyServer == nil {
+		e.PolicyServer = setup.PolicyServer
+	}
+	if e.InstallerServer == nil {
+		e.InstallerServer = setup.InstallerServer
 	}
 	if e.FreeSpace == nil {
 		e.FreeSpace = freeSpace

@@ -132,13 +132,15 @@ install, and agents refuse to self-update (they log why). The next step ends tha
 1. `FOXSYNC_SIGNING_KEY` defaults to `~/.config/foxsync-release/signing.pem` (must be mode 0600).
 2. `bash agent/scripts/release.sh 0.3.3`
    It builds the GUI and the three static binaries with that version, writes
-   `agent/dist/agent/manifest.json`, signs it, verifies the signature against `pubkey.pem`, and
-   PRINTS the upload commands. It does not upload.
+   `agent/dist/agent/manifest.json`, signs it, verifies the signature against `pubkey.pem`, builds, checks and
+   signs the installers (the MSI and three .debs; needs `apt install wixl msitools`), and PRINTS the upload
+   commands. It does not upload.
 3. Keep `agent/dist/agent/` for every release you ship (it holds that version's manifest and
    signature, which you need for a rollback, step 14).
 4. Upload. Either run the printed `npx wrangler r2 object put ... --remote` commands from
-   `worker/` yourself, or `bash agent/scripts/release.sh 0.3.3 --upload`. The order is: the three
-   binaries, then `manifest.json.sig`, then `manifest.json`. Since 0.7.1 the Worker verifies the signature of
+   `worker/` yourself, or `bash agent/scripts/release.sh 0.3.3 --upload`. The order is: the
+   programs, the installers, `installers.json.sig`, `installers.json`, then the manifests with
+   `agent/manifest.json` last. Since 0.7.1 the Worker verifies the signature of
    `agent/manifest.json` against the bundled key before it serves anything under `/agent/`, so for the second
    between the last two uploads (old manifest, new signature) it answers 503 `release_unverified`; that is expected.
 5. Check:
@@ -173,6 +175,25 @@ install, and agents refuse to self-update (they log why). The next step ends tha
      GUI refuses a fingerprint that does not match the key the server lists, which would mean the
      server swapped the key; do not override that. Or
    - on the new device: `foxsync unlock --recovery-key <key>`.
+
+### Installers (from the first release built with them)
+
+A person downloads a file under Computers instead of running the command. For many computers, Admin, **Installers**
+(or `foxsync admin installers`) shows the files with the commands for this server:
+
+- **Installing with Intune or any other management tool? Use the MSI.** The .exe is for one person who opens it
+  themselves: started by such a tool it would install for the wrong user.
+- **Windows:** `msiexec /i foxsync-<version>.msi /qn SERVER=https://your.server`, or the policy value `ServerUrl`
+  (text) in `HKLM\Software\Policies\foxsync`. `msiexec /x foxsync-<version>.msi /qn` removes the starter only: each
+  person's own copy stays and goes on syncing until it is removed as that person
+  (`"%LOCALAPPDATA%\foxsync\foxsync.exe" uninstall --yes`).
+- **Debian and Ubuntu:** `apt install ./foxsync_<version>_amd64.deb`; the server's address for everybody is one line in
+  `/etc/foxsync/server`.
+- Every person still opens foxsync, connects the computer, saves or receives the key and chooses what to sync.
+- AppLocker's usual rules block programs in a person's folder, and Smart App Control does not start unknown programs
+  (the files are not code-signed).
+- **Intune and other management tools:** upload the MSI with the argument `SERVER=https://your.server`. Intune is not
+  yet tested.
 
 ## 12. Connect Workers Builds (optional, later)
 
@@ -296,23 +317,35 @@ Keep this order. It locks nobody out, because the old Access rule stays until th
    For smtp2go: verify your sender domain there, and make a key only for foxsync that may only send (`/email/send`).
    smtp2go then processes the invited addresses: see [PRIVACY.md](PRIVACY.md), and check their data processing terms
    and your account's region yourself.
-3. Zero Trust dashboard, **Lists**: create a list of **user emails** named `foxsync-people`. Note its id (in the
-   address of its page).
-4. Admin, Invitations, **Show the addresses**: copy them and add them to the list **by hand**, your own included.
-5. The Access application for `/app/*`: **add** an Allow policy that includes the emails in the list `foxsync-people`
-   (the "in list" choice of the email selector), **beside** the present policy. Do not remove the present one yet.
-6. My Profile, API Tokens, Create Token, Custom token: one permission only, **Account, Zero Trust, Edit**; Account
-   Resources: only this account; give it an end date. Leave client IP filtering empty (a Worker has no fixed address).
-7. In `worker/`, three secrets (secrets, so that the ids stay out of the repository):
-   `npx wrangler secret put CF_LIST_TOKEN`, `npx wrangler secret put CF_ACCOUNT_ID`, `npx wrangler secret put CF_LIST_ID`.
-8. Admin, Invitations, **Check now**: it must say that nobody is missing.
-9. Invite a second address of your own and sign in with it in a private window. Only then remove the old Access
+3. Admin, Invitations, **Connect Cloudflare** (needs the `SETTINGS_KEY` of step 2; the page makes one without a
+   terminal if it is missing). The page links to Cloudflare's token page: one permission only, **Account, Zero Trust,
+   Edit**; Account Resources: only this account; give it an end date; no client IP filtering (a Worker has no fixed
+   address). Paste the token, choose your list of **user emails** or let foxsync make one named `foxsync-people`. The
+   token is stored sealed with `SETTINGS_KEY` and shown nowhere again.
+4. Press **Check now** (it runs by itself after connecting) and **Add** the missing addresses, your own included.
+5. The Access application for `/app/*`: **add** an Allow policy that includes the emails in that list (the "in list"
+   choice of the email selector), **beside** the present policy. Do not remove the present one yet.
+6. Invite a second address of your own and sign in with it in a private window. Only then remove the old Access
    policy, if you want to. Keep a rule that lets your own administrator address in without the list.
+
+<details>
+<summary>By hand instead: three Worker secrets</summary>
+
+For a server without the page's connection, or to keep the token out of the database. All three set, they **win** over
+whatever the page was told, and the page says so. Make the list (Zero Trust, **Lists**) and the token (My Profile, API
+Tokens, Custom token, as in step 3) yourself, then in `worker/`: `npx wrangler secret put CF_LIST_TOKEN`,
+`npx wrangler secret put CF_ACCOUNT_ID`, `npx wrangler secret put CF_LIST_ID`.
+
+To move such a server to the page: delete the three secrets, then at once connect the **same** list on the page. foxsync
+keeps knowing which entries it added. Invite nobody in between.
+
+</details>
 
 **What the token can do if it leaks.** "Zero Trust, Edit" is the narrowest permission that can change a list, and it
 covers the whole Zero Trust account: every list and the Gateway settings. A thief could let anybody through Access to
-this site and to any other whose policy uses a list. So: the token is a Worker secret and nowhere else, it has an end
-date, and if you suspect a leak, roll it and press Check now. A stranger on the list still has no foxsync account.
+this site and to any other whose policy uses a list. So: the token is a Worker secret, or sealed in the database under one,
+it has an end date (the page warns 14 days before), and if you suspect a leak, roll it, give the new one and press
+Check now. A stranger on the list still has no foxsync account.
 
 **Good to know.** A list holds 1,000 entries on the standard plans; a person with two addresses uses two. foxsync takes
 off only entries it added itself (withdrawn or expired invitation, deleted account). Somebody removed from the list stays
@@ -336,6 +369,23 @@ The module of [section 101](design/101-diagnostics.md) has its own database. Wit
 To turn the module off for good, delete the `foxsync-diag` database, not only the binding: without the binding the
 nightly cleanup stops and what is stored stays. Deleted rows can be restored with D1 Time Travel for up to 30 days
 (7 on the free plan).
+
+## Smart Placement
+
+On in `worker/wrangler.toml` (`[placement]`, `mode = "smart"`): Cloudflare may run requests near the database instead of
+near the person. Wrangler warns that the page's files then come from there too (`run_worker_first`): if the website gets
+slower for people far away, turn it off by removing the two lines and deploying.
+
+## Server logs
+
+`worker/wrangler.toml`, `[observability]`: request logs, traces and Issues are on, for every request, without query
+strings. They are read in the Cloudflare dashboard (Workers & Pages, foxsync, Observability), or with its query API or
+MCP server and a token with the permission **Workers Observability: Read**. What is in them: [PRIVACY.md](PRIVACY.md).
+
+- **Off:** set `enabled = false` under `[observability.logs]`, `[observability.traces]` and `[observability.issues]`
+  and deploy. A change made in the dashboard is undone by the next deploy.
+- **Retention:** Cloudflare's, at most 7 days. Volume is billed by Cloudflare's observability pricing; a lower
+  `head_sampling_rate` keeps fewer requests.
 
 ## Appendix: local check without touching Cloudflare
 

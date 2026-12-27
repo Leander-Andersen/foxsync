@@ -141,6 +141,9 @@ func noteAssessment(st *state.State, a *release.Assessment) {
 }
 
 func cmdUpdate(ctx context.Context, st *state.State, args []string, out, errw io.Writer) error {
+	if platform.Starter(exePath) {
+		return errStarter
+	}
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
 	check := fs.Bool("check", false, "only report whether a newer release exists")
 	allowDown := fs.Bool("allow-downgrade", false, "install the published release even if it is older than this one")
@@ -262,6 +265,7 @@ func repairStart(st *state.State, out io.Writer) {
 	if cfg, err := st.LoadConfig(); err != nil || cfg.DeviceID == "" {
 		return
 	}
+	ensureMenu(st, out)
 	entries, err := desktop.Ensure(st.Env, exePath, service.OptOut(st.Env, "desktop"))
 	if err != nil {
 		fmt.Fprintf(out, "could not put the login entry back: %v\n", err)

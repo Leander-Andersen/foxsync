@@ -13,6 +13,7 @@ import { ensureSchema } from "./schema";
 import { installScript, releasePubkeyFor } from "./install";
 import { doctorPowerShell, doctorShell } from "./doctor";
 import { installPowerShell } from "./installps";
+import { serveSetup } from "./setupFiles";
 import { JOBS_CRON, runJobs } from "./jobs";
 import * as K from "./keys";
 import { register as accountRoutes } from "./routes/accounts";
@@ -229,6 +230,11 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
       return serveApp({ req, env, url });
     }
   }
+  // installers for a person's browser (DESIGN section 102.6): below /agent/, so no login, like the programs themselves
+  if (path.startsWith("/agent/setup/")) {
+    if (req.method !== "GET" && req.method !== "HEAD") throw new HttpError(405, "method_not_allowed");
+    return serveSetup(env, req);
+  }
   if (path.startsWith("/agent/")) {
     if (req.method !== "GET") throw new HttpError(405, "method_not_allowed");
     return serveAgent(env, path, req.headers.get("user-agent"), T.manifestChannel(req.headers.get("x-foxsync-channel"), req.headers.get("user-agent")));
@@ -251,6 +257,12 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
         req = new Request(req, { body: await readBody(req, MAX_APP_BODY) });
         user = await resolveUser(req, env);
       }
+    }
+    // An address does not belong in a path, where the request logs would keep it: the pages send "-" and name it in the body.
+    if (r.parts.includes(":email") && p.email === "-") {
+      const { email } = await readJson(req.clone() as Request);
+      if (typeof email !== "string") throw new HttpError(400, "invalid_email");
+      p.email = email;
     }
     let acc = null as unknown as AccountInfo;
     if (r.scope === "user") acc = requireAccount(user);

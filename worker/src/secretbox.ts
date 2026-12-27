@@ -5,8 +5,8 @@
 // Without SETTINGS_KEY everything that does not need it works as before.
 import { HttpError, b64url, b64urlDecode } from "./util";
 
-/** "smtp": AES-256-GCM. "hwid": HMAC-SHA256. */
-export type SealPurpose = "smtp";
+/** "smtp" and "cflist" (the token of the login list): AES-256-GCM. "hwid": HMAC-SHA256. */
+export type SealPurpose = "smtp" | "cflist";
 export type MacPurpose = "hwid";
 
 export function hasSettingsKey(env: Env): boolean {

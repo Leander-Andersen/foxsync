@@ -31,6 +31,9 @@ func cmdDoctor(ctx context.Context, st *state.State, args []string, out, errw io
 	// a closed terminal is treated like Ctrl-C: the sign-in that is under way still finishes and is saved
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGHUP)
 	defer stop()
+	if cfg, err := st.LoadConfig(); err == nil && cfg.DeviceID != "" {
+		ensureMenu(st, errw) // safe to repair, so it is done and said
+	}
 	rep := doctor.Run(ctx, &doctor.Env{St: st, Version: version, Progress: errw}, doctor.Options{Profile: *prof})
 	if *asJSON {
 		enc := json.NewEncoder(out)

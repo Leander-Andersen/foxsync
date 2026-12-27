@@ -39,13 +39,13 @@ func TestInstallAndRemove(t *testing.T) {
 	app := filepath.Join(env.Home, ".local/share/applications/foxsync.desktop")
 	tray := filepath.Join(env.Home, ".config/autostart/foxsync-tray.desktop")
 	svg := filepath.Join(env.Home, ".local/share/icons/hicolor/scalable/apps/foxsync.svg")
-	for _, p := range []string{app, tray, svg, filepath.Join(env.Home, ".local/share/icons/hicolor/48x48/apps/foxsync.png")} {
+	for _, p := range []string{app, tray, svg, filepath.Join(env.Home, ".local/share/applications/foxsync-link.desktop"), filepath.Join(env.Home, ".local/share/icons/hicolor/48x48/apps/foxsync.png")} {
 		if _, err := os.Stat(p); err != nil {
 			t.Errorf("missing %s", p)
 		}
 	}
-	if len(done) != 6 {
-		t.Errorf("wrote %d files, want 6", len(done))
+	if len(done) != 7 { // the foxsync:// link has its own entry
+		t.Errorf("wrote %d files, want 7", len(done))
 	}
 	b, _ := os.ReadFile(app)
 	if !strings.Contains(string(b), `Exec="`+exe+`" gui`) || !strings.Contains(string(b), "Icon=foxsync") {
@@ -65,7 +65,7 @@ func TestInstallAndRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 	gone, err := Remove(env, false)
-	if err != nil || len(gone) != 6 {
+	if err != nil || len(gone) != 7 {
 		t.Fatalf("remove: %v %v", gone, err)
 	}
 	if _, err := os.Stat(app); err == nil {

@@ -7,8 +7,9 @@ import { KeyId } from "./Account";
 import { EnterKeyHint } from "./RecoveryKey";
 import type { AwaitingDevice, DeviceInfo, Overview, ShareResult } from "../types";
 import { clock } from "../format";
-import { Banner, ConfirmDialog, ErrorBox, IconChevron, InstallCommands, PageHead, Pill, RefreshBar, Time } from "../ui";
+import { Banner, ConfirmDialog, ErrorBox, IconChevron, PageHead, Pill, RefreshBar, Time } from "../ui";
 import { GettingStarted } from "./GettingStarted";
+import { InstallCommands } from "./Install";
 
 export function Devices() {
   const { data: ov, loading, updatedAt } = useOverview();

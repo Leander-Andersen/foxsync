@@ -8,6 +8,7 @@ import { ListFoot, SearchBox, useList } from "../../list";
 import { go, remote, setQuery, toast } from "../../store";
 import { Banner, CopyButton, Empty, ErrorBox, HoldButton, Loading, PageHead, Pill, Spinner, Time, useAction } from "../../ui";
 import { Conflict, InviteFile } from "./InviteFile";
+import { ListConnection } from "./ListConnect";
 
 const adm = () => remote().admin;
 const site = () => location.origin + "/app/";
@@ -67,6 +68,11 @@ const LIST_ERRORS: Record<string, string> = {
   refused: "Cloudflare refused every address. Check in the Cloudflare dashboard that the list is of the type User email.",
   bad_answer: "Cloudflare's answer was not a complete list, so nothing was changed. The server tries again by itself.",
   list_full: "The login list is full. Press Check now and remove entries you no longer need.",
+};
+/** where the words differ when the list was connected on this page */
+const PAGE_ERRORS: Record<string, string> = {
+  token_refused: "Cloudflare refused the token: it may have expired or been removed. Make a new one and press Change below.",
+  list_not_found: "The list is gone at Cloudflare. Press Change below and choose another, or make a new one.",
 };
 
 /** As the start of a sentence. */
@@ -381,7 +387,7 @@ function Notices({ page, onRetry }: { page: InvitesPage; onRetry: () => void }) 
       )}
       {page.list.last_error && (
         <Banner level="bad" title="The login list was not updated">
-          {LIST_ERRORS[page.list.last_error] ?? page.list.last_error}{" "}
+          {(page.list.source === "page" ? PAGE_ERRORS[page.list.last_error] : undefined) ?? LIST_ERRORS[page.list.last_error] ?? page.list.last_error}{" "}
           {page.list.pending > 0 && (
             <>
               {page.list.pending === 1 ? "1 invitation waits; its mail is held until it is" : `${page.list.pending} invitations wait; their mail is held until they are`} on the list.{" "}
@@ -426,9 +432,13 @@ function LoginList({ page, onChanged }: { page: InvitesPage; onChanged: () => vo
   const a = useAction();
   const run = () =>
     a.run(async () => {
-      setCheck(await adm().listCheck());
-      setChosen(new Set());
-      onChanged();
+      try {
+        setCheck(await adm().listCheck());
+        setChosen(new Set());
+      } finally {
+        // a refused token or a list that is gone is part of the page's state too
+        onChanged();
+      }
     });
   const change = async (fn: () => Promise<string>) => {
     await a.run(async () => {
@@ -454,6 +464,7 @@ function LoginList({ page, onChanged }: { page: InvitesPage; onChanged: () => vo
       <h2>Who may open the sign-in page</h2>
       {l.configured ? (
         <p>
+          {l.source === "page" && l.name && <span class="wrapany">Connected to the list {l.name}. </span>}
           {l.used === null ? "Not checked yet. " : `${l.used} of ${l.max.toLocaleString("en-US")} places used. `}
           {l.missing !== null && l.missing > 0 && `${l.missing} who should be on it ${l.missing === 1 ? "is" : "are"} not. `}
           {l.checked_at !== null && (
@@ -485,6 +496,15 @@ function LoginList({ page, onChanged }: { page: InvitesPage; onChanged: () => vo
         )}
       </div>
       {a.error && <ErrorBox error={a.error} />}
+      <ListConnection
+        list={l}
+        onConnected={run}
+        onChanged={() => {
+          // what was found on the list before says nothing now
+          setCheck(null);
+          onChanged();
+        }}
+      />
       {check && !check.configured && (
         <>
           <p>

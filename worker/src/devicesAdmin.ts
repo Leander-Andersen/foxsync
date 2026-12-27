@@ -251,11 +251,26 @@ async function otherBlocks(env: Env, did: string, values: HwValue[], key: string
 }
 
 /** GET .../devices/:did */
+/**
+ * A row when the computer may be the only one with a key of its account (DESIGN section 105): no OTHER computer has
+ * itself shown that it holds it. Its keys: what it was sent or has shown; one that never said anything may hold any.
+ */
+const ONLY_KEY_SQL = `SELECT 1 AS x FROM devices me JOIN account_keys k ON k.account_id = me.account_id
+  WHERE me.id = ?1 AND me.revoked_at IS NULL
+    AND (EXISTS (SELECT 1 FROM device_keys d WHERE d.device_id = me.id AND d.key_id = k.key_id)
+      OR EXISTS (SELECT 1 FROM key_signs s WHERE s.device_id = me.id AND s.key_id = k.key_id)
+      OR (COALESCE(me.keys_reported_at, 0) = 0
+        AND NOT EXISTS (SELECT 1 FROM device_keys d JOIN account_keys a ON a.key_id = d.key_id AND a.account_id = me.account_id WHERE d.device_id = me.id)
+        AND NOT EXISTS (SELECT 1 FROM key_signs s JOIN account_keys a ON a.key_id = s.key_id AND a.account_id = me.account_id WHERE s.device_id = me.id)))
+    AND NOT EXISTS (SELECT 1 FROM devices o JOIN key_signs g ON g.device_id = o.id
+      WHERE o.account_id = me.account_id AND o.id <> me.id AND o.revoked_at IS NULL AND COALESCE(o.keys_reported_at, 0) > 0 AND g.key_id = k.key_id)
+  LIMIT 1`;
+
 export async function deviceDetail(env: Env, did: string, caller: Caller): Promise<Response> {
   const cur = await currentKey(env);
   const row = await deviceRow(env, did, cur.keyId);
   const values = (await valuesOf(env, [did], cur.keyId)).get(did) ?? [];
-  const [same, others, [rBlock, rProfiles, rAudit]] = await Promise.all([
+  const [same, others, [rBlock, rProfiles, rAudit, rOnly]] = await Promise.all([
     sameHardware(env, did, values, cur.keyId),
     otherBlocks(env, did, values, cur.keyId),
     env.DB.batch([
@@ -268,6 +283,7 @@ export async function deviceDetail(env: Env, did: string, caller: Caller): Promi
            JOIN profiles p ON p.id = v.profile_id WHERE v.device_id = ?1 AND p.deleted_at IS NULL ORDER BY p.name LIMIT 100`,
       ).bind(did),
       env.DB.prepare("SELECT at, actor_email AS actor, action FROM audit_log WHERE target = ?1 ORDER BY id DESC LIMIT 20").bind(did),
+      env.DB.prepare(ONLY_KEY_SQL).bind(did),
     ]),
   ]);
   const block = rBlock?.results[0] as { at: number; by: string; reason: string | null; key_id: string; let_in: number } | undefined;
@@ -277,6 +293,7 @@ export async function deviceDetail(env: Env, did: string, caller: Caller): Promi
     matches_block: others.length > 0,
     own_account: !!caller.accountId && row.account_id === caller.accountId,
     own_computer: did === caller.deviceId,
+    only_key: (rOnly?.results.length ?? 0) > 0,
     parts: countParts(values),
     parts_telling: compare(values, values, same.ignore).of,
     blockable: cur.blocking !== "ok" ? cur.blocking : can,

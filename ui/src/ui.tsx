@@ -217,59 +217,6 @@ export function CommandBox({ cmd, what = "command" }: { cmd: string; what?: stri
   );
 }
 
-export type InstallOS = "linux" | "windows";
-
-/** The system the browser runs on, for the install tab to start on (the page is often opened on the new computer). */
-export function guessOS(ua: string = typeof navigator === "undefined" ? "" : navigator.userAgent): InstallOS {
-  return /Windows/i.test(ua) ? "windows" : "linux";
-}
-
-/** The install command for Linux or Windows, with a switch between the two. */
-export function InstallCommands({ origin, initial }: { origin: string; initial?: InstallOS }) {
-  const [os, setOS] = useState<InstallOS>(initial ?? guessOS());
-  return (
-    <div class="install" data-testid="install">
-      <div class="tabs" role="tablist" aria-label="System of the new computer">
-        {(
-          [
-            ["linux", "Linux"],
-            ["windows", "Windows"],
-          ] as [InstallOS, string][]
-        ).map(([k, label]) => (
-          <button key={k} role="tab" aria-selected={os === k} data-testid={"install-" + k} onClick={() => setOS(k)}>
-            {label}
-          </button>
-        ))}
-      </div>
-      {os === "linux" ? (
-        <>
-          <ol class="how small">
-            <li>Press Copy.</li>
-            <li>Open the program called <strong>Terminal</strong>.</li>
-            <li>Press Ctrl+Shift+V, then Enter. foxsync opens by itself.</li>
-          </ol>
-          <CommandBox cmd={`curl -fsSL ${origin}/install.sh | sh`} what="install command" />
-        </>
-      ) : (
-        <>
-          <ol class="how small">
-            <li>Press Copy.</li>
-            <li>
-              Open the Start menu, type <strong>PowerShell</strong> and press Enter.
-            </li>
-            <li>Press Ctrl+V, then Enter. foxsync opens by itself.</li>
-          </ol>
-          <CommandBox cmd={`irm ${origin}/install.ps1 | iex`} what="install command" />
-          <p class="small muted">
-            Installs foxsync for your Windows user (Windows 10 or 11, 64-bit), starts it when you sign in and adds a Start
-            menu shortcut. foxsync is not code-signed yet, so Windows may name the publisher as unknown.
-          </p>
-        </>
-      )}
-    </div>
-  );
-}
-
 export interface Crumb {
   label: string;
   href?: string;
@@ -710,8 +657,8 @@ export function RefreshBar({ onRefresh, loading, updatedAt, label = "Refresh" }:
 export function PrivacyLine() {
   return (
     <p class="muted small">
-      <a href="https://github.com/Leander-Andersen/foxsync/blob/main/docs/PRIVACY.md" target="_blank" rel="noopener noreferrer">
-        Privacy: what a foxsync server stores about invitations and mail
+      <a href="https://github.com/Leander-Andersen/foxsync/blob/development/docs/PRIVACY.md" target="_blank" rel="noopener noreferrer">
+        Privacy: what a foxsync server stores and logs
       </a>
     </p>
   );
