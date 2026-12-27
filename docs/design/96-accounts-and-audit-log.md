@@ -46,6 +46,11 @@ instead of ids, the detail as a few words; "Details" holds the raw line. A name 
 A table turns into cards when its own column is narrow (two menus take room, so the window width says little).
 `agent/scripts/e2e-adminmany.sh` runs the pages with 300 accounts at 360, 768 and 1280 px.
 
+## Names
+
+`PATCH /app/api/admin/accounts/:id {name}` renames an account (an administrator, audit line `account.rename`); the
+page has Change name beside the title. The command line has no command for it: it changes nothing in accounts.
+
 ## Command line
 
 `foxsync admin accounts`, `signups` and `audit` read the same lists (`GET /api/admin/...`, computers of an

@@ -18,6 +18,7 @@ export function register(add: Add): void {
     return Sign.listSignups(c.env, c.url);
   });
   add("GET", `${A}/accounts/:id`, "admin", (c) => Acc.getAccount(c.env, c.p.id!));
+  add("PATCH", `${A}/accounts/:id`, "admin", (c) => Acc.renameByAdmin(c.req, c.env, c.user, c.p.id!));
   add("POST", `${A}/accounts/:id/disable`, "admin", (c) => Acc.setDisabled(c.env, c.user, c.p.id!, true));
   add("POST", `${A}/accounts/:id/enable`, "admin", (c) => Acc.setDisabled(c.env, c.user, c.p.id!, false));
   add("POST", `${A}/accounts/:id/identities`, "admin", (c) => Acc.attachIdentity(c.req, c.env, c.user, c.p.id!));

@@ -9,7 +9,7 @@ import { recomputeAccountStmt } from "./quota";
 import { MIN_LIMIT_BYTES } from "./retention";
 import { inheritedLimit, loadDefaults } from "./retentionConfig";
 import { changeStmts, mergeChange, saveChange } from "./backupGroups";
-import { HttpError, auditIfChangedStmt, auditStmt, bad, guard, guardedBatch, json, normalizeEmail, parseUlid, readJson, ulid } from "./util";
+import { HttpError, auditIfChangedStmt, auditStmt, bad, guard, guardedBatch, json, normalizeEmail, parseUlid, readJson, ulid, validName } from "./util";
 
 type Row = Record<string, unknown>;
 
@@ -141,6 +141,18 @@ export async function getAccount(env: Env, id: string): Promise<Response> {
   ]);
   const backup_group = group_id === null ? null : { id: group_id, name: group_name };
   return json({ ...acc, backup_group, quota_default_bytes: await inheritedLimit(env, id), identities: ids?.results, devices: devs?.results, profiles: profs?.results, keys: keys?.results });
+}
+
+/** PATCH /app/api/admin/accounts/:id {name}: put a person's name right (an account approved without one is called by its address). */
+export async function renameByAdmin(req: Request, env: Env, actor: UserCtx, id: string): Promise<Response> {
+  parseUlid(id);
+  const name = validName((await readJson(req)).name, 64);
+  await requireUsableAccount(env, id);
+  await asAdmin(env, actor, [
+    env.DB.prepare("UPDATE accounts SET name = ?1 WHERE id = ?2 AND deleting_at IS NULL").bind(name, id),
+    auditIfChangedStmt(env, actor.email, "account.rename", id, { name }),
+  ]);
+  return json({ id, name });
 }
 
 /** PUT /app/api/admin/accounts/:id/update-channel {channel: main | beta | null}: the per-account override for testing (null = follow the server). */

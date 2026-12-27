@@ -783,3 +783,22 @@ describe("profile audit (0.10.0)", () => {
     expect((await rows()).length).toBe(3);
   });
 });
+
+describe("an administrator puts a name right", () => {
+  const patch = (id: string, json: unknown, as = ADMIN) => call(`/app/api/admin/accounts/${id}`, { method: "PATCH", as, json });
+  const name = async (id: string) => (await env.DB.prepare("SELECT name FROM accounts WHERE id = ?1").bind(id).first<{ name: string }>())!.name;
+
+  it("renames any account, writes the line, and refuses everybody and everything else", async () => {
+    const email = freshEmail("noname");
+    const id = await ensureAccount(email);
+    expect((await patch(id, { name: "  Kari Example " })).status).toBe(200);
+    expect(await name(id)).toBe("Kari Example");
+    const line = await env.DB.prepare("SELECT actor_email, target FROM audit_log WHERE action = 'account.rename' AND target = ?1").bind(id).first();
+    expect(line).toEqual({ actor_email: ADMIN, target: id });
+    expect((await patch(id, { name: "Mine" }, email)).status).toBe(403);
+    for (const bad of [{}, { name: "" }, { name: 5 }, { name: "a".repeat(65) }]) expect((await patch(id, bad)).status, JSON.stringify(bad)).toBe(400);
+    expect((await patch(ulid(), { name: "Nobody" })).status).toBe(404);
+    expect((await patch("not-an-id", { name: "Nobody" })).status).toBe(400);
+    expect(await name(id)).toBe("Kari Example");
+  });
+});

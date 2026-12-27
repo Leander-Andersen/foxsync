@@ -66,6 +66,7 @@ export interface AccountsApi {
   accountsPage(o: { q: string; limit: number; cursor: string | null; state?: AccountState; sort?: AccountSort }): Promise<PageResult<AdminAccountRow>>;
   account(id: string): Promise<AdminAccount>;
   setDisabled(id: string, disabled: boolean): Promise<void>;
+  rename(id: string, name: string): Promise<void>;
   attachEmail(id: string, email: string): Promise<void>;
   /** login_list: what becomes of the address there (a server before 0.13 does not say). still_admin: administrator
    *  rights go by address, so detaching takes none away. */
@@ -99,6 +100,9 @@ export function accountsApi({ get, http }: Call): AccountsApi {
       return { rows: r.accounts, next_cursor: r.next_cursor ?? null, total: r.total ?? r.accounts.length };
     },
     account: (id) => get<AdminAccount>(A + `accounts/${enc(id)}`),
+    async rename(id, name) {
+      await http("PATCH", A + `accounts/${enc(id)}`, { name });
+    },
     async setDisabled(id, disabled) {
       await http("POST", A + `accounts/${enc(id)}/${disabled ? "disable" : "enable"}`);
     },
