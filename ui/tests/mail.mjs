@@ -143,9 +143,9 @@ if (PART === "nokey") {
     await shot(page, "queue-held");
   });
   await step("removing needs the button held", async () => {
-    const button = page.getByRole("button", { name: "Remove mail settings" });
+    const button = page.getByRole("button", { name: "Hold to remove the mail settings" });
     await button.click();
-    await page.getByRole("button", { name: "Remove mail settings" }).waitFor();
+    await button.waitFor();
     await button.hover();
     await page.mouse.down();
     await page.waitForTimeout(3300);

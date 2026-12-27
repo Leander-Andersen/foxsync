@@ -250,7 +250,7 @@ function Row({ i, mailReady, onResend, onWithdraw }: { i: InviteRow; mailReady: 
                 {resend}
               </button>
             )}
-            <HoldButton label="Withdraw" class="sm" title={`Hold for 3 seconds to withdraw the invitation of ${i.email}`} onDone={onWithdraw} />
+            <HoldButton label="Hold to withdraw" class="sm" title={`Hold for 3 seconds to withdraw the invitation of ${i.email}`} onDone={onWithdraw} />
           </div>
         )}
         {i.state === "withdrawn" && <span class="small muted">Invite again to renew</span>}
@@ -529,7 +529,7 @@ function LoginList({ page, onChanged }: { page: InvitesPage; onChanged: () => vo
               {chosen.size > 0 && (
                 <HoldButton
                   key={[...chosen].join()}
-                  label={`Remove ${chosen.size} from the login list`}
+                  label={`Hold to remove ${chosen.size} from the login list`}
                   busyLabel="Removing…"
                   onDone={() => change(async () => `${(await adm().listRemove([...chosen].slice(0, 100))).removed} removed from the login list.`)}
                 />
@@ -651,7 +651,7 @@ function InviteOne({ page, onClose, onInvited }: { page: InvitesPage | null; onC
       {refused && (
         <Banner level="warn" title="This person was refused before">
           <p class="wrapany">A request for access from {refused} was turned down. Nothing was changed. Invite only if they should get an account after all.</p>
-          <HoldButton label="Invite anyway" class="sm" onDone={() => invite(true)} />
+          <HoldButton label="Hold to invite anyway" class="sm" onDone={() => invite(true)} />
         </Banner>
       )}
       {a.error && <ErrorBox error={a.error} what="Could not invite" />}

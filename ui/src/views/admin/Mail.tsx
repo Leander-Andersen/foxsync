@@ -296,7 +296,7 @@ function Settings({ d, reload, changed }: { d: MailState; reload: () => Promise<
             <p>
               <HoldButton
                 key={String(remove.error)}
-                label="Remove mail settings"
+                label="Hold to remove the mail settings"
                 busyLabel="Removing…"
                 onDone={async () => {
                   const ok = await remove.run(async () => (await adm().removeMail(), true));

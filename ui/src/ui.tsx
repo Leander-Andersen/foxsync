@@ -490,7 +490,7 @@ export function HoldButton({ label, busyLabel, onDone, class: cls = "", title }:
 
 /** Ends the Cloudflare Access session of this browser (web app only; the local app has no sign-in). */
 export function SignOut({ class: cls }: { class?: string }) {
-  return <HoldButton label="Sign out" busyLabel="Signing out…" class={cls} title="Hold for 3 seconds to sign out" onDone={() => window.location.assign("/cdn-cgi/access/logout")} />;
+  return <HoldButton label="Hold to sign out" busyLabel="Signing out…" class={cls} title="Hold for 3 seconds to sign out" onDone={() => window.location.assign("/cdn-cgi/access/logout")} />;
 }
 
 export function Toasts() {
