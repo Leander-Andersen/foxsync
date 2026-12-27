@@ -4,7 +4,7 @@
 CREATE TABLE access_list_link (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   -- connected on the page: the sealed token and what it was given for. All NULL: not connected there.
-  token_box TEXT, account_id TEXT, list_id TEXT, list_name TEXT, token_expires_at INTEGER,
+  token_box TEXT, cf_account TEXT, list_id TEXT, list_name TEXT, token_expires_at INTEGER,
   -- which list access_list_ours and access_list_removals speak of (from the page or from the secrets)
   notes_list TEXT, notes_name TEXT,
   updated_at INTEGER NOT NULL DEFAULT 0, updated_by TEXT

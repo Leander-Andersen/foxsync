@@ -23,7 +23,7 @@ export interface Config {
 
 interface LinkRow {
   token_box: string | null;
-  account_id: string | null;
+  cf_account: string | null;
   list_id: string | null;
   list_name: string | null;
   token_expires_at: number | null;
@@ -59,8 +59,8 @@ export async function listSetup(env: Env): Promise<{ cfg: Config | null; locked:
   }
   if (!row.token_box) return { cfg: null, locked: null, row };
   try {
-    const token = await open(env, "cflist", "token", context(row.account_id!, row.list_id!), row.token_box);
-    return { cfg: config(env, "page", token, row.account_id!, row.list_id!, row.list_name), locked: null, row };
+    const token = await open(env, "cflist", "token", context(row.cf_account!, row.list_id!), row.token_box);
+    return { cfg: config(env, "page", token, row.cf_account!, row.list_id!, row.list_name), locked: null, row };
   } catch (e) {
     if (!(e instanceof HttpError)) throw e;
     return { cfg: null, locked: e.code, row };
@@ -240,7 +240,7 @@ export async function connect(req: Request, env: Env, actor: UserCtx): Promise<R
       // only over what was read above
       guard(env, "EXISTS (SELECT 1 FROM access_list_link WHERE id = 1 AND updated_at = ?1)", row.updated_at),
       env.DB.prepare(
-        "UPDATE access_list_link SET token_box = ?1, account_id = ?2, list_id = ?3, list_name = ?4, token_expires_at = ?5, updated_at = ?6, updated_by = ?7 WHERE id = 1",
+        "UPDATE access_list_link SET token_box = ?1, cf_account = ?2, list_id = ?3, list_name = ?4, token_expires_at = ?5, updated_at = ?6, updated_by = ?7 WHERE id = 1",
       ).bind(box, account, list.id, list.name, expires, Math.max(Date.now(), row.updated_at + 1), actor.email),
       ...moveNotes(env, row, to, list.name, [...there.keys()]),
       env.DB.prepare("UPDATE invite_state SET list_used = ?1, list_error = NULL, list_next_at = NULL WHERE id = 1").bind(there.size),
@@ -266,7 +266,7 @@ export async function disconnect(env: Env, actor: UserCtx): Promise<Response> {
     if (row.token_box === null) return json({ ok: true, changed: false });
     await asAdmin(env, actor, [
       env.DB.prepare(
-        "UPDATE access_list_link SET token_box = NULL, account_id = NULL, list_id = NULL, list_name = NULL, token_expires_at = NULL, updated_at = ?1, updated_by = ?2 WHERE id = 1",
+        "UPDATE access_list_link SET token_box = NULL, cf_account = NULL, list_id = NULL, list_name = NULL, token_expires_at = NULL, updated_at = ?1, updated_by = ?2 WHERE id = 1",
       ).bind(Math.max(Date.now(), row.updated_at + 1), actor.email),
       env.DB.prepare("UPDATE invite_state SET list_used = NULL, list_missing = NULL, list_checked_at = NULL, list_error = NULL, list_next_at = NULL WHERE id = 1"),
       auditStmt(env, actor.email, "access_list.disconnect", null, { list: row.list_name }),
