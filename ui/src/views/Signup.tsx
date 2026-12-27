@@ -106,7 +106,7 @@ export function SignupPanel({ session, reload }: { session: Session; reload: () 
 /** "tomorrow at 14:24", or "at 14:24" when that is still today. */
 function tomorrow(ms: number): string {
   const day = new Date(ms).toDateString() === new Date().toDateString() ? "today" : "tomorrow";
-  return `${day} at ${clock(ms)}`;
+  return `${day} at ${new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
 }
 
 /** Whole-page version for people who are not admins (no navigation to show). */

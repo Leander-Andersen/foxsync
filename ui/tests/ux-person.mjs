@@ -81,7 +81,7 @@ await step("sign-up: plain words first, then the question is asked and Check aga
   await look(p, "signup-waiting");
   await web("/app/api/admin/signups/newperson@example.org/deny", { method: "POST", body: "{}" });
   await p.reload();
-  const again = p.getByRole("button", { name: /You can ask again (today|tomorrow) at \d/ });
+  const again = p.getByRole("button", { name: /You can ask again (today|tomorrow) at \d{1,2}[:.]\d\d/ });
   await again.waitFor();
   await look(p, "signup-denied");
   return again.isDisabled();
