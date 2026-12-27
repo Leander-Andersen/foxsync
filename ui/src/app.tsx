@@ -162,9 +162,10 @@ function Shell({ config, status, session, noAccount, reloadSession, onAgain }: {
     })),
   ];
   const attention = ov.data ? attentionCount(ov.data) : 0;
+  const admin = route.parts[0] === "admin"; // those pages name the tab themselves (PageHead)
   useEffect(() => {
-    document.title = tabTitle(attention);
-  }, [attention]);
+    if (!admin) document.title = tabTitle(attention);
+  }, [attention, admin]);
   const conflictCount = ov.data ? liveDevices(ov.data).reduce((n, d) => n + d.variants.reduce((m, v) => m + (v.conflicts > 0 ? 1 : 0), 0), 0) : 0;
   const devBadge = ov.data ? ov.data.enrollments.length + liveDevices(ov.data).filter((d) => missingKeys(ov.data!, d).length > 0).length : 0;
   const cur = route.parts[0] ?? "";
