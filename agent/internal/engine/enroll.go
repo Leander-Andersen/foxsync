@@ -289,11 +289,11 @@ func installFromServer(st *state.State, ident *age.X25519Identity, me *api.Me, o
 func printPending(o EnrollOpts, pending []PendingKey) {
 	fmt.Fprintf(o.Out, "\nThe server offered this device %d encryption key(s). This device does not trust them yet.\n", len(pending))
 	for _, k := range pending {
-		fmt.Fprintf(o.Out, "  key %s   check code %s\n", k.KeyID, k.Code)
+		fmt.Fprintf(o.Out, "  key %s\n", k.KeyID)
 	}
 	fmt.Fprintln(o.Out, "On the computer that shared the key, open foxsync, Devices, Share key: it shows a check code for the key it shared.")
-	fmt.Fprintln(o.Out, "If that code is exactly the one above, confirm it here:  foxsync key confirm <code shown there>")
-	fmt.Fprintln(o.Out, "If it differs, or you did not share a key, do NOT confirm: the server may have made the key itself.")
+	fmt.Fprintln(o.Out, "Type that code here:  foxsync key confirm <code shown there>")
+	fmt.Fprintln(o.Out, "If it is refused although you typed it right, or you did not share a key, stop: the server may have made the key itself.")
 }
 
 // setupKeys finishes key setup after enrollment or on `unlock` (DESIGN section 14):

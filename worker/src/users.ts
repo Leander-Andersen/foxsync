@@ -17,6 +17,12 @@ export async function session(env: Env, u: UserCtx): Promise<Response> {
       .first<{ id: string; name: string; primary_key_id: string | null; disabled_at: number | null }>();
     if (account) u = { ...u, signup: "none", account: { id: account.id, name: account.name, primary_key_id: account.primary_key_id, disabled: account.disabled_at !== null } };
   }
+  // when a refused person may ask again, so that the page can say it instead of offering a button that fails
+  let retryAt: number | undefined;
+  if (u.signup === "denied") {
+    const row = await env.DB.prepare("SELECT decided_at FROM signup_requests WHERE email = ?1").bind(u.email).first<{ decided_at: number | null }>();
+    if (row?.decided_at) retryAt = row.decided_at + SIGNUP_RETRY_MS;
+  }
   return json({
     email: u.email,
     account: u.account
@@ -30,6 +36,7 @@ export async function session(env: Env, u: UserCtx): Promise<Response> {
       : null,
     is_admin: u.isAdmin,
     signup: u.signup,
+    signup_retry_at: retryAt,
   });
 }
 
@@ -79,6 +86,19 @@ export async function listDevices(env: Env, accountId: string): Promise<Response
     .bind(accountId)
     .all();
   return json({ devices: results.map((r) => ({ ...r, blocked: r.blocked === 1 })) });
+}
+
+/**
+ * PATCH .../devices/:did {name}: the owner renames a connected computer, signed in on the website or from one of the
+ * account's computers. A foreign or removed id is a 404. The name is checked as at enrolment.
+ */
+export async function renameDevice(req: Request, env: Env, actor: string, accountId: string, did: string): Promise<Response> {
+  parseUlid(did);
+  const name = validName((await readJson(req)).name, 64);
+  const r = await env.DB.prepare("UPDATE devices SET name = ?1 WHERE id = ?2 AND account_id = ?3 AND revoked_at IS NULL").bind(name, did, accountId).run();
+  if ((r.meta.changes ?? 0) === 0) throw new HttpError(404, "device_not_found");
+  await auditStmt(env, actor, "device.rename", did, { account_id: accountId }).run();
+  return json({ ok: true, name });
 }
 
 /** DELETE /api/devices/me: a computer removes itself from its account (foxsync uninstall --forget). */

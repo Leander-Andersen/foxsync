@@ -236,14 +236,22 @@ export function InstallCommands({ origin, initial }: { origin: string; initial?:
       </div>
       {os === "linux" ? (
         <>
-          <p class="small">In a terminal:</p>
+          <ol class="how small">
+            <li>Press Copy.</li>
+            <li>Open the program called <strong>Terminal</strong>.</li>
+            <li>Press Ctrl+Shift+V, then Enter. foxsync opens by itself.</li>
+          </ol>
           <CommandBox cmd={`curl -fsSL ${origin}/install.sh | sh`} what="install command" />
         </>
       ) : (
         <>
-          <p class="small">
-            In PowerShell (open the Start menu and type <strong>PowerShell</strong>; administrator rights are not needed):
-          </p>
+          <ol class="how small">
+            <li>Press Copy.</li>
+            <li>
+              Open the Start menu, type <strong>PowerShell</strong> and press Enter.
+            </li>
+            <li>Press Ctrl+V, then Enter. foxsync opens by itself.</li>
+          </ol>
           <CommandBox cmd={`irm ${origin}/install.ps1 | iex`} what="install command" />
           <p class="small muted">
             Installs foxsync for your Windows user (Windows 10 or 11, 64-bit), starts it when you sign in and adds a Start
@@ -343,12 +351,14 @@ export interface ConfirmProps {
   entry?: { label: string; placeholder?: string; hint?: string; match: (typed: string) => boolean };
   onConfirm: (typed: string) => Promise<void>;
   onClose: () => void;
+  /** something in the dialog still has to be answered */
+  blocked?: boolean;
 }
 export function ConfirmDialog(p: ConfirmProps) {
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const ok = (!p.typeToConfirm || typed.trim() === p.typeToConfirm) && (!p.entry || p.entry.match(typed));
+  const ok = !p.blocked && (!p.typeToConfirm || typed.trim() === p.typeToConfirm) && (!p.entry || p.entry.match(typed));
   const run = async () => {
     setBusy(true);
     setErr(null);
@@ -420,6 +430,12 @@ export function HoldButton({ label, busyLabel, onDone, class: cls = "", title }:
     timer.current = undefined;
   };
   useEffect(() => stop, []);
+  // the word after a short press goes away again
+  useEffect(() => {
+    if (hint !== "Hold for 3 seconds") return;
+    const t = window.setTimeout(() => setHint(""), 5000);
+    return () => window.clearTimeout(t);
+  }, [hint]);
   const finish = () => {
     stop();
     setHint("");

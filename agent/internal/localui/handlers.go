@@ -122,6 +122,9 @@ func mapErr(err error) (int, apiError) {
 		case ae.Status == 409:
 			return 409, apiError{"remote_moved", "The remote changed while this was running. Reload and try again."}
 		}
+		if ae.Status >= 500 && ae.Status != 503 {
+			return 502, apiError{"server_error", "Something went wrong on the server. Try again in a few minutes; if it stays, tell your administrator (" + strconv.Itoa(ae.Status) + ")."}
+		}
 		return 502, apiError{"server_error", "The server answered " + strconv.Itoa(ae.Status) + " " + ae.Code + "."}
 	case isDeleted(err):
 		return 404, apiError{"profile_deleted", oneLine(err.Error())}
@@ -301,7 +304,11 @@ func (s *Server) routes(mux *http.ServeMux) {
 	})
 	// the keyring as this device sees it, refreshed from the server on each call
 	s.get(mux, "/local-api/keys", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
-		return e.RefreshKeys(ctx)
+		rep, err := e.RefreshKeys(ctx)
+		if err == nil {
+			rep.Codes, err = e.HeldKeyCodes()
+		}
+		return rep, err
 	})
 	s.get(mux, "/local-api/deleted-profiles", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
 		ps, err := e.API.ListDeletedProfiles(ctx)
@@ -430,6 +437,19 @@ func (s *Server) routes(mux *http.ServeMux) {
 		}
 		_ = e.ReportVariants(ctx)
 		return map[string]any{"ok": true}, nil
+	})
+	type renameDeviceIn struct {
+		ID   string `json:"device_id"`
+		Name string `json:"name"`
+	}
+	post(s, mux, "/local-api/devices/rename", "device-rename", func(ctx context.Context, e *engine.Engine, r *http.Request, in renameDeviceIn, p progress) (any, error) {
+		if !api.ValidULID(in.ID) {
+			return nil, bad("invalid computer")
+		}
+		if _, err := engine.ComputerName(in.Name); err != nil {
+			return nil, bad("%v", err)
+		}
+		return map[string]any{"ok": true}, e.RenameComputer(ctx, in.ID, in.Name)
 	})
 	type variantIn struct {
 		LogicalID string `json:"logical_id"`
@@ -731,28 +751,29 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, 200, map[string]any{
-		"mode":           "local",
-		"version":        s.Opt.Version,
-		"commit":         s.Opt.Commit,
-		"enrolled":       cfg.Server != "" && cfg.DeviceID != "",
-		"unlocked":       s.St.HasKeys(),
-		"key_ids":        s.St.KeyIDs(),
-		"server":         cfg.Server,
-		"device_id":      cfg.DeviceID,
-		"device_name":    cfg.DeviceName,
-		"daemon_running": daemon,
-		"service_optout": service.OptOut(s.St.Env, "service"),
-		"policy":         map[string]any{"version": pol.Version, "excluded": excluded, "retention": pol.Retention},
-		"linked":         len(cfg.Mappings),
-		"stage":          stage,
-		"paused":         s.St.UserPaused(),
-		"account_paused": s.St.AccountPaused(),
-		"update_pending": s.pendingUpdate(),
-		"notices":        s.St.Notices(),
-		"pending_keys":   pendingKeys(s.St),
-		"quota":          s.St.QuotaNote(time.Now(), 25*time.Hour),
-		"checked_at":     s.St.Time("check", "device"),
-		"last_sync_at":   s.St.Time("sync", "device"),
+		"mode":            "local",
+		"version":         s.Opt.Version,
+		"commit":          s.Opt.Commit,
+		"enrolled":        cfg.Server != "" && cfg.DeviceID != "",
+		"unlocked":        s.St.HasKeys(),
+		"key_ids":         s.St.KeyIDs(),
+		"server":          cfg.Server,
+		"device_id":       cfg.DeviceID,
+		"device_name":     cfg.DeviceName,
+		"daemon_running":  daemon,
+		"service_optout":  service.OptOut(s.St.Env, "service"),
+		"policy":          map[string]any{"version": pol.Version, "excluded": excluded, "retention": pol.Retention},
+		"linked":          len(cfg.Mappings),
+		"linked_profiles": linkedNames(cfg),
+		"stage":           stage,
+		"paused":          s.St.UserPaused(),
+		"account_paused":  s.St.AccountPaused(),
+		"update_pending":  s.pendingUpdate(),
+		"notices":         s.St.Notices(),
+		"pending_keys":    pendingKeys(s.St),
+		"quota":           s.St.QuotaNote(time.Now(), 25*time.Hour),
+		"checked_at":      s.St.Time("check", "device"),
+		"last_sync_at":    s.St.Time("sync", "device"),
 	})
 }
 
@@ -882,6 +903,15 @@ func (s *Server) runSync(ctx context.Context, e *engine.Engine, ms []state.Mappi
 		out = append(out, mo)
 	}
 	return out, firstErr, nil
+}
+
+// linkedNames are the synced profiles this computer has, from its own settings: shown when the server is away.
+func linkedNames(cfg *state.Config) []map[string]string {
+	out := []map[string]string{}
+	for _, m := range cfg.Mappings {
+		out = append(out, map[string]string{"name": m.LogicalName, "family": m.Family})
+	}
+	return out
 }
 
 // pendingKeys lists the keys the server offered this device that it does not trust (as the last refresh saw them), so the

@@ -25,6 +25,9 @@ type DeletedNotice struct {
 	LocalName   string `json:"local_name,omitempty"`
 	DeletedAt   int64  `json:"deleted_at,omitempty"` // unix ms, as the server recorded it (0 = not known)
 	DetectedAt  int64  `json:"detected_at"`          // unix ms, when this computer noticed
+	// Link is the link that was taken off because of the deletion, so that it can be put back as it was when the
+	// profile is restored. Absent on a notice written by an older version, which is left to the owner.
+	Link *Mapping `json:"link,omitempty"`
 }
 
 const noticesFile = "deleted-notices.json"

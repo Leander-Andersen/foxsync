@@ -1,6 +1,6 @@
 import { render } from "preact";
 import { useState } from "preact/hooks";
-import { liveDevices, missingKeys } from "../derive";
+import { maybeOnlyKey } from "../derive";
 import { local, useAsync } from "../store";
 import type { UninstallResult } from "../backend";
 import { Banner, ErrorBox, HoldButton, Spinner, useAction } from "../ui";
@@ -45,7 +45,8 @@ export function Uninstall() {
   const st = useAsync(() => local().status(), []);
   const ov = useAsync(() => (forget ? local().overview() : Promise.resolve(null)), [forget]);
   const me = st.data?.device_id;
-  const others = ov.data ? liveDevices(ov.data).filter((d) => d.id !== me && missingKeys(ov.data!, d).length === 0) : null;
+  const mine = ov.data?.devices.find((d) => d.id === me);
+  const only = ov.data && mine ? maybeOnlyKey(ov.data, mine) : null;
   const go = async () => {
     const r = await a.run(() => local().uninstall(forget));
     if (!r) return;
@@ -56,15 +57,17 @@ export function Uninstall() {
   return (
     <div class="card pad" data-testid="uninstall">
       <p>Removes the program, the background sync and the tray icon from this computer. Your browser profiles stay exactly as they are, and what is synced stays on the server.</p>
-      <label style="display:block;margin-top:12px">
-        <input type="checkbox" checked={forget} disabled={a.busy} onChange={(e) => setForget((e.target as HTMLInputElement).checked)} /> Also remove this computer from my account and delete its foxsync settings, encryption key, backups and trash
+      <label style="display:flex;gap:8px;align-items:flex-start;margin-top:12px">
+        <input type="checkbox" checked={forget} disabled={a.busy} onChange={(e) => setForget((e.target as HTMLInputElement).checked)} />
+        <span>Also remove this computer from my account and delete its foxsync settings, encryption key, backups and trash</span>
       </label>
-      {forget && !ov.loading && others?.length === 0 && (
+      {!forget && <p class="muted small">If you leave this off, the computer stays in your list, and a new install goes on where this one stopped.</p>}
+      {forget && !ov.loading && only === true && (
         <Banner level="bad" title="Save your recovery key first">
-          No other computer has your encryption key. Without the recovery key nobody can read your synced data again. Show it below and save it first.
+          No other computer is known to have your encryption key. Without the recovery key nobody can read your synced data again. Show it below and save it first.
         </Banner>
       )}
-      {forget && !ov.loading && !others && st.data?.enrolled && (
+      {forget && !ov.loading && only === null && st.data?.enrolled && (
         <Banner level="warn" title="Do you have your recovery key?">
           foxsync could not check whether another computer has your encryption key. If none has it, you need the recovery key to read your synced data again.
         </Banner>

@@ -944,6 +944,15 @@ func (c *Client) Overview(ctx context.Context) (json.RawMessage, error) {
 	return data, nil
 }
 
+// RenameDevice renames a connected computer of the caller's own account.
+func (c *Client) RenameDevice(ctx context.Context, id, name string) error {
+	if !ulidRE.MatchString(id) {
+		return errors.New("that is not a computer id")
+	}
+	_, err := c.jsonCall(ctx, "PATCH", "/api/devices/"+id, map[string]string{"name": name}, nil, 200)
+	return err
+}
+
 type AwaitingDevice struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`

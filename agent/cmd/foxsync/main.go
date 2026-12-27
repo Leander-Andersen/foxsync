@@ -59,7 +59,7 @@ usage: foxsync <command> [flags]
                                       give another device of your account every key it lacks (type the
                                       fingerprint shown on that device); without an id: list devices
                                       that wait for keys. Prints the key check code of each key shared:
-                                      compare it with the code the new device shows, then confirm there
+                                      then type it on the new device
   key confirm <code>                  trust a key the server offered this device after you compared its
                                       check code (XXXX-XXXX) with the one the sharing device shows
   key pending                         list the keys the server offered that this device does not trust yet,
@@ -181,6 +181,7 @@ usage: foxsync <command> [flags]
                                       version as an explicit roll back; lists the published versions and the
                                       computers by version
   devices [--json]                    the account's computers with the version each runs and when it was seen
+  devices rename <id|name> <new name>  give a computer of the account another name
   doctor [--json] [--profile <profile>]
                                       is foxsync on this computer syncing correctly? Checks the installation, the
                                       server and account, the linked profiles, the sync state of every layer and the
@@ -1626,7 +1627,7 @@ func printKeyStatus(ctx context.Context, e *engine.Engine, out, errw io.Writer) 
 	if len(r.Unconfirmed) > 0 {
 		fmt.Fprintf(out, "ATTENTION: the server offered this device %d key(s) it does not trust (no endorsement from a key it trusts). They are NOT used.\n", len(r.Unconfirmed))
 		fmt.Fprint(out, engine.DescribePending(r.Unconfirmed))
-		fmt.Fprintln(out, "  If you just shared a key from another computer and its check code is exactly the one above, run: foxsync key confirm <code>")
+		fmt.Fprintln(out, "  If you just shared a key from another computer, type the check code it shows: foxsync key confirm <code>")
 		fmt.Fprintln(out, "  Otherwise do not confirm it: the server may have made the key itself.")
 	}
 	if r.PrimaryNote != "" {
@@ -1670,7 +1671,7 @@ func cmdShareKey(ctx context.Context, e *engine.Engine, pos []string, fingerprin
 			fmt.Fprintf(out, "key check code for %s: %s\n", c.KeyID, c.Code)
 		}
 		if len(res.Codes) > 0 {
-			fmt.Fprintln(out, "The new device shows a check code too. Confirm there only if it is exactly the same as the code above; if it differs, do not confirm.")
+			fmt.Fprintln(out, "Now type this code on the new computer. If it is refused there, do not go on: the server may have swapped the key.")
 		}
 		for _, n := range res.Notes {
 			fmt.Fprintf(out, "note: %s\n", n)

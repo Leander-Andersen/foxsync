@@ -103,7 +103,7 @@ else:  # share
     if expect(r"Check code shown on the other computer", 60): ok("the waiting computer shows the offered key and asks for the code instead of trusting it")
     else: bad("the waiting computer asks for the check code")
     send("AAAA-AAAA\n")
-    if expect(r"does not match any key", 30): ok("a wrong code is refused")
+    if expect(r"not the code on your other computer", 30): ok("a wrong code is refused")
     else: bad("a wrong code is refused")
     send((m.group(1) if m else "AAAA-AAAA") + "\n")
     if expect(r"Key confirmed", 60): ok("the right code confirms the key")

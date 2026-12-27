@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { ENROLL_CODE_MINUTES, familyName } from "../format";
 import { local, useAsync } from "../store";
-import { enqueueAdd } from "../queue";
+import { enqueueAdd, useQueue } from "../queue";
 import type { Family, LocalProfile, SetupItem, SetupItemResult, SetupState } from "../types";
-import { FAMILIES, GECKO_FAMILIES, familiesOf } from "../types";
+import { FAMILIES, familiesOf } from "../types";
 import { Banner, Chip, CopyButton, ErrorBox, HoldButton, IconCheck, IconFox, Loading, Pill, ProgressLines, Spinner, useAction } from "../ui";
 import { DiagGate } from "./Diagnostics";
 import { KeyOfferForm } from "./KeyConfirm";
@@ -89,7 +89,7 @@ export function Setup({ onFinished }: { onFinished: () => void }) {
       body = <ProfilesStep reload={load} onStarted={() => setDone(true)} onSkip={onFinished} />;
       break;
     default:
-      body = <DoneStep onFinished={onFinished} />;
+      body = <DoneStep onFinished={onFinished} server={st.server} />;
   }
   // asked once, when the computer is connected and unlocked, before the profiles (DESIGN section 101)
   body = <DiagGate on={stage === "profiles" || stage === "done"}>{body}</DiagGate>;
@@ -99,7 +99,7 @@ export function Setup({ onFinished }: { onFinished: () => void }) {
         <IconFox class="wizard-logo" />
         <div>
           <h1>Set up foxsync</h1>
-          <p class="muted">A few steps and your browser profiles sync between your computers. No terminal needed.</p>
+          <p class="muted">A few steps and your browser profiles sync between your computers.</p>
         </div>
       </div>
       <ol class="steps" aria-label="Setup progress">
@@ -367,13 +367,44 @@ function EnrollStep({ st, reload }: { st: SetupState; reload: () => Promise<void
       <p class="muted small">
         <Spinner /> Waiting for approval. This page continues by itself. The code is valid for {ENROLL_CODE_MINUTES} minutes.
       </p>
+      <ComputerNameField key={ob.device_name} current={ob.device_name ?? ""} reload={reload} />
       {ob.fingerprint && (
-        <p class="muted small">
-          This computer's key fingerprint: <code>{ob.fingerprint}</code>
-        </p>
+        <details class="muted small">
+          <summary>Details</summary>
+          This computer's own code: <code>{ob.fingerprint}</code>
+        </details>
       )}
       {otherAddress}
     </>
+  );
+}
+
+/** The name the computer asks to be connected with. Another name asks again, so it comes with a new approval code. */
+function ComputerNameField({ current, reload }: { current: string; reload: () => Promise<void> }) {
+  const [name, setName] = useState(current);
+  const a = useAction();
+  const n = name.trim();
+  const changed = n !== current && n.length > 0;
+  const use = async () => {
+    await a.run(() => local().setupStart("", n));
+    await reload();
+  };
+  return (
+    <div>
+      <label class="field">
+        Name of this computer
+        <input class="input" value={name} maxLength={64} data-testid="computer-name" onInput={(e) => setName((e.target as HTMLInputElement).value)} onKeyDown={(e) => e.key === "Enter" && changed && !a.busy && use()} />
+      </label>
+      <div class="row">
+        <span class="muted small">Choose a name you will recognise, like Laptop.</span>
+        {changed && (
+          <button class="btn sm" disabled={a.busy} onClick={use}>
+            {a.busy && <Spinner />} Use this name (new code)
+          </button>
+        )}
+      </div>
+      {a.error && <ErrorBox error={a.error} what="Could not use that name" />}
+    </div>
   );
 }
 
@@ -440,19 +471,19 @@ function KeyStep({ st, reload }: { st: SetupState; reload: () => Promise<void> }
           <h3 id="choice-share">Get it from another computer</h3>
           <ol class="how">
             <li>
-              On your other computer, open <strong>foxsync</strong> (the fox icon in the system tray, or the application menu).
+              On your other computer, open <strong>foxsync</strong> (the fox icon near the clock, or the Start or application menu).
             </li>
             <li>
               Go to <strong>Devices</strong> and choose <strong>Share key…</strong> next to <strong>{ob.device_name || st.device_name || "this computer"}</strong>.
             </li>
-            <li>Type the fingerprint below to confirm it is really this computer.</li>
+            <li>Type the code below there.</li>
           </ol>
-          <div class="bigcode" aria-label="Key fingerprint" data-testid="fingerprint">
+          <div class="bigcode" aria-label="Code of this computer" data-testid="fingerprint">
             {ob.fingerprint ?? "…"}
           </div>
           {(ob.pending_keys ?? []).length > 0 ? (
-            <Banner level="warn" title="A key arrived. Check it before this computer uses it">
-              <KeyOfferForm keys={ob.pending_keys ?? []} onDone={reload} />
+            <Banner level="warn" title="The key arrived. One more code and you are done">
+              <KeyOfferForm keys={ob.pending_keys ?? []} computer={ob.device_name || st.device_name} onDone={reload} />
             </Banner>
           ) : (
             <p class="muted small">
@@ -461,6 +492,16 @@ function KeyStep({ st, reload }: { st: SetupState; reload: () => Promise<void> }
           )}
         </section>
       </div>
+      <section class="neither" data-testid="choice-neither">
+        <p>
+          <strong>I have neither.</strong> If the recovery key is lost and no computer of yours has the key, the synced copy cannot be opened again. You can delete it and start over; the browsers on your computers keep everything they have.
+        </p>
+        {safeApproveUrl(st.server + "/app/#/account?lost=key", st.server) && (
+          <a class="btn" data-testid="start-over-link" href={safeApproveUrl(st.server + "/app/#/account?lost=key", st.server)!} target="_blank" rel="noopener noreferrer">
+            Start over on the website
+          </a>
+        )}
+      </section>
     </>
   );
 }
@@ -470,7 +511,10 @@ function RecoveryStep({ st, reload }: { st: SetupState; reload: () => Promise<vo
   const a = useAction();
   const key = st.recovery_key ?? "";
   const save = () => {
-    const blob = new Blob(["foxsync recovery key\n\n" + key + "\n\nKeep this file somewhere safe and private. Anyone with it can read your synced browser data.\n"], { type: "text/plain" });
+    const d = new Date();
+    const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const about = [`Server: ${st.server}`, st.onboarding.account ? `Account: ${st.onboarding.account}` : "", `Saved: ${date}`].filter(Boolean).join("\n");
+    const blob = new Blob(["foxsync recovery key\n\n" + key + "\n\n" + about + "\n\nType this key when foxsync asks for it on a new computer.\nKeep this file somewhere safe and private. Anyone with it can read your synced browser data.\n"], { type: "text/plain" });
     const url = URL.createObjectURL(blob);
     const el = document.createElement("a");
     el.href = url;
@@ -497,14 +541,14 @@ function RecoveryStep({ st, reload }: { st: SetupState; reload: () => Promise<vo
           Save as a file
         </button>
       </div>
-      <p class="muted small">Store it in your password manager or print it. Do not keep it only on this computer.</p>
+      <p class="muted small">Keep it in your password manager, or save the file and print it. Do not keep it only on this computer.</p>
       <label class="row check">
         <input type="checkbox" checked={ack} onChange={(e) => setAck((e.target as HTMLInputElement).checked)} /> I have saved my recovery key somewhere safe
       </label>
       {a.error && <ErrorBox error={a.error} />}
       <div class="row">
         <button class="btn primary big" disabled={!ack || a.busy} onClick={confirm}>
-          {a.busy && <Spinner />} I've saved it, continue
+          {a.busy && <Spinner />} Continue
         </button>
       </div>
     </>
@@ -516,81 +560,77 @@ function RecoveryStep({ st, reload }: { st: SetupState; reload: () => Promise<vo
 interface Row {
   p: LocalProfile;
   on: boolean;
-  mode: "new" | "existing";
   name: string;
-  to: string;
 }
+
+/** What one synced profile becomes here: "add:<browser>" (a profile of its own), "into:<path>" or "no". */
+type Choices = Record<string, string>;
+
+const usableHere = (p: LocalProfile) => p.exists && !p.empty && !p.legacy && !p.logical_id;
+const folderName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
 function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<void>; onStarted: () => void; onSkip: () => void }) {
   const lp = useAsync(() => local().localProfiles(), []);
   const remote = useAsync(() => local().setupRemoteProfiles(), []);
   const [rows, setRows] = useState<Row[] | null>(null);
-  // synced profiles of the account to bring to this computer: "<id>/<family>" -> chosen
-  const [adds, setAdds] = useState<Record<string, boolean> | null>(null);
+  const [choice, setChoice] = useState<Choices | null>(null);
   const a = useAction();
   const [results, setResults] = useState<SetupItemResult[] | null>(null);
   const [queuedAdds, setQueuedAdds] = useState(0);
+  // only browsers that were found here are offered
+  const found = FAMILIES.filter((f) => (lp.data ?? []).some((p) => p.family === f));
   useEffect(() => {
-    if (!lp.data || remote.loading || adds) return;
-    // a new computer of an account: offer every synced profile in each browser installed here (both when none is found)
-    const fams = FAMILIES.filter((f) => lp.data!.some((p) => p.family === f));
-    const want = fams.length ? fams : GECKO_FAMILIES;
-    const linked = new Set(lp.data.filter((p) => p.logical_id).map((p) => p.logical_id + "/" + p.family));
-    // ticked by default only when this computer has no profile with data of its own (a fresh computer, or only new empty
-    // profiles): otherwise the owner is more likely to join one of those
-    const fresh = !lp.data.some((p) => p.exists && !p.empty && !p.legacy && !p.logical_id);
-    const m: Record<string, boolean> = {};
-    for (const r of remote.data ?? []) for (const f of want) if (!linked.has(r.id + "/" + f)) m[r.id + "/" + f] = fresh;
-    setAdds(m);
+    if (!lp.data || remote.loading || choice) return;
+    const c: Choices = {};
+    for (const r of remote.data ?? []) {
+      if (lp.data.some((p) => p.logical_id === r.id)) continue;
+      const fams = familiesOf(r).filter((f) => found.includes(f));
+      // a profile of its own is chosen beforehand: Start works at once and nothing here is replaced
+      const own = fams.find((f) => f === r.browser) ?? fams[0];
+      c[r.id] = own ? "add:" + own : "no";
+    }
+    setChoice(c);
   }, [lp.data, remote.loading]);
   useEffect(() => {
     if (!lp.data || remote.loading || rows) return;
     const hasRemote = (remote.data ?? []).length > 0;
-    const usable = lp.data.filter((p) => p.exists && !p.empty && !p.legacy && !p.logical_id);
-    setRows(
-      usable.map((p) => ({
-        p,
-        on: !hasRemote,
-        mode: "new",
-        name: p.name === "default-release" || p.name === "default" ? "Main profile" : p.name,
-        to: remote.data?.[0]?.id ?? "",
-      })),
-    );
+    setRows(lp.data.filter(usableHere).map((p) => ({ p, on: !hasRemote, name: p.name === "default-release" || p.name === "default" ? "Main profile" : p.name })));
   }, [lp.data, remote.loading]);
-  if ((lp.loading && !lp.data) || remote.loading || !rows || !adds) {
+  if ((lp.loading && !lp.data) || remote.loading || !rows || !choice) {
     if (lp.error) return <ErrorBox error={lp.error} retry={lp.reload} what="Could not list your browser profiles" />;
     return <Loading what="Looking for browser profiles…" />;
   }
-  const upd = (i: number, f: Partial<Row>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...f } : r)));
-  const chosen = rows.filter((r) => r.on);
+  const upd = (path: string, f: Partial<Row>) => setRows(rows.map((r) => (r.p.path === path ? { ...r, ...f } : r)));
   const remoteList = remote.data ?? [];
-  const addKeys = Object.keys(adds).filter((k) => adds[k]);
-  const valid = (chosen.length > 0 || addKeys.length > 0) && chosen.every((r) => (r.mode === "new" ? r.name.trim().length > 0 : !!r.to));
   const nameOf = (id: string) => remoteList.find((x) => x.id === id)?.name ?? id;
+  const into = Object.entries(choice)
+    .filter(([, v]) => v.startsWith("into:"))
+    .map(([id, v]) => ({ id, path: v.slice(5) }));
+  const addKeys = Object.entries(choice).filter(([, v]) => v.startsWith("add:"));
+  const own = rows.filter((r) => !into.some((i) => i.path === r.p.path));
+  const chosen = own.filter((r) => r.on);
+  const twice = new Set(into.map((i) => i.path)).size !== into.length;
+  const valid = !twice && chosen.length + into.length + addKeys.length > 0 && chosen.every((r) => r.name.trim().length > 0);
+  const wanted = browsersInUse(remoteList);
+  const missing = wanted.filter((f) => !found.includes(f));
   const run = async (only?: SetupItemResult[]) => {
     const retry = !!only;
     const failed = new Set((only ?? []).map((x) => x.path));
-    const items: SetupItem[] = chosen
-      .filter((r) => !retry || failed.has(r.p.path))
-      .map((r) => (r.mode === "new" ? { path: r.p.path, mode: "new", name: r.name.trim() } : { path: r.p.path, mode: "existing", to: r.to }));
-    // a local profile that joins a synced profile already brings it to that browser
-    const joined = new Set(chosen.filter((r) => r.mode === "existing").map((r) => r.to + "/" + r.p.family));
-    const todo = (retry ? [] : addKeys).filter((k) => !joined.has(k));
+    const items: SetupItem[] = [
+      ...chosen.map((r): SetupItem => ({ path: r.p.path, mode: "new", name: r.name.trim() })),
+      ...into.map((i): SetupItem => ({ path: i.path, mode: "existing", to: i.id })),
+    ].filter((x) => !retry || failed.has(x.path));
     const res = await a.run(async (onP) => {
       // 1. profiles already on this computer (link + first sync)
       const linked = items.length ? (await local().setupSync(items, (j) => onP(j.progress))).items : [];
-      // 2. synced profiles brought here: a new, linked profile in each chosen browser, filled from the server. These
-      // go to the agent's queue and run in the background, so the walkthrough does not wait for them: the list above
-      // shows each one's progress, and a failed one can be tried again there.
-      for (const k of todo) {
-        const [id, family] = k.split("/") as [string, Family];
-        enqueueAdd(id, nameOf(id), family);
-      }
+      // 2. synced profiles brought here as profiles of their own. These go to the agent's queue and run in the
+      // background, so the walkthrough does not wait for them: the list above shows each one's progress.
+      if (!retry) for (const [id, v] of addKeys) enqueueAdd(id, nameOf(id), v.slice(4) as Family);
       return { linked };
     });
     if (res) {
       setResults(res.linked);
-      setQueuedAdds(todo.length);
+      if (!retry) setQueuedAdds(addKeys.length);
       await reload();
       if (res.linked.every((x) => x.ok)) onStarted();
     }
@@ -599,92 +639,88 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
   return (
     <>
       <h2>Choose what to sync</h2>
+      <SameName />
       {remoteList.length > 0 && (
         <>
-          <h3>Your synced profiles</h3>
-          <p>
-            These are synced from your other computers. Each one you tick is created here as a new profile in that browser, filled with everything foxsync syncs, and kept in sync from now on. Passwords, logins and
-            cookies are never synced, so you sign in to sites again, and once to your password manager add-on.
-          </p>
-          <ul class="plist" data-testid="setup-remote">
-            {remoteList.map((x) => (
-              <li key={x.id} class={FAMILIES.some((f) => adds[x.id + "/" + f]) ? "on" : ""}>
-                <strong>{x.name}</strong>
-                <div class="row opts">
-                  {familiesOf(x).map((f) => {
-                    const k = x.id + "/" + f;
-                    const here = !(k in adds) && lp.data!.some((p) => p.logical_id === x.id && p.family === f);
-                    return (
-                      <label key={f} class="row check">
-                        <input
-                          type="checkbox"
-                          checked={here || !!adds[k]}
-                          disabled={here || a.busy}
-                          onChange={(e) => setAdds({ ...adds, [k]: (e.target as HTMLInputElement).checked })}
-                          aria-label={`Add ${x.name} to ${familyName(f)}`}
-                        />
-                        {familyName(f)}
-                        {here && <span class="muted small">(already here)</span>}
-                      </label>
-                    );
-                  })}
-                </div>
-              </li>
-            ))}
-          </ul>
-          <h3>Profiles already on this computer</h3>
+          <p>These are synced from your other computers. Passwords, logins and cookies are never synced, so you sign in to sites again, and once to your password manager add-on.</p>
+          <div data-testid="setup-remote" class="stack">
+            {remoteList.map((x) => {
+              if (!(x.id in choice))
+                return (
+                  <p key={x.id}>
+                    <strong>{x.name}</strong>: <span class="muted">already here</span>
+                  </p>
+                );
+              const fams = familiesOf(x).filter((f) => found.includes(f));
+              const targets = rows.filter((r) => fams.includes(r.p.family));
+              const opt = (value: string, label: string, hint?: string) => (
+                <label class="row check" key={value}>
+                  <input type="radio" name={"sync-" + x.id} checked={choice[x.id] === value} disabled={a.busy} onChange={() => setChoice({ ...choice, [x.id]: value })} />
+                  <span>
+                    {label}
+                    {hint && <span class="muted small"> {hint}</span>}
+                  </span>
+                </label>
+              );
+              return (
+                <fieldset key={x.id} class="choose">
+                  <legend>{x.name}</legend>
+                  {targets.map((r) =>
+                    opt(
+                      "into:" + r.p.path,
+                      `Put it into the ${familyName(r.p.family)} I use here` + (targets.filter((t) => t.p.family === r.p.family).length > 1 ? ` (${r.p.name})` : ""),
+                      `What ${familyName(r.p.family)} has now is saved as a backup first. Close ${familyName(r.p.family)} first.`,
+                    ),
+                  )}
+                  {fams.map((f) => opt("add:" + f, `Add it as a separate ${familyName(f)} profile`))}
+                  {opt("no", "Not on this computer")}
+                </fieldset>
+              );
+            })}
+          </div>
+          {missing.map((f) => (
+            <p class="muted small" key={f} data-testid="browser-missing">
+              {familyName(f)} was not found on this computer. Install it and open it once, then it appears here.
+            </p>
+          ))}
+          {twice && <Banner level="warn" title="One browser profile can take only one synced profile" />}
         </>
       )}
-      <p>
-        {remoteList.length > 0
-          ? "Tick a profile here only to keep its own data: as a new synced profile, or merged into one of the synced profiles above (its files are then replaced by the synced copy)."
-          : "Pick the browser profiles on this computer that foxsync should keep in sync. Profile groups appear under their group name. Saved passwords and cookies are never uploaded, nor is a password manager add-on's data: sign in to it once on each computer."}
-      </p>
-      {rows.length === 0 && remoteList.length > 0 ? (
-        <p class="muted small">No other profiles with data were found here.</p>
-      ) : rows.length === 0 ? (
+      {(remoteList.length === 0 || own.length > 0) && (
+        <p>
+          {remoteList.length > 0
+            ? "Also sync something that is only on this computer:"
+            : "Pick the browser profiles on this computer that foxsync should keep in sync. Profile groups appear under their group name. Saved passwords and cookies are never uploaded, nor is a password manager add-on's data: sign in to it once on each computer."}
+        </p>
+      )}
+      {rows.length === 0 && remoteList.length === 0 ? (
         <Banner level="info" title="No browser profiles found">
-          foxsync looked for Firefox (including Flatpak and Snap), Waterfox, Chromium, Chrome, Brave, Vivaldi and Edge. Start the browser once so it creates a profile, then rescan.
-          <div style="margin-top:8px">
-            <button class="btn" onClick={() => (setRows(null), lp.reload())}>
-              Rescan
+          foxsync looked for Firefox (including Flatpak and Snap), Waterfox, Chromium, Chrome, Brave, Vivaldi and Edge. Start the browser once so it creates a profile, then look again.
+          <p style="margin-top:8px">
+            <button class="btn" onClick={() => (setRows(null), setChoice(null), lp.reload())}>
+              Look again
             </button>
-          </div>
+          </p>
         </Banner>
       ) : (
         <ul class="plist">
-          {rows.map((r, i) => (
+          {own.map((r) => (
             <li key={r.p.path} class={r.on ? "on" : ""}>
               <label class="row check">
-                <input type="checkbox" checked={r.on} disabled={a.busy} onChange={(e) => upd(i, { on: (e.target as HTMLInputElement).checked })} aria-label={`Sync ${r.p.name}`} />
+                <input type="checkbox" checked={r.on} disabled={a.busy} onChange={(e) => upd(r.p.path, { on: (e.target as HTMLInputElement).checked })} aria-label={`Sync ${r.p.name}`} />
                 <strong>{r.p.name}</strong> <Chip family={r.p.family} /> {r.p.group && <Pill level="neutral" title={`Profile group ${r.p.group}`}>Group</Pill>}
                 {r.p.in_use && <Pill level="info">Open now</Pill>}
               </label>
-              <div class="muted small mono">{r.p.path}</div>
               {r.on && (
-                <div class="row opts">
-                  {remoteList.length > 0 && (
-                    <select class="input" value={r.mode} disabled={a.busy} onChange={(e) => upd(i, { mode: (e.target as HTMLSelectElement).value as Row["mode"] })} aria-label="How to sync this profile">
-                      <option value="new">Add as a new synced profile</option>
-                      <option value="existing">Join a synced profile from my other computer</option>
-                    </select>
-                  )}
-                  {r.mode === "new" ? (
-                    <input class="input" value={r.name} maxLength={100} disabled={a.busy} aria-label="Name of the synced profile" onInput={(e) => upd(i, { name: (e.target as HTMLInputElement).value })} />
-                  ) : (
-                    <select class="input" value={r.to} disabled={a.busy} aria-label="Synced profile to join" onChange={(e) => upd(i, { to: (e.target as HTMLSelectElement).value })}>
-                      {remoteList.map((x) => (
-                        <option key={x.id} value={x.id}>
-                          {x.name}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </div>
+                <label class="field opts">
+                  Name in foxsync
+                  <input class="input" value={r.name} maxLength={100} disabled={a.busy} onInput={(e) => upd(r.p.path, { name: (e.target as HTMLInputElement).value })} />
+                </label>
               )}
-              {r.on && r.mode === "existing" && (
-                <div class="muted small">The profile's files here are replaced by the synced copy. A backup of the old files is taken first. Close {familyName(r.p.family)} first.</div>
-              )}
+              <details class="muted small">
+                <summary>Details</summary>
+                <span class="mono wrapany">{r.p.path}</span>
+              </details>
             </li>
           ))}
         </ul>
@@ -698,8 +734,9 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
       )}
       {results && (
         <div class="stack">
+          {failedItems.length > 0 && <h3>{failedItems.length === 1 ? "1 profile could not be added" : `${failedItems.length} profiles could not be added`}</h3>}
           {results.map((x) => (
-            <Banner key={x.path} level={x.ok ? "ok" : "bad"} title={`${x.path.split("/").pop()}: ${x.ok ? "synced" : "not synced"}`}>
+            <Banner key={x.path} level={x.ok ? "ok" : "bad"} title={`${folderName(x.path)}: ${x.ok ? "synced" : "not synced"}`}>
               {x.ok ? x.detail ?? "Uploaded." : x.code === "in_use" ? `${x.error} Close the browser and try again.` : x.error}
             </Banner>
           ))}
@@ -709,7 +746,7 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
         {failedItems.length > 0 ? (
           <>
             <button class="btn primary big" disabled={a.busy} onClick={() => run(failedItems)}>
-              {a.busy && <Spinner />} Try the failed ones again
+              {a.busy && <Spinner />} Try again
             </button>
             <button class="btn" disabled={a.busy} onClick={onStarted}>
               Continue anyway
@@ -724,21 +761,65 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
           Skip for now
         </button>
       </div>
+      {!valid && !a.busy && failedItems.length === 0 && <p class="muted small">Choose at least one profile, or Skip for now.</p>}
     </>
+  );
+}
+
+/** The browsers the synced profiles were made with. */
+function browsersInUse(list: { browser?: string }[]): Family[] {
+  return FAMILIES.filter((f) => list.some((p) => p.browser === f));
+}
+
+/** Another computer of the account has the same name: offer "name 2", so that the two can be told apart. */
+function SameName() {
+  const q = useAsync(async () => {
+    const [st, ov] = await Promise.all([local().status(), local().overview()]);
+    const live = ov.devices.filter((d) => !d.revoked_at);
+    const me = live.find((d) => d.id === st.device_id);
+    if (!me || !live.some((d) => d.id !== me.id && d.name === me.name)) return null;
+    let n = 2;
+    while (live.some((d) => d.name === `${me.name} ${n}`)) n++;
+    return { id: me.id, name: me.name, next: `${me.name} ${n}` };
+  }, []);
+  const [name, setName] = useState<string | null>(null);
+  const a = useAction();
+  if (!q.data) return null;
+  const d = q.data;
+  const value = name ?? d.next;
+  const save = async () => {
+    if (await a.run(async () => (await local().renameDevice(d.id, value.trim()), true))) q.reload();
+  };
+  return (
+    <Banner level="info" title={`Another computer of yours is also called ${d.name}`}>
+      <label class="field">
+        Name of this computer
+        <input class="input" value={value} maxLength={64} data-testid="same-name" onInput={(e) => setName((e.target as HTMLInputElement).value)} />
+      </label>
+      {a.error && <ErrorBox error={a.error} what="Could not rename this computer" />}
+      <p style="margin-top:8px">
+        <button class="btn" disabled={a.busy || !value.trim()} onClick={save}>
+          {a.busy && <Spinner />} Save name
+        </button>
+      </p>
+    </Banner>
   );
 }
 
 // ---- 4. done ----
 
-function DoneStep({ onFinished }: { onFinished: () => void }) {
+function DoneStep({ onFinished, server }: { onFinished: () => void; server: string }) {
   const a = useAction();
+  const failed = useQueue().filter((i) => i.state === "failed").length;
+  const other = safeApproveUrl(server + "/app/#/devices", server);
   const finish = async () => {
     await a.run(() => local().setupFinish());
     onFinished();
   };
   return (
     <>
-      <h2>You're all set</h2>
+      <h2>{failed ? "Almost done" : "You're all set"}</h2>
+      {failed > 0 && <p data-testid="almost-done">{failed === 1 ? "One profile still needs you" : `${failed} profiles still need you`} (see above).</p>}
       <p>foxsync now runs quietly in the background and keeps your profiles in sync.</p>
       <ul class="how">
         <li>
@@ -748,11 +829,17 @@ function DoneStep({ onFinished }: { onFinished: () => void }) {
           No tray icon? Open <strong>foxsync</strong> from your application menu any time.
         </li>
       </ul>
+      <p>To sync another computer, install foxsync there too.</p>
       {a.error && <ErrorBox error={a.error} />}
       <div class="row">
         <button class="btn primary big" disabled={a.busy} onClick={finish}>
           Open foxsync
         </button>
+        {other && (
+          <a class="btn" href={other} target="_blank" rel="noopener noreferrer">
+            How to add another computer
+          </a>
+        )}
       </div>
     </>
   );

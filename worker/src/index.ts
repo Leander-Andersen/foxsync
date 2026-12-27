@@ -77,6 +77,7 @@ add("GET", "/api/profiles/:pid/layers/:layer/snapshots", "device", (c) =>
   O.snapshotPage(c.env, c.dev.accountId, c.p.pid!, c.p.layer!, c.url, true),
 );
 add("DELETE", "/api/devices/me", "device", (c) => U.leave(c.env, c.dev));
+add("PATCH", "/api/devices/:did", "device", (c) => U.renameDevice(c.req, c.env, "device:" + c.dev.id, c.dev.accountId, c.p.did!));
 add("PUT", "/api/devices/me/variants", "device", (c) => O.putVariants(c.req, c.env, c.dev));
 add("PUT", "/api/bases", "device", (c) => O.putBases(c.req, c.env, c.dev));
 add("GET", "/api/sync-config", "device", (c) => S.deviceConfig(c.env, c.dev));
@@ -116,6 +117,7 @@ add("GET", "/app/api/keys/pending-verifiers", "user", (c) => K.listPendingVerifi
 add("POST", "/app/api/keys/:kid/verifier/accept", "user", (c) => K.acceptKeyVerifier(c.req, c.env, c.user.email, c.acc.id, c.p.kid!));
 add("GET", "/app/api/devices", "user", (c) => U.listDevices(c.env, c.acc.id));
 add("DELETE", "/app/api/devices/:did", "user", (c) => U.revokeOwnDevice(c.env, c.user, c.acc.id, c.p.did!));
+add("PATCH", "/app/api/devices/:did", "user", (c) => U.renameDevice(c.req, c.env, c.user.email, c.acc.id, c.p.did!));
 add("POST", "/app/api/enrollments/approve", "user", async (c) =>
   userDecide(c.env, c.acc.id, c.user.email, userCode(await readJson(c.req)), true),
 );

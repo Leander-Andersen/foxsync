@@ -76,6 +76,12 @@ func (e *Engine) LinkWith(ctx context.Context, sel, newName, toID, intent string
 		}
 		return e.continueLink(ctx, cur, intent)
 	}
+	// linking by hand settles an older "deleted on the server" notice about this folder, whatever comes of the link
+	defer func() {
+		if e.freshMapping(state.Mapping{Path: p.Path}).LogicalID != "" {
+			e.settleNotices(p.Path)
+		}
+	}()
 	m := state.Mapping{Path: p.Path, Family: p.Family}
 	if toID != "" {
 		if err := e.checkSameFamily(ctx, toID, p.Family); err != nil {

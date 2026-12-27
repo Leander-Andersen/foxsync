@@ -172,7 +172,7 @@ for (const width of [1280, 360]) {
   const bob = await open(width, "bob@example.org");
   await step(`${width}px: its owner reads that an administrator blocked it`, async () => {
     await go(bob, "devices");
-    await bob.locator("summary", { hasText: "revoked device" }).click();
+    await bob.locator("summary", { hasText: "removed computer" }).click();
     await bob.getByText("Blocked by an administrator").first().waitFor();
     return sideways(bob);
   });

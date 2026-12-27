@@ -149,7 +149,7 @@ if (PART === "full") {
     await shots(page, "codes");
     await page.locator("tr", { hasText: "KARIS-NEW-PC" }).getByRole("link", { name: "This is my computer…" }).press("Enter");
     await page.getByText("This connects KARIS-NEW-PC to your own account, dev@localhost.").waitFor();
-    await page.getByRole("button", { name: "Approve for my account" }).waitFor();
+    await page.getByRole("button", { name: "Yes, connect it to my account" }).waitFor();
     await shots(page, "approve");
   });
 

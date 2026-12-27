@@ -53,6 +53,7 @@ export function friendlyError(status: number, code: string, extra?: Record<strin
   const k = KNOWN[code];
   if (k) return k;
   if (status === 401 || status === 403) return "You are not signed in, or the session expired. Reload the page.";
+  if (status >= 500 && status !== 503) return `Something went wrong on the server. Try again in a few minutes; if it stays, tell your administrator (${status}).`;
   if (status === 503) return "The server is not configured for this yet (" + code + ").";
   return `The server refused the request (${status} ${code}).`;
 }

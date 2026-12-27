@@ -104,7 +104,8 @@ func (e *Engine) PickRoot(family, override string) (string, error) {
 		cs = append(cs, cand{r.Path, fi.ModTime().UnixNano(), sandboxed(r.Path)})
 	}
 	if len(cs) == 0 {
-		return "", fmt.Errorf("no %s profile root with a profiles.ini was found; start %s once, or pass --root <dir>", family, family)
+		name := strings.ToUpper(family[:1]) + family[1:]
+		return "", fmt.Errorf("%s has not been used on this computer yet. Open it once, close it, then try again", name)
 	}
 	sort.SliceStable(cs, func(i, j int) bool {
 		if cs[i].sb != cs[j].sb {

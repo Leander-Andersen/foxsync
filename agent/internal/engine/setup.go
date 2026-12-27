@@ -285,6 +285,13 @@ func (o *Onboarding) Start(server, name string) error {
 	again, target, saved, tried := o.again, o.target, o.saved, o.info.Server
 	changing := o.info.Changing
 	o.mu.Unlock()
+	// another name while the approval is awaited: ask again with it (the address stays)
+	info := o.Info()
+	if name != "" && info.State == "waiting_approval" && name != info.DeviceName && o.running() {
+		o.Stop()
+		o.begin(again, changing, tried, cfg.Server, name)
+		return nil
+	}
 	switch {
 	case cfg.DeviceID == "" && server != "":
 		base, err := api.ParseServer(server)

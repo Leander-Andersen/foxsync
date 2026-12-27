@@ -7,12 +7,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"foxsync/internal/api"
 	"foxsync/internal/engine"
 	"foxsync/internal/release"
 	"foxsync/internal/state"
+	"foxsync/internal/textsafe"
 )
 
 // cmdUpdateTarget is the administrator's side of update control (DESIGN section 49): which version the computers run.
@@ -126,8 +128,12 @@ func explainAdminErr(err error) error {
 func cmdDevices(ctx context.Context, e *engine.Engine, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("devices", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "print JSON")
-	if _, err := parse(fs, args); err != nil {
+	pos, err := parse(fs, args)
+	if err != nil {
 		return err
+	}
+	if len(pos) > 0 && (pos[0] != "rename" || len(pos) != 3) {
+		return usageErr("usage: foxsync devices [--json] | foxsync devices rename <id or name> <new name>")
 	}
 	raw, err := e.API.Overview(ctx)
 	if err != nil {
@@ -150,6 +156,29 @@ func cmdDevices(ctx context.Context, e *engine.Engine, args []string, out io.Wri
 		fmt.Fprintln(out, string(b))
 		return nil
 	}
+	if len(pos) == 3 {
+		var ids []string
+		for _, d := range ov.Devices {
+			if d.ID == pos[1] {
+				ids = []string{d.ID}
+				break
+			}
+			if d.Name == pos[1] {
+				ids = append(ids, d.ID)
+			}
+		}
+		switch {
+		case len(ids) == 0:
+			return fmt.Errorf("no computer called %q in this account", pos[1])
+		case len(ids) > 1:
+			return fmt.Errorf("%d computers are called %q; give the id instead: %s", len(ids), pos[1], strings.Join(ids, ", "))
+		}
+		if err := e.RenameComputer(ctx, ids[0], pos[2]); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "renamed to %s\n", strings.TrimSpace(pos[2]))
+		return nil
+	}
 	cfg, _ := e.St.LoadConfig()
 	for _, d := range ov.Devices {
 		v := d.AgentVersion
@@ -164,7 +193,7 @@ func cmdDevices(ctx context.Context, e *engine.Engine, args []string, out io.Wri
 		if cfg != nil && d.ID == cfg.DeviceID {
 			me = "  (this computer)"
 		}
-		fmt.Fprintf(out, "%-24s version %-14s last seen %s%s\n", d.Name, v, seen, me)
+		fmt.Fprintf(out, "%s  %-24s version %-14s last seen %s%s\n", d.ID, textsafe.Clean(d.Name), v, seen, me)
 	}
 	return nil
 }

@@ -64,6 +64,10 @@ export interface DeviceInfo {
   too_old_to_sync?: boolean;
   /** key ids this device holds (may be absent from an older server) */
   key_ids?: string[];
+  /** when the computer itself last said which keys it has (null: never; absent from an older server) */
+  keys_reported_at?: number | null;
+  /** the keys it has shown to have itself; a copy sent to it (key_ids) does not show that it was taken into use */
+  proven_key_ids?: string[];
   has_wrapped_key: boolean;
   variants: VariantInfo[];
 }
@@ -121,13 +125,13 @@ export interface KeyNeed {
 /** A key the server offered that this computer does not trust yet (DESIGN section 31). */
 export interface PendingKey {
   key_id: string;
-  /** key check code: the sharing computer shows the same one */
-  code: string;
   /** this computer trusts no key at all yet */
   first?: boolean;
 }
 export interface KeyReport {
   unconfirmed?: PendingKey[];
+  /** check codes of the keys held here, to be typed on another computer (local app) */
+  codes?: { key_id: string; code: string }[];
   /** why the server's primary key id was not adopted, or changed */
   primary_note?: string;
   held: string[];
@@ -202,6 +206,8 @@ export interface UpdateInfo {
   error?: string;
 }
 export interface LocalStatus {
+  /** the synced profiles this computer has, known without the server */
+  linked_profiles?: { name: string; family: Family }[];
   mode: "local";
   version: string;
   commit?: string;
@@ -224,7 +230,7 @@ export interface LocalStatus {
   /** synced profiles deleted on the server whose local profile was unlinked and kept (DESIGN section 24) */
   notices?: DeletedNotice[];
   /** keys the server offered that this computer does not trust yet (key pinning, DESIGN section 31) */
-  pending_keys?: { key_id: string; code: string }[];
+  pending_keys?: { key_id: string }[];
   /** the daemon was refused by a usage limit (plain-language message), until its next successful sync */
   quota?: { quota: string; limit: number; used: number; message: string; at: number; retry_at: number } | null;
   linked: number;
@@ -453,6 +459,8 @@ export interface UiConfig {
 // ---- remote mode: session and admin ----
 export type SignupState = "none" | "pending" | "denied";
 export interface Session {
+  /** a denied sign-up: from when it can be asked again */
+  signup_retry_at?: number;
   email: string;
   account: { id: string; name: string; primary_key_id: string | null; has_key: boolean; disabled: boolean } | null;
   is_admin: boolean;

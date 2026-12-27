@@ -641,7 +641,7 @@ function Timeline({ p, layer, onInspect }: { p: ProfileInfo; layer: Layer; onIns
           <RollbackExplain layer={layer} s={makeCur} remote />
         </ConfirmDialog>
       )}
-      {target && !backend.canAdmin && <RestoreDialog p={p} layer={layer} s={target} onClose={() => setTarget(null)} />}
+      {target && !backend.canAdmin && <RestoreDialog p={p} layer={layer} s={target} onClose={() => setTarget(null)} onDone={() => void loadPage()} />}
     </div>
   );
 }
@@ -669,7 +669,7 @@ function RollbackExplain({ layer, s, remote: isRemote }: { layer: Layer; s: Snap
   );
 }
 
-function RestoreDialog({ p, layer, s, onClose }: { p: ProfileInfo; layer: Layer; s: Snapshot; onClose: () => void }) {
+function RestoreDialog({ p, layer, s, onClose, onDone }: { p: ProfileInfo; layer: Layer; s: Snapshot; onClose: () => void; onDone: () => void }) {
   const maps = useAsync(() => local().localOverviewExtras(), []);
   const [path, setPath] = useState("");
   const a = useAction();
@@ -679,12 +679,21 @@ function RestoreDialog({ p, layer, s, onClose }: { p: ProfileInfo; layer: Layer;
     const r = await a.run((onP) => local().job("profiles/" + p.id + "/restore", { path: chosen, snapshot: s.id, confirm: s.id }, (j: JobState) => onP(j.progress)));
     if (r) {
       const kept = (r.kept as string[] | null) ?? [];
-      toast(`Restored. Backup saved as ${r.backup}.` + (kept.length ? ` Not replaced, kept as on this computer: ${kept.join(", ")}.` : ""));
-      refresh();
+      toast("Brought back. The files from before are saved as a backup." + (kept.length ? ` Not replaced, kept as on this computer: ${kept.join(", ")}.` : ""));
+      await refresh();
+      onDone();
       onClose();
     }
   };
   const target = cand.find((m) => m.path === chosen);
+  // the browser may be closed while the dialog is open: look again every two seconds
+  const [wasOpen, setWasOpen] = useState(false);
+  useEffect(() => {
+    if (target?.in_use) setWasOpen(true);
+    if (!target?.in_use) return;
+    const t = setInterval(maps.reload, 2000);
+    return () => clearInterval(t);
+  }, [target?.in_use]);
   return (
     <Dialog
       title="Restore this version on this computer"
@@ -702,7 +711,7 @@ function RestoreDialog({ p, layer, s, onClose }: { p: ProfileInfo; layer: Layer;
     >
       <div class="stack">
         <RollbackExplain layer={layer} s={s} />
-        {maps.loading && <Loading />}
+        {maps.loading && !maps.data && <Loading />}
         {!maps.loading && cand.length === 0 && <Banner level="warn" title="Nothing to restore into">No local {layer === "common" ? "" : familyName(layer) + " "}profile of "{p.name}" is linked on this computer.</Banner>}
         {cand.length > 1 && (
           <label class="field">
@@ -718,6 +727,11 @@ function RestoreDialog({ p, layer, s, onClose }: { p: ProfileInfo; layer: Layer;
           </label>
         )}
         {target?.in_use && <Banner level="warn" title="That browser profile is open">Close it first; foxsync never changes a profile while it is running.</Banner>}
+        {wasOpen && target && !target.in_use && (
+          <p role="status" data-testid="browser-closed">
+            {familyName(target.family)} is closed now.
+          </p>
+        )}
         <ProgressLines lines={a.progress} />
         {a.error && <ErrorBox error={a.error} what="Could not restore" />}
       </div>

@@ -13,7 +13,7 @@ export async function undoDelete(id: string, name: string): Promise<void> {
   try {
     await remote().undeleteProfile(id);
     await refresh();
-    toast(`"${name}" is back.`);
+    toast(`"${name}" is back. Your computers sync it again within a few minutes.`);
   } catch (e) {
     toast((e as Error).message, true);
   }

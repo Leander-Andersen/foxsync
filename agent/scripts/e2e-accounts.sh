@@ -73,7 +73,7 @@ CODE_B=$(grep -o "key check code for $KEY_B: [A-Z2-7-]*" $SCR/shareBA.out | awk 
 check "the share printed the key's check code" test -n "$CODE_B"
 export FOXSYNC_HOME=$HOMEA
 check "A's device does NOT use the shared key before it is confirmed (it holds 1 of 2)" bash -c "$FS status | grep -q 'holds 1 of 2'"
-check "A's device lists it as unconfirmed with the code the sharer printed" bash -c "$FS key pending | grep -q 'key $KEY_B   check code $CODE_B'"
+check "A's device lists it as unconfirmed, without showing the code" bash -c "$FS key pending | grep -q 'key $KEY_B' && ! $FS key pending | grep -q '$CODE_B'"
 check "a wrong code is refused" bash -c "! $FS key confirm AAAA-AAAA >/dev/null 2>&1"
 check "typing the code the sharer showed confirms it" bash -c "$FS key confirm $CODE_B | grep -q 'confirmed'"
 export FOXSYNC_HOME=$HOMEB

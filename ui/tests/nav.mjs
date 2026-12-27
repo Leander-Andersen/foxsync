@@ -222,7 +222,7 @@ await step("web devices: the row opens the device page; the nested Revoke… but
   await w.goto(SERVER + "/app/#/devices");
   await w.getByRole("heading", { name: "Devices", level: 1 }).waitFor();
   const row = w.locator('tr[data-testid="device-row"]', { hasText: "machine-B" });
-  await row.getByRole("button", { name: /Revoke/ }).click();
+  await row.getByRole("button", { name: /Remove/ }).click();
   await w.locator("dialog[open]").waitFor();
   const h = await hash(w);
   await w.locator("dialog[open]").getByRole("button", { name: "Cancel" }).click();
