@@ -8,6 +8,11 @@ routes = [{ pattern = "foxsync.isame12.no", custom_domain = true }]
 workers_dev = false
 preview_urls = false
 
+# Smart Placement: Cloudflare may run the request handler near the database instead of near the person (docs/DEPLOY.md,
+# "Smart Placement"). To turn it off, remove these two lines and deploy.
+[placement]
+mode = "smart"
+
 # agent/internal/release/pubkey.pem (the release verification key) is bundled as text; see src/install.ts.
 [[rules]]
 type = "Text"

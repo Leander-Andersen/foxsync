@@ -370,6 +370,12 @@ To turn the module off for good, delete the `foxsync-diag` database, not only th
 nightly cleanup stops and what is stored stays. Deleted rows can be restored with D1 Time Travel for up to 30 days
 (7 on the free plan).
 
+## Smart Placement
+
+On in `worker/wrangler.toml` (`[placement]`, `mode = "smart"`): Cloudflare may run requests near the database instead of
+near the person. Wrangler warns that the page's files then come from there too (`run_worker_first`): if the website gets
+slower for people far away, turn it off by removing the two lines and deploying.
+
 ## Server logs
 
 `worker/wrangler.toml`, `[observability]`: request logs, traces and Issues are on, for every request, without query
