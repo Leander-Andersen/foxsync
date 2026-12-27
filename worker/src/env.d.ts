@@ -2,6 +2,8 @@
 declare namespace Cloudflare {
   interface Env {
     DB: D1Database;
+    /** Optional: the diagnostics module's own database (src/diag/). Without it nothing is asked, shown or stored. */
+    DIAG_DB?: D1Database;
     BLOBS: R2Bucket;
     PROFILE_DO: DurableObjectNamespace<import("./do").ProfileDO>;
     ASSETS: Fetcher;

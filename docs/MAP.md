@@ -48,6 +48,7 @@ is the index of all sections. It grew by release: a later section wins over an e
 | mail settings, SMTP client, mail queue | `worker/src/{mail,smtp,smtpSocket,mailQueue}.ts`, `routes/mail.ts`; page `ui/src/views/admin/Mail.tsx` | 98 |
 | storage limits, retention, cleanup | `worker/src/{quota,retention,gc,prune,fold}.ts` | 32-34 |
 | removing deleted profiles, start over with a new key | `worker/src/{purge,startover}.ts`, `ui/src/views/{RemoveDeleted,NewKey}.tsx` | 93 |
+| diagnostics (optional module) | `internal/diag`, `worker/src/diag`, `ui/src/views/Diagnostics.tsx` | 101 |
 | database | `worker/migrations` (applied by the Worker itself) | 15 |
 
 ## Checks

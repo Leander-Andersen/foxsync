@@ -270,3 +270,30 @@ func TestDatabaseUnitIsStagedAndWrittenInTheOlderForm(t *testing.T) {
 		t.Fatal("the blob was changed")
 	}
 }
+
+// A rewritten value file keeps its size, and often its time too: it must be marked as changed all the same, or the index
+// takes the live file for its bytes. Many rounds, since the times agree only now and then.
+func TestRewrittenValueFileIsNeverPlain(t *testing.T) {
+	src := t.TempDir()
+	db := makeIDB(t, src, 27, 9, nil)
+	paths := []string{db, fileFor(db)("1"), fileFor(db)("2")}
+	for i := range 500 {
+		stage, staged := t.TempDir(), map[string]*StagedFile{}
+		var large *StagedFile
+		for _, p := range paths {
+			at := filepath.Join(stage, filepath.Base(p))
+			if err := copyFile(p, at); err != nil {
+				t.Fatal(err)
+			}
+			rel, _ := filepath.Rel(src, p)
+			large = &StagedFile{StagePath: at, Plain: true}
+			staged[filepath.ToSlash(rel)] = large
+		}
+		if err := (&Staged{}).olderStorage(src, staged); err != nil {
+			t.Fatal(err)
+		}
+		if large.Plain {
+			t.Fatal("round", i, "the rewritten large value still counts as a plain copy")
+		}
+	}
+}

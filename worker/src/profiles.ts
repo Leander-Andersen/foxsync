@@ -264,10 +264,11 @@ export const heldSql = (b: string) =>
     OR EXISTS (SELECT 1 FROM snapshots s WHERE s.manifest_blob = ${b}.id))`;
 
 /**
- * The created_at an upload puts on a row it inserts or takes. Somewhat random, so that two uploads of the same moment
- * differ: only the last one to take a row may become the owner of its object.
+ * The created_at an upload puts on a row it inserts or takes, and by which it knows the row as its own: only the last
+ * upload to take a row may become the owner of its object. The fraction stays: whole milliseconds drawn from a minute
+ * agreed for two racing uploads about once in 30000 times, and the first then owned the other's bytes.
  */
-export const uploadToken = (now: number) => now - Math.floor(Math.random() * 60_000);
+export const uploadToken = (now: number) => now - Math.random() * 60_000;
 
 /**
  * Take a blob nobody holds, before looking at or writing its object: add its row, or move an abandoned row to `token`.
@@ -310,24 +311,28 @@ async function storeBlob(env: Env, accountId: string, id: string, data: Uint8Arr
   const now = Date.now();
   const token = uploadToken(now);
   const create = () => env.BLOBS.put(key, data, { onlyIf: { etagDoesNotMatch: "*" } });
-  // A row that nothing holds is what an interrupted upload left: it is taken over.
+  // A row that nothing holds is what an interrupted upload left: it is taken over, and its object replaced. That object
+  // is looked at BEFORE the row is taken: an upload that takes the row over from this one and finishes looked before it
+  // did, so whatever it wrote is not what was seen here, and the conditional write below leaves it alone.
   let took = false;
+  let seen: R2Object | null = null;
   if (row0 && !row0.held) {
+    seen = await env.BLOBS.head(key);
     took = await takeBlob(env, id, data.byteLength, token, now);
     if (!took) return null;
   }
-  let put: R2Object | null;
+  let put: R2Object | null = null;
   try {
     // Never overwrite a registered blob: atomic create-if-absent in R2, idempotent for the client.
-    put = await create();
+    if (!took) put = await create();
     // An object with no blobs row is garbage of a request that never registered it.
     if (put === null && !row0) {
+      seen = await env.BLOBS.head(key);
       took = await takeBlob(env, id, data.byteLength, token, now);
       if (!took && (await env.DB.prepare("SELECT deleting FROM blobs WHERE id = ?1").bind(id).first<{ deleting: number }>())?.deleting === 1) throw blobBusy();
     }
-    if (put === null && took) {
+    if (took) {
       // Nobody's object: the fresh ciphertext replaces it, but only the one that was looked at.
-      const seen = await env.BLOBS.head(key);
       put = seen ? await env.BLOBS.put(key, data, { onlyIf: { etagMatches: seen.etag } }) : await create();
       if (put === null) return null;
     } else if (put === null) {

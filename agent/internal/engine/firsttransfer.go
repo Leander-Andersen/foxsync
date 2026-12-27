@@ -93,6 +93,11 @@ type TransferResult struct {
 // as conflicts). It backs the profile up first, refuses while the browser has the profile open (ErrInUse) and
 // clears the pending intent when it has finished, so it runs once: afterwards every layer has a base.
 func (e *Engine) FirstTransfer(ctx context.Context, m state.Mapping, intent string) (*TransferResult, error) {
+	res, err := e.diagFirstTransfer(ctx, m, func(ctx context.Context) (*TransferResult, error) { return e.firstTransfer(ctx, m, intent) })
+	return res, err
+}
+
+func (e *Engine) firstTransfer(ctx context.Context, m state.Mapping, intent string) (*TransferResult, error) {
 	m = e.freshMapping(m)
 	if intent == "" {
 		intent = m.FirstTransfer

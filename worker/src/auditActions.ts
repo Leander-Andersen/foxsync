@@ -69,6 +69,8 @@ export const ACTIONS = {
   "key.verifier_promoted": { area: "keys", label: "Key check confirmed by computers" },
   "key.verifier_reset": { area: "keys", label: "Key check reset" },
 
+  "diag.off": { area: "server", label: "Diagnostics switched off" },
+  "diag.on": { area: "server", label: "Diagnostics switched on" },
   "mail.delete": { area: "server", label: "Mail settings removed" },
   "mail.test": { area: "server", label: "Test mail sent" },
   "mail.update": { area: "server", label: "Mail settings changed" },

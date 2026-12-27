@@ -105,6 +105,15 @@ referenced and the GC keeps them). A revoked device's rows are ignored. The daem
 were handled, only when the set changed or every hour; a server without the route (404/405) is asked again only once a day,
 without a log line.
 
+### 34.6b Rules set by a newer foxsync
+
+From 0.13 on there are backup rules this Worker does not know (backup groups, changes that wait a day). A newer Worker
+marks its database with the row `prune_rules` in `server_settings`. While that row holds a number higher than 1, or
+anything that is not a number, this Worker (`prunerules.ts`) cleans up nothing: the nightly run logs `prune_skipped` once,
+and "Run cleanup now" answers 409 with "A newer foxsync set the backup rules; nothing is cleaned up until this server is
+updated". Uploads go on. An account that is at its storage limit stays refused (429 `quota_exceeded`), since nothing is
+freed for it: raise its limit under Admin, Accounts, or update the server.
+
 ### 34.7 Tests
 
 `test/node/retention.test.ts`: ISO weeks, each rule, coverage by earlier rules, discarded-stays-discarded, UTC buckets,

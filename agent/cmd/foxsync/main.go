@@ -24,6 +24,7 @@ import (
 	"foxsync/internal/crypt"
 	"foxsync/internal/daemon"
 	"foxsync/internal/desktop"
+	"foxsync/internal/diag"
 	"foxsync/internal/discover"
 	"foxsync/internal/engine"
 	"foxsync/internal/localui"
@@ -185,6 +186,8 @@ usage: foxsync <command> [flags]
                                       server and account, the linked profiles, the sync state of every layer and the
                                       conflicts, and says what to do about each problem. Changes nothing. Exit status:
                                       0 everything fine, 1 warnings only, 2 something is wrong
+  diagnostics [on|off|show]           whether your account sends diagnostics (which step failed, how often; never
+                                      names, paths or messages); show: the last events exactly as they were sent
   version                            version and commit
 
 exit status: 0 ok, 1 error, 2 usage, 3 conflict (remote head moved; nothing changed locally)
@@ -274,7 +277,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 	case "uninstall":
 		return cmdUninstall(ctx, st, rest, in, out)
 	case "update":
-		return cmdUpdate(ctx, st, rest, out, errw)
+		return diagUpdated(st, rest, cmdUpdate(ctx, st, rest, out, errw))
+	case "diagnostics":
+		return cmdDiagnostics(ctx, st, rest, out)
 	case "enroll":
 		return cmdEnroll(ctx, st, rest, in, out, errw)
 	case "unlock":
@@ -291,7 +296,12 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		if k == "" {
 			return usageErr("unlock needs --recovery-key")
 		}
-		return engine.Unlock(ctx, st, k, engine.EnrollOpts{Out: out, Err: errw})
+		err := engine.Unlock(ctx, st, k, engine.EnrollOpts{Out: out, Err: errw})
+		// a computer that got the key only now was not asked when it was set up
+		if f, ok := in.(*os.File); err == nil && ok && isTTY(f) {
+			err = diagAsk(ctx, st, in, out)
+		}
+		return err
 	case "recovery-key":
 		return cmdRecoveryKey(ctx, st, rest, out, errw)
 	case "key":
@@ -832,11 +842,15 @@ func cmdEnroll(ctx context.Context, st *state.State, args []string, in io.Reader
 	if *first {
 		fmt.Fprintln(errw, "note: --first-device is ignored; the server tells whether the account already has a key")
 	}
-	return engine.Enroll(ctx, st, engine.EnrollOpts{
+	err := engine.Enroll(ctx, st, engine.EnrollOpts{
 		Server: *server, Name: *name, RecoveryKey: key, FirstDevice: *first, Force: *force,
 		WaitKey: *wait, PollEvery: *poll, In: in, Out: out, Err: errw,
 		Interactive: terminal,
 	})
+	if err == nil && terminal {
+		err = diagAsk(ctx, st, in, out)
+	}
+	return err
 }
 
 // enrolledAlready decides what `foxsync enroll` does on a computer that is set up: nothing (done), a new approval
@@ -1418,6 +1432,7 @@ func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, p
 	if pollEvery > 0 {
 		o.PollEvery = pollEvery
 	}
+	defer diag.For(st).Started()()
 	return daemon.New(st, o).Run(ctx)
 }
 
@@ -1433,7 +1448,9 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 	if *port < 0 || *port > 65535 {
 		return usageErr("--port must be 0-65535")
 	}
-	opts := localui.Options{Port: *port, Idle: time.Duration(*idle) * time.Minute, Version: version, Commit: commitID(), Update: func(ctx context.Context) (map[string]any, error) { return updateInfo(ctx, st) }, Install: func(ctx context.Context, out io.Writer) error { return cmdUpdate(ctx, st, nil, out, io.Discard) }, Assets: uiassets.FS(), Log: errw, BinaryReplaced: func() bool { return release.Replaced(exePath) }}
+	opts := localui.Options{Port: *port, Idle: time.Duration(*idle) * time.Minute, Version: version, Commit: commitID(), Update: func(ctx context.Context) (map[string]any, error) { return updateInfo(ctx, st) }, Install: func(ctx context.Context, out io.Writer) error {
+		return diagUpdated(st, nil, cmdUpdate(ctx, st, nil, out, io.Discard))
+	}, Assets: uiassets.FS(), Log: errw, BinaryReplaced: func() bool { return release.Replaced(exePath) }}
 	opts.Handover = func(port int) error { return handOverUI(st, *idle) }
 	opts.EnsureDaemon = func() { ensureDaemon(st, errw) }
 	opts.EnsureDesktop = func() { ensureDesktop(st, errw) }

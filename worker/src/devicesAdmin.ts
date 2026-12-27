@@ -3,6 +3,7 @@
 // administrator. No answer, audit line or error carries a hardware hash.
 import { asAdmin } from "./admins";
 import { revokeStmts, type Actor } from "./auth";
+import { forgetDevice } from "./diag/store";
 import {
   MATCHES,
   blockable,
@@ -365,6 +366,7 @@ export async function blockDevice(req: Request, env: Env, actor: Actor, did: str
   await asAdmin(env, actor, stmts);
   // only values that tell something can make another computer look like these
   await refreshMatches(env, targets.flatMap((t) => t.values.map((v) => v.hash).filter((h) => !t.common.has(h))), cur.keyId);
+  for (const id of ids) await forgetDevice(env, id); // blocked computers are removed ones: their diagnostics go
   return json({ ok: true, blocked: targets.map((t) => t.id), revoked_only: revokeOnly.map((t) => ({ id: t.id, name: t.name })) });
 }
 
@@ -514,5 +516,6 @@ export async function adminRevokeDevice(env: Env, actor: Actor, did: string): Pr
   // the line right after the statement whose changes() it looks at
   const [r] = await asAdmin(env, actor, [revoked!, auditIfChangedStmt(env, actor.label, "device.revoke", did, { account_id: acc.account_id, by_admin: true }), ...rest]);
   if ((r?.meta.changes ?? 0) === 0) throw new HttpError(404, "device_not_found");
+  await forgetDevice(env, did); // its diagnostics go with it
   return json({ ok: true });
 }
