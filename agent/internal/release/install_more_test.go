@@ -4,12 +4,21 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"foxsync/internal/platform"
 )
+
+// shellScripts skips where the made-up installed programs, shell scripts, cannot run.
+func shellScripts(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the installed programs of this test are shell scripts")
+	}
+}
 
 func put(t *testing.T, path, content string) {
 	t.Helper()
@@ -21,6 +30,7 @@ func put(t *testing.T, path, content string) {
 
 // A newer program that is slow to answer `version` (a loaded computer, an antivirus scan) is not replaced by an older one.
 func TestNewerProgramThatAnswersSlowly(t *testing.T) {
+	shellScripts(t)
 	u, m, dir := installSetup(t, false)
 	newer := "#!/bin/sh\nsleep 6\necho 'foxsync 9.9.9 (commit x)'\n"
 	put(t, filepath.Join(dir, "foxsync.exe"), newer)
@@ -31,6 +41,7 @@ func TestNewerProgramThatAnswersSlowly(t *testing.T) {
 }
 
 func TestSilentProgramIsNotReplaced(t *testing.T) {
+	shellScripts(t)
 	u, m, dir := installSetup(t, false)
 	old := versionTimeout
 	versionTimeout = 200 * time.Millisecond
@@ -44,6 +55,7 @@ func TestSilentProgramIsNotReplaced(t *testing.T) {
 
 // foxsync.exe gone (quarantined), a newer foxsyncw.exe there; or a damaged program with a newer version written down.
 func TestNewerWindowlessProgramAlone(t *testing.T) {
+	shellScripts(t)
 	u, m, dir := installSetup(t, false)
 	newer := "#!/bin/sh\necho 'foxsync 9.9.9 (commit x)'\n"
 	put(t, filepath.Join(dir, "foxsyncw.exe"), newer)
