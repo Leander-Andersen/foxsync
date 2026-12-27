@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import { localDate, localTime, plural, OPEN_APP } from "../../format";
+import { localDate, localTime, plural } from "../../format";
 import { quotaBytes } from "../../errors";
 import { Email } from "../../email";
 import { remote, toast, useAsync } from "../../store";
@@ -10,6 +10,7 @@ import { KeyId } from "../Account";
 import { AccountState } from "./Accounts";
 import { MergeDialog } from "./Merge";
 import { DeleteAccount } from "./Deletion";
+import { RevokeDialog } from "./deviceParts";
 import { Refusal, refusalOf, type Refused } from "./refusal";
 import type { Confirm } from "../../adminapi/backup";
 
@@ -364,6 +365,7 @@ export function AccountDetail({ id }: { id: string }) {
         <ConfirmDialog
           title="Reset this key's check value?"
           confirmLabel="Reset"
+          hold="Hold to reset"
           onClose={() => setResetKey(null)}
           onConfirm={async () => {
             await adm().resetVerifier(a.id, resetKey);
@@ -380,6 +382,7 @@ export function AccountDetail({ id }: { id: string }) {
         <ConfirmDialog
           title={`Disable "${a.name}"?`}
           confirmLabel="Disable account"
+          hold="Hold to disable"
           danger
           onClose={() => setDlg(null)}
           onConfirm={async () => {
@@ -395,6 +398,7 @@ export function AccountDetail({ id }: { id: string }) {
         <ConfirmDialog
           title={`Detach ${detach}?`}
           confirmLabel="Detach email"
+          hold="Hold to remove the address"
           danger
           onClose={() => setDetach(null)}
           onConfirm={async () => {
@@ -408,19 +412,8 @@ export function AccountDetail({ id }: { id: string }) {
         </ConfirmDialog>
       )}
       {revoke && (
-        <ConfirmDialog
-          title={`Revoke "${revoke.name}"?`}
-          confirmLabel="Revoke device"
-          danger
-          onClose={() => setRevoke(null)}
-          onConfirm={async () => {
-            await adm().revokeDevice(revoke.id);
-            toast(`${revoke.name} was revoked.`);
-            q.reload();
-          }}
-        >
-          <p class="small">Its tokens stop working immediately. Files on that computer stay. To use it again, {OPEN_APP} on it, press Connect this computer again and approve it.</p>
-        </ConfirmDialog>
+        // the same dialog as under Computers, with the same words
+        <RevokeDialog d={{ ...revoke, account: { id: a.id, name: a.name, emails: a.identities.map((x) => x.email) }, agent_version: revoke.agent_version ?? null, blocked: false, hardware: "none" }} onClose={() => setRevoke(null)} onDone={q.reload} />
       )}
       {dlg === "merge" && <MergeDialog target={a} onClose={() => setDlg(null)} onDone={() => q.reload()} />}
     </>

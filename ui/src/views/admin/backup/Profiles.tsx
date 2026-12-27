@@ -265,7 +265,7 @@ function Cleanup({ d, onClose, onDone }: { d: ProfileDetail; onClose: () => void
     <ConfirmDialog
       title={`Clean up ${d.account.name} now?`}
       confirmLabel="Clean up"
-      danger
+      hold="Hold to clean up"
       onClose={onClose}
       onConfirm={async () => {
         const r = await adm().cleanup(d.account.id);

@@ -55,6 +55,15 @@ const layout = (page, width) =>
     return low.map((b) => "button too low: " + b.textContent).join(", ");
   }, width < 640);
 
+// a hold button: Space held for three seconds
+async function held(button) {
+  await button.focus();
+  await button.page().keyboard.down("Space");
+  await button.page().waitForTimeout(3300);
+  await button.page().keyboard.up("Space");
+}
+
+
 const shot = async (page, width, name) => {
   await page.screenshot({ path: path.join(SHOTS, `${name}-${width}.png`), fullPage: true });
   return layout(page, width);
@@ -134,7 +143,7 @@ await step("360px: detaching an administrator's address says that it stays one, 
   const p = pages[0][1];
   await open(p, "accounts/" + alex);
   await p.getByRole("region", { name: "Emails" }).locator("li", { hasText: BEFORE }).getByRole("button", { name: "Detach…" }).click();
-  await p.getByRole("button", { name: "Detach email" }).click();
+  await held(p.getByRole("button", { name: "Hold to remove the address" }));
   await sees(p, BEFORE + " is still an administrator");
   const href = await p.getByTestId("still-admin").getByRole("link", { name: "Admins" }).getAttribute("href");
   if (href !== "#/admin/admins") return "the link goes to " + href;

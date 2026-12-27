@@ -5,7 +5,7 @@ import { remote, toast } from "../../store";
 import type { AdminAccount, AdminAccountRow } from "../../adminapi/accounts";
 import type { Confirm } from "../../adminapi/backup";
 import { Refusal, refusalOf, type Refused } from "./refusal";
-import { Banner, Dialog, ErrorBox, Spinner, useAction } from "../../ui";
+import { Banner, Dialog, ErrorBox, HoldButton, Spinner, useAction } from "../../ui";
 
 const adm = () => remote().admin;
 
@@ -16,6 +16,7 @@ export function MergeDialog({ target, onClose, onDone }: { target: AdminAccount;
   const [keepGroup, setKeepGroup] = useState(true);
   const [refused, setRefused] = useState<Refused | null>(null);
   const ok = !!src && typed.trim() === src.name;
+  const [tries, setTries] = useState(0);
   const run = async (confirm: Confirm = { accept_deletions: false }) => {
     if (!src) return;
     const done = await a.run(async () => {
@@ -45,9 +46,13 @@ export function MergeDialog({ target, onClose, onDone }: { target: AdminAccount;
           <button class="btn" onClick={onClose} disabled={a.busy}>
             Cancel
           </button>
-          <button class="btn danger solid" disabled={!ok || a.busy} onClick={() => void run()}>
-            {a.busy && <Spinner />} Merge accounts
-          </button>
+          {ok && !a.busy && !refused ? (
+            <HoldButton key={tries} label="Hold to merge" busyLabel="Merging…" onDone={() => (setTries((n) => n + 1), void run())} />
+          ) : (
+            <button type="button" class="btn hold" disabled>
+              {a.busy && <Spinner />} {a.busy ? "Merging…" : "Hold to merge"}
+            </button>
+          )}
         </>
       }
     >

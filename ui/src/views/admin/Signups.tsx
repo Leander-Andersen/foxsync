@@ -3,7 +3,7 @@ import { Email } from "../../email";
 import { AccountPicker, ListFoot, SearchBox, useList } from "../../list";
 import { remote, toast } from "../../store";
 import type { AdminAccountRow, SignupRequest, SignupStatus } from "../../adminapi/accounts";
-import { Dialog, Empty, ErrorBox, Loading, PageHead, Pill, Spinner, Time, useAction } from "../../ui";
+import { Dialog, Empty, ErrorBox, HoldButton, Loading, PageHead, Pill, Spinner, Time, useAction } from "../../ui";
 import { once, useFilters } from "./filters";
 import { recountSignups } from "./waiting";
 
@@ -18,6 +18,7 @@ export function Signups() {
   const rows = list.rows && once(list.rows, (s) => s.email);
   const [dlg, setDlg] = useState<null | { kind: "new" | "attach"; s: SignupRequest }>(null);
   const act = useAction();
+  const [denials, setDenials] = useState(0); // new buttons after one failed
   const changed = () => {
     list.reload();
     recountSignups();
@@ -28,9 +29,9 @@ export function Signups() {
       return true;
     });
     if (ok) {
-      toast(`${s.email} denied.`);
+      toast(`${s.email} refused.`);
       changed();
-    }
+    } else setDenials((n) => n + 1);
   };
   return (
     <>
@@ -99,9 +100,7 @@ export function Signups() {
                             Attach to existing…
                           </button>
                           {s.status === "pending" && (
-                            <button class="btn sm danger" disabled={act.busy} onClick={() => deny(s)}>
-                              Deny
-                            </button>
+                            <HoldButton key={denials} class="sm" label="Hold to refuse" busyLabel="Refusing…" onDone={() => void deny(s)} />
                           )}
                         </div>
                       )}

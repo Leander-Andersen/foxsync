@@ -181,7 +181,7 @@ let groupAddress = "";
     await dlg.getByLabel("Find an account").fill("Dominique Oakes 003");
     await dlg.getByRole("button", { name: /Dominique Oakes 003/ }).click();
     await dlg.getByLabel(/to confirm/).fill("Dominique Oakes 003");
-    await dlg.getByRole("button", { name: "Merge accounts" }).click();
+    await hold("Hold to merge");
     await refusal.getByText(/This deletes \d+ old versions of 1 account/).waitFor();
     await refusal.scrollIntoViewIfNeeded();
     await shot("merge-refused");
