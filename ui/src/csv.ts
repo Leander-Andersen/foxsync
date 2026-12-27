@@ -134,7 +134,7 @@ export interface Columns {
 }
 
 const NAMES = {
-  email: ["mail", "email", "emailaddress", "primarysmtpaddress", "primaryemail"],
+  email: ["mail", "email", "epost", "emailaddress", "primarysmtpaddress", "primaryemail"],
   login: ["userprincipalname", "upn", "username", "signinname"],
   name: ["displayname", "name", "fullname"],
   first: ["firstname", "givenname"],
@@ -152,7 +152,7 @@ export function columnKey(header: string): string {
 }
 
 /** The columns that are certain, and whether a person has to say which holds the addresses (never a silent guess). */
-export function findColumns(headers: string[]): { columns: Columns; ask: boolean } {
+export function findColumns(headers: string[], rows: { fields: string[] }[] = []): { columns: Columns; ask: boolean } {
   const keys = headers.map(columnKey);
   const all = (names: string[]) => keys.flatMap((k, i) => (names.includes(k) ? [i] : []));
   // the order of the names decides between two different ones ("mail" before "email"); the same name twice is unclear
@@ -173,6 +173,16 @@ export function findColumns(headers: string[]): { columns: Columns; ask: boolean
     blocked: all(NAMES.blocked),
   };
   const emails = all(NAMES.email);
+  // a column whose name is not known but whose cells are addresses
+  if (columns.email === null && emails.length === 0) {
+    const sample = rows.slice(0, 50);
+    const full = headers.flatMap((_, i) => {
+      if (i === columns.login) return [];
+      const cells = sample.map((r) => r.fields[i]?.trim() ?? "").filter(Boolean);
+      return cells.length && cells.filter((v) => v.includes("@")).length * 2 > cells.length ? [i] : [];
+    });
+    if (full.length === 1) columns.email = full[0]!;
+  }
   const ask = (columns.email === null && columns.login === null) || emails.length > 1;
   if (emails.length > 1) columns.email = null;
   return { columns, ask };
@@ -234,6 +244,8 @@ export interface Entry {
   shared: { address: string; line: number } | null;
   /** what to show for a row without an address */
   label: string;
+  /** what stands where the address should, when it is not one; "" when nothing stands there */
+  raw: string;
 }
 
 const NAME_MAX = 64;
@@ -321,6 +333,7 @@ export function readPeople(table: Table, c: Columns, use: Use): { entries: Entry
       check,
       twice: false,
       shared: null,
+      raw: email ? "" : [...tidy(get(c.email) || rawLogin)].slice(0, 100).join(""),
       label: [...tidy(name || fields.find((f) => f.trim() !== "") || "")].slice(0, 80).join(""),
     };
   });
@@ -344,6 +357,8 @@ export interface Group {
   id: GroupId;
   /** the words after the number */
   label: string;
+  /** the same after "1" */
+  one?: string;
   note?: string;
   /** null: its rows cannot be invited; else whether they are ticked to start with */
   ticked: boolean | null;
@@ -352,15 +367,15 @@ export interface Group {
 }
 
 export const GROUPS: Group[] = [
-  { id: "shared", label: "share an address with another row", note: "neither is invited: please check", ticked: null, open: true },
-  { id: "conflict", label: "share an address with somebody else", note: "not invited: please check", ticked: null, open: true },
+  { id: "shared", label: "share an address with another row", one: "shares an address with another row", note: "neither is invited: please check", ticked: null, open: true },
+  { id: "conflict", label: "share an address with somebody else", one: "shares an address with somebody else", note: "not invited: please check", ticked: null, open: true },
   { id: "invite", label: "can be invited", ticked: true },
-  { id: "asked", label: "have asked for access", note: "inviting them approves the request", ticked: true },
+  { id: "asked", label: "have asked for access", one: "has asked for access", note: "inviting them approves the request", ticked: true },
   { id: "refused", label: "refused before", note: "their request for access was turned down: tick to invite anyway", ticked: false },
-  { id: "guests", label: "guests", note: "people from outside your organisation: tick to invite", ticked: false },
+  { id: "guests", label: "guests", one: "guest", note: "people from outside your organisation: tick to invite", ticked: false },
   { id: "disabled", label: "disabled in Microsoft", note: "left out", ticked: false },
-  { id: "notperson", label: "not people", note: "left out", ticked: false },
-  { id: "account", label: "already have an account", ticked: null },
+  { id: "notperson", label: "not people", one: "not a person", note: "left out", ticked: false },
+  { id: "account", label: "already have an account", one: "already has an account", ticked: null },
   { id: "invited", label: "already invited", ticked: null },
   { id: "twice", label: "twice in the file", note: "used once", ticked: null },
   { id: "noaddress", label: "without a usable address", ticked: null },

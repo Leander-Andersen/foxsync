@@ -1,7 +1,7 @@
 // Invitations from a file (DESIGN section 100): choose, preview, confirm, progress. The file is read here in the browser
 // (csv.ts) and never uploaded; only the addresses and names go to the server, and nothing is stored before the last
 // button.
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { InvitePerson, InviteResult, InvitesPage } from "../../adminapi/invites";
 import {
   CsvError,
@@ -21,8 +21,9 @@ import {
   type Use,
 } from "../../csv";
 import { Email } from "../../email";
-import { remote } from "../../store";
-import { Banner, ErrorBox, PageHead, Spinner, useAction } from "../../ui";
+import { ListStep, MailWarning } from "./Invites";
+import { guardLeave, remote } from "../../store";
+import { Banner, Dialog, ErrorBox, PageHead, Spinner, useAction } from "../../ui";
 
 const adm = () => remote().admin;
 const CHECK_PER_CALL = 500;
@@ -37,20 +38,65 @@ interface Loaded {
   ask: boolean;
 }
 
+/**
+ * A half-finished import is kept in this tab only (sessionStorage), so that a reload does not lose it. It is removed
+ * when everybody is invited, and when the person says to leave it.
+ */
+const KEEP_FILE = "foxsync:invite-file";
+const KEEP_TICKS = "foxsync:invite-ticks";
+function kept<T>(key: string): T | null {
+  try {
+    return JSON.parse(sessionStorage.getItem(key) ?? "null") as T | null;
+  } catch {
+    return null;
+  }
+}
+function keep(key: string, value: unknown) {
+  try {
+    if (value === null) sessionStorage.removeItem(key);
+    else sessionStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* no room, or storage is off: a reload then asks for the file again */
+  }
+}
+const forget = () => (keep(KEEP_FILE, null), keep(KEEP_TICKS, null));
+interface Ticks {
+  /** the preview they belong to */
+  of: string;
+  use: Use;
+  send: boolean;
+  ticks: [number, boolean][];
+}
+
 export function InviteFile({ page, onClose }: { page: InvitesPage | null; onClose: () => void }) {
-  const [file, setFile] = useState<Loaded | null>(null);
+  const [file, setFile] = useState<Loaded | null>(() => kept<Loaded>(KEEP_FILE));
   const [problem, setProblem] = useState<string | null>(null);
-  const [choosing, setChoosing] = useState(false);
+  const [choosing, setChoosing] = useState(() => file?.ask ?? false);
+  const [done, setDone] = useState(false);
+  const adding = useRef(false);
+  // where somebody wanted to go while the import was half finished
+  const [leaving, setLeaving] = useState<string | null>(null);
+  const unfinished = file !== null && !done;
+  useEffect(() => {
+    if (done) forget();
+    else if (file) keep(KEEP_FILE, file);
+  }, [file, done]);
+  useEffect(() => {
+    if (!unfinished) return;
+    guardLeave((to) => (setLeaving(to), false));
+    return () => guardLeave(null);
+  }, [unfinished]);
   const open = async (input: HTMLInputElement) => {
     const f = input.files?.[0];
-    input.value = "";
     if (!f) return;
+    forget();
+    setDone(false);
     setProblem(null);
     setFile(null);
     try {
       if (f.size > MAX_BYTES) throw new CsvError("too_large");
       const table = readTable(new Uint8Array(await f.arrayBuffer()));
-      const found = findColumns(table.headers);
+      const found = findColumns(table.headers, table.rows);
       setFile({ name: f.name, table, ...found });
       setChoosing(found.ask);
     } catch (e) {
@@ -65,10 +111,13 @@ export function InviteFile({ page, onClose }: { page: InvitesPage | null; onClos
         </button>
       </PageHead>
       <div class="stack invites">
+        {page && <MailWarning page={page} />}
         <div class="card pad stack">
           <label class="field">
             {file ? "Choose another file" : "Choose a CSV file"}
-            <input class="input" type="file" accept=".csv,.txt,text/csv,text/tab-separated-values" onChange={(e) => open(e.target as HTMLInputElement)} />
+            <input class="input" type="file" accept=".csv,.txt,text/csv,text/tab-separated-values" // emptied when it is opened again, not after reading: the field keeps showing the file's name
+              onClick={(e) => ((e.target as HTMLInputElement).value = "")}
+              onChange={(e) => open(e.target as HTMLInputElement)} />
           </label>
           <p class="muted small">
             For example the user export from Microsoft Entra ("Download users"), or a spreadsheet saved as CSV with a column "email". The file stays in this browser.
@@ -88,7 +137,32 @@ export function InviteFile({ page, onClose }: { page: InvitesPage | null; onClos
             }}
           />
         )}
-        {file && !choosing && <Preview key={file.name + file.table.rows.length + JSON.stringify(file.columns)} file={file} page={page} onChange={() => setChoosing(true)} onClose={onClose} />}
+        {file && !choosing && <Preview key={file.name + file.table.rows.length + JSON.stringify(file.columns)} file={file} page={page} onChange={() => setChoosing(true)} onClose={onClose} onAdding={(on) => (adding.current = on)} onDone={() => setDone(true)} />}
+        {leaving !== null && (
+          <Dialog
+            title="Leave this import?"
+            onClose={() => setLeaving(null)}
+            footer={
+              <>
+                <button class="btn" onClick={() => setLeaving(null)}>
+                  Stay
+                </button>
+                <button
+                  class="btn primary"
+                  onClick={() => {
+                    guardLeave(null);
+                    forget();
+                    location.hash = leaving;
+                  }}
+                >
+                  Leave
+                </button>
+              </>
+            }
+          >
+            <p>{adding.current ? "Not everybody is added yet. Adding stops; those already added stay." : "Nobody from this file is invited yet. The file and your ticks are forgotten."}</p>
+          </Dialog>
+        )}
       </div>
     </>
   );
@@ -137,17 +211,31 @@ function ChooseColumns({ file, onDone }: { file: Loaded; onDone: (c: Columns) =>
 
 const person = (e: Entry): InvitePerson => ({ email: e.email!, alias: e.alias, name: e.name });
 
-function Preview({ file, page, onChange, onClose }: { file: Loaded; page: InvitesPage | null; onChange: () => void; onClose: () => void }) {
-  const [use, setUse] = useState<Use>("both");
+function Preview(p: { file: Loaded; page: InvitesPage | null; onChange: () => void; onClose: () => void; onAdding: (on: boolean) => void; onDone: () => void }) {
+  const { file, page, onChange, onClose } = p;
+  const of = JSON.stringify([file.name, file.table.rows.length, file.columns]);
+  const [before] = useState(() => {
+    const t = kept<Ticks>(KEEP_TICKS);
+    return t?.of === of ? t : null;
+  });
+  const [use, setUse] = useState<Use>(before?.use ?? "both");
   // what the server says about each row, by line; null until asked
   const [outcomes, setOutcomes] = useState<Map<number, Outcome> | null>(null);
   // rows a person ticked or unticked, by line
-  const [ticks, setTicks] = useState<Map<number, boolean>>(new Map());
+  const [ticks, setTicks] = useState<Map<number, boolean>>(() => new Map(before?.ticks));
   const [search, setSearch] = useState("");
-  const [send, setSend] = useState(true);
+  const [send, setSend] = useState(before?.send ?? true);
   const [running, setRunning] = useState<{ done: number; of: number; results: Outcome[]; over: boolean } | null>(null);
   const check = useAction();
   const invite = useAction();
+  const over = running?.over ?? false;
+  useEffect(() => {
+    if (!over) keep(KEEP_TICKS, { of, use, send, ticks: [...ticks] } satisfies Ticks);
+  }, [use, send, ticks, over]);
+  useEffect(() => {
+    p.onAdding(running !== null && !over);
+    if (over) p.onDone();
+  }, [running, over]);
   const { entries, differing } = useMemo(() => readPeople(file.table, file.columns, use), [file, use]);
 
   const ask = () =>
@@ -188,7 +276,9 @@ function Preview({ file, page, onChange, onClose }: { file: Loaded; page: Invite
     });
   };
 
-  if (running) return <Progress running={running} busy={invite.busy} error={invite.error} mail={(page?.mail_ready ?? false) && send} onContinue={() => start(running.done, running.results)} onClose={onClose} />;
+  // what a server without the Cloudflare connection leaves to do by hand
+  const byHand = running && page && !page.list.configured ? chosen.slice(0, running.results.length).flatMap((e, i) => (running.results[i]!.result === "added" ? [e.email!, ...(e.alias ? [e.alias] : [])] : [])) : [];
+  if (running) return <Progress byHand={byHand} running={running} busy={invite.busy} error={invite.error} mail={(page?.mail_ready ?? false) && send} onContinue={() => start(running.done, running.results)} onClose={onClose} />;
 
   const email = file.columns.email !== null ? file.table.headers[file.columns.email] : null;
   const login = file.columns.login !== null ? file.table.headers[file.columns.login] : null;
@@ -235,6 +325,7 @@ function Preview({ file, page, onChange, onClose }: { file: Loaded; page: Invite
               return <GroupBox key={g.id} group={g} all={rows} rows={shown} ticks={ticks} setTicks={setTicks} outcomes={outcomes} searching={find !== ""} />;
             })}
           </ul>
+          <WrongAddresses rows={groups.get("noaddress")!.filter((e) => e.raw)} />
           {find && entries.every((e) => !matches(e)) && <p class="muted">No row matches.</p>}
           {places !== null && needed > places && (
             <Banner level="warn" title="The login list has not enough places">
@@ -289,7 +380,7 @@ function GroupBox({
     for (const e of list) next.set(e.line, value);
     setTicks(next);
   };
-  const title = `${all.length.toLocaleString("en-US")} ${group.label}`;
+  const title = `${all.length.toLocaleString("en-US")} ${all.length === 1 ? (group.one ?? group.label) : group.label}`;
   return (
     <li class="card group" data-group={group.id}>
       <div class="group-head">
@@ -361,6 +452,31 @@ function GroupBox({
   );
 }
 
+/** What was in the cell that is not an address, without opening the group: it is what has to be put right. */
+function WrongAddresses({ rows }: { rows: Entry[] }) {
+  const [more, setMore] = useState(5);
+  if (!rows.length) return null;
+  return (
+    <div data-testid="wrong-addresses">
+      <Banner level="warn" title={rows.length === 1 ? "1 address in the file is not right" : `${rows.length} addresses in the file are not right`}>
+        {rows.slice(0, more).map((e) => (
+          <p class="wrapany" key={e.line}>
+            “{e.raw}” is not an email address. Correct row {e.line} in the file and choose it again.
+          </p>
+        ))}
+        <p>The others can be invited now.</p>
+        {rows.length > more && (
+          <p>
+            <button type="button" class="btn sm" onClick={() => setMore(more + SHOWN)}>
+              Show {Math.min(SHOWN, rows.length - more)} more of {rows.length - more}
+            </button>
+          </p>
+        )}
+      </Banner>
+    </div>
+  );
+}
+
 /** Why a row that shares an address is not invited, and what to do about it. */
 function Reason({ entry, outcome }: { entry: Entry; outcome: Outcome | undefined }) {
   if (entry.shared)
@@ -394,6 +510,7 @@ export function Conflict({ outcome }: { outcome: Outcome }) {
 }
 
 function Progress({
+  byHand,
   running,
   busy,
   error,
@@ -401,6 +518,7 @@ function Progress({
   onContinue,
   onClose,
 }: {
+  byHand: string[];
   running: { done: number; of: number; results: Outcome[]; over: boolean };
   busy: boolean;
   error: Error | null;
@@ -436,6 +554,7 @@ function Progress({
       {running.over && (
         <>
           <p>{mail ? "The mails are sent from the list of invitations. You can close the page at any time: the server continues." : "No mail is sent. Tell people the address of this page."}</p>
+          <ListStep addresses={byHand} />
           {other.length > 0 && (
             <ul class="addr-list">
               {count("has_account") > 0 && <li>{count("has_account")} already had an account</li>}

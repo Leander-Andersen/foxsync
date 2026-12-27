@@ -402,7 +402,12 @@ export async function getTargetOverview(env: Env): Promise<Response> {
   const { results } = await env.DB.prepare(
     "SELECT agent_version AS version, COUNT(*) AS n FROM devices WHERE revoked_at IS NULL GROUP BY agent_version",
   ).all<{ version: string | null; n: number }>();
+  // those a change of the server's channel reaches: their account has no channel of its own
+  const following = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM devices d LEFT JOIN accounts a ON a.id = d.account_id WHERE d.revoked_at IS NULL AND (a.update_channel IS NULL OR a.update_channel NOT IN ('main', 'beta'))",
+  ).first<{ n: number }>();
   return json({
+    devices_following: following!.n,
     target: { version: eff.version, rollback: eff.rollback, source: eff.source, stale: eff.stale },
     stored: stored ? { version: stored.version, rollback: stored.rollback, updated_at: stored.updated_at, updated_by: stored.updated_by } : null,
     default_version: eff.default_version,

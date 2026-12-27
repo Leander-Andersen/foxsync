@@ -1,5 +1,6 @@
 // What the routes of the diagnostics module do (DESIGN section 101; they are listed in routes/diag.ts). Without the binding DIAG_DB they all answer 404.
 // Events are written by a computer's own login and read by administrators only.
+import { foldSql, searchWords } from "../paging";
 import { asAdmin } from "../admins";
 import type { DeviceCtx, UserCtx } from "../auth";
 import { HttpError, auditStmt, bad, json, readJson, sha256hex } from "../util";
@@ -112,6 +113,18 @@ export async function adminView(env: Env, url: URL): Promise<Response> {
   filter("version", "version", (v) => VERSION_RE.test(v));
   filter("code", "code", (v) => CODES.includes(v));
   filter("step", "step", (v) => STEPS.includes(v));
+  // by computer or person: the names are in the other database, so the computers that match are looked up there first
+  const words = searchWords(url.searchParams.get("q")?.slice(0, 100) ?? "");
+  if (words.length) {
+    const hay = foldSql("d.name || char(10) || coalesce(a.name, '') || char(10) || coalesce((SELECT group_concat(email, char(10)) FROM identities WHERE account_id = d.account_id), '')");
+    const { results } = await env.DB.prepare(
+      `SELECT d.id AS id FROM devices d LEFT JOIN accounts a ON a.id = d.account_id WHERE ${words.map((_, i) => `instr(${hay}, ?${i + 1}) > 0`).join(" AND ")} LIMIT 5000`,
+    )
+      .bind(...words)
+      .all<{ id: string }>();
+    binds.push(JSON.stringify(results.map((r) => r.id)));
+    where.push(`device_id IN (SELECT value FROM json_each(?${binds.length}))`);
+  }
   const w = where.length ? "WHERE " + where.join(" AND ") : "";
   const [groups, shown, events, devices, versions] = await db.batch<Record<string, unknown>>([
     db

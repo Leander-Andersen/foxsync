@@ -101,7 +101,7 @@ await step("connecting from the link: one question with Yes and No, no field to 
   need_((await owner.getByLabel("Code").count()) === 0, "there is a field for the code that came with the link");
   need_(!(await owner.getByTestId("enroll-fingerprint").isVisible()), "the long code is not behind Details");
   await look(owner, "approve-from-link");
-  await owner.getByRole("button", { name: "Yes, connect it" }).focus();
+  await owner.getByRole("button", { name: /^Yes, connect it( to my account)?$/ }).focus();
   await owner.keyboard.press("Enter");
   await owner.getByText("Laptop is connected.").waitFor();
   return (await devices()).some((d) => d.name === "Laptop");

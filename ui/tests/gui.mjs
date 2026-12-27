@@ -519,7 +519,7 @@ await step("enrollment link <origin>/app/#/enroll?code=… lands on the approve 
   return (await remote.getByLabel("Code").count()) === 0 && (await text(remote)).includes(E.GUI_CODE_D);
 });
 await step("approve D: the device appears in the API and in the Devices page", async () => {
-  await remote.getByRole("button", { name: "Yes, connect it" }).click();
+  await remote.getByRole("button", { name: /^Yes, connect it( to my account)?$/ }).click();
   await remote.getByRole("heading", { name: "Computer connected" }).waitFor();
   const d = (await api("/app/api/devices")).devices.find((x) => x.name === "machine-D");
   return !!d;
@@ -527,7 +527,7 @@ await step("approve D: the device appears in the API and in the Devices page", a
 await step("an unknown code is explained, not approved", async () => {
   await remote.goto(REMOTE + "#/enroll?code=ZZZZ-2222");
   await remote.getByText("No pending device has that code").waitFor();
-  return await remote.getByRole("button", { name: "Yes, connect it" }).isDisabled();
+  return await remote.getByRole("button", { name: /^Yes, connect it( to my account)?$/ }).isDisabled();
 });
 await step("revoke machine-E (confirm dialog) -> revoked in the API", async () => {
   await remote.evaluate(() => (location.hash = "#/devices"));
@@ -862,7 +862,7 @@ await step("admins: the bootstrap admin is marked and cannot be removed; add gra
   await grace.getByRole("link", { name: "Admin", exact: true }).click();
   await grace.getByRole("heading", { name: "Accounts", level: 1 }).waitFor();
   await grace.evaluate(() => (location.hash = "#/"));
-  await grace.getByRole("heading", { name: "Request access", level: 1 }).waitFor();
+  await grace.getByRole("heading", { name: "Make your account", level: 1 }).waitFor(); // an administrator has nobody to ask
   return true;
 });
 await step("remove grace (confirm dialog): the Admin section is gone for her", async () => {

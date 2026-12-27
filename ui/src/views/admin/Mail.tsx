@@ -2,7 +2,8 @@ import { useState } from "preact/hooks";
 import type { MailSettings, MailState, MailTest } from "../../adminapi/mail";
 import { Email } from "../../email";
 import { remote, session, toast, useAsync } from "../../store";
-import { Banner, CommandBox, ErrorBox, HoldButton, Loading, PageHead, Pill, Spinner, Time, useAction } from "../../ui";
+import { SettingsKeySetup } from "./SettingsKey";
+import { Banner, ErrorBox, HoldButton, Loading, PageHead, Pill, Spinner, Time, useAction } from "../../ui";
 import { clockTime } from "../../format";
 
 const adm = () => remote().admin;
@@ -82,12 +83,15 @@ function Settings({ d, reload, changed }: { d: MailState; reload: () => Promise<
       changed(next);
     }
   };
+  const badHost = (save.error as { code?: string } | null)?.code === "invalid_host";
   const send = async () => {
     setResult(null);
     const r = await test.run(() => adm().testMail());
     if (r) setResult(r);
     await reload();
   };
+  // the key is there now: the form starts again from what the server says
+  const keyReady = async () => changed(await adm().mail());
   const value = (set: (v: string) => void) => (e: Event) => set((e.target as HTMLInputElement).value);
   const me = session()?.email;
 
@@ -95,12 +99,7 @@ function Settings({ d, reload, changed }: { d: MailState; reload: () => Promise<
     <>
       {off && (
         <div class="mail-note" data-testid="mail-no-key">
-          <Banner level="warn" title="This server cannot keep a mail password yet">
-            It needs a secret of its own, SETTINGS_KEY. The owner of the server makes one with the first command, and gives it to the server with the second, run in the <code>worker</code> folder of
-            foxsync. Keep a copy in your password manager. Then reload this page.
-          </Banner>
-          <CommandBox cmd="openssl rand -base64 32" />
-          <CommandBox cmd="npx wrangler secret put SETTINGS_KEY" />
+          <SettingsKeySetup title="One thing is missing before mail can be set up" why="The server needs a key to keep the mail password safe. You do this once." onReady={keyReady} />
         </div>
       )}
       {d.queue.stopped && (
@@ -130,6 +129,13 @@ function Settings({ d, reload, changed }: { d: MailState; reload: () => Promise<
           </Banner>
         </div>
       )}
+      {d.last_test && !d.last_test.ok && !d.queue.stopped && !d.queue.held && !result && (
+        <div class="mail-note" data-testid="mail-last-failed">
+          <Banner level="bad" title="The last test mail failed">
+            {d.last_test.message} Put the settings below right, save, and send a test mail again.
+          </Banner>
+        </div>
+      )}
       {d.password_needed && !off && (
         <div class="mail-note">
           <Banner level="warn" title="Type the password again">
@@ -142,12 +148,17 @@ function Settings({ d, reload, changed }: { d: MailState; reload: () => Promise<
         <fieldset disabled={off}>
           <label class="field">
             Server
-            <input class="input" value={host} onInput={value(setHost)} placeholder="smtp.example.org" autocomplete="off" autocapitalize="off" spellcheck={false} required />
+            <input class="input" value={host} onInput={value(setHost)} placeholder="smtp.example.org" autocomplete="off" autocapitalize="off" spellcheck={false} required aria-invalid={badHost || undefined} aria-describedby={badHost ? "mail-host-error" : undefined} />
+            {badHost && (
+              <span class="hint field-error" id="mail-host-error" role="alert">
+                {save.error!.message}
+              </span>
+            )}
           </label>
           <fieldset class="mail-port">
             <legend>Port and security</legend>
             <label>
-              <input type="radio" name="port" checked={port === 465} onChange={() => setPort(465)} /> <span>465, encrypted from the start (TLS)</span>
+              <input type="radio" name="port" checked={port === 465} onChange={() => setPort(465)} /> <span>465, encrypted from the start (TLS) (try this first)</span>
             </label>
             <label>
               <input type="radio" name="port" checked={port === 587} onChange={() => setPort(587)} /> <span>587, encrypted after connecting (STARTTLS)</span>
@@ -195,7 +206,7 @@ function Settings({ d, reload, changed }: { d: MailState; reload: () => Promise<
             </span>
           </label>
         </fieldset>
-        {save.error && <ErrorBox error={save.error} what="Not saved" />}
+        {save.error && !badHost && <ErrorBox error={save.error} what="Not saved" />}
         <div class="row mail-actions">
           <button class="btn primary" type="submit" disabled={off || save.busy || (d.configured && !dirty && !d.queue.stopped)}>
             {save.busy && <Spinner label="Saving" />} Save
@@ -298,7 +309,7 @@ function Settings({ d, reload, changed }: { d: MailState; reload: () => Promise<
             <p>
               <HoldButton
                 key={String(remove.error)}
-                label="Remove mail settings"
+                label="Hold to remove the mail settings"
                 busyLabel="Removing…"
                 onDone={async () => {
                   const ok = await remove.run(async () => (await adm().removeMail(), true));

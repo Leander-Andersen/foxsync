@@ -85,9 +85,9 @@ await step("clicking the link opens the web approval page with the code filled i
   const href = pop.url();
   await pop.close();
   await web.goto(href);
-  await web.getByRole("button", { name: "Yes, connect it" }).waitFor();
+  await web.getByRole("button", { name: /^Yes, connect it( to my account)?$/ }).waitFor();
   await snap(web, "d1-2-web-approval-page");
-  await web.getByRole("button", { name: "Yes, connect it" }).click();
+  await web.getByRole("button", { name: /^Yes, connect it( to my account)?$/ }).click();
   await web.getByText(/is connected\./).waitFor();
   return true;
 });

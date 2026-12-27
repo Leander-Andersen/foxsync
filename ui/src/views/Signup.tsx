@@ -44,6 +44,7 @@ export function SignupPanel({ session, reload }: { session: Session; reload: () 
         </p>
       </>
     );
+  if (session.is_admin) return <OwnAccount session={session} reload={reload} />;
   return (
     <>
       <PageHead title={waiting ? "Waiting for approval" : "Request access"} sub={<>Signed in as <strong>{session.email}</strong></>} />
@@ -107,6 +108,46 @@ export function SignupPanel({ session, reload }: { session: Session; reload: () 
 function tomorrow(ms: number): string {
   const day = new Date(ms).toDateString() === new Date().toDateString() ? "today" : "tomorrow";
   return `${day} at ${new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+}
+
+/** An administrator has nobody to ask: they make their own account (a request and its approval, both their own). */
+function OwnAccount({ session, reload }: { session: Session; reload: () => void }) {
+  const a = useAction();
+  const make = async () => {
+    const ok = await a.run(async () => {
+      // refused for a day after a refusal; approving works on the request that is there
+      let asked: unknown = null;
+      if (session.signup !== "pending") await remote().signup().catch((e) => (asked = e));
+      await remote()
+        .admin.approveSignup(session.email, {})
+        .catch((e) => {
+          throw asked ?? e;
+        });
+      return true;
+    });
+    if (ok) {
+      toast("Your account is ready.");
+      reload();
+    }
+  };
+  return (
+    <>
+      <PageHead title="Make your account" sub={<>Signed in as <strong>{session.email}</strong></>} />
+      <div class="card pad stack" style="max-width:560px" data-testid="own-account-start">
+        <p>You are the administrator of this server. Make your own account to sync your browser.</p>
+        <div>
+          <button class="btn primary" disabled={a.busy} onClick={make}>
+            {a.busy && <Spinner />} Make my account
+          </button>
+        </div>
+        <p>
+          Or start by <a href="#/admin/invites">inviting people</a>.
+        </p>
+        {a.error && <ErrorBox error={a.error} what="Could not make the account" />}
+      </div>
+      <PrivacyLine />
+    </>
+  );
 }
 
 /** Whole-page version for people who are not admins (no navigation to show). */

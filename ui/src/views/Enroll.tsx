@@ -1,6 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import { ENROLL_CODE_MINUTES, fingerprint, webAppUrl } from "../format";
-import { backend, go, isAdmin, isLocal, local, refresh, remote, toast, useAsync } from "../store";
+import { backend, go, isAdmin, isLocal, local, refresh, remote, session, toast, useAsync } from "../store";
 import type { EnrollPreview } from "../types";
 import { Banner, CommandBox, ErrorBox, PageHead, Spinner, Time, useAction } from "../ui";
 
@@ -189,9 +189,15 @@ export function Enroll({ code: initial }: { code: string }) {
           </Banner>
         )}
         {pv.state === "error" && <ErrorBox error={pv.error} what="Could not look up that code" />}
+        {/* an administrator handles other people's codes too: whose account this joins must not be missed */}
+        {pv.state === "ok" && isAdmin() && (
+          <Banner level="warn" title={`This connects ${pv.data.name} to your own account, ${session()?.email}.`}>
+            <span data-testid="own-account">Somebody else's computer? Do not approve it. Ask them to open this page, sign in and type the code.</span>
+          </Banner>
+        )}
         <div class="row">
           <button class="btn primary big" disabled={!ready || a.busy} onClick={() => decide(true)}>
-            {a.busy && <Spinner />} Yes, connect it
+            {a.busy && <Spinner />} {isAdmin() ? "Yes, connect it to my account" : "Yes, connect it"}
           </button>
           <button class="btn danger big" disabled={!ready || a.busy} onClick={() => decide(false)}>
             No, refuse

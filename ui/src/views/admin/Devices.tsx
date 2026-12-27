@@ -3,26 +3,26 @@ import type { AdminDevice, AdminDeviceList, DeviceQuery } from "../../adminapi/d
 import { absTime, plural } from "../../format";
 import { ListFoot, SearchBox, useList } from "../../list";
 import { remote, setQuery, useRoute } from "../../store";
-import { Banner, ErrorBox, IconChevron, Loading, PageHead, Time, useAction } from "../../ui";
-import { BlockDialog, RevokeDialog, StatePill, UnblockDialog, hardwareText } from "./deviceParts";
+import { Banner, ErrorBox, IconChevron, Loading, PageHead, Time } from "../../ui";
+import { SetUpBlocking } from "./SettingsKey";
+import { StatePill, UnblockDialog } from "./deviceParts";
 
 const PAGE = 50;
 type Meta = Pick<AdminDeviceList, "counts" | "versions" | "blocking" | "stale_blocks" | "orphan_blocks" | "refused">;
-type Action = { kind: "revoke" | "block" | "unblock"; d: AdminDevice };
 
 const STATES = [
   ["", "All"],
   ["connected", "Connected"],
   ["revoked", "Revoked"],
   ["blocked", "Blocked"],
-  ["matches_block", "Connected, same as a blocked one"],
+  ["matches_block", "Looks like a blocked computer"],
   ["stale", "Not seen for 14 days"],
 ];
 const HARDWARE = [
   ["", "All"],
-  ["known", "Known"],
-  ["none", "Not sent"],
-  ["virtual", "Virtual machine"],
+  ["known", "Yes"],
+  ["none", "No: nothing sent to know it by"],
+  ["virtual", "No: virtual machine"],
 ];
 const SORTS = [
   ["", "Last seen"],
@@ -55,20 +55,8 @@ export function Devices() {
     setMeta(r);
     return r;
   }, filters);
-  const [action, setAction] = useState<Action | null>(null);
-  const [others, setOthers] = useState<{ id: string; name: string }[]>([]);
-  const failed = useAction();
-  const close = () => setAction(null);
-  const open = async (kind: Action["kind"], d: AdminDevice) => {
-    // unblocking asks first which other blocks refuse the same hardware
-    if (kind === "unblock") {
-      // without them the dialog would show too few blocks, so it does not open
-      const det = await failed.run(() => remote().admin.device(d.id));
-      if (!det) return;
-      setOthers(det.block_matches);
-    }
-    setAction({ kind, d });
-  };
+  // only the block of a deleted account is lifted from here; everything else is on the computer's own page
+  const [orphan, setOrphan] = useState<AdminDevice | null>(null);
   const rows = list.rows;
   const versions = [["", "All"], ...(meta?.versions ?? []).map((v) => [v, v]), ["unknown", "Unknown"]];
   return (
@@ -78,7 +66,7 @@ export function Devices() {
         <SearchBox label="Search computer, name or email" value={filters.q} onInput={(q) => setQuery({ q })} />
         <Filter label="State" value={filters.state} options={STATES} onChange={(state) => setQuery({ state })} />
         <Filter label="Version" value={filters.version} options={versions} onChange={(version) => setQuery({ version })} />
-        <Filter label="Hardware id" value={filters.hardware} options={HARDWARE} onChange={(hardware) => setQuery({ hardware })} />
+        <Filter label="Can be blocked" value={filters.hardware} options={HARDWARE} onChange={(hardware) => setQuery({ hardware })} />
         <Filter label="Sort by" value={filters.sort} options={SORTS} onChange={(sort) => setQuery({ sort })} />
       </div>
       {meta && (
@@ -94,9 +82,8 @@ export function Devices() {
         </p>
       )}
       {meta && meta.blocking !== "ok" && (
-        <Banner level="info" title="Computers cannot be blocked on this server yet">
-          Revoking works. For blocking, whoever runs the server sets the secret SETTINGS_KEY (32 random bytes in base64): <code>npx wrangler secret put SETTINGS_KEY</code>
-          {meta.blocking === "invalid_settings_key" && " (the one that is set now is not usable)"}.
+        <Banner level="info" title="Computers cannot be blocked yet">
+          Revoking works.{meta.blocking === "invalid_settings_key" && " The key that is set on the server now is not usable."} <SetUpBlocking />
         </Banner>
       )}
       {!!meta?.stale_blocks && (
@@ -125,7 +112,7 @@ export function Devices() {
                 <span class="wrapany">
                   Blocked by {b.by}, {absTime(b.at)}
                 </span>
-                <button class="btn sm" onClick={() => (setOthers([]), setAction({ kind: "unblock", d: { id: b.id, name: "the computer of a deleted account" } as AdminDevice }))}>
+                <button class="btn sm" onClick={() => setOrphan({ id: b.id, name: "the computer of a deleted account" } as AdminDevice)}>
                   Unblock…
                 </button>
               </li>
@@ -133,10 +120,11 @@ export function Devices() {
           </ul>
         </section>
       )}
-      {failed.error && <ErrorBox error={failed.error} what="Could not look up the blocks of that computer" />}
       {list.error && <ErrorBox error={list.error} retry={list.reload} />}
       {rows === null && !list.error && <Loading what="Loading computers…" />}
-      {rows?.length === 0 && <p class="muted">No computer matches.</p>}
+      {rows?.length === 0 && (
+        <p class="muted">{Object.values(filters).some(Boolean) && meta?.counts.n !== 0 ? "No computer matches." : "No computers yet. A computer appears here when somebody connects it."}</p>
+      )}
       {!!rows?.length && (
         <div class="card scroll-x">
           <table class="t stackable rows devices" aria-label="Devices">
@@ -147,8 +135,6 @@ export function Devices() {
                 <th>Version</th>
                 <th>Last seen</th>
                 <th>State</th>
-                <th>Hardware id</th>
-                <th />
                 <th />
               </tr>
             </thead>
@@ -156,7 +142,7 @@ export function Devices() {
               {rows.map((d) => (
                 <tr key={d.id} class="clickable">
                   <td data-label="Computer">
-                    <a class="stretch wrapany" href={`#/admin/devices/${d.id}`}>
+                    <a class="stretch" href={`#/admin/devices/${d.id}`}>
                       <strong>{d.name}</strong>
                     </a>
                   </td>
@@ -168,19 +154,6 @@ export function Devices() {
                   <td data-label="State">
                     <StatePill d={d} />
                   </td>
-                  <td data-label="Hardware id">{hardwareText(d)}</td>
-                  <td class="act-cell row-actions">
-                    <div class="row">
-                      {!d.revoked_at && (
-                        <button class="btn sm danger" aria-label={`Revoke ${d.name}`} onClick={() => open("revoke", d)}>
-                          Revoke…
-                        </button>
-                      )}
-                      <button class={"btn sm" + (d.blocked ? "" : " danger")} aria-label={`${d.blocked ? "Unblock" : "Block"} ${d.name}`} onClick={() => open(d.blocked ? "unblock" : "block", d)}>
-                        {d.blocked ? "Unblock…" : "Block…"}
-                      </button>
-                    </div>
-                  </td>
                   <td class="chev-cell">
                     <IconChevron class="chev" />
                   </td>
@@ -191,9 +164,7 @@ export function Devices() {
         </div>
       )}
       {!!rows?.length && <ListFoot shown={rows.length} total={list.total} onMore={list.next ? list.more : undefined} busy={list.loading} size={PAGE} />}
-      {action?.kind === "revoke" && <RevokeDialog d={action.d} onClose={close} onDone={list.reload} />}
-      {action?.kind === "block" && <BlockDialog id={action.d.id} onClose={close} onDone={list.reload} />}
-      {action?.kind === "unblock" && <UnblockDialog d={action.d} others={others} onClose={close} onDone={list.reload} />}
+      {orphan && <UnblockDialog d={orphan} others={[]} onClose={() => setOrphan(null)} onDone={list.reload} />}
     </>
   );
 }
