@@ -26,6 +26,7 @@ M = load("msi")
 W = M.Windows()
 L = W.L
 FOLDER = sys.argv[1]
+FIRST = sys.argv[2] if len(sys.argv) > 2 else "a"   # "d": only d, e and the end
 OLD, NEW = FOLDER + r"\old", FOLDER + r"\new"
 UPGRADE = "{6E81F985-8E6B-47E2-BDF0-3B04B89776D6}"
 # what a person's programs start with: none of the test's variables, but no browser window on a computer without a screen
@@ -111,9 +112,9 @@ def session():
         return json.load(f)["url"].split("/#t=")
 
 
-def page(method, path, body=None):
+def page(method, path, body=None, at=None):
     """What the open page sends to its own server."""
-    base, token = session()
+    base, token = at or session()
     req = urllib.request.Request(base + "/local-api/" + path, method=method, data=None if body is None else json.dumps(body).encode(),
                                  headers={"Authorization": "Bearer " + token, "Content-Type": "application/json", "Origin": base})
     with urllib.request.urlopen(req, timeout=30) as r:
@@ -164,7 +165,14 @@ def open_entry(lnk, step):
     if not got:
         log("NOTE explorer started nothing in this session without a desktop; opening the shortcut the way explorer does")
         log("START (ShellExecute): " + lnk)
-        os.startfile(lnk)
+        saved = dict(os.environ)   # ShellExecute starts with this process's variables: a person has none of the test's
+        os.environ.clear()
+        os.environ.update(ENV)
+        try:
+            os.startfile(lnk)
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
         got = until(40, new, step)
     log("new processes after the click: %s" % got)
     return got
@@ -225,10 +233,11 @@ def uninstall_from_page(step):
     rc, out = start([L.GUI, "uninstall", "--window"], "as Settings > Apps > Uninstall does")
     log("uninstall --window: %s" % rc)
     time.sleep(5)
-    job = page("POST", "uninstall", {"forget": True})["job"]
-    j = until(120, lambda: next((x for x in [page("GET", "jobs/" + job)] if x["state"] != "running"), None), step)
+    at = session()   # --forget removes the file; an open page keeps what it has
+    job = page("POST", "uninstall", {"forget": True}, at)["job"]
+    j = until(120, lambda: next((x for x in [page("GET", "jobs/" + job, at=at)] if x["state"] != "running"), None), step)
     try:
-        page("POST", "shutdown", {})
+        page("POST", "shutdown", {}, at)
     except OSError:
         pass
     time.sleep(10)
@@ -269,88 +278,92 @@ def run():
     old_version = publish(OLD)
     look("the local server has the released files")
 
-    log("== a) %s installed the documented way" % old_version)
-    rc, out = ps("irm %s/install.ps1 | iex" % L.SERVER, "the documented install line in PowerShell")
-    print("\n".join("    " + l for l in out.splitlines()[-25:]), flush=True)
-    look("install.ps1")
-    if not ok("install.ps1 installed it", rc == 0 and os.path.exists(L.EXE), rc):
-        return 1
-    L.start_task(L.task_name())   # this account is not signed in at a screen: what the sign-in would start
-    log("START (sign-in equivalent): the foxsync task")
-    wait(180, "a: after the install")
-    mine()
-    if not os.path.exists(L.DIR + r"\ui-session.json"):
-        ps('& "%s" gui --server %s' % (L.EXE, L.SERVER), "a person opens foxsync")
-    time.sleep(5)
-    page("POST", "setup/start", {"server": L.SERVER, "name": "DESKTOP"})
-    code = until(60, lambda: page("GET", "setup")["onboarding"].get("user_code"), "a: connect")
-    if not ok("the page shows the code", bool(code)):
-        return 1
-    time.sleep(10)
-    L.signup()
-    L.api("POST", "/app/api/enrollments/approve", {"user_code": code})
-    stage = until(60, lambda: (s := page("GET", "setup"))["stage"] in ("recovery", "profiles", "done") and s["stage"], "a: connect")
-    if stage == "recovery":
+    if FIRST == "a":
+        log("== a) %s installed the documented way" % old_version)
+        rc, out = ps("irm %s/install.ps1 | iex" % L.SERVER, "the documented install line in PowerShell")
+        print("\n".join("    " + l for l in out.splitlines()[-25:]), flush=True)
+        look("install.ps1")
+        if not ok("install.ps1 installed it", rc == 0 and os.path.exists(L.EXE), rc):
+            return 1
+        L.start_task(L.task_name())   # this account is not signed in at a screen: what the sign-in would start
+        log("START (sign-in equivalent): the foxsync task")
+        wait(180, "a: after the install")
+        mine()
+        if not os.path.exists(L.DIR + r"\ui-session.json"):
+            ps('& "%s" gui --server %s' % (L.EXE, L.SERVER), "a person opens foxsync")
+        time.sleep(5)
+        page("POST", "setup/start", {"server": L.SERVER, "name": "DESKTOP"})
+        code = until(60, lambda: page("GET", "setup")["onboarding"].get("user_code"), "a: connect")
+        if not ok("the page shows the code", bool(code)):
+            return 1
         time.sleep(10)
-        page("POST", "setup/recovery-confirm", {})
-    page("POST", "setup/finish", {})
-    ok("connected", settings()[1] is not None and settings()[0] == L.SERVER, settings())
-    look("connect")
-    time.sleep(20)
-    err = W.make_profile_as_person(ps)
-    ok("a made-up profile is linked", not err, err)
-    look("link and first sync")
-    wait(120, "a: connected and syncing")
-    mine()
-    me = settings()
+        L.signup()
+        L.api("POST", "/app/api/enrollments/approve", {"user_code": code})
+        stage = until(60, lambda: (s := page("GET", "setup"))["stage"] in ("recovery", "profiles", "done") and s["stage"], "a: connect")
+        if stage == "recovery":
+            time.sleep(10)
+            page("POST", "setup/recovery-confirm", {})
+        page("POST", "setup/finish", {})
+        ok("connected", settings()[1] is not None and settings()[0] == L.SERVER, settings())
+        look("connect")
+        time.sleep(20)
+        err = W.make_profile_as_person(ps)
+        ok("a made-up profile is linked", not err, err)
+        look("link and first sync")
+        wait(120, "a: connected and syncing")
+        mine()
+        me = settings()
 
-    log("== a) the server now offers %s; no command" % new_version)
-    publish(NEW)
-    time.sleep(35)
-    W.browse(1)
-    changed = time.time()
+        log("== a) the server now offers %s; no command" % new_version)
+        publish(NEW)
+        time.sleep(35)
+        W.browse(1)
+        changed = time.time()
 
-    def updated():
-        if time.time() - changed_at[0] > 240:
-            changed_at[0] = time.time()
-            W.browse(2)
-        return apps_version() == new_version
-    changed_at = [changed]
-    good = until(1500, updated, "a: waiting for the program to update itself")
-    ok("it updated itself to " + new_version, good, "%s %s" % (apps_version(), daemon_log(6)))
-    log("daemon log: %s" % daemon_log(4))
-    wait(600, "a: ten minutes on the new version")
-    ok("settings and connection are the same", settings() == me, settings())
-    mine()
-    own_menu = menu()
+        def updated():
+            if time.time() - changed_at[0] > 240:
+                changed_at[0] = time.time()
+                W.browse(2)
+            return apps_version() == new_version
+        changed_at = [changed]
+        good = until(1500, updated, "a: waiting for the program to update itself")
+        ok("it updated itself to " + new_version, good, "%s %s" % (apps_version(), daemon_log(6)))
+        log("daemon log: %s" % daemon_log(4))
+        wait(600, "a: ten minutes on the new version")
+        ok("settings and connection are the same", settings() == me, settings())
+        mine()
+        own_menu = menu()
 
-    log("== b) the MSI of %s over it" % new_version)
-    msi(["/i", package], "msi-over-own")
-    look("msiexec /i")
-    wait(60, "b: after msiexec")
-    entries = menu()
-    machine = [x for x in entries if x["machine"]]
-    if ok("the MSI adds its Start menu entry", len(machine) == 1, entries):
-        lnk = os.path.join(os.environ["ProgramData"], r"Microsoft\Windows\Start Menu\Programs\foxsync.lnk")
-        got = open_entry(lnk, "b: the MSI's entry clicked")
-        ok("the entry opens the own copy", any(L.DIR.lower() in x.lower() for x in got), got)
-    wait(300, "b: five minutes")
-    entries = menu()
-    log("menu entries now: %d" % len(entries))
-    mine()
+        log("== b) the MSI of %s over it" % new_version)
+        msi(["/i", package], "msi-over-own")
+        look("msiexec /i")
+        wait(60, "b: after msiexec")
+        entries = menu()
+        machine = [x for x in entries if x["machine"]]
+        if ok("the MSI adds its Start menu entry", len(machine) == 1, entries):
+            lnk = os.path.join(os.environ["ProgramData"], r"Microsoft\Windows\Start Menu\Programs\foxsync.lnk")
+            got = open_entry(lnk, "b: the MSI's entry clicked")
+            ok("the entry opens the own copy", any(L.DIR.lower() in x.lower() for x in got), got)
+        wait(300, "b: five minutes")
+        entries = menu()
+        log("menu entries now: %d" % len(entries))
+        mine()
 
-    log("== c) msiexec /x")
-    msi(["/x", package], "msi-removed")
-    look("msiexec /x")
-    W.browse(3)
-    wait(360, "c: the own copy goes on; its repairs run")
-    entries = menu()
-    ok("the own copy has its Start menu entry again, the only one", len(entries) == 1 and not entries[0]["machine"], entries)
-    ok("it still has its settings and connection", settings() == me, settings())
-    mine()
-    uninstall_from_page("c")
-    look("uninstall from the page")
-    wait(60, "c: after the uninstall")
+        log("== c) msiexec /x")
+        msi(["/x", package], "msi-removed")
+        look("msiexec /x")
+        W.browse(3)
+        wait(360, "c: the own copy goes on; its repairs run")
+        entries = menu()
+        ok("the own copy has its Start menu entry again, the only one", len(entries) == 1 and not entries[0]["machine"], entries)
+        ok("it still has its settings and connection", settings() == me, settings())
+        mine()
+        uninstall_from_page("c")
+        look("uninstall from the page")
+        wait(60, "c: after the uninstall")
+
+    else:
+        publish(NEW)
 
     log("== d) a clean account: the MSI only")
     ok("the account is clean again", W.account_free() and not L.running())
@@ -361,6 +374,11 @@ def run():
     open_entry(lnk, "d: first start")
     if install_in_window("d"):
         wait(300, "d: five minutes")
+        got = open_entry(lnk, "d: the MSI's entry clicked, with an own copy")
+        time.sleep(30)
+        left = W.processes()
+        log("30 s later: %s" % json.dumps(left))
+        ok("the entry opens the own copy and the computer-wide starter ends", not any("program files" in x.lower() for v in left.values() for x in v), left)
         menu()
         mine()
         uninstall_from_page("d")
