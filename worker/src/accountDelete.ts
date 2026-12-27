@@ -4,6 +4,7 @@
 // after that runs in slices that can stop anywhere and be repeated, driven by the page and the ten-minute cron:
 // profiles (removed as purge.ts removes them), blobs (released as startover.ts releases them), audit lines, the other
 // rows, and 20 minutes later once more for what a request under way wrote, then the account row.
+import { asAdmin } from "./admins";
 import { bootstrapAdmins, type Actor } from "./auth";
 import { profileStub } from "./profiles";
 import { finishProfile, type Budget } from "./purge";
@@ -248,7 +249,6 @@ async function lock(env: Env, actor: Actor, accountId: string, typed: string, em
   const id = ulid(now);
   const all = [...emails, ...former];
   const list = JSON.stringify(emails);
-  const boot = bootstrapAdmins(env);
   const n = await sizes(env, accountId);
   const counts = { emails: all.length, ...n };
   const mine = "SELECT value FROM json_each(?1)";
@@ -259,20 +259,17 @@ async function lock(env: Env, actor: Actor, accountId: string, typed: string, em
   const holder = (col: string) => `(SELECT account_id FROM identities h WHERE h.email = ${col} AND h.account_id <> ?2)`;
   const onAll = (sql: string, ...more: unknown[]) => env.DB.prepare(sql).bind(JSON.stringify(all), ...more);
   const onAccount = (sql: string) => env.DB.prepare(sql).bind(accountId);
-  await guardedBatch(env, [
+  await asAdmin(env, actor, [
     guard(
       env,
       `EXISTS (SELECT 1 FROM accounts WHERE id = ?1 AND deleting_at IS NULL)
        AND NOT EXISTS (SELECT 1 FROM key_resets WHERE account_id = ?1)
        AND (SELECT COUNT(*) FROM identities WHERE account_id = ?1) = json_array_length(?2)
        AND NOT EXISTS (SELECT 1 FROM identities WHERE account_id = ?1 AND email NOT IN (SELECT value FROM json_each(?2)))
-       AND (?3 = 1 OR EXISTS (SELECT 1 FROM admins WHERE email = ?4))
-       AND (EXISTS (SELECT 1 FROM identities WHERE account_id = ?1 AND email = ?5)
-            OR (json_array_length(?2) = 0 AND EXISTS (SELECT 1 FROM accounts WHERE id = ?1 AND name = ?5)))`,
+       AND (EXISTS (SELECT 1 FROM identities WHERE account_id = ?1 AND email = ?3)
+            OR (json_array_length(?2) = 0 AND EXISTS (SELECT 1 FROM accounts WHERE id = ?1 AND name = ?3)))`,
       accountId,
       list,
-      boot.has(actor.email) ? 1 : 0,
-      actor.email,
       typed,
     ),
     // nobody took one of the earlier addresses since the look above

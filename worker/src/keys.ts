@@ -1,3 +1,5 @@
+import { asAdmin } from "./admins";
+import type { UserCtx } from "./auth";
 import type { DeviceCtx } from "./auth";
 import { fingerprint } from "./enroll";
 import { hardwareMissing, hwSalt } from "./hardware";
@@ -297,7 +299,7 @@ export async function acceptKeyVerifier(req: Request, env: Env, actorEmail: stri
  * pending proposal, so the holders propose again. Without `force` this only works for a verifier that came from votes or an
  * owner's accept (verifier_source set); a verifier set when the key was created, or by a 0.10 Worker, needs `force: true`.
  */
-export async function resetKeyVerifier(req: Request, env: Env, actorEmail: string, accountId: string, kid: string): Promise<Response> {
+export async function resetKeyVerifier(req: Request, env: Env, actor: UserCtx, accountId: string, kid: string): Promise<Response> {
   parseUlid(accountId);
   parseUlid(kid, "invalid_key_id");
   const body = await readJson(req, 1024).catch(() => ({}) as Record<string, unknown>);
@@ -307,13 +309,13 @@ export async function resetKeyVerifier(req: Request, env: Env, actorEmail: strin
     .first<{ h: string | null; src: string | null }>();
   if (!k) throw new HttpError(404, "key_not_found");
   if (k.h !== null && k.src === null && !force) throw new HttpError(409, "verifier_from_creation");
-  await env.DB.batch([
+  await asAdmin(env, actor, [
     // copies computers registered by proving the value that is now called wrong
     env.DB.prepare("DELETE FROM device_keys WHERE key_id = ?1 AND proof_hash = (SELECT verifier_hash FROM account_keys WHERE key_id = ?1 AND account_id = ?2)").bind(kid, accountId),
     env.DB.prepare("UPDATE account_keys SET verifier_hash = NULL, verifier_source = NULL WHERE key_id = ?1 AND account_id = ?2").bind(kid, accountId),
     keepSigns(env, kid),
     env.DB.prepare("DELETE FROM key_verifier_votes WHERE key_id = ?1").bind(kid),
-    auditStmt(env, actorEmail, "key.verifier_reset", kid, { account: accountId, forced: force && k.src === null && k.h !== null }),
+    auditStmt(env, actor.email, "key.verifier_reset", kid, { account: accountId, forced: force && k.src === null && k.h !== null }),
   ]);
   return json({ ok: true });
 }

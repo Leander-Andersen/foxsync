@@ -417,14 +417,20 @@ export async function removeFromList(req: Request, env: Env, actor: UserCtx): Pr
     const there = await readList(cfg);
     const remove = asked_.filter((e) => there.has(e));
     if (remove.length) {
-      // still an administrator? What is written after the call only records what happened at Cloudflare.
-      await asAdmin(env, actor, []);
-      await changeList(cfg, "remove", remove.map((e) => there.get(e)!));
+      // still an administrator, and what is about to be removed is written down; what follows the call records it
+      const at = Date.now();
+      await asAdmin(env, actor, [auditStmt(env, actor.email, "access_list.remove", null, { addresses: remove })]);
+      try {
+        await changeList(cfg, "remove", remove.map((e) => there.get(e)!));
+      } catch (e) {
+        // nothing was removed: the line would say otherwise
+        await env.DB.prepare("DELETE FROM audit_log WHERE action = 'access_list.remove' AND actor_email = ?1 AND at >= ?2").bind(actor.email, at).run();
+        throw e;
+      }
       await env.DB.batch([
         ...disownStmts(env, remove),
         env.DB.prepare("DELETE FROM access_list_removals WHERE email IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(remove)),
         env.DB.prepare("UPDATE invite_state SET list_used = ?1 WHERE id = 1").bind(there.size - remove.length),
-        auditStmt(env, actor.email, "access_list.remove", null, { addresses: remove }),
       ]);
     }
     return json({ ok: true, removed: remove.length });

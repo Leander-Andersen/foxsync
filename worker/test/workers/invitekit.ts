@@ -30,7 +30,7 @@ export const cf = {
   /** runs while a change is under way at Cloudflare */
   during: null as null | (() => Promise<unknown>),
 };
-const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+export const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(String(input));
   expect(url.origin).toBe("https://api.cloudflare.com");
   expect(url.pathname.startsWith(`/client/v4/accounts/${ACCOUNT}/gateway/lists/${LIST}`)).toBe(true);
