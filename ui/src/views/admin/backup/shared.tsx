@@ -3,8 +3,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { BackupChange, Confirm, PendingChange, Preview, Rules, Saved } from "../../../adminapi/backup";
 import { ApiError } from "../../../backend";
-import { quotaBytes } from "../../../errors";
-import { localTime, plural } from "../../../format";
+import { bytes, localTime, plural } from "../../../format";
 import { remote, toast, useAsync } from "../../../store";
 import { ErrorBox, HoldButton, Spinner, holdFocus } from "../../../ui";
 import { Refusal, refusalOf, type Refused } from "../refusal";
@@ -120,7 +119,7 @@ export function Review({ change, onSave, label, alwaysHold, keeps, testid = "rev
           <ul>
             {lost.map((x) => (
               <li key={x.id} class="wrapany">
-                {x.name} of {x.owner}: {plural(x.versions, "version")}, {quotaBytes(x.bytes)}
+                {x.name} of {x.owner}: {plural(x.versions, "version")}, {bytes(x.bytes)}
               </li>
             ))}
           </ul>
