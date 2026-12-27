@@ -69,9 +69,12 @@ const save = (page) => page.getByRole("button", { name: "Save", exact: true });
 const testButton = (page) => page.getByRole("button", { name: "Send a test mail to me" });
 
 if (PART === "nokey") {
-  await step("without SETTINGS_KEY: the command for the owner, and the form is off", async () => {
+  await step("without SETTINGS_KEY: the steps to set it (the command for a terminal among them), and the form is off", async () => {
     const page = await open(1280);
-    await page.getByTestId("mail-no-key").getByText("npx wrangler secret put SETTINGS_KEY").waitFor();
+    const box = page.getByTestId("mail-no-key");
+    await box.getByRole("button", { name: "Make a key" }).waitFor();
+    await box.getByText("With a terminal instead").click();
+    await box.getByText("npx wrangler secret put SETTINGS_KEY").waitFor();
     expect(await field(page, "Server").isDisabled(), "the server field can be typed in");
     expect(await save(page).isDisabled(), "Save can be pressed");
     await shot(page, "no-secret");

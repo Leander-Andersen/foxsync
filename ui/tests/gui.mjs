@@ -863,7 +863,7 @@ await step("admins: the bootstrap admin is marked and cannot be removed; add gra
   await grace.getByRole("link", { name: "Admin", exact: true }).click();
   await grace.getByRole("heading", { name: "Accounts", level: 1 }).waitFor();
   await grace.evaluate(() => (location.hash = "#/"));
-  await grace.getByRole("heading", { name: "Request access", level: 1 }).waitFor();
+  await grace.getByRole("heading", { name: "Make your account", level: 1 }).waitFor(); // an administrator has nobody to ask
   return true;
 });
 await step("remove grace (confirm dialog): the Admin section is gone for her", async () => {
