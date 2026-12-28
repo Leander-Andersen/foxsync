@@ -3,6 +3,7 @@
 #   bash agent/scripts/release.sh <version> [--skip-ui] [--no-installers] [--upload | --upload-local <persist-dir>]
 #
 # 1. make ui + make cross with -X main.version=<version> (static linux amd64/arm64/armv7 and windows amd64 binaries)
+#    --linux-only: the manifest, installers.json and the upload list name no Windows file and no MSI (section 107).
 # 2. writes dist/agent/manifest.json  {"version","files":{"foxsync-linux-<arch>":{"sha256","size"},"foxsync-windows-amd64.exe":{...},"foxsyncw-windows-amd64.exe":{...}},"published_at"}
 # 3. signs the exact manifest bytes with the owner's ed25519 key ($FOXSYNC_SIGNING_KEY, default
 #    ~/.config/foxsync-release/signing.pem; refused when group/other can read it) -> manifest.json.sig
@@ -40,13 +41,14 @@ BUCKET="${FOXSYNC_BUCKET:-foxsync-blobs}"
 export PATH="$HOME/.local/go/bin:$PATH"
 
 VERSION="${1:-}"; [ $# -gt 0 ] && shift
-MODE=print; LOCAL=""; SKIPUI=0; INSTALLERS=1; PRINTMIN=0; MINFLAG="${MIN_VERSION:-}"
+MODE=print; LOCAL=""; SKIPUI=0; LINUXONLY=0; INSTALLERS=1; PRINTMIN=0; MINFLAG="${MIN_VERSION:-}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --upload) MODE=remote ;;
     --upload-local) MODE=local; LOCAL="${2:?--upload-local needs a directory}"; shift ;;
     --skip-ui) SKIPUI=1 ;;
     --no-installers) INSTALLERS=0 ;;
+    --linux-only) LINUXONLY=1 ;;   # no Windows programs, no MSI: Windows computers stay on their release (section 107)
     --min-version) MINFLAG="${2:?--min-version needs a version or none}"; shift ;;
     --print-min-version) PRINTMIN=1 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
@@ -54,7 +56,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 die() { echo "release: $*" >&2; exit 1; }
-printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' || die "usage: release.sh <version, e.g. 0.3.0> [--skip-ui] [--upload | --upload-local <dir>]"
+printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' || die "usage: release.sh <version, e.g. 0.3.0> [--skip-ui] [--linux-only] [--upload | --upload-local <dir>]"
 VRE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
 { [ "$INSTALLERS" = 1 ] || [ "$MODE" != remote ]; } || die "--no-installers is for tests: a release that is uploaded has its installers"
 { [ -z "$MINFLAG" ] || [ "$MINFLAG" = none ] || printf '%s' "$MINFLAG" | grep -Eq "$VRE"; } || die "bad --min-version / MIN_VERSION"
@@ -95,7 +97,8 @@ command -v go >/dev/null || die "go not found"
 # before an hour of building: the installers can be made of this version, with the tools that are here
 if [ "$INSTALLERS" = 1 ]; then
   python3 -I "$REPO/packaging/versions.py" "$VERSION" >/dev/null || die "no installers for version $VERSION"
-  for t in wixl msibuild msiinfo msiextract dpkg-deb; do command -v "$t" >/dev/null || die "$t is missing (apt install wixl msitools dpkg)"; done
+  TOOLS=dpkg-deb; [ "$LINUXONLY" = 1 ] || TOOLS="wixl msibuild msiinfo msiextract $TOOLS"
+  for t in $TOOLS; do command -v "$t" >/dev/null || die "$t is missing (apt install wixl msitools dpkg)"; done
 fi
 # one time for everything in the release, from the commit, so that the same commit gives the same files
 if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then SOURCE_DATE_EPOCH="$(git -C "$REPO" log -1 --format=%ct 2>/dev/null || true)"; fi
@@ -123,7 +126,8 @@ for arch in amd64 arm64 armv7; do
   FILES="${FILES:+$FILES,}\"$f\":{\"sha256\":\"$sha\",\"size\":$size}"
 done
 # the two Windows programs (DESIGN section 52): the console one and foxsyncw.exe (linked -H windowsgui, no console window)
-for f in foxsync-windows-amd64.exe foxsyncw-windows-amd64.exe; do
+WINFILES="foxsync-windows-amd64.exe foxsyncw-windows-amd64.exe"; [ "$LINUXONLY" != 1 ] || WINFILES=""
+for f in $WINFILES; do
 cp "$AGENT/bin/$f" "$OUT/$VERSION/$f"
 sha="$(sha256sum "$OUT/$VERSION/$f" | cut -d' ' -f1)"
 size="$(stat -c %s "$OUT/$VERSION/$f")"
@@ -138,7 +142,7 @@ openssl pkeyutl -verify -rawin -pubin -inkey "$PUB" -in "$OUT/manifest.json" -si
 rm -f "$OUT/manifest.sig.bin"
 bash "$H/linux-manifest.sh" "$OUT" "$KEY" "$PUB"   # what 0.10.x agents are served (they refuse the Windows file names)
 echo "built and signed $VERSION (signature verified against $PUB; floor ${MIN_VERSION:-none})"
-if [ "$INSTALLERS" = 1 ]; then bash "$H/installers.sh" "$OUT/$VERSION" "$VERSION" "$KEY" "$PUB" || die "no installers, no release"; fi
+if [ "$INSTALLERS" = 1 ]; then LINUX_ONLY="$LINUXONLY" bash "$H/installers.sh" "$OUT/$VERSION" "$VERSION" "$KEY" "$PUB" || die "no installers, no release"; fi
 # the server policy, signed with the same key; the file next to the policy is what the Worker bundles and serves
 # the policy the committed signature covers: the policy file as of the last commit that touched the .sig
 PREVPOL=""
@@ -157,9 +161,10 @@ put() { # key file content-type
 }
 CMDS="$(
   for arch in amd64 arm64 armv7; do put "agent/$VERSION/foxsync-linux-$arch" "$OUT/$VERSION/foxsync-linux-$arch" application/octet-stream; done
-  for f in foxsync-windows-amd64.exe foxsyncw-windows-amd64.exe; do put "agent/$VERSION/$f" "$OUT/$VERSION/$f" application/octet-stream; done
+  for f in $WINFILES; do put "agent/$VERSION/$f" "$OUT/$VERSION/$f" application/octet-stream; done
   if [ "$INSTALLERS" = 1 ]; then
-    for f in "foxsync-$VERSION.msi" "foxsync_${VERSION}_amd64.deb" "foxsync_${VERSION}_arm64.deb" "foxsync_${VERSION}_armhf.deb"; do
+    MSIFILE="foxsync-$VERSION.msi"; [ "$LINUXONLY" != 1 ] || MSIFILE=""
+    for f in $MSIFILE "foxsync_${VERSION}_amd64.deb" "foxsync_${VERSION}_arm64.deb" "foxsync_${VERSION}_armhf.deb"; do
       put "agent/$VERSION/$f" "$OUT/$VERSION/$f" application/octet-stream
     done
     put "agent/$VERSION/installers.json.sig" "$OUT/$VERSION/installers.json.sig" text/plain

@@ -184,7 +184,7 @@ export async function overview(env: Env, accountId: string, full: boolean, agent
     .bind(accountId),
     env.DB.prepare(
     `SELECT id, name, pubkey, created_at, last_seen_at, last_sync_at, revoked_at, agent_version, agent_version_at, keys_reported_at,
-            EXISTS (SELECT 1 FROM hardware_blocks b WHERE b.device_id = devices.id) AS blocked, ${HEALTH_COLUMNS} FROM devices
+            EXISTS (SELECT 1 FROM hardware_blocks b WHERE b.device_id = devices.id) AS blocked, agent_os, ${HEALTH_COLUMNS} FROM devices
       WHERE account_id = ?1 ${full ? "" : "AND revoked_at IS NULL"} ORDER BY created_at DESC LIMIT 500`,
   )
     .bind(accountId),
@@ -217,7 +217,7 @@ export async function overview(env: Env, accountId: string, full: boolean, agent
   const profs = profs0.filter((p) => !hidden.has(p.id));
   const heads = ((rHeads?.results ?? []) as { profile_id: string; layer: string; head: string; created_at: number | null; size: number | null; updated_at: number; device_id: string | null; device_name: string | null }[]).filter((h) => !hidden.has(h.profile_id));
   const counts = ((rCounts?.results ?? []) as { profile_id: string; layer: string; n: number }[]).filter((c) => !hidden.has(c.profile_id));
-  const devs = (rDevs?.results ?? []) as { id: string; name: string; pubkey: string; created_at: number; last_seen_at: number | null; last_sync_at: number | null; revoked_at: number | null; agent_version: string | null; agent_version_at: number | null; keys_reported_at: number | null; blocked: number; health: string | null; health_at: number | null; health_version: string | null }[];
+  const devs = (rDevs?.results ?? []) as { id: string; name: string; pubkey: string; created_at: number; last_seen_at: number | null; last_sync_at: number | null; revoked_at: number | null; agent_version: string | null; agent_version_at: number | null; keys_reported_at: number | null; blocked: number; health: string | null; health_at: number | null; health_version: string | null; agent_os: string | null }[];
   const dkeys = (rDkeys?.results ?? []) as { device_id: string; key_id: string }[];
   const vars = ((rVars?.results ?? []) as Record<string, any>[]).filter((v) => !hidden.has(v.profile_id as string));
   const akeys = (rAkeys?.results ?? []) as { key_id: string }[];
@@ -286,9 +286,12 @@ export async function overview(env: Env, accountId: string, full: boolean, agent
     | undefined;
   // the minimum agent version for uploads on this account's channel (DESIGN section 58); a computer below it is shown as too old
   let commitFloor: string | null = null;
+  let windowsFloor: string | null = null;
   let legacyServed: string | null = null; // what a computer that reports no version is served as its update
   try {
-    commitFloor = (await effectiveTarget(env, acc?.update_channel === "main" || acc?.update_channel === "beta" ? acc.update_channel : null)).commit_floor;
+    const ch = acc?.update_channel === "main" || acc?.update_channel === "beta" ? acc.update_channel : null;
+    commitFloor = (await effectiveTarget(env, ch)).commit_floor;
+    windowsFloor = (await effectiveTarget(env, ch, "windows")).commit_floor;
     // a computer that reports no version sends no channel header: it is served the server's channel
     legacyServed = (await resolveLatest(env, "foxsync-agent/0", null)).target?.version ?? null;
   } catch {
@@ -339,7 +342,8 @@ export async function overview(env: Env, accountId: string, full: boolean, agent
         agent_version_at: d.agent_version_at,
         blocked: d.blocked === 1,
         health: healthOf(d),
-        too_old_to_sync: d.revoked_at === null && agentTooOld(d.agent_version, commitFloor, legacyServed),
+        // a computer whose system is not known yet is held to the lower of the two: never told to update wrongly
+        too_old_to_sync: d.revoked_at === null && (d.agent_os === "windows" ? [windowsFloor] : d.agent_os === "linux" ? [commitFloor] : [commitFloor, windowsFloor]).every((f) => agentTooOld(d.agent_version, f, legacyServed)),
         key_ids,
         has_wrapped_key: key_ids.length > 0,
         // null: it never said which keys it holds (an older program, or 0 after accounts were merged)

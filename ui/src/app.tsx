@@ -6,6 +6,7 @@ import { PageHead, Banner, ErrorBox, IconAlert, IconDevices, IconFolder, IconFox
 import { backend, isLocal, local, remote, refresh, setSession, startPolling, useAsync, useOverview, useRoute } from "./store";
 import { familyName, OPEN_APP } from "./format";
 import type { LocalStatus, Session, UiConfig } from "./types";
+import { LinuxOnlyVersions } from "./linuxonly";
 import { Account } from "./views/Account";
 import { Admin } from "./views/admin/index";
 import { SignupPanel, SignupScreen } from "./views/Signup";
@@ -26,7 +27,11 @@ import { ConnectTo } from "./views/ConnectTo";
 
 export function App({ config }: { config: UiConfig }) {
   if (config.mode === "local") return <LocalGate config={config} />;
-  return <RemoteGate config={config} />;
+  return (
+    <LinuxOnlyVersions.Provider value={config.linux_only ?? []}>
+      <RemoteGate config={config} />
+    </LinuxOnlyVersions.Provider>
+  );
 }
 
 /** Web mode: ask who is signed in first. No account -> sign-up; disabled -> notice; admins always get the admin section. */
@@ -260,6 +265,11 @@ function Shell({ config, status, session, noAccount, reloadSession, onAgain }: {
                   {config.main && config.beta && config.beta !== config.main && " · "}
                   {config.beta && config.beta !== config.main && <>Test v{config.beta}</>}
                 </>
+              )}
+              {config.windows && !config.locked && (config.windows.main !== config.main || config.windows.beta !== config.beta) && (
+                <div class="muted small" data-testid="windows-line">
+                  Windows: v{(config.server_channel === "beta" ? config.windows.beta : config.windows.main) ?? "none"}
+                </div>
               )}
               {config.server_channel && (
                 <div class="muted small" data-testid="server-channel-line">

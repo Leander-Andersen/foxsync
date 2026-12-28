@@ -13,10 +13,12 @@ export interface UpdateTargetState {
   /** the lock (null = none) */
   stored: { version: string; rollback: boolean } | null;
   default_version: string | null;
-  available: { version: string; plain: boolean; min_version: string | null; published_at: string | null }[];
+  available: { version: string; plain: boolean; windows?: boolean; min_version: string | null; published_at: string | null }[];
   /** computers a change of the server channel reaches (absent on an older server) */
   devices_following?: number;
-  devices_by_version: { version: string | null; count: number }[];
+  devices_by_version: { version: string | null; os?: string | null; count: number }[];
+  /** what Windows computers get (a release may have no Windows programs); absent on an older server */
+  windows?: { version: string | null; channels: { main: string | null; beta: string | null }; commit_floor: { main: string | null; beta: string | null }; lock_without_windows: boolean };
   /** the minimum agent version for syncing changes (DESIGN section 58); absent on an older server */
   commit_floor?: { main: string | null; beta: string | null; main_default: string | null; main_chosen: string | null; main_options: string[] };
 }

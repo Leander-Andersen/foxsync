@@ -1,3 +1,4 @@
+import { LinuxOnly } from "../linuxonly";
 import { useState } from "preact/hooks";
 import { remote, toast, useAsync } from "../store";
 import type { UpdateTargetState } from "../adminapi/devices";
@@ -11,7 +12,10 @@ type Choice = "main" | "beta" | "lock";
 const KIND = { main: "finished versions", beta: "test versions" } as const;
 
 /** How many computers run a version that passes `test`; `unknown` is what an unreported version counts as. */
-const count = (d: UpdateTargetState, test: (v: string) => boolean, unknown = false) => d.devices_by_version.reduce((n, c) => n + ((c.version ? test(c.version) : unknown) ? c.count : 0), 0);
+type Row = UpdateTargetState["devices_by_version"][number];
+const count = (d: UpdateTargetState, test: (v: string, c: Row) => boolean, unknown = false) => d.devices_by_version.reduce((n, c) => n + ((c.version ? test(c.version, c) : unknown) ? c.count : 0), 0);
+/** what this computer is given: Windows computers may get another version than Linux ones */
+const targetOf = (d: UpdateTargetState, c: Row) => (c.os === "windows" && d.windows ? d.windows.version : d.target.version);
 const total = (d: UpdateTargetState) => d.devices_by_version.reduce((n, c) => n + c.count, 0);
 const run = (n: number) => `${n} ${n === 1 ? "runs" : "run"}`;
 
@@ -50,7 +54,10 @@ export function UpdateControl() {
                       <td class="mono" data-label="Version">
                         {v.version}
                       </td>
-                      <td data-label="Kind">{v.plain ? "finished" : "test"}</td>
+                      <td data-label="Kind">
+                        {v.plain ? "finished" : "test"}
+                        {v.windows === false && ", Linux only"}
+                      </td>
                       <td class="mono" data-label="Oldest to go back to">
                         {v.min_version ?? <span class="muted">none</span>}
                       </td>
@@ -74,7 +81,7 @@ export function UpdateControl() {
 function Everybody({ d, onChange }: { d: UpdateTargetState; onChange: () => void }) {
   const locked = d.target.source === "set";
   const now = d.target.version;
-  const have = now ? count(d, (v) => v === now) : 0;
+  const have = now ? count(d, (v, c) => v === targetOf(d, c)) : 0;
   const n = total(d);
   const own = n - (d.devices_following ?? n);
   return (
@@ -97,6 +104,11 @@ function Everybody({ d, onChange }: { d: UpdateTargetState; onChange: () => void
         {now && <span data-testid="have-it">{`${have} of ${plural(n, "computer")} ${have === 1 ? "has" : "have"} it.`}</span>}
       </p>
       {!locked && own > 0 && <p class="muted small">{`${plural(own, "computer")} follow${own === 1 ? "s" : ""} a setting of the account instead (set on the person's page).`}</p>}
+      {d.windows && d.windows.version !== now && (
+        <Banner level={d.windows.lock_without_windows ? "warn" : "info"} title={`Windows computers stay on ${d.windows.version ?? "what they have"}`}>
+          <span data-testid="windows-stays">{now} has no Windows programs: it is for Linux only.</span>
+        </Banner>
+      )}
       {d.target.stale && <Banner level="warn" title="The version that everybody was to stay on is no longer on the server">Computers get {KIND[d.server_channel]} instead.</Banner>}
       <div>
         <button class="btn primary" onClick={onChange} data-testid="update-change">
@@ -224,6 +236,7 @@ function ChangeDialog({ d, onClose, onDone }: { d: UpdateTargetState; onClose: (
                 {d.available.map((v) => (
                   <option key={v.version} value={v.version}>
                     {v.version} {v.plain ? "(finished)" : "(test)"}
+                    {v.windows === false && " Linux only"}
                   </option>
                 ))}
               </select>
@@ -338,9 +351,11 @@ function FloorDialog(p: { d: UpdateTargetState; current: string | null; next: st
 
 function ByVersion({ d }: { d: UpdateTargetState }) {
   const target = d.target.source === "set" ? d.target.version : null;
-  const note = (v: string | null) => {
-    if (!v || !d.target.version || v === d.target.version) return "";
-    if (compareVersions(v, d.target.version) < 0) return "not updated yet";
+  const note = (c: Row) => {
+    const v = c.version;
+    const to = targetOf(d, c);
+    if (!v || !to || v === to) return "";
+    if (compareVersions(v, to) < 0) return "not updated yet";
     if (!target) return "newer than what everybody gets";
     return d.target.rollback ? "newer than the chosen version, goes back to it" : "newer than the chosen version, stays as it is";
   };
@@ -352,9 +367,11 @@ function ByVersion({ d }: { d: UpdateTargetState }) {
       <div data-testid="by-version">
         {d.devices_by_version.length === 0 && <span class="muted">No computers yet.</span>}
         {d.devices_by_version.map((c) => (
-          <div key={c.version ?? "?"}>
-            <span class="mono">{c.version ?? "unknown (older than 0.11)"}</span>: {c.count}
-            {note(c.version) && <span class="muted small"> ({note(c.version)})</span>}
+          <div key={(c.version ?? "?") + (c.os ?? "")}>
+            <span class="mono">{c.version ?? "unknown (older than 0.11)"}</span>
+            {c.os === "windows" && " (Windows)"}
+            <LinuxOnly v={c.version} />: {c.count}
+            {note(c) && <span class="muted small"> ({note(c)})</span>}
           </div>
         ))}
       </div>

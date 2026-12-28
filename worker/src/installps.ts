@@ -125,6 +125,7 @@ $Ed25519 = @'
 
 function Get-Bytes($url) {
   $wc = New-Object System.Net.WebClient
+  $wc.Headers.Add('User-Agent', 'foxsync-install (windows)')   # the server answers with a release that has Windows programs
   try { return $wc.DownloadData($url) } finally { $wc.Dispose() }
 }
 

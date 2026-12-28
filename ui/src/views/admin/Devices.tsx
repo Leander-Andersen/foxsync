@@ -1,3 +1,4 @@
+import { LinuxOnly } from "../../linuxonly";
 import { useState } from "preact/hooks";
 import type { AdminDevice, AdminDeviceList, DeviceQuery } from "../../adminapi/devices";
 import { plural } from "../../format";
@@ -147,7 +148,7 @@ export function Devices() {
                     </a>
                   </td>
                   <td data-label="Person">{d.account.name || "none"}</td>
-                  <td data-label="Version">{d.agent_version ? <span class="mono">{d.agent_version}</span> : <span class="muted">unknown</span>}</td>
+                  <td data-label="Version">{d.agent_version ? <span class="mono">{d.agent_version}</span> : <span class="muted">unknown</span>}<LinuxOnly v={d.agent_version} /></td>
                   <td data-label="Last seen">
                     <Time ms={d.last_seen_at} />
                   </td>

@@ -202,11 +202,16 @@ async function serveApp(c: { req: Request; env: Env; url: URL }): Promise<Respon
   if (rest === "") return Response.redirect(`${c.url.origin}/app/`, 308);
   if (rest === "/ui-config.json") {
     // what the computers are given (sidebar): the main and beta versions, or the administrator's lock
-    let rel: { main: string | null; beta: string | null; locked: string | null; server_channel?: string } = { main: null, beta: null, locked: null };
+    let rel: { main: string | null; beta: string | null; locked: string | null; server_channel?: string; windows?: { main: string | null; beta: string | null }; linux_only?: string[] } = { main: null, beta: null, locked: null };
     try {
       await ensureSchema(c.env);
       const t = await T.effectiveTarget(c.env);
       rel = { main: t.main_version, beta: t.beta_version, server_channel: t.server_channel, locked: t.source === "set" ? t.version : null };
+      const linuxOnly = (await T.availableVersions(c.env)).versions.filter((v) => !v.windows).map((v) => v.version);
+      if (linuxOnly.length) {
+        const w = await T.effectiveTarget(c.env, null, "windows");
+        rel = { ...rel, linux_only: linuxOnly, windows: { main: w.main_version, beta: w.beta_version } };
+      }
     } catch {
       /* no D1: the sidebar shows the published release only */
     }
@@ -277,7 +282,7 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
   if (r.scope === "device") dev = await authDevice(req, env, ctx);
   const res = await r.handler({ req, env, url, p, dev, ctx, user: null as unknown as UserCtx, acc: null as unknown as AccountInfo });
   // every device response says which version the administrator wants this computer to run (DESIGN section 49)
-  return r.scope === "device" ? T.withTargetHeaders(env, res, undefined, T.deviceChannel(dev.updateChannel, req.headers.get("user-agent")), true) : res;
+  return r.scope === "device" ? T.withTargetHeaders(env, res, undefined, T.deviceChannel(dev.updateChannel, req.headers.get("user-agent")), true, T.systemOf(req.headers.get("user-agent"))) : res;
 }
 
 function finish(res: Response, isApi: boolean, pathname = ""): Response {
