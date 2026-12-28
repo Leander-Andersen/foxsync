@@ -901,6 +901,24 @@ async function sizesOf(env: Env, profileIds: string[]): Promise<Map<string, numb
   return new Map(results.map((r) => [r.id, r.n]));
 }
 
+export async function groupStorage(env: Env, rawId: string): Promise<Response> {
+  const id = parseUlid(rawId);
+  if (!(await env.DB.prepare("SELECT 1 AS x FROM backup_groups WHERE id = ?1").bind(id).first())) throw new HttpError(404, "group_not_found");
+  // whole accounts: the running counter, no sum. Single profiles of other accounts: summed, for this page only.
+  const accounts = await env.DB.prepare("SELECT id, name, used_bytes AS bytes FROM accounts WHERE backup_group_id = ?1 AND deleting_at IS NULL ORDER BY used_bytes DESC, id LIMIT 200")
+    .bind(id)
+    .all<{ id: string; name: string; bytes: number }>();
+  const profiles = await env.DB.prepare(
+    `SELECT p.id AS id, p.name AS name, a.id AS account_id, a.name AS account_name FROM backup_group_profiles m
+       JOIN profiles p ON p.id = m.profile_id JOIN accounts a ON a.id = p.account_id
+      WHERE m.group_id = ?1 AND p.deleted_at IS NULL AND a.deleting_at IS NULL AND a.backup_group_id IS NOT ?1 ORDER BY p.id LIMIT 200`,
+  )
+    .bind(id)
+    .all<{ id: string; name: string; account_id: string; account_name: string }>();
+  const sizes = await sizesOf(env, profiles.results.map((p) => p.id));
+  return json({ accounts: accounts.results, profiles: profiles.results.map((p) => ({ ...p, bytes: sizes.get(p.id) ?? 0 })) });
+}
+
 export async function listProfiles(env: Env, url: URL): Promise<Response> {
   const sort = url.searchParams.get("sort") ?? "name";
   const keys: Record<string, string> = {

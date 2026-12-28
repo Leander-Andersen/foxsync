@@ -267,6 +267,7 @@ const CASES: Record<string, Case[]> = {
   [`PUT ${A}/diag`]: [async () => ({ path: "diag", json: { on: ++seq % 2 === 0 } })],
   [`PUT ${A}/retention`]: [retention],
   [`POST ${A}/accounts/:id/cleanup`]: [async () => ({ path: `accounts/${(await person()).id}/cleanup`, json: {} })],
+  [`POST /api/admin/accounts/:id/cleanup`]: [async () => ({ path: `accounts/${(await person()).id}/cleanup`, json: {} })],
   [`POST ${A}/backup/groups`]: [async () => ({ path: "backup/groups", json: newGroup() })],
   [`PUT ${A}/backup/groups/:id`]: [
     async () => {

@@ -3,10 +3,16 @@
 import * as G from "../backupGroups";
 import * as R from "../retentionAdmin";
 import * as T from "../target";
+import { readJson } from "../util";
 import { A, type Add, type Ctx } from "./types";
 
 export function register(add: Add): void {
-  add("POST", `${A}/accounts/:id/cleanup`, "admin", (c) => R.cleanupAccount(c.env, c.user.email, c.p.id!));
+  // the body may name one profile of the account: {profile_id}
+  const profileOf = async (req: Request): Promise<string | null> => {
+    const p = (await readJson(req).catch(() => ({}) as Record<string, unknown>)).profile_id;
+    return typeof p === "string" ? p : null;
+  };
+  add("POST", `${A}/accounts/:id/cleanup`, "admin", async (c) => R.cleanupAccount(c.env, c.user.email, c.p.id!, await profileOf(c.req)));
   add("GET", `${A}/retention`, "admin", (c) => R.getRetention(c.env));
   add("PUT", `${A}/retention`, "admin", (c) => R.putRetention(c.req, c.env, c.user.email));
   add("POST", `${A}/retention/preview`, "admin", (c) => R.previewRetention(c.req, c.env));
@@ -43,6 +49,12 @@ export function register(add: Add): void {
   add("GET", `${A}/backup/profiles/:id`, "admin", web(profile));
   add("GET", "/api/admin/backup/profiles/:id", "device", computer(profile));
   const changes: (c: Ctx, actor: string) => Promise<Response> = (c) => G.listChanges(c.env);
+  const storage: (c: Ctx, actor: string) => Promise<Response> = (c) => R.getAccountStorage(c.env, c.p.id!);
+  add("GET", `${A}/accounts/:id/storage`, "admin", web(storage));
+  add("GET", "/api/admin/accounts/:id/storage", "device", computer(storage));
+  add("POST", "/api/admin/accounts/:id/cleanup", "device", computer(async (c, actor) => R.cleanupAccount(c.env, actor, c.p.id!, await profileOf(c.req))));
+  const groupStorage: (c: Ctx, actor: string) => Promise<Response> = (c) => G.groupStorage(c.env, c.p.id!);
+  add("GET", `${A}/backup/groups/:id/storage`, "admin", web(groupStorage));
   add("GET", `${A}/backup/changes`, "admin", web(changes));
   add("GET", "/api/admin/backup/changes", "device", computer(changes));
   const cancel: (c: Ctx, actor: string) => Promise<Response> = (c, actor) => G.cancelChange(c.req, c.env, actor, c.p.id!);

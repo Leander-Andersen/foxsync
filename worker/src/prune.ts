@@ -1,7 +1,7 @@
 import { REV_SQL, foldAndDelete, recountProfiles } from "./fold";
 import { HttpError, step } from "./util";
 import { NEWER_RULES_MESSAGE, newerRules, parseWaits, waitStmt, type Wait } from "./waiting";
-import { planAccount, type ModelEvent, type ModelSnap, type Plan } from "./retention";
+import { partBytes, planAccount, type ModelEvent, type ModelSnap, type Plan } from "./retention";
 import { SETTINGS_STMTS, parseSettings, settingsStmts, type Loaded } from "./retentionConfig";
 import { ALL_OFF, limitFor, rulesFor, unreadable, type Settings } from "./retentionSettings";
 
@@ -219,10 +219,38 @@ export async function pruneSnapshots(env: Env, now: number, accountId: string | 
  * Prune one account now (the admin's "run cleanup now"), with the split between the two steps. While a change waits it
  * cleans by the old rule, like the nightly run, and says until when (`waiting_until`, `held`).
  */
-export async function pruneAccount(env: Env, accountId: string): Promise<PruneResult & { waiting_until: number | null; held: number }> {
+export async function pruneAccount(env: Env, accountId: string, profileId: string | null = null): Promise<PruneResult & { waiting_until: number | null; held: number }> {
   const l = await loadAccount(env, accountId, Date.now());
   if (l.newer) throw new HttpError(409, "newer_rules");
-  const { plan, held, until } = planNow(l.data, l.settings, accountId, l.meta.get(accountId)?.frozen ?? false, l.waits);
+  const now = planNow(l.data, l.settings, accountId, l.meta.get(accountId)?.frozen ?? false, l.waits);
+  let { plan, held } = now;
+  const { until } = now;
+  if (profileId !== null) {
+    // one profile: only its own share of the same plan, so never more than the nightly run would delete
+    const mine = new Set(l.data.snaps.filter((s) => s.profile_id === profileId).map((s) => s.id));
+    plan = { ...plan, retentionRemove: plan.retentionRemove.filter((id) => mine.has(id)), limitRemove: plan.limitRemove.filter((id) => mine.has(id)) };
+    const today = planned(planOne(l.data, l.settings, accountId, l.meta.get(accountId)?.frozen ?? false));
+    held = today.filter((id) => mine.has(id)).length - planned(plan).length;
+  }
   const r = await apply(env, l.data, plan, l.rev);
   return { ...r, waiting_until: until, held };
+}
+
+/**
+ * For the storage pages: the account's bytes per profile and layer, `freeable` being what "Clean up now" would delete
+ * (the same plan). One account's rows, read only for the page that asks.
+ */
+export async function accountStorage(env: Env, accountId: string) {
+  const l = await loadAccount(env, accountId, Date.now());
+  const frozen = l.meta.get(accountId)?.frozen ?? false;
+  const { plan, held, until } = planNow(l.data, l.settings, accountId, frozen, l.waits);
+  const remove = new Set(l.newer ? [] : planned(plan));
+  return {
+    used_bytes: l.data.used_bytes,
+    limit_bytes: limitFor(l.settings, accountId).limit,
+    parts: partBytes(l.data.snaps, l.data.events, remove),
+    versions: l.data.snaps.map((s) => ({ profile_id: s.profile_id, remove: remove.has(s.id) })),
+    waiting_until: held > 0 ? until : null,
+    newer_rules: l.newer,
+  };
 }
