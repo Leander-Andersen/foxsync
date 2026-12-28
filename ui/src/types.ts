@@ -667,3 +667,18 @@ export interface PurgeTrashResult {
   bytes: number;
   note?: string;
 }
+
+export interface OwnDeletion {
+  allowed: boolean;
+  /** allowed, but no code can be mailed */
+  no_mail?: boolean;
+  /** not allowed: how to reach whoever is responsible, if said */
+  contact?: string;
+  /** one of these is typed to confirm */
+  emails?: string[];
+  refused?: "bootstrap_admin" | "last_admin" | "start_over_running" | "own_account" | null;
+  devices?: number;
+  profiles?: number;
+  versions?: number;
+  bytes?: number;
+}

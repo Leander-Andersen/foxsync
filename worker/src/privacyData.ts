@@ -39,7 +39,7 @@ const ACCOUNT_DELETION = "Deleting the account";
 export const ROWS: Row[] = [
   {
     id: "account", what: "Your email address, the name of your account, when you first and last signed in, and the number your sign-in service gives you",
-    why: "To know who may use the account", basis: "contract", where: DB, keep: "As long as the account", who: YOU_ADMIN, sealed: "No", gone: ACCOUNT_DELETION,
+    why: "To know who may use the account", basis: "contract", where: DB, keep: "As long as the account, earlier addresses of it included", who: YOU_ADMIN, sealed: "No", gone: ACCOUNT_DELETION + " (yourself where the server allows it, or an administrator)",
     tables: ["accounts", "identities", "admins"],
   },
   {
@@ -61,7 +61,7 @@ export const ROWS: Row[] = [
   {
     id: "computers", what: "Each computer you connect: its name, public key, operating system, foxsync version, when it was last seen and last synced",
     why: "To sync with your computers and to show them to you", basis: "contract", where: DB,
-    keep: "As long as the account, also after the computer is removed", who: YOU_ADMIN, sealed: "No", gone: ACCOUNT_DELETION, tables: ["devices"],
+    keep: "While connected, and 90 days after removal (a blocked computer: as long as it is blocked)", who: YOU_ADMIN, sealed: "No", gone: "The nightly clean-up, or deleting the account", tables: ["devices"],
   },
   {
     id: "pairing", what: "Connecting a computer: its name, a short code, the country the request came from and a keyed fingerprint of the IP address (not the address itself)",
@@ -105,6 +105,11 @@ export const ROWS: Row[] = [
     tables: ["device_hardware", "hardware_blocks", "hardware_block_parts", "hardware_exceptions", "hardware_refusals"],
   },
   {
+    id: "selfcode", what: "A one-time code mailed to you before you delete your own account: a keyed fingerprint of it, when it was asked for and how often it was tried",
+    why: "So that nobody else can delete your account from a browser you left signed in", basis: "contract", where: DB, keep: "A day at most", who: "Nobody", sealed: "Yes",
+    gone: "The nightly clean-up, or deleting the account", tables: ["self_delete_codes"],
+  },
+  {
     id: "usage", what: "How much storage your account uses, per day, and how many versions were saved today", why: "Storage limits and graphs", basis: "interest",
     where: DB, keep: "Daily figures 400 days; the daily counter 2 days", who: YOU_ADMIN, sealed: "No", gone: "The nightly clean-up, deleting the account",
     tables: ["usage_daily", "commit_counts"],
@@ -116,8 +121,8 @@ export const ROWS: Row[] = [
   },
   {
     id: "audit", what: "A log of changes: who did what and when (email address of the person or the computer's id)", why: "Security: to see who changed what", basis: "interest",
-    where: DB, keep: "No time limit. When an account is deleted its lines stay, without the person", who: "The administrators", sealed: "No",
-    gone: "Deleting the account removes the person from the lines", tables: ["audit_log"],
+    where: DB, keep: "12 months. When an account is deleted its lines stay until then, without the person", who: "The administrators", sealed: "No",
+    gone: "The nightly clean-up; deleting the account removes the person from the lines", tables: ["audit_log"],
   },
   {
     id: "deletions", what: "That an account was deleted: counts, times and the administrator", why: "To finish a deletion and to show it happened", basis: "legal", where: DB,
@@ -125,8 +130,8 @@ export const ROWS: Row[] = [
   },
   {
     id: "health", what: "What a computer's own check found: fixed codes (for example 'background sync is not running') and since when. No text, names or addresses",
-    why: "To tell you when foxsync on a computer does not work", basis: "contract", where: DB, keep: "The latest report only", who: YOU_ADMIN, sealed: "No",
-    gone: ACCOUNT_DELETION, tables: ["devices"],
+    why: "To tell you when foxsync on a computer does not work", basis: "contract", where: DB, keep: "The latest report only; goes with the computer", who: YOU_ADMIN, sealed: "No",
+    gone: "With the removed computer, or deleting the account", tables: ["devices"],
   },
   {
     id: "diagnostics", what: "Diagnostics, only if you say yes: what failed or was slow, with versions, system, browser, counts and durations from fixed lists. No file names, addresses or texts",
@@ -145,7 +150,7 @@ export const ROWS: Row[] = [
 /** Who else receives something. */
 export const OUTSIDE: [string, string][] = [
   ["Cloudflare", "Runs the server: computing, database and file storage (the last two with EU jurisdiction), the sign-in in front of the website (Cloudflare Access, which sets its own cookie and keeps its own sign-in records) and the login list. It sees every request, with the IP address."],
-  ["The mail server or smtp2go the administrator chose", "Only if invitations are sent by mail: the invited address, the inviting administrator's address, the website's address, the end date and the 'Who to ask' text."],
+  ["The mail server or smtp2go the administrator chose", "Only if the server sends mail. An invitation: the invited address, the inviting administrator's address, the website's address, the end date and the 'Who to ask' text. A code to delete one's own account: the person's address and the code."],
 ];
 
 /** What stays on a person's own computer and in their browser. */

@@ -36,7 +36,7 @@ export type DeletionStep = "profiles" | "blobs" | "audit" | "rest" | "sweep";
  * A new table needs its step here and in the functions below, and a row in the test's seed.
  */
 export const TABLES: Record<string, { step: "lock" | "profiles" | "blobs" | "audit" | "rest" | "end" | "keep"; refs?: string[]; names?: string[]; at?: string; why: string }> = {
-  accounts: { step: "end", refs: ["primary_key_id"], why: "the account row itself, last" },
+  accounts: { step: "end", refs: ["primary_key_id", "former_accounts", "former_computers", "former_addresses"], why: "the account row itself, last" },
   identities: { step: "lock", refs: ["email", "account_id"], why: "addresses of the account" },
   access_tokens: { step: "lock", refs: ["device_id"], why: "logins of its computers" },
   refresh_tokens: { step: "lock", refs: ["device_id"], why: "logins of its computers" },
@@ -68,6 +68,7 @@ export const TABLES: Record<string, { step: "lock" | "profiles" | "blobs" | "aud
   key_verifier_votes: { step: "lock", refs: ["key_id", "device_id"], why: "proposals for its keys" },
   key_endorsements: { step: "lock", refs: ["account_id", "key_id", "endorsed_by", "created_by_device"], why: "endorsements of its keys" },
   key_signs: { step: "lock", refs: ["key_id", "device_id"], why: "which computer used which key" },
+  self_delete_codes: { step: "rest", refs: ["account_id"], why: "a code that was mailed to confirm the deletion" },
   account_retention: { step: "rest", refs: ["account_id"], names: ["updated_by"], at: "updated_at", why: "its backup rules; in others, updated_by is replaced" },
   backup_group_profiles: { step: "rest", refs: ["profile_id"], why: "group membership of its profiles" },
   // `accounts` is a number; ids are inside entries and old
@@ -119,6 +120,15 @@ interface Job {
 
 type Refusal = "own_account" | "bootstrap_admin" | "last_admin" | "start_over_running";
 
+// loaded when used: the node tests read this file through jobs.ts, and the mail client needs the Workers runtime
+const controller = async (env: Env) => (await import("./privacy")).controller(env);
+const mailReady = async (env: Env) => (await import("./inviteMail")).mailReady(env);
+const codes = () => import("./deleteCode");
+
+/** The server setting that lets people delete their own account (design section 117). Off unless it is '1'. */
+const SELF_ON = "EXISTS (SELECT 1 FROM server_settings WHERE key = 'self_delete' AND value = '1')";
+const selfAllowed = async (env: Env) => (await env.DB.prepare(`SELECT ${SELF_ON} AS x`).first<{ x: number }>())?.x === 1;
+
 interface Target {
   name: string;
   deletion: string | null;
@@ -143,9 +153,12 @@ async function formerAddresses(env: Env, accountId: string): Promise<string[]> {
   const { results } = await env.DB.prepare(
     `WITH RECURSIVE m (id) AS (
        SELECT ?2
+       UNION SELECT j.value FROM accounts o, json_each(o.former_accounts) j WHERE o.id = ?2
        UNION SELECT json_extract(a.detail, '$.source') FROM audit_log a JOIN m ON a.target = m.id
         WHERE a.action = 'account.merge' AND json_extract(a.detail, '$.source') IS NOT NULL),
      had (e) AS (
+       SELECT j.value FROM accounts o, json_each(o.former_addresses) j WHERE o.id = ?2
+       UNION
        SELECT json_extract(detail, '$.email') FROM audit_log
         WHERE action IN ('identity.attach', 'identity.detach') AND target ${mine} AND json_valid(detail)
        UNION SELECT j.value FROM audit_log a, json_each(json_array(a.target, CASE WHEN a.action = '${accepted}' THEN a.actor_email END)) j
@@ -161,7 +174,7 @@ async function formerAddresses(env: Env, accountId: string): Promise<string[]> {
   return results.map((r) => r.e);
 }
 
-async function target(env: Env, actor: Actor, accountId: string): Promise<Target> {
+async function target(env: Env, actor: Actor, accountId: string, self = false): Promise<Target> {
   const [a, i, j, r, ad] = await env.DB.batch([
     env.DB.prepare("SELECT name FROM accounts WHERE id = ?1").bind(accountId),
     env.DB.prepare("SELECT email FROM identities WHERE account_id = ?1 ORDER BY created_at, email").bind(accountId),
@@ -177,10 +190,12 @@ async function target(env: Env, actor: Actor, accountId: string): Promise<Target
   const all = [...emails, ...former];
   const others = [...boot, ...(ad!.results as { email: string }[]).map((x) => x.email)].filter((e) => !all.includes(e));
   let refused: Refusal | null = null;
-  if (all.includes(actor.email)) refused = "own_account";
+  if (!self && all.includes(actor.email)) refused = "own_account";
   else if (emails.some((e) => boot.has(e))) refused = "bootstrap_admin";
   // nobody would be left, or the one asking is not an administrator any more
-  else if (!others.includes(actor.email)) refused = "last_admin";
+  else if (!self && !others.includes(actor.email)) refused = "last_admin";
+  // the only administrator may not leave
+  else if (self && !others.length && (ad!.results as { email: string }[]).some((x) => all.includes(x.email))) refused = "last_admin";
   else if (r!.results.length) refused = "start_over_running";
   return { name: acc.name, deletion: (j!.results[0] as { id: string } | undefined)?.id ?? null, emails, former, refused };
 }
@@ -223,17 +238,54 @@ export async function deletionPreview(env: Env, actor: Actor, raw: string): Prom
 
 /** POST /app/api/admin/accounts/:id/delete {confirm} -> 202 {deletion_id}. A second call returns the same id. */
 export async function deleteAccount(req: Request, env: Env, actor: Actor, raw: string): Promise<Response> {
-  const id = parseUlid(raw);
+  return requestDeletion(req, env, actor, parseUlid(raw), false);
+}
+
+/** The setting, for the Admin page and the CLI. `mail`: a code can be mailed, without which nobody can delete themselves. */
+export async function selfDeletionSetting(env: Env): Promise<Response> {
+  return json({ allowed: await selfAllowed(env), mail: await mailReady(env) });
+}
+
+/** GET /app/api/account/deletion: what the person's own Settings page shows. */
+export async function selfDeletionInfo(env: Env, actor: Actor, accountId: string): Promise<Response> {
+  if (!(await selfAllowed(env))) return json({ allowed: false, contact: (await controller(env)).contact });
+  const t = await target(env, actor, accountId, true);
+  const n = await sizes(env, accountId);
+  if (!(await mailReady(env))) return json({ allowed: true, no_mail: true, contact: (await controller(env)).contact });
+  return json({ allowed: true, emails: t.emails, refused: t.refused, devices: n.devices, profiles: n.profiles, versions: n.versions, bytes: n.bytes });
+}
+
+/** POST /app/api/account/delete-code: mails the signed-in person the code that deleting asks for. */
+export async function sendDeletionCode(env: Env, actor: Actor, accountId: string): Promise<Response> {
+  if (!(await selfAllowed(env))) throw new HttpError(403, "self_delete_off");
+  const t = await target(env, actor, accountId, true);
+  if (t.refused) throw new HttpError(409, t.refused);
+  await (await codes()).mailCode(env, accountId, actor.email);
+  return json({ ok: true });
+}
+
+/**
+ * POST /app/api/account/delete {confirm, code}: the person deletes their own account, on the website only, where the setting
+ * allows it. The same deletion as an administrator's. The account is the signed-in person's: no id is taken.
+ */
+export async function deleteOwnAccount(req: Request, env: Env, actor: Actor, accountId: string): Promise<Response> {
+  if (!(await selfAllowed(env))) throw new HttpError(403, "self_delete_off");
+  return requestDeletion(req, env, actor, accountId, true);
+}
+
+async function requestDeletion(req: Request, env: Env, actor: Actor, id: string, self: boolean): Promise<Response> {
   const body = await readJson(req);
   const confirm = body.confirm;
   if (typeof confirm !== "string" || confirm.length > 254) throw new HttpError(400, "invalid_confirm");
-  const t = await target(env, actor, id);
+  const t = await target(env, actor, id, self);
   if (t.deletion) return json({ deletion_id: t.deletion }, 202);
   if (t.refused) throw new HttpError(409, t.refused);
   // names in the same Unicode form, however the keyboard or an old client wrote them; nothing typed confirms nothing
   const plain = (v: string) => v.normalize("NFC").trim();
   const typed = t.emails.length ? confirm.trim().toLowerCase() : plain(confirm);
   if (!typed || (t.emails.length ? !t.emails.includes(typed) : typed !== plain(t.name))) throw new HttpError(409, "confirm_mismatch");
+  // one's own: the mailed code, looked at last so that a mistyped address does not use it up
+  if (self) await (await codes()).useCode(env, id, body.code);
   // what foxsync put on a login list that is not connected any more: its note goes with the person, so it is said now
   const old = await env.DB.prepare(
     `SELECT max(list_name) AS list_name, json_group_array(email) AS addresses FROM access_list_parked
@@ -243,7 +295,7 @@ export async function deleteAccount(req: Request, env: Env, actor: Actor, raw: s
     .all<{ list_name: string | null; addresses: string }>();
   const by_hand = old.results.map((r) => ({ list_name: r.list_name, addresses: JSON.parse(r.addresses) as string[] }));
   try {
-    const deletion_id = await lock(env, actor, id, t.emails.length ? typed : t.name, t.emails, t.former);
+    const deletion_id = await lock(env, actor, id, t.emails.length ? typed : t.name, t.emails, t.former, self);
     return json({ deletion_id, ...(by_hand.length ? { remove_by_hand: by_hand } : {}) }, 202);
   } catch (e) {
     // a second click won, or something changed since the look above
@@ -259,13 +311,15 @@ export async function deleteAccount(req: Request, env: Env, actor: Actor, raw: s
  * at once, and a computer connected with the old recovery key can make the same key id the new account's first one.
  * `typed`: the address typed, or for an account without one its name as stored.
  */
-async function lock(env: Env, actor: Actor, accountId: string, typed: string, emails: string[], former: string[]): Promise<string> {
+async function lock(env: Env, actor: Actor, accountId: string, typed: string, emails: string[], former: string[], self = false): Promise<string> {
   const now = Date.now();
   const id = ulid(now);
   const all = [...emails, ...former];
   const list = JSON.stringify(emails);
   const n = await sizes(env, accountId);
   const counts = { emails: all.length, ...n };
+  // a person deleting themselves is never written down by address, not even for the minutes the deletion takes
+  const by = self ? `deleted:${id}` : actor.label;
   const mine = "SELECT value FROM json_each(?1)";
   const computers = "SELECT id FROM devices WHERE account_id = ?1";
   const keys = "SELECT key_id FROM account_keys WHERE account_id = ?1";
@@ -274,7 +328,21 @@ async function lock(env: Env, actor: Actor, accountId: string, typed: string, em
   const holder = (col: string) => `(SELECT account_id FROM identities h WHERE h.email = ${col} AND h.account_id <> ?2)`;
   const onAll = (sql: string, ...more: unknown[]) => env.DB.prepare(sql).bind(JSON.stringify(all), ...more);
   const onAccount = (sql: string) => env.DB.prepare(sql).bind(accountId);
-  await asAdmin(env, actor, [
+  // one's own: the setting is still on and, for an administrator, another one is left. Otherwise: still an administrator
+  const write = self
+    ? async (stmts: D1PreparedStatement[]) =>
+        guardedBatch(env, [
+          guard(
+            env,
+            `${SELF_ON} AND (?2 = 1 OR NOT EXISTS (SELECT 1 FROM admins WHERE email IN (SELECT value FROM json_each(?1)))
+              OR EXISTS (SELECT 1 FROM admins WHERE email NOT IN (SELECT value FROM json_each(?1))))`,
+            JSON.stringify(all),
+            [...bootstrapAdmins(env)].some((e) => !all.includes(e)) ? 1 : 0,
+          ),
+          ...stmts,
+        ])
+    : (stmts: D1PreparedStatement[]) => asAdmin(env, actor, stmts);
+  await write([
     guard(
       env,
       `EXISTS (SELECT 1 FROM accounts WHERE id = ?1 AND deleting_at IS NULL)
@@ -301,7 +369,7 @@ async function lock(env: Env, actor: Actor, accountId: string, typed: string, em
       `INSERT INTO account_deletions (id, account_id, step, state, emails, ids, counts, requested_by, requested_at, not_before)
        VALUES (?1, ?2, 'profiles', 'running', ?3, json_object('accounts', json_array(?2), 'devices', json('[]'), 'profiles', json('[]'),
          'keys', (SELECT json_group_array(key_id) FROM account_keys WHERE account_id = ?2)), ?4, ?5, ?6, ?7)`,
-    ).bind(id, accountId, JSON.stringify(all), JSON.stringify(counts), actor.label, now, now + SWEEP_AFTER_MS),
+    ).bind(id, accountId, JSON.stringify(all), JSON.stringify(counts), by, now, now + SWEEP_AFTER_MS),
     // the files, listed before anything can take their rows away: the deletion is done only when each is dealt with
     onAccount("INSERT OR IGNORE INTO key_reset_blobs (account_id, blob_id) SELECT account_id, blob_id FROM blob_owners WHERE account_id = ?1"),
     // only what foxsync put on the login list itself, and only this person's addresses
@@ -344,7 +412,7 @@ async function lock(env: Env, actor: Actor, accountId: string, typed: string, em
     onAll(`DELETE FROM admins WHERE email IN (${mine})`),
     onAll(`DELETE FROM signup_requests WHERE email IN (${mine})`),
     onAccount("DELETE FROM identities WHERE account_id = ?1"),
-    auditStmt(env, actor.label, "account.delete", id, { devices: n.devices, profiles: n.profiles, bytes: n.bytes }),
+    auditStmt(env, by, "account.delete", id, { devices: n.devices, profiles: n.profiles, bytes: n.bytes, ...(self ? { by_person: true } : {}) }),
   ]);
   return id;
 }
@@ -401,8 +469,8 @@ const spent = (r: Run) => r.budget.steps <= 0 || Date.now() >= r.until;
 async function gatherIds(r: Run): Promise<void> {
   const { env, ids } = r;
   const acc = r.job.account_id;
-  const [d, p, k, m] = await env.DB.batch([
-    env.DB.prepare("SELECT id FROM devices WHERE account_id = ?1").bind(acc),
+  const [d, p, k, m, f] = await env.DB.batch([
+    env.DB.prepare("SELECT id FROM devices WHERE account_id = ?1 UNION SELECT j.value FROM accounts a, json_each(a.former_computers) j WHERE a.id = ?1").bind(acc),
     env.DB.prepare("SELECT id FROM profiles WHERE account_id = ?1 UNION SELECT id FROM removed_profiles WHERE account_id = ?1").bind(acc),
     env.DB.prepare("SELECT key_id AS id FROM account_keys WHERE account_id = ?1").bind(acc),
     env.DB.prepare(
@@ -412,12 +480,13 @@ async function gatherIds(r: Run): Promise<void> {
           WHERE a.action = 'account.merge' AND json_extract(a.detail, '$.source') IS NOT NULL)
        SELECT id FROM m`,
     ).bind(JSON.stringify([acc, ...ids.accounts])),
+    env.DB.prepare("SELECT j.value AS id FROM accounts a, json_each(a.former_accounts) j WHERE a.id = ?1").bind(acc),
   ]);
   const add = (have: string[], rows: unknown[]) => [...new Set([...have, ...(rows as { id: string }[]).map((x) => x.id)])];
   ids.devices = add(ids.devices, d!.results);
   ids.profiles = add(ids.profiles, p!.results);
   ids.keys = add(ids.keys, k!.results);
-  ids.accounts = add(ids.accounts, m!.results);
+  ids.accounts = add(ids.accounts, [...m!.results, ...f!.results]);
   // What belongs to another account by now (a Worker from before 0.13 can merge an account that is being deleted) is not
   // this job's any more.
   const [md, mp] = await env.DB.batch<{ id: string }>([
@@ -587,7 +656,7 @@ async function removeRows(r: Run): Promise<void> {
     AND NOT EXISTS (SELECT 1 FROM removed_profiles x WHERE x.id = profile_id AND x.account_id <> ?2)`;
   const byAccount = [
     "account_retention", "usage_daily", "commit_counts", "account_keys", "key_endorsements", "key_resets", "key_reset_blobs",
-    "removed_profiles", "identities", "enrollments", "invites", "hardware_refusals",
+    "removed_profiles", "identities", "enrollments", "invites", "hardware_refusals", "self_delete_codes",
   ].map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE account_id = ?1`).bind(acc));
   const by = (tables: string[], where: string, values: string) => tables.map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE ${where}`).bind(values, acc));
   // backup changes (DESIGN section 97) hold ids inside JSON, and the account's name where the change was about it
@@ -806,3 +875,20 @@ export async function runDeletion(env: Env, raw: string): Promise<Response> {
   await advanceDeletion(env, id, Date.now() + PAGE_MS, { steps: PAGE_STEPS });
   return json(await status(env, id));
 }
+
+/** The server setting itself, for administrators. */
+export async function setSelfDeletion(req: Request, env: Env, actor: Actor): Promise<Response> {
+  const { allowed } = await readJson(req);
+  if (typeof allowed !== "boolean") throw new HttpError(400, "invalid_allowed");
+  if (allowed && !(await mailReady(env))) throw new HttpError(409, "mail_not_set_up");
+  await asAdmin(env, actor, [
+    env.DB.prepare(
+      "INSERT INTO server_settings (key, value, updated_at, updated_by) VALUES ('self_delete', ?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = ?1, updated_at = ?2, updated_by = ?3",
+    ).bind(allowed ? "1" : "0", Date.now(), actor.label),
+    auditStmt(env, actor.label, "account.self_delete", null, { allowed }),
+  ]);
+  return selfDeletionSetting(env);
+}
+
+/** After the answer to a person who deleted their own account: nobody is left to drive it from a page. */
+export const startDeletion = (env: Env, id: string) => advanceDeletion(env, id, Date.now() + PAGE_MS, { steps: PAGE_STEPS });

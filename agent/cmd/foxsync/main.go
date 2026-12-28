@@ -203,6 +203,8 @@ usage: foxsync <command> [flags]
                                       0 everything fine, 1 warnings only, 2 something is wrong
   privacy [read]                      what the server stores about you; "read" says you have read it
   export [--out <file>]               save everything the server holds about your account
+  account delete                      delete your account: opens the website, where you sign in (if the server
+                                      allows it; nothing is deleted from here)
   diagnostics [off|errors|detailed|show]
                                       whether your account sends diagnostics (which step failed, how often; never
                                       names, paths or messages); show: the last events exactly as they were sent
@@ -324,6 +326,8 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return diagUpdated(st, rest, cmdUpdate(ctx, st, rest, out, errw))
 	case "privacy":
 		return cmdPrivacy(ctx, st, rest, out)
+	case "account":
+		return cmdAccount(ctx, st, rest, out)
 	case "export":
 		return cmdExport(ctx, st, rest, out)
 	case "diagnostics":

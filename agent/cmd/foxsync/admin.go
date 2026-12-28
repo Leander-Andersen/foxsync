@@ -22,7 +22,7 @@ type adminCommand struct {
 	run  func(ctx context.Context, e *engine.Engine, args []string, out io.Writer) error
 }
 
-var adminCommands = slices.Concat(accountAdminCommands, auditAdminCommands, backupAdminCommands, deviceAdminCommands, inviteAdminCommands, installerAdminCommands, diagAdminCommands)
+var adminCommands = slices.Concat(accountAdminCommands, auditAdminCommands, backupAdminCommands, deviceAdminCommands, inviteAdminCommands, installerAdminCommands, diagAdminCommands, privacyAdminCommands)
 
 // generalUsage is the help of foxsync itself.
 func generalUsage() string {
