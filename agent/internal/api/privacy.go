@@ -47,3 +47,25 @@ func (c *Client) Export(ctx context.Context) ([]byte, error) {
 	}
 	return data, nil
 }
+
+// OwnDeletionAllowed says whether people may delete their own account on this server's website (DESIGN section 117).
+func (c *Client) OwnDeletionAllowed(ctx context.Context) (bool, error) {
+	var r struct {
+		Allowed bool `json:"allowed"`
+	}
+	_, err := c.jsonCall(ctx, "GET", "/api/account/deletion", nil, &r, 200)
+	return r.Allowed, err
+}
+
+// SelfDeletion reads (set == nil) or sets the server setting; administrators' computers only.
+func (c *Client) SelfDeletion(ctx context.Context, set *bool) (bool, error) {
+	var r struct {
+		Allowed bool `json:"allowed"`
+	}
+	method, body := "GET", any(nil)
+	if set != nil {
+		method, body = "PUT", map[string]bool{"allowed": *set}
+	}
+	_, err := c.jsonCall(ctx, method, "/api/admin/self-delete", body, &r, 200)
+	return r.Allowed, err
+}

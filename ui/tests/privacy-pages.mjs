@@ -26,6 +26,7 @@ function findChromium() {
   const d = fs.readdirSync(base).filter((x) => /^chromium_headless_shell-\d+$/.test(x)).sort((a, b) => parseInt(b.split("-")[1]) - parseInt(a.split("-")[1]))[0];
   return path.join(base, d, "chrome-headless-shell-linux64", "chrome-headless-shell");
 }
+const PHASE = E.GUI_PHASE ?? "";
 const browser = await chromium.launch({ executablePath: findChromium() });
 const errors = [];
 async function open(url, opts = {}) {
@@ -52,6 +53,26 @@ const fits = async (p) => {
   await p.setViewportSize({ width: 1280, height: 800 });
   if (over > 0) throw new Error("wider than a phone by " + over);
 };
+
+if (PHASE === "delete") {
+  const p = await open(REMOTE + "#/settings");
+  await step("Settings: the person deletes their own account by typing their address and holding", async () => {
+    const box = p.getByTestId("own-delete");
+    await box.waitFor();
+    const hold = box.getByRole("button", { name: "Hold to delete your account" });
+    if (!(await hold.isDisabled())) throw new Error("not locked before the address is typed");
+    await box.getByRole("textbox").fill("dev@localhost");
+    await box.scrollIntoViewIfNeeded();
+    await pictures(p, "delete");
+    await hold.hover();
+    await p.mouse.down();
+    await p.waitForTimeout(3600);
+    await p.mouse.up();
+    await p.getByText(/Your account is being deleted|Ask for an account|Request access/).first().waitFor();
+  });
+  await browser.close();
+  process.exit(fail ? 1 : 0);
+}
 
 // a session address is traded for a one-time code first (launch.mjs)
 const local = await open(await launch(LOCAL));
@@ -100,6 +121,18 @@ await step("Settings: my data comes down as a file", async () => {
   if (data.computers.length !== 2) throw new Error("computers " + data.computers.length);
   await card.scrollIntoViewIfNeeded();
   await pictures(web, "settings");
+});
+await step("deleting one's own account is off until Admin says so", async () => {
+  await web.getByTestId("own-delete-off").waitFor();
+  await go(web, "#/admin/privacy");
+  const box = web.getByTestId("self-delete-setting").getByRole("checkbox");
+  if (await box.isChecked()) throw new Error("on by itself");
+  await box.check();
+  await web.waitForFunction(() => !document.querySelector('[data-testid="self-delete-setting"] input').disabled);
+  await pictures(web, "admin-self-delete");
+  await go(web, "#/settings");
+  // the configured administrator is told why not
+  await web.getByTestId("own-delete-refused").waitFor();
 });
 await step("local app: the same banner, and I have read it ends it on both", async () => {
   await local.getByTestId("privacy-notice").getByRole("button", { name: "I have read it" }).waitFor();

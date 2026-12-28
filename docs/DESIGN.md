@@ -121,3 +121,4 @@ free number, its own file and a line here.
 - 113: [Privacy](design/113-privacy.md)
 - 114: [Repair and Remove with the Linux package](design/114-repair-on-linux.md)
 - 116: [Zoom and site permissions of Chrome-family profiles](design/116-zoom-and-site-permissions.md)
+- 117: [Time limits, and deleting one's own account](design/117-time-limits-self-delete.md)

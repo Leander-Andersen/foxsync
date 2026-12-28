@@ -47,4 +47,19 @@ check "cli: the file has this computer" bash -c "grep -q '\"computers\"' $SCR/mi
 check "cli: only the person can read it" test "$(stat -c %a $SCR/mine.json)" = 600
 $FS export --out $SCR/mine.json > /dev/null 2>&1
 check "cli: never writes over a file" test $? -ne 0
+# deleting one's own account (design section 117): switched on above, and never from a computer
+$FS admin self-delete > $SCR/sd.txt
+check "cli: the administrator sees the setting" grep -q "is on" $SCR/sd.txt
+FOXSYNC_NO_BROWSER=1 $FS account delete > $SCR/del.txt
+check "cli: sends the person to the website" bash -c "grep -q '/app/#/settings' $SCR/del.txt && grep -q 'Nothing has been deleted' $SCR/del.txt"
+$FS sync > $SCR/sync2.txt 2>&1
+check "cli: the account is still there" test $? -eq 0
+# the person is not the configured administrator any more: they may delete themselves
+bash "$H/e2e-worker.sh" stop >/dev/null
+FOXSYNC_E2E_EXTRA_VARS="--var BOOTSTRAP_ADMINS:boss@example.org" bash "$H/e2e-worker.sh" resume >/dev/null || bad "restart"
+GUI_PHASE=delete GUI_LOCAL_URL=$LOCAL_URL GUI_REMOTE_URL=$SERVER/app/ GUI_SERVER=$SERVER GUI_SHOTS=${FOXSYNC_E2E_DIR}/shots node "$UI/tests/privacy-pages.mjs"
+rc=$?
+[ $rc -eq 0 ] && ok "own deletion" || bad "own deletion"
+$FS sync > $SCR/sync3.txt 2>&1
+check "the computer of the deleted account is out" test $? -ne 0
 finish

@@ -1,4 +1,5 @@
 import { pruneOldReleases } from "./agent";
+import { pruneAudit, pruneComputers } from "./retire";
 import { foldAndDelete, recountProfiles } from "./fold";
 import { pruneSnapshots } from "./prune";
 import { purgeDue } from "./purge";
@@ -345,6 +346,8 @@ export async function cleanupAuth(env: Env, now: number): Promise<void> {
 /** The daily jobs. Each stands alone and is safe to repeat, so a failing one does not hold back the rest (a count of 0 then). */
 export async function runCron(env: Env, now = Date.now()): Promise<GcStats> {
   await step("cleanupAuth", () => cleanupAuth(env, now), undefined);
+  await step("pruneComputers", () => pruneComputers(env, now), 0);
+  await step("pruneAudit", () => pruneAudit(env, now), 0);
   const snapshotsConverted = await step("convertLegacySnapshots", () => convertLegacySnapshots(env), 0);
   // start overs and removals that were interrupted, then the profiles deleted 30 days ago (DESIGN section 93)
   await step("resumeStartOvers", () => resumeStartOvers(env), undefined);

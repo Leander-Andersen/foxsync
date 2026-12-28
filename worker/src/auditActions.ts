@@ -21,6 +21,7 @@ export const ACTIONS = {
   "account.merge": { area: "accounts", label: "Accounts merged" },
   "account.quota": { area: "accounts", label: "Storage limit changed" },
   "account.rename": { area: "accounts", label: "Account renamed" },
+  "account.self_delete": { area: "accounts", label: "Deleting one's own account switched on or off" },
   "account.update_channel": { area: "accounts", label: "Account's update channel changed" },
   "access_list.add": { area: "accounts", label: "Added to the login list" },
   "access_list.remove": { area: "accounts", label: "Removed from the login list" },

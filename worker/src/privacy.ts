@@ -77,6 +77,10 @@ export const PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri
 
 export async function page(env: Env): Promise<Response> {
   const c = await controller(env);
+  const self = (await env.DB.prepare("SELECT value FROM server_settings WHERE key = 'self_delete'").first<{ value: string }>())?.value === "1";
+  const erase = self
+    ? "and delete your account and its data yourself (Settings on the website, \"Your data\"), or ask the contact above or an administrator to do it"
+    : "and have your account and its data deleted: ask the contact above or an administrator";
   const who = isSet(c)
     ? `<p><strong>${esc(c.name)}</strong>${c.address ? "<br>" + lines(c.address) : ""}${c.country ? "<br>" + esc(c.country) : ""}<br>Contact: ${esc(c.contact)}</p>`
     : "<p><strong>Not filled in yet.</strong> The administrator of this server has not said who is responsible for it. Ask whoever gave you access.</p>";
@@ -97,7 +101,7 @@ export async function page(env: Env): Promise<Response> {
 <p>foxsync keeps your browsers in step between your computers. What you sync is <strong>encrypted on your computers</strong>; the server cannot read it. It does see some things about you and your computers: this page lists all of them.</p>
 <div class="who"><h2 style="margin-top:.4rem">Who is responsible</h2>${who}</div>
 <h2>Your rights</h2>
-<p>You can see and download what the server holds about you (Settings, "Your data", or <code>foxsync export</code>), have wrong things corrected, and have your account and its data deleted: ask the contact above or an administrator. You can object to what rests on a legitimate interest, ask for a limit on its use, and take back a consent at any time without anything else changing. You can also complain to the data protection authority where you live.</p>
+<p>You can see and download what the server holds about you (Settings, "Your data", or <code>foxsync export</code>), have wrong things corrected, ${erase}. You can object to what rests on a legitimate interest, ask for a limit on its use, and take back a consent at any time without anything else changing. You can also complain to the data protection authority where you live.</p>
 <p>Diagnostics is the only optional collection. It is off until you say yes, and you switch it off in the same place (Settings, or <code>foxsync diagnostics off</code>).</p>
 <h2>Server logs</h2>
 <p>${esc(requestLogText(env.REQUEST_LOGS))}</p>
@@ -130,6 +134,8 @@ export async function exportData(env: Env, accountId: string): Promise<Response>
   const profiles = "(SELECT id FROM profiles WHERE account_id = ?1)";
   const own = await all(`SELECT email FROM identities WHERE account_id = ?1`);
   const mine = new Set(own.map((r) => r.email as string));
+  // earlier addresses and removed computers noted on the account are the person's too (design section 117)
+  for (const r of await all("SELECT j.value AS email FROM accounts a, json_each(a.former_addresses) j WHERE a.id = ?1")) mine.add(r.email as string);
   const mineLower = new Set([...mine].map((m) => m.toLowerCase()));
   /** does a log line's detail name somebody else: an address, or an id (26 characters) that is not one's own? */
   const othersIn = (detail: unknown) =>
@@ -164,10 +170,13 @@ export async function exportData(env: Env, accountId: string): Promise<Response>
       WHERE actor_email IN ${mails} OR target = ?1 OR target IN ${mails} OR target IN ${computers} OR target IN ${profiles}
          OR actor_email IN (SELECT 'device:' || id FROM devices WHERE account_id = ?1)
          OR actor_email IN (SELECT 'device:' || email FROM identities WHERE account_id = ?1)
+         OR target IN (SELECT j.value FROM accounts a, json_each(a.former_computers) j WHERE a.id = ?1)
+         OR actor_email IN (SELECT 'device:' || j.value FROM accounts a, json_each(a.former_computers) j WHERE a.id = ?1)
       ORDER BY at`,
   );
   const ownThings = new Set<unknown>([accountId, ...mine]);
   for (const r of await all("SELECT id FROM devices WHERE account_id = ?1")) ownThings.add(r.id);
+  for (const r of await all("SELECT j.value AS id FROM accounts a, json_each(a.former_computers) j WHERE a.id = ?1")) ownThings.add(r.id);
   for (const r of await all("SELECT id FROM profiles WHERE account_id = ?1")) ownThings.add(r.id);
   const ownActors = new Set<unknown>([...mine, ...[...ownThings].map((t) => "device:" + String(t))]);
   data.log = log.map((l) => {

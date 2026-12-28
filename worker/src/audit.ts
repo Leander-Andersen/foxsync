@@ -48,6 +48,9 @@ function aboutAccounts(accounts: string): string {
     `actor_email IN (SELECT email FROM identities WHERE account_id IN (${accounts}))`,
     `actor_email IN (SELECT 'device:' || email FROM identities WHERE account_id IN (${accounts}))`,
     `actor_email IN (SELECT 'device:' || id FROM devices WHERE account_id IN (${accounts}))`,
+    // computers whose rows are gone (design section 117)
+    of("SELECT j.value FROM accounts a, json_each(a.former_computers) j WHERE a.id"),
+    `actor_email IN (SELECT 'device:' || j.value FROM accounts a, json_each(a.former_computers) j WHERE a.id IN (${accounts}))`,
   ].join(" OR ");
 }
 
@@ -190,7 +193,8 @@ async function namesOf(env: Env, rows: Row[]) {
   return (r: Row) => {
     const t = r.target ? (byId.get(r.target) ?? byEmail.get(r.target)) : undefined;
     return {
-      target_name: t?.name ?? null,
+      // a computer whose row is gone
+      target_name: t?.name ?? (r.action.startsWith("device.") && r.target && ULID_RE.test(r.target) ? "a removed computer" : null),
       target_account_id: t?.account_id ?? null,
       target_account_name: t?.account_name ?? null,
       actor_name: r.actor_email.startsWith("device:") ? (byId.get(r.actor_email.slice(7))?.name ?? null) : null,

@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"foxsync/internal/api"
+	"foxsync/internal/engine"
+	"foxsync/internal/localui"
 	"foxsync/internal/state"
 )
 
@@ -135,3 +137,75 @@ func writeNewFile(path string, data []byte) error {
 	_, err = f.Write(data)
 	return errors.Join(err, f.Close())
 }
+
+// accountDeletionServer is what "foxsync account delete" asks.
+type accountDeletionServer interface {
+	OwnDeletionAllowed(context.Context) (bool, error)
+}
+
+// accountDelete never deletes anything: this computer's login is not enough for that (a stolen computer must not be
+// able to erase the account). Where the server allows it, the person is sent to the website, where they sign in.
+func accountDelete(ctx context.Context, c accountDeletionServer, server string, open func(string), out io.Writer) error {
+	allowed, err := c.OwnDeletionAllowed(ctx)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		fmt.Fprintln(out, "This server does not let people delete their own account. Ask an administrator, or the contact named in the privacy notice (foxsync privacy).")
+		return nil
+	}
+	url := strings.TrimRight(server, "/") + "/app/#/settings"
+	fmt.Fprintf(out, "Deleting your account is done on the website, where you sign in: %s\nSettings, \"Your data\". Nothing has been deleted.\n", url)
+	open(url)
+	return nil
+}
+
+func cmdAccount(ctx context.Context, st *state.State, args []string, out io.Writer) error {
+	if len(args) != 1 || args[0] != "delete" {
+		return usageErr("usage: foxsync account delete")
+	}
+	c, err := diagClient(st)
+	if err != nil {
+		return err
+	}
+	cfg, err := st.LoadConfig()
+	if err != nil {
+		return err
+	}
+	return accountDelete(ctx, c, cfg.Server, openInBrowser, out)
+}
+
+// openInBrowser is best effort: the address is printed either way.
+func openInBrowser(url string) {
+	if localui.NoBrowser() {
+		return
+	}
+	if c, err := localui.OpenCommand(url); err == nil && c.Start() == nil {
+		go func() { _ = c.Wait() }()
+	}
+}
+
+var privacyAdminCommands = []adminCommand{{
+	name: "self-delete",
+	help: "self-delete [on|off]: may people delete their own account on the website (off unless switched on)",
+	run: func(ctx context.Context, e *engine.Engine, args []string, out io.Writer) error {
+		var set *bool
+		switch {
+		case len(args) == 1 && (args[0] == "on" || args[0] == "off"):
+			on := args[0] == "on"
+			set = &on
+		case len(args) != 0:
+			return usageErr("usage: foxsync admin self-delete [on|off]")
+		}
+		allowed, err := e.API.SelfDeletion(ctx, set)
+		if err != nil {
+			return err
+		}
+		word := "off: only an administrator can delete an account"
+		if allowed {
+			word = "on: people may delete their own account on the website"
+		}
+		fmt.Fprintln(out, "Deleting one's own account is "+word+".")
+		return nil
+	},
+}}
