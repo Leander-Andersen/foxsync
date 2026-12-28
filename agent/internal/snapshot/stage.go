@@ -222,6 +222,10 @@ type Staged struct {
 	Warnings      []string
 	// LeftPrefs counts the settings the rules do not sync (for the detailed diagnostics).
 	LeftPrefs int
+	// Chromium: the settings of this very file that are there but not sent (by their value), and the ones its browser
+	// protects with a MAC. Neither is a removal (CarryChromiumPrefs).
+	heldPrefs map[string]bool
+	tracked   map[string]bool
 	// Notes: what is not synced by its nature, not because something is wrong (an unpacked extension).
 	Notes []string
 	// Deferred lists files left out of this snapshot because the browser held them locked

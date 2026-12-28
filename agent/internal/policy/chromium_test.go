@@ -47,7 +47,7 @@ func TestChromiumNeverSyncedEvenIfPolicyTriesToInclude(t *testing.T) {
 		"account_info", "account_info.0.email", "sharing.vapid_key", "media_router.receiver_id_hash_token", "push_messaging.app_ids",
 		"profile.gaia_cookie.changed_time", "profile.gaia_info_picture_url", "brave.stats.weekly", "brave.p3a.enabled", "brave.referral.promo_code",
 		"brave.brave_vpn.x", "optimization_guide.hintsfetcher", "segmentation_platform.client_result_prefs", "privacy_sandbox.m1.topics_enabled", "trusted_vault.x",
-		"intl.accept_languages", "download.default_directory", "profile.content_settings.exceptions.cookies", "totally.unknown.setting", "browser.window_placement.x",
+		"intl.app_locale", "download.default_directory", "profile.content_settings.exceptions.cookies", "foxsync.site.zoom", "browser.window_placement.x",
 	} {
 		for name, p := range map[string]*Policy{"embedded": embedded, "permissive": permissive} {
 			if got := p.ClassifyChromiumPref(n); got != Exclude {
@@ -82,9 +82,9 @@ func TestChromiumClassification(t *testing.T) {
 		"safebrowsing.enabled":                          Common,
 		"profile.content_settings.exceptions.cookies":   Exclude,
 		"download.default_directory":                    Exclude,
-		"intl.accept_languages":                         Exclude,
+		"intl.accept_languages":                         Common,
 		"hardware_acceleration_mode.enabled":            Exclude,
-		"something.new.in.a.later.version":              Exclude,
+		"something.new.in.a.later.release":              Native,
 	}
 	for n, want := range prefs {
 		if got := p.ClassifyChromiumPref(n); got != want {

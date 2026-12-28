@@ -574,7 +574,8 @@ func isNotice(w string) bool { return isContainerNotice(w) || strings.HasPrefix(
 
 func onlyHistory(l layerSpec, man *snapshot.Manifest) bool {
 	_, ok := man.Files["History"]
-	return l.Target != policy.Common && man.Fam == snapshot.FamChromium && ok && len(man.Files) == 1 && len(man.Prefs) == 0
+	// Its settings merge without a base too: of two different values the synced one is taken (merge.prefs).
+	return l.Target != policy.Common && man.Fam == snapshot.FamChromium && ok && len(man.Files) == 1
 }
 
 // carryBase fills man with what comes from the base instead of the profile. A push, "use this computer's copy" and
@@ -598,6 +599,9 @@ func (e *Engine) carryBase(m state.Mapping, st *snapshot.Staged, l layerSpec, ma
 		e.storeSet(m, st, man, baseM)
 		snapshot.CarrySites(man, baseM)
 		e.historySet(m, st, man, baseM)
+	}
+	if man.Fam == snapshot.FamChromium {
+		st.CarryChromiumPrefs(man, baseM, l.Target)
 	}
 	st.CarryDeferred(man, baseM, l.Target)
 	snapshot.CarryUnstorable(man, baseM)

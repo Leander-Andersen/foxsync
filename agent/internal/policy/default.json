@@ -1,5 +1,5 @@
 {
-  "version": 5,
+  "version": 6,
   "auto_update": true,
   "retention": {
     "keep_all_days": 30,
@@ -911,6 +911,24 @@
       "comment": "everything else is the browser's own, regenerated, or bound to this computer"
     },
     {
+      "match": "pref:browser.clear_data.*succeeded*",
+      "target": "exclude",
+      "comment": "a result the browser notes down"
+    },
+    {
+      "match": "pref:bookmark_bar.*_time",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:bookmark_bar.*rendered*",
+      "target": "exclude",
+      "comment": "state inside an older rule's subtree"
+    },
+    {
+      "match": "pref:profile.default_content_setting_values.has_migrated*",
+      "target": "exclude"
+    },
+    {
       "match": "pref:bookmark_bar.*",
       "target": "common"
     },
@@ -1014,9 +1032,411 @@
       "target": "common"
     },
     {
-      "match": "pref:*",
+      "match": "pref:*version*",
       "target": "exclude",
-      "comment": "everything else is volatile, tied to this computer, or protected by a MAC"
+      "comment": "what a browser remembers about its own updates"
+    },
+    {
+      "match": "pref:*migrat*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*deprecated*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*default_accelerators*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*.accelerators_backup*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*last_*",
+      "target": "exclude",
+      "comment": "points in time and counters"
+    },
+    {
+      "match": "pref:*.last*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*_time",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*timestamp*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*utime",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*_count",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*count_*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*.count*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*num_*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*.date_*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*_date",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*_update",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*updated*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*page_views*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*seen*",
+      "target": "exclude",
+      "comment": "what was shown, seen or set up once"
+    },
+    {
+      "match": "pref:*shown*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*dismiss*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*promo*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*onboard*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*welcome*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*first_run*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*at_install*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*install_state*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*initialized*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*.notification_type",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*.deleted_partners",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*family_member_role",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*abtest*",
+      "target": "exclude",
+      "comment": "experiments, caches and reports"
+    },
+    {
+      "match": "pref:*ab_bucket*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*bucket*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*experiment*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*finch*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*cache*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*p3a*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*exit_type",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*crash*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:mqtt.*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:gxcorner.*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*to_cleanup",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*.quality.*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:apps.*",
+      "target": "exclude",
+      "comment": "depends on this computer, its screen or its programs"
+    },
+    {
+      "match": "pref:*width*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*height*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:countryid*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:gx.limiters.*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:vivaldi.system.desktop_theme_color",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:vivaldi.system.search_engine.*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:continue_on_mixed.filter.*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*default_apps*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*headless*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*debug*",
+      "target": "exclude",
+      "comment": "found in Edge and Opera: account, rollout and derived state"
+    },
+    {
+      "match": "pref:*consent*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*_sso_*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*sso_info*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*aadc*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*_to_aad",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*organization*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*_done",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*_supported",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*enrolled*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*configIndex",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:reset_*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*forced_shutdown*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*deduplication*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*_proxy",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:spellcheck.dictionary",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*page_views_*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*succeeded*",
+      "target": "exclude",
+      "comment": "changes by itself, or a note the browser makes"
+    },
+    {
+      "match": "pref:*image_index*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*imageUrl*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*greeting*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*.state.*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:continue_on_mixed.*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*viewed*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*toast*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*_accepted*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*eligib*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*_status",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*kill_switch*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:app_defaults.*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*_by_policy*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*pixel*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*shuffled*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*file_exists*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*grace_period*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*next_check*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*_until",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*transferred*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*PrevNavigation*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*opened",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*was_default*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*_since",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*current_step*",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*.completed",
+      "target": "exclude"
+    },
+    {
+      "match": "pref:*on_restart*",
+      "target": "exclude"
     }
   ]
 }

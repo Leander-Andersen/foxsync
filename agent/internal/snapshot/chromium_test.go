@@ -120,7 +120,7 @@ func TestChromiumRoundTripKeepsProtectedPrefsAndLocalOnes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if common.Fam != FamChromium || common.V != 3 {
+	if common.Fam != FamChromium || common.V != ManifestVersionChromeAll {
 		t.Fatalf("family/version: %q %d", common.Fam, common.V)
 	}
 	if common.Prefs["bookmark_bar.show_on_all_tabs"] != "true" || common.Prefs["profile.default_content_setting_values.popups"] != "2" {
@@ -139,7 +139,7 @@ func TestChromiumRoundTripKeepsProtectedPrefsAndLocalOnes(t *testing.T) {
 	if _, err := ParseManifest(raw); err != nil {
 		t.Fatalf("a Chromium manifest must parse: %v", err)
 	}
-	old := strings.Replace(string(raw), `"v":3`, `"v":2`, 1)
+	old := strings.Replace(string(raw), `"v":4`, `"v":2`, 1)
 	if _, err := ParseManifest([]byte(old)); err == nil {
 		t.Fatal("a Chromium manifest claiming version 2 must be refused")
 	}

@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"foxsync/internal/places"
+	"foxsync/internal/policy"
 	"foxsync/internal/snapshot"
 )
 
@@ -288,6 +289,7 @@ type merger struct {
 	rDec               []snapshot.ConflictEntry // the remote head's decided entries
 	lCreated, rCreated int64
 	noBase             bool
+	baseV              int   // manifest version of the base
 	baseGen, baseAt    int64 // generation and time of the base
 	notes              []string
 	kAt                [2]int64 // file times of the keyed-JSON file being merged (local, remote)
@@ -388,7 +390,7 @@ func Merge(base, local, remote *snapshot.Manifest, o Options) (*Result, error) {
 	if local.Fam != remote.Fam {
 		return nil, fmt.Errorf("the synced layer belongs to the other browser family (Firefox and Chromium profiles cannot be merged); nothing was changed")
 	}
-	m := &merger{o: o, newBlob: map[string][]byte{}, lAts: local.ChangedAt, rAts: remote.ChangedAt, rConf: remote.Conflicts, rDec: remote.Decided, noBase: noBase, baseGen: base.Gen, baseAt: base.CreatedAt, lCreated: local.CreatedAt, rCreated: remote.CreatedAt, fam: local.Fam, skipFile: local.SkipFile}
+	m := &merger{o: o, newBlob: map[string][]byte{}, lAts: local.ChangedAt, rAts: remote.ChangedAt, rConf: remote.Conflicts, rDec: remote.Decided, noBase: noBase, baseV: base.V, baseGen: base.Gen, baseAt: base.CreatedAt, lCreated: local.CreatedAt, rCreated: remote.CreatedAt, fam: local.Fam, skipFile: local.SkipFile}
 	// the writer stamps the merged manifest (version 2 identity) before it is committed
 	out := &snapshot.Manifest{V: remote.V, Layer: remote.Layer, Files: map[string]snapshot.FileEntry{}, Fam: remote.Fam}
 	if out.Fam == "" {
@@ -750,6 +752,8 @@ func (m *merger) prefs(b, l, r map[string]any) map[string]any {
 			out[k] = rv
 		case "c":
 			switch {
+			case lok && rok && !bok && m.newToBlockList(k):
+				out[k] = rv // nothing to compare with: what is synced already stays (DESIGN section 118)
 			case lok && !rok:
 				if m.lostBefore("pref", k, lv, m.localAt("pref", k)) {
 					continue // the owner decided the deletion over this very value: it stays deleted
@@ -779,6 +783,14 @@ func (m *merger) prefs(b, l, r map[string]any) map[string]any {
 		return nil
 	}
 	return out
+}
+
+// newToBlockList: a Chromium setting that neither the base nor, before it, any computer of the profile could have
+// said anything about: this computer never synced, or its base was written by the short list. Two different values are
+// then no change anybody made since, so the synced one wins quietly (the apply backs the profile up first).
+func (m *merger) newToBlockList(k string) bool {
+	return m.fam == snapshot.FamChromium && (m.noBase || m.baseV < snapshot.ManifestVersionChromeAll) &&
+		!strings.HasPrefix(k, "foxsync.") && !policy.ChromiumFirstList(k)
 }
 
 // ---- look (icon, picker colours, browser theme: one unit, section 45) ----

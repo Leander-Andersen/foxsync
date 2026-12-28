@@ -40,6 +40,7 @@ is the index of all sections. It grew by release: a later section wins over an e
 | installing from a terminal | `worker/src/{install,installps}.ts` | 102 |
 | Windows | `internal/platform`, `*_windows.go`, `worker/src/installps.ts` | 52 |
 | Chromium family | `internal/chromium`, `snapshot/chromium.go`, `policy/chromium.go` | 53 |
+| which Chromium settings travel (block list, layers) | `policy/chromium_block.go`, `policy/chromium_names.txt`, `pref:` rules | 118 |
 | extensions from a store that install themselves | `engine/store.go`, `snapshot/store.go`, `state/store.go` | 112 |
 | zoom and site permissions (Chrome family) | `snapshot/sites.go` | 116 |
 | history of other browsers | `engine/historyother.go`, `chromium/history_import.go`, `state/historyother.go` | 115 |

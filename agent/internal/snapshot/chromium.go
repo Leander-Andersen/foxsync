@@ -214,12 +214,18 @@ func (s *Staged) stageChromePrefs(abs string, pol *policy.Policy) error {
 	s.stageStore(doc)
 	s.stageSites(doc)
 	tracked := chromium.TrackedNames(doc)
+	s.tracked, s.heldPrefs = tracked, map[string]bool{}
 	for name, txt := range chromium.Flatten(doc) {
 		if chromium.Tracked(tracked, name) {
 			s.LeftPrefs++
 			continue
 		}
-		switch pol.ClassifyChromiumPref(name) {
+		target := pol.ClassifyChromiumPref(name)
+		if target != policy.Exclude && policy.ChromiumValueBlocked(txt) {
+			s.heldPrefs[name] = true
+			target = policy.Exclude
+		}
+		switch target {
 		case policy.Common:
 			s.Prefs[policy.Common][name] = txt
 		case policy.Native:
@@ -229,6 +235,27 @@ func (s *Staged) stageChromePrefs(abs string, pol *policy.Policy) error {
 		}
 	}
 	return nil
+}
+
+// CarryChromiumPrefs takes over from the base what this profile cannot speak about: a setting whose value here is one
+// that is never sent, or one this browser protects with a MAC while another of the family does not. Left out, the merge
+// would read it as removed here and remove it everywhere.
+func (s *Staged) CarryChromiumPrefs(man, base *Manifest, target string) {
+	if base == nil {
+		return
+	}
+	for name, v := range base.Prefs {
+		if strings.HasPrefix(name, "foxsync.") || policy.HardExcludedChromiumPref(name) {
+			continue
+		}
+		if _, have := man.Prefs[name]; have || !(s.heldPrefs[name] || chromium.Tracked(s.tracked, name)) {
+			continue
+		}
+		if man.Prefs == nil {
+			man.Prefs = map[string]any{}
+		}
+		man.Prefs[name] = v
+	}
 }
 
 // MaterialiseChromium writes the layers into a Chromium profile folder (the browser is closed, a backup exists).
@@ -395,19 +422,28 @@ func writeChromePrefs(in ApplyInput, res *ApplyResult) error {
 	for _, m := range in.Layers {
 		for name, v := range m.Prefs {
 			txt, ok := v.(string)
-			if !ok || in.Pol.ClassifyChromiumPref(name) == policy.Exclude || chromium.Tracked(tracked, name) {
+			if !ok || in.Pol.ClassifyChromiumPref(name) == policy.Exclude || chromium.Tracked(tracked, name) || policy.ChromiumValueBlocked(txt) {
 				continue
 			}
 			want[name] = txt
 		}
 	}
 	var remove []string
-	for name := range chromium.Flatten(doc) {
+	for name, have := range chromium.Flatten(doc) {
 		t := in.Pol.ClassifyChromiumPref(name)
 		if t == policy.Exclude || chromium.Tracked(tracked, name) {
 			continue
 		}
-		if _, applied := in.Layers[t]; !applied {
+		if policy.ChromiumValueBlocked(have) { // what is never sent is never overwritten either
+			delete(want, name)
+			continue
+		}
+		m, applied := in.Layers[t]
+		if !applied {
+			continue
+		}
+		// a version saved by the short list knows nothing about the other settings
+		if m.V < ManifestVersionChromeAll && !policy.ChromiumFirstList(name) {
 			continue
 		}
 		if _, keep := want[name]; !keep {
