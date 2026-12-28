@@ -5,7 +5,7 @@ import { useState } from "preact/hooks";
 import { diagChoose, diagDecline, diagLevel, diagStatus, type DiagLevel, type DiagStatus } from "../diagApi";
 import { DETAILED_ADDS, untilWords } from "../diagWords";
 import { isLocal, toast, useAsync } from "../store";
-import { ErrorBox, Loading, Pill, Spinner, useAction } from "../ui";
+import { ErrorBox, Loading, Spinner, useAction } from "../ui";
 
 function WhatIsSent() {
   return (
@@ -102,11 +102,12 @@ const LEVELS: [DiagLevel, string, string][] = [
   ["detailed", "Detailed", DETAILED_ADDS],
 ];
 
-/** The slider: three radios in a row, chosen with the arrows or a tap and saved with a button. */
+/** Three radios drawn as one small control, chosen with the arrows or a tap and saved with the button beside it. */
 function LevelControl({ status, onDone }: { status: DiagStatus; onDone: (s: DiagStatus) => void }) {
   const [picked, setPicked] = useState<DiagLevel | "">("");
   const a = useAction();
   const value = picked || status.level;
+  const changed = !!picked && picked !== status.level;
   const levels = status.levels ? LEVELS : LEVELS.slice(0, 2);
   const save = (level: DiagLevel) =>
     void a.run(async () => {
@@ -119,17 +120,28 @@ function LevelControl({ status, onDone }: { status: DiagStatus; onDone: (s: Diag
     <div class="stack">
       <fieldset class="levels" data-testid="diag-levels" disabled={a.busy}>
         <legend>How much to report</legend>
-        <div class={"levels-track n" + levels.length}>
-          {levels.map(([level, label]) => (
-            <label key={level} class={value === level ? "on" : ""}>
-              <input type="radio" name="diag-level" value={level} data-testid={"diag-level-" + level} checked={value === level} onChange={() => setPicked(level)} />
-              <span>{label}</span>
-            </label>
-          ))}
+        <div class="row">
+          <div class="levels-track">
+            {levels.map(([level, label]) => (
+              <label key={level} class={value === level ? "on" : ""}>
+                <input type="radio" name="diag-level" value={level} data-testid={"diag-level-" + level} checked={value === level} onChange={() => setPicked(level)} />
+                <span>{label}</span>
+              </label>
+            ))}
+          </div>
+          <button class="btn primary" data-testid="diag-save" disabled={a.busy || !changed} onClick={() => picked && save(picked)}>
+            {changed && picked === "detailed" ? "Turn on Detailed for 7 days" : "Save"}
+          </button>
+          {changed && (
+            <button class="btn" disabled={a.busy} onClick={() => setPicked("")}>
+              Cancel
+            </button>
+          )}
         </div>
       </fieldset>
       <p class="small" data-testid="diag-level-text" aria-live="polite">
-        {LEVELS.find(([l]) => l === value)?.[2] ?? "Not answered. Nothing is sent."}
+        {/* while the administrator's question stands above, it has said what Detailed adds: not twice */}
+        {value === "detailed" && requested(status) ? "Detailed for 7 days: what is said above." : (LEVELS.find(([l]) => l === value)?.[2] ?? "Not answered. Nothing is sent.")}
       </p>
       {status.level === "detailed" && value === "detailed" && (
         <p class="row">
@@ -140,16 +152,6 @@ function LevelControl({ status, onDone }: { status: DiagStatus; onDone: (s: Diag
         </p>
       )}
       {a.error && <ErrorBox error={a.error} what="Could not save your answer" />}
-      {picked && picked !== status.level && (
-        <div class="row">
-          <button class="btn primary" data-testid="diag-save" disabled={a.busy} onClick={() => save(picked)}>
-            {picked === "detailed" ? "Turn on Detailed for 7 days" : "Save"}
-          </button>
-          <button class="btn" disabled={a.busy} onClick={() => setPicked("")}>
-            Cancel
-          </button>
-        </div>
-      )}
       {a.busy && <Spinner label="Saving" />}
     </div>
   );
@@ -218,11 +220,6 @@ export function DiagSetting() {
           <p data-testid="diag-server-off">The administrator switched diagnostics off for the whole server. Nothing is sent.</p>
         ) : (
           <>
-            <p data-testid="diag-now">
-              <Pill level={d.level === "errors" || d.level === "detailed" ? "ok" : "neutral"}>
-                {d.level === "detailed" ? "Detailed until " + untilWords(d.detail_until) : d.level === "errors" ? "Errors" : d.level === "off" ? "Off" : "Not answered"}
-              </Pill>
-            </p>
             <p>For your whole account: what the administrator learns when foxsync syncs.</p>
             {requested(d) && <Request onDone={setSaved} />}
             <LevelControl status={d} onDone={setSaved} />

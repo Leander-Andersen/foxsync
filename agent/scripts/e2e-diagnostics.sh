@@ -209,6 +209,7 @@ for word in private.example.org Alice homepage prefs.js abc123; do
 done
 PAGES=diag-levels page_phase timeline dora@example.org
 check "back to errors" bash -c "FOXSYNC_HOME=$SCR/machD $FS diagnostics errors | grep -q 'errors only'"
+PAGES=diag-levels page_phase local dora@example.org "$(session_url $SCR/machD)"
 
 echo "##### a server without the module"
 bash "$H/e2e-worker.sh" stop >/dev/null 2>&1

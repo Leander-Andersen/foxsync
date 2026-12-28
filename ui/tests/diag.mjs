@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
 import { launch } from "./launch.mjs";
+import { pic } from "./icons.mjs";
 
 const need = (k) => process.env[k] ?? (console.error("missing env " + k), process.exit(2));
 const SERVER = need("DG_SERVER"), PHASE = need("DG_PHASE"), SHOTS = need("DG_SHOTS");
@@ -39,7 +40,7 @@ async function shot(page, n) {
   for (const width of [1280, 360]) {
     await page.setViewportSize({ width, height: width > 500 ? 900 : 780 });
     await page.waitForTimeout(250);
-    await page.screenshot({ path: path.join(SHOTS, `${n}-${width}.png`), fullPage: true });
+    await pic(page, { path: path.join(SHOTS, `${n}-${width}.png`), fullPage: true });
   }
   await step(`${n}: fits 360 px`, () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -91,10 +92,10 @@ if (PHASE === "overview") {
     return (await local.getByTestId("diag-question").count()) === 0;
   });
   await web.goto(SERVER + "/app/#/settings");
-  await step("website settings show it on", () => web.getByTestId("diag-now").getByText("Errors", { exact: true }).waitFor());
+  await step("website settings show it on", () => web.getByTestId("diag-level-errors").and(web.locator(":checked")).waitFor({ state: "attached" }));
   await shot(web, "3-settings-web");
   await local.goto(await launch(need("DG_LOCAL"), "/settings"));
-  await step("local settings show it on", () => local.getByTestId("diag-now").getByText("Errors", { exact: true }).waitFor());
+  await step("local settings show it on", () => local.getByTestId("diag-level-errors").and(local.locator(":checked")).waitFor({ state: "attached" }));
   await local.getByText(/Sent from this computer/).click();
   await shot(local, "3-settings-local");
 }

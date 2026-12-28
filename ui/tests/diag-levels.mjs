@@ -1,11 +1,12 @@
 // The three levels of the diagnostics (DESIGN section 101): the administrator asks, the person answers with the slider,
 // the steps of a sync show on the administrator's page. Driven by agent/scripts/e2e-diagnostics.sh: DG_PHASE = ask |
-// person | timeline.
+// person | local | timeline.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
 import { launch } from "./launch.mjs";
+import { pic } from "./icons.mjs";
 
 const need = (k) => process.env[k] ?? (console.error("missing env " + k), process.exit(2));
 const SERVER = need("DG_SERVER"), PHASE = need("DG_PHASE"), SHOTS = need("DG_SHOTS");
@@ -40,7 +41,7 @@ async function shot(page, n) {
   for (const width of [1280, 360]) {
     await page.setViewportSize({ width, height: width > 500 ? 900 : 780 });
     await page.waitForTimeout(250);
-    await page.screenshot({ path: path.join(SHOTS, `${n}-${width}.png`), fullPage: true });
+    await pic(page, { path: path.join(SHOTS, `${n}-${width}.png`), fullPage: true });
   }
   await step(`${n}: fits 360 px`, () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -77,6 +78,31 @@ if (PHASE === "person") {
   await step("Detailed until a day", () => page.getByTestId("diag-until").waitFor());
   await step("the question is gone", async () => (await page.getByTestId("diag-request").count()) === 0);
   await shot(page, "9-settings-detailed");
+}
+
+if (PHASE === "local") {
+  const page = await newPage();
+  await page.goto(await launch(need("DG_LOCAL"), "/settings"));
+  const radio = (l) => page.getByTestId("diag-level-" + l);
+  const save = page.getByTestId("diag-save");
+  await step("local settings: Errors is chosen and Save waits for a change", async () => (await radio("errors").isChecked()) && (await save.isDisabled()));
+  await shot(page, "11-local-errors");
+  await radio("detailed").check();
+  await step("local settings: a changed level can be saved", () => save.isEnabled());
+  await shot(page, "12-local-picked");
+  await save.click();
+  await step("local settings: Detailed is saved", () => page.getByTestId("diag-until").waitFor());
+  await page.reload();
+  await step("local settings: and still there after a reload", () => radio("detailed").and(page.locator(":checked")).waitFor({ state: "attached" }));
+  await radio("errors").check();
+  await save.click();
+  await step("local settings: back to Errors", async () => {
+    await page.getByTestId("diag-until").waitFor({ state: "detached" });
+    await page.reload();
+    await radio("errors").and(page.locator(":checked")).waitFor({ state: "attached" });
+  });
+  await page.setViewportSize({ width: 360, height: 780 });
+  await step("on a phone each choice is 44 px high to touch", async () => (await page.locator(".levels-track label").first().boundingBox()).height >= 44);
 }
 
 if (PHASE === "timeline") {

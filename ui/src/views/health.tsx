@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import { useEffect } from "preact/hooks";
 import { computerState, type ComputerState } from "../health";
 import { clock } from "../format";
@@ -106,7 +107,7 @@ function TryAgain({ kind, reload }: { kind: "retry_update" | "retry_sync"; reloa
  * The health of this computer: one line when all is well, the reason first when not. `hide` are codes the page says
  * elsewhere.
  */
-export function HealthLine({ health, hide = [] }: { health: HealthData; hide?: string[] }) {
+export function HealthLine({ health, hide = [], tail }: { health: HealthData; hide?: string[]; tail?: ComponentChildren }) {
   const h: LocalHealth | null = health.data;
   if (health.error)
     return (
@@ -120,7 +121,7 @@ export function HealthLine({ health, hide = [] }: { health: HealthData; hide?: s
   if (h.level === "ok")
     return (
       <p class="okmark" role="status" data-testid="health-ok" style="display:flex;margin:0 0 12px">
-        <IconCheck /> foxsync on this computer works.
+        <IconCheck /> foxsync on this computer works.{tail}
       </p>
     );
   const list = h.problems.filter((p) => !hide.includes(p.code));

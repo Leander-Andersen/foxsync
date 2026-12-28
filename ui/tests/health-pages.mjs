@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
 import { launch } from "./launch.mjs";
+import { pic } from "./icons.mjs";
 
 const E = process.env;
 const need = (k) => E[k] ?? (console.error("missing env " + k), process.exit(2));
@@ -61,10 +62,8 @@ async function shot(p, name) {
   for (const width of [1280, 360]) {
     await p.setViewportSize({ width, height: 800 });
     await sleep(300);
-    await p.screenshot({ path: path.join(SHOTS, `${name}-${width}.png`), fullPage: true });
+    await pic(p, { path: path.join(SHOTS, `${name}-${width}.png`), fullPage: true });
     const over = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    const big = await p.evaluate(() => [...document.querySelectorAll("svg")].map((s) => s.getBoundingClientRect()).filter((b) => b.width > 40 || b.height > 40).length);
-    if (big) throw new Error(`${name} has ${big} icon(s) larger than 40px at ${width}`);
     if (over > 0) throw new Error(`${name} is ${over}px too wide at ${width}`);
   }
   await p.setViewportSize({ width: 1280, height: 800 });
@@ -77,6 +76,8 @@ const web = await open(REMOTE);
 
 await step("local page: one line when all is well", async () => {
   await local.getByTestId("health-ok").waitFor({ timeout: 30_000 });
+  // one line when all is well: when this computer last synced is said on that line, not on one of its own
+  await local.getByTestId("health-ok").getByTestId("checked-line").waitFor({ timeout: 30_000 });
   await shot(local, "local-ok");
 });
 await step("website: A works; B cannot tell and is not shown as fine", async () => {
