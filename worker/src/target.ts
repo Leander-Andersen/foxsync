@@ -1,4 +1,4 @@
-import { manifestVerified, resolveLatest } from "./agent";
+import { resetSigned, resolveLatest, signed } from "./agent";
 import { asAdmin } from "./admins";
 import { bootstrapAdmins, type DeviceCtx, type Actor } from "./auth";
 import { HttpError, auditStmt, bad, json, readJson } from "./util";
@@ -83,15 +83,15 @@ const EFFECTIVE_TTL_MS = 30_000;
 export function resetTargetCache(): void {
   listCache = null;
   baseCache = null;
+  resetSigned();
 }
 
 /** What a manifest in R2 whose signature verifies against the release key says; null otherwise (missing, unsigned, tampered). */
-export async function verifiedRelease(env: Env, base: string): Promise<{ version: string; windows: boolean } | null> {
+export async function verifiedRelease(env: Env, base: string, fresh = false): Promise<{ version: string; windows: boolean } | null> {
   try {
-    if (!(await manifestVerified(env, base))) return null;
-    const o = await env.BLOBS.get(base);
-    if (!o || o.size > 64 * 1024) return null;
-    const m = JSON.parse(await o.text()) as { version?: unknown; files?: Record<string, unknown> };
+    const o = await signed(env, base, fresh);
+    if (!o) return null;
+    const m = JSON.parse(new TextDecoder().decode(o.data)) as { version?: unknown; files?: Record<string, unknown> };
     const v = m.version;
     return typeof v === "string" && VERSION_RE.test(v) ? { version: v, windows: WINDOWS_FILES.some((f) => !!m.files?.[f]) } : null;
   } catch {
@@ -116,14 +116,13 @@ export async function availableVersions(env: Env, fresh = false, now = Date.now(
     }
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
-  const old = await verifiedRelease(env, LEGACY);
+  // all at once, and read again from R2: this list is kept LIST_TTL_MS, and what it rests on must not be older than that
+  const read = (base: string) => verifiedRelease(env, base, true);
+  const [old, ...own] = await Promise.all([read(LEGACY), ...[...have].map(async ([v, e]) => ({ v, r: e.m && e.s ? await read(`agent/${v}/manifest.json`) : null }))]);
   const legacy = old?.version ?? null;
   const out = new Map<string, Available>();
   // only a manifest that verifies counts: an unsigned or tampered upload must never become the default for the fleet
-  for (const [v, e] of have) {
-    const r = e.m && e.s ? await verifiedRelease(env, `agent/${v}/manifest.json`) : null;
-    if (r && r.version === v) out.set(v, { version: v, per_version: true, windows: r.windows });
-  }
+  for (const { v, r } of own) if (r && r.version === v) out.set(v, { version: v, per_version: true, windows: r.windows });
   if (legacy && !out.has(legacy)) out.set(legacy, { version: legacy, per_version: false, windows: old!.windows });
   const versions = [...out.values()].sort((a, b) => compareVersions(b.version, a.version));
   // a plain release's legacy manifest is the Linux-only copy of its own: what the version has is what counts
@@ -139,14 +138,21 @@ export interface StoredTarget {
   updated_by: string | null;
 }
 
+const STORED_SQL = "SELECT version, rollback, updated_at, updated_by FROM update_target WHERE id = 1";
+type StoredRow = { version: string; rollback: number; updated_at: number; updated_by: string | null };
+const storedOf = (r: StoredRow | null | undefined): StoredTarget | null =>
+  r ? { version: r.version, rollback: r.rollback === 1, updated_at: r.updated_at, updated_by: r.updated_by } : null;
+
 export async function loadStored(env: Env): Promise<StoredTarget | null> {
-  const r = await env.DB.prepare("SELECT version, rollback, updated_at, updated_by FROM update_target WHERE id = 1").first<{
-    version: string;
-    rollback: number;
-    updated_at: number;
-    updated_by: string | null;
-  }>();
-  return r ? { version: r.version, rollback: r.rollback === 1, updated_at: r.updated_at, updated_by: r.updated_by } : null;
+  return storedOf(await env.DB.prepare(STORED_SQL).first<StoredRow>());
+}
+
+/** What the administrators chose (lock, server channel, minimum on main), in one round trip. */
+async function loadChoices(env: Env): Promise<{ stored: StoredTarget | null; server: Channel; minRow: string | null }> {
+  const [lock, settings] = await env.DB.batch([env.DB.prepare(STORED_SQL), env.DB.prepare("SELECT key, value FROM server_settings WHERE key IN ('update_channel', 'min_main_version')")]);
+  const set = new Map((settings!.results as { key: string; value: string }[]).map((r) => [r.key, r.value]));
+  const min = set.get("min_main_version");
+  return { stored: storedOf(lock!.results[0] as StoredRow | undefined), server: channelOfSetting(set.get("update_channel")), minRow: min && VERSION_RE.test(min) ? min : null };
 }
 
 /** The two release channels (DESIGN section 49.7). main = newest plain release; beta = newest published version of any kind. */
@@ -245,7 +251,7 @@ function view(av: AvailableSet, system: System): AvailableSet {
  */
 export async function effectiveTarget(env: Env, requested: Channel | null = null, system: System = "linux", now = Date.now()): Promise<Effective> {
   if (!baseCache || now - baseCache.at >= EFFECTIVE_TTL_MS) {
-    const [av, stored, server, minRow] = await Promise.all([availableVersions(env), loadStored(env), loadServerChannel(env), loadMinMain(env)]);
+    const [av, { stored, server, minRow }] = await Promise.all([availableVersions(env), loadChoices(env)]);
     const published = stored !== null && av.versions.some((a) => a.version === stored.version);
     const chosenMin = minRow && isPlain(minRow) && av.versions.some((a) => a.version === minRow) ? minRow : null;
     const base = (sys: System): Base => {
@@ -284,11 +290,6 @@ function commitFloor(b: Base, channel: Channel): string | null {
 /** One release behind the newest plain release; the newest when it is the only one. */
 export function mainDefaultFloor(plain: string[]): string | null {
   return plain[1] ?? plain[0] ?? null;
-}
-
-async function loadMinMain(env: Env): Promise<string | null> {
-  const r = await env.DB.prepare("SELECT value FROM server_settings WHERE key = 'min_main_version'").first<{ value: string }>();
-  return r && VERSION_RE.test(r.value) ? r.value : null;
 }
 
 /**
@@ -349,8 +350,9 @@ export async function putMinMain(req: Request, env: Env, actor: Actor): Promise<
 /** The server-wide channel (DESIGN section 49.7): the row in server_settings, main when there is none. */
 export async function loadServerChannel(env: Env): Promise<Channel> {
   const r = await env.DB.prepare("SELECT value FROM server_settings WHERE key = 'update_channel'").first<{ value: string }>();
-  return r?.value === "beta" ? "beta" : "main";
+  return channelOfSetting(r?.value);
 }
+const channelOfSetting = (v: string | undefined): Channel => (v === "beta" ? "beta" : "main");
 
 async function commitFloors(env: Env): Promise<{ main: string | null; beta: string | null; main_default: string | null; main_chosen: string | null; main_options: string[] }> {
   const [m, be] = await Promise.all([effectiveTarget(env, "main"), effectiveTarget(env, "beta")]);
@@ -414,9 +416,9 @@ interface ManifestInfo {
 }
 async function manifestInfo(env: Env, a: Available): Promise<ManifestInfo> {
   try {
-    const o = await env.BLOBS.get(a.per_version ? `agent/${a.version}/manifest.json` : LEGACY);
-    if (!o || o.size > 64 * 1024) return { min_version: null, published_at: null };
-    const m = JSON.parse(await o.text()) as { min_version?: unknown; published_at?: unknown };
+    const o = await signed(env, a.per_version ? `agent/${a.version}/manifest.json` : LEGACY);
+    if (!o) return { min_version: null, published_at: null };
+    const m = JSON.parse(new TextDecoder().decode(o.data)) as { min_version?: unknown; published_at?: unknown };
     return {
       min_version: typeof m.min_version === "string" && VERSION_RE.test(m.min_version) ? m.min_version : null,
       published_at: typeof m.published_at === "string" ? m.published_at.slice(0, 40) : null,
@@ -435,15 +437,17 @@ export async function getTargetOverview(env: Env): Promise<Response> {
   const available = await Promise.all(
     av.versions.map(async (a) => ({ version: a.version, plain: isPlain(a.version), windows: a.windows, ...(await manifestInfo(env, a)) })),
   );
-  const { results } = await env.DB.prepare(
-    "SELECT agent_version AS version, agent_os AS os, COUNT(*) AS n FROM devices WHERE revoked_at IS NULL GROUP BY agent_version, agent_os",
-  ).all<{ version: string | null; os: string | null; n: number }>();
-  // those a change of the server's channel reaches: their account has no channel of its own
-  const following = await env.DB.prepare(
-    "SELECT COUNT(*) AS n FROM devices d LEFT JOIN accounts a ON a.id = d.account_id WHERE d.revoked_at IS NULL AND (a.update_channel IS NULL OR a.update_channel NOT IN ('main', 'beta'))",
-  ).first<{ n: number }>();
+  const [byVersion, reached] = await env.DB.batch([
+    env.DB.prepare("SELECT agent_version AS version, agent_os AS os, COUNT(*) AS n FROM devices WHERE revoked_at IS NULL GROUP BY agent_version, agent_os"),
+    // those a change of the server's channel reaches: their account has no channel of its own
+    env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM devices d LEFT JOIN accounts a ON a.id = d.account_id WHERE d.revoked_at IS NULL AND (a.update_channel IS NULL OR a.update_channel NOT IN ('main', 'beta'))",
+    ),
+  ]);
+  const results = byVersion!.results as { version: string | null; os: string | null; n: number }[];
+  const following = reached!.results[0] as { n: number };
   return json({
-    devices_following: following!.n,
+    devices_following: following.n,
     target: { version: eff.version, rollback: eff.rollback, source: eff.source, stale: eff.stale },
     stored: stored ? { version: stored.version, rollback: stored.rollback, updated_at: stored.updated_at, updated_by: stored.updated_by } : null,
     default_version: eff.default_version,

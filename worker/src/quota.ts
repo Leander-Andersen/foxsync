@@ -57,13 +57,13 @@ export interface Usage {
 
 /** One account's current usage against its limits (two indexed single-row reads). */
 export async function getUsage(env: Env, accountId: string, now = Date.now()): Promise<Usage> {
-  const [a, c] = await env.DB.batch([
+  const figures = env.DB.batch([
     env.DB.prepare(`SELECT ${LIMIT_COLUMNS} FROM accounts WHERE id = ?1`).bind(accountId),
     env.DB.prepare("SELECT n FROM commit_counts WHERE account_id = ?1 AND day = ?2").bind(accountId, utcDay(now)),
   ]);
+  const [[a, c], pol] = await Promise.all([figures, effectiveFor(env, accountId)]);
   const acc = a?.results[0] as StorageRow | undefined;
   const cnt = c?.results[0] as { n: number } | undefined;
-  const pol = await effectiveFor(env, accountId);
   return {
     storage_bytes_used: acc?.used_bytes ?? 0,
     storage_bytes_limit: acc ? limitOf(acc) : DEFAULT_QUOTA_BYTES,

@@ -38,11 +38,21 @@ export async function runMigrations(db: D1Database, migrations: Migration[] = MI
   }
 }
 
+/** Nearly always nothing is new: one read says so. Anything else (no table yet, a file missing) goes the whole way. */
+async function migrate(db: D1Database): Promise<void> {
+  const done = await db
+    .prepare("SELECT name FROM d1_migrations")
+    .all<{ name: string }>()
+    .then((r) => new Set(r.results.map((x) => x.name)))
+    .catch(() => null);
+  if (!done || MIGRATIONS.some((m) => !done.has(m.name))) await runMigrations(db);
+}
+
 let memo: Promise<void> | null = null;
 
 /** Runs once per isolate; a failure is not remembered, so the next request retries. */
 export function ensureSchema(env: Env): Promise<void> {
-  memo ??= runMigrations(env.DB).catch((e) => {
+  memo ??= migrate(env.DB).catch((e) => {
     memo = null;
     console.error("schema_migration_failed", e instanceof Error ? e.name + ": " + e.message.slice(0, 300) : typeof e);
     throw new HttpError(503, "schema_migration_failed");
