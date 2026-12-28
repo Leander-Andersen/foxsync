@@ -160,6 +160,7 @@ URL, installed by the browser itself at its next start) instead of copying files
 directories (`Local Extension Settings`) that cannot be copied consistently while the browser runs; also not synced yet.
 
 ### 53.8 Windows (built, switched OFF)
+What was tried on a real Windows computer: `agent/scripts/windows/chromium/README.md`.
 
 `discover.ChromiumOnWindows` is the one switch and it is false: it stays so until the files built with it on have passed
 Microsoft Defender on a real computer (an unsigned program opening Chrome's folders looks like a password stealer). Off,
