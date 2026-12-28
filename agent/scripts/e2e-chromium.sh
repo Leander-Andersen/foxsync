@@ -291,6 +291,27 @@ check "B got the file that names the store" grep -q clients2.google.com "$UB/Ext
 $FS extensions > $SCR/extB.list 2>&1; cat $SCR/extB.list
 check "... and lists it as waiting for the browser" grep -q "waiting.*$XID" $SCR/extB.list
 
+echo "##### 10b. zoom and site permissions travel, only the person's decisions (design 116)"
+SITE='https://site.example.org:443,*'
+export FOXSYNC_HOME=$HOMEA
+pref $PA/Preferences set partition.default_zoom_level.x 1.2239010857415449
+pref $PA/Preferences set profile.content_settings.exceptions.notifications "{\"$SITE\":{\"setting\":2,\"last_modified\":\"1\"}}"
+pref $PA/Preferences set profile.content_settings.exceptions.usb_chooser_data "{\"$SITE\":{\"setting\":{\"serial\":\"SECRET-USB\"}}}"
+$FS sync > $SCR/siteA.out 2>&1
+export FOXSYNC_HOME=$HOMEB
+$FS sync > $SCR/siteB.out 2>&1; cat $SCR/siteB.out
+check "B got the default zoom" grep -q '"default_zoom_level":{"x":1.2239010857415449}' $PB/Preferences
+check "... and the block for the site" grep -q '"notifications":{"https://site.example.org:443,\*":{"last_modified":"[0-9]*","setting":2}}' $PB/Preferences
+check "... but nothing about a device" bash -c "! grep -q SECRET-USB $PB/Preferences"
+$FS sync > $SCR/siteB2.out 2>&1
+check "a second sync finds nothing changed" grep -q '0 uploaded, 0 downloaded' $SCR/siteB2.out
+pref $PB/Preferences set profile.content_settings.exceptions.notifications '{}'
+$FS sync > $SCR/siteB3.out 2>&1
+export FOXSYNC_HOME=$HOMEA
+$FS sync > $SCR/siteA2.out 2>&1; cat $SCR/siteA2.out
+check "the block removed on B is removed on A" bash -c "! grep -q '\"notifications\":{\"https://site' $PA/Preferences"
+check "... and A's device permission stays" grep -q SECRET-USB $PA/Preferences
+
 echo "##### 10. the browser is open at the first upload: History is held back, said so, and sent later"
 # FOXSYNC_BRAVE_BIN=<path of a brave binary> runs this part with Brave instead; the suite does not need Brave
 BR=chromium; BRBIN=$CHROMIUM; BRDIR=.config/chromium

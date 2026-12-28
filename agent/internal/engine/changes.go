@@ -45,6 +45,8 @@ func changes(was, is *snapshot.Manifest) (names []string, self bool) {
 		if ok1 != ok2 || !same(a, b) {
 			if isStorePref(k) {
 				add("the list of extensions from the store", false)
+			} else if snapshot.IsSitePref(k) {
+				add("zoom and site permissions", false)
 			} else {
 				add(k, false)
 			}
