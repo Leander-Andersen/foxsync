@@ -1391,6 +1391,10 @@ func printPush(out io.Writer, res []engine.LayerResult) {
 // printUnreadable names browsers that are installed in a way foxsync cannot read, instead of leaving them out.
 func printUnreadable(out io.Writer, home string, extra []discover.Root) {
 	for _, u := range discover.UnreadableBrowsers(home, extra) {
+		if u.Browser == "" { // one sentence for several browsers
+			fmt.Fprintf(out, "  %s\n", u.Why)
+			continue
+		}
 		fmt.Fprintf(out, "  not listed: %s: %s\n", discover.BrowserTitle(u.Browser), u.Why)
 	}
 }

@@ -47,3 +47,25 @@ func TestOperaAndSnapProfiles(t *testing.T) {
 		}
 	}
 }
+
+func TestNotOnWindowsIsOneLine(t *testing.T) {
+	d := t.TempDir()
+	mk := func(family, name string) Root {
+		p := filepath.Join(d, name)
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return Root{Family: family, Path: p}
+	}
+	roots := []Root{mk(Chrome, "c"), mk(Brave, "b"), {Family: Edge, Path: filepath.Join(d, "none")}, mk(OperaGX, "g")}
+	got := notOnWindows(roots)
+	if len(got) != 1 || got[0].Browser != "" || got[0].Why != "Not synced on Windows yet: Chrome, Brave and Opera GX." {
+		t.Errorf("%+v", got)
+	}
+	if got := notOnWindows(roots[:1]); got[0].Why != "Not synced on Windows yet: Chrome." {
+		t.Errorf("%+v", got)
+	}
+	if got := notOnWindows(nil); got != nil {
+		t.Errorf("%+v", got)
+	}
+}
