@@ -385,8 +385,16 @@ func RestartManaged(env paths.Env) (bool, error) {
 	if _, err := run("systemctl", "--user", "is-active", "--quiet", "foxsync.service"); err != nil {
 		return false, nil
 	}
-	if out, err := run("systemctl", "--user", "restart", "--no-block", "foxsync.service"); err != nil {
+	if out, err := run("systemctl", "--user", "restart", "--no-block", "foxsync.service"); err != nil && !stoppedWithUs(err) {
 		return false, fmt.Errorf("systemctl restart: %v: %s", err, strings.TrimSpace(string(out)))
 	}
 	return true, nil
+}
+
+// stoppedWithUs: the systemctl that asked for the restart was ended by a signal. It belongs to the unit when the
+// background sync itself asks, so systemd stops it too, sometimes before it has reported back: the restart was accepted.
+// Read as a failure it would make the daemon replace itself while systemd waits for it to end, for 90 seconds.
+func stoppedWithUs(err error) bool {
+	var e *exec.ExitError
+	return errors.As(err, &e) && !e.Exited()
 }
