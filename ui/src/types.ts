@@ -349,6 +349,8 @@ export interface LocalProfile {
   no_delete?: string;
   /** extensions from a browser's store (linked Chrome-family profiles on Linux) */
   store?: StoreStatus;
+  /** adding the history of the other Chrome-family browsers (linked Chrome-family profiles) */
+  other_history?: { on: boolean; note?: string };
   /** listed in profiles.ini only, while the browser has a Profile Groups store: its profile switcher does not show it */
   not_in_switcher?: boolean;
   in_use: boolean;

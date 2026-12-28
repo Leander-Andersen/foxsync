@@ -235,6 +235,11 @@ func (e *Engine) SyncProfile(ctx context.Context, m state.Mapping) SyncOutcome {
 			o.Note = strings.TrimSpace(o.Note + " extensions: " + err.Error())
 		}
 	}
+	if o.Err == nil && o.Conflict == nil {
+		if note, err := e.AddOtherHistory(ctx, m); err != nil {
+			o.Note = strings.TrimSpace(o.Note + " " + note)
+		}
+	}
 	e.noteSync(o)
 	return o
 }

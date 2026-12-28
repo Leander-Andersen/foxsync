@@ -103,6 +103,9 @@ usage: foxsync <command> [flags]
                                       came down; without a profile every linked profile is synced.
                                       --all-computers: then also ask your other computers to sync now
   inspect <profile> [--snapshot id]   list what a snapshot contains (paths, pref names, no values)
+  history [<local-profile>] [--other-browsers on|off]
+                                      Chrome-family profiles: also add the history of the other browsers of the
+                                      same synced profile (off unless switched on)
   extensions [<local-profile>] [--auto on|off]
                                       extensions from a browser's store in Chrome-family profiles: which are
                                       installed here, and whether they install themselves
@@ -688,6 +691,8 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 			}
 		}
 		return e.Inspect(ctx, ms, *snap)
+	case "history":
+		return cmdHistory(e, rest, out)
 	case "extensions":
 		return cmdExtensions(e, rest, out)
 	case "profile":
@@ -2074,6 +2079,46 @@ func cmdExtensions(e *engine.Engine, args []string, out io.Writer) error {
 		}
 		if len(st.Items) == 0 {
 			fmt.Fprintln(out, "  no extensions from a store in this synced profile")
+		}
+	}
+	return nil
+}
+
+// cmdHistory: the choice to add the history of the other Chrome-family browsers to a linked profile (design 115).
+func cmdHistory(e *engine.Engine, args []string, out io.Writer) error {
+	const usage = "usage: foxsync history [<local-profile>] [--other-browsers on|off]"
+	fs := flag.NewFlagSet("history", flag.ContinueOnError)
+	choice := fs.String("other-browsers", "", "on or off")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 1 || (*choice != "" && (*choice != "on" && *choice != "off" || len(pos) != 1)) {
+		return usageErr(usage)
+	}
+	ms := e.Cfg.Mappings
+	if len(pos) == 1 {
+		if ms, err = e.Mappings(pos[0]); err != nil {
+			return err
+		}
+	}
+	for _, m := range ms {
+		if *choice != "" {
+			if err := e.SetOtherHistory(m, *choice == "on"); err != nil {
+				return err
+			}
+		}
+		st := e.OtherHistoryOf(m)
+		if st == nil {
+			continue
+		}
+		sw := "off"
+		if st.On {
+			sw = "on: the history of the other Chrome-family browsers is added to this one's at the next sync with the browser closed"
+		}
+		fmt.Fprintf(out, "%s (%s), history of other browsers: %s\n", m.LogicalName, m.Path, sw)
+		if st.Note != "" {
+			fmt.Fprintln(out, " ", st.Note)
 		}
 	}
 	return nil

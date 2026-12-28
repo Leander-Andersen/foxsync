@@ -31,14 +31,15 @@ import (
 
 type LocalProfile struct {
 	discover.Profile
-	InUse     bool              `json:"in_use"`
-	InUseWhy  string            `json:"in_use_why,omitempty"`
-	Legacy    bool              `json:"legacy,omitempty"`
-	LogicalID string            `json:"logical_id,omitempty"`
-	Logical   string            `json:"logical_name,omitempty"`
-	Guard     *state.GuardEntry `json:"guard,omitempty"`
-	NoDelete  string            `json:"no_delete,omitempty"` // why there is no Delete for it (Chromium family)
-	Store     *StoreStatus      `json:"store,omitempty"`     // extensions from a store (linked Chromium profiles)
+	InUse     bool                `json:"in_use"`
+	InUseWhy  string              `json:"in_use_why,omitempty"`
+	Legacy    bool                `json:"legacy,omitempty"`
+	LogicalID string              `json:"logical_id,omitempty"`
+	Logical   string              `json:"logical_name,omitempty"`
+	Guard     *state.GuardEntry   `json:"guard,omitempty"`
+	NoDelete  string              `json:"no_delete,omitempty"`     // why there is no Delete for it (Chromium family)
+	Store     *StoreStatus        `json:"store,omitempty"`         // extensions from a store (linked Chromium profiles)
+	History   *OtherHistoryStatus `json:"other_history,omitempty"` // the history of other browsers (linked Chromium profiles)
 }
 
 // LocalProfileList is every discovered profile with its in-use, legacy and link state.
@@ -59,6 +60,7 @@ func (e *Engine) LocalProfileList() ([]LocalProfile, error) {
 		if m := e.Cfg.Mapping(p.Path); m != nil {
 			lp.LogicalID, lp.Logical = m.LogicalID, m.LogicalName
 			lp.Store = e.StoreStatusOf(*m)
+			lp.History = e.OtherHistoryOf(*m)
 		}
 		if g, ok := guards[p.Path]; ok {
 			g := g

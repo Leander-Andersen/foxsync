@@ -79,6 +79,14 @@ sent only when something changed, at most every few minutes, and the server keep
 You and your administrator see it. This is part of running the service, so it does not depend on
 your diagnostics choice.
 
+## What Chrome-family profiles add to the encrypted data
+
+The ids of the extensions installed from a store, and of the active store theme, travel inside the encrypted profile
+data ([section 112](design/112-store-installs.md)), as does each browser's history. The server cannot read either. A
+computer keeps, per linked profile, hashes and times of the visits it has had (90 days), so that deleted history does
+not come back ([section 113](design/113-history-across-browsers.md)). Extensions themselves are fetched by the browser
+from its store.
+
 ## Server logs
 
 A server with logging on (the `observability` block in `worker/wrangler.toml`; on in this repository) has Cloudflare

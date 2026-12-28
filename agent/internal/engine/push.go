@@ -194,6 +194,11 @@ func (e *Engine) pushStaged(ctx context.Context, m state.Mapping, idx *snapshot.
 	if seen != nil {
 		seen.locked = st.DeferredPaths()
 	}
+	if f := st.Files["History"]; f != nil && isChromium(m) {
+		if err := e.noteVisits(m, f.StagePath); err != nil {
+			e.warnf("the record of this profile's visits could not be kept: %v", err)
+		}
+	}
 	if err := e.placesStartedOver(ctx, m, st); err != nil {
 		return nil, err
 	}

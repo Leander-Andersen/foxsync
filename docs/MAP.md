@@ -42,6 +42,7 @@ is the index of all sections. It grew by release: a later section wins over an e
 | Chromium family | `internal/chromium`, `snapshot/chromium.go`, `policy/chromium.go` | 53 |
 | extensions from a store that install themselves | `engine/store.go`, `snapshot/store.go`, `state/store.go` | 112 |
 | zoom and site permissions (Chrome family) | `snapshot/sites.go` | 116 |
+| history of other browsers | `engine/historyother.go`, `chromium/history_import.go`, `state/historyother.go` | 115 |
 | recognising a computer (hardware id; `foxsync hardware` shows it) | `internal/hwid`, `engine/hardware.go`, `cmd/foxsync/hardware.go` | 99 |
 | all computers for administrators, blocking | `worker/src/{hardware,devicesAdmin}.ts`, `routes/devices.ts`; `ui/src/views/admin/Device*.tsx` (also the refused ones), `deviceParts.tsx`, `SettingsKey.tsx` (making and setting SETTINGS_KEY, also on the mail page); `cmd/foxsync/admin_devices.go`; `scripts/e2e-devices.sh` | 99 |
 | doctor | `internal/doctor`, `scripts/doctor.sh`, `doctor.ps1` | 60 |

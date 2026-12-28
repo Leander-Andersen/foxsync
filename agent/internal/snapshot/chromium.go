@@ -430,3 +430,13 @@ func writeChromePrefs(in ApplyInput, res *ApplyResult) error {
 	}
 	return fsutil.WriteFileAtomic(path, out, mode)
 }
+
+// WriteHistoryCopy writes a layer's History database to dst, a file of foxsync's own: what another browser's history
+// is read from (design 115). Nothing else of the layer is written.
+func WriteHistoryCopy(dst string, e FileEntry, in ApplyInput) error {
+	in.written = nil
+	if err := writeEntry(in, dst, "History", e, policy.Result{}); err != nil {
+		return err
+	}
+	return flushFile(dst)
+}

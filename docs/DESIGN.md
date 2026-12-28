@@ -120,4 +120,5 @@ free number, its own file and a line here.
 - 112: [Extensions from a store install themselves](design/112-store-installs.md)
 - 113: [Privacy](design/113-privacy.md)
 - 114: [Repair and Remove with the Linux package](design/114-repair-on-linux.md)
+- 115: [History between different Chrome-family browsers](design/115-history-across-browsers.md)
 - 116: [Zoom and site permissions of Chrome-family profiles](design/116-zoom-and-site-permissions.md)
