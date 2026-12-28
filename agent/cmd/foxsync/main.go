@@ -102,9 +102,9 @@ usage: foxsync <command> [flags]
                                       came down; without a profile every linked profile is synced.
                                       --all-computers: then also ask your other computers to sync now
   inspect <profile> [--snapshot id]   list what a snapshot contains (paths, pref names, no values)
-  profile create --family firefox|waterfox|chromium|chrome|brave|vivaldi|edge --name <name> [--root <dir>]
+  profile create --family firefox|waterfox|chromium|chrome|brave|vivaldi|edge|opera|operagx --name <name> [--root <dir>]
                                       a new, empty browser profile (registered in profiles.ini)
-  profile copy <synced-profile> --family firefox|waterfox|chromium|chrome|brave|vivaldi|edge --name <name> [--root <dir>]
+  profile copy <synced-profile> --family firefox|waterfox|chromium|chrome|brave|vivaldi|edge|opera|operagx --name <name> [--root <dir>]
                                       one-time, unlinked copy of a synced profile into a new local profile
   profile delete <local-profile> --yes [--name <exact name>] [--also-server] [--no-open]
                                       move a local profile's folder to foxsync's trash (never removed), take it
@@ -149,7 +149,7 @@ usage: foxsync <command> [flags]
                                       a new one. Never bookmarks, history, logins, cookies, sessions, site data or ids.
                                       Both browsers must be closed; replaced files are saved first. --dry-run lists
                                       exactly what would change; changing existing profiles needs --yes
-  variant create <logical-profile> --family firefox|waterfox|chromium|chrome|brave|vivaldi|edge [--root <dir>]
+  variant create <logical-profile> --family firefox|waterfox|chromium|chrome|brave|vivaldi|edge|opera|operagx [--root <dir>]
                                       create the other browser's linked variant of a profile
   open <logical-profile> --browser firefox|waterfox [--dry-run]
                                       open a profile in a browser (creates the variant if needed)
@@ -504,6 +504,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 			return err
 		}
 		m := &lr.Mapping
+		printNotYet(out, m.Family)
 		if j := lr.Join; j != nil {
 			fmt.Fprintf(out, "linked %s (%s) -> logical profile %s %q\n", m.Path, m.Family, m.LogicalID, m.LogicalName)
 			if j.HadLayer {
@@ -675,10 +676,10 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return cmdSettingsCopy(ctx, e, rest, out)
 	case "variant":
 		if len(rest) == 0 || rest[0] != "create" {
-			return usageErr("usage: foxsync variant create <logical-profile> --family firefox|waterfox|chromium|chrome|brave|vivaldi|edge [--root <dir>]")
+			return usageErr("usage: foxsync variant create <logical-profile> --family firefox|waterfox|chromium|chrome|brave|vivaldi|edge|opera|operagx [--root <dir>]")
 		}
 		fs := flag.NewFlagSet("variant create", flag.ContinueOnError)
-		fam := fs.String("family", "", "firefox, waterfox, chromium, chrome, brave, vivaldi or edge")
+		fam := fs.String("family", "", "firefox, waterfox, chromium, chrome, brave, vivaldi, edge, opera or operagx")
 		root := fs.String("root", "", "profile root to create the profile in (default: the family's root with a profiles.ini)")
 		pos, err := parse(fs, rest[1:])
 		if err != nil {
@@ -689,6 +690,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		}
 		r, err := e.CreateVariant(ctx, pos[0], *fam, *root)
 		if r != nil {
+			printNotYet(out, r.Mapping.Family)
 			if r.Created {
 				fmt.Fprintf(out, "created %s variant of %q at %s (%s)\n", r.Mapping.Family, r.Mapping.LogicalName, r.Mapping.Path, regDesc(r.Mapping.Family, r.Root))
 				if r.Restore != nil {
@@ -743,7 +745,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return nil
 	case "open":
 		fs := flag.NewFlagSet("open", flag.ContinueOnError)
-		br := fs.String("browser", "", "firefox, waterfox, chromium, chrome, brave, vivaldi or edge")
+		br := fs.String("browser", "", "firefox, waterfox, chromium, chrome, brave, vivaldi, edge, opera or operagx")
 		dry := fs.Bool("dry-run", false, "print the command instead of starting the browser")
 		extra := fs.String("browser-args", os.Getenv("FOXSYNC_BROWSER_ARGS"), "extra arguments for the browser (space separated)")
 		pos, err := parse(fs, rest)
@@ -1073,7 +1075,8 @@ func cmdProfiles(st *state.State, args []string, out io.Writer) error {
 		return enc.Encode(rows)
 	}
 	if len(rows) == 0 {
-		fmt.Fprintln(out, "no browser profiles found (Firefox, Waterfox, Chromium, Chrome, Brave, Vivaldi, Edge)")
+		fmt.Fprintln(out, "no browser profiles found (Firefox, Waterfox, Chromium, Chrome, Brave, Vivaldi, Edge, Opera, Opera GX)")
+		printUnreadable(out, st.Env.Home, cfg.ExtraRoots)
 		return nil
 	}
 	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
@@ -1093,7 +1096,9 @@ func cmdProfiles(st *state.State, args []string, out io.Writer) error {
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Family, r.Name, group, yn(r.Default), yn(r.InUse), logical, path)
 	}
-	return tw.Flush()
+	err = tw.Flush()
+	printUnreadable(out, st.Env.Home, cfg.ExtraRoots)
+	return err
 }
 
 func yn(b bool) string {
@@ -1380,6 +1385,20 @@ func printPush(out io.Writer, res []engine.LayerResult) {
 		if (r.Status == engine.StPushed || r.Status == engine.StMerged) && len(r.Changed) > 0 {
 			fmt.Fprintf(out, "            changed: %s\n", engine.ChangeList(r.Changed, 0))
 		}
+	}
+}
+
+// printUnreadable names browsers that are installed in a way foxsync cannot read, instead of leaving them out.
+func printUnreadable(out io.Writer, home string, extra []discover.Root) {
+	for _, u := range discover.UnreadableBrowsers(home, extra) {
+		fmt.Fprintf(out, "  not listed: %s: %s\n", discover.BrowserTitle(u.Browser), u.Why)
+	}
+}
+
+// printNotYet says what a Chrome-family profile does not take along yet.
+func printNotYet(out io.Writer, browser string) {
+	if discover.IsChromium(browser) {
+		fmt.Fprintln(out, "  not synced yet for Chrome-family browsers: extensions, passwords, sign-ins (cookies) and open tabs")
 	}
 }
 
@@ -1970,7 +1989,7 @@ func cmdProfile(ctx context.Context, e *engine.Engine, args []string, in io.Read
 	}
 	sub, rest := args[0], args[1:]
 	fs := flag.NewFlagSet("profile "+sub, flag.ContinueOnError)
-	fam := fs.String("family", "", "firefox, waterfox, chromium, chrome, brave, vivaldi or edge")
+	fam := fs.String("family", "", "firefox, waterfox, chromium, chrome, brave, vivaldi, edge, opera or operagx")
 	name := fs.String("name", "", "name of the new profile (delete: the exact name of the profile, as a second check)")
 	root := fs.String("root", "", "a profile folder of that browser (default: the one with a profiles.ini)")
 	yes := fs.Bool("yes", false, "delete: really do it")
@@ -1983,7 +2002,7 @@ func cmdProfile(ctx context.Context, e *engine.Engine, args []string, in io.Read
 	switch sub {
 	case "create":
 		if len(pos) != 0 || *fam == "" || *name == "" {
-			return usageErr("usage: foxsync profile create --family firefox|waterfox|chromium|chrome|brave|vivaldi|edge --name <name> [--root <dir>]")
+			return usageErr("usage: foxsync profile create --family firefox|waterfox|chromium|chrome|brave|vivaldi|edge|opera|operagx --name <name> [--root <dir>]")
 		}
 		r, err := e.CreateEmptyProfile(*fam, *name, *root)
 		if err != nil {
@@ -1996,7 +2015,7 @@ func cmdProfile(ctx context.Context, e *engine.Engine, args []string, in io.Read
 		return nil
 	case "copy":
 		if len(pos) != 1 || *fam == "" || *name == "" {
-			return usageErr("usage: foxsync profile copy <synced-profile> --family firefox|waterfox|chromium|chrome|brave|vivaldi|edge --name <name> [--root <dir>]")
+			return usageErr("usage: foxsync profile copy <synced-profile> --family firefox|waterfox|chromium|chrome|brave|vivaldi|edge|opera|operagx --name <name> [--root <dir>]")
 		}
 		r, err := e.CopyIntoNewProfile(ctx, pos[0], *fam, *name, *root)
 		if r != nil && r.Path != "" {

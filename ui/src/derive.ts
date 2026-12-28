@@ -1,6 +1,6 @@
 import type { DeviceInfo, Enrollment, Overview, ProfileInfo, VariantInfo } from "./types";
 
-const familyName = (f: string) => ({ firefox: "Firefox", waterfox: "Waterfox", chromium: "Chromium", chrome: "Chrome", brave: "Brave", vivaldi: "Vivaldi", edge: "Edge" } as Record<string, string>)[f] ?? f;
+const familyName = (f: string) => ({ firefox: "Firefox", waterfox: "Waterfox", chromium: "Chromium", chrome: "Chrome", brave: "Brave", vivaldi: "Vivaldi", edge: "Edge", opera: "Opera", operagx: "Opera GX" } as Record<string, string>)[f] ?? f;
 
 export const STALE_DAYS = 14;
 const DAY = 86_400_000;
@@ -130,7 +130,7 @@ export const UP_TO_DATE: Health = { level: "ok", label: "Up to date", tip: "Ever
 export function health(rows: VRow[], p: ProfileInfo): Health {
   if (rows.some((r) => r.state === "conflict")) return { level: "bad", label: "Conflicts to review", tip: "At least one computer reports conflicts: both sides changed the same thing." };
   if (rows.some((r) => r.state === "guard")) return { level: "bad", label: "Opened in the wrong browser", tip: "A computer opened this profile in the other browser than the one it is synced in." };
-  const never = Object.values(p.layers).every((l) => !l.head);
+  const never = Object.values(p.layers).every((l) => !l?.head);
   if (never) return { level: "warn", label: "Nothing uploaded yet", tip: "No computer has uploaded this profile to the server yet." };
   if (rows.length === 0) return { level: "warn", label: "No computer syncs it", tip: "No computer has this profile. A computer reports it after its next sync." };
   return waiting(rows) ?? UP_TO_DATE;
@@ -322,7 +322,18 @@ export function problems(ov: Overview, awaitingKeyIds?: Set<string>, now = Date.
         action: "Open profile",
       });
     // lines starting "containers: " are about add-ons and container numbers, not about a file
-    const unread = l.skipped?.filter((w) => !w.startsWith("containers: ")) ?? [];
+    // "not sent yet: ..." is what has never left this computer, because the browser held it
+    const unsent = l.skipped?.filter((w) => w.startsWith("not sent yet: ")) ?? [];
+    if (unsent.length > 0)
+      out.push({
+        id: `u:${l.path}`,
+        level: "warn",
+        title: `Part of "${pn}" has not been sent yet`,
+        detail: `${unsent.map((w) => w.slice("not sent yet: ".length)).join(" ")} Until then other computers do not have it.`,
+        href: `#/profile/${l.logical_id}`,
+        action: "Open profile",
+      });
+    const unread = l.skipped?.filter((w) => !w.startsWith("containers: ") && !w.startsWith("not sent yet: ")) ?? [];
     if (unread.length > 0)
       out.push({
         id: `s:${l.path}`,

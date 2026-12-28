@@ -18,7 +18,7 @@ import {
 
 const MAX_VARIANTS = 200;
 const MAX_VARIANTS_BODY = 256 * 1024; // 200 variants are about 80 KB
-const FAMILIES = ["firefox", "waterfox", "chromium", "chrome", "brave", "vivaldi", "edge"];
+const FAMILIES = ["firefox", "waterfox", "chromium", "chrome", "brave", "vivaldi", "edge", "opera", "operagx"];
 
 function optTime(v: unknown, code: string): number | null {
   if (v === null || v === undefined) return null;

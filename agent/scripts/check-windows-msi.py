@@ -8,7 +8,7 @@ THROWAWAY key whose private half is --sign-key: a release key is never taken to 
 finished version. THIS CHANGES THE MACHINE: it installs for all users, upgrades without SERVER, tries the older ones again
 (must be refused), repairs, uninstalls with msiexec /x and looks that nothing is left, with Microsoft Defender watching,
 and with a foxsync of the account's own against a local Worker that must stay as it was (scripts/windows/msi.py). It
-refuses to start where anything of a foxsync MSI is, or the account has a foxsync. Other accounts' foxsync is only read.
+refuses to start where anything of a foxsync MSI is, or the account has a foxsync. Other accounts' foxsync is only listed, never opened.
 The committed code of this branch goes to the computer first. --dry-run prints what would be expected, without connecting.
 Exit status 0 only when everything passed, 1 when a check failed, 2 when the run itself did not work.
 """
