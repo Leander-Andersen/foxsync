@@ -901,7 +901,7 @@ func cmdEnroll(ctx context.Context, st *state.State, args []string, in io.Reader
 	err := engine.Enroll(ctx, st, engine.EnrollOpts{
 		Server: *server, Name: *name, RecoveryKey: key, FirstDevice: *first, Force: *force,
 		WaitKey: *wait, PollEvery: *poll, In: in, Out: out, Err: errw,
-		Interactive: terminal,
+		Interactive: terminal, After: &in,
 	})
 	if err == nil && terminal {
 		if err = privacyAsk(ctx, st, in, out); err == nil {

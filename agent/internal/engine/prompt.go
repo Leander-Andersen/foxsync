@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -40,6 +41,9 @@ func promptForKey(ctx context.Context, st *state.State, client *api.Client, iden
 			}
 		}
 	}()
+	if o.After != nil {
+		*o.After = &restOfInput{lines: lines}
+	}
 	next := func() (string, error) {
 		select {
 		case <-ctx.Done():
@@ -76,6 +80,25 @@ func promptForKey(ctx context.Context, st *state.State, client *api.Client, iden
 			fmt.Fprintln(o.Out, "Please type 1 or 2.")
 		}
 	}
+}
+
+// restOfInput hands on the lines the prompt's reader takes after the prompt is over, so that none is lost.
+type restOfInput struct {
+	lines <-chan string
+	left  string
+}
+
+func (r *restOfInput) Read(p []byte) (int, error) {
+	if r.left == "" {
+		l, ok := <-r.lines
+		if !ok {
+			return 0, io.EOF
+		}
+		r.left = l + "\n"
+	}
+	n := copy(p, r.left)
+	r.left = r.left[n:]
+	return n, nil
 }
 
 // askRecoveryKey reads recovery keys until one is accepted. done is false when the user goes back (empty line).
