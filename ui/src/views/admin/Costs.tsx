@@ -133,7 +133,7 @@ function Page({ c, period, setPeriod, onSaved }: { c: Costs; period: CostPeriod;
 }
 
 function Estimate({ c }: { c: Costs }) {
-  const [n, setN] = useState(String(Math.max(10, c.accounts.length)));
+  const [n, setN] = useState(String(Math.max(100, c.accounts.length)));
   const people = Math.max(0, Math.floor(Number(n) || 0));
   const m = c.periods.projected;
   const like = (each: number) => money(m.shared.total + people * each, c.currency) + " a month";
