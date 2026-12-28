@@ -215,6 +215,7 @@ func main() {
 	if len(os.Args) > 1 && (os.Args[1] == "daemon" || os.Args[1] == "tray") {
 		platform.HideConsole() // started by Task Scheduler or the Run key on Windows: no console window to keep open
 	}
+	leaveOwnFolder(exePath, runtime.GOOS) // before a handover: the program started there would inherit the folder
 	if code, handed := handOver(os.Args[1:]); handed {
 		os.Exit(code)
 	}
