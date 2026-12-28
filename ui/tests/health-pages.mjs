@@ -63,6 +63,8 @@ async function shot(p, name) {
     await sleep(300);
     await p.screenshot({ path: path.join(SHOTS, `${name}-${width}.png`), fullPage: true });
     const over = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    const big = await p.evaluate(() => [...document.querySelectorAll("svg")].map((s) => s.getBoundingClientRect()).filter((b) => b.width > 40 || b.height > 40).length);
+    if (big) throw new Error(`${name} has ${big} icon(s) larger than 40px at ${width}`);
     if (over > 0) throw new Error(`${name} is ${over}px too wide at ${width}`);
   }
   await p.setViewportSize({ width: 1280, height: 800 });

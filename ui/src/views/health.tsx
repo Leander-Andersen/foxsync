@@ -119,7 +119,7 @@ export function HealthLine({ health, hide = [] }: { health: HealthData; hide?: s
   if (!h) return null;
   if (h.level === "ok")
     return (
-      <p class="small muted" role="status" data-testid="health-ok" style="margin:0 0 12px">
+      <p class="okmark" role="status" data-testid="health-ok" style="display:flex;margin:0 0 12px">
         <IconCheck /> foxsync on this computer works.
       </p>
     );
