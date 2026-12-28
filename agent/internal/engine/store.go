@@ -38,6 +38,7 @@ const (
 type StoreItem struct {
 	ID    string `json:"id"`
 	Kind  string `json:"kind"`
+	Name  string `json:"name"` // as the browser showed it where it was added ("" = not known)
 	State string `json:"state"`
 	Link  string `json:"link"`
 	Why   string `json:"why,omitempty"`
@@ -68,11 +69,12 @@ func (e *Engine) storeSet(m state.Mapping, st *snapshot.Staged, man, baseM *snap
 			e.warnf("the record of this profile's extensions cannot be read, their list stays as it was: %v", err)
 		} else {
 			now := st.Store.Installed
-			for id, kind := range now {
+			for id, value := range now {
 				_, seen := rec.Seen[id]
 				_, received := rec.Received[id]
-				if !seen && !received {
-					set[id] = kind
+				// what is listed already keeps its name: two computers in two languages would rename it in turns
+				if _, listed := set[id]; !seen && !received && !listed {
+					set[id] = value
 				}
 			}
 			for id := range rec.Seen {
@@ -209,7 +211,8 @@ func (e *Engine) InstallStoreItems(m state.Mapping) error {
 		return err
 	}
 	changed := false
-	for id, kind := range rec.Shared {
+	for id, value := range rec.Shared {
+		kind, _ := snapshot.SplitStoreValue(value)
 		if _, there := here.Installed[id]; there || here.Removed[id] || !snapshot.ValidStoreID(id) || e.storeBlocked(m, id, kind, rec, here) != "" {
 			continue
 		}
@@ -261,14 +264,10 @@ func (e *Engine) StoreStatusOf(m state.Mapping) *StoreStatus {
 		return nil
 	}
 	out := &StoreStatus{Auto: !rec.Off, Items: []StoreItem{}}
-	root := discover.ChromiumRootOf(m.Path)
-	var ran int64 // when the browser last wrote its own state
-	if fi, err := os.Stat(filepath.Join(root, "Local State")); err == nil {
-		ran = fi.ModTime().Unix()
-	}
 	open, _ := inUse(m.Path)
 	for _, id := range slices.Sorted(maps.Keys(rec.Shared)) {
-		it := StoreItem{ID: id, Kind: rec.Shared[id], State: StoreByHand, Link: "https://chromewebstore.google.com/detail/" + id}
+		kind, name := snapshot.SplitStoreValue(rec.Shared[id])
+		it := StoreItem{ID: id, Kind: kind, Name: name, State: StoreByHand, Link: "https://chromewebstore.google.com/detail/" + id}
 		if it.Kind == snapshot.StoreEdge {
 			it.Link = "https://microsoftedge.microsoft.com/addons/detail/" + id
 		}
@@ -279,7 +278,9 @@ func (e *Engine) StoreStatusOf(m state.Mapping) *StoreStatus {
 			it.State = StoreInstalled
 		case here.Removed[id]:
 			it.Why = "It was removed here, so the browser does not install it again."
-		case ferr == nil && ours && !open && ran > at+1:
+		// only a start says anything: a browser that was open when the file was written writes its files while
+		// closing, without having looked
+		case ferr == nil && ours && !open && here.Started > at:
 			it.Why = "The browser was started and did not install it."
 		case ferr == nil:
 			it.State = StoreWaiting

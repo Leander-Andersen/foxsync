@@ -5,7 +5,7 @@ default, with a switch per profile. foxsync asks no question of its own and bypa
 
 ## What travels
 
-Only ids, with their kind, as settings `foxsync.store.<id>` of the shared layer: encrypted like the rest, so the server
+Only the ids, with their kind and name, as settings `foxsync.store.<id>` of the shared layer: encrypted like the rest, so the server
 sees none, and merged one by one. They are no setting of any browser and are never written into `Preferences`.
 Collected from `Preferences` `extensions.settings` (read only): installed by the person or by such a file, from the
 Chrome Web Store (`from_webstore`) or from Edge's own store (its update address); not what came with the browser, a
@@ -65,3 +65,14 @@ Chromium 156, Chrome 159, Edge 159, Brave 1.101, Vivaldi 8.3, Opera and Opera GX
   removed and remembered as removed; it does not return while the file stays. Not measured in Edge (the button was
   not found), Chrome (installs nothing) or Vivaldi (its own themes): list only there.
 - The removal by the person was made with a real window and the browser's own dialog.
+
+## Names and the start that did not install
+
+- The name travels with the id, inside the encrypted data: the browser's own `Preferences` hold the manifest with its
+  messages already put in (measured in Chrome, Edge, Chromium, Brave and Vivaldi; the file on disk says
+  `__MSG_…`), so no extension file is read. Control and direction characters are removed, 100 characters at most; a
+  placeholder is no name. The page and the command line show "Unknown extension" then, and the id is in the link's
+  tooltip and address. A name once listed stays.
+- "The browser was started and did not install it" needs a session start (`sessions.event_log`, type 0, seen in all
+  seven) after the file was written, with the browser closed again. A browser that was open at the writing also writes
+  its files while closing.

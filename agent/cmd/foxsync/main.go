@@ -2021,6 +2021,14 @@ func cmdSettings(ctx context.Context, e *engine.Engine, args []string, out, errw
 
 // cmdExtensions: the extensions from a browser's store of the linked Chrome-family profiles, and the switch for
 // installing them by itself (design 112).
+// itemKind is the word for a store item.
+func itemKind(kind string) string {
+	if kind == "theme" {
+		return "theme"
+	}
+	return "extension"
+}
+
 func cmdExtensions(e *engine.Engine, args []string, out io.Writer) error {
 	const usage = "usage: foxsync extensions [<local-profile>] [--auto on|off]"
 	fs := flag.NewFlagSet("extensions", flag.ContinueOnError)
@@ -2058,7 +2066,11 @@ func cmdExtensions(e *engine.Engine, args []string, out io.Writer) error {
 		}
 		for _, it := range st.Items {
 			state := map[string]string{engine.StoreInstalled: "installed", engine.StoreWaiting: "waiting for the browser's next start", engine.StoreByHand: "to be installed by hand"}[it.State]
-			fmt.Fprintf(out, "  %s: %s  %s\n", state, it.Link, it.Why)
+			name := it.Name
+			if name == "" {
+				name = "Unknown " + itemKind(it.Kind)
+			}
+			fmt.Fprintf(out, "  %s: %s  %s  %s\n", state, name, it.Link, it.Why)
 		}
 		if len(st.Items) == 0 {
 			fmt.Fprintln(out, "  no extensions from a store in this synced profile")

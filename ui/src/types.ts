@@ -320,6 +320,8 @@ export interface SetupItemResult {
 export interface StoreItem {
   id: string;
   kind: "extension" | "theme" | "edge";
+  /** as the browser showed it where it was added; empty = not known */
+  name: string;
   state: "installed" | "waiting" | "by-hand";
   link: string;
   why?: string;

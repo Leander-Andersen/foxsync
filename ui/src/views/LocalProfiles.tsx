@@ -161,9 +161,10 @@ function StoreList({ p, onDone }: { p: LocalProfile; onDone: () => void }) {
         {st.items.map((i) => (
           <li key={i.id}>
             <span class="storestate">{STORE_STATE[i.state]}</span>{" "}
-            <a href={i.link} target="_blank" rel="noreferrer">
-              {i.kind === "theme" ? "Theme" : "Extension"} <code>{i.id}</code>
+            <a href={i.link} target="_blank" rel="noreferrer" title={`Store code: ${i.id}`}>
+              {i.name || (i.kind === "theme" ? "Unknown theme" : "Unknown extension")}
             </a>
+            {i.kind === "theme" && i.name && <span class="muted"> (theme)</span>}
             {i.why && <div class="muted">{i.why}</div>}
           </li>
         ))}

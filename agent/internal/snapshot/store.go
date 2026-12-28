@@ -1,16 +1,20 @@
 package snapshot
 
 import (
+	"encoding/json"
 	"fmt"
 	"runtime"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"foxsync/internal/policy"
 )
 
-// Extensions and themes from a browser's store (design 112). Only their ids travel, in the shared layer of the
-// encrypted data: one setting per item that no browser has ("foxsync.store.<id>" = the kind), so they merge one by one
-// and are never written into a Preferences file (the policy does not know them). Extension files and data are not read.
+// Extensions and themes from a browser's store (design 112). Their ids and shown names travel, in the shared layer of
+// the encrypted data: one setting per item that no browser has ("foxsync.store.<id>" = "<kind> <name>"), so they merge
+// one by one and are never written into a Preferences file (the policy does not know them). Extension files and data
+// are not read.
 
 // StorePref starts the name of such a setting.
 const StorePref = "foxsync.store."
@@ -30,11 +34,51 @@ func ValidStoreID(id string) bool {
 	return len(id) == 32 && strings.Trim(id, "abcdefghijklmnop") == ""
 }
 
+// maxStoreName is the longest name kept, in characters.
+const maxStoreName = 100
+
+// cleanStoreName makes a name fit to be kept and shown: no control or direction characters, one line, not too long. A
+// message placeholder is no name.
+func cleanStoreName(name string) string {
+	name = strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return ' '
+		}
+		if !unicode.IsGraphic(r) {
+			return -1
+		}
+		return r
+	}, name)
+	name = strings.TrimSpace(name)
+	if strings.HasPrefix(name, "__MSG_") {
+		return ""
+	}
+	if r := []rune(name); len(r) > maxStoreName {
+		name = strings.TrimSpace(string(r[:maxStoreName]))
+	}
+	return name
+}
+
+// StoreValue is an item's kind and name in one text; SplitStoreValue takes it apart again.
+func StoreValue(kind, name string) string {
+	if name = cleanStoreName(name); name != "" {
+		return kind + " " + name
+	}
+	return kind
+}
+
+// SplitStoreValue: see StoreValue.
+func SplitStoreValue(v string) (kind, name string) {
+	kind, name, _ = strings.Cut(v, " ")
+	return kind, name
+}
+
 // StoreState is what a profile's Preferences say about store items.
 type StoreState struct {
-	Installed map[string]string // id -> kind
+	Installed map[string]string // id -> StoreValue
 	Removed   map[string]bool   // ids the person removed; the browser does not install those from a file again
 	OwnTheme  bool              // the profile has a theme or a colour of its own
+	Started   int64             // when the browser last started a session with this profile (Unix seconds; 0 = not known)
 }
 
 // ReadStore picks the store installs out of a parsed Preferences document: what the person got from a store (not what
@@ -51,6 +95,7 @@ func ReadStore(doc map[string]any) StoreState {
 	theme, _ := ext["theme"].(map[string]any)
 	active, _ := theme["id"].(string)
 	st.OwnTheme = active != "" || ownColour(doc)
+	st.Started = lastStart(doc)
 	settings, _ := ext["settings"].(map[string]any)
 	for id, v := range settings {
 		e, _ := v.(map[string]any)
@@ -61,19 +106,36 @@ func ReadStore(doc map[string]any) StoreState {
 		}
 		man, _ := e["manifest"].(map[string]any)
 		url, _ := man["update_url"].(string)
+		// the name as the browser shows it: it keeps the manifest with the messages already put in
+		name, _ := man["name"].(string)
 		switch _, isTheme := man["theme"]; {
 		case strings.HasPrefix(url, "https://edge.microsoft.com/"):
-			st.Installed[id] = StoreEdge
+			st.Installed[id] = StoreValue(StoreEdge, name)
 		case e["from_webstore"] != true || (url != "" && url != "https://clients2.google.com/service/update2/crx"):
 		case isTheme || id == active:
 			if id == active {
-				st.Installed[id] = StoreTheme
+				st.Installed[id] = StoreValue(StoreTheme, name)
 			}
 		default:
-			st.Installed[id] = StoreExtension
+			st.Installed[id] = StoreValue(StoreExtension, name)
 		}
 	}
 	return st
+}
+
+// lastStart reads the newest "session started" line of the profile's own log (sessions.event_log, type 0).
+func lastStart(doc map[string]any) int64 {
+	sessions, _ := doc["sessions"].(map[string]any)
+	log, _ := sessions["event_log"].([]any)
+	var last int64
+	for _, v := range log {
+		e, _ := v.(map[string]any)
+		t, _ := strconv.ParseInt(fmt.Sprint(e["time"]), 10, 64) // microseconds since 1601
+		if fmt.Sprint(e["type"]) == "0" && t/1000000-11644473600 > last {
+			last = t/1000000 - 11644473600
+		}
+	}
+	return last
 }
 
 // ownColour reports a colour the person chose without a theme (also the made-up themes of a single colour).
@@ -93,15 +155,19 @@ func ownColour(doc map[string]any) bool {
 	return set(t["color"])
 }
 
-// StoreItems lists the store items of a layer's settings (id -> kind).
+// StoreItems lists the store items of a layer's settings (id -> StoreValue). They come from another computer: the
+// kind, the id and the name are all checked here.
 func StoreItems(m map[string]any) map[string]string {
 	out := map[string]string{}
 	for name, v := range m {
 		id, ok := strings.CutPrefix(name, StorePref)
-		kind, _ := v.(string)
-		kind = strings.Trim(kind, `"`)
-		if ok && ValidStoreID(id) && (kind == StoreExtension || kind == StoreTheme || kind == StoreEdge) {
-			out[id] = kind
+		raw, _ := v.(string)
+		var value string
+		if !ok || !ValidStoreID(id) || json.Unmarshal([]byte(raw), &value) != nil {
+			continue
+		}
+		if kind, shown := SplitStoreValue(value); kind == StoreExtension || kind == StoreTheme || kind == StoreEdge {
+			out[id] = StoreValue(kind, shown)
 		}
 	}
 	return out
@@ -114,11 +180,11 @@ func SetStoreItems(man *Manifest, items map[string]string) {
 			delete(man.Prefs, name)
 		}
 	}
-	for id, kind := range items {
+	for id, value := range items {
 		if man.Prefs == nil {
 			man.Prefs = map[string]any{}
 		}
-		man.Prefs[StorePref+id] = `"` + kind + `"`
+		man.Prefs[StorePref+id] = storeRaw(value)
 	}
 }
 
@@ -131,7 +197,13 @@ func (s *Staged) stageStore(doc map[string]any) {
 	}
 	st := ReadStore(doc)
 	s.Store = &st
-	for id, kind := range st.Installed {
-		s.Prefs[policy.Common][StorePref+id] = `"` + kind + `"`
+	for id, value := range st.Installed {
+		s.Prefs[policy.Common][StorePref+id] = storeRaw(value)
 	}
+}
+
+// storeRaw is a value as the manifest holds settings: JSON text.
+func storeRaw(value string) string {
+	b, _ := json.Marshal(value)
+	return string(b)
 }

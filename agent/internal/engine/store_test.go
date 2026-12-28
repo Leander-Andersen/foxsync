@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"foxsync/internal/chromium"
 	"foxsync/internal/paths"
@@ -190,7 +192,7 @@ func TestStoreWhenNothingIsWritten(t *testing.T) {
 func TestReadStore(t *testing.T) {
 	src := `{"extensions":{"theme":{"id":"` + theme + `"},"external_uninstalls":["` + extB + `"],"settings":{
 		"` + extA + `":{"location":1,"from_webstore":true},
-		"` + theme + `":{"location":6,"from_webstore":true,"manifest":{"theme":{}}},
+		"` + theme + `":{"location":6,"from_webstore":true,"manifest":{"theme":{},"name":"Night"}},
 		"dddddddddddddddddddddddddddddddd":{"location":1,"from_webstore":true,"manifest":{"theme":{}}},
 		"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee":{"location":1,"from_webstore":true,"was_installed_by_default":true},
 		"ffffffffffffffffffffffffffffffff":{"location":4,"from_webstore":false},
@@ -202,8 +204,64 @@ func TestReadStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := snapshot.ReadStore(doc)
-	want := map[string]string{extA: "extension", theme: "theme", "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh": "edge"}
+	want := map[string]string{extA: "extension", theme: "theme Night", "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh": "edge"}
 	if !maps.Equal(st.Installed, want) || !st.Removed[extB] {
 		t.Fatalf("%+v", st)
+	}
+}
+
+// The name the browser shows travels with the id, cleaned; a placeholder is no name.
+func TestStoreNames(t *testing.T) {
+	long := strings.Repeat("x", 300)
+	a, am := storeComputer(t, "chromium")
+	installed := map[string]string{extA: snapshot.StoreValue("extension", "Block\u202e \x1b[31m\"it\"\n now"),
+		extB: snapshot.StoreValue("extension", "__MSG_extName__"), theme: snapshot.StoreValue("theme", long)}
+	set := round(a, am, nil, installed)
+	b, bm := storeComputer(t, "chromium")
+	man := &snapshot.Manifest{}
+	snapshot.SetStoreItems(man, set)
+	b.noteShared(bm, man)
+	got := map[string]string{}
+	for _, it := range b.StoreStatusOf(bm).Items {
+		got[it.ID] = it.Name
+	}
+	want := map[string]string{extA: `Block [31m"it"  now`, extB: "", theme: long[:100]}
+	if !maps.Equal(got, want) {
+		t.Fatalf("%q", got)
+	}
+	// a name already listed stays
+	round(b, bm, set, nil)
+	if after := round(b, bm, set, map[string]string{extA: "extension Autre"}); after[extA] != set[extA] {
+		t.Fatalf("renamed: %q", after[extA])
+	}
+}
+
+// "Started and did not install it" needs a start of a session after the file was written, not merely a browser that
+// wrote its files.
+func TestStoreNotInstalledNeedsAStart(t *testing.T) {
+	b, bm := storeComputer(t, "chromium")
+	b.noteShared(bm, &snapshot.Manifest{Prefs: map[string]any{snapshot.StorePref + extA: `"extension"`}})
+	if err := b.InstallStoreItems(bm); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Hour)
+	local := filepath.Join(bm.Path, "..", "Local State")
+	if err := os.Chtimes(local, later, later); err != nil { // an open browser closing
+		t.Fatal(err)
+	}
+	at := func(when time.Time, kind int) StoreItem {
+		t.Helper()
+		writeFile(t, filepath.Join(bm.Path, "Preferences"),
+			fmt.Sprintf(`{"sessions":{"event_log":[{"type":%d,"time":"%d"}]}}`, kind, (when.Unix()+11644473600)*1000000))
+		return b.StoreStatusOf(bm).Items[0]
+	}
+	before := time.Now().Add(-time.Hour)
+	for label, it := range map[string]StoreItem{"nothing": b.StoreStatusOf(bm).Items[0], "started before": at(before, 0), "closed after": at(later, 1)} {
+		if it.State != StoreWaiting || it.Why != "" {
+			t.Fatalf("%s: %+v", label, it)
+		}
+	}
+	if it := at(later, 0); it.State != StoreByHand || !strings.Contains(it.Why, "did not install it") {
+		t.Fatalf("started after: %+v", it)
 	}
 }

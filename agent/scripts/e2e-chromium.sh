@@ -280,6 +280,17 @@ check "status shows both browsers of the profile" bash -c "grep -q chromium $SCR
 $FS open Work --browser chrome --dry-run > $SCR/open.out 2>&1; rc=$?
 check "open for a browser that is not installed or not added says so" test $rc -ne 0
 
+echo "##### 10a. an extension from the store is set up on the other computer (design 112)"
+XID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+export FOXSYNC_HOME=$HOMEA
+pref $PA/Preferences set extensions.settings.$XID '{"location":1,"from_webstore":true}'
+$FS sync > $SCR/extA.out 2>&1
+export FOXSYNC_HOME=$HOMEB
+$FS sync > $SCR/extB.out 2>&1
+check "B got the file that names the store" grep -q clients2.google.com "$UB/External Extensions/$XID.json"
+$FS extensions > $SCR/extB.list 2>&1; cat $SCR/extB.list
+check "... and lists it as waiting for the browser" grep -q "waiting.*$XID" $SCR/extB.list
+
 echo "##### 10. the browser is open at the first upload: History is held back, said so, and sent later"
 # FOXSYNC_BRAVE_BIN=<path of a brave binary> runs this part with Brave instead; the suite does not need Brave
 BR=chromium; BRBIN=$CHROMIUM; BRDIR=.config/chromium
@@ -320,7 +331,7 @@ sys.exit(0 if all(any(x.endswith('/'+w) for x in u) for w in sys.argv[2:]) else 
   wait_for 40 hist_locked $UC/Default/History || echo "History was never locked"
   export FOXSYNC_HOME=$HOMEC
   $FS link $UC/Default --new "Open" > $SCR/linkC.out 2>&1; cat $SCR/linkC.out
-  check "linking says what does not travel yet" grep -q 'not synced yet.*extensions, passwords' $SCR/linkC.out
+  check "linking says what does not travel yet" grep -q 'not synced yet.*passwords' $SCR/linkC.out
   $FS push > $SCR/pushC.out 2>&1; cat $SCR/pushC.out
   check "the first upload says History has not been sent" grep -q 'not sent yet: History' $SCR/pushC.out
   $FS status > $SCR/statusC.out 2>&1
