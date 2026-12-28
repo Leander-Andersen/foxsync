@@ -1,6 +1,7 @@
 // Mail settings (website only, DESIGN section 98) and sendMail. Two ways of sending: SMTP (smtp.ts) and smtp2go's HTTP
 // API (mailApi.ts). The password and the API key are stored sealed (secretbox.ts), the password bound to the server,
 // port and user name it belongs to, the key to smtp2go; neither is ever in an answer, an audit line or a log.
+import { tallyOf } from "./meter";
 import { asAdmin } from "./admins";
 import type { UserCtx } from "./auth";
 import { API_KEY, DEFAULT_REGION, apiErrorText, deliverApi, isRegion, sendUrl, type Region } from "./mailApi";
@@ -61,13 +62,20 @@ export async function senderOf(env: Env, row: MailRow): Promise<Sender> {
   if (row.method === "api") {
     const key = await open(env, "smtp", "api_key", API_CONTEXT, row.api_key_box ?? "");
     const account = { url: sendUrl(env, row.api_region ?? DEFAULT_REGION), key, ...from };
-    return (mails, o) => deliverApi(account, mails, o);
+    return counting(env, (mails, o) => deliverApi(account, mails, o));
   }
   const s = { host: row.host!, port: row.port!, username: row.username! };
   const password = await open(env, "smtp", "password", context(s), row.password_box ?? "");
   const server = { ...s, password, ...from };
-  return (mails, o) => deliver(transport, server, mails, o);
+  return counting(env, (mails, o) => deliver(transport, server, mails, o));
 }
+
+/** The mails handed over are part of what the request used (meter.ts). */
+const counting = (env: Env, send: Sender): Sender => (mails, o) => {
+  const t = tallyOf(env);
+  if (t) t.mails += mails.length;
+  return send(mails, o);
+};
 
 /** What happened and what to do, in the words of the chosen way. */
 export const problemText = (row: MailRow, error: MailErrorClass, code: number | undefined) =>
