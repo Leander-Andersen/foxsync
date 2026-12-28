@@ -588,6 +588,7 @@ func (e *Engine) carryBase(m state.Mapping, st *snapshot.Staged, l layerSpec, ma
 	e.carryHeld(m, l, man, baseM)
 	if l.Target == policy.Common && man.Fam == snapshot.FamChromium {
 		e.storeSet(m, st, man, baseM)
+		snapshot.CarrySites(man, baseM)
 	}
 	st.CarryDeferred(man, baseM, l.Target)
 	snapshot.CarryUnstorable(man, baseM)

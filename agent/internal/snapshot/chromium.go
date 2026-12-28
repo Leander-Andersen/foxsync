@@ -212,6 +212,7 @@ func (s *Staged) stageChromePrefs(abs string, pol *policy.Policy) error {
 		return err
 	}
 	s.stageStore(doc)
+	s.stageSites(doc)
 	tracked := chromium.TrackedNames(doc)
 	for name, txt := range chromium.Flatten(doc) {
 		if chromium.Tracked(tracked, name) {
@@ -413,7 +414,11 @@ func writeChromePrefs(in ApplyInput, res *ApplyResult) error {
 			remove = append(remove, name)
 		}
 	}
-	if len(want) == 0 && len(remove) == 0 {
+	sites := false
+	if cm := in.Layers[policy.Common]; cm != nil {
+		sites = writeSites(doc, cm.Prefs, time.Now())
+	}
+	if len(want) == 0 && len(remove) == 0 && !sites {
 		return nil
 	}
 	if err := chromium.ApplySettings(doc, want, remove); err != nil {
