@@ -63,7 +63,8 @@ PY
       mkdir -p $home/$root/p.default
       printf '[Profile0]\nName=default\nIsRelative=1\nPath=p.default\nDefault=1\n' > $home/$root/profiles.ini
       echo '// Mozilla User Preferences' > $home/$root/p.default/prefs.js
-      ln -sfn $home/$root/p.default $home/ff-$b
+      # the browser fills its new profile before it is linked, as on a computer in use
+      python3 -I -c "import sys; sys.path.insert(0, '$M'); import browsers as B; B.Fox('$b', '$home', profile='$home/$root/p.default').quit()"
       if [ -z "$lid" ]; then
         $FS link $home/$root/p.default --new Fox >/dev/null && $FS sync >/dev/null
         lid=$(python3 -I -c "import json;print(json.load(open('$home/.config/foxsync/config.json'))['mappings'][0]['logical_id'])")
@@ -79,18 +80,21 @@ import browsers as B, run
 screen = B.screen()
 try:
     if sys.argv[4] == "gecko":  # the linked profile folders are the ones the browsers are started on
-        class Fox(B.Fox):
+        base = B.Fox
+        class Fox(base):
             def __init__(self, name, home):
                 root = ".mozilla/firefox" if name == "firefox" else ".waterfox"
-                B.Fox.__init__(self, name, home, profile=home + "/" + root + "/p.default")
+                base.__init__(self, name, home, profile=home + "/" + root + "/p.default")
         run.B.Fox = Fox
     sys.exit(run.main(*sys.argv[2:]))
 finally:
     screen.terminate()
 PY
 }
-family chromium desk
-family gecko fox
+for f in ${FAMILIES:-chromium gecko}; do
+  if [ $f = chromium ]; then family chromium desk; else family gecko fox; fi
+done
+[ -n "${FAMILIES:-}" ] && exit $RC
 echo "##### settings a new browser version added"
 python3 -I $M/inventory.py $FOXSYNC_E2E_DIR/inv > $FOXSYNC_E2E_DIR/inventory.log 2>&1
 python3 -I $M/testdata.py $FOXSYNC_E2E_DIR/inv

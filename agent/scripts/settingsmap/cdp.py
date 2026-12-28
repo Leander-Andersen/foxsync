@@ -54,7 +54,10 @@ class Browser:
         if session:
             m["sessionId"] = session
         self.send(json.dumps(m).encode())
+        end = time.time() + 90  # a browser that only ever sends events would be waited for without end
         while True:
+            if time.time() > end:
+                raise OSError("no answer to %s" % method)
             r = self.recv()
             if r.get("id") == self.n:
                 if "error" in r:

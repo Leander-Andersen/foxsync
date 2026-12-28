@@ -25,9 +25,15 @@ def load(b):
 def values(d):
     """the values to try: everything but the default, one per round"""
     t, dflt = d["type"], d["default"]
-    if d.get("options"):
-        return [o for o in d["options"] if o != dflt and str(o) != str(dflt)]
-    if t == "boolean" and isinstance(dflt, bool):
+    if d.get("options"):  # a page's controls give strings; the value has the setting's own type
+        def own(o):
+            if isinstance(o, str) and isinstance(dflt, bool):
+                return o == "true"
+            if isinstance(o, str) and isinstance(dflt, int):
+                return int(o) if o.lstrip("-").isdigit() else None
+            return o
+        return [o for o in map(own, d["options"]) if o is not None and o != dflt]
+    if t in ("boolean", "bool") and isinstance(dflt, bool):
         return [not dflt, dflt, not dflt]
     if t in ("number", "integer", "int", "double") and isinstance(dflt, (int, float)):
         return [dflt + 1]
@@ -59,6 +65,36 @@ def read_file(path, name):
     return cur
 
 
+def stored_in(drive, family, b, name):
+    """what the closed browser's file holds"""
+    if family == "chromium":
+        return read_file(B.profile_dir(drive.home, b) + "/Preferences", name)
+    root = ".mozilla/firefox" if b == "firefox" else ".waterfox"
+    with open(drive.homes[b] + "/" + root + "/p.default/prefs.js") as f:
+        for line in f:
+            if line.startswith('user_pref("%s", ' % name):
+                return json.loads(line.rstrip()[len(name) + 15:-2])
+    return None
+
+
+def protected(prefs, name):
+    """whether this very file guards the setting with a MAC (foxsync then neither reads nor writes it)"""
+    parts = name.split(".")
+    for f in (prefs, os.path.join(os.path.dirname(prefs), "Secure Preferences")):
+        if os.path.exists(f):
+            with open(f) as h:
+                cur = json.load(h).get("protection", {}).get("macs", {})
+            for p in parts:
+                if not isinstance(cur, dict) or p not in cur:
+                    break
+                cur = cur[p]
+                if isinstance(cur, str):
+                    return True
+            else:
+                return True
+    return False
+
+
 def write_file(path, name, value):
     with open(path) as f:
         d = json.load(f)
@@ -78,17 +114,21 @@ class Chromium:
         """one session: writes {name: value}, then reads [name] -> {name: value}; returns (set, got)"""
         done, got = set(), {}
         live = {n: v for n, v in writes.items() if (b, n) not in BY_FILE}
-        br = B.start(b, self.home)
-        try:
-            s = br.page("chrome://settings/")
-            if live:
-                r = br.js(s, """(async(w)=>{const ok=[];for(const [k,v] of Object.entries(w)){
-                  try{if(await new Promise(r=>chrome.settingsPrivate.setPref(k,v,'',r)))ok.push(k)}catch(e){}}return ok})(%s)""" % json.dumps(live))
-                done.update(r)
-            if reads:
-                got = br.js(s, """(async(n)=>{const o={};for(const p of await chrome.settingsPrivate.getAllPrefs())if(n.includes(p.key))o[p.key]=p.value;return o})(%s)""" % json.dumps(reads))
-        finally:
-            br.quit()
+        for part in (live, {}):  # a value that takes the browser down with it is written into the file below
+            try:
+                br = B.start(b, self.home)
+                try:
+                    s = br.page("chrome://settings/")
+                    for n, v in part.items():
+                        if br.js(s, """(async(k,v)=>{try{return await new Promise(r=>chrome.settingsPrivate.setPref(k,v,'',r))}catch(e){return false}})(%s,%s)""" % (json.dumps(n), json.dumps(v))):
+                            done.add(n)
+                    if reads:
+                        got = br.js(s, """(async(n)=>{const o={};for(const p of await chrome.settingsPrivate.getAllPrefs())if(n.includes(p.key))o[p.key]=p.value;return o})(%s)""" % json.dumps(reads))
+                finally:
+                    br.quit()
+                break
+            except (OSError, ValueError, RuntimeError) as e:
+                print("  %s stopped during a session (%s): %s" % (b, type(e).__name__, sorted(part)[len(done):len(done) + 1]), flush=True)
         prefs = B.profile_dir(self.home, b) + "/Preferences"
         for n, v in writes.items():
             if n not in done:  # not reachable through the settings API: written as the browser would store it
@@ -101,11 +141,11 @@ class Gecko:
     def __init__(self, homes):
         self.homes = homes  # browser -> home
 
-    JS = """const [writes,reads]=arguments;const p=Services.prefs;const set=[];
-      for(const [k,v] of Object.entries(writes)){try{if(typeof v==='boolean')p.setBoolPref(k,v);else if(typeof v==='number')p.setIntPref(k,v);else p.setStringPref(k,v);set.push(k)}catch(e){}}
+    JS = """const [writes,reads]=arguments;const p=Services.prefs;const set=[],def=[];
+      for(const [k,v] of Object.entries(writes)){try{if(typeof v==='boolean')p.setBoolPref(k,v);else if(typeof v==='number')p.setIntPref(k,v);else p.setStringPref(k,v);set.push(k);if(!p.prefHasUserValue(k))def.push(k)}catch(e){}}
       p.savePrefFile(null);const got={};
       for(const n of reads){try{const t=p.getPrefType(n);got[n]=t===128?p.getBoolPref(n):t===64?p.getIntPref(n):t===32?p.getStringPref(n):null}catch(e){}}
-      return {set,got}"""
+      return {set,got,def}"""
 
     def run(self, b, writes, reads):
         br = B.Fox(b, self.homes[b])
@@ -113,6 +153,7 @@ class Gecko:
             r = br.js(self.JS, writes, reads)
         finally:
             br.quit()
+        self.defaults = set(r["def"])  # equal to that browser's own default: nothing is stored
         return set(r["set"]), r["got"], None
 
 
@@ -125,9 +166,13 @@ def main(foxsync, fshome, family, result):
     drive = Chromium(fshome) if family == "chromium" else Gecko({b: fshome for b in fam})
 
     def sync():
-        for _ in range(2):
-            subprocess.run([foxsync, "sync"], env=dict(os.environ, FOXSYNC_HOME=fshome, FOXSYNC_TEST="1", FOXSYNC_NO_BROWSER="1"),
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
+        for _ in range(3):  # a browser listed before the one that sent takes it in the next round
+            r = subprocess.run([foxsync, "sync"], env=dict(os.environ, FOXSYNC_HOME=fshome, FOXSYNC_TEST="1", FOXSYNC_NO_BROWSER="1"),
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300, text=True)
+            with open(result + ".sync.log", "a") as log:
+                log.write(r.stdout)
+            if r.returncode:
+                print("  sync said: " + " | ".join(r.stdout.strip().splitlines()[-3:])[:300], flush=True)
 
     # entries: (label, {browser: its name}, definition)
     entries = []
@@ -142,6 +187,9 @@ def main(foxsync, fshome, family, result):
             names = {b: n for b in fam if b in who}
             if names and n not in translated:
                 entries.append((n, names, inv[next(iter(names))][n]))
+    only = os.environ.get("ONLY", "").split()  # these settings alone, to look at a failure again
+    if only:
+        entries = [e for e in entries if e[0] in only]
     res = {}  # "name from>to" -> "ok" | "fail: ..." | "untested: ..."
     for n, names, d in entries:
         if len(names) < 2:
@@ -159,7 +207,10 @@ def main(foxsync, fshome, family, result):
             if not batch:
                 continue
             sync()  # the source holds what was last agreed
-            done, _, _ = drive.run(s, {names[s]: v for n, names, v in batch}, [])
+            done, _, srcfile = drive.run(s, {names[s]: v for n, names, v in batch}, [])
+            # a setting the browser does not keep in the profile's file cannot travel with the profile
+            kept = {n for n, names, v in batch if not srcfile or read_file(srcfile, names[s]) == v}
+            reset = set(drive.defaults) if family == "gecko" else set()
             sync()
             for t in fam:
                 if t == s:
@@ -167,24 +218,40 @@ def main(foxsync, fshome, family, result):
                 here = [(n, names, v) for n, names, v in batch if t in names]
                 if not here:
                     continue
+                arrived = {n for n, names, v in here if stored_in(drive, family, t, names[t]) == v}  # before it starts
                 _, got, prefs = drive.run(t, {}, [names[t] for n, names, v in here])
                 for n, names, v in here:
                     key, local = "%s %s>%s" % (n, s, t), names[t]
                     if names[s] not in done:
                         res[key] = "untested: the source would not take the value"
                         continue
+                    if n not in kept:
+                        res[key] = "outside: %s does not keep it in the profile (%s)" % (s, names[s])
+                        continue
+                    if prefs and (protected(prefs, local) or protected(srcfile, names[s])):
+                        res[key] = "protected: the browser guards it against outside changes, so it is left alone"
+                        continue
+                    if names[s] in reset and got.get(local) != v:
+                        res[key] = "untested: the value is the source's own default, the other browser keeps its own default"
+                        continue
                     api = got.get(local)
                     stored = read_file(prefs, local) if prefs else api
                     if stored == v and (api is None or api == v):
                         res.setdefault(key, "ok")
                     else:
-                        res[key] = "fail: set %r, file %r, running %r" % (v, stored, api)
+                        res[key] = "%s: set %r, file %r, running %r" % ("overruled" if n in arrived else "fail", v, stored, api)
             print("round %d, %s: %d set" % (rnd + 1, s, len(batch)), flush=True)
     with open(result, "w") as f:
         json.dump(res, f, indent=1, sort_keys=True)
     ok = sum(1 for v in res.values() if v == "ok")
     bad = {k: v for k, v in res.items() if v.startswith("fail")}
-    print("== %s: %d works, %d does not, %d not tested (%d entries, %d browsers)" % (family, ok, len(bad), len(res) - ok - len(bad), len(entries), len(fam)))
+    outside = sum(1 for v in res.values() if v.startswith("outside"))
+    guarded = sum(1 for v in res.values() if v.startswith("protected"))
+    over = {k: v for k, v in res.items() if v.startswith("overruled")}
+    print("== %s: %d works, %d does not, %d arrived and were changed back by the browser, %d kept outside the profile, %d guarded by the browser, %d not tested (%d entries, %d browsers)"
+          % (family, ok, len(bad), len(over), outside, guarded, len(res) - ok - len(bad) - len(over) - outside - guarded, len(entries), len(fam)))
+    for k, v in sorted(over.items())[:40]:
+        print("  " + k + "  " + v[:120])
     for k, v in sorted(bad.items())[:60]:
         print("  " + k + "  " + v[:120])
     return 1 if bad else 0
