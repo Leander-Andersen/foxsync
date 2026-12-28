@@ -50,7 +50,7 @@ func TestMSIRemoveTidiesUpAndKeepsSettings(t *testing.T) {
 	t.Cleanup(func() { exePath = old })
 	exePath = filepath.Join(dir, "foxsyncw.exe")
 	keep := []string{"foxsync.exe", "foxsyncw.exe", "foxsync.installed", "notes.txt"}
-	gone := []string{"foxsync.exe.prev", "foxsyncw.exe.old-12", "foxsync.pair", ".foxsync-update-77"}
+	gone := []string{"foxsync.ico", "foxsync.exe.prev", "foxsyncw.exe.old-12", "foxsync.pair", ".foxsync-update-77"}
 	for _, n := range append(append([]string{}, keep...), gone...) {
 		if err := os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o700); err != nil {
 			t.Fatal(err)

@@ -277,7 +277,7 @@ func Leftovers(exe string, dry bool) (done []string, err error) {
 	var errs []error
 	for _, e := range ents {
 		n := strings.ToLower(e.Name())
-		if e.IsDir() || !programFile(n, "foxsync.exe") || n == "foxsync.exe" || n == platform.GUIName || n == "foxsync.ico" {
+		if e.IsDir() || !programFile(n, "foxsync.exe") || n == "foxsync.exe" || n == platform.GUIName {
 			continue
 		}
 		p := filepath.Join(dir, e.Name())
