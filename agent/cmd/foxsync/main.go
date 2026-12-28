@@ -1537,6 +1537,7 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 	if platform.Starter(exePath) {
 		opts.Uninstall = nil
 	}
+	pageRepair(st, &opts) // Linux: Repair and Remove on the page (DESIGN section 114)
 	var srv *localui.Server
 	var err error
 	if *resume {

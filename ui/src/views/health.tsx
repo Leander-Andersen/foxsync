@@ -1,10 +1,10 @@
 import type { ComponentChildren } from "preact";
-import { useEffect } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { computerState, type ComputerState } from "../health";
 import { clock } from "../format";
 import { local, refresh, toast, useAsync, useOverview } from "../store";
 import { runSyncJob } from "../syncrun";
-import type { DeviceInfo, LocalHealth, LocalProblem } from "../types";
+import type { DeviceInfo, LocalHealth, LocalProblem, RepairPoint } from "../types";
 import { Banner, IconCheck, Pill, ProgressLines, Spinner, useAction } from "../ui";
 
 /** A computer's state as one pill. While the server cannot be reached, nothing old is shown as fine. */
@@ -53,11 +53,29 @@ export function useHealth(on: boolean) {
 }
 export type HealthData = ReturnType<typeof useHealth>;
 
+const RESULT = { fine: "Fine", fixed: "Fixed", failed: "Not fixed" } as const;
+
+/** What Repair found, point by point. */
+export function RepairPoints({ points }: { points: RepairPoint[] }) {
+  return (
+    <ul class="stack" data-testid="repair-points" style="list-style:none;padding:0;margin:12px 0 0">
+      {points.map((p) => (
+        <li key={p.name} data-testid="repair-point" data-result={p.result}>
+          <span class={"pill " + (p.result === "failed" ? "bad" : p.result === "fixed" ? "warn" : "ok")}>{RESULT[p.result]}</span> <strong>{p.name}.</strong> <span class="wrapany">{p.text}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** foxsync itself does this: the Repair button, with what it did and whether it worked. */
 export function RepairButton({ reload, primary }: { reload: () => void; primary?: boolean }) {
   const a = useAction();
+  const [points, setPoints] = useState<RepairPoint[]>();
   const run = async () => {
+    setPoints(undefined);
     const after = await a.run((onProgress) => local().repair((j) => onProgress(j.progress)));
+    setPoints(after?.points);
     reload();
     void refresh();
     if (after) toast(after.level === "ok" ? "foxsync on this computer works." : "Repair is done. Something still needs you.", after.level !== "ok");
@@ -69,6 +87,7 @@ export function RepairButton({ reload, primary }: { reload: () => void; primary?
       </button>
       {a.busy && <ProgressLines lines={a.progress} />}
       {a.error && <Failed what="Repair did not work." error={a.error} />}
+      {points && <RepairPoints points={points} />}
     </>
   );
 }

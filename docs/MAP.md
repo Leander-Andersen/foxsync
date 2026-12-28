@@ -36,6 +36,7 @@ is the index of all sections. It grew by release: a later section wins over an e
 | installers: `foxsync setup`, its window, the computer-wide starter | `internal/setup`, `internal/release/install.go`, `internal/platform/handover.go`, `cmd/foxsync/{setup,starter}.go`; `scripts/e2e-setup.sh`, `check-windows.py --setup` | 102 |
 | the `foxsync://` link | `internal/link`, registration in `internal/desktop`, `localui/connect.go`, `ui/src/views/ConnectTo.tsx` | 102 |
 | installers: the MSI, the .deb, downloads, pages, release | `packaging/`, `scripts/{installers.sh,check-installers.py,release.sh}`, `worker/src/setupFiles.ts`, `ui/src/{installers.ts,views/Install.tsx,views/admin/Installers.tsx}`, `cmd/foxsync/admin_installers.go`; `scripts/{e2e-installers,e2e-releasesh}.sh`, `check-windows-msi.py` | 102 |
+| Repair and Remove on Linux (the .deb) | `internal/selfrepair`, `cmd/foxsync/selfrepair.go`, `ui/src/views/Computer.tsx`; `scripts/e2e-debrepair.sh` | 114 |
 | installing from a terminal | `worker/src/{install,installps}.ts` | 102 |
 | Windows | `internal/platform`, `*_windows.go`, `worker/src/installps.ts` | 52 |
 | Chromium family | `internal/chromium`, `snapshot/chromium.go`, `policy/chromium.go` | 53 |

@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"foxsync/internal/engine"
+	"foxsync/internal/selfrepair"
 	"foxsync/internal/state"
 )
 
@@ -66,6 +67,10 @@ type Options struct {
 	// InstallFor is set on a starter without an own copy (DESIGN section 102.4): it installs foxsync for this person from
 	// server and opens the installed program.
 	InstallFor func(ctx context.Context, server string, log func(string)) error
+	// SelfRepair checks every point of this person's foxsync and puts it right (Linux and macOS; DESIGN section 114).
+	SelfRepair func(ctx context.Context, log func(string)) []selfrepair.Point
+	// Computer says what the page of Repair and Remove offers.
+	Computer func() ComputerInfo
 	// Repair says why InstallFor repairs: the person has a foxsync of their own that cannot be used ("" none).
 	Repair string
 	// OpenEngine builds the engine (default engine.Open); replaced in tests.
@@ -290,6 +295,7 @@ func (s *Server) handler() http.Handler {
 	})
 	mux.HandleFunc("POST /local-api/launch", s.launchHandler)
 	mux.HandleFunc("POST /local-api/uninstall", s.uninstall)
+	mux.HandleFunc("GET /local-api/computer", s.computer)
 	mux.Handle("GET /", static)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -328,7 +334,7 @@ func (s *Server) handler() http.Handler {
 				r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 			}
 			// the computer-wide program changes nothing of a person's foxsync: it installs one
-			if s.Opt.InstallFor != nil && r.Method != http.MethodGet && r.Method != http.MethodHead && !starterMay[r.URL.Path] {
+			if s.Opt.InstallFor != nil && r.Method != http.MethodGet && r.Method != http.MethodHead && !starterMay[r.URL.Path] && !s.starterAlso(r.URL.Path) {
 				writeErr(w, 400, "not_installed", "Install foxsync for your account first.")
 				return
 			}

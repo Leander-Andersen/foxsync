@@ -193,6 +193,7 @@ def check_deb(deb, arch, program, version, tmp):
         app = open(os.path.join(root, "usr/share/applications/foxsync.desktop")).read()
         link = open(os.path.join(root, "usr/share/applications/foxsync-link.desktop")).read()
         need("\nExec=/usr/bin/foxsync gui\n" in app, f"{what}: the menu entry does not open the page")
+        need("\nActions=repair;\n" in app and "[Desktop Action repair]\nName=Repair foxsync\nExec=/usr/bin/foxsync repair --window\n" in app, f"{what}: the menu entry has no Repair")
         for line in ("Exec=/usr/bin/foxsync link %u", "NoDisplay=true", "MimeType=x-scheme-handler/foxsync;"):
             need("\n" + line + "\n" in link, f"{what}: the link entry lacks {line}")
         if shutil.which("desktop-file-validate"):

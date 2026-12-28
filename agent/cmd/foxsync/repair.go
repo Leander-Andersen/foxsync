@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"runtime"
 
 	"foxsync/internal/health"
 	"foxsync/internal/platform"
@@ -42,12 +43,19 @@ func cmdRepair(ctx context.Context, st *state.State, args []string, out io.Write
 		return errStarter
 	}
 	fs := flag.NewFlagSet("repair", flag.ContinueOnError)
+	window := new(bool)
+	if runtime.GOOS != "windows" {
+		window = fs.Bool("window", false, "show it in a window")
+	}
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) > 0 {
 		return usageErr("usage: foxsync repair")
+	}
+	if runtime.GOOS != "windows" {
+		return repairCommand(ctx, st, exePath, *window, out)
 	}
 	restoreChannel(st)
 	rep, err := health.Repair(ctx, healthEnv(st), func(s string) { fmt.Fprintln(out, s) })

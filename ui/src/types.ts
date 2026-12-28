@@ -88,6 +88,13 @@ export interface LocalProblem {
   fix: string;
   action?: "repair" | "retry_update" | "retry_sync";
 }
+/** One thing Repair looked at (Linux and macOS). */
+export interface RepairPoint {
+  name: string;
+  result: "fine" | "fixed" | "failed";
+  text: string;
+}
+
 export interface LocalHealth {
   level: "ok" | "attention" | "broken";
   problems: LocalProblem[];
