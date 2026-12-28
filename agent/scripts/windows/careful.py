@@ -26,7 +26,7 @@ M = load("msi")
 W = M.Windows()
 L = W.L
 FOLDER = sys.argv[1]
-FIRST = sys.argv[2] if len(sys.argv) > 2 else "a"   # "d": only d, e and the end
+FIRST = sys.argv[2] if len(sys.argv) > 2 else "a"   # "d": only d, e and the end; "e": only e and the end
 OLD, NEW = FOLDER + r"\old", FOLDER + r"\new"
 UPGRADE = "{6E81F985-8E6B-47E2-BDF0-3B04B89776D6}"
 # what a person's programs start with: none of the test's variables, but no browser window on a computer without a screen
@@ -207,13 +207,19 @@ def text(hwnd, control):
     return buf.value
 
 
-def install_in_window(step):
+def install_in_window(step, typed=None):
     hwnd = until(40, window, step)
     if not ok(step + ": the setup window opens", bool(hwnd)):
         return False
     address = text(hwnd, 102)
     log("the window's address field: %r" % address)
-    ok(step + ": with the server filled in", "127.0.0.1" in address, address)
+    if typed:   # a file name cannot carry an IP address (name.go): the person types it
+        time.sleep(5)
+        buf = ctypes.create_unicode_buffer(typed)
+        user32.SendMessageW(user32.GetDlgItem(hwnd, 102), 0x000C, 0, ctypes.cast(buf, ctypes.c_void_p))
+        log("typed into the address field: " + typed)
+    else:
+        ok(step + ": with the server filled in", "127.0.0.1" in address, address)
     time.sleep(8)   # a person reads it
     log("pressing Install")
     user32.PostMessageW(hwnd, 0x0111, 1, 0)
@@ -365,25 +371,26 @@ def run():
     else:
         publish(NEW)
 
-    log("== d) a clean account: the MSI only")
-    ok("the account is clean again", W.account_free() and not L.running())
-    msi(["/i", package, "SERVER=" + L.SERVER], "msi-clean")
-    look("msiexec /i on a clean account")
-    time.sleep(20)
-    lnk = os.path.join(os.environ["ProgramData"], r"Microsoft\Windows\Start Menu\Programs\foxsync.lnk")
-    open_entry(lnk, "d: first start")
-    if install_in_window("d"):
-        wait(300, "d: five minutes")
-        got = open_entry(lnk, "d: the MSI's entry clicked, with an own copy")
-        time.sleep(30)
-        left = W.processes()
-        log("30 s later: %s" % json.dumps(left))
-        ok("the entry opens the own copy and the computer-wide starter ends", not any("program files" in x.lower() for v in left.values() for x in v), left)
-        menu()
-        mine()
-        uninstall_from_page("d")
-    msi(["/x", package], "msi-clean-removed")
-    wait(60, "d: after removal")
+    if FIRST != "e":
+        log("== d) a clean account: the MSI only")
+        ok("the account is clean again", W.account_free() and not L.running())
+        msi(["/i", package, "SERVER=" + L.SERVER], "msi-clean")
+        look("msiexec /i on a clean account")
+        time.sleep(20)
+        lnk = os.path.join(os.environ["ProgramData"], r"Microsoft\Windows\Start Menu\Programs\foxsync.lnk")
+        open_entry(lnk, "d: first start")
+        if install_in_window("d"):
+            wait(300, "d: five minutes")
+            got = open_entry(lnk, "d: the MSI's entry clicked, with an own copy")
+            time.sleep(30)
+            left = W.processes()
+            log("30 s later: %s" % json.dumps(left))
+            ok("the entry opens the own copy and the computer-wide starter ends", not any("program files" in x.lower() for v in left.values() for x in v), left)
+            menu()
+            mine()
+            uninstall_from_page("d")
+        msi(["/x", package], "msi-clean-removed")
+        wait(60, "d: after removal")
 
     log("== e) the downloaded setup program")
     downloads = L.RUN + r"\Downloads"
@@ -397,7 +404,7 @@ def run():
     if not until(60, window, "e: started through explorer"):
         log("NOTE no window through explorer (SmartScreen or no desktop: not visible here); started as 'Run anyway' would")
         start([setup], "as 'Run anyway'", wait_for=False)
-    if install_in_window("e"):
+    if install_in_window("e", L.SERVER):
         wait(300, "e: five minutes")
         mine()
         uninstall_from_page("e")
@@ -411,7 +418,8 @@ def run():
     ok("their Start menu entry is there as before", sorted(k for k in now["files"] if k.endswith(".lnk")) == sorted(k for k in theirs["files"] if k.endswith(".lnk")), "")
 
     log("== cleaning up")
-    W.remove_profile()
+    if FIRST == "a":
+        W.remove_profile()
     if before_path is not None:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as k:
