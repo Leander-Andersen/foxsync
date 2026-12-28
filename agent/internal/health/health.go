@@ -53,12 +53,12 @@ const (
 	ProfileBrowserOpen = "profile_browser_open"
 )
 
-// SwitchedOff is the why of SyncStopped when the person turned the background sync off.
-const SwitchedOff = "switched_off"
-
 // Codes is every code, worst first.
 var Codes = []string{ProgramMissing, ProgramMismatch, SignedOut, UpdateRequired, SyncStopped, NoKey, ServerUnreachable,
 	SyncFailing, UpdateFailed, UpdateWaiting, AutostartOff, QuotaFull, Paused, ProfileConflict, ProfileUnsent, ProfileBrowserOpen}
+
+// SwitchedOff is the why of SyncStopped when the person turned the background sync off.
+const SwitchedOff = "switched_off"
 
 func levelOf(code string) Level {
 	switch code {

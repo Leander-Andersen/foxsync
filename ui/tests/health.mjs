@@ -38,6 +38,14 @@ t("what is wrong is said, also after the computer went quiet", () => {
   assert.equal(computerState(dev(null, 1000, { too_old_to_sync: true }), NOW).kind, "attention");
 });
 
+t("a background sync the person switched off is said, not as a fault", () => {
+  const off = computerState(dev({ at: NOW, codes: [{ code: "sync_stopped", since: 1, why: "switched_off" }] }), NOW);
+  assert.equal(off.kind, "attention");
+  assert.equal(off.level, "warn");
+  assert.match(off.problems[0].text, /turned off there, so it does not sync/);
+  assert.equal(computerState(dev({ at: NOW, codes: [{ code: "sync_stopped", since: 1 }] }), NOW).level, "bad");
+});
+
 const profile = { id: "p1", name: "Work", layers: { common: { head: "s", commits: 1 } } };
 const rows = (d) => [{ device: d, state: "synced", v: { profile_id: "p1", family: "firefox", local_name: "a", conflicts: 0, reported_at: NOW } }];
 const card = (d) => cardStates(rows(d), profile, { now: NOW });
