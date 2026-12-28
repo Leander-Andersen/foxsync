@@ -339,6 +339,8 @@ export interface StoreItem {
 }
 export interface StoreStatus {
   auto: boolean;
+  /** this system installs nothing by itself (Windows) */
+  list_only?: boolean;
   note?: string;
   items: StoreItem[];
 }

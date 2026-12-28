@@ -49,3 +49,11 @@ manifest that asks for no elevation.
 Computers that have it update, repair and uninstall as before. Without it an administrator cannot: install once for a
 computer that several people use, or deploy with a tool that runs as SYSTEM (Intune device context). The per-person MSI
 must run as the person (Intune user context, a logon script of their own).
+
+## The Chrome family on Windows
+
+Behind the same switch as before (`discover.ChromiumOnWindows`, off until the real browsers have been tried). With it
+on: settings by the block list (section 118), bookmarks, history, and zoom and site permissions from Preferences.
+Extensions are listed only: the list of installed ones is read from Secure Preferences, which is never written, and no
+install is set up (on Windows that would take the registry). Zoom, permissions and the list have not been measured
+on a real Windows browser.

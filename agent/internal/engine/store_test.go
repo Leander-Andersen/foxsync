@@ -265,3 +265,22 @@ func TestStoreNotInstalledNeedsAStart(t *testing.T) {
 		t.Fatalf("started after: %+v", it)
 	}
 }
+
+// Where foxsync installs nothing (Windows) the list is shown, and no file is written.
+func TestStoreListOnly(t *testing.T) {
+	e, m := storeComputer(t, "chromium")
+	old := storeInstallable
+	t.Cleanup(func() { storeInstallable = old })
+	storeInstallable = func() bool { return false }
+	e.noteShared(m, &snapshot.Manifest{Prefs: map[string]any{snapshot.StorePref + extA: `"extension"`}})
+	if err := e.InstallStoreItems(m); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(storeFile(m.Path, extA)); err == nil {
+		t.Fatal("a file was written")
+	}
+	st := e.StoreStatusOf(m)
+	if st == nil || !st.ListOnly || st.Auto || len(st.Items) != 1 || st.Items[0].State != StoreByHand || !strings.Contains(st.Items[0].Why, "does not install") {
+		t.Fatalf("%+v", st)
+	}
+}
