@@ -28,6 +28,9 @@ export const CODES: Record<string, { broken?: true; text: string; fix: string }>
   profile_browser_open: { text: "A profile has waited more than a day for its browser to close.", fix: "Close the browser on that computer." },
 };
 
+// the person's own doing: still said wherever the computer is shown, not as a fault
+const SWITCHED_OFF: { broken?: true; text: string; fix: string } = { text: "Background sync is turned off there, so it does not sync by itself.", fix: "Turn it on under Settings in foxsync on that computer." };
+
 const WHY: Record<string, string> = {
   blocked: "An antivirus program blocked or removed a file.",
   offline: "The server could not be reached.",
@@ -68,7 +71,7 @@ export function computerState(d: Known, now = Date.now()): ComputerState {
   const problems = codes
     .filter((c) => CODES[c.code])
     .map((c) => {
-      const k = CODES[c.code]!;
+      const k = c.code === "sync_stopped" && c.why === "switched_off" ? SWITCHED_OFF : CODES[c.code]!;
       const why = c.why ? WHY[c.why] : undefined;
       return { code: c.code, broken: !!k.broken, text: why ? `${k.text} ${why}` : k.text, fix: k.fix, since: c.since || undefined };
     });

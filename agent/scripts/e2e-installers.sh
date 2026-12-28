@@ -159,7 +159,7 @@ check "installers of the real program" bash "$H/installers.sh" $SCR/real $V $REL
 X=$SCR/unpacked-real HOMEP=$SCR/person; mkdir -p $X $HOMEP
 dpkg-deb -x $SCR/real/foxsync_${V}_$deb.deb $X
 starter() { FOXSYNC_HOME=$HOMEP timeout 30 $X/usr/bin/foxsync "$@" </dev/null 2>&1; }
-exec_of() { sed -n 's/^Exec=\/usr\/bin\/foxsync \(.*\)$/\1/p' $X/usr/share/applications/$1; }
+exec_of() { sed -n 's/^Exec=\/usr\/bin\/foxsync \(.*\)$/\1/p' $X/usr/share/applications/$1 | head -1; } # the entry's own, not an action's
 check "the program knows it is a starter: it does nothing but offer to install" bash -c "FOXSYNC_HOME=$HOMEP $X/usr/bin/foxsync $(exec_of foxsync.desktop | sed 's/gui/sync/') </dev/null 2>&1 | grep -q 'not installed for your account'"
 check "and made nothing by saying so" bash -c "[ ! -e $HOMEP/.local/bin ] && [ ! -e $HOMEP/.config/foxsync/config.json ]"
 starter $(exec_of foxsync-link.desktop | sed 's/%u/foxsync:\/\/connect\/sync.example.org/') > $SCR/link.out

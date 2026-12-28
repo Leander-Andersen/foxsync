@@ -424,3 +424,8 @@ func updateInfo(ctx context.Context, st *state.State) (map[string]any, error) {
 	info["channel_text"] = channelLine(st)
 	return info, nil
 }
+
+// updaterForRepair is updaterFor for a program that need not be the one running.
+func updaterForRepair(st *state.State) func(string) (*release.Updater, error) {
+	return func(server string) (*release.Updater, error) { return updaterFor(st, server) }
+}

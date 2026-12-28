@@ -42,6 +42,10 @@ export function ConnectTo({ server, bad }: { server: string; bad: boolean }) {
   const v = info.data;
   if (!v) return <Loading what="Reading the link…" />;
   const address = v.host || typed.trim();
+  // started by the person (the menu), not by a link a website can send: the install is the main button, and there is
+  // nothing to cancel back to
+  const own = v.install && (!server || !!v.admin);
+  const action = v.repair ? "Repair" : v.install ? "Install" : "Connect";
   const connect = async () => {
     const ok = await a.run(async () => {
       if (v.install) await local().connectInstall(address, (j) => setLines(j.progress));
@@ -110,22 +114,30 @@ export function ConnectTo({ server, bad }: { server: string; bad: boolean }) {
           ) : (
             <label class="field">
               Address of your foxsync server
-              <input class="input mono" type="text" data-testid="connect-address" placeholder="sync.example.org" value={typed} disabled={a.busy} onInput={(e) => setTyped((e.target as HTMLInputElement).value)} />
+              <input class="input mono" type="text" data-testid="connect-address" placeholder="sync.example.org" value={typed} disabled={a.busy} onInput={(e) => setTyped((e.target as HTMLInputElement).value)} onKeyDown={(e) => e.key === "Enter" && own && address && !a.busy && void connect()} />
               <span class="small muted">The address of your server's website.</span>
             </label>
           )}
           {v.repair && <p>{v.repair}</p>}
-          {v.install && <p>{v.repair ? "foxsync is then installed again for your account." : "foxsync is then installed for your account."}</p>}
+          {v.install && <p data-testid="connect-installs">This installs foxsync {v.repair ? "again " : ""}for your account on this computer.</p>}
           {a.error && <ErrorBox error={a.error} what="That did not work" />}
           <ProgressLines lines={lines} />
-          <p>
-            <button ref={no} class="btn primary big" data-testid="connect-no" disabled={a.busy} onClick={cancel}>
-              Cancel
-            </button>{" "}
-            <button class="btn" data-testid="connect-yes" disabled={a.busy || !address} onClick={connect}>
-              {a.busy && <Spinner />} {v.repair ? "Repair" : "Connect"}
-            </button>
-          </p>
+          {own ? (
+            <p>
+              <button class="btn primary big" data-testid="connect-yes" disabled={a.busy || !address} onClick={connect}>
+                {a.busy && <Spinner />} {action}
+              </button>
+            </p>
+          ) : (
+            <p>
+              <button ref={no} class="btn primary big" data-testid="connect-no" disabled={a.busy} onClick={cancel}>
+                Cancel
+              </button>{" "}
+              <button class="btn" data-testid="connect-yes" disabled={a.busy || !address} onClick={connect}>
+                {a.busy && <Spinner />} {action}
+              </button>
+            </p>
+          )}
         </div>
       )}
     </div>

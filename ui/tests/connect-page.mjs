@@ -82,6 +82,14 @@ try {
     const t = await show("#/connect-to");
     want(!t.includes("administrator") && (await yes.isDisabled()), t);
   });
+  await step("a first start: Install is the big main button and there is no Cancel", async () => {
+    answer = () => ({ state: "ask", install: true });
+    const t = await show("#/connect-to");
+    const cls = await yes.getAttribute("class");
+    want(cls.includes("primary") && cls.includes("big") && (await yes.innerText()).trim() === "Install", cls);
+    want((await page.getByTestId("connect-no").count()) === 0, "a Cancel that leads nowhere");
+    want(t.includes("This installs foxsync for your account on this computer."), t);
+  });
   await step("a repair is called Repair", async () => {
     answer = (j) => ({ ...j, install: true, repair: "Your foxsync does not start." });
     const t = await show("#/connect-to?server=sync.example.org");

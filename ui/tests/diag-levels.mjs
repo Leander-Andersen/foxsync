@@ -97,7 +97,8 @@ if (PHASE === "local") {
   await radio("errors").check();
   await save.click();
   await step("local settings: back to Errors", async () => {
-    await page.getByTestId("diag-until").waitFor({ state: "detached" });
+    // the line "Detailed until" goes as soon as Errors is picked: only the message says that it is saved
+    await page.getByText("Diagnostics: errors only.").waitFor();
     await page.reload();
     await radio("errors").and(page.locator(":checked")).waitFor({ state: "attached" });
   });

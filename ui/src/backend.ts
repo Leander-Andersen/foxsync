@@ -30,6 +30,7 @@ import type {
   SyncSettings,
   UiConfig,
   UpdateInfo,
+  RepairPoint,
 } from "./types";
 import { friendlyError } from "./errors";
 import { adminApi, type AdminApi } from "./adminapi";
@@ -278,7 +279,9 @@ export interface LocalBackend extends Backend {
   /** same as `foxsync install-service`: installs the automatic background service and starts it */
   enableBackgroundSync(): Promise<void>;
   health(): Promise<LocalHealth>;
-  repair(onProgress?: (j: JobState) => void): Promise<LocalHealth>;
+  /** on Linux and macOS the answer also says what each point came to (`points`) */
+  repair(onProgress?: (j: JobState) => void): Promise<LocalHealth & { points?: RepairPoint[] }>;
+  computer(): Promise<{ installed: boolean; package: boolean }>;
   setupRemoteProfiles(): Promise<{ id: string; name: string; family?: string; browser?: string }[]>;
   setupSync(items: SetupItem[], onProgress?: (j: JobState) => void): Promise<{ items: SetupItemResult[] }>;
   /** the agent-side "Add to browser" queue (survives a page reload; CLI: foxsync variant create) */
@@ -405,7 +408,7 @@ export function makeLocal(): LocalBackend {
     setDeviceAutoUpdate: (mode) => job<SyncSettings>("settings/device-auto-update", { mode }),
     setTrashDays: (days) => job<SyncSettings>("settings/trash-days", { days }),
     health: () => g<LocalHealth>("health"),
-    repair: (onProgress) => job<LocalHealth>("repair", {}, onProgress),
+    repair: (onProgress) => job<LocalHealth & { points?: RepairPoint[] }>("repair", {}, onProgress),
     async installUpdate() {
       return (await job<{ output: string[] }>("update/install", {})).output;
     },
@@ -479,6 +482,7 @@ export function makeLocal(): LocalBackend {
     async setupFinish() {
       await p("setup/finish", {});
     },
+    computer: () => g<{ installed: boolean; package: boolean }>("computer"),
     connectInfo: (server, bad) => g<ConnectInfo>("connect-to?server=" + encodeURIComponent(server) + (bad ? "&bad=1" : "")),
     async connectInstall(server, onProgress) {
       await job("connect-to/install", { server }, onProgress);

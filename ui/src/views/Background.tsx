@@ -42,7 +42,7 @@ export function BackgroundBanner({ status, reload }: { status: LocalStatus; relo
   };
   return (
     <div style="margin-bottom:12px" data-testid="not-running">
-      <Banner level="bad" title={a.error ? "foxsync could not start syncing in the background." : status.service_optout ? "Syncing in the background is turned off." : "foxsync is not syncing in the background."}>
+      <Banner level={status.service_optout && !a.error ? "warn" : "bad"} title={a.error ? "foxsync could not start syncing in the background." : status.service_optout ? "Syncing in the background is turned off." : "foxsync is not syncing in the background."}>
         {a.error ? "Restart this computer and look here again. If it stays, tell your administrator." : "Nothing is synced by itself until it runs again."}
         {a.error && (
           <details>

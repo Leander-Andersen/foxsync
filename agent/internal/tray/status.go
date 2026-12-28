@@ -11,11 +11,13 @@ package tray
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
 	"foxsync/internal/engine"
 	"foxsync/internal/health"
+	"foxsync/internal/service"
 	"foxsync/internal/state"
 )
 
@@ -66,6 +68,10 @@ func Compute(st *state.State, now time.Time, syncing, lastFailed bool) Status {
 	}
 	if unlock, err := st.TryLock("daemon.lock"); err == nil {
 		unlock() // nobody holds it: the background sync is not running
+		// the person's own doing gets the grey mark, not the red one
+		if service.OptOut(st.Env, "service") {
+			return Status{KindPaused, "Background sync is off: this computer does not sync by itself"}
+		}
 		return Status{KindAttention, "Needs attention: background sync is not running"}
 	} else if !errors.Is(err, state.ErrLocked) {
 		return Status{KindAttention, "Needs attention"}
@@ -98,6 +104,8 @@ func Compute(st *state.State, now time.Time, syncing, lastFailed bool) Status {
 // withHealth puts the health check over the state computed from the files: a broken computer is said first, and nothing
 // is ok while anything needs attention.
 func withHealth(s Status, rep health.Report) Status {
+	// switched off by the person: Compute said it already, calmly
+	rep.Problems = slices.DeleteFunc(slices.Clone(rep.Problems), func(p health.Problem) bool { return p.Why == health.SwitchedOff })
 	if len(rep.Problems) == 0 || s.Kind == KindAttention && rep.Level != health.Broken {
 		return s
 	}
