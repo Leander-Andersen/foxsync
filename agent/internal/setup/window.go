@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -28,6 +29,14 @@ type Situation struct {
 	Elevated  bool   // started as administrator
 }
 
+// Actions are what the buttons do.
+type Actions struct {
+	// Install puts foxsync into place from origin and opens it; log takes the progress lines.
+	Install func(ctx context.Context, origin string, log func(string)) error
+	// Open opens the installed foxsync.
+	Open func() error
+}
+
 // Window is one state of the window.
 type Window struct {
 	Heading  string
@@ -38,6 +47,7 @@ type Window struct {
 	Open     bool   // there is a button that opens the installed foxsync
 	Website  bool   // a website asks: Cancel is the default button
 	Domain   string // whose the address is, shown large where nobody vouches for it ("" not shown)
+	Auto     bool   // the button's action starts by itself when the window opens
 }
 
 // Shown is how an address is written in the window: the bare host, plain http (this computer itself) in full.

@@ -64,14 +64,6 @@ const (
 	wmFinished   = 0x8001 // the installation ended
 )
 
-// Actions are what the buttons do.
-type Actions struct {
-	// Install puts foxsync into place from origin and opens it; log takes the progress lines.
-	Install func(ctx context.Context, origin string, log func(string)) error
-	// Open opens the installed foxsync.
-	Open func() error
-}
-
 // windowShown is called when the window is there (tests drive it from outside).
 var windowShown func(hwnd uintptr)
 
@@ -212,6 +204,9 @@ func (d *dialog) proc(hwnd, msg, wparam, _ uintptr) uintptr {
 		}
 		if d.w.Website { // Enter is Cancel
 			_, _, _ = procSend.Call(hwnd, dmSetDefID, idCancel, 0)
+		}
+		if d.w.Auto {
+			_, _, _ = procPostMessage.Call(hwnd, wmCommand, idInstall, 0)
 		}
 		if windowShown != nil {
 			windowShown(hwnd)

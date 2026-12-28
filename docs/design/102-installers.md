@@ -172,6 +172,19 @@ There the person's copy is blocked. Without code signing no publisher rule is po
 version. Setup must recognise the refusal and say "Your organisation does not allow programs in your own folder". The real
 answer is code signing, or a mode that runs from Program Files and leaves updates to the administrator; neither is in 0.13.
 
+**The window** (a double click; `/qn` and `/qb` show none of it). Our own few dialogs, since `wixl`'s stock ones are built
+around pictures: the server's address (a field, or read-only when `SERVER`, the address saved by an earlier installation or a
+policy gives it) and Install; progress; a last page with "Open foxsync" ticked. Opened again when installed: Repair, Remove
+(which says that each person's own foxsync stays), Cancel. The last page is the only place a program is started from, by two
+actions that are in no sequence: the installed starter, run by the window's process and so as the person, never by the elevated
+installer. After Repair it is `foxsyncw.exe repair`.
+
+**The person's own copy** is looked after by the starter, in its setup window, only for the account that runs it: after Repair,
+and from the Start menu when a part of the copy is missing, does not run or is of another version, it runs the same
+`health.Repair` as `foxsync repair` (signed release of the copy's version, autostart, menu entries, background sync) and says
+how it went. A copy older than the starter runs its own `foxsync update` at once (the server's target and the signature rules as
+ever), once per version of the starter.
+
 **Tool: `wixl`** (package `wixl`, from msitools, LGPL-2.1+, in Debian 13). It is only used to build, nothing of it is in the MSI.
 WiX itself needs Windows or .NET. It drops things without a word, so `packaging/windows/finish-msi.py` finishes the file with
 `msibuild` and `agent/scripts/check-installers.py` reads it back (tried with 0.106):
