@@ -89,7 +89,7 @@ func (p *Policy) ClassifyChromiumPref(name string) string {
 		return Exclude
 	}
 	rules := p.chromiumRules()
-	if r, _ := firstRule(rules, "pref", name); r != nil && r.glob != "*" {
+	if r, _ := firstRule(rules, "pref", name); r != nil && r.glob != "*" && !(chromiumFreed[name] && r.Target == Exclude && strings.Contains(r.glob, "*")) {
 		return r.Target // "pref:*" closed the safe list of policies before version 3: it says nothing about this agent
 	}
 	if ChromiumShared(name) {

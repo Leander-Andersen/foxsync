@@ -33,8 +33,11 @@ var embedded []byte
 
 // Targets.
 const (
-	Common  = "common"
-	Native  = "native"
+	Common = "common"
+	Native = "native"
+	// Mapped is the layer of settings that some browsers of the Chromium family share under a name of their own
+	// (DESIGN section 119).
+	Mapped  = "mapped"
 	Exclude = "exclude"
 )
 

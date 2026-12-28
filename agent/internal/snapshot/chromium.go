@@ -399,7 +399,7 @@ func writeChromeHistory(in ApplyInput, dst, rel string, e FileEntry, res *ApplyR
 // layers that the snapshot no longer has. Settings the policy does not sync, and every setting the browser protects
 // with a MAC, stay exactly as they are (and so does the protection section itself).
 func writeChromePrefs(in ApplyInput, res *ApplyResult) error {
-	if in.Layers[policy.Common] == nil && in.Layers[policy.Native] == nil {
+	if in.Layers[policy.Common] == nil && in.Layers[policy.Native] == nil && in.Layers[policy.Mapped] == nil {
 		return nil
 	}
 	path := filepath.Join(in.ProfileDir, "Preferences")

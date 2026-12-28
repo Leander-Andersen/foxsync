@@ -29,7 +29,7 @@ export const HEAD_AGE = 2 * 60_000;
  */
 export function isBehind(v: VariantInfo, deviceId: string, p: ProfileInfo): boolean {
   const has = Math.max(v.last_push_at ?? 0, v.last_apply_at ?? 0);
-  return (["common", v.family] as const).some((l) => {
+  return (["common", "mapped", v.family] as const).some((l) => {
     const li = p.layers[l];
     if (!li?.head || !li.last_commit_at || !li.last_commit_device_id || li.last_commit_device_id === deviceId) return false;
     if (li.last_commit_at > v.reported_at) return true;

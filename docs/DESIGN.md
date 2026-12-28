@@ -124,3 +124,4 @@ free number, its own file and a line here.
 - 116: [Zoom and site permissions of Chrome-family profiles](design/116-zoom-and-site-permissions.md)
 - 117: [Time limits, and deleting one's own account](design/117-time-limits-self-delete.md)
 - 118: [Chrome family: settings travel by a block list](design/118-chromium-block-list.md)
+- 119: [The settings map between browsers](design/119-settings-map.md)

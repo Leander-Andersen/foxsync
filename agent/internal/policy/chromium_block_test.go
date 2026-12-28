@@ -14,29 +14,35 @@ var suspicious = regexp.MustCompile(`(?i)passw|passphrase|passkey|token|secret|s
 
 // Names that look like one of these and are a plain choice. Each was looked at.
 var looked = map[string]bool{
+	"profile.password_manager_leak_detection":                                  true,
+	"browser.clear_data_on_exit.cookies":                                       true,
+	"browser.spawn_ntp_on_last_tab":                                            true,
+	"credentials_enable_passwordgeneration":                                    true,
+	"credentials_enable_passwordreveal":                                        true,
+	"edge.bookmarks.suggest_folder":                                            true,
 	"profile.default_content_setting_values.has_migrated_local_network_access": false, // state, blocked
-	"browser.clear_data.cookies":                     true, // tick box: clear cookies too
-	"browser.clear_data.cookies_basic":               true,
-	"browser.clear_data.time_period":                 true, // the range chosen in the dialog
-	"browser.clear_data.time_period_basic":           true,
-	"browser.clear_data.form_data":                   true,
-	"browser.clear_data.passwords":                   true,
-	"profile.default_content_setting_values.cookies": true, // allow or block
-	"profile.cookie_controls_mode":                   true,
-	"profile.block_third_party_cookies":              true,
-	"profile.password_manager_enabled":               true, // on or off
-	"credentials_enable_service":                     true,
-	"credentials_enable_autosignin":                  true,
-	"autofill.profile_enabled":                       true,
-	"autofill.credit_card_enabled":                   true,
-	"import_dialog_autofill_form_data":               true, // a switch: import form entries too
-	"omnibox.keyword_space_triggering_enabled":       true, // a switch: space starts a search keyword
-	"url_keyed_anonymized_data_collection.enabled":   true, // a switch: send browsing statistics or not
-	"webkit.webprefs.encrypted_media_enabled":        true, // a switch: protected video
-	"Keybindings.Settings.AdvancedEnabled":           true, // a switch: keyboard shortcuts
-	"guided_switch.enabled":                          true, // a switch: Edge feature
-	"startpage.crypto_briefing_enabled":              true, // a switch: start page panel
-	"ui.time_converter.enabled":                      true, // a switch: selection pop-up
+	"browser.clear_data.cookies":                                               true,  // tick box: clear cookies too
+	"browser.clear_data.cookies_basic":                                         true,
+	"browser.clear_data.time_period":                                           true, // the range chosen in the dialog
+	"browser.clear_data.time_period_basic":                                     true,
+	"browser.clear_data.form_data":                                             true,
+	"browser.clear_data.passwords":                                             true,
+	"profile.default_content_setting_values.cookies":                           true, // allow or block
+	"profile.cookie_controls_mode":                                             true,
+	"profile.block_third_party_cookies":                                        true,
+	"profile.password_manager_enabled":                                         true, // on or off
+	"credentials_enable_service":                                               true,
+	"credentials_enable_autosignin":                                            true,
+	"autofill.profile_enabled":                                                 true,
+	"autofill.credit_card_enabled":                                             true,
+	"import_dialog_autofill_form_data":                                         true, // a switch: import form entries too
+	"omnibox.keyword_space_triggering_enabled":                                 true, // a switch: space starts a search keyword
+	"url_keyed_anonymized_data_collection.enabled":                             true, // a switch: send browsing statistics or not
+	"webkit.webprefs.encrypted_media_enabled":                                  true, // a switch: protected video
+	"Keybindings.Settings.AdvancedEnabled":                                     true, // a switch: keyboard shortcuts
+	"guided_switch.enabled":                                                    true, // a switch: Edge feature
+	"startpage.crypto_briefing_enabled":                                        true, // a switch: start page panel
+	"ui.time_converter.enabled":                                                true, // a switch: selection pop-up
 }
 
 func TestChromiumNamesOfRealProfiles(t *testing.T) {

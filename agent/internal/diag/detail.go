@@ -55,7 +55,7 @@ var (
 	detailStepNames = []string{"scan", "upload", "download", "apply", "push", "pull", "first_transfer", "update_check", "update_download", "update_place", "update_restart"}
 	resultNames     = []string{"ok", "nothing", "failed"}
 	familyNames     = []string{"none", "firefox", "chromium"}
-	layerNames      = []string{"none", "common", "native"}
+	layerNames      = []string{"none", "common", "native", "mapped"}
 )
 
 func (v DetailStep) MarshalText() ([]byte, error) { return name(detailStepNames, uint8(v)), nil }
