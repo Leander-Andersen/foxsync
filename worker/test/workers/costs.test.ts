@@ -74,6 +74,23 @@ describe("counting", () => {
     expect((await rowOf(""))!.requests).toBe(3);
   });
 
+  it("with many accounts waiting the writes come further apart", async () => {
+    await wipe();
+    const e = new Proxy(baseEnv(), { get: (t, k) => (k === "METER_DELAY_MS" ? "20" : Reflect.get(t, k)) });
+    const waits: Promise<unknown>[] = [];
+    const ctx = { waitUntil: (p: Promise<unknown>) => void waits.push(p), passThroughOnException: () => undefined } as unknown as ExecutionContext;
+    const t0 = Date.now();
+    record(e, { ...newTally(), requests: 1 }, ctx, t0);
+    await Promise.all(waits.splice(0));
+    await flushUsage(e, t0); // nothing left
+    for (let i = 0; i < 60; i++) record(e, { ...newTally(), requests: 1, account: "01" + String(i).padStart(24, "0") });
+    record(e, { ...newTally(), requests: 1 }, ctx, t0 + 60_000);
+    expect(waits).toHaveLength(0); // 61 rows: not before five minutes have gone
+    record(e, { ...newTally(), requests: 1 }, ctx, t0 + 6 * 60_000);
+    expect(waits).toHaveLength(1);
+    await Promise.all(waits);
+  });
+
   it("a whole request through the worker with an execution context is written when it ends", async () => {
     await wipe();
     const e = new Proxy(baseEnv(), { get: (t, k) => (k === "METER_DELAY_MS" ? "1" : Reflect.get(t, k)) });

@@ -118,8 +118,11 @@ export const utcDay = (now: number): number => Math.floor(now / 86_400_000);
 
 let pending = new Map<string, Counts>();
 let scheduledAt = 0;
+let writtenAt = 0;
 /** How long counts are collected before they are written, while the instance has time for it (METER_DELAY_MS; 0: no timer). */
 export const FLUSH_DELAY_MS = 25_000;
+/** With many accounts waiting, writes come further apart: on average no more than one row in this long. */
+export const MS_PER_ROW = 5_000;
 
 function put(day: number, account: string, c: Partial<Counts>): void {
   const key = `${day}|${account}`;
@@ -137,7 +140,7 @@ export function record(env: Env, t: Tally, ctx?: ExecutionContext, now = Date.no
   put(utcDay(now), t.account, t);
   const delay = Number(env.METER_DELAY_MS ?? FLUSH_DELAY_MS);
   // a write that was set and never ran (the instance was stopped in between) does not block the next one
-  if (ctx && delay > 0 && now - scheduledAt > delay + 30_000) {
+  if (ctx && delay > 0 && now - scheduledAt > delay + 30_000 && now - writtenAt >= pending.size * MS_PER_ROW - delay) {
     scheduledAt = now;
     ctx.waitUntil(
       new Promise((done) => setTimeout(done, delay)).then(() => {
@@ -161,6 +164,7 @@ const UPSERT = `INSERT INTO usage_counters (tenant, account_id, day, ${COLUMNS.j
  */
 export async function flushUsage(env: Env, now = Date.now()): Promise<void> {
   if (!pending.size) return;
+  writtenAt = now;
   const rows = pending;
   pending = new Map();
   const db = raw(env.DB);
@@ -185,4 +189,5 @@ export async function flushUsage(env: Env, now = Date.now()): Promise<void> {
 export function resetMeter(): void {
   pending = new Map();
   scheduledAt = 0;
+  writtenAt = 0;
 }

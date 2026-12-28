@@ -667,6 +667,7 @@ code.checkcode { font-size: 1.15em; font-weight: 700; white-space: nowrap; }
 .c-3 { background: var(--ok); }
 .c-4 { background: var(--warn); }
 .c-5 { background: var(--bad); }
+.c-6 { background: #8a63c9; }
 .sbar > .c-room { background: transparent; }
 .srows { list-style: none; padding: 0; margin: var(--s4) 0 0; border-top: 1px solid var(--border); }
 .srows li { border-bottom: 1px solid var(--border); }
@@ -677,3 +678,15 @@ code.checkcode { font-size: 1.15em; font-weight: 700; white-space: nowrap; }
 .srows .size { font-variant-numeric: tabular-nums; }
 .srows .storage { grid-column: 1 / -1; }
 .cleanup { margin-top: var(--s4); }
+/* Admin > Costs (design section 121) */
+.costs .card { margin-bottom: var(--s4); }
+.costs .periods { display: flex; flex-wrap: wrap; gap: var(--s2); margin-bottom: var(--s4); }
+.costs .figures { display: flex; flex-wrap: wrap; gap: var(--s3) var(--s6, 32px); margin: 0 0 var(--s3); }
+.costs .figures dt { color: var(--muted); font-size: var(--fs-sm); }
+.costs .figures dd { margin: 0; font-size: var(--fs-xl); font-weight: 600; font-variant-numeric: tabular-nums; }
+.costs .figures dd small { display: block; font-size: var(--fs-sm); font-weight: 400; color: var(--muted); }
+.costs td.num, .costs th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.costs .price-input { width: 8em; }
+.costs .fields { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: end; margin-top: var(--s3); }
+.costs .fields label { display: flex; flex-direction: column; gap: var(--s1); }
+@media (max-width: 640px) { .costs td.num { text-align: left; } }
