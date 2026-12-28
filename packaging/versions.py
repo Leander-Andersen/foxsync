@@ -31,8 +31,6 @@ def numbers(version):
         "USERPRODUCTCODE": guid("user-product:" + version),
         "BUILDCOMPONENT": guid("build:" + triple),
         "DEBVERSION": version.replace("-", "~"),
-        # the lowest file version that is newer than this build (the release is 65535: the next patch)
-        "NEWERVERSION": f"{triple}.{order + 1}" if order < RELEASE else f"{major}.{minor}.{patch + 1}.0",
     }
 
 

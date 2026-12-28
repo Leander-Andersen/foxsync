@@ -2,8 +2,8 @@
 """What wixl cannot do, done to the finished MSI (DESIGN section 102.3). Used by agent/scripts/installers.sh.
 
   python3 -I finish-msi.py <file.msi> <build order> <unix time>                     the MSI for all users
-  python3 -I finish-msi.py <file.msi> <build order> <unix time> <newer version>    the MSI for one person (section 120):
-     also refuses to go over a program of <newer version> or above (one that updated itself), found by its file version
+  python3 -I finish-msi.py <file.msi> <build order> <unix time> <file version>     the MSI for one person (section 120):
+     also refuses to go over a program newer than <file version> (one that updated itself)
 
 1. SERVER into SecureCustomProperties: wixl ignores Secure="yes", and without it the address is lost when an ordinary
    person installs with an administrator's password.
@@ -104,7 +104,8 @@ def set_times(path, epoch):
 
 def newer_file(path, version):
     """The documented search for a file by its version (tables DrLocator, Signature, AppSearch): NEWERFOXSYNC is set when
-    the program in the person's folder is <version> or above. wixl cannot write these."""
+    the program in the person's folder is newer than <version> (measured on Windows: MinVersion does not match a file of
+    exactly that version). wixl cannot write these tables."""
     for table, columns in (("Signature", "`Signature` CHAR(72) NOT NULL, `FileName` CHAR(255) NOT NULL, `MinVersion` CHAR(20), "
                             "`MaxVersion` CHAR(20), `MinSize` LONG, `MaxSize` LONG, `MinDate` LONG, `MaxDate` LONG, "
                             "`Languages` CHAR(255) PRIMARY KEY `Signature`"),

@@ -201,7 +201,7 @@ def check_user_msi(msi, programs, version, tmp):
     cond = sorted(r["Condition"] for r in rows(msi, "LaunchCondition"))
     need(cond == sorted(["NOT WIX_DOWNGRADE_DETECTED", "Installed OR NOT NEWERFOXSYNC"]), f"user msi: launch conditions are {cond}")
     search = {r["Signature"]: (r["FileName"], r["MinVersion"]) for r in rows(msi, "Signature")}
-    need(search.get("NewerProgram") == ("foxsyncw.exe", n["NEWERVERSION"]), f"user msi: the search for a newer program is {search}")
+    need(search.get("NewerProgram") == ("foxsyncw.exe", n["FILEVERSION"]), f"user msi: the search for a newer program is {search}")
     need(("NewerProgram", "[LocalAppDataFolder]foxsync") in [(r["Signature_"], r["Path"]) for r in rows(msi, "DrLocator")], "user msi: where it looks")
 
     comps = {r["Component"]: r for r in rows(msi, "Component")}

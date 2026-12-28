@@ -63,7 +63,7 @@ touch -d "@$EPOCH" "$T/user/"*
 wixl --ext ui -a x64 -D "Version=$VERSION" -D "Triple=$TRIPLE" -D "FileVersion=$FILEVERSION" \
   -D "ProductCode=$USERPRODUCTCODE" -D "Stage=$T/user" \
   -o "$T/out/foxsync-$VERSION.msi" "$PKG/windows/foxsync-user.wxs" > "$T/wixl.log" 2>&1 || { cat "$T/wixl.log" >&2; die "wixl failed"; }
-python3 -I "$PKG/windows/finish-msi.py" "$T/out/foxsync-$VERSION.msi" "$ORDER" "$EPOCH" "$NEWERVERSION" || die "could not finish the MSI"
+python3 -I "$PKG/windows/finish-msi.py" "$T/out/foxsync-$VERSION.msi" "$ORDER" "$EPOCH" "$FILEVERSION" || die "could not finish the MSI"
 # wixl prints a harmless GLib warning for -a x64; anything that matters makes it exit with an error
 wixl --ext ui -a x64 -D "Version=$VERSION" -D "Triple=$TRIPLE" -D "Order=$ORDER" -D "FileVersion=$FILEVERSION" \
   -D "ProductCode=$PRODUCTCODE" -D "BuildComponent=$BUILDCOMPONENT" -D "Stage=$T/msi" \
