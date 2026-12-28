@@ -236,6 +236,15 @@ export interface UpdateInfo {
   signing_configured?: boolean;
   error?: string;
 }
+export interface SignInState {
+  asked: boolean;
+  on: boolean;
+  present: boolean;
+  off_in_windows: boolean;
+  /** an older install that starts from its scheduled task */
+  task: boolean;
+}
+
 export interface LocalStatus {
   /** the synced profiles this computer has, known without the server */
   linked_profiles?: { name: string; family: Family }[];
@@ -253,6 +262,8 @@ export interface LocalStatus {
   daemon_seen_at?: number;
   /** the owner removed the background service on purpose (foxsync uninstall-service): foxsync does not start it by itself */
   service_optout?: boolean;
+  /** Windows only (null elsewhere): starting foxsync at sign-in, which is the person's answer */
+  sign_in?: SignInState | null;
   /** first-run walkthrough step this device is at ("" = fully set up) */
   stage?: SetupStage;
   paused?: boolean;

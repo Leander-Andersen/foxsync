@@ -111,3 +111,17 @@ func TestInstallGoesOnWhenTheServiceCannotBeSetUp(t *testing.T) {
 		t.Fatal(err, said)
 	}
 }
+
+// On Windows the installer registers nothing that starts foxsync: that is asked for on foxsync's page.
+func TestWindowsSetupDoesNotRegisterTheBackgroundSync(t *testing.T) {
+	old := goos
+	t.Cleanup(func() { goos = old })
+	goos = "windows"
+	o, ran, _ := options(t)
+	if _, err := Install(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"version", "register", "install-desktop"}; !slices.Equal(*ran, want) {
+		t.Fatalf("steps %q", *ran)
+	}
+}

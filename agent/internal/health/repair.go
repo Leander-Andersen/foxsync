@@ -62,21 +62,32 @@ func Repair(ctx context.Context, env Env, log func(string)) (Report, error) {
 	if _, err := os.Stat(exe); err != nil { // nothing below can point at a program that is not there
 		return Check(env), errors.Join(errs...)
 	}
-	if done, err := service.Repair(st, exe); err != nil {
-		errs = append(errs, err)
-	} else {
-		for _, d := range done {
-			log(d)
-		}
-	}
 	optOut := service.OptOut(st.Env, "service")
-	if on, _ := env.Autostart(); on == "" && !optOut {
-		forget()
-		if on, _ = env.Autostart(); on == "" {
-			if _, err := service.Install(st.Env, exe, service.Options{}); err != nil {
+	switch {
+	case env.GOOS == "windows":
+		// an older install moves from its scheduled task, and a startup entry the person asked for is put back: never one
+		// they did not ask for, or switched off
+		if moved, err := service.MoveFromTask(st.Env, exe); err != nil {
+			errs = append(errs, err)
+		} else if moved {
+			log("foxsync now starts at sign-in from an ordinary startup entry; the scheduled task is gone")
+		} else if s := service.SignInState(st.Env); !s.Task && s.Want && !s.Present && !optOut {
+			if err := service.SetSignIn(st.Env, exe, true); err != nil {
 				errs = append(errs, fmt.Errorf("start at sign-in could not be put back: %w", err))
 			} else {
 				log("foxsync starts at sign-in again")
+			}
+		}
+		forget()
+	default:
+		if on, _ := env.Autostart(); on == "" && !optOut {
+			forget()
+			if on, _ = env.Autostart(); on == "" {
+				if _, err := service.Install(st.Env, exe, service.Options{}); err != nil {
+					errs = append(errs, fmt.Errorf("start at sign-in could not be put back: %w", err))
+				} else {
+					log("foxsync starts at sign-in again")
+				}
 			}
 		}
 	}

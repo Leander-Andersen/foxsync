@@ -7,6 +7,7 @@ import { FAMILIES, familiesOf, SINGLE_PROFILE } from "../types";
 import { Banner, Chip, CopyButton, ErrorBox, HoldButton, IconCheck, IconFox, Loading, Pill, ProgressLines, Spinner, useAction } from "../ui";
 import { DiagGate } from "./Diagnostics";
 import { KeyOfferForm } from "./KeyConfirm";
+import { SignInQuestion } from "./SignIn";
 import { RecoveryKeyField } from "./RecoveryKey";
 
 /**
@@ -831,6 +832,7 @@ function SameName() {
 
 function DoneStep({ onFinished, server }: { onFinished: () => void; server: string }) {
   const a = useAction();
+  const status = useAsync(async () => local().status(), []);
   const failed = useQueue().filter((i) => i.state === "failed").length;
   const other = safeApproveUrl(server + "/app/#/devices", server);
   const finish = async () => {
@@ -841,7 +843,8 @@ function DoneStep({ onFinished, server }: { onFinished: () => void; server: stri
     <>
       <h2>{failed ? "Almost done" : "You're all set"}</h2>
       {failed > 0 && <p data-testid="almost-done">{failed === 1 ? "One profile still needs you" : `${failed} profiles still need you`} (see above).</p>}
-      <p>foxsync now runs quietly in the background and keeps your profiles in sync.</p>
+      <SignInQuestion status={status.data} reload={status.reload} />
+      <p>foxsync now runs in the background and keeps your profiles in sync.</p>
       <ul class="how">
         <li>
           Look for the <strong>fox icon in your system tray</strong>: it shows the sync status, and lets you open foxsync, sync now or pause.

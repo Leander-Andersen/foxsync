@@ -284,10 +284,8 @@ func Ensure(env paths.Env, exe string, optedOut bool) ([]string, error) {
 		if err := errors.Join(ensureApps(exe), registerLink(exe, false)); err != nil {
 			return nil, err
 		}
-		if loginEntryExists(env) {
-			return nil, nil
-		}
-		return Install(env, exe, false)
+		// the start at sign-in is the person's answer (service.SetSignIn): nothing puts an entry here by itself
+		return nil, nil
 	}
 	_, appErr := os.Lstat(appEntryPath(env))
 	if _, err := os.Lstat(linkEntryPath(env)); err == nil && (appErr == nil || starterEntry()) {

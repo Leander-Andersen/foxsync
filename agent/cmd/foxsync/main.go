@@ -395,6 +395,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 			}
 			return err
 		}
+		if runtime.GOOS == "windows" && *method == service.Task {
+			return usageErr("foxsync no longer makes scheduled tasks; the method is " + service.Startup)
+		}
 		exe, err := os.Executable()
 		if err != nil {
 			return err
@@ -1527,6 +1530,7 @@ func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, p
 	}
 	defer diag.For(st).Started()()
 	ensureMenu(st, errw)
+	showTray(st, errw)
 	return daemon.New(st, o).Run(ctx)
 }
 
@@ -1555,6 +1559,10 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 	opts.EnsureDaemon = func() { ensureDaemon(st, errw) }
 	opts.EnsureDesktop = func() { ensureDesktop(st, errw) }
 	opts.EnableService = func() error { return enableService(st) }
+	if runtime.GOOS == "windows" {
+		opts.SignIn = func() service.SignIn { return service.SignInState(st.Env) }
+		opts.SetSignIn = func(on bool) error { return service.SetSignIn(st.Env, exePath, on) }
+	}
 	opts.Uninstall = func(ctx context.Context, forget bool, log func(string)) (any, error) {
 		return uninstall.Run(ctx, st, uninstall.Options{Exe: exePath, Forget: forget, OwnLog: "ui.log", Log: log})
 	}
@@ -1603,15 +1611,8 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 	if !*noOpen && localui.NoBrowser() {
 		fmt.Fprintln(errw, "FOXSYNC_NO_BROWSER is set; open the address above in your browser")
 	} else if !*noOpen && !*resume {
-		if c, err := localui.OpenCommand(launch); err == nil {
-			c.Stdin, c.Stdout, c.Stderr = nil, nil, nil
-			if c.Start() == nil {
-				go func() { _ = c.Wait() }()
-			} else {
-				fmt.Fprintln(errw, "could not open a browser; open the address above in your browser")
-			}
-		} else {
-			fmt.Fprintln(errw, "no way to open a browser here; open the address above in your browser")
+		if err := localui.Open(launch); err != nil {
+			fmt.Fprintln(errw, "could not open a browser; open the address above in your browser")
 		}
 	}
 	err = srv.Run(ctx)
@@ -1678,8 +1679,11 @@ func enableService(st *state.State) error {
 	if exePath == "" {
 		return errors.New("unknown program path")
 	}
-	if _, err := service.Install(st.Env, exePath, service.Options{}); err != nil {
-		return err
+	// Windows: turning the sync on starts it; starting at sign-in is asked for on its own (service.SetSignIn)
+	if runtime.GOOS != "windows" {
+		if _, err := service.Install(st.Env, exePath, service.Options{}); err != nil {
+			return err
+		}
 	}
 	_ = service.SetOptOut(st.Env, "service", false)
 	if autoRepairOff() {
@@ -1859,6 +1863,7 @@ func cmdGUI(ctx context.Context, st *state.State, args []string, out, errw io.Wr
 	if err != nil {
 		return err
 	}
+	wake(st, errw)
 	if _, err := localui.EnsureServer(ctx, st, exe); err != nil {
 		return err
 	}
@@ -1901,7 +1906,9 @@ func cmdTray(ctx context.Context, st *state.State, args []string, errw io.Writer
 	if err != nil {
 		return err
 	}
-	err = tray.Run(ctx, tray.Options{St: st, Exe: exe, Version: version, WatcherWait: *wait, Log: errw, EnsureDaemon: func() { ensureDaemon(st, errw) }, EnsureDesktop: func() { ensureDesktop(st, errw) }})
+	o := tray.Options{St: st, Exe: exe, Version: version, WatcherWait: *wait, Log: errw, EnsureDaemon: func() { ensureDaemon(st, errw) }, EnsureDesktop: func() { ensureDesktop(st, errw) }}
+	trayIsTheProgram(&o, st, errw)
+	err = tray.Run(ctx, o)
 	if errors.Is(err, tray.ErrNoTray) {
 		// no tray (e.g. GNOME without the AppIndicator extension, or no desktop at all): not an error, the
 		// application-menu entry still opens the GUI

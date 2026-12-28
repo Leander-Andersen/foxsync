@@ -781,6 +781,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		// while it runs: how long it has been gone
 		"daemon_seen_at":  s.St.LoadSyncSettings().FetchedAt,
 		"service_optout":  service.OptOut(s.St.Env, "service"),
+		"sign_in":         s.signIn(), // null outside Windows
 		"policy":          map[string]any{"version": pol.Version, "excluded": excluded, "retention": pol.Retention},
 		"linked":          len(cfg.Mappings),
 		"linked_profiles": linkedNames(cfg),

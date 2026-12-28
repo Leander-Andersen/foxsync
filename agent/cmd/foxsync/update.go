@@ -258,19 +258,12 @@ func cmdUpdate(ctx context.Context, st *state.State, args []string, out, errw io
 	return nil
 }
 
-// repairStart puts back what starts foxsync at login (the scheduled task, the tray's entry) when something removed it,
+// repairStart puts back the menu entry and the link when something removed them,
 // and starts the background sync when it does not run. Only for commands the user runs; what the owner removed with
 // foxsync stays removed.
 func repairStart(st *state.State, out io.Writer) {
 	if autoRepairOff() {
 		return
-	}
-	done, err := service.Repair(st, exePath)
-	if err != nil {
-		fmt.Fprintf(out, "%v\n", err)
-	}
-	for _, d := range done {
-		fmt.Fprintln(out, "repaired:", d)
 	}
 	if cfg, err := st.LoadConfig(); err != nil || cfg.DeviceID == "" {
 		return
