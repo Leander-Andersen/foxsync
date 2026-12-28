@@ -14,33 +14,15 @@ Settings an add-on keeps in the browser's own sync storage (`storage.sync`) stil
 
 ## Install
 
-On the website, under Computers: download the file for Windows or for Debian and Ubuntu, open it, then press
-**Connect this computer**. The files are offered once the server has a release with installers. The publisher is
-unknown to Windows ("Windows protected your PC": **More info**, **Run anyway**).
+There is no public foxsync server. You use the server of your company or organisation, or run your own:
 
-For many computers there are an MSI (`msiexec /i foxsync-<version>.msi /qn SERVER=https://your.server`) and a .deb;
-the commands with your server's address, and their limits, are under Admin, Installers, or
-`foxsync admin installers` ([design](docs/design/102-installers.md)).
+- **Somebody runs a server for you:** its administrator gives you the address and an account. The website of that
+  server has the download for Windows and Linux and the steps for your computer.
+- **You want your own:** see [Deploying](#deploying).
 
-Or from a terminal:
-
-```sh
-curl -fsSL https://foxsync.isame12.no/install.sh | sh
-```
-
-POSIX sh, no root. It downloads the static agent to `~/.local/bin/foxsync`, verifies the sha256 and
-(with `openssl` 3) the ed25519 release signature, then runs `foxsync enroll`. Enroll prints a code
-and a key fingerprint; approve the code in the web app. The agent then runs as a systemd user
-service (or cron / autostart) and keeps itself up to date from signed releases (`foxsync update`).
-
-On Windows (64-bit), in PowerShell, per user and without administrator rights:
-
-```powershell
-irm https://foxsync.isame12.no/install.ps1 | iex
-```
-
-It verifies the same signed manifest, installs to `%LOCALAPPDATA%\foxsync`, registers a Task Scheduler task that starts
-the agent at logon and opens the GUI. The program is not code-signed (see docs/DESIGN.md section 52).
+The installers check the release signature before anything is put in place, need no administrator rights, and foxsync
+keeps itself up to date from signed releases (`foxsync update`). The Windows program is not code-signed (see
+docs/DESIGN.md section 52).
 
 Useful commands: `foxsync status`, `foxsync profiles`, `foxsync sync`, `foxsync update --check`,
 `foxsync doctor`, `foxsync version`.
@@ -55,15 +37,9 @@ conflicts. It changes nothing. Exit status 0: everything is fine, 1: warnings on
 
 For help with a computer where foxsync does not behave, one line also looks at what the program cannot see itself (every
 copy of foxsync on PATH, what is running and how it was started, what starts it at login, the installed browsers) and
-writes a report file to paste:
+writes a report file to paste.
 
-```sh
-curl -fsSL https://foxsync.isame12.no/doctor.sh | sh
-```
-
-```powershell
-irm https://foxsync.isame12.no/doctor.ps1 | iex
-```
+The website of your server shows the line to run (`/doctor.sh` for Linux, `/doctor.ps1` for Windows).
 
 ## Diagnostics
 
@@ -71,7 +47,7 @@ If your server has it, foxsync asks once whether it may tell the server's admini
 
 ## GUI
 
-- Web app, `https://foxsync.isame12.no/app/` (behind Cloudflare Access): devices, history,
+- Web app, `/app/` on your server (behind Cloudflare Access): devices, history,
   approvals. It sees metadata only and cannot read your data.
 - Local app: run `foxsync ui` on a computer. It opens a page on `127.0.0.1` that can decrypt: it
   shows conflicts with a readable diff for text files, restores versions, opens a profile in Firefox
@@ -82,7 +58,7 @@ If your server has it, foxsync asks once whether it may tell the server's admini
 
 See [docs/DEPLOY.md](docs/DEPLOY.md) (EU storage, Cloudflare Access, signing key, first release).
 
-`foxsync.isame12.no` in this repository is the maintainer's own server. To run your own, deploy the Worker to your
+The address in `worker/wrangler.toml` is the maintainer's own private server: it is not open to others. To run your own, deploy the Worker to your
 domain and generate your own release signing key (`agent/scripts/gen-signing-key.sh`): the committed
 `agent/internal/release/pubkey.pem` is the maintainer's public key, so agents built from this repository only accept
 updates signed by the maintainer until you replace it with yours and build your own release.

@@ -1,7 +1,7 @@
 ## 6. Agent
 
 ### 6.1 Distribution and install
-- `curl -fsSL https://foxsync.isame12.no/install.sh | sh` — POSIX sh, no root: detects
+- `curl -fsSL https://foxsync.example.org/install.sh | sh` — POSIX sh, no root: detects
   arch, downloads the binary to `~/.local/bin/foxsync`, verifies it, installs the
   scheduler, runs `foxsync enroll`.
 - Self-update: checks `/agent/manifest.json` daily, downloads, verifies, replaces itself

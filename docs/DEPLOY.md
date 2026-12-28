@@ -3,7 +3,7 @@
 A runbook for the owner. Nothing in it is done for you. Every step runs on your own machine or in
 your own Cloudflare dashboard, and every step is yours to run or skip.
 
-Assumptions: your Cloudflare account, domain `foxsync.isame12.no`, a
+Assumptions: your Cloudflare account, domain `foxsync.example.org`, a
 checkout of this repo, Node 24, Go (`~/.local/go/bin`) and `openssl` 3.x.
 
 Everything here is public-safe except two things you keep private: the **release signing key**
@@ -54,14 +54,14 @@ the Worker answers 503 `schema_migration_failed` (details in `wrangler tail`) an
 - Before a risky migration, note the time: D1 Time Travel can restore the database to any minute of the last
   30 days (`npx wrangler d1 time-travel restore DB --timestamp=<unix or ISO>`).
 
-## 4. Custom domain `foxsync.isame12.no`
+## 4. Custom domain `foxsync.example.org`
 
-The `isame12.no` zone must be in the same Cloudflare account.
+The `example.org` zone must be in the same Cloudflare account.
 
 1. Add this to `worker/wrangler.toml`, at the TOP level (above the first `[[rules]]`/`[assets]`
    table, otherwise TOML puts it inside that table and wrangler ignores it):
    ```toml
-   routes = [{ pattern = "foxsync.isame12.no", custom_domain = true }]
+   routes = [{ pattern = "foxsync.example.org", custom_domain = true }]
    workers_dev = false   # only the custom domain serves the Worker
    preview_urls = false
    ```
@@ -76,12 +76,12 @@ which is the safe state. Several people can have accounts (DESIGN section 14); A
 the Worker decides what they may do.
 
 1. Zero Trust dashboard, Access, Applications, Add an application, Self-hosted.
-2. Application 1, name `foxsync`. One destination on the domain `foxsync.isame12.no`: path `/app/*`
+2. Application 1, name `foxsync`. One destination on the domain `foxsync.example.org`: path `/app/*`
    (nothing else). Policy: action **Allow**, with the people who may even reach the sign-up page. Use the
    login methods or email domains you trust; anyone who passes becomes a sign-up request that an admin
    still has to approve. Do not add a Bypass policy to this application.
 3. Application 2 (so a wildcard or catch-all Access app cannot swallow the public paths), name
-   `foxsync-public`, self-hosted, destinations on `foxsync.isame12.no` with paths `/install.sh`, `/install.ps1`, `/doctor.sh`, `/doctor.ps1`, `/policy`,
+   `foxsync-public`, self-hosted, destinations on `foxsync.example.org` with paths `/install.sh`, `/install.ps1`, `/doctor.sh`, `/doctor.ps1`, `/policy`,
    `/agent/*` and `/api/*`. Policy: action **Bypass**, include **Everyone**. These are reached by the
    installer and by devices, which authenticate with bearer tokens (devices) or are public signed content.
 4. Save. Open application 1 and copy two values:
@@ -104,9 +104,9 @@ the Worker decides what they may do.
 
 1. Build the GUI the Worker serves: `cd ui && npm ci && npm run build`
 2. Deploy: `cd worker && npx wrangler deploy`
-3. Check: `curl -s https://foxsync.isame12.no/policy | head -c 200` shows the policy, and
-   `curl -si https://foxsync.isame12.no/app/api/session` shows 401/302 and not data.
-   Opening `https://foxsync.isame12.no/app/` in a browser asks you to log in with Access.
+3. Check: `curl -s https://foxsync.example.org/policy | head -c 200` shows the policy, and
+   `curl -si https://foxsync.example.org/app/api/session` shows 401/302 and not data.
+   Opening `https://foxsync.example.org/app/` in a browser asks you to log in with Access.
 
 ## 7. Check which signing state you are in
 
@@ -144,13 +144,13 @@ install, and agents refuse to self-update (they log why). The next step ends tha
    `agent/manifest.json` against the bundled key before it serves anything under `/agent/`, so for the second
    between the last two uploads (old manifest, new signature) it answers 503 `release_unverified`; that is expected.
 5. Check:
-   `curl -s https://foxsync.isame12.no/agent/manifest.json` and
-   `curl -s https://foxsync.isame12.no/agent/manifest.json.sig`.
+   `curl -s https://foxsync.example.org/agent/manifest.json` and
+   `curl -s https://foxsync.example.org/agent/manifest.json.sig`.
    For a minimum supported version set `MIN_VERSION=0.2.0` when you run `release.sh`.
 
 ## 10. Install the first device
 
-1. On that machine run: `curl -fsSL https://foxsync.isame12.no/install.sh | sh`
+1. On that machine run: `curl -fsSL https://foxsync.example.org/install.sh | sh`
 2. The installer fetches the manifest, verifies the signature (openssl 3 present) and the sha256,
    installs `~/.local/bin/foxsync`, installs the background service (it waits quietly until the device is set up),
    the application-menu entry and, in a graphical session, the status icon.
@@ -272,12 +272,12 @@ start over with a new key.
 The Worker limits enrollment starts itself (10 pending per IPv4 address or IPv6 /64, 30 per /24 or /48), but the
 public endpoints still cost a D1 query or three per request, so rate-limit them at the edge too. The Worker does
 not configure anything in Cloudflare; this is for you to set up in the dashboard (Security, WAF, Rate limiting
-rules) for the zone `isame12.no`:
+rules) for the zone `example.org`:
 
 | Rule | Expression | Characteristics | Limit | Action |
 |---|---|---|---|---|
-| foxsync enroll | `http.host eq "foxsync.isame12.no" and starts_with(http.request.uri.path, "/api/enroll/")` | IP (for IPv6 Cloudflare counts the /64) | 20 requests per 10 minutes | Block 1 hour |
-| foxsync token | `http.host eq "foxsync.isame12.no" and http.request.uri.path eq "/api/token"` | IP | 60 requests per 10 minutes | Block 10 minutes |
+| foxsync enroll | `http.host eq "foxsync.example.org" and starts_with(http.request.uri.path, "/api/enroll/")` | IP (for IPv6 Cloudflare counts the /64) | 20 requests per 10 minutes | Block 1 hour |
+| foxsync token | `http.host eq "foxsync.example.org" and http.request.uri.path eq "/api/token"` | IP | 60 requests per 10 minutes | Block 10 minutes |
 
 Polling is about one request per 5 seconds for at most 10 minutes (about 120 `/api/enroll/poll` calls), so
 if you also want a poll limit give it a higher number, or leave `/api/enroll/poll` out of the first rule.
