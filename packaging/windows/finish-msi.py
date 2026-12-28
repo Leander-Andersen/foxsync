@@ -113,6 +113,14 @@ def newer_file(path, version):
                             "PRIMARY KEY `Signature_`, `Parent`, `Path`")):
         if not has_table(path, table):
             query(path, "CREATE TABLE `%s` (%s)" % (table, columns))
+    # an install by the older script or setup program wrote its own Settings > Apps entry: one entry, the MSI's
+    if not has_table(path, "RemoveRegistry"):
+        query(path, "CREATE TABLE `RemoveRegistry` (`RemoveRegistry` CHAR(72) NOT NULL, `Root` SHORT NOT NULL, `Key` CHAR(255) "
+                    "NOT NULL LOCALIZABLE, `Name` CHAR(255) LOCALIZABLE, `Component_` CHAR(72) NOT NULL PRIMARY KEY `RemoveRegistry`)")
+    query(path, "INSERT INTO `RemoveRegistry` (`RemoveRegistry`, `Root`, `Key`, `Name`, `Component_`) VALUES "
+                "('OldEntry', 1, 'Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\foxsync', '-', 'Program')")
+    if not rows(path, "InstallExecuteSequence").count("RemoveRegistryValues"):
+        query(path, "INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('RemoveRegistryValues', 2600)")
     query(path, "INSERT INTO `Signature` (`Signature`, `FileName`, `MinVersion`) VALUES ('NewerProgram', 'foxsyncw.exe', '%s')" % version)
     query(path, "INSERT INTO `DrLocator` (`Signature_`, `Parent`, `Path`, `Depth`) VALUES ('NewerProgram', '', '[LocalAppDataFolder]foxsync', 0)")
     query(path, "INSERT INTO `AppSearch` (`Property`, `Signature_`) VALUES ('NEWERFOXSYNC', 'NewerProgram')")

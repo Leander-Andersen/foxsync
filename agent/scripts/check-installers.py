@@ -195,8 +195,11 @@ def check_user_msi(msi, programs, version, tmp):
     need(seq.get("InstallInitialize", (1 << 30, ""))[0] < seq.get("RemoveOwn", (0, ""))[0] < seq.get("RemoveFiles", (0, ""))[0]
          and seq.get("RemoveOwn", (0, ""))[1] == 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE', "user msi: when foxsync is asked to tidy up")
     need(not [r for r in rows(msi, "Binary")], "user msi: it carries a Binary stream (code that could run)")
-    for t in ("ServiceInstall", "ServiceControl", "Environment", "IniFile", "RemoveRegistry"):
+    for t in ("ServiceInstall", "ServiceControl", "Environment", "IniFile"):
         need(not rows(msi, t), f"user msi: the table {t} is not empty")
+    removed = [(r["Root"], r["Key"], r["Name"]) for r in rows(msi, "RemoveRegistry")]
+    need(removed == [("1", "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\foxsync", "-")],
+         f"user msi: what it removes from the registry is {removed}")
 
     cond = sorted(r["Condition"] for r in rows(msi, "LaunchCondition"))
     need(cond == sorted(["NOT WIX_DOWNGRADE_DETECTED", "Installed OR NOT NEWERFOXSYNC"]), f"user msi: launch conditions are {cond}")
