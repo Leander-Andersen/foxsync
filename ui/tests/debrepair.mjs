@@ -63,6 +63,9 @@ await step("first start: the page offers the install for this person", async () 
   await p.getByTestId("connect-to").waitFor();
   await p.getByTestId("connect-address").fill("sync.example.org");
   await shot(p, "1-first-start");
+  const main = p.locator("[data-testid=connect-to] button.primary");
+  if ((await main.count()) !== 1 || (await main.innerText()).trim() !== "Install") throw new Error("the main button is not Install");
+  if ((await p.getByTestId("connect-no").count()) !== 0) throw new Error("Cancel on a first start");
 });
 
 fs.rmSync(OWN);
@@ -109,7 +112,26 @@ await step("Settings of the person's own foxsync: the Repair button says each po
   await p.getByRole("region", { name: "Repair foxsync" }).getByTestId("repair").click({ timeout: 30_000 });
   await p.getByTestId("repair-points").waitFor({ timeout: 90_000 });
   await shot(p, "6-settings");
+  // switched off by the person (the removal before did): said by the card, no red banner, no red toast
+  const repair = p.getByRole("region", { name: "Repair foxsync" });
+  const all = await p.locator("body").innerText();
+  if (!all.includes("You turned background sync off")) throw new Error("the card does not say it");
+  if ((await repair.locator(".banner").count()) !== 0 || all.includes("Turn it on under Settings")) throw new Error("said a second time: " + (await repair.innerText()));
+  if (!all.includes("Repair is done.") || all.includes("Something still needs you")) throw new Error("toast");
+  const cli = execFileSync(OWN, ["repair"], { env, encoding: "utf8", timeout: 90_000 });
+  if (!cli.includes("Repair is done.") || !cli.includes("Background sync is turned off") || cli.includes("BROKEN")) throw new Error(cli);
   return (await p.getByTestId("repair-point").count()) === 5;
+});
+await step("a repair with a point that failed names it in the toast", async () => {
+  await p.route("**/local-api/jobs/*", async (route) => {
+    const res = await route.fetch();
+    const j = await res.json();
+    const point = j.result?.points?.find((x) => x.name === "Command");
+    if (point) point.result = "failed";
+    await route.fulfill({ response: res, json: j });
+  });
+  await p.getByRole("region", { name: "Repair foxsync" }).getByTestId("repair").click();
+  await p.getByText("Repair is done. Not put right: Command.").waitFor({ timeout: 90_000 });
 });
 await step("no page errors", async () => errors.length === 0 || Promise.reject(new Error(errors.join(" ; "))));
 await browser.close();

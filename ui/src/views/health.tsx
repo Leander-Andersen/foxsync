@@ -78,7 +78,12 @@ export function RepairButton({ reload, primary }: { reload: () => void; primary?
     setPoints(after?.points);
     reload();
     void refresh();
-    if (after) toast(after.level === "ok" ? "foxsync on this computer works." : "Repair is done. Something still needs you.", after.level !== "ok");
+    if (!after) return;
+    const failed = after.points?.filter((p) => p.result === "failed").map((p) => p.name) ?? [];
+    const wrong = after.problems.some((p) => p.why !== "switched_off"); // what the person switched off is no fault
+    if (failed.length) toast(`Repair is done. Not put right: ${failed.join(", ")}.`, true);
+    else if (wrong) toast("Repair is done. Something still needs you.", true);
+    else toast(after.level === "ok" ? "foxsync on this computer works." : "Repair is done.", false);
   };
   return (
     <>
@@ -176,13 +181,15 @@ export function HealthLine({ health, hide = [], tail }: { health: HealthData; hi
 export function HealthSettings() {
   const health = useHealth(true);
   const repairInLine = health.data?.problems.some((p) => p.action === "repair");
+  // the card "Syncing in the background" on this page says that, with the button
+  const off = health.data?.problems.some((p) => p.why === "switched_off");
   return (
     <section class="block" aria-label="Repair foxsync">
       <header>
         <h3>Check and repair</h3>
       </header>
       <div class="card pad">
-        <HealthLine health={health} />
+        <HealthLine health={health} hide={off ? ["sync_stopped"] : []} />
         {(health.data || health.error) && !repairInLine && (
           <>
             <p class="small muted">Puts the program files, the start at sign-in and the background sync back.</p>

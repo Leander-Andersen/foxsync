@@ -61,11 +61,10 @@ func repairCommand(ctx context.Context, st *state.State, exe string, window bool
 		fmt.Fprintln(out, "Not everything could be put right.")
 		return &exitError{2, ""}
 	}
+	fmt.Fprintln(out, "Repair is done.")
 	if !platform.Starter(exe) {
 		printHealth(out, health.Check(healthEnv(st)))
-		return nil
 	}
-	fmt.Fprintln(out, "Repair is done.")
 	return nil
 }
 

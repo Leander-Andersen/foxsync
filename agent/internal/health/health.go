@@ -53,6 +53,9 @@ const (
 	ProfileBrowserOpen = "profile_browser_open"
 )
 
+// SwitchedOff is the why of SyncStopped when the person turned the background sync off.
+const SwitchedOff = "switched_off"
+
 // Codes is every code, worst first.
 var Codes = []string{ProgramMissing, ProgramMismatch, SignedOut, UpdateRequired, SyncStopped, NoKey, ServerUnreachable,
 	SyncFailing, UpdateFailed, UpdateWaiting, AutostartOff, QuotaFull, Paused, ProfileConflict, ProfileUnsent, ProfileBrowserOpen}
@@ -165,7 +168,9 @@ func Check(env Env) Report {
 	optOut := service.OptOut(st.Env, "service")
 	switch {
 	case !running && optOut:
-		add(SyncStopped, "", 0, "Background sync is turned off.", "Turn it on under Settings.", "")
+		// the person's own doing: said, but not a fault
+		add(SyncStopped, SwitchedOff, 0, "Background sync is turned off, so this computer does not sync by itself.", "Turn it on under Settings.", "")
+		rep.Problems[len(rep.Problems)-1].Level = Attention
 	case !running:
 		add(SyncStopped, "", 0, "Background sync is not running.", "Repair starts it.", ActRepair)
 	}

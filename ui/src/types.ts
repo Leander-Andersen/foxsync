@@ -87,6 +87,7 @@ export interface LocalProblem {
   text: string;
   fix: string;
   action?: "repair" | "retry_update" | "retry_sync";
+  why?: string;
 }
 /** One thing Repair looked at (Linux and macOS). */
 export interface RepairPoint {

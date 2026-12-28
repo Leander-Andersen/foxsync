@@ -18,6 +18,11 @@ func healthEnv(st *state.State) health.Env {
 
 // printHealth is the health check in words: one line when all is well, the reasons first when not.
 func printHealth(out io.Writer, rep health.Report) {
+	if len(rep.Problems) == 1 && rep.Problems[0].Why == health.SwitchedOff { // the person's own doing: no fault
+		fmt.Fprintln(out, rep.Problems[0].Text)
+		fmt.Fprintln(out, "  To turn it on: foxsync install-service")
+		return
+	}
 	switch rep.Level {
 	case health.OK:
 		fmt.Fprintln(out, "foxsync on this computer works.")

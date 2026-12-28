@@ -6,7 +6,8 @@ package installs (the starter, 102.4). The package stays without maintainer scri
 ## What a person sees
 
 - **First start** (menu entry, or "Open" in the software centre): no foxsync of their own yet, so the starter shows the
-  install page of 102, with progress, then goes on to signing in. Unchanged.
+  install page of 102, with progress, then goes on to signing in. Install is the main button and there is no Cancel; a page
+  opened by a link keeps Cancel as the default.
 - **Repair**: right-click the menu entry, "Repair foxsync" (`/usr/bin/foxsync repair --window`), or Settings, Check and
   repair, or `foxsync repair`. The window also offers **Remove**, the existing uninstall with its hold button. Remove
   takes the person's foxsync; the package stays and says so.
@@ -35,3 +36,9 @@ Without a network the program cannot be compared or fetched; that is said and th
 - Windows is unchanged: the hooks of the page are not set there, and its installer window does the repair.
 - The menu action is in the package's entry only. A person without the package repairs in Settings or with
   `foxsync repair`.
+
+## Switched off is not a fault
+
+A background sync that the person switched off is still said everywhere (`sync_stopped` with why `switched_off`), but as a
+note: yellow on the page and the website, the grey mark in the tray, a plain line in `foxsync status` and `repair`. One
+that stopped by itself stays red. A server that does not know the why shows it as stopped, as before.
