@@ -174,7 +174,7 @@ function StoreList({ p, onDone }: { p: LocalProfile; onDone: () => void }) {
   );
 }
 
-// OtherHistory: the choice to add the history of the other Chrome-family browsers, off unless switched on.
+// OtherHistory: the synced profile's choice to add the history of its other browsers, off unless switched on.
 function OtherHistory({ p, onDone }: { p: LocalProfile; onDone: () => void }) {
   const h = p.other_history!;
   const set = async (on: boolean) => {
@@ -193,8 +193,8 @@ function OtherHistory({ p, onDone }: { p: LocalProfile; onDone: () => void }) {
         <span>Add the history of the other browsers</span>
       </label>
       <p class="muted">
-        Pages visited in the other Chrome-family browsers of this synced profile are added to this browser's history while it is closed. Nothing is replaced, and what you delete here does
-        not come back. Deleting here does not delete it in the other browsers.
+        Pages visited in the other browsers of this synced profile are added to each one's history while it is closed, on all its computers. Chrome-family browsers only. Deleting a page here does
+        not delete it in browsers that already have it, but it is not passed on to others.
       </p>
       {h.on && h.note && <p>{h.note}</p>}
     </details>

@@ -27,7 +27,9 @@ func changes(was, is *snapshot.Manifest) (names []string, self bool) {
 	}
 	self = true
 	add := func(name string, mayWait bool) {
-		names = append(names, textsafe.Clean(name))
+		if n := textsafe.Clean(name); !slices.Contains(names, n) {
+			names = append(names, n)
+		}
 		self = self && mayWait
 	}
 	same := func(a, b any) bool {
@@ -45,6 +47,8 @@ func changes(was, is *snapshot.Manifest) (names []string, self bool) {
 		if ok1 != ok2 || !same(a, b) {
 			if isStorePref(k) {
 				add("the list of extensions from the store", false)
+			} else if snapshot.IsHistoryPref(k) {
+				add("the history choice and marks of deleted visits", false)
 			} else if snapshot.IsSitePref(k) {
 				add("zoom and site permissions", false)
 			} else {

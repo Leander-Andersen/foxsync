@@ -236,6 +236,9 @@ func (e *Engine) pushStaged(ctx context.Context, m state.Mapping, idx *snapshot.
 		return results, &ConflictError{Layers: conflicts}
 	}
 	e.recordIndex(m, st, results)
+	if isChromium(m) {
+		e.commitHistory(m, st)
+	}
 	e.applyMerged(ctx, m, results)
 	for _, r := range results {
 		if r.Status == StPushed || r.Status == StMerged {
@@ -594,6 +597,7 @@ func (e *Engine) carryBase(m state.Mapping, st *snapshot.Staged, l layerSpec, ma
 	if l.Target == policy.Common && man.Fam == snapshot.FamChromium {
 		e.storeSet(m, st, man, baseM)
 		snapshot.CarrySites(man, baseM)
+		e.historySet(m, st, man, baseM)
 	}
 	st.CarryDeferred(man, baseM, l.Target)
 	snapshot.CarryUnstorable(man, baseM)

@@ -41,9 +41,6 @@ type Mapping struct {
 	// places.sqlite yet). While it is set, a push never derives bookmark changes or tombstones from the profile's
 	// own places.sqlite: that database was not written by foxsync.
 	BookmarksPending bool `json:"bookmarks_pending,omitempty"`
-	// OtherHistory: add the history of the other Chrome-family browsers of the synced profile (design 115). Off unless
-	// the person switched it on.
-	OtherHistory bool `json:"other_history,omitempty"`
 }
 
 // First-transfer intents.

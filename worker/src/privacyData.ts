@@ -74,7 +74,7 @@ export const ROWS: Row[] = [
     tables: ["access_tokens", "refresh_tokens"],
   },
   {
-    id: "content", what: "What you sync: bookmarks, history, browser settings (with zoom levels and what you allowed or blocked per site), add-ons (in Chrome-family browsers their store ids and names) and their settings and data, as the sync rules allow",
+    id: "content", what: "What you sync: bookmarks, history (with marks of deleted visits, so that they are not passed on), browser settings (with zoom levels and what you allowed or blocked per site), add-ons (in Chrome-family browsers their store ids and names) and their settings and data, as the sync rules allow",
     why: "This is the service", basis: "contract", where: R2,
     keep: "As long as the backup rules keep a version; a deleted profile 30 days more", who: "Only your own computers (with your keys). The server and the administrators cannot read it", sealed: "Yes",
     gone: "The backup rules, removing a deleted profile, starting over, deleting the account", tables: ["blobs", "blob_owners"],

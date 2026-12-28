@@ -284,6 +284,7 @@ func (e *Engine) restoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	}
 	if cm := layers[policy.Common]; cm != nil && isChromium(m) {
 		e.noteShared(m, cm)
+		e.noteHistory(m, cm)
 	}
 	if cm := layers[policy.Common]; cm != nil && !isChromium(m) {
 		e.applyLook(m, cm.Look) // theme now, picker row now or once the browser is closed (section 45)

@@ -763,6 +763,10 @@ func (m *merger) prefs(b, l, r map[string]any) map[string]any {
 				out[k] = rv
 				m.conflict("pref", k, "remote", nil)
 			default:
+				if v, both := snapshot.MergeHistoryValue(k, lv, rv); both {
+					out[k] = v
+					continue
+				}
 				if m.decide("pref", k, lv, rv) { // both changed: the newest change wins
 					out[k] = lv
 				} else {

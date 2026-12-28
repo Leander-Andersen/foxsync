@@ -1,24 +1,29 @@
 package engine
 
 import (
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"foxsync/internal/chromium"
 	"foxsync/internal/discover"
+	"foxsync/internal/fsutil"
 	"foxsync/internal/places"
+	"foxsync/internal/policy"
 	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
 )
 
-// History between different Chrome-family browsers (design 115): a choice per linked profile, off by default. The
-// pages and visits of the other browsers' synced history are added to this profile's own History while its browser is
-// closed. Nothing is replaced, and a visit this computer has had before is never added again.
+// History between different Chrome-family browsers (design 115): a choice per synced profile, off by default. The pages
+// and visits of the other browsers' synced history are added to a browser's own History while it is closed. Nothing is
+// replaced; a visit this profile has had before is never added again; a visit deleted somewhere is added nowhere.
 
 // otherHistoryDays is how far back visits are taken: the browsers themselves forget older ones.
 const otherHistoryDays = 90
@@ -27,8 +32,9 @@ func historySince(now time.Time) int64 {
 	return chromium.ChromeTime(now.Unix() - otherHistoryDays*24*3600)
 }
 
-// noteVisits adds the visits of a History file to the record of what this profile has had. It is kept whether or not
-// the choice is on: what is deleted while it is off must not come back when it is switched on.
+// noteVisits adds the visits of a History file to the record of what this profile has had, and marks the recorded ones
+// that are gone from it as deleted. It is done whether or not the choice is on. A file made new or damaged gives many
+// marks: less is shared then, nothing is lost.
 func (e *Engine) noteVisits(m state.Mapping, history string) error {
 	keys, err := chromium.VisitKeys(history)
 	if errors.Is(err, fs.ErrNotExist) || (err != nil && os.IsNotExist(err)) {
@@ -41,11 +47,33 @@ func (e *Engine) noteVisits(m state.Mapping, history string) error {
 	if err != nil {
 		return err
 	}
-	since := historySince(time.Now())
+	now := time.Now()
+	since, recent := historySince(now), deletedSince(now)
 	added := false
+	there := make(map[uint64]bool, len(keys))
 	for _, k := range keys {
+		there[k.Hash] = true
 		if _, ok := seen[k.Hash]; !ok && k.Time >= since {
 			seen[k.Hash], added = k.Time, true
+		}
+	}
+	gone := snapshot.HistoryShared{Gone: map[uint64]int64{}}
+	for h, t := range seen {
+		if t >= recent && !there[h] {
+			gone.Gone[h] = chromeDay(t)
+		}
+	}
+	if len(gone.Gone) > 0 {
+		rec, err := e.St.OtherHistory(m.Key())
+		if err != nil {
+			return err
+		}
+		known, err := e.knownHistory(m, rec)
+		if err != nil {
+			return err
+		}
+		if err := e.keepHistory(m, &rec, &known, gone); err != nil {
+			return err
 		}
 	}
 	if !added {
@@ -57,8 +85,11 @@ func (e *Engine) noteVisits(m state.Mapping, history string) error {
 // AddOtherHistory adds what the other browsers of the synced profile have, when the choice is on and the browser is
 // closed. What it did, or why not, is kept for the page and returned.
 func (e *Engine) AddOtherHistory(ctx context.Context, m state.Mapping) (string, error) {
-	if !e.freshMapping(m).OtherHistory || !isChromium(m) {
+	if !isChromium(m) {
 		return "", nil
+	}
+	if rec, err := e.St.OtherHistory(m.Key()); err != nil || rec.Effective() != "on" {
+		return "", err
 	}
 	if live, _ := inUse(m.Path); live {
 		return "", nil // the next round after it is closed
@@ -80,10 +111,15 @@ func (e *Engine) AddOtherHistory(ctx context.Context, m state.Mapping) (string, 
 	if err != nil {
 		note = "History of other browsers was not added: " + err.Error()
 	}
-	if note != "" {
-		rec.Note = note
+	now, rerr := s.St.OtherHistory(m.Key()) // the round may have written the floor
+	if rerr != nil {
+		return note, errors.Join(err, rerr)
 	}
-	return note, errors.Join(err, s.St.SetOtherHistory(m.Key(), rec))
+	now.Heads = rec.Heads
+	if note != "" {
+		now.Note = note
+	}
+	return note, errors.Join(err, s.St.SetOtherHistory(m.Key(), now))
 }
 
 func (e *Engine) addOtherHistory(ctx context.Context, m state.Mapping, rec *state.OtherHistory) (string, error) {
@@ -139,6 +175,34 @@ func (e *Engine) addOtherHistory(ctx context.Context, m state.Mapping, rec *stat
 	if len(skipped) > 0 {
 		why = " Left out, unknown database version: " + strings.Join(skipped, ", ") + "."
 	}
+	if len(sources) > 0 {
+		// read after the histories: a computer sends its marks before the history that lacks the visits
+		head, err := e.API.Head(ctx, m.LogicalID, policy.Common)
+		if err != nil {
+			return "", err
+		}
+		if head != "" {
+			_, _, man, err := e.LoadHeadManifest(ctx, m.LogicalID, policy.Common, head)
+			if err != nil {
+				return "", err
+			}
+			shared := snapshot.ReadHistoryShared(man.Prefs)
+			if shared.Choice == "off" && rec.Want == "" {
+				return "", nil
+			}
+			now, err := e.St.OtherHistory(m.Key())
+			if err != nil {
+				return "", err
+			}
+			known, err := e.knownHistory(m, now)
+			if err != nil {
+				return "", err
+			}
+			if err := e.keepHistory(m, &now, &known, shared); err != nil {
+				return "", err
+			}
+		}
+	}
 	if err := e.noteVisits(m, dst); err != nil {
 		return "", err
 	}
@@ -149,8 +213,19 @@ func (e *Engine) addOtherHistory(ctx context.Context, m state.Mapping, rec *stat
 	if err != nil {
 		return "", err
 	}
-	had := make(map[uint64]bool, len(seen))
+	now, err := e.St.OtherHistory(m.Key())
+	if err != nil {
+		return "", err
+	}
+	known, err := e.knownHistory(m, now)
+	if err != nil {
+		return "", err
+	}
+	had := make(map[uint64]bool, len(seen)+len(known.Gone))
 	for h := range seen {
+		had[h] = true
+	}
+	for h := range known.Gone { // deleted somewhere: added nowhere
 		had[h] = true
 	}
 	work := dst + ".foxsync-new"
@@ -159,7 +234,7 @@ func (e *Engine) addOtherHistory(ctx context.Context, m state.Mapping, rec *stat
 	if err := places.Backup(dst, work); err != nil {
 		return "", err
 	}
-	since := historySince(time.Now())
+	since := max(historySince(time.Now()), known.Floor*dayMicros)
 	total := 0
 	var from []string
 	for _, src := range sources {
@@ -176,24 +251,22 @@ func (e *Engine) addOtherHistory(ctx context.Context, m state.Mapping, rec *stat
 		}
 	}
 	if total > 0 {
-		if _, err := e.backupProfile(m, func(rel string) bool { return rel == "History" }); err != nil {
+		if err := e.keepHistoryCopy(m, dst); err != nil {
 			return "", fmt.Errorf("backup failed, nothing was changed: %w", err)
 		}
-		e.rotateBackups(m.LogicalID, keptBackups)
 		// the last look: nothing has been at the file meanwhile
 		now, err := os.Stat(dst)
 		if live, _ := inUse(m.Path); live || err != nil || now.Size() != before.Size() || !now.ModTime().Equal(before.ModTime()) {
 			return "", nil // the next round
 		}
-		// recorded before the file is in place: a visit recorded and not added is only missed, the other way round it
-		// could come back after being deleted
-		if err := e.St.SetSeenVisits(m.Key(), seen, since); err != nil {
-			return "", err
-		}
 		for _, side := range []string{"-journal", "-wal", "-shm"} {
 			_ = os.Remove(dst + side)
 		}
 		if err := os.Rename(work, dst); err != nil {
+			return "", err
+		}
+		// recorded once it is in place: a record without the visit in the file would read as deleted
+		if err := e.St.SetSeenVisits(m.Key(), seen, historySince(time.Now())); err != nil {
 			return "", err
 		}
 	}
@@ -209,25 +282,61 @@ func (e *Engine) addOtherHistory(ctx context.Context, m state.Mapping, rec *stat
 	return fmt.Sprintf("Added %d visit(s) from %s on %s.%s", total, strings.Join(from, ", "), time.Now().Format("2006-01-02 15:04"), why), nil
 }
 
-// SetOtherHistory switches the choice for one linked profile. Switching it on looks at everything again.
+// keepHistoryCopy keeps the History as it was before the last addition: one file per linked profile, outside the
+// rotation of the full backups.
+func (e *Engine) keepHistoryCopy(m state.Mapping, history string) error {
+	if err := fsutil.MkdirPrivate(e.St.BackupDir()); err != nil {
+		return err
+	}
+	final := e.historyCopyName(m)
+	tmp := final + ".part"
+	defer os.Remove(tmp)
+	in, err := os.Open(history)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	gz := gzip.NewWriter(out)
+	_, err = io.Copy(gz, in)
+	err = errors.Join(err, gz.Close(), out.Sync(), out.Close())
+	if err != nil {
+		return err
+	}
+	return fsutil.Rename(tmp, final)
+}
+
+func (e *Engine) historyCopyName(m state.Mapping) string {
+	name := "history-before-" + m.LogicalID + "-" + unsafeName.ReplaceAllString(filepath.Base(m.Path), "_") + ".db.gz"
+	return filepath.Join(e.St.BackupDir(), name)
+}
+
+// SetOtherHistory makes the choice for a synced profile: it is sent with the next sync and holds for all its browsers
+// and computers.
 func (e *Engine) SetOtherHistory(m state.Mapping, on bool) error {
 	if !isChromium(m) {
 		return errors.New("this choice is for Chrome-family browsers")
 	}
-	rec, err := e.St.OtherHistory(m.Key())
-	if err != nil {
-		return err
-	}
-	rec.Heads, rec.Note = nil, ""
-	if err := e.St.SetOtherHistory(m.Key(), rec); err != nil {
-		return err
-	}
-	return e.updateCfg(func(c *state.Config) error {
-		if x := c.Mapping(m.Path); x != nil {
-			x.OtherHistory = on
+	for _, x := range append([]state.Mapping{m}, e.Cfg.Mappings...) {
+		if x.LogicalID != m.LogicalID || !isChromium(x) {
+			continue
 		}
-		return nil
-	})
+		rec, err := e.St.OtherHistory(x.Key())
+		if err != nil {
+			return err
+		}
+		rec.Want, rec.Heads, rec.Note = "off", nil, ""
+		if on {
+			rec.Want = "on"
+		}
+		if err := e.St.SetOtherHistory(x.Key(), rec); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // OtherHistoryStatus is the choice and the last round of one linked profile.
@@ -245,5 +354,5 @@ func (e *Engine) OtherHistoryOf(m state.Mapping) *OtherHistoryStatus {
 	if err != nil {
 		return nil
 	}
-	return &OtherHistoryStatus{On: e.freshMapping(m).OtherHistory, Note: rec.Note}
+	return &OtherHistoryStatus{On: rec.Effective() == "on", Note: rec.Note}
 }

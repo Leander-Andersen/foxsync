@@ -997,7 +997,7 @@ func (e *Engine) Content(ctx context.Context, lid, layer, snap string) (*LayerCo
 		Prefs: []PrefRow{}, Bookmarks: []*BookmarkNode{}, Extensions: []ExtRow{}, Files: []FileRow{}}
 	names := make([]string, 0, len(man.Prefs))
 	for n := range man.Prefs {
-		if isStorePref(n) || snapshot.IsSitePref(n) {
+		if isStorePref(n) || snapshot.IsSitePref(n) || snapshot.IsHistoryPref(n) {
 			c.PrefCount--
 			continue
 		}

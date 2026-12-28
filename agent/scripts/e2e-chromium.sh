@@ -349,6 +349,11 @@ $FS sync > $SCR/histB2.out 2>&1; cat $SCR/histB2.out
 check "a later visit arrives" has $PB/History https://example.org/later-in-brave
 check "the one deleted here stays deleted" has_not $PB/History https://example.org/from-brave
 
+check "the History before the addition is kept once, apart from the full backups" bash -c "[ \$(ls $HOMEB/.local/share/foxsync/backups/history-before-*.db.gz | wc -l) -eq 1 ]"
+export FOXSYNC_HOME=$HOMEA
+$FS history > $SCR/histA3.list 2>&1; cat $SCR/histA3.list
+check "the choice made on B holds on A" grep -q "history of other browsers: on" $SCR/histA3.list
+
 echo "##### 10. the browser is open at the first upload: History is held back, said so, and sent later"
 # FOXSYNC_BRAVE_BIN=<path of a brave binary> runs this part with Brave instead; the suite does not need Brave
 BR=chromium; BRBIN=$CHROMIUM; BRDIR=.config/chromium

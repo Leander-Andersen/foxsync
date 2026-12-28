@@ -104,8 +104,8 @@ usage: foxsync <command> [flags]
                                       --all-computers: then also ask your other computers to sync now
   inspect <profile> [--snapshot id]   list what a snapshot contains (paths, pref names, no values)
   history [<local-profile>] [--other-browsers on|off]
-                                      Chrome-family profiles: also add the history of the other browsers of the
-                                      same synced profile (off unless switched on)
+                                      Chrome-family profiles: add the history of a synced profile's other
+                                      browsers to each one (for all its computers; off unless switched on)
   extensions [<local-profile>] [--auto on|off]
                                       extensions from a browser's store in Chrome-family profiles: which are
                                       installed here, and whether they install themselves
@@ -2084,7 +2084,7 @@ func cmdExtensions(e *engine.Engine, args []string, out io.Writer) error {
 	return nil
 }
 
-// cmdHistory: the choice to add the history of the other Chrome-family browsers to a linked profile (design 115).
+// cmdHistory: a synced profile's choice to share history between its Chrome-family browsers (design 115).
 func cmdHistory(e *engine.Engine, args []string, out io.Writer) error {
 	const usage = "usage: foxsync history [<local-profile>] [--other-browsers on|off]"
 	fs := flag.NewFlagSet("history", flag.ContinueOnError)
@@ -2114,13 +2114,16 @@ func cmdHistory(e *engine.Engine, args []string, out io.Writer) error {
 		}
 		sw := "off"
 		if st.On {
-			sw = "on: the history of the other Chrome-family browsers is added to this one's at the next sync with the browser closed"
+			sw = "on"
 		}
 		fmt.Fprintf(out, "%s (%s), history of other browsers: %s\n", m.LogicalName, m.Path, sw)
 		if st.Note != "" {
 			fmt.Fprintln(out, " ", st.Note)
 		}
 	}
+	fmt.Fprint(out, "\nThe choice holds for the synced profile: all its browsers and computers, from their next sync. When on, pages\n"+
+		"visited in its other browsers are added to each one's history while it is closed. Chrome-family browsers only.\n"+
+		"Deleting a page does not delete it in browsers that already have it, but it is not passed on to others.\n")
 	return nil
 }
 
