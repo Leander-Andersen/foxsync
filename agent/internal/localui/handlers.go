@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -136,10 +138,19 @@ func mapErr(err error) (int, apiError) {
 		return 502, apiError{"clock", "The server's certificate is not valid at this computer's date and time. Check that the date and time of this computer are right (turn on automatic time), then try again."}
 	}
 	var ne interface{ Timeout() bool }
-	if errors.As(err, &ne) || strings.Contains(err.Error(), "connection refused") || strings.Contains(err.Error(), "no such host") {
+	if (errors.As(err, &ne) && !localFile(err)) || strings.Contains(err.Error(), "connection refused") || strings.Contains(err.Error(), "no such host") {
 		return 502, apiError{"offline", "Could not reach the server: " + oneLine(err.Error())}
 	}
 	return 500, apiError{"error", oneLine(err.Error())}
+}
+
+// localFile: the error is about a file on this computer. The system's error numbers have a Timeout method too, so
+// without this a missing file read as "Could not reach the server".
+func localFile(err error) bool {
+	var ue *url.Error
+	var pe *fs.PathError
+	var le *os.LinkError
+	return !errors.As(err, &ue) && (errors.As(err, &pe) || errors.As(err, &le))
 }
 
 func isDeleted(err error) bool {
