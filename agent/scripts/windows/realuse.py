@@ -19,7 +19,8 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--ssh", required=True)
 ap.add_argument("--host", default="devbox")
 ap.add_argument("--addon", required=True)
-ap.add_argument("--parts", default="main,update")
+ap.add_argument("--parts", default="main,update,chromium")
+ap.add_argument("--browsers", default="chrome,edge,brave")
 ap.add_argument("--port", type=int, default=36500)
 ap.add_argument("--work", default=os.path.expanduser("~/.cache/foxsync-realuse"))
 ap.add_argument("--waterfox", default=os.path.expanduser("~/.local/share/flatpak/app/net.waterfox.waterfox/current/active/files/opt/waterfox/waterfox"))
@@ -419,6 +420,11 @@ def old_updates(box, lin):
         box.stop_all()
 
 
+def chromium_part(box, built):
+    import realchromium
+    realchromium.run(sys.modules[__name__], box, built)
+
+
 def main():
     log("run folder " + W)
     sh(["openssl", "genpkey", "-algorithm", "ed25519", "-out", W + "/sign.pem"])
@@ -452,6 +458,10 @@ def main():
         os.makedirs(linhome + "/h")
         lin = realbox.Computer(linhome, built[NEW] + "/foxsync-linux-amd64", {"firefox": [shutil.which("firefox")], "waterfox": [A.waterfox]},
                                extra={"HOME": linhome + "/h", "FOXSYNC_TEST": "1", "FOXSYNC_TEST_KEY_POLL_MS": "300", "FOXSYNC_TEST_ENROLL_POLL_MS": "300"})
+        parts = A.parts.split(",")
+        if not {"main", "update"} & set(parts):
+            chromium_part(box, built)
+            return
         box.prepare()
         lin.prepare()
         rc = box.msiexec("/i", box.msis[NEW])
@@ -459,7 +469,6 @@ def main():
         box.look("MSI install")
         lids = connect(box, lin)
         box.lid = lids["firefox"]
-        parts = A.parts.split(",")
         if "main" in parts:
             for part in (lambda: both_ways(box, lin), lambda: background(box, lin), lambda: conflict(box, lin), lambda: older(box, lin, lids),
                          lambda: doctor(box), lambda: the_pages(box)):
@@ -472,12 +481,15 @@ def main():
         if "update" in parts:
             updates(box, lin, built)
             old_updates(box, lin)
+        if "chromium" in parts:
+            box.run("quit")
+            chromium_part(box, built)
     except Detection:
         stop = True
     except Exception as e:
         row("the run broke off", "DOES NOT", "%s\n%s" % (e, traceback.format_exc()[-1500:]))
     finally:
-        if box and not stop:
+        if box and not stop and {"main", "update"} & set(A.parts.split(",")):
             try:
                 box.run("quit")
                 box.msiexec("/x", box.msis[NEW])
@@ -504,6 +516,8 @@ def main():
     sys.exit(3 if stop else 1 if any(r == "DOES NOT" for _, r, _ in ROWS) else 0)
 
 
-with open("/tmp/foxsync-devbox.lock", "a") as lock:
-    fcntl.flock(lock, fcntl.LOCK_EX)
-    main()
+if __name__ == "__main__":
+    sys.modules["realuse"] = sys.modules[__name__]
+    with open("/tmp/foxsync-devbox.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        main()

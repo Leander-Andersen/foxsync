@@ -5,7 +5,7 @@ that what it starts lives as long as the connection. On the Linux side realuse.p
 home of its own (FOXSYNC_HOME). Nothing of a person's own is opened: on Windows it refuses any account but the test one,
 and refuses to start when that account already has profiles or a foxsync of its own.
 """
-import base64, json, os, re, shutil, socket, subprocess, sys, time, urllib.request
+import base64, hashlib, json, os, re, shutil, socket, subprocess, sys, time, urllib.request
 
 WINDOWS = os.name == "nt"
 TEST_ACCOUNT = "devbox"
@@ -176,12 +176,14 @@ class Computer:
         with urllib.request.urlopen(req, timeout=30) as r:
             return json.loads(r.read() or b"{}")
 
-    def enroll(self, server, name, recovery=""):
-        log = os.path.join(self.state, "..", "enroll-%s.log" % name) if self.home else os.path.join(os.environ["TEMP"], "enroll.log")
+    def enroll(self, server, name, recovery="", home=None, exe=None):
+        log = os.path.join(home or self.state, "enroll-%s.log" % name) if home or self.home else os.path.join(os.environ["TEMP"], "enroll.log")
         os.makedirs(os.path.dirname(log), exist_ok=True)
         more = {"FOXSYNC_RECOVERY_KEY": recovery} if recovery else {}
+        if home:
+            more["FOXSYNC_HOME"] = home
         with open(log, "w") as f:
-            p = subprocess.Popen([self.fs, "enroll", "--server", server, "--name", name, "--poll-interval", "1s"],
+            p = subprocess.Popen([exe or self.fs, "enroll", "--server", server, "--name", name, "--poll-interval", "1s"],
                                  env=dict(self.env(), **more), stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         code, end = None, time.time() + 60
         while not code and time.time() < end and p.poll() is None:
@@ -223,6 +225,116 @@ class Computer:
                                      headers={"Authorization": "Bearer " + token, "Content-Type": "application/json", "Origin": base})
         with urllib.request.urlopen(req, timeout=60) as r:
             return json.loads(r.read() or b"{}")
+
+    # --- Chrome family: a user-data folder of the run, never the account's own ---
+
+    def chrome(self, exe, udd, steps):
+        """Opens the browser, does the steps [[op, args...]], closes it as a person does."""
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "chromium"))
+        import cdp
+        keep = dict(os.environ)
+        if self.home:   # the browser started here keeps to the run's folder
+            os.environ.update(self.extra, XDG_CONFIG_HOME=os.path.join(self.extra["HOME"], ".config"))
+        try:
+            b = cdp.Browser(exe, udd, ["--headless=new", "--disable-gpu"])
+            try:
+                time.sleep(4)
+                return [getattr(self, "chrome_" + s[0])(b, *s[1:]) for s in steps]
+            finally:
+                b.quit()
+        finally:
+            os.environ.clear()
+            os.environ.update(keep)
+
+    def chrome_bm_add(self, b, items):
+        return b.add(items)
+
+    def chrome_tree(self, b):
+        return b.tree()
+
+    def chrome_setpref(self, b, name, value):
+        s = b.page("chrome://settings/")
+        return b.js(s, "new Promise(r=>chrome.settingsPrivate.setPref(%s,%s,'',r))" % (json.dumps(name), json.dumps(value)))
+
+    def chrome_getpref(self, b, name):
+        s = b.page("chrome://settings/")
+        return b.js(s, "new Promise(r=>chrome.settingsPrivate.getPref(%s,p=>r(p&&p.value)))" % json.dumps(name))
+
+    def chrome_visit(self, b, url):
+        b.page(url)
+        return True
+
+    def chrome_cookie_set(self, b):
+        s = b.page("about:blank")
+        return b.cmd("Network.setCookie", {"name": "signin", "value": "made-up", "domain": "example.org", "path": "/",
+                                          "expires": time.time() + 86400 * 30}, s)["success"]
+
+    def chrome_cookie_get(self, b):
+        s = b.page("about:blank")
+        return [c["value"] for c in b.cmd("Network.getCookies", {"urls": ["https://example.org/"]}, s)["cookies"]]
+
+    def prefs_of(self, profile):
+        with open(os.path.join(profile, "Preferences"), encoding="utf-8") as f:
+            return json.load(f)
+
+    def set_site(self, profile, host, zoom):
+        """While the browser is closed: a zoom level for a site, and notifications blocked for it."""
+        p = self.prefs_of(profile)
+        p.setdefault("partition", {}).setdefault("per_host_zoom_levels", {}).setdefault("x", {})[host] = {"last_modified": "13400000000000000", "zoom_level": zoom}
+        cs = p.setdefault("profile", {}).setdefault("content_settings", {}).setdefault("exceptions", {})
+        cs.setdefault("notifications", {})["https://%s:443,*" % host] = {"last_modified": "13400000000000000", "setting": 2}
+        with open(os.path.join(profile, "Preferences"), "w", encoding="utf-8") as f:
+            json.dump(p, f, separators=(",", ":"))
+        return True
+
+    def site(self, profile, host):
+        """[zoom level, notification setting] of a site, None where the browser keeps none."""
+        p = self.prefs_of(profile)
+        zoom = None
+        for hosts in p.get("partition", {}).get("per_host_zoom_levels", {}).values():
+            zoom = hosts.get(host, {}).get("zoom_level", zoom)
+        perm = p.get("profile", {}).get("content_settings", {}).get("exceptions", {}).get("notifications", {}).get("https://%s:443,*" % host, {}).get("setting")
+        return [zoom, perm]
+
+    def was_reset(self, profile):
+        """Whether the browser says it found protected settings changed by another program."""
+        out = []
+        for name in ("Preferences", "Secure Preferences"):
+            try:
+                with open(os.path.join(profile, name), encoding="utf-8") as f:
+                    p = json.load(f)
+            except OSError:
+                continue
+            if p.get("prefs", {}).get("preference_reset_time") or p.get("prefs", {}).get("tracked_preferences_reset"):
+                out.append(name)
+        return out
+
+    def visited(self, profile):
+        import sqlite3, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            shutil.copy(os.path.join(profile, "History"), os.path.join(d, "h"))
+            db = sqlite3.connect(os.path.join(d, "h"))
+            try:
+                return [r[0] for r in db.execute("select url from urls")]
+            finally:
+                db.close()
+
+    def hashes(self, profile):
+        """The files sign-ins live in. foxsync reads none of them and writes none."""
+        out = {}
+        for name in ("Login Data", "Web Data", os.path.join("Network", "Cookies"), "Cookies"):
+            path = os.path.join(profile, name)
+            if os.path.exists(path):
+                with open(path, "rb") as f:
+                    out[name] = hashlib.sha256(f.read()).hexdigest()
+        return out
+
+    def read(self, path):
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+
+    def exists(self, path):
+        return os.path.exists(path)
 
     # --- Windows only ---
 
