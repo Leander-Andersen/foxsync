@@ -374,7 +374,7 @@ func ChromiumRootOf(dir string) string {
 // ChromiumInUse reports whether a Chromium-family browser has the user-data directory open: SingletonLock is a symlink
 // "<host>-<pid>"; a live process on this host whose command line is a Chromium-family browser, or a lock of another
 // host, counts as in use. In a sandbox (Flatpak, Snap) the pid belongs to another pid namespace and cannot be
-// checked, so a lock that names this host counts. A stale lock (dead pid, or a pid that is another program now) does
+// checked, so a lock that names this host counts, unless the Flatpak is certainly not running (flatpak.go). A stale lock (dead pid, or a pid that is another program now) does
 // not.
 func ChromiumInUse(root string) (bool, string) {
 	if runtime.GOOS == "windows" {
@@ -451,6 +451,9 @@ func chromiumSingletonInUse(root string) (bool, string) {
 	}
 	if !isLocalHost(host) {
 		return true, "lock held from another host (" + host + ")"
+	}
+	if flatpakAppID(root) != "" && socketSilent(root) && flatpakNotRunning(root) {
+		return false, "" // the Flatpak is certainly not running: a crash or a kill left the lock
 	}
 	if strings.Contains(root, "/.var/app/") || strings.Contains(root, "/snap/") {
 		return true, "the browser's lock file is present (sandboxed browser)"
