@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """What wixl cannot do, done to the finished MSI (DESIGN section 102.3). Used by agent/scripts/installers.sh.
 
-  python3 -I finish-msi.py <file.msi> <build order> <unix time>
+  python3 -I finish-msi.py <file.msi> <build order> <unix time>                     the MSI for all users
+  python3 -I finish-msi.py <file.msi> <build order> <unix time> <newer version>    the MSI for one person (section 120):
+     also refuses to go over a program of <newer version> or above (one that updated itself), found by its file version
 
 1. SERVER into SecureCustomProperties: wixl ignores Secure="yes", and without it the address is lost when an ordinary
    person installs with an administrator's password.
@@ -100,12 +102,37 @@ def set_times(path, epoch):
     return data
 
 
+def newer_file(path, version):
+    """The documented search for a file by its version (tables DrLocator, Signature, AppSearch): NEWERFOXSYNC is set when
+    the program in the person's folder is <version> or above. wixl cannot write these."""
+    for table, columns in (("Signature", "`Signature` CHAR(72) NOT NULL, `FileName` CHAR(255) NOT NULL, `MinVersion` CHAR(20), "
+                            "`MaxVersion` CHAR(20), `MinSize` LONG, `MaxSize` LONG, `MinDate` LONG, `MaxDate` LONG, "
+                            "`Languages` CHAR(255) PRIMARY KEY `Signature`"),
+                           ("DrLocator", "`Signature_` CHAR(72) NOT NULL, `Parent` CHAR(72), `Path` CHAR(255), `Depth` SHORT "
+                            "PRIMARY KEY `Signature_`, `Parent`, `Path`")):
+        if not has_table(path, table):
+            query(path, "CREATE TABLE `%s` (%s)" % (table, columns))
+    query(path, "INSERT INTO `Signature` (`Signature`, `FileName`, `MinVersion`) VALUES ('NewerProgram', 'foxsyncw.exe', '%s')" % version)
+    query(path, "INSERT INTO `DrLocator` (`Signature_`, `Parent`, `Path`, `Depth`) VALUES ('NewerProgram', '', '[LocalAppDataFolder]foxsync', 0)")
+    query(path, "INSERT INTO `AppSearch` (`Property`, `Signature_`) VALUES ('NEWERFOXSYNC', 'NewerProgram')")
+    query(path, "INSERT INTO `LaunchCondition` (`Condition`, `Description`) VALUES "
+                "('Installed OR NOT NEWERFOXSYNC', 'A newer foxsync is already installed.')")
+
+
+def has_table(path, table):
+    out = subprocess.run(["msiinfo", "tables", path], check=True, capture_output=True, text=True).stdout
+    return table in out.split()
+
+
 def main():
     path, order, epoch = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
     secure = [p for p in prop(path, "SecureCustomProperties").split(";") if p and p != "SERVER"]
     query(path, "UPDATE `Property` SET `Value`='%s' WHERE `Property`='SecureCustomProperties'" % ";".join(["SERVER", *secure]))
-    query(path, "INSERT INTO `LaunchCondition` (`Condition`, `Description`) VALUES "
-                "('Installed OR NOT SAVEDBUILD OR SAVEDBUILD <= %d', 'A newer foxsync is already installed.')" % order)
+    if len(sys.argv) > 4:
+        newer_file(path, sys.argv[4])
+    else:
+        query(path, "INSERT INTO `LaunchCondition` (`Condition`, `Description`) VALUES "
+                    "('Installed OR NOT SAVEDBUILD OR SAVEDBUILD <= %d', 'A newer foxsync is already installed.')" % order)
     query(path, "UPDATE `InstallExecuteSequence` SET `Sequence`=6601 WHERE `Action`='RemoveExistingProducts'")
     query(path, "UPDATE `InstallUISequence` SET `Sequence`=51 WHERE `Action`='KeepServer'")
     for name in rows(path, "Binary"):

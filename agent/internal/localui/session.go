@@ -123,6 +123,13 @@ func ParseSession(sess *state.UISession) (port int, token string, ok bool) {
 	return p, tok, true
 }
 
+// Quit stops a running window server, when there is one.
+func Quit(st *state.State) {
+	if sess, err := st.LoadUISession(); err == nil && sess.PID != os.Getpid() && Alive(sess) {
+		stopServer(sess)
+	}
+}
+
 // Retire asks a running GUI server to restart after an update, so that it runs the new version on the same
 // port and session (an open tab reconnects by itself). A server too old to know that exits instead. The server
 // that is running this very update (the GUI's Install button) is left alone: it notices the replaced file

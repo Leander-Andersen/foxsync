@@ -14,6 +14,7 @@ import (
 
 	"foxsync/internal/fsutil"
 	"foxsync/internal/paths"
+	"foxsync/internal/platform"
 )
 
 // Version is the running program's version, shown in Windows Settings > Apps (set by main).
@@ -221,7 +222,7 @@ func Install(env paths.Env, exe string, dry bool) ([]string, error) {
 	if runtime.GOOS == "windows" {
 		done, err := installLogin(env, exe, dry)
 		if err == nil && !dry {
-			err = errors.Join(ensureApps(exe), registerLink(exe, true))
+			err = errors.Join(listInApps(exe), registerLink(exe, true))
 		}
 		return done, err
 	}
@@ -281,7 +282,7 @@ func Ensure(env paths.Env, exe string, optedOut bool) ([]string, error) {
 	}
 	if runtime.GOOS == "windows" {
 		// an update changes the version shown there, and the first one that knows the link registers it
-		if err := errors.Join(ensureApps(exe), registerLink(exe, false)); err != nil {
+		if err := errors.Join(listInApps(exe), registerLink(exe, false)); err != nil {
 			return nil, err
 		}
 		// the start at sign-in is the person's answer (service.SetSignIn): nothing puts an entry here by itself
@@ -335,4 +336,13 @@ func Remove(env paths.Env, dry bool) ([]string, error) {
 		done = append(done, linkDefaultNote(env, false)...)
 	}
 	return done, nil
+}
+
+// listInApps: a copy that the MSI installed is in Settings > Apps already, as the MSI's own entry. There is one entry: the
+// one an earlier install by script or setup program wrote is taken away.
+func listInApps(exe string) error {
+	if platform.FromMSI(exe) {
+		return dropApps()
+	}
+	return ensureApps(exe)
 }

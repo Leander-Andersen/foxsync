@@ -21,7 +21,7 @@ for t in $TOOLS; do
 done
 NUMBERS="$(python3 -I "$PKG/versions.py" "$VERSION")" || exit 1
 eval "$NUMBERS"
-PROGRAMS="foxsync-linux-amd64 foxsync-linux-arm64 foxsync-linux-armv7"; [ "$LINUX_ONLY" = 1 ] || PROGRAMS="$PROGRAMS foxsyncw-windows-amd64.exe"
+PROGRAMS="foxsync-linux-amd64 foxsync-linux-arm64 foxsync-linux-armv7"; [ "$LINUX_ONLY" = 1 ] || PROGRAMS="$PROGRAMS foxsync-windows-amd64.exe foxsyncw-windows-amd64.exe"
 for f in $PROGRAMS; do
   [ -s "$DIR/$f" ] || die "$DIR/$f is missing"
 done
@@ -51,12 +51,24 @@ for p in pngs:
 open(sys.argv[1], "wb").write(head + body)
 PY
 touch -d "@$EPOCH" "$T/msi/"*
-MSI="foxsync-$VERSION.msi"
+# two MSIs: the one the pages offer installs foxsync itself for one person; the one for all users of a computer (a
+# starter) stays for administrators
+MSI="foxsync-$VERSION.msi foxsync-all-users-$VERSION.msi"
+mkdir "$T/user"
+cp "$DIR/foxsyncw-windows-amd64.exe" "$T/user/foxsyncw.exe"
+cp "$DIR/foxsync-windows-amd64.exe" "$T/user/foxsync.exe"
+cp "$T/msi/foxsync.ico" "$T/user/"
+echo "installed by the foxsync MSI: remove it in Windows Settings > Apps" > "$T/user/foxsync.installed"
+touch -d "@$EPOCH" "$T/user/"*
+wixl --ext ui -a x64 -D "Version=$VERSION" -D "Triple=$TRIPLE" -D "FileVersion=$FILEVERSION" \
+  -D "ProductCode=$USERPRODUCTCODE" -D "Stage=$T/user" \
+  -o "$T/out/foxsync-$VERSION.msi" "$PKG/windows/foxsync-user.wxs" > "$T/wixl.log" 2>&1 || { cat "$T/wixl.log" >&2; die "wixl failed"; }
+python3 -I "$PKG/windows/finish-msi.py" "$T/out/foxsync-$VERSION.msi" "$ORDER" "$EPOCH" "$NEWERVERSION" || die "could not finish the MSI"
 # wixl prints a harmless GLib warning for -a x64; anything that matters makes it exit with an error
 wixl --ext ui -a x64 -D "Version=$VERSION" -D "Triple=$TRIPLE" -D "Order=$ORDER" -D "FileVersion=$FILEVERSION" \
   -D "ProductCode=$PRODUCTCODE" -D "BuildComponent=$BUILDCOMPONENT" -D "Stage=$T/msi" \
-  -o "$T/out/$MSI" "$PKG/windows/foxsync.wxs" > "$T/wixl.log" 2>&1 || { cat "$T/wixl.log" >&2; die "wixl failed"; }
-python3 -I "$PKG/windows/finish-msi.py" "$T/out/$MSI" "$ORDER" "$EPOCH" || die "could not finish the MSI"
+  -o "$T/out/foxsync-all-users-$VERSION.msi" "$PKG/windows/foxsync.wxs" > "$T/wixl.log" 2>&1 || { cat "$T/wixl.log" >&2; die "wixl failed"; }
+python3 -I "$PKG/windows/finish-msi.py" "$T/out/foxsync-all-users-$VERSION.msi" "$ORDER" "$EPOCH" || die "could not finish the MSI"
 fi
 
 # --- Debian ---
@@ -94,15 +106,15 @@ for pair in amd64:amd64 arm64:arm64 armv7:armhf; do
 done
 
 # --- the signed list ---
-python3 -I - "$T/out" "$VERSION" "$PRODUCTCODE" <<'PY'
+python3 -I - "$T/out" "$VERSION" "$PRODUCTCODE" "$USERPRODUCTCODE" <<'PY'
 import hashlib, json, os, sys
-out, version, product = sys.argv[1:]
+out, version, product, user = sys.argv[1:]
 files = {}
 for name in sorted(os.listdir(out)):
     data = open(os.path.join(out, name), "rb").read()
     files[name] = {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
     if name.endswith(".msi"):
-        files[name]["product_code"] = "{%s}" % product
+        files[name]["product_code"] = "{%s}" % (product if "-all-users-" in name else user)
 with open(os.path.join(out, "installers.json"), "w") as f:
     f.write(json.dumps({"kind": "installers", "version": version, "files": files}, separators=(",", ":")) + "\n")
 PY

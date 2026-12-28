@@ -28,8 +28,11 @@ def numbers(version):
         # the File table's version: always at or above the program's own resource (x.y.z.N, the release x.y.z.0)
         "FILEVERSION": f"{triple}.{order}",
         "PRODUCTCODE": guid("product:" + version),
+        "USERPRODUCTCODE": guid("user-product:" + version),
         "BUILDCOMPONENT": guid("build:" + triple),
         "DEBVERSION": version.replace("-", "~"),
+        # the lowest file version that is newer than this build (the release is 65535: the next patch)
+        "NEWERVERSION": f"{triple}.{order + 1}" if order < RELEASE else f"{major}.{minor}.{patch + 1}.0",
     }
 
 

@@ -8,6 +8,7 @@ import "foxsync/internal/paths"
 func installLogin(paths.Env, string, bool) ([]string, error) { return nil, nil }
 func removeLogin(paths.Env, bool) ([]string, error)          { return nil, nil }
 func ensureApps(string) error                                { return nil }
+func dropApps() error                                        { return nil }
 
 // RemoveInstall removes what the Windows installer registered; elsewhere the installer registers nothing.
 func RemoveInstall(paths.Env, string, bool) ([]string, error) { return nil, nil }

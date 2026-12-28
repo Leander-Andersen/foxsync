@@ -1,0 +1,103 @@
+package main
+
+import (
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"foxsync/internal/state"
+	"foxsync/internal/uninstall"
+)
+
+// The address comes from the administrator or from the downloaded file's name, only for a computer not yet connected.
+func TestWelcomeServer(t *testing.T) {
+	fresh := &state.Config{}
+	for _, c := range []struct{ property, file, want string }{
+		{"", `C:\Users\Alice\Downloads\foxsync-setup-sync.example.org.msi`, "sync.example.org"},
+		{"", `D:\foxsync-setup-sync.example.org_8443 (1).msi`, "sync.example.org:8443"},
+		{"https://work.example.org", `foxsync-setup-sync.example.org.msi`, "work.example.org"},
+		{"", `foxsync-0.14.0-b.2.msi`, ""},
+		{"", "", ""},
+	} {
+		if got := welcomeServer(fresh, c.property, c.file); got != c.want {
+			t.Errorf("%q %q: %q, want %q", c.property, c.file, got, c.want)
+		}
+	}
+	if got := welcomeServer(&state.Config{DeviceID: "d", Server: "https://example.org"}, "", "foxsync-setup-sync.example.org.msi"); got != "" {
+		t.Errorf("a connected computer is not asked: %q", got)
+	}
+}
+
+// The MSI's Uninstall leaves no program file of foxsync's own beside the MSI's, and keeps settings and keys.
+func TestMSIRemoveTidiesUpAndKeepsSettings(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("FOXSYNC_HOME", home)
+	st, err := state.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpdateConfig(func(c *state.Config) error { c.Server, c.DeviceID = "https://example.org", "d"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(home, "program")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := exePath
+	t.Cleanup(func() { exePath = old })
+	exePath = filepath.Join(dir, "foxsyncw.exe")
+	keep := []string{"foxsync.exe", "foxsyncw.exe", "foxsync.installed", "notes.txt"}
+	gone := []string{"foxsync.exe.prev", "foxsyncw.exe.old-12", "foxsync.pair", ".foxsync-update-77"}
+	for _, n := range append(append([]string{}, keep...), gone...) {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := cmdMSIRemove(st, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range keep {
+		if _, err := os.Stat(filepath.Join(dir, n)); err != nil {
+			t.Errorf("%s is gone", n)
+		}
+	}
+	for _, n := range gone {
+		if _, err := os.Stat(filepath.Join(dir, n)); err == nil {
+			t.Errorf("%s is left", n)
+		}
+	}
+	cfg, err := st.LoadConfig()
+	if err != nil || cfg.DeviceID != "d" {
+		t.Fatalf("settings are gone: %v", err)
+	}
+}
+
+// foxsync's own uninstall page leaves the MSI's programs to Windows Installer and says where to remove them.
+func TestOwnUninstallLeavesAnMSIInstallToWindows(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("FOXSYNC_HOME", home)
+	st, err := state.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(st.Env.Home, "program")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(dir, "foxsync.exe")
+	for _, n := range []string{"foxsync.exe", "foxsync.installed"} {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, err := uninstall.Run(context.Background(), st, uninstall.Options{Exe: exe})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(exe); err != nil || !strings.Contains(strings.Join(r.Notes, "\n"), "Settings, Apps") {
+		t.Fatalf("%v %q", err, r.Notes)
+	}
+}
