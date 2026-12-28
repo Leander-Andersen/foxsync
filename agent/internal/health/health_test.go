@@ -122,6 +122,12 @@ func TestProgramFiles(t *testing.T) {
 func TestStoppedSignedOutPausedAutostart(t *testing.T) {
 	env, st := healthy(t, "")
 	env.Autostart = func() (string, string) { return "", "" }
+	if env.GOOS == "windows" { // nobody was asked, or said no: nothing has to start it, so nothing is wrong
+		want(t, env, OK)
+		if err := os.WriteFile(st.DataPath("signin"), []byte("on\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	want(t, env, Attention, AutostartOff)
 	env, st = healthy(t, "")
 	if err := st.SetRejected(true); err != nil {

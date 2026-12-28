@@ -310,6 +310,7 @@ export interface LocalBackend extends Backend {
   connectInstall(server: string, onProgress?: (j: JobState) => void): Promise<void>;
   /** same as `foxsync install-service`: installs the automatic background service and starts it */
   enableBackgroundSync(): Promise<void>;
+  setSignIn(on: boolean): Promise<void>;
   health(): Promise<LocalHealth>;
   /** on Linux and macOS the answer also says what each point came to (`points`) */
   repair(onProgress?: (j: JobState) => void): Promise<LocalHealth & { points?: RepairPoint[] }>;
@@ -548,6 +549,9 @@ export function makeLocal(): LocalBackend {
     connectInfo: (server, bad) => g<ConnectInfo>("connect-to?server=" + encodeURIComponent(server) + (bad ? "&bad=1" : "")),
     async connectInstall(server, onProgress) {
       await job("connect-to/install", { server }, onProgress);
+    },
+    async setSignIn(on) {
+      await p("signin", { on });
     },
     async enableBackgroundSync() {
       await p("service/enable", {});

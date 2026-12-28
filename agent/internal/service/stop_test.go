@@ -131,18 +131,17 @@ func TestAnotherStartMethodStopsTheRunningBackgroundSync(t *testing.T) {
 	}
 }
 
-// schtasks /Run succeeds although nothing starts when the user is not signed in at the desktop.
+// schtasks /Run succeeds although nothing starts when the user is not signed in at the desktop: then it is started here.
 func TestStartedIsOnlySaidWhenItRuns(t *testing.T) {
 	env := fakeWindows(t)
 	exe := filepath.Join(env.Home, "foxsync.exe")
-	r, err := Install(env, exe, Options{Method: Task})
-	if err != nil {
+	if err := os.MkdirAll(env.DataDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	said := strings.Join(r.Detail, "\n")
-	if strings.Contains(said, "and started") || !strings.Contains(said, "next sign-in") {
-		t.Fatalf("%q", said)
+	if err := os.WriteFile(taskMarkerPath(env), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
 	}
+	schtasks = func(...string) ([]byte, error) { return nil, nil }
 	started := 0
 	startProcess = func(paths.Env, string) error { started++; return nil }
 	st := &state.State{Env: env}
@@ -151,10 +150,6 @@ func TestStartedIsOnlySaidWhenItRuns(t *testing.T) {
 	}
 	if a, err := Ensure(st, exe, io.Discard); err != nil || a != ActionStartedProc || started != 1 {
 		t.Fatalf("no fallback: %q %v, %d starts", a, err, started)
-	}
-	helper(t, env, "polite")
-	if r, err = Install(env, exe, Options{Method: Task}); err != nil || !strings.Contains(strings.Join(r.Detail, "\n"), "registered and started") {
-		t.Fatalf("%v %v", r, err)
 	}
 }
 

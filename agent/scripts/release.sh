@@ -163,8 +163,8 @@ CMDS="$(
   for arch in amd64 arm64 armv7; do put "agent/$VERSION/foxsync-linux-$arch" "$OUT/$VERSION/foxsync-linux-$arch" application/octet-stream; done
   for f in $WINFILES; do put "agent/$VERSION/$f" "$OUT/$VERSION/$f" application/octet-stream; done
   if [ "$INSTALLERS" = 1 ]; then
-    MSIFILE="foxsync-$VERSION.msi"; [ "$LINUXONLY" != 1 ] || MSIFILE=""
-    for f in $MSIFILE "foxsync_${VERSION}_amd64.deb" "foxsync_${VERSION}_arm64.deb" "foxsync_${VERSION}_armhf.deb"; do
+    MSIFILES="foxsync-$VERSION.msi foxsync-all-users-$VERSION.msi"; [ "$LINUXONLY" != 1 ] || MSIFILES=""
+    for f in $MSIFILES "foxsync_${VERSION}_amd64.deb" "foxsync_${VERSION}_arm64.deb" "foxsync_${VERSION}_armhf.deb"; do
       put "agent/$VERSION/$f" "$OUT/$VERSION/$f" application/octet-stream
     done
     put "agent/$VERSION/installers.json.sig" "$OUT/$VERSION/installers.json.sig" text/plain

@@ -10,7 +10,7 @@ export interface InstallerFile {
 
 export interface Installers {
   version: string;
-  files: Partial<Record<"windows.exe" | "windows.msi" | "linux-amd64.deb" | "linux-arm64.deb" | "linux-armhf.deb", InstallerFile>>;
+  files: Partial<Record<"windows.exe" | "windows.msi" | "windows-all-users.msi" | "linux-amd64.deb" | "linux-arm64.deb" | "linux-armhf.deb", InstallerFile>>;
 }
 
 export type InstallerKey = keyof Installers["files"];

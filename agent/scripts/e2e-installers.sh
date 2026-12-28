@@ -26,12 +26,12 @@ make_installers() { bash "$H/installers.sh" "$D/$1" "$1" "$RELD/sign.pem" "$RELD
 V=0.13.0
 programs $D/$V 3000000
 check "installers are built, checked and signed" make_installers $V
-check "they are all there" bash -c "cd $D/$V && ls foxsync-$V.msi foxsync_${V}_amd64.deb foxsync_${V}_arm64.deb foxsync_${V}_armhf.deb installers.json installers.json.sig"
+check "they are all there" bash -c "cd $D/$V && ls foxsync-$V.msi foxsync-all-users-$V.msi foxsync_${V}_amd64.deb foxsync_${V}_arm64.deb foxsync_${V}_armhf.deb installers.json installers.json.sig"
 
 echo "##### the same input gives the same files, whatever the builder's umask and folders"
 mkdir -p $SCR/again $SCR/tmp2 && cp $D/$V/foxsync-linux-* $D/$V/*.exe $SCR/again/ && chmod 0700 $SCR/again/*
 ( umask 077; sleep 1; TMPDIR=$SCR/tmp2 bash "$H/installers.sh" $SCR/again $V $RELD/sign.pem $RELD/pub.pem ) >$SCR/again.log 2>&1
-for f in foxsync-$V.msi foxsync_${V}_amd64.deb foxsync_${V}_arm64.deb foxsync_${V}_armhf.deb installers.json installers.json.sig; do
+for f in foxsync-$V.msi foxsync-all-users-$V.msi foxsync_${V}_amd64.deb foxsync_${V}_arm64.deb foxsync_${V}_armhf.deb installers.json installers.json.sig; do
   check "identical: $f" cmp $D/$V/$f $SCR/again/$f
 done
 code() { msiinfo suminfo "$1" | grep 'Revision number'; }
@@ -43,11 +43,11 @@ echo "##### builds follow each other: newer upgrades, older is refused"
 list=()
 for v in 0.12.9 0.13.0-b.1 0.13.0-b.2 0.13.0-b.10 0.13.0 0.13.1-b.1 0.13.1 0.14.0 1.0.0; do
   if [ $v != $V ]; then programs $D/$v 100; make_installers $v >$SCR/build-$v.log 2>&1 || { bad "build $v"; cat $SCR/build-$v.log; }; fi
-  list+=($D/$v/foxsync-$v.msi)
+  list+=($D/$v/foxsync-all-users-$v.msi)
 done
 python3 -I "$H/installer-versions.py" "${list[@]}" > $SCR/pairs.log 2>&1; rc=$?; cat $SCR/pairs.log
 [ $rc = 0 ] && ok "every pair of versions upgrades or is refused as it should" || bad "version order"
-check "and the test itself says so when the order is wrong" bash -c "! python3 -I $H/installer-versions.py $D/0.13.0-b.2/foxsync-0.13.0-b.2.msi $D/0.13.0-b.1/foxsync-0.13.0-b.1.msi"
+check "and the test itself says so when the order is wrong" bash -c "! python3 -I $H/installer-versions.py $D/0.13.0-b.2/foxsync-all-users-0.13.0-b.2.msi $D/0.13.0-b.1/foxsync-all-users-0.13.0-b.1.msi"
 debv() { dpkg-deb -f "$D/$1/foxsync_${1}_amd64.deb" Version; }
 prev=0.12.9; order=1
 for v in 0.13.0-b.1 0.13.0-b.2 0.13.0-b.10 0.13.0 0.13.1-b.1 0.13.1; do
@@ -63,7 +63,7 @@ echo "##### the check notices a spoiled file"
 CHECK="python3 -I $H/check-installers.py"
 check "the finished files pass" $CHECK $D/$V $D/$V $V $RELD/pub.pem
 spoil_msi() { # <description> <word the check must say> <sql>
-  rm -rf $SCR/bad && cp -r $D/$V $SCR/bad && msibuild $SCR/bad/foxsync-$V.msi -q "$3" || { bad "$1: could not spoil"; return; }
+  rm -rf $SCR/bad && cp -r $D/$V $SCR/bad && msibuild $SCR/bad/foxsync-all-users-$V.msi -q "$3" || { bad "$1: could not spoil"; return; }
   if $CHECK $SCR/bad $SCR/bad $V $RELD/pub.pem >$SCR/bad.log 2>&1; then bad "$1 goes unnoticed"
   elif grep -q "$2" $SCR/bad.log; then ok "noticed: $1"; else bad "$1: another complaint"; cat $SCR/bad.log; fi
 }
@@ -74,6 +74,14 @@ spoil_msi "another start from the window" "the window starts" "INSERT INTO \`Con
 spoil_msi "a Run key" "registry values" "INSERT INTO \`Registry\` (\`Registry\`, \`Root\`, \`Key\`, \`Name\`, \`Value\`, \`Component_\`) VALUES ('r', 2, 'Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'foxsync', 'x', 'Menu')"
 spoil_msi "another upgrade code" "upgrade code" "UPDATE \`Property\` SET \`Value\`='{11111111-1111-1111-1111-111111111111}' WHERE \`Property\`='UpgradeCode'"
 spoil_msi "no downgrade condition" "launch conditions" "DELETE FROM \`LaunchCondition\`"
+spoil_user() { # <description> <word the check must say> <sql>
+  rm -rf $SCR/bad && cp -r $D/$V $SCR/bad && msibuild $SCR/bad/foxsync-$V.msi -q "$3" || { bad "$1: could not spoil"; return; }
+  check "$1 is refused" bash -c "! $CHECK $SCR/bad $SCR/bad $V $RELD/pub.pem >$SCR/spoil.log 2>&1 && grep -q '$2' $SCR/spoil.log"
+}
+spoil_user "a startup entry from the installer" "startup entry" "INSERT INTO \`Registry\` (\`Registry\`, \`Root\`, \`Key\`, \`Name\`, \`Value\`, \`Component_\`) VALUES ('r', 1, 'Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'foxsync', 'x', 'Menu')"
+spoil_user "an installer that asks for an administrator" "installs for all users" "INSERT INTO \`Property\` (\`Property\`, \`Value\`) VALUES ('ALLUSERS', '1')"
+spoil_user "a newer program that would be replaced" "launch conditions" "DELETE FROM \`LaunchCondition\` WHERE \`Condition\`='Installed OR NOT NEWERFOXSYNC'"
+spoil_user "a program started while installing" "custom actions" "INSERT INTO \`CustomAction\` (\`Action\`, \`Type\`, \`Source\`, \`Target\`) VALUES ('Run', 3090, 'foxsyncw.exe', 'x')"
 spoil_deb() { # <description> <word the check must say> <shell command run in the unpacked package>
   rm -rf $SCR/bad $SCR/unpacked && cp -r $D/$V $SCR/bad && dpkg-deb -R $SCR/bad/foxsync_${V}_amd64.deb $SCR/unpacked &&
     (cd $SCR/unpacked && sh -c "$3") && dpkg-deb --root-owner-group --build $SCR/unpacked $SCR/bad/foxsync_${V}_amd64.deb >/dev/null || { bad "$1: could not spoil"; return; }
@@ -116,7 +124,7 @@ for f in foxsync-linux-amd64 foxsync-linux-arm64 foxsync-linux-armv7 foxsync-win
 printf '{"version":"%s","files":{%s},"published_at":"2026-12-27T00:00:00Z"}\n' $V "$FILES" > $D/$V/manifest.json
 openssl pkeyutl -sign -rawin -inkey $RELD/sign.pem -in $D/$V/manifest.json -out $RELD/sig.bin && openssl base64 -A -in $RELD/sig.bin > $D/$V/manifest.json.sig
 puts=()
-for f in foxsyncw-windows-amd64.exe foxsync-$V.msi foxsync_${V}_amd64.deb foxsync_${V}_arm64.deb foxsync_${V}_armhf.deb installers.json.sig installers.json manifest.json.sig manifest.json; do
+for f in foxsyncw-windows-amd64.exe foxsync-$V.msi foxsync-all-users-$V.msi foxsync_${V}_amd64.deb foxsync_${V}_arm64.deb foxsync_${V}_armhf.deb installers.json.sig installers.json manifest.json.sig manifest.json; do
   puts+=(agent/$V/$f $D/$V/$f application/octet-stream)
 done
 puts+=(agent/manifest.json.sig $D/$V/manifest.json.sig text/plain agent/manifest.json $D/$V/manifest.json application/json)
@@ -126,9 +134,9 @@ HOSTPART=${SERVER#*://}; EXE=foxsync-setup-${HOSTPART/:/_}.exe
 mkdir -p $SCR/dl
 get() { rm -f $SCR/dl/body $SCR/dl/head; curl -sS --max-time 60 -D $SCR/dl/head -o $SCR/dl/body "$@"; }
 header() { grep -i "^$1:" $SCR/dl/head | cut -d' ' -f2- | tr -d '\r'; }
-for pair in windows.exe:foxsyncw-windows-amd64.exe windows.msi:foxsync-$V.msi linux-amd64.deb:foxsync_${V}_amd64.deb linux-arm64.deb:foxsync_${V}_arm64.deb linux-armhf.deb:foxsync_${V}_armhf.deb; do
+for pair in windows.exe:foxsyncw-windows-amd64.exe windows.msi:foxsync-$V.msi windows-all-users.msi:foxsync-all-users-$V.msi linux-amd64.deb:foxsync_${V}_amd64.deb linux-arm64.deb:foxsync_${V}_arm64.deb linux-armhf.deb:foxsync_${V}_armhf.deb; do
   route=${pair%:*} file=${pair#*:}
-  name=$file; [ $route = windows.exe ] && name=$EXE
+  name=$file; [ $route = windows.exe ] && name=$EXE; [ $route = windows.msi ] && name=${EXE%.exe}.msi
   for pass in first second; do
     check "$route, $pass time: the file, whole" bash -c "curl -sSf --max-time 60 -o $SCR/dl/$route $SERVER/agent/setup/$route && cmp $SCR/dl/$route $D/$V/$file"
   done

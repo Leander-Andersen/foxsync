@@ -109,11 +109,16 @@ func Run(ctx context.Context, st *state.State, o Options) (*Result, error) {
 		note("Not all menu entries could be removed: %v", err)
 	}
 	done(d...)
-	if d, err = desktop.RemoveInstall(st.Env, exe, o.DryRun); err != nil {
-		note("Not everything the installer registered could be removed: %v", err)
+	if platform.FromMSI(exe) {
+		// Windows Installer put the program there and keeps count of it: it is removed there, not behind its back
+		note("To take the program off too: Windows Settings, Apps, foxsync, Uninstall.")
+	} else {
+		if d, err = desktop.RemoveInstall(st.Env, exe, o.DryRun); err != nil {
+			note("Not everything the installer registered could be removed: %v", err)
+		}
+		done(d...)
+		removeProgram(st.Env, exe, o.DryRun, done, note)
 	}
-	done(d...)
-	removeProgram(st.Env, exe, o.DryRun, done, note)
 	if o.Forget {
 		removeData(st.Env, o.OwnLog, o.DryRun, done, note)
 	}
@@ -259,4 +264,30 @@ func RemoveOwnDir(d string) error {
 		return fmt.Errorf("%s is not a folder of foxsync", d)
 	}
 	return os.RemoveAll(d)
+}
+
+// Leftovers removes what foxsync itself put beside an MSI's programs (updates keep the version before), so that the
+// MSI's removal leaves no program file behind. The programs the MSI knows are its own to remove.
+func Leftovers(exe string, dry bool) (done []string, err error) {
+	dir := filepath.Dir(exe)
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var errs []error
+	for _, e := range ents {
+		n := strings.ToLower(e.Name())
+		if e.IsDir() || !programFile(n, "foxsync.exe") || n == "foxsync.exe" || n == platform.GUIName {
+			continue
+		}
+		p := filepath.Join(dir, e.Name())
+		if !dry {
+			if err := removeFile(p); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+		}
+		done = append(done, "removed "+p)
+	}
+	return done, errors.Join(errs...)
 }

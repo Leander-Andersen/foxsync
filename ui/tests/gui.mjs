@@ -728,13 +728,10 @@ await step("carol's Devices page offers 'Approve a computer by code' and no pend
   return !t.includes("All computers waiting for approval") && !t.includes("machine-D");
 });
 
-await step("Add a computer offers the Linux and the Windows install command", async () => {
+await step("Add a computer offers the Linux command and no Windows command", async () => {
   const add = carol.getByTestId("getting-started");
-  await add.getByRole("tab", { name: "Linux" }).click();
   const linux = await add.getByTestId("cmdbox").innerText();
-  await add.getByRole("tab", { name: "Windows" }).click();
-  const win = await add.getByTestId("cmdbox").innerText();
-  return linux.includes("curl -fsSL " + REMOTE.replace(/\/app\/?.*$/, "") + "/install.sh | sh") && win.includes("irm ") && win.includes("/install.ps1 | iex") && (await add.getByRole("tab", { name: "Windows" }).getAttribute("aria-selected")) === "true";
+  return linux.includes("curl -fsSL " + REMOTE.replace(/\/app\/?.*$/, "") + "/install.sh | sh") && (await add.getByRole("tab", { name: "Windows" }).count()) === 0;
 });
 
 const dave = await as("dave@example.org");

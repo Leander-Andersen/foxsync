@@ -55,6 +55,8 @@ func InstalledMethod(env paths.Env) string {
 	switch {
 	case fileExists(taskMarkerPath(env)):
 		return Task
+	case goos == "windows" && signInChoice(env) != "":
+		return Startup
 	case fileExists(unitPath(env)):
 		return Systemd
 	case fileExists(desktopPath(env)):
@@ -160,12 +162,6 @@ func Ensure(st *state.State, exe string, log io.Writer) (string, error) {
 		return "", err
 	}
 	method := InstalledMethod(st.Env)
-	// a task of this account without its marker (a cleared data folder) is installed too: never register over it
-	if method == "" && !OptOut(st.Env, "service") && goos == "windows" && realSystem() {
-		if _, err := QueryTask(); err == nil {
-			method = Task
-		}
-	}
 	switch method {
 	case Systemd:
 		if _, err := RefreshUnit(st.Env, exe); err != nil {
@@ -193,6 +189,10 @@ func Ensure(st *state.State, exe string, log io.Writer) (string, error) {
 	case "":
 		if OptOut(st.Env, "service") {
 			return ActionOptedOut, nil
+		}
+		// Windows: nothing is registered without the person's yes (SetSignIn); it is only started
+		if goos == "windows" {
+			break
 		}
 		r, err := Install(st.Env, exe, Options{})
 		if err != nil {

@@ -39,7 +39,7 @@ func Port(p string) bool {
 	return err == nil && n >= 1 && n <= 65535 && strconv.Itoa(n) == p
 }
 
-// ServerFromFileName reads the server from a name like foxsync-setup-<host>[_<port>].exe, or "" when the name says none.
+// ServerFromFileName reads the server from a name like foxsync-setup-<host>[_<port>].exe (or .msi), or "" when the name says none.
 // Only the start counts, up to the first character that cannot be in it, so "… (1).exe" and "… - Copy.exe" work. It is a
 // suggestion that the person confirms, never proof: anybody can rename a file.
 func ServerFromFileName(name string) string {
@@ -47,7 +47,7 @@ func ServerFromFileName(name string) string {
 	if !ok {
 		return ""
 	}
-	s = strings.TrimSuffix(s, ".exe")
+	s = strings.TrimSuffix(strings.TrimSuffix(s, ".exe"), ".msi")
 	if i := strings.IndexFunc(s, func(r rune) bool {
 		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '.' || r == '-' || r == '_')
 	}); i >= 0 {

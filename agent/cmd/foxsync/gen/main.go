@@ -15,6 +15,8 @@ import (
 	"regexp"
 	"strconv"
 	"unicode/utf16"
+
+	"foxsync/internal/desktop"
 )
 
 // the versions release.sh accepts
@@ -29,6 +31,9 @@ func numeric(version string) (n [4]uint16, err error) {
 		return n, fmt.Errorf("malformed version %q", version)
 	}
 	parts := []string{m[1], m[2], m[3], "0"}
+	if m[4] == "" { // the release is above every b.N of it, so that a repair of an installer never puts one back
+		parts[3] = "65535"
+	}
 	if b := betaForm.FindStringSubmatch(m[4]); b != nil {
 		parts[3] = b[1]
 	}
@@ -79,8 +84,22 @@ func versionInfo(version string, n [4]uint16) []byte {
 	return block("VS_VERSION_INFO", fixed.Bytes(), fixed.Len(), 0,
 		block("StringFileInfo", nil, 0, 1,
 			block("040904b0", nil, 0, 1, str("FileDescription", "foxsync"), str("FileVersion", version),
-				str("ProductName", "foxsync"), str("ProductVersion", version))),
+				str("ProductName", "foxsync"), str("ProductVersion", version),
+				str("LegalCopyright", copyright))),
 		block("VarFileInfo", nil, 0, 1, block("Translation", lang.Bytes(), lang.Len(), 0)))
+}
+
+// copyright is what a program's properties show; NOTICE names the holder.
+const copyright = "Copyright 2026 the foxsync author. PolyForm Noncommercial 1.0.0; see NOTICE."
+
+// groupIcon is RT_GROUP_ICON for one picture, the RT_ICON number 1: a PNG, which Windows scales to the size it needs.
+func groupIcon(png []byte) []byte {
+	b := &bytes.Buffer{}
+	// reserved, type icon, one picture; width and height (0 = 256), colours, reserved, planes, bits, size, its number
+	for _, v := range []any{uint16(0), uint16(1), uint16(1), uint8(png[19]), uint8(png[23]), uint8(0), uint8(0), uint16(1), uint16(32), uint32(len(png)), uint16(1)} {
+		_ = binary.Write(b, le, v)
+	}
+	return b.Bytes()
 }
 
 // manifest: no administrator rights (a program called "setup" is not to be guessed to need them), the common controls
@@ -109,7 +128,10 @@ type resource struct {
 
 // resources are what both programs carry, sorted by type as the format wants.
 func resources(version string, n [4]uint16) []resource {
+	icon := desktop.AppIconLarge()
 	return []resource{
+		{3, 1, icon},                     // RT_ICON
+		{14, 1, groupIcon(icon)},         // RT_GROUP_ICON
 		{16, 1, versionInfo(version, n)}, // RT_VERSION
 		{24, 1, []byte(manifest)},        // RT_MANIFEST
 	}

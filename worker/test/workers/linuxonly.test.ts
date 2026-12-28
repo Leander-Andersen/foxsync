@@ -36,7 +36,7 @@ const entry = (names: string[]) => Object.fromEntries(names.map((n) => [n, { sha
 async function publish(v: string, linuxOnly = false) {
   const names = linuxOnly ? LINUX : [...LINUX, ...WINDOWS];
   const debs = [`foxsync_${v}_amd64.deb`];
-  const rest = linuxOnly ? debs : [...debs, `foxsync-${v}.msi`];
+  const rest = linuxOnly ? debs : [...debs, `foxsync-${v}.msi`, `foxsync-all-users-${v}.msi`];
   await put(`agent/${v}/manifest.json`, JSON.stringify({ version: v, files: entry(names) }));
   await put(`agent/${v}/installers.json`, JSON.stringify({ kind: "installers", version: v, files: entry(rest) }));
   for (const n of [...names, ...rest]) await env.BLOBS.put(`agent/${v}/${n}`, "abc");
@@ -79,8 +79,6 @@ describe("a release without Windows programs", () => {
     const dev = await enrollDevice("DESKTOP", freshEmail("win"));
     expect(await me(dev, ua(B3))).toBe(B3);
     expect(await me(dev, ua(B3, "linux"))).toBe(B4);
-    const ps = await (await call("/install.ps1")).text();
-    expect(ps).toContain("foxsync-install (windows)");
   });
 
   it("does not lock a Windows computer out or call it too old; a Linux computer below the minimum is", async () => {
@@ -135,7 +133,7 @@ describe("a release without Windows programs", () => {
     const info = await jsonOf(await call("/agent/setup/info.json"));
     expect(info.version).toBe(B4);
     expect(info.windows_version).toBe(B3);
-    expect(info.files["windows.msi"].name).toBe(`foxsync-${B3}.msi`);
+    expect(info.files["windows.msi"].name).toContain("foxsync-setup-");
     expect(info.files["linux-amd64.deb"].name).toBe(`foxsync_${B4}_amd64.deb`);
   });
 

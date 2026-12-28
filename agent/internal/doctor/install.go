@@ -273,7 +273,7 @@ func autostartWords(method, goos string) string {
 		return "a user service"
 	case "cron":
 		return "a scheduled job"
-	case "autostart":
+	case "autostart", "startup":
 		return "a startup entry"
 	}
 	return method

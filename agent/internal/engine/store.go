@@ -22,6 +22,9 @@ import (
 // an "External Extensions/<id>.json" file that names the store; the browser does the rest. It never changes a file that
 // is there, and never removes one: removing it makes the browser remove the extension.
 
+// storeInstallable is a variable for tests.
+var storeInstallable = snapshot.StoreInstallable
+
 const (
 	chromeStoreURL = "https://clients2.google.com/service/update2/crx"
 	edgeStoreURL   = "https://edge.microsoft.com/extensionwebstorebase/v1/crx"
@@ -46,9 +49,10 @@ type StoreItem struct {
 
 // StoreStatus is what a linked Chromium-family profile shows about them.
 type StoreStatus struct {
-	Auto  bool        `json:"auto"`
-	Note  string      `json:"note,omitempty"`
-	Items []StoreItem `json:"items"`
+	Auto     bool        `json:"auto"`
+	ListOnly bool        `json:"list_only,omitempty"` // this system installs nothing: there is no switch
+	Note     string      `json:"note,omitempty"`
+	Items    []StoreItem `json:"items"`
 }
 
 // storeSet works out what the synced profile has after this computer's changes (man holds what is installed here, from
@@ -161,6 +165,8 @@ func (e *Engine) storeProfiles(m state.Mapping) (n int, allSame bool) {
 // storeBlocked is the one sentence on why nothing of a kind is set up to install by itself here ("" = it may be).
 func (e *Engine) storeBlocked(m state.Mapping, id, kind string, rec state.StoreRecord, here snapshot.StoreState) string {
 	switch {
+	case !storeInstallable():
+		return "foxsync does not install extensions on Windows: open its page in the store."
 	case m.Family == discover.Opera || m.Family == discover.OperaGX:
 		return discover.BrowserTitle(m.Family) + " does not install extensions this way."
 	case kind == snapshot.StoreTheme && m.Family != discover.Chromium && m.Family != discover.Brave:
@@ -190,7 +196,7 @@ func readStoreState(profile string) (snapshot.StoreState, error) {
 	if err != nil {
 		return snapshot.StoreState{}, err
 	}
-	return snapshot.ReadStore(doc), nil
+	return snapshot.ReadStore(snapshot.StoreDoc(profile, doc)), nil
 }
 
 func storeFile(profile, id string) string {
@@ -199,7 +205,7 @@ func storeFile(profile, id string) string {
 
 // InstallStoreItems writes the files for the synced extensions this computer lacks, where that is allowed.
 func (e *Engine) InstallStoreItems(m state.Mapping) error {
-	if !isChromium(m) || !snapshot.StoreReadable() || discover.ChromiumRootOf(m.Path) == "" {
+	if !isChromium(m) || !snapshot.StoreReadable() || !storeInstallable() || discover.ChromiumRootOf(m.Path) == "" {
 		return nil
 	}
 	rec, err := e.St.StoreRecord(m.Key())
@@ -263,7 +269,7 @@ func (e *Engine) StoreStatusOf(m state.Mapping) *StoreStatus {
 	if err != nil {
 		return nil
 	}
-	out := &StoreStatus{Auto: !rec.Off, Items: []StoreItem{}}
+	out := &StoreStatus{Auto: !rec.Off && storeInstallable(), ListOnly: !storeInstallable(), Items: []StoreItem{}}
 	open, _ := inUse(m.Path)
 	for _, id := range slices.Sorted(maps.Keys(rec.Shared)) {
 		kind, name := snapshot.SplitStoreValue(rec.Shared[id])

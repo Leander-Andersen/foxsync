@@ -2227,3 +2227,80 @@ do not share settings.
 | `services.sync.engine.passwords` | firefox waterfox | account or sync data |
 | `services.sync.engine.prefs` | firefox waterfox | account or sync data |
 | `services.sync.engine.tabs` | firefox waterfox | account or sync data |
+
+# Seen with the real browsers
+
+Limits that the tables above do not show: listed to share, and yet not (everywhere) arriving.
+
+## Arrives in the file, and the browser puts its own value back when it starts (seen in some browsers) (7)
+
+- `bookmark_bar.show_on_all_tabs`
+- `continue_on_mixed.enabled`
+- `freedom.proxy_switcher.forbidden`
+- `https_only_mode_enabled`
+- `net.network_prediction_options`
+- `translate.enabled`
+- `webkit.webprefs.default_fixed_font_size`
+
+## Did not arrive in the run with the real browsers, not yet explained (4)
+
+- `contextual_cueing.chrome_suggestions_settings`
+- `contextual_tasks.share_open_tabs_every_thread`
+- `contextual_tasks.smart_tab_sharing_settings`
+- `universal_optout.enabled`
+
+## Guarded by the browser against outside changes in some browsers (Opera and Opera GX above all): left alone there (16)
+
+- `adblocker.enabled`
+- `adblocker.trackers.enabled`
+- `bookmarks.partners.receiving_enabled`
+- `browser.fraud_protection_enabled`
+- `browser.gemini_settings`
+- `continue_shopping.amazon_section_enabled`
+- `continue_shopping.booking_section_enabled`
+- `download.prompt_for_download`
+- `safebrowsing.no_protection_disabled_permanently`
+- `settings.a11y.enable_accessibility_image_labels`
+- `speeddial.show_suggestions`
+- `startpage.hide_speeddial`
+- `startpage.show_campaigns`
+- `ui.dark_skin`
+- `ui.live_background_visible`
+- `ui.open_startpage_on_session_restore`
+
+## Kept by the browser for all its profiles, outside the profile: not synced (27)
+
+- `babe.enabled`
+- `background_mode.enabled`
+- `browser.hovercard.image_previews_enabled`
+- `browser.hovercard.memory_usage_enabled`
+- `dns_over_https.automatic_mode_fallback_to_doh`
+- `dropdown.recent_search.enabled`
+- `dropdown.recently_closed.enabled`
+- `dropdown.top_site.enabled`
+- `earlybird.localstate.enabled`
+- `glic.hotkey_global_scope_enabled`
+- `glic.launcher_enabled`
+- `internal_only_uis_enabled`
+- `omnibox_everywhere.background_mode`
+- `omnibox_everywhere.enabled`
+- `omnibox_everywhere.launch_on_startup`
+- `performance_tuning.battery_saver_mode.state`
+- `performance_tuning.discard_ring_treatment.enabled`
+- `performance_tuning.high_efficiency_mode.aggressiveness`
+- `performance_tuning.high_efficiency_mode.state`
+- `performance_tuning.high_efficiency_mode.time_before_discard_in_minutes`
+- `performance_tuning.intervention_notification.enabled`
+- `rich_hints.ab_test_group_allegiance`
+- `settings.a11y.overscroll_history_navigation`
+- `settings.toast.alert_level`
+- `ui.snooze_inactive_tabs`
+- `update.enabled`
+- `webrtc.ip_handling_policy`
+
+## Waterfox keeps its own value (4)
+
+- `browser.discovery.enabled`
+- `browser.ipProtection.bandwidth.enabled`
+- `browser.urlbar.quicksuggest.online.enabled`
+- `browser.urlbar.suggest.quicksuggest.sponsored`

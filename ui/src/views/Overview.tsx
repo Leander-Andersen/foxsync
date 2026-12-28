@@ -7,6 +7,7 @@ import { quotaBytes } from "../errors";
 import { Banner, Chip, Empty, IconInfo, IconCheck, IconChevron, IconWarn, PageHead, Pill, RefreshBar, Spinner, StatusLine, Time, useAction } from "../ui";
 import { GettingStarted } from "./GettingStarted";
 import { BackgroundBanner, notSyncing, useBackground } from "./Background";
+import { SignInQuestion } from "./SignIn";
 import { DeletedProfiles } from "./DeletedProfiles";
 import { HealthLine, useHealth, ComputerPill } from "./health";
 import { computerState } from "../health";
@@ -101,6 +102,7 @@ export function Overview({ problems: all }: { problems: Problem[] }) {
         </div>
       )}
       {stopped && <BackgroundBanner status={stopped} reload={background.reload} />}
+      <SignInQuestion status={background.data} reload={background.reload} />
       {isLocal() && (
         <HealthLine
           health={health}

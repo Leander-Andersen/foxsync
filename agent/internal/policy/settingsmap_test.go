@@ -266,6 +266,26 @@ do not share settings.
 	} {
 		fmt.Fprintf(&out, "\n## %s (%d)\n\n%s\n%s\n", s.title, len(groups[s.key]), s.head, strings.Join(groups[s.key], "\n"))
 	}
+	observed := map[string][]string{} // what the run with the real browsers saw (scripts/e2e-settingsmap-browsers.sh)
+	raw, err := os.ReadFile("testdata/observed.json")
+	if err == nil {
+		err = json.Unmarshal(raw, &observed)
+	}
+	if err != nil {
+		panic(err)
+	}
+	titles := make([]string, 0, len(observed))
+	for t := range observed {
+		titles = append(titles, t)
+	}
+	sort.Strings(titles)
+	out.WriteString("\n# Seen with the real browsers\n\nLimits that the tables above do not show: listed to share, and yet not (everywhere) arriving.\n")
+	for _, t := range titles {
+		fmt.Fprintf(&out, "\n## %s (%d)\n\n", t, len(observed[t]))
+		for _, n := range observed[t] {
+			fmt.Fprintf(&out, "- `%s`\n", n)
+		}
+	}
 	return out.String()
 }
 

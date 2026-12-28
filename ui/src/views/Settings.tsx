@@ -12,6 +12,7 @@ import { PrivacyCard } from "./privacy";
 import { safeApproveUrl } from "./Setup";
 import { Uninstall } from "./Uninstall";
 import { HealthSettings } from "./health";
+import { SignInSetting } from "./SignIn";
 import { DiagSetting } from "./Diagnostics";
 
 const NEVER = [
@@ -259,6 +260,7 @@ export function Settings({ status }: { status: LocalStatus | null }) {
             </header>
             <div class="card pad">
               <BackgroundSync status={status} />
+              <SignInSetting status={status} />
             </div>
           </section>
           <HealthSettings />

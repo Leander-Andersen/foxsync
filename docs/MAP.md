@@ -38,7 +38,8 @@ is the index of all sections. It grew by release: a later section wins over an e
 | installers: the MSI, the .deb, downloads, pages, release | `packaging/`, `scripts/{installers.sh,check-installers.py,release.sh}`, `worker/src/setupFiles.ts`, `ui/src/{installers.ts,views/Install.tsx,views/admin/Installers.tsx}`, `cmd/foxsync/admin_installers.go`; `scripts/{e2e-installers,e2e-releasesh}.sh`, `check-windows-msi.py` | 102 |
 | Repair and Remove on Linux (the .deb) | `internal/selfrepair`, `cmd/foxsync/selfrepair.go`, `ui/src/views/Computer.tsx`; `scripts/e2e-debrepair.sh` | 114 |
 | installing from a terminal | `worker/src/{install,installps}.ts` | 102 |
-| Windows | `internal/platform`, `*_windows.go`, `worker/src/installps.ts` | 52 |
+| Windows | `internal/platform`, `*_windows.go`, `worker/src/installps.ts` | 52, 120 |
+| Windows: MSI for one person, starting at sign-in, the icon | `packaging/windows/foxsync-user.wxs`, `internal/service/startup*.go`, `cmd/foxsync/{msi,visible}.go`, `ui/src/views/SignIn.tsx` | 120 |
 | Chromium family | `internal/chromium`, `snapshot/chromium.go`, `policy/chromium.go` | 53 |
 | which Chromium settings travel (block list, layers) | `policy/chromium_block.go`, `policy/chromium_names.txt`, `pref:` rules | 118 |
 | settings map between browsers (translations, `mapped` layer) | `policy/settings_map.json`, `snapshot/mapped.go`, `scripts/settingsmap/` | 119 |
