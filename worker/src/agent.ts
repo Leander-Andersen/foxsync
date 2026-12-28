@@ -1,5 +1,5 @@
 import { releasePubkeyFor } from "./install";
-import { KEEP_NEWEST, compareVersions, effectiveTarget, withTargetHeaders, type Channel, type Effective } from "./target";
+import { KEEP_NEWEST, compareVersions, effectiveTarget, systemOf, verifiedRelease, withTargetHeaders, type Channel, type Effective } from "./target";
 import { ensureSchema } from "./schema";
 import { HttpError } from "./util";
 
@@ -100,9 +100,10 @@ export async function resolveLatest(env: Env, ua: string | null, channel: Channe
   let base = "agent/manifest.json";
   let gate = "agent/manifest.json";
   let target: Effective | undefined;
+  const system = systemOf(ua);
   try {
     await ensureSchema(env);
-    target = await effectiveTarget(env, channel);
+    target = await effectiveTarget(env, channel, system);
     if (target.version) {
       const own = `agent/${target.version}/manifest.json`;
       if ((await env.BLOBS.head(own)) && (await env.BLOBS.head(own + ".sig"))) {
@@ -137,6 +138,9 @@ export async function resolveLatest(env: Env, ua: string | null, channel: Channe
     base = "agent/manifest.json";
     gate = "agent/manifest.json";
   }
+  // fail closed: Windows is never answered with a manifest that has no Windows programs
+  // (one that does not verify at all is left to the gate: 503)
+  if (system === "windows" && (await verifiedRelease(env, base))?.windows === false) throw new HttpError(404, "not_found");
   return { base, gate, target };
 }
 
@@ -230,10 +234,12 @@ export async function pruneOldReleases(env: Env, now: number): Promise<number> {
   if (!VERSION_RE.test(current)) return 0;
   const keep = new Set<string>([current]);
   try {
-    const t = await effectiveTarget(env);
-    if (t.version) keep.add(t.version);
-    if (t.default_version) keep.add(t.default_version);
-    if (t.beta_version) keep.add(t.beta_version);
+    // what either system is served stays
+    for (const t of [await effectiveTarget(env), await effectiveTarget(env, null, "windows")]) {
+      if (t.version) keep.add(t.version);
+      if (t.default_version) keep.add(t.default_version);
+      if (t.beta_version) keep.add(t.beta_version);
+    }
   } catch {
     return 0; // cannot tell the target: delete nothing
   }

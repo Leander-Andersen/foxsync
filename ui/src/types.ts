@@ -484,6 +484,9 @@ export interface UiConfig {
   locked?: string | null;
   /** remote mode: the channel the server follows */
   server_channel?: UpdateChannel;
+  /** remote mode, when a release without Windows programs exists: those versions, and what Windows computers are given */
+  linux_only?: string[];
+  windows?: { main: string | null; beta: string | null };
 }
 
 // ---- remote mode: session and admin ----

@@ -1,3 +1,4 @@
+import { LinuxOnly } from "../linuxonly";
 import { useState } from "preact/hooks";
 import { STALE_DAYS, missingKeys, variantState } from "../derive";
 import { clock, plural } from "../format";
@@ -75,6 +76,7 @@ export function Device({ id }: { id: string }) {
             <dt>foxsync version</dt>
             <dd data-testid="device-version">
               {d.agent_version ? <span class="mono">{d.agent_version}</span> : <span class="muted">not reported (older than 0.11, or not connected since)</span>}
+              <LinuxOnly v={d.agent_version} />
               {d.agent_version_at ? <span class="muted small"> (as of <Time ms={d.agent_version_at} />)</span> : null}
             </dd>
             <dt>Last synced</dt>

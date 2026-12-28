@@ -55,6 +55,7 @@ is the index of all sections. It grew by release: a later section wins over an e
 | removing deleted profiles, start over with a new key | `worker/src/{purge,startover}.ts`, `ui/src/views/{RemoveDeleted,NewKey}.tsx` | 93 |
 | diagnostics (optional module) | `internal/diag`, `worker/src/diag`, `routes/diag.ts`, `ui/src/views/Diagnostics.tsx`, `views/admin/Diagnostics.tsx` | 101 |
 | health, Repair, how a computer stands | `internal/health`, `worker/src/health.ts`, `ui/src/health.ts`, `views/health.tsx` | 106 |
+| a release for Linux only (no Windows programs) | `worker/src/{target,agent,setupFiles}.ts`, `release.sh --linux-only`, `ui/src/linuxonly.tsx`; `scripts/e2e-linuxonly.sh` | 107 |
 | database | `worker/migrations` (applied by the Worker itself) | 15 |
 
 ## Checks

@@ -13,12 +13,16 @@ die() { echo "installers: $*" >&2; exit 1; }
 [ $# -eq 4 ] || die "usage: installers.sh <release folder> <version> <signing key> <public key>"
 DIR="$(cd "$1" && pwd)" || die "no folder $1"
 VERSION=$2 KEY=$3 PUB=$4
-for t in wixl msibuild msiinfo msiextract dpkg-deb openssl python3 gzip; do
+# LINUX_ONLY=1 (release.sh --linux-only): the .debs and their list, no MSI
+LINUX_ONLY=${LINUX_ONLY:-0}; export LINUX_ONLY
+TOOLS="dpkg-deb openssl python3 gzip"; [ "$LINUX_ONLY" = 1 ] || TOOLS="wixl msibuild msiinfo msiextract $TOOLS"
+for t in $TOOLS; do
   command -v "$t" >/dev/null || die "$t is missing (apt install wixl msitools dpkg openssl)"
 done
 NUMBERS="$(python3 -I "$PKG/versions.py" "$VERSION")" || exit 1
 eval "$NUMBERS"
-for f in foxsync-linux-amd64 foxsync-linux-arm64 foxsync-linux-armv7 foxsyncw-windows-amd64.exe; do
+PROGRAMS="foxsync-linux-amd64 foxsync-linux-arm64 foxsync-linux-armv7"; [ "$LINUX_ONLY" = 1 ] || PROGRAMS="$PROGRAMS foxsyncw-windows-amd64.exe"
+for f in $PROGRAMS; do
   [ -s "$DIR/$f" ] || die "$DIR/$f is missing"
 done
 [ -s "$KEY" ] || die "signing key $KEY not found"
@@ -32,6 +36,8 @@ chmod g-s "$T" "$T/out" "$T/msi"
 ICONS="$REPO/agent/internal/desktop/icons"
 
 # --- Windows ---
+MSI=""
+if [ "$LINUX_ONLY" != 1 ]; then
 cp "$DIR/foxsyncw-windows-amd64.exe" "$T/msi/foxsyncw.exe"
 echo "installed for all users of this computer" > "$T/msi/foxsync.system"
 python3 -I - "$T/msi/foxsync.ico" "$ICONS/foxsync-48.png" "$ICONS/foxsync-256.png" <<'PY'
@@ -51,6 +57,7 @@ wixl --ext ui -a x64 -D "Version=$VERSION" -D "Triple=$TRIPLE" -D "Order=$ORDER"
   -D "ProductCode=$PRODUCTCODE" -D "BuildComponent=$BUILDCOMPONENT" -D "Stage=$T/msi" \
   -o "$T/out/$MSI" "$PKG/windows/foxsync.wxs" > "$T/wixl.log" 2>&1 || { cat "$T/wixl.log" >&2; die "wixl failed"; }
 python3 -I "$PKG/windows/finish-msi.py" "$T/out/$MSI" "$ORDER" "$EPOCH" || die "could not finish the MSI"
+fi
 
 # --- Debian ---
 DATE="$(date -u -R -d "@$EPOCH")"
@@ -105,7 +112,7 @@ openssl base64 -A -in "$T/sig.bin" > "$T/out/installers.json.sig"; echo >> "$T/o
 python3 -I "$H/check-installers.py" "$DIR" "$T/out" "$VERSION" "$PUB" || die "the installers are not as they should be; nothing was written"
 rm -f "$DIR/installers.json" "$DIR/installers.json.sig"
 # the list last: a list never names a file that is not there
-for f in "$MSI" "foxsync_${VERSION}_amd64.deb" "foxsync_${VERSION}_arm64.deb" "foxsync_${VERSION}_armhf.deb" installers.json.sig installers.json; do
+for f in $MSI "foxsync_${VERSION}_amd64.deb" "foxsync_${VERSION}_arm64.deb" "foxsync_${VERSION}_armhf.deb" installers.json.sig installers.json; do
   cp "$T/out/$f" "$DIR/$f"
 done
 echo "built and signed the installers of $VERSION in $DIR"

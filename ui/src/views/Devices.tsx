@@ -1,3 +1,4 @@
+import { LinuxOnly } from "../linuxonly";
 import { Fragment } from "preact";
 import { useState } from "preact/hooks";
 import { STALE_DAYS, awaitingCode, liveDevices, maybeOnlyKey, missingKeys } from "../derive";
@@ -221,6 +222,7 @@ export function Devices() {
                       </td>
                       <td data-label="Version" data-testid={"version-" + d.name}>
                         {d.agent_version ? <span class="mono">{d.agent_version}</span> : <span class="muted" title="Not reported yet: this computer runs a version older than 0.11 or has not connected since.">unknown</span>}
+                        <LinuxOnly v={d.agent_version} />
                         {d.too_old_to_sync && (
                           <div>
                             <Pill level="warn">too old to sync</Pill>

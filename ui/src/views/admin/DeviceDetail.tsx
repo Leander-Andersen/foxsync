@@ -1,3 +1,4 @@
+import { LinuxOnly } from "../../linuxonly";
 import { ComputerProblems } from "../health";
 import { useState } from "preact/hooks";
 import { familyName, plural } from "../../format";
@@ -90,7 +91,10 @@ export function DeviceDetail({ id }: { id: string }) {
               <Time ms={d.last_seen_at} />
             </dd>
             <dt>foxsync version</dt>
-            <dd>{d.agent_version ?? "not reported"}</dd>
+            <dd>
+              {d.agent_version ?? "not reported"}
+              <LinuxOnly v={d.agent_version} />
+            </dd>
             <dt>Can be blocked</dt>
             <dd data-testid="device-hardware">
               {d.blocked ? "It is blocked" : why ? "No" : "Yes"}

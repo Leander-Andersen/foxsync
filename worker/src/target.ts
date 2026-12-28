@@ -50,7 +50,22 @@ export function versionFromUserAgent(ua: string | null): string | null {
   return m && VERSION_RE.test(m[1]!) ? m[1]! : null;
 }
 
+/**
+ * A release may hold no Windows programs ("a Linux release": its signed manifest lists none). Windows is then served,
+ * offered, held to and told about the newest version that has them; Linux the newest as always (DESIGN section 107).
+ */
+export type System = "linux" | "windows";
+
+/** A computer's foxsync and install.ps1 say which system they are; everything else is Linux. */
+export function systemOf(ua: string | null | undefined): System {
+  return /^foxsync-(agent\/\S+ \(windows;|install \(windows\))/.test(ua ?? "") ? "windows" : "linux";
+}
+
+const WINDOWS_FILES = ["foxsync-windows-amd64.exe", "foxsyncw-windows-amd64.exe"];
+
 export interface Available {
+  /** the signed manifest lists the Windows programs */
+  windows: boolean;
   version: string;
   /** a per-version manifest exists (false: only the legacy manifest.json carries this version) */
   per_version: boolean;
@@ -58,6 +73,7 @@ export interface Available {
 interface AvailableSet {
   versions: Available[];
   legacy: string | null;
+  legacy_windows: boolean;
 }
 
 let listCache: { at: number; v: AvailableSet } | null = null;
@@ -69,20 +85,19 @@ export function resetTargetCache(): void {
   baseCache = null;
 }
 
-/** The version of a manifest in R2 whose signature verifies against the release key; null otherwise (missing, unsigned, tampered). */
-async function verifiedVersion(env: Env, base: string): Promise<string | null> {
+/** What a manifest in R2 whose signature verifies against the release key says; null otherwise (missing, unsigned, tampered). */
+export async function verifiedRelease(env: Env, base: string): Promise<{ version: string; windows: boolean } | null> {
   try {
     if (!(await manifestVerified(env, base))) return null;
     const o = await env.BLOBS.get(base);
     if (!o || o.size > 64 * 1024) return null;
-    const v = (JSON.parse(await o.text()) as { version?: unknown }).version;
-    return typeof v === "string" && VERSION_RE.test(v) ? v : null;
+    const m = JSON.parse(await o.text()) as { version?: unknown; files?: Record<string, unknown> };
+    const v = m.version;
+    return typeof v === "string" && VERSION_RE.test(v) ? { version: v, windows: WINDOWS_FILES.some((f) => !!m.files?.[f]) } : null;
   } catch {
     return null;
   }
 }
-
-const legacyVersion = (env: Env) => verifiedVersion(env, LEGACY);
 
 /** Every version an administrator may pick, newest first. Cached a few seconds per isolate (`fresh` bypasses). */
 export async function availableVersions(env: Env, fresh = false, now = Date.now()): Promise<AvailableSet> {
@@ -101,15 +116,18 @@ export async function availableVersions(env: Env, fresh = false, now = Date.now(
     }
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
-  const legacy = await legacyVersion(env);
+  const old = await verifiedRelease(env, LEGACY);
+  const legacy = old?.version ?? null;
   const out = new Map<string, Available>();
   // only a manifest that verifies counts: an unsigned or tampered upload must never become the default for the fleet
   for (const [v, e] of have) {
-    if (e.m && e.s && (await verifiedVersion(env, `agent/${v}/manifest.json`)) === v) out.set(v, { version: v, per_version: true });
+    const r = e.m && e.s ? await verifiedRelease(env, `agent/${v}/manifest.json`) : null;
+    if (r && r.version === v) out.set(v, { version: v, per_version: true, windows: r.windows });
   }
-  if (legacy && !out.has(legacy)) out.set(legacy, { version: legacy, per_version: false });
+  if (legacy && !out.has(legacy)) out.set(legacy, { version: legacy, per_version: false, windows: old!.windows });
   const versions = [...out.values()].sort((a, b) => compareVersions(b.version, a.version));
-  const v = { versions, legacy };
+  // a plain release's legacy manifest is the Linux-only copy of its own: what the version has is what counts
+  const v = { versions, legacy, legacy_windows: !!legacy && !!out.get(legacy)?.windows };
   listCache = { at: now, v };
   return v;
 }
@@ -178,6 +196,8 @@ export interface Effective {
   beta_version: string | null;
   /** the oldest agent version that may upload on this answer's channel (see commitFloor); null: no floor */
   commit_floor: string | null;
+  /** Windows only: the administrator's lock has no Windows programs, so Windows computers stay on the channel's version */
+  lock_without_windows?: boolean;
 }
 
 /** The newest plain release; when R2 has none, the legacy manifest's version (what agents followed before 0.11). */
@@ -205,27 +225,42 @@ interface Base {
   plain: string[];
   /** the administrator's chosen minimum on the main channel (server_settings 'min_main_version'), when still published */
   minMain: string | null;
+  /** the stored lock, whether or not this system can have it: it only ever lowers the floor */
+  lowest: string | null;
+  lockWithoutWindows: boolean;
 }
-let baseCache: { at: number; v: Base } | null = null;
+let baseCache: { at: number; v: Record<System, Base> } | null = null;
+
+/** What one system can get of what is published. */
+function view(av: AvailableSet, system: System): AvailableSet {
+  if (system === "linux") return av;
+  const versions = av.versions.filter((a) => a.windows);
+  return { versions, legacy: av.legacy_windows ? av.legacy : null, legacy_windows: av.legacy_windows };
+}
 
 /**
  * The target for a channel: the administrator's lock when set (and still published), else the channel's version.
  * The R2 list and the lock are cached per isolate for EFFECTIVE_TTL_MS (every device request asks); setting or clearing
  * the lock drops this isolate's copy at once.
  */
-export async function effectiveTarget(env: Env, requested: Channel | null = null, now = Date.now()): Promise<Effective> {
+export async function effectiveTarget(env: Env, requested: Channel | null = null, system: System = "linux", now = Date.now()): Promise<Effective> {
   if (!baseCache || now - baseCache.at >= EFFECTIVE_TTL_MS) {
     const [av, stored, server, minRow] = await Promise.all([availableVersions(env), loadStored(env), loadServerChannel(env), loadMinMain(env)]);
-    const lock = stored && av.versions.some((a) => a.version === stored.version) ? stored : null;
-    const plain = av.versions.map((a) => a.version).filter(isPlain);
-    if (av.legacy && isPlain(av.legacy) && !plain.includes(av.legacy)) plain.push(av.legacy);
-    plain.sort((a, b) => compareVersions(b, a));
-    const minMain = minRow && plain.includes(minRow) ? minRow : null;
-    baseCache = { at: now, v: { server, main: defaultVersion(av), beta: betaVersion(av), lock, stale: stored !== null && lock === null, plain, minMain } };
+    const published = stored !== null && av.versions.some((a) => a.version === stored.version);
+    const chosenMin = minRow && isPlain(minRow) && av.versions.some((a) => a.version === minRow) ? minRow : null;
+    const base = (sys: System): Base => {
+      const mine = view(av, sys);
+      const lock = stored && mine.versions.some((a) => a.version === stored.version) ? stored : null;
+      const plain = mine.versions.map((a) => a.version).filter(isPlain);
+      if (mine.legacy && isPlain(mine.legacy) && !plain.includes(mine.legacy)) plain.push(mine.legacy);
+      plain.sort((a, b) => compareVersions(b, a));
+      return { server, main: defaultVersion(mine), beta: betaVersion(mine), lock, stale: stored !== null && !published, plain, minMain: chosenMin, lowest: published ? stored!.version : null, lockWithoutWindows: sys === "windows" && published && !lock };
+    };
+    baseCache = { at: now, v: { linux: base("linux"), windows: base("windows") } };
   }
-  const b = baseCache.v;
+  const b = baseCache.v[system];
   const channel = requested ?? b.server;
-  const common = { server_channel: b.server, default_version: b.main, channel, main_version: b.main, beta_version: b.beta, commit_floor: commitFloor(b, channel) };
+  const common = { server_channel: b.server, default_version: b.main, channel, main_version: b.main, beta_version: b.beta, commit_floor: commitFloor(b, channel), ...(b.lockWithoutWindows ? { lock_without_windows: true } : {}) };
   if (b.lock) return { version: b.lock.version, rollback: b.lock.rollback, source: "set", stale: false, ...common };
   return { version: channel === "beta" ? b.beta : b.main, rollback: false, source: "default", stale: b.stale, ...common };
 }
@@ -242,7 +277,7 @@ function commitFloor(b: Base, channel: Channel): string | null {
     f = mainDefaultFloor(b.plain) ?? b.main;
     if (f && b.minMain && compareVersions(b.minMain, f) < 0) f = b.minMain;
   }
-  if (f && b.lock && compareVersions(b.lock.version, f) < 0) f = b.lock.version;
+  if (f && b.lowest && compareVersions(b.lowest, f) < 0) f = b.lowest;
   return f;
 }
 
@@ -278,7 +313,7 @@ export function agentTooOld(version: string | null, floor: string | null, served
  * developer build (never published) and is exempt, which keeps the e2e suite independent of the releases it publishes.
  */
 export async function requireCommitFloor(env: Env, dev: DeviceCtx, ua: string | null): Promise<void> {
-  const eff = await effectiveTarget(env, deviceChannel(dev.updateChannel, ua));
+  const eff = await effectiveTarget(env, deviceChannel(dev.updateChannel, ua), systemOf(ua));
   const floor = eff.commit_floor;
   if (!floor) return;
   const version = versionFromUserAgent(ua);
@@ -319,7 +354,7 @@ export async function loadServerChannel(env: Env): Promise<Channel> {
 
 async function commitFloors(env: Env): Promise<{ main: string | null; beta: string | null; main_default: string | null; main_chosen: string | null; main_options: string[] }> {
   const [m, be] = await Promise.all([effectiveTarget(env, "main"), effectiveTarget(env, "beta")]);
-  const b = baseCache!.v;
+  const b = baseCache!.v.linux;
   return { main: m.commit_floor, beta: be.commit_floor, main_default: mainDefaultFloor(b.plain), main_chosen: b.minMain, main_options: b.plain };
 }
 
@@ -341,9 +376,9 @@ export async function putServerChannel(req: Request, env: Env, actor: Actor): Pr
 }
 
 /** Adds the target to a response (device routes and the manifest endpoints). Never breaks the request it decorates. */
-export async function withTargetHeaders(env: Env, res: Response, t?: Effective, channel: Channel | null = null, announce = false): Promise<Response> {
+export async function withTargetHeaders(env: Env, res: Response, t?: Effective, channel: Channel | null = null, announce = false, system: System = "linux"): Promise<Response> {
   try {
-    const eff = t ?? (await effectiveTarget(env, channel));
+    const eff = t ?? (await effectiveTarget(env, channel, system));
     if (!eff.version) return res;
     const out = new Response(res.body, res);
     out.headers.set("x-foxsync-target", eff.version);
@@ -367,9 +402,9 @@ export async function recordAgentVersion(env: Env, deviceId: string, ua: string 
   const v = versionFromUserAgent(ua);
   if (!v) return;
   await env.DB.prepare(
-    "UPDATE devices SET agent_version = ?1, agent_version_at = ?2 WHERE id = ?3 AND (agent_version IS NOT ?1 OR agent_version_at IS NULL OR agent_version_at < ?4)",
+    "UPDATE devices SET agent_version = ?1, agent_version_at = ?2, agent_os = ?5 WHERE id = ?3 AND (agent_version IS NOT ?1 OR agent_os IS NOT ?5 OR agent_version_at IS NULL OR agent_version_at < ?4)",
   )
-    .bind(v, now, deviceId, now - 60_000)
+    .bind(v, now, deviceId, now - 60_000, systemOf(ua))
     .run();
 }
 
@@ -396,12 +431,13 @@ export async function getTargetOverview(env: Env): Promise<Response> {
   const [av, stored] = await Promise.all([availableVersions(env, true), loadStored(env)]);
   baseCache = null;
   const eff = await effectiveTarget(env);
+  const [win, winMain, winBeta] = await Promise.all([effectiveTarget(env, null, "windows"), effectiveTarget(env, "main", "windows"), effectiveTarget(env, "beta", "windows")]);
   const available = await Promise.all(
-    av.versions.map(async (a) => ({ version: a.version, plain: isPlain(a.version), ...(await manifestInfo(env, a)) })),
+    av.versions.map(async (a) => ({ version: a.version, plain: isPlain(a.version), windows: a.windows, ...(await manifestInfo(env, a)) })),
   );
   const { results } = await env.DB.prepare(
-    "SELECT agent_version AS version, COUNT(*) AS n FROM devices WHERE revoked_at IS NULL GROUP BY agent_version",
-  ).all<{ version: string | null; n: number }>();
+    "SELECT agent_version AS version, agent_os AS os, COUNT(*) AS n FROM devices WHERE revoked_at IS NULL GROUP BY agent_version, agent_os",
+  ).all<{ version: string | null; os: string | null; n: number }>();
   // those a change of the server's channel reaches: their account has no channel of its own
   const following = await env.DB.prepare(
     "SELECT COUNT(*) AS n FROM devices d LEFT JOIN accounts a ON a.id = d.account_id WHERE d.revoked_at IS NULL AND (a.update_channel IS NULL OR a.update_channel NOT IN ('main', 'beta'))",
@@ -417,7 +453,14 @@ export async function getTargetOverview(env: Env): Promise<Response> {
     commit_floor: await commitFloors(env),
     server_channel: eff.server_channel,
     available,
-    devices_by_version: results.map((r) => ({ version: r.version, count: r.n })),
+    devices_by_version: results.map((r) => ({ version: r.version, os: r.os, count: r.n })),
+    // what Windows computers get where that is something else (a release without Windows programs)
+    windows: {
+      version: win.version,
+      channels: { main: winMain.version === null ? null : winMain.main_version, beta: winBeta.beta_version },
+      commit_floor: { main: winMain.commit_floor, beta: winBeta.commit_floor },
+      lock_without_windows: !!win.lock_without_windows,
+    },
   });
 }
 

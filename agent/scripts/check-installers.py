@@ -203,7 +203,7 @@ def check_deb(deb, arch, program, version, tmp):
 
 def check_list(release, packages, version, pub, tmp):
     n = numbers(version)
-    names = [f"foxsync-{version}.msi"] + [f"foxsync_{version}_{a}.deb" for a in ARCHES]
+    names = ([] if LINUX_ONLY else [f"foxsync-{version}.msi"]) + [f"foxsync_{version}_{a}.deb" for a in ARCHES]
     raw = open(os.path.join(packages, "installers.json"), "rb").read()
     sig = os.path.join(tmp, "sig.bin")
     open(sig, "wb").write(base64.b64decode(open(os.path.join(packages, "installers.json.sig")).read()))
@@ -227,6 +227,10 @@ def check_list(release, packages, version, pub, tmp):
         if os.path.isfile(manifest):
             listed = json.load(open(manifest)).get("files", {})
             need(all(known.match(x) for x in listed), f"{manifest} names an installer: every computer would stop updating")
+            need(not LINUX_ONLY or not any("windows" in x for x in listed), f"{manifest} of a Linux-only release names a Windows program")
+
+
+LINUX_ONLY = os.environ.get("LINUX_ONLY") == "1"  # release.sh --linux-only: no MSI and no Windows programs
 
 
 def main():
@@ -235,8 +239,8 @@ def main():
     release, packages, version, pub = sys.argv[1:]
     with tempfile.TemporaryDirectory() as tmp:
         for step in (
-            lambda: check_msi(os.path.join(packages, f"foxsync-{version}.msi"),
-                              os.path.join(release, "foxsyncw-windows-amd64.exe"), version, tmp),
+            *([] if LINUX_ONLY else [lambda: check_msi(os.path.join(packages, f"foxsync-{version}.msi"),
+                                                       os.path.join(release, "foxsyncw-windows-amd64.exe"), version, tmp)]),
             *[lambda a=a, s=s: check_deb(os.path.join(packages, f"foxsync_{version}_{a}.deb"), a,
                                          os.path.join(release, "foxsync-linux-" + s), version, tmp) for a, s in ARCHES.items()],
             lambda: check_list(release, packages, version, pub, tmp),

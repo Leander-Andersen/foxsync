@@ -6,7 +6,7 @@
  * does it: the last piece of a file is only sent once the hash of what went out equals the signed one.
  */
 import { resolveLatest, signedBytes } from "./agent";
-import { VERSION_RE } from "./target";
+import { VERSION_RE, type System } from "./target";
 import { HttpError, json } from "./util";
 
 const SAFE_ORIGIN = /^https?:\/\/[A-Za-z0-9.\-]+(:[0-9]{1,5})?$/;
@@ -24,6 +24,7 @@ const FILES = {
   "linux-armhf.deb": (v: string) => `foxsync_${v}_armhf.deb`,
 } as const;
 type Route = keyof typeof FILES;
+const systemOfRoute = (r: Route): System => (r.startsWith("windows.") ? "windows" : "linux");
 
 interface Entry {
   /** the object's file name in agent/<version>/ */
@@ -53,17 +54,19 @@ async function signedJson(env: Env, key: string): Promise<Signed> {
   }
 }
 
-/** The version a computer without a channel of its own is served. */
-async function servedVersion(env: Env): Promise<string> {
-  const r = await resolveLatest(env, null, null);
+/** The version a computer of this system without a channel of its own is served. */
+async function servedVersion(env: Env, system: System): Promise<string> {
+  const r = await resolveLatest(env, system === "windows" ? "foxsync-install (windows)" : null, null).catch((e) => {
+    throw e instanceof HttpError && e.status === 404 ? new HttpError(404, "no_installer") : e;
+  });
   const v = r.target?.version ?? (await signedJson(env, r.base)).version;
   if (typeof v !== "string" || !VERSION_RE.test(v)) throw new HttpError(404, "no_installer");
   return v;
 }
 
 /** What the served version offers, from its two signed lists. 404 no_installer for a version built without installers. */
-async function release(env: Env): Promise<Release> {
-  const version = await servedVersion(env);
+async function release(env: Env, system: System): Promise<Release> {
+  const version = await servedVersion(env, system);
   const dir = `agent/${version}/`;
   if (!(await env.BLOBS.head(dir + "installers.json"))) throw new HttpError(404, "no_installer");
   const [list, manifest] = await Promise.all([signedJson(env, dir + "installers.json"), signedJson(env, dir + "manifest.json")]);
@@ -73,7 +76,7 @@ async function release(env: Env): Promise<Release> {
     throw new HttpError(503, "release_unverified");
   }
   const files = new Map<Route, Entry>();
-  for (const route of Object.keys(FILES) as Route[]) {
+  for (const route of (Object.keys(FILES) as Route[]).filter((r) => systemOfRoute(r) === system)) {
     const file = FILES[route](version);
     const e = (route === "windows.exe" ? manifest : list).files?.[file];
     if (!e || typeof e.size !== "number" || !Number.isSafeInteger(e.size) || e.size <= 0 || e.size > MAX_FILE) continue;
@@ -167,15 +170,24 @@ async function serveFile(env: Env, req: Request, rel: Release, route: Route): Pr
   return new Response(body.pipeThrough(new FixedLengthStream(entry.size)), { headers });
 }
 
-/** info.json: the version on offer and, per route, the name, size and hash of the file a browser gets. */
-async function info(env: Env, req: Request, rel: Release): Promise<Response> {
+/**
+ * info.json: the version on offer and, per route, the name, size and hash of the file a browser gets. `windows_version`:
+ * Windows is offered another one (the newest release has no Windows programs).
+ */
+async function info(env: Env, req: Request): Promise<Response> {
+  const both = await Promise.allSettled([release(env, "linux"), release(env, "windows")]);
+  const [linux, windows] = both.map((r) => (r.status === "fulfilled" ? r.value : null));
+  if (!linux && !windows) throw (both[0] as PromiseRejectedResult).reason;
   const files: Record<string, { name: string; size: number; sha256: string; product_code?: string }> = {};
-  for (const [route, e] of rel.files) {
-    // only what is really there
-    if ((await env.BLOBS.head(`agent/${rel.version}/${e.file}`))?.size !== e.size) continue;
-    files[route] = { name: downloadName(route, e, req.url), size: e.size, sha256: e.sha256, ...(e.product_code ? { product_code: e.product_code } : {}) };
+  for (const rel of [linux, windows]) {
+    for (const [route, e] of rel?.files ?? []) {
+      // only what is really there
+      if ((await env.BLOBS.head(`agent/${rel!.version}/${e.file}`))?.size !== e.size) continue;
+      files[route] = { name: downloadName(route, e, req.url), size: e.size, sha256: e.sha256, ...(e.product_code ? { product_code: e.product_code } : {}) };
+    }
   }
-  const res = json({ version: rel.version, files }, 200, { "cache-control": "no-cache" });
+  const version = (linux ?? windows)!.version;
+  const res = json({ version, ...(windows && windows.version !== version ? { windows_version: windows.version } : {}), files }, 200, { "cache-control": "no-cache" });
   return req.method === "HEAD" ? new Response(null, res) : res;
 }
 
@@ -187,12 +199,11 @@ export async function serveSetup(env: Env, req: Request): Promise<Response> {
   const url = new URL(req.url);
   const name = url.pathname.slice("/agent/setup/".length);
   if (name !== "info.json" && !Object.hasOwn(FILES, name)) throw new HttpError(404, "not_found");
-  let rel: Release;
+  if (name !== "info.json") return serveFile(env, req, await release(env, systemOfRoute(name as Route)), name as Route);
   try {
-    rel = await release(env);
+    return await info(env, req);
   } catch (e) {
-    if (name !== "info.json" || !url.searchParams.has("page") || !(e instanceof HttpError)) throw e;
+    if (!url.searchParams.has("page") || !(e instanceof HttpError)) throw e;
     return json({ version: null, files: {} }, 200, { "cache-control": "no-cache" });
   }
-  return name === "info.json" ? info(env, req, rel) : serveFile(env, req, rel, name as Route);
 }
