@@ -8,6 +8,7 @@ import type { AdminAccount } from "../../adminapi/accounts";
 import type { UpdateChannel } from "../../types";
 import { Banner, ConfirmDialog, Crumbs, Dialog, Empty, ErrorBox, FoldCard, Loading, PageHead, Pill, Spinner, Time, useAction } from "../../ui";
 import { KeyId } from "../Account";
+import { AccountStorageCard } from "./Storage";
 import { AccountState } from "./Accounts";
 import { MergeDialog } from "./Merge";
 import { DeleteAccount, DeletingBox } from "./Deletion";
@@ -344,6 +345,7 @@ export function AccountDetail({ id }: { id: string }) {
           </Banner>
         </div>
       )}
+      <AccountStorageCard key={a.id + ":" + (a.used_bytes ?? 0) + ":" + (a.quota_bytes ?? "")} id={a.id} />
       <div class="folds">
         <FoldCard id="emails" title={`Email addresses (${a.identities.length})`} fact={a.identities[0] ? <Email value={a.identities[0].email} /> : "none"}>
           <p class="muted small">Each one signs in to this account.</p>
@@ -438,7 +440,9 @@ export function AccountDetail({ id }: { id: string }) {
           <p class="muted small">Names only: nobody can see what is in a profile.</p>
           <ul class="plain">
             {profiles.map((p) => (
-              <li key={p.id}>{p.name}</li>
+              <li key={p.id}>
+                <a href={`#/admin/accounts/${a.id}/${p.id}`}>{p.name}</a>
+              </li>
             ))}
           </ul>
           {gone.length > 0 && (
