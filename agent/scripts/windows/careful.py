@@ -1,13 +1,19 @@
 r"""The MSI used once, slowly, the way a person uses it, while Microsoft Defender watches. Run as an ordinary test account
 with no foxsync of its own, with the final release files:
 
-  python -I careful.py <foxsync-<version>.msi>
+  python -I careful.py <foxsync-<version>.msi> [--server <local test server> --old <folder of the older release>]
+
+With --server (careful-run.py starts it on the other computer, never production) it also connects, syncs one made-up
+Firefox profile, and lets the older version given with --old update itself to this one.
 
 Nothing about Defender is read but its list of detections, and nothing is changed. At the first detection the run stops
 where it is, leaves everything as it is and exits 3. Exit 0: no detection and every step worked; 1: a step failed;
-2: refused to start. Not covered: connecting to a server, syncing and updating (they need a server and a signed release).
+2: refused to start.
 """
-import json, os, shutil, subprocess, sys, time, urllib.request, winreg
+import argparse, json, os, re, shutil, subprocess, sys, time, urllib.request, winreg
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import realbox
 
 START = time.time()
 DIR = os.path.join(os.environ["LOCALAPPDATA"], "foxsync")
@@ -67,14 +73,25 @@ def page(method, path, body=None):
         return json.loads(r.read() or b"{}")
 
 
-if len(sys.argv) != 2 or os.path.exists(os.path.join(DIR, "foxsync.exe")):
-    log("needs the MSI, and an account without foxsync")
+ap = argparse.ArgumentParser()
+ap.add_argument("msi")
+ap.add_argument("--server")
+ap.add_argument("--old")
+a = ap.parse_args()
+if bool(a.server) != bool(a.old) or os.path.exists(os.path.join(DIR, "foxsync.exe")):
+    log("needs the MSI, an account without foxsync, and --server together with --old")
     sys.exit(2)
+version = re.search(r"foxsync-([0-9][0-9a-z.-]*)\.msi$", os.path.basename(a.msi))
+version = version and version.group(1)
+pc = key = None
+if a.server:
+    pc = realbox.Computer()
+    pc.prepare()   # refuses anything but the clean test account; makes the profiles
 look("the start")
 
 # a browser marks what it downloads; the copy is marked the same way
 got = os.path.join(os.environ["USERPROFILE"], "Downloads", "foxsync-setup-sync.example.org.msi")
-shutil.copyfile(sys.argv[1], got)
+shutil.copyfile(a.msi, got)
 with open(got + ":Zone.Identifier", "w") as f:
     f.write("[ZoneTransfer]\nZoneId=3\n")
 wait(60, "the download")
@@ -100,12 +117,53 @@ if runvalue():
     subprocess.Popen(runvalue(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 wait(600, "running in the background")
 
+
+def connect(name):
+    """Connects this computer and returns foxsync's answer. The recovery key is kept, never printed."""
+    global key
+    rc, out = pc.enroll(a.server, name, key or "")
+    found = re.search(r"fsrk1[a-z0-9-]+", out)
+    key = key or (found and found.group(0))
+    ok("connected (%s)" % name, rc == 0, re.sub(r"fsrk1[a-z0-9-]+", "<key>", out))
+
+
+def foxsync(name, *args):
+    rc, out = pc.run(*args)
+    ok(name, rc == 0, re.sub(r"fsrk1[a-z0-9-]+", "<key>", out[-600:]))
+
+
+if pc:
+    pc.browse("firefox", [["first"], ["bm_add", "https://example.org/", "Example"]])
+    connect("Work")
+    foxsync("the Firefox profile is linked", "link", "firefox-main", "--new", "Made up")
+    foxsync("first sync", "sync", "firefox-main")
+    wait(300, "the first sync")
+
 run([os.path.join(DIR, "foxsync.exe"), "quit"], "quit")
 ok("repair", run('msiexec /fomus "%s" /qn /norestart' % got, "repair") == 0)
 wait(120, "the repair")
 ok("uninstall", run('msiexec /x "%s" /qn /norestart' % got, "uninstall") == 0)
 ok("no program and no startup entry left", not os.path.exists(os.path.join(DIR, "foxsync.exe")) and runvalue() is None)
 os.remove(got)
+if pc:
+    lid = next(m["logical_id"] for m in pc.config()["mappings"])
+    foxsync("quit before the older version", "quit")
+    pc.fresh_state()
+    pc.put_programs(a.old)
+    log("an older installation: " + pc.version())
+    connect("Shop")
+    foxsync("older version: linked", "link", "firefox-main", "--to", lid)
+    foxsync("older version: background sync set up", "install-service")
+    wait(120, "the older version")
+    foxsync("the version to update to", "update-target", "--set", version)
+    foxsync("update", "update")
+    wait(600, "the update")
+    ok("updated to the release", version in pc.version(), pc.version())
+    pc.run("quit")
+    pc.task("delete")
+    pc.stop_all()
+    log("profiles and foxsync folders put aside in " + pc.clear())
+    look("the clean-up")
 wait(300, "the end")
 log("done, no detection%s" % ("" if not problems else ", failed: " + ", ".join(problems)))
 sys.exit(1 if problems else 0)
