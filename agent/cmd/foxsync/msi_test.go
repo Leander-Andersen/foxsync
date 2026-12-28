@@ -101,3 +101,24 @@ func TestOwnUninstallLeavesAnMSIInstallToWindows(t *testing.T) {
 		t.Fatalf("%v %q", err, r.Notes)
 	}
 }
+
+// "Open foxsync" at the end of an install first closes the one that ran before, which may be too old to have been asked
+// by the installer.
+func TestWelcomeClosesTheOldOneFirst(t *testing.T) {
+	t.Setenv("FOXSYNC_HOME", t.TempDir())
+	t.Setenv("FOXSYNC_NO_BROWSER", "1")
+	st, err := state.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := closeRunning
+	t.Cleanup(func() { closeRunning = old })
+	closed := false
+	closeRunning = func(*state.State) error { closed = true; return nil }
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_ = cmdWelcome(ctx, st, nil, io.Discard, io.Discard)
+	if !closed {
+		t.Fatal("the old one was not closed")
+	}
+}

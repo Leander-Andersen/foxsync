@@ -18,6 +18,9 @@
 
     <Property Id="REBOOT" Value="ReallySuppress"/>
     <Property Id="ARPNOMODIFY" Value="1"/>
+    <!-- a foxsync too old to be asked to close keeps its file in use: Windows Installer moves it aside, and nobody is asked
+         to restart the computer (foxsync closes the old one when it opens) -->
+    <Property Id="REBOOT" Value="ReallySuppress"/>
     <Icon Id="foxsync.ico" SourceFile="$(var.Stage)/foxsync.ico"/>
     <Property Id="ARPPRODUCTICON" Value="foxsync.ico"/>
 

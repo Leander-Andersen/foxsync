@@ -30,6 +30,9 @@ func cmdQuit(st *state.State) error {
 	return errors.Join(terr, serr)
 }
 
+// closeRunning is a variable for tests.
+var closeRunning = cmdQuit
+
 // cmdMSIRemove is what the MSI's Uninstall asks of foxsync before it removes the files: close, take away what starts it
 // and what it wrote beside the programs. Settings and keys stay.
 func cmdMSIRemove(st *state.State, out io.Writer) error {
@@ -64,6 +67,11 @@ func cmdWelcome(ctx context.Context, st *state.State, args []string, out, errw i
 	cfg, err := st.LoadConfig()
 	if err != nil {
 		return err
+	}
+	// a foxsync older than "quit" was not closed by the installer and still runs the old program: close it now, so what
+	// starts next is the installed one
+	if err := closeRunning(st); err != nil {
+		fmt.Fprintln(errw, "the foxsync that ran before did not close:", err)
 	}
 	ensureDesktop(st, errw)
 	msi := ""
