@@ -69,6 +69,7 @@ export const ACTIONS = {
 
   "min_main_version.clear": { area: "updates", label: "Minimum version removed" },
   "min_main_version.set": { area: "updates", label: "Minimum version set" },
+  "privacy.set": { area: "server", label: "Who is responsible for privacy changed" },
   "update_channel.set": { area: "updates", label: "Update channel changed" },
   "update_target.clear": { area: "updates", label: "Update version lock removed" },
   "update_target.rollback": { area: "updates", label: "Rolled back to a version" },

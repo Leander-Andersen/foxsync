@@ -57,6 +57,7 @@ is the index of all sections. It grew by release: a later section wins over an e
 | diagnostics (optional module) | `internal/diag`, `worker/src/diag`, `routes/diag.ts`, `ui/src/views/Diagnostics.tsx`, `views/admin/Diagnostics.tsx` | 101 |
 | health, Repair, how a computer stands | `internal/health`, `worker/src/health.ts`, `ui/src/health.ts`, `views/health.tsx` | 106 |
 | a release for Linux only (no Windows programs) | `worker/src/{target,agent,setupFiles}.ts`, `release.sh --linux-only`, `ui/src/linuxonly.tsx`; `scripts/e2e-linuxonly.sh` | 107 |
+| privacy notice, "I have read it", download of own data; a new table needs a row | `worker/src/{privacy,privacyData}.ts`, `routes/privacy.ts`, `ui/src/views/privacy.tsx`, `internal/{api,localui}/privacy.go`, `cmd/foxsync/privacy.go`; `scripts/e2e-privacy.sh` | 113 |
 | database | `worker/migrations` (applied by the Worker itself) | 15 |
 
 ## Checks

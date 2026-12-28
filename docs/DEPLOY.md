@@ -84,6 +84,8 @@ the Worker decides what they may do.
    `foxsync-public`, self-hosted, destinations on `foxsync.example.org` with paths `/install.sh`, `/install.ps1`, `/doctor.sh`, `/doctor.ps1`, `/policy`,
    `/agent/*` and `/api/*`. Policy: action **Bypass**, include **Everyone**. These are reached by the
    installer and by devices, which authenticate with bearer tokens (devices) or are public signed content.
+   The privacy notice is at `/privacy`, outside `/app/*`, so it needs no sign-in. Only if another Access application
+   covers the whole domain: add the path `/privacy` to application 2.
 4. Save. Open application 1 and copy two values:
    - the **team domain** (Zero Trust, Settings, Custom Pages shows `<team>.cloudflareaccess.com`)
    - the **Application Audience (AUD) tag** of application 1 only

@@ -337,6 +337,8 @@ export async function cleanupAuth(env: Env, now: number): Promise<void> {
     env.DB.prepare("DELETE FROM access_tokens WHERE expires_at <= ?1").bind(now),
     env.DB.prepare("DELETE FROM refresh_tokens WHERE expires_at <= ?1").bind(now),
     env.DB.prepare("DELETE FROM enrollments WHERE expires_at <= ?1").bind(now - DAY),
+    // the address of somebody who never got an account: nothing else would ever delete it (design section 113)
+    env.DB.prepare("DELETE FROM signup_requests WHERE status IN ('pending', 'denied') AND COALESCE(decided_at, created_at) <= ?1").bind(now - 90 * DAY),
   ]);
 }
 

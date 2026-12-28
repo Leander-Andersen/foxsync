@@ -25,6 +25,8 @@ import { register as deviceRoutes } from "./routes/devices";
 import { register as diagRoutes } from "./routes/diag";
 import { register as inviteRoutes } from "./routes/invites";
 import { register as mailRoutes } from "./routes/mail";
+import { register as privacyRoutes } from "./routes/privacy";
+import { PAGE_CSP, page as privacyPage } from "./privacy";
 import type { Add, Params, Route } from "./routes/types";
 import * as T from "./target";
 import * as O from "./overview";
@@ -145,6 +147,7 @@ deviceRoutes(add);
 auditRoutes(add);
 mailRoutes(add);
 inviteRoutes(add);
+privacyRoutes(add);
 diagRoutes(add);
 
 function userCode(body: Record<string, unknown>): string {
@@ -250,6 +253,12 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
   // everything below may touch D1 (only the static install and doctor scripts and the policy do not)
   if (path !== "/install.sh" && path !== "/install.ps1" && path !== "/doctor.sh" && path !== "/doctor.ps1" && path !== "/policy") await ensureSchema(env);
 
+  // the privacy notice: anybody may read it, without a sign-in (design section 113)
+  if (path === "/privacy") {
+    if (req.method !== "GET" && req.method !== "HEAD") throw new HttpError(405, "method_not_allowed");
+    return privacyPage(env);
+  }
+
   const { route: r, p, pathExists } = matchRoute(req.method, path);
   const browser = path.startsWith("/app/api/");
   if (browser) {
@@ -294,7 +303,7 @@ function finish(res: Response, isApi: boolean, pathname = ""): Response {
   out.headers.set("referrer-policy", "no-referrer");
   out.headers.set("x-frame-options", "DENY");
   const isApp = (pathname === "/app" || pathname.startsWith("/app/")) && !pathname.startsWith("/app/api/");
-  out.headers.set("content-security-policy", isApp ? APP_CSP : PLAIN_CSP);
+  out.headers.set("content-security-policy", isApp ? APP_CSP : pathname === "/privacy" && out.status === 200 ? PAGE_CSP : PLAIN_CSP);
   if (isApi && !out.headers.has("cache-control")) out.headers.set("cache-control", "no-store");
   return out;
 }

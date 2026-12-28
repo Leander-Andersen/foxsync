@@ -162,6 +162,28 @@ export interface Backend {
   /** account-wide sync settings (push / check intervals, pause), the same values in both modes */
   settings(): Promise<SyncSettings>;
   setSettings(patch: Record<string, unknown>): Promise<SyncSettings>;
+  /** the privacy notice (design section 113): the current version and the one this account says it has read */
+  privacy(): Promise<PrivacyState>;
+  privacySeen(version: number): Promise<PrivacyState>;
+  /** everything the server holds about the account, as a file */
+  exportData(): Promise<Blob>;
+  /** who is responsible for the server (administrators, website) */
+  privacyAdmin(): Promise<PrivacyWho>;
+  setPrivacyAdmin(who: PrivacyWho): Promise<PrivacyWho>;
+}
+
+export interface PrivacyState {
+  version: number;
+  seen: number | null;
+  seen_at?: number | null;
+  url: string;
+}
+export interface PrivacyWho {
+  name: string;
+  contact: string;
+  address: string;
+  country: string;
+  set: boolean;
 }
 
 export interface ConnectInfo {
@@ -345,6 +367,15 @@ export function makeRemote(): RemoteBackend {
       return (await http<{ sync_requested_at: number }>("POST", "api/sync-request")).sync_requested_at;
     },
     settings: () => get<SyncSettings>("api/settings"),
+    privacy: () => get<PrivacyState>("api/privacy"),
+    privacySeen: (version) => http<PrivacyState>("POST", "api/privacy/seen", { version }),
+    async exportData() {
+      const r = await fetch("api/export", { credentials: "same-origin", cache: "no-store" });
+      if (!r.ok) throw new Error("The server did not make the file. Try again.");
+      return r.blob();
+    },
+    privacyAdmin: () => get<PrivacyWho>("api/admin/privacy"),
+    setPrivacyAdmin: (w) => http<PrivacyWho>("PUT", "api/admin/privacy", { name: w.name, contact: w.contact, address: w.address, country: w.country }),
     setSettings: (patch) => http<SyncSettings>("PUT", "api/settings", patch),
   };
 }
@@ -371,6 +402,15 @@ export function makeLocal(): LocalBackend {
       const [r, k, st] = await Promise.all([g<{ remote: Overview; local?: LocalMapping[] | null; keys?: KeyReport | null; checked_at?: number; last_sync_at?: number }>("overview"), g<KeyReport>("keys").catch(() => null), g<LocalStatus>("status").catch(() => null)]);
       return { ...r.remote, paused: !!st?.paused, account_paused: !!st?.account_paused, device_id: st?.device_id, notices: st?.notices ?? [], enrollments: [], local: r.local ?? [], keys: k ?? r.keys ?? null, checked_at: r.checked_at, last_sync_at: r.last_sync_at };
     },
+    privacy: () => g<PrivacyState>("privacy"),
+    privacySeen: (version) => p<PrivacyState>("privacy/seen", { version }),
+    async exportData() {
+      const r = await fetch("/local-api/export", { headers: { authorization: "Bearer " + token() }, cache: "no-store", credentials: "same-origin" });
+      if (!r.ok) throw new Error("The server did not make the file. Try again.");
+      return r.blob();
+    },
+    privacyAdmin: () => Promise.reject(new Error("This is set on the website of your server.")),
+    setPrivacyAdmin: () => Promise.reject(new Error("This is set on the website of your server.")),
     settings: () => g<SyncSettings>("settings"),
     setSettings: (patch) => {
       // the local API takes numbers and booleans as they are and resets as a list (JSON null means "not mentioned" there)

@@ -17,6 +17,7 @@ import { Invites } from "./Invites";
 import { Mail } from "./Mail";
 import { BlockSetup } from "./SettingsKey";
 import { Signups } from "./Signups";
+import { PrivacyAdmin, PrivacyTodo } from "../privacy";
 import { Default } from "./backup/Default";
 import { Groups } from "./backup/Groups";
 import { Profiles } from "./backup/Profiles";
@@ -62,6 +63,7 @@ const MENU: { heading: string; items: Item[] }[] = [
     heading: "Server",
     items: [
       { page: "mail", label: "Mail" },
+      { page: "privacy", label: "Privacy" },
       { page: "audit", label: "Audit log" },
       { page: "diagnostics", label: "Diagnostics" },
     ],
@@ -89,6 +91,7 @@ export function Admin({ parts }: { parts: string[] }) {
       {/* the deletions belong to Accounts */}
       <AdminNav page={page === "deletions" ? "accounts" : page} />
       <div class="admin-page">
+        <PrivacyTodo key={page} page={page} />
         <View page={page} id={parts[2]} sub={parts[3]} />
       </div>
     </div>
@@ -174,6 +177,8 @@ function View({ page, id, sub }: { page: string; id: string | undefined; sub: st
       return <Groups />;
     case "backup/default":
       return <Default />;
+    case "privacy":
+      return <PrivacyAdmin />;
     case "mail":
       return <Mail />;
     case "audit":
