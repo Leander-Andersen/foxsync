@@ -1,3 +1,4 @@
+import { Fragment } from "preact";
 import { useState } from "preact/hooks";
 import { STALE_DAYS, awaitingCode, liveDevices, maybeOnlyKey, missingKeys } from "../derive";
 import { fingerprintMatches } from "../fingerprint";
@@ -199,7 +200,8 @@ export function Devices() {
                 {live.map((d) => {
                   const stale = !!d.last_seen_at && now - d.last_seen_at > STALE_DAYS * 86_400_000;
                   return (
-                    <tr key={d.id} class="clickable" data-testid="device-row">
+                    <Fragment key={d.id}>
+                    <tr class="clickable" data-testid="device-row">
                       <td data-label="Computer">
                         <a class="stretch" href={`#/devices/${encodeURIComponent(d.id)}`} title="Show this computer">
                           <strong>{d.name}</strong>
@@ -213,7 +215,6 @@ export function Devices() {
                         <div class="muted small">added <Time ms={d.created_at} /></div>
                         {twinMark(ov, d) && <div class="muted small">code <code data-testid="device-fingerprint">{twinMark(ov, d)}</code></div>}
                         <WaitingCode d={d} codes={keys.data?.codes} self={d.id === st.data?.device_id} />
-                        <ComputerProblems d={d} now={now} />
                       </td>
                       <td data-label="Last seen">
                         <Time ms={d.last_seen_at} />
@@ -272,6 +273,14 @@ export function Devices() {
                         <IconChevron class="chev" />
                       </td>
                     </tr>
+                    {computerState(d, now).problems.length > 0 && (
+                      <tr class="cont why">
+                        <td colSpan={8}>
+                          <ComputerProblems d={d} now={now} />
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
                   );
                 })}
               </tbody>

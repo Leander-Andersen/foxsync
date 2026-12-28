@@ -218,7 +218,7 @@ func Check(env Env) Report {
 
 type adder func(code, why string, since int64, text, fix, action string)
 
-const antivirusAdvice = "Do not just allow it: tell your administrator."
+const antivirusAdvice = "If your security program warned about foxsync, tell your administrator before allowing it."
 
 // checkPrograms: the program files are there and, on Windows, both of one version.
 func checkPrograms(env *Env, add adder) {
@@ -238,8 +238,11 @@ func checkPrograms(env *Env, add adder) {
 		}
 	}
 	if len(missing) > 0 {
-		add(ProgramMissing, "", 0, fmt.Sprintf("%s is gone. An antivirus program probably removed it.", strings.Join(missing, " and ")),
-			antivirusAdvice+" Repair puts it back.", ActRepair)
+		text := "The program file %s is missing. An antivirus program probably removed it."
+		if len(missing) > 1 {
+			text = "The program files %s are missing. An antivirus program probably removed them."
+		}
+		add(ProgramMissing, "", 0, fmt.Sprintf(text, strings.Join(missing, " and ")), antivirusAdvice+" Repair puts it back.", ActRepair)
 		return
 	}
 	if len(files) == 2 {

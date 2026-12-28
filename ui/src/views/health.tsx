@@ -160,7 +160,7 @@ export function HealthSettings() {
       </header>
       <div class="card pad">
         <HealthLine health={health} />
-        {!repairInLine && (
+        {(health.data || health.error) && !repairInLine && (
           <>
             <p class="small muted">Puts the program files, the start at sign-in and the background sync back.</p>
             <RepairButton reload={health.reload} />

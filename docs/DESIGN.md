@@ -112,3 +112,4 @@ free number, its own file and a line here.
 - 101: [Diagnostics](design/101-diagnostics.md)
 - 102: [Installers](design/102-installers.md)
 - 105: [Setting up and looking after your computers](design/105-setup-and-computers.md)
+- 106: [Health: what a computer says about its own state](design/106-health.md)
