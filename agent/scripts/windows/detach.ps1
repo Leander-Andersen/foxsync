@@ -3,7 +3,7 @@ Runs a script as a one-off scheduled task of the current user, so that it goes o
   detach.ps1 -Name tools -Script .\install-tools.ps1     start; output goes to C:\foxsync-test\logs\tools.log
   detach.ps1 -Name tools -Wait                           wait for the end, print the log tail, remove the task
 #>
-param([Parameter(Mandatory)][string]$Name, [string]$Script, [string]$Arguments = '', [switch]$Wait, [int]$Tail = 40, [int]$TimeoutSec = 540)
+param([Parameter(Mandatory)][string]$Name, [string]$Script, [string]$Arguments = '', [switch]$Wait, [int]$Tail = 40, [int]$TimeoutSec = 540, [int]$Hours = 1)
 $ErrorActionPreference = 'Stop'
 $logs = 'C:\foxsync-test\logs'
 New-Item -ItemType Directory -Force $logs | Out-Null
@@ -17,7 +17,7 @@ if ($Script) {
     $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($inner))
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc" -WorkingDirectory $env:USERPROFILE
     $who = New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\$env:USERNAME" -LogonType S4U -RunLevel Highest
-    $set = New-ScheduledTaskSettingsSet -Priority 4 -ExecutionTimeLimit (New-TimeSpan -Hours 1)
+    $set = New-ScheduledTaskSettingsSet -Priority 4 -ExecutionTimeLimit (New-TimeSpan -Hours $Hours)
     Register-ScheduledTask -TaskName $task -Action $action -Principal $who -Settings $set -Force | Out-Null
     Start-ScheduledTask -TaskName $task
     Write-Host "started $task, log $log"
