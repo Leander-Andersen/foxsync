@@ -309,6 +309,7 @@ const CASES: Record<string, Case[]> = {
   [`PUT ${A}/update-channel`]: [channel],
   [`PUT /api/admin/update-channel`]: [channel],
   [`PUT ${A}/privacy`]: [async () => ({ path: "privacy", json: { name: "Alice", contact: "privacy@example.org" } })],
+  [`PUT ${A}/costs/prices`]: [async () => ({ path: "costs/prices", json: { prices: { requests: 0.5 }, currency: { code: "NOK", rate: 10 } } })],
   [`PUT ${A}/self-delete`]: [async () => ({ path: "self-delete", json: { allowed: false } })],
   [`PUT /api/admin/self-delete`]: [async () => ({ path: "self-delete", json: { allowed: false } })],
   [`PUT ${A}/min-main-version`]: [

@@ -7,6 +7,7 @@ import { Accounts } from "./Accounts";
 import { Admins } from "./Admins";
 import { Audit } from "./Audit";
 import { Codes } from "./Codes";
+import { CostDetails, CostsPage } from "./Costs";
 import { Deletions } from "./Deletion";
 import { DeviceDetail } from "./DeviceDetail";
 import { DeviceRefused } from "./DeviceRefused";
@@ -65,6 +66,7 @@ const MENU: { heading: string; items: Item[] }[] = [
       { page: "mail", label: "Mail" },
       { page: "privacy", label: "Privacy" },
       { page: "audit", label: "Audit log" },
+      { page: "costs", label: "Costs" },
       { page: "diagnostics", label: "Diagnostics" },
     ],
   },
@@ -183,6 +185,8 @@ function View({ page, id, sub }: { page: string; id: string | undefined; sub: st
       return <Mail />;
     case "audit":
       return <Audit />;
+    case "costs":
+      return id ? <CostDetails key={id} id={id} /> : <CostsPage />;
     default:
       return (
         <Empty title="Nothing here">

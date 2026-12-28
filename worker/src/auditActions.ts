@@ -34,6 +34,7 @@ export const ACTIONS = {
   "invite.resend": { area: "accounts", label: "Invitation sent again" },
   "invite.retry": { area: "accounts", label: "Invitation mail tried again" },
   "invite.withdraw": { area: "accounts", label: "Invitation withdrawn" },
+  "costs.prices": { area: "server", label: "Prices for the Costs page changed" },
   "admin.add": { area: "accounts", label: "Administrator added" },
   "admin.remove": { area: "accounts", label: "Administrator removed" },
   "identity.attach": { area: "accounts", label: "Address added" },

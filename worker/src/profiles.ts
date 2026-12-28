@@ -1,6 +1,7 @@
+import { addUsage, tallyOf, type Tally } from "./meter";
 import { devBypassEnabled } from "./access";
 import type { DeviceCtx } from "./auth";
-import type { CommitResult } from "./do";
+import type { CommitInput, CommitResult, SetHeadResult } from "./do";
 import { requireCommitFloor } from "./target";
 import { checkCommits, checkStorage, countCommit, quotaExceeded } from "./quota";
 import {
@@ -21,6 +22,7 @@ import {
   guardedBatch,
   json,
   parseLayer,
+  type Layer,
   parseUlid,
   readBody,
   readJson,
@@ -40,6 +42,30 @@ export function profileStub(env: Env, pid: string) {
     ns = env.PROFILE_DO;
   }
   return ns.get(ns.idFromName(pid));
+}
+
+/** The same object as the server calls it: what each call used is added to the request's count (meter.ts). */
+export function profileCalls(env: Env, pid: string) {
+  const stub = profileStub(env, pid);
+  // each call is one request to the object; its own count comes back with the answer
+  const counted = async <R extends { usage: Tally }>(call: () => Promise<R>): Promise<Omit<R, "usage">> => {
+    const t = tallyOf(env);
+    const from = Date.now();
+    const { usage, ...res } = await call();
+    if (t) {
+      addUsage(t, usage);
+      t.do_requests++;
+      t.do_ms += Date.now() - from; // the object is billed for the time it is awake: estimated by the time the call took
+      t.calls++;
+    }
+    return res;
+  };
+  return {
+    commit: (input: CommitInput) => counted(async () => await stub.commit(input)) as Promise<CommitResult>,
+    setHead: (profileId: string, layer: Layer, snapshotId: string) => counted(async () => await stub.setHead(profileId, layer, snapshotId)) as Promise<SetHeadResult>,
+    forget: async () => void (await counted(async () => await stub.forget())),
+    purge: async () => void (await counted(async () => await stub.purge())),
+  };
 }
 
 async function requireProfile(env: Env, accountId: string, pid: string, allowDeleted = false): Promise<{ id: string; name: string }> {
@@ -222,7 +248,7 @@ export async function userSetHead(req: Request, env: Env, accountId: string, pid
   const sid = parseUlid(body.snapshot as string, "invalid_snapshot");
   await requireProfile(env, accountId, pid);
   const before = (await env.DB.prepare("SELECT snapshot_id FROM layer_heads WHERE profile_id = ?1 AND layer = ?2").bind(pid, layer).first<{ snapshot_id: string }>())?.snapshot_id ?? null;
-  const r = await profileStub(env, pid).setHead(pid, layer, sid);
+  const r = await profileCalls(env, pid).setHead(pid, layer, sid);
   if (r.status !== "ok") throw new HttpError(404, "unknown_snapshot");
   await auditStmt(env, actorEmail, "profile.set_head", pid, { layer, snapshot: sid, previous: before ?? null }).run();
   return json({ head: r.head });
@@ -452,7 +478,7 @@ export async function commit(req: Request, env: Env, dev: DeviceCtx, pid: string
   if ((await notOwned(env, dev.accountId, [...new Set(blobs as string[])])) > 0) throw new HttpError(422, "blob_not_owned");
   // an upload is a use of the profile's key: remembered after retention has folded the version away (DESIGN section 93)
   await env.DB.prepare("INSERT OR IGNORE INTO key_signs (key_id, device_id) SELECT key_id, ?2 FROM profiles WHERE id = ?1 AND key_id IS NOT NULL").bind(pid, dev.id).run();
-  const res: CommitResult = await profileStub(env, pid).commit({
+  const res: CommitResult = await profileCalls(env, pid).commit({
     profileId: pid,
     layer,
     deviceId: dev.id,

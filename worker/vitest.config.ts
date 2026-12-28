@@ -44,6 +44,8 @@ export default defineConfig({
                   DEV_BYPASS_LOCAL_ONLY: "this-is-a-local-dev-server",
                   // wrangler.toml carries the production AUD; the dev bypass is refused while one is set
                   ACCESS_AUD: "",
+                  // usage counts are written at once: a test waits for what a request started
+                  METER_DELAY_MS: "0",
                   // example.org only: never a real address
                   BOOTSTRAP_ADMINS: "boot@example.org, Boot2@Example.org",
                 },

@@ -1,5 +1,6 @@
 // The module's own database (binding DIAG_DB): the choices per account, the administrator's switch and the events.
 // Nothing of it is in the main database. It creates and upgrades its own tables, only ever adding.
+import { raw } from "../meter";
 import { sha256hex } from "../util";
 
 export const KEEP_MS = 14 * 86_400_000;
@@ -64,13 +65,13 @@ async function upgrade(db: D1Database): Promise<void> {
 export async function diagDB(env: Env): Promise<D1Database | null> {
   const db = env.DIAG_DB;
   if (!db) return null;
-  let p = ready.get(db);
+  let p = ready.get(raw(db));
   if (!p) {
     p = upgrade(db).catch((e) => {
-      ready.delete(db);
+      ready.delete(raw(db));
       throw e;
     });
-    ready.set(db, p);
+    ready.set(raw(db), p);
   }
   await p;
   return db;

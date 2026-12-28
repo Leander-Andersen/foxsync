@@ -87,6 +87,16 @@ export async function putVariants(req: Request, env: Env, dev: DeviceCtx): Promi
     );
   }
   stmts.push(signStmt(env, "device_variants", dev.id));
+  // A computer connected again is a new record here, and what the old one reported would stand for ever (its conflicts
+  // too). The old record is one of the same name that has not been heard from since this one was made. Only reports go:
+  // should that computer still exist, its next report brings them back.
+  stmts.push(
+    env.DB.prepare(
+      `DELETE FROM device_variants WHERE device_id IN
+         (SELECT o.id FROM devices o JOIN devices n ON n.id = ?1
+           WHERE o.account_id = n.account_id AND o.id <> n.id AND o.name = n.name AND COALESCE(o.last_seen_at, o.created_at) < n.created_at)`,
+    ).bind(dev.id),
+  );
   await env.DB.batch(stmts);
   return json({ ok: true, count: accepted });
 }

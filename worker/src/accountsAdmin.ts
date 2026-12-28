@@ -1,4 +1,5 @@
 // Administration of accounts: the list, one account, disable, quota, update channel, identities, merge.
+import { moveUsageStmts } from "./costs";
 import { detachedFromList, runList } from "./accessList";
 import { listWanted } from "./listConnection";
 import { beforeMerge as diagBeforeMerge, mergeAccounts as diagMerge } from "./diag/store";
@@ -332,6 +333,7 @@ export async function mergeAccounts(req: Request, env: Env, actor: UserCtx, targ
         )
         .bind(target, source),
     ),
+    ...moveUsageStmts(env, target, source),
     db.prepare("DELETE FROM accounts WHERE id = ?1").bind(source),
     ...kept.stmts,
     recomputeAccountStmt(env, target), // the target now owns the source's blobs too
