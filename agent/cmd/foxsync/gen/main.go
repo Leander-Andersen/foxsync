@@ -29,6 +29,9 @@ func numeric(version string) (n [4]uint16, err error) {
 		return n, fmt.Errorf("malformed version %q", version)
 	}
 	parts := []string{m[1], m[2], m[3], "0"}
+	if m[4] == "" { // the release is above every b.N of it, so that a repair of an installer never puts one back
+		parts[3] = "65535"
+	}
 	if b := betaForm.FindStringSubmatch(m[4]); b != nil {
 		parts[3] = b[1]
 	}

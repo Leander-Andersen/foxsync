@@ -59,7 +59,7 @@ func TestResource(t *testing.T) {
 		numbers [4]uint16
 	}{
 		{"0.12.0-b.5", [4]uint16{0, 12, 0, 5}},
-		{"0.12.0", [4]uint16{0, 12, 0, 0}},
+		{"0.12.0", [4]uint16{0, 12, 0, 65535}}, // above every b.N of it
 		{"10.200.3000-b.40000", [4]uint16{10, 200, 3000, 40000}},
 	} {
 		n, err := numeric(c.version)
