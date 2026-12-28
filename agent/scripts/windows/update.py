@@ -16,30 +16,9 @@ _spec = importlib.util.spec_from_file_location("lifecycle", os.path.join(os.path
 L = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(L)
 check, note = L.check, L.note
+defender, found, CLOUD_RULE = L.defender, L.found, L.CLOUD_RULE
 OLD, NEW = sys.argv[1], sys.argv[2]
 WATCH = 300   # seconds after the update; the detection this test exists for came within 30
-
-
-def defender():
-    rc, out = L.ps("$s = Get-MpComputerStatus; $p = Get-MpPreference; @{ on = ($s.AMServiceEnabled -and $s.RealTimeProtectionEnabled "
-                   "-and $s.BehaviorMonitorEnabled); mode = [string]$s.AMRunningMode; signatures = $s.AntivirusSignatureVersion; "
-                   "cloud = $p.MAPSReporting; exclusions = @(@($p.ExclusionPath) + @($p.ExclusionProcess) + @($p.ExclusionExtension) "
-                   "| Where-Object { $_ }) } | ConvertTo-Json -Compress")
-    return json.loads(out)
-
-
-FINDINGS = "1006,1007,1008,1015,1016,1017,1018,1019,1116,1117,1118,1119"
-CLOUD_RULE = "2010"   # the cloud judged something new on this computer and sent a rule for it
-
-
-def found(since, ids=FINDINGS):
-    """What Defender detected or did since then, from its event log."""
-    rc, out = L.ps("Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; "
-                   "StartTime = [DateTimeOffset]::FromUnixTimeSeconds(%d).LocalDateTime; "
-                   "Id = %s } -ErrorAction SilentlyContinue | "
-                   "Sort-Object TimeCreated | ForEach-Object { '{0} {1} {2}' -f $_.TimeCreated.ToUniversalTime().ToString('HH:mm:ss'), "
-                   "$_.Id, ($_.Message -replace '\\s+', ' ') }" % (since, ids))
-    return [l for l in out.splitlines() if l.strip()]
 
 
 def source(name, commit):

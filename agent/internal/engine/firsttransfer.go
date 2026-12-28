@@ -10,6 +10,7 @@ import (
 
 	"foxsync/internal/merge"
 	"foxsync/internal/places"
+	"foxsync/internal/policy"
 	"foxsync/internal/snapshot"
 	"foxsync/internal/state"
 )
@@ -72,6 +73,15 @@ func (e *Engine) layersLackingBase(ctx context.Context, m state.Mapping, maxAge 
 		}
 	}
 	return out, nil
+}
+
+// OnlyOwnPartMissing: a Chromium profile that has synced its shared part and only never the browser's own one.
+func (e *Engine) OnlyOwnPartMissing(m state.Mapping) bool {
+	if !isChromium(m) {
+		return false
+	}
+	base, err := e.St.Base(m.Key(), policy.Common)
+	return err == nil && base != ""
 }
 
 // SetFirstTransfer records the intent on a linked profile (a stuck link from before the intent existed gets "merge").

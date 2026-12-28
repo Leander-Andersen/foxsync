@@ -63,7 +63,7 @@ export async function adoptToken(): Promise<void> {
   if (!m) return;
   const code = m[1]!;
   // `&go=/devices` opens that page (the tray's "Share key with ..." entry)
-  const go = /[#&]go=(\/[A-Za-z0-9/_-]*)/.exec(location.hash);
+  const go = /[#&]go=(\/[A-Za-z0-9/_?=.:-]*)/.exec(location.hash);
   history.replaceState(null, "", location.pathname + location.search + "#" + (go ? go[1] : "/"));
   let tok = "";
   try {
@@ -138,6 +138,8 @@ export async function http<T>(method: string, url: string, body?: unknown, auth 
     /* not JSON (e.g. an Access login page) */
   }
   if (!res.ok) {
+    // the computer-wide program only installs: its page goes to the question that does
+    if (data?.error?.code === "not_installed") location.hash = "#/connect-to";
     if (data?.error?.message) throw new ApiError(data.error.code ?? "error", data.error.message, res.status);
     const code = typeof data?.error === "string" ? data.error : "error";
     throw new ApiError(code, friendlyError(res.status, code, data ?? undefined), res.status, data ?? undefined);
@@ -161,6 +163,20 @@ export interface Backend {
   setSettings(patch: Record<string, unknown>): Promise<SyncSettings>;
 }
 
+export interface ConnectInfo {
+  /** host is the address an administrator set */
+  admin?: boolean;
+  /** the end of host that says whose it is */
+  domain?: string;
+  /** host has parts in another alphabet (xn--) */
+  punycode?: boolean;
+  /** why Connect repairs the person's own foxsync */
+  repair?: string;
+  state: "ask" | "same" | "other" | "policy" | "bad";
+  host?: string;
+  current?: string;
+  install: boolean;
+}
 export interface UninstallResult {
   done: string[];
   notes: string[];
@@ -216,6 +232,8 @@ export interface LocalBackend extends Backend {
   log(): Promise<string[]>;
   // profile management (every action also exists in the CLI, see DESIGN section 20)
   profileRoots(): Promise<Record<Family, string[]>>;
+  /** Browsers installed in a way foxsync cannot read. */
+  unreadableBrowsers(): Promise<{ browser: string; why: string }[]>;
   createProfile(family: string, name: string, root?: string, onProgress?: (j: JobState) => void): Promise<NewProfileResult>;
   copyProfile(logicalId: string, family: string, name: string, root?: string, onProgress?: (j: JobState) => void): Promise<NewProfileResult>;
   deleteProfile(path: string, confirm: string, onProgress?: (j: JobState) => void, alsoServer?: boolean): Promise<DeleteProfileResult>;
@@ -252,6 +270,10 @@ export interface LocalBackend extends Backend {
   /** trust the key the server offered whose check code was typed (the code the sharing computer shows) */
   confirmKey(code: string): Promise<{ confirmed: string[] }>;
   setupFinish(): Promise<void>;
+  /** what the page of a foxsync:// link shows; asking changes and contacts nothing */
+  connectInfo(server: string, bad: boolean): Promise<ConnectInfo>;
+  /** where foxsync is installed for everybody only: install it for this person from the confirmed server */
+  connectInstall(server: string, onProgress?: (j: JobState) => void): Promise<void>;
   /** same as `foxsync install-service`: installs the automatic background service and starts it */
   enableBackgroundSync(): Promise<void>;
   setupRemoteProfiles(): Promise<{ id: string; name: string; family?: string; browser?: string }[]>;
@@ -357,6 +379,7 @@ export function makeLocal(): LocalBackend {
       return job<SyncSettings>("settings", body);
     },
     profileRoots: () => g<Record<Family, string[]>>("profile-roots"),
+    unreadableBrowsers: () => g<{ browser: string; why: string }[]>("unreadable-browsers"),
     createProfile: (family, name, root, onProgress) => job<NewProfileResult>("profiles/create", { family, name, root: root ?? "" }, onProgress),
     copyProfile: (logicalId, family, name, root, onProgress) => job<NewProfileResult>("profiles/copy", { logical_id: logicalId, family, name, root: root ?? "" }, onProgress),
     deleteProfile: (path, confirm, onProgress, alsoServer) => job<DeleteProfileResult>("profiles/delete", { path, confirm, also_server: !!alsoServer }, onProgress),
@@ -450,6 +473,10 @@ export function makeLocal(): LocalBackend {
     confirmKey: (code) => p<{ confirmed: string[] }>("keys/confirm", { code }),
     async setupFinish() {
       await p("setup/finish", {});
+    },
+    connectInfo: (server, bad) => g<ConnectInfo>("connect-to?server=" + encodeURIComponent(server) + (bad ? "&bad=1" : "")),
+    async connectInstall(server, onProgress) {
+      await job("connect-to/install", { server }, onProgress);
     },
     async enableBackgroundSync() {
       await p("service/enable", {});

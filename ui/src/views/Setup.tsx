@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { ENROLL_CODE_MINUTES, familyName } from "../format";
+import { CHROMIUM_NOT_YET, ENROLL_CODE_MINUTES, familyName, isChromiumBrowser } from "../format";
 import { local, useAsync } from "../store";
 import { enqueueAdd, useQueue } from "../queue";
 import type { Family, LocalProfile, SetupItem, SetupItemResult, SetupState } from "../types";
-import { FAMILIES, familiesOf } from "../types";
+import { FAMILIES, familiesOf, SINGLE_PROFILE } from "../types";
 import { Banner, Chip, CopyButton, ErrorBox, HoldButton, IconCheck, IconFox, Loading, Pill, ProgressLines, Spinner, useAction } from "../ui";
 import { DiagGate } from "./Diagnostics";
 import { KeyOfferForm } from "./KeyConfirm";
@@ -93,6 +93,8 @@ export function Setup({ onFinished }: { onFinished: () => void }) {
   }
   // asked once, when the computer is connected and unlocked, before the profiles (DESIGN section 101)
   body = <DiagGate on={stage === "profiles" || stage === "done"}>{body}</DiagGate>;
+  // which server this is, on every step until the computer is set up (the first step is where it is typed)
+  const serverHost = stage === "server" || stage === "done" ? "" : hostOf(st.onboarding.server || st.server);
   return (
     <div class="wizard">
       <div class="wizard-head">
@@ -109,11 +111,24 @@ export function Setup({ onFinished }: { onFinished: () => void }) {
           </li>
         ))}
       </ol>
+      {serverHost && (
+        <p class="small muted wrapany" data-testid="setup-server">
+          Server: <strong class="mono">{serverHost}</strong>
+        </p>
+      )}
       <div class="card pad stack wizard-body" data-step={stage || "done"}>
         {body}
       </div>
     </div>
   );
+}
+
+function hostOf(address: string): string {
+  try {
+    return new URL(address).host;
+  } catch {
+    return address;
+  }
 }
 
 // ---- 1. connect ----
@@ -134,18 +149,22 @@ function ServerStep({ st, reload, onBack }: { st: SetupState; reload: () => Prom
   return (
     <>
       <h2>Where is your foxsync server?</h2>
-      <p>Enter the address you were given, for example <code>https://foxsync.example.com</code>.</p>
+      {!st.server_fixed && (
+        <p>Enter the address you were given, for example <code>https://foxsync.example.com</code>.</p>
+      )}
       <label class="field">
         Server address
         <input
           class="input mono"
           value={server}
+          disabled={st.server_fixed}
           autofocus
           spellcheck={false}
           placeholder="https://foxsync.example.com"
           onInput={(e) => setServer((e.target as HTMLInputElement).value)}
           onKeyDown={(e) => e.key === "Enter" && server.trim() && !a.busy && go()}
         />
+        {st.server_fixed && <span class="small muted" data-testid="server-fixed">Set by your administrator</span>}
       </label>
       {a.error && <ErrorBox error={a.error} what="Could not use that address" />}
       {!onBack && ob.state === "error" && <Banner level="bad" title={ob.message ?? "Could not reach the server."} />}
@@ -586,7 +605,8 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
       if (lp.data.some((p) => p.logical_id === r.id)) continue;
       const fams = familiesOf(r).filter((f) => found.includes(f));
       // a profile of its own is chosen beforehand: Start works at once and nothing here is replaced
-      const own = fams.find((f) => f === r.browser) ?? fams[0];
+      const adds = fams.filter((f) => !SINGLE_PROFILE.includes(f));
+      const own = adds.find((f) => f === r.browser) ?? adds[0];
       c[r.id] = own ? "add:" + own : "no";
     }
     setChoice(c);
@@ -672,7 +692,7 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
                       `What ${familyName(r.p.family)} has now is saved as a backup first. Close ${familyName(r.p.family)} first.`,
                     ),
                   )}
-                  {fams.map((f) => opt("add:" + f, `Add it as a separate ${familyName(f)} profile`))}
+                  {fams.filter((f) => !SINGLE_PROFILE.includes(f)).map((f) => opt("add:" + f, `Add it as a separate ${familyName(f)} profile`))}
                   {opt("no", "Not on this computer")}
                 </fieldset>
               );
@@ -686,6 +706,7 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
           {twice && <Banner level="warn" title="One browser profile can take only one synced profile" />}
         </>
       )}
+      {found.some(isChromiumBrowser) && <p class="muted small" data-testid="chromium-not-yet">{CHROMIUM_NOT_YET}</p>}
       {(remoteList.length === 0 || own.length > 0) && (
         <p>
           {remoteList.length > 0
@@ -695,7 +716,7 @@ function ProfilesStep({ reload, onStarted, onSkip }: { reload: () => Promise<voi
       )}
       {rows.length === 0 && remoteList.length === 0 ? (
         <Banner level="info" title="No browser profiles found">
-          foxsync looked for Firefox (including Flatpak and Snap), Waterfox, Chromium, Chrome, Brave, Vivaldi and Edge. Start the browser once so it creates a profile, then look again.
+          foxsync looked for Firefox (including Flatpak and Snap), Waterfox, Chromium, Chrome, Brave, Vivaldi, Edge, Opera and Opera GX. Start the browser once so it creates a profile, then look again.
           <p style="margin-top:8px">
             <button class="btn" onClick={() => (setRows(null), setChoice(null), lp.reload())}>
               Look again

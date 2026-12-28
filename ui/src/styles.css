@@ -251,8 +251,9 @@ label.field > .input { margin-top: var(--s1); font-weight: 400; }
 .statusline .more { margin-top: var(--s1); }
 
 .empty { text-align: center; padding: 36px 18px; color: var(--muted); }
-.empty h3 { color: var(--text); margin-bottom: 6px; }
-.empty p { max-width: 52ch; margin-inline: auto; }
+/* two classes: a page that zeroes the margins of its paragraphs must not move these out of the middle */
+.empty.card h3 { color: var(--text); margin-bottom: 6px; }
+.empty.card p { max-width: 52ch; margin-inline: auto; }
 .spin { width: 18px; height: 18px; border: 2.5px solid var(--border-strong); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; display: inline-block; vertical-align: -3px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } * { scroll-behavior: auto !important; } }

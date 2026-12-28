@@ -43,6 +43,7 @@ function adminWrites(): string[] {
 const EXEMPT: Record<string, string> = {
   [`POST ${A}/retention/preview`]: "writes nothing",
   [`POST ${A}/invites/check`]: "writes nothing",
+  [`POST ${A}/access-list/discover`]: "writes nothing",
   [`POST ${A}/invites/run`]: "only moves on the invitations, list changes and mails already asked for; the cron does the same",
   [`POST ${A}/deletions/:id/run`]: "only moves on a deletion that was asked for with the check; the cron does the same",
   [`POST ${A}/backup/preview`]: "writes nothing",
@@ -129,7 +130,25 @@ const waiting = async () => {
   return (await jsonOf(r)).change_id as string;
 };
 
+/** Connecting on the page needs a server without the three secrets, and a Cloudflare that has lists. */
+const PAGE = (): TestEnv => new Proxy(E(), { get: (t, p) => (typeof p === "string" && p.startsWith("CF_") ? undefined : Reflect.get(t, p)) });
+const lists = (async (input: RequestInfo | URL) => {
+  const url = String(input);
+  if (url.includes("/tokens/verify")) return Response.json({ success: true, result: { status: "active" } });
+  if (url.includes("/items")) return Response.json({ success: true, result: [], result_info: { total_count: 0 } });
+  return Response.json({ success: true, result: { id: LIST, name: "l", type: "EMAIL" } });
+}) as typeof fetch;
+const connectIt: Case = async () => {
+  setListFetchForTests(lists);
+  return { path: "access-list/connect", json: { token: TOKEN, account_id: ACCOUNT, list_id: LIST }, env: PAGE() };
+};
+const connected = async () => {
+  const c = await connectIt();
+  expect((await call(`${A}/${c.path}`, { method: "POST", as: ADMIN, json: c.json }, c.env)).status).toBe(200);
+};
+
 interface Req {
+  env?: TestEnv;
   path: string;
   json?: unknown;
 }
@@ -218,6 +237,19 @@ const CASES: Record<string, Case[]> = {
   ],
   [`POST ${A}/invites/retry`]: [async () => ({ path: "invites/retry", json: {} })],
   [`DELETE ${A}/invites/:email`]: [async () => ({ path: `invites/${encodeURIComponent(await invited())}` })],
+  [`POST ${A}/access-list/connect`]: [connectIt],
+  [`DELETE ${A}/access-list/connection`]: [
+    async () => {
+      await connected();
+      return { path: "access-list/connection", env: PAGE() };
+    },
+  ],
+  [`DELETE ${A}/access-list/former/:id`]: [
+    async () => {
+      await q("INSERT OR IGNORE INTO access_list_parked (list_id, email, parked_at) VALUES ('', ?1, ?2)", freshEmail("parked"), Date.now()).run();
+      return { path: "access-list/former/unknown" };
+    },
+  ],
   [`POST ${A}/access-list/add`]: [async () => ({ path: "access-list/add", json: { emails: [await invited()] } })],
   [`POST ${A}/access-list/remove`]: [
     async () => {
@@ -379,12 +411,13 @@ describe("administrator writes", () => {
         const rights = () => q("INSERT OR IGNORE INTO admins (email, added_by, added_at) VALUES (?1, 'x', 1)", email).run();
         await rights();
 
-        const good = await send(route, await make(), { email, dev }, E());
+        const first = await make();
+        const good = await send(route, first, { email, dev }, first.env ?? E());
         expect(good.status, await good.clone().text()).toBeLessThan(300);
 
         const req = await make();
         const before = await database();
-        const trap = beforeWrite(E(), () => q("DELETE FROM admins WHERE email = ?1", email).run());
+        const trap = beforeWrite(req.env ?? E(), () => q("DELETE FROM admins WHERE email = ?1", email).run());
         const r = await send(route, req, { email, dev }, trap.env);
         expect({ fired: trap.fired(), status: r.status, body: await r.text() }).toEqual({ fired: true, status: 403, body: expect.stringContaining("forbidden") });
         expect(await database()).toBe(before);

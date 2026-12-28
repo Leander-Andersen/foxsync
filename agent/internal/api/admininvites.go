@@ -30,6 +30,13 @@ type InvitePage struct {
 		Configured bool   `json:"configured"`
 		Pending    int    `json:"pending"`
 		LastError  string `json:"last_error"`
+		// "secrets" or "page"; empty: not connected, or a server that does not say
+		Source    string `json:"source"`
+		Name      string `json:"name"`
+		Used      *int   `json:"used"`
+		Max       int    `json:"max"`
+		ExpiresAt int64  `json:"token_expires_at"`
+		Locked    string `json:"locked"`
 	} `json:"list"`
 }
 

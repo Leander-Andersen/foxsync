@@ -32,7 +32,7 @@ func ValidULID(s string) bool   { return ulidRE.MatchString(s) }
 func ValidBlobID(s string) bool { return hex64RE.MatchString(s) }
 
 // Layers known to the server.
-var Layers = []string{"common", "firefox", "waterfox", "chromium", "chrome", "brave", "vivaldi", "edge"}
+var Layers = []string{"common", "firefox", "waterfox", "chromium", "chrome", "brave", "vivaldi", "edge", "opera", "operagx"}
 
 var confirmRE = regexp.MustCompile(`^\d{1,15}\.(\d{1,15}|\*)$`)
 
@@ -75,6 +75,9 @@ func (e *APIError) Error() string {
 		return fmt.Sprintf("the server refused the snapshot: a blob it references is not stored for this account (%d %s)", e.Status, e.Code)
 	case "account_has_no_key":
 		return "this account has no encryption key yet (409 account_has_no_key)"
+	}
+	if e.Code == "invalid_layer" || e.Code == "invalid_family" {
+		return "The server does not know this browser yet. It syncs once the server has been updated."
 	}
 	return fmt.Sprintf("server returned %d %s", e.Status, e.Code)
 }
@@ -626,7 +629,7 @@ func (p Profile) FamilyOf() string {
 	if p.Family == "chromium" {
 		return "chromium"
 	}
-	for _, b := range []string{"chromium", "chrome", "brave", "vivaldi", "edge"} {
+	for _, b := range Layers[3:] {
 		if h := p.Heads[b]; h != nil && *h != "" {
 			return "chromium"
 		}
@@ -902,6 +905,19 @@ func (c *Client) PutVariants(ctx context.Context, v []VariantReport) error {
 		v = []VariantReport{}
 	}
 	_, err := c.jsonCall(ctx, "PUT", "/api/devices/me/variants", v, nil, 200)
+	var ae *APIError
+	if errors.As(err, &ae) && ae.Code == "invalid_family" {
+		// an older server refuses the whole report for a browser it does not know: report the others
+		old := []VariantReport{}
+		for _, r := range v {
+			if r.Family != "opera" && r.Family != "operagx" && (r.Guard == nil || (r.Guard.OpenedBy != "opera" && r.Guard.OpenedBy != "operagx")) {
+				old = append(old, r)
+			}
+		}
+		if len(old) < len(v) {
+			_, err = c.jsonCall(ctx, "PUT", "/api/devices/me/variants", old, nil, 200)
+		}
+	}
 	return err
 }
 
@@ -1031,4 +1047,47 @@ func (c *Client) PutSettings(ctx context.Context, patch map[string]any) error {
 func (c *Client) PostSynced(ctx context.Context, atMS int64) error {
 	_, err := c.jsonCall(ctx, "POST", "/api/devices/me/synced", map[string]int64{"at": atMS}, nil, 200)
 	return err
+}
+
+// InstallerFile is one file a browser can download (DESIGN section 102.6).
+type InstallerFile struct {
+	Name        string `json:"name"`
+	Size        int64  `json:"size"`
+	SHA256      string `json:"sha256"`
+	ProductCode string `json:"product_code,omitempty"`
+}
+
+// Installers is /agent/setup/info.json: the version on offer and its files by route name.
+type Installers struct {
+	Version string                   `json:"version"`
+	Files   map[string]InstallerFile `json:"files"`
+}
+
+// Installers reads what the server has for download; nil when it has no installers.
+func (c *Client) Installers(ctx context.Context) (*Installers, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", c.endpoint("/agent/setup/info.json"), nil)
+	if err != nil {
+		return nil, err
+	}
+	SetClientHeaders(req)
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == 404 {
+		return nil, nil
+	}
+	if resp.StatusCode != 200 {
+		return nil, parseErr(resp.StatusCode, data)
+	}
+	var out Installers
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, fmt.Errorf("malformed server response: %w", err)
+	}
+	return &out, nil
 }

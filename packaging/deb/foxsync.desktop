@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=foxsync
+GenericName=Browser profile sync
+Comment=Sync your Firefox and Waterfox profiles between computers
+Exec=/usr/bin/foxsync gui
+Icon=foxsync
+Terminal=false
+Categories=Network;
+Keywords=firefox;waterfox;sync;profile;
+StartupNotify=false

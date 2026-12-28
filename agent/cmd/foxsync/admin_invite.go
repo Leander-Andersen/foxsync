@@ -223,6 +223,39 @@ func inviteAfterword(ctx context.Context, e *engine.Engine, out io.Writer, wantM
 	}
 }
 
+// loginListLine is the state of the Cloudflare login list, to read only: it is connected on the website.
+func loginListLine(p *api.InvitePage) string {
+	l := p.List
+	switch {
+	case l.Locked == "secrets_invalid":
+		return "Login list: the Worker secrets are set, but CF_ACCOUNT_ID or CF_LIST_ID is not an id."
+	case l.Locked != "":
+		return "Login list: the stored token cannot be opened. Connect again on the website (Admin, Invitations)."
+	case !l.Configured:
+		return "Login list: not connected. It is connected on the website (Admin, Invitations)."
+	}
+	s := "Login list: connected"
+	if l.Name != "" {
+		s += " to " + textsafe.Clean(l.Name)
+	}
+	switch l.Source {
+	case "secrets":
+		s += " (Worker secrets)"
+	case "page":
+		s += " (on the website)"
+	}
+	if l.Used != nil && l.Max > 0 {
+		s += fmt.Sprintf(", %d of %d places used", *l.Used, l.Max)
+	}
+	if l.ExpiresAt > 0 {
+		s += ", token ends " + time.UnixMilli(l.ExpiresAt).Format("2006-01-02")
+	}
+	if l.LastError != "" {
+		s += ". Last error: " + strings.ReplaceAll(textsafe.Clean(l.LastError), "_", " ")
+	}
+	return s + "."
+}
+
 func cmdAdminInvites(ctx context.Context, e *engine.Engine, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("admin invites", flag.ContinueOnError)
 	state := fs.String("state", "", strings.Join(inviteStates, ", "))
@@ -251,6 +284,7 @@ func cmdAdminInvites(ctx context.Context, e *engine.Engine, args []string, out i
 	}
 	rows := []api.Invite{}
 	total := 0
+	var first *api.InvitePage
 	for {
 		p, err := e.API.AdminInvites(ctx, q)
 		if err != nil {
@@ -258,6 +292,7 @@ func cmdAdminInvites(ctx context.Context, e *engine.Engine, args []string, out i
 		}
 		if len(rows) == 0 {
 			total = p.Total
+			first = p
 		}
 		rows = append(rows, p.Invites...)
 		if !*all || p.NextCursor == "" || p.NextCursor == q.Get("cursor") {
@@ -266,7 +301,7 @@ func cmdAdminInvites(ctx context.Context, e *engine.Engine, args []string, out i
 		q.Set("cursor", p.NextCursor)
 	}
 	if *asJSON {
-		b, err := json.MarshalIndent(map[string]any{"invites": rows, "total": total}, "", "  ")
+		b, err := json.MarshalIndent(map[string]any{"invites": rows, "total": total, "list": first.List}, "", "  ")
 		if err != nil {
 			return err
 		}
@@ -299,5 +334,6 @@ func cmdAdminInvites(ctx context.Context, e *engine.Engine, args []string, out i
 	} else {
 		fmt.Fprintf(out, "%d invitations\n", len(rows))
 	}
+	fmt.Fprintln(out, loginListLine(first))
 	return nil
 }

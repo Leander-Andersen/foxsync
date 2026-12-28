@@ -1,8 +1,8 @@
 import { useState } from "preact/hooks";
-import { familyName } from "../format";
+import { CHROMIUM_NOT_YET, familyName, isChromiumBrowser } from "../format";
 import { local, refresh, toast, useAsync } from "../store";
 import { enqueueAdd } from "../queue";
-import { FAMILIES, type Family, type JobState, LocalProfile, NewProfileResult, ProfileInfo } from "../types";
+import { FAMILIES, SINGLE_PROFILE, type Family, type JobState, LocalProfile, NewProfileResult, ProfileInfo } from "../types";
 import { Banner, ConfirmDialog, Dialog, ErrorBox, ProgressLines, Spinner, useAction } from "../ui";
 
 // Profile management dialogs of the local GUI. Every one of them has a CLI twin (DESIGN section 20):
@@ -102,7 +102,7 @@ export function NewProfileDialog({ onClose }: { onClose: () => void }) {
         <p class="small">
           Creates an empty profile that the browser lists in its profile chooser. The browser fills it the first time you start it. Nothing is synced until you sync it.
         </p>
-        <FamilyChoice value={family} onChange={(f) => (setFamily(f), setRoot(""))} />
+        <FamilyChoice options={FAMILIES.filter((f) => !SINGLE_PROFILE.includes(f))} value={family} onChange={(f) => (setFamily(f), setRoot(""))} />
         <label class="field">
           Name
           <input class="input" value={name} maxLength={100} onInput={(e) => setName((e.target as HTMLInputElement).value)} placeholder="Work" />
@@ -197,6 +197,7 @@ export function AddToBrowserDialog({ p, family, onClose }: { p: ProfileInfo; fam
           Creates a {familyName(family)} profile named "{p.name}" next to your {other} one and syncs both, so they stay together. It does not start the browser. It runs in the background: you can leave
           this dialog and queue more profiles, and the list at the top of the page shows how far each one is.
         </p>
+        {isChromiumBrowser(family) && <p class="small muted" data-testid="chromium-not-yet">{CHROMIUM_NOT_YET}</p>}
         <div class="grid cols-2">
           <div class="card pad">
             <h3>Shared by both browsers</h3>
@@ -244,6 +245,7 @@ export function LinkExistingDialog({ p, onClose }: { p: ProfileInfo; onClose: ()
       }
     >
       <div class="stack">
+        {isChromiumBrowser(free.find((x) => x.path === chosen)?.family ?? "") && <p class="small muted" data-testid="chromium-not-yet">{CHROMIUM_NOT_YET}</p>}
         {lp.loading && <Spinner label="Looking" />}
         {lp.data && free.length === 0 && <p>Every browser profile on this computer is already synced.</p>}
         {free.length > 0 && (

@@ -183,9 +183,9 @@ func OwnedByMe(os.FileInfo) bool { return true }
 // Scheduler or the Run key, not from a terminal), so the background programs leave no window behind.
 func HideConsole() {
 	pids := make([]uint32, 2)
-	n, _, _ := syscall.NewLazyDLL("kernel32.dll").NewProc("GetConsoleProcessList").Call(uintptr(unsafe.Pointer(&pids[0])), 2)
+	n, _, _ := windows.NewLazySystemDLL("kernel32.dll").NewProc("GetConsoleProcessList").Call(uintptr(unsafe.Pointer(&pids[0])), 2)
 	if n == 1 {
-		_, _, _ = syscall.NewLazyDLL("kernel32.dll").NewProc("FreeConsole").Call()
+		_, _, _ = windows.NewLazySystemDLL("kernel32.dll").NewProc("FreeConsole").Call()
 	}
 }
 
@@ -221,4 +221,16 @@ func RequestCloseFile(pid int, lockFile string) error {
 	case <-time.After(3 * time.Second):
 		return nil // still working: the browser is quitting (or waiting on a prompt); the caller polls
 	}
+}
+
+// Elevated reports whether this process runs with administrator rights.
+func Elevated() bool { return windows.GetCurrentProcessToken().IsElevated() }
+
+// StartedAsAdministrator: the person raised this program ("Run as administrator", an administrator's password). Not
+// true where the account has one token only (the built-in Administrator, UAC off), which starts everything this way.
+func StartedAsAdministrator() bool {
+	var kind, n uint32
+	const full = 2 // TokenElevationTypeFull
+	err := windows.GetTokenInformation(windows.GetCurrentProcessToken(), windows.TokenElevationType, (*byte)(unsafe.Pointer(&kind)), 4, &n)
+	return err == nil && kind == full
 }

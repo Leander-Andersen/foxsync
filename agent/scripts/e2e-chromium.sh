@@ -280,4 +280,67 @@ check "status shows both browsers of the profile" bash -c "grep -q chromium $SCR
 $FS open Work --browser chrome --dry-run > $SCR/open.out 2>&1; rc=$?
 check "open for a browser that is not installed or not added says so" test $rc -ne 0
 
+echo "##### 10. the browser is open at the first upload: History is held back, said so, and sent later"
+# FOXSYNC_BRAVE_BIN=<path of a brave binary> runs this part with Brave instead; the suite does not need Brave
+BR=chromium; BRBIN=$CHROMIUM; BRDIR=.config/chromium
+[ -n "${FOXSYNC_BRAVE_BIN:-}" ] && { BR=brave; BRBIN=$FOXSYNC_BRAVE_BIN; BRDIR=.config/BraveSoftware/Brave-Browser; }
+if [ $REAL = 1 ]; then
+  HOMEC=$SCR/machC; HOMED=$SCR/machD; mkdir -p $HOMEC $HOMED
+  UC=$HOMEC/$BRDIR; UD=$HOMED/$BRDIR
+  WEB_PORT=$(python3 -I -c "import socket;s=socket.socket();s.bind(('127.0.0.1',0));print(s.getsockname()[1])")
+  cat > $SCR/web.py <<'PY'
+import http.server, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.send_header('content-type', 'text/html'); self.end_headers(); self.wfile.write(b'<title>page</title>ok')
+    def log_message(self, *a): pass
+http.server.HTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()
+PY
+  python3 -I $SCR/web.py $WEB_PORT & WEB=$!
+  br_start() { HOME=$SCR/chhome XDG_CONFIG_HOME=$SCR/chhome/.config "$BRBIN" --headless=new --no-sandbox --disable-gpu --no-first-run --no-default-browser-check --user-data-dir="$1" "http://127.0.0.1:$WEB_PORT/$2" >$SCR/browser.log 2>&1 & BPID=$!; sleep 10; }
+  # the browser locks History for good once it has written to it, some seconds after the start
+  hist_locked() { python3 -I -c "
+import sqlite3,sys
+try: sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True,timeout=0.1).execute('select count(*) from urls').fetchone()
+except sqlite3.OperationalError as e: sys.exit(0 if 'locked' in str(e) else 1)
+sys.exit(1)" "$1"; }
+  br_stop() { kill -TERM $BPID 2>/dev/null; local i; for i in $(seq 1 40); do kill -0 $BPID 2>/dev/null || return 0; sleep 0.5; done; kill -KILL $BPID; }
+  hist_has() { python3 -I -c "
+import sqlite3,sys
+u=[x for x, in sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True).execute('select url from urls')]
+sys.exit(0 if all(any(x.endswith('/'+w) for x in u) for w in sys.argv[2:]) else 1)" "$@"; }
+  export FOXSYNC_RECOVERY_KEY=$(grep -o 'fsrk1[a-z0-9-]*' $SCR/enrollA.out)
+  enroll_with_approval $HOMEC machine-C > $SCR/enrollC.out 2>&1 || { cat $SCR/enrollC.out; exit 1; }
+  enroll_with_approval $HOMED machine-D > $SCR/enrollD.out 2>&1 || { cat $SCR/enrollD.out; exit 1; }
+  unset FOXSYNC_RECOVERY_KEY
+  br_start $UD warm; br_stop; br_start $UD from-d; sleep 15; br_stop
+  check "D has a history of its own" hist_has $UD/Default/History from-d
+  br_start $UC warm; br_stop
+  br_start $UC from-c; CPID=$BPID      # stays open (a profile used before, opened again)
+  wait_for 40 hist_locked $UC/Default/History || echo "History was never locked"
+  export FOXSYNC_HOME=$HOMEC
+  $FS link $UC/Default --new "Open" > $SCR/linkC.out 2>&1; cat $SCR/linkC.out
+  check "linking says what does not travel yet" grep -q 'not synced yet.*extensions, passwords' $SCR/linkC.out
+  $FS push > $SCR/pushC.out 2>&1; cat $SCR/pushC.out
+  check "the first upload says History has not been sent" grep -q 'not sent yet: History' $SCR/pushC.out
+  $FS status > $SCR/statusC.out 2>&1
+  check "... and so does status, later" grep -q 'not sent yet: History' $SCR/statusC.out
+  LIDC=$(python3 -I -c "import json;print(json.load(open('$HOMEC/.config/foxsync/config.json'))['mappings'][0]['logical_id'])")
+  export FOXSYNC_HOME=$HOMED
+  $FS link $UD/Default --to $LIDC --adopt > $SCR/linkD.out 2>&1; cat $SCR/linkD.out
+  $FS sync > $SCR/syncD.out 2>&1; cat $SCR/syncD.out    # D's history is now the first of this browser on the server
+  export FOXSYNC_HOME=$HOMEC
+  timeout 12 $FS daemon > $SCR/daemonC.log 2>&1
+  check "with its browser still open, C is not told it waits to join" bash -c "! grep -q 'never synced' $SCR/daemonC.log"
+  BPID=$CPID; br_stop
+  $FS sync > $SCR/syncC.out 2>&1; rc=$?; cat $SCR/syncC.out
+  check "once the browser is closed, C's sync has no conflict" test $rc -eq 0
+  check "C has both histories" hist_has $UC/Default/History from-c from-d
+  $FS status > $SCR/statusC2.out 2>&1
+  check "nothing is reported as unsent any more" bash -c "! grep -q 'not sent yet' $SCR/statusC2.out"
+  export FOXSYNC_HOME=$HOMED; $FS sync > $SCR/syncD2.out 2>&1; cat $SCR/syncD2.out
+  check "D received C's history" hist_has $UD/Default/History from-c from-d
+  kill $WEB 2>/dev/null
+fi
+
 finish

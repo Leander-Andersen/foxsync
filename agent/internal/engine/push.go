@@ -288,6 +288,9 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	if l.Target == policy.Common && !isChromium(m) {
 		res.Skipped = append(res.Skipped, e.containerNotice(m)...)
 	}
+	if isChromium(m) && base == "" && len(res.Deferred) > 0 {
+		res.Skipped = append(res.Skipped, notSentNotice(m, res.Deferred))
+	}
 	// remembered per profile and layer: plain `status` and the GUI show it, the daemon logs only changes
 	res.SkippedBefore, _ = e.St.SetSkipped(m.Key(), l.Name, res.Skipped)
 	res.Files, res.Bytes = len(man.Files), man.Size()
@@ -425,7 +428,9 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 		// without one (a lost base), keeping both sides: values only one side has are kept, differing ones become
 		// listed conflicts. The head is never used as the base: that would read everything the local profile lacks as
 		// a deletion and let the local differences win silently.
-		noBaseOK := lostBase
+		// A browser's own part that holds nothing but History merges without a base: a union loses nothing. It happens
+		// to the computer that had its browser open at the first upload, after another one sent its history first.
+		noBaseOK := lostBase || onlyHistory(l, man)
 		if base == "" && remote != "" {
 			own, oerr := e.ownHistory(ctx, remote)
 			if oerr != nil {
@@ -523,6 +528,26 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	return res, nil
 }
 
+// notSentPrefix starts the problem-list line about what has never left this computer, because the browser held it.
+const notSentPrefix = "not sent yet: "
+
+func notSentNotice(m state.Mapping, files []string) string {
+	b := discover.BrowserTitle(m.Family)
+	why := "could not be read"
+	if in, _ := inUse(m.Path); in {
+		why = b + " is open"
+	}
+	return notSentPrefix + strings.Join(files, ", ") + " (" + why + "). Close " + b + " and foxsync sends it."
+}
+
+// isNotice: a line of the problem list that is not about a file that could not be read.
+func isNotice(w string) bool { return isContainerNotice(w) || strings.HasPrefix(w, notSentPrefix) }
+
+func onlyHistory(l layerSpec, man *snapshot.Manifest) bool {
+	_, ok := man.Files["History"]
+	return l.Target != policy.Common && man.Fam == snapshot.FamChromium && ok && len(man.Files) == 1 && len(man.Prefs) == 0
+}
+
 // carryBase fills man with what comes from the base instead of the profile. A push, "use this computer's copy" and
 // the comparison (status --changes, doctor) prepare their manifest with it alike.
 func (e *Engine) carryBase(m state.Mapping, st *snapshot.Staged, l layerSpec, man, baseM *snapshot.Manifest) {
@@ -597,7 +622,7 @@ func SkippedChanges(res []LayerResult) (fresh, recovered []string) {
 			}
 		}
 		for _, w := range r.SkippedBefore {
-			if f := skippedFile(w); !now[f] && !isContainerNotice(f) {
+			if f := skippedFile(w); !now[f] && !isNotice(w) {
 				recovered = append(recovered, f)
 			}
 		}

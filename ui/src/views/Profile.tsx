@@ -420,6 +420,8 @@ function LayersPanel({ p }: { p: ProfileInfo }) {
     chrome: "Chrome only",
     brave: "Brave only",
     vivaldi: "Vivaldi only",
+    opera: "Opera only",
+    operagx: "Opera GX only",
     edge: "Edge only",
   };
   return (
@@ -440,8 +442,8 @@ function LayersPanel({ p }: { p: ProfileInfo }) {
             </tr>
           </thead>
           <tbody>
-            {LAYERS.filter((l) => p.layers[l].head).map((l) => {
-              const li = p.layers[l];
+            {LAYERS.filter((l) => p.layers[l]?.head).map((l) => {
+              const li = p.layers[l]!;
               return (
                 <tr key={l}>
                   <td data-label="Part">
@@ -532,7 +534,7 @@ function RemoteContentNote() {
 
 type CTab = "prefs" | "bookmarks" | "extensions" | "files";
 function Inspector({ p, target, onClear }: { p: ProfileInfo; target: { layer: Layer; snapshot?: string } | null; onClear: () => void }) {
-  const layers = LAYERS.filter((l) => p.layers[l].head);
+  const layers = LAYERS.filter((l) => p.layers[l]?.head);
   const [layer, setLayer] = useState<Layer>(layers[0] ?? "common");
   const [tab, setTab] = useState<CTab>("prefs");
   const cur: Layer = target?.layer ?? (layers.includes(layer) ? layer : layers[0] ?? "common");

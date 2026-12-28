@@ -16,6 +16,8 @@ const n = (v: number) => v.toLocaleString("en-GB");
  * server forgets them, and so does a reload.
  */
 const deletedHere = new Map<string, string[]>();
+/** What has to be removed at Cloudflare from a list that is not connected any more: said by the server once. */
+const byHand = new Map<string, { list_name: string | null; addresses: string[] }[]>();
 
 const REFUSED: Record<Refusal, { why: string; instead: preact.ComponentChildren }> = {
   own_account: {
@@ -130,8 +132,9 @@ function Confirm({ accountId, preview: p, reload, onCancel }: { accountId: strin
     setBusy(true);
     setError(null);
     try {
-      const { deletion_id } = await adm().deleteAccount(accountId, typed.trim());
+      const { deletion_id, remove_by_hand } = await adm().deleteAccount(accountId, typed.trim());
       deletedHere.set(deletion_id, every);
+      if (remove_by_hand) byHand.set(deletion_id, remove_by_hand);
       go("/admin/deletions/" + deletion_id);
     } catch (e) {
       setBusy(false);
@@ -305,6 +308,14 @@ function Progress({ id }: { id: string }) {
   return (
     <>
       <PageHead title={title} crumbs={[{ label: "Admin", href: "#/admin" }, { label: "Accounts", href: "#/admin/accounts" }, { label: "Deletions", href: "#/admin/deletions" }, { label: d?.name ?? "Deletion" }]} />
+      {byHand.get(id)?.map((l) => (
+        <Banner key={l.list_name ?? ""} level="warn" title="Remove by hand at Cloudflare">
+          <span class="wrapany">
+            {l.addresses.join(", ")} {l.addresses.length === 1 ? "is" : "are"} still on {l.list_name ? `the list ${l.list_name}` : "a login list used before"}, which is not connected now. Remove {l.addresses.length === 1 ? "it" : "them"} there, under
+            Zero Trust, Lists. This is said only now.
+          </span>
+        </Banner>
+      ))}
       {error && <ErrorBox error={error} retry={retry} />}
       {!d && !error && <Loading />}
       {d?.state === "done" && (

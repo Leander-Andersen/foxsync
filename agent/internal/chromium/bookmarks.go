@@ -80,11 +80,38 @@ func (n bmNode) MarshalJSON() ([]byte, error) {
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
+// bmFile keeps every root as it stands: only the three permanent folders (and Opera's userRoot) are read as folders,
+// the rest (Opera's speed dials, unsorted bookmarks, pinboards, whatever another browser adds) is written back as found.
 type bmFile struct {
-	Checksum     string            `json:"checksum,omitempty"`
-	Roots        map[string]bmNode `json:"roots"`
-	SyncMetadata string            `json:"sync_metadata,omitempty"`
-	Version      int               `json:"version"`
+	Checksum     string                     `json:"checksum,omitempty"`
+	Roots        map[string]json.RawMessage `json:"roots"`
+	SyncMetadata string                     `json:"sync_metadata,omitempty"`
+	Version      int                        `json:"version"`
+}
+
+// Opera keeps what it shows as "Other bookmarks" in custom_root.userRoot, beside folders of its own; its "other" is
+// "Imported bookmarks". foxsync syncs userRoot as the other browsers' "other", with the imported ones after it.
+const (
+	customRoot    = "custom_root"
+	operaUserRoot = "userRoot"
+)
+
+func (f *bmFile) node(key string) (bmNode, bool) {
+	var n bmNode
+	raw, ok := f.Roots[key]
+	if !ok || json.Unmarshal(raw, &n) != nil {
+		return bmNode{}, false
+	}
+	return n, true
+}
+
+// custom returns Opera's extra folders (nil for every other browser).
+func (f *bmFile) custom() map[string]json.RawMessage {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(f.Roots[customRoot], &m) != nil {
+		return nil
+	}
+	return m
 }
 
 func toUnixUS(wk string) int64 {
@@ -156,7 +183,14 @@ func DecodeBookmarks(b []byte) (*places.Tree, error) {
 		}
 	}
 	for i, p := range permanent {
-		r, ok := f.Roots[p.Key]
+		r, ok := f.node(p.Key)
+		if p.Key == "other" {
+			var user bmNode
+			if json.Unmarshal(f.custom()[operaUserRoot], &user) == nil && user.Type == "folder" {
+				user.Children = append(user.Children, r.Children...)
+				r, ok = user, true
+			}
+		}
 		if !ok {
 			continue
 		}
@@ -177,9 +211,10 @@ func utf16le(s string) []byte {
 	return out
 }
 
-// Checksum is the value Chromium keeps in the Bookmarks file: MD5 over every node in file order (the three permanent
+// checksum is the value Chromium keeps in the Bookmarks file: MD5 over every node in file order (the three permanent
 // folders first, then depth first) of its id, its name (UTF-16, little endian), its type and, for a bookmark, its address.
-func checksum(roots map[string]bmNode) string {
+// Opera adds its own folders after them, by name (checked against a file Opera 142 wrote).
+func checksum(f *bmFile) string {
 	h := md5.New()
 	var walk func(n bmNode)
 	walk = func(n bmNode) {
@@ -195,7 +230,20 @@ func checksum(roots map[string]bmNode) string {
 		}
 	}
 	for _, p := range permanent {
-		walk(roots[p.Key])
+		n, _ := f.node(p.Key)
+		walk(n)
+	}
+	custom := f.custom()
+	keys := make([]string, 0, len(custom))
+	for k := range custom {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		var n bmNode
+		if json.Unmarshal(custom[k], &n) == nil {
+			walk(n)
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -206,7 +254,7 @@ func Checksum(b []byte) string {
 	if json.Unmarshal(b, &f) != nil {
 		return ""
 	}
-	return checksum(f.Roots)
+	return checksum(&f)
 }
 
 // StoredChecksum is the checksum a Bookmarks file claims.
@@ -247,8 +295,17 @@ func EncodeBookmarks(t *places.Tree, local []byte) ([]byte, error) {
 			collect(c)
 		}
 	}
-	for _, r := range lf.Roots {
-		collect(r)
+	for k := range lf.Roots {
+		if n, ok := lf.node(k); ok {
+			collect(n)
+		}
+	}
+	custom := lf.custom()
+	for _, raw := range custom {
+		var n bmNode
+		if json.Unmarshal(raw, &n) == nil {
+			collect(n)
+		}
 	}
 	usedID := map[string]bool{}
 	now := toWebkit(timeNowUS())
@@ -301,7 +358,7 @@ func EncodeBookmarks(t *places.Tree, local []byte) ([]byte, error) {
 		usedID[p.ID] = true
 	}
 	for _, p := range permanent {
-		lr, had := lf.Roots[p.Key]
+		lr, had := lf.node(p.Key)
 		r := bmNode{GUID: p.Guid, ID: p.ID, Name: p.Name, Type: "folder", DateAdded: now, DateLastUsed: "0", DateModified: "0", Children: []bmNode{}}
 		if had {
 			if lr.GUID != "" {
@@ -337,8 +394,56 @@ func EncodeBookmarks(t *places.Tree, local []byte) ([]byte, error) {
 		}
 		roots["bookmark_bar"] = r
 	}
-	out := bmFile{Roots: roots, SyncMetadata: lf.SyncMetadata, Version: 1}
-	out.Checksum = checksum(roots)
+	// Opera: the synced "other" folder is its userRoot; what was imported stays in "other"
+	var user bmNode
+	opera := json.Unmarshal(custom[operaUserRoot], &user) == nil && user.Type == "folder"
+	if opera {
+		imported := map[string]bool{}
+		if old, ok := lf.node("other"); ok {
+			for _, c := range old.Children {
+				imported[c.GUID] = true
+			}
+		}
+		other := roots["other"]
+		user.Children, other.Children = []bmNode{}, []bmNode{}
+		for _, c := range roots["other"].Children {
+			if imported[c.GUID] {
+				other.Children = append(other.Children, c)
+			} else {
+				user.Children = append(user.Children, c)
+			}
+		}
+		roots["other"] = other
+	}
+	out := bmFile{Roots: map[string]json.RawMessage{}, SyncMetadata: lf.SyncMetadata, Version: 1}
+	for k, raw := range lf.Roots {
+		out.Roots[k] = raw
+	}
+	enc1 := func(v any) (json.RawMessage, error) {
+		var b bytes.Buffer
+		e := json.NewEncoder(&b)
+		e.SetEscapeHTML(false)
+		err := e.Encode(v)
+		return bytes.TrimSpace(b.Bytes()), err
+	}
+	for k, n := range roots {
+		raw, err := enc1(n)
+		if err != nil {
+			return nil, err
+		}
+		out.Roots[k] = raw
+	}
+	if opera {
+		raw, err := enc1(user)
+		if err != nil {
+			return nil, err
+		}
+		custom[operaUserRoot] = raw
+		if out.Roots[customRoot], err = enc1(custom); err != nil {
+			return nil, err
+		}
+	}
+	out.Checksum = checksum(&out)
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)

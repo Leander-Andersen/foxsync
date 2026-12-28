@@ -48,7 +48,8 @@ export interface Deletion {
 
 export interface DeletionApi {
   deletionPreview(accountId: string): Promise<DeletionPreview>;
-  deleteAccount(accountId: string, confirm: string): Promise<{ deletion_id: string }>;
+  /** remove_by_hand: what foxsync had put on login lists that are not connected any more, said only here */
+  deleteAccount(accountId: string, confirm: string): Promise<{ deletion_id: string; remove_by_hand?: { list_name: string | null; addresses: string[] }[] }>;
   deletions(): Promise<Deletion[]>;
   deletion(id: string): Promise<Deletion>;
   /** works for up to 20 seconds on the server */
@@ -58,7 +59,7 @@ export interface DeletionApi {
 export function deletionApi({ get, http }: Call): DeletionApi {
   return {
     deletionPreview: (id) => get<DeletionPreview>(A + `accounts/${enc(id)}/deletion-preview`),
-    deleteAccount: (id, confirm) => http<{ deletion_id: string }>("POST", A + `accounts/${enc(id)}/delete`, { confirm }),
+    deleteAccount: (id, confirm) => http<{ deletion_id: string; remove_by_hand?: { list_name: string | null; addresses: string[] }[] }>("POST", A + `accounts/${enc(id)}/delete`, { confirm }),
     async deletions() {
       return (await get<{ deletions: Deletion[] }>(A + "deletions")).deletions;
     },

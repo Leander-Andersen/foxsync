@@ -59,6 +59,13 @@ type Options struct {
 	EnableService func() error
 	// Uninstall (nil = not available) removes foxsync from this computer, like `foxsync uninstall`.
 	Uninstall func(ctx context.Context, forget bool, log func(string)) (any, error)
+	// Policy is the server an administrator set for this computer (default setup.PolicyServer).
+	Policy func() string
+	// InstallFor is set on a starter without an own copy (DESIGN section 102.4): it installs foxsync for this person from
+	// server and opens the installed program.
+	InstallFor func(ctx context.Context, server string, log func(string)) error
+	// Repair says why InstallFor repairs: the person has a foxsync of their own that cannot be used ("" none).
+	Repair string
 	// OpenEngine builds the engine (default engine.Open); replaced in tests.
 }
 
@@ -157,6 +164,9 @@ func (s *Server) Port() int { return s.ln.Addr().(*net.TCPAddr).Port }
 func (s *Server) URL() string { return fmt.Sprintf("http://127.0.0.1:%d/#t=%s", s.Port(), s.Token) }
 
 func (s *Server) logf(f string, a ...any) { fmt.Fprintf(s.Opt.Log, f+"\n", a...) }
+
+// starterMay are the requests besides reading that a page of the computer-wide program makes.
+var starterMay = map[string]bool{"/local-api/connect-to/install": true, "/local-api/launch": true, "/local-api/shutdown": true, "/local-api/restart": true}
 
 // Run serves until ctx is done or the idle timeout fires, then shuts down gracefully.
 func (s *Server) Run(ctx context.Context) error {
@@ -314,6 +324,11 @@ func (s *Server) handler() http.Handler {
 					return
 				}
 				r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+			}
+			// the computer-wide program changes nothing of a person's foxsync: it installs one
+			if s.Opt.InstallFor != nil && r.Method != http.MethodGet && r.Method != http.MethodHead && !starterMay[r.URL.Path] {
+				writeErr(w, 400, "not_installed", "Install foxsync for your account first.")
+				return
 			}
 			s.touch()
 			if s.gone() && r.URL.Path != "/local-api/shutdown" && !strings.HasPrefix(r.URL.Path, "/local-api/jobs/") {

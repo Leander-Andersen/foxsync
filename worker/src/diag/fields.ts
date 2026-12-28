@@ -4,7 +4,7 @@
 export const STEPS = ["start", "key", "sync", "push", "pull", "apply", "first_transfer", "merge", "login", "update_check", "update_install"];
 export const CODES = ["other", "crashed", "offline", "timeout", "server_error", "refused", "login_refused", "account_disabled", "too_old", "quota", "disk_full", "no_permission", "blocked", "program_missing", "program_changed", "file_missing", "file_unreadable", "db_locked", "db_damaged", "browser_running", "changed_meanwhile", "key_missing", "bad_download", "conflict", "slow"];
 export const KINDS = ["pref", "bookmark", "look", "extension", "extension-data", "keyed-json", "file", "database"];
-export const BROWSERS = ["none", "firefox", "waterfox", "chromium", "chrome", "brave", "vivaldi", "edge"];
+export const BROWSERS = ["none", "firefox", "waterfox", "chromium", "chrome", "brave", "vivaldi", "edge", "opera", "operagx"];
 export const OSES = ["other", "linux", "windows"];
 export const ARCHES = ["other", "amd64", "arm64", "arm"];
 export const VERSION_RE = /^\d{1,4}\.\d{1,4}\.\d{1,4}(-b\.\d{1,3}|-dev)?$/;

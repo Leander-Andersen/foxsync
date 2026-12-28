@@ -1,4 +1,4 @@
-// Command gen writes the version resource of foxsync.exe and foxsyncw.exe, which `go build` links in from
+// Command gen writes the version resource and the application manifest of foxsync.exe and foxsyncw.exe, which `go build` links in from
 // cmd/foxsync/rsrc_windows_amd64.syso. Its description is the name Windows shows for the program, for example above
 // its notifications. The file belongs to one version: release.sh writes it before the Windows builds and deletes it
 // afterwards. A build without it works, only without the description and version.
@@ -83,40 +83,92 @@ func versionInfo(version string, n [4]uint16) []byte {
 		block("VarFileInfo", nil, 0, 1, block("Translation", lang.Bytes(), lang.Len(), 0)))
 }
 
-// object wraps the version resource in a COFF object with one .rsrc section.
-func object(data []byte) []byte {
+// manifest: no administrator rights (a program called "setup" is not to be guessed to need them), the common controls
+// of today for the setup window, and sharp text on every screen.
+const manifest = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+ <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges>
+  <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+ </requestedPrivileges></security></trustInfo>
+ <dependency><dependentAssembly>
+  <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="amd64" publicKeyToken="6595b64144ccf1df" language="*"/>
+ </dependentAssembly></dependency>
+ <application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings>
+  <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+  <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2, PerMonitor</dpiAwareness>
+  <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
+ </windowsSettings></application>
+</assembly>
+`
+
+// resource is one entry of the .rsrc section: its type, its name (a number) and its bytes.
+type resource struct {
+	kind, id uint32
+	data     []byte
+}
+
+// resources are what both programs carry, sorted by type as the format wants.
+func resources(version string, n [4]uint16) []resource {
+	return []resource{
+		{16, 1, versionInfo(version, n)}, // RT_VERSION
+		{24, 1, []byte(manifest)},        // RT_MANIFEST
+	}
+}
+
+// object wraps the resources in a COFF object with one .rsrc section.
+func object(list []resource) []byte {
 	res := &bytes.Buffer{}
 	put := func(v ...any) {
 		for _, x := range v {
 			_ = binary.Write(res, le, x)
 		}
 	}
-	// three directory levels (type, name, language), each with one entry
-	for level, id := range []uint32{16 /* RT_VERSION */, 1, 0x0409} {
-		next := uint32(24 * (level + 1))
-		if level < 2 {
-			next |= 0x80000000 // another directory
-		}
-		put(uint32(0), uint32(0), uint32(0), uint16(0), uint16(1), id, next)
+	// a directory of the types, then for each type one of its name and one of its language, then the data entries
+	const dir, entry, data = 16, 8, 16
+	n := len(list)
+	names := dir + n*entry           // where the name directories start
+	langs := names + n*(dir+entry)   // the language directories
+	entries := langs + n*(dir+entry) // the data entries
+	start := entries + n*data        // the bytes
+	header := func(count int) { put(uint32(0), uint32(0), uint32(0), uint16(0), uint16(count)) }
+	header(n)
+	for i, r := range list {
+		put(r.kind, uint32(0x80000000|(names+i*(dir+entry))))
 	}
-	const entry, start = 72, 88
-	put(uint32(start), uint32(len(data)), uint32(0), uint32(0)) // the address is relocated by the linker
-	res.Write(data)
+	for i, r := range list {
+		header(1)
+		put(r.id, uint32(0x80000000|(langs+i*(dir+entry))))
+	}
+	for i := range list {
+		header(1)
+		put(uint32(0x0409), uint32(entries+i*data))
+	}
+	at := start
+	for _, r := range list {
+		put(uint32(at), uint32(len(r.data)), uint32(0), uint32(0)) // the address is relocated by the linker
+		at += len(pad(r.data))
+	}
+	for _, r := range list {
+		res.Write(pad(append([]byte(nil), r.data...)))
+	}
 	section := pad(res.Bytes())
 
 	const headers = 20 + 40
 	reloc := headers + len(section)
+	symbols := reloc + 10*n
 	out := &bytes.Buffer{}
 	w := func(v ...any) {
 		for _, x := range v {
 			_ = binary.Write(out, le, x)
 		}
 	}
-	w(uint16(0x8664), uint16(1), uint32(0), uint32(reloc+10), uint32(1), uint16(0), uint16(0))
+	w(uint16(0x8664), uint16(1), uint32(0), uint32(symbols), uint32(1), uint16(0), uint16(0))
 	w([8]byte{'.', 'r', 's', 'r', 'c'}, uint32(0), uint32(0), uint32(len(section)), uint32(headers), uint32(reloc), uint32(0),
-		uint16(1), uint16(0), uint32(0x40000040)) // initialised data, readable
+		uint16(n), uint16(0), uint32(0x40000040)) // initialised data, readable
 	out.Write(section)
-	w(uint32(entry), uint32(0), uint16(3))                                                  // IMAGE_REL_AMD64_ADDR32NB
+	for i := range list {
+		w(uint32(entries+i*data), uint32(0), uint16(3)) // IMAGE_REL_AMD64_ADDR32NB
+	}
 	w([8]byte{'.', 'r', 's', 'r', 'c'}, uint32(0), int16(1), uint16(0), uint8(3), uint8(0)) // the section's symbol
 	w(uint32(4))                                                                            // empty string table
 	return out.Bytes()
@@ -133,7 +185,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := os.WriteFile(*out, object(versionInfo(flag.Arg(0), n)), 0o644); err != nil {
+	if err := os.WriteFile(*out, object(resources(flag.Arg(0), n)), 0o644); err != nil {
 		log.Fatal(err)
 	}
 }

@@ -66,7 +66,7 @@ func TestDiscoverChromiumFamily(t *testing.T) {
 	if p := got["chromium:Profile 3"]; p.Name != "Profile 3" {
 		t.Errorf("unlisted profile: %+v", p)
 	}
-	if FamilyOf("brave") != FamilyChromium || FamilyOf("waterfox") != FamilyGecko || FamilyOf("opera") != "" {
+	if FamilyOf("brave") != FamilyChromium || FamilyOf("waterfox") != FamilyGecko || FamilyOf("opera") != FamilyChromium || FamilyOf("netscape") != "" {
 		t.Error("FamilyOf")
 	}
 }

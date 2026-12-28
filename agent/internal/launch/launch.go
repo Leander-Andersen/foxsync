@@ -27,6 +27,8 @@ var names = map[string][]string{
 	"brave":    {"brave-browser", "brave", "brave-browser-stable"},
 	"vivaldi":  {"vivaldi", "vivaldi-stable"},
 	"edge":     {"microsoft-edge", "microsoft-edge-stable"},
+	"opera":    {"opera", "opera-stable"},
+	"operagx":  {"opera-gx", "opera-gx-stable"},
 }
 
 var flatpakIDs = map[string]string{
@@ -37,6 +39,22 @@ var flatpakIDs = map[string]string{
 	"brave":    "com.brave.Browser",
 	"vivaldi":  "com.vivaldi.Vivaldi",
 	"edge":     "com.microsoft.Edge",
+	"opera":    "com.opera.Opera",
+	"operagx":  "com.opera.opera-gx",
+}
+
+// snapCommands: what Snap puts in /snap/bin, which the PATH of a user service may not have.
+var snapCommands = map[string]string{
+	"firefox": "firefox", "chromium": "chromium", "brave": "brave", "vivaldi": "vivaldi.vivaldi-stable", "opera": "opera", "operagx": "opera-gx",
+}
+
+func snapCommand(family string) string {
+	if c := snapCommands[family]; c != "" {
+		if _, err := os.Stat("/snap/bin/" + c); err == nil {
+			return "/snap/bin/" + c
+		}
+	}
+	return ""
 }
 
 // Find resolves the command for a family: $FOXSYNC_FIREFOX / $FOXSYNC_WATERFOX (a command line),
@@ -59,10 +77,8 @@ func Find(family string, configured map[string][]string) (*Browser, error) {
 	if p := findPlatform(family); p != "" {
 		return &Browser{Argv: []string{p}, Kind: "native"}, nil
 	}
-	if family == "firefox" {
-		if _, err := os.Stat("/snap/bin/firefox"); err == nil {
-			return &Browser{Argv: []string{"/snap/bin/firefox"}, Kind: "snap"}, nil
-		}
+	if p := snapCommand(family); p != "" {
+		return &Browser{Argv: []string{p}, Kind: "snap"}, nil
 	}
 	if fp, err := exec.LookPath("flatpak"); err == nil {
 		if exec.Command(fp, "info", flatpakIDs[family]).Run() == nil {
@@ -89,10 +105,8 @@ func Installed(family string, configured map[string][]string, appDirs []string) 
 	if findPlatform(family) != "" {
 		return true
 	}
-	if family == "firefox" {
-		if _, err := os.Stat("/snap/bin/firefox"); err == nil {
-			return true
-		}
+	if snapCommand(family) != "" {
+		return true
 	}
 	for _, d := range appDirs {
 		if fi, err := os.Stat(filepath.Join(d, flatpakIDs[family])); err == nil && fi.IsDir() {
