@@ -41,10 +41,12 @@ happens to the extension when the file is removed again.
 
 ## a) Vivaldi
 
-On Linux it works: found, linked, uploaded; the second computer has the bookmark and the visit in its files. Its
-history page cannot be read by the script, so history was checked in the file only. Its bookmarks bar is the folder
-Vivaldi calls "Bookmarks"; foxsync maps it correctly. The owner's failure was most likely on Windows, where the whole
-family is switched off; this could not be confirmed from here.
+The vendor's package works on Linux: found, linked, uploaded; the second computer has the bookmark and the visit in its
+files. Its history page cannot be read by the script, so history was checked in the file only. Its bookmarks bar is the
+folder Vivaldi calls "Bookmarks"; foxsync maps it correctly.
+
+The owner's failure is **not explained**. Their computer runs the Flatpak `com.vivaldi.Vivaldi`; the Flatpaks of Chrome,
+Edge, Opera and Opera GX there reached the server, Vivaldi never did. The Flatpak was not tested.
 
 ## b) History
 
