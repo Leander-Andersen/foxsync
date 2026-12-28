@@ -46,6 +46,9 @@ func whyBlocked(p *Policy, name string) string {
 		return ""
 	}
 	l := strings.ToLower(name)
+	if ChromiumActs(l) {
+		return "does something to data: deletes, sends or consents, so it is chosen on each computer"
+	}
 	if !HardExcludedChromiumPref(name) {
 		if r, _ := firstRule(p.chromiumRules(), "pref", name); r != nil && r.Target == Exclude {
 			return "noise: changes by itself or is state (policy rule `" + r.glob + "`)"

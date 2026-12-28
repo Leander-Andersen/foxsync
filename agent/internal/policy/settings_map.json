@@ -69,16 +69,7 @@
    "opera",
    "operagx"
   ],
-  "browser.gemini_settings": [
-   "chromium",
-   "chrome",
-   "brave"
-  ],
   "browser.guest_tabs": [
-   "opera",
-   "operagx"
-  ],
-  "browser.remote_flags": [
    "opera",
    "operagx"
   ],
@@ -90,18 +81,6 @@
    "opera",
    "operagx"
   ],
-  "cashback.badge.enabled": [
-   "opera",
-   "operagx"
-  ],
-  "cashback.popup_show_by_api_permission.value": [
-   "opera",
-   "operagx"
-  ],
-  "cashback.startpage.warning_enabled": [
-   "opera",
-   "operagx"
-  ],
   "clipboard_hijack_guard.enabled": [
    "opera",
    "operagx"
@@ -109,33 +88,6 @@
   "clipboard_injection_guard.enabled": [
    "opera",
    "operagx"
-  ],
-  "contextual_cueing.chrome_suggestions_settings": [
-   "chromium",
-   "chrome",
-   "edge",
-   "brave",
-   "vivaldi",
-   "opera",
-   "operagx"
-  ],
-  "contextual_tasks.share_open_tabs_every_thread": [
-   "chromium",
-   "chrome",
-   "brave",
-   "vivaldi"
-  ],
-  "contextual_tasks.site_exclusions": [
-   "chromium",
-   "chrome",
-   "brave",
-   "vivaldi"
-  ],
-  "contextual_tasks.smart_tab_sharing_settings": [
-   "chromium",
-   "chrome",
-   "brave",
-   "vivaldi"
   ],
   "continue_on_mixed.enabled": [
    "opera",
@@ -181,19 +133,7 @@
    "opera",
    "operagx"
   ],
-  "dns_over_https.opera.custom_servers": [
-   "opera",
-   "operagx"
-  ],
-  "dns_over_https.opera.doh_mode": [
-   "opera",
-   "operagx"
-  ],
   "dropdown.cities.enabled": [
-   "opera",
-   "operagx"
-  ],
-  "dropdown.personalized_suggestions.enabled": [
    "opera",
    "operagx"
   ],
@@ -224,38 +164,6 @@
   "easy_share.enabled": [
    "opera",
    "operagx"
-  ],
-  "freedom.proxy_switcher.automatic_connection": [
-   "opera",
-   "operagx"
-  ],
-  "freedom.proxy_switcher.bypass_for_dotless_domains": [
-   "opera",
-   "operagx"
-  ],
-  "freedom.proxy_switcher.custom_bypass_rules": [
-   "opera",
-   "operagx"
-  ],
-  "freedom.proxy_switcher.enabled": [
-   "opera",
-   "operagx"
-  ],
-  "freedom.proxy_switcher.forbidden": [
-   "opera",
-   "operagx"
-  ],
-  "freedom.proxy_switcher.local_searches": [
-   "opera",
-   "operagx"
-  ],
-  "freedom.proxy_switcher.ui_visible": [
-   "opera",
-   "operagx"
-  ],
-  "glic.assistant_selection": [
-   "chrome",
-   "brave"
   ],
   "gpu_shader_css_filters.enabled": [
    "opera",
@@ -447,52 +355,7 @@
    "opera",
    "operagx"
   ],
-  "performance_tuning.discard_ring_treatment.enabled": [
-   "chromium",
-   "chrome",
-   "edge",
-   "brave",
-   "vivaldi",
-   "opera",
-   "operagx"
-  ],
-  "performance_tuning.high_efficiency_mode.aggressiveness": [
-   "chromium",
-   "chrome",
-   "edge",
-   "brave",
-   "vivaldi",
-   "opera",
-   "operagx"
-  ],
-  "performance_tuning.high_efficiency_mode.state": [
-   "chromium",
-   "chrome",
-   "edge",
-   "brave",
-   "vivaldi",
-   "opera",
-   "operagx"
-  ],
-  "performance_tuning.high_efficiency_mode.time_before_discard_in_minutes": [
-   "chromium",
-   "chrome",
-   "edge",
-   "brave",
-   "vivaldi",
-   "opera",
-   "operagx"
-  ],
   "performance_tuning.intervention_notification.enabled": [
-   "chromium",
-   "chrome",
-   "edge",
-   "brave",
-   "vivaldi",
-   "opera",
-   "operagx"
-  ],
-  "performance_tuning.tab_discarding.exceptions_managed": [
    "chromium",
    "chrome",
    "edge",
@@ -591,10 +454,6 @@
    "operagx"
   ],
   "search.google_lens_on_start_page": [
-   "opera",
-   "operagx"
-  ],
-  "search_engines_private.opted_in": [
    "opera",
    "operagx"
   ],
@@ -818,26 +677,6 @@
    "opera",
    "operagx"
   ],
-  "ui.ai_tools.enabled": [
-   "opera",
-   "operagx"
-  ],
-  "ui.ai_tools.prompts.highlighted_text": [
-   "opera",
-   "operagx"
-  ],
-  "ui.ask_ai.button_visible": [
-   "opera",
-   "operagx"
-  ],
-  "ui.ask_ai.enabled": [
-   "opera",
-   "operagx"
-  ],
-  "ui.automatically_close_external_application_tabs": [
-   "opera",
-   "operagx"
-  ],
   "ui.browser.mini_player.show_toolbar_artwork_background": [
    "opera",
    "operagx"
@@ -939,18 +778,6 @@
    "operagx"
   ],
   "ui.show_tab_preview": [
-   "opera",
-   "operagx"
-  ],
-  "ui.sidebar_setup.hide_workspace_no_confirm": [
-   "opera",
-   "operagx"
-  ],
-  "ui.sidebar_setup.remove_workspace_no_confirm": [
-   "opera",
-   "operagx"
-  ],
-  "ui.snooze_inactive_tabs": [
    "opera",
    "operagx"
   ],

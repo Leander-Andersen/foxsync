@@ -355,6 +355,11 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 		}
 		return res, nil
 	case base == "" && len(man.Files) == 0 && len(man.Prefs) == 0 && man.Bookmarks == nil:
+		// A browser can hold nothing of the mapped layer and still have to take what another one put there.
+		if l.Target == policy.Mapped && head != "" {
+			res.Status, res.Detail = StBehind, "remote has a newer snapshot"
+			return res, nil
+		}
 		res.Status = StUnchanged
 		res.Detail = "layer is empty locally"
 		if lostBase {

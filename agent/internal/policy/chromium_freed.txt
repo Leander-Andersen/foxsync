@@ -1,20 +1,12 @@
 # Plain choices that the word rules or the policy's noise rules would catch by their name alone, freed one by one by
 # exact name (DESIGN section 119). The hard subtrees and the value rules still apply.
 auto_pin_new_tab_groups
-brave.ai_chat.tab_organization_enabled
 brave.enable_closing_last_tab
-brave.enable_media_router_on_restart
-brave.google_login_default
 brave.new_tab_page.show_stats
 brave.omnibox.history_suggestions_enabled
 brave.playlist.cache
 brave.shields.stats_badge_visible
-browser.clear_data_on_exit.browsing_history
-browser.clear_data_on_exit.cache
-browser.clear_data_on_exit.cookies
-browser.clear_data_on_exit.download_history
 browser.hovercard.memory_usage_enabled
-browser.pin_contextual_task_button
 browser.pin_split_tab_button
 browser.show_toolbar_history_button
 browser.spawn_ntp_on_last_tab
@@ -32,8 +24,6 @@ gx.widgets.stats
 gxcorner.is_wallpaper_animation_enabled
 ntp.show_greeting
 private_mode.welcome_page_enabled
-profile.password_manager_leak_detection
-search.google_ai_mode_links_in_split_screen
 settings.a11y.overscroll_history_navigation
 settings.toast.alert_level
 speeddial.column_count
@@ -52,7 +42,6 @@ vivaldi.address_bar.extensions.show_toggle
 vivaldi.address_bar.extensions.visible
 vivaldi.address_bar.highlight_base_domain
 vivaldi.address_bar.inline_search.enabled
-vivaldi.address_bar.inline_search.suggest_enabled
 vivaldi.address_bar.inline_search.suggest_on_nickname
 vivaldi.address_bar.omnibox.bookmarks
 vivaldi.address_bar.omnibox.bookmarks_boosted
@@ -78,7 +67,6 @@ vivaldi.address_bar.search.keep_selected
 vivaldi.address_bar.search.keep_typed_text
 vivaldi.address_bar.search.show_favicon
 vivaldi.address_bar.search.show_keyword
-vivaldi.address_bar.search.suggest_enabled
 vivaldi.address_bar.select_on_click
 vivaldi.address_bar.show_blocker_warning
 vivaldi.address_bar.show_full_url

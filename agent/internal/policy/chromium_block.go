@@ -125,7 +125,7 @@ var (
 // HardExcludedChromiumPref lists settings that must never be synced, by name (DESIGN sections 53.3 and 118).
 func HardExcludedChromiumPref(name string) bool {
 	l := strings.ToLower(name)
-	if strings.HasSuffix(l, "_encrypted_hash") || len(name) > 300 {
+	if strings.HasSuffix(l, "_encrypted_hash") || len(name) > 300 || ChromiumActs(l) {
 		return true
 	}
 	for _, pre := range hardChromiumPrefs {

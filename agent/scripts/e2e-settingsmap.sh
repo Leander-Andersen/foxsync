@@ -87,6 +87,16 @@ check "nothing was sent or received" bash -c "! grep -Eiq 'pushed|merged|restore
 is $A "A" opera opera.vertical_tabs.enabled false
 is $B "B" brave brave.tabs.vertical_tabs_enabled false
 
+echo "##### 1b. a browser that holds nothing of the shared names takes the one set later"
+E=$SCR/e; F=$SCR/f; mkdir -p $E $F; mk $E opera; mk $F operagx
+first $E $NEW opera Late
+join $F $NEW pc-f
+check "the second computer joins with nothing of its own" run $F $NEW link "$(prof $F operagx)" --to $(lid $E) --adopt
+sync_ $F $NEW
+put $E opera opera.vertical_tabs.new_tab_on_top true
+sync_ $E $NEW; sync_ $F $NEW
+is $F "F" operagx opera.vertical_tabs.new_tab_on_top true
+
 mixed() { # <suffix> <agent of the first computer> <agent of the second>
   local C=$SCR/c$1 D=$SCR/d$1 cbin=$2 dbin=$3
   mkdir -p $C $D; mk $C opera; mk $D opera

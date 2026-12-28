@@ -77,6 +77,14 @@ def stored_in(drive, family, b, name):
     return None
 
 
+def trace(drive, family, fam, batch, source, when):
+    """TRACE=1: what every closed browser's file holds, to follow one setting through a round"""
+    if os.environ.get("TRACE"):
+        for n, names, v in batch:
+            have = {b: stored_in(drive, family, b, names[b]) for b in fam if b in names}
+            print("  trace %s=%r from %s, %s: %s" % (n, v, source, when, have), flush=True)
+
+
 def protected(prefs, name):
     """whether this very file guards the setting with a MAC (foxsync then neither reads nor writes it)"""
     parts = name.split(".")
@@ -190,6 +198,7 @@ def main(foxsync, fshome, family, result):
     only = os.environ.get("ONLY", "").split()  # these settings alone, to look at a failure again
     if only:
         entries = [e for e in entries if e[0] in only]
+    targets = os.environ.get("TARGETS", "").split()  # one piece of a run split by receiving browser (merge.py)
     res = {}  # "name from>to" -> "ok" | "fail: ..." | "untested: ..."
     for n, names, d in entries:
         if len(names) < 2:
@@ -211,9 +220,11 @@ def main(foxsync, fshome, family, result):
             # a setting the browser does not keep in the profile's file cannot travel with the profile
             kept = {n for n, names, v in batch if not srcfile or read_file(srcfile, names[s]) == v}
             reset = set(drive.defaults) if family == "gecko" else set()
+            trace(drive, family, fam, batch, s, "after its session")
             sync()
+            trace(drive, family, fam, batch, s, "after the sync")
             for t in fam:
-                if t == s:
+                if t == s or (targets and t not in targets):
                     continue
                 here = [(n, names, v) for n, names, v in batch if t in names]
                 if not here:

@@ -13,7 +13,7 @@ do not share settings.
 | Always show the full address | `omnibox.prevent_url_elisions` | opera: `ui.show_full_url`, operagx: `ui.show_full_url`, vivaldi: `vivaldi.address_bar.show_full_url` |
 | Ctrl+Tab goes through tabs in the order last used | `browser.ctrl_tab_mru` | opera: `ui.tab_cycling.in_activation_order`, operagx: `ui.tab_cycling.in_activation_order`, vivaldi: `vivaldi.tabs.cycle_by_recent_order` |
 
-## Chrome family: shared by every browser of the family (156)
+## Chrome family: shared by every browser of the family (102)
 
 | Setting | Registered by |
 |---|---|
@@ -22,14 +22,12 @@ do not share settings.
 | `accessibility.captions.live_caption_enabled` | chromium chrome edge brave vivaldi |
 | `accessibility.captions.live_caption_language` | chromium chrome edge brave vivaldi |
 | `accessibility.captions.live_caption_mask_offensive_words` | chromium chrome edge brave vivaldi |
-| `accessibility.captions.live_translate_enabled` | chromium chrome edge brave vivaldi |
 | `accessibility.captions.live_translate_target_language` | chromium chrome edge brave vivaldi |
 | `accessibility.captions.text_color` | chromium chrome edge brave vivaldi opera operagx |
 | `accessibility.captions.text_font` | chromium chrome edge brave vivaldi opera operagx |
 | `accessibility.captions.text_opacity` | chromium chrome edge brave vivaldi opera operagx |
 | `accessibility.captions.text_shadow` | chromium chrome edge brave vivaldi opera operagx |
 | `accessibility.captions.text_size` | chromium chrome edge brave vivaldi opera operagx |
-| `alternate_error_pages.enabled` | chromium chrome edge brave vivaldi opera operagx |
 | `auto_pin_new_tab_groups` | chromium chrome edge brave vivaldi |
 | `autofill.credit_card_enabled` | chromium chrome edge brave vivaldi opera operagx |
 | `autofill.profile_enabled` | chromium chrome edge brave vivaldi opera operagx |
@@ -39,34 +37,12 @@ do not share settings.
 | `bookmark_bar.show_only_on_ntp` | edge |
 | `bookmark_bar.show_tab_groups` | chromium chrome edge brave vivaldi opera operagx |
 | `bookmark_bar.visibility_state` | chromium chrome edge brave vivaldi opera operagx |
-| `browser.clear_data.brave_leo` | brave |
-| `browser.clear_data.brave_leo_on_exit` | brave |
-| `browser.clear_data.browsing_history` | chromium chrome edge brave vivaldi opera operagx |
-| `browser.clear_data.browsing_history_on_exit` | brave |
-| `browser.clear_data.cache` | chromium chrome edge brave vivaldi opera operagx |
-| `browser.clear_data.cache_on_exit` | brave |
-| `browser.clear_data.clear_on_exit` | opera operagx |
-| `browser.clear_data.cookies` | chromium chrome edge brave vivaldi opera operagx |
-| `browser.clear_data.cookies_on_exit` | brave |
-| `browser.clear_data.download_history` | chromium chrome edge brave vivaldi opera operagx |
-| `browser.clear_data.download_history_on_exit` | brave |
-| `browser.clear_data.form_data` | chromium chrome edge brave vivaldi opera operagx |
-| `browser.clear_data.form_data_on_exit` | brave |
-| `browser.clear_data.hosted_apps_data` | chromium chrome edge brave vivaldi opera operagx |
-| `browser.clear_data.hosted_apps_data_on_exit` | brave |
-| `browser.clear_data.passwords` | chromium chrome edge brave vivaldi opera operagx |
-| `browser.clear_data.passwords_on_exit` | brave |
-| `browser.clear_data.site_settings` | chromium chrome edge brave vivaldi opera operagx |
-| `browser.clear_data.site_settings_on_exit` | brave |
-| `browser.clear_data.skills` | chrome edge brave opera operagx |
-| `browser.clear_data.time_period` | chromium chrome edge brave vivaldi opera operagx |
 | `browser.ctrl_tab_mru` | chromium chrome edge brave vivaldi opera operagx |
 | `browser.custom_chrome_frame` | chromium chrome edge brave vivaldi opera operagx |
 | `browser.default_browser_setting_enabled` | edge |
 | `browser.enable_spellchecking` | chromium chrome edge brave vivaldi opera operagx |
 | `browser.hovercard.image_previews_enabled` | chromium chrome edge brave vivaldi opera operagx |
 | `browser.hovercard.memory_usage_enabled` | chromium chrome edge brave vivaldi opera operagx |
-| `browser.pin_contextual_task_button` | chromium chrome edge brave vivaldi |
 | `browser.pin_split_tab_button` | chromium chrome edge brave vivaldi |
 | `browser.relaunch_notification` | edge |
 | `browser.relaunch_notification_period` | edge |
@@ -75,31 +51,13 @@ do not share settings.
 | `browser.split_view_drag_and_drop_enabled` | chromium chrome edge brave vivaldi |
 | `browser.theme.color_scheme2` | edge |
 | `browser.voice_typing_hotkey` | chromium chrome edge brave vivaldi opera operagx |
-| `compose.proactive_nudge_enabled` | chromium chrome brave vivaldi |
 | `cpu_performance_tier_override` | chromium chrome edge brave vivaldi opera operagx |
-| `credentials_enable_autosignin` | chromium chrome edge brave vivaldi opera operagx |
 | `credentials_enable_service` | chromium chrome edge brave vivaldi opera operagx |
-| `dns_over_https.automatic_mode_fallback_to_doh` | chromium chrome edge brave vivaldi opera operagx |
-| `dns_over_https.mode` | chromium chrome edge brave vivaldi opera operagx |
-| `dns_over_https.templates` | chromium chrome edge brave vivaldi opera operagx |
-| `download.extensions_to_open` | edge |
 | `download.open_pdf_in_system_reader` | edge |
 | `download.prompt_for_download` | chromium chrome edge brave vivaldi opera operagx |
 | `download_bubble.partial_view_enabled` | chromium chrome edge brave vivaldi opera operagx |
 | `enable_do_not_track` | chromium chrome edge brave vivaldi opera operagx |
 | `everything_menu.pinned_to_tabstrip` | chromium chrome edge brave vivaldi opera operagx |
-| `feedback_allowed` | chrome |
-| `glic.closed_captioning_enabled` | chromium chrome brave |
-| `glic.default_tab_context_enabled` | chromium chrome brave |
-| `glic.geolocation_enabled` | chromium chrome brave |
-| `glic.hotkey_global_scope_enabled` | chromium chrome brave |
-| `glic.keep_sidepanel_open_on_new_tabs_enabled` | chromium chrome brave |
-| `glic.launcher_enabled` | chromium chrome brave |
-| `glic.media_understanding_enabled` | chromium chrome brave |
-| `glic.microphone_enabled` | chromium chrome brave |
-| `glic.pinned_to_tabstrip` | chromium chrome brave |
-| `glic.shake_trigger_enabled` | chromium chrome brave |
-| `glic.tab_context_enabled` | chromium chrome brave |
 | `https_first_balanced_mode_enabled` | edge |
 | `https_first_mode_incognito_enabled` | opera operagx |
 | `https_only_mode_enabled` | chromium chrome edge brave vivaldi opera operagx |
@@ -116,7 +74,6 @@ do not share settings.
 | `intl.forced_languages` | chromium chrome edge brave vivaldi opera operagx |
 | `intl.selected_languages` | chromium chrome edge brave vivaldi opera operagx |
 | `media.autoplay_allowed` | edge |
-| `net.network_prediction_options` | chromium chrome edge brave vivaldi opera operagx |
 | `newtab_page_location_override` | edge |
 | `ntp.shortcust_visible` | chromium chrome edge brave vivaldi |
 | `omnibox.keyword_space_triggering_enabled` | chromium chrome edge brave vivaldi |
@@ -128,18 +85,11 @@ do not share settings.
 | `organizer_panel.pinned_to_tabstrip` | chromium chrome edge brave vivaldi opera operagx |
 | `plugins.always_open_pdf_externally` | chromium chrome edge brave vivaldi opera operagx |
 | `profile.cookie_controls_mode` | chromium chrome edge brave vivaldi opera operagx |
-| `profile.password_manager_leak_detection` | chromium chrome edge brave vivaldi opera operagx |
-| `proxy_override_rules` | chromium chrome edge brave vivaldi opera operagx |
 | `safebrowsing.bundle` | chromium chrome edge brave vivaldi opera operagx |
 | `safebrowsing.enabled` | chromium chrome edge brave vivaldi |
-| `safebrowsing.enhanced` | chromium chrome edge brave vivaldi |
-| `safety_hub.unused_site_permissions_revocation.enabled` | chromium chrome edge brave vivaldi opera operagx |
-| `search.suggest_enabled` | chromium chrome edge brave vivaldi opera operagx |
 | `settings.a11y.apply_page_colors_only_on_increased_contrast` | chrome edge brave opera operagx |
 | `settings.a11y.caretbrowsing.enabled` | chromium chrome edge brave vivaldi opera operagx |
-| `settings.a11y.enable_accessibility_image_labels` | chromium chrome edge brave vivaldi opera operagx |
 | `settings.a11y.enable_ax_tree_fixing` | chrome brave vivaldi |
-| `settings.a11y.enable_main_node_annotations` | chromium chrome brave vivaldi opera operagx |
 | `settings.a11y.focus_highlight` | chromium chrome edge brave vivaldi opera operagx |
 | `settings.a11y.overscroll_history_navigation` | chromium chrome edge brave vivaldi opera operagx |
 | `settings.a11y.prefers_default_scrollbar_styles` | edge |
@@ -147,18 +97,14 @@ do not share settings.
 | `settings.toast.alert_level` | chromium chrome edge brave vivaldi opera operagx |
 | `side_panel.alignment_overrides` | chromium chrome edge brave vivaldi |
 | `side_panel.is_right_aligned` | chromium chrome edge brave vivaldi opera operagx |
-| `skills.enabled` | chromium chrome edge brave vivaldi |
 | `spellcheck.blocked_dictionaries` | chromium chrome edge brave vivaldi opera operagx |
 | `spellcheck.dictionaries` | chromium chrome edge brave vivaldi opera operagx |
 | `spellcheck.forced_dictionaries` | chromium chrome edge brave vivaldi opera operagx |
-| `spellcheck.use_spelling_service` | chromium chrome edge brave vivaldi |
 | `tab_scroll_buttons.pinned_to_tabstrip` | chromium chrome edge brave vivaldi opera operagx |
 | `tab_search.pinned_to_tabstrip` | chromium chrome edge brave vivaldi opera operagx |
 | `toolbar.pinned_actions` | chromium chrome edge brave vivaldi |
 | `translate.enabled` | chromium chrome edge brave vivaldi opera operagx |
-| `translate_allowlists` | chromium chrome edge brave vivaldi opera operagx |
 | `translate_blocked_languages` | chromium chrome edge brave vivaldi opera operagx |
-| `url_keyed_anonymized_data_collection.enabled` | chromium chrome edge brave vivaldi |
 | `vertical_tabs.enabled` | chromium chrome edge brave vivaldi |
 | `vertical_tabs.expand_on_hover` | chromium chrome edge brave vivaldi opera operagx |
 | `webkit.webprefs.default_fixed_font_size` | chromium chrome edge brave vivaldi opera operagx |
@@ -174,7 +120,7 @@ do not share settings.
 | `webkit.webprefs.tabs_to_links` | opera operagx |
 | `webrtc.ip_handling_policy` | brave opera operagx |
 
-## Chrome family: shared between the browsers that have it (249)
+## Chrome family: shared between the browsers that have it (215)
 
 | Setting | Shared between |
 |---|---|
@@ -188,20 +134,11 @@ do not share settings.
 | `browser.advanced_settings_enabled` | opera operagx |
 | `browser.confirm_to_quit_enabled` | opera operagx |
 | `browser.fraud_protection_enabled` | opera operagx |
-| `browser.gemini_settings` | chromium chrome brave |
 | `browser.guest_tabs` | opera operagx |
-| `browser.remote_flags` | opera operagx |
 | `browser_connector.install_source` | opera operagx |
 | `browser_sidebar.panel_enabled.bookmarks` | opera operagx |
-| `cashback.badge.enabled` | opera operagx |
-| `cashback.popup_show_by_api_permission.value` | opera operagx |
-| `cashback.startpage.warning_enabled` | opera operagx |
 | `clipboard_hijack_guard.enabled` | opera operagx |
 | `clipboard_injection_guard.enabled` | opera operagx |
-| `contextual_cueing.chrome_suggestions_settings` | chromium chrome edge brave vivaldi opera operagx |
-| `contextual_tasks.share_open_tabs_every_thread` | chromium chrome brave vivaldi |
-| `contextual_tasks.site_exclusions` | chromium chrome brave vivaldi |
-| `contextual_tasks.smart_tab_sharing_settings` | chromium chrome brave vivaldi |
 | `continue_on_mixed.enabled` | opera operagx |
 | `continue_on_mixed.similar_products_enabled` | opera operagx |
 | `continue_on_mixed.special_deals_enabled` | opera operagx |
@@ -213,10 +150,7 @@ do not share settings.
 | `continue_shopping.booking_visibility_state` | opera operagx |
 | `crypto_corner.disabled_sections` | opera operagx |
 | `crypto_corner.favourite_coins` | opera operagx |
-| `dns_over_https.opera.custom_servers` | opera operagx |
-| `dns_over_https.opera.doh_mode` | opera operagx |
 | `dropdown.cities.enabled` | opera operagx |
-| `dropdown.personalized_suggestions.enabled` | opera operagx |
 | `dropdown.promotedSuggestions.enabled` | opera operagx |
 | `dropdown.recent_search.enabled` | opera operagx |
 | `dropdown.recently_closed.enabled` | opera operagx |
@@ -224,14 +158,6 @@ do not share settings.
 | `earlybird.flags` | opera operagx |
 | `earlybird.localstate.enabled` | opera operagx |
 | `easy_share.enabled` | opera operagx |
-| `freedom.proxy_switcher.automatic_connection` | opera operagx |
-| `freedom.proxy_switcher.bypass_for_dotless_domains` | opera operagx |
-| `freedom.proxy_switcher.custom_bypass_rules` | opera operagx |
-| `freedom.proxy_switcher.enabled` | opera operagx |
-| `freedom.proxy_switcher.forbidden` | opera operagx |
-| `freedom.proxy_switcher.local_searches` | opera operagx |
-| `freedom.proxy_switcher.ui_visible` | opera operagx |
-| `glic.assistant_selection` | chrome brave |
 | `gpu_shader_css_filters.enabled` | opera operagx |
 | `gx.audio_visualiser` | opera operagx |
 | `gx.background_music_auto_mute` | opera operagx |
@@ -278,12 +204,7 @@ do not share settings.
 | `mouse_gestures.enabled` | opera operagx |
 | `opera.vertical_tabs.new_tab_on_top` | opera operagx |
 | `performance_tuning.battery_saver_mode.state` | chromium chrome edge brave vivaldi opera operagx |
-| `performance_tuning.discard_ring_treatment.enabled` | chromium chrome edge brave vivaldi opera operagx |
-| `performance_tuning.high_efficiency_mode.aggressiveness` | chromium chrome edge brave vivaldi opera operagx |
-| `performance_tuning.high_efficiency_mode.state` | chromium chrome edge brave vivaldi opera operagx |
-| `performance_tuning.high_efficiency_mode.time_before_discard_in_minutes` | chromium chrome edge brave vivaldi opera operagx |
 | `performance_tuning.intervention_notification.enabled` | chromium chrome edge brave vivaldi opera operagx |
-| `performance_tuning.tab_discarding.exceptions_managed` | chromium chrome edge brave vivaldi opera operagx |
 | `personal_news.notification_interval_minutes` | opera operagx |
 | `personal_news.settings_data` | opera operagx |
 | `pinboard.enabled` | opera operagx |
@@ -307,7 +228,6 @@ do not share settings.
 | `safebrowsing.no_protection_disabled_permanently` | chrome edge brave |
 | `search.google_lens_in_context_menu` | opera operagx |
 | `search.google_lens_on_start_page` | opera operagx |
-| `search_engines_private.opted_in` | opera operagx |
 | `search_engines_private.status_hidden_list` | opera operagx |
 | `search_in_tabs.show_all_closed_items` | opera operagx |
 | `shaders.enabled` | opera operagx |
@@ -363,11 +283,6 @@ do not share settings.
 | `sticky_site_in_sidebar` | opera operagx |
 | `themes.custom_wallpapers_enabled` | opera operagx |
 | `themes.enabled` | opera operagx |
-| `ui.ai_tools.enabled` | opera operagx |
-| `ui.ai_tools.prompts.highlighted_text` | opera operagx |
-| `ui.ask_ai.button_visible` | opera operagx |
-| `ui.ask_ai.enabled` | opera operagx |
-| `ui.automatically_close_external_application_tabs` | opera operagx |
 | `ui.browser.mini_player.show_toolbar_artwork_background` | opera operagx |
 | `ui.browser.sidebar.autohide` | opera operagx |
 | `ui.browser.sidebar.item_prefs` | opera operagx |
@@ -394,9 +309,6 @@ do not share settings.
 | `ui.show_tab_hover_bubble_view` | opera operagx |
 | `ui.show_tab_hover_bubble_view_animations` | opera operagx |
 | `ui.show_tab_preview` | opera operagx |
-| `ui.sidebar_setup.hide_workspace_no_confirm` | opera operagx |
-| `ui.sidebar_setup.remove_workspace_no_confirm` | opera operagx |
-| `ui.snooze_inactive_tabs` | opera operagx |
 | `ui.split_screen_by_drag_and_drop_enabled` | opera operagx |
 | `ui.split_screen_enabled` | opera operagx |
 | `ui.start_page_button_enabled` | opera operagx |
@@ -428,7 +340,7 @@ do not share settings.
 | `wallpapers.selection_times` | opera operagx |
 | `wallpapers.source` | opera operagx |
 
-## Chrome family: one browser's own (shared between your computers with that browser) (722)
+## Chrome family: one browser's own (shared between your computers with that browser) (649)
 
 | Setting | Browser |
 |---|---|
@@ -438,12 +350,6 @@ do not share settings.
 | `audio_equalizer.presets` | operagx |
 | `brave.ad_block.developer_mode` | brave |
 | `brave.ad_default` | brave |
-| `brave.ai_chat.autocomplete_provider_enabled` | brave |
-| `brave.ai_chat.context_menu_enabled` | brave |
-| `brave.ai_chat.ollama_fetch_enabled` | brave |
-| `brave.ai_chat.show_toolbar_button` | brave |
-| `brave.ai_chat.storage_enabled` | brave |
-| `brave.ai_chat.tab_organization_enabled` | brave |
 | `brave.ask_widevine_install` | brave |
 | `brave.autocomplete_enabled` | brave |
 | `brave.autofill_private_windows` | brave |
@@ -452,11 +358,7 @@ do not share settings.
 | `brave.de_amp.enabled` | brave |
 | `brave.debounce.enabled` | brave |
 | `brave.enable_closing_last_tab` | brave |
-| `brave.enable_media_router_on_restart` | brave |
 | `brave.enable_window_closing_confirm` | brave |
-| `brave.ens.offchain_resolve_method` | brave |
-| `brave.ens.resolve_method` | brave |
-| `brave.google_login_default` | brave |
 | `brave.location_bar_is_wide` | brave |
 | `brave.new_tab_page.show_background_image` | brave |
 | `brave.new_tab_page.show_clock` | brave |
@@ -469,7 +371,6 @@ do not share settings.
 | `brave.omnibox.history_suggestions_enabled` | brave |
 | `brave.playlist.cache` | brave |
 | `brave.playlist.enabled` | brave |
-| `brave.psst.settings.enable_psst` | brave |
 | `brave.reduce_language` | brave |
 | `brave.request_otr.request_otr_action_option` | brave |
 | `brave.shields.adblock_only_mode_enabled` | brave |
@@ -482,7 +383,6 @@ do not share settings.
 | `brave.show_fullscreen_reminder` | brave |
 | `brave.show_side_panel_button` | brave |
 | `brave.sidebar.sidebar_show_option` | brave |
-| `brave.sns.resolve_method` | brave |
 | `brave.speedreader.enabled_for_all_sites` | brave |
 | `brave.speedreader.feature_enabled` | brave |
 | `brave.subtle_app_menu_logo` | brave |
@@ -506,10 +406,6 @@ do not share settings.
 | `brave.today.should_show_toolbar_button` | brave |
 | `brave.top_site_suggestions_enabled` | brave |
 | `brave.traffic_control.enabled` | brave |
-| `brave.unstoppable_domains.resolve_method` | brave |
-| `brave.wayback_machine_auto_check_enabled` | brave |
-| `brave.wayback_machine_enabled` | brave |
-| `brave.web_discovery_enabled` | brave |
 | `brave.web_view_rounded_corners` | brave |
 | `browser.accent_color` | edge |
 | `browser.accent_color_value` | edge |
@@ -518,24 +414,13 @@ do not share settings.
 | `browser.always_show_scrollbars` | edge |
 | `browser.auto_hide_forward_button` | edge |
 | `browser.available_dark_theme_options` | edge |
-| `browser.clear_data_on_exit.browsing_history` | edge |
-| `browser.clear_data_on_exit.cache` | edge |
-| `browser.clear_data_on_exit.cookies` | edge |
-| `browser.clear_data_on_exit.download_history` | edge |
-| `browser.clear_data_on_exit.form_data` | edge |
-| `browser.clear_data_on_exit.hosted_apps_data` | edge |
-| `browser.clear_data_on_exit.site_settings` | edge |
 | `browser.create_tab_groups_by_dragging` | edge |
 | `browser.edge_screenshot_shortcut` | edge |
 | `browser.edge_show_warn_before_closing_window_with_pinned_tabs_prompt` | edge |
 | `browser.edge_split_window_shortcut` | edge |
 | `browser.editor_proofing_languages` | edge |
-| `browser.enable_editor_proofing` | edge |
-| `browser.enable_editor_synonyms` | edge |
-| `browser.enable_text_prediction_v2` | edge |
 | `browser.frame_color` | edge |
 | `browser.hub_apps_tower_visible` | edge |
-| `browser.hub_cleanup_context_v2` | edge |
 | `browser.initiated_by_color_picker` | edge |
 | `browser.prefer_system_light_dark_scheme` | edge |
 | `browser.prefs_will_change_from_setting_page` | edge |
@@ -577,14 +462,11 @@ do not share settings.
 | `browser.spawn_ntp_on_last_tab` | edge |
 | `browser.toolbar_extensions_hub_button_visibility` | edge |
 | `browser.touch_mode` | edge |
-| `copilot_vision.interactive_read_aloud_enabled` | edge |
 | `credentials_enable_passwordgeneration` | edge |
 | `credentials_enable_passwordreveal` | edge |
 | `download.allow_office_viewer_for_download` | edge |
 | `edge.always_up_to_date.enabled` | edge |
 | `edge.bookmarks.suggest_folder` | edge |
-| `edge.compose_inline_enabled` | edge |
-| `edge.feedback_allowed` | edge |
 | `edge.os_region_locale.share_pref` | edge |
 | `edge.perf_center.efficiency_mode_on_power` | edge |
 | `edge.perf_center.efficiency_mode_toggle` | edge |
@@ -595,21 +477,14 @@ do not share settings.
 | `edge.perf_center.performance_mode_is_on` | edge |
 | `edge.show_pip_overlay_control` | edge |
 | `edge.show_search_box_in_toolbar` | edge |
-| `edge.sleeping_tabs.enabled` | edge |
-| `edge.sleeping_tabs.threshold` | edge |
 | `edge.super_duper_secure_mode.enabled` | edge |
 | `edge.super_duper_secure_mode.state` | edge |
 | `edge.super_duper_secure_mode.strict_inprivate` | edge |
-| `edge.techscam_detection.enabled` | edge |
 | `edge.vertical_tabs.collapsed` | edge |
 | `edge.vertical_tabs.hide_titlebar` | edge |
 | `edge.workspaces.navigation_settings` | edge |
-| `edge_copilot_mode_enabled` | edge |
-| `edge_copilot_mode_enabled2` | edge |
-| `edge_copilot_new_tab_page_enabled_aad` | edge |
 | `edge_etree_enabled` | edge |
 | `edge_mouse_gesture.blocklist` | edge |
-| `edge_mouse_gesture.circle_to_copilot_in_web_page_enabled` | edge |
 | `edge_mouse_gesture.enabled` | edge |
 | `edge_mouse_gesture.hint` | edge |
 | `edge_mouse_gesture.track` | edge |
@@ -626,7 +501,6 @@ do not share settings.
 | `edge_share.enhanced_copy_paste.default_url_format` | edge |
 | `edge_share.enhanced_copy_paste.enable_secondary_ecp` | edge |
 | `edge_shared_links_enabled` | edge |
-| `edge_shopping_assistant_enabled` | edge |
 | `edge_split_window.default_link_mode` | edge |
 | `edge_split_window.edge_split_window_enabled` | edge |
 | `edge_split_window.enabled_in_policy` | edge |
@@ -634,18 +508,12 @@ do not share settings.
 | `edge_super_drag_drop.enabled` | edge |
 | `edge_super_drag_drop.openmode` | edge |
 | `edge_super_drag_drop.searchmode` | edge |
-| `edge_tab_services_enabled` | edge |
-| `edge_tipping_assistant_enabled` | edge |
 | `edge_tools.managed_allow_list_urls` | edge |
 | `edge_transparent_ads.advertisers.enabled` | edge |
-| `edge_underside.sidebar_copilot_cdp_page_context_enabled` | edge |
-| `edge_underside.sidebar_copilot_consumer_page_context_enabled` | edge |
-| `edge_underside_triggering_enabled` | edge |
 | `edge_web_capture_allowed` | edge |
 | `enhanced_tracking_prevention.enabled` | edge |
 | `family_safety.role` | edge |
 | `family_safety.web_filtering_enabled` | edge |
-| `freedom.proxy_switcher.autoconnect_public_wifi` | opera |
 | `game_strips.enabled` | operagx |
 | `game_strips.pinned` | operagx |
 | `guided_switch.enabled` | edge |
@@ -654,7 +522,6 @@ do not share settings.
 | `gx.grass_touching.muted` | operagx |
 | `gx.grass_touching.size` | operagx |
 | `gx.limiters_persist_restart` | operagx |
-| `gx.memory_pressure_tab_snooze` | operagx |
 | `gx.panic_button.enabled` | operagx |
 | `gx.panic_button.urls` | operagx |
 | `gx.sounds_event_limiters` | operagx |
@@ -686,7 +553,6 @@ do not share settings.
 | `mod.mouse_cursors.enabled` | operagx |
 | `mod.speeddial_effects.enabled` | operagx |
 | `mods.image_overrides.enabled` | operagx |
-| `ntp.ai_theme_background_image` | edge |
 | `ntp.background_image` | edge |
 | `ntp.background_image_type` | edge |
 | `ntp.company_logo_backplate_color` | edge |
@@ -710,19 +576,10 @@ do not share settings.
 | `profiles.edge.prioritize_m365_links_for_profile_selection` | edge |
 | `profiles.edge_seamless_web_to_browser_enabled_from_settings` | edge |
 | `reader_mode.show_toolbar_button` | edge |
-| `resolve_navigation_errors_use_web_service.enabled` | edge |
-| `search.google_ai_mode_links_in_split_screen` | opera |
-| `search.google_ai_mode_on_start_page` | opera |
 | `search_engines.builtin_keywords_enabled` | operagx |
 | `search_in_tabs.enabled` | operagx |
-| `settings.a11y.allow_accessibility_image_labels` | edge |
 | `settings.a11y.double_click_close_enabled` | edge |
 | `settings.a11y.enable_accessibility_menu_items` | edge |
-| `shopping.allow_personalized_shopping` | edge |
-| `shopping.notifications_enabled` | edge |
-| `shopping.product_tracking_enabled` | edge |
-| `smart_explore.block_list` | edge |
-| `smart_explore.on_image_hover` | edge |
 | `smart_switch.curated_site_list_switching_enabled` | edge |
 | `smart_switch.intranet_heuristic_enabled` | edge |
 | `smart_switch.post_switch_notification_enabled` | edge |
@@ -734,7 +591,6 @@ do not share settings.
 | `trendingsuggestions.enabled` | edge |
 | `typosquatting.enabled` | edge |
 | `ui.accent_colored_icons` | operagx |
-| `ui.browser.google_ai_mode_button` | opera |
 | `ui.browser.mini_player.auto_show` | operagx |
 | `ui.browser.sidebar.monochromatic_messenger_icons` | operagx |
 | `ui.corner.family` | operagx |
@@ -769,7 +625,6 @@ do not share settings.
 | `vivaldi.address_bar.extensions.visible` | vivaldi |
 | `vivaldi.address_bar.highlight_base_domain` | vivaldi |
 | `vivaldi.address_bar.inline_search.enabled` | vivaldi |
-| `vivaldi.address_bar.inline_search.suggest_enabled` | vivaldi |
 | `vivaldi.address_bar.inline_search.suggest_on_nickname` | vivaldi |
 | `vivaldi.address_bar.omnibox.bookmarks` | vivaldi |
 | `vivaldi.address_bar.omnibox.bookmarks_boosted` | vivaldi |
@@ -795,7 +650,6 @@ do not share settings.
 | `vivaldi.address_bar.search.keep_typed_text` | vivaldi |
 | `vivaldi.address_bar.search.show_favicon` | vivaldi |
 | `vivaldi.address_bar.search.show_keyword` | vivaldi |
-| `vivaldi.address_bar.search.suggest_enabled` | vivaldi |
 | `vivaldi.address_bar.select_on_click` | vivaldi |
 | `vivaldi.address_bar.show_blocker_warning` | vivaldi |
 | `vivaldi.address_bar.show_progress` | vivaldi |
@@ -845,9 +699,6 @@ do not share settings.
 | `vivaldi.bookmarks.single_click_opens` | vivaldi |
 | `vivaldi.bookmarks.underline_menu_letter` | vivaldi |
 | `vivaldi.chained_commands.command_list` | vivaldi |
-| `vivaldi.chained_commands.deleted_command_list` | vivaldi |
-| `vivaldi.clear_private_data.entries` | vivaldi |
-| `vivaldi.clear_private_data.range` | vivaldi |
 | `vivaldi.clock.alarm_presets` | vivaldi |
 | `vivaldi.clock.button_show_date` | vivaldi |
 | `vivaldi.clock.button_show_name` | vivaldi |
@@ -872,11 +723,6 @@ do not share settings.
 | `vivaldi.downloads.update_default_download_when_saving_as` | vivaldi |
 | `vivaldi.features.calendar` | vivaldi |
 | `vivaldi.features.feeds` | vivaldi |
-| `vivaldi.geolocation.accuracy` | vivaldi |
-| `vivaldi.geolocation.latitude` | vivaldi |
-| `vivaldi.geolocation.list` | vivaldi |
-| `vivaldi.geolocation.longitude` | vivaldi |
-| `vivaldi.geolocation.use_override` | vivaldi |
 | `vivaldi.homepage` | vivaldi |
 | `vivaldi.hue.bridge_ip` | vivaldi |
 | `vivaldi.hue.enabled` | vivaldi |
@@ -926,7 +772,6 @@ do not share settings.
 | `vivaldi.panels.show_folder_badge` | vivaldi |
 | `vivaldi.panels.show_toggle` | vivaldi |
 | `vivaldi.panels.state` | vivaldi |
-| `vivaldi.panels.translate.automatic` | vivaldi |
 | `vivaldi.panels.translate.paste` | vivaldi |
 | `vivaldi.panels.translate.redirect` | vivaldi |
 | `vivaldi.panels.web.elements` | vivaldi |
@@ -954,18 +799,14 @@ do not share settings.
 | `vivaldi.panels.window.single_click_opens` | vivaldi |
 | `vivaldi.panels.window.sorting` | vivaldi |
 | `vivaldi.panels.window_defaults` | vivaldi |
-| `vivaldi.plugins.widevine.enabled` | vivaldi |
 | `vivaldi.popups.show_in_tab` | vivaldi |
 | `vivaldi.privacy.ad_blocker.enable_document_blocking` | vivaldi |
 | `vivaldi.privacy.adverse_ad_block.block_list_sha256_url` | vivaldi |
 | `vivaldi.privacy.adverse_ad_block.block_list_url` | vivaldi |
 | `vivaldi.privacy.adverse_ad_block.enabled` | vivaldi |
 | `vivaldi.privacy.adverse_ad_block.update_interval` | vivaldi |
-| `vivaldi.privacy.autofill.server_assist` | vivaldi |
 | `vivaldi.privacy.block_pings.enabled` | vivaldi |
 | `vivaldi.privacy.break_mode.introduction_show` | vivaldi |
-| `vivaldi.privacy.google_component_extensions.hangout_services` | vivaldi |
-| `vivaldi.privacy.google_component_extensions.web_store` | vivaldi |
 | `vivaldi.quick_commands.keep_value` | vivaldi |
 | `vivaldi.quick_commands.limit_results` | vivaldi |
 | `vivaldi.quick_commands.match_nickname` | vivaldi |
@@ -1011,7 +852,6 @@ do not share settings.
 | `vivaldi.startpage.speed_dial.allow_dnd` | vivaldi |
 | `vivaldi.startpage.speed_dial.columns` | vivaldi |
 | `vivaldi.startpage.speed_dial.controls_visible` | vivaldi |
-| `vivaldi.startpage.speed_dial.delete_visible` | vivaldi |
 | `vivaldi.startpage.speed_dial.display_navigation` | vivaldi |
 | `vivaldi.startpage.speed_dial.display_search` | vivaldi |
 | `vivaldi.startpage.speed_dial.favicon_visible` | vivaldi |
@@ -1153,28 +993,29 @@ do not share settings.
 | `vivaldi.workspaces.enabled` | vivaldi |
 | `vivaldi.workspaces.link_routes` | vivaldi |
 | `vivaldi.workspaces.list` | vivaldi |
-| `zero_suggest_related_suggestions.enabled` | edge |
 
-## Chrome family: never synced (605)
+## Chrome family: never synced (766)
 
 | Setting | Registered by | Why |
 |---|---|---|
 | `aadc_info.age_group` | edge | noise: changes by itself or is state (policy rule `*aadc*`) |
-| `ab_testing.cookies_3p.accepted` | opera operagx | name says secret, identifier, path, window or statistic (`cookies`) |
+| `ab_testing.cookies_3p.accepted` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `ab_testing.cookies_3p.decided` | opera operagx | name says secret, identifier, path, window or statistic (`cookies`) |
+| `accessibility.captions.live_translate_enabled` | chromium chrome edge brave vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `adblocker.version` | opera operagx | noise: changes by itself or is state (policy rule `*version*`) |
-| `ai.commercial_consent` | opera operagx | noise: changes by itself or is state (policy rule `*consent*`) |
+| `ai.commercial_consent` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `alternate_error_pages.enabled` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `app_defaults.ntp_layout_set` | edge | noise: changes by itself or is state (policy rule `app_defaults.*`) |
 | `autofill.at_memory.double_ctrl_trigger_enabled` | chromium chrome edge brave vivaldi opera operagx | account, secret, money or personal data (`autofill`) |
 | `autofill.at_memory.shortcut` | chromium chrome edge brave vivaldi opera operagx | account, secret, money or personal data (`autofill`) |
-| `autofill.autofill_ai.identity_entities_enabled` | chromium chrome edge brave vivaldi opera operagx | account, secret, money or personal data (`autofill`) |
-| `autofill.autofill_ai.opt_in_status` | chromium chrome edge brave vivaldi opera operagx | account, secret, money or personal data (`autofill`) |
-| `autofill.autofill_ai.shopping_entities_enabled` | chromium chrome edge brave vivaldi opera operagx | account, secret, money or personal data (`autofill`) |
-| `autofill.autofill_ai.travel_entities_enabled` | chromium chrome edge brave vivaldi opera operagx | account, secret, money or personal data (`autofill`) |
+| `autofill.autofill_ai.identity_entities_enabled` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `autofill.autofill_ai.opt_in_status` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `autofill.autofill_ai.shopping_entities_enabled` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `autofill.autofill_ai.travel_entities_enabled` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `autofill.bnpl_enabled` | chromium chrome edge brave vivaldi opera operagx | account, secret, money or personal data (`autofill`) |
 | `autofill.edge_autofill_advanced_ml_enabled` | edge | account, secret, money or personal data (`autofill`) |
-| `autofill.edge_autofill_ai_enabled` | edge | account, secret, money or personal data (`autofill`) |
-| `autofill.edge_autofill_upload_labels_enabled` | edge | account, secret, money or personal data (`autofill`) |
+| `autofill.edge_autofill_ai_enabled` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `autofill.edge_autofill_upload_labels_enabled` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `autofill.edge_bnpl_config_timestamp` | edge | account, secret, money or personal data (`autofill`) |
 | `autofill.edge_list_token_metadata_api_last_call_timestamp` | edge | account, secret, money or personal data (`autofill`) |
 | `autofill.edge_tokenization_config_timestamp` | edge | account, secret, money or personal data (`autofill`) |
@@ -1188,7 +1029,7 @@ do not share settings.
 | `autofill.offer_to_sync_card_enabled` | edge | account, secret, money or personal data (`autofill`) |
 | `autofill.payment_card_benefits` | chromium chrome edge brave vivaldi opera operagx | account, secret, money or personal data (`autofill`) |
 | `autofill.payment_cvc_storage` | chromium chrome edge brave vivaldi opera operagx | account, secret, money or personal data (`autofill`) |
-| `autofill.personal_context.find_and_fill_with_gemini_settings` | chromium chrome edge brave vivaldi opera operagx | account, secret, money or personal data (`autofill`) |
+| `autofill.personal_context.find_and_fill_with_gemini_settings` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `autofill.personal_context.settings_toggle_status` | chromium chrome edge brave vivaldi opera operagx | account, secret, money or personal data (`autofill`) |
 | `autofill.prompt_shown_count` | edge | account, secret, money or personal data (`autofill`) |
 | `autofill.removed_card_art_urls` | edge | account, secret, money or personal data (`autofill`) |
@@ -1198,18 +1039,31 @@ do not share settings.
 | `automated_password_change_enabled` | chromium chrome edge brave vivaldi opera operagx | name says secret, identifier, path, window or statistic (`password`) |
 | `bookmarks.image_height` | opera operagx | noise: changes by itself or is state (policy rule `*height*`) |
 | `bookmarks.image_width` | opera operagx | noise: changes by itself or is state (policy rule `*width*`) |
-| `brave.ai_chat.tab_organization_model_key` | brave | name says secret, identifier, path, window or statistic (`key`) |
-| `brave.ai_chat.tab_organization_send_page_content` | brave | noise: changes by itself or is state (policy rule `*organization*`) |
-| `brave.ai_chat.user_customization_enabled` | brave | name says secret, identifier, path, window or statistic (`user`) |
-| `brave.ai_chat.user_memory_enabled` | brave | name says secret, identifier, path, window or statistic (`user`) |
+| `brave.ai_chat.autocomplete_provider_enabled` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `brave.ai_chat.context_menu_enabled` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `brave.ai_chat.ollama_fetch_enabled` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `brave.ai_chat.show_toolbar_button` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `brave.ai_chat.storage_enabled` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `brave.ai_chat.tab_organization_enabled` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `brave.ai_chat.tab_organization_model_key` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `brave.ai_chat.tab_organization_send_page_content` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `brave.ai_chat.user_customization_enabled` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `brave.ai_chat.user_memory_enabled` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `brave.email_aliases.new_alias_autofill_suggestion_enabled` | brave | name says secret, identifier, path, window or statistic (`email`) |
+| `brave.enable_media_router_on_restart` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `brave.ens.offchain_resolve_method` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `brave.ens.resolve_method` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `brave.gcm.channel_status` | brave | noise: changes by itself or is state (policy rule `*_status`) |
-| `brave.history.retention_days` | brave | name says secret, identifier, path, window or statistic (`history`) |
+| `brave.google_login_default` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `brave.history.retention_days` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `brave.history_embeddings_enabled` | brave | name says secret, identifier, path, window or statistic (`history`) |
-| `brave.local_ai.on_device_speech_model_enabled` | brave | name says secret, identifier, path, window or statistic (`device`) |
+| `brave.local_ai.on_device_speech_model_enabled` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `brave.psst.settings.enable_psst` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `brave.rewards.enabled` | brave | account, secret, money or personal data (`brave.rewards`) |
 | `brave.rewards.show_brave_rewards_button_in_location_bar` | brave | account, secret, money or personal data (`brave.rewards`) |
+| `brave.sns.resolve_method` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `brave.tabs.min_width_mode` | brave | noise: changes by itself or is state (policy rule `*width*`) |
+| `brave.unstoppable_domains.resolve_method` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `brave.wallet.auto_lock_minutes` | brave | account, secret, money or personal data (`brave.wallet`) |
 | `brave.wallet.default_base_currency` | brave | account, secret, money or personal data (`brave.wallet`) |
 | `brave.wallet.default_cardano_wallet` | brave | account, secret, money or personal data (`brave.wallet`) |
@@ -1220,12 +1074,50 @@ do not share settings.
 | `brave.wallet.selected_networks` | brave | account, secret, money or personal data (`brave.wallet`) |
 | `brave.wallet.show_wallet_icon_on_toolbar` | brave | account, secret, money or personal data (`brave.wallet`) |
 | `brave.wallet.transaction_simulation_opt_in_status` | brave | account, secret, money or personal data (`brave.wallet`) |
+| `brave.wayback_machine_auto_check_enabled` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `brave.wayback_machine_enabled` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `brave.web_discovery_enabled` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `brave.webcompat.report.enable_save_contact_info` | brave | name says secret, identifier, path, window or statistic (`report`) |
 | `browser.chat_ip_eligibility_status` | edge | noise: changes by itself or is state (policy rule `*eligib*`) |
-| `browser.clear_data_on_exit.passwords` | edge | name says secret, identifier, path, window or statistic (`passwords`) |
+| `browser.clear_data.brave_leo` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data.brave_leo_on_exit` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data.browsing_history` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data.browsing_history_on_exit` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data.cache` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data.cache_on_exit` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data.clear_on_exit` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data.cookies` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data.cookies_on_exit` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data.download_history` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data.download_history_on_exit` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data.form_data` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data.form_data_on_exit` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data.hosted_apps_data` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data.hosted_apps_data_on_exit` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data.passwords` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data.passwords_on_exit` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data.site_settings` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data.site_settings_on_exit` | brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data.skills` | chrome edge brave opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data.time_period` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data_on_exit.browsing_history` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data_on_exit.cache` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data_on_exit.cookies` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data_on_exit.download_history` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data_on_exit.form_data` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data_on_exit.hosted_apps_data` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data_on_exit.passwords` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.clear_data_on_exit.site_settings` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.enable_editor_proofing` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.enable_editor_synonyms` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.enable_text_prediction_v2` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `browser.enabled_labs_experiments` | opera operagx | noise: changes by itself or is state (policy rule `*experiment*`) |
+| `browser.gemini_settings` | chromium chrome brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.hub_cleanup_context_v2` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `browser.hub_notifications_kill_switch_active` | edge | noise: changes by itself or is state (policy rule `*kill_switch*`) |
+| `browser.pin_contextual_task_button` | chromium chrome edge brave vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `browser.recent_theme_color_list` | edge | name says secret, identifier, path, window or statistic (`recent`) |
+| `browser.remote_flags` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `browser.show_downloads_button_in_toolbar_by_policy` | edge | noise: changes by itself or is state (policy rule `*_by_policy*`) |
 | `browser.show_edge_vpn_hub_pinned` | edge | name says secret, identifier, path, window or statistic (`vpn`) |
 | `browser.show_home_button` | chromium chrome edge brave vivaldi | protected by the browser against outside changes |
@@ -1235,55 +1127,87 @@ do not share settings.
 | `browser.show_underside_auto_open_notification_count` | edge | noise: changes by itself or is state (policy rule `*_count`) |
 | `browser.trigger_usage_db_log_for_sidebar_state` | edge | name says secret, identifier, path, window or statistic (`usage`) |
 | `browser.underside_chat_bce_status` | edge | noise: changes by itself or is state (policy rule `*_status`) |
-| `browser.underside_chat_consent` | edge | noise: changes by itself or is state (policy rule `*consent*`) |
-| `browser.underside_history_chat_consent` | edge | name says secret, identifier, path, window or statistic (`history`) |
-| `browser.underside_personalized_suggestions_consent` | edge | noise: changes by itself or is state (policy rule `*consent*`) |
-| `browser.underside_video_transcript_consent` | edge | noise: changes by itself or is state (policy rule `*consent*`) |
+| `browser.underside_chat_consent` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.underside_history_chat_consent` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.underside_personalized_suggestions_consent` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `browser.underside_video_transcript_consent` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `browser_sidebar.panel_enabled.history` | opera operagx | name says secret, identifier, path, window or statistic (`history`) |
 | `browserjs.version` | opera operagx | noise: changes by itself or is state (policy rule `*version*`) |
-| `cashback.popup_show_by_api_permission.decision_date` | opera operagx | noise: changes by itself or is state (policy rule `*_date`) |
-| `compose.proactive_nudge_disabled_sites_with_time` | chromium chrome brave vivaldi | noise: changes by itself or is state (policy rule `*_time`) |
-| `consent_flow.banner_first_triggered_timestamp` | opera operagx | noise: changes by itself or is state (policy rule `*timestamp*`) |
-| `consent_flow.option.advertising_id.accepted` | opera operagx | name says secret, identifier, path, window or statistic (`id`) |
-| `consent_flow.option.cookie_consent_v1.responded` | opera operagx | name says secret, identifier, path, window or statistic (`cookie`) |
-| `consent_flow.option.data_general_interests` | opera operagx | noise: changes by itself or is state (policy rule `*consent*`) |
-| `consent_flow.option.data_general_location` | opera operagx | noise: changes by itself or is state (policy rule `*consent*`) |
-| `consent_flow.option.personalized_content.accepted` | opera operagx | noise: changes by itself or is state (policy rule `*consent*`) |
-| `consent_flow.option.relevant_ads.accepted` | opera operagx | noise: changes by itself or is state (policy rule `*consent*`) |
-| `consent_flow.option.usage_personalized_ad` | opera operagx | name says secret, identifier, path, window or statistic (`usage`) |
-| `consent_flow.option.usage_personalized_content` | opera operagx | name says secret, identifier, path, window or statistic (`usage`) |
-| `contextual_search.drive_consent_state` | chromium chrome edge brave vivaldi | noise: changes by itself or is state (policy rule `*consent*`) |
+| `cashback.badge.enabled` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `cashback.popup_show_by_api_permission.decision_date` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `cashback.popup_show_by_api_permission.value` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `cashback.startpage.warning_enabled` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `compose.proactive_nudge_disabled_sites_with_time` | chromium chrome brave vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `compose.proactive_nudge_enabled` | chromium chrome brave vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `consent_flow.banner_first_triggered_timestamp` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `consent_flow.option.advertising_id.accepted` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `consent_flow.option.cookie_consent_v1.responded` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `consent_flow.option.data_general_interests` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `consent_flow.option.data_general_location` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `consent_flow.option.personalized_content.accepted` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `consent_flow.option.relevant_ads.accepted` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `consent_flow.option.usage_personalized_ad` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `consent_flow.option.usage_personalized_content` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `contextual_cueing.chrome_suggestions_settings` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `contextual_search.drive_consent_state` | chromium chrome edge brave vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `contextual_tasks.share_open_tabs_every_thread` | chromium chrome brave vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `contextual_tasks.site_exclusions` | chromium chrome brave vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `contextual_tasks.smart_tab_sharing_settings` | chromium chrome brave vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `continue_on_mixed.filter.last_selected` | opera operagx | noise: changes by itself or is state (policy rule `*last_*`) |
 | `continue_on_mixed.filter.selection_reset_timestamp` | opera operagx | noise: changes by itself or is state (policy rule `*timestamp*`) |
 | `continue_on_mixed.folded` | opera operagx | noise: changes by itself or is state (policy rule `continue_on_mixed.*`) |
 | `continue_on_mixed.list.expanded_reset_timestamp` | opera operagx | noise: changes by itself or is state (policy rule `*timestamp*`) |
 | `continue_on_mixed.list.is_expanded` | opera operagx | noise: changes by itself or is state (policy rule `continue_on_mixed.*`) |
-| `continue_on_mixed.personalized_ads_consent_dismissed` | opera operagx | noise: changes by itself or is state (policy rule `*dismiss*`) |
-| `continue_on_mixed.personalized_ads_consent_folded` | opera operagx | noise: changes by itself or is state (policy rule `*consent*`) |
+| `continue_on_mixed.personalized_ads_consent_dismissed` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `continue_on_mixed.personalized_ads_consent_folded` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `continue_on_mixed.similar_products_folded` | opera operagx | noise: changes by itself or is state (policy rule `continue_on_mixed.*`) |
 | `continue_on_mixed.similar_products_visibility_state` | opera operagx | noise: changes by itself or is state (policy rule `continue_on_mixed.*`) |
 | `continue_on_mixed.special_deals_onboarding_dismissed` | opera operagx | noise: changes by itself or is state (policy rule `*dismiss*`) |
 | `continue_on_mixed.visibility_state` | opera operagx | noise: changes by itself or is state (policy rule `continue_on_mixed.*`) |
 | `continue_shopping.next_appearance_timestamp` | opera operagx | noise: changes by itself or is state (policy rule `*timestamp*`) |
-| `copilot_vision.user_consented_v2` | edge | name says secret, identifier, path, window or statistic (`user`) |
+| `copilot_vision.interactive_read_aloud_enabled` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `copilot_vision.user_consented_v2` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `credentials_enable_autofill_passwords` | edge | name says secret, identifier, path, window or statistic (`credentials`) |
 | `credentials_enable_automatic_passkey_upgrades` | chromium chrome edge brave vivaldi opera operagx | name says secret, identifier, path, window or statistic (`credentials`) |
 | `credentials_enable_autosave` | edge | name says secret, identifier, path, window or statistic (`credentials`) |
+| `credentials_enable_autosignin` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `crypto_corner.user_interests` | opera operagx | name says secret, identifier, path, window or statistic (`user`) |
 | `crypto_wallet.web3_selector_enabled` | opera | name says secret, identifier, path, window or statistic (`wallet`) |
 | `default_search_provider.guid` | opera operagx | protected by the browser against outside changes |
 | `default_search_provider_data.template_url_data` | chromium chrome edge brave vivaldi opera operagx | protected by the browser against outside changes |
 | `devtools.f12_shortcut.enabled` | edge | belongs to this computer |
 | `devtools.preferences` | opera operagx | belongs to this computer |
+| `dns_over_https.automatic_mode_fallback_to_doh` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `dns_over_https.mode` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `dns_over_https.opera.custom_servers` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `dns_over_https.opera.doh_mode` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `dns_over_https.templates` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `download.default_directory` | chromium chrome edge brave vivaldi opera operagx | belongs to this computer |
+| `download.extensions_to_open` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `download.extensions_to_open_by_policy` | edge | noise: changes by itself or is state (policy rule `*_by_policy*`) |
+| `dropdown.personalized_suggestions.enabled` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `edge.compose_inline_enabled` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `edge.feedback_allowed` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `edge.perf_center.efficiency_mode_bucket` | edge | noise: changes by itself or is state (policy rule `*bucket*`) |
+| `edge.sleeping_tabs.enabled` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `edge.sleeping_tabs.threshold` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `edge.super_duper_secure_mode.allow_user_bypass` | edge | name says secret, identifier, path, window or statistic (`user`) |
+| `edge.techscam_detection.enabled` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `edge.vertical_tabs.opened` | edge | noise: changes by itself or is state (policy rule `*opened`) |
-| `edge_history_ai_search_enabled` | edge | name says secret, identifier, path, window or statistic (`history`) |
+| `edge_copilot_mode_enabled` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `edge_copilot_mode_enabled2` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `edge_copilot_new_tab_page_enabled_aad` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `edge_history_ai_search_enabled` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `edge_mouse_gesture.circle_to_copilot_in_web_page_enabled` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `edge_quick_search.show_inlined_smart_card` | edge | name says secret, identifier, path, window or statistic (`card`) |
-| `edge_settings_copilot.banner_dismissal_count` | edge | noise: changes by itself or is state (policy rule `*_count`) |
+| `edge_settings_copilot.banner_dismissal_count` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `edge_shopping_assistant_enabled` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `edge_split_window.address_bar_mode` | edge | name says secret, identifier, path, window or statistic (`address`) |
+| `edge_tab_services_enabled` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `edge_tipping_assistant_enabled` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `edge_underside.sidebar_copilot_cdp_page_context_enabled` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `edge_underside.sidebar_copilot_consumer_page_context_enabled` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `edge_underside_triggering_enabled` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `edge_vpn.available` | edge | account, secret, money or personal data (`edge_vpn`) |
 | `edge_vpn.enabled_globally` | edge | account, secret, money or personal data (`edge_vpn`) |
 | `edge_vpn.enabled_privacyui` | edge | account, secret, money or personal data (`edge_vpn`) |
@@ -1333,7 +1257,7 @@ do not share settings.
 | `edge_wallet.passwords.latest_password_usage_count` | edge | account, secret, money or personal data (`edge_wallet`) |
 | `edge_wallet.passwords.password_lost_report_date` | edge | account, secret, money or personal data (`edge_wallet`) |
 | `edge_wallet.pc_to_mobile_section_dismissed` | edge | account, secret, money or personal data (`edge_wallet`) |
-| `edge_wallet.personalized_cashback_available_time` | edge | account, secret, money or personal data (`edge_wallet`) |
+| `edge_wallet.personalized_cashback_available_time` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `edge_wallet.pwa_promotion.dialog_next_time` | edge | account, secret, money or personal data (`edge_wallet`) |
 | `edge_wallet.pwa_promotion.dialog_shown_times` | edge | account, secret, money or personal data (`edge_wallet`) |
 | `edge_wallet.pwa_promotion.rewards_last_report_time` | edge | account, secret, money or personal data (`edge_wallet`) |
@@ -1357,9 +1281,30 @@ do not share settings.
 | `extensions.theme.system_theme` | chromium chrome edge brave vivaldi | protected by the browser against outside changes |
 | `extensions.ui.developer_mode` | opera operagx | protected by the browser against outside changes |
 | `family_safety.activity_reporting_enabled` | edge | name says secret, identifier, path, window or statistic (`reporting`) |
-| `geolocation.eula_accepted` | opera operagx | noise: changes by itself or is state (policy rule `*_accepted*`) |
-| `glic.quick_answers_fre_accepted` | chrome brave | noise: changes by itself or is state (policy rule `*_accepted*`) |
-| `glic.user_status` | chromium chrome brave | name says secret, identifier, path, window or statistic (`user`) |
+| `feedback_allowed` | chrome | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `freedom.proxy_switcher.autoconnect_public_wifi` | opera | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `freedom.proxy_switcher.automatic_connection` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `freedom.proxy_switcher.bypass_for_dotless_domains` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `freedom.proxy_switcher.custom_bypass_rules` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `freedom.proxy_switcher.enabled` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `freedom.proxy_switcher.forbidden` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `freedom.proxy_switcher.local_searches` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `freedom.proxy_switcher.ui_visible` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `geolocation.eula_accepted` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `glic.assistant_selection` | chrome brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `glic.closed_captioning_enabled` | chromium chrome brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `glic.default_tab_context_enabled` | chromium chrome brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `glic.geolocation_enabled` | chromium chrome brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `glic.hotkey_global_scope_enabled` | chromium chrome brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `glic.keep_sidepanel_open_on_new_tabs_enabled` | chromium chrome brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `glic.launcher_enabled` | chromium chrome brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `glic.media_understanding_enabled` | chromium chrome brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `glic.microphone_enabled` | chromium chrome brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `glic.pinned_to_tabstrip` | chromium chrome brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `glic.quick_answers_fre_accepted` | chrome brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `glic.shake_trigger_enabled` | chromium chrome brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `glic.tab_context_enabled` | chromium chrome brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `glic.user_status` | chromium chrome brave | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `gx.grass_touching.counter` | operagx | noise: changes by itself or is state (policy rule `*.count*`) |
 | `gx.grass_touching.theme_id` | operagx | name says secret, identifier, path, window or statistic (`id`) |
 | `gx.limiters.cpu.enabled` | operagx | noise: changes by itself or is state (policy rule `gx.limiters.*`) |
@@ -1369,6 +1314,7 @@ do not share settings.
 | `gx.limiters.ram.enabled` | operagx | noise: changes by itself or is state (policy rule `gx.limiters.*`) |
 | `gx.limiters.ram.forced` | operagx | noise: changes by itself or is state (policy rule `gx.limiters.*`) |
 | `gx.limiters.ram.limit` | operagx | noise: changes by itself or is state (policy rule `gx.limiters.*`) |
+| `gx.memory_pressure_tab_snooze` | operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `gx.monday_games_shown` | opera operagx | noise: changes by itself or is state (policy rule `*shown*`) |
 | `gx.monday_news_shown` | opera operagx | noise: changes by itself or is state (policy rule `*shown*`) |
 | `gx.theme_last_primary_secondary_pair` | opera operagx | noise: changes by itself or is state (policy rule `*last_*`) |
@@ -1407,7 +1353,9 @@ do not share settings.
 | `mqtt.password` | operagx | name says secret, identifier, path, window or statistic (`password`) |
 | `mqtt.topic_prefix` | operagx | noise: changes by itself or is state (policy rule `mqtt.*`) |
 | `mqtt.user` | operagx | name says secret, identifier, path, window or statistic (`user`) |
+| `net.network_prediction_options` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `new_device_fre.has_user_seen_new_fre` | edge | name says secret, identifier, path, window or statistic (`device`) |
+| `ntp.ai_theme_background_image` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `ntp.background_type_blocked_by_policy` | edge | noise: changes by itself or is state (policy rule `*_by_policy*`) |
 | `ntp.custom_background_allowed_by_policy` | edge | noise: changes by itself or is state (policy rule `*_by_policy*`) |
 | `ntp.enable_bing_chat_by_policy` | edge | noise: changes by itself or is state (policy rule `*_by_policy*`) |
@@ -1417,11 +1365,11 @@ do not share settings.
 | `ntp.show_finance_greetings` | edge | noise: changes by itself or is state (policy rule `*greeting*`) |
 | `ntp.user_nurturing` | edge | name says secret, identifier, path, window or statistic (`user`) |
 | `ntp.user_nurturing_optout` | edge | name says secret, identifier, path, window or statistic (`user`) |
-| `optimization_guide.compose_setting_state` | chromium chrome edge brave vivaldi opera operagx | account, secret, money or personal data (`optimization_guide`) |
-| `optimization_guide.contextual_cueing_setting_state` | chromium chrome edge brave vivaldi | account, secret, money or personal data (`optimization_guide`) |
+| `optimization_guide.compose_setting_state` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `optimization_guide.contextual_cueing_setting_state` | chromium chrome edge brave vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `optimization_guide.history_search_setting_state` | chromium vivaldi | account, secret, money or personal data (`optimization_guide`) |
 | `optimization_guide.model_execution.autofill_prediction_improvements_enterprise_policy_allowed` | chromium chrome edge brave vivaldi opera operagx | account, secret, money or personal data (`optimization_guide`) |
-| `optimization_guide.model_execution.compose_enterprise_policy_allowed` | chromium chrome edge brave vivaldi opera operagx | account, secret, money or personal data (`optimization_guide`) |
+| `optimization_guide.model_execution.compose_enterprise_policy_allowed` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `optimization_guide.model_execution.history_search_enterprise_policy_allowed` | chromium chrome edge brave vivaldi opera operagx | account, secret, money or personal data (`optimization_guide`) |
 | `optimization_guide.model_execution.tab_compare_settings_enterprise_policy` | chromium chrome edge brave vivaldi opera operagx | account, secret, money or personal data (`optimization_guide`) |
 | `optimization_guide.model_execution.wallpaper_search_enterprise_policy_allowed` | chromium chrome edge brave vivaldi opera operagx | account, secret, money or personal data (`optimization_guide`) |
@@ -1434,11 +1382,16 @@ do not share settings.
 | `partner_content.version.default` | opera operagx | noise: changes by itself or is state (policy rule `*version*`) |
 | `password_manager.password_sharing_enabled` | chromium chrome edge brave vivaldi opera operagx | account, secret, money or personal data (`password_manager`) |
 | `payments.can_make_payment_enabled` | chromium chrome edge brave vivaldi opera operagx | account, secret, money or personal data (`payments`) |
-| `performance_tuning.tab_discarding.exceptions_with_time` | chromium chrome edge brave vivaldi opera operagx | noise: changes by itself or is state (policy rule `*_time`) |
+| `performance_tuning.discard_ring_treatment.enabled` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `performance_tuning.high_efficiency_mode.aggressiveness` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `performance_tuning.high_efficiency_mode.state` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `performance_tuning.high_efficiency_mode.time_before_discard_in_minutes` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `performance_tuning.tab_discarding.exceptions_managed` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `performance_tuning.tab_discarding.exceptions_with_time` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `personal_news.history_recommendations_enabled` | opera operagx | name says secret, identifier, path, window or statistic (`history`) |
-| `personalization_data_consent.how_set` | edge | noise: changes by itself or is state (policy rule `*consent*`) |
-| `personalization_data_consent.kill_switch` | edge | noise: changes by itself or is state (policy rule `*consent*`) |
-| `personalization_data_consent.when_set` | edge | noise: changes by itself or is state (policy rule `*consent*`) |
+| `personalization_data_consent.how_set` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `personalization_data_consent.kill_switch` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `personalization_data_consent.when_set` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `pinboard.syncEnabled` | opera operagx | name says secret, identifier, path, window or statistic (`sync`) |
 | `play_again.next_appearance_timestamp` | opera operagx | noise: changes by itself or is state (policy rule `*timestamp*`) |
 | `player_service.id` | opera operagx | name says secret, identifier, path, window or statistic (`id`) |
@@ -1460,23 +1413,41 @@ do not share settings.
 | `profile.managed.extensions_may_request_permissions` | chromium chrome brave vivaldi | account, secret, money or personal data (`profile.managed`) |
 | `profile.master_password_auth_criteria` | edge | name says secret, identifier, path, window or statistic (`password`) |
 | `profile.master_password_auth_frequency` | edge | name says secret, identifier, path, window or statistic (`password`) |
-| `profile.number_auto_save_consent_shown` | edge | noise: changes by itself or is state (policy rule `*shown*`) |
+| `profile.number_auto_save_consent_shown` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `profile.password_dismiss_compromised_alert` | chromium chrome edge brave vivaldi opera operagx | name says secret, identifier, path, window or statistic (`password`) |
+| `profile.password_manager_leak_detection` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `proxy` | chromium chrome edge brave vivaldi opera operagx | belongs to this computer |
+| `proxy_override_rules` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `resolve_navigation_errors_use_web_service.enabled` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `rich_hints.daily_displays` | opera operagx | name says secret, identifier, path, window or statistic (`displays`) |
 | `rich_hints.display_counters` | opera operagx | name says secret, identifier, path, window or statistic (`display`) |
 | `rich_hints.first_seen` | opera operagx | noise: changes by itself or is state (policy rule `*seen*`) |
 | `rich_hints.last_display_time` | opera operagx | name says secret, identifier, path, window or statistic (`display`) |
+| `safebrowsing.enhanced` | chromium chrome edge brave vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `safebrowsing.scout_reporting_enabled` | chromium chrome edge brave vivaldi | name says secret, identifier, path, window or statistic (`reporting`) |
+| `safety_hub.unused_site_permissions_revocation.enabled` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `search.google_ai_mode_links_in_split_screen` | opera | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `search.google_ai_mode_on_start_page` | opera | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `search.suggest_enabled` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `search_engines_private.opted_in` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `session.restore_on_startup` | chromium chrome edge brave vivaldi opera operagx | protected by the browser against outside changes |
 | `session.restore_on_startup_user_urls` | edge | name says secret, identifier, path, window or statistic (`session`) |
 | `session.restore_on_startup_user_urls_enabled` | edge | name says secret, identifier, path, window or statistic (`session`) |
 | `session.startup_urls` | chromium chrome edge brave vivaldi opera operagx | protected by the browser against outside changes |
 | `sessions.last_session_number` | opera operagx | account, secret, money or personal data (`sessions`) |
+| `settings.a11y.allow_accessibility_image_labels` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `settings.a11y.enable_accessibility_image_labels` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `settings.a11y.enable_main_node_annotations` | chromium chrome brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `settings_page.vpn_disclaimer_enabled` | opera operagx | name says secret, identifier, path, window or statistic (`vpn`) |
-| `shopping.package_tracking_user_consented` | edge | name says secret, identifier, path, window or statistic (`user`) |
+| `shopping.allow_personalized_shopping` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `shopping.notifications_enabled` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `shopping.package_tracking_user_consented` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `shopping.product_tracking_enabled` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `signin.allowed_on_next_startup` | chromium chrome edge brave vivaldi | account, secret, money or personal data (`signin`) |
 | `siteprefs.version` | opera operagx | noise: changes by itself or is state (policy rule `*version*`) |
+| `skills.enabled` | chromium chrome edge brave vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `smart_explore.block_list` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `smart_explore.on_image_hover` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `speeddial.partners.guid` | opera operagx | name says secret, identifier, path, window or statistic (`guid`) |
 | `speeddial.partners.migration_state` | opera operagx | noise: changes by itself or is state (policy rule `*migrat*`) |
 | `speeddial.partners.timestamp` | opera operagx | noise: changes by itself or is state (policy rule `*timestamp*`) |
@@ -1484,6 +1455,7 @@ do not share settings.
 | `speeddial.suggestions.shown` | opera operagx | noise: changes by itself or is state (policy rule `*shown*`) |
 | `speeddial.tile_height` | opera operagx | noise: changes by itself or is state (policy rule `*height*`) |
 | `speeddial.tile_width` | opera operagx | noise: changes by itself or is state (policy rule `*width*`) |
+| `spellcheck.use_spelling_service` | chromium chrome edge brave vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `startpage.adx_pixel.enabled` | opera operagx | noise: changes by itself or is state (policy rule `*pixel*`) |
 | `startpage.adx_pixel.next_appearance_timestamp` | opera operagx | noise: changes by itself or is state (policy rule `*timestamp*`) |
 | `startpage.crypto_onboarding_chat_custom_server` | opera operagx | noise: changes by itself or is state (policy rule `*onboard*`) |
@@ -1500,26 +1472,37 @@ do not share settings.
 | `statistics.collection_enabled` | opera operagx | name says secret, identifier, path, window or statistic (`statistics`) |
 | `sync.edge_feature_usage` | edge | account, secret, money or personal data (`sync`) |
 | `sync.passwords` | edge | account, secret, money or personal data (`sync`) |
-| `sync_profile_info.edge_ci_consent_last_modified_date` | edge | name says secret, identifier, path, window or statistic (`sync`) |
-| `sync_profile_info.edge_ci_consent_last_shown_date` | edge | name says secret, identifier, path, window or statistic (`sync`) |
+| `sync_profile_info.edge_ci_consent_last_modified_date` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `sync_profile_info.edge_ci_consent_last_shown_date` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `sync_profile_info.edge_ci_is_option_explicitly_selectedby_user` | edge | name says secret, identifier, path, window or statistic (`sync`) |
-| `sync_profile_info.edge_san_consent_last_modified_date` | edge | name says secret, identifier, path, window or statistic (`sync`) |
-| `sync_profile_info.edge_san_consent_last_shown_date` | edge | name says secret, identifier, path, window or statistic (`sync`) |
+| `sync_profile_info.edge_san_consent_last_modified_date` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `sync_profile_info.edge_san_consent_last_shown_date` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `sync_profile_info.edge_san_is_option_explicitly_selectedby_user` | edge | name says secret, identifier, path, window or statistic (`sync`) |
 | `themes.edit_page_opened` | opera operagx | noise: changes by itself or is state (policy rule `*opened`) |
-| `third_party_search.consented` | edge | noise: changes by itself or is state (policy rule `*consent*`) |
+| `third_party_search.consented` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `translate_allowlists` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `translate_recent_target` | chromium chrome edge brave vivaldi opera operagx | name says secret, identifier, path, window or statistic (`recent`) |
 | `translate_site_blocklist_with_time` | chromium chrome edge brave vivaldi opera operagx | noise: changes by itself or is state (policy rule `*_time`) |
+| `ui.ai_tools.enabled` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `ui.ai_tools.prompts.highlighted_text` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `ui.aliexpress_modal_shown` | opera operagx | noise: changes by itself or is state (policy rule `*shown*`) |
+| `ui.ask_ai.button_visible` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `ui.ask_ai.enabled` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `ui.automatically_close_external_application_tabs` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `ui.booking_modal_shown` | opera operagx | noise: changes by itself or is state (policy rule `*shown*`) |
+| `ui.browser.google_ai_mode_button` | opera | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `ui.dark_skin_settings_proxy` | opera operagx | noise: changes by itself or is state (policy rule `*_proxy`) |
 | `ui.default_browser_promotion_shown` | opera operagx | noise: changes by itself or is state (policy rule `*shown*`) |
 | `ui.remind_to_set_as_default_browser_timestamp` | opera operagx | noise: changes by itself or is state (policy rule `*timestamp*`) |
 | `ui.sharpen_videos_shown_count` | opera operagx | noise: changes by itself or is state (policy rule `*_count`) |
+| `ui.sidebar_setup.hide_workspace_no_confirm` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `ui.sidebar_setup.remove_workspace_no_confirm` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `ui.snooze_inactive_tabs` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `ui.was_default_browser` | opera operagx | noise: changes by itself or is state (policy rule `*was_default*`) |
 | `ui.webkit.force_dark_mode_enabled_proxy` | opera | noise: changes by itself or is state (policy rule `*_proxy`) |
 | `update.last_verify_time` | opera operagx | noise: changes by itself or is state (policy rule `*last_*`) |
-| `user_experience_metrics.personalization_data_consent_enabled` | edge | account, secret, money or personal data (`user_experience_metrics`) |
+| `url_keyed_anonymized_data_collection.enabled` | chromium chrome edge brave vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `user_experience_metrics.personalization_data_consent_enabled` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `user_experience_metrics.reporting_URL_enabled` | edge | account, secret, money or personal data (`user_experience_metrics`) |
 | `user_experience_metrics.reporting_enabled` | edge opera operagx | account, secret, money or personal data (`user_experience_metrics`) |
 | `user_experience_metrics.reporting_keystrokes_omnibox_telemetry_enabled` | edge | account, secret, money or personal data (`user_experience_metrics`) |
@@ -1532,16 +1515,18 @@ do not share settings.
 | `vivaldi.address_bar.autocomplete.suffix_expansion.value` | vivaldi | name says secret, identifier, path, window or statistic (`address`) |
 | `vivaldi.address_bar.autocomplete.tld` | vivaldi | name says secret, identifier, path, window or statistic (`address`) |
 | `vivaldi.address_bar.extensions.hidden_extensions` | vivaldi | name says secret, identifier, path, window or statistic (`address`) |
+| `vivaldi.address_bar.inline_search.suggest_enabled` | vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `vivaldi.address_bar.omnibox.dropdown_size` | vivaldi | name says secret, identifier, path, window or statistic (`address`) |
 | `vivaldi.address_bar.search.field_width` | vivaldi | name says secret, identifier, path, window or statistic (`address`) |
 | `vivaldi.address_bar.search.hidden_direct_match_providers` | vivaldi | name says secret, identifier, path, window or statistic (`address`) |
+| `vivaldi.address_bar.search.suggest_enabled` | vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `vivaldi.address_bar.search.typed_history` | vivaldi | name says secret, identifier, path, window or statistic (`address`) |
 | `vivaldi.address_bar.show_search_suggestions_warning` | vivaldi | name says secret, identifier, path, window or statistic (`address`) |
 | `vivaldi.appearance.css_ui_mods_directory` | vivaldi | name says secret, identifier, path, window or statistic (`directory`) |
 | `vivaldi.biscuit.promote` | vivaldi | noise: changes by itself or is state (policy rule `*promo*`) |
 | `vivaldi.biscuit.version` | vivaldi | noise: changes by itself or is state (policy rule `*version*`) |
 | `vivaldi.bookmarks.bar.folder_ids` | vivaldi | name says secret, identifier, path, window or statistic (`folder`) |
-| `vivaldi.bookmarks.deleted_partners` | vivaldi | noise: changes by itself or is state (policy rule `*.deleted_partners`) |
+| `vivaldi.bookmarks.deleted_partners` | vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `vivaldi.bookmarks.panel.editor_height` | vivaldi | noise: changes by itself or is state (policy rule `*height*`) |
 | `vivaldi.bookmarks.save_folder` | vivaldi | name says secret, identifier, path, window or statistic (`folder`) |
 | `vivaldi.bookmarks.version` | vivaldi | noise: changes by itself or is state (policy rule `*version*`) |
@@ -1594,14 +1579,22 @@ do not share settings.
 | `vivaldi.calendar.templates_version` | vivaldi | account, secret, money or personal data (`vivaldi.calendar`) |
 | `vivaldi.calendar.time_increments` | vivaldi | account, secret, money or personal data (`vivaldi.calendar`) |
 | `vivaldi.calendar.week_number_rule` | vivaldi | account, secret, money or personal data (`vivaldi.calendar`) |
+| `vivaldi.chained_commands.deleted_command_list` | vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `vivaldi.chained_commands.version` | vivaldi | noise: changes by itself or is state (policy rule `*version*`) |
+| `vivaldi.clear_private_data.entries` | vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `vivaldi.clear_private_data.range` | vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `vivaldi.clock.countdown_presets` | vivaldi | noise: changes by itself or is state (policy rule `*.count*`) |
 | `vivaldi.contact.panel.editor.height` | vivaldi | noise: changes by itself or is state (policy rule `*height*`) |
 | `vivaldi.context_dialogs.seen` | vivaldi | noise: changes by itself or is state (policy rule `*seen*`) |
 | `vivaldi.dot_net.username` | vivaldi | name says secret, identifier, path, window or statistic (`username`) |
 | `vivaldi.downloads.panel.editor_height` | vivaldi | noise: changes by itself or is state (policy rule `*height*`) |
 | `vivaldi.features.mail` | vivaldi | name says secret, identifier, path, window or statistic (`mail`) |
-| `vivaldi.geolocation.default_location_id` | vivaldi | name says secret, identifier, path, window or statistic (`id`) |
+| `vivaldi.geolocation.accuracy` | vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `vivaldi.geolocation.default_location_id` | vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `vivaldi.geolocation.latitude` | vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `vivaldi.geolocation.list` | vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `vivaldi.geolocation.longitude` | vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `vivaldi.geolocation.use_override` | vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `vivaldi.history.days_to_keep_visits` | vivaldi | name says secret, identifier, path, window or statistic (`history`) |
 | `vivaldi.homepage_cache` | vivaldi | noise: changes by itself or is state (policy rule `*cache*`) |
 | `vivaldi.hue.username` | vivaldi | name says secret, identifier, path, window or statistic (`username`) |
@@ -1612,9 +1605,9 @@ do not share settings.
 | `vivaldi.mail.bar_visible` | vivaldi | account, secret, money or personal data (`vivaldi.mail`) |
 | `vivaldi.mail.check_interval` | vivaldi | account, secret, money or personal data (`vivaldi.mail`) |
 | `vivaldi.mail.color_quoted_text` | vivaldi | account, secret, money or personal data (`vivaldi.mail`) |
-| `vivaldi.mail.compose_format` | vivaldi | account, secret, money or personal data (`vivaldi.mail`) |
-| `vivaldi.mail.compose_headers_hidden` | vivaldi | account, secret, money or personal data (`vivaldi.mail`) |
-| `vivaldi.mail.compose_reply_same_format` | vivaldi | account, secret, money or personal data (`vivaldi.mail`) |
+| `vivaldi.mail.compose_format` | vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `vivaldi.mail.compose_headers_hidden` | vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `vivaldi.mail.compose_reply_same_format` | vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `vivaldi.mail.composer_colors` | vivaldi | account, secret, money or personal data (`vivaldi.mail`) |
 | `vivaldi.mail.contact_default_action` | vivaldi | account, secret, money or personal data (`vivaldi.mail`) |
 | `vivaldi.mail.counters.panel.archive_enabled` | vivaldi | account, secret, money or personal data (`vivaldi.mail`) |
@@ -1625,7 +1618,7 @@ do not share settings.
 | `vivaldi.mail.counters.panel.unseen_enabled` | vivaldi | account, secret, money or personal data (`vivaldi.mail`) |
 | `vivaldi.mail.counters.status_button_enabled` | vivaldi | account, secret, money or personal data (`vivaldi.mail`) |
 | `vivaldi.mail.default_account` | vivaldi | account, secret, money or personal data (`vivaldi.mail`) |
-| `vivaldi.mail.delete_in_other_locations` | vivaldi | account, secret, money or personal data (`vivaldi.mail`) |
+| `vivaldi.mail.delete_in_other_locations` | vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `vivaldi.mail.display_mail_panel_viewing_mail` | vivaldi | account, secret, money or personal data (`vivaldi.mail`) |
 | `vivaldi.mail.floating_composer` | vivaldi | account, secret, money or personal data (`vivaldi.mail`) |
 | `vivaldi.mail.floating_composer_size.height` | vivaldi | account, secret, money or personal data (`vivaldi.mail`) |
@@ -1641,7 +1634,7 @@ do not share settings.
 | `vivaldi.mail.last_sent_from` | vivaldi | account, secret, money or personal data (`vivaldi.mail`) |
 | `vivaldi.mail.list_buttons` | vivaldi | account, secret, money or personal data (`vivaldi.mail`) |
 | `vivaldi.mail.mailto_in_vivaldi` | vivaldi | account, secret, money or personal data (`vivaldi.mail`) |
-| `vivaldi.mail.mark_delete_in_other_locations` | vivaldi | account, secret, money or personal data (`vivaldi.mail`) |
+| `vivaldi.mail.mark_delete_in_other_locations` | vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `vivaldi.mail.message_attachment_open_folder_path` | vivaldi | account, secret, money or personal data (`vivaldi.mail`) |
 | `vivaldi.mail.message_attachment_save_folder_path` | vivaldi | account, secret, money or personal data (`vivaldi.mail`) |
 | `vivaldi.mail.message_attachment_start_save_automatically` | vivaldi | account, secret, money or personal data (`vivaldi.mail`) |
@@ -1695,10 +1688,15 @@ do not share settings.
 | `vivaldi.notes.panel.editor_height` | vivaldi | noise: changes by itself or is state (policy rule `*height*`) |
 | `vivaldi.oauth.device_id` | vivaldi | name says secret, identifier, path, window or statistic (`oauth`) |
 | `vivaldi.oauth.refresh_tokens` | vivaldi | name says secret, identifier, path, window or statistic (`oauth`) |
+| `vivaldi.panels.translate.automatic` | vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `vivaldi.panels.version` | vivaldi | noise: changes by itself or is state (policy rule `*version*`) |
 | `vivaldi.panels.web.version` | vivaldi | noise: changes by itself or is state (policy rule `*version*`) |
+| `vivaldi.plugins.widevine.enabled` | vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `vivaldi.policy.vpn_enabled` | vivaldi | name says secret, identifier, path, window or statistic (`vpn`) |
 | `vivaldi.privacy.adverse_ad_block.last_update` | vivaldi | noise: changes by itself or is state (policy rule `*last_*`) |
+| `vivaldi.privacy.autofill.server_assist` | vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `vivaldi.privacy.google_component_extensions.hangout_services` | vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `vivaldi.privacy.google_component_extensions.web_store` | vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `vivaldi.privacy.partners.exceptions_dismissed` | vivaldi | noise: changes by itself or is state (policy rule `*dismiss*`) |
 | `vivaldi.privacy.stats.last_shown` | vivaldi | name says secret, identifier, path, window or statistic (`stats`) |
 | `vivaldi.quick_commands.first_run_tip_dismissed` | vivaldi | noise: changes by itself or is state (policy rule `*dismiss*`) |
@@ -1708,12 +1706,13 @@ do not share settings.
 | `vivaldi.sessions.panel.sorting` | vivaldi | name says secret, identifier, path, window or statistic (`sessions`) |
 | `vivaldi.sessions.save_days` | vivaldi | name says secret, identifier, path, window or statistic (`sessions`) |
 | `vivaldi.sessions.save_version` | vivaldi | name says secret, identifier, path, window or statistic (`sessions`) |
-| `vivaldi.settings.donation_partner_prompt_dismissed` | vivaldi | noise: changes by itself or is state (policy rule `*dismiss*`) |
-| `vivaldi.settings.donation_promo_dismissed` | vivaldi | noise: changes by itself or is state (policy rule `*dismiss*`) |
+| `vivaldi.settings.donation_partner_prompt_dismissed` | vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `vivaldi.settings.donation_promo_dismissed` | vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `vivaldi.settings.size.height` | vivaldi | noise: changes by itself or is state (policy rule `*height*`) |
 | `vivaldi.settings.size.width` | vivaldi | noise: changes by itself or is state (policy rule `*width*`) |
 | `vivaldi.startpage.image.path` | vivaldi | name says secret, identifier, path, window or statistic (`path`) |
 | `vivaldi.startpage.image.path_custom` | vivaldi | name says secret, identifier, path, window or statistic (`path`) |
+| `vivaldi.startpage.speed_dial.delete_visible` | vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `vivaldi.startpage.speed_dial.restore_page_id` | vivaldi | name says secret, identifier, path, window or statistic (`id`) |
 | `vivaldi.startpage.speed_dial.width` | vivaldi | noise: changes by itself or is state (policy rule `*width*`) |
 | `vivaldi.startup.crash_detection_last_seen_version` | vivaldi | noise: changes by itself or is state (policy rule `*version*`) |
@@ -1764,6 +1763,7 @@ do not share settings.
 | `vivaldi.welcome.seen_pages` | vivaldi | noise: changes by itself or is state (policy rule `*seen*`) |
 | `welcome_overlay.shown` | opera | noise: changes by itself or is state (policy rule `*shown*`) |
 | `wifi_connection_monitor.simulated_state` | opera | name says secret, identifier, path, window or statistic (`monitor`) |
+| `zero_suggest_related_suggestions.enabled` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
 
 ## Firefox and Waterfox: shared between both (430)
 
