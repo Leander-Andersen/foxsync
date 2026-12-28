@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
+import { pic } from "./icons.mjs";
 
 const E = process.env;
 const need = (k) => E[k] ?? (console.error("missing env " + k), process.exit(2));
@@ -53,7 +54,7 @@ async function session(width) {
     await page.waitForFunction(() => !document.querySelector(".admin-page .loading"));
   };
   const shot = async (name) => {
-    await page.screenshot({ path: path.join(SHOTS, `${name}-${width}.png`) });
+    await pic(page, { path: path.join(SHOTS, `${name}-${width}.png`) });
     const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     if (wide > 1) throw new Error(`${name}: scrolls sideways by ${wide} px`);
   };

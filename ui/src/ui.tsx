@@ -4,9 +4,9 @@ import { clockSec, exactTime, familyName, localDate, localTime, relTime } from "
 import type { Health } from "./derive";
 import { dismissToast, useNow, useToasts } from "./store";
 
-// ---- icons (inline, 24px grid, currentColor) ----
+// ---- icons (inline, 24px grid, currentColor; the stylesheet may size them, without it they are 16px and never the page's width) ----
 const P = (d: string) => (props: { class?: string }) => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {...props}>
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {...props}>
     <path d={d} />
   </svg>
 );
@@ -22,7 +22,7 @@ export const IconChevron = P("M9 6l6 6-6 6");
 export const IconInfo = P("M12 8h.01M11 12h1v5h1M12 22a10 10 0 100-20 10 10 0 000 20z");
 export const IconWarn = IconAlert;
 export const IconFox = (p: { class?: string }) => (
-  <svg viewBox="0 0 32 32" aria-hidden="true" {...p}>
+  <svg width="16" height="16" viewBox="0 0 32 32" aria-hidden="true" {...p}>
     <rect width="32" height="32" rx="7" fill="#c2410c" />
     <path d="M7 9l5 4h8l5-4v9c0 4-4 7-9 7s-9-3-9-7z" fill="#fff" />
     <circle cx="12.5" cy="17" r="1.4" fill="#c2410c" />

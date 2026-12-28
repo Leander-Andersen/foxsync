@@ -5,6 +5,7 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { chromium } from "playwright";
 import { launch } from "./launch.mjs";
+import { pic } from "./icons.mjs";
 
 const E = process.env;
 const need = (k) => E[k] ?? (console.error("missing env " + k), process.exit(2));
@@ -51,7 +52,7 @@ async function newPage(extra = {}) {
 }
 const snap = async (page, name) => {
   const f = path.join(SHOTS, `${String(++shot).padStart(2, "0")}-${name}.png`);
-  await page.screenshot({ path: f, fullPage: true });
+  await pic(page, { path: f, fullPage: true });
   console.log("    screenshot " + f);
 };
 const body = (page) => page.locator("body").innerText();

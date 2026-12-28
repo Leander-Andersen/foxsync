@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
+import { pic } from "./icons.mjs";
 
 const E = process.env;
 const need = (k) => E[k] || (console.error("missing env " + k), process.exit(2));
@@ -52,7 +53,7 @@ try {
   console.log("  page " + CASE + ": as expected");
 } catch (e) {
   console.log("  page " + CASE + ": " + String(e.message ?? e).split("\n")[0]);
-  await page.screenshot({ path: path.join(SHOTS, CASE + ".png"), fullPage: true }).catch(() => {});
+  await pic(page, { path: path.join(SHOTS, CASE + ".png"), fullPage: true });
   process.exitCode = 1;
 } finally {
   await browser.close();

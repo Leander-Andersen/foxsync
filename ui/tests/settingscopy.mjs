@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
 import { launch } from "./launch.mjs";
+import { pic } from "./icons.mjs";
 
 const E = process.env;
 const need = (k) => E[k] ?? (console.error("missing env " + k), process.exit(2));
@@ -25,7 +26,7 @@ function findChromium() {
 const browser = await chromium.launch({ executablePath: findChromium(), args: ["--no-sandbox"] });
 const page = await (await browser.newContext({ viewport: { width: 1100, height: 1000 } })).newPage();
 page.setDefaultTimeout(30_000);
-const snap = (name) => page.screenshot({ path: path.join(SHOTS, `sc-${String(++n).padStart(2, "0")}-${name}.png`), fullPage: true });
+const snap = (name) => pic(page, { path: path.join(SHOTS, `sc-${String(++n).padStart(2, "0")}-${name}.png`), fullPage: true });
 async function step(name, fn) {
   try {
     if ((await fn()) === false) bad(name);

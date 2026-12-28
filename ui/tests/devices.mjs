@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
 import { launch } from "./launch.mjs";
+import { pic } from "./icons.mjs";
 
 const E = process.env;
 const need = (k) => E[k] ?? (console.error("missing env " + k), process.exit(2));
@@ -40,7 +41,7 @@ const sideways = (page) =>
     const wide = Math.max(document.documentElement.scrollWidth - window.innerWidth, d ? d.scrollWidth - d.clientWidth : 0);
     return wide > 1 ? `scrolls sideways by ${wide} px` : "";
   });
-const shot = (page, name, width, full = true) => page.screenshot({ path: path.join(SHOTS, `${name}-${width}.png`), fullPage: full });
+const shot = (page, name, width, full = true) => pic(page, { path: path.join(SHOTS, `${name}-${width}.png`), fullPage: full });
 
 // the cards on a person's page are closed: open them all
 const openCards = async (page) => {

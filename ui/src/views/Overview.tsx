@@ -88,7 +88,8 @@ export function Overview({ problems: all }: { problems: Problem[] }) {
         {!isLocal() && <AskToSync ov={ov} />}
         <RefreshBar onRefresh={() => refresh()} loading={loading} updatedAt={updatedAt} />
       </PageHead>
-      {isLocal() && !!ov.last_sync_at && (
+      {/* when all is well this is said on the health line below, not on a line of its own */}
+      {isLocal() && !!ov.last_sync_at && health.data?.level !== "ok" && (
         <p class="muted small" data-testid="checked-line" style="margin:-6px 0 12px">
           This computer last synced <strong>{clock(ov.last_sync_at)}</strong>.
         </p>
@@ -100,7 +101,19 @@ export function Overview({ problems: all }: { problems: Problem[] }) {
         </div>
       )}
       {stopped && <BackgroundBanner status={stopped} reload={background.reload} />}
-      {isLocal() && <HealthLine health={health} hide={["paused", "profile_conflict", ...(stopped ? ["sync_stopped"] : [])]} />}
+      {isLocal() && (
+        <HealthLine
+          health={health}
+          hide={["paused", "profile_conflict", ...(stopped ? ["sync_stopped"] : [])]}
+          tail={
+            !!ov.last_sync_at && (
+              <span class="muted" data-testid="checked-line">
+                This computer last synced <strong>{clock(ov.last_sync_at)}</strong>.
+              </span>
+            )
+          }
+        />
+      )}
       <PausedBanners ov={ov} />
       {full && (
         <div style="margin-bottom:12px" data-testid="storage-full">

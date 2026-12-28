@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
 import { launch } from "./launch.mjs";
+import { pic } from "./icons.mjs";
 
 const need = (k) => process.env[k] ?? (console.error("missing env " + k), process.exit(2));
 const SERVER = need("GUI_SERVER"), SHOTS = need("GUI_SHOTS"), A = need("GUI_A"), C = need("GUI_C");
@@ -45,7 +46,7 @@ async function newPage() {
 async function shot(page, name) {
   for (const [w, h, tag] of [[1280, 900, "desktop"], [390, 844, "phone"]]) {
     await page.setViewportSize({ width: w, height: h });
-    await page.screenshot({ path: path.join(SHOTS, `${name}-${tag}.png`), fullPage: true });
+    await pic(page, { path: path.join(SHOTS, `${name}-${tag}.png`), fullPage: true });
     if (!(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1))) throw new Error(`${name}: scrolls sideways at ${w}`);
   }
   await page.setViewportSize({ width: 1280, height: 900 });

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
+import { pic } from "./icons.mjs";
 
 const E = process.env;
 const need = (k) => E[k] ?? (console.error("missing env " + k), process.exit(2));
@@ -62,7 +63,7 @@ async function shots(page, name) {
   for (const width of [360, 768, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     const dialog = await page.locator("dialog[open]").count();
-    await page.screenshot({ path: path.join(SHOTS, `${name}-${width}.png`), fullPage: !dialog });
+    await pic(page, { path: path.join(SHOTS, `${name}-${width}.png`), fullPage: !dialog });
     const wide = await page.evaluate(() => {
       const d = document.querySelector("dialog[open]");
       return Math.max(document.documentElement.scrollWidth - window.innerWidth, d ? d.scrollWidth - d.clientWidth : 0);

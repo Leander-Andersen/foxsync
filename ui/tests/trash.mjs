@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
 import { launch } from "./launch.mjs";
+import { pic } from "./icons.mjs";
 
 const E = process.env;
 const need = (k) => E[k] ?? (console.error("missing env " + k), process.exit(2));
@@ -34,7 +35,7 @@ function findChromium() {
   }
   throw new Error("no cached headless Chromium in " + base);
 }
-const snap = (name) => page.screenshot({ path: path.join(SHOTS, `${String(++shot).padStart(2, "0")}-${name}.png`), fullPage: true });
+const snap = (name) => pic(page, { path: path.join(SHOTS, `${String(++shot).padStart(2, "0")}-${name}.png`), fullPage: true });
 const entries = () => fs.readdirSync(TRASH).filter((n) => !n.endsWith(".foxsync.json"));
 
 const browser = await chromium.launch({ executablePath: findChromium(), args: ["--no-sandbox"] });

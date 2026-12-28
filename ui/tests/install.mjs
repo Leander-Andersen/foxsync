@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
+import { pic } from "./icons.mjs";
 
 const E = process.env;
 const SERVER = E.INS_SERVER, SHOTS = E.INS_SHOTS, V = E.INS_VERSION, PHASE = E.INS_PHASE;
@@ -41,7 +42,7 @@ async function open(userAgent) {
 async function look(page, name) {
   for (const [w, height] of [[360, 780], [1280, 900]]) {
     await page.setViewportSize({ width: w, height });
-    await page.screenshot({ path: path.join(SHOTS, `${name}-${w}.png`), fullPage: true });
+    await pic(page, { path: path.join(SHOTS, `${name}-${w}.png`), fullPage: true });
     const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     must(over <= 1, `${name} scrolls sideways at ${w}px by ${over}`);
   }

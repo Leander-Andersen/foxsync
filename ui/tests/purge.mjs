@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
 import { launch } from "./launch.mjs";
+import { pic } from "./icons.mjs";
 
 const need = (k) => process.env[k] ?? (console.error("missing env " + k), process.exit(2));
 const list = (k) => (process.env[k] ?? "").split(",").filter(Boolean);
@@ -46,10 +47,10 @@ async function step(name, fn) {
 }
 /** Desktop and phone width; on the phone nothing may be wider than the screen. */
 async function shot(n) {
-  await page.screenshot({ path: path.join(SHOTS, n + ".png"), fullPage: true });
+  await pic(page, { path: path.join(SHOTS, n + ".png"), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(300);
-  await page.screenshot({ path: path.join(SHOTS, n + "-phone.png"), fullPage: true });
+  await pic(page, { path: path.join(SHOTS, n + "-phone.png"), fullPage: true });
   await step(`${n}: fits a phone`, async () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await page.setViewportSize({ width: 1280, height: 900 });
 }

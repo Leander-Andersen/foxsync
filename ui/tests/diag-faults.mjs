@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
 import { launch } from "./launch.mjs";
+import { pic } from "./icons.mjs";
 
 const need = (k) => process.env[k] ?? (console.error("missing env " + k), process.exit(2));
 const SERVER = need("DG_SERVER"), SHOTS = need("DG_SHOTS");
@@ -34,7 +35,7 @@ async function step(name, fn) {
     console.log("  FAIL: " + name + " -- " + String(e.message ?? e).split("\n").slice(0, 4).join(" | "));
   }
 }
-const shot = (page, n) => page.screenshot({ path: path.join(SHOTS, n + ".png"), fullPage: true });
+const shot = (page, n) => pic(page, { path: path.join(SHOTS, n + ".png"), fullPage: true });
 const broken = { status: 502, contentType: "application/json", body: '{"error":"server_error","message":"The server had a problem."}' };
 
 // the diagnostics database takes no writes; everything else of the server works

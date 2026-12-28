@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
+import { pic } from "./icons.mjs";
 
 const E = process.env;
 const need = (k) => E[k] ?? (console.error("missing env " + k), process.exit(2));
@@ -125,7 +126,7 @@ for (const width of [360, 768, 1280]) {
       await open(hash);
       if (heading) await page.getByRole("heading", { name: heading, level: 1 }).waitFor();
       if (table) await page.getByRole("table", { name: table }).waitFor();
-      if (width !== 768) await page.screenshot({ path: path.join(SHOTS, `${name}-${width}.png`), fullPage: true });
+      if (width !== 768) await pic(page, { path: path.join(SHOTS, `${name}-${width}.png`), fullPage: true });
       return layout(page);
     });
   }

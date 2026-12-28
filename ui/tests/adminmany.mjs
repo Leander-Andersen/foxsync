@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
+import { pic } from "./icons.mjs";
 
 const E = process.env;
 const need = (k) => E[k] ?? (console.error("missing env " + k), process.exit(2));
@@ -66,7 +67,7 @@ for (const width of [360, 768, 1280]) {
     await page.locator(".admin-page h1").first().waitFor();
     await settled();
   };
-  const shot = (name, full = false) => page.screenshot({ path: path.join(SHOTS, `${name}-${width}.png`), fullPage: full });
+  const shot = (name, full = false) => pic(page, { path: path.join(SHOTS, `${name}-${width}.png`), fullPage: full });
   const rows = (label) => page.getByRole("table", { name: label }).locator("tbody tr");
   const must = (cond, what) => {
     if (!cond) throw new Error(what);
