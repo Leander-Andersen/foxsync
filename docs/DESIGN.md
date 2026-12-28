@@ -117,6 +117,6 @@ free number, its own file and a line here.
 - 108: [Chromium family: what syncs](design/108-chromium-what-syncs.md)
 - 110: [Storage pages and clean-up per account and profile](design/110-storage-pages.md)
 - 111: [What a request waits for](design/111-what-a-request-waits-for.md)
+- 112: [Extensions from a store install themselves](design/112-store-installs.md)
 - 113: [Privacy](design/113-privacy.md)
 - 114: [Repair and Remove with the Linux package](design/114-repair-on-linux.md)
-- 112: [Extensions from a store install themselves](design/112-store-installs.md)
