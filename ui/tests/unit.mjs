@@ -458,6 +458,12 @@ t("conflicts are counted by profile, not by computer", () => {
   assert.equal(conflictTotal({ devices: [dev("1", 3, 0), dev("2", 3, 1)] }), 4);
 });
 
+t("an old report of a computer that stopped reporting a profile does not keep its conflicts", () => {
+  const dev = (id, at, n, family = "firefox") => ({ id, revoked_at: null, variants: [{ profile_id: "p", family, conflicts: n, reported_at: at }] });
+  assert.equal(conflictTotal({ devices: [dev("old", 1000, 7), dev("new", 2000, 0)] }), 0);
+  assert.equal(conflictTotal({ devices: [dev("old", 1000, 7, "waterfox"), dev("new", 2000, 0)] }), 7); // nobody newer says anything about that browser
+});
+
 t("moments are written in local time, near ones by name, the exact one with its zone", () => {
   const now = new Date(2026, 11, 27, 14, 40).getTime();
   const at = (d, h, m) => new Date(2026, 11, d, h, m, 5).getTime();
