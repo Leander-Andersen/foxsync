@@ -68,7 +68,12 @@ function start(n, args, tty = false) {
   const p = tty ? spawn("python3", ["-I", "-c", relay, FS, ...args], { env: env(n) }) : spawn(FS, args, { env: env(n), stdio: ["pipe", "pipe", "pipe"] });
   procs.push(p);
   const c = { out: "", p, code: null };
-  p.stdout.on("data", (d) => (c.out += d));
+  let later = false;
+  p.stdout.on("data", (d) => {
+    c.out += d;
+    // at a terminal the privacy notice comes first: Enter leaves it for later (design section 113)
+    if (tty && !later && /once you have read it/.test(c.out)) later = !!p.stdin.write("\n");
+  });
   p.stderr.on("data", (d) => (c.out += d));
   c.done = new Promise((r) => p.on("exit", (x) => r((c.code = x))));
   c.says = async (re) => {

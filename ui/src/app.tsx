@@ -21,6 +21,7 @@ import { LocalProfileDetail, LocalProfiles } from "./views/LocalProfiles";
 import { Overview } from "./views/Overview";
 import { Profile } from "./views/Profile";
 import { Settings } from "./views/Settings";
+import { PrivacyLink, PrivacyNotice } from "./views/privacy";
 import { Setup } from "./views/Setup";
 import { Uninstall } from "./views/Uninstall";
 import { Computer } from "./views/Computer";
@@ -251,6 +252,7 @@ function Shell({ config, status, session, noAccount, reloadSession, onAgain }: {
         </nav>
         <div class="foot">
           <span class="mode">{backend.mode === "local" ? "This computer" : "Web"}</span>
+          <div class="small"><PrivacyLink>Privacy</PrivacyLink></div>
           {session && (
             <>
               <div class="small wrapany" style="margin:6px 0 8px">{session.email}</div>
@@ -300,6 +302,7 @@ function Shell({ config, status, session, noAccount, reloadSession, onAgain }: {
           {isLocal() && <QueuePanel />}
           {!noAccount && isLocal() && <KeyOffers />}
           {!noAccount && isLocal() && <DeletedNotices />}
+          {!noAccount && !rejected && <PrivacyNotice />}
           {/* these pages work without the server: what they show of this computer is known here */}
           {!noAccount && ov.loading && !ov.data && !ov.error && !["account", "settings", "devices"].includes(cur) ? <Loading what="Loading profiles and computers…" /> : view}
         </main>

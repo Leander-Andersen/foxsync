@@ -49,9 +49,10 @@ const PAGES = [
   ["backup/profiles", "Backup profiles", null],
   ["backup/groups", "Backup groups", null],
   ["mail", "Mail", null],
+  ["privacy", "Privacy", null],
   ["diagnostics", "Diagnostics", null],
 ];
-const LISTED = ["Accounts", "Sign-up requests", "Invitations", "Admins", "Computers", "Waiting for approval", "Updates", "Installers", "Profiles", "Groups", "Default settings", "Mail", "Audit log", "Diagnostics"];
+const LISTED = ["Accounts", "Sign-up requests", "Invitations", "Admins", "Computers", "Waiting for approval", "Updates", "Installers", "Profiles", "Groups", "Default settings", "Mail", "Privacy", "Audit log", "Diagnostics"];
 
 /** Table heads that take more than one line, words of buttons broken apart, and whether the page scrolls sideways. */
 const layout = (page) =>

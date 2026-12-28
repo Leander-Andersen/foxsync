@@ -10,6 +10,8 @@ declare namespace Cloudflare {
     ACCESS_TEAM_DOMAIN: string;
     ACCESS_AUD: string;
     DEV_BYPASS_ACCESS: string;
+    /** "full" or "off": what the privacy page says about request logs (privacyData.ts). */
+    REQUEST_LOGS?: string;
     /** Second, independent guard of the dev bypass (see devBypassEnabled). Only ever set by local test setups. */
     DEV_BYPASS_LOCAL_ONLY?: string;
     /** Local test servers only: lets POST /app/api/profiles/:pid/layers/:layer/head move a head (see HEAD_MOVE_CONFIRM). Never set in a deployment. */

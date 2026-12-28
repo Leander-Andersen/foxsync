@@ -35,6 +35,9 @@ type EnrollOpts struct {
 	In          io.Reader
 	Out, Err    io.Writer
 	Interactive bool
+	// After, when set, gets what is left of In once a prompt has read from it: the prompt's reader may already hold the
+	// next line, so a later question must read from here (nil: left as it is).
+	After *io.Reader
 	// poll interval override for tests (0 = use the server's)
 	PollEvery time.Duration
 }

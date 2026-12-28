@@ -52,6 +52,7 @@ pid, m = pty.fork()
 if pid == 0:
     os.execvpe(fs, [fs, "enroll", "--server", proxy, "--name", "Work", "--poll-interval", "1s"], dict(os.environ, FOXSYNC_HOME=home))
 out, approved, asked, answered, end = "", False, 0, False, time.time() + 90
+later = False
 code = None
 while time.time() < end:
     r, _, _ = select.select([m], [], [], 0.2)
@@ -62,6 +63,7 @@ while time.time() < end:
         out += d.decode("utf-8", "replace")
     c = re.search(r"code:\s+([A-Z0-9-]{9})", out)
     if c and not approved: approve(c.group(1)); approved = True
+    if "once you have read it" in out and not later: os.write(m, b"\n"); later = True  # the privacy notice comes first
     if "Type 1 or 2:" in out and not asked: asked = time.time()
     if asked and not answered and time.time() - asked > float(wait):
         os.write(m, b"\x03" if key == "ctrl-c" else key.encode() + b"\n"); answered = time.time()

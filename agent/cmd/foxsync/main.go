@@ -195,6 +195,8 @@ usage: foxsync <command> [flags]
                                       conflicts, and says what to do about each problem. Changes nothing, except that a missing
                                       or doubled menu entry is put right. Exit status:
                                       0 everything fine, 1 warnings only, 2 something is wrong
+  privacy [read]                      what the server stores about you; "read" says you have read it
+  export [--out <file>]               save everything the server holds about your account
   diagnostics [off|errors|detailed|show]
                                       whether your account sends diagnostics (which step failed, how often; never
                                       names, paths or messages); show: the last events exactly as they were sent
@@ -314,6 +316,10 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return cmdUninstall(ctx, st, rest, in, out)
 	case "update":
 		return diagUpdated(st, rest, cmdUpdate(ctx, st, rest, out, errw))
+	case "privacy":
+		return cmdPrivacy(ctx, st, rest, out)
+	case "export":
+		return cmdExport(ctx, st, rest, out)
 	case "diagnostics":
 		return cmdDiagnostics(ctx, st, rest, out)
 	case "repair":
@@ -337,7 +343,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		err := engine.Unlock(ctx, st, k, engine.EnrollOpts{Out: out, Err: errw})
 		// a computer that got the key only now was not asked when it was set up
 		if f, ok := in.(*os.File); err == nil && ok && isTTY(f) {
-			err = diagAsk(ctx, st, in, out)
+			if err = privacyAsk(ctx, st, in, out); err == nil {
+				err = diagAsk(ctx, st, in, out)
+			}
 		}
 		return err
 	case "recovery-key":
@@ -893,10 +901,12 @@ func cmdEnroll(ctx context.Context, st *state.State, args []string, in io.Reader
 	err := engine.Enroll(ctx, st, engine.EnrollOpts{
 		Server: *server, Name: *name, RecoveryKey: key, FirstDevice: *first, Force: *force,
 		WaitKey: *wait, PollEvery: *poll, In: in, Out: out, Err: errw,
-		Interactive: terminal,
+		Interactive: terminal, After: &in,
 	})
 	if err == nil && terminal {
-		err = diagAsk(ctx, st, in, out)
+		if err = privacyAsk(ctx, st, in, out); err == nil {
+			err = diagAsk(ctx, st, in, out)
+		}
 	}
 	return err
 }

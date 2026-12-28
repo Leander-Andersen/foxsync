@@ -657,7 +657,7 @@ export function RefreshBar({ onRefresh, loading, updatedAt, label = "Refresh" }:
 export function PrivacyLine() {
   return (
     <p class="muted small">
-      <a href="https://github.com/Leander-Andersen/foxsync/blob/development/docs/PRIVACY.md" target="_blank" rel="noopener noreferrer">
+      <a href="/privacy" target="_blank" rel="noopener noreferrer">
         Privacy: what a foxsync server stores and logs
       </a>
     </p>

@@ -144,6 +144,7 @@ m, s = pty.openpty()
 p = subprocess.Popen([fs, "enroll", "--server", proxy, "--name", "machine-B", "--poll-interval", "1s"], stdin=s, stdout=s, stderr=s, env=dict(os.environ, FOXSYNC_HOME=home))
 os.close(s)
 out, approved, answered, end = "", False, False, time.time() + 60
+later = False
 while time.time() < end:
     r, _, _ = select.select([m], [], [], 0.2)
     if r:
@@ -154,9 +155,11 @@ while time.time() < end:
     c = re.search(r"code:\s+([A-Z0-9-]{9})", out)
     if c and not approved:
         approve(c.group(1)); approved = True
+    if "once you have read it" in out and not later:  # the privacy notice comes first
+        os.write(m, b"\n"); later = True
     if "Type 1 or 2:" in out and not answered:
         os.write(m, b"2\n"); answered = True
-assert p.wait(30) == 0 and answered, out[-1500:]
+assert p.wait(30) == 0 and answered and later, out[-1500:]
 assert "[1] Send diagnostics" in out and "[2] Don't send" in out, out[-1500:]
 PY
 check "the answer is saved in that account" bash -c "FOXSYNC_HOME=$HOMEB $FS diagnostics | grep -q 'off for your account'"
