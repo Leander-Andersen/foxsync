@@ -17,7 +17,7 @@ The server cannot read what you sync: it is encrypted on your computers with key
 | Each computer you connect: its name, public key, operating system, foxsync version, when it was last seen and last synced | To sync with your computers and to show them to you | Needed to give you the service (GDPR art. 6(1)(b)) | Database (Cloudflare D1, EU) | As long as the account, also after the computer is removed | You and the administrators | No | Deleting the account |
 | Connecting a computer: its name, a short code, the country the request came from and a keyed fingerprint of the IP address (not the address itself) | So you can tell the request is yours, and to stop guessing of codes | Legitimate interest: keeping the service safe and working (art. 6(1)(f)) | Database (Cloudflare D1, EU) | Deleted a day after the code runs out | You (country, name); nobody sees the fingerprint | No | The nightly clean-up, or deleting the account |
 | Login tokens of your computers (only their fingerprints) | So a computer does not have to sign in each time | Needed to give you the service (GDPR art. 6(1)(b)) | Database (Cloudflare D1, EU) | Until they run out or the computer is removed | Nobody | Yes | Removing the computer, the nightly clean-up, deleting the account |
-| What you sync: bookmarks, history, browser settings (with zoom levels and what you allowed or blocked per site), add-ons (in Chrome-family browsers their store ids and names) and their settings and data, as the sync rules allow | This is the service | Needed to give you the service (GDPR art. 6(1)(b)) | File storage (Cloudflare R2, EU) | As long as the backup rules keep a version; a deleted profile 30 days more | Only your own computers (with your keys). The server and the administrators cannot read it | Yes | The backup rules, removing a deleted profile, starting over, deleting the account |
+| What you sync: bookmarks, history (with marks of deleted visits, so that they are not passed on), browser settings (with zoom levels and what you allowed or blocked per site), add-ons (in Chrome-family browsers their store ids and names) and their settings and data, as the sync rules allow | This is the service | Needed to give you the service (GDPR art. 6(1)(b)) | File storage (Cloudflare R2, EU) | As long as the backup rules keep a version; a deleted profile 30 days more | Only your own computers (with your keys). The server and the administrators cannot read it | Yes | The backup rules, removing a deleted profile, starting over, deleting the account |
 | About what you sync: profile names, browser family, when each version was made, by which computer and how large it is | To list your profiles and versions and to restore one | Needed to give you the service (GDPR art. 6(1)(b)) | Database (Cloudflare D1, EU) | Versions as the backup rules say; a deleted profile 30 days more. A note that a profile was removed stays with the account | You and the administrators | No | The backup rules, removing a deleted profile, deleting the account |
 | What each computer reports about your profiles: the name of the profile on that computer, when it last synced, whether the browser is open, how many conflicts wait | So the website can show how your computers stand | Needed to give you the service (GDPR art. 6(1)(b)) | Database (Cloudflare D1, EU) | The latest report only; goes with the profile or the account | You and the administrators | No | Removing the profile, deleting the account |
 | Your encryption keys, locked so that only your computers or your recovery key can open them, and which computer has which | So a new computer can read your data | Needed to give you the service (GDPR art. 6(1)(b)) | Database (Cloudflare D1, EU) | As long as the account | The server stores them but cannot open them | Yes | Starting over, deleting the account |
@@ -78,6 +78,15 @@ own check found: codes from a fixed list (for example "a program file is missing
 sent only when something changed, at most every few minutes, and the server keeps the latest report only.
 You and your administrator see it. This is part of running the service, so it does not depend on
 your diagnostics choice.
+
+## What Chrome-family profiles add to the encrypted data
+
+The ids and names of extensions installed from a store, and of the active store theme, travel inside the encrypted
+profile data ([section 112](design/112-store-installs.md)), as does each browser's history. So do, for history between
+different browsers ([section 115](design/115-history-across-browsers.md)), the choice and marks of deleted visits: a
+hash of address and time and the day, kept at most 90 days, so that what was deleted is not passed on. The server can
+read none of this. A computer keeps the same marks and a record of the visits it has had (90 days). Extensions
+themselves are fetched by the browser from its store.
 
 ## Server logs
 

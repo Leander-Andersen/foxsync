@@ -215,9 +215,11 @@ type Staged struct {
 	ExtSchema int
 	Prefs     map[string]prefs.Map // layer target ("common"|"native") -> prefs
 	Bookmarks *places.Tree
-	Store     *StoreState       // Chromium only: what the profile has from a store; nil = not read
-	Shared    map[string]string // the store items the engine put into the shared layer
-	Warnings  []string
+	// HistoryChoice: the history choice put into the shared layer being sent (design 115).
+	HistoryChoice string
+	Store         *StoreState       // Chromium only: what the profile has from a store; nil = not read
+	Shared        map[string]string // the store items the engine put into the shared layer
+	Warnings      []string
 	// LeftPrefs counts the settings the rules do not sync (for the detailed diagnostics).
 	LeftPrefs int
 	// Notes: what is not synced by its nature, not because something is wrong (an unpacked extension).

@@ -194,6 +194,11 @@ func (e *Engine) pushStaged(ctx context.Context, m state.Mapping, idx *snapshot.
 	if seen != nil {
 		seen.locked = st.DeferredPaths()
 	}
+	if f := st.Files["History"]; f != nil && isChromium(m) {
+		if err := e.noteVisits(m, f.StagePath); err != nil {
+			e.warnf("the record of this profile's visits could not be kept: %v", err)
+		}
+	}
 	if err := e.placesStartedOver(ctx, m, st); err != nil {
 		return nil, err
 	}
@@ -231,6 +236,9 @@ func (e *Engine) pushStaged(ctx context.Context, m state.Mapping, idx *snapshot.
 		return results, &ConflictError{Layers: conflicts}
 	}
 	e.recordIndex(m, st, results)
+	if isChromium(m) {
+		e.commitHistory(m, st)
+	}
 	e.applyMerged(ctx, m, results)
 	for _, r := range results {
 		if r.Status == StPushed || r.Status == StMerged {
@@ -589,6 +597,7 @@ func (e *Engine) carryBase(m state.Mapping, st *snapshot.Staged, l layerSpec, ma
 	if l.Target == policy.Common && man.Fam == snapshot.FamChromium {
 		e.storeSet(m, st, man, baseM)
 		snapshot.CarrySites(man, baseM)
+		e.historySet(m, st, man, baseM)
 	}
 	st.CarryDeferred(man, baseM, l.Target)
 	snapshot.CarryUnstorable(man, baseM)

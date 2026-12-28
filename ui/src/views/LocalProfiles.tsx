@@ -70,6 +70,7 @@ export function LocalProfiles() {
                           <Path path={p.path} />
                           {p.no_delete && <div class="small muted nodelete" data-testid="no-delete">{p.no_delete}</div>}
                           {p.store && p.store.items.length > 0 && <StoreList p={p} onDone={lp.reload} />}
+                          {p.other_history && <OtherHistory p={p} onDone={lp.reload} />}
                         </td>
                         <td data-label="State">
                           <LocalStatePills p={p} />
@@ -169,6 +170,33 @@ function StoreList({ p, onDone }: { p: LocalProfile; onDone: () => void }) {
           </li>
         ))}
       </ul>
+    </details>
+  );
+}
+
+// OtherHistory: the synced profile's choice to add the history of its other browsers, off unless switched on.
+function OtherHistory({ p, onDone }: { p: LocalProfile; onDone: () => void }) {
+  const h = p.other_history!;
+  const set = async (on: boolean) => {
+    try {
+      await local().setOtherHistory(p.path, on);
+    } catch (e) {
+      toast(String(e), true);
+    }
+    onDone();
+  };
+  return (
+    <details class="storelist small" data-testid="other-history">
+      <summary>History from other browsers: {h.on ? "on" : "off"}</summary>
+      <label class="row">
+        <input type="checkbox" checked={h.on} onChange={(e) => void set((e.target as HTMLInputElement).checked)} />
+        <span>Add the history of the other browsers</span>
+      </label>
+      <p class="muted">
+        Pages visited in the other browsers of this synced profile are added to each one's history while it is closed, on all its computers. Chrome-family browsers only. Deleting a page here does
+        not delete it in browsers that already have it, but it is not passed on to others.
+      </p>
+      {h.on && h.note && <p>{h.note}</p>}
     </details>
   );
 }

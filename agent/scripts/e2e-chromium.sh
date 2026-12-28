@@ -312,6 +312,48 @@ $FS sync > $SCR/siteA2.out 2>&1; cat $SCR/siteA2.out
 check "the block removed on B is removed on A" bash -c "! grep -q '\"notifications\":{\"https://site' $PA/Preferences"
 check "... and A's device permission stays" grep -q SECRET-USB $PA/Preferences
 
+echo "##### 10c. history from another browser, only when chosen (design 115)"
+cat > $SCR/visit.py <<'PY'
+import sqlite3, sys, time
+f, url, ago = sys.argv[1], sys.argv[2], int(sys.argv[3])
+d = sqlite3.connect(f)
+d.executescript("""CREATE TABLE IF NOT EXISTS meta(key LONGVARCHAR NOT NULL UNIQUE PRIMARY KEY, value LONGVARCHAR);
+INSERT OR IGNORE INTO meta VALUES ('version','70'),('last_compatible_version','16');
+CREATE TABLE IF NOT EXISTS urls(id INTEGER PRIMARY KEY AUTOINCREMENT,url LONGVARCHAR,title LONGVARCHAR,visit_count INTEGER DEFAULT 0 NOT NULL,typed_count INTEGER DEFAULT 0 NOT NULL,last_visit_time INTEGER NOT NULL,hidden INTEGER DEFAULT 0 NOT NULL);
+CREATE TABLE IF NOT EXISTS visits(id INTEGER PRIMARY KEY AUTOINCREMENT,url INTEGER NOT NULL,visit_time INTEGER NOT NULL,from_visit INTEGER,transition INTEGER DEFAULT 0 NOT NULL,visit_duration INTEGER DEFAULT 0 NOT NULL);""")
+t = (int(time.time()) - ago + 11644473600) * 1000000
+i = d.execute("insert into urls(url,title,visit_count,last_visit_time) values(?,?,1,?)", (url, url, t)).lastrowid
+d.execute("insert into visits(url,visit_time,transition) values(?,?,805306368)", (i, t)); d.commit()
+PY
+has() { python3 -I -c "import sqlite3,sys;sys.exit(0 if sqlite3.connect(sys.argv[1]).execute('select count(*) from urls where url=?',(sys.argv[2],)).fetchone()[0] else 1)" "$1" "$2"; }
+has_not() { ! has "$@"; }
+[ -f $PB/History ] || python3 -I $SCR/visit.py $PB/History https://example.org/own-b 100
+export FOXSYNC_HOME=$HOMEA
+python3 -I $SCR/visit.py "$BRAVE/Profile 1/History" https://example.org/from-brave 60
+$FS sync > $SCR/histA.out 2>&1
+export FOXSYNC_HOME=$HOMEB
+$FS sync > $SCR/histB0.out 2>&1
+check "off unless chosen: nothing from Brave arrives" has_not $PB/History https://example.org/from-brave
+$FS history $PB --other-browsers on > $SCR/histon.out 2>&1; cat $SCR/histon.out
+$FS sync > $SCR/histB1.out 2>&1; cat $SCR/histB1.out
+check "chosen: the visit made in Brave is in Chromium's history" has $PB/History https://example.org/from-brave
+python3 -I -c "
+import sqlite3
+d=sqlite3.connect('$PB/History')
+d.execute(\"delete from visits where url in (select id from urls where url='https://example.org/from-brave')\"); d.execute(\"delete from urls where url='https://example.org/from-brave'\"); d.commit()"
+export FOXSYNC_HOME=$HOMEA
+python3 -I $SCR/visit.py "$BRAVE/Profile 1/History" https://example.org/later-in-brave 30
+$FS sync > $SCR/histA2.out 2>&1
+export FOXSYNC_HOME=$HOMEB
+$FS sync > $SCR/histB2.out 2>&1; cat $SCR/histB2.out
+check "a later visit arrives" has $PB/History https://example.org/later-in-brave
+check "the one deleted here stays deleted" has_not $PB/History https://example.org/from-brave
+
+check "the History before the addition is kept once, apart from the full backups" bash -c "[ \$(ls $HOMEB/.local/share/foxsync/backups/history-before-*.db.gz | wc -l) -eq 1 ]"
+export FOXSYNC_HOME=$HOMEA
+$FS history > $SCR/histA3.list 2>&1; cat $SCR/histA3.list
+check "the choice made on B holds on A" grep -q "history of other browsers: on" $SCR/histA3.list
+
 echo "##### 10. the browser is open at the first upload: History is held back, said so, and sent later"
 # FOXSYNC_BRAVE_BIN=<path of a brave binary> runs this part with Brave instead; the suite does not need Brave
 BR=chromium; BRBIN=$CHROMIUM; BRDIR=.config/chromium
