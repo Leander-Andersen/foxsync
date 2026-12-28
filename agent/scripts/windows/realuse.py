@@ -38,6 +38,10 @@ class Detection(Exception):
     pass
 
 
+class Done(Exception):
+    """Only the Chrome family was asked for, and it is done."""
+
+
 def log(t):
     print("%s %s" % (time.strftime("%H:%M:%S"), t), flush=True)
 
@@ -461,7 +465,7 @@ def main():
         parts = A.parts.split(",")
         if not {"main", "update"} & set(parts):
             chromium_part(box, built)
-            return
+            raise Done()
         box.prepare()
         lin.prepare()
         rc = box.msiexec("/i", box.msis[NEW])
@@ -484,6 +488,8 @@ def main():
         if "chromium" in parts:
             box.run("quit")
             chromium_part(box, built)
+    except Done:
+        pass
     except Detection:
         stop = True
     except Exception as e:
