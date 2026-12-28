@@ -17,8 +17,14 @@
 
 - Server setting `self_delete`, off unless an administrator switches it on (Admin, Privacy; `foxsync admin self-delete`).
   Off: Settings says whom to ask, and the server answers 403.
-- Website only, for the signed-in person's own account: no id is taken. They type their address and hold the button.
+- Website only, for the signed-in person's own account: no id is taken. They have a code mailed to the address they are signed in
+  with, type it and their address, and hold the button.
   It is the deletion of section 95 (`accountDelete.ts`), started in the request and finished by the jobs cron.
+- **The code** (`deleteCode.ts`): a signed-in browser is not enough, as Access can renew a sign-in silently. 8 random
+  digits, only an HMAC under SETTINGS_KEY stored, bound to the account and this purpose, 10 minutes, one use, ends after
+  5 wrong tries, 3 mails an hour; the row goes with the account or after a day.
+- The switch can be turned on only when mail is set up. If mail is removed later, nobody can delete themselves and
+  Settings says so.
 - Refused: the only administrator, an administrator named in the configuration, a start over under way.
 - A computer's login cannot delete: there is no device route for it. `foxsync account delete` opens the website.
 - The log line and the deletion note name `deleted:<id>` from the start, never the address.

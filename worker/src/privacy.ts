@@ -2,6 +2,7 @@
 import { asAdmin } from "./admins";
 import type { Actor } from "./auth";
 import { diagDB } from "./diag/store";
+import { mailReady } from "./inviteMail";
 import { BASIS, LOCAL, OUTSIDE, PRIVACY_VERSION, ROWS, requestLogText, type Controller } from "./privacyData";
 import { auditStmt, bad, json, readJson } from "./util";
 
@@ -77,9 +78,9 @@ export const PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri
 
 export async function page(env: Env): Promise<Response> {
   const c = await controller(env);
-  const self = (await env.DB.prepare("SELECT value FROM server_settings WHERE key = 'self_delete'").first<{ value: string }>())?.value === "1";
+  const self = (await env.DB.prepare("SELECT value FROM server_settings WHERE key = 'self_delete'").first<{ value: string }>())?.value === "1" && (await mailReady(env));
   const erase = self
-    ? "and delete your account and its data yourself (Settings on the website, \"Your data\"), or ask the contact above or an administrator to do it"
+    ? "and delete your account and its data yourself (Settings on the website, \"Your data\"; a code is mailed to you to confirm it), or ask the contact above or an administrator to do it"
     : "and have your account and its data deleted: ask the contact above or an administrator";
   const who = isSet(c)
     ? `<p><strong>${esc(c.name)}</strong>${c.address ? "<br>" + lines(c.address) : ""}${c.country ? "<br>" + esc(c.country) : ""}<br>Contact: ${esc(c.contact)}</p>`

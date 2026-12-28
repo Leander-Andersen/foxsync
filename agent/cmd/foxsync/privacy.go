@@ -198,6 +198,10 @@ var privacyAdminCommands = []adminCommand{{
 			return usageErr("usage: foxsync admin self-delete [on|off]")
 		}
 		allowed, err := e.API.SelfDeletion(ctx, set)
+		var refused *api.APIError
+		if errors.As(err, &refused) && refused.Code == "mail_not_set_up" {
+			return errors.New("this takes mail, which is not set up: a person confirms with a code sent to them. Set up mail first, on the website under Admin, Mail")
+		}
 		if err != nil {
 			return err
 		}

@@ -171,9 +171,11 @@ export interface Backend {
   exportData(): Promise<Blob>;
   /** deleting one's own account (design section 117): website only; null in the local app */
   ownDeletion(): Promise<OwnDeletion | null>;
-  deleteOwnAccount(confirm: string): Promise<unknown>;
-  selfDeletion(): Promise<{ allowed: boolean }>;
-  setSelfDeletion(allowed: boolean): Promise<{ allowed: boolean }>;
+  /** mails the signed-in person the code that deleting asks for */
+  sendDeletionCode(): Promise<unknown>;
+  deleteOwnAccount(confirm: string, code: string): Promise<unknown>;
+  selfDeletion(): Promise<{ allowed: boolean; mail: boolean }>;
+  setSelfDeletion(allowed: boolean): Promise<{ allowed: boolean; mail: boolean }>;
   /** who is responsible for the server (administrators, website) */
   privacyAdmin(): Promise<PrivacyWho>;
   setPrivacyAdmin(who: PrivacyWho): Promise<PrivacyWho>;
@@ -385,9 +387,10 @@ export function makeRemote(): RemoteBackend {
       return r.blob();
     },
     ownDeletion: () => get<OwnDeletion>("api/account/deletion"),
-    deleteOwnAccount: (confirm) => http<unknown>("POST", "api/account/delete", { confirm }),
-    selfDeletion: () => get<{ allowed: boolean }>("api/admin/self-delete"),
-    setSelfDeletion: (allowed) => http<{ allowed: boolean }>("PUT", "api/admin/self-delete", { allowed }),
+    sendDeletionCode: () => http<unknown>("POST", "api/account/delete-code", {}),
+    deleteOwnAccount: (confirm, code) => http<unknown>("POST", "api/account/delete", { confirm, code }),
+    selfDeletion: () => get<{ allowed: boolean; mail: boolean }>("api/admin/self-delete"),
+    setSelfDeletion: (allowed) => http<{ allowed: boolean; mail: boolean }>("PUT", "api/admin/self-delete", { allowed }),
     privacyAdmin: () => get<PrivacyWho>("api/admin/privacy"),
     setPrivacyAdmin: (w) => http<PrivacyWho>("PUT", "api/admin/privacy", { name: w.name, contact: w.contact, address: w.address, country: w.country }),
     setSettings: (patch) => http<SyncSettings>("PUT", "api/settings", patch),
@@ -424,6 +427,7 @@ export function makeLocal(): LocalBackend {
       return r.blob();
     },
     ownDeletion: () => Promise.resolve(null),
+    sendDeletionCode: () => Promise.reject(new Error("Delete your account on the website of your server.")),
     deleteOwnAccount: () => Promise.reject(new Error("Delete your account on the website of your server.")),
     selfDeletion: () => Promise.reject(new Error("This is set on the website of your server.")),
     setSelfDeletion: () => Promise.reject(new Error("This is set on the website of your server.")),

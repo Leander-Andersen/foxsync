@@ -8,6 +8,8 @@ import { asAdmin } from "./admins";
 import { bootstrapAdmins, type Actor } from "./auth";
 import { forgetAccount as forgetDiagnostics } from "./diag/store";
 import { controller } from "./privacy";
+import { useCode, mailCode } from "./deleteCode";
+import { mailReady } from "./inviteMail";
 import { profileStub } from "./profiles";
 import { finishProfile, type Budget } from "./purge";
 import { releaseBlobs } from "./startover";
@@ -69,6 +71,7 @@ export const TABLES: Record<string, { step: "lock" | "profiles" | "blobs" | "aud
   key_verifier_votes: { step: "lock", refs: ["key_id", "device_id"], why: "proposals for its keys" },
   key_endorsements: { step: "lock", refs: ["account_id", "key_id", "endorsed_by", "created_by_device"], why: "endorsements of its keys" },
   key_signs: { step: "lock", refs: ["key_id", "device_id"], why: "which computer used which key" },
+  self_delete_codes: { step: "rest", refs: ["account_id"], why: "a code that was mailed to confirm the deletion" },
   account_retention: { step: "rest", refs: ["account_id"], names: ["updated_by"], at: "updated_at", why: "its backup rules; in others, updated_by is replaced" },
   backup_group_profiles: { step: "rest", refs: ["profile_id"], why: "group membership of its profiles" },
   // `accounts` is a number; ids are inside entries and old
@@ -236,9 +239,9 @@ export async function deleteAccount(req: Request, env: Env, actor: Actor, raw: s
   return requestDeletion(req, env, actor, parseUlid(raw), false);
 }
 
-/** The setting, for the CLI: whether to send the person to the website or to an administrator. */
+/** The setting, for the Admin page and the CLI. `mail`: a code can be mailed, without which nobody can delete themselves. */
 export async function selfDeletionSetting(env: Env): Promise<Response> {
-  return json({ allowed: await selfAllowed(env) });
+  return json({ allowed: await selfAllowed(env), mail: await mailReady(env) });
 }
 
 /** GET /app/api/account/deletion: what the person's own Settings page shows. */
@@ -246,11 +249,21 @@ export async function selfDeletionInfo(env: Env, actor: Actor, accountId: string
   if (!(await selfAllowed(env))) return json({ allowed: false, contact: (await controller(env)).contact });
   const t = await target(env, actor, accountId, true);
   const n = await sizes(env, accountId);
+  if (!(await mailReady(env))) return json({ allowed: true, no_mail: true, contact: (await controller(env)).contact });
   return json({ allowed: true, emails: t.emails, refused: t.refused, devices: n.devices, profiles: n.profiles, versions: n.versions, bytes: n.bytes });
 }
 
+/** POST /app/api/account/delete-code: mails the signed-in person the code that deleting asks for. */
+export async function sendDeletionCode(env: Env, actor: Actor, accountId: string): Promise<Response> {
+  if (!(await selfAllowed(env))) throw new HttpError(403, "self_delete_off");
+  const t = await target(env, actor, accountId, true);
+  if (t.refused) throw new HttpError(409, t.refused);
+  await mailCode(env, accountId, actor.email);
+  return json({ ok: true });
+}
+
 /**
- * POST /app/api/account/delete {confirm}: the person deletes their own account, on the website only, where the setting
+ * POST /app/api/account/delete {confirm, code}: the person deletes their own account, on the website only, where the setting
  * allows it. The same deletion as an administrator's. The account is the signed-in person's: no id is taken.
  */
 export async function deleteOwnAccount(req: Request, env: Env, actor: Actor, accountId: string): Promise<Response> {
@@ -269,6 +282,8 @@ async function requestDeletion(req: Request, env: Env, actor: Actor, id: string,
   const plain = (v: string) => v.normalize("NFC").trim();
   const typed = t.emails.length ? confirm.trim().toLowerCase() : plain(confirm);
   if (!typed || (t.emails.length ? !t.emails.includes(typed) : typed !== plain(t.name))) throw new HttpError(409, "confirm_mismatch");
+  // one's own: the mailed code, looked at last so that a mistyped address does not use it up
+  if (self) await useCode(env, id, body.code);
   // what foxsync put on a login list that is not connected any more: its note goes with the person, so it is said now
   const old = await env.DB.prepare(
     `SELECT max(list_name) AS list_name, json_group_array(email) AS addresses FROM access_list_parked
@@ -639,7 +654,7 @@ async function removeRows(r: Run): Promise<void> {
     AND NOT EXISTS (SELECT 1 FROM removed_profiles x WHERE x.id = profile_id AND x.account_id <> ?2)`;
   const byAccount = [
     "account_retention", "usage_daily", "commit_counts", "account_keys", "key_endorsements", "key_resets", "key_reset_blobs",
-    "removed_profiles", "identities", "enrollments", "invites", "hardware_refusals",
+    "removed_profiles", "identities", "enrollments", "invites", "hardware_refusals", "self_delete_codes",
   ].map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE account_id = ?1`).bind(acc));
   const by = (tables: string[], where: string, values: string) => tables.map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE ${where}`).bind(values, acc));
   // backup changes (DESIGN section 97) hold ids inside JSON, and the account's name where the change was about it
@@ -863,6 +878,7 @@ export async function runDeletion(env: Env, raw: string): Promise<Response> {
 export async function setSelfDeletion(req: Request, env: Env, actor: Actor): Promise<Response> {
   const { allowed } = await readJson(req);
   if (typeof allowed !== "boolean") throw new HttpError(400, "invalid_allowed");
+  if (allowed && !(await mailReady(env))) throw new HttpError(409, "mail_not_set_up");
   await asAdmin(env, actor, [
     env.DB.prepare(
       "INSERT INTO server_settings (key, value, updated_at, updated_by) VALUES ('self_delete', ?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = ?1, updated_at = ?2, updated_by = ?3",

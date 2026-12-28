@@ -105,6 +105,11 @@ export const ROWS: Row[] = [
     tables: ["device_hardware", "hardware_blocks", "hardware_block_parts", "hardware_exceptions", "hardware_refusals"],
   },
   {
+    id: "selfcode", what: "A one-time code mailed to you before you delete your own account: a keyed fingerprint of it, when it was asked for and how often it was tried",
+    why: "So that nobody else can delete your account from a browser you left signed in", basis: "contract", where: DB, keep: "A day at most", who: "Nobody", sealed: "Yes",
+    gone: "The nightly clean-up, or deleting the account", tables: ["self_delete_codes"],
+  },
+  {
     id: "usage", what: "How much storage your account uses, per day, and how many versions were saved today", why: "Storage limits and graphs", basis: "interest",
     where: DB, keep: "Daily figures 400 days; the daily counter 2 days", who: YOU_ADMIN, sealed: "No", gone: "The nightly clean-up, deleting the account",
     tables: ["usage_daily", "commit_counts"],
@@ -145,7 +150,7 @@ export const ROWS: Row[] = [
 /** Who else receives something. */
 export const OUTSIDE: [string, string][] = [
   ["Cloudflare", "Runs the server: computing, database and file storage (the last two with EU jurisdiction), the sign-in in front of the website (Cloudflare Access, which sets its own cookie and keeps its own sign-in records) and the login list. It sees every request, with the IP address."],
-  ["The mail server or smtp2go the administrator chose", "Only if invitations are sent by mail: the invited address, the inviting administrator's address, the website's address, the end date and the 'Who to ask' text."],
+  ["The mail server or smtp2go the administrator chose", "Only if the server sends mail. An invitation: the invited address, the inviting administrator's address, the website's address, the end date and the 'Who to ask' text. A code to delete one's own account: the person's address and the code."],
 ];
 
 /** What stays on a person's own computer and in their browser. */

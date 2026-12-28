@@ -9,6 +9,7 @@ const actor = (u: UserCtx): Actor => ({ label: u.email, email: u.email });
 
 export function register(add: Add): void {
   add("GET", "/app/api/account/deletion", "user", (c) => Del.selfDeletionInfo(c.env, actor(c.user), c.acc.id));
+  add("POST", "/app/api/account/delete-code", "user", (c) => Del.sendDeletionCode(c.env, actor(c.user), c.acc.id));
   add("POST", "/app/api/account/delete", "user", async (c) => {
     const res = await Del.deleteOwnAccount(c.req, c.env, actor(c.user), c.acc.id);
     const { deletion_id } = (await res.clone().json()) as { deletion_id: string };

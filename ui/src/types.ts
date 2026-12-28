@@ -668,6 +668,8 @@ export interface PurgeTrashResult {
 
 export interface OwnDeletion {
   allowed: boolean;
+  /** allowed, but no code can be mailed */
+  no_mail?: boolean;
   /** not allowed: how to reach whoever is responsible, if said */
   contact?: string;
   /** one of these is typed to confirm */

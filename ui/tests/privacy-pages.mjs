@@ -55,13 +55,28 @@ const fits = async (p) => {
 };
 
 if (PHASE === "delete") {
-  const p = await open(REMOTE + "#/settings");
+  const p = await open(REMOTE + "#/settings", { extraHTTPHeaders: { "X-Dev-Email": "dev2@example.org" } });
   await step("Settings: the person deletes their own account by typing their address and holding", async () => {
     const box = p.getByTestId("own-delete");
     await box.waitFor();
+    await box.getByRole("button", { name: "Send me a code" }).click();
+    const field = box.getByLabel("Code from the mail");
+    await field.waitFor().catch(async (e) => {
+      throw new Error((await box.innerText()).replaceAll("\n", " / ") + " // " + e.message);
+    });
     const hold = box.getByRole("button", { name: "Hold to delete your account" });
-    if (!(await hold.isDisabled())) throw new Error("not locked before the address is typed");
-    await box.getByRole("textbox").fill("dev@localhost");
+    const mails = await (await fetch(need("GUI_FAKE_MAIL") + "/seen")).json();
+    const code = /confirm it is: (\d{8})/.exec(mails.at(-1).body.text_body)[1];
+    await box.getByLabel("Type your email address to confirm").fill("dev2@example.org");
+    if (!(await hold.isDisabled())) throw new Error("not locked without the code");
+    // a wrong code: refused, nothing deleted
+    await field.fill(code === "00000000" ? "11111111" : "00000000");
+    await hold.hover();
+    await p.mouse.down();
+    await p.waitForTimeout(3600);
+    await p.mouse.up();
+    await box.getByText("That is not the code").waitFor();
+    await field.fill(code);
     await box.scrollIntoViewIfNeeded();
     await pictures(p, "delete");
     await hold.hover();
@@ -127,6 +142,19 @@ await step("deleting one's own account is off until Admin says so", async () => 
   await go(web, "#/admin/privacy");
   const box = web.getByTestId("self-delete-setting").getByRole("checkbox");
   if (await box.isChecked()) throw new Error("on by itself");
+  await web.getByTestId("self-delete-needs-mail").waitFor();
+  if (!(await box.isDisabled())) throw new Error("can be switched on without mail");
+  await pictures(web, "admin-self-delete-no-mail");
+  const saved = await web.evaluate(() =>
+    fetch("api/admin/mail", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ method: "api", api_key: "api-" + "A1".repeat(16), from_name: "foxsync", from_address: "foxsync@example.org", per_minute: 20, per_hour: 200, per_day: 500 }),
+    }).then((r) => r.status),
+  );
+  if (saved !== 200) throw new Error("mail not set up: " + saved);
+  await web.reload();
+  await box.waitFor();
   await box.check();
   await web.waitForFunction(() => !document.querySelector('[data-testid="self-delete-setting"] input').disabled);
   await pictures(web, "admin-self-delete");

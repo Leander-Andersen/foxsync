@@ -63,6 +63,9 @@ function OwnAccount() {
   const [gone, setGone] = useState(false);
   const [tries, setTries] = useState(0);
   const a = useAction();
+  const send = useAction();
+  const [sentCode, setSentCode] = useState(false);
+  const [code, setCode] = useState("");
   const d = q.data;
   if (isLocal()) return <p class="muted small">To have your account deleted, use Settings on the website, or ask an administrator.</p>;
   if (!d) return null;
@@ -72,15 +75,28 @@ function OwnAccount() {
         To have your account and its data deleted, ask {d.contact ? d.contact + " or an administrator" : "an administrator or the contact named in the privacy notice"}.
       </p>
     );
+  if (d.no_mail)
+    return (
+      <p class="muted small" data-testid="own-delete-no-mail">
+        Deleting your own account takes a code sent by mail, and this server cannot send mail just now. Ask {d.contact ? d.contact + " or an administrator" : "an administrator"}.
+      </p>
+    );
   if (gone)
     return (
       <Banner level="info" title="Your account is being deleted">
         You are signed out of it. It is done within half an hour.
       </Banner>
     );
-  const ok = (d.emails ?? []).includes(typed.trim().toLowerCase());
+  const ok = (d.emails ?? []).includes(typed.trim().toLowerCase()) && /^\s*(\d\s*){8}$/.test(code);
+  const mailMe = async () => {
+    if (await send.run(async () => (await backend.sendDeletionCode(), true))) {
+      setSentCode(true);
+      setCode("");
+      a.clear();
+    }
+  };
   const remove = async () => {
-    if (await a.run(async () => (await backend.deleteOwnAccount(typed.trim()), true))) setGone(true);
+    if (await a.run(async () => (await backend.deleteOwnAccount(typed.trim(), code), true))) setGone(true);
     else setTries((t) => t + 1);
   };
   return (
@@ -94,19 +110,35 @@ function OwnAccount() {
             <strong>This cannot be undone.</strong> Your account, its {plural(d.devices ?? 0, "computer")}, {plural(d.profiles ?? 0, "synced profile")} and all backups on the server are deleted, with your
             keys. Syncing stops. The browser profiles on your computers stay as they are.
           </p>
-          <label class="field">
-            Type your email address to confirm
-            <input class="input mono" value={typed} autocomplete="off" spellcheck={false} onInput={(e) => setTyped((e.target as HTMLInputElement).value)} />
-          </label>
+          <p>To show that it is you, a code is mailed to the address you are signed in with.</p>
           <p>
-            {ok && !a.busy ? (
-              <HoldButton key={tries} label="Hold to delete your account" busyLabel="Deleting…" onDone={() => void remove()} />
-            ) : (
-              <button type="button" class="btn hold" disabled>
-                Hold to delete your account
-              </button>
-            )}
+            <button type="button" class="btn" disabled={send.busy} onClick={mailMe}>
+              {sentCode ? "Send a new code" : "Send me a code"}
+            </button>
           </p>
+          {send.error && <ErrorBox error={send.error} what="No code was sent" />}
+          {sentCode && (
+            <>
+              <p role="status">The code is on its way. It works for 10 minutes.</p>
+              <label class="field">
+                Code from the mail
+                <input class="input mono" value={code} inputMode="numeric" autocomplete="one-time-code" maxLength={16} onInput={(e) => setCode((e.target as HTMLInputElement).value)} />
+              </label>
+              <label class="field">
+                Type your email address to confirm
+                <input class="input mono" value={typed} autocomplete="off" spellcheck={false} onInput={(e) => setTyped((e.target as HTMLInputElement).value)} />
+              </label>
+              <p>
+                {ok && !a.busy ? (
+                  <HoldButton key={tries} label="Hold to delete your account" busyLabel="Deleting…" onDone={() => void remove()} />
+                ) : (
+                  <button type="button" class="btn hold" disabled>
+                    Hold to delete your account
+                  </button>
+                )}
+              </p>
+            </>
+          )}
           {a.error && <ErrorBox error={a.error} what="Nothing was deleted" />}
         </>
       )}
@@ -119,6 +151,7 @@ function SelfDeletionSetting() {
   const q = useAsync(async () => (isLocal() ? null : backend.selfDeletion()), []);
   const a = useAction();
   const [allowed, setAllowed] = useState<boolean | null>(null);
+  const noMail = q.data?.mail === false;
   useEffect(() => {
     if (q.data) setAllowed(q.data.allowed);
   }, [q.data]);
@@ -133,7 +166,7 @@ function SelfDeletionSetting() {
           <input
             type="checkbox"
             checked={allowed}
-            disabled={a.busy}
+            disabled={a.busy || (noMail && !allowed)}
             onChange={async (e) => {
               const box = e.target as HTMLInputElement;
               const want = box.checked;
@@ -144,6 +177,11 @@ function SelfDeletionSetting() {
           />{" "}
           People may delete their own account and all its data
         </label>
+        {noMail && (
+          <p data-testid="self-delete-needs-mail">
+            This takes mail: a person confirms with a code sent to them. <a href="#/admin/mail">Set up mail</a> first{allowed ? "; until then nobody can delete their own account" : ""}.
+          </p>
+        )}
         <p class="muted small">Off: only an administrator can delete an account. Leave it off where the data belongs to a company.</p>
         {a.error && <ErrorBox error={a.error} what="Not saved" />}
       </div>
