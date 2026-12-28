@@ -9,6 +9,6 @@
 - The detailed security and performance review notes of 2026-12-03 are kept by the maintainer, outside the repository;
   `painpoints.md` (deleted later) kept the IDs and the status of every finding.
 - `NOTICE` and `third_party/` carry the SIL OFL 1.1 of the bundled IBM Plex fonts. The README says that
-  `foxsync.isame12.no` is the maintainer's server and that self-hosters need their own release signing key.
+  the address in `worker/wrangler.toml` is the maintainer's private server and that self-hosters need their own release signing key.
 
 

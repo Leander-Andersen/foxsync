@@ -9,7 +9,7 @@ foxsync/
   docs/
 ```
 
-- **Worker** (`foxsync.isame12.no`): stores metadata in D1, encrypted blobs in R2, and
+- **Worker** (`foxsync.example.org`): stores metadata in D1, encrypted blobs in R2, and
   serialises commits per logical profile in a Durable Object. Serves `/install.sh`,
   `/agent/*`, `/policy`, `/api/*`, `/app/*` (GUI).
 - **Agent**: discovers profiles, snapshots, encrypts, uploads, merges, applies remote
