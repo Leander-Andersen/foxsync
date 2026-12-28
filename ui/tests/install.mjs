@@ -47,6 +47,8 @@ async function look(page, name) {
     must(over <= 1, `${name} scrolls sideways at ${w}px by ${over}`);
   }
 }
+// the MSI is saved under the server's name
+const MSI = `foxsync-setup-${new URL(SERVER).host.replace(":", "_")}.msi`;
 const WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0";
 
 if (PHASE === "none") {
@@ -95,7 +97,7 @@ if (PHASE === "none") {
     await p.getByRole("navigation", { name: "Administration" }).getByRole("link", { name: "Installers" }).waitFor();
     await p.getByTestId("installers-windows").waitFor();
     const t = await p.locator("body").innerText();
-    for (const want of [`msiexec /i foxsync-${V}.msi /qn SERVER=${SERVER}`, `msiexec /x foxsync-${V}.msi /qn`, "needs no administrator rights", "Do not run it as another account", " MB", "ServerUrl", "/etc/foxsync/server", "AppLocker", "Smart App Control", "Product code", "openssl pkeyutl -verify"])
+    for (const want of [`msiexec /i ${MSI} /qn SERVER=${SERVER}`, `msiexec /x ${MSI} /qn`, "needs no administrator rights", "Do not run it as another account", " MB", "ServerUrl", "/etc/foxsync/server", "AppLocker", "Smart App Control", "Product code", "openssl pkeyutl -verify"])
       must(t.includes(want), "missing: " + want);
     await look(p, "admin-installers");
   });

@@ -20,8 +20,8 @@ There is no public foxsync server. You use the server of your company or organis
   server has the download for Windows and Linux and the steps for your computer.
 - **You want your own:** see [Deploying](#deploying).
 
-The installers check the release signature before anything is put in place, need no administrator rights, and foxsync
-keeps itself up to date from signed releases (`foxsync update`). The Windows program is not code-signed (see
+No administrator rights are needed (the Debian package aside), and foxsync keeps itself up to date from signed releases
+(`foxsync update`). Trying a test build on Windows: read [docs/before-you-test.md](docs/before-you-test.md) first. The Windows program is not code-signed (see
 docs/DESIGN.md section 52).
 
 Useful commands: `foxsync status`, `foxsync profiles`, `foxsync sync`, `foxsync update --check`,

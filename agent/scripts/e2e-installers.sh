@@ -43,11 +43,11 @@ echo "##### builds follow each other: newer upgrades, older is refused"
 list=()
 for v in 0.12.9 0.13.0-b.1 0.13.0-b.2 0.13.0-b.10 0.13.0 0.13.1-b.1 0.13.1 0.14.0 1.0.0; do
   if [ $v != $V ]; then programs $D/$v 100; make_installers $v >$SCR/build-$v.log 2>&1 || { bad "build $v"; cat $SCR/build-$v.log; }; fi
-  list+=($D/$v/foxsync-$v.msi)
+  list+=($D/$v/foxsync-all-users-$v.msi)
 done
 python3 -I "$H/installer-versions.py" "${list[@]}" > $SCR/pairs.log 2>&1; rc=$?; cat $SCR/pairs.log
 [ $rc = 0 ] && ok "every pair of versions upgrades or is refused as it should" || bad "version order"
-check "and the test itself says so when the order is wrong" bash -c "! python3 -I $H/installer-versions.py $D/0.13.0-b.2/foxsync-0.13.0-b.2.msi $D/0.13.0-b.1/foxsync-0.13.0-b.1.msi"
+check "and the test itself says so when the order is wrong" bash -c "! python3 -I $H/installer-versions.py $D/0.13.0-b.2/foxsync-all-users-0.13.0-b.2.msi $D/0.13.0-b.1/foxsync-all-users-0.13.0-b.1.msi"
 debv() { dpkg-deb -f "$D/$1/foxsync_${1}_amd64.deb" Version; }
 prev=0.12.9; order=1
 for v in 0.13.0-b.1 0.13.0-b.2 0.13.0-b.10 0.13.0 0.13.1-b.1 0.13.1; do

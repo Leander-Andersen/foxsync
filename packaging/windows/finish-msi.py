@@ -130,6 +130,11 @@ def main():
     query(path, "UPDATE `Property` SET `Value`='%s' WHERE `Property`='SecureCustomProperties'" % ";".join(["SERVER", *secure]))
     if len(sys.argv) > 4:
         newer_file(path, sys.argv[4])
+        # wixl puts a custom action named by After/Before somewhere else from one build to the next: fixed places
+        for action, condition, at in (("FindProgram", "NOT UPGRADINGPRODUCTCODE", 1398), ("Quit", "NOT UPGRADINGPRODUCTCODE", 1399),
+                                      ("RemoveOwn", 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE', 3400)):
+            query(path, "INSERT INTO `InstallExecuteSequence` (`Action`, `Condition`, `Sequence`) VALUES ('%s', '%s', %d)"
+                  % (action, condition, at))
     else:
         query(path, "INSERT INTO `LaunchCondition` (`Condition`, `Description`) VALUES "
                     "('Installed OR NOT SAVEDBUILD OR SAVEDBUILD <= %d', 'A newer foxsync is already installed.')" % order)

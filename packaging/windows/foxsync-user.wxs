@@ -47,9 +47,7 @@
     </InstallUISequence>
     <InstallExecuteSequence>
       <Custom Action="KeepServer" After="AppSearch">NOT SERVER AND SAVEDSERVER</Custom>
-      <Custom Action="FindProgram" After="CostFinalize">NOT UPGRADINGPRODUCTCODE</Custom>
-      <Custom Action="Quit" After="FindProgram">NOT UPGRADINGPRODUCTCODE</Custom>
-      <Custom Action="RemoveOwn" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <!-- FindProgram, Quit and RemoveOwn are put here by finish-msi.py: wixl places them differently each time -->
     </InstallExecuteSequence>
 
     <Property Id="OPENFOXSYNC" Value="1"/>
