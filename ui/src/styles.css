@@ -687,6 +687,8 @@ code.checkcode { font-size: 1.15em; font-weight: 700; white-space: nowrap; }
 .costs .figures dd small { display: block; font-size: var(--fs-sm); font-weight: 400; color: var(--muted); }
 .costs td.num, .costs th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .costs .price-input { width: 8em; }
-.costs .fields { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: end; margin-top: var(--s3); }
+.costs .fields { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: end; margin: var(--s3) 0 var(--s4); }
+.costs h3 { margin: var(--s4) 0 var(--s2); }
+.costs .keys + p, .costs .sbar + p { margin-top: var(--s3); }
 .costs .fields label { display: flex; flex-direction: column; gap: var(--s1); }
 @media (max-width: 640px) { .costs td.num { text-align: left; } }
